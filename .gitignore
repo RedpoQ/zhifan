@@ -47,6 +47,5 @@ Thumbs.db
 .idea/
 
 # package managers
-package-lock.json
 pnpm-lock.yaml
 yarn.lock
