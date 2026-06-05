@@ -1,0 +1,247 @@
+<!DOCTYPE html>
+
+<html lang="zh-CN"><head>
+<meta charset="utf-8"/>
+<meta content="width=device-width, initial-scale=1.0" name="viewport"/>
+<title>知返 Local Knowledge Studio</title>
+<script src="https://cdn.tailwindcss.com?plugins=forms,container-queries"></script>
+<script>
+    tailwind.config = {
+      theme: {
+        extend: {
+          colors: {
+            teal: {
+              50: '#f0fdfa',
+              100: '#ccfbf1',
+              500: '#14b8a6',
+              600: '#0d9488',
+              700: '#0f766e',
+              800: '#115e59',
+              900: '#134e4a',
+            },
+            primary: '#0f766e', // The main dark teal
+            primaryHover: '#0d9488',
+            surface: '#f6f6f6', // Light beige/gray background
+            sidebar: '#ffffff',
+            border: '#e5e7eb',
+          },
+          fontFamily: {
+            sans: ['Inter', 'system-ui', 'sans-serif'],
+          }
+        }
+      }
+    }
+  </script>
+<style data-purpose="custom-styles">
+    body {
+      background-color: #f6f6f6;
+    }
+    
+    /* Circular Progress Indicator Animation */
+    @keyframes dash {
+      0% {
+        stroke-dasharray: 1, 150;
+        stroke-dashoffset: 0;
+      }
+      50% {
+        stroke-dasharray: 90, 150;
+        stroke-dashoffset: -35;
+      }
+      100% {
+        stroke-dasharray: 90, 150;
+        stroke-dashoffset: -124;
+      }
+    }
+    .spinner-circle {
+      animation: dash 1.5s ease-in-out infinite;
+    }
+  </style>
+</head>
+<body class="h-screen w-screen overflow-hidden flex font-sans text-gray-800">
+<!-- BEGIN: Sidebar -->
+<aside class="w-[260px] bg-white border-r border-border flex flex-col justify-between shrink-0 h-full">
+<div>
+<!-- Logo Section -->
+<div class="px-6 py-6 flex items-center gap-3">
+<div class="w-8 h-8 bg-primary rounded-md flex items-center justify-center text-white font-bold shrink-0">
+<svg fill="none" height="20" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="2" viewbox="0 0 24 24" width="20" xmlns="http://www.w3.org/2000/svg">
+<path d="M4 19.5v-15A2.5 2.5 0 0 1 6.5 2H20v20H6.5a2.5 2.5 0 0 1 0-5H20"></path>
+</svg>
+</div>
+<div class="flex flex-col">
+<span class="text-2xl font-bold text-primary leading-none tracking-tight">知返</span>
+<span class="text-xs text-gray-500 mt-1 tracking-wider">Local Knowledge Studio</span>
+</div>
+</div>
+<!-- Action Button -->
+<div class="px-6 mb-6">
+<button class="w-full bg-primary hover:bg-primaryHover text-white py-2.5 px-4 rounded-md flex items-center justify-center gap-2 transition-colors font-medium">
+<svg fill="none" height="18" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="2" viewbox="0 0 24 24" width="18" xmlns="http://www.w3.org/2000/svg">
+<path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"></path>
+<polyline points="17 8 12 3 7 8"></polyline>
+<line x1="12" x2="12" y1="3" y2="15"></line>
+</svg>
+          上传 PDF
+        </button>
+</div>
+<!-- Navigation Links -->
+<nav class="px-3 space-y-1">
+<a class="flex items-center gap-3 px-3 py-2.5 text-gray-600 hover:bg-gray-50 rounded-md transition-colors" href="#">
+<svg fill="none" height="18" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="2" viewbox="0 0 24 24" width="18" xmlns="http://www.w3.org/2000/svg">
+<path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z"></path>
+</svg>
+<span class="text-sm font-medium">全部资料</span>
+</a>
+<a class="flex items-center gap-3 px-3 py-2.5 bg-blue-50 text-primary rounded-md transition-colors relative" href="#">
+<div class="absolute left-0 top-0 bottom-0 w-1 bg-primary rounded-r-md"></div>
+<svg fill="none" height="18" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="2" viewbox="0 0 24 24" width="18" xmlns="http://www.w3.org/2000/svg">
+<circle cx="12" cy="12" r="10"></circle>
+<polyline points="12 6 12 12 16 14"></polyline>
+</svg>
+<span class="text-sm font-medium">最近学习</span>
+</a>
+<a class="flex items-center gap-3 px-3 py-2.5 text-gray-600 hover:bg-gray-50 rounded-md transition-colors" href="#">
+<svg fill="none" height="18" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="2" viewbox="0 0 24 24" width="18" xmlns="http://www.w3.org/2000/svg">
+<rect height="18" rx="2" ry="2" width="18" x="3" y="4"></rect>
+<line x1="16" x2="16" y1="2" y2="6"></line>
+<line x1="8" x2="8" y1="2" y2="6"></line>
+<line x1="3" x2="21" y1="10" y2="10"></line>
+</svg>
+<span class="text-sm font-medium">本地归档</span>
+</a>
+</nav>
+</div>
+<!-- Bottom Actions -->
+<div class="border-t border-border p-3 space-y-1">
+<a class="flex items-center gap-3 px-3 py-2.5 text-gray-600 hover:bg-gray-50 rounded-md transition-colors" href="#">
+<svg fill="none" height="18" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="2" viewbox="0 0 24 24" width="18" xmlns="http://www.w3.org/2000/svg">
+<circle cx="12" cy="12" r="10"></circle>
+<path d="M9.09 9a3 3 0 0 1 5.83 1c0 2-3 3-3 3"></path>
+<line x1="12" x2="12.01" y1="17" y2="17"></line>
+</svg>
+<span class="text-sm font-medium">帮助</span>
+</a>
+<a class="flex items-center gap-3 px-3 py-2.5 text-gray-600 hover:bg-gray-50 rounded-md transition-colors" href="#">
+<svg fill="none" height="18" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="2" viewbox="0 0 24 24" width="18" xmlns="http://www.w3.org/2000/svg">
+<ellipse cx="12" cy="5" rx="9" ry="3"></ellipse>
+<path d="M21 12c0 1.66-4 3-9 3s-9-1.34-9-3"></path>
+<path d="M3 5v14c0 1.66 4 3 9 3s9-1.34 9-3V5"></path>
+</svg>
+<span class="text-sm font-medium">存储位置</span>
+</a>
+</div>
+</aside>
+<!-- END: Sidebar -->
+<!-- BEGIN: Main Content Area -->
+<main class="flex-1 flex flex-col min-w-0 h-full relative">
+<!-- BEGIN: Top Navigation Bar -->
+<header class="h-[60px] bg-white border-b border-border flex items-center justify-between px-6 shrink-0 relative z-10">
+<div class="flex items-center">
+<h1 class="text-base font-semibold text-gray-800">知返 / Local Knowledge</h1>
+</div>
+<!-- Top Nav Links -->
+<nav class="flex items-center h-full">
+<a class="px-4 h-full flex items-center text-sm font-medium text-primary border-b-2 border-primary" href="#">
+          工作区
+        </a>
+<a class="px-4 h-full flex items-center text-sm font-medium text-gray-500 hover:text-gray-800 transition-colors" href="#">
+          错题本
+        </a>
+<a class="px-4 h-full flex items-center text-sm font-medium text-gray-500 hover:text-gray-800 transition-colors" href="#">
+          设置
+        </a>
+</nav>
+<!-- Placeholder for spacing where profile/notifs used to be -->
+<div class="w-16"></div>
+</header>
+<!-- END: Top Navigation Bar -->
+<!-- BEGIN: Workspace Area -->
+<div class="flex-1 flex overflow-hidden">
+<!-- Center Content (Processing View) -->
+<div class="flex-1 flex items-center justify-center p-8 overflow-y-auto bg-surface">
+<!-- Processing Card -->
+<div class="bg-white rounded-2xl shadow-sm border border-gray-100 p-12 w-full max-w-2xl relative overflow-hidden">
+<!-- Background Book Icon Graphic (subtle) -->
+<svg class="absolute -right-6 -bottom-6 w-48 h-48 text-gray-50 opacity-50" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="1" viewbox="0 0 24 24" xmlns="http://www.w3.org/2000/svg">
+<path d="M4 19.5v-15A2.5 2.5 0 0 1 6.5 2H20v20H6.5a2.5 2.5 0 0 1 0-5H20"></path>
+</svg>
+<div class="flex flex-col items-center text-center relative z-10">
+<!-- Circular Progress Animation -->
+<div class="relative w-24 h-24 mb-6">
+<svg class="w-full h-full" viewbox="0 0 100 100">
+<circle class="text-teal-50 stroke-current" cx="50" cy="50" fill="transparent" r="44" stroke-width="6"></circle>
+<circle class="text-primary stroke-current spinner-circle" cx="50" cy="50" fill="transparent" r="44" stroke-linecap="round" stroke-width="6" transform="rotate(-90 50 50)"></circle>
+</svg>
+<!-- Center Icon -->
+<div class="absolute inset-0 flex items-center justify-center text-primary">
+<svg fill="none" height="32" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="2" viewbox="0 0 24 24" width="32" xmlns="http://www.w3.org/2000/svg">
+<path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"></path>
+<polyline points="14 2 14 8 20 8"></polyline>
+<line x1="16" x2="8" y1="13" y2="13"></line>
+<line x1="16" x2="8" y1="17" y2="17"></line>
+<polyline points="10 9 9 9 8 9"></polyline>
+</svg>
+</div>
+</div>
+<h2 class="text-2xl font-bold text-gray-800 mb-2">正在处理文档</h2>
+<p class="text-gray-500 mb-10">深度学习导论.pdf</p>
+<!-- Linear Progress Bar -->
+<div class="w-full bg-blue-50 h-3 rounded-full mb-8 overflow-hidden">
+<div class="bg-primary h-full rounded-full transition-all duration-300" style="width: 35%"></div>
+</div>
+<!-- Status Info -->
+<div class="flex items-center justify-center gap-6 text-sm">
+<div class="flex items-center gap-2 bg-teal-50 text-teal-700 px-3 py-1 rounded-md border border-teal-100">
+<div class="w-2 h-2 bg-teal-500 rounded-full animate-pulse"></div>
+                解析中
+              </div>
+<div class="text-gray-500 flex items-center gap-4">
+<span>已解析页数: 12</span>
+<span class="w-px h-4 bg-gray-300"></span>
+<span>已生成片段: 48</span>
+</div>
+</div>
+</div>
+</div>
+</div>
+<!-- BEGIN: Right Sidebar (Source Context) -->
+<aside class="w-[320px] bg-white border-l border-border flex flex-col shrink-0">
+<!-- Sidebar Header -->
+<div class="h-[60px] border-b border-border flex items-center justify-between px-6">
+<h3 class="text-sm font-semibold text-gray-800">原文出处</h3>
+<button class="text-gray-400 hover:text-gray-600 transition-colors">
+<svg fill="none" height="16" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="2" viewbox="0 0 24 24" width="16" xmlns="http://www.w3.org/2000/svg">
+<path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6"></path>
+<polyline points="15 3 21 3 21 9"></polyline>
+<line x1="10" x2="21" y1="14" y2="3"></line>
+</svg>
+</button>
+</div>
+<!-- Sidebar Content Placeholder -->
+<div class="p-6 flex-1 overflow-y-auto">
+<!-- Skeleton Lines -->
+<div class="space-y-3 mb-6 opacity-30">
+<div class="h-3 bg-blue-100 rounded w-3/4"></div>
+<div class="h-3 bg-blue-100 rounded w-full"></div>
+<div class="h-3 bg-blue-100 rounded w-5/6"></div>
+<div class="h-3 bg-blue-100 rounded w-full"></div>
+<div class="h-3 bg-blue-100 rounded w-2/3"></div>
+</div>
+<!-- Highlighted Empty State Message -->
+<div class="bg-teal-50/50 border-l-4 border-primary p-4 rounded-r-md mb-6 text-sm text-teal-800 italic">
+            文档解析完成后，这里将显示可追溯的原文出处。
+          </div>
+<!-- More Skeleton Lines -->
+<div class="space-y-3 opacity-30">
+<div class="h-3 bg-blue-100 rounded w-full"></div>
+<div class="h-3 bg-blue-100 rounded w-4/5"></div>
+<div class="h-3 bg-blue-100 rounded w-full"></div>
+</div>
+</div>
+</aside>
+<!-- END: Right Sidebar -->
+</div>
+<!-- END: Workspace Area -->
+</main>
+<!-- END: Main Content Area -->
+</body></html>

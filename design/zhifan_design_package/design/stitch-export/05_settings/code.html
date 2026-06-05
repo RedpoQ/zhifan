@@ -1,0 +1,163 @@
+<!DOCTYPE html>
+
+<html lang="zh-CN"><head>
+<meta charset="utf-8"/>
+<meta content="width=device-width, initial-scale=1.0" name="viewport"/>
+<title>知返 / Local Knowledge Studio - 设置</title>
+<script src="https://cdn.tailwindcss.com?plugins=forms,container-queries"></script>
+<link href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.0.0/css/all.min.css" rel="stylesheet"/>
+<style data-purpose="custom-colors">
+    :root {
+      --brand-primary: #117864; /* Dark Teal */
+      --brand-secondary: #E8F6F3; /* Light Teal Background */
+      --bg-color: #F4F3ED; /* Main Background */
+      --sidebar-bg: #FFFFFF;
+      --text-main: #333333;
+      --text-muted: #666666;
+      --border-color: #E5E7EB;
+    }
+    body {
+      background-color: var(--bg-color);
+      color: var(--text-main);
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+    }
+  </style>
+</head>
+<body class="flex h-screen overflow-hidden text-sm">
+<!-- BEGIN: Sidebar -->
+<aside class="w-64 bg-white border-r border-gray-200 flex flex-col justify-between h-full flex-shrink-0 z-10" data-purpose="sidebar">
+<!-- Sidebar Top: Branding & Main Nav -->
+<div>
+<!-- Branding -->
+<div class="p-6 flex items-center space-x-3">
+<div class="w-8 h-8 bg-[#117864] rounded flex items-center justify-center text-white font-bold text-xl">
+<!-- Placeholder logo icon -->
+<i class="fa-solid fa-book-open"></i>
+</div>
+<div>
+<h1 class="text-xl font-bold text-[#117864] leading-tight">知返</h1>
+<p class="text-xs text-gray-500">Local Knowledge Studio</p>
+</div>
+</div>
+<!-- Upload Button -->
+<div class="px-6 mb-6">
+<button class="w-full bg-[#117864] hover:bg-[#0e6150] text-white py-2 px-4 rounded-md flex items-center justify-center space-x-2 transition-colors">
+<i class="fa-solid fa-plus"></i>
+<span>上传 PDF</span>
+</button>
+</div>
+<!-- Main Navigation Links -->
+<nav class="px-4 space-y-1">
+<a class="flex items-center space-x-3 px-3 py-2.5 text-gray-700 hover:bg-gray-100 rounded-md transition-colors group" href="#">
+<i class="fa-regular fa-folder text-gray-400 group-hover:text-gray-600 w-5 text-center"></i>
+<span class="font-medium tracking-wide">全部资料</span>
+</a>
+<a class="flex items-center space-x-3 px-3 py-2.5 text-gray-700 hover:bg-gray-100 rounded-md transition-colors group" href="#">
+<i class="fa-solid fa-clock-rotate-left text-gray-400 group-hover:text-gray-600 w-5 text-center"></i>
+<span class="font-medium tracking-wide">最近学习</span>
+</a>
+<a class="flex items-center space-x-3 px-3 py-2.5 text-gray-700 hover:bg-gray-100 rounded-md transition-colors group" href="#">
+<i class="fa-solid fa-box-archive text-gray-400 group-hover:text-gray-600 w-5 text-center"></i>
+<span class="font-medium tracking-wide">本地归档</span>
+</a>
+</nav>
+</div>
+<!-- Sidebar Bottom: Secondary Nav -->
+<div class="p-4 border-t border-gray-100 space-y-1">
+<a class="flex items-center space-x-3 px-3 py-2.5 text-gray-600 hover:bg-gray-100 rounded-md transition-colors group" href="#">
+<i class="fa-regular fa-circle-question text-gray-400 group-hover:text-gray-600 w-5 text-center"></i>
+<span>帮助</span>
+</a>
+<a class="flex items-center space-x-3 px-3 py-2.5 text-gray-600 hover:bg-gray-100 rounded-md transition-colors group" href="#">
+<i class="fa-solid fa-cloud text-gray-400 group-hover:text-gray-600 w-5 text-center"></i>
+<span>存储位置</span>
+</a>
+</div>
+</aside>
+<!-- END: Sidebar -->
+<!-- BEGIN: Main Content Area -->
+<main class="flex-1 flex flex-col h-full overflow-hidden bg-[#F4F3ED]" data-purpose="main-content">
+<!-- BEGIN: Top Navigation Bar -->
+<header class="h-16 border-b border-gray-200 bg-white px-8 flex items-center justify-between flex-shrink-0 z-10" data-purpose="top-header">
+<div class="text-lg font-semibold text-gray-800">
+        知返 / Local Knowledge
+      </div>
+<nav class="flex space-x-8 h-full">
+<a class="flex items-center text-gray-500 hover:text-gray-800 font-medium transition-colors border-b-2 border-transparent hover:border-gray-300" href="#">
+          工作区
+        </a>
+<a class="flex items-center text-gray-500 hover:text-gray-800 font-medium transition-colors border-b-2 border-transparent hover:border-gray-300" href="#">
+          错题本
+        </a>
+<a class="flex items-center text-[#117864] font-medium border-b-2 border-[#117864]" href="#">
+          设置
+        </a>
+</nav>
+</header>
+<!-- END: Top Navigation Bar -->
+<!-- BEGIN: Scrollable Settings Content -->
+<div class="flex-1 overflow-y-auto p-8 lg:p-12" data-purpose="settings-content">
+<div class="max-w-3xl mx-auto pb-20">
+<!-- Page Header -->
+<div class="mb-8">
+<h2 class="text-2xl font-bold text-gray-900 mb-2">设置</h2>
+<p class="text-gray-600">管理知返工作室的本地配置。</p>
+</div>
+<div class="space-y-6">
+<!-- BEGIN: Section 1 - Model Settings -->
+<section class="bg-white rounded-xl shadow-sm border border-gray-100 p-6" data-purpose="model-settings-card"><div class="flex items-center space-x-2 mb-6 border-b border-gray-100 pb-4"><i class="fa-solid fa-microchip text-[#117864] text-lg"></i><h3 class="text-lg font-semibold text-gray-800">智能能力配置</h3></div><div class="space-y-8"><div class="space-y-6"><div><h4 class="text-sm font-bold text-[#117864] uppercase tracking-wide mb-4">DeepSeek API 配置</h4><div class="grid grid-cols-1 gap-5"><div><label class="block text-sm font-medium text-gray-700 mb-1">API 地址</label><input class="block w-full rounded-md border-gray-300 shadow-sm focus:border-[#117864] focus:ring-[#117864] sm:text-sm" type="text" value="https://api.deepseek.com"/></div><div><label class="block text-sm font-medium text-gray-700 mb-1">API 密钥</label><input class="block w-full rounded-md border-gray-300 shadow-sm focus:border-[#117864] focus:ring-[#117864] sm:text-sm" placeholder="sk-..." type="password"/></div><div class="grid grid-cols-2 gap-4"><div><label class="block text-sm font-medium text-gray-700 mb-1">默认模型</label><input class="block w-full rounded-md border-gray-300 shadow-sm focus:border-[#117864] focus:ring-[#117864] sm:text-sm" type="text" value="deepseek-v4-flash"/></div><div><label class="block text-sm font-medium text-gray-700 mb-1">高质量模型</label><input class="block w-full rounded-md border-gray-300 shadow-sm focus:border-[#117864] focus:ring-[#117864] sm:text-sm" type="text" value="deepseek-v4-pro"/></div></div></div></div><div class="flex justify-end pt-2"><button class="text-sm font-medium text-[#117864] hover:text-[#0e6150] flex items-center space-x-1"><i class="fa-solid fa-floppy-disk"></i><span>保存设置</span></button></div></div></div></section><section class="space-y-6"><div class="bg-white rounded-xl shadow-sm border border-gray-100 p-6"><div class="flex items-center space-x-2 mb-4 border-b border-gray-100 pb-4"><i class="fa-solid fa-magnifying-glass text-[#117864] text-lg"></i><h3 class="text-lg font-semibold text-gray-800">资料检索</h3></div><div class="space-y-2"><p class="text-sm font-medium text-gray-900">当前模式：本地关键词检索</p><p class="text-xs text-gray-500">第一版默认使用本地关键词检索查找原文出处，无需额外配置。</p></div></div><div class="bg-white rounded-xl shadow-sm border border-gray-100 overflow-hidden"><button class="w-full flex items-center justify-between p-6 hover:bg-gray-50 transition-colors"><div class="flex items-center space-x-2"><i class="fa-solid fa-microchip text-gray-400 text-lg"></i><div class="text-left"><h3 class="text-lg font-semibold text-gray-800">高级设置：资料检索增强</h3><p class="text-xs text-gray-500 font-normal">资料较长、概念复杂或检索不准时，可以开启语义检索。</p></div></div><div class="flex items-center text-[#117864] text-sm font-medium"><span>展开设置</span><i class="fa-solid fa-plus ml-2"></i></div></button><div class="px-6 pb-6 space-y-6 border-t border-gray-50 pt-6"><div class="flex items-center justify-between"><div><h4 class="text-sm font-medium text-gray-900">开启语义检索</h4><p class="text-xs text-gray-500">使用 AI 模型理解语义，提升检索准确度</p></div><button class="bg-gray-200 relative inline-flex h-6 w-11 flex-shrink-0 cursor-pointer rounded-full border-2 border-transparent transition-colors duration-200 ease-in-out focus:outline-none" role="switch" type="button"><span class="translate-x-0 pointer-events-none inline-block h-5 w-5 transform rounded-full bg-white shadow ring-0 transition duration-200 ease-in-out"></span></button></div><div class="grid grid-cols-1 gap-5"><div><label class="block text-sm font-medium text-gray-700 mb-1">检索模型提供方</label><select class="block w-full rounded-md border-gray-300 shadow-sm focus:border-[#117864] focus:ring-[#117864] sm:text-sm"><option>阿里云百炼 text-embedding-v4</option><option>火山方舟 Doubao-embedding</option><option>本地 BGE-M3</option></select></div><div><label class="block text-sm font-medium text-gray-700 mb-1">API 地址</label><input class="block w-full rounded-md border-gray-300 shadow-sm focus:border-[#117864] focus:ring-[#117864] sm:text-sm" type="text"/></div><div><label class="block text-sm font-medium text-gray-700 mb-1">API 密钥</label><input class="block w-full rounded-md border-gray-300 shadow-sm focus:border-[#117864] focus:ring-[#117864] sm:text-sm" type="password"/></div><div><label class="block text-sm font-medium text-gray-700 mb-1">检索模型名称</label><input class="block w-full rounded-md border-gray-300 shadow-sm focus:border-[#117864] focus:ring-[#117864] sm:text-sm" type="text"/></div><div class="space-y-4 pt-2"><div><div class="flex justify-between items-center mb-1"><label class="block text-sm font-medium text-gray-700">检索数量上限 (top_k)</label><span class="text-sm font-bold text-[#117864]">5</span></div><input class="w-full h-1.5 bg-blue-100 rounded-lg appearance-none cursor-pointer accent-[#117864]" max="20" min="1" type="range" value="5"/></div><div class="grid grid-cols-2 gap-4"><div><label class="block text-sm font-medium text-gray-700 mb-1">分片大小 (chunk size)</label><input class="block w-full rounded-md border-gray-300 shadow-sm focus:border-[#117864] focus:ring-[#117864] sm:text-sm" type="number" value="1000"/></div><div><label class="block text-sm font-medium text-gray-700 mb-1">分片重叠 (chunk overlap)</label><input class="block w-full rounded-md border-gray-300 shadow-sm focus:border-[#117864] focus:ring-[#117864] sm:text-sm" type="number" value="200"/></div></div></div></div><p class="text-xs text-gray-500 bg-gray-50 p-3 rounded-md">开启后可能需要额外 API Key，并产生少量调用费用。普通用户可保持关闭。</p></div></div></section>
+<!-- END: Section 1 - Model Settings -->
+<!-- BEGIN: Section 2 - Document Settings -->
+<section class="bg-white rounded-xl shadow-sm border border-gray-100 p-6" data-purpose="document-settings-card">
+<div class="flex items-center space-x-2 mb-6 border-b border-gray-100 pb-4">
+<i class="fa-regular fa-file-lines text-[#117864] text-lg"></i>
+<h3 class="text-lg font-semibold text-gray-800">文档设置</h3>
+</div>
+<div class="space-y-5">
+<div>
+<label class="block text-sm font-medium text-gray-700 mb-1">文档存储位置</label>
+<div class="flex mt-1">
+<input class="block w-full rounded-none rounded-l-md border-gray-300 shadow-sm focus:border-[#117864] focus:ring-[#117864] sm:text-sm bg-blue-50 text-gray-600" readonly="" type="text" value="~/Documents/ZhiFan_Studio/Files"/>
+<button class="relative -ml-px inline-flex items-center space-x-2 rounded-r-md border border-gray-300 bg-gray-50 px-4 py-2 text-sm font-medium text-gray-700 hover:bg-gray-100 focus:border-[#117864] focus:outline-none focus:ring-1 focus:ring-[#117864]" type="button">
+                    浏览
+                  </button>
+</div>
+</div>
+<div>
+<label class="block text-sm font-medium text-gray-700 mb-1">本地索引存储位置</label>
+<div class="flex mt-1">
+<input class="block w-full rounded-none rounded-l-md border-gray-300 shadow-sm focus:border-[#117864] focus:ring-[#117864] sm:text-sm bg-gray-50 text-gray-600" readonly="" type="text" value="~/Documents/ZhiFan_Studio/VectorDB"/>
+<button class="relative -ml-px inline-flex items-center space-x-2 rounded-r-md border border-gray-300 bg-gray-50 px-4 py-2 text-sm font-medium text-gray-700 hover:bg-gray-100 focus:border-[#117864] focus:outline-none focus:ring-1 focus:ring-[#117864]" type="button">
+                    浏览
+                  </button>
+</div>
+</div>
+<div class="flex items-center justify-between pt-2">
+<div>
+<h4 class="text-sm font-medium text-gray-900">自动提取元数据</h4>
+<p class="text-xs text-gray-500">导入PDF时自动解析标题、作者等信息</p>
+</div>
+<!-- Toggle switch -->
+<button aria-checked="true" class="bg-[#117864] relative inline-flex h-6 w-11 flex-shrink-0 cursor-pointer rounded-full border-2 border-transparent transition-colors duration-200 ease-in-out focus:outline-none focus:ring-2 focus:ring-[#117864] focus:ring-offset-2" role="switch" type="button">
+<span class="translate-x-5 pointer-events-none inline-block h-5 w-5 transform rounded-full bg-white shadow ring-0 transition duration-200 ease-in-out"></span>
+</button>
+</div>
+</div>
+</section>
+<!-- END: Section 2 - Document Settings -->
+<!-- BEGIN: Section 3 - Retrieval Settings -->
+<!-- END: Section 3 - Retrieval Settings -->
+</div>
+<!-- Footer / Action Area -->
+<div class="mt-8 flex justify-end pb-8">
+<button class="bg-[#117864] hover:bg-[#0e6150] text-white px-6 py-2.5 rounded-md flex items-center space-x-2 font-medium shadow-sm transition-colors">
+<i class="fa-solid fa-floppy-disk"></i>
+<span>保存所有设置</span>
+</button>
+</div>
+</div>
+</div>
+<!-- END: Scrollable Settings Content -->
+</main>
+<!-- END: Main Content Area -->
+</body></html>

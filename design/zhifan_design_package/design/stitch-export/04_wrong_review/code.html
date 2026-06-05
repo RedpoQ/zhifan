@@ -1,0 +1,258 @@
+<!DOCTYPE html>
+
+<html lang="zh-CN"><head>
+<meta charset="utf-8"/>
+<meta content="width=device-width, initial-scale=1.0" name="viewport"/>
+<title>知返 / Local Knowledge Studio - 错题复习</title>
+<script src="https://cdn.tailwindcss.com?plugins=forms,container-queries"></script>
+<link href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.0.0/css/all.min.css" rel="stylesheet"/>
+<script>
+    tailwind.config = {
+      theme: {
+        extend: {
+          colors: {
+            'zf-bg': '#f4f2ee',
+            'zf-sidebar': '#ffffff',
+            'zf-primary': '#117b70',
+            'zf-primary-hover': '#0e665d',
+            'zf-text-main': '#333333',
+            'zf-text-muted': '#666666',
+            'zf-danger-bg': '#fef2f2',
+            'zf-danger-border': '#f87171',
+            'zf-danger-text': '#ef4444',
+            'zf-success-bg': '#f0fdf4',
+            'zf-success-border': '#34d399',
+            'zf-success-text': '#10b981',
+            'zf-card': '#ffffff',
+            'zf-explanation-bg': '#ecfdf5',
+          },
+          fontFamily: {
+            sans: ['system-ui', '-apple-system', 'BlinkMacSystemFont', 'Segoe UI', 'Roboto', 'Helvetica Neue', 'Arial', 'sans-serif'],
+          }
+        }
+      }
+    }
+  </script>
+<style data-purpose="custom-utilities">
+    /* Custom scrollbar for better appearance */
+    ::-webkit-scrollbar {
+      width: 6px;
+      height: 6px;
+    }
+    ::-webkit-scrollbar-track {
+      background: transparent;
+    }
+    ::-webkit-scrollbar-thumb {
+      background: #e5e7eb;
+      border-radius: 3px;
+    }
+    ::-webkit-scrollbar-thumb:hover {
+      background: #d1d5db;
+    }
+    
+    .nav-item-active {
+      background-color: #eff6ff;
+      border-left: 3px solid #3b82f6;
+    }
+    
+    .choice-card-wrong {
+      border: 2px solid #ef4444;
+      background-color: #fef2f2;
+    }
+    
+    .choice-card-correct {
+      border: 2px solid #10b981;
+      background-color: #f0fdf4;
+    }
+    
+    .choice-card-default {
+      border: 1px solid #e5e7eb;
+      background-color: #ffffff;
+    }
+  </style>
+</head>
+<body class="bg-zf-bg font-sans text-zf-text-main h-screen flex overflow-hidden">
+<!-- BEGIN: LeftSidebar -->
+<aside class="w-64 bg-zf-sidebar h-full flex flex-col border-r border-gray-200 shrink-0">
+<!-- Logo & Title -->
+<div class="p-6 flex items-center gap-3">
+<div class="w-8 h-8 bg-zf-primary rounded flex items-center justify-center text-white font-bold">
+<i class="fa-solid fa-book-open"></i>
+</div>
+<div>
+<h1 class="font-bold text-lg leading-tight">知返</h1>
+<p class="text-xs text-zf-text-muted">Local Knowledge Studio</p>
+</div>
+</div>
+<!-- Upload Button -->
+<div class="px-6 mb-6">
+<button class="w-full bg-zf-primary hover:bg-zf-primary-hover text-white py-2 px-4 rounded flex items-center justify-center gap-2 transition-colors">
+<i class="fa-solid fa-upload"></i>
+<span>上传 PDF</span>
+</button>
+</div>
+<!-- Navigation Links -->
+<nav class="flex-1 overflow-y-auto px-2">
+<a class="flex items-center gap-3 px-4 py-3 text-zf-text-muted hover:bg-gray-50 rounded-lg mb-1 transition-colors" href="#">
+<i class="fa-regular fa-folder w-5 text-center"></i>
+<span>全部资料</span>
+</a>
+<a class="flex items-center gap-3 px-4 py-3 text-zf-text-muted hover:bg-gray-50 rounded-lg mb-1 transition-colors" href="#">
+<i class="fa-solid fa-clock-rotate-left w-5 text-center"></i>
+<span>最近学习</span>
+</a>
+<!-- Active Item -->
+<a class="flex items-center gap-3 px-4 py-3 text-zf-text-main nav-item-active rounded-lg mb-1 transition-colors" href="#">
+<i class="fa-solid fa-xmark w-5 text-center"></i>
+<span class="font-medium">错题本</span>
+</a>
+<a class="flex items-center gap-3 px-4 py-3 text-zf-text-muted hover:bg-gray-50 rounded-lg mb-1 transition-colors" href="#">
+<i class="fa-solid fa-box-archive w-5 text-center"></i>
+<span>本地归档</span>
+</a>
+</nav>
+<!-- Bottom Actions -->
+<div class="p-4 border-t border-gray-100">
+<a class="flex items-center gap-3 px-2 py-2 text-sm text-zf-text-muted hover:text-zf-text-main transition-colors" href="#">
+<i class="fa-regular fa-circle-question w-5 text-center"></i>
+<span>帮助</span>
+</a>
+<a class="flex items-center gap-3 px-2 py-2 text-sm text-zf-text-muted hover:text-zf-text-main transition-colors" href="#">
+<i class="fa-solid fa-cloud-arrow-down w-5 text-center"></i>
+<span>存储位置</span>
+</a>
+</div>
+</aside>
+<!-- END: LeftSidebar -->
+<!-- BEGIN: MainContentArea -->
+<main class="flex-1 overflow-y-auto p-8 relative">
+<!-- Top Header Navigation -->
+<header class="flex items-center gap-4 mb-8">
+<a class="flex items-center gap-2 text-zf-text-muted hover:text-zf-text-main transition-colors" href="#">
+<i class="fa-solid fa-arrow-left"></i>
+<span>返回错题本</span>
+</a>
+<span class="text-gray-300">|</span>
+<span class="bg-red-100 text-red-600 text-xs px-2 py-1 rounded">错题复习</span>
+</header>
+<!-- Question Container -->
+<div class="max-w-3xl mx-auto flex flex-col gap-6 pb-24">
+<!-- Question Card -->
+<div class="bg-zf-card rounded-2xl p-8 shadow-sm">
+<div class="flex gap-4 mb-8">
+<span class="text-2xl font-bold text-zf-primary mt-1">Q.</span>
+<h2 class="text-2xl font-bold leading-snug">在设计系统架构时，微服务 ( Microservices ) 相比单体应用 ( Monolithic ) 的主要优势是什么？</h2>
+</div>
+<!-- Options List -->
+<div class="flex flex-col gap-4">
+<!-- Option A (Wrong Selection) -->
+<div class="choice-card-wrong p-4 rounded-xl flex gap-4 items-start relative">
+<div class="absolute left-0 top-0 bottom-0 w-1 bg-ef4444 rounded-l-xl"></div>
+<div class="mt-1 flex-shrink-0 w-6 h-6 rounded-full bg-red-500 text-white flex items-center justify-center text-sm">
+<i class="fa-solid fa-xmark"></i>
+</div>
+<div class="flex-1">
+<p class="text-red-600">A. 降低了系统的整体复杂度，使得部署和维护更加简单直接。</p>
+<span class="inline-block mt-2 bg-red-200 text-red-700 text-xs px-2 py-0.5 rounded">你的选择</span>
+</div>
+</div>
+<!-- Option B (Correct Answer) -->
+<div class="choice-card-correct p-4 rounded-xl flex gap-4 items-start relative">
+<div class="absolute left-0 top-0 bottom-0 w-1 bg-10b981 rounded-l-xl"></div>
+<div class="mt-1 flex-shrink-0 w-6 h-6 rounded-full bg-green-500 text-white flex items-center justify-center text-sm">
+<i class="fa-solid fa-check"></i>
+</div>
+<div class="flex-1">
+<p class="text-green-700">B. 提高了系统的可扩展性和独立部署能力，允许不同团队并行开发。</p>
+<span class="inline-block mt-2 bg-green-200 text-green-800 text-xs px-2 py-0.5 rounded">正确答案</span>
+</div>
+</div>
+<!-- Option C -->
+<div class="choice-card-default p-4 rounded-xl flex gap-4 items-center">
+<div class="w-6 h-6 rounded-full border border-gray-300 flex items-center justify-center text-sm text-gray-500">
+              C
+            </div>
+<p>消除了服务间通信的网络延迟问题。</p>
+</div>
+<!-- Option D -->
+<div class="choice-card-default p-4 rounded-xl flex gap-4 items-center">
+<div class="w-6 h-6 rounded-full border border-gray-300 flex items-center justify-center text-sm text-gray-500">
+              D
+            </div>
+<p>强制所有服务使用相同的编程语言和技术栈。</p>
+</div>
+</div>
+</div>
+<!-- Explanation Card -->
+<div class="bg-zf-explanation-bg rounded-2xl p-8 shadow-sm relative overflow-hidden border border-green-100">
+<div class="absolute left-0 top-0 bottom-0 w-1 bg-zf-primary"></div>
+<div class="flex items-center gap-2 mb-4 text-zf-primary font-bold">
+<i class="fa-regular fa-lightbulb"></i>
+<h3>原理解析</h3>
+</div>
+<div class="space-y-4 text-sm leading-relaxed text-gray-700">
+<p>微服务架构并不能“降低整体复杂度”，相反，它往往会引入分布式系统的复杂性（如网络延迟、数据一致性、服务发现等）。因此选项A是错误的。</p>
+<p>其核心优势在于<strong class="font-bold text-gray-900">解耦</strong>：将大型单体应用拆分为小型、独立的服务，使得各个服务可以独立扩展（Scalability）、独立部署（Independent Deployment），并允许不同团队使用最适合的技术栈并行开发（选项B正确，选项D错误）。</p>
+</div>
+</div>
+</div>
+<!-- Fixed Footer Action -->
+<div class="fixed bottom-8 right-[360px] z-10">
+<button class="bg-zf-primary hover:bg-zf-primary-hover text-white px-8 py-3 rounded-lg shadow-lg flex items-center gap-2 transition-transform hover:-translate-y-0.5">
+<span>下一题</span>
+<i class="fa-solid fa-arrow-right"></i>
+</button>
+</div>
+</main>
+<!-- END: MainContentArea -->
+<!-- BEGIN: RightSidebarContext -->
+<aside class="w-[320px] bg-transparent h-full flex flex-col shrink-0 p-6 overflow-y-auto border-l border-gray-200/50">
+<div class="flex flex-col gap-6">
+<!-- Source Context Card -->
+<div class="bg-zf-card rounded-2xl p-6 shadow-sm">
+<div class="flex items-center gap-2 mb-4 font-bold border-b border-gray-100 pb-3">
+<i class="fa-solid fa-book-bookmark text-zf-primary"></i>
+<h3>原文出处</h3>
+</div>
+<div class="mb-4">
+<span class="text-xs text-gray-400 font-semibold tracking-wider uppercase block mb-1">文档名称</span>
+<p class="text-sm font-medium text-gray-800">《分布式系统设计原理》- 第四章：微服务架构模式</p>
+</div>
+<div class="bg-gray-50 rounded-lg p-4 text-sm text-gray-600 italic mb-4 border border-gray-100">
+          "...微服务的主要挑战在于治理，但其带来的独立部署能力是现代云原生应用不可或缺的..."
+        </div>
+<button class="w-full bg-white border border-zf-primary text-zf-primary hover:bg-teal-50 py-2 rounded flex items-center justify-center gap-2 transition-colors text-sm">
+<span>在阅读器中打开</span>
+<i class="fa-solid fa-arrow-up-right-from-square"></i>
+</button>
+</div>
+<!-- Study Suggestion Card -->
+<div class="bg-zf-card rounded-2xl p-6 shadow-sm">
+<div class="flex items-center gap-2 mb-4 font-bold border-b border-gray-100 pb-3">
+<i class="fa-solid fa-bullseye text-red-500"></i>
+<h3>复习建议</h3>
+</div>
+<div class="mb-6">
+<div class="flex gap-2 items-start mb-2">
+<i class="fa-solid fa-exclamation text-red-500 mt-1 text-sm"></i>
+<div>
+<h4 class="text-sm font-bold text-gray-800">核心概念混淆</h4>
+<p class="text-xs text-gray-600 mt-1 leading-relaxed">你似乎将微服务的“业务解耦”与“系统复杂度降低”混淆。建议复习单体架构与微服务的对比图表。</p>
+</div>
+</div>
+</div>
+<div>
+<div class="flex gap-2 items-center mb-3 text-sm font-bold text-gray-800">
+<i class="fa-solid fa-link text-zf-primary"></i>
+<h4>相关考点</h4>
+</div>
+<div class="flex flex-wrap gap-2 pl-6">
+<span class="bg-blue-50 text-blue-600 text-xs px-2 py-1 rounded">CAP定理</span>
+<span class="bg-blue-50 text-blue-600 text-xs px-2 py-1 rounded">服务发现</span>
+</div>
+</div>
+</div>
+</div>
+</aside>
+<!-- END: RightSidebarContext -->
+</body></html>

@@ -1,0 +1,52 @@
+# dependencies
+node_modules/
+.pnpm-store/
+
+# frontend build
+dist/
+build/
+.vite/
+
+# env
+.env
+.env.local
+.env.*.local
+
+# python
+__pycache__/
+*.pyc
+.venv/
+venv/
+.pytest_cache/
+
+# data
+data/documents/*
+data/index/*
+data/wrong_questions/*
+!data/documents/.gitkeep
+!data/index/.gitkeep
+!data/wrong_questions/.gitkeep
+
+# temporary
+tmp/
+.cache/
+
+# logs
+*.log
+npm-debug.log*
+yarn-debug.log*
+yarn-error.log*
+pnpm-debug.log*
+
+# OS
+.DS_Store
+Thumbs.db
+
+# editor
+.vscode/
+.idea/
+
+# package managers
+package-lock.json
+pnpm-lock.yaml
+yarn.lock

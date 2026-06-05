@@ -1,0 +1,201 @@
+<!DOCTYPE html>
+
+<html lang="zh-CN"><head>
+<meta charset="utf-8"/>
+<meta content="width=device-width, initial-scale=1.0" name="viewport"/>
+<title>知返 - Local Knowledge Studio</title>
+<script src="https://cdn.tailwindcss.com?plugins=forms,container-queries"></script>
+<style data-purpose="custom-styles">
+    @import url('https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap');
+    
+    body {
+      font-family: 'Inter', -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif, "Apple Color Emoji", "Segoe UI Emoji", "Segoe UI Symbol";
+      background-color: #f9fafb;
+    }
+
+    .sidebar-active {
+      background-color: #f0f7ff;
+      border-left: 4px solid #0f766e;
+      color: #111827;
+      font-weight: 600;
+    }
+
+    .nav-link-active {
+      border-bottom: 2px solid #0f766e;
+      color: #0f766e;
+      font-weight: 600;
+    }
+
+    .ai-bg {
+      background-color: #eef2ff;
+    }
+    
+    .citation-bg {
+      background-color: #d1fae5;
+    }
+  </style>
+</head>
+<body class="h-screen flex overflow-hidden bg-[#fafafa]">
+<!-- BEGIN: Left Sidebar -->
+<aside class="w-64 bg-white border-r border-gray-200 flex flex-col justify-between" data-purpose="left-sidebar">
+<div>
+<!-- Logo Area -->
+<div class="h-16 flex items-center px-6 border-b border-transparent">
+<div class="flex items-center gap-3">
+<div class="w-8 h-8 bg-[#0f766e] rounded flex items-center justify-center text-white font-bold text-lg">
+<svg class="w-5 h-5" fill="none" stroke="currentColor" viewbox="0 0 24 24" xmlns="http://www.w3.org/2000/svg"><path d="M12 6.253v13m0-13C10.832 5.477 9.246 5 7.5 5S4.168 5.477 3 6.253v13C4.168 18.477 5.754 18 7.5 18s3.332.477 4.5 1.253m0-13C13.168 5.477 14.754 5 16.5 5c1.747 0 3.332.477 4.5 1.253v13C19.832 18.477 18.247 18 16.5 18c-1.746 0-3.332.477-4.5 1.253" stroke-linecap="round" stroke-linejoin="round" stroke-width="2"></path></svg>
+</div>
+<div>
+<h1 class="text-[#0f766e] font-bold text-xl leading-tight">知返</h1>
+<p class="text-gray-500 text-xs font-medium">Local Knowledge Studio</p>
+</div>
+</div>
+</div>
+<!-- Upload Button -->
+<div class="px-4 mt-6 mb-4">
+<button class="w-full bg-[#0f766e] hover:bg-[#0d6b63] text-white font-medium py-2.5 px-4 rounded-md flex items-center justify-center gap-2 transition-colors">
+<svg class="w-5 h-5" fill="none" stroke="currentColor" viewbox="0 0 24 24" xmlns="http://www.w3.org/2000/svg"><path d="M12 4v16m8-8H4" stroke-linecap="round" stroke-linejoin="round" stroke-width="2"></path></svg>
+          上传 PDF
+        </button>
+</div>
+<!-- Sidebar Navigation -->
+<nav class="mt-2 flex flex-col gap-1">
+<a class="flex items-center gap-3 px-6 py-3 text-gray-700 hover:bg-gray-50 transition-colors" href="#">
+<svg class="w-5 h-5 text-gray-500" fill="none" stroke="currentColor" viewbox="0 0 24 24" xmlns="http://www.w3.org/2000/svg"><path d="M3 7v10a2 2 0 002 2h14a2 2 0 002-2V9a2 2 0 00-2-2h-6l-2-2H5a2 2 0 00-2 2z" stroke-linecap="round" stroke-linejoin="round" stroke-width="2"></path></svg>
+          全部资料
+        </a>
+<a class="flex items-center gap-3 px-6 py-3 sidebar-active transition-colors" href="#">
+<svg class="w-5 h-5 text-[#0f766e]" fill="none" stroke="currentColor" viewbox="0 0 24 24" xmlns="http://www.w3.org/2000/svg"><path d="M12 8v4l3 3m6-3a9 9 0 11-18 0 9 9 0 0118 0z" stroke-linecap="round" stroke-linejoin="round" stroke-width="2"></path></svg>
+          最近学习
+        </a>
+<a class="flex items-center gap-3 px-6 py-3 text-gray-700 hover:bg-gray-50 transition-colors" href="#">
+<svg class="w-5 h-5 text-gray-500" fill="none" stroke="currentColor" viewbox="0 0 24 24" xmlns="http://www.w3.org/2000/svg"><path d="M5 8h14M5 8a2 2 0 110-4h14a2 2 0 110 4M5 8v10a2 2 0 002 2h10a2 2 0 002-2V8m-9 4h4" stroke-linecap="round" stroke-linejoin="round" stroke-width="2"></path></svg>
+          本地归档
+        </a>
+</nav>
+</div>
+<!-- Bottom Sidebar Links -->
+<div class="border-t border-gray-200 py-4">
+<a class="flex items-center gap-3 px-6 py-3 text-gray-700 hover:bg-gray-50 transition-colors" href="#">
+<svg class="w-5 h-5 text-gray-500" fill="none" stroke="currentColor" viewbox="0 0 24 24" xmlns="http://www.w3.org/2000/svg"><path d="M8.228 9c.549-1.165 2.03-2 3.772-2 2.21 0 4 1.343 4 3 0 1.4-1.278 2.575-3.006 2.907-.542.104-.994.54-.994 1.093m0 3h.01M21 12a9 9 0 11-18 0 9 9 0 0118 0z" stroke-linecap="round" stroke-linejoin="round" stroke-width="2"></path></svg>
+        帮助
+      </a>
+<a class="flex items-center gap-3 px-6 py-3 text-gray-700 hover:bg-gray-50 transition-colors" href="#">
+<svg class="w-5 h-5 text-gray-500" fill="none" stroke="currentColor" viewbox="0 0 24 24" xmlns="http://www.w3.org/2000/svg"><path d="M3 15a4 4 0 004 4h9a5 5 0 10-.1-9.999 5.002 5.002 0 10-9.78 2.096A4.001 4.001 0 003 15z" stroke-linecap="round" stroke-linejoin="round" stroke-width="2"></path></svg>
+        存储位置
+      </a>
+</div>
+</aside>
+<!-- END: Left Sidebar -->
+<!-- BEGIN: Main Content Area -->
+<main class="flex-1 flex flex-col min-w-0 bg-[#fafafa]">
+<!-- BEGIN: Top Navigation -->
+<header class="h-16 border-b border-gray-200 bg-white flex items-center px-8 justify-between shrink-0" data-purpose="top-navigation">
+<nav class="flex gap-8 h-full">
+<a class="flex items-center h-full text-sm nav-link-active" href="#">工作区</a>
+<a class="flex items-center h-full text-sm text-gray-600 hover:text-gray-900 font-medium" href="#">错题本</a>
+<a class="flex items-center h-full text-sm text-gray-600 hover:text-gray-900 font-medium" href="#">设置</a>
+</nav>
+<!-- Accounts/Notifications removed as requested -->
+</header>
+<!-- END: Top Navigation -->
+<!-- BEGIN: Workspace Area -->
+<div class="flex-1 flex overflow-hidden">
+<!-- Central Chat Area -->
+<div class="flex-1 flex flex-col max-w-4xl mx-auto w-full border-r border-gray-200 bg-white">
+<!-- Chat History -->
+<div class="flex-1 overflow-y-auto p-8 flex flex-col gap-6">
+<!-- User Question -->
+<div class="ai-bg p-6 rounded-2xl rounded-tl-sm text-gray-800 text-[15px] leading-relaxed self-start max-w-[85%]">
+            请基于《深度学习入门：基于Python的理论与实现》第四章的内容，解释一下什么是损失函数，并举例说明。
+          </div>
+<!-- AI Answer Card -->
+<div class="border border-gray-100 shadow-[0_2px_12px_rgba(0,0,0,0.04)] rounded-2xl p-6 bg-white flex flex-col gap-4">
+<!-- AI Header -->
+<div class="flex items-center gap-2 text-[#0f766e] font-medium text-sm">
+<svg class="w-5 h-5" fill="none" stroke="currentColor" viewbox="0 0 24 24" xmlns="http://www.w3.org/2000/svg"><path d="M9.663 17h4.673M12 3v1m6.364 1.636l-.707.707M21 12h-1M4 12H3m3.343-5.657l-.707-.707m2.828 9.9a5 5 0 117.072 0l-.548.547A3.374 3.374 0 0014 18.469V19a2 2 0 11-4 0v-.531c0-.895-.356-1.754-.988-2.386l-.548-.547z" stroke-linecap="round" stroke-linejoin="round" stroke-width="2"></path></svg>
+              知返 AI 解析
+            </div>
+<!-- Answer Content -->
+<div class="text-[15px] text-gray-700 leading-relaxed space-y-4">
+<p>在神经网络的学习中，我们使用**损失函数（Loss Function）**来作为衡量网络性能的“恶劣程度”的指标，或者说是当前神经网络对监督数据在多大程度上不拟合的指标。</p>
+<!-- Highlighted Citation Block -->
+<div class="citation-bg p-4 rounded-lg text-gray-800 flex flex-wrap gap-1 items-baseline border border-[#a7f3d0]">
+                损失函数是表示神经网络性能的“恶劣程度”的指标，即当前的神经网络对监督数据在多大程度上不拟合，在多大程度上不一致。
+                <span class="inline-flex items-center justify-center w-4 h-4 bg-[#bae6fd] text-[#0369a1] text-[10px] font-bold rounded cursor-pointer self-center ml-1">1</span>
+</div>
+<p>常用的损失函数有两个例子：</p>
+<ul class="list-disc pl-5 space-y-2">
+<li>
+<span class="font-semibold text-gray-900">均方误差（Mean Squared Error, MSE）：</span>计算各个元素输出与正确解标签差的平方和。通常用于回归问题。
+                </li>
+<li class="relative">
+<span class="font-semibold text-gray-900">交叉熵误差（Cross Entropy Error）：</span>实际上只计算对应正确解标签的输出的自然对数。通常用于分类问题。
+                  <span class="inline-flex items-center justify-center w-4 h-4 bg-[#bae6fd] text-[#0369a1] text-[10px] font-bold rounded cursor-pointer ml-1 relative -top-0.5">2</span>
+</li>
+</ul>
+</div>
+<!-- Card Actions -->
+<div class="flex items-center justify-between pt-4 border-t border-gray-100 mt-2">
+<div class="flex gap-4 text-gray-400">
+<button class="hover:text-gray-600 transition-colors">
+<svg class="w-5 h-5" fill="none" stroke="currentColor" viewbox="0 0 24 24" xmlns="http://www.w3.org/2000/svg"><path d="M14 10h4.764a2 2 0 011.789 2.894l-3.5 7A2 2 0 0115.263 21h-4.017c-.163 0-.326-.02-.485-.06L7 20m7-10V5a2 2 0 00-2-2h-.095c-.5 0-.905.405-.905.905 0 .714-.211 1.412-.608 2.006L7 11v9m7-10h-2M7 20H5a2 2 0 01-2-2v-6a2 2 0 012-2h2.514" stroke-linecap="round" stroke-linejoin="round" stroke-width="2"></path></svg>
+</button>
+<button class="hover:text-gray-600 transition-colors">
+<svg class="w-5 h-5" fill="none" stroke="currentColor" viewbox="0 0 24 24" xmlns="http://www.w3.org/2000/svg"><path d="M8 16H6a2 2 0 01-2-2V6a2 2 0 012-2h8a2 2 0 012 2v2m-6 12h8a2 2 0 002-2v-8a2 2 0 00-2-2h-8a2 2 0 00-2 2v8a2 2 0 002 2z" stroke-linecap="round" stroke-linejoin="round" stroke-width="2"></path></svg>
+</button>
+</div>
+<button class="bg-[#0f766e] hover:bg-[#0d6b63] text-white text-sm py-2 px-4 rounded flex items-center gap-2 transition-colors">
+<svg class="w-4 h-4" fill="none" stroke="currentColor" viewbox="0 0 24 24" xmlns="http://www.w3.org/2000/svg"><path d="M8.228 9c.549-1.165 2.03-2 3.772-2 2.21 0 4 1.343 4 3 0 1.4-1.278 2.575-3.006 2.907-.542.104-.994.54-.994 1.093m0 3h.01M21 12a9 9 0 11-18 0 9 9 0 0118 0z" stroke-linecap="round" stroke-linejoin="round" stroke-width="2"></path></svg>
+                生成一道单选题
+              </button>
+</div>
+</div>
+</div>
+<!-- Input Area -->
+<div class="p-6 border-t border-gray-100 bg-[#fafafa]">
+<div class="relative bg-white border border-gray-300 rounded-lg shadow-sm">
+<input class="w-full pl-4 pr-12 py-3.5 rounded-lg focus:outline-none focus:ring-2 focus:ring-[#0f766e] focus:border-transparent border-none" placeholder="继续追问或输入新的问题..." type="text"/>
+<button class="absolute right-3 top-1/2 -translate-y-1/2 text-[#0f766e] hover:text-[#0d6b63] p-1">
+<svg class="w-6 h-6 transform rotate-45" fill="none" stroke="currentColor" viewbox="0 0 24 24" xmlns="http://www.w3.org/2000/svg"><path d="M12 19l9 2-9-18-9 18 9-2zm0 0v-8" stroke-linecap="round" stroke-linejoin="round" stroke-width="2"></path></svg>
+</button>
+</div>
+</div>
+</div>
+<!-- BEGIN: Right Sidebar (Citations) -->
+<aside class="w-80 bg-[#f8fafc] flex flex-col border-l border-gray-200" data-purpose="right-sidebar">
+<div class="p-5 border-b border-gray-200 flex items-center gap-2 text-gray-800 font-semibold bg-white">
+<svg class="w-5 h-5 text-[#0f766e]" fill="none" stroke="currentColor" viewbox="0 0 24 24" xmlns="http://www.w3.org/2000/svg"><path d="M12 6.253v13m0-13C10.832 5.477 9.246 5 7.5 5S4.168 5.477 3 6.253v13C4.168 18.477 5.754 18 7.5 18s3.332.477 4.5 1.253m0-13C13.168 5.477 14.754 5 16.5 5c1.747 0 3.332.477 4.5 1.253v13C19.832 18.477 18.247 18 16.5 18c-1.746 0-3.332.477-4.5 1.253" stroke-linecap="round" stroke-linejoin="round" stroke-width="2"></path></svg>
+          原文出处
+        </div>
+<div class="flex-1 overflow-y-auto p-4 space-y-4">
+<!-- Citation 1 -->
+<div class="bg-white p-4 rounded-xl shadow-sm border border-gray-100 hover:shadow-md transition-shadow cursor-pointer">
+<div class="flex justify-between items-start mb-2">
+<span class="inline-flex items-center justify-center w-5 h-5 bg-[#0f766e] text-white text-xs font-bold rounded-sm">1</span>
+<span class="text-xs text-gray-500 font-medium">P.87</span>
+</div>
+<h4 class="font-bold text-gray-800 text-sm mb-1">《深度学习入门》第四章</h4>
+<p class="text-gray-600 text-xs leading-relaxed line-clamp-3">
+              神经网络的学习中的“指标”称为损失函数（loss function）。这个损失函数可以使用任意函数，但一般用均方误差和交叉...
+            </p>
+</div>
+<!-- Citation 2 -->
+<div class="bg-white p-4 rounded-xl shadow-sm border border-gray-100 hover:shadow-md transition-shadow cursor-pointer">
+<div class="flex justify-between items-start mb-2">
+<span class="inline-flex items-center justify-center w-5 h-5 bg-[#0f766e] text-white text-xs font-bold rounded-sm">2</span>
+<span class="text-xs text-gray-500 font-medium">P.89</span>
+</div>
+<h4 class="font-bold text-gray-800 text-sm mb-1">《深度学习入门》第四章</h4>
+<p class="text-gray-600 text-xs leading-relaxed line-clamp-4">
+              除了均方误差之外，交叉熵误差（cross entropy error）也经常被用作损失函数。这里，log表示以e为底数的自然对...
+            </p>
+</div>
+</div>
+</aside>
+<!-- END: Right Sidebar (Citations) -->
+</div>
+<!-- END: Workspace Area -->
+</main>
+<!-- END: Main Content Area -->
+</body></html>
