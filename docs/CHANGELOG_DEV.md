@@ -37,6 +37,10 @@
 - 新增 `/health`
 - 新增 pytest 健康检查
 - 当前未接真实 PDF / DeepSeek / SQLite
+- 新增 FastAPI mock API
+- 新增 `API_CONTRACT.md`
+- 新增 mock API 测试
+- 当前仍未接真实 PDF / DeepSeek / SQLite
 
 ### 下一步
 

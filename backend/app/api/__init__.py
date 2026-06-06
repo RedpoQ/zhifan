@@ -1,1 +1,1 @@
-"""API package placeholder for future route modules."""
+"""API package for backend route registration."""

@@ -1,4 +1,8 @@
 from fastapi import FastAPI
+from fastapi.middleware.cors import CORSMiddleware
+
+from app.api.router import api_router
+from app.models.schemas import HealthResponse
 
 APP_SERVICE_NAME = "zhifan-backend"
 APP_VERSION = "0.1-alpha"
@@ -9,11 +13,26 @@ app = FastAPI(
     description="Minimal FastAPI backend skeleton for Zhifan / Local Knowledge Studio.",
 )
 
+app.add_middleware(
+    CORSMiddleware,
+    allow_origins=[
+        "http://127.0.0.1:5173",
+        "http://localhost:5173",
+        "http://127.0.0.1:4173",
+        "http://localhost:4173",
+    ],
+    allow_credentials=True,
+    allow_methods=["*"],
+    allow_headers=["*"],
+)
 
-@app.get("/health")
-def health() -> dict[str, str]:
-    return {
-        "status": "ok",
-        "service": APP_SERVICE_NAME,
-        "version": APP_VERSION,
-    }
+app.include_router(api_router)
+
+
+@app.get("/health", response_model=HealthResponse)
+def health() -> HealthResponse:
+    return HealthResponse(
+        status="ok",
+        service=APP_SERVICE_NAME,
+        version=APP_VERSION,
+    )

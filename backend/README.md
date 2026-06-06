@@ -6,7 +6,7 @@
 
 FastAPI mock API 阶段。
 
-当前只提供最小应用入口和健康检查接口，不包含真实业务能力。
+当前提供最小应用入口、健康检查和一组 mock API，不包含真实业务能力。
 
 ## 安装命令
 
@@ -53,3 +53,26 @@ python -m venv .venv
   "version": "0.1-alpha"
 }
 ```
+
+## mock API 访问说明
+
+启动服务后，可直接访问以下 mock 接口：
+
+- `GET /api/documents/current`
+- `GET /api/sources/mock`
+- `GET /api/qa/mock`
+- `GET /api/quiz/mock`
+- `GET /api/wrong-questions/mock`
+- `GET /api/wrong-questions/{wrong_question_id}`
+- `GET /api/settings/mock`
+
+这些接口返回静态 JSON，用于与当前前端 `frontend/src/mock/` 中的数据结构对齐。
+
+## 本地开发跨域
+
+当前已允许以下前端开发地址访问：
+
+- `http://127.0.0.1:5173`
+- `http://localhost:5173`
+- `http://127.0.0.1:4173`
+- `http://localhost:4173`
