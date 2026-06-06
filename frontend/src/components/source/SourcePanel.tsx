@@ -1,13 +1,13 @@
-import type { MockSource } from '@/mock/sources'
 import { SourceCard } from '@/components/source/SourceCard'
 import { Button } from '@/components/ui/button'
 import { ArrowUpRight, FileText } from 'lucide-react'
+import type { SourceResponse } from '@/lib/api-types'
 
 type SourcePanelProps = {
   title?: string
   description?: string
   empty?: boolean
-  sources?: MockSource[]
+  sources?: SourceResponse[]
   showRelatedDocument?: boolean
 }
 

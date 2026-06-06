@@ -1,11 +1,11 @@
 import { Bot, Sparkles } from 'lucide-react'
 
 import { Button } from '@/components/ui/button'
-import type { MockQA } from '@/mock/qa'
 import { CitationMarker } from '@/components/source/CitationMarker'
+import type { QAViewData } from '@/lib/api-types'
 
 type AnswerCardProps = {
-  answer: Pick<MockQA, 'answerTitle' | 'answerLead' | 'answerHighlight' | 'answerDetails' | 'citations'>
+  answer: Pick<QAViewData, 'answerTitle' | 'answerLead' | 'answerHighlight' | 'answerDetails' | 'citations'>
 }
 
 export function AnswerCard({ answer }: AnswerCardProps) {
@@ -46,7 +46,7 @@ export function AnswerCard({ answer }: AnswerCardProps) {
       <div className="mt-8 flex items-center justify-between gap-4 border-t border-[var(--border)] pt-6">
         <div className="flex items-center gap-3 text-sm text-[var(--muted)]">
           <Sparkles className="h-4 w-4 text-[var(--primary)]" />
-          <span>当前结果来自静态演示数据。</span>
+          <span>当前结果来自本地 mock API。</span>
         </div>
         <Button type="button" className="gap-2">
           <Sparkles className="h-4 w-4" />

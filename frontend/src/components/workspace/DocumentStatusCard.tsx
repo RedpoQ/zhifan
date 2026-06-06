@@ -1,9 +1,9 @@
 import { Database, FileStack, ScanSearch } from 'lucide-react'
 
-import type { ProcessingDocument } from '@/mock/documents'
+import type { CurrentDocumentResponse } from '@/lib/api-types'
 
 type DocumentStatusCardProps = {
-  document: ProcessingDocument
+  document: CurrentDocumentResponse
 }
 
 const pipelineItems = [

@@ -2,10 +2,10 @@ import { PencilLine } from 'lucide-react'
 
 import { OptionCard } from '@/components/quiz/OptionCard'
 import { Button } from '@/components/ui/button'
-import type { MockQuiz } from '@/mock/quiz'
+import type { QuizResponse } from '@/lib/api-types'
 
 type QuizCardProps = {
-  quiz: MockQuiz
+  quiz: QuizResponse
 }
 
 export function QuizCard({ quiz }: QuizCardProps) {

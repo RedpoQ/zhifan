@@ -1,5 +1,5 @@
 import { cn } from '@/lib/utils'
-import type { QuizOption } from '@/mock/quiz'
+import type { QuizOption } from '@/lib/api-types'
 
 type OptionCardProps = {
   option: QuizOption

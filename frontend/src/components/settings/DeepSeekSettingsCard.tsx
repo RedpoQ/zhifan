@@ -1,15 +1,9 @@
 import { Cpu, KeyRound, Sparkles } from 'lucide-react'
 
-type DeepSeekSettings = {
-  apiBaseUrl: string
-  apiKey: string
-  defaultModel: string
-  qualityModel: string
-  thinkingMode: boolean
-}
+import type { SettingsResponse } from '@/lib/api-types'
 
 type DeepSeekSettingsCardProps = {
-  settings: DeepSeekSettings
+  settings: SettingsResponse['deepseek']
 }
 
 function maskSecret(secret: string) {
@@ -68,7 +62,7 @@ export function DeepSeekSettingsCard({ settings }: DeepSeekSettingsCardProps) {
           </div>
           <div>
             <FieldLabel label="高质量模型" />
-            <StaticField value={settings.qualityModel} />
+            <StaticField value={settings.highQualityModel} />
           </div>
         </div>
 

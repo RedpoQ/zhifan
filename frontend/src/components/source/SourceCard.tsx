@@ -1,11 +1,11 @@
 import { ArrowUpRight } from 'lucide-react'
 
 import { Button } from '@/components/ui/button'
-import type { MockSource } from '@/mock/sources'
+import type { SourceResponse } from '@/lib/api-types'
 
 type SourceCardProps = {
   index: number
-  source: MockSource
+  source: SourceResponse
 }
 
 export function SourceCard({ index, source }: SourceCardProps) {

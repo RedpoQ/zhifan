@@ -45,3 +45,10 @@
 ### 下一步
 
 - 进入 FastAPI mock API 阶段
+
+### TASK 011
+
+- 前端数据来源从本地 mock 文件切换到 FastAPI mock API
+- 新增前端 API client
+- 新增加载 / 错误状态
+- 当前仍未接真实 PDF / DeepSeek / SQLite

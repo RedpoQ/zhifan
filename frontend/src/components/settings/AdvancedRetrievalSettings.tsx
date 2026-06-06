@@ -1,10 +1,10 @@
 import { useState } from 'react'
 import { ChevronDown, ChevronUp, SlidersHorizontal } from 'lucide-react'
 
-import type { MockSettings } from '@/mock/settings'
+import type { SettingsResponse } from '@/lib/api-types'
 
 type AdvancedRetrievalSettingsProps = {
-  retrieval: MockSettings['retrieval']
+  retrieval: SettingsResponse['retrieval']['advancedRetrieval']
 }
 
 function maskSecret(secret: string) {

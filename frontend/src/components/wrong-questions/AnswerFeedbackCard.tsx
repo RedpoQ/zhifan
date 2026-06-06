@@ -1,6 +1,6 @@
 import { CircleCheckBig, CircleX, HelpCircle } from 'lucide-react'
 
-import type { QuizOption } from '@/mock/quiz'
+import type { QuizOption } from '@/lib/api-types'
 
 type WrongReviewData = {
   question: string

@@ -1,0 +1,104 @@
+export type DocumentStatus = 'processing' | 'ready'
+
+export type CurrentDocumentResponse = {
+  id: string
+  title: string
+  totalPages: number
+  parsedPages: number
+  chunkCount: number
+  status: DocumentStatus
+}
+
+export type SourceResponse = {
+  id: string
+  documentTitle: string
+  page: number
+  section?: string
+  excerpt: string
+}
+
+export type QaMockResponse = {
+  question: string
+  answer: string
+  citationIds: string[]
+}
+
+export type QuizOption = {
+  key: 'A' | 'B' | 'C' | 'D'
+  text: string
+}
+
+export type QuizResponse = {
+  id: string
+  title: string
+  description: string
+  progressText: string
+  question: string
+  options: QuizOption[]
+  selectedOption?: QuizOption['key']
+  correctAnswer: QuizOption['key']
+  sourceIds: string[]
+}
+
+export type WrongQuestionListItemResponse = {
+  id: string
+  question: string
+  userAnswer: QuizOption['key']
+  correctAnswer: QuizOption['key']
+}
+
+export type WrongQuestionDetailResponse = {
+  id: string
+  question: string
+  options: QuizOption[]
+  userAnswer: QuizOption['key']
+  correctAnswer: QuizOption['key']
+  explanation: string
+  reviewSuggestion: string
+  relatedPoints: string[]
+  sourceIds: string[]
+}
+
+export type RetrievalProviderOption = {
+  id: string
+  label: string
+}
+
+export type SettingsResponse = {
+  deepseek: {
+    apiBaseUrl: string
+    apiKey: string
+    defaultModel: string
+    highQualityModel: string
+    thinkingMode: boolean
+  }
+  retrieval: {
+    currentMode: string
+    advancedRetrieval: {
+      advancedExpandedByDefault: boolean
+      semanticRetrievalEnabled: boolean
+      provider: string
+      providerOptions: RetrievalProviderOption[]
+      apiBaseUrl: string
+      apiKey: string
+      modelName: string
+      topK: number
+      chunkSize: number
+      chunkOverlap: number
+    }
+  }
+  documentSettings: {
+    storagePath: string
+    localIndexPath: string
+    autoExtractMetadata: boolean
+  }
+}
+
+export type QAViewData = {
+  question: string
+  answerTitle: string
+  answerLead: string
+  answerHighlight: string
+  answerDetails: string[]
+  citations: string[]
+}

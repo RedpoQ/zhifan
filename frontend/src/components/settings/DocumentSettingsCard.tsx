@@ -1,13 +1,9 @@
 import { FolderOpen } from 'lucide-react'
 
-type DocumentSettings = {
-  storagePath: string
-  localIndexPath: string
-  autoExtractMetadata: boolean
-}
+import type { SettingsResponse } from '@/lib/api-types'
 
 type DocumentSettingsCardProps = {
-  settings: DocumentSettings
+  settings: SettingsResponse['documentSettings']
 }
 
 function Field({ label, value }: { label: string; value: string }) {

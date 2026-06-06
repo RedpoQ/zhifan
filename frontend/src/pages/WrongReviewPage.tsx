@@ -1,22 +1,69 @@
+import { useEffect, useState } from 'react'
 import { ArrowLeft } from 'lucide-react'
-import { Link } from 'react-router-dom'
+import { Link, useParams } from 'react-router-dom'
 
+import { getSources, getWrongQuestion } from '@/lib/api'
 import { AnswerFeedbackCard } from '@/components/wrong-questions/AnswerFeedbackCard'
 import { ReviewSuggestionCard } from '@/components/wrong-questions/ReviewSuggestionCard'
 import { SourcePanel } from '@/components/source/SourcePanel'
-import { mockWrongReview } from '@/mock/quiz'
-import { mockSources, mockWrongReviewSource } from '@/mock/sources'
+import type { SourceResponse, WrongQuestionDetailResponse } from '@/lib/api-types'
 
 export function WrongReviewPage() {
-  const citedSources = mockWrongReview.sourceIds
-    .map((sourceId) => {
-      if (sourceId === mockWrongReviewSource.id) {
-        return mockWrongReviewSource
-      }
+  const { id = '' } = useParams()
+  const [review, setReview] = useState<WrongQuestionDetailResponse | null>(null)
+  const [sources, setSources] = useState<SourceResponse[]>([])
+  const [loading, setLoading] = useState(true)
+  const [error, setError] = useState(false)
 
-      return mockSources.find((source) => source.id === sourceId)
-    })
-    .filter((source): source is typeof mockWrongReviewSource => source !== undefined)
+  useEffect(() => {
+    let active = true
+
+    async function loadData() {
+      try {
+        const [reviewResponse, sourcesResponse] = await Promise.all([getWrongQuestion(id), getSources()])
+
+        if (active) {
+          setReview(reviewResponse)
+          setSources(sourcesResponse)
+          setError(false)
+        }
+      } catch {
+        if (active) {
+          setError(true)
+        }
+      } finally {
+        if (active) {
+          setLoading(false)
+        }
+      }
+    }
+
+    if (id) {
+      void loadData()
+      return () => {
+        active = false
+      }
+    }
+
+    setLoading(false)
+    setError(true)
+
+    return () => {
+      active = false
+    }
+  }, [id])
+
+  if (loading) {
+    return <p className="text-sm text-[var(--secondary)]">正在加载数据...</p>
+  }
+
+  if (error || !review) {
+    return <p className="text-sm text-[var(--error-text)]">数据加载失败，请确认后端服务已启动。</p>
+  }
+
+  const citedSources = review.sourceIds
+    .map((sourceId) => sources.find((source) => source.id === sourceId))
+    .filter((source): source is SourceResponse => source !== undefined)
 
   return (
     <div className="space-y-6 xl:flex xl:items-start xl:gap-6 xl:space-y-0">
@@ -35,10 +82,10 @@ export function WrongReviewPage() {
           </span>
         </div>
 
-        <AnswerFeedbackCard review={mockWrongReview} />
+        <AnswerFeedbackCard review={review} />
         <ReviewSuggestionCard
-          suggestion={mockWrongReview.reviewSuggestion}
-          relatedPoints={mockWrongReview.relatedPoints}
+          suggestion={review.reviewSuggestion}
+          relatedPoints={review.relatedPoints}
         />
       </div>
       <SourcePanel sources={citedSources} />

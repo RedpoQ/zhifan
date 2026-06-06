@@ -1,12 +1,12 @@
 import { FileText } from 'lucide-react'
 
-import type { ProcessingDocument } from '@/mock/documents'
+import type { CurrentDocumentResponse } from '@/lib/api-types'
 
 type ProcessingCardProps = {
-  document: ProcessingDocument
+  document: CurrentDocumentResponse
 }
 
-function getStatusLabel(status: ProcessingDocument['status']) {
+function getStatusLabel(status: CurrentDocumentResponse['status']) {
   return status === 'ready' ? '已完成' : '解析中'
 }
 
