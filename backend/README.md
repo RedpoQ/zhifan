@@ -64,6 +64,30 @@ D:\zhifan\data\index\zhifan.sqlite3
 - 不接真实 PDF 解析
 - 不接真实检索流程
 
+## PDF 解析最小实现
+
+当前已提供面向 TASK 015 的最小 PDF 文本解析服务：
+
+- 只支持可复制文本型 PDF
+- 当前不支持扫描版 PDF
+- 当前不做 OCR
+- 当前只返回解析结果，不写入 SQLite
+- 后续 TASK 016 才写入 `pages` / `chunks`
+
+当前解析输出包含：
+
+- 文档标题 `title`
+- 原文件名 `fileName`
+- 总页数 `pageCount`
+- 逐页文本 `pages`
+
+当前错误场景会统一抛出 `PdfParserError`，用于处理：
+
+- 文件不存在
+- 非 PDF 后缀
+- PDF 无法打开或内容损坏
+- PDF 可打开但没有任何可复制文本
+
 ## 当前不做的功能
 
 - 不解析真实 PDF

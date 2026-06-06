@@ -81,3 +81,10 @@
 - 新增 database.py
 - 新增 storage schema 测试
 - 当前仍未解析真实 PDF / 未接 DeepSeek / 未做真实检索
+
+### TASK 015
+
+- 新增 PyMuPDF 依赖
+- 新增 PDF 文本解析服务
+- 新增 PDF parser 测试
+- 当前仍不写入 SQLite / 不做 FTS5 / 不接 DeepSeek
