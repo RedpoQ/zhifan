@@ -49,3 +49,6 @@ Thumbs.db
 # package managers
 pnpm-lock.yaml
 yarn.lock
+
+# python package metadata
+*.egg-info/

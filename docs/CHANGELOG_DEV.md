@@ -33,6 +33,10 @@
 - 顶部导航、左侧导航、右侧原文出处、设置页高级设置已统一收口
 - `npm run build` 已通过
 - 新增前端静态骨架验收报告：`docs/FRONTEND_ACCEPTANCE.md`
+- 初始化 FastAPI 后端骨架
+- 新增 `/health`
+- 新增 pytest 健康检查
+- 当前未接真实 PDF / DeepSeek / SQLite
 
 ### 下一步
 
