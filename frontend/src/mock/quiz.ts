@@ -15,6 +15,18 @@ export type MockQuiz = {
   sourceIds: string[]
 }
 
+export type MockWrongReview = {
+  id: string
+  question: string
+  options: QuizOption[]
+  userAnswer: QuizOption['key']
+  correctAnswer: QuizOption['key']
+  explanation: string
+  reviewSuggestion: string
+  relatedPoints: string[]
+  sourceIds: string[]
+}
+
 export const mockQuiz: MockQuiz = {
   id: 'quiz-001',
   title: '当前测验：认知负荷理论',
@@ -33,21 +45,22 @@ export const mockQuiz: MockQuiz = {
   sourceIds: ['source-quiz-001'],
 }
 
-export const mockWrongReview = {
+export const mockWrongReview: MockWrongReview = {
   id: 'wrong-001',
   question:
-    '在设计系统架构时，微服务（Microservices）相比单体应用（Monolithic）的主要优势是什么？',
+    '在设计系统架构时，微服务相比单体应用的主要优势是什么？',
   options: [
     { key: 'A', text: '降低了系统的整体复杂度，使得部署和维护更加简单直接。' },
-    { key: 'B', text: '提高了系统的可扩展性和独立部署能力，允许不同团队并行开发。' },
+    { key: 'B', text: '提高了系统的可扩展性和独立部署能力，便于按模块独立演进。' },
     { key: 'C', text: '消除了服务间通信的网络延迟问题。' },
     { key: 'D', text: '强制所有服务使用相同的编程语言和技术栈。' },
   ],
   userAnswer: 'A',
   correctAnswer: 'B',
   explanation:
-    '微服务架构并不能降低整体复杂度，相反，它往往会引入分布式系统的复杂性，如网络延迟、数据一致性和服务发现等。其核心优势在于解耦：将大型单体应用拆分为小型、独立的服务，使得各个服务可以独立扩展、独立部署，并允许不同团队并行开发。',
+    '微服务架构并不能降低整体复杂度，相反，它往往会引入分布式系统的复杂性，如网络延迟、数据一致性和服务发现等。其核心优势在于解耦：将大型单体应用拆分为小型、独立的服务，使得各个服务可以独立扩展、独立部署，并便于按模块持续演进。',
   reviewSuggestion:
     '你似乎将微服务的“业务解耦”与“系统复杂度降低”混淆。建议复习单体架构与微服务的对比图表。',
   relatedPoints: ['CAP 定理', '服务发现', '独立部署'],
+  sourceIds: ['source-review-001'],
 }

@@ -13,6 +13,13 @@
   --color-border-green: #ccfbf1;
   --color-track: #e8eef6;
   --color-success-bg: #ecfdf5;
+  --color-success-border: #a7f3d0;
+  --color-success-text: #047857;
+  --color-success-chip-bg: #bbf7d0;
+  --color-error-bg: #fef2f2;
+  --color-error-border: #fecaca;
+  --color-error-text: #b91c1c;
+  --color-error-chip-bg: #fecdd3;
   --color-citation-bg: #d8ecff;
   --color-citation-text: #16608e;
   --color-question-bg: #edf2ff;
@@ -32,6 +39,13 @@
     --border-green: #ccfbf1;
     --track: #e8eef6;
     --success-bg: #ecfdf5;
+    --success-border: #a7f3d0;
+    --success-text: #047857;
+    --success-chip-bg: #bbf7d0;
+    --error-bg: #fef2f2;
+    --error-border: #fecaca;
+    --error-text: #b91c1c;
+    --error-chip-bg: #fecdd3;
     --citation-bg: #d8ecff;
     --citation-text: #16608e;
     --question-bg: #edf2ff;

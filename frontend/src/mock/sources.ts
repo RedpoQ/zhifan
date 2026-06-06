@@ -40,5 +40,5 @@ export const mockWrongReviewSource: MockSource = {
   page: 102,
   section: '第四章：微服务架构模式',
   excerpt:
-    '微服务的主要挑战在于治理，但其带来的独立部署能力是现代云原生应用不可或缺的。',
+    '微服务的主要挑战在于治理，但其带来的独立部署能力是现代云原生应用中不可忽视的优势。',
 }
