@@ -13,6 +13,9 @@
   --color-border-green: #ccfbf1;
   --color-track: #e8eef6;
   --color-success-bg: #ecfdf5;
+  --color-citation-bg: #d8ecff;
+  --color-citation-text: #16608e;
+  --color-question-bg: #edf2ff;
 }
 
 @layer base {
@@ -29,6 +32,9 @@
     --border-green: #ccfbf1;
     --track: #e8eef6;
     --success-bg: #ecfdf5;
+    --citation-bg: #d8ecff;
+    --citation-text: #16608e;
+    --question-bg: #edf2ff;
   }
 
   html {

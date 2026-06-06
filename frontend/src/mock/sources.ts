@@ -1,4 +1,12 @@
-export const mockSources = [
+export type MockSource = {
+  id: string
+  documentTitle: string
+  page: number
+  section?: string
+  excerpt: string
+}
+
+export const mockSources: MockSource[] = [
   {
     id: 'source-001',
     documentTitle: '深度学习入门：基于 Python 的理论与实现.pdf',

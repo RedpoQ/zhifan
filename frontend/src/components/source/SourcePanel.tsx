@@ -1,13 +1,18 @@
+import type { MockSource } from '@/mock/sources'
+import { SourceCard } from '@/components/source/SourceCard'
+
 type SourcePanelProps = {
   title?: string
-  description: string
+  description?: string
   empty?: boolean
+  sources?: MockSource[]
 }
 
 export function SourcePanel({
   title = '原文出处',
   description,
   empty = false,
+  sources = [],
 }: SourcePanelProps) {
   return (
     <aside className="rounded-[28px] border border-[var(--border)] bg-white p-6 shadow-[0_14px_32px_rgba(17,24,39,0.05)] xl:sticky xl:top-24 xl:w-[22rem]">
@@ -34,6 +39,12 @@ export function SourcePanel({
             <div className="h-4 w-full rounded-full bg-[var(--surface-soft)]" />
             <div className="h-4 w-3/4 rounded-full bg-[var(--surface-soft)]" />
           </div>
+        </div>
+      ) : sources.length > 0 ? (
+        <div className="mt-5 space-y-4">
+          {sources.map((source, index) => (
+            <SourceCard key={source.id} index={index + 1} source={source} />
+          ))}
         </div>
       ) : (
         <p className="mt-3 text-sm leading-7 text-[var(--secondary)]">{description}</p>
