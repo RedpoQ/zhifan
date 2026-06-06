@@ -73,3 +73,11 @@
 - 补充开源方案评估与复用边界
 - 明确不重复造 PDF/OCR/RAG 底层轮子
 - 明确第一版集成优先、产品闭环自研
+
+### TASK 014
+
+- 初始化本地 SQLite 存储层
+- 新增 schema.sql
+- 新增 database.py
+- 新增 storage schema 测试
+- 当前仍未解析真实 PDF / 未接 DeepSeek / 未做真实检索

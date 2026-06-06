@@ -26,6 +26,11 @@ data/wrong_questions/*
 !data/documents/.gitkeep
 !data/index/.gitkeep
 !data/wrong_questions/.gitkeep
+data/index/*.sqlite3
+data/index/*.sqlite3-*
+*.db
+*.sqlite
+*.sqlite3
 
 # temporary
 tmp/

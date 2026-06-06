@@ -8,6 +8,14 @@ FastAPI mock API 阶段。
 
 当前提供最小应用入口、健康检查和一组 mock API，不包含真实业务能力。
 
+当前已补充本地存储层最小骨架：
+
+- SQLite schema
+- 数据目录初始化
+- 数据库初始化函数
+
+但当前仍只初始化 schema，不写真实业务数据。
+
 ## 安装命令
 
 ```powershell
@@ -28,17 +36,48 @@ python -m venv .venv
 .\.venv\Scripts\python.exe -m pytest
 ```
 
+## 本地存储层
+
+默认数据目录：
+
+```text
+D:\zhifan\data
+```
+
+默认 SQLite 路径：
+
+```text
+D:\zhifan\data\index\zhifan.sqlite3
+```
+
+当前提供的最小能力：
+
+- 确保 `data/documents/`
+- 确保 `data/index/`
+- 确保 `data/wrong_questions/`
+- 初始化 SQLite schema
+
+当前说明：
+
+- 只初始化 schema
+- 不写真实业务数据
+- 不接真实 PDF 解析
+- 不接真实检索流程
+
 ## 当前不做的功能
 
 - 不解析真实 PDF
 - 不接 DeepSeek API
-- 不做 SQLite
 - 不做真实检索
 - 不做上传接口
 - 不做错题保存
 - 不接前端
 - 不引入 Docker
 - 不引入数据库 ORM
+
+补充说明：
+
+- 当前已初始化 SQLite 存储层骨架，但尚未进入真实 pages/chunks/wrong_questions 写入阶段。
 
 ## 当前接口
 
