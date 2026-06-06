@@ -24,12 +24,6 @@ export function Sidebar() {
   return (
     <aside className="hidden w-64 shrink-0 lg:block">
       <div className="sticky top-20 rounded-[28px] border border-[var(--border)] bg-white p-4 shadow-[0_14px_32px_rgba(17,24,39,0.05)]">
-        <div className="mb-4 rounded-3xl border border-[var(--border)] bg-[var(--surface-soft)] px-4 py-4">
-          <p className="text-sm font-semibold text-[var(--primary-dark)]">本地资料区</p>
-          <p className="mt-2 text-xs leading-6 text-[var(--muted)]">
-            当前阶段只做静态骨架，保持安静、克制的本地学习工具视觉。
-          </p>
-        </div>
         <nav className="space-y-1.5">
           {sidebarItems.map((item) => {
             const Icon = item.icon

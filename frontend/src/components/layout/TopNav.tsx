@@ -29,12 +29,7 @@ export function TopNav() {
           <div className="flex h-11 w-11 items-center justify-center rounded-2xl border border-[var(--border-strong)] bg-white text-[var(--primary-dark)] shadow-sm">
             <BookMarked className="h-5 w-5" />
           </div>
-          <div>
-            <p className="text-lg font-semibold tracking-[0.14em] text-[var(--primary-dark)]">
-              知返
-            </p>
-            <p className="text-xs text-[var(--muted)]">Local Knowledge Studio v0.1-alpha</p>
-          </div>
+          <p className="text-lg font-semibold tracking-[0.14em] text-[var(--primary-dark)]">知返</p>
         </div>
         <nav className="flex items-center gap-1 rounded-full border border-[var(--border)] bg-white/88 p-1.5 shadow-sm">
           {topNavItems.map((item) => (
