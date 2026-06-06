@@ -52,3 +52,11 @@
 - 新增前端 API client
 - 新增加载 / 错误状态
 - 当前仍未接真实 PDF / DeepSeek / SQLite
+
+### TASK 012
+
+- 完成前后端 mock API 联调验收
+- 前端页面主数据来源已切换到 FastAPI mock API
+- 后端 pytest 通过
+- 前端 build 通过
+- 下一步进入本地文档解析与数据存储设计阶段
