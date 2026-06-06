@@ -1,18 +1,36 @@
-export const mockQuiz = {
+export type QuizOption = {
+  key: 'A' | 'B' | 'C' | 'D'
+  text: string
+}
+
+export type MockQuiz = {
+  id: string
+  title: string
+  description: string
+  progressText: string
+  question: string
+  options: QuizOption[]
+  selectedOption?: QuizOption['key']
+  correctAnswer: QuizOption['key']
+  sourceIds: string[]
+}
+
+export const mockQuiz: MockQuiz = {
   id: 'quiz-001',
   title: '当前测验：认知负荷理论',
   description: '测试你对多媒体学习原则的理解。',
   progressText: '第 1 / 5 题',
   question:
-    '根据斯威勒（Sweller）的认知负荷理论，以下哪种负荷是由学习材料本身的固有复杂性引起的，且在不改变学习目标的情况下无法直接降低？',
+    '根据斯威勒的认知负荷理论，以下哪种负荷是由学习材料本身的固有复杂性引起的，且在不改变学习目标的情况下无法直接降低？',
   options: [
-    { key: 'A', text: '外在认知负荷（Extraneous Cognitive Load）' },
-    { key: 'B', text: '内在认知负荷（Intrinsic Cognitive Load）' },
-    { key: 'C', text: '相关认知负荷（Germane Cognitive Load）' },
-    { key: 'D', text: '交互认知负荷（Interactive Cognitive Load）' },
+    { key: 'A', text: '外在认知负荷' },
+    { key: 'B', text: '内在认知负荷' },
+    { key: 'C', text: '相关认知负荷' },
+    { key: 'D', text: '交互认知负荷' },
   ],
-  selectedOption: undefined,
+  selectedOption: 'B',
   correctAnswer: 'B',
+  sourceIds: ['source-quiz-001'],
 }
 
 export const mockWrongReview = {

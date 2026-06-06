@@ -1,14 +1,25 @@
-import { QuizPlaceholder } from '@/components/quiz/QuizPlaceholder'
+import { QuizCard } from '@/components/quiz/QuizCard'
 import { SourcePanel } from '@/components/source/SourcePanel'
 import { mockQuiz } from '@/mock/quiz'
+import { mockQuizSource, mockSources } from '@/mock/sources'
 
 export function WorkspaceQuizPage() {
+  const citedSources = mockQuiz.sourceIds
+    .map((sourceId) => {
+      if (sourceId === mockQuizSource.id) {
+        return mockQuizSource
+      }
+
+      return mockSources.find((source) => source.id === sourceId)
+    })
+    .filter((source): source is typeof mockQuizSource => source !== undefined)
+
   return (
     <div className="space-y-6 xl:flex xl:items-start xl:gap-6 xl:space-y-0">
       <div className="min-w-0 flex-1">
-        <QuizPlaceholder title={mockQuiz.title} question={mockQuiz.question} />
+        <QuizCard quiz={mockQuiz} />
       </div>
-      <SourcePanel description="测验页右侧原文出处区域已预留，用于后续接入关联文档与阅读器跳转。" />
+      <SourcePanel sources={citedSources} showRelatedDocument />
     </div>
   )
 }

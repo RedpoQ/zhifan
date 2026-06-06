@@ -25,7 +25,7 @@ export const mockSources: MockSource[] = [
   },
 ]
 
-export const mockQuizSource = {
+export const mockQuizSource: MockSource = {
   id: 'source-quiz-001',
   documentTitle: '多媒体学习的认知原理.pdf',
   page: 45,
@@ -34,7 +34,7 @@ export const mockQuizSource = {
     '认知负荷主要分为三类：内在认知负荷取决于学习材料本身的复杂程度和学习者的先验知识；外在认知负荷由不良的教学设计引起；相关认知负荷则与图式的构建和自动化有关。',
 }
 
-export const mockWrongReviewSource = {
+export const mockWrongReviewSource: MockSource = {
   id: 'source-review-001',
   documentTitle: '分布式系统设计原理.pdf',
   page: 102,
