@@ -23,6 +23,7 @@
   --color-citation-bg: #d8ecff;
   --color-citation-text: #16608e;
   --color-question-bg: #edf2ff;
+  --color-wash: rgba(255, 255, 255, 0.64);
 }
 
 @layer base {
@@ -49,6 +50,7 @@
     --citation-bg: #d8ecff;
     --citation-text: #16608e;
     --question-bg: #edf2ff;
+    --wash: rgba(255, 255, 255, 0.64);
   }
 
   html {
