@@ -9,7 +9,7 @@ export function WorkspaceQAPage() {
         <WorkspaceSummary
           title="问答与溯源"
           description={mockQA.question}
-          meta={[`引用数量：${mockQA.citations.length}`, 'mock 数据已独立管理', '后续可接真实后端']}
+          meta={[`引用数量：${mockQA.citations.length}`, '顶部高亮已接入', '后续可扩展问答组件']}
         />
       </div>
       <SourcePanel description="右侧原文出处区域已预留，后续阶段将在这里渲染页码、章节和原文片段。" />

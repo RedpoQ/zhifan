@@ -5,7 +5,7 @@ export function WrongQuestionsPage() {
   return (
     <WrongQuestionPlaceholder
       title="错题本"
-      description={`当前保留错题路由骨架。示例题目：${mockWrongReview.question}`}
+      description={`当前已接入错题本导航高亮和统一卡片布局。示例题目：${mockWrongReview.question}`}
     />
   )
 }

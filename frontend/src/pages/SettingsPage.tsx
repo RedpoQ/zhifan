@@ -11,6 +11,7 @@ export function SettingsPage() {
           { label: '默认模型', value: mockSettings.deepseek.defaultModel },
           { label: '高质量模型', value: mockSettings.deepseek.qualityModel },
           { label: '当前检索模式', value: mockSettings.retrieval.mode },
+          { label: '布局状态', value: '设置页不显示右侧原文出处' },
         ]}
       />
     </div>

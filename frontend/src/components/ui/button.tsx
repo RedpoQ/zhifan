@@ -11,7 +11,7 @@ const buttonVariants = cva(
       variant: {
         default: 'bg-[var(--primary)] px-4 py-2 text-white hover:bg-[var(--primary-dark)]',
         secondary:
-          'border border-[var(--border)] bg-white px-4 py-2 text-[var(--secondary)] hover:bg-[var(--surface-muted)]',
+          'border border-[var(--border)] bg-white px-4 py-2 text-[var(--secondary)] hover:bg-[var(--surface-soft)]',
       },
     },
     defaultVariants: {

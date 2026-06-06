@@ -2,29 +2,41 @@
 
 @theme {
   --color-paper: #faf9f6;
-  --color-surface-muted: #f3f5f2;
+  --color-surface-soft: #f3f5f2;
   --color-primary: #0f766e;
   --color-primary-dark: #115e59;
   --color-ink: #111827;
   --color-secondary: #4b5563;
   --color-muted: #6b7280;
   --color-border: #e5e7eb;
+  --color-border-strong: #d9ddd7;
+  --color-border-green: #ccfbf1;
+  --color-track: #e8eef6;
+  --color-success-bg: #ecfdf5;
 }
 
 @layer base {
   :root {
     --paper: #faf9f6;
-    --surface-muted: #f3f5f2;
+    --surface-soft: #f3f5f2;
     --primary: #0f766e;
     --primary-dark: #115e59;
     --ink: #111827;
     --secondary: #4b5563;
     --muted: #6b7280;
     --border: #e5e7eb;
+    --border-strong: #d9ddd7;
+    --border-green: #ccfbf1;
+    --track: #e8eef6;
+    --success-bg: #ecfdf5;
+  }
+
+  html {
+    background: var(--paper);
   }
 
   * {
-    @apply border-[var(--border)];
+    box-sizing: border-box;
   }
 
   body {
@@ -36,6 +48,11 @@
       "PingFang SC", "Microsoft YaHei", "Noto Sans CJK SC", "Segoe UI", system-ui,
       sans-serif;
     line-height: 1.6;
+    letter-spacing: 0.01em;
+  }
+
+  #root {
+    min-height: 100vh;
   }
 
   a {
