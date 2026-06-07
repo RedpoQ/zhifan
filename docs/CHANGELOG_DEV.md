@@ -88,3 +88,13 @@
 - 新增 PDF 文本解析服务
 - 新增 PDF parser 测试
 - 当前仍不写入 SQLite / 不做 FTS5 / 不接 DeepSeek
+
+### TASK 016
+
+- 新增 `backend/app/services/text_chunker.py`
+- 新增 `backend/app/services/document_ingestion.py`
+- 新增 `backend/app/storage/repositories.py`
+- 支持将 `ParsedPdfDocument` 写入 `documents` / `pages` / `chunks` / `chunks_fts`
+- 支持输出 `metadata.json` / `pages.jsonl` / `chunks.jsonl`
+- 新增 text chunker 与 document ingestion pytest 测试
+- 当前仍未接上传接口 / 前端 / DeepSeek / 检索服务

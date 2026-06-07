@@ -71,8 +71,8 @@ D:\zhifan\data\index\zhifan.sqlite3
 - 只支持可复制文本型 PDF
 - 当前不支持扫描版 PDF
 - 当前不做 OCR
-- 当前只返回解析结果，不写入 SQLite
-- 后续 TASK 016 才写入 `pages` / `chunks`
+- 当前解析入口 `parse_pdf()` 返回 `ParsedPdfDocument`
+- 服务层可继续调用 TASK 016 的入库入口写入本地存储
 
 当前解析输出包含：
 
@@ -80,6 +80,37 @@ D:\zhifan\data\index\zhifan.sqlite3
 - 原文件名 `fileName`
 - 总页数 `pageCount`
 - 逐页文本 `pages`
+
+## PDF 解析结果写入流程
+
+当前已补充 TASK 016 的最小服务层入库闭环：
+
+```text
+parse_pdf()
+→ ingest_parsed_document()
+→ 写入 documents
+→ 写入 pages
+→ 按简单字符规则切 chunks
+→ 写入 chunks
+→ 写入 chunks_fts
+→ 输出 metadata.json / pages.jsonl / chunks.jsonl
+```
+
+当前写入范围：
+
+- `documents`
+- `pages`
+- `chunks`
+- `chunks_fts`
+
+当前说明：
+
+- 只在服务层可调用
+- 当前没有上传 API
+- 当前没有前端接入
+- 当前没有真实检索服务
+- 当前不调用 DeepSeek
+- 当前不复制原始 PDF 到 `data/documents/{document_id}/`
 
 当前错误场景会统一抛出 `PdfParserError`，用于处理：
 
