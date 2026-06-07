@@ -113,3 +113,15 @@
 - 异常时返回 `status="failed"` 结构化结果，不再向调用方传播未处理异常
 - 新增测试 `test_process_pdf_document_returns_failed_when_ingest_raises_midway`
 - 测试验证：异常时返回 failed、DB 无半写入残留、文件系统无残留目录、已有文档目录不被删除
+
+### TASK 019
+
+- 新增 `backend/app/services/local_retrieval.py`
+- 新增本地 chunk 检索服务 `search_chunks()`
+- 基于 SQLite FTS5 默认 tokenizer 实现关键词检索
+- 支持 `document_id` 过滤和 `top_k` 限制
+- 使用 `bm25(chunks_fts)` 评分排序
+- 未修改 `schema.sql`，使用 FTS5 默认 tokenizer
+- 默认 tokenizer 按空格和标点分词，英文可正常匹配，中文短语匹配有限
+- 新增 `backend/tests/test_local_retrieval.py`，12 个测试用例全部通过
+- 当前刻意未做 API / 前端 / DeepSeek / embedding 向量检索 / 问答服务

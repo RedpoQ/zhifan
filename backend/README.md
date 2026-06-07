@@ -163,6 +163,44 @@ process_pdf_document(file_path, db_path=..., data_dir=..., title=None)
 
 - 当前已具备 PDF 解析、pages/chunks 入库与服务层编排能力，但仍未开放上传 API、检索 API 与问答链路。
 
+## 本地 chunk 检索服务
+
+当前已补充 TASK 019 的最小本地检索服务：
+
+```python
+from app.services import search_chunks
+
+results = search_chunks(
+    "机器学习",
+    db_path=db_path,
+    document_id=None,  # None 表示全库搜索
+    top_k=5,
+)
+```
+
+`search_chunks` 的职责：
+
+- 在 `chunks_fts`（FTS5）中执行 MATCH 查询
+- JOIN `chunks` 表获取完整 chunk 信息（page_start / page_end / section / content）
+- 使用 `bm25(chunks_fts)` 评分，分数越小越相关
+- 支持按 `document_id` 过滤
+- 支持 `top_k` 限制返回数量（上限 20）
+
+当前检索方案：
+
+- SQLite FTS5，默认 tokenizer
+- 默认 tokenizer 按空格和标点分词，英文单词可正常匹配
+- 中文检索质量有限：默认 tokenizer 不做中文分词，中文短语无法作为独立 token 匹配
+- 后续可能用 embedding 向量检索增强语义理解
+
+当前说明：
+
+- 这是检索服务，不是问答服务
+- 不调用 DeepSeek
+- 不返回"原文出处"的完整上下文链
+- 不做向量检索
+- 不接 API / 前端
+
 ## 当前接口
 
 ### `GET /health`
