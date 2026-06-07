@@ -98,3 +98,18 @@
 - 支持输出 `metadata.json` / `pages.jsonl` / `chunks.jsonl`
 - 新增 text chunker 与 document ingestion pytest 测试
 - 当前仍未接上传接口 / 前端 / DeepSeek / 检索服务
+
+### TASK 017
+
+- 新增 `backend/app/services/document_processor.py`
+- 新增文档处理编排服务 `process_pdf_document()`
+- 支持从本地 PDF 路径完成解析、入库与 `ready` 状态推进
+- 新增 document processor pytest 测试
+- 当前仍刻意未接 API / 前端 / OCR / 检索服务 / DeepSeek
+
+### TASK 017 补充验收修复
+
+- `process_pdf_document` 新增通用 `except Exception` 捕获，处理 `ingest_parsed_document` 抛出的非 `PdfParserError` 异常
+- 异常时返回 `status="failed"` 结构化结果，不再向调用方传播未处理异常
+- 新增测试 `test_process_pdf_document_returns_failed_when_ingest_raises_midway`
+- 测试验证：异常时返回 failed、DB 无半写入残留、文件系统无残留目录、已有文档目录不被删除

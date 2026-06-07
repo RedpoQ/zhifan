@@ -112,12 +112,41 @@ parse_pdf()
 - 当前不调用 DeepSeek
 - 当前不复制原始 PDF 到 `data/documents/{document_id}/`
 
+## 文档处理编排服务
+
+当前已补充 TASK 017 的服务层编排入口：
+
+```python
+process_pdf_document(file_path, db_path=..., data_dir=..., title=None)
+```
+
+它的职责是：
+
+- 校验本地 PDF 路径
+- 调用 `parse_pdf()`
+- 调用 `ingest_parsed_document()`
+- 成功后把文档状态推进到 `ready`
+- 返回结构化处理结果
+
+当前说明：
+
+- 它仍然不是上传接口
+- 它仍然只在服务层可调用
+- 当前仍然只支持可复制文本型 PDF
+- 当前仍然不接前端 / DeepSeek / 检索 API
+
 当前错误场景会统一抛出 `PdfParserError`，用于处理：
 
 - 文件不存在
 - 非 PDF 后缀
 - PDF 无法打开或内容损坏
 - PDF 可打开但没有任何可复制文本
+
+补充说明：
+
+- `ingest_parsed_document` 内部在异常时会回滚 DB 事务并删除已创建的文档目录，然后 re-raise
+- `process_pdf_document` 捕获所有异常（包括 `PdfParserError` 和其他运行时异常），统一返回 `status="failed"` 的结构化结果
+- 异常不会向调用方传播，不会留下数据库半写入或文件系统残留
 
 ## 当前不做的功能
 
@@ -132,7 +161,7 @@ parse_pdf()
 
 补充说明：
 
-- 当前已初始化 SQLite 存储层骨架，但尚未进入真实 pages/chunks/wrong_questions 写入阶段。
+- 当前已具备 PDF 解析、pages/chunks 入库与服务层编排能力，但仍未开放上传 API、检索 API 与问答链路。
 
 ## 当前接口
 

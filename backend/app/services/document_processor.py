@@ -1,0 +1,174 @@
+from __future__ import annotations
+
+import json
+import shutil
+from dataclasses import dataclass
+from pathlib import Path
+
+from app.storage import get_connection
+
+from .document_ingestion import IngestedDocument, ingest_parsed_document
+from .pdf_parser import ParsedPdfDocument, PdfParserError, parse_pdf
+
+
+@dataclass(slots=True)
+class DocumentProcessResult:
+    document_id: str | None
+    title: str
+    file_name: str
+    status: str
+    page_count: int
+    chunk_count: int
+    error_message: str | None
+
+
+def _to_path(value: Path | str) -> Path:
+    return Path(value)
+
+
+def _build_failed_result(
+    *,
+    file_path: Path,
+    title: str = "",
+    error_message: str,
+) -> DocumentProcessResult:
+    return DocumentProcessResult(
+        document_id=None,
+        title=title,
+        file_name=file_path.name,
+        status="failed",
+        page_count=0,
+        chunk_count=0,
+        error_message=error_message,
+    )
+
+
+def _set_document_ready(
+    *,
+    db_path: Path,
+    data_dir: Path,
+    ingested: IngestedDocument,
+) -> None:
+    with get_connection(db_path) as connection:
+        connection.execute("BEGIN;")
+        connection.execute(
+            """
+            UPDATE documents
+            SET status = ?, updated_at = CURRENT_TIMESTAMP
+            WHERE id = ?;
+            """,
+            ("ready", ingested.documentId),
+        )
+        connection.commit()
+
+    metadata_path = data_dir / "documents" / ingested.documentId / "metadata.json"
+    metadata = json.loads(metadata_path.read_text(encoding="utf-8"))
+    metadata["status"] = "ready"
+    metadata_path.write_text(
+        json.dumps(metadata, ensure_ascii=False, indent=2) + "\n",
+        encoding="utf-8",
+    )
+
+
+def _cleanup_ingested_document(*, db_path: Path, data_dir: Path, document_id: str) -> None:
+    with get_connection(db_path) as connection:
+        connection.execute("BEGIN;")
+        connection.execute("DELETE FROM chunks_fts WHERE document_id = ?;", (document_id,))
+        connection.execute("DELETE FROM chunks WHERE document_id = ?;", (document_id,))
+        connection.execute("DELETE FROM pages WHERE document_id = ?;", (document_id,))
+        connection.execute("DELETE FROM documents WHERE id = ?;", (document_id,))
+        connection.commit()
+
+    document_dir = data_dir / "documents" / document_id
+    if document_dir.exists():
+        shutil.rmtree(document_dir)
+
+
+def _apply_title_override(
+    parsed_doc: ParsedPdfDocument,
+    title: str | None,
+) -> ParsedPdfDocument:
+    if title is None:
+        return parsed_doc
+
+    normalized = title.strip()
+    if not normalized:
+        return parsed_doc
+
+    parsed_doc.title = normalized
+    return parsed_doc
+
+
+def process_pdf_document(
+    file_path: Path | str,
+    *,
+    db_path: Path | str,
+    data_dir: Path | str,
+    title: str | None = None,
+) -> DocumentProcessResult:
+    source_path = _to_path(file_path)
+    resolved_db_path = _to_path(db_path)
+    resolved_data_dir = _to_path(data_dir)
+
+    if not source_path.exists():
+        return _build_failed_result(
+            file_path=source_path,
+            error_message=f"PDF 文件不存在: {source_path}",
+        )
+
+    if source_path.suffix.lower() != ".pdf":
+        return _build_failed_result(
+            file_path=source_path,
+            error_message=f"文件不是 PDF: {source_path.name}",
+        )
+
+    try:
+        parsed_doc = _apply_title_override(parse_pdf(source_path), title)
+        ingested = ingest_parsed_document(
+            parsed_doc,
+            source_path,
+            db_path=resolved_db_path,
+            data_dir=resolved_data_dir,
+        )
+        if ingested.chunkCount <= 0:
+            _cleanup_ingested_document(
+                db_path=resolved_db_path,
+                data_dir=resolved_data_dir,
+                document_id=ingested.documentId,
+            )
+            return DocumentProcessResult(
+                document_id=None,
+                title=ingested.title,
+                file_name=ingested.fileName,
+                status="failed",
+                page_count=ingested.pageCount,
+                chunk_count=ingested.chunkCount,
+                error_message="PDF 解析结果未生成任何可入库 chunk。",
+            )
+
+        _set_document_ready(
+            db_path=resolved_db_path,
+            data_dir=resolved_data_dir,
+            ingested=ingested,
+        )
+        return DocumentProcessResult(
+            document_id=ingested.documentId,
+            title=ingested.title,
+            file_name=ingested.fileName,
+            status="ready",
+            page_count=ingested.pageCount,
+            chunk_count=ingested.chunkCount,
+            error_message=None,
+        )
+    except PdfParserError as exc:
+        return _build_failed_result(
+            file_path=source_path,
+            title=title or "",
+            error_message=str(exc),
+        )
+    except Exception as exc:
+        return _build_failed_result(
+            file_path=source_path,
+            title=title or "",
+            error_message=f"文档入库失败: {exc}",
+        )
