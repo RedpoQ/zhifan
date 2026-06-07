@@ -3,7 +3,7 @@ from __future__ import annotations
 import uuid
 from pathlib import Path
 
-from fastapi import APIRouter, HTTPException, UploadFile
+from fastapi import APIRouter, Form, HTTPException, UploadFile
 from pydantic import BaseModel
 
 from app.services import document_processor
@@ -33,7 +33,7 @@ def _get_tmp_dir() -> Path:
 @router.post("/documents/upload", response_model=UploadResponse)
 async def upload_document(
     file: UploadFile,
-    title: str | None = None,
+    title: str | None = Form(default=None),
 ) -> UploadResponse:
     if not file.filename or not file.filename.lower().endswith(".pdf"):
         raise HTTPException(

@@ -146,7 +146,7 @@ process_pdf_document(file_path, db_path=..., data_dir=..., title=None)
 
 - `ingest_parsed_document` 内部在异常时会回滚 DB 事务并删除已创建的文档目录，然后 re-raise
 - `process_pdf_document` 捕获所有异常（包括 `PdfParserError` 和其他运行时异常），统一返回 `status="failed"` 的结构化结果
-- 异常不会向调用方传播，不会留下数据库半写入或文件系统残留
+- 异常不会向调用方传播，不会留下本次处理文档的数据库半写入或文件系统残留
 
 ## 当前不做的功能
 
@@ -188,6 +188,7 @@ results = search_chunks(
 当前检索方案：
 
 - SQLite FTS5，默认 tokenizer
+- 用户 query 会被包装为 FTS phrase 查询，并对双引号做转义，避免 `C++`、`AI/ML`、带引号短语触发 MATCH 语法错误
 - 默认 tokenizer 按空格和标点分词，英文单词可正常匹配
 - 中文检索质量有限：默认 tokenizer 不做中文分词，中文短语无法作为独立 token 匹配
 - 后续可能用 embedding 向量检索增强语义理解
@@ -221,7 +222,7 @@ results = search_chunks(
 请求：`multipart/form-data`
 
 - `file`：PDF 文件（必填）
-- `title`：文档标题（可选）
+- `title`：文档标题（可选，从 multipart form 读取）
 
 限制：
 
@@ -254,6 +255,7 @@ results = search_chunks(
 
 - 原始 PDF 不持久化，处理完成后临时文件即删除
 - 只保存解析结果（pages / chunks / chunks_fts）
+- 只有 metadata.json 与 SQLite 状态都完成更新后，文档才会进入 `ready`
 - 不接前端 / DeepSeek / 问答服务
 
 ## mock API 访问说明

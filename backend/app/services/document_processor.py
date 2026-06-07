@@ -49,18 +49,6 @@ def _set_document_ready(
     data_dir: Path,
     ingested: IngestedDocument,
 ) -> None:
-    with get_connection(db_path) as connection:
-        connection.execute("BEGIN;")
-        connection.execute(
-            """
-            UPDATE documents
-            SET status = ?, updated_at = CURRENT_TIMESTAMP
-            WHERE id = ?;
-            """,
-            ("ready", ingested.documentId),
-        )
-        connection.commit()
-
     metadata_path = data_dir / "documents" / ingested.documentId / "metadata.json"
     metadata = json.loads(metadata_path.read_text(encoding="utf-8"))
     metadata["status"] = "ready"
@@ -68,6 +56,22 @@ def _set_document_ready(
         json.dumps(metadata, ensure_ascii=False, indent=2) + "\n",
         encoding="utf-8",
     )
+
+    with get_connection(db_path) as connection:
+        try:
+            connection.execute("BEGIN;")
+            connection.execute(
+                """
+                UPDATE documents
+                SET status = ?, updated_at = CURRENT_TIMESTAMP
+                WHERE id = ?;
+                """,
+                ("ready", ingested.documentId),
+            )
+            connection.commit()
+        except Exception:
+            connection.rollback()
+            raise
 
 
 def _cleanup_ingested_document(*, db_path: Path, data_dir: Path, document_id: str) -> None:
@@ -167,6 +171,12 @@ def process_pdf_document(
             error_message=str(exc),
         )
     except Exception as exc:
+        if "ingested" in locals():
+            _cleanup_ingested_document(
+                db_path=resolved_db_path,
+                data_dir=resolved_data_dir,
+                document_id=ingested.documentId,
+            )
         return _build_failed_result(
             file_path=source_path,
             title=title or "",

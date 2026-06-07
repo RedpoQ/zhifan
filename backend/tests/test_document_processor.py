@@ -317,3 +317,96 @@ def test_process_pdf_document_returns_failed_when_ingest_raises_midway(
     # 4. 已有文档目录不应被删除
     assert existing_dir.exists(), "已有文档目录不应被删除"
     assert (existing_dir / "metadata.json").exists()
+
+
+def test_process_pdf_document_cleans_up_when_ready_finalization_fails(
+    tmp_path: Path,
+    monkeypatch,
+) -> None:
+    from app.services import document_processor
+
+    pdf_path = _create_pdf(tmp_path / "finalize.pdf", ["这里有足够的文本。" * 120], title="原始标题")
+    data_dir = tmp_path / "data"
+    db_path = data_dir / "index" / "zhifan.sqlite3"
+
+    existing_doc_id = "doc_existing_ready"
+    existing_dir = data_dir / "documents" / existing_doc_id
+    existing_dir.mkdir(parents=True)
+    (existing_dir / "metadata.json").write_text('{"status":"ready"}', encoding="utf-8")
+    init_database(db_path)
+    with get_connection(db_path) as conn:
+        conn.execute(
+            """
+            INSERT INTO documents (id, title, file_name, file_path, page_count, status, created_at, updated_at)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?);
+            """,
+            (
+                existing_doc_id,
+                "已有文档",
+                "existing.pdf",
+                "/tmp/existing.pdf",
+                1,
+                "ready",
+                "2026-06-07T00:00:00+00:00",
+                "2026-06-07T00:00:00+00:00",
+            ),
+        )
+        conn.commit()
+
+    def fake_set_ready(*, db_path, data_dir, ingested):
+        with get_connection(Path(db_path)) as connection:
+            connection.execute("BEGIN;")
+            connection.execute(
+                """
+                UPDATE documents
+                SET status = ?, updated_at = CURRENT_TIMESTAMP
+                WHERE id = ?;
+                """,
+                ("ready", ingested.documentId),
+            )
+            connection.commit()
+        raise RuntimeError("metadata write failed")
+
+    monkeypatch.setattr(document_processor, "_set_document_ready", fake_set_ready)
+
+    result = process_pdf_document(
+        pdf_path,
+        db_path=db_path,
+        data_dir=data_dir,
+    )
+
+    assert result.status == "failed"
+    assert result.document_id is None
+    assert "metadata write failed" in (result.error_message or "")
+
+    with get_connection(db_path) as conn:
+        failed_rows = conn.execute(
+            "SELECT id, status FROM documents WHERE file_name = ?;",
+            ("finalize.pdf",),
+        ).fetchall()
+        existing_row = conn.execute(
+            "SELECT status FROM documents WHERE id = ?;",
+            (existing_doc_id,),
+        ).fetchone()
+        remaining_pages = conn.execute(
+            """
+            SELECT COUNT(*) AS count FROM pages
+            WHERE document_id NOT IN (?);
+            """,
+            (existing_doc_id,),
+        ).fetchone()
+        remaining_chunks = conn.execute(
+            """
+            SELECT COUNT(*) AS count FROM chunks
+            WHERE document_id NOT IN (?);
+            """,
+            (existing_doc_id,),
+        ).fetchone()
+
+    assert failed_rows == []
+    assert existing_row is not None
+    assert existing_row["status"] == "ready"
+    assert remaining_pages["count"] == 0
+    assert remaining_chunks["count"] == 0
+    assert existing_dir.exists()
+    assert (existing_dir / "metadata.json").exists()

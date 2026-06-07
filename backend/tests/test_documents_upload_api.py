@@ -55,10 +55,16 @@ def _failed_result(error_message: str) -> DocumentProcessResult:
 
 
 def test_upload_success(monkeypatch: pytest.MonkeyPatch) -> None:
+    captured_titles: list[str | None] = []
+
+    def fake_process(file_path, db_path=None, data_dir=None, title=None):
+        captured_titles.append(title)
+        return _success_result(title="test-doc")
+
     monkeypatch.setattr(
         document_processor,
         "process_pdf_document",
-        lambda file_path, db_path=None, data_dir=None, title=None: _success_result(title or "test-doc"),
+        fake_process,
     )
 
     response = client.post(
@@ -68,6 +74,7 @@ def test_upload_success(monkeypatch: pytest.MonkeyPatch) -> None:
     )
 
     assert response.status_code == 200
+    assert captured_titles == ["test-doc"]
     body = response.json()
     assert body["documentId"] == "doc_test_001"
     assert body["title"] == "test-doc"

@@ -311,3 +311,147 @@ def test_search_chunks_score_is_bm25_ascending(tmp_path: Path) -> None:
     # bm25 分数越小越相关，第一个结果应该更相关
     assert results[0].score <= results[1].score
     assert "machine learning" in results[0].content.lower()
+
+
+def test_search_chunks_supports_cplusplus_phrase_query(tmp_path: Path) -> None:
+    db_path = tmp_path / "data" / "index" / "zhifan.sqlite3"
+    init_database(db_path)
+    timestamp = "2026-06-07T00:00:00+00:00"
+
+    with get_connection(db_path) as conn:
+        insert_document(
+            conn,
+            id="doc_cpp",
+            title="C++ Notes",
+            file_name="cpp.pdf",
+            file_path="/tmp/cpp.pdf",
+            page_count=1,
+            status="ready",
+            created_at=timestamp,
+            updated_at=timestamp,
+        )
+        chunks = [
+            {
+                "id": "doc_cpp-chunk-0001",
+                "document_id": "doc_cpp",
+                "page_start": 1,
+                "page_end": 1,
+                "section": None,
+                "content": "C++ template metaprogramming is useful in systems programming.",
+                "token_count": 20,
+                "created_at": timestamp,
+            },
+        ]
+        insert_chunks(conn, chunks)
+        insert_chunks_fts(conn, chunks)
+        conn.commit()
+
+    results = search_chunks("C++", db_path=db_path)
+
+    assert len(results) == 1
+    assert results[0].document_id == "doc_cpp"
+
+
+def test_search_chunks_supports_slash_phrase_query_and_document_filter(tmp_path: Path) -> None:
+    db_path = tmp_path / "data" / "index" / "zhifan.sqlite3"
+    init_database(db_path)
+    timestamp = "2026-06-07T00:00:00+00:00"
+
+    with get_connection(db_path) as conn:
+        for doc_id in ("doc_ai_ml_match", "doc_ai_ml_other"):
+            insert_document(
+                conn,
+                id=doc_id,
+                title=doc_id,
+                file_name=f"{doc_id}.pdf",
+                file_path=f"/tmp/{doc_id}.pdf",
+                page_count=1,
+                status="ready",
+                created_at=timestamp,
+                updated_at=timestamp,
+            )
+        insert_chunks(
+            conn,
+            [
+                {
+                    "id": "doc_ai_ml_match-chunk-0001",
+                    "document_id": "doc_ai_ml_match",
+                    "page_start": 1,
+                    "page_end": 1,
+                    "section": None,
+                    "content": "AI/ML platform design focuses on pipelines and evaluation.",
+                    "token_count": 20,
+                    "created_at": timestamp,
+                },
+                {
+                    "id": "doc_ai_ml_other-chunk-0001",
+                    "document_id": "doc_ai_ml_other",
+                    "page_start": 1,
+                    "page_end": 1,
+                    "section": None,
+                    "content": "AI/ML glossary for cross-team collaboration.",
+                    "token_count": 20,
+                    "created_at": timestamp,
+                },
+            ],
+        )
+        insert_chunks_fts(
+            conn,
+            [
+                {
+                    "id": "doc_ai_ml_match-chunk-0001",
+                    "document_id": "doc_ai_ml_match",
+                    "content": "AI/ML platform design focuses on pipelines and evaluation.",
+                },
+                {
+                    "id": "doc_ai_ml_other-chunk-0001",
+                    "document_id": "doc_ai_ml_other",
+                    "content": "AI/ML glossary for cross-team collaboration.",
+                },
+            ],
+        )
+        conn.commit()
+
+    results = search_chunks("AI/ML", db_path=db_path, document_id="doc_ai_ml_match")
+
+    assert len(results) == 1
+    assert results[0].document_id == "doc_ai_ml_match"
+
+
+def test_search_chunks_supports_embedded_double_quotes(tmp_path: Path) -> None:
+    db_path = tmp_path / "data" / "index" / "zhifan.sqlite3"
+    init_database(db_path)
+    timestamp = "2026-06-07T00:00:00+00:00"
+
+    with get_connection(db_path) as conn:
+        insert_document(
+            conn,
+            id="doc_quotes",
+            title="Quoted Query",
+            file_name="quotes.pdf",
+            file_path="/tmp/quotes.pdf",
+            page_count=1,
+            status="ready",
+            created_at=timestamp,
+            updated_at=timestamp,
+        )
+        chunks = [
+            {
+                "id": "doc_quotes-chunk-0001",
+                "document_id": "doc_quotes",
+                "page_start": 1,
+                "page_end": 1,
+                "section": None,
+                "content": 'The API mentions the phrase "exact match" for diagnostics.',
+                "token_count": 20,
+                "created_at": timestamp,
+            },
+        ]
+        insert_chunks(conn, chunks)
+        insert_chunks_fts(conn, chunks)
+        conn.commit()
+
+    results = search_chunks('"exact match"', db_path=db_path)
+
+    assert len(results) == 1
+    assert results[0].document_id == "doc_quotes"

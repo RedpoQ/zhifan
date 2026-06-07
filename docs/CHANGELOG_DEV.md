@@ -1,5 +1,17 @@
 # 开发日志
 
+## 2026-06-07
+
+### review 修复
+
+- 修复 `POST /api/documents/upload` 的 `title` 读取方式，改为从 multipart form 接收可选字段
+- 补充上传接口测试，显式校验 multipart form 传入的 `title` 会原样传给 `process_pdf_document()`
+- 修复 `process_pdf_document()` 在 ready finalization 失败时的清理逻辑，失败返回不再留下同一文档的 `status="ready"`
+- 新增 finalization 失败测试，验证只清理本次文档，不影响已有文档目录
+- 修复 `search_chunks()` 对 `C++`、`AI/ML`、带引号短语等特殊字符查询的 MATCH 构造方式
+- 新增本地检索测试，覆盖 `C++`、`AI/ML`、带引号 query、普通英文 query 与 `document_id` 过滤
+- 未修改 `schema.sql`
+
 ## 2026-06-05
 
 ### 已完成

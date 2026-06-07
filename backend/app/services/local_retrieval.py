@@ -19,6 +19,11 @@ class ChunkSearchResult:
     score: float
 
 
+def _build_phrase_query(query: str) -> str:
+    escaped = query.strip().replace('"', '""')
+    return f'"{escaped}"'
+
+
 def search_chunks(
     query: str,
     *,
@@ -43,8 +48,7 @@ def search_chunks(
     if not resolved_db_path.exists():
         return []
 
-    # FTS5 MATCH 查询需要对特殊字符转义
-    fts_query = query.strip()
+    fts_query = _build_phrase_query(query)
 
     if document_id is not None:
         sql = """
