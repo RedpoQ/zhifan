@@ -150,10 +150,9 @@ process_pdf_document(file_path, db_path=..., data_dir=..., title=None)
 
 ## 当前不做的功能
 
-- 不解析真实 PDF
+- 不解析真实 PDF（已实现，但仅限文本型）
 - 不接 DeepSeek API
-- 不做真实检索
-- 不做上传接口
+- 不做真实检索（已实现本地 FTS5 检索，但未接 API）
 - 不做错题保存
 - 不接前端
 - 不引入 Docker
@@ -214,6 +213,48 @@ results = search_chunks(
   "version": "0.1-alpha"
 }
 ```
+
+### `POST /api/documents/upload`
+
+上传 PDF 文件，完成解析、切块与入库。
+
+请求：`multipart/form-data`
+
+- `file`：PDF 文件（必填）
+- `title`：文档标题（可选）
+
+限制：
+
+- 仅支持 PDF 文件
+- 文件大小上限 10MB
+- 当前仅支持可复制文本型 PDF，不支持扫描版
+
+成功响应 `200`：
+
+```json
+{
+  "documentId": "...",
+  "title": "...",
+  "fileName": "...",
+  "status": "ready",
+  "pageCount": 1,
+  "chunkCount": 3,
+  "errorMessage": null
+}
+```
+
+错误响应：
+
+- `400` `UNSUPPORTED_FILE_TYPE`：非 PDF 文件
+- `413` `FILE_TOO_LARGE`：超过 10MB
+- `422` `NO_TEXT_EXTRACTED`：PDF 无可提取文本或未生成 chunk
+- `500` `DOCUMENT_PROCESSING_FAILED`：处理异常
+
+说明：
+
+- 原始 PDF 不持久化，处理完成后临时文件即删除
+- 只保存解析结果（pages / chunks / chunks_fts）
+- 不接前端 / DeepSeek / 问答服务
 
 ## mock API 访问说明
 

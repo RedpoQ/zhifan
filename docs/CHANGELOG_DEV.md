@@ -125,3 +125,19 @@
 - 默认 tokenizer 按空格和标点分词，英文可正常匹配，中文短语匹配有限
 - 新增 `backend/tests/test_local_retrieval.py`，12 个测试用例全部通过
 - 当前刻意未做 API / 前端 / DeepSeek / embedding 向量检索 / 问答服务
+
+### TASK 021
+
+- 新增 `backend/app/api/documents.py`
+- 新增 `POST /api/documents/upload` 上传接口
+- 接收 multipart/form-data（file + 可选 title）
+- 调用 `process_pdf_document()` 完成解析、切块、入库
+- 临时 PDF 保存到 `data/uploads/tmp/`，使用 UUID 文件名
+- 无论成功或失败，临时 PDF 均在 finally 中清理
+- 文件大小限制 10MB
+- 错误码：UNSUPPORTED_FILE_TYPE (400) / FILE_TOO_LARGE (413) / NO_TEXT_EXTRACTED (422) / DOCUMENT_PROCESSING_FAILED (500)
+- 新增 `python-multipart` 依赖
+- 新增 `backend/tests/test_documents_upload_api.py`，8 个测试用例全部通过
+- 全量 pytest 51 个测试用例全部通过
+- 更新 `backend/README.md` 说明上传接口
+- 当前刻意未做前端 / 问答 / DeepSeek / OCR / 原始 PDF 持久化
