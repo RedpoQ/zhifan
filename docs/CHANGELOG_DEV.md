@@ -20,6 +20,27 @@
 - 未接入真实 DeepSeek
 - 未写入真实 `data/`
 
+### TASK 025
+
+- 在 `backend/app/services/llm_client.py` 中新增 `DeepSeekClient`
+- 新增错误层级：`LLMConfigurationError` / `LLMRequestError` / `LLMResponseError`，均继承 `LLMClientError`
+- `DeepSeekClient` 实现 `LLMClient` Protocol，调用 DeepSeek Chat Completions API
+- 默认模型 `deepseek-v4-flash`，默认 `stream=false`，`thinking.type=disabled`
+- 提供 `from_env()` 从环境变量读取配置，`DEEPSEEK_API_KEY` 缺失时抛 `LLMConfigurationError`
+- 请求使用 httpx，POST `{base_url}/chat/completions`
+- 响应解析 `choices[0].message.content`，字段缺失抛 `LLMResponseError`
+- 请求错误（timeout / network / HTTP 4xx/5xx）抛 `LLMRequestError`
+- 将 `httpx` 从 dev 依赖提升为运行时依赖
+- 新增 `backend/tests/test_llm_client.py`，24 个测试用例全部通过
+- 测试使用 monkeypatch 替换 `httpx.Client`，不真实调用 DeepSeek
+- 全量 pytest 87 个测试用例全部通过（原有 63 + 新增 24）
+- 更新 `backend/app/services/__init__.py` 导出新符号
+- 更新 `backend/README.md` 说明 DeepSeekClient
+- 未修改 `schema.sql`
+- 未修改 `frontend/`
+- 未真实调用 DeepSeek
+- 未写入真实 `data/`
+
 ## 2026-06-07
 
 ### review 修复

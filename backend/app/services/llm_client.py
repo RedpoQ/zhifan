@@ -1,16 +1,42 @@
-"""最小 LLM 客户端协议定义。
+"""LLM 客户端协议与 DeepSeek 实现。
 
-当前不实现真实 DeepSeek HTTP 请求。
-NotConfiguredLLMClient 调用时抛出 LLMClientError，避免误以为已接入真实模型。
+保留 LLMClient Protocol / LLMClientError / NotConfiguredLLMClient。
+新增 DeepSeekClient 及细分错误类型。
 """
 
 from __future__ import annotations
 
+import json
+import os
 from typing import Protocol, runtime_checkable
+
+import httpx
+
+
+# ---------------------------------------------------------------------------
+# 错误层级
+# ---------------------------------------------------------------------------
 
 
 class LLMClientError(Exception):
     """LLM 客户端调用失败时抛出。"""
+
+
+class LLMConfigurationError(LLMClientError):
+    """配置错误（如缺少 API Key）。"""
+
+
+class LLMRequestError(LLMClientError):
+    """请求阶段错误（timeout / network / HTTP 4xx/5xx）。"""
+
+
+class LLMResponseError(LLMClientError):
+    """响应解析错误（非 JSON / 字段缺失）。"""
+
+
+# ---------------------------------------------------------------------------
+# Protocol
+# ---------------------------------------------------------------------------
 
 
 @runtime_checkable
@@ -26,6 +52,11 @@ class LLMClient(Protocol):
         ...
 
 
+# ---------------------------------------------------------------------------
+# NotConfiguredLLMClient
+# ---------------------------------------------------------------------------
+
+
 class NotConfiguredLLMClient:
     """未配置的 LLM 客户端，调用时抛出 LLMClientError。"""
 
@@ -33,3 +64,154 @@ class NotConfiguredLLMClient:
         raise LLMClientError(
             "LLM 未配置。请在设置中填写 DeepSeek API Key 后重试。"
         )
+
+
+# ---------------------------------------------------------------------------
+# DeepSeekClient
+# ---------------------------------------------------------------------------
+
+_DEFAULT_BASE_URL = "https://api.deepseek.com"
+_DEFAULT_MODEL = "deepseek-v4-flash"
+_DEFAULT_TIMEOUT_SECONDS = 30
+_DEFAULT_MAX_TOKENS = 1200
+_DEFAULT_TEMPERATURE = 0.2
+
+_SYSTEM_MESSAGE = (
+    "你是一个基于资料片段回答问题的学习助手。"
+    "只能根据用户提供的资料片段回答问题。"
+    "如果资料中没有足够依据，请明确说明「资料中没有足够依据」。"
+    "不要编造内容，不要使用资料之外的知识。"
+)
+
+_USER_TEMPLATE = (
+    "以下是相关资料片段：\n\n"
+    "{context}\n\n"
+    "请根据以上资料回答下面的问题。\n\n"
+    "问题：{question}\n\n"
+    "要求：回答简洁准确，直接引用资料中的关键内容。"
+)
+
+
+class DeepSeekClient:
+    """DeepSeek API 客户端，实现 LLMClient Protocol。"""
+
+    def __init__(
+        self,
+        *,
+        api_key: str,
+        base_url: str = _DEFAULT_BASE_URL,
+        model: str = _DEFAULT_MODEL,
+        timeout_seconds: int = _DEFAULT_TIMEOUT_SECONDS,
+        max_tokens: int = _DEFAULT_MAX_TOKENS,
+        temperature: float = _DEFAULT_TEMPERATURE,
+    ) -> None:
+        if not api_key or not api_key.strip():
+            raise LLMConfigurationError("DeepSeek API Key 不能为空。")
+
+        self._api_key = api_key.strip()
+        self._base_url = base_url.rstrip("/")
+        self._model = model
+        self._timeout_seconds = timeout_seconds
+        self._max_tokens = max_tokens
+        self._temperature = temperature
+
+    # ------------------------------------------------------------------
+    # from_env
+    # ------------------------------------------------------------------
+
+    @classmethod
+    def from_env(cls) -> DeepSeekClient:
+        """从环境变量读取配置创建客户端。
+
+        Raises:
+            LLMConfigurationError: DEEPSEEK_API_KEY 缺失或为空。
+        """
+        api_key = os.environ.get("DEEPSEEK_API_KEY", "").strip()
+        if not api_key:
+            raise LLMConfigurationError(
+                "环境变量 DEEPSEEK_API_KEY 缺失或为空。"
+            )
+
+        return cls(
+            api_key=api_key,
+            base_url=os.environ.get("DEEPSEEK_BASE_URL", _DEFAULT_BASE_URL),
+            model=os.environ.get("DEEPSEEK_MODEL", _DEFAULT_MODEL),
+            timeout_seconds=int(
+                os.environ.get("DEEPSEEK_TIMEOUT_SECONDS", _DEFAULT_TIMEOUT_SECONDS)
+            ),
+            max_tokens=int(
+                os.environ.get("DEEPSEEK_MAX_TOKENS", _DEFAULT_MAX_TOKENS)
+            ),
+            temperature=float(
+                os.environ.get("DEEPSEEK_TEMPERATURE", _DEFAULT_TEMPERATURE)
+            ),
+        )
+
+    # ------------------------------------------------------------------
+    # answer_with_context
+    # ------------------------------------------------------------------
+
+    def answer_with_context(self, *, question: str, context: str) -> str:
+        """基于上下文调用 DeepSeek API 回答问题。
+
+        Raises:
+            LLMRequestError: timeout / network / HTTP 4xx/5xx。
+            LLMResponseError: 非 JSON / 字段缺失。
+        """
+        url = f"{self._base_url}/chat/completions"
+
+        headers = {
+            "Authorization": f"Bearer {self._api_key}",
+            "Content-Type": "application/json",
+        }
+
+        payload = {
+            "model": self._model,
+            "messages": [
+                {"role": "system", "content": _SYSTEM_MESSAGE},
+                {
+                    "role": "user",
+                    "content": _USER_TEMPLATE.format(
+                        context=context, question=question
+                    ),
+                },
+            ],
+            "temperature": self._temperature,
+            "max_tokens": self._max_tokens,
+            "stream": False,
+            "thinking": {"type": "disabled"},
+        }
+
+        try:
+            response = httpx.Client(
+                timeout=httpx.Timeout(self._timeout_seconds)
+            ).post(url, headers=headers, json=payload)
+        except httpx.TimeoutException as exc:
+            raise LLMRequestError(f"请求超时：{exc}") from exc
+        except httpx.RequestError as exc:
+            raise LLMRequestError(f"请求异常：{exc}") from exc
+
+        if response.status_code >= 400:
+            raise LLMRequestError(
+                f"HTTP {response.status_code}：{response.text[:200]}"
+            )
+
+        # 解析响应
+        try:
+            data = response.json()
+        except (json.JSONDecodeError, ValueError) as exc:
+            raise LLMResponseError(f"响应不是合法 JSON：{exc}") from exc
+
+        choices = data.get("choices")
+        if not choices:
+            raise LLMResponseError("响应中 choices 缺失或为空。")
+
+        message = choices[0].get("message")
+        if not message:
+            raise LLMResponseError("响应中 message 缺失。")
+
+        content = message.get("content")
+        if content is None or not str(content).strip():
+            raise LLMResponseError("响应中 content 缺失或为空。")
+
+        return str(content).strip()

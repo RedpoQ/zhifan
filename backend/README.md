@@ -244,9 +244,67 @@ LLM 客户端协议：
 
 当前说明：
 
-- 不调用真实 DeepSeek API
 - 不做向量检索
 - 不接 API / 前端
+- 不保存问答历史
+
+## DeepSeek 客户端
+
+当前已补充 TASK 025 的 DeepSeekClient 实现：
+
+```python
+from app.services import DeepSeekClient
+
+# 从环境变量创建
+client = DeepSeekClient.from_env()
+
+# 或直接构造
+client = DeepSeekClient(api_key="sk-xxx")
+
+# 调用
+answer = client.answer_with_context(question="什么是机器学习？", context="...")
+```
+
+`DeepSeekClient` 的职责：
+
+- 实现 `LLMClient` Protocol
+- 调用 DeepSeek Chat Completions API
+- 只返回 answer 字符串
+- 不生成 citations
+- 不读写数据库
+
+默认配置：
+
+- API 地址：`https://api.deepseek.com`
+- 默认模型：`deepseek-v4-flash`
+- 高质量模型：`deepseek-v4-pro`（需通过环境变量或构造参数指定）
+- 超时：30 秒
+- 最大 token：1200
+- temperature：0.2
+- 思考模式：关闭（`thinking.type=disabled`）
+- 流式：关闭（`stream=false`）
+
+环境变量：
+
+- `DEEPSEEK_API_KEY`（必填）
+- `DEEPSEEK_BASE_URL`（默认 `https://api.deepseek.com`）
+- `DEEPSEEK_MODEL`（默认 `deepseek-v4-flash`）
+- `DEEPSEEK_TIMEOUT_SECONDS`（默认 30）
+- `DEEPSEEK_MAX_TOKENS`（默认 1200）
+- `DEEPSEEK_TEMPERATURE`（默认 0.2）
+
+错误层级：
+
+- `LLMClientError`：基类
+- `LLMConfigurationError`：配置错误（如缺少 API Key）
+- `LLMRequestError`：请求阶段错误（timeout / network / HTTP 4xx/5xx）
+- `LLMResponseError`：响应解析错误（非 JSON / 字段缺失）
+
+当前说明：
+
+- 需要有效的 `DEEPSEEK_API_KEY` 才能真实调用
+- 测试使用 mock httpx，不真实调用 DeepSeek
+- 当前还没有问答 API 和前端接入
 - 不保存问答历史
 
 ## 当前接口

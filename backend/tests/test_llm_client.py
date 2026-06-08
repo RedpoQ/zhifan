@@ -1,0 +1,407 @@
+"""DeepSeekClient 测试。
+
+使用 monkeypatch 替换 httpx.Client，不得真实联网。
+"""
+
+from __future__ import annotations
+
+import json
+from typing import Any
+
+import httpx
+import pytest
+
+from app.services.llm_client import (
+    DeepSeekClient,
+    LLMClientError,
+    LLMConfigurationError,
+    LLMRequestError,
+    LLMResponseError,
+)
+
+
+# ---------------------------------------------------------------------------
+# helpers
+# ---------------------------------------------------------------------------
+
+
+def _ok_response(content: str = "这是回答。") -> httpx.Response:
+    """构造一个成功的 DeepSeek API 响应。"""
+    body = {
+        "choices": [
+            {
+                "message": {
+                    "role": "assistant",
+                    "content": content,
+                },
+            }
+        ],
+    }
+    return httpx.Response(
+        status_code=200,
+        json=body,
+        request=httpx.Request("POST", "https://api.deepseek.com/chat/completions"),
+    )
+
+
+def _json_response(status_code: int, body: dict) -> httpx.Response:
+    """构造指定状态码和 JSON body 的响应。"""
+    return httpx.Response(
+        status_code=status_code,
+        json=body,
+        request=httpx.Request("POST", "https://api.deepseek.com/chat/completions"),
+    )
+
+
+def _text_response(status_code: int, text: str) -> httpx.Response:
+    """构造纯文本响应。"""
+    return httpx.Response(
+        status_code=status_code,
+        content=text.encode(),
+        request=httpx.Request("POST", "https://api.deepseek.com/chat/completions"),
+        headers={"content-type": "text/plain"},
+    )
+
+
+class _FakeClient:
+    """替换 httpx.Client 的 fake，返回预设响应。"""
+
+    def __init__(self, response: httpx.Response, **kwargs: Any) -> None:
+        self._response = response
+
+    def post(self, url: str, **kwargs: Any) -> httpx.Response:
+        return self._response
+
+
+class _RaisingClient:
+    """替换 httpx.Client 的 fake，post() 抛出指定异常。"""
+
+    def __init__(self, exc: Exception, **kwargs: Any) -> None:
+        self._exc = exc
+
+    def post(self, url: str, **kwargs: Any) -> httpx.Response:
+        raise self._exc
+
+
+# ---------------------------------------------------------------------------
+# from_env 测试
+# ---------------------------------------------------------------------------
+
+
+class TestFromEnv:
+    """from_env 环境变量读取测试。"""
+
+    def test_missing_api_key_raises(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        monkeypatch.delenv("DEEPSEEK_API_KEY", raising=False)
+        with pytest.raises(LLMConfigurationError, match="DEEPSEEK_API_KEY"):
+            DeepSeekClient.from_env()
+
+    def test_empty_api_key_raises(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        monkeypatch.setenv("DEEPSEEK_API_KEY", "   ")
+        with pytest.raises(LLMConfigurationError, match="DEEPSEEK_API_KEY"):
+            DeepSeekClient.from_env()
+
+    def test_defaults_when_only_key_set(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        monkeypatch.setenv("DEEPSEEK_API_KEY", "sk-test")
+        monkeypatch.delenv("DEEPSEEK_BASE_URL", raising=False)
+        monkeypatch.delenv("DEEPSEEK_MODEL", raising=False)
+        monkeypatch.delenv("DEEPSEEK_TIMEOUT_SECONDS", raising=False)
+        monkeypatch.delenv("DEEPSEEK_MAX_TOKENS", raising=False)
+        monkeypatch.delenv("DEEPSEEK_TEMPERATURE", raising=False)
+
+        client = DeepSeekClient.from_env()
+        assert client._api_key == "sk-test"
+        assert client._base_url == "https://api.deepseek.com"
+        assert client._model == "deepseek-v4-flash"
+        assert client._timeout_seconds == 30
+        assert client._max_tokens == 1200
+        assert client._temperature == pytest.approx(0.2)
+
+    def test_custom_env_vars(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        monkeypatch.setenv("DEEPSEEK_API_KEY", "sk-custom")
+        monkeypatch.setenv("DEEPSEEK_BASE_URL", "https://custom.api.com/v1")
+        monkeypatch.setenv("DEEPSEEK_MODEL", "deepseek-v4-pro")
+        monkeypatch.setenv("DEEPSEEK_TIMEOUT_SECONDS", "60")
+        monkeypatch.setenv("DEEPSEEK_MAX_TOKENS", "2000")
+        monkeypatch.setenv("DEEPSEEK_TEMPERATURE", "0.5")
+
+        client = DeepSeekClient.from_env()
+        assert client._api_key == "sk-custom"
+        assert client._base_url == "https://custom.api.com/v1"
+        assert client._model == "deepseek-v4-pro"
+        assert client._timeout_seconds == 60
+        assert client._max_tokens == 2000
+        assert client._temperature == pytest.approx(0.5)
+
+
+# ---------------------------------------------------------------------------
+# answer_with_context 成功测试
+# ---------------------------------------------------------------------------
+
+
+class TestAnswerSuccess:
+    """answer_with_context 成功场景。"""
+
+    def test_returns_content(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        monkeypatch.setattr(
+            "app.services.llm_client.httpx.Client",
+            lambda **kw: _FakeClient(_ok_response("测试回答"), **kw),
+        )
+        client = DeepSeekClient(api_key="sk-test")
+        result = client.answer_with_context(
+            question="什么是机器学习？", context="some context"
+        )
+        assert result == "测试回答"
+
+    def test_request_url_is_chat_completions(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        captured: dict[str, Any] = {}
+
+        class _CaptureClient:
+            def __init__(self, **kwargs: Any) -> None:
+                pass
+
+            def post(self, url: str, **kwargs: Any) -> httpx.Response:
+                captured["url"] = url
+                return _ok_response()
+
+        monkeypatch.setattr(
+            "app.services.llm_client.httpx.Client", _CaptureClient
+        )
+        client = DeepSeekClient(api_key="sk-test")
+        client.answer_with_context(question="Q", context="C")
+        assert captured["url"] == "https://api.deepseek.com/chat/completions"
+
+    def test_request_headers_contain_bearer(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        captured: dict[str, Any] = {}
+
+        class _CaptureClient:
+            def __init__(self, **kwargs: Any) -> None:
+                pass
+
+            def post(self, url: str, **kwargs: Any) -> httpx.Response:
+                captured["headers"] = kwargs.get("headers", {})
+                return _ok_response()
+
+        monkeypatch.setattr(
+            "app.services.llm_client.httpx.Client", _CaptureClient
+        )
+        client = DeepSeekClient(api_key="sk-secret-key")
+        client.answer_with_context(question="Q", context="C")
+        assert captured["headers"]["Authorization"] == "Bearer sk-secret-key"
+        assert captured["headers"]["Content-Type"] == "application/json"
+
+    def test_request_payload_structure(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        captured: dict[str, Any] = {}
+
+        class _CaptureClient:
+            def __init__(self, **kwargs: Any) -> None:
+                pass
+
+            def post(self, url: str, **kwargs: Any) -> httpx.Response:
+                captured["json"] = kwargs.get("json", {})
+                return _ok_response()
+
+        monkeypatch.setattr(
+            "app.services.llm_client.httpx.Client", _CaptureClient
+        )
+        client = DeepSeekClient(
+            api_key="sk-test",
+            model="deepseek-v4-pro",
+            temperature=0.5,
+            max_tokens=2000,
+        )
+        client.answer_with_context(question="my question", context="my context")
+
+        payload = captured["json"]
+        assert payload["model"] == "deepseek-v4-pro"
+        assert payload["temperature"] == pytest.approx(0.5)
+        assert payload["max_tokens"] == 2000
+        assert payload["stream"] is False
+        assert payload["thinking"] == {"type": "disabled"}
+
+        messages = payload["messages"]
+        assert len(messages) == 2
+        assert messages[0]["role"] == "system"
+        assert messages[1]["role"] == "user"
+        assert "my question" in messages[1]["content"]
+        assert "my context" in messages[1]["content"]
+
+
+# ---------------------------------------------------------------------------
+# request error 测试
+# ---------------------------------------------------------------------------
+
+
+class TestRequestErrors:
+    """请求阶段错误测试。"""
+
+    def test_timeout_raises_request_error(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        monkeypatch.setattr(
+            "app.services.llm_client.httpx.Client",
+            lambda **kw: _RaisingClient(
+                httpx.TimeoutException("timed out"), **kw
+            ),
+        )
+        client = DeepSeekClient(api_key="sk-test")
+        with pytest.raises(LLMRequestError, match="超时"):
+            client.answer_with_context(question="Q", context="C")
+
+    def test_network_error_raises_request_error(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        monkeypatch.setattr(
+            "app.services.llm_client.httpx.Client",
+            lambda **kw: _RaisingClient(
+                httpx.ConnectError("connection refused"), **kw
+            ),
+        )
+        client = DeepSeekClient(api_key="sk-test")
+        with pytest.raises(LLMRequestError, match="请求异常"):
+            client.answer_with_context(question="Q", context="C")
+
+    @pytest.mark.parametrize("status_code", [400, 401, 402, 422, 429, 500, 503])
+    def test_http_error_raises_request_error(
+        self, monkeypatch: pytest.MonkeyPatch, status_code: int
+    ) -> None:
+        monkeypatch.setattr(
+            "app.services.llm_client.httpx.Client",
+            lambda **kw: _FakeClient(
+                _json_response(status_code, {"error": "bad"}), **kw
+            ),
+        )
+        client = DeepSeekClient(api_key="sk-test")
+        with pytest.raises(LLMRequestError, match=str(status_code)):
+            client.answer_with_context(question="Q", context="C")
+
+
+# ---------------------------------------------------------------------------
+# response error 测试
+# ---------------------------------------------------------------------------
+
+
+class TestResponseErrors:
+    """响应解析错误测试。"""
+
+    def test_non_json_response_raises(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        monkeypatch.setattr(
+            "app.services.llm_client.httpx.Client",
+            lambda **kw: _FakeClient(_text_response(200, "not json"), **kw),
+        )
+        client = DeepSeekClient(api_key="sk-test")
+        with pytest.raises(LLMResponseError, match="JSON"):
+            client.answer_with_context(question="Q", context="C")
+
+    def test_missing_choices_raises(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        monkeypatch.setattr(
+            "app.services.llm_client.httpx.Client",
+            lambda **kw: _FakeClient(
+                _json_response(200, {}), **kw
+            ),
+        )
+        client = DeepSeekClient(api_key="sk-test")
+        with pytest.raises(LLMResponseError, match="choices"):
+            client.answer_with_context(question="Q", context="C")
+
+    def test_empty_choices_raises(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        monkeypatch.setattr(
+            "app.services.llm_client.httpx.Client",
+            lambda **kw: _FakeClient(
+                _json_response(200, {"choices": []}), **kw
+            ),
+        )
+        client = DeepSeekClient(api_key="sk-test")
+        with pytest.raises(LLMResponseError, match="choices"):
+            client.answer_with_context(question="Q", context="C")
+
+    def test_missing_message_raises(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        monkeypatch.setattr(
+            "app.services.llm_client.httpx.Client",
+            lambda **kw: _FakeClient(
+                _json_response(200, {"choices": [{}]}), **kw
+            ),
+        )
+        client = DeepSeekClient(api_key="sk-test")
+        with pytest.raises(LLMResponseError, match="message"):
+            client.answer_with_context(question="Q", context="C")
+
+    def test_missing_content_raises(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        monkeypatch.setattr(
+            "app.services.llm_client.httpx.Client",
+            lambda **kw: _FakeClient(
+                _json_response(
+                    200, {"choices": [{"message": {"role": "assistant"}}]}
+                ),
+                **kw,
+            ),
+        )
+        client = DeepSeekClient(api_key="sk-test")
+        with pytest.raises(LLMResponseError, match="content"):
+            client.answer_with_context(question="Q", context="C")
+
+    def test_none_content_raises(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        monkeypatch.setattr(
+            "app.services.llm_client.httpx.Client",
+            lambda **kw: _FakeClient(
+                _json_response(
+                    200,
+                    {
+                        "choices": [
+                            {"message": {"role": "assistant", "content": None}}
+                        ]
+                    },
+                ),
+                **kw,
+            ),
+        )
+        client = DeepSeekClient(api_key="sk-test")
+        with pytest.raises(LLMResponseError, match="content"):
+            client.answer_with_context(question="Q", context="C")
+
+    def test_blank_content_raises(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        monkeypatch.setattr(
+            "app.services.llm_client.httpx.Client",
+            lambda **kw: _FakeClient(
+                _json_response(
+                    200,
+                    {
+                        "choices": [
+                            {"message": {"role": "assistant", "content": "   "}}
+                        ]
+                    },
+                ),
+                **kw,
+            ),
+        )
+        client = DeepSeekClient(api_key="sk-test")
+        with pytest.raises(LLMResponseError, match="content"):
+            client.answer_with_context(question="Q", context="C")

@@ -2,7 +2,15 @@
 
 from .document_ingestion import IngestedDocument, ingest_parsed_document
 from .document_processor import DocumentProcessResult, process_pdf_document
-from .llm_client import LLMClient, LLMClientError, NotConfiguredLLMClient
+from .llm_client import (
+    DeepSeekClient,
+    LLMClient,
+    LLMClientError,
+    LLMConfigurationError,
+    LLMRequestError,
+    LLMResponseError,
+    NotConfiguredLLMClient,
+)
 from .local_retrieval import ChunkSearchResult, search_chunks
 from .pdf_parser import ParsedPdfDocument, ParsedPdfPage, PdfParserError, parse_pdf
 from .question_answering import Citation, DocumentAnswer, ask_document_question
@@ -11,11 +19,15 @@ from .text_chunker import TextChunk, chunk_pages
 __all__ = [
     "ChunkSearchResult",
     "Citation",
+    "DeepSeekClient",
     "DocumentAnswer",
     "DocumentProcessResult",
     "IngestedDocument",
     "LLMClient",
     "LLMClientError",
+    "LLMConfigurationError",
+    "LLMRequestError",
+    "LLMResponseError",
     "NotConfiguredLLMClient",
     "ParsedPdfDocument",
     "ParsedPdfPage",
