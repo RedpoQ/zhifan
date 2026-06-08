@@ -2,9 +2,43 @@
 
 ## 当前阶段
 
-当前前端已从 `src/mock/*.ts` 的页面直连方式切换到 FastAPI mock API。
+前端已从 mock API 联调切换到真实状态流。工作区页面现在基于上传结果驱动，不再依赖 `/api/documents/current` mock 数据。
 
-当前已完成 mock API 联调、PDF 上传最小接入和前端问答最小接入。上传成功且文档状态为 ready 后，工作区主视图会显示问答组件，用户可输入问题并查看回答与引用依据；当前只保留最近一次问答，不做多轮对话、不做问答历史持久化。DeepSeek API key 由后端环境变量 `DEEPSEEK_API_KEY` 配置，前端不提供 API key 输入框。
+### 已实现的真实能力
+
+- PDF 上传（`POST /api/documents/upload`）
+- 上传成功后获得 `documentId` / `title` / `fileName` / `status` / `pageCount` / `chunkCount`
+- 基于资料追问（`POST /api/documents/{documentId}/ask`）
+- 回答与引用依据展示
+
+### 当前未实现
+
+- 学习材料生成
+- 出题功能
+- 错题本
+- 文档列表管理
+- 用户系统
+- 设置页面（已禁用入口，重定向回工作区）
+- QA / Quiz / 错题页面（已禁用入口，重定向回工作区）
+
+### 工作区状态流
+
+1. **未上传**：显示上传卡片 + 空状态提示"尚未上传资料"
+2. **上传中**：显示"正在上传并解析"，按钮 disabled
+3. **上传成功**：显示 ProcessingCard（文档已就绪）、DocumentStatusCard（处理摘要）、QuestionAnswerCard（基于资料追问）
+
+### 右侧原文出处
+
+- 未上传：显示"上传资料后，引用依据会显示在这里"
+- 上传中：显示"资料解析完成并产生引用后显示出处"
+- 已上传未提问：显示"提问后，相关引用依据会显示在这里"
+- 回答无引用：显示"不含引用依据"
+- 回答有引用：显示真实 citations
+
+### 左侧导航
+
+- 工作区：可点击
+- 其他入口：显示"即将开放"，不可点击
 
 ## 环境变量
 
@@ -36,12 +70,5 @@ cd backend
 
 前端当前会请求以下接口：
 
-- `GET /api/documents/current`
 - `POST /api/documents/upload`（PDF 上传）
-- `GET /api/sources/mock`
-- `GET /api/qa/mock`
-- `GET /api/quiz/mock`
-- `GET /api/wrong-questions/mock`
-- `GET /api/wrong-questions/{wrong_question_id}`
-- `GET /api/settings/mock`
 - `POST /api/documents/{document_id}/ask`（问答）

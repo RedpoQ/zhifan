@@ -2,6 +2,56 @@
 
 ## 2026-06-08
 
+### TASK 032-A-R
+
+- 修复 Codex review 指出的 2 个 P1 和 1 个 P2
+- **P1-1 修复**：`getSourcePanelStatus` 新增 `hasAsked` 参数，区分"未提问"（`no_question`）和"已提问但无引用"（`no_citations`）
+- `handleAnswered` 同时设置 `hasAsked = true`，`handleUploadSuccess` 重置 `hasAsked = false`
+- 右侧出处面板：已提问 + citations 为空时正确显示"不含引用依据"，不再回退成"提问后，相关引用依据会显示在这里"
+- **P1-2 修复**：`handleUploadSuccess` 根据 `result.status` 设置 `workspaceState`，不再无条件 `setWorkspaceState('ready')`
+- `WorkspaceState` 新增 `'processing'` 状态，`processing` 和 `ready` 均渲染 `ProcessingCard` + `DocumentStatusCard`
+- `QuestionAnswerCard` 渲染条件收紧为 `document.status === 'ready' && document.id`，非 ready 不显示追问入口
+- `mapUploadResultToDocument` 非 ready 时 `parsedPages` 置 0，不再将 `pageCount` 直接赋给 `parsedPages`
+- **P2 修复**：`ProcessingCard` 非 ready 时移除伪造进度条和统计数字，改为"处理中，暂无进度信息"脉冲标签
+- 移除 `ProcessingCard` 中未使用的 `progress` 计算变量
+- `npm run build` 通过
+- `npm run lint` 无新增错误（预先存在的 1 个错误非本次引入）
+- 未修改 `backend/`
+- 未修改 `schema.sql`
+- 未写入真实 `data/`
+- 未真实调用 DeepSeek
+- 未新增学习材料生成 / 出题 / 错题本 / 文档列表 / 用户系统
+- 未新增问答历史 / 多轮对话
+
+### TASK 032-A
+
+- 前端真实状态修复，移除误导性 mock 流程
+- `WorkspaceProcessingPage` 移除 `getCurrentDocument()` 初始化调用，改为本地状态驱动
+- 工作区三态：idle（未上传）→ uploading（上传中）→ ready（文档已就绪）
+- 未上传时显示上传卡片 + 空状态"尚未上传资料"，不再显示 mock processing 状态
+- 上传中显示"正在上传并解析"，按钮 disabled，不显示问答框和出处面板
+- 上传成功后显示 ProcessingCard + DocumentStatusCard + QuestionAnswerCard
+- `UploadCard` 新增 `onUploadStart` 回调，上传成功后压缩为简洁状态栏
+- `ProcessingCard` ready 状态移除进度条，仅显示状态标签与统计
+- `DocumentStatusCard` 根据实际 status 动态显示 pipeline 状态
+- `QuestionAnswerCard` 标题从"向资料提问"改为"基于资料追问"，新增说明文案
+- `QuestionAnswerCard` 新增 `onAnswered` 回调，向父组件暴露 citations
+- `SourcePanel` 重写，移除 `empty`/`description` props，改为 `status` prop
+- `SourcePanelStatus` 支持：no_document / uploading / no_question / no_citations / has_citations
+- 右侧出处面板根据实际状态显示对应空状态文案，不再展示静态 mock 文案
+- `Sidebar` 仅保留"工作区"为可点击入口，其余显示"即将开放"并禁用
+- `TopNav` 错题本、设置标记为"即将开放"并禁用
+- `AppShell` `sourcePanelRoutes` 收窄为仅 `/workspace/processing`
+- `WorkspaceQAPage` / `WorkspaceQuizPage` / `WrongQuestionsPage` / `WrongReviewPage` / `SettingsPage` 重定向回工作区
+- 未修改 `backend/`
+- 未修改 `schema.sql`
+- 未写入真实 `data/`
+- 未真实调用 DeepSeek
+- 未新增学习材料生成 / 出题 / 错题本 / 文档列表 / 用户系统
+- 未新增问答历史 / 多轮对话
+
+## 2026-06-08
+
 ### TASK 031
 
 - 新增前端问答最小接入

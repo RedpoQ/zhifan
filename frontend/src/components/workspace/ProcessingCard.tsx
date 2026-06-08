@@ -6,15 +6,8 @@ type ProcessingCardProps = {
   document: CurrentDocumentResponse
 }
 
-function getStatusLabel(status: CurrentDocumentResponse['status']) {
-  return status === 'ready' ? '已完成' : '解析中'
-}
-
 export function ProcessingCard({ document }: ProcessingCardProps) {
-  const progress = Math.min(
-    100,
-    Math.max(0, Math.round((document.parsedPages / document.totalPages) * 100)),
-  )
+  const isReady = document.status === 'ready'
 
   return (
     <section className="rounded-[32px] border border-[var(--border)] bg-white px-6 py-8 shadow-[0_18px_38px_rgba(17,24,39,0.05)] sm:px-8 sm:py-10">
@@ -26,36 +19,38 @@ export function ProcessingCard({ document }: ProcessingCardProps) {
         </div>
 
         <p className="mt-8 text-[2rem] font-semibold tracking-[0.02em] text-[var(--ink)]">
-          {document.status === 'ready' ? '文档已就绪' : '正在处理文档'}
+          {isReady ? '文档已就绪' : '正在处理文档'}
         </p>
         <p className="mt-3 text-lg text-[var(--secondary)]">
-          {document.status === 'ready'
-            ? '资料已解析完成，可以进入下一步问答'
+          {isReady
+            ? '资料已解析完成，可以基于资料追问'
             : '系统正在解析资料内容'}
         </p>
         {document.fileName && (
           <p className="mt-2 text-sm text-[var(--muted)]">文件名: {document.fileName}</p>
         )}
 
-        <div className="mt-10 w-full">
-          <div className="h-3 overflow-hidden rounded-full bg-[var(--track)]">
-            <div
-              className="h-full rounded-full bg-[var(--primary)] transition-[width]"
-              style={{ width: `${progress}%` }}
-            />
-          </div>
-
-          <div className="mt-8 flex flex-wrap items-center justify-center gap-x-8 gap-y-3 text-sm sm:text-base">
+        {isReady ? (
+          <div className="mt-10 flex flex-wrap items-center justify-center gap-x-8 gap-y-3 text-sm sm:text-base">
             <span className="inline-flex items-center gap-2 rounded-full border border-[var(--border-green)] bg-[var(--success-bg)] px-4 py-2 text-[var(--primary-dark)]">
               <span className="h-2.5 w-2.5 rounded-full bg-[var(--primary)]" />
-              {getStatusLabel(document.status)}
+              已完成
             </span>
             <span className="text-[var(--secondary)]">
               已解析页数: {document.parsedPages} / {document.totalPages}
             </span>
             <span className="text-[var(--secondary)]">已生成片段数: {document.chunkCount}</span>
           </div>
-        </div>
+        ) : (
+          <div className="mt-10 w-full">
+            <div className="flex items-center justify-center">
+              <span className="inline-flex items-center gap-2 rounded-full border border-[var(--border-green)] bg-[var(--success-bg)] px-4 py-2 text-sm text-[var(--primary-dark)]">
+                <span className="h-2.5 w-2.5 animate-pulse rounded-full bg-[var(--primary)]" />
+                处理中，暂无进度信息
+              </span>
+            </div>
+          </div>
+        )}
       </div>
     </section>
   )

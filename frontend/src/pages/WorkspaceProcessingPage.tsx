@@ -1,93 +1,127 @@
-import { useEffect, useState } from 'react'
+import { useState } from 'react'
 
-import { getCurrentDocument } from '@/lib/api'
 import { SourcePanel } from '@/components/source/SourcePanel'
+import type { SourcePanelStatus } from '@/components/source/SourcePanel'
 import { DocumentStatusCard } from '@/components/workspace/DocumentStatusCard'
 import { ProcessingCard } from '@/components/workspace/ProcessingCard'
 import { QuestionAnswerCard } from '@/components/workspace/QuestionAnswerCard'
 import { UploadCard } from '@/components/workspace/UploadCard'
-import type { CurrentDocumentResponse, UploadDocumentResponse } from '@/lib/api-types'
+import type { AnswerCitation, UploadDocumentResponse } from '@/lib/api-types'
 
-function mapUploadResultToDocument(result: UploadDocumentResponse): CurrentDocumentResponse {
-  const documentId = result.documentId ?? result.fileName
+type WorkspaceState = 'idle' | 'uploading' | 'processing' | 'ready'
 
+type UploadedDocument = {
+  id: string
+  title: string
+  fileName: string
+  status: 'ready' | 'processing'
+  totalPages: number
+  parsedPages: number
+  chunkCount: number
+}
+
+function mapUploadResultToDocument(result: UploadDocumentResponse): UploadedDocument {
+  const isReady = result.status === 'ready'
   return {
-    id: documentId,
+    id: result.documentId ?? result.fileName,
     title: result.title,
     fileName: result.fileName,
     totalPages: result.pageCount,
-    parsedPages: result.pageCount,
-    chunkCount: result.chunkCount,
-    status: result.status === 'ready' ? 'ready' : 'processing',
+    parsedPages: isReady ? result.pageCount : 0,
+    chunkCount: isReady ? result.chunkCount : 0,
+    status: isReady ? 'ready' : 'processing',
   }
 }
 
+function getSourcePanelStatus(
+  workspaceState: WorkspaceState,
+  docStatus: 'ready' | 'processing' | null,
+  hasAsked: boolean,
+  hasCitations: boolean,
+): SourcePanelStatus {
+  if (workspaceState === 'idle') return 'no_document'
+  if (workspaceState === 'uploading' || workspaceState === 'processing') return 'uploading'
+  if (docStatus !== 'ready') return 'uploading'
+  if (!hasAsked) return 'no_question'
+  if (hasCitations) return 'has_citations'
+  return 'no_citations'
+}
+
 export function WorkspaceProcessingPage() {
-  const [document, setDocument] = useState<CurrentDocumentResponse | null>(null)
-  const [loading, setLoading] = useState(true)
-  const [error, setError] = useState(false)
+  const [workspaceState, setWorkspaceState] = useState<WorkspaceState>('idle')
+  const [document, setDocument] = useState<UploadedDocument | null>(null)
+  const [citations, setCitations] = useState<AnswerCitation[]>([])
+  const [hasAsked, setHasAsked] = useState(false)
 
-  useEffect(() => {
-    let active = true
-
-    async function loadDocument() {
-      try {
-        const response = await getCurrentDocument()
-
-        if (active) {
-          setDocument(response)
-          setError(false)
-        }
-      } catch {
-        if (active) {
-          setError(true)
-        }
-      } finally {
-        if (active) {
-          setLoading(false)
-        }
-      }
-    }
-
-    void loadDocument()
-
-    return () => {
-      active = false
-    }
-  }, [])
+  function handleUploadStart() {
+    setWorkspaceState('uploading')
+  }
 
   function handleUploadSuccess(result: UploadDocumentResponse) {
-    setDocument(mapUploadResultToDocument(result))
-    setLoading(false)
-    setError(false)
+    const doc = mapUploadResultToDocument(result)
+    setDocument(doc)
+    setWorkspaceState(doc.status === 'ready' ? 'ready' : 'processing')
+    setCitations([])
+    setHasAsked(false)
   }
+
+  function handleAnswered(newCitations: AnswerCitation[]) {
+    setCitations(newCitations)
+    setHasAsked(true)
+  }
+
+  const sourcePanelStatus = getSourcePanelStatus(
+    workspaceState,
+    document?.status ?? null,
+    hasAsked,
+    citations.length > 0,
+  )
 
   return (
     <div className="space-y-6 xl:flex xl:items-start xl:gap-6 xl:space-y-0">
       <div className="min-w-0 flex-1 space-y-6">
-        <UploadCard onUploadSuccess={handleUploadSuccess} />
+        <UploadCard
+          onUploadStart={handleUploadStart}
+          onUploadSuccess={handleUploadSuccess}
+        />
 
-        {loading && (
-          <p className="text-sm text-[var(--secondary)]">正在加载数据...</p>
+        {workspaceState === 'idle' && (
+          <section className="rounded-[28px] border border-[var(--border)] bg-white p-6 shadow-[0_14px_32px_rgba(17,24,39,0.05)]">
+            <p className="text-sm leading-7 text-[var(--secondary)]">
+              尚未上传资料。上传一份文本型 PDF 后，系统会解析资料，并支持基于资料追问。
+            </p>
+          </section>
         )}
 
-        {!loading && (error || !document) && (
-          <p className="text-sm text-[var(--error-text)]">数据加载失败，请确认后端服务已启动。</p>
+        {workspaceState === 'uploading' && (
+          <section className="rounded-[28px] border border-[var(--border)] bg-white p-6 shadow-[0_14px_32px_rgba(17,24,39,0.05)]">
+            <p className="text-sm leading-7 text-[var(--secondary)]">
+              正在上传并解析文档，请稍候...
+            </p>
+          </section>
         )}
 
-        {!loading && document && (
+        {(workspaceState === 'processing' || workspaceState === 'ready') && document && (
           <>
             <ProcessingCard document={document} />
             <DocumentStatusCard document={document} />
             {document.status === 'ready' && document.id && (
-              <QuestionAnswerCard documentId={document.id} />
+              <QuestionAnswerCard
+                documentId={document.id}
+                onAnswered={handleAnswered}
+              />
             )}
           </>
         )}
       </div>
       <SourcePanel
-        empty
-        description="文档解析完成后，这里将显示可追溯的原文出处。"
+        status={sourcePanelStatus}
+        sources={citations.map((c) => ({
+          id: c.chunkId,
+          documentTitle: document?.title ?? '',
+          page: c.pageNumber,
+          excerpt: c.quote,
+        }))}
       />
     </div>
   )

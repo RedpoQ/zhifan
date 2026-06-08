@@ -3,18 +3,31 @@ import { Button } from '@/components/ui/button'
 import { ArrowUpRight, FileText } from 'lucide-react'
 import type { SourceResponse } from '@/lib/api-types'
 
+export type SourcePanelStatus =
+  | 'no_document'
+  | 'uploading'
+  | 'no_question'
+  | 'no_citations'
+  | 'has_citations'
+
 type SourcePanelProps = {
   title?: string
-  description?: string
-  empty?: boolean
+  status?: SourcePanelStatus
   sources?: SourceResponse[]
   showRelatedDocument?: boolean
 }
 
+const STATUS_MESSAGES: Record<SourcePanelStatus, string> = {
+  no_document: '上传资料后，引用依据会显示在这里',
+  uploading: '资料解析完成并产生引用后显示出处',
+  no_question: '提问后，相关引用依据会显示在这里',
+  no_citations: '不含引用依据',
+  has_citations: '',
+}
+
 export function SourcePanel({
   title = '原文出处',
-  description,
-  empty = false,
+  status = 'no_document',
   sources = [],
   showRelatedDocument = false,
 }: SourcePanelProps) {
@@ -26,27 +39,7 @@ export function SourcePanel({
         <p className="text-base font-semibold text-[var(--ink)]">{title}</p>
       </div>
 
-      {empty ? (
-        <div className="pt-6">
-          <div className="space-y-4">
-            <div className="h-4 w-3/4 rounded-full bg-[var(--surface-soft)]" />
-            <div className="h-4 w-full rounded-full bg-[var(--surface-soft)]" />
-            <div className="h-4 w-5/6 rounded-full bg-[var(--surface-soft)]" />
-            <div className="h-4 w-full rounded-full bg-[var(--surface-soft)]" />
-            <div className="h-4 w-2/3 rounded-full bg-[var(--surface-soft)]" />
-          </div>
-
-          <div className="mt-8 border-l-4 border-[var(--primary)] bg-[var(--success-bg)]/70 px-4 py-5">
-            <p className="text-base leading-8 text-[var(--primary-dark)]">{description}</p>
-          </div>
-
-          <div className="mt-8 space-y-4">
-            <div className="h-4 w-4/5 rounded-full bg-[var(--surface-soft)]" />
-            <div className="h-4 w-full rounded-full bg-[var(--surface-soft)]" />
-            <div className="h-4 w-3/4 rounded-full bg-[var(--surface-soft)]" />
-          </div>
-        </div>
-      ) : sources.length > 0 ? (
+      {status === 'has_citations' && sources.length > 0 ? (
         <div className="mt-5 space-y-4">
           {sources.map((source, index) => (
             <SourceCard key={source.id} index={index + 1} source={source} />
@@ -84,7 +77,9 @@ export function SourcePanel({
           ) : null}
         </div>
       ) : (
-        <p className="mt-3 text-sm leading-7 text-[var(--secondary)]">{description}</p>
+        <p className="mt-6 text-sm leading-7 text-[var(--secondary)]">
+          {STATUS_MESSAGES[status]}
+        </p>
       )}
     </aside>
   )
