@@ -3,11 +3,14 @@ from __future__ import annotations
 import uuid
 from pathlib import Path
 
-from fastapi import APIRouter, Form, HTTPException, UploadFile
-from pydantic import BaseModel
+from fastapi import APIRouter, Form, HTTPException, Path as PathParam, UploadFile
+from pydantic import BaseModel, Field
 
 from app.services import document_processor
+from app.services.llm_client import DeepSeekClient, LLMConfigurationError
+from app.services.question_answering import ask_document_question
 from app.storage import database
+from app.storage.repositories import get_document
 
 router = APIRouter()
 
@@ -89,3 +92,109 @@ async def upload_document(
     finally:
         if tmp_path.exists():
             tmp_path.unlink()
+
+
+# ---------------------------------------------------------------------------
+# POST /api/documents/{document_id}/ask
+# ---------------------------------------------------------------------------
+
+
+class AskRequest(BaseModel):
+    question: str
+    topK: int = Field(default=5, ge=1, le=10)
+
+
+class CitationItem(BaseModel):
+    pageNumber: int
+    chunkId: str
+    quote: str
+
+
+class AskResponse(BaseModel):
+    documentId: str
+    question: str
+    answer: str
+    citations: list[CitationItem]
+    status: str
+    errorMessage: str | None
+
+
+@router.post("/documents/{document_id}/ask", response_model=AskResponse)
+async def ask_document(
+    document_id: str,
+    body: AskRequest,
+) -> AskResponse:
+    # 校验 question
+    question = body.question.strip()
+    if not question:
+        raise HTTPException(
+            status_code=422,
+            detail={"code": "INVALID_QUESTION", "message": "问题不能为空。"},
+        )
+
+    top_k = body.topK
+
+    # 查询 document
+    db_path = database.get_default_database_path()
+    with database.get_connection(db_path) as conn:
+        doc = get_document(conn, document_id)
+
+    if doc is None:
+        raise HTTPException(
+            status_code=404,
+            detail={"code": "DOCUMENT_NOT_FOUND", "message": "文档不存在。"},
+        )
+
+    if doc["status"] != "ready":
+        raise HTTPException(
+            status_code=409,
+            detail={"code": "DOCUMENT_NOT_READY", "message": "文档尚未就绪。"},
+        )
+
+    # 创建 DeepSeek client
+    try:
+        llm_client = DeepSeekClient.from_env()
+    except LLMConfigurationError as exc:
+        raise HTTPException(
+            status_code=503,
+            detail={"code": "LLM_NOT_CONFIGURED", "message": str(exc)},
+        )
+
+    # 调用问答 service
+    result = ask_document_question(
+        document_id=document_id,
+        question=question,
+        db_path=db_path,
+        top_k=top_k,
+        llm_client=llm_client,
+    )
+
+    if result.status == "llm_failed":
+        raise HTTPException(
+            status_code=502,
+            detail={"code": "LLM_FAILED", "message": result.error_message or "LLM 调用失败。"},
+        )
+
+    # 构建响应
+    citations = [
+        CitationItem(
+            pageNumber=c.page_number,
+            chunkId=c.chunk_id,
+            quote=c.quote,
+        )
+        for c in result.citations
+    ]
+
+    # no_context 时覆盖 answer
+    answer = result.answer
+    if result.status == "no_context":
+        answer = "资料中没有检索到足够相关内容，无法基于当前资料回答。"
+
+    return AskResponse(
+        documentId=result.document_id,
+        question=result.question,
+        answer=answer,
+        citations=citations,
+        status=result.status,
+        errorMessage=result.error_message,
+    )

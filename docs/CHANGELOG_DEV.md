@@ -41,6 +41,30 @@
 - 未真实调用 DeepSeek
 - 未写入真实 `data/`
 
+### TASK 027
+
+- 在 `backend/app/api/documents.py` 中新增 `POST /api/documents/{document_id}/ask`
+- 请求体：`question`（必填）+ `topK`（可选，默认 5，范围 1～10）
+- 校验 question strip 后非空，topK 在 1～10 范围内
+- 查询 document 存在性和 status，不存在返回 404，非 ready 返回 409
+- 调用 `DeepSeekClient.from_env()` 创建 LLM client
+- 调用 `ask_document_question()` 获取结构化回答
+- `answered` → 200，返回 answer + citations
+- `no_context` → 200，返回预设提示文案，citations 为空
+- `llm_failed` → 502
+- `LLMConfigurationError` → 503
+- API 响应不暴露 `contextChunks`
+- 新增 `backend/tests/test_documents_ask_api.py`，12 个测试用例全部通过
+- 测试 monkeypatch `DeepSeekClient.from_env()` / `ask_document_question()` / `get_document()`
+- 全量 pytest 99 个测试用例全部通过（原有 87 + 新增 12）
+- 更新 `backend/README.md` 说明问答 API
+- 未修改 `schema.sql`
+- 未修改 `frontend/`
+- 未修改 `question_answering.py`
+- 未修改 `llm_client.py`
+- 未真实调用 DeepSeek
+- 未写入真实 `data/`
+
 ## 2026-06-07
 
 ### review 修复

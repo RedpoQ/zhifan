@@ -364,6 +364,71 @@ answer = client.answer_with_context(question="什么是机器学习？", context
 - 只有 metadata.json 与 SQLite 状态都完成更新后，文档才会进入 `ready`
 - 不接前端 / DeepSeek / 问答服务
 
+### `POST /api/documents/{document_id}/ask`
+
+资料内问答接口。
+
+请求体：
+
+```json
+{
+  "question": "什么是机器学习？",
+  "topK": 5
+}
+```
+
+- `question`：问题文本（必填，strip 后不能为空）
+- `topK`：检索返回的最大 chunk 数（可选，默认 5，范围 1～10）
+
+成功响应 `200`（answered）：
+
+```json
+{
+  "documentId": "...",
+  "question": "...",
+  "answer": "...",
+  "citations": [
+    {
+      "pageNumber": 1,
+      "chunkId": "...",
+      "quote": "..."
+    }
+  ],
+  "status": "answered",
+  "errorMessage": null
+}
+```
+
+成功响应 `200`（no_context）：
+
+```json
+{
+  "documentId": "...",
+  "question": "...",
+  "answer": "资料中没有检索到足够相关内容，无法基于当前资料回答。",
+  "citations": [],
+  "status": "no_context",
+  "errorMessage": null
+}
+```
+
+错误响应：
+
+- `404` `DOCUMENT_NOT_FOUND`：文档不存在
+- `409` `DOCUMENT_NOT_READY`：文档尚未就绪（status 不是 ready）
+- `422` `INVALID_QUESTION`：问题为空
+- `422`：topK 超出 1～10 范围
+- `502` `LLM_FAILED`：LLM 调用失败
+- `503` `LLM_NOT_CONFIGURED`：DEEPSEEK_API_KEY 未配置
+
+说明：
+
+- 该接口会读取 `DEEPSEEK_API_KEY` 环境变量
+- 需要文档存在且 status 为 `ready`
+- API 响应不暴露 `contextChunks`
+- 测试不真实调用 DeepSeek
+- 当前仍未做前端接入
+
 ## mock API 访问说明
 
 启动服务后，可直接访问以下 mock 接口：

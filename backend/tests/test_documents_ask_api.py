@@ -1,0 +1,400 @@
+"""POST /api/documents/{document_id}/ask 测试。
+
+使用 monkeypatch 替换 DeepSeekClient.from_env() 和 ask_document_question()，
+不真实调用 DeepSeek，不读取真实环境变量，不写入真实 data/。
+"""
+
+from __future__ import annotations
+
+from pathlib import Path
+from types import SimpleNamespace
+from typing import Any
+
+import pytest
+from fastapi.testclient import TestClient
+
+from app.api import documents
+from app.main import app
+from app.services.llm_client import LLMConfigurationError
+from app.services.question_answering import Citation, DocumentAnswer
+from app.storage import database
+
+client = TestClient(app)
+
+
+@pytest.fixture(autouse=True)
+def _patch_paths(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    data_dir = tmp_path / "data"
+    db_path = data_dir / "index" / "zhifan.sqlite3"
+    monkeypatch.setattr(database, "get_default_data_dir", lambda: data_dir)
+    monkeypatch.setattr(database, "get_default_database_path", lambda: db_path)
+
+
+# ---------------------------------------------------------------------------
+# helpers
+# ---------------------------------------------------------------------------
+
+def _ready_doc(document_id: str = "doc_001") -> dict[str, Any]:
+    return {"id": document_id, "status": "ready", "title": "Test"}
+
+
+def _processing_doc(document_id: str = "doc_001") -> dict[str, Any]:
+    return {"id": document_id, "status": "processing", "title": "Test"}
+
+
+def _fake_get_document(doc_row: dict[str, Any] | None):
+    """返回一个替换 get_document 的工厂函数。"""
+
+    def _get_document(conn: Any, document_id: str) -> dict[str, Any] | None:
+        if doc_row is None:
+            return None
+        if doc_row["id"] == document_id:
+            return doc_row
+        return None
+
+    return _get_document
+
+
+def _fake_connection_context(doc_row: dict[str, Any] | None):
+    """返回一个替换 get_connection 的上下文管理器工厂。"""
+
+    class _FakeConn:
+        pass
+
+    class _FakeContextManager:
+        def __enter__(self) -> _FakeConn:
+            return _FakeConn()
+
+        def __exit__(self, *args: Any) -> None:
+            pass
+
+    def _get_connection(db_path: Any = None) -> _FakeContextManager:
+        return _FakeContextManager()
+
+    return _get_connection
+
+
+def _answered_result(
+    document_id: str = "doc_001",
+    question: str = "什么是机器学习？",
+    answer: str = "机器学习是人工智能的一个分支。",
+) -> DocumentAnswer:
+    return DocumentAnswer(
+        document_id=document_id,
+        question=question,
+        answer=answer,
+        citations=[
+            Citation(page_number=1, chunk_id="doc_001-chunk-0001", quote="Machine learning is..."),
+            Citation(page_number=2, chunk_id="doc_001-chunk-0002", quote="Deep learning uses..."),
+        ],
+        context_chunks=[],
+        status="answered",
+        error_message=None,
+    )
+
+
+def _no_context_result(
+    document_id: str = "doc_001",
+    question: str = "什么是量子计算？",
+) -> DocumentAnswer:
+    return DocumentAnswer(
+        document_id=document_id,
+        question=question,
+        answer="",
+        citations=[],
+        context_chunks=[],
+        status="no_context",
+        error_message="未找到与问题相关的原文内容。",
+    )
+
+
+def _llm_failed_result(
+    document_id: str = "doc_001",
+    question: str = "什么是机器学习？",
+) -> DocumentAnswer:
+    return DocumentAnswer(
+        document_id=document_id,
+        question=question,
+        answer="",
+        citations=[],
+        context_chunks=[],
+        status="llm_failed",
+        error_message="请求超时。",
+    )
+
+
+def _patch_env(monkeypatch: pytest.MonkeyPatch) -> None:
+    """替换 from_env 使其不读取真实环境变量。"""
+    monkeypatch.setattr(
+        documents.DeepSeekClient,
+        "from_env",
+        lambda: SimpleNamespace(),
+    )
+
+
+def _patch_document(
+    monkeypatch: pytest.MonkeyPatch,
+    doc_row: dict[str, Any] | None,
+) -> None:
+    """替换 get_connection 和 get_document。"""
+    monkeypatch.setattr(
+        database,
+        "get_connection",
+        _fake_connection_context(doc_row),
+    )
+    monkeypatch.setattr(
+        documents,
+        "get_document",
+        _fake_get_document(doc_row),
+    )
+
+
+# ---------------------------------------------------------------------------
+# answered → 200
+# ---------------------------------------------------------------------------
+
+
+def test_answered_returns_200(monkeypatch: pytest.MonkeyPatch) -> None:
+    _patch_document(monkeypatch, _ready_doc())
+    _patch_env(monkeypatch)
+
+    monkeypatch.setattr(
+        documents,
+        "ask_document_question",
+        lambda **kwargs: _answered_result(),
+    )
+
+    response = client.post(
+        "/api/documents/doc_001/ask",
+        json={"question": "什么是机器学习？"},
+    )
+
+    assert response.status_code == 200
+    body = response.json()
+    assert body["documentId"] == "doc_001"
+    assert body["question"] == "什么是机器学习？"
+    assert body["answer"] == "机器学习是人工智能的一个分支。"
+    assert body["status"] == "answered"
+    assert body["errorMessage"] is None
+    assert len(body["citations"]) == 2
+    assert body["citations"][0]["pageNumber"] == 1
+    assert body["citations"][0]["chunkId"] == "doc_001-chunk-0001"
+    assert body["citations"][0]["quote"] == "Machine learning is..."
+
+
+# ---------------------------------------------------------------------------
+# no_context → 200
+# ---------------------------------------------------------------------------
+
+
+def test_no_context_returns_200(monkeypatch: pytest.MonkeyPatch) -> None:
+    _patch_document(monkeypatch, _ready_doc())
+    _patch_env(monkeypatch)
+
+    monkeypatch.setattr(
+        documents,
+        "ask_document_question",
+        lambda **kwargs: _no_context_result(),
+    )
+
+    response = client.post(
+        "/api/documents/doc_001/ask",
+        json={"question": "什么是量子计算？"},
+    )
+
+    assert response.status_code == 200
+    body = response.json()
+    assert body["status"] == "no_context"
+    assert body["answer"] == "资料中没有检索到足够相关内容，无法基于当前资料回答。"
+    assert body["citations"] == []
+
+
+# ---------------------------------------------------------------------------
+# 空 question → 422
+# ---------------------------------------------------------------------------
+
+
+def test_empty_question_returns_422(monkeypatch: pytest.MonkeyPatch) -> None:
+    _patch_document(monkeypatch, _ready_doc())
+
+    response = client.post(
+        "/api/documents/doc_001/ask",
+        json={"question": ""},
+    )
+
+    assert response.status_code == 422
+    body = response.json()
+    assert body["detail"]["code"] == "INVALID_QUESTION"
+
+
+def test_whitespace_question_returns_422(monkeypatch: pytest.MonkeyPatch) -> None:
+    _patch_document(monkeypatch, _ready_doc())
+
+    response = client.post(
+        "/api/documents/doc_001/ask",
+        json={"question": "   "},
+    )
+
+    assert response.status_code == 422
+    body = response.json()
+    assert body["detail"]["code"] == "INVALID_QUESTION"
+
+
+# ---------------------------------------------------------------------------
+# topK 校验
+# ---------------------------------------------------------------------------
+
+
+def test_default_top_k_is_5(monkeypatch: pytest.MonkeyPatch) -> None:
+    _patch_document(monkeypatch, _ready_doc())
+    _patch_env(monkeypatch)
+
+    captured: dict[str, Any] = {}
+
+    def fake_ask(**kwargs: Any) -> DocumentAnswer:
+        captured.update(kwargs)
+        return _answered_result()
+
+    monkeypatch.setattr(documents, "ask_document_question", fake_ask)
+
+    client.post(
+        "/api/documents/doc_001/ask",
+        json={"question": "什么是机器学习？"},
+    )
+
+    assert captured.get("top_k") == 5
+
+
+def test_top_k_zero_returns_422(monkeypatch: pytest.MonkeyPatch) -> None:
+    _patch_document(monkeypatch, _ready_doc())
+
+    response = client.post(
+        "/api/documents/doc_001/ask",
+        json={"question": "什么是机器学习？", "topK": 0},
+    )
+
+    assert response.status_code == 422
+
+
+def test_top_k_over_10_returns_422(monkeypatch: pytest.MonkeyPatch) -> None:
+    _patch_document(monkeypatch, _ready_doc())
+
+    response = client.post(
+        "/api/documents/doc_001/ask",
+        json={"question": "什么是机器学习？", "topK": 11},
+    )
+
+    assert response.status_code == 422
+
+
+# ---------------------------------------------------------------------------
+# document 不存在 → 404
+# ---------------------------------------------------------------------------
+
+
+def test_document_not_found_returns_404(monkeypatch: pytest.MonkeyPatch) -> None:
+    _patch_document(monkeypatch, None)
+
+    response = client.post(
+        "/api/documents/nonexistent/ask",
+        json={"question": "什么是机器学习？"},
+    )
+
+    assert response.status_code == 404
+    body = response.json()
+    assert body["detail"]["code"] == "DOCUMENT_NOT_FOUND"
+
+
+# ---------------------------------------------------------------------------
+# document 非 ready → 409
+# ---------------------------------------------------------------------------
+
+
+def test_document_not_ready_returns_409(monkeypatch: pytest.MonkeyPatch) -> None:
+    _patch_document(monkeypatch, _processing_doc())
+
+    response = client.post(
+        "/api/documents/doc_001/ask",
+        json={"question": "什么是机器学习？"},
+    )
+
+    assert response.status_code == 409
+    body = response.json()
+    assert body["detail"]["code"] == "DOCUMENT_NOT_READY"
+
+
+# ---------------------------------------------------------------------------
+# DeepSeekClient.from_env 抛 LLMConfigurationError → 503
+# ---------------------------------------------------------------------------
+
+
+def test_llm_not_configured_returns_503(monkeypatch: pytest.MonkeyPatch) -> None:
+    _patch_document(monkeypatch, _ready_doc())
+
+    monkeypatch.setattr(
+        documents.DeepSeekClient,
+        "from_env",
+        lambda: (_ for _ in ()).throw(LLMConfigurationError("DEEPSEEK_API_KEY 缺失。")),
+    )
+
+    response = client.post(
+        "/api/documents/doc_001/ask",
+        json={"question": "什么是机器学习？"},
+    )
+
+    assert response.status_code == 503
+    body = response.json()
+    assert body["detail"]["code"] == "LLM_NOT_CONFIGURED"
+
+
+# ---------------------------------------------------------------------------
+# ask_document_question 返回 llm_failed → 502
+# ---------------------------------------------------------------------------
+
+
+def test_llm_failed_returns_502(monkeypatch: pytest.MonkeyPatch) -> None:
+    _patch_document(monkeypatch, _ready_doc())
+    _patch_env(monkeypatch)
+
+    monkeypatch.setattr(
+        documents,
+        "ask_document_question",
+        lambda **kwargs: _llm_failed_result(),
+    )
+
+    response = client.post(
+        "/api/documents/doc_001/ask",
+        json={"question": "什么是机器学习？"},
+    )
+
+    assert response.status_code == 502
+    body = response.json()
+    assert body["detail"]["code"] == "LLM_FAILED"
+
+
+# ---------------------------------------------------------------------------
+# 参数传递验证
+# ---------------------------------------------------------------------------
+
+
+def test_correct_params_passed_to_ask(monkeypatch: pytest.MonkeyPatch) -> None:
+    _patch_document(monkeypatch, _ready_doc("doc_xyz"))
+    _patch_env(monkeypatch)
+
+    captured: dict[str, Any] = {}
+
+    def fake_ask(**kwargs: Any) -> DocumentAnswer:
+        captured.update(kwargs)
+        return _answered_result(document_id="doc_xyz")
+
+    monkeypatch.setattr(documents, "ask_document_question", fake_ask)
+
+    client.post(
+        "/api/documents/doc_xyz/ask",
+        json={"question": "什么是深度学习？", "topK": 3},
+    )
+
+    assert captured.get("document_id") == "doc_xyz"
+    assert captured.get("question") == "什么是深度学习？"
+    assert captured.get("top_k") == 3
+    assert captured.get("llm_client") is not None
