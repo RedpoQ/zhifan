@@ -164,6 +164,31 @@ def test_upload_processing_failure_returns_500(monkeypatch: pytest.MonkeyPatch) 
     assert response.status_code == 500
     body = response.json()
     assert body["detail"]["code"] == "DOCUMENT_PROCESSING_FAILED"
+    assert body["detail"]["message"] == "document processing failed"
+    assert "PDF 文件损坏，无法打开。" not in response.text
+
+
+def test_upload_processing_failure_hides_internal_error(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(
+        document_processor,
+        "process_pdf_document",
+        lambda file_path, db_path=None, data_dir=None, title=None: _failed_result(
+            "traceback: secret parser detail"
+        ),
+    )
+
+    response = client.post(
+        "/api/documents/upload",
+        files={"file": ("broken.pdf", _make_pdf_bytes(), "application/pdf")},
+    )
+
+    assert response.status_code == 500
+    body = response.json()
+    assert body["detail"]["code"] == "DOCUMENT_PROCESSING_FAILED"
+    assert body["detail"]["message"] == "document processing failed"
+    assert "traceback: secret parser detail" not in response.text
 
 
 def test_temp_file_cleaned_on_success(monkeypatch: pytest.MonkeyPatch) -> None:

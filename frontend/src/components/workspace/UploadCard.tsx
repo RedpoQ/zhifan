@@ -9,7 +9,11 @@ type UploadStatus = 'idle' | 'uploading' | 'success' | 'error'
 
 const MAX_FILE_SIZE = 10 * 1024 * 1024 // 10MB
 
-export function UploadCard() {
+type UploadCardProps = {
+  onUploadSuccess?: (result: UploadDocumentResponse) => void
+}
+
+export function UploadCard({ onUploadSuccess }: UploadCardProps) {
   const fileInputRef = useRef<HTMLInputElement>(null)
 
   const [selectedFile, setSelectedFile] = useState<File | null>(null)
@@ -52,6 +56,7 @@ export function UploadCard() {
       const response = await uploadDocument(selectedFile, title || undefined)
       setResult(response)
       setStatus('success')
+      onUploadSuccess?.(response)
     } catch (err) {
       setStatus('error')
       setErrorMessage(err instanceof Error ? err.message : '上传失败，请稍后重试')

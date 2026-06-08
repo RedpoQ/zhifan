@@ -3,7 +3,7 @@ from __future__ import annotations
 import uuid
 from pathlib import Path
 
-from fastapi import APIRouter, Form, HTTPException, Path as PathParam, UploadFile
+from fastapi import APIRouter, Form, HTTPException, UploadFile
 from pydantic import BaseModel, Field
 
 from app.services import document_processor
@@ -15,6 +15,8 @@ from app.storage.repositories import get_document
 router = APIRouter()
 
 MAX_FILE_SIZE = 10 * 1024 * 1024  # 10MB
+DOCUMENT_PROCESSING_FAILED_MESSAGE = "document processing failed"
+LLM_FAILED_MESSAGE = "failed to generate answer"
 
 
 class UploadResponse(BaseModel):
@@ -77,7 +79,10 @@ async def upload_document(
                 )
             raise HTTPException(
                 status_code=500,
-                detail={"code": "DOCUMENT_PROCESSING_FAILED", "message": error_msg},
+                detail={
+                    "code": "DOCUMENT_PROCESSING_FAILED",
+                    "message": DOCUMENT_PROCESSING_FAILED_MESSAGE,
+                },
             )
 
         return UploadResponse(
@@ -172,7 +177,7 @@ async def ask_document(
     if result.status == "llm_failed":
         raise HTTPException(
             status_code=502,
-            detail={"code": "LLM_FAILED", "message": result.error_message or "LLM 调用失败。"},
+            detail={"code": "LLM_FAILED", "message": LLM_FAILED_MESSAGE},
         )
 
     # 构建响应

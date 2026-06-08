@@ -303,6 +303,7 @@ answer = client.answer_with_context(question="什么是机器学习？", context
 当前说明：
 
 - 需要有效的 `DEEPSEEK_API_KEY` 才能真实调用
+- `DEEPSEEK_TIMEOUT_SECONDS` / `DEEPSEEK_MAX_TOKENS` / `DEEPSEEK_TEMPERATURE` 解析失败或取值越界时，统一抛 `LLMConfigurationError`
 - 测试使用 mock httpx，不真实调用 DeepSeek
 - 当前还没有问答 API 和前端接入
 - 不保存问答历史
@@ -362,6 +363,7 @@ answer = client.answer_with_context(question="什么是机器学习？", context
 - 原始 PDF 不持久化，处理完成后临时文件即删除
 - 只保存解析结果（pages / chunks / chunks_fts）
 - 只有 metadata.json 与 SQLite 状态都完成更新后，文档才会进入 `ready`
+- `500 DOCUMENT_PROCESSING_FAILED` 的对外文案固定为 `document processing failed`，不透传内部异常细节
 - 不接前端 / DeepSeek / 问答服务
 
 ### `POST /api/documents/{document_id}/ask`
@@ -424,8 +426,10 @@ answer = client.answer_with_context(question="什么是机器学习？", context
 说明：
 
 - 该接口会读取 `DEEPSEEK_API_KEY` 环境变量
+- `DEEPSEEK_TIMEOUT_SECONDS` / `DEEPSEEK_MAX_TOKENS` / `DEEPSEEK_TEMPERATURE` 解析失败或取值越界时，接口返回 `503 LLM_NOT_CONFIGURED`
 - 需要文档存在且 status 为 `ready`
 - API 响应不暴露 `contextChunks`
+- `502 LLM_FAILED` 的对外文案固定为 `failed to generate answer`，不透传内部异常细节
 - 测试不真实调用 DeepSeek
 - 当前仍未做前端接入
 

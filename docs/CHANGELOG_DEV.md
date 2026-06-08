@@ -2,6 +2,24 @@
 
 ## 2026-06-08
 
+### TASK 029-R
+
+- 修复 `DeepSeekClient.from_env()` 对 `DEEPSEEK_TIMEOUT_SECONDS` / `DEEPSEEK_MAX_TOKENS` / `DEEPSEEK_TEMPERATURE` 的解析边界
+- 非法数值或越界配置统一抛 `LLMConfigurationError`，避免问答 API 漏成 500
+- 新增 `backend/tests/test_llm_client.py` 用例，覆盖非法值与越界值
+- 修复 `POST /api/documents/{document_id}/ask` 在 `llm_failed` 时的对外错误文案
+- `502 LLM_FAILED` 现固定返回 `failed to generate answer`，不透传内部异常细节
+- 补充 `backend/tests/test_documents_ask_api.py`，断言响应不暴露内部错误文本
+- 收紧 `POST /api/documents/upload` 的 `DOCUMENT_PROCESSING_FAILED` 对外错误文案
+- `500 DOCUMENT_PROCESSING_FAILED` 现固定返回 `document processing failed`，不透传内部处理错误
+- 补充 `backend/tests/test_documents_upload_api.py`，断言响应不暴露内部错误文本
+- `UploadCard` 新增上传成功回调，`WorkspaceProcessingPage` 在上传成功后用返回结果覆盖初始 mock/current 文档展示
+- 工作区主视图现可同步显示刚上传文档的 `documentId` / `title` / `fileName` / `status` / `pageCount` / `chunkCount`
+- 未修改 `schema.sql`
+- 未调用 ask API 前端
+- 未真实调用 DeepSeek
+- 未写入真实 `data/`
+
 ### TASK 023
 
 - 新增 `backend/app/services/llm_client.py`

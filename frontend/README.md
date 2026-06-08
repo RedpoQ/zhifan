@@ -4,7 +4,7 @@
 
 当前前端已从 `src/mock/*.ts` 的页面直连方式切换到 FastAPI mock API。
 
-当前已完成 mock API 联调和 PDF 上传最小接入，不接 DeepSeek、SQLite、真实检索或真实错题保存。
+当前已完成 mock API 联调和 PDF 上传最小接入。上传成功后，工作区主视图会以本次上传结果覆盖初始 mock/current 展示，避免页面继续显示旧的 mock 文档状态；当前仍不接 DeepSeek、SQLite、真实检索或真实错题保存。
 
 ## 环境变量
 

@@ -139,6 +139,46 @@ class TestFromEnv:
         assert client._max_tokens == 2000
         assert client._temperature == pytest.approx(0.5)
 
+    @pytest.mark.parametrize(
+        ("var_name", "raw_value"),
+        [
+            ("DEEPSEEK_TIMEOUT_SECONDS", "abc"),
+            ("DEEPSEEK_MAX_TOKENS", "abc"),
+            ("DEEPSEEK_TEMPERATURE", "abc"),
+        ],
+    )
+    def test_invalid_numeric_env_vars_raise_configuration_error(
+        self,
+        monkeypatch: pytest.MonkeyPatch,
+        var_name: str,
+        raw_value: str,
+    ) -> None:
+        monkeypatch.setenv("DEEPSEEK_API_KEY", "sk-test")
+        monkeypatch.setenv(var_name, raw_value)
+
+        with pytest.raises(LLMConfigurationError, match=var_name):
+            DeepSeekClient.from_env()
+
+    @pytest.mark.parametrize(
+        ("var_name", "raw_value"),
+        [
+            ("DEEPSEEK_TIMEOUT_SECONDS", "0"),
+            ("DEEPSEEK_MAX_TOKENS", "0"),
+            ("DEEPSEEK_TEMPERATURE", "-1"),
+        ],
+    )
+    def test_out_of_range_env_vars_raise_configuration_error(
+        self,
+        monkeypatch: pytest.MonkeyPatch,
+        var_name: str,
+        raw_value: str,
+    ) -> None:
+        monkeypatch.setenv("DEEPSEEK_API_KEY", "sk-test")
+        monkeypatch.setenv(var_name, raw_value)
+
+        with pytest.raises(LLMConfigurationError, match=var_name):
+            DeepSeekClient.from_env()
+
 
 # ---------------------------------------------------------------------------
 # answer_with_context 成功测试

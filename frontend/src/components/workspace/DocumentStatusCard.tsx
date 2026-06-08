@@ -42,6 +42,9 @@ export function DocumentStatusCard({ document }: DocumentStatusCardProps) {
         </div>
         <div className="rounded-2xl border border-[var(--border)] bg-[var(--surface-soft)] px-4 py-3 text-sm text-[var(--secondary)]">
           <p>{document.title}</p>
+          {document.fileName && (
+            <p className="mt-1 text-xs text-[var(--muted)]">文件名: {document.fileName}</p>
+          )}
           <p className="mt-1 text-xs text-[var(--muted)]">文档编号: {document.id}</p>
         </div>
       </div>

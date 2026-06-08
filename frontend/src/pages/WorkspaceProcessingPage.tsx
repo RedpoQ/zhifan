@@ -5,7 +5,21 @@ import { SourcePanel } from '@/components/source/SourcePanel'
 import { DocumentStatusCard } from '@/components/workspace/DocumentStatusCard'
 import { ProcessingCard } from '@/components/workspace/ProcessingCard'
 import { UploadCard } from '@/components/workspace/UploadCard'
-import type { CurrentDocumentResponse } from '@/lib/api-types'
+import type { CurrentDocumentResponse, UploadDocumentResponse } from '@/lib/api-types'
+
+function mapUploadResultToDocument(result: UploadDocumentResponse): CurrentDocumentResponse {
+  const documentId = result.documentId ?? result.fileName
+
+  return {
+    id: documentId,
+    title: result.title,
+    fileName: result.fileName,
+    totalPages: result.pageCount,
+    parsedPages: result.pageCount,
+    chunkCount: result.chunkCount,
+    status: result.status === 'ready' ? 'ready' : 'processing',
+  }
+}
 
 export function WorkspaceProcessingPage() {
   const [document, setDocument] = useState<CurrentDocumentResponse | null>(null)
@@ -41,10 +55,16 @@ export function WorkspaceProcessingPage() {
     }
   }, [])
 
+  function handleUploadSuccess(result: UploadDocumentResponse) {
+    setDocument(mapUploadResultToDocument(result))
+    setLoading(false)
+    setError(false)
+  }
+
   return (
     <div className="space-y-6 xl:flex xl:items-start xl:gap-6 xl:space-y-0">
       <div className="min-w-0 flex-1 space-y-6">
-        <UploadCard />
+        <UploadCard onUploadSuccess={handleUploadSuccess} />
 
         {loading && (
           <p className="text-sm text-[var(--secondary)]">正在加载数据...</p>

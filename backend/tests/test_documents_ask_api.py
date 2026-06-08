@@ -370,6 +370,39 @@ def test_llm_failed_returns_502(monkeypatch: pytest.MonkeyPatch) -> None:
     assert response.status_code == 502
     body = response.json()
     assert body["detail"]["code"] == "LLM_FAILED"
+    assert body["detail"]["message"] == "failed to generate answer"
+
+
+def test_llm_failed_response_hides_internal_error(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    _patch_document(monkeypatch, _ready_doc())
+    _patch_env(monkeypatch)
+
+    monkeypatch.setattr(
+        documents,
+        "ask_document_question",
+        lambda **kwargs: DocumentAnswer(
+            document_id="doc_001",
+            question="什么是机器学习？",
+            answer="",
+            citations=[],
+            context_chunks=[],
+            status="llm_failed",
+            error_message="upstream secret detail",
+        ),
+    )
+
+    response = client.post(
+        "/api/documents/doc_001/ask",
+        json={"question": "什么是机器学习？"},
+    )
+
+    assert response.status_code == 502
+    body = response.json()
+    assert body["detail"]["code"] == "LLM_FAILED"
+    assert body["detail"]["message"] == "failed to generate answer"
+    assert "upstream secret detail" not in response.text
 
 
 # ---------------------------------------------------------------------------

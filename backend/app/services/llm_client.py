@@ -92,6 +92,32 @@ _USER_TEMPLATE = (
 )
 
 
+def _parse_positive_int_env(var_name: str, raw_value: str) -> int:
+    """解析必须大于 0 的整数环境变量。"""
+    try:
+        value = int(raw_value)
+    except ValueError as exc:
+        raise LLMConfigurationError(f"环境变量 {var_name} 非法。") from exc
+
+    if value <= 0:
+        raise LLMConfigurationError(f"环境变量 {var_name} 必须大于 0。")
+
+    return value
+
+
+def _parse_non_negative_float_env(var_name: str, raw_value: str) -> float:
+    """解析必须大于等于 0 的浮点环境变量。"""
+    try:
+        value = float(raw_value)
+    except ValueError as exc:
+        raise LLMConfigurationError(f"环境变量 {var_name} 非法。") from exc
+
+    if value < 0:
+        raise LLMConfigurationError(f"环境变量 {var_name} 必须大于等于 0。")
+
+    return value
+
+
 class DeepSeekClient:
     """DeepSeek API 客户端，实现 LLMClient Protocol。"""
 
@@ -132,18 +158,28 @@ class DeepSeekClient:
                 "环境变量 DEEPSEEK_API_KEY 缺失或为空。"
             )
 
+        timeout_raw = os.environ.get(
+            "DEEPSEEK_TIMEOUT_SECONDS", str(_DEFAULT_TIMEOUT_SECONDS)
+        )
+        max_tokens_raw = os.environ.get(
+            "DEEPSEEK_MAX_TOKENS", str(_DEFAULT_MAX_TOKENS)
+        )
+        temperature_raw = os.environ.get(
+            "DEEPSEEK_TEMPERATURE", str(_DEFAULT_TEMPERATURE)
+        )
+
         return cls(
             api_key=api_key,
             base_url=os.environ.get("DEEPSEEK_BASE_URL", _DEFAULT_BASE_URL),
             model=os.environ.get("DEEPSEEK_MODEL", _DEFAULT_MODEL),
-            timeout_seconds=int(
-                os.environ.get("DEEPSEEK_TIMEOUT_SECONDS", _DEFAULT_TIMEOUT_SECONDS)
+            timeout_seconds=_parse_positive_int_env(
+                "DEEPSEEK_TIMEOUT_SECONDS", timeout_raw
             ),
-            max_tokens=int(
-                os.environ.get("DEEPSEEK_MAX_TOKENS", _DEFAULT_MAX_TOKENS)
+            max_tokens=_parse_positive_int_env(
+                "DEEPSEEK_MAX_TOKENS", max_tokens_raw
             ),
-            temperature=float(
-                os.environ.get("DEEPSEEK_TEMPERATURE", _DEFAULT_TEMPERATURE)
+            temperature=_parse_non_negative_float_env(
+                "DEEPSEEK_TEMPERATURE", temperature_raw
             ),
         )
 

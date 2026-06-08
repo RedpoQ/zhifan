@@ -3,6 +3,7 @@ export type DocumentStatus = 'processing' | 'ready'
 export type CurrentDocumentResponse = {
   id: string
   title: string
+  fileName?: string
   totalPages: number
   parsedPages: number
   chunkCount: number

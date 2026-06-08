@@ -29,6 +29,9 @@ export function ProcessingCard({ document }: ProcessingCardProps) {
           正在处理文档
         </p>
         <p className="mt-3 text-lg text-[var(--secondary)]">{document.title}</p>
+        {document.fileName && (
+          <p className="mt-2 text-sm text-[var(--muted)]">文件名: {document.fileName}</p>
+        )}
 
         <div className="mt-10 w-full">
           <div className="h-3 overflow-hidden rounded-full bg-[var(--track)]">
