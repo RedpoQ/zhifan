@@ -1,4 +1,5 @@
 import type {
+  AskDocumentQuestionResponse,
   CurrentDocumentResponse,
   QAViewData,
   QaMockResponse,
@@ -87,6 +88,40 @@ export async function uploadDocument(
   }
 
   return response.json() as Promise<UploadDocumentResponse>
+}
+
+const ASK_ERROR_MESSAGES: Record<string, string> = {
+  INVALID_QUESTION: '请输入问题',
+  DOCUMENT_NOT_FOUND: '文档不存在，请重新上传',
+  DOCUMENT_NOT_READY: '文档还未完成解析，请稍后再试',
+  LLM_NOT_CONFIGURED: '后端还没有配置 DeepSeek API Key，暂时无法生成回答',
+  LLM_FAILED: '回答生成失败，请稍后重试',
+}
+
+export async function askDocumentQuestion(
+  documentId: string,
+  question: string,
+  topK = 5,
+): Promise<AskDocumentQuestionResponse> {
+  const response = await fetch(`${API_BASE_URL}/api/documents/${documentId}/ask`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ question: question.trim(), topK }),
+  })
+
+  if (!response.ok) {
+    let errorCode: string | undefined
+    try {
+      const errorBody = await response.json()
+      errorCode = errorBody?.detail?.code ?? errorBody?.code
+    } catch {
+      // ignore parse error
+    }
+    const message = ASK_ERROR_MESSAGES[errorCode ?? ''] ?? '问答请求失败，请稍后重试'
+    throw new Error(message)
+  }
+
+  return response.json() as Promise<AskDocumentQuestionResponse>
 }
 
 export function mapQaToViewData(qa: QaMockResponse): QAViewData {

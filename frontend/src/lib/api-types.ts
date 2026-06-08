@@ -104,6 +104,21 @@ export type QAViewData = {
   citations: string[]
 }
 
+export type AnswerCitation = {
+  pageNumber: number
+  chunkId: string
+  quote: string
+}
+
+export type AskDocumentQuestionResponse = {
+  documentId: string
+  question: string
+  answer: string
+  citations: AnswerCitation[]
+  status: 'answered' | 'no_context'
+  errorMessage: string | null
+}
+
 export type UploadDocumentResponse = {
   documentId: string | null
   title: string

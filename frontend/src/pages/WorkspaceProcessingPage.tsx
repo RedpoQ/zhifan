@@ -4,6 +4,7 @@ import { getCurrentDocument } from '@/lib/api'
 import { SourcePanel } from '@/components/source/SourcePanel'
 import { DocumentStatusCard } from '@/components/workspace/DocumentStatusCard'
 import { ProcessingCard } from '@/components/workspace/ProcessingCard'
+import { QuestionAnswerCard } from '@/components/workspace/QuestionAnswerCard'
 import { UploadCard } from '@/components/workspace/UploadCard'
 import type { CurrentDocumentResponse, UploadDocumentResponse } from '@/lib/api-types'
 
@@ -78,6 +79,9 @@ export function WorkspaceProcessingPage() {
           <>
             <ProcessingCard document={document} />
             <DocumentStatusCard document={document} />
+            {document.status === 'ready' && document.id && (
+              <QuestionAnswerCard documentId={document.id} />
+            )}
           </>
         )}
       </div>

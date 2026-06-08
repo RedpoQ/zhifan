@@ -2,6 +2,38 @@
 
 ## 2026-06-08
 
+### TASK 031
+
+- 新增前端问答最小接入
+- 在 `frontend/src/lib/api-types.ts` 中新增 `AnswerCitation` 和 `AskDocumentQuestionResponse` 类型
+- 在 `frontend/src/lib/api.ts` 中新增 `askDocumentQuestion(documentId, question, topK)` 函数
+- 错误码映射：`INVALID_QUESTION` / `DOCUMENT_NOT_FOUND` / `DOCUMENT_NOT_READY` / `LLM_NOT_CONFIGURED` / `LLM_FAILED`
+- 新增 `frontend/src/components/workspace/QuestionAnswerCard.tsx` 问答组件
+- 组件状态：idle / asking / answered / error
+- 空问题时按钮 disabled，asking 时按钮 disabled
+- 支持 Enter 快捷提交
+- 成功后展示 answer 和 citations
+- `no_context` 时显示为业务提示而非系统错误
+- citations 非空时展示"引用依据"，每条显示页码、quote、chunkId
+- citations 为空时显示"不含引用依据"
+- 集成到 `WorkspaceProcessingPage`，仅当 document 存在且 status 为 ready 时显示
+- 只保留最近一次问答，不做多轮对话、不做问答历史持久化
+- `npm run build` 通过
+- `npm run lint` 无新增错误（预先存在的 2 个错误非本次引入）
+- 未修改 `backend/`
+- 未修改 `schema.sql`
+- 未写入真实 `data/`
+- 未真实调用 DeepSeek
+- 未新增前端 API key 输入框
+- 未新增问答历史 / 多轮对话
+- 未新增文档列表 / 错题本 / 用户系统
+
+### TASK 031-R
+
+- 修复 Enter 快捷提交在输入法组合态下的误触发保护
+- `handleKeyDown` 新增 `event.nativeEvent.isComposing` 判断，中文输入法选词时按 Enter 不触发提交
+- 同时增加空问题和 asking 状态的防御性检查
+
 ### TASK 029-R2
 
 - 修复上传成功后主工作区文案仍停留在 mock/processing 状态的问题

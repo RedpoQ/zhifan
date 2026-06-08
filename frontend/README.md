@@ -4,7 +4,7 @@
 
 当前前端已从 `src/mock/*.ts` 的页面直连方式切换到 FastAPI mock API。
 
-当前已完成 mock API 联调和 PDF 上传最小接入。上传成功后，工作区主视图会以本次上传结果覆盖初始 mock/current 展示，避免页面继续显示旧的 mock 文档状态；当前仍不接 DeepSeek、SQLite、真实检索或真实错题保存。
+当前已完成 mock API 联调、PDF 上传最小接入和前端问答最小接入。上传成功且文档状态为 ready 后，工作区主视图会显示问答组件，用户可输入问题并查看回答与引用依据；当前只保留最近一次问答，不做多轮对话、不做问答历史持久化。DeepSeek API key 由后端环境变量 `DEEPSEEK_API_KEY` 配置，前端不提供 API key 输入框。
 
 ## 环境变量
 
@@ -44,3 +44,4 @@ cd backend
 - `GET /api/wrong-questions/mock`
 - `GET /api/wrong-questions/{wrong_question_id}`
 - `GET /api/settings/mock`
+- `POST /api/documents/{document_id}/ask`（问答）
