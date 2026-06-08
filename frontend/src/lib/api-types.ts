@@ -102,3 +102,13 @@ export type QAViewData = {
   answerDetails: string[]
   citations: string[]
 }
+
+export type UploadDocumentResponse = {
+  documentId: string | null
+  title: string
+  fileName: string
+  status: string
+  pageCount: number
+  chunkCount: number
+  errorMessage: string | null
+}

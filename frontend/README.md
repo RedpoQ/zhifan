@@ -4,7 +4,7 @@
 
 当前前端已从 `src/mock/*.ts` 的页面直连方式切换到 FastAPI mock API。
 
-当前仍然只做 mock API 联调，不接真实 PDF、DeepSeek、SQLite、真实检索、真实上传或真实错题保存。
+当前已完成 mock API 联调和 PDF 上传最小接入，不接 DeepSeek、SQLite、真实检索或真实错题保存。
 
 ## 环境变量
 
@@ -37,6 +37,7 @@ cd backend
 前端当前会请求以下接口：
 
 - `GET /api/documents/current`
+- `POST /api/documents/upload`（PDF 上传）
 - `GET /api/sources/mock`
 - `GET /api/qa/mock`
 - `GET /api/quiz/mock`

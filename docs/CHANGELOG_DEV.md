@@ -65,6 +65,26 @@
 - 未真实调用 DeepSeek
 - 未写入真实 `data/`
 
+### TASK 029
+
+- 前端框架：Vite + React + TypeScript + Tailwind CSS
+- 在 `frontend/src/lib/api-types.ts` 中新增 `UploadDocumentResponse` 类型
+- 在 `frontend/src/lib/api.ts` 中新增 `uploadDocument(file, title)` 函数
+- 使用 FormData，字段名 `file` + `title`，不手动设置 Content-Type
+- 错误码映射：`UNSUPPORTED_FILE_TYPE` / `FILE_TOO_LARGE` / `NO_TEXT_EXTRACTED` / `DOCUMENT_PROCESSING_FAILED`
+- 新增 `frontend/src/components/workspace/UploadCard.tsx` 上传组件
+- 前端校验：只允许 .pdf，最大 10MB
+- UI 状态：idle / uploading / success / error
+- 上传成功后显示 documentId / title / fileName / status / pageCount / chunkCount
+- 集成到 `WorkspaceProcessingPage`，上传卡片在页面顶部
+- `npm run build` 通过
+- `npm run lint` 无新增错误（预先存在的 2 个错误非本次引入）
+- 未修改 `backend/`
+- 未修改 `schema.sql`
+- 未调用 ask API
+- 未真实调用 DeepSeek
+- 未写入真实 `data/`
+
 ## 2026-06-07
 
 ### review 修复
