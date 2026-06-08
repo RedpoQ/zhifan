@@ -2,6 +2,20 @@
 
 ## 2026-06-08
 
+### TASK 029-R2
+
+- 修复上传成功后主工作区文案仍停留在 mock/processing 状态的问题
+- `ProcessingCard` 根据 `document.status` 动态显示标题与描述：`ready` 时显示"文档已就绪"+"资料已解析完成，可以进入下一步问答"，否则显示"正在处理文档"+"系统正在解析资料内容"
+- `DocumentStatusCard` 移除"不接真实上传"旧 mock 占位文案，根据状态显示"当前文档已完成解析"或"当前文档仍在处理或等待处理"
+- 保留已有 `fileName` / `documentId` 字段展示，未删除上传成功后新增内容
+- `npm run build` 通过
+- `npm run lint` 无新增错误（预先存在的 2 个错误非本次引入）
+- 未修改 `backend/`
+- 未修改 `schema.sql`
+- 未调用 ask API
+- 未真实调用 DeepSeek
+- 未写入真实 `data/`
+
 ### TASK 029-R
 
 - 修复 `DeepSeekClient.from_env()` 对 `DEEPSEEK_TIMEOUT_SECONDS` / `DEEPSEEK_MAX_TOKENS` / `DEEPSEEK_TEMPERATURE` 的解析边界

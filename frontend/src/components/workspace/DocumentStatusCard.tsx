@@ -37,7 +37,9 @@ export function DocumentStatusCard({ document }: DocumentStatusCardProps) {
         <div>
           <p className="text-lg font-semibold text-[var(--ink)]">当前文档处理摘要</p>
           <p className="mt-2 text-sm leading-7 text-[var(--secondary)]">
-            当前文档保持静态处理状态展示，不接真实上传、真实解析或真实检索。
+            {document.status === 'ready'
+              ? '当前文档已完成解析'
+              : '当前文档仍在处理或等待处理'}
           </p>
         </div>
         <div className="rounded-2xl border border-[var(--border)] bg-[var(--surface-soft)] px-4 py-3 text-sm text-[var(--secondary)]">

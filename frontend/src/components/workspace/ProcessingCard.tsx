@@ -26,9 +26,13 @@ export function ProcessingCard({ document }: ProcessingCardProps) {
         </div>
 
         <p className="mt-8 text-[2rem] font-semibold tracking-[0.02em] text-[var(--ink)]">
-          正在处理文档
+          {document.status === 'ready' ? '文档已就绪' : '正在处理文档'}
         </p>
-        <p className="mt-3 text-lg text-[var(--secondary)]">{document.title}</p>
+        <p className="mt-3 text-lg text-[var(--secondary)]">
+          {document.status === 'ready'
+            ? '资料已解析完成，可以进入下一步问答'
+            : '系统正在解析资料内容'}
+        </p>
         {document.fileName && (
           <p className="mt-2 text-sm text-[var(--muted)]">文件名: {document.fileName}</p>
         )}
