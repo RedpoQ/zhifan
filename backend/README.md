@@ -201,6 +201,54 @@ results = search_chunks(
 - 不做向量检索
 - 不接 API / 前端
 
+## 资料内问答 service
+
+当前已补充 TASK 023 的最小资料内问答服务：
+
+```python
+from app.services import ask_document_question
+
+result = ask_document_question(
+    document_id="doc_001",
+    question="什么是机器学习？",
+    db_path=db_path,
+    top_k=5,
+    llm_client=None,  # None 时使用 NotConfiguredLLMClient
+)
+```
+
+`ask_document_question` 的职责：
+
+- 校验 question 非空
+- 调用 `search_chunks()` 获取相关 chunks
+- 无结果 → `status="no_context"`，不调用 LLM
+- 有结果 → 拼装 context，调用 `llm_client.answer_with_context()`
+- LLM 成功 → `status="answered"`
+- LLM 失败 → `status="llm_failed"`
+
+返回结构 `DocumentAnswer` 包含：
+
+- `document_id`
+- `question`
+- `answer`
+- `citations`（由 service 根据检索 chunks 自动生成，不依赖模型）
+- `context_chunks`
+- `status`：`answered` | `no_context` | `llm_failed`
+- `error_message`
+
+LLM 客户端协议：
+
+- `LLMClient`：Protocol，定义 `answer_with_context(*, question, context) -> str`
+- `LLMClientError`：调用失败时抛出
+- `NotConfiguredLLMClient`：未配置时抛出 `LLMClientError`，避免误以为已接入真实模型
+
+当前说明：
+
+- 不调用真实 DeepSeek API
+- 不做向量检索
+- 不接 API / 前端
+- 不保存问答历史
+
 ## 当前接口
 
 ### `GET /health`

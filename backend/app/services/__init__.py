@@ -2,18 +2,26 @@
 
 from .document_ingestion import IngestedDocument, ingest_parsed_document
 from .document_processor import DocumentProcessResult, process_pdf_document
+from .llm_client import LLMClient, LLMClientError, NotConfiguredLLMClient
 from .local_retrieval import ChunkSearchResult, search_chunks
 from .pdf_parser import ParsedPdfDocument, ParsedPdfPage, PdfParserError, parse_pdf
+from .question_answering import Citation, DocumentAnswer, ask_document_question
 from .text_chunker import TextChunk, chunk_pages
 
 __all__ = [
     "ChunkSearchResult",
+    "Citation",
+    "DocumentAnswer",
     "DocumentProcessResult",
     "IngestedDocument",
+    "LLMClient",
+    "LLMClientError",
+    "NotConfiguredLLMClient",
     "ParsedPdfDocument",
     "ParsedPdfPage",
     "PdfParserError",
     "TextChunk",
+    "ask_document_question",
     "chunk_pages",
     "ingest_parsed_document",
     "parse_pdf",

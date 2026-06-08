@@ -1,5 +1,25 @@
 # 开发日志
 
+## 2026-06-08
+
+### TASK 023
+
+- 新增 `backend/app/services/llm_client.py`
+- 新增 `LLMClient` Protocol、`LLMClientError`、`NotConfiguredLLMClient`
+- 新增 `backend/app/services/question_answering.py`
+- 新增资料内问答服务 `ask_document_question()`
+- 返回结构 `DocumentAnswer`，包含 `status` / `citations` / `context_chunks` / `error_message`
+- citations 由 service 根据检索 chunks 自动生成，quote 取前 160 字符
+- context 拼装格式：`[chunk_id: xxx | page: 1]` + 正文
+- 无检索结果时返回 `status=no_context`，不调用 LLM
+- LLM 失败时返回 `status=llm_failed`
+- 新增 `backend/tests/test_question_answering.py`，8 个测试用例全部通过
+- 全量 pytest 63 个测试用例全部通过（原有 55 + 新增 8）
+- 未修改 `schema.sql`
+- 未修改 `frontend/`
+- 未接入真实 DeepSeek
+- 未写入真实 `data/`
+
 ## 2026-06-07
 
 ### review 修复
