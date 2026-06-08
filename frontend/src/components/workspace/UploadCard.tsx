@@ -1,5 +1,5 @@
 import { useRef, useState } from 'react'
-import { FileText, Upload, CheckCircle2, XCircle, Loader2 } from 'lucide-react'
+import { FileText, Upload, XCircle, Loader2 } from 'lucide-react'
 
 import { Button } from '@/components/ui/button'
 import { uploadDocument } from '@/lib/api'
@@ -10,16 +10,16 @@ type UploadStatus = 'idle' | 'uploading' | 'success' | 'error'
 const MAX_FILE_SIZE = 10 * 1024 * 1024 // 10MB
 
 type UploadCardProps = {
+  onUploadStart?: () => void
   onUploadSuccess?: (result: UploadDocumentResponse) => void
 }
 
-export function UploadCard({ onUploadSuccess }: UploadCardProps) {
+export function UploadCard({ onUploadStart, onUploadSuccess }: UploadCardProps) {
   const fileInputRef = useRef<HTMLInputElement>(null)
 
   const [selectedFile, setSelectedFile] = useState<File | null>(null)
   const [title, setTitle] = useState('')
   const [status, setStatus] = useState<UploadStatus>('idle')
-  const [result, setResult] = useState<UploadDocumentResponse | null>(null)
   const [errorMessage, setErrorMessage] = useState('')
 
   function handleFileChange(e: React.ChangeEvent<HTMLInputElement>) {
@@ -43,7 +43,6 @@ export function UploadCard({ onUploadSuccess }: UploadCardProps) {
     setSelectedFile(file)
     setStatus('idle')
     setErrorMessage('')
-    setResult(null)
   }
 
   async function handleUpload() {
@@ -51,10 +50,10 @@ export function UploadCard({ onUploadSuccess }: UploadCardProps) {
 
     setStatus('uploading')
     setErrorMessage('')
+    onUploadStart?.()
 
     try {
       const response = await uploadDocument(selectedFile, title || undefined)
-      setResult(response)
       setStatus('success')
       onUploadSuccess?.(response)
     } catch (err) {
@@ -67,18 +66,33 @@ export function UploadCard({ onUploadSuccess }: UploadCardProps) {
     setSelectedFile(null)
     setTitle('')
     setStatus('idle')
-    setResult(null)
     setErrorMessage('')
     if (fileInputRef.current) {
       fileInputRef.current.value = ''
     }
   }
 
+  // After successful upload, show a compact success bar instead of the full form
+  if (status === 'success') {
+    return (
+      <section className="rounded-[28px] border border-[var(--border)] bg-white p-6 shadow-[0_14px_32px_rgba(17,24,39,0.05)]">
+        <div className="flex items-center justify-between">
+          <p className="text-sm text-[var(--secondary)]">
+            文档已上传成功，可在下方查看解析状态。
+          </p>
+          <Button variant="secondary" onClick={handleReset}>
+            上传新文档
+          </Button>
+        </div>
+      </section>
+    )
+  }
+
   return (
     <section className="rounded-[28px] border border-[var(--border)] bg-white p-6 shadow-[0_14px_32px_rgba(17,24,39,0.05)]">
       <p className="text-lg font-semibold text-[var(--ink)]">上传 PDF</p>
       <p className="mt-2 text-sm text-[var(--secondary)]">
-        选择本地 PDF 文件，上传后自动解析并建立索引。
+        上传一份文本型 PDF，系统会解析资料，并支持基于资料追问。
       </p>
 
       <div className="mt-5 space-y-4">
@@ -121,7 +135,7 @@ export function UploadCard({ onUploadSuccess }: UploadCardProps) {
               </>
             )}
           </Button>
-          {(status === 'success' || status === 'error') && (
+          {status === 'error' && (
             <Button variant="secondary" onClick={handleReset}>
               重新选择
             </Button>
@@ -140,25 +154,6 @@ export function UploadCard({ onUploadSuccess }: UploadCardProps) {
         </div>
       )}
 
-      {/* 成功展示 */}
-      {status === 'success' && result && (
-        <div className="mt-5 rounded-2xl border border-[var(--success-border)] bg-[var(--success-bg)] px-5 py-4">
-          <div className="flex items-center gap-3">
-            <CheckCircle2 className="h-5 w-5 text-[var(--success-text)]" />
-            <p className="text-sm font-medium text-[var(--success-text)]">上传成功</p>
-          </div>
-
-          <div className="mt-4 grid gap-3 sm:grid-cols-2">
-            <InfoItem label="文档编号" value={result.documentId ?? '-'} />
-            <InfoItem label="标题" value={result.title} />
-            <InfoItem label="文件名" value={result.fileName} />
-            <InfoItem label="状态" value={result.status === 'ready' ? '已完成' : result.status} />
-            <InfoItem label="页数" value={String(result.pageCount)} />
-            <InfoItem label="片段数" value={String(result.chunkCount)} />
-          </div>
-        </div>
-      )}
-
       {/* 已选文件信息 */}
       {selectedFile && status === 'idle' && (
         <div className="mt-5 flex items-center gap-3 rounded-2xl border border-[var(--border)] bg-[var(--surface-soft)] px-5 py-3">
@@ -172,14 +167,5 @@ export function UploadCard({ onUploadSuccess }: UploadCardProps) {
         </div>
       )}
     </section>
-  )
-}
-
-function InfoItem({ label, value }: { label: string; value: string }) {
-  return (
-    <div className="flex items-baseline gap-2">
-      <span className="shrink-0 text-xs text-[var(--muted)]">{label}</span>
-      <span className="truncate text-sm font-medium text-[var(--ink)]">{value}</span>
-    </div>
   )
 }

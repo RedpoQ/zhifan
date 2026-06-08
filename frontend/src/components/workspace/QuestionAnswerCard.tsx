@@ -2,15 +2,16 @@ import { useState } from 'react'
 import { MessageSquare, Send } from 'lucide-react'
 
 import { askDocumentQuestion } from '@/lib/api'
-import type { AskDocumentQuestionResponse } from '@/lib/api-types'
+import type { AnswerCitation, AskDocumentQuestionResponse } from '@/lib/api-types'
 
 type QuestionAnswerCardProps = {
   documentId: string
+  onAnswered?: (citations: AnswerCitation[]) => void
 }
 
 type AskStatus = 'idle' | 'asking' | 'answered' | 'error'
 
-export function QuestionAnswerCard({ documentId }: QuestionAnswerCardProps) {
+export function QuestionAnswerCard({ documentId, onAnswered }: QuestionAnswerCardProps) {
   const [question, setQuestion] = useState('')
   const [askStatus, setAskStatus] = useState<AskStatus>('idle')
   const [answerResult, setAnswerResult] = useState<AskDocumentQuestionResponse | null>(null)
@@ -27,6 +28,7 @@ export function QuestionAnswerCard({ documentId }: QuestionAnswerCardProps) {
       const result = await askDocumentQuestion(documentId, trimmed)
       setAnswerResult(result)
       setAskStatus('answered')
+      onAnswered?.(result.citations)
     } catch (err) {
       setAskStatus('error')
       setErrorMessage(err instanceof Error ? err.message : '问答请求失败，请稍后重试')
@@ -51,8 +53,11 @@ export function QuestionAnswerCard({ documentId }: QuestionAnswerCardProps) {
         <div className="flex h-10 w-10 items-center justify-center rounded-2xl bg-[var(--surface-soft)] text-[var(--primary)]">
           <MessageSquare className="h-5 w-5" />
         </div>
-        <p className="text-lg font-semibold text-[var(--ink)]">向资料提问</p>
+        <p className="text-lg font-semibold text-[var(--ink)]">基于资料追问</p>
       </div>
+      <p className="mt-2 text-sm text-[var(--secondary)]">
+        根据已解析的资料内容提问，回答会尽量附引用依据
+      </p>
 
       <div className="mt-5">
         <textarea

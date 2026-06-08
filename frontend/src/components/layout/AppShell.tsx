@@ -5,9 +5,6 @@ import { TopNav } from '@/components/layout/TopNav'
 
 const sourcePanelRoutes = [
   '/workspace/processing',
-  '/workspace/qa',
-  '/workspace/quiz',
-  '/wrong-questions/',
 ]
 
 export function AppShell() {
