@@ -7,11 +7,22 @@ import type { AnswerCitation, AskDocumentQuestionResponse } from '@/lib/api-type
 type QuestionAnswerCardProps = {
   documentId: string
   onAnswered?: (citations: AnswerCitation[]) => void
+  title?: string
+  description?: string
+  placeholder?: string
+  submitLabel?: string
 }
 
 type AskStatus = 'idle' | 'asking' | 'answered' | 'error'
 
-export function QuestionAnswerCard({ documentId, onAnswered }: QuestionAnswerCardProps) {
+export function QuestionAnswerCard({
+  documentId,
+  onAnswered,
+  title = '基于资料追问',
+  description = '根据已解析的资料内容提问，回答会尽量附引用依据',
+  placeholder = '输入你想问的问题，基于当前资料回答',
+  submitLabel = '提交问题',
+}: QuestionAnswerCardProps) {
   const [question, setQuestion] = useState('')
   const [askStatus, setAskStatus] = useState<AskStatus>('idle')
   const [answerResult, setAnswerResult] = useState<AskDocumentQuestionResponse | null>(null)
@@ -53,17 +64,17 @@ export function QuestionAnswerCard({ documentId, onAnswered }: QuestionAnswerCar
         <div className="flex h-10 w-10 items-center justify-center rounded-2xl bg-[var(--surface-soft)] text-[var(--primary)]">
           <MessageSquare className="h-5 w-5" />
         </div>
-        <p className="text-lg font-semibold text-[var(--ink)]">基于资料追问</p>
+        <p className="text-lg font-semibold text-[var(--ink)]">{title}</p>
       </div>
       <p className="mt-2 text-sm text-[var(--secondary)]">
-        根据已解析的资料内容提问，回答会尽量附引用依据
+        {description}
       </p>
 
       <div className="mt-5">
         <textarea
           className="w-full resize-none rounded-2xl border border-[var(--border)] bg-[var(--surface-soft)] px-4 py-3 text-sm text-[var(--ink)] placeholder:text-[var(--muted)] focus:border-[var(--primary)] focus:outline-none"
           rows={3}
-          placeholder="输入你想问的问题，基于当前资料回答"
+          placeholder={placeholder}
           value={question}
           onChange={(e) => setQuestion(e.target.value)}
           onKeyDown={handleKeyDown}
@@ -77,7 +88,7 @@ export function QuestionAnswerCard({ documentId, onAnswered }: QuestionAnswerCar
             onClick={() => void handleAsk()}
           >
             <Send className="h-4 w-4" />
-            {askStatus === 'asking' ? '正在回答...' : '提交问题'}
+            {askStatus === 'asking' ? '正在回答...' : submitLabel}
           </button>
         </div>
       </div>

@@ -90,9 +90,9 @@ export function UploadCard({ onUploadStart, onUploadSuccess }: UploadCardProps) 
 
   return (
     <section className="rounded-[28px] border border-[var(--border)] bg-white p-6 shadow-[0_14px_32px_rgba(17,24,39,0.05)]">
-      <p className="text-lg font-semibold text-[var(--ink)]">上传 PDF</p>
+      <p className="text-lg font-semibold text-[var(--ink)]">上传资料</p>
       <p className="mt-2 text-sm text-[var(--secondary)]">
-        上传一份文本型 PDF，系统会解析资料，并支持基于资料追问。
+        当前版本只支持文本型 PDF。TXT / Markdown 属于后续可补充的低成本轻量输入候选，当前未开放；扫描版 PDF、OCR、复杂版式解析不进入第一版主路径。上传后会先进入资料分析，再进入学习工作台。
       </p>
 
       <div className="mt-5 space-y-4">

@@ -1,27 +1,23 @@
 import {
   BookOpenText,
-  CircleHelp,
-  FolderArchive,
-  FolderOpen,
-  HardDrive,
   LayoutDashboard,
+  Settings,
+  Target,
   Upload,
+  Brain,
 } from 'lucide-react'
-import { useLocation } from 'react-router-dom'
+import { NavLink, useLocation } from 'react-router-dom'
 
 const sidebarItems = [
-  { label: '工作区', icon: LayoutDashboard, key: 'workspace', to: '/workspace/processing' },
-  { label: '上传 PDF', icon: Upload, key: 'upload', disabled: true },
-  { label: '全部资料', icon: BookOpenText, key: 'documents', disabled: true },
-  { label: '最近学习', icon: FolderOpen, key: 'recent', disabled: true },
-  { label: '本地归档', icon: FolderArchive, key: 'archive', disabled: true },
-  { label: '帮助', icon: CircleHelp, key: 'help', disabled: true },
-  { label: '存储位置', icon: HardDrive, key: 'storage', disabled: true },
+  { label: '上传资料', icon: Upload, to: '/' },
+  { label: '资料分析', icon: BookOpenText, to: '/analysis/demo-document' },
+  { label: '当前资料', icon: LayoutDashboard, to: '/study/demo-document' },
+  { label: '未掌握点', icon: Brain, to: '/weakness' },
+  { label: '设置', icon: Settings, to: '/settings' },
 ]
 
 export function Sidebar() {
   const location = useLocation()
-  const isWorkspace = location.pathname === '/' || location.pathname.startsWith('/workspace')
 
   return (
     <aside className="hidden w-64 shrink-0 lg:block">
@@ -29,19 +25,24 @@ export function Sidebar() {
         <nav className="space-y-1.5">
           {sidebarItems.map((item) => {
             const Icon = item.icon
-            const isActive = item.key === 'workspace' && isWorkspace
-            const isDisabled = item.disabled
+            const isActive =
+              item.to === '/'
+                ? location.pathname === '/'
+                : location.pathname === item.to ||
+                  (item.to.startsWith('/analysis') && location.pathname.startsWith('/analysis/')) ||
+                  (item.to.startsWith('/study') && location.pathname.startsWith('/study/')) ||
+                  (item.to === '/weakness' && location.pathname.startsWith('/weakness')) ||
+                  (item.to === '/settings' && location.pathname === '/settings')
 
             return (
-              <div
+              <NavLink
                 key={item.label}
+                to={item.to}
                 className={[
                   'flex items-center gap-3 rounded-2xl border px-3.5 py-3 text-sm transition-colors',
                   isActive
                     ? 'border-[var(--border-green)] bg-[var(--surface-soft)] text-[var(--primary-dark)]'
-                    : isDisabled
-                      ? 'border-transparent text-[var(--muted)] cursor-not-allowed opacity-60'
-                      : 'border-transparent text-[var(--secondary)] hover:border-[var(--border)] hover:bg-[var(--surface-soft)]/70',
+                    : 'border-transparent text-[var(--secondary)] hover:border-[var(--border)] hover:bg-[var(--surface-soft)]/70',
                 ].join(' ')}
               >
                 <div
@@ -49,18 +50,19 @@ export function Sidebar() {
                     'flex h-9 w-9 items-center justify-center rounded-2xl',
                     isActive
                       ? 'bg-white text-[var(--primary-dark)] shadow-sm'
-                      : isDisabled
-                        ? 'bg-[var(--surface-soft)]/50 text-[var(--muted)]'
-                        : 'bg-[var(--surface-soft)] text-[var(--secondary)]',
+                      : 'bg-[var(--surface-soft)] text-[var(--secondary)]',
                   ].join(' ')}
                 >
                   <Icon className="h-4 w-4" />
                 </div>
-                <span className="font-medium">{item.label}</span>
-                {isDisabled && (
-                  <span className="ml-auto text-xs text-[var(--muted)]">即将开放</span>
-                )}
-              </div>
+                <div className="min-w-0 flex-1">
+                  <span className="font-medium">{item.label}</span>
+                  {item.label === '当前资料' && (
+                    <p className="mt-1 text-xs text-[var(--muted)]">学习工作台</p>
+                  )}
+                </div>
+                {isActive && <Target className="ml-auto h-4 w-4 text-[var(--primary-dark)]" />}
+              </NavLink>
             )
           })}
         </nav>

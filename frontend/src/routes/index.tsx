@@ -1,25 +1,25 @@
 import { createBrowserRouter, Navigate } from 'react-router-dom'
 
 import { AppShell } from '@/components/layout/AppShell'
+import { AnalysisPage } from '@/pages/AnalysisPage'
 import { SettingsPage } from '@/pages/SettingsPage'
-import { WorkspaceProcessingPage } from '@/pages/WorkspaceProcessingPage'
-import { WorkspaceQAPage } from '@/pages/WorkspaceQAPage'
-import { WorkspaceQuizPage } from '@/pages/WorkspaceQuizPage'
-import { WrongQuestionsPage } from '@/pages/WrongQuestionsPage'
-import { WrongReviewPage } from '@/pages/WrongReviewPage'
+import { StudyWorkbenchPage } from '@/pages/StudyWorkbenchPage'
+import { UploadPage } from '@/pages/UploadPage'
+import { WeaknessDetailPage } from '@/pages/WeaknessDetailPage'
+import { WeaknessPage } from '@/pages/WeaknessPage'
 
 export const router = createBrowserRouter([
   {
     path: '/',
     element: <AppShell />,
     children: [
-      { index: true, element: <Navigate to="/workspace/processing" replace /> },
-      { path: 'workspace/processing', element: <WorkspaceProcessingPage /> },
-      { path: 'workspace/qa', element: <WorkspaceQAPage /> },
-      { path: 'workspace/quiz', element: <WorkspaceQuizPage /> },
-      { path: 'wrong-questions', element: <WrongQuestionsPage /> },
-      { path: 'wrong-questions/:id', element: <WrongReviewPage /> },
+      { index: true, element: <UploadPage /> },
+      { path: 'analysis/:documentId', element: <AnalysisPage /> },
+      { path: 'study/:documentId', element: <StudyWorkbenchPage /> },
+      { path: 'weakness', element: <WeaknessPage /> },
+      { path: 'weakness/:id', element: <WeaknessDetailPage /> },
       { path: 'settings', element: <SettingsPage /> },
+      { path: '*', element: <Navigate to="/" replace /> },
     ],
   },
 ])

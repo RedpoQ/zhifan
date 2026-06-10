@@ -2,18 +2,18 @@ import { BookMarked } from 'lucide-react'
 import { NavLink, useLocation } from 'react-router-dom'
 
 const topNavItems = [
-  { to: '/workspace/processing', label: '工作区', disabled: false },
-  { to: '/wrong-questions', label: '错题本', disabled: true },
-  { to: '/settings', label: '设置', disabled: true },
+  { to: '/study/demo-document', label: '工作台' },
+  { to: '/weakness', label: '未掌握点' },
+  { to: '/settings', label: '设置' },
 ]
 
 function isActive(target: string, pathname: string) {
-  if (target === '/workspace/processing') {
-    return pathname.startsWith('/workspace')
+  if (target === '/study/demo-document') {
+    return pathname === '/' || pathname.startsWith('/analysis/') || pathname.startsWith('/study/')
   }
 
-  if (target === '/wrong-questions') {
-    return pathname.startsWith('/wrong-questions')
+  if (target === '/weakness') {
+    return pathname.startsWith('/weakness')
   }
 
   return pathname === target
@@ -33,18 +33,6 @@ export function TopNav() {
         </div>
         <nav className="flex items-center gap-1 rounded-full border border-[var(--border)] bg-white/88 p-1.5 shadow-sm">
           {topNavItems.map((item) => {
-            if (item.disabled) {
-              return (
-                <span
-                  key={item.to}
-                  className="cursor-not-allowed rounded-full px-4 py-2 text-sm font-medium text-[var(--muted)] opacity-60"
-                >
-                  {item.label}
-                  <span className="ml-1.5 text-xs">即将开放</span>
-                </span>
-              )
-            }
-
             return (
               <NavLink
                 key={item.to}
