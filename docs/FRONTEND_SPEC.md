@@ -3,7 +3,7 @@
 ## 1. 当前开发目标
 
 ```text
-把 Stitch 已确认的 5 个页面做成可运行的 React 前端静态骨架。
+做出围绕“单文档学习闭环”的 React 前端骨架，让用户能从上传资料进入学习工作台，并完成最小训练流程。
 ```
 
 第一阶段只做：
@@ -13,7 +13,7 @@
 mock 数据
 页面状态切换
 组件结构
-UI 还原
+学习工作台三栏布局
 ```
 
 不做：
@@ -23,7 +23,6 @@ UI 还原
 真实 DeepSeek 调用
 真实 SQLite
 真实检索
-真实后端
 Electron 打包
 账号系统
 通知系统
@@ -33,19 +32,18 @@ Electron 打包
 ## 2. 技术栈
 
 ```text
-React
 Vite
+React
 TypeScript
 Tailwind CSS
 shadcn/ui
 lucide-react
-react-markdown
+react-router-dom
 ```
 
 后续接入：
 
 ```text
-KaTeX
 FastAPI
 SQLite FTS5
 DeepSeek API
@@ -54,16 +52,15 @@ DeepSeek API
 ## 3. 路由清单
 
 ```text
-/                       工作区默认页，可临时跳转到 /workspace/processing
-/workspace/processing   文档处理中状态
-/workspace/qa           问答与溯源
-/workspace/quiz         知识测验
-/wrong-questions        错题本列表，可先做静态空列表或 mock 列表
-/wrong-questions/:id    错题反馈 / 错题复习
-/settings               设置页
+/                         上传资料 / 默认入口
+/analysis/:documentId     资料分析结果页
+/study/:documentId        学习工作台
+/weakness                 未掌握点列表
+/weakness/:id             未掌握点详情 / 复习反馈
+/settings                 设置页
 ```
 
-第一版允许单页状态切换，但代码结构必须预留路由能力。
+自由问答如果保留，应作为 `/study/:documentId` 右侧训练区的辅助模式，而不是单独主页面。
 
 ## 4. 推荐目录结构
 
@@ -78,40 +75,38 @@ src/
 │   │   ├── Sidebar.tsx
 │   │   └── TopNav.tsx
 │   ├── document/
-│   │   ├── DocumentList.tsx
+│   │   ├── UploadCard.tsx
 │   │   ├── DocumentStatusCard.tsx
-│   │   └── ProcessingCard.tsx
-│   ├── qa/
+│   │   └── AnalysisSummaryCard.tsx
+│   ├── learning-unit/
+│   │   ├── LearningUnitList.tsx
+│   │   ├── LearningUnitListItem.tsx
+│   │   ├── LearningUnitDetailCard.tsx
+│   │   └── SourceReferenceList.tsx
+│   ├── practice/
+│   │   ├── PracticePanel.tsx
 │   │   ├── QuestionCard.tsx
-│   │   ├── QuestionInput.tsx
-│   │   ├── AnswerCard.tsx
-│   │   └── CitationMarker.tsx
-│   ├── source/
-│   │   ├── SourcePanel.tsx
-│   │   └── SourceCard.tsx
-│   ├── quiz/
-│   │   ├── QuizCard.tsx
-│   │   └── OptionCard.tsx
-│   ├── review/
-│   │   ├── AnswerFeedbackCard.tsx
-│   │   └── ReviewSuggestionCard.tsx
+│   │   ├── AnswerComposer.tsx
+│   │   └── JudgmentFeedbackCard.tsx
+│   ├── weakness/
+│   │   ├── WeaknessList.tsx
+│   │   └── WeaknessCard.tsx
 │   └── settings/
 │       ├── DeepSeekSettingsCard.tsx
-│       ├── RetrievalModeCard.tsx
-│       ├── AdvancedRetrievalSettings.tsx
-│       └── DocumentSettingsCard.tsx
+│       └── AdvancedSettingsCard.tsx
 ├── pages/
-│   ├── WorkspaceProcessingPage.tsx
-│   ├── WorkspaceQAPage.tsx
-│   ├── WorkspaceQuizPage.tsx
-│   ├── WrongQuestionsPage.tsx
-│   ├── WrongReviewPage.tsx
+│   ├── UploadPage.tsx
+│   ├── AnalysisPage.tsx
+│   ├── StudyWorkbenchPage.tsx
+│   ├── WeaknessPage.tsx
+│   ├── WeaknessDetailPage.tsx
 │   └── SettingsPage.tsx
 ├── mock/
 │   ├── documents.ts
-│   ├── qa.ts
-│   ├── quiz.ts
-│   ├── sources.ts
+│   ├── learningUnits.ts
+│   ├── questions.ts
+│   ├── answerAttempts.ts
+│   ├── weakness.ts
 │   └── settings.ts
 ├── styles/
 │   └── globals.css
@@ -120,204 +115,132 @@ src/
 
 ## 5. 页面实现要求
 
-### 5.1 文档处理中页
+### 5.1 上传资料页
 
 路径：
 
 ```text
-/workspace/processing
-```
-
-基准图：
-
-```text
-design/screenshots/01_document_processing.png
+/
 ```
 
 组件：
 
 ```text
 AppShell
-ProcessingCard
-SourcePanel
-```
-
-数据：
-
-```text
-mock/documents.ts
+UploadCard
+DocumentStatusCard
 ```
 
 必须显示：
 
 ```text
-正在处理文档
-PDF 文件名
-进度条
-解析中
-已解析页数
-已生成片段
-右侧原文出处空状态
+上传单个资料
+文件名
+解析状态
+chunk 切分状态
+学习单元生成状态
+开始学习入口
 ```
 
-空状态文案：
-
-```text
-文档解析完成后，这里将显示可追溯的原文出处。
-```
-
-### 5.2 问答与溯源页
+### 5.2 资料分析结果页
 
 路径：
 
 ```text
-/workspace/qa
-```
-
-基准图：
-
-```text
-design/screenshots/02_qa_workspace.png
+/analysis/:documentId
 ```
 
 组件：
 
 ```text
 AppShell
+AnalysisSummaryCard
+LearningUnitList
+```
+
+必须显示：
+
+```text
+文档标题
+学习单元数量
+每个学习单元的标题
+重点
+难点
+原文引用摘要
+进入学习工作台按钮
+```
+
+### 5.3 学习工作台
+
+路径：
+
+```text
+/study/:documentId
+```
+
+组件：
+
+```text
+AppShell
+LearningUnitList
+LearningUnitDetailCard
+SourceReferenceList
+PracticePanel
 QuestionCard
-AnswerCard
-CitationMarker
-QuestionInput
-SourcePanel
-SourceCard
-```
-
-数据：
-
-```text
-mock/qa.ts
-mock/sources.ts
+AnswerComposer
+JudgmentFeedbackCard
 ```
 
 必须显示：
 
 ```text
-用户问题
-知返 AI 解析
-引用标记
-生成一道单选题
-继续提问输入框
-右侧原文出处
-页码
-章节
-原文片段
-在阅读器中打开
+左侧学习单元列表
+中间当前学习单元内容
+重点 / 难点 / 原文引用
+右侧检查题
+用户答案输入
+判定结果
+遗漏点
+错误原因
+加入未掌握点提示
 ```
 
-### 5.3 知识测验页
+交互要求：
+
+```text
+默认由系统主动发起检查题
+用户提交答案后显示正确 / 部分正确 / 错误 / 不知道
+自由问答如存在，只能是右侧辅助标签页，不得替代主动检查流程
+```
+
+### 5.4 未掌握点页
 
 路径：
 
 ```text
-/workspace/quiz
-```
-
-基准图：
-
-```text
-design/screenshots/03_quiz_answer.png
+/weakness
+/weakness/:id
 ```
 
 组件：
 
 ```text
 AppShell
-QuizCard
-OptionCard
-SourcePanel
-SourceCard
-```
-
-数据：
-
-```text
-mock/quiz.ts
-mock/sources.ts
+WeaknessList
+WeaknessCard
 ```
 
 必须显示：
 
 ```text
-当前测验
-题干
-A/B/C/D 四个选项
-提交答案
-跳过此题
-编辑题目
-右侧原文出处
-关联文档
-在阅读器中打开
-```
-
-交互：
-
-```text
-点击选项后显示已选择状态
-提交按钮暂时不接真实判分
-```
-
-### 5.4 答题反馈 / 错题复习页
-
-路径：
-
-```text
-/wrong-questions/:id
-```
-
-基准图：
-
-```text
-design/screenshots/04_wrong_review.png
-```
-
-组件：
-
-```text
-AppShell
-AnswerFeedbackCard
-ReviewSuggestionCard
-SourcePanel
-SourceCard
-```
-
-数据：
-
-```text
-mock/quiz.ts
-mock/sources.ts
-```
-
-必须显示：
-
-```text
-返回错题本
-错题复习
-用户错误选项
-正确答案
-原理解析
-下一题
-右侧原文出处
-复习建议
-相关考点
-在阅读器中打开
-```
-
-状态：
-
-```text
-顶部高亮：错题本
-错误选项：红色状态
-正确答案：绿色状态
+未掌握点列表
+来源学习单元
+对应题目
+用户答案
+遗漏点
+错误原因
+原文依据
+复习状态
 ```
 
 ### 5.5 设置页
@@ -328,95 +251,58 @@ mock/sources.ts
 /settings
 ```
 
-基准图：
-
-```text
-design/screenshots/05_settings.png
-```
-
 组件：
 
 ```text
 AppShell
 SettingsPage
 DeepSeekSettingsCard
-RetrievalModeCard
-AdvancedRetrievalSettings
-DocumentSettingsCard
-```
-
-数据：
-
-```text
-mock/settings.ts
+AdvancedSettingsCard
 ```
 
 必须显示：
 
 ```text
-智能能力配置
 DeepSeek API 配置
-API 地址
-API 密钥
-默认模型
-高质量模型
-资料检索
-当前模式：本地关键词检索
-高级设置：资料检索增强
-文档设置
-文档存储位置
-本地索引存储位置
-自动提取元数据
-```
-
-高级设置：
-
-```text
-默认折叠
-点击后展开
-普通用户可以保持关闭
+当前版本只支持单文档学习闭环的说明
+高级设置默认折叠
 ```
 
 ## 6. 统一组件 props 建议
 
-### SourceCard
+### LearningUnitListItem
 
 ```ts
-export type SourceCardProps = {
-  index: number
-  documentTitle: string
-  page: number
-  section?: string
-  excerpt: string
+export type LearningUnitListItemProps = {
+  id: string
+  title: string
+  masteryState: "not_started" | "learning" | "partial" | "mastered"
+  isActive?: boolean
 }
 ```
 
-### QuizCard
+### QuestionCard
 
 ```ts
-export type QuizOption = {
-  key: 'A' | 'B' | 'C' | 'D'
-  text: string
-}
-
-export type QuizCardProps = {
-  title?: string
-  question: string
-  options: QuizOption[]
-  selectedOption?: QuizOption['key']
-  onSelect?: (key: QuizOption['key']) => void
+export type QuestionCardProps = {
+  id: string
+  type: "recall" | "understanding" | "explanation" | "comparison"
+  stem: string
+  sourceRefIds: string[]
 }
 ```
 
-### AnswerFeedbackCard
+### JudgmentFeedbackCard
 
 ```ts
-export type AnswerFeedbackCardProps = {
-  question: string
-  options: QuizOption[]
-  userAnswer: QuizOption['key']
-  correctAnswer: QuizOption['key']
-  explanation: string
+export type JudgmentFeedbackCardProps = {
+  result: "correct" | "partial" | "wrong" | "unknown"
+  missingPoints: string[]
+  errorReason?: string
+  sourceRefs: {
+    page: number
+    excerpt: string
+  }[]
 }
 ```
 
@@ -436,9 +322,9 @@ export type AnswerFeedbackCardProps = {
 
 ```text
 高饱和蓝色
-知乎蓝
 大面积渐变
 黑底科技风
+聊天软件主界面风格
 ```
 
 ## 8. 验收命令
@@ -455,17 +341,17 @@ npm run build
 1. npm install 可以安装依赖。
 2. npm run dev 可以启动。
 3. npm run build 可以通过。
-4. 5 个页面都能访问。
-5. 顶部导航高亮正确。
-6. 问答、测验、错题反馈页右侧都有“原文出处”。
-7. 设置页高级检索增强默认折叠。
-8. UI 全中文。
-9. 不出现账号、通知、Shared、Workspace、云同步、团队、会员。
-10. 不出现真实 API 调用。
-11. 不出现真实 PDF 解析。
-12. mock 数据集中管理。
-13. 组件清晰拆分。
-14. 图标统一使用 lucide-react。
-15. 不使用 emoji。
-16. 不使用蓝色知乎风。
+4. 上传页、分析页、学习工作台、未掌握点页、设置页都能访问。
+5. 学习工作台必须是左中右三栏结构。
+6. 中间区域必须展示学习单元重点、难点、原文引用。
+7. 右侧区域必须展示检查题、用户作答、判定反馈。
+8. 判定反馈必须包含正确 / 部分正确 / 错误 / 不知道。
+9. 部分正确或错误时必须看到遗漏点和错误原因。
+10. 未掌握点页面必须能看到待复习内容。
+11. UI 全中文。
+12. 不出现账号、通知、Shared、Workspace、云同步、团队、会员。
+13. 不把自由问答作为主页面。
+14. mock 数据集中管理。
+15. 图标统一使用 lucide-react。
+16. 不使用 emoji。
 ```

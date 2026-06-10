@@ -1,5 +1,18 @@
 # 开发日志
 
+## 2026-06-10
+
+### TASK 033
+
+- 完成文档一致性审计
+- 统一产品主路径为“单文档上传 → 解析 → chunk 切分 → 学习单元生成 → 主动检查 → 答案判定 → 未掌握点 → 复习提示”
+- 明确自由问答保留为辅助能力，不再作为 v0.1-alpha 主路径
+- 统一核心数据对象：`Document`、`Chunk`、`LearningUnit`、`Question`、`AnswerAttempt`、`WeaknessItem`、`MasteryState`
+- 统一学习工作台布局：左侧学习单元列表，中间学习单元内容，右侧 AI 提问 / 用户答题 / 判定反馈
+- 将前端技术栈文档描述统一为当前实际方案：`Vite + React + TypeScript`
+- 收口 `README.md`、`docs/PRD.md`、`docs/DEV_PLAN.md`、`docs/DESIGN.md`、`docs/FRONTEND_SPEC.md`、`docs/DECISIONS.md`
+- `docs/CHANGELOG_DEV.md` 本条仅记录文档校准，不代表相关功能已全部开发完成
+
 ## 2026-06-08
 
 ### TASK 032-A-R
