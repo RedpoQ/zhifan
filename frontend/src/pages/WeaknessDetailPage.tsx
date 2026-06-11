@@ -1,12 +1,78 @@
-import { ArrowLeft } from 'lucide-react'
+import { useEffect, useState } from 'react'
+import { ArrowLeft, Loader2 } from 'lucide-react'
 import { Link, useParams } from 'react-router-dom'
 
 import { Button } from '@/components/ui/button'
-import { weaknessItems } from '@/mock/study'
+import { getWeaknessDetail } from '@/lib/api'
+import type { WeaknessItemResponse } from '@/lib/api-types'
 
 export function WeaknessDetailPage() {
   const params = useParams()
-  const item = weaknessItems.find((entry) => entry.id === params.id) ?? weaknessItems[0]
+  const weaknessId = params.id ?? ''
+
+  const [item, setItem] = useState<WeaknessItemResponse | null>(null)
+  const [loading, setLoading] = useState(true)
+  const [error, setError] = useState<string | null>(null)
+
+  useEffect(() => {
+    let cancelled = false
+
+    async function loadDetail() {
+      setLoading(true)
+      setError(null)
+      try {
+        const data = await getWeaknessDetail(weaknessId)
+        if (!cancelled) {
+          setItem(data)
+        }
+      } catch (err) {
+        if (!cancelled) {
+          setError(err instanceof Error ? err.message : '加载详情失败')
+        }
+      } finally {
+        if (!cancelled) {
+          setLoading(false)
+        }
+      }
+    }
+
+    if (weaknessId) {
+      void loadDetail()
+    }
+
+    return () => {
+      cancelled = true
+    }
+  }, [weaknessId])
+
+  if (loading) {
+    return (
+      <div className="flex h-64 items-center justify-center">
+        <Loader2 className="h-6 w-6 animate-spin text-[var(--primary)]" />
+        <span className="ml-3 text-sm text-[var(--secondary)]">
+          正在加载复习详情...
+        </span>
+      </div>
+    )
+  }
+
+  if (error || !item) {
+    return (
+      <div className="space-y-6">
+        <section className="rounded-[32px] border border-[var(--border)] bg-white px-6 py-7 shadow-[0_18px_38px_rgba(17,24,39,0.05)] sm:px-8">
+          <Button asChild variant="secondary" className="gap-2">
+            <Link to="/weakness">
+              <ArrowLeft className="h-4 w-4" />
+              返回未掌握点
+            </Link>
+          </Button>
+          <p className="mt-5 text-sm text-[var(--error-text)]">
+            {error || '未掌握点不存在'}
+          </p>
+        </section>
+      </div>
+    )
+  }
 
   return (
     <div className="space-y-6">
@@ -18,59 +84,59 @@ export function WeaknessDetailPage() {
           </Link>
         </Button>
         <p className="mt-5 text-sm font-medium text-[var(--primary-dark)]">复习详情</p>
-        <h1 className="mt-2 text-[1.8rem] font-semibold text-[var(--ink)]">{item.unitTitle}</h1>
-        <p className="mt-3 text-sm leading-7 text-[var(--secondary)]">{item.question}</p>
+        <h1 className="mt-2 text-[1.8rem] font-semibold text-[var(--ink)]">
+          {item.concept || '未掌握内容'}
+        </h1>
+        <p className="mt-3 text-sm leading-7 text-[var(--secondary)]">
+          {item.missingPoint}
+        </p>
       </section>
 
       <div className="grid gap-6 xl:grid-cols-[1.05fr_0.95fr]">
         <section className="space-y-6">
           <article className="rounded-[28px] border border-[var(--border)] bg-white p-6 shadow-[0_14px_32px_rgba(17,24,39,0.05)]">
-            <p className="text-base font-semibold text-[var(--ink)]">你的答案</p>
+            <p className="text-base font-semibold text-[var(--ink)]">遗漏点</p>
             <p className="mt-4 rounded-[22px] border border-[var(--error-border)] bg-[var(--error-bg)] px-5 py-5 text-sm leading-7 text-[var(--error-text)]">
-              {item.userAnswer}
+              {item.missingPoint || '暂无遗漏点记录'}
             </p>
           </article>
 
           <article className="rounded-[28px] border border-[var(--border)] bg-white p-6 shadow-[0_14px_32px_rgba(17,24,39,0.05)]">
-            <p className="text-base font-semibold text-[var(--ink)]">标准要点</p>
-            <ul className="mt-4 space-y-3 text-sm leading-7 text-[var(--secondary)]">
-              {item.standardPoints.map((point) => (
-                <li
-                  key={point}
-                  className="rounded-[20px] border border-[var(--border)] bg-[var(--surface-soft)] px-4 py-4"
-                >
-                  {point}
-                </li>
-              ))}
-            </ul>
+            <p className="text-base font-semibold text-[var(--ink)]">错误原因</p>
+            <p className="mt-4 text-sm leading-7 text-[var(--secondary)]">
+              {item.errorReason || '暂无错误原因记录'}
+            </p>
           </article>
         </section>
 
         <section className="space-y-6">
           <article className="rounded-[28px] border border-[var(--border)] bg-white p-6 shadow-[0_14px_32px_rgba(17,24,39,0.05)]">
-            <p className="text-base font-semibold text-[var(--ink)]">错误原因</p>
-            <p className="mt-4 text-sm leading-7 text-[var(--secondary)]">{item.errorReason}</p>
-            <div className="mt-5 rounded-[18px] border border-[var(--border-green)] bg-[var(--success-bg)] px-4 py-4 text-sm leading-7 text-[var(--primary-dark)]">
-              当前复习状态：{item.reviewStatus}
+            <p className="text-base font-semibold text-[var(--ink)]">复习状态</p>
+            <div className="mt-4 rounded-[18px] border border-[var(--border-green)] bg-[var(--success-bg)] px-4 py-4 text-sm leading-7 text-[var(--primary-dark)]">
+              当前复习状态：{item.reviewStatus === 'pending' ? '待复习' : item.reviewStatus}
             </div>
           </article>
 
-          <article className="rounded-[28px] border border-[var(--border)] bg-white p-6 shadow-[0_14px_32px_rgba(17,24,39,0.05)]">
-            <p className="text-base font-semibold text-[var(--ink)]">原文依据</p>
-            <div className="mt-4 space-y-4">
-              {item.sourceRefs.map((source) => (
-                <div
-                  key={source.id}
-                  className="rounded-[20px] border border-[var(--border)] bg-[var(--surface-soft)] px-4 py-4"
-                >
-                  <p className="text-sm font-medium text-[var(--primary-dark)]">
-                    第 {source.page} 页{source.section ? ` · ${source.section}` : ''}
-                  </p>
-                  <p className="mt-2 text-sm leading-7 text-[var(--secondary)]">{source.excerpt}</p>
-                </div>
-              ))}
-            </div>
-          </article>
+          {item.sourceRefs.length > 0 && (
+            <article className="rounded-[28px] border border-[var(--border)] bg-white p-6 shadow-[0_14px_32px_rgba(17,24,39,0.05)]">
+              <p className="text-base font-semibold text-[var(--ink)]">原文依据</p>
+              <div className="mt-4 space-y-4">
+                {item.sourceRefs.map((source, index) => (
+                  <div
+                    key={`${source.page}-${index}`}
+                    className="rounded-[20px] border border-[var(--border)] bg-[var(--surface-soft)] px-4 py-4"
+                  >
+                    <p className="text-sm font-medium text-[var(--primary-dark)]">
+                      第 {source.page} 页
+                    </p>
+                    <p className="mt-2 text-sm leading-7 text-[var(--secondary)]">
+                      {source.excerpt}
+                    </p>
+                  </div>
+                ))}
+              </div>
+            </article>
+          )}
         </section>
       </div>
     </div>

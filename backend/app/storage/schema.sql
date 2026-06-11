@@ -64,3 +64,78 @@ ON chunks(document_id);
 
 CREATE INDEX IF NOT EXISTS idx_wrong_questions_document_id
 ON wrong_questions(document_id);
+
+CREATE TABLE IF NOT EXISTS learning_units (
+  id TEXT PRIMARY KEY,
+  document_id TEXT NOT NULL,
+  title TEXT NOT NULL,
+  summary TEXT,
+  key_points_json TEXT,
+  difficulties_json TEXT,
+  source_refs_json TEXT,
+  status TEXT NOT NULL DEFAULT 'active',
+  created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL,
+  FOREIGN KEY(document_id) REFERENCES documents(id)
+);
+
+CREATE INDEX IF NOT EXISTS idx_learning_units_document_id
+ON learning_units(document_id);
+
+CREATE TABLE IF NOT EXISTS questions (
+  id TEXT PRIMARY KEY,
+  learning_unit_id TEXT NOT NULL,
+  type TEXT NOT NULL,
+  stem TEXT NOT NULL,
+  answer TEXT NOT NULL,
+  explanation TEXT,
+  source_refs_json TEXT,
+  difficulty TEXT,
+  created_at TEXT NOT NULL,
+  FOREIGN KEY(learning_unit_id) REFERENCES learning_units(id)
+);
+
+CREATE INDEX IF NOT EXISTS idx_questions_learning_unit_id
+ON questions(learning_unit_id);
+
+CREATE TABLE IF NOT EXISTS answer_attempts (
+  id TEXT PRIMARY KEY,
+  question_id TEXT NOT NULL,
+  user_answer TEXT NOT NULL,
+  result TEXT NOT NULL,
+  missing_points_json TEXT,
+  error_reason TEXT,
+  source_refs_json TEXT,
+  created_at TEXT NOT NULL,
+  FOREIGN KEY(question_id) REFERENCES questions(id)
+);
+
+CREATE INDEX IF NOT EXISTS idx_answer_attempts_question_id
+ON answer_attempts(question_id);
+
+CREATE TABLE IF NOT EXISTS weakness_items (
+  id TEXT PRIMARY KEY,
+  document_id TEXT NOT NULL,
+  learning_unit_id TEXT NOT NULL,
+  question_id TEXT NOT NULL,
+  attempt_id TEXT NOT NULL,
+  concept TEXT,
+  missing_point TEXT,
+  error_reason TEXT,
+  source_refs_json TEXT,
+  review_status TEXT NOT NULL DEFAULT 'pending',
+  review_count INTEGER DEFAULT 0,
+  last_reviewed_at TEXT,
+  created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL,
+  FOREIGN KEY(document_id) REFERENCES documents(id),
+  FOREIGN KEY(learning_unit_id) REFERENCES learning_units(id),
+  FOREIGN KEY(question_id) REFERENCES questions(id),
+  FOREIGN KEY(attempt_id) REFERENCES answer_attempts(id)
+);
+
+CREATE INDEX IF NOT EXISTS idx_weakness_items_document_id
+ON weakness_items(document_id);
+
+CREATE INDEX IF NOT EXISTS idx_weakness_items_learning_unit_id
+ON weakness_items(learning_unit_id);

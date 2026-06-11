@@ -132,3 +132,194 @@ def list_chunks(conn: sqlite3.Connection, document_id: str) -> list[sqlite3.Row]
         (document_id,),
     ).fetchall()
     return list(rows)
+
+
+def insert_learning_unit(
+    conn: sqlite3.Connection,
+    *,
+    id: str,
+    document_id: str,
+    title: str,
+    summary: str,
+    key_points_json: str,
+    difficulties_json: str,
+    source_refs_json: str,
+    status: str,
+    created_at: str,
+    updated_at: str,
+) -> None:
+    conn.execute(
+        """
+        INSERT INTO learning_units (
+          id, document_id, title, summary,
+          key_points_json, difficulties_json, source_refs_json,
+          status, created_at, updated_at
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?);
+        """,
+        (id, document_id, title, summary,
+         key_points_json, difficulties_json, source_refs_json,
+         status, created_at, updated_at),
+    )
+
+
+def list_learning_units(conn: sqlite3.Connection, document_id: str) -> list[sqlite3.Row]:
+    rows = conn.execute(
+        """
+        SELECT * FROM learning_units
+        WHERE document_id = ?
+        ORDER BY created_at ASC, id ASC;
+        """,
+        (document_id,),
+    ).fetchall()
+    return list(rows)
+
+
+def get_learning_unit(conn: sqlite3.Connection, learning_unit_id: str) -> sqlite3.Row | None:
+    return conn.execute(
+        "SELECT * FROM learning_units WHERE id = ?;",
+        (learning_unit_id,),
+    ).fetchone()
+
+
+def delete_learning_units_by_document(conn: sqlite3.Connection, document_id: str) -> None:
+    conn.execute(
+        "DELETE FROM learning_units WHERE document_id = ?;",
+        (document_id,),
+    )
+
+
+def insert_question(
+    conn: sqlite3.Connection,
+    *,
+    id: str,
+    learning_unit_id: str,
+    type: str,
+    stem: str,
+    answer: str,
+    explanation: str,
+    source_refs_json: str,
+    difficulty: str | None,
+    created_at: str,
+) -> None:
+    conn.execute(
+        """
+        INSERT INTO questions (
+          id, learning_unit_id, type, stem, answer,
+          explanation, source_refs_json, difficulty, created_at
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?);
+        """,
+        (id, learning_unit_id, type, stem, answer,
+         explanation, source_refs_json, difficulty, created_at),
+    )
+
+
+def list_questions(conn: sqlite3.Connection, learning_unit_id: str) -> list[sqlite3.Row]:
+    rows = conn.execute(
+        """
+        SELECT * FROM questions
+        WHERE learning_unit_id = ?
+        ORDER BY created_at ASC, id ASC;
+        """,
+        (learning_unit_id,),
+    ).fetchall()
+    return list(rows)
+
+
+def get_question(conn: sqlite3.Connection, question_id: str) -> sqlite3.Row | None:
+    return conn.execute(
+        "SELECT * FROM questions WHERE id = ?;",
+        (question_id,),
+    ).fetchone()
+
+
+def delete_questions_by_learning_unit(conn: sqlite3.Connection, learning_unit_id: str) -> None:
+    conn.execute(
+        "DELETE FROM questions WHERE learning_unit_id = ?;",
+        (learning_unit_id,),
+    )
+
+
+def insert_answer_attempt(
+    conn: sqlite3.Connection,
+    *,
+    id: str,
+    question_id: str,
+    user_answer: str,
+    result: str,
+    missing_points_json: str,
+    error_reason: str,
+    source_refs_json: str,
+    created_at: str,
+) -> None:
+    conn.execute(
+        """
+        INSERT INTO answer_attempts (
+          id, question_id, user_answer, result,
+          missing_points_json, error_reason, source_refs_json, created_at
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?);
+        """,
+        (id, question_id, user_answer, result,
+         missing_points_json, error_reason, source_refs_json, created_at),
+    )
+
+
+def list_answer_attempts(conn: sqlite3.Connection, question_id: str) -> list[sqlite3.Row]:
+    rows = conn.execute(
+        """
+        SELECT * FROM answer_attempts
+        WHERE question_id = ?
+        ORDER BY created_at DESC, id DESC;
+        """,
+        (question_id,),
+    ).fetchall()
+    return list(rows)
+
+
+def insert_weakness_item(
+    conn: sqlite3.Connection,
+    *,
+    id: str,
+    document_id: str,
+    learning_unit_id: str,
+    question_id: str,
+    attempt_id: str,
+    concept: str,
+    missing_point: str,
+    error_reason: str,
+    source_refs_json: str,
+    review_status: str,
+    created_at: str,
+    updated_at: str,
+) -> None:
+    conn.execute(
+        """
+        INSERT INTO weakness_items (
+          id, document_id, learning_unit_id, question_id, attempt_id,
+          concept, missing_point, error_reason, source_refs_json,
+          review_status, review_count, last_reviewed_at,
+          created_at, updated_at
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, NULL, ?, ?);
+        """,
+        (id, document_id, learning_unit_id, question_id, attempt_id,
+         concept, missing_point, error_reason, source_refs_json,
+         review_status, created_at, updated_at),
+    )
+
+
+def list_weakness_items(conn: sqlite3.Connection, document_id: str) -> list[sqlite3.Row]:
+    rows = conn.execute(
+        """
+        SELECT * FROM weakness_items
+        WHERE document_id = ?
+        ORDER BY created_at DESC, id DESC;
+        """,
+        (document_id,),
+    ).fetchall()
+    return list(rows)
+
+
+def get_weakness_item(conn: sqlite3.Connection, weakness_item_id: str) -> sqlite3.Row | None:
+    return conn.execute(
+        "SELECT * FROM weakness_items WHERE id = ?;",
+        (weakness_item_id,),
+    ).fetchone()

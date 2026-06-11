@@ -128,3 +128,94 @@ export type UploadDocumentResponse = {
   chunkCount: number
   errorMessage: string | null
 }
+
+export type LearningUnitSourceRef = {
+  page: number
+  excerpt: string
+  chunkId: string
+}
+
+export type LearningUnitResponse = {
+  id: string
+  documentId: string
+  title: string
+  summary: string
+  keyPoints: string[]
+  difficulties: string[]
+  sourceRefs: LearningUnitSourceRef[]
+  status: string
+}
+
+export type LearningUnitListResponse = {
+  documentId: string
+  units: LearningUnitResponse[]
+  total: number
+}
+
+export type GenerateLearningUnitsResponse = {
+  documentId: string
+  generated: number
+  units: LearningUnitResponse[]
+}
+
+export type QuestionSourceRef = {
+  page: number
+  excerpt: string
+  chunkId: string
+}
+
+export type QuestionResponse = {
+  id: string
+  learningUnitId: string
+  type: string
+  stem: string
+  answer: string
+  explanation: string
+  sourceRefs: QuestionSourceRef[]
+  difficulty: string | null
+}
+
+export type QuestionListResponse = {
+  learningUnitId: string
+  questions: QuestionResponse[]
+  total: number
+}
+
+export type GenerateQuestionsResponse = {
+  learningUnitId: string
+  generated: number
+  questions: QuestionResponse[]
+}
+
+export type AnswerSubmitResponse = {
+  attemptId: string
+  result: 'correct' | 'partial' | 'wrong' | 'unknown'
+  missingPoints: string[]
+  errorReason: string
+  weaknessItemId: string | null
+}
+
+export type WeaknessItemSourceRef = {
+  page: number
+  excerpt: string
+  chunkId: string
+}
+
+export type WeaknessItemResponse = {
+  id: string
+  documentId: string
+  learningUnitId: string
+  questionId: string
+  attemptId: string
+  concept: string
+  missingPoint: string
+  errorReason: string
+  sourceRefs: WeaknessItemSourceRef[]
+  reviewStatus: string
+}
+
+export type WeaknessItemListResponse = {
+  documentId: string
+  items: WeaknessItemResponse[]
+  total: number
+}

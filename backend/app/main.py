@@ -3,6 +3,7 @@ from fastapi.middleware.cors import CORSMiddleware
 
 from app.api.router import api_router
 from app.models.schemas import HealthResponse
+from app.storage.database import get_default_database_path, init_database
 
 APP_SERVICE_NAME = "zhifan-backend"
 APP_VERSION = "0.1-alpha"
@@ -27,6 +28,11 @@ app.add_middleware(
 )
 
 app.include_router(api_router)
+
+
+@app.on_event("startup")
+def _startup_init_database() -> None:
+    init_database(get_default_database_path())
 
 
 @app.get("/health", response_model=HealthResponse)

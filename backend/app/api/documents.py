@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import json
 import uuid
 from pathlib import Path
 
@@ -7,10 +8,28 @@ from fastapi import APIRouter, Form, HTTPException, UploadFile
 from pydantic import BaseModel, Field
 
 from app.services import document_processor
+from app.services.answer_service import submit_answer
+from app.services.learning_unit_service import (
+    generate_learning_units_for_document,
+    save_learning_units,
+)
 from app.services.llm_client import DeepSeekClient, LLMConfigurationError
 from app.services.question_answering import ask_document_question
+from app.services.question_service import (
+    generate_questions_for_learning_unit,
+    save_questions,
+)
 from app.storage import database
-from app.storage.repositories import get_document
+from app.storage.repositories import (
+    get_document,
+    get_learning_unit,
+    get_question,
+    get_weakness_item,
+    list_answer_attempts,
+    list_learning_units,
+    list_questions,
+    list_weakness_items,
+)
 
 router = APIRouter()
 
@@ -202,4 +221,501 @@ async def ask_document(
         citations=citations,
         status=result.status,
         errorMessage=result.error_message,
+    )
+
+
+# ---------------------------------------------------------------------------
+# Learning Units API
+# ---------------------------------------------------------------------------
+
+
+class SourceRefItem(BaseModel):
+    page: int
+    excerpt: str
+    chunkId: str
+
+
+class LearningUnitItem(BaseModel):
+    id: str
+    documentId: str
+    title: str
+    summary: str
+    keyPoints: list[str]
+    difficulties: list[str]
+    sourceRefs: list[SourceRefItem]
+    status: str
+
+
+class LearningUnitListResponse(BaseModel):
+    documentId: str
+    units: list[LearningUnitItem]
+    total: int
+
+
+@router.get(
+    "/documents/{document_id}/learning-units",
+    response_model=LearningUnitListResponse,
+)
+def get_learning_units(document_id: str) -> LearningUnitListResponse:
+    db_path = database.get_default_database_path()
+    with database.get_connection(db_path) as conn:
+        doc = get_document(conn, document_id)
+        if doc is None:
+            raise HTTPException(
+                status_code=404,
+                detail={"code": "DOCUMENT_NOT_FOUND", "message": "文档不存在。"},
+            )
+
+        rows = list_learning_units(conn, document_id)
+
+    units = []
+    for row in rows:
+        units.append(
+            LearningUnitItem(
+                id=row["id"],
+                documentId=row["document_id"],
+                title=row["title"],
+                summary=row["summary"] or "",
+                keyPoints=json.loads(row["key_points_json"]) if row["key_points_json"] else [],
+                difficulties=json.loads(row["difficulties_json"]) if row["difficulties_json"] else [],
+                sourceRefs=[
+                    SourceRefItem(page=sr["page"], excerpt=sr["excerpt"], chunkId=sr["chunkId"])
+                    for sr in json.loads(row["source_refs_json"])
+                ]
+                if row["source_refs_json"]
+                else [],
+                status=row["status"],
+            )
+        )
+
+    return LearningUnitListResponse(
+        documentId=document_id,
+        units=units,
+        total=len(units),
+    )
+
+
+class GenerateLearningUnitsResponse(BaseModel):
+    documentId: str
+    generated: int
+    units: list[LearningUnitItem]
+
+
+@router.post(
+    "/documents/{document_id}/generate-learning-units",
+    response_model=GenerateLearningUnitsResponse,
+)
+def generate_learning_units(document_id: str) -> GenerateLearningUnitsResponse:
+    db_path = database.get_default_database_path()
+
+    with database.get_connection(db_path) as conn:
+        doc = get_document(conn, document_id)
+        if doc is None:
+            raise HTTPException(
+                status_code=404,
+                detail={"code": "DOCUMENT_NOT_FOUND", "message": "文档不存在。"},
+            )
+        if doc["status"] != "ready":
+            raise HTTPException(
+                status_code=409,
+                detail={"code": "DOCUMENT_NOT_READY", "message": "文档尚未就绪。"},
+            )
+
+        # 检查是否已存在 learning units，如果存在则直接返回
+        existing_rows = list_learning_units(conn, document_id)
+        if existing_rows:
+            units = []
+            for row in existing_rows:
+                units.append(
+                    LearningUnitItem(
+                        id=row["id"],
+                        documentId=row["document_id"],
+                        title=row["title"],
+                        summary=row["summary"] or "",
+                        keyPoints=json.loads(row["key_points_json"]) if row["key_points_json"] else [],
+                        difficulties=json.loads(row["difficulties_json"]) if row["difficulties_json"] else [],
+                        sourceRefs=[
+                            SourceRefItem(page=sr["page"], excerpt=sr["excerpt"], chunkId=sr["chunkId"])
+                            for sr in json.loads(row["source_refs_json"])
+                        ]
+                        if row["source_refs_json"]
+                        else [],
+                        status=row["status"],
+                    )
+                )
+
+            return GenerateLearningUnitsResponse(
+                documentId=document_id,
+                generated=len(units),
+                units=units,
+            )
+
+    # 生成 learning units
+    generated = generate_learning_units_for_document(
+        document_id,
+        db_path=db_path,
+    )
+
+    if not generated:
+        raise HTTPException(
+            status_code=422,
+            detail={
+                "code": "NO_CHUNKS",
+                "message": "文档没有可学习的 chunk，无法生成学习单元。",
+            },
+        )
+
+    save_learning_units(document_id, generated, db_path=db_path)
+
+    # 重新读取
+    with database.get_connection(db_path) as conn:
+        rows = list_learning_units(conn, document_id)
+
+    units = []
+    for row in rows:
+        units.append(
+            LearningUnitItem(
+                id=row["id"],
+                documentId=row["document_id"],
+                title=row["title"],
+                summary=row["summary"] or "",
+                keyPoints=json.loads(row["key_points_json"]) if row["key_points_json"] else [],
+                difficulties=json.loads(row["difficulties_json"]) if row["difficulties_json"] else [],
+                sourceRefs=[
+                    SourceRefItem(page=sr["page"], excerpt=sr["excerpt"], chunkId=sr["chunkId"])
+                    for sr in json.loads(row["source_refs_json"])
+                ]
+                if row["source_refs_json"]
+                else [],
+                status=row["status"],
+            )
+        )
+
+    return GenerateLearningUnitsResponse(
+        documentId=document_id,
+        generated=len(units),
+        units=units,
+    )
+
+
+# ---------------------------------------------------------------------------
+# Questions API
+# ---------------------------------------------------------------------------
+
+
+class QuestionSourceRef(BaseModel):
+    page: int
+    excerpt: str
+    chunkId: str
+
+
+class QuestionItem(BaseModel):
+    id: str
+    learningUnitId: str
+    type: str
+    stem: str
+    answer: str
+    explanation: str
+    sourceRefs: list[QuestionSourceRef]
+    difficulty: str | None
+
+
+class QuestionListResponse(BaseModel):
+    learningUnitId: str
+    questions: list[QuestionItem]
+    total: int
+
+
+class GenerateQuestionsResponse(BaseModel):
+    learningUnitId: str
+    generated: int
+    questions: list[QuestionItem]
+
+
+@router.get(
+    "/learning-units/{learning_unit_id}/questions",
+    response_model=QuestionListResponse,
+)
+def get_questions(learning_unit_id: str) -> QuestionListResponse:
+    db_path = database.get_default_database_path()
+    with database.get_connection(db_path) as conn:
+        unit = get_learning_unit(conn, learning_unit_id)
+        if unit is None:
+            raise HTTPException(
+                status_code=404,
+                detail={"code": "LEARNING_UNIT_NOT_FOUND", "message": "学习单元不存在。"},
+            )
+        rows = list_questions(conn, learning_unit_id)
+
+    questions = []
+    for row in rows:
+        sr_json = row["source_refs_json"]
+        questions.append(
+            QuestionItem(
+                id=row["id"],
+                learningUnitId=row["learning_unit_id"],
+                type=row["type"],
+                stem=row["stem"],
+                answer=row["answer"],
+                explanation=row["explanation"] or "",
+                sourceRefs=[
+                    QuestionSourceRef(page=sr["page"], excerpt=sr["excerpt"], chunkId=sr["chunkId"])
+                    for sr in json.loads(sr_json)
+                ]
+                if sr_json
+                else [],
+                difficulty=row["difficulty"],
+            )
+        )
+
+    return QuestionListResponse(
+        learningUnitId=learning_unit_id,
+        questions=questions,
+        total=len(questions),
+    )
+
+
+@router.post(
+    "/learning-units/{learning_unit_id}/generate-questions",
+    response_model=GenerateQuestionsResponse,
+)
+def generate_questions(learning_unit_id: str) -> GenerateQuestionsResponse:
+    db_path = database.get_default_database_path()
+
+    with database.get_connection(db_path) as conn:
+        unit = get_learning_unit(conn, learning_unit_id)
+        if unit is None:
+            raise HTTPException(
+                status_code=404,
+                detail={"code": "LEARNING_UNIT_NOT_FOUND", "message": "学习单元不存在。"},
+            )
+
+        # 检查是否已存在 questions，如果存在则直接返回
+        existing_rows = list_questions(conn, learning_unit_id)
+        if existing_rows:
+            questions = []
+            for row in existing_rows:
+                sr_json = row["source_refs_json"]
+                questions.append(
+                    QuestionItem(
+                        id=row["id"],
+                        learningUnitId=row["learning_unit_id"],
+                        type=row["type"],
+                        stem=row["stem"],
+                        answer=row["answer"],
+                        explanation=row["explanation"] or "",
+                        sourceRefs=[
+                            QuestionSourceRef(page=sr["page"], excerpt=sr["excerpt"], chunkId=sr["chunkId"])
+                            for sr in json.loads(sr_json)
+                        ]
+                        if sr_json
+                        else [],
+                        difficulty=row["difficulty"],
+                    )
+                )
+
+            return GenerateQuestionsResponse(
+                learningUnitId=learning_unit_id,
+                generated=len(questions),
+                questions=questions,
+            )
+
+    generated = generate_questions_for_learning_unit(
+        learning_unit_id,
+        db_path=db_path,
+    )
+
+    if not generated:
+        raise HTTPException(
+            status_code=422,
+            detail={
+                "code": "NO_KEY_POINTS",
+                "message": "学习单元没有核心要点，无法生成检查题。",
+            },
+        )
+
+    save_questions(generated, db_path=db_path)
+
+    with database.get_connection(db_path) as conn:
+        rows = list_questions(conn, learning_unit_id)
+
+    questions = []
+    for row in rows:
+        sr_json = row["source_refs_json"]
+        questions.append(
+            QuestionItem(
+                id=row["id"],
+                learningUnitId=row["learning_unit_id"],
+                type=row["type"],
+                stem=row["stem"],
+                answer=row["answer"],
+                explanation=row["explanation"] or "",
+                sourceRefs=[
+                    QuestionSourceRef(page=sr["page"], excerpt=sr["excerpt"], chunkId=sr["chunkId"])
+                    for sr in json.loads(sr_json)
+                ]
+                if sr_json
+                else [],
+                difficulty=row["difficulty"],
+            )
+        )
+
+    return GenerateQuestionsResponse(
+        learningUnitId=learning_unit_id,
+        generated=len(questions),
+        questions=questions,
+    )
+
+
+# ---------------------------------------------------------------------------
+# Answer API
+# ---------------------------------------------------------------------------
+
+
+class AnswerRequest(BaseModel):
+    answer: str
+
+
+class AnswerResponse(BaseModel):
+    attemptId: str
+    result: str
+    missingPoints: list[str]
+    errorReason: str
+    weaknessItemId: str | None
+
+
+@router.post("/questions/{question_id}/answer", response_model=AnswerResponse)
+def answer_question(question_id: str, body: AnswerRequest) -> AnswerResponse:
+    answer_text = body.answer.strip()
+    if not answer_text:
+        raise HTTPException(
+            status_code=422,
+            detail={"code": "EMPTY_ANSWER", "message": "答案不能为空。"},
+        )
+
+    db_path = database.get_default_database_path()
+    result = submit_answer(question_id, answer_text, db_path=db_path)
+
+    if result is None:
+        raise HTTPException(
+            status_code=404,
+            detail={"code": "QUESTION_NOT_FOUND", "message": "检查题不存在。"},
+        )
+
+    return AnswerResponse(
+        attemptId=result.attempt_id,
+        result=result.result,
+        missingPoints=result.missing_points,
+        errorReason=result.error_reason,
+        weaknessItemId=result.weakness_item_id,
+    )
+
+
+# ---------------------------------------------------------------------------
+# Weakness Items API
+# ---------------------------------------------------------------------------
+
+
+class SourceRefItem2(BaseModel):
+    page: int
+    excerpt: str
+    chunkId: str
+
+
+class WeaknessItemResponse(BaseModel):
+    id: str
+    documentId: str
+    learningUnitId: str
+    questionId: str
+    attemptId: str
+    concept: str
+    missingPoint: str
+    errorReason: str
+    sourceRefs: list[SourceRefItem2]
+    reviewStatus: str
+
+
+class WeaknessItemListResponse(BaseModel):
+    documentId: str
+    items: list[WeaknessItemResponse]
+    total: int
+
+
+@router.get(
+    "/documents/{document_id}/weakness-items",
+    response_model=WeaknessItemListResponse,
+)
+def get_weakness_items(document_id: str) -> WeaknessItemListResponse:
+    db_path = database.get_default_database_path()
+    with database.get_connection(db_path) as conn:
+        doc = get_document(conn, document_id)
+        if doc is None:
+            raise HTTPException(
+                status_code=404,
+                detail={"code": "DOCUMENT_NOT_FOUND", "message": "文档不存在。"},
+            )
+        rows = list_weakness_items(conn, document_id)
+
+    items = []
+    for row in rows:
+        sr_json = row["source_refs_json"]
+        items.append(
+            WeaknessItemResponse(
+                id=row["id"],
+                documentId=row["document_id"],
+                learningUnitId=row["learning_unit_id"],
+                questionId=row["question_id"],
+                attemptId=row["attempt_id"],
+                concept=row["concept"] or "",
+                missingPoint=row["missing_point"] or "",
+                errorReason=row["error_reason"] or "",
+                sourceRefs=[
+                    SourceRefItem2(page=sr["page"], excerpt=sr["excerpt"], chunkId=sr["chunkId"])
+                    for sr in json.loads(sr_json)
+                ]
+                if sr_json
+                else [],
+                reviewStatus=row["review_status"],
+            )
+        )
+
+    return WeaknessItemListResponse(
+        documentId=document_id,
+        items=items,
+        total=len(items),
+    )
+
+
+@router.get(
+    "/weakness-items/{weakness_item_id}",
+    response_model=WeaknessItemResponse,
+)
+def get_weakness_detail(weakness_item_id: str) -> WeaknessItemResponse:
+    db_path = database.get_default_database_path()
+    with database.get_connection(db_path) as conn:
+        row = get_weakness_item(conn, weakness_item_id)
+
+    if row is None:
+        raise HTTPException(
+            status_code=404,
+            detail={"code": "WEAKNESS_NOT_FOUND", "message": "未掌握点不存在。"},
+        )
+
+    sr_json = row["source_refs_json"]
+    return WeaknessItemResponse(
+        id=row["id"],
+        documentId=row["document_id"],
+        learningUnitId=row["learning_unit_id"],
+        questionId=row["question_id"],
+        attemptId=row["attempt_id"],
+        concept=row["concept"] or "",
+        missingPoint=row["missing_point"] or "",
+        errorReason=row["error_reason"] or "",
+        sourceRefs=[
+            SourceRefItem2(page=sr["page"], excerpt=sr["excerpt"], chunkId=sr["chunkId"])
+            for sr in json.loads(sr_json)
+        ]
+        if sr_json
+        else [],
+        reviewStatus=row["review_status"],
     )

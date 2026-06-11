@@ -1,12 +1,18 @@
 import type {
+  AnswerSubmitResponse,
   AskDocumentQuestionResponse,
   CurrentDocumentResponse,
+  GenerateLearningUnitsResponse,
+  GenerateQuestionsResponse,
+  LearningUnitListResponse,
+  QuestionListResponse,
   QAViewData,
   QaMockResponse,
   QuizResponse,
   SettingsResponse,
   SourceResponse,
   UploadDocumentResponse,
+  WeaknessItemListResponse,
   WrongQuestionDetailResponse,
   WrongQuestionListItemResponse,
 } from '@/lib/api-types'
@@ -138,3 +144,181 @@ export function mapQaToViewData(qa: QaMockResponse): QAViewData {
 }
 
 export { API_BASE_URL }
+
+// ---------------------------------------------------------------------------
+// Learning Units API
+// ---------------------------------------------------------------------------
+
+const LU_ERROR_MESSAGES: Record<string, string> = {
+  DOCUMENT_NOT_FOUND: '文档不存在，请重新上传',
+  DOCUMENT_NOT_READY: '文档还未完成解析，请稍后再试',
+  NO_CHUNKS: '文档没有可学习的内容，无法生成学习单元',
+}
+
+export async function getLearningUnits(
+  documentId: string,
+): Promise<LearningUnitListResponse> {
+  const response = await fetch(
+    `${API_BASE_URL}/api/documents/${documentId}/learning-units`,
+  )
+
+  if (!response.ok) {
+    let errorCode: string | undefined
+    try {
+      const errorBody = await response.json()
+      errorCode = errorBody?.detail?.code
+    } catch {
+      // ignore
+    }
+    const message = LU_ERROR_MESSAGES[errorCode ?? ''] ?? '获取学习单元失败'
+    throw new Error(message)
+  }
+
+  return response.json() as Promise<LearningUnitListResponse>
+}
+
+export async function generateLearningUnits(
+  documentId: string,
+): Promise<GenerateLearningUnitsResponse> {
+  const response = await fetch(
+    `${API_BASE_URL}/api/documents/${documentId}/generate-learning-units`,
+    { method: 'POST' },
+  )
+
+  if (!response.ok) {
+    let errorCode: string | undefined
+    try {
+      const errorBody = await response.json()
+      errorCode = errorBody?.detail?.code
+    } catch {
+      // ignore
+    }
+    const message = LU_ERROR_MESSAGES[errorCode ?? ''] ?? '生成学习单元失败'
+    throw new Error(message)
+  }
+
+  return response.json() as Promise<GenerateLearningUnitsResponse>
+}
+
+// ---------------------------------------------------------------------------
+// Questions API
+// ---------------------------------------------------------------------------
+
+const Q_ERROR_MESSAGES: Record<string, string> = {
+  LEARNING_UNIT_NOT_FOUND: '学习单元不存在',
+  NO_KEY_POINTS: '学习单元没有核心要点，无法生成检查题',
+}
+
+export async function getQuestions(
+  learningUnitId: string,
+): Promise<QuestionListResponse> {
+  const response = await fetch(
+    `${API_BASE_URL}/api/learning-units/${learningUnitId}/questions`,
+  )
+
+  if (!response.ok) {
+    let errorCode: string | undefined
+    try {
+      const errorBody = await response.json()
+      errorCode = errorBody?.detail?.code
+    } catch {
+      // ignore
+    }
+    const message = Q_ERROR_MESSAGES[errorCode ?? ''] ?? '获取检查题失败'
+    throw new Error(message)
+  }
+
+  return response.json() as Promise<QuestionListResponse>
+}
+
+export async function generateQuestions(
+  learningUnitId: string,
+): Promise<GenerateQuestionsResponse> {
+  const response = await fetch(
+    `${API_BASE_URL}/api/learning-units/${learningUnitId}/generate-questions`,
+    { method: 'POST' },
+  )
+
+  if (!response.ok) {
+    let errorCode: string | undefined
+    try {
+      const errorBody = await response.json()
+      errorCode = errorBody?.detail?.code
+    } catch {
+      // ignore
+    }
+    const message = Q_ERROR_MESSAGES[errorCode ?? ''] ?? '生成检查题失败'
+    throw new Error(message)
+  }
+
+  return response.json() as Promise<GenerateQuestionsResponse>
+}
+
+// ---------------------------------------------------------------------------
+// Answer API
+// ---------------------------------------------------------------------------
+
+const ANSWER_ERROR_MESSAGES: Record<string, string> = {
+  QUESTION_NOT_FOUND: '检查题不存在',
+  EMPTY_ANSWER: '请输入答案',
+}
+
+export async function submitAnswer(
+  questionId: string,
+  answer: string,
+): Promise<AnswerSubmitResponse> {
+  const response = await fetch(
+    `${API_BASE_URL}/api/questions/${questionId}/answer`,
+    {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ answer: answer.trim() }),
+    },
+  )
+
+  if (!response.ok) {
+    let errorCode: string | undefined
+    try {
+      const errorBody = await response.json()
+      errorCode = errorBody?.detail?.code
+    } catch {
+      // ignore
+    }
+    const message = ANSWER_ERROR_MESSAGES[errorCode ?? ''] ?? '提交答案失败'
+    throw new Error(message)
+  }
+
+  return response.json() as Promise<AnswerSubmitResponse>
+}
+
+// ---------------------------------------------------------------------------
+// Weakness Items API
+// ---------------------------------------------------------------------------
+
+export async function getWeaknessItems(
+  documentId: string,
+): Promise<WeaknessItemListResponse> {
+  const response = await fetch(
+    `${API_BASE_URL}/api/documents/${documentId}/weakness-items`,
+  )
+
+  if (!response.ok) {
+    throw new Error('获取未掌握点失败')
+  }
+
+  return response.json() as Promise<WeaknessItemListResponse>
+}
+
+export async function getWeaknessDetail(
+  weaknessItemId: string,
+): Promise<import('@/lib/api-types').WeaknessItemResponse> {
+  const response = await fetch(
+    `${API_BASE_URL}/api/weakness-items/${weaknessItemId}`,
+  )
+
+  if (!response.ok) {
+    throw new Error('获取未掌握点详情失败')
+  }
+
+  return response.json() as Promise<import('@/lib/api-types').WeaknessItemResponse>
+}

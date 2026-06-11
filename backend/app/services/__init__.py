@@ -1,7 +1,13 @@
 """Application service exports."""
 
+from .answer_service import AnswerResult, submit_answer
 from .document_ingestion import IngestedDocument, ingest_parsed_document
 from .document_processor import DocumentProcessResult, process_pdf_document
+from .learning_unit_service import (
+    GeneratedLearningUnit,
+    generate_learning_units_for_document,
+    save_learning_units,
+)
 from .llm_client import (
     DeepSeekClient,
     LLMClient,
@@ -14,14 +20,22 @@ from .llm_client import (
 from .local_retrieval import ChunkSearchResult, search_chunks
 from .pdf_parser import ParsedPdfDocument, ParsedPdfPage, PdfParserError, parse_pdf
 from .question_answering import Citation, DocumentAnswer, ask_document_question
+from .question_service import (
+    GeneratedQuestion,
+    generate_questions_for_learning_unit,
+    save_questions,
+)
 from .text_chunker import TextChunk, chunk_pages
 
 __all__ = [
+    "AnswerResult",
     "ChunkSearchResult",
     "Citation",
     "DeepSeekClient",
     "DocumentAnswer",
     "DocumentProcessResult",
+    "GeneratedLearningUnit",
+    "GeneratedQuestion",
     "IngestedDocument",
     "LLMClient",
     "LLMClientError",
@@ -35,8 +49,13 @@ __all__ = [
     "TextChunk",
     "ask_document_question",
     "chunk_pages",
+    "generate_learning_units_for_document",
+    "generate_questions_for_learning_unit",
     "ingest_parsed_document",
     "parse_pdf",
     "process_pdf_document",
+    "save_learning_units",
+    "save_questions",
     "search_chunks",
+    "submit_answer",
 ]

@@ -1,0 +1,115 @@
+"""question_service 规则法生成测试。"""
+
+from __future__ import annotations
+
+import json
+from pathlib import Path
+
+import pytest
+
+from app.services.learning_unit_service import (
+    generate_learning_units_for_document,
+    save_learning_units,
+)
+from app.services.question_service import (
+    _rephrase_as_question,
+    generate_questions_for_learning_unit,
+    save_questions,
+)
+from app.storage import database, init_database, insert_chunks, insert_document
+
+
+@pytest.fixture()
+def db(tmp_path: Path) -> Path:
+    db_path = tmp_path / "test.sqlite3"
+    init_database(db_path)
+    return db_path
+
+
+def _seed_with_learning_units(db_path: Path) -> str:
+    """Seed a document with chunks and generate learning units, return first unit id."""
+    from datetime import UTC, datetime
+
+    timestamp = datetime.now(UTC).isoformat(timespec="seconds")
+    doc_id = "doc-001"
+    with database.get_connection(db_path) as conn:
+        insert_document(
+            conn,
+            id=doc_id,
+            title="测试文档",
+            file_name="test.pdf",
+            file_path="/tmp/test.pdf",
+            page_count=3,
+            status="ready",
+            created_at=timestamp,
+            updated_at=timestamp,
+        )
+        insert_chunks(
+            conn,
+            [
+                {
+                    "id": f"{doc_id}-chunk-0001",
+                    "document_id": doc_id,
+                    "page_start": 1,
+                    "page_end": 1,
+                    "section": "",
+                    "content": "概念 A 是指某种特定的理论框架。它与概念 B 有重要区别。注意不要混淆两者。",
+                    "token_count": 40,
+                    "created_at": timestamp,
+                },
+                {
+                    "id": f"{doc_id}-chunk-0002",
+                    "document_id": doc_id,
+                    "page_start": 2,
+                    "page_end": 2,
+                    "section": "",
+                    "content": "第二章 应用。在实际场景中应用概念。然而并非所有情况都适用。",
+                    "token_count": 30,
+                    "created_at": timestamp,
+                },
+            ],
+        )
+        conn.commit()
+
+    units = generate_learning_units_for_document(doc_id, db_path=db_path, chunks_per_unit=2)
+    save_learning_units(doc_id, units, db_path=db_path)
+    return units[0].id
+
+
+def test_rephrase_as_question_with_definition() -> None:
+    q = _rephrase_as_question("内在认知负荷来自知识元素的相互依赖关系")
+    assert "请回忆" in q
+    assert "?" in q or "？" in q
+
+
+def test_rephrase_as_question_generic() -> None:
+    q = _rephrase_as_question("主动提问比被动浏览更容易暴露理解漏洞")
+    assert "请回忆" in q
+
+
+def test_generate_questions_for_learning_unit(db: Path) -> None:
+    unit_id = _seed_with_learning_units(db)
+    questions = generate_questions_for_learning_unit(unit_id, db_path=db)
+    assert len(questions) >= 1
+    assert questions[0].type == "回忆题"
+    assert questions[0].stem
+    assert questions[0].answer
+    assert questions[0].explanation
+
+
+def test_generate_questions_nonexistent_unit(db: Path) -> None:
+    questions = generate_questions_for_learning_unit("nonexistent", db_path=db)
+    assert questions == []
+
+
+def test_save_questions(db: Path) -> None:
+    unit_id = _seed_with_learning_units(db)
+    questions = generate_questions_for_learning_unit(unit_id, db_path=db)
+    save_questions(questions, db_path=db)
+
+    from app.storage.repositories import list_questions
+
+    with database.get_connection(db) as conn:
+        rows = list_questions(conn, unit_id)
+    assert len(rows) >= 1
+    assert rows[0]["stem"] == questions[0].stem

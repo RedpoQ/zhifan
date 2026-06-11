@@ -1,0 +1,244 @@
+"""基于规则法的最小 LearningUnit 生成服务。
+
+从 chunks 聚合生成 learning_units，不依赖 LLM。
+"""
+
+from __future__ import annotations
+
+import json
+import re
+import uuid
+from dataclasses import dataclass
+from datetime import UTC, datetime
+from pathlib import Path
+
+from app.storage import (
+    get_connection,
+    insert_learning_unit,
+    list_chunks,
+)
+
+
+@dataclass(slots=True)
+class SourceRef:
+    page: int
+    excerpt: str
+    chunkId: str
+
+
+@dataclass(slots=True)
+class GeneratedLearningUnit:
+    id: str
+    title: str
+    summary: str
+    key_points: list[str]
+    difficulties: list[str]
+    source_refs: list[SourceRef]
+
+
+def _extract_title(content: str) -> str:
+    """从 chunk 内容提取标题：取第一行或前 60 字符。"""
+    lines = [line.strip() for line in content.splitlines() if line.strip()]
+    if not lines:
+        return "学习单元"
+
+    first_line = lines[0]
+    # 如果第一行太长，截断
+    if len(first_line) > 60:
+        # 尝试在句号、冒号等处截断
+        for sep in ["。", "：", ":", "；", "，", ","]:
+            idx = first_line.find(sep)
+            if 0 < idx < 60:
+                return first_line[:idx].strip()
+        return first_line[:57].strip() + "..."
+    return first_line
+
+
+def _extract_summary(content: str, max_len: int = 200) -> str:
+    """从 chunk 内容提取摘要：取前 max_len 字符。"""
+    text = content.replace("\n", " ").strip()
+    if len(text) <= max_len:
+        return text
+    # 尝试在句号处截断
+    cut = text[:max_len]
+    for sep in ["。", "；", ".", ";"]:
+        idx = cut.rfind(sep)
+        if idx > max_len // 2:
+            return cut[: idx + 1].strip()
+    return cut.strip() + "..."
+
+
+def _extract_key_points(content: str, max_points: int = 3) -> list[str]:
+    """从 chunk 内容提取核心要点：取较长的句子。"""
+    # 按中文句号、英文句号、分号分割
+    sentences = re.split(r"[。；.;\n]+", content)
+    sentences = [s.strip() for s in sentences if len(s.strip()) > 15]
+
+    # 按长度排序，取较长的作为要点（更有信息量）
+    scored = [(s, len(s)) for s in sentences]
+    scored.sort(key=lambda x: x[1], reverse=True)
+
+    points = []
+    for sent, _ in scored[:max_points]:
+        # 截断过长的句子
+        if len(sent) > 100:
+            sent = sent[:97].strip() + "..."
+        points.append(sent)
+
+    return points if points else ["暂无核心要点"]
+
+
+def _extract_difficulties(content: str, max_items: int = 2) -> list[str]:
+    """启发式提取难点：包含技术术语或较长解释的句子。"""
+    difficulty_markers = [
+        "区别", "不同", "注意", "容易", "误解", "难点", "复杂",
+        "特殊", "例外", "但是", "然而", "并非", "不一定",
+    ]
+    sentences = re.split(r"[。；.;\n]+", content)
+    sentences = [s.strip() for s in sentences if len(s.strip()) > 10]
+
+    candidates = []
+    for sent in sentences:
+        score = sum(1 for m in difficulty_markers if m in sent)
+        if score > 0:
+            candidates.append((sent, score))
+
+    if not candidates:
+        # 没有找到标记句子，取中间的句子作为"可能的难点"
+        mid = len(sentences) // 2
+        if mid < len(sentences):
+            s = sentences[mid]
+            if len(s) > 80:
+                s = s[:77].strip() + "..."
+            return [s]
+        return []
+
+    candidates.sort(key=lambda x: x[1], reverse=True)
+    result = []
+    for sent, _ in candidates[:max_items]:
+        if len(sent) > 80:
+            sent = sent[:77].strip() + "..."
+        result.append(sent)
+
+    return result
+
+
+def _build_source_refs(chunk_group: list[dict]) -> list[SourceRef]:
+    """从 chunk 组构建原文引用。"""
+    refs = []
+    seen_pages: set[int] = set()
+
+    for chunk in chunk_group:
+        page = chunk["page_start"]
+        if page in seen_pages:
+            continue
+        seen_pages.add(page)
+
+        content = chunk["content"]
+        excerpt = content[:150].replace("\n", " ").strip()
+        if len(content) > 150:
+            excerpt += "..."
+
+        refs.append(SourceRef(page=page, excerpt=excerpt, chunkId=chunk["id"]))
+
+    return refs
+
+
+def generate_learning_units_for_document(
+    document_id: str,
+    *,
+    db_path: Path | str,
+    chunks_per_unit: int = 3,
+) -> list[GeneratedLearningUnit]:
+    """为指定文档生成 learning units。
+
+    规则法：按 chunk 顺序每 chunks_per_unit 个 chunk 聚合为一个学习单元。
+    """
+    resolved_db_path = Path(db_path)
+
+    with get_connection(resolved_db_path) as conn:
+        chunk_rows = list_chunks(conn, document_id)
+
+    if not chunk_rows:
+        return []
+
+    # 将 chunks 转为 dict 列表
+    chunks = [
+        {
+            "id": row["id"],
+            "page_start": row["page_start"],
+            "page_end": row["page_end"],
+            "section": row["section"],
+            "content": row["content"],
+            "token_count": row["token_count"],
+        }
+        for row in chunk_rows
+    ]
+
+    # 按 chunks_per_unit 分组
+    groups: list[list[dict]] = []
+    for i in range(0, len(chunks), chunks_per_unit):
+        groups.append(chunks[i : i + chunks_per_unit])
+
+    units: list[GeneratedLearningUnit] = []
+    timestamp = datetime.now(UTC).isoformat(timespec="seconds")
+
+    for group_index, group in enumerate(groups, start=1):
+        # 合并组内所有 chunk 内容用于提取
+        combined_content = "\n\n".join(c["content"] for c in group)
+
+        unit_id = f"{document_id}-lu-{group_index:04d}"
+        title = _extract_title(group[0]["content"])
+        summary = _extract_summary(combined_content)
+        key_points = _extract_key_points(combined_content)
+        difficulties = _extract_difficulties(combined_content)
+        source_refs = _build_source_refs(group)
+
+        units.append(
+            GeneratedLearningUnit(
+                id=unit_id,
+                title=f"学习单元 {group_index:02d} · {title}",
+                summary=summary,
+                key_points=key_points,
+                difficulties=difficulties,
+                source_refs=source_refs,
+            )
+        )
+
+    return units
+
+
+def save_learning_units(
+    document_id: str,
+    units: list[GeneratedLearningUnit],
+    *,
+    db_path: Path | str,
+) -> None:
+    """将生成的 learning units 写入数据库。"""
+    resolved_db_path = Path(db_path)
+    timestamp = datetime.now(UTC).isoformat(timespec="seconds")
+
+    with get_connection(resolved_db_path) as conn:
+        try:
+            conn.execute("BEGIN;")
+            for unit in units:
+                insert_learning_unit(
+                    conn,
+                    id=unit.id,
+                    document_id=document_id,
+                    title=unit.title,
+                    summary=unit.summary,
+                    key_points_json=json.dumps(unit.key_points, ensure_ascii=False),
+                    difficulties_json=json.dumps(unit.difficulties, ensure_ascii=False),
+                    source_refs_json=json.dumps(
+                        [{"page": r.page, "excerpt": r.excerpt, "chunkId": r.chunkId} for r in unit.source_refs],
+                        ensure_ascii=False,
+                    ),
+                    status="active",
+                    created_at=timestamp,
+                    updated_at=timestamp,
+                )
+            conn.commit()
+        except Exception:
+            conn.rollback()
+            raise
