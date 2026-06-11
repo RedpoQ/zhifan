@@ -1,7 +1,8 @@
 import type {
   AnswerSubmitResponse,
   AskDocumentQuestionResponse,
-  CurrentDocumentResponse,
+  DocumentDetailResponse,
+  DocumentListResponse,
   GenerateLearningUnitsResponse,
   GenerateQuestionsResponse,
   LearningUnitListResponse,
@@ -31,8 +32,34 @@ async function fetchJson<T>(path: string): Promise<T> {
   return response.json() as Promise<T>
 }
 
-export function getCurrentDocument() {
-  return fetchJson<CurrentDocumentResponse>('/api/documents/current')
+export function getDocuments(): Promise<DocumentListResponse> {
+  return fetchJson<DocumentListResponse>('/api/documents')
+}
+
+const DOC_DETAIL_ERROR_MESSAGES: Record<string, string> = {
+  DOCUMENT_NOT_FOUND: '文档不存在，请重新上传',
+}
+
+export async function getDocumentById(
+  documentId: string,
+): Promise<DocumentDetailResponse> {
+  const response = await fetch(
+    `${API_BASE_URL}/api/documents/${documentId}`,
+  )
+
+  if (!response.ok) {
+    let errorCode: string | undefined
+    try {
+      const errorBody = await response.json()
+      errorCode = errorBody?.detail?.code
+    } catch {
+      // ignore
+    }
+    const message = DOC_DETAIL_ERROR_MESSAGES[errorCode ?? ''] ?? '获取文档信息失败'
+    throw new Error(message)
+  }
+
+  return response.json() as Promise<DocumentDetailResponse>
 }
 
 export function getSources() {

@@ -1,30 +1,60 @@
 import { useEffect, useMemo, useState } from 'react'
 import { BookOpen, Brain, CircleCheckBig, CircleHelp, CircleX, ListChecks, Loader2, MessageSquare } from 'lucide-react'
-import { useParams } from 'react-router-dom'
+import { Link, useParams } from 'react-router-dom'
 
 import { QuestionAnswerCard } from '@/components/workspace/QuestionAnswerCard'
-import { generateQuestions, getLearningUnits, getQuestions, submitAnswer } from '@/lib/api'
-import { getCurrentDocumentFromStorage } from '@/lib/document-session'
-import type { AnswerSubmitResponse, LearningUnitResponse, QuestionResponse } from '@/lib/api-types'
-import { fallbackDocument } from '@/mock/study'
+import { generateQuestions, getDocumentById, getLearningUnits, getQuestions, submitAnswer } from '@/lib/api'
+import type { AnswerSubmitResponse, DocumentDetailResponse, LearningUnitResponse, QuestionResponse } from '@/lib/api-types'
 
 type JudgmentState = 'idle' | 'submitting' | 'correct' | 'partial' | 'wrong' | 'unknown'
 
 export function StudyWorkbenchPage() {
   const params = useParams()
-  const storedDocument = getCurrentDocumentFromStorage()
-  const document =
-    storedDocument && storedDocument.id === params.documentId
-      ? storedDocument
-      : fallbackDocument
+  const documentId = params.documentId ?? ''
 
-  const documentId = params.documentId ?? document.id
+  const [document, setDocument] = useState<DocumentDetailResponse | null>(null)
+  const [docLoading, setDocLoading] = useState(!!documentId)
+  const [docError, setDocError] = useState<string | null>(
+    documentId ? null : '缺少文档 ID，请从资料库进入。',
+  )
 
   const [units, setUnits] = useState<LearningUnitResponse[]>([])
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState<string | null>(null)
   const [activeUnitId, setActiveUnitId] = useState('')
   const [retryCount, setRetryCount] = useState(0)
+
+  // Load document metadata from backend
+  useEffect(() => {
+    if (!documentId) return
+
+    let cancelled = false
+
+    async function loadDocument() {
+      setDocLoading(true)
+      setDocError(null)
+      try {
+        const doc = await getDocumentById(documentId)
+        if (!cancelled) {
+          setDocument(doc)
+        }
+      } catch (err) {
+        if (!cancelled) {
+          setDocError(err instanceof Error ? err.message : '加载文档信息失败')
+        }
+      } finally {
+        if (!cancelled) {
+          setDocLoading(false)
+        }
+      }
+    }
+
+    void loadDocument()
+
+    return () => {
+      cancelled = true
+    }
+  }, [documentId])
 
   // Question state
   const [question, setQuestion] = useState<QuestionResponse | null>(null)
@@ -123,6 +153,32 @@ export function StudyWorkbenchPage() {
     } catch {
       setJudgment('idle')
     }
+  }
+
+  // Document loading / error states
+  if (docLoading) {
+    return (
+      <div className="flex h-64 items-center justify-center">
+        <Loader2 className="h-6 w-6 animate-spin text-[var(--primary)]" />
+        <span className="ml-3 text-sm text-[var(--secondary)]">
+          正在加载文档信息...
+        </span>
+      </div>
+    )
+  }
+
+  if (docError || !document) {
+    return (
+      <div className="rounded-[28px] border border-[var(--error-border)] bg-[var(--error-bg)] p-6 text-center">
+        <p className="text-sm text-[var(--error-text)]">{docError ?? '文档不存在'}</p>
+        <Link
+          to="/"
+          className="mt-4 inline-block rounded-full border border-[var(--border)] bg-white px-4 py-2 text-sm"
+        >
+          返回资料库
+        </Link>
+      </div>
+    )
   }
 
   if (loading) {

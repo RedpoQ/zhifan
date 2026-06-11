@@ -119,6 +119,105 @@ async def upload_document(
 
 
 # ---------------------------------------------------------------------------
+# GET /api/documents
+# ---------------------------------------------------------------------------
+
+
+class DocumentListItem(BaseModel):
+    id: str
+    title: str
+    fileName: str
+    pageCount: int
+    chunkCount: int
+    status: str
+    createdAt: str
+
+
+class DocumentListResponse(BaseModel):
+    documents: list[DocumentListItem]
+    total: int
+
+
+@router.get("/documents", response_model=DocumentListResponse)
+def list_all_documents() -> DocumentListResponse:
+    db_path = database.get_default_database_path()
+    with database.get_connection(db_path) as conn:
+        rows = conn.execute(
+            """
+            SELECT d.*,
+                   COALESCE(c.cnt, 0) AS chunk_count
+            FROM documents d
+            LEFT JOIN (
+                SELECT document_id, COUNT(*) AS cnt
+                FROM chunks
+                GROUP BY document_id
+            ) c ON c.document_id = d.id
+            ORDER BY d.created_at DESC;
+            """
+        ).fetchall()
+
+    documents = [
+        DocumentListItem(
+            id=row["id"],
+            title=row["title"],
+            fileName=row["file_name"],
+            pageCount=row["page_count"],
+            chunkCount=row["chunk_count"],
+            status=row["status"],
+            createdAt=row["created_at"],
+        )
+        for row in rows
+    ]
+
+    return DocumentListResponse(documents=documents, total=len(documents))
+
+
+# ---------------------------------------------------------------------------
+# GET /api/documents/{document_id}
+# ---------------------------------------------------------------------------
+
+
+class DocumentDetailResponse(BaseModel):
+    id: str
+    title: str
+    fileName: str
+    pageCount: int
+    chunkCount: int
+    status: str
+    createdAt: str
+
+
+@router.get("/documents/{document_id}", response_model=DocumentDetailResponse)
+def get_document_detail(document_id: str) -> DocumentDetailResponse:
+    db_path = database.get_default_database_path()
+    with database.get_connection(db_path) as conn:
+        doc = get_document(conn, document_id)
+
+    if doc is None:
+        raise HTTPException(
+            status_code=404,
+            detail={"code": "DOCUMENT_NOT_FOUND", "message": "文档不存在。"},
+        )
+
+    with database.get_connection(db_path) as conn:
+        chunk_row = conn.execute(
+            "SELECT COUNT(*) AS cnt FROM chunks WHERE document_id = ?;",
+            (document_id,),
+        ).fetchone()
+        chunk_count = chunk_row["cnt"] if chunk_row else 0
+
+    return DocumentDetailResponse(
+        id=doc["id"],
+        title=doc["title"],
+        fileName=doc["file_name"],
+        pageCount=doc["page_count"],
+        chunkCount=chunk_count,
+        status=doc["status"],
+        createdAt=doc["created_at"],
+    )
+
+
+# ---------------------------------------------------------------------------
 # POST /api/documents/{document_id}/ask
 # ---------------------------------------------------------------------------
 

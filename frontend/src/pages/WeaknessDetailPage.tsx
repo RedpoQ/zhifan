@@ -61,9 +61,9 @@ export function WeaknessDetailPage() {
       <div className="space-y-6">
         <section className="rounded-[32px] border border-[var(--border)] bg-white px-6 py-7 shadow-[0_18px_38px_rgba(17,24,39,0.05)] sm:px-8">
           <Button asChild variant="secondary" className="gap-2">
-            <Link to="/weakness">
+            <Link to="/">
               <ArrowLeft className="h-4 w-4" />
-              返回未掌握点
+              返回资料库
             </Link>
           </Button>
           <p className="mt-5 text-sm text-[var(--error-text)]">
@@ -74,11 +74,13 @@ export function WeaknessDetailPage() {
     )
   }
 
+  const backTo = item.documentId ? `/weakness/document/${item.documentId}` : '/weakness'
+
   return (
     <div className="space-y-6">
       <section className="rounded-[32px] border border-[var(--border)] bg-white px-6 py-7 shadow-[0_18px_38px_rgba(17,24,39,0.05)] sm:px-8">
         <Button asChild variant="secondary" className="gap-2">
-          <Link to="/weakness">
+          <Link to={backTo}>
             <ArrowLeft className="h-4 w-4" />
             返回未掌握点
           </Link>

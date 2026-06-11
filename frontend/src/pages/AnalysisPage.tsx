@@ -3,25 +3,55 @@ import { ArrowRight, BookOpenText, FileStack, Loader2, ScanText } from 'lucide-r
 import { Link, useParams } from 'react-router-dom'
 
 import { Button } from '@/components/ui/button'
-import { generateLearningUnits, getLearningUnits } from '@/lib/api'
-import { getCurrentDocumentFromStorage } from '@/lib/document-session'
-import type { LearningUnitResponse } from '@/lib/api-types'
-import { fallbackDocument } from '@/mock/study'
+import { generateLearningUnits, getDocumentById, getLearningUnits } from '@/lib/api'
+import type { DocumentDetailResponse, LearningUnitResponse } from '@/lib/api-types'
 
 export function AnalysisPage() {
   const params = useParams()
-  const storedDocument = getCurrentDocumentFromStorage()
-  const document =
-    storedDocument && storedDocument.id === params.documentId
-      ? storedDocument
-      : fallbackDocument
+  const documentId = params.documentId ?? ''
 
-  const documentId = params.documentId ?? document.id
+  const [document, setDocument] = useState<DocumentDetailResponse | null>(null)
+  const [docLoading, setDocLoading] = useState(!!documentId)
+  const [docError, setDocError] = useState<string | null>(
+    documentId ? null : '缺少文档 ID，请从资料库进入。',
+  )
 
   const [units, setUnits] = useState<LearningUnitResponse[]>([])
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState<string | null>(null)
   const [retryCount, setRetryCount] = useState(0)
+
+  // Load document metadata from backend
+  useEffect(() => {
+    if (!documentId) return
+
+    let cancelled = false
+
+    async function loadDocument() {
+      setDocLoading(true)
+      setDocError(null)
+      try {
+        const doc = await getDocumentById(documentId)
+        if (!cancelled) {
+          setDocument(doc)
+        }
+      } catch (err) {
+        if (!cancelled) {
+          setDocError(err instanceof Error ? err.message : '加载文档信息失败')
+        }
+      } finally {
+        if (!cancelled) {
+          setDocLoading(false)
+        }
+      }
+    }
+
+    void loadDocument()
+
+    return () => {
+      cancelled = true
+    }
+  }, [documentId])
 
   useEffect(() => {
     let cancelled = false
@@ -58,6 +88,29 @@ export function AnalysisPage() {
     }
   }, [documentId, retryCount])
 
+  // Document loading / error states
+  if (docLoading) {
+    return (
+      <div className="flex h-64 items-center justify-center">
+        <Loader2 className="h-6 w-6 animate-spin text-[var(--primary)]" />
+        <span className="ml-3 text-sm text-[var(--secondary)]">
+          正在加载文档信息...
+        </span>
+      </div>
+    )
+  }
+
+  if (docError || !document) {
+    return (
+      <div className="rounded-[28px] border border-[var(--error-border)] bg-[var(--error-bg)] p-6 text-center">
+        <p className="text-sm text-[var(--error-text)]">{docError ?? '文档不存在'}</p>
+        <Button asChild variant="secondary" className="mt-4">
+          <Link to="/">返回资料库</Link>
+        </Button>
+      </div>
+    )
+  }
+
   return (
     <div className="space-y-6">
       <section className="rounded-[32px] border border-[var(--border)] bg-white px-6 py-7 shadow-[0_18px_38px_rgba(17,24,39,0.05)] sm:px-8">
@@ -71,11 +124,23 @@ export function AnalysisPage() {
               当前页面展示文档结构、学习单元概览、重点与难点。点击"进入学习工作台"开始训练。
             </p>
           </div>
-          <Button asChild className="gap-2">
-            <Link to={`/study/${documentId}`}>
-              进入学习工作台
-              <ArrowRight className="h-4 w-4" />
-            </Link>
+          <Button
+            asChild={units.length > 0}
+            className="gap-2"
+            disabled={loading || units.length === 0}
+            title={loading ? '正在加载学习单元...' : units.length === 0 ? '暂无学习单元' : undefined}
+          >
+            {units.length > 0 ? (
+              <Link to={`/study/${documentId}`}>
+                进入学习工作台
+                <ArrowRight className="h-4 w-4" />
+              </Link>
+            ) : (
+              <>
+                进入学习工作台
+                <ArrowRight className="h-4 w-4" />
+              </>
+            )}
           </Button>
         </div>
       </section>
@@ -85,7 +150,7 @@ export function AnalysisPage() {
           {
             icon: ScanText,
             title: '文档结构',
-            value: `${document.totalPages} 页`,
+            value: `${document.pageCount} 页`,
             note: '已完成文本解析',
           },
           {

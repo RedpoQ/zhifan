@@ -1,26 +1,31 @@
 import { BookMarked } from 'lucide-react'
 import { NavLink, useLocation } from 'react-router-dom'
 
-const topNavItems = [
-  { to: '/study/demo-document', label: '工作台' },
-  { to: '/weakness', label: '未掌握点' },
-  { to: '/settings', label: '设置' },
-]
-
-function isActive(target: string, pathname: string) {
-  if (target === '/study/demo-document') {
-    return pathname === '/' || pathname.startsWith('/analysis/') || pathname.startsWith('/study/')
-  }
-
-  if (target === '/weakness') {
-    return pathname.startsWith('/weakness')
-  }
-
-  return pathname === target
-}
+import { useCurrentDocumentId } from '@/lib/use-current-document-id'
 
 export function TopNav() {
   const location = useLocation()
+  const documentId = useCurrentDocumentId()
+
+  const studyTo = documentId ? `/study/${documentId}` : '/'
+
+  const topNavItems = [
+    { to: studyTo, label: '工作台' },
+    { to: documentId ? `/weakness/document/${documentId}` : '/weakness', label: '未掌握点' },
+    { to: '/settings', label: '设置' },
+  ]
+
+  function isActive(target: string, pathname: string) {
+    if (target.startsWith('/study/')) {
+      return pathname === '/' || pathname.startsWith('/analysis/') || pathname.startsWith('/study/')
+    }
+
+    if (target.startsWith('/weakness')) {
+      return pathname.startsWith('/weakness')
+    }
+
+    return pathname === target
+  }
 
   return (
     <header className="fixed inset-x-0 top-0 z-30 border-b border-[var(--border)] bg-[rgba(250,249,246,0.94)] backdrop-blur">
@@ -35,7 +40,7 @@ export function TopNav() {
           {topNavItems.map((item) => {
             return (
               <NavLink
-                key={item.to}
+                key={item.label}
                 to={item.to}
                 className={({ isPending }) =>
                   [

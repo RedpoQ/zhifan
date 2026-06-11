@@ -119,6 +119,31 @@ export type AskDocumentQuestionResponse = {
   errorMessage: string | null
 }
 
+export type DocumentListItem = {
+  id: string
+  title: string
+  fileName: string
+  pageCount: number
+  chunkCount: number
+  status: string
+  createdAt: string
+}
+
+export type DocumentListResponse = {
+  documents: DocumentListItem[]
+  total: number
+}
+
+export type DocumentDetailResponse = {
+  id: string
+  title: string
+  fileName: string
+  pageCount: number
+  chunkCount: number
+  status: string
+  createdAt: string
+}
+
 export type UploadDocumentResponse = {
   documentId: string | null
   title: string

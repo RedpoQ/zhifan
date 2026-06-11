@@ -8,16 +8,23 @@ import {
 } from 'lucide-react'
 import { NavLink, useLocation } from 'react-router-dom'
 
-const sidebarItems = [
-  { label: '上传资料', icon: Upload, to: '/' },
-  { label: '资料分析', icon: BookOpenText, to: '/analysis/demo-document' },
-  { label: '当前资料', icon: LayoutDashboard, to: '/study/demo-document' },
-  { label: '未掌握点', icon: Brain, to: '/weakness' },
-  { label: '设置', icon: Settings, to: '/settings' },
-]
+import { useCurrentDocumentId } from '@/lib/use-current-document-id'
 
 export function Sidebar() {
   const location = useLocation()
+  const documentId = useCurrentDocumentId()
+
+  const analysisTo = documentId ? `/analysis/${documentId}` : '/'
+  const studyTo = documentId ? `/study/${documentId}` : '/'
+  const weaknessTo = documentId ? `/weakness/document/${documentId}` : '/weakness'
+
+  const sidebarItems = [
+    { label: '上传资料', icon: Upload, to: '/' },
+    { label: '资料分析', icon: BookOpenText, to: analysisTo, requiresDoc: true },
+    { label: '当前资料', icon: LayoutDashboard, to: studyTo, requiresDoc: true },
+    { label: '未掌握点', icon: Brain, to: weaknessTo },
+    { label: '设置', icon: Settings, to: '/settings' },
+  ]
 
   return (
     <aside className="hidden w-64 shrink-0 lg:block">
@@ -31,7 +38,7 @@ export function Sidebar() {
                 : location.pathname === item.to ||
                   (item.to.startsWith('/analysis') && location.pathname.startsWith('/analysis/')) ||
                   (item.to.startsWith('/study') && location.pathname.startsWith('/study/')) ||
-                  (item.to === '/weakness' && location.pathname.startsWith('/weakness')) ||
+                  (item.to.startsWith('/weakness') && location.pathname.startsWith('/weakness')) ||
                   (item.to === '/settings' && location.pathname === '/settings')
 
             return (

@@ -1,19 +1,60 @@
 import { useEffect, useState } from 'react'
 import { ArrowRight, FileQuestion, Loader2, NotebookPen } from 'lucide-react'
-import { Link } from 'react-router-dom'
+import { Link, useParams } from 'react-router-dom'
 
 import { Button } from '@/components/ui/button'
-import { getWeaknessItems } from '@/lib/api'
+import { getDocumentById, getWeaknessItems } from '@/lib/api'
 import { getCurrentDocumentFromStorage } from '@/lib/document-session'
-import type { WeaknessItemResponse } from '@/lib/api-types'
+import type { DocumentDetailResponse, WeaknessItemResponse } from '@/lib/api-types'
 
 export function WeaknessPage() {
-  const storedDocument = getCurrentDocumentFromStorage()
-  const documentId = storedDocument?.id ?? null
+  const params = useParams()
+  const urlDocumentId = params.documentId ?? null
+
+  // Resolve documentId synchronously: prefer URL param, fall back to localStorage
+  const storedDocumentId = getCurrentDocumentFromStorage()?.id ?? null
+  const resolvedDocumentId = urlDocumentId ?? storedDocumentId
+
+  const [document, setDocument] = useState<DocumentDetailResponse | null>(null)
+  const [documentId] = useState<string | null>(resolvedDocumentId)
+  const [docLoading, setDocLoading] = useState(!!urlDocumentId)
+  const [docError, setDocError] = useState<string | null>(null)
 
   const [items, setItems] = useState<WeaknessItemResponse[]>([])
   const [loading, setLoading] = useState(false)
   const [error, setError] = useState<string | null>(null)
+
+  // Fetch document metadata from backend when URL has documentId
+  useEffect(() => {
+    if (!urlDocumentId) return
+
+    let cancelled = false
+
+    async function loadDocument() {
+      setDocLoading(true)
+      setDocError(null)
+      try {
+        const doc = await getDocumentById(urlDocumentId!)
+        if (!cancelled) {
+          setDocument(doc)
+        }
+      } catch (err) {
+        if (!cancelled) {
+          setDocError(err instanceof Error ? err.message : '加载文档信息失败')
+        }
+      } finally {
+        if (!cancelled) {
+          setDocLoading(false)
+        }
+      }
+    }
+
+    void loadDocument()
+
+    return () => {
+      cancelled = true
+    }
+  }, [urlDocumentId])
 
   useEffect(() => {
     if (!documentId) return
@@ -48,11 +89,36 @@ export function WeaknessPage() {
 
   const pendingCount = items.filter((item) => item.reviewStatus === 'pending').length
 
+  // Document loading state
+  if (docLoading) {
+    return (
+      <div className="flex h-64 items-center justify-center">
+        <Loader2 className="h-6 w-6 animate-spin text-[var(--primary)]" />
+        <span className="ml-3 text-sm text-[var(--secondary)]">
+          正在加载文档信息...
+        </span>
+      </div>
+    )
+  }
+
+  if (docError) {
+    return (
+      <div className="rounded-[28px] border border-[var(--error-border)] bg-[var(--error-bg)] p-6 text-center">
+        <p className="text-sm text-[var(--error-text)]">{docError}</p>
+        <Button asChild variant="secondary" className="mt-4">
+          <Link to="/">返回资料库</Link>
+        </Button>
+      </div>
+    )
+  }
+
   return (
     <div className="space-y-6">
       <section className="rounded-[32px] border border-[var(--border)] bg-white px-6 py-7 shadow-[0_18px_38px_rgba(17,24,39,0.05)] sm:px-8">
         <p className="text-sm font-medium text-[var(--primary-dark)]">未掌握点</p>
-        <h1 className="mt-2 text-[1.8rem] font-semibold text-[var(--ink)]">把错误沉淀成后续复习入口</h1>
+        <h1 className="mt-2 text-[1.8rem] font-semibold text-[var(--ink)]">
+          {document ? `${document.title} — 未掌握点` : '把错误沉淀成后续复习入口'}
+        </h1>
         <p className="mt-3 max-w-3xl text-sm leading-7 text-[var(--secondary)]">
           这里记录你在检查题中答错或遗漏的内容，方便下一轮复习。
         </p>
@@ -156,7 +222,7 @@ export function WeaknessPage() {
 
               <div className="mt-5 flex justify-end">
                 <Button asChild className="gap-2">
-                  <Link to={`/weakness/${item.id}`}>
+                  <Link to={`/weakness/detail/${item.id}`}>
                     查看复习详情
                     <ArrowRight className="h-4 w-4" />
                   </Link>
