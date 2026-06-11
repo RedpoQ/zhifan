@@ -110,3 +110,17 @@ Scope 可组合使用：
 - Risks / Follow-up:
   - next round (Codex 5.4) should implement the StudyWorkbenchPage frontend refactor based on these decisions
   - question type renderer is reserved but not wired to real multi-type backend generation
+
+## 2026-06-11 — human — Add StudyWorkbenchPage P1 design assets
+
+- Scope: design, docs
+- Files changed:
+  - docs/design-assets/study-workbench/p1-active-learning-flow/
+- Behavior changed: none
+- Docs updated:
+  - added Stitch design references for StudyWorkbenchPage P1 active learning flow
+- Validation:
+  - design assets copied into docs/design-assets
+  - no product code changed
+- Risks / Follow-up:
+  - Codex 5.4 should use these assets as references only, not copy Stitch HTML directly into production frontend code

@@ -1,0 +1,225 @@
+<!DOCTYPE html>
+
+<html lang="zh-CN"><head>
+<meta charset="utf-8"/>
+<meta content="width=device-width, initial-scale=1.0" name="viewport"/>
+<title>知返 - 学习工作台</title>
+<script src="https://cdn.tailwindcss.com?plugins=forms,container-queries"></script>
+<link href="https://fonts.googleapis.com/css2?family=Material+Symbols+Outlined:wght,FILL@100..700,0..1&amp;display=swap" rel="stylesheet"/>
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;600;700&amp;display=swap" rel="stylesheet"/>
+<script id="tailwind-config">
+      tailwind.config = {
+        darkMode: "class",
+        theme: {
+          extend: {
+            "colors": {
+                    "on-secondary": "#ffffff",
+                    "on-surface": "#1a1b23",
+                    "success": "#0F766E",
+                    "primary-container": "#1d4ed8",
+                    "on-primary-fixed-variant": "#0039b5",
+                    "tertiary": "#7f2500",
+                    "secondary-fixed": "#e0e3e6",
+                    "on-secondary-container": "#616567",
+                    "on-error": "#ffffff",
+                    "on-primary": "#ffffff",
+                    "on-tertiary-fixed": "#390c00",
+                    "danger": "#B91C1C",
+                    "border-strong": "#D4DDEB",
+                    "surface-container": "#ededf9",
+                    "inverse-on-surface": "#f0f0fb",
+                    "warning": "#B45309",
+                    "primary": "#0037b0",
+                    "on-surface-variant": "#434655",
+                    "on-secondary-fixed": "#191c1e",
+                    "secondary-container": "#e0e3e6",
+                    "surface-bright": "#faf8ff",
+                    "surface-variant": "#e2e1ed",
+                    "secondary": "#5b5f61",
+                    "surface-container-low": "#f3f2fe",
+                    "error-container": "#ffdad6",
+                    "surface-container-high": "#e8e7f3",
+                    "secondary-fixed-dim": "#c4c7ca",
+                    "surface-container-lowest": "#ffffff",
+                    "on-tertiary-fixed-variant": "#832700",
+                    "background": "#faf8ff",
+                    "text-muted": "#6B7280",
+                    "on-error-container": "#93000a",
+                    "ink": "#111827",
+                    "primary-fixed-dim": "#b7c4ff",
+                    "surface-dim": "#d9d9e5",
+                    "surface": "#faf8ff",
+                    "text-subtle": "#9CA3AF",
+                    "on-background": "#1a1b23",
+                    "tertiary-fixed": "#ffdbcf",
+                    "surface-soft": "#F3F6FB",
+                    "tertiary-container": "#a73400",
+                    "tertiary-fixed-dim": "#ffb59c",
+                    "info": "#2563EB",
+                    "outline": "#747686",
+                    "on-primary-fixed": "#001551",
+                    "inverse-surface": "#2e3039",
+                    "on-tertiary-container": "#ffc9b7",
+                    "on-primary-container": "#cad3ff",
+                    "on-secondary-fixed-variant": "#44474a",
+                    "surface-container-highest": "#e2e1ed",
+                    "inverse-primary": "#b7c4ff",
+                    "primary-fixed": "#dce1ff",
+                    "on-tertiary": "#ffffff",
+                    "error": "#ba1a1a",
+                    "outline-variant": "#c4c5d7",
+                    "surface-tint": "#2151da"
+            },
+            "borderRadius": {
+                    "DEFAULT": "0.25rem",
+                    "lg": "0.5rem",
+                    "xl": "0.75rem",
+                    "full": "9999px"
+            },
+            "spacing": {
+                    "gutter": "16px",
+                    "sm": "12px",
+                    "md": "16px",
+                    "page-x": "28px",
+                    "lg": "24px",
+                    "xs": "8px",
+                    "page-y": "24px"
+            },
+            "fontFamily": {
+                    "headline-lg": ["Inter"],
+                    "headline-md": ["Inter"],
+                    "headline-xl": ["Inter"],
+                    "body-sm": ["Inter"],
+                    "headline-xl-mobile": ["Inter"],
+                    "label-sm": ["Inter"],
+                    "body-md": ["Inter"]
+            },
+            "fontSize": {
+                    "label": ["12px", {"lineHeight": "16px", "fontWeight": "600"}],
+                    "h2": ["22px", {"lineHeight": "30px", "fontWeight": "700"}],
+                    "headline-lg": ["22px", {"lineHeight": "30px", "fontWeight": "700"}],
+                    "headline-md": ["18px", {"lineHeight": "26px", "fontWeight": "650"}],
+                    "h1": ["28px", {"lineHeight": "36px", "fontWeight": "700"}],
+                    "h3": ["18px", {"lineHeight": "26px", "fontWeight": "650"}],
+                    "headline-xl": ["28px", {"lineHeight": "36px", "fontWeight": "700"}],
+                    "body-sm": ["13px", {"lineHeight": "20px", "fontWeight": "400"}],
+                    "headline-xl-mobile": ["24px", {"lineHeight": "32px", "fontWeight": "700"}],
+                    "label-sm": ["12px", {"lineHeight": "16px", "fontWeight": "600"}],
+                    "body-md": ["14px", {"lineHeight": "22px", "fontWeight": "400"}]
+            }
+          }
+        }
+      }
+    </script>
+<style>
+        body { font-family: 'Inter', sans-serif; }
+    </style>
+</head>
+<body class="bg-[#F7F9FC] min-h-screen text-on-surface">
+<!-- SideNavBar -->
+<nav class="fixed left-0 top-0 bottom-0 flex flex-col py-6 bg-surface-container-lowest dark:bg-surface-dim docked left-0 h-full w-64 border-r border-border-strong z-50">
+<div class="px-6 mb-8 flex items-center gap-3">
+<div class="w-8 h-8 bg-primary rounded-lg flex items-center justify-center text-on-primary font-bold">Z</div>
+<div>
+<h1 class="text-headline-md font-bold text-on-surface dark:text-inverse-on-surface">知返</h1>
+<p class="text-[10px] text-on-surface-variant">Zhifan Professional Learning</p>
+</div>
+</div>
+<div class="flex-1 flex flex-col gap-2">
+<a class="flex items-center gap-3 py-3 px-4 text-on-surface-variant hover:bg-surface-container mx-2 rounded-lg transition-colors font-body-md text-body-md" href="#">
+<span class="material-symbols-outlined text-[20px]" data-icon="library_books">library_books</span>
+<span class="">资料中心</span>
+</a>
+<a class="flex items-center gap-3 py-3 px-4 text-on-surface-variant hover:bg-surface-container mx-2 rounded-lg transition-colors font-body-md text-body-md" href="#"><span class="material-symbols-outlined text-[20px]" data-icon="map">map</span><span class="">学习地图</span></a>
+<a class="flex items-center gap-3 py-3 px-4 bg-primary-fixed text-on-primary-fixed font-bold rounded-lg mx-2 transition-colors font-body-md text-body-md active-nav" href="#">
+<span class="material-symbols-outlined text-[20px]" data-icon="terminal" style="font-variation-settings: 'FILL' 1;">terminal</span>
+<span class="">学习工作台</span>
+</a>
+<a class="flex items-center gap-3 py-3 px-4 text-on-surface-variant hover:bg-surface-container mx-2 rounded-lg transition-colors font-body-md text-body-md" href="#"><span class="material-symbols-outlined text-[20px]" data-icon="event_repeat">event_repeat</span><span class="">复习队列</span></a>
+<a class="flex items-center gap-3 py-3 px-4 text-on-surface-variant hover:bg-surface-container mx-2 rounded-lg transition-colors font-body-md text-body-md hidden" href="#">
+<span class="material-symbols-outlined text-[20px]" data-icon="history_edu">history_edu</span>
+<span class="">学习记录</span>
+</a>
+</div>
+<div class="mt-auto px-2">
+<a class="flex items-center gap-3 py-3 px-4 text-on-surface-variant hover:bg-surface-container mx-2 rounded-lg transition-colors font-body-md text-body-md" href="#">
+<span class="material-symbols-outlined text-[20px]" data-icon="settings">settings</span>
+<span class="">设置</span>
+</a>
+<div class="mt-4 pt-4 border-t border-border-strong px-4 flex items-center gap-3">
+<div class="w-8 h-8 rounded-full bg-surface-container-high flex items-center justify-center text-on-surface-variant font-label text-label">U</div>
+<div>
+<p class="font-label text-label">用户</p>
+<p class="text-[10px] text-on-surface-variant">个人设置</p>
+</div>
+</div>
+</div>
+</nav>
+<!-- TopAppBar -->
+<header class="flex justify-between items-center w-full px-page-x py-4 ml-64 max-w-[calc(100%-16rem)] bg-surface dark:bg-surface-dim docked top-0 border-b border-border-strong z-40 fixed">
+<div class="flex items-center gap-4">
+<div class="flex items-center gap-2">
+<span class="material-symbols-outlined text-outline" data-icon="description">description</span>
+<h2 class="font-headline-md text-headline-md font-bold text-on-surface">AI赋能学习：从理解到应用</h2>
+<span class="px-2 py-0.5 rounded text-[10px] font-bold text-danger border border-danger/30 bg-error-container/20">PDF</span>
+</div>
+</div>
+<div class="flex items-center gap-8">
+<div class="flex items-center gap-4">
+<span class="font-label-sm text-label-sm text-on-surface-variant">本轮 5 / 5</span>
+<div class="w-32 h-1.5 bg-surface-variant rounded-full overflow-hidden flex">
+<div class="w-[35%] bg-primary h-full rounded-full"></div>
+</div>
+<span class="font-label-sm text-label-sm text-on-surface">本轮 5 / 5</span>
+</div>
+<div class="flex gap-4 font-label-sm text-label-sm text-on-surface"><span class="">本轮 5 / 5</span></div>
+<button class="flex items-center gap-2 px-4 py-2 rounded-lg border border-border-strong text-on-surface hover:bg-surface-container-high transition-colors font-label-sm text-label-sm"><span class="material-symbols-outlined text-[18px]" data-icon="arrow_back">arrow_back</span>返回学习地图</button>
+</div>
+</header>
+<!-- Main Content Area -->
+<main class="ml-64 pt-[80px] pb-24 px-page-x min-h-screen">
+<!-- Flow Indicator Breadcrumb -->
+<div class="w-full py-6 flex items-center">
+<div class="flex items-center gap-2 font-label-sm text-label-sm">
+<span class="text-on-surface-variant">当前阶段：</span>
+<span class="text-primary font-bold">查看反馈</span>
+<div class="relative ml-4 group"><button class="flex items-center gap-1 text-on-surface-variant hover:text-primary transition-colors"><span>当前单元 2 / 6 · 查看全部单元</span><span class="material-symbols-outlined text-[16px]">expand_more</span></button><div class="absolute top-full left-0 mt-2 w-72 bg-surface border border-border-strong rounded-xl shadow-lg z-50 p-4 hidden group-focus-within:block"><h5 class="font-label text-label mb-3">学习地图 (6个单元)</h5><div class="flex flex-col gap-2"><div class="flex items-center justify-between p-2 rounded-lg bg-primary-fixed/30"><div class="flex items-center gap-2"><span class="text-label-sm">1.</span><span class="text-body-sm font-bold">机器学习的基本概念</span></div><span class="text-[10px] text-primary">训练中</span></div><div class="flex items-center justify-between p-2 rounded-lg hover:bg-surface-container"><div class="flex items-center gap-2"><span class="text-label-sm text-text-muted">2.</span><span class="text-body-sm">监督学习与无监督学习</span></div><span class="text-[10px] text-text-muted">未开始</span></div><div class="flex items-center justify-between p-2 rounded-lg hover:bg-surface-container"><div class="flex items-center gap-2"><span class="text-label-sm text-text-muted">3.</span><span class="text-body-sm">模型评估指标</span></div><span class="text-[10px] text-text-muted">未开始</span></div><div class="flex items-center justify-between p-2 rounded-lg hover:bg-surface-container"><div class="flex items-center gap-2"><span class="text-label-sm text-text-muted">4.</span><span class="text-body-sm">过拟合与泛化</span></div><span class="text-[10px] text-text-muted">未开始</span></div><div class="flex items-center justify-between p-2 rounded-lg hover:bg-surface-container"><div class="flex items-center gap-2"><span class="text-label-sm text-text-muted">5.</span><span class="text-body-sm">实际应用案例</span></div><span class="text-[10px] text-text-muted">未开始</span></div><div class="flex items-center justify-between p-2 rounded-lg hover:bg-surface-container"><div class="flex items-center gap-2"><span class="text-label-sm text-text-muted">6.</span><span class="text-body-sm">局限与风险</span></div><span class="text-[10px] text-text-muted">未开始</span></div></div></div></div></div>
+</div>
+<div class="grid grid-cols-1 lg:grid-cols-3 gap-8 items-start">
+<!-- Center Column (Hero Training Card) -->
+<div class="lg:col-span-2 flex flex-col gap-6">
+<!-- Main Question Card -->
+<div class="bg-surface rounded-xl p-10 border border-border-strong">
+<div class="mb-4">
+<span class="font-label-sm text-label-sm text-text-muted">当前学习单元：机器学习的基本概念</span>
+</div>
+<div class="flex items-center gap-3 mb-8">
+<span class="px-3 py-1 bg-primary-fixed text-primary font-label-sm text-label-sm rounded-md">题型：概念理解</span>
+<span class="font-label-sm text-label-sm text-on-surface-variant">第 3 / 5 题</span>
+</div>
+<h2 class="font-headline-xl text-headline-xl text-on-surface mb-3 leading-tight">你的回答</h2>
+<p class="font-body-md text-body-md text-on-surface-variant mb-8">提示：从“规则由谁写出”这个角度思考</p>
+<div class="relative mb-8"><div class="w-full p-5 bg-surface-soft rounded-lg border border-border-strong font-body-md text-body-md text-on-surface leading-relaxed">机器学习和传统编程的区别在于：传统编程是程序员手动编写规则，而机器学习是通过数据训练模型，让算法自动学习规律。</div></div>
+<div class="flex justify-between items-center"><div class="flex gap-3"><button class="flex items-center gap-2 px-4 py-2 rounded-lg border border-border-strong text-on-surface-variant hover:bg-surface-container transition-colors font-label text-label"><span class="material-symbols-outlined text-[18px]">refresh</span>重新作答</button><button class="flex items-center gap-2 px-4 py-2 rounded-lg border border-border-strong text-on-surface-variant hover:bg-surface-container transition-colors font-label text-label"><span class="material-symbols-outlined text-[18px]">menu_book</span>查看原文依据</button></div></div>
+</div>
+</div>
+<!-- Right Column -->
+<div class="lg:col-span-1 flex flex-col gap-6">
+<!-- Action Hint Panel -->
+<div class="bg-surface rounded-xl p-6 border border-border-strong"><div class="mb-6 p-4 bg-warning/10 border border-warning/20 rounded-lg flex items-center gap-3"><span class="material-symbols-outlined text-warning">error</span><div><p class="text-label font-bold text-warning">结果：部分正确</p><p class="text-[10px] text-warning/80">你已经答出了“机器学习依赖数据”，但遗漏了“传统编程依赖人工编写规则”这一关键区别。</p></div></div><div class="mb-6"><h4 class="text-label font-bold text-on-surface mb-3">你遗漏了</h4><ul class="flex flex-col gap-2"><li class="flex items-start gap-2 text-body-sm text-on-surface-variant"><span class="material-symbols-outlined text-danger text-[16px] mt-0.5">close</span><span>传统编程依赖显式规则</span></li><li class="flex items-start gap-2 text-body-sm text-on-surface-variant"><span class="material-symbols-outlined text-danger text-[16px] mt-0.5">close</span><span>机器学习从数据中归纳规律</span></li><li class="flex items-start gap-2 text-body-sm text-on-surface-variant"><span class="material-symbols-outlined text-danger text-[16px] mt-0.5">close</span><span>模型效果依赖训练数据质量</span></li></ul></div><div class="mb-6 pt-4 border-t border-border-strong"><h4 class="text-label font-bold text-on-surface mb-3">本题依据</h4><div class="bg-surface-container-low p-3 rounded-lg flex flex-col gap-2"><div class="flex justify-between text-[10px] font-bold text-primary"><span>来源页码：第 12 页</span><span>Chunk ID：chunk_0037</span></div><p class="text-body-sm text-on-surface-variant italic leading-relaxed">“机器学习的核心在于让计算机从数据中自动发现规律和模式，而不是通过显式编程告诉计算机该怎么做。”</p><button class="mt-1 text-primary text-[10px] font-bold hover:underline text-left flex items-center gap-1"><span class="material-symbols-outlined text-[14px]">open_in_new</span>查看原文上下文</button></div></div><div class="mb-6 pt-4 border-t border-border-strong"><h4 class="text-label font-bold text-on-surface mb-3">新增未掌握点</h4><div class="p-3 bg-error-container/20 border border-danger/10 rounded-lg"><div class="flex items-center gap-2 text-danger mb-2"><span class="material-symbols-outlined text-[18px]">psychology</span><span class="text-label font-bold">机器学习的泛化机制</span></div><p class="text-[11px] text-on-surface-variant mb-2">你的回答没有说明模型如何从训练数据中归纳规律，并应用到新数据。</p><div class="text-[10px] text-text-muted mb-3">来源：第 12 页 · chunk_0037</div><button class="w-full py-2 rounded-lg bg-primary-fixed text-on-primary-fixed font-bold text-label flex items-center justify-center gap-2 hover:bg-primary-fixed/80 transition-colors"><span class="material-symbols-outlined text-[18px]">add_task</span>加入复习队列</button></div></div></div>
+</div>
+</div>
+</main>
+<!-- Footer -->
+<footer class="fixed bottom-0 right-0 left-64 flex justify-between items-center px-page-x py-3 z-40 bg-surface dark:bg-surface-dim border-t border-border-strong">
+<button class="flex items-center gap-2 px-4 py-2 rounded-lg border border-border-strong text-on-surface hover:bg-surface-container-high transition-colors font-label text-label">
+<span class="material-symbols-outlined text-[18px]" data-icon="arrow_back">arrow_back</span>
+            上一题
+        </button>
+<div class="flex items-center gap-4">
+<span class="font-label-sm text-label-sm text-on-surface-variant">本轮 5 / 5</span>
+<div class="flex items-center gap-1"><div class="w-8 h-1.5 rounded-full bg-primary"></div><div class="w-8 h-1.5 rounded-full bg-primary"></div><div class="w-8 h-1.5 rounded-full bg-primary"></div><div class="w-8 h-1.5 rounded-full bg-primary"></div><div class="w-8 h-1.5 rounded-full bg-primary"></div></div>
+</div>
+<div class="flex items-center gap-4 mr-4"><a class="text-label-sm text-on-surface-variant hover:text-primary transition-colors" href="#">查看复习队列</a><a class="text-label-sm text-on-surface-variant hover:text-primary transition-colors" href="#">返回学习地图</a></div><button class="flex items-center gap-2 px-4 py-2 rounded-lg bg-primary text-on-primary hover:bg-primary-container transition-colors font-label text-label">完成本轮<span class="material-symbols-outlined text-[18px]" data-icon="check_circle">check_circle</span></button>
+</footer>
+</body></html>

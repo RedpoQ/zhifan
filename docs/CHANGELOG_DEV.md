@@ -109,3 +109,12 @@
 - 未修改数据库 schema
 - 未新增依赖
 - 未提交 commit
+
+## 2026-06-11 — StudyWorkbenchPage P1 design assets
+
+- Added Stitch design reference assets for the P1 StudyWorkbenchPage active learning flow.
+- Stored three page states:
+  - answering state
+  - feedback state before final question
+  - feedback state at final question
+- Assets are documentation references only and must not be copied directly into production frontend code.
