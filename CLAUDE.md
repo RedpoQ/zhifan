@@ -2,65 +2,27 @@
 
 # Claude Code Specific Instructions
 
-## 1. Operating Mode
+## 1. Read Order
 
-Claude Code must follow the repository rules in `AGENTS.md`.
+- 先阅读 `AGENTS.md`
+- 再阅读 `docs/HANDOFF.md`
+- 需要前端任务时阅读 `docs/FRONTEND_SPEC.md` 和 `docs/DESIGN.md`
+- 需要产品判断时阅读 `docs/PRD.md` 和 `docs/DECISIONS.md`
+- 需要开发计划时阅读 `docs/DEV_PLAN.md`
 
-Before making changes, inspect only the files needed for the current task.
+Claude Code 必须先遵守 `AGENTS.md`，再按当前任务补读相关文档。
 
-Do not scan the whole repository unless the task explicitly requires a full audit.
+## 2. Working Rules
 
-## 2. Current Priority
+- 开始工作前先确认当前路径是 `D:\zhifan`
+- 开始工作前先执行 `Get-Location` 和 `git status`
+- 每次修改后必须更新 `docs/AI_WORKLOG.md`
+- 如果是 Claude Code 修改，`AI_WORKLOG` 中 `Executor` 写 `claude`
+- 如果是 mimo 修改，`AI_WORKLOG` 中 `Executor` 写 `mimo`
+- 如果是 Codex 修改，`AI_WORKLOG` 中 `Executor` 写 `codex`
 
-The current priority is:
+## 3. Scope Control
 
-前端静态骨架开发。
-
-Do not start backend, PDF parsing, SQLite, DeepSeek API integration, or Electron packaging.
-
-## 3. Before Editing
-
-Before editing files:
-
-1. Run `git status`
-2. Read the relevant docs:
-   - `docs/DESIGN.md`
-   - `docs/FRONTEND_SPEC.md`
-   - `docs/DEV_PLAN.md`
-3. Check whether the task belongs to the current phase.
-
-If the task conflicts with current phase boundaries, report the conflict instead of implementing it.
-
-## 4. Output Requirement
-
-After any code change, output:
-
-1. Changed files
-2. Added files
-3. Deleted files
-4. Commands run
-5. Validation result
-6. Remaining risks
-7. What was intentionally not implemented
-
-## 5. Safety Rules
-
-Never commit or expose:
-
-- API keys
-- `.env`
-- real user PDFs
-- local databases
-- personal data
-- generated dependency folders
-
-Never run destructive commands unless explicitly requested.
-
-Forbidden commands unless explicitly approved:
-
-```bash
-rm -rf
-git reset --hard
-git clean -fd
-git push --force
-```
+- 不要重复抄写 `AGENTS.md` 的全部内容
+- 只读取完成当前任务所需的文件
+- 如果任务超出当前阶段边界，先指出冲突，再决定是否实施

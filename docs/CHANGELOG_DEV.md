@@ -26,3 +26,18 @@
 - 未修改数据库 schema
 - 未新增依赖
 - 未提交 commit
+
+### TASK 035
+
+- 新增和整理 agent 文档治理机制
+- 更新 `AGENTS.md`，明确其作为通用 agent 工作规则来源
+- 更新 `AGENTS.md`，要求开始工作前确认 `D:\zhifan`、执行 `Get-Location` 与 `git status`
+- 更新 `AGENTS.md`，要求每次修改标注 `executor`、`scope`、验证命令与结果，并在修改后更新 `docs/AI_WORKLOG.md`
+- 更新 `CLAUDE.md`，明确 Claude Code 的最小阅读顺序与 `AI_WORKLOG` 记录要求
+- 新增 `docs/AI_WORKLOG.md`，作为 `codex` / `claude` / `mimo` / `human` 共用的变更审计日志
+- 更新 `docs/HANDOFF.md`，补齐当前真实路径、P1 方向、学习地图、复习队列、`LearningUnit` 拆分与范围边界
+- 本次仅修改文档
+- 未修改 `frontend`
+- 未修改 `backend`
+- 未修改 `tests`
+- 未提交 commit

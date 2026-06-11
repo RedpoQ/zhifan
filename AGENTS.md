@@ -15,6 +15,19 @@
 → WeaknessItem
 ```
 
+## Agent 工作前提
+
+- 所有 agent 开始工作前必须确认当前真实项目路径是 `D:\zhifan`
+- 所有 agent 开始工作前必须执行 `Get-Location` 和 `git status`
+- 不允许在旧路径 `C:\Users\20634\Documents\知返\repo` 工作
+- 修改代码前必须明确任务边界
+- 每次工作必须标注执行者：`codex` / `claude` / `mimo` / `human`
+- 每次工作必须标注修改范围：`docs` / `frontend` / `backend` / `tests` / `config` / `design`
+- 每次工作必须标注验证命令和结果
+- 修改后必须更新 `docs/AI_WORKLOG.md`
+- 如果修改影响产品规则、页面信息架构或接口行为，必须同步更新对应文档
+- 未经明确要求，不接 DeepSeek、LLM、OCR、多文档、向量检索、RAG、FSRS
+
 ## 当前范围
 
 已完成：
