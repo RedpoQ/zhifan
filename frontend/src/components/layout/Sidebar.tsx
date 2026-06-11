@@ -19,10 +19,10 @@ export function Sidebar() {
   const weaknessTo = documentId ? `/weakness/document/${documentId}` : '/weakness'
 
   const sidebarItems = [
-    { label: '上传资料', icon: Upload, to: '/' },
-    { label: '资料分析', icon: BookOpenText, to: analysisTo, requiresDoc: true },
-    { label: '当前资料', icon: LayoutDashboard, to: studyTo, requiresDoc: true },
-    { label: '未掌握点', icon: Brain, to: weaknessTo },
+    { label: '资料中心', icon: Upload, to: '/' },
+    { label: '学习地图', icon: BookOpenText, to: analysisTo, description: '查看学习单元', requiresDoc: true },
+    { label: '学习工作台', icon: LayoutDashboard, to: studyTo, description: '进入当前训练', requiresDoc: true },
+    { label: '复习队列', icon: Brain, to: weaknessTo, description: '处理待复习内容' },
     { label: '设置', icon: Settings, to: '/settings' },
   ]
 
@@ -64,8 +64,8 @@ export function Sidebar() {
                 </div>
                 <div className="min-w-0 flex-1">
                   <span className="font-medium">{item.label}</span>
-                  {item.label === '当前资料' && (
-                    <p className="mt-1 text-xs text-[var(--muted)]">学习工作台</p>
+                  {item.description && (
+                    <p className="mt-1 text-xs text-[var(--muted)]">{item.description}</p>
                   )}
                 </div>
                 {isActive && <Target className="ml-auto h-4 w-4 text-[var(--primary-dark)]" />}

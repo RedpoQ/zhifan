@@ -116,12 +116,12 @@ export function AnalysisPage() {
       <section className="rounded-[32px] border border-[var(--border)] bg-white px-6 py-7 shadow-[0_18px_38px_rgba(17,24,39,0.05)] sm:px-8">
         <div className="flex flex-wrap items-start justify-between gap-4">
           <div>
-            <p className="text-sm font-medium text-[var(--primary-dark)]">资料分析结果</p>
+            <p className="text-sm font-medium text-[var(--primary-dark)]">学习地图</p>
             <h1 className="mt-2 text-[1.8rem] font-semibold text-[var(--ink)]">
               {document.title}
             </h1>
             <p className="mt-3 max-w-3xl text-sm leading-7 text-[var(--secondary)]">
-              当前页面展示文档结构、学习单元概览、重点与难点。点击"进入学习工作台"开始训练。
+              当前页面展示该资料拆分出的学习单元、当前学习状态和训练入口，帮助你从资料结构进入后续训练。
             </p>
           </div>
           <Button
@@ -132,12 +132,12 @@ export function AnalysisPage() {
           >
             {units.length > 0 ? (
               <Link to={`/study/${documentId}`}>
-                进入学习工作台
+                开始训练
                 <ArrowRight className="h-4 w-4" />
               </Link>
             ) : (
               <>
-                进入学习工作台
+                开始训练
                 <ArrowRight className="h-4 w-4" />
               </>
             )}

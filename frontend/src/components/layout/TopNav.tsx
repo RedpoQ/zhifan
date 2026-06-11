@@ -7,17 +7,24 @@ export function TopNav() {
   const location = useLocation()
   const documentId = useCurrentDocumentId()
 
+  const analysisTo = documentId ? `/analysis/${documentId}` : '/'
   const studyTo = documentId ? `/study/${documentId}` : '/'
+  const weaknessTo = documentId ? `/weakness/document/${documentId}` : '/weakness'
 
   const topNavItems = [
-    { to: studyTo, label: '工作台' },
-    { to: documentId ? `/weakness/document/${documentId}` : '/weakness', label: '未掌握点' },
+    { to: analysisTo, label: '学习地图' },
+    { to: studyTo, label: '学习工作台' },
+    { to: weaknessTo, label: '复习队列' },
     { to: '/settings', label: '设置' },
   ]
 
   function isActive(target: string, pathname: string) {
+    if (target.startsWith('/analysis/')) {
+      return pathname.startsWith('/analysis/')
+    }
+
     if (target.startsWith('/study/')) {
-      return pathname === '/' || pathname.startsWith('/analysis/') || pathname.startsWith('/study/')
+      return pathname.startsWith('/study/')
     }
 
     if (target.startsWith('/weakness')) {

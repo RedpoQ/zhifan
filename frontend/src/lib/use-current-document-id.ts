@@ -1,6 +1,9 @@
 import { useLocation } from 'react-router-dom'
 
+import { getCurrentDocumentFromStorage } from '@/lib/document-session'
+
 const DOCUMENT_ID_ROUTES = ['/analysis/', '/study/', '/weakness/document/']
+const WEAKNESS_DETAIL_ROUTE = '/weakness/detail/'
 
 /**
  * 从当前 URL 路径提取 documentId。
@@ -8,7 +11,22 @@ const DOCUMENT_ID_ROUTES = ['/analysis/', '/study/', '/weakness/document/']
  */
 export function useCurrentDocumentId(): string | null {
   const location = useLocation()
-  return extractDocumentId(location.pathname)
+  const routeDocumentId = extractDocumentId(location.pathname)
+
+  if (routeDocumentId) {
+    return routeDocumentId
+  }
+
+  if (location.pathname.startsWith(WEAKNESS_DETAIL_ROUTE)) {
+    const stateDocumentId = readDocumentIdFromState(location.state)
+    if (stateDocumentId) {
+      return stateDocumentId
+    }
+
+    return getCurrentDocumentFromStorage()?.id ?? null
+  }
+
+  return null
 }
 
 function extractDocumentId(pathname: string): string | null {
@@ -20,4 +38,11 @@ function extractDocumentId(pathname: string): string | null {
     }
   }
   return null
+}
+
+function readDocumentIdFromState(state: unknown): string | null {
+  if (!state || typeof state !== 'object') return null
+
+  const maybeDocumentId = (state as { documentId?: unknown }).documentId
+  return typeof maybeDocumentId === 'string' && maybeDocumentId ? maybeDocumentId : null
 }

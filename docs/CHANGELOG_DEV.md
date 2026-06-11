@@ -41,3 +41,37 @@
 - 未修改 `backend`
 - 未修改 `tests`
 - 未提交 commit
+
+### TASK 036
+
+- 完成 P1 前端基础整理：先修 document context 稳定性，再统一导航命名
+- `Sidebar` 导航改为：
+  - 资料中心
+  - 学习地图
+  - 学习工作台
+  - 复习队列
+  - 设置
+- `TopNav` 导航同步改为学习地图 / 学习工作台 / 复习队列 / 设置
+- `AnalysisPage` 文案定位从“资料分析”调整为“学习地图”
+- `WeaknessPage` 文案定位从“未掌握点”调整为“复习队列”
+- `StudyWorkbenchPage` 修复：
+  - `documentId` 变化时清空旧 `activeUnitId`
+  - 重新绑定当前资料的首个可用 `LearningUnit`
+  - 避免跨资料复用旧题目 / 旧单元
+- `WeaknessPage` 修复：
+  - 不再把 `documentId` 固定在初始化 state
+  - 跟随 URL 或本地兜底上下文重新拉取文档与复习数据
+- `WeaknessDetailPage` 修复：
+  - 读取详情后把 `documentId` 写回当前资料上下文兜底
+  - 返回入口统一回到复习队列
+- 保留现有技术路由：
+  - `/analysis/:documentId`
+  - `/study/:documentId`
+  - `/weakness/document/:documentId`
+  - `/weakness/detail/:id`
+- 本轮未改：
+  - `StudyWorkbenchPage` 主结构
+  - 多题型渲染
+  - LLM / DeepSeek
+  - schema
+  - 复杂复习算法

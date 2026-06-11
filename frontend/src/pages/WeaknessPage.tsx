@@ -13,10 +13,9 @@ export function WeaknessPage() {
 
   // Resolve documentId synchronously: prefer URL param, fall back to localStorage
   const storedDocumentId = getCurrentDocumentFromStorage()?.id ?? null
-  const resolvedDocumentId = urlDocumentId ?? storedDocumentId
+  const documentId = urlDocumentId ?? storedDocumentId
 
   const [document, setDocument] = useState<DocumentDetailResponse | null>(null)
-  const [documentId] = useState<string | null>(resolvedDocumentId)
   const [docLoading, setDocLoading] = useState(!!urlDocumentId)
   const [docError, setDocError] = useState<string | null>(null)
 
@@ -24,17 +23,18 @@ export function WeaknessPage() {
   const [loading, setLoading] = useState(false)
   const [error, setError] = useState<string | null>(null)
 
-  // Fetch document metadata from backend when URL has documentId
+  // Fetch document metadata when the resolved document context changes.
   useEffect(() => {
-    if (!urlDocumentId) return
+    if (!documentId) return
 
     let cancelled = false
+    const currentDocumentId = documentId
 
     async function loadDocument() {
       setDocLoading(true)
       setDocError(null)
       try {
-        const doc = await getDocumentById(urlDocumentId!)
+        const doc = await getDocumentById(currentDocumentId)
         if (!cancelled) {
           setDocument(doc)
         }
@@ -54,7 +54,7 @@ export function WeaknessPage() {
     return () => {
       cancelled = true
     }
-  }, [urlDocumentId])
+  }, [documentId])
 
   useEffect(() => {
     if (!documentId) return
@@ -87,10 +87,14 @@ export function WeaknessPage() {
     }
   }, [documentId])
 
-  const pendingCount = items.filter((item) => item.reviewStatus === 'pending').length
+  const currentDocument = documentId && document?.id === documentId ? document : null
+  const currentItems = documentId
+    ? items.filter((item) => item.documentId === documentId)
+    : []
+  const pendingCount = currentItems.filter((item) => item.reviewStatus === 'pending').length
 
   // Document loading state
-  if (docLoading) {
+  if (docLoading || (documentId && document !== null && document.id !== documentId)) {
     return (
       <div className="flex h-64 items-center justify-center">
         <Loader2 className="h-6 w-6 animate-spin text-[var(--primary)]" />
@@ -115,12 +119,12 @@ export function WeaknessPage() {
   return (
     <div className="space-y-6">
       <section className="rounded-[32px] border border-[var(--border)] bg-white px-6 py-7 shadow-[0_18px_38px_rgba(17,24,39,0.05)] sm:px-8">
-        <p className="text-sm font-medium text-[var(--primary-dark)]">未掌握点</p>
+        <p className="text-sm font-medium text-[var(--primary-dark)]">复习队列</p>
         <h1 className="mt-2 text-[1.8rem] font-semibold text-[var(--ink)]">
-          {document ? `${document.title} — 未掌握点` : '把错误沉淀成后续复习入口'}
+          {currentDocument ? `${currentDocument.title} — 复习队列` : '集中处理当前资料的待复习内容'}
         </h1>
         <p className="mt-3 max-w-3xl text-sm leading-7 text-[var(--secondary)]">
-          这里记录你在检查题中答错或遗漏的内容，方便下一轮复习。
+          这里集中处理由答题错误、遗漏点、跳过题生成的待复习内容，方便你按资料继续补回关键问题。
         </p>
       </section>
 
@@ -129,7 +133,7 @@ export function WeaknessPage() {
           <FileQuestion className="mx-auto h-10 w-10 text-[var(--secondary)]" />
           <p className="mt-4 text-base font-semibold text-[var(--ink)]">缺少文档上下文</p>
           <p className="mt-2 text-sm leading-7 text-[var(--secondary)]">
-            请返回资料分析页或重新上传资料，以查看对应的未掌握点。
+            请返回学习地图或重新上传资料，以查看对应的复习内容。
           </p>
           <div className="mt-5 flex justify-center gap-3">
             <Button asChild variant="secondary">
@@ -143,8 +147,8 @@ export function WeaknessPage() {
         <section className="grid gap-4 lg:grid-cols-3">
           {[
             ['待复习', `${pendingCount} 条`, '需要重新回看原文并补足遗漏点'],
-            ['来源单元', `${new Set(items.map((item) => item.learningUnitId)).size} 个`, '错题与学习单元保持关联'],
-            ['原文依据', loading ? '加载中...' : items.length > 0 ? '全部保留' : '暂无', '复习时可直接回看出处'],
+            ['来源单元', `${new Set(currentItems.map((item) => item.learningUnitId)).size} 个`, '错题与学习单元保持关联'],
+            ['原文依据', loading ? '加载中...' : currentItems.length > 0 ? '全部保留' : '暂无', '复习时可直接回看出处'],
           ].map(([title, value, description]) => (
             <article
               key={title}
@@ -173,7 +177,7 @@ export function WeaknessPage() {
         </div>
       )}
 
-      {documentId && !loading && !error && items.length === 0 && (
+      {documentId && !loading && !error && currentItems.length === 0 && (
         <div className="rounded-[28px] border border-[var(--border)] bg-white p-6 text-center">
           <p className="text-sm text-[var(--secondary)]">
             暂无未掌握点。完成检查题后，答错的内容会自动记录在这里。
@@ -181,9 +185,9 @@ export function WeaknessPage() {
         </div>
       )}
 
-      {documentId && !loading && !error && items.length > 0 && (
+      {documentId && !loading && !error && currentItems.length > 0 && (
         <section className="space-y-4">
-          {items.map((item) => (
+          {currentItems.map((item) => (
             <article
               key={item.id}
               className="rounded-[28px] border border-[var(--border)] bg-white p-6 shadow-[0_14px_32px_rgba(17,24,39,0.05)]"
@@ -222,7 +226,10 @@ export function WeaknessPage() {
 
               <div className="mt-5 flex justify-end">
                 <Button asChild className="gap-2">
-                  <Link to={`/weakness/detail/${item.id}`}>
+                  <Link
+                    to={`/weakness/detail/${item.id}`}
+                    state={documentId ? { documentId } : undefined}
+                  >
                     查看复习详情
                     <ArrowRight className="h-4 w-4" />
                   </Link>

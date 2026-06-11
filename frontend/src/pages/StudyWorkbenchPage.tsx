@@ -75,9 +75,7 @@ export function StudyWorkbenchPage() {
         const data = await getLearningUnits(documentId)
         if (cancelled) return
         setUnits(data.units)
-        if (data.units.length > 0) {
-          setActiveUnitId((prev) => prev || data.units[0].id)
-        }
+        setActiveUnitId(data.units[0]?.id ?? '')
       } catch (err) {
         if (!cancelled) {
           setError(err instanceof Error ? err.message : '加载学习单元失败')
@@ -137,17 +135,24 @@ export function StudyWorkbenchPage() {
     }
   }, [activeUnitId])
 
-  const activeUnit = useMemo(
-    () => units.find((unit) => unit.id === activeUnitId) ?? units[0],
-    [units, activeUnitId],
+  const currentDocument = document?.id === documentId ? document : null
+  const currentUnits = useMemo(
+    () => units.filter((unit) => unit.documentId === documentId),
+    [documentId, units],
   )
+  const activeUnit = useMemo(
+    () => currentUnits.find((unit) => unit.id === activeUnitId) ?? currentUnits[0],
+    [currentUnits, activeUnitId],
+  )
+  const currentQuestion =
+    question && activeUnit && question.learningUnitId === activeUnit.id ? question : null
 
   async function handleSubmitAnswer() {
-    if (!question || !answerDraft.trim()) return
+    if (!currentQuestion || !answerDraft.trim()) return
 
     setJudgment('submitting')
     try {
-      const result = await submitAnswer(question.id, answerDraft.trim())
+      const result = await submitAnswer(currentQuestion.id, answerDraft.trim())
       setJudgmentResult(result)
       setJudgment(result.result)
     } catch {
@@ -156,7 +161,7 @@ export function StudyWorkbenchPage() {
   }
 
   // Document loading / error states
-  if (docLoading) {
+  if (docLoading || (documentId && document !== null && document.id !== documentId)) {
     return (
       <div className="flex h-64 items-center justify-center">
         <Loader2 className="h-6 w-6 animate-spin text-[var(--primary)]" />
@@ -167,7 +172,7 @@ export function StudyWorkbenchPage() {
     )
   }
 
-  if (docError || !document) {
+  if (docError || !currentDocument) {
     return (
       <div className="rounded-[28px] border border-[var(--error-border)] bg-[var(--error-bg)] p-6 text-center">
         <p className="text-sm text-[var(--error-text)]">{docError ?? '文档不存在'}</p>
@@ -207,7 +212,7 @@ export function StudyWorkbenchPage() {
     )
   }
 
-  if (units.length === 0) {
+  if (currentUnits.length === 0) {
     return (
       <div className="rounded-[28px] border border-[var(--border)] bg-white p-6 text-center">
         <p className="text-sm text-[var(--secondary)]">
@@ -252,7 +257,7 @@ export function StudyWorkbenchPage() {
     <div className="space-y-6">
       <section className="rounded-[32px] border border-[var(--border)] bg-white px-6 py-7 shadow-[0_18px_38px_rgba(17,24,39,0.05)] sm:px-8">
         <p className="text-sm font-medium text-[var(--primary-dark)]">学习工作台</p>
-        <h1 className="mt-2 text-[1.8rem] font-semibold text-[var(--ink)]">{document.title}</h1>
+        <h1 className="mt-2 text-[1.8rem] font-semibold text-[var(--ink)]">{currentDocument.title}</h1>
         <p className="mt-3 max-w-3xl text-sm leading-7 text-[var(--secondary)]">
           左侧选择学习单元，中间阅读重点与原文依据，右侧完成系统主动检查与作答。
         </p>
@@ -267,12 +272,12 @@ export function StudyWorkbenchPage() {
             </div>
             <div>
               <p className="text-base font-semibold text-[var(--ink)]">学习单元列表</p>
-              <p className="text-sm text-[var(--muted)]">共 {units.length} 个单元</p>
+              <p className="text-sm text-[var(--muted)]">共 {currentUnits.length} 个单元</p>
             </div>
           </div>
 
           <div className="mt-4 space-y-3">
-            {units.map((unit, index) => (
+            {currentUnits.map((unit, index) => (
               <button
                 key={unit.id}
                 type="button"
@@ -376,7 +381,7 @@ export function StudyWorkbenchPage() {
               <div>
                 <p className="text-base font-semibold text-[var(--ink)]">AI 主动检查题</p>
                 <p className="text-sm text-[var(--muted)]">
-                  {question ? question.type : questionLoading ? '加载中...' : '暂无题目'}
+                  {currentQuestion ? currentQuestion.type : questionLoading ? '加载中...' : '暂无题目'}
                 </p>
               </div>
             </div>
@@ -396,11 +401,11 @@ export function StudyWorkbenchPage() {
               </div>
             )}
 
-            {question && !questionLoading && !questionError && (
+            {currentQuestion && !questionLoading && !questionError && (
               <>
                 <div className="mt-5 rounded-[22px] border border-[var(--border)] bg-[var(--surface-soft)] px-5 py-5">
                   <p className="text-sm font-medium leading-7 text-[var(--ink)]">
-                    {question.stem}
+                    {currentQuestion.stem}
                   </p>
                 </div>
 
@@ -436,11 +441,11 @@ export function StudyWorkbenchPage() {
                 </p>
               </div>
 
-              {question && (
+              {currentQuestion && (
                 <div className="mt-5">
                   <p className="text-sm font-medium">标准要点</p>
                   <p className="mt-2 rounded-[18px] bg-white/70 px-4 py-4 text-sm leading-7 text-[var(--ink)]">
-                    {question.answer}
+                    {currentQuestion.answer}
                   </p>
                 </div>
               )}

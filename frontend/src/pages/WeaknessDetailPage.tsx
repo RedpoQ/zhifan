@@ -3,6 +3,7 @@ import { ArrowLeft, Loader2 } from 'lucide-react'
 import { Link, useParams } from 'react-router-dom'
 
 import { Button } from '@/components/ui/button'
+import { saveCurrentDocumentId } from '@/lib/document-session'
 import { getWeaknessDetail } from '@/lib/api'
 import type { WeaknessItemResponse } from '@/lib/api-types'
 
@@ -23,6 +24,9 @@ export function WeaknessDetailPage() {
       try {
         const data = await getWeaknessDetail(weaknessId)
         if (!cancelled) {
+          if (data.documentId) {
+            saveCurrentDocumentId(data.documentId)
+          }
           setItem(data)
         }
       } catch (err) {
@@ -61,9 +65,9 @@ export function WeaknessDetailPage() {
       <div className="space-y-6">
         <section className="rounded-[32px] border border-[var(--border)] bg-white px-6 py-7 shadow-[0_18px_38px_rgba(17,24,39,0.05)] sm:px-8">
           <Button asChild variant="secondary" className="gap-2">
-            <Link to="/">
+            <Link to="/weakness">
               <ArrowLeft className="h-4 w-4" />
-              返回资料库
+              返回复习队列
             </Link>
           </Button>
           <p className="mt-5 text-sm text-[var(--error-text)]">
@@ -82,7 +86,7 @@ export function WeaknessDetailPage() {
         <Button asChild variant="secondary" className="gap-2">
           <Link to={backTo}>
             <ArrowLeft className="h-4 w-4" />
-            返回未掌握点
+            返回复习队列
           </Link>
         </Button>
         <p className="mt-5 text-sm font-medium text-[var(--primary-dark)]">复习详情</p>
