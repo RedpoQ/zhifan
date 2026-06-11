@@ -75,3 +75,37 @@
   - LLM / DeepSeek
   - schema
   - 复杂复习算法
+
+### TASK 037
+
+- 完成 P1 主动学习流产品决策文档同步
+- 更新 `docs/PRD.md`：
+  - 新增训练层级（Document → LearningUnit → Question → AnswerAttempt → WeaknessItem）
+  - 新增题型边界（P1 短答 / 回忆题，后续多题型目标）
+  - 新增 StudyWorkbenchPage 定位说明
+  - 新增最后一题"完成本轮"逻辑
+  - 新增复习队列生成逻辑
+  - 新增学习记录 P1 隐藏说明
+  - 更新成功标准（加入训练流程与最后一题验收）
+- 更新 `docs/FRONTEND_SPEC.md`：
+  - 重写 StudyWorkbenchPage 节：三种状态（答题前 / 提交后 / 最后一题提交后）
+  - 新增按钮状态规则
+  - 新增当前单元入口说明（"查看全部单元"vs"返回学习地图"）
+  - 新增 QuestionRenderer 预留说明
+  - 新增学习记录 P1 隐藏说明
+- 更新 `docs/DESIGN.md`：
+  - 新增训练状态视觉区分（三种状态）
+  - 新增"不要 dashboard 化"约束
+  - 新增"不要提前展示答案线索"约束
+  - 新增 StudyWorkbenchPage 单元入口与返回学习地图职责分离
+- 更新 `docs/DEV_PLAN.md`：
+  - 重写 P1 任务拆解（StudyWorkbenchPage 主动学习流落地）
+  - 明确不做项：LLM、多题型后端、schema、OCR、学习记录
+- 更新 `docs/DECISIONS.md`：
+  - 追加 6 条决策：训练层级与进度文案、最后一题完成本轮、学习记录 P1 隐藏、题型目标与真实链路分离、StudyWorkbenchPage 只负责当前训练
+- 本次仅修改文档
+- 未修改 `backend/app`
+- 未修改 `frontend/src`
+- 未修改数据库 schema
+- 未新增依赖
+- 未提交 commit

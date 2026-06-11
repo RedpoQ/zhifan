@@ -83,3 +83,30 @@ Scope 可组合使用：
 - Risks / Follow-up:
   - `StudyWorkbenchPage` training flow UI is intentionally unchanged in this round
   - weakness detail navigation fallback still depends on the latest known current document when opened directly without prior context
+
+## 2026-06-11 — mimo — docs: sync P1 active learning flow decisions before implementation
+
+- Scope: `docs`
+- Files changed:
+  - `docs/PRD.md`
+  - `docs/FRONTEND_SPEC.md`
+  - `docs/DESIGN.md`
+  - `docs/DEV_PLAN.md`
+  - `docs/DECISIONS.md`
+  - `docs/CHANGELOG_DEV.md`
+  - `docs/AI_WORKLOG.md`
+- Behavior changed: none (docs-only)
+- Docs updated:
+  - PRD: added training hierarchy, question type boundaries, StudyWorkbenchPage positioning, last-question "complete round" logic, review queue generation, learning records P1 hidden
+  - FRONTEND_SPEC: rewrote StudyWorkbenchPage section with 3 states (pre-answer / post-answer / last-question), button state rules, current unit entry, QuestionRenderer reservation
+  - DESIGN: added training state visual distinctions, anti-dashboard constraints, anti-clue-leak constraints, unit entry vs learning map separation
+  - DEV_PLAN: rewrote P1 task breakdown for StudyWorkbenchPage active learning flow, clarified do-not items
+  - DECISIONS: appended 6 decisions (training hierarchy, last-question complete round, learning records hidden, question type target vs real pipeline, StudyWorkbenchPage single responsibility)
+  - CHANGELOG_DEV: appended TASK 037 record
+- Validation:
+  - ran `Get-Location` → D:\zhifan
+  - ran `git status --short`
+  - docs-only change; no product code changed
+- Risks / Follow-up:
+  - next round (Codex 5.4) should implement the StudyWorkbenchPage frontend refactor based on these decisions
+  - question type renderer is reserved but not wired to real multi-type backend generation
