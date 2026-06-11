@@ -1,121 +1,38 @@
 # 知返 / Zhifan Learning v0.1-alpha 前端设计规范
 
-## 1. 产品视觉定位
+## 1. 设计目标
 
-```text
-产品名称：知返 / Zhifan Learning
-版本：v0.1-alpha
-定位：基于资料的 AI 学习训练系统
-核心任务：单文档上传、学习单元生成、主动检查、答案判定、未掌握点沉淀、复习闭环
-```
+当前设计目标不是“做聊天工作区”，而是“把训练流程摆到前台”。
 
-视觉关键词：
+界面气质应当是：
 
-```text
-学习工作台
-主动训练
-原文可验证
-掌握度反馈
-安静
-克制
-长期使用
-```
+- 安静
+- 克制
+- 本地学习工具
+- 能看出处
+- 能做训练
 
-不做：
+## 2. 当前真实页面结构
 
-```text
-聊天产品
-社交产品
-协作空间
-知识社区
-企业 SaaS
-云端网盘
-会员中心
-```
+当前页面：
 
-## 2. 颜色规范
+- `/`：上传页
+- `/analysis/:documentId`：资料分析页
+- `/study/:documentId`：学习工作台
+- `/weakness`：未掌握点入口
+- `/weakness/document/:documentId`：资料维度未掌握点
+- `/weakness/detail/:id`：未掌握点详情
+- `/settings`：设置页
 
-主视觉方向：
+当前已有的 document context 规则：
 
-```text
-主色：墨绿
-背景色：纸白
-卡片色：白色
-正文色：深灰
-辅助文字：中灰
-边框：低饱和浅灰 / 浅绿灰
-错误色：低饱和红
-正确色：低饱和绿
-警告色：低饱和橙
-```
+- 资料页与学习页必须从 URL `documentId` 恢复 metadata
+- `weakness/detail/:id` 不能被误识别成 document 路由
+- 顶部导航与侧栏不得硬编码 demo document
 
-参考色值：
+## 3. 全局布局约束
 
-```text
-paper-bg:        #FAF9F6
-card-bg:         #FFFFFF
-primary-green:   #0F766E
-primary-dark:    #115E59
-text-main:       #111827
-text-secondary:  #4B5563
-text-muted:      #6B7280
-border-soft:     #E5E7EB
-border-green:    #CCFBF1
-success-bg:      #ECFDF5
-success-border:  #A7F3D0
-success-text:    #047857
-error-bg:        #FEF2F2
-error-border:    #FECACA
-error-text:      #B91C1C
-warning-bg:      #FFFBEB
-warning-border:  #FDE68A
-warning-text:    #92400E
-```
-
-禁止：
-
-```text
-高饱和蓝色
-大面积渐变
-强烈霓虹色
-黑底科技风
-监控后台风
-社交产品风
-聊天软件风
-```
-
-## 3. 字体与排版
-
-字体：
-
-```text
-中文：系统默认中文字体，优先 PingFang SC / Microsoft YaHei / Noto Sans CJK
-英文：Inter / system-ui
-不使用花哨字体
-不强依赖外部字体文件
-```
-
-字号：
-
-```text
-页面主标题：20px–24px，600
-卡片标题：16px–18px，600
-正文：14px–16px，400
-辅助文字：12px–14px，400
-按钮文字：14px，500
-```
-
-排版密度：
-
-```text
-中低密度
-留白充足
-卡片间距稳定
-长文本行高不低于 1.6
-右侧练习区信息分层清楚
-```
-
-## 4. 全局布局
+当前前端仍采用统一壳层，而不是为每个页面各自拼装导航。
 
 基础结构：
 
@@ -124,313 +41,318 @@ AppShell
 ├── TopNav
 ├── Sidebar
 └── MainContent
-    └── PageContent
+    └── Route Page
 ```
 
-学习工作台布局：
+职责约束：
+
+### AppShell
+
+- 承载全局导航与页面内容容器
+- 保证上传页、资料页、学习页、未掌握点页、设置页使用统一框架
+- 不得在壳层内注入 demo document 或伪造当前资料
+
+### Sidebar
+
+- 提供跨页面主导航
+- 跳转目标必须优先绑定当前 URL 中可解析的 `documentId`
+- 当当前页面无 `documentId` 时，只能回退到安全入口，不能伪造默认资料
+
+### TopNav
+
+- 提供当前阶段必要的顶层入口
+- 与 Sidebar 一样遵守真实 `documentId` 导航规则
+- 不得把 `weakness/detail/:id` 错当成 document 路由
+
+document context 原则：
+
+- Analysis / Study / Weakness 页面资料上下文优先来自 URL `documentId`
+- 本地 session 只能做兜底，不能覆盖 URL
+- 页面刷新后必须能够仅凭 URL 恢复资料上下文
+- 前端不得通过 demo-document、硬编码 mock id、假 metadata 伪装“恢复成功”
+
+## 4. 视觉方向
+
+主视觉：
+
+- 墨绿主色
+- 纸白背景
+- 白色卡片
+- 深灰文字
+- 低饱和边框
+
+禁止：
+
+- 高饱和蓝色
+- 黑底科技风
+- 大面积渐变
+- 聊天产品风格
+- 监控后台风格
+
+## 5. 数据流与状态约束
+
+当前真实链路：
+
+```text
+PDF upload
+→ documents
+→ chunks
+→ learning_units
+→ questions
+→ answer_attempts
+→ weakness_items
+```
+
+设计约束：
+
+- UploadPage 成功后必须落到真实 `documentId`
+- Analysis / Study / Weakness 都必须围绕真实 document 数据工作
+- `source_refs` 必须包含 `chunkId` / `page` / `excerpt`
+- 原文依据展示必须来自真实 `source_refs`，不能由前端拼装假引用
+- 学习闭环对象必须按真实后端数据对象组织，不能回退成只展示静态 mock
+
+## 6. 信息层级
+
+学习工作台必须服务于训练流程，而不是平均分配三栏注意力。
+
+当前推荐层级：
+
+1. 当前学习单元
+2. 当前训练步骤
+3. 检查题与作答
+4. 判定反馈
+5. 原文依据
+6. 未掌握点沉淀
+
+## 7. 当前学习工作台结构说明
+
+当前工作台仍然是三栏结构，整体更接近“信息面板式学习页”，还不是完整训练流程页。
+
+当前结构：
 
 ```text
 StudyWorkbench
-├── 左侧：LearningUnitList
-├── 中间：LearningUnitDetail
-└── 右侧：PracticePanel
+├── 左侧：学习单元 / 当前资料导航
+├── 中间：学习内容 / 重点 / 难点 / 原文依据
+└── 右侧：题目 / 作答 / 反馈 / 未掌握点入口
 ```
 
-布局规则：
+当前各区职责：
+
+### 左侧
+
+- 学习单元列表
+- 当前资料范围提示
+- 当前进度
+- 掌握状态
+
+### 中间
+
+- 当前学习单元标题
+- 摘要
+- 核心要点
+- 难点
+- 原文依据
+- 当前训练前提示与阅读上下文
+
+### 右侧
+
+- 检查题
+- 用户作答
+- 判定结果
+- 遗漏点
+- 错误原因
+- 原文依据
+- 写入未掌握点反馈
+
+约束：
+
+- 当前可以保留三栏结构，但不能继续把三栏做成平均权重的信息堆叠
+- 中间区域必须是当前 LearningUnit 的主阅读区
+- 右侧区域必须承担 `Question` / `AnswerAttempt` / 判定反馈主链路
+- 自由问答只能作为辅助入口，不能盖过训练主路径
+
+下一阶段方向：
+
+- P1 要把当前三栏信息面板重构为训练流程页
+- 重构目标不是增加更多卡片，而是强化：
 
 ```text
-顶部导航：固定高度，约 56px–64px
-全局侧栏：固定宽度，约 220px–240px
-学习单元列表：约 260px–300px
-学习单元内容区：主阅读区，自适应宽度
-右侧练习区：约 360px–420px
+理解 → 主动回忆 → 作答 → 反馈 → 原文依据 → 未掌握点
 ```
 
-关键原则：
+## 8. 页面级说明
 
-```text
-聊天框不能占据中心位置
-学习单元内容必须占据中间主区域
-原文依据必须可见，但服务于学习内容和判定反馈
-右侧区域优先承载主动提问、作答、判定与反馈
-```
+### UploadPage
 
-## 5. 顶部导航
+- 上传单个文本型 PDF
+- 调用真实上传接口创建 `document`
+- 上传成功后形成真实 `chunks`
+- 成功后进入基于真实 `documentId` 的后续页面
 
-顶部只保留：
+### AnalysisPage
 
-```text
-工作台
-未掌握点
-设置
-```
+- 基于 URL `documentId` 加载 document metadata
+- 读取或触发生成 LearningUnit
+- 展示学习单元概览、重点、难点、原文依据摘要
+- 不得脱离当前 document 单独展示假分析结果
 
-高亮规则：
+### StudyWorkbenchPage
 
-```text
-/                       → 工作台
-/analysis               → 工作台
-/study/:documentId      → 工作台
-/weakness               → 未掌握点
-/weakness/:id           → 未掌握点
-/settings               → 设置
-```
+- 围绕当前 document 的 LearningUnit 展开
+- 基于当前 LearningUnit 获取或生成 Question
+- 提交用户答案形成 AnswerAttempt
+- 展示判定反馈，并在需要时引导进入未掌握点
+
+### WeaknessPage
+
+- 基于 URL `documentId` 展示该资料的未掌握点
+- 无 `documentId` 时只允许进入汇总入口或空状态
+- 不得把 detail id、mock id 或旧 session 误当成当前资料
+
+### WeaknessDetailPage
+
+- 展示单个 WeaknessItem 的内容、错误原因、原文依据
+- 回退路径优先使用 `item.documentId`
+- 应回到 `/weakness/document/:documentId`，而不是任意默认资料页
+
+### SettingsPage
+
+- 承载后续 DeepSeek API Key 与高级设置入口
+- 当前只能表达“后续接入”与“当前规则法边界”
+- 不得写成 DeepSeek 已完成或 LLM 已是默认主路径
+
+## 9. 关键组件职责边界
+
+### AppShell
+
+- 统一应用壳层、主导航和内容区
+- 保持页面切换时导航语义一致
+
+### Sidebar
+
+- 承载资料、学习、未掌握点、设置等主入口
+- 链接必须与真实 `documentId` 同步
+
+### TopNav
+
+- 提供全局级别的当前页和主路径切换
+- 不承载资料数据生成逻辑
+
+### StudyWorkbench
+
+- 负责组织三栏结构与学习单元切换
+- 不应自己伪造 document 或 question 数据
+
+### PracticePanel 或等价答题区域
+
+- 承载检查题、作答、判定结果、遗漏点、错误原因
+- 负责把 AnswerAttempt 结果反馈给用户
+- 需要提供进入未掌握点的明确入口或提示
+
+### SourceReferenceList 或等价引用展示区域
+
+- 统一展示 `source_refs`
+- 每条引用必须能表达页码与原文片段
+- 只展示真实出处，不展示伪造引用
+
+### WeaknessList / WeaknessDetail
+
+- 展示 WeaknessItem 列表与详情
+- 保留与 document / learning unit / question 的关联
+
+### API client 层
+
+- 统一封装 documents、learning-units、questions、weakness-items 等接口访问
+- 前端页面通过 API client 获取真实数据，不直接拼装后端对象
+- 错误状态必须显式暴露，不能 silently fallback 到 demo 数据
+
+## 10. 当前设计问题
+
+当前主要问题不是“缺少组件”，而是“训练流程感不够强”。
+
+待解决：
+
+- 三栏更像信息面板，不像训练流程
+- 原文依据与反馈联动还不够强
+- 用户不容易感知“下一步该做什么”
+- 自由问答仍容易干扰训练主路径
+
+## 11. UI 文案规则
+
+必须全中文。
+
+允许的核心术语：
+
+- 学习单元
+- 检查题
+- 核心要点
+- 难点
+- 原文依据
+- 遗漏点
+- 错误原因
+- 未掌握点
+- 掌握状态
 
 禁止出现：
 
-```text
-头像
-邮箱
-通知铃铛
-登录
-注册
-会员
-团队
-云同步
-Shared
-Workspace
-Wrong Questions
-Settings
-```
+- Workspace
+- Wrong Questions
+- Settings
+- Shared
+- 账号
+- 登录
+- 团队
+- 会员
 
-## 6. 左侧导航
+## 12. 当前能力边界
 
-左侧导航：
+当前真实状态：
 
-```text
-上传资料
-当前资料
-未掌握点
-设置
-```
+- LearningUnit 生成当前仍是规则法
+- Question 生成当前仍是规则法
+- Answer judge 当前仍是规则法
+- DeepSeek / LLM 尚未接入产品主路径
 
-左侧导航气质：
+当前不在版本范围：
 
-```text
-像本地学习工具
-不是云盘
-不是 Notion 工作区
-不是聊天应用
-```
+- OCR
+- TXT / Markdown
+- 多文档
+- RAG-Anything
+- turbovec
+- MinerU
+- Docling
 
-## 7. 页面设计
+当前对这些能力的处理方式：
 
-### 7.1 上传与解析页
+- 可以保留为后续参考
+- 不得写成当前已接入
+- 不得在设计稿中把它们做成当前主流程入口
 
-页面目标：
+## 13. 设置页设计边界
 
-```text
-让用户上传单个文本型 PDF，并清楚看到解析、chunk 切分、学习单元生成状态。
-```
+设置页当前只应表达：
 
-主要元素：
+- DeepSeek API Key 将在后续阶段接入
+- 当前版本默认仍是规则法
+- 高级检索增强只作为后续能力预留
 
-```text
-上传区域
-文件名
-解析状态
-学习单元生成状态
-chunk 数量
-开始学习按钮
-```
+不要在当前版本把复杂检索配置做成主流程入口。
 
-### 7.2 资料分析结果页
+## 14. 当前不做的设计方向
 
-页面目标：
+- OCR 上传体验
+- 多文档知识图谱
+- 向量检索控制台
+- 聊天首页
+- 社交式资料库
 
-```text
-让用户在开始训练前先看到文档结构、学习单元概览、重点、难点和原文依据。
-```
+## 15. 当前阶段设计验收
 
-主要元素：
-
-```text
-文档概览
-学习单元列表
-学习单元标题
-核心要点
-难点提示
-原文引用摘要
-进入学习工作台
-```
-
-### 7.3 学习工作台
-
-页面目标：
-
-```text
-让用户围绕单个学习单元完成“阅读理解 → 主动检测 → 答案判定 → 错误沉淀”。
-```
-
-主要结构：
-
-```text
-左侧
-├── 学习单元列表
-├── 掌握状态标签
-└── 当前进度
-
-中间
-├── 学习单元标题
-├── 摘要
-├── 核心要点
-├── 难点
-└── 原文引用
-
-右侧
-├── AI 主动检查题
-├── 用户作答输入区
-├── 判定结果
-├── 遗漏点
-├── 错误原因
-└── 加入未掌握点提示
-```
-
-要求：
-
-```text
-右侧是训练区，不是自由聊天主面板
-自由问答如保留，只能作为辅助入口
-判定反馈必须直接关联当前学习单元
-```
-
-### 7.4 未掌握点页
-
-页面目标：
-
-```text
-让用户知道自己哪里没掌握，以及下次该复习什么。
-```
-
-主要元素：
-
-```text
-未掌握点列表
-来源学习单元
-对应题目
-用户答案
-遗漏点
-错误原因
-原文依据
-复习状态
-```
-
-### 7.5 设置页
-
-页面目标：
-
-```text
-让用户完成最小模型配置，并看到当前版本的边界。
-```
-
-主要结构：
-
-```text
-设置页
-├── DeepSeek 配置
-├── 文档处理说明
-└── 高级设置（默认折叠）
-```
-
-## 8. 组件规格
-
-```text
-AppShell
-Sidebar
-TopNav
-UploadCard
-DocumentStatusCard
-LearningUnitList
-LearningUnitListItem
-LearningUnitDetailCard
-SourceReferenceList
-PracticePanel
-QuestionCard
-AnswerComposer
-JudgmentFeedbackCard
-WeaknessList
-WeaknessCard
-SettingsPage
-DeepSeekSettingsCard
-AdvancedSettingsCard
-```
-
-### PracticePanel
-
-职责：
-
-```text
-承载主动检查题、用户作答、判定反馈。
-```
-
-必须支持：
-
-```text
-系统出题
-用户输入答案
-显示正确 / 部分正确 / 错误 / 不知道
-显示遗漏点和错误原因
-提示已记录到未掌握点
-```
-
-### SourceReferenceList
-
-职责：
-
-```text
-统一展示当前学习单元或判定反馈关联的原文依据。
-```
-
-必须支持：
-
-```text
-单条引用
-多条引用
-页码
-章节
-原文片段
-```
-
-## 9. mock 数据规格
-
-建议目录：
-
-```text
-src/mock/documents.ts
-src/mock/learningUnits.ts
-src/mock/questions.ts
-src/mock/answerAttempts.ts
-src/mock/weakness.ts
-src/mock/settings.ts
-```
-
-## 10. 禁止项
-
-```text
-聊天框居中主导页面
-问答页作为首页
-多文档知识图谱
-Obsidian 双链主界面
-企业协作入口
-账号、通知、团队、会员
-真实 API 调用
-真实 PDF 解析
-真实 SQLite
-```
-
-## 11. 验收标准
-
-```text
-1. 用户能上传单个资料并进入解析状态。
-2. 资料解析完成后，用户能看到学习单元概览。
-3. 学习工作台必须是三栏结构：左侧学习单元，中间学习内容，右侧训练反馈。
-4. 中间区域必须展示重点、难点、原文引用。
-5. 右侧区域必须展示检查题、用户作答、判定反馈。
-6. 判定结果必须包含正确 / 部分正确 / 错误 / 不知道。
-7. 错误或部分正确时，必须能看到遗漏点和错误原因。
-8. 未掌握点页面必须能看到待复习内容。
-9. UI 全中文。
-10. 不出现账号、通知、Shared、Workspace、云同步、团队、会员。
-11. 不把自由问答作为首页或主路径。
-12. 不使用 emoji。
-```
+1. 用户能明确知道当前资料是谁
+2. 用户能明确知道当前学习单元是谁
+3. 用户能明确知道当前训练进行到哪一步
+4. 用户能看到判定结果、遗漏点、错误原因
+5. 用户能看到真实原文依据
+6. 用户能知道错题已进入未掌握点

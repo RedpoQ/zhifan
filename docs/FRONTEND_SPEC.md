@@ -1,357 +1,148 @@
 # 知返 v0.1-alpha 前端开发规格
 
-## 1. 当前开发目标
+## 1. 当前实现基线
 
-```text
-做出围绕“单文档学习闭环”的 React 前端骨架，让用户能从上传资料进入学习工作台，并完成最小训练流程。
-```
+前端当前不是静态骨架阶段，而是“真实数据链路已接入、UI 仍需重构”的阶段。
 
-第一阶段只做：
+当前已接：
 
-```text
-静态页面
-mock 数据
-页面状态切换
-组件结构
-学习工作台三栏布局
-```
+- 上传真实 PDF
+- 从后端读取 document metadata
+- 获取 / 生成 LearningUnit
+- 获取 / 生成 Question
+- 提交 AnswerAttempt
+- 查看 WeaknessItem
 
-不做：
+当前未接：
 
-```text
-真实 PDF 解析
-真实 DeepSeek 调用
-真实 SQLite
-真实检索
-Electron 打包
-账号系统
-通知系统
-云同步
-```
+- DeepSeek 产品链路
+- LLM 版学习单元生成
+- LLM 版题目生成
+- LLM 版答案判定
 
 ## 2. 技术栈
 
-```text
-Vite
-React
-TypeScript
-Tailwind CSS
-shadcn/ui
-lucide-react
-react-router-dom
-```
+- Vite
+- React
+- TypeScript
+- Tailwind CSS
+- react-router-dom
+- lucide-react
+- Radix Slot
 
-后续接入：
+当前文档不得再写成 Next.js。
 
-```text
-FastAPI
-SQLite FTS5
-DeepSeek API
-```
+## 3. 当前真实路由
 
-## 3. 路由清单
+- `/`
+- `/analysis/:documentId`
+- `/study/:documentId`
+- `/weakness`
+- `/weakness/document/:documentId`
+- `/weakness/detail/:id`
+- `/settings`
 
-```text
-/                         上传资料 / 默认入口
-/analysis/:documentId     资料分析结果页
-/study/:documentId        学习工作台
-/weakness                 未掌握点列表
-/weakness/:id             未掌握点详情 / 复习反馈
-/settings                 设置页
-```
+路由规则：
 
-自由问答如果保留，应作为 `/study/:documentId` 右侧训练区的辅助模式，而不是单独主页面。
+- 资料上下文优先来自 URL `documentId`
+- 本地 session 只能做兜底，不应覆盖 URL
+- `/weakness/detail/:id` 不能按 document 路由解析
 
-## 4. 推荐目录结构
+## 4. 当前真实 API 依赖
 
-```text
-src/
-├── app/
-│   ├── App.tsx
-│   └── routes.tsx
-├── components/
-│   ├── layout/
-│   │   ├── AppShell.tsx
-│   │   ├── Sidebar.tsx
-│   │   └── TopNav.tsx
-│   ├── document/
-│   │   ├── UploadCard.tsx
-│   │   ├── DocumentStatusCard.tsx
-│   │   └── AnalysisSummaryCard.tsx
-│   ├── learning-unit/
-│   │   ├── LearningUnitList.tsx
-│   │   ├── LearningUnitListItem.tsx
-│   │   ├── LearningUnitDetailCard.tsx
-│   │   └── SourceReferenceList.tsx
-│   ├── practice/
-│   │   ├── PracticePanel.tsx
-│   │   ├── QuestionCard.tsx
-│   │   ├── AnswerComposer.tsx
-│   │   └── JudgmentFeedbackCard.tsx
-│   ├── weakness/
-│   │   ├── WeaknessList.tsx
-│   │   └── WeaknessCard.tsx
-│   └── settings/
-│       ├── DeepSeekSettingsCard.tsx
-│       └── AdvancedSettingsCard.tsx
-├── pages/
-│   ├── UploadPage.tsx
-│   ├── AnalysisPage.tsx
-│   ├── StudyWorkbenchPage.tsx
-│   ├── WeaknessPage.tsx
-│   ├── WeaknessDetailPage.tsx
-│   └── SettingsPage.tsx
-├── mock/
-│   ├── documents.ts
-│   ├── learningUnits.ts
-│   ├── questions.ts
-│   ├── answerAttempts.ts
-│   ├── weakness.ts
-│   └── settings.ts
-├── styles/
-│   └── globals.css
-└── main.tsx
-```
+前端当前依赖的真实能力：
 
-## 5. 页面实现要求
+- `GET /api/documents`
+- `GET /api/documents/{documentId}`
+- `GET /api/documents/{documentId}/learning-units`
+- `POST /api/documents/{documentId}/generate-learning-units`
+- `GET /api/learning-units/{learningUnitId}/questions`
+- `POST /api/learning-units/{learningUnitId}/generate-questions`
+- `POST /api/questions/{questionId}/answer`
+- `GET /api/documents/{documentId}/weakness-items`
+- `GET /api/weakness-items/{id}`
 
-### 5.1 上传资料页
+## 5. 当前数据要求
 
-路径：
+前端必须按真实数据对象组织，而不是继续围绕 mock 概念：
 
-```text
-/
-```
+- `Document`
+- `LearningUnit`
+- `Question`
+- `AnswerAttempt`
+- `WeaknessItem`
 
-组件：
+`sourceRefs` 必须支持：
+
+- `chunkId`
+- `page`
+- `excerpt`
+
+## 6. 当前页面要求
+
+### UploadPage
+
+- 上传单个文本型 PDF
+- 成功后跳转到 `/analysis/:documentId`
+
+### AnalysisPage
+
+- 必须从 URL `documentId` 读取真实文档 metadata
+- 必须展示学习单元概览与原文依据摘要
+
+### StudyWorkbenchPage
+
+- 必须从 URL `documentId` 读取真实文档 metadata
+- 必须围绕当前 LearningUnit 展开
+- 必须展示检查题、作答、反馈、原文依据
+
+### WeaknessPage
+
+- 必须支持 `/weakness/document/:documentId`
+- 当 URL 有 `documentId` 时，必须拉取该资料真实未掌握点
+
+### WeaknessDetailPage
+
+- 必须使用 `item.documentId` 作为回退导航依据
+
+## 7. 下一阶段前端任务
+
+### P1：训练流程重构
+
+目标流程：
 
 ```text
-AppShell
-UploadCard
-DocumentStatusCard
+理解 → 主动回忆 → 作答 → 反馈 → 原文依据 → 未掌握点
 ```
 
-必须显示：
+要求：
 
-```text
-上传单个资料
-文件名
-解析状态
-chunk 切分状态
-学习单元生成状态
-开始学习入口
-```
+- 压低自由问答存在感
+- 强化当前步骤与反馈闭环
+- 原文依据与判定结果联动展示
 
-### 5.2 资料分析结果页
+### P2：DeepSeek 接入预留
 
-路径：
+要求：
 
-```text
-/analysis/:documentId
-```
+- UI 可容纳规则法与 LLM 双路径
+- 无 Key 场景仍可工作
+- LLM 失败时回退策略明确
 
-组件：
+## 8. 当前不做
 
-```text
-AppShell
-AnalysisSummaryCard
-LearningUnitList
-```
+- OCR 页面
+- TXT / Markdown 页面
+- 多文档工作台
+- 向量检索配置台
+- 登录 / 通知 / 团队 / 会员
 
-必须显示：
+## 9. 验收口径
 
-```text
-文档标题
-学习单元数量
-每个学习单元的标题
-重点
-难点
-原文引用摘要
-进入学习工作台按钮
-```
+当前阶段前端验收：
 
-### 5.3 学习工作台
-
-路径：
-
-```text
-/study/:documentId
-```
-
-组件：
-
-```text
-AppShell
-LearningUnitList
-LearningUnitDetailCard
-SourceReferenceList
-PracticePanel
-QuestionCard
-AnswerComposer
-JudgmentFeedbackCard
-```
-
-必须显示：
-
-```text
-左侧学习单元列表
-中间当前学习单元内容
-重点 / 难点 / 原文引用
-右侧检查题
-用户答案输入
-判定结果
-遗漏点
-错误原因
-加入未掌握点提示
-```
-
-交互要求：
-
-```text
-默认由系统主动发起检查题
-用户提交答案后显示正确 / 部分正确 / 错误 / 不知道
-自由问答如存在，只能是右侧辅助标签页，不得替代主动检查流程
-```
-
-### 5.4 未掌握点页
-
-路径：
-
-```text
-/weakness
-/weakness/:id
-```
-
-组件：
-
-```text
-AppShell
-WeaknessList
-WeaknessCard
-```
-
-必须显示：
-
-```text
-未掌握点列表
-来源学习单元
-对应题目
-用户答案
-遗漏点
-错误原因
-原文依据
-复习状态
-```
-
-### 5.5 设置页
-
-路径：
-
-```text
-/settings
-```
-
-组件：
-
-```text
-AppShell
-SettingsPage
-DeepSeekSettingsCard
-AdvancedSettingsCard
-```
-
-必须显示：
-
-```text
-DeepSeek API 配置
-当前版本只支持单文档学习闭环的说明
-高级设置默认折叠
-```
-
-## 6. 统一组件 props 建议
-
-### LearningUnitListItem
-
-```ts
-export type LearningUnitListItemProps = {
-  id: string
-  title: string
-  masteryState: "not_started" | "learning" | "partial" | "mastered"
-  isActive?: boolean
-}
-```
-
-### QuestionCard
-
-```ts
-export type QuestionCardProps = {
-  id: string
-  type: "recall" | "understanding" | "explanation" | "comparison"
-  stem: string
-  sourceRefIds: string[]
-}
-```
-
-### JudgmentFeedbackCard
-
-```ts
-export type JudgmentFeedbackCardProps = {
-  result: "correct" | "partial" | "wrong" | "unknown"
-  missingPoints: string[]
-  errorReason?: string
-  sourceRefs: {
-    page: number
-    excerpt: string
-  }[]
-}
-```
-
-## 7. 样式约束
-
-```text
-主色：墨绿
-背景：纸白
-卡片：白色
-文字：深灰
-边框：低饱和浅灰
-错误：低饱和红
-正确：低饱和绿
-```
-
-禁止：
-
-```text
-高饱和蓝色
-大面积渐变
-黑底科技风
-聊天软件主界面风格
-```
-
-## 8. 验收命令
-
-```bash
-npm install
-npm run dev
-npm run build
-```
-
-## 9. 验收标准
-
-```text
-1. npm install 可以安装依赖。
-2. npm run dev 可以启动。
-3. npm run build 可以通过。
-4. 上传页、分析页、学习工作台、未掌握点页、设置页都能访问。
-5. 学习工作台必须是左中右三栏结构。
-6. 中间区域必须展示学习单元重点、难点、原文引用。
-7. 右侧区域必须展示检查题、用户作答、判定反馈。
-8. 判定反馈必须包含正确 / 部分正确 / 错误 / 不知道。
-9. 部分正确或错误时必须看到遗漏点和错误原因。
-10. 未掌握点页面必须能看到待复习内容。
-11. UI 全中文。
-12. 不出现账号、通知、Shared、Workspace、云同步、团队、会员。
-13. 不把自由问答作为主页面。
-14. mock 数据集中管理。
-15. 图标统一使用 lucide-react。
-16. 不使用 emoji。
-```
+1. 页面必须能根据 URL 恢复资料上下文
+2. 学习工作台必须绑定真实 LearningUnit / Question / AnswerAttempt / WeaknessItem
+3. 文案必须全中文
+4. 不得出现 demo document 硬编码
+5. 不得把 `/weakness/detail/:id` 误识别为资料页

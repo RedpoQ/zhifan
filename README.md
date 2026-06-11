@@ -1,254 +1,194 @@
 # 知返 / Zhifan Learning
 
-基于资料的 AI 学习训练系统
+基于资料的 AI 学习训练系统。
+
+## 当前状态
+
+当前仓库不是“纯规划阶段”，也不是“通用文档问答工具”。截至 `e473665`，已经跑通一条真实的最小学习闭环骨架：
+
+```text
+单个文本型 PDF 上传
+→ 提取逐页文本并切 chunks
+→ 生成 LearningUnit
+→ 生成 Question
+→ 用户提交 AnswerAttempt
+→ 生成 WeaknessItem
+```
+
+当前实现重点：
+
+- 只支持单个文本型 PDF
+- 已保存 PDF chunks
+- 已落地 `LearningUnit` / `Question` / `AnswerAttempt` / `WeaknessItem`
+- `source_refs` 真实包含 `chunkId` / `page` / `excerpt`
+- 已补齐 `GET /api/documents` 与 `GET /api/documents/{documentId}` metadata API
+- 前端已可通过 URL `documentId` 恢复资料上下文
+- 当前 LearningUnit 生成、Question 生成、Answer 判定仍是规则法，不是 LLM
+
+## 当前未完成
+
+- DeepSeek API Key 配置尚未接入可用产品流程
+- 学习单元生成不是 LLM 版本
+- 检查题生成不是 LLM 版本
+- 答案判定不是 LLM 版本
+- 学习工作台 UI 还未完全重构为“训练流程优先”
+- OCR / TXT / Markdown / 多文档不在当前版本范围
+- 复杂文档解析和向量检索当前不接入
 
 ## 项目定位
 
-知返不是普通 RAG 文档聊天工具，也不是单纯的 PDF 总结工具。
+知返不是普通 RAG 文档聊天工具，也不是 PDF 总结器。
 
-它的目标是：
-用户上传学习资料后，系统自动解析资料结构，生成学习单元，提炼重点、难点和原文引用，然后主动向用户提问，判断用户回答是否掌握，并把错误内容记录为未掌握点，后续进入复习闭环。
-
-**一句话：**
-把静态学习资料变成一个可交互、可提问、可训练、可复习的 AI 学习系统。
-
-## 核心流程
+知返要验证的是：
 
 ```text
-上传资料
-→ 解析文档结构
-→ 生成学习单元
-→ 用户进入学习单元
-→ 系统主动生成检查题
-→ 用户作答
-→ AI 判定答案（正确/部分正确/错误/不知道）
-→ 系统指出遗漏点、错误原因、原文依据
-→ 错误内容进入未掌握点
-→ 后续进入复习
+把静态资料转成可训练、可检查、可反馈、可复习的学习闭环
 ```
 
-## 与传统工具的区别
+主路径不是“围绕资料自由提问”，而是：
 
-| 传统文档问答 | 知返学习系统 |
-|---|---|
-| 用户主动提问 | 系统主动检测 |
-| 只回答问题 | 判断用户是否掌握 |
-| 看完就结束 | 错误内容进入复习 |
-| 被动阅读 | 主动训练 |
+```text
+理解
+→ 主动回忆
+→ 作答
+→ 反馈
+→ 原文依据
+→ 未掌握点
+```
 
-## v0.1-alpha 范围
+## 当前真实能力
 
-### 必须做
+### 后端
 
-- 单文档上传
-- 文档解析
-- chunk 切分
-- 学习单元生成
-- 学习单元重点 / 难点 / 原文引用展示
-- 检查题生成
-- 用户作答
-- 答案判定
-- 未掌握点记录
+- `POST /api/documents/upload`
+- `GET /api/documents`
+- `GET /api/documents/{documentId}`
+- `GET /api/documents/{documentId}/learning-units`
+- `POST /api/documents/{documentId}/generate-learning-units`
+- `GET /api/learning-units/{learningUnitId}/questions`
+- `POST /api/learning-units/{learningUnitId}/generate-questions`
+- `POST /api/questions/{questionId}/answer`
+- `GET /api/documents/{documentId}/weakness-items`
+- `GET /api/weakness-items/{id}`
 
-### 暂时不做
+当前说明：
 
-- 复杂知识图谱
-- 多文档知识关联
-- 完整 Obsidian 双链
-- 高级向量数据库
-- 本地大模型
-- 多模型路由
-- 完整间隔复习算法
-- 多用户协作
-- 企业权限系统
+- 上传后会保存解析结果与 chunks
+- LearningUnit / Question / AnswerAttempt / WeaknessItem 是真实数据链路
+- `source_refs` 带出处信息，可回溯到具体 chunk
+- 规则法服务已接上 API，但还未切换到 DeepSeek
+
+### 前端
+
+当前主要页面与路由：
+
+- `/`：上传页
+- `/analysis/:documentId`：资料分析页
+- `/study/:documentId`：学习工作台
+- `/weakness`：未掌握点汇总入口
+- `/weakness/document/:documentId`：指定资料的未掌握点
+- `/weakness/detail/:id`：未掌握点详情
+- `/settings`：设置页
+
+当前已完成的上下文修复：
+
+- AnalysisPage 从 URL `documentId` 恢复真实 metadata
+- StudyWorkbenchPage 从 URL `documentId` 恢复真实 metadata
+- WeaknessPage 支持 `/weakness/document/:documentId`
+- WeaknessDetailPage 使用 `item.documentId` 回退
+- Sidebar / TopNav 不再硬编码 demo document
+- `/weakness/detail/:id` 不再被误当作 `documentId`
 
 ## 技术栈
 
 ### 前端
 
-- Vite + React + TypeScript
+- Vite
+- React
+- TypeScript
 - Tailwind CSS
-- shadcn/ui
-- lucide-react
+- Radix Slot
 - react-router-dom
+- lucide-react
 
 ### 后端
 
-- Python + FastAPI + Pydantic
+- Python
+- FastAPI
+- Pydantic
 - SQLite
+- PyMuPDF
 
-### 文档解析
+### 当前刻意不接入
 
-- v0.1-alpha 当前支持单个文本型 PDF
-- TXT / Markdown 属于低成本轻量输入候选，后续可补充，但当前未支持
-- PDF 文本提取优先使用 PyMuPDF 或 pdfplumber
-- 扫描版 PDF、OCR、复杂版式解析不进入第一版主路径
-- 后续再调研 Docling、PaddleOCR
+- DeepSeek 产品链路
+- 通用 LLM 编排
+- OCR
+- RAG-Anything
+- turbovec
+- MinerU
+- Docling
 
-### AI
+## 下一阶段优先级
 
-- 默认 DeepSeek API
-- 用户填写自己的 API Key
-- 向量检索作为高级设置，不作为第一版主路径
+### P1
 
-### 检索
-
-- v0.1 先用关键词检索 / chunk 匹配 / 章节级引用
-- 后续再做 embedding、向量数据库、rerank
-
-## 核心数据对象
-
-- **Document**：保存资料信息
-- **Chunk**：保存文档切分后的文本块
-- **LearningUnit**：保存系统生成的学习单元（核心）
-- **Question**：保存每个学习单元下的检查题
-- **AnswerAttempt**：保存用户每次作答记录
-- **WeaknessItem**：保存用户未掌握点 / 错题来源
-- **MasteryState**：保存学习单元掌握状态
-
-**重要判断：**
-项目不能只围绕 Document 和 Chunk 做问答。
-必须从 v0.1 开始引入 LearningUnit、AnswerAttempt、WeaknessItem，否则后续会很难从"文档聊天工具"升级成"学习系统"。
-
-## AI 能力
-
-AI 能力不能只写成"调用大模型回答问题"，需要拆成 4 类任务：
-
-1. **资料结构分析**
-   - 输入：document chunks
-   - 输出：章节结构、学习单元、核心概念、难点、引用
-
-2. **学习单元讲解**
-   - 输入：learning unit + source chunks
-   - 输出：简明解释、关键点、例子、原文依据
-
-3. **检查题生成**
-   - 输入：learning unit
-   - 输出：回忆题、理解题、解释题、比较题
-
-4. **答案判定**
-   - 输入：题目、参考答案、用户答案、原文 chunks
-   - 输出：正确 / 部分正确 / 错误 / 不知道、遗漏点、错误原因、复习建议
-
-## 页面结构
-
-新版页面中心不应该是聊天框，而应该是学习工作台。
-
-- **资料上传页**：用户上传单个文本型 PDF
-- **资料分析结果页**：展示文档结构、学习单元、重点、难点、原文依据
-- **学习工作台**：
-  - 左侧：学习单元列表
-  - 中间：当前学习单元内容（重点 / 难点 / 原文引用）
-  - 右侧：AI 提问、用户答题、判定反馈
-- **未掌握点 / 错题页**：展示错误题目、用户答案、标准要点、错误原因、原文引用、复习状态
-
-自由问答可以保留在学习工作台右侧，作为辅助入口，但不能作为产品主路径。
-主路径应是：学习单元 → 主动检测 → 答案判定 → 未掌握点。
-
-## 验收标准
-
-v0.1-alpha 只做一件事：单文档学习闭环。
-
-1. 用户上传一份资料后，系统能生成学习单元
-2. 每个学习单元有原文依据
-3. 系统能主动提出检查题
-4. 用户回答后，系统能判定正确 / 部分正确 / 错误
-5. 系统能指出遗漏点和错误原因
-6. 错误内容能进入未掌握点
-7. 用户下次能知道该复习什么
-
-只要这条链路跑通，v0.1-alpha 就成立。
-
-## 可借鉴方向
-
-### NotebookLM 类产品
-
-SurfSense、Open Notebook、InsightsLM
-
-### RAG / 文档问答
-
-Kotaemon、AnythingLLM、Dify、Onyx
-
-### 文档解析 / OCR
-
-Docling、PaddleOCR、PyMuPDF、pdfplumber
-
-### 复习算法
-
-FSRS / Anki
-
-### AI Tutor 方向
-
-DeepTutor
-
-**原则：**
-通用能力尽量借鉴或复用开源。
-自研重点只放在：
-1. 资料转学习单元
-2. 主动检查提问
-3. 答案判定
-4. 未掌握点记录
-5. 学习闭环
-
-## 项目目录
+重构学习工作台为训练流程：
 
 ```text
-docs/                         项目文档
-docs/PRD.md                   产品需求
-docs/DEV_PLAN.md              开发计划
-docs/DESIGN.md                前端设计规范
-
-design/zhifan_design_package/ 前端设计包
-frontend/                     React 前端项目
-backend/                      FastAPI 后端
-data/                         本地文档、索引、学习数据
+理解 → 主动回忆 → 作答 → 反馈 → 原文依据 → 未掌握点
 ```
 
-## 开始开发
+### P2
 
-```bash
-# 克隆项目
-git clone https://github.com/RedpoQ/zhifan-learning.git
+接入 DeepSeek：
 
-# 进入前端目录
-cd frontend
+- `LLMClient`
+- `LearningUnitLLMService`
+- `QuestionLLMService`
+- `AnswerJudgeLLMService`
+- 保留规则法 fallback
 
-# 安装依赖
-npm install
+### P3
 
-# 启动开发服务器
-npm run dev
+抽象后续扩展接口：
 
-# 构建
-npm run build
-```
+- `ParserProvider`
+- `RetrievalProvider`
+- `MemoryProvider`
+- `ReviewScheduler`
+
+后续再评估：
+
+- MinerU
+- Docling
+- RAG-Anything
+- turbovec
+- FSRS
+
+## 借鉴原则
+
+不闭门造车，但也不提前引入重依赖。
+
+当前参考方向见：
+
+- [AGENTS](AGENTS.md)
+- [PRD](docs/PRD.md)
+- [DEV_PLAN](docs/DEV_PLAN.md)
+- [REFERENCE_STACK](docs/REFERENCE_STACK.md)
+- [HANDOFF](docs/HANDOFF.md)
+- [REVIEW_GUIDE](docs/REVIEW_GUIDE.md)
+- [TEST_GATE](docs/TEST_GATE.md)
 
 ## 文档导航
 
-- [PRD](docs/PRD.md) - 产品需求文档
-- [DEV_PLAN](docs/DEV_PLAN.md) - 开发计划
-- [DESIGN](docs/DESIGN.md) - 前端设计规范
-- [FRONTEND_SPEC](docs/FRONTEND_SPEC.md) - 前端开发规格
-- [DECISIONS](docs/DECISIONS.md) - 产品与技术决策记录
-- [CHANGELOG_DEV](docs/CHANGELOG_DEV.md) - 开发日志
-
-## 版本定义
-
-v0.1-alpha 的定义：
-
-```text
-基于资料的 AI 学习训练系统最小闭环验证版
-```
-
-核心价值：
-
-```text
-不是帮用户"存资料"
-不是帮用户"问答资料"
-而是帮用户"学会资料"
-```
-
----
-
-*文档版本：v2.1*
-*最后更新：2026-06-10*
+- [docs/PRD.md](docs/PRD.md)
+- [docs/DEV_PLAN.md](docs/DEV_PLAN.md)
+- [docs/DESIGN.md](docs/DESIGN.md)
+- [docs/FRONTEND_SPEC.md](docs/FRONTEND_SPEC.md)
+- [docs/DECISIONS.md](docs/DECISIONS.md)
+- [docs/CHANGELOG_DEV.md](docs/CHANGELOG_DEV.md)
+- [docs/REFERENCE_STACK.md](docs/REFERENCE_STACK.md)
+- [docs/HANDOFF.md](docs/HANDOFF.md)
+- [docs/REVIEW_GUIDE.md](docs/REVIEW_GUIDE.md)
+- [docs/TEST_GATE.md](docs/TEST_GATE.md)
