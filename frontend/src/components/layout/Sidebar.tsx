@@ -1,10 +1,9 @@
 import {
   BookOpenText,
   LayoutDashboard,
+  Library,
+  Repeat,
   Settings,
-  Target,
-  Upload,
-  Brain,
 } from 'lucide-react'
 import { NavLink, useLocation } from 'react-router-dom'
 
@@ -19,60 +18,80 @@ export function Sidebar() {
   const weaknessTo = documentId ? `/weakness/document/${documentId}` : '/weakness'
 
   const sidebarItems = [
-    { label: '资料中心', icon: Upload, to: '/' },
-    { label: '学习地图', icon: BookOpenText, to: analysisTo, description: '查看学习单元', requiresDoc: true },
-    { label: '学习工作台', icon: LayoutDashboard, to: studyTo, description: '进入当前训练', requiresDoc: true },
-    { label: '复习队列', icon: Brain, to: weaknessTo, description: '处理待复习内容' },
-    { label: '设置', icon: Settings, to: '/settings' },
+    { label: '资料中心', icon: Library, to: '/' },
+    { label: '学习地图', icon: BookOpenText, to: analysisTo },
+    { label: '学习工作台', icon: LayoutDashboard, to: studyTo },
+    { label: '复习队列', icon: Repeat, to: weaknessTo },
   ]
+
+  function isActive(target: string) {
+    if (target === '/') return location.pathname === '/'
+    if (target.startsWith('/analysis/')) return location.pathname.startsWith('/analysis/')
+    if (target.startsWith('/study/')) return location.pathname.startsWith('/study/')
+    if (target.startsWith('/weakness')) return location.pathname.startsWith('/weakness')
+    return location.pathname === target
+  }
 
   return (
     <aside className="hidden w-64 shrink-0 lg:block">
-      <div className="sticky top-20 rounded-[28px] border border-[var(--border)] bg-white p-4 shadow-[0_14px_32px_rgba(17,24,39,0.05)]">
-        <nav className="space-y-1.5">
+      <div className="fixed bottom-0 left-0 top-0 z-40 flex w-64 flex-col border-r border-[var(--border-strong)] bg-white py-6">
+        <div className="mb-8 flex items-center gap-3 px-6">
+          <div className="flex h-8 w-8 items-center justify-center rounded-lg bg-[var(--primary)] text-sm font-bold text-white">
+            Z
+          </div>
+          <div>
+            <h1 className="text-[1.1rem] font-bold leading-none text-[var(--ink)]">知返</h1>
+            <p className="mt-1 text-[10px] text-[var(--secondary)]">Zhifan Professional Learning</p>
+          </div>
+        </div>
+
+        <nav className="flex flex-1 flex-col gap-2">
           {sidebarItems.map((item) => {
             const Icon = item.icon
-            const isActive =
-              item.to === '/'
-                ? location.pathname === '/'
-                : location.pathname === item.to ||
-                  (item.to.startsWith('/analysis') && location.pathname.startsWith('/analysis/')) ||
-                  (item.to.startsWith('/study') && location.pathname.startsWith('/study/')) ||
-                  (item.to.startsWith('/weakness') && location.pathname.startsWith('/weakness')) ||
-                  (item.to === '/settings' && location.pathname === '/settings')
+            const active = isActive(item.to)
 
             return (
               <NavLink
                 key={item.label}
                 to={item.to}
                 className={[
-                  'flex items-center gap-3 rounded-2xl border px-3.5 py-3 text-sm transition-colors',
-                  isActive
-                    ? 'border-[var(--border-green)] bg-[var(--surface-soft)] text-[var(--primary-dark)]'
-                    : 'border-transparent text-[var(--secondary)] hover:border-[var(--border)] hover:bg-[var(--surface-soft)]/70',
+                  'mx-2 flex items-center gap-3 rounded-lg px-4 py-3 text-sm transition-colors',
+                  active
+                    ? 'bg-[#dce1ff] font-bold text-[#001551]'
+                    : 'text-[#434655] hover:bg-[#f3f2fe]',
                 ].join(' ')}
               >
-                <div
-                  className={[
-                    'flex h-9 w-9 items-center justify-center rounded-2xl',
-                    isActive
-                      ? 'bg-white text-[var(--primary-dark)] shadow-sm'
-                      : 'bg-[var(--surface-soft)] text-[var(--secondary)]',
-                  ].join(' ')}
-                >
-                  <Icon className="h-4 w-4" />
-                </div>
-                <div className="min-w-0 flex-1">
-                  <span className="font-medium">{item.label}</span>
-                  {item.description && (
-                    <p className="mt-1 text-xs text-[var(--muted)]">{item.description}</p>
-                  )}
-                </div>
-                {isActive && <Target className="ml-auto h-4 w-4 text-[var(--primary-dark)]" />}
+                <Icon className="h-5 w-5" />
+                <span>{item.label}</span>
               </NavLink>
             )
           })}
         </nav>
+
+        <div className="mt-auto px-2">
+          <NavLink
+            to="/settings"
+            className={[
+              'mx-2 flex items-center gap-3 rounded-lg px-4 py-3 text-sm transition-colors',
+              location.pathname === '/settings'
+                ? 'bg-[#dce1ff] font-bold text-[#001551]'
+                : 'text-[#434655] hover:bg-[#f3f2fe]',
+            ].join(' ')}
+          >
+            <Settings className="h-5 w-5" />
+            <span>设置</span>
+          </NavLink>
+
+          <div className="mt-4 flex items-center gap-3 border-t border-[var(--border-strong)] px-4 pt-4">
+            <div className="flex h-8 w-8 items-center justify-center rounded-full bg-[#e8e7f3] text-xs font-medium text-[#434655]">
+              U
+            </div>
+            <div>
+              <p className="text-xs font-semibold text-[var(--ink)]">用户</p>
+              <p className="text-[10px] text-[#434655]">个人设置</p>
+            </div>
+          </div>
+        </div>
       </div>
     </aside>
   )

@@ -1,56 +1,56 @@
 @import "tailwindcss";
 
 @theme {
-  --color-paper: #faf9f6;
-  --color-surface-soft: #f3f5f2;
-  --color-primary: #0f766e;
-  --color-primary-dark: #115e59;
+  --color-paper: #faf8ff;
+  --color-surface-soft: #f3f6fb;
+  --color-primary: #0037b0;
+  --color-primary-dark: #0039b5;
   --color-ink: #111827;
-  --color-secondary: #4b5563;
+  --color-secondary: #5b5f61;
   --color-muted: #6b7280;
-  --color-border: #e5e7eb;
-  --color-border-strong: #d9ddd7;
-  --color-border-green: #ccfbf1;
-  --color-track: #e8eef6;
+  --color-border: #c4c5d7;
+  --color-border-strong: #d4ddeb;
+  --color-border-green: #dce1ff;
+  --color-track: #e2e1ed;
   --color-success-bg: #ecfdf5;
-  --color-success-border: #a7f3d0;
-  --color-success-text: #047857;
-  --color-success-chip-bg: #bbf7d0;
-  --color-error-bg: #fef2f2;
-  --color-error-border: #fecaca;
-  --color-error-text: #b91c1c;
-  --color-error-chip-bg: #fecdd3;
-  --color-citation-bg: #d8ecff;
-  --color-citation-text: #16608e;
-  --color-question-bg: #edf2ff;
-  --color-wash: rgba(255, 255, 255, 0.64);
+  --color-success-border: #99f6e4;
+  --color-success-text: #0f766e;
+  --color-success-chip-bg: #ccfbf1;
+  --color-error-bg: #ffdad6;
+  --color-error-border: #f2b8a6;
+  --color-error-text: #93000a;
+  --color-error-chip-bg: #ffede9;
+  --color-citation-bg: #f3f2fe;
+  --color-citation-text: #0037b0;
+  --color-question-bg: #f3f2fe;
+  --color-wash: rgba(250, 248, 255, 0.92);
 }
 
 @layer base {
   :root {
-    --paper: #faf9f6;
-    --surface-soft: #f3f5f2;
-    --primary: #0f766e;
-    --primary-dark: #115e59;
+    --paper: #faf8ff;
+    --surface-soft: #f3f6fb;
+    --primary: #0037b0;
+    --primary-dark: #0039b5;
     --ink: #111827;
-    --secondary: #4b5563;
+    --secondary: #5b5f61;
     --muted: #6b7280;
-    --border: #e5e7eb;
-    --border-strong: #d9ddd7;
-    --border-green: #ccfbf1;
-    --track: #e8eef6;
+    --border: #c4c5d7;
+    --border-strong: #d4ddeb;
+    --border-green: #dce1ff;
+    --track: #e2e1ed;
     --success-bg: #ecfdf5;
-    --success-border: #a7f3d0;
-    --success-text: #047857;
-    --success-chip-bg: #bbf7d0;
-    --error-bg: #fef2f2;
-    --error-border: #fecaca;
-    --error-text: #b91c1c;
-    --error-chip-bg: #fecdd3;
-    --citation-bg: #d8ecff;
-    --citation-text: #16608e;
-    --question-bg: #edf2ff;
-    --wash: rgba(255, 255, 255, 0.64);
+    --success-border: #99f6e4;
+    --success-text: #0f766e;
+    --success-chip-bg: #ccfbf1;
+    --error-bg: #ffdad6;
+    --error-border: #f2b8a6;
+    --error-text: #93000a;
+    --error-chip-bg: #ffede9;
+    --citation-bg: #f3f2fe;
+    --citation-text: #0037b0;
+    --question-bg: #f3f2fe;
+    --wash: rgba(250, 248, 255, 0.92);
   }
 
   html {

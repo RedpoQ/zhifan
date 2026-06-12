@@ -198,3 +198,57 @@ Scope 可组合使用：
 - Risks / Follow-up:
   - next step: implement StudyWorkbenchPage visual and responsibility fixes based on these decisions
   - question type renderer is reserved but not wired to real multi-type backend generation
+
+## 2026-06-12 — codex — frontend: tighten StudyWorkbenchPage into a focused training page
+
+- Scope: `frontend`, `docs`
+- Files changed:
+  - `frontend/src/pages/StudyWorkbenchPage.tsx`
+  - `docs/AI_WORKLOG.md`
+  - `docs/CHANGELOG_DEV.md`
+- Behavior changed:
+  - removed the large learning-map style content block from `StudyWorkbenchPage`, including in-page key points, difficulty reminders, and broad unit guidance
+  - rebuilt the page around lightweight context, a single training card, a right-side rules/feedback column, and a bottom action rail
+  - kept answering / submitted-not-final / submitted-final state separation while adding optional hint reveal and explicit "我不会，跳过本题" handling on the real answer pipeline
+  - preserved real `document -> learning unit -> question -> answer attempt -> weakness item` data loading and existing empty/error boundaries
+- Docs updated:
+  - appended this worklog entry
+  - appended TASK 040 in development changelog
+- Validation:
+  - ran `Get-Location` → `D:\zhifan`
+  - ran `git status --short`
+  - ran `cd D:\zhifan\frontend && npm run lint` → passed
+  - ran `cd D:\zhifan\frontend && npm run build` → passed
+  - previewed local route screenshot via isolated headless Chrome on `http://127.0.0.1:5173/study/doc_2c830f773aae414f94d8c6da434b843b`
+- Risks / Follow-up:
+  - this round only verified the answering state with a local screenshot; submitted states were checked against the implemented state logic and design assets, not through a second automated browser interaction
+  - completion still routes back to `/analysis/:documentId`; separate 单元完成页 / 全资料完成页 remain future work
+
+## 2026-06-12 — codex — frontend: align StudyWorkbenchPage visuals to Stitch P1 assets
+
+- Scope: `frontend`, `docs`, `design`
+- Files changed:
+  - `frontend/src/pages/StudyWorkbenchPage.tsx`
+  - `frontend/src/components/layout/Sidebar.tsx`
+  - `frontend/src/components/layout/TopNav.tsx`
+  - `frontend/src/styles/globals.css`
+  - `docs/AI_WORKLOG.md`
+  - `docs/CHANGELOG_DEV.md`
+- Behavior changed:
+  - rebuilt `StudyWorkbenchPage` against the three Stitch `code.html` references instead of continuing the previous green dashboard style
+  - removed the duplicated global pill navigation on `/study/:documentId` by hiding `TopNav` on the study route and letting the page own the document top bar
+  - converted `Sidebar` to a fixed full-height left rail that matches the Stitch shell structure more closely
+  - switched the study visual token set from green to the blue-gray palette used by the design assets and reworked the page header, hero card, right rail, and bottom training nav accordingly
+  - preserved the three real view states: answering, submitted_not_final, submitted_final
+- Docs updated:
+  - appended this worklog entry
+  - appended TASK 041 in development changelog
+- Validation:
+  - ran `Get-Location` → `D:\zhifan`
+  - ran `git status --short`
+  - ran `cd D:\zhifan\frontend && npm run lint` → passed
+  - ran `cd D:\zhifan\frontend && npm run build` → passed
+  - previewed local route screenshot via isolated headless Chrome on `http://127.0.0.1:5173/study/doc_2c830f773aae414f94d8c6da434b843b`
+- Risks / Follow-up:
+  - automated preview in this round verified the answering state visually; submitted states were aligned from the Stitch `code.html` / `screen.png` pairs and retained their state logic, but were not separately clicked through in browser automation
+  - shell-level alignment is intentionally limited to the study route and sidebar/topnav styling; no broader app-shell refactor was introduced

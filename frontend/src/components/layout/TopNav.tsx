@@ -7,6 +7,10 @@ export function TopNav() {
   const location = useLocation()
   const documentId = useCurrentDocumentId()
 
+  if (location.pathname.startsWith('/study/')) {
+    return null
+  }
+
   const analysisTo = documentId ? `/analysis/${documentId}` : '/'
   const studyTo = documentId ? `/study/${documentId}` : '/'
   const weaknessTo = documentId ? `/weakness/document/${documentId}` : '/weakness'

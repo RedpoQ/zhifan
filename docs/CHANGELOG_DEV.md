@@ -209,3 +209,80 @@
 - 未修改数据库 schema
 - 未新增依赖
 - 未提交 commit
+
+### TASK 040
+
+- 收紧 `StudyWorkbenchPage` 页面职责，移除学习地图风格的大块导学内容
+- 重写 `frontend/src/pages/StudyWorkbenchPage.tsx` 的信息层级：
+  - 顶部仅保留资料标题、PDF 标识、当前阶段、当前单元入口、本轮进度、返回学习地图
+  - 中间只保留当前训练主卡片（题目、回答区、提示、跳过）
+  - 右侧答题前只显示作答规则，提交后切换为反馈 / 原文依据 / 新增未掌握点
+  - 底部固定本轮进度与主操作（提交答案 / 下一题 / 完成本轮）
+- 明确 answering 状态不再展示：
+  - 核心要点
+  - 难点提醒
+  - 完整单元导学说明
+  - 系统反馈
+  - source refs
+  - 新增未掌握点
+- 保留真实训练链路：
+  - `getDocumentById`
+  - `getLearningUnits`
+  - `generateLearningUnits`
+  - `getQuestions`
+  - `generateQuestions`
+  - `submitAnswer`
+  - `getWeaknessDetail`
+- 补充答题前辅助操作：
+  - `查看提示`
+  - `我不会，跳过本题`
+- 保留并继续处理边界状态：
+  - loading
+  - error
+  - no units
+  - no questions
+  - submit failed
+  - source refs 为空
+  - weakness 为空
+- 本次未做：
+  - 未改 backend
+  - 未改数据库 schema
+  - 未接 DeepSeek / LLM / OCR / 向量搜索 / RAG / 多文档 / FSRS
+  - 未新增学习记录页面
+- 验证：
+  - `cd D:\zhifan\frontend && npm run lint` 通过
+  - `cd D:\zhifan\frontend && npm run build` 通过
+  - 使用隔离 headless Chrome 预览本地路由 `http://127.0.0.1:5173/study/doc_2c830f773aae414f94d8c6da434b843b`
+
+### TASK 041
+
+- 依据 Stitch 设计资产重做 `StudyWorkbenchPage` visual alignment pass
+- 重点参考：
+  - `docs/design-assets/study-workbench/p1-active-learning-flow/01-answering-state/code.html`
+  - `docs/design-assets/study-workbench/p1-active-learning-flow/02-feedback-not-final-question/code.html`
+  - `docs/design-assets/study-workbench/p1-active-learning-flow/03-feedback-final-question/code.html`
+- 对齐并迁移的视觉结构：
+  - 固定左侧 Sidebar 骨架
+  - 页面级顶部文档栏
+  - 中间训练主卡片
+  - 右侧作答指南 / 反馈面板
+  - 底部训练导航栏
+  - 蓝灰色 token、边框、圆角、按钮、阴影与间距风格
+- 具体实现调整：
+  - `TopNav` 在 `/study/:documentId` 路由不再渲染，避免与页面级顶部文档栏重复
+  - `Sidebar` 改为 Stitch 风格的固定全高侧栏
+  - `globals.css` 将基础主题 token 从旧版绿色收口到 Stitch 使用的蓝灰体系
+  - `StudyWorkbenchPage` 重新按三态组织：
+    - answering：题目、输入框、查看提示、跳过、本卡片内提交答案
+    - submitted_not_final：只读回答、反馈、依据、未掌握点，底部主按钮为“下一题”
+    - submitted_final：只读回答、反馈、依据、未掌握点，底部主按钮为“完成本轮”
+- 保留真实链路：
+  - `document -> learning unit -> question -> answer attempt -> weakness item`
+- 本次未做：
+  - 未改 backend
+  - 未改数据库 schema
+  - 未接 LLM / DeepSeek / OCR / 向量搜索 / RAG / 多文档 / FSRS
+- 验证：
+  - `cd D:\zhifan\frontend && npm run lint` 通过
+  - `cd D:\zhifan\frontend && npm run build` 通过
+  - 使用隔离 headless Chrome 预览本地路由 `http://127.0.0.1:5173/study/doc_2c830f773aae414f94d8c6da434b843b`
