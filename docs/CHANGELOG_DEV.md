@@ -118,3 +118,94 @@
   - feedback state before final question
   - feedback state at final question
 - Assets are documentation references only and must not be copied directly into production frontend code.
+
+### TASK 038
+
+- 实现 `frontend/src/pages/StudyWorkbenchPage.tsx` 的 P1 主动学习流
+- 页面状态重构为真实训练流：
+  - `loading`
+  - `answering`
+  - `submitted_not_final`
+  - `submitted_final`
+  - `completed`
+- 绑定真实前端 API：
+  - `getDocumentById`
+  - `getLearningUnits`
+  - `generateLearningUnits`
+  - `getQuestions`
+  - `generateQuestions`
+  - `submitAnswer`
+  - `getWeaknessDetail`
+- 单元与题目行为调整：
+  - 当前单元优先绑定当前 `documentId`
+  - 单元无数据时自动尝试生成学习单元
+  - 当前单元无题目时自动尝试生成检查题
+  - 按当前单元题目列表推进本轮进度，不再只显示第一题
+- 答题前状态：
+  - 显示当前学习单元、本轮进度、题目、回答输入框、提交答案按钮
+  - 未输入答案时主按钮禁用并给出提示
+  - 不展示反馈、原文依据、未掌握点、下一题
+- 提交后非最后一题状态：
+  - 显示只读”你的回答”
+  - 显示系统反馈
+  - 显示 `source_refs` 的 `page / chunkId / excerpt`
+  - 显示新增未掌握点或明确空状态
+  - 主按钮为”下一题”
+- 提交后最后一题状态：
+  - 主按钮切换为”完成本轮”
+  - 同时提供”返回学习地图””查看复习队列”入口
+  - 点击”完成本轮”后回到 `/analysis/:documentId`
+- 补齐边界与失败状态：
+  - 没有学习单元
+  - 没有题目
+  - 学习单元加载失败
+  - 题目加载失败
+  - 提交失败
+  - `source_refs` 为空
+  - `weakness item` 为空或详情加载失败
+- 本轮未做：
+  - 未改 backend
+  - 未改数据库 schema
+  - 未接 DeepSeek / LLM / OCR / 向量搜索 / RAG / 多文档 / FSRS
+  - 未新增学习记录页面
+
+### TASK 039
+
+- 完成 PRD 与学习流程文档同步（docs-only）
+- 更新 `docs/PRD.md`：
+  - 更新产品主流程：资料中心 → 学习地图 → 学习工作台 → 复习队列
+  - 新增页面职责边界（资料中心、学习地图、学习工作台、复习队列、设置）
+  - 新增资料中心职责说明
+  - 新增学习地图职责说明（单元导学、重难点、易错点、原文范围）
+  - 新增 StudyWorkbenchPage 聚焦与不展示内容说明
+  - 新增未掌握点与复习队列生成条件
+  - 新增单元完成逻辑（继续下一单元、查看未掌握点、返回学习地图）
+  - 新增全资料完成逻辑（学习完成页、有无未掌握点的不同引导）
+  - 更新页面定义（资料中心、学习地图、学习工作台、复习队列）
+  - 更新下一阶段优先级任务顺序
+  - 更新成功标准（加入页面职责边界、学习地图承载导学、全资料完成页）
+- 更新 `docs/FRONTEND_SPEC.md`：
+  - 更新路由说明（资料中心、学习地图、学习工作台、复习队列）
+  - 更新页面要求（资料中心、学习地图、StudyWorkbenchPage）
+  - 新增单元完成逻辑与全资料完成逻辑
+  - 更新题型规划（四类题型目标，P1 真实链路以短答 / 回忆题为主）
+  - 更新下一阶段前端任务顺序
+- 更新 `docs/DESIGN.md`：
+  - 更新页面结构（资料中心、学习地图、学习工作台、复习队列）
+  - 新增页面视觉原则（资料中心不像后台、学习地图承载导学、学习工作台专注答题）
+  - 新增页面职责层级
+  - 更新 StudyWorkbenchPage 聚焦与不展示内容说明
+- 更新 `docs/DEV_PLAN.md`：
+  - 更新下一阶段优先级任务顺序（先修正 StudyWorkbenchPage → 完善学习地图 → 单元完成页 → 全资料完成页 → 多题型和 LLM）
+  - 更新 P1 拆解任务（加入学习地图导学、单元完成页、全资料完成页、页面职责边界）
+- 更新 `docs/DECISIONS.md`：
+  - 追加决策：学习流程分为四个明确页面
+  - 追加决策：单元导学属于学习地图，不属于学习工作台
+  - 追加决策：最后单元完成后进入全资料完成页，不自动进入复习队列
+  - 追加决策：四类题型是目标规划，P1 真实链路仍以短答 / 回忆题为主
+- 本次仅修改文档
+- 未修改 `backend/app`
+- 未修改 `frontend/src`
+- 未修改数据库 schema
+- 未新增依赖
+- 未提交 commit

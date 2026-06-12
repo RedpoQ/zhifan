@@ -124,3 +124,77 @@ Scope 可组合使用：
   - no product code changed
 - Risks / Follow-up:
   - Codex 5.4 should use these assets as references only, not copy Stitch HTML directly into production frontend code
+
+## 2026-06-11 — codex — frontend: implement StudyWorkbenchPage P1 active learning flow
+
+- Scope: `frontend`, `docs`
+- Files changed:
+  - `frontend/src/pages/StudyWorkbenchPage.tsx`
+  - `docs/AI_WORKLOG.md`
+  - `docs/CHANGELOG_DEV.md`
+- Behavior changed:
+  - rewrote `StudyWorkbenchPage` from a three-column information panel into a state-driven active learning flow bound to real `LearningUnit -> Question -> AnswerAttempt -> WeaknessItem` data
+  - added clear internal states for loading, answering, submitted-not-final, submitted-final, and completed redirect
+  - switched question handling from "only first question" to real per-unit question round progress with `下一题` and final-question `完成本轮`
+  - hid feedback, source refs, weakness output, and final actions before submission
+  - fetched weakness detail by `weaknessItemId` after submission and rendered readable source refs / weakness empty states
+  - added resilient empty/error handling for no unit, no question, question load failure, submit failure, source refs empty, and weakness empty
+- Docs updated:
+  - appended this worklog entry
+  - appended TASK 038 in development changelog
+- Validation:
+  - ran `Get-Location` → `D:\zhifan`
+  - ran `git status --short --branch` → `## main...origin/main`
+  - ran `cd D:\zhifan\frontend && npm run lint` → passed
+  - ran `cd D:\zhifan\frontend && npm run build` → passed
+- Risks / Follow-up:
+  - this round does not add LLM / DeepSeek / OCR / multi-document / RAG / FSRS
+  - completion currently returns to `/analysis/:documentId`; no separate learning-records page is introduced
+
+## 2026-06-12 — codex — docs: repair Codex Windows launch entry to restore Store update path
+
+- Scope: `docs`
+- Files changed:
+  - `docs/AI_WORKLOG.md`
+- Behavior changed:
+  - repaired the Start Menu `Codex.lnk` entry outside the repo so future launches resolve to the installed Microsoft Store app `OpenAI.Codex_2p2nqsd0c76g0!App` instead of the unpacked `Downloads\\codex-msix-repack` copy
+  - preserved the previous shortcut as `Codex-repack-backup.lnk` for rollback/reference
+- Docs updated:
+  - appended this worklog entry
+- Validation:
+  - ran `Get-Location` → `D:\\zhifan`
+  - ran `git status --short --branch` → `## main...origin/main`
+  - ran `Get-AppxPackage -Name '*Codex*'` → installed package `OpenAI.Codex_26.608.1337.0_x64__2p2nqsd0c76g0`
+  - ran `Get-Process codex` → current session is still the repack path, confirming the problem source before repair
+  - verified repaired shortcut target → `C:\\Windows\\explorer.exe shell:AppsFolder\\OpenAI.Codex_2p2nqsd0c76g0!App`
+  - verified backup exists → `C:\\Users\\20634\\AppData\\Roaming\\Microsoft\\Windows\\Start Menu\\Programs\\Codex-repack-backup.lnk`
+- Risks / Follow-up:
+  - the current running Codex session was not terminated to avoid interrupting active work; fully switching to the Store build requires closing this session and relaunching Codex from the repaired Start Menu entry
+  - if any taskbar or desktop shortcut still points to `Downloads\\codex-msix-repack`, it should be repaired or removed separately
+
+## 2026-06-12 — mimo — docs: sync PRD with latest learning flow decisions
+
+- Scope: `docs`
+- Files changed:
+  - `docs/PRD.md`
+  - `docs/FRONTEND_SPEC.md`
+  - `docs/DESIGN.md`
+  - `docs/DEV_PLAN.md`
+  - `docs/DECISIONS.md`
+  - `docs/CHANGELOG_DEV.md`
+  - `docs/AI_WORKLOG.md`
+- Behavior changed: none (docs-only)
+- Docs updated:
+  - PRD: updated product flow, added page responsibilities (资料中心、学习地图、学习工作台、复习队列), added 资料中心/学习地图/StudyWorkbenchPage responsibilities, added 未掌握点与复习队列 conditions, added 单元完成逻辑 and 全资料完成逻辑, updated page definitions and next-phase priority order, updated success criteria
+  - FRONTEND_SPEC: updated route descriptions, updated page requirements for 资料中心/学习地图/StudyWorkbenchPage, added 单元完成逻辑 and 全资料完成逻辑, updated 题型规划 (4 target types, P1 still short-answer/recall), updated next-phase frontend task order
+  - DESIGN: updated page structure, added visual principles (资料中心不像后台、学习地图承载导学、学习工作台专注答题), added page responsibility hierarchy, updated StudyWorkbenchPage focus constraints
+  - DEV_PLAN: updated next-phase priority order (StudyWorkbenchPage → 学习地图/单元导学 → 单元完成页 → 全资料完成页 → 多题型/LLM), updated P1 task breakdown
+  - DECISIONS: appended 4 decisions (学习流程分四个页面, 单元导学属于学习地图, 最后单元完成后进入全资料完成页, 四类题型是目标规划P1仍以短答为主)
+  - CHANGELOG_DEV: appended TASK 039 record
+- Validation:
+  - ran `Get-Location` → D:\zhifan
+  - ran `git status --short`
+  - docs-only change; no product code changed
+- Risks / Follow-up:
+  - next step: implement StudyWorkbenchPage visual and responsibility fixes based on these decisions
+  - question type renderer is reserved but not wired to real multi-type backend generation
