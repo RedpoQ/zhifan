@@ -286,3 +286,32 @@
   - `cd D:\zhifan\frontend && npm run lint` 通过
   - `cd D:\zhifan\frontend && npm run build` 通过
   - 使用隔离 headless Chrome 预览本地路由 `http://127.0.0.1:5173/study/doc_2c830f773aae414f94d8c6da434b843b`
+
+### TASK 042
+
+- 实现资料中心 / 上传页真实上传交互，并对齐 Stitch `document-center` 设计资产
+- 重点参考：
+  - `docs/design-assets/document-center/p1-upload-flow/01-upload-ready-state/code.html`
+  - `docs/design-assets/document-center/p1-upload-flow/01-upload-ready-state/screen.png`
+- 重写 `frontend/src/pages/UploadPage.tsx`：
+  - 资料中心页面改为 Stitch 风格的主内容区 + 右侧说明栏
+  - 最近资料改为真实读取 `GET /api/documents`
+  - 叠加当前上传中的临时状态卡：`上传中 / 解析中 / 解析失败 / 已解析`
+  - 上传成功后不再直接跳走，改为在页内提供“查看学习地图 / 开始学习”入口
+  - 点击最近资料按钮会保存当前 `documentId` 并跳转到 `/analysis/:documentId` 或 `/study/:documentId`
+- 重写 `frontend/src/components/workspace/UploadCard.tsx`：
+  - 点击选择文件后立即上传，不再要求二次点击“上传”
+  - 支持拖拽上传
+  - `accept` 改为 `application/pdf,.pdf`
+  - 增加拖拽高亮、上传中状态、非 PDF / 超限 / 后端失败提示
+- 调整壳层：
+  - `frontend/src/components/layout/TopNav.tsx` 改为 Stitch 参考中的搜索栏 + 右侧图标结构
+  - `frontend/src/components/layout/AppShell.tsx` 在 `/` 路由移除额外圆角包裹层，让资料中心页面结构更接近设计资产
+- 本次未做：
+  - 未改 backend
+  - 未改数据库 schema
+  - 未接 DeepSeek / LLM / OCR / 向量搜索 / RAG / 多文档 / FSRS
+  - 未新增 documents 全量管理页
+- 验证：
+  - `cd D:\zhifan\frontend && npm run lint` 通过
+  - `cd D:\zhifan\frontend && npm run build` 通过

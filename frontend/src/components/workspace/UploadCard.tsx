@@ -1,168 +1,204 @@
 import { useRef, useState } from 'react'
-import { FileText, Upload, XCircle, Loader2 } from 'lucide-react'
+import { Loader2, Plus, Upload, XCircle } from 'lucide-react'
 
-import { Button } from '@/components/ui/button'
 import { uploadDocument } from '@/lib/api'
 import type { UploadDocumentResponse } from '@/lib/api-types'
 
-type UploadStatus = 'idle' | 'uploading' | 'success' | 'error'
-
-const MAX_FILE_SIZE = 10 * 1024 * 1024 // 10MB
+const MAX_FILE_SIZE = 10 * 1024 * 1024
 
 type UploadCardProps = {
-  onUploadStart?: () => void
+  onUploadStart?: (payload: { fileName: string }) => void
   onUploadSuccess?: (result: UploadDocumentResponse) => void
+  onUploadError?: (payload: { fileName?: string; message: string }) => void
 }
 
-export function UploadCard({ onUploadStart, onUploadSuccess }: UploadCardProps) {
+type UploadStatus = 'idle' | 'uploading' | 'failed'
+
+export function UploadCard({ onUploadStart, onUploadSuccess, onUploadError }: UploadCardProps) {
   const fileInputRef = useRef<HTMLInputElement>(null)
 
-  const [selectedFile, setSelectedFile] = useState<File | null>(null)
-  const [title, setTitle] = useState('')
   const [status, setStatus] = useState<UploadStatus>('idle')
+  const [isDragActive, setIsDragActive] = useState(false)
+  const [activeFileName, setActiveFileName] = useState('')
   const [errorMessage, setErrorMessage] = useState('')
 
-  function handleFileChange(e: React.ChangeEvent<HTMLInputElement>) {
-    const file = e.target.files?.[0] ?? null
-    if (!file) return
-
-    if (!file.name.toLowerCase().endsWith('.pdf')) {
-      setStatus('error')
-      setErrorMessage('只支持 PDF 文件')
-      setSelectedFile(null)
-      return
-    }
-
-    if (file.size > MAX_FILE_SIZE) {
-      setStatus('error')
-      setErrorMessage('文件过大，当前最大支持 10MB')
-      setSelectedFile(null)
-      return
-    }
-
-    setSelectedFile(file)
-    setStatus('idle')
-    setErrorMessage('')
+  function openPicker() {
+    if (status === 'uploading') return
+    fileInputRef.current?.click()
   }
 
-  async function handleUpload() {
-    if (!selectedFile) return
-
-    setStatus('uploading')
-    setErrorMessage('')
-    onUploadStart?.()
-
-    try {
-      const response = await uploadDocument(selectedFile, title || undefined)
-      setStatus('success')
-      onUploadSuccess?.(response)
-    } catch (err) {
-      setStatus('error')
-      setErrorMessage(err instanceof Error ? err.message : '上传失败，请稍后重试')
-    }
-  }
-
-  function handleReset() {
-    setSelectedFile(null)
-    setTitle('')
-    setStatus('idle')
-    setErrorMessage('')
+  function resetInput() {
     if (fileInputRef.current) {
       fileInputRef.current.value = ''
     }
   }
 
-  // After successful upload, show a compact success bar instead of the full form
-  if (status === 'success') {
-    return (
-      <section className="rounded-[28px] border border-[var(--border)] bg-white p-6 shadow-[0_14px_32px_rgba(17,24,39,0.05)]">
-        <div className="flex items-center justify-between">
-          <p className="text-sm text-[var(--secondary)]">
-            文档已上传成功，可在下方查看解析状态。
-          </p>
-          <Button variant="secondary" onClick={handleReset}>
-            上传新文档
-          </Button>
-        </div>
-      </section>
-    )
+  async function startUpload(file: File) {
+    setStatus('uploading')
+    setActiveFileName(file.name)
+    setErrorMessage('')
+    onUploadStart?.({ fileName: file.name })
+
+    try {
+      const response = await uploadDocument(file)
+      setStatus('idle')
+      setActiveFileName('')
+      onUploadSuccess?.(response)
+      resetInput()
+    } catch (error) {
+      const message = error instanceof Error ? error.message : '上传失败，请稍后重试'
+      setStatus('failed')
+      setErrorMessage(message)
+      onUploadError?.({ fileName: file.name, message })
+      resetInput()
+    }
+  }
+
+  function validateAndUpload(file: File | null) {
+    if (!file) {
+      const message = '未选择文件'
+      setStatus('failed')
+      setErrorMessage(message)
+      onUploadError?.({ message })
+      return
+    }
+
+    if (!file.name.toLowerCase().endsWith('.pdf') || file.type && file.type !== 'application/pdf') {
+      const message = '只支持文本型 PDF 文件'
+      setStatus('failed')
+      setActiveFileName(file.name)
+      setErrorMessage(message)
+      onUploadError?.({ fileName: file.name, message })
+      resetInput()
+      return
+    }
+
+    if (file.size > MAX_FILE_SIZE) {
+      const message = '文件过大，当前最大支持 10MB'
+      setStatus('failed')
+      setActiveFileName(file.name)
+      setErrorMessage(message)
+      onUploadError?.({ fileName: file.name, message })
+      resetInput()
+      return
+    }
+
+    void startUpload(file)
+  }
+
+  function handleFileChange(event: React.ChangeEvent<HTMLInputElement>) {
+    validateAndUpload(event.target.files?.[0] ?? null)
+  }
+
+  function handleDragOver(event: React.DragEvent<HTMLDivElement>) {
+    event.preventDefault()
+    if (status === 'uploading') return
+    setIsDragActive(true)
+  }
+
+  function handleDragLeave(event: React.DragEvent<HTMLDivElement>) {
+    event.preventDefault()
+    setIsDragActive(false)
+  }
+
+  function handleDrop(event: React.DragEvent<HTMLDivElement>) {
+    event.preventDefault()
+    setIsDragActive(false)
+    if (status === 'uploading') return
+    validateAndUpload(event.dataTransfer.files?.[0] ?? null)
   }
 
   return (
-    <section className="rounded-[28px] border border-[var(--border)] bg-white p-6 shadow-[0_14px_32px_rgba(17,24,39,0.05)]">
-      <p className="text-lg font-semibold text-[var(--ink)]">上传资料</p>
-      <p className="mt-2 text-sm text-[var(--secondary)]">
-        当前版本只支持文本型 PDF。TXT / Markdown 属于后续可补充的低成本轻量输入候选，当前未开放；扫描版 PDF、OCR、复杂版式解析不进入第一版主路径。上传后会先进入资料分析，再进入学习工作台。
-      </p>
+    <section className="rounded-xl border border-[#e2e8f0] bg-white p-6 shadow-[0_4px_12px_rgba(0,0,0,0.03)]">
+      <div
+        role="button"
+        tabIndex={0}
+        onClick={openPicker}
+        onKeyDown={(event) => {
+          if (event.key === 'Enter' || event.key === ' ') {
+            event.preventDefault()
+            openPicker()
+          }
+        }}
+        onDragOver={handleDragOver}
+        onDragLeave={handleDragLeave}
+        onDrop={handleDrop}
+        className={[
+          'flex min-h-[308px] cursor-pointer flex-col items-center justify-center rounded-xl border-2 border-dashed px-6 py-10 text-center transition-colors',
+          status === 'uploading'
+            ? 'border-[#cbd5e1] bg-[#f8fafc]'
+            : isDragActive
+              ? 'border-[#1d4ed8] bg-[#dce1ff]/30'
+              : 'border-[#cbd5e1] bg-white hover:border-[#1d4ed8]',
+        ].join(' ')}
+        aria-disabled={status === 'uploading'}
+      >
+        <input
+          ref={fileInputRef}
+          type="file"
+          accept="application/pdf,.pdf"
+          onChange={handleFileChange}
+          className="hidden"
+          disabled={status === 'uploading'}
+        />
 
-      <div className="mt-5 space-y-4">
-        {/* 文件选择 */}
-        <div>
-          <input
-            ref={fileInputRef}
-            type="file"
-            accept=".pdf"
-            onChange={handleFileChange}
-            className="block w-full text-sm text-[var(--secondary)]
-              file:mr-4 file:rounded-full file:border-0 file:bg-[var(--surface-soft)] file:px-4 file:py-2 file:text-sm file:font-medium file:text-[var(--primary-dark)]
-              hover:file:bg-[var(--border-green)]"
-          />
-        </div>
-
-        {/* title 输入 */}
-        <div>
-          <input
-            type="text"
-            value={title}
-            onChange={(e) => setTitle(e.target.value)}
-            placeholder="文档标题（不填写则使用文件名）"
-            className="w-full rounded-2xl border border-[var(--border)] bg-[var(--surface-soft)] px-4 py-3 text-sm text-[var(--ink)] placeholder:text-[var(--muted)] focus:border-[var(--primary)] focus:outline-none"
-          />
-        </div>
-
-        {/* 上传按钮 */}
-        <div className="flex gap-3">
-          <Button onClick={handleUpload} disabled={!selectedFile || status === 'uploading'}>
-            {status === 'uploading' ? (
-              <>
-                <Loader2 className="mr-2 h-4 w-4 animate-spin" />
-                上传中...
-              </>
-            ) : (
-              <>
-                <Upload className="mr-2 h-4 w-4" />
-                上传
-              </>
-            )}
-          </Button>
-          {status === 'error' && (
-            <Button variant="secondary" onClick={handleReset}>
-              重新选择
-            </Button>
+        <div className="flex h-16 w-16 items-center justify-center rounded-full bg-[#dce1ff] text-[#0037b0]">
+          {status === 'uploading' ? (
+            <Loader2 className="h-8 w-8 animate-spin" />
+          ) : (
+            <Upload className="h-8 w-8" />
           )}
         </div>
+
+        <div className="mt-8">
+          <p className="text-[1.75rem] font-semibold tracking-[-0.01em] text-[#1a1b23] sm:text-[2rem]">
+            {status === 'uploading'
+              ? '正在上传并解析资料'
+              : '拖拽文本型 PDF 到这里，或点击选择文件'}
+          </p>
+          <p className="mt-3 text-sm leading-7 text-[#434655]">
+            {status === 'uploading'
+              ? `${activeFileName || '当前文件'} 上传后会立即进入现有文档解析链路。`
+              : '当前版本支持单个文本型 PDF，暂不支持 OCR、扫描版 PDF 或多文档合并。'}
+          </p>
+        </div>
+
+        <button
+          type="button"
+          onClick={(event) => {
+            event.stopPropagation()
+            openPicker()
+          }}
+          disabled={status === 'uploading'}
+          className="mt-8 inline-flex items-center gap-2 rounded-lg bg-[#0037b0] px-6 py-3 text-sm font-medium text-white transition-opacity hover:opacity-90 disabled:cursor-not-allowed disabled:opacity-60"
+        >
+          {status === 'uploading' ? (
+            <>
+              <Loader2 className="h-4 w-4 animate-spin" />
+              上传中
+            </>
+          ) : (
+            <>
+              <Plus className="h-4 w-4" />
+              选择文件
+            </>
+          )}
+        </button>
       </div>
 
-      {/* 错误提示 */}
-      {status === 'error' && errorMessage && (
-        <div className="mt-5 flex items-start gap-3 rounded-2xl border border-[var(--error-border)] bg-[var(--error-bg)] px-5 py-4">
-          <XCircle className="mt-0.5 h-5 w-5 shrink-0 text-[var(--error-text)]" />
-          <div>
-            <p className="text-sm font-medium text-[var(--error-text)]">上传失败</p>
-            <p className="mt-1 text-sm text-[var(--error-text)]">{errorMessage}</p>
-          </div>
+      {status === 'uploading' && (
+        <div className="mt-4 rounded-xl border border-[#e2e8f0] bg-[#f8fafc] px-4 py-3">
+          <p className="text-sm font-medium text-[#1a1b23]">{activeFileName}</p>
+          <p className="mt-1 text-xs text-[#5d6478]">正在调用现有上传接口，请稍候。</p>
         </div>
       )}
 
-      {/* 已选文件信息 */}
-      {selectedFile && status === 'idle' && (
-        <div className="mt-5 flex items-center gap-3 rounded-2xl border border-[var(--border)] bg-[var(--surface-soft)] px-5 py-3">
-          <FileText className="h-5 w-5 text-[var(--primary)]" />
-          <div className="min-w-0 flex-1">
-            <p className="truncate text-sm font-medium text-[var(--ink)]">{selectedFile.name}</p>
-            <p className="text-xs text-[var(--muted)]">
-              {(selectedFile.size / 1024 / 1024).toFixed(2)} MB
-            </p>
+      {status === 'failed' && errorMessage && (
+        <div className="mt-4 flex items-start gap-3 rounded-xl border border-[#f2b8a6] bg-[#ffdad6] px-4 py-3 text-[#93000a]">
+          <XCircle className="mt-0.5 h-5 w-5 shrink-0" />
+          <div>
+            <p className="text-sm font-semibold">上传失败</p>
+            <p className="mt-1 text-sm leading-6">{errorMessage}</p>
           </div>
         </div>
       )}

@@ -252,3 +252,32 @@ Scope 可组合使用：
 - Risks / Follow-up:
   - automated preview in this round verified the answering state visually; submitted states were aligned from the Stitch `code.html` / `screen.png` pairs and retained their state logic, but were not separately clicked through in browser automation
   - shell-level alignment is intentionally limited to the study route and sidebar/topnav styling; no broader app-shell refactor was introduced
+
+## 2026-06-12 — codex — frontend: connect document center upload flow to real API and Stitch shell
+
+- Scope: `frontend`, `docs`, `design`
+- Files changed:
+  - `frontend/src/pages/UploadPage.tsx`
+  - `frontend/src/components/workspace/UploadCard.tsx`
+  - `frontend/src/components/layout/TopNav.tsx`
+  - `frontend/src/components/layout/AppShell.tsx`
+  - `docs/AI_WORKLOG.md`
+  - `docs/CHANGELOG_DEV.md`
+- Behavior changed:
+  - rebuilt the document center page around the Stitch upload-flow asset instead of the old hero-plus-card layout
+  - made click-to-select and drag-and-drop upload both call the real `POST /api/documents/upload` API immediately after PDF selection
+  - stopped auto-redirecting after upload success so the page can show real `上传中 / 解析中 / 已解析 / 解析失败` states and let the user choose `查看学习地图` or `开始学习`
+  - loaded recent documents from the real `GET /api/documents` list API, while overlaying in-memory uploading and failed states for the current interaction
+  - preserved current document context by saving the uploaded `documentId` into `document-session` before route jumps
+  - aligned the non-study top shell to the Stitch search-header structure and removed the extra rounded content container on `/`
+- Docs updated:
+  - appended this worklog entry
+  - appended TASK 042 in development changelog
+- Validation:
+  - ran `Get-Location` → `D:\zhifan`
+  - ran `git status --short --branch` → `## main...origin/main`
+  - ran `cd D:\zhifan\frontend && npm run lint` → passed
+  - ran `cd D:\zhifan\frontend && npm run build` → passed
+- Risks / Follow-up:
+  - the backend upload route is effectively synchronous today, so `解析中` polling only serves as a light fallback path if the document status returns `processing`
+  - failed uploads cannot appear in the persisted recent-document list because the backend does not create a failed document record; the page therefore shows the failed item as an in-memory fallback card for the current upload attempt
