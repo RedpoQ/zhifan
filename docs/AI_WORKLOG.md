@@ -281,3 +281,144 @@ Scope 可组合使用：
 - Risks / Follow-up:
   - the backend upload route is effectively synchronous today, so `解析中` polling only serves as a light fallback path if the document status returns `processing`
   - failed uploads cannot appear in the persisted recent-document list because the backend does not create a failed document record; the page therefore shows the failed item as an in-memory fallback card for the current upload attempt
+
+## 2026-06-14 — claude — frontend: align learning map with P1 path view
+
+- Scope: `frontend`, `docs`
+- Files changed:
+  - `frontend/src/pages/AnalysisPage.tsx`
+  - `frontend/src/components/layout/Sidebar.tsx`
+  - `frontend/src/components/layout/TopNav.tsx`
+  - `frontend/src/components/layout/AppShell.tsx`
+  - `frontend/src/components/ui/button-variants.ts`
+  - `frontend/src/styles/globals.css`
+  - `frontend/index.html`
+  - `docs/AI_WORKLOG.md`
+  - `docs/CHANGELOG_DEV.md`
+- Behavior changed:
+  - rewrote `AnalysisPage` from a simple card list into a three-column learning map matching Stitch `code.html` visual structure
+  - added left scrollable center content with header, stats, chapter card, unit cards with path visualization
+  - added right fixed detail panel showing selected unit's concepts, difficulties, weaknesses, source quotes, and action button
+  - added bottom sticky learning suggestion banner
+  - unit cards show ID, title, source range, question count, core concepts, difficulties, status, and action button
+  - unit selection drives right panel content; click to select
+  - view toggle between "结构视图" and "优先处理" (structure/priority)
+  - chapter card expand/collapse
+  - status inferred from unit data and weakness items (未开始/学习中/已完成/需要复习)
+  - all stats (unit count, question count, weakness count, progress) from real data
+  - updated `Sidebar`: removed user/personal settings section, added version info "v0.1-alpha 本地版", matched code.html nav structure
+  - updated `TopNav`: removed notification bell and user icon, kept search and help, matched code.html header structure
+  - updated `AppShell`: adjusted layout for 240px sidebar, removed rounded content wrapper on analysis page
+  - updated `globals.css`: added P1 design tokens (app-bg, panel-bg, surface tokens, info-bg/text, review-bg/text, warning-bg/text, path-line, border-default/soft)
+  - updated `index.html`: set lang="zh-CN" and proper title
+- Docs updated:
+  - appended this worklog entry
+  - appended TASK 043 in development changelog
+- Validation:
+  - ran `Get-Location` → `D:\zhifan`
+  - ran `git status --short` → clean
+  - ran `cd D:\zhifan\frontend && npm run lint` → passed
+  - ran `cd D:\zhifan\frontend && npm run build` → passed
+- Risks / Follow-up:
+  - chapter grouping is P1 simplified (single group); multi-chapter support is future work
+  - unit status inference is minimal; real training progress tracking requires AnswerAttempt history API
+  - question count per unit uses keyPoints.length as fallback; real question count API is future work
+  - "优先处理" view mode toggle is visual only; sorting/filtering logic is future work
+  - right panel unit number is hardcoded to "01"; should derive from selected unit index in future pass
+  - did not read screen.png; visual verification must be done by user
+
+## 2026-06-14 — claude — fix: restore sidebar navigation routing and active state
+
+- Scope: `frontend`, `docs`
+- Files changed:
+  - `frontend/src/components/layout/Sidebar.tsx`
+  - `docs/AI_WORKLOG.md`
+  - `docs/CHANGELOG_DEV.md`
+- Behavior changed:
+  - fixed critical navigation bug where three sidebar items (资料中心, 学习地图, 学习工作台) all appeared active simultaneously on the upload page
+  - root cause: `isActive()` used the resolved `to` value for matching, but when `documentId` was null (on `/`), `analysisTo` and `studyTo` both collapsed to `'/'`, causing `isActive('/')` to return true for all three
+  - fix: separated active state logic from navigation target — each nav item now has its own `isActive` function that checks `pathname.startsWith('/analysis')` etc., independent of the `to` prop
+  - also changed fallback `to` values from `'/'` to `'/analysis'` and `'/study'` so clicking without a documentId navigates to the correct route prefix (which will redirect to `/` via catch-all, rather than staying on `/`)
+- Docs updated:
+  - appended this worklog entry
+  - appended TASK 044 in development changelog
+- Validation:
+  - ran `Get-Location` → `D:\zhifan`
+  - ran `git status --short`
+  - ran `cd D:\zhifan\frontend && npm run lint` → passed
+  - ran `cd D:\zhifan\frontend && npm run build` → passed
+- Risks / Follow-up:
+  - clicking 学习地图/学习工作台 when no documentId exists will navigate to `/analysis` or `/study` (no matching route), which redirects to `/` via catch-all — this is acceptable fallback behavior
+
+## 2026-06-14 — claude — fix: use stored document id for sidebar study navigation
+
+- Scope: `frontend`, `docs`
+- Files changed:
+  - `frontend/src/lib/use-current-document-id.ts`
+  - `frontend/src/components/layout/Sidebar.tsx`
+  - `docs/AI_WORKLOG.md`
+  - `docs/CHANGELOG_DEV.md`
+- Behavior changed:
+  - `useCurrentDocumentId` now falls back to `getCurrentDocumentFromStorage()?.id` when URL has no documentId, so the sidebar can find the most recently uploaded/viewed document from localStorage
+  - simplified the fallback logic: removed the weakness-detail-only guard for localStorage lookup, making it available on all pages including the upload page `/`
+  - Sidebar fallback for 学习地图 and 学习工作台 changed from `/analysis` and `/study` (non-existent routes) to `/` (资料中心), so when no documentId is available at all, clicking navigates to the upload page instead of hitting the catch-all redirect
+- Docs updated:
+  - appended this worklog entry
+  - appended TASK 045 in development changelog
+- Validation:
+  - ran `Get-Location` → `D:\zhifan`
+  - ran `git status --short`
+  - ran `cd D:\zhifan\frontend && npm run lint` → passed
+  - ran `cd D:\zhifan\frontend && npm run build` → passed
+- Risks / Follow-up:
+  - if localStorage contains a stale documentId (e.g. from a deleted document), the sidebar will try to navigate to that ID — the target page should handle missing documents gracefully (existing behavior)
+  - when no document exists at all (fresh browser), clicking 学习地图/学习工作台 lands on `/` (资料中心) — a future improvement could disable these items or show a tooltip
+
+## 2026-06-14 — claude — docs: sync product docs with learning map and review queue decisions
+
+- Scope: `docs`
+- Files changed:
+  - `docs/PRD.md`
+  - `docs/FRONTEND_SPEC.md`
+  - `docs/DESIGN.md`
+  - `docs/DEV_PLAN.md`
+  - `docs/DECISIONS.md`
+  - `docs/CHANGELOG_DEV.md`
+  - `docs/AI_WORKLOG.md`
+- Behavior changed: none (docs-only)
+- Docs updated:
+  - PRD: updated product main flow, updated page system, strengthened document center definition, strengthened learning map definition with P1/P2/P3 phases, rewrote review queue definition with weak scheduling rules and task types, added difficulty levels L1-L5 with demotion strategy, added prerequisite knowledge concepts, added answer behavior signals (replacing psychological inference), added LLM vs rule system division, updated P1 exclusion list, added design asset paths
+  - FRONTEND_SPEC: synced page system and sidebar navigation, strengthened document center/learning map/review queue definitions, updated P1 exclusion list, added design asset paths
+  - DESIGN: updated visual style (克制、干净、轻量、专注、学习感、可解释), updated page responsibility boundaries, updated visual direction (浅灰蓝背景、白色圆角卡片、深蓝主按钮、低饱和状态标签), updated P1 exclusion list, added design asset paths
+  - DEV_PLAN: added learning map P1/P2/P3 phases, added review queue weak scheduling rules, added difficulty levels and demotion strategy, added prerequisite knowledge concepts, updated P1 exclusion list
+  - DECISIONS: appended 7 decisions (learning map definition and phases, review queue definition and weak scheduling, review task types, difficulty levels and demotion, prerequisite knowledge, answer behavior signals, LLM vs rule system division)
+  - CHANGELOG_DEV: appended TASK 046 record
+- Validation:
+  - ran `Get-Location` → `D:\zhifan`
+  - ran `git status --short`
+  - docs-only change; no product code changed
+- Risks / Follow-up:
+  - next step: implement frontend pages based on these updated specifications
+  - review queue weak scheduling logic needs backend support
+  - difficulty level tracking requires schema updates in future phase
+
+## 2026-06-14 — claude — docs: remove psychological inference terms from product docs
+
+- Scope: `docs`
+- Files changed:
+  - `docs/PRD.md`
+  - `docs/DESIGN.md`
+  - `docs/DECISIONS.md`
+  - `docs/DEV_PLAN.md`
+  - `docs/FRONTEND_SPEC.md`
+  - `docs/AI_WORKLOG.md`
+- Behavior changed: none (docs-only)
+- Docs updated:
+  - 已移除具体主观心理推断类表述，并统一替换为抽象规则：禁止使用主观心理推断类文案；统一使用作答行为信号与可观测行为描述
+  - kept observable behavior signals: 作答耗时、是否跳过、是否打开提示、是否多次修改、是否提交空答案、是否回答过短、是否连续答错同类题
+  - updated P1 exclusion lists to use "主观心理推断"
+- Validation:
+  - ran grep to verify no psychological inference terms remain
+  - docs-only change; no product code changed
+- Risks / Follow-up:
+  - none

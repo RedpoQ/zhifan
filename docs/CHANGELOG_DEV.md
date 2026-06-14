@@ -297,10 +297,10 @@
   - 资料中心页面改为 Stitch 风格的主内容区 + 右侧说明栏
   - 最近资料改为真实读取 `GET /api/documents`
   - 叠加当前上传中的临时状态卡：`上传中 / 解析中 / 解析失败 / 已解析`
-  - 上传成功后不再直接跳走，改为在页内提供“查看学习地图 / 开始学习”入口
+  - 上传成功后不再直接跳走，改为在页内提供”查看学习地图 / 开始学习”入口
   - 点击最近资料按钮会保存当前 `documentId` 并跳转到 `/analysis/:documentId` 或 `/study/:documentId`
 - 重写 `frontend/src/components/workspace/UploadCard.tsx`：
-  - 点击选择文件后立即上传，不再要求二次点击“上传”
+  - 点击选择文件后立即上传，不再要求二次点击”上传”
   - 支持拖拽上传
   - `accept` 改为 `application/pdf,.pdf`
   - 增加拖拽高亮、上传中状态、非 PDF / 超限 / 后端失败提示
@@ -315,3 +315,140 @@
 - 验证：
   - `cd D:\zhifan\frontend && npm run lint` 通过
   - `cd D:\zhifan\frontend && npm run build` 通过
+
+### TASK 043
+
+- 实现学习地图 P1 页面，对齐 Stitch `learning-map/p1-path-view` 设计资产
+- 重点参考：
+  - `docs/design-assets/learning-map/p1-path-view/01-structure-view/code.html`
+  - `docs/design-assets/learning-map/p1-path-view/01-structure-view/DESIGN.md`
+- 重写 `frontend/src/pages/AnalysisPage.tsx`：
+  - 整体改为三栏布局：左侧可滚动中心内容 + 右侧固定 360px 详情面板
+  - 顶部：学习地图标题、资料标题、已解析状态、描述
+  - 统计区：学习单元数、基础题数、未掌握点数、整体进度
+  - 视图切换：结构视图 / 优先处理
+  - 章节折叠卡片：显示标题、单元数、章节进度条
+  - 学习单元卡片：序号、标题、来源页码、题目数、核心概念、重难点、状态、操作按钮
+  - 单元状态：未开始 / 学习中 / 已完成 / 需要复习（从真实数据推断）
+  - 路径可视化：垂直连接线 + 状态圆点 + 选中高亮
+  - 选中单元蓝色左边框 + 光晕效果
+  - 右侧详情面板：选中单元信息、题目进度、来源位置、核心概念标签、重难点列表、易错点、原文片段、主操作按钮
+  - 底部固定学习建议栏
+- 更新 `Sidebar.tsx`：
+  - 移除用户 / 个人设置区域
+  - 底部改为版本信息 “v0.1-alpha 本地版”
+  - 品牌区保持 “知返 / Zhifan Professional Learning”
+- 更新 `TopNav.tsx`：
+  - 移除通知铃铛和个人设置图标
+  - 保留搜索框（placeholder “搜索当前资料”）和帮助按钮
+  - 添加 “Z” 头像按钮
+- 更新 `AppShell.tsx`：
+  - 侧栏宽度从 w-64 调整为 w-60 (240px)
+  - 学习地图页面不使用圆角内容包裹
+- 更新 `globals.css`：
+  - 新增 P1 设计 token：app-bg, panel-bg, surface 系列, info-bg/text, review-bg/text, warning-bg/text, path-line, border-default/soft
+  - 主色从 #0037b0 更新为 #002899
+- 更新 `index.html`：lang=”zh-CN”，title “知返 - Zhifan Professional Learning”
+- 数据来源：
+  - document metadata: `getDocumentById`
+  - learning units: `getLearningUnits` / `generateLearningUnits`
+  - weakness items: `getWeaknessItems`
+- 使用 fallback 的字段：
+  - 题目数量：使用 keyPoints.length 作为近似值（后端无单独题目计数 API）
+  - 单元状态：基于 status 字段和 weakness items 推断（后端无训练进度 API）
+  - 整体进度：基于已完成单元数 / 总单元数计算
+  - 易错点：从 weakness items 的 missingPoint / errorReason / concept 展示
+  - 优先处理视图：仅切换 UI 状态，排序逻辑待后续实现
+- P1 隐藏项确认：
+  - 左侧导航只保留：资料中心、学习地图、学习工作台、复习队列、设置
+  - 不显示：学习记录、用户个人设置、通知中心、账号管理
+  - 不出现学习工作台元素（提交答案、下一题、完成本轮等）
+- 本次未做：
+  - 未改 backend
+  - 未改数据库 schema
+  - 未接 DeepSeek / LLM / OCR / 向量搜索 / RAG / 多文档 / FSRS
+  - 未实现多章节分组（P1 单组）
+  - 未实现优先处理排序逻辑
+- 验证：
+  - `cd D:\zhifan\frontend && npm run lint` 通过
+  - `cd D:\zhifan\frontend && npm run build` 通过
+
+### TASK 044
+
+- 修复左侧导航多项同时高亮的全局导航 bug
+- 根因：`Sidebar.tsx` 的 `isActive()` 函数使用解析后的 `to` 值做匹配，但当 `documentId` 为 `null` 时（资料中心页面），`analysisTo` 和 `studyTo` 都回退到 `'/'`，导致三个导航项同时命中 `isActive('/')`
+- 修复：将 active 状态判断与导航目标解耦，每个导航项使用独立的 `isActive` 函数检查 `pathname.startsWith('/analysis')` 等前缀
+- 同时将无 documentId 时的 fallback `to` 值从 `'/'` 改为 `'/analysis'` 和 `'/study'`
+- 仅修改 `frontend/src/components/layout/Sidebar.tsx`
+- 未改 backend、未改数据库、未改设计资产
+- 验证：
+  - `cd D:\zhifan\frontend && npm run lint` 通过
+  - `cd D:\zhifan\frontend && npm run build` 通过
+
+### TASK 045
+
+- 修复左侧导航「学习工作台」「学习地图」在资料中心页点击无效的问题
+- 根因：`useCurrentDocumentId()` 在资料中心 `/` 页面只从 URL 提取 documentId，URL 无 documentId 时返回 null；Sidebar 将 null fallback 为 `/study` 和 `/analysis`，这两个路由不存在，命中 catch-all 重定向回 `/`
+- 修复 `use-current-document-id.ts`：
+  - URL 无 documentId 时回退到 `getCurrentDocumentFromStorage()?.id`
+  - 移除 localStorage 回退仅限 weakness detail 页面的限制，改为全局可用
+- 修复 `Sidebar.tsx`：
+  - 无 documentId 时 fallback 从 `/analysis` 和 `/study` 改为 `/`（资料中心）
+  - 避免跳转到不存在的路由
+- 修改文件：`frontend/src/lib/use-current-document-id.ts`、`frontend/src/components/layout/Sidebar.tsx`
+- 未改 backend、未改数据库、未改设计资产
+- 验证：
+  - `cd D:\zhifan\frontend && npm run lint` 通过
+  - `cd D:\zhifan\frontend && npm run build` 通过
+
+### TASK 046
+
+- 完成产品文档与开发文档同步更新（docs-only）
+- 更新 `docs/PRD.md`：
+  - 更新产品主线：从"上传资料 → 生成题目 → 用户答题 → 错题进入复习"更新为"用户上传资料后，系统将资料拆分为学习单元，在学习地图中展示结构路径与学习状态；用户在学习工作台中进行主动回忆训练，系统根据未掌握点、前置缺口和难度层级生成可解释的复习队列，引导用户按合理难度曲线补齐知识缺口"
+  - 更新页面体系：资料中心、学习地图、学习工作台、复习队列、设置
+  - 强化资料中心定义：学习资料进入主动学习闭环的入口
+  - 强化学习地图定义：章节分组结构 + 学习单元路径 + 核心概念摘要 + 重难点摘要 + 学习状态 + 优先处理提示 + 训练入口
+  - 新增学习地图 P1/P2/P3 分期
+  - 重写复习队列定义：基于未掌握点、前置缺口、难度层级和学习进度生成的优先处理队列
+  - 新增复习队列 P1 弱调度规则
+  - 新增复习任务类型：补前置、重学概念、纠正误区、重新练习、间隔复习
+  - 新增难度层级与降阶策略：L1-L5
+  - 新增前置知识 / 阻塞后续概念
+  - 新增作答行为信号（替代心理推断）
+  - 新增 LLM 与规则系统分工
+  - 更新 P1 不做范围
+  - 新增设计资产路径
+- 更新 `docs/FRONTEND_SPEC.md`：
+  - 同步页面体系和左侧导航
+  - 强化资料中心定义
+  - 强化学习地图定义
+  - 强化复习队列定义（含弱调度规则、任务类型）
+  - 更新 P1 不做范围
+  - 新增设计资产路径
+- 更新 `docs/DESIGN.md`：
+  - 更新视觉风格：克制、干净、轻量、专注、学习感、可解释
+  - 更新页面职责边界
+  - 更新视觉方向：浅灰蓝背景、白色圆角卡片、深蓝主按钮、低饱和状态标签
+  - 更新 P1 不做范围
+  - 新增设计资产路径
+- 更新 `docs/DEV_PLAN.md`：
+  - 新增学习地图 P1/P2/P3 分期
+  - 新增复习队列 P1 弱调度规则
+  - 新增难度层级与降阶策略
+  - 新增前置知识 / 阻塞后续
+  - 更新 P1 不做范围
+- 更新 `docs/DECISIONS.md`：
+  - 新增决策：学习地图定义与分期
+  - 新增决策：复习队列定义与弱调度规则
+  - 新增决策：复习任务类型
+  - 新增决策：难度层级与降阶策略
+  - 新增决策：前置知识与阻塞后续
+  - 新增决策：作答行为信号替代心理推断
+  - 新增决策：LLM 与规则系统分工
+- 本次仅修改文档
+- 未修改 `backend/app`
+- 未修改 `frontend/src`
+- 未修改数据库 schema
+- 未新增依赖
+- 未提交 commit
