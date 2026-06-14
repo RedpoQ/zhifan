@@ -1,60 +1,134 @@
 @import "tailwindcss";
 
 @theme {
+  /* Legacy tokens (kept for other pages) */
   --color-paper: #faf8ff;
   --color-surface-soft: #f3f6fb;
-  --color-primary: #0037b0;
   --color-primary-dark: #0039b5;
-  --color-ink: #111827;
-  --color-secondary: #5b5f61;
+  --color-ink: #141b2b;
   --color-muted: #6b7280;
-  --color-border: #c4c5d7;
-  --color-border-strong: #d4ddeb;
   --color-border-green: #dce1ff;
   --color-track: #e2e1ed;
-  --color-success-bg: #ecfdf5;
   --color-success-border: #99f6e4;
-  --color-success-text: #0f766e;
   --color-success-chip-bg: #ccfbf1;
-  --color-error-bg: #ffdad6;
-  --color-error-border: #f2b8a6;
-  --color-error-text: #93000a;
   --color-error-chip-bg: #ffede9;
   --color-citation-bg: #f3f2fe;
   --color-citation-text: #0037b0;
   --color-question-bg: #f3f2fe;
   --color-wash: rgba(250, 248, 255, 0.92);
+
+  /* P1 Design System — from code.html / DESIGN.md */
+  --color-app-bg: #F6F8FC;
+  --color-panel-bg: #FFFFFF;
+  --color-surface: #f9f9ff;
+  --color-surface-container: #e9edff;
+  --color-surface-container-low: #f1f3ff;
+  --color-surface-container-high: #e1e8fd;
+  --color-surface-container-highest: #dce2f7;
+  --color-primary: #002899;
+  --color-on-primary: #ffffff;
+  --color-primary-fixed: #dde1ff;
+  --color-on-primary-fixed: #001256;
+  --color-on-primary-fixed-variant: #0034bf;
+  --color-secondary: #585e6c;
+  --color-on-surface: #141b2b;
+  --color-on-surface-variant: #444655;
+  --color-secondary-container: #dce2f3;
+  --color-outline: #747686;
+  --color-outline-variant: #c4c5d7;
+  --color-border-default: #D8E0EE;
+  --color-border-soft: #E5EAF3;
+  --color-border: #D8E0EE;
+  --color-border-strong: #c4c5d7;
+  --color-success-bg: #DCFCE7;
+  --color-success-text: #166534;
+  --color-info-bg: #DBEAFE;
+  --color-info-text: #1D4ED8;
+  --color-review-bg: #FFEDD5;
+  --color-review-text: #C2410C;
+  --color-warning-bg: #FEF3C7;
+  --color-warning-text: #B45309;
+  --color-error-bg: #ffdad6;
+  --color-error-border: #f2b8a6;
+  --color-error-text: #93000a;
+  --color-path-line: #CBD5E1;
+  --color-surface-tint: #2c50da;
+  --color-inverse-surface: #293040;
+  --color-inverse-on-surface: #edf0ff;
+
+  /* Review Queue P1 tokens */
+  --color-brand-blue: #0F3CC9;
+  --color-brand-blue-hover: #0B2FA3;
+  --color-brand-blue-soft: #E8EEFF;
+  --color-brand-border: #C9D6FF;
 }
 
 @layer base {
   :root {
+    /* Legacy vars (kept for other pages) */
     --paper: #faf8ff;
     --surface-soft: #f3f6fb;
-    --primary: #0037b0;
     --primary-dark: #0039b5;
-    --ink: #111827;
-    --secondary: #5b5f61;
+    --ink: #141b2b;
+    --secondary: #585e6c;
     --muted: #6b7280;
-    --border: #c4c5d7;
-    --border-strong: #d4ddeb;
     --border-green: #dce1ff;
     --track: #e2e1ed;
-    --success-bg: #ecfdf5;
     --success-border: #99f6e4;
-    --success-text: #0f766e;
     --success-chip-bg: #ccfbf1;
-    --error-bg: #ffdad6;
-    --error-border: #f2b8a6;
-    --error-text: #93000a;
     --error-chip-bg: #ffede9;
     --citation-bg: #f3f2fe;
     --citation-text: #0037b0;
     --question-bg: #f3f2fe;
     --wash: rgba(250, 248, 255, 0.92);
+
+    /* P1 Design System vars */
+    --app-bg: #F6F8FC;
+    --panel-bg: #FFFFFF;
+    --surface: #f9f9ff;
+    --surface-container: #e9edff;
+    --surface-container-low: #f1f3ff;
+    --surface-container-high: #e1e8fd;
+    --surface-container-highest: #dce2f7;
+    --primary: #002899;
+    --on-primary: #ffffff;
+    --primary-fixed: #dde1ff;
+    --on-primary-fixed: #001256;
+    --on-primary-fixed-variant: #0034bf;
+    --on-surface: #141b2b;
+    --on-surface-variant: #444655;
+    --secondary-container: #dce2f3;
+    --outline: #747686;
+    --outline-variant: #c4c5d7;
+    --border: #D8E0EE;
+    --border-strong: #c4c5d7;
+    --border-default: #D8E0EE;
+    --border-soft: #E5EAF3;
+    --success-bg: #DCFCE7;
+    --success-text: #166534;
+    --info-bg: #DBEAFE;
+    --info-text: #1D4ED8;
+    --review-bg: #FFEDD5;
+    --review-text: #C2410C;
+    --warning-bg: #FEF3C7;
+    --warning-text: #B45309;
+    --error-bg: #ffdad6;
+    --error-border: #f2b8a6;
+    --error-text: #93000a;
+    --path-line: #CBD5E1;
+    --surface-tint: #2c50da;
+    --inverse-surface: #293040;
+    --inverse-on-surface: #edf0ff;
+
+    /* Review Queue P1 tokens */
+    --brand-blue: #0F3CC9;
+    --brand-blue-hover: #0B2FA3;
+    --brand-blue-soft: #E8EEFF;
+    --brand-border: #C9D6FF;
   }
 
   html {
-    background: var(--paper);
+    background: var(--app-bg);
   }
 
   * {
@@ -64,8 +138,8 @@
   body {
     margin: 0;
     min-width: 320px;
-    background: var(--paper);
-    color: var(--ink);
+    background: var(--app-bg);
+    color: var(--on-surface);
     font-family:
       "PingFang SC", "Microsoft YaHei", "Noto Sans CJK SC", "Segoe UI", system-ui,
       sans-serif;

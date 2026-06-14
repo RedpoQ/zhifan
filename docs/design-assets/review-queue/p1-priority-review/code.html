@@ -1,0 +1,989 @@
+<!doctype html>
+
+<html class="light" lang="zh-CN">
+  <head>
+    <meta charset="utf-8" />
+    <meta content="width=device-width, initial-scale=1.0" name="viewport" />
+    <title>复习队列 - 知返</title>
+    <script src="https://cdn.tailwindcss.com?plugins=forms,container-queries"></script>
+    <link
+      href="https://fonts.googleapis.com/css2?family=Material+Symbols+Outlined:wght,FILL@100..700,0..1&amp;display=swap"
+      rel="stylesheet"
+    />
+    <link
+      href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&amp;family=Hanken+Grotesk:wght@600;700;800&amp;family=JetBrains+Mono:wght@500;600&amp;display=swap"
+      rel="stylesheet"
+    />
+    <script id="tailwind-config">
+      tailwind.config = {
+        darkMode: "class",
+        theme: {
+          extend: {
+            colors: {
+              "danger-rose": "#F43F5E",
+              "primary-fixed-dim": "#bec6e0",
+              "on-primary-fixed": "#131b2e",
+              "on-tertiary-fixed-variant": "#574425",
+              "primary-fixed": "#dae2fd",
+              background: "#f8f9ff",
+              "on-background": "#0b1c30",
+              "surface-dim": "#cbdbf5",
+              "error-container": "#ffdad6",
+              "secondary-container": "#2170e4",
+              "inverse-on-surface": "#eaf1ff",
+              primary: "#000000",
+              "on-secondary-fixed-variant": "#004395",
+              "surface-container-high": "#dce9ff",
+              "on-tertiary-container": "#98805d",
+              "inverse-surface": "#213145",
+              surface: "#f8f9ff",
+              "on-secondary": "#ffffff",
+              "secondary-fixed-dim": "#adc6ff",
+              "on-error": "#ffffff",
+              "on-surface-variant": "#45464d",
+              "secondary-fixed": "#d8e2ff",
+              tertiary: "#000000",
+              "surface-container-low": "#eff4ff",
+              "primary-container": "#131b2e",
+              "surface-bright": "#f8f9ff",
+              "on-error-container": "#93000a",
+              error: "#ba1a1a",
+              "surface-muted": "#F8FAFC",
+              "on-primary-fixed-variant": "#3f465c",
+              "on-primary-container": "#7c839b",
+              "on-primary": "#ffffff",
+              outline: "#76777d",
+              "surface-container-highest": "#d3e4fe",
+              "on-tertiary-fixed": "#271901",
+              "on-surface": "#0b1c30",
+              "on-secondary-fixed": "#001a42",
+              "tertiary-fixed": "#fcdeb5",
+              secondary: "#0058be",
+              "tertiary-container": "#271901",
+              "on-tertiary": "#ffffff",
+              "inverse-primary": "#bec6e0",
+              "tertiary-fixed-dim": "#dec29a",
+              "surface-tint": "#565e74",
+              "success-emerald": "#10B981",
+              "surface-variant": "#d3e4fe",
+              "on-secondary-container": "#fefcff",
+              "outline-variant": "#c6c6cd",
+              "surface-container": "#e5eeff",
+              "border-subtle": "#E2E8F0",
+              "surface-container-lowest": "#ffffff",
+
+              // Custom brand colors based on guidelines
+              "brand-blue": "#0F3CC9",
+              "brand-blue-hover": "#0B2FA3",
+              "brand-blue-soft": "#E8EEFF",
+              "brand-border": "#C9D6FF",
+              "brand-bg": "#F6F8FC",
+              "brand-panel": "#FFFFFF",
+              "text-primary": "#111827",
+              "text-secondary": "#4B5563",
+              "text-muted": "#6B7280",
+            },
+            borderRadius: {
+              DEFAULT: "0.125rem",
+              lg: "0.25rem",
+              xl: "0.5rem",
+              full: "0.75rem",
+              card: "16px",
+              badge: "999px",
+            },
+            spacing: {
+              "stack-lg": "32px",
+              "stack-sm": "8px",
+              "margin-desktop": "2.5rem",
+              "stack-md": "16px",
+              "margin-mobile": "1rem",
+              unit: "4px",
+              gutter: "1.5rem",
+            },
+            fontFamily: {
+              "body-lg": ["Inter", "sans-serif"],
+              "headline-lg-mobile": ["Hanken Grotesk", "sans-serif"],
+              "display-lg": ["Hanken Grotesk", "sans-serif"],
+              "headline-lg": ["Hanken Grotesk", "sans-serif"],
+              "body-md": ["Inter", "sans-serif"],
+              "title-md": ["Hanken Grotesk", "sans-serif"],
+              "label-sm": ["JetBrains Mono", "monospace"],
+            },
+            fontSize: {
+              "body-lg": ["16px", { lineHeight: "24px", fontWeight: "400" }],
+              "headline-lg-mobile": [
+                "24px",
+                { lineHeight: "32px", fontWeight: "600" },
+              ],
+              "display-lg": [
+                "48px",
+                {
+                  lineHeight: "56px",
+                  letterSpacing: "-0.02em",
+                  fontWeight: "700",
+                },
+              ],
+              "headline-lg": [
+                "32px",
+                {
+                  lineHeight: "40px",
+                  letterSpacing: "-0.01em",
+                  fontWeight: "600",
+                },
+              ],
+              "body-md": ["14px", { lineHeight: "20px", fontWeight: "400" }],
+              "title-md": ["20px", { lineHeight: "28px", fontWeight: "600" }],
+              "label-sm": [
+                "12px",
+                {
+                  lineHeight: "16px",
+                  letterSpacing: "0.05em",
+                  fontWeight: "500",
+                },
+              ],
+            },
+            boxShadow: {
+              card: "0 12px 30px rgba(15, 23, 42, 0.04)",
+              active: "0 0 0 1px #0F3CC9, 0 4px 12px rgba(15, 60, 201, 0.08)",
+            },
+          },
+        },
+      };
+    </script>
+    <style>
+      body {
+        background-color: #f6f8fc;
+      }
+      /* Scrollbar styling for a cleaner look */
+      ::-webkit-scrollbar {
+        width: 6px;
+        height: 6px;
+      }
+      ::-webkit-scrollbar-track {
+        background: transparent;
+      }
+      ::-webkit-scrollbar-thumb {
+        background: #e2e8f0;
+        border-radius: 3px;
+      }
+      ::-webkit-scrollbar-thumb:hover {
+        background: #cbd5e1;
+      }
+
+      .nav-item.active {
+        background-color: #e8eeff;
+        color: #0f3cc9;
+        font-weight: 600;
+      }
+      .nav-item.active .material-symbols-outlined {
+        color: #0f3cc9;
+      }
+      .nav-item.active::before {
+        content: "";
+        position: absolute;
+        left: 0;
+        top: 50%;
+        transform: translateY(-50%);
+        height: 20px;
+        width: 3px;
+        background-color: #0f3cc9;
+        border-radius: 0 4px 4px 0;
+      }
+
+      .tag-red {
+        color: #b91c1c;
+        background-color: #fee2e2;
+        border: 1px solid #fecaca;
+      }
+      .tag-orange {
+        color: #c2410c;
+        background-color: #ffedd5;
+        border: 1px solid #fdba74;
+      }
+      .tag-blue {
+        color: #1d4ed8;
+        background-color: #dbeafe;
+        border: 1px solid #bfdbfe;
+      }
+      .tag-indigo {
+        color: #4338ca;
+        background-color: #e0e7ff;
+        border: 1px solid #c7d2fe;
+      }
+      .tag-green {
+        color: #166534;
+        background-color: #dcfce7;
+        border: 1px solid #bbf7d0;
+      }
+      .tag-neutral {
+        color: #475569;
+        background-color: #f1f5f9;
+        border: 1px solid #cbd5e1;
+      }
+    </style>
+  </head>
+  <body
+    class="text-text-primary font-body-md antialiased overflow-hidden flex h-screen w-full"
+  >
+    <!-- SideNavBar -->
+    <aside
+      class="w-64 h-screen fixed left-0 top-0 border-r border-border-subtle bg-brand-panel flex flex-col py-6 z-50"
+    >
+      <div class="px-6 mb-8 flex items-center gap-3">
+        <div
+          class="w-8 h-8 rounded-lg bg-brand-blue flex items-center justify-center text-white font-bold text-lg"
+        >
+          <span
+            class="material-symbols-outlined text-[20px]"
+            style="font-variation-settings: &quot;FILL&quot; 1"
+            >widgets</span
+          >
+        </div>
+        <div>
+          <h1 class="font-title-md text-[18px] text-text-primary font-bold">
+            知返
+          </h1>
+          <p class="text-[12px] text-text-muted mt-0.5">主动学习空间</p>
+        </div>
+      </div>
+      <nav class="flex-1 flex flex-col gap-1 px-3">
+        <a
+          class="nav-item flex items-center gap-3 px-3 py-2.5 rounded-[12px] text-text-secondary hover:bg-surface-muted transition-colors relative"
+          href="#"
+        >
+          <span class="material-symbols-outlined text-[20px]">folder_open</span>
+          <span class="text-[14px]">资料中心</span>
+        </a>
+        <a
+          class="nav-item flex items-center gap-3 px-3 py-2.5 rounded-[12px] text-text-secondary hover:bg-surface-muted transition-colors relative"
+          href="#"
+        >
+          <span class="material-symbols-outlined text-[20px]">map</span>
+          <span class="text-[14px]">学习地图</span>
+        </a>
+        <a
+          class="nav-item flex items-center gap-3 px-3 py-2.5 rounded-[12px] text-text-secondary hover:bg-surface-muted transition-colors relative"
+          href="#"
+        >
+          <span class="material-symbols-outlined text-[20px]">dashboard</span>
+          <span class="text-[14px]">学习工作台</span>
+        </a>
+        <a
+          class="nav-item active flex items-center gap-3 px-3 py-2.5 rounded-[12px] text-text-secondary hover:bg-surface-muted transition-colors relative"
+          href="#"
+        >
+          <span class="material-symbols-outlined text-[20px]"
+            >assignment_turned_in</span
+          >
+          <span class="text-[14px]">复习队列</span>
+        </a>
+        <div class="mt-auto">
+          <a
+            class="nav-item flex items-center gap-3 px-3 py-2.5 rounded-[12px] text-text-secondary hover:bg-surface-muted transition-colors relative"
+            href="#"
+          >
+            <span class="material-symbols-outlined text-[20px]">settings</span>
+            <span class="text-[14px]">设置</span>
+          </a>
+        </div>
+      </nav>
+      <div
+        class="px-6 mt-4 pt-4 border-t border-border-subtle flex flex-col gap-3"
+      >
+        <button
+          class="flex items-center gap-2 text-text-muted hover:text-text-primary transition-colors text-[13px]"
+        >
+          <span class="material-symbols-outlined text-[18px]">first_page</span>
+          收起侧边栏
+        </button>
+        <div class="text-[11px] text-text-muted/60">v0.1-alpha 本地版</div>
+      </div>
+    </aside>
+    <!-- TopNavBar -->
+    <header
+      class="h-[60px] fixed top-0 right-0 left-64 z-40 bg-brand-bg/80 backdrop-blur-md flex items-center justify-between px-8 border-b border-border-subtle/50"
+    >
+      <div class="flex-1 max-w-[480px]">
+        <div class="relative flex items-center">
+          <span
+            class="material-symbols-outlined absolute left-3 text-text-muted text-[18px]"
+            >search</span
+          >
+          <input
+            class="w-full bg-brand-panel border border-border-subtle rounded-[14px] pl-10 pr-4 py-2 text-[14px] text-text-primary placeholder:text-text-muted focus:outline-none focus:border-brand-blue focus:ring-2 focus:ring-brand-blue/10 transition-all"
+            placeholder="搜索资料、知识点、题目…（Ctrl + K）"
+            type="text"
+          />
+        </div>
+      </div>
+      <div class="flex items-center gap-4">
+        <button
+          class="flex items-center gap-1.5 text-text-secondary hover:text-text-primary transition-colors text-[14px]"
+        >
+          <span class="material-symbols-outlined text-[18px]"
+            >help_outline</span
+          >
+          使用指南
+        </button>
+        <div class="w-px h-4 bg-border-subtle"></div>
+        <button
+          class="text-text-secondary hover:text-text-primary transition-colors w-8 h-8 flex items-center justify-center rounded-full hover:bg-surface-muted"
+        >
+          <span class="material-symbols-outlined text-[20px]">light_mode</span>
+        </button>
+      </div>
+    </header>
+    <!-- Main Content Area -->
+    <main class="ml-64 mt-[60px] flex-1 flex h-[calc(100vh-60px)]">
+      <!-- Center Task Queue -->
+      <div
+        class="flex-1 flex flex-col overflow-y-auto px-10 py-8 scroll-smooth"
+      >
+        <div class="mb-6">
+          <h2
+            class="text-[28px] font-bold text-text-primary flex items-center gap-2"
+          >
+            复习队列
+            <span
+              class="material-symbols-outlined text-text-muted text-[20px] cursor-help"
+              >help</span
+            >
+          </h2>
+          <p class="text-[14px] text-text-secondary mt-2">
+            根据难度、前置条件和遗忘规律，为你安排最值得处理的学习任务。
+          </p>
+        </div>
+        <!-- Filters -->
+        <div class="flex items-center justify-between mb-6">
+          <div class="flex items-center gap-2 flex-wrap">
+            <button
+              class="px-4 py-1.5 rounded-[999px] text-[13px] font-medium bg-[#F1F5F9] text-[#334155] border border-transparent hover:bg-border-subtle/50 transition-colors flex items-center gap-1.5"
+            >
+              全部
+              <span
+                class="bg-[#CBD5E1] text-[#334155] px-1.5 py-0.5 rounded-full text-[11px] leading-none"
+                >12</span
+              >
+            </button>
+            <button
+              class="px-4 py-1.5 rounded-[999px] text-[13px] font-medium bg-brand-blue text-white shadow-sm flex items-center gap-1.5"
+            >
+              优先处理
+              <span
+                class="bg-white/20 text-white px-1.5 py-0.5 rounded-full text-[11px] leading-none"
+                >3</span
+              >
+            </button>
+            <button
+              class="px-4 py-1.5 rounded-[999px] text-[13px] font-medium bg-[#F1F5F9] text-[#334155] border border-transparent hover:bg-border-subtle/50 transition-colors flex items-center gap-1.5"
+            >
+              补前置
+              <span
+                class="bg-[#CBD5E1] text-[#334155] px-1.5 py-0.5 rounded-full text-[11px] leading-none"
+                >3</span
+              >
+            </button>
+            <button
+              class="px-4 py-1.5 rounded-[999px] text-[13px] font-medium bg-[#F1F5F9] text-[#334155] border border-transparent hover:bg-border-subtle/50 transition-colors flex items-center gap-1.5"
+            >
+              纠正误区
+              <span
+                class="bg-[#CBD5E1] text-[#334155] px-1.5 py-0.5 rounded-full text-[11px] leading-none"
+                >2</span
+              >
+            </button>
+            <button
+              class="px-4 py-1.5 rounded-[999px] text-[13px] font-medium bg-[#F1F5F9] text-[#334155] border border-transparent hover:bg-border-subtle/50 transition-colors flex items-center gap-1.5"
+            >
+              重新练习
+              <span
+                class="bg-[#CBD5E1] text-[#334155] px-1.5 py-0.5 rounded-full text-[11px] leading-none"
+                >2</span
+              >
+            </button>
+            <button
+              class="px-4 py-1.5 rounded-[999px] text-[13px] font-medium bg-[#F1F5F9] text-[#334155] border border-transparent hover:bg-border-subtle/50 transition-colors flex items-center gap-1.5"
+            >
+              间隔复习
+              <span
+                class="bg-[#CBD5E1] text-[#334155] px-1.5 py-0.5 rounded-full text-[11px] leading-none"
+                >2</span
+              >
+            </button>
+          </div>
+          <div
+            class="flex items-center gap-2 text-[13px] text-text-secondary whitespace-nowrap"
+          >
+            <span class="">排序：</span>
+            <button class="flex items-center gap-1 hover:text-text-primary">
+              推荐优先
+              <span class="material-symbols-outlined text-[16px]"
+                >arrow_drop_down</span
+              >
+            </button>
+          </div>
+        </div>
+        <!-- Priority Group -->
+        <div class="mb-6">
+          <h3
+            class="text-[16px] font-semibold text-text-primary mb-3 flex items-center gap-2"
+          >
+            优先处理
+          </h3>
+          <div class="flex flex-col gap-3">
+            <!-- Task 01 (Active) -->
+            <div
+              class="bg-brand-panel rounded-[18px] border shadow-active p-4 relative group cursor-pointer transition-all"
+            >
+              <div class="flex items-start gap-4">
+                <div
+                  class="w-10 h-10 rounded-[12px] bg-[#F1F5F9] flex items-center justify-center text-[16px] font-bold text-[#334155] font-display-lg shrink-0"
+                >
+                  01
+                </div>
+                <div class="flex-1">
+                  <div class="flex items-center gap-2 mb-1.5">
+                    <span
+                      class="px-2.5 py-0.5 rounded-badge text-[12px] font-semibold tag-orange"
+                      >补前置</span
+                    >
+                    <span
+                      class="px-2.5 py-0.5 rounded-badge text-[12px] font-semibold tag-orange"
+                      >阻塞后续</span
+                    >
+                  </div>
+                  <h4 class="text-[16px] font-semibold text-text-primary mb-2">
+                    分母极限为 0 时不能直接使用商法则
+                  </h4>
+                  <div
+                    class="grid grid-cols-[70px_1fr] gap-y-1 text-[13px] mb-3"
+                  >
+                    <div class="text-text-muted">来源单元：</div>
+                    <div class="text-text-secondary">02 极限运算法则</div>
+                    <div class="text-text-muted">来源位置：</div>
+                    <div class="text-text-secondary">
+                      第 4–7 页<br />chunk_004–008
+                    </div>
+                  </div>
+                  <div class="flex items-center gap-2 flex-wrap mb-3">
+                    <span
+                      class="px-2.5 py-1 rounded-[6px] text-[12px] tag-neutral"
+                      >难度层级：L4 条件判断</span
+                    >
+                    <span
+                      class="px-2.5 py-1 rounded-[6px] text-[12px] tag-neutral"
+                      >错误类型：规则条件缺失</span
+                    >
+                    <span
+                      class="px-2.5 py-1 rounded-[6px] text-[12px] tag-neutral"
+                      >影响范围：3 个后续单元</span
+                    >
+                  </div>
+                  <div
+                    class="bg-[#F3F6FF] rounded-[8px] px-3 py-2 text-[13px] text-[#334155] flex items-center gap-2 border border-[#D8E0EE]"
+                  >
+                    <span
+                      class="material-symbols-outlined text-[16px] text-brand-blue"
+                      >info</span
+                    >
+                    推荐动作：先回顾商法则成立条件，再完成 2 道条件判断题。
+                  </div>
+                </div>
+                <div
+                  class="flex flex-col items-end justify-between h-full min-h-[120px] shrink-0 w-[120px]"
+                >
+                  <div class="flex flex-col items-end gap-1.5 w-full">
+                    <div class="flex items-center gap-1.5 text-[12px]">
+                      <span class="text-text-muted">优先级：</span
+                      ><span
+                        class="bg-[#FEE2E2] text-[#B91C1C] px-2 py-0.5 rounded-[4px] font-medium border border-[#FECACA]"
+                        >高</span
+                      >
+                    </div>
+                    <div class="text-[12px] text-text-muted">
+                      重复错误：2 次
+                    </div>
+                    <div class="text-[12px] text-text-muted">
+                      上次错误：今天
+                    </div>
+                  </div>
+                  <button
+                    class="w-full bg-brand-blue hover:bg-brand-blue-hover text-white text-[13px] font-semibold py-2 rounded-[8px] transition-colors mt-4"
+                  >
+                    开始补前置
+                  </button>
+                </div>
+              </div>
+            </div>
+            <!-- Task 02 -->
+            <div
+              class="bg-brand-panel rounded-[18px] border border-[#DCE3EF] hover:border-brand-border hover:shadow-card p-4 relative group cursor-pointer transition-all"
+            >
+              <div class="flex items-start gap-4">
+                <div
+                  class="w-10 h-10 rounded-[12px] bg-[#F1F5F9] flex items-center justify-center text-[16px] font-bold text-[#334155] font-display-lg shrink-0"
+                >
+                  02
+                </div>
+                <div class="flex-1">
+                  <div class="flex items-center gap-2 mb-1.5">
+                    <span
+                      class="px-2.5 py-0.5 rounded-badge text-[12px] font-semibold tag-neutral"
+                      >纠正误区</span
+                    >
+                    <span
+                      class="px-2.5 py-0.5 rounded-badge text-[12px] font-semibold tag-neutral"
+                      >重要概念</span
+                    >
+                  </div>
+                  <h4 class="text-[16px] font-semibold text-text-primary mb-2">
+                    极限存在不等于函数值存在
+                  </h4>
+                  <div
+                    class="grid grid-cols-[70px_1fr] gap-y-1 text-[13px] mb-3"
+                  >
+                    <div class="text-text-muted">来源单元：</div>
+                    <div class="text-text-secondary">01 极限的概念</div>
+                    <div class="text-text-muted">来源位置：</div>
+                    <div class="text-text-secondary">
+                      第 2–4 页<br />chunk_001–003
+                    </div>
+                  </div>
+                  <div class="flex items-center gap-2 flex-wrap mb-3">
+                    <span
+                      class="px-2.5 py-1 rounded-[6px] text-[12px] tag-neutral"
+                      >难度层级：L2 概念判断</span
+                    >
+                    <span
+                      class="px-2.5 py-1 rounded-[6px] text-[12px] tag-neutral"
+                      >错误类型：概念混淆</span
+                    >
+                    <span
+                      class="px-2.5 py-1 rounded-[6px] text-[12px] tag-neutral"
+                      >重复错误：2 次</span
+                    >
+                  </div>
+                  <div
+                    class="bg-[#F3F6FF] rounded-[8px] px-3 py-2 text-[13px] text-[#334155] flex items-center gap-2 border border-[#D8E0EE]"
+                  >
+                    <span
+                      class="material-symbols-outlined text-[16px] text-brand-blue"
+                      >info</span
+                    >
+                    推荐动作：回顾左右极限与函数值的区别，再完成 1 道对比题。
+                  </div>
+                </div>
+                <div
+                  class="flex flex-col items-end justify-between h-full min-h-[120px] shrink-0 w-[120px]"
+                >
+                  <div class="flex flex-col items-end gap-1.5 w-full">
+                    <div class="flex items-center gap-1.5 text-[12px]">
+                      <span class="text-text-muted">优先级：</span
+                      ><span
+                        class="bg-[#FEE2E2] text-[#B91C1C] px-2 py-0.5 rounded-[4px] font-medium border border-[#FECACA]"
+                        >高</span
+                      >
+                    </div>
+                    <div class="text-[12px] text-text-muted">
+                      重复错误：2 次
+                    </div>
+                    <div class="text-[12px] text-text-muted">
+                      上次错误：昨天
+                    </div>
+                  </div>
+                  <button
+                    class="w-full bg-white border border-brand-border text-brand-blue hover:bg-brand-blue-soft text-[13px] font-semibold py-2 rounded-[8px] transition-colors mt-4"
+                  >
+                    重新练习
+                  </button>
+                </div>
+              </div>
+            </div>
+            <!-- Task 03 -->
+            <div
+              class="bg-brand-panel rounded-[18px] border border-[#DCE3EF] hover:border-brand-border hover:shadow-card p-4 relative group cursor-pointer transition-all"
+            >
+              <div class="flex items-start gap-4">
+                <div
+                  class="w-10 h-10 rounded-[12px] bg-[#F1F5F9] flex items-center justify-center text-[16px] font-bold text-[#334155] font-display-lg shrink-0"
+                >
+                  03
+                </div>
+                <div class="flex-1">
+                  <div class="flex items-center gap-2 mb-1.5">
+                    <span
+                      class="px-2.5 py-0.5 rounded-badge text-[12px] font-semibold tag-neutral"
+                      >重新练习</span
+                    >
+                    <span
+                      class="px-2.5 py-0.5 rounded-badge text-[12px] font-semibold tag-neutral"
+                      >学习中单元</span
+                    >
+                  </div>
+                  <h4 class="text-[16px] font-semibold text-text-primary mb-2">
+                    运算法则成立条件判断
+                  </h4>
+                  <div
+                    class="grid grid-cols-[70px_1fr] gap-y-1 text-[13px] mb-3"
+                  >
+                    <div class="text-text-muted">来源单元：</div>
+                    <div class="text-text-secondary">02 极限运算法则</div>
+                    <div class="text-text-muted">来源位置：</div>
+                    <div class="text-text-secondary">
+                      第 4–7 页<br />chunk_004–008
+                    </div>
+                  </div>
+                  <div class="flex items-center gap-2 flex-wrap mb-3">
+                    <span
+                      class="px-2.5 py-1 rounded-[6px] text-[12px] tag-neutral"
+                      >难度层级：L3 直接应用</span
+                    >
+                    <span
+                      class="px-2.5 py-1 rounded-[6px] text-[12px] tag-neutral"
+                      >错误类型：条件判断错误</span
+                    >
+                    <span
+                      class="px-2.5 py-1 rounded-[6px] text-[12px] tag-neutral"
+                      >影响范围：2 个后续单元</span
+                    >
+                  </div>
+                  <div
+                    class="bg-[#F3F6FF] rounded-[8px] px-3 py-2 text-[13px] text-[#334155] flex items-center gap-2 border border-[#D8E0EE]"
+                  >
+                    <span
+                      class="material-symbols-outlined text-[16px] text-brand-blue"
+                      >info</span
+                    >
+                    推荐动作：先做 2 道基础应用题，巩固条件判断。
+                  </div>
+                </div>
+                <div
+                  class="flex flex-col items-end justify-between h-full min-h-[120px] shrink-0 w-[120px]"
+                >
+                  <div class="flex flex-col items-end gap-1.5 w-full">
+                    <div class="flex items-center gap-1.5 text-[12px]">
+                      <span class="text-text-muted">优先级：</span
+                      ><span
+                        class="tag-neutral px-2 py-0.5 rounded-[4px] font-medium"
+                        >中</span
+                      >
+                    </div>
+                    <div class="text-[12px] text-text-muted">
+                      重复错误：1 次
+                    </div>
+                    <div class="text-[12px] text-text-muted">
+                      上次错误：2 天前
+                    </div>
+                  </div>
+                  <button
+                    class="w-full bg-white border border-brand-border text-brand-blue hover:bg-brand-blue-soft text-[13px] font-semibold py-2 rounded-[8px] transition-colors mt-4"
+                  >
+                    继续练习
+                  </button>
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+        <!-- Later Group -->
+        <div class="mb-6 opacity-80">
+          <h3
+            class="text-[16px] font-semibold text-text-primary mb-3 flex items-center gap-2"
+          >
+            稍后复习
+          </h3>
+          <div
+            class="bg-brand-panel rounded-[18px] border border-[#DCE3EF] p-4 relative"
+          >
+            <div class="flex items-start gap-4">
+              <div
+                class="w-10 h-10 rounded-[12px] bg-[#F1F5F9] flex items-center justify-center text-[16px] font-bold text-[#334155] font-display-lg shrink-0"
+              >
+                04
+              </div>
+              <div class="flex-1">
+                <div class="flex items-center gap-2 mb-1.5">
+                  <span
+                    class="px-2.5 py-0.5 rounded-badge text-[12px] font-semibold tag-green"
+                    >间隔复习</span
+                  >
+                  <span
+                    class="px-2.5 py-0.5 rounded-badge text-[12px] font-semibold tag-neutral"
+                    >已掌握但需巩固</span
+                  >
+                </div>
+                <h4 class="text-[16px] font-semibold text-text-primary mb-2">
+                  无穷小的比较方法
+                </h4>
+                <div class="grid grid-cols-[70px_1fr] gap-y-1 text-[13px] mb-2">
+                  <div class="text-text-muted">来源单元：</div>
+                  <div class="text-text-secondary">01 极限的概念</div>
+                  <div class="text-text-muted">来源位置：</div>
+                  <div class="text-text-secondary">
+                    第 2–4 页<br />chunk_001–003
+                  </div>
+                </div>
+                <div class="flex items-center gap-2 flex-wrap">
+                  <span
+                    class="px-2.5 py-1 rounded-[6px] text-[12px] tag-neutral"
+                    >难度层级：L3 直接应用</span
+                  >
+                  <span
+                    class="px-2.5 py-1 rounded-[6px] text-[12px] tag-neutral"
+                    >正确率：83%</span
+                  >
+                  <span
+                    class="px-2.5 py-1 rounded-[6px] text-[12px] tag-neutral"
+                    >最后练习：3 天前</span
+                  >
+                </div>
+              </div>
+              <div
+                class="flex flex-col items-end justify-between h-full min-h-[90px] shrink-0 w-[120px]"
+              >
+                <div class="flex flex-col items-end gap-1.5 w-full">
+                  <div class="flex items-center gap-1.5 text-[12px]">
+                    <span class="text-text-muted">优先级：</span
+                    ><span
+                      class="tag-neutral px-2 py-0.5 rounded-[4px] font-medium"
+                      >低</span
+                    >
+                  </div>
+                  <div class="text-[12px] text-text-muted">重复错误：0 次</div>
+                  <div class="text-[12px] text-text-muted">上次错误：-</div>
+                </div>
+                <button
+                  class="w-full bg-white border border-brand-border text-brand-blue hover:bg-brand-blue-soft text-[13px] font-semibold py-2 rounded-[8px] transition-colors mt-4"
+                >
+                  重新练习
+                </button>
+              </div>
+            </div>
+          </div>
+        </div>
+        <!-- View All -->
+        <div class="flex justify-center mt-2 mb-10">
+          <button
+            class="flex items-center gap-1 text-[14px] text-brand-blue font-medium hover:text-brand-blue-hover"
+          >
+            查看全部 12 项任务
+            <span class="material-symbols-outlined text-[18px]"
+              >expand_more</span
+            >
+          </button>
+        </div>
+      </div>
+      <!-- Right Panel (Details) -->
+      <div
+        class="w-[360px] bg-brand-panel border-l border-[#E5EAF3] flex flex-col h-full overflow-y-auto"
+      >
+        <div class="p-6 pb-4 border-b border-border-subtle/50">
+          <h3 class="text-[18px] font-semibold text-text-primary">
+            当前选中任务
+          </h3>
+        </div>
+        <div class="p-6 flex-1 flex flex-col gap-6">
+          <!-- Header Info -->
+          <div>
+            <div class="flex items-center gap-3 mb-3">
+              <div
+                class="w-8 h-8 rounded-[8px] bg-[#F1F5F9] flex items-center justify-center text-[14px] font-bold text-[#334155]"
+              >
+                01
+              </div>
+              <div class="flex gap-2">
+                <span
+                  class="px-2 py-0.5 rounded-badge text-[11px] font-semibold tag-orange"
+                  >补前置</span
+                >
+                <span
+                  class="px-2 py-0.5 rounded-badge text-[11px] font-semibold tag-orange"
+                  >阻塞后续</span
+                >
+              </div>
+            </div>
+            <h4 class="text-[18px] font-bold text-text-primary leading-snug">
+              分母极限为 0 时不能直接使用商法则
+            </h4>
+          </div>
+          <!-- Why Priority -->
+          <div
+            class="bg-white rounded-[16px] border border-[#DCE3EF] p-5 shadow-sm"
+          >
+            <h5 class="text-[14px] font-semibold text-text-primary mb-2">
+              推荐原因
+            </h5>
+            <p class="text-[13px] text-text-secondary mb-3 leading-relaxed">
+              该任务是“商法则成立条件”的前置知识。如果不处理，会影响：
+            </p>
+            <div class="flex flex-wrap gap-2 mb-4">
+              <span
+                class="px-2 py-1 bg-gray-100 text-gray-700 rounded-[6px] text-[12px]"
+                >极限运算法则</span
+              >
+              <span
+                class="px-2 py-1 bg-gray-100 text-gray-700 rounded-[6px] text-[12px]"
+                >连续性</span
+              >
+              <span
+                class="px-2 py-1 bg-gray-100 text-gray-700 rounded-[6px] text-[12px]"
+                >导数定义</span
+              >
+            </div>
+            <ul class="flex flex-col gap-2">
+              <li class="flex items-start gap-2 text-[13px] text-red-700">
+                <span
+                  class="material-symbols-outlined text-[16px] mt-0.5"
+                  style="font-variation-settings: &quot;FILL&quot; 1"
+                  >error</span
+                >
+                你在本轮训练中已连续答错 2 次
+              </li>
+              <li class="flex items-start gap-2 text-[13px] text-orange-700">
+                <span class="material-symbols-outlined text-[16px] mt-0.5"
+                  >warning</span
+                >
+                该知识点是后续 3 个学习单元的前置条件
+              </li>
+              <li
+                class="flex items-start gap-2 text-[13px] text-text-secondary"
+              >
+                <span
+                  class="material-symbols-outlined text-[16px] mt-0.5 text-text-muted"
+                  >info</span
+                >
+                属于条件判断能力的薄弱点
+              </li>
+            </ul>
+          </div>
+          <!-- Meta Info Grid -->
+          <div class="grid grid-cols-1 gap-y-4">
+            <h5 class="text-[14px] font-semibold text-text-primary">
+              任务信息
+            </h5>
+            <div>
+              <div class="text-[12px] text-text-muted mb-1 font-medium">
+                所属单元
+              </div>
+              <div
+                class="flex items-center gap-1.5 text-[13px] text-text-primary"
+              >
+                <span
+                  class="material-symbols-outlined text-[16px] text-text-secondary"
+                  >folder</span
+                >
+                02 极限运算法则
+              </div>
+            </div>
+            <div>
+              <div class="text-[12px] text-text-muted mb-1 font-medium">
+                来源位置
+              </div>
+              <div
+                class="flex items-center gap-1.5 text-[13px] text-text-primary"
+              >
+                <span
+                  class="material-symbols-outlined text-[16px] text-text-secondary"
+                  >description</span
+                >
+                第 4–7 页 / chunk_004–008
+              </div>
+            </div>
+            <div>
+              <div class="text-[12px] text-text-muted mb-1 font-medium">
+                难度层级
+              </div>
+              <div
+                class="flex items-center gap-1.5 text-[13px] text-text-primary"
+              >
+                <span
+                  class="material-symbols-outlined text-[16px] text-text-secondary"
+                  >bar_chart</span
+                >
+                L4 条件判断
+                <span class="text-text-muted">（建议降阶到 L2）</span>
+              </div>
+            </div>
+            <div>
+              <div class="text-[12px] text-text-muted mb-1 font-medium">
+                错误类型
+              </div>
+              <div
+                class="flex items-center gap-1.5 text-[13px] text-text-primary"
+              >
+                <span
+                  class="material-symbols-outlined text-[16px] text-text-secondary"
+                  >rule</span
+                >
+                规则条件缺失
+              </div>
+            </div>
+            <div>
+              <div class="text-[12px] text-text-muted mb-1 font-medium">
+                缺失的前置知识
+              </div>
+              <div
+                class="flex items-start gap-1.5 text-[13px] text-text-primary"
+              >
+                <span
+                  class="material-symbols-outlined text-[16px] text-text-secondary mt-0.5"
+                  >linear_scale</span
+                >
+                条件判断条件、分母 cannot be 0 的理解
+              </div>
+            </div>
+          </div>
+          <!-- Snippet -->
+          <div>
+            <h5 class="text-[14px] font-semibold text-text-primary mb-2">
+              原文依据
+            </h5>
+            <div
+              class="bg-[#F3F6FF] rounded-[14px] border border-[#C9D6FF] p-4 relative"
+            >
+              <p
+                class="text-[13px] text-[#334155] leading-relaxed relative z-10 font-medium"
+              >
+                “极限的四则运算法则要求各部分极限存在，<br />
+                并且分母极限不为零，才能保证运算后的极限存在。”
+              </p>
+            </div>
+            <a
+              class="inline-flex items-center gap-1 mt-2 text-[13px] text-brand-blue hover:underline"
+              href="#"
+            >
+              查看原文 (第 5 页)
+              <span class="material-symbols-outlined text-[14px]"
+                >open_in_new</span
+              >
+            </a>
+          </div>
+          <!-- Next Steps -->
+          <div>
+            <h5 class="text-[14px] font-semibold text-text-primary mb-2">
+              下一步动作
+            </h5>
+            <ol
+              class="list-decimal list-inside text-[13px] text-text-secondary space-y-1.5 ml-1"
+            >
+              <li class="">回顾“商法则成立条件”原文与例题</li>
+              <li class="">完成 2 道条件判断题</li>
+              <li class="">返回本单元继续训练</li>
+            </ol>
+          </div>
+        </div>
+        <!-- Action Area -->
+        <div class="p-6 border-t border-[#E5EAF3] bg-white sticky bottom-0">
+          <button
+            class="w-full bg-brand-blue hover:bg-brand-blue-hover text-white text-[14px] font-semibold py-3 rounded-[12px] transition-colors flex items-center justify-center gap-2"
+          >
+            开始补前置
+            <span class="material-symbols-outlined text-[18px]"
+              >arrow_forward</span
+            >
+          </button>
+        </div>
+      </div>
+    </main>
+  </body>
+</html>

@@ -452,3 +452,32 @@
 - 未修改数据库 schema
 - 未新增依赖
 - 未提交 commit
+
+### TASK 047
+
+- 实现复习队列 P1 优先处理视图
+- 重写 `frontend/src/pages/WeaknessPage.tsx`：
+  - 三栏布局：左侧 Sidebar + 中间可滚动任务队列 + 右侧固定详情面板
+  - 中间区域：页面标题、筛选标签（全部/优先处理/补前置/纠正误区/重新练习/间隔复习）、排序控件（推荐优先）、优先处理分组、稍后复习分组、查看全部入口
+  - 任务卡片：序号、任务类型标签、标题、来源单元、来源位置、难度层级、错误类型、推荐动作、优先级、主操作按钮
+  - 右侧详情：当前选中任务、推荐原因、任务信息、原文依据、下一步动作、底部主按钮
+  - 任务类型和优先级基于现有 WeaknessItemResponse 字段推断（reviewStatus + errorReason + missingPoint）
+  - 筛选标签可按任务类型过滤列表
+  - 点击卡片选中并更新右侧面板
+- 修改 `frontend/src/components/layout/AppShell.tsx`：
+  - 复习队列页面（`/weakness`）使用全宽布局，不再套用约束容器
+- 修改 `frontend/src/styles/globals.css`：
+  - 新增 brand-blue 设计令牌（`--color-brand-blue`、`--color-brand-blue-hover`、`--color-brand-blue-soft`、`--color-brand-border`）
+- 设计资产参考：`docs/design-assets/review-queue/p1-priority-review/`
+- 数据降级策略：
+  - 任务类型：基于 reviewStatus + errorReason + missingPoint 推断
+  - 优先级：基于字段组合推断（高/中/低）
+  - 难度层级：显示"待评估"（后端无此字段）
+  - 错误类型：显示"未分类"（后端无此字段）
+  - 重复错误次数：不显示（后端无此字段）
+  - 上次错误时间：不显示（后端无此字段）
+  - 单元名称：使用序号占位"单元 N"（未调用单元标题 API）
+- 未改 backend、未改数据库 schema、未接 LLM、未接 RAG、未接向量搜索、未接 FSRS、未接完整知识图谱
+- 验证：
+  - `cd D:\zhifan\frontend && npm run lint` 通过
+  - `cd D:\zhifan\frontend && npm run build` 通过

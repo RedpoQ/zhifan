@@ -422,3 +422,43 @@ Scope 可组合使用：
   - docs-only change; no product code changed
 - Risks / Follow-up:
   - none
+
+## 2026-06-14 — claude — feat: implement P1 review queue priority view
+
+- Scope: `frontend`, `docs`
+- Files changed:
+  - `frontend/src/pages/WeaknessPage.tsx` — full rewrite to three-column layout with task queue + detail panel
+  - `frontend/src/components/layout/AppShell.tsx` — weakness pages now render without constrained wrapper (full-width, like analysis page)
+  - `frontend/src/styles/globals.css` — added brand-blue design tokens for review queue
+  - `docs/CHANGELOG_DEV.md`
+  - `docs/AI_WORKLOG.md`
+- Behavior changed:
+  - WeaknessPage now shows three-column layout: sidebar + scrollable center task queue + fixed right detail panel
+  - Center column: page title, filter tabs (全部/优先处理/补前置/纠正误区/重新练习/间隔复习), sort control (推荐优先), priority group, later group, show-all toggle
+  - Task cards show: sequence number, task type tag, title, source unit, source location, difficulty level (degraded), error type (degraded), recommended action, priority badge, action button
+  - Right panel shows: selected task header, recommended reasons, task info grid, source excerpt, next steps, sticky action button
+  - Task type and priority are inferred from existing WeaknessItemResponse fields (reviewStatus, errorReason, missingPoint)
+  - Filter tabs filter the task list in the center column
+  - Clicking a task card selects it and updates the right panel
+  - AppShell now treats `/weakness` routes as full-width pages (no constrained padding wrapper)
+- Data degradation strategy:
+  - Task type: inferred from `reviewStatus` + `errorReason` + `missingPoint` (补前置/纠正误区/重学概念/重新练习/间隔复习)
+  - Priority: inferred from field combination (高/中/低)
+  - Difficulty level: shows "待评估" (backend field not available)
+  - Error type: shows "未分类" (backend field not available)
+  - Repeat count: not shown (backend field not available)
+  - Last error time: not shown (backend field not available)
+  - Recommended action: derived from `missingPoint` text
+  - Unit name: sequential "单元 N" (no unit title API in this context)
+- Design asset reference: `docs/design-assets/review-queue/p1-priority-review/`
+- Docs updated:
+  - appended this worklog entry
+  - appended TASK 047 in development changelog
+- Validation:
+  - ran `cd D:\zhifan\frontend && npm run lint` → passed
+  - ran `cd D:\zhifan\frontend && npm run build` → passed
+- Risks / Follow-up:
+  - unit names are sequential placeholders ("单元 1", "单元 2") — could be enriched by fetching learning unit titles from the API
+  - difficulty level and error type are degraded to placeholder text — requires backend schema changes to show real values
+  - the right panel is always 360px wide — on narrow screens the center column may be cramped; responsive breakpoints could be added
+  - WeaknessDetailPage (`/weakness/detail/:id`) is unchanged and still accessible via direct navigation
