@@ -477,6 +477,25 @@ StudyWorkbenchPage 只负责当前学习单元的训练。
 - Answer judge 当前仍是规则法
 - DeepSeek / LLM 尚未接入产品主路径
 
+当前题目生成边界：
+
+```text
+PDF 文本
+→ chunks
+→ LearningUnit
+→ keyPoints / difficulties
+→ 规则模板基础回忆题
+→ AnswerAttempt
+→ WeaknessItem
+```
+
+设计口径必须明确：
+
+- 当前题目是基于资料原文与规则模板生成的基础回忆题
+- 不依赖 DeepSeek / LLM
+- 用于验证 `LearningUnit → Question → AnswerAttempt → WeaknessItem` 主链路
+- 不代表成熟的智能出题系统
+
 当前不在版本范围：
 
 - OCR

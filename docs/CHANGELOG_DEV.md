@@ -643,3 +643,44 @@
   - 未改 `frontend`
   - 未改 `schema`
   - 未新增 LLM / RAG / 向量搜索 / FSRS / 完整知识图谱能力
+
+### TASK 053
+
+- 完成 v0.1-alpha / P1 题目生成边界的 docs-only 收口
+- 更新 `README.md`：
+  - 新增“当前题目生成边界”
+  - 明确题目链路为 `PDF 文本 → chunks → LearningUnit → keyPoints / difficulties → 规则模板基础回忆题 → AnswerAttempt → WeaknessItem`
+  - 明确当前题目不依赖 LLM，不代表成熟智能出题系统
+- 更新 `backend/README.md`：
+  - 补充当前 Question 生成边界
+  - 明确当前链路主要用于验证 `LearningUnit → Question → AnswerAttempt → WeaknessItem`
+- 更新 `docs/PRD.md`、`docs/FRONTEND_SPEC.md`、`docs/DEV_PLAN.md`、`docs/DESIGN.md`、`docs/DECISIONS.md`：
+  - 统一“规则模板基础回忆题”口径
+  - 明确当前题目不是 LLM / DeepSeek / AI 智能出题
+  - 明确 `answer` 来自 `keyPoint` 原文、`explanation` 使用固定模板、`source_refs` 沿用 LearningUnit 来源
+- 本次仅修改文档
+- 未修改 `frontend/`
+- 未修改 `backend/` 业务代码
+- 未修改 `schema`
+- 未修改 `tests`
+- 未提交 commit
+
+### TASK 054
+
+- 完成本地运行端口说明统一
+- 更新 `README.md`：
+  - 新增本地运行端口说明
+  - 统一 backend 默认 `8010`
+  - 统一 frontend 默认 `5173`
+  - 补充推荐启动命令
+- 更新 `backend/README.md`：
+  - 启动命令端口从 `8000` 改为 `8010`
+  - 明确不再把 `8000` 写成本项目推荐启动端口
+- 更新 `docs/DECISIONS.md`：
+  - 追加本地开发端口统一决策：`backend 8010 / frontend 5173`
+- 本次仅修改文档
+- 未修改 `frontend/`
+- 未修改 `backend/` 业务代码
+- 未修改 `schema`
+- 未修改 `tests`
+- 未提交 commit

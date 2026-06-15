@@ -27,8 +27,32 @@ python -m venv .venv
 ## 启动命令
 
 ```powershell
-.\.venv\Scripts\python.exe -m uvicorn app.main:app --reload --host 127.0.0.1 --port 8000
+cd D:\zhifan\backend
+.\.venv\Scripts\python.exe -m uvicorn app.main:app --host 127.0.0.1 --port 8010 --reload
 ```
+
+当前推荐本地后端端口统一为 `8010`，不再把 `8000` 写成本项目推荐启动端口。
+
+## 当前题目生成边界
+
+当前 v0.1-alpha / P1 的题目生成链路是：
+
+```text
+PDF 文本
+→ chunks
+→ LearningUnit
+→ keyPoints / difficulties
+→ 规则模板基础回忆题
+→ AnswerAttempt
+→ WeaknessItem
+```
+
+当前 Question 生成说明：
+
+- 不依赖 DeepSeek / LLM
+- 不代表成熟智能出题能力
+- 主要用于验证 `LearningUnit → Question → AnswerAttempt → WeaknessItem` 主链路
+- 无 DeepSeek API Key 也能运行
 
 ## 测试命令
 

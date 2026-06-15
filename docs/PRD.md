@@ -61,6 +61,22 @@ PDF chunks
 - WeaknessItem 生成与读取
 - `source_refs` 真实落到 `chunkId` / `page` / `excerpt`
 
+当前题目生成边界：
+
+```text
+PDF 文本
+→ chunks
+→ LearningUnit
+→ keyPoints / difficulties
+→ 规则模板基础回忆题
+→ AnswerAttempt
+→ WeaknessItem
+```
+
+推荐口径：
+
+> v0.1-alpha 的题目为基于资料原文与规则模板生成的基础回忆题，不依赖 LLM。该能力用于验证单文档学习闭环，不代表成熟的智能出题系统。
+
 ### 3.3 已完成上下文能力
 
 已补齐：
@@ -157,7 +173,26 @@ Document
 
 ## 6.2 题型边界
 
-P1 当前后端 Question 仍主要生成短答 / 回忆题。
+P1 当前后端 Question 仍主要生成基于规则模板的基础回忆题。
+
+当前题目生成是：
+
+- 从 LearningUnit 的 `keyPoints` 中取前若干条
+- 用规则模板改写成基础回忆题
+- `answer` 直接来自 `keyPoint` 原文
+- `explanation` 使用固定模板
+- `source_refs` 沿用 LearningUnit 来源
+- 无 DeepSeek API Key 也能运行
+
+当前题目生成不是：
+
+- LLM 出题
+- DeepSeek 出题
+- AI 智能出题
+- 高质量个性化出题
+- 多题型系统
+- 带干扰项的选择题系统
+- 根据学习记录动态调题
 
 不要求 P1 实现真实多题型后端生成，不改 schema。
 

@@ -20,6 +20,22 @@
 - LLM 版题目生成
 - LLM 版答案判定
 
+当前题目生成边界：
+
+```text
+PDF 文本
+→ chunks
+→ LearningUnit
+→ keyPoints / difficulties
+→ 规则模板基础回忆题
+→ AnswerAttempt
+→ WeaknessItem
+```
+
+推荐口径：
+
+> v0.1-alpha 的题目为基于资料原文与规则模板生成的基础回忆题，不依赖 LLM。该能力用于验证单文档学习闭环，不代表成熟的智能出题系统。
+
 ## 2. 技术栈
 
 - Vite
@@ -344,9 +360,23 @@ StudyWorkbenchPage 中应展示：
 必须写清楚：
 
 - P1 默认真实链路仍以短答 / 回忆题为主
+- P1 默认真实链路仍以规则模板基础回忆题为主
+- 当前题目从 LearningUnit 的 `keyPoints` 中取前若干条并改写
+- `answer` 直接来自 `keyPoint` 原文，`explanation` 使用固定模板
+- `source_refs` 沿用 LearningUnit 来源
+- 无 DeepSeek API Key 也能运行
 - QuestionRenderer 可以预留多题型结构
 - 完整多题型生成、选项字段、判断题字段、应用题场景字段放到 P2
 - 不要在 P1 前端硬造后端不存在的数据
+
+同时不要把当前题目写成：
+
+- LLM 出题
+- DeepSeek 出题
+- AI 智能出题
+- 高质量个性化出题
+- 带干扰项的选择题系统
+- 根据学习记录动态调题
 
 ### WeaknessPage
 

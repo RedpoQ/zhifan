@@ -30,6 +30,24 @@
 - LLM 版 LearningUnit / Question / AnswerJudge
 - 训练流程优先的学习工作台 UI
 
+当前题目生成边界：
+
+```text
+PDF 文本
+→ chunks
+→ LearningUnit
+→ keyPoints / difficulties
+→ 规则模板基础回忆题
+→ AnswerAttempt
+→ WeaknessItem
+```
+
+说明：
+
+- 当前题目不依赖 DeepSeek / LLM
+- 当前题目只用于验证单文档学习闭环
+- 当前题目不代表成熟智能出题系统
+
 ## 3. 已完成阶段归档
 
 ### 阶段 A：基础上传与解析
@@ -212,7 +230,7 @@ P2 / P3 再做正式 ConceptRelation。
 - 实现”返回学习地图”独立按钮
 - 最后一题提交后主操作改为”完成本轮”
 - 完成本轮后引导：查看复习队列、返回学习地图、继续下一个单元
-- 预留 QuestionRenderer 组件，默认渲染短答 / 回忆题
+- 预留 QuestionRenderer 组件，默认渲染规则模板基础回忆题
 - 答题前隐藏提示、依据、未掌握点，避免泄露线索
 - 完善学习地图 / 单元导学（P1 先用规则提取 / 原文片段，P2 再接入 LLM）
 - 实现单元完成页
@@ -222,6 +240,7 @@ P2 / P3 再做正式 ConceptRelation。
 #### P1 不做
 
 - 不接入 LLM / DeepSeek
+- 不把当前题目包装成 AI 智能出题
 - 不实现真实多题型后端生成
 - 不改 schema
 - 不做 OCR / 多文档 / 向量检索

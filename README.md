@@ -25,6 +25,43 @@
 - 前端已可通过 URL `documentId` 恢复资料上下文
 - 当前 LearningUnit 生成、Question 生成、Answer 判定仍是规则法，不是 LLM
 
+## 当前题目生成边界
+
+当前 v0.1-alpha / P1 的题目生成机制是：
+
+```text
+PDF 文本
+→ chunks
+→ LearningUnit
+→ keyPoints / difficulties
+→ 规则模板基础回忆题
+→ AnswerAttempt
+→ WeaknessItem
+```
+
+当前题目不是：
+
+- LLM 出题
+- DeepSeek 出题
+- AI 智能出题
+- 高质量个性化出题
+- 多题型系统
+- 带干扰项的选择题系统
+- 根据学习记录动态调题
+
+当前题目生成是：
+
+- 从 LearningUnit 的 `keyPoints` 中取前若干条
+- 用规则模板改写成基础回忆题
+- `answer` 直接来自 `keyPoint` 原文
+- `explanation` 使用固定模板
+- `source_refs` 沿用 LearningUnit 来源
+- 无 DeepSeek API Key 也能运行
+
+推荐口径：
+
+> v0.1-alpha 的题目为基于资料原文与规则模板生成的基础回忆题，不依赖 LLM。该能力用于验证单文档学习闭环，不代表成熟的智能出题系统。
+
 ## 当前未完成
 
 - DeepSeek API Key 配置尚未接入可用产品流程
@@ -128,6 +165,27 @@
 - turbovec
 - MinerU
 - Docling
+
+## 本地运行端口
+
+- backend 默认：`http://127.0.0.1:8010`
+- frontend 默认：`http://127.0.0.1:5173`
+
+后端启动：
+
+```powershell
+cd D:\zhifan\backend
+.\.venv\Scripts\python.exe -m uvicorn app.main:app --host 127.0.0.1 --port 8010 --reload
+```
+
+前端启动：
+
+```powershell
+cd D:\zhifan\frontend
+npm run dev
+```
+
+当前不再把 `8000` 写成本项目推荐启动端口。
 
 ## 下一阶段优先级
 

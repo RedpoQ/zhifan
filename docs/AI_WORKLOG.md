@@ -625,3 +625,32 @@ Scope 可组合使用：
 - Risks / Follow-up:
   - the fix is still rule-based and only hardens title fallback; it does not change chunking strategy or introduce semantic / LLM title generation
   - if later phases require higher-quality titles, the better insertion point is still the LearningUnit service layer rather than the API or frontend
+
+## 2026-06-15 — codex — docs: close TASK 053 and TASK 054 wording boundaries
+
+- Scope: `docs`
+- Files changed:
+  - `README.md`
+  - `backend/README.md`
+  - `docs/PRD.md`
+  - `docs/FRONTEND_SPEC.md`
+  - `docs/DEV_PLAN.md`
+  - `docs/DESIGN.md`
+  - `docs/DECISIONS.md`
+  - `docs/CHANGELOG_DEV.md`
+  - `docs/AI_WORKLOG.md`
+- Behavior changed: none (docs-only)
+- Docs updated:
+  - clarified the current v0.1-alpha / P1 question generation boundary as `PDF 文本 → chunks → LearningUnit → keyPoints / difficulties → 规则模板基础回忆题 → AnswerAttempt → WeaknessItem`
+  - clarified that current questions are rule-template basic recall questions, do not depend on DeepSeek / LLM, and are only for validating the single-document learning loop rather than representing a mature intelligent question-generation system
+  - clarified that current question generation uses `keyPoints` as source, fixed templates for question/explanation wording, direct `keyPoint` text as answer, and inherited `source_refs`
+  - unified local run port wording to `backend: 8010` and `frontend: 5173`
+  - updated backend startup command example to `uvicorn ... --port 8010 --reload`
+- Validation:
+  - ran `Get-Location` → `D:\zhifan`
+  - ran `git status --short`
+  - ran `git diff --stat`
+  - ran `git diff --name-only`
+  - docs-only change; no frontend/backend/schema/tests changed
+- Risks / Follow-up:
+  - `backend/README.md` still contains older historical sections outside the TASK 053 / 054 scope; this round only corrected the requested question-boundary and port wording
