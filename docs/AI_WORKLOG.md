@@ -602,3 +602,26 @@ Scope 可组合使用：
 - Risks / Follow-up:
   - TASK 051 is an acceptance log only and does not resolve the recorded P2 issues
   - if later browser acceptance changes the verified route or scope wording, the changelog and worklog should be updated again instead of treating this record as implementation progress
+
+## 2026-06-15 — codex — backend/tests/docs: repair LearningUnit title fallback for broken chunk fragments
+
+- Scope: `backend`, `tests`, `docs`
+- Files changed:
+  - `backend/app/services/learning_unit_service.py`
+  - `backend/tests/test_learning_unit_service.py`
+  - `docs/AI_WORKLOG.md`
+  - `docs/CHANGELOG_DEV.md`
+- Behavior changed:
+  - LearningUnit title generation now sanitizes raw chunk-head candidates before exposing them to the frontend
+  - invalid title fragments now fall back to stable numbering such as `学习单元 02` instead of rendering broken tails like `学习单元 02 · 么错误？`
+  - normal titles still keep the `学习单元 0N · 标题` format
+- Docs updated:
+  - appended TASK 052 record
+- Validation:
+  - ran `Get-Location` → `D:\zhifan`
+  - ran `git status --short`
+  - ran `cd D:\zhifan\backend`
+  - ran `.\.venv\Scripts\python.exe -m pytest`
+- Risks / Follow-up:
+  - the fix is still rule-based and only hardens title fallback; it does not change chunking strategy or introduce semantic / LLM title generation
+  - if later phases require higher-quality titles, the better insertion point is still the LearningUnit service layer rather than the API or frontend

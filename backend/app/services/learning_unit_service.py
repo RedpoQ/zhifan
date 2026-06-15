@@ -7,7 +7,6 @@ from __future__ import annotations
 
 import json
 import re
-import uuid
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
@@ -36,22 +35,71 @@ class GeneratedLearningUnit:
     source_refs: list[SourceRef]
 
 
+_TITLE_FRAGMENT_BLACKLIST = {
+    "是什么",
+    "是什么？",
+    "是什么?",
+    "怎么办",
+    "怎么办？",
+    "怎么办?",
+    "有哪些",
+    "有哪些？",
+    "有哪些?",
+    "为什么",
+    "为什么？",
+    "为什么?",
+}
+
+
 def _extract_title(content: str) -> str:
     """从 chunk 内容提取标题：取第一行或前 60 字符。"""
     lines = [line.strip() for line in content.splitlines() if line.strip()]
     if not lines:
-        return "学习单元"
+        return ""
 
     first_line = lines[0]
+    for sep in ["。", "：", ":", "；", "，", ","]:
+        idx = first_line.find(sep)
+        if 0 < idx < 60:
+            return first_line[:idx].strip()
+
     # 如果第一行太长，截断
     if len(first_line) > 60:
-        # 尝试在句号、冒号等处截断
-        for sep in ["。", "：", ":", "；", "，", ","]:
-            idx = first_line.find(sep)
-            if 0 < idx < 60:
-                return first_line[:idx].strip()
         return first_line[:57].strip() + "..."
     return first_line
+
+
+def _sanitize_title_candidate(title: str) -> str:
+    """清洗标题候选，过滤残片、疑问尾巴和无意义片段。"""
+    cleaned = re.sub(r"\s+", " ", title).strip()
+    if not cleaned:
+        return ""
+
+    if re.fullmatch(r"[\W_]+", cleaned):
+        return ""
+
+    if "？" in cleaned or "?" in cleaned:
+        return ""
+
+    if cleaned in _TITLE_FRAGMENT_BLACKLIST:
+        return ""
+
+    if len(cleaned) <= 4:
+        return ""
+
+    if cleaned[0] in {"么", "吗", "呢", "呀", "啊"}:
+        return ""
+
+    return cleaned
+
+
+def _format_learning_unit_title(group_index: int, raw_title: str) -> str:
+    """格式化最终 LearningUnit 标题。"""
+    prefix = f"学习单元 {group_index:02d}"
+    title = _sanitize_title_candidate(raw_title)
+    if not title:
+        return prefix
+    return f"{prefix} · {title}"
 
 
 def _extract_summary(content: str, max_len: int = 200) -> str:
@@ -188,7 +236,7 @@ def generate_learning_units_for_document(
         combined_content = "\n\n".join(c["content"] for c in group)
 
         unit_id = f"{document_id}-lu-{group_index:04d}"
-        title = _extract_title(group[0]["content"])
+        title = _format_learning_unit_title(group_index, _extract_title(group[0]["content"]))
         summary = _extract_summary(combined_content)
         key_points = _extract_key_points(combined_content)
         difficulties = _extract_difficulties(combined_content)
@@ -197,7 +245,7 @@ def generate_learning_units_for_document(
         units.append(
             GeneratedLearningUnit(
                 id=unit_id,
-                title=f"学习单元 {group_index:02d} · {title}",
+                title=title,
                 summary=summary,
                 key_points=key_points,
                 difficulties=difficulties,

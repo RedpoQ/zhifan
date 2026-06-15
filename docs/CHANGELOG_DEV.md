@@ -606,3 +606,40 @@
 - 未修改 `backend/`
 - 未修改 `schema`
 - 未修改 `tests`
+
+### TASK 052
+
+- 修复 `LearningUnit.title` 的异常残片问题
+- 更新 `backend/app/services/learning_unit_service.py`：
+  - 保留当前“从 chunk 开头提取标题”的规则主路径
+  - 新增标题清洗与最终格式化逻辑
+  - 对空标题、过短标题、疑问尾巴、只有标点、明显半截残片执行 fallback
+  - fallback 后标题改为稳定编号：`学习单元 01`、`学习单元 02`
+  - 正常标题继续保留格式：`学习单元 01 · 正常标题`
+- 当前标题 fallback 重点拦截：
+  - `么错误？`
+  - `是什么？`
+  - `怎么办？`
+  - `有哪些？`
+  - `为什么？`
+  - 仅标点或长度过短的片段
+- 未改：
+  - `keyPoints`
+  - `difficulties`
+  - `sourceRefs`
+  - Question 生成逻辑
+  - DeepSeek / LLM 接入方式
+- 更新 `backend/tests/test_learning_unit_service.py`：
+  - 覆盖正常标题保留
+  - 覆盖空标题 fallback
+  - 覆盖过短标题 fallback
+  - 覆盖 `么错误？` fallback
+  - 覆盖多个 learning units 编号稳定
+  - 保留原有 learning unit 生成链路测试
+- 更新文档：
+  - `docs/AI_WORKLOG.md`
+  - `docs/CHANGELOG_DEV.md`
+- 本次未改：
+  - 未改 `frontend`
+  - 未改 `schema`
+  - 未新增 LLM / RAG / 向量搜索 / FSRS / 完整知识图谱能力

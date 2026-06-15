@@ -11,6 +11,8 @@ from app.services.learning_unit_service import (
     _extract_key_points,
     _extract_summary,
     _extract_title,
+    _format_learning_unit_title,
+    _sanitize_title_candidate,
     generate_learning_units_for_document,
     save_learning_units,
 )
@@ -101,7 +103,33 @@ def test_extract_title_truncates_long_line() -> None:
 
 
 def test_extract_title_empty() -> None:
-    assert _extract_title("") == "学习单元"
+    assert _extract_title("") == ""
+
+
+def test_sanitize_title_candidate_keeps_normal_title() -> None:
+    assert _sanitize_title_candidate("第一章 介绍") == "第一章 介绍"
+
+
+def test_sanitize_title_candidate_empty_falls_back() -> None:
+    assert _sanitize_title_candidate("") == ""
+
+
+def test_sanitize_title_candidate_short_fragment_falls_back() -> None:
+    assert _sanitize_title_candidate("导论") == ""
+
+
+def test_sanitize_title_candidate_question_tail_falls_back() -> None:
+    assert _sanitize_title_candidate("么错误？") == ""
+    assert _sanitize_title_candidate("是什么？") == ""
+    assert _sanitize_title_candidate("怎么办？") == ""
+
+
+def test_format_learning_unit_title_falls_back_when_invalid() -> None:
+    assert _format_learning_unit_title(2, "么错误？") == "学习单元 02"
+
+
+def test_format_learning_unit_title_keeps_normal_title() -> None:
+    assert _format_learning_unit_title(1, "第一章 介绍") == "学习单元 01 · 第一章 介绍"
 
 
 def test_extract_summary_short() -> None:
@@ -132,11 +160,62 @@ def test_generate_learning_units_for_document(db: Path) -> None:
     _seed_document(db)
     units = generate_learning_units_for_document("doc-001", db_path=db, chunks_per_unit=2)
     assert len(units) == 2  # 4 chunks / 2 per unit = 2 units
-    assert "学习单元" in units[0].title
+    assert units[0].title == "学习单元 01 · 第一章 介绍"
     assert units[0].summary
     assert units[0].key_points
     assert units[0].source_refs
     assert units[0].source_refs[0].page >= 1
+
+
+def test_generate_learning_units_falls_back_for_invalid_title_fragments(db: Path) -> None:
+    from datetime import UTC, datetime
+
+    document_id = "doc-fragment"
+    timestamp = datetime.now(UTC).isoformat(timespec="seconds")
+    with database.get_connection(db) as conn:
+        insert_document(
+            conn,
+            id=document_id,
+            title="残片测试",
+            file_name="fragment.pdf",
+            file_path="/tmp/fragment.pdf",
+            page_count=2,
+            status="ready",
+            created_at=timestamp,
+            updated_at=timestamp,
+        )
+        insert_chunks(
+            conn,
+            [
+                {
+                    "id": f"{document_id}-chunk-0001",
+                    "document_id": document_id,
+                    "page_start": 1,
+                    "page_end": 1,
+                    "section": "",
+                    "content": "么错误？这是从半句话中间切开的片段。",
+                    "token_count": 30,
+                    "created_at": timestamp,
+                },
+                {
+                    "id": f"{document_id}-chunk-0002",
+                    "document_id": document_id,
+                    "page_start": 2,
+                    "page_end": 2,
+                    "section": "",
+                    "content": "正常标题内容。这里用于验证第二个单元保留正常标题。",
+                    "token_count": 30,
+                    "created_at": timestamp,
+                },
+            ],
+        )
+        conn.commit()
+
+    units = generate_learning_units_for_document(document_id, db_path=db, chunks_per_unit=1)
+    assert [unit.title for unit in units] == [
+        "学习单元 01",
+        "学习单元 02 · 正常标题内容",
+    ]
 
 
 def test_generate_learning_units_empty_document(db: Path) -> None:
