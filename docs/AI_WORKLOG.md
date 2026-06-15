@@ -581,3 +581,24 @@ Scope 可组合使用：
 - Risks / Follow-up:
   - review queue still derives tags and ordering hints from existing weakness fields only; no real scheduling system is implied
   - `/study` direct-open behavior should be judged by a hard refresh in a normal browser session because SPA same-tab navigation can preserve runtime state
+
+## 2026-06-15 — codex — docs: record TASK 051 local browser acceptance
+
+- Scope: `docs`
+- Files changed:
+  - `docs/AI_WORKLOG.md`
+  - `docs/CHANGELOG_DEV.md`
+- Behavior changed: none (docs-only)
+- Docs updated:
+  - appended TASK 051 local browser acceptance record
+  - captured the verified P1 main path: `资料中心 → 学习地图 → 学习工作台 → 复习队列 → 设置`
+  - recorded passed local browser checks for `frontend:5173`, `backend:8010`, document APIs, upload API, and no business-level red console errors
+  - recorded current scope boundary: no LLM question generation, no LLM judging, no RAG, no vector search, no FSRS, no full knowledge graph
+  - recorded remaining P2 issues: LearningUnit title quality, review queue still being a WeaknessItem-based basic entry, and incomplete backend support for learning progress / learning records
+- Validation:
+  - ran `Get-Location` → `D:\zhifan`
+  - ran `git status --short`
+  - docs-only change; no frontend/backend/schema/tests changes
+- Risks / Follow-up:
+  - TASK 051 is an acceptance log only and does not resolve the recorded P2 issues
+  - if later browser acceptance changes the verified route or scope wording, the changelog and worklog should be updated again instead of treating this record as implementation progress

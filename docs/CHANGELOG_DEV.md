@@ -566,3 +566,43 @@
   - 未改 backend
   - 未改数据库 schema
   - 未新增 LLM / RAG / 向量搜索 / FSRS / 完整知识图谱能力
+
+### TASK 051
+
+- 记录 P1 本地 browser 验收结果（docs-only）
+- 已完成本地主链路验收：
+  - 资料中心 → 学习地图 → 学习工作台 → 复习队列 → 设置
+- 已确认本地可访问：
+  - `frontend` `http://127.0.0.1:5173`
+  - `backend` `http://127.0.0.1:8010`
+- 已确认通过的接口：
+  - `GET /api/documents`
+  - `GET /api/documents/{id}`
+  - `GET /api/documents/{id}/learning-units`
+  - `GET /api/documents/{id}/weakness-items`
+  - `GET /api/learning-units/{id}/questions`
+  - `POST /api/documents/upload`
+- 已确认页面状态：
+  - 页面无业务 Console 红色错误
+  - 设置页已降级为 P1 本地版说明
+  - 学习地图已移除“基础题近似”和 P1 混淆文案
+  - 复习队列已弱化调度表达
+- 本次验收明确未覆盖：
+  - LLM 出题
+  - LLM 判题
+- 本次验收明确未新增：
+  - RAG
+  - 向量搜索
+  - FSRS
+  - 完整知识图谱
+- 当前遗留 P2：
+  - `LearningUnit` 标题生成质量仍需后续优化，例如“学习单元 02 · 么错误？”
+  - 复习队列仍只是基于 `WeaknessItem` 的基础入口，不是真实调度系统
+  - 学习进度和学习记录后端仍未完整实现
+- 本次仅修改：
+  - `docs/AI_WORKLOG.md`
+  - `docs/CHANGELOG_DEV.md`
+- 未修改 `frontend/`
+- 未修改 `backend/`
+- 未修改 `schema`
+- 未修改 `tests`
