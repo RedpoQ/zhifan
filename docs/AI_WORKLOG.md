@@ -462,3 +462,97 @@ Scope 可组合使用：
   - difficulty level and error type are degraded to placeholder text — requires backend schema changes to show real values
   - the right panel is always 360px wide — on narrow screens the center column may be cramped; responsive breakpoints could be added
   - WeaknessDetailPage (`/weakness/detail/:id`) is unchanged and still accessible via direct navigation
+
+## 2026-06-14 — codex — frontend/config/docs: switch dev API default to 8010 and repair main-route fallbacks
+
+- Scope: `frontend`, `config`, `docs`
+- Files changed:
+  - `frontend/.env.example`
+  - `frontend/src/lib/api.ts`
+  - `frontend/src/routes/index.tsx`
+  - `frontend/src/components/layout/Sidebar.tsx`
+  - `frontend/src/components/layout/TopNav.tsx`
+  - `frontend/src/components/layout/AppShell.tsx`
+  - `frontend/src/lib/document-session.ts`
+  - `frontend/src/pages/AnalysisPage.tsx`
+  - `frontend/src/pages/StudyWorkbenchPage.tsx`
+  - `frontend/src/pages/WeaknessPage.tsx`
+  - `docs/FRONTEND_SPEC.md`
+  - `docs/CHANGELOG_DEV.md`
+  - `docs/AI_WORKLOG.md`
+- Behavior changed:
+  - default frontend API base now points to `http://127.0.0.1:8010`, while still allowing `VITE_API_BASE_URL` override
+  - added `/analysis` and `/study` fallback routes so sidebar navigation has a real destination even when URL lacks `documentId`
+  - sidebar now opens page-level learning-map / study-workbench fallbacks instead of silently looping back to `/`
+  - learning map now restores the recent document from session when possible, shows a clear empty state when not, and saves the selected learning unit before entering study
+  - study workbench now restores recent document context, but requires an explicit selected learning unit and shows a clear “请先从学习地图选择学习单元” state when opened from sidebar without unit context
+  - weakness queue now writes back the current document session after successful document load so subsequent navigation can recover context more reliably
+- Docs updated:
+  - added fallback-route and empty-state rules to `docs/FRONTEND_SPEC.md`
+  - appended TASK 048 to `docs/CHANGELOG_DEV.md`
+  - appended this worklog entry
+- Validation:
+  - ran `Get-Location` → `D:\zhifan`
+  - ran `git status --short`
+  - ran `cd D:\zhifan\frontend && npm run lint` → passed
+  - ran `cd D:\zhifan\frontend && npm run build` → passed
+- Risks / Follow-up:
+  - this round does not verify live browser behavior against a running backend on `127.0.0.1:8010`; it verifies the route/session logic statically and by production build
+  - if localStorage keeps a stale `documentId` or `unitId`, the target pages now fail into explicit empty/error states instead of appearing unresponsive
+
+## 2026-06-14 — codex — frontend/config/docs: repair document-center API error handling and remove P1 top-right residue
+
+- Scope: `frontend`, `config`, `docs`
+- Files changed:
+  - `frontend/.env.local`
+  - `frontend/src/lib/api.ts`
+  - `frontend/src/pages/UploadPage.tsx`
+  - `frontend/src/components/layout/TopNav.tsx`
+  - `frontend/src/pages/StudyWorkbenchPage.tsx`
+  - `frontend/src/pages/WeaknessPage.tsx`
+  - `docs/AI_WORKLOG.md`
+- Behavior changed:
+  - created local dev env override so Vite can read `VITE_API_BASE_URL=http://127.0.0.1:8010`
+  - normalized frontend fetch handling so browser-level network failures now become `无法连接本地后端服务，请确认 http://127.0.0.1:8010 已启动。`
+  - preserved backend-provided error messages when available instead of leaking raw `Failed to fetch` or generic HTTP status text
+  - kept recent documents on `GET /api/documents` and uploads on `POST /api/documents/upload`, but improved upload polling failure handling for backend-unreachable and non-processing terminal states
+  - removed the top-right help icon and `Z` avatar from `TopNav`, leaving only the search bar and local build marker
+  - aligned empty-state copy on study workbench and review queue with the current P1 wording
+- Docs updated:
+  - appended this worklog entry
+- Validation:
+  - ran `Get-Location` → `D:\zhifan`
+  - ran `git status --short`
+  - pending: `cd D:\zhifan\frontend && npm run lint`
+  - pending: `cd D:\zhifan\frontend && npm run build`
+- Risks / Follow-up:
+  - Vite only reads new env values on startup; after creating `.env.local`, the dev server must be restarted
+  - this round still assumes the backend upload contract from `openapi.json`; no backend code was changed
+
+## 2026-06-15 — codex — frontend/docs: downgrade P1 pages to match current backend capabilities
+
+- Scope: `frontend`, `docs`
+- Files changed:
+  - `frontend/src/pages/SettingsPage.tsx`
+  - `frontend/src/pages/WeaknessPage.tsx`
+  - `frontend/src/pages/AnalysisPage.tsx`
+  - `docs/FRONTEND_SPEC.md`
+  - `docs/CHANGELOG_DEV.md`
+  - `docs/AI_WORKLOG.md`
+- Behavior changed:
+  - replaced the settings form with a P1 local-version explanation page and removed active use of mock provider/API-key configuration
+  - downgraded review-queue copy from scheduling language to a basic weakness-entry page with front-end-only tags and weak sorting copy
+  - removed percentage-based progress framing from the learning map and rewrote status/view labels as P1 front-end helper markers
+- Docs updated:
+  - synced the frontend spec to the downgraded Settings / Analysis / Weakness behavior
+  - appended TASK 050 in the development changelog
+  - appended this worklog entry
+- Validation:
+  - ran `Get-Location` → `D:\zhifan`
+  - ran `git status`
+  - ran `cd D:\zhifan\frontend && npm run lint` → passed
+  - ran `cd D:\zhifan\frontend && npm run build` → passed
+  - ran risk-term scan on current `frontend` and `docs` → only spec/worklog "not supported / not displayed" contexts remain; no target-page positive claims remain
+- Risks / Follow-up:
+  - `frontend/src/mock/settings.ts` is intentionally kept on disk and now unused unless a later page reintroduces it explicitly
+  - learning-map status labels are still inferred from current unit and weakness data; the page now states that these are P1 helper markers rather than real progress tracking

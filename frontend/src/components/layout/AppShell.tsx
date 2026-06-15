@@ -6,7 +6,7 @@ import { TopNav } from '@/components/layout/TopNav'
 export function AppShell() {
   const location = useLocation()
   const isFullWidthPage =
-    location.pathname.startsWith('/analysis/') ||
+    location.pathname.startsWith('/analysis') ||
     location.pathname.startsWith('/weakness')
 
   return (

@@ -1,6 +1,7 @@
 import type { CurrentDocumentResponse, UploadDocumentResponse } from '@/lib/api-types'
 
 const STORAGE_KEY = 'zhifan.current-document'
+const UNIT_SELECTION_KEY = 'zhifan.current-learning-unit'
 
 function canUseStorage() {
   return typeof window !== 'undefined' && typeof window.localStorage !== 'undefined'
@@ -51,6 +52,30 @@ export function getCurrentDocumentFromStorage() {
 
   try {
     return JSON.parse(raw) as CurrentDocumentResponse
+  } catch {
+    return null
+  }
+}
+
+export function saveCurrentLearningUnit(documentId: string, unitId: string) {
+  if (!canUseStorage()) return
+  window.localStorage.setItem(
+    UNIT_SELECTION_KEY,
+    JSON.stringify({ documentId, unitId }),
+  )
+}
+
+export function getCurrentLearningUnit(documentId: string) {
+  if (!canUseStorage()) return null
+
+  const raw = window.localStorage.getItem(UNIT_SELECTION_KEY)
+  if (!raw) return null
+
+  try {
+    const parsed = JSON.parse(raw) as { documentId?: unknown; unitId?: unknown }
+    return parsed.documentId === documentId && typeof parsed.unitId === 'string'
+      ? parsed.unitId
+      : null
   } catch {
     return null
   }

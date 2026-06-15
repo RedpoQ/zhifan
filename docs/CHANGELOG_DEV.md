@@ -481,3 +481,88 @@
 - 验证：
   - `cd D:\zhifan\frontend && npm run lint` 通过
   - `cd D:\zhifan\frontend && npm run build` 通过
+
+### TASK 048
+
+- 修复本地开发 API 默认端口与前端主链路兜底行为
+- 更新 `frontend/src/lib/api.ts` 与 `frontend/.env.example`：
+  - 默认开发 API base 从 `http://127.0.0.1:8000` 改为 `http://127.0.0.1:8010`
+  - 继续支持 `VITE_API_BASE_URL` 覆盖
+- 更新 `frontend/src/routes/index.tsx`：
+  - 新增 `/analysis` 与 `/study` 页面级兜底路由
+- 更新 `frontend/src/components/layout/Sidebar.tsx`：
+  - 无最近资料时，学习地图 / 学习工作台不再回退到 `/`
+  - 改为进入各自页面级兜底路由，避免“点击无反应”
+- 更新 `frontend/src/components/layout/TopNav.tsx` 与 `frontend/src/components/layout/AppShell.tsx`：
+  - 兼容 `/study` 与 `/analysis` 无 `documentId` 路径
+- 更新 `frontend/src/lib/document-session.ts`：
+  - 新增最近学习单元保存与读取，用于学习地图进入学习工作台时恢复当前单元
+- 更新 `frontend/src/pages/AnalysisPage.tsx`：
+  - 支持从本地 session 恢复最近 `documentId`
+  - 无资料上下文时显示明确空状态并返回资料中心
+  - 从学习地图进入学习工作台时保存当前学习单元
+- 更新 `frontend/src/pages/StudyWorkbenchPage.tsx`：
+  - 支持从 URL / localStorage 恢复最近资料
+  - 无资料上下文时显示明确空状态
+  - 无当前学习单元时显示“请先从学习地图选择学习单元”
+- 更新 `frontend/src/pages/WeaknessPage.tsx`：
+  - 文档加载成功后回写最近资料 session，保证复习队列后续导航稳定
+- 更新 `docs/FRONTEND_SPEC.md`：
+  - 补充 `/analysis`、`/study` 兜底入口与空状态规则
+- 未改 backend、未改数据库 schema、未新增 LLM / RAG / 向量搜索 / FSRS / 完整知识图谱能力
+- 验证：
+  - `cd D:\zhifan\frontend && npm run lint` 通过
+  - `cd D:\zhifan\frontend && npm run build` 通过
+
+### TASK 049
+
+- 修复资料中心与上传链路的网络异常提示
+- 新增 `frontend/.env.local`：
+  - `VITE_API_BASE_URL=http://127.0.0.1:8010`
+- 更新 `frontend/src/lib/api.ts`：
+  - 统一通过 `safeFetch` 处理浏览器级网络失败
+  - 当后端不可达时，统一返回：`无法连接本地后端服务，请确认 http://127.0.0.1:8010 已启动。`
+  - 后端返回错误时优先使用后端可读错误信息，不再裸露 `Failed to fetch`
+- 更新 `frontend/src/pages/UploadPage.tsx`：
+  - 最近资料请求失败时显示翻译后的中文错误
+  - 上传后轮询若发现后端不可达或状态异常，转为明确失败态，不伪装成功
+- 更新 `frontend/src/components/layout/TopNav.tsx`：
+  - 移除右上角 `?` 帮助图标
+  - 移除右上角 `Z` 头像
+  - 仅保留搜索框与 `P1 本地版` 标识
+- 更新空状态文案：
+  - `StudyWorkbenchPage` 无单元时改为“尚未选择学习单元 / 请先从学习地图选择一个学习单元。”
+  - `WeaknessPage` 无文档上下文时改为“请先上传资料并从学习地图进入，以查看复习队列。”
+- 本次未改：
+  - 未改 backend
+  - 未改数据库 schema
+  - 未接入 LLM / RAG / 向量搜索 / FSRS / 完整知识图谱
+- 注意：
+  - 新建 `.env.local` 后，Vite 需要重启 dev server 才会读取新 env
+
+### TASK 050
+
+- 执行 P1 前端能力降级与后端能力对齐
+- 更新 `frontend/src/pages/SettingsPage.tsx`：
+  - 移除 DeepSeek、检索 provider、API Key、模型配置等伪可用表单
+  - 改为 `v0.1-alpha 本地版` 说明页，只展示当前能力边界与暂未开放项
+  - 停止引用 `frontend/src/mock/settings.ts`，保留文件但不删除
+- 更新 `frontend/src/pages/WeaknessPage.tsx`：
+  - 保留三栏布局，但把“调度系统”文案降级为“基础复习入口”
+  - 页面头部改为：`根据当前未掌握点的基础信息进行前端弱排序，仅供 P1 复习入口使用。`
+  - `推荐原因` 改为 `处理提示`，并明确不是模型推荐
+  - 任务类型改为前端标签：`缺少关键点 / 理解偏差 / 回看概念 / 重新练习 / 稍后回顾`
+  - 难度层级统一显示 `待评估`
+  - 空状态改为“暂无未掌握点。完成学习工作台练习后，这里会显示需要回顾的内容。”
+- 更新 `frontend/src/pages/AnalysisPage.tsx`：
+  - 单元状态文案统一为：`待学习 / 已练习 / 有未掌握点`
+  - 移除百分比式“整体进度”，改为 `P1 状态标记` 与说明文案
+  - `优先处理` 改为 `待复习提示`
+  - 章节区与底部提示明确：当前只做 P1 前端辅助标记，不承诺真实学习进度或调度
+- 更新文档：
+  - `docs/FRONTEND_SPEC.md` 同步 Settings / Analysis / Weakness 的 P1 降级口径
+  - `docs/AI_WORKLOG.md` 追加本次记录
+- 本次未做：
+  - 未改 backend
+  - 未改数据库 schema
+  - 未新增 LLM / RAG / 向量搜索 / FSRS / 完整知识图谱能力

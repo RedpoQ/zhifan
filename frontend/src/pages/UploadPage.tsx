@@ -131,10 +131,27 @@ export function UploadPage() {
           setIsLoadingDocuments(true)
           void loadRecentDocuments()
           window.clearInterval(poll)
+        } else if (document.status !== 'processing') {
+          setUploadState({
+            phase: 'failed',
+            fileName: uploadState.document.fileName,
+            message: '资料解析失败，请更换 PDF 后重试。',
+          })
+          window.clearInterval(poll)
         } else if (attempts >= 15) {
           window.clearInterval(poll)
         }
-      } catch {
+      } catch (error) {
+        if (cancelled) return
+        if (error instanceof Error && error.message.includes('无法连接本地后端服务')) {
+          setUploadState({
+            phase: 'failed',
+            fileName: uploadState.document.fileName,
+            message: error.message,
+          })
+          window.clearInterval(poll)
+          return
+        }
         if (attempts >= 15) {
           window.clearInterval(poll)
         }

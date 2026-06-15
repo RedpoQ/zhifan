@@ -1,5 +1,6 @@
 import {
   BookOpenText,
+  Compass,
   LayoutDashboard,
   Library,
   Repeat,
@@ -13,83 +14,93 @@ export function Sidebar() {
   const location = useLocation()
   const documentId = useCurrentDocumentId()
 
-  const analysisTo = documentId ? `/analysis/${documentId}` : '/'
-  const studyTo = documentId ? `/study/${documentId}` : '/'
+  const analysisTo = documentId ? `/analysis/${documentId}` : '/analysis'
+  const studyTo = documentId ? `/study/${documentId}` : '/study'
   const weaknessTo = documentId ? `/weakness/document/${documentId}` : '/weakness'
 
   const sidebarItems = [
-    { label: '资料中心', icon: Library, to: '/' },
-    { label: '学习地图', icon: BookOpenText, to: analysisTo },
-    { label: '学习工作台', icon: LayoutDashboard, to: studyTo },
-    { label: '复习队列', icon: Repeat, to: weaknessTo },
+    {
+      label: '资料中心',
+      icon: Library,
+      to: '/',
+      isActive: (pathname: string) => pathname === '/',
+    },
+    {
+      label: '学习地图',
+      icon: BookOpenText,
+      to: analysisTo,
+      isActive: (pathname: string) => pathname.startsWith('/analysis'),
+    },
+    {
+      label: '学习工作台',
+      icon: LayoutDashboard,
+      to: studyTo,
+      isActive: (pathname: string) => pathname.startsWith('/study'),
+    },
+    {
+      label: '复习队列',
+      icon: Repeat,
+      to: weaknessTo,
+      isActive: (pathname: string) => pathname.startsWith('/weakness'),
+    },
   ]
 
-  function isActive(target: string) {
-    if (target === '/') return location.pathname === '/'
-    if (target.startsWith('/analysis/')) return location.pathname.startsWith('/analysis/')
-    if (target.startsWith('/study/')) return location.pathname.startsWith('/study/')
-    if (target.startsWith('/weakness')) return location.pathname.startsWith('/weakness')
-    return location.pathname === target
-  }
-
   return (
-    <aside className="hidden w-64 shrink-0 lg:block">
-      <div className="fixed bottom-0 left-0 top-0 z-40 flex w-64 flex-col border-r border-[var(--border-strong)] bg-white py-6">
-        <div className="mb-8 flex items-center gap-3 px-6">
-          <div className="flex h-8 w-8 items-center justify-center rounded-lg bg-[var(--primary)] text-sm font-bold text-white">
-            Z
+    <aside className="hidden w-60 shrink-0 md:block">
+      <div className="fixed left-0 top-0 z-20 flex h-full w-60 flex-col border-r border-[var(--border-default)] bg-white">
+        <div className="p-6">
+          <div className="mb-8 flex items-center gap-3">
+            <div className="flex h-8 w-8 items-center justify-center rounded-lg bg-[var(--primary)] text-white">
+              <Compass className="h-5 w-5" />
+            </div>
+            <div>
+              <h1 className="text-lg font-bold tracking-tight text-[var(--on-surface)]">知返</h1>
+              <p className="mt-0.5 text-xs text-[var(--secondary)]">Zhifan Professional Learning</p>
+            </div>
           </div>
-          <div>
-            <h1 className="text-[1.1rem] font-bold leading-none text-[var(--ink)]">知返</h1>
-            <p className="mt-1 text-[10px] text-[var(--secondary)]">Zhifan Professional Learning</p>
-          </div>
+
+          <nav className="flex flex-col gap-1">
+            {sidebarItems.map((item) => {
+              const Icon = item.icon
+              const active = item.isActive(location.pathname)
+
+              return (
+                <NavLink
+                  key={item.label}
+                  to={item.to}
+                  className={[
+                    'mx-2 my-1 flex items-center gap-3 rounded-xl px-4 py-3 text-sm transition-colors',
+                    active
+                      ? 'bg-[var(--secondary-container)] font-medium text-[var(--primary)]'
+                      : 'text-[var(--secondary)] hover:bg-[var(--surface-container)]',
+                  ].join(' ')}
+                >
+                  <Icon className="h-5 w-5" />
+                  <span>{item.label}</span>
+                </NavLink>
+              )
+            })}
+          </nav>
         </div>
 
-        <nav className="flex flex-1 flex-col gap-2">
-          {sidebarItems.map((item) => {
-            const Icon = item.icon
-            const active = isActive(item.to)
-
-            return (
-              <NavLink
-                key={item.label}
-                to={item.to}
-                className={[
-                  'mx-2 flex items-center gap-3 rounded-lg px-4 py-3 text-sm transition-colors',
-                  active
-                    ? 'bg-[#dce1ff] font-bold text-[#001551]'
-                    : 'text-[#434655] hover:bg-[#f3f2fe]',
-                ].join(' ')}
-              >
-                <Icon className="h-5 w-5" />
-                <span>{item.label}</span>
-              </NavLink>
-            )
-          })}
-        </nav>
-
-        <div className="mt-auto px-2">
+        <div className="mt-auto flex flex-col">
           <NavLink
             to="/settings"
             className={[
-              'mx-2 flex items-center gap-3 rounded-lg px-4 py-3 text-sm transition-colors',
+              'mx-4 my-1 flex items-center gap-3 rounded-xl px-4 py-3 text-sm transition-colors',
               location.pathname === '/settings'
-                ? 'bg-[#dce1ff] font-bold text-[#001551]'
-                : 'text-[#434655] hover:bg-[#f3f2fe]',
+                ? 'bg-[var(--secondary-container)] font-medium text-[var(--primary)]'
+                : 'text-[var(--secondary)] hover:bg-[var(--surface-container)]',
             ].join(' ')}
           >
             <Settings className="h-5 w-5" />
             <span>设置</span>
           </NavLink>
 
-          <div className="mt-4 flex items-center gap-3 border-t border-[var(--border-strong)] px-4 pt-4">
-            <div className="flex h-8 w-8 items-center justify-center rounded-full bg-[#e8e7f3] text-xs font-medium text-[#434655]">
-              U
-            </div>
-            <div>
-              <p className="text-xs font-semibold text-[var(--ink)]">用户</p>
-              <p className="text-[10px] text-[#434655]">个人设置</p>
-            </div>
+          <div className="p-4 text-center">
+            <span className="text-[10px] font-normal text-[var(--secondary)] opacity-50">
+              v0.1-alpha 本地版
+            </span>
           </div>
         </div>
       </div>

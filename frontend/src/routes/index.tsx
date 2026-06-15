@@ -14,7 +14,9 @@ export const router = createBrowserRouter([
     element: <AppShell />,
     children: [
       { index: true, element: <UploadPage /> },
+      { path: 'analysis', element: <AnalysisPage /> },
       { path: 'analysis/:documentId', element: <AnalysisPage /> },
+      { path: 'study', element: <StudyWorkbenchPage /> },
       { path: 'study/:documentId', element: <StudyWorkbenchPage /> },
       { path: 'weakness', element: <WeaknessPage /> },
       { path: 'weakness/document/:documentId', element: <WeaknessPage /> },

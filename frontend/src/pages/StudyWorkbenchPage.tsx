@@ -16,7 +16,7 @@ import {
   SkipForward,
   Sparkles,
 } from 'lucide-react'
-import { Link, useNavigate, useParams } from 'react-router-dom'
+import { Link, useLocation, useNavigate, useParams } from 'react-router-dom'
 
 import { Button } from '@/components/ui/button'
 import {
@@ -28,6 +28,12 @@ import {
   getWeaknessDetail,
   submitAnswer,
 } from '@/lib/api'
+import {
+  getCurrentLearningUnit,
+  saveCurrentDocument,
+  saveCurrentLearningUnit,
+} from '@/lib/document-session'
+import { useCurrentDocumentId } from '@/lib/use-current-document-id'
 import type {
   AnswerSubmitResponse,
   DocumentDetailResponse,
@@ -107,17 +113,25 @@ function normalizeQuestionType(type: string | null | undefined) {
   return type.replace(/short-answer|short answer|recall/gi, '回忆题')
 }
 
+function readUnitIdFromState(state: unknown): string | null {
+  if (!state || typeof state !== 'object') return null
+
+  const maybeUnitId = (state as { unitId?: unknown }).unitId
+  return typeof maybeUnitId === 'string' && maybeUnitId ? maybeUnitId : null
+}
+
 export function StudyWorkbenchPage() {
   const params = useParams()
+  const location = useLocation()
   const navigate = useNavigate()
-  const documentId = params.documentId ?? ''
+  const fallbackDocumentId = useCurrentDocumentId()
+  const documentId = params.documentId ?? fallbackDocumentId ?? ''
+  const requestedUnitId = readUnitIdFromState(location.state) ?? getCurrentLearningUnit(documentId)
   const sourceEvidenceRef = useRef<HTMLDivElement | null>(null)
 
   const [document, setDocument] = useState<DocumentDetailResponse | null>(null)
   const [docLoading, setDocLoading] = useState(!!documentId)
-  const [docError, setDocError] = useState<string | null>(
-    documentId ? null : '缺少文档 ID，请从学习地图进入。',
-  )
+  const [docError, setDocError] = useState<string | null>(null)
 
   const [units, setUnits] = useState<LearningUnitResponse[]>([])
   const [unitsLoading, setUnitsLoading] = useState(true)
@@ -154,6 +168,15 @@ export function StudyWorkbenchPage() {
         const doc = await getDocumentById(documentId)
         if (!cancelled) {
           setDocument(doc)
+          saveCurrentDocument({
+            id: doc.id,
+            title: doc.title,
+            fileName: doc.fileName,
+            totalPages: doc.pageCount,
+            parsedPages: doc.pageCount,
+            chunkCount: doc.chunkCount,
+            status: doc.status === 'ready' ? 'ready' : 'processing',
+          })
         }
       } catch (error) {
         if (!cancelled) {
@@ -193,11 +216,17 @@ export function StudyWorkbenchPage() {
 
         if (!cancelled) {
           setUnits(data.units)
+          setActiveUnitId(
+            requestedUnitId && data.units.some((unit) => unit.id === requestedUnitId)
+              ? requestedUnitId
+              : '',
+          )
         }
       } catch (error) {
         if (!cancelled) {
           setUnitsError(error instanceof Error ? error.message : '加载学习单元失败')
           setUnits([])
+          setActiveUnitId('')
         }
       } finally {
         if (!cancelled) {
@@ -211,7 +240,7 @@ export function StudyWorkbenchPage() {
     return () => {
       cancelled = true
     }
-  }, [documentId, unitsRetryCount])
+  }, [documentId, requestedUnitId, unitsRetryCount])
 
   const currentDocument = document?.id === documentId ? document : null
   const currentUnits = useMemo(
@@ -219,12 +248,17 @@ export function StudyWorkbenchPage() {
     [documentId, units],
   )
   const resolvedActiveUnitId =
-    currentUnits.some((unit) => unit.id === activeUnitId) ? activeUnitId : (currentUnits[0]?.id ?? '')
+    currentUnits.some((unit) => unit.id === activeUnitId) ? activeUnitId : ''
 
   const activeUnit = useMemo(
     () => currentUnits.find((unit) => unit.id === resolvedActiveUnitId) ?? null,
     [currentUnits, resolvedActiveUnitId],
   )
+
+  function handleSelectUnit(unitId: string) {
+    saveCurrentLearningUnit(documentId, unitId)
+    setActiveUnitId(unitId)
+  }
 
   useEffect(() => {
     if (!resolvedActiveUnitId) return
@@ -381,6 +415,20 @@ export function StudyWorkbenchPage() {
     )
   }
 
+  if (!documentId) {
+    return (
+      <div className="rounded-[28px] border border-[var(--border)] bg-white p-8 text-center">
+        <p className="text-base font-semibold text-[var(--ink)]">缺少资料上下文</p>
+        <p className="mt-2 text-sm leading-7 text-[var(--secondary)]">
+          请先从资料中心上传资料，或从学习地图选择资料后再进入学习工作台。
+        </p>
+        <Button asChild className="mt-5 rounded-lg bg-[#0037b0] hover:bg-[#1d4ed8]">
+          <Link to="/">返回资料中心</Link>
+        </Button>
+      </div>
+    )
+  }
+
   if (docError || !currentDocument) {
     return (
       <div className="rounded-[28px] border border-[var(--error-border)] bg-[var(--error-bg)] p-6 text-center">
@@ -434,7 +482,13 @@ export function StudyWorkbenchPage() {
   if (!activeUnit) {
     return (
       <div className="rounded-[28px] border border-[var(--border)] bg-white p-8 text-center">
-        <p className="text-sm text-[var(--secondary)]">当前学习单元不存在，请重新选择单元。</p>
+        <p className="text-base font-semibold text-[var(--ink)]">尚未选择学习单元</p>
+        <p className="mt-2 text-sm leading-7 text-[var(--secondary)]">
+          请先从学习地图选择一个学习单元。
+        </p>
+        <Button asChild className="mt-5 rounded-lg bg-[#0037b0] hover:bg-[#1d4ed8]">
+          <Link to={`/analysis/${documentId}`}>返回学习地图</Link>
+        </Button>
       </div>
     )
   }
@@ -517,16 +571,16 @@ export function StudyWorkbenchPage() {
                   学习地图（{currentUnits.length} 个单元）
                 </h5>
                 <div className="flex flex-col gap-2">
-                  {currentUnits.map((unit, index) => {
-                    const active = unit.id === activeUnit.id
-                    return (
-                      <button
-                        key={unit.id}
-                        type="button"
-                        onClick={() => {
-                          setActiveUnitId(unit.id)
-                          setShowUnitList(false)
-                        }}
+                          {currentUnits.map((unit, index) => {
+                            const active = unit.id === activeUnit.id
+                            return (
+                              <button
+                                key={unit.id}
+                                type="button"
+                                onClick={() => {
+                                  handleSelectUnit(unit.id)
+                                  setShowUnitList(false)
+                                }}
                         className={[
                           'flex items-center justify-between rounded-lg p-2 text-left transition-colors',
                           active ? 'bg-[#dce1ff]/40' : 'hover:bg-[#ededf9]',

@@ -22,11 +22,9 @@ export function useCurrentDocumentId(): string | null {
     if (stateDocumentId) {
       return stateDocumentId
     }
-
-    return getCurrentDocumentFromStorage()?.id ?? null
   }
 
-  return null
+  return getCurrentDocumentFromStorage()?.id ?? null
 }
 
 function extractDocumentId(pathname: string): string | null {

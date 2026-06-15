@@ -18,22 +18,61 @@ import type {
   WrongQuestionListItemResponse,
 } from '@/lib/api-types'
 
-const DEFAULT_API_BASE_URL = 'http://127.0.0.1:8000'
+const DEFAULT_API_BASE_URL = 'http://127.0.0.1:8010'
 
 const API_BASE_URL = (import.meta.env.VITE_API_BASE_URL || DEFAULT_API_BASE_URL).replace(/\/+$/, '')
 
-async function fetchJson<T>(path: string): Promise<T> {
-  const response = await fetch(`${API_BASE_URL}${path}`)
+const BACKEND_UNREACHABLE_MESSAGE = '无法连接本地后端服务，请确认 http://127.0.0.1:8010 已启动。'
+
+function isNetworkError(error: unknown) {
+  return error instanceof TypeError
+}
+
+async function safeFetch(input: string, init?: RequestInit) {
+  try {
+    return await fetch(input, init)
+  } catch (error) {
+    if (isNetworkError(error)) {
+      throw new Error(BACKEND_UNREACHABLE_MESSAGE, { cause: error })
+    }
+    throw error
+  }
+}
+
+async function readErrorCode(response: Response) {
+  try {
+    const errorBody = await response.json()
+    const detail = errorBody?.detail
+    if (typeof detail === 'string') {
+      return { code: undefined, message: detail }
+    }
+    return {
+      code: detail?.code ?? errorBody?.code,
+      message:
+        typeof detail?.message === 'string'
+          ? detail.message
+          : typeof errorBody?.message === 'string'
+            ? errorBody.message
+            : undefined,
+    }
+  } catch {
+    return { code: undefined, message: undefined }
+  }
+}
+
+async function fetchJson<T>(path: string, fallbackMessage = '请求失败，请稍后重试'): Promise<T> {
+  const response = await safeFetch(`${API_BASE_URL}${path}`)
 
   if (!response.ok) {
-    throw new Error(`Request failed with status ${response.status}`)
+    const errorInfo = await readErrorCode(response)
+    throw new Error(errorInfo.message ?? fallbackMessage)
   }
 
   return response.json() as Promise<T>
 }
 
 export function getDocuments(): Promise<DocumentListResponse> {
-  return fetchJson<DocumentListResponse>('/api/documents')
+  return fetchJson<DocumentListResponse>('/api/documents', '获取最近资料失败')
 }
 
 const DOC_DETAIL_ERROR_MESSAGES: Record<string, string> = {
@@ -43,19 +82,16 @@ const DOC_DETAIL_ERROR_MESSAGES: Record<string, string> = {
 export async function getDocumentById(
   documentId: string,
 ): Promise<DocumentDetailResponse> {
-  const response = await fetch(
+  const response = await safeFetch(
     `${API_BASE_URL}/api/documents/${documentId}`,
   )
 
   if (!response.ok) {
-    let errorCode: string | undefined
-    try {
-      const errorBody = await response.json()
-      errorCode = errorBody?.detail?.code
-    } catch {
-      // ignore
-    }
-    const message = DOC_DETAIL_ERROR_MESSAGES[errorCode ?? ''] ?? '获取文档信息失败'
+    const errorInfo = await readErrorCode(response)
+    const message =
+      DOC_DETAIL_ERROR_MESSAGES[errorInfo.code ?? ''] ??
+      errorInfo.message ??
+      '获取文档信息失败'
     throw new Error(message)
   }
 
@@ -103,20 +139,17 @@ export async function uploadDocument(
     formData.append('title', title)
   }
 
-  const response = await fetch(`${API_BASE_URL}/api/documents/upload`, {
+  const response = await safeFetch(`${API_BASE_URL}/api/documents/upload`, {
     method: 'POST',
     body: formData,
   })
 
   if (!response.ok) {
-    let errorCode: string | undefined
-    try {
-      const errorBody = await response.json()
-      errorCode = errorBody?.detail?.code
-    } catch {
-      // ignore parse error
-    }
-    const message = UPLOAD_ERROR_MESSAGES[errorCode ?? ''] ?? '上传失败，请稍后重试'
+    const errorInfo = await readErrorCode(response)
+    const message =
+      UPLOAD_ERROR_MESSAGES[errorInfo.code ?? ''] ??
+      errorInfo.message ??
+      '上传失败，请稍后重试'
     throw new Error(message)
   }
 
@@ -136,21 +169,18 @@ export async function askDocumentQuestion(
   question: string,
   topK = 5,
 ): Promise<AskDocumentQuestionResponse> {
-  const response = await fetch(`${API_BASE_URL}/api/documents/${documentId}/ask`, {
+  const response = await safeFetch(`${API_BASE_URL}/api/documents/${documentId}/ask`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ question: question.trim(), topK }),
   })
 
   if (!response.ok) {
-    let errorCode: string | undefined
-    try {
-      const errorBody = await response.json()
-      errorCode = errorBody?.detail?.code ?? errorBody?.code
-    } catch {
-      // ignore parse error
-    }
-    const message = ASK_ERROR_MESSAGES[errorCode ?? ''] ?? '问答请求失败，请稍后重试'
+    const errorInfo = await readErrorCode(response)
+    const message =
+      ASK_ERROR_MESSAGES[errorInfo.code ?? ''] ??
+      errorInfo.message ??
+      '问答请求失败，请稍后重试'
     throw new Error(message)
   }
 
@@ -185,19 +215,16 @@ const LU_ERROR_MESSAGES: Record<string, string> = {
 export async function getLearningUnits(
   documentId: string,
 ): Promise<LearningUnitListResponse> {
-  const response = await fetch(
+  const response = await safeFetch(
     `${API_BASE_URL}/api/documents/${documentId}/learning-units`,
   )
 
   if (!response.ok) {
-    let errorCode: string | undefined
-    try {
-      const errorBody = await response.json()
-      errorCode = errorBody?.detail?.code
-    } catch {
-      // ignore
-    }
-    const message = LU_ERROR_MESSAGES[errorCode ?? ''] ?? '获取学习单元失败'
+    const errorInfo = await readErrorCode(response)
+    const message =
+      LU_ERROR_MESSAGES[errorInfo.code ?? ''] ??
+      errorInfo.message ??
+      '获取学习单元失败'
     throw new Error(message)
   }
 
@@ -207,20 +234,17 @@ export async function getLearningUnits(
 export async function generateLearningUnits(
   documentId: string,
 ): Promise<GenerateLearningUnitsResponse> {
-  const response = await fetch(
+  const response = await safeFetch(
     `${API_BASE_URL}/api/documents/${documentId}/generate-learning-units`,
     { method: 'POST' },
   )
 
   if (!response.ok) {
-    let errorCode: string | undefined
-    try {
-      const errorBody = await response.json()
-      errorCode = errorBody?.detail?.code
-    } catch {
-      // ignore
-    }
-    const message = LU_ERROR_MESSAGES[errorCode ?? ''] ?? '生成学习单元失败'
+    const errorInfo = await readErrorCode(response)
+    const message =
+      LU_ERROR_MESSAGES[errorInfo.code ?? ''] ??
+      errorInfo.message ??
+      '生成学习单元失败'
     throw new Error(message)
   }
 
@@ -239,19 +263,16 @@ const Q_ERROR_MESSAGES: Record<string, string> = {
 export async function getQuestions(
   learningUnitId: string,
 ): Promise<QuestionListResponse> {
-  const response = await fetch(
+  const response = await safeFetch(
     `${API_BASE_URL}/api/learning-units/${learningUnitId}/questions`,
   )
 
   if (!response.ok) {
-    let errorCode: string | undefined
-    try {
-      const errorBody = await response.json()
-      errorCode = errorBody?.detail?.code
-    } catch {
-      // ignore
-    }
-    const message = Q_ERROR_MESSAGES[errorCode ?? ''] ?? '获取检查题失败'
+    const errorInfo = await readErrorCode(response)
+    const message =
+      Q_ERROR_MESSAGES[errorInfo.code ?? ''] ??
+      errorInfo.message ??
+      '获取检查题失败'
     throw new Error(message)
   }
 
@@ -261,20 +282,17 @@ export async function getQuestions(
 export async function generateQuestions(
   learningUnitId: string,
 ): Promise<GenerateQuestionsResponse> {
-  const response = await fetch(
+  const response = await safeFetch(
     `${API_BASE_URL}/api/learning-units/${learningUnitId}/generate-questions`,
     { method: 'POST' },
   )
 
   if (!response.ok) {
-    let errorCode: string | undefined
-    try {
-      const errorBody = await response.json()
-      errorCode = errorBody?.detail?.code
-    } catch {
-      // ignore
-    }
-    const message = Q_ERROR_MESSAGES[errorCode ?? ''] ?? '生成检查题失败'
+    const errorInfo = await readErrorCode(response)
+    const message =
+      Q_ERROR_MESSAGES[errorInfo.code ?? ''] ??
+      errorInfo.message ??
+      '生成检查题失败'
     throw new Error(message)
   }
 
@@ -294,7 +312,7 @@ export async function submitAnswer(
   questionId: string,
   answer: string,
 ): Promise<AnswerSubmitResponse> {
-  const response = await fetch(
+  const response = await safeFetch(
     `${API_BASE_URL}/api/questions/${questionId}/answer`,
     {
       method: 'POST',
@@ -304,14 +322,11 @@ export async function submitAnswer(
   )
 
   if (!response.ok) {
-    let errorCode: string | undefined
-    try {
-      const errorBody = await response.json()
-      errorCode = errorBody?.detail?.code
-    } catch {
-      // ignore
-    }
-    const message = ANSWER_ERROR_MESSAGES[errorCode ?? ''] ?? '提交答案失败'
+    const errorInfo = await readErrorCode(response)
+    const message =
+      ANSWER_ERROR_MESSAGES[errorInfo.code ?? ''] ??
+      errorInfo.message ??
+      '提交答案失败'
     throw new Error(message)
   }
 
@@ -325,12 +340,13 @@ export async function submitAnswer(
 export async function getWeaknessItems(
   documentId: string,
 ): Promise<WeaknessItemListResponse> {
-  const response = await fetch(
+  const response = await safeFetch(
     `${API_BASE_URL}/api/documents/${documentId}/weakness-items`,
   )
 
   if (!response.ok) {
-    throw new Error('获取未掌握点失败')
+    const errorInfo = await readErrorCode(response)
+    throw new Error(errorInfo.message ?? '获取未掌握点失败')
   }
 
   return response.json() as Promise<WeaknessItemListResponse>
@@ -339,12 +355,13 @@ export async function getWeaknessItems(
 export async function getWeaknessDetail(
   weaknessItemId: string,
 ): Promise<import('@/lib/api-types').WeaknessItemResponse> {
-  const response = await fetch(
+  const response = await safeFetch(
     `${API_BASE_URL}/api/weakness-items/${weaknessItemId}`,
   )
 
   if (!response.ok) {
-    throw new Error('获取未掌握点详情失败')
+    const errorInfo = await readErrorCode(response)
+    throw new Error(errorInfo.message ?? '获取未掌握点详情失败')
   }
 
   return response.json() as Promise<import('@/lib/api-types').WeaknessItemResponse>
