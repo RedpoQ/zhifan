@@ -3,16 +3,20 @@ import { ChevronDown, FileQuestion, Folder, Info, Loader2, ScrollText } from 'lu
 import { Link, useParams } from 'react-router-dom'
 
 import { Button } from '@/components/ui/button'
-import { getDocumentById, getWeaknessItems } from '@/lib/api'
+import { getDocumentById, getLearningUnits, getWeaknessItems } from '@/lib/api'
 import { getCurrentDocumentFromStorage, saveCurrentDocument } from '@/lib/document-session'
-import type { DocumentDetailResponse, WeaknessItemResponse } from '@/lib/api-types'
+import type {
+  DocumentDetailResponse,
+  LearningUnitResponse,
+  WeaknessItemResponse,
+} from '@/lib/api-types'
 
 // ---------------------------------------------------------------------------
 // P1 front-end labels derived from existing WeaknessItemResponse fields
 // ---------------------------------------------------------------------------
 
 type TaskType = '缺少关键点' | '理解偏差' | '回看概念' | '重新练习' | '稍后回顾'
-type Priority = '靠前显示' | '常规显示'
+type Priority = '基础排序提示' | '普通显示'
 
 type TaskView = {
   item: WeaknessItemResponse
@@ -31,9 +35,9 @@ function inferTaskType(item: WeaknessItemResponse): TaskType {
 }
 
 function inferPriority(item: WeaknessItemResponse): Priority {
-  if (item.reviewStatus !== 'pending') return '常规显示'
-  if (item.errorReason || item.missingPoint) return '靠前显示'
-  return '常规显示'
+  if (item.reviewStatus !== 'pending') return '普通显示'
+  if (item.errorReason || item.missingPoint) return '基础排序提示'
+  return '普通显示'
 }
 
 const BUTTON_LABELS: Record<TaskType, string> = {
@@ -53,15 +57,15 @@ const TAG_STYLES: Record<TaskType, string> = {
 }
 
 const PRIORITY_STYLES: Record<Priority, string> = {
-  靠前显示: 'bg-orange-100 text-orange-700 border border-orange-300',
-  常规显示: 'bg-gray-100 text-gray-600 border border-gray-300',
+  基础排序提示: 'bg-orange-100 text-orange-700 border border-orange-300',
+  普通显示: 'bg-gray-100 text-gray-600 border border-gray-300',
 }
 
 type FilterKey = 'all' | 'priority' | TaskType
 
 const FILTER_TABS: { key: FilterKey; label: string }[] = [
   { key: 'all', label: '全部' },
-  { key: 'priority', label: '靠前显示' },
+  { key: 'priority', label: '基础排序提示' },
   { key: '缺少关键点', label: '缺少关键点' },
   { key: '理解偏差', label: '理解偏差' },
   { key: '重新练习', label: '重新练习' },
@@ -85,6 +89,7 @@ export function WeaknessPage() {
   const [docError, setDocError] = useState<string | null>(null)
 
   const [items, setItems] = useState<WeaknessItemResponse[]>([])
+  const [units, setUnits] = useState<LearningUnitResponse[]>([])
   const [loading, setLoading] = useState(false)
   const [error, setError] = useState<string | null>(null)
 
@@ -121,6 +126,24 @@ export function WeaknessPage() {
     return () => { cancelled = true }
   }, [documentId])
 
+  useEffect(() => {
+    if (!documentId) return
+    let cancelled = false
+    const id = documentId
+
+    async function loadUnits() {
+      try {
+        const data = await getLearningUnits(id)
+        if (!cancelled) setUnits(data.units)
+      } catch {
+        if (!cancelled) setUnits([])
+      }
+    }
+
+    void loadUnits()
+    return () => { cancelled = true }
+  }, [documentId])
+
   // -- Fetch weakness items --
   useEffect(() => {
     if (!documentId) return
@@ -151,22 +174,18 @@ export function WeaknessPage() {
 
   const unitNames = useMemo(() => {
     const map = new Map<string, string>()
-    let idx = 1
-    for (const item of currentItems) {
-      if (!map.has(item.learningUnitId)) {
-        map.set(item.learningUnitId, `单元 ${idx}`)
-        idx++
-      }
+    for (const unit of units) {
+      map.set(unit.id, unit.title)
     }
     return map
-  }, [currentItems])
+  }, [units])
 
   const tasks: TaskView[] = useMemo(() => {
     return currentItems
       .map((item) => {
         const taskType = inferTaskType(item)
         const priority = inferPriority(item)
-        const priorityScore = priority === '靠前显示' ? 2 : 1
+        const priorityScore = priority === '基础排序提示' ? 2 : 1
         return {
           item,
           taskType,
@@ -196,12 +215,12 @@ export function WeaknessPage() {
   // -- Filter tasks --
   const filteredTasks = useMemo(() => {
     if (activeFilter === 'all') return tasks
-    if (activeFilter === 'priority') return tasks.filter((t) => t.priority === '靠前显示')
+    if (activeFilter === 'priority') return tasks.filter((t) => t.priority === '基础排序提示')
     return tasks.filter((t) => t.taskType === activeFilter)
   }, [tasks, activeFilter])
 
-  const priorityTasks = filteredTasks.filter((t) => t.priority === '靠前显示')
-  const laterTasks = filteredTasks.filter((t) => t.priority !== '靠前显示')
+  const priorityTasks = filteredTasks.filter((t) => t.priority === '基础排序提示')
+  const laterTasks = filteredTasks.filter((t) => t.priority !== '基础排序提示')
   const visibleTasks = showAll ? filteredTasks : filteredTasks.slice(0, MAX_INITIAL_ITEMS)
   const hasMore = filteredTasks.length > MAX_INITIAL_ITEMS && !showAll
 
@@ -209,7 +228,7 @@ export function WeaknessPage() {
   const filterCounts = useMemo(() => {
     const counts: Record<FilterKey, number> = {
       all: tasks.length,
-      priority: tasks.filter((t) => t.priority === '靠前显示').length,
+      priority: tasks.filter((t) => t.priority === '基础排序提示').length,
       缺少关键点: 0,
       理解偏差: 0,
       回看概念: 0,
@@ -254,7 +273,7 @@ export function WeaknessPage() {
             <Info className="h-5 w-5 cursor-help text-gray-400" />
           </h2>
           <p className="mt-2 text-sm text-gray-500">
-            根据当前未掌握点的基础信息进行前端弱排序，仅供 P1 复习入口使用。
+            根据当前未掌握点的基础信息做基础字段排序，仅供 P1 复习入口使用。
           </p>
         </div>
         <section className="rounded-2xl border border-gray-200 bg-white p-8 text-center">
@@ -302,7 +321,7 @@ export function WeaknessPage() {
             <Info className="h-5 w-5 cursor-help text-gray-400" />
           </h2>
           <p className="mt-2 text-sm text-gray-500">
-            根据当前未掌握点的基础信息进行前端弱排序，仅供 P1 复习入口使用。
+            根据当前未掌握点的基础信息做基础字段排序，仅供 P1 复习入口使用。
           </p>
         </div>
         <section className="rounded-2xl border border-gray-200 bg-white p-6 text-center">
@@ -317,7 +336,7 @@ export function WeaknessPage() {
   // -- Helper: render task card --
   function renderTaskCard(task: TaskView, index: number) {
     const isSelected = selectedTask?.item.id === task.item.id
-    const unitName = unitNames.get(task.item.learningUnitId) ?? '未知单元'
+    const unitName = unitNames.get(task.item.learningUnitId) ?? null
     const sourceInfo = task.item.sourceRefs.length > 0
       ? `第 ${task.item.sourceRefs[0].page} 页 / ${task.item.sourceRefs[0].chunkId}`
       : '暂无来源'
@@ -363,8 +382,12 @@ export function WeaknessPage() {
 
           {/* Source info grid */}
           <div className="mb-3 grid grid-cols-[70px_1fr] gap-y-1 text-sm">
-            <div className="text-gray-400">来源单元：</div>
-            <div className="text-gray-500">{unitName}</div>
+            {unitName ? (
+              <>
+                <div className="text-gray-400">来源单元：</div>
+                <div className="text-gray-500">{unitName}</div>
+              </>
+            ) : null}
             <div className="text-gray-400">来源位置：</div>
             <div className="text-gray-500">{sourceInfo}</div>
           </div>
@@ -392,7 +415,7 @@ export function WeaknessPage() {
         <div className="flex w-[120px] shrink-0 flex-col items-end justify-between self-stretch">
           <div className="flex w-full flex-col items-end gap-1.5">
             <div className="flex items-center gap-1.5 text-xs">
-              <span className="text-gray-400">前端排序：</span>
+              <span className="text-gray-400">排序提示：</span>
               <span className={`rounded px-2 py-0.5 font-medium ${PRIORITY_STYLES[task.priority]}`}>
                 {task.priority}
               </span>
@@ -407,7 +430,7 @@ export function WeaknessPage() {
             }}
             className={[
               'mt-4 w-full rounded-lg py-2 text-sm font-semibold transition-colors',
-              task.priority === '靠前显示'
+              task.priority === '基础排序提示'
                 ? 'bg-[var(--brand-blue)] text-white hover:bg-[var(--brand-blue-hover)]'
                 : 'border border-[var(--brand-border)] bg-white text-[var(--brand-blue)] hover:bg-[var(--brand-blue-soft)]',
             ].join(' ')}
@@ -433,7 +456,7 @@ export function WeaknessPage() {
             <Info className="h-5 w-5 cursor-help text-gray-400" />
           </h2>
           <p className="mt-2 text-sm text-gray-500">
-            根据当前未掌握点的基础信息进行前端弱排序，仅供 P1 复习入口使用。
+            根据当前未掌握点的基础信息做基础字段排序，仅供 P1 复习入口使用。
           </p>
         </div>
 
@@ -474,7 +497,7 @@ export function WeaknessPage() {
           <div className="flex shrink-0 items-center gap-2 text-sm text-gray-500 whitespace-nowrap">
             <span>排序：</span>
             <button type="button" className="flex items-center gap-1 hover:text-gray-900">
-              前端弱排序
+              基础字段排序
               <ChevronDown className="h-4 w-4" />
             </button>
           </div>
@@ -484,11 +507,11 @@ export function WeaknessPage() {
         {priorityTasks.length > 0 && (
           <div className="mb-6">
             <h3 className="mb-3 flex items-center gap-2 text-base font-semibold text-gray-900">
-              靠前显示
+              基础排序提示
             </h3>
             <div className="flex flex-col gap-3">
               {visibleTasks
-                .filter((t) => t.priority === '靠前显示')
+                .filter((t) => t.priority === '基础排序提示')
                 .map((task, i) => renderTaskCard(task, i))}
             </div>
           </div>
@@ -502,7 +525,7 @@ export function WeaknessPage() {
             </h3>
             <div className="flex flex-col gap-3">
               {visibleTasks
-                .filter((t) => t.priority !== '靠前显示')
+                .filter((t) => t.priority !== '基础排序提示')
                 .map((task, i) => renderTaskCard(task, priorityTasks.length + i))}
             </div>
           </div>
@@ -558,7 +581,7 @@ export function WeaknessPage() {
                 <p className="mb-3 text-sm leading-relaxed text-gray-500">
                   {selectedTask.item.errorReason
                     ? `当前条目根据错误原因与未掌握点做基础提示：${selectedTask.item.errorReason}。这不是模型推荐。`
-                    : '当前条目根据已有基础字段组合展示处理提示，不代表真实调度结果。'}
+                    : '当前条目根据已有基础字段组合展示处理提示，不代表真实排序结果。'}
                 </p>
                 <ul className="flex flex-col gap-2">
                   {selectedTask.item.missingPoint && (
@@ -583,9 +606,11 @@ export function WeaknessPage() {
               {/* Task info grid */}
               <div className="grid grid-cols-1 gap-y-4">
                 <h5 className="text-sm font-semibold text-gray-900">任务信息</h5>
-                <InfoRow icon={<Folder className="h-4 w-4" />} label="所属单元">
-                  {unitNames.get(selectedTask.item.learningUnitId) ?? '未知单元'}
-                </InfoRow>
+                {unitNames.get(selectedTask.item.learningUnitId) ? (
+                  <InfoRow icon={<Folder className="h-4 w-4" />} label="所属单元">
+                    {unitNames.get(selectedTask.item.learningUnitId)}
+                  </InfoRow>
+                ) : null}
                 <InfoRow icon={<ScrollText className="h-4 w-4" />} label="来源位置">
                   {selectedTask.item.sourceRefs.length > 0
                     ? `第 ${selectedTask.item.sourceRefs[0].page} 页 / ${selectedTask.item.sourceRefs[0].chunkId}`
@@ -597,7 +622,7 @@ export function WeaknessPage() {
                 <InfoRow icon={<Info className="h-4 w-4" />} label="错误类型">
                   未分类
                 </InfoRow>
-                <InfoRow icon={<Info className="h-4 w-4" />} label="缺失的前置知识">
+                <InfoRow icon={<Info className="h-4 w-4" />} label="缺失点摘要">
                   {selectedTask.item.missingPoint || '暂未标注'}
                 </InfoRow>
               </div>

@@ -126,6 +126,10 @@ export function StudyWorkbenchPage() {
   const navigate = useNavigate()
   const fallbackDocumentId = useCurrentDocumentId()
   const documentId = params.documentId ?? fallbackDocumentId ?? ''
+  // /study 直开时只会从三个来源恢复：
+  // 1. URL /study/:documentId
+  // 2. react-router state 里的 unitId
+  // 3. localStorage 中的 zhifan.current-document / zhifan.current-learning-unit
   const requestedUnitId = readUnitIdFromState(location.state) ?? getCurrentLearningUnit(documentId)
   const sourceEvidenceRef = useRef<HTMLDivElement | null>(null)
 

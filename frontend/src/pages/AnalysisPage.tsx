@@ -179,7 +179,7 @@ function UnitCard({
           </div>
           <div className="mt-3 space-y-1 text-xs text-[var(--secondary)]">
             <p>来源：{sourceRangeText(unit.sourceRefs)}</p>
-            <p>基础题近似：{unit.keyPoints?.length ?? 0} 道</p>
+            <p>核心概念：{unit.keyPoints?.length ?? 0} 条</p>
           </div>
         </div>
 
@@ -267,8 +267,8 @@ function DetailPanel({
         </div>
 
         <div className="space-y-4">
-          <InfoRow icon={<ListChecks className="h-4 w-4" />} label="基础题近似" value={`${unit.keyPoints?.length ?? 0} 道`} />
-          <InfoRow icon={<Map className="h-4 w-4" />} label="学习状态" value="P1 前端辅助标记" />
+          <InfoRow icon={<ListChecks className="h-4 w-4" />} label="核心概念" value={`${unit.keyPoints?.length ?? 0} 条`} />
+          <InfoRow icon={<Map className="h-4 w-4" />} label="学习状态" value="临时辅助标记" />
           <InfoRow icon={<CircleAlert className="h-4 w-4" />} label="未掌握点" value={unitWeakness.length > 0 ? `${unitWeakness.length} 个` : '暂无未掌握点'} />
           <InfoRow icon={<FileText className="h-4 w-4" />} label="来源位置" value={sourceRangeText(unit.sourceRefs)} />
         </div>
@@ -500,7 +500,7 @@ export function AnalysisPage() {
   }
 
   // Stats
-  const totalQuestions = useMemo(
+  const totalConcepts = useMemo(
     () => units.reduce((sum, u) => sum + (u.keyPoints?.length ?? 0), 0),
     [units],
   )
@@ -583,9 +583,9 @@ export function AnalysisPage() {
           <div className="flex flex-col items-end gap-4">
             <div className="flex items-center gap-8">
               <StatItem value={String(units.length)} label="学习单元" />
-              <StatItem value={String(totalQuestions)} label="基础题近似" />
+              <StatItem value={String(totalConcepts)} label="核心概念" />
               <StatItem value={String(weaknessCount)} label="未掌握点" />
-              <StatItem value={String(flaggedCount)} label="P1 状态标记" />
+              <StatItem value={String(flaggedCount)} label="辅助标记" />
             </div>
             <div className="flex rounded-lg border border-[var(--border-default)] bg-[var(--surface-container)] p-1">
               <button
@@ -614,7 +614,7 @@ export function AnalysisPage() {
               </button>
             </div>
             <p className="text-xs text-[var(--secondary)]">
-              学习状态为 P1 前端辅助标记，后续将接入真实学习记录。
+              当前状态为临时辅助标记，后续将接入真实学习记录。
             </p>
           </div>
         </div>
@@ -666,7 +666,7 @@ export function AnalysisPage() {
                 <span className="mr-6 text-sm text-[var(--secondary)]">{units.length} 个学习单元</span>
                 <div className="flex items-center gap-3">
                   <span className="text-[12px] font-semibold uppercase tracking-wide text-[var(--secondary)]">
-                    P1 结构顺序
+                    结构顺序
                   </span>
                   <span className="rounded-full bg-[var(--surface-container-high)] px-3 py-1 text-[11px] text-[var(--secondary)]">
                     待复习提示为前端弱提示
@@ -724,7 +724,7 @@ export function AnalysisPage() {
               <p className="text-sm text-[var(--on-surface-variant)]">
                 {weaknessCount > 0
                   ? `当前有 ${weaknessCount} 个未掌握点。页面只做待复习提示，真实学习进度与调度规则后续再接入。`
-                  : '当前未发现未掌握点。页面中的状态与顺序仍属于 P1 前端辅助标记。'}
+                  : '当前未发现未掌握点。页面中的状态与顺序仍属于前端辅助标记。'}
               </p>
             </div>
           </div>

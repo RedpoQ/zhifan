@@ -556,3 +556,28 @@ Scope 可组合使用：
 - Risks / Follow-up:
   - `frontend/src/mock/settings.ts` is intentionally kept on disk and now unused unless a later page reintroduces it explicitly
   - learning-map status labels are still inferred from current unit and weakness data; the page now states that these are P1 helper markers rather than real progress tracking
+
+## 2026-06-15 — codex — frontend/docs: tighten P1 display wording after browser verification
+
+- Scope: `frontend`, `docs`
+- Files changed:
+  - `frontend/src/pages/AnalysisPage.tsx`
+  - `frontend/src/pages/WeaknessPage.tsx`
+  - `frontend/src/pages/StudyWorkbenchPage.tsx`
+  - `docs/AI_WORKLOG.md`
+- Behavior changed:
+  - removed user-facing `基础题近似` wording from the learning map and replaced it with `核心概念` counts
+  - replaced `P1 结构顺序` / `P1 前端辅助标记` wording with neutral copy such as `结构顺序` and `临时辅助标记`
+  - downgraded review-queue wording from `靠前显示 / 前端弱排序 / 缺失的前置知识 / 单元 N` to neutral text based on existing fields, and now shows real learning-unit titles when available
+  - added an inline comment clarifying that `/study` recovery only comes from URL params, router state, and the `zhifan.*` localStorage keys
+- Docs updated:
+  - appended this worklog entry
+- Validation:
+  - ran `Get-Location`
+  - ran `git status --short`
+  - pending: `cd D:\zhifan\frontend && npm run lint`
+  - pending: `cd D:\zhifan\frontend && npm run build`
+  - pending: risk-term scan on `frontend` / `docs`
+- Risks / Follow-up:
+  - review queue still derives tags and ordering hints from existing weakness fields only; no real scheduling system is implied
+  - `/study` direct-open behavior should be judged by a hard refresh in a normal browser session because SPA same-tab navigation can preserve runtime state
