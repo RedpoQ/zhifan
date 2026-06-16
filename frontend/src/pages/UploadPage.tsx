@@ -12,7 +12,7 @@ import {
   RefreshCcw,
   ScanSearch,
 } from 'lucide-react'
-import { useNavigate } from 'react-router-dom'
+import { Link, useNavigate } from 'react-router-dom'
 
 import { UploadCard } from '@/components/workspace/UploadCard'
 import { getDocumentById, getDocuments } from '@/lib/api'
@@ -195,9 +195,8 @@ export function UploadPage() {
     setUploadState({ phase: 'failed', fileName: payload.fileName, message: payload.message })
   }
 
-  function openAnalysis(documentId: string) {
+  function prepareAnalysisNavigation(documentId: string) {
     saveCurrentDocumentId(documentId)
-    navigate(`/analysis/${documentId}`)
   }
 
   function openStudy(documentId: string) {
@@ -359,7 +358,7 @@ export function UploadPage() {
                   key={item.id}
                   className="rounded-xl border border-[#e2e8f0] bg-white p-4 shadow-[0_4px_12px_rgba(0,0,0,0.03)]"
                 >
-                  <div className="flex flex-col gap-4 lg:flex-row lg:items-center lg:justify-between">
+                  <div className="flex flex-col gap-4 2xl:flex-row 2xl:items-center 2xl:justify-between">
                     <div className="flex items-center gap-4">
                       <div
                         className={[
@@ -391,14 +390,14 @@ export function UploadPage() {
 
                     {item.status === 'ready' ? (
                       <div className="flex flex-wrap items-center gap-2">
-                        <button
-                          type="button"
-                          onClick={() => openAnalysis(item.id)}
+                        <Link
+                          to={`/analysis/${item.id}`}
+                          onClick={() => prepareAnalysisNavigation(item.id)}
                           className="inline-flex items-center gap-2 rounded-lg bg-[#0037b0] px-4 py-2 text-sm font-medium text-white transition-opacity hover:opacity-90"
                         >
                           <Map className="h-4 w-4" />
                           查看学习地图
-                        </button>
+                        </Link>
                         <button
                           type="button"
                           onClick={() => openStudy(item.id)}
@@ -487,14 +486,14 @@ export function UploadPage() {
                 已解析完成，可直接进入学习地图或开始学习。
               </p>
               <div className="mt-3 flex flex-wrap gap-2">
-                <button
-                  type="button"
-                  onClick={() => openAnalysis(uploadState.document.id)}
+                <Link
+                  to={`/analysis/${uploadState.document.id}`}
+                  onClick={() => prepareAnalysisNavigation(uploadState.document.id)}
                   className="inline-flex items-center gap-2 rounded-lg bg-[#0037b0] px-4 py-2 text-sm font-medium text-white transition-opacity hover:opacity-90"
                 >
                   <Map className="h-4 w-4" />
                   查看学习地图
-                </button>
+                </Link>
                 <button
                   type="button"
                   onClick={() => openStudy(uploadState.document.id)}

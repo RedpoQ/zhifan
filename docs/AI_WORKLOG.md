@@ -654,3 +654,27 @@ Scope 可组合使用：
   - docs-only change; no frontend/backend/schema/tests changed
 - Risks / Follow-up:
   - `backend/README.md` still contains older historical sections outside the TASK 053 / 054 scope; this round only corrected the requested question-boundary and port wording
+
+## 2026-06-16 — codex — frontend/docs: repair document card learning map navigation
+
+- Scope: `frontend`, `docs`
+- Files changed:
+  - `frontend/src/pages/UploadPage.tsx`
+  - `docs/AI_WORKLOG.md`
+  - `docs/CHANGELOG_DEV.md`
+- Behavior changed:
+  - changed the document-card `查看学习地图` CTA from imperative `button + navigate()` to a real `Link` targeting `/analysis/:documentId`
+  - kept `zhifan.current-document` session write before navigation so later page-level document recovery still works
+  - aligned the same learning-map CTA pattern for the ready-state helper card on the upload page
+  - tightened the recent-document card row breakpoint so the CTA no longer sits underneath the right-side `aside` at browser acceptance viewport widths
+- Docs updated:
+  - appended this worklog entry
+  - appended TASK 056 in the development changelog
+- Validation:
+  - ran `Get-Location` → `D:\zhifan`
+  - ran `git status --short`
+  - ran `cd D:\zhifan\frontend && npm run lint` → passed
+  - ran `cd D:\zhifan\frontend && npm run build` → passed
+  - browser re-test on `http://127.0.0.1:5173` → card CTA now targets the link itself and opens `/analysis/doc_84b67c3d40284cbbaf58780b6658d84a`
+- Risks / Follow-up:
+  - this fix only targets the upload-page learning-map CTA and does not change learning-map, study-workbench, or review-queue business logic

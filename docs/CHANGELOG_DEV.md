@@ -684,3 +684,22 @@
 - 未修改 `schema`
 - 未修改 `tests`
 - 未提交 commit
+
+### TASK 056
+
+- 修复资料中心资料卡片“查看学习地图”点击后无导航的问题
+- 根因收敛：
+  - 资料卡片 CTA 原先使用 `button + onClick + navigate()` 的命令式跳转，DOM 上没有真实 `/analysis/:documentId` 链接目标
+  - 同时最近资料卡片在 `xl` 双栏布局下继续使用卡片内横向分布，导致右侧说明栏 `aside` 覆盖到 CTA 点击区域
+  - browser 实测时点到的是覆盖层，不是卡片 CTA，所以 URL 仍停留在 `/`
+- 更新 `frontend/src/pages/UploadPage.tsx`：
+  - 将最近资料卡片中的“查看学习地图”从 `button` 改为真实 `Link`
+  - `to` 明确指向 `/analysis/:documentId`
+  - 保留点击前写入 `zhifan.current-document` session 的逻辑
+  - 将最近资料卡片内容区的横向布局断点从 `lg` 收紧到 `2xl`，避免常见桌面验收宽度下 CTA 落到右侧 `aside` 下面
+  - 同步调整上传完成后右侧辅助卡片中的“查看学习地图”实现方式，保持一致
+- 未改：
+  - `backend`
+  - `schema`
+  - 学习地图 / 学习工作台 / 复习队列业务逻辑
+  - LLM / RAG / 向量搜索 / FSRS / 知识图谱能力
