@@ -703,3 +703,53 @@
   - `schema`
   - 学习地图 / 学习工作台 / 复习队列业务逻辑
   - LLM / RAG / 向量搜索 / FSRS / 知识图谱能力
+
+### TASK 057
+
+- 记录 v0.1-alpha final browser acceptance（docs-only）
+- 已使用 browser 实测通过自然主路径：
+  - 资料中心
+  - 资料卡片“查看学习地图”
+  - 学习地图
+  - 学习工作台
+  - 提交错误答案
+  - 生成 WeaknessItem
+  - 复习队列
+  - 设置页
+- 本次验收使用：
+  - `documentId`: `doc_84b67c3d40284cbbaf58780b6658d84a`
+  - 资料中心 CTA 跳转 URL：`http://127.0.0.1:5173/analysis/doc_84b67c3d40284cbbaf58780b6658d84a`
+  - 学习工作台 URL：`http://127.0.0.1:5173/study/doc_84b67c3d40284cbbaf58780b6658d84a`
+  - 复习队列 URL：`http://127.0.0.1:5173/weakness/document/doc_84b67c3d40284cbbaf58780b6658d84a`
+- 已确认：
+  - 从资料中心 CTA 自然进入学习地图
+  - `LearningUnit` 标题为 `学习单元 01 · Zhifan Fresh PDF Acceptance Pack`
+  - 学习工作台可见基础回忆题
+  - 提交错误答案后页面显示“结果：回答有误”
+  - 新增 `WeaknessItem`: `weakness-07d440595be5`
+  - `weakness-items total` 从 `1` 变为 `2`
+  - 复习队列显示正常
+  - 设置页为 `v0.1-alpha 本地版` 说明
+  - Console 无业务 `error/warn`
+  - Network 关键接口成功
+  - 未发现阻塞问题
+  - 建议封 `v0.1-alpha`
+- 已确认关键接口：
+  - `GET /api/documents` 成功，`total: 11`
+  - `GET /api/documents/{id}` 成功
+  - `GET /api/documents/{id}/learning-units` 成功，`total: 1`
+  - `GET /api/learning-units/{id}/questions` 成功，`total: 2`
+  - `POST /api/questions/{id}/answer` 成功
+  - `GET /api/documents/{id}/weakness-items` 成功，`total: 2`
+  - `GET /api/weakness-items/weakness-07d440595be5` 成功
+- 非阻塞观察：
+  - 同一题重复答错会累计重复 `WeaknessItem`，后续可作为 P2 幂等 / 去重任务处理
+  - 题干和 `keyPoint` 仍有英文截断痕迹，后续可作为 P2 `chunk / keyPoint` 质量优化处理
+- 本次仅修改：
+  - `docs/AI_WORKLOG.md`
+  - `docs/CHANGELOG_DEV.md`
+- 未修改：
+  - `frontend/`
+  - `backend/`
+  - `schema`
+  - `tests`

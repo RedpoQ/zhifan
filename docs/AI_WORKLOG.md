@@ -678,3 +678,28 @@ Scope 可组合使用：
   - browser re-test on `http://127.0.0.1:5173` → card CTA now targets the link itself and opens `/analysis/doc_84b67c3d40284cbbaf58780b6658d84a`
 - Risks / Follow-up:
   - this fix only targets the upload-page learning-map CTA and does not change learning-map, study-workbench, or review-queue business logic
+
+## 2026-06-16 — codex — docs: record TASK 057 final v0.1-alpha browser acceptance
+
+- Scope: `docs`
+- Files changed:
+  - `docs/AI_WORKLOG.md`
+  - `docs/CHANGELOG_DEV.md`
+- Behavior changed: none (docs-only)
+- Docs updated:
+  - appended TASK 057 final browser acceptance record for the v0.1-alpha natural path
+  - recorded verified browser path: `资料中心 → 资料卡片“查看学习地图” → 学习地图 → 学习工作台 → 提交错误答案 → 生成 WeaknessItem → 复习队列 → 设置页`
+  - recorded verified document context and URLs for `doc_84b67c3d40284cbbaf58780b6658d84a`
+  - recorded verified `LearningUnit` title result: `学习单元 01 · Zhifan Fresh PDF Acceptance Pack`
+  - recorded verified wrong-answer result `结果：回答有误` and new weakness item `weakness-07d440595be5`
+  - recorded verified backend API results: `GET /api/documents`, `GET /api/documents/{id}`, `GET /api/documents/{id}/learning-units`, `GET /api/learning-units/{id}/questions`, `POST /api/questions/{id}/answer`, `GET /api/documents/{id}/weakness-items`, `GET /api/weakness-items/weakness-07d440595be5`
+  - recorded non-blocking follow-up observations: duplicate weakness accumulation on repeated wrong answers, and truncated English phrasing in current question/keyPoint quality
+  - recorded recommendation to close `v0.1-alpha`
+- Validation:
+  - ran `Get-Location` → `D:\zhifan`
+  - ran `git status --short`
+  - browser acceptance already executed on `http://127.0.0.1:5173` with backend `http://127.0.0.1:8010`
+  - docs-only change; no frontend/backend/schema/tests changes
+- Risks / Follow-up:
+  - repeated wrong answers on the same question currently create additional `WeaknessItem` rows; consider P2 idempotency or deduping
+  - current question stems and key points still show some English truncation artifacts; consider P2 chunking / keyPoint quality improvements
