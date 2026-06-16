@@ -13,11 +13,13 @@ from datetime import UTC, datetime
 from pathlib import Path
 
 from app.storage import (
+    find_weakness_item_for_question,
     get_connection,
-    get_question,
     get_learning_unit,
+    get_question,
     insert_answer_attempt,
     insert_weakness_item,
+    update_weakness_item,
 )
 
 
@@ -159,27 +161,46 @@ def submit_answer(
 
             # 如果判定为 wrong 或 partial，创建 weakness_item
             if judgment.result in ("wrong", "partial"):
-                weakness_item_id = f"weakness-{uuid.uuid4().hex[:12]}"
-
                 # 从 learning_unit 获取 document_id
                 lu_id = question_row["learning_unit_id"]
                 doc_id = learning_unit_row["document_id"] if learning_unit_row else ""
-
-                insert_weakness_item(
+                missing_point = judgment.missing_points[0] if judgment.missing_points else ""
+                source_refs_json = json.dumps(source_refs, ensure_ascii=False)
+                existing_weakness = find_weakness_item_for_question(
                     conn,
-                    id=weakness_item_id,
                     document_id=doc_id,
                     learning_unit_id=lu_id,
                     question_id=question_id,
-                    attempt_id=attempt_id,
-                    concept=question_row["stem"][:100],
-                    missing_point=judgment.missing_points[0] if judgment.missing_points else "",
-                    error_reason=judgment.error_reason,
-                    source_refs_json=json.dumps(source_refs, ensure_ascii=False),
-                    review_status="pending",
-                    created_at=timestamp,
-                    updated_at=timestamp,
                 )
+
+                if existing_weakness is None:
+                    weakness_item_id = f"weakness-{uuid.uuid4().hex[:12]}"
+                    insert_weakness_item(
+                        conn,
+                        id=weakness_item_id,
+                        document_id=doc_id,
+                        learning_unit_id=lu_id,
+                        question_id=question_id,
+                        attempt_id=attempt_id,
+                        concept=question_row["stem"][:100],
+                        missing_point=missing_point,
+                        error_reason=judgment.error_reason,
+                        source_refs_json=source_refs_json,
+                        review_status="pending",
+                        created_at=timestamp,
+                        updated_at=timestamp,
+                    )
+                else:
+                    weakness_item_id = existing_weakness["id"]
+                    update_weakness_item(
+                        conn,
+                        id=weakness_item_id,
+                        attempt_id=attempt_id,
+                        missing_point=missing_point,
+                        error_reason=judgment.error_reason,
+                        source_refs_json=source_refs_json,
+                        updated_at=timestamp,
+                    )
 
             conn.commit()
         except Exception:

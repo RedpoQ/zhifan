@@ -753,3 +753,26 @@
   - `backend/`
   - `schema`
   - `tests`
+
+### TASK 058
+
+- 修复 `WeaknessItem` 重复生成问题，实现基础去重 / 幂等
+- 这是 `v0.1-beta` 的第一个数据质量修复任务
+- 更新 `backend/app/services/answer_service.py`：
+  - 提交错误或部分正确答案时，先按当前题目链路查找已有 `WeaknessItem`
+  - 同一 `document_id + learning_unit_id + question_id` 命中已有记录时，不再新建重复 `WeaknessItem`
+  - 命中已有记录时复用原 `id`，并更新 `attempt_id`、`missing_point`、`error_reason`、`source_refs_json`、`updated_at`
+  - 继续保留每次新的 `AnswerAttempt`
+- 更新 `backend/app/storage/repositories.py` 与 `backend/app/storage/__init__.py`：
+  - 新增按题目维度查找已有 `WeaknessItem` 的仓储方法
+  - 新增更新已有 `WeaknessItem` 的仓储方法
+- 更新测试：
+  - `backend/tests/test_answer_service.py`
+  - `backend/tests/test_answer_weakness_api.py`
+  - 覆盖首次错误创建、同题重复错误不增量、不同题仍创建多条、重复错误后返回同一 `weaknessItemId`
+- 本次未改：
+  - `frontend/`
+  - 数据库 schema
+  - API 响应结构
+  - LLM / RAG / 向量搜索 / FSRS / 知识图谱
+- 保持 `v0.1-alpha` 主路径不变

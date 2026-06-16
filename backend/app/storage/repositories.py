@@ -306,6 +306,50 @@ def insert_weakness_item(
     )
 
 
+def find_weakness_item_for_question(
+    conn: sqlite3.Connection,
+    *,
+    document_id: str,
+    learning_unit_id: str,
+    question_id: str,
+) -> sqlite3.Row | None:
+    return conn.execute(
+        """
+        SELECT * FROM weakness_items
+        WHERE document_id = ?
+          AND learning_unit_id = ?
+          AND question_id = ?
+        ORDER BY created_at ASC, id ASC
+        LIMIT 1;
+        """,
+        (document_id, learning_unit_id, question_id),
+    ).fetchone()
+
+
+def update_weakness_item(
+    conn: sqlite3.Connection,
+    *,
+    id: str,
+    attempt_id: str,
+    missing_point: str,
+    error_reason: str,
+    source_refs_json: str,
+    updated_at: str,
+) -> None:
+    conn.execute(
+        """
+        UPDATE weakness_items
+        SET attempt_id = ?,
+            missing_point = ?,
+            error_reason = ?,
+            source_refs_json = ?,
+            updated_at = ?
+        WHERE id = ?;
+        """,
+        (attempt_id, missing_point, error_reason, source_refs_json, updated_at, id),
+    )
+
+
 def list_weakness_items(conn: sqlite3.Connection, document_id: str) -> list[sqlite3.Row]:
     rows = conn.execute(
         """

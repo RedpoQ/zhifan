@@ -703,3 +703,29 @@ Scope 可组合使用：
 - Risks / Follow-up:
   - repeated wrong answers on the same question currently create additional `WeaknessItem` rows; consider P2 idempotency or deduping
   - current question stems and key points still show some English truncation artifacts; consider P2 chunking / keyPoint quality improvements
+
+## 2026-06-16 — codex — backend/tests/docs: deduplicate weakness items on repeated wrong answers
+
+- Scope: `backend`, `tests`, `docs`
+- Files changed:
+  - `backend/app/services/answer_service.py`
+  - `backend/app/storage/repositories.py`
+  - `backend/app/storage/__init__.py`
+  - `backend/tests/test_answer_service.py`
+  - `backend/tests/test_answer_weakness_api.py`
+  - `docs/AI_WORKLOG.md`
+  - `docs/CHANGELOG_DEV.md`
+- Behavior changed:
+  - wrong or partial answers now keep creating new `AnswerAttempt` rows, but no longer create duplicate `WeaknessItem` rows for the same existing question chain
+  - `submit_answer()` now reuses an existing weakness item for the same `document_id + learning_unit_id + question_id` and updates its latest `attempt_id`, `missing_point`, `error_reason`, `source_refs_json`, and `updated_at`
+  - first wrong answer still creates a new weakness item, and different questions still create distinct weakness items
+- Docs updated:
+  - appended TASK 058 to `docs/CHANGELOG_DEV.md`
+  - appended this worklog record
+- Validation:
+  - ran `Get-Location` → `D:\zhifan`
+  - ran `git status --short`
+  - ran `cd D:\zhifan\backend && .\.venv\Scripts\python.exe -m pytest` → `171 passed, 3 warnings`
+- Risks / Follow-up:
+  - deduplication is intentionally minimal and uses the current stable question chain instead of introducing a new schema-level uniqueness constraint
+  - weakness ordering in list APIs still follows `created_at`, not `updated_at`; this round only fixes duplicate pollution, not queue prioritization

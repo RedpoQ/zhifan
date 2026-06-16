@@ -8,6 +8,7 @@ from .database import (
 from .repositories import (
     delete_learning_units_by_document,
     delete_questions_by_learning_unit,
+    find_weakness_item_for_question,
     get_document,
     get_learning_unit,
     get_question,
@@ -26,12 +27,14 @@ from .repositories import (
     list_pages,
     list_questions,
     list_weakness_items,
+    update_weakness_item,
 )
 
 __all__ = [
     "delete_learning_units_by_document",
     "delete_questions_by_learning_unit",
     "ensure_storage_dirs",
+    "find_weakness_item_for_question",
     "get_document",
     "get_learning_unit",
     "get_question",
@@ -54,4 +57,5 @@ __all__ = [
     "list_pages",
     "list_questions",
     "list_weakness_items",
+    "update_weakness_item",
 ]

@@ -16,7 +16,8 @@ from app.services.question_service import (
     generate_questions_for_learning_unit,
     save_questions,
 )
-from app.storage import database, init_database, insert_chunks, insert_document
+from app.storage import database, init_database, insert_chunks, insert_document, insert_question
+from app.storage.repositories import list_answer_attempts, list_questions, list_weakness_items
 
 
 @pytest.fixture()
@@ -68,6 +69,37 @@ def _seed_full(db_path: Path) -> str:
     save_questions(questions, db_path=db_path)
 
     return questions[0].id
+
+
+def _ensure_second_question(db_path: Path, first_question_id: str) -> list[str]:
+    from datetime import UTC, datetime
+
+    with database.get_connection(db_path) as conn:
+        first_question = conn.execute(
+            "SELECT * FROM questions WHERE id = ?;",
+            (first_question_id,),
+        ).fetchone()
+        question_rows = list_questions(conn, first_question["learning_unit_id"])
+        if len(question_rows) >= 2:
+            return [row["id"] for row in question_rows[:2]]
+
+        second_question_id = f"{first_question['learning_unit_id']}-q-extra"
+        timestamp = datetime.now(UTC).isoformat(timespec="seconds")
+        insert_question(
+            conn,
+            id=second_question_id,
+            learning_unit_id=first_question["learning_unit_id"],
+            type="回忆题",
+            stem="请回忆：概念 B 与概念 A 的区别是什么？",
+            answer="概念 B 与概念 A 有重要区别",
+            explanation="标准要点：概念 B 与概念 A 有重要区别",
+            source_refs_json=first_question["source_refs_json"],
+            difficulty=None,
+            created_at=timestamp,
+        )
+        conn.commit()
+
+    return [first_question_id, second_question_id]
 
 
 def test_judge_answer_correct() -> None:
@@ -127,6 +159,42 @@ def test_submit_answer_wrong_creates_weakness(db: Path) -> None:
     assert wi is not None
     assert wi["question_id"] == q_id
     assert wi["review_status"] == "pending"
+
+
+def test_submit_answer_repeated_wrong_reuses_existing_weakness(db: Path) -> None:
+    q_id = _seed_full(db)
+
+    first = submit_answer(q_id, "第一次错误回答", db_path=db)
+    second = submit_answer(q_id, "第二次错误回答", db_path=db)
+
+    assert first is not None
+    assert second is not None
+    assert first.result == "wrong"
+    assert second.result == "wrong"
+    assert first.weakness_item_id is not None
+    assert second.weakness_item_id == first.weakness_item_id
+
+    with database.get_connection(db) as conn:
+        attempts = list_answer_attempts(conn, q_id)
+        weakness_items = list_weakness_items(conn, "doc-001")
+
+    assert len(attempts) == 2
+    assert len(weakness_items) == 1
+    assert weakness_items[0]["attempt_id"] == second.attempt_id
+
+
+def test_submit_answer_wrong_for_different_questions_creates_multiple_weakness_items(db: Path) -> None:
+    q_id = _seed_full(db)
+    question_ids = _ensure_second_question(db, q_id)
+
+    submit_answer(question_ids[0], "第一个问题错误回答", db_path=db)
+    submit_answer(question_ids[1], "第二个问题错误回答", db_path=db)
+
+    with database.get_connection(db) as conn:
+        weakness_items = list_weakness_items(conn, "doc-001")
+
+    assert len(weakness_items) == 2
+    assert {item["question_id"] for item in weakness_items} == set(question_ids)
 
 
 def test_submit_answer_nonexistent(db: Path) -> None:

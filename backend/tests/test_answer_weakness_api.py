@@ -16,7 +16,8 @@ from app.services.question_service import (
     generate_questions_for_learning_unit,
     save_questions,
 )
-from app.storage import database, init_database, insert_chunks, insert_document
+from app.storage import database, init_database, insert_chunks, insert_document, insert_question
+from app.storage.repositories import list_questions
 
 client = TestClient(app)
 
@@ -77,6 +78,38 @@ def _seed_full(document_id: str = "doc-001") -> tuple[str, str]:
     question_id = questions[0].id
 
     return unit_id, question_id
+
+
+def _ensure_second_question(document_id: str, first_question_id: str) -> list[str]:
+    from datetime import UTC, datetime
+
+    db_path = database.get_default_database_path()
+    with database.get_connection(db_path) as conn:
+        first_question = conn.execute(
+            "SELECT * FROM questions WHERE id = ?;",
+            (first_question_id,),
+        ).fetchone()
+        question_rows = list_questions(conn, first_question["learning_unit_id"])
+        if len(question_rows) >= 2:
+            return [row["id"] for row in question_rows[:2]]
+
+        second_question_id = f"{first_question['learning_unit_id']}-q-extra"
+        timestamp = datetime.now(UTC).isoformat(timespec="seconds")
+        insert_question(
+            conn,
+            id=second_question_id,
+            learning_unit_id=first_question["learning_unit_id"],
+            type="回忆题",
+            stem="请回忆：概念 B 与概念 A 的区别是什么？",
+            answer="概念 B 与概念 A 有重要区别",
+            explanation="标准要点：概念 B 与概念 A 有重要区别",
+            source_refs_json=first_question["source_refs_json"],
+            difficulty=None,
+            created_at=timestamp,
+        )
+        conn.commit()
+
+    return [first_question_id, second_question_id]
 
 
 def test_answer_correct() -> None:
@@ -150,6 +183,42 @@ def test_weakness_items_after_wrong_answer() -> None:
     assert item["reviewStatus"] == "pending"
     assert item["concept"]
     assert item["errorReason"]
+
+
+def test_repeated_wrong_answer_does_not_increase_weakness_total() -> None:
+    _, q_id = _seed_full("doc-wi-dedupe")
+
+    first = client.post(f"/api/questions/{q_id}/answer", json={"answer": "第一次错误"})
+    second = client.post(f"/api/questions/{q_id}/answer", json={"answer": "第二次错误"})
+
+    assert first.status_code == 200
+    assert second.status_code == 200
+    assert second.json()["weaknessItemId"] == first.json()["weaknessItemId"]
+
+    response = client.get("/api/documents/doc-wi-dedupe/weakness-items")
+    assert response.status_code == 200
+    body = response.json()
+    assert body["total"] == 1
+    assert len(body["items"]) == 1
+    assert body["items"][0]["questionId"] == q_id
+    assert body["items"][0]["attemptId"] == second.json()["attemptId"]
+
+
+def test_wrong_answers_for_different_questions_still_create_distinct_weakness_items() -> None:
+    _, q_id = _seed_full("doc-wi-multi")
+    question_ids = _ensure_second_question("doc-wi-multi", q_id)
+
+    first = client.post(f"/api/questions/{question_ids[0]}/answer", json={"answer": "问题一错误"})
+    second = client.post(f"/api/questions/{question_ids[1]}/answer", json={"answer": "问题二错误"})
+
+    assert first.status_code == 200
+    assert second.status_code == 200
+    assert first.json()["weaknessItemId"] != second.json()["weaknessItemId"]
+
+    response = client.get("/api/documents/doc-wi-multi/weakness-items")
+    body = response.json()
+    assert body["total"] == 2
+    assert {item["questionId"] for item in body["items"]} == set(question_ids)
 
 
 def test_weakness_item_detail() -> None:
