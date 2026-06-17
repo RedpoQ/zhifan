@@ -729,3 +729,18 @@ Scope 可组合使用：
 - Risks / Follow-up:
   - deduplication is intentionally minimal and uses the current stable question chain instead of introducing a new schema-level uniqueness constraint
   - weakness ordering in list APIs still follows `created_at`, not `updated_at`; this round only fixes duplicate pollution, not queue prioritization
+
+## 2026-06-16 — claude — backend: fix CORS to allow port 5174 origins
+
+- Scope: `backend`
+- Files changed:
+  - `backend/app/main.py` — added `http://127.0.0.1:5174` and `http://localhost:5174` to `allow_origins`
+  - `backend/tests/test_cors.py` — new file: preflight, actual request, and disallowed-origin tests
+- Behavior changed:
+  - frontend dev server on port 5174 (Vite default when 5173 is occupied) now passes CORS preflight
+- Docs updated:
+  - appended this worklog record
+- Validation:
+  - ran `python -m pytest tests/test_cors.py -v` → `3 passed`
+- Risks / Follow-up:
+  - none; pure CORS allowlist addition
