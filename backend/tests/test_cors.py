@@ -34,7 +34,7 @@ def test_actual_request_returns_cors_headers() -> None:
     """A normal GET with an allowed Origin must include CORS response headers."""
     origin = "http://localhost:5174"
     response = client.get(
-        "/api/documents",
+        "/health",
         headers={"Origin": origin},
     )
     assert response.headers.get("access-control-allow-origin") == origin

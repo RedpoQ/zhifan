@@ -17,6 +17,7 @@ from app.services.llm_client import (
     LLMConfigurationError,
     LLMRequestError,
     LLMResponseError,
+    NotConfiguredLLMClient,
 )
 
 
@@ -104,6 +105,10 @@ class TestFromEnv:
         monkeypatch.setenv("DEEPSEEK_API_KEY", "   ")
         with pytest.raises(LLMConfigurationError, match="DEEPSEEK_API_KEY"):
             DeepSeekClient.from_env()
+
+    def test_blank_api_key_in_constructor_raises(self) -> None:
+        with pytest.raises(LLMConfigurationError, match="API Key"):
+            DeepSeekClient(api_key="   ")
 
     def test_defaults_when_only_key_set(
         self, monkeypatch: pytest.MonkeyPatch
@@ -403,6 +408,13 @@ class TestResponseErrors:
         client = DeepSeekClient(api_key="sk-test")
         with pytest.raises(LLMResponseError, match="content"):
             client.answer_with_context(question="Q", context="C")
+
+
+def test_not_configured_client_raises_llm_client_error() -> None:
+    client = NotConfiguredLLMClient()
+
+    with pytest.raises(LLMClientError, match="LLM 未配置"):
+        client.answer_with_context(question="Q", context="C")
 
     def test_none_content_raises(
         self, monkeypatch: pytest.MonkeyPatch

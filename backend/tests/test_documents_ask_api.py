@@ -207,6 +207,7 @@ def test_no_context_returns_200(monkeypatch: pytest.MonkeyPatch) -> None:
     assert body["status"] == "no_context"
     assert body["answer"] == "资料中没有检索到足够相关内容，无法基于当前资料回答。"
     assert body["citations"] == []
+    assert body["errorMessage"] == "未找到与问题相关的原文内容。"
 
 
 # ---------------------------------------------------------------------------
@@ -347,6 +348,30 @@ def test_llm_not_configured_returns_503(monkeypatch: pytest.MonkeyPatch) -> None
     assert body["detail"]["code"] == "LLM_NOT_CONFIGURED"
 
 
+def test_llm_not_configured_does_not_call_service(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    _patch_document(monkeypatch, _ready_doc())
+
+    monkeypatch.setattr(
+        documents.DeepSeekClient,
+        "from_env",
+        lambda: (_ for _ in ()).throw(LLMConfigurationError("DEEPSEEK_API_KEY 缺失。")),
+    )
+
+    def _unexpected_call(**kwargs: Any) -> DocumentAnswer:
+        raise AssertionError("LLM 未配置时不应继续调用 ask_document_question")
+
+    monkeypatch.setattr(documents, "ask_document_question", _unexpected_call)
+
+    response = client.post(
+        "/api/documents/doc_001/ask",
+        json={"question": "什么是机器学习？"},
+    )
+
+    assert response.status_code == 503
+
+
 # ---------------------------------------------------------------------------
 # ask_document_question 返回 llm_failed → 502
 # ---------------------------------------------------------------------------
@@ -431,3 +456,30 @@ def test_correct_params_passed_to_ask(monkeypatch: pytest.MonkeyPatch) -> None:
     assert captured.get("question") == "什么是深度学习？"
     assert captured.get("top_k") == 3
     assert captured.get("llm_client") is not None
+
+
+def test_question_trimmed_before_passing_to_service(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    _patch_document(monkeypatch, _ready_doc("doc_xyz"))
+    _patch_env(monkeypatch)
+
+    captured: dict[str, Any] = {}
+
+    def fake_ask(**kwargs: Any) -> DocumentAnswer:
+        captured.update(kwargs)
+        return _answered_result(
+            document_id="doc_xyz",
+            question=kwargs["question"],
+        )
+
+    monkeypatch.setattr(documents, "ask_document_question", fake_ask)
+
+    response = client.post(
+        "/api/documents/doc_xyz/ask",
+        json={"question": "  什么是深度学习？  "},
+    )
+
+    assert response.status_code == 200
+    assert captured.get("question") == "什么是深度学习？"
+    assert response.json()["question"] == "什么是深度学习？"

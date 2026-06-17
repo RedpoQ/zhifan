@@ -917,3 +917,54 @@ Scope 可组合使用：
   - backend import branch is separately adding Markdown and PPTX support; this frontend round only updates UI text and client-side validation
   - MIME type for `.pptx` (`application/vnd.openxmlformats-officedocument.presentationml.presentation`) may not be set by all OS file pickers; the `.pptx` extension check in `isAllowedFile` provides a fallback
   - if backend rejects unsupported formats, the existing `UNSUPPORTED_FILE_TYPE` error path still surfaces the updated message
+
+## 2026-06-17 — codex — tests/docs: add mock-first LLM ask coverage
+
+- Scope: `tests`, `docs`
+- Files changed:
+  - `backend/tests/test_llm_client.py`
+  - `backend/tests/test_question_answering.py`
+  - `backend/tests/test_documents_ask_api.py`
+  - `docs/AI_WORKLOG.md`
+  - `docs/CHANGELOG_DEV.md`
+- Behavior changed:
+  - none in product behavior; this round only increases automated coverage around the existing LLM ask boundary
+  - `DeepSeekClient` configuration tests now cover blank constructor keys and `NotConfiguredLLMClient` error behavior
+  - `question_answering` tests now cover formatted context handoff, no-context short-circuit, default not-configured fallback, request-stage failures, and response-stage failures
+  - `/api/documents/{document_id}/ask` tests now cover trimmed question forwarding, `no_context` error message passthrough, and the guarantee that `LLM_NOT_CONFIGURED` stops before calling the ask service
+- Docs updated:
+  - appended this worklog entry
+  - appended TASK 063 in `docs/CHANGELOG_DEV.md`
+- Validation:
+  - ran `Get-Location` → `D:\zhifan-wt\llm`
+  - ran `git status --short` → clean before edits
+  - ran `cd D:\zhifan-wt\llm\backend && D:\zhifan\backend\.venv\Scripts\python.exe -m pytest tests/test_llm_client.py tests/test_question_answering.py tests/test_documents_ask_api.py` → `56 passed, 3 warnings`
+  - pending: `cd D:\zhifan-wt\llm\backend && D:\zhifan\backend\.venv\Scripts\python.exe -m pytest`
+- Risks / Follow-up:
+  - this round intentionally does not introduce any new LLM generation service or change `/ask` response structure
+  - if later phases move `DeepSeekClient.from_env()` behind retrieval/no-context short-circuiting, API tests should be updated to reflect that behavior change explicitly
+
+## 2026-06-17 — codex — tests/docs: fix CORS test route isolation
+
+- Scope: `tests`, `docs`
+- Files changed:
+  - `backend/tests/test_cors.py`
+  - `docs/AI_WORKLOG.md`
+  - `docs/CHANGELOG_DEV.md`
+- Behavior changed:
+  - none in product behavior; this round only fixes the test target used by `test_actual_request_returns_cors_headers`
+  - the test now uses `GET /health` instead of `GET /api/documents` so it verifies CORS headers on a stable route without depending on database tables
+- Docs updated:
+  - appended this worklog entry
+  - appended TASK 064 in `docs/CHANGELOG_DEV.md`
+- Validation:
+  - ran `Get-Location` → `D:\zhifan-wt\llm`
+  - ran `git branch --show-current` → `feat/llm-learning-generation`
+  - ran `git status --short`
+  - ran `git diff --stat`
+  - ran `cd D:\zhifan-wt\llm\backend && D:\zhifan\backend\.venv\Scripts\python.exe -m pytest tests/test_cors.py -q` → `3 passed, 3 warnings`
+  - ran `cd D:\zhifan-wt\llm\backend && D:\zhifan\backend\.venv\Scripts\python.exe -m pytest tests/test_llm_client.py tests/test_question_answering.py tests/test_documents_ask_api.py -q` → `56 passed, 3 warnings`
+  - ran `cd D:\zhifan-wt\llm\backend && D:\zhifan\backend\.venv\Scripts\python.exe -m pytest` → `211 passed, 3 warnings`
+- Risks / Follow-up:
+  - the original failure root cause was confirmed as test isolation, not a bad CORS allowlist
+  - if later someone wants CORS coverage specifically on `/api/documents`, that test should initialize the DB schema explicitly instead of relying on implicit startup state

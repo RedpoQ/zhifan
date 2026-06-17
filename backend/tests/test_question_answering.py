@@ -10,11 +10,13 @@ from pathlib import Path
 
 import pytest
 
-from app.services.llm_client import LLMClientError
+from app.services.llm_client import (
+    LLMClientError,
+    LLMRequestError,
+    LLMResponseError,
+)
 from app.services.local_retrieval import ChunkSearchResult
 from app.services.question_answering import (
-    Citation,
-    DocumentAnswer,
     ask_document_question,
 )
 
@@ -51,7 +53,11 @@ def _make_chunks() -> list[ChunkSearchResult]:
 class FakeLLMClient:
     """返回固定回答的 fake LLM client。"""
 
+    def __init__(self) -> None:
+        self.calls: list[tuple[str, str]] = []
+
     def answer_with_context(self, *, question: str, context: str) -> str:
+        self.calls.append((question, context))
         return f"这是关于「{question}」的回答。"
 
 
@@ -60,6 +66,27 @@ class FailingLLMClient:
 
     def answer_with_context(self, *, question: str, context: str) -> str:
         raise LLMClientError("模拟 LLM 调用失败。")
+
+
+class RequestErrorLLMClient:
+    """调用时抛出 LLMRequestError 的 client。"""
+
+    def answer_with_context(self, *, question: str, context: str) -> str:
+        raise LLMRequestError("模拟 LLM 请求失败。")
+
+
+class ResponseErrorLLMClient:
+    """调用时抛出 LLMResponseError 的 client。"""
+
+    def answer_with_context(self, *, question: str, context: str) -> str:
+        raise LLMResponseError("模拟 LLM 响应为空。")
+
+
+class UnexpectedCallLLMClient:
+    """如果被调用就直接失败，用于 no_context 断言。"""
+
+    def answer_with_context(self, *, question: str, context: str) -> str:
+        raise AssertionError("no_context 场景不应调用 LLM client")
 
 
 # ---------------------------------------------------------------------------
@@ -75,12 +102,13 @@ def test_answered_when_chunks_found(monkeypatch: pytest.MonkeyPatch) -> None:
         "app.services.question_answering.search_chunks",
         lambda *a, **kw: _make_chunks(),
     )
+    llm_client = FakeLLMClient()
 
     result = ask_document_question(
         document_id="doc_001",
         question="什么是机器学习？",
         db_path=DB_PATH,
-        llm_client=FakeLLMClient(),
+        llm_client=llm_client,
     )
 
     assert result.status == "answered"
@@ -89,12 +117,20 @@ def test_answered_when_chunks_found(monkeypatch: pytest.MonkeyPatch) -> None:
     assert "机器学习" in result.answer
     assert result.error_message is None
     assert len(result.context_chunks) == 2
+    assert llm_client.calls == [
+        (
+            "什么是机器学习？",
+            "[chunk_id: doc_001-chunk-0001 | page: 1]\n"
+            "Machine learning is an important branch of artificial intelligence. "
+            "It uses data driven approaches to let computers learn patterns automatically.\n\n"
+            "[chunk_id: doc_001-chunk-0002 | page: 2]\n"
+            "Deep learning uses multi layer neural networks to solve complex nonlinear problems.",
+        )
+    ]
 
 
 def test_no_context_when_no_chunks(monkeypatch: pytest.MonkeyPatch) -> None:
     """无检索结果时返回 status=no_context，且不调用 llm。"""
-    call_log: list[str] = []
-
     monkeypatch.setattr(
         "app.services.question_answering.search_chunks",
         lambda *a, **kw: [],
@@ -104,7 +140,7 @@ def test_no_context_when_no_chunks(monkeypatch: pytest.MonkeyPatch) -> None:
         document_id="doc_001",
         question="什么是量子计算？",
         db_path=DB_PATH,
-        llm_client=FakeLLMClient(),
+        llm_client=UnexpectedCallLLMClient(),
     )
 
     assert result.status == "no_context"
@@ -132,6 +168,71 @@ def test_llm_failed_when_client_raises(monkeypatch: pytest.MonkeyPatch) -> None:
     assert result.answer == ""
     assert result.error_message == "模拟 LLM 调用失败。"
     # citations 仍然从 chunks 生成
+    assert len(result.citations) == 2
+
+
+def test_request_error_returns_llm_failed(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """LLMRequestError 也统一映射为 status=llm_failed。"""
+    monkeypatch.setattr(
+        "app.services.question_answering.search_chunks",
+        lambda *a, **kw: _make_chunks(),
+    )
+
+    result = ask_document_question(
+        document_id="doc_001",
+        question="什么是机器学习？",
+        db_path=DB_PATH,
+        llm_client=RequestErrorLLMClient(),
+    )
+
+    assert result.status == "llm_failed"
+    assert result.answer == ""
+    assert result.error_message == "模拟 LLM 请求失败。"
+    assert len(result.citations) == 2
+
+
+def test_response_error_returns_llm_failed(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """LLMResponseError 也统一映射为 status=llm_failed。"""
+    monkeypatch.setattr(
+        "app.services.question_answering.search_chunks",
+        lambda *a, **kw: _make_chunks(),
+    )
+
+    result = ask_document_question(
+        document_id="doc_001",
+        question="什么是机器学习？",
+        db_path=DB_PATH,
+        llm_client=ResponseErrorLLMClient(),
+    )
+
+    assert result.status == "llm_failed"
+    assert result.answer == ""
+    assert result.error_message == "模拟 LLM 响应为空。"
+    assert len(result.citations) == 2
+
+
+def test_not_configured_client_used_by_default_when_chunks_found(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """未显式传 llm_client 时默认走 NotConfiguredLLMClient。"""
+    monkeypatch.setattr(
+        "app.services.question_answering.search_chunks",
+        lambda *a, **kw: _make_chunks(),
+    )
+
+    result = ask_document_question(
+        document_id="doc_001",
+        question="什么是机器学习？",
+        db_path=DB_PATH,
+    )
+
+    assert result.status == "llm_failed"
+    assert result.answer == ""
+    assert result.error_message == "LLM 未配置。请在设置中填写 DeepSeek API Key 后重试。"
     assert len(result.citations) == 2
 
 

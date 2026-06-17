@@ -911,3 +911,55 @@
   - LLM / DeepSeek / OCR / LibreOffice / 向量检索 / FSRS / 知识图谱
   - 上传 API 调用方式
 - 验证：`npm run build` 通过
+
+### TASK 063
+
+- 为现有 LLM 问答边界补充 mock-first 测试覆盖
+- 更新 `backend/tests/test_llm_client.py`：
+  - 新增 `DeepSeekClient(api_key="   ")` 构造配置错误测试
+  - 新增 `NotConfiguredLLMClient` 抛出 `LLMClientError` 的测试
+- 更新 `backend/tests/test_question_answering.py`：
+  - 断言有 chunks 时会把格式化后的 context 传给 fake `LLMClient`
+  - 覆盖无 chunks 时不调用 LLM
+  - 覆盖默认 `NotConfiguredLLMClient` 路径
+  - 覆盖 `LLMRequestError` → `status="llm_failed"`
+  - 覆盖 `LLMResponseError` / 空响应语义 → `status="llm_failed"`
+- 更新 `backend/tests/test_documents_ask_api.py`：
+  - 覆盖 `no_context` 响应中的 `errorMessage`
+  - 覆盖 `LLM_NOT_CONFIGURED` 时不会继续调用 `ask_document_question`
+  - 覆盖 API 层会先 `strip()` question 再传给 service
+- 更新文档：
+  - `docs/AI_WORKLOG.md`
+  - `docs/CHANGELOG_DEV.md`
+- 本次未改：
+  - `frontend/`
+  - 数据库 schema
+  - LearningUnit / Question / Answer / Weakness 规则逻辑
+  - API 契约结构
+  - 真实 DeepSeek 调用
+- 验证：
+  - `cd D:\zhifan-wt\llm\backend && D:\zhifan\backend\.venv\Scripts\python.exe -m pytest tests/test_llm_client.py tests/test_question_answering.py tests/test_documents_ask_api.py` → `56 passed, 3 warnings`
+  - `cd D:\zhifan-wt\llm\backend && D:\zhifan\backend\.venv\Scripts\python.exe -m pytest` → 待本轮全量验证
+
+### TASK 064
+
+- 修复 `tests/test_cors.py` 的测试隔离问题，恢复后端全量 pytest 全绿
+- 更新 `backend/tests/test_cors.py`：
+  - 将 `test_actual_request_returns_cors_headers` 的实际 GET 目标从 `/api/documents` 改为不依赖数据库的稳定路由 `/health`
+- 修复原因：
+  - 原测试只想验证正常 GET 响应是否带 CORS header
+  - 但 `/api/documents` 依赖 `documents` 表，测试环境未建表时会抛 `sqlite3.OperationalError`
+  - 这不是 CORS 配置错误，而是测试选错了带业务依赖的路由
+- 本次未改：
+  - `backend/app`
+  - 数据库 schema
+  - API 契约
+  - frontend
+  - DeepSeek / LLM 服务实现
+- 更新文档：
+  - `docs/AI_WORKLOG.md`
+  - `docs/CHANGELOG_DEV.md`
+- 验证：
+  - `cd D:\zhifan-wt\llm\backend && D:\zhifan\backend\.venv\Scripts\python.exe -m pytest tests/test_cors.py -q` → `3 passed, 3 warnings`
+  - `cd D:\zhifan-wt\llm\backend && D:\zhifan\backend\.venv\Scripts\python.exe -m pytest tests/test_llm_client.py tests/test_question_answering.py tests/test_documents_ask_api.py -q` → `56 passed, 3 warnings`
+  - `cd D:\zhifan-wt\llm\backend && D:\zhifan\backend\.venv\Scripts\python.exe -m pytest` → `211 passed, 3 warnings`
