@@ -789,3 +789,25 @@ Scope 可组合使用：
 - Risks / Follow-up:
   - upload handler returns UUID-based temp filename as `fileName`, not the original upload name — this is current behavior, not a bug
   - next module: PPTX parser or frontend Markdown upload UI
+
+---
+
+- Date: 2026-06-17
+- Executor: claude
+- Task: PPTX upload API 端到端测试
+- Scope: tests
+- Files changed:
+  - `backend/tests/test_documents_upload_api.py` (+89 lines)
+- Behavior changed:
+  - none (test-only)
+- Docs updated:
+  - appended this worklog entry
+- Validation:
+  - ran `cd D:\zhifan-wt\import\backend && D:\zhifan\backend\.venv\Scripts\python.exe -m pytest` → `202 passed, 3 warnings`
+  - `test_upload_pptx_end_to_end`: uploads real .pptx (text slide + table slide) → 200, Document created, chunks contain slide title, slide text, table header, table cell text
+  - `test_upload_unsupported_ppt_returns_400`: .ppt still rejected with UNSUPPORTED_FILE_TYPE
+  - `test_upload_md_end_to_end` / `test_upload_markdown_ext_end_to_end` (regression): still pass
+  - all 14 existing PDF mock tests still pass (regression)
+- Risks / Follow-up:
+  - git diff touches only `backend/tests/test_documents_upload_api.py` — no forbidden paths
+  - next module: PPTX upload frontend UI, or PDF upload end-to-end test (currently PDF tests are mock-only)

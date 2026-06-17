@@ -314,6 +314,18 @@ def test_upload_unsupported_docx_returns_400() -> None:
     assert ".docx" in body["detail"]["message"]
 
 
+def test_upload_unsupported_ppt_returns_400() -> None:
+    response = client.post(
+        "/api/documents/upload",
+        files={"file": ("slides.ppt", b"not a real ppt", "application/octet-stream")},
+    )
+
+    assert response.status_code == 400
+    body = response.json()
+    assert body["detail"]["code"] == "UNSUPPORTED_FILE_TYPE"
+    assert ".ppt" in body["detail"]["message"]
+
+
 # ---------------------------------------------------------------------------
 # Markdown upload end-to-end tests (real pipeline, no mock)
 # ---------------------------------------------------------------------------
@@ -389,3 +401,80 @@ def test_upload_markdown_ext_end_to_end() -> None:
 
     all_text = " ".join(r["content"] for r in rows)
     assert "Reinforcement learning" in all_text
+
+
+# ---------------------------------------------------------------------------
+# PPTX upload end-to-end tests (real pipeline, no mock)
+# ---------------------------------------------------------------------------
+
+_PPTX_SLIDE_TITLE = "Introduction to Deep Learning"
+_PPTX_SLIDE_TEXT = "Deep learning uses neural networks with multiple layers"
+_PPTX_TABLE_HEADER = "Accuracy"
+_PPTX_TABLE_CELL = "95.2%"
+
+
+def _make_pptx_bytes() -> bytes:
+    """Create a real .pptx with a text slide and a table slide."""
+    from pptx import Presentation
+    from pptx.util import Inches
+
+    prs = Presentation()
+
+    # Slide 1: normal text slide
+    slide1 = prs.slides.add_slide(prs.slide_layouts[1])  # Title + Content layout
+    slide1.shapes.title.text = _PPTX_SLIDE_TITLE
+    slide1.placeholders[1].text = _PPTX_SLIDE_TEXT
+
+    # Slide 2: table slide
+    slide2 = prs.slides.add_slide(prs.slide_layouts[5])  # Blank layout
+    rows, cols = 2, 2
+    left, top, width, height = Inches(1), Inches(1), Inches(5), Inches(2)
+    table_shape = slide2.shapes.add_table(rows, cols, left, top, width, height)
+    table = table_shape.table
+    table.cell(0, 0).text = "Model"
+    table.cell(0, 1).text = _PPTX_TABLE_HEADER
+    table.cell(1, 0).text = "ResNet"
+    table.cell(1, 1).text = _PPTX_TABLE_CELL
+
+    import io
+
+    buf = io.BytesIO()
+    prs.save(buf)
+    return buf.getvalue()
+
+
+def test_upload_pptx_end_to_end() -> None:
+    """Upload a .pptx file through the real parse → ingest → chunk pipeline."""
+    response = client.post(
+        "/api/documents/upload",
+        files={"file": ("slides.pptx", _make_pptx_bytes(), "application/vnd.openxmlformats-officedocument.presentationml.presentation")},
+        data={"title": "Deep Learning Slides"},
+    )
+
+    assert response.status_code == 200
+    body = response.json()
+    assert body["status"] == "ready"
+    assert body["title"] == "Deep Learning Slides"
+    assert body["fileName"].endswith(".pptx")
+    assert body["pageCount"] >= 2
+    assert body["chunkCount"] >= 1
+    assert body["documentId"] is not None
+    assert body["errorMessage"] is None
+
+    # Verify chunks in database contain expected text
+    doc_id = body["documentId"]
+    db_path = database.get_default_database_path()
+    with database.get_connection(db_path) as conn:
+        rows = conn.execute(
+            "SELECT content FROM chunks WHERE document_id = ?;",
+            (doc_id,),
+        ).fetchall()
+
+    assert len(rows) >= 1
+    all_text = " ".join(r["content"] for r in rows)
+    # Slide 1 text should be present
+    assert _PPTX_SLIDE_TITLE in all_text
+    assert "Deep learning uses neural networks" in all_text
+    # Slide 2 table text should be present
+    assert _PPTX_TABLE_HEADER in all_text
+    assert _PPTX_TABLE_CELL in all_text
