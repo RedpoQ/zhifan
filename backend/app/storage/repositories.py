@@ -3,6 +3,8 @@ from __future__ import annotations
 import sqlite3
 from typing import Any
 
+from app.services.question_types import normalize_question_type
+
 
 def insert_document(
     conn: sqlite3.Connection,
@@ -201,6 +203,7 @@ def insert_question(
     difficulty: str | None,
     created_at: str,
 ) -> None:
+    normalized_type = normalize_question_type(type)
     conn.execute(
         """
         INSERT INTO questions (
@@ -208,7 +211,7 @@ def insert_question(
           explanation, source_refs_json, difficulty, created_at
         ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?);
         """,
-        (id, learning_unit_id, type, stem, answer,
+        (id, learning_unit_id, normalized_type, stem, answer,
          explanation, source_refs_json, difficulty, created_at),
     )
 

@@ -1068,3 +1068,28 @@ Scope 可组合使用：
   - this round intentionally does not wire `QuestionLLMService` into the rule-based generation path
   - no DB schema, API contract, dependency, or frontend changes were introduced
   - no real DeepSeek call was made
+
+## 2026-06-17 — codex — backend/tests/docs: harden repository question type writes
+
+- Scope: `backend`, `tests`, `docs`
+- Files changed:
+  - `backend/app/storage/repositories.py`
+  - `backend/tests/test_question_service.py`
+  - `docs/AI_WORKLOG.md`
+  - `docs/CHANGELOG_DEV.md`
+- Behavior changed:
+  - added a minimal repository-layer write fallback in `insert_question()`
+  - `insert_question()` now normalizes incoming `type` values before writing to `questions.type`, so direct repository callers also persist canonical values
+  - existing `question_service.save_questions()` normalization remains in place; the duplicate normalization is intentional and idempotent
+  - no read-path refactor was introduced
+- Docs updated:
+  - appended this worklog entry
+  - appended TASK 068 in `docs/CHANGELOG_DEV.md`
+- Validation:
+  - ran `cd D:\zhifan-wt\llm\backend && D:\zhifan\backend\.venv\Scripts\python.exe -m pytest tests/test_question_types.py -q` → `8 passed`
+  - ran `cd D:\zhifan-wt\llm\backend && D:\zhifan\backend\.venv\Scripts\python.exe -m pytest tests/test_question_service.py tests/test_questions_api.py -q` → `19 passed` with warnings summary
+  - ran `cd D:\zhifan-wt\llm\backend && D:\zhifan\backend\.venv\Scripts\python.exe -m pytest` → `247 passed, 3 warnings`
+- Risks / Follow-up:
+  - this round intentionally does not touch `QuestionLLMService` wiring
+  - no DB schema, API contract, frontend, or dependency changes were introduced
+  - no real DeepSeek call was made

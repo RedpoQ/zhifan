@@ -1078,3 +1078,34 @@
   - `cd D:\zhifan-wt\llm\backend && D:\zhifan\backend\.venv\Scripts\python.exe -m pytest tests/test_question_service.py -q` → `6 passed`
   - `cd D:\zhifan-wt\llm\backend && D:\zhifan\backend\.venv\Scripts\python.exe -m pytest -k "question or learning" -q` → passed with warnings summary
   - `cd D:\zhifan-wt\llm\backend && D:\zhifan\backend\.venv\Scripts\python.exe -m pytest` → `243 passed, 3 warnings`
+
+### TASK 068
+
+- 在真实仓储文件 `backend/app/storage/repositories.py` 做最小题型写入兜底
+- 更新 `insert_question()`：
+  - 保持函数签名不变
+  - 在写入 `questions.type` 前统一调用 `normalize_question_type()`
+  - 不改 DB schema
+  - 不改读取层返回结构
+- 保留 `question_service.save_questions()` 现有 normalize，不为去重而删除；仓储层与 service 层重复 normalize 视为幂等防御
+- 更新 `backend/tests/test_question_service.py`：
+  - 新增直接调用 `insert_question()` 的仓储层兜底测试
+  - 覆盖：
+    - `回忆题 -> concept_recall`
+    - `judgement -> judgment`
+    - `multiple_choice -> single_choice`
+    - `essay_like -> concept_recall`
+- 更新文档：
+  - `docs/AI_WORKLOG.md`
+  - `docs/CHANGELOG_DEV.md`
+- 本次未改：
+  - 未修改 DB schema
+  - 未修改 API 契约
+  - 未修改 frontend
+  - 未新增依赖
+  - 未做 `QuestionLLMService` 旁路接线
+  - 未做真实 DeepSeek 调用
+- 验证：
+  - `cd D:\zhifan-wt\llm\backend && D:\zhifan\backend\.venv\Scripts\python.exe -m pytest tests/test_question_types.py -q` → `8 passed`
+  - `cd D:\zhifan-wt\llm\backend && D:\zhifan\backend\.venv\Scripts\python.exe -m pytest tests/test_question_service.py tests/test_questions_api.py -q` → `19 passed` with warnings summary
+  - `cd D:\zhifan-wt\llm\backend && D:\zhifan\backend\.venv\Scripts\python.exe -m pytest` → `247 passed, 3 warnings`

@@ -17,7 +17,7 @@ from app.services.question_service import (
     save_questions,
 )
 from app.storage import database, init_database, insert_chunks, insert_document
-from app.storage.repositories import list_questions
+from app.storage.repositories import insert_question, list_questions
 
 
 @pytest.fixture()
@@ -126,3 +126,45 @@ def test_save_questions_normalizes_legacy_type_before_write(db: Path) -> None:
         rows = list_questions(conn, unit_id)
 
     assert rows[0]["type"] == "judgment"
+
+
+@pytest.mark.parametrize(
+    ("legacy_type", "canonical_type"),
+    [
+        ("回忆题", "concept_recall"),
+        ("judgement", "judgment"),
+        ("multiple_choice", "single_choice"),
+        ("essay_like", "concept_recall"),
+    ],
+)
+def test_insert_question_normalizes_type_at_repository_boundary(
+    db: Path,
+    legacy_type: str,
+    canonical_type: str,
+) -> None:
+    from datetime import UTC, datetime
+
+    unit_id = _seed_with_learning_units(db)
+    timestamp = datetime.now(UTC).isoformat(timespec="seconds")
+
+    with database.get_connection(db) as conn:
+        insert_question(
+            conn,
+            id=f"{unit_id}-{canonical_type}",
+            learning_unit_id=unit_id,
+            type=legacy_type,
+            stem="仓储层题型规范化测试",
+            answer="标准答案",
+            explanation="标准解析",
+            source_refs_json=json.dumps(
+                [{"page": 1, "excerpt": "测试引用", "chunkId": "repo-boundary-chunk-001"}],
+                ensure_ascii=False,
+            ),
+            difficulty=None,
+            created_at=timestamp,
+        )
+        conn.commit()
+        rows = list_questions(conn, unit_id)
+
+    inserted = next(row for row in rows if row["id"] == f"{unit_id}-{canonical_type}")
+    assert inserted["type"] == canonical_type
