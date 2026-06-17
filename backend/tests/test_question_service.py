@@ -16,6 +16,7 @@ from app.services.learning_unit_service import (
 from app.services import question_service
 from app.services.question_service import (
     _rephrase_as_question,
+    _generate_questions_for_learning_unit_result,
     generate_questions_for_learning_unit,
     save_questions,
 )
@@ -106,7 +107,7 @@ def test_generate_questions_nonexistent_unit(db: Path) -> None:
     assert questions == []
 
 
-def test_generate_questions_uses_llm_candidates_when_generated(db: Path) -> None:
+def test_generate_questions_result_uses_llm_candidates_when_generated(db: Path) -> None:
     unit_id = _seed_with_learning_units(db)
 
     class FakeGeneratedClient:
@@ -127,31 +128,43 @@ def test_generate_questions_uses_llm_candidates_when_generated(db: Path) -> None
                 ensure_ascii=False,
             )
 
-    questions = generate_questions_for_learning_unit(
+    result = _generate_questions_for_learning_unit_result(
         unit_id,
         db_path=db,
         llm_client=FakeGeneratedClient(),
     )
 
-    assert len(questions) == 1
-    assert questions[0].type == "judgment"
-    assert questions[0].stem == "这个说法是否正确？"
-    assert questions[0].answer == "正确，因为概念 A 是某种特定的理论框架。"
+    assert result.strategy == "llm_generated"
+    assert result.llm_status == "generated"
+    assert len(result.questions) == 1
+    assert result.questions[0].type == "judgment"
+    assert result.questions[0].stem == "这个说法是否正确？"
+    assert result.questions[0].answer == "正确，因为概念 A 是某种特定的理论框架。"
+
+
+def test_generate_questions_public_function_still_returns_list(db: Path) -> None:
+    unit_id = _seed_with_learning_units(db)
+
+    questions = generate_questions_for_learning_unit(unit_id, db_path=db)
+
+    assert isinstance(questions, list)
+    assert len(questions) >= 1
 
 
 @pytest.mark.parametrize(
-    "llm_result",
+    ("llm_result", "expected_strategy"),
     [
-        QuestionLLMResult(candidates=[], status="no_context", error_message="没有上下文"),
-        QuestionLLMResult(candidates=[], status="llm_failed", error_message="调用失败"),
-        QuestionLLMResult(candidates=[], status="parse_failed", error_message="解析失败"),
-        QuestionLLMResult(candidates=[], status="generated", error_message=None),
+        (QuestionLLMResult(candidates=[], status="no_context", error_message="没有上下文"), "fallback_no_context"),
+        (QuestionLLMResult(candidates=[], status="llm_failed", error_message="调用失败"), "fallback_llm_failed"),
+        (QuestionLLMResult(candidates=[], status="parse_failed", error_message="解析失败"), "fallback_parse_failed"),
+        (QuestionLLMResult(candidates=[], status="generated", error_message=None), "fallback_empty_candidates"),
     ],
 )
-def test_generate_questions_falls_back_to_rule_when_llm_not_usable(
+def test_generate_questions_result_falls_back_with_observable_strategy(
     db: Path,
     monkeypatch: pytest.MonkeyPatch,
     llm_result: QuestionLLMResult,
+    expected_strategy: str,
 ) -> None:
     unit_id = _seed_with_learning_units(db)
 
@@ -161,23 +174,29 @@ def test_generate_questions_falls_back_to_rule_when_llm_not_usable(
         lambda **_: llm_result,
     )
 
-    questions = generate_questions_for_learning_unit(unit_id, db_path=db, llm_client=object())  # type: ignore[arg-type]
+    result = _generate_questions_for_learning_unit_result(
+        unit_id,
+        db_path=db,
+        llm_client=object(),  # type: ignore[arg-type]
+    )
 
-    assert len(questions) >= 1
-    assert questions[0].type == "回忆题"
+    assert result.strategy == expected_strategy
+    assert len(result.questions) >= 1
+    assert result.questions[0].type == "回忆题"
 
 
-def test_generate_questions_falls_back_to_rule_when_llm_not_configured(db: Path) -> None:
+def test_generate_questions_result_falls_back_when_llm_not_configured(db: Path) -> None:
     unit_id = _seed_with_learning_units(db)
 
-    questions = generate_questions_for_learning_unit(
+    result = _generate_questions_for_learning_unit_result(
         unit_id,
         db_path=db,
         llm_client=NotConfiguredLLMClient(),
     )
 
-    assert len(questions) >= 1
-    assert questions[0].type == "回忆题"
+    assert result.strategy == "fallback_not_configured"
+    assert len(result.questions) >= 1
+    assert result.questions[0].type == "回忆题"
 
 
 def test_save_questions(db: Path) -> None:

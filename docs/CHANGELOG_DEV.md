@@ -1145,3 +1145,40 @@
   - `cd D:\zhifan-wt\llm\backend && D:\zhifan\backend\.venv\Scripts\python.exe -m pytest tests/test_question_llm_service.py -q` → `19 passed`
   - `cd D:\zhifan-wt\llm\backend && D:\zhifan\backend\.venv\Scripts\python.exe -m pytest tests/test_question_service.py tests/test_questions_api.py -q` → `31 passed` with warnings summary
   - `cd D:\zhifan-wt\llm\backend && D:\zhifan\backend\.venv\Scripts\python.exe -m pytest` → `259 passed, 3 warnings`
+
+### TASK 070
+
+- 为题目生成链路增加最小内部可观测性，只记录本次实际使用的生成策略，不改 API / DB / frontend
+- 更新 `backend/app/services/question_service.py`：
+  - 新增内部 `QuestionGenerationResult`
+  - 新增内部 helper `_generate_questions_for_learning_unit_result()`
+  - 将 LLM 与规则 fallback 的实际路径映射为内部 strategy/status
+  - 保持公开 `generate_questions_for_learning_unit()` 继续只返回 `list[GeneratedQuestion]`
+  - 保持 LLM 成功后仍走既有 `save_questions()`
+- 内部 strategy 值：
+  - `llm_generated`
+  - `fallback_no_context`
+  - `fallback_llm_failed`
+  - `fallback_parse_failed`
+  - `fallback_empty_candidates`
+  - `fallback_not_configured`
+  - `fallback_rule_only`
+- 更新 `backend/tests/test_question_service.py`：
+  - 覆盖 LLM 成功时内部 strategy 为 `llm_generated`
+  - 覆盖 `no_context` / `llm_failed` / `parse_failed` / empty candidates / `NotConfiguredLLMClient` 的 strategy 可观测性
+  - 覆盖公开 `generate_questions_for_learning_unit()` 仍返回原来的 list
+- 更新 `backend/tests/test_questions_api.py`：
+  - 断言 API response body 不包含 `strategy` / `llmStatus` / `source` / `provider`
+  - 保持既有 response shape 校验
+- 更新文档：
+  - `docs/AI_WORKLOG.md`
+  - `docs/CHANGELOG_DEV.md`
+- 本次未改：
+  - 未修改 API response shape
+  - 未修改 DB schema
+  - 未修改 frontend
+  - 未新增依赖
+  - 未做真实 DeepSeek 调用
+- 验证：
+  - `cd D:\zhifan-wt\llm\backend && D:\zhifan\backend\.venv\Scripts\python.exe -m pytest tests/test_question_service.py tests/test_questions_api.py -q`
+  - `cd D:\zhifan-wt\llm\backend && D:\zhifan\backend\.venv\Scripts\python.exe -m pytest`

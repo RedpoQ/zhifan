@@ -1121,3 +1121,37 @@ Scope 可组合使用：
   - this round intentionally keeps the rule-based generator as the fallback path instead of replacing it
   - no DB schema, API contract, frontend, or dependency changes were introduced
   - no real DeepSeek call was made
+
+## 2026-06-17 — codex — backend/tests/docs: add internal question generation strategy observability
+
+- Scope: `backend`, `tests`, `docs`
+- Files changed:
+  - `backend/app/services/question_service.py`
+  - `backend/tests/test_question_service.py`
+  - `backend/tests/test_questions_api.py`
+  - `docs/AI_WORKLOG.md`
+  - `docs/CHANGELOG_DEV.md`
+- Behavior changed:
+  - added internal-only `QuestionGenerationResult` metadata to expose which question generation path actually ran
+  - added `_generate_questions_for_learning_unit_result()` as the metadata-aware internal helper
+  - kept public `generate_questions_for_learning_unit()` return shape unchanged as `list[GeneratedQuestion]`
+  - kept API response shape unchanged; no `strategy`, `llmStatus`, `source`, or `provider` fields were added
+  - kept rule fallback behavior unchanged and still persisted successful questions through `save_questions()`
+- Internal strategies:
+  - `llm_generated`
+  - `fallback_no_context`
+  - `fallback_llm_failed`
+  - `fallback_parse_failed`
+  - `fallback_empty_candidates`
+  - `fallback_not_configured`
+  - `fallback_rule_only`
+- Docs updated:
+  - appended this worklog entry
+  - appended TASK 070 in `docs/CHANGELOG_DEV.md`
+- Validation:
+  - ran `cd D:\zhifan-wt\llm\backend && D:\zhifan\backend\.venv\Scripts\python.exe -m pytest tests/test_question_service.py tests/test_questions_api.py -q`
+  - ran `cd D:\zhifan-wt\llm\backend && D:\zhifan\backend\.venv\Scripts\python.exe -m pytest`
+- Risks / Follow-up:
+  - observability is internal only in this round and not yet persisted or exposed through any operational surface
+  - no DB schema, API contract, frontend, or dependency changes were introduced
+  - no real DeepSeek call was made

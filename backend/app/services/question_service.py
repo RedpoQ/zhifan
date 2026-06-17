@@ -38,6 +38,13 @@ class GeneratedQuestion:
     source_refs: list[dict]
 
 
+@dataclass(slots=True)
+class QuestionGenerationResult:
+    questions: list[GeneratedQuestion]
+    strategy: str
+    llm_status: str | None = None
+
+
 def _rephrase_as_question(key_point: str) -> str:
     """将核心要点改写为回忆题题干。
 
@@ -152,7 +159,7 @@ def _try_generate_questions_with_llm(
     source_refs: list[dict],
     llm_client: LLMClient | None,
     max_questions: int,
-) -> list[GeneratedQuestion] | None:
+) -> QuestionGenerationResult:
     context_chunks = _build_llm_context_chunks(
         conn,
         document_id=unit_row["document_id"],
@@ -169,58 +176,54 @@ def _try_generate_questions_with_llm(
         llm_client=client,
         max_questions=max_questions,
     )
-    if result.status != "generated" or not result.candidates:
-        return None
+    if isinstance(client, NotConfiguredLLMClient):
+        return QuestionGenerationResult(
+            questions=[],
+            strategy="fallback_not_configured",
+            llm_status=result.status,
+        )
+    if result.status != "generated":
+        return QuestionGenerationResult(
+            questions=[],
+            strategy=_fallback_strategy_from_llm_status(result.status),
+            llm_status=result.status,
+        )
+    if not result.candidates:
+        return QuestionGenerationResult(
+            questions=[],
+            strategy="fallback_empty_candidates",
+            llm_status=result.status,
+        )
 
-    return _build_generated_questions_from_llm_candidates(
-        learning_unit_id=learning_unit_id,
-        unit_title=unit_row["title"],
-        candidates=result.candidates,
+    return QuestionGenerationResult(
+        questions=_build_generated_questions_from_llm_candidates(
+            learning_unit_id=learning_unit_id,
+            unit_title=unit_row["title"],
+            candidates=result.candidates,
+        ),
+        strategy="llm_generated",
+        llm_status=result.status,
     )
 
 
-def generate_questions_for_learning_unit(
-    learning_unit_id: str,
+def _fallback_strategy_from_llm_status(status: str | None) -> str:
+    if status == "no_context":
+        return "fallback_no_context"
+    if status == "llm_failed":
+        return "fallback_llm_failed"
+    if status == "parse_failed":
+        return "fallback_parse_failed"
+    return "fallback_rule_only"
+
+
+def _build_rule_based_questions(
     *,
-    db_path: Path | str,
-    max_questions: int = 2,
-    llm_client: LLMClient | None = None,
+    learning_unit_id: str,
+    key_points: list[str],
+    unit_title: str,
+    source_refs: list[dict],
+    max_questions: int,
 ) -> list[GeneratedQuestion]:
-    """为指定学习单元生成检查题。
-
-    规则法：从 key_points 中取前 max_questions 个，改写为回忆题。
-    """
-    resolved_db_path = Path(db_path)
-
-    with get_connection(resolved_db_path) as conn:
-        unit_row = get_learning_unit(conn, learning_unit_id)
-        if unit_row is None:
-            return []
-        key_points_json = unit_row["key_points_json"]
-        key_points = json.loads(key_points_json) if key_points_json else []
-        difficulties_json = unit_row["difficulties_json"]
-        difficulties = json.loads(difficulties_json) if difficulties_json else []
-        source_refs_json = unit_row["source_refs_json"]
-        source_refs = json.loads(source_refs_json) if source_refs_json else []
-
-        llm_generated = _try_generate_questions_with_llm(
-            conn=conn,
-            learning_unit_id=learning_unit_id,
-            unit_row=unit_row,
-            key_points=key_points,
-            difficulties=difficulties,
-            source_refs=source_refs,
-            llm_client=llm_client,
-            max_questions=max_questions,
-        )
-        if llm_generated:
-            return llm_generated
-
-    if not key_points:
-        return []
-
-    unit_title = unit_row["title"]
-
     questions: list[GeneratedQuestion] = []
     for idx, point in enumerate(key_points[:max_questions]):
         q_id = f"{learning_unit_id}-q-{idx + 1:04d}"
@@ -239,6 +242,77 @@ def generate_questions_for_learning_unit(
         )
 
     return questions
+
+
+def _generate_questions_for_learning_unit_result(
+    learning_unit_id: str,
+    *,
+    db_path: Path | str,
+    max_questions: int = 2,
+    llm_client: LLMClient | None = None,
+) -> QuestionGenerationResult:
+    """生成题目并返回内部策略 metadata。"""
+    resolved_db_path = Path(db_path)
+
+    with get_connection(resolved_db_path) as conn:
+        unit_row = get_learning_unit(conn, learning_unit_id)
+        if unit_row is None:
+            return QuestionGenerationResult(questions=[], strategy="fallback_rule_only")
+        key_points_json = unit_row["key_points_json"]
+        key_points = json.loads(key_points_json) if key_points_json else []
+        difficulties_json = unit_row["difficulties_json"]
+        difficulties = json.loads(difficulties_json) if difficulties_json else []
+        source_refs_json = unit_row["source_refs_json"]
+        source_refs = json.loads(source_refs_json) if source_refs_json else []
+
+        llm_generated = _try_generate_questions_with_llm(
+            conn=conn,
+            learning_unit_id=learning_unit_id,
+            unit_row=unit_row,
+            key_points=key_points,
+            difficulties=difficulties,
+            source_refs=source_refs,
+            llm_client=llm_client,
+            max_questions=max_questions,
+        )
+        if llm_generated.questions:
+            return llm_generated
+
+        if not key_points:
+            return QuestionGenerationResult(questions=[], strategy=llm_generated.strategy, llm_status=llm_generated.llm_status)
+
+        return QuestionGenerationResult(
+            questions=_build_rule_based_questions(
+                learning_unit_id=learning_unit_id,
+                key_points=key_points,
+                unit_title=unit_row["title"],
+                source_refs=source_refs,
+                max_questions=max_questions,
+            ),
+            strategy=llm_generated.strategy,
+            llm_status=llm_generated.llm_status,
+        )
+
+    return QuestionGenerationResult(questions=[], strategy="fallback_rule_only")
+
+
+def generate_questions_for_learning_unit(
+    learning_unit_id: str,
+    *,
+    db_path: Path | str,
+    max_questions: int = 2,
+    llm_client: LLMClient | None = None,
+) -> list[GeneratedQuestion]:
+    """为指定学习单元生成检查题。
+
+    规则法：从 key_points 中取前 max_questions 个，改写为回忆题。
+    """
+    return _generate_questions_for_learning_unit_result(
+        learning_unit_id,
+        db_path=db_path,
+        max_questions=max_questions,
+        llm_client=llm_client,
+    ).questions
 
 
 def save_questions(

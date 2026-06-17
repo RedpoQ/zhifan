@@ -104,6 +104,10 @@ def test_generate_questions_success() -> None:
     assert q["stem"]
     assert q["answer"]
     assert q["explanation"]
+    assert "strategy" not in body
+    assert "llmStatus" not in body
+    assert "source" not in body
+    assert "provider" not in body
 
 
 def test_generate_questions_not_found() -> None:
@@ -170,6 +174,8 @@ def test_generate_questions_uses_llm_candidates_when_available(monkeypatch: pyte
     assert set(body["questions"][0].keys()) == {
         "id", "learningUnitId", "type", "stem", "answer", "explanation", "sourceRefs", "difficulty"
     }
+    assert "strategy" not in body
+    assert "llmStatus" not in body
     assert body["questions"][0]["type"] == "judgment"
     assert body["questions"][1]["type"] == "single_choice"
     assert client_stub.calls == 1
