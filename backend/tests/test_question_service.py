@@ -17,6 +17,7 @@ from app.services.question_service import (
     save_questions,
 )
 from app.storage import database, init_database, insert_chunks, insert_document
+from app.storage.repositories import list_questions
 
 
 @pytest.fixture()
@@ -107,9 +108,21 @@ def test_save_questions(db: Path) -> None:
     questions = generate_questions_for_learning_unit(unit_id, db_path=db)
     save_questions(questions, db_path=db)
 
-    from app.storage.repositories import list_questions
-
     with database.get_connection(db) as conn:
         rows = list_questions(conn, unit_id)
     assert len(rows) >= 1
     assert rows[0]["stem"] == questions[0].stem
+    assert rows[0]["type"] == "concept_recall"
+
+
+def test_save_questions_normalizes_legacy_type_before_write(db: Path) -> None:
+    unit_id = _seed_with_learning_units(db)
+    questions = generate_questions_for_learning_unit(unit_id, db_path=db)
+    questions[0].type = "judgement"
+
+    save_questions(questions, db_path=db)
+
+    with database.get_connection(db) as conn:
+        rows = list_questions(conn, unit_id)
+
+    assert rows[0]["type"] == "judgment"

@@ -19,6 +19,7 @@ from app.services.question_service import (
     generate_questions_for_learning_unit,
     save_questions,
 )
+from app.services.question_types import normalize_question_type
 from app.storage import database
 from app.storage.repositories import (
     get_document,
@@ -548,6 +549,25 @@ class GenerateQuestionsResponse(BaseModel):
     questions: list[QuestionItem]
 
 
+def _build_question_item(row: object) -> QuestionItem:
+    sr_json = row["source_refs_json"]
+    return QuestionItem(
+        id=row["id"],
+        learningUnitId=row["learning_unit_id"],
+        type=normalize_question_type(row["type"]),
+        stem=row["stem"],
+        answer=row["answer"],
+        explanation=row["explanation"] or "",
+        sourceRefs=[
+            QuestionSourceRef(page=sr["page"], excerpt=sr["excerpt"], chunkId=sr["chunkId"])
+            for sr in json.loads(sr_json)
+        ]
+        if sr_json
+        else [],
+        difficulty=row["difficulty"],
+    )
+
+
 @router.get(
     "/learning-units/{learning_unit_id}/questions",
     response_model=QuestionListResponse,
@@ -565,24 +585,7 @@ def get_questions(learning_unit_id: str) -> QuestionListResponse:
 
     questions = []
     for row in rows:
-        sr_json = row["source_refs_json"]
-        questions.append(
-            QuestionItem(
-                id=row["id"],
-                learningUnitId=row["learning_unit_id"],
-                type=row["type"],
-                stem=row["stem"],
-                answer=row["answer"],
-                explanation=row["explanation"] or "",
-                sourceRefs=[
-                    QuestionSourceRef(page=sr["page"], excerpt=sr["excerpt"], chunkId=sr["chunkId"])
-                    for sr in json.loads(sr_json)
-                ]
-                if sr_json
-                else [],
-                difficulty=row["difficulty"],
-            )
-        )
+        questions.append(_build_question_item(row))
 
     return QuestionListResponse(
         learningUnitId=learning_unit_id,
@@ -611,24 +614,7 @@ def generate_questions(learning_unit_id: str) -> GenerateQuestionsResponse:
         if existing_rows:
             questions = []
             for row in existing_rows:
-                sr_json = row["source_refs_json"]
-                questions.append(
-                    QuestionItem(
-                        id=row["id"],
-                        learningUnitId=row["learning_unit_id"],
-                        type=row["type"],
-                        stem=row["stem"],
-                        answer=row["answer"],
-                        explanation=row["explanation"] or "",
-                        sourceRefs=[
-                            QuestionSourceRef(page=sr["page"], excerpt=sr["excerpt"], chunkId=sr["chunkId"])
-                            for sr in json.loads(sr_json)
-                        ]
-                        if sr_json
-                        else [],
-                        difficulty=row["difficulty"],
-                    )
-                )
+                questions.append(_build_question_item(row))
 
             return GenerateQuestionsResponse(
                 learningUnitId=learning_unit_id,
@@ -657,24 +643,7 @@ def generate_questions(learning_unit_id: str) -> GenerateQuestionsResponse:
 
     questions = []
     for row in rows:
-        sr_json = row["source_refs_json"]
-        questions.append(
-            QuestionItem(
-                id=row["id"],
-                learningUnitId=row["learning_unit_id"],
-                type=row["type"],
-                stem=row["stem"],
-                answer=row["answer"],
-                explanation=row["explanation"] or "",
-                sourceRefs=[
-                    QuestionSourceRef(page=sr["page"], excerpt=sr["excerpt"], chunkId=sr["chunkId"])
-                    for sr in json.loads(sr_json)
-                ]
-                if sr_json
-                else [],
-                difficulty=row["difficulty"],
-            )
-        )
+        questions.append(_build_question_item(row))
 
     return GenerateQuestionsResponse(
         learningUnitId=learning_unit_id,

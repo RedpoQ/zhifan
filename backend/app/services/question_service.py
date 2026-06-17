@@ -11,6 +11,7 @@ from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
 
+from app.services.question_types import normalize_question_type
 from app.storage import (
     get_connection,
     get_learning_unit,
@@ -131,7 +132,7 @@ def save_questions(
                     conn,
                     id=q.id,
                     learning_unit_id=q.learning_unit_id,
-                    type=q.type,
+                    type=normalize_question_type(q.type),
                     stem=q.stem,
                     answer=q.answer,
                     explanation=q.explanation,

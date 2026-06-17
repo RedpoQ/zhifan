@@ -1040,3 +1040,31 @@ Scope 可组合使用：
   - this round intentionally does not wire `QuestionLLMService` into the rule-based question generation path
   - no DB schema, API contract, or dependency changes were introduced
   - no real DeepSeek call was made
+
+## 2026-06-17 — codex — backend/tests/docs: normalize Question read/write boundaries
+
+- Scope: `backend`, `tests`, `docs`
+- Files changed:
+  - `backend/app/services/question_service.py`
+  - `backend/app/api/documents.py`
+  - `backend/tests/test_question_service.py`
+  - `backend/tests/test_questions_api.py`
+  - `docs/AI_WORKLOG.md`
+  - `docs/CHANGELOG_DEV.md`
+- Behavior changed:
+  - Question write boundary is now normalized in `save_questions()`, so persisted `questions.type` values are canonical even if the in-memory rule-based generator still emits legacy Chinese `回忆题`
+  - Question read/API boundary is now normalized in the Questions API response builder, so historical DB rows with Chinese values, legacy English values such as `judgement` / `multiple_choice`, or unknown strings are returned as stable canonical types
+  - API field shape is unchanged: the field remains `type: string`
+  - no migration or batch DB rewrite was added; normalization happens only at write/read boundaries
+- Docs updated:
+  - appended this worklog entry
+  - appended TASK 067 in `docs/CHANGELOG_DEV.md`
+- Validation:
+  - ran `cd D:\zhifan-wt\llm\backend && D:\zhifan\backend\.venv\Scripts\python.exe -m pytest tests/test_question_types.py tests/test_question_llm_service.py -q` → `27 passed`
+  - ran `cd D:\zhifan-wt\llm\backend && D:\zhifan\backend\.venv\Scripts\python.exe -m pytest tests/test_question_service.py -q` → `6 passed`
+  - ran `cd D:\zhifan-wt\llm\backend && D:\zhifan\backend\.venv\Scripts\python.exe -m pytest -k "question or learning" -q` → passed with warnings summary
+  - ran `cd D:\zhifan-wt\llm\backend && D:\zhifan\backend\.venv\Scripts\python.exe -m pytest` → `243 passed, 3 warnings`
+- Risks / Follow-up:
+  - this round intentionally does not wire `QuestionLLMService` into the rule-based generation path
+  - no DB schema, API contract, dependency, or frontend changes were introduced
+  - no real DeepSeek call was made

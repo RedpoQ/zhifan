@@ -10,6 +10,7 @@ from fastapi.testclient import TestClient
 
 from app.main import app
 from app.storage import database, init_database, insert_chunks, insert_document
+from app.storage.repositories import insert_question
 
 client = TestClient(app)
 
@@ -97,7 +98,7 @@ def test_generate_questions_success() -> None:
 
     q = body["questions"][0]
     assert q["id"]
-    assert q["type"] == "回忆题"
+    assert q["type"] == "concept_recall"
     assert q["stem"]
     assert q["answer"]
     assert q["explanation"]
@@ -118,3 +119,49 @@ def test_get_questions_after_generate() -> None:
     body = get_response.json()
     assert body["total"] >= 1
     assert body["questions"][0]["stem"]
+    assert body["questions"][0]["type"] == "concept_recall"
+
+
+def _insert_legacy_question(unit_id: str, question_type: str, question_id: str) -> None:
+    from datetime import UTC, datetime
+
+    db_path = database.get_default_database_path()
+    timestamp = datetime.now(UTC).isoformat(timespec="seconds")
+    with database.get_connection(db_path) as conn:
+        insert_question(
+            conn,
+            id=question_id,
+            learning_unit_id=unit_id,
+            type=question_type,
+            stem="历史题目",
+            answer="历史答案",
+            explanation="历史解析",
+            source_refs_json=json.dumps(
+                [{"page": 1, "excerpt": "历史引用", "chunkId": "legacy-chunk-001"}],
+                ensure_ascii=False,
+            ),
+            difficulty=None,
+            created_at=timestamp,
+        )
+        conn.commit()
+
+
+@pytest.mark.parametrize(
+    ("legacy_type", "canonical_type"),
+    [
+        ("回忆题", "concept_recall"),
+        ("judgement", "judgment"),
+        ("multiple_choice", "single_choice"),
+        ("essay_like", "concept_recall"),
+    ],
+)
+def test_get_questions_normalizes_legacy_types(legacy_type: str, canonical_type: str) -> None:
+    unit_id = _seed_with_units(f"doc-q-legacy-{canonical_type}")
+    _insert_legacy_question(unit_id, legacy_type, f"{unit_id}-legacy-question")
+
+    response = client.get(f"/api/learning-units/{unit_id}/questions")
+
+    assert response.status_code == 200
+    body = response.json()
+    assert body["total"] == 1
+    assert body["questions"][0]["type"] == canonical_type

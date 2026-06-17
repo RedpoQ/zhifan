@@ -1041,3 +1041,40 @@
   - `cd D:\zhifan-wt\llm\frontend && npm install` → installed frontend dependencies needed for local validation
   - `cd D:\zhifan-wt\llm\frontend && npm run build` → passed
   - `cd D:\zhifan-wt\llm\frontend && npm run lint` → passed
+
+### TASK 067
+
+- 实现后端 Question 读写边界规范化，不改 schema、不改 API 契约
+- 更新 `backend/app/services/question_service.py`：
+  - `save_questions()` 在写入 `questions.type` 前统一调用 `normalize_question_type()`
+  - 规则法内部仍可保留中文 `回忆题` 临时值，但持久化写库后统一为 canonical
+- 更新 `backend/app/api/documents.py`：
+  - Questions API 新增最小 `_build_question_item()` 收口点
+  - `GET /api/learning-units/{id}/questions` 返回前统一规范化 `type`
+  - `POST /api/learning-units/{id}/generate-questions` 复用同一规范化出口
+  - 历史中文值、旧英文值、未知值对外都返回 canonical
+- 更新 `backend/tests/test_question_service.py`：
+  - 覆盖规则法 `回忆题` 持久化后写库值为 `concept_recall`
+  - 覆盖 `judgement` 写入前规范化为 `judgment`
+- 更新 `backend/tests/test_questions_api.py`：
+  - 现有生成 API 断言改为 `concept_recall`
+  - 新增历史值读取兼容测试：
+    - `回忆题 -> concept_recall`
+    - `judgement -> judgment`
+    - `multiple_choice -> single_choice`
+    - `essay_like -> concept_recall`
+- 更新文档：
+  - `docs/AI_WORKLOG.md`
+  - `docs/CHANGELOG_DEV.md`
+- 本次未改：
+  - 未修改 DB schema
+  - 未修改 API response shape
+  - 未修改 frontend
+  - 未新增依赖
+  - 未做 `QuestionLLMService` 规则旁路接线
+  - 未做真实 DeepSeek 调用
+- 验证：
+  - `cd D:\zhifan-wt\llm\backend && D:\zhifan\backend\.venv\Scripts\python.exe -m pytest tests/test_question_types.py tests/test_question_llm_service.py -q` → `27 passed`
+  - `cd D:\zhifan-wt\llm\backend && D:\zhifan\backend\.venv\Scripts\python.exe -m pytest tests/test_question_service.py -q` → `6 passed`
+  - `cd D:\zhifan-wt\llm\backend && D:\zhifan\backend\.venv\Scripts\python.exe -m pytest -k "question or learning" -q` → passed with warnings summary
+  - `cd D:\zhifan-wt\llm\backend && D:\zhifan\backend\.venv\Scripts\python.exe -m pytest` → `243 passed, 3 warnings`
