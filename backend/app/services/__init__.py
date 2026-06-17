@@ -34,6 +34,7 @@ from .question_llm_service import (
     QuestionLLMResult,
     generate_question_candidates_with_llm,
 )
+from .question_types import normalize_question_type, question_type_label
 from .question_service import (
     GeneratedQuestion,
     generate_questions_for_learning_unit,
@@ -74,11 +75,13 @@ __all__ = [
     "generate_questions_for_learning_unit",
     "get_parser",
     "ingest_parsed_document",
+    "normalize_question_type",
     "parse_markdown",
     "parse_pdf",
     "parse_pptx",
     "process_document",
     "process_pdf_document",
+    "question_type_label",
     "save_learning_units",
     "save_questions",
     "search_chunks",

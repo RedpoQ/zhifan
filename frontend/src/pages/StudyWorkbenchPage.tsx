@@ -33,6 +33,7 @@ import {
   saveCurrentDocument,
   saveCurrentLearningUnit,
 } from '@/lib/document-session'
+import { getQuestionTypeLabel } from '@/lib/questionTypes'
 import { useCurrentDocumentId } from '@/lib/use-current-document-id'
 import type {
   AnswerSubmitResponse,
@@ -106,11 +107,6 @@ function buildFeedbackNotes(result: AnswerSubmitResponse, question: QuestionResp
   }
 
   return Array.from(new Set(notes.filter(Boolean)))
-}
-
-function normalizeQuestionType(type: string | null | undefined) {
-  if (!type?.trim()) return '回忆题'
-  return type.replace(/short-answer|short answer|recall/gi, '回忆题')
 }
 
 function readUnitIdFromState(state: unknown): string | null {
@@ -619,7 +615,7 @@ export function StudyWorkbenchPage() {
 
               <div className="mb-8 flex items-center gap-3">
                 <span className="rounded-md bg-[#dce1ff] px-3 py-1 text-[12px] font-semibold text-[#0037b0]">
-                  题型：{normalizeQuestionType(currentQuestion?.type)}
+                  题型：{getQuestionTypeLabel(currentQuestion?.type)}
                 </span>
                 <span className="text-[12px] font-semibold text-[#434655]">
                   第 {currentQuestionNumber} / {Math.max(questionTotal, 0)} 题

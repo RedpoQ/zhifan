@@ -18,10 +18,10 @@ from app.services.llm_client import (
     NotConfiguredLLMClient,
 )
 from app.services.question_llm_service import (
-    DEFAULT_QUESTION_TYPE,
     LLMContextChunk,
     generate_question_candidates_with_llm,
 )
+from app.services.question_types import DEFAULT_QUESTION_TYPE
 
 
 def _make_chunks() -> list[LLMContextChunk]:
@@ -261,6 +261,50 @@ def test_unknown_question_type_falls_back_to_default() -> None:
 
     assert result.status == "generated"
     assert result.candidates[0].question_type == DEFAULT_QUESTION_TYPE
+
+
+def test_judgement_variant_is_normalized_to_judgment() -> None:
+    result = _run_service(
+        FakeLLMClient(
+            json.dumps(
+                {
+                    "questions": [
+                        {
+                            "question": "这个说法是否正确？",
+                            "answer": "正确，因为监督学习依赖带标签数据。",
+                            "question_type": "judgement",
+                        }
+                    ]
+                },
+                ensure_ascii=False,
+            )
+        )
+    )
+
+    assert result.status == "generated"
+    assert result.candidates[0].question_type == "judgment"
+
+
+def test_multiple_choice_variant_is_normalized_to_single_choice() -> None:
+    result = _run_service(
+        FakeLLMClient(
+            json.dumps(
+                {
+                    "questions": [
+                        {
+                            "question": "以下哪项属于监督学习任务？",
+                            "answer": "分类任务。",
+                            "question_type": "multiple_choice",
+                        }
+                    ]
+                },
+                ensure_ascii=False,
+            )
+        )
+    )
+
+    assert result.status == "generated"
+    assert result.candidates[0].question_type == "single_choice"
 
 
 def test_missing_source_refs_falls_back_to_unit_refs() -> None:

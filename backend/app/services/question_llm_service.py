@@ -17,15 +17,10 @@ import json
 from dataclasses import dataclass
 
 from app.services.llm_client import LLMClient, LLMClientError, NotConfiguredLLMClient
+from app.services.question_types import (
+    normalize_question_type,
+)
 
-ALLOWED_QUESTION_TYPES = {
-    "concept_recall",
-    "understanding",
-    "application",
-    "judgement",
-    "multiple_choice",
-}
-DEFAULT_QUESTION_TYPE = "concept_recall"
 DEFAULT_MAX_QUESTIONS = 3
 
 
@@ -49,13 +44,6 @@ class QuestionLLMResult:
     candidates: list[LLMQuestionCandidate]
     status: str  # "generated" | "no_context" | "llm_failed" | "parse_failed"
     error_message: str | None = None
-
-
-def _normalize_question_type(raw_value: object) -> str:
-    value = str(raw_value or "").strip().lower()
-    if value in ALLOWED_QUESTION_TYPES:
-        return value
-    return DEFAULT_QUESTION_TYPE
 
 
 def _normalize_source_refs(
@@ -120,7 +108,7 @@ def _build_prompt(
         "约束：\n"
         f"- 最多生成 {max_questions} 道题\n"
         "- question 和 answer 必须非空\n"
-        "- question_type 只能使用：concept_recall / understanding / application / judgement / multiple_choice\n"
+        "- question_type 只能使用：concept_recall / understanding / application / judgment / single_choice\n"
         "- source_refs 可为空数组\n"
         "- 不要使用资料之外的知识\n\n"
         f"学习单元标题：{learning_unit_title}\n"
@@ -163,6 +151,7 @@ def _parse_candidates(
 
         question = str(item.get("question") or "").strip()
         answer = str(item.get("answer") or "").strip()
+        raw_question_type = item.get("question_type")
         if not question or not answer:
             continue
 
@@ -170,7 +159,9 @@ def _parse_candidates(
             LLMQuestionCandidate(
                 question=question,
                 answer=answer,
-                question_type=_normalize_question_type(item.get("question_type")),
+                question_type=normalize_question_type(
+                    raw_question_type if isinstance(raw_question_type, str) else None
+                ),
                 source_refs=_normalize_source_refs(
                     item.get("source_refs"),
                     fallback_source_refs,

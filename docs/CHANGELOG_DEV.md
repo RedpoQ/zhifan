@@ -997,3 +997,47 @@
   - `cd D:\zhifan-wt\llm\backend && D:\zhifan\backend\.venv\Scripts\python.exe -m pytest tests/test_question_llm_service.py -q` → `17 passed`
   - `cd D:\zhifan-wt\llm\backend && D:\zhifan\backend\.venv\Scripts\python.exe -m pytest tests/test_llm_client.py tests/test_question_answering.py tests/test_documents_ask_api.py -q` → `56 passed, 3 warnings`
   - `cd D:\zhifan-wt\llm\backend && D:\zhifan\backend\.venv\Scripts\python.exe -m pytest` → `228 passed, 3 warnings`
+
+### TASK 066
+
+- 建立最小题型规范化层，先收口 canonical type，再为后续 `QuestionLLMService` 接线做准备
+- 新增 `backend/app/services/question_types.py`：
+  - 定义 canonical 题型：`concept_recall`、`understanding`、`application`、`judgment`、`single_choice`
+  - 提供 `normalize_question_type()` 与 `question_type_label()`
+  - 兼容中文题型、旧英文题型、`judgement`、`multiple_choice`
+  - 未知值、空字符串、`None` 统一安全降级到 `concept_recall`
+- 更新 `backend/app/services/question_llm_service.py`：
+  - 改为复用统一 `normalize_question_type()`
+  - prompt 中的允许题型改为 canonical：`judgment` / `single_choice`
+  - 兼容输入 `judgement` 归一为 `judgment`
+  - 兼容输入 `multiple_choice` 归一为 `single_choice`
+- 更新 `backend/app/services/__init__.py`：
+  - 最小导出 `normalize_question_type`、`question_type_label`
+- 新增 `backend/tests/test_question_types.py`：
+  - 覆盖中文、旧英文、拼写差异、未知值、空值与 label fallback
+- 更新 `backend/tests/test_question_llm_service.py`：
+  - 新增 `judgement -> judgment`
+  - 新增 `multiple_choice -> single_choice`
+- 新增 `frontend/src/lib/questionTypes.ts`：
+  - 提供 `normalizeQuestionType()` 与 `getQuestionTypeLabel()`
+  - 前端统一支持旧中文值、旧英文值、LLM 英文值
+  - 未知值安全回退为 `回忆题`
+- 更新 `frontend/src/pages/StudyWorkbenchPage.tsx`：
+  - 不再使用页内窄映射
+  - 题型显示改为复用 `questionTypes.ts`
+- 更新文档：
+  - `docs/AI_WORKLOG.md`
+  - `docs/CHANGELOG_DEV.md`
+- 本次未改：
+  - 未做规则生成旁路接线
+  - 未改数据库 schema
+  - 未改 API 契约
+  - 未新增依赖
+  - 未改上传 / 导入 / retrieval / Answer / Weakness 逻辑
+  - 未做真实 DeepSeek 调用
+- 验证：
+  - `cd D:\zhifan-wt\llm\backend && D:\zhifan\backend\.venv\Scripts\python.exe -m pytest tests/test_question_types.py tests/test_question_llm_service.py -q` → `27 passed`
+  - `cd D:\zhifan-wt\llm\backend && D:\zhifan\backend\.venv\Scripts\python.exe -m pytest` → `238 passed, 3 warnings`
+  - `cd D:\zhifan-wt\llm\frontend && npm install` → installed frontend dependencies needed for local validation
+  - `cd D:\zhifan-wt\llm\frontend && npm run build` → passed
+  - `cd D:\zhifan-wt\llm\frontend && npm run lint` → passed

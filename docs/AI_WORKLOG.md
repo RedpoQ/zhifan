@@ -996,3 +996,47 @@ Scope 可组合使用：
   - this round is intentionally service-level only; no API wiring or DB persistence path has been added
   - later integration should keep the current rule-based question generation as the safe fallback instead of replacing it outright
   - no real DeepSeek call was made; all tests use fake/mock clients or `NotConfiguredLLMClient`
+
+## 2026-06-17 — codex — backend/frontend/tests/docs: normalize question types before QuestionLLMService wiring
+
+- Scope: `backend`, `frontend`, `tests`, `docs`
+- Files changed:
+  - `backend/app/services/question_types.py`
+  - `backend/app/services/question_llm_service.py`
+  - `backend/app/services/__init__.py`
+  - `backend/tests/test_question_types.py`
+  - `backend/tests/test_question_llm_service.py`
+  - `frontend/src/lib/questionTypes.ts`
+  - `frontend/src/pages/StudyWorkbenchPage.tsx`
+  - `docs/AI_WORKLOG.md`
+  - `docs/CHANGELOG_DEV.md`
+- Behavior changed:
+  - added a minimal canonical question type mapping layer before any `QuestionLLMService` integration work
+  - backend canonical internal types are now fixed to:
+    - `concept_recall`
+    - `understanding`
+    - `application`
+    - `judgment`
+    - `single_choice`
+  - backend `normalize_question_type()` now accepts legacy Chinese labels, legacy English values, separator variants, `judgement`, and `multiple_choice`, then returns canonical types only
+  - backend `question_type_label()` provides a safe Chinese label fallback without raising on unknown input
+  - `QuestionLLMService` now uses the shared normalizer instead of a local allowlist, so `judgement` normalizes to `judgment` and `multiple_choice` normalizes to `single_choice`
+  - the `QuestionLLMService` prompt now asks for canonical `judgment` and `single_choice` values, but parsing still accepts legacy variants safely
+  - frontend `StudyWorkbenchPage` no longer uses the narrow inline `short-answer|short answer|recall` replacement; it now reads labels through `frontend/src/lib/questionTypes.ts`
+  - frontend question type display now safely handles old Chinese values, old English values, and current LLM-facing English values, with unknown input falling back to `回忆题`
+- Docs updated:
+  - appended this worklog entry
+  - appended TASK 066 in `docs/CHANGELOG_DEV.md`
+- Validation:
+  - ran `Get-Location` → `D:\zhifan-wt\llm`
+  - ran `git branch --show-current` → `feat/llm-learning-generation`
+  - ran `git status --short` → clean before edits
+  - ran `cd D:\zhifan-wt\llm\backend && D:\zhifan\backend\.venv\Scripts\python.exe -m pytest tests/test_question_types.py tests/test_question_llm_service.py -q` → `27 passed`
+  - ran `cd D:\zhifan-wt\llm\backend && D:\zhifan\backend\.venv\Scripts\python.exe -m pytest` → `238 passed, 3 warnings`
+  - ran `cd D:\zhifan-wt\llm\frontend && npm install` → installed frontend dependencies needed for local `tsc` / `eslint`
+  - ran `cd D:\zhifan-wt\llm\frontend && npm run build` → passed
+  - ran `cd D:\zhifan-wt\llm\frontend && npm run lint` → passed
+- Risks / Follow-up:
+  - this round intentionally does not wire `QuestionLLMService` into the rule-based question generation path
+  - no DB schema, API contract, or dependency changes were introduced
+  - no real DeepSeek call was made
