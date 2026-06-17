@@ -91,16 +91,84 @@ def parse_markdown(file_path: Path) -> ParsedDocument:
 
 
 # ---------------------------------------------------------------------------
+# PPTX parser
+# ---------------------------------------------------------------------------
+
+_UNSUPPORTED_PPTX_MSG = "旧版 .ppt 格式不支持，请转换为 .pptx 后重新上传。"
+
+
+def parse_pptx(file_path: Path) -> ParsedDocument:
+    """Parse a PowerPoint (.pptx) file, extracting text from each slide."""
+    from pptx import Presentation
+    from pptx.util import Pt  # noqa: F811 – shadow OK inside function
+
+    target_path = Path(file_path)
+
+    if not target_path.exists():
+        raise ParseError(f"PPTX 文件不存在: {target_path}")
+
+    suffix = target_path.suffix.lower()
+    if suffix == ".ppt":
+        raise ParseError(_UNSUPPORTED_PPTX_MSG)
+    if suffix != ".pptx":
+        raise ParseError(f"文件不是 PPTX: {target_path.name}")
+
+    try:
+        prs = Presentation(str(target_path))
+    except Exception as exc:
+        raise ParseError(f"PPTX 解析失败: {target_path.name}") from exc
+
+    pages: list[ParsedPage] = []
+    for slide_index, slide in enumerate(prs.slides, start=1):
+        texts: list[str] = []
+        for shape in slide.shapes:
+            if shape.has_text_frame:
+                for paragraph in shape.text_frame.paragraphs:
+                    line = paragraph.text.strip()
+                    if line:
+                        texts.append(line)
+            if shape.has_table:
+                for row in shape.table.rows:
+                    for cell in row.cells:
+                        cell_text = cell.text.strip()
+                        if cell_text:
+                            texts.append(cell_text)
+        slide_text = "\n".join(texts).strip()
+        if slide_text:
+            pages.append(ParsedPage(pageNumber=slide_index, text=slide_text))
+
+    if not pages:
+        raise ParseError("该 PPTX 没有可提取文本。")
+
+    # Use presentation title if available, otherwise fall back to file name
+    core_props = prs.core_properties
+    title = (core_props.title or "").strip() or target_path.name
+
+    return ParsedDocument(
+        title=title,
+        fileName=target_path.name,
+        pageCount=len(prs.slides),
+        pages=pages,
+    )
+
+
+# ---------------------------------------------------------------------------
 # Parser registry
 # ---------------------------------------------------------------------------
 
 _PARSER_MAP: dict[str, object] = {
     ".md": parse_markdown,
     ".markdown": parse_markdown,
+    ".pptx": parse_pptx,
 }
 
 # PDF parser is registered lazily to avoid hard dependency on fitz at import time.
 _PDF_SUFFIXES = (".pdf",)
+
+# Explicitly unsupported formats with clear messaging
+_UNSUPPORTED_FORMATS: dict[str, str] = {
+    ".ppt": _UNSUPPORTED_PPTX_MSG,
+}
 
 
 def _get_pdf_parser() -> object:
@@ -121,6 +189,9 @@ def get_parser(file_path: Path) -> object:
 
     if suffix in _PDF_SUFFIXES:
         return _get_pdf_parser()
+
+    if suffix in _UNSUPPORTED_FORMATS:
+        raise ParseError(_UNSUPPORTED_FORMATS[suffix])
 
     supported = sorted(set(_PARSER_MAP.keys()) | set(_PDF_SUFFIXES))
     raise ParseError(

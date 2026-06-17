@@ -8,6 +8,7 @@ from .document_parsers import (
     ParsedPage,
     get_parser,
     parse_markdown,
+    parse_pptx,
 )
 from .document_processor import DocumentProcessResult, process_document, process_pdf_document
 from .learning_unit_service import (
@@ -65,6 +66,7 @@ __all__ = [
     "ingest_parsed_document",
     "parse_markdown",
     "parse_pdf",
+    "parse_pptx",
     "process_document",
     "process_pdf_document",
     "save_learning_units",
