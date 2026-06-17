@@ -729,3 +729,44 @@ Scope 可组合使用：
 - Risks / Follow-up:
   - deduplication is intentionally minimal and uses the current stable question chain instead of introducing a new schema-level uniqueness constraint
   - weakness ordering in list APIs still follows `created_at`, not `updated_at`; this round only fixes duplicate pollution, not queue prioritization
+
+## 2026-06-17 — claude — backend/tests: add unified document parser interface and Markdown parser
+
+- Scope: `backend`, `tests`
+- Files changed:
+  - `backend/app/services/document_parsers.py` (new) — unified parser interface, Markdown parser, parser registry
+  - `backend/app/services/pdf_parser.py` — refactored to use shared types from document_parsers
+  - `backend/app/services/text_chunker.py` — updated to use ParsedPage instead of ParsedPdfPage
+  - `backend/app/services/document_ingestion.py` — updated to use ParsedDocument instead of ParsedPdfDocument
+  - `backend/app/services/document_processor.py` — generalized to process_document with format dispatch
+  - `backend/app/services/__init__.py` — added exports for new types (ParseError, ParsedDocument, ParsedPage, get_parser, parse_markdown, process_document)
+  - `backend/app/api/documents.py` — upload endpoint now accepts all supported formats via get_parser dispatch
+  - `backend/tests/test_document_parsers.py` (new) — 14 tests for Markdown parser and parser registry
+  - `backend/tests/test_pdf_parser.py` — no functional change, test pattern adjusted
+  - `backend/tests/test_document_processor.py` — error message assertion updated for generic format
+  - `backend/tests/test_documents_upload_api.py` — updated monkeypatch targets to process_document
+- Behavior changed:
+  - new `document_parsers.py` module defines shared `ParsedPage` and `ParsedDocument` dataclasses used by all parsers
+  - `pdf_parser.py` now re-exports shared types as backward-compatible aliases (`ParsedPdfPage = ParsedPage`, `ParsedPdfDocument = ParsedDocument`, `PdfParserError = ParseError`)
+  - `text_chunker.py` now accepts `list[ParsedPage]` instead of `list[ParsedPdfPage]` — same class, just imported from the canonical location
+  - `document_ingestion.py` now accepts `ParsedDocument` instead of `ParsedPdfDocument` — same class
+  - `document_processor.py` now exposes `process_document()` as the generic entry point; `process_pdf_document` is kept as alias for backward compatibility
+  - upload API (`POST /documents/upload`) now accepts `.pdf`, `.md`, `.markdown` files; unsupported formats return `UNSUPPORTED_FILE_TYPE` error
+  - Markdown parser strips headings, links, images, bold/italic, code blocks, blockquotes, HTML tags, horizontal rules — keeps readable text
+  - Markdown files parse as single-page documents (pageCount=1)
+  - parser registry dispatches by file extension; unsupported extensions raise `ParseError` with clear message
+- Docs updated:
+  - appended this worklog record
+- Validation:
+  - ran `cd D:\zhifan-wt\import\backend && D:\zhifan\backend\.venv\Scripts\python.exe -m pytest` → `185 passed, 3 warnings`
+  - all 6 existing PDF parser tests pass
+  - all 14 new document_parsers tests pass (Markdown parser + get_parser registry)
+  - all 9 upload API tests pass (updated monkeypatch targets)
+  - all 7 document processor tests pass
+  - all 5 text chunker tests pass
+  - all 1 document ingestion test pass
+- Risks / Follow-up:
+  - `ingest_parsed_document` parameter still named `source_pdf_path` — cosmetic only, does not affect behavior
+  - Markdown parser does not implement multi-page splitting — entire content is one page; the text_chunker handles chunking
+  - PPTX parser is not implemented (explicitly out of scope for this round)
+  - next module: PPTX parser or API file_type metadata field

@@ -63,7 +63,7 @@ def test_upload_success(monkeypatch: pytest.MonkeyPatch) -> None:
 
     monkeypatch.setattr(
         document_processor,
-        "process_pdf_document",
+        "process_document",
         fake_process,
     )
 
@@ -112,7 +112,7 @@ def test_upload_too_large_returns_413() -> None:
 def test_upload_no_text_returns_422(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(
         document_processor,
-        "process_pdf_document",
+        "process_document",
         lambda file_path, db_path=None, data_dir=None, title=None: _failed_result(
             "PDF 解析结果没有可提取文本"
         ),
@@ -131,7 +131,7 @@ def test_upload_no_text_returns_422(monkeypatch: pytest.MonkeyPatch) -> None:
 def test_upload_no_chunk_returns_422(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(
         document_processor,
-        "process_pdf_document",
+        "process_document",
         lambda file_path, db_path=None, data_dir=None, title=None: _failed_result(
             "PDF 解析结果未生成任何可入库 chunk。"
         ),
@@ -150,7 +150,7 @@ def test_upload_no_chunk_returns_422(monkeypatch: pytest.MonkeyPatch) -> None:
 def test_upload_processing_failure_returns_500(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(
         document_processor,
-        "process_pdf_document",
+        "process_document",
         lambda file_path, db_path=None, data_dir=None, title=None: _failed_result(
             "PDF 文件损坏，无法打开。"
         ),
@@ -173,7 +173,7 @@ def test_upload_processing_failure_hides_internal_error(
 ) -> None:
     monkeypatch.setattr(
         document_processor,
-        "process_pdf_document",
+        "process_document",
         lambda file_path, db_path=None, data_dir=None, title=None: _failed_result(
             "traceback: secret parser detail"
         ),
@@ -198,7 +198,7 @@ def test_temp_file_cleaned_on_success(monkeypatch: pytest.MonkeyPatch) -> None:
         captured_paths.append(Path(file_path))
         return _success_result()
 
-    monkeypatch.setattr(document_processor, "process_pdf_document", capture_process)
+    monkeypatch.setattr(document_processor, "process_document", capture_process)
 
     response = client.post(
         "/api/documents/upload",
@@ -217,7 +217,7 @@ def test_temp_file_cleaned_on_failure(monkeypatch: pytest.MonkeyPatch) -> None:
         captured_paths.append(Path(file_path))
         return _failed_result("simulated failure")
 
-    monkeypatch.setattr(document_processor, "process_pdf_document", failing_process)
+    monkeypatch.setattr(document_processor, "process_document", failing_process)
 
     response = client.post(
         "/api/documents/upload",

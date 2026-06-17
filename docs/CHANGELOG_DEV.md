@@ -776,3 +776,51 @@
   - API 响应结构
   - LLM / RAG / 向量搜索 / FSRS / 知识图谱
 - 保持 `v0.1-alpha` 主路径不变
+
+### TASK 059
+
+- 建立统一文档解析器接口，新增 Markdown 解析器
+- 这是 `v0.1-beta` 资料导入链路的第一个模块
+- 新增 `backend/app/services/document_parsers.py`：
+  - 定义通用 `ParsedPage` 和 `ParsedDocument` 数据类
+  - 定义 `ParseError` 异常类
+  - 实现 `parse_markdown()` 函数，支持 `.md` / `.markdown` 文件
+  - 实现 `get_parser()` 分发器，根据文件后缀选择 parser
+  - Markdown 解析保留标题、正文、链接文字、引用、代码；移除图片、HTML 标签、代码块、水平线
+  - Markdown 文件作为单页文档处理（pageCount=1）
+  - 不支持的文件格式返回明确 `ParseError`，包含当前支持的格式列表
+- 重构 `backend/app/services/pdf_parser.py`：
+  - 共享类型从 `document_parsers` 导入
+  - `ParsedPdfPage = ParsedPage`（向后兼容别名）
+  - `ParsedPdfDocument = ParsedDocument`（向后兼容别名）
+  - `PdfParserError = ParseError`（向后兼容别名）
+  - `parse_pdf()` 功能不变
+- 更新 `backend/app/services/text_chunker.py`：
+  - 从 `document_parsers` 导入 `ParsedPage`，不再直接依赖 `pdf_parser`
+  - `chunk_pages()` 接受 `list[ParsedPage]`，功能不变
+- 更新 `backend/app/services/document_ingestion.py`：
+  - 从 `document_parsers` 导入 `ParsedDocument`
+  - `ingest_parsed_document()` 接受 `ParsedDocument`，功能不变
+- 更新 `backend/app/services/document_processor.py`：
+  - 新增 `process_document()` 作为通用入口，根据文件类型自动选择 parser
+  - `process_pdf_document` 保留为向后兼容别名
+  - 错误消息调整为通用表述
+- 更新 `backend/app/api/documents.py`：
+  - `POST /documents/upload` 现在接受 `.pdf`、`.md`、`.markdown` 文件
+  - 不支持的格式返回 `UNSUPPORTED_FILE_TYPE` 错误
+  - 临时文件保留原始扩展名
+- 更新 `backend/app/services/__init__.py`：
+  - 新增导出：`ParseError`、`ParsedDocument`、`ParsedPage`、`get_parser`、`parse_markdown`、`process_document`
+  - 保留旧导出：`ParsedPdfDocument`、`ParsedPdfPage`、`PdfParserError`、`process_pdf_document`
+- 新增 `backend/tests/test_document_parsers.py`：
+  - 14 个测试覆盖 Markdown 解析（正常、UTF-8、语法清除、空文件、编码错误、扩展名）和 parser 分发（各格式路由、不支持格式）
+- 更新 `backend/tests/test_pdf_parser.py`：无功能变化
+- 更新 `backend/tests/test_document_processor.py`：错误消息断言更新
+- 更新 `backend/tests/test_documents_upload_api.py`：monkeypatch 目标更新为 `process_document`
+- 本次未改：
+  - `frontend/`
+  - 数据库 schema
+  - LLM / RAG / 向量搜索 / FSRS / 知识图谱
+  - PPTX parser
+- 验证：
+  - `cd D:\zhifan-wt\import\backend && D:\zhifan\backend\.venv\Scripts\python.exe -m pytest` → `185 passed, 3 warnings`

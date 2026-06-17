@@ -2,7 +2,14 @@
 
 from .answer_service import AnswerResult, submit_answer
 from .document_ingestion import IngestedDocument, ingest_parsed_document
-from .document_processor import DocumentProcessResult, process_pdf_document
+from .document_parsers import (
+    ParseError,
+    ParsedDocument,
+    ParsedPage,
+    get_parser,
+    parse_markdown,
+)
+from .document_processor import DocumentProcessResult, process_document, process_pdf_document
 from .learning_unit_service import (
     GeneratedLearningUnit,
     generate_learning_units_for_document,
@@ -43,6 +50,9 @@ __all__ = [
     "LLMRequestError",
     "LLMResponseError",
     "NotConfiguredLLMClient",
+    "ParseError",
+    "ParsedDocument",
+    "ParsedPage",
     "ParsedPdfDocument",
     "ParsedPdfPage",
     "PdfParserError",
@@ -51,8 +61,11 @@ __all__ = [
     "chunk_pages",
     "generate_learning_units_for_document",
     "generate_questions_for_learning_unit",
+    "get_parser",
     "ingest_parsed_document",
+    "parse_markdown",
     "parse_pdf",
+    "process_document",
     "process_pdf_document",
     "save_learning_units",
     "save_questions",

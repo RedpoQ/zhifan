@@ -8,7 +8,7 @@ from pathlib import Path
 from app.storage import get_connection
 
 from .document_ingestion import IngestedDocument, ingest_parsed_document
-from .pdf_parser import ParsedPdfDocument, PdfParserError, parse_pdf
+from .document_parsers import ParseError, ParsedDocument, get_parser
 
 
 @dataclass(slots=True)
@@ -89,9 +89,9 @@ def _cleanup_ingested_document(*, db_path: Path, data_dir: Path, document_id: st
 
 
 def _apply_title_override(
-    parsed_doc: ParsedPdfDocument,
+    parsed_doc: ParsedDocument,
     title: str | None,
-) -> ParsedPdfDocument:
+) -> ParsedDocument:
     if title is None:
         return parsed_doc
 
@@ -103,7 +103,7 @@ def _apply_title_override(
     return parsed_doc
 
 
-def process_pdf_document(
+def process_document(
     file_path: Path | str,
     *,
     db_path: Path | str,
@@ -117,17 +117,19 @@ def process_pdf_document(
     if not source_path.exists():
         return _build_failed_result(
             file_path=source_path,
-            error_message=f"PDF 文件不存在: {source_path}",
-        )
-
-    if source_path.suffix.lower() != ".pdf":
-        return _build_failed_result(
-            file_path=source_path,
-            error_message=f"文件不是 PDF: {source_path.name}",
+            error_message=f"文件不存在: {source_path}",
         )
 
     try:
-        parsed_doc = _apply_title_override(parse_pdf(source_path), title)
+        parser = get_parser(source_path)
+    except ParseError as exc:
+        return _build_failed_result(
+            file_path=source_path,
+            error_message=str(exc),
+        )
+
+    try:
+        parsed_doc = _apply_title_override(parser(source_path), title)
         ingested = ingest_parsed_document(
             parsed_doc,
             source_path,
@@ -147,7 +149,7 @@ def process_pdf_document(
                 status="failed",
                 page_count=ingested.pageCount,
                 chunk_count=ingested.chunkCount,
-                error_message="PDF 解析结果未生成任何可入库 chunk。",
+                error_message="文档解析结果未生成任何可入库 chunk。",
             )
 
         _set_document_ready(
@@ -164,7 +166,7 @@ def process_pdf_document(
             chunk_count=ingested.chunkCount,
             error_message=None,
         )
-    except PdfParserError as exc:
+    except ParseError as exc:
         return _build_failed_result(
             file_path=source_path,
             title=title or "",
@@ -182,3 +184,7 @@ def process_pdf_document(
             title=title or "",
             error_message=f"文档入库失败: {exc}",
         )
+
+
+# Backward-compatible alias
+process_pdf_document = process_document

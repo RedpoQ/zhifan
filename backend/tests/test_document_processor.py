@@ -110,7 +110,7 @@ def test_process_pdf_document_returns_failed_for_non_pdf_suffix(tmp_path: Path) 
     assert result.status == "failed"
     assert result.document_id is None
     assert result.file_name == "notes.txt"
-    assert "不是 PDF" in (result.error_message or "")
+    assert "不支持的文件格式" in (result.error_message or "")
     assert not db_path.exists()
 
 
