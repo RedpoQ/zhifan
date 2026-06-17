@@ -824,3 +824,21 @@
   - PPTX parser
 - 验证：
   - `cd D:\zhifan-wt\import\backend && D:\zhifan\backend\.venv\Scripts\python.exe -m pytest` → `185 passed, 3 warnings`
+
+### TASK 060
+
+- Markdown upload API 端到端测试验证
+- 更新 `backend/tests/test_documents_upload_api.py`：
+  - 新增 `test_upload_md_end_to_end`：真实上传 `.md` 文件，走完整 parse → ingest → chunk 链路，验证 Document 创建、chunks 生成、chunk 内容包含标题/正文/列表文本
+  - 新增 `test_upload_markdown_ext_end_to_end`：真实上传 `.markdown` 文件，验证相同链路
+  - 修复已有 `test_upload_md_success` mock 测试中 `_success_md_result` 的 `file_name` 断言不匹配 bug
+- 未改：
+  - `frontend/`
+  - API / 数据模型 / 路由
+  - LLM / RAG / PPTX / FSRS
+- 验证：
+  - `cd D:\zhifan-wt\import\backend && D:\zhifan\backend\.venv\Scripts\python.exe -m pytest` → `190 passed, 3 warnings`
+  - `.md` upload API 测试通过
+  - `.markdown` upload API 测试通过
+  - PDF upload 测试仍通过（回归）
+  - 不支持格式错误路径仍通过

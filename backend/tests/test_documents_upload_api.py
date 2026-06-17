@@ -227,3 +227,165 @@ def test_temp_file_cleaned_on_failure(monkeypatch: pytest.MonkeyPatch) -> None:
     assert response.status_code == 500
     assert len(captured_paths) == 1
     assert not captured_paths[0].exists(), "temp file should be cleaned after failure"
+
+
+# ---------------------------------------------------------------------------
+# Markdown upload tests
+# ---------------------------------------------------------------------------
+
+
+def _md_bytes() -> bytes:
+    return "# 标题\n\n这是正文内容。\n".encode("utf-8")
+
+
+def _success_md_result() -> DocumentProcessResult:
+    return DocumentProcessResult(
+        document_id="doc_md_001",
+        title="test-md",
+        file_name="notes.md",
+        status="ready",
+        page_count=1,
+        chunk_count=3,
+        error_message=None,
+    )
+
+
+def test_upload_md_success(monkeypatch: pytest.MonkeyPatch) -> None:
+    captured_ext: list[str] = []
+
+    def fake_process(file_path, db_path=None, data_dir=None, title=None):
+        captured_ext.append(Path(file_path).suffix)
+        return _success_md_result()
+
+    monkeypatch.setattr(document_processor, "process_document", fake_process)
+
+    response = client.post(
+        "/api/documents/upload",
+        files={"file": ("notes.md", _md_bytes(), "text/markdown")},
+        data={"title": "test-md"},
+    )
+
+    assert response.status_code == 200
+    assert captured_ext == [".md"]
+    body = response.json()
+    assert body["documentId"] == "doc_md_001"
+    assert body["fileName"] == "notes.md"
+    assert body["status"] == "ready"
+
+
+def test_upload_markdown_extension_success(monkeypatch: pytest.MonkeyPatch) -> None:
+    captured_ext: list[str] = []
+
+    def fake_process(file_path, db_path=None, data_dir=None, title=None):
+        captured_ext.append(Path(file_path).suffix)
+        return DocumentProcessResult(
+            document_id="doc_markdown_001",
+            title="test-markdown",
+            file_name="notes.markdown",
+            status="ready",
+            page_count=1,
+            chunk_count=2,
+            error_message=None,
+        )
+
+    monkeypatch.setattr(document_processor, "process_document", fake_process)
+
+    response = client.post(
+        "/api/documents/upload",
+        files={"file": ("notes.markdown", _md_bytes(), "text/markdown")},
+    )
+
+    assert response.status_code == 200
+    assert captured_ext == [".markdown"]
+    body = response.json()
+    assert body["documentId"] == "doc_markdown_001"
+    assert body["fileName"] == "notes.markdown"
+
+
+def test_upload_unsupported_docx_returns_400() -> None:
+    response = client.post(
+        "/api/documents/upload",
+        files={"file": ("report.docx", b"not a real docx", "application/octet-stream")},
+    )
+
+    assert response.status_code == 400
+    body = response.json()
+    assert body["detail"]["code"] == "UNSUPPORTED_FILE_TYPE"
+    assert ".docx" in body["detail"]["message"]
+
+
+# ---------------------------------------------------------------------------
+# Markdown upload end-to-end tests (real pipeline, no mock)
+# ---------------------------------------------------------------------------
+
+_MD_SAMPLE = """\
+# Machine Learning Basics
+
+Machine learning is a subset of artificial intelligence that enables systems to learn.
+
+## Key Concepts
+
+- Supervised learning uses labeled data for training
+- Unsupervised learning discovers hidden patterns in data
+- Reinforcement learning optimizes through rewards and penalties
+""".encode("utf-8")
+
+
+def test_upload_md_end_to_end() -> None:
+    """Upload a .md file through the real parse → ingest → chunk pipeline."""
+    response = client.post(
+        "/api/documents/upload",
+        files={"file": ("ml-basics.md", _MD_SAMPLE, "text/markdown")},
+        data={"title": "ML Basics"},
+    )
+
+    assert response.status_code == 200
+    body = response.json()
+    assert body["status"] == "ready"
+    assert body["title"] == "ML Basics"
+    assert body["fileName"].endswith(".md")
+    assert body["pageCount"] == 1
+    assert body["chunkCount"] >= 1
+    assert body["documentId"] is not None
+    assert body["errorMessage"] is None
+
+    # Verify chunks in database contain expected text
+    doc_id = body["documentId"]
+    db_path = database.get_default_database_path()
+    with database.get_connection(db_path) as conn:
+        rows = conn.execute(
+            "SELECT content FROM chunks WHERE document_id = ?;",
+            (doc_id,),
+        ).fetchall()
+
+    assert len(rows) >= 1
+    all_text = " ".join(r["content"] for r in rows)
+    assert "Machine Learning Basics" in all_text
+    assert "Machine learning is a subset" in all_text
+    assert "Supervised learning" in all_text
+
+
+def test_upload_markdown_ext_end_to_end() -> None:
+    """Upload a .markdown file through the real pipeline."""
+    response = client.post(
+        "/api/documents/upload",
+        files={"file": ("notes.markdown", _MD_SAMPLE, "text/markdown")},
+    )
+
+    assert response.status_code == 200
+    body = response.json()
+    assert body["status"] == "ready"
+    assert body["fileName"].endswith(".markdown")
+    assert body["pageCount"] == 1
+    assert body["chunkCount"] >= 1
+
+    doc_id = body["documentId"]
+    db_path = database.get_default_database_path()
+    with database.get_connection(db_path) as conn:
+        rows = conn.execute(
+            "SELECT content FROM chunks WHERE document_id = ?;",
+            (doc_id,),
+        ).fetchall()
+
+    all_text = " ".join(r["content"] for r in rows)
+    assert "Reinforcement learning" in all_text

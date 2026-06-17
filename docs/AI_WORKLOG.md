@@ -770,3 +770,22 @@ Scope 可组合使用：
   - Markdown parser does not implement multi-page splitting — entire content is one page; the text_chunker handles chunking
   - PPTX parser is not implemented (explicitly out of scope for this round)
   - next module: PPTX parser or API file_type metadata field
+
+## 2026-06-17 — claude — backend/tests: add Markdown upload API end-to-end tests
+
+- Scope: `backend`, `tests`
+- Files changed:
+  - `backend/tests/test_documents_upload_api.py` — added 2 real end-to-end upload tests for .md and .markdown; fixed pre-existing mock assertion bug in `_success_md_result`
+- Behavior changed:
+  - none (test-only)
+- Docs updated:
+  - appended this worklog entry
+- Validation:
+  - ran `cd D:\zhifan-wt\import\backend && D:\zhifan\backend\.venv\Scripts\python.exe -m pytest` → `190 passed, 3 warnings`
+  - `test_upload_md_end_to_end`: uploads real .md → 200, Document created, chunks contain heading + paragraph + list text
+  - `test_upload_markdown_ext_end_to_end`: uploads real .markdown → 200, Document created, chunks contain expected text
+  - `test_upload_unsupported_docx_returns_400` (pre-existing): still passes
+  - all 14 existing PDF mock tests still pass (regression)
+- Risks / Follow-up:
+  - upload handler returns UUID-based temp filename as `fileName`, not the original upload name — this is current behavior, not a bug
+  - next module: PPTX parser or frontend Markdown upload UI
