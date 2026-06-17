@@ -101,7 +101,7 @@ class TestParseMarkdown:
         with pytest.raises(ParseError, match="编码错误"):
             parse_markdown(md_path)
 
-    def test_strips_code_blocks(self, tmp_path: Path) -> None:
+    def test_strips_code_block_fences_preserves_content(self, tmp_path: Path) -> None:
         md_path = tmp_path / "code.md"
         md_path.write_text(
             "前面的文本\n\n```python\nprint('hello')\n```\n\n后面的文本",
@@ -113,7 +113,24 @@ class TestParseMarkdown:
 
         assert "前面的文本" in text
         assert "后面的文本" in text
-        assert "print" not in text
+        # Fences removed but code content preserved
+        assert "print('hello')" in text
+        assert "```" not in text
+
+    def test_preserves_multiline_code_block_content(self, tmp_path: Path) -> None:
+        md_path = tmp_path / "multiline.md"
+        md_path.write_text(
+            "标题\n\n```python\ndef foo():\n    return 42\n\nx = foo()\n```\n\n结尾",
+            encoding="utf-8",
+        )
+
+        parsed = parse_markdown(md_path)
+        text = parsed.pages[0].text
+
+        assert "def foo():" in text
+        assert "return 42" in text
+        assert "x = foo()" in text
+        assert "```" not in text
 
 
 class TestGetParser:

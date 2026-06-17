@@ -323,7 +323,8 @@ def test_upload_unsupported_ppt_returns_400() -> None:
     assert response.status_code == 400
     body = response.json()
     assert body["detail"]["code"] == "UNSUPPORTED_FILE_TYPE"
-    assert ".ppt" in body["detail"]["message"]
+    assert "pptx" in body["detail"]["message"].lower()
+    assert "旧版" in body["detail"]["message"] or "转换" in body["detail"]["message"]
 
 
 # ---------------------------------------------------------------------------

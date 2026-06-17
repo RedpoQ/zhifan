@@ -35,10 +35,12 @@
 
 ### 3.1 输入范围
 
-- 当前只支持单个文本型 PDF
+- 当前支持单个文本型 PDF、Markdown（.md / .markdown）、PPTX（.pptx）
 - 当前不支持扫描版 PDF
 - 当前不支持 OCR
-- 当前不支持 TXT / Markdown / 多文档
+- 当前不支持旧版 .ppt（需转换为 .pptx）
+- 当前不支持 TXT / 多文档
+- 当前不支持 LibreOffice 转换、向量检索、FSRS、知识图谱
 
 ### 3.2 已完成闭环骨架
 
@@ -99,7 +101,8 @@ PDF 文本
 - Question 不是 LLM 生成
 - AnswerAttempt 判定不是 LLM 生成
 - 学习工作台 UI 仍偏“三栏信息展示”，还不是完整训练流
-- OCR / TXT / Markdown / 多文档不做
+- OCR / TXT / 多文档不做
+- 旧版 .ppt 不做（需转换为 .pptx）
 - 复杂文档解析和向量检索暂不接入
 
 ## 5. 当前版本定义
@@ -802,14 +805,16 @@ StudyWorkbenchPage 重构目标：
 
 - OCR
 - 扫描版 PDF
-- TXT / Markdown 主路径
-- 多文档联学
-- 向量数据库
+- 旧版 .ppt（需转换为 .pptx）
+- TXT / 多文档联学
+- LibreOffice 转换
+- 向量数据库 / 向量检索
 - RAG-Anything
 - turbovec
 - MinerU
 - Docling
 - FSRS 实装
+- 知识图谱
 - 登录 / 团队 / 会员 / 云同步
 
 P1 不做范围（统一）：

@@ -13,6 +13,22 @@
 - 第一版必须先验证训练闭环
 - 输入范围过大只会拖慢闭环验证
 
+## 2026-06-17：P1 输入范围扩展至 PDF / Markdown / PPTX
+
+决定：
+
+- P1 输入范围从"单个文本型 PDF"扩展为"单个文本型 PDF / Markdown / PPTX"
+- 支持格式：.pdf、.md、.markdown、.pptx
+- 不支持格式：旧版 .ppt（提示转换为 .pptx）、OCR、LibreOffice、向量检索、FSRS、知识图谱
+- Markdown fenced code block 处理：去掉围栏符号，保留内部代码文本
+- API 契约不变，仅扩展 parser 层
+
+原因：
+
+- Markdown 和 PPTX 是常见学习资料格式，用户有真实需求
+- 扩展 parser 层不影响现有学习闭环链路
+- 旧版 .ppt 不做转换支持，明确提示用户自行转换
+
 ## 2026-06-06：规则法先落地，LLM 后接入
 
 决定：

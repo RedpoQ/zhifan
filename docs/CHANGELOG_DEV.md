@@ -842,3 +842,31 @@
   - `.markdown` upload API 测试通过
   - PDF upload 测试仍通过（回归）
   - 不支持格式错误路径仍通过
+
+### TASK 061
+
+- Codex review NEEDS_FIX 修复：Markdown fenced code block / .ppt 错误提示 / 文档同步
+- 更新 `backend/app/services/document_parsers.py`：
+  - 将 `_CODE_BLOCK_RE`（匹配整个 ```...```）拆分为 `_CODE_BLOCK_FENCE_OPEN_RE` 和 `_CODE_BLOCK_FENCE_CLOSE_RE`
+  - 只去掉围栏符号（```），保留代码块内部文本
+- 更新 `backend/tests/test_document_parsers.py`：
+  - `test_strips_code_blocks` 重命名为 `test_strips_code_block_fences_preserves_content`，断言从 `"print" not in text` 改为 `"print('hello')" in text`
+  - 新增 `test_preserves_multiline_code_block_content`：验证多行代码块内容完整保留
+- 更新 `backend/app/api/documents.py`：
+  - .ppt 上传错误提示从通用"不支持的文件格式: .ppt"改为"旧版 .ppt 暂不支持，请转换为 .pptx 后上传"
+- 更新 `backend/tests/test_documents_upload_api.py`：
+  - `test_upload_unsupported_ppt_returns_400` 新增断言：message 包含 "pptx" 和 "旧版"/"转换"
+- 更新文档：
+  - `README.md`：同步 P1 支持 PDF/Markdown/PPTX
+  - `docs/PRD.md`：同步输入范围描述
+  - `docs/DECISIONS.md`：新增 P1 输入范围扩展决策
+- 未改：
+  - `frontend/`
+  - 数据库模型 / 路由结构 / API 契约结构
+  - `backend/pyproject.toml`
+  - LLM / 向量检索 / FSRS / 知识图谱 / OCR / LibreOffice
+- 验证：
+  - `cd D:\zhifan-wt\import\backend && D:\zhifan\backend\.venv\Scripts\python.exe -m pytest` → `203 passed, 3 warnings`
+  - Markdown fenced code block 测试通过
+  - .ppt upload 测试通过
+  - 全量 203 passed，无失败

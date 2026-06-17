@@ -811,3 +811,34 @@ Scope 可组合使用：
 - Risks / Follow-up:
   - git diff touches only `backend/tests/test_documents_upload_api.py` — no forbidden paths
   - next module: PPTX upload frontend UI, or PDF upload end-to-end test (currently PDF tests are mock-only)
+
+---
+
+- Date: 2026-06-17
+- Executor: claude
+- Task: Codex review NEEDS_FIX 修复 — Markdown fenced code block / .ppt 错误提示 / 文档同步
+- Scope: backend, docs
+- Files changed:
+  - `backend/app/services/document_parsers.py` — 修复 fenced code block 处理，去掉围栏保留代码文本
+  - `backend/tests/test_document_parsers.py` — 更新/新增 fenced code block 测试
+  - `backend/app/api/documents.py` — .ppt 上传错误提示增加转换 .pptx 提示
+  - `backend/tests/test_documents_upload_api.py` — 更新 .ppt 测试验证错误提示内容
+  - `README.md` — 同步 P1 支持 PDF/Markdown/PPTX
+  - `docs/PRD.md` — 同步输入范围描述
+  - `docs/DECISIONS.md` — 新增 P1 输入范围扩展决策
+  - `docs/AI_WORKLOG.md` — appended this entry
+- Behavior changed:
+  - Markdown fenced code block（```python ... ```）不再被整段删除，改为去掉围栏符号保留内部代码文本
+  - .ppt 上传错误提示从通用"不支持的文件格式"改为"旧版 .ppt 暂不支持，请转换为 .pptx 后上传"
+  - 文档从"只支持单个文本型 PDF"更新为"支持 PDF / Markdown / PPTX"
+- Docs updated:
+  - README.md, docs/PRD.md, docs/DECISIONS.md, docs/AI_WORKLOG.md
+- Validation:
+  - `cd D:\zhifan-wt\import\backend && D:\zhifan\backend\.venv\Scripts\python.exe -m pytest` → `203 passed, 3 warnings`
+  - `test_strips_code_block_fences_preserves_content`: 验证 ```python\nprint('hello')\n``` → 代码文本保留，围栏去除
+  - `test_preserves_multiline_code_block_content`: 验证多行代码块内容完整保留
+  - `test_upload_unsupported_ppt_returns_400`: 验证 .ppt 返回 400 / UNSUPPORTED_FILE_TYPE，message 包含"pptx"和"旧版"/"转换"
+  - 全量 203 passed，无失败
+- Risks / Follow-up:
+  - 未触碰禁止项（frontend / 数据库模型 / 路由结构 / API 契约结构 / pyproject.toml / 向量检索 / FSRS / 知识图谱等）
+  - 建议重新交给 Codex review

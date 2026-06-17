@@ -69,6 +69,14 @@ async def upload_document(
     try:
         get_parser(Path(file.filename))
     except Exception:
+        if suffix == ".ppt":
+            raise HTTPException(
+                status_code=400,
+                detail={
+                    "code": "UNSUPPORTED_FILE_TYPE",
+                    "message": "旧版 .ppt 暂不支持，请转换为 .pptx 后上传。",
+                },
+            )
         raise HTTPException(
             status_code=400,
             detail={"code": "UNSUPPORTED_FILE_TYPE", "message": f"不支持的文件格式: {suffix}"},
