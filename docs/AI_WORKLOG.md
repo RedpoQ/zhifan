@@ -1188,3 +1188,31 @@ Scope 可组合使用：
   - this round only prepares backend env gating and does not add any user-facing settings surface
   - no DB schema, API contract, frontend, or dependency changes were introduced
   - no real DeepSeek call was made
+
+## 2026-06-17 — codex — docs/backend: document manual real LLM smoke test
+
+- Scope: `docs`, `backend`
+- Files changed:
+  - `docs/LLM_SMOKE_TEST.md`
+  - `backend/scripts/smoke_llm_question_generation.py`
+  - `docs/AI_WORKLOG.md`
+  - `docs/CHANGELOG_DEV.md`
+- Behavior changed:
+  - added a manual-only smoke test guide for LLM env gate, missing-key fallback, real-key local generation, and failure fallback
+  - added an optional manual script that seeds a temporary SQLite database and calls the existing question generation service path
+  - the script requires `--confirm-real-llm-call` and a shell-provided key before it can perform a real network call
+  - the script does not print or write the API key and is not a pytest test
+- Docs updated:
+  - added `docs/LLM_SMOKE_TEST.md`
+  - appended this worklog entry
+  - appended TASK 072 in `docs/CHANGELOG_DEV.md`
+- Validation:
+  - ran `Get-Location` -> `D:\zhifan-wt\llm`
+  - ran `git branch --show-current` -> `feat/llm-learning-generation`
+  - ran `git status --short` -> clean before edits
+  - ran `D:\zhifan\backend\.venv\Scripts\python.exe -m py_compile backend/scripts/smoke_llm_question_generation.py` -> passed after rerun outside sandbox due sandbox pyc write permission
+  - ran `cd D:\zhifan-wt\llm\backend && D:\zhifan\backend\.venv\Scripts\python.exe -m pytest` -> `277 passed, 3 warnings`
+  - ran key leak search -> only existing fake test placeholders / README sample were reported; no real key found
+- Risks / Follow-up:
+  - real LLM smoke remains a local manual check only and must not be added to CI
+  - this round does not run the real smoke test and does not call DeepSeek

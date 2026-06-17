@@ -1224,3 +1224,32 @@
   - `cd D:\zhifan-wt\llm\backend && D:\zhifan\backend\.venv\Scripts\python.exe -m pytest tests/test_llm_client.py -q`
   - `cd D:\zhifan-wt\llm\backend && D:\zhifan\backend\.venv\Scripts\python.exe -m pytest tests/test_question_llm_service.py tests/test_question_service.py tests/test_questions_api.py -q`
   - `cd D:\zhifan-wt\llm\backend && D:\zhifan\backend\.venv\Scripts\python.exe -m pytest`
+
+### TASK 072
+
+- 建立真实 LLM 本地 smoke test 流程，不进入 CI，不要求提交或暴露真实 key
+- 新增 `docs/LLM_SMOKE_TEST.md`：
+  - 明确测试目标、安全边界、禁止提交真实 key
+  - 记录 PowerShell 临时环境变量设置方式
+  - 覆盖禁用 LLM、缺 key fallback、真实 key smoke、失败 fallback
+  - 记录 key 泄露检查、环境变量清理、验收标准、常见失败原因
+  - 明确真实 LLM smoke test 不进入 CI
+- 新增 `backend/scripts/smoke_llm_question_generation.py`：
+  - 仅手动运行，不被 pytest 自动发现
+  - 需要显式传入 `--confirm-real-llm-call`
+  - 从当前 shell 环境变量读取 key，但不打印、不写入 key
+  - 使用临时 SQLite 数据库和现有 question generation service 路径
+  - 可用 `--expect-fallback` 验证错误 key / 断网 fallback
+- 本次未改：
+  - 未修改 API response shape
+  - 未修改 DB schema
+  - 未修改 frontend
+  - 未修改 CI
+  - 未新增依赖
+  - 未修改 LLM 出题业务逻辑
+  - 未运行真实 smoke test
+  - 未真实调用 DeepSeek
+- 验证：
+  - `cd D:\zhifan-wt\llm && D:\zhifan\backend\.venv\Scripts\python.exe -m py_compile backend/scripts/smoke_llm_question_generation.py` → 通过（沙箱内写 pyc 权限失败后，按规则在沙箱外重跑通过）
+  - `cd D:\zhifan-wt\llm\backend && D:\zhifan\backend\.venv\Scripts\python.exe -m pytest` → `277 passed, 3 warnings`
+  - key 泄露搜索 → 仅命中既有 fake test placeholder / README 示例，未发现真实 key
