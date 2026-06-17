@@ -14,6 +14,8 @@ import pytest
 from app.services.llm_client import (
     DeepSeekClient,
     LLMClientError,
+    create_llm_client_from_env,
+    is_llm_enabled_from_env,
     LLMConfigurationError,
     LLMRequestError,
     LLMResponseError,
@@ -183,6 +185,71 @@ class TestFromEnv:
 
         with pytest.raises(LLMConfigurationError, match=var_name):
             DeepSeekClient.from_env()
+
+
+class TestLLMEnabledControl:
+    """LLM 启用与配置选择测试。"""
+
+    @pytest.mark.parametrize("raw_value", ["false", "0", "off", "no"])
+    def test_disabled_values_return_false(
+        self,
+        monkeypatch: pytest.MonkeyPatch,
+        raw_value: str,
+    ) -> None:
+        monkeypatch.setenv("ZHIFAN_LLM_ENABLED", raw_value)
+
+        assert is_llm_enabled_from_env() is False
+
+    def test_default_enabled_when_env_missing(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        monkeypatch.delenv("ZHIFAN_LLM_ENABLED", raising=False)
+
+        assert is_llm_enabled_from_env() is True
+
+    def test_create_llm_client_from_env_returns_not_configured_when_disabled(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        monkeypatch.setenv("ZHIFAN_LLM_ENABLED", "false")
+        monkeypatch.setenv("DEEPSEEK_API_KEY", "sk-test")
+
+        availability = create_llm_client_from_env()
+
+        assert availability.status == "disabled"
+        assert availability.enabled is False
+        assert availability.configured is False
+        assert isinstance(availability.client, NotConfiguredLLMClient)
+
+    def test_create_llm_client_from_env_returns_not_configured_when_key_missing(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        monkeypatch.delenv("ZHIFAN_LLM_ENABLED", raising=False)
+        monkeypatch.delenv("DEEPSEEK_API_KEY", raising=False)
+
+        availability = create_llm_client_from_env()
+
+        assert availability.status == "missing_api_key"
+        assert availability.enabled is True
+        assert availability.configured is False
+        assert isinstance(availability.client, NotConfiguredLLMClient)
+
+    def test_create_llm_client_from_env_returns_deepseek_when_configured(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        monkeypatch.setenv("ZHIFAN_LLM_ENABLED", "true")
+        monkeypatch.setenv("DEEPSEEK_API_KEY", "sk-test")
+        monkeypatch.delenv("DEEPSEEK_BASE_URL", raising=False)
+        monkeypatch.delenv("DEEPSEEK_MODEL", raising=False)
+        monkeypatch.delenv("DEEPSEEK_TIMEOUT_SECONDS", raising=False)
+        monkeypatch.delenv("DEEPSEEK_MAX_TOKENS", raising=False)
+        monkeypatch.delenv("DEEPSEEK_TEMPERATURE", raising=False)
+
+        availability = create_llm_client_from_env()
+
+        assert availability.status == "configured"
+        assert availability.enabled is True
+        assert availability.configured is True
+        assert isinstance(availability.client, DeepSeekClient)
 
 
 # ---------------------------------------------------------------------------

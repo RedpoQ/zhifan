@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import json
 import os
+from dataclasses import dataclass
 from typing import Protocol, runtime_checkable
 
 import httpx
@@ -66,6 +67,16 @@ class NotConfiguredLLMClient:
         )
 
 
+@dataclass(frozen=True, slots=True)
+class LLMClientAvailability:
+    """环境变量解析后的 LLM 可用性结果。"""
+
+    client: LLMClient
+    enabled: bool
+    configured: bool
+    status: str
+
+
 # ---------------------------------------------------------------------------
 # DeepSeekClient
 # ---------------------------------------------------------------------------
@@ -75,6 +86,7 @@ _DEFAULT_MODEL = "deepseek-v4-flash"
 _DEFAULT_TIMEOUT_SECONDS = 30
 _DEFAULT_MAX_TOKENS = 1200
 _DEFAULT_TEMPERATURE = 0.2
+_DISABLED_LLM_VALUES = {"0", "false", "off", "no"}
 
 _SYSTEM_MESSAGE = (
     "你是一个基于资料片段回答问题的学习助手。"
@@ -116,6 +128,46 @@ def _parse_non_negative_float_env(var_name: str, raw_value: str) -> float:
         raise LLMConfigurationError(f"环境变量 {var_name} 必须大于等于 0。")
 
     return value
+
+
+def is_llm_enabled_from_env() -> bool:
+    """根据环境变量判断是否允许启用 LLM。"""
+    raw_value = os.environ.get("ZHIFAN_LLM_ENABLED")
+    if raw_value is None:
+        return True
+
+    normalized = raw_value.strip().lower()
+    if not normalized:
+        return True
+
+    return normalized not in _DISABLED_LLM_VALUES
+
+
+def create_llm_client_from_env() -> LLMClientAvailability:
+    """从环境变量创建题目生成链路使用的 LLM 客户端。"""
+    if not is_llm_enabled_from_env():
+        return LLMClientAvailability(
+            client=NotConfiguredLLMClient(),
+            enabled=False,
+            configured=False,
+            status="disabled",
+        )
+
+    api_key = os.environ.get("DEEPSEEK_API_KEY", "").strip()
+    if not api_key:
+        return LLMClientAvailability(
+            client=NotConfiguredLLMClient(),
+            enabled=True,
+            configured=False,
+            status="missing_api_key",
+        )
+
+    return LLMClientAvailability(
+        client=DeepSeekClient.from_env(),
+        enabled=True,
+        configured=True,
+        status="configured",
+    )
 
 
 class DeepSeekClient:

@@ -6,7 +6,7 @@ import json
 from pathlib import Path
 
 import pytest
-from app.services.llm_client import NotConfiguredLLMClient
+from app.services.llm_client import DeepSeekClient, NotConfiguredLLMClient
 from app.services.question_llm_service import QuestionLLMResult
 
 from app.services.learning_unit_service import (
@@ -197,6 +197,74 @@ def test_generate_questions_result_falls_back_when_llm_not_configured(db: Path) 
     assert result.strategy == "fallback_not_configured"
     assert len(result.questions) >= 1
     assert result.questions[0].type == "回忆题"
+
+
+@pytest.mark.parametrize("raw_value", ["false", "0", "off", "no"])
+def test_create_question_llm_client_returns_not_configured_when_disabled(
+    monkeypatch: pytest.MonkeyPatch,
+    raw_value: str,
+) -> None:
+    monkeypatch.setenv("ZHIFAN_LLM_ENABLED", raw_value)
+    monkeypatch.setenv("DEEPSEEK_API_KEY", "sk-test")
+
+    client = question_service.create_question_llm_client()
+
+    assert isinstance(client, NotConfiguredLLMClient)
+
+
+def test_create_question_llm_client_returns_not_configured_when_key_missing(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.delenv("ZHIFAN_LLM_ENABLED", raising=False)
+    monkeypatch.delenv("DEEPSEEK_API_KEY", raising=False)
+
+    client = question_service.create_question_llm_client()
+
+    assert isinstance(client, NotConfiguredLLMClient)
+
+
+def test_create_question_llm_client_returns_deepseek_when_configured(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setenv("ZHIFAN_LLM_ENABLED", "true")
+    monkeypatch.setenv("DEEPSEEK_API_KEY", "sk-test")
+    monkeypatch.delenv("DEEPSEEK_BASE_URL", raising=False)
+    monkeypatch.delenv("DEEPSEEK_MODEL", raising=False)
+    monkeypatch.delenv("DEEPSEEK_TIMEOUT_SECONDS", raising=False)
+    monkeypatch.delenv("DEEPSEEK_MAX_TOKENS", raising=False)
+    monkeypatch.delenv("DEEPSEEK_TEMPERATURE", raising=False)
+
+    client = question_service.create_question_llm_client()
+
+    assert isinstance(client, DeepSeekClient)
+
+
+def test_generate_questions_result_falls_back_when_llm_disabled_by_env(
+    db: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    unit_id = _seed_with_learning_units(db)
+    monkeypatch.setenv("ZHIFAN_LLM_ENABLED", "false")
+    monkeypatch.setenv("DEEPSEEK_API_KEY", "sk-test")
+
+    result = _generate_questions_for_learning_unit_result(unit_id, db_path=db)
+
+    assert result.strategy == "fallback_not_configured"
+    assert len(result.questions) >= 1
+
+
+def test_generate_questions_result_falls_back_when_key_missing_by_env(
+    db: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    unit_id = _seed_with_learning_units(db)
+    monkeypatch.delenv("ZHIFAN_LLM_ENABLED", raising=False)
+    monkeypatch.delenv("DEEPSEEK_API_KEY", raising=False)
+
+    result = _generate_questions_for_learning_unit_result(unit_id, db_path=db)
+
+    assert result.strategy == "fallback_not_configured"
+    assert len(result.questions) >= 1
 
 
 def test_save_questions(db: Path) -> None:

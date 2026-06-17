@@ -12,7 +12,12 @@ from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
 
-from app.services.llm_client import DeepSeekClient, LLMClient, LLMConfigurationError, NotConfiguredLLMClient
+from app.services.llm_client import (
+    LLMClient,
+    LLMConfigurationError,
+    NotConfiguredLLMClient,
+    create_llm_client_from_env,
+)
 from app.services.question_llm_service import (
     LLMContextChunk,
     generate_question_candidates_with_llm,
@@ -83,7 +88,7 @@ def _build_explanation(key_point: str, unit_title: str) -> str:
 
 def create_question_llm_client() -> LLMClient:
     try:
-        return DeepSeekClient.from_env()
+        return create_llm_client_from_env().client
     except LLMConfigurationError:
         return NotConfiguredLLMClient()
 

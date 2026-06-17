@@ -1182,3 +1182,45 @@
 - 验证：
   - `cd D:\zhifan-wt\llm\backend && D:\zhifan\backend\.venv\Scripts\python.exe -m pytest tests/test_question_service.py tests/test_questions_api.py -q`
   - `cd D:\zhifan-wt\llm\backend && D:\zhifan\backend\.venv\Scripts\python.exe -m pytest`
+
+### TASK 071
+
+- 为题目生成链路补最小 LLM 配置/启用控制层准备，不改 API / DB / frontend
+- 更新 `backend/app/services/llm_client.py`：
+  - 新增 `is_llm_enabled_from_env()`
+  - 新增 `LLMClientAvailability`
+  - 新增 `create_llm_client_from_env()`
+  - 使用环境变量：
+    - `ZHIFAN_LLM_ENABLED`
+    - `DEEPSEEK_API_KEY`
+  - 行为：
+    - `ZHIFAN_LLM_ENABLED=false/0/off/no` → `NotConfiguredLLMClient`
+    - enabled/default + 缺少 `DEEPSEEK_API_KEY` → `NotConfiguredLLMClient`
+    - enabled/default + `DEEPSEEK_API_KEY` 存在 → `DeepSeekClient`
+- 更新 `backend/app/services/question_service.py`：
+  - `create_question_llm_client()` 改为统一走 `create_llm_client_from_env()`
+  - 保持题目生成链路不直接散读 env
+  - 保持 `fallback_not_configured` 语义不变
+- 更新测试：
+  - `backend/tests/test_llm_client.py`
+    - 覆盖 `ZHIFAN_LLM_ENABLED=false/0/off/no`
+    - 覆盖 disabled / missing key / configured 三种工厂选择行为
+  - `backend/tests/test_question_service.py`
+    - 覆盖 `create_question_llm_client()` 的 env 门控行为
+    - 覆盖 disabled / missing key 时题目生成 strategy 仍为 `fallback_not_configured`
+  - `backend/tests/test_questions_api.py`
+    - 覆盖禁用 LLM 环境变量时 API 仍走规则 fallback
+    - 保持 response body 不暴露 `strategy` / `llmStatus` / `source` / `provider`
+- 更新文档：
+  - `docs/AI_WORKLOG.md`
+  - `docs/CHANGELOG_DEV.md`
+- 本次未改：
+  - 未修改 API response shape
+  - 未修改 DB schema
+  - 未修改 frontend
+  - 未新增依赖
+  - 未做真实 DeepSeek 调用
+- 验证：
+  - `cd D:\zhifan-wt\llm\backend && D:\zhifan\backend\.venv\Scripts\python.exe -m pytest tests/test_llm_client.py -q`
+  - `cd D:\zhifan-wt\llm\backend && D:\zhifan\backend\.venv\Scripts\python.exe -m pytest tests/test_question_llm_service.py tests/test_question_service.py tests/test_questions_api.py -q`
+  - `cd D:\zhifan-wt\llm\backend && D:\zhifan\backend\.venv\Scripts\python.exe -m pytest`

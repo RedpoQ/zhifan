@@ -228,6 +228,23 @@ def test_generate_questions_api_falls_back_to_rule_when_llm_not_configured(
     assert body["questions"][0]["type"] == "concept_recall"
 
 
+def test_generate_questions_api_falls_back_when_llm_disabled_by_env(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    unit_id = _seed_with_units("doc-q-llm-disabled")
+    monkeypatch.setenv("ZHIFAN_LLM_ENABLED", "false")
+    monkeypatch.setenv("DEEPSEEK_API_KEY", "sk-test")
+
+    response = client.post(f"/api/learning-units/{unit_id}/generate-questions")
+
+    assert response.status_code == 200
+    body = response.json()
+    assert body["generated"] >= 1
+    assert body["questions"][0]["type"] == "concept_recall"
+    assert "strategy" not in body
+    assert "llmStatus" not in body
+
+
 def _insert_legacy_question(unit_id: str, question_type: str, question_id: str) -> None:
     from datetime import UTC, datetime
 

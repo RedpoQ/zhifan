@@ -1155,3 +1155,36 @@ Scope 可组合使用：
   - observability is internal only in this round and not yet persisted or exposed through any operational surface
   - no DB schema, API contract, frontend, or dependency changes were introduced
   - no real DeepSeek call was made
+
+## 2026-06-17 — codex — backend/tests/docs: add minimal LLM enabled/configured control for question generation
+
+- Scope: `backend`, `tests`, `docs`
+- Files changed:
+  - `backend/app/services/llm_client.py`
+  - `backend/app/services/question_service.py`
+  - `backend/tests/test_llm_client.py`
+  - `backend/tests/test_question_service.py`
+  - `backend/tests/test_questions_api.py`
+  - `docs/AI_WORKLOG.md`
+  - `docs/CHANGELOG_DEV.md`
+- Behavior changed:
+  - added centralized env-based LLM client selection in `llm_client.py`
+  - question generation now distinguishes internal availability states for `disabled`, `missing_api_key`, and `configured`
+  - `create_question_llm_client()` now uses the centralized selector instead of reading DeepSeek env directly
+  - when `ZHIFAN_LLM_ENABLED` disables LLM or `DEEPSEEK_API_KEY` is missing, question generation falls back through `NotConfiguredLLMClient`
+  - API response shape remains unchanged; no LLM config state is exposed in response payloads
+- Env behavior:
+  - `ZHIFAN_LLM_ENABLED=false/0/off/no` → `NotConfiguredLLMClient`
+  - enabled/default + missing `DEEPSEEK_API_KEY` → `NotConfiguredLLMClient`
+  - enabled/default + present `DEEPSEEK_API_KEY` → `DeepSeekClient`
+- Docs updated:
+  - appended this worklog entry
+  - appended TASK 071 in `docs/CHANGELOG_DEV.md`
+- Validation:
+  - ran `cd D:\zhifan-wt\llm\backend && D:\zhifan\backend\.venv\Scripts\python.exe -m pytest tests/test_llm_client.py -q`
+  - ran `cd D:\zhifan-wt\llm\backend && D:\zhifan\backend\.venv\Scripts\python.exe -m pytest tests/test_question_llm_service.py tests/test_question_service.py tests/test_questions_api.py -q`
+  - ran `cd D:\zhifan-wt\llm\backend && D:\zhifan\backend\.venv\Scripts\python.exe -m pytest`
+- Risks / Follow-up:
+  - this round only prepares backend env gating and does not add any user-facing settings surface
+  - no DB schema, API contract, frontend, or dependency changes were introduced
+  - no real DeepSeek call was made
