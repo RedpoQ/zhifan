@@ -47,7 +47,7 @@
 当前真实闭环：
 
 ```text
-PDF chunks
+资料 chunks（PDF / Markdown / PPTX）
 → LearningUnit
 → Question
 → AnswerAttempt
@@ -57,6 +57,8 @@ PDF chunks
 当前已具备：
 
 - PDF 逐页文本提取与 chunk 保存
+- Markdown 文本提取与 chunk 保存
+- PPTX 幻灯片文本提取与 chunk 保存
 - 规则法 LearningUnit 生成
 - 规则法 Question 生成
 - 规则法 Answer 判定
@@ -66,7 +68,7 @@ PDF chunks
 当前题目生成边界：
 
 ```text
-PDF 文本
+资料文本
 → chunks
 → LearningUnit
 → keyPoints / difficulties
@@ -110,7 +112,7 @@ PDF 文本
 v0.1-alpha 当前定义：
 
 ```text
-基于单个文本型 PDF 的最小学习闭环骨架版
+基于单份学习资料（PDF / Markdown / PPTX）的最小学习闭环骨架版
 ```
 
 它强调：
@@ -171,7 +173,7 @@ Document
 关键规则：
 
 - 一轮训练只围绕当前 LearningUnit 抽取题
-- 进度文案"本轮 3 / 5"指的是当前训练轮次的第 3 题、共 5 题，不是整份 PDF 的全部题数
+- 进度文案"本轮 3 / 5"指的是当前训练轮次的第 3 题、共 5 题，不是整份资料的全部题数
 - 每轮训练结束后可进入下一个 LearningUnit 或返回学习地图
 
 ## 6.2 题型边界
@@ -279,7 +281,7 @@ Premium
 P1 做：
 
 ```text
-上传文本型 PDF
+上传 PDF / Markdown / PPTX
 展示上传状态
 展示解析状态
 展示最近资料
@@ -843,7 +845,7 @@ P1 不做范围（统一）：
 
 当前阶段成功标准不是”接了多少技术名词”，而是：
 
-1. 用户能上传单个文本型 PDF
+1. 用户能上传单份 PDF / Markdown / PPTX 学习资料
 2. 系统能保存 chunks
 3. 系统能生成 LearningUnit
 4. 系统能生成 Question

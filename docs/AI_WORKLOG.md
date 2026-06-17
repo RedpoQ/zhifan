@@ -842,3 +842,30 @@ Scope 可组合使用：
 - Risks / Follow-up:
   - 未触碰禁止项（frontend / 数据库模型 / 路由结构 / API 契约结构 / pyproject.toml / 向量检索 / FSRS / 知识图谱等）
   - 建议重新交给 Codex review
+
+---
+
+- Date: 2026-06-17
+- Executor: claude
+- Task: Codex 二审 NEEDS_FIX 修复 — PRD 文档口径残留收口
+- Scope: docs
+- Files changed:
+  - `docs/PRD.md` — 修复 6 处旧口径残留
+  - `docs/AI_WORKLOG.md` — appended this entry
+  - `docs/CHANGELOG_DEV.md` — appended TASK 062
+- Behavior changed:
+  - 无代码行为变化，仅文档文字收口
+- Docs updated:
+  - `docs/PRD.md`：
+    1. §3.2 "PDF chunks" → "资料 chunks（PDF / Markdown / PPTX）"，补充 Markdown/PPTX 提取能力
+    2. §3.2 题目生成边界 "PDF 文本" → "资料文本"
+    3. §5 当前版本定义 "基于单个文本型 PDF" → "基于单份学习资料（PDF / Markdown / PPTX）"
+    4. §6.1 进度文案 "整份 PDF" → "整份资料"
+    5. §7.2 资料中心 P1 做 "上传文本型 PDF" → "上传 PDF / Markdown / PPTX"
+    6. §12 成功标准第 1 条 "上传单个文本型 PDF" → "上传单份 PDF / Markdown / PPTX 学习资料"
+- Validation:
+  - grep PRD.md 确认无遗漏的"只支持 PDF"类旧口径
+  - 未修改任何代码文件
+  - 未触碰禁止项
+- Risks / Follow-up:
+  - 建议再次交给 Codex review

@@ -870,3 +870,22 @@
   - Markdown fenced code block 测试通过
   - .ppt upload 测试通过
   - 全量 203 passed，无失败
+
+### TASK 062
+
+- Codex 二审 NEEDS_FIX 修复：PRD 文档口径残留收口
+- 更新 `docs/PRD.md`：
+  - §3.2 "PDF chunks" → "资料 chunks（PDF / Markdown / PPTX）"，补充 Markdown/PPTX 提取能力
+  - §3.2 题目生成边界 "PDF 文本" → "资料文本"
+  - §5 当前版本定义 "基于单个文本型 PDF" → "基于单份学习资料（PDF / Markdown / PPTX）"
+  - §6.1 进度文案 "整份 PDF" → "整份资料"
+  - §7.2 资料中心 P1 做 "上传文本型 PDF" → "上传 PDF / Markdown / PPTX"
+  - §12 成功标准第 1 条 "上传单个文本型 PDF" → "上传单份 PDF / Markdown / PPTX 学习资料"
+- 未改：
+  - `backend/`
+  - `frontend/`
+  - 数据库模型 / 路由结构 / API 契约
+  - `README.md`、`docs/DECISIONS.md`（无当前状态冲突）
+- 验证：
+  - grep PRD.md 确认无遗漏的旧口径
+  - 未修改任何代码文件
