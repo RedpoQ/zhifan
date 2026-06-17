@@ -250,7 +250,7 @@ function DetailPanel({
   const primaryButtonText = status === '有未掌握点' ? '查看未掌握点' : '进入学习工作台'
 
   return (
-    <aside className="flex h-full w-[360px] shrink-0 flex-col overflow-hidden border-l border-[var(--border-default)] bg-[var(--panel-bg)] shadow-[-12px_0_30px_rgba(15,23,42,0.02)]">
+    <aside className="hidden w-full flex-col rounded-xl border border-[var(--border-default)] bg-white shadow-sm xl:flex">
       {/* Header */}
       <div className="shrink-0 border-b border-[var(--border-default)] p-6">
         <h3 className="mb-6 text-xl font-semibold text-[var(--on-surface)]">当前选中单元</h3>
@@ -556,9 +556,9 @@ export function AnalysisPage() {
   }
 
   return (
-    <div className="flex h-[calc(100vh-64px)] overflow-hidden">
+    <div className="grid h-[calc(100vh-64px)] w-full max-w-[2048px] grid-cols-1 xl:grid-cols-[minmax(0,1fr)_380px] 2xl:grid-cols-[minmax(0,1fr)_400px]">
       {/* Center Content */}
-      <section className="flex flex-1 flex-col overflow-y-auto px-8 py-6 pb-24 scroll-smooth">
+      <section className="flex min-w-0 flex-col overflow-y-auto px-8 py-6 pb-4 scroll-smooth">
         {/* Header Section */}
         <div className="mb-8 flex flex-col gap-6 xl:flex-row xl:items-end xl:justify-between">
           <div>
@@ -643,7 +643,7 @@ export function AnalysisPage() {
 
         {/* Map Container */}
         {!loading && !error && units.length > 0 && (
-          <div className="relative w-full max-w-5xl pl-8">
+          <div className="relative w-full pl-8">
             {/* Vertical Path Line */}
             <div className="absolute bottom-0 left-0 top-6 z-0 w-[2px] bg-[var(--path-line)]" />
 
@@ -701,6 +701,23 @@ export function AnalysisPage() {
             </div>
           </div>
         )}
+
+        {/* Bottom Suggestion Banner */}
+        {!loading && units.length > 0 && (
+          <div className="sticky bottom-0 z-20 mt-6 border-t border-[var(--border-default)] bg-white p-4 shadow-[0_-4px_20px_rgba(15,23,42,0.05)]">
+            <div className="flex items-start gap-3">
+              <Lightbulb className="mt-0.5 h-5 w-5 text-[var(--primary)]" />
+              <div>
+                <h6 className="mb-1 text-sm font-semibold text-[var(--primary)]">学习建议</h6>
+                <p className="text-sm text-[var(--on-surface-variant)]">
+                  {weaknessCount > 0
+                    ? `当前有 ${weaknessCount} 个未掌握点。页面只做待复习提示，真实学习进度与调度规则后续再接入。`
+                    : '当前未发现未掌握点。页面中的状态与顺序仍属于前端辅助标记。'}
+                </p>
+              </div>
+            </div>
+          </div>
+        )}
       </section>
 
       {/* Right Panel */}
@@ -712,23 +729,6 @@ export function AnalysisPage() {
           weaknessItems={weaknessItems}
           onPrimaryAction={() => openPrimaryAction(selectedUnit)}
         />
-      )}
-
-      {/* Bottom Suggestion Banner */}
-      {!loading && units.length > 0 && (
-        <div className="fixed bottom-0 left-60 right-[360px] z-20 border-t border-[var(--border-default)] bg-white p-4 shadow-[0_-4px_20px_rgba(15,23,42,0.05)]">
-          <div className="mx-auto flex max-w-5xl items-start gap-3">
-            <Lightbulb className="mt-0.5 h-5 w-5 text-[var(--primary)]" />
-            <div>
-              <h6 className="mb-1 text-sm font-semibold text-[var(--primary)]">学习建议</h6>
-              <p className="text-sm text-[var(--on-surface-variant)]">
-                {weaknessCount > 0
-                  ? `当前有 ${weaknessCount} 个未掌握点。页面只做待复习提示，真实学习进度与调度规则后续再接入。`
-                  : '当前未发现未掌握点。页面中的状态与顺序仍属于前端辅助标记。'}
-              </p>
-            </div>
-          </div>
-        </div>
       )}
     </div>
   )

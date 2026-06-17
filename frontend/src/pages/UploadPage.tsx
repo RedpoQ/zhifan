@@ -245,7 +245,7 @@ export function UploadPage() {
   }
 
   return (
-    <div className="grid gap-6 xl:grid-cols-[minmax(0,1fr)_320px]">
+    <div className="grid w-full max-w-[2048px] gap-6 xl:grid-cols-[minmax(0,1fr)_320px] 2xl:grid-cols-[minmax(0,1fr)_360px]">
       <section className="space-y-6">
         <div className="space-y-2">
           <h1 className="text-[2rem] font-semibold tracking-[-0.02em] text-[#1a1b23]">资料中心</h1>
