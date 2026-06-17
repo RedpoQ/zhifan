@@ -883,3 +883,37 @@ Scope 可组合使用：
   - 未触碰禁止项
 - Risks / Follow-up:
   - 建议再次交给 Codex review
+## 2026-06-17 — claude — frontend: adapt upload UI for PDF / Markdown / PPTX formats
+
+- Scope: `frontend`, `docs`
+- Files changed:
+  - `frontend/src/components/workspace/UploadCard.tsx`
+  - `frontend/src/pages/UploadPage.tsx`
+  - `frontend/src/lib/api.ts`
+  - `docs/AI_WORKLOG.md`
+- Behavior changed:
+  - `UploadCard` file input `accept` attribute now includes `.pdf`, `.md`, `.markdown`, `.pptx` and their MIME types
+  - `UploadCard` validation logic now accepts `.pdf`, `.md`, `.markdown`, `.pptx` files
+  - `.ppt` files are explicitly rejected with message "暂不支持旧版 .ppt 格式，请转换为 .pptx 后上传"
+  - unsupported extensions show "支持的格式：PDF / Markdown / PPTX"
+  - drag-and-drop prompt text changed from "拖拽文本型 PDF" to "拖拽 PDF / Markdown / PPTX"
+  - subtitle text changed from "支持单个文本型 PDF" to "支持 PDF、Markdown、PPTX 格式的单个文件上传"
+  - page subtitle changed from "上传 PDF 资料" to "上传 PDF、Markdown 或 PPTX 资料"
+  - empty state text changed from "上传首个文本型 PDF" to "上传首个 PDF / Markdown / PPTX 文件"
+  - sidebar "当前限制" section changed from "支持：文本型 PDF" to "支持：PDF / Markdown / PPTX"
+  - sidebar "暂不支持" section added "旧版 .ppt"
+  - processing step 1 changed from "提取 PDF 文本" to "提取文档文本"
+  - upload failure message changed from "请更换 PDF 后重试" to "请更换文件后重试"
+  - API error message `UNSUPPORTED_FILE_TYPE` changed from "只支持文本型 PDF 文件" to "支持的格式：PDF / Markdown / PPTX"
+  - API error message `DOCUMENT_PROCESSING_FAILED` changed from "请更换 PDF 后重试" to "请更换文件后重试"
+- Docs updated:
+  - appended this worklog entry
+- Validation:
+  - ran `cd D:\zhifan-wt\frontend\frontend && npm install` → installed
+  - ran `cd D:\zhifan-wt\frontend\frontend && npm run build` → passed (tsc + vite)
+  - no backend/API contract changes made
+  - `.ppt` is explicitly rejected with conversion guidance
+- Risks / Follow-up:
+  - backend import branch is separately adding Markdown and PPTX support; this frontend round only updates UI text and client-side validation
+  - MIME type for `.pptx` (`application/vnd.openxmlformats-officedocument.presentationml.presentation`) may not be set by all OS file pickers; the `.pptx` extension check in `isAllowedFile` provides a fallback
+  - if backend rejects unsupported formats, the existing `UNSUPPORTED_FILE_TYPE` error path still surfaces the updated message
