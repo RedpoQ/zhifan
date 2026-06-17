@@ -1093,3 +1093,31 @@ Scope 可组合使用：
   - this round intentionally does not touch `QuestionLLMService` wiring
   - no DB schema, API contract, frontend, or dependency changes were introduced
   - no real DeepSeek call was made
+
+## 2026-06-17 — codex — backend/tests/docs: wire QuestionLLMService with rule fallback
+
+- Scope: `backend`, `tests`, `docs`
+- Files changed:
+  - `backend/app/services/question_service.py`
+  - `backend/app/services/__init__.py`
+  - `backend/tests/test_question_service.py`
+  - `backend/tests/test_questions_api.py`
+  - `docs/AI_WORKLOG.md`
+  - `docs/CHANGELOG_DEV.md`
+- Behavior changed:
+  - question generation now attempts `QuestionLLMService` first inside `generate_questions_for_learning_unit()`
+  - when LLM result is `generated` and candidates are non-empty, candidates are converted into existing `GeneratedQuestion` objects and still persisted through `save_questions()`
+  - when LLM result is `no_context`, `llm_failed`, `parse_failed`, or `generated` with empty candidates, generation falls back to the existing rule-based question path
+  - `NotConfiguredLLMClient` also falls back to the existing rule-based path
+  - API response shape remains unchanged; no new fields were added
+- Docs updated:
+  - appended this worklog entry
+  - appended TASK 069 in `docs/CHANGELOG_DEV.md`
+- Validation:
+  - ran `cd D:\zhifan-wt\llm\backend && D:\zhifan\backend\.venv\Scripts\python.exe -m pytest tests/test_question_llm_service.py -q` → `19 passed`
+  - ran `cd D:\zhifan-wt\llm\backend && D:\zhifan\backend\.venv\Scripts\python.exe -m pytest tests/test_question_service.py tests/test_questions_api.py -q` → `31 passed` with warnings summary
+  - ran `cd D:\zhifan-wt\llm\backend && D:\zhifan\backend\.venv\Scripts\python.exe -m pytest` → `259 passed, 3 warnings`
+- Risks / Follow-up:
+  - this round intentionally keeps the rule-based generator as the fallback path instead of replacing it
+  - no DB schema, API contract, frontend, or dependency changes were introduced
+  - no real DeepSeek call was made

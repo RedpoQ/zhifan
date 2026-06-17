@@ -7,15 +7,22 @@ from __future__ import annotations
 
 import json
 import re
+import sqlite3
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
 
+from app.services.llm_client import DeepSeekClient, LLMClient, LLMConfigurationError, NotConfiguredLLMClient
+from app.services.question_llm_service import (
+    LLMContextChunk,
+    generate_question_candidates_with_llm,
+)
 from app.services.question_types import normalize_question_type
 from app.storage import (
     get_connection,
     get_learning_unit,
     insert_question,
+    list_chunks,
     list_questions,
 )
 
@@ -67,11 +74,117 @@ def _build_explanation(key_point: str, unit_title: str) -> str:
     return f"标准要点：{key_point}\n来源：{unit_title}"
 
 
+def create_question_llm_client() -> LLMClient:
+    try:
+        return DeepSeekClient.from_env()
+    except LLMConfigurationError:
+        return NotConfiguredLLMClient()
+
+
+def _build_llm_context_chunks(
+    conn: sqlite3.Connection,
+    *,
+    document_id: str,
+    source_refs: list[dict],
+) -> list[LLMContextChunk]:
+    if not source_refs:
+        return []
+
+    chunk_rows = list_chunks(conn, document_id)
+    chunk_map = {row["id"]: row for row in chunk_rows}
+    context_chunks: list[LLMContextChunk] = []
+    seen_chunk_ids: set[str] = set()
+
+    for ref in source_refs:
+        chunk_id = str(ref.get("chunkId") or "").strip()
+        if not chunk_id or chunk_id in seen_chunk_ids:
+            continue
+
+        chunk_row = chunk_map.get(chunk_id)
+        if chunk_row is None:
+            continue
+
+        content = str(chunk_row["content"] or "").strip()
+        if not content:
+            continue
+
+        seen_chunk_ids.add(chunk_id)
+        context_chunks.append(
+            LLMContextChunk(
+                chunk_id=chunk_id,
+                page=int(ref.get("page") or chunk_row["page_start"] or 0),
+                content=content,
+            )
+        )
+
+    return context_chunks
+
+
+def _build_generated_questions_from_llm_candidates(
+    *,
+    learning_unit_id: str,
+    unit_title: str,
+    candidates: list,
+) -> list[GeneratedQuestion]:
+    questions: list[GeneratedQuestion] = []
+    for idx, candidate in enumerate(candidates, start=1):
+        questions.append(
+            GeneratedQuestion(
+                id=f"{learning_unit_id}-q-{idx:04d}",
+                learning_unit_id=learning_unit_id,
+                type=candidate.question_type,
+                stem=candidate.question,
+                answer=candidate.answer,
+                explanation=_build_explanation(candidate.answer, unit_title),
+                source_refs=candidate.source_refs,
+            )
+        )
+    return questions
+
+
+def _try_generate_questions_with_llm(
+    *,
+    conn: sqlite3.Connection,
+    learning_unit_id: str,
+    unit_row: sqlite3.Row,
+    key_points: list[str],
+    difficulties: list[str],
+    source_refs: list[dict],
+    llm_client: LLMClient | None,
+    max_questions: int,
+) -> list[GeneratedQuestion] | None:
+    context_chunks = _build_llm_context_chunks(
+        conn,
+        document_id=unit_row["document_id"],
+        source_refs=source_refs,
+    )
+    client = llm_client if llm_client is not None else create_question_llm_client()
+    result = generate_question_candidates_with_llm(
+        learning_unit_title=unit_row["title"],
+        learning_unit_summary=unit_row["summary"] or "",
+        key_points=key_points,
+        difficulties=difficulties,
+        chunks=context_chunks,
+        source_refs=source_refs,
+        llm_client=client,
+        max_questions=max_questions,
+    )
+    if result.status != "generated" or not result.candidates:
+        return None
+
+    return _build_generated_questions_from_llm_candidates(
+        learning_unit_id=learning_unit_id,
+        unit_title=unit_row["title"],
+        candidates=result.candidates,
+    )
+
+
 def generate_questions_for_learning_unit(
     learning_unit_id: str,
     *,
     db_path: Path | str,
     max_questions: int = 2,
+    llm_client: LLMClient | None = None,
 ) -> list[GeneratedQuestion]:
     """为指定学习单元生成检查题。
 
@@ -83,17 +196,30 @@ def generate_questions_for_learning_unit(
         unit_row = get_learning_unit(conn, learning_unit_id)
         if unit_row is None:
             return []
+        key_points_json = unit_row["key_points_json"]
+        key_points = json.loads(key_points_json) if key_points_json else []
+        difficulties_json = unit_row["difficulties_json"]
+        difficulties = json.loads(difficulties_json) if difficulties_json else []
+        source_refs_json = unit_row["source_refs_json"]
+        source_refs = json.loads(source_refs_json) if source_refs_json else []
 
-    key_points_json = unit_row["key_points_json"]
-    key_points = json.loads(key_points_json) if key_points_json else []
+        llm_generated = _try_generate_questions_with_llm(
+            conn=conn,
+            learning_unit_id=learning_unit_id,
+            unit_row=unit_row,
+            key_points=key_points,
+            difficulties=difficulties,
+            source_refs=source_refs,
+            llm_client=llm_client,
+            max_questions=max_questions,
+        )
+        if llm_generated:
+            return llm_generated
+
     if not key_points:
         return []
 
-    source_refs_json = unit_row["source_refs_json"]
-    source_refs = json.loads(source_refs_json) if source_refs_json else []
-
     unit_title = unit_row["title"]
-    timestamp = datetime.now(UTC).isoformat(timespec="seconds")
 
     questions: list[GeneratedQuestion] = []
     for idx, point in enumerate(key_points[:max_questions]):

@@ -6,11 +6,14 @@ import json
 from pathlib import Path
 
 import pytest
+from app.services.llm_client import NotConfiguredLLMClient
+from app.services.question_llm_service import QuestionLLMResult
 
 from app.services.learning_unit_service import (
     generate_learning_units_for_document,
     save_learning_units,
 )
+from app.services import question_service
 from app.services.question_service import (
     _rephrase_as_question,
     generate_questions_for_learning_unit,
@@ -101,6 +104,80 @@ def test_generate_questions_for_learning_unit(db: Path) -> None:
 def test_generate_questions_nonexistent_unit(db: Path) -> None:
     questions = generate_questions_for_learning_unit("nonexistent", db_path=db)
     assert questions == []
+
+
+def test_generate_questions_uses_llm_candidates_when_generated(db: Path) -> None:
+    unit_id = _seed_with_learning_units(db)
+
+    class FakeGeneratedClient:
+        def answer_with_context(self, *, question: str, context: str) -> str:
+            return json.dumps(
+                {
+                    "questions": [
+                        {
+                            "question": "这个说法是否正确？",
+                            "answer": "正确，因为概念 A 是某种特定的理论框架。",
+                            "question_type": "judgement",
+                            "source_refs": [
+                                {"page": 1, "excerpt": "概念 A 是指某种特定的理论框架。", "chunkId": "doc-001-chunk-0001"}
+                            ],
+                        }
+                    ]
+                },
+                ensure_ascii=False,
+            )
+
+    questions = generate_questions_for_learning_unit(
+        unit_id,
+        db_path=db,
+        llm_client=FakeGeneratedClient(),
+    )
+
+    assert len(questions) == 1
+    assert questions[0].type == "judgment"
+    assert questions[0].stem == "这个说法是否正确？"
+    assert questions[0].answer == "正确，因为概念 A 是某种特定的理论框架。"
+
+
+@pytest.mark.parametrize(
+    "llm_result",
+    [
+        QuestionLLMResult(candidates=[], status="no_context", error_message="没有上下文"),
+        QuestionLLMResult(candidates=[], status="llm_failed", error_message="调用失败"),
+        QuestionLLMResult(candidates=[], status="parse_failed", error_message="解析失败"),
+        QuestionLLMResult(candidates=[], status="generated", error_message=None),
+    ],
+)
+def test_generate_questions_falls_back_to_rule_when_llm_not_usable(
+    db: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    llm_result: QuestionLLMResult,
+) -> None:
+    unit_id = _seed_with_learning_units(db)
+
+    monkeypatch.setattr(
+        question_service,
+        "generate_question_candidates_with_llm",
+        lambda **_: llm_result,
+    )
+
+    questions = generate_questions_for_learning_unit(unit_id, db_path=db, llm_client=object())  # type: ignore[arg-type]
+
+    assert len(questions) >= 1
+    assert questions[0].type == "回忆题"
+
+
+def test_generate_questions_falls_back_to_rule_when_llm_not_configured(db: Path) -> None:
+    unit_id = _seed_with_learning_units(db)
+
+    questions = generate_questions_for_learning_unit(
+        unit_id,
+        db_path=db,
+        llm_client=NotConfiguredLLMClient(),
+    )
+
+    assert len(questions) >= 1
+    assert questions[0].type == "回忆题"
 
 
 def test_save_questions(db: Path) -> None:

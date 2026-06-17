@@ -1109,3 +1109,39 @@
   - `cd D:\zhifan-wt\llm\backend && D:\zhifan\backend\.venv\Scripts\python.exe -m pytest tests/test_question_types.py -q` → `8 passed`
   - `cd D:\zhifan-wt\llm\backend && D:\zhifan\backend\.venv\Scripts\python.exe -m pytest tests/test_question_service.py tests/test_questions_api.py -q` → `19 passed` with warnings summary
   - `cd D:\zhifan-wt\llm\backend && D:\zhifan\backend\.venv\Scripts\python.exe -m pytest` → `247 passed, 3 warnings`
+
+### TASK 069
+
+- 在现有题目生成链路旁边接入 `QuestionLLMService` 最小尝试路径，并保留规则法 fallback
+- 更新 `backend/app/services/question_service.py`：
+  - 新增 `create_question_llm_client()` 工厂
+  - 新增基于 `learning_unit.source_refs` + 文档 chunks 的 LLM context 构造
+  - 在 `generate_questions_for_learning_unit()` 内部优先尝试 `generate_question_candidates_with_llm()`
+  - 仅当 `status == "generated"` 且 candidates 非空时，才转换为 `GeneratedQuestion`
+  - LLM 失败或不可用时统一回退现有规则法
+  - LLM 成功后仍走既有 `save_questions()`
+- 更新 `backend/app/services/__init__.py`：
+  - 最小导出 `create_question_llm_client`
+- 更新 `backend/tests/test_question_service.py`：
+  - 覆盖 service 层 LLM 成功生成
+  - 覆盖 `no_context` / `llm_failed` / `parse_failed` / generated empty candidates 的 fallback
+  - 覆盖 `NotConfiguredLLMClient` fallback
+- 更新 `backend/tests/test_questions_api.py`：
+  - 覆盖 API 层 LLM 成功生成并返回 canonical type
+  - 覆盖 `judgement -> judgment`
+  - 覆盖 `multiple_choice -> single_choice`
+  - 覆盖 fallback 仍返回规则法默认题目
+  - 覆盖 response shape 未改变
+- 更新文档：
+  - `docs/AI_WORKLOG.md`
+  - `docs/CHANGELOG_DEV.md`
+- 本次未改：
+  - 未修改 DB schema
+  - 未修改 API response shape
+  - 未修改 frontend
+  - 未新增依赖
+  - 未做真实 DeepSeek 调用
+- 验证：
+  - `cd D:\zhifan-wt\llm\backend && D:\zhifan\backend\.venv\Scripts\python.exe -m pytest tests/test_question_llm_service.py -q` → `19 passed`
+  - `cd D:\zhifan-wt\llm\backend && D:\zhifan\backend\.venv\Scripts\python.exe -m pytest tests/test_question_service.py tests/test_questions_api.py -q` → `31 passed` with warnings summary
+  - `cd D:\zhifan-wt\llm\backend && D:\zhifan\backend\.venv\Scripts\python.exe -m pytest` → `259 passed, 3 warnings`

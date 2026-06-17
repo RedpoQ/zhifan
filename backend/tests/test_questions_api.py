@@ -9,6 +9,8 @@ import pytest
 from fastapi.testclient import TestClient
 
 from app.main import app
+from app.services.question_llm_service import QuestionLLMResult
+from app.services import question_service
 from app.storage import database, init_database, insert_chunks, insert_document
 from app.storage.repositories import insert_question
 
@@ -119,6 +121,104 @@ def test_get_questions_after_generate() -> None:
     body = get_response.json()
     assert body["total"] >= 1
     assert body["questions"][0]["stem"]
+    assert body["questions"][0]["type"] == "concept_recall"
+
+
+def test_generate_questions_uses_llm_candidates_when_available(monkeypatch: pytest.MonkeyPatch) -> None:
+    unit_id = _seed_with_units("doc-q-llm-success")
+
+    class FakeGeneratedClient:
+        def __init__(self) -> None:
+            self.calls = 0
+
+        def answer_with_context(self, *, question: str, context: str) -> str:
+            self.calls += 1
+            return json.dumps(
+                {
+                    "questions": [
+                        {
+                            "question": "这个说法是否正确？",
+                            "answer": "正确，因为概念 A 是某种特定的理论框架。",
+                            "question_type": "judgement",
+                            "source_refs": [
+                                {"page": 1, "excerpt": "概念 A 是指某种特定的理论框架。", "chunkId": "doc-q-llm-success-chunk-0001"}
+                            ],
+                        },
+                        {
+                            "question": "以下哪项最符合概念 A？",
+                            "answer": "它是一种特定的理论框架。",
+                            "question_type": "multiple_choice",
+                            "source_refs": [
+                                {"page": 1, "excerpt": "概念 A 是指某种特定的理论框架。", "chunkId": "doc-q-llm-success-chunk-0001"}
+                            ],
+                        },
+                    ]
+                },
+                ensure_ascii=False,
+            )
+
+    client_stub = FakeGeneratedClient()
+    monkeypatch.setattr(question_service, "create_question_llm_client", lambda: client_stub)
+
+    response = client.post(f"/api/learning-units/{unit_id}/generate-questions")
+
+    assert response.status_code == 200
+    body = response.json()
+    assert body["learningUnitId"] == unit_id
+    assert body["generated"] == 2
+    assert len(body["questions"]) == 2
+    assert set(body["questions"][0].keys()) == {
+        "id", "learningUnitId", "type", "stem", "answer", "explanation", "sourceRefs", "difficulty"
+    }
+    assert body["questions"][0]["type"] == "judgment"
+    assert body["questions"][1]["type"] == "single_choice"
+    assert client_stub.calls == 1
+
+
+@pytest.mark.parametrize(
+    "llm_result",
+    [
+        QuestionLLMResult(candidates=[], status="no_context", error_message="没有上下文"),
+        QuestionLLMResult(candidates=[], status="llm_failed", error_message="调用失败"),
+        QuestionLLMResult(candidates=[], status="parse_failed", error_message="解析失败"),
+        QuestionLLMResult(candidates=[], status="generated", error_message=None),
+    ],
+)
+def test_generate_questions_api_falls_back_to_rule_when_llm_not_usable(
+    monkeypatch: pytest.MonkeyPatch,
+    llm_result: object,
+) -> None:
+    unit_id = _seed_with_units("doc-q-llm-fallback")
+
+    monkeypatch.setattr(
+        question_service,
+        "generate_question_candidates_with_llm",
+        lambda **_: llm_result,
+    )
+
+    response = client.post(f"/api/learning-units/{unit_id}/generate-questions")
+
+    assert response.status_code == 200
+    body = response.json()
+    assert body["generated"] >= 1
+    assert body["questions"][0]["type"] == "concept_recall"
+
+
+def test_generate_questions_api_falls_back_to_rule_when_llm_not_configured(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    unit_id = _seed_with_units("doc-q-llm-not-configured")
+    monkeypatch.setattr(
+        question_service,
+        "create_question_llm_client",
+        lambda: question_service.NotConfiguredLLMClient(),
+    )
+
+    response = client.post(f"/api/learning-units/{unit_id}/generate-questions")
+
+    assert response.status_code == 200
+    body = response.json()
+    assert body["generated"] >= 1
     assert body["questions"][0]["type"] == "concept_recall"
 
 
