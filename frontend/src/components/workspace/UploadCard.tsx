@@ -6,6 +6,25 @@ import type { UploadDocumentResponse } from '@/lib/api-types'
 
 const MAX_FILE_SIZE = 10 * 1024 * 1024
 
+const ALLOWED_EXTENSIONS = ['.pdf', '.md', '.markdown', '.pptx']
+
+const ACCEPT_ATTRIBUTE = 'application/pdf,.pdf,.md,.markdown,application/vnd.openxmlformats-officedocument.presentationml.presentation,.pptx'
+
+function isAllowedFile(file: File): { allowed: true } | { allowed: false; message: string } {
+  const name = file.name.toLowerCase()
+
+  if (name.endsWith('.ppt')) {
+    return { allowed: false, message: '暂不支持旧版 .ppt 格式，请转换为 .pptx 后上传' }
+  }
+
+  const ext = ALLOWED_EXTENSIONS.find((e) => name.endsWith(e))
+  if (!ext) {
+    return { allowed: false, message: '支持的格式：PDF / Markdown / PPTX' }
+  }
+
+  return { allowed: true }
+}
+
 type UploadCardProps = {
   onUploadStart?: (payload: { fileName: string }) => void
   onUploadSuccess?: (result: UploadDocumentResponse) => void
@@ -63,12 +82,12 @@ export function UploadCard({ onUploadStart, onUploadSuccess, onUploadError }: Up
       return
     }
 
-    if (!file.name.toLowerCase().endsWith('.pdf') || file.type && file.type !== 'application/pdf') {
-      const message = '只支持文本型 PDF 文件'
+    const fileCheck = isAllowedFile(file)
+    if (!fileCheck.allowed) {
       setStatus('failed')
       setActiveFileName(file.name)
-      setErrorMessage(message)
-      onUploadError?.({ fileName: file.name, message })
+      setErrorMessage(fileCheck.message)
+      onUploadError?.({ fileName: file.name, message: fileCheck.message })
       resetInput()
       return
     }
@@ -136,7 +155,7 @@ export function UploadCard({ onUploadStart, onUploadSuccess, onUploadError }: Up
         <input
           ref={fileInputRef}
           type="file"
-          accept="application/pdf,.pdf"
+          accept={ACCEPT_ATTRIBUTE}
           onChange={handleFileChange}
           className="hidden"
           disabled={status === 'uploading'}
@@ -154,12 +173,12 @@ export function UploadCard({ onUploadStart, onUploadSuccess, onUploadError }: Up
           <p className="text-[1.75rem] font-semibold tracking-[-0.01em] text-[#1a1b23] sm:text-[2rem]">
             {status === 'uploading'
               ? '正在上传并解析资料'
-              : '拖拽文本型 PDF 到这里，或点击选择文件'}
+              : '拖拽 PDF / Markdown / PPTX 到这里，或点击选择文件'}
           </p>
           <p className="mt-3 text-sm leading-7 text-[#434655]">
             {status === 'uploading'
               ? `${activeFileName || '当前文件'} 上传后会立即进入现有文档解析链路。`
-              : '当前版本支持单个文本型 PDF，暂不支持 OCR、扫描版 PDF 或多文档合并。'}
+              : '支持 PDF、Markdown、PPTX 格式的单个文件上传，暂不支持扫描版 PDF 或多文档合并。'}
           </p>
         </div>
 

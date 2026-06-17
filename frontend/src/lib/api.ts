@@ -123,10 +123,10 @@ export function getSettings() {
 }
 
 const UPLOAD_ERROR_MESSAGES: Record<string, string> = {
-  UNSUPPORTED_FILE_TYPE: '只支持文本型 PDF 文件',
+  UNSUPPORTED_FILE_TYPE: '支持的格式：PDF / Markdown / PPTX',
   FILE_TOO_LARGE: '文件过大，当前最大支持 10MB',
   NO_TEXT_EXTRACTED: '没有提取到文本。当前不支持扫描版 PDF 或图片型 PDF',
-  DOCUMENT_PROCESSING_FAILED: '文档处理失败，请更换 PDF 后重试',
+  DOCUMENT_PROCESSING_FAILED: '文档处理失败，请更换文件后重试',
 }
 
 export async function uploadDocument(

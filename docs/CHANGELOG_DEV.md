@@ -889,3 +889,25 @@
 - 验证：
   - grep PRD.md 确认无遗漏的旧口径
   - 未修改任何代码文件
+- 前端上传入口 UI 适配，支持 PDF / Markdown / PPTX 格式
+- 更新 `frontend/src/components/workspace/UploadCard.tsx`：
+  - `accept` 属性扩展为 `.pdf`, `.md`, `.markdown`, `.pptx` 及对应 MIME 类型
+  - 校验逻辑从仅支持 `.pdf` 改为支持四种扩展名
+  - `.ppt` 文件明确拒绝，提示"暂不支持旧版 .ppt 格式，请转换为 .pptx 后上传"
+  - 不支持的扩展名提示"支持的格式：PDF / Markdown / PPTX"
+  - 拖拽提示文案从"拖拽文本型 PDF"改为"拖拽 PDF / Markdown / PPTX"
+  - 副标题从"支持单个文本型 PDF"改为"支持 PDF、Markdown、PPTX 格式的单个文件上传"
+- 更新 `frontend/src/pages/UploadPage.tsx`：
+  - 页面副标题、空状态文案、侧边栏限制说明同步更新
+  - 处理步骤 1 从"提取 PDF 文本"改为"提取文档文本"
+  - 失败提示从"请更换 PDF 后重试"改为"请更换文件后重试"
+- 更新 `frontend/src/lib/api.ts`：
+  - `UNSUPPORTED_FILE_TYPE` 错误消息改为"支持的格式：PDF / Markdown / PPTX"
+  - `DOCUMENT_PROCESSING_FAILED` 错误消息改为"请更换文件后重试"
+- 本次未改：
+  - `backend/`
+  - 数据库 schema
+  - API 契约
+  - LLM / DeepSeek / OCR / LibreOffice / 向量检索 / FSRS / 知识图谱
+  - 上传 API 调用方式
+- 验证：`npm run build` 通过
