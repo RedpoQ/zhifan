@@ -63,7 +63,7 @@ def test_upload_success(monkeypatch: pytest.MonkeyPatch) -> None:
 
     monkeypatch.setattr(
         document_processor,
-        "process_pdf_document",
+        "process_document",
         fake_process,
     )
 
@@ -112,7 +112,7 @@ def test_upload_too_large_returns_413() -> None:
 def test_upload_no_text_returns_422(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(
         document_processor,
-        "process_pdf_document",
+        "process_document",
         lambda file_path, db_path=None, data_dir=None, title=None: _failed_result(
             "PDF 解析结果没有可提取文本"
         ),
@@ -131,7 +131,7 @@ def test_upload_no_text_returns_422(monkeypatch: pytest.MonkeyPatch) -> None:
 def test_upload_no_chunk_returns_422(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(
         document_processor,
-        "process_pdf_document",
+        "process_document",
         lambda file_path, db_path=None, data_dir=None, title=None: _failed_result(
             "PDF 解析结果未生成任何可入库 chunk。"
         ),
@@ -150,7 +150,7 @@ def test_upload_no_chunk_returns_422(monkeypatch: pytest.MonkeyPatch) -> None:
 def test_upload_processing_failure_returns_500(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(
         document_processor,
-        "process_pdf_document",
+        "process_document",
         lambda file_path, db_path=None, data_dir=None, title=None: _failed_result(
             "PDF 文件损坏，无法打开。"
         ),
@@ -173,7 +173,7 @@ def test_upload_processing_failure_hides_internal_error(
 ) -> None:
     monkeypatch.setattr(
         document_processor,
-        "process_pdf_document",
+        "process_document",
         lambda file_path, db_path=None, data_dir=None, title=None: _failed_result(
             "traceback: secret parser detail"
         ),
@@ -198,7 +198,7 @@ def test_temp_file_cleaned_on_success(monkeypatch: pytest.MonkeyPatch) -> None:
         captured_paths.append(Path(file_path))
         return _success_result()
 
-    monkeypatch.setattr(document_processor, "process_pdf_document", capture_process)
+    monkeypatch.setattr(document_processor, "process_document", capture_process)
 
     response = client.post(
         "/api/documents/upload",
@@ -217,7 +217,7 @@ def test_temp_file_cleaned_on_failure(monkeypatch: pytest.MonkeyPatch) -> None:
         captured_paths.append(Path(file_path))
         return _failed_result("simulated failure")
 
-    monkeypatch.setattr(document_processor, "process_pdf_document", failing_process)
+    monkeypatch.setattr(document_processor, "process_document", failing_process)
 
     response = client.post(
         "/api/documents/upload",
@@ -227,3 +227,255 @@ def test_temp_file_cleaned_on_failure(monkeypatch: pytest.MonkeyPatch) -> None:
     assert response.status_code == 500
     assert len(captured_paths) == 1
     assert not captured_paths[0].exists(), "temp file should be cleaned after failure"
+
+
+# ---------------------------------------------------------------------------
+# Markdown upload tests
+# ---------------------------------------------------------------------------
+
+
+def _md_bytes() -> bytes:
+    return "# 标题\n\n这是正文内容。\n".encode("utf-8")
+
+
+def _success_md_result() -> DocumentProcessResult:
+    return DocumentProcessResult(
+        document_id="doc_md_001",
+        title="test-md",
+        file_name="notes.md",
+        status="ready",
+        page_count=1,
+        chunk_count=3,
+        error_message=None,
+    )
+
+
+def test_upload_md_success(monkeypatch: pytest.MonkeyPatch) -> None:
+    captured_ext: list[str] = []
+
+    def fake_process(file_path, db_path=None, data_dir=None, title=None):
+        captured_ext.append(Path(file_path).suffix)
+        return _success_md_result()
+
+    monkeypatch.setattr(document_processor, "process_document", fake_process)
+
+    response = client.post(
+        "/api/documents/upload",
+        files={"file": ("notes.md", _md_bytes(), "text/markdown")},
+        data={"title": "test-md"},
+    )
+
+    assert response.status_code == 200
+    assert captured_ext == [".md"]
+    body = response.json()
+    assert body["documentId"] == "doc_md_001"
+    assert body["fileName"] == "notes.md"
+    assert body["status"] == "ready"
+
+
+def test_upload_markdown_extension_success(monkeypatch: pytest.MonkeyPatch) -> None:
+    captured_ext: list[str] = []
+
+    def fake_process(file_path, db_path=None, data_dir=None, title=None):
+        captured_ext.append(Path(file_path).suffix)
+        return DocumentProcessResult(
+            document_id="doc_markdown_001",
+            title="test-markdown",
+            file_name="notes.markdown",
+            status="ready",
+            page_count=1,
+            chunk_count=2,
+            error_message=None,
+        )
+
+    monkeypatch.setattr(document_processor, "process_document", fake_process)
+
+    response = client.post(
+        "/api/documents/upload",
+        files={"file": ("notes.markdown", _md_bytes(), "text/markdown")},
+    )
+
+    assert response.status_code == 200
+    assert captured_ext == [".markdown"]
+    body = response.json()
+    assert body["documentId"] == "doc_markdown_001"
+    assert body["fileName"] == "notes.markdown"
+
+
+def test_upload_unsupported_docx_returns_400() -> None:
+    response = client.post(
+        "/api/documents/upload",
+        files={"file": ("report.docx", b"not a real docx", "application/octet-stream")},
+    )
+
+    assert response.status_code == 400
+    body = response.json()
+    assert body["detail"]["code"] == "UNSUPPORTED_FILE_TYPE"
+    assert ".docx" in body["detail"]["message"]
+
+
+def test_upload_unsupported_ppt_returns_400() -> None:
+    response = client.post(
+        "/api/documents/upload",
+        files={"file": ("slides.ppt", b"not a real ppt", "application/octet-stream")},
+    )
+
+    assert response.status_code == 400
+    body = response.json()
+    assert body["detail"]["code"] == "UNSUPPORTED_FILE_TYPE"
+    assert "pptx" in body["detail"]["message"].lower()
+    assert "旧版" in body["detail"]["message"] or "转换" in body["detail"]["message"]
+
+
+# ---------------------------------------------------------------------------
+# Markdown upload end-to-end tests (real pipeline, no mock)
+# ---------------------------------------------------------------------------
+
+_MD_SAMPLE = """\
+# Machine Learning Basics
+
+Machine learning is a subset of artificial intelligence that enables systems to learn.
+
+## Key Concepts
+
+- Supervised learning uses labeled data for training
+- Unsupervised learning discovers hidden patterns in data
+- Reinforcement learning optimizes through rewards and penalties
+""".encode("utf-8")
+
+
+def test_upload_md_end_to_end() -> None:
+    """Upload a .md file through the real parse → ingest → chunk pipeline."""
+    response = client.post(
+        "/api/documents/upload",
+        files={"file": ("ml-basics.md", _MD_SAMPLE, "text/markdown")},
+        data={"title": "ML Basics"},
+    )
+
+    assert response.status_code == 200
+    body = response.json()
+    assert body["status"] == "ready"
+    assert body["title"] == "ML Basics"
+    assert body["fileName"].endswith(".md")
+    assert body["pageCount"] == 1
+    assert body["chunkCount"] >= 1
+    assert body["documentId"] is not None
+    assert body["errorMessage"] is None
+
+    # Verify chunks in database contain expected text
+    doc_id = body["documentId"]
+    db_path = database.get_default_database_path()
+    with database.get_connection(db_path) as conn:
+        rows = conn.execute(
+            "SELECT content FROM chunks WHERE document_id = ?;",
+            (doc_id,),
+        ).fetchall()
+
+    assert len(rows) >= 1
+    all_text = " ".join(r["content"] for r in rows)
+    assert "Machine Learning Basics" in all_text
+    assert "Machine learning is a subset" in all_text
+    assert "Supervised learning" in all_text
+
+
+def test_upload_markdown_ext_end_to_end() -> None:
+    """Upload a .markdown file through the real pipeline."""
+    response = client.post(
+        "/api/documents/upload",
+        files={"file": ("notes.markdown", _MD_SAMPLE, "text/markdown")},
+    )
+
+    assert response.status_code == 200
+    body = response.json()
+    assert body["status"] == "ready"
+    assert body["fileName"].endswith(".markdown")
+    assert body["pageCount"] == 1
+    assert body["chunkCount"] >= 1
+
+    doc_id = body["documentId"]
+    db_path = database.get_default_database_path()
+    with database.get_connection(db_path) as conn:
+        rows = conn.execute(
+            "SELECT content FROM chunks WHERE document_id = ?;",
+            (doc_id,),
+        ).fetchall()
+
+    all_text = " ".join(r["content"] for r in rows)
+    assert "Reinforcement learning" in all_text
+
+
+# ---------------------------------------------------------------------------
+# PPTX upload end-to-end tests (real pipeline, no mock)
+# ---------------------------------------------------------------------------
+
+_PPTX_SLIDE_TITLE = "Introduction to Deep Learning"
+_PPTX_SLIDE_TEXT = "Deep learning uses neural networks with multiple layers"
+_PPTX_TABLE_HEADER = "Accuracy"
+_PPTX_TABLE_CELL = "95.2%"
+
+
+def _make_pptx_bytes() -> bytes:
+    """Create a real .pptx with a text slide and a table slide."""
+    from pptx import Presentation
+    from pptx.util import Inches
+
+    prs = Presentation()
+
+    # Slide 1: normal text slide
+    slide1 = prs.slides.add_slide(prs.slide_layouts[1])  # Title + Content layout
+    slide1.shapes.title.text = _PPTX_SLIDE_TITLE
+    slide1.placeholders[1].text = _PPTX_SLIDE_TEXT
+
+    # Slide 2: table slide
+    slide2 = prs.slides.add_slide(prs.slide_layouts[5])  # Blank layout
+    rows, cols = 2, 2
+    left, top, width, height = Inches(1), Inches(1), Inches(5), Inches(2)
+    table_shape = slide2.shapes.add_table(rows, cols, left, top, width, height)
+    table = table_shape.table
+    table.cell(0, 0).text = "Model"
+    table.cell(0, 1).text = _PPTX_TABLE_HEADER
+    table.cell(1, 0).text = "ResNet"
+    table.cell(1, 1).text = _PPTX_TABLE_CELL
+
+    import io
+
+    buf = io.BytesIO()
+    prs.save(buf)
+    return buf.getvalue()
+
+
+def test_upload_pptx_end_to_end() -> None:
+    """Upload a .pptx file through the real parse → ingest → chunk pipeline."""
+    response = client.post(
+        "/api/documents/upload",
+        files={"file": ("slides.pptx", _make_pptx_bytes(), "application/vnd.openxmlformats-officedocument.presentationml.presentation")},
+        data={"title": "Deep Learning Slides"},
+    )
+
+    assert response.status_code == 200
+    body = response.json()
+    assert body["status"] == "ready"
+    assert body["title"] == "Deep Learning Slides"
+    assert body["fileName"].endswith(".pptx")
+    assert body["pageCount"] >= 2
+    assert body["chunkCount"] >= 1
+    assert body["documentId"] is not None
+    assert body["errorMessage"] is None
+
+    # Verify chunks in database contain expected text
+    doc_id = body["documentId"]
+    db_path = database.get_default_database_path()
+    with database.get_connection(db_path) as conn:
+        rows = conn.execute(
+            "SELECT content FROM chunks WHERE document_id = ?;",
+            (doc_id,),
+        ).fetchall()
+
+    assert len(rows) >= 1
+    all_text = " ".join(r["content"] for r in rows)
+    # Slide 1 text should be present
+    assert _PPTX_SLIDE_TITLE in all_text
+    assert "Deep learning uses neural networks" in all_text
+    # Slide 2 table text should be present
+    assert _PPTX_TABLE_HEADER in all_text
+    assert _PPTX_TABLE_CELL in all_text

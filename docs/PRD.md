@@ -35,17 +35,19 @@
 
 ### 3.1 输入范围
 
-- 当前只支持单个文本型 PDF
+- 当前支持单个文本型 PDF、Markdown（.md / .markdown）、PPTX（.pptx）
 - 当前不支持扫描版 PDF
 - 当前不支持 OCR
-- 当前不支持 TXT / Markdown / 多文档
+- 当前不支持旧版 .ppt（需转换为 .pptx）
+- 当前不支持 TXT / 多文档
+- 当前不支持 LibreOffice 转换、向量检索、FSRS、知识图谱
 
 ### 3.2 已完成闭环骨架
 
 当前真实闭环：
 
 ```text
-PDF chunks
+资料 chunks（PDF / Markdown / PPTX）
 → LearningUnit
 → Question
 → AnswerAttempt
@@ -55,6 +57,8 @@ PDF chunks
 当前已具备：
 
 - PDF 逐页文本提取与 chunk 保存
+- Markdown 文本提取与 chunk 保存
+- PPTX 幻灯片文本提取与 chunk 保存
 - 规则法 LearningUnit 生成
 - 规则法 Question 生成
 - 规则法 Answer 判定
@@ -64,7 +68,7 @@ PDF chunks
 当前题目生成边界：
 
 ```text
-PDF 文本
+资料文本
 → chunks
 → LearningUnit
 → keyPoints / difficulties
@@ -99,7 +103,8 @@ PDF 文本
 - Question 不是 LLM 生成
 - AnswerAttempt 判定不是 LLM 生成
 - 学习工作台 UI 仍偏“三栏信息展示”，还不是完整训练流
-- OCR / TXT / Markdown / 多文档不做
+- OCR / TXT / 多文档不做
+- 旧版 .ppt 不做（需转换为 .pptx）
 - 复杂文档解析和向量检索暂不接入
 
 ## 5. 当前版本定义
@@ -107,7 +112,7 @@ PDF 文本
 v0.1-alpha 当前定义：
 
 ```text
-基于单个文本型 PDF 的最小学习闭环骨架版
+基于单份学习资料（PDF / Markdown / PPTX）的最小学习闭环骨架版
 ```
 
 它强调：
@@ -168,7 +173,7 @@ Document
 关键规则：
 
 - 一轮训练只围绕当前 LearningUnit 抽取题
-- 进度文案"本轮 3 / 5"指的是当前训练轮次的第 3 题、共 5 题，不是整份 PDF 的全部题数
+- 进度文案"本轮 3 / 5"指的是当前训练轮次的第 3 题、共 5 题，不是整份资料的全部题数
 - 每轮训练结束后可进入下一个 LearningUnit 或返回学习地图
 
 ## 6.2 题型边界
@@ -276,7 +281,7 @@ Premium
 P1 做：
 
 ```text
-上传文本型 PDF
+上传 PDF / Markdown / PPTX
 展示上传状态
 展示解析状态
 展示最近资料
@@ -802,14 +807,16 @@ StudyWorkbenchPage 重构目标：
 
 - OCR
 - 扫描版 PDF
-- TXT / Markdown 主路径
-- 多文档联学
-- 向量数据库
+- 旧版 .ppt（需转换为 .pptx）
+- TXT / 多文档联学
+- LibreOffice 转换
+- 向量数据库 / 向量检索
 - RAG-Anything
 - turbovec
 - MinerU
 - Docling
 - FSRS 实装
+- 知识图谱
 - 登录 / 团队 / 会员 / 云同步
 
 P1 不做范围（统一）：
@@ -838,7 +845,7 @@ P1 不做范围（统一）：
 
 当前阶段成功标准不是”接了多少技术名词”，而是：
 
-1. 用户能上传单个文本型 PDF
+1. 用户能上传单份 PDF / Markdown / PPTX 学习资料
 2. 系统能保存 chunks
 3. 系统能生成 LearningUnit
 4. 系统能生成 Question

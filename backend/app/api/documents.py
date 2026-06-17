@@ -7,7 +7,7 @@ from pathlib import Path
 from fastapi import APIRouter, Form, HTTPException, UploadFile
 from pydantic import BaseModel, Field
 
-from app.services import document_processor
+from app.services import document_processor, get_parser
 from app.services.answer_service import submit_answer
 from app.services.learning_unit_service import (
     generate_learning_units_for_document,
@@ -59,10 +59,27 @@ async def upload_document(
     file: UploadFile,
     title: str | None = Form(default=None),
 ) -> UploadResponse:
-    if not file.filename or not file.filename.lower().endswith(".pdf"):
+    if not file.filename:
         raise HTTPException(
             status_code=400,
-            detail={"code": "UNSUPPORTED_FILE_TYPE", "message": "仅支持 PDF 文件。"},
+            detail={"code": "UNSUPPORTED_FILE_TYPE", "message": "未提供文件名。"},
+        )
+
+    suffix = Path(file.filename).suffix.lower()
+    try:
+        get_parser(Path(file.filename))
+    except Exception:
+        if suffix == ".ppt":
+            raise HTTPException(
+                status_code=400,
+                detail={
+                    "code": "UNSUPPORTED_FILE_TYPE",
+                    "message": "旧版 .ppt 暂不支持，请转换为 .pptx 后上传。",
+                },
+            )
+        raise HTTPException(
+            status_code=400,
+            detail={"code": "UNSUPPORTED_FILE_TYPE", "message": f"不支持的文件格式: {suffix}"},
         )
 
     content = await file.read()
@@ -73,7 +90,7 @@ async def upload_document(
         )
 
     tmp_dir = _get_tmp_dir()
-    tmp_filename = f"{uuid.uuid4().hex}.pdf"
+    tmp_filename = f"{uuid.uuid4().hex}{suffix}"
     tmp_path = tmp_dir / tmp_filename
 
     try:
@@ -82,7 +99,7 @@ async def upload_document(
         db_path = database.get_default_database_path()
         data_dir = database.get_default_data_dir()
 
-        result = document_processor.process_pdf_document(
+        result = document_processor.process_document(
             tmp_path,
             db_path=db_path,
             data_dir=data_dir,

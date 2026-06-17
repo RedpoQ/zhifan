@@ -744,3 +744,142 @@ Scope 可组合使用：
   - ran `python -m pytest tests/test_cors.py -v` → `3 passed`
 - Risks / Follow-up:
   - none; pure CORS allowlist addition
+## 2026-06-17 — claude — backend/tests: add unified document parser interface and Markdown parser
+
+- Scope: `backend`, `tests`
+- Files changed:
+  - `backend/app/services/document_parsers.py` (new) — unified parser interface, Markdown parser, parser registry
+  - `backend/app/services/pdf_parser.py` — refactored to use shared types from document_parsers
+  - `backend/app/services/text_chunker.py` — updated to use ParsedPage instead of ParsedPdfPage
+  - `backend/app/services/document_ingestion.py` — updated to use ParsedDocument instead of ParsedPdfDocument
+  - `backend/app/services/document_processor.py` — generalized to process_document with format dispatch
+  - `backend/app/services/__init__.py` — added exports for new types (ParseError, ParsedDocument, ParsedPage, get_parser, parse_markdown, process_document)
+  - `backend/app/api/documents.py` — upload endpoint now accepts all supported formats via get_parser dispatch
+  - `backend/tests/test_document_parsers.py` (new) — 14 tests for Markdown parser and parser registry
+  - `backend/tests/test_pdf_parser.py` — no functional change, test pattern adjusted
+  - `backend/tests/test_document_processor.py` — error message assertion updated for generic format
+  - `backend/tests/test_documents_upload_api.py` — updated monkeypatch targets to process_document
+- Behavior changed:
+  - new `document_parsers.py` module defines shared `ParsedPage` and `ParsedDocument` dataclasses used by all parsers
+  - `pdf_parser.py` now re-exports shared types as backward-compatible aliases (`ParsedPdfPage = ParsedPage`, `ParsedPdfDocument = ParsedDocument`, `PdfParserError = ParseError`)
+  - `text_chunker.py` now accepts `list[ParsedPage]` instead of `list[ParsedPdfPage]` — same class, just imported from the canonical location
+  - `document_ingestion.py` now accepts `ParsedDocument` instead of `ParsedPdfDocument` — same class
+  - `document_processor.py` now exposes `process_document()` as the generic entry point; `process_pdf_document` is kept as alias for backward compatibility
+  - upload API (`POST /documents/upload`) now accepts `.pdf`, `.md`, `.markdown` files; unsupported formats return `UNSUPPORTED_FILE_TYPE` error
+  - Markdown parser strips headings, links, images, bold/italic, code blocks, blockquotes, HTML tags, horizontal rules — keeps readable text
+  - Markdown files parse as single-page documents (pageCount=1)
+  - parser registry dispatches by file extension; unsupported extensions raise `ParseError` with clear message
+- Docs updated:
+  - appended this worklog record
+- Validation:
+  - ran `cd D:\zhifan-wt\import\backend && D:\zhifan\backend\.venv\Scripts\python.exe -m pytest` → `185 passed, 3 warnings`
+  - all 6 existing PDF parser tests pass
+  - all 14 new document_parsers tests pass (Markdown parser + get_parser registry)
+  - all 9 upload API tests pass (updated monkeypatch targets)
+  - all 7 document processor tests pass
+  - all 5 text chunker tests pass
+  - all 1 document ingestion test pass
+- Risks / Follow-up:
+  - `ingest_parsed_document` parameter still named `source_pdf_path` — cosmetic only, does not affect behavior
+  - Markdown parser does not implement multi-page splitting — entire content is one page; the text_chunker handles chunking
+  - PPTX parser is not implemented (explicitly out of scope for this round)
+  - next module: PPTX parser or API file_type metadata field
+
+## 2026-06-17 — claude — backend/tests: add Markdown upload API end-to-end tests
+
+- Scope: `backend`, `tests`
+- Files changed:
+  - `backend/tests/test_documents_upload_api.py` — added 2 real end-to-end upload tests for .md and .markdown; fixed pre-existing mock assertion bug in `_success_md_result`
+- Behavior changed:
+  - none (test-only)
+- Docs updated:
+  - appended this worklog entry
+- Validation:
+  - ran `cd D:\zhifan-wt\import\backend && D:\zhifan\backend\.venv\Scripts\python.exe -m pytest` → `190 passed, 3 warnings`
+  - `test_upload_md_end_to_end`: uploads real .md → 200, Document created, chunks contain heading + paragraph + list text
+  - `test_upload_markdown_ext_end_to_end`: uploads real .markdown → 200, Document created, chunks contain expected text
+  - `test_upload_unsupported_docx_returns_400` (pre-existing): still passes
+  - all 14 existing PDF mock tests still pass (regression)
+- Risks / Follow-up:
+  - upload handler returns UUID-based temp filename as `fileName`, not the original upload name — this is current behavior, not a bug
+  - next module: PPTX parser or frontend Markdown upload UI
+
+---
+
+- Date: 2026-06-17
+- Executor: claude
+- Task: PPTX upload API 端到端测试
+- Scope: tests
+- Files changed:
+  - `backend/tests/test_documents_upload_api.py` (+89 lines)
+- Behavior changed:
+  - none (test-only)
+- Docs updated:
+  - appended this worklog entry
+- Validation:
+  - ran `cd D:\zhifan-wt\import\backend && D:\zhifan\backend\.venv\Scripts\python.exe -m pytest` → `202 passed, 3 warnings`
+  - `test_upload_pptx_end_to_end`: uploads real .pptx (text slide + table slide) → 200, Document created, chunks contain slide title, slide text, table header, table cell text
+  - `test_upload_unsupported_ppt_returns_400`: .ppt still rejected with UNSUPPORTED_FILE_TYPE
+  - `test_upload_md_end_to_end` / `test_upload_markdown_ext_end_to_end` (regression): still pass
+  - all 14 existing PDF mock tests still pass (regression)
+- Risks / Follow-up:
+  - git diff touches only `backend/tests/test_documents_upload_api.py` — no forbidden paths
+  - next module: PPTX upload frontend UI, or PDF upload end-to-end test (currently PDF tests are mock-only)
+
+---
+
+- Date: 2026-06-17
+- Executor: claude
+- Task: Codex review NEEDS_FIX 修复 — Markdown fenced code block / .ppt 错误提示 / 文档同步
+- Scope: backend, docs
+- Files changed:
+  - `backend/app/services/document_parsers.py` — 修复 fenced code block 处理，去掉围栏保留代码文本
+  - `backend/tests/test_document_parsers.py` — 更新/新增 fenced code block 测试
+  - `backend/app/api/documents.py` — .ppt 上传错误提示增加转换 .pptx 提示
+  - `backend/tests/test_documents_upload_api.py` — 更新 .ppt 测试验证错误提示内容
+  - `README.md` — 同步 P1 支持 PDF/Markdown/PPTX
+  - `docs/PRD.md` — 同步输入范围描述
+  - `docs/DECISIONS.md` — 新增 P1 输入范围扩展决策
+  - `docs/AI_WORKLOG.md` — appended this entry
+- Behavior changed:
+  - Markdown fenced code block（```python ... ```）不再被整段删除，改为去掉围栏符号保留内部代码文本
+  - .ppt 上传错误提示从通用"不支持的文件格式"改为"旧版 .ppt 暂不支持，请转换为 .pptx 后上传"
+  - 文档从"只支持单个文本型 PDF"更新为"支持 PDF / Markdown / PPTX"
+- Docs updated:
+  - README.md, docs/PRD.md, docs/DECISIONS.md, docs/AI_WORKLOG.md
+- Validation:
+  - `cd D:\zhifan-wt\import\backend && D:\zhifan\backend\.venv\Scripts\python.exe -m pytest` → `203 passed, 3 warnings`
+  - `test_strips_code_block_fences_preserves_content`: 验证 ```python\nprint('hello')\n``` → 代码文本保留，围栏去除
+  - `test_preserves_multiline_code_block_content`: 验证多行代码块内容完整保留
+  - `test_upload_unsupported_ppt_returns_400`: 验证 .ppt 返回 400 / UNSUPPORTED_FILE_TYPE，message 包含"pptx"和"旧版"/"转换"
+  - 全量 203 passed，无失败
+- Risks / Follow-up:
+  - 未触碰禁止项（frontend / 数据库模型 / 路由结构 / API 契约结构 / pyproject.toml / 向量检索 / FSRS / 知识图谱等）
+  - 建议重新交给 Codex review
+
+---
+
+- Date: 2026-06-17
+- Executor: claude
+- Task: Codex 二审 NEEDS_FIX 修复 — PRD 文档口径残留收口
+- Scope: docs
+- Files changed:
+  - `docs/PRD.md` — 修复 6 处旧口径残留
+  - `docs/AI_WORKLOG.md` — appended this entry
+  - `docs/CHANGELOG_DEV.md` — appended TASK 062
+- Behavior changed:
+  - 无代码行为变化，仅文档文字收口
+- Docs updated:
+  - `docs/PRD.md`：
+    1. §3.2 "PDF chunks" → "资料 chunks（PDF / Markdown / PPTX）"，补充 Markdown/PPTX 提取能力
+    2. §3.2 题目生成边界 "PDF 文本" → "资料文本"
+    3. §5 当前版本定义 "基于单个文本型 PDF" → "基于单份学习资料（PDF / Markdown / PPTX）"
+    4. §6.1 进度文案 "整份 PDF" → "整份资料"
+    5. §7.2 资料中心 P1 做 "上传文本型 PDF" → "上传 PDF / Markdown / PPTX"
+    6. §12 成功标准第 1 条 "上传单个文本型 PDF" → "上传单份 PDF / Markdown / PPTX 学习资料"
+- Validation:
+  - grep PRD.md 确认无遗漏的"只支持 PDF"类旧口径
+  - 未修改任何代码文件
+  - 未触碰禁止项
+- Risks / Follow-up:
+  - 建议再次交给 Codex review

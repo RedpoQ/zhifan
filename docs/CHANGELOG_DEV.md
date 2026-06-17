@@ -776,3 +776,116 @@
   - API 响应结构
   - LLM / RAG / 向量搜索 / FSRS / 知识图谱
 - 保持 `v0.1-alpha` 主路径不变
+
+### TASK 059
+
+- 建立统一文档解析器接口，新增 Markdown 解析器
+- 这是 `v0.1-beta` 资料导入链路的第一个模块
+- 新增 `backend/app/services/document_parsers.py`：
+  - 定义通用 `ParsedPage` 和 `ParsedDocument` 数据类
+  - 定义 `ParseError` 异常类
+  - 实现 `parse_markdown()` 函数，支持 `.md` / `.markdown` 文件
+  - 实现 `get_parser()` 分发器，根据文件后缀选择 parser
+  - Markdown 解析保留标题、正文、链接文字、引用、代码；移除图片、HTML 标签、代码块、水平线
+  - Markdown 文件作为单页文档处理（pageCount=1）
+  - 不支持的文件格式返回明确 `ParseError`，包含当前支持的格式列表
+- 重构 `backend/app/services/pdf_parser.py`：
+  - 共享类型从 `document_parsers` 导入
+  - `ParsedPdfPage = ParsedPage`（向后兼容别名）
+  - `ParsedPdfDocument = ParsedDocument`（向后兼容别名）
+  - `PdfParserError = ParseError`（向后兼容别名）
+  - `parse_pdf()` 功能不变
+- 更新 `backend/app/services/text_chunker.py`：
+  - 从 `document_parsers` 导入 `ParsedPage`，不再直接依赖 `pdf_parser`
+  - `chunk_pages()` 接受 `list[ParsedPage]`，功能不变
+- 更新 `backend/app/services/document_ingestion.py`：
+  - 从 `document_parsers` 导入 `ParsedDocument`
+  - `ingest_parsed_document()` 接受 `ParsedDocument`，功能不变
+- 更新 `backend/app/services/document_processor.py`：
+  - 新增 `process_document()` 作为通用入口，根据文件类型自动选择 parser
+  - `process_pdf_document` 保留为向后兼容别名
+  - 错误消息调整为通用表述
+- 更新 `backend/app/api/documents.py`：
+  - `POST /documents/upload` 现在接受 `.pdf`、`.md`、`.markdown` 文件
+  - 不支持的格式返回 `UNSUPPORTED_FILE_TYPE` 错误
+  - 临时文件保留原始扩展名
+- 更新 `backend/app/services/__init__.py`：
+  - 新增导出：`ParseError`、`ParsedDocument`、`ParsedPage`、`get_parser`、`parse_markdown`、`process_document`
+  - 保留旧导出：`ParsedPdfDocument`、`ParsedPdfPage`、`PdfParserError`、`process_pdf_document`
+- 新增 `backend/tests/test_document_parsers.py`：
+  - 14 个测试覆盖 Markdown 解析（正常、UTF-8、语法清除、空文件、编码错误、扩展名）和 parser 分发（各格式路由、不支持格式）
+- 更新 `backend/tests/test_pdf_parser.py`：无功能变化
+- 更新 `backend/tests/test_document_processor.py`：错误消息断言更新
+- 更新 `backend/tests/test_documents_upload_api.py`：monkeypatch 目标更新为 `process_document`
+- 本次未改：
+  - `frontend/`
+  - 数据库 schema
+  - LLM / RAG / 向量搜索 / FSRS / 知识图谱
+  - PPTX parser
+- 验证：
+  - `cd D:\zhifan-wt\import\backend && D:\zhifan\backend\.venv\Scripts\python.exe -m pytest` → `185 passed, 3 warnings`
+
+### TASK 060
+
+- Markdown upload API 端到端测试验证
+- 更新 `backend/tests/test_documents_upload_api.py`：
+  - 新增 `test_upload_md_end_to_end`：真实上传 `.md` 文件，走完整 parse → ingest → chunk 链路，验证 Document 创建、chunks 生成、chunk 内容包含标题/正文/列表文本
+  - 新增 `test_upload_markdown_ext_end_to_end`：真实上传 `.markdown` 文件，验证相同链路
+  - 修复已有 `test_upload_md_success` mock 测试中 `_success_md_result` 的 `file_name` 断言不匹配 bug
+- 未改：
+  - `frontend/`
+  - API / 数据模型 / 路由
+  - LLM / RAG / PPTX / FSRS
+- 验证：
+  - `cd D:\zhifan-wt\import\backend && D:\zhifan\backend\.venv\Scripts\python.exe -m pytest` → `190 passed, 3 warnings`
+  - `.md` upload API 测试通过
+  - `.markdown` upload API 测试通过
+  - PDF upload 测试仍通过（回归）
+  - 不支持格式错误路径仍通过
+
+### TASK 061
+
+- Codex review NEEDS_FIX 修复：Markdown fenced code block / .ppt 错误提示 / 文档同步
+- 更新 `backend/app/services/document_parsers.py`：
+  - 将 `_CODE_BLOCK_RE`（匹配整个 ```...```）拆分为 `_CODE_BLOCK_FENCE_OPEN_RE` 和 `_CODE_BLOCK_FENCE_CLOSE_RE`
+  - 只去掉围栏符号（```），保留代码块内部文本
+- 更新 `backend/tests/test_document_parsers.py`：
+  - `test_strips_code_blocks` 重命名为 `test_strips_code_block_fences_preserves_content`，断言从 `"print" not in text` 改为 `"print('hello')" in text`
+  - 新增 `test_preserves_multiline_code_block_content`：验证多行代码块内容完整保留
+- 更新 `backend/app/api/documents.py`：
+  - .ppt 上传错误提示从通用"不支持的文件格式: .ppt"改为"旧版 .ppt 暂不支持，请转换为 .pptx 后上传"
+- 更新 `backend/tests/test_documents_upload_api.py`：
+  - `test_upload_unsupported_ppt_returns_400` 新增断言：message 包含 "pptx" 和 "旧版"/"转换"
+- 更新文档：
+  - `README.md`：同步 P1 支持 PDF/Markdown/PPTX
+  - `docs/PRD.md`：同步输入范围描述
+  - `docs/DECISIONS.md`：新增 P1 输入范围扩展决策
+- 未改：
+  - `frontend/`
+  - 数据库模型 / 路由结构 / API 契约结构
+  - `backend/pyproject.toml`
+  - LLM / 向量检索 / FSRS / 知识图谱 / OCR / LibreOffice
+- 验证：
+  - `cd D:\zhifan-wt\import\backend && D:\zhifan\backend\.venv\Scripts\python.exe -m pytest` → `203 passed, 3 warnings`
+  - Markdown fenced code block 测试通过
+  - .ppt upload 测试通过
+  - 全量 203 passed，无失败
+
+### TASK 062
+
+- Codex 二审 NEEDS_FIX 修复：PRD 文档口径残留收口
+- 更新 `docs/PRD.md`：
+  - §3.2 "PDF chunks" → "资料 chunks（PDF / Markdown / PPTX）"，补充 Markdown/PPTX 提取能力
+  - §3.2 题目生成边界 "PDF 文本" → "资料文本"
+  - §5 当前版本定义 "基于单个文本型 PDF" → "基于单份学习资料（PDF / Markdown / PPTX）"
+  - §6.1 进度文案 "整份 PDF" → "整份资料"
+  - §7.2 资料中心 P1 做 "上传文本型 PDF" → "上传 PDF / Markdown / PPTX"
+  - §12 成功标准第 1 条 "上传单个文本型 PDF" → "上传单份 PDF / Markdown / PPTX 学习资料"
+- 未改：
+  - `backend/`
+  - `frontend/`
+  - 数据库模型 / 路由结构 / API 契约
+  - `README.md`、`docs/DECISIONS.md`（无当前状态冲突）
+- 验证：
+  - grep PRD.md 确认无遗漏的旧口径
+  - 未修改任何代码文件

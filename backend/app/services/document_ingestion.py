@@ -17,7 +17,7 @@ from app.storage import (
     insert_pages,
 )
 
-from .pdf_parser import ParsedPdfDocument
+from .document_parsers import ParsedDocument
 from .text_chunker import chunk_pages
 
 
@@ -69,7 +69,7 @@ def _write_jsonl(path: Path, rows: list[dict[str, object]]) -> None:
 
 
 def ingest_parsed_document(
-    parsed_doc: ParsedPdfDocument,
+    parsed_doc: ParsedDocument,
     source_pdf_path: Path,
     db_path: Path | None = None,
     data_dir: Path | None = None,

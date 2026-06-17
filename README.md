@@ -7,8 +7,8 @@
 当前仓库不是“纯规划阶段”，也不是“通用文档问答工具”。截至 `e473665`，已经跑通一条真实的最小学习闭环骨架：
 
 ```text
-单个文本型 PDF 上传
-→ 提取逐页文本并切 chunks
+单个文本型 PDF / Markdown / PPTX 上传
+→ 提取文本并切 chunks
 → 生成 LearningUnit
 → 生成 Question
 → 用户提交 AnswerAttempt
@@ -17,8 +17,9 @@
 
 当前实现重点：
 
-- 只支持单个文本型 PDF
-- 已保存 PDF chunks
+- 支持单个文本型 PDF、Markdown（.md / .markdown）、PPTX（.pptx）上传
+- 不支持旧版 .ppt、OCR、LibreOffice、向量检索、FSRS、知识图谱
+- 已保存文档 chunks
 - 已落地 `LearningUnit` / `Question` / `AnswerAttempt` / `WeaknessItem`
 - `source_refs` 真实包含 `chunkId` / `page` / `excerpt`
 - 已补齐 `GET /api/documents` 与 `GET /api/documents/{documentId}` metadata API
@@ -69,8 +70,9 @@ PDF 文本
 - 检查题生成不是 LLM 版本
 - 答案判定不是 LLM 版本
 - 学习工作台 UI 还未完全重构为“训练流程优先”
-- OCR / TXT / Markdown / 多文档不在当前版本范围
+- OCR / TXT / 多文档不在当前版本范围
 - 复杂文档解析和向量检索当前不接入
+- 旧版 .ppt 不支持，需转换为 .pptx
 
 ## 项目定位
 
@@ -161,10 +163,14 @@ PDF 文本
 - DeepSeek 产品链路
 - 通用 LLM 编排
 - OCR
+- 旧版 .ppt / LibreOffice 转换
 - RAG-Anything
 - turbovec
 - MinerU
 - Docling
+- 向量检索
+- FSRS
+- 知识图谱
 
 ## 本地运行端口
 

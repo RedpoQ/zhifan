@@ -2,7 +2,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 
-from .pdf_parser import ParsedPdfPage
+from .document_parsers import ParsedPage
 
 
 @dataclass(slots=True)
@@ -21,7 +21,7 @@ def _normalize_page_text(text: str) -> str:
     return "\n".join(non_empty_lines).strip()
 
 
-def _build_text_stream(pages: list[ParsedPdfPage]) -> tuple[str, list[tuple[int, int, int]]]:
+def _build_text_stream(pages: list[ParsedPage]) -> tuple[str, list[tuple[int, int, int]]]:
     combined_parts: list[str] = []
     page_ranges: list[tuple[int, int, int]] = []
     cursor = 0
@@ -56,7 +56,7 @@ def _resolve_page_number(
 
 
 def chunk_pages(
-    pages: list[ParsedPdfPage],
+    pages: list[ParsedPage],
     chunk_size: int = 1000,
     chunk_overlap: int = 150,
 ) -> list[TextChunk]:
