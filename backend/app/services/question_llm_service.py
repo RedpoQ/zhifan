@@ -1,0 +1,259 @@
+"""LLM question generation service.
+
+Service-level only:
+1. Build prompt from learning unit metadata
+2. Build context from provided chunks
+3. Call injected LLMClient
+4. Parse JSON defensively
+5. Return normalized candidates + status
+
+This module does NOT write DB rows, does NOT change API contracts,
+and does NOT replace the existing rule-based question service.
+"""
+
+from __future__ import annotations
+
+import json
+from dataclasses import dataclass
+
+from app.services.llm_client import LLMClient, LLMClientError, NotConfiguredLLMClient
+
+ALLOWED_QUESTION_TYPES = {
+    "concept_recall",
+    "understanding",
+    "application",
+    "judgement",
+    "multiple_choice",
+}
+DEFAULT_QUESTION_TYPE = "concept_recall"
+DEFAULT_MAX_QUESTIONS = 3
+
+
+@dataclass(frozen=True, slots=True)
+class LLMContextChunk:
+    chunk_id: str
+    page: int
+    content: str
+
+
+@dataclass(frozen=True, slots=True)
+class LLMQuestionCandidate:
+    question: str
+    answer: str
+    question_type: str
+    source_refs: list[dict]
+
+
+@dataclass(frozen=True, slots=True)
+class QuestionLLMResult:
+    candidates: list[LLMQuestionCandidate]
+    status: str  # "generated" | "no_context" | "llm_failed" | "parse_failed"
+    error_message: str | None = None
+
+
+def _normalize_question_type(raw_value: object) -> str:
+    value = str(raw_value or "").strip().lower()
+    if value in ALLOWED_QUESTION_TYPES:
+        return value
+    return DEFAULT_QUESTION_TYPE
+
+
+def _normalize_source_refs(
+    raw_refs: object,
+    fallback_source_refs: list[dict],
+) -> list[dict]:
+    if not isinstance(raw_refs, list):
+        return fallback_source_refs
+
+    normalized: list[dict] = []
+    for ref in raw_refs:
+        if not isinstance(ref, dict):
+            continue
+
+        chunk_id = str(ref.get("chunkId") or "").strip()
+        excerpt = str(ref.get("excerpt") or "").strip()
+        page = ref.get("page")
+
+        if not chunk_id or not excerpt:
+            continue
+        if not isinstance(page, int):
+            continue
+
+        normalized.append(
+            {
+                "page": page,
+                "excerpt": excerpt,
+                "chunkId": chunk_id,
+            }
+        )
+
+    return normalized or fallback_source_refs
+
+
+def _build_prompt(
+    *,
+    learning_unit_title: str,
+    learning_unit_summary: str,
+    key_points: list[str],
+    difficulties: list[str],
+    max_questions: int,
+) -> str:
+    key_points_text = "\n".join(f"- {point}" for point in key_points) or "- 无"
+    difficulties_text = (
+        "\n".join(f"- {item}" for item in difficulties) or "- 无"
+    )
+
+    return (
+        "请基于给定学习资料生成检查题。\n"
+        "必须只输出 JSON，不要输出额外解释。\n"
+        "返回格式：\n"
+        "{\n"
+        '  "questions": [\n'
+        "    {\n"
+        '      "question": "...",\n'
+        '      "answer": "...",\n'
+        '      "question_type": "concept_recall",\n'
+        '      "source_refs": []\n'
+        "    }\n"
+        "  ]\n"
+        "}\n\n"
+        "约束：\n"
+        f"- 最多生成 {max_questions} 道题\n"
+        "- question 和 answer 必须非空\n"
+        "- question_type 只能使用：concept_recall / understanding / application / judgement / multiple_choice\n"
+        "- source_refs 可为空数组\n"
+        "- 不要使用资料之外的知识\n\n"
+        f"学习单元标题：{learning_unit_title}\n"
+        f"学习单元摘要：{learning_unit_summary}\n\n"
+        "核心要点：\n"
+        f"{key_points_text}\n\n"
+        "可能难点：\n"
+        f"{difficulties_text}"
+    )
+
+
+def _build_context(chunks: list[LLMContextChunk]) -> str:
+    parts: list[str] = []
+    for chunk in chunks:
+        parts.append(
+            f"[chunk_id: {chunk.chunk_id} | page: {chunk.page}]\n{chunk.content}"
+        )
+    return "\n\n".join(parts)
+
+
+def _parse_candidates(
+    raw_content: str,
+    *,
+    fallback_source_refs: list[dict],
+) -> list[LLMQuestionCandidate]:
+    data = json.loads(raw_content)
+    if not isinstance(data, dict):
+        raise ValueError("LLM 返回 JSON 顶层不是 object。")
+
+    questions = data.get("questions")
+    if questions is None:
+        raise ValueError("LLM 返回缺少 questions 字段。")
+    if not isinstance(questions, list):
+        raise ValueError("LLM 返回的 questions 不是 list。")
+
+    candidates: list[LLMQuestionCandidate] = []
+    for item in questions:
+        if not isinstance(item, dict):
+            continue
+
+        question = str(item.get("question") or "").strip()
+        answer = str(item.get("answer") or "").strip()
+        if not question or not answer:
+            continue
+
+        candidates.append(
+            LLMQuestionCandidate(
+                question=question,
+                answer=answer,
+                question_type=_normalize_question_type(item.get("question_type")),
+                source_refs=_normalize_source_refs(
+                    item.get("source_refs"),
+                    fallback_source_refs,
+                ),
+            )
+        )
+
+    return candidates
+
+
+def generate_question_candidates_with_llm(
+    *,
+    learning_unit_title: str,
+    learning_unit_summary: str,
+    key_points: list[str],
+    difficulties: list[str],
+    chunks: list[LLMContextChunk],
+    source_refs: list[dict],
+    llm_client: LLMClient | None = None,
+    max_questions: int = DEFAULT_MAX_QUESTIONS,
+) -> QuestionLLMResult:
+    """Generate question candidates via LLM.
+
+    Returns structured status instead of leaking unhandled exceptions.
+    """
+    non_empty_chunks = [chunk for chunk in chunks if chunk.content.strip()]
+    if not non_empty_chunks:
+        return QuestionLLMResult(
+            candidates=[],
+            status="no_context",
+            error_message="没有可用于生成题目的上下文内容。",
+        )
+
+    prompt = _build_prompt(
+        learning_unit_title=learning_unit_title,
+        learning_unit_summary=learning_unit_summary,
+        key_points=key_points,
+        difficulties=difficulties,
+        max_questions=max_questions,
+    )
+    context = _build_context(non_empty_chunks)
+    client = llm_client if llm_client is not None else NotConfiguredLLMClient()
+
+    try:
+        raw_content = client.answer_with_context(
+            question=prompt,
+            context=context,
+        )
+    except LLMClientError as exc:
+        return QuestionLLMResult(
+            candidates=[],
+            status="llm_failed",
+            error_message=str(exc),
+        )
+
+    if not raw_content.strip():
+        return QuestionLLMResult(
+            candidates=[],
+            status="parse_failed",
+            error_message="LLM 返回空内容。",
+        )
+
+    try:
+        candidates = _parse_candidates(
+            raw_content,
+            fallback_source_refs=source_refs,
+        )
+    except (json.JSONDecodeError, ValueError) as exc:
+        return QuestionLLMResult(
+            candidates=[],
+            status="parse_failed",
+            error_message=str(exc),
+        )
+
+    if not candidates:
+        return QuestionLLMResult(
+            candidates=[],
+            status="parse_failed",
+            error_message="LLM 返回中没有可用题目。",
+        )
+
+    return QuestionLLMResult(
+        candidates=candidates,
+        status="generated",
+        error_message=None,
+    )

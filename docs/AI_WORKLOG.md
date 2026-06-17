@@ -968,3 +968,31 @@ Scope 可组合使用：
 - Risks / Follow-up:
   - the original failure root cause was confirmed as test isolation, not a bad CORS allowlist
   - if later someone wants CORS coverage specifically on `/api/documents`, that test should initialize the DB schema explicitly instead of relying on implicit startup state
+
+## 2026-06-17 — codex — backend/tests/docs: add minimal QuestionLLMService boundary
+
+- Scope: `backend`, `tests`, `docs`
+- Files changed:
+  - `backend/app/services/question_llm_service.py`
+  - `backend/app/services/__init__.py`
+  - `backend/tests/test_question_llm_service.py`
+  - `docs/AI_WORKLOG.md`
+  - `docs/CHANGELOG_DEV.md`
+- Behavior changed:
+  - added a service-level `QuestionLLMService` boundary that accepts learning unit metadata plus context chunks, builds a JSON-only prompt, calls an injected `LLMClient`, parses responses defensively, and returns normalized question candidates with explicit status values
+  - the new service does not write DB rows, does not change APIs, and does not replace the existing rule-based `question_service`
+  - failures are mapped to `no_context`, `llm_failed`, or `parse_failed`, which keeps rule fallback possible for later integration without breaking the current learning path
+- Docs updated:
+  - appended this worklog entry
+  - appended TASK 065 in `docs/CHANGELOG_DEV.md`
+- Validation:
+  - ran `Get-Location` → `D:\zhifan-wt\llm`
+  - ran `git branch --show-current` → `feat/llm-learning-generation`
+  - ran `git status --short` → clean before edits
+  - ran `cd D:\zhifan-wt\llm\backend && D:\zhifan\backend\.venv\Scripts\python.exe -m pytest tests/test_question_llm_service.py -q` → `17 passed`
+  - ran `cd D:\zhifan-wt\llm\backend && D:\zhifan\backend\.venv\Scripts\python.exe -m pytest tests/test_llm_client.py tests/test_question_answering.py tests/test_documents_ask_api.py -q` → `56 passed, 3 warnings`
+  - ran `cd D:\zhifan-wt\llm\backend && D:\zhifan\backend\.venv\Scripts\python.exe -m pytest` → `228 passed, 3 warnings`
+- Risks / Follow-up:
+  - this round is intentionally service-level only; no API wiring or DB persistence path has been added
+  - later integration should keep the current rule-based question generation as the safe fallback instead of replacing it outright
+  - no real DeepSeek call was made; all tests use fake/mock clients or `NotConfiguredLLMClient`

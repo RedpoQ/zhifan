@@ -28,6 +28,12 @@ from .llm_client import (
 from .local_retrieval import ChunkSearchResult, search_chunks
 from .pdf_parser import ParsedPdfDocument, ParsedPdfPage, PdfParserError, parse_pdf
 from .question_answering import Citation, DocumentAnswer, ask_document_question
+from .question_llm_service import (
+    LLMContextChunk,
+    LLMQuestionCandidate,
+    QuestionLLMResult,
+    generate_question_candidates_with_llm,
+)
 from .question_service import (
     GeneratedQuestion,
     generate_questions_for_learning_unit,
@@ -47,7 +53,9 @@ __all__ = [
     "IngestedDocument",
     "LLMClient",
     "LLMClientError",
+    "LLMContextChunk",
     "LLMConfigurationError",
+    "LLMQuestionCandidate",
     "LLMRequestError",
     "LLMResponseError",
     "NotConfiguredLLMClient",
@@ -57,10 +65,12 @@ __all__ = [
     "ParsedPdfDocument",
     "ParsedPdfPage",
     "PdfParserError",
+    "QuestionLLMResult",
     "TextChunk",
     "ask_document_question",
     "chunk_pages",
     "generate_learning_units_for_document",
+    "generate_question_candidates_with_llm",
     "generate_questions_for_learning_unit",
     "get_parser",
     "ingest_parsed_document",

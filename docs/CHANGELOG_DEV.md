@@ -963,3 +963,37 @@
   - `cd D:\zhifan-wt\llm\backend && D:\zhifan\backend\.venv\Scripts\python.exe -m pytest tests/test_cors.py -q` → `3 passed, 3 warnings`
   - `cd D:\zhifan-wt\llm\backend && D:\zhifan\backend\.venv\Scripts\python.exe -m pytest tests/test_llm_client.py tests/test_question_answering.py tests/test_documents_ask_api.py -q` → `56 passed, 3 warnings`
   - `cd D:\zhifan-wt\llm\backend && D:\zhifan\backend\.venv\Scripts\python.exe -m pytest` → `211 passed, 3 warnings`
+
+### TASK 065
+
+- 新增最小可用 `QuestionLLMService`，保持 service-level only
+- 新增 `backend/app/services/question_llm_service.py`：
+  - 输入 learning unit 标题、摘要、要点、难点、context chunks、source refs
+  - 构造 JSON-only prompt
+  - 调用注入的 `LLMClient`
+  - 防御式解析 JSON
+  - 输出规范化 `LLMQuestionCandidate`
+  - 统一返回 `QuestionLLMResult`
+  - 状态仅包含：`generated` / `no_context` / `llm_failed` / `parse_failed`
+- 更新 `backend/app/services/__init__.py`：
+  - 导出 `LLMContextChunk`、`LLMQuestionCandidate`、`QuestionLLMResult`、`generate_question_candidates_with_llm`
+- 新增 `backend/tests/test_question_llm_service.py`：
+  - 覆盖合法 JSON、多个题目、prompt/context 注入、空内容、malformed JSON、`questions` 缺失、`questions` 非 list
+  - 覆盖单条坏题跳过、未知 `question_type` 回退默认值、`source_refs` fallback
+  - 覆盖 `LLMRequestError`、`LLMResponseError`、`LLMClientError`、`NotConfiguredLLMClient`
+  - 覆盖空 chunks `no_context`
+  - 明确本轮仅做 service-level，不接 API、不替换规则法生成链路
+- 本次未改：
+  - `frontend/`
+  - 数据库 schema
+  - API 契约
+  - 上传 / 导入 / retrieval / Answer / Weakness 逻辑
+  - 规则法 `question_service` 主链路
+  - 真实 DeepSeek 调用
+- 更新文档：
+  - `docs/AI_WORKLOG.md`
+  - `docs/CHANGELOG_DEV.md`
+- 验证：
+  - `cd D:\zhifan-wt\llm\backend && D:\zhifan\backend\.venv\Scripts\python.exe -m pytest tests/test_question_llm_service.py -q` → `17 passed`
+  - `cd D:\zhifan-wt\llm\backend && D:\zhifan\backend\.venv\Scripts\python.exe -m pytest tests/test_llm_client.py tests/test_question_answering.py tests/test_documents_ask_api.py -q` → `56 passed, 3 warnings`
+  - `cd D:\zhifan-wt\llm\backend && D:\zhifan\backend\.venv\Scripts\python.exe -m pytest` → `228 passed, 3 warnings`
