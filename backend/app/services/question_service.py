@@ -259,7 +259,8 @@ def _generate_questions_for_learning_unit_result(
     """生成题目并返回内部策略 metadata。"""
     resolved_db_path = Path(db_path)
 
-    with get_connection(resolved_db_path) as conn:
+    conn = get_connection(resolved_db_path)
+    try:
         unit_row = get_learning_unit(conn, learning_unit_id)
         if unit_row is None:
             return QuestionGenerationResult(questions=[], strategy="fallback_rule_only")
@@ -297,6 +298,8 @@ def _generate_questions_for_learning_unit_result(
             strategy=llm_generated.strategy,
             llm_status=llm_generated.llm_status,
         )
+    finally:
+        conn.close()
 
     return QuestionGenerationResult(questions=[], strategy="fallback_rule_only")
 

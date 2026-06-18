@@ -45,8 +45,11 @@ def init_database(db_path: Path | None = None) -> Path:
     target_path.parent.mkdir(parents=True, exist_ok=True)
 
     schema_sql = _get_schema_path().read_text(encoding="utf-8")
-    with get_connection(target_path) as connection:
+    connection = get_connection(target_path)
+    try:
         connection.executescript(schema_sql)
         connection.commit()
+    finally:
+        connection.close()
 
     return target_path

@@ -77,7 +77,8 @@ def _seed_smoke_database(db_path: Path) -> str:
         }
     ]
 
-    with get_connection(db_path) as conn:
+    conn = get_connection(db_path)
+    try:
         insert_document(
             conn,
             id=document_id,
@@ -131,6 +132,8 @@ def _seed_smoke_database(db_path: Path) -> str:
             updated_at=timestamp,
         )
         conn.commit()
+    finally:
+        conn.close()
 
     return learning_unit_id
 
