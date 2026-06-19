@@ -192,15 +192,34 @@ def _build_source_refs(chunk_group: list[dict]) -> list[SourceRef]:
     return refs
 
 
+def _auto_chunks_per_unit(chunk_count: int) -> int:
+    """根据 chunk 数量自动计算聚合因子。
+
+    策略：
+    - chunk_count <= 20: 每个 chunk 生成一个学习单元（chunks_per_unit=1）
+    - chunk_count > 20: 将学习单元数量控制在 ~20 个（chunks_per_unit=ceil(chunk_count/20)）
+
+    目标：学习单元数量在 1-20 个之间，避免长文档被过度聚合。
+    """
+    if chunk_count <= 20:
+        return 1
+    # 向上取整，确保不超过 20 个学习单元
+    return -(-chunk_count // 20)  # ceil division without math import
+
+
 def generate_learning_units_for_document(
     document_id: str,
     *,
     db_path: Path | str,
-    chunks_per_unit: int = 3,
+    chunks_per_unit: int | None = None,
 ) -> list[GeneratedLearningUnit]:
     """为指定文档生成 learning units。
 
     规则法：按 chunk 顺序每 chunks_per_unit 个 chunk 聚合为一个学习单元。
+
+    当 chunks_per_unit 为 None 时，使用自动策略：
+    - chunk_count <= 20 → chunks_per_unit = 1
+    - chunk_count > 20 → chunks_per_unit = ceil(chunk_count / 20)
     """
     resolved_db_path = Path(db_path)
 
@@ -222,6 +241,10 @@ def generate_learning_units_for_document(
         }
         for row in chunk_rows
     ]
+
+    # 确定聚合因子
+    if chunks_per_unit is None:
+        chunks_per_unit = _auto_chunks_per_unit(len(chunks))
 
     # 按 chunks_per_unit 分组
     groups: list[list[dict]] = []
