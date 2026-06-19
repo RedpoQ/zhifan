@@ -1617,3 +1617,34 @@ Scope 可组合使用：
 - Risks / Follow-up:
   - 需要用真实 MiMo smoke 验证，建议开启 ZHIFAN_LLM_DEBUG_PAYLOAD=1 查看实际 payload
   - DeepSeek 默认行为不受影响（top_p/stream 未设时不发送 top_p，stream 默认 false）
+
+---
+
+## 2026-06-19 — claude — backend/tests/docs: stabilize json output for openai compatible llm
+
+- Executor: claude
+- Scope: backend, tests, docs
+- Task: 新增 response_format 支持 + 压缩 QuestionLLMService prompt，修复 MiMo smoke 仍 empty content 问题
+- Files modified:
+  - `backend/app/services/llm_client.py` — 新增 response_format 构造参数和 env 读取，payload debug 显示 response_format
+  - `backend/app/services/question_llm_service.py` — 压缩 _build_prompt 从 ~40 行到 ~10 行
+  - `backend/tests/test_llm_client.py` — 新增 6 个 response_format 测试
+  - `backend/tests/test_question_llm_service.py` — 新增 3 个 prompt 结构测试
+  - `docs/AI_WORKLOG.md` — appended this entry
+- Behavior changed:
+  - 新增 `ZHIFAN_LLM_RESPONSE_FORMAT=json_object` 环境变量：设置时 payload 包含 `response_format: {"type": "json_object"}`
+  - `_build_prompt` 从中文长篇指令压缩为英文短约束：
+    - 明确 "Return only valid JSON. No Markdown. No explanation."
+    - 明确顶层对象格式 {"questions":[...]}
+    - 只保留 title/summary/key_points/difficulties 核心字段
+    - schema 内联在一行，减少 token 消耗
+  - payload debug 新增 `has_response_format` 和 `response_format.type` 输出
+- Docs updated:
+  - appended this worklog entry
+- Validation:
+  - `cd D:\zhifan-wt\llm\backend && D:\zhifan\backend\.venv\Scripts\python.exe -m pytest` → 332 passed, 3 warnings
+  - `cd D:\zhifan-wt\llm\frontend && npm run lint` → passed
+  - `cd D:\zhifan-wt\llm\frontend && npm run build` → passed
+- Risks / Follow-up:
+  - 需要用真实 MiMo smoke 验证，prompt 压缩 + response_format=json_object 应显著减少 token 消耗
+  - DeepSeek 默认行为不受影响（response_format 未设时不发送）

@@ -405,3 +405,74 @@ def test_service_uses_fake_client_without_real_deepseek_call() -> None:
 
     assert result.status == "generated"
     assert len(client.calls) == 1
+
+
+def test_prompt_does_not_contain_markdown_fence_requirement() -> None:
+    """prompt 不要求 Markdown code fence，避免 MiMo 输出被包裹。"""
+    client = FakeLLMClient(
+        json.dumps(
+            {
+                "questions": [
+                    {
+                        "question": "Q",
+                        "answer": "A",
+                        "question_type": "concept_recall",
+                    }
+                ]
+            },
+            ensure_ascii=False,
+        )
+    )
+
+    _run_service(client)
+
+    prompt, _ = client.calls[0]
+    # 不应出现要求 Markdown 包裹的指令
+    assert "```" not in prompt
+    assert "Markdown" not in prompt or "No Markdown" in prompt
+
+
+def test_prompt_explicitly_requests_top_level_questions_object() -> None:
+    """prompt 明确要求顶层对象是 {"questions":[...]}。"""
+    client = FakeLLMClient(
+        json.dumps(
+            {
+                "questions": [
+                    {
+                        "question": "Q",
+                        "answer": "A",
+                        "question_type": "concept_recall",
+                    }
+                ]
+            },
+            ensure_ascii=False,
+        )
+    )
+
+    _run_service(client)
+
+    prompt, _ = client.calls[0]
+    assert '{"questions":' in prompt or '{"questions":[' in prompt
+
+
+def test_prompt_requests_only_json_output() -> None:
+    """prompt 要求只输出 JSON，无额外解释。"""
+    client = FakeLLMClient(
+        json.dumps(
+            {
+                "questions": [
+                    {
+                        "question": "Q",
+                        "answer": "A",
+                        "question_type": "concept_recall",
+                    }
+                ]
+            },
+            ensure_ascii=False,
+        )
+    )
+
+    _run_service(client)
+
+    prompt, _ = client.calls[0]
+    assert "valid JSON" in prompt or "JSON" in prompt

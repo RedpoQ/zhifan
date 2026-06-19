@@ -311,6 +311,7 @@ class TestZhifanLlmFallback:
             "ZHIFAN_LLM_TOP_P",
             "ZHIFAN_LLM_STREAM",
             "ZHIFAN_LLM_DEBUG_PAYLOAD",
+            "ZHIFAN_LLM_RESPONSE_FORMAT",
         ):
             monkeypatch.delenv(name, raising=False)
 
@@ -1180,3 +1181,107 @@ class TestDebugPayload:
 
         captured = capsys.readouterr().out
         assert "llm_payload_debug" not in captured
+
+
+# ---------------------------------------------------------------------------
+# response_format 测试
+# ---------------------------------------------------------------------------
+
+
+class TestResponseFormat:
+    """response_format 参数测试。"""
+
+    def _clear_rf_env(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        monkeypatch.delenv("ZHIFAN_LLM_RESPONSE_FORMAT", raising=False)
+
+    def test_response_format_in_payload_when_set(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        captured: dict[str, Any] = {}
+
+        class _CaptureClient:
+            def __init__(self, **kwargs: Any) -> None:
+                pass
+
+            def post(self, url: str, **kwargs: Any) -> httpx.Response:
+                captured["json"] = kwargs.get("json", {})
+                return _ok_response()
+
+        monkeypatch.setattr(
+            "app.services.llm_client.httpx.Client", _CaptureClient
+        )
+        client = DeepSeekClient(
+            api_key="sk-test", response_format="json_object"
+        )
+        client.answer_with_context(question="Q", context="C")
+
+        assert captured["json"]["response_format"] == {"type": "json_object"}
+
+    def test_response_format_not_in_payload_when_none(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        captured: dict[str, Any] = {}
+
+        class _CaptureClient:
+            def __init__(self, **kwargs: Any) -> None:
+                pass
+
+            def post(self, url: str, **kwargs: Any) -> httpx.Response:
+                captured["json"] = kwargs.get("json", {})
+                return _ok_response()
+
+        monkeypatch.setattr(
+            "app.services.llm_client.httpx.Client", _CaptureClient
+        )
+        client = DeepSeekClient(api_key="sk-test")
+        client.answer_with_context(question="Q", context="C")
+
+        assert "response_format" not in captured["json"]
+
+    def test_from_env_reads_response_format_json_object(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        monkeypatch.setenv("DEEPSEEK_API_KEY", "sk-test")
+        self._clear_rf_env(monkeypatch)
+        monkeypatch.setenv("ZHIFAN_LLM_RESPONSE_FORMAT", "json_object")
+
+        client = DeepSeekClient.from_env()
+        assert client._response_format == "json_object"
+
+    def test_from_env_response_format_none_when_not_set(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        monkeypatch.setenv("DEEPSEEK_API_KEY", "sk-test")
+        self._clear_rf_env(monkeypatch)
+
+        client = DeepSeekClient.from_env()
+        assert client._response_format is None
+
+    def test_from_env_invalid_response_format_raises(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        monkeypatch.setenv("DEEPSEEK_API_KEY", "sk-test")
+        self._clear_rf_env(monkeypatch)
+        monkeypatch.setenv("ZHIFAN_LLM_RESPONSE_FORMAT", "xml")
+
+        with pytest.raises(
+            LLMConfigurationError, match="ZHIFAN_LLM_RESPONSE_FORMAT"
+        ):
+            DeepSeekClient.from_env()
+
+    def test_debug_payload_shows_response_format(
+        self, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture
+    ) -> None:
+        monkeypatch.setenv("ZHIFAN_LLM_DEBUG_PAYLOAD", "1")
+        monkeypatch.setattr(
+            "app.services.llm_client.httpx.Client",
+            lambda **kw: _FakeClient(_ok_response(), **kw),
+        )
+        client = DeepSeekClient(
+            api_key="sk-test", response_format="json_object"
+        )
+        client.answer_with_context(question="Q", context="C")
+
+        captured = capsys.readouterr().out
+        assert "has_response_format: True" in captured
+        assert "response_format.type: json_object" in captured

@@ -88,6 +88,7 @@ _DEFAULT_MAX_TOKENS = 1200
 _DEFAULT_TEMPERATURE = 0.2
 _DISABLED_LLM_VALUES = {"0", "false", "off", "no"}
 _VALID_THINKING_VALUES = {"disabled", "enabled", "auto"}
+_VALID_RESPONSE_FORMATS = {"json_object"}
 
 _SYSTEM_MESSAGE = (
     "你是一个基于资料片段回答问题的学习助手。"
@@ -212,6 +213,14 @@ def _sanitize_payload_for_debug(payload: dict) -> str:
     else:
         lines.append(f"  thinking.type: <missing>")
 
+    has_rf = "response_format" in payload
+    lines.append(f"  has_response_format: {has_rf}")
+    rf = payload.get("response_format")
+    if isinstance(rf, dict):
+        lines.append(f"  response_format.type: {rf.get('type', '<missing>')}")
+    else:
+        lines.append(f"  response_format.type: <missing>")
+
     return "\n".join(lines)
 
 
@@ -231,6 +240,7 @@ class DeepSeekClient:
         thinking: str | None = None,
         top_p: float | None = None,
         stream: bool | None = None,
+        response_format: str | None = None,
     ) -> None:
         if not api_key or not api_key.strip():
             raise LLMConfigurationError("DeepSeek API Key 不能为空。")
@@ -245,6 +255,7 @@ class DeepSeekClient:
         self._thinking = thinking
         self._top_p = top_p
         self._stream = stream
+        self._response_format = response_format
 
     # ------------------------------------------------------------------
     # from_env
@@ -318,6 +329,19 @@ class DeepSeekClient:
                     "环境变量 ZHIFAN_LLM_STREAM 非法。允许值：true / false / 1 / 0"
                 )
 
+        # response_format: 只在显式配置时发送
+        response_format_raw = os.environ.get(
+            "ZHIFAN_LLM_RESPONSE_FORMAT", ""
+        ).strip().lower()
+        response_format: str | None = None
+        if response_format_raw:
+            if response_format_raw not in _VALID_RESPONSE_FORMATS:
+                raise LLMConfigurationError(
+                    f"环境变量 ZHIFAN_LLM_RESPONSE_FORMAT 非法。"
+                    f"允许值：{', '.join(sorted(_VALID_RESPONSE_FORMATS))}"
+                )
+            response_format = response_format_raw
+
         return cls(
             api_key=api_key,
             base_url=env_with_fallback(
@@ -341,6 +365,7 @@ class DeepSeekClient:
             thinking=thinking,
             top_p=top_p,
             stream=stream,
+            response_format=response_format,
         )
 
     # ------------------------------------------------------------------
@@ -394,6 +419,10 @@ class DeepSeekClient:
         # top_p: 仅在显式配置时发送（MiMo / OpenAI-compatible）
         if self._top_p is not None:
             payload["top_p"] = self._top_p
+
+        # response_format: 仅在显式配置时发送（MiMo / OpenAI-compatible）
+        if self._response_format is not None:
+            payload["response_format"] = {"type": self._response_format}
 
         # debug payload 摘要（不泄露 key / messages）
         if _is_debug_payload_enabled():

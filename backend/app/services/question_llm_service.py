@@ -86,46 +86,20 @@ def _build_prompt(
     difficulties: list[str],
     max_questions: int,
 ) -> str:
-    key_points_text = "\n".join(f"- {point}" for point in key_points) or "- 无"
-    difficulties_text = (
-        "\n".join(f"- {item}" for item in difficulties) or "- 无"
-    )
-
-    diversity_hint = ""
-    if max_questions >= 3:
-        diversity_hint = (
-            "- 当生成 3 道及以上题目时，尽量覆盖不同题型"
-            "（如 concept_recall、understanding、application 或 judgment）"
-            "，避免全部为同一类型\n"
-        )
+    key_points_text = "; ".join(key_points) or "无"
+    difficulties_text = "; ".join(difficulties) or "无"
 
     return (
-        "请基于给定学习资料生成检查题。\n"
-        "必须只输出 JSON，不要输出额外解释。\n"
-        "返回格式：\n"
-        "{\n"
-        '  "questions": [\n'
-        "    {\n"
-        '      "question": "...",\n'
-        '      "answer": "...",\n'
-        '      "question_type": "concept_recall",\n'
-        '      "source_refs": []\n'
-        "    }\n"
-        "  ]\n"
-        "}\n\n"
-        "约束：\n"
-        f"- 最多生成 {max_questions} 道题\n"
-        "- question 和 answer 必须非空\n"
-        "- question_type 只能使用：concept_recall / understanding / application / judgment / single_choice\n"
-        "- source_refs 可为空数组\n"
-        "- 不要使用资料之外的知识\n"
-        f"{diversity_hint}\n"
-        f"学习单元标题：{learning_unit_title}\n"
-        f"学习单元摘要：{learning_unit_summary}\n\n"
-        "核心要点：\n"
-        f"{key_points_text}\n\n"
-        "可能难点：\n"
-        f"{difficulties_text}"
+        f"Generate up to {max_questions} quiz questions.\n"
+        "Return only valid JSON. No Markdown. No explanation.\n"
+        "Top-level object: {\"questions\":[...]}\n"
+        "Each item: {\"question\":\"string\",\"answer\":\"string\","
+        "\"question_type\":\"concept_recall|understanding|application|judgment|single_choice\","
+        "\"source_refs\":[{\"page\":int,\"excerpt\":\"string\",\"chunkId\":\"string\"}]}\n"
+        f"Title: {learning_unit_title}\n"
+        f"Summary: {learning_unit_summary}\n"
+        f"Key points: {key_points_text}\n"
+        f"Difficulties: {difficulties_text}"
     )
 
 
