@@ -15,6 +15,7 @@ from app.services.llm_client import (
     DeepSeekClient,
     LLMClientError,
     create_llm_client_from_env,
+    env_with_fallback,
     is_llm_enabled_from_env,
     LLMConfigurationError,
     LLMRequestError,
@@ -121,6 +122,12 @@ class TestFromEnv:
         monkeypatch.delenv("DEEPSEEK_TIMEOUT_SECONDS", raising=False)
         monkeypatch.delenv("DEEPSEEK_MAX_TOKENS", raising=False)
         monkeypatch.delenv("DEEPSEEK_TEMPERATURE", raising=False)
+        monkeypatch.delenv("ZHIFAN_LLM_API_KEY", raising=False)
+        monkeypatch.delenv("ZHIFAN_LLM_BASE_URL", raising=False)
+        monkeypatch.delenv("ZHIFAN_LLM_MODEL", raising=False)
+        monkeypatch.delenv("ZHIFAN_LLM_TIMEOUT_SECONDS", raising=False)
+        monkeypatch.delenv("ZHIFAN_LLM_MAX_TOKENS", raising=False)
+        monkeypatch.delenv("ZHIFAN_LLM_TEMPERATURE", raising=False)
 
         client = DeepSeekClient.from_env()
         assert client._api_key == "sk-test"
@@ -185,6 +192,196 @@ class TestFromEnv:
 
         with pytest.raises(LLMConfigurationError, match=var_name):
             DeepSeekClient.from_env()
+
+
+class TestEnvWithFallback:
+    """env_with_fallback 辅助函数测试。"""
+
+    def test_returns_first_non_empty(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        monkeypatch.setenv("VAR_A", "alpha")
+        monkeypatch.setenv("VAR_B", "beta")
+        assert env_with_fallback("VAR_A", "VAR_B") == "alpha"
+
+    def test_skips_empty_and_falls_back(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        monkeypatch.delenv("VAR_A", raising=False)
+        monkeypatch.setenv("VAR_B", "beta")
+        assert env_with_fallback("VAR_A", "VAR_B") == "beta"
+
+    def test_returns_default_when_all_missing(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        monkeypatch.delenv("VAR_A", raising=False)
+        monkeypatch.delenv("VAR_B", raising=False)
+        assert env_with_fallback("VAR_A", "VAR_B", default="fallback") == "fallback"
+
+    def test_skips_whitespace_only(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        monkeypatch.setenv("VAR_A", "   ")
+        monkeypatch.setenv("VAR_B", "beta")
+        assert env_with_fallback("VAR_A", "VAR_B") == "beta"
+
+
+class TestZhifanLlmFallback:
+    """ZHIFAN_LLM_* 环境变量回退测试。"""
+
+    def test_from_env_uses_zhifan_api_key_when_deepseek_missing(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        monkeypatch.delenv("DEEPSEEK_API_KEY", raising=False)
+        monkeypatch.setenv("ZHIFAN_LLM_API_KEY", "sk-zhifan")
+        monkeypatch.delenv("DEEPSEEK_BASE_URL", raising=False)
+        monkeypatch.delenv("ZHIFAN_LLM_BASE_URL", raising=False)
+        monkeypatch.delenv("DEEPSEEK_MODEL", raising=False)
+        monkeypatch.delenv("ZHIFAN_LLM_MODEL", raising=False)
+
+        client = DeepSeekClient.from_env()
+        assert client._api_key == "sk-zhifan"
+
+    def test_from_env_uses_zhifan_base_url_when_deepseek_missing(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        monkeypatch.setenv("DEEPSEEK_API_KEY", "sk-test")
+        monkeypatch.delenv("DEEPSEEK_BASE_URL", raising=False)
+        monkeypatch.setenv("ZHIFAN_LLM_BASE_URL", "https://mimo.example.com/v1")
+
+        client = DeepSeekClient.from_env()
+        assert client._base_url == "https://mimo.example.com/v1"
+
+    def test_from_env_uses_zhifan_model_when_deepseek_missing(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        monkeypatch.setenv("DEEPSEEK_API_KEY", "sk-test")
+        monkeypatch.delenv("DEEPSEEK_MODEL", raising=False)
+        monkeypatch.setenv("ZHIFAN_LLM_MODEL", "mimo-7b")
+
+        client = DeepSeekClient.from_env()
+        assert client._model == "mimo-7b"
+
+    def test_from_env_deepseek_takes_priority_over_zhifan(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        monkeypatch.setenv("DEEPSEEK_API_KEY", "sk-deepseek")
+        monkeypatch.setenv("ZHIFAN_LLM_API_KEY", "sk-zhifan")
+        monkeypatch.setenv("DEEPSEEK_BASE_URL", "https://deepseek.api.com")
+        monkeypatch.setenv("ZHIFAN_LLM_BASE_URL", "https://zhifan.api.com")
+        monkeypatch.setenv("DEEPSEEK_MODEL", "deepseek-model")
+        monkeypatch.setenv("ZHIFAN_LLM_MODEL", "zhifan-model")
+
+        client = DeepSeekClient.from_env()
+        assert client._api_key == "sk-deepseek"
+        assert client._base_url == "https://deepseek.api.com"
+        assert client._model == "deepseek-model"
+
+    def test_from_env_raises_when_both_missing(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        monkeypatch.delenv("DEEPSEEK_API_KEY", raising=False)
+        monkeypatch.delenv("ZHIFAN_LLM_API_KEY", raising=False)
+        with pytest.raises(LLMConfigurationError, match="ZHIFAN_LLM_API_KEY"):
+            DeepSeekClient.from_env()
+
+    def test_create_client_from_env_uses_zhifan_key(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        monkeypatch.delenv("DEEPSEEK_API_KEY", raising=False)
+        monkeypatch.setenv("ZHIFAN_LLM_API_KEY", "sk-zhifan")
+
+        availability = create_llm_client_from_env()
+        assert availability.status == "configured"
+        assert isinstance(availability.client, DeepSeekClient)
+
+    def test_create_client_from_env_missing_both_returns_not_configured(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        monkeypatch.delenv("DEEPSEEK_API_KEY", raising=False)
+        monkeypatch.delenv("ZHIFAN_LLM_API_KEY", raising=False)
+
+        availability = create_llm_client_from_env()
+        assert availability.status == "missing_api_key"
+        assert isinstance(availability.client, NotConfiguredLLMClient)
+
+    def _clear_all_numeric_env(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        """清除所有数字型环境变量，避免跨测试污染。"""
+        for name in (
+            "DEEPSEEK_TIMEOUT_SECONDS",
+            "DEEPSEEK_MAX_TOKENS",
+            "DEEPSEEK_TEMPERATURE",
+            "ZHIFAN_LLM_TIMEOUT_SECONDS",
+            "ZHIFAN_LLM_MAX_TOKENS",
+            "ZHIFAN_LLM_TEMPERATURE",
+        ):
+            monkeypatch.delenv(name, raising=False)
+
+    def test_from_env_uses_zhifan_timeout(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        monkeypatch.setenv("DEEPSEEK_API_KEY", "sk-test")
+        self._clear_all_numeric_env(monkeypatch)
+        monkeypatch.setenv("ZHIFAN_LLM_TIMEOUT_SECONDS", "90")
+
+        client = DeepSeekClient.from_env()
+        assert client._timeout_seconds == 90
+
+    def test_from_env_uses_zhifan_max_tokens(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        monkeypatch.setenv("DEEPSEEK_API_KEY", "sk-test")
+        self._clear_all_numeric_env(monkeypatch)
+        monkeypatch.setenv("ZHIFAN_LLM_MAX_TOKENS", "4000")
+
+        client = DeepSeekClient.from_env()
+        assert client._max_tokens == 4000
+
+    def test_from_env_uses_zhifan_temperature(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        monkeypatch.setenv("DEEPSEEK_API_KEY", "sk-test")
+        self._clear_all_numeric_env(monkeypatch)
+        monkeypatch.setenv("ZHIFAN_LLM_TEMPERATURE", "0.7")
+
+        client = DeepSeekClient.from_env()
+        assert client._temperature == pytest.approx(0.7)
+
+    def test_from_env_deepseek_timeout_priority(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        monkeypatch.setenv("DEEPSEEK_API_KEY", "sk-test")
+        self._clear_all_numeric_env(monkeypatch)
+        monkeypatch.setenv("DEEPSEEK_TIMEOUT_SECONDS", "45")
+        monkeypatch.setenv("ZHIFAN_LLM_TIMEOUT_SECONDS", "90")
+
+        client = DeepSeekClient.from_env()
+        assert client._timeout_seconds == 45
+
+    def test_from_env_deepseek_max_tokens_priority(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        monkeypatch.setenv("DEEPSEEK_API_KEY", "sk-test")
+        self._clear_all_numeric_env(monkeypatch)
+        monkeypatch.setenv("DEEPSEEK_MAX_TOKENS", "2000")
+        monkeypatch.setenv("ZHIFAN_LLM_MAX_TOKENS", "4000")
+
+        client = DeepSeekClient.from_env()
+        assert client._max_tokens == 2000
+
+    def test_from_env_deepseek_temperature_priority(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        monkeypatch.setenv("DEEPSEEK_API_KEY", "sk-test")
+        self._clear_all_numeric_env(monkeypatch)
+        monkeypatch.setenv("DEEPSEEK_TEMPERATURE", "0.3")
+        monkeypatch.setenv("ZHIFAN_LLM_TEMPERATURE", "0.7")
+
+        client = DeepSeekClient.from_env()
+        assert client._temperature == pytest.approx(0.3)
+
+    def test_from_env_numeric_defaults_when_neither_set(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        monkeypatch.setenv("DEEPSEEK_API_KEY", "sk-test")
+        self._clear_all_numeric_env(monkeypatch)
+
+        client = DeepSeekClient.from_env()
+        assert client._timeout_seconds == 30
+        assert client._max_tokens == 1200
+        assert client._temperature == pytest.approx(0.2)
 
 
 class TestLLMEnabledControl:
@@ -524,3 +721,34 @@ def test_not_configured_client_raises_llm_client_error() -> None:
         client = DeepSeekClient(api_key="sk-test")
         with pytest.raises(LLMResponseError, match="content"):
             client.answer_with_context(question="Q", context="C")
+
+
+# ---------------------------------------------------------------------------
+# 错误信息安全测试
+# ---------------------------------------------------------------------------
+
+
+class TestErrorMessagesSecurity:
+    """验证错误信息不泄露 API Key。"""
+
+    def test_config_error_does_not_leak_api_key(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        monkeypatch.delenv("DEEPSEEK_API_KEY", raising=False)
+        monkeypatch.delenv("ZHIFAN_LLM_API_KEY", raising=False)
+        with pytest.raises(LLMConfigurationError) as exc_info:
+            DeepSeekClient.from_env()
+        assert "sk-" not in str(exc_info.value)
+
+    def test_config_error_does_not_contain_key_value(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """配置错误信息只提变量名，不包含具体 key 值。"""
+        monkeypatch.delenv("DEEPSEEK_API_KEY", raising=False)
+        monkeypatch.delenv("ZHIFAN_LLM_API_KEY", raising=False)
+        with pytest.raises(LLMConfigurationError) as exc_info:
+            DeepSeekClient.from_env()
+        error_text = str(exc_info.value)
+        # 只检查变量名出现，不检查具体 key
+        assert "DEEPSEEK_API_KEY" in error_text
+        assert "ZHIFAN_LLM_API_KEY" in error_text

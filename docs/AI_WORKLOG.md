@@ -1505,3 +1505,29 @@ Scope 可组合使用：
   - `cd D:\zhifan-wt\llm\frontend && npm run build` → passed
 - Risks / Follow-up:
   - None identified; changes are UI-only, no data model or routing changes
+
+---
+
+## 2026-06-19 — claude — backend/tests/docs: support generic LLM env vars for MiMo compatibility
+
+- Executor: claude
+- Scope: backend, tests, docs
+- Task: 修复 MiMo 推理模型因 max_tokens 不足导致 content 为空、进入 fallback_parse_failed 的问题
+- Files modified:
+  - `backend/app/services/llm_client.py` — from_env() 中 timeout/max_tokens/temperature 改用 env_with_fallback 支持 ZHIFAN_LLM_* 回退
+  - `backend/scripts/smoke_llm_question_generation.py` — parse_failed 时输出诊断提示，建议增加 ZHIFAN_LLM_MAX_TOKENS
+  - `backend/tests/test_llm_client.py` — 新增 ZHIFAN_LLM_TIMEOUT_SECONDS/MAX_TOKENS/TEMPERATURE 回退测试和优先级测试
+  - `docs/AI_WORKLOG.md` — appended this entry
+- Behavior changed:
+  - from_env() 的 timeout/max_tokens/temperature 现在支持 DEEPSEEK_* → ZHIFAN_LLM_* → 默认值 的回退链
+  - 之前 api_key/base_url/model 已支持回退，但 timeout/max_tokens/temperature 只读 DEEPSEEK_*，导致 MiMo 只设 ZHIFAN_LLM_MAX_TOKENS 时被忽略（默认 1200 太小）
+  - smoke script 在 parse_failed 时输出 `parse_failed_hint: empty content with finish_reason=length; increase ZHIFAN_LLM_MAX_TOKENS`
+- Docs updated:
+  - appended this worklog entry
+- Validation:
+  - `cd D:\zhifan-wt\llm\backend && D:\zhifan\backend\.venv\Scripts\python.exe -m pytest` → 297 passed, 3 warnings
+  - `cd D:\zhifan-wt\llm\frontend && npm run lint` → passed
+  - `cd D:\zhifan-wt\llm\frontend && npm run build` → passed
+- Risks / Follow-up:
+  - 需要用户用真实 MiMo API key 运行 smoke test 验证
+  - 如果 ZHIFAN_LLM_MAX_TOKENS=4000 仍然 finish_reason=length，需要设为 8000

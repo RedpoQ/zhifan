@@ -130,6 +130,18 @@ def _parse_non_negative_float_env(var_name: str, raw_value: str) -> float:
     return value
 
 
+def env_with_fallback(*var_names: str, default: str = "") -> str:
+    """读取第一个非空的环境变量，全部缺失时返回 default。
+
+    优先级：按传入顺序依次尝试，先命中即返回。
+    """
+    for name in var_names:
+        value = os.environ.get(name, "").strip()
+        if value:
+            return value
+    return default
+
+
 def is_llm_enabled_from_env() -> bool:
     """根据环境变量判断是否允许启用 LLM。"""
     raw_value = os.environ.get("ZHIFAN_LLM_ENABLED")
@@ -153,7 +165,7 @@ def create_llm_client_from_env() -> LLMClientAvailability:
             status="disabled",
         )
 
-    api_key = os.environ.get("DEEPSEEK_API_KEY", "").strip()
+    api_key = env_with_fallback("DEEPSEEK_API_KEY", "ZHIFAN_LLM_API_KEY")
     if not api_key:
         return LLMClientAvailability(
             client=NotConfiguredLLMClient(),
@@ -201,29 +213,40 @@ class DeepSeekClient:
     def from_env(cls) -> DeepSeekClient:
         """从环境变量读取配置创建客户端。
 
+        优先读取 DEEPSEEK_*，缺失时回退到 ZHIFAN_LLM_*。
+
         Raises:
-            LLMConfigurationError: DEEPSEEK_API_KEY 缺失或为空。
+            LLMConfigurationError: API Key 缺失或为空。
         """
-        api_key = os.environ.get("DEEPSEEK_API_KEY", "").strip()
+        api_key = env_with_fallback("DEEPSEEK_API_KEY", "ZHIFAN_LLM_API_KEY")
         if not api_key:
             raise LLMConfigurationError(
-                "环境变量 DEEPSEEK_API_KEY 缺失或为空。"
+                "环境变量 DEEPSEEK_API_KEY 或 ZHIFAN_LLM_API_KEY 缺失或为空。"
             )
 
-        timeout_raw = os.environ.get(
-            "DEEPSEEK_TIMEOUT_SECONDS", str(_DEFAULT_TIMEOUT_SECONDS)
+        timeout_raw = env_with_fallback(
+            "DEEPSEEK_TIMEOUT_SECONDS", "ZHIFAN_LLM_TIMEOUT_SECONDS",
+            default=str(_DEFAULT_TIMEOUT_SECONDS),
         )
-        max_tokens_raw = os.environ.get(
-            "DEEPSEEK_MAX_TOKENS", str(_DEFAULT_MAX_TOKENS)
+        max_tokens_raw = env_with_fallback(
+            "DEEPSEEK_MAX_TOKENS", "ZHIFAN_LLM_MAX_TOKENS",
+            default=str(_DEFAULT_MAX_TOKENS),
         )
-        temperature_raw = os.environ.get(
-            "DEEPSEEK_TEMPERATURE", str(_DEFAULT_TEMPERATURE)
+        temperature_raw = env_with_fallback(
+            "DEEPSEEK_TEMPERATURE", "ZHIFAN_LLM_TEMPERATURE",
+            default=str(_DEFAULT_TEMPERATURE),
         )
 
         return cls(
             api_key=api_key,
-            base_url=os.environ.get("DEEPSEEK_BASE_URL", _DEFAULT_BASE_URL),
-            model=os.environ.get("DEEPSEEK_MODEL", _DEFAULT_MODEL),
+            base_url=env_with_fallback(
+                "DEEPSEEK_BASE_URL", "ZHIFAN_LLM_BASE_URL",
+                default=_DEFAULT_BASE_URL,
+            ),
+            model=env_with_fallback(
+                "DEEPSEEK_MODEL", "ZHIFAN_LLM_MODEL",
+                default=_DEFAULT_MODEL,
+            ),
             timeout_seconds=_parse_positive_int_env(
                 "DEEPSEEK_TIMEOUT_SECONDS", timeout_raw
             ),

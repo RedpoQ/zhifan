@@ -4,7 +4,7 @@ This script is intentionally not a pytest test and is not part of CI.
 It performs a real network call only when:
 
 1. It is run manually.
-2. DEEPSEEK_API_KEY is present in the environment.
+2. DEEPSEEK_API_KEY or ZHIFAN_LLM_API_KEY is present in the environment.
 3. --confirm-real-llm-call is passed.
 
 It never prints or writes the API key.
@@ -150,8 +150,8 @@ def main() -> int:
         print("ERROR: pass --confirm-real-llm-call to run this manual smoke test.")
         return 2
 
-    if not os.environ.get("DEEPSEEK_API_KEY", "").strip():
-        print("ERROR: DEEPSEEK_API_KEY is not set in the current shell.")
+    if not (os.environ.get("DEEPSEEK_API_KEY", "").strip() or os.environ.get("ZHIFAN_LLM_API_KEY", "").strip()):
+        print("ERROR: DEEPSEEK_API_KEY or ZHIFAN_LLM_API_KEY is not set in the current shell.")
         return 2
 
     with tempfile.TemporaryDirectory(prefix="zhifan-llm-smoke-") as tmp_dir:
@@ -166,6 +166,12 @@ def main() -> int:
     print(f"strategy: {result.strategy}")
     print(f"llm_status: {result.llm_status}")
     print(f"question_count: {len(result.questions)}")
+
+    if result.llm_status == "parse_failed":
+        print(
+            "parse_failed_hint: empty content with finish_reason=length;"
+            " increase ZHIFAN_LLM_MAX_TOKENS (e.g. 4000 or 8000)"
+        )
 
     if not result.questions:
         print("ERROR: no questions generated.")
