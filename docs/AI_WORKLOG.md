@@ -1425,3 +1425,32 @@ Scope 可组合使用：
   - `npm run build` → passed
   - `npm run lint` → passed
   - BLOCKED_BROWSER_VERIFICATION — waiting for user to verify
+
+## 2026-06-19 — claude — P1 self-test UX stabilization
+
+- Executor: claude
+- Scope: frontend, backend, docs
+- Task: P1 self-test UX stabilization — fix entry points, fake buttons, source display, title pollution, corruption protection
+- Files modified:
+  - `frontend/src/lib/utils.ts` — added formatSourceRef, formatSourceRefs, formatLearningUnitTitle, formatDocumentDisplayName, isTextCorrupted, getCorruptedTextMessage helpers
+  - `frontend/src/pages/UploadPage.tsx` — "开始学习" now checks for learning units before navigating
+  - `frontend/src/pages/AnalysisPage.tsx` — "待复习提示" button now navigates to weakness page; source display uses new helpers
+  - `frontend/src/pages/WeaknessPage.tsx` — source display uses new helpers
+  - `frontend/src/pages/StudyWorkbenchPage.tsx` — source display uses new helpers; added corruption detection for excerpts
+  - `backend/app/services/question_llm_service.py` — added diversity hint for 3+ questions
+- Behavior changed:
+  - "开始学习" button in document center now fetches learning units first; if units exist, enters first unit directly; if no units, goes to learning map
+  - "待复习提示" button in learning map now navigates to `/weakness/document/:documentId` instead of being a pure UI placeholder
+  - Source display now shows "第 X 页 · 片段 Y" format instead of raw chunk_id
+  - Learning unit titles now show clean "学习单元 01" format instead of polluted full titles
+  - Corrupted text (NO_TEXT_EXTRACTED, control characters, etc.) now shows friendly message instead of raw pollution
+  - LLM prompt now requests diverse question types when generating 3+ questions
+- Docs updated:
+  - appended this worklog entry
+- Validation:
+  - `cd D:\zhifan-wt\llm\backend && D:\zhifan\backend\.venv\Scripts\python.exe -m pytest` → 277 passed, 3 warnings
+  - `cd D:\zhifan-wt\llm\frontend && npm run lint` → passed
+  - `cd D:\zhifan-wt\llm\frontend && npm run build` → passed
+- Risks / Follow-up:
+  - "开始学习" now makes an API call to check learning units, which adds a brief delay
+  - Browser verification needed to confirm visual changes

@@ -35,6 +35,7 @@ import {
 } from '@/lib/document-session'
 import { getQuestionTypeLabel } from '@/lib/questionTypes'
 import { useCurrentDocumentId } from '@/lib/use-current-document-id'
+import { formatSourceRef, isTextCorrupted, getCorruptedTextMessage, formatLearningUnitTitle } from '@/lib/utils'
 import type {
   AnswerSubmitResponse,
   DocumentDetailResponse,
@@ -83,14 +84,6 @@ const FEEDBACK_TONE: Record<AnswerSubmitResponse['result'], FeedbackTone> = {
     bannerClassName: 'border-[var(--border)] bg-white text-[var(--secondary)]',
     iconClassName: 'text-[var(--secondary)]',
   },
-}
-
-function getPageLabel(page: number | null | undefined) {
-  return typeof page === 'number' && Number.isFinite(page) ? `第 ${page} 页` : '页码未知'
-}
-
-function getChunkLabel(chunkId: string | null | undefined) {
-  return chunkId?.trim() ? chunkId : 'chunk 未知'
 }
 
 function buildFeedbackNotes(result: AnswerSubmitResponse, question: QuestionResponse | null): string[] {
@@ -610,7 +603,7 @@ export function StudyWorkbenchPage() {
           <div className="flex flex-col gap-6 lg:col-span-2">
             <div className="rounded-xl border border-[var(--border-strong)] bg-[#faf8ff] p-10">
               <div className="mb-4">
-                <span className="text-[12px] font-semibold text-[#6b7280]">当前学习单元：{activeUnit.title}</span>
+                <span className="text-[12px] font-semibold text-[#6b7280]">当前学习单元：{formatLearningUnitTitle(activeUnit.title)}</span>
               </div>
 
               <div className="mb-8 flex items-center gap-3">
@@ -804,11 +797,12 @@ export function StudyWorkbenchPage() {
                       {sourceRefs.map((source, index) => (
                         <div key={`${source.chunkId ?? 'chunk'}-${index}`} className="rounded-lg bg-[#f3f2fe] p-3">
                           <div className="flex justify-between gap-3 text-[10px] font-bold text-[#0037b0]">
-                            <span>来源页码：{getPageLabel(source.page)}</span>
-                            <span>Chunk ID：{getChunkLabel(source.chunkId)}</span>
+                            <span>{formatSourceRef(source)}</span>
                           </div>
                           <p className="mt-2 text-[13px] italic leading-[28px] text-[#434655]">
-                            {source.excerpt?.trim() || '暂无原文摘录'}
+                            {isTextCorrupted(source.excerpt)
+                              ? getCorruptedTextMessage()
+                              : `"${source.excerpt?.trim()}"`}
                           </p>
                         </div>
                       ))}
@@ -835,7 +829,7 @@ export function StudyWorkbenchPage() {
                       </p>
                       <div className="mb-3 text-[10px] text-[#6b7280]">
                         {submittedWeakness.sourceRefs[0]
-                          ? `来源：${getPageLabel(submittedWeakness.sourceRefs[0].page)} · ${getChunkLabel(submittedWeakness.sourceRefs[0].chunkId)}`
+                          ? `来源：${formatSourceRef(submittedWeakness.sourceRefs[0])}`
                           : '来源待补充'}
                       </div>
                       <Button

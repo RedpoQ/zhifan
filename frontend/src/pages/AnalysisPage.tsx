@@ -26,6 +26,7 @@ import {
 } from '@/lib/api'
 import { saveCurrentDocument, saveCurrentLearningUnit } from '@/lib/document-session'
 import { useCurrentDocumentId } from '@/lib/use-current-document-id'
+import { formatSourceRefs, formatLearningUnitTitle, isTextCorrupted, getCorruptedTextMessage } from '@/lib/utils'
 import type {
   DocumentDetailResponse,
   LearningUnitResponse,
@@ -98,14 +99,7 @@ function statusStyles(status: UnitStatus) {
 }
 
 function sourceRangeText(refs: LearningUnitResponse['sourceRefs']): string {
-  if (!refs || refs.length === 0) return '暂无来源'
-  const pages = refs.map((r) => r.page).filter(Boolean)
-  if (pages.length === 0) return '暂无来源'
-  const min = Math.min(...pages)
-  const max = Math.max(...pages)
-  const chunkIds = refs.map((r) => r.chunkId).filter(Boolean)
-  const chunkText = chunkIds.length > 0 ? ` / ${chunkIds[0]}${chunkIds.length > 1 ? `-${chunkIds[chunkIds.length - 1]}` : ''}` : ''
-  return min === max ? `第 ${min} 页${chunkText}` : `第 ${min}-${max} 页${chunkText}`
+  return formatSourceRefs(refs)
 }
 
 /* ---------- sub-components ---------- */
@@ -174,7 +168,7 @@ function UnitCard({
               {unitNumber}
             </div>
             <h5 className="text-[17px] font-semibold leading-snug text-[var(--on-surface)]">
-              {unit.title}
+              {formatLearningUnitTitle(unit.title, index)}
             </h5>
           </div>
           <div className="mt-3 space-y-1 text-xs text-[var(--secondary)]">
@@ -259,7 +253,7 @@ function DetailPanel({
             {unitNumber}
           </div>
           <div className="flex-1">
-            <h4 className="text-[17px] font-semibold text-[var(--on-surface)]">{unit.title}</h4>
+            <h4 className="text-[17px] font-semibold text-[var(--on-surface)]">{formatLearningUnitTitle(unit.title, unitIndex)}</h4>
           </div>
           <span className={`rounded-md border px-2.5 py-1 text-xs font-medium ${styles.bg} ${styles.text} ${styles.border}`}>
             {status}
@@ -336,7 +330,9 @@ function DetailPanel({
               原文片段
             </h5>
             <div className="rounded-xl border-l-4 border-[var(--primary)] bg-[var(--surface-container-low)] p-4 text-sm italic leading-relaxed text-[var(--on-surface)]">
-              "{unit.sourceRefs[0].excerpt}"
+              {isTextCorrupted(unit.sourceRefs[0].excerpt)
+                ? getCorruptedTextMessage()
+                : `"${unit.sourceRefs[0].excerpt}"`}
             </div>
             <span className="mt-3 inline-flex items-center gap-1 text-xs font-medium text-[var(--primary)]">
               查看原文 (第 {unit.sourceRefs[0].page} 页)
@@ -602,12 +598,8 @@ export function AnalysisPage() {
               </button>
               <button
                 type="button"
-                onClick={() => setViewMode('reviewHint')}
-                className={`flex items-center gap-2 rounded-md px-4 py-2 text-sm font-semibold transition-colors ${
-                  viewMode === 'reviewHint'
-                    ? 'bg-[var(--primary)] text-white shadow-sm'
-                    : 'text-[var(--secondary)] hover:text-[var(--on-surface)]'
-                }`}
+                onClick={() => navigate(`/weakness/document/${documentId}`)}
+                className="flex items-center gap-2 rounded-md px-4 py-2 text-sm font-semibold text-[var(--secondary)] transition-colors hover:text-[var(--on-surface)]"
               >
                 <Expand className="h-4 w-4 text-[var(--review-text)]" />
                 待复习提示

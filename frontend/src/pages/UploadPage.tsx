@@ -15,7 +15,7 @@ import {
 import { Link, useNavigate } from 'react-router-dom'
 
 import { UploadCard } from '@/components/workspace/UploadCard'
-import { getDocumentById, getDocuments } from '@/lib/api'
+import { getDocumentById, getDocuments, getLearningUnits } from '@/lib/api'
 import type { CurrentDocumentResponse, DocumentListItem, UploadDocumentResponse } from '@/lib/api-types'
 import { mapUploadToCurrentDocument, saveCurrentDocument, saveCurrentDocumentId } from '@/lib/document-session'
 
@@ -199,9 +199,18 @@ export function UploadPage() {
     saveCurrentDocumentId(documentId)
   }
 
-  function openStudy(documentId: string) {
+  async function openStudy(documentId: string) {
     saveCurrentDocumentId(documentId)
-    navigate(`/study/${documentId}`)
+    try {
+      const { units } = await getLearningUnits(documentId)
+      if (units.length > 0) {
+        navigate(`/study/${documentId}`, { state: { unitId: units[0].id } })
+      } else {
+        navigate(`/analysis/${documentId}`)
+      }
+    } catch {
+      navigate(`/analysis/${documentId}`)
+    }
   }
 
   const currentDocumentId =
@@ -400,7 +409,7 @@ export function UploadPage() {
                         </Link>
                         <button
                           type="button"
-                          onClick={() => openStudy(item.id)}
+                          onClick={() => void openStudy(item.id)}
                           className="rounded-lg border border-[#0037b0] px-4 py-2 text-sm font-medium text-[#0037b0] transition-colors hover:bg-[#f3f2fe]"
                         >
                           开始学习
@@ -496,7 +505,7 @@ export function UploadPage() {
                 </Link>
                 <button
                   type="button"
-                  onClick={() => openStudy(uploadState.document.id)}
+                  onClick={() => void openStudy(uploadState.document.id)}
                   className="inline-flex items-center gap-2 rounded-lg border border-[#0037b0] px-4 py-2 text-sm font-medium text-[#0037b0] transition-colors hover:bg-[#f3f2fe]"
                 >
                   <Play className="h-4 w-4" />

@@ -91,6 +91,14 @@ def _build_prompt(
         "\n".join(f"- {item}" for item in difficulties) or "- 无"
     )
 
+    diversity_hint = ""
+    if max_questions >= 3:
+        diversity_hint = (
+            "- 当生成 3 道及以上题目时，尽量覆盖不同题型"
+            "（如 concept_recall、understanding、application 或 judgment）"
+            "，避免全部为同一类型\n"
+        )
+
     return (
         "请基于给定学习资料生成检查题。\n"
         "必须只输出 JSON，不要输出额外解释。\n"
@@ -110,7 +118,8 @@ def _build_prompt(
         "- question 和 answer 必须非空\n"
         "- question_type 只能使用：concept_recall / understanding / application / judgment / single_choice\n"
         "- source_refs 可为空数组\n"
-        "- 不要使用资料之外的知识\n\n"
+        "- 不要使用资料之外的知识\n"
+        f"{diversity_hint}\n"
         f"学习单元标题：{learning_unit_title}\n"
         f"学习单元摘要：{learning_unit_summary}\n\n"
         "核心要点：\n"

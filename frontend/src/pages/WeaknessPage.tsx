@@ -5,6 +5,7 @@ import { Link, useParams } from 'react-router-dom'
 import { Button } from '@/components/ui/button'
 import { getDocumentById, getLearningUnits, getWeaknessItems } from '@/lib/api'
 import { getCurrentDocumentFromStorage, saveCurrentDocument } from '@/lib/document-session'
+import { formatSourceRefs } from '@/lib/utils'
 import type {
   DocumentDetailResponse,
   LearningUnitResponse,
@@ -337,9 +338,7 @@ export function WeaknessPage() {
   function renderTaskCard(task: TaskView, index: number) {
     const isSelected = selectedTask?.item.id === task.item.id
     const unitName = unitNames.get(task.item.learningUnitId) ?? null
-    const sourceInfo = task.item.sourceRefs.length > 0
-      ? `第 ${task.item.sourceRefs[0].page} 页 / ${task.item.sourceRefs[0].chunkId}`
-      : '暂无来源'
+    const sourceInfo = formatSourceRefs(task.item.sourceRefs)
 
     return (
       <div
@@ -612,9 +611,7 @@ export function WeaknessPage() {
                   </InfoRow>
                 ) : null}
                 <InfoRow icon={<ScrollText className="h-4 w-4" />} label="来源位置">
-                  {selectedTask.item.sourceRefs.length > 0
-                    ? `第 ${selectedTask.item.sourceRefs[0].page} 页 / ${selectedTask.item.sourceRefs[0].chunkId}`
-                    : '暂无来源'}
+                  {formatSourceRefs(selectedTask.item.sourceRefs)}
                 </InfoRow>
                 <InfoRow icon={<Info className="h-4 w-4" />} label="难度层级">
                   待评估
