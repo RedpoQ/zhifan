@@ -81,8 +81,8 @@ def test_learning_unit_idempotent_generation(db: Path) -> None:
     _seed_document(db)
     doc_id = "doc-001"
 
-    # 第一次生成
-    units1 = generate_learning_units_for_document(doc_id, db_path=db)
+    # 第一次生成（显式传入 chunks_per_unit=2，2 个 chunk 合并为 1 个单元）
+    units1 = generate_learning_units_for_document(doc_id, db_path=db, chunks_per_unit=2)
     save_learning_units(doc_id, units1, db_path=db)
 
     with database.get_connection(db) as conn:
@@ -97,7 +97,7 @@ def test_learning_unit_idempotent_generation(db: Path) -> None:
             rows2 = existing_rows
         else:
             # 不存在，才生成并保存
-            units2 = generate_learning_units_for_document(doc_id, db_path=db)
+            units2 = generate_learning_units_for_document(doc_id, db_path=db, chunks_per_unit=2)
             save_learning_units(doc_id, units2, db_path=db)
             rows2 = list_learning_units(conn, doc_id)
 
@@ -112,8 +112,8 @@ def test_question_idempotent_generation(db: Path) -> None:
     _seed_document(db)
     doc_id = "doc-001"
 
-    # 先生成 learning units
-    units = generate_learning_units_for_document(doc_id, db_path=db)
+    # 先生成 learning units（显式传入 chunks_per_unit=2）
+    units = generate_learning_units_for_document(doc_id, db_path=db, chunks_per_unit=2)
     save_learning_units(doc_id, units, db_path=db)
     unit_id = units[0].id
 
