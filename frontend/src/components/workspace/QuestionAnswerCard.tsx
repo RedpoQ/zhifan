@@ -2,6 +2,7 @@ import { useState } from 'react'
 import { MessageSquare, Send } from 'lucide-react'
 
 import { askDocumentQuestion } from '@/lib/api'
+import { formatSourceRef } from '@/lib/utils'
 import type { AnswerCitation, AskDocumentQuestionResponse } from '@/lib/api-types'
 
 type QuestionAnswerCardProps = {
@@ -125,7 +126,7 @@ export function QuestionAnswerCard({
                     className="rounded-2xl border border-[var(--border)] bg-white px-4 py-3"
                   >
                     <p className="text-xs text-[var(--muted)]">
-                      第 {citation.pageNumber} 页 · {citation.chunkId}
+                      {formatSourceRef({ page: citation.pageNumber, chunkId: citation.chunkId })}
                     </p>
                     <p className="mt-1.5 text-sm leading-6 text-[var(--secondary)]">
                       {citation.quote}

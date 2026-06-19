@@ -26,7 +26,7 @@ import {
 } from '@/lib/api'
 import { saveCurrentDocument, saveCurrentLearningUnit } from '@/lib/document-session'
 import { useCurrentDocumentId } from '@/lib/use-current-document-id'
-import { formatSourceRefs, formatLearningUnitTitle, isTextCorrupted, getCorruptedTextMessage } from '@/lib/utils'
+import { formatSourceRefs, formatLearningUnitTitle, formatLearningUnitSubtitle, isTextCorrupted, getCorruptedTextMessage } from '@/lib/utils'
 import type {
   DocumentDetailResponse,
   LearningUnitResponse,
@@ -111,6 +111,7 @@ function UnitCard({
   isSelected,
   onClick,
   onPrimaryAction,
+  documentTitle,
 }: {
   unit: LearningUnitResponse
   index: number
@@ -118,6 +119,7 @@ function UnitCard({
   isSelected: boolean
   onClick: () => void
   onPrimaryAction: () => void
+  documentTitle?: string
 }) {
   const styles = statusStyles(status)
   const unitNumber = String(index + 1).padStart(2, '0')
@@ -171,6 +173,11 @@ function UnitCard({
               {formatLearningUnitTitle(unit.title, index)}
             </h5>
           </div>
+          {formatLearningUnitSubtitle(unit.title, documentTitle) && (
+            <p className="mb-1 text-xs text-[var(--secondary)]">
+              {formatLearningUnitSubtitle(unit.title, documentTitle)}
+            </p>
+          )}
           <div className="mt-3 space-y-1 text-xs text-[var(--secondary)]">
             <p>来源：{sourceRangeText(unit.sourceRefs)}</p>
             <p>核心概念：{unit.keyPoints?.length ?? 0} 条</p>
@@ -231,12 +238,14 @@ function DetailPanel({
   status,
   weaknessItems,
   onPrimaryAction,
+  documentTitle,
 }: {
   unit: LearningUnitResponse
   unitIndex: number
   status: UnitStatus
   weaknessItems: WeaknessItemResponse[]
   onPrimaryAction: () => void
+  documentTitle?: string
 }) {
   const styles = statusStyles(status)
   const unitWeakness = weaknessItems.filter((w) => w.learningUnitId === unit.id)
@@ -254,6 +263,9 @@ function DetailPanel({
           </div>
           <div className="flex-1">
             <h4 className="text-[17px] font-semibold text-[var(--on-surface)]">{formatLearningUnitTitle(unit.title, unitIndex)}</h4>
+            {formatLearningUnitSubtitle(unit.title, documentTitle) && (
+              <p className="mt-0.5 text-xs text-[var(--secondary)]">{formatLearningUnitSubtitle(unit.title, documentTitle)}</p>
+            )}
           </div>
           <span className={`rounded-md border px-2.5 py-1 text-xs font-medium ${styles.bg} ${styles.text} ${styles.border}`}>
             {status}
@@ -685,6 +697,7 @@ export function AnalysisPage() {
                         isSelected={unit.id === selectedUnitId}
                         onClick={() => setSelectedUnitId(unit.id)}
                         onPrimaryAction={() => openPrimaryAction(unit)}
+                        documentTitle={document.title}
                       />
                     )
                   })}
@@ -720,6 +733,7 @@ export function AnalysisPage() {
           status={inferUnitStatus(selectedUnit, weaknessItems)}
           weaknessItems={weaknessItems}
           onPrimaryAction={() => openPrimaryAction(selectedUnit)}
+          documentTitle={document.title}
         />
       )}
     </div>

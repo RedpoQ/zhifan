@@ -584,7 +584,7 @@ export function StudyWorkbenchPage() {
                             {index + 1}.
                           </span>
                           <span className={active ? 'text-[13px] font-bold text-[#1a1b23]' : 'text-[13px] text-[#1a1b23]'}>
-                            {unit.title}
+                            {formatLearningUnitTitle(unit.title, index)}
                           </span>
                         </div>
                         <span className={active ? 'text-[10px] text-[#0037b0]' : 'text-[10px] text-[#9ca3af]'}>

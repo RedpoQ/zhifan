@@ -5,7 +5,7 @@ import { Link, useParams } from 'react-router-dom'
 import { Button } from '@/components/ui/button'
 import { getDocumentById, getLearningUnits, getWeaknessItems } from '@/lib/api'
 import { getCurrentDocumentFromStorage, saveCurrentDocument } from '@/lib/document-session'
-import { formatSourceRefs } from '@/lib/utils'
+import { formatSourceRefs, isTextCorrupted, getCorruptedTextMessage } from '@/lib/utils'
 import type {
   DocumentDetailResponse,
   LearningUnitResponse,
@@ -203,22 +203,29 @@ export function WeaknessPage() {
   const [activeFilter, setActiveFilter] = useState<FilterKey>('all')
   const [showAll, setShowAll] = useState(false)
 
-  // Derive selectedTask: prefer user selection, fall back to first task
-  const selectedTask = useMemo(() => {
-    if (tasks.length === 0) return null
-    if (selectedId) {
-      const found = tasks.find((t) => t.item.id === selectedId)
-      if (found) return found
-    }
-    return tasks[0]
-  }, [tasks, selectedId])
-
   // -- Filter tasks --
   const filteredTasks = useMemo(() => {
     if (activeFilter === 'all') return tasks
     if (activeFilter === 'priority') return tasks.filter((t) => t.priority === '基础排序提示')
     return tasks.filter((t) => t.taskType === activeFilter)
   }, [tasks, activeFilter])
+
+  // Derive effective selectedId: keep if still in filteredTasks, else fall back to first
+  const effectiveSelectedId = useMemo(() => {
+    if (filteredTasks.length === 0) return null
+    if (selectedId && filteredTasks.some((t) => t.item.id === selectedId)) return selectedId
+    return filteredTasks[0].item.id
+  }, [filteredTasks, selectedId])
+
+  // Derive selectedTask from filteredTasks
+  const selectedTask = useMemo(() => {
+    if (filteredTasks.length === 0) return null
+    if (effectiveSelectedId) {
+      const found = filteredTasks.find((t) => t.item.id === effectiveSelectedId)
+      if (found) return found
+    }
+    return filteredTasks[0]
+  }, [filteredTasks, effectiveSelectedId])
 
   const priorityTasks = filteredTasks.filter((t) => t.priority === '基础排序提示')
   const laterTasks = filteredTasks.filter((t) => t.priority !== '基础排序提示')
@@ -561,7 +568,7 @@ export function WeaknessPage() {
               <div>
                 <div className="mb-3 flex items-center gap-3">
                   <div className="flex h-8 w-8 items-center justify-center rounded-lg bg-gray-100 text-sm font-bold text-gray-700">
-                    {String(tasks.indexOf(selectedTask) + 1).padStart(2, '0')}
+                    {String(filteredTasks.indexOf(selectedTask) + 1).padStart(2, '0')}
                   </div>
                   <div className="flex gap-2">
                     <span className={`rounded-full px-2 py-0.5 text-[11px] font-semibold ${TAG_STYLES[selectedTask.taskType]}`}>
@@ -630,7 +637,9 @@ export function WeaknessPage() {
                   <h5 className="mb-2 text-sm font-semibold text-gray-900">原文依据</h5>
                   <div className="relative rounded-xl border border-[var(--brand-border)] bg-[var(--brand-blue-soft)] p-4">
                     <p className="relative z-10 text-sm font-medium leading-relaxed text-gray-700">
-                      "{selectedTask.item.sourceRefs[0].excerpt}"
+                      {isTextCorrupted(selectedTask.item.sourceRefs[0].excerpt)
+                        ? getCorruptedTextMessage()
+                        : `"${selectedTask.item.sourceRefs[0].excerpt}"`}
                     </p>
                   </div>
                   <Link

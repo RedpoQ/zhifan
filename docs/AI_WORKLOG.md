@@ -1454,3 +1454,31 @@ Scope 可组合使用：
 - Risks / Follow-up:
   - "开始学习" now makes an API call to check learning units, which adds a brief delay
   - Browser verification needed to confirm visual changes
+
+---
+
+## 2026-06-19 — Codex 5.4 P1 review follow-up fix
+
+- Executor: claude
+- Scope: frontend, docs
+- Task: Close 3 P1 gaps from Codex 5.4 review — selectedTask sync, excerpt protection, title/subtitle cleanup
+- Files modified:
+  - `frontend/src/pages/WeaknessPage.tsx` — selectedTask now derives from filteredTasks via effectiveSelectedId; excerpt display guarded by isTextCorrupted/getCorruptedTextMessage
+  - `frontend/src/pages/AnalysisPage.tsx` — UnitCard and DetailPanel now show subtitle ("第 X 页 · 资料短名") via formatLearningUnitSubtitle; documentTitle prop threaded through
+  - `frontend/src/pages/StudyWorkbenchPage.tsx` — unit dropdown now uses formatLearningUnitTitle instead of raw unit.title
+  - `frontend/src/components/workspace/QuestionAnswerCard.tsx` — citation display now uses formatSourceRef instead of raw chunkId
+  - `docs/AI_WORKLOG.md` — appended this entry
+- Behavior changed:
+  - P1-1: WeaknessPage right panel now syncs with filtered list; switching filter auto-selects first visible task
+  - P1-2: WeaknessPage excerpt area no longer shows NO_TEXT_EXTRACTED / empty / corrupted text; uses existing helper
+  - P1-3: AnalysisPage unit cards and detail panel show cleaned subtitle; StudyWorkbenchPage dropdown shows cleaned title
+  - P2: QuestionAnswerCard citation no longer shows raw chunkId
+- Docs updated:
+  - appended this worklog entry
+- Validation:
+  - `cd D:\zhifan-wt\llm\backend && D:\zhifan\backend\.venv\Scripts\python.exe -m pytest` → 277 passed, 3 warnings
+  - `cd D:\zhifan-wt\llm\frontend && npm run lint` → passed
+  - `cd D:\zhifan-wt\llm\frontend && npm run build` → passed
+- Risks / Follow-up:
+  - effectiveSelectedId is purely derived; selectedId state may hold a stale value when filter changes (harmless, re-activates when original filter is restored)
+  - Recommend Codex 5.4 re-review
