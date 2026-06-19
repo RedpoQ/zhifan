@@ -32,6 +32,24 @@ Scope 可组合使用：
 - `config`
 - `design`
 
+## 2026-06-19 — mimo — fix: route workbench nav to continue learning
+
+- Scope: `frontend`, `docs`
+- Files changed:
+  - `frontend/src/components/layout/Sidebar.tsx` — added `resolveStudyWorkbenchTo()` that reads localStorage to determine smart routing for "学习工作台" link
+  - `docs/AI_WORKLOG.md`
+- Behavior changed:
+  - sidebar "学习工作台" now routes intelligently: recent unit → `/study/:id`, recent document → `/analysis/:id`, nothing → `/`
+  - uses existing `zhifan.current-document` and `zhifan.current-learning-unit` localStorage keys
+  - no new state keys, no backend changes
+- Docs updated: `docs/AI_WORKLOG.md`
+- Validation:
+  - `npm run lint` — clean
+  - `npm run build` — success
+- Risks / Follow-up:
+  - `resolveStudyWorkbenchTo()` is called at render time; reads localStorage synchronously which is fine for sidebar
+  - active nav highlight still works via `pathname.startsWith('/study')`
+
 ## 2026-06-19 — mimo — fix: clean real material ux display gaps
 
 - Scope: `backend`, `frontend`, `tests`

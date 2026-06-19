@@ -8,14 +8,26 @@ import {
 } from 'lucide-react'
 import { NavLink, useLocation } from 'react-router-dom'
 
+import {
+  getCurrentDocumentFromStorage,
+  getCurrentLearningUnit,
+} from '@/lib/document-session'
 import { useCurrentDocumentId } from '@/lib/use-current-document-id'
+
+function resolveStudyWorkbenchTo(): string {
+  const doc = getCurrentDocumentFromStorage()
+  if (!doc?.id) return '/'
+  const unitId = getCurrentLearningUnit(doc.id)
+  if (unitId) return `/study/${doc.id}`
+  return `/analysis/${doc.id}`
+}
 
 export function Sidebar() {
   const location = useLocation()
   const documentId = useCurrentDocumentId()
 
   const analysisTo = documentId ? `/analysis/${documentId}` : '/analysis'
-  const studyTo = documentId ? `/study/${documentId}` : '/study'
+  const studyTo = resolveStudyWorkbenchTo()
   const weaknessTo = documentId ? `/weakness/document/${documentId}` : '/weakness'
 
   const sidebarItems = [
