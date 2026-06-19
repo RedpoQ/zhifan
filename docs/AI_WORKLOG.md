@@ -1482,3 +1482,26 @@ Scope 可组合使用：
 - Risks / Follow-up:
   - effectiveSelectedId is purely derived; selectedId state may hold a stale value when filter changes (harmless, re-activates when original filter is restored)
   - Recommend Codex 5.4 re-review
+
+---
+
+## 2026-06-19 — Remaining P1 UX gaps fix
+
+- Executor: claude
+- Scope: frontend, docs
+- Task: Close 2 remaining P1 gaps — WeaknessPage empty filter state, StudyWorkbenchPage subtitle
+- Files modified:
+  - `frontend/src/pages/WeaknessPage.tsx` — added empty state for filteredTasks=0 in center list and detail panel
+  - `frontend/src/pages/StudyWorkbenchPage.tsx` — added formatLearningUnitSubtitle to current unit area and dropdown
+  - `docs/AI_WORKLOG.md` — appended this entry
+- Behavior changed:
+  - P1-1: WeaknessPage center area now shows "当前筛选条件下暂无复习任务" when filter yields no results; detail panel shows matching empty state instead of generic "点击左侧任务查看详情"
+  - P1-2: StudyWorkbenchPage current unit area now shows subtitle ("第 X 页 · 资料短名") below main title; dropdown also shows subtitle
+- Docs updated:
+  - appended this worklog entry
+- Validation:
+  - `cd D:\zhifan-wt\llm\backend && D:\zhifan\backend\.venv\Scripts\python.exe -m pytest` → 277 passed, 3 warnings
+  - `cd D:\zhifan-wt\llm\frontend && npm run lint` → passed
+  - `cd D:\zhifan-wt\llm\frontend && npm run build` → passed
+- Risks / Follow-up:
+  - None identified; changes are UI-only, no data model or routing changes

@@ -35,7 +35,7 @@ import {
 } from '@/lib/document-session'
 import { getQuestionTypeLabel } from '@/lib/questionTypes'
 import { useCurrentDocumentId } from '@/lib/use-current-document-id'
-import { formatSourceRef, isTextCorrupted, getCorruptedTextMessage, formatLearningUnitTitle } from '@/lib/utils'
+import { formatSourceRef, isTextCorrupted, getCorruptedTextMessage, formatLearningUnitTitle, formatLearningUnitSubtitle } from '@/lib/utils'
 import type {
   AnswerSubmitResponse,
   DocumentDetailResponse,
@@ -583,9 +583,16 @@ export function StudyWorkbenchPage() {
                           <span className={active ? 'text-[12px]' : 'text-[12px] text-[#9ca3af]'}>
                             {index + 1}.
                           </span>
-                          <span className={active ? 'text-[13px] font-bold text-[#1a1b23]' : 'text-[13px] text-[#1a1b23]'}>
-                            {formatLearningUnitTitle(unit.title, index)}
-                          </span>
+                          <div className="min-w-0">
+                            <span className={active ? 'text-[13px] font-bold text-[#1a1b23]' : 'text-[13px] text-[#1a1b23]'}>
+                              {formatLearningUnitTitle(unit.title, index)}
+                            </span>
+                            {formatLearningUnitSubtitle(unit.title, currentDocument?.title) && (
+                              <p className="text-[10px] text-[#9ca3af] truncate">
+                                {formatLearningUnitSubtitle(unit.title, currentDocument?.title)}
+                              </p>
+                            )}
+                          </div>
                         </div>
                         <span className={active ? 'text-[10px] text-[#0037b0]' : 'text-[10px] text-[#9ca3af]'}>
                           {active ? '训练中' : '未开始'}
@@ -604,6 +611,11 @@ export function StudyWorkbenchPage() {
             <div className="rounded-xl border border-[var(--border-strong)] bg-[#faf8ff] p-10">
               <div className="mb-4">
                 <span className="text-[12px] font-semibold text-[#6b7280]">当前学习单元：{formatLearningUnitTitle(activeUnit.title)}</span>
+                {formatLearningUnitSubtitle(activeUnit.title, currentDocument?.title) && (
+                  <p className="mt-0.5 text-[11px] text-[#9ca3af]">
+                    {formatLearningUnitSubtitle(activeUnit.title, currentDocument?.title)}
+                  </p>
+                )}
               </div>
 
               <div className="mb-8 flex items-center gap-3">

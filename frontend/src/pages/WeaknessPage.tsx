@@ -509,6 +509,15 @@ export function WeaknessPage() {
           </div>
         </div>
 
+        {/* Empty filter state */}
+        {filteredTasks.length === 0 && (
+          <div className="rounded-2xl border border-gray-200 bg-white p-8 text-center">
+            <FileQuestion className="mx-auto h-10 w-10 text-gray-400" />
+            <p className="mt-4 text-base font-semibold text-gray-900">当前筛选条件下暂无复习任务</p>
+            <p className="mt-2 text-sm text-gray-500">可切换筛选条件查看其他任务</p>
+          </div>
+        )}
+
         {/* Priority group */}
         {priorityTasks.length > 0 && (
           <div className="mb-6">
@@ -679,8 +688,13 @@ export function WeaknessPage() {
             </div>
           </>
         ) : (
-          <div className="flex flex-1 items-center justify-center p-6">
-            <p className="text-sm text-gray-400">点击左侧任务查看详情</p>
+          <div className="flex flex-1 flex-col items-center justify-center gap-2 p-6 text-center">
+            <Info className="h-5 w-5 text-gray-300" />
+            <p className="text-sm text-gray-400">
+              {filteredTasks.length === 0
+                ? '当前筛选条件下暂无任务'
+                : '点击左侧任务查看详情'}
+            </p>
           </div>
         )}
       </div>
