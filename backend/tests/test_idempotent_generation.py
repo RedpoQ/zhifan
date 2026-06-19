@@ -148,8 +148,8 @@ def test_generate_questions_after_answer_attempt(db: Path) -> None:
     _seed_document(db)
     doc_id = "doc-001"
 
-    # 生成 learning units
-    units = generate_learning_units_for_document(doc_id, db_path=db)
+    # 生成 learning units（显式传入 chunks_per_unit=2）
+    units = generate_learning_units_for_document(doc_id, db_path=db, chunks_per_unit=2)
     save_learning_units(doc_id, units, db_path=db)
     unit_id = units[0].id
 
@@ -199,8 +199,8 @@ def test_source_refs_contains_chunk_id(db: Path) -> None:
     _seed_document(db)
     doc_id = "doc-001"
 
-    # 生成 learning units
-    units = generate_learning_units_for_document(doc_id, db_path=db)
+    # 生成 learning units（显式传入 chunks_per_unit=2，2 个 chunk 合并为 1 个单元）
+    units = generate_learning_units_for_document(doc_id, db_path=db, chunks_per_unit=2)
     save_learning_units(doc_id, units, db_path=db)
 
     # 验证 learning_unit 的 source_refs_json 包含 chunkId

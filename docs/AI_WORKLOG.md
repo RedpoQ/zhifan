@@ -1762,3 +1762,43 @@ Scope 可组合使用：
   - commit: `49fb933`
 - Risks / Follow-up:
   - 真实资料 UI 复测 P1 问题修复后，需再次更新 PRD 验收状态
+
+## 2026-06-19 — claude — fix: implement dynamic aggregation strategy for long documents
+
+- Executor: claude
+- Scope: `backend`, `tests`, `docs`
+- Task: 修复长文档学习单元数量过少问题，实现动态聚合策略
+- Branch: `feat/long-document-stability`
+- Files changed:
+  - `backend/app/services/learning_unit_service.py` — 新增 `_auto_chunks_per_unit()` 函数，修改 `generate_learning_units_for_document()` 支持动态聚合
+  - `backend/tests/test_learning_unit_service.py` — 新增 7 个动态聚合策略测试
+  - `backend/tests/test_idempotent_generation.py` — 修复 4 个测试，显式传入 `chunks_per_unit` 参数
+  - `docs/AI_WORKLOG.md` — appended this entry
+- Root cause:
+  - `learning_unit_service.py:199` 硬编码 `chunks_per_unit=3` 默认值
+  - `documents.py:493-496` 调用时未传 `chunks_per_unit`，使用默认值
+  - 对于 10 个 chunk 的文档，10/3 ≈ 3 个学习单元（过度聚合）
+- Dynamic aggregation strategy:
+  - `chunk_count <= 20`: `chunks_per_unit = 1`（每个 chunk 生成一个学习单元）
+  - `chunk_count > 20`: `chunks_per_unit = ceil(chunk_count / 20)`（控制在 ~20 个学习单元）
+  - 调用方显式传入 `chunks_per_unit` 时，尊重调用方参数
+- Behavior changed:
+  - 10 个 chunk 的文档现在生成 10 个学习单元（之前 3 个）
+  - 30 个 chunk 的文档生成 15 个学习单元
+  - 100 个 chunk 的文档生成 20 个学习单元
+  - 超长文档不会生成过多学习单元（上限 ~20 个）
+- Tests added:
+  - `test_auto_chunks_per_unit_small_doc`: 验证 chunk_count <= 20 时返回 1
+  - `test_auto_chunks_per_unit_large_doc`: 验证 chunk_count > 20 时返回 ceil(chunk_count/20)
+  - `test_dynamic_aggregation_3_chunks`: 3 个 chunk → 3 个学习单元
+  - `test_dynamic_aggregation_10_chunks`: 10 个 chunk → 至少 8 个学习单元
+  - `test_dynamic_aggregation_30_chunks`: 30 个 chunk → 15 个学习单元
+  - `test_dynamic_aggregation_100_chunks`: 100 个 chunk → 20 个学习单元
+  - `test_explicit_chunks_per_unit_overrides_auto`: 显式参数覆盖自动策略
+- Validation:
+  - `cd D:\zhifan\backend && .\.venv\Scripts\python.exe -m pytest` → 339 passed, 3 warnings
+  - 所有旧测试通过（修复了 4 个依赖默认值的测试）
+- Risks / Follow-up:
+  - 不改数据库 schema、前端 UI、LLM 出题链路
+  - 不影响 QuestionLLMService、Answer API、WeaknessItem
+  - 测试资料上传后应显示 8+ 个学习单元
