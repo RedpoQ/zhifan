@@ -316,13 +316,14 @@ class DeepSeekClient:
                 },
             ],
             "temperature": self._temperature,
-            "max_tokens": self._max_tokens,
             "stream": False,
         }
 
-        # max_completion_tokens: 仅在显式配置时发送（MiMo / OpenAI-compatible）
+        # max_completion_tokens 优先：设置时不发送 max_tokens，避免 MiMo 冲突
         if self._max_completion_tokens is not None:
             payload["max_completion_tokens"] = self._max_completion_tokens
+        else:
+            payload["max_tokens"] = self._max_tokens
 
         # thinking: 仅在显式配置时发送（MiMo / OpenAI-compatible）
         if self._thinking is not None:

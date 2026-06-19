@@ -792,8 +792,8 @@ class TestThinkingAndMaxCompletionTokens:
 
         payload = captured["json"]
         assert payload["max_completion_tokens"] == 4096
-        # max_tokens 仍然保留
-        assert "max_tokens" in payload
+        # max_completion_tokens 设置时不发送 max_tokens
+        assert "max_tokens" not in payload
 
     def test_max_completion_tokens_not_in_payload_when_none(
         self, monkeypatch: pytest.MonkeyPatch
@@ -918,9 +918,10 @@ class TestThinkingAndMaxCompletionTokens:
         ):
             DeepSeekClient.from_env()
 
-    def test_max_tokens_still_works_alongside_max_completion_tokens(
+    def test_max_completion_tokens_excludes_max_tokens(
         self, monkeypatch: pytest.MonkeyPatch
     ) -> None:
+        """max_completion_tokens 设置时，max_tokens 不进入 payload。"""
         captured: dict[str, Any] = {}
 
         class _CaptureClient:
@@ -942,5 +943,5 @@ class TestThinkingAndMaxCompletionTokens:
         client.answer_with_context(question="Q", context="C")
 
         payload = captured["json"]
-        assert payload["max_tokens"] == 1200
         assert payload["max_completion_tokens"] == 4096
+        assert "max_tokens" not in payload

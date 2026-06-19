@@ -1560,3 +1560,29 @@ Scope 可组合使用：
 - Risks / Follow-up:
   - 需要用真实 MiMo API key + ZHIFAN_LLM_MAX_COMPLETION_TOKENS=4096 + ZHIFAN_LLM_THINKING=disabled 验证 smoke test
   - 如果 MiMo 不接受 thinking 字段（HTTP 400），需要按错误信息调整
+
+---
+
+## 2026-06-19 — claude — backend/tests/docs: prefer max_completion_tokens over max_tokens for OpenAI-compatible
+
+- Executor: claude
+- Scope: backend, tests, docs
+- Task: 修复 MiMo 同时收到 max_tokens 和 max_completion_tokens 时仍进入 reasoning mode 的问题
+- Files modified:
+  - `backend/app/services/llm_client.py` — max_completion_tokens 设置时不发送 max_tokens
+  - `backend/scripts/smoke_llm_question_generation.py` — 更新 parse_failed hint 消息
+  - `backend/tests/test_llm_client.py` — 更新测试断言
+  - `docs/AI_WORKLOG.md` — appended this entry
+- Behavior changed:
+  - `answer_with_context()` payload 构建改为互斥：max_completion_tokens 优先，设置时 payload 不含 max_tokens
+  - 之前两个字段同时发送，MiMo 可能优先用 max_tokens，导致 reasoning token 消耗全部预算
+  - smoke hint 从 "increase ZHIFAN_LLM_MAX_TOKENS" 改为 "check max_completion_tokens / thinking.disabled / provider reasoning mode"
+- Docs updated:
+  - appended this worklog entry
+- Validation:
+  - `cd D:\zhifan-wt\llm\backend && D:\zhifan\backend\.venv\Scripts\python.exe -m pytest` → 308 passed, 3 warnings
+  - `cd D:\zhifan-wt\llm\frontend && npm run lint` → passed
+  - `cd D:\zhifan-wt\llm\frontend && npm run build` → passed
+- Risks / Follow-up:
+  - 需要用真实 MiMo smoke 验证
+  - DeepSeek 默认行为不受影响（不设 max_completion_tokens 时仍用 max_tokens）

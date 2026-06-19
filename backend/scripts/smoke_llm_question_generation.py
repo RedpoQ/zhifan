@@ -170,7 +170,7 @@ def main() -> int:
     if result.llm_status == "parse_failed":
         print(
             "parse_failed_hint: empty content with finish_reason=length;"
-            " increase ZHIFAN_LLM_MAX_TOKENS (e.g. 4000 or 8000)"
+            " check max_completion_tokens / thinking.disabled / provider reasoning mode"
         )
 
     if not result.questions:
