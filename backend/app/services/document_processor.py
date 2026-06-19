@@ -109,6 +109,7 @@ def process_document(
     db_path: Path | str,
     data_dir: Path | str,
     title: str | None = None,
+    original_filename: str | None = None,
 ) -> DocumentProcessResult:
     source_path = _to_path(file_path)
     resolved_db_path = _to_path(db_path)
@@ -129,7 +130,20 @@ def process_document(
         )
 
     try:
-        parsed_doc = _apply_title_override(parser(source_path), title)
+        parsed_doc = parser(source_path)
+
+        # Use original filename for title/fileName when the source file is a
+        # temp file with a UUID name (parsers fall back to target_path.stem).
+        if original_filename:
+            orig_stem = Path(original_filename).stem
+            orig_name = Path(original_filename).name
+            # Only override if parser produced a UUID-like fallback
+            if parsed_doc.fileName == source_path.name:
+                parsed_doc.fileName = orig_name
+            if parsed_doc.title == source_path.stem:
+                parsed_doc.title = orig_stem
+
+        parsed_doc = _apply_title_override(parsed_doc, title)
         ingested = ingest_parsed_document(
             parsed_doc,
             source_path,

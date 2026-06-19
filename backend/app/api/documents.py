@@ -38,6 +38,27 @@ MAX_FILE_SIZE = 10 * 1024 * 1024  # 10MB
 DOCUMENT_PROCESSING_FAILED_MESSAGE = "document processing failed"
 LLM_FAILED_MESSAGE = "failed to generate answer"
 
+_UNNAMED_FALLBACK = "未命名资料"
+
+
+def _sanitize_display_title(title: str, file_name: str | None = None) -> str:
+    """Return a human-readable display title.
+
+    If the stored title looks like a hex hash (legacy data), fall back to the
+    original file name stem or a generic placeholder.
+    """
+    import re
+
+    stripped = title.strip()
+    # Detect 32-char hex strings (MD5 / UUID-without-dashes)
+    if stripped and re.fullmatch(r"[0-9a-fA-F]{32}", stripped):
+        if file_name:
+            stem = Path(file_name).stem
+            if stem and not re.fullmatch(r"[0-9a-fA-F]{32}", stem):
+                return stem
+        return _UNNAMED_FALLBACK
+    return stripped or _UNNAMED_FALLBACK
+
 
 class UploadResponse(BaseModel):
     documentId: str | None
@@ -105,6 +126,7 @@ async def upload_document(
             db_path=db_path,
             data_dir=data_dir,
             title=title,
+            original_filename=file.filename,
         )
 
         if result.status == "failed":
@@ -124,7 +146,7 @@ async def upload_document(
 
         return UploadResponse(
             documentId=result.document_id,
-            title=result.title,
+            title=_sanitize_display_title(result.title, result.file_name),
             fileName=result.file_name,
             status=result.status,
             pageCount=result.page_count,
@@ -177,7 +199,7 @@ def list_all_documents() -> DocumentListResponse:
     documents = [
         DocumentListItem(
             id=row["id"],
-            title=row["title"],
+            title=_sanitize_display_title(row["title"], row["file_name"]),
             fileName=row["file_name"],
             pageCount=row["page_count"],
             chunkCount=row["chunk_count"],
@@ -226,7 +248,7 @@ def get_document_detail(document_id: str) -> DocumentDetailResponse:
 
     return DocumentDetailResponse(
         id=doc["id"],
-        title=doc["title"],
+        title=_sanitize_display_title(doc["title"], doc["file_name"]),
         fileName=doc["file_name"],
         pageCount=doc["page_count"],
         chunkCount=chunk_count,

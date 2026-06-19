@@ -32,6 +32,31 @@ Scope 可组合使用：
 - `config`
 - `design`
 
+## 2026-06-19 — mimo — fix: clean real material ux display gaps
+
+- Scope: `backend`, `frontend`, `tests`
+- Files changed:
+  - `backend/app/api/documents.py` — added `_sanitize_display_title` to detect hash-like titles and fallback to filename or "未命名资料"; applied to list/detail/upload responses
+  - `backend/app/services/document_processor.py` — added `original_filename` param; uses original filename for title/fileName when temp file has UUID name
+  - `backend/tests/test_documents_upload_api.py` — updated mock signatures to accept `original_filename`
+  - `frontend/src/lib/utils.ts` — added `getFileTypeLabel` function for dynamic file type badge
+  - `frontend/src/pages/StudyWorkbenchPage.tsx` — replaced hardcoded "PDF" badge with dynamic file type; added `wasSkipped` state for "我不会" feedback differentiation
+  - `frontend/src/pages/WeaknessPage.tsx` — removed redundant card-level "查看详情" button; added `formatLearningUnitTitle` for unit name display
+- Behavior changed:
+  - P1-1: document title shows original filename instead of UUID hash (new uploads); legacy hash titles fallback to filename stem or "未命名资料"
+  - P1-2: file type badge shows correct type (PDF/MD/PPTX) instead of hardcoded "PDF"
+  - P1-3: removed redundant card-level "查看详情" button in WeaknessPage; only right panel Link remains
+  - P1-4: "我不会" feedback shows "已标记为未掌握" instead of "回答有误"
+  - P1-5: unit names in WeaknessPage formatted via `formatLearningUnitTitle` to hide raw titles
+- Docs updated: `docs/AI_WORKLOG.md`
+- Validation:
+  - backend: `pytest` — 332 passed
+  - frontend: `npm run lint` — clean
+  - frontend: `npm run build` — success
+- Risks / Follow-up:
+  - existing documents in DB with hash titles will show sanitized title via API fallback; re-upload not required
+  - 题型多样化、长文档定位、自动化测试、prompt 优化留待下一轮
+
 ## 2026-06-11 — codex — docs: prepare agent memory and change audit workflow
 
 - Scope: `docs`

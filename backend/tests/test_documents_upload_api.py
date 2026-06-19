@@ -57,7 +57,7 @@ def _failed_result(error_message: str) -> DocumentProcessResult:
 def test_upload_success(monkeypatch: pytest.MonkeyPatch) -> None:
     captured_titles: list[str | None] = []
 
-    def fake_process(file_path, db_path=None, data_dir=None, title=None):
+    def fake_process(file_path, db_path=None, data_dir=None, title=None, original_filename=None):
         captured_titles.append(title)
         return _success_result(title="test-doc")
 
@@ -113,7 +113,7 @@ def test_upload_no_text_returns_422(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(
         document_processor,
         "process_document",
-        lambda file_path, db_path=None, data_dir=None, title=None: _failed_result(
+        lambda file_path, db_path=None, data_dir=None, title=None, original_filename=None: _failed_result(
             "PDF 解析结果没有可提取文本"
         ),
     )
@@ -132,7 +132,7 @@ def test_upload_no_chunk_returns_422(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(
         document_processor,
         "process_document",
-        lambda file_path, db_path=None, data_dir=None, title=None: _failed_result(
+        lambda file_path, db_path=None, data_dir=None, title=None, original_filename=None: _failed_result(
             "PDF 解析结果未生成任何可入库 chunk。"
         ),
     )
@@ -151,7 +151,7 @@ def test_upload_processing_failure_returns_500(monkeypatch: pytest.MonkeyPatch) 
     monkeypatch.setattr(
         document_processor,
         "process_document",
-        lambda file_path, db_path=None, data_dir=None, title=None: _failed_result(
+        lambda file_path, db_path=None, data_dir=None, title=None, original_filename=None: _failed_result(
             "PDF 文件损坏，无法打开。"
         ),
     )
@@ -174,7 +174,7 @@ def test_upload_processing_failure_hides_internal_error(
     monkeypatch.setattr(
         document_processor,
         "process_document",
-        lambda file_path, db_path=None, data_dir=None, title=None: _failed_result(
+        lambda file_path, db_path=None, data_dir=None, title=None, original_filename=None: _failed_result(
             "traceback: secret parser detail"
         ),
     )
@@ -194,7 +194,7 @@ def test_upload_processing_failure_hides_internal_error(
 def test_temp_file_cleaned_on_success(monkeypatch: pytest.MonkeyPatch) -> None:
     captured_paths: list[Path] = []
 
-    def capture_process(file_path, db_path=None, data_dir=None, title=None):
+    def capture_process(file_path, db_path=None, data_dir=None, title=None, original_filename=None):
         captured_paths.append(Path(file_path))
         return _success_result()
 
@@ -213,7 +213,7 @@ def test_temp_file_cleaned_on_success(monkeypatch: pytest.MonkeyPatch) -> None:
 def test_temp_file_cleaned_on_failure(monkeypatch: pytest.MonkeyPatch) -> None:
     captured_paths: list[Path] = []
 
-    def failing_process(file_path, db_path=None, data_dir=None, title=None):
+    def failing_process(file_path, db_path=None, data_dir=None, title=None, original_filename=None):
         captured_paths.append(Path(file_path))
         return _failed_result("simulated failure")
 
@@ -253,7 +253,7 @@ def _success_md_result() -> DocumentProcessResult:
 def test_upload_md_success(monkeypatch: pytest.MonkeyPatch) -> None:
     captured_ext: list[str] = []
 
-    def fake_process(file_path, db_path=None, data_dir=None, title=None):
+    def fake_process(file_path, db_path=None, data_dir=None, title=None, original_filename=None):
         captured_ext.append(Path(file_path).suffix)
         return _success_md_result()
 
@@ -276,7 +276,7 @@ def test_upload_md_success(monkeypatch: pytest.MonkeyPatch) -> None:
 def test_upload_markdown_extension_success(monkeypatch: pytest.MonkeyPatch) -> None:
     captured_ext: list[str] = []
 
-    def fake_process(file_path, db_path=None, data_dir=None, title=None):
+    def fake_process(file_path, db_path=None, data_dir=None, title=None, original_filename=None):
         captured_ext.append(Path(file_path).suffix)
         return DocumentProcessResult(
             document_id="doc_markdown_001",

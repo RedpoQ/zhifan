@@ -136,6 +136,21 @@ export function formatDocumentDisplayName(name: string, maxLength = 30): string 
   return clean || name.slice(0, maxLength)
 }
 
+// ─── File Type Label ────────────────────────────────────────────────────────
+
+const FILE_TYPE_LABELS: Record<string, string> = {
+  '.pdf': 'PDF',
+  '.md': 'MD',
+  '.markdown': 'MD',
+  '.pptx': 'PPTX',
+}
+
+export function getFileTypeLabel(fileName?: string): string {
+  if (!fileName) return ''
+  const ext = fileName.slice(fileName.lastIndexOf('.')).toLowerCase()
+  return FILE_TYPE_LABELS[ext] ?? ''
+}
+
 // ─── Text Quality Detection ──────────────────────────────────────────────────
 
 const CORRUPTED_PATTERNS = [

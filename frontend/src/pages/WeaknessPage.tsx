@@ -5,7 +5,7 @@ import { Link, useParams } from 'react-router-dom'
 import { Button } from '@/components/ui/button'
 import { getDocumentById, getLearningUnits, getWeaknessItems } from '@/lib/api'
 import { getCurrentDocumentFromStorage, saveCurrentDocument } from '@/lib/document-session'
-import { formatSourceRefs, isTextCorrupted, getCorruptedTextMessage } from '@/lib/utils'
+import { formatSourceRefs, isTextCorrupted, getCorruptedTextMessage, formatLearningUnitTitle } from '@/lib/utils'
 import type {
   DocumentDetailResponse,
   LearningUnitResponse,
@@ -391,7 +391,7 @@ export function WeaknessPage() {
             {unitName ? (
               <>
                 <div className="text-gray-400">来源单元：</div>
-                <div className="text-gray-500">{unitName}</div>
+                <div className="text-gray-500">{formatLearningUnitTitle(unitName)}</div>
               </>
             ) : null}
             <div className="text-gray-400">来源位置：</div>
@@ -427,22 +427,6 @@ export function WeaknessPage() {
               </span>
             </div>
           </div>
-          <button
-            type="button"
-            onClick={(e) => {
-              e.stopPropagation()
-              // P1: just selects the task, action is in the right panel
-              setSelectedId(task.item.id)
-            }}
-            className={[
-              'mt-4 w-full rounded-lg py-2 text-sm font-semibold transition-colors',
-              task.priority === '基础排序提示'
-                ? 'bg-[var(--brand-blue)] text-white hover:bg-[var(--brand-blue-hover)]'
-                : 'border border-[var(--brand-border)] bg-white text-[var(--brand-blue)] hover:bg-[var(--brand-blue-soft)]',
-            ].join(' ')}
-          >
-            {task.buttonLabel}
-          </button>
         </div>
       </div>
     )
@@ -623,7 +607,7 @@ export function WeaknessPage() {
                 <h5 className="text-sm font-semibold text-gray-900">任务信息</h5>
                 {unitNames.get(selectedTask.item.learningUnitId) ? (
                   <InfoRow icon={<Folder className="h-4 w-4" />} label="所属单元">
-                    {unitNames.get(selectedTask.item.learningUnitId)}
+                    {formatLearningUnitTitle(unitNames.get(selectedTask.item.learningUnitId) ?? '')}
                   </InfoRow>
                 ) : null}
                 <InfoRow icon={<ScrollText className="h-4 w-4" />} label="来源位置">

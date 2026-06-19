@@ -35,7 +35,7 @@ import {
 } from '@/lib/document-session'
 import { getQuestionTypeLabel } from '@/lib/questionTypes'
 import { useCurrentDocumentId } from '@/lib/use-current-document-id'
-import { formatSourceRef, isTextCorrupted, getCorruptedTextMessage, formatLearningUnitTitle, formatLearningUnitSubtitle } from '@/lib/utils'
+import { formatSourceRef, isTextCorrupted, getCorruptedTextMessage, formatLearningUnitTitle, formatLearningUnitSubtitle, getFileTypeLabel } from '@/lib/utils'
 import type {
   AnswerSubmitResponse,
   DocumentDetailResponse,
@@ -148,6 +148,7 @@ export function StudyWorkbenchPage() {
   const [weaknessError, setWeaknessError] = useState<string | null>(null)
   const [hasCompletedRound, setHasCompletedRound] = useState(false)
   const [showHint, setShowHint] = useState(false)
+  const [wasSkipped, setWasSkipped] = useState(false)
 
   useEffect(() => {
     if (!documentId) return
@@ -335,6 +336,7 @@ export function StudyWorkbenchPage() {
     setSubmitLoading(true)
     setSubmitError(null)
     setWeaknessError(null)
+    setWasSkipped(normalizedAnswer === '我不会')
 
     try {
       const result = await submitAnswer(currentQuestion.id, normalizedAnswer)
@@ -368,6 +370,7 @@ export function StudyWorkbenchPage() {
     setWeaknessError(null)
     setSubmitError(null)
     setShowHint(false)
+    setWasSkipped(false)
   }
 
   function handleNextQuestion() {
@@ -504,9 +507,11 @@ export function StudyWorkbenchPage() {
             <h1 className="truncate text-[22px] font-bold leading-[30px] text-[#1a1b23]">
               {currentDocument.title}
             </h1>
-            <span className="rounded border border-[#f2b8a6] bg-[#fff3ed] px-2 py-0.5 text-[10px] font-bold text-[#b91c1c]">
-              PDF
-            </span>
+            {getFileTypeLabel(currentDocument.fileName) ? (
+              <span className="rounded border border-[#f2b8a6] bg-[#fff3ed] px-2 py-0.5 text-[10px] font-bold text-[#b91c1c]">
+                {getFileTypeLabel(currentDocument.fileName)}
+              </span>
+            ) : null}
           </div>
 
           <div className="flex flex-wrap items-center gap-6 text-sm">
@@ -772,16 +777,25 @@ export function StudyWorkbenchPage() {
                 <div
                   className={[
                     'mb-6 flex items-start gap-3 rounded-lg border p-4',
-                    FEEDBACK_TONE[submissionResult.result].bannerClassName,
+                    wasSkipped
+                      ? 'border-[#f3c5aa] bg-[#fff3ed] text-[#b45309]'
+                      : FEEDBACK_TONE[submissionResult.result].bannerClassName,
                   ].join(' ')}
                 >
-                  <CircleAlert className={['mt-0.5 h-6 w-6 shrink-0', FEEDBACK_TONE[submissionResult.result].iconClassName].join(' ')} />
+                  <CircleAlert className={['mt-0.5 h-6 w-6 shrink-0', wasSkipped ? 'text-[#b45309]' : FEEDBACK_TONE[submissionResult.result].iconClassName].join(' ')} />
                   <div>
-                    <p className="text-[12px] font-bold">{FEEDBACK_TONE[submissionResult.result].label}</p>
+                    <p className="text-[12px] font-bold">{wasSkipped ? '已标记为未掌握' : FEEDBACK_TONE[submissionResult.result].label}</p>
                     <div className="mt-1 space-y-2 text-[10px] leading-[18px] opacity-90">
-                      {feedbackNotes.map((note) => (
-                        <p key={note}>{note}</p>
-                      ))}
+                      {wasSkipped ? (
+                        <>
+                          <p>系统已将该知识点加入复习队列。</p>
+                          <p>你选择了"我不会"，建议稍后根据原文重新学习。</p>
+                        </>
+                      ) : (
+                        feedbackNotes.map((note) => (
+                          <p key={note}>{note}</p>
+                        ))
+                      )}
                     </div>
                   </div>
                 </div>
