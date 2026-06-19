@@ -13,11 +13,11 @@ export function AppShell() {
     <div className="flex min-h-screen flex-row overflow-hidden bg-[var(--app-bg)] text-[var(--on-surface)] antialiased">
       <Sidebar />
       <TopNav />
-      <main className="mt-16 flex min-h-0 flex-1 flex-col lg:ml-60">
+      <main className="mt-16 flex min-h-0 flex-1 flex-col">
         {isFullWidthPage ? (
           <Outlet />
         ) : (
-          <div className="mx-auto w-full max-w-[1600px] gap-6 px-4 pb-8 pt-6 lg:px-6 xl:px-8">
+          <div className="w-full px-4 pb-8 pt-6 lg:px-6 xl:px-8">
             <Outlet />
           </div>
         )}

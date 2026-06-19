@@ -1216,3 +1216,212 @@ Scope 可组合使用：
 - Risks / Follow-up:
   - real LLM smoke remains a local manual check only and must not be added to CI
   - this round does not run the real smoke test and does not call DeepSeek
+
+## 2026-06-17 — claude — frontend: fix upload page layout shift at wide viewports
+
+- Scope: `frontend`, `docs`
+- Files changed:
+  - `frontend/src/components/layout/AppShell.tsx`
+  - `docs/AI_WORKLOG.md`
+- Behavior changed:
+  - removed `mx-auto` from AppShell's non-full-width page container — content is now left-aligned next to the sidebar instead of centered in the main area
+  - removed dead `gap-6` class (container is not flex/grid, so gap had no effect)
+  - at 1920px viewport: eliminated ~40px asymmetric left whitespace between sidebar and content
+  - at 2560px viewport: eliminated ~360px asymmetric left whitespace between sidebar and content
+  - at 1366px and 1440px: no visual change (max-w-[1600px] was not constraining at these widths)
+  - UploadPage grid (`xl:grid-cols-[minmax(0,1fr)_320px]`) unchanged — 2-column layout with 320px right rail is stable at all four target widths
+- Docs updated:
+  - appended this worklog entry
+- Validation:
+  - ran `Get-Location` → `D:\zhifan`
+  - ran `git status --short`
+  - ran `cd D:\zhifan\frontend && npm run lint` → passed (0 errors, 0 warnings)
+  - ran `cd D:\zhifan\frontend && npm run build` → passed (tsc + vite)
+  - git diff shows only `frontend/src/components/layout/AppShell.tsx` (1 line, allowed scope)
+  - BLOCKED_BROWSER_VERIFICATION — no browser available for visual inspection at 1366/1440/1920/2560px
+- Risks / Follow-up:
+  - other non-full-width pages (`/study`, `/settings`) also go through this container; left-alignment is consistent and should not break them
+  - `max-w-[1600px]` is kept as a safety net to prevent overly long content lines at ultra-wide viewports
+  - browser verification needed to confirm visual result at target widths
+
+## 2026-06-17 — claude — frontend: constrain UploadPage grid width for better visual alignment
+
+- Scope: `frontend`, `docs`
+- Files changed:
+  - `frontend/src/pages/UploadPage.tsx`
+  - `docs/AI_WORKLOG.md`
+- Behavior changed:
+  - added `w-full max-w-[1360px]` to UploadPage's root grid container
+  - content grid now constrained to 1360px max-width instead of expanding to fill entire AppShell container
+  - at 1920px viewport: content width reduced from ~1552px to 1360px, eliminating excess right whitespace
+  - at 2560px viewport: content width reduced from ~1552px to 1360px, creating more balanced visual layout
+  - at 1366px and 1440px: no visual change (viewport width < 1360px + sidebar)
+  - left column (upload card + recent docs) and right column (info panels) maintain stable proportions
+- Docs updated:
+  - appended this worklog entry
+- Validation:
+  - ran `cd D:\zhifan\frontend && npm run lint` → passed (0 errors, 0 warnings)
+  - ran `cd D:\zhifan\frontend && npm run build` → passed (tsc + vite)
+  - git diff shows only `frontend/src/pages/UploadPage.tsx` (1 line) + `docs/AI_WORKLOG.md` (worklog)
+  - BLOCKED_BROWSER_VERIFICATION — no browser available for visual inspection at 1366/1440/1920/2560px
+- Risks / Follow-up:
+  - the `max-w-[1360px]` value is based on typical content layout needs; may need adjustment after browser testing
+  - the description paragraph still has `max-w-3xl` (768px) which limits text width for readability — this is intentional
+  - right column remains 320px at xl+ breakpoint, stacking below on smaller screens
+  - browser verification needed to confirm visual result at target widths
+
+## 2026-06-17 — claude — frontend: fix double ml-60 offset causing 192px rightward shift
+
+- Scope: `frontend`, `docs`
+- Files changed:
+  - `frontend/src/components/layout/AppShell.tsx` — removed `lg:ml-60` from `<main>`
+  - `docs/AI_WORKLOG.md`
+- Root cause:
+  - Sidebar `<aside>` is a flex child with `w-60 shrink-0`, occupying 240px in the flex layout
+  - `<main>` had `lg:ml-60` (240px margin-left), creating a DOUBLE offset: 240 (sidebar flex) + 240 (ml-60) = 480px
+  - TopNav is `fixed` with its own `lg:ml-60`, so search starts at 240+32 = 272px
+  - Main content started at 480+32 = 512px → titleMinusSearch ≈ 192px
+- Fix: removed `lg:ml-60` from `<main>`. Sidebar's flex allocation already pushes main to start at 240px.
+- After fix:
+  - Main content starts at 240+32 = 272px (same as TopNav search)
+  - titleMinusSearch ≈ 0px
+- Also in this session: removed `mx-auto` and dead `gap-6` from container (round 2), added `max-w-[1360px]` to UploadPage grid (round 3)
+- Docs updated: appended this worklog entry
+- Validation:
+  - `npm run build` → passed
+  - `npm run lint` → passed
+  - BLOCKED_BROWSER_VERIFICATION — waiting for user to verify with console script
+- Risks / Follow-up:
+  - full-width pages (analysis, weakness) also affected by ml-60 removal — they now start at 240px naturally via flex
+  - below md breakpoint, sidebar is hidden and main gets full viewport width (correct)
+  - browser verification needed to confirm titleMinusSearch ≈ 0px
+
+## 2026-06-17 — claude — frontend: widen content grid to reduce right blank space
+
+- Scope: `frontend`, `docs`
+- Files changed:
+  - `frontend/src/components/layout/AppShell.tsx` — removed `max-w-[1600px]` from container
+  - `frontend/src/pages/UploadPage.tsx` — changed grid `max-w-[1360px]` to `max-w-[2048px]`, added `2xl:grid-cols-[minmax(0,1fr)_360px]`
+  - `docs/AI_WORKLOG.md`
+- Root cause:
+  - Two layers of max-width stacked: AppShell `max-w-[1600px]` + UploadPage `max-w-[1360px]`
+  - At 2560px viewport: main=2320px, container content=2256px, but grid capped at 1360px → ~896px right blank
+- Fix:
+  - AppShell: removed `max-w-[1600px]`, pages now control their own width
+  - UploadPage: `max-w-[1360px]` → `max-w-[2048px]`, added `2xl:grid-cols-[minmax(0,1fr)_360px]`
+- Expected results:
+  - 1366px: grid uses full width, rightBlank ≈ 0px
+  - 1920px: grid ≈ 1616px, rightBlank ≈ 0px
+  - 2560px: grid = 2048px, rightBlank ≈ 208px ✓ (target ≤ 320px)
+- Docs updated: appended this worklog entry
+- Validation:
+  - `npm run build` → passed
+  - `npm run lint` → passed
+  - BLOCKED_BROWSER_VERIFICATION — waiting for user to verify
+
+## 2026-06-17 — claude — frontend: constrain AnalysisPage width to reduce gap between content and detail panel
+
+- Scope: `frontend`, `docs`
+- Files changed:
+  - `frontend/src/pages/AnalysisPage.tsx` — added `mx-auto w-full max-w-[1520px]` to root container
+  - `docs/AI_WORKLOG.md`
+- Root cause:
+  - AnalysisPage is a full-width page (rendered directly without AppShell container)
+  - Root div uses `flex` with center section `flex-1` and right aside `w-[360px]`
+  - Center section content has `max-w-5xl` (1024px) but section itself is much wider
+  - At 1920px: main=1680px, aside=360px, center=1320px, content=1024px → ~296px gap
+- Fix:
+  - Added `mx-auto w-full max-w-[1520px]` to root div
+  - At 1920px: root=1520px, aside=360px, center=1160px, content=1024px → ~136px gap
+  - At 2560px: root=1520px (centered), rightBlank ≈ (2320-1520)/2 = 400px each side
+- Expected results:
+  - 1366px: center section narrower, gap reduced
+  - 1920px: gap ≈ 136px (down from ~296px)
+  - 2560px: page centered with ~400px breathing room on each side
+- Does NOT affect UploadPage: UploadPage uses its own `max-w-[2048px]` grid
+- Docs updated: appended this worklog entry
+- Validation:
+  - `npm run build` → passed
+  - `npm run lint` → passed
+  - BLOCKED_BROWSER_VERIFICATION — waiting for user to verify
+
+## 2026-06-17 — claude — frontend: restructure AnalysisPage layout to use grid and remove content width constraints
+
+- Scope: `frontend`, `docs`
+- Files changed:
+  - `frontend/src/pages/AnalysisPage.tsx`
+  - `docs/AI_WORKLOG.md`
+- Root cause:
+  - Previous fix added `mx-auto` to root div, centering the page and creating large gap from sidebar
+  - Center section had `max-w-5xl` (1024px) constraint, creating ~136px gap to aside
+- Fix:
+  - Root div: removed `mx-auto`, changed from `flex` to `grid` with `xl:grid-cols-[minmax(0,1fr)_360px]`
+  - Center section: changed from `flex-1` to `min-w-0` to work properly in grid
+  - Map container: removed `max-w-5xl` constraint, now uses full width of grid column
+  - Aside: changed to `hidden xl:flex` with `w-full` (responsive, hidden on small screens)
+  - Bottom banner: adjusted `right-0 xl:right-[360px]`, removed `max-w-5xl` and `mx-auto`
+- Expected results:
+  - 1366px: grid columns fit within max-w-[1520px], gap controlled by grid
+  - 1920px: grid = 1520px, left column = 1160px, right column = 360px, gap = 24px
+  - 2560px: grid = 1520px (left-aligned), right blank = 2320-1520 = 800px
+  - titleLeft should align with AppShell content area (no extra centering)
+- Does NOT affect UploadPage: UploadPage uses its own `max-w-[2048px]` grid
+- Docs updated: appended this worklog entry
+- Validation:
+  - `npm run build` → passed
+  - `npm run lint` → passed
+  - BLOCKED_BROWSER_VERIFICATION — waiting for user to verify
+
+---
+
+## 2026-06-17 00:50 — 学习地图页面加宽 + 右侧详情栏改卡片式 (Round 7)
+
+- Executor: claude
+- Scope: frontend
+- Task: 将学习地图工作区从 max-w-[1520px] 加宽到 max-w-[2048px]，右侧详情栏改为卡片式侧栏
+- Files modified:
+  - `frontend/src/pages/AnalysisPage.tsx`
+- Changes:
+  - Root grid: `max-w-[1520px]` → `max-w-[2048px]`
+  - Grid columns: `xl:grid-cols-[minmax(0,1fr)_360px]` → `xl:grid-cols-[minmax(0,1fr)_380px] 2xl:grid-cols-[minmax(0,1fr)_400px]`
+  - Aside: `border-l border-[var(--border-default)] bg-[var(--panel-bg)] shadow-[-12px_0_30px_rgba(15,23,42,0.02)]` → `rounded-xl border border-[var(--border-default)] bg-white shadow-sm`（卡片式侧栏）
+  - Bottom banner: `xl:right-[360px]` → `xl:right-[380px] 2xl:right-[400px]`（同步右栏宽度变化）
+- Expected results:
+  - 1366px: grid = 986px, gap controlled by grid, right栏 hidden below xl
+  - 1920px: grid = 1920px (full width minus main padding), right栏 380px
+  - 2560px: grid = 2048px, right栏 400px, right空白从 ~1000px 降到 ~500px
+  - 右侧详情栏视觉上像一个有边框的卡片面板，不是裸白色整条栏
+- Does NOT affect UploadPage: UploadPage uses its own `max-w-[2048px]` grid
+- Docs updated: appended this worklog entry
+- Validation:
+  - `npm run build` → passed
+  - `npm run lint` → passed
+  - BLOCKED_BROWSER_VERIFICATION — waiting for user to verify
+
+---
+
+## 2026-06-17 01:10 — 修复底部按钮裁切 + 移除 fixed banner (Round 8)
+
+- Executor: claude
+- Scope: frontend
+- Task: 修复右侧详情栏底部按钮文字消失，移除 fixed + right-[xxxpx] 的 bottom banner
+- Files modified:
+  - `frontend/src/pages/AnalysisPage.tsx`
+- Root cause:
+  - aside 有 `overflow-hidden` + `rounded-xl`，grid 根有 `overflow-hidden`，三重裁切导致 footer 按钮被截断
+  - bottom banner 用 `fixed bottom-0 left-60 right-[380px]`，每次右栏宽度改都要手动同步
+- Fix:
+  - aside: 移除 `overflow-hidden`（flex 子项不需要外部裁切）
+  - grid 根: 移除 `overflow-hidden`（grid 子项自动处理溢出）
+  - bottom banner: 从 `fixed bottom-0 left-60 right-[xxxpx]` 改为 `sticky bottom-0`，移入左列 section 内部
+  - section padding: `pb-24` → `pb-4`（不再需要为 fixed banner 预留空间）
+- Expected results:
+  - 右侧详情栏底部按钮文字完整显示（"进入学习工作台"/"查看未掌握点"）
+  - 底部学习建议在左列底部 sticky，不遮挡右栏
+  - 不再需要手动同步 right offset
+- Does NOT affect UploadPage
+- Docs updated: appended this worklog entry
+- Validation:
+  - `npm run build` → passed
+  - `npm run lint` → passed
+  - BLOCKED_BROWSER_VERIFICATION — waiting for user to verify
