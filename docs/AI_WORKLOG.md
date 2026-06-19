@@ -1586,3 +1586,34 @@ Scope 可组合使用：
 - Risks / Follow-up:
   - 需要用真实 MiMo smoke 验证
   - DeepSeek 默认行为不受影响（不设 max_completion_tokens 时仍用 max_tokens）
+
+---
+
+## 2026-06-19 — claude — backend/tests/docs: add llm payload diagnostics and top_p/stream support
+
+- Executor: claude
+- Scope: backend, tests, docs
+- Task: 对齐 raw curl 成功结构，新增 top_p/stream 支持和 payload 调试诊断
+- Files modified:
+  - `backend/app/services/llm_client.py` — 新增 top_p/stream 构造参数和 env 读取，新增 ZHIFAN_LLM_DEBUG_PAYLOAD 调试输出
+  - `backend/tests/test_llm_client.py` — 新增 15 个测试（top_p/stream 读取、payload 构建、debug 安全）
+  - `docs/AI_WORKLOG.md` — appended this entry
+- Behavior changed:
+  - 新增 `ZHIFAN_LLM_TOP_P` 环境变量：显式设置时发送 `top_p` 字段
+  - 新增 `ZHIFAN_LLM_STREAM` 环境变量：显式设置时覆盖默认 `stream` 值
+  - 新增 `ZHIFAN_LLM_DEBUG_PAYLOAD=1` 调试模式：输出 sanitized payload 摘要（不含 key/messages）
+  - `stream` 从硬编码 `False` 改为可配置（默认仍为 `False`）
+  - `from_env()` 读取 `ZHIFAN_LLM_TOP_P`（浮点数）和 `ZHIFAN_LLM_STREAM`（true/false/1/0）
+- raw curl 成功结构与知返 payload 差异分析：
+  - raw curl: `model=mimo-v2.5, temperature=1.0, top_p=0.95, stream=false, max_completion_tokens=4096, thinking=disabled`
+  - 修复前知返: `model, temperature, stream=false(硬编码), max_completion_tokens, thinking` — **缺 top_p**
+  - 修复后知返: 支持全部字段，可通过环境变量对齐
+- Docs updated:
+  - appended this worklog entry
+- Validation:
+  - `cd D:\zhifan-wt\llm\backend && D:\zhifan\backend\.venv\Scripts\python.exe -m pytest` → 323 passed, 3 warnings
+  - `cd D:\zhifan-wt\llm\frontend && npm run lint` → passed
+  - `cd D:\zhifan-wt\llm\frontend && npm run build` → passed
+- Risks / Follow-up:
+  - 需要用真实 MiMo smoke 验证，建议开启 ZHIFAN_LLM_DEBUG_PAYLOAD=1 查看实际 payload
+  - DeepSeek 默认行为不受影响（top_p/stream 未设时不发送 top_p，stream 默认 false）

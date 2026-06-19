@@ -308,6 +308,9 @@ class TestZhifanLlmFallback:
             "ZHIFAN_LLM_TEMPERATURE",
             "ZHIFAN_LLM_MAX_COMPLETION_TOKENS",
             "ZHIFAN_LLM_THINKING",
+            "ZHIFAN_LLM_TOP_P",
+            "ZHIFAN_LLM_STREAM",
+            "ZHIFAN_LLM_DEBUG_PAYLOAD",
         ):
             monkeypatch.delenv(name, raising=False)
 
@@ -945,3 +948,235 @@ class TestThinkingAndMaxCompletionTokens:
         payload = captured["json"]
         assert payload["max_completion_tokens"] == 4096
         assert "max_tokens" not in payload
+
+
+# ---------------------------------------------------------------------------
+# top_p / stream / debug payload 测试
+# ---------------------------------------------------------------------------
+
+
+class TestTopPAndStream:
+    """top_p 和 stream 参数测试。"""
+
+    def test_top_p_in_payload_when_set(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        captured: dict[str, Any] = {}
+
+        class _CaptureClient:
+            def __init__(self, **kwargs: Any) -> None:
+                pass
+
+            def post(self, url: str, **kwargs: Any) -> httpx.Response:
+                captured["json"] = kwargs.get("json", {})
+                return _ok_response()
+
+        monkeypatch.setattr(
+            "app.services.llm_client.httpx.Client", _CaptureClient
+        )
+        client = DeepSeekClient(api_key="sk-test", top_p=0.95)
+        client.answer_with_context(question="Q", context="C")
+
+        assert captured["json"]["top_p"] == pytest.approx(0.95)
+
+    def test_top_p_not_in_payload_when_none(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        captured: dict[str, Any] = {}
+
+        class _CaptureClient:
+            def __init__(self, **kwargs: Any) -> None:
+                pass
+
+            def post(self, url: str, **kwargs: Any) -> httpx.Response:
+                captured["json"] = kwargs.get("json", {})
+                return _ok_response()
+
+        monkeypatch.setattr(
+            "app.services.llm_client.httpx.Client", _CaptureClient
+        )
+        client = DeepSeekClient(api_key="sk-test")
+        client.answer_with_context(question="Q", context="C")
+
+        assert "top_p" not in captured["json"]
+
+    def test_stream_false_in_payload_when_set(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        captured: dict[str, Any] = {}
+
+        class _CaptureClient:
+            def __init__(self, **kwargs: Any) -> None:
+                pass
+
+            def post(self, url: str, **kwargs: Any) -> httpx.Response:
+                captured["json"] = kwargs.get("json", {})
+                return _ok_response()
+
+        monkeypatch.setattr(
+            "app.services.llm_client.httpx.Client", _CaptureClient
+        )
+        client = DeepSeekClient(api_key="sk-test", stream=False)
+        client.answer_with_context(question="Q", context="C")
+
+        assert captured["json"]["stream"] is False
+
+    def test_stream_defaults_to_false_when_none(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        captured: dict[str, Any] = {}
+
+        class _CaptureClient:
+            def __init__(self, **kwargs: Any) -> None:
+                pass
+
+            def post(self, url: str, **kwargs: Any) -> httpx.Response:
+                captured["json"] = kwargs.get("json", {})
+                return _ok_response()
+
+        monkeypatch.setattr(
+            "app.services.llm_client.httpx.Client", _CaptureClient
+        )
+        client = DeepSeekClient(api_key="sk-test")
+        client.answer_with_context(question="Q", context="C")
+
+        assert captured["json"]["stream"] is False
+
+    def test_from_env_reads_top_p(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        monkeypatch.setenv("DEEPSEEK_API_KEY", "sk-test")
+        monkeypatch.delenv("ZHIFAN_LLM_TOP_P", raising=False)
+        monkeypatch.setenv("ZHIFAN_LLM_TOP_P", "0.95")
+
+        client = DeepSeekClient.from_env()
+        assert client._top_p == pytest.approx(0.95)
+
+    def test_from_env_top_p_none_when_not_set(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        monkeypatch.setenv("DEEPSEEK_API_KEY", "sk-test")
+        monkeypatch.delenv("ZHIFAN_LLM_TOP_P", raising=False)
+
+        client = DeepSeekClient.from_env()
+        assert client._top_p is None
+
+    def test_from_env_reads_stream_false(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        monkeypatch.setenv("DEEPSEEK_API_KEY", "sk-test")
+        monkeypatch.delenv("ZHIFAN_LLM_STREAM", raising=False)
+        monkeypatch.setenv("ZHIFAN_LLM_STREAM", "false")
+
+        client = DeepSeekClient.from_env()
+        assert client._stream is False
+
+    def test_from_env_reads_stream_true(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        monkeypatch.setenv("DEEPSEEK_API_KEY", "sk-test")
+        monkeypatch.delenv("ZHIFAN_LLM_STREAM", raising=False)
+        monkeypatch.setenv("ZHIFAN_LLM_STREAM", "true")
+
+        client = DeepSeekClient.from_env()
+        assert client._stream is True
+
+    def test_from_env_stream_none_when_not_set(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        monkeypatch.setenv("DEEPSEEK_API_KEY", "sk-test")
+        monkeypatch.delenv("ZHIFAN_LLM_STREAM", raising=False)
+
+        client = DeepSeekClient.from_env()
+        assert client._stream is None
+
+    def test_from_env_invalid_stream_raises(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        monkeypatch.setenv("DEEPSEEK_API_KEY", "sk-test")
+        monkeypatch.delenv("ZHIFAN_LLM_STREAM", raising=False)
+        monkeypatch.setenv("ZHIFAN_LLM_STREAM", "yes")
+
+        with pytest.raises(LLMConfigurationError, match="ZHIFAN_LLM_STREAM"):
+            DeepSeekClient.from_env()
+
+
+class TestDebugPayload:
+    """ZHIFAN_LLM_DEBUG_PAYLOAD 调试输出测试。"""
+
+    def test_debug_payload_does_not_leak_api_key(
+        self, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture
+    ) -> None:
+        monkeypatch.setenv("ZHIFAN_LLM_DEBUG_PAYLOAD", "1")
+        monkeypatch.setattr(
+            "app.services.llm_client.httpx.Client",
+            lambda **kw: _FakeClient(_ok_response(), **kw),
+        )
+        client = DeepSeekClient(api_key="sk-super-secret-key")
+        client.answer_with_context(question="Q", context="C")
+
+        captured = capsys.readouterr().out
+        assert "sk-super-secret-key" not in captured
+        assert "Bearer" not in captured
+
+    def test_debug_payload_does_not_leak_messages(
+        self, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture
+    ) -> None:
+        monkeypatch.setenv("ZHIFAN_LLM_DEBUG_PAYLOAD", "1")
+        monkeypatch.setattr(
+            "app.services.llm_client.httpx.Client",
+            lambda **kw: _FakeClient(_ok_response(), **kw),
+        )
+        client = DeepSeekClient(api_key="sk-test")
+        client.answer_with_context(question="secret question", context="secret context")
+
+        captured = capsys.readouterr().out
+        assert "secret question" not in captured
+        assert "secret context" not in captured
+
+    def test_debug_payload_shows_model(
+        self, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture
+    ) -> None:
+        monkeypatch.setenv("ZHIFAN_LLM_DEBUG_PAYLOAD", "1")
+        monkeypatch.setattr(
+            "app.services.llm_client.httpx.Client",
+            lambda **kw: _FakeClient(_ok_response(), **kw),
+        )
+        client = DeepSeekClient(api_key="sk-test", model="mimo-v2.5")
+        client.answer_with_context(question="Q", context="C")
+
+        captured = capsys.readouterr().out
+        assert "mimo-v2.5" in captured
+
+    def test_debug_payload_shows_max_completion_tokens(
+        self, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture
+    ) -> None:
+        monkeypatch.setenv("ZHIFAN_LLM_DEBUG_PAYLOAD", "1")
+        monkeypatch.setattr(
+            "app.services.llm_client.httpx.Client",
+            lambda **kw: _FakeClient(_ok_response(), **kw),
+        )
+        client = DeepSeekClient(
+            api_key="sk-test", max_completion_tokens=4096, thinking="disabled"
+        )
+        client.answer_with_context(question="Q", context="C")
+
+        captured = capsys.readouterr().out
+        assert "4096" in captured
+        assert "disabled" in captured
+        # max_tokens 不应出现（被 max_completion_tokens 替代）
+        assert "has_max_tokens: False" in captured
+
+    def test_debug_payload_not_printed_when_disabled(
+        self, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture
+    ) -> None:
+        monkeypatch.delenv("ZHIFAN_LLM_DEBUG_PAYLOAD", raising=False)
+        monkeypatch.setattr(
+            "app.services.llm_client.httpx.Client",
+            lambda **kw: _FakeClient(_ok_response(), **kw),
+        )
+        client = DeepSeekClient(api_key="sk-test")
+        client.answer_with_context(question="Q", context="C")
+
+        captured = capsys.readouterr().out
+        assert "llm_payload_debug" not in captured

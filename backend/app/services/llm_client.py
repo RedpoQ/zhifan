@@ -183,6 +183,38 @@ def create_llm_client_from_env() -> LLMClientAvailability:
     )
 
 
+def _is_debug_payload_enabled() -> bool:
+    """判断是否启用 payload 调试输出。"""
+    return os.environ.get("ZHIFAN_LLM_DEBUG_PAYLOAD", "").strip() == "1"
+
+
+def _sanitize_payload_for_debug(payload: dict) -> str:
+    """生成 sanitized payload 摘要，不泄露 key/messages/完整正文。"""
+    lines: list[str] = []
+    lines.append(f"  model: {payload.get('model', '<missing>')}")
+    lines.append(f"  temperature: {payload.get('temperature', '<missing>')}")
+    lines.append(f"  top_p: {payload.get('top_p', '<missing>')}")
+    lines.append(f"  stream: {payload.get('stream', '<missing>')}")
+
+    has_max = "max_tokens" in payload
+    lines.append(f"  has_max_tokens: {has_max}")
+    lines.append(f"  max_tokens: {payload.get('max_tokens', '<missing>')}")
+
+    has_mct = "max_completion_tokens" in payload
+    lines.append(f"  has_max_completion_tokens: {has_mct}")
+    lines.append(f"  max_completion_tokens: {payload.get('max_completion_tokens', '<missing>')}")
+
+    has_thinking = "thinking" in payload
+    lines.append(f"  has_thinking: {has_thinking}")
+    thinking = payload.get("thinking")
+    if isinstance(thinking, dict):
+        lines.append(f"  thinking.type: {thinking.get('type', '<missing>')}")
+    else:
+        lines.append(f"  thinking.type: <missing>")
+
+    return "\n".join(lines)
+
+
 class DeepSeekClient:
     """DeepSeek API 客户端，实现 LLMClient Protocol。"""
 
@@ -197,6 +229,8 @@ class DeepSeekClient:
         temperature: float = _DEFAULT_TEMPERATURE,
         max_completion_tokens: int | None = None,
         thinking: str | None = None,
+        top_p: float | None = None,
+        stream: bool | None = None,
     ) -> None:
         if not api_key or not api_key.strip():
             raise LLMConfigurationError("DeepSeek API Key 不能为空。")
@@ -209,6 +243,8 @@ class DeepSeekClient:
         self._temperature = temperature
         self._max_completion_tokens = max_completion_tokens
         self._thinking = thinking
+        self._top_p = top_p
+        self._stream = stream
 
     # ------------------------------------------------------------------
     # from_env
@@ -263,6 +299,25 @@ class DeepSeekClient:
                 )
             thinking = thinking_raw
 
+        # top_p: 只在显式配置时发送
+        top_p_raw = os.environ.get("ZHIFAN_LLM_TOP_P", "").strip()
+        top_p: float | None = None
+        if top_p_raw:
+            top_p = _parse_non_negative_float_env("ZHIFAN_LLM_TOP_P", top_p_raw)
+
+        # stream: 只在显式配置时发送
+        stream_raw = os.environ.get("ZHIFAN_LLM_STREAM", "").strip().lower()
+        stream: bool | None = None
+        if stream_raw:
+            if stream_raw in ("true", "1"):
+                stream = True
+            elif stream_raw in ("false", "0"):
+                stream = False
+            else:
+                raise LLMConfigurationError(
+                    "环境变量 ZHIFAN_LLM_STREAM 非法。允许值：true / false / 1 / 0"
+                )
+
         return cls(
             api_key=api_key,
             base_url=env_with_fallback(
@@ -284,6 +339,8 @@ class DeepSeekClient:
             ),
             max_completion_tokens=max_completion_tokens,
             thinking=thinking,
+            top_p=top_p,
+            stream=stream,
         )
 
     # ------------------------------------------------------------------
@@ -316,8 +373,13 @@ class DeepSeekClient:
                 },
             ],
             "temperature": self._temperature,
-            "stream": False,
         }
+
+        # stream: 显式配置时覆盖默认（MiMo 需要 false）
+        if self._stream is not None:
+            payload["stream"] = self._stream
+        else:
+            payload["stream"] = False
 
         # max_completion_tokens 优先：设置时不发送 max_tokens，避免 MiMo 冲突
         if self._max_completion_tokens is not None:
@@ -328,6 +390,15 @@ class DeepSeekClient:
         # thinking: 仅在显式配置时发送（MiMo / OpenAI-compatible）
         if self._thinking is not None:
             payload["thinking"] = {"type": self._thinking}
+
+        # top_p: 仅在显式配置时发送（MiMo / OpenAI-compatible）
+        if self._top_p is not None:
+            payload["top_p"] = self._top_p
+
+        # debug payload 摘要（不泄露 key / messages）
+        if _is_debug_payload_enabled():
+            print("llm_payload_debug:")
+            print(_sanitize_payload_for_debug(payload))
 
         try:
             response = httpx.Client(
