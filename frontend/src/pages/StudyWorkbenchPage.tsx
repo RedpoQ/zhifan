@@ -499,7 +499,7 @@ export function StudyWorkbenchPage() {
   }
 
   return (
-    <div className="-mx-4 -my-4 min-h-screen bg-[#f7f9fc] pb-24 sm:-mx-5 sm:-my-5 lg:-mx-6 lg:-my-6 xl:-mx-8 xl:-my-8">
+    <div className="-mx-4 -my-4 min-h-0 bg-[#f7f9fc] pb-24 sm:-mx-5 sm:-my-5 lg:-mx-6 lg:-my-6 xl:-mx-8 xl:-my-8">
       <header className="sticky top-0 z-20 border-b border-[var(--border-strong)] bg-[#faf8ff] px-7 py-4 backdrop-blur">
         <div className="flex flex-wrap items-center justify-between gap-6">
           <div className="flex min-w-0 items-center gap-3">
@@ -891,7 +891,7 @@ export function StudyWorkbenchPage() {
         </div>
       </main>
 
-      <footer className="fixed bottom-0 left-0 right-0 z-20 border-t border-[var(--border-strong)] bg-[#faf8ff] px-7 py-3 lg:left-64">
+      <footer className="fixed bottom-0 left-0 right-0 z-20 border-t border-[var(--border-strong)] bg-[#faf8ff] px-7 py-3 md:left-60">
         <div className="flex flex-wrap items-center justify-between gap-4">
           <Button
             variant="secondary"

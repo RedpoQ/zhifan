@@ -9,7 +9,7 @@ export function TopNav() {
   }
 
   return (
-    <header className="fixed inset-x-0 top-0 z-10 flex h-16 items-center justify-between border-b border-[var(--border-default)] bg-[var(--surface)] px-8 lg:ml-60">
+    <header className="fixed inset-x-0 top-0 z-10 flex h-16 items-center justify-between border-b border-[var(--border-default)] bg-[var(--surface)] px-8 md:ml-60">
       <div className="max-w-2xl flex-1">
         <div className="flex w-full max-w-md items-center gap-2 rounded-full border border-[var(--border-default)] bg-[var(--surface-container)] px-4 py-2 transition-colors hover:border-[var(--outline-variant)]">
           <Search className="h-4 w-4 text-[var(--secondary)]" />

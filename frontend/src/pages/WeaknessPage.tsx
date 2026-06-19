@@ -434,7 +434,7 @@ export function WeaknessPage() {
 
   // -- Main render --
   return (
-    <div className="flex h-[calc(100vh-64px)]">
+    <div className="flex h-[calc(100vh-64px)] overflow-hidden">
       {/* ================================================================
           Center: Task Queue
           ================================================================ */}
@@ -548,7 +548,7 @@ export function WeaknessPage() {
       {/* ================================================================
           Right: Detail Panel
           ================================================================ */}
-      <div className="w-[360px] shrink-0 border-l border-gray-200 bg-white flex flex-col overflow-y-auto">
+      <div className="hidden w-[360px] shrink-0 border-l border-gray-200 bg-white xl:flex xl:flex-col overflow-y-auto">
         {/* Panel header */}
         <div className="border-b border-gray-100 px-6 pb-4 pt-6">
           <h3 className="text-lg font-semibold text-gray-900">当前选中任务</h3>

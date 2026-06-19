@@ -564,7 +564,7 @@ export function AnalysisPage() {
   }
 
   return (
-    <div className="grid h-[calc(100vh-64px)] w-full max-w-[2048px] grid-cols-1 xl:grid-cols-[minmax(0,1fr)_380px] 2xl:grid-cols-[minmax(0,1fr)_400px]">
+    <div className="mx-auto grid h-[calc(100vh-64px)] w-full max-w-[2048px] grid-cols-1 xl:grid-cols-[minmax(0,1fr)_380px] 2xl:grid-cols-[minmax(0,1fr)_400px]">
       {/* Center Content */}
       <section className="flex min-w-0 flex-col overflow-y-auto px-8 py-6 pb-4 scroll-smooth">
         {/* Header Section */}
