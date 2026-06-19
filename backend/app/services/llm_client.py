@@ -87,6 +87,7 @@ _DEFAULT_TIMEOUT_SECONDS = 30
 _DEFAULT_MAX_TOKENS = 1200
 _DEFAULT_TEMPERATURE = 0.2
 _DISABLED_LLM_VALUES = {"0", "false", "off", "no"}
+_VALID_THINKING_VALUES = {"disabled", "enabled", "auto"}
 
 _SYSTEM_MESSAGE = (
     "你是一个基于资料片段回答问题的学习助手。"
@@ -194,6 +195,8 @@ class DeepSeekClient:
         timeout_seconds: int = _DEFAULT_TIMEOUT_SECONDS,
         max_tokens: int = _DEFAULT_MAX_TOKENS,
         temperature: float = _DEFAULT_TEMPERATURE,
+        max_completion_tokens: int | None = None,
+        thinking: str | None = None,
     ) -> None:
         if not api_key or not api_key.strip():
             raise LLMConfigurationError("DeepSeek API Key 不能为空。")
@@ -204,6 +207,8 @@ class DeepSeekClient:
         self._timeout_seconds = timeout_seconds
         self._max_tokens = max_tokens
         self._temperature = temperature
+        self._max_completion_tokens = max_completion_tokens
+        self._thinking = thinking
 
     # ------------------------------------------------------------------
     # from_env
@@ -237,6 +242,27 @@ class DeepSeekClient:
             default=str(_DEFAULT_TEMPERATURE),
         )
 
+        # max_completion_tokens: 只在显式配置时发送
+        max_completion_tokens_raw = os.environ.get(
+            "ZHIFAN_LLM_MAX_COMPLETION_TOKENS", ""
+        ).strip()
+        max_completion_tokens: int | None = None
+        if max_completion_tokens_raw:
+            max_completion_tokens = _parse_positive_int_env(
+                "ZHIFAN_LLM_MAX_COMPLETION_TOKENS", max_completion_tokens_raw
+            )
+
+        # thinking: 只在显式配置时发送，值必须是 disabled/enabled/auto
+        thinking_raw = os.environ.get("ZHIFAN_LLM_THINKING", "").strip().lower()
+        thinking: str | None = None
+        if thinking_raw:
+            if thinking_raw not in _VALID_THINKING_VALUES:
+                raise LLMConfigurationError(
+                    f"环境变量 ZHIFAN_LLM_THINKING 非法。"
+                    f"允许值：{', '.join(sorted(_VALID_THINKING_VALUES))}"
+                )
+            thinking = thinking_raw
+
         return cls(
             api_key=api_key,
             base_url=env_with_fallback(
@@ -256,6 +282,8 @@ class DeepSeekClient:
             temperature=_parse_non_negative_float_env(
                 "DEEPSEEK_TEMPERATURE", temperature_raw
             ),
+            max_completion_tokens=max_completion_tokens,
+            thinking=thinking,
         )
 
     # ------------------------------------------------------------------
@@ -276,7 +304,7 @@ class DeepSeekClient:
             "Content-Type": "application/json",
         }
 
-        payload = {
+        payload: dict = {
             "model": self._model,
             "messages": [
                 {"role": "system", "content": _SYSTEM_MESSAGE},
@@ -290,8 +318,15 @@ class DeepSeekClient:
             "temperature": self._temperature,
             "max_tokens": self._max_tokens,
             "stream": False,
-            "thinking": {"type": "disabled"},
         }
+
+        # max_completion_tokens: 仅在显式配置时发送（MiMo / OpenAI-compatible）
+        if self._max_completion_tokens is not None:
+            payload["max_completion_tokens"] = self._max_completion_tokens
+
+        # thinking: 仅在显式配置时发送（MiMo / OpenAI-compatible）
+        if self._thinking is not None:
+            payload["thinking"] = {"type": self._thinking}
 
         try:
             response = httpx.Client(

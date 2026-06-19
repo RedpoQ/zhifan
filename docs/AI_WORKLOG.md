@@ -1531,3 +1531,32 @@ Scope 可组合使用：
 - Risks / Follow-up:
   - 需要用户用真实 MiMo API key 运行 smoke test 验证
   - 如果 ZHIFAN_LLM_MAX_TOKENS=4000 仍然 finish_reason=length，需要设为 8000
+
+---
+
+## 2026-06-19 — claude — backend/tests/docs: support OpenAI-compatible thinking settings for MiMo
+
+- Executor: claude
+- Scope: backend, tests, docs
+- Task: 修复 MiMo 因 reasoning_content 消耗全部 token 导致 content 为空的问题，增加 max_completion_tokens 和 thinking 参数支持
+- Files modified:
+  - `backend/app/services/llm_client.py` — 新增 max_completion_tokens 和 thinking 构造参数，from_env 读取 ZHIFAN_LLM_MAX_COMPLETION_TOKENS / ZHIFAN_LLM_THINKING，answer_with_context 条件发送
+  - `backend/tests/test_llm_client.py` — 新增 11 个测试覆盖 thinking / max_completion_tokens 读取、payload 构建、错误校验
+  - `docs/AI_WORKLOG.md` — appended this entry
+- Behavior changed:
+  - 构造函数新增 `max_completion_tokens: int | None = None` 和 `thinking: str | None = None`
+  - `from_env()` 读取 `ZHIFAN_LLM_MAX_COMPLETION_TOKENS`（正整数）和 `ZHIFAN_LLM_THINKING`（disabled/enabled/auto）
+  - `answer_with_context()` 条件构建 payload：
+    - `max_completion_tokens` 只在显式配置时发送（与 max_tokens 并存）
+    - `thinking` 只在显式配置时发送为 `{"type": "disabled"}`
+  - 移除了硬编码的 `thinking: {"type": "disabled"}`，避免对 DeepSeek 等不支持该字段的 provider 发送
+  - DeepSeek 默认行为不变：仍使用 max_tokens，不发送 thinking / max_completion_tokens
+- Docs updated:
+  - appended this worklog entry
+- Validation:
+  - `cd D:\zhifan-wt\llm\backend && D:\zhifan\backend\.venv\Scripts\python.exe -m pytest` → 308 passed, 3 warnings
+  - `cd D:\zhifan-wt\llm\frontend && npm run lint` → passed
+  - `cd D:\zhifan-wt\llm\frontend && npm run build` → passed
+- Risks / Follow-up:
+  - 需要用真实 MiMo API key + ZHIFAN_LLM_MAX_COMPLETION_TOKENS=4096 + ZHIFAN_LLM_THINKING=disabled 验证 smoke test
+  - 如果 MiMo 不接受 thinking 字段（HTTP 400），需要按错误信息调整

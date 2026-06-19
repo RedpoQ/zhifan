@@ -306,6 +306,8 @@ class TestZhifanLlmFallback:
             "ZHIFAN_LLM_TIMEOUT_SECONDS",
             "ZHIFAN_LLM_MAX_TOKENS",
             "ZHIFAN_LLM_TEMPERATURE",
+            "ZHIFAN_LLM_MAX_COMPLETION_TOKENS",
+            "ZHIFAN_LLM_THINKING",
         ):
             monkeypatch.delenv(name, raising=False)
 
@@ -540,7 +542,8 @@ class TestAnswerSuccess:
         assert payload["temperature"] == pytest.approx(0.5)
         assert payload["max_tokens"] == 2000
         assert payload["stream"] is False
-        assert payload["thinking"] == {"type": "disabled"}
+        # thinking 默认不发送（只在显式配置时才包含）
+        assert "thinking" not in payload
 
         messages = payload["messages"]
         assert len(messages) == 2
@@ -752,3 +755,192 @@ class TestErrorMessagesSecurity:
         # 只检查变量名出现，不检查具体 key
         assert "DEEPSEEK_API_KEY" in error_text
         assert "ZHIFAN_LLM_API_KEY" in error_text
+
+
+# ---------------------------------------------------------------------------
+# thinking / max_completion_tokens 测试
+# ---------------------------------------------------------------------------
+
+
+class TestThinkingAndMaxCompletionTokens:
+    """thinking 和 max_completion_tokens 参数测试。"""
+
+    def _clear_thinking_env(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        monkeypatch.delenv("ZHIFAN_LLM_MAX_COMPLETION_TOKENS", raising=False)
+        monkeypatch.delenv("ZHIFAN_LLM_THINKING", raising=False)
+
+    def test_max_completion_tokens_in_payload_when_set(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        captured: dict[str, Any] = {}
+
+        class _CaptureClient:
+            def __init__(self, **kwargs: Any) -> None:
+                pass
+
+            def post(self, url: str, **kwargs: Any) -> httpx.Response:
+                captured["json"] = kwargs.get("json", {})
+                return _ok_response()
+
+        monkeypatch.setattr(
+            "app.services.llm_client.httpx.Client", _CaptureClient
+        )
+        client = DeepSeekClient(
+            api_key="sk-test", max_completion_tokens=4096
+        )
+        client.answer_with_context(question="Q", context="C")
+
+        payload = captured["json"]
+        assert payload["max_completion_tokens"] == 4096
+        # max_tokens 仍然保留
+        assert "max_tokens" in payload
+
+    def test_max_completion_tokens_not_in_payload_when_none(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        captured: dict[str, Any] = {}
+
+        class _CaptureClient:
+            def __init__(self, **kwargs: Any) -> None:
+                pass
+
+            def post(self, url: str, **kwargs: Any) -> httpx.Response:
+                captured["json"] = kwargs.get("json", {})
+                return _ok_response()
+
+        monkeypatch.setattr(
+            "app.services.llm_client.httpx.Client", _CaptureClient
+        )
+        client = DeepSeekClient(api_key="sk-test")
+        client.answer_with_context(question="Q", context="C")
+
+        assert "max_completion_tokens" not in captured["json"]
+
+    def test_thinking_disabled_in_payload_when_set(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        captured: dict[str, Any] = {}
+
+        class _CaptureClient:
+            def __init__(self, **kwargs: Any) -> None:
+                pass
+
+            def post(self, url: str, **kwargs: Any) -> httpx.Response:
+                captured["json"] = kwargs.get("json", {})
+                return _ok_response()
+
+        monkeypatch.setattr(
+            "app.services.llm_client.httpx.Client", _CaptureClient
+        )
+        client = DeepSeekClient(api_key="sk-test", thinking="disabled")
+        client.answer_with_context(question="Q", context="C")
+
+        assert captured["json"]["thinking"] == {"type": "disabled"}
+
+    def test_thinking_not_in_payload_when_none(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        captured: dict[str, Any] = {}
+
+        class _CaptureClient:
+            def __init__(self, **kwargs: Any) -> None:
+                pass
+
+            def post(self, url: str, **kwargs: Any) -> httpx.Response:
+                captured["json"] = kwargs.get("json", {})
+                return _ok_response()
+
+        monkeypatch.setattr(
+            "app.services.llm_client.httpx.Client", _CaptureClient
+        )
+        client = DeepSeekClient(api_key="sk-test")
+        client.answer_with_context(question="Q", context="C")
+
+        assert "thinking" not in captured["json"]
+
+    def test_from_env_reads_max_completion_tokens(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        monkeypatch.setenv("DEEPSEEK_API_KEY", "sk-test")
+        self._clear_thinking_env(monkeypatch)
+        monkeypatch.setenv("ZHIFAN_LLM_MAX_COMPLETION_TOKENS", "4096")
+
+        client = DeepSeekClient.from_env()
+        assert client._max_completion_tokens == 4096
+
+    def test_from_env_reads_thinking_disabled(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        monkeypatch.setenv("DEEPSEEK_API_KEY", "sk-test")
+        self._clear_thinking_env(monkeypatch)
+        monkeypatch.setenv("ZHIFAN_LLM_THINKING", "disabled")
+
+        client = DeepSeekClient.from_env()
+        assert client._thinking == "disabled"
+
+    def test_from_env_max_completion_tokens_none_when_not_set(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        monkeypatch.setenv("DEEPSEEK_API_KEY", "sk-test")
+        self._clear_thinking_env(monkeypatch)
+
+        client = DeepSeekClient.from_env()
+        assert client._max_completion_tokens is None
+
+    def test_from_env_thinking_none_when_not_set(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        monkeypatch.setenv("DEEPSEEK_API_KEY", "sk-test")
+        self._clear_thinking_env(monkeypatch)
+
+        client = DeepSeekClient.from_env()
+        assert client._thinking is None
+
+    def test_from_env_invalid_thinking_raises(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        monkeypatch.setenv("DEEPSEEK_API_KEY", "sk-test")
+        self._clear_thinking_env(monkeypatch)
+        monkeypatch.setenv("ZHIFAN_LLM_THINKING", "invalid_value")
+
+        with pytest.raises(LLMConfigurationError, match="ZHIFAN_LLM_THINKING"):
+            DeepSeekClient.from_env()
+
+    def test_from_env_invalid_max_completion_tokens_raises(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        monkeypatch.setenv("DEEPSEEK_API_KEY", "sk-test")
+        self._clear_thinking_env(monkeypatch)
+        monkeypatch.setenv("ZHIFAN_LLM_MAX_COMPLETION_TOKENS", "abc")
+
+        with pytest.raises(
+            LLMConfigurationError, match="ZHIFAN_LLM_MAX_COMPLETION_TOKENS"
+        ):
+            DeepSeekClient.from_env()
+
+    def test_max_tokens_still_works_alongside_max_completion_tokens(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        captured: dict[str, Any] = {}
+
+        class _CaptureClient:
+            def __init__(self, **kwargs: Any) -> None:
+                pass
+
+            def post(self, url: str, **kwargs: Any) -> httpx.Response:
+                captured["json"] = kwargs.get("json", {})
+                return _ok_response()
+
+        monkeypatch.setattr(
+            "app.services.llm_client.httpx.Client", _CaptureClient
+        )
+        client = DeepSeekClient(
+            api_key="sk-test",
+            max_tokens=1200,
+            max_completion_tokens=4096,
+        )
+        client.answer_with_context(question="Q", context="C")
+
+        payload = captured["json"]
+        assert payload["max_tokens"] == 1200
+        assert payload["max_completion_tokens"] == 4096
