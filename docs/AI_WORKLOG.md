@@ -1126,3 +1126,30 @@ Scope 可组合使用：
   - `npm run build` → passed
   - `npm run lint` → passed
   - BLOCKED_BROWSER_VERIFICATION — waiting for user to verify
+
+---
+
+## 2026-06-19 — claude — docs: update prd for llm learning workflow
+
+- Executor: claude
+- Scope: `docs`
+- Task: 更新 PRD 使与知返项目真实状态一致，反映 LLM 出题链路已打通的事实
+- Files changed:
+  - `docs/PRD.md`
+- Behavior changed: none（纯文档更新）
+- Docs updated:
+  - v0.1-alpha 定义从"规则法骨架版"改为"单文档 AI 主动学习闭环验证版"
+  - 修正所有"未接入 LLM"过时描述，改为"已具备服务端 LLM 出题链路"
+  - 新增 Provider 兼容性说明（9.2 节），记录 MiMo Token Plan / mimo-v2.5 验证情况
+  - 题型边界重新定义：P1 支持短答式主动回忆题 + 语义类型区分，多题型交互系统放入 P1.5/P2
+  - 新增 P1 真实资料 UI 验收门槛（10.1 节），8 条 merge gate
+  - 复习队列 P1/P2 边界明确：P1 是 WeaknessItem 驱动的弱调度视图
+  - 新增测试与质量门禁章节（13 节），含测试资料、验收流程、后续测试方向
+  - P1 非目标范围更新：移除"不做 DeepSeek / LLM 实时接入"，新增"不做完整多题型交互系统""不做完整产品化 LLM 设置页"
+  - P2 从"DeepSeek 接入"改为"LLM 能力扩展与多题型"
+- Validation:
+  - `git diff -- docs/PRD.md` → 确认只修改 PRD
+  - `git status -sb` → 确认只修改 1 个文件
+  - commit: `49fb933`
+- Risks / Follow-up:
+  - 真实资料 UI 复测 P1 问题修复后，需再次更新 PRD 验收状态
