@@ -32,6 +32,30 @@ Scope 可组合使用：
 - `config`
 - `design`
 
+## 2026-06-19 — mimo — fix: stabilize workspace page layouts
+
+- Scope: `frontend`, `docs`
+- Files changed:
+  - `frontend/src/components/layout/AppShell.tsx` — added `md:ml-60` to main element so content shifts right when sidebar is visible
+  - `frontend/src/components/layout/TopNav.tsx` — changed `lg:ml-60` to `md:ml-60` to match sidebar's `md:block` breakpoint
+  - `frontend/src/pages/StudyWorkbenchPage.tsx` — changed footer from `lg:left-64` to `md:left-60` to align with sidebar w-60; changed root `min-h-screen` to `min-h-0` to fix vertical overflow
+  - `frontend/src/pages/AnalysisPage.tsx` — added `mx-auto` to max-w-[2048px] grid for centering on wide screens
+  - `frontend/src/pages/WeaknessPage.tsx` — right panel hidden below xl breakpoint (`hidden xl:flex`); added `overflow-hidden` to flex container
+  - `docs/AI_WORKLOG.md`
+- Behavior changed:
+  - TopNav no longer overlaps sidebar in md-lg range (768-1023px)
+  - Main content area shifts right when sidebar is visible (md+)
+  - StudyWorkbenchPage footer aligns with sidebar edge, no longer hidden behind it
+  - StudyWorkbenchPage no longer overflows vertically by ~64px
+  - AnalysisPage centers on ultra-wide screens
+  - WeaknessPage right panel hides on narrow screens to prevent left content squeeze
+- Docs updated: `docs/AI_WORKLOG.md`
+- Validation:
+  - `npm run lint` — clean
+  - `npm run build` — success (707ms)
+- Risks / Follow-up:
+  - WeaknessPage detail panel hidden below xl; users on 1024-1279px screens need to click tasks to see details in a future modal/overlay
+
 ## 2026-06-19 — mimo — fix: close pre-merge ux review gaps
 
 - Scope: `frontend`, `docs`
