@@ -699,7 +699,7 @@ export function StudyWorkbenchPage() {
                         {currentQuestion.stem}
                       </h2>
                       <p className="mb-8 text-[14px] leading-[22px] text-[#434655]">
-                        提示：{hintText || '从当前学习单元的核心概念出发思考'}
+                        提示：先用自己的话回答，提交后再查看解析。
                       </p>
 
                       <div className="relative mb-8">
@@ -717,10 +717,12 @@ export function StudyWorkbenchPage() {
                         />
                       </div>
 
-                      {showHint && hintText ? (
+                      {showHint ? (
                         <div className="mb-6 rounded-lg border border-[var(--border-strong)] bg-[#f3f2fe] p-4">
                           <p className="text-[12px] font-semibold text-[#1a1b23]">提示</p>
-                          <p className="mt-2 text-[13px] leading-[22px] text-[#434655]">{hintText}</p>
+                          <p className="mt-2 text-[13px] leading-[22px] text-[#434655]">
+                            请先尝试独立回忆本题关键点，提交后再查看完整解析。
+                          </p>
                         </div>
                       ) : null}
 
@@ -730,17 +732,15 @@ export function StudyWorkbenchPage() {
 
                       <div className="flex flex-wrap items-center justify-between gap-3">
                         <div className="flex flex-wrap gap-3">
-                          {hintText ? (
-                            <Button
-                              type="button"
-                              variant="secondary"
-                              className="rounded-lg border-[#d4ddeb] px-4 py-2 text-[#434655] hover:bg-[#ededf9]"
-                              onClick={() => setShowHint((open) => !open)}
-                            >
-                              <Lightbulb className="mr-2 h-4 w-4" />
-                              {showHint ? '收起提示' : '查看提示'}
-                            </Button>
-                          ) : null}
+                          <Button
+                            type="button"
+                            variant="secondary"
+                            className="rounded-lg border-[#d4ddeb] px-4 py-2 text-[#434655] hover:bg-[#ededf9]"
+                            onClick={() => setShowHint((open) => !open)}
+                          >
+                            <Lightbulb className="mr-2 h-4 w-4" />
+                            {showHint ? '收起提示' : '查看提示'}
+                          </Button>
 
                           <Button
                             type="button"

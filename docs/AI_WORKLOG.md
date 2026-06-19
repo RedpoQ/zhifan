@@ -32,6 +32,25 @@ Scope 可组合使用：
 - `config`
 - `design`
 
+## 2026-06-19 — mimo — fix: close pre-merge ux review gaps
+
+- Scope: `frontend`, `docs`
+- Files changed:
+  - `frontend/src/pages/StudyWorkbenchPage.tsx` — replaced pre-answer hint text with generic message to prevent explanation leak; "查看提示" now shows generic guidance instead of question.explanation
+  - `frontend/src/components/layout/Sidebar.tsx` — `resolveStudyWorkbenchTo()` now checks current URL documentId first before falling back to storage
+  - `docs/AI_WORKLOG.md`
+- Behavior changed:
+  - P1 fix: answering phase no longer shows question.explanation; only generic hint like "先用自己的话回答，提交后再查看解析"
+  - P1 fix: "查看提示" button shows generic guidance, not the actual explanation
+  - P1 fix: explanation still displayed in post-submission feedback area via `buildFeedbackNotes`
+  - P2 fix: sidebar "学习工作台" prioritizes URL documentId over storage, preventing stale-context jumps
+- Docs updated: `docs/AI_WORKLOG.md`
+- Validation:
+  - `npm run lint` — clean
+  - `npm run build` — success
+- Risks / Follow-up:
+  - `extractDocumentIdFromPath` duplicates logic from `use-current-document-id.ts`; acceptable for now since Sidebar needs sync resolution
+
 ## 2026-06-19 — mimo — fix: route workbench nav to continue learning
 
 - Scope: `frontend`, `docs`

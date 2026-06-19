@@ -14,12 +14,38 @@ import {
 } from '@/lib/document-session'
 import { useCurrentDocumentId } from '@/lib/use-current-document-id'
 
-function resolveStudyWorkbenchTo(): string {
+const DOCUMENT_ID_PREFIXES = ['/analysis/', '/study/', '/weakness/document/']
+
+function extractDocumentIdFromPath(pathname: string): string | null {
+  for (const prefix of DOCUMENT_ID_PREFIXES) {
+    if (pathname.startsWith(prefix)) {
+      const rest = pathname.slice(prefix.length)
+      const id = rest.split('/')[0]
+      if (id) return id
+    }
+  }
+  return null
+}
+
+function resolveStudyWorkbenchTo(pathname: string): string {
+  // Priority 1: documentId from current URL
+  const urlDocId = extractDocumentIdFromPath(pathname)
+  if (urlDocId) {
+    const unitId = getCurrentLearningUnit(urlDocId)
+    if (unitId) return `/study/${urlDocId}`
+    return `/analysis/${urlDocId}`
+  }
+
+  // Priority 2: documentId from storage
   const doc = getCurrentDocumentFromStorage()
-  if (!doc?.id) return '/'
-  const unitId = getCurrentLearningUnit(doc.id)
-  if (unitId) return `/study/${doc.id}`
-  return `/analysis/${doc.id}`
+  if (doc?.id) {
+    const unitId = getCurrentLearningUnit(doc.id)
+    if (unitId) return `/study/${doc.id}`
+    return `/analysis/${doc.id}`
+  }
+
+  // Priority 3: no context
+  return '/'
 }
 
 export function Sidebar() {
@@ -27,7 +53,7 @@ export function Sidebar() {
   const documentId = useCurrentDocumentId()
 
   const analysisTo = documentId ? `/analysis/${documentId}` : '/analysis'
-  const studyTo = resolveStudyWorkbenchTo()
+  const studyTo = resolveStudyWorkbenchTo(location.pathname)
   const weaknessTo = documentId ? `/weakness/document/${documentId}` : '/weakness'
 
   const sidebarItems = [
