@@ -1,5 +1,37 @@
 # 开发日志
 
+## 2026-06-21
+
+### TASK 074
+
+- Executor: claude
+- Scope: frontend, config, docs
+- 修复本地开发端口漂移问题
+- 更新 `frontend/vite.config.ts`：
+  - 新增 `server.port: 5173` 配置
+  - 新增 `server.strictPort: true` 配置
+  - 端口被占用时 Vite 直接失败，不再自动递增到 5174
+- 新增 `scripts/stop_zhifan_dev.ps1`：
+  - 清理 5173、5174、8010、8011 端口上的开发进程
+  - 没有进程时正常退出，不报错
+  - 输出清理了哪些端口/进程
+- 更新 `README.md`：
+  - 端口说明从"默认"改为"固定"
+  - 补充前端端口被占用时直接失败的行为说明
+  - 补充清理脚本使用说明
+- 本次未改：
+  - backend
+  - backend CORS 配置
+  - frontend/src/lib/api.ts
+  - integrated-runtime
+  - 学习地图 UI
+  - AnalysisPage.tsx
+  - AppShell.tsx
+  - LLM / DB / 多题型 / 学习单元生成逻辑
+- 验证：
+  - `cd D:\zhifan\frontend && npm run lint` → 待验证
+  - `cd D:\zhifan\frontend && npm run build` → 待验证
+
 ## 2026-06-20
 
 ### TASK 073

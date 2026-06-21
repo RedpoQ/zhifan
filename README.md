@@ -174,8 +174,8 @@ PDF 文本
 
 ## 本地运行端口
 
-- backend 默认：`http://127.0.0.1:8010`
-- frontend 默认：`http://127.0.0.1:5173`
+- backend 固定：`http://127.0.0.1:8010`
+- frontend 固定：`http://127.0.0.1:5173`
 
 后端启动：
 
@@ -189,6 +189,14 @@ cd D:\zhifan\backend
 ```powershell
 cd D:\zhifan\frontend
 npm run dev
+```
+
+前端端口被占用时会直接失败，不会自动切到 5174。
+
+启动前如遇端口占用，先运行清理脚本：
+
+```powershell
+.\scripts\stop_zhifan_dev.ps1
 ```
 
 当前不再把 `8000` 写成本项目推荐启动端口。

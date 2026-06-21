@@ -32,6 +32,27 @@ Scope 可组合使用：
 - `config`
 - `design`
 
+## 2026-06-21 — claude — fix: stabilize dev server ports
+
+- Scope: `frontend`, `config`, `docs`
+- Files changed:
+  - `frontend/vite.config.ts` — added `server.port: 5173` and `server.strictPort: true`
+  - `scripts/stop_zhifan_dev.ps1` — new cleanup script for dev ports
+  - `README.md` — updated local run port documentation
+  - `docs/AI_WORKLOG.md` — appended this record
+  - `docs/CHANGELOG_DEV.md` — appended TASK 074
+- Behavior changed:
+  - Vite dev server now fails if port 5173 is occupied instead of auto-incrementing to 5174
+  - Added PowerShell script to clean up processes on ports 5173, 5174, 8010, 8011
+  - README now documents fixed ports and cleanup script usage
+- Docs updated: `docs/AI_WORKLOG.md`, `docs/CHANGELOG_DEV.md`, `README.md`
+- Validation:
+  - `cd D:\zhifan\frontend && npm run lint` → pending
+  - `cd D:\zhifan\frontend && npm run build` → pending
+  - `git diff --stat` → pending
+- Risks / Follow-up:
+  - `strictPort: true` means developers must manually kill old Vite processes before restarting; the cleanup script handles this
+
 ## 2026-06-19 — mimo — fix: stabilize workspace page layouts
 
 - Scope: `frontend`, `docs`
