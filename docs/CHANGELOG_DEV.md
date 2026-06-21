@@ -1,5 +1,41 @@
 # 开发日志
 
+## 2026-06-20
+
+### TASK 073
+
+- Executor: codex
+- Scope: frontend, docs
+- 重新实现学习地图页面信息架构，目标是 8-20 个学习单元时保持可扫读密度
+- 更新 `frontend/src/pages/AnalysisPage.tsx`：
+  - 页面最终结构改为顶部资料区域、中间学习路径列表、右侧轻量详情
+  - 删除 AnalysisPage 内部左侧资料/单元目录栏，不再出现四栏布局
+  - 顶部资料区域展示资料名、搜索、已解析状态、学习单元数、核心概念数、未掌握点数和已标记数
+  - 删除主学习路径外层居中限宽，AnalysisPage 主体占满 AppShell main 可用宽度并贴住左侧内容边界
+  - 删除空状态外层居中限宽，避免同页状态容器回到中间
+  - 中间学习单元改为紧凑路径项，展示序号、语义标题、一行摘要、来源、概念数、状态和进入工作台按钮
+  - 学习路径项继续增强扫读性：展示前 2 个核心概念 chip 与 `+N`；当后端 `key_points` 是模板噪声时，前端回退到语义标题/摘要短语生成概念预览
+  - 状态 chip 使用语义色，标题强于摘要，元信息单独弱化一行
+  - 当前选中单元增加浅蓝底、左侧强调线和深蓝编号块；右侧详情核心概念改为 chip 展示
+  - 新增 `displayTitle` 逻辑：通用标题时优先识别编号标题，再从 title 后缀、key_points、summary、source excerpt 中提取非模板化短标题
+  - 右侧详情默认折叠重难点、易错点和原文片段，1366px 隐藏，1440px / 1600px 显示
+- 更新 `frontend/src/components/layout/AppShell.tsx`：
+  - 移除 `<main>` 上重复的 `md:ml-60`，因为 `Sidebar` 已在 flex 布局中占据 240px 宽度，避免 Sidebar 右侧再空出一栏
+- 修正学习单元状态语义：后端生成态 `active` 不再视为真实学习进度，未作答学习单元 fallback 为 `待学习`
+- 修正顶部统计：没有真实辅助标记字段时 `已标记` 显示 0，不再由学习单元状态推导
+- 更新 `docs/AI_WORKLOG.md` 记录本次执行边界与验证结果
+- 本次未改：
+  - backend
+  - `frontend/src/lib/api.ts`
+  - scripts
+  - integrated-runtime
+  - learning_unit_service
+  - QuestionLLMService / Answer API / WeaknessItem / DB schema / 多题型逻辑
+- 验证：
+  - `cd D:\zhifan-wt\learning-map-codex\frontend && npm run lint` → passed
+  - `cd D:\zhifan-wt\learning-map-codex\frontend && npm run build` → passed
+  - 临时 9 chunk Markdown 资料验证：1366x768 右侧隐藏、1440x900 和 1600x900 右侧显示、三种视口均无横向滚动
+
 ## 2026-06-11
 
 ### TASK 034

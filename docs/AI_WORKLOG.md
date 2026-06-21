@@ -1802,3 +1802,52 @@ Scope 可组合使用：
   - 不改数据库 schema、前端 UI、LLM 出题链路
   - 不影响 QuestionLLMService、Answer API、WeaknessItem
   - 测试资料上传后应显示 8+ 个学习单元
+
+---
+
+## 2026-06-20 — codex — frontend/docs: rebuild learning map density layout
+
+- Executor: codex
+- Scope: frontend, docs
+- Task: 在 `D:\zhifan-wt\learning-map-codex` 重新实现学习地图页面优化，不沿用废弃 `feat/learning-map-three-panel` 实现
+- Boundary:
+  - 未修改 backend
+  - 未修改 `frontend/src/lib/api.ts`
+  - 未修改 scripts / integrated-runtime / learning_unit_service / QuestionLLMService / Answer API / WeaknessItem / DB schema
+  - 未新增额外窄图标侧边栏，未在 AnalysisPage 内再造全局导航
+- Files changed:
+  - `frontend/src/pages/AnalysisPage.tsx`
+  - `frontend/src/components/layout/AppShell.tsx`
+  - `docs/AI_WORKLOG.md`
+  - `docs/CHANGELOG_DEV.md`
+- Behavior changed:
+  - 学习地图最终结构为：全局 Sidebar + AnalysisPage 顶部资料信息 + 中间紧凑学习路径列表 + 可选右侧轻量详情面板
+  - 删除 AnalysisPage 内部左侧资料/单元目录栏，不再出现四栏布局
+  - 顶部展示资料名、搜索、已解析状态、学习单元数、核心概念数、未掌握点数和已标记数
+  - 中间学习路径项从大详情卡改为紧凑行，展示序号、语义标题、一行摘要、来源位置、概念数、状态、进入工作台按钮
+  - 删除主学习路径外层 `mx-auto max-w-[1160px]` 居中限宽，AnalysisPage 主体占满 AppShell main 可用宽度并贴住左侧内容边界
+  - 删除 AnalysisPage 空状态外层 `mx-auto max-w-2xl`，保持同页状态容器全宽
+  - 修复 AppShell 主区域重复偏移：`Sidebar` 已在 flex 布局中占据 240px 宽度，因此移除 `<main>` 上额外的 `md:ml-60`
+  - 新增 `displayTitle` 逻辑：通用标题时优先提取编号标题，其次使用非模板化的 title 后缀、key_points、summary、source excerpt，并过滤重复 UI 模板句
+  - 右侧详情在 1366px 隐藏，1440px / 1600px 显示；重难点和易错点/原文片段默认折叠
+  - 本轮继续优化学习路径列表扫读性：每条展示前 2 个核心概念 chip 与 `+N`；当后端 `key_points` 是模板噪声时，前端回退到语义标题/摘要短语生成概念预览
+  - 状态 chip 使用语义色，标题强于摘要，来源/概念数/chip 统一放入弱化元信息行
+  - 当前选中单元增加浅蓝底、左侧蓝色强调线、深蓝编号块；右侧详情核心概念改为同款 chip 展示
+  - 修正状态语义：后端生成态 `active` 不再视为真实学习进度，未作答学习单元 fallback 为 `待学习`
+  - 修正顶部统计：没有真实辅助标记字段时 `已标记` 显示 0，不再由学习单元状态推导
+- Validation:
+  - `cd D:\zhifan-wt\learning-map-codex` → confirmed
+  - `git branch --show-current` → `feat/learning-map-codex`
+  - `git status -sb` before edits → clean
+  - `git log --oneline -5` → includes `5425e56 Merge branch 'feat/long-document-stability'`
+  - `cd D:\zhifan-wt\learning-map-codex\frontend && npm install` → success, no vulnerabilities
+  - `cd D:\zhifan-wt\learning-map-codex\frontend && npm run lint` → passed
+  - `cd D:\zhifan-wt\learning-map-codex\frontend && npm run build` → passed
+  - Browser verification used temporary local services: backend `127.0.0.1:8011`, frontend `127.0.0.1:5174`, because local port `8010` was bound but refused HTTP connections
+  - Uploaded temporary Markdown test document outside repo; resulting document `doc_54c848bb3e6b456daeb921cb73b4c142` had `chunkCount: 9`
+  - 1366x768: 9 rows visible, right detail hidden, no horizontal overflow
+  - 1440x900: 9 rows visible, right detail visible, no horizontal overflow
+  - 1600x900: 9 rows visible, right detail visible, no horizontal overflow
+  - 2026-06-21 additional validation: `npm run lint` passed, `npm run build` passed; 1366x768 / 1440x900 / 1600x900 screenshots verified concept chips, semantic status chips, selected state, no horizontal overflow
+  - 2026-06-21 status fix validation: `npm run lint` passed, `npm run build` passed; 9 unit screenshot verified default status `待学习`, marked count `0`, right detail status synchronized
+  - 2026-06-21 layout offset validation: AppShell duplicate `md:ml-60` removed; screenshots verified the learning map starts from the main content left boundary
