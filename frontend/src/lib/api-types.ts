@@ -189,13 +189,37 @@ export type QuestionSourceRef = {
   chunkId: string
 }
 
+export type QuestionOption = {
+  key: string
+  text: string
+}
+
+export type QuestionInteractionMode =
+  | 'text'
+  | 'judgment'
+  | 'single_choice'
+  | 'multiple_choice'
+  | 'evidence_tracing'
+
+export type QuestionEvaluation = {
+  rubric?: string
+  difficultyLevel?: string
+  expectedEvidenceChunkIds?: string[]
+  [key: string]: unknown
+}
+
 export type QuestionResponse = {
   id: string
   learningUnitId: string
   type: string
+  interactionMode: QuestionInteractionMode
   stem: string
   answer: string
   explanation: string
+  options: QuestionOption[]
+  correctAnswers: string[]
+  distractors: string[]
+  evaluation: QuestionEvaluation
   sourceRefs: QuestionSourceRef[]
   difficulty: string | null
 }
@@ -212,12 +236,40 @@ export type GenerateQuestionsResponse = {
   questions: QuestionResponse[]
 }
 
+export type AnswerPayload = {
+  text?: string
+  judgment?: boolean
+  selectedOptionKeys?: string[]
+  selectedChunkIds?: string[]
+  selectedEvidenceKeys?: string[]
+}
+
+export type AnswerEvaluation = {
+  interactionMode?: string
+  matchedAnswers?: string[]
+  expectedAnswers?: string[]
+  extraAnswers?: string[]
+  missingAnswers?: string[]
+  matchRatio?: number
+  rubric?: string
+  [key: string]: unknown
+}
+
 export type AnswerSubmitResponse = {
   attemptId: string
   result: 'correct' | 'partial' | 'wrong' | 'unknown'
   missingPoints: string[]
   errorReason: string
   weaknessItemId: string | null
+  evaluation: AnswerEvaluation
+}
+
+export type NextPracticeQuestionResponse = {
+  learningUnitId: string
+  question: QuestionResponse | null
+  selectionReason: 'unseen' | 'retry_wrong' | 'completed_review' | 'empty'
+  answeredCount: number
+  total: number
 }
 
 export type WeaknessItemSourceRef = {

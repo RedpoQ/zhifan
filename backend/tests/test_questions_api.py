@@ -100,7 +100,7 @@ def test_generate_questions_success() -> None:
 
     q = body["questions"][0]
     assert q["id"]
-    assert q["type"] == "concept_recall"
+    assert q["type"] == "judgment"
     assert q["stem"]
     assert q["answer"]
     assert q["explanation"]
@@ -125,7 +125,7 @@ def test_get_questions_after_generate() -> None:
     body = get_response.json()
     assert body["total"] >= 1
     assert body["questions"][0]["stem"]
-    assert body["questions"][0]["type"] == "concept_recall"
+    assert body["questions"][0]["type"] == "judgment"
 
 
 def test_generate_questions_uses_llm_candidates_when_available(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -172,12 +172,24 @@ def test_generate_questions_uses_llm_candidates_when_available(monkeypatch: pyte
     assert body["generated"] == 2
     assert len(body["questions"]) == 2
     assert set(body["questions"][0].keys()) == {
-        "id", "learningUnitId", "type", "stem", "answer", "explanation", "sourceRefs", "difficulty"
+        "id",
+        "learningUnitId",
+        "type",
+        "interactionMode",
+        "stem",
+        "answer",
+        "explanation",
+        "options",
+        "correctAnswers",
+        "distractors",
+        "evaluation",
+        "sourceRefs",
+        "difficulty",
     }
     assert "strategy" not in body
     assert "llmStatus" not in body
     assert body["questions"][0]["type"] == "judgment"
-    assert body["questions"][1]["type"] == "single_choice"
+    assert body["questions"][1]["type"] == "multiple_choice"
     assert client_stub.calls == 1
 
 
@@ -207,7 +219,7 @@ def test_generate_questions_api_falls_back_to_rule_when_llm_not_usable(
     assert response.status_code == 200
     body = response.json()
     assert body["generated"] >= 1
-    assert body["questions"][0]["type"] == "concept_recall"
+    assert body["questions"][0]["type"] == "judgment"
 
 
 def test_generate_questions_api_falls_back_to_rule_when_llm_not_configured(
@@ -225,7 +237,7 @@ def test_generate_questions_api_falls_back_to_rule_when_llm_not_configured(
     assert response.status_code == 200
     body = response.json()
     assert body["generated"] >= 1
-    assert body["questions"][0]["type"] == "concept_recall"
+    assert body["questions"][0]["type"] == "judgment"
 
 
 def test_generate_questions_api_falls_back_when_llm_disabled_by_env(
@@ -240,7 +252,7 @@ def test_generate_questions_api_falls_back_when_llm_disabled_by_env(
     assert response.status_code == 200
     body = response.json()
     assert body["generated"] >= 1
-    assert body["questions"][0]["type"] == "concept_recall"
+    assert body["questions"][0]["type"] == "judgment"
     assert "strategy" not in body
     assert "llmStatus" not in body
 
@@ -274,7 +286,7 @@ def _insert_legacy_question(unit_id: str, question_type: str, question_id: str) 
     [
         ("回忆题", "concept_recall"),
         ("judgement", "judgment"),
-        ("multiple_choice", "single_choice"),
+        ("multiple_choice", "multiple_choice"),
         ("essay_like", "concept_recall"),
     ],
 )

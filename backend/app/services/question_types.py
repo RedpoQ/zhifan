@@ -9,6 +9,8 @@ UNDERSTANDING: Final = "understanding"
 APPLICATION: Final = "application"
 JUDGMENT: Final = "judgment"
 SINGLE_CHOICE: Final = "single_choice"
+MULTIPLE_CHOICE: Final = "multiple_choice"
+EVIDENCE_TRACING: Final = "evidence_tracing"
 
 DEFAULT_QUESTION_TYPE: Final = CONCEPT_RECALL
 
@@ -18,6 +20,8 @@ QUESTION_TYPE_LABELS: Final[dict[str, str]] = {
     APPLICATION: "应用迁移题",
     JUDGMENT: "概念判断题",
     SINGLE_CHOICE: "单选题",
+    MULTIPLE_CHOICE: "多选题",
+    EVIDENCE_TRACING: "依据追溯题",
 }
 
 _QUESTION_TYPE_ALIASES: Final[dict[str, str]] = {
@@ -44,8 +48,14 @@ _QUESTION_TYPE_ALIASES: Final[dict[str, str]] = {
     "单选题": SINGLE_CHOICE,
     "选择题": SINGLE_CHOICE,
     SINGLE_CHOICE: SINGLE_CHOICE,
-    "multiple_choice": SINGLE_CHOICE,
     "choice": SINGLE_CHOICE,
+    "多选题": MULTIPLE_CHOICE,
+    "multiple_choice": MULTIPLE_CHOICE,
+    "multi_choice": MULTIPLE_CHOICE,
+    "依据追溯题": EVIDENCE_TRACING,
+    "证据追溯题": EVIDENCE_TRACING,
+    "evidence_tracing": EVIDENCE_TRACING,
+    "evidence": EVIDENCE_TRACING,
 }
 
 

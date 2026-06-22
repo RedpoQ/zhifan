@@ -304,7 +304,7 @@ def test_multiple_choice_variant_is_normalized_to_single_choice() -> None:
     )
 
     assert result.status == "generated"
-    assert result.candidates[0].question_type == "single_choice"
+    assert result.candidates[0].question_type == "multiple_choice"
 
 
 def test_missing_source_refs_falls_back_to_unit_refs() -> None:

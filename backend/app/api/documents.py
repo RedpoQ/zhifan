@@ -3,6 +3,7 @@ from __future__ import annotations
 import json
 import uuid
 from pathlib import Path
+from typing import Any
 
 from fastapi import APIRouter, Form, HTTPException, UploadFile
 from pydantic import BaseModel, Field
@@ -548,13 +549,23 @@ class QuestionSourceRef(BaseModel):
     chunkId: str
 
 
+class QuestionOptionItem(BaseModel):
+    key: str
+    text: str
+
+
 class QuestionItem(BaseModel):
     id: str
     learningUnitId: str
     type: str
+    interactionMode: str
     stem: str
     answer: str
     explanation: str
+    options: list[QuestionOptionItem]
+    correctAnswers: list[str]
+    distractors: list[str]
+    evaluation: dict[str, Any]
     sourceRefs: list[QuestionSourceRef]
     difficulty: str | None
 
@@ -571,15 +582,34 @@ class GenerateQuestionsResponse(BaseModel):
     questions: list[QuestionItem]
 
 
+def _safe_json_loads(value: object, fallback: Any) -> Any:
+    if not value:
+        return fallback
+    try:
+        return json.loads(str(value))
+    except json.JSONDecodeError:
+        return fallback
+
+
 def _build_question_item(row: object) -> QuestionItem:
     sr_json = row["source_refs_json"]
+    options = _safe_json_loads(row["options_json"], [])
     return QuestionItem(
         id=row["id"],
         learningUnitId=row["learning_unit_id"],
         type=normalize_question_type(row["type"]),
+        interactionMode=row["interaction_mode"] or "text",
         stem=row["stem"],
         answer=row["answer"],
         explanation=row["explanation"] or "",
+        options=[
+            QuestionOptionItem(key=str(option.get("key") or ""), text=str(option.get("text") or ""))
+            for option in options
+            if isinstance(option, dict)
+        ],
+        correctAnswers=[str(item) for item in _safe_json_loads(row["correct_answers_json"], [])],
+        distractors=[str(item) for item in _safe_json_loads(row["distractors_json"], [])],
+        evaluation=_safe_json_loads(row["evaluation_json"], {}),
         sourceRefs=[
             QuestionSourceRef(page=sr["page"], excerpt=sr["excerpt"], chunkId=sr["chunkId"])
             for sr in json.loads(sr_json)
@@ -674,13 +704,87 @@ def generate_questions(learning_unit_id: str) -> GenerateQuestionsResponse:
     )
 
 
+class NextPracticeQuestionResponse(BaseModel):
+    learningUnitId: str
+    question: QuestionItem | None
+    selectionReason: str
+    answeredCount: int
+    total: int
+
+
+def _latest_attempts_by_question(rows: list[object]) -> dict[str, object]:
+    latest: dict[str, object] = {}
+    for row in rows:
+        question_id = row["question_id"]
+        if question_id not in latest:
+            latest[question_id] = row
+    return latest
+
+
+@router.get(
+    "/learning-units/{learning_unit_id}/practice/next",
+    response_model=NextPracticeQuestionResponse,
+)
+def get_next_practice_question(learning_unit_id: str) -> NextPracticeQuestionResponse:
+    db_path = database.get_default_database_path()
+    with database.get_connection(db_path) as conn:
+        unit = get_learning_unit(conn, learning_unit_id)
+        if unit is None:
+            raise HTTPException(
+                status_code=404,
+                detail={"code": "LEARNING_UNIT_NOT_FOUND", "message": "学习单元不存在。"},
+            )
+        question_rows = list_questions(conn, learning_unit_id)
+        attempt_rows = conn.execute(
+            """
+            SELECT a.*
+            FROM answer_attempts a
+            INNER JOIN questions q ON q.id = a.question_id
+            WHERE q.learning_unit_id = ?
+            ORDER BY a.created_at DESC, a.id DESC;
+            """,
+            (learning_unit_id,),
+        ).fetchall()
+
+    latest_attempts = _latest_attempts_by_question(list(attempt_rows))
+    answered_count = len(latest_attempts)
+
+    selected = None
+    reason = "empty"
+    for row in question_rows:
+        if row["id"] not in latest_attempts:
+            selected = row
+            reason = "unseen"
+            break
+
+    if selected is None:
+        for row in question_rows:
+            latest = latest_attempts.get(row["id"])
+            if latest is not None and latest["result"] in ("wrong", "partial", "unknown"):
+                selected = row
+                reason = "retry_wrong"
+                break
+
+    if selected is None and question_rows:
+        selected = question_rows[0]
+        reason = "completed_review"
+
+    return NextPracticeQuestionResponse(
+        learningUnitId=learning_unit_id,
+        question=_build_question_item(selected) if selected is not None else None,
+        selectionReason=reason,
+        answeredCount=answered_count,
+        total=len(question_rows),
+    )
+
 # ---------------------------------------------------------------------------
 # Answer API
 # ---------------------------------------------------------------------------
 
 
 class AnswerRequest(BaseModel):
-    answer: str
+    answer: str | None = None
+    answerPayload: dict[str, Any] | None = None
 
 
 class AnswerResponse(BaseModel):
@@ -689,19 +793,26 @@ class AnswerResponse(BaseModel):
     missingPoints: list[str]
     errorReason: str
     weaknessItemId: str | None
+    evaluation: dict[str, Any]
 
 
 @router.post("/questions/{question_id}/answer", response_model=AnswerResponse)
 def answer_question(question_id: str, body: AnswerRequest) -> AnswerResponse:
-    answer_text = body.answer.strip()
-    if not answer_text:
+    answer_text = (body.answer or "").strip()
+    answer_payload = body.answerPayload or {}
+    if not answer_text and not answer_payload:
         raise HTTPException(
             status_code=422,
             detail={"code": "EMPTY_ANSWER", "message": "答案不能为空。"},
         )
 
     db_path = database.get_default_database_path()
-    result = submit_answer(question_id, answer_text, db_path=db_path)
+    result = submit_answer(
+        question_id,
+        answer_text,
+        db_path=db_path,
+        answer_payload=answer_payload,
+    )
 
     if result is None:
         raise HTTPException(
@@ -715,6 +826,7 @@ def answer_question(question_id: str, body: AnswerRequest) -> AnswerResponse:
         missingPoints=result.missing_points,
         errorReason=result.error_reason,
         weaknessItemId=result.weakness_item_id,
+        evaluation=result.evaluation,
     )
 
 

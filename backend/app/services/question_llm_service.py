@@ -94,12 +94,17 @@ def _build_prompt(
         "Return only valid JSON. No Markdown. No explanation.\n"
         "Top-level object: {\"questions\":[...]}\n"
         "Each item: {\"question\":\"string\",\"answer\":\"string\","
-        "\"question_type\":\"concept_recall|understanding|application|judgment|single_choice\","
+        "\"question_type\":\"concept_recall|understanding|application|judgment|single_choice|multiple_choice|evidence_tracing\","
         "\"source_refs\":[{\"page\":int,\"excerpt\":\"string\",\"chunkId\":\"string\"}]}\n"
         f"Title: {learning_unit_title}\n"
         f"Summary: {learning_unit_summary}\n"
         f"Key points: {key_points_text}\n"
-        f"Difficulties: {difficulties_text}"
+        f"Difficulties: {difficulties_text}\n\n"
+        "IMPORTANT RULES:\n"
+        "1. Questions must be self-contained. Do NOT use pronouns like 'it', 'this', 'that' without explicit referent.\n"
+        "2. For concept_recall/understanding questions, include the specific concept name in the question.\n"
+        "3. For evidence_tracing questions, include the specific conclusion to support in the question.\n"
+        "4. Avoid vague references like 'the above', 'this concept', 'mentioned earlier'."
     )
 
 

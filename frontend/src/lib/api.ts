@@ -1,4 +1,5 @@
 import type {
+  AnswerPayload,
   AnswerSubmitResponse,
   AskDocumentQuestionResponse,
   DocumentDetailResponse,
@@ -6,6 +7,7 @@ import type {
   GenerateLearningUnitsResponse,
   GenerateQuestionsResponse,
   LearningUnitListResponse,
+  NextPracticeQuestionResponse,
   QuestionListResponse,
   QAViewData,
   QaMockResponse,
@@ -299,6 +301,25 @@ export async function generateQuestions(
   return response.json() as Promise<GenerateQuestionsResponse>
 }
 
+export async function getNextPracticeQuestion(
+  learningUnitId: string,
+): Promise<NextPracticeQuestionResponse> {
+  const response = await safeFetch(
+    `${API_BASE_URL}/api/learning-units/${learningUnitId}/practice/next`,
+  )
+
+  if (!response.ok) {
+    const errorInfo = await readErrorCode(response)
+    const message =
+      Q_ERROR_MESSAGES[errorInfo.code ?? ''] ??
+      errorInfo.message ??
+      '获取下一题失败'
+    throw new Error(message)
+  }
+
+  return response.json() as Promise<NextPracticeQuestionResponse>
+}
+
 // ---------------------------------------------------------------------------
 // Answer API
 // ---------------------------------------------------------------------------
@@ -311,13 +332,17 @@ const ANSWER_ERROR_MESSAGES: Record<string, string> = {
 export async function submitAnswer(
   questionId: string,
   answer: string,
+  answerPayload?: AnswerPayload,
 ): Promise<AnswerSubmitResponse> {
   const response = await safeFetch(
     `${API_BASE_URL}/api/questions/${questionId}/answer`,
     {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ answer: answer.trim() }),
+      body: JSON.stringify({
+        answer: answer.trim(),
+        ...(answerPayload ? { answerPayload } : {}),
+      }),
     },
   )
 

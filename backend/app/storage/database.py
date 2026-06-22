@@ -39,6 +39,52 @@ def get_connection(db_path: Path | None = None) -> sqlite3.Connection:
     return connection
 
 
+def _column_names(connection: sqlite3.Connection, table_name: str) -> set[str]:
+    return {
+        row["name"]
+        for row in connection.execute(f"PRAGMA table_info({table_name});").fetchall()
+    }
+
+
+def _add_column_if_missing(
+    connection: sqlite3.Connection,
+    *,
+    table_name: str,
+    column_name: str,
+    column_sql: str,
+) -> None:
+    if column_name not in _column_names(connection, table_name):
+        connection.execute(f"ALTER TABLE {table_name} ADD COLUMN {column_sql};")
+
+
+def _migrate_existing_database(connection: sqlite3.Connection) -> None:
+    for column_name, column_sql in [
+        ("interaction_mode", "interaction_mode TEXT NOT NULL DEFAULT 'text'"),
+        ("options_json", "options_json TEXT NOT NULL DEFAULT '[]'"),
+        ("correct_answers_json", "correct_answers_json TEXT NOT NULL DEFAULT '[]'"),
+        ("distractors_json", "distractors_json TEXT NOT NULL DEFAULT '[]'"),
+        ("evaluation_json", "evaluation_json TEXT NOT NULL DEFAULT '{}'")
+    ]:
+        _add_column_if_missing(
+            connection,
+            table_name="questions",
+            column_name=column_name,
+            column_sql=column_sql,
+        )
+
+    for column_name, column_sql in [
+        ("interaction_mode", "interaction_mode TEXT NOT NULL DEFAULT 'text'"),
+        ("answer_payload_json", "answer_payload_json TEXT NOT NULL DEFAULT '{}'") ,
+        ("evaluation_json", "evaluation_json TEXT NOT NULL DEFAULT '{}'")
+    ]:
+        _add_column_if_missing(
+            connection,
+            table_name="answer_attempts",
+            column_name=column_name,
+            column_sql=column_sql,
+        )
+
+
 def init_database(db_path: Path | None = None) -> Path:
     target_path = Path(db_path) if db_path is not None else get_default_database_path()
     ensure_storage_dirs(_infer_data_dir_from_db_path(target_path))
@@ -48,6 +94,7 @@ def init_database(db_path: Path | None = None) -> Path:
     connection = get_connection(target_path)
     try:
         connection.executescript(schema_sql)
+        _migrate_existing_database(connection)
         connection.commit()
     finally:
         connection.close()

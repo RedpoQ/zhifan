@@ -24,6 +24,7 @@ import {
   generateQuestions,
   getDocumentById,
   getLearningUnits,
+  getNextPracticeQuestion,
   getQuestions,
   getWeaknessDetail,
   submitAnswer,
@@ -37,6 +38,7 @@ import { getQuestionTypeLabel } from '@/lib/questionTypes'
 import { useCurrentDocumentId } from '@/lib/use-current-document-id'
 import { formatSourceRef, isTextCorrupted, getCorruptedTextMessage, formatLearningUnitTitle, formatLearningUnitSubtitle, getFileTypeLabel } from '@/lib/utils'
 import type {
+  AnswerPayload,
   AnswerSubmitResponse,
   DocumentDetailResponse,
   LearningUnitResponse,
@@ -102,6 +104,68 @@ function buildFeedbackNotes(result: AnswerSubmitResponse, question: QuestionResp
   return Array.from(new Set(notes.filter(Boolean)))
 }
 
+function getSelectedOptionText(question: QuestionResponse, selectedKeys: string[]) {
+  const optionMap = new Map(question.options.map((option) => [option.key, option.text]))
+  return selectedKeys.map((key) => optionMap.get(key) ?? key).join('；')
+}
+
+function getQuestionHint(interactionMode: string): string {
+  switch (interactionMode) {
+    case 'single_choice':
+      return '请选择一个最符合题意的选项。'
+    case 'multiple_choice':
+      return '请选择所有符合题意的选项。'
+    case 'judgment':
+      return '请选择判断结果。'
+    case 'evidence_tracing':
+      return '请选择最能支持结论的原文依据。'
+    case 'text':
+    default:
+      return '先用自己的话回答，提交后再查看解析。'
+  }
+}
+
+function buildAnswerDisplay(
+  question: QuestionResponse,
+  answerDraft: string,
+  selectedOptionKeys: string[],
+  selectedJudgment: boolean | null,
+  selectedEvidenceKeys: string[],
+) {
+  if (question.interactionMode === 'judgment') {
+    return selectedJudgment === null ? '' : selectedJudgment ? '正确' : '错误'
+  }
+  if (question.interactionMode === 'single_choice' || question.interactionMode === 'multiple_choice') {
+    return getSelectedOptionText(question, selectedOptionKeys)
+  }
+  if (question.interactionMode === 'evidence_tracing') {
+    return getSelectedOptionText(question, selectedEvidenceKeys)
+  }
+  return answerDraft.trim()
+}
+
+function buildAnswerPayload(
+  question: QuestionResponse,
+  answerDraft: string,
+  selectedOptionKeys: string[],
+  selectedJudgment: boolean | null,
+  selectedEvidenceKeys: string[],
+): AnswerPayload | undefined {
+  if (question.interactionMode === 'judgment') {
+    return selectedJudgment === null ? undefined : { judgment: selectedJudgment }
+  }
+  if (question.interactionMode === 'single_choice' || question.interactionMode === 'multiple_choice') {
+    return selectedOptionKeys.length > 0 ? { selectedOptionKeys } : undefined
+  }
+  if (question.interactionMode === 'evidence_tracing') {
+    return selectedEvidenceKeys.length > 0
+      ? { selectedChunkIds: selectedEvidenceKeys, selectedEvidenceKeys }
+      : undefined
+  }
+  const text = answerDraft.trim()
+  return text ? { text } : undefined
+}
+
 function readUnitIdFromState(state: unknown): string | null {
   if (!state || typeof state !== 'object') return null
 
@@ -140,6 +204,9 @@ export function StudyWorkbenchPage() {
   const [questionRetryCount, setQuestionRetryCount] = useState(0)
 
   const [answerDraft, setAnswerDraft] = useState('')
+  const [selectedOptionKeys, setSelectedOptionKeys] = useState<string[]>([])
+  const [selectedJudgment, setSelectedJudgment] = useState<boolean | null>(null)
+  const [selectedEvidenceKeys, setSelectedEvidenceKeys] = useState<string[]>([])
   const [submittedAnswer, setSubmittedAnswer] = useState('')
   const [submitLoading, setSubmitLoading] = useState(false)
   const [submitError, setSubmitError] = useState<string | null>(null)
@@ -149,6 +216,7 @@ export function StudyWorkbenchPage() {
   const [hasCompletedRound, setHasCompletedRound] = useState(false)
   const [showHint, setShowHint] = useState(false)
   const [wasSkipped, setWasSkipped] = useState(false)
+  const [weaknessQueued, setWeaknessQueued] = useState(false)
 
   useEffect(() => {
     if (!documentId) return
@@ -265,6 +333,9 @@ export function StudyWorkbenchPage() {
       setQuestions([])
       setQuestionIndex(0)
       setAnswerDraft('')
+      setSelectedOptionKeys([])
+      setSelectedJudgment(null)
+      setSelectedEvidenceKeys([])
       setSubmittedAnswer('')
       setSubmissionResult(null)
       setSubmittedWeakness(null)
@@ -283,6 +354,13 @@ export function StudyWorkbenchPage() {
 
         if (!cancelled) {
           setQuestions(data.questions)
+          try {
+            const nextPractice = await getNextPracticeQuestion(resolvedActiveUnitId)
+            const nextIndex = data.questions.findIndex((question) => question.id === nextPractice.question?.id)
+            setQuestionIndex(nextIndex >= 0 ? nextIndex : 0)
+          } catch {
+            setQuestionIndex(0)
+          }
         }
       } catch (error) {
         if (!cancelled) {
@@ -330,8 +408,9 @@ export function StudyWorkbenchPage() {
   async function handleSubmitAnswer(answerOverride?: string) {
     if (!currentQuestion || submitLoading) return
 
-    const normalizedAnswer = (answerOverride ?? answerDraft).trim()
-    if (!normalizedAnswer) return
+    const payload = answerOverride ? undefined : answerPayload
+    const normalizedAnswer = (answerOverride ?? answerDisplay).trim()
+    if (!normalizedAnswer && !payload) return
 
     setSubmitLoading(true)
     setSubmitError(null)
@@ -339,7 +418,7 @@ export function StudyWorkbenchPage() {
     setWasSkipped(normalizedAnswer === '我不会')
 
     try {
-      const result = await submitAnswer(currentQuestion.id, normalizedAnswer)
+      const result = await submitAnswer(currentQuestion.id, normalizedAnswer, payload)
       setSubmittedAnswer(normalizedAnswer)
       setSubmissionResult(result)
       setShowHint(false)
@@ -364,6 +443,9 @@ export function StudyWorkbenchPage() {
 
   function resetSubmissionState(nextDraft = '') {
     setAnswerDraft(nextDraft)
+    setSelectedOptionKeys([])
+    setSelectedJudgment(null)
+    setSelectedEvidenceKeys([])
     setSubmittedAnswer('')
     setSubmissionResult(null)
     setSubmittedWeakness(null)
@@ -371,12 +453,19 @@ export function StudyWorkbenchPage() {
     setSubmitError(null)
     setShowHint(false)
     setWasSkipped(false)
+    setWeaknessQueued(false)
   }
 
-  function handleNextQuestion() {
-    if (isFinalQuestion || questionTotal === 0) return
+  async function handleNextQuestion() {
+    if (isFinalQuestion || questionTotal === 0 || !activeUnit) return
     resetSubmissionState()
-    setQuestionIndex((index) => index + 1)
+    try {
+      const nextPractice = await getNextPracticeQuestion(activeUnit.id)
+      const nextIndex = questions.findIndex((question) => question.id === nextPractice.question?.id)
+      setQuestionIndex((index) => (nextIndex >= 0 ? nextIndex : index + 1))
+    } catch {
+      setQuestionIndex((index) => index + 1)
+    }
   }
 
   function handleRetryAnswer() {
@@ -391,6 +480,39 @@ export function StudyWorkbenchPage() {
     sourceEvidenceRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' })
   }
 
+  const answerPayload = currentQuestion
+    ? buildAnswerPayload(
+        currentQuestion,
+        answerDraft,
+        selectedOptionKeys,
+        selectedJudgment,
+        selectedEvidenceKeys,
+      )
+    : undefined
+  const answerDisplay = currentQuestion
+    ? buildAnswerDisplay(
+        currentQuestion,
+        answerDraft,
+        selectedOptionKeys,
+        selectedJudgment,
+        selectedEvidenceKeys,
+      )
+    : ''
+  const canSubmitAnswer = Boolean(answerDisplay.trim() || answerPayload)
+
+  function toggleOptionKey(key: string, multiple: boolean) {
+    setSelectedOptionKeys((current) => {
+      if (!multiple) return [key]
+      return current.includes(key)
+        ? current.filter((item) => item !== key)
+        : [...current, key]
+    })
+  }
+
+  function toggleEvidenceKey(key: string) {
+    setSelectedEvidenceKeys((current) => (current.includes(key) ? [] : [key]))
+  }
+
   const feedbackNotes = buildFeedbackNotes(
     submissionResult ?? {
       attemptId: '',
@@ -398,6 +520,7 @@ export function StudyWorkbenchPage() {
       missingPoints: [],
       errorReason: '',
       weaknessItemId: null,
+      evaluation: {},
     },
     currentQuestion,
   )
@@ -699,22 +822,98 @@ export function StudyWorkbenchPage() {
                         {currentQuestion.stem}
                       </h2>
                       <p className="mb-8 text-[14px] leading-[22px] text-[#434655]">
-                        提示：先用自己的话回答，提交后再查看解析。
+                        提示：{getQuestionHint(currentQuestion.interactionMode)}
                       </p>
 
                       <div className="relative mb-8">
                         <div className="mb-3 flex items-center justify-between gap-3">
                           <h3 className="text-[18px] font-[650] leading-[26px] text-[#1a1b23]">你的回答</h3>
-                          <span className="text-[13px] text-[#6b7280]">支持 Markdown 格式</span>
+                          <span className="text-[13px] text-[#6b7280]">{currentQuestion.interactionMode === 'text' ? '支持 Markdown 格式' : '选择后提交'}</span>
                         </div>
 
-                        <textarea
-                          id="study-answer"
-                          className="min-h-[200px] w-full rounded-lg border border-[var(--border-strong)] bg-white p-5 text-[14px] leading-[28px] text-[#1a1b23] outline-none transition-all focus:border-[#0037b0] focus:ring-2 focus:ring-[#0037b0]/20"
-                          value={answerDraft}
-                          onChange={(event) => setAnswerDraft(event.target.value)}
-                          placeholder="写下你的理解，不用担心写得好坏……"
-                        />
+                        {currentQuestion.interactionMode === 'judgment' ? (
+                          <div className="grid gap-3 sm:grid-cols-2">
+                            {[
+                              { value: true, label: '正确' },
+                              { value: false, label: '错误' },
+                            ].map((option) => (
+                              <button
+                                key={option.label}
+                                type="button"
+                                onClick={() => setSelectedJudgment(option.value)}
+                                className={[
+                                  'rounded-lg border p-4 text-left text-[14px] font-semibold transition-colors',
+                                  selectedJudgment === option.value
+                                    ? 'border-[#0037b0] bg-[#dce1ff] text-[#001551]'
+                                    : 'border-[var(--border-strong)] bg-white text-[#1a1b23] hover:bg-[#f3f2fe]',
+                                ].join(' ')}
+                              >
+                                {option.label}
+                              </button>
+                            ))}
+                          </div>
+                        ) : null}
+
+                        {(currentQuestion.interactionMode === 'single_choice' || currentQuestion.interactionMode === 'multiple_choice') ? (
+                          <div className="space-y-3">
+                            {currentQuestion.options.map((option) => {
+                              const selected = selectedOptionKeys.includes(option.key)
+                              return (
+                                <button
+                                  key={option.key}
+                                  type="button"
+                                  onClick={() => toggleOptionKey(option.key, currentQuestion.interactionMode === 'multiple_choice')}
+                                  className={[
+                                    'flex w-full items-start gap-3 rounded-lg border p-4 text-left transition-colors',
+                                    selected
+                                      ? 'border-[#0037b0] bg-[#dce1ff] text-[#001551]'
+                                      : 'border-[var(--border-strong)] bg-white text-[#1a1b23] hover:bg-[#f3f2fe]',
+                                  ].join(' ')}
+                                >
+                                  <span className="flex h-6 w-6 shrink-0 items-center justify-center rounded border border-current text-[12px] font-bold">
+                                    {option.key}
+                                  </span>
+                                  <span className="text-[14px] leading-[24px]">{option.text}</span>
+                                </button>
+                              )
+                            })}
+                          </div>
+                        ) : null}
+
+                        {currentQuestion.interactionMode === 'evidence_tracing' ? (
+                          <div className="space-y-3">
+                            {currentQuestion.options.map((option) => {
+                              const selected = selectedEvidenceKeys.includes(option.key)
+                              const displayLabel = `依据 ${option.key}`
+                              return (
+                                <button
+                                  key={option.key}
+                                  type="button"
+                                  onClick={() => toggleEvidenceKey(option.key)}
+                                  className={[
+                                    'w-full rounded-lg border p-4 text-left transition-colors',
+                                    selected
+                                      ? 'border-[#0037b0] bg-[#dce1ff] text-[#001551]'
+                                      : 'border-[var(--border-strong)] bg-white text-[#1a1b23] hover:bg-[#f3f2fe]',
+                                  ].join(' ')}
+                                >
+                                  <span className="text-[12px] font-bold text-[#0037b0]">{displayLabel}</span>
+                                  <p className="mt-2 text-[13px] leading-[24px] text-[#434655]">{option.text}</p>
+                                </button>
+                              )
+                            })}
+                          </div>
+                        ) : null}
+
+                        {currentQuestion.interactionMode === 'text' ? (
+                          <textarea
+                            id="study-answer"
+                            className="min-h-[200px] w-full rounded-lg border border-[var(--border-strong)] bg-white p-5 text-[14px] leading-[28px] text-[#1a1b23] outline-none transition-all focus:border-[#0037b0] focus:ring-2 focus:ring-[#0037b0]/20"
+                            value={answerDraft}
+                            onChange={(event) => setAnswerDraft(event.target.value)}
+                            placeholder="写下你的理解，不用担心写得好坏……"
+                          />
+                        ) : null}
                       </div>
 
                       {showHint ? (
@@ -757,7 +956,7 @@ export function StudyWorkbenchPage() {
                         <Button
                           type="button"
                           className="rounded-lg bg-[#0037b0] px-8 py-3 text-[12px] font-semibold text-white hover:bg-[#1d4ed8]"
-                          disabled={!answerDraft.trim() || submitLoading}
+                          disabled={!canSubmitAnswer || submitLoading}
                           onClick={() => void handleSubmitAnswer()}
                         >
                           {submitLoading ? '提交中...' : '提交答案'}
@@ -858,12 +1057,19 @@ export function StudyWorkbenchPage() {
                           ? `来源：${formatSourceRef(submittedWeakness.sourceRefs[0])}`
                           : '来源待补充'}
                       </div>
-                      <Button
-                        asChild
-                        className="w-full rounded-lg bg-[#dce1ff] py-2 text-[#001551] hover:bg-[#c9d3ff]"
-                      >
-                        <Link to={`/weakness/detail/${submittedWeakness.id}`}>加入复习队列</Link>
-                      </Button>
+                      {weaknessQueued ? (
+                        <div className="w-full rounded-lg bg-[#ecfdf5] py-2 text-center text-[12px] font-semibold text-[#0f766e]">
+                          ✓ 已加入复习队列
+                        </div>
+                      ) : (
+                        <Button
+                          type="button"
+                          className="w-full rounded-lg bg-[#dce1ff] py-2 text-[#001551] hover:bg-[#c9d3ff]"
+                          onClick={() => setWeaknessQueued(true)}
+                        >
+                          加入复习队列
+                        </Button>
+                      )}
                     </div>
                   ) : submissionResult.weaknessItemId ? (
                     <div className="rounded-lg border border-[var(--error-border)] bg-[var(--error-bg)] px-4 py-4 text-[13px] text-[var(--error-text)]">
@@ -940,7 +1146,7 @@ export function StudyWorkbenchPage() {
             <Button
               type="button"
               className="rounded-lg bg-[#0037b0] px-4 py-2 text-[12px] font-semibold text-white hover:bg-[#1d4ed8]"
-              onClick={handleNextQuestion}
+              onClick={() => void handleNextQuestion()}
             >
               下一题
               <ArrowRight className="ml-2 h-4 w-4" />

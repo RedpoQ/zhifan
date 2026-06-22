@@ -1,16 +1,14 @@
-"""最小答案判定与未掌握点记录服务。
-
-规则法判定，不依赖 LLM。
-"""
+"""Answer judging and weakness recording service."""
 
 from __future__ import annotations
 
 import json
 import re
 import uuid
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from pathlib import Path
+from typing import Any
 
 from app.storage import (
     find_weakness_item_for_question,
@@ -28,6 +26,7 @@ class JudgmentResult:
     result: str  # correct | partial | wrong | unknown
     missing_points: list[str]
     error_reason: str
+    evaluation: dict[str, Any] = field(default_factory=dict)
 
 
 @dataclass(slots=True)
@@ -37,18 +36,11 @@ class AnswerResult:
     missing_points: list[str]
     error_reason: str
     weakness_item_id: str | None
+    evaluation: dict[str, Any] = field(default_factory=dict)
 
 
 def _judge_answer(user_answer: str, standard_answer: str) -> JudgmentResult:
-    """规则法判定用户答案。
-
-    策略：
-    - 提取标准答案中的关键短语
-    - 计算用户答案覆盖了多少关键短语
-    - correct: 覆盖 >= 70%
-    - partial: 覆盖 > 0%
-    - wrong: 覆盖 = 0%
-    """
+    """规则法判定用户答案。"""
     user = user_answer.strip()
     standard = standard_answer.strip()
 
@@ -57,9 +49,9 @@ def _judge_answer(user_answer: str, standard_answer: str) -> JudgmentResult:
             result="unknown",
             missing_points=["用户未作答"],
             error_reason="用户表示不知道或未作答。",
+            evaluation={"interactionMode": "text", "matchedAnswers": []},
         )
 
-    # 提取关键短语：按标点分割，取长度 > 3 的片段
     key_phrases = [
         s.strip()
         for s in re.split(r"[，。；、\n]+", standard)
@@ -67,18 +59,16 @@ def _judge_answer(user_answer: str, standard_answer: str) -> JudgmentResult:
     ]
 
     if not key_phrases:
-        # 标准答案太短，无法有效判定
         return JudgmentResult(
             result="unknown",
             missing_points=["标准答案过短，无法有效判定"],
             error_reason="无法基于当前标准答案进行有效判定。",
+            evaluation={"interactionMode": "text", "matchedAnswers": []},
         )
 
-    # 计算匹配的关键短语数
     matched = []
     unmatched = []
     for phrase in key_phrases:
-        # 取短语的前 10 个字符作为匹配片段
         snippet = phrase[: min(15, len(phrase))]
         if snippet in user:
             matched.append(phrase)
@@ -86,61 +76,162 @@ def _judge_answer(user_answer: str, standard_answer: str) -> JudgmentResult:
             unmatched.append(phrase)
 
     match_ratio = len(matched) / len(key_phrases)
+    evaluation = {
+        "interactionMode": "text",
+        "matchedAnswers": matched,
+        "expectedAnswers": key_phrases,
+        "matchRatio": match_ratio,
+    }
 
     if match_ratio >= 0.5:
-        return JudgmentResult(
-            result="correct",
-            missing_points=[],
-            error_reason="",
-        )
+        return JudgmentResult("correct", [], "", evaluation)
 
-    missing_points = []
-    if unmatched:
-        missing_points = [f"缺少对「{p[:30]}」的说明" for p in unmatched[:3]]
-
+    missing_points = [f"缺少对「{p[:30]}」的说明" for p in unmatched[:3]] if unmatched else []
     if match_ratio > 0:
         return JudgmentResult(
-            result="partial",
-            missing_points=missing_points,
-            error_reason="答案部分正确，但有关键内容遗漏。",
+            "partial",
+            missing_points,
+            "答案部分正确，但有关键内容遗漏。",
+            evaluation,
         )
 
     return JudgmentResult(
-        result="wrong",
-        missing_points=missing_points if missing_points else ["答案与标准要点不符"],
-        error_reason="答案未覆盖标准要点中的关键内容。",
+        "wrong",
+        missing_points if missing_points else ["答案与标准要点不符"],
+        "答案未覆盖标准要点中的关键内容。",
+        evaluation,
+    )
+
+
+def _json_loads(value: object, fallback: Any) -> Any:
+    if not value:
+        return fallback
+    try:
+        return json.loads(str(value))
+    except json.JSONDecodeError:
+        return fallback
+
+
+def _normalize_key_list(value: object) -> list[str]:
+    if isinstance(value, list):
+        return [str(item).strip() for item in value if str(item).strip()]
+    if isinstance(value, str) and value.strip():
+        return [value.strip()]
+    return []
+
+
+def _selected_answers_from_payload(answer_payload: dict[str, Any], interaction_mode: str) -> list[str]:
+    if interaction_mode == "judgment":
+        raw_judgment = answer_payload.get("judgment")
+        if isinstance(raw_judgment, bool):
+            return ["true" if raw_judgment else "false"]
+        return _normalize_key_list(raw_judgment)
+    if interaction_mode == "evidence_tracing":
+        return (
+            _normalize_key_list(answer_payload.get("selectedChunkIds"))
+            or _normalize_key_list(answer_payload.get("selectedEvidenceKeys"))
+            or _normalize_key_list(answer_payload.get("selectedOptionKeys"))
+        )
+    return _normalize_key_list(answer_payload.get("selectedOptionKeys"))
+
+
+def _payload_to_user_answer(answer_payload: dict[str, Any], fallback_answer: str, interaction_mode: str) -> str:
+    if isinstance(answer_payload.get("text"), str):
+        return str(answer_payload["text"]).strip()
+    selected = _selected_answers_from_payload(answer_payload, interaction_mode)
+    if selected:
+        return ",".join(selected)
+    return fallback_answer.strip()
+
+
+def _judge_structured_answer(
+    *,
+    user_answer: str,
+    answer_payload: dict[str, Any],
+    question_row: Any,
+) -> JudgmentResult:
+    interaction_mode = str(question_row["interaction_mode"] or "text")
+    standard_answer = str(question_row["answer"] or "")
+    correct_answers = _normalize_key_list(
+        _json_loads(question_row["correct_answers_json"], [])
+    )
+
+    if interaction_mode == "text" or (not answer_payload and not correct_answers):
+        judgment = _judge_answer(user_answer, standard_answer)
+        judgment.evaluation = {**judgment.evaluation, "interactionMode": interaction_mode}
+        return judgment
+
+    expected = correct_answers or [standard_answer]
+    selected_answers = _selected_answers_from_payload(answer_payload, interaction_mode)
+    if not selected_answers and user_answer.strip() == standard_answer.strip():
+        selected_answers = expected
+    elif not selected_answers and user_answer:
+        selected_answers = _normalize_key_list(user_answer)
+
+    selected_set = set(selected_answers)
+    expected_set = set(expected)
+    matched = [answer for answer in selected_answers if answer in expected_set]
+    extra = [answer for answer in selected_answers if answer not in expected_set]
+    missing = [answer for answer in expected if answer not in selected_set]
+    evaluation = {
+        "interactionMode": interaction_mode,
+        "matchedAnswers": matched,
+        "expectedAnswers": expected,
+        "extraAnswers": extra,
+        "missingAnswers": missing,
+    }
+
+    if selected_set == expected_set:
+        return JudgmentResult("correct", [], "", evaluation)
+    if matched:
+        return JudgmentResult(
+            "partial",
+            [f"缺少正确选项：{answer}" for answer in missing] or ["存在多余选项"],
+            "答案部分正确，但选项不完整或包含干扰项。",
+            evaluation,
+        )
+    return JudgmentResult(
+        "wrong",
+        ["未选择正确答案"],
+        "答案未命中本题正确选项或依据。",
+        evaluation,
     )
 
 
 def submit_answer(
     question_id: str,
-    user_answer: str,
+    user_answer: str = "",
     *,
     db_path: Path | str,
+    answer_payload: dict[str, Any] | None = None,
 ) -> AnswerResult | None:
-    """提交答案并判定。
-
-    返回 None 如果 question 不存在。
-    如果判定为 wrong/partial，自动创建 weakness_item。
-    """
+    """Submit an answer and create/update weakness items for wrong/partial results."""
     resolved_db_path = Path(db_path)
+    payload = answer_payload or {}
 
     with get_connection(resolved_db_path) as conn:
         question_row = get_question(conn, question_id)
         if question_row is None:
             return None
-
         learning_unit_row = get_learning_unit(conn, question_row["learning_unit_id"])
 
+    interaction_mode = str(question_row["interaction_mode"] or "text")
+    normalized_user_answer = _payload_to_user_answer(payload, user_answer, interaction_mode)
     standard_answer = question_row["answer"]
-    judgment = _judge_answer(user_answer, standard_answer)
+    judgment = _judge_structured_answer(
+        user_answer=normalized_user_answer,
+        answer_payload=payload,
+        question_row=question_row,
+    )
 
     timestamp = datetime.now(UTC).isoformat(timespec="seconds")
     attempt_id = f"attempt-{uuid.uuid4().hex[:12]}"
-
-    # 获取 source_refs
-    sr_json = question_row["source_refs_json"]
-    source_refs = json.loads(sr_json) if sr_json else []
+    source_refs = _json_loads(question_row["source_refs_json"], [])
+    evaluation = judgment.evaluation or {}
+    if "rubric" not in evaluation:
+        question_evaluation = _json_loads(question_row["evaluation_json"], {})
+        if isinstance(question_evaluation, dict) and question_evaluation.get("rubric"):
+            evaluation["rubric"] = question_evaluation["rubric"]
 
     with get_connection(resolved_db_path) as conn:
         try:
@@ -149,19 +240,19 @@ def submit_answer(
                 conn,
                 id=attempt_id,
                 question_id=question_id,
-                user_answer=user_answer,
+                interaction_mode=interaction_mode,
+                user_answer=normalized_user_answer,
+                answer_payload_json=json.dumps(payload, ensure_ascii=False),
                 result=judgment.result,
                 missing_points_json=json.dumps(judgment.missing_points, ensure_ascii=False),
                 error_reason=judgment.error_reason,
+                evaluation_json=json.dumps(evaluation, ensure_ascii=False),
                 source_refs_json=json.dumps(source_refs, ensure_ascii=False),
                 created_at=timestamp,
             )
 
             weakness_item_id = None
-
-            # 如果判定为 wrong 或 partial，创建 weakness_item
             if judgment.result in ("wrong", "partial"):
-                # 从 learning_unit 获取 document_id
                 lu_id = question_row["learning_unit_id"]
                 doc_id = learning_unit_row["document_id"] if learning_unit_row else ""
                 missing_point = judgment.missing_points[0] if judgment.missing_points else ""
@@ -213,4 +304,5 @@ def submit_answer(
         missing_points=judgment.missing_points,
         error_reason=judgment.error_reason,
         weakness_item_id=weakness_item_id,
+        evaluation=evaluation,
     )

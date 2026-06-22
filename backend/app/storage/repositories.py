@@ -202,17 +202,27 @@ def insert_question(
     source_refs_json: str,
     difficulty: str | None,
     created_at: str,
+    interaction_mode: str = "text",
+    options_json: str = "[]",
+    correct_answers_json: str = "[]",
+    distractors_json: str = "[]",
+    evaluation_json: str = "{}",
 ) -> None:
     normalized_type = normalize_question_type(type)
     conn.execute(
         """
         INSERT INTO questions (
-          id, learning_unit_id, type, stem, answer,
-          explanation, source_refs_json, difficulty, created_at
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?);
+          id, learning_unit_id, type, interaction_mode, stem, answer,
+          explanation, options_json, correct_answers_json,
+          distractors_json, evaluation_json, source_refs_json,
+          difficulty, created_at
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?);
         """,
-        (id, learning_unit_id, normalized_type, stem, answer,
-         explanation, source_refs_json, difficulty, created_at),
+        (
+            id, learning_unit_id, normalized_type, interaction_mode, stem, answer,
+            explanation, options_json, correct_answers_json, distractors_json,
+            evaluation_json, source_refs_json, difficulty, created_at,
+        ),
     )
 
 
@@ -253,16 +263,21 @@ def insert_answer_attempt(
     error_reason: str,
     source_refs_json: str,
     created_at: str,
+    interaction_mode: str = "text",
+    answer_payload_json: str = "{}",
+    evaluation_json: str = "{}",
 ) -> None:
     conn.execute(
         """
         INSERT INTO answer_attempts (
-          id, question_id, user_answer, result,
-          missing_points_json, error_reason, source_refs_json, created_at
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?);
+          id, question_id, interaction_mode, user_answer, answer_payload_json, result,
+          missing_points_json, error_reason, evaluation_json, source_refs_json, created_at
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?);
         """,
-        (id, question_id, user_answer, result,
-         missing_points_json, error_reason, source_refs_json, created_at),
+        (
+            id, question_id, interaction_mode, user_answer, answer_payload_json, result,
+            missing_points_json, error_reason, evaluation_json, source_refs_json, created_at,
+        ),
     )
 
 

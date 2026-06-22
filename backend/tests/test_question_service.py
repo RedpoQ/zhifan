@@ -83,20 +83,20 @@ def _seed_with_learning_units(db_path: Path) -> str:
 
 def test_rephrase_as_question_with_definition() -> None:
     q = _rephrase_as_question("内在认知负荷来自知识元素的相互依赖关系")
-    assert "请回忆" in q
-    assert "?" in q or "？" in q
+    assert "请用自己的话说明" in q
+    assert "内在认知负荷" in q
 
 
 def test_rephrase_as_question_generic() -> None:
     q = _rephrase_as_question("主动提问比被动浏览更容易暴露理解漏洞")
-    assert "请回忆" in q
+    assert "请用自己的话说明" in q
 
 
 def test_generate_questions_for_learning_unit(db: Path) -> None:
     unit_id = _seed_with_learning_units(db)
     questions = generate_questions_for_learning_unit(unit_id, db_path=db)
     assert len(questions) >= 1
-    assert questions[0].type == "回忆题"
+    assert questions[0].type == "judgment"
     assert questions[0].stem
     assert questions[0].answer
     assert questions[0].explanation
@@ -182,7 +182,7 @@ def test_generate_questions_result_falls_back_with_observable_strategy(
 
     assert result.strategy == expected_strategy
     assert len(result.questions) >= 1
-    assert result.questions[0].type == "回忆题"
+    assert result.questions[0].type == "judgment"
 
 
 def test_generate_questions_result_falls_back_when_llm_not_configured(db: Path) -> None:
@@ -196,7 +196,7 @@ def test_generate_questions_result_falls_back_when_llm_not_configured(db: Path) 
 
     assert result.strategy == "fallback_not_configured"
     assert len(result.questions) >= 1
-    assert result.questions[0].type == "回忆题"
+    assert result.questions[0].type == "judgment"
 
 
 @pytest.mark.parametrize("raw_value", ["false", "0", "off", "no"])
@@ -276,7 +276,7 @@ def test_save_questions(db: Path) -> None:
         rows = list_questions(conn, unit_id)
     assert len(rows) >= 1
     assert rows[0]["stem"] == questions[0].stem
-    assert rows[0]["type"] == "concept_recall"
+    assert rows[0]["type"] == "judgment"
 
 
 def test_save_questions_normalizes_legacy_type_before_write(db: Path) -> None:
@@ -297,7 +297,7 @@ def test_save_questions_normalizes_legacy_type_before_write(db: Path) -> None:
     [
         ("回忆题", "concept_recall"),
         ("judgement", "judgment"),
-        ("multiple_choice", "single_choice"),
+        ("multiple_choice", "multiple_choice"),
         ("essay_like", "concept_recall"),
     ],
 )
@@ -332,3 +332,232 @@ def test_insert_question_normalizes_type_at_repository_boundary(
 
     inserted = next(row for row in rows if row["id"] == f"{unit_id}-{canonical_type}")
     assert inserted["type"] == canonical_type
+
+
+# ========== 悬空代词检测测试 ==========
+
+from app.services.question_service import (
+    _has_dangling_pronoun,
+    _is_good_concept_candidate,
+    _extract_clean_concept,
+    _build_clean_claim,
+)
+
+
+def test_has_dangling_pronoun() -> None:
+    """测试悬空代词检测。"""
+    # 以悬空代词开头
+    assert _has_dangling_pronoun("它要求学习者先在没有提示的情况下尝试提取知识") is True
+    assert _has_dangling_pronoun("它的核心思想是主动回忆") is True
+    assert _has_dangling_pronoun("这个概念很重要") is True
+    assert _has_dangling_pronoun("该内容涉及多个方面") is True
+    assert _has_dangling_pronoun("上述方法可以应用") is True
+    assert _has_dangling_pronoun("本题答案是主动回忆") is True
+    assert _has_dangling_pronoun("前面提到的概念") is True
+
+    # 不以悬空代词开头
+    assert _has_dangling_pronoun("主动回忆要求学习者先在没有提示的情况下尝试提取知识") is False
+    assert _has_dangling_pronoun("哈希表的核心思想") is False
+    assert _has_dangling_pronoun("学习方法的重要性") is False
+
+    # 有先行词的代词（不在句首）
+    assert _has_dangling_pronoun("主动回忆是一种学习方法，它要求学习者...") is False
+
+
+def test_is_good_concept_candidate() -> None:
+    """测试概念候选质量判断。"""
+    # 好的概念候选
+    assert _is_good_concept_candidate("主动回忆") is True
+    assert _is_good_concept_candidate("哈希表") is True
+    assert _is_good_concept_candidate("内在认知负荷") is True
+    assert _is_good_concept_candidate("间隔复习") is True
+
+    # 坏的概念候选 - 悬空代词开头
+    assert _is_good_concept_candidate("它要求学习者先在没有提示的情况下尝试提取知识") is False
+    assert _is_good_concept_candidate("它的核心思想") is False
+    assert _is_good_concept_candidate("这个概念") is False
+
+    # 坏的概念候选 - 完整句子
+    assert _is_good_concept_candidate("主动回忆要求学习者先在没有提示的情况下尝试提取知识，然后再查看资料或答案进行纠错。") is False
+
+
+def test_extract_clean_concept_from_primary() -> None:
+    """测试从 primary 中提取干净概念。"""
+    # primary 本身是好概念
+    assert _extract_clean_concept("主动回忆", "学习单元 01") == "主动回忆"
+
+    # primary 包含悬空代词，使用 unit_title
+    assert _extract_clean_concept("它要求学习者先在没有提示的情况下尝试提取知识", "主动回忆与间隔复习") == "主动回忆与间隔复习"
+
+    # primary 包含名词短语
+    assert _extract_clean_concept("内在认知负荷来自知识元素的相互依赖关系", "认知负荷理论") == "内在认知负荷"
+
+
+def test_extract_clean_concept_from_unit_title() -> None:
+    """测试从 unit_title 中提取干净概念。"""
+    # primary 是坏概念，unit_title 是好概念
+    assert _extract_clean_concept("它要求学习者...", "主动回忆") == "主动回忆"
+
+    # primary 和 unit_title 都是坏概念，使用 unit_title fallback
+    assert _extract_clean_concept("它要求学习者...", "它的核心思想是...") == "它的核心思想是..."
+
+
+def test_build_clean_claim() -> None:
+    """测试构建干净的结论。"""
+    # primary 不是悬空开头且不包含动词+学习者结构
+    assert _build_clean_claim("主动回忆是一种有效的学习方法", "主动回忆") == "主动回忆是一种有效的学习方法"
+
+    # primary 以悬空代词开头，结合 concept 改写后包含动词+学习者结构 -> 返回 None
+    result = _build_clean_claim("它要求学习者先在没有提示的情况下尝试提取知识", "主动回忆")
+    assert result is None  # 包含"要求学习者"结构，无法安全改写
+
+    # 无法安全改写
+    assert _build_clean_claim("", "主动回忆") is None
+
+
+def test_generate_questions_no_dangling_pronoun_in_stem(db: Path) -> None:
+    """测试生成的题干不包含悬空指代。"""
+    from datetime import UTC, datetime
+
+    timestamp = datetime.now(UTC).isoformat(timespec="seconds")
+    doc_id = "doc-dangling-test"
+    unit_id = "unit-dangling-test"
+
+    with database.get_connection(db) as conn:
+        insert_document(
+            conn,
+            id=doc_id,
+            title="测试文档",
+            file_name="test.pdf",
+            file_path="/tmp/test.pdf",
+            page_count=1,
+            status="ready",
+            created_at=timestamp,
+            updated_at=timestamp,
+        )
+        insert_chunks(
+            conn,
+            [
+                {
+                    "id": f"{doc_id}-chunk-0001",
+                    "document_id": doc_id,
+                    "page_start": 1,
+                    "page_end": 1,
+                    "section": "",
+                    "content": "它要求学习者先在没有提示的情况下尝试提取知识，然后再查看资料或答案进行纠错。",
+                    "token_count": 30,
+                    "created_at": timestamp,
+                },
+            ],
+        )
+        # 直接插入一个学习单元，key_points 包含悬空代词
+        from app.storage.repositories import insert_learning_unit
+        insert_learning_unit(
+            conn,
+            id=unit_id,
+            document_id=doc_id,
+            title="主动回忆与间隔复习",
+            summary="本单元介绍主动回忆和间隔复习的学习方法。",
+            key_points_json=json.dumps(["它要求学习者先在没有提示的情况下尝试提取知识"], ensure_ascii=False),
+            difficulties_json=json.dumps([], ensure_ascii=False),
+            source_refs_json=json.dumps([{"page": 1, "excerpt": "它要求学习者先在没有提示的情况下尝试提取知识", "chunkId": f"{doc_id}-chunk-0001"}], ensure_ascii=False),
+            status="active",
+            created_at=timestamp,
+            updated_at=timestamp,
+        )
+        conn.commit()
+
+    questions = generate_questions_for_learning_unit(unit_id, db_path=db)
+
+    # 验证生成的题干不包含悬空指代
+    for q in questions:
+        stem = q.stem
+        # 检查题干不以悬空代词开头
+        assert not stem.startswith("它"), f"题干以悬空代词开头: {stem}"
+        assert not stem.startswith("它的"), f"题干以悬空代词开头: {stem}"
+        assert not stem.startswith("这个"), f"题干以悬空代词开头: {stem}"
+        assert not stem.startswith("该内容"), f"题干以悬空代词开头: {stem}"
+        assert not stem.startswith("上述"), f"题干以悬空代词开头: {stem}"
+        assert not stem.startswith("本题答案"), f"题干以悬空代词开头: {stem}"
+
+        # 检查引用的概念/结论不以悬空代词开头
+        import re
+        quoted_matches = re.finditer(r'[「""]([^」""]+)[」""]', stem)
+        for match in quoted_matches:
+            quoted_text = match.group(1).strip()
+            assert not _has_dangling_pronoun(quoted_text), f"引用的概念包含悬空代词: {quoted_text}"
+
+
+def test_rephrase_as_question_with_dangling_pronoun() -> None:
+    """测试 _rephrase_as_question 处理悬空代词。"""
+    # primary 以悬空代词开头，使用 unit_title
+    q = _rephrase_as_question("它要求学习者先在没有提示的情况下尝试提取知识", "主动回忆与间隔复习")
+    assert "请用自己的话说明" in q
+    assert "主动回忆与间隔复习" in q or "主动回忆" in q
+    assert not q.startswith("请用自己的话说明「它")
+
+    # primary 以悬空代词开头，无 unit_title
+    q = _rephrase_as_question("它的核心思想是主动回忆")
+    assert "请用自己的话说明" in q
+
+
+def test_generate_questions_skips_bad_evidence_tracing(db: Path) -> None:
+    """测试当无法生成干净的 claim 时，跳过 evidence_tracing 题。"""
+    from datetime import UTC, datetime
+
+    timestamp = datetime.now(UTC).isoformat(timespec="seconds")
+    doc_id = "doc-evidence-test"
+    unit_id = "unit-evidence-test"
+
+    with database.get_connection(db) as conn:
+        insert_document(
+            conn,
+            id=doc_id,
+            title="测试文档",
+            file_name="test.pdf",
+            file_path="/tmp/test.pdf",
+            page_count=1,
+            status="ready",
+            created_at=timestamp,
+            updated_at=timestamp,
+        )
+        insert_chunks(
+            conn,
+            [
+                {
+                    "id": f"{doc_id}-chunk-0001",
+                    "document_id": doc_id,
+                    "page_start": 1,
+                    "page_end": 1,
+                    "section": "",
+                    "content": "它要求学习者先在没有提示的情况下尝试提取知识。",
+                    "token_count": 20,
+                    "created_at": timestamp,
+                },
+            ],
+        )
+        # 直接插入一个学习单元，key_points 以悬空代词开头
+        from app.storage.repositories import insert_learning_unit
+        insert_learning_unit(
+            conn,
+            id=unit_id,
+            document_id=doc_id,
+            title="学习单元 01",
+            summary="测试单元",
+            key_points_json=json.dumps(["它要求学习者先在没有提示的情况下尝试提取知识"], ensure_ascii=False),
+            difficulties_json=json.dumps([], ensure_ascii=False),
+            source_refs_json=json.dumps([{"page": 1, "excerpt": "它要求学习者先在没有提示的情况下尝试提取知识", "chunkId": f"{doc_id}-chunk-0001"}], ensure_ascii=False),
+            status="active",
+            created_at=timestamp,
+            updated_at=timestamp,
+        )
+        conn.commit()
+
+    questions = generate_questions_for_learning_unit(unit_id, db_path=db)
+
+    # 验证没有生成 evidence_tracing 题（因为无法构建干净的 claim）
+    evidence_questions = [q for q in questions if q.type == "evidence_tracing"]
+    assert len(evidence_questions) == 0, "不应生成 evidence_tracing 题，因为无法构建干净的 claim"
+
+    # 验证生成了其他题型
+    assert len(questions) > 0, "应该生成其他题型"
