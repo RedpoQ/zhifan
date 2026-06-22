@@ -240,7 +240,6 @@ export type AnswerPayload = {
   text?: string
   judgment?: boolean
   selectedOptionKeys?: string[]
-  selectedChunkIds?: string[]
   selectedEvidenceKeys?: string[]
 }
 

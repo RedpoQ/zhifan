@@ -158,9 +158,7 @@ function buildAnswerPayload(
     return selectedOptionKeys.length > 0 ? { selectedOptionKeys } : undefined
   }
   if (question.interactionMode === 'evidence_tracing') {
-    return selectedEvidenceKeys.length > 0
-      ? { selectedChunkIds: selectedEvidenceKeys, selectedEvidenceKeys }
-      : undefined
+    return selectedEvidenceKeys.length > 0 ? { selectedEvidenceKeys } : undefined
   }
   const text = answerDraft.trim()
   return text ? { text } : undefined

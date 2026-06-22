@@ -211,6 +211,38 @@ def test_structured_choice_answer_records_payload_and_evaluation() -> None:
     assert json.loads(row["evaluation_json"])["matchedAnswers"] == ["A"]
 
 
+def test_evidence_tracing_answer_uses_option_keys_payload_and_records_evaluation() -> None:
+    unit_id = _seed_unit(database.get_default_database_path(), "doc-evidence-payload")
+    questions = generate_questions_for_learning_unit(
+        unit_id,
+        db_path=database.get_default_database_path(),
+        max_questions=6,
+    )
+    save_questions(questions, db_path=database.get_default_database_path())
+    evidence_question = next(question for question in questions if question.type == "evidence_tracing")
+
+    response = client.post(
+        f"/api/questions/{evidence_question.id}/answer",
+        json={"answerPayload": {"selectedEvidenceKeys": ["A"]}},
+    )
+
+    assert response.status_code == 200
+    body = response.json()
+    assert body["result"] == "correct"
+    assert body["evaluation"]["matchedAnswers"] == ["A"]
+    assert body["evaluation"]["interactionMode"] == "evidence_tracing"
+
+    with database.get_connection(database.get_default_database_path()) as conn:
+        row = conn.execute(
+            "SELECT * FROM answer_attempts WHERE id = ?;",
+            (body["attemptId"],),
+        ).fetchone()
+
+    assert row["interaction_mode"] == "evidence_tracing"
+    assert json.loads(row["answer_payload_json"]) == {"selectedEvidenceKeys": ["A"]}
+    assert json.loads(row["evaluation_json"])["matchedAnswers"] == ["A"]
+
+
 def test_next_question_endpoint_uses_attempt_records_to_prioritize_unseen_then_wrong() -> None:
     unit_id = _seed_unit(database.get_default_database_path(), "doc-next")
     questions = generate_questions_for_learning_unit(

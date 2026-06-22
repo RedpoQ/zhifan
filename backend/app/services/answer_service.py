@@ -120,7 +120,36 @@ def _normalize_key_list(value: object) -> list[str]:
     return []
 
 
-def _selected_answers_from_payload(answer_payload: dict[str, Any], interaction_mode: str) -> list[str]:
+def _map_selected_chunk_ids_to_option_keys(
+    answer_payload: dict[str, Any],
+    question_row: Any | None,
+) -> list[str]:
+    selected_chunk_ids = _normalize_key_list(answer_payload.get("selectedChunkIds"))
+    if not selected_chunk_ids or question_row is None:
+        return selected_chunk_ids
+
+    options = _json_loads(question_row["options_json"], [])
+    if not isinstance(options, list):
+        return selected_chunk_ids
+
+    chunk_id_to_key: dict[str, str] = {}
+    for option in options:
+        if not isinstance(option, dict):
+            continue
+        chunk_id = str(option.get("chunkId") or "").strip()
+        key = str(option.get("key") or "").strip()
+        if chunk_id and key:
+            chunk_id_to_key[chunk_id] = key
+
+    mapped = [chunk_id_to_key[chunk_id] for chunk_id in selected_chunk_ids if chunk_id in chunk_id_to_key]
+    return mapped or selected_chunk_ids
+
+
+def _selected_answers_from_payload(
+    answer_payload: dict[str, Any],
+    interaction_mode: str,
+    question_row: Any | None = None,
+) -> list[str]:
     if interaction_mode == "judgment":
         raw_judgment = answer_payload.get("judgment")
         if isinstance(raw_judgment, bool):
@@ -128,9 +157,9 @@ def _selected_answers_from_payload(answer_payload: dict[str, Any], interaction_m
         return _normalize_key_list(raw_judgment)
     if interaction_mode == "evidence_tracing":
         return (
-            _normalize_key_list(answer_payload.get("selectedChunkIds"))
-            or _normalize_key_list(answer_payload.get("selectedEvidenceKeys"))
+            _normalize_key_list(answer_payload.get("selectedEvidenceKeys"))
             or _normalize_key_list(answer_payload.get("selectedOptionKeys"))
+            or _map_selected_chunk_ids_to_option_keys(answer_payload, question_row)
         )
     return _normalize_key_list(answer_payload.get("selectedOptionKeys"))
 
@@ -162,7 +191,11 @@ def _judge_structured_answer(
         return judgment
 
     expected = correct_answers or [standard_answer]
-    selected_answers = _selected_answers_from_payload(answer_payload, interaction_mode)
+    selected_answers = _selected_answers_from_payload(
+        answer_payload,
+        interaction_mode,
+        question_row,
+    )
     if not selected_answers and user_answer.strip() == standard_answer.strip():
         selected_answers = expected
     elif not selected_answers and user_answer:

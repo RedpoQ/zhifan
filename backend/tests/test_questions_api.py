@@ -128,6 +128,26 @@ def test_get_questions_after_generate() -> None:
     assert body["questions"][0]["type"] == "judgment"
 
 
+def test_evidence_tracing_accepts_real_chunk_ids_and_maps_them_to_option_keys() -> None:
+    unit_id = _seed_with_units("doc-q-evidence-answer")
+    generate_response = client.post(f"/api/learning-units/{unit_id}/generate-questions")
+    assert generate_response.status_code == 200
+    evidence_question = next(
+        question for question in generate_response.json()["questions"] if question["type"] == "evidence_tracing"
+    )
+
+    response = client.post(
+        f"/api/questions/{evidence_question['id']}/answer",
+        json={"answerPayload": {"selectedChunkIds": ["doc-q-evidence-answer-chunk-0001"]}},
+    )
+
+    assert response.status_code == 200
+    body = response.json()
+    assert body["result"] == "correct"
+    assert body["evaluation"]["interactionMode"] == "evidence_tracing"
+    assert body["evaluation"]["matchedAnswers"] == ["A"]
+
+
 def test_generate_questions_uses_llm_candidates_when_available(monkeypatch: pytest.MonkeyPatch) -> None:
     unit_id = _seed_with_units("doc-q-llm-success")
 
