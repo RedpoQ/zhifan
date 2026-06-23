@@ -7,6 +7,7 @@ from .document_parsers import (
     ParsedDocument,
     ParsedPage,
     get_parser,
+    parse_docx,
     parse_markdown,
     parse_pptx,
 )
@@ -78,6 +79,7 @@ __all__ = [
     "get_parser",
     "ingest_parsed_document",
     "normalize_question_type",
+    "parse_docx",
     "parse_markdown",
     "parse_pdf",
     "parse_pptx",

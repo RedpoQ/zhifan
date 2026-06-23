@@ -1872,3 +1872,51 @@ Scope 可组合使用：
   - 2026-06-21 additional validation: `npm run lint` passed, `npm run build` passed; 1366x768 / 1440x900 / 1600x900 screenshots verified concept chips, semantic status chips, selected state, no horizontal overflow
   - 2026-06-21 status fix validation: `npm run lint` passed, `npm run build` passed; 9 unit screenshot verified default status `待学习`, marked count `0`, right detail status synchronized
   - 2026-06-21 layout offset validation: AppShell duplicate `md:ml-60` removed; screenshots verified the learning map starts from the main content left boundary
+
+## 2026-06-23 — codex — backend/frontend/tests/docs: add minimal DOCX import support
+
+- Executor: codex
+- Scope: backend, frontend, tests, docs
+- Task: 仅为资料导入链路补 `.docx` 支持，覆盖上传、解析、分块、学习单元生成的最小可用版本
+- Boundary:
+  - 未修改 Tauri
+  - 未修改 launcher / scripts/launcher
+  - 未修改多题型判分逻辑
+  - 未修改学习地图布局
+  - 未修改 LLM provider 逻辑
+- Files changed:
+  - `backend/app/api/documents.py`
+  - `backend/app/services/__init__.py`
+  - `backend/app/services/document_parsers.py`
+  - `backend/tests/test_document_parsers.py`
+  - `backend/tests/test_documents_upload_api.py`
+  - `frontend/src/components/workspace/UploadCard.tsx`
+  - `frontend/src/lib/api.ts`
+  - `frontend/src/lib/utils.ts`
+  - `frontend/src/pages/UploadPage.tsx`
+  - `docs/AI_WORKLOG.md`
+  - `docs/CHANGELOG_DEV.md`
+- Implementation:
+  - 后端上传白名单加入 `.docx`，前端 accept 与文案同步显示 `PDF / Markdown / PPTX / DOCX`
+  - `.doc` 明确拒绝，并返回 `暂不支持 .doc，请转换为 .docx 后上传。`
+  - `document_parsers.py` 新增 DOCX 解析器，基于 OOXML(`zipfile` + `xml.etree.ElementTree`) 提取段落、标题行与表格
+  - 表格按行转成 `A | B | C` 文本，避免进入 chunk 前被丢弃
+  - 保持现有 chunk / learning unit 架构不变，通过保留标题行和表格行提升分块可读性
+- Tests added/updated:
+  - `backend/tests/test_document_parsers.py`
+    - `.docx` 解析段落
+    - `.docx` 解析表格
+    - `.doc` 拒绝
+    - 错误后缀与空文档处理
+  - `backend/tests/test_documents_upload_api.py`
+    - `.docx` 上传成功
+    - `.doc` 上传拒绝
+    - `.docx` 解析结果进入 chunk / learning unit 流程
+- Validation:
+  - `cd D:\zhifan-wt\docx-import\backend && D:\zhifan\backend\.venv\Scripts\python.exe -m pytest` → `365 passed, 4 warnings`
+  - `cd D:\zhifan-wt\docx-import\frontend && npm ci` → success
+  - `cd D:\zhifan-wt\docx-import\frontend && npm run lint` → passed
+  - `cd D:\zhifan-wt\docx-import\frontend && npm run build` → passed
+- Notes:
+  - 未提交用户真实 `.docx` 文件
+  - 未新增后端依赖；最终实现未引入 `python-docx`

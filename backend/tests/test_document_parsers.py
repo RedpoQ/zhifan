@@ -7,10 +7,105 @@ from app.services.document_parsers import (
     ParsedDocument,
     ParsedPage,
     get_parser,
+    parse_docx,
     parse_markdown,
     parse_pptx,
 )
 from app.services.pdf_parser import parse_pdf
+
+
+def _xml_escape(text: str) -> str:
+    return (
+        text.replace("&", "&amp;")
+        .replace("<", "&lt;")
+        .replace(">", "&gt;")
+    )
+
+
+def _build_docx_bytes(
+    *,
+    headings: list[str] | None = None,
+    paragraphs: list[str] | None = None,
+    tables: list[list[list[str]]] | None = None,
+) -> bytes:
+    import io
+    import zipfile
+
+    paragraph_xml = []
+    for heading in headings or []:
+        paragraph_xml.append(
+            f'<w:p><w:pPr><w:pStyle w:val="Heading1"/></w:pPr><w:r><w:t>{_xml_escape(heading)}</w:t></w:r></w:p>'
+        )
+    for paragraph in paragraphs or []:
+        paragraph_xml.append(
+            f'<w:p><w:r><w:t>{_xml_escape(paragraph)}</w:t></w:r></w:p>'
+        )
+
+    table_xml = []
+    for table_rows in tables or []:
+        rows_xml = []
+        for row in table_rows:
+            cells_xml = ''.join(
+                f'<w:tc><w:p><w:r><w:t>{_xml_escape(cell)}</w:t></w:r></w:p></w:tc>'
+                for cell in row
+            )
+            rows_xml.append(f'<w:tr>{cells_xml}</w:tr>')
+        table_xml.append(f'<w:tbl>{"".join(rows_xml)}</w:tbl>')
+
+    document_xml = (
+        '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
+        '<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">'
+        f'<w:body>{"".join(paragraph_xml + table_xml)}<w:sectPr/></w:body>'
+        '</w:document>'
+    )
+
+    core_xml = (
+        '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
+        '<cp:coreProperties xmlns:cp="http://schemas.openxmlformats.org/package/2006/metadata/core-properties" '
+        'xmlns:dc="http://purl.org/dc/elements/1.1/">'
+        '<dc:title></dc:title>'
+        '</cp:coreProperties>'
+    )
+
+    content_types = (
+        '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
+        '<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">'
+        '<Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/>'
+        '<Default Extension="xml" ContentType="application/xml"/>'
+        '<Override PartName="/word/document.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml"/>'
+        '<Override PartName="/docProps/core.xml" ContentType="application/vnd.openxmlformats-package.core-properties+xml"/>'
+        '</Types>'
+    )
+
+    rels_xml = (
+        '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
+        '<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">'
+        '<Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="word/document.xml"/>'
+        '<Relationship Id="rId2" Type="http://schemas.openxmlformats.org/package/2006/relationships/metadata/core-properties" Target="docProps/core.xml"/>'
+        '</Relationships>'
+    )
+
+    buffer = io.BytesIO()
+    with zipfile.ZipFile(buffer, "w", compression=zipfile.ZIP_DEFLATED) as archive:
+        archive.writestr('[Content_Types].xml', content_types)
+        archive.writestr('_rels/.rels', rels_xml)
+        archive.writestr('docProps/core.xml', core_xml)
+        archive.writestr('word/document.xml', document_xml)
+
+    return buffer.getvalue()
+
+
+def _create_docx(
+    file_path: Path,
+    *,
+    headings: list[str] | None = None,
+    paragraphs: list[str] | None = None,
+    tables: list[list[list[str]]] | None = None,
+) -> Path:
+    file_path.write_bytes(
+        _build_docx_bytes(headings=headings, paragraphs=paragraphs, tables=tables)
+    )
+    return file_path
 
 
 class TestParseMarkdown:
@@ -148,7 +243,7 @@ class TestGetParser:
 
     def test_raises_for_unsupported_format(self, tmp_path: Path) -> None:
         with pytest.raises(ParseError, match="不支持的文件格式"):
-            get_parser(tmp_path / "test.docx")
+            get_parser(tmp_path / "test.odt")
 
     def test_raises_for_txt_format(self, tmp_path: Path) -> None:
         with pytest.raises(ParseError, match="不支持的文件格式"):
@@ -161,6 +256,14 @@ class TestGetParser:
     def test_returns_pptx_parser_for_pptx(self, tmp_path: Path) -> None:
         parser = get_parser(tmp_path / "deck.pptx")
         assert parser is parse_pptx
+
+    def test_returns_docx_parser_for_docx(self, tmp_path: Path) -> None:
+        parser = get_parser(tmp_path / "notes.docx")
+        assert parser is parse_docx
+
+    def test_raises_for_legacy_doc_format(self, tmp_path: Path) -> None:
+        with pytest.raises(ParseError, match=r"暂不支持 \.doc"):
+            get_parser(tmp_path / "notes.doc")
 
 
 # ---------------------------------------------------------------------------
@@ -306,3 +409,63 @@ class TestParsePptx:
 
         with pytest.raises(ParseError, match="解析失败"):
             parse_pptx(bad_path)
+
+
+
+class TestParseDocx:
+    def test_extracts_headings_and_paragraphs(self, tmp_path: Path) -> None:
+        docx_path = _create_docx(
+            tmp_path / "outline.docx",
+            headings=["一、总体复习策略"],
+            paragraphs=["先梳理章节，再按重点概念完成回忆训练。"],
+        )
+
+        parsed = parse_docx(docx_path)
+
+        assert parsed.fileName == "outline.docx"
+        assert parsed.pageCount == 1
+        assert len(parsed.pages) == 1
+        text = parsed.pages[0].text
+        assert "一、总体复习策略" in text
+        assert "先梳理章节" in text
+
+    def test_extracts_table_as_readable_rows(self, tmp_path: Path) -> None:
+        docx_path = _create_docx(
+            tmp_path / "table.docx",
+            tables=[
+                [
+                    ["概念A", "概念B", "关键区别"],
+                    ["腐蚀", "膨胀", "腐蚀向内收缩"],
+                ]
+            ],
+        )
+
+        parsed = parse_docx(docx_path)
+
+        text = parsed.pages[0].text
+        assert "概念A | 概念B | 关键区别" in text
+        assert "腐蚀 | 膨胀 | 腐蚀向内收缩" in text
+
+    def test_raises_for_missing_file(self, tmp_path: Path) -> None:
+        with pytest.raises(ParseError, match="不存在"):
+            parse_docx(tmp_path / "missing.docx")
+
+    def test_raises_for_legacy_doc_suffix(self, tmp_path: Path) -> None:
+        doc_path = tmp_path / "legacy.doc"
+        doc_path.write_bytes(b"not-a-real-doc")
+
+        with pytest.raises(ParseError, match=r"暂不支持 \.doc"):
+            parse_docx(doc_path)
+
+    def test_raises_for_non_docx_suffix(self, tmp_path: Path) -> None:
+        txt_path = tmp_path / "notes.txt"
+        txt_path.write_text("not a docx", encoding="utf-8")
+
+        with pytest.raises(ParseError, match="不是 DOCX"):
+            parse_docx(txt_path)
+
+    def test_raises_for_empty_docx(self, tmp_path: Path) -> None:
+        docx_path = _create_docx(tmp_path / "empty.docx")
+
+        with pytest.raises(ParseError, match="没有可提取文本"):
+            parse_docx(docx_path)

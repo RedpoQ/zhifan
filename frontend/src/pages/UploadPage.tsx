@@ -259,7 +259,7 @@ export function UploadPage() {
         <div className="space-y-2">
           <h1 className="text-[2rem] font-semibold tracking-[-0.02em] text-[#1a1b23]">资料中心</h1>
           <p className="max-w-3xl text-sm leading-7 text-[#434655]">
-            上传 PDF、Markdown 或 PPTX 资料，系统会将内容拆分为学习单元，用于后续出题、答题和复习。
+            上传 PDF、Markdown、PPTX 或 DOCX 资料，系统会将内容拆分为学习单元，用于后续出题、答题和复习。
           </p>
         </div>
 
@@ -286,7 +286,7 @@ export function UploadPage() {
 
           {recentEntries.length === 0 && !isLoadingDocuments ? (
             <div className="rounded-xl border border-[#e2e8f0] bg-white px-5 py-8 text-sm text-[#5d6478] shadow-[0_4px_12px_rgba(0,0,0,0.03)]">
-              当前还没有真实资料。上传首个 PDF / Markdown / PPTX 文件后，会在这里显示解析状态与后续入口。
+              当前还没有真实资料。上传首个 PDF / Markdown / PPTX / DOCX 文件后，会在这里显示解析状态与后续入口。
             </div>
           ) : null}
 
@@ -466,11 +466,11 @@ export function UploadPage() {
           <div className="mt-5 space-y-3 text-sm leading-7 text-[#5d6478]">
             <div className="flex items-center gap-3">
               <BookOpen className="h-4 w-4 text-[#747686]" />
-              <span>支持：PDF / Markdown / PPTX</span>
+              <span>支持：PDF / Markdown / PPTX / DOCX</span>
             </div>
             <div className="flex items-center gap-3 opacity-75">
               <CircleAlert className="h-4 w-4 text-[#747686]" />
-              <span>暂不支持：扫描版 PDF / 旧版 .ppt / OCR</span>
+              <span>暂不支持：扫描版 PDF / 旧版 .ppt / .doc / OCR</span>
             </div>
             <div className="flex items-center gap-3 opacity-75">
               <CircleAlert className="h-4 w-4 text-[#747686]" />

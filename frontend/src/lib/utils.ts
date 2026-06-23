@@ -143,6 +143,7 @@ const FILE_TYPE_LABELS: Record<string, string> = {
   '.md': 'MD',
   '.markdown': 'MD',
   '.pptx': 'PPTX',
+  '.docx': 'DOCX',
 }
 
 export function getFileTypeLabel(fileName?: string): string {

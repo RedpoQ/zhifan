@@ -125,7 +125,7 @@ export function getSettings() {
 }
 
 const UPLOAD_ERROR_MESSAGES: Record<string, string> = {
-  UNSUPPORTED_FILE_TYPE: '支持的格式：PDF / Markdown / PPTX',
+  UNSUPPORTED_FILE_TYPE: '支持的格式：PDF / Markdown / PPTX / DOCX',
   FILE_TOO_LARGE: '文件过大，当前最大支持 10MB',
   NO_TEXT_EXTRACTED: '没有提取到文本。当前不支持扫描版 PDF 或图片型 PDF',
   DOCUMENT_PROCESSING_FAILED: '文档处理失败，请更换文件后重试',
@@ -149,8 +149,8 @@ export async function uploadDocument(
   if (!response.ok) {
     const errorInfo = await readErrorCode(response)
     const message =
-      UPLOAD_ERROR_MESSAGES[errorInfo.code ?? ''] ??
       errorInfo.message ??
+      UPLOAD_ERROR_MESSAGES[errorInfo.code ?? ''] ??
       '上传失败，请稍后重试'
     throw new Error(message)
   }

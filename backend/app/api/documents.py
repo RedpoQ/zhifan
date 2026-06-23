@@ -100,9 +100,20 @@ async def upload_document(
                     "message": "旧版 .ppt 暂不支持，请转换为 .pptx 后上传。",
                 },
             )
+        if suffix == ".doc":
+            raise HTTPException(
+                status_code=400,
+                detail={
+                    "code": "UNSUPPORTED_FILE_TYPE",
+                    "message": "暂不支持 .doc，请转换为 .docx 后上传。",
+                },
+            )
         raise HTTPException(
             status_code=400,
-            detail={"code": "UNSUPPORTED_FILE_TYPE", "message": f"不支持的文件格式: {suffix}"},
+            detail={
+                "code": "UNSUPPORTED_FILE_TYPE",
+                "message": f"不支持的文件格式: {suffix}。当前支持: .pdf, .md, .markdown, .pptx, .docx",
+            },
         )
 
     content = await file.read()

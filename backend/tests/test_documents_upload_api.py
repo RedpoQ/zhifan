@@ -238,6 +238,69 @@ def _md_bytes() -> bytes:
     return "# 标题\n\n这是正文内容。\n".encode("utf-8")
 
 
+def _xml_escape(text: str) -> str:
+    return (
+        text.replace("&", "&amp;")
+        .replace("<", "&lt;")
+        .replace(">", "&gt;")
+    )
+
+
+def _docx_bytes() -> bytes:
+    import io
+    import zipfile
+
+    document_xml = (
+        '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
+        '<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">'
+        '<w:body>'
+        f'<w:p><w:pPr><w:pStyle w:val="Heading1"/></w:pPr><w:r><w:t>{_xml_escape("一、总体复习策略")}</w:t></w:r></w:p>'
+        f'<w:p><w:r><w:t>{_xml_escape("先梳理章节，再按重点概念完成回忆训练。")}</w:t></w:r></w:p>'
+        '<w:tbl>'
+        f'<w:tr><w:tc><w:p><w:r><w:t>{_xml_escape("概念A")}</w:t></w:r></w:p></w:tc><w:tc><w:p><w:r><w:t>{_xml_escape("概念B")}</w:t></w:r></w:p></w:tc><w:tc><w:p><w:r><w:t>{_xml_escape("关键区别")}</w:t></w:r></w:p></w:tc></w:tr>'
+        f'<w:tr><w:tc><w:p><w:r><w:t>{_xml_escape("腐蚀")}</w:t></w:r></w:p></w:tc><w:tc><w:p><w:r><w:t>{_xml_escape("膨胀")}</w:t></w:r></w:p></w:tc><w:tc><w:p><w:r><w:t>{_xml_escape("腐蚀向内收缩")}</w:t></w:r></w:p></w:tc></w:tr>'
+        '</w:tbl>'
+        '<w:sectPr/>'
+        '</w:body>'
+        '</w:document>'
+    )
+
+    core_xml = (
+        '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
+        '<cp:coreProperties xmlns:cp="http://schemas.openxmlformats.org/package/2006/metadata/core-properties" '
+        'xmlns:dc="http://purl.org/dc/elements/1.1/">'
+        '<dc:title></dc:title>'
+        '</cp:coreProperties>'
+    )
+
+    content_types = (
+        '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
+        '<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">'
+        '<Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/>'
+        '<Default Extension="xml" ContentType="application/xml"/>'
+        '<Override PartName="/word/document.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml"/>'
+        '<Override PartName="/docProps/core.xml" ContentType="application/vnd.openxmlformats-package.core-properties+xml"/>'
+        '</Types>'
+    )
+
+    rels_xml = (
+        '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
+        '<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">'
+        '<Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="word/document.xml"/>'
+        '<Relationship Id="rId2" Type="http://schemas.openxmlformats.org/package/2006/relationships/metadata/core-properties" Target="docProps/core.xml"/>'
+        '</Relationships>'
+    )
+
+    buffer = io.BytesIO()
+    with zipfile.ZipFile(buffer, "w", compression=zipfile.ZIP_DEFLATED) as archive:
+        archive.writestr('[Content_Types].xml', content_types)
+        archive.writestr('_rels/.rels', rels_xml)
+        archive.writestr('docProps/core.xml', core_xml)
+        archive.writestr('word/document.xml', document_xml)
+
+    return buffer.getvalue()
+
+
 def _success_md_result() -> DocumentProcessResult:
     return DocumentProcessResult(
         document_id="doc_md_001",
@@ -302,16 +365,53 @@ def test_upload_markdown_extension_success(monkeypatch: pytest.MonkeyPatch) -> N
     assert body["fileName"] == "notes.markdown"
 
 
-def test_upload_unsupported_docx_returns_400() -> None:
+def test_upload_docx_success(monkeypatch: pytest.MonkeyPatch) -> None:
+    captured_ext: list[str] = []
+
+    def fake_process(file_path, db_path=None, data_dir=None, title=None, original_filename=None):
+        captured_ext.append(Path(file_path).suffix)
+        return DocumentProcessResult(
+            document_id="doc_docx_001",
+            title="test-docx",
+            file_name="outline.docx",
+            status="ready",
+            page_count=1,
+            chunk_count=4,
+            error_message=None,
+        )
+
+    monkeypatch.setattr(document_processor, "process_document", fake_process)
+
     response = client.post(
         "/api/documents/upload",
-        files={"file": ("report.docx", b"not a real docx", "application/octet-stream")},
+        files={
+            "file": (
+                "outline.docx",
+                _docx_bytes(),
+                "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+            )
+        },
+        data={"title": "test-docx"},
+    )
+
+    assert response.status_code == 200
+    assert captured_ext == [".docx"]
+    body = response.json()
+    assert body["documentId"] == "doc_docx_001"
+    assert body["fileName"] == "outline.docx"
+
+
+def test_upload_unsupported_doc_returns_400() -> None:
+    response = client.post(
+        "/api/documents/upload",
+        files={"file": ("report.doc", b"not a real doc", "application/msword")},
     )
 
     assert response.status_code == 400
     body = response.json()
     assert body["detail"]["code"] == "UNSUPPORTED_FILE_TYPE"
     assert ".docx" in body["detail"]["message"]
+    assert "暂不支持" in body["detail"]["message"]
 
 
 def test_upload_unsupported_ppt_returns_400() -> None:
@@ -479,3 +579,48 @@ def test_upload_pptx_end_to_end() -> None:
     # Slide 2 table text should be present
     assert _PPTX_TABLE_HEADER in all_text
     assert _PPTX_TABLE_CELL in all_text
+
+
+
+def test_upload_docx_end_to_end() -> None:
+    response = client.post(
+        "/api/documents/upload",
+        files={
+            "file": (
+                "cv-review.docx",
+                _docx_bytes(),
+                "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+            )
+        },
+        data={"title": "CV Review"},
+    )
+
+    assert response.status_code == 200
+    body = response.json()
+    assert body["status"] == "ready"
+    assert body["title"] == "CV Review"
+    assert body["fileName"].endswith(".docx")
+    assert body["pageCount"] == 1
+    assert body["chunkCount"] >= 1
+    assert body["documentId"] is not None
+    assert body["errorMessage"] is None
+
+    doc_id = body["documentId"]
+    db_path = database.get_default_database_path()
+    with database.get_connection(db_path) as conn:
+        chunk_rows = conn.execute(
+            "SELECT content FROM chunks WHERE document_id = ?;",
+            (doc_id,),
+        ).fetchall()
+
+    all_text = " ".join(row["content"] for row in chunk_rows)
+    assert "一、总体复习策略" in all_text
+    assert "先梳理章节" in all_text
+    assert "概念A | 概念B | 关键区别" in all_text
+
+    learning_units_response = client.post(f"/api/documents/{doc_id}/generate-learning-units")
+    assert learning_units_response.status_code == 200
+    learning_units_body = learning_units_response.json()
+    assert learning_units_body["generated"] >= 1
+    assert learning_units_body["units"][0]["title"].startswith("学习单元 01")
+    assert "总体复习策略" in learning_units_body["units"][0]["title"]

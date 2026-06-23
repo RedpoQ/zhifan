@@ -1321,3 +1321,30 @@
   - `cd D:\zhifan-wt\llm && D:\zhifan\backend\.venv\Scripts\python.exe -m py_compile backend/scripts/smoke_llm_question_generation.py` → 通过（沙箱内写 pyc 权限失败后，按规则在沙箱外重跑通过）
   - `cd D:\zhifan-wt\llm\backend && D:\zhifan\backend\.venv\Scripts\python.exe -m pytest` → `277 passed, 3 warnings`
   - key 泄露搜索 → 仅命中既有 fake test placeholder / README 示例，未发现真实 key
+
+### TASK 073
+
+- 为资料导入链路新增最小 `.docx` 支持，不支持 `.doc`
+- 后端：
+  - `backend/app/api/documents.py` 允许 `.docx` 上传
+  - `.doc` 返回明确转换提示
+  - 不支持格式提示同步列出 `.pdf/.md/.markdown/.pptx/.docx`
+- 解析：
+  - `backend/app/services/document_parsers.py` 新增 DOCX 解析
+  - 使用 OOXML 标准库解析 `word/document.xml`，提取段落、标题文本、表格文本
+  - 表格按 `cell | cell | cell` 行文本保留到后续 chunk 流程
+- 前端：
+  - 上传入口与说明文案改为 `PDF / Markdown / PPTX / DOCX`
+  - `accept` 增加 `.docx`，不显示 `.doc` 支持
+- 测试：
+  - 新增/更新 parser 与 upload API 测试，覆盖 `.docx` 接受、文本提取、表格保留、`.doc` 拒绝、learning unit 流程接入
+- 本次未改：
+  - 未修改 Tauri
+  - 未修改 launcher
+  - 未修改学习地图 UI
+  - 未修改多题型业务逻辑
+  - 未新增第三方依赖
+- 验证：
+  - `cd D:\zhifan-wt\docx-import\backend && D:\zhifan\backend\.venv\Scripts\python.exe -m pytest` → `365 passed, 4 warnings`
+  - `cd D:\zhifan-wt\docx-import\frontend && npm run lint` → passed
+  - `cd D:\zhifan-wt\docx-import\frontend && npm run build` → passed

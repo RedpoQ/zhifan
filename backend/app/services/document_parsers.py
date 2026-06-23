@@ -8,6 +8,8 @@ downstream text_chunker and ingestion pipeline consume.
 from __future__ import annotations
 
 import re
+import xml.etree.ElementTree as ET
+import zipfile
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -93,6 +95,106 @@ def parse_markdown(file_path: Path) -> ParsedDocument:
 
 
 # ---------------------------------------------------------------------------
+# DOCX parser
+# ---------------------------------------------------------------------------
+
+_UNSUPPORTED_DOCX_MSG = "暂不支持 .doc，请转换为 .docx 后上传。"
+_DOCX_NS = {"w": "http://schemas.openxmlformats.org/wordprocessingml/2006/main", "dc": "http://purl.org/dc/elements/1.1/"}
+
+
+def _clean_docx_line(text: str) -> str:
+    return re.sub(r"\s+", " ", text).strip()
+
+
+def _docx_paragraph_text(paragraph: ET.Element) -> str:
+    texts = [node.text or "" for node in paragraph.findall('.//w:t', _DOCX_NS)]
+    return _clean_docx_line("".join(texts))
+
+
+def _docx_table_text(table: ET.Element) -> str:
+    rows: list[str] = []
+    for row in table.findall('./w:tr', _DOCX_NS):
+        cells: list[str] = []
+        for cell in row.findall('./w:tc', _DOCX_NS):
+            parts = [_docx_paragraph_text(paragraph) for paragraph in cell.findall('./w:p', _DOCX_NS)]
+            cell_text = _clean_docx_line(" ".join(part for part in parts if part))
+            if cell_text:
+                cells.append(cell_text)
+        if cells:
+            rows.append(" | ".join(cells))
+    return "\n".join(rows)
+
+
+def _parse_docx_xml(document_xml: bytes) -> str:
+    root = ET.fromstring(document_xml)
+    body = root.find('w:body', _DOCX_NS)
+    if body is None:
+        return ""
+
+    blocks: list[str] = []
+    for child in body:
+        tag = child.tag.rsplit('}', 1)[-1]
+        if tag == 'p':
+            text = _docx_paragraph_text(child)
+            if text:
+                blocks.append(text)
+        elif tag == 'tbl':
+            table_text = _docx_table_text(child)
+            if table_text:
+                blocks.append(table_text)
+    return "\n\n".join(blocks).strip()
+
+
+def _parse_docx_title(core_xml: bytes | None, fallback: str) -> str:
+    if not core_xml:
+        return fallback
+    try:
+        root = ET.fromstring(core_xml)
+    except ET.ParseError:
+        return fallback
+
+    title_node = root.find('.//dc:title', _DOCX_NS)
+    title = (title_node.text or '').strip() if title_node is not None else ''
+    return title or fallback
+
+
+def parse_docx(file_path: Path) -> ParsedDocument:
+    """Parse a Word (.docx) file, extracting headings, paragraphs, and tables."""
+    target_path = Path(file_path)
+
+    if not target_path.exists():
+        raise ParseError(f"DOCX 文件不存在: {target_path}")
+
+    suffix = target_path.suffix.lower()
+    if suffix == '.doc':
+        raise ParseError(_UNSUPPORTED_DOCX_MSG)
+    if suffix != '.docx':
+        raise ParseError(f"文件不是 DOCX: {target_path.name}")
+
+    try:
+        with zipfile.ZipFile(target_path) as archive:
+            document_xml = archive.read('word/document.xml')
+            core_xml = archive.read('docProps/core.xml') if 'docProps/core.xml' in archive.namelist() else None
+    except KeyError as exc:
+        raise ParseError(f"DOCX 缺少必要内容: {target_path.name}") from exc
+    except zipfile.BadZipFile as exc:
+        raise ParseError(f"DOCX 解析失败: {target_path.name}") from exc
+    except Exception as exc:
+        raise ParseError(f"DOCX 解析失败: {target_path.name}") from exc
+
+    content = _parse_docx_xml(document_xml)
+    if not content:
+        raise ParseError('该 DOCX 没有可提取文本。')
+
+    return ParsedDocument(
+        title=_parse_docx_title(core_xml, target_path.stem),
+        fileName=target_path.name,
+        pageCount=1,
+        pages=[ParsedPage(pageNumber=1, text=content)],
+    )
+
+
+# ---------------------------------------------------------------------------
 # PPTX parser
 # ---------------------------------------------------------------------------
 
@@ -162,6 +264,7 @@ _PARSER_MAP: dict[str, object] = {
     ".md": parse_markdown,
     ".markdown": parse_markdown,
     ".pptx": parse_pptx,
+    ".docx": parse_docx,
 }
 
 # PDF parser is registered lazily to avoid hard dependency on fitz at import time.
@@ -170,6 +273,7 @@ _PDF_SUFFIXES = (".pdf",)
 # Explicitly unsupported formats with clear messaging
 _UNSUPPORTED_FORMATS: dict[str, str] = {
     ".ppt": _UNSUPPORTED_PPTX_MSG,
+    ".doc": _UNSUPPORTED_DOCX_MSG,
 }
 
 
