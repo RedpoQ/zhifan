@@ -28,14 +28,16 @@ fn repo_root_candidates() -> Vec<PathBuf> {
         candidates.push(root);
     }
 
-    if let Ok(current_dir) = std::env::current_dir() {
-        candidates.extend(current_dir.ancestors().map(Path::to_path_buf));
-    }
-
+    // Prioritize the exe's own location so the Desktop always finds its own
+    // repo backend first, regardless of the shell cwd when launched.
     if let Ok(current_exe) = std::env::current_exe() {
         if let Some(parent) = current_exe.parent() {
             candidates.extend(parent.ancestors().map(Path::to_path_buf));
         }
+    }
+
+    if let Ok(current_dir) = std::env::current_dir() {
+        candidates.extend(current_dir.ancestors().map(Path::to_path_buf));
     }
 
     candidates
