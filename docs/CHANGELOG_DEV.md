@@ -1348,3 +1348,38 @@
   - `cd D:\zhifan-wt\docx-import\backend && D:\zhifan\backend\.venv\Scripts\python.exe -m pytest` → `365 passed, 4 warnings`
   - `cd D:\zhifan-wt\docx-import\frontend && npm run lint` → passed
   - `cd D:\zhifan-wt\docx-import\frontend && npm run build` → passed
+
+### TASK 074
+
+- 将 Tauri Desktop 启动器从”开发诊断页”收口为”客户可用启动器”
+- 后端新增 / 完善 Desktop 配置层：
+  - `backend/app/models/desktop_config.py`
+  - `backend/app/services/desktop_config_service.py`
+  - `backend/app/api/desktop_config.py`
+- Desktop 配置 API 现在支持：
+  - Provider 元信息（仅 DeepSeek / MiMo）
+  - 本机 `~/.zhifan/config.json` 持久化
+  - 真实 `/models` 拉取，失败时回退到内置推荐模型
+  - 真实测试连接请求
+  - 保存后同步现有 `DEEPSEEK_* / ZHIFAN_LLM_*` env，使现有题目生成链路可直接读取
+  - 对外响应仅返回脱敏配置字段，不回显明文 API Key；留空保存会保留原 Key
+- 前端 Desktop 启动器与配置页调整：
+  - 首页只显示 AI 状态 / 知返状态
+  - 端口、命令、health、日志移入”高级诊断”
+  - 未配置时默认进入 AI 配置流
+  - 已配置时才 auto-start backend，并在健康后自动进入主应用
+  - 按钮文案改为”进入知返”
+  - 保持 Desktop 内嵌、单 Router、不依赖 5173
+- MiMo 当前明确按 OpenAI-compatible 支持：
+  - 默认地址 `https://api.xiaomimimo.com/v1`
+  - 默认模型 `mimo-v2.5-pro`
+  - 备用模型 `mimo-v2.5`
+  - 未伪装 Anthropic Messages 支持
+- 新增回归测试：
+  - `backend/tests/test_desktop_config_api.py`
+  - 并补强现有 env 隔离测试，避免本机 `ZHIFAN_LLM_API_KEY` 污染 pytest
+- 运行态验收：
+  - 无配置冷启动：Desktop 窗口打开，8010 / 5173 不监听
+  - DeepSeek 假配置冷启动：8010 健康，5173 不监听
+  - MiMo 保存后重启：provider / model 持久化仍存在
+  - 测试连接 / 模型列表失败时返回真实失败并显示内置推荐模型

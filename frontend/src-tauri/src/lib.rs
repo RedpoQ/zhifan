@@ -1,0 +1,418 @@
+use std::collections::VecDeque;
+use std::fs;
+use std::io::{BufRead, BufReader, Read};
+use std::net::{SocketAddr, TcpStream};
+use std::path::PathBuf;
+use std::process::{Child, Command, Stdio};
+use std::sync::{Arc, Mutex};
+use std::time::Duration;
+
+const MAX_LOG_LINES: usize = 200;
+
+type SharedBackendState = Arc<Mutex<BackendState>>;
+
+struct BackendState {
+    child: Option<Child>,
+    port: u16,
+    logs: VecDeque<String>,
+    last_command: Option<String>,
+    last_cwd: Option<String>,
+    last_health_error: Option<String>,
+    last_exit_code: Option<i32>,
+}
+
+fn dev_backend_dir() -> std::path::PathBuf {
+    std::path::PathBuf::from(r"D:\zhifan-wt\tauri-desktop\backend")
+}
+
+fn dev_python_path() -> std::path::PathBuf {
+    std::path::PathBuf::from(r"D:\zhifan\backend\.venv\Scripts\python.exe")
+}
+
+fn desktop_config_path() -> Option<PathBuf> {
+    std::env::var_os("USERPROFILE")
+        .map(PathBuf::from)
+        .map(|path| path.join(".zhifan").join("config.json"))
+}
+
+fn desktop_config_has_api_key() -> bool {
+    let Some(path) = desktop_config_path() else {
+        return false;
+    };
+
+    let Ok(content) = fs::read_to_string(path) else {
+        return false;
+    };
+
+    let Ok(payload) = serde_json::from_str::<serde_json::Value>(&content) else {
+        return false;
+    };
+
+    payload
+        .get("llm")
+        .and_then(|llm| llm.get("api_key"))
+        .and_then(|value| value.as_str())
+        .map(|value| !value.trim().is_empty())
+        .unwrap_or(false)
+}
+
+fn push_log_locked(state: &mut BackendState, message: impl Into<String>) {
+    state.logs.push_front(message.into());
+    while state.logs.len() > MAX_LOG_LINES {
+        state.logs.pop_back();
+    }
+}
+
+fn push_log(state: &SharedBackendState, message: impl Into<String>) {
+    if let Ok(mut locked) = state.lock() {
+        push_log_locked(&mut locked, message);
+    }
+}
+
+fn read_pipe_lines<R: Read + Send + 'static>(pipe: R, label: &'static str, state: SharedBackendState) {
+    std::thread::spawn(move || {
+        let reader = BufReader::new(pipe);
+        for line in reader.lines() {
+            match line {
+                Ok(content) => push_log(&state, format!("[backend:{}] {}", label, content)),
+                Err(err) => {
+                    push_log(&state, format!("[backend:{}] failed to read log line: {}", label, err));
+                    break;
+                }
+            }
+        }
+    });
+}
+
+fn is_port_listening(port: u16) -> bool {
+    let addr = SocketAddr::from(([127, 0, 0, 1], port));
+    TcpStream::connect_timeout(&addr, Duration::from_millis(250)).is_ok()
+}
+
+fn probe_backend_health(port: u16) -> Result<bool, String> {
+    let url = format!("http://127.0.0.1:{}/health", port);
+    match reqwest::blocking::get(&url) {
+        Ok(response) => Ok(response.status().is_success()),
+        Err(err) => Err(err.to_string()),
+    }
+}
+
+fn sync_child_state(state: &SharedBackendState) {
+    let mut locked = state.lock().unwrap();
+    let result = match locked.child.as_mut() {
+        Some(child) => child.try_wait(),
+        None => return,
+    };
+
+    match result {
+        Ok(Some(status)) => {
+            let code = status.code();
+            push_log_locked(&mut locked, format!("[backend] Process exited with code {:?}", code));
+            locked.last_exit_code = code;
+            locked.child = None;
+        }
+        Ok(None) => {}
+        Err(err) => {
+            push_log_locked(&mut locked, format!("[backend] Failed to inspect child process: {}", err));
+            locked.child = None;
+        }
+    }
+}
+
+fn spawn_backend(state: &SharedBackendState, port: u16) -> Result<Child, String> {
+    let backend_dir = dev_backend_dir();
+    let python_exe = dev_python_path();
+
+    if !python_exe.exists() {
+        let message = format!("Python venv not found at {}", python_exe.display());
+        push_log(state, format!("[backend] ERROR: {}", message));
+        return Err(message);
+    }
+    if !backend_dir.exists() {
+        let message = format!("Backend dir not found at {}", backend_dir.display());
+        push_log(state, format!("[backend] ERROR: {}", message));
+        return Err(message);
+    }
+
+    let command_for_log = format!(
+        "{} -m uvicorn app.main:app --host 127.0.0.1 --port {}",
+        python_exe.display(),
+        port
+    );
+    let cwd_for_log = backend_dir.display().to_string();
+
+    let mut cmd = Command::new(&python_exe);
+    cmd.args([
+        "-m",
+        "uvicorn",
+        "app.main:app",
+        "--host",
+        "127.0.0.1",
+        "--port",
+        &port.to_string(),
+    ])
+    .env("ZHIFAN_DESKTOP_MODE", "1")
+    .current_dir(&backend_dir)
+    .stdout(Stdio::piped())
+    .stderr(Stdio::piped());
+
+    #[cfg(target_os = "windows")]
+    {
+        use std::os::windows::process::CommandExt;
+        const CREATE_NO_WINDOW: u32 = 0x08000000;
+        cmd.creation_flags(CREATE_NO_WINDOW);
+    }
+
+    match cmd.spawn() {
+        Ok(mut child) => {
+            if let Some(stdout) = child.stdout.take() {
+                read_pipe_lines(stdout, "stdout", Arc::clone(state));
+            }
+            if let Some(stderr) = child.stderr.take() {
+                read_pipe_lines(stderr, "stderr", Arc::clone(state));
+            }
+
+            let mut locked = state.lock().unwrap();
+            locked.last_command = Some(command_for_log.clone());
+            locked.last_cwd = Some(cwd_for_log.clone());
+            locked.last_exit_code = None;
+            locked.last_health_error = None;
+            push_log_locked(&mut locked, format!("[backend] Spawn command: {}", command_for_log));
+            push_log_locked(&mut locked, format!("[backend] CWD: {}", cwd_for_log));
+            Ok(child)
+        }
+        Err(err) => {
+            let message = format!("Failed to spawn backend: {}", err);
+            push_log(state, format!("[backend] ERROR: {}", message));
+            Err(message)
+        }
+    }
+}
+
+fn start_backend_internal(state: &SharedBackendState) -> Result<String, String> {
+    sync_child_state(state);
+
+    let port = {
+        let locked = state.lock().map_err(|err| err.to_string())?;
+        if locked.child.is_some() {
+            return Ok(format!("Backend already running on port {}", locked.port));
+        }
+        locked.port
+    };
+
+    match probe_backend_health(port) {
+        Ok(true) => {
+            push_log(state, format!("[backend] Healthy backend already running on port {}", port));
+            return Ok(format!("Backend already running on port {}", port));
+        }
+        Ok(false) => {
+            if is_port_listening(port) {
+                let message = format!("端口 {} 被其他进程占用或服务异常", port);
+                {
+                    let mut locked = state.lock().unwrap();
+                    locked.last_health_error = Some(format!(
+                        "http://127.0.0.1:{}/health returned non-success status",
+                        port
+                    ));
+                }
+                push_log(state, format!("[backend] {}", message));
+                return Err(message);
+            }
+        }
+        Err(err) => {
+            if is_port_listening(port) {
+                let message = format!("端口 {} 被其他进程占用或服务异常", port);
+                {
+                    let mut locked = state.lock().unwrap();
+                    locked.last_health_error = Some(err.clone());
+                }
+                push_log(state, format!("[backend] {}: {}", message, err));
+                return Err(message);
+            }
+        }
+    }
+
+    let child = spawn_backend(state, port)?;
+    let mut locked = state.lock().map_err(|err| err.to_string())?;
+    locked.child = Some(child);
+    push_log_locked(&mut locked, format!("[backend] Process spawned on port {}", port));
+    Ok(format!("Backend starting on port {}", port))
+}
+
+fn stop_backend_internal(state: &SharedBackendState) -> Result<String, String> {
+    sync_child_state(state);
+
+    let (port, child) = {
+        let mut locked = state.lock().map_err(|err| err.to_string())?;
+        (locked.port, locked.child.take())
+    };
+
+    if let Some(mut child) = child {
+        let _ = child.kill();
+        let _ = child.wait();
+        push_log(state, format!("[backend] Desktop child on port {} stopped", port));
+        return Ok("Backend stopped".to_string());
+    }
+
+    if is_port_listening(port) {
+        let message = format!(
+            "端口 {} 上存在非 Desktop 管理的进程，已保留，未执行强制结束",
+            port
+        );
+        push_log(state, format!("[backend] {}", message));
+        return Ok(message);
+    }
+
+    Ok("Backend already stopped".to_string())
+}
+
+fn kill_backend(state: &SharedBackendState) {
+    let child = {
+        let mut locked = state.lock().unwrap();
+        locked.child.take()
+    };
+
+    if let Some(mut child) = child {
+        let _ = child.kill();
+        let _ = child.wait();
+        push_log(state, "[cleanup] Desktop child process terminated on window close");
+    }
+}
+
+#[tauri::command]
+fn start_backend(state: tauri::State<'_, SharedBackendState>) -> Result<String, String> {
+    start_backend_internal(state.inner())
+}
+
+#[tauri::command]
+fn stop_backend(state: tauri::State<'_, SharedBackendState>) -> Result<String, String> {
+    stop_backend_internal(state.inner())
+}
+
+#[tauri::command]
+fn check_backend_health(port: u16) -> Result<bool, String> {
+    Ok(probe_backend_health(port).unwrap_or(false))
+}
+
+#[tauri::command]
+fn get_backend_status(
+    state: tauri::State<'_, SharedBackendState>,
+) -> Result<serde_json::Value, String> {
+    sync_child_state(state.inner());
+
+    let (port, has_child, recent_logs, last_command, last_cwd, last_exit_code) = {
+        let locked = state.lock().map_err(|err| err.to_string())?;
+        (
+            locked.port,
+            locked.child.is_some(),
+            locked.logs.iter().cloned().collect::<Vec<_>>(),
+            locked.last_command.clone(),
+            locked.last_cwd.clone(),
+            locked.last_exit_code,
+        )
+    };
+
+    let port_in_use = is_port_listening(port);
+    let (healthy, last_health_error) = match probe_backend_health(port) {
+        Ok(true) => (true, None),
+        Ok(false) => (
+            false,
+            Some(format!("http://127.0.0.1:{}/health returned non-success status", port)),
+        ),
+        Err(err) => (false, Some(err)),
+    };
+
+    {
+        let mut locked = state.lock().map_err(|err| err.to_string())?;
+        locked.last_health_error = last_health_error.clone();
+    }
+
+    let (status, message) = if healthy {
+        (
+            "running",
+            if has_child {
+                Some(format!("Desktop 已启动本地后端，监听 127.0.0.1:{}", port))
+            } else {
+                Some(format!("端口 {} 上已有健康后端服务", port))
+            },
+        )
+    } else if has_child {
+        (
+            "starting",
+            Some(format!("Desktop 已启动后端进程，等待 http://127.0.0.1:{}/health 就绪", port)),
+        )
+    } else if port_in_use {
+        (
+            "error",
+            Some(format!("端口 {} 被其他进程占用或服务异常", port)),
+        )
+    } else if let Some(code) = last_exit_code {
+        (
+            "error",
+            Some(format!("Desktop 启动的后端已退出，exit code {:?}", code)),
+        )
+    } else {
+        ("stopped", Some(format!("后端未运行，目标地址 127.0.0.1:{}", port)))
+    };
+
+    Ok(serde_json::json!({
+        "running": healthy,
+        "healthy": healthy,
+        "has_child": has_child,
+        "controlled_by_desktop": has_child,
+        "port": port,
+        "port_in_use": port_in_use,
+        "status": status,
+        "message": message,
+        "recent_logs": recent_logs,
+        "last_health_error": last_health_error,
+        "last_exit_code": last_exit_code,
+        "command": last_command,
+        "cwd": last_cwd,
+    }))
+}
+
+#[cfg_attr(mobile, tauri::mobile_entry_point)]
+pub fn run() {
+    let backend_state = Arc::new(Mutex::new(BackendState {
+        child: None,
+        port: 8010,
+        logs: VecDeque::new(),
+        last_command: None,
+        last_cwd: None,
+        last_health_error: None,
+        last_exit_code: None,
+    }));
+
+    if desktop_config_has_api_key() {
+        match start_backend_internal(&backend_state) {
+            Ok(message) => push_log(&backend_state, format!("[auto-start] {}", message)),
+            Err(err) => push_log(&backend_state, format!("[auto-start] {}", err)),
+        }
+    } else {
+        push_log(
+            &backend_state,
+            "[auto-start] skipped because no desktop API key configuration was found",
+        );
+    }
+
+    let state_for_cleanup = backend_state.clone();
+
+    tauri::Builder::default()
+        .plugin(tauri_plugin_shell::init())
+        .plugin(tauri_plugin_process::init())
+        .manage(backend_state)
+        .on_window_event(move |_window, event| {
+            if let tauri::WindowEvent::Destroyed = event {
+                kill_backend(&state_for_cleanup);
+            }
+        })
+        .invoke_handler(tauri::generate_handler![
+            start_backend,
+            stop_backend,
+            check_backend_health,
+            get_backend_status
+        ])
+        .run(tauri::generate_context!())
+        .expect("error while running tauri application");
+}

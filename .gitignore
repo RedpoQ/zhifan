@@ -55,5 +55,9 @@ Thumbs.db
 pnpm-lock.yaml
 yarn.lock
 
+# Tauri
+frontend/src-tauri/target/
+frontend/src-tauri/gen/schemas
+
 # python package metadata
 *.egg-info/

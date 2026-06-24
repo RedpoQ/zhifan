@@ -1920,3 +1920,91 @@ Scope 可组合使用：
 - Notes:
   - 未提交用户真实 `.docx` 文件
   - 未新增后端依赖；最终实现未引入 `python-docx`
+
+## 2026-06-23 — codex — fix: stabilize Tauri desktop single-router runtime
+
+- Executor: codex
+- Scope: `frontend`, `config`, `docs`
+- Worktree: `D:\zhifan-wt\tauri-desktop` (branch `feat/tauri-desktop-runtime`)
+- Files changed:
+  - `frontend/src/routes/index.tsx` — extracted shared app route tree; Tauri top-level route now matches all paths with a single outer router
+  - `frontend/src/pages/DesktopPage.tsx` — removed nested BrowserRouter; Desktop launcher now hands off to `useRoutes()` inside the existing router
+  - `frontend/src/components/desktop/LauncherPanel.tsx` — now reads authoritative backend status/logs from Tauri commands and only opens the in-app app shell after health passes
+  - `frontend/src/lib/desktop-api.ts` — restored typed desktop API wrapper and added `getBackendStatus()`
+  - `frontend/src-tauri/src/lib.rs` — removed auto-kill of unknown 8010 occupants; added explicit health/port-state classification, backend log capture, command/cwd/exit reporting, and child-only shutdown
+  - `frontend/eslint.config.js` — ignore `src-tauri/target` generated assets during lint
+  - `frontend/src/components/settings/DesktopSettingsCard.tsx` — adjusted initial load wiring to satisfy current React lint rules without changing settings behavior
+  - `docs/AI_WORKLOG.md` — appended this entry
+- Behavior changed:
+  - Tauri Desktop no longer creates a second Router inside `DesktopPage`; launcher and app shell share the same router tree
+  - Clicking “打开知返” keeps the user inside the Tauri window and only proceeds after backend health succeeds
+  - Desktop runtime no longer depends on 5173 in client mode; frontend stays inside the bundled WebView while backend API remains fixed at `127.0.0.1:8010`
+  - If port 8010 is already occupied but `/health` is not healthy, Desktop reports a conflict instead of calling `taskkill /F` on an unknown PID
+  - Tauri now records backend spawn command, cwd, stdout/stderr lines, exit code, and health-check failures for the launcher log panel
+  - Desktop shutdown only kills the child process it spawned itself
+- Validation:
+  - `Get-Location` → `D:\zhifan-wt\tauri-desktop`
+  - `git status -sb` → branch `feat/tauri-desktop-runtime`, existing user/MiMo changes preserved
+  - `cd backend && D:\zhifan\backend\.venv\Scripts\python.exe -m pytest` → `355 passed, 3 warnings`
+  - `cd frontend && npm run lint` → passed
+  - `cd frontend && npm run build` → passed
+  - `cd frontend && npm run tauri build -- --no-bundle` → passed, built `frontend/src-tauri/target/release/zhifan-desktop.exe`
+  - Cold start: cleaned ports 8010/5173, launched EXE, `Invoke-RestMethod http://127.0.0.1:8010/health` returned `{status: ok, service: zhifan-backend, version: 0.1-alpha}`
+  - Graceful close: `CloseMainWindow()` on Desktop process released port 8010 and the spawned Python backend exited
+- Risks / Follow-up:
+  - Nested Router and 404 regressions are covered by source-path verification plus cold-start runtime checks, but I did not add a dedicated frontend test harness in this round
+  - Force-killing the Desktop process still leaves the child backend alive on Windows; the verified cleanup path is normal window close, which is the product requirement for this round
+
+## 2026-06-24 — codex — frontend/backend/config/docs: productize Tauri Desktop launcher flow
+
+- Executor: codex
+- Scope: `frontend`, `backend`, `config`, `docs`, `tests`
+- Worktree: `D:\zhifan-wt\tauri-desktop` (branch `feat/tauri-desktop-runtime`)
+- Boundary:
+  - 未修改 DOCX 导入
+  - 未修改多题型
+  - 未修改学习地图业务逻辑
+  - 未修改题目生成主流程逻辑，仅让 Desktop 保存的本机 LLM 配置真正同步到现有运行时 env
+  - 未修改 DB schema
+  - 未修改旧 Python launcher
+- Files changed:
+  - `backend/app/models/desktop_config.py`
+  - `backend/app/services/desktop_config_service.py`
+  - `backend/app/api/desktop_config.py`
+  - `backend/app/main.py`
+  - `backend/tests/test_desktop_config_api.py`
+  - `backend/tests/test_llm_client.py`
+  - `backend/tests/test_question_service.py`
+  - `frontend/src/lib/desktop-api.ts`
+  - `frontend/src/components/settings/DesktopSettingsCard.tsx`
+  - `frontend/src/components/desktop/LauncherPanel.tsx`
+  - `frontend/src/pages/DesktopPage.tsx`
+  - `frontend/src-tauri/src/lib.rs`
+  - `docs/AI_WORKLOG.md`
+  - `docs/CHANGELOG_DEV.md`
+- Behavior changed:
+  - Desktop 首页从开发诊断页收口为客户可用启动器：首页只展示 AI 状态与知返状态，端口/命令/log 移入”高级诊断”
+  - 未配置 API Key 时默认落在 AI 配置流，不再在启动瞬间自动拉起 backend
+  - 已配置时 Tauri 才 auto-start backend；服务健康后自动进入知返主应用，保持单 Router 架构且不依赖 5173
+  - Desktop 配置 API 现在提供真实 Provider 元信息、真实模型列表请求、真实测试连接请求与本机持久化状态
+  - DeepSeek 与 MiMo 当前统一按后端真实能力走 OpenAI-compatible；MiMo 默认地址调整为 `https://api.xiaomimimo.com/v1`
+  - 保存 Desktop 配置后会同步写入 `~/.zhifan/config.json`，并同步到现有题目生成链路使用的 env 键位
+  - Desktop 配置相关 API 响应不再返回明文 API Key；仅返回 `has_api_key` / `masked_api_key` 等脱敏字段，留空保存会保留已有 Key
+  - 测试连接与模型列表失败时返回真实失败结果，并明确回退到内置推荐模型；不再伪装远端成功
+  - Tauri Rust auto-start 现在先检查本机配置文件是否存在非空 API Key，避免未配置场景误启动 8010
+- Validation:
+  - `Get-Location` → `D:\zhifan-wt\tauri-desktop`
+  - `git status -sb` → branch `feat/tauri-desktop-runtime`, existing unrelated changes preserved
+  - `cd backend && D:\zhifan\backend\.venv\Scripts\python.exe -m pytest backend/tests/test_desktop_config_api.py -q` → `4 passed`
+  - `cd backend && D:\zhifan\backend\.venv\Scripts\python.exe -m pytest` → `359 passed, 3 warnings`
+  - `cd frontend && npm run lint` → passed
+  - `cd frontend && npm run build` → passed
+  - `cd frontend && npm run tauri build -- --no-bundle` → passed
+  - Cold start, no config: removed `~/.zhifan/config.json`, launched EXE, process window title `知返`, 8010/5173 not listening
+  - Cold start, DeepSeek fake config: wrote local config, launched EXE, `GET /health` returned `{status: ok, service: zhifan-backend, version: 0.1-alpha}`, 5173 still not listening
+  - DeepSeek runtime API checks: `GET /api/desktop/providers` returned DeepSeek + MiMo metadata; `POST /api/desktop/models/fetch` and `POST /api/desktop/config/test-connection` returned real failure with builtin fallback, no API key in response body
+  - MiMo persistence checks: saved MiMo config, closed Desktop via `CloseMainWindow()`, ports 8010/5173 cleared, relaunched EXE, `GET /api/desktop/config/status` still returned provider `mimo` and model `mimo-v2.5-pro`
+  - Restored original `~/.zhifan/config.json` backup after acceptance
+- Risks / Follow-up:
+  - 当前 MiMo 仅按 OpenAI-compatible 能力实现，未支持 Anthropic Messages；UI 已明确提示该限制
+  - 运行态截图人工确认了未配置页与已配置自动进入主应用，但没有引入专门的桌面端自动化 GUI 测试框架

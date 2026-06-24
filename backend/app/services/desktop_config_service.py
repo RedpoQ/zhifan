@@ -1,0 +1,393 @@
+"""Desktop configuration service for the Tauri launcher."""
+
+from __future__ import annotations
+
+import json
+import logging
+import os
+from pathlib import Path
+
+import httpx
+
+from app.models.desktop_config import (
+    ConfigStatus,
+    ConnectionTestResult,
+    DesktopConfig,
+    DesktopConfigRequest,
+    DesktopConfigResponse,
+    LLMProviderConfig,
+    MaskedLLMProviderConfig,
+    ModelFetchResult,
+    ProviderId,
+    ProviderInfo,
+)
+
+
+logger = logging.getLogger(__name__)
+
+CONFIG_DIR = Path.home() / ".zhifan"
+CONFIG_FILE = CONFIG_DIR / "config.json"
+
+PROVIDER_CATALOG: dict[ProviderId, ProviderInfo] = {
+    "deepseek": ProviderInfo(
+        id="deepseek",
+        name="DeepSeek",
+        default_base_url="https://api.deepseek.com/v1",
+        default_model="deepseek-chat",
+        models=["deepseek-chat", "deepseek-reasoner"],
+    ),
+    "mimo": ProviderInfo(
+        id="mimo",
+        name="MiMo",
+        default_base_url="https://api.xiaomimimo.com/v1",
+        default_model="mimo-v2.5-pro",
+        models=["mimo-v2.5-pro", "mimo-v2.5"],
+    ),
+}
+
+_ENV_VAR_NAMES = (
+    "DEEPSEEK_API_KEY",
+    "DEEPSEEK_BASE_URL",
+    "DEEPSEEK_MODEL",
+    "ZHIFAN_LLM_API_KEY",
+    "ZHIFAN_LLM_BASE_URL",
+    "ZHIFAN_LLM_MODEL",
+    "ZHIFAN_LLM_ENABLED",
+)
+
+
+def _ensure_config_dir() -> None:
+    CONFIG_DIR.mkdir(parents=True, exist_ok=True)
+
+
+def _sanitize_message(message: str, api_key: str) -> str:
+    sanitized = message.strip()
+    if api_key:
+        sanitized = sanitized.replace(api_key, "***")
+    return sanitized
+
+
+def _masked_api_key(api_key: str) -> str | None:
+    return "••••••••" if api_key.strip() else None
+
+
+def _normalize_provider(provider: str) -> ProviderId:
+    if provider not in PROVIDER_CATALOG:
+        return "deepseek"
+    return provider  # type: ignore[return-value]
+
+
+def _normalize_llm_config(config: LLMProviderConfig) -> LLMProviderConfig:
+    provider = _normalize_provider(config.provider)
+    defaults = PROVIDER_CATALOG[provider]
+    return LLMProviderConfig(
+        provider=provider,
+        api_key=config.api_key.strip(),
+        base_url=(config.base_url.strip() or defaults.default_base_url).rstrip("/"),
+        model=config.model.strip() or defaults.default_model,
+        enabled=config.enabled,
+        last_test_success=config.last_test_success,
+        last_test_message=config.last_test_message,
+    )
+
+
+def _normalize_desktop_config(config: DesktopConfig) -> DesktopConfig:
+    return DesktopConfig(
+        llm=_normalize_llm_config(config.llm),
+        backend_port=config.backend_port or 8010,
+    )
+
+
+def _merge_api_key(previous: str, incoming: str | None) -> str:
+    if incoming is None:
+        return previous
+
+    incoming = incoming.strip()
+    if not incoming:
+        return previous
+
+    return incoming
+
+
+def _connection_target_changed(previous: LLMProviderConfig, current: LLMProviderConfig) -> bool:
+    return (
+        previous.provider != current.provider
+        or previous.api_key != current.api_key
+        or previous.base_url != current.base_url
+        or previous.model != current.model
+        or previous.enabled != current.enabled
+    )
+
+
+def list_providers() -> list[ProviderInfo]:
+    return [PROVIDER_CATALOG["deepseek"], PROVIDER_CATALOG["mimo"]]
+
+
+def get_provider_defaults(provider: str) -> ProviderInfo:
+    return PROVIDER_CATALOG[_normalize_provider(provider)]
+
+
+def load_config() -> DesktopConfig:
+    if not CONFIG_FILE.exists():
+        return DesktopConfig()
+
+    try:
+        data = json.loads(CONFIG_FILE.read_text(encoding="utf-8"))
+        return _normalize_desktop_config(DesktopConfig(**data))
+    except Exception as exc:
+        logger.warning("Failed to load desktop config, using defaults: %s", exc)
+        return DesktopConfig()
+
+
+def build_public_config(config: DesktopConfig) -> DesktopConfigResponse:
+    llm = _normalize_llm_config(config.llm)
+    return DesktopConfigResponse(
+        llm=MaskedLLMProviderConfig(
+            provider=llm.provider,
+            base_url=llm.base_url,
+            model=llm.model,
+            enabled=llm.enabled,
+            has_api_key=bool(llm.api_key),
+            masked_api_key=_masked_api_key(llm.api_key),
+            last_test_success=llm.last_test_success,
+            last_test_message=llm.last_test_message,
+        ),
+        backend_port=config.backend_port,
+    )
+
+
+def _apply_runtime_env(config: DesktopConfig) -> None:
+    llm = _normalize_llm_config(config.llm)
+
+    for name in _ENV_VAR_NAMES:
+        os.environ.pop(name, None)
+
+    if not llm.api_key:
+        return
+
+    os.environ["DEEPSEEK_API_KEY"] = llm.api_key
+    os.environ["DEEPSEEK_BASE_URL"] = llm.base_url
+    os.environ["DEEPSEEK_MODEL"] = llm.model
+
+    os.environ["ZHIFAN_LLM_API_KEY"] = llm.api_key
+    os.environ["ZHIFAN_LLM_BASE_URL"] = llm.base_url
+    os.environ["ZHIFAN_LLM_MODEL"] = llm.model
+    os.environ["ZHIFAN_LLM_ENABLED"] = "1" if llm.enabled else "0"
+
+
+def apply_saved_config_to_env() -> None:
+    if not CONFIG_FILE.exists():
+        return
+    _apply_runtime_env(load_config())
+
+
+def _merge_request_into_config(current: DesktopConfig, request: DesktopConfigRequest) -> DesktopConfig:
+    merged = _normalize_desktop_config(
+        DesktopConfig(
+            llm=LLMProviderConfig(
+                provider=request.llm.provider,
+                api_key=_merge_api_key(current.llm.api_key, request.llm.api_key),
+                base_url=request.llm.base_url or current.llm.base_url,
+                model=request.llm.model or current.llm.model,
+                enabled=request.llm.enabled,
+                last_test_success=request.llm.last_test_success,
+                last_test_message=request.llm.last_test_message,
+            ),
+            backend_port=request.backend_port or current.backend_port,
+        )
+    )
+
+    # Keep existing test state until target changes.
+    if merged.llm.last_test_success is None:
+        merged.llm.last_test_success = current.llm.last_test_success
+    if merged.llm.last_test_message is None:
+        merged.llm.last_test_message = current.llm.last_test_message
+
+    return merged
+
+
+def save_config(config: DesktopConfig | DesktopConfigRequest, *, preserve_test_state: bool = False) -> DesktopConfig:
+    current = load_config()
+    if isinstance(config, DesktopConfigRequest):
+        normalized = _merge_request_into_config(current, config)
+    else:
+        normalized = _normalize_desktop_config(config)
+
+    if not preserve_test_state and _connection_target_changed(current.llm, normalized.llm):
+        normalized.llm.last_test_success = None
+        normalized.llm.last_test_message = None
+
+    _ensure_config_dir()
+    CONFIG_FILE.write_text(
+        normalized.model_dump_json(indent=2),
+        encoding="utf-8",
+    )
+    _apply_runtime_env(normalized)
+    logger.info("Desktop config saved to %s", CONFIG_FILE)
+    return normalized
+
+
+def update_llm_config(
+    provider: str | None = None,
+    api_key: str | None = None,
+    base_url: str | None = None,
+    model: str | None = None,
+    enabled: bool | None = None,
+) -> DesktopConfig:
+    config = load_config()
+    llm = config.llm.model_copy()
+
+    if provider is not None:
+        llm.provider = _normalize_provider(provider)
+        defaults = get_provider_defaults(llm.provider)
+        if base_url is None:
+            llm.base_url = defaults.default_base_url
+        if model is None:
+            llm.model = defaults.default_model
+
+    if api_key is not None:
+        llm.api_key = _merge_api_key(config.llm.api_key, api_key)
+    if base_url is not None:
+        llm.base_url = base_url
+    if model is not None:
+        llm.model = model
+    if enabled is not None:
+        llm.enabled = enabled
+
+    config.llm = llm
+    return save_config(config)
+
+
+def build_config_status(config: DesktopConfig) -> ConfigStatus:
+    llm = _normalize_llm_config(config.llm)
+    configured = bool(llm.api_key)
+    if not configured:
+        state = "unconfigured"
+    elif llm.last_test_success is True:
+        state = "connected"
+    elif llm.last_test_success is False:
+        state = "failed"
+    else:
+        state = "configured"
+
+    return ConfigStatus(
+        configured=configured,
+        provider=llm.provider if configured else None,
+        has_api_key=configured,
+        base_url=llm.base_url if configured else None,
+        model=llm.model if configured else None,
+        llm_enabled=llm.enabled,
+        state=state,
+        last_test_message=llm.last_test_message,
+    )
+
+
+def _models_endpoint(base_url: str) -> str:
+    return f"{base_url.rstrip('/')}/models"
+
+
+async def fetch_models(llm: LLMProviderConfig) -> ModelFetchResult:
+    normalized = _normalize_llm_config(llm)
+    builtin_models = list(get_provider_defaults(normalized.provider).models)
+
+    if not normalized.api_key or not normalized.base_url:
+        return ModelFetchResult(
+            provider=normalized.provider,
+            models=builtin_models,
+            source="builtin",
+            success=False,
+            message="无法获取远端模型列表，已显示内置推荐模型",
+        )
+
+    try:
+        async with httpx.AsyncClient(timeout=10.0) as client:
+            response = await client.get(
+                _models_endpoint(normalized.base_url),
+                headers={"Authorization": f"Bearer {normalized.api_key}"},
+            )
+    except httpx.HTTPError:
+        return ModelFetchResult(
+            provider=normalized.provider,
+            models=builtin_models,
+            source="builtin",
+            success=False,
+            message="无法获取远端模型列表，已显示内置推荐模型",
+        )
+
+    if response.status_code != 200:
+        return ModelFetchResult(
+            provider=normalized.provider,
+            models=builtin_models,
+            source="builtin",
+            success=False,
+            message="无法获取远端模型列表，已显示内置推荐模型",
+        )
+
+    try:
+        payload = response.json()
+        models = sorted(
+            {
+                str(item.get("id", "")).strip()
+                for item in payload.get("data", [])
+                if str(item.get("id", "")).strip()
+            }
+        )
+    except Exception:
+        models = []
+
+    if not models:
+        return ModelFetchResult(
+            provider=normalized.provider,
+            models=builtin_models,
+            source="builtin",
+            success=False,
+            message="无法获取远端模型列表，已显示内置推荐模型",
+        )
+
+    return ModelFetchResult(
+        provider=normalized.provider,
+        models=models,
+        source="remote",
+        success=True,
+        message="已获取远端模型列表",
+    )
+
+
+async def test_connection(llm: LLMProviderConfig) -> ConnectionTestResult:
+    normalized = _normalize_llm_config(llm)
+
+    if not normalized.api_key:
+        return ConnectionTestResult(
+            success=False,
+            message="未配置 API Key",
+            provider=normalized.provider,
+            model=normalized.model,
+        )
+
+    if not normalized.base_url:
+        return ConnectionTestResult(
+            success=False,
+            message="未配置 Base URL",
+            provider=normalized.provider,
+            model=normalized.model,
+        )
+
+    model_result = await fetch_models(normalized)
+    if model_result.success:
+        message = "连接成功"
+    else:
+        message = model_result.message
+
+    return ConnectionTestResult(
+        success=model_result.success,
+        message=_sanitize_message(message, normalized.api_key),
+        provider=normalized.provider,
+        model=normalized.model,
+    )
+
+
+def save_test_result(config: DesktopConfig, result: ConnectionTestResult) -> DesktopConfig:
+    normalized = _normalize_desktop_config(config)
+    normalized.llm.last_test_success = result.success
+    normalized.llm.last_test_message = result.message
+    return save_config(normalized, preserve_test_state=True)

@@ -99,6 +99,7 @@ class TestFromEnv:
         self, monkeypatch: pytest.MonkeyPatch
     ) -> None:
         monkeypatch.delenv("DEEPSEEK_API_KEY", raising=False)
+        monkeypatch.delenv("ZHIFAN_LLM_API_KEY", raising=False)
         with pytest.raises(LLMConfigurationError, match="DEEPSEEK_API_KEY"):
             DeepSeekClient.from_env()
 
@@ -106,6 +107,7 @@ class TestFromEnv:
         self, monkeypatch: pytest.MonkeyPatch
     ) -> None:
         monkeypatch.setenv("DEEPSEEK_API_KEY", "   ")
+        monkeypatch.delenv("ZHIFAN_LLM_API_KEY", raising=False)
         with pytest.raises(LLMConfigurationError, match="DEEPSEEK_API_KEY"):
             DeepSeekClient.from_env()
 
@@ -428,6 +430,7 @@ class TestLLMEnabledControl:
     ) -> None:
         monkeypatch.delenv("ZHIFAN_LLM_ENABLED", raising=False)
         monkeypatch.delenv("DEEPSEEK_API_KEY", raising=False)
+        monkeypatch.delenv("ZHIFAN_LLM_API_KEY", raising=False)
 
         availability = create_llm_client_from_env()
 

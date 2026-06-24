@@ -1,7 +1,11 @@
 import { Search } from 'lucide-react'
 import { useLocation } from 'react-router-dom'
 
-export function TopNav() {
+interface TopNavProps {
+  onBackToLauncher?: () => void
+}
+
+export function TopNav({ onBackToLauncher }: TopNavProps) {
   const location = useLocation()
 
   if (location.pathname === '/study' || location.pathname.startsWith('/study/')) {
@@ -22,6 +26,14 @@ export function TopNav() {
       </div>
 
       <div className="flex items-center gap-4 text-[var(--on-surface-variant)]">
+        {onBackToLauncher && (
+          <button
+            onClick={onBackToLauncher}
+            className="rounded-xl border border-[var(--border-default)] px-3 py-1.5 text-xs font-medium transition-colors hover:bg-[var(--surface-container)]"
+          >
+            返回启动器
+          </button>
+        )}
         <div className="text-xs font-medium text-[var(--secondary)]">P1 本地版</div>
       </div>
     </header>

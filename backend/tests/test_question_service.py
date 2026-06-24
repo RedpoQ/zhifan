@@ -217,6 +217,7 @@ def test_create_question_llm_client_returns_not_configured_when_key_missing(
 ) -> None:
     monkeypatch.delenv("ZHIFAN_LLM_ENABLED", raising=False)
     monkeypatch.delenv("DEEPSEEK_API_KEY", raising=False)
+    monkeypatch.delenv("ZHIFAN_LLM_API_KEY", raising=False)
 
     client = question_service.create_question_llm_client()
 
@@ -260,6 +261,7 @@ def test_generate_questions_result_falls_back_when_key_missing_by_env(
     unit_id = _seed_with_learning_units(db)
     monkeypatch.delenv("ZHIFAN_LLM_ENABLED", raising=False)
     monkeypatch.delenv("DEEPSEEK_API_KEY", raising=False)
+    monkeypatch.delenv("ZHIFAN_LLM_API_KEY", raising=False)
 
     result = _generate_questions_for_learning_unit_result(unit_id, db_path=db)
 

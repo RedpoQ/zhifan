@@ -1,9 +1,18 @@
+import logging
+import os
+from pathlib import Path
+
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import FileResponse
+from starlette.staticfiles import StaticFiles
 
 from app.api.router import api_router
 from app.models.schemas import HealthResponse
+from app.services import desktop_config_service
 from app.storage.database import get_default_database_path, init_database
+
+logger = logging.getLogger(__name__)
 
 APP_SERVICE_NAME = "zhifan-backend"
 APP_VERSION = "0.1-alpha"
@@ -23,6 +32,9 @@ app.add_middleware(
         "http://localhost:5174",
         "http://127.0.0.1:4173",
         "http://localhost:4173",
+        "http://tauri.localhost",
+        "https://tauri.localhost",
+        "tauri://localhost",
     ],
     allow_credentials=True,
     allow_methods=["*"],
@@ -35,6 +47,8 @@ app.include_router(api_router)
 @app.on_event("startup")
 def _startup_init_database() -> None:
     init_database(get_default_database_path())
+    if os.environ.get("ZHIFAN_DESKTOP_MODE") == "1":
+        desktop_config_service.apply_saved_config_to_env()
 
 
 @app.get("/health", response_model=HealthResponse)
@@ -44,3 +58,44 @@ def health() -> HealthResponse:
         service=APP_SERVICE_NAME,
         version=APP_VERSION,
     )
+
+
+# ---------------------------------------------------------------------------
+# Static file serving for production mode (frontend/dist)
+# ---------------------------------------------------------------------------
+
+FRONTEND_DIST = Path(__file__).resolve().parent.parent.parent / "frontend" / "dist"
+
+
+def _setup_static_serving() -> None:
+    """Mount static files and SPA fallback if frontend/dist exists."""
+    if not FRONTEND_DIST.is_dir():
+        logger.warning(
+            "frontend/dist not found at %s — API-only mode, static file serving disabled",
+            FRONTEND_DIST,
+        )
+        return
+
+    assets_dir = FRONTEND_DIST / "assets"
+    if assets_dir.is_dir():
+        app.mount(
+            "/assets",
+            StaticFiles(directory=str(assets_dir)),
+            name="static-assets",
+        )
+
+    @app.get("/{full_path:path}")
+    async def serve_spa(full_path: str):
+        # Reject unknown /api and /api/* routes with 404, don't fallback to index.html
+        if full_path == "api" or full_path.startswith("api/"):
+            from fastapi import HTTPException
+            raise HTTPException(status_code=404, detail="API route not found")
+        # Serve exact file if it exists (favicon.ico, vite.svg, etc.)
+        file_path = FRONTEND_DIST / full_path
+        if file_path.is_file():
+            return FileResponse(str(file_path))
+        # SPA fallback: return index.html for client-side routing
+        return FileResponse(str(FRONTEND_DIST / "index.html"))
+
+
+_setup_static_serving()

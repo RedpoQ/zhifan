@@ -1,0 +1,400 @@
+import { useCallback, useEffect, useMemo, useState } from 'react'
+
+import {
+  type ConfigState,
+  type ConfigStatus,
+  type ConnectionTestResult,
+  type DesktopConfig,
+  type DesktopConfigUpdateRequest,
+  type LLMProviderConfig,
+  type ModelFetchResult,
+  type ProviderId,
+  type ProviderInfo,
+  fetchProviderModels,
+  getConfigStatus,
+  getDesktopConfig,
+  listProviders,
+  testConnection,
+  updateDesktopConfig,
+} from '@/lib/desktop-api'
+
+const STATUS_LABELS: Record<ConfigState, { text: string; color: string }> = {
+  unconfigured: { text: '未配置', color: 'text-gray-500' },
+  configured: { text: '已配置', color: 'text-blue-600' },
+  connected: { text: '测试通过', color: 'text-green-600' },
+  failed: { text: '测试失败', color: 'text-red-600' },
+}
+
+interface DesktopSettingsCardProps {
+  onConfigSaved?: (status: ConfigStatus) => void
+}
+
+function providerTitle(provider: ProviderId) {
+  return provider === 'deepseek' ? 'DeepSeek' : 'MiMo'
+}
+
+export function DesktopSettingsCard({ onConfigSaved }: DesktopSettingsCardProps) {
+  const [config, setConfig] = useState<DesktopConfig | null>(null)
+  const [status, setStatus] = useState<ConfigStatus | null>(null)
+  const [providers, setProviders] = useState<ProviderInfo[]>([])
+  const [loading, setLoading] = useState(true)
+  const [saving, setSaving] = useState(false)
+  const [testing, setTesting] = useState(false)
+  const [loadingModels, setLoadingModels] = useState(false)
+  const [testResult, setTestResult] = useState<ConnectionTestResult | null>(null)
+  const [modelResult, setModelResult] = useState<ModelFetchResult | null>(null)
+  const [error, setError] = useState<string | null>(null)
+
+  const [selectedProvider, setSelectedProvider] = useState<ProviderId>('deepseek')
+  const [apiKey, setApiKey] = useState('')
+  const [baseUrl, setBaseUrl] = useState('')
+  const [model, setModel] = useState('')
+  const [showApiKey, setShowApiKey] = useState(false)
+  const [availableModels, setAvailableModels] = useState<string[]>([])
+
+  const loadData = useCallback(async () => {
+    try {
+      setLoading(true)
+      const [configData, statusData, providersData] = await Promise.all([
+        getDesktopConfig(),
+        getConfigStatus(),
+        listProviders(),
+      ])
+
+      setConfig(configData)
+      setStatus(statusData)
+      setProviders(providersData)
+
+      const savedProvider = configData.llm.provider || 'deepseek'
+      const providerInfo = providersData.find((item) => item.id === savedProvider) ?? providersData[0]
+      if (!providerInfo) {
+        return
+      }
+
+      setSelectedProvider(savedProvider)
+      setApiKey('')
+      setBaseUrl(configData.llm.base_url || providerInfo.default_base_url)
+      setModel(configData.llm.model || providerInfo.default_model)
+      setAvailableModels(providerInfo.models)
+    } catch {
+      setError('加载配置失败')
+    } finally {
+      setLoading(false)
+    }
+  }, [])
+
+  useEffect(() => {
+    const timer = window.setTimeout(() => {
+      void loadData()
+    }, 0)
+
+    return () => window.clearTimeout(timer)
+  }, [loadData])
+
+  const currentProvider = useMemo(
+    () => providers.find((provider) => provider.id === selectedProvider) ?? null,
+    [providers, selectedProvider],
+  )
+
+  const currentFormConfig = useMemo<LLMProviderConfig>(
+    () => ({
+      provider: selectedProvider,
+      api_key: apiKey.trim() || undefined,
+      base_url: baseUrl.trim(),
+      model: model.trim(),
+      enabled: Boolean(apiKey.trim() || status?.has_api_key || config?.llm.has_api_key),
+    }),
+    [apiKey, baseUrl, config?.llm.has_api_key, model, selectedProvider, status?.has_api_key],
+  )
+
+  const statusState: ConfigState =
+    testResult?.success === true
+      ? 'connected'
+      : testResult?.success === false
+        ? 'failed'
+        : status?.state ?? 'unconfigured'
+  const statusInfo = STATUS_LABELS[statusState]
+
+  function handleProviderChange(provider: ProviderId) {
+    const providerInfo = providers.find((item) => item.id === provider)
+    if (!providerInfo) {
+      return
+    }
+
+    setSelectedProvider(provider)
+    setApiKey('')
+    setBaseUrl(providerInfo.default_base_url)
+    setModel(providerInfo.default_model)
+    setAvailableModels(providerInfo.models)
+    setModelResult(null)
+    setTestResult(null)
+    setError(null)
+  }
+
+  function handleApplyRecommendedModel() {
+    if (!currentProvider) {
+      return
+    }
+    setModel(currentProvider.default_model)
+  }
+
+  async function handleLoadModels() {
+    setLoadingModels(true)
+    setError(null)
+    setModelResult(null)
+
+    try {
+      const result = await fetchProviderModels(currentFormConfig)
+      setAvailableModels(result.models)
+      if (!model || !result.models.includes(model)) {
+        setModel(result.models[0] ?? model)
+      }
+      setModelResult(result)
+    } catch {
+      setError('获取模型列表失败')
+    } finally {
+      setLoadingModels(false)
+    }
+  }
+
+  async function handleSave() {
+    if (!config) {
+      return
+    }
+
+    try {
+      setSaving(true)
+      setError(null)
+      setTestResult(null)
+
+      const updated = await updateDesktopConfig({
+        ...config,
+        llm: currentFormConfig,
+      } satisfies DesktopConfigUpdateRequest)
+      setConfig(updated)
+      setApiKey('')
+
+      const nextStatus = await getConfigStatus()
+      setStatus(nextStatus)
+      onConfigSaved?.(nextStatus)
+    } catch {
+      setError('保存配置失败')
+    } finally {
+      setSaving(false)
+    }
+  }
+
+  async function handleTest() {
+    try {
+      setTesting(true)
+      setError(null)
+      const result = await testConnection(currentFormConfig)
+      setTestResult(result)
+      setApiKey('')
+
+      const nextStatus = await getConfigStatus()
+      setStatus(nextStatus)
+      onConfigSaved?.(nextStatus)
+    } catch {
+      setError('测试连接失败')
+    } finally {
+      setTesting(false)
+    }
+  }
+
+  if (loading) {
+    return (
+      <div className="rounded-[28px] border border-[var(--border)] bg-white px-6 py-7 shadow-[0_18px_38px_rgba(17,24,39,0.05)]">
+        <div className="animate-pulse space-y-4">
+          <div className="h-4 w-24 rounded bg-gray-200" />
+          <div className="h-8 w-48 rounded bg-gray-200" />
+          <div className="h-32 rounded bg-gray-200" />
+        </div>
+      </div>
+    )
+  }
+
+  return (
+    <div className="rounded-[28px] border border-[var(--border)] bg-white px-6 py-7 shadow-[0_18px_38px_rgba(17,24,39,0.05)] sm:px-8">
+      <div className="flex items-center justify-between gap-4">
+        <div>
+          <p className="text-sm font-medium text-[var(--primary-dark)]">AI 配置</p>
+          <h2 className="mt-2 text-xl font-semibold text-[var(--ink)]">选择服务商并保存本机配置</h2>
+          <p className="mt-2 text-sm leading-7 text-[var(--secondary)]">
+            当前仅支持 DeepSeek 与 MiMo 的 OpenAI-compatible 接口。配置保存在本机
+            `~/.zhifan/config.json`，不会写入仓库。
+          </p>
+          <p className="mt-2 text-sm leading-7 text-[var(--secondary)]">
+            已保存 API Key。留空保存将保留原 Key。
+          </p>
+        </div>
+        <span className={`rounded-full px-3 py-1 text-sm font-medium ${statusInfo.color} bg-gray-50`}>
+          {statusInfo.text}
+        </span>
+      </div>
+
+      {error && (
+        <div className="mt-4 rounded-2xl bg-red-50 px-4 py-3 text-sm text-red-600">
+          {error}
+        </div>
+      )}
+
+      <div className="mt-6 space-y-5">
+        <div>
+          <label className="block text-sm font-medium text-[var(--ink)]">提供商</label>
+          <div className="mt-2 flex flex-wrap gap-3">
+            {providers.map((provider) => (
+              <button
+                key={provider.id}
+                type="button"
+                onClick={() => handleProviderChange(provider.id)}
+                className={`rounded-2xl border px-4 py-2.5 text-sm font-medium transition-all ${
+                  selectedProvider === provider.id
+                    ? 'border-[var(--primary)] bg-[var(--primary)] text-white'
+                    : 'border-[var(--border)] bg-white text-[var(--ink)] hover:border-[var(--primary)]'
+                }`}
+              >
+                {provider.name}
+              </button>
+            ))}
+          </div>
+        </div>
+
+        <div className="rounded-2xl bg-[var(--surface-soft)] px-4 py-4 text-sm text-[var(--secondary)]">
+          <p className="font-medium text-[var(--ink)]">{providerTitle(selectedProvider)} 推荐配置</p>
+          <p className="mt-1">默认地址：{currentProvider?.default_base_url}</p>
+          <p className="mt-1">推荐模型：{currentProvider?.default_model}</p>
+          {selectedProvider === 'mimo' && (
+            <p className="mt-2 text-xs leading-6 text-[var(--secondary)]">
+              当前知返后端按 OpenAI-compatible 调用 MiMo，不支持 Anthropic Messages 配置流。
+            </p>
+          )}
+        </div>
+
+        <div>
+          <label className="block text-sm font-medium text-[var(--ink)]">API Key</label>
+          {status?.has_api_key && (
+            <p className="mt-2 text-xs text-[var(--secondary)]">
+              当前已保存：{config?.llm.masked_api_key ?? '••••••••'}
+            </p>
+          )}
+          <div className="relative mt-2">
+            <input
+              type={showApiKey ? 'text' : 'password'}
+              value={apiKey}
+              onChange={(event) => setApiKey(event.target.value)}
+              placeholder={status?.has_api_key ? '留空以保留原 Key' : '输入 API Key'}
+              className="w-full rounded-2xl border border-[var(--border)] px-4 py-2.5 pr-20 text-sm focus:border-[var(--primary)] focus:outline-none"
+            />
+            <button
+              type="button"
+              onClick={() => setShowApiKey((value) => !value)}
+              className="absolute right-3 top-1/2 -translate-y-1/2 text-sm text-[var(--secondary)] hover:text-[var(--ink)]"
+            >
+              {showApiKey ? '隐藏' : '显示'}
+            </button>
+          </div>
+        </div>
+
+        <div>
+          <label className="block text-sm font-medium text-[var(--ink)]">请求地址</label>
+          <input
+            type="text"
+            value={baseUrl}
+            onChange={(event) => setBaseUrl(event.target.value)}
+            className="mt-2 w-full rounded-2xl border border-[var(--border)] px-4 py-2.5 text-sm focus:border-[var(--primary)] focus:outline-none"
+          />
+        </div>
+
+        <div>
+          <div className="flex items-center justify-between gap-3">
+            <label className="block text-sm font-medium text-[var(--ink)]">
+              模型
+              <span className="ml-2 text-xs text-[var(--secondary)]">
+                {modelResult?.source === 'remote' ? '远端模型列表' : '内置推荐模型'}
+              </span>
+            </label>
+            <div className="flex gap-2">
+              <button
+                type="button"
+                onClick={handleLoadModels}
+                disabled={loadingModels}
+                className="rounded-2xl border border-[var(--border)] px-4 py-2 text-sm font-medium text-[var(--ink)] transition-all hover:border-[var(--primary)] disabled:opacity-50"
+              >
+                {loadingModels ? '获取中...' : '获取模型列表'}
+              </button>
+              <button
+                type="button"
+                onClick={handleApplyRecommendedModel}
+                className="rounded-2xl border border-[var(--border)] px-4 py-2 text-sm font-medium text-[var(--ink)] transition-all hover:border-[var(--primary)]"
+              >
+                一键设置推荐模型
+              </button>
+            </div>
+          </div>
+
+          {availableModels.length > 0 ? (
+            <select
+              value={model}
+              onChange={(event) => setModel(event.target.value)}
+              className="mt-2 w-full rounded-2xl border border-[var(--border)] px-4 py-2.5 text-sm focus:border-[var(--primary)] focus:outline-none"
+            >
+              {availableModels.map((item) => (
+                <option key={item} value={item}>
+                  {item}
+                </option>
+              ))}
+            </select>
+          ) : (
+            <input
+              type="text"
+              value={model}
+              onChange={(event) => setModel(event.target.value)}
+              placeholder="输入模型名称"
+              className="mt-2 w-full rounded-2xl border border-[var(--border)] px-4 py-2.5 text-sm focus:border-[var(--primary)] focus:outline-none"
+            />
+          )}
+
+          {modelResult && (
+            <div
+              className={`mt-3 rounded-2xl px-4 py-3 text-sm ${
+                modelResult.success ? 'bg-green-50 text-green-700' : 'bg-amber-50 text-amber-700'
+              }`}
+            >
+              {modelResult.message}
+            </div>
+          )}
+        </div>
+
+        <div className="flex flex-wrap gap-3 pt-2">
+          <button
+            type="button"
+            onClick={handleSave}
+            disabled={saving}
+            className="rounded-2xl bg-[var(--primary)] px-5 py-2.5 text-sm font-medium text-white transition-all hover:bg-[var(--primary-dark)] disabled:opacity-50"
+          >
+            {saving ? '保存中...' : '保存配置'}
+          </button>
+          <button
+            type="button"
+            onClick={handleTest}
+            disabled={testing || (!currentFormConfig.api_key && !status?.has_api_key)}
+            className="rounded-2xl border border-[var(--border)] px-5 py-2.5 text-sm font-medium text-[var(--ink)] transition-all hover:border-[var(--primary)] disabled:opacity-50"
+          >
+            {testing ? '测试中...' : '测试连接'}
+          </button>
+        </div>
+
+        {testResult && (
+          <div
+            className={`rounded-2xl px-4 py-3 text-sm ${
+              testResult.success ? 'bg-green-50 text-green-700' : 'bg-red-50 text-red-700'
+            }`}
+          >
+            {testResult.message}
+          </div>
+        )}
+      </div>
+    </div>
+  )
+}
