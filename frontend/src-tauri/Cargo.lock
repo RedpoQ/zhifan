@@ -5051,6 +5051,7 @@ dependencies = [
  "tauri-build",
  "tauri-plugin-process",
  "tauri-plugin-shell",
+ "winapi",
 ]
 
 [[package]]

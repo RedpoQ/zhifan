@@ -19,7 +19,15 @@ struct BackendState {
     last_cwd: Option<String>,
     last_health_error: Option<String>,
     last_exit_code: Option<i32>,
+    #[cfg(target_os = "windows")]
+    job: RawHandle,
 }
+
+#[cfg(target_os = "windows")]
+struct RawHandle(winapi::shared::ntdef::HANDLE);
+
+#[cfg(target_os = "windows")]
+unsafe impl Send for RawHandle {}
 
 fn repo_root_candidates() -> Vec<PathBuf> {
     let mut candidates = Vec::new();
@@ -136,6 +144,77 @@ fn is_port_listening(port: u16) -> bool {
     TcpStream::connect_timeout(&addr, Duration::from_millis(250)).is_ok()
 }
 
+#[cfg(target_os = "windows")]
+fn create_kill_on_close_job(state: &SharedBackendState) -> winapi::shared::ntdef::HANDLE {
+    use winapi::um::jobapi2::{CreateJobObjectW, SetInformationJobObject};
+    use winapi::um::winnt::{JobObjectExtendedLimitInformation, JOBOBJECT_EXTENDED_LIMIT_INFORMATION,
+        JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE};
+    use winapi::um::handleapi::INVALID_HANDLE_VALUE;
+
+    unsafe {
+        let job = CreateJobObjectW(std::ptr::null_mut(), std::ptr::null());
+        if job.is_null() || job == INVALID_HANDLE_VALUE {
+            push_log(state, "[backend] WARN: failed to create Windows Job Object");
+            return std::ptr::null_mut();
+        }
+
+        let mut limits: JOBOBJECT_EXTENDED_LIMIT_INFORMATION = std::mem::zeroed();
+        limits.BasicLimitInformation.LimitFlags = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE;
+        let size = std::mem::size_of::<JOBOBJECT_EXTENDED_LIMIT_INFORMATION>() as u32;
+
+        let ok = SetInformationJobObject(
+            job,
+            JobObjectExtendedLimitInformation,
+            &mut limits as *mut _ as *mut _,
+            size,
+        );
+
+        if ok == 0 {
+            push_log(state, "[backend] WARN: failed to set JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE");
+            winapi::um::handleapi::CloseHandle(job);
+            return std::ptr::null_mut();
+        }
+
+        push_log(state, "[backend] Windows Job Object created (KILL_ON_JOB_CLOSE)");
+        job
+    }
+}
+
+#[cfg(target_os = "windows")]
+fn assign_child_to_job(state: &SharedBackendState, child: &Child, job: winapi::shared::ntdef::HANDLE) {
+    use winapi::um::processthreadsapi::OpenProcess;
+    use winapi::um::winnt::{PROCESS_SET_QUOTA, PROCESS_TERMINATE};
+    use winapi::um::handleapi::INVALID_HANDLE_VALUE;
+
+    if job.is_null() {
+        return;
+    }
+
+    unsafe {
+        let proc_handle = OpenProcess(PROCESS_SET_QUOTA | PROCESS_TERMINATE, 0, child.id());
+        if proc_handle.is_null() || proc_handle == INVALID_HANDLE_VALUE {
+            push_log(
+                state,
+                format!("[backend] WARN: OpenProcess(pid={}) failed", child.id()),
+            );
+            return;
+        }
+        let ok = winapi::um::jobapi2::AssignProcessToJobObject(job, proc_handle);
+        winapi::um::handleapi::CloseHandle(proc_handle);
+        if ok == 0 {
+            push_log(
+                state,
+                format!("[backend] WARN: AssignProcessToJobObject(pid={}) failed", child.id()),
+            );
+        } else {
+            push_log(
+                state,
+                format!("[backend] Child pid={} assigned to Job Object", child.id()),
+            );
+        }
+    }
+}
+
 fn probe_backend_health(port: u16) -> Result<bool, String> {
     let url = format!("http://127.0.0.1:{}/health", port);
     match reqwest::blocking::get(&url) {
@@ -222,6 +301,12 @@ fn spawn_backend(state: &SharedBackendState, port: u16) -> Result<Child, String>
 
     match cmd.spawn() {
         Ok(mut child) => {
+            #[cfg(target_os = "windows")]
+            {
+                let locked = state.lock().unwrap();
+                assign_child_to_job(state, &child, locked.job.0);
+            }
+
             if let Some(stdout) = child.stdout.take() {
                 read_pipe_lines(stdout, "stdout", Arc::clone(state));
             }
@@ -351,6 +436,19 @@ fn kill_backend(state: &SharedBackendState) {
     }
 }
 
+#[cfg(target_os = "windows")]
+impl Drop for BackendState {
+    fn drop(&mut self) {
+        use winapi::um::handleapi::{CloseHandle, INVALID_HANDLE_VALUE};
+
+        if !self.job.0.is_null() && self.job.0 != INVALID_HANDLE_VALUE {
+            unsafe {
+                CloseHandle(self.job.0);
+            }
+        }
+    }
+}
+
 #[tauri::command]
 fn start_backend(state: tauri::State<'_, SharedBackendState>) -> Result<String, String> {
     start_backend_internal(state.inner())
@@ -463,7 +561,17 @@ pub fn run() {
         last_cwd: None,
         last_health_error: None,
         last_exit_code: None,
+        #[cfg(target_os = "windows")]
+        job: RawHandle(std::ptr::null_mut()),
     }));
+
+    #[cfg(target_os = "windows")]
+    {
+        let job = create_kill_on_close_job(&backend_state);
+        if let Ok(mut locked) = backend_state.lock() {
+            locked.job = RawHandle(job);
+        }
+    }
 
     if desktop_config_has_api_key() {
         match start_backend_internal(&backend_state) {
