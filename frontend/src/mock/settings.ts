@@ -34,7 +34,7 @@ export type MockSettings = {
 export const mockSettings: MockSettings = {
   deepseek: {
     apiBaseUrl: 'https://api.deepseek.com',
-    apiKey: 'sk-local-study-only',
+    apiKey: '',
     defaultModel: 'deepseek-v4-flash',
     qualityModel: 'deepseek-v4-pro',
     thinkingMode: false,
@@ -50,7 +50,7 @@ export const mockSettings: MockSettings = {
       { id: 'bge-m3', label: '本地 BGE-M3' },
     ],
     apiBaseUrl: 'https://dashscope.aliyuncs.com/compatible-mode/v1',
-    apiKey: 'sk-semantic-placeholder',
+    apiKey: '',
     modelName: 'text-embedding-v4',
     topK: 6,
     chunkSize: 800,

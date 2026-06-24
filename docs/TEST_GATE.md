@@ -4,6 +4,46 @@
 
 定义当前阶段的最小测试门槛与何时必须阻断继续开发。
 
+## v0.1-alpha 公开测试发布门禁
+
+发布前必须执行：
+
+```powershell
+Get-Location
+git status -sb
+
+cd D:\zhifan\backend
+.\.venv\Scripts\python.exe -m pytest
+
+cd D:\zhifan\frontend
+npm run lint
+npm run build
+npm run tauri build -- --no-bundle
+
+cd D:\zhifan
+git diff --stat
+git ls-files frontend/src-tauri/target frontend/src-tauri/gen
+```
+
+安全审计必须执行：
+
+```powershell
+git ls-files | findstr /i "env key secret token log cache target gen xwin"
+git grep -n -i -E "api_key|apikey|secret|token|sk-|password|authorization|bearer" -- .
+```
+
+阻断条件：
+
+- 真实 API Key、token、secret、password 被提交
+- `.env`、日志、缓存、构建产物被提交
+- `frontend/src-tauri/target/**` 被提交
+- `frontend/src-tauri/gen/**` 被提交
+- `.xwin-cache` 被提交
+- Tauri Desktop 构建版依赖 5173
+- Tauri Desktop 默认打开外部浏览器
+- Tauri Desktop 强制 kill 未知 8010 进程
+- README / Release Note 把未完成能力写成已完成
+
 ## 文档更新阶段
 
 仅修改文档时，最小门槛：
@@ -62,9 +102,12 @@ python -m pytest
 
 ## 当前阶段通过标准
 
-当前阶段只要求：
+当前阶段要求：
 
-1. 单个文本型 PDF 主路径成立
+1. 单个 PDF / DOCX / Markdown / PPTX 导入基础路径成立
 2. 文档上下文恢复稳定
 3. 训练闭环对象真实存在
-4. 文档口径与实现状态一致
+4. 多题型练习流可运行
+5. LLM 题目生成有规则法 fallback
+6. Desktop 可构建
+7. 文档口径与实现状态一致

@@ -2034,3 +2034,43 @@ Scope 可组合使用：
   - `cd D:\zhifan-wt\tauri-desktop && cargo check --manifest-path frontend/src-tauri/Cargo.toml` → passed
   - `cd D:\zhifan-wt\tauri-desktop\backend && D:\zhifan\backend\.venv\Scripts\python.exe -m pytest tests/test_desktop_config_api.py -q` → `8 passed, 3 warnings`
   - `git grep -n "D:\\zhifan\|D:/zhifan\|zhifan-wt" -- frontend/src-tauri backend frontend docs README.md AGENTS.md` → remaining hits are documentation/worklog paths or user-facing setup commands, no `frontend/src-tauri` source hardcoded local path remains
+
+## 2026-06-24 — codex — docs/frontend: prepare v0.1-alpha public test documentation
+
+- Executor: codex
+- Scope: `docs`, `frontend`
+- Worktree: `D:\zhifan-wt\main-merge` (branch `main`)
+- Boundary:
+  - 只做公开测试版收口文档与安全样例
+  - 未修改 backend 业务代码
+  - 前端只清理 mock 设置中的假 `sk-` API Key 字符串，不改产品主流程
+  - 未修改 DB schema
+  - 未接入新模型供应商
+  - 未提交真实 API Key 或构建产物
+- Files changed:
+  - `README.md`
+  - `docs/RELEASE_0.1_ALPHA.md`
+  - `docs/KNOWN_LIMITATIONS.md`
+  - `docs/TEST_GATE.md`
+  - `docs/LLM_SMOKE_TEST.md`
+  - `docs/examples/active-recall-mini.md`
+  - `frontend/src/mock/settings.ts`
+  - `docs/AI_WORKLOG.md`
+- Behavior changed:
+  - README 改为外部测试者入口，明确 v0.1-alpha、支持格式、模型配置、后端/前端/Desktop 启动、测试命令和反馈方式
+  - Release Note 补齐已支持能力、已知限制、不支持能力、回归命令、测试入口和安全说明
+  - TEST_GATE 增加 v0.1-alpha 公开测试发布门禁
+  - LLM smoke test 文档从旧 worktree 路径改为公开测试主仓路径 `D:\zhifan`
+  - 新增原创小体积 Markdown 上传测试样例
+  - 前端 mock 设置不再包含 `sk-` 形态的假 API Key
+- Validation:
+  - `Get-Location` → `D:\zhifan`
+  - `git status -sb` → 主工作区 `D:\zhifan` 不干净；本次发布收口在 clean worktree `D:\zhifan-wt\main-merge` 执行
+  - `cd D:\zhifan-wt\main-merge\frontend && npm install` → success, `0 vulnerabilities`
+  - `cd D:\zhifan-wt\main-merge\frontend && npm run lint` → passed
+  - `cd D:\zhifan-wt\main-merge\backend && D:\zhifan\backend\.venv\Scripts\python.exe -m pytest` → `373 passed, 3 warnings`
+  - `cd D:\zhifan-wt\main-merge\frontend && npm run build` → passed
+  - `cd D:\zhifan-wt\main-merge\frontend && npm run tauri build -- --no-bundle` → passed, built `frontend/src-tauri/target/release/zhifan-desktop.exe`
+  - `git ls-files frontend/src-tauri/target frontend/src-tauri/gen` → no tracked files
+  - `git status --ignored -sb -- frontend/dist frontend/src-tauri/target frontend/src-tauri/gen .xwin-cache` → `frontend/dist/`, `frontend/src-tauri/gen/`, `frontend/src-tauri/target/` are ignored
+  - `git grep -n -E "sk-[A-Za-z0-9_-]{16,}" -- .` → only test fake keys in `backend/tests/test_desktop_config_api.py` and `backend/tests/test_llm_client.py`
