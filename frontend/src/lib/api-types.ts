@@ -183,6 +183,15 @@ export type GenerateLearningUnitsResponse = {
   units: LearningUnitResponse[]
 }
 
+export type ReprocessDocumentResponse = {
+  documentId: string
+  chunksCount: number
+  learningUnitsCount: number
+  learningUnitTitles: string[]
+  deletedCounts: Record<string, number>
+  warning: string | null
+}
+
 export type QuestionSourceRef = {
   page: number
   excerpt: string

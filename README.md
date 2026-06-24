@@ -58,6 +58,13 @@ cd D:\zhifan
 .\scripts\stop_zhifan_dev.ps1
 ```
 
+也可以直接在仓库根目录一键启动前后端：
+
+```powershell
+cd D:\zhifan
+.\scripts\dev.ps1
+```
+
 ### 3. Desktop 版
 
 Desktop 使用 Tauri。首次构建前请安装 Node.js、Rust toolchain 和系统所需 WebView2 运行环境。

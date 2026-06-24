@@ -32,6 +32,16 @@ class IngestedDocument:
     status: str
 
 
+@dataclass(slots=True)
+class ReplacedDocument:
+    documentId: str
+    title: str
+    fileName: str
+    pageCount: int
+    chunkCount: int
+    deletedCounts: dict[str, int]
+
+
 def _resolve_paths(
     db_path: Path | None,
     data_dir: Path | None,
@@ -68,6 +78,72 @@ def _write_jsonl(path: Path, rows: list[dict[str, object]]) -> None:
     path.write_text(content, encoding="utf-8")
 
 
+def _stored_source_path(document_dir: Path, file_name: str) -> Path:
+    suffix = Path(file_name).suffix.lower() or ".bin"
+    return document_dir / f"source{suffix}"
+
+
+def _copy_source_file(source_path: Path, document_dir: Path, file_name: str) -> Path:
+    target_path = _stored_source_path(document_dir, file_name)
+    source = Path(source_path)
+    try:
+        if target_path.exists() and source.resolve() == target_path.resolve():
+            return target_path
+    except OSError:
+        pass
+    shutil.copy2(source, target_path)
+    return target_path
+
+
+def _build_page_rows(document_id: str, parsed_doc: ParsedDocument) -> list[dict[str, object]]:
+    return [
+        {
+            "id": f"{document_id}-page-{page.pageNumber:04d}",
+            "documentId": document_id,
+            "pageNumber": page.pageNumber,
+            "text": page.text,
+        }
+        for page in parsed_doc.pages
+    ]
+
+
+def _build_chunk_rows(document_id: str, parsed_doc: ParsedDocument) -> list[dict[str, object]]:
+    chunks = chunk_pages(parsed_doc.pages, headings=parsed_doc.headings)
+    return [
+        {
+            "id": f"{document_id}-chunk-{index:04d}",
+            "documentId": document_id,
+            "pageStart": chunk.pageStart,
+            "pageEnd": chunk.pageEnd,
+            "section": chunk.section,
+            "content": chunk.content,
+            "tokenCount": chunk.tokenCount,
+        }
+        for index, chunk in enumerate(chunks, start=1)
+    ]
+
+
+def _write_document_sidecars(
+    document_dir: Path,
+    *,
+    document_id: str,
+    parsed_doc: ParsedDocument,
+    status: str,
+    page_rows: list[dict[str, object]],
+    chunk_rows: list[dict[str, object]],
+) -> None:
+    metadata = {
+        "documentId": document_id,
+        "title": parsed_doc.title,
+        "fileName": parsed_doc.fileName,
+        "pageCount": parsed_doc.pageCount,
+        "status": status,
+    }
+    _write_json(document_dir / "metadata.json", metadata)
+    _write_jsonl(document_dir / "pages.jsonl", page_rows)
+    _write_jsonl(document_dir / "chunks.jsonl", chunk_rows)
+
+
 def ingest_parsed_document(
     parsed_doc: ParsedDocument,
     source_pdf_path: Path,
@@ -84,41 +160,19 @@ def ingest_parsed_document(
 
     timestamp = datetime.now(UTC).isoformat(timespec="seconds")
     status = "parsed"
-    chunks = chunk_pages(parsed_doc.pages, headings=parsed_doc.headings)
-
-    metadata = {
-        "documentId": document_id,
-        "title": parsed_doc.title,
-        "fileName": parsed_doc.fileName,
-        "pageCount": parsed_doc.pageCount,
-        "status": status,
-    }
-    page_rows = [
-        {
-            "id": f"{document_id}-page-{page.pageNumber:04d}",
-            "documentId": document_id,
-            "pageNumber": page.pageNumber,
-            "text": page.text,
-        }
-        for page in parsed_doc.pages
-    ]
-    chunk_rows = [
-        {
-            "id": f"{document_id}-chunk-{index:04d}",
-            "documentId": document_id,
-            "pageStart": chunk.pageStart,
-            "pageEnd": chunk.pageEnd,
-            "section": chunk.section,
-            "content": chunk.content,
-            "tokenCount": chunk.tokenCount,
-        }
-        for index, chunk in enumerate(chunks, start=1)
-    ]
+    page_rows = _build_page_rows(document_id, parsed_doc)
+    chunk_rows = _build_chunk_rows(document_id, parsed_doc)
 
     try:
-        _write_json(document_dir / "metadata.json", metadata)
-        _write_jsonl(document_dir / "pages.jsonl", page_rows)
-        _write_jsonl(document_dir / "chunks.jsonl", chunk_rows)
+        stored_source_path = _copy_source_file(source_pdf_path, document_dir, parsed_doc.fileName)
+        _write_document_sidecars(
+            document_dir,
+            document_id=document_id,
+            parsed_doc=parsed_doc,
+            status=status,
+            page_rows=page_rows,
+            chunk_rows=chunk_rows,
+        )
 
         with get_connection(target_db_path) as connection:
             try:
@@ -128,7 +182,7 @@ def ingest_parsed_document(
                     id=document_id,
                     title=parsed_doc.title,
                     file_name=parsed_doc.fileName,
-                    file_path=str(Path(source_pdf_path)),
+                    file_path=str(stored_source_path),
                     page_count=parsed_doc.pageCount,
                     status=status,
                     created_at=timestamp,
@@ -191,4 +245,183 @@ def ingest_parsed_document(
         pageCountWritten=len(page_rows),
         chunkCount=len(chunk_rows),
         status=status,
+    )
+
+
+def replace_document_content(
+    document_id: str,
+    parsed_doc: ParsedDocument,
+    source_file_path: Path,
+    *,
+    db_path: Path | None = None,
+    data_dir: Path | None = None,
+) -> ReplacedDocument:
+    target_db_path, storage_root = _resolve_paths(db_path, data_dir)
+    ensure_storage_dirs(storage_root)
+    init_database(target_db_path)
+
+    document_dir = storage_root / "documents" / document_id
+    document_dir.mkdir(parents=True, exist_ok=True)
+
+    timestamp = datetime.now(UTC).isoformat(timespec="seconds")
+    page_rows = _build_page_rows(document_id, parsed_doc)
+    chunk_rows = _build_chunk_rows(document_id, parsed_doc)
+    stored_source_path = _copy_source_file(source_file_path, document_dir, parsed_doc.fileName)
+
+    with get_connection(target_db_path) as connection:
+        counts_row = connection.execute(
+            """
+            SELECT
+              (SELECT COUNT(*) FROM chunks WHERE document_id = ?) AS chunks_count,
+              (SELECT COUNT(*) FROM learning_units WHERE document_id = ?) AS learning_units_count,
+              (
+                SELECT COUNT(*)
+                FROM questions q
+                JOIN learning_units lu ON lu.id = q.learning_unit_id
+                WHERE lu.document_id = ?
+              ) AS questions_count,
+              (
+                SELECT COUNT(*)
+                FROM answer_attempts a
+                JOIN questions q ON q.id = a.question_id
+                JOIN learning_units lu ON lu.id = q.learning_unit_id
+                WHERE lu.document_id = ?
+              ) AS answer_attempts_count,
+              (SELECT COUNT(*) FROM weakness_items WHERE document_id = ?) AS weakness_items_count
+            """,
+            (document_id, document_id, document_id, document_id, document_id),
+        ).fetchone()
+        deleted_counts = {
+            "chunks": int(counts_row["chunks_count"] or 0),
+            "learningUnits": int(counts_row["learning_units_count"] or 0),
+            "questions": int(counts_row["questions_count"] or 0),
+            "answerAttempts": int(counts_row["answer_attempts_count"] or 0),
+            "weaknessItems": int(counts_row["weakness_items_count"] or 0),
+        }
+
+        try:
+            connection.execute("BEGIN;")
+            connection.execute(
+                "DELETE FROM weakness_items WHERE document_id = ?;",
+                (document_id,),
+            )
+            connection.execute(
+                """
+                DELETE FROM answer_attempts
+                WHERE question_id IN (
+                  SELECT q.id
+                  FROM questions q
+                  JOIN learning_units lu ON lu.id = q.learning_unit_id
+                  WHERE lu.document_id = ?
+                );
+                """,
+                (document_id,),
+            )
+            connection.execute(
+                """
+                DELETE FROM questions
+                WHERE learning_unit_id IN (
+                  SELECT id FROM learning_units WHERE document_id = ?
+                );
+                """,
+                (document_id,),
+            )
+            connection.execute(
+                "DELETE FROM learning_units WHERE document_id = ?;",
+                (document_id,),
+            )
+            connection.execute(
+                "DELETE FROM chunks_fts WHERE document_id = ?;",
+                (document_id,),
+            )
+            connection.execute(
+                "DELETE FROM chunks WHERE document_id = ?;",
+                (document_id,),
+            )
+            connection.execute(
+                "DELETE FROM pages WHERE document_id = ?;",
+                (document_id,),
+            )
+            connection.execute(
+                """
+                UPDATE documents
+                SET title = ?,
+                    file_name = ?,
+                    file_path = ?,
+                    page_count = ?,
+                    status = ?,
+                    updated_at = ?
+                WHERE id = ?;
+                """,
+                (
+                    parsed_doc.title,
+                    parsed_doc.fileName,
+                    str(stored_source_path),
+                    parsed_doc.pageCount,
+                    "ready",
+                    timestamp,
+                    document_id,
+                ),
+            )
+            insert_pages(
+                connection,
+                [
+                    {
+                        "id": row["id"],
+                        "document_id": row["documentId"],
+                        "page_number": row["pageNumber"],
+                        "text": row["text"],
+                        "created_at": timestamp,
+                    }
+                    for row in page_rows
+                ],
+            )
+            insert_chunks(
+                connection,
+                [
+                    {
+                        "id": row["id"],
+                        "document_id": row["documentId"],
+                        "page_start": row["pageStart"],
+                        "page_end": row["pageEnd"],
+                        "section": row["section"],
+                        "content": row["content"],
+                        "token_count": row["tokenCount"],
+                        "created_at": timestamp,
+                    }
+                    for row in chunk_rows
+                ],
+            )
+            insert_chunks_fts(
+                connection,
+                [
+                    {
+                        "id": row["id"],
+                        "document_id": row["documentId"],
+                        "content": row["content"],
+                    }
+                    for row in chunk_rows
+                ],
+            )
+            connection.commit()
+        except Exception:
+            connection.rollback()
+            raise
+
+    _write_document_sidecars(
+        document_dir,
+        document_id=document_id,
+        parsed_doc=parsed_doc,
+        status="ready",
+        page_rows=page_rows,
+        chunk_rows=chunk_rows,
+    )
+
+    return ReplacedDocument(
+        documentId=document_id,
+        title=parsed_doc.title,
+        fileName=parsed_doc.fileName,
+        pageCount=parsed_doc.pageCount,
+        chunkCount=len(chunk_rows),
+        deletedCounts=deleted_counts,
     )

@@ -199,6 +199,8 @@ fn spawn_backend(state: &SharedBackendState, port: u16) -> Result<Child, String>
         "-m",
         "uvicorn",
         "app.main:app",
+        "--app-dir",
+        backend_dir.to_string_lossy().as_ref(),
         "--host",
         "127.0.0.1",
         "--port",

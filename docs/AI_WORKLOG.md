@@ -32,6 +32,47 @@ Scope 可组合使用：
 - `config`
 - `design`
 
+## 2026-06-24 — codex — fix: migrate docx reprocess runtime patch into clean release worktree
+
+- Scope: `backend`, `frontend`, `tests`, `config`, `docs`
+- Files changed:
+  - `backend/app/api/documents.py`
+  - `backend/app/services/document_ingestion.py`
+  - `backend/app/services/document_processor.py`
+  - `backend/tests/test_document_reprocess_api.py`
+  - `backend/tests/test_documents_upload_api.py`
+  - `backend/tests/test_version_api.py`
+  - `frontend/src/lib/api-types.ts`
+  - `frontend/src/lib/api.ts`
+  - `frontend/src/pages/AnalysisPage.tsx`
+  - `frontend/src-tauri/src/lib.rs`
+  - `scripts/dev.ps1`
+  - `scripts/launcher/processes.py`
+  - `README.md`
+  - `docs/API_CONTRACT.md`
+  - `docs/CHANGELOG_DEV.md`
+  - `docs/AI_WORKLOG.md`
+- Behavior changed:
+  - upload ingest now persists the original source file to `data/documents/{documentId}/source.{ext}` and stores that stable path in `documents.file_path`
+  - added `POST /api/documents/{documentId}/reprocess` to clear only the target document's chunks, learning units, questions, answer attempts, and weakness items before rebuilding chunks and learning units from the stable source file
+  - added `GET /api/version` for runtime diagnostics: backend version, module path, cwd, database path, supported extensions, and DOCX support flags
+  - AnalysisPage now exposes a minimal `重新解析资料` action with confirm, success feedback, error feedback, and data refresh
+  - added `scripts/dev.ps1` and `scripts/launcher/processes.py` with explicit backend `cwd` and `--app-dir`; Tauri runtime spawn now also passes `--app-dir`
+- Docs updated:
+  - `README.md`
+  - `docs/API_CONTRACT.md`
+  - `docs/CHANGELOG_DEV.md`
+  - `docs/AI_WORKLOG.md`
+- Validation:
+  - `Get-Location` → `D:\zhifan`
+  - `git status --short --branch` in `D:\zhifan` → dirty source worktree confirmed; no release commit performed there
+  - `git status -sb` in `D:\zhifan-wt\main-merge` before edits → clean `main` on `8eb8ce5`
+  - `D:\zhifan\backend\.venv\Scripts\python.exe -m pytest backend/tests/test_documents_upload_api.py backend/tests/test_document_reprocess_api.py backend/tests/test_version_api.py -q` → passed
+  - full backend/frontend/tauri/runtime verification pending below this entry until this release pass is complete
+- Risks / Follow-up:
+  - runtime regression still needs final live `/api/version` confirmation on port 8010
+  - no user real DOCX was found inside the release worktree; final title verification on a real user file depends on an accessible path outside the repo if local samples are unavailable
+
 ## 2026-06-21 — claude — fix: stabilize dev server ports
 
 - Scope: `frontend`, `config`, `docs`

@@ -1,5 +1,48 @@
 # 开发日志
 
+## 2026-06-24
+
+### TASK 075
+
+- Executor: codex
+- Scope: backend, frontend, tests, config, docs
+- 目标：把 DOCX/reprocess/runtime 修复从污染工作区最小迁移到 `D:\zhifan-wt\main-merge`
+- 后端：
+  - `backend/app/services/document_ingestion.py`
+    - 上传后把原始文件稳定保存到 `data/documents/{documentId}/source.{ext}`
+    - `documents.file_path` 不再指向临时上传文件
+    - 新增单资料内容替换逻辑，供 reprocess 复用
+  - `backend/app/services/document_processor.py`
+    - 新增 `reprocess_document()`
+  - `backend/app/api/documents.py`
+    - 新增 `POST /api/documents/{documentId}/reprocess`
+    - 新增 `GET /api/version`
+- 前端：
+  - `frontend/src/lib/api-types.ts`
+  - `frontend/src/lib/api.ts`
+  - `frontend/src/pages/AnalysisPage.tsx`
+  - 新增“重新解析资料”确认入口、成功/失败反馈与刷新
+- 运行态：
+  - 新增 `scripts/dev.ps1`
+  - 新增 `scripts/launcher/processes.py`
+  - `frontend/src-tauri/src/lib.rs` 启动 uvicorn 时显式追加 `--app-dir`
+- 测试：
+  - 新增 `backend/tests/test_document_reprocess_api.py`
+  - 新增 `backend/tests/test_version_api.py`
+  - 更新 `backend/tests/test_documents_upload_api.py`
+- 文档：
+  - 更新 `README.md`
+  - 更新 `docs/API_CONTRACT.md`
+  - 更新 `docs/AI_WORKLOG.md`
+- 验证：
+  - `cd D:\zhifan-wt\main-merge && D:\zhifan\backend\.venv\Scripts\python.exe -m pytest backend/tests/test_documents_upload_api.py backend/tests/test_document_reprocess_api.py backend/tests/test_version_api.py -q` → passed
+- 本次未改：
+  - 未改 OCR / 多文档 / 向量检索 / RAG
+  - 未改题目生成主链路
+  - 未改数据库 schema
+  - 未移动 `v0.1-alpha` tag
+  - 未创建 GitHub Release
+
 ## 2026-06-21
 
 ### TASK 074

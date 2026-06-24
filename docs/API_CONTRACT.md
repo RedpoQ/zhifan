@@ -1,3 +1,76 @@
+# API 契约 / v0.1-alpha
+
+## 0. 当前说明
+
+本文件前半部分仍保留早期 mock API 记录，供历史对照。
+
+当前 `main-merge` 已新增两个真实诊断/修复接口：
+
+- `POST /api/documents/{documentId}/reprocess`
+- `GET /api/version`
+
+这两个接口用于公开测试阶段的 DOCX/reprocess/runtime 排障，不返回任何 API Key、token 或 secret。
+
+### `POST /api/documents/{documentId}/reprocess`
+
+用途：
+
+- 重新读取 `documents.file_path` 指向的稳定原始文件
+- 只清理当前资料下旧 `chunks / learning_units / questions / answer_attempts / weakness_items`
+- 重新生成 `chunks` 与 `learning_units`
+
+成功响应：
+
+```json
+{
+  "documentId": "doc_xxx",
+  "chunksCount": 8,
+  "learningUnitsCount": 4,
+  "learningUnitTitles": [
+    "学习单元 01 · 总体复习策略",
+    "学习单元 02 · 图像处理基础"
+  ],
+  "deletedCounts": {
+    "chunks": 8,
+    "learningUnits": 4,
+    "questions": 4,
+    "answerAttempts": 2,
+    "weaknessItems": 1
+  },
+  "warning": null
+}
+```
+
+失败响应：
+
+- `404 DOCUMENT_NOT_FOUND`
+- `409 SOURCE_FILE_MISSING`
+- `422 REPROCESS_FAILED`
+- `422 NO_CHUNKS`
+
+### `GET /api/version`
+
+用途：
+
+- 确认当前 8010 实际运行的是哪个工作区代码
+- 确认当前数据库路径和支持格式
+
+响应示例：
+
+```json
+{
+  "backendVersion": "0.1-alpha",
+  "appModulePath": "D:\\zhifan-wt\\main-merge\\backend\\app\\main.py",
+  "backendCwd": "D:\\zhifan-wt\\main-merge\\backend",
+  "databasePath": "D:\\zhifan-wt\\main-merge\\data\\index\\zhifan.sqlite3",
+  "supportedExtensions": [".pdf", ".md", ".markdown", ".pptx", ".docx"],
+  "supportsDocx": true,
+  "hasParseDocx": true
+}
+```
+
+---
+
 # API 契约 / v0.1-alpha mock API
 
 ## 1. 当前阶段

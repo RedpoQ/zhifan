@@ -17,6 +17,7 @@ import {
   getDocumentById,
   getLearningUnits,
   getWeaknessItems,
+  reprocessDocument,
 } from '@/lib/api'
 import { saveCurrentDocument, saveCurrentLearningUnit } from '@/lib/document-session'
 import { useCurrentDocumentId } from '@/lib/use-current-document-id'
@@ -333,6 +334,9 @@ export function AnalysisPage() {
   const [error, setError] = useState<string | null>(null)
   const [retryCount, setRetryCount] = useState(0)
   const [selectedUnitId, setSelectedUnitId] = useState<string | null>(null)
+  const [isReprocessing, setIsReprocessing] = useState(false)
+  const [reprocessMessage, setReprocessMessage] = useState<string | null>(null)
+  const [reprocessError, setReprocessError] = useState<string | null>(null)
 
   useEffect(() => {
     if (!documentId) return
@@ -366,7 +370,7 @@ export function AnalysisPage() {
     return () => {
       cancelled = true
     }
-  }, [documentId])
+  }, [documentId, retryCount])
 
   useEffect(() => {
     if (!documentId) return
@@ -419,7 +423,7 @@ export function AnalysisPage() {
     return () => {
       cancelled = true
     }
-  }, [documentId])
+  }, [documentId, retryCount])
 
   const displayUnits = useMemo(
     () => buildDisplayUnits(units, weaknessItems),
@@ -444,6 +448,33 @@ export function AnalysisPage() {
   function openStudyForUnit(unit: LearningUnitResponse) {
     saveCurrentLearningUnit(documentId, unit.id)
     navigate(`/study/${documentId}`, { state: { unitId: unit.id } })
+  }
+
+  async function handleReprocess() {
+    const confirmed = window.confirm(
+      '这会清除该资料已生成的学习单元、题目和相关学习记录，并按当前解析规则重新生成。是否继续？',
+    )
+    if (!confirmed) return
+
+    setIsReprocessing(true)
+    setReprocessMessage(null)
+    setReprocessError(null)
+
+    try {
+      const result = await reprocessDocument(documentId)
+      setSelectedUnitId(null)
+      setRetryCount((count) => count + 1)
+      const titlePreview = result.learningUnitTitles.slice(0, 3).join(' / ')
+      setReprocessMessage(
+        titlePreview
+          ? `重新解析完成：${result.learningUnitsCount} 个学习单元，${result.chunksCount} 个 chunks。学习单元：${titlePreview}`
+          : `重新解析完成：${result.learningUnitsCount} 个学习单元，${result.chunksCount} 个 chunks。`,
+      )
+    } catch (err) {
+      setReprocessError(err instanceof Error ? err.message : '重新解析资料失败')
+    } finally {
+      setIsReprocessing(false)
+    }
   }
 
   if (docLoading) {
@@ -508,11 +539,31 @@ export function AnalysisPage() {
                 <Search className="h-4 w-4" />
                 <span className="truncate">搜索当前资料</span>
               </div>
+              <button
+                type="button"
+                onClick={() => void handleReprocess()}
+                disabled={isReprocessing}
+                className="shrink-0 rounded-md border border-[var(--border-default)] bg-white px-3 py-2 text-xs font-semibold text-[var(--on-surface)] hover:bg-slate-50 disabled:cursor-not-allowed disabled:opacity-60"
+              >
+                {isReprocessing ? '重新解析中…' : '重新解析资料'}
+              </button>
               <span className="shrink-0 rounded-md border border-[var(--success-text)]/20 bg-[var(--success-bg)] px-2 py-1 text-xs font-semibold text-[var(--success-text)]">
                 已解析
               </span>
             </div>
           </div>
+
+          {reprocessMessage ? (
+            <div className="rounded-lg border border-emerald-200 bg-emerald-50 px-3 py-2 text-sm text-emerald-700">
+              {reprocessMessage}
+            </div>
+          ) : null}
+
+          {reprocessError ? (
+            <div className="rounded-lg border border-[var(--error-border)] bg-[var(--error-bg)] px-3 py-2 text-sm text-[var(--error-text)]">
+              {reprocessError}
+            </div>
+          ) : null}
 
           <div className="flex flex-wrap gap-2">
             <Metric value={units.length} label="学习单元" />

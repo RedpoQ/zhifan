@@ -7,7 +7,11 @@ from pathlib import Path
 
 from app.storage import get_connection
 
-from .document_ingestion import IngestedDocument, ingest_parsed_document
+from .document_ingestion import (
+    IngestedDocument,
+    ingest_parsed_document,
+    replace_document_content,
+)
 from .document_parsers import ParseError, ParsedDocument, get_parser
 
 
@@ -20,6 +24,17 @@ class DocumentProcessResult:
     page_count: int
     chunk_count: int
     error_message: str | None
+
+
+@dataclass(slots=True)
+class DocumentReprocessResult:
+    document_id: str
+    title: str
+    file_name: str
+    page_count: int
+    chunk_count: int
+    deleted_counts: dict[str, int]
+    error_message: str | None = None
 
 
 def _to_path(value: Path | str) -> Path:
@@ -202,3 +217,55 @@ def process_document(
 
 # Backward-compatible alias
 process_pdf_document = process_document
+
+
+def reprocess_document(
+    document_id: str,
+    *,
+    db_path: Path | str,
+    data_dir: Path | str,
+) -> DocumentReprocessResult:
+    resolved_db_path = _to_path(db_path)
+    resolved_data_dir = _to_path(data_dir)
+
+    with get_connection(resolved_db_path) as conn:
+        doc_row = conn.execute(
+            "SELECT * FROM documents WHERE id = ?;",
+            (document_id,),
+        ).fetchone()
+
+    if doc_row is None:
+        raise FileNotFoundError("文档不存在。")
+
+    source_path = Path(doc_row["file_path"])
+    if not source_path.exists():
+        raise FileNotFoundError("无法重新解析：原始上传文件不存在，请重新上传该资料。")
+
+    try:
+        parser = get_parser(source_path)
+        parsed_doc = parser(source_path)
+        replaced = replace_document_content(
+            document_id,
+            parsed_doc,
+            source_path,
+            db_path=resolved_db_path,
+            data_dir=resolved_data_dir,
+        )
+        return DocumentReprocessResult(
+            document_id=replaced.documentId,
+            title=replaced.title,
+            file_name=replaced.fileName,
+            page_count=replaced.pageCount,
+            chunk_count=replaced.chunkCount,
+            deleted_counts=replaced.deletedCounts,
+        )
+    except ParseError as exc:
+        return DocumentReprocessResult(
+            document_id=document_id,
+            title=str(doc_row["title"]),
+            file_name=str(doc_row["file_name"]),
+            page_count=int(doc_row["page_count"]),
+            chunk_count=0,
+            deleted_counts={},
+            error_message=str(exc),
+        )

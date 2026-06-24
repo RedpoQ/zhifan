@@ -612,11 +612,21 @@ def test_upload_docx_end_to_end() -> None:
             "SELECT content FROM chunks WHERE document_id = ?;",
             (doc_id,),
         ).fetchall()
+        document_row = conn.execute(
+            "SELECT file_path FROM documents WHERE id = ?;",
+            (doc_id,),
+        ).fetchone()
 
     all_text = " ".join(row["content"] for row in chunk_rows)
     assert "一、总体复习策略" in all_text
     assert "先梳理章节" in all_text
     assert "概念A | 概念B | 关键区别" in all_text
+    assert document_row is not None
+
+    stored_source_path = Path(document_row["file_path"])
+    assert stored_source_path.exists()
+    assert stored_source_path.name == "source.docx"
+    assert stored_source_path.parent.name == doc_id
 
     learning_units_response = client.post(f"/api/documents/{doc_id}/generate-learning-units")
     assert learning_units_response.status_code == 200

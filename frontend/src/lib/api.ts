@@ -14,6 +14,7 @@ import type {
   QuizResponse,
   SettingsResponse,
   SourceResponse,
+  ReprocessDocumentResponse,
   UploadDocumentResponse,
   WeaknessItemListResponse,
   WrongQuestionDetailResponse,
@@ -212,6 +213,8 @@ const LU_ERROR_MESSAGES: Record<string, string> = {
   DOCUMENT_NOT_FOUND: '文档不存在，请重新上传',
   DOCUMENT_NOT_READY: '文档还未完成解析，请稍后再试',
   NO_CHUNKS: '文档没有可学习的内容，无法生成学习单元',
+  SOURCE_FILE_MISSING: '原始文件不存在，请重新上传资料',
+  REPROCESS_FAILED: '重新解析资料失败，请检查原始文件是否可读',
 }
 
 export async function getLearningUnits(
@@ -251,6 +254,26 @@ export async function generateLearningUnits(
   }
 
   return response.json() as Promise<GenerateLearningUnitsResponse>
+}
+
+export async function reprocessDocument(
+  documentId: string,
+): Promise<ReprocessDocumentResponse> {
+  const response = await safeFetch(
+    `${API_BASE_URL}/api/documents/${documentId}/reprocess`,
+    { method: 'POST' },
+  )
+
+  if (!response.ok) {
+    const errorInfo = await readErrorCode(response)
+    const message =
+      LU_ERROR_MESSAGES[errorInfo.code ?? ''] ??
+      errorInfo.message ??
+      '重新解析资料失败'
+    throw new Error(message)
+  }
+
+  return response.json() as Promise<ReprocessDocumentResponse>
 }
 
 // ---------------------------------------------------------------------------

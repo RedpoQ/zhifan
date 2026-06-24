@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+import os
 import uuid
 from pathlib import Path
 from typing import Any
@@ -40,6 +41,8 @@ DOCUMENT_PROCESSING_FAILED_MESSAGE = "document processing failed"
 LLM_FAILED_MESSAGE = "failed to generate answer"
 
 _UNNAMED_FALLBACK = "未命名资料"
+VERSION_LABEL = "0.1-alpha"
+SUPPORTED_EXTENSIONS = [".pdf", ".md", ".markdown", ".pptx", ".docx"]
 
 
 def _sanitize_display_title(title: str, file_name: str | None = None) -> str:
@@ -452,6 +455,25 @@ class GenerateLearningUnitsResponse(BaseModel):
     units: list[LearningUnitItem]
 
 
+class ReprocessResponse(BaseModel):
+    documentId: str
+    chunksCount: int
+    learningUnitsCount: int
+    learningUnitTitles: list[str]
+    deletedCounts: dict[str, int]
+    warning: str | None = None
+
+
+class VersionResponse(BaseModel):
+    backendVersion: str
+    appModulePath: str
+    backendCwd: str
+    databasePath: str
+    supportedExtensions: list[str]
+    supportsDocx: bool
+    hasParseDocx: bool
+
+
 @router.post(
     "/documents/{document_id}/generate-learning-units",
     response_model=GenerateLearningUnitsResponse,
@@ -546,6 +568,75 @@ def generate_learning_units(document_id: str) -> GenerateLearningUnitsResponse:
         documentId=document_id,
         generated=len(units),
         units=units,
+    )
+
+
+@router.post("/documents/{document_id}/reprocess", response_model=ReprocessResponse)
+def reprocess_document(document_id: str) -> ReprocessResponse:
+    db_path = database.get_default_database_path()
+    data_dir = database.get_default_data_dir()
+
+    with database.get_connection(db_path) as conn:
+        doc = get_document(conn, document_id)
+        if doc is None:
+            raise HTTPException(
+                status_code=404,
+                detail={"code": "DOCUMENT_NOT_FOUND", "message": "文档不存在。"},
+            )
+
+    try:
+        result = document_processor.reprocess_document(
+            document_id,
+            db_path=db_path,
+            data_dir=data_dir,
+        )
+    except FileNotFoundError as exc:
+        raise HTTPException(
+            status_code=409,
+            detail={"code": "SOURCE_FILE_MISSING", "message": str(exc)},
+        ) from exc
+
+    if result.error_message:
+        raise HTTPException(
+            status_code=422,
+            detail={"code": "REPROCESS_FAILED", "message": result.error_message},
+        )
+
+    generated = generate_learning_units_for_document(document_id, db_path=db_path)
+    if not generated:
+        raise HTTPException(
+            status_code=422,
+            detail={
+                "code": "NO_CHUNKS",
+                "message": "文档没有可学习的 chunk，无法生成学习单元。",
+            },
+        )
+
+    save_learning_units(document_id, generated, db_path=db_path)
+
+    with database.get_connection(db_path) as conn:
+        rows = list_learning_units(conn, document_id)
+
+    return ReprocessResponse(
+        documentId=document_id,
+        chunksCount=result.chunk_count,
+        learningUnitsCount=len(rows),
+        learningUnitTitles=[str(row["title"]) for row in rows],
+        deletedCounts=result.deleted_counts,
+        warning=None,
+    )
+
+
+@router.get("/version", response_model=VersionResponse)
+def get_version() -> VersionResponse:
+    return VersionResponse(
+        backendVersion=VERSION_LABEL,
+        appModulePath=str(Path(__file__).resolve().parents[1] / "main.py"),
+        backendCwd=os.getcwd(),
+        databasePath=str(database.get_default_database_path()),
+        supportedExtensions=SUPPORTED_EXTENSIONS,
+        supportsDocx=".docx" in SUPPORTED_EXTENSIONS,
+        hasParseDocx=".docx" in SUPPORTED_EXTENSIONS,
     )
 
 
