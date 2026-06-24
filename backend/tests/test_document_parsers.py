@@ -469,3 +469,384 @@ class TestParseDocx:
 
         with pytest.raises(ParseError, match="没有可提取文本"):
             parse_docx(docx_path)
+
+
+# ---------------------------------------------------------------------------
+# Extended DOCX builder with style support
+# ---------------------------------------------------------------------------
+
+
+def _build_docx_bytes_with_styles(
+    paragraphs: list[tuple[str, str]],
+    tables: list[list[list[str]]] | None = None,
+    style_defs: dict[str, str] | None = None,
+) -> bytes:
+    """Build DOCX bytes from (style, text) pairs.
+
+    style is one of: 'Heading1', 'Heading2', 'TOC1', 'Normal', '' (no style).
+
+    *style_defs* is an optional ``{styleId: styleName}`` mapping written into
+    ``word/styles.xml``.  When provided, the parser will resolve opaque style
+    IDs (like "1", "2") to their canonical names ("heading 1", "heading 2").
+    """
+    import io
+    import zipfile
+
+    para_xml = []
+    for style, text in paragraphs:
+        escaped = _xml_escape(text)
+        if style:
+            para_xml.append(
+                f'<w:p><w:pPr><w:pStyle w:val="{style}"/></w:pPr>'
+                f'<w:r><w:t>{escaped}</w:t></w:r></w:p>'
+            )
+        else:
+            para_xml.append(
+                f'<w:p><w:r><w:t>{escaped}</w:t></w:r></w:p>'
+            )
+
+    table_xml = []
+    for table_rows in tables or []:
+        rows_xml = []
+        for row in table_rows:
+            cells_xml = ''.join(
+                f'<w:tc><w:p><w:r><w:t>{_xml_escape(cell)}</w:t></w:r></w:p></w:tc>'
+                for cell in row
+            )
+            rows_xml.append(f'<w:tr>{cells_xml}</w:tr>')
+        table_xml.append(f'<w:tbl>{"".join(rows_xml)}</w:tbl>')
+
+    document_xml = (
+        '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
+        '<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">'
+        f'<w:body>{"".join(para_xml + table_xml)}<w:sectPr/></w:body>'
+        '</w:document>'
+    )
+
+    core_xml = (
+        '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
+        '<cp:coreProperties xmlns:cp="http://schemas.openxmlformats.org/package/2006/metadata/core-properties" '
+        'xmlns:dc="http://purl.org/dc/elements/1.1/">'
+        '<dc:title></dc:title>'
+        '</cp:coreProperties>'
+    )
+
+    # Build styles.xml if style_defs provided.
+    styles_xml = None
+    if style_defs:
+        style_entries = []
+        for sid, sname in style_defs.items():
+            style_entries.append(
+                f'<w:style w:type="paragraph" w:styleId="{sid}">'
+                f'<w:name w:val="{sname}"/>'
+                f'</w:style>'
+            )
+        styles_xml = (
+            '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
+            '<w:styles xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">'
+            f'{"".join(style_entries)}'
+            '</w:styles>'
+        )
+
+    content_types = (
+        '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
+        '<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">'
+        '<Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/>'
+        '<Default Extension="xml" ContentType="application/xml"/>'
+        '<Override PartName="/word/document.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml"/>'
+        '<Override PartName="/docProps/core.xml" ContentType="application/vnd.openxmlformats-package.core-properties+xml"/>'
+    )
+    if styles_xml:
+        content_types += '<Override PartName="/word/styles.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.styles.main+xml"/>'
+    content_types += '</Types>'
+
+    rels_xml = (
+        '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
+        '<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">'
+        '<Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="word/document.xml"/>'
+        '<Relationship Id="rId2" Type="http://schemas.openxmlformats.org/package/2006/relationships/metadata/core-properties" Target="docProps/core.xml"/>'
+        '</Relationships>'
+    )
+
+    buffer = io.BytesIO()
+    with zipfile.ZipFile(buffer, "w", compression=zipfile.ZIP_DEFLATED) as archive:
+        archive.writestr('[Content_Types].xml', content_types)
+        archive.writestr('_rels/.rels', rels_xml)
+        archive.writestr('docProps/core.xml', core_xml)
+        archive.writestr('word/document.xml', document_xml)
+        if styles_xml:
+            archive.writestr('word/styles.xml', styles_xml)
+
+    return buffer.getvalue()
+
+
+def _create_docx_with_styles(
+    file_path: Path,
+    paragraphs: list[tuple[str, str]],
+    tables: list[list[list[str]]] | None = None,
+    style_defs: dict[str, str] | None = None,
+) -> Path:
+    file_path.write_bytes(_build_docx_bytes_with_styles(paragraphs, tables, style_defs))
+    return file_path
+
+
+# ---------------------------------------------------------------------------
+# DOCX heading-aware parsing tests
+# ---------------------------------------------------------------------------
+
+
+class TestDocxHeadingDetection:
+    def test_heading1_paragraphs_returned_as_headings(self, tmp_path: Path) -> None:
+        docx_path = _create_docx_with_styles(
+            tmp_path / "h1.docx",
+            [
+                ("Heading1", "数字图像基础"),
+                ("Normal", "图像由像素组成，每个像素有灰度值。"),
+            ],
+        )
+
+        parsed = parse_docx(docx_path)
+
+        assert parsed.headings is not None
+        assert len(parsed.headings) == 1
+        # (char_offset, text) — offset 0 since it's the first paragraph.
+        assert parsed.headings[0][1] == "数字图像基础"
+        assert parsed.headings[0][0] == 0
+
+    def test_heading1_and_heading2_both_detected(self, tmp_path: Path) -> None:
+        docx_path = _create_docx_with_styles(
+            tmp_path / "h1h2.docx",
+            [
+                ("Heading1", "图像处理基础"),
+                ("Normal", "这是图像处理的概述。"),
+                ("Heading2", "灰度变换"),
+                ("Normal", "灰度变换是对像素值的逐点映射。"),
+            ],
+        )
+
+        parsed = parse_docx(docx_path)
+
+        assert parsed.headings is not None
+        assert len(parsed.headings) == 2
+        assert parsed.headings[0][1] == "图像处理基础"
+        assert parsed.headings[1][1] == "灰度变换"
+        # Second heading offset > 0.
+        assert parsed.headings[1][0] > parsed.headings[0][0]
+
+    def test_heading3_and_below_not_treated_as_section(self, tmp_path: Path) -> None:
+        docx_path = _create_docx_with_styles(
+            tmp_path / "h3.docx",
+            [
+                ("Heading1", "主章节"),
+                ("Heading3", "小节标题不应作为章节"),
+                ("Normal", "正文内容。"),
+            ],
+        )
+
+        parsed = parse_docx(docx_path)
+
+        # Only Heading1 should be detected; Heading3 should not.
+        assert parsed.headings is not None
+        assert len(parsed.headings) == 1
+        assert parsed.headings[0][1] == "主章节"
+
+    def test_toc_paragraphs_filtered_from_content(self, tmp_path: Path) -> None:
+        docx_path = _create_docx_with_styles(
+            tmp_path / "toc.docx",
+            [
+                ("Heading1", "总体复习策略"),
+                ("TOC1", "第一章 ………………………… 1"),
+                ("TOC2", "1.1 基本概念 ……………… 2"),
+                ("Normal", "先梳理章节脉络，再按重点概念完成回忆训练。"),
+            ],
+        )
+
+        parsed = parse_docx(docx_path)
+        text = parsed.pages[0].text
+
+        # TOC content should NOT appear in text.
+        assert "…………………………" not in text
+        assert "……………" not in text
+        # Normal content should appear.
+        assert "先梳理章节" in text
+        # Heading should still be present.
+        assert "总体复习策略" in text
+
+    def test_page_number_lines_filtered(self, tmp_path: Path) -> None:
+        docx_path = _create_docx_with_styles(
+            tmp_path / "pagenum.docx",
+            [
+                ("Normal", "3"),
+                ("Normal", "第 3 页"),
+                ("Normal", "3 / 15"),
+                ("Normal", "- 3 -"),
+                ("Normal", "page 3 of 15"),
+                ("Heading1", "特征提取"),
+                ("Normal", "SIFT 特征点检测使用高斯差分金字塔。"),
+            ],
+        )
+
+        parsed = parse_docx(docx_path)
+        text = parsed.pages[0].text
+
+        # Page numbers should be filtered out.
+        assert "第 3 页" not in text
+        assert "page 3 of 15" not in text
+        # Heading and real content should remain.
+        assert "特征提取" in text
+        assert "SIFT 特征点检测" in text
+
+    def test_opaque_style_ids_resolved_via_style_map(self, tmp_path: Path) -> None:
+        """Real-world DOCX files often use numeric style IDs like '1', '2'.
+
+        The parser must read word/styles.xml to resolve these to 'heading 1',
+        'heading 2' etc.
+        """
+        docx_path = _create_docx_with_styles(
+            tmp_path / "opaque.docx",
+            [
+                ("1", "数字图像基础"),
+                ("Normal", "图像由像素组成。"),
+                ("2", "灰度变换"),
+                ("Normal", "灰度变换是逐点映射。"),
+                ("10", "第一章 ………………………… 1"),
+                ("Normal", "正文内容不应丢失。"),
+            ],
+            style_defs={
+                "1": "heading 1",
+                "2": "heading 2",
+                "10": "toc 1",
+            },
+        )
+
+        parsed = parse_docx(docx_path)
+
+        # Headings detected via style map.
+        assert parsed.headings is not None
+        assert len(parsed.headings) == 2
+        assert parsed.headings[0][1] == "数字图像基础"
+        assert parsed.headings[1][1] == "灰度变换"
+
+        text = parsed.pages[0].text
+        # TOC filtered.
+        assert "…………………………" not in text
+        # Normal content preserved.
+        assert "正文内容不应丢失" in text
+        # Headings preserved.
+        assert "数字图像基础" in text
+
+
+# ---------------------------------------------------------------------------
+# Chunker heading-awareness tests
+# ---------------------------------------------------------------------------
+
+
+class TestChunkerWithHeadings:
+    def test_chunks_get_section_from_headings(self) -> None:
+        from app.services.text_chunker import chunk_pages
+
+        # Headings are (char_offset, text) — matching what the DOCX parser returns.
+        # "[H1: 数字图像基础]" is 10 chars, then "\n\n" = 2, then content starts at 12.
+        heading_text = "数字图像基础"
+        content = "图像由像素组成，每个像素有灰度值和颜色信息。灰度图像每个像素用 8 位表示。"
+        page_text = heading_text + "\n\n" + content
+        # Heading is at offset 0 in the page text.
+        headings = [(0, heading_text)]
+
+        pages = [ParsedPage(pageNumber=1, text=page_text)]
+        chunks = chunk_pages(pages, chunk_size=200, chunk_overlap=0, headings=headings)
+
+        assert len(chunks) >= 1
+        assert chunks[0].section == "数字图像基础"
+
+    def test_heading_text_present_in_chunk_content(self) -> None:
+        from app.services.text_chunker import chunk_pages
+
+        heading_text = "特征提取"
+        content = "SIFT 特征点检测使用高斯差分金字塔。"
+        page_text = heading_text + "\n\n" + content
+        headings = [(0, heading_text)]
+
+        pages = [ParsedPage(pageNumber=1, text=page_text)]
+        chunks = chunk_pages(pages, chunk_size=200, chunk_overlap=0, headings=headings)
+
+        # Heading text should be in the chunk content (no markers to strip).
+        assert "特征提取" in chunks[0].content
+        assert "[H1:" not in chunks[0].content
+
+    def test_sections_update_when_heading_changes(self) -> None:
+        from app.services.text_chunker import chunk_pages
+
+        long_a = "甲" * 400
+        long_b = "乙" * 400
+        h1 = "第一章"
+        h2 = "第二章"
+        # Build text: h1 at 0, long_a, then h2, long_b.
+        page_text = h1 + "\n\n" + long_a + "\n\n" + h2 + "\n\n" + long_b
+        h1_pos = 0
+        h2_pos = len(h1) + 2 + len(long_a) + 2  # account for "\n\n" separators
+        headings = [(h1_pos, h1), (h2_pos, h2)]
+
+        pages = [ParsedPage(pageNumber=1, text=page_text)]
+        chunks = chunk_pages(pages, chunk_size=500, chunk_overlap=0, headings=headings)
+
+        assert len(chunks) >= 2
+        assert chunks[0].section == "第一章"
+        assert chunks[-1].section == "第二章"
+
+
+# ---------------------------------------------------------------------------
+# Learning unit title with section tests
+# ---------------------------------------------------------------------------
+
+
+class TestLearningUnitTitleFromSection:
+    def test_section_heading_used_as_title(self) -> None:
+        from app.services.learning_unit_service import _extract_title
+
+        content = "图像由像素组成，每个像素有灰度值。"
+        title = _extract_title(content, section="数字图像基础与OpenCV核心操作")
+
+        assert title == "数字图像基础与OpenCV核心操作"
+
+    def test_section_overrides_chunk_first_line(self) -> None:
+        from app.services.learning_unit_service import _extract_title
+
+        # Content starts with a messy line; section heading is clean.
+        content = "CHAIN_APPROX_SIMPLE 轮廓近似方法。\n更多细节。"
+        title = _extract_title(content, section="特征提取与图像变换")
+
+        assert title == "特征提取与图像变换"
+
+    def test_pure_number_title_rejected(self) -> None:
+        from app.services.learning_unit_service import _sanitize_title_candidate
+
+        assert _sanitize_title_candidate("3") == ""
+        assert _sanitize_title_candidate("1") == ""
+        assert _sanitize_title_candidate("42") == ""
+        assert _sanitize_title_candidate("1.2") == ""
+
+    def test_identifier_title_rejected(self) -> None:
+        from app.services.learning_unit_service import _sanitize_title_candidate
+
+        assert _sanitize_title_candidate("CHAIN_APPROX_SIMPLE") == ""
+        assert _sanitize_title_candidate("cv2_imread") == ""
+        assert _sanitize_title_candidate("api_key") == ""
+
+    def test_valid_chinese_heading_kept(self) -> None:
+        from app.services.learning_unit_service import _sanitize_title_candidate
+
+        assert _sanitize_title_candidate("数字图像基础与OpenCV核心操作") == "数字图像基础与OpenCV核心操作"
+        assert _sanitize_title_candidate("总体复习策略") == "总体复习策略"
+
+    def test_format_unit_title_with_section_heading(self) -> None:
+        from app.services.learning_unit_service import _format_learning_unit_title
+
+        result = _format_learning_unit_title(1, "数字图像基础与OpenCV核心操作")
+        assert result == "学习单元 01 · 数字图像基础与OpenCV核心操作"
+
+    def test_format_unit_title_falls_back_for_number(self) -> None:
+        from app.services.learning_unit_service import _format_learning_unit_title
+
+        result = _format_learning_unit_title(3, "3")
+        assert result == "学习单元 03"

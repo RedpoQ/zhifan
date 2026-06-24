@@ -21,7 +21,19 @@ def _normalize_page_text(text: str) -> str:
     return "\n".join(non_empty_lines).strip()
 
 
-def _build_text_stream(pages: list[ParsedPage]) -> tuple[str, list[tuple[int, int, int]]]:
+def _build_text_stream(
+    pages: list[ParsedPage],
+    headings: list[tuple[int, str]] | None = None,
+) -> tuple[str, list[tuple[int, int, int]], list[tuple[int, str]]]:
+    """Build a combined text stream from pages.
+
+    *headings* is ``[(char_offset, heading_text), ...]`` from the DOCX parser.
+    When provided, heading offsets are remapped to the final combined text
+    positions (accounting for page separators).
+
+    Returns (combined_text, page_ranges, heading_positions).
+    """
+    page_offsets: list[int] = []  # starting char offset of each page in combined text
     combined_parts: list[str] = []
     page_ranges: list[tuple[int, int, int]] = []
     cursor = 0
@@ -30,6 +42,8 @@ def _build_text_stream(pages: list[ParsedPage]) -> tuple[str, list[tuple[int, in
         normalized = _normalize_page_text(page.text)
         if not normalized:
             continue
+
+        page_offsets.append(cursor)
 
         if combined_parts:
             separator = "\n\n"
@@ -41,7 +55,18 @@ def _build_text_stream(pages: list[ParsedPage]) -> tuple[str, list[tuple[int, in
         cursor += len(normalized)
         page_ranges.append((start, cursor, page.pageNumber))
 
-    return "".join(combined_parts), page_ranges
+    combined_text = "".join(combined_parts)
+
+    # Remap heading offsets from page-local to combined-text positions.
+    resolved: list[tuple[int, str]] = []
+    if headings and page_offsets:
+        # DOCX is a single-page format (page 0).
+        page_base = page_offsets[0] if page_offsets else 0
+        for local_pos, text in headings:
+            resolved.append((page_base + local_pos, text))
+        resolved.sort(key=lambda x: x[0])
+
+    return combined_text, page_ranges, resolved
 
 
 def _resolve_page_number(
@@ -55,10 +80,25 @@ def _resolve_page_number(
     return page_ranges[-1][2]
 
 
+def _resolve_section(
+    heading_positions: list[tuple[int, str]],
+    chunk_start: int,
+) -> str:
+    """Return the heading text for the section containing *chunk_start*."""
+    section = ""
+    for pos, text in heading_positions:
+        if pos <= chunk_start:
+            section = text
+        else:
+            break
+    return section
+
+
 def chunk_pages(
     pages: list[ParsedPage],
     chunk_size: int = 1000,
     chunk_overlap: int = 150,
+    headings: list[tuple[int, str]] | None = None,
 ) -> list[TextChunk]:
     if chunk_size <= 0:
         raise ValueError("chunk_size 必须大于 0")
@@ -69,7 +109,7 @@ def chunk_pages(
     if chunk_overlap >= chunk_size:
         raise ValueError("chunk_overlap 必须小于 chunk_size")
 
-    combined_text, page_ranges = _build_text_stream(pages)
+    combined_text, page_ranges, heading_positions = _build_text_stream(pages, headings)
     if not combined_text or not page_ranges:
         return []
 
@@ -85,12 +125,14 @@ def chunk_pages(
         if content:
             page_start = _resolve_page_number(page_ranges, start)
             page_end = _resolve_page_number(page_ranges, max(start, end - 1))
+            section = _resolve_section(heading_positions, start)
+
             chunks.append(
                 TextChunk(
                     id=f"chunk-{chunk_index:04d}",
                     pageStart=page_start,
                     pageEnd=page_end,
-                    section="",
+                    section=section,
                     content=content,
                     tokenCount=len(content),
                 )

@@ -84,7 +84,7 @@ def ingest_parsed_document(
 
     timestamp = datetime.now(UTC).isoformat(timespec="seconds")
     status = "parsed"
-    chunks = chunk_pages(parsed_doc.pages)
+    chunks = chunk_pages(parsed_doc.pages, headings=parsed_doc.headings)
 
     metadata = {
         "documentId": document_id,

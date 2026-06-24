@@ -50,14 +50,37 @@ _TITLE_FRAGMENT_BLACKLIST = {
     "为什么?",
 }
 
+# Pure numbers, function/constant names, or very short code identifiers.
+_IDENTIFIER_RE = re.compile(
+    r"^[A-Z][A-Z0-9_]+$"       # CHAIN_APPROX_SIMPLE, API_KEY
+    r"|^[a-z_][a-zA-Z0-9_]+$"  # angle(), cv2.imread
+    r"|^\d+(\.\d+)*$"          # 3, 1.2.3
+)
 
-def _extract_title(content: str) -> str:
-    """从 chunk 内容提取标题：取第一行或前 60 字符。"""
+
+def _extract_title(content: str, section: str = "") -> str:
+    """Extract a title, preferring the section heading if available.
+
+    If *section* is non-empty and passes sanitization, use it directly.
+    Otherwise fall back to the first line of *content*.
+    """
+    if section:
+        sanitized = _sanitize_title_candidate(section)
+        if sanitized:
+            return sanitized
+
     lines = [line.strip() for line in content.splitlines() if line.strip()]
     if not lines:
         return ""
 
+    # Skip section markers that might have leaked through.
     first_line = lines[0]
+    if first_line.startswith("[H"):
+        for line in lines[1:]:
+            if not line.startswith("[H"):
+                first_line = line
+                break
+
     for sep in ["。", "：", ":", "；", "，", ","]:
         idx = first_line.find(sep)
         if 0 < idx < 60:
@@ -70,7 +93,7 @@ def _extract_title(content: str) -> str:
 
 
 def _sanitize_title_candidate(title: str) -> str:
-    """清洗标题候选，过滤残片、疑问尾巴和无意义片段。"""
+    """清洗标题候选，过滤残片、疑问尾巴、纯数字和代码标识符。"""
     cleaned = re.sub(r"\s+", " ", title).strip()
     if not cleaned:
         return ""
@@ -88,6 +111,11 @@ def _sanitize_title_candidate(title: str) -> str:
         return ""
 
     if cleaned[0] in {"么", "吗", "呢", "呀", "啊"}:
+        return ""
+
+    # Reject pure numbers (e.g. "3", "1.2") and code identifiers
+    # (e.g. "CHAIN_APPROX_SIMPLE", "cv2.imread").
+    if _IDENTIFIER_RE.match(cleaned):
         return ""
 
     return cleaned
@@ -258,8 +286,11 @@ def generate_learning_units_for_document(
         # 合并组内所有 chunk 内容用于提取
         combined_content = "\n\n".join(c["content"] for c in group)
 
+        # Prefer the section from the first chunk in the group.
+        section = (group[0].get("section") or "").strip()
+
         unit_id = f"{document_id}-lu-{group_index:04d}"
-        title = _format_learning_unit_title(group_index, _extract_title(group[0]["content"]))
+        title = _format_learning_unit_title(group_index, _extract_title(group[0]["content"], section))
         summary = _extract_summary(combined_content)
         key_points = _extract_key_points(combined_content)
         difficulties = _extract_difficulties(combined_content)
