@@ -2,7 +2,7 @@ use std::collections::VecDeque;
 use std::fs;
 use std::io::{BufRead, BufReader, Read};
 use std::net::{SocketAddr, TcpStream};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
@@ -21,12 +21,50 @@ struct BackendState {
     last_exit_code: Option<i32>,
 }
 
-fn dev_backend_dir() -> std::path::PathBuf {
-    std::path::PathBuf::from(r"D:\zhifan-wt\tauri-desktop\backend")
+fn repo_root_candidates() -> Vec<PathBuf> {
+    let mut candidates = Vec::new();
+
+    if let Some(root) = std::env::var_os("ZHIFAN_REPO_ROOT").map(PathBuf::from) {
+        candidates.push(root);
+    }
+
+    if let Ok(current_dir) = std::env::current_dir() {
+        candidates.extend(current_dir.ancestors().map(Path::to_path_buf));
+    }
+
+    if let Ok(current_exe) = std::env::current_exe() {
+        if let Some(parent) = current_exe.parent() {
+            candidates.extend(parent.ancestors().map(Path::to_path_buf));
+        }
+    }
+
+    candidates
 }
 
-fn dev_python_path() -> std::path::PathBuf {
-    std::path::PathBuf::from(r"D:\zhifan\backend\.venv\Scripts\python.exe")
+fn resolve_backend_dir() -> Option<PathBuf> {
+    repo_root_candidates()
+        .into_iter()
+        .map(|root| root.join("backend"))
+        .find(|backend| backend.join("app").join("main.py").exists())
+}
+
+fn python_candidates(backend_dir: &Path) -> Vec<PathBuf> {
+    let mut candidates = Vec::new();
+
+    if let Some(path) = std::env::var_os("ZHIFAN_PYTHON_PATH").map(PathBuf::from) {
+        candidates.push(path);
+    }
+
+    candidates.push(backend_dir.join(".venv").join("Scripts").join("python.exe"));
+    candidates.push(backend_dir.join(".venv").join("bin").join("python"));
+    candidates.push(PathBuf::from("python"));
+    candidates
+}
+
+fn resolve_python_path(backend_dir: &Path) -> Option<PathBuf> {
+    python_candidates(backend_dir)
+        .into_iter()
+        .find(|path| path.components().count() == 1 || path.exists())
 }
 
 fn desktop_config_path() -> Option<PathBuf> {
@@ -69,14 +107,21 @@ fn push_log(state: &SharedBackendState, message: impl Into<String>) {
     }
 }
 
-fn read_pipe_lines<R: Read + Send + 'static>(pipe: R, label: &'static str, state: SharedBackendState) {
+fn read_pipe_lines<R: Read + Send + 'static>(
+    pipe: R,
+    label: &'static str,
+    state: SharedBackendState,
+) {
     std::thread::spawn(move || {
         let reader = BufReader::new(pipe);
         for line in reader.lines() {
             match line {
                 Ok(content) => push_log(&state, format!("[backend:{}] {}", label, content)),
                 Err(err) => {
-                    push_log(&state, format!("[backend:{}] failed to read log line: {}", label, err));
+                    push_log(
+                        &state,
+                        format!("[backend:{}] failed to read log line: {}", label, err),
+                    );
                     break;
                 }
             }
@@ -107,32 +152,40 @@ fn sync_child_state(state: &SharedBackendState) {
     match result {
         Ok(Some(status)) => {
             let code = status.code();
-            push_log_locked(&mut locked, format!("[backend] Process exited with code {:?}", code));
+            push_log_locked(
+                &mut locked,
+                format!("[backend] Process exited with code {:?}", code),
+            );
             locked.last_exit_code = code;
             locked.child = None;
         }
         Ok(None) => {}
         Err(err) => {
-            push_log_locked(&mut locked, format!("[backend] Failed to inspect child process: {}", err));
+            push_log_locked(
+                &mut locked,
+                format!("[backend] Failed to inspect child process: {}", err),
+            );
             locked.child = None;
         }
     }
 }
 
 fn spawn_backend(state: &SharedBackendState, port: u16) -> Result<Child, String> {
-    let backend_dir = dev_backend_dir();
-    let python_exe = dev_python_path();
+    let backend_dir = resolve_backend_dir().ok_or_else(|| {
+        let message = "Backend dir not found. Set ZHIFAN_REPO_ROOT to the zhifan repository root."
+            .to_string();
+        push_log(state, format!("[backend] ERROR: {}", message));
+        message
+    })?;
 
-    if !python_exe.exists() {
-        let message = format!("Python venv not found at {}", python_exe.display());
+    let python_exe = resolve_python_path(&backend_dir).ok_or_else(|| {
+        let message = format!(
+            "Python executable not found. Expected {} or set ZHIFAN_PYTHON_PATH.",
+            backend_dir.join(".venv").display()
+        );
         push_log(state, format!("[backend] ERROR: {}", message));
-        return Err(message);
-    }
-    if !backend_dir.exists() {
-        let message = format!("Backend dir not found at {}", backend_dir.display());
-        push_log(state, format!("[backend] ERROR: {}", message));
-        return Err(message);
-    }
+        message
+    })?;
 
     let command_for_log = format!(
         "{} -m uvicorn app.main:app --host 127.0.0.1 --port {}",
@@ -177,7 +230,10 @@ fn spawn_backend(state: &SharedBackendState, port: u16) -> Result<Child, String>
             locked.last_cwd = Some(cwd_for_log.clone());
             locked.last_exit_code = None;
             locked.last_health_error = None;
-            push_log_locked(&mut locked, format!("[backend] Spawn command: {}", command_for_log));
+            push_log_locked(
+                &mut locked,
+                format!("[backend] Spawn command: {}", command_for_log),
+            );
             push_log_locked(&mut locked, format!("[backend] CWD: {}", cwd_for_log));
             Ok(child)
         }
@@ -202,7 +258,10 @@ fn start_backend_internal(state: &SharedBackendState) -> Result<String, String> 
 
     match probe_backend_health(port) {
         Ok(true) => {
-            push_log(state, format!("[backend] Healthy backend already running on port {}", port));
+            push_log(
+                state,
+                format!("[backend] Healthy backend already running on port {}", port),
+            );
             return Ok(format!("Backend already running on port {}", port));
         }
         Ok(false) => {
@@ -235,7 +294,10 @@ fn start_backend_internal(state: &SharedBackendState) -> Result<String, String> 
     let child = spawn_backend(state, port)?;
     let mut locked = state.lock().map_err(|err| err.to_string())?;
     locked.child = Some(child);
-    push_log_locked(&mut locked, format!("[backend] Process spawned on port {}", port));
+    push_log_locked(
+        &mut locked,
+        format!("[backend] Process spawned on port {}", port),
+    );
     Ok(format!("Backend starting on port {}", port))
 }
 
@@ -250,7 +312,10 @@ fn stop_backend_internal(state: &SharedBackendState) -> Result<String, String> {
     if let Some(mut child) = child {
         let _ = child.kill();
         let _ = child.wait();
-        push_log(state, format!("[backend] Desktop child on port {} stopped", port));
+        push_log(
+            state,
+            format!("[backend] Desktop child on port {} stopped", port),
+        );
         return Ok("Backend stopped".to_string());
     }
 
@@ -275,7 +340,10 @@ fn kill_backend(state: &SharedBackendState) {
     if let Some(mut child) = child {
         let _ = child.kill();
         let _ = child.wait();
-        push_log(state, "[cleanup] Desktop child process terminated on window close");
+        push_log(
+            state,
+            "[cleanup] Desktop child process terminated on window close",
+        );
     }
 }
 
@@ -317,7 +385,10 @@ fn get_backend_status(
         Ok(true) => (true, None),
         Ok(false) => (
             false,
-            Some(format!("http://127.0.0.1:{}/health returned non-success status", port)),
+            Some(format!(
+                "http://127.0.0.1:{}/health returned non-success status",
+                port
+            )),
         ),
         Err(err) => (false, Some(err)),
     };
@@ -339,7 +410,10 @@ fn get_backend_status(
     } else if has_child {
         (
             "starting",
-            Some(format!("Desktop 已启动后端进程，等待 http://127.0.0.1:{}/health 就绪", port)),
+            Some(format!(
+                "Desktop 已启动后端进程，等待 http://127.0.0.1:{}/health 就绪",
+                port
+            )),
         )
     } else if port_in_use {
         (
@@ -352,7 +426,10 @@ fn get_backend_status(
             Some(format!("Desktop 启动的后端已退出，exit code {:?}", code)),
         )
     } else {
-        ("stopped", Some(format!("后端未运行，目标地址 127.0.0.1:{}", port)))
+        (
+            "stopped",
+            Some(format!("后端未运行，目标地址 127.0.0.1:{}", port)),
+        )
     };
 
     Ok(serde_json::json!({

@@ -2008,3 +2008,29 @@ Scope 可组合使用：
 - Risks / Follow-up:
   - 当前 MiMo 仅按 OpenAI-compatible 能力实现，未支持 Anthropic Messages；UI 已明确提示该限制
   - 运行态截图人工确认了未配置页与已配置自动进入主应用，但没有引入专门的桌面端自动化 GUI 测试框架
+
+## 2026-06-24 — codex — config/docs: remove Tauri local path blocker before public test merge
+
+- Executor: codex
+- Scope: `config`, `docs`
+- Worktree: `D:\zhifan-wt\tauri-desktop` (branch `feat/tauri-desktop-runtime`)
+- Boundary:
+  - 只修复公开测试前 Tauri Desktop 合并阻断项
+  - 未修改 backend API、题目生成、多题型、DOCX/PDF/MD/PPTX 解析策略
+  - 未修改 DB schema
+  - 未提交构建产物
+- Files changed:
+  - `frontend/src-tauri/src/lib.rs`
+  - `docs/AI_WORKLOG.md`
+- Behavior changed:
+  - 移除 Tauri Rust 启动后端时的开发机硬编码路径
+  - backend 目录优先通过 `ZHIFAN_REPO_ROOT`，否则从当前目录和可执行文件路径向上查找仓库根目录
+  - Python 优先通过 `ZHIFAN_PYTHON_PATH`，否则使用 `backend/.venv` 或 PATH 中的 `python`
+  - 保留“不 kill 未知 8010 进程”的既有行为
+- Validation:
+  - `Get-Location` → `D:\zhifan`
+  - `git status` → 当前主工作区不干净，未在主工作区改动；阻断修复在 clean worktree `D:\zhifan-wt\tauri-desktop`
+  - `cd D:\zhifan-wt\tauri-desktop && cargo fmt --manifest-path frontend/src-tauri/Cargo.toml` → passed
+  - `cd D:\zhifan-wt\tauri-desktop && cargo check --manifest-path frontend/src-tauri/Cargo.toml` → passed
+  - `cd D:\zhifan-wt\tauri-desktop\backend && D:\zhifan\backend\.venv\Scripts\python.exe -m pytest tests/test_desktop_config_api.py -q` → `8 passed, 3 warnings`
+  - `git grep -n "D:\\zhifan\|D:/zhifan\|zhifan-wt" -- frontend/src-tauri backend frontend docs README.md AGENTS.md` → remaining hits are documentation/worklog paths or user-facing setup commands, no `frontend/src-tauri` source hardcoded local path remains
