@@ -6,6 +6,7 @@ use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
+use tauri::Manager;
 
 const MAX_LOG_LINES: usize = 200;
 
@@ -28,6 +29,28 @@ struct RawHandle(winapi::shared::ntdef::HANDLE);
 
 #[cfg(target_os = "windows")]
 unsafe impl Send for RawHandle {}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum WindowLifecycleEvent {
+    CloseRequested,
+    Destroyed,
+    Other,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum WindowCloseBehavior {
+    CleanupBackendAndExitApp,
+    CleanupBackendOnly,
+    Ignore,
+}
+
+fn window_close_behavior(event: WindowLifecycleEvent) -> WindowCloseBehavior {
+    match event {
+        WindowLifecycleEvent::CloseRequested => WindowCloseBehavior::CleanupBackendAndExitApp,
+        WindowLifecycleEvent::Destroyed => WindowCloseBehavior::CleanupBackendOnly,
+        WindowLifecycleEvent::Other => WindowCloseBehavior::Ignore,
+    }
+}
 
 fn repo_root_candidates() -> Vec<PathBuf> {
     let mut candidates = Vec::new();
@@ -436,6 +459,11 @@ fn kill_backend(state: &SharedBackendState) {
     }
 }
 
+fn cleanup_backend(state: &SharedBackendState, reason: &str) {
+    kill_backend(state);
+    push_log(state, format!("[cleanup] {}", reason));
+}
+
 #[cfg(target_os = "windows")]
 impl Drop for BackendState {
     fn drop(&mut self) {
@@ -585,15 +613,33 @@ pub fn run() {
         );
     }
 
-    let state_for_cleanup = backend_state.clone();
-
-    tauri::Builder::default()
+    let state_for_window_events = backend_state.clone();
+    let app = tauri::Builder::default()
         .plugin(tauri_plugin_shell::init())
         .plugin(tauri_plugin_process::init())
         .manage(backend_state)
-        .on_window_event(move |_window, event| {
-            if let tauri::WindowEvent::Destroyed = event {
-                kill_backend(&state_for_cleanup);
+        .on_window_event(move |window, event| {
+            let lifecycle_event = match event {
+                tauri::WindowEvent::CloseRequested { .. } => WindowLifecycleEvent::CloseRequested,
+                tauri::WindowEvent::Destroyed => WindowLifecycleEvent::Destroyed,
+                _ => WindowLifecycleEvent::Other,
+            };
+
+            match window_close_behavior(lifecycle_event) {
+                WindowCloseBehavior::CleanupBackendAndExitApp => {
+                    cleanup_backend(
+                        &state_for_window_events,
+                        "main window close requested; exiting app",
+                    );
+                    window.app_handle().exit(0);
+                }
+                WindowCloseBehavior::CleanupBackendOnly => {
+                    cleanup_backend(
+                        &state_for_window_events,
+                        "window destroyed; backend cleanup complete",
+                    );
+                }
+                WindowCloseBehavior::Ignore => {}
             }
         })
         .invoke_handler(tauri::generate_handler![
@@ -602,6 +648,41 @@ pub fn run() {
             check_backend_health,
             get_backend_status
         ])
-        .run(tauri::generate_context!())
-        .expect("error while running tauri application");
+        .build(tauri::generate_context!())
+        .expect("error while building tauri application");
+
+    let state_for_run_events = app.state::<SharedBackendState>().inner().clone();
+    app.run(move |_app_handle, event| match event {
+        tauri::RunEvent::ExitRequested { .. } => {
+            cleanup_backend(
+                &state_for_run_events,
+                "app exit requested; backend cleanup complete",
+            );
+        }
+        tauri::RunEvent::Exit => {
+            cleanup_backend(&state_for_run_events, "app exiting; backend cleanup complete");
+        }
+        _ => {}
+    });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn close_requested_requires_cleanup_and_exit() {
+        assert_eq!(
+            window_close_behavior(WindowLifecycleEvent::CloseRequested),
+            WindowCloseBehavior::CleanupBackendAndExitApp
+        );
+    }
+
+    #[test]
+    fn destroyed_only_requires_cleanup() {
+        assert_eq!(
+            window_close_behavior(WindowLifecycleEvent::Destroyed),
+            WindowCloseBehavior::CleanupBackendOnly
+        );
+    }
 }
