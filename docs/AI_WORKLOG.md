@@ -2137,3 +2137,30 @@ Scope 可组合使用：
   - `powershell -ExecutionPolicy Bypass -File scripts/package_windows_portable.ps1` → passed，`D:\zhifan-release\v0.1-alpha\zhifan-v0.1-alpha-windows-x64-portable.zip`（47 MB）
 - Risks / Follow-up:
   - 若未来 summary 中无单元标题信息、keyPoints 为空且 title 为泛型格式，会退化到摘要句首，仍可能不够理想；但当前场景下 title 字段始终携带正确标题，不影响
+
+## 2026-06-25 — claude — desktop: fix Tauri main window not showing on startup
+
+- Executor: claude
+- Scope: `frontend`
+- Worktree: `D:\zhifan-wt\main-merge` (branch `main`)
+- Boundary:
+  - 只改 `frontend/src-tauri/src/lib.rs` 和 `frontend/src-tauri/tauri.conf.json`
+  - 未修改 backend、未修改 AnalysisPage 标题逻辑
+- Files changed:
+  - `frontend/src-tauri/src/lib.rs`
+  - `frontend/src-tauri/tauri.conf.json`
+- Behavior changed:
+  - 根因：前一个 commit `4212a9f` 将 `Builder.run()` 改为 `.build()` + `app.run()` 两步模式，但未添加 `setup` 回调。在 Tauri v2 中，`.build()` + `.run()` 分离后，窗口创建与事件循环启动之间的窗口可见状态不被保证，导致窗口创建了但不显示（MainWindowHandle=0, MainWindowTitle=""）
+  - 修复方案：在 `setup` 回调中通过 `app.get_webview_window("main")` 获取窗口，显式调用 `show()` + `set_focus()` 确保窗口可见
+  - 将 `on_window_event` 从 Builder 链移入 `setup` 回调内，通过 `main_window.on_window_event()` 注册，使闭包能直接访问 `app.state()`
+  - `tauri.conf.json` 窗口配置添加 `"visible": true`
+  - 保留了 `run` 闭包中 `RunEvent::ExitRequested` 和 `RunEvent::Exit` 的双重 cleanup 机制
+- Validation:
+  - `npx eslint src/pages/AnalysisPage.tsx` → passed
+  - `npm run build` → passed
+  - `cargo test --lib` → 4 passed (close_requested_requires_cleanup_and_exit, destroyed_only_requires_cleanup, other_event_is_ignored, cleanup_backend_is_idempotent)
+  - `npx tauri build --no-bundle` → passed
+  - `powershell -ExecutionPolicy Bypass -File scripts/package_windows_portable.ps1` → passed
+- Risks / Follow-up:
+  - `on_window_event` 的 `Destroyed` 回调中如果 `state` 的 Mutex 被长时间持有可能导致阻塞，但当前 `kill_backend` 使用 `take()` 快速返回，无风险
+  - 如果未来有多个窗口，`on_window_event` 只注册在 main 窗口上，其他窗口关闭不会触发 cleanup，这是预期行为

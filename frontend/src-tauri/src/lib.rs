@@ -613,34 +613,46 @@ pub fn run() {
         );
     }
 
-    let state_for_window_events = backend_state.clone();
     let app = tauri::Builder::default()
         .plugin(tauri_plugin_shell::init())
         .plugin(tauri_plugin_process::init())
         .manage(backend_state)
-        .on_window_event(move |window, event| {
-            let lifecycle_event = match event {
-                tauri::WindowEvent::CloseRequested { .. } => WindowLifecycleEvent::CloseRequested,
-                tauri::WindowEvent::Destroyed => WindowLifecycleEvent::Destroyed,
-                _ => WindowLifecycleEvent::Other,
-            };
+        .setup(|app| {
+            if let Some(main_window) = app.get_webview_window("main") {
+                let state = app.state::<SharedBackendState>().inner().clone();
+                let window_ref = main_window.clone();
+                main_window.on_window_event(move |event| {
+                    let lifecycle_event = match event {
+                        tauri::WindowEvent::CloseRequested { .. } => {
+                            WindowLifecycleEvent::CloseRequested
+                        }
+                        tauri::WindowEvent::Destroyed => WindowLifecycleEvent::Destroyed,
+                        _ => WindowLifecycleEvent::Other,
+                    };
 
-            match window_close_behavior(lifecycle_event) {
-                WindowCloseBehavior::CleanupBackendAndExitApp => {
-                    cleanup_backend(
-                        &state_for_window_events,
-                        "main window close requested; exiting app",
-                    );
-                    window.app_handle().exit(0);
-                }
-                WindowCloseBehavior::CleanupBackendOnly => {
-                    cleanup_backend(
-                        &state_for_window_events,
-                        "window destroyed; backend cleanup complete",
-                    );
-                }
-                WindowCloseBehavior::Ignore => {}
+                    match window_close_behavior(lifecycle_event) {
+                        WindowCloseBehavior::CleanupBackendAndExitApp => {
+                            cleanup_backend(
+                                &state,
+                                "main window close requested; exiting app",
+                            );
+                            window_ref.app_handle().exit(0);
+                        }
+                        WindowCloseBehavior::CleanupBackendOnly => {
+                            cleanup_backend(
+                                &state,
+                                "window destroyed; backend cleanup complete",
+                            );
+                        }
+                        WindowCloseBehavior::Ignore => {}
+                    }
+                });
+
+                let _ = main_window.show();
+                let _ = main_window.set_focus();
             }
+
+            Ok(())
         })
         .invoke_handler(tauri::generate_handler![
             start_backend,
@@ -651,16 +663,16 @@ pub fn run() {
         .build(tauri::generate_context!())
         .expect("error while building tauri application");
 
-    let state_for_run_events = app.state::<SharedBackendState>().inner().clone();
+    let state_for_exit = app.state::<SharedBackendState>().inner().clone();
     app.run(move |_app_handle, event| match event {
         tauri::RunEvent::ExitRequested { .. } => {
             cleanup_backend(
-                &state_for_run_events,
+                &state_for_exit,
                 "app exit requested; backend cleanup complete",
             );
         }
         tauri::RunEvent::Exit => {
-            cleanup_backend(&state_for_run_events, "app exiting; backend cleanup complete");
+            cleanup_backend(&state_for_exit, "app exiting; backend cleanup complete");
         }
         _ => {}
     });
@@ -684,5 +696,32 @@ mod tests {
             window_close_behavior(WindowLifecycleEvent::Destroyed),
             WindowCloseBehavior::CleanupBackendOnly
         );
+    }
+
+    #[test]
+    fn other_event_is_ignored() {
+        assert_eq!(
+            window_close_behavior(WindowLifecycleEvent::Other),
+            WindowCloseBehavior::Ignore
+        );
+    }
+
+    #[test]
+    fn cleanup_backend_is_idempotent() {
+        let state = Arc::new(Mutex::new(BackendState {
+            child: None,
+            port: 8010,
+            logs: VecDeque::new(),
+            last_command: None,
+            last_cwd: None,
+            last_health_error: None,
+            last_exit_code: None,
+            #[cfg(target_os = "windows")]
+            job: RawHandle(std::ptr::null_mut()),
+        }));
+        cleanup_backend(&state, "first call");
+        cleanup_backend(&state, "second call");
+        let locked = state.lock().unwrap();
+        assert!(locked.child.is_none());
     }
 }
