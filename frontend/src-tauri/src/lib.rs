@@ -613,46 +613,55 @@ pub fn run() {
         );
     }
 
-    let app = tauri::Builder::default()
+    let state_for_events = backend_state.clone();
+    tauri::Builder::default()
         .plugin(tauri_plugin_shell::init())
         .plugin(tauri_plugin_process::init())
         .manage(backend_state)
         .setup(|app| {
-            if let Some(main_window) = app.get_webview_window("main") {
-                let state = app.state::<SharedBackendState>().inner().clone();
-                let window_ref = main_window.clone();
-                main_window.on_window_event(move |event| {
-                    let lifecycle_event = match event {
-                        tauri::WindowEvent::CloseRequested { .. } => {
-                            WindowLifecycleEvent::CloseRequested
-                        }
-                        tauri::WindowEvent::Destroyed => WindowLifecycleEvent::Destroyed,
-                        _ => WindowLifecycleEvent::Other,
-                    };
-
-                    match window_close_behavior(lifecycle_event) {
-                        WindowCloseBehavior::CleanupBackendAndExitApp => {
-                            cleanup_backend(
-                                &state,
-                                "main window close requested; exiting app",
-                            );
-                            window_ref.app_handle().exit(0);
-                        }
-                        WindowCloseBehavior::CleanupBackendOnly => {
-                            cleanup_backend(
-                                &state,
-                                "window destroyed; backend cleanup complete",
-                            );
-                        }
-                        WindowCloseBehavior::Ignore => {}
-                    }
-                });
-
-                let _ = main_window.show();
-                let _ = main_window.set_focus();
-            }
-
+            let main_window = match app.get_webview_window("main") {
+                Some(win) => win,
+                None => {
+                    tauri::WebviewWindowBuilder::new(
+                        app,
+                        "main",
+                        tauri::WebviewUrl::App("index.html".into()),
+                    )
+                    .title("知返")
+                    .inner_size(1200.0, 800.0)
+                    .resizable(true)
+                    .visible(true)
+                    .build()
+                    .map_err(|e| e.to_string())?
+                }
+            };
+            let _ = main_window.show();
+            let _ = main_window.set_focus();
             Ok(())
+        })
+        .on_window_event(move |window, event| {
+            let lifecycle_event = match event {
+                tauri::WindowEvent::CloseRequested { .. } => WindowLifecycleEvent::CloseRequested,
+                tauri::WindowEvent::Destroyed => WindowLifecycleEvent::Destroyed,
+                _ => WindowLifecycleEvent::Other,
+            };
+
+            match window_close_behavior(lifecycle_event) {
+                WindowCloseBehavior::CleanupBackendAndExitApp => {
+                    cleanup_backend(
+                        &state_for_events,
+                        "main window close requested; exiting app",
+                    );
+                    window.app_handle().exit(0);
+                }
+                WindowCloseBehavior::CleanupBackendOnly => {
+                    cleanup_backend(
+                        &state_for_events,
+                        "window destroyed; backend cleanup complete",
+                    );
+                }
+                WindowCloseBehavior::Ignore => {}
+            }
         })
         .invoke_handler(tauri::generate_handler![
             start_backend,
@@ -660,22 +669,8 @@ pub fn run() {
             check_backend_health,
             get_backend_status
         ])
-        .build(tauri::generate_context!())
-        .expect("error while building tauri application");
-
-    let state_for_exit = app.state::<SharedBackendState>().inner().clone();
-    app.run(move |_app_handle, event| match event {
-        tauri::RunEvent::ExitRequested { .. } => {
-            cleanup_backend(
-                &state_for_exit,
-                "app exit requested; backend cleanup complete",
-            );
-        }
-        tauri::RunEvent::Exit => {
-            cleanup_backend(&state_for_exit, "app exiting; backend cleanup complete");
-        }
-        _ => {}
-    });
+        .run(tauri::generate_context!())
+        .expect("error while running tauri application");
 }
 
 #[cfg(test)]
