@@ -73,6 +73,38 @@ Scope 可组合使用：
   - runtime regression still needs final live `/api/version` confirmation on port 8010
   - no user real DOCX was found inside the release worktree; final title verification on a real user file depends on an accessible path outside the repo if local samples are unavailable
 
+## 2026-06-25 — codex — fix: keep startup UI responsive
+
+- Scope: `frontend`, `tests`, `docs`
+- Files changed:
+  - `frontend/src-tauri/src/lib.rs`
+  - `docs/CHANGELOG_DEV.md`
+  - `docs/AI_WORKLOG.md`
+- Behavior changed:
+  - the Tauri desktop launcher no longer holds `BackendState`'s mutex while assigning the spawned backend child process to the Windows Job Object
+  - auto-start can now finish logging and release the shared backend lock, allowing `get_backend_status` to return instead of stalling the launcher in `知返正在准备 / 正在检查本地服务状态`
+  - fresh portable startup now reaches the real app shell with `MainWindowHandle != 0`, `Responding = True`, `/api/version` pointing at the extracted portable backend, and clean `8010` release on normal close
+- Docs updated:
+  - `docs/CHANGELOG_DEV.md`
+  - `docs/AI_WORKLOG.md`
+- Validation:
+  - `Get-Location` in `D:\zhifan-wt\main-merge` → `D:\zhifan-wt\main-merge`
+  - `git status -sb` before edits → `main...origin/main [ahead 6]`
+  - `cd frontend && npm run lint` → passed
+  - `cd frontend && npm run build` → passed
+  - `cd frontend/src-tauri && cargo test --lib` → `5 passed`
+  - `cd frontend && npx tauri build --no-bundle` → passed
+  - `cd D:\zhifan-wt\main-merge && .\scripts\package_windows_portable.ps1` → passed
+  - fresh portable launch from `D:\zhifan-release\v0.1-alpha\manual-close-test\portable-clean\zhifan-desktop.exe` after clean unzip → `MainWindowHandle = 32575654`, `MainWindowTitle = 知返`, `Responding = True`
+  - `Invoke-RestMethod http://127.0.0.1:8010/api/version` in fresh portable run → `backendCwd = D:\zhifan-release\v0.1-alpha\manual-close-test\portable-clean\backend`, `databasePath = D:\zhifan-release\v0.1-alpha\manual-close-test\portable-clean\data\index\zhifan.sqlite3`
+  - desktop screenshot after startup showed the app on `资料中心`, not stuck on the launcher preparing state
+  - uploaded `C:\Users\20634\Desktop\计算机视觉与模式识别B_期末复习提纲.docx` in the fresh portable app; `GET /api/documents` returned ready documents with title `计算机视觉与模式识别B_期末复习提纲`
+  - `POST /api/documents/doc_9f42cfe4e47c45ff90203a2574a68d76/generate-learning-units` and the learning map UI both showed semantic titles such as `2.3 数组操作基础`, `3.4 轮廓处理`, `5.1 机器学习基本概念`, `6.1 感知机与神经网络`, `6.5 正则化与优化技术`, `7.2 LBPH人脸识别（重点）`, `8.2 人脸检测与识别系统`, `十、易混淆概念对照表`
+  - `CloseMainWindow()` on the portable app followed by a 3s wait → no `8010 Listen`, no remaining `zhifan-desktop` or portable `python/uvicorn`
+  - restart portable app, confirm `8010 Listen`, then `Stop-Process -Force` on `zhifan-desktop` followed by a 3s wait → no `8010 Listen`, no remaining portable `python/uvicorn`
+- Risks / Follow-up:
+  - the root cause fix is scoped to the startup mutex deadlock; no other desktop launcher flow was refactored in this pass
+
 ## 2026-06-21 — claude — fix: stabilize dev server ports
 
 - Scope: `frontend`, `config`, `docs`

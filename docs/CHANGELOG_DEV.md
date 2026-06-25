@@ -1,5 +1,41 @@
 # 开发日志
 
+## 2026-06-25
+
+### TASK 076
+
+- Executor: codex
+- Scope: frontend, tests, docs
+- 修复 Windows portable desktop 启动页卡死在“知返正在准备 / 正在检查本地服务状态”的最终 blocker
+- 根因：
+  - `frontend/src-tauri/src/lib.rs` 在后台线程启动后端时，拿着 `BackendState` 的 mutex 进入 `assign_child_to_job(...)`
+  - `assign_child_to_job(...)` 内部又通过 `push_log(...)` 二次尝试拿同一把锁
+  - 导致后台线程在 Windows Job Object 绑定路径上自锁，随后 `get_backend_status` 也会卡在同一个 mutex，启动器前端无法拿到状态更新
+- 更新 `frontend/src-tauri/src/lib.rs`：
+  - 新增 `backend_job_handle(...)`，先脱锁复制 Job Object handle
+  - `spawn_backend(...)` 改为取出 handle 后再调用 `assign_child_to_job(...)`
+  - 新增 Windows 回归测试，验证读取 handle 后仍可继续写日志并重新获取 state lock
+- 文档：
+  - 更新 `docs/AI_WORKLOG.md`
+  - 更新 `docs/CHANGELOG_DEV.md`
+- 验证：
+  - `cd D:\zhifan-wt\main-merge\frontend && npm run lint` → passed
+  - `cd D:\zhifan-wt\main-merge\frontend && npm run build` → passed
+  - `cd D:\zhifan-wt\main-merge\frontend\src-tauri && cargo test --lib` → `5 passed`
+  - `cd D:\zhifan-wt\main-merge\frontend && npx tauri build --no-bundle` → passed
+  - `cd D:\zhifan-wt\main-merge && .\scripts\package_windows_portable.ps1` → passed
+  - fresh portable 启动后：
+    - `MainWindowHandle = 32575654`
+    - `MainWindowTitle = 知返`
+    - `Responding = True`
+    - `8010 Listen` 正常
+    - `/api/version` 指向 `D:\zhifan-release\v0.1-alpha\manual-close-test\portable-clean\backend`
+    - `databasePath` 指向 `D:\zhifan-release\v0.1-alpha\manual-close-test\portable-clean\data\index\zhifan.sqlite3`
+  - fresh portable UI 已进入主应用 `资料中心`，不再停在启动器准备态
+  - fresh portable DOCX 上传后，学习地图标题显示为语义标题而非裸数字，如 `2.3 数组操作基础`、`3.4 轮廓处理`、`5.1 机器学习基本概念`、`6.1 感知机与神经网络`、`6.5 正则化与优化技术`
+  - 点窗口关闭后 3 秒内 `8010` 释放，无残留 portable `zhifan-desktop/python/uvicorn`
+  - `Stop-Process -Force` 后 3 秒内 `8010` 释放，无残留 portable `python/uvicorn`
+
 ## 2026-06-24
 
 ### TASK 075

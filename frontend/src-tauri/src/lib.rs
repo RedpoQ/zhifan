@@ -67,6 +67,14 @@ struct RawHandle(winapi::shared::ntdef::HANDLE);
 #[cfg(target_os = "windows")]
 unsafe impl Send for RawHandle {}
 
+#[cfg(target_os = "windows")]
+fn backend_job_handle(state: &SharedBackendState) -> winapi::shared::ntdef::HANDLE {
+    state
+        .lock()
+        .map(|locked| locked.job.0)
+        .unwrap_or(std::ptr::null_mut())
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum WindowLifecycleEvent {
     CloseRequested,
@@ -393,8 +401,8 @@ fn spawn_backend(state: &SharedBackendState, port: u16) -> Result<Child, String>
         Ok(mut child) => {
             #[cfg(target_os = "windows")]
             {
-                let locked = state.lock().unwrap();
-                assign_child_to_job(state, &child, locked.job.0);
+                let job = backend_job_handle(state);
+                assign_child_to_job(state, &child, job);
             }
 
             if let Some(stdout) = child.stdout.take() {
@@ -868,5 +876,27 @@ mod tests {
         cleanup_backend(&state, "second call");
         let locked = state.lock().unwrap();
         assert!(locked.child.is_none());
+    }
+
+    #[cfg(target_os = "windows")]
+    #[test]
+    fn backend_job_handle_can_be_reused_without_holding_state_lock() {
+        let state = Arc::new(Mutex::new(BackendState {
+            child: None,
+            port: 8010,
+            logs: VecDeque::new(),
+            last_command: None,
+            last_cwd: None,
+            last_health_error: None,
+            last_exit_code: None,
+            job: RawHandle(0x1234usize as _),
+        }));
+
+        let job = backend_job_handle(&state);
+        push_log(&state, "[test] log after reading job handle");
+
+        let locked = state.lock().unwrap();
+        assert_eq!(job, 0x1234usize as _);
+        assert_eq!(locked.logs.front().map(String::as_str), Some("[test] log after reading job handle"));
     }
 }
