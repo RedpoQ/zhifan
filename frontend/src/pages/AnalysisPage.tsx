@@ -150,13 +150,6 @@ function splitSentences(text: string): string[] {
     .filter(Boolean)
 }
 
-function extractNumberedHeading(text: string): string {
-  const matches = Array.from(text.matchAll(/(?:^|\s)(?:#{1,6}\s*)?\d{1,2}[.、]\s*([^。\n]{4,24})/g))
-  const match = matches.find((candidate) => isUsefulTitleCandidate(candidate[1]))
-  if (!match) return ''
-  return cleanDisplayText(match[1].split(/\s+/)[0])
-}
-
 function extractTitleSuffix(title: string): string {
   const suffix = title.replace(/^学习单元\s*\d+\s*[·:：-]\s*/, '').trim()
   return isUsefulTitleCandidate(suffix) ? suffix : ''
@@ -178,8 +171,6 @@ function compactText(text: string, min = 18, max = 24): string {
 function getDisplayTitle(unit: LearningUnitResponse, index: number): string {
   const rawTitle = cleanDisplayText(unit.title)
   const candidates = [
-    extractNumberedHeading(unit.summary),
-    extractNumberedHeading(unit.sourceRefs?.[0]?.excerpt ?? ''),
     extractTitleSuffix(unit.title),
     !looksGenericTitle(rawTitle) && isUsefulTitleCandidate(rawTitle) ? rawTitle : '',
     ...(unit.keyPoints ?? []).filter(isUsefulTitleCandidate),

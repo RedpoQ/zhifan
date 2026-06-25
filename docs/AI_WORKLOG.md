@@ -2115,3 +2115,25 @@ Scope 可组合使用：
   - `git ls-files frontend/src-tauri/target frontend/src-tauri/gen` → no tracked files
   - `git status --ignored -sb -- frontend/dist frontend/src-tauri/target frontend/src-tauri/gen .xwin-cache` → `frontend/dist/`, `frontend/src-tauri/gen/`, `frontend/src-tauri/target/` are ignored
   - `git grep -n -E "sk-[A-Za-z0-9_-]{16,}" -- .` → only test fake keys in `backend/tests/test_desktop_config_api.py` and `backend/tests/test_llm_client.py`
+
+## 2026-06-25 — claude — frontend: fix getDisplayTitle priority in learning map
+
+- Executor: claude
+- Scope: `frontend`
+- Worktree: `D:\zhifan-wt\main-merge` (branch `main`)
+- Boundary:
+  - 只改 `frontend/src/pages/AnalysisPage.tsx`
+  - 未修改 backend、未修改其他前端文件
+- Files changed:
+  - `frontend/src/pages/AnalysisPage.tsx`
+- Behavior changed:
+  - `getDisplayTitle` candidates 顺序调整：`extractTitleSuffix(unit.title)` 和非泛型 `rawTitle` 提升到最前，移除 `extractNumberedHeading(unit.summary)` 和 `extractNumberedHeading(sourceRefs.excerpt)`
+  - 根因：`extractNumberedHeading("3.1 图像滤波与增强")` 正则 `\d{1,2}[.、]` 匹配到 "3.1"，但后续 `split(/\s+/)[0]` 对捕获组取首词得到 "1"（短于 4 字符的噪声），导致学习地图标题显示错误
+  - 删除了不再有调用方的 `extractNumberedHeading` 函数
+- Validation:
+  - `cd frontend && npx eslint src/pages/AnalysisPage.tsx` → passed
+  - `cd frontend && npm run build` → passed
+  - `cd frontend && npx tauri build --no-bundle` → passed，产物 `frontend/src-tauri/target/release/zhifan-desktop.exe`
+  - `powershell -ExecutionPolicy Bypass -File scripts/package_windows_portable.ps1` → passed，`D:\zhifan-release\v0.1-alpha\zhifan-v0.1-alpha-windows-x64-portable.zip`（47 MB）
+- Risks / Follow-up:
+  - 若未来 summary 中无单元标题信息、keyPoints 为空且 title 为泛型格式，会退化到摘要句首，仍可能不够理想；但当前场景下 title 字段始终携带正确标题，不影响
