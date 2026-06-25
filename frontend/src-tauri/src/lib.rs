@@ -1,6 +1,6 @@
 use std::collections::VecDeque;
-use std::fs;
-use std::io::{BufRead, BufReader, Read};
+use std::fs::{self, OpenOptions};
+use std::io::{BufRead, BufReader, Read, Write as IoWrite};
 use std::net::{SocketAddr, TcpStream};
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
@@ -9,6 +9,43 @@ use std::time::Duration;
 use tauri::Manager;
 
 const MAX_LOG_LINES: usize = 200;
+
+// ---------------------------------------------------------------------------
+// File-based startup log (writes beside the exe, no console needed)
+// ---------------------------------------------------------------------------
+
+fn log_file_path() -> PathBuf {
+    std::env::current_exe()
+        .ok()
+        .and_then(|p| p.parent().map(|d| d.join("desktop-startup.log")))
+        .unwrap_or_else(|| PathBuf::from("desktop-startup.log"))
+}
+
+fn slog(msg: &str) {
+    let ts = chrono_stamp();
+    let line = format!("[{}] {}\n", ts, msg);
+    let _ = OpenOptions::new()
+        .create(true)
+        .append(true)
+        .open(log_file_path())
+        .and_then(|mut f| f.write_all(line.as_bytes()));
+}
+
+fn chrono_stamp() -> String {
+    use std::time::SystemTime;
+    let d = SystemTime::now()
+        .duration_since(SystemTime::UNIX_EPOCH)
+        .unwrap_or_default();
+    let secs = d.as_secs();
+    let h = (secs / 3600) % 24;
+    let m = (secs / 60) % 60;
+    let s = secs % 60;
+    format!("{:02}:{:02}:{:02}.{:03}", h, m, s, d.subsec_millis())
+}
+
+// ---------------------------------------------------------------------------
+// Backend state
+// ---------------------------------------------------------------------------
 
 type SharedBackendState = Arc<Mutex<BackendState>>;
 
@@ -52,6 +89,10 @@ fn window_close_behavior(event: WindowLifecycleEvent) -> WindowCloseBehavior {
     }
 }
 
+// ---------------------------------------------------------------------------
+// Path resolution
+// ---------------------------------------------------------------------------
+
 fn repo_root_candidates() -> Vec<PathBuf> {
     let mut candidates = Vec::new();
 
@@ -59,8 +100,6 @@ fn repo_root_candidates() -> Vec<PathBuf> {
         candidates.push(root);
     }
 
-    // Prioritize the exe's own location so the Desktop always finds its own
-    // repo backend first, regardless of the shell cwd when launched.
     if let Ok(current_exe) = std::env::current_exe() {
         if let Some(parent) = current_exe.parent() {
             candidates.extend(parent.ancestors().map(Path::to_path_buf));
@@ -127,6 +166,10 @@ fn desktop_config_has_api_key() -> bool {
         .unwrap_or(false)
 }
 
+// ---------------------------------------------------------------------------
+// Backend log ring buffer
+// ---------------------------------------------------------------------------
+
 fn push_log_locked(state: &mut BackendState, message: impl Into<String>) {
     state.logs.push_front(message.into());
     while state.logs.len() > MAX_LOG_LINES {
@@ -162,17 +205,35 @@ fn read_pipe_lines<R: Read + Send + 'static>(
     });
 }
 
+// ---------------------------------------------------------------------------
+// Port & health helpers
+// ---------------------------------------------------------------------------
+
 fn is_port_listening(port: u16) -> bool {
     let addr = SocketAddr::from(([127, 0, 0, 1], port));
     TcpStream::connect_timeout(&addr, Duration::from_millis(250)).is_ok()
 }
 
+fn probe_backend_health(port: u16) -> Result<bool, String> {
+    let url = format!("http://127.0.0.1:{}/health", port);
+    match reqwest::blocking::get(&url) {
+        Ok(response) => Ok(response.status().is_success()),
+        Err(err) => Err(err.to_string()),
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Windows Job Object (kill children on parent exit)
+// ---------------------------------------------------------------------------
+
 #[cfg(target_os = "windows")]
 fn create_kill_on_close_job(state: &SharedBackendState) -> winapi::shared::ntdef::HANDLE {
-    use winapi::um::jobapi2::{CreateJobObjectW, SetInformationJobObject};
-    use winapi::um::winnt::{JobObjectExtendedLimitInformation, JOBOBJECT_EXTENDED_LIMIT_INFORMATION,
-        JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE};
     use winapi::um::handleapi::INVALID_HANDLE_VALUE;
+    use winapi::um::jobapi2::{CreateJobObjectW, SetInformationJobObject};
+    use winapi::um::winnt::{
+        JobObjectExtendedLimitInformation, JOBOBJECT_EXTENDED_LIMIT_INFORMATION,
+        JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE,
+    };
 
     unsafe {
         let job = CreateJobObjectW(std::ptr::null_mut(), std::ptr::null());
@@ -193,7 +254,10 @@ fn create_kill_on_close_job(state: &SharedBackendState) -> winapi::shared::ntdef
         );
 
         if ok == 0 {
-            push_log(state, "[backend] WARN: failed to set JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE");
+            push_log(
+                state,
+                "[backend] WARN: failed to set JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE",
+            );
             winapi::um::handleapi::CloseHandle(job);
             return std::ptr::null_mut();
         }
@@ -204,10 +268,14 @@ fn create_kill_on_close_job(state: &SharedBackendState) -> winapi::shared::ntdef
 }
 
 #[cfg(target_os = "windows")]
-fn assign_child_to_job(state: &SharedBackendState, child: &Child, job: winapi::shared::ntdef::HANDLE) {
+fn assign_child_to_job(
+    state: &SharedBackendState,
+    child: &Child,
+    job: winapi::shared::ntdef::HANDLE,
+) {
+    use winapi::um::handleapi::INVALID_HANDLE_VALUE;
     use winapi::um::processthreadsapi::OpenProcess;
     use winapi::um::winnt::{PROCESS_SET_QUOTA, PROCESS_TERMINATE};
-    use winapi::um::handleapi::INVALID_HANDLE_VALUE;
 
     if job.is_null() {
         return;
@@ -227,7 +295,10 @@ fn assign_child_to_job(state: &SharedBackendState, child: &Child, job: winapi::s
         if ok == 0 {
             push_log(
                 state,
-                format!("[backend] WARN: AssignProcessToJobObject(pid={}) failed", child.id()),
+                format!(
+                    "[backend] WARN: AssignProcessToJobObject(pid={}) failed",
+                    child.id()
+                ),
             );
         } else {
             push_log(
@@ -238,13 +309,9 @@ fn assign_child_to_job(state: &SharedBackendState, child: &Child, job: winapi::s
     }
 }
 
-fn probe_backend_health(port: u16) -> Result<bool, String> {
-    let url = format!("http://127.0.0.1:{}/health", port);
-    match reqwest::blocking::get(&url) {
-        Ok(response) => Ok(response.status().is_success()),
-        Err(err) => Err(err.to_string()),
-    }
-}
+// ---------------------------------------------------------------------------
+// Backend lifecycle
+// ---------------------------------------------------------------------------
 
 fn sync_child_state(state: &SharedBackendState) {
     let mut locked = state.lock().unwrap();
@@ -477,6 +544,10 @@ impl Drop for BackendState {
     }
 }
 
+// ---------------------------------------------------------------------------
+// Tauri commands
+// ---------------------------------------------------------------------------
+
 #[tauri::command]
 fn start_backend(state: tauri::State<'_, SharedBackendState>) -> Result<String, String> {
     start_backend_internal(state.inner())
@@ -532,7 +603,10 @@ fn get_backend_status(
         (
             "running",
             if has_child {
-                Some(format!("Desktop 已启动本地后端，监听 127.0.0.1:{}", port))
+                Some(format!(
+                    "Desktop 已启动本地后端，监听 127.0.0.1:{}",
+                    port
+                ))
             } else {
                 Some(format!("端口 {} 上已有健康后端服务", port))
             },
@@ -579,8 +653,15 @@ fn get_backend_status(
     }))
 }
 
+// ---------------------------------------------------------------------------
+// Entry point
+// ---------------------------------------------------------------------------
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
+    slog("=== process start ===");
+
+    slog("init: creating backend state");
     let backend_state = Arc::new(Mutex::new(BackendState {
         child: None,
         port: 8010,
@@ -595,34 +676,36 @@ pub fn run() {
 
     #[cfg(target_os = "windows")]
     {
+        slog("init: creating Windows Job Object");
         let job = create_kill_on_close_job(&backend_state);
         if let Ok(mut locked) = backend_state.lock() {
             locked.job = RawHandle(job);
         }
     }
 
-    if desktop_config_has_api_key() {
-        match start_backend_internal(&backend_state) {
-            Ok(message) => push_log(&backend_state, format!("[auto-start] {}", message)),
-            Err(err) => push_log(&backend_state, format!("[auto-start] {}", err)),
-        }
-    } else {
-        push_log(
-            &backend_state,
-            "[auto-start] skipped because no desktop API key configuration was found",
-        );
-    }
-
+    slog("init: building tauri app");
     let state_for_events = backend_state.clone();
+
     tauri::Builder::default()
         .plugin(tauri_plugin_shell::init())
         .plugin(tauri_plugin_process::init())
-        .manage(backend_state)
-        .setup(|app| {
+        .manage(backend_state.clone())
+        .setup(move |app| {
+            slog("setup: entered");
+
+            // --- 1. List all window labels from config ---
+            let labels: Vec<String> = app.webview_windows().keys().cloned().collect();
+            slog(&format!("setup: webview_windows() labels = {:?}", labels));
+
+            // --- 2. Get or create the main window ---
             let main_window = match app.get_webview_window("main") {
-                Some(win) => win,
+                Some(win) => {
+                    slog("setup: get_webview_window('main') = Some");
+                    win
+                }
                 None => {
-                    tauri::WebviewWindowBuilder::new(
+                    slog("setup: get_webview_window('main') = None, creating manually");
+                    let win = tauri::WebviewWindowBuilder::new(
                         app,
                         "main",
                         tauri::WebviewUrl::App("index.html".into()),
@@ -631,18 +714,78 @@ pub fn run() {
                     .inner_size(1200.0, 800.0)
                     .resizable(true)
                     .visible(true)
-                    .build()
-                    .map_err(|e| e.to_string())?
+                    .build();
+                    match win {
+                        Ok(w) => {
+                            slog("setup: manual window build succeeded");
+                            w
+                        }
+                        Err(e) => {
+                            let msg = format!("setup: FATAL - window build failed: {}", e);
+                            slog(&msg);
+                            return Err(Box::new(std::io::Error::new(
+                                std::io::ErrorKind::Other,
+                                msg,
+                            )));
+                        }
+                    }
                 }
             };
-            let _ = main_window.show();
-            let _ = main_window.set_focus();
+
+            // --- 3. Show and focus ---
+            let show_result = main_window.show();
+            slog(&format!("setup: main_window.show() = {:?}", show_result));
+
+            let focus_result = main_window.set_focus();
+            slog(&format!(
+                "setup: main_window.set_focus() = {:?}",
+                focus_result
+            ));
+
+            // --- 4. Start backend in background thread (non-blocking) ---
+            let bg_state = backend_state.clone();
+            std::thread::spawn(move || {
+                slog("bg-thread: starting backend");
+                if desktop_config_has_api_key() {
+                    slog("bg-thread: API key found, starting backend");
+                    match start_backend_internal(&bg_state) {
+                        Ok(msg) => {
+                            slog(&format!("bg-thread: backend started: {}", msg));
+                            push_log(&bg_state, format!("[auto-start] {}", msg));
+                        }
+                        Err(err) => {
+                            slog(&format!("bg-thread: backend start failed: {}", err));
+                            push_log(&bg_state, format!("[auto-start] {}", err));
+                        }
+                    }
+                } else {
+                    slog("bg-thread: no API key, skipping backend start");
+                    push_log(
+                        &bg_state,
+                        "[auto-start] skipped because no desktop API key configuration was found",
+                    );
+                }
+            });
+
+            slog("setup: Ok(())");
             Ok(())
         })
         .on_window_event(move |window, event| {
             let lifecycle_event = match event {
-                tauri::WindowEvent::CloseRequested { .. } => WindowLifecycleEvent::CloseRequested,
-                tauri::WindowEvent::Destroyed => WindowLifecycleEvent::Destroyed,
+                tauri::WindowEvent::CloseRequested { .. } => {
+                    slog(&format!(
+                        "on_window_event: CloseRequested on '{}'",
+                        window.label()
+                    ));
+                    WindowLifecycleEvent::CloseRequested
+                }
+                tauri::WindowEvent::Destroyed => {
+                    slog(&format!(
+                        "on_window_event: Destroyed on '{}'",
+                        window.label()
+                    ));
+                    WindowLifecycleEvent::Destroyed
+                }
                 _ => WindowLifecycleEvent::Other,
             };
 
@@ -652,6 +795,7 @@ pub fn run() {
                         &state_for_events,
                         "main window close requested; exiting app",
                     );
+                    slog("on_window_event: calling app.exit(0)");
                     window.app_handle().exit(0);
                 }
                 WindowCloseBehavior::CleanupBackendOnly => {
@@ -671,7 +815,13 @@ pub fn run() {
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");
+
+    slog("=== run() returned (process exiting) ===");
 }
+
+// ---------------------------------------------------------------------------
+// Tests
+// ---------------------------------------------------------------------------
 
 #[cfg(test)]
 mod tests {

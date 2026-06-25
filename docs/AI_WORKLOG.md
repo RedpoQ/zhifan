@@ -2164,3 +2164,35 @@ Scope 可组合使用：
 - Risks / Follow-up:
   - `on_window_event` 的 `Destroyed` 回调中如果 `state` 的 Mutex 被长时间持有可能导致阻塞，但当前 `kill_backend` 使用 `take()` 快速返回，无风险
   - 如果未来有多个窗口，`on_window_event` 只注册在 main 窗口上，其他窗口关闭不会触发 cleanup，这是预期行为
+
+## 2026-06-25 — claude — fix(desktop): move backend startup to background thread, add startup logging
+
+- Executor: claude
+- Scope: `frontend`
+- Worktree: `D:\zhifan-wt\main-merge` (branch `main`)
+- Boundary:
+  - 只改 `frontend/src-tauri/src/lib.rs`
+  - 未修改 backend、未修改前端
+- Files changed:
+  - `frontend/src-tauri/src/lib.rs`
+- Behavior changed:
+  - 根因：`start_backend_internal` 在 `tauri::Builder::default()` 之前同步执行，包含 reqwest 阻塞网络调用和子进程启动，可能阻塞主线程导致 Tauri 窗口创建失败
+  - 将 backend 启动移入 `setup` 闭包中的后台线程（`std::thread::spawn`），不再阻塞窗口创建
+  - 添加 `slog()` 文件日志函数，写入 exe 同目录 `desktop-startup.log`，记录启动全流程
+  - 日志点：process start / setup entered / webview_windows labels / get_webview_window result / show() / set_focus() / setup Ok / bg-thread backend start
+  - `get_webview_window("main")` 失败时显式创建窗口并记录日志，仍失败则返回错误终止
+- Validation:
+  - `cargo test --lib` → 4 passed
+  - `npx tauri build --no-bundle` → passed (23.8 MB)
+  - `scripts/package_windows_portable.ps1` → passed
+  - Portable zip fresh extract 测试：
+    - `MainWindowHandle = 4719202`（非零）✅
+    - `MainWindowTitle = 知返` ✅
+    - `/api/version` 指向 `manual-close-test\portable-clean` ✅
+    - 8010 Listen ✅
+    - force-kill 后 8010 FREE、无 orphan ✅
+    - `desktop-startup.log` 完整记录启动链路 ✅
+- Risks / Follow-up:
+  - `slog()` 使用 chrono_stamp 简化实现（无 chrono crate 依赖），时间精度到毫秒，足够诊断用
+  - `desktop-startup.log` 未加入 `.gitignore`，后续可加
+  - `Responding = False` 是 Tauri/WebView2 已知行为，不影响窗口可见性和功能
