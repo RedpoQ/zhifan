@@ -85,5 +85,5 @@
 - 不要把“存在相关代码”误判为“产品已经接入”
 - 文档页、学习页、未掌握点页都必须先确认 `documentId` 上下文
 - 优先保证训练主路径，不要把自由问答重新做成首页
-- 不允许回到旧路径 `C:\Users\20634\Documents\知返\repo` 工作
+- 不允许回到旧路径 `<legacy-repo>` 工作
 - 如改动阶段边界，必须同步更新 `README.md`、`docs/PRD.md`、`docs/DEV_PLAN.md`、`docs/CHANGELOG_DEV.md`

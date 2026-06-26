@@ -19,7 +19,7 @@
 
 - 所有 agent 开始工作前必须确认当前真实项目路径是 `D:\zhifan`
 - 所有 agent 开始工作前必须执行 `Get-Location` 和 `git status`
-- 不允许在旧路径 `C:\Users\20634\Documents\知返\repo` 工作
+- 不允许在旧路径 `<legacy-repo>` 工作
 - 修改代码前必须明确任务边界
 - 每次工作必须标注执行者：`codex` / `claude` / `mimo` / `human`
 - 每次工作必须标注修改范围：`docs` / `frontend` / `backend` / `tests` / `config` / `design`

@@ -135,6 +135,7 @@ fn python_candidates(backend_dir: &Path) -> Vec<PathBuf> {
         candidates.push(path);
     }
 
+    candidates.push(backend_dir.join(".portable-python").join("python.exe"));
     candidates.push(backend_dir.join(".venv").join("Scripts").join("python.exe"));
     candidates.push(backend_dir.join(".venv").join("bin").join("python"));
     candidates.push(PathBuf::from("python"));
@@ -359,7 +360,8 @@ fn spawn_backend(state: &SharedBackendState, port: u16) -> Result<Child, String>
 
     let python_exe = resolve_python_path(&backend_dir).ok_or_else(|| {
         let message = format!(
-            "Python executable not found. Expected {} or set ZHIFAN_PYTHON_PATH.",
+            "Python executable not found. Expected {} or {} or set ZHIFAN_PYTHON_PATH.",
+            backend_dir.join(".portable-python").join("python.exe").display(),
             backend_dir.join(".venv").display()
         );
         push_log(state, format!("[backend] ERROR: {}", message));
@@ -876,6 +878,16 @@ mod tests {
         cleanup_backend(&state, "second call");
         let locked = state.lock().unwrap();
         assert!(locked.child.is_none());
+    }
+
+    #[test]
+    fn portable_python_runtime_is_preferred_when_present() {
+        let candidates = python_candidates(Path::new("C:/repo/backend"));
+
+        assert_eq!(
+            candidates.first(),
+            Some(&PathBuf::from("C:/repo/backend/.portable-python/python.exe"))
+        );
     }
 
     #[cfg(target_os = "windows")]

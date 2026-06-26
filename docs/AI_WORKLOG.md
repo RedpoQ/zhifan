@@ -32,6 +32,54 @@ Scope 可组合使用：
 - `config`
 - `design`
 
+## 2026-06-26 — codex — docs/frontend/tests/config: remove public release local-path leakage
+
+- Executor: codex
+- Scope: `docs`, `frontend`, `tests`, `config`
+- Worktree: `D:\zhifan` (branch `main`)
+- Boundary:
+  - 只修公开前隐私/发布卫生 blocker
+  - 未改 UI、未加新功能、未改 tag、未 push、未创建 GitHub Release
+  - 允许修改文档、Tauri 启动器 Python 选择、portable 打包脚本
+- Files changed:
+  - `AGENTS.md`
+  - `docs/HANDOFF.md`
+  - `docs/AI_WORKLOG.md`
+  - `docs/CHANGELOG_DEV.md`
+  - `docs/superpowers/plans/2026-06-26-public-alpha-path-hygiene.md`
+  - `frontend/src-tauri/src/lib.rs`
+  - `scripts/package_windows_portable.ps1`
+  - `scripts/portable_python_runtime.py`
+  - `backend/tests/test_portable_python_runtime.py`
+- Behavior changed:
+  - 公开文档中的 `<worktree-root>` / `<release-dir>` / `<sample-docx>` 占位符替换了真实本机 worktree、release 目录和个人 DOCX 文件名
+  - `frontend/src-tauri/src/lib.rs` 现在优先使用 `backend/.portable-python/python.exe`，portable 包不再依赖开发机 `.venv`
+  - `scripts/package_windows_portable.ps1` 不再硬编码 `<release-dir>`；默认从仓库父目录推导 release 目录
+  - portable 打包不再复制 `backend/.venv`，改为通过 `scripts/portable_python_runtime.py` 基于本机 Python + venv site-packages 生成干净的 `backend/.portable-python`
+  - portable 打包阶段会剥离 editable install 元数据、`direct_url.json`、`backend/tests`、`backend/scripts`、`backend/README.md`、`backend/pyproject.toml`
+- Validation:
+  - `Get-Location` → `D:\zhifan`
+  - `git status -sb` → 实际并非 clean；存在用户侧未提交 portable-runtime 相关改动，按最小边界接续修复
+  - `.\backend\.venv\Scripts\python.exe -m pytest backend/tests/test_portable_python_runtime.py -q` → 先因缺少 `scripts/portable_python_runtime.py` 失败，补实现后通过；追加 base `site-packages` 冲突回归后再次先失败再通过
+  - `cd frontend/src-tauri && cargo test portable_python_runtime_is_preferred_when_present --lib` → 先失败，补 `backend/.portable-python/python.exe` 优先级后通过
+  - `cd frontend/src-tauri && cargo test --lib` → `6 passed`
+  - `cd frontend && npm install` → installed, `0 vulnerabilities`
+  - `cd frontend && npm run lint` → passed
+  - `cd frontend && npm run build` → passed
+  - `cd frontend && npx tauri build --no-bundle` → passed
+  - `.\scripts\package_windows_portable.ps1` → passed
+  - `.\scripts\package_windows_portable.ps1 -SkipBuild` → passed，重打最终 portable zip
+  - `Get-FileHash <release-dir>\v0.1-alpha\zhifan-v0.1-alpha-windows-x64-portable.zip -Algorithm SHA256` → `3934AA3464C115B99F322A86AE636E4DA3C5B06BDFD6C297A554AF887A12C7AA`
+  - fresh unzip 启动 `<release-dir>\v0.1-alpha\manual-close-test\portable-clean\zhifan-desktop.exe` → `MainWindowHandle = 6818504`, `MainWindowTitle = 知返`, `Responding = True`
+  - `Invoke-RestMethod http://127.0.0.1:8010/api/version` → `appModulePath` / `backendCwd` / `databasePath` 全部指向 `manual-close-test\portable-clean`
+  - 正常关闭主窗口后 `netstat -ano | Select-String ':8010'` → 仅剩 `TIME_WAIT`，无 `LISTEN`，无残留 portable `zhifan-desktop/python/uvicorn`
+  - zip 解压扫描 → 无 `.env`、无 `direct_url.json`、无 `__editable__`、无 `desktop-startup.log`、无 `source.*`、无 `node_modules`、无 `target`、无 `__pycache__`、无 sqlite 数据库
+  - zip 文本路径扫描 → 不再命中本机用户目录、repo/worktree/release 绝对路径或真实个人 DOCX 文件名
+  - 源码路径扫描（排除 `.git/node_modules/target/dist/.venv/tmp`）→ 不再命中本机用户目录、worktree/release 绝对路径或真实个人 DOCX 文件名
+- Risks / Follow-up:
+  - portable 包仍包含 Python/SQLite 运行时库文件，这是运行依赖，不是预置用户数据库
+  - 是否继续处理 Git 历史中的旧路径记录，需要单独的 history rewrite 决策；本轮未做
+
 ## 2026-06-24 — codex — fix: migrate docx reprocess runtime patch into clean release worktree
 
 - Scope: `backend`, `frontend`, `tests`, `config`, `docs`
@@ -66,7 +114,7 @@ Scope 可组合使用：
 - Validation:
   - `Get-Location` → `D:\zhifan`
   - `git status --short --branch` in `D:\zhifan` → dirty source worktree confirmed; no release commit performed there
-  - `git status -sb` in `D:\zhifan-wt\main-merge` before edits → clean `main` on `8eb8ce5`
+  - `git status -sb` in `<worktree-root>\main-merge` before edits → clean `main` on `8eb8ce5`
   - `D:\zhifan\backend\.venv\Scripts\python.exe -m pytest backend/tests/test_documents_upload_api.py backend/tests/test_document_reprocess_api.py backend/tests/test_version_api.py -q` → passed
   - full backend/frontend/tauri/runtime verification pending below this entry until this release pass is complete
 - Risks / Follow-up:
@@ -88,17 +136,17 @@ Scope 可组合使用：
   - `docs/CHANGELOG_DEV.md`
   - `docs/AI_WORKLOG.md`
 - Validation:
-  - `Get-Location` in `D:\zhifan-wt\main-merge` → `D:\zhifan-wt\main-merge`
+  - `Get-Location` in `<worktree-root>\main-merge` → `<worktree-root>\main-merge`
   - `git status -sb` before edits → `main...origin/main [ahead 6]`
   - `cd frontend && npm run lint` → passed
   - `cd frontend && npm run build` → passed
   - `cd frontend/src-tauri && cargo test --lib` → `5 passed`
   - `cd frontend && npx tauri build --no-bundle` → passed
-  - `cd D:\zhifan-wt\main-merge && .\scripts\package_windows_portable.ps1` → passed
-  - fresh portable launch from `D:\zhifan-release\v0.1-alpha\manual-close-test\portable-clean\zhifan-desktop.exe` after clean unzip → `MainWindowHandle = 32575654`, `MainWindowTitle = 知返`, `Responding = True`
-  - `Invoke-RestMethod http://127.0.0.1:8010/api/version` in fresh portable run → `backendCwd = D:\zhifan-release\v0.1-alpha\manual-close-test\portable-clean\backend`, `databasePath = D:\zhifan-release\v0.1-alpha\manual-close-test\portable-clean\data\index\zhifan.sqlite3`
+  - `cd <worktree-root>\main-merge && .\scripts\package_windows_portable.ps1` → passed
+  - fresh portable launch from `<release-dir>\v0.1-alpha\manual-close-test\portable-clean\zhifan-desktop.exe` after clean unzip → `MainWindowHandle = 32575654`, `MainWindowTitle = 知返`, `Responding = True`
+  - `Invoke-RestMethod http://127.0.0.1:8010/api/version` in fresh portable run → `backendCwd = <release-dir>\v0.1-alpha\manual-close-test\portable-clean\backend`, `databasePath = <release-dir>\v0.1-alpha\manual-close-test\portable-clean\data\index\zhifan.sqlite3`
   - desktop screenshot after startup showed the app on `资料中心`, not stuck on the launcher preparing state
-  - uploaded `C:\Users\20634\Desktop\计算机视觉与模式识别B_期末复习提纲.docx` in the fresh portable app; `GET /api/documents` returned ready documents with title `计算机视觉与模式识别B_期末复习提纲`
+  - uploaded `<sample-docx>` in the fresh portable app; `GET /api/documents` returned ready documents with title `sample DOCX title`
   - `POST /api/documents/doc_9f42cfe4e47c45ff90203a2574a68d76/generate-learning-units` and the learning map UI both showed semantic titles such as `2.3 数组操作基础`, `3.4 轮廓处理`, `5.1 机器学习基本概念`, `6.1 感知机与神经网络`, `6.5 正则化与优化技术`, `7.2 LBPH人脸识别（重点）`, `8.2 人脸检测与识别系统`, `十、易混淆概念对照表`
   - `CloseMainWindow()` on the portable app followed by a 3s wait → no `8010 Listen`, no remaining `zhifan-desktop` or portable `python/uvicorn`
   - restart portable app, confirm `8010 Listen`, then `Stop-Process -Force` on `zhifan-desktop` followed by a 3s wait → no `8010 Listen`, no remaining portable `python/uvicorn`
@@ -952,7 +1000,7 @@ Scope 可组合使用：
 - Docs updated:
   - appended this worklog record
 - Validation:
-  - ran `cd D:\zhifan-wt\import\backend && D:\zhifan\backend\.venv\Scripts\python.exe -m pytest` → `185 passed, 3 warnings`
+  - ran `cd <worktree-root>\import\backend && D:\zhifan\backend\.venv\Scripts\python.exe -m pytest` → `185 passed, 3 warnings`
   - all 6 existing PDF parser tests pass
   - all 14 new document_parsers tests pass (Markdown parser + get_parser registry)
   - all 9 upload API tests pass (updated monkeypatch targets)
@@ -975,7 +1023,7 @@ Scope 可组合使用：
 - Docs updated:
   - appended this worklog entry
 - Validation:
-  - ran `cd D:\zhifan-wt\import\backend && D:\zhifan\backend\.venv\Scripts\python.exe -m pytest` → `190 passed, 3 warnings`
+  - ran `cd <worktree-root>\import\backend && D:\zhifan\backend\.venv\Scripts\python.exe -m pytest` → `190 passed, 3 warnings`
   - `test_upload_md_end_to_end`: uploads real .md → 200, Document created, chunks contain heading + paragraph + list text
   - `test_upload_markdown_ext_end_to_end`: uploads real .markdown → 200, Document created, chunks contain expected text
   - `test_upload_unsupported_docx_returns_400` (pre-existing): still passes
@@ -997,7 +1045,7 @@ Scope 可组合使用：
 - Docs updated:
   - appended this worklog entry
 - Validation:
-  - ran `cd D:\zhifan-wt\import\backend && D:\zhifan\backend\.venv\Scripts\python.exe -m pytest` → `202 passed, 3 warnings`
+  - ran `cd <worktree-root>\import\backend && D:\zhifan\backend\.venv\Scripts\python.exe -m pytest` → `202 passed, 3 warnings`
   - `test_upload_pptx_end_to_end`: uploads real .pptx (text slide + table slide) → 200, Document created, chunks contain slide title, slide text, table header, table cell text
   - `test_upload_unsupported_ppt_returns_400`: .ppt still rejected with UNSUPPORTED_FILE_TYPE
   - `test_upload_md_end_to_end` / `test_upload_markdown_ext_end_to_end` (regression): still pass
@@ -1028,7 +1076,7 @@ Scope 可组合使用：
 - Docs updated:
   - README.md, docs/PRD.md, docs/DECISIONS.md, docs/AI_WORKLOG.md
 - Validation:
-  - `cd D:\zhifan-wt\import\backend && D:\zhifan\backend\.venv\Scripts\python.exe -m pytest` → `203 passed, 3 warnings`
+  - `cd <worktree-root>\import\backend && D:\zhifan\backend\.venv\Scripts\python.exe -m pytest` → `203 passed, 3 warnings`
   - `test_strips_code_block_fences_preserves_content`: 验证 ```python\nprint('hello')\n``` → 代码文本保留，围栏去除
   - `test_preserves_multiline_code_block_content`: 验证多行代码块内容完整保留
   - `test_upload_unsupported_ppt_returns_400`: 验证 .ppt 返回 400 / UNSUPPORTED_FILE_TYPE，message 包含"pptx"和"旧版"/"转换"
@@ -1089,8 +1137,8 @@ Scope 可组合使用：
 - Docs updated:
   - appended this worklog entry
 - Validation:
-  - ran `cd D:\zhifan-wt\frontend\frontend && npm install` → installed
-  - ran `cd D:\zhifan-wt\frontend\frontend && npm run build` → passed (tsc + vite)
+  - ran `cd <worktree-root>\frontend\frontend && npm install` → installed
+  - ran `cd <worktree-root>\frontend\frontend && npm run build` → passed (tsc + vite)
   - no backend/API contract changes made
   - `.ppt` is explicitly rejected with conversion guidance
 - Risks / Follow-up:
@@ -1116,10 +1164,10 @@ Scope 可组合使用：
   - appended this worklog entry
   - appended TASK 063 in `docs/CHANGELOG_DEV.md`
 - Validation:
-  - ran `Get-Location` → `D:\zhifan-wt\llm`
+  - ran `Get-Location` → `<worktree-root>\llm`
   - ran `git status --short` → clean before edits
-  - ran `cd D:\zhifan-wt\llm\backend && D:\zhifan\backend\.venv\Scripts\python.exe -m pytest tests/test_llm_client.py tests/test_question_answering.py tests/test_documents_ask_api.py` → `56 passed, 3 warnings`
-  - pending: `cd D:\zhifan-wt\llm\backend && D:\zhifan\backend\.venv\Scripts\python.exe -m pytest`
+  - ran `cd <worktree-root>\llm\backend && D:\zhifan\backend\.venv\Scripts\python.exe -m pytest tests/test_llm_client.py tests/test_question_answering.py tests/test_documents_ask_api.py` → `56 passed, 3 warnings`
+  - pending: `cd <worktree-root>\llm\backend && D:\zhifan\backend\.venv\Scripts\python.exe -m pytest`
 - Risks / Follow-up:
   - this round intentionally does not introduce any new LLM generation service or change `/ask` response structure
   - if later phases move `DeepSeekClient.from_env()` behind retrieval/no-context short-circuiting, API tests should be updated to reflect that behavior change explicitly
@@ -1138,13 +1186,13 @@ Scope 可组合使用：
   - appended this worklog entry
   - appended TASK 064 in `docs/CHANGELOG_DEV.md`
 - Validation:
-  - ran `Get-Location` → `D:\zhifan-wt\llm`
+  - ran `Get-Location` → `<worktree-root>\llm`
   - ran `git branch --show-current` → `feat/llm-learning-generation`
   - ran `git status --short`
   - ran `git diff --stat`
-  - ran `cd D:\zhifan-wt\llm\backend && D:\zhifan\backend\.venv\Scripts\python.exe -m pytest tests/test_cors.py -q` → `3 passed, 3 warnings`
-  - ran `cd D:\zhifan-wt\llm\backend && D:\zhifan\backend\.venv\Scripts\python.exe -m pytest tests/test_llm_client.py tests/test_question_answering.py tests/test_documents_ask_api.py -q` → `56 passed, 3 warnings`
-  - ran `cd D:\zhifan-wt\llm\backend && D:\zhifan\backend\.venv\Scripts\python.exe -m pytest` → `211 passed, 3 warnings`
+  - ran `cd <worktree-root>\llm\backend && D:\zhifan\backend\.venv\Scripts\python.exe -m pytest tests/test_cors.py -q` → `3 passed, 3 warnings`
+  - ran `cd <worktree-root>\llm\backend && D:\zhifan\backend\.venv\Scripts\python.exe -m pytest tests/test_llm_client.py tests/test_question_answering.py tests/test_documents_ask_api.py -q` → `56 passed, 3 warnings`
+  - ran `cd <worktree-root>\llm\backend && D:\zhifan\backend\.venv\Scripts\python.exe -m pytest` → `211 passed, 3 warnings`
 - Risks / Follow-up:
   - the original failure root cause was confirmed as test isolation, not a bad CORS allowlist
   - if later someone wants CORS coverage specifically on `/api/documents`, that test should initialize the DB schema explicitly instead of relying on implicit startup state
@@ -1166,12 +1214,12 @@ Scope 可组合使用：
   - appended this worklog entry
   - appended TASK 065 in `docs/CHANGELOG_DEV.md`
 - Validation:
-  - ran `Get-Location` → `D:\zhifan-wt\llm`
+  - ran `Get-Location` → `<worktree-root>\llm`
   - ran `git branch --show-current` → `feat/llm-learning-generation`
   - ran `git status --short` → clean before edits
-  - ran `cd D:\zhifan-wt\llm\backend && D:\zhifan\backend\.venv\Scripts\python.exe -m pytest tests/test_question_llm_service.py -q` → `17 passed`
-  - ran `cd D:\zhifan-wt\llm\backend && D:\zhifan\backend\.venv\Scripts\python.exe -m pytest tests/test_llm_client.py tests/test_question_answering.py tests/test_documents_ask_api.py -q` → `56 passed, 3 warnings`
-  - ran `cd D:\zhifan-wt\llm\backend && D:\zhifan\backend\.venv\Scripts\python.exe -m pytest` → `228 passed, 3 warnings`
+  - ran `cd <worktree-root>\llm\backend && D:\zhifan\backend\.venv\Scripts\python.exe -m pytest tests/test_question_llm_service.py -q` → `17 passed`
+  - ran `cd <worktree-root>\llm\backend && D:\zhifan\backend\.venv\Scripts\python.exe -m pytest tests/test_llm_client.py tests/test_question_answering.py tests/test_documents_ask_api.py -q` → `56 passed, 3 warnings`
+  - ran `cd <worktree-root>\llm\backend && D:\zhifan\backend\.venv\Scripts\python.exe -m pytest` → `228 passed, 3 warnings`
 - Risks / Follow-up:
   - this round is intentionally service-level only; no API wiring or DB persistence path has been added
   - later integration should keep the current rule-based question generation as the safe fallback instead of replacing it outright
@@ -1208,14 +1256,14 @@ Scope 可组合使用：
   - appended this worklog entry
   - appended TASK 066 in `docs/CHANGELOG_DEV.md`
 - Validation:
-  - ran `Get-Location` → `D:\zhifan-wt\llm`
+  - ran `Get-Location` → `<worktree-root>\llm`
   - ran `git branch --show-current` → `feat/llm-learning-generation`
   - ran `git status --short` → clean before edits
-  - ran `cd D:\zhifan-wt\llm\backend && D:\zhifan\backend\.venv\Scripts\python.exe -m pytest tests/test_question_types.py tests/test_question_llm_service.py -q` → `27 passed`
-  - ran `cd D:\zhifan-wt\llm\backend && D:\zhifan\backend\.venv\Scripts\python.exe -m pytest` → `238 passed, 3 warnings`
-  - ran `cd D:\zhifan-wt\llm\frontend && npm install` → installed frontend dependencies needed for local `tsc` / `eslint`
-  - ran `cd D:\zhifan-wt\llm\frontend && npm run build` → passed
-  - ran `cd D:\zhifan-wt\llm\frontend && npm run lint` → passed
+  - ran `cd <worktree-root>\llm\backend && D:\zhifan\backend\.venv\Scripts\python.exe -m pytest tests/test_question_types.py tests/test_question_llm_service.py -q` → `27 passed`
+  - ran `cd <worktree-root>\llm\backend && D:\zhifan\backend\.venv\Scripts\python.exe -m pytest` → `238 passed, 3 warnings`
+  - ran `cd <worktree-root>\llm\frontend && npm install` → installed frontend dependencies needed for local `tsc` / `eslint`
+  - ran `cd <worktree-root>\llm\frontend && npm run build` → passed
+  - ran `cd <worktree-root>\llm\frontend && npm run lint` → passed
 - Risks / Follow-up:
   - this round intentionally does not wire `QuestionLLMService` into the rule-based question generation path
   - no DB schema, API contract, or dependency changes were introduced
@@ -1240,10 +1288,10 @@ Scope 可组合使用：
   - appended this worklog entry
   - appended TASK 067 in `docs/CHANGELOG_DEV.md`
 - Validation:
-  - ran `cd D:\zhifan-wt\llm\backend && D:\zhifan\backend\.venv\Scripts\python.exe -m pytest tests/test_question_types.py tests/test_question_llm_service.py -q` → `27 passed`
-  - ran `cd D:\zhifan-wt\llm\backend && D:\zhifan\backend\.venv\Scripts\python.exe -m pytest tests/test_question_service.py -q` → `6 passed`
-  - ran `cd D:\zhifan-wt\llm\backend && D:\zhifan\backend\.venv\Scripts\python.exe -m pytest -k "question or learning" -q` → passed with warnings summary
-  - ran `cd D:\zhifan-wt\llm\backend && D:\zhifan\backend\.venv\Scripts\python.exe -m pytest` → `243 passed, 3 warnings`
+  - ran `cd <worktree-root>\llm\backend && D:\zhifan\backend\.venv\Scripts\python.exe -m pytest tests/test_question_types.py tests/test_question_llm_service.py -q` → `27 passed`
+  - ran `cd <worktree-root>\llm\backend && D:\zhifan\backend\.venv\Scripts\python.exe -m pytest tests/test_question_service.py -q` → `6 passed`
+  - ran `cd <worktree-root>\llm\backend && D:\zhifan\backend\.venv\Scripts\python.exe -m pytest -k "question or learning" -q` → passed with warnings summary
+  - ran `cd <worktree-root>\llm\backend && D:\zhifan\backend\.venv\Scripts\python.exe -m pytest` → `243 passed, 3 warnings`
 - Risks / Follow-up:
   - this round intentionally does not wire `QuestionLLMService` into the rule-based generation path
   - no DB schema, API contract, dependency, or frontend changes were introduced
@@ -1266,9 +1314,9 @@ Scope 可组合使用：
   - appended this worklog entry
   - appended TASK 068 in `docs/CHANGELOG_DEV.md`
 - Validation:
-  - ran `cd D:\zhifan-wt\llm\backend && D:\zhifan\backend\.venv\Scripts\python.exe -m pytest tests/test_question_types.py -q` → `8 passed`
-  - ran `cd D:\zhifan-wt\llm\backend && D:\zhifan\backend\.venv\Scripts\python.exe -m pytest tests/test_question_service.py tests/test_questions_api.py -q` → `19 passed` with warnings summary
-  - ran `cd D:\zhifan-wt\llm\backend && D:\zhifan\backend\.venv\Scripts\python.exe -m pytest` → `247 passed, 3 warnings`
+  - ran `cd <worktree-root>\llm\backend && D:\zhifan\backend\.venv\Scripts\python.exe -m pytest tests/test_question_types.py -q` → `8 passed`
+  - ran `cd <worktree-root>\llm\backend && D:\zhifan\backend\.venv\Scripts\python.exe -m pytest tests/test_question_service.py tests/test_questions_api.py -q` → `19 passed` with warnings summary
+  - ran `cd <worktree-root>\llm\backend && D:\zhifan\backend\.venv\Scripts\python.exe -m pytest` → `247 passed, 3 warnings`
 - Risks / Follow-up:
   - this round intentionally does not touch `QuestionLLMService` wiring
   - no DB schema, API contract, frontend, or dependency changes were introduced
@@ -1294,9 +1342,9 @@ Scope 可组合使用：
   - appended this worklog entry
   - appended TASK 069 in `docs/CHANGELOG_DEV.md`
 - Validation:
-  - ran `cd D:\zhifan-wt\llm\backend && D:\zhifan\backend\.venv\Scripts\python.exe -m pytest tests/test_question_llm_service.py -q` → `19 passed`
-  - ran `cd D:\zhifan-wt\llm\backend && D:\zhifan\backend\.venv\Scripts\python.exe -m pytest tests/test_question_service.py tests/test_questions_api.py -q` → `31 passed` with warnings summary
-  - ran `cd D:\zhifan-wt\llm\backend && D:\zhifan\backend\.venv\Scripts\python.exe -m pytest` → `259 passed, 3 warnings`
+  - ran `cd <worktree-root>\llm\backend && D:\zhifan\backend\.venv\Scripts\python.exe -m pytest tests/test_question_llm_service.py -q` → `19 passed`
+  - ran `cd <worktree-root>\llm\backend && D:\zhifan\backend\.venv\Scripts\python.exe -m pytest tests/test_question_service.py tests/test_questions_api.py -q` → `31 passed` with warnings summary
+  - ran `cd <worktree-root>\llm\backend && D:\zhifan\backend\.venv\Scripts\python.exe -m pytest` → `259 passed, 3 warnings`
 - Risks / Follow-up:
   - this round intentionally keeps the rule-based generator as the fallback path instead of replacing it
   - no DB schema, API contract, frontend, or dependency changes were introduced
@@ -1329,8 +1377,8 @@ Scope 可组合使用：
   - appended this worklog entry
   - appended TASK 070 in `docs/CHANGELOG_DEV.md`
 - Validation:
-  - ran `cd D:\zhifan-wt\llm\backend && D:\zhifan\backend\.venv\Scripts\python.exe -m pytest tests/test_question_service.py tests/test_questions_api.py -q`
-  - ran `cd D:\zhifan-wt\llm\backend && D:\zhifan\backend\.venv\Scripts\python.exe -m pytest`
+  - ran `cd <worktree-root>\llm\backend && D:\zhifan\backend\.venv\Scripts\python.exe -m pytest tests/test_question_service.py tests/test_questions_api.py -q`
+  - ran `cd <worktree-root>\llm\backend && D:\zhifan\backend\.venv\Scripts\python.exe -m pytest`
 - Risks / Follow-up:
   - observability is internal only in this round and not yet persisted or exposed through any operational surface
   - no DB schema, API contract, frontend, or dependency changes were introduced
@@ -1361,9 +1409,9 @@ Scope 可组合使用：
   - appended this worklog entry
   - appended TASK 071 in `docs/CHANGELOG_DEV.md`
 - Validation:
-  - ran `cd D:\zhifan-wt\llm\backend && D:\zhifan\backend\.venv\Scripts\python.exe -m pytest tests/test_llm_client.py -q`
-  - ran `cd D:\zhifan-wt\llm\backend && D:\zhifan\backend\.venv\Scripts\python.exe -m pytest tests/test_question_llm_service.py tests/test_question_service.py tests/test_questions_api.py -q`
-  - ran `cd D:\zhifan-wt\llm\backend && D:\zhifan\backend\.venv\Scripts\python.exe -m pytest`
+  - ran `cd <worktree-root>\llm\backend && D:\zhifan\backend\.venv\Scripts\python.exe -m pytest tests/test_llm_client.py -q`
+  - ran `cd <worktree-root>\llm\backend && D:\zhifan\backend\.venv\Scripts\python.exe -m pytest tests/test_question_llm_service.py tests/test_question_service.py tests/test_questions_api.py -q`
+  - ran `cd <worktree-root>\llm\backend && D:\zhifan\backend\.venv\Scripts\python.exe -m pytest`
 - Risks / Follow-up:
   - this round only prepares backend env gating and does not add any user-facing settings surface
   - no DB schema, API contract, frontend, or dependency changes were introduced
@@ -1387,11 +1435,11 @@ Scope 可组合使用：
   - appended this worklog entry
   - appended TASK 072 in `docs/CHANGELOG_DEV.md`
 - Validation:
-  - ran `Get-Location` -> `D:\zhifan-wt\llm`
+  - ran `Get-Location` -> `<worktree-root>\llm`
   - ran `git branch --show-current` -> `feat/llm-learning-generation`
   - ran `git status --short` -> clean before edits
   - ran `D:\zhifan\backend\.venv\Scripts\python.exe -m py_compile backend/scripts/smoke_llm_question_generation.py` -> passed after rerun outside sandbox due sandbox pyc write permission
-  - ran `cd D:\zhifan-wt\llm\backend && D:\zhifan\backend\.venv\Scripts\python.exe -m pytest` -> `277 passed, 3 warnings`
+  - ran `cd <worktree-root>\llm\backend && D:\zhifan\backend\.venv\Scripts\python.exe -m pytest` -> `277 passed, 3 warnings`
   - ran key leak search -> only existing fake test placeholders / README sample were reported; no real key found
 - Risks / Follow-up:
   - real LLM smoke remains a local manual check only and must not be added to CI
@@ -1628,9 +1676,9 @@ Scope 可组合使用：
 - Docs updated:
   - appended this worklog entry
 - Validation:
-  - `cd D:\zhifan-wt\llm\backend && D:\zhifan\backend\.venv\Scripts\python.exe -m pytest` → 277 passed, 3 warnings
-  - `cd D:\zhifan-wt\llm\frontend && npm run lint` → passed
-  - `cd D:\zhifan-wt\llm\frontend && npm run build` → passed
+  - `cd <worktree-root>\llm\backend && D:\zhifan\backend\.venv\Scripts\python.exe -m pytest` → 277 passed, 3 warnings
+  - `cd <worktree-root>\llm\frontend && npm run lint` → passed
+  - `cd <worktree-root>\llm\frontend && npm run build` → passed
 - Risks / Follow-up:
   - "开始学习" now makes an API call to check learning units, which adds a brief delay
   - Browser verification needed to confirm visual changes
@@ -1656,9 +1704,9 @@ Scope 可组合使用：
 - Docs updated:
   - appended this worklog entry
 - Validation:
-  - `cd D:\zhifan-wt\llm\backend && D:\zhifan\backend\.venv\Scripts\python.exe -m pytest` → 277 passed, 3 warnings
-  - `cd D:\zhifan-wt\llm\frontend && npm run lint` → passed
-  - `cd D:\zhifan-wt\llm\frontend && npm run build` → passed
+  - `cd <worktree-root>\llm\backend && D:\zhifan\backend\.venv\Scripts\python.exe -m pytest` → 277 passed, 3 warnings
+  - `cd <worktree-root>\llm\frontend && npm run lint` → passed
+  - `cd <worktree-root>\llm\frontend && npm run build` → passed
 - Risks / Follow-up:
   - effectiveSelectedId is purely derived; selectedId state may hold a stale value when filter changes (harmless, re-activates when original filter is restored)
   - Recommend Codex 5.4 re-review
@@ -1680,9 +1728,9 @@ Scope 可组合使用：
 - Docs updated:
   - appended this worklog entry
 - Validation:
-  - `cd D:\zhifan-wt\llm\backend && D:\zhifan\backend\.venv\Scripts\python.exe -m pytest` → 277 passed, 3 warnings
-  - `cd D:\zhifan-wt\llm\frontend && npm run lint` → passed
-  - `cd D:\zhifan-wt\llm\frontend && npm run build` → passed
+  - `cd <worktree-root>\llm\backend && D:\zhifan\backend\.venv\Scripts\python.exe -m pytest` → 277 passed, 3 warnings
+  - `cd <worktree-root>\llm\frontend && npm run lint` → passed
+  - `cd <worktree-root>\llm\frontend && npm run build` → passed
 - Risks / Follow-up:
   - None identified; changes are UI-only, no data model or routing changes
 
@@ -1705,9 +1753,9 @@ Scope 可组合使用：
 - Docs updated:
   - appended this worklog entry
 - Validation:
-  - `cd D:\zhifan-wt\llm\backend && D:\zhifan\backend\.venv\Scripts\python.exe -m pytest` → 297 passed, 3 warnings
-  - `cd D:\zhifan-wt\llm\frontend && npm run lint` → passed
-  - `cd D:\zhifan-wt\llm\frontend && npm run build` → passed
+  - `cd <worktree-root>\llm\backend && D:\zhifan\backend\.venv\Scripts\python.exe -m pytest` → 297 passed, 3 warnings
+  - `cd <worktree-root>\llm\frontend && npm run lint` → passed
+  - `cd <worktree-root>\llm\frontend && npm run build` → passed
 - Risks / Follow-up:
   - 需要用户用真实 MiMo API key 运行 smoke test 验证
   - 如果 ZHIFAN_LLM_MAX_TOKENS=4000 仍然 finish_reason=length，需要设为 8000
@@ -1734,9 +1782,9 @@ Scope 可组合使用：
 - Docs updated:
   - appended this worklog entry
 - Validation:
-  - `cd D:\zhifan-wt\llm\backend && D:\zhifan\backend\.venv\Scripts\python.exe -m pytest` → 308 passed, 3 warnings
-  - `cd D:\zhifan-wt\llm\frontend && npm run lint` → passed
-  - `cd D:\zhifan-wt\llm\frontend && npm run build` → passed
+  - `cd <worktree-root>\llm\backend && D:\zhifan\backend\.venv\Scripts\python.exe -m pytest` → 308 passed, 3 warnings
+  - `cd <worktree-root>\llm\frontend && npm run lint` → passed
+  - `cd <worktree-root>\llm\frontend && npm run build` → passed
 - Risks / Follow-up:
   - 需要用真实 MiMo API key + ZHIFAN_LLM_MAX_COMPLETION_TOKENS=4096 + ZHIFAN_LLM_THINKING=disabled 验证 smoke test
   - 如果 MiMo 不接受 thinking 字段（HTTP 400），需要按错误信息调整
@@ -1760,9 +1808,9 @@ Scope 可组合使用：
 - Docs updated:
   - appended this worklog entry
 - Validation:
-  - `cd D:\zhifan-wt\llm\backend && D:\zhifan\backend\.venv\Scripts\python.exe -m pytest` → 308 passed, 3 warnings
-  - `cd D:\zhifan-wt\llm\frontend && npm run lint` → passed
-  - `cd D:\zhifan-wt\llm\frontend && npm run build` → passed
+  - `cd <worktree-root>\llm\backend && D:\zhifan\backend\.venv\Scripts\python.exe -m pytest` → 308 passed, 3 warnings
+  - `cd <worktree-root>\llm\frontend && npm run lint` → passed
+  - `cd <worktree-root>\llm\frontend && npm run build` → passed
 - Risks / Follow-up:
   - 需要用真实 MiMo smoke 验证
   - DeepSeek 默认行为不受影响（不设 max_completion_tokens 时仍用 max_tokens）
@@ -1791,9 +1839,9 @@ Scope 可组合使用：
 - Docs updated:
   - appended this worklog entry
 - Validation:
-  - `cd D:\zhifan-wt\llm\backend && D:\zhifan\backend\.venv\Scripts\python.exe -m pytest` → 323 passed, 3 warnings
-  - `cd D:\zhifan-wt\llm\frontend && npm run lint` → passed
-  - `cd D:\zhifan-wt\llm\frontend && npm run build` → passed
+  - `cd <worktree-root>\llm\backend && D:\zhifan\backend\.venv\Scripts\python.exe -m pytest` → 323 passed, 3 warnings
+  - `cd <worktree-root>\llm\frontend && npm run lint` → passed
+  - `cd <worktree-root>\llm\frontend && npm run build` → passed
 - Risks / Follow-up:
   - 需要用真实 MiMo smoke 验证，建议开启 ZHIFAN_LLM_DEBUG_PAYLOAD=1 查看实际 payload
   - DeepSeek 默认行为不受影响（top_p/stream 未设时不发送 top_p，stream 默认 false）
@@ -1822,9 +1870,9 @@ Scope 可组合使用：
 - Docs updated:
   - appended this worklog entry
 - Validation:
-  - `cd D:\zhifan-wt\llm\backend && D:\zhifan\backend\.venv\Scripts\python.exe -m pytest` → 332 passed, 3 warnings
-  - `cd D:\zhifan-wt\llm\frontend && npm run lint` → passed
-  - `cd D:\zhifan-wt\llm\frontend && npm run build` → passed
+  - `cd <worktree-root>\llm\backend && D:\zhifan\backend\.venv\Scripts\python.exe -m pytest` → 332 passed, 3 warnings
+  - `cd <worktree-root>\llm\frontend && npm run lint` → passed
+  - `cd <worktree-root>\llm\frontend && npm run build` → passed
 - Risks / Follow-up:
   - 需要用真实 MiMo smoke 验证，prompt 压缩 + response_format=json_object 应显著减少 token 消耗
   - DeepSeek 默认行为不受影响（response_format 未设时不发送）
@@ -1903,7 +1951,7 @@ Scope 可组合使用：
 
 - Executor: codex
 - Scope: frontend, docs
-- Task: 在 `D:\zhifan-wt\learning-map-codex` 重新实现学习地图页面优化，不沿用废弃 `feat/learning-map-three-panel` 实现
+- Task: 在 `<worktree-root>\learning-map-codex` 重新实现学习地图页面优化，不沿用废弃 `feat/learning-map-three-panel` 实现
 - Boundary:
   - 未修改 backend
   - 未修改 `frontend/src/lib/api.ts`
@@ -1930,13 +1978,13 @@ Scope 可组合使用：
   - 修正状态语义：后端生成态 `active` 不再视为真实学习进度，未作答学习单元 fallback 为 `待学习`
   - 修正顶部统计：没有真实辅助标记字段时 `已标记` 显示 0，不再由学习单元状态推导
 - Validation:
-  - `cd D:\zhifan-wt\learning-map-codex` → confirmed
+  - `cd <worktree-root>\learning-map-codex` → confirmed
   - `git branch --show-current` → `feat/learning-map-codex`
   - `git status -sb` before edits → clean
   - `git log --oneline -5` → includes `5425e56 Merge branch 'feat/long-document-stability'`
-  - `cd D:\zhifan-wt\learning-map-codex\frontend && npm install` → success, no vulnerabilities
-  - `cd D:\zhifan-wt\learning-map-codex\frontend && npm run lint` → passed
-  - `cd D:\zhifan-wt\learning-map-codex\frontend && npm run build` → passed
+  - `cd <worktree-root>\learning-map-codex\frontend && npm install` → success, no vulnerabilities
+  - `cd <worktree-root>\learning-map-codex\frontend && npm run lint` → passed
+  - `cd <worktree-root>\learning-map-codex\frontend && npm run build` → passed
   - Browser verification used temporary local services: backend `127.0.0.1:8011`, frontend `127.0.0.1:5174`, because local port `8010` was bound but refused HTTP connections
   - Uploaded temporary Markdown test document outside repo; resulting document `doc_54c848bb3e6b456daeb921cb73b4c142` had `chunkCount: 9`
   - 1366x768: 9 rows visible, right detail hidden, no horizontal overflow
@@ -1986,10 +2034,10 @@ Scope 可组合使用：
     - `.doc` 上传拒绝
     - `.docx` 解析结果进入 chunk / learning unit 流程
 - Validation:
-  - `cd D:\zhifan-wt\docx-import\backend && D:\zhifan\backend\.venv\Scripts\python.exe -m pytest` → `365 passed, 4 warnings`
-  - `cd D:\zhifan-wt\docx-import\frontend && npm ci` → success
-  - `cd D:\zhifan-wt\docx-import\frontend && npm run lint` → passed
-  - `cd D:\zhifan-wt\docx-import\frontend && npm run build` → passed
+  - `cd <worktree-root>\docx-import\backend && D:\zhifan\backend\.venv\Scripts\python.exe -m pytest` → `365 passed, 4 warnings`
+  - `cd <worktree-root>\docx-import\frontend && npm ci` → success
+  - `cd <worktree-root>\docx-import\frontend && npm run lint` → passed
+  - `cd <worktree-root>\docx-import\frontend && npm run build` → passed
 - Notes:
   - 未提交用户真实 `.docx` 文件
   - 未新增后端依赖；最终实现未引入 `python-docx`
@@ -1998,7 +2046,7 @@ Scope 可组合使用：
 
 - Executor: codex
 - Scope: `frontend`, `config`, `docs`
-- Worktree: `D:\zhifan-wt\tauri-desktop` (branch `feat/tauri-desktop-runtime`)
+- Worktree: `<worktree-root>\tauri-desktop` (branch `feat/tauri-desktop-runtime`)
 - Files changed:
   - `frontend/src/routes/index.tsx` — extracted shared app route tree; Tauri top-level route now matches all paths with a single outer router
   - `frontend/src/pages/DesktopPage.tsx` — removed nested BrowserRouter; Desktop launcher now hands off to `useRoutes()` inside the existing router
@@ -2016,7 +2064,7 @@ Scope 可组合使用：
   - Tauri now records backend spawn command, cwd, stdout/stderr lines, exit code, and health-check failures for the launcher log panel
   - Desktop shutdown only kills the child process it spawned itself
 - Validation:
-  - `Get-Location` → `D:\zhifan-wt\tauri-desktop`
+  - `Get-Location` → `<worktree-root>\tauri-desktop`
   - `git status -sb` → branch `feat/tauri-desktop-runtime`, existing user/MiMo changes preserved
   - `cd backend && D:\zhifan\backend\.venv\Scripts\python.exe -m pytest` → `355 passed, 3 warnings`
   - `cd frontend && npm run lint` → passed
@@ -2032,7 +2080,7 @@ Scope 可组合使用：
 
 - Executor: codex
 - Scope: `frontend`, `backend`, `config`, `docs`, `tests`
-- Worktree: `D:\zhifan-wt\tauri-desktop` (branch `feat/tauri-desktop-runtime`)
+- Worktree: `<worktree-root>\tauri-desktop` (branch `feat/tauri-desktop-runtime`)
 - Boundary:
   - 未修改 DOCX 导入
   - 未修改多题型
@@ -2066,7 +2114,7 @@ Scope 可组合使用：
   - 测试连接与模型列表失败时返回真实失败结果，并明确回退到内置推荐模型；不再伪装远端成功
   - Tauri Rust auto-start 现在先检查本机配置文件是否存在非空 API Key，避免未配置场景误启动 8010
 - Validation:
-  - `Get-Location` → `D:\zhifan-wt\tauri-desktop`
+  - `Get-Location` → `<worktree-root>\tauri-desktop`
   - `git status -sb` → branch `feat/tauri-desktop-runtime`, existing unrelated changes preserved
   - `cd backend && D:\zhifan\backend\.venv\Scripts\python.exe -m pytest backend/tests/test_desktop_config_api.py -q` → `4 passed`
   - `cd backend && D:\zhifan\backend\.venv\Scripts\python.exe -m pytest` → `359 passed, 3 warnings`
@@ -2086,7 +2134,7 @@ Scope 可组合使用：
 
 - Executor: codex
 - Scope: `config`, `docs`
-- Worktree: `D:\zhifan-wt\tauri-desktop` (branch `feat/tauri-desktop-runtime`)
+- Worktree: `<worktree-root>\tauri-desktop` (branch `feat/tauri-desktop-runtime`)
 - Boundary:
   - 只修复公开测试前 Tauri Desktop 合并阻断项
   - 未修改 backend API、题目生成、多题型、DOCX/PDF/MD/PPTX 解析策略
@@ -2102,17 +2150,17 @@ Scope 可组合使用：
   - 保留“不 kill 未知 8010 进程”的既有行为
 - Validation:
   - `Get-Location` → `D:\zhifan`
-  - `git status` → 当前主工作区不干净，未在主工作区改动；阻断修复在 clean worktree `D:\zhifan-wt\tauri-desktop`
-  - `cd D:\zhifan-wt\tauri-desktop && cargo fmt --manifest-path frontend/src-tauri/Cargo.toml` → passed
-  - `cd D:\zhifan-wt\tauri-desktop && cargo check --manifest-path frontend/src-tauri/Cargo.toml` → passed
-  - `cd D:\zhifan-wt\tauri-desktop\backend && D:\zhifan\backend\.venv\Scripts\python.exe -m pytest tests/test_desktop_config_api.py -q` → `8 passed, 3 warnings`
+  - `git status` → 当前主工作区不干净，未在主工作区改动；阻断修复在 clean worktree `<worktree-root>\tauri-desktop`
+  - `cd <worktree-root>\tauri-desktop && cargo fmt --manifest-path frontend/src-tauri/Cargo.toml` → passed
+  - `cd <worktree-root>\tauri-desktop && cargo check --manifest-path frontend/src-tauri/Cargo.toml` → passed
+  - `cd <worktree-root>\tauri-desktop\backend && D:\zhifan\backend\.venv\Scripts\python.exe -m pytest tests/test_desktop_config_api.py -q` → `8 passed, 3 warnings`
   - `git grep -n "D:\\zhifan\|D:/zhifan\|zhifan-wt" -- frontend/src-tauri backend frontend docs README.md AGENTS.md` → remaining hits are documentation/worklog paths or user-facing setup commands, no `frontend/src-tauri` source hardcoded local path remains
 
 ## 2026-06-24 — codex — docs/frontend: prepare v0.1-alpha public test documentation
 
 - Executor: codex
 - Scope: `docs`, `frontend`
-- Worktree: `D:\zhifan-wt\main-merge` (branch `main`)
+- Worktree: `<worktree-root>\main-merge` (branch `main`)
 - Boundary:
   - 只做公开测试版收口文档与安全样例
   - 未修改 backend 业务代码
@@ -2138,12 +2186,12 @@ Scope 可组合使用：
   - 前端 mock 设置不再包含 `sk-` 形态的假 API Key
 - Validation:
   - `Get-Location` → `D:\zhifan`
-  - `git status -sb` → 主工作区 `D:\zhifan` 不干净；本次发布收口在 clean worktree `D:\zhifan-wt\main-merge` 执行
-  - `cd D:\zhifan-wt\main-merge\frontend && npm install` → success, `0 vulnerabilities`
-  - `cd D:\zhifan-wt\main-merge\frontend && npm run lint` → passed
-  - `cd D:\zhifan-wt\main-merge\backend && D:\zhifan\backend\.venv\Scripts\python.exe -m pytest` → `373 passed, 3 warnings`
-  - `cd D:\zhifan-wt\main-merge\frontend && npm run build` → passed
-  - `cd D:\zhifan-wt\main-merge\frontend && npm run tauri build -- --no-bundle` → passed, built `frontend/src-tauri/target/release/zhifan-desktop.exe`
+  - `git status -sb` → 主工作区 `D:\zhifan` 不干净；本次发布收口在 clean worktree `<worktree-root>\main-merge` 执行
+  - `cd <worktree-root>\main-merge\frontend && npm install` → success, `0 vulnerabilities`
+  - `cd <worktree-root>\main-merge\frontend && npm run lint` → passed
+  - `cd <worktree-root>\main-merge\backend && D:\zhifan\backend\.venv\Scripts\python.exe -m pytest` → `373 passed, 3 warnings`
+  - `cd <worktree-root>\main-merge\frontend && npm run build` → passed
+  - `cd <worktree-root>\main-merge\frontend && npm run tauri build -- --no-bundle` → passed, built `frontend/src-tauri/target/release/zhifan-desktop.exe`
   - `git ls-files frontend/src-tauri/target frontend/src-tauri/gen` → no tracked files
   - `git status --ignored -sb -- frontend/dist frontend/src-tauri/target frontend/src-tauri/gen .xwin-cache` → `frontend/dist/`, `frontend/src-tauri/gen/`, `frontend/src-tauri/target/` are ignored
   - `git grep -n -E "sk-[A-Za-z0-9_-]{16,}" -- .` → only test fake keys in `backend/tests/test_desktop_config_api.py` and `backend/tests/test_llm_client.py`
@@ -2152,7 +2200,7 @@ Scope 可组合使用：
 
 - Executor: claude
 - Scope: `frontend`
-- Worktree: `D:\zhifan-wt\main-merge` (branch `main`)
+- Worktree: `<worktree-root>\main-merge` (branch `main`)
 - Boundary:
   - 只改 `frontend/src/pages/AnalysisPage.tsx`
   - 未修改 backend、未修改其他前端文件
@@ -2166,7 +2214,7 @@ Scope 可组合使用：
   - `cd frontend && npx eslint src/pages/AnalysisPage.tsx` → passed
   - `cd frontend && npm run build` → passed
   - `cd frontend && npx tauri build --no-bundle` → passed，产物 `frontend/src-tauri/target/release/zhifan-desktop.exe`
-  - `powershell -ExecutionPolicy Bypass -File scripts/package_windows_portable.ps1` → passed，`D:\zhifan-release\v0.1-alpha\zhifan-v0.1-alpha-windows-x64-portable.zip`（47 MB）
+  - `powershell -ExecutionPolicy Bypass -File scripts/package_windows_portable.ps1` → passed，`<release-dir>\v0.1-alpha\zhifan-v0.1-alpha-windows-x64-portable.zip`（47 MB）
 - Risks / Follow-up:
   - 若未来 summary 中无单元标题信息、keyPoints 为空且 title 为泛型格式，会退化到摘要句首，仍可能不够理想；但当前场景下 title 字段始终携带正确标题，不影响
 
@@ -2174,7 +2222,7 @@ Scope 可组合使用：
 
 - Executor: claude
 - Scope: `frontend`
-- Worktree: `D:\zhifan-wt\main-merge` (branch `main`)
+- Worktree: `<worktree-root>\main-merge` (branch `main`)
 - Boundary:
   - 只改 `frontend/src-tauri/src/lib.rs` 和 `frontend/src-tauri/tauri.conf.json`
   - 未修改 backend、未修改 AnalysisPage 标题逻辑
@@ -2201,7 +2249,7 @@ Scope 可组合使用：
 
 - Executor: claude
 - Scope: `frontend`
-- Worktree: `D:\zhifan-wt\main-merge` (branch `main`)
+- Worktree: `<worktree-root>\main-merge` (branch `main`)
 - Boundary:
   - 只改 `frontend/src-tauri/src/lib.rs`
   - 未修改 backend、未修改前端
@@ -2228,3 +2276,4 @@ Scope 可组合使用：
   - `slog()` 使用 chrono_stamp 简化实现（无 chrono crate 依赖），时间精度到毫秒，足够诊断用
   - `desktop-startup.log` 未加入 `.gitignore`，后续可加
   - `Responding = False` 是 Tauri/WebView2 已知行为，不影响窗口可见性和功能
+

@@ -2,6 +2,56 @@
 
 ## 2026-06-25
 
+## 2026-06-26
+
+### TASK 077
+
+- Executor: codex
+- Scope: docs, frontend, tests, config
+- 修复 v0.1-alpha 公开前 blocker：清理公开文档/portable zip 中的本机路径与 editable install 元数据泄露
+- 更新：
+  - `frontend/src-tauri/src/lib.rs`
+    - `python_candidates(...)` 优先选择 `backend/.portable-python/python.exe`
+    - portable 包不再依赖开发态 `.venv`
+  - `scripts/portable_python_runtime.py`
+    - 新增 portable Python runtime builder
+    - 复制基础 Python runtime + venv `site-packages`
+    - 剥离 `__editable__*`、`zhifan_backend-*.dist-info`、`direct_url.json`
+    - base `Lib/site-packages` 与 venv `site-packages` 冲突时，以 venv 版本覆盖
+  - `scripts/package_windows_portable.ps1`
+    - `ReleaseRoot` 不再硬编码机器路径，默认从仓库父目录推导
+    - portable 打包不再复制 `backend/.venv`
+    - portable 打包不再包含 `backend/tests`、`backend/scripts`、`backend/README.md`、`backend/pyproject.toml`
+    - 新增 staged 内容禁项检查：`direct_url.json`、`__editable__*`、`desktop-startup.log`、`source.*`、sqlite 数据库
+  - `backend/tests/test_portable_python_runtime.py`
+    - 新增 portable runtime 构建回归测试
+    - 追加 base/venv `site-packages` 冲突覆盖测试
+  - `docs/AI_WORKLOG.md` / `docs/CHANGELOG_DEV.md` / `AGENTS.md` / `docs/HANDOFF.md`
+    - 真实 worktree / release / 个人文件路径改为占位符
+- 验证：
+  - `Get-Location` → `D:\zhifan`
+  - `.\backend\.venv\Scripts\python.exe -m pytest backend/tests/test_portable_python_runtime.py -q` → 先失败后通过
+  - `cd frontend/src-tauri && cargo test portable_python_runtime_is_preferred_when_present --lib` → 先失败后通过
+  - `cd frontend/src-tauri && cargo test --lib` → `6 passed`
+  - `cd frontend && npm install` → passed
+  - `cd frontend && npm run lint` → passed
+  - `cd frontend && npm run build` → passed
+  - `cd frontend && npx tauri build --no-bundle` → passed
+  - `.\scripts\package_windows_portable.ps1` → passed
+  - `.\scripts\package_windows_portable.ps1 -SkipBuild` → passed
+  - fresh portable 启动后：
+    - `MainWindowHandle = 6818504`
+    - `MainWindowTitle = 知返`
+    - `Responding = True`
+    - `/api/version` 指向 `manual-close-test\portable-clean`
+    - 正常关闭后 `8010` 无 `LISTEN`
+  - 最终 zip：`zhifan-v0.1-alpha-windows-x64-portable.zip`
+    - `Length = 69224013`
+    - `SHA256 = 3934AA3464C115B99F322A86AE636E4DA3C5B06BDFD6C297A554AF887A12C7AA`
+  - zip 解压扫描：未发现 `.env`、`direct_url.json`、`__editable__*`、`desktop-startup.log`、sqlite 数据库、用户上传文档、`node_modules`、`target`、`__pycache__`
+  - zip 文本路径扫描：未命中本机用户目录、repo/worktree/release 绝对路径、真实个人 DOCX 文件名
+  - 源码路径扫描：未命中本机用户目录、worktree/release 绝对路径、真实个人 DOCX 文件名
+
 ### TASK 076
 
 - Executor: codex
@@ -19,18 +69,18 @@
   - 更新 `docs/AI_WORKLOG.md`
   - 更新 `docs/CHANGELOG_DEV.md`
 - 验证：
-  - `cd D:\zhifan-wt\main-merge\frontend && npm run lint` → passed
-  - `cd D:\zhifan-wt\main-merge\frontend && npm run build` → passed
-  - `cd D:\zhifan-wt\main-merge\frontend\src-tauri && cargo test --lib` → `5 passed`
-  - `cd D:\zhifan-wt\main-merge\frontend && npx tauri build --no-bundle` → passed
-  - `cd D:\zhifan-wt\main-merge && .\scripts\package_windows_portable.ps1` → passed
+  - `cd <worktree-root>\main-merge\frontend && npm run lint` → passed
+  - `cd <worktree-root>\main-merge\frontend && npm run build` → passed
+  - `cd <worktree-root>\main-merge\frontend\src-tauri && cargo test --lib` → `5 passed`
+  - `cd <worktree-root>\main-merge\frontend && npx tauri build --no-bundle` → passed
+  - `cd <worktree-root>\main-merge && .\scripts\package_windows_portable.ps1` → passed
   - fresh portable 启动后：
     - `MainWindowHandle = 32575654`
     - `MainWindowTitle = 知返`
     - `Responding = True`
     - `8010 Listen` 正常
-    - `/api/version` 指向 `D:\zhifan-release\v0.1-alpha\manual-close-test\portable-clean\backend`
-    - `databasePath` 指向 `D:\zhifan-release\v0.1-alpha\manual-close-test\portable-clean\data\index\zhifan.sqlite3`
+    - `/api/version` 指向 `<release-dir>\v0.1-alpha\manual-close-test\portable-clean\backend`
+    - `databasePath` 指向 `<release-dir>\v0.1-alpha\manual-close-test\portable-clean\data\index\zhifan.sqlite3`
   - fresh portable UI 已进入主应用 `资料中心`，不再停在启动器准备态
   - fresh portable DOCX 上传后，学习地图标题显示为语义标题而非裸数字，如 `2.3 数组操作基础`、`3.4 轮廓处理`、`5.1 机器学习基本概念`、`6.1 感知机与神经网络`、`6.5 正则化与优化技术`
   - 点窗口关闭后 3 秒内 `8010` 释放，无残留 portable `zhifan-desktop/python/uvicorn`
@@ -42,7 +92,7 @@
 
 - Executor: codex
 - Scope: backend, frontend, tests, config, docs
-- 目标：把 DOCX/reprocess/runtime 修复从污染工作区最小迁移到 `D:\zhifan-wt\main-merge`
+- 目标：把 DOCX/reprocess/runtime 修复从污染工作区最小迁移到 `<worktree-root>\main-merge`
 - 后端：
   - `backend/app/services/document_ingestion.py`
     - 上传后把原始文件稳定保存到 `data/documents/{documentId}/source.{ext}`
@@ -71,7 +121,7 @@
   - 更新 `docs/API_CONTRACT.md`
   - 更新 `docs/AI_WORKLOG.md`
 - 验证：
-  - `cd D:\zhifan-wt\main-merge && D:\zhifan\backend\.venv\Scripts\python.exe -m pytest backend/tests/test_documents_upload_api.py backend/tests/test_document_reprocess_api.py backend/tests/test_version_api.py -q` → passed
+  - `cd <worktree-root>\main-merge && D:\zhifan\backend\.venv\Scripts\python.exe -m pytest backend/tests/test_documents_upload_api.py backend/tests/test_document_reprocess_api.py backend/tests/test_version_api.py -q` → passed
 - 本次未改：
   - 未改 OCR / 多文档 / 向量检索 / RAG
   - 未改题目生成主链路
@@ -143,8 +193,8 @@
   - learning_unit_service
   - QuestionLLMService / Answer API / WeaknessItem / DB schema / 多题型逻辑
 - 验证：
-  - `cd D:\zhifan-wt\learning-map-codex\frontend && npm run lint` → passed
-  - `cd D:\zhifan-wt\learning-map-codex\frontend && npm run build` → passed
+  - `cd <worktree-root>\learning-map-codex\frontend && npm run lint` → passed
+  - `cd <worktree-root>\learning-map-codex\frontend && npm run build` → passed
   - 临时 9 chunk Markdown 资料验证：1366x768 右侧隐藏、1440x900 和 1600x900 右侧显示、三种视口均无横向滚动
 
 ## 2026-06-11
@@ -970,7 +1020,7 @@
   - LLM / RAG / 向量搜索 / FSRS / 知识图谱
   - PPTX parser
 - 验证：
-  - `cd D:\zhifan-wt\import\backend && D:\zhifan\backend\.venv\Scripts\python.exe -m pytest` → `185 passed, 3 warnings`
+  - `cd <worktree-root>\import\backend && D:\zhifan\backend\.venv\Scripts\python.exe -m pytest` → `185 passed, 3 warnings`
 
 ### TASK 060
 
@@ -984,7 +1034,7 @@
   - API / 数据模型 / 路由
   - LLM / RAG / PPTX / FSRS
 - 验证：
-  - `cd D:\zhifan-wt\import\backend && D:\zhifan\backend\.venv\Scripts\python.exe -m pytest` → `190 passed, 3 warnings`
+  - `cd <worktree-root>\import\backend && D:\zhifan\backend\.venv\Scripts\python.exe -m pytest` → `190 passed, 3 warnings`
   - `.md` upload API 测试通过
   - `.markdown` upload API 测试通过
   - PDF upload 测试仍通过（回归）
@@ -1013,7 +1063,7 @@
   - `backend/pyproject.toml`
   - LLM / 向量检索 / FSRS / 知识图谱 / OCR / LibreOffice
 - 验证：
-  - `cd D:\zhifan-wt\import\backend && D:\zhifan\backend\.venv\Scripts\python.exe -m pytest` → `203 passed, 3 warnings`
+  - `cd <worktree-root>\import\backend && D:\zhifan\backend\.venv\Scripts\python.exe -m pytest` → `203 passed, 3 warnings`
   - Markdown fenced code block 测试通过
   - .ppt upload 测试通过
   - 全量 203 passed，无失败
@@ -1085,8 +1135,8 @@
   - API 契约结构
   - 真实 DeepSeek 调用
 - 验证：
-  - `cd D:\zhifan-wt\llm\backend && D:\zhifan\backend\.venv\Scripts\python.exe -m pytest tests/test_llm_client.py tests/test_question_answering.py tests/test_documents_ask_api.py` → `56 passed, 3 warnings`
-  - `cd D:\zhifan-wt\llm\backend && D:\zhifan\backend\.venv\Scripts\python.exe -m pytest` → 待本轮全量验证
+  - `cd <worktree-root>\llm\backend && D:\zhifan\backend\.venv\Scripts\python.exe -m pytest tests/test_llm_client.py tests/test_question_answering.py tests/test_documents_ask_api.py` → `56 passed, 3 warnings`
+  - `cd <worktree-root>\llm\backend && D:\zhifan\backend\.venv\Scripts\python.exe -m pytest` → 待本轮全量验证
 
 ### TASK 064
 
@@ -1107,9 +1157,9 @@
   - `docs/AI_WORKLOG.md`
   - `docs/CHANGELOG_DEV.md`
 - 验证：
-  - `cd D:\zhifan-wt\llm\backend && D:\zhifan\backend\.venv\Scripts\python.exe -m pytest tests/test_cors.py -q` → `3 passed, 3 warnings`
-  - `cd D:\zhifan-wt\llm\backend && D:\zhifan\backend\.venv\Scripts\python.exe -m pytest tests/test_llm_client.py tests/test_question_answering.py tests/test_documents_ask_api.py -q` → `56 passed, 3 warnings`
-  - `cd D:\zhifan-wt\llm\backend && D:\zhifan\backend\.venv\Scripts\python.exe -m pytest` → `211 passed, 3 warnings`
+  - `cd <worktree-root>\llm\backend && D:\zhifan\backend\.venv\Scripts\python.exe -m pytest tests/test_cors.py -q` → `3 passed, 3 warnings`
+  - `cd <worktree-root>\llm\backend && D:\zhifan\backend\.venv\Scripts\python.exe -m pytest tests/test_llm_client.py tests/test_question_answering.py tests/test_documents_ask_api.py -q` → `56 passed, 3 warnings`
+  - `cd <worktree-root>\llm\backend && D:\zhifan\backend\.venv\Scripts\python.exe -m pytest` → `211 passed, 3 warnings`
 
 ### TASK 065
 
@@ -1141,9 +1191,9 @@
   - `docs/AI_WORKLOG.md`
   - `docs/CHANGELOG_DEV.md`
 - 验证：
-  - `cd D:\zhifan-wt\llm\backend && D:\zhifan\backend\.venv\Scripts\python.exe -m pytest tests/test_question_llm_service.py -q` → `17 passed`
-  - `cd D:\zhifan-wt\llm\backend && D:\zhifan\backend\.venv\Scripts\python.exe -m pytest tests/test_llm_client.py tests/test_question_answering.py tests/test_documents_ask_api.py -q` → `56 passed, 3 warnings`
-  - `cd D:\zhifan-wt\llm\backend && D:\zhifan\backend\.venv\Scripts\python.exe -m pytest` → `228 passed, 3 warnings`
+  - `cd <worktree-root>\llm\backend && D:\zhifan\backend\.venv\Scripts\python.exe -m pytest tests/test_question_llm_service.py -q` → `17 passed`
+  - `cd <worktree-root>\llm\backend && D:\zhifan\backend\.venv\Scripts\python.exe -m pytest tests/test_llm_client.py tests/test_question_answering.py tests/test_documents_ask_api.py -q` → `56 passed, 3 warnings`
+  - `cd <worktree-root>\llm\backend && D:\zhifan\backend\.venv\Scripts\python.exe -m pytest` → `228 passed, 3 warnings`
 
 ### TASK 066
 
@@ -1183,11 +1233,11 @@
   - 未改上传 / 导入 / retrieval / Answer / Weakness 逻辑
   - 未做真实 DeepSeek 调用
 - 验证：
-  - `cd D:\zhifan-wt\llm\backend && D:\zhifan\backend\.venv\Scripts\python.exe -m pytest tests/test_question_types.py tests/test_question_llm_service.py -q` → `27 passed`
-  - `cd D:\zhifan-wt\llm\backend && D:\zhifan\backend\.venv\Scripts\python.exe -m pytest` → `238 passed, 3 warnings`
-  - `cd D:\zhifan-wt\llm\frontend && npm install` → installed frontend dependencies needed for local validation
-  - `cd D:\zhifan-wt\llm\frontend && npm run build` → passed
-  - `cd D:\zhifan-wt\llm\frontend && npm run lint` → passed
+  - `cd <worktree-root>\llm\backend && D:\zhifan\backend\.venv\Scripts\python.exe -m pytest tests/test_question_types.py tests/test_question_llm_service.py -q` → `27 passed`
+  - `cd <worktree-root>\llm\backend && D:\zhifan\backend\.venv\Scripts\python.exe -m pytest` → `238 passed, 3 warnings`
+  - `cd <worktree-root>\llm\frontend && npm install` → installed frontend dependencies needed for local validation
+  - `cd <worktree-root>\llm\frontend && npm run build` → passed
+  - `cd <worktree-root>\llm\frontend && npm run lint` → passed
 
 ### TASK 067
 
@@ -1221,10 +1271,10 @@
   - 未做 `QuestionLLMService` 规则旁路接线
   - 未做真实 DeepSeek 调用
 - 验证：
-  - `cd D:\zhifan-wt\llm\backend && D:\zhifan\backend\.venv\Scripts\python.exe -m pytest tests/test_question_types.py tests/test_question_llm_service.py -q` → `27 passed`
-  - `cd D:\zhifan-wt\llm\backend && D:\zhifan\backend\.venv\Scripts\python.exe -m pytest tests/test_question_service.py -q` → `6 passed`
-  - `cd D:\zhifan-wt\llm\backend && D:\zhifan\backend\.venv\Scripts\python.exe -m pytest -k "question or learning" -q` → passed with warnings summary
-  - `cd D:\zhifan-wt\llm\backend && D:\zhifan\backend\.venv\Scripts\python.exe -m pytest` → `243 passed, 3 warnings`
+  - `cd <worktree-root>\llm\backend && D:\zhifan\backend\.venv\Scripts\python.exe -m pytest tests/test_question_types.py tests/test_question_llm_service.py -q` → `27 passed`
+  - `cd <worktree-root>\llm\backend && D:\zhifan\backend\.venv\Scripts\python.exe -m pytest tests/test_question_service.py -q` → `6 passed`
+  - `cd <worktree-root>\llm\backend && D:\zhifan\backend\.venv\Scripts\python.exe -m pytest -k "question or learning" -q` → passed with warnings summary
+  - `cd <worktree-root>\llm\backend && D:\zhifan\backend\.venv\Scripts\python.exe -m pytest` → `243 passed, 3 warnings`
 
 ### TASK 068
 
@@ -1253,9 +1303,9 @@
   - 未做 `QuestionLLMService` 旁路接线
   - 未做真实 DeepSeek 调用
 - 验证：
-  - `cd D:\zhifan-wt\llm\backend && D:\zhifan\backend\.venv\Scripts\python.exe -m pytest tests/test_question_types.py -q` → `8 passed`
-  - `cd D:\zhifan-wt\llm\backend && D:\zhifan\backend\.venv\Scripts\python.exe -m pytest tests/test_question_service.py tests/test_questions_api.py -q` → `19 passed` with warnings summary
-  - `cd D:\zhifan-wt\llm\backend && D:\zhifan\backend\.venv\Scripts\python.exe -m pytest` → `247 passed, 3 warnings`
+  - `cd <worktree-root>\llm\backend && D:\zhifan\backend\.venv\Scripts\python.exe -m pytest tests/test_question_types.py -q` → `8 passed`
+  - `cd <worktree-root>\llm\backend && D:\zhifan\backend\.venv\Scripts\python.exe -m pytest tests/test_question_service.py tests/test_questions_api.py -q` → `19 passed` with warnings summary
+  - `cd <worktree-root>\llm\backend && D:\zhifan\backend\.venv\Scripts\python.exe -m pytest` → `247 passed, 3 warnings`
 
 ### TASK 069
 
@@ -1289,9 +1339,9 @@
   - 未新增依赖
   - 未做真实 DeepSeek 调用
 - 验证：
-  - `cd D:\zhifan-wt\llm\backend && D:\zhifan\backend\.venv\Scripts\python.exe -m pytest tests/test_question_llm_service.py -q` → `19 passed`
-  - `cd D:\zhifan-wt\llm\backend && D:\zhifan\backend\.venv\Scripts\python.exe -m pytest tests/test_question_service.py tests/test_questions_api.py -q` → `31 passed` with warnings summary
-  - `cd D:\zhifan-wt\llm\backend && D:\zhifan\backend\.venv\Scripts\python.exe -m pytest` → `259 passed, 3 warnings`
+  - `cd <worktree-root>\llm\backend && D:\zhifan\backend\.venv\Scripts\python.exe -m pytest tests/test_question_llm_service.py -q` → `19 passed`
+  - `cd <worktree-root>\llm\backend && D:\zhifan\backend\.venv\Scripts\python.exe -m pytest tests/test_question_service.py tests/test_questions_api.py -q` → `31 passed` with warnings summary
+  - `cd <worktree-root>\llm\backend && D:\zhifan\backend\.venv\Scripts\python.exe -m pytest` → `259 passed, 3 warnings`
 
 ### TASK 070
 
@@ -1327,8 +1377,8 @@
   - 未新增依赖
   - 未做真实 DeepSeek 调用
 - 验证：
-  - `cd D:\zhifan-wt\llm\backend && D:\zhifan\backend\.venv\Scripts\python.exe -m pytest tests/test_question_service.py tests/test_questions_api.py -q`
-  - `cd D:\zhifan-wt\llm\backend && D:\zhifan\backend\.venv\Scripts\python.exe -m pytest`
+  - `cd <worktree-root>\llm\backend && D:\zhifan\backend\.venv\Scripts\python.exe -m pytest tests/test_question_service.py tests/test_questions_api.py -q`
+  - `cd <worktree-root>\llm\backend && D:\zhifan\backend\.venv\Scripts\python.exe -m pytest`
 
 ### TASK 071
 
@@ -1368,9 +1418,9 @@
   - 未新增依赖
   - 未做真实 DeepSeek 调用
 - 验证：
-  - `cd D:\zhifan-wt\llm\backend && D:\zhifan\backend\.venv\Scripts\python.exe -m pytest tests/test_llm_client.py -q`
-  - `cd D:\zhifan-wt\llm\backend && D:\zhifan\backend\.venv\Scripts\python.exe -m pytest tests/test_question_llm_service.py tests/test_question_service.py tests/test_questions_api.py -q`
-  - `cd D:\zhifan-wt\llm\backend && D:\zhifan\backend\.venv\Scripts\python.exe -m pytest`
+  - `cd <worktree-root>\llm\backend && D:\zhifan\backend\.venv\Scripts\python.exe -m pytest tests/test_llm_client.py -q`
+  - `cd <worktree-root>\llm\backend && D:\zhifan\backend\.venv\Scripts\python.exe -m pytest tests/test_question_llm_service.py tests/test_question_service.py tests/test_questions_api.py -q`
+  - `cd <worktree-root>\llm\backend && D:\zhifan\backend\.venv\Scripts\python.exe -m pytest`
 
 ### TASK 072
 
@@ -1397,8 +1447,8 @@
   - 未运行真实 smoke test
   - 未真实调用 DeepSeek
 - 验证：
-  - `cd D:\zhifan-wt\llm && D:\zhifan\backend\.venv\Scripts\python.exe -m py_compile backend/scripts/smoke_llm_question_generation.py` → 通过（沙箱内写 pyc 权限失败后，按规则在沙箱外重跑通过）
-  - `cd D:\zhifan-wt\llm\backend && D:\zhifan\backend\.venv\Scripts\python.exe -m pytest` → `277 passed, 3 warnings`
+  - `cd <worktree-root>\llm && D:\zhifan\backend\.venv\Scripts\python.exe -m py_compile backend/scripts/smoke_llm_question_generation.py` → 通过（沙箱内写 pyc 权限失败后，按规则在沙箱外重跑通过）
+  - `cd <worktree-root>\llm\backend && D:\zhifan\backend\.venv\Scripts\python.exe -m pytest` → `277 passed, 3 warnings`
   - key 泄露搜索 → 仅命中既有 fake test placeholder / README 示例，未发现真实 key
 
 ### TASK 073
@@ -1424,9 +1474,9 @@
   - 未修改多题型业务逻辑
   - 未新增第三方依赖
 - 验证：
-  - `cd D:\zhifan-wt\docx-import\backend && D:\zhifan\backend\.venv\Scripts\python.exe -m pytest` → `365 passed, 4 warnings`
-  - `cd D:\zhifan-wt\docx-import\frontend && npm run lint` → passed
-  - `cd D:\zhifan-wt\docx-import\frontend && npm run build` → passed
+  - `cd <worktree-root>\docx-import\backend && D:\zhifan\backend\.venv\Scripts\python.exe -m pytest` → `365 passed, 4 warnings`
+  - `cd <worktree-root>\docx-import\frontend && npm run lint` → passed
+  - `cd <worktree-root>\docx-import\frontend && npm run build` → passed
 
 ### TASK 074
 
@@ -1462,3 +1512,4 @@
   - DeepSeek 假配置冷启动：8010 健康，5173 不监听
   - MiMo 保存后重启：provider / model 持久化仍存在
   - 测试连接 / 模型列表失败时返回真实失败并显示内置推荐模型
+
