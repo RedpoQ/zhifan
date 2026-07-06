@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react'
+import { useCallback, useEffect, useState } from 'react'
 import { useLocation, useNavigate, useRoutes } from 'react-router-dom'
 
 import { LauncherPanel } from '@/components/desktop/LauncherPanel'
@@ -8,7 +8,13 @@ import { createAppRoutes } from '@/routes'
 
 type View = 'launcher' | 'settings'
 
-function DesktopLauncherShell({ onOpenApp }: { onOpenApp: () => void }) {
+function DesktopLauncherShell({
+  onOpenApp,
+  autoOpen,
+}: {
+  onOpenApp: () => void
+  autoOpen: boolean
+}) {
   const [view, setView] = useState<View>('launcher')
   const [loadingStatus, setLoadingStatus] = useState(true)
 
@@ -22,6 +28,9 @@ function DesktopLauncherShell({ onOpenApp }: { onOpenApp: () => void }) {
           return
         }
         setView(status.configured ? 'launcher' : 'settings')
+      } catch {
+        // Backend not ready yet — stay on launcher view (not settings).
+        // LauncherPanel will retry via its own polling.
       } finally {
         if (!cancelled) {
           setLoadingStatus(false)
@@ -90,7 +99,11 @@ function DesktopLauncherShell({ onOpenApp }: { onOpenApp: () => void }) {
 
       <main className="mx-auto max-w-4xl px-6 py-8">
         {view === 'launcher' ? (
-          <LauncherPanel onOpenApp={onOpenApp} onOpenSettings={() => setView('settings')} />
+          <LauncherPanel
+            onOpenApp={onOpenApp}
+            onOpenSettings={() => setView('settings')}
+            autoOpen={autoOpen}
+          />
         ) : (
           <DesktopSettingsCard
             onConfigSaved={(status) => {
@@ -109,17 +122,33 @@ export function DesktopPage() {
   const location = useLocation()
   const navigate = useNavigate()
   const [showApp, setShowApp] = useState(false)
-  const appElement = useRoutes(
-    createAppRoutes(() => {
-      setShowApp(false)
-      navigate('/', { replace: true })
-    }),
-  )
+  // Track whether user has ever entered the main app in this session.
+  // Once they return from app, autoOpen is disabled so launcher stays visible.
+  const [hasBeenInApp, setHasBeenInApp] = useState(false)
+
+  const handleOpenApp = useCallback(() => {
+    setHasBeenInApp(true)
+    setShowApp(true)
+  }, [])
+
+  const handleBackToLauncher = useCallback(() => {
+    setShowApp(false)
+    navigate('/', { replace: true })
+  }, [navigate])
+
+  const appElement = useRoutes(createAppRoutes(handleBackToLauncher))
   const isAppMode = showApp || location.pathname !== '/'
 
   if (isAppMode) {
     return appElement
   }
 
-  return <DesktopLauncherShell onOpenApp={() => setShowApp(true)} />
+  // First launch: autoOpen=true so LauncherPanel auto-navigates to app after startup.
+  // Returning from app: autoOpen=false so user stays on launcher to manage backend.
+  return (
+    <DesktopLauncherShell
+      onOpenApp={handleOpenApp}
+      autoOpen={!hasBeenInApp}
+    />
+  )
 }

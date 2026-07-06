@@ -9,6 +9,7 @@ use std::time::Duration;
 use tauri::Manager;
 
 const MAX_LOG_LINES: usize = 200;
+const HEALTH_CHECK_TIMEOUT_MS: u64 = 1500;
 
 // ---------------------------------------------------------------------------
 // File-based startup log (writes beside the exe, no console needed)
@@ -55,8 +56,10 @@ struct BackendState {
     logs: VecDeque<String>,
     last_command: Option<String>,
     last_cwd: Option<String>,
+    last_error: Option<String>,
     last_health_error: Option<String>,
     last_exit_code: Option<i32>,
+    start_in_progress: bool,
     #[cfg(target_os = "windows")]
     job: RawHandle,
 }
@@ -128,7 +131,7 @@ fn resolve_backend_dir() -> Option<PathBuf> {
         .find(|backend| backend.join("app").join("main.py").exists())
 }
 
-fn python_candidates(backend_dir: &Path) -> Vec<PathBuf> {
+fn python_candidates_with_mode(backend_dir: &Path, is_dev: bool) -> Vec<PathBuf> {
     let mut candidates = Vec::new();
 
     if let Some(path) = std::env::var_os("ZHIFAN_PYTHON_PATH").map(PathBuf::from) {
@@ -136,10 +139,25 @@ fn python_candidates(backend_dir: &Path) -> Vec<PathBuf> {
     }
 
     candidates.push(backend_dir.join(".portable-python").join("python.exe"));
-    candidates.push(backend_dir.join(".venv").join("Scripts").join("python.exe"));
-    candidates.push(backend_dir.join(".venv").join("bin").join("python"));
-    candidates.push(PathBuf::from("python"));
+
+    if is_dev {
+        candidates.push(backend_dir.join(".venv").join("Scripts").join("python.exe"));
+        candidates.push(backend_dir.join(".venv").join("bin").join("python"));
+        candidates.push(PathBuf::from("python"));
+    }
+
     candidates
+}
+
+fn python_candidates(backend_dir: &Path) -> Vec<PathBuf> {
+    python_candidates_with_mode(backend_dir, cfg!(debug_assertions))
+}
+
+#[allow(dead_code)]
+fn resolve_python_path_with_mode(backend_dir: &Path, is_dev: bool) -> Option<PathBuf> {
+    python_candidates_with_mode(backend_dir, is_dev)
+        .into_iter()
+        .find(|path| path.components().count() == 1 || path.exists())
 }
 
 fn resolve_python_path(backend_dir: &Path) -> Option<PathBuf> {
@@ -223,12 +241,21 @@ fn is_port_listening(port: u16) -> bool {
     TcpStream::connect_timeout(&addr, Duration::from_millis(250)).is_ok()
 }
 
-fn probe_backend_health(port: u16) -> Result<bool, String> {
-    let url = format!("http://127.0.0.1:{}/health", port);
-    match reqwest::blocking::get(&url) {
+fn probe_backend_health_url(url: &str) -> Result<bool, String> {
+    let client = reqwest::blocking::Client::builder()
+        .connect_timeout(Duration::from_millis(HEALTH_CHECK_TIMEOUT_MS))
+        .timeout(Duration::from_millis(HEALTH_CHECK_TIMEOUT_MS))
+        .build()
+        .map_err(|err| err.to_string())?;
+    match client.get(url).send() {
         Ok(response) => Ok(response.status().is_success()),
         Err(err) => Err(err.to_string()),
     }
+}
+
+fn probe_backend_health(port: u16) -> Result<bool, String> {
+    let url = format!("http://127.0.0.1:{}/health", port);
+    probe_backend_health_url(&url)
 }
 
 // ---------------------------------------------------------------------------
@@ -350,22 +377,80 @@ fn sync_child_state(state: &SharedBackendState) {
     }
 }
 
+fn set_last_error(state: &SharedBackendState, message: impl Into<String>) -> String {
+    let message = message.into();
+    if let Ok(mut locked) = state.lock() {
+        locked.last_error = Some(message.clone());
+    }
+    message
+}
+
+fn clear_last_error(locked: &mut BackendState) {
+    locked.last_error = None;
+}
+
+fn derive_backend_status(
+    port: u16,
+    has_child: bool,
+    port_in_use: bool,
+    last_exit_code: Option<i32>,
+    last_error: Option<String>,
+) -> (&'static str, Option<String>) {
+    if has_child {
+        return (
+            "starting",
+            Some(format!(
+                "Desktop 已启动后端进程，等待 http://127.0.0.1:{}/health 就绪",
+                port
+            )),
+        );
+    }
+
+    if let Some(message) = last_error {
+        return ("error", Some(message));
+    }
+
+    if port_in_use {
+        return (
+            "error",
+            Some(format!("端口 {} 被其他进程占用或服务异常", port)),
+        );
+    }
+
+    if let Some(code) = last_exit_code {
+        return (
+            "error",
+            Some(format!("Desktop 启动的后端已退出，exit code {:?}", code)),
+        );
+    }
+
+    (
+        "stopped",
+        Some(format!("后端未运行，目标地址 127.0.0.1:{}", port)),
+    )
+}
+
 fn spawn_backend(state: &SharedBackendState, port: u16) -> Result<Child, String> {
     let backend_dir = resolve_backend_dir().ok_or_else(|| {
         let message = "Backend dir not found. Set ZHIFAN_REPO_ROOT to the zhifan repository root."
             .to_string();
         push_log(state, format!("[backend] ERROR: {}", message));
-        message
+        set_last_error(state, message)
     })?;
 
     let python_exe = resolve_python_path(&backend_dir).ok_or_else(|| {
-        let message = format!(
-            "Python executable not found. Expected {} or {} or set ZHIFAN_PYTHON_PATH.",
-            backend_dir.join(".portable-python").join("python.exe").display(),
-            backend_dir.join(".venv").display()
-        );
+        let is_dev = cfg!(debug_assertions);
+        let message = if is_dev {
+            format!(
+                "Python executable not found. Expected {} or {} or set ZHIFAN_PYTHON_PATH.",
+                backend_dir.join(".portable-python").join("python.exe").display(),
+                backend_dir.join(".venv").display()
+            )
+        } else {
+            "portable python runtime missing / invalid".to_string()
+        };
         push_log(state, format!("[backend] ERROR: {}", message));
-        message
+        set_last_error(state, message)
     })?;
 
     let command_for_log = format!(
@@ -419,6 +504,7 @@ fn spawn_backend(state: &SharedBackendState, port: u16) -> Result<Child, String>
             locked.last_cwd = Some(cwd_for_log.clone());
             locked.last_exit_code = None;
             locked.last_health_error = None;
+            clear_last_error(&mut locked);
             push_log_locked(
                 &mut locked,
                 format!("[backend] Spawn command: {}", command_for_log),
@@ -429,7 +515,7 @@ fn spawn_backend(state: &SharedBackendState, port: u16) -> Result<Child, String>
         Err(err) => {
             let message = format!("Failed to spawn backend: {}", err);
             push_log(state, format!("[backend] ERROR: {}", message));
-            Err(message)
+            Err(set_last_error(state, message))
         }
     }
 }
@@ -438,56 +524,72 @@ fn start_backend_internal(state: &SharedBackendState) -> Result<String, String> 
     sync_child_state(state);
 
     let port = {
-        let locked = state.lock().map_err(|err| err.to_string())?;
+        let mut locked = state.lock().map_err(|err| err.to_string())?;
         if locked.child.is_some() {
             return Ok(format!("Backend already running on port {}", locked.port));
         }
+        if locked.start_in_progress {
+            return Ok(format!("Backend starting on port {}", locked.port));
+        }
+        locked.start_in_progress = true;
+        clear_last_error(&mut locked);
         locked.port
     };
 
-    match probe_backend_health(port) {
-        Ok(true) => {
-            push_log(
-                state,
-                format!("[backend] Healthy backend already running on port {}", port),
-            );
-            return Ok(format!("Backend already running on port {}", port));
-        }
-        Ok(false) => {
-            if is_port_listening(port) {
-                let message = format!("端口 {} 被其他进程占用或服务异常", port);
-                {
-                    let mut locked = state.lock().unwrap();
-                    locked.last_health_error = Some(format!(
-                        "http://127.0.0.1:{}/health returned non-success status",
-                        port
-                    ));
+    let run_start = || -> Result<String, String> {
+        match probe_backend_health(port) {
+            Ok(true) => {
+                push_log(
+                    state,
+                    format!("[backend] Healthy backend already running on port {}", port),
+                );
+                return Ok(format!("Backend already running on port {}", port));
+            }
+            Ok(false) => {
+                if is_port_listening(port) {
+                    let message = format!("端口 {} 被其他进程占用或服务异常", port);
+                    {
+                        let mut locked = state.lock().unwrap();
+                        locked.last_error = Some(message.clone());
+                        locked.last_health_error = Some(format!(
+                            "http://127.0.0.1:{}/health returned non-success status",
+                            port
+                        ));
+                    }
+                    push_log(state, format!("[backend] {}", message));
+                    return Err(message);
                 }
-                push_log(state, format!("[backend] {}", message));
-                return Err(message);
+            }
+            Err(err) => {
+                if is_port_listening(port) {
+                    let message = format!("端口 {} 被其他进程占用或服务异常", port);
+                    {
+                        let mut locked = state.lock().unwrap();
+                        locked.last_error = Some(message.clone());
+                        locked.last_health_error = Some(err.clone());
+                    }
+                    push_log(state, format!("[backend] {}: {}", message, err));
+                    return Err(message);
+                }
             }
         }
-        Err(err) => {
-            if is_port_listening(port) {
-                let message = format!("端口 {} 被其他进程占用或服务异常", port);
-                {
-                    let mut locked = state.lock().unwrap();
-                    locked.last_health_error = Some(err.clone());
-                }
-                push_log(state, format!("[backend] {}: {}", message, err));
-                return Err(message);
-            }
-        }
-    }
 
-    let child = spawn_backend(state, port)?;
-    let mut locked = state.lock().map_err(|err| err.to_string())?;
-    locked.child = Some(child);
-    push_log_locked(
-        &mut locked,
-        format!("[backend] Process spawned on port {}", port),
-    );
-    Ok(format!("Backend starting on port {}", port))
+        let child = spawn_backend(state, port)?;
+        let mut locked = state.lock().map_err(|err| err.to_string())?;
+        locked.child = Some(child);
+        clear_last_error(&mut locked);
+        push_log_locked(
+            &mut locked,
+            format!("[backend] Process spawned on port {}", port),
+        );
+        Ok(format!("Backend starting on port {}", port))
+    };
+
+    let res = run_start();
+    if let Ok(mut locked) = state.lock() {
+        locked.start_in_progress = false;
+    }
+    res
 }
 
 fn stop_backend_internal(state: &SharedBackendState) -> Result<String, String> {
@@ -501,6 +603,9 @@ fn stop_backend_internal(state: &SharedBackendState) -> Result<String, String> {
     if let Some(mut child) = child {
         let _ = child.kill();
         let _ = child.wait();
+        if let Ok(mut locked) = state.lock() {
+            clear_last_error(&mut locked);
+        }
         push_log(
             state,
             format!("[backend] Desktop child on port {} stopped", port),
@@ -579,7 +684,7 @@ fn get_backend_status(
 ) -> Result<serde_json::Value, String> {
     sync_child_state(state.inner());
 
-    let (port, has_child, recent_logs, last_command, last_cwd, last_exit_code) = {
+    let (port, has_child, recent_logs, last_command, last_cwd, last_exit_code, last_error) = {
         let locked = state.lock().map_err(|err| err.to_string())?;
         (
             locked.port,
@@ -588,6 +693,7 @@ fn get_backend_status(
             locked.last_command.clone(),
             locked.last_cwd.clone(),
             locked.last_exit_code,
+            locked.last_error.clone(),
         )
     };
 
@@ -621,29 +727,8 @@ fn get_backend_status(
                 Some(format!("端口 {} 上已有健康后端服务", port))
             },
         )
-    } else if has_child {
-        (
-            "starting",
-            Some(format!(
-                "Desktop 已启动后端进程，等待 http://127.0.0.1:{}/health 就绪",
-                port
-            )),
-        )
-    } else if port_in_use {
-        (
-            "error",
-            Some(format!("端口 {} 被其他进程占用或服务异常", port)),
-        )
-    } else if let Some(code) = last_exit_code {
-        (
-            "error",
-            Some(format!("Desktop 启动的后端已退出，exit code {:?}", code)),
-        )
     } else {
-        (
-            "stopped",
-            Some(format!("后端未运行，目标地址 127.0.0.1:{}", port)),
-        )
+        derive_backend_status(port, has_child, port_in_use, last_exit_code, last_error.clone())
     };
 
     Ok(serde_json::json!({
@@ -656,6 +741,7 @@ fn get_backend_status(
         "status": status,
         "message": message,
         "recent_logs": recent_logs,
+        "last_error": last_error,
         "last_health_error": last_health_error,
         "last_exit_code": last_exit_code,
         "command": last_command,
@@ -678,8 +764,10 @@ pub fn run() {
         logs: VecDeque::new(),
         last_command: None,
         last_cwd: None,
+        last_error: None,
         last_health_error: None,
         last_exit_code: None,
+        start_in_progress: false,
         #[cfg(target_os = "windows")]
         job: RawHandle(std::ptr::null_mut()),
     }));
@@ -869,8 +957,10 @@ mod tests {
             logs: VecDeque::new(),
             last_command: None,
             last_cwd: None,
+            last_error: None,
             last_health_error: None,
             last_exit_code: None,
+            start_in_progress: false,
             #[cfg(target_os = "windows")]
             job: RawHandle(std::ptr::null_mut()),
         }));
@@ -890,6 +980,58 @@ mod tests {
         );
     }
 
+    #[test]
+    fn test_python_candidates_dev_mode() {
+        let candidates = python_candidates_with_mode(Path::new("C:/repo/backend"), true);
+        assert!(candidates.contains(&PathBuf::from("python")));
+        assert!(candidates.contains(&PathBuf::from("C:/repo/backend/.venv/Scripts/python.exe")));
+    }
+
+    #[test]
+    fn test_python_candidates_packaged_mode() {
+        let candidates = python_candidates_with_mode(Path::new("C:/repo/backend"), false);
+        assert!(!candidates.contains(&PathBuf::from("python")));
+        assert!(!candidates.contains(&PathBuf::from("C:/repo/backend/.venv/Scripts/python.exe")));
+        assert_eq!(
+            candidates.last(),
+            Some(&PathBuf::from("C:/repo/backend/.portable-python/python.exe"))
+        );
+    }
+
+    #[test]
+    fn test_concurrent_start_mutex() {
+        let state = Arc::new(Mutex::new(BackendState {
+            child: None,
+            port: 8010,
+            logs: VecDeque::new(),
+            last_command: None,
+            last_cwd: None,
+            last_error: None,
+            last_health_error: None,
+            last_exit_code: None,
+            start_in_progress: false,
+            #[cfg(target_os = "windows")]
+            job: RawHandle(std::ptr::null_mut()),
+        }));
+
+        // 模拟抢占成功
+        {
+            let mut locked = state.lock().unwrap();
+            locked.start_in_progress = true;
+        }
+
+        // 模拟另一个并发调用，此时应该直接返回 "Backend starting on port 8010"
+        let res = start_backend_internal(&state);
+        assert!(res.is_ok());
+        assert!(res.unwrap().contains("starting"));
+
+        // 模拟抢占结束
+        {
+            let mut locked = state.lock().unwrap();
+            locked.start_in_progress = false;
+        }
+    }
+
     #[cfg(target_os = "windows")]
     #[test]
     fn backend_job_handle_can_be_reused_without_holding_state_lock() {
@@ -899,8 +1041,10 @@ mod tests {
             logs: VecDeque::new(),
             last_command: None,
             last_cwd: None,
+            last_error: None,
             last_health_error: None,
             last_exit_code: None,
+            start_in_progress: false,
             job: RawHandle(0x1234usize as _),
         }));
 
@@ -910,5 +1054,63 @@ mod tests {
         let locked = state.lock().unwrap();
         assert_eq!(job, 0x1234usize as _);
         assert_eq!(locked.logs.front().map(String::as_str), Some("[test] log after reading job handle"));
+    }
+
+    #[test]
+    fn backend_health_probe_times_out_when_port_accepts_but_never_responds() {
+        use std::net::TcpListener;
+        use std::time::Instant;
+
+        // Bind a TCP listener that accepts connections but never sends a response.
+        let listener = TcpListener::bind("127.0.0.1:0").expect("failed to bind ephemeral port");
+        let port = listener.local_addr().unwrap().port();
+
+        // Accept in a background thread so the TCP handshake completes but no
+        // HTTP response is ever written.
+        let handle = std::thread::spawn(move || {
+            let (_stream, _addr) = listener.accept().expect("failed to accept");
+            // Hold the connection open for a while, simulating a hung server.
+            std::thread::sleep(Duration::from_secs(10));
+        });
+
+        let url = format!("http://127.0.0.1:{}/health", port);
+        let start = Instant::now();
+        let result = probe_backend_health_url(&url);
+        let elapsed = start.elapsed();
+
+        // The probe must not block forever. It should fail within a reasonable
+        // time bound (HEALTH_CHECK_TIMEOUT_MS + some margin).
+        assert!(
+            elapsed < Duration::from_secs(3),
+            "probe_backend_health_url took {:?}, expected < 3s",
+            elapsed
+        );
+        // The result should be an error (timeout) rather than a success.
+        assert!(
+            result.is_err(),
+            "expected Err from hung server, got {:?}",
+            result
+        );
+
+        // Cleanup: drop the background thread (it will end when the sleep finishes
+        // or the test process exits).
+        drop(handle);
+    }
+
+    #[test]
+    fn backend_status_prefers_last_error_over_generic_stopped_state() {
+        let status = derive_backend_status(
+            8010,
+            false,
+            false,
+            None,
+            Some("portable python runtime missing / invalid".to_string()),
+        );
+
+        assert_eq!(status.0, "error");
+        assert_eq!(
+            status.1.as_deref(),
+            Some("portable python runtime missing / invalid")
+        );
     }
 }

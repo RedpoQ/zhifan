@@ -22,20 +22,28 @@ interface ServiceInfo {
 interface LauncherPanelProps {
   onOpenApp: () => void
   onOpenSettings: () => void
+  /** When true, auto-navigate to main app once backend is ready.
+   *  When false (user returned to launcher), stay on launcher. */
+  autoOpen: boolean
 }
 
 function wait(ms: number) {
   return new Promise((resolve) => setTimeout(resolve, ms))
 }
 
-function getAiStateLabel(state: ConfigState) {
+function getAiStateLabel(state: ConfigState | null) {
+  if (state === null) return '正在检查…'
   if (state === 'connected') return 'AI 已测试通过'
   if (state === 'failed') return 'AI 测试失败'
   if (state === 'configured') return 'AI 已配置'
   return 'AI 未配置'
 }
 
-export function LauncherPanel({ onOpenApp, onOpenSettings }: LauncherPanelProps) {
+function hasBlockingBackendError(status: BackendStatus | null) {
+  return status?.status === 'error'
+}
+
+export function LauncherPanel({ onOpenApp, onOpenSettings, autoOpen }: LauncherPanelProps) {
   const [service, setService] = useState<ServiceInfo>({
     status: 'starting',
     title: '知返正在准备',
@@ -48,25 +56,51 @@ export function LauncherPanel({ onOpenApp, onOpenSettings }: LauncherPanelProps)
   const autoStartTriggeredRef = useRef(false)
   const autoOpenTriggeredRef = useRef(false)
 
+  const isMountedRef = useRef(true)
+  const isRefreshingRef = useRef(false)
+  const isLoadingConfigRef = useRef(false)
+  const isStartingRef = useRef(false)
+
+  useEffect(() => {
+    isMountedRef.current = true
+    return () => {
+      isMountedRef.current = false
+    }
+  }, [])
+
   const appendUiLog = useCallback((message: string) => {
+    if (!isMountedRef.current) return
     const timestamp = new Date().toLocaleTimeString()
     setUiLogs((prev) => [`[${timestamp}] ${message}`, ...prev].slice(0, 20))
   }, [])
 
   const loadConfigStatus = useCallback(async (): Promise<ConfigStatus | null> => {
+    if (isLoadingConfigRef.current) return null
+    isLoadingConfigRef.current = true
     try {
       const status = await getConfigStatus()
-      setConfigStatus(status)
+      if (isMountedRef.current) {
+        setConfigStatus(status)
+      }
       return status
     } catch {
+      // Backend may be temporarily unreachable during startup.
+      // Preserve last known good configStatus; never overwrite with null.
+      if (!isMountedRef.current) return null
+      setConfigStatus((prev) => prev)
       appendUiLog('加载 AI 配置状态失败')
       return null
+    } finally {
+      isLoadingConfigRef.current = false
     }
   }, [appendUiLog])
 
   const refreshStatus = useCallback(async (): Promise<BackendStatus | null> => {
+    if (isRefreshingRef.current) return null
+    isRefreshingRef.current = true
     try {
       const status = await getBackendStatus()
+      if (!isMountedRef.current) return null
       setBackendStatus(status)
       setBackendLogs(status.recent_logs)
 
@@ -98,6 +132,7 @@ export function LauncherPanel({ onOpenApp, onOpenSettings }: LauncherPanelProps)
 
       return status
     } catch (error) {
+      if (!isMountedRef.current) return null
       setService({
         status: 'error',
         title: '启动失败',
@@ -105,11 +140,16 @@ export function LauncherPanel({ onOpenApp, onOpenSettings }: LauncherPanelProps)
       })
       appendUiLog('读取后端状态失败')
       return null
+    } finally {
+      isRefreshingRef.current = false
     }
   }, [appendUiLog])
 
   const tryAutoOpen = useCallback(
     async (status: BackendStatus | null, config: ConfigStatus | null) => {
+      // Only auto-navigate when autoOpen is enabled (first launch).
+      // When user returned to launcher manually, autoOpen is false.
+      if (!autoOpen) return
       if (!status?.running || !config?.configured || autoOpenTriggeredRef.current) {
         return
       }
@@ -119,19 +159,25 @@ export function LauncherPanel({ onOpenApp, onOpenSettings }: LauncherPanelProps)
         return
       }
 
+      if (!isMountedRef.current) return
       autoOpenTriggeredRef.current = true
       appendUiLog('服务已就绪，正在进入知返')
       onOpenApp()
     },
-    [appendUiLog, onOpenApp],
+    [appendUiLog, autoOpen, onOpenApp],
   )
 
   const handleStart = useCallback(async () => {
-    setService({
-      status: 'starting',
-      title: '知返正在准备',
-      message: '正在启动本地服务，请稍候。',
-    })
+    if (isStartingRef.current) return null
+    isStartingRef.current = true
+
+    if (isMountedRef.current) {
+      setService({
+        status: 'starting',
+        title: '知返正在准备',
+        message: '正在启动本地服务，请稍候。',
+      })
+    }
     appendUiLog('正在启动本地服务')
 
     try {
@@ -140,6 +186,7 @@ export function LauncherPanel({ onOpenApp, onOpenSettings }: LauncherPanelProps)
 
       for (let attempt = 0; attempt < 15; attempt += 1) {
         await wait(1000)
+        if (!isMountedRef.current) return null
         const status = await refreshStatus()
         if (status?.running) {
           appendUiLog('本地服务已就绪')
@@ -150,30 +197,38 @@ export function LauncherPanel({ onOpenApp, onOpenSettings }: LauncherPanelProps)
         }
       }
 
-      setService({
-        status: 'error',
-        title: '启动失败',
-        message: '本地服务启动超时，请查看高级诊断后重试。',
-      })
+      if (isMountedRef.current) {
+        setService({
+          status: 'error',
+          title: '启动失败',
+          message: '本地服务启动超时，请查看高级诊断后重试。',
+        })
+      }
       appendUiLog('本地服务启动超时')
       return null
     } catch (error) {
-      setService({
-        status: 'error',
-        title: '启动失败',
-        message: error instanceof Error ? error.message : '本地服务启动失败',
-      })
+      if (isMountedRef.current) {
+        setService({
+          status: 'error',
+          title: '启动失败',
+          message: error instanceof Error ? error.message : '本地服务启动失败',
+        })
+      }
       appendUiLog('启动本地服务失败')
       return null
+    } finally {
+      isStartingRef.current = false
     }
   }, [appendUiLog, refreshStatus])
 
   async function handleStop() {
-    setService({
-      status: 'stopping',
-      title: '知返正在停止',
-      message: '正在停止本地服务，请稍候。',
-    })
+    if (isMountedRef.current) {
+      setService({
+        status: 'stopping',
+        title: '知返正在停止',
+        message: '正在停止本地服务，请稍候。',
+      })
+    }
 
     try {
       const result = await stopBackend()
@@ -183,17 +238,20 @@ export function LauncherPanel({ onOpenApp, onOpenSettings }: LauncherPanelProps)
       autoStartTriggeredRef.current = false
       await refreshStatus()
     } catch {
-      setService({
-        status: 'error',
-        title: '停止失败',
-        message: '停止本地服务失败，请查看高级诊断。',
-      })
+      if (isMountedRef.current) {
+        setService({
+          status: 'error',
+          title: '停止失败',
+          message: '停止本地服务失败，请查看高级诊断。',
+        })
+      }
       appendUiLog('停止本地服务失败')
     }
   }
 
   async function handleEnterApp() {
     const status = await refreshStatus()
+    if (!isMountedRef.current) return
     if (!status?.running) {
       setService({
         status: 'error',
@@ -204,6 +262,7 @@ export function LauncherPanel({ onOpenApp, onOpenSettings }: LauncherPanelProps)
     }
 
     const healthy = await checkBackendHealth(status.port)
+    if (!isMountedRef.current) return
     if (!healthy) {
       setService({
         status: 'error',
@@ -222,11 +281,18 @@ export function LauncherPanel({ onOpenApp, onOpenSettings }: LauncherPanelProps)
 
     async function init() {
       const [config, status] = await Promise.all([loadConfigStatus(), refreshStatus()])
-      if (cancelled) {
+      if (cancelled || !isMountedRef.current) {
         return
       }
 
-      if (!config?.configured) {
+      // config === null means status unknown (backend not ready yet).
+      // Don't treat unknown as unconfigured — just wait for polling.
+      if (config === null) {
+        // Leave service in its current state; polling will resolve.
+        return
+      }
+
+      if (config.configured === false) {
         setService({
           status: status?.status === 'error' ? 'error' : 'stopped',
           title: '请先完成 AI 配置',
@@ -243,7 +309,7 @@ export function LauncherPanel({ onOpenApp, onOpenSettings }: LauncherPanelProps)
       if (!autoStartTriggeredRef.current) {
         autoStartTriggeredRef.current = true
         const started = await handleStart()
-        if (!cancelled) {
+        if (!cancelled && isMountedRef.current) {
           void tryAutoOpen(started, config)
         }
       }
@@ -262,20 +328,23 @@ export function LauncherPanel({ onOpenApp, onOpenSettings }: LauncherPanelProps)
     }
   }, [handleStart, loadConfigStatus, refreshStatus, tryAutoOpen])
 
+  // Auto-open effect: only fires when autoOpen=true (via tryAutoOpen guard).
+  // When user returned to launcher, this effect is a no-op.
   useEffect(() => {
-    if (configStatus?.configured && backendStatus?.running) {
+    if (autoOpen && configStatus?.configured && backendStatus?.running) {
       const timer = window.setTimeout(() => {
         void tryAutoOpen(backendStatus, configStatus)
       }, 0)
 
       return () => window.clearTimeout(timer)
     }
-  }, [backendStatus, configStatus, tryAutoOpen])
+  }, [autoOpen, backendStatus, configStatus, tryAutoOpen])
 
   const mergedLogs = useMemo(
     () => [...uiLogs, ...backendLogs.filter((log) => !uiLogs.includes(log))].slice(0, 50),
     [backendLogs, uiLogs],
   )
+  const showBackendError = hasBlockingBackendError(backendStatus)
 
   return (
     <div className="space-y-6">
@@ -291,13 +360,42 @@ export function LauncherPanel({ onOpenApp, onOpenSettings }: LauncherPanelProps)
           <div className="rounded-3xl bg-[var(--surface-soft)] px-4 py-3 text-right">
             <p className="text-xs text-[var(--secondary)]">AI 状态</p>
             <p className="mt-1 text-sm font-semibold text-[var(--ink)]">
-              {getAiStateLabel(configStatus?.state ?? 'unconfigured')}
+              {getAiStateLabel(configStatus?.state ?? null)}
             </p>
           </div>
         </div>
 
         <div className="mt-6 flex flex-wrap gap-3">
-          {!configStatus?.configured ? (
+          {showBackendError ? (
+            <>
+              <button
+                type="button"
+                onClick={() => {
+                  autoOpenTriggeredRef.current = false
+                  autoStartTriggeredRef.current = true
+                  void handleStart()
+                }}
+                className="rounded-2xl bg-[var(--primary)] px-6 py-3 text-sm font-medium text-white transition-all hover:bg-[var(--primary-dark)]"
+              >
+                重试启动
+              </button>
+              <button
+                type="button"
+                onClick={onOpenSettings}
+                className="rounded-2xl border border-[var(--border)] px-6 py-3 text-sm font-medium text-[var(--ink)] transition-all hover:border-[var(--primary)]"
+              >
+                调整 AI 配置
+              </button>
+            </>
+          ) : configStatus === null ? (
+            <button
+              type="button"
+              disabled
+              className="rounded-2xl bg-gray-200 px-6 py-3 text-sm font-medium text-gray-500"
+            >
+              正在检查配置…
+            </button>
+          ) : configStatus.configured === false ? (
             <button
               type="button"
               onClick={onOpenSettings}
@@ -366,12 +464,14 @@ export function LauncherPanel({ onOpenApp, onOpenSettings }: LauncherPanelProps)
         <article className="rounded-[28px] border border-[var(--border)] bg-white px-5 py-5 shadow-[0_14px_32px_rgba(17,24,39,0.04)]">
           <p className="text-sm font-medium text-[var(--primary-dark)]">AI 配置</p>
           <p className="mt-3 text-lg font-semibold text-[var(--ink)]">
-            {getAiStateLabel(configStatus?.state ?? 'unconfigured')}
+            {getAiStateLabel(configStatus?.state ?? null)}
           </p>
           <p className="mt-2 text-sm text-[var(--secondary)]">
-            {configStatus?.configured
-              ? `${configStatus.provider === 'deepseek' ? 'DeepSeek' : 'MiMo'} / ${configStatus.model}`
-              : '请先选择服务商并填写 API Key。'}
+            {configStatus === null
+              ? '正在检查配置状态…'
+              : configStatus.configured
+                ? `${configStatus.provider === 'deepseek' ? 'DeepSeek' : 'MiMo'} / ${configStatus.model}`
+                : '请先选择服务商并填写 API Key。'}
           </p>
           {configStatus?.last_test_message && (
             <p className="mt-2 text-sm text-[var(--secondary)]">{configStatus.last_test_message}</p>
@@ -401,7 +501,9 @@ export function LauncherPanel({ onOpenApp, onOpenSettings }: LauncherPanelProps)
               <p className="font-medium text-[var(--ink)]">运行上下文</p>
               <p className="mt-1">命令：{backendStatus?.command ?? '暂无'}</p>
               <p className="mt-1">cwd：{backendStatus?.cwd ?? '暂无'}</p>
-              <p className="mt-1">最近错误：{backendStatus?.last_health_error ?? backendStatus?.message ?? '暂无'}</p>
+              <p className="mt-1">
+                最近错误：{backendStatus?.last_error ?? backendStatus?.last_health_error ?? backendStatus?.message ?? '暂无'}
+              </p>
             </div>
           </div>
 

@@ -86,10 +86,39 @@ export interface BackendStatus {
   status: 'running' | 'starting' | 'stopped' | 'error'
   message: string | null
   recent_logs: string[]
+  last_error: string | null
   last_health_error: string | null
   last_exit_code: number | null
   command: string | null
   cwd: string | null
+}
+
+async function fetchWithTimeout(
+  input: RequestInfo | URL,
+  init?: RequestInit & { timeout?: number }
+): Promise<Response> {
+  const timeout = init?.timeout ?? 3000
+  const controller = new AbortController()
+  const { signal } = controller
+
+  const timer = setTimeout(() => {
+    controller.abort()
+  }, timeout)
+
+  try {
+    const response = await fetch(input, {
+      ...init,
+      signal,
+    })
+    return response
+  } catch (error) {
+    if (error instanceof Error && error.name === 'AbortError') {
+      throw new Error(`请求超时 (${timeout}ms)`, { cause: error })
+    }
+    throw error
+  } finally {
+    clearTimeout(timer)
+  }
 }
 
 async function invoke<T>(cmd: string, args?: Record<string, unknown>): Promise<T> {
@@ -102,13 +131,13 @@ async function invoke<T>(cmd: string, args?: Record<string, unknown>): Promise<T
 }
 
 export async function getDesktopConfig(): Promise<DesktopConfig> {
-  const response = await fetch(`${API_BASE}/config`)
+  const response = await fetchWithTimeout(`${API_BASE}/config`)
   if (!response.ok) throw new Error('获取配置失败')
   return response.json()
 }
 
 export async function updateDesktopConfig(config: DesktopConfigUpdateRequest): Promise<DesktopConfig> {
-  const response = await fetch(`${API_BASE}/config`, {
+  const response = await fetchWithTimeout(`${API_BASE}/config`, {
     method: 'PUT',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify(config),
@@ -118,7 +147,7 @@ export async function updateDesktopConfig(config: DesktopConfigUpdateRequest): P
 }
 
 export async function getConfigStatus(): Promise<ConfigStatus> {
-  const response = await fetch(`${API_BASE}/config/status`)
+  const response = await fetchWithTimeout(`${API_BASE}/config/status`)
   if (!response.ok) throw new Error('获取配置状态失败')
   return response.json()
 }
@@ -137,7 +166,7 @@ export async function updateLLMConfig(params: {
   if (params.model !== undefined) searchParams.set('model', params.model)
   if (params.enabled !== undefined) searchParams.set('enabled', String(params.enabled))
 
-  const response = await fetch(`${API_BASE}/config/llm?${searchParams}`, {
+  const response = await fetchWithTimeout(`${API_BASE}/config/llm?${searchParams}`, {
     method: 'PUT',
   })
   if (!response.ok) throw new Error('更新配置失败')
@@ -145,13 +174,13 @@ export async function updateLLMConfig(params: {
 }
 
 export async function listProviders(): Promise<ProviderInfo[]> {
-  const response = await fetch(`${API_BASE}/providers`)
+  const response = await fetchWithTimeout(`${API_BASE}/providers`)
   if (!response.ok) throw new Error('获取提供商列表失败')
   return response.json()
 }
 
 export async function fetchProviderModels(config: LLMProviderConfig): Promise<ModelFetchResult> {
-  const response = await fetch(`${API_BASE}/models/fetch`, {
+  const response = await fetchWithTimeout(`${API_BASE}/models/fetch`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify(config),
@@ -163,10 +192,11 @@ export async function fetchProviderModels(config: LLMProviderConfig): Promise<Mo
 export async function testConnection(
   config?: LLMProviderConfig,
 ): Promise<ConnectionTestResult> {
-  const response = await fetch(`${API_BASE}/config/test-connection`, {
+  const response = await fetchWithTimeout(`${API_BASE}/config/test-connection`, {
     method: 'POST',
     headers: config ? { 'Content-Type': 'application/json' } : undefined,
     body: config ? JSON.stringify(config) : undefined,
+    timeout: 8000,
   })
   if (!response.ok) throw new Error('测试连接失败')
   return response.json()
@@ -202,6 +232,7 @@ export async function getBackendStatus(): Promise<BackendStatus> {
     status: healthy ? 'running' : 'stopped',
     message: healthy ? '后端服务运行中' : '后端未运行',
     recent_logs: [],
+    last_error: null,
     last_health_error: healthy ? null : '无法连接到 http://127.0.0.1:8010/health',
     last_exit_code: null,
     command: null,
@@ -214,7 +245,7 @@ export async function checkBackendHealth(port: number = 8010): Promise<boolean> 
     return invoke<boolean>('check_backend_health', { port })
   }
   try {
-    const response = await fetch(`http://127.0.0.1:${port}/health`)
+    const response = await fetchWithTimeout(`http://127.0.0.1:${port}/health`, { timeout: 1500 })
     return response.ok
   } catch {
     return false

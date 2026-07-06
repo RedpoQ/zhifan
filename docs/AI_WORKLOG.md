@@ -2277,3 +2277,44 @@ Scope 可组合使用：
   - `desktop-startup.log` 未加入 `.gitignore`，后续可加
   - `Responding = False` 是 Tauri/WebView2 已知行为，不影响窗口可见性和功能
 
+## 2026-07-06 — codex — desktop release isolation: isolate startup stability fixes to clean branch
+
+- Executor: codex
+- Scope: `frontend`, `docs`
+- Worktree: `C:\Users\20634\AppData\Local\Temp\zhifan-fix-desktop-startup-stability` (branch `fix/desktop-startup-stability`, base `origin/main`)
+- Boundary:
+  - 只迁移 desktop stability / launcher config-flow / portable runtime error 相关改动
+  - 不迁移 `feat/review-engine-fsrs` 中的 FSRS / review-engine backend 改动
+  - 不修改功能，仅做 release 隔离、验证、打包、smoke
+- Files migrated:
+  - `frontend/src-tauri/src/lib.rs`
+  - `frontend/src/components/desktop/LauncherPanel.tsx`
+  - `frontend/src/lib/desktop-api.ts`
+  - `frontend/src/pages/DesktopPage.tsx`
+- Files explicitly excluded:
+  - `backend/app/api/review.py`
+  - `backend/app/services/review_service.py`
+  - `backend/app/storage/review_repository.py`
+  - `backend/app/storage/schema.sql`
+  - `backend/pyproject.toml`
+  - `backend/tests/test_review_api.py`
+  - `backend/tests/test_review_service.py`
+  - `docs/CHANGELOG_DEV.md` 中 FSRS/review-engine 相关未提交内容
+- Validation:
+  - `cd frontend && npm install` → passed（clean worktree 补齐 node_modules）
+  - `cd frontend && npm run lint` → passed
+  - `cd frontend && npm run build` → passed
+  - `cd frontend && npm run tauri build -- --no-bundle` → passed
+  - `cd frontend/src-tauri && cargo test --lib --release --target-dir "$env:TEMP\zhifan-cargo-release-tests-isolated"` → passed（11 tests）
+  - `pwsh -ExecutionPolicy Bypass -File .\scripts\package_windows_portable.ps1` → passed
+  - portable smoke:
+    - fresh extract 正常启动通过
+    - 8010 LISTENING 通过
+    - backend python 路径来自解压目录 `backend\.portable-python\python.exe`
+    - `GET /api/version` 返回解压目录 `backend\app\main.py`
+    - 关闭后无 `zhifan-desktop` / `python` 残留，无 8010 LISTENING
+- Artifacts:
+  - portable zip: `C:\Users\20634\AppData\Local\Temp\zhifan-release\v0.1-alpha\zhifan-v0.1-alpha-windows-x64-portable.zip`
+  - size: `69245582`
+  - SHA256: `F086F6388B20418B6C13CA0D9359050F0D7784A01C35E9314FA3FD0F60E02F13`
+
