@@ -7,6 +7,7 @@ from fastapi.testclient import TestClient
 
 from app.main import app
 from app.storage import database
+from app.version import get_version
 
 client = TestClient(app)
 
@@ -27,13 +28,15 @@ def test_version_reports_runtime_paths_and_docx_support(monkeypatch: pytest.Monk
 
     assert response.status_code == 200
     body = response.json()
-    assert body["backendVersion"] == "0.1-alpha"
+    version = get_version()
+    assert body["backendVersion"] == version["version"]
+    assert body["displayVersion"] == version["display_version"]
     assert body["supportsDocx"] is True
     assert body["hasParseDocx"] is True
     assert ".docx" in body["supportedExtensions"]
     assert body["appModulePath"].endswith(str(Path("backend") / "app" / "main.py"))
     assert body["backendCwd"]
-    assert "main-merge" in body["backendCwd"]
+    assert Path(body["backendCwd"]).resolve() == Path.cwd().resolve()
     assert body["databasePath"].endswith(str(Path("data") / "index" / "zhifan.sqlite3"))
     assert "super-secret-key" not in response.text
     assert "another-secret" not in response.text

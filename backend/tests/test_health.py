@@ -1,6 +1,7 @@
 from fastapi.testclient import TestClient
 
 from app.main import app
+from app.version import get_version
 
 
 client = TestClient(app)
@@ -13,5 +14,5 @@ def test_health() -> None:
     assert response.json() == {
         "status": "ok",
         "service": "zhifan-backend",
-        "version": "0.1-alpha",
+        "version": get_version()["display_version"],
     }
