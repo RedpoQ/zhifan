@@ -19,11 +19,14 @@ This candidate version has not been declared as published by this document.
 Public release status is determined by the public repository's release event,
 tag, artifacts, and checksums.
 
-The first-stage consistency check is:
+The consistency check is:
 
 ```powershell
 python scripts/check_version_consistency.py
 ```
 
-It validates the root manifest and its SemVer machine version. Synchronization
-with npm, Cargo, and Tauri manifests belongs to a later phase.
+It validates the root manifest and its SemVer machine version, the npm, Cargo,
+and Tauri mirrors, the Vite build-time injection, and removal of legacy UI
+version labels. The frontend does not fetch `VERSION.json` at runtime; changing
+the version requires rebuilding the frontend. Lockfiles remain tool-generated
+mirrors and must not be edited as independent version sources.

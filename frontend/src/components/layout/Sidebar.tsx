@@ -13,6 +13,7 @@ import {
   getCurrentLearningUnit,
 } from '@/lib/document-session'
 import { useCurrentDocumentId } from '@/lib/use-current-document-id'
+import { APP_DISPLAY_VERSION } from '@/lib/version'
 
 const DOCUMENT_ID_PREFIXES = ['/analysis/', '/study/', '/weakness/document/']
 
@@ -137,7 +138,7 @@ export function Sidebar() {
 
           <div className="p-4 text-center">
             <span className="text-[10px] font-normal text-[var(--secondary)] opacity-50">
-              v0.1-alpha 本地版
+              {APP_DISPLAY_VERSION} 本地版
             </span>
           </div>
         </div>
