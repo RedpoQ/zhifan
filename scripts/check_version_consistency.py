@@ -25,6 +25,7 @@ VITE_CONFIG = ROOT / "frontend" / "vite.config.ts"
 FRONTEND_VERSION_MODULE = ROOT / "frontend" / "src" / "lib" / "version.ts"
 SIDEBAR = ROOT / "frontend" / "src" / "components" / "layout" / "Sidebar.tsx"
 SETTINGS_PAGE = ROOT / "frontend" / "src" / "pages" / "SettingsPage.tsx"
+PORTABLE_PACKAGE_SCRIPT = ROOT / "scripts" / "package_windows_portable.ps1"
 
 
 def load_manifest(path: Path = VERSION_FILE) -> dict[str, object]:
@@ -185,10 +186,48 @@ def check_version_mirrors(manifest: dict[str, object]) -> None:
             )
 
 
+def check_portable_packaging() -> None:
+    source = read_source(PORTABLE_PACKAGE_SCRIPT)
+
+    capabilities = (
+        (
+            r"Get-Content\s+\$versionManifestPath\s+-Raw\s*\|\s*ConvertFrom-Json",
+            "root VERSION.json loading",
+        ),
+        (r"\$displayVersion\s*=.*displayVersion", "displayVersion consumption"),
+        (r"\[switch\]\s*\$Release\b", "release mode switch"),
+        (r"Get-GitOutput.*\"tag\".*\"--points-at\"", "exact HEAD tag gate"),
+        (
+            r"Copy-Item.*\$versionManifestPath.*VERSION\.json",
+            "portable VERSION.json copy",
+        ),
+        (r"candidate-\$shortCommit", "candidate commit identifier"),
+        (r"\$artifactName\s*=\s*\"zhifan-\$displayVersion-windows", "release-only artifact name"),
+        (r"Build mode:\s*\$buildMode", "build mode log"),
+        (r"This artifact is not a public release", "candidate warning"),
+        (r"check_version_consistency\.py", "pre-build version consistency gate"),
+        (r"--remap-path-prefix", "Rust build path remapping"),
+    )
+    for pattern, capability in capabilities:
+        if re.search(pattern, source, re.MULTILINE | re.IGNORECASE) is None:
+            raise ValueError(
+                f"{PORTABLE_PACKAGE_SCRIPT.relative_to(ROOT)}: missing {capability}"
+            )
+
+    if re.search(
+        r"\[string\]\s*\$Version\s*=\s*\"v0\.1-alpha\"", source, re.IGNORECASE
+    ):
+        raise ValueError(
+            f"{PORTABLE_PACKAGE_SCRIPT.relative_to(ROOT)}: "
+            "legacy v0.1-alpha parameter default remains"
+        )
+
+
 def main() -> int:
     try:
         manifest = load_manifest()
         check_version_mirrors(manifest)
+        check_portable_packaging()
     except (OSError, ValueError) as exc:
         print(f"Version check failed: {exc}", file=sys.stderr)
         return 1
