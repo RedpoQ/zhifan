@@ -1513,3 +1513,22 @@
   - MiMo 保存后重启：provider / model 持久化仍存在
   - 测试连接 / 模型列表失败时返回真实失败并显示内置推荐模型
 
+## 2026-07-12
+
+### TASK 078
+
+- Executor: codex
+- Scope: scripts, docs, release validation
+- `scripts/package_windows_portable.ps1`：
+  - 从根 `VERSION.json` 校验并读取机器版本、通道和展示版本
+  - 保留 `-Version` 兼容参数并在值不一致时于构建前拒绝
+  - 默认生成包含 `candidate-<short-sha>` 的候选目录、ZIP 与 SHA256
+  - `-Release` 仅在 clean、已解析分支且 HEAD 精确匹配 `displayVersion` tag 时允许正式命名
+  - 构建前运行版本一致性门禁，并将 `VERSION.json` 复制到 portable 根目录
+  - Tauri 构建临时 remap 仓库与 Cargo home 路径，避免本机绝对编译路径进入 EXE
+  - 支持通过 `-PythonPath` 显式选择已确认的构建 Python 环境
+- `scripts/check_version_consistency.py`：新增 portable 版本来源、候选命名、正式 tag 门禁和 manifest 复制能力检查，保持只读与 Python 3.10 兼容。
+- 文档：区分源码维护候选 `v0.1-alpha.1` 与公开可下载版本 `v0.1-alpha`，补充候选/正式 portable 发布门禁和 tag 不可移动原则。
+- 已验证：版本检查通过；旧 `-Version v0.1-alpha` 在构建前拒绝；dirty 候选构建拒绝；后端 `401 passed, 3 warnings`；前端 lint/build 通过；Cargo release `11 passed`；Tauri no-bundle 构建通过；debug Cargo 仍为既有 `0xc0000139` 环境问题。
+- 边界：未修改业务、数据库、API contract、前端/Tauri manifest；未创建或移动 tag，未 push，未创建 GitHub Release，未修改公开仓。
+

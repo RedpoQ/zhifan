@@ -1,4 +1,5 @@
 import { DesktopSettingsCard } from '@/components/settings/DesktopSettingsCard'
+import { APP_DISPLAY_VERSION } from '@/lib/version'
 
 const CURRENT_CAPABILITIES = [
   '单个文本型 PDF 上传与解析',
@@ -23,7 +24,9 @@ export function SettingsPage() {
       <section className="grid gap-4 lg:grid-cols-3">
         <article className="rounded-[28px] border border-[var(--border)] bg-white px-5 py-5 shadow-[0_14px_32px_rgba(17,24,39,0.04)]">
           <p className="text-sm font-medium text-[var(--primary-dark)]">当前版本</p>
-          <h2 className="mt-3 text-xl font-semibold text-[var(--ink)]">v0.1-alpha 桌面版</h2>
+          <h2 className="mt-3 text-xl font-semibold text-[var(--ink)]">
+            {APP_DISPLAY_VERSION} 桌面版
+          </h2>
           <p className="mt-2 text-sm leading-7 text-[var(--secondary)]">
             桌面版支持 DeepSeek 和 MiMo 模型配置，配置保存在本机。
           </p>

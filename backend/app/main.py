@@ -11,15 +11,16 @@ from app.api.router import api_router
 from app.models.schemas import HealthResponse
 from app.services import desktop_config_service
 from app.storage.database import get_default_database_path, init_database
+from app.version import get_version
 
 logger = logging.getLogger(__name__)
 
 APP_SERVICE_NAME = "zhifan-backend"
-APP_VERSION = "0.1-alpha"
+VERSION_INFO = get_version()
 
 app = FastAPI(
     title="zhifan-backend",
-    version=APP_VERSION,
+    version=VERSION_INFO["display_version"],
     description="Minimal FastAPI backend skeleton for Zhifan / Local Knowledge Studio.",
 )
 
@@ -56,7 +57,7 @@ def health() -> HealthResponse:
     return HealthResponse(
         status="ok",
         service=APP_SERVICE_NAME,
-        version=APP_VERSION,
+        version=VERSION_INFO["display_version"],
     )
 
 

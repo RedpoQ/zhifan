@@ -33,6 +33,7 @@ from app.storage.repositories import (
     list_questions,
     list_weakness_items,
 )
+from app.version import get_version
 
 router = APIRouter()
 
@@ -41,7 +42,7 @@ DOCUMENT_PROCESSING_FAILED_MESSAGE = "document processing failed"
 LLM_FAILED_MESSAGE = "failed to generate answer"
 
 _UNNAMED_FALLBACK = "未命名资料"
-VERSION_LABEL = "0.1-alpha"
+VERSION_INFO = get_version()
 SUPPORTED_EXTENSIONS = [".pdf", ".md", ".markdown", ".pptx", ".docx"]
 
 
@@ -466,6 +467,7 @@ class ReprocessResponse(BaseModel):
 
 class VersionResponse(BaseModel):
     backendVersion: str
+    displayVersion: str
     appModulePath: str
     backendCwd: str
     databasePath: str
@@ -630,7 +632,8 @@ def reprocess_document(document_id: str) -> ReprocessResponse:
 @router.get("/version", response_model=VersionResponse)
 def get_version() -> VersionResponse:
     return VersionResponse(
-        backendVersion=VERSION_LABEL,
+        backendVersion=VERSION_INFO["version"],
+        displayVersion=VERSION_INFO["display_version"],
         appModulePath=str(Path(__file__).resolve().parents[1] / "main.py"),
         backendCwd=os.getcwd(),
         databasePath=str(database.get_default_database_path()),

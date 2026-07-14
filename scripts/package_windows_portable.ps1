@@ -1,8 +1,10 @@
 [CmdletBinding()]
 param(
-    [string]$Version = "v0.1-alpha",
+    [string]$Version = "",
     [string]$ReleaseRoot = "",
-    [switch]$SkipBuild
+    [string]$PythonPath = "",
+    [switch]$SkipBuild,
+    [switch]$Release
 )
 
 $ErrorActionPreference = "Stop"
@@ -23,6 +25,29 @@ function Assert-PathExists {
     if (-not (Test-Path -LiteralPath $Path)) {
         throw $Message
     }
+}
+
+function Get-GitOutput {
+    param([string[]]$Arguments)
+
+    $output = & git -C $repoRoot @Arguments 2>&1
+    if ($LASTEXITCODE -ne 0) {
+        throw "git $($Arguments -join ' ') failed: $($output -join [Environment]::NewLine)"
+    }
+    return @($output | ForEach-Object { $_.ToString() })
+}
+
+function Get-RequiredManifestString {
+    param(
+        [object]$Manifest,
+        [string]$Field
+    )
+
+    $property = $Manifest.PSObject.Properties[$Field]
+    if ($null -eq $property -or $property.Value -isnot [string] -or [string]::IsNullOrWhiteSpace($property.Value)) {
+        throw "VERSION.json field '$Field' must be a non-empty string."
+    }
+    return $property.Value
 }
 
 function Remove-IfExists {
@@ -102,16 +127,88 @@ function Invoke-Robocopy {
 }
 
 $repoRoot = (Resolve-Path (Join-Path $PSScriptRoot "..")).Path
+$versionManifestPath = Join-Path $repoRoot "VERSION.json"
+Assert-PathExists -Path $versionManifestPath -Message "VERSION.json not found: $versionManifestPath"
+try {
+    $versionManifest = Get-Content $versionManifestPath -Raw | ConvertFrom-Json
+}
+catch {
+    throw "VERSION.json is invalid: $($_.Exception.Message)"
+}
+$schemaVersionProperty = $versionManifest.PSObject.Properties["schemaVersion"]
+if ($null -eq $schemaVersionProperty -or $schemaVersionProperty.Value -ne 1) {
+    throw "VERSION.json schemaVersion must be 1."
+}
+$machineVersion = Get-RequiredManifestString -Manifest $versionManifest -Field "version"
+$channel = Get-RequiredManifestString -Manifest $versionManifest -Field "channel"
+$displayVersion = Get-RequiredManifestString -Manifest $versionManifest -Field "displayVersion"
+
+if ($PSBoundParameters.ContainsKey("Version") -and $Version -cne $displayVersion) {
+    throw "Version argument mismatch.`nExpected: $displayVersion`nReceived: $Version"
+}
+$Version = $displayVersion
+
+$headCommit = @(Get-GitOutput -Arguments @("rev-parse", "--verify", "HEAD^{commit}"))[0].Trim()
+$shortCommit = @(Get-GitOutput -Arguments @("rev-parse", "--short=7", "HEAD"))[0].Trim()
+$worktreeStatus = @(Get-GitOutput -Arguments @("status", "--porcelain"))
+if ($worktreeStatus.Count -gt 0) {
+    throw "Portable build refused: working tree is not clean."
+}
+
+if ($Release) {
+    $branchOutput = & git -C $repoRoot symbolic-ref --quiet --short HEAD 2>&1
+    if ($LASTEXITCODE -ne 0 -or [string]::IsNullOrWhiteSpace(($branchOutput -join ""))) {
+        throw "Release build refused:`nHEAD is detached or the current branch cannot be resolved."
+    }
+
+    $tagsAtHead = @(Get-GitOutput -Arguments @("tag", "--points-at", "HEAD"))
+    if ($tagsAtHead.Count -ne 1 -or $tagsAtHead[0].Trim() -cne $displayVersion) {
+        $existingTagCommit = & git -C $repoRoot rev-parse --verify "$displayVersion^{commit}" 2>$null
+        if ($LASTEXITCODE -eq 0) {
+            $existingTagCommit = $existingTagCommit.Trim()
+            $existingTagShort = $existingTagCommit.Substring(0, [Math]::Min(7, $existingTagCommit.Length))
+            throw "Release build refused:`nHEAD is not tagged with $displayVersion.`nExisting tag $displayVersion points to $existingTagShort.`nCurrent HEAD is $shortCommit."
+        }
+        throw "Release build refused:`nHEAD is not tagged with $displayVersion.`nCurrent HEAD is $shortCommit."
+    }
+
+    $tagCommit = @(Get-GitOutput -Arguments @("rev-parse", "$displayVersion^{commit}"))[0].Trim()
+    if ($tagCommit -cne $headCommit) {
+        throw "Release build refused:`nTag $displayVersion does not point to current HEAD $shortCommit."
+    }
+    $buildMode = "release"
+    $artifactName = "zhifan-$displayVersion-windows-x64-portable"
+}
+else {
+    $buildMode = "candidate"
+    $artifactName = "zhifan-$displayVersion-candidate-$shortCommit-windows-x64-portable"
+}
+
+Write-Host "Build mode: $buildMode"
+if (-not $Release) {
+    Write-Host "This artifact is not a public release."
+}
+
+if ([string]::IsNullOrWhiteSpace($PythonPath)) {
+    $PythonPath = Join-Path $repoRoot "backend\.venv\Scripts\python.exe"
+}
+Assert-PathExists -Path $PythonPath -Message "backend build Python missing: $PythonPath"
+Write-Step "Checking version consistency"
+& $PythonPath (Join-Path $repoRoot "scripts\check_version_consistency.py")
+if ($LASTEXITCODE -ne 0) {
+    throw "Version consistency check failed."
+}
+
 $defaultReleaseRoot = Join-Path (Split-Path $repoRoot -Parent) "zhifan-release"
 if ([string]::IsNullOrWhiteSpace($ReleaseRoot)) {
     $ReleaseRoot = $defaultReleaseRoot
 }
 $frontendDir = Join-Path $repoRoot "frontend"
 $backendDir = Join-Path $repoRoot "backend"
-$releaseDir = Join-Path $ReleaseRoot $Version
-$stagingDir = Join-Path $releaseDir "portable-clean"
-$zipPath = Join-Path $releaseDir "zhifan-$Version-windows-x64-portable.zip"
-$shaPath = Join-Path $releaseDir "zhifan-$Version-windows-x64-portable.sha256.txt"
+$releaseDir = $ReleaseRoot
+$stagingDir = Join-Path $releaseDir $artifactName
+$zipPath = Join-Path $releaseDir "$artifactName.zip"
+$shaPath = Join-Path $releaseDir "$artifactName.zip.sha256"
 $releaseExe = Join-Path $frontendDir "src-tauri\target\release\zhifan-desktop.exe"
 $webViewDll = Join-Path $frontendDir "src-tauri\target\release\WebView2Loader.dll"
 $stagingBackend = Join-Path $stagingDir "backend"
@@ -121,7 +218,6 @@ $builderScript = Join-Path $repoRoot "scripts\portable_python_runtime.py"
 
 Assert-PathExists -Path $frontendDir -Message "frontend directory not found: $frontendDir"
 Assert-PathExists -Path $backendDir -Message "backend directory not found: $backendDir"
-Assert-PathExists -Path (Join-Path $backendDir ".venv\Scripts\python.exe") -Message "backend virtualenv missing: $backendDir\.venv\Scripts\python.exe"
 Assert-PathExists -Path $builderScript -Message "portable python runtime builder missing: $builderScript"
 
 Write-Step "Preparing release directory"
@@ -143,9 +239,28 @@ if (-not $SkipBuild) {
         }
 
         Write-Step "Building Tauri desktop executable"
-        npx tauri build --no-bundle
-        if ($LASTEXITCODE -ne 0) {
-            throw "npx tauri build --no-bundle failed"
+        $cargoHome = if ([string]::IsNullOrWhiteSpace($env:CARGO_HOME)) {
+            Join-Path $HOME ".cargo"
+        }
+        else {
+            $env:CARGO_HOME
+        }
+        $originalRustFlags = $env:RUSTFLAGS
+        $pathRemapFlags = "--remap-path-prefix=$repoRoot=/source --remap-path-prefix=$cargoHome=/cargo"
+        $env:RUSTFLAGS = "$originalRustFlags $pathRemapFlags".Trim()
+        try {
+            npx tauri build --no-bundle
+            if ($LASTEXITCODE -ne 0) {
+                throw "npx tauri build --no-bundle failed"
+            }
+        }
+        finally {
+            if ($null -eq $originalRustFlags) {
+                Remove-Item Env:RUSTFLAGS -ErrorAction SilentlyContinue
+            }
+            else {
+                $env:RUSTFLAGS = $originalRustFlags
+            }
         }
     }
     finally {
@@ -159,6 +274,7 @@ Assert-PathExists -Path $webViewDll -Message "WebView2Loader.dll not found: $web
 Write-Step "Copying runtime files"
 Copy-Item -LiteralPath $releaseExe -Destination (Join-Path $stagingDir "zhifan-desktop.exe")
 Copy-Item -LiteralPath $webViewDll -Destination (Join-Path $stagingDir "WebView2Loader.dll")
+Copy-Item -LiteralPath $versionManifestPath -Destination (Join-Path $stagingDir "VERSION.json")
 Invoke-Robocopy -Source $backendDir -Destination $stagingBackend -ExtraArgs @(
     "/XD",
     ".venv",
@@ -171,15 +287,19 @@ Invoke-Robocopy -Source $backendDir -Destination $stagingBackend -ExtraArgs @(
 )
 
 Write-Step "Building portable Python runtime"
-$basePythonDir = & (Join-Path $backendDir ".venv\Scripts\python.exe") -c "import sys; print(sys.base_prefix)"
+$basePythonDir = & $PythonPath -c "import sys; print(sys.base_prefix)"
 if ($LASTEXITCODE -ne 0 -or [string]::IsNullOrWhiteSpace($basePythonDir)) {
-    throw "failed to resolve base Python runtime from $backendDir\.venv"
+    throw "failed to resolve base Python runtime from $PythonPath"
 }
 $basePythonDir = $basePythonDir.Trim()
-$sourceSitePackagesDir = Join-Path $backendDir ".venv\Lib\site-packages"
+$pythonPrefix = & $PythonPath -c "import sys; print(sys.prefix)"
+if ($LASTEXITCODE -ne 0 -or [string]::IsNullOrWhiteSpace($pythonPrefix)) {
+    throw "failed to resolve Python prefix from $PythonPath"
+}
+$sourceSitePackagesDir = Join-Path $pythonPrefix.Trim() "Lib\site-packages"
 Assert-PathExists -Path $sourceSitePackagesDir -Message "site-packages directory not found: $sourceSitePackagesDir"
 
-& (Join-Path $backendDir ".venv\Scripts\python.exe") $builderScript `
+& $PythonPath $builderScript `
     --base-python-dir $basePythonDir `
     --source-site-packages-dir $sourceSitePackagesDir `
     --destination-dir $stagingPortablePython
@@ -196,6 +316,7 @@ Ensure-Directory -Path (Join-Path $stagingData "wrong_questions")
 Write-Step "Validating staged portable layout"
 Assert-PathExists -Path (Join-Path $stagingBackend "app\main.py") -Message "portable backend app is missing"
 Assert-PathExists -Path (Join-Path $stagingPortablePython "python.exe") -Message "portable python runtime is missing"
+Assert-PathExists -Path (Join-Path $stagingDir "VERSION.json") -Message "portable VERSION.json is missing"
 if (Test-Path -LiteralPath (Join-Path $stagingDir "backend\backend")) {
     throw "portable staging is polluted with nested backend\backend"
 }

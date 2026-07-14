@@ -2318,3 +2318,43 @@ Scope 可组合使用：
   - size: `69245582`
   - SHA256: `F086F6388B20418B6C13CA0D9359050F0D7784A01C35E9314FA3FD0F60E02F13`
 
+## 2026-07-12 — codex — version: gate portable release packaging
+
+- Executor: codex
+- Scope: `docs`, `tests`, `config`
+- Worktree: `<worktree-root>\baseline-audit` (branch `chore/version-management`, base `2d9bfc55e62d0c54e8a32de30079568615ccfb4f`)
+- Boundary:
+  - 只完成统一 portable 版本来源、候选/正式发布门禁和发布文档
+  - 未修改 backend runtime、业务、数据库、API contract、frontend 或 Tauri manifest
+  - 未创建、删除或移动 tag；未 push、merge、rebase 或创建 GitHub Release；未修改公开仓
+- Files changed:
+  - `scripts/package_windows_portable.ps1`
+  - `scripts/check_version_consistency.py`
+  - `README.md`
+  - `docs/VERSIONING.md`
+  - `docs/CHANGELOG_DEV.md`
+  - `docs/AI_WORKLOG.md`
+- Behavior changed:
+  - portable 包从根 `VERSION.json` 读取并验证版本字段，显式 `-Version` 必须与 `displayVersion` 完全一致
+  - 默认候选产物包含 `candidate` 和短 commit SHA；dirty worktree 拒绝打包
+  - `-Release` 要求 clean、非 detached 且 HEAD 上唯一 tag 精确等于 `displayVersion` 并指向 HEAD
+  - 构建前执行只读版本一致性检查，portable 根目录包含运行时所需的 `VERSION.json`
+  - Tauri 子构建临时 remap 仓库与 Cargo home 路径，构建后恢复原 `RUSTFLAGS`
+  - 可用 `-PythonPath` 选择已确认可用的构建 Python，未把本机路径写入脚本或产物
+- Docs updated:
+  - README 区分源码维护候选 `v0.1-alpha.1` 与公开可下载版本 `v0.1-alpha`
+  - VERSIONING 记录候选/正式模式、精确 tag 门禁、tag 不可移动和公开附件 SHA256 复核责任
+- Validation:
+  - `<known-backend-python> scripts\check_version_consistency.py` → passed
+  - PowerShell parser → passed
+  - `-Version v0.1-alpha` → 构建前拒绝，报告 expected/received
+  - dirty candidate invocation → 构建前拒绝
+  - backend pytest → `401 passed, 3 warnings`
+  - frontend `npm run lint` → passed
+  - frontend `npm run build` → passed（初次沙箱写缓存 EPERM，授权写指定 worktree 后通过）
+  - `cargo test --lib --release` → `11 passed`
+  - `npm run tauri build -- --no-bundle` → passed
+  - debug `cargo test --lib` → 既有 Windows GNU `0xc0000139 STATUS_ENTRYPOINT_NOT_FOUND`
+- Risks / Follow-up:
+  - 候选打包要求 clean tree，因此正式拒绝、候选产物和 fresh-extract smoke 在 Commit 3 创建后执行并在最终报告记录
+
