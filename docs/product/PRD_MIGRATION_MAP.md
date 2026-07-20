@@ -19,9 +19,9 @@
 | 旧章节 | 当前问题 | 新位置 | 操作 |
 | --- | --- | --- | --- |
 | §1 文档目的 | 声称记录“当前真实状态与下一阶段”，导致 PRD 变成动态状态汇总 | 新 `docs/PRD.md` 的 Document Status；Current 事实转 Release Scope | REWRITE |
-| §2 产品定位 | “AI 学习训练系统”过度突出技术；没有本地优先、核心用户和个人学习 Wiki 边界 | `docs/PRODUCT_CHARTER.md`；新 `docs/PRD.md` Product Summary | REWRITE |
+| §2 产品定位 | “AI 学习训练系统”过度突出技术；没有本地优先、首要用户和长期 Wiki 边界 | `docs/PRODUCT_CHARTER.md`；新 `docs/PRD.md` Product Summary | REWRITE |
 | §2 “知返不是” | 非目标方向基本仍有效 | Product Charter / PRD v2 Non-Goals | KEEP |
-| §2 目标路径 | 资料中心—地图—工作台—复习队列仍有价值，但复习动作尚未闭合 | PRD v2 Core Product Loop / IA | REWRITE |
+| §2 目标路径 | 页面路径仍有价值，但缺少“理解”阶段，复习动作也尚未闭合 | PRD v2 Core Product Loop / IA | REWRITE |
 | §3 当前真实能力 | DOCX、多题型、Desktop 设置等已过期或遗漏；实现事实不应长期塞在 PRD | `docs/CURRENT_PRODUCT_SCOPE.md` 或版本 Release Scope；Product Fact Audit | MOVE |
 | §3.1 输入范围 | 漏掉 DOCX，重复版本能力与限制 | Current Product Scope / `KNOWN_LIMITATIONS.md` | MOVE |
 | §3.2 闭环骨架 | 对象链仍有价值；LLM smoke 和 strategy 属技术细节 | PRD v2 Core Loop；具体生成路径移技术设计 | REWRITE |
@@ -35,7 +35,7 @@
 | §7.1 页面职责 | 页面边界有长期价值 | PRD v2 Information Architecture | KEEP |
 | §7.2 资料中心 | 仍有产品价值，但格式列表与 P1 口径过期 | PRD v2 IA / Material Import module | REWRITE |
 | §7.3 学习地图 | LearningUnit 路径定义有价值；P2/P3 图谱规划不应占据当前 PRD | Current 留 PRD v2；图谱部分移 Future Vision 或归档 | MOVE |
-| §7.4 工作台定位 | “只负责训练”的边界仍有效 | PRD v2 IA / Practice Session | KEEP |
+| §7.4 工作台定位 | “只负责训练”与已确定的学习会话定义冲突 | PRD v2 IA / Learning Session | REWRITE |
 | §7.5 最后一题逻辑 | 当前实现已有“完成本轮”，属于产品行为 | PRD v2 User Stories / Acceptance Criteria | KEEP |
 | §7.6 复习队列 | 对未来形态描述远高于当前实现；排序、任务类型、难度层级混入算法设计 | PRD v2 Review Task 只留职责与最小动作；算法另做设计 | REWRITE |
 | §7.6 复习生成条件 | 一部分与 WeaknessItem 当前写入一致，一部分未实现 | Current Product Scope + Review Product Spec | MOVE |
@@ -48,12 +48,12 @@
 | §9 AI 能力定义 | provider smoke、参数和 merge 状态不属于产品 PRD | AI Technical Design / LLM Smoke Test / AI Worklog | MOVE |
 | §9.1 LLM 与规则系统分工 | “AI 辅助、规则负责事实”是稳定原则 | Product Charter Principles；具体边界移技术设计 | REWRITE |
 | §9.2 Provider 兼容性 | 模型名、token 参数、smoke 结果高度易变 | `LLM_SMOKE_TEST.md` / provider 技术文档 | MOVE |
-| §10 下一阶段优先级 | 按 LLM、多题型、抽象层排序，且部分已完成，不再表达用户价值 | PRD v2 Near-Term Product Priorities | REWRITE |
+| §10 下一阶段优先级 | 按 LLM、多题型、抽象层排序，且部分已完成，不再表达用户价值 | PRD v2 四项 Near-Term Product Priorities | REWRITE |
 | §10.1 UI 验收门槛 | 有价值，但属于 UI 质量与发布门禁 | Frontend Acceptance / TEST_GATE | MOVE |
 | §10.2 LLM 与多题型 | 已被实现推进取代，且是技术模块清单 | Question Technical Design / Current Product Scope | ARCHIVE |
 | §10.3 Provider 抽象 | 是未来技术方向，不是产品优先级 | Architecture / Future Technical Decision | MOVE |
 | §11 非目标范围 | 大部分仍有效，但 Current、P1 和永久非目标混在一起 | Charter Non-Goals；PRD v2 Current/Near-Term/Future/Non-Goal | REWRITE |
-| §12 成功标准 | 多为功能完成清单，不是用户成功指标；部分与当前实现不符 | PRD v2 Success Metrics；功能门禁移 TEST_GATE | REWRITE |
+| §12 成功标准 | 多为功能完成清单，不是用户成功指标；部分与当前实现不符 | PRD v2 Success Metrics；固定九项核心指标定义，功能门禁移 TEST_GATE | REWRITE |
 | §13 测试与质量门禁 | pytest、smoke、Playwright 与样例材料不属于产品 PRD | `TEST_GATE.md`、`LLM_SMOKE_TEST.md`、测试文档 | MOVE |
 | §14 设计资产路径 | 是设计工作索引 | Design README / design asset index | MOVE |
 
@@ -62,7 +62,7 @@
 ### 3.1 仍有长期价值
 
 - 产品不应回到通用 RAG Chat；
-- 资料中心、学习地图、学习工作台、复习队列的职责分离；
+- 资料中心、学习地图、学习工作台、复习队列的职责分离；学习工作台作为含理解与训练两个阶段的学习会话；
 - Document → LearningUnit → Question → AnswerAttempt → WeaknessItem 的产品层级；
 - 主动回忆优先、训练前不泄露答案；
 - source_refs 可追溯；
@@ -127,7 +127,11 @@
 
 ### 4.1 Product Positioning
 
-旧定位“基于资料的 AI 学习训练系统”改为“本地优先的个人学习 Wiki 与主动训练系统”。AI 从产品类别降为辅助能力；Wiki 必须同时写明当前不具备完整 Wiki 引擎。
+旧定位“基于资料的 AI 学习训练系统”改为“本地优先的个人主动学习工作台”。正式一句话定位为：“知返把已有学习资料整理成清晰、可追溯的学习单元，并通过理解、主动训练和复习行动帮助用户真正掌握。”AI 是可选增强；个人学习 Wiki 是长期内容形态，不是当前首要产品类别。
+
+首要用户是拥有课程讲义、教材或考试资料，需要在有限时间内完成系统学习和复习的大学生。使用成套资料长期学习技术或专业主题的自学者是次要用户，不与大学生并列为同等优先级。
+
+Windows Desktop 是当前主要产品交付形态，React Web 是本地开发和调试入口；本地 FastAPI、SQLite 和资料文件构成当前运行环境。当前为单用户、无账号、无云同步，用户资料默认保留在本机，AI 是可选增强而不是应用能否使用的前提。
 
 ### 4.2 Current Capability
 
@@ -139,7 +143,14 @@
 
 ### 4.4 Page Responsibilities
 
-保留并压缩。PRD 只写主目标、主对象、主操作和不应承担的职责；路由路径移 Architecture。
+保留并按已确定边界重写：
+
+- 资料中心负责导入资料、查看处理状态和继续最近学习，不承担训练、复习调度、通用文件管理或 AI 聊天；
+- 学习地图负责查看结构、单元内容和状态、选择下一单元并进入理解或训练；它是结构化知识目录，不是知识图谱；
+- 学习工作台是一个学习会话，严格区分理解阶段与训练阶段，由用户主动开始训练；训练前不得泄露答案、直接提示或足以泄题的依据；
+- 复习队列第一阶段只回答复习什么、为什么、点击后做什么以及完成后是否改善，不迁移为复杂调度 Dashboard，也不承诺成熟 FSRS。
+
+PRD 只写产品行为和职责；路由路径移 Architecture，本轮不决定同一路由还是子路由。
 
 ### 4.5 Test Gates and Merge State
 
@@ -147,7 +158,19 @@
 
 ### 4.6 P1 / P2 / P3
 
-全部改写为 Current / Near-Term / Future / Non-Goal。优先级用用户问题排序，不再用同一标签同时表示版本、严重级别和时间阶段。
+旧版本层级全部改写为 Current / Near-Term / Future / Non-Goal。Near-Term 内只用 P0 / P1 表示用户问题优先级：P0 为复习任务可执行、复习后再次验证；P1 为学习单元可读、无 Key 基础模式产品化。
+
+### 4.7 Core Loop, Terms and Frozen Directions
+
+核心循环统一为“组织 → 理解 → 训练 → 复习”。`LearningUnit` 保留为内部技术对象，“学习单元”是当前用户可见主术语，“知识页”是未来内容呈现形态；本轮不提出 schema 修改或 UI 立即改名。
+
+在核心闭环完成前，新题型、更多 LLM provider、通用 RAG Chat、向量数据库、OCR、跨文档自动融合、完整知识图谱、通用 Wiki 编辑器、复杂 FSRS 和通用 AI 聊天不自动进入 Near-Term。这些方向不是永久禁止，但必须单独证明能改善核心循环。
+
+### 4.8 Success Metrics and Open Questions
+
+新 PRD 固定 Activation、Time to First Value、Learning Start Rate、Learning Session Completion、Practice Session Completion、Weakness Action Rate、Review Task Completion、Return to Review 和 Second Attempt Improvement 的定义，不编造目标数字。没有完整 telemetry 时，先用本地统计、测试数据或人工可用性测试验证，真实目标值在外部测试后制定。
+
+只保留五个开放问题：复习任务第一版状态；“纠正误区”与“重学概念”的交互关系；理解与训练使用同一路由还是子路由；资料完成后如何引导复习；少量多资料学习项目何时进入范围。不得在迁移过程中提前做技术实现决策。
 
 ## 5. Proposed Canonical Documentation Structure
 
@@ -181,8 +204,8 @@ docs/product/
 
 ## 6. Recommended Migration Sequence
 
-1. 人工评审 Product Charter 草案，先决定类别、用户、核心循环、无 Key 原则和 Wiki 边界。
-2. 人工评审 PRD v2 草案，解决 LearningUnit / 知识页、复习最小动作和完成语义。
+1. 人工确认本轮已收敛决策在 Product Charter 与 PRD v2 草案中表述一致，不再重新开放类别、用户、四步核心循环、Desktop 形态、无 Key 原则、主术语和 Wiki 边界。
+2. 围绕仍开放的五个产品问题做后续设计；在确认前不写入路由、API、schema、状态机或算法方案。
 3. 从 Product Fact Audit 生成 `CURRENT_PRODUCT_SCOPE.md`，把版本事实从 PRD 剥离。
 4. 用评审后的草案重写 canonical `docs/PRODUCT_CHARTER.md` 与 `docs/PRD.md`。
 5. 重建 `API_CONTRACT.md` 的当前真实部分，将 mock 契约归档。
