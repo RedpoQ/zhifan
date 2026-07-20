@@ -1,6 +1,6 @@
 # 知返 Product Charter 草案
 
-> 状态：DRAFT。本文用于产品决策评审，描述长期稳定方向，不等同于当前版本能力清单或承诺路线。
+> 状态：产品定位过程草案，已完成正式迁移并保留用于追溯。正式定义请查看 `docs/PRODUCT_CHARTER.md`、`docs/PRD.md` 和 `docs/CURRENT_PRODUCT_SCOPE.md`。
 
 ## 1. Product Category
 

@@ -1,13 +1,15 @@
 # 知返 PRD v2 草案
 
+> 状态：产品定位过程草案，已完成正式迁移并保留用于追溯。正式定义请查看 `docs/PRODUCT_CHARTER.md`、`docs/PRD.md` 和 `docs/CURRENT_PRODUCT_SCOPE.md`。
+
 ## 1. Document Status
 
 | 项目 | 状态 |
 | --- | --- |
-| 文档状态 | DRAFT |
-| 评审状态 | 等待产品决策评审 |
+| 文档状态 | 历史草案（已完成正式迁移） |
+| 评审状态 | 已收敛 |
 | 适用范围 | 产品定位、用户路径、模块职责、阶段范围与指标定义 |
-| Canonical 状态 | 不替代当前 `docs/PRD.md` |
+| Canonical 状态 | 正式定义见 `docs/PRODUCT_CHARTER.md`、`docs/PRD.md` 和 `docs/CURRENT_PRODUCT_SCOPE.md` |
 | 技术决策 | 不在本文决定 schema、API、provider、RAG 或 FSRS 实现 |
 
 本文以 2026-07-20 的 `origin/main` 为 Current 事实基线。Current 表示当前可验证能力；Near-Term 表示下一阶段希望解决的产品问题；Future 表示愿景；Non-Goal 表示不进入当前或近期主线。

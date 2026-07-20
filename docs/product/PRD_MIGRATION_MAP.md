@@ -1,6 +1,6 @@
 # 旧 PRD 迁移映射草案
 
-> 状态：DRAFT。本文只提出迁移方案，不修改 `docs/PRD.md`、README 或其他 canonical 文档。
+> 状态：产品定位过程草案，迁移已完成并保留用于追溯。正式定义请查看 `docs/PRODUCT_CHARTER.md`、`docs/PRD.md` 和 `docs/CURRENT_PRODUCT_SCOPE.md`。
 
 ## 1. Migration Goal
 

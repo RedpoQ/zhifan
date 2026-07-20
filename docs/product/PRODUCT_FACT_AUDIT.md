@@ -2,6 +2,8 @@
 
 > 状态：基于 `origin/main` 的只读产品事实审计。本文记录审计时点事实，不替代产品总纲或版本发布说明。
 
+> Canonical 状态：该文档是产品定位过程材料，继续保留用于事实追溯。正式定义请查看 `docs/PRODUCT_CHARTER.md`、`docs/PRD.md` 和 `docs/CURRENT_PRODUCT_SCOPE.md`。
+
 > 事实与产品决策分离：本文的代码、页面和能力结论保持审计时点口径；其中原先作为待决方向提出的类别、用户、核心循环、产品形态和术语问题，已由同目录 Product Charter 与 PRD v2 草案收敛。产品决策不反向改写尚未实现的事实。
 
 ## 1. Repository Baseline
