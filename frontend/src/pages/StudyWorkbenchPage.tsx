@@ -22,10 +22,12 @@ import { Button } from '@/components/ui/button'
 import {
   generateLearningUnits,
   generateQuestions,
+  completeReviewTask,
   getDocumentById,
   getLearningUnits,
   getNextPracticeQuestion,
   getQuestions,
+  getReviewTask,
   getWeaknessDetail,
   submitAnswer,
 } from '@/lib/api'
@@ -43,6 +45,7 @@ import type {
   DocumentDetailResponse,
   LearningUnitResponse,
   QuestionResponse,
+  ReviewTaskResponse,
   WeaknessItemResponse,
 } from '@/lib/api-types'
 
@@ -177,12 +180,21 @@ export function StudyWorkbenchPage() {
   const navigate = useNavigate()
   const fallbackDocumentId = useCurrentDocumentId()
   const documentId = params.documentId ?? fallbackDocumentId ?? ''
+  const reviewTaskId = new URLSearchParams(location.search).get('reviewTaskId')
   // /study 直开时只会从三个来源恢复：
   // 1. URL /study/:documentId
   // 2. react-router state 里的 unitId
   // 3. localStorage 中的 zhifan.current-document / zhifan.current-learning-unit
-  const requestedUnitId = readUnitIdFromState(location.state) ?? getCurrentLearningUnit(documentId)
+  const fallbackRequestedUnitId = readUnitIdFromState(location.state) ?? getCurrentLearningUnit(documentId)
   const sourceEvidenceRef = useRef<HTMLDivElement | null>(null)
+
+  const [reviewTask, setReviewTask] = useState<ReviewTaskResponse | null>(null)
+  const [reviewTaskLoading, setReviewTaskLoading] = useState(Boolean(reviewTaskId))
+  const [reviewTaskError, setReviewTaskError] = useState<string | null>(null)
+  const [reviewCompleteLoading, setReviewCompleteLoading] = useState(false)
+  const [reviewCompleteError, setReviewCompleteError] = useState<string | null>(null)
+  const activeReviewTask = reviewTaskId ? reviewTask : null
+  const requestedUnitId = activeReviewTask?.learningUnitId ?? fallbackRequestedUnitId
 
   const [document, setDocument] = useState<DocumentDetailResponse | null>(null)
   const [docLoading, setDocLoading] = useState(!!documentId)
@@ -215,6 +227,38 @@ export function StudyWorkbenchPage() {
   const [showHint, setShowHint] = useState(false)
   const [wasSkipped, setWasSkipped] = useState(false)
   const [weaknessQueued, setWeaknessQueued] = useState(false)
+
+  useEffect(() => {
+    if (!reviewTaskId) return
+
+    let cancelled = false
+    const taskId = reviewTaskId
+    async function loadReviewTask() {
+      setReviewTaskLoading(true)
+      setReviewTaskError(null)
+      try {
+        const task = await getReviewTask(taskId)
+        if (cancelled) return
+        if (task.documentId !== documentId) {
+          throw new Error('复习任务与当前资料不匹配，请返回复习队列重新进入')
+        }
+        setReviewTask(task)
+        saveCurrentLearningUnit(task.documentId, task.learningUnitId)
+      } catch (error) {
+        if (!cancelled) {
+          setReviewTask(null)
+          setReviewTaskError(error instanceof Error ? error.message : '加载复习任务失败')
+        }
+      } finally {
+        if (!cancelled) setReviewTaskLoading(false)
+      }
+    }
+
+    void loadReviewTask()
+    return () => {
+      cancelled = true
+    }
+  }, [documentId, reviewTaskId])
 
   useEffect(() => {
     if (!documentId) return
@@ -321,7 +365,7 @@ export function StudyWorkbenchPage() {
   }
 
   useEffect(() => {
-    if (!resolvedActiveUnitId) return
+    if (!resolvedActiveUnitId || reviewTaskId) return
 
     let cancelled = false
 
@@ -377,7 +421,7 @@ export function StudyWorkbenchPage() {
     return () => {
       cancelled = true
     }
-  }, [questionRetryCount, resolvedActiveUnitId])
+  }, [questionRetryCount, resolvedActiveUnitId, reviewTaskId])
 
   useEffect(() => {
     if (!hasCompletedRound || !documentId) return
@@ -474,6 +518,21 @@ export function StudyWorkbenchPage() {
     setHasCompletedRound(true)
   }
 
+  async function handleCompleteReviewAction() {
+    if (!activeReviewTask || activeReviewTask.status !== 'in_progress' || reviewCompleteLoading) return
+    setReviewCompleteLoading(true)
+    setReviewCompleteError(null)
+    try {
+      const updated = await completeReviewTask(activeReviewTask.id)
+      setReviewTask(updated)
+      navigate(`/weakness/document/${updated.documentId}`)
+    } catch (error) {
+      setReviewCompleteError(error instanceof Error ? error.message : '完成回看失败')
+    } finally {
+      setReviewCompleteLoading(false)
+    }
+  }
+
   function scrollToEvidence() {
     sourceEvidenceRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' })
   }
@@ -528,6 +587,26 @@ export function StudyWorkbenchPage() {
       <div className="flex h-64 items-center justify-center">
         <Loader2 className="h-6 w-6 animate-spin text-[var(--primary)]" />
         <span className="ml-3 text-sm text-[var(--secondary)]">正在加载文档信息...</span>
+      </div>
+    )
+  }
+
+  if (reviewTaskLoading) {
+    return (
+      <div className="flex h-64 items-center justify-center">
+        <Loader2 className="h-6 w-6 animate-spin text-[var(--primary)]" />
+        <span className="ml-3 text-sm text-[var(--secondary)]">正在恢复复习任务...</span>
+      </div>
+    )
+  }
+
+  if (reviewTaskId && (reviewTaskError || !reviewTask)) {
+    return (
+      <div className="rounded-[28px] border border-[var(--error-border)] bg-[var(--error-bg)] p-6 text-center">
+        <p className="text-sm text-[var(--error-text)]">{reviewTaskError ?? '复习任务不存在'}</p>
+        <Button asChild variant="secondary" className="mt-4 rounded-lg">
+          <Link to={documentId ? `/weakness/document/${documentId}` : '/weakness'}>返回复习队列</Link>
+        </Button>
       </div>
     )
   }
@@ -616,6 +695,18 @@ export function StudyWorkbenchPage() {
         <Loader2 className="h-6 w-6 animate-spin text-[var(--primary)]" />
         <span className="ml-3 text-sm text-[var(--secondary)]">正在返回学习地图...</span>
       </div>
+    )
+  }
+
+  if (activeReviewTask) {
+    return (
+      <ReviewLearningUnitView
+        task={activeReviewTask}
+        unit={activeUnit}
+        completing={reviewCompleteLoading}
+        error={reviewCompleteError}
+        onComplete={() => void handleCompleteReviewAction()}
+      />
     )
   }
 
@@ -1171,6 +1262,121 @@ export function StudyWorkbenchPage() {
           ) : null}
         </div>
       </footer>
+    </div>
+  )
+}
+
+function ReviewLearningUnitView({
+  task,
+  unit,
+  completing,
+  error,
+  onComplete,
+}: {
+  task: ReviewTaskResponse
+  unit: LearningUnitResponse
+  completing: boolean
+  error: string | null
+  onComplete: () => void
+}) {
+  const queuePath = `/weakness/document/${task.documentId}`
+
+  return (
+    <div className="space-y-6 pb-10">
+      <header className="rounded-2xl border border-blue-200 bg-blue-50 p-6">
+        <div className="flex flex-wrap items-start justify-between gap-4">
+          <div>
+            <p className="text-sm font-semibold text-blue-700">复习任务 · 回看学习单元</p>
+            <h1 className="mt-2 text-2xl font-semibold text-gray-900">
+              {formatLearningUnitTitle(unit.title)}
+            </h1>
+            <p className="mt-3 text-sm leading-7 text-gray-600">
+              复习原因：{task.missingPoint || task.errorReason || task.concept}
+            </p>
+          </div>
+          <Button asChild variant="secondary">
+            <Link to={queuePath}>
+              <ArrowLeft className="mr-2 h-4 w-4" />
+              返回复习队列
+            </Link>
+          </Button>
+        </div>
+      </header>
+
+      <div className="grid gap-6 lg:grid-cols-[minmax(0,1fr)_320px]">
+        <main className="space-y-6">
+          <section className="rounded-2xl border border-gray-200 bg-white p-6">
+            <h2 className="text-lg font-semibold text-gray-900">单元摘要</h2>
+            <p className="mt-3 text-sm leading-7 text-gray-600">{unit.summary || '当前单元暂无摘要。'}</p>
+          </section>
+
+          <section className="rounded-2xl border border-gray-200 bg-white p-6">
+            <h2 className="text-lg font-semibold text-gray-900">本次需要回看的关键点</h2>
+            {unit.keyPoints.length > 0 ? (
+              <ul className="mt-4 space-y-3 text-sm leading-7 text-gray-600">
+                {unit.keyPoints.map((point) => <li key={point}>· {point}</li>)}
+              </ul>
+            ) : (
+              <p className="mt-3 text-sm text-gray-500">暂无结构化关键点，请结合原文依据回看。</p>
+            )}
+          </section>
+
+          {unit.difficulties.length > 0 ? (
+            <section className="rounded-2xl border border-amber-200 bg-amber-50 p-6">
+              <h2 className="text-lg font-semibold text-gray-900">注意这些易错或困难内容</h2>
+              <ul className="mt-4 space-y-3 text-sm leading-7 text-gray-700">
+                {unit.difficulties.map((item) => <li key={item}>· {item}</li>)}
+              </ul>
+            </section>
+          ) : null}
+        </main>
+
+        <aside className="space-y-6">
+          <section className="rounded-2xl border border-gray-200 bg-white p-5">
+            <h2 className="font-semibold text-gray-900">原文依据</h2>
+            <div className="mt-4 space-y-4">
+              {unit.sourceRefs.map((source) => (
+                <div key={source.chunkId} className="rounded-xl bg-gray-50 p-4">
+                  <p className="text-xs font-semibold text-blue-700">第 {source.page} 页</p>
+                  <p className="mt-2 text-sm leading-6 text-gray-600">{source.excerpt}</p>
+                </div>
+              ))}
+              {unit.sourceRefs.length === 0 ? <p className="text-sm text-gray-500">暂无原文依据。</p> : null}
+            </div>
+          </section>
+
+          <section className="rounded-2xl border border-gray-200 bg-white p-5">
+            <h2 className="font-semibold text-gray-900">任务状态</h2>
+            {task.status === 'awaiting_validation' ? (
+              <div className="mt-4 rounded-xl border border-emerald-200 bg-emerald-50 p-4 text-sm leading-6 text-emerald-700">
+                <p>复习动作已完成</p>
+                <p>等待再次验证</p>
+              </div>
+            ) : task.status === 'in_progress' ? (
+              <p className="mt-3 text-sm leading-6 text-gray-600">
+                回看完成后点击下方按钮。系统只记录回看动作，不会直接标记掌握。
+              </p>
+            ) : (
+              <p className="mt-3 text-sm leading-6 text-amber-700">
+                任务尚未开始，请返回复习队列点击“开始复习”。
+              </p>
+            )}
+
+            {error ? <p role="alert" className="mt-4 text-sm text-red-700">{error}</p> : null}
+
+            {task.status === 'in_progress' ? (
+              <Button type="button" className="mt-5 w-full" disabled={completing} onClick={onComplete}>
+                <CheckCircle2 className="mr-2 h-4 w-4" />
+                {completing ? '正在保存...' : '完成本次回看'}
+              </Button>
+            ) : (
+              <Button asChild variant="secondary" className="mt-5 w-full">
+                <Link to={queuePath}>返回复习队列</Link>
+              </Button>
+            )}
+          </section>
+        </aside>
+      </div>
     </div>
   )
 }

@@ -1,4 +1,7 @@
+import sqlite3
 from pathlib import Path
+
+import pytest
 
 from app.storage import (
     ensure_storage_dirs,
@@ -39,6 +42,7 @@ def test_init_database_creates_database_and_required_tables(tmp_path: Path) -> N
     assert "chunks" in tables
     assert "chunks_fts" in tables
     assert "wrong_questions" in tables
+    assert "review_tasks" in tables
 
 
 def test_init_database_creates_required_indexes(tmp_path: Path) -> None:
@@ -56,6 +60,94 @@ def test_init_database_creates_required_indexes(tmp_path: Path) -> None:
     assert "idx_pages_document_id" in indexes
     assert "idx_chunks_document_id" in indexes
     assert "idx_wrong_questions_document_id" in indexes
+    assert "idx_review_tasks_document_id" in indexes
+    assert "idx_review_tasks_status" in indexes
+
+
+def test_init_database_upgrades_existing_database_and_is_repeatable(tmp_path: Path) -> None:
+    db_path = tmp_path / "data" / "index" / "zhifan.sqlite3"
+    init_database(db_path)
+
+    with get_connection(db_path) as connection:
+        connection.execute("DROP TABLE review_tasks;")
+        connection.commit()
+
+    init_database(db_path)
+    init_database(db_path)
+
+    with get_connection(db_path) as connection:
+        table = connection.execute(
+            "SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'review_tasks';"
+        ).fetchone()
+        indexes = {
+            row["name"]
+            for row in connection.execute(
+                "SELECT name FROM sqlite_master WHERE type = 'index';"
+            )
+        }
+
+    assert table is not None
+    assert "idx_review_tasks_document_id" in indexes
+    assert "idx_review_tasks_status" in indexes
+
+
+def test_review_task_weakness_uniqueness_constraint(tmp_path: Path) -> None:
+    db_path = tmp_path / "data" / "index" / "zhifan.sqlite3"
+    init_database(db_path)
+
+    with get_connection(db_path) as connection:
+        connection.execute(
+            "INSERT INTO documents VALUES (?, ?, ?, ?, ?, ?, ?, ?);",
+            ("doc", "资料", "a.pdf", "/a.pdf", 1, "ready", "t", "t"),
+        )
+        connection.execute(
+            """
+            INSERT INTO learning_units
+              (id, document_id, title, status, created_at, updated_at)
+            VALUES ('lu', 'doc', '单元', 'active', 't', 't');
+            """
+        )
+        connection.execute(
+            """
+            INSERT INTO questions
+              (id, learning_unit_id, type, stem, answer, created_at)
+            VALUES ('q', 'lu', 'concept_recall', '问题', '答案', 't');
+            """
+        )
+        connection.execute(
+            """
+            INSERT INTO answer_attempts
+              (id, question_id, user_answer, result, created_at)
+            VALUES ('attempt', 'q', '错误', 'wrong', 't');
+            """
+        )
+        connection.execute(
+            """
+            INSERT INTO weakness_items
+              (id, document_id, learning_unit_id, question_id, attempt_id, created_at, updated_at)
+            VALUES ('weakness', 'doc', 'lu', 'q', 'attempt', 't', 't');
+            """
+        )
+        connection.execute(
+            """
+            INSERT INTO review_tasks
+              (id, weakness_item_id, document_id, learning_unit_id, question_id,
+               source_attempt_id, action_type, status, created_at)
+            VALUES ('rt-1', 'weakness', 'doc', 'lu', 'q', 'attempt',
+                    'review_learning_unit', 'pending', 't');
+            """
+        )
+
+        with pytest.raises(sqlite3.IntegrityError):
+            connection.execute(
+                """
+                INSERT INTO review_tasks
+                  (id, weakness_item_id, document_id, learning_unit_id, question_id,
+                   source_attempt_id, action_type, status, created_at)
+                VALUES ('rt-2', 'weakness', 'doc', 'lu', 'q', 'attempt',
+                        'review_learning_unit', 'pending', 't');
+                """
+            )
 
 
 def test_get_connection_returns_queryable_connection(tmp_path: Path) -> None:

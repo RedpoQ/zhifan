@@ -147,3 +147,29 @@ ON weakness_items(document_id);
 
 CREATE INDEX IF NOT EXISTS idx_weakness_items_learning_unit_id
 ON weakness_items(learning_unit_id);
+
+CREATE TABLE IF NOT EXISTS review_tasks (
+  id TEXT PRIMARY KEY,
+  weakness_item_id TEXT NOT NULL UNIQUE,
+  document_id TEXT NOT NULL,
+  learning_unit_id TEXT NOT NULL,
+  question_id TEXT NOT NULL,
+  source_attempt_id TEXT NOT NULL,
+  action_type TEXT NOT NULL CHECK(action_type = 'review_learning_unit'),
+  status TEXT NOT NULL DEFAULT 'pending'
+    CHECK(status IN ('pending', 'in_progress', 'awaiting_validation')),
+  created_at TEXT NOT NULL,
+  started_at TEXT,
+  action_completed_at TEXT,
+  FOREIGN KEY(weakness_item_id) REFERENCES weakness_items(id),
+  FOREIGN KEY(document_id) REFERENCES documents(id),
+  FOREIGN KEY(learning_unit_id) REFERENCES learning_units(id),
+  FOREIGN KEY(question_id) REFERENCES questions(id),
+  FOREIGN KEY(source_attempt_id) REFERENCES answer_attempts(id)
+);
+
+CREATE INDEX IF NOT EXISTS idx_review_tasks_document_id
+ON review_tasks(document_id);
+
+CREATE INDEX IF NOT EXISTS idx_review_tasks_status
+ON review_tasks(status);

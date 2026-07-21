@@ -217,6 +217,27 @@ CREATE TABLE wrong_questions (
 );
 ```
 
+### 4.5 review_tasks
+
+`review_tasks` 把 WeaknessItem 描述的知识缺口转换成用户下一步执行的动作。V1 只支持回看学习单元，
+不承载 FSRS、到期算法或掌握度判断。
+
+关键字段：
+
+- `id`
+- `weakness_item_id`（唯一）
+- `document_id`
+- `learning_unit_id`
+- `question_id`
+- `source_attempt_id`
+- `action_type`（V1 固定为 `review_learning_unit`）
+- `status`（`pending / in_progress / awaiting_validation`）
+- `created_at / started_at / action_completed_at`
+
+唯一性由 `UNIQUE(weakness_item_id)` 保证。初始化通过 `CREATE TABLE/INDEX IF NOT EXISTS`
+幂等升级旧 SQLite；资料重新解析时必须先删除 ReviewTask，再删除 WeaknessItem、AnswerAttempt、
+Question 和 LearningUnit，避免外键阻断。
+
 ## 5. FTS5 设计
 
 第一版默认使用 SQLite FTS5 做本地关键词检索，不上向量检索。

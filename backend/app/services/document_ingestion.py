@@ -287,9 +287,10 @@ def replace_document_content(
                 JOIN learning_units lu ON lu.id = q.learning_unit_id
                 WHERE lu.document_id = ?
               ) AS answer_attempts_count,
-              (SELECT COUNT(*) FROM weakness_items WHERE document_id = ?) AS weakness_items_count
+              (SELECT COUNT(*) FROM weakness_items WHERE document_id = ?) AS weakness_items_count,
+              (SELECT COUNT(*) FROM review_tasks WHERE document_id = ?) AS review_tasks_count
             """,
-            (document_id, document_id, document_id, document_id, document_id),
+            (document_id, document_id, document_id, document_id, document_id, document_id),
         ).fetchone()
         deleted_counts = {
             "chunks": int(counts_row["chunks_count"] or 0),
@@ -297,10 +298,15 @@ def replace_document_content(
             "questions": int(counts_row["questions_count"] or 0),
             "answerAttempts": int(counts_row["answer_attempts_count"] or 0),
             "weaknessItems": int(counts_row["weakness_items_count"] or 0),
+            "reviewTasks": int(counts_row["review_tasks_count"] or 0),
         }
 
         try:
             connection.execute("BEGIN;")
+            connection.execute(
+                "DELETE FROM review_tasks WHERE document_id = ?;",
+                (document_id,),
+            )
             connection.execute(
                 "DELETE FROM weakness_items WHERE document_id = ?;",
                 (document_id,),

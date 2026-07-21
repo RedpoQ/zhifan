@@ -1,5 +1,21 @@
 # 开发日志
 
+## 2026-07-21
+
+### ReviewTask V1：可执行的学习单元回看任务
+
+- Executor: codex
+- Scope: backend, frontend, tests, docs
+- 新增独立 `review_tasks` 表和旧库幂等初始化；一个 WeaknessItem 通过唯一约束只对应一个 V1 任务。
+- 新增任务列表、详情、开始和完成动作 API；状态机固定为
+  `pending → in_progress → awaiting_validation`，禁止跳过开始和非法倒退。
+- 复习队列改为读取真实 ReviewTask；开始/继续入口进入对应学习单元的回看视图，完成后明确显示“等待再次验证”，不声称已掌握。
+- `reviewTaskId` 保留在 URL 中，页面刷新可从后端恢复；资料重新解析时先安全清理 ReviewTask。
+- ReviewTask V1 不依赖 API Key，不包含再次作答、掌握判断、FSRS、到期算法、ReviewLog 或其他复习动作。
+- 验证：后端定向测试 `17 passed`；完整 pytest `410 passed`；前端 Vitest `7 passed`；lint、TypeScript/Vite build、`git diff --check`、`npm audit` 均通过。
+- 浏览器真实路径通过：产生 WeaknessItem → 队列 pending → 开始后 in_progress → 刷新恢复 → 完成回看 → awaiting_validation → 后端重启后仍恢复。
+- 未运行 Rust/Tauri 构建：本次未修改 Rust、Tauri 配置、启动器或 Desktop runtime 契约；前端生产构建已验证。
+
 ## 2026-06-25
 
 ## 2026-06-26

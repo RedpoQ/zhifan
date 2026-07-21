@@ -13,6 +13,23 @@
 - `POST /api/documents/{documentId}/reprocess`
 - `GET /api/version`
 
+当前功能分支 `feat/executable-review-task-v1` 新增 ReviewTask V1 接口：
+
+- `GET /api/documents/{documentId}/review-tasks`
+- `GET /api/review-tasks/{reviewTaskId}`
+- `POST /api/review-tasks/{reviewTaskId}/start`
+- `POST /api/review-tasks/{reviewTaskId}/complete`
+
+ReviewTask V1 只支持 `review_learning_unit`。状态只允许
+`pending → in_progress → awaiting_validation`；不得从 `pending` 跳过开始直接完成，也不得把
+`awaiting_validation` 当作已掌握。重复开始 `in_progress` 任务和重复完成
+`awaiting_validation` 任务返回当前持久化状态。
+
+列表响应中的每个任务包含 `weaknessItemId`、`documentId`、`learningUnitId`、
+`questionId`、`sourceAttemptId`、动作、状态、回看原因、学习单元标题、原文依据和三个时间字段。
+读取列表会为历史 WeaknessItem 幂等补建任务；数据库唯一约束保证一个 WeaknessItem 只有一个任务。
+这些接口不读取 LLM 配置，无 API Key 时仍可使用。
+
 这两个接口用于公开测试阶段的 DOCX/reprocess/runtime 排障，不返回任何 API Key、token 或 secret。
 
 ### `POST /api/documents/{documentId}/reprocess`
@@ -20,7 +37,7 @@
 用途：
 
 - 重新读取 `documents.file_path` 指向的稳定原始文件
-- 只清理当前资料下旧 `chunks / learning_units / questions / answer_attempts / weakness_items`
+- 只清理当前资料下旧 `chunks / learning_units / questions / answer_attempts / weakness_items / review_tasks`
 - 重新生成 `chunks` 与 `learning_units`
 
 成功响应：
@@ -39,7 +56,8 @@
     "learningUnits": 4,
     "questions": 4,
     "answerAttempts": 2,
-    "weaknessItems": 1
+    "weaknessItems": 1,
+    "reviewTasks": 1
   },
   "warning": null
 }
