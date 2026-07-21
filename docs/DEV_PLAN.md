@@ -1,5 +1,9 @@
 # 知返 v0.1-alpha 开发计划
 
+> **文档状态：历史开发计划与早期阶段快照，非当前 canonical 规格。** 本文保留其原有规划历史；其中“当前”能力、输入范围、设置页和页面职责描述不代表当前代码事实，也不构成新的排期。
+>
+> 当前产品定位、范围与页面职责以 [`PRODUCT_CHARTER.md`](PRODUCT_CHARTER.md)、[`PRD.md`](PRD.md) 和 [`CURRENT_PRODUCT_SCOPE.md`](CURRENT_PRODUCT_SCOPE.md) 为准；与这些 canonical 文档冲突时，必须以前者为准。
+
 ## 1. 计划目标
 
 这份计划只按当前真实实现推进，不再回退到“重新做 schema / 重新做基础骨架”的阶段描述。

@@ -1,5 +1,9 @@
 # 知返 / Zhifan Learning v0.1-alpha 前端设计规范
 
+> **文档状态：历史设计与早期开发阶段快照，非当前 canonical 规格。** 本文保留其原有设计历史；其中“当前”能力、输入范围、设置页和页面职责描述不代表当前代码事实。
+>
+> 当前产品定位、范围与页面职责以 [`PRODUCT_CHARTER.md`](PRODUCT_CHARTER.md)、[`PRD.md`](PRD.md) 和 [`CURRENT_PRODUCT_SCOPE.md`](CURRENT_PRODUCT_SCOPE.md) 为准；与这些 canonical 文档冲突时，必须以前者为准。
+
 ## 1. 设计目标
 
 当前设计目标不是”做聊天工作区”，而是”把训练流程摆到前台”。

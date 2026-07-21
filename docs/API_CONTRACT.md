@@ -1,5 +1,9 @@
 # API 契约 / v0.1-alpha
 
+> **文档状态：部分历史契约，非当前完整 API Source of Truth。** 本文件保留早期 mock API 记录和有限的后续接口说明，尚未完整同步当前真实上传、资料、LearningUnit、Question、AnswerAttempt 与 WeaknessItem API。不得独立以本文件作为当前接口实现依据。
+>
+> 当前产品范围见 [`CURRENT_PRODUCT_SCOPE.md`](CURRENT_PRODUCT_SCOPE.md)。当前 API 行为应以 FastAPI 路由和请求/响应模型（[`backend/app/main.py`](../backend/app/main.py)、[`backend/app/api/router.py`](../backend/app/api/router.py)）、相关 service / repository 实现及 API 测试（[`backend/tests`](../backend/tests)）为事实来源。完整 API 契约重建是文档债务，不属于四项 Near-Term 产品需求。
+
 ## 0. 当前说明
 
 本文件前半部分仍保留早期 mock API 记录，供历史对照。
