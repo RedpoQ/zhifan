@@ -108,8 +108,12 @@
 | 长期产品定位、用户、原则与愿景 | [`PRODUCT_CHARTER.md`](PRODUCT_CHARTER.md) |
 | 当前产品流程、需求、阶段范围与指标 | [`PRD.md`](PRD.md) |
 | 当前代码能力、发布边界与产品缺口 | 本文 |
-| API 行为与字段契约 | [`API_CONTRACT.md`](API_CONTRACT.md) |
+| 当前 API 行为 | FastAPI 路由、请求/响应模型、相关 service / repository 实现和 API 测试；入口见 [`backend/app/main.py`](../backend/app/main.py)、[`backend/app/api/router.py`](../backend/app/api/router.py) 与 [`backend/tests`](../backend/tests) |
+| 部分历史 API 契约 | [`API_CONTRACT.md`](API_CONTRACT.md)；尚未完整同步当前真实 API，不得独立作为当前接口实现依据 |
 | 测试、构建和发布门禁 | [`TEST_GATE.md`](TEST_GATE.md) |
 | 历史版本产品定义 | [`archive/PRD_V0_1_ALPHA.md`](archive/PRD_V0_1_ALPHA.md) 与 Release 文档 |
+| 历史前端设计与开发计划快照 | [`FRONTEND_SPEC.md`](FRONTEND_SPEC.md)、[`DESIGN.md`](DESIGN.md)、[`DEV_PLAN.md`](DEV_PLAN.md)；不是当前产品定位、范围或页面职责的 canonical 来源 |
 
 README 面向首次访问者提供概览和入口，不替代上述权威文档。历史决策保留在 [`DECISIONS.md`](DECISIONS.md)，旧条目不因后续决策自动变成当前事实。
+
+`FRONTEND_SPEC.md`、`DESIGN.md` 与 `DEV_PLAN.md` 保留早期实现历史；其中的旧能力描述不代表当前代码事实。它们与 canonical 文档冲突时，以 `PRODUCT_CHARTER.md`、`PRD.md` 和本文为准。

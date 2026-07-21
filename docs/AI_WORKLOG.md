@@ -2358,3 +2358,36 @@ Scope 可组合使用：
 - Risks / Follow-up:
   - 候选打包要求 clean tree，因此正式拒绝、候选产物和 fresh-extract smoke 在 Commit 3 创建后执行并在最终报告记录
 
+## 2026-07-21 — codex — docs(product): canonical product direction and review findings repair
+
+- Executor: codex
+- Scope: `docs`
+- Worktree: `<worktree-root>\product-positioning-v2` (branch `docs/product-positioning-v2`)
+- Boundary:
+  - 只修改产品与治理文档；未修改代码、配置、数据库、测试或 Tauri 文件。
+  - 未 merge、rebase、reset 或标记 PR Ready；本轮只更新既有 Draft PR。
+- Product-document work:
+  - 建立并对齐 `PRODUCT_CHARTER.md`、`PRD.md`、`CURRENT_PRODUCT_SCOPE.md` 的 canonical 职责，产品定位收敛为“本地优先的个人主动学习工作台”，核心循环为“组织 → 理解 → 训练 → 复习”。
+  - 完整归档旧 PRD，保留过程草案为非 canonical 历史材料；同步 README 与 `DECISIONS.md`。
+  - 修复 README 核心循环，使其与 canonical 文档逐字一致。
+- Independent-review findings repaired:
+  - 将“完成整份资料”的用户故事从 Near-Term 重新分类为 Future，并明确当前不排期且不属于四项 Near-Term 需求。
+  - 将 `API_CONTRACT.md` 降级为部分历史契约，明确当前 API 事实来源是 FastAPI 路由、请求/响应模型、相关实现与 API 测试。
+  - 为 `FRONTEND_SPEC.md`、`DESIGN.md`、`DEV_PLAN.md` 添加历史快照与 canonical 优先级声明；保留原有历史正文。
+  - 在 `CURRENT_PRODUCT_SCOPE.md` 同步 API 与旧前端规格的文档职责状态。
+- Main files changed:
+  - `README.md`, `docs/PRODUCT_CHARTER.md`, `docs/PRD.md`, `docs/CURRENT_PRODUCT_SCOPE.md`, `docs/API_CONTRACT.md`, `docs/DECISIONS.md`
+  - `docs/FRONTEND_SPEC.md`, `docs/DESIGN.md`, `docs/DEV_PLAN.md`, `docs/archive/PRD_V0_1_ALPHA.md`
+  - `docs/product/PRD_MIGRATION_MAP.md`, `docs/product/PRD_V2_DRAFT.md`, `docs/product/PRODUCT_CHARTER_DRAFT.md`, `docs/product/PRODUCT_FACT_AUDIT.md`, `docs/AI_WORKLOG.md`
+- Validation actually run:
+  - `git rev-parse --show-toplevel`, `git branch --show-current`, `git rev-parse HEAD`, `git rev-parse origin/main`, `git status --short`, `git rev-list --left-right --count origin/main...HEAD`, `git merge-base --is-ancestor origin/main HEAD` → 工作树、分支、祖先关系和 clean 基线通过。
+  - `git grep -n -E "Near-Term|完成整份资料|完成页|完成态" -- docs/PRD.md docs/PRODUCT_CHARTER.md docs/CURRENT_PRODUCT_SCOPE.md docs/DECISIONS.md README.md` → Near-Term 清单仍严格为两个 P0 与两个 P1；完成整份资料条目为 Future。
+  - `git grep -n -E "API_CONTRACT|Source of Truth|mock API|mock|权威|契约" -- docs/CURRENT_PRODUCT_SCOPE.md docs/API_CONTRACT.md README.md docs/PRD.md` → 过期契约不再被描述为当前完整 API 权威来源。
+  - `git grep -n -E "canonical|历史|快照|PRODUCT_CHARTER|CURRENT_PRODUCT_SCOPE|PRD.md" -- docs/FRONTEND_SPEC.md docs/DESIGN.md docs/DEV_PLAN.md` → 三份旧规格均有明确历史状态和 canonical 链接。
+  - Markdown 代码围栏、标题层级、表格行、修改文档相对链接、新增绝对路径和密钥扫描 → 通过；`git diff --check` → 通过。
+- Tests / builds not run:
+  - 未运行 `pytest`、前端 build 或 Tauri build；本 PR 只修改文档，未改代码、配置、数据库、测试或构建输入。
+- Draft PR: `https://github.com/RedpoQ/zhifan-learning/pull/1`
+- Follow-up:
+  - 当前 Draft PR 仍需独立 Sol 对完整 `origin/main...HEAD` 复审；不得标记 Ready 或合并。
+
