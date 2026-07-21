@@ -32,6 +32,22 @@ Scope 可组合使用：
 - `config`
 - `design`
 
+## 2026-07-21 — codex — frontend/tests/docs: ReviewTask Reviewer round 1 repairs
+
+- Executor: codex
+- Scope: `frontend`, `tests`, `docs`
+- Worktree: `D:\zhifan-wt\executable-review-task-v1` (branch `feat/executable-review-task-v1`)
+- Boundary: only confirmed round-1 ReviewTask findings; no backend state-machine or out-of-scope product expansion.
+- Behavior changed:
+  - weakness detail now resolves and displays the associated ReviewTask state instead of presenting the legacy WeaknessItem `pending` value as “待复习”;
+  - completion remains explicitly `awaiting_validation` and never claims mastery;
+  - start/complete API failures remain on the current page and expose the backend error.
+- Tests changed:
+  - exact-unit restore now uses two units with conflicting router/localStorage fallbacks and proves the ReviewTask-linked unit wins;
+  - added start failure, completion failure, and completed-task weakness-detail regressions.
+- Validation: `npm test` → `10 passed`; `npm run lint` → passed; `npm run build` → passed; `git diff --check` → passed.
+- Risks / Follow-up: independent Reviewer round 2 is required before handoff.
+
 ## 2026-07-21 — codex — backend/frontend/tests/docs: executable ReviewTask V1
 
 - Executor: codex
@@ -49,7 +65,7 @@ Scope 可组合使用：
 - Validation:
   - `python -m pytest tests/test_storage_schema.py tests/test_review_tasks.py tests/test_document_reprocess_api.py -q` → `17 passed`;
   - `python -m pytest` → `410 passed`, `0 failed`, 3 pre-existing deprecation warnings;
-  - `npm test` → `7 passed`, `0 failed`;
+  - `npm test` → initially `7 passed`; Reviewer repairs extend the suite to `10 passed`, `0 failed`;
   - `npm run lint` → passed;
   - `npm run build` → passed; one concurrent sandbox run hit Windows `spawn EPERM`, standalone rerun passed;
   - `npm audit` and `npm audit --omit=dev` → 0 vulnerabilities;

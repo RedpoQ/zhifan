@@ -10,6 +10,7 @@ import type {
   ReviewTaskResponse,
 } from '@/lib/api-types'
 import { StudyWorkbenchPage } from '@/pages/StudyWorkbenchPage'
+import { WeaknessDetailPage } from '@/pages/WeaknessDetailPage'
 import { WeaknessPage } from '@/pages/WeaknessPage'
 import { render } from '@testing-library/react'
 
@@ -49,6 +50,15 @@ const unit: LearningUnitResponse = {
   status: 'active',
 }
 
+const staleUnit: LearningUnitResponse = {
+  ...unit,
+  id: 'lu-stale',
+  title: '不应恢复的旧单元',
+  summary: '这是本地缓存中的旧单元。',
+  keyPoints: ['旧关键点'],
+  sourceRefs: [{ page: 2, excerpt: '旧单元原文', chunkId: 'chunk-2' }],
+}
+
 function task(status: ReviewTaskResponse['status'] = 'pending'): ReviewTaskResponse {
   return {
     id: 'review-1',
@@ -80,19 +90,33 @@ function renderQueue() {
   return render(
     <MemoryRouter initialEntries={['/weakness/document/doc-1']}>
       <Routes>
-        <Route path="/weakness/document/:documentId" element={<WeaknessPage />} />
+        <Route path="/weakness/document/:documentId" element={<><WeaknessPage /><LocationProbe /></>} />
         <Route path="/study/:documentId" element={<LocationProbe />} />
       </Routes>
     </MemoryRouter>,
   )
 }
 
-function renderReviewWorkbench(path = '/study/doc-1?reviewTaskId=review-1') {
+function renderReviewWorkbench() {
   return render(
-    <MemoryRouter initialEntries={[path]}>
+    <MemoryRouter initialEntries={[{
+      pathname: '/study/doc-1',
+      search: '?reviewTaskId=review-1',
+      state: { unitId: staleUnit.id },
+    }]}>
       <Routes>
-        <Route path="/study/:documentId" element={<StudyWorkbenchPage />} />
+        <Route path="/study/:documentId" element={<><StudyWorkbenchPage /><LocationProbe /></>} />
         <Route path="/weakness/document/:documentId" element={<LocationProbe />} />
+      </Routes>
+    </MemoryRouter>,
+  )
+}
+
+function renderWeaknessDetail() {
+  return render(
+    <MemoryRouter initialEntries={['/weakness/detail/weakness-1']}>
+      <Routes>
+        <Route path="/weakness/detail/:id" element={<WeaknessDetailPage />} />
       </Routes>
     </MemoryRouter>,
   )
@@ -100,11 +124,27 @@ function renderReviewWorkbench(path = '/study/doc-1?reviewTaskId=review-1') {
 
 beforeEach(() => {
   vi.mocked(api.getDocumentById).mockResolvedValue(document)
-  vi.mocked(api.getLearningUnits).mockResolvedValue({ documentId: 'doc-1', units: [unit], total: 1 })
+  vi.mocked(api.getLearningUnits).mockResolvedValue({
+    documentId: 'doc-1',
+    units: [staleUnit, unit],
+    total: 2,
+  })
   vi.mocked(api.getReviewTasks).mockResolvedValue({ documentId: 'doc-1', tasks: [task()], total: 1 })
   vi.mocked(api.getReviewTask).mockResolvedValue(task('in_progress'))
   vi.mocked(api.startReviewTask).mockResolvedValue(task('in_progress'))
   vi.mocked(api.completeReviewTask).mockResolvedValue(task('awaiting_validation'))
+  vi.mocked(api.getWeaknessDetail).mockResolvedValue({
+    id: 'weakness-1',
+    documentId: 'doc-1',
+    learningUnitId: unit.id,
+    questionId: 'question-1',
+    attemptId: 'attempt-1',
+    concept: '核心概念',
+    missingPoint: '缺少核心定义',
+    errorReason: '没有说明定义',
+    sourceRefs: unit.sourceRefs,
+    reviewStatus: 'pending',
+  })
 })
 
 describe('ReviewTask queue', () => {
@@ -158,15 +198,46 @@ describe('ReviewTask queue', () => {
     renderQueue()
     expect(await screen.findByText('本地后端不可用')).toBeInTheDocument()
   })
+
+  it('keeps the queue in place when starting the task fails', async () => {
+    const user = userEvent.setup()
+    vi.mocked(api.startReviewTask).mockRejectedValueOnce(new Error('开始复习请求失败'))
+    renderQueue()
+
+    await user.click(await screen.findByRole('button', { name: '开始复习' }))
+
+    expect(await screen.findByRole('alert')).toHaveTextContent('开始复习请求失败')
+    expect(screen.getByTestId('location')).toHaveTextContent('/weakness/document/doc-1')
+    expect(screen.getByRole('button', { name: '开始复习' })).toBeInTheDocument()
+  })
+
+  it('shows the associated task state instead of the legacy weakness pending state', async () => {
+    vi.mocked(api.getReviewTasks).mockResolvedValueOnce({
+      documentId: 'doc-1',
+      tasks: [task('awaiting_validation')],
+      total: 1,
+    })
+    renderWeaknessDetail()
+
+    expect(await screen.findByText('复习动作已完成，等待再次验证')).toBeInTheDocument()
+    expect(screen.queryByText(/当前复习状态：待复习/)).not.toBeInTheDocument()
+    expect(screen.queryByText('已掌握')).not.toBeInTheDocument()
+  })
 })
 
 describe('ReviewTask learning-unit view', () => {
   it('restores the exact unit from the URL and completes the persisted action', async () => {
     const user = userEvent.setup()
+    window.localStorage.setItem(
+      'zhifan.current-learning-unit',
+      JSON.stringify({ documentId: 'doc-1', unitId: staleUnit.id }),
+    )
     renderReviewWorkbench()
 
     expect(await screen.findByText('这是需要回看的单元摘要。')).toBeInTheDocument()
     expect(screen.getByText(/关键点一/)).toBeInTheDocument()
+    expect(screen.getByText('原文依据内容')).toBeInTheDocument()
+    expect(screen.queryByText('这是本地缓存中的旧单元。')).not.toBeInTheDocument()
     expect(api.getReviewTask).toHaveBeenCalledWith('review-1')
     expect(api.getQuestions).not.toHaveBeenCalled()
     expect(api.generateQuestions).not.toHaveBeenCalled()
@@ -190,5 +261,19 @@ describe('ReviewTask learning-unit view', () => {
 
     expect(await screen.findByText('复习任务不存在')).toBeInTheDocument()
     expect(screen.getByRole('link', { name: '返回复习队列' })).toBeInTheDocument()
+  })
+
+  it('keeps the review task in progress when completion fails', async () => {
+    const user = userEvent.setup()
+    vi.mocked(api.completeReviewTask).mockRejectedValueOnce(new Error('完成回看请求失败'))
+    renderReviewWorkbench()
+
+    await user.click(await screen.findByRole('button', { name: '完成本次回看' }))
+
+    expect(await screen.findByText('完成回看请求失败')).toBeInTheDocument()
+    expect(screen.getByTestId('location')).toHaveTextContent(
+      '/study/doc-1?reviewTaskId=review-1',
+    )
+    expect(screen.getByRole('button', { name: '完成本次回看' })).toBeInTheDocument()
   })
 })

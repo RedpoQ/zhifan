@@ -4,14 +4,15 @@ import { Link, useParams } from 'react-router-dom'
 
 import { Button } from '@/components/ui/button'
 import { saveCurrentDocumentId } from '@/lib/document-session'
-import { getWeaknessDetail } from '@/lib/api'
-import type { WeaknessItemResponse } from '@/lib/api-types'
+import { getReviewTasks, getWeaknessDetail } from '@/lib/api'
+import type { ReviewTaskResponse, WeaknessItemResponse } from '@/lib/api-types'
 
 export function WeaknessDetailPage() {
   const params = useParams()
   const weaknessId = params.id ?? ''
 
   const [item, setItem] = useState<WeaknessItemResponse | null>(null)
+  const [reviewTask, setReviewTask] = useState<ReviewTaskResponse | null>(null)
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState<string | null>(null)
 
@@ -23,11 +24,17 @@ export function WeaknessDetailPage() {
       setError(null)
       try {
         const data = await getWeaknessDetail(weaknessId)
+        const taskList = data.documentId
+          ? await getReviewTasks(data.documentId)
+          : { tasks: [] }
         if (!cancelled) {
           if (data.documentId) {
             saveCurrentDocumentId(data.documentId)
           }
           setItem(data)
+          setReviewTask(
+            taskList.tasks.find((task) => task.weaknessItemId === data.id) ?? null,
+          )
         }
       } catch (err) {
         if (!cancelled) {
@@ -79,6 +86,13 @@ export function WeaknessDetailPage() {
   }
 
   const backTo = item.documentId ? `/weakness/document/${item.documentId}` : '/weakness'
+  const taskStatusLabel = reviewTask?.status === 'awaiting_validation'
+    ? '复习动作已完成，等待再次验证'
+    : reviewTask?.status === 'in_progress'
+      ? '正在回看关联学习单元'
+      : reviewTask?.status === 'pending'
+        ? '待开始回看关联学习单元'
+        : '薄弱点仍待验证'
 
   return (
     <div className="space-y-6">
@@ -117,10 +131,13 @@ export function WeaknessDetailPage() {
 
         <section className="space-y-6">
           <article className="rounded-[28px] border border-[var(--border)] bg-white p-6 shadow-[0_14px_32px_rgba(17,24,39,0.05)]">
-            <p className="text-base font-semibold text-[var(--ink)]">复习状态</p>
+            <p className="text-base font-semibold text-[var(--ink)]">复习任务状态</p>
             <div className="mt-4 rounded-[18px] border border-[var(--border-green)] bg-[var(--success-bg)] px-4 py-4 text-sm leading-7 text-[var(--primary-dark)]">
-              当前复习状态：{item.reviewStatus === 'pending' ? '待复习' : item.reviewStatus}
+              {taskStatusLabel}
             </div>
+            <p className="mt-3 text-xs leading-6 text-[var(--secondary)]">
+              完成回看只代表执行了复习动作；在后续答题验证前，此薄弱点不会标记为已掌握。
+            </p>
           </article>
 
           {item.sourceRefs.length > 0 && (
