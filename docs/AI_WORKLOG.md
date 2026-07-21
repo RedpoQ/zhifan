@@ -32,6 +32,60 @@ Scope 可组合使用：
 - `config`
 - `design`
 
+## 2026-07-21 — codex — backend/tests/docs: ReviewTask Reviewer round 2 repairs
+
+- Executor: codex
+- Scope: `backend`, `tests`, `docs`
+- Worktree: `D:\zhifan-wt\executable-review-task-v1` (branch `feat/executable-review-task-v1`)
+- Boundary: only confirmed round-2 ReviewTask findings; no new state, mastery logic, scheduling, or frontend feature.
+- Behavior changed: when a repeat wrong/partial answer refreshes a WeaknessItem, its existing ReviewTask now updates `source_attempt_id` in the same transaction so the attempt pointer and displayed reason/source evidence cannot diverge; task status is unchanged.
+- Tests changed: added repeat-wrong source-evidence synchronization and API-level `start(awaiting_validation) → 409` response-contract coverage.
+- Docs updated: `API_CONTRACT.md`, `DATA_STORAGE_DESIGN.md`, `CHANGELOG_DEV.md`, `AI_WORKLOG.md`.
+- Validation: targeted ReviewTask/storage/reprocess suite → `18 passed`; full backend pytest → `411 passed`, 3 pre-existing deprecation warnings; `git diff --check` → passed.
+- Risks / Follow-up: independent Reviewer round 3 is required before handoff.
+
+## 2026-07-21 — codex — frontend/tests/docs: ReviewTask Reviewer round 1 repairs
+
+- Executor: codex
+- Scope: `frontend`, `tests`, `docs`
+- Worktree: `D:\zhifan-wt\executable-review-task-v1` (branch `feat/executable-review-task-v1`)
+- Boundary: only confirmed round-1 ReviewTask findings; no backend state-machine or out-of-scope product expansion.
+- Behavior changed:
+  - weakness detail now resolves and displays the associated ReviewTask state instead of presenting the legacy WeaknessItem `pending` value as “待复习”;
+  - completion remains explicitly `awaiting_validation` and never claims mastery;
+  - start/complete API failures remain on the current page and expose the backend error.
+- Tests changed:
+  - exact-unit restore now uses two units with conflicting router/localStorage fallbacks and proves the ReviewTask-linked unit wins;
+  - added start failure, completion failure, and completed-task weakness-detail regressions.
+- Validation: `npm test` → `10 passed`; `npm run lint` → passed; `npm run build` → passed; `git diff --check` → passed.
+- Risks / Follow-up: independent Reviewer round 2 is required before handoff.
+
+## 2026-07-21 — codex — backend/frontend/tests/docs: executable ReviewTask V1
+
+- Executor: codex
+- Scope: `backend`, `frontend`, `tests`, `docs`
+- Worktree: `D:\zhifan-wt\executable-review-task-v1` (branch `feat/executable-review-task-v1`)
+- Baseline: `origin/main` and HEAD both `a133f9bd5ba498932f2d5a157453416e21fb3c8f` before changes; clean, `0/0`, ancestor check passed after fetch.
+- Boundary: only `review_learning_unit`; no re-answer validation, mastery result, FSRS, scheduling, new question type, provider, LLM, OCR, RAG, or other worktree changes.
+- Behavior changed:
+  - added persistent ReviewTask schema, repository, service, API and safe reprocess cleanup;
+  - one WeaknessItem maps to one task; historical weaknesses are reconciled idempotently on queue read;
+  - enforced `pending → in_progress → awaiting_validation`, idempotent repeated start/complete, and explicit 404/409 errors;
+  - queue now shows what/why/action/status/unit and uses persisted start/continue behavior;
+  - workbench restores ReviewTask from the URL, shows the linked LearningUnit review content, and persists completion without claiming mastery.
+- Docs updated: `PRD.md`, `CURRENT_PRODUCT_SCOPE.md`, `API_CONTRACT.md`, `DATA_STORAGE_DESIGN.md`, `TEST_GATE.md`, `README.md`, `CHANGELOG_DEV.md`, `AI_WORKLOG.md`.
+- Validation:
+  - `python -m pytest tests/test_storage_schema.py tests/test_review_tasks.py tests/test_document_reprocess_api.py -q` → initially `17 passed`; Reviewer repairs extend it to `18 passed`;
+  - `python -m pytest` → initially `410 passed`; Reviewer repairs extend it to `411 passed`, `0 failed`, 3 pre-existing deprecation warnings;
+  - `npm test` → initially `7 passed`; Reviewer repairs extend the suite to `10 passed`, `0 failed`;
+  - `npm run lint` → passed;
+  - `npm run build` → passed; one concurrent sandbox run hit Windows `spawn EPERM`, standalone rerun passed;
+  - `npm audit` and `npm audit --omit=dev` → 0 vulnerabilities;
+  - `git diff --check` → exit 0;
+  - browser product flow and backend restart persistence → passed with no API Key configured.
+- Not run: Rust/Tauri build, because no Rust, Tauri configuration, launcher, or Desktop runtime contract changed.
+- Risks / Follow-up: `awaiting_validation` intentionally has no re-answer or mastery transition in this PR; those remain separate P0 work.
+
 ## 2026-06-26 — codex — docs/frontend/tests/config: remove public release local-path leakage
 
 - Executor: codex

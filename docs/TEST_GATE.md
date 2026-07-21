@@ -63,12 +63,15 @@ git grep -n -i -E "api_key|apikey|secret|token|sk-|password|authorization|bearer
 ```powershell
 cd frontend
 npm install
+npm test
+npm run lint
 npm run build
 ```
 
 阻断条件：
 
 - `npm run build` 失败
+- `npm test` 或 `npm run lint` 失败
 - 路由与 `documentId` 上下文恢复失效
 - UI 出现英文导航或 demo document 回退
 

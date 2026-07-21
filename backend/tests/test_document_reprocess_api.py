@@ -127,6 +127,9 @@ def test_reprocess_rebuilds_learning_units_and_clears_related_records() -> None:
     units = _generate_units(document_id)
     questions = _generate_questions(str(units[0]["id"]))
     _answer_wrong(str(questions[0]["id"]))
+    review_tasks_response = client.get(f"/api/documents/{document_id}/review-tasks")
+    assert review_tasks_response.status_code == 200
+    assert review_tasks_response.json()["total"] >= 1
 
     db_path = database.get_default_database_path()
     with database.get_connection(db_path) as conn:
@@ -147,6 +150,7 @@ def test_reprocess_rebuilds_learning_units_and_clears_related_records() -> None:
     assert body["deletedCounts"]["questions"] >= 1
     assert body["deletedCounts"]["answerAttempts"] >= 1
     assert body["deletedCounts"]["weaknessItems"] >= 1
+    assert body["deletedCounts"]["reviewTasks"] >= 1
     assert "CHAIN_APPROX_SIMPLE" not in body["learningUnitTitles"]
     assert all(title not in {"1", "2", "3", "6"} for title in body["learningUnitTitles"])
 
@@ -181,11 +185,16 @@ def test_reprocess_rebuilds_learning_units_and_clears_related_records() -> None:
             "SELECT COUNT(*) AS cnt FROM weakness_items WHERE document_id = ?;",
             (document_id,),
         ).fetchone()["cnt"]
+        review_task_count = conn.execute(
+            "SELECT COUNT(*) AS cnt FROM review_tasks WHERE document_id = ?;",
+            (document_id,),
+        ).fetchone()["cnt"]
 
     assert unit_titles == body["learningUnitTitles"]
     assert question_count == 0
     assert attempt_count == 0
     assert weakness_count == 0
+    assert review_task_count == 0
     assert all("CHAIN_APPROX_SIMPLE" not in title for title in unit_titles)
 
 

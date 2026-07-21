@@ -304,3 +304,31 @@ export type WeaknessItemListResponse = {
   items: WeaknessItemResponse[]
   total: number
 }
+
+export type ReviewTaskStatus = 'pending' | 'in_progress' | 'awaiting_validation'
+
+export type ReviewTaskResponse = {
+  id: string
+  weaknessItemId: string
+  documentId: string
+  learningUnitId: string
+  learningUnitTitle: string
+  questionId: string
+  questionStem: string
+  sourceAttemptId: string
+  actionType: 'review_learning_unit'
+  status: ReviewTaskStatus
+  concept: string
+  missingPoint: string
+  errorReason: string
+  sourceRefs: WeaknessItemSourceRef[]
+  createdAt: string
+  startedAt: string | null
+  actionCompletedAt: string | null
+}
+
+export type ReviewTaskListResponse = {
+  documentId: string
+  tasks: ReviewTaskResponse[]
+  total: number
+}

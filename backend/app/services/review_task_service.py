@@ -1,0 +1,217 @@
+"""Persistent executable review tasks backed by WeaknessItem records."""
+
+from __future__ import annotations
+
+import json
+import sqlite3
+import uuid
+from dataclasses import dataclass
+from datetime import UTC, datetime
+from pathlib import Path
+from typing import Any
+
+from app.storage import (
+    find_review_task_for_weakness,
+    get_connection,
+    get_review_task,
+    get_weakness_item,
+    insert_review_task,
+    list_review_tasks,
+    list_weakness_items,
+    update_review_task_completed,
+    update_review_task_started,
+)
+
+REVIEW_LEARNING_UNIT = "review_learning_unit"
+PENDING = "pending"
+IN_PROGRESS = "in_progress"
+AWAITING_VALIDATION = "awaiting_validation"
+
+
+class ReviewTaskTransitionError(ValueError):
+    def __init__(self, *, current_status: str, action: str) -> None:
+        self.current_status = current_status
+        self.action = action
+        super().__init__(f"cannot {action} review task from {current_status}")
+
+
+@dataclass(slots=True)
+class ReviewTask:
+    id: str
+    weakness_item_id: str
+    document_id: str
+    learning_unit_id: str
+    learning_unit_title: str
+    question_id: str
+    question_stem: str
+    source_attempt_id: str
+    action_type: str
+    status: str
+    concept: str
+    missing_point: str
+    error_reason: str
+    source_refs: list[dict[str, Any]]
+    created_at: str
+    started_at: str | None
+    action_completed_at: str | None
+
+
+def _now() -> str:
+    return datetime.now(UTC).isoformat(timespec="seconds")
+
+
+def _json_list(value: object) -> list[dict[str, Any]]:
+    if not value:
+        return []
+    try:
+        parsed = json.loads(str(value))
+    except json.JSONDecodeError:
+        return []
+    return [item for item in parsed if isinstance(item, dict)] if isinstance(parsed, list) else []
+
+
+def _to_review_task(row: sqlite3.Row) -> ReviewTask:
+    return ReviewTask(
+        id=str(row["id"]),
+        weakness_item_id=str(row["weakness_item_id"]),
+        document_id=str(row["document_id"]),
+        learning_unit_id=str(row["learning_unit_id"]),
+        learning_unit_title=str(row["learning_unit_title"] or ""),
+        question_id=str(row["question_id"]),
+        question_stem=str(row["question_stem"] or ""),
+        source_attempt_id=str(row["source_attempt_id"]),
+        action_type=str(row["action_type"]),
+        status=str(row["status"]),
+        concept=str(row["concept"] or ""),
+        missing_point=str(row["missing_point"] or ""),
+        error_reason=str(row["error_reason"] or ""),
+        source_refs=_json_list(row["source_refs_json"]),
+        created_at=str(row["created_at"]),
+        started_at=str(row["started_at"]) if row["started_at"] else None,
+        action_completed_at=(
+            str(row["action_completed_at"]) if row["action_completed_at"] else None
+        ),
+    )
+
+
+def _insert_for_weakness(conn: sqlite3.Connection, weakness: sqlite3.Row) -> None:
+    insert_review_task(
+        conn,
+        id=f"review-task-{uuid.uuid4().hex[:12]}",
+        weakness_item_id=str(weakness["id"]),
+        document_id=str(weakness["document_id"]),
+        learning_unit_id=str(weakness["learning_unit_id"]),
+        question_id=str(weakness["question_id"]),
+        source_attempt_id=str(weakness["attempt_id"]),
+        action_type=REVIEW_LEARNING_UNIT,
+        status=PENDING,
+        created_at=_now(),
+    )
+
+
+def get_or_create_review_task(
+    weakness_item_id: str,
+    *,
+    db_path: Path | str,
+) -> ReviewTask | None:
+    with get_connection(Path(db_path)) as conn:
+        conn.execute("BEGIN IMMEDIATE;")
+        weakness = get_weakness_item(conn, weakness_item_id)
+        if weakness is None:
+            conn.rollback()
+            return None
+
+        row = find_review_task_for_weakness(conn, weakness_item_id)
+        if row is None:
+            try:
+                _insert_for_weakness(conn, weakness)
+            except sqlite3.IntegrityError:
+                # The UNIQUE(weakness_item_id) constraint is the final guard if
+                # another connection created the task first.
+                pass
+            row = find_review_task_for_weakness(conn, weakness_item_id)
+        conn.commit()
+
+    return _to_review_task(row) if row is not None else None
+
+
+def list_review_tasks_for_document(
+    document_id: str,
+    *,
+    db_path: Path | str,
+) -> list[ReviewTask]:
+    with get_connection(Path(db_path)) as conn:
+        conn.execute("BEGIN IMMEDIATE;")
+        for weakness in list_weakness_items(conn, document_id):
+            if find_review_task_for_weakness(conn, str(weakness["id"])) is None:
+                try:
+                    _insert_for_weakness(conn, weakness)
+                except sqlite3.IntegrityError:
+                    pass
+        rows = list_review_tasks(conn, document_id)
+        conn.commit()
+    return [_to_review_task(row) for row in rows]
+
+
+def get_review_task_by_id(
+    review_task_id: str,
+    *,
+    db_path: Path | str,
+) -> ReviewTask | None:
+    with get_connection(Path(db_path)) as conn:
+        row = get_review_task(conn, review_task_id)
+    return _to_review_task(row) if row is not None else None
+
+
+def start_review_task(
+    review_task_id: str,
+    *,
+    db_path: Path | str,
+) -> ReviewTask | None:
+    with get_connection(Path(db_path)) as conn:
+        conn.execute("BEGIN IMMEDIATE;")
+        row = get_review_task(conn, review_task_id)
+        if row is None:
+            conn.rollback()
+            return None
+
+        status = str(row["status"])
+        if status == AWAITING_VALIDATION:
+            conn.rollback()
+            raise ReviewTaskTransitionError(current_status=status, action="start")
+        if status == PENDING:
+            update_review_task_started(
+                conn,
+                review_task_id=review_task_id,
+                started_at=_now(),
+            )
+        row = get_review_task(conn, review_task_id)
+        conn.commit()
+    return _to_review_task(row) if row is not None else None
+
+
+def complete_review_task_action(
+    review_task_id: str,
+    *,
+    db_path: Path | str,
+) -> ReviewTask | None:
+    with get_connection(Path(db_path)) as conn:
+        conn.execute("BEGIN IMMEDIATE;")
+        row = get_review_task(conn, review_task_id)
+        if row is None:
+            conn.rollback()
+            return None
+
+        status = str(row["status"])
+        if status == PENDING:
+            conn.rollback()
+            raise ReviewTaskTransitionError(current_status=status, action="complete")
+        if status == IN_PROGRESS:
+            update_review_task_completed(
+                conn,
+                review_task_id=review_task_id,
+                action_completed_at=_now(),
+            )
+        row = get_review_task(conn, review_task_id)
+        conn.commit()
+    return _to_review_task(row) if row is not None else None

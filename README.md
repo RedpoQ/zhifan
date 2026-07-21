@@ -129,6 +129,7 @@ cd D:\zhifan\backend
 
 ```powershell
 cd D:\zhifan\frontend
+npm test
 npm run lint
 npm run build
 ```

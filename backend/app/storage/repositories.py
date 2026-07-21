@@ -3,8 +3,6 @@ from __future__ import annotations
 import sqlite3
 from typing import Any
 
-from app.services.question_types import normalize_question_type
-
 
 def insert_document(
     conn: sqlite3.Connection,
@@ -208,6 +206,10 @@ def insert_question(
     distractors_json: str = "[]",
     evaluation_json: str = "{}",
 ) -> None:
+    # Keep storage importable on its own; importing the services package while
+    # app.storage is still initializing creates a circular import.
+    from app.services.question_types import normalize_question_type
+
     normalized_type = normalize_question_type(type)
     conn.execute(
         """
@@ -385,3 +387,139 @@ def get_weakness_item(conn: sqlite3.Connection, weakness_item_id: str) -> sqlite
         "SELECT * FROM weakness_items WHERE id = ?;",
         (weakness_item_id,),
     ).fetchone()
+
+
+def insert_review_task(
+    conn: sqlite3.Connection,
+    *,
+    id: str,
+    weakness_item_id: str,
+    document_id: str,
+    learning_unit_id: str,
+    question_id: str,
+    source_attempt_id: str,
+    action_type: str,
+    status: str,
+    created_at: str,
+) -> None:
+    conn.execute(
+        """
+        INSERT INTO review_tasks (
+          id, weakness_item_id, document_id, learning_unit_id,
+          question_id, source_attempt_id, action_type, status,
+          created_at, started_at, action_completed_at
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, NULL);
+        """,
+        (
+            id,
+            weakness_item_id,
+            document_id,
+            learning_unit_id,
+            question_id,
+            source_attempt_id,
+            action_type,
+            status,
+            created_at,
+        ),
+    )
+
+
+_REVIEW_TASK_SELECT = """
+SELECT
+  rt.*,
+  wi.concept,
+  wi.missing_point,
+  wi.error_reason,
+  wi.source_refs_json,
+  lu.title AS learning_unit_title,
+  q.stem AS question_stem
+FROM review_tasks rt
+JOIN weakness_items wi ON wi.id = rt.weakness_item_id
+JOIN learning_units lu ON lu.id = rt.learning_unit_id
+JOIN questions q ON q.id = rt.question_id
+"""
+
+
+def find_review_task_for_weakness(
+    conn: sqlite3.Connection,
+    weakness_item_id: str,
+) -> sqlite3.Row | None:
+    return conn.execute(
+        _REVIEW_TASK_SELECT + " WHERE rt.weakness_item_id = ?;",
+        (weakness_item_id,),
+    ).fetchone()
+
+
+def get_review_task(conn: sqlite3.Connection, review_task_id: str) -> sqlite3.Row | None:
+    return conn.execute(
+        _REVIEW_TASK_SELECT + " WHERE rt.id = ?;",
+        (review_task_id,),
+    ).fetchone()
+
+
+def list_review_tasks(conn: sqlite3.Connection, document_id: str) -> list[sqlite3.Row]:
+    rows = conn.execute(
+        _REVIEW_TASK_SELECT
+        + """
+        WHERE rt.document_id = ?
+        ORDER BY
+          CASE rt.status
+            WHEN 'in_progress' THEN 0
+            WHEN 'pending' THEN 1
+            ELSE 2
+          END,
+          rt.created_at DESC,
+          rt.id DESC;
+        """,
+        (document_id,),
+    ).fetchall()
+    return list(rows)
+
+
+def sync_review_task_source_attempt(
+    conn: sqlite3.Connection,
+    *,
+    weakness_item_id: str,
+    source_attempt_id: str,
+) -> None:
+    """Keep a long-lived task aligned with its weakness item's latest evidence."""
+    conn.execute(
+        """
+        UPDATE review_tasks
+        SET source_attempt_id = ?
+        WHERE weakness_item_id = ?;
+        """,
+        (source_attempt_id, weakness_item_id),
+    )
+
+
+def update_review_task_started(
+    conn: sqlite3.Connection,
+    *,
+    review_task_id: str,
+    started_at: str,
+) -> None:
+    conn.execute(
+        """
+        UPDATE review_tasks
+        SET status = 'in_progress', started_at = ?
+        WHERE id = ? AND status = 'pending';
+        """,
+        (started_at, review_task_id),
+    )
+
+
+def update_review_task_completed(
+    conn: sqlite3.Connection,
+    *,
+    review_task_id: str,
+    action_completed_at: str,
+) -> None:
+    conn.execute(
+        """
+        UPDATE review_tasks
+        SET status = 'awaiting_validation', action_completed_at = ?
+        WHERE id = ? AND status = 'in_progress';
+        """,
+        (action_completed_at, review_task_id),
+    )

@@ -6,12 +6,13 @@
 
 | 项目 | 当前值 |
 | --- | --- |
-| 事实审计基线 | `origin/main` @ `af4d306c8d58994f77376dc013a5b7727c8cd731` |
-| 审计日期 | 2026-07-20 |
+| 事实审计基线 | `origin/main` @ `a133f9bd5ba498932f2d5a157453416e21fb3c8f` |
+| 审计日期 | 2026-07-21 |
+| 当前功能分支 | `feat/executable-review-task-v1`；ReviewTask V1 尚待合并，不计为 `origin/main` Current |
 | 当前公开版本依据 | `v0.1-alpha`，发布提交 `3fa32feea454bccb35825fefdb299617dc760d9a` |
 | 源码维护候选 | `v0.1-alpha.1`，尚未由当前 README 声明为公开可下载版本 |
 
-`SHIPPED` 表示公开 `v0.1-alpha` 已有；`MAIN` 表示审计基线的 `origin/main` 已有但未确认公开发布；`EXPERIMENTAL` 表示只存在于未合并实验；`PLANNED` 表示已进入产品方向但尚未成为当前能力；`NOT IN SCOPE` 表示不属于当前或近期范围。
+`SHIPPED` 表示公开 `v0.1-alpha` 已有；`MAIN` 表示审计基线的 `origin/main` 已有但未确认公开发布；`PR CANDIDATE` 表示当前功能分支已实现并验证、尚未合并；`EXPERIMENTAL` 表示只存在于未合并实验；`PLANNED` 表示已进入产品方向但尚未成为当前能力；`NOT IN SCOPE` 表示不属于当前或近期范围。
 
 未合并分支、未提交实现和历史计划不计为 Current。公开版本与源码候选必须分别表述，不能用 `origin/main` 的能力反向改写已发布版本事实。
 
@@ -42,7 +43,7 @@
 | AnswerAttempt | SHIPPED | 保存一次作答、结构化载荷、判定结果、缺失点与出处 |
 | WeaknessItem | SHIPPED | 错误、部分正确或跳过可形成或更新薄弱点 |
 | 复习队列 | SHIPPED | WeaknessItem 的基础列表、简单排序和详情入口，不是成熟调度器 |
-| 可执行复习任务 | PLANNED | 当前缺少回看、重练、纠正误区、暂不处理等完整产品动作 |
+| 可执行复习任务 | PR CANDIDATE | 当前功能分支新增独立 ReviewTask，并打通回看学习单元动作；重练、纠正误区、暂不处理仍未实现 |
 | 复习后再次验证 | PLANNED | 当前没有从复习动作到相关训练再到状态更新的完整闭环 |
 | FSRS | NOT IN SCOPE | 当前无正式依赖、数据表、服务或 API；复杂 FSRS 已冻结 |
 | Tauri Desktop | SHIPPED | Windows Desktop、内嵌前端、本地后端，不依赖 5173 运行生产构建 |
@@ -52,7 +53,7 @@
 | 知识图谱 | NOT IN SCOPE | 当前没有正式概念关系模型或图谱页面 |
 | 个人学习 Wiki | PLANNED | LearningUnit 提供基础内容边界；当前无通用编辑、历史、双向链接或跨资料融合 |
 
-当前没有需要在正式产品文档中展开的已确认 `EXPERIMENTAL` 能力。未合并 Question Quality、ReviewCard 或 ReviewLog 等实现不得写成 Current。
+ReviewTask V1 是明确标注的 `PR CANDIDATE`，不得在合并前写成 `origin/main` Current。未合并 Question Quality、ReviewCard 或 ReviewLog 等实现同样不得写成 Current。
 
 ## 4. Current User Journey
 
@@ -77,7 +78,7 @@
 
 ## 5. Known Product Gaps
 
-1. **复习任务不可执行或不完整。** `WeaknessItem` 已产生，但队列缺少稳定的回看、重练、纠正误区和暂不处理动作。
+1. **复习动作仍不完整。** 当前功能分支补齐了“回看学习单元”最小动作；重练、纠正误区、暂不处理和再次验证仍是缺口。
 2. **复习后没有完整再次验证。** 当前不能把复习动作、相关训练结果和薄弱点状态连成可靠记录。
 3. **学习单元可读性不足。** 地图可展示摘要、要点、难点与来源，但尚不能稳定回答“讲什么、为什么学、应掌握什么、何时开始训练”。
 4. **无 Key 路径产品化不足。** 后端规则能力存在，Desktop 默认体验仍容易让用户误以为必须配置 API Key。

@@ -15,6 +15,8 @@ import type {
   SettingsResponse,
   SourceResponse,
   ReprocessDocumentResponse,
+  ReviewTaskListResponse,
+  ReviewTaskResponse,
   UploadDocumentResponse,
   WeaknessItemListResponse,
   WrongQuestionDetailResponse,
@@ -398,6 +400,79 @@ export async function getWeaknessItems(
   }
 
   return response.json() as Promise<WeaknessItemListResponse>
+}
+
+// ---------------------------------------------------------------------------
+// Review Tasks API
+// ---------------------------------------------------------------------------
+
+const REVIEW_TASK_ERROR_MESSAGES: Record<string, string> = {
+  DOCUMENT_NOT_FOUND: '文档不存在，请重新上传',
+  REVIEW_TASK_NOT_FOUND: '复习任务不存在，请返回队列刷新',
+  INVALID_REVIEW_TASK_TRANSITION: '当前任务状态已变化，请返回复习队列刷新',
+}
+
+export async function getReviewTasks(
+  documentId: string,
+): Promise<ReviewTaskListResponse> {
+  const response = await safeFetch(
+    `${API_BASE_URL}/api/documents/${documentId}/review-tasks`,
+  )
+
+  if (!response.ok) {
+    const errorInfo = await readErrorCode(response)
+    throw new Error(
+      REVIEW_TASK_ERROR_MESSAGES[errorInfo.code ?? ''] ??
+        errorInfo.message ??
+        '获取复习任务失败',
+    )
+  }
+
+  return response.json() as Promise<ReviewTaskListResponse>
+}
+
+export async function getReviewTask(reviewTaskId: string): Promise<ReviewTaskResponse> {
+  const response = await safeFetch(`${API_BASE_URL}/api/review-tasks/${reviewTaskId}`)
+
+  if (!response.ok) {
+    const errorInfo = await readErrorCode(response)
+    throw new Error(
+      REVIEW_TASK_ERROR_MESSAGES[errorInfo.code ?? ''] ??
+        errorInfo.message ??
+        '获取复习任务详情失败',
+    )
+  }
+
+  return response.json() as Promise<ReviewTaskResponse>
+}
+
+async function updateReviewTask(
+  reviewTaskId: string,
+  action: 'start' | 'complete',
+): Promise<ReviewTaskResponse> {
+  const response = await safeFetch(
+    `${API_BASE_URL}/api/review-tasks/${reviewTaskId}/${action}`,
+    { method: 'POST' },
+  )
+
+  if (!response.ok) {
+    const errorInfo = await readErrorCode(response)
+    throw new Error(
+      REVIEW_TASK_ERROR_MESSAGES[errorInfo.code ?? ''] ??
+        errorInfo.message ??
+        '更新复习任务失败',
+    )
+  }
+
+  return response.json() as Promise<ReviewTaskResponse>
+}
+
+export function startReviewTask(reviewTaskId: string): Promise<ReviewTaskResponse> {
+  return updateReviewTask(reviewTaskId, 'start')
+}
+
+export function completeReviewTask(reviewTaskId: string): Promise<ReviewTaskResponse> {
+  return updateReviewTask(reviewTaskId, 'complete')
 }
 
 export async function getWeaknessDetail(

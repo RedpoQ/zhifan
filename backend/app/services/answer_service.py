@@ -17,6 +17,7 @@ from app.storage import (
     get_question,
     insert_answer_attempt,
     insert_weakness_item,
+    sync_review_task_source_attempt,
     update_weakness_item,
 )
 
@@ -324,6 +325,14 @@ def submit_answer(
                         error_reason=judgment.error_reason,
                         source_refs_json=source_refs_json,
                         updated_at=timestamp,
+                    )
+                    # ReviewTask V1 is one-to-one with the WeaknessItem and presents
+                    # that item's current reason/source refs. Keep the attempt pointer
+                    # on the same evidence version without changing task state.
+                    sync_review_task_source_attempt(
+                        conn,
+                        weakness_item_id=weakness_item_id,
+                        source_attempt_id=attempt_id,
                     )
 
             conn.commit()
