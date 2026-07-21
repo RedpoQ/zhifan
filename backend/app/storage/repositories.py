@@ -476,6 +476,23 @@ def list_review_tasks(conn: sqlite3.Connection, document_id: str) -> list[sqlite
     return list(rows)
 
 
+def sync_review_task_source_attempt(
+    conn: sqlite3.Connection,
+    *,
+    weakness_item_id: str,
+    source_attempt_id: str,
+) -> None:
+    """Keep a long-lived task aligned with its weakness item's latest evidence."""
+    conn.execute(
+        """
+        UPDATE review_tasks
+        SET source_attempt_id = ?
+        WHERE weakness_item_id = ?;
+        """,
+        (source_attempt_id, weakness_item_id),
+    )
+
+
 def update_review_task_started(
     conn: sqlite3.Connection,
     *,

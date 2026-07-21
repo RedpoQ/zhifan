@@ -238,6 +238,10 @@ CREATE TABLE wrong_questions (
 幂等升级旧 SQLite；资料重新解析时必须先删除 ReviewTask，再删除 WeaknessItem、AnswerAttempt、
 Question 和 LearningUnit，避免外键阻断。
 
+ReviewTask 展示 WeaknessItem 当前的遗漏点、错误原因和出处，因此 `source_attempt_id` 也必须与
+WeaknessItem 的 `attempt_id` 保持同一证据版本。同一题再次答错时，两者在写 AnswerAttempt 的事务中
+同步更新；这只刷新任务来源证据，不改变 ReviewTask 状态，也不构成掌握判断。
+
 ## 5. FTS5 设计
 
 第一版默认使用 SQLite FTS5 做本地关键词检索，不上向量检索。

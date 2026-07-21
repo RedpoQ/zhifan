@@ -234,9 +234,38 @@ def test_review_task_api_full_flow_without_api_key(monkeypatch: pytest.MonkeyPat
     assert completed.json()["status"] == "awaiting_validation"
     assert client.post(f"/api/review-tasks/{task['id']}/complete").status_code == 200
 
+    invalid_restart = client.post(f"/api/review-tasks/{task['id']}/start")
+    assert invalid_restart.status_code == 409
+    assert invalid_restart.json()["detail"] == {
+        "code": "INVALID_REVIEW_TASK_TRANSITION",
+        "message": "当前复习任务状态不允许执行此操作。",
+        "currentStatus": "awaiting_validation",
+    }
+
     final_read = client.get(f"/api/review-tasks/{task['id']}")
     assert final_read.json()["status"] == "awaiting_validation"
     assert "master" not in str(final_read.json()).lower()
+
+
+def test_repeated_wrong_answer_keeps_task_on_latest_weakness_evidence() -> None:
+    document_id, _ = _seed_chain(
+        database.get_default_database_path(),
+        suffix="latest-evidence",
+    )
+    task = client.get(f"/api/documents/{document_id}/review-tasks").json()["tasks"][0]
+    assert task["sourceAttemptId"] == "attempt-latest-evidence"
+
+    answered = client.post(
+        "/api/questions/question-latest-evidence/answer",
+        json={"answer": "再次给出完全错误的回答"},
+    )
+    assert answered.status_code == 200
+    assert answered.json()["result"] == "wrong"
+
+    refreshed = client.get(f"/api/review-tasks/{task['id']}")
+    assert refreshed.status_code == 200
+    assert refreshed.json()["sourceAttemptId"] == answered.json()["attemptId"]
+    assert refreshed.json()["sourceAttemptId"] != "attempt-latest-evidence"
 
 
 def test_review_task_api_not_found_errors() -> None:

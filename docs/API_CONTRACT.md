@@ -28,6 +28,8 @@ ReviewTask V1 只支持 `review_learning_unit`。状态只允许
 列表响应中的每个任务包含 `weaknessItemId`、`documentId`、`learningUnitId`、
 `questionId`、`sourceAttemptId`、动作、状态、回看原因、学习单元标题、原文依据和三个时间字段。
 读取列表会为历史 WeaknessItem 幂等补建任务；数据库唯一约束保证一个 WeaknessItem 只有一个任务。
+同一题再次产生错误/部分正确尝试时，WeaknessItem 的最新原因、出处和 `attemptId` 在同一事务内更新，
+关联 ReviewTask 的 `sourceAttemptId` 同步指向该最新证据，但不会在 V1 中自动改变任务状态或宣称掌握。
 这些接口不读取 LLM 配置，无 API Key 时仍可使用。
 
 这两个接口用于公开测试阶段的 DOCX/reprocess/runtime 排障，不返回任何 API Key、token 或 secret。

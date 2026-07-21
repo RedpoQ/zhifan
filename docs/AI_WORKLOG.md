@@ -32,6 +32,18 @@ Scope 可组合使用：
 - `config`
 - `design`
 
+## 2026-07-21 — codex — backend/tests/docs: ReviewTask Reviewer round 2 repairs
+
+- Executor: codex
+- Scope: `backend`, `tests`, `docs`
+- Worktree: `D:\zhifan-wt\executable-review-task-v1` (branch `feat/executable-review-task-v1`)
+- Boundary: only confirmed round-2 ReviewTask findings; no new state, mastery logic, scheduling, or frontend feature.
+- Behavior changed: when a repeat wrong/partial answer refreshes a WeaknessItem, its existing ReviewTask now updates `source_attempt_id` in the same transaction so the attempt pointer and displayed reason/source evidence cannot diverge; task status is unchanged.
+- Tests changed: added repeat-wrong source-evidence synchronization and API-level `start(awaiting_validation) → 409` response-contract coverage.
+- Docs updated: `API_CONTRACT.md`, `DATA_STORAGE_DESIGN.md`, `CHANGELOG_DEV.md`, `AI_WORKLOG.md`.
+- Validation: targeted ReviewTask/storage/reprocess suite → `18 passed`; full backend pytest → `411 passed`, 3 pre-existing deprecation warnings; `git diff --check` → passed.
+- Risks / Follow-up: independent Reviewer round 3 is required before handoff.
+
 ## 2026-07-21 — codex — frontend/tests/docs: ReviewTask Reviewer round 1 repairs
 
 - Executor: codex
@@ -63,8 +75,8 @@ Scope 可组合使用：
   - workbench restores ReviewTask from the URL, shows the linked LearningUnit review content, and persists completion without claiming mastery.
 - Docs updated: `PRD.md`, `CURRENT_PRODUCT_SCOPE.md`, `API_CONTRACT.md`, `DATA_STORAGE_DESIGN.md`, `TEST_GATE.md`, `README.md`, `CHANGELOG_DEV.md`, `AI_WORKLOG.md`.
 - Validation:
-  - `python -m pytest tests/test_storage_schema.py tests/test_review_tasks.py tests/test_document_reprocess_api.py -q` → `17 passed`;
-  - `python -m pytest` → `410 passed`, `0 failed`, 3 pre-existing deprecation warnings;
+  - `python -m pytest tests/test_storage_schema.py tests/test_review_tasks.py tests/test_document_reprocess_api.py -q` → initially `17 passed`; Reviewer repairs extend it to `18 passed`;
+  - `python -m pytest` → initially `410 passed`; Reviewer repairs extend it to `411 passed`, `0 failed`, 3 pre-existing deprecation warnings;
   - `npm test` → initially `7 passed`; Reviewer repairs extend the suite to `10 passed`, `0 failed`;
   - `npm run lint` → passed;
   - `npm run build` → passed; one concurrent sandbox run hit Windows `spawn EPERM`, standalone rerun passed;
