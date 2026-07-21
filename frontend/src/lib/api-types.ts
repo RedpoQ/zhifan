@@ -305,7 +305,7 @@ export type WeaknessItemListResponse = {
   total: number
 }
 
-export type ReviewTaskStatus = 'pending' | 'in_progress' | 'awaiting_validation'
+export type ReviewTaskStatus = 'pending' | 'in_progress' | 'awaiting_validation' | 'validated'
 
 export type ReviewTaskResponse = {
   id: string
@@ -325,10 +325,37 @@ export type ReviewTaskResponse = {
   createdAt: string
   startedAt: string | null
   actionCompletedAt: string | null
+  validationAttemptId: string | null
+  validationCount: number
+  validationResult: AnswerSubmitResponse['result'] | null
+  validatedAt: string | null
 }
 
 export type ReviewTaskListResponse = {
   documentId: string
   tasks: ReviewTaskResponse[]
   total: number
+}
+
+export type ReviewValidationQuestion = {
+  reviewTaskId: string
+  questionId: string
+  learningUnitId: string
+  type: string
+  interactionMode: QuestionInteractionMode
+  stem: string
+  options: QuestionOption[]
+  difficulty: string | null
+}
+
+export type ReviewValidationResponse = {
+  reviewTaskId: string
+  attemptId: string
+  result: AnswerSubmitResponse['result']
+  missingPoints: string[]
+  errorReason: string
+  taskStatus: ReviewTaskStatus
+  validationCount: number
+  validatedAt: string | null
+  replayed: boolean
 }

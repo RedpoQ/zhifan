@@ -32,6 +32,34 @@ Scope 可组合使用：
 - `config`
 - `design`
 
+## 2026-07-22 — codex — backend/frontend/tests/docs: ReviewTask E2 validation loop
+
+- Executor: codex
+- Scope: `backend`, `frontend`, `tests`, `docs`, `config`
+- Worktree: `<worktree-root>\review-validation-v1`; branch `feat/review-validation-v1`; base `origin/main@1873074b67cf5ad3b39eee9f0acf3bf9df84d2e3`.
+- Boundary: only P0 post-review validation. No FSRS, scheduling, mastery score, new question type, LLM generation, provider, RAG, OCR, knowledge graph or unrelated refactor.
+- Backend:
+  - added safe exact-question read and transactional validation submission APIs;
+  - reused the existing answer judgment/Attempt/Weakness core through a caller-owned transaction;
+  - added `validated`, latest validation fields and minimal validation-attempt history with request fingerprint/idempotency;
+  - correct answers close the current round as `validated`; other results return the task to `pending` and move error evidence to the new Attempt;
+  - rebuilt the E1 SQLite ReviewTask table idempotently because SQLite cannot ALTER the existing status CHECK; existing `awaiting_validation` rows remain unchanged;
+  - reprocess cleanup now removes validation history before ReviewTask and AnswerAttempt records.
+- Frontend:
+  - queue cards show “开始验证”, “本轮验证通过” or the previous failed validation;
+  - validation mode loads only the ReviewTask-linked safe Question and never invokes question generation;
+  - submission errors keep the page, answer and idempotency key; persisted correct/wrong results restore from backend state.
+- Validation so far:
+  - backend E2/ReviewTask/AnswerAttempt/storage/reprocess targeted pytest → `36 passed`, 3 pre-existing deprecation warnings;
+  - full backend pytest → `420 passed`, 3 pre-existing deprecation warnings;
+  - frontend full/E2 Vitest → `16 passed`;
+  - `npm run lint` → passed;
+  - `npx tsc --noEmit -p tsconfig.app.json` → passed;
+  - `npm run build` → passed (`tsc -b` plus Vite production build);
+  - initial frontend test invocation before `npm install` did not run because `vitest` was absent; lockfile-driven `npm install` then passed, reporting one high-severity audit item without changing E2 behavior.
+- Product-flow evidence: real APIs produced WeaknessItem → ReviewTask pending → in_progress → awaiting_validation → safe original Question → new AnswerAttempt → validated; repeated database initialization and a fresh TestClient restored the persisted result without any API Key.
+- Remaining before final acceptance: final Git checks, commit/push, Draft PR and fresh independent Reviewer loop.
+
 ## 2026-07-21 — codex — backend/tests/docs: ReviewTask Reviewer round 2 repairs
 
 - Executor: codex

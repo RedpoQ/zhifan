@@ -288,9 +288,18 @@ def replace_document_content(
                 WHERE lu.document_id = ?
               ) AS answer_attempts_count,
               (SELECT COUNT(*) FROM weakness_items WHERE document_id = ?) AS weakness_items_count,
-              (SELECT COUNT(*) FROM review_tasks WHERE document_id = ?) AS review_tasks_count
+              (SELECT COUNT(*) FROM review_tasks WHERE document_id = ?) AS review_tasks_count,
+              (
+                SELECT COUNT(*)
+                FROM review_validation_attempts rva
+                JOIN review_tasks rt ON rt.id = rva.review_task_id
+                WHERE rt.document_id = ?
+              ) AS review_validation_attempts_count
             """,
-            (document_id, document_id, document_id, document_id, document_id, document_id),
+            (
+                document_id, document_id, document_id, document_id,
+                document_id, document_id, document_id,
+            ),
         ).fetchone()
         deleted_counts = {
             "chunks": int(counts_row["chunks_count"] or 0),
@@ -299,10 +308,22 @@ def replace_document_content(
             "answerAttempts": int(counts_row["answer_attempts_count"] or 0),
             "weaknessItems": int(counts_row["weakness_items_count"] or 0),
             "reviewTasks": int(counts_row["review_tasks_count"] or 0),
+            "reviewValidationAttempts": int(
+                counts_row["review_validation_attempts_count"] or 0
+            ),
         }
 
         try:
             connection.execute("BEGIN;")
+            connection.execute(
+                """
+                DELETE FROM review_validation_attempts
+                WHERE review_task_id IN (
+                  SELECT id FROM review_tasks WHERE document_id = ?
+                );
+                """,
+                (document_id,),
+            )
             connection.execute(
                 "DELETE FROM review_tasks WHERE document_id = ?;",
                 (document_id,),

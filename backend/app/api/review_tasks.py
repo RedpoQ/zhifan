@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 from fastapi import APIRouter, HTTPException
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 
 from app.services.review_task_service import (
     ReviewTask,
@@ -10,6 +10,14 @@ from app.services.review_task_service import (
     get_review_task_by_id,
     list_review_tasks_for_document,
     start_review_task,
+)
+from app.services.review_validation_service import (
+    ReviewValidationAssociationError,
+    ReviewValidationIdempotencyConflict,
+    ReviewValidationTransitionError,
+    ValidationQuestion,
+    get_review_validation_question,
+    submit_review_validation,
 )
 from app.storage import database
 from app.storage.repositories import get_document
@@ -41,6 +49,10 @@ class ReviewTaskResponse(BaseModel):
     createdAt: str
     startedAt: str | None
     actionCompletedAt: str | None
+    validationAttemptId: str | None
+    validationCount: int
+    validationResult: str | None
+    validatedAt: str | None
 
 
 class ReviewTaskListResponse(BaseModel):
@@ -75,6 +87,10 @@ def _response(task: ReviewTask) -> ReviewTaskResponse:
         createdAt=task.created_at,
         startedAt=task.started_at,
         actionCompletedAt=task.action_completed_at,
+        validationAttemptId=task.validation_attempt_id,
+        validationCount=task.validation_count,
+        validationResult=task.validation_result,
+        validatedAt=task.validated_at,
     )
 
 
@@ -93,6 +109,78 @@ def _transition_error(exc: ReviewTaskTransitionError) -> HTTPException:
             "message": "当前复习任务状态不允许执行此操作。",
             "currentStatus": exc.current_status,
         },
+    )
+
+
+def _validation_transition_error(
+    exc: ReviewValidationTransitionError,
+) -> HTTPException:
+    return HTTPException(
+        status_code=409,
+        detail={
+            "code": "INVALID_REVIEW_TASK_VALIDATION_STATE",
+            "message": "当前复习任务状态不允许提交验证。",
+            "currentStatus": exc.current_status,
+        },
+    )
+
+
+def _association_error(exc: ReviewValidationAssociationError) -> HTTPException:
+    return HTTPException(
+        status_code=409,
+        detail={
+            "code": "REVIEW_TASK_ASSOCIATION_BROKEN",
+            "message": str(exc),
+        },
+    )
+
+
+class ValidationQuestionOption(BaseModel):
+    key: str
+    text: str
+
+
+class ValidationQuestionResponse(BaseModel):
+    reviewTaskId: str
+    questionId: str
+    learningUnitId: str
+    type: str
+    interactionMode: str
+    stem: str
+    options: list[ValidationQuestionOption]
+    difficulty: str | None
+
+
+class ValidationAnswerRequest(BaseModel):
+    answer: str | None = None
+    answerPayload: dict[str, object] | None = None
+    idempotencyKey: str = Field(min_length=8, max_length=128)
+
+
+class ValidationAnswerResponse(BaseModel):
+    reviewTaskId: str
+    attemptId: str
+    result: str
+    missingPoints: list[str]
+    errorReason: str
+    taskStatus: str
+    validationCount: int
+    validatedAt: str | None
+    replayed: bool
+
+
+def _validation_question_response(
+    question: ValidationQuestion,
+) -> ValidationQuestionResponse:
+    return ValidationQuestionResponse(
+        reviewTaskId=question.review_task_id,
+        questionId=question.question_id,
+        learningUnitId=question.learning_unit_id,
+        type=question.type,
+        interactionMode=question.interaction_mode,
+        stem=question.stem,
+        options=[ValidationQuestionOption(**option) for option in question.options],
+        difficulty=question.difficulty,
     )
 
 
@@ -154,3 +242,71 @@ def complete_review(review_task_id: str) -> ReviewTaskResponse:
     if task is None:
         raise _not_found()
     return _response(task)
+
+
+@router.get(
+    "/review-tasks/{review_task_id}/validation-question",
+    response_model=ValidationQuestionResponse,
+)
+def get_validation_question(review_task_id: str) -> ValidationQuestionResponse:
+    try:
+        question = get_review_validation_question(
+            review_task_id,
+            db_path=database.get_default_database_path(),
+        )
+    except ReviewValidationTransitionError as exc:
+        raise _validation_transition_error(exc) from exc
+    except ReviewValidationAssociationError as exc:
+        raise _association_error(exc) from exc
+    if question is None:
+        raise _not_found()
+    return _validation_question_response(question)
+
+
+@router.post(
+    "/review-tasks/{review_task_id}/validate",
+    response_model=ValidationAnswerResponse,
+)
+def validate_review(
+    review_task_id: str,
+    body: ValidationAnswerRequest,
+) -> ValidationAnswerResponse:
+    answer = (body.answer or "").strip()
+    answer_payload = body.answerPayload or {}
+    if not answer and not answer_payload:
+        raise HTTPException(
+            status_code=422,
+            detail={"code": "EMPTY_ANSWER", "message": "答案不能为空。"},
+        )
+
+    try:
+        result = submit_review_validation(
+            review_task_id,
+            answer=answer,
+            answer_payload=answer_payload,
+            idempotency_key=body.idempotencyKey,
+            db_path=database.get_default_database_path(),
+        )
+    except ReviewValidationTransitionError as exc:
+        raise _validation_transition_error(exc) from exc
+    except ReviewValidationAssociationError as exc:
+        raise _association_error(exc) from exc
+    except ReviewValidationIdempotencyConflict as exc:
+        raise HTTPException(
+            status_code=409,
+            detail={"code": "IDEMPOTENCY_KEY_REUSED", "message": str(exc)},
+        ) from exc
+    if result is None:
+        raise _not_found()
+
+    return ValidationAnswerResponse(
+        reviewTaskId=result.review_task_id,
+        attemptId=result.attempt_id,
+        result=result.result,
+        missingPoints=result.missing_points,
+        errorReason=result.error_reason,
+        taskStatus=result.task_status,
+        validationCount=result.validation_count,
+        validatedAt=result.validated_at,
+        replayed=result.replayed,
+    )

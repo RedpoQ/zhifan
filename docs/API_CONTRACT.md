@@ -13,7 +13,7 @@
 - `POST /api/documents/{documentId}/reprocess`
 - `GET /api/version`
 
-当前功能分支 `feat/executable-review-task-v1` 新增 ReviewTask V1 接口：
+`origin/main@1873074b` 已包含 ReviewTask V1 接口：
 
 - `GET /api/documents/{documentId}/review-tasks`
 - `GET /api/review-tasks/{reviewTaskId}`
@@ -31,6 +31,15 @@ ReviewTask V1 只支持 `review_learning_unit`。状态只允许
 同一题再次产生错误/部分正确尝试时，WeaknessItem 的最新原因、出处和 `attemptId` 在同一事务内更新，
 关联 ReviewTask 的 `sourceAttemptId` 同步指向该最新证据，但不会在 V1 中自动改变任务状态或宣称掌握。
 这些接口不读取 LLM 配置，无 API Key 时仍可使用。
+
+当前功能分支 `feat/review-validation-v1` 增加 E2 接口：
+
+- `GET /api/review-tasks/{reviewTaskId}/validation-question`
+- `POST /api/review-tasks/{reviewTaskId}/validate`
+
+验证题接口只允许 `awaiting_validation`，且只返回精确关联 Question 的题干、题型、交互模式、选项和难度；不返回 `answer`、`correctAnswers`、`explanation`、`evaluation`、`sourceRefs` 或其他提交前泄题字段。提交接口创建新的 AnswerAttempt，并在同一 SQLite 事务中写入验证历史、更新 WeaknessItem 复习状态和 ReviewTask：正确进入 `validated`，其他结果回到 `pending`。`validated` 只表示本轮验证通过。
+
+提交请求必须包含 8 到 128 字符的 `idempotencyKey`。相同任务、相同 key、相同输入重放时返回同一 Attempt 且 `replayed=true`；相同 key 用于不同输入返回 `409 IDEMPOTENCY_KEY_REUSED`；非 `awaiting_validation` 状态、已 `validated` 任务的新请求或损坏关联均返回明确 `409`，不创建半完成记录。验证链路复用现有规则判分，不生成题目、不读取 API Key、不调用 LLM。
 
 这两个接口用于公开测试阶段的 DOCX/reprocess/runtime 排障，不返回任何 API Key、token 或 secret。
 
@@ -59,7 +68,8 @@ ReviewTask V1 只支持 `review_learning_unit`。状态只允许
     "questions": 4,
     "answerAttempts": 2,
     "weaknessItems": 1,
-    "reviewTasks": 1
+    "reviewTasks": 1,
+    "reviewValidationAttempts": 1
   },
   "warning": null
 }

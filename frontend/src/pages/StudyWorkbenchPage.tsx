@@ -28,8 +28,10 @@ import {
   getNextPracticeQuestion,
   getQuestions,
   getReviewTask,
+  getReviewValidationQuestion,
   getWeaknessDetail,
   submitAnswer,
+  submitReviewValidation,
 } from '@/lib/api'
 import {
   getCurrentLearningUnit,
@@ -46,6 +48,8 @@ import type {
   LearningUnitResponse,
   QuestionResponse,
   ReviewTaskResponse,
+  ReviewValidationQuestion,
+  ReviewValidationResponse,
   WeaknessItemResponse,
 } from '@/lib/api-types'
 
@@ -699,6 +703,15 @@ export function StudyWorkbenchPage() {
   }
 
   if (activeReviewTask) {
+    if (activeReviewTask.status === 'awaiting_validation') {
+      return <ReviewValidationView task={activeReviewTask} />
+    }
+    if (
+      activeReviewTask.validationResult &&
+      (activeReviewTask.status === 'pending' || activeReviewTask.status === 'validated')
+    ) {
+      return <PersistedValidationResult task={activeReviewTask} />
+    }
     return (
       <ReviewLearningUnitView
         task={activeReviewTask}
@@ -1378,5 +1391,252 @@ function ReviewLearningUnitView({
         </aside>
       </div>
     </div>
+  )
+}
+
+function validationQuestionModel(question: ReviewValidationQuestion): QuestionResponse {
+  return {
+    ...question,
+    id: question.questionId,
+    answer: '',
+    explanation: '',
+    correctAnswers: [],
+    distractors: [],
+    evaluation: {},
+    sourceRefs: [],
+  }
+}
+
+function ReviewValidationView({ task }: { task: ReviewTaskResponse }) {
+  const [question, setQuestion] = useState<ReviewValidationQuestion | null>(null)
+  const [loading, setLoading] = useState(true)
+  const [loadError, setLoadError] = useState<string | null>(null)
+  const [answerDraft, setAnswerDraft] = useState('')
+  const [selectedOptionKeys, setSelectedOptionKeys] = useState<string[]>([])
+  const [selectedJudgment, setSelectedJudgment] = useState<boolean | null>(null)
+  const [selectedEvidenceKeys, setSelectedEvidenceKeys] = useState<string[]>([])
+  const [submitting, setSubmitting] = useState(false)
+  const [submitError, setSubmitError] = useState<string | null>(null)
+  const [result, setResult] = useState<ReviewValidationResponse | null>(null)
+  const idempotencyKey = useRef<string | null>(null)
+
+  useEffect(() => {
+    let cancelled = false
+    getReviewValidationQuestion(task.id)
+      .then((loaded) => {
+        if (!cancelled) setQuestion(loaded)
+      })
+      .catch((error) => {
+        if (!cancelled) {
+          setLoadError(error instanceof Error ? error.message : '获取验证题失败')
+        }
+      })
+      .finally(() => {
+        if (!cancelled) setLoading(false)
+      })
+    return () => {
+      cancelled = true
+    }
+  }, [task.id])
+
+  if (loading) {
+    return (
+      <div className="flex h-64 items-center justify-center text-sm text-gray-500">
+        <Loader2 className="mr-3 h-5 w-5 animate-spin" />
+        正在恢复复习验证题...
+      </div>
+    )
+  }
+
+  if (loadError || !question) {
+    return (
+      <section className="rounded-2xl border border-red-200 bg-red-50 p-6 text-center">
+        <p role="alert" className="text-sm text-red-700">{loadError ?? '验证题不存在'}</p>
+        <Button asChild variant="secondary" className="mt-4">
+          <Link to={`/weakness/document/${task.documentId}`}>返回复习队列</Link>
+        </Button>
+      </section>
+    )
+  }
+
+  if (result) {
+    return <ValidationResultCard task={task} result={result} />
+  }
+
+  const model = validationQuestionModel(question)
+  const payload = buildAnswerPayload(
+    model,
+    answerDraft,
+    selectedOptionKeys,
+    selectedJudgment,
+    selectedEvidenceKeys,
+  )
+  const display = buildAnswerDisplay(
+    model,
+    answerDraft,
+    selectedOptionKeys,
+    selectedJudgment,
+    selectedEvidenceKeys,
+  )
+  const canSubmit = Boolean(display.trim() || payload)
+  const selectionKeys = question.interactionMode === 'evidence_tracing'
+    ? selectedEvidenceKeys
+    : selectedOptionKeys
+
+  function toggleOption(key: string) {
+    if (question?.interactionMode === 'evidence_tracing') {
+      setSelectedEvidenceKeys((current) => current.includes(key) ? [] : [key])
+      return
+    }
+    const multiple = question?.interactionMode === 'multiple_choice'
+    setSelectedOptionKeys((current) => {
+      if (!multiple) return [key]
+      return current.includes(key)
+        ? current.filter((item) => item !== key)
+        : [...current, key]
+    })
+  }
+
+  async function handleSubmit() {
+    if (!canSubmit || submitting) return
+    if (!idempotencyKey.current) {
+      idempotencyKey.current = typeof crypto.randomUUID === 'function'
+        ? crypto.randomUUID()
+        : `validation-${Date.now()}-${Math.random().toString(36).slice(2)}`
+    }
+    setSubmitting(true)
+    setSubmitError(null)
+    try {
+      const response = await submitReviewValidation(
+        task.id,
+        display,
+        payload,
+        idempotencyKey.current,
+      )
+      setResult(response)
+    } catch (error) {
+      // Keep every input state and the idempotency key so a network retry cannot
+      // create a second AnswerAttempt after an uncertain first response.
+      setSubmitError(error instanceof Error ? error.message : '提交复习验证失败')
+    } finally {
+      setSubmitting(false)
+    }
+  }
+
+  return (
+    <div className="space-y-6 pb-10">
+      <header className="rounded-2xl border border-indigo-200 bg-indigo-50 p-6">
+        <p className="text-sm font-semibold text-indigo-700">复习验证模式</p>
+        <h1 className="mt-2 text-2xl font-semibold text-gray-900">重新回答关联问题</h1>
+        <p className="mt-3 text-sm leading-7 text-gray-600">
+          本题精确关联当前复习任务。提交前不会展示答案、解释或原文依据。
+        </p>
+      </header>
+
+      <section className="rounded-2xl border border-gray-200 bg-white p-6 shadow-sm">
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <span className="text-xs font-semibold text-indigo-700">{getQuestionTypeLabel(question.type)}</span>
+          <Button asChild variant="secondary">
+            <Link to={`/weakness/document/${task.documentId}`}>返回复习队列</Link>
+          </Button>
+        </div>
+        <h2 className="mt-5 text-xl font-semibold leading-8 text-gray-900">{question.stem}</h2>
+
+        {question.interactionMode === 'text' ? (
+          <textarea
+            aria-label="验证答案"
+            className="mt-6 min-h-36 w-full rounded-xl border border-gray-300 p-4 text-sm outline-none focus:border-indigo-500"
+            value={answerDraft}
+            onChange={(event) => setAnswerDraft(event.target.value)}
+            placeholder="请独立写下你的答案"
+          />
+        ) : question.interactionMode === 'judgment' ? (
+          <div className="mt-6 grid gap-3 sm:grid-cols-2">
+            {[{ label: '正确', value: true }, { label: '错误', value: false }].map((choice) => (
+              <Button
+                key={choice.label}
+                type="button"
+                variant={selectedJudgment === choice.value ? 'default' : 'secondary'}
+                onClick={() => setSelectedJudgment(choice.value)}
+              >
+                {choice.label}
+              </Button>
+            ))}
+          </div>
+        ) : (
+          <div className="mt-6 space-y-3">
+            {question.options.map((option) => (
+              <button
+                key={option.key}
+                type="button"
+                className={`w-full rounded-xl border p-4 text-left text-sm ${selectionKeys.includes(option.key) ? 'border-indigo-500 bg-indigo-50' : 'border-gray-200 bg-white'}`}
+                onClick={() => toggleOption(option.key)}
+              >
+                <span className="mr-2 font-semibold">{option.key}</span>{option.text}
+              </button>
+            ))}
+          </div>
+        )}
+
+        {submitError ? <p role="alert" className="mt-4 text-sm text-red-700">{submitError}</p> : null}
+        <Button type="button" className="mt-6 w-full" disabled={!canSubmit || submitting} onClick={() => void handleSubmit()}>
+          {submitting ? '正在保存验证...' : '提交本轮验证'}
+        </Button>
+      </section>
+    </div>
+  )
+}
+
+function ValidationResultCard({
+  task,
+  result,
+}: {
+  task: ReviewTaskResponse
+  result: ReviewValidationResponse
+}) {
+  const passed = result.taskStatus === 'validated'
+  return (
+    <section className={`rounded-2xl border p-7 ${passed ? 'border-emerald-200 bg-emerald-50' : 'border-amber-200 bg-amber-50'}`}>
+      <p className="text-sm font-semibold">复习验证结果</p>
+      <h1 className="mt-2 text-2xl font-semibold text-gray-900">
+        {passed ? '本轮验证通过' : '仍需复习'}
+      </h1>
+      <p className="mt-3 text-sm leading-7 text-gray-700">
+        {passed
+          ? '本次新作答判定正确；这只代表本轮验证通过，不等于永久掌握。'
+          : result.errorReason || '本次新作答未通过验证，任务已回到待复习。'}
+      </p>
+      {!passed && result.missingPoints.length > 0 ? (
+        <ul className="mt-3 space-y-1 text-sm text-gray-700">
+          {result.missingPoints.map((point) => <li key={point}>· {point}</li>)}
+        </ul>
+      ) : null}
+      <Button asChild className="mt-6">
+        <Link to={`/weakness/document/${task.documentId}`}>返回复习队列</Link>
+      </Button>
+    </section>
+  )
+}
+
+function PersistedValidationResult({ task }: { task: ReviewTaskResponse }) {
+  const passed = task.status === 'validated'
+  return (
+    <section className={`rounded-2xl border p-7 ${passed ? 'border-emerald-200 bg-emerald-50' : 'border-amber-200 bg-amber-50'}`}>
+      <p className="text-sm font-semibold">已从本地数据库恢复验证结果</p>
+      <h1 className="mt-2 text-2xl font-semibold text-gray-900">
+        {passed ? '本轮验证通过' : '仍需复习'}
+      </h1>
+      <p className="mt-3 text-sm leading-7 text-gray-700">
+        {passed
+          ? '本轮验证来自已保存的新作答，不等于永久掌握。'
+          : '上轮验证未通过，任务已回到待开始；请返回队列重新开始下一轮复习。'}
+      </p>
+      {task.validatedAt ? (
+        <p className="mt-2 text-xs text-gray-500">验证时间：{new Date(task.validatedAt).toLocaleString('zh-CN')}</p>
+      ) : null}
+      <Button asChild className="mt-6">
+        <Link to={`/weakness/document/${task.documentId}`}>返回复习队列</Link>
+      </Button>
+    </section>
   )
 }

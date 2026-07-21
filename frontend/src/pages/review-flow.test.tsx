@@ -23,10 +23,12 @@ vi.mock('@/lib/api', () => ({
   getNextPracticeQuestion: vi.fn(),
   getQuestions: vi.fn(),
   getReviewTask: vi.fn(),
+  getReviewValidationQuestion: vi.fn(),
   getReviewTasks: vi.fn(),
   getWeaknessDetail: vi.fn(),
   startReviewTask: vi.fn(),
   submitAnswer: vi.fn(),
+  submitReviewValidation: vi.fn(),
 }))
 
 const document: DocumentDetailResponse = {
@@ -77,7 +79,11 @@ function task(status: ReviewTaskResponse['status'] = 'pending'): ReviewTaskRespo
     sourceRefs: unit.sourceRefs,
     createdAt: '2026-07-21T00:00:00Z',
     startedAt: status === 'pending' ? null : '2026-07-21T00:01:00Z',
-    actionCompletedAt: status === 'awaiting_validation' ? '2026-07-21T00:02:00Z' : null,
+    actionCompletedAt: ['awaiting_validation', 'validated'].includes(status) ? '2026-07-21T00:02:00Z' : null,
+    validationAttemptId: status === 'validated' ? 'attempt-validation-1' : null,
+    validationCount: status === 'validated' ? 1 : 0,
+    validationResult: status === 'validated' ? 'correct' : null,
+    validatedAt: status === 'validated' ? '2026-07-21T00:03:00Z' : null,
   }
 }
 
@@ -133,6 +139,27 @@ beforeEach(() => {
   vi.mocked(api.getReviewTask).mockResolvedValue(task('in_progress'))
   vi.mocked(api.startReviewTask).mockResolvedValue(task('in_progress'))
   vi.mocked(api.completeReviewTask).mockResolvedValue(task('awaiting_validation'))
+  vi.mocked(api.getReviewValidationQuestion).mockResolvedValue({
+    reviewTaskId: 'review-1',
+    questionId: 'question-1',
+    learningUnitId: 'lu-1',
+    type: 'concept_recall',
+    interactionMode: 'text',
+    stem: '什么是核心概念？',
+    options: [],
+    difficulty: 'basic',
+  })
+  vi.mocked(api.submitReviewValidation).mockResolvedValue({
+    reviewTaskId: 'review-1',
+    attemptId: 'attempt-validation-1',
+    result: 'correct',
+    missingPoints: [],
+    errorReason: '',
+    taskStatus: 'validated',
+    validationCount: 1,
+    validatedAt: '2026-07-21T00:03:00Z',
+    replayed: false,
+  })
   vi.mocked(api.getWeaknessDetail).mockResolvedValue({
     id: 'weakness-1',
     documentId: 'doc-1',
@@ -184,8 +211,26 @@ describe('ReviewTask queue', () => {
     })
     renderQueue()
 
-    expect(await screen.findByText('复习动作已完成，等待再次验证')).toBeInTheDocument()
+    expect(await screen.findByText('需要重新回答相关问题，以确认本轮复习效果')).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: '开始验证' })).toBeInTheDocument()
     expect(screen.queryByText('已掌握')).not.toBeInTheDocument()
+  })
+
+  it('opens the exact awaiting task in validation mode', async () => {
+    const user = userEvent.setup()
+    vi.mocked(api.getReviewTasks).mockResolvedValue({
+      documentId: 'doc-1',
+      tasks: [task('awaiting_validation')],
+      total: 1,
+    })
+    renderQueue()
+
+    await user.click(await screen.findByRole('button', { name: '开始验证' }))
+
+    expect(api.startReviewTask).not.toHaveBeenCalled()
+    expect(await screen.findByTestId('location')).toHaveTextContent(
+      '/study/doc-1?reviewTaskId=review-1&mode=validation',
+    )
   })
 
   it('renders empty and API error states', async () => {
@@ -247,11 +292,11 @@ describe('ReviewTask learning-unit view', () => {
     expect(await screen.findByTestId('location')).toHaveTextContent('/weakness/document/doc-1')
   })
 
-  it('restores awaiting-validation state after a direct refresh', async () => {
+  it('restores awaiting-validation mode after a direct refresh', async () => {
     vi.mocked(api.getReviewTask).mockResolvedValue(task('awaiting_validation'))
     renderReviewWorkbench()
 
-    expect(await screen.findByText('等待再次验证')).toBeInTheDocument()
+    expect(await screen.findByText('复习验证模式')).toBeInTheDocument()
     expect(screen.queryByRole('button', { name: '完成本次回看' })).not.toBeInTheDocument()
   })
 
@@ -275,5 +320,98 @@ describe('ReviewTask learning-unit view', () => {
       '/study/doc-1?reviewTaskId=review-1',
     )
     expect(screen.getByRole('button', { name: '完成本次回看' })).toBeInTheDocument()
+  })
+})
+
+describe('ReviewTask validation view', () => {
+  it('loads the exact safe question and persists a correct validation attempt', async () => {
+    const user = userEvent.setup()
+    vi.mocked(api.getReviewTask).mockResolvedValue(task('awaiting_validation'))
+    renderReviewWorkbench()
+
+    expect(await screen.findByText('复习验证模式')).toBeInTheDocument()
+    expect(screen.getByText('什么是核心概念？')).toBeInTheDocument()
+    expect(screen.queryByText('正确答案')).not.toBeInTheDocument()
+    expect(screen.queryByText('会泄露正确答案的解释')).not.toBeInTheDocument()
+    expect(screen.queryByText('会泄题的原文')).not.toBeInTheDocument()
+
+    const input = screen.getByRole('textbox', { name: '验证答案' })
+    await user.type(input, '核心概念包含完整定义和适用条件')
+    await user.click(screen.getByRole('button', { name: '提交本轮验证' }))
+
+    await waitFor(() => expect(api.submitReviewValidation).toHaveBeenCalled())
+    expect(api.submitReviewValidation).toHaveBeenCalledWith(
+      'review-1',
+      '核心概念包含完整定义和适用条件',
+      { text: '核心概念包含完整定义和适用条件' },
+      expect.any(String),
+    )
+    expect(await screen.findByText('本轮验证通过')).toBeInTheDocument()
+    expect(screen.getByText(/不等于永久掌握/)).toBeInTheDocument()
+    expect(api.getQuestions).not.toHaveBeenCalled()
+    expect(api.generateQuestions).not.toHaveBeenCalled()
+  })
+
+  it('shows a wrong result as still needing review', async () => {
+    const user = userEvent.setup()
+    vi.mocked(api.getReviewTask).mockResolvedValue(task('awaiting_validation'))
+    vi.mocked(api.submitReviewValidation).mockResolvedValue({
+      reviewTaskId: 'review-1',
+      attemptId: 'attempt-validation-wrong',
+      result: 'wrong',
+      missingPoints: ['缺少核心定义'],
+      errorReason: '答案未覆盖关键点',
+      taskStatus: 'pending',
+      validationCount: 1,
+      validatedAt: '2026-07-21T00:03:00Z',
+      replayed: false,
+    })
+    renderReviewWorkbench()
+
+    await user.type(await screen.findByRole('textbox', { name: '验证答案' }), '仍然错误')
+    await user.click(screen.getByRole('button', { name: '提交本轮验证' }))
+
+    expect(await screen.findByText('仍需复习')).toBeInTheDocument()
+    expect(screen.getByText(/缺少核心定义/)).toBeInTheDocument()
+  })
+
+  it('keeps the answer and page when the validation API fails', async () => {
+    const user = userEvent.setup()
+    vi.mocked(api.getReviewTask).mockResolvedValue(task('awaiting_validation'))
+    vi.mocked(api.submitReviewValidation).mockRejectedValueOnce(new Error('保存验证失败'))
+    renderReviewWorkbench()
+
+    const input = await screen.findByRole('textbox', { name: '验证答案' })
+    await user.type(input, '不要丢失这段输入')
+    await user.click(screen.getByRole('button', { name: '提交本轮验证' }))
+
+    expect(await screen.findByRole('alert')).toHaveTextContent('保存验证失败')
+    expect(input).toHaveValue('不要丢失这段输入')
+    expect(screen.getByTestId('location')).toHaveTextContent('reviewTaskId=review-1')
+  })
+
+  it('restores a persisted validated result after refresh', async () => {
+    vi.mocked(api.getReviewTask).mockResolvedValue(task('validated'))
+    renderReviewWorkbench()
+
+    expect(await screen.findByText('已从本地数据库恢复验证结果')).toBeInTheDocument()
+    expect(screen.getByText('本轮验证通过')).toBeInTheDocument()
+    expect(screen.getByText(/不等于永久掌握/)).toBeInTheDocument()
+    expect(api.getReviewValidationQuestion).not.toHaveBeenCalled()
+  })
+
+  it('restores a failed validation as pending after refresh', async () => {
+    vi.mocked(api.getReviewTask).mockResolvedValue({
+      ...task('pending'),
+      validationAttemptId: 'attempt-validation-wrong',
+      validationCount: 1,
+      validationResult: 'wrong',
+      validatedAt: '2026-07-21T00:03:00Z',
+    })
+    renderReviewWorkbench()
+
+    expect(await screen.findByText('已从本地数据库恢复验证结果')).toBeInTheDocument()
+    expect(screen.getByText('仍需复习')).toBeInTheDocument()
+    expect(screen.getByText(/重新开始下一轮复习/)).toBeInTheDocument()
   })
 })

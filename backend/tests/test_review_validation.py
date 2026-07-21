@@ -1,0 +1,455 @@
+from __future__ import annotations
+
+from concurrent.futures import ThreadPoolExecutor
+from datetime import UTC, datetime
+from pathlib import Path
+
+import pytest
+from fastapi.testclient import TestClient
+
+from app.main import app
+from app.services import review_validation_service
+from app.services.review_task_service import (
+    complete_review_task_action,
+    get_or_create_review_task,
+    start_review_task,
+)
+from app.services.review_validation_service import submit_review_validation
+from app.storage import (
+    database,
+    init_database,
+    insert_answer_attempt,
+    insert_document,
+    insert_learning_unit,
+    insert_question,
+    insert_weakness_item,
+)
+
+client = TestClient(app)
+
+
+@pytest.fixture(autouse=True)
+def _api_database(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    data_dir = tmp_path / "api-data"
+    db_path = data_dir / "index" / "zhifan.sqlite3"
+    monkeypatch.setattr(database, "get_default_data_dir", lambda: data_dir)
+    monkeypatch.setattr(database, "get_default_database_path", lambda: db_path)
+    init_database(db_path)
+
+
+def _seed_awaiting_task(*, suffix: str) -> tuple[str, str, str, str]:
+    db_path = database.get_default_database_path()
+    timestamp = datetime.now(UTC).isoformat(timespec="seconds")
+    document_id = f"doc-{suffix}"
+    learning_unit_id = f"lu-{suffix}"
+    question_id = f"question-{suffix}"
+    original_attempt_id = f"attempt-original-{suffix}"
+    weakness_id = f"weakness-{suffix}"
+
+    with database.get_connection(db_path) as conn:
+        insert_document(
+            conn,
+            id=document_id,
+            title="验证资料",
+            file_name="test.pdf",
+            file_path="/tmp/test.pdf",
+            page_count=1,
+            status="ready",
+            created_at=timestamp,
+            updated_at=timestamp,
+        )
+        insert_learning_unit(
+            conn,
+            id=learning_unit_id,
+            document_id=document_id,
+            title="核心概念",
+            summary="摘要",
+            key_points_json='["关键点"]',
+            difficulties_json='[]',
+            source_refs_json='[{"page":1,"excerpt":"会泄题的原文","chunkId":"chunk-1"}]',
+            status="active",
+            created_at=timestamp,
+            updated_at=timestamp,
+        )
+        insert_question(
+            conn,
+            id=question_id,
+            learning_unit_id=learning_unit_id,
+            type="concept_recall",
+            interaction_mode="text",
+            stem="请说明核心概念",
+            answer="核心概念包含完整定义和适用条件",
+            explanation="会泄露正确答案的解释",
+            options_json="[]",
+            correct_answers_json='["secret"]',
+            distractors_json='["secret-distractor"]',
+            evaluation_json='{"rubric":"secret-rubric"}',
+            source_refs_json='[{"page":1,"excerpt":"会泄题的原文","chunkId":"chunk-1"}]',
+            difficulty="basic",
+            created_at=timestamp,
+        )
+        insert_answer_attempt(
+            conn,
+            id=original_attempt_id,
+            question_id=question_id,
+            user_answer="完全错误",
+            result="wrong",
+            missing_points_json='["缺少定义"]',
+            error_reason="没有说明定义",
+            source_refs_json="[]",
+            created_at=timestamp,
+        )
+        insert_weakness_item(
+            conn,
+            id=weakness_id,
+            document_id=document_id,
+            learning_unit_id=learning_unit_id,
+            question_id=question_id,
+            attempt_id=original_attempt_id,
+            concept="核心概念",
+            missing_point="缺少定义",
+            error_reason="没有说明定义",
+            source_refs_json="[]",
+            review_status="pending",
+            created_at=timestamp,
+            updated_at=timestamp,
+        )
+        conn.commit()
+
+    task = get_or_create_review_task(weakness_id, db_path=db_path)
+    assert task is not None
+    start_review_task(task.id, db_path=db_path)
+    complete_review_task_action(task.id, db_path=db_path)
+    return task.id, question_id, weakness_id, original_attempt_id
+
+
+def _seed_unanswered_question(*, suffix: str) -> tuple[str, str]:
+    db_path = database.get_default_database_path()
+    timestamp = datetime.now(UTC).isoformat(timespec="seconds")
+    document_id = f"doc-{suffix}"
+    learning_unit_id = f"lu-{suffix}"
+    question_id = f"question-{suffix}"
+    with database.get_connection(db_path) as conn:
+        insert_document(
+            conn,
+            id=document_id,
+            title="真实流程资料",
+            file_name="flow.pdf",
+            file_path="/tmp/flow.pdf",
+            page_count=1,
+            status="ready",
+            created_at=timestamp,
+            updated_at=timestamp,
+        )
+        insert_learning_unit(
+            conn,
+            id=learning_unit_id,
+            document_id=document_id,
+            title="真实流程单元",
+            summary="摘要",
+            key_points_json='["关键点"]',
+            difficulties_json='[]',
+            source_refs_json='[{"page":1,"excerpt":"原文","chunkId":"chunk-flow"}]',
+            status="active",
+            created_at=timestamp,
+            updated_at=timestamp,
+        )
+        insert_question(
+            conn,
+            id=question_id,
+            learning_unit_id=learning_unit_id,
+            type="concept_recall",
+            stem="请说明真实流程概念",
+            answer="真实流程概念包含完整定义和适用条件",
+            explanation="解释",
+            source_refs_json='[{"page":1,"excerpt":"原文","chunkId":"chunk-flow"}]',
+            difficulty="basic",
+            created_at=timestamp,
+        )
+        conn.commit()
+    return document_id, question_id
+
+
+def test_validation_question_is_exact_and_does_not_leak_answers() -> None:
+    task_id, question_id, _, _ = _seed_awaiting_task(suffix="safe-question")
+
+    response = client.get(f"/api/review-tasks/{task_id}/validation-question")
+
+    assert response.status_code == 200
+    body = response.json()
+    assert body["questionId"] == question_id
+    assert body["stem"] == "请说明核心概念"
+    forbidden = {"answer", "correctAnswers", "explanation", "sourceRefs", "evaluation", "distractors"}
+    assert forbidden.isdisjoint(body)
+    assert "secret" not in response.text
+    assert "会泄题" not in response.text
+
+
+def test_full_e1_to_e2_api_flow_persists_without_api_key(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    for name in ("DEEPSEEK_API_KEY", "ZHIFAN_LLM_API_KEY", "ZHIFAN_LLM_ENABLED"):
+        monkeypatch.delenv(name, raising=False)
+    document_id, question_id = _seed_unanswered_question(suffix="product-flow")
+
+    wrong = client.post(
+        f"/api/questions/{question_id}/answer",
+        json={"answer": "完全错误"},
+    )
+    assert wrong.status_code == 200
+    assert wrong.json()["weaknessItemId"]
+
+    listed = client.get(f"/api/documents/{document_id}/review-tasks")
+    task = listed.json()["tasks"][0]
+    assert task["status"] == "pending"
+    assert client.post(f"/api/review-tasks/{task['id']}/start").json()["status"] == "in_progress"
+    assert client.post(f"/api/review-tasks/{task['id']}/complete").json()["status"] == "awaiting_validation"
+
+    safe_question = client.get(f"/api/review-tasks/{task['id']}/validation-question")
+    validated = client.post(
+        f"/api/review-tasks/{task['id']}/validate",
+        json={
+            "answer": "真实流程概念包含完整定义和适用条件",
+            "idempotencyKey": "full-product-flow-001",
+        },
+    )
+    assert safe_question.status_code == 200
+    assert safe_question.json()["questionId"] == question_id
+    assert validated.status_code == 200
+    assert validated.json()["taskStatus"] == "validated"
+
+    # Re-run startup migration and read through a fresh client to represent a
+    # backend restart; the persisted task/result must remain authoritative.
+    init_database(database.get_default_database_path())
+    restarted_client = TestClient(app)
+    restored = restarted_client.get(f"/api/review-tasks/{task['id']}")
+    assert restored.status_code == 200
+    assert restored.json()["status"] == "validated"
+    assert restored.json()["validationAttemptId"] == validated.json()["attemptId"]
+    assert restored.json()["validationCount"] == 1
+
+
+def test_correct_validation_is_atomic_traceable_and_idempotent(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.delenv("ZHIFAN_LLM_API_KEY", raising=False)
+    task_id, question_id, weakness_id, original_attempt_id = _seed_awaiting_task(
+        suffix="correct"
+    )
+    request = {
+        "answer": "核心概念包含完整定义和适用条件",
+        "idempotencyKey": "correct-request-001",
+    }
+
+    first = client.post(f"/api/review-tasks/{task_id}/validate", json=request)
+    replay = client.post(f"/api/review-tasks/{task_id}/validate", json=request)
+
+    assert first.status_code == 200
+    assert replay.status_code == 200
+    assert first.json()["result"] == "correct"
+    assert first.json()["taskStatus"] == "validated"
+    assert replay.json()["attemptId"] == first.json()["attemptId"]
+    assert replay.json()["replayed"] is True
+
+    db_path = database.get_default_database_path()
+    with database.get_connection(db_path) as conn:
+        task = conn.execute("SELECT * FROM review_tasks WHERE id = ?", (task_id,)).fetchone()
+        weakness = conn.execute(
+            "SELECT * FROM weakness_items WHERE id = ?", (weakness_id,)
+        ).fetchone()
+        attempts = conn.execute(
+            "SELECT id FROM answer_attempts WHERE question_id = ? ORDER BY created_at, id",
+            (question_id,),
+        ).fetchall()
+        history = conn.execute(
+            "SELECT * FROM review_validation_attempts WHERE review_task_id = ?",
+            (task_id,),
+        ).fetchall()
+
+    assert task is not None and weakness is not None
+    assert task["status"] == "validated"
+    assert task["validation_count"] == 1
+    assert task["validation_attempt_id"] == first.json()["attemptId"]
+    assert task["source_attempt_id"] == original_attempt_id
+    assert weakness["review_status"] == "validated"
+    assert {row["id"] for row in attempts} == {original_attempt_id, first.json()["attemptId"]}
+    assert len(history) == 1
+
+    stale = client.post(
+        f"/api/review-tasks/{task_id}/validate",
+        json={**request, "idempotencyKey": "different-request-002"},
+    )
+    assert stale.status_code == 409
+    assert stale.json()["detail"]["currentStatus"] == "validated"
+
+
+def test_wrong_validation_returns_to_pending_and_updates_error_evidence() -> None:
+    task_id, question_id, weakness_id, original_attempt_id = _seed_awaiting_task(
+        suffix="wrong"
+    )
+
+    response = client.post(
+        f"/api/review-tasks/{task_id}/validate",
+        json={"answer": "仍然完全错误", "idempotencyKey": "wrong-request-001"},
+    )
+
+    assert response.status_code == 200
+    assert response.json()["taskStatus"] == "pending"
+    assert response.json()["result"] in {"wrong", "partial", "unknown"}
+    validation_attempt_id = response.json()["attemptId"]
+    assert validation_attempt_id != original_attempt_id
+
+    with database.get_connection(database.get_default_database_path()) as conn:
+        task = conn.execute("SELECT * FROM review_tasks WHERE id = ?", (task_id,)).fetchone()
+        weakness = conn.execute(
+            "SELECT * FROM weakness_items WHERE id = ?", (weakness_id,)
+        ).fetchone()
+        trace = conn.execute(
+            "SELECT * FROM review_validation_attempts WHERE answer_attempt_id = ?",
+            (validation_attempt_id,),
+        ).fetchone()
+
+    assert task is not None and weakness is not None and trace is not None
+    assert task["source_attempt_id"] == validation_attempt_id
+    assert task["validation_attempt_id"] == validation_attempt_id
+    assert task["validation_count"] == 1
+    assert weakness["attempt_id"] == validation_attempt_id
+    assert weakness["review_status"] == "pending"
+    assert trace["review_task_id"] == task_id
+    assert trace["result"] == response.json()["result"]
+    assert question_id
+
+    restarted_review = client.post(f"/api/review-tasks/{task_id}/start")
+    assert restarted_review.status_code == 200
+    assert restarted_review.json()["status"] == "in_progress"
+
+
+def test_structured_validation_reuses_existing_answer_rules() -> None:
+    task_id, question_id, _, _ = _seed_awaiting_task(suffix="structured")
+    with database.get_connection(database.get_default_database_path()) as conn:
+        conn.execute(
+            """
+            UPDATE questions
+            SET interaction_mode = 'single_choice',
+                options_json = '[{"key":"A","text":"正确选项"},{"key":"B","text":"干扰项"}]',
+                correct_answers_json = '["A"]',
+                answer = 'A'
+            WHERE id = ?;
+            """,
+            (question_id,),
+        )
+        conn.commit()
+
+    safe_question = client.get(f"/api/review-tasks/{task_id}/validation-question")
+    submitted = client.post(
+        f"/api/review-tasks/{task_id}/validate",
+        json={
+            "answer": "正确选项",
+            "answerPayload": {"selectedOptionKeys": ["A"]},
+            "idempotencyKey": "structured-request-001",
+        },
+    )
+
+    assert safe_question.status_code == 200
+    assert safe_question.json()["interactionMode"] == "single_choice"
+    assert safe_question.json()["options"] == [
+        {"key": "A", "text": "正确选项"},
+        {"key": "B", "text": "干扰项"},
+    ]
+    assert "correctAnswers" not in safe_question.json()
+    assert submitted.status_code == 200
+    assert submitted.json()["result"] == "correct"
+    assert submitted.json()["taskStatus"] == "validated"
+
+
+def test_illegal_state_broken_association_and_idempotency_conflict() -> None:
+    task_id, question_id, _, _ = _seed_awaiting_task(suffix="errors")
+    submitted = client.post(
+        f"/api/review-tasks/{task_id}/validate",
+        json={"answer": "仍然错误", "idempotencyKey": "same-key-errors"},
+    )
+    assert submitted.status_code == 200
+
+    reused = client.post(
+        f"/api/review-tasks/{task_id}/validate",
+        json={"answer": "不同答案", "idempotencyKey": "same-key-errors"},
+    )
+    assert reused.status_code == 409
+    assert reused.json()["detail"]["code"] == "IDEMPOTENCY_KEY_REUSED"
+    assert client.get(f"/api/review-tasks/{task_id}/validation-question").status_code == 409
+
+    broken_task_id, broken_question_id, _, _ = _seed_awaiting_task(suffix="broken")
+    raw = database.get_connection(database.get_default_database_path())
+    try:
+        raw.execute("PRAGMA foreign_keys = OFF")
+        raw.execute("DELETE FROM questions WHERE id = ?", (broken_question_id,))
+        raw.commit()
+    finally:
+        raw.close()
+
+    broken = client.get(f"/api/review-tasks/{broken_task_id}/validation-question")
+    assert broken.status_code == 409
+    assert broken.json()["detail"]["code"] == "REVIEW_TASK_ASSOCIATION_BROKEN"
+    assert question_id
+
+
+def test_failure_after_attempt_insert_rolls_back_everything(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    task_id, question_id, _, _ = _seed_awaiting_task(suffix="rollback")
+
+    def fail_update(*args: object, **kwargs: object) -> bool:
+        raise RuntimeError("forced state update failure")
+
+    monkeypatch.setattr(review_validation_service, "update_review_task_validation", fail_update)
+    with pytest.raises(RuntimeError, match="forced state update failure"):
+        submit_review_validation(
+            task_id,
+            answer="核心概念包含完整定义和适用条件",
+            answer_payload=None,
+            idempotency_key="rollback-request-001",
+            db_path=database.get_default_database_path(),
+        )
+
+    with database.get_connection(database.get_default_database_path()) as conn:
+        task = conn.execute("SELECT * FROM review_tasks WHERE id = ?", (task_id,)).fetchone()
+        attempt_count = conn.execute(
+            "SELECT COUNT(*) AS count FROM answer_attempts WHERE question_id = ?",
+            (question_id,),
+        ).fetchone()["count"]
+        history_count = conn.execute(
+            "SELECT COUNT(*) AS count FROM review_validation_attempts WHERE review_task_id = ?",
+            (task_id,),
+        ).fetchone()["count"]
+
+    assert task is not None
+    assert task["status"] == "awaiting_validation"
+    assert task["validation_count"] == 0
+    assert attempt_count == 1
+    assert history_count == 0
+
+
+def test_two_fast_identical_submissions_create_one_attempt() -> None:
+    task_id, question_id, _, _ = _seed_awaiting_task(suffix="concurrent")
+
+    def submit_once():
+        return submit_review_validation(
+            task_id,
+            answer="核心概念包含完整定义和适用条件",
+            answer_payload=None,
+            idempotency_key="concurrent-request-001",
+            db_path=database.get_default_database_path(),
+        )
+
+    with ThreadPoolExecutor(max_workers=2) as executor:
+        results = list(executor.map(lambda _: submit_once(), range(2)))
+
+    assert all(result is not None for result in results)
+    assert len({result.attempt_id for result in results if result is not None}) == 1
+    assert {result.replayed for result in results if result is not None} == {False, True}
+    with database.get_connection(database.get_default_database_path()) as conn:
+        attempt_count = conn.execute(
+            "SELECT COUNT(*) AS count FROM answer_attempts WHERE question_id = ?",
+            (question_id,),
+        ).fetchone()["count"]
+    assert attempt_count == 2  # original error + one validation attempt

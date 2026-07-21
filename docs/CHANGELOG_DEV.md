@@ -1,5 +1,19 @@
 # 开发日志
 
+## 2026-07-22
+
+### ReviewTask E2：复习后再次验证
+
+- Executor: codex
+- Scope: backend, frontend, tests, docs, config
+- `awaiting_validation` 任务现在可读取精确关联且不泄题的原始 Question，并提交新的 AnswerAttempt；不调用 LLM、不生成新题、无 API Key 可用。
+- 新增 `validated` 本轮通过状态；错误、部分正确或无法明确判定回到 `pending`，可重新开始下一轮复习，任何文案均不宣称永久掌握。
+- 新增最小验证历史关联和 ReviewTask 最新验证字段；相同幂等键重放不重复创建 Attempt 或增加次数，不同输入复用 key 返回 409。
+- AnswerAttempt、验证历史、WeaknessItem 与 ReviewTask 在同一 `BEGIN IMMEDIATE` 事务内提交；状态更新失败时整笔回滚。
+- 旧 E1 SQLite 表幂等升级并保留 `awaiting_validation`；资料重处理先清理验证关联，再清理 ReviewTask 与既有训练链。
+- 复习队列新增“开始验证”“本轮验证通过”和错误后“仍需复习”状态；验证页 API 失败时保留输入，刷新从后端恢复结果。
+- Non-goals: FSRS、间隔调度、掌握度评分、新题型、LLM 动态出题、更多 Provider、RAG、OCR、知识图谱和无关重构。
+
 ## 2026-07-21
 
 ### ReviewTask V1：可执行的学习单元回看任务

@@ -86,7 +86,9 @@ export function WeaknessDetailPage() {
   }
 
   const backTo = item.documentId ? `/weakness/document/${item.documentId}` : '/weakness'
-  const taskStatusLabel = reviewTask?.status === 'awaiting_validation'
+  const taskStatusLabel = reviewTask?.status === 'validated'
+    ? '本轮验证通过（不等于永久掌握）'
+    : reviewTask?.status === 'awaiting_validation'
     ? '复习动作已完成，等待再次验证'
     : reviewTask?.status === 'in_progress'
       ? '正在回看关联学习单元'

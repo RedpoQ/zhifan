@@ -26,6 +26,7 @@ REVIEW_LEARNING_UNIT = "review_learning_unit"
 PENDING = "pending"
 IN_PROGRESS = "in_progress"
 AWAITING_VALIDATION = "awaiting_validation"
+VALIDATED = "validated"
 
 
 class ReviewTaskTransitionError(ValueError):
@@ -54,6 +55,10 @@ class ReviewTask:
     created_at: str
     started_at: str | None
     action_completed_at: str | None
+    validation_attempt_id: str | None
+    validation_count: int
+    validation_result: str | None
+    validated_at: str | None
 
 
 def _now() -> str:
@@ -91,6 +96,14 @@ def _to_review_task(row: sqlite3.Row) -> ReviewTask:
         action_completed_at=(
             str(row["action_completed_at"]) if row["action_completed_at"] else None
         ),
+        validation_attempt_id=(
+            str(row["validation_attempt_id"]) if row["validation_attempt_id"] else None
+        ),
+        validation_count=int(row["validation_count"] or 0),
+        validation_result=(
+            str(row["validation_result"]) if row["validation_result"] else None
+        ),
+        validated_at=str(row["validated_at"]) if row["validated_at"] else None,
     )
 
 
@@ -176,10 +189,10 @@ def start_review_task(
             return None
 
         status = str(row["status"])
-        if status == AWAITING_VALIDATION:
+        if status not in (PENDING, IN_PROGRESS):
             conn.rollback()
             raise ReviewTaskTransitionError(current_status=status, action="start")
-        if status == PENDING:
+        if status not in (IN_PROGRESS, AWAITING_VALIDATION):
             update_review_task_started(
                 conn,
                 review_task_id=review_task_id,

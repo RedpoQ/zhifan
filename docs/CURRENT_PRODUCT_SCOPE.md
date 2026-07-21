@@ -6,9 +6,9 @@
 
 | 项目 | 当前值 |
 | --- | --- |
-| 事实审计基线 | `origin/main` @ `a133f9bd5ba498932f2d5a157453416e21fb3c8f` |
-| 审计日期 | 2026-07-21 |
-| 当前功能分支 | `feat/executable-review-task-v1`；ReviewTask V1 尚待合并，不计为 `origin/main` Current |
+| 事实审计基线 | `origin/main` @ `1873074b67cf5ad3b39eee9f0acf3bf9df84d2e3` |
+| 审计日期 | 2026-07-22 |
+| 当前功能分支 | `feat/review-validation-v1`；E2 再次验证仍是 PR candidate，不计为 `origin/main` Current |
 | 当前公开版本依据 | `v0.1-alpha`，发布提交 `3fa32feea454bccb35825fefdb299617dc760d9a` |
 | 源码维护候选 | `v0.1-alpha.1`，尚未由当前 README 声明为公开可下载版本 |
 
@@ -43,8 +43,8 @@
 | AnswerAttempt | SHIPPED | 保存一次作答、结构化载荷、判定结果、缺失点与出处 |
 | WeaknessItem | SHIPPED | 错误、部分正确或跳过可形成或更新薄弱点 |
 | 复习队列 | SHIPPED | WeaknessItem 的基础列表、简单排序和详情入口，不是成熟调度器 |
-| 可执行复习任务 | PR CANDIDATE | 当前功能分支新增独立 ReviewTask，并打通回看学习单元动作；重练、纠正误区、暂不处理仍未实现 |
-| 复习后再次验证 | PLANNED | 当前没有从复习动作到相关训练再到状态更新的完整闭环 |
+| 可执行复习任务 | MAIN | `origin/main` 已有独立 ReviewTask，并打通回看学习单元动作；重练、纠正误区、暂不处理仍未实现 |
+| 复习后再次验证 | PR CANDIDATE | 当前功能分支复用任务精确关联的原始 Question，保存新的 AnswerAttempt，并按本轮结果进入 `validated` 或回到 `pending`；不代表永久掌握 |
 | FSRS | NOT IN SCOPE | 当前无正式依赖、数据表、服务或 API；复杂 FSRS 已冻结 |
 | Tauri Desktop | SHIPPED | Windows Desktop、内嵌前端、本地后端，不依赖 5173 运行生产构建 |
 | Desktop 设置 | SHIPPED | 本机 provider、模型、API Key 和连接测试；公开响应保持密钥脱敏 |
@@ -53,7 +53,7 @@
 | 知识图谱 | NOT IN SCOPE | 当前没有正式概念关系模型或图谱页面 |
 | 个人学习 Wiki | PLANNED | LearningUnit 提供基础内容边界；当前无通用编辑、历史、双向链接或跨资料融合 |
 
-ReviewTask V1 是明确标注的 `PR CANDIDATE`，不得在合并前写成 `origin/main` Current。未合并 Question Quality、ReviewCard 或 ReviewLog 等实现同样不得写成 Current。
+ReviewTask V1 已随 `1873074b` 进入 `origin/main`。E2 再次验证仍是明确标注的 `PR CANDIDATE`，不得在合并前写成 `origin/main` Current。未合并 Question Quality、ReviewCard 或 ReviewLog 等实现同样不得写成 Current。
 
 ## 4. Current User Journey
 
@@ -71,15 +71,17 @@ ReviewTask V1 是明确标注的 `PR CANDIDATE`，不得在合并前写成 `orig
 → 提交 AnswerAttempt
 → 查看反馈与 source_refs
 → 错误、部分正确或“我不会”时形成 WeaknessItem
-→ 在复习队列查看基础排序和详情
+→ 在复习队列开始 ReviewTask
+→ 回看关联 LearningUnit
+→ 完成回看并进入 awaiting_validation
 ```
 
-当前已走通资料导入、学习结构、训练、作答反馈、出处追溯和薄弱点沉淀。复习队列目前主要停留在展示：没有完整的回看学习单元、重新练习、完成复习和再次验证流程。最后一个单元完成后的独立资料完成页也尚未落地。
+当前 `origin/main` 已走通资料导入、学习结构、训练、作答反馈、出处追溯、薄弱点沉淀和“回看学习单元”最小复习动作。当前功能分支继续补齐再次验证；重新练习、纠正误区、暂不处理和最后一个单元完成后的独立资料完成页仍未落地。
 
 ## 5. Known Product Gaps
 
-1. **复习动作仍不完整。** 当前功能分支补齐了“回看学习单元”最小动作；重练、纠正误区、暂不处理和再次验证仍是缺口。
-2. **复习后没有完整再次验证。** 当前不能把复习动作、相关训练结果和薄弱点状态连成可靠记录。
+1. **复习动作仍不完整。** `origin/main` 已有“回看学习单元”最小动作；重练、纠正误区和暂不处理仍是缺口。
+2. **复习后再次验证尚未合并。** 当前功能分支已形成原始 Question → 新 AnswerAttempt → ReviewTask 状态更新的最小闭环，但在 PR 合并前仍不是 Current。
 3. **学习单元可读性不足。** 地图可展示摘要、要点、难点与来源，但尚不能稳定回答“讲什么、为什么学、应掌握什么、何时开始训练”。
 4. **无 Key 路径产品化不足。** 后端规则能力存在，Desktop 默认体验仍容易让用户误以为必须配置 API Key。
 5. **部分文案与当前定位不一致。** 历史页面和治理文档仍可能突出 AI、单 PDF 或纯答题工作台，需要后续按各自范围逐步同步。

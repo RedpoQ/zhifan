@@ -150,6 +150,94 @@ def test_review_task_weakness_uniqueness_constraint(tmp_path: Path) -> None:
             )
 
 
+def test_e1_review_task_migration_preserves_awaiting_validation(tmp_path: Path) -> None:
+    db_path = tmp_path / "data" / "index" / "zhifan.sqlite3"
+    init_database(db_path)
+
+    with get_connection(db_path) as connection:
+        connection.execute(
+            "INSERT INTO documents VALUES (?, ?, ?, ?, ?, ?, ?, ?);",
+            ("doc", "资料", "a.pdf", "/a.pdf", 1, "ready", "t", "t"),
+        )
+        connection.execute(
+            """
+            INSERT INTO learning_units
+              (id, document_id, title, status, created_at, updated_at)
+            VALUES ('lu', 'doc', '单元', 'active', 't', 't');
+            """
+        )
+        connection.execute(
+            """
+            INSERT INTO questions
+              (id, learning_unit_id, type, stem, answer, created_at)
+            VALUES ('q', 'lu', 'concept_recall', '问题', '答案', 't');
+            """
+        )
+        connection.execute(
+            """
+            INSERT INTO answer_attempts
+              (id, question_id, user_answer, result, created_at)
+            VALUES ('attempt', 'q', '错误', 'wrong', 't');
+            """
+        )
+        connection.execute(
+            """
+            INSERT INTO weakness_items
+              (id, document_id, learning_unit_id, question_id, attempt_id, created_at, updated_at)
+            VALUES ('weakness', 'doc', 'lu', 'q', 'attempt', 't', 't');
+            """
+        )
+        connection.execute("DROP TABLE review_validation_attempts;")
+        connection.execute("DROP TABLE review_tasks;")
+        connection.executescript(
+            """
+            CREATE TABLE review_tasks (
+              id TEXT PRIMARY KEY,
+              weakness_item_id TEXT NOT NULL UNIQUE,
+              document_id TEXT NOT NULL,
+              learning_unit_id TEXT NOT NULL,
+              question_id TEXT NOT NULL,
+              source_attempt_id TEXT NOT NULL,
+              action_type TEXT NOT NULL CHECK(action_type = 'review_learning_unit'),
+              status TEXT NOT NULL DEFAULT 'pending'
+                CHECK(status IN ('pending', 'in_progress', 'awaiting_validation')),
+              created_at TEXT NOT NULL,
+              started_at TEXT,
+              action_completed_at TEXT
+            );
+            INSERT INTO review_tasks (
+              id, weakness_item_id, document_id, learning_unit_id, question_id,
+              source_attempt_id, action_type, status, created_at, started_at,
+              action_completed_at
+            ) VALUES (
+              'rt', 'weakness', 'doc', 'lu', 'q', 'attempt',
+              'review_learning_unit', 'awaiting_validation', 't', 't', 't'
+            );
+            """
+        )
+        connection.commit()
+
+    init_database(db_path)
+    init_database(db_path)
+
+    with get_connection(db_path) as connection:
+        task = connection.execute("SELECT * FROM review_tasks WHERE id = 'rt';").fetchone()
+        columns = {
+            row["name"] for row in connection.execute("PRAGMA table_info(review_tasks);")
+        }
+        history_table = connection.execute(
+            "SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'review_validation_attempts';"
+        ).fetchone()
+        foreign_key_errors = connection.execute("PRAGMA foreign_key_check;").fetchall()
+
+    assert task is not None
+    assert task["status"] == "awaiting_validation"
+    assert task["validation_count"] == 0
+    assert {"validation_attempt_id", "validation_count", "validation_result", "validated_at"} <= columns
+    assert history_table is not None
+    assert foreign_key_errors == []
+
+
 def test_get_connection_returns_queryable_connection(tmp_path: Path) -> None:
     db_path = tmp_path / "data" / "index" / "zhifan.sqlite3"
     init_database(db_path)

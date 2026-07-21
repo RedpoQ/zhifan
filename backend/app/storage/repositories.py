@@ -457,6 +457,16 @@ def get_review_task(conn: sqlite3.Connection, review_task_id: str) -> sqlite3.Ro
     ).fetchone()
 
 
+def get_review_task_record(
+    conn: sqlite3.Connection,
+    review_task_id: str,
+) -> sqlite3.Row | None:
+    return conn.execute(
+        "SELECT * FROM review_tasks WHERE id = ?;",
+        (review_task_id,),
+    ).fetchone()
+
+
 def list_review_tasks(conn: sqlite3.Connection, document_id: str) -> list[sqlite3.Row]:
     rows = conn.execute(
         _REVIEW_TASK_SELECT
@@ -522,4 +532,105 @@ def update_review_task_completed(
         WHERE id = ? AND status = 'in_progress';
         """,
         (action_completed_at, review_task_id),
+    )
+
+
+def get_review_validation_attempt_by_key(
+    conn: sqlite3.Connection,
+    *,
+    review_task_id: str,
+    idempotency_key: str,
+) -> sqlite3.Row | None:
+    return conn.execute(
+        """
+        SELECT rva.*, aa.user_answer, aa.answer_payload_json,
+               aa.missing_points_json, aa.error_reason, aa.evaluation_json
+        FROM review_validation_attempts rva
+        JOIN answer_attempts aa ON aa.id = rva.answer_attempt_id
+        WHERE rva.review_task_id = ? AND rva.idempotency_key = ?;
+        """,
+        (review_task_id, idempotency_key),
+    ).fetchone()
+
+
+def insert_review_validation_attempt(
+    conn: sqlite3.Connection,
+    *,
+    answer_attempt_id: str,
+    review_task_id: str,
+    idempotency_key: str,
+    request_fingerprint: str,
+    result: str,
+    created_at: str,
+) -> None:
+    conn.execute(
+        """
+        INSERT INTO review_validation_attempts (
+          answer_attempt_id, review_task_id, idempotency_key,
+          request_fingerprint, result, created_at
+        ) VALUES (?, ?, ?, ?, ?, ?);
+        """,
+        (
+            answer_attempt_id,
+            review_task_id,
+            idempotency_key,
+            request_fingerprint,
+            result,
+            created_at,
+        ),
+    )
+
+
+def update_review_task_validation(
+    conn: sqlite3.Connection,
+    *,
+    review_task_id: str,
+    expected_status: str,
+    next_status: str,
+    validation_attempt_id: str,
+    validation_result: str,
+    validated_at: str,
+) -> bool:
+    cursor = conn.execute(
+        """
+        UPDATE review_tasks
+        SET status = ?,
+            validation_attempt_id = ?,
+            validation_count = validation_count + 1,
+            validation_result = ?,
+            validated_at = ?,
+            source_attempt_id = CASE
+              WHEN ? = 'pending' THEN ?
+              ELSE source_attempt_id
+            END
+        WHERE id = ? AND status = ?;
+        """,
+        (
+            next_status,
+            validation_attempt_id,
+            validation_result,
+            validated_at,
+            next_status,
+            validation_attempt_id,
+            review_task_id,
+            expected_status,
+        ),
+    )
+    return cursor.rowcount == 1
+
+
+def update_weakness_review_status(
+    conn: sqlite3.Connection,
+    *,
+    weakness_item_id: str,
+    review_status: str,
+    updated_at: str,
+) -> None:
+    conn.execute(
+        """
+        UPDATE weakness_items
+        SET review_status = ?, updated_at = ?
+        WHERE id = ?;
+        """,
+        (review_status, updated_at, weakness_item_id),
     )

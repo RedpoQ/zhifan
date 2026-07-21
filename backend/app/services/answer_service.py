@@ -232,22 +232,21 @@ def _judge_structured_answer(
     )
 
 
-def submit_answer(
+def submit_answer_in_connection(
+    conn: Any,
     question_id: str,
     user_answer: str = "",
     *,
-    db_path: Path | str,
     answer_payload: dict[str, Any] | None = None,
+    timestamp: str | None = None,
+    attempt_id: str | None = None,
 ) -> AnswerResult | None:
-    """Submit an answer and create/update weakness items for wrong/partial results."""
-    resolved_db_path = Path(db_path)
+    """Create an AnswerAttempt using an existing caller-owned transaction."""
     payload = answer_payload or {}
-
-    with get_connection(resolved_db_path) as conn:
-        question_row = get_question(conn, question_id)
-        if question_row is None:
-            return None
-        learning_unit_row = get_learning_unit(conn, question_row["learning_unit_id"])
+    question_row = get_question(conn, question_id)
+    if question_row is None:
+        return None
+    learning_unit_row = get_learning_unit(conn, question_row["learning_unit_id"])
 
     interaction_mode = str(question_row["interaction_mode"] or "text")
     normalized_user_answer = _payload_to_user_answer(payload, user_answer, interaction_mode)
@@ -258,8 +257,8 @@ def submit_answer(
         question_row=question_row,
     )
 
-    timestamp = datetime.now(UTC).isoformat(timespec="seconds")
-    attempt_id = f"attempt-{uuid.uuid4().hex[:12]}"
+    resolved_timestamp = timestamp or datetime.now(UTC).isoformat(timespec="seconds")
+    resolved_attempt_id = attempt_id or f"attempt-{uuid.uuid4().hex[:12]}"
     source_refs = _json_loads(question_row["source_refs_json"], [])
     evaluation = judgment.evaluation or {}
     if "rubric" not in evaluation:
@@ -267,84 +266,104 @@ def submit_answer(
         if isinstance(question_evaluation, dict) and question_evaluation.get("rubric"):
             evaluation["rubric"] = question_evaluation["rubric"]
 
-    with get_connection(resolved_db_path) as conn:
-        try:
-            conn.execute("BEGIN;")
-            insert_answer_attempt(
+    insert_answer_attempt(
+        conn,
+        id=resolved_attempt_id,
+        question_id=question_id,
+        interaction_mode=interaction_mode,
+        user_answer=normalized_user_answer,
+        answer_payload_json=json.dumps(payload, ensure_ascii=False),
+        result=judgment.result,
+        missing_points_json=json.dumps(judgment.missing_points, ensure_ascii=False),
+        error_reason=judgment.error_reason,
+        evaluation_json=json.dumps(evaluation, ensure_ascii=False),
+        source_refs_json=json.dumps(source_refs, ensure_ascii=False),
+        created_at=resolved_timestamp,
+    )
+
+    weakness_item_id = None
+    if judgment.result in ("wrong", "partial"):
+        lu_id = question_row["learning_unit_id"]
+        doc_id = learning_unit_row["document_id"] if learning_unit_row else ""
+        missing_point = judgment.missing_points[0] if judgment.missing_points else ""
+        source_refs_json = json.dumps(source_refs, ensure_ascii=False)
+        existing_weakness = find_weakness_item_for_question(
+            conn,
+            document_id=doc_id,
+            learning_unit_id=lu_id,
+            question_id=question_id,
+        )
+
+        if existing_weakness is None:
+            weakness_item_id = f"weakness-{uuid.uuid4().hex[:12]}"
+            insert_weakness_item(
                 conn,
-                id=attempt_id,
+                id=weakness_item_id,
+                document_id=doc_id,
+                learning_unit_id=lu_id,
                 question_id=question_id,
-                interaction_mode=interaction_mode,
-                user_answer=normalized_user_answer,
-                answer_payload_json=json.dumps(payload, ensure_ascii=False),
-                result=judgment.result,
-                missing_points_json=json.dumps(judgment.missing_points, ensure_ascii=False),
+                attempt_id=resolved_attempt_id,
+                concept=question_row["stem"][:100],
+                missing_point=missing_point,
                 error_reason=judgment.error_reason,
-                evaluation_json=json.dumps(evaluation, ensure_ascii=False),
-                source_refs_json=json.dumps(source_refs, ensure_ascii=False),
-                created_at=timestamp,
+                source_refs_json=source_refs_json,
+                review_status="pending",
+                created_at=resolved_timestamp,
+                updated_at=resolved_timestamp,
+            )
+        else:
+            weakness_item_id = existing_weakness["id"]
+            update_weakness_item(
+                conn,
+                id=weakness_item_id,
+                attempt_id=resolved_attempt_id,
+                missing_point=missing_point,
+                error_reason=judgment.error_reason,
+                source_refs_json=source_refs_json,
+                updated_at=resolved_timestamp,
+            )
+            # ReviewTask V1 is one-to-one with the WeaknessItem and presents
+            # that item's current reason/source refs. Keep the attempt pointer
+            # on the same evidence version without changing task state.
+            sync_review_task_source_attempt(
+                conn,
+                weakness_item_id=weakness_item_id,
+                source_attempt_id=resolved_attempt_id,
             )
 
-            weakness_item_id = None
-            if judgment.result in ("wrong", "partial"):
-                lu_id = question_row["learning_unit_id"]
-                doc_id = learning_unit_row["document_id"] if learning_unit_row else ""
-                missing_point = judgment.missing_points[0] if judgment.missing_points else ""
-                source_refs_json = json.dumps(source_refs, ensure_ascii=False)
-                existing_weakness = find_weakness_item_for_question(
-                    conn,
-                    document_id=doc_id,
-                    learning_unit_id=lu_id,
-                    question_id=question_id,
-                )
-
-                if existing_weakness is None:
-                    weakness_item_id = f"weakness-{uuid.uuid4().hex[:12]}"
-                    insert_weakness_item(
-                        conn,
-                        id=weakness_item_id,
-                        document_id=doc_id,
-                        learning_unit_id=lu_id,
-                        question_id=question_id,
-                        attempt_id=attempt_id,
-                        concept=question_row["stem"][:100],
-                        missing_point=missing_point,
-                        error_reason=judgment.error_reason,
-                        source_refs_json=source_refs_json,
-                        review_status="pending",
-                        created_at=timestamp,
-                        updated_at=timestamp,
-                    )
-                else:
-                    weakness_item_id = existing_weakness["id"]
-                    update_weakness_item(
-                        conn,
-                        id=weakness_item_id,
-                        attempt_id=attempt_id,
-                        missing_point=missing_point,
-                        error_reason=judgment.error_reason,
-                        source_refs_json=source_refs_json,
-                        updated_at=timestamp,
-                    )
-                    # ReviewTask V1 is one-to-one with the WeaknessItem and presents
-                    # that item's current reason/source refs. Keep the attempt pointer
-                    # on the same evidence version without changing task state.
-                    sync_review_task_source_attempt(
-                        conn,
-                        weakness_item_id=weakness_item_id,
-                        source_attempt_id=attempt_id,
-                    )
-
-            conn.commit()
-        except Exception:
-            conn.rollback()
-            raise
-
     return AnswerResult(
-        attempt_id=attempt_id,
+        attempt_id=resolved_attempt_id,
         result=judgment.result,
         missing_points=judgment.missing_points,
         error_reason=judgment.error_reason,
         weakness_item_id=weakness_item_id,
         evaluation=evaluation,
     )
+
+
+def submit_answer(
+    question_id: str,
+    user_answer: str = "",
+    *,
+    db_path: Path | str,
+    answer_payload: dict[str, Any] | None = None,
+) -> AnswerResult | None:
+    """Submit an answer and atomically create/update weakness evidence."""
+    resolved_db_path = Path(db_path)
+    with get_connection(resolved_db_path) as conn:
+        try:
+            conn.execute("BEGIN;")
+            result = submit_answer_in_connection(
+                conn,
+                question_id,
+                user_answer,
+                answer_payload=answer_payload,
+            )
+            if result is None:
+                conn.rollback()
+                return None
+            conn.commit()
+            return result
+        except Exception:
+            conn.rollback()
+            raise

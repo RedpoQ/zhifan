@@ -103,6 +103,22 @@ python -m pytest
 - 引入 RAG-Anything / turbovec / MinerU / Docling
 - 引入与当前目标无关的重依赖
 
+## ReviewTask E2 改动阶段
+
+触发条件：修改复习后再次验证、ReviewTask 状态、AnswerAttempt 关联或验证 UI。
+
+除前后端完整门禁外，必须定向验证：
+
+- 旧 E1 数据库幂等升级，`awaiting_validation` 不被误改为 `validated`；
+- 正确与错误验证都创建新 AnswerAttempt，且能追溯到 ReviewTask；
+- AnswerAttempt、验证历史、WeaknessItem 与 ReviewTask 在同一事务提交或回滚；
+- 相同幂等键重放不增加 Attempt/次数，不同输入复用 key 返回冲突；
+- `validated` 后的新请求不能把状态改回 `pending`；
+- 验证题响应不包含答案、解释、判分 rubric 或原文依据；
+- 前端失败保留输入，刷新从后端恢复 `validated` 或错误后的 `pending`；
+- 无 API Key 可完成全流程，且未调用 LLM 或题目生成；
+- 资料重处理先清理验证关联，再按既有安全顺序清理 ReviewTask 和 AnswerAttempt。
+
 ## 当前阶段通过标准
 
 当前阶段要求：
