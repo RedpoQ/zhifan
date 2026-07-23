@@ -300,6 +300,21 @@ describe('ReviewTask learning-unit view', () => {
     expect(screen.queryByRole('button', { name: '完成本次回看' })).not.toBeInTheDocument()
   })
 
+  it('treats a pending task with an earlier correct validation as reopened', async () => {
+    vi.mocked(api.getReviewTask).mockResolvedValue({
+      ...task('pending'),
+      validationAttemptId: 'attempt-validation-correct',
+      validationCount: 1,
+      validationResult: 'correct',
+      validatedAt: '2026-07-21T00:03:00Z',
+    })
+    renderReviewWorkbench()
+
+    expect(await screen.findByText('这是需要回看的单元摘要。')).toBeInTheDocument()
+    expect(screen.queryByText('已从本地数据库恢复验证结果')).not.toBeInTheDocument()
+    expect(screen.queryByText('本轮验证通过')).not.toBeInTheDocument()
+  })
+
   it('shows task-loading errors on a direct URL', async () => {
     vi.mocked(api.getReviewTask).mockRejectedValue(new Error('复习任务不存在'))
     renderReviewWorkbench()
@@ -373,6 +388,30 @@ describe('ReviewTask validation view', () => {
 
     expect(await screen.findByText('仍需复习')).toBeInTheDocument()
     expect(screen.getByText(/缺少核心定义/)).toBeInTheDocument()
+  })
+
+  it('does not present a replayed wrong attempt as passed from task status alone', async () => {
+    const user = userEvent.setup()
+    vi.mocked(api.getReviewTask).mockResolvedValue(task('awaiting_validation'))
+    vi.mocked(api.submitReviewValidation).mockResolvedValue({
+      reviewTaskId: 'review-1',
+      attemptId: 'attempt-old-wrong',
+      result: 'wrong',
+      missingPoints: ['旧轮次仍缺少定义'],
+      errorReason: '旧轮次答案错误',
+      taskStatus: 'validated',
+      validationCount: 1,
+      validatedAt: '2026-07-21T00:03:00Z',
+      replayed: true,
+    })
+    renderReviewWorkbench()
+
+    await user.type(await screen.findByRole('textbox', { name: '验证答案' }), '旧轮次答案')
+    await user.click(screen.getByRole('button', { name: '提交本轮验证' }))
+
+    expect(await screen.findByText('仍需复习')).toBeInTheDocument()
+    expect(screen.getByText(/旧轮次仍缺少定义/)).toBeInTheDocument()
+    expect(screen.queryByText(/本次新作答判定正确/)).not.toBeInTheDocument()
   })
 
   it('keeps the answer and page when the validation API fails', async () => {

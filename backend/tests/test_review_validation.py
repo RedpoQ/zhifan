@@ -283,6 +283,53 @@ def test_correct_validation_is_atomic_traceable_and_idempotent(
     assert stale.json()["detail"]["currentStatus"] == "validated"
 
 
+def test_cross_round_replay_returns_the_original_attempt_state() -> None:
+    task_id, _, _, _ = _seed_awaiting_task(suffix="cross-round-replay")
+    first_request = {
+        "answer": "仍然完全错误",
+        "idempotencyKey": "cross-round-wrong-001",
+    }
+    first = client.post(
+        f"/api/review-tasks/{task_id}/validate",
+        json=first_request,
+    )
+    assert first.status_code == 200
+    assert first.json()["result"] == "wrong"
+    assert first.json()["taskStatus"] == "pending"
+
+    assert client.post(f"/api/review-tasks/{task_id}/start").status_code == 200
+    assert client.post(f"/api/review-tasks/{task_id}/complete").status_code == 200
+    second = client.post(
+        f"/api/review-tasks/{task_id}/validate",
+        json={
+            "answer": "核心概念包含完整定义和适用条件",
+            "idempotencyKey": "cross-round-correct-002",
+        },
+    )
+    assert second.status_code == 200
+    assert second.json()["taskStatus"] == "validated"
+    assert second.json()["validationCount"] == 2
+
+    replay = client.post(
+        f"/api/review-tasks/{task_id}/validate",
+        json=first_request,
+    )
+
+    assert replay.status_code == 200
+    assert replay.json()["attemptId"] == first.json()["attemptId"]
+    assert replay.json()["result"] == "wrong"
+    assert replay.json()["taskStatus"] == "pending"
+    assert replay.json()["validationCount"] == 1
+    assert replay.json()["validatedAt"] == first.json()["validatedAt"]
+    assert replay.json()["replayed"] is True
+
+    persisted = client.get(f"/api/review-tasks/{task_id}")
+    assert persisted.status_code == 200
+    assert persisted.json()["status"] == "validated"
+    assert persisted.json()["validationCount"] == 2
+    assert persisted.json()["validationAttemptId"] == second.json()["attemptId"]
+
+
 def test_wrong_validation_returns_to_pending_and_updates_error_evidence() -> None:
     task_id, question_id, weakness_id, original_attempt_id = _seed_awaiting_task(
         suffix="wrong"
@@ -322,6 +369,54 @@ def test_wrong_validation_returns_to_pending_and_updates_error_evidence() -> Non
     restarted_review = client.post(f"/api/review-tasks/{task_id}/start")
     assert restarted_review.status_code == 200
     assert restarted_review.json()["status"] == "in_progress"
+
+
+def test_regular_wrong_answer_reopens_a_validated_task() -> None:
+    task_id, question_id, weakness_id, original_attempt_id = _seed_awaiting_task(
+        suffix="reopen-after-validated"
+    )
+    validated = client.post(
+        f"/api/review-tasks/{task_id}/validate",
+        json={
+            "answer": "核心概念包含完整定义和适用条件",
+            "idempotencyKey": "validated-before-reopen-001",
+        },
+    )
+    assert validated.status_code == 200
+    assert validated.json()["taskStatus"] == "validated"
+
+    regular_wrong = client.post(
+        f"/api/questions/{question_id}/answer",
+        json={"answer": "新的普通错误答案"},
+    )
+
+    assert regular_wrong.status_code == 200
+    assert regular_wrong.json()["result"] == "wrong"
+    new_attempt_id = regular_wrong.json()["attemptId"]
+    assert new_attempt_id not in {
+        original_attempt_id,
+        validated.json()["attemptId"],
+    }
+
+    with database.get_connection(database.get_default_database_path()) as conn:
+        task = conn.execute(
+            "SELECT * FROM review_tasks WHERE id = ?",
+            (task_id,),
+        ).fetchone()
+        weakness = conn.execute(
+            "SELECT * FROM weakness_items WHERE id = ?",
+            (weakness_id,),
+        ).fetchone()
+
+    assert task is not None and weakness is not None
+    assert task["status"] == "pending"
+    assert task["source_attempt_id"] == new_attempt_id
+    assert task["validation_attempt_id"] == validated.json()["attemptId"]
+    assert task["validation_result"] == "correct"
+    assert task["validation_count"] == 1
+    assert weakness["attempt_id"] == new_attempt_id
+    assert weakness["review_status"] == "pending"
+    assert client.post(f"/api/review-tasks/{task_id}/start").status_code == 200
 
 
 def test_unknown_validation_updates_current_error_evidence() -> None:

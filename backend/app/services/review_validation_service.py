@@ -185,17 +185,18 @@ def submit_review_validation(
                     raise ReviewValidationIdempotencyConflict(
                         "同一幂等键不能用于不同的验证答案。"
                     )
+                existing_result = str(existing["result"])
                 conn.commit()
                 return ValidationSubmission(
                     review_task_id=review_task_id,
                     attempt_id=str(existing["answer_attempt_id"]),
-                    result=str(existing["result"]),
+                    result=existing_result,
                     missing_points=[str(item) for item in _json(existing["missing_points_json"], [])],
                     error_reason=str(existing["error_reason"] or ""),
                     evaluation=_json(existing["evaluation_json"], {}),
-                    task_status=str(task["status"]),
-                    validation_count=int(task["validation_count"] or 0),
-                    validated_at=str(task["validated_at"]) if task["validated_at"] else None,
+                    task_status=VALIDATED if existing_result == "correct" else PENDING,
+                    validation_count=int(existing["validation_count"] or 0),
+                    validated_at=str(existing["created_at"]),
                     replayed=True,
                 )
 

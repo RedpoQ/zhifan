@@ -40,11 +40,15 @@ Scope 可组合使用：
 - Full implementation audit covered the complete `origin/main...HEAD` diff, E1 migration, validation transaction, idempotency/concurrency, safe Question response, UI recovery, no-Key path and Non-goals.
 - Confirmed finding: an `unknown` validation created a new AnswerAttempt and updated ReviewTask pointers, but the WeaknessItem still referenced the previous failed Attempt and reason because the shared answer service only refreshes weakness evidence for `wrong` and `partial`.
 - Fix: every non-correct validation now explicitly aligns WeaknessItem attempt, missing point, error reason and source refs with the new Attempt inside the existing `BEGIN IMMEDIATE` transaction. Added a focused `unknown` regression test that also proves the original Attempt remains preserved.
+- Independent Reviewer round 1: `P0=0, P1=2, P2=0, P3=0 — FAIL`.
+  - confirmed: replaying an old idempotency key after a later round mixed the old Attempt result with the ReviewTask current status;
+  - confirmed: a new regular wrong answer after `validated` refreshed failure evidence but left the one-to-one task and WeaknessItem permanently validated;
+  - repair: a replay now returns the original Attempt round status/count/time, the UI requires both `result=correct` and `taskStatus=validated` before showing a pass, and a new regular failure reopens the long-lived task/weakness as `pending` while preserving validation history.
 - Validation:
-  - E2 targeted pytest → `9 passed`, 3 pre-existing FastAPI/Starlette deprecation warnings;
+  - E2 targeted pytest → `11 passed`, 3 pre-existing FastAPI/Starlette deprecation warnings;
   - ReviewTask/AnswerAttempt regression pytest → `27 passed`, same 3 warnings;
-  - full backend pytest → `421 passed`, same 3 warnings;
-  - frontend E2 and full Vitest → `16 passed`;
+  - full backend pytest → `423 passed`, same 3 warnings;
+  - frontend E2 and full Vitest → `18 passed`;
   - ESLint, TypeScript no-emit and Vite production build → passed;
   - `npm audit` → `0 vulnerabilities`;
   - `git diff --check` and final tracked/untracked inspection → passed.
@@ -55,7 +59,7 @@ Scope 可组合使用：
   - a wrong new Attempt returned to `pending`, updated current error trace and could start another review round;
   - the reproduced `unknown` mismatch was re-run after the fix and ReviewTask, WeaknessItem and validation history all pointed to the same new Attempt;
   - `DEEPSEEK_API_KEY`, `ZHIFAN_LLM_API_KEY` and `ZHIFAN_LLM_ENABLED` were absent; the exercised routes did not call LLM or question generation.
-- Boundary: no frontend behavior, API shape, status semantics, schema, FSRS, scheduling, mastery score, new question type, provider, RAG, OCR or unrelated product flow was changed.
+- Boundary: no API shape, schema, FSRS, scheduling, mastery score, new question type, provider, RAG, OCR or unrelated product flow was changed; frontend changes are limited to truthful result rendering and reopened-task recovery.
 
 ## 2026-07-22 — codex — backend/frontend/tests/docs: ReviewTask E2 validation loop
 

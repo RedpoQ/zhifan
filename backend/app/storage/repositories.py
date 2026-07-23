@@ -492,11 +492,15 @@ def sync_review_task_source_attempt(
     weakness_item_id: str,
     source_attempt_id: str,
 ) -> None:
-    """Keep a long-lived task aligned with its weakness item's latest evidence."""
+    """Align task evidence and reopen a previously validated task on new failure."""
     conn.execute(
         """
         UPDATE review_tasks
-        SET source_attempt_id = ?
+        SET source_attempt_id = ?,
+            status = CASE
+              WHEN status = 'validated' THEN 'pending'
+              ELSE status
+            END
         WHERE weakness_item_id = ?;
         """,
         (source_attempt_id, weakness_item_id),
@@ -544,7 +548,13 @@ def get_review_validation_attempt_by_key(
     return conn.execute(
         """
         SELECT rva.*, aa.user_answer, aa.answer_payload_json,
-               aa.missing_points_json, aa.error_reason, aa.evaluation_json
+               aa.missing_points_json, aa.error_reason, aa.evaluation_json,
+               (
+                 SELECT COUNT(*)
+                 FROM review_validation_attempts previous
+                 WHERE previous.review_task_id = rva.review_task_id
+                   AND previous.rowid <= rva.rowid
+               ) AS validation_count
         FROM review_validation_attempts rva
         JOIN answer_attempts aa ON aa.id = rva.answer_attempt_id
         WHERE rva.review_task_id = ? AND rva.idempotency_key = ?;

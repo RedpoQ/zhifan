@@ -18,6 +18,7 @@ from app.storage import (
     insert_answer_attempt,
     insert_weakness_item,
     sync_review_task_source_attempt,
+    update_weakness_review_status,
     update_weakness_item,
 )
 
@@ -322,9 +323,15 @@ def submit_answer_in_connection(
                 source_refs_json=source_refs_json,
                 updated_at=resolved_timestamp,
             )
+            update_weakness_review_status(
+                conn,
+                weakness_item_id=weakness_item_id,
+                review_status="pending",
+                updated_at=resolved_timestamp,
+            )
             # ReviewTask V1 is one-to-one with the WeaknessItem and presents
-            # that item's current reason/source refs. Keep the attempt pointer
-            # on the same evidence version without changing task state.
+            # that item's current reason/source refs. A new real failure after
+            # validation reopens the same long-lived task for another round.
             sync_review_task_source_attempt(
                 conn,
                 weakness_item_id=weakness_item_id,

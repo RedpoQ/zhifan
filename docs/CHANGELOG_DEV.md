@@ -9,9 +9,11 @@
 - 保留并完整审计接管时已有的 `ab46e61`，未 amend、reset、rebase、stash 或重新实现。
 - confirmed finding：判分为 `unknown` 时，新 AnswerAttempt 与 ReviewTask 已更新，但 WeaknessItem 仍保留上一轮 Attempt 和错误原因，导致队列证据与当前任务追溯不一致。
 - 修复：所有未通过验证均在原事务内把 WeaknessItem 的 Attempt、缺失点、错误原因和来源同步到本轮新 Attempt；原始错误 Attempt 与验证历史继续保留。
-- 新增 `unknown` 回归测试；E2 定向 `9 passed`、ReviewTask/AnswerAttempt 回归 `27 passed`、后端完整 `421 passed`，前端 `16 passed`，lint、TypeScript、build、`npm audit` 和 Git 检查通过。
+- Reviewer round 1 为 `P1=2 / FAIL`：旧幂等键跨轮重放混合旧结果与当前状态；`validated` 后普通训练再次答错没有重开一对一 ReviewTask。
+- 修复：重放返回原 Attempt 对应轮次状态；前端同时核对 Attempt 结果与任务状态；validated 后的新普通错误把任务和 WeaknessItem 重开为 `pending`，验证历史继续保留。
+- 新增三项反例回归测试；E2 定向 `11 passed`、ReviewTask/AnswerAttempt 回归 `27 passed`、后端完整 `423 passed`，前端 `18 passed`，lint、TypeScript、build、`npm audit` 和 Git 检查通过。
 - 真实浏览器验证覆盖正确、错误、刷新、后端重启、错误后重新开始；无 API Key，未调用 LLM 或题目生成。
-- 未改前端行为、API shape、状态机、schema 或 E2 Non-goals。
+- 未改 API shape、schema 或 E2 Non-goals；前端只收紧真实结果文案和重开任务恢复。
 
 ## 2026-07-22
 

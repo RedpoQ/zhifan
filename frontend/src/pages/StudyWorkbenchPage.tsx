@@ -706,10 +706,13 @@ export function StudyWorkbenchPage() {
     if (activeReviewTask.status === 'awaiting_validation') {
       return <ReviewValidationView task={activeReviewTask} />
     }
-    if (
-      activeReviewTask.validationResult &&
-      (activeReviewTask.status === 'pending' || activeReviewTask.status === 'validated')
-    ) {
+    const hasPersistedValidationResult =
+      (activeReviewTask.status === 'validated' &&
+        activeReviewTask.validationResult === 'correct') ||
+      (activeReviewTask.status === 'pending' &&
+        activeReviewTask.validationResult !== null &&
+        activeReviewTask.validationResult !== 'correct')
+    if (hasPersistedValidationResult) {
       return <PersistedValidationResult task={activeReviewTask} />
     }
     return (
@@ -1594,7 +1597,7 @@ function ValidationResultCard({
   task: ReviewTaskResponse
   result: ReviewValidationResponse
 }) {
-  const passed = result.taskStatus === 'validated'
+  const passed = result.result === 'correct' && result.taskStatus === 'validated'
   return (
     <section className={`rounded-2xl border p-7 ${passed ? 'border-emerald-200 bg-emerald-50' : 'border-amber-200 bg-amber-50'}`}>
       <p className="text-sm font-semibold">复习验证结果</p>
@@ -1619,7 +1622,7 @@ function ValidationResultCard({
 }
 
 function PersistedValidationResult({ task }: { task: ReviewTaskResponse }) {
-  const passed = task.status === 'validated'
+  const passed = task.status === 'validated' && task.validationResult === 'correct'
   return (
     <section className={`rounded-2xl border p-7 ${passed ? 'border-emerald-200 bg-emerald-50' : 'border-amber-200 bg-amber-50'}`}>
       <p className="text-sm font-semibold">已从本地数据库恢复验证结果</p>
