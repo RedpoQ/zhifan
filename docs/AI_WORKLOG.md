@@ -32,6 +32,31 @@ Scope 可组合使用：
 - `config`
 - `design`
 
+## 2026-07-23 — codex — backend/tests/docs: E2 takeover audit and failed-result trace repair
+
+- Executor: codex
+- Scope: `backend`, `tests`, `docs`
+- Takeover: preserved the pre-existing `ab46e61 feat(review): add post-review validation loop`; created local backup branch `backup/review-validation-ab46e61` at the same SHA; did not amend, reset, rebase, stash or recreate the implementation.
+- Full implementation audit covered the complete `origin/main...HEAD` diff, E1 migration, validation transaction, idempotency/concurrency, safe Question response, UI recovery, no-Key path and Non-goals.
+- Confirmed finding: an `unknown` validation created a new AnswerAttempt and updated ReviewTask pointers, but the WeaknessItem still referenced the previous failed Attempt and reason because the shared answer service only refreshes weakness evidence for `wrong` and `partial`.
+- Fix: every non-correct validation now explicitly aligns WeaknessItem attempt, missing point, error reason and source refs with the new Attempt inside the existing `BEGIN IMMEDIATE` transaction. Added a focused `unknown` regression test that also proves the original Attempt remains preserved.
+- Validation:
+  - E2 targeted pytest → `9 passed`, 3 pre-existing FastAPI/Starlette deprecation warnings;
+  - ReviewTask/AnswerAttempt regression pytest → `27 passed`, same 3 warnings;
+  - full backend pytest → `421 passed`, same 3 warnings;
+  - frontend E2 and full Vitest → `16 passed`;
+  - ESLint, TypeScript no-emit and Vite production build → passed;
+  - `npm audit` → `0 vulnerabilities`;
+  - `git diff --check` and final tracked/untracked inspection → passed.
+- Real browser/API/database evidence:
+  - two isolated tasks exercised pending → in_progress → awaiting_validation;
+  - the exact linked Question was shown without answer, explanation, rubric or source refs before submission;
+  - a correct new Attempt produced `validated`, survived refresh and backend restart, and retained the original error Attempt;
+  - a wrong new Attempt returned to `pending`, updated current error trace and could start another review round;
+  - the reproduced `unknown` mismatch was re-run after the fix and ReviewTask, WeaknessItem and validation history all pointed to the same new Attempt;
+  - `DEEPSEEK_API_KEY`, `ZHIFAN_LLM_API_KEY` and `ZHIFAN_LLM_ENABLED` were absent; the exercised routes did not call LLM or question generation.
+- Boundary: no frontend behavior, API shape, status semantics, schema, FSRS, scheduling, mastery score, new question type, provider, RAG, OCR or unrelated product flow was changed.
+
 ## 2026-07-22 — codex — backend/frontend/tests/docs: ReviewTask E2 validation loop
 
 - Executor: codex

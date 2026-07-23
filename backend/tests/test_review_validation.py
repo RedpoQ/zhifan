@@ -324,6 +324,54 @@ def test_wrong_validation_returns_to_pending_and_updates_error_evidence() -> Non
     assert restarted_review.json()["status"] == "in_progress"
 
 
+def test_unknown_validation_updates_current_error_evidence() -> None:
+    task_id, question_id, weakness_id, original_attempt_id = _seed_awaiting_task(
+        suffix="unknown"
+    )
+    with database.get_connection(database.get_default_database_path()) as conn:
+        conn.execute(
+            "UPDATE questions SET answer = 'abc' WHERE id = ?;",
+            (question_id,),
+        )
+        conn.commit()
+
+    response = client.post(
+        f"/api/review-tasks/{task_id}/validate",
+        json={"answer": "nonempty", "idempotencyKey": "unknown-request-001"},
+    )
+
+    assert response.status_code == 200
+    assert response.json()["result"] == "unknown"
+    assert response.json()["taskStatus"] == "pending"
+    validation_attempt_id = response.json()["attemptId"]
+    assert validation_attempt_id != original_attempt_id
+
+    with database.get_connection(database.get_default_database_path()) as conn:
+        task = conn.execute(
+            "SELECT * FROM review_tasks WHERE id = ?",
+            (task_id,),
+        ).fetchone()
+        weakness = conn.execute(
+            "SELECT * FROM weakness_items WHERE id = ?",
+            (weakness_id,),
+        ).fetchone()
+        attempts = conn.execute(
+            "SELECT id FROM answer_attempts WHERE question_id = ?",
+            (question_id,),
+        ).fetchall()
+
+    assert task is not None and weakness is not None
+    assert task["source_attempt_id"] == validation_attempt_id
+    assert task["validation_attempt_id"] == validation_attempt_id
+    assert weakness["attempt_id"] == validation_attempt_id
+    assert weakness["missing_point"] == "标准答案过短，无法有效判定"
+    assert weakness["error_reason"] == "无法基于当前标准答案进行有效判定。"
+    assert {row["id"] for row in attempts} == {
+        original_attempt_id,
+        validation_attempt_id,
+    }
+
+
 def test_structured_validation_reuses_existing_answer_rules() -> None:
     task_id, question_id, _, _ = _seed_awaiting_task(suffix="structured")
     with database.get_connection(database.get_default_database_path()) as conn:

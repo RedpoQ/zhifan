@@ -1,5 +1,18 @@
 # 开发日志
 
+## 2026-07-23
+
+### ReviewTask E2 接管审计：失败验证追溯一致性
+
+- Executor: codex
+- Scope: backend, tests, docs
+- 保留并完整审计接管时已有的 `ab46e61`，未 amend、reset、rebase、stash 或重新实现。
+- confirmed finding：判分为 `unknown` 时，新 AnswerAttempt 与 ReviewTask 已更新，但 WeaknessItem 仍保留上一轮 Attempt 和错误原因，导致队列证据与当前任务追溯不一致。
+- 修复：所有未通过验证均在原事务内把 WeaknessItem 的 Attempt、缺失点、错误原因和来源同步到本轮新 Attempt；原始错误 Attempt 与验证历史继续保留。
+- 新增 `unknown` 回归测试；E2 定向 `9 passed`、ReviewTask/AnswerAttempt 回归 `27 passed`、后端完整 `421 passed`，前端 `16 passed`，lint、TypeScript、build、`npm audit` 和 Git 检查通过。
+- 真实浏览器验证覆盖正确、错误、刷新、后端重启、错误后重新开始；无 API Key，未调用 LLM 或题目生成。
+- 未改前端行为、API shape、状态机、schema 或 E2 Non-goals。
+
 ## 2026-07-22
 
 ### ReviewTask E2：复习后再次验证

@@ -22,6 +22,7 @@ from app.storage import (
     insert_review_validation_attempt,
     update_review_task_validation,
     update_weakness_review_status,
+    update_weakness_item,
 )
 
 AWAITING_VALIDATION = "awaiting_validation"
@@ -216,6 +217,26 @@ def submit_review_validation(
             if result is None:
                 raise ReviewValidationAssociationError(
                     "复习任务关联的原始题目已不存在，请返回队列重新处理。"
+                )
+
+            if result.result != "correct":
+                # The shared answer service already refreshes WeaknessItem for
+                # wrong/partial judgments. Validation also treats an
+                # unjudgeable answer as a failed round, so explicitly align
+                # every failed result with the new Attempt here.
+                update_weakness_item(
+                    conn,
+                    id=str(task["weakness_item_id"]),
+                    attempt_id=result.attempt_id,
+                    missing_point=(
+                        result.missing_points[0] if result.missing_points else ""
+                    ),
+                    error_reason=result.error_reason,
+                    source_refs_json=json.dumps(
+                        _json(question["source_refs_json"], []),
+                        ensure_ascii=False,
+                    ),
+                    updated_at=timestamp,
                 )
 
             insert_review_validation_attempt(
