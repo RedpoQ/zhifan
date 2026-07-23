@@ -463,6 +463,81 @@ def test_regular_unknown_answer_reopens_an_existing_validated_task() -> None:
     assert client.post(f"/api/review-tasks/{task_id}/start").status_code == 200
 
 
+def test_validation_updates_only_its_own_weakness_when_history_has_duplicates() -> None:
+    task_b_id, _, weakness_b_id, original_attempt_id = _seed_awaiting_task(
+        suffix="duplicate-weakness"
+    )
+    db_path = database.get_default_database_path()
+    with database.get_connection(db_path) as conn:
+        weakness_a_id = "weakness-duplicate-history"
+        insert_weakness_item(
+            conn,
+            id=weakness_a_id,
+            document_id="doc-duplicate-weakness",
+            learning_unit_id="lu-duplicate-weakness",
+            question_id="question-duplicate-weakness",
+            attempt_id=original_attempt_id,
+            concept="历史重复薄弱点",
+            missing_point="历史缺失点",
+            error_reason="历史错误原因",
+            source_refs_json="[]",
+            review_status="pending",
+            created_at="2026-07-20T00:00:00+00:00",
+            updated_at="2026-07-20T00:00:00+00:00",
+        )
+        conn.commit()
+
+    task_a = get_or_create_review_task(weakness_a_id, db_path=db_path)
+    assert task_a is not None
+    assert start_review_task(task_a.id, db_path=db_path) is not None
+    assert complete_review_task_action(task_a.id, db_path=db_path) is not None
+    validated_a = client.post(
+        f"/api/review-tasks/{task_a.id}/validate",
+        json={
+            "answer": "核心概念包含完整定义和适用条件",
+            "idempotencyKey": "duplicate-history-correct-001",
+        },
+    )
+    assert validated_a.status_code == 200
+    assert validated_a.json()["taskStatus"] == "validated"
+
+    validated_b = client.post(
+        f"/api/review-tasks/{task_b_id}/validate",
+        json={
+            "answer": "本轮仍然错误",
+            "idempotencyKey": "duplicate-target-wrong-002",
+        },
+    )
+    assert validated_b.status_code == 200
+    assert validated_b.json()["taskStatus"] == "pending"
+    target_attempt_id = validated_b.json()["attemptId"]
+
+    with database.get_connection(db_path) as conn:
+        task_a_row = conn.execute(
+            "SELECT status, source_attempt_id FROM review_tasks WHERE id = ?", (task_a.id,)
+        ).fetchone()
+        task_b_row = conn.execute(
+            "SELECT status, source_attempt_id FROM review_tasks WHERE id = ?", (task_b_id,)
+        ).fetchone()
+        weakness_a = conn.execute(
+            "SELECT attempt_id, review_status FROM weakness_items WHERE id = ?", (weakness_a_id,)
+        ).fetchone()
+        weakness_b = conn.execute(
+            "SELECT attempt_id, review_status FROM weakness_items WHERE id = ?", (weakness_b_id,)
+        ).fetchone()
+
+    assert task_a_row is not None and task_b_row is not None
+    assert weakness_a is not None and weakness_b is not None
+    assert task_a_row["status"] == "validated"
+    assert task_a_row["source_attempt_id"] == original_attempt_id
+    assert weakness_a["attempt_id"] == original_attempt_id
+    assert weakness_a["review_status"] == "validated"
+    assert task_b_row["status"] == "pending"
+    assert task_b_row["source_attempt_id"] == target_attempt_id
+    assert weakness_b["attempt_id"] == target_attempt_id
+    assert weakness_b["review_status"] == "pending"
+
+
 def test_unknown_validation_updates_current_error_evidence() -> None:
     task_id, question_id, weakness_id, original_attempt_id = _seed_awaiting_task(
         suffix="unknown"

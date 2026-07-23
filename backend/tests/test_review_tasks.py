@@ -265,6 +265,25 @@ def test_cannot_complete_before_start_or_restart_completed_task(db: Path) -> Non
         start_review_task(task.id, db_path=db)
 
 
+def test_cannot_complete_a_task_after_validation(db: Path) -> None:
+    _, weakness_id = _seed_chain(db, suffix="validated-complete")
+    task = get_or_create_review_task(weakness_id, db_path=db)
+    assert task is not None
+
+    with database.get_connection(db) as conn:
+        conn.execute(
+            "UPDATE review_tasks SET status = 'validated' WHERE id = ?;",
+            (task.id,),
+        )
+        conn.commit()
+
+    with pytest.raises(ReviewTaskTransitionError) as exc_info:
+        complete_review_task_action(task.id, db_path=db)
+
+    assert exc_info.value.current_status == "validated"
+    assert exc_info.value.action == "complete"
+
+
 def test_missing_objects_return_none(db: Path) -> None:
     assert get_or_create_review_task("missing", db_path=db) is None
     assert get_review_task_by_id("missing", db_path=db) is None

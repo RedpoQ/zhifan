@@ -214,6 +214,7 @@ def submit_review_validation(
                 answer,
                 answer_payload=payload,
                 timestamp=timestamp,
+                sync_weakness=False,
             )
             if result is None:
                 raise ReviewValidationAssociationError(

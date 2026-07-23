@@ -241,8 +241,13 @@ def submit_answer_in_connection(
     answer_payload: dict[str, Any] | None = None,
     timestamp: str | None = None,
     attempt_id: str | None = None,
+    sync_weakness: bool = True,
 ) -> AnswerResult | None:
-    """Create an AnswerAttempt using an existing caller-owned transaction."""
+    """Create an AnswerAttempt using an existing caller-owned transaction.
+
+    Review validation owns a specific WeaknessItem through its ReviewTask, so
+    it disables the ordinary question-wide weakness synchronization.
+    """
     payload = answer_payload or {}
     question_row = get_question(conn, question_id)
     if question_row is None:
@@ -283,7 +288,7 @@ def submit_answer_in_connection(
     )
 
     weakness_item_id = None
-    if judgment.result != "correct":
+    if sync_weakness and judgment.result != "correct":
         lu_id = question_row["learning_unit_id"]
         doc_id = learning_unit_row["document_id"] if learning_unit_row else ""
         missing_point = judgment.missing_points[0] if judgment.missing_points else ""

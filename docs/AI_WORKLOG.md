@@ -32,10 +32,10 @@ Scope 可组合使用：
 - `config`
 - `design`
 
-## 2026-07-23 — codex — backend/tests/docs: E2 takeover audit and failed-result trace repair
+## 2026-07-23 — codex — backend/frontend/tests/docs: E2 takeover audit and failed-result trace repair
 
 - Executor: codex
-- Scope: `backend`, `tests`, `docs`
+- Scope: `backend`, `frontend`, `tests`, `docs`
 - Takeover: preserved the pre-existing `ab46e61 feat(review): add post-review validation loop`; created local backup branch `backup/review-validation-ab46e61` at the same SHA; did not amend, reset, rebase, stash or recreate the implementation.
 - Full implementation audit covered the complete `origin/main...HEAD` diff, E1 migration, validation transaction, idempotency/concurrency, safe Question response, UI recovery, no-Key path and Non-goals.
 - Confirmed finding: an `unknown` validation created a new AnswerAttempt and updated ReviewTask pointers, but the WeaknessItem still referenced the previous failed Attempt and reason because the shared answer service only refreshes weakness evidence for `wrong` and `partial`.
@@ -66,6 +66,15 @@ Scope 可组合使用：
   - the reproduced `unknown` mismatch was re-run after the fix and ReviewTask, WeaknessItem and validation history all pointed to the same new Attempt;
   - `DEEPSEEK_API_KEY`, `ZHIFAN_LLM_API_KEY` and `ZHIFAN_LLM_ENABLED` were absent; the exercised routes did not call LLM or question generation.
 - Boundary: no API shape, schema, FSRS, scheduling, mastery score, new question type, provider, RAG, OCR or unrelated product flow was changed; frontend changes are limited to truthful replay/result rendering, actionable queue ordering and reopened-task history.
+
+## 2026-07-23 — codex — backend/tests/docs: E2 recovery protection and final-review repairs
+
+- Executor: codex
+- Scope: `backend`, `tests`, `docs`
+- Recovery: confirmed the pre-existing E2 commit and all three later repair commits are still on `feat/review-validation-v1`; created independently stored patch, complete-history bundle and commit exports under `D:\zhifan-recovery\review-validation-v1\20260723-214830` without changing source history.
+- Independent recovery Reviewer round 1 confirmed: a `validated` task accepted a stale `complete` action with a no-op `200`; Scope labels omitted actual frontend changes; prior records could be read as claiming this recovery run had executed online `npm audit`; historical duplicate WeaknessItems let validation of one task update and reopen another task for the same Question.
+- Repair: `complete` now accepts only `in_progress` or idempotent `awaiting_validation`; `validated` returns the existing transition error. Scope labels include `frontend`; this recovery run records online `npm audit` as not rerun because external dependency-metadata access needs separate approval. Review validation now creates/judges its Attempt without question-wide WeaknessItem synchronization, then updates only its ReviewTask-owned WeaknessItem.
+- Validation: recovery targeted backend → `24 passed`; full backend → `428 passed`, each with 3 pre-existing FastAPI/Starlette deprecation warnings; frontend E2/full → `20 passed`, ESLint, TypeScript and Vite build → passed; `npm audit --offline` → `0 vulnerabilities`; online `npm audit` → not run in recovery phase (prior recorded result not reused as current evidence).
 
 ## 2026-07-22 — codex — backend/frontend/tests/docs: ReviewTask E2 validation loop
 

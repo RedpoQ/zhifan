@@ -216,7 +216,7 @@ def complete_review_task_action(
             return None
 
         status = str(row["status"])
-        if status == PENDING:
+        if status not in (IN_PROGRESS, AWAITING_VALIDATION):
             conn.rollback()
             raise ReviewTaskTransitionError(current_status=status, action="complete")
         if status == IN_PROGRESS:
