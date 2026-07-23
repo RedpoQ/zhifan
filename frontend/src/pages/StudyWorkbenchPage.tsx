@@ -1526,7 +1526,8 @@ function ReviewValidationView({ task }: { task: ReviewTaskResponse }) {
         const isCurrentAttempt =
           currentTask.status === response.taskStatus &&
           currentTask.validationAttemptId === response.attemptId &&
-          currentTask.validationResult === response.result
+          currentTask.validationResult === response.result &&
+          (response.result === 'correct' || currentTask.sourceAttemptId === response.attemptId)
         if (!isCurrentAttempt) {
           setStaleReplayTask(currentTask)
           return

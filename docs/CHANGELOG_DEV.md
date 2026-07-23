@@ -16,7 +16,7 @@
 - 新增反例回归测试；接管时记录的 E2 定向 `13 passed`、ReviewTask/AnswerAttempt 回归 `28 passed`、后端完整 `426 passed`，前端 `20 passed`，lint、TypeScript、build、`npm audit` 和 Git 检查通过；本次恢复验收会单独记录实际重跑结果，不把该历史 audit 当作新证据。
 - Recovery Reviewer 新发现：validated 后过期的完成回看请求会无操作返回 200；历史重复 WeaknessItem 会让一个任务的验证串改另一任务。修复为仅允许 in_progress 完成，awaiting_validation 幂等，其他状态明确返回 transition error；验证判分只更新目标 ReviewTask 所属 WeaknessItem；并补齐本轮 Scope 中遗漏的 frontend 标记。
 - 恢复修复回归：目标后端 `24 passed`、完整后端 `428 passed`（均仅 3 条既有弃用警告）；`npm audit --offline` 为 `0 vulnerabilities`。在线 audit 本轮未运行，未把既有记录当作新证据。
-- 真实浏览器验证覆盖正确、错误、刷新、后端重启、错误后重新开始；无 API Key，未调用 LLM 或题目生成。
+- 接管阶段的历史真实浏览器验证覆盖正确、错误、刷新、后端重启、错误后重新开始；无 API Key，未调用 LLM 或题目生成。本次恢复修复未重新执行浏览器验收。
 - 未改 API shape、schema 或 E2 Non-goals；前端只收紧真实结果/历史文案、可执行队列排序和重开任务恢复。
 
 ## 2026-07-22

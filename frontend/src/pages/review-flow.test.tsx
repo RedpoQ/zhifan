@@ -472,6 +472,40 @@ describe('ReviewTask validation view', () => {
     expect(screen.queryByText(/本次新作答判定正确/)).not.toBeInTheDocument()
   })
 
+  it('treats an old failed replay as historical when newer failure evidence exists', async () => {
+    const user = userEvent.setup()
+    const newerFailure = {
+      ...task('pending'),
+      sourceAttemptId: 'attempt-new-ordinary-wrong',
+      validationAttemptId: 'attempt-old-validation-wrong',
+      validationCount: 1,
+      validationResult: 'wrong' as const,
+      validatedAt: '2026-07-21T00:03:00Z',
+    }
+    vi.mocked(api.getReviewTask)
+      .mockResolvedValueOnce(task('awaiting_validation'))
+      .mockResolvedValueOnce(newerFailure)
+    vi.mocked(api.submitReviewValidation).mockResolvedValue({
+      reviewTaskId: 'review-1',
+      attemptId: 'attempt-old-validation-wrong',
+      result: 'wrong',
+      missingPoints: ['旧轮次的错误依据'],
+      errorReason: '旧轮次错误',
+      taskStatus: 'pending',
+      validationCount: 1,
+      validatedAt: '2026-07-21T00:03:00Z',
+      replayed: true,
+    })
+    renderReviewWorkbench()
+
+    await user.type(await screen.findByRole('textbox', { name: '验证答案' }), '旧轮次答案')
+    await user.click(screen.getByRole('button', { name: '提交本轮验证' }))
+
+    expect(await screen.findByText('任务状态已进入其他轮次')).toBeInTheDocument()
+    expect(screen.getByText(/历史结果不会覆盖当前任务/)).toBeInTheDocument()
+    expect(screen.queryByText('旧轮次的错误依据')).not.toBeInTheDocument()
+  })
+
   it('keeps the answer and page when the validation API fails', async () => {
     const user = userEvent.setup()
     vi.mocked(api.getReviewTask).mockResolvedValue(task('awaiting_validation'))
