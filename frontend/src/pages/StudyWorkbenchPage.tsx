@@ -1421,6 +1421,7 @@ function ReviewValidationView({ task }: { task: ReviewTaskResponse }) {
   const [submitting, setSubmitting] = useState(false)
   const [submitError, setSubmitError] = useState<string | null>(null)
   const [result, setResult] = useState<ReviewValidationResponse | null>(null)
+  const [staleReplayTask, setStaleReplayTask] = useState<ReviewTaskResponse | null>(null)
   const idempotencyKey = useRef<string | null>(null)
 
   useEffect(() => {
@@ -1464,6 +1465,10 @@ function ReviewValidationView({ task }: { task: ReviewTaskResponse }) {
 
   if (result) {
     return <ValidationResultCard task={task} result={result} />
+  }
+
+  if (staleReplayTask) {
+    return <StaleValidationReplay task={staleReplayTask} />
   }
 
   const model = validationQuestionModel(question)
@@ -1516,6 +1521,17 @@ function ReviewValidationView({ task }: { task: ReviewTaskResponse }) {
         payload,
         idempotencyKey.current,
       )
+      if (response.replayed) {
+        const currentTask = await getReviewTask(task.id)
+        const isCurrentAttempt =
+          currentTask.status === response.taskStatus &&
+          currentTask.validationAttemptId === response.attemptId &&
+          currentTask.validationResult === response.result
+        if (!isCurrentAttempt) {
+          setStaleReplayTask(currentTask)
+          return
+        }
+      }
       setResult(response)
     } catch (error) {
       // Keep every input state and the idempotency key so a network retry cannot
@@ -1587,6 +1603,28 @@ function ReviewValidationView({ task }: { task: ReviewTaskResponse }) {
         </Button>
       </section>
     </div>
+  )
+}
+
+function StaleValidationReplay({ task }: { task: ReviewTaskResponse }) {
+  const currentState = task.status === 'validated'
+    ? '当前任务仍记录为本轮验证通过。'
+    : task.status === 'awaiting_validation'
+      ? '当前任务正在等待本轮验证。'
+      : task.status === 'in_progress'
+        ? '当前任务正在复习中。'
+        : '当前任务仍需复习。'
+  return (
+    <section className="rounded-2xl border border-amber-200 bg-amber-50 p-7">
+      <p className="text-sm font-semibold text-amber-800">历史提交已处理</p>
+      <h1 className="mt-2 text-2xl font-semibold text-gray-900">任务状态已进入其他轮次</h1>
+      <p className="mt-3 text-sm leading-7 text-gray-700">
+        此幂等键属于较早的验证提交，历史结果不会覆盖当前任务。{currentState}
+      </p>
+      <Button asChild className="mt-6">
+        <Link to={`/weakness/document/${task.documentId}`}>返回复习队列</Link>
+      </Button>
+    </section>
   )
 }
 

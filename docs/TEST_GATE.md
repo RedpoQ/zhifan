@@ -113,7 +113,7 @@ python -m pytest
 - 正确与错误验证都创建新 AnswerAttempt，且能追溯到 ReviewTask；
 - AnswerAttempt、验证历史、WeaknessItem 与 ReviewTask 在同一事务提交或回滚；
 - 相同幂等键重放不增加 Attempt/次数，不同输入复用 key 返回冲突；
-- `validated` 后的新请求不能把状态改回 `pending`；
+- 已完成验证请求的旧幂等键重放不能逆转当前任务；`validated` 后出现新的普通失败 Attempt 时必须重开为 `pending`；
 - 验证题响应不包含答案、解释、判分 rubric 或原文依据；
 - 前端失败保留输入，刷新从后端恢复 `validated` 或错误后的 `pending`；
 - 无 API Key 可完成全流程，且未调用 LLM 或题目生成；

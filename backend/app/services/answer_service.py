@@ -283,7 +283,7 @@ def submit_answer_in_connection(
     )
 
     weakness_item_id = None
-    if judgment.result in ("wrong", "partial"):
+    if judgment.result != "correct":
         lu_id = question_row["learning_unit_id"]
         doc_id = learning_unit_row["document_id"] if learning_unit_row else ""
         missing_point = judgment.missing_points[0] if judgment.missing_points else ""
@@ -295,7 +295,7 @@ def submit_answer_in_connection(
             question_id=question_id,
         )
 
-        if existing_weakness is None:
+        if existing_weakness is None and judgment.result in ("wrong", "partial"):
             weakness_item_id = f"weakness-{uuid.uuid4().hex[:12]}"
             insert_weakness_item(
                 conn,
@@ -312,7 +312,7 @@ def submit_answer_in_connection(
                 created_at=resolved_timestamp,
                 updated_at=resolved_timestamp,
             )
-        else:
+        elif existing_weakness is not None:
             weakness_item_id = existing_weakness["id"]
             update_weakness_item(
                 conn,
@@ -359,7 +359,11 @@ def submit_answer(
     resolved_db_path = Path(db_path)
     with get_connection(resolved_db_path) as conn:
         try:
-            conn.execute("BEGIN;")
+            # Acquire the SQLite write reservation before reading. Otherwise a
+            # concurrent validation replay can reserve the database between
+            # this read and the first write, causing an immediate lock-upgrade
+            # failure instead of waiting for the other writer.
+            conn.execute("BEGIN IMMEDIATE;")
             result = submit_answer_in_connection(
                 conn,
                 question_id,

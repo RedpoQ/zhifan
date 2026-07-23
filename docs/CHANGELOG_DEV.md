@@ -11,9 +11,11 @@
 - 修复：所有未通过验证均在原事务内把 WeaknessItem 的 Attempt、缺失点、错误原因和来源同步到本轮新 Attempt；原始错误 Attempt 与验证历史继续保留。
 - Reviewer round 1 为 `P1=2 / FAIL`：旧幂等键跨轮重放混合旧结果与当前状态；`validated` 后普通训练再次答错没有重开一对一 ReviewTask。
 - 修复：重放返回原 Attempt 对应轮次状态；前端同时核对 Attempt 结果与任务状态；validated 后的新普通错误把任务和 WeaknessItem 重开为 `pending`，验证历史继续保留。
-- 新增三项反例回归测试；E2 定向 `11 passed`、ReviewTask/AnswerAttempt 回归 `27 passed`、后端完整 `423 passed`，前端 `18 passed`，lint、TypeScript、build、`npm audit` 和 Git 检查通过。
+- Reviewer round 2 为 `P1=3 / P2=2 / P3=1 / FAIL`：历史 correct 重放仍可被前端当作当前通过、普通 `unknown` 不重开任务、重放与普通答题存在 SQLite 锁升级 500、validated 排序压过待验证任务、重开后最近验证记录在 UI 消失、契约文字歧义。
+- 修复：重放时读取当前任务并隔离历史快照；已有 Weakness/Task 对所有非正确结果重开；普通答题预先取得写保留；validated 排到所有可执行状态之后；队列以历史语气显示最近验证次数/时间；同步 E2 契约和门禁文字。
+- 新增反例回归测试；E2 定向 `13 passed`、ReviewTask/AnswerAttempt 回归 `28 passed`、后端完整 `426 passed`，前端 `20 passed`，lint、TypeScript、build、`npm audit` 和 Git 检查通过。
 - 真实浏览器验证覆盖正确、错误、刷新、后端重启、错误后重新开始；无 API Key，未调用 LLM 或题目生成。
-- 未改 API shape、schema 或 E2 Non-goals；前端只收紧真实结果文案和重开任务恢复。
+- 未改 API shape、schema 或 E2 Non-goals；前端只收紧真实结果/历史文案、可执行队列排序和重开任务恢复。
 
 ## 2026-07-22
 

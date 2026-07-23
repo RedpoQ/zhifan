@@ -249,7 +249,21 @@ export function WeaknessPage() {
 
                 {task.status === 'pending' && task.validationResult && task.validationResult !== 'correct' ? (
                   <div className="mt-4 rounded-xl border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-700">
-                    上轮验证未通过，仍需复习；可重新开始下一轮回看。
+                    <p>上轮验证未通过，仍需复习；可重新开始下一轮回看。</p>
+                    <p className="mt-1 text-xs">
+                      已记录 {task.validationCount} 次验证
+                      {task.validatedAt ? ` · 最近验证：${new Date(task.validatedAt).toLocaleString('zh-CN')}` : ''}
+                    </p>
+                  </div>
+                ) : null}
+
+                {task.status === 'pending' && task.validationResult === 'correct' ? (
+                  <div className="mt-4 rounded-xl border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-700">
+                    <p>最近一轮验证曾通过，但此后出现新的错误；当前仍需复习。</p>
+                    <p className="mt-1 text-xs">
+                      已记录 {task.validationCount} 次验证
+                      {task.validatedAt ? ` · 上次通过：${new Date(task.validatedAt).toLocaleString('zh-CN')}` : ''}
+                    </p>
                   </div>
                 ) : null}
               </article>

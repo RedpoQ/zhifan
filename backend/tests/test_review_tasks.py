@@ -153,6 +153,77 @@ def test_list_backfills_existing_weakness_once_and_detail_reads_it(db: Path) -> 
     assert detail.question_stem == "什么是核心概念？"
 
 
+def test_list_places_awaiting_validation_before_validated(db: Path) -> None:
+    document_id, first_weakness_id = _seed_chain(db)
+    first_task = get_or_create_review_task(first_weakness_id, db_path=db)
+    assert first_task is not None
+
+    with database.get_connection(db) as conn:
+        insert_question(
+            conn,
+            id="question-awaiting",
+            learning_unit_id="lu-1",
+            type="concept_recall",
+            stem="什么是待验证概念？",
+            answer="标准答案",
+            explanation="解释",
+            source_refs_json="[]",
+            difficulty=None,
+            created_at="2026-07-21T09:00:00+00:00",
+        )
+        insert_answer_attempt(
+            conn,
+            id="attempt-awaiting",
+            question_id="question-awaiting",
+            user_answer="错误答案",
+            result="wrong",
+            missing_points_json='["缺少定义"]',
+            error_reason="没有说明定义",
+            source_refs_json="[]",
+            created_at="2026-07-21T09:00:00+00:00",
+        )
+        insert_weakness_item(
+            conn,
+            id="weakness-awaiting",
+            document_id=document_id,
+            learning_unit_id="lu-1",
+            question_id="question-awaiting",
+            attempt_id="attempt-awaiting",
+            concept="待验证概念",
+            missing_point="缺少定义",
+            error_reason="没有说明定义",
+            source_refs_json="[]",
+            review_status="awaiting_validation",
+            created_at="2026-07-21T09:00:00+00:00",
+            updated_at="2026-07-21T09:00:00+00:00",
+        )
+        conn.commit()
+
+    awaiting_task = get_or_create_review_task("weakness-awaiting", db_path=db)
+    assert awaiting_task is not None
+    with database.get_connection(db) as conn:
+        conn.execute(
+            """
+            UPDATE review_tasks
+            SET status = 'validated', created_at = '2026-07-21T10:00:00+00:00'
+            WHERE id = ?;
+            """,
+            (first_task.id,),
+        )
+        conn.execute(
+            """
+            UPDATE review_tasks
+            SET status = 'awaiting_validation', created_at = '2026-07-21T09:00:00+00:00'
+            WHERE id = ?;
+            """,
+            (awaiting_task.id,),
+        )
+        conn.commit()
+
+    listed = list_review_tasks_for_document(document_id, db_path=db)
+    assert [item.id for item in listed] == [awaiting_task.id, first_task.id]
+
+
 def test_state_machine_and_idempotent_repeats(db: Path) -> None:
     _, weakness_id = _seed_chain(db)
     task = get_or_create_review_task(weakness_id, db_path=db)

@@ -3,12 +3,13 @@ from __future__ import annotations
 from concurrent.futures import ThreadPoolExecutor
 from datetime import UTC, datetime
 from pathlib import Path
+from threading import Event
 
 import pytest
 from fastapi.testclient import TestClient
 
 from app.main import app
-from app.services import review_validation_service
+from app.services import answer_service, review_validation_service
 from app.services.review_task_service import (
     complete_review_task_action,
     get_or_create_review_task,
@@ -419,6 +420,49 @@ def test_regular_wrong_answer_reopens_a_validated_task() -> None:
     assert client.post(f"/api/review-tasks/{task_id}/start").status_code == 200
 
 
+def test_regular_unknown_answer_reopens_an_existing_validated_task() -> None:
+    task_id, question_id, weakness_id, _ = _seed_awaiting_task(
+        suffix="unknown-reopen-after-validated"
+    )
+    validated = client.post(
+        f"/api/review-tasks/{task_id}/validate",
+        json={
+            "answer": "核心概念包含完整定义和适用条件",
+            "idempotencyKey": "validated-before-unknown-001",
+        },
+    )
+    assert validated.status_code == 200
+    assert validated.json()["taskStatus"] == "validated"
+
+    regular_unknown = client.post(
+        f"/api/questions/{question_id}/answer",
+        json={
+            "answer": "nonempty transport value",
+            "answerPayload": {"text": ""},
+        },
+    )
+
+    assert regular_unknown.status_code == 200
+    assert regular_unknown.json()["result"] == "unknown"
+    new_attempt_id = regular_unknown.json()["attemptId"]
+    with database.get_connection(database.get_default_database_path()) as conn:
+        task = conn.execute(
+            "SELECT * FROM review_tasks WHERE id = ?",
+            (task_id,),
+        ).fetchone()
+        weakness = conn.execute(
+            "SELECT * FROM weakness_items WHERE id = ?",
+            (weakness_id,),
+        ).fetchone()
+
+    assert task is not None and weakness is not None
+    assert task["status"] == "pending"
+    assert task["source_attempt_id"] == new_attempt_id
+    assert weakness["attempt_id"] == new_attempt_id
+    assert weakness["review_status"] == "pending"
+    assert client.post(f"/api/review-tasks/{task_id}/start").status_code == 200
+
+
 def test_unknown_validation_updates_current_error_evidence() -> None:
     task_id, question_id, weakness_id, original_attempt_id = _seed_awaiting_task(
         suffix="unknown"
@@ -596,3 +640,75 @@ def test_two_fast_identical_submissions_create_one_attempt() -> None:
             (question_id,),
         ).fetchone()["count"]
     assert attempt_count == 2  # original error + one validation attempt
+
+
+def test_regular_answer_reserves_write_before_replay_reads(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    task_id, question_id, _, _ = _seed_awaiting_task(suffix="answer-replay-lock")
+    validation_request = {
+        "answer": "核心概念包含完整定义和适用条件",
+        "idempotencyKey": "answer-replay-lock-001",
+    }
+    validated = client.post(
+        f"/api/review-tasks/{task_id}/validate",
+        json=validation_request,
+    )
+    assert validated.status_code == 200
+
+    regular_read = Event()
+    release_regular = Event()
+    replay_read = Event()
+    release_replay = Event()
+    original_get_question = answer_service.get_question
+    original_get_by_key = review_validation_service.get_review_validation_attempt_by_key
+
+    def paused_get_question(conn: object, requested_id: str):
+        row = original_get_question(conn, requested_id)
+        if requested_id == question_id:
+            regular_read.set()
+            assert release_regular.wait(5)
+        return row
+
+    def paused_get_by_key(*args: object, **kwargs: object):
+        replay_read.set()
+        assert release_replay.wait(5)
+        return original_get_by_key(*args, **kwargs)
+
+    monkeypatch.setattr(answer_service, "get_question", paused_get_question)
+    monkeypatch.setattr(
+        review_validation_service,
+        "get_review_validation_attempt_by_key",
+        paused_get_by_key,
+    )
+
+    with ThreadPoolExecutor(max_workers=2) as executor:
+        regular_future = executor.submit(
+            answer_service.submit_answer,
+            question_id,
+            "新的普通错误答案",
+            db_path=database.get_default_database_path(),
+        )
+        assert regular_read.wait(5)
+        replay_future = executor.submit(
+            submit_review_validation,
+            task_id,
+            answer=validation_request["answer"],
+            answer_payload=None,
+            idempotency_key=validation_request["idempotencyKey"],
+            db_path=database.get_default_database_path(),
+        )
+
+        replay_reached_before_regular_commit = replay_read.wait(0.2)
+        release_regular.set()
+        regular_result = regular_future.result(timeout=5)
+        assert replay_read.wait(5)
+        release_replay.set()
+        replay_result = replay_future.result(timeout=5)
+
+    assert replay_reached_before_regular_commit is False
+    assert regular_result is not None and regular_result.result == "wrong"
+    assert replay_result is not None and replay_result.replayed is True
+    persisted = client.get(f"/api/review-tasks/{task_id}")
+    assert persisted.status_code == 200
+    assert persisted.json()["status"] == "pending"

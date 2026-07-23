@@ -29,7 +29,8 @@ ReviewTask V1 只支持 `review_learning_unit`。状态只允许
 `questionId`、`sourceAttemptId`、动作、状态、回看原因、学习单元标题、原文依据和三个时间字段。
 读取列表会为历史 WeaknessItem 幂等补建任务；数据库唯一约束保证一个 WeaknessItem 只有一个任务。
 同一题再次产生错误/部分正确尝试时，WeaknessItem 的最新原因、出处和 `attemptId` 在同一事务内更新，
-关联 ReviewTask 的 `sourceAttemptId` 同步指向该最新证据，但不会在 V1 中自动改变任务状态或宣称掌握。
+关联 ReviewTask 的 `sourceAttemptId` 同步指向该最新证据。E1 不定义 `validated`；进入 E2 后，若任务此前
+已通过验证，新的普通失败 Attempt 会把同一个长期任务和 WeaknessItem 重开为 `pending`，同时保留验证历史。
 这些接口不读取 LLM 配置，无 API Key 时仍可使用。
 
 当前功能分支 `feat/review-validation-v1` 增加 E2 接口：
@@ -41,7 +42,8 @@ ReviewTask V1 只支持 `review_learning_unit`。状态只允许
 
 提交请求必须包含 8 到 128 字符的 `idempotencyKey`。相同任务、相同 key、相同输入重放时返回同一 Attempt 且 `replayed=true`；相同 key 用于不同输入返回 `409 IDEMPOTENCY_KEY_REUSED`；非 `awaiting_validation` 状态、已 `validated` 任务的新请求或损坏关联均返回明确 `409`，不创建半完成记录。验证链路复用现有规则判分，不生成题目、不读取 API Key、不调用 LLM。
 
-这两个接口用于公开测试阶段的 DOCX/reprocess/runtime 排障，不返回任何 API Key、token 或 secret。
+验证接口不返回任何 API Key、token 或 secret。相同 key 的重放响应描述该历史 Attempt；客户端必须在
+`replayed=true` 时核对当前 ReviewTask，不能用历史结果覆盖已经进入其他轮次的任务状态。
 
 ### `POST /api/documents/{documentId}/reprocess`
 

@@ -216,6 +216,26 @@ describe('ReviewTask queue', () => {
     expect(screen.queryByText('已掌握')).not.toBeInTheDocument()
   })
 
+  it('shows a prior successful validation as history after a new failure reopens the task', async () => {
+    vi.mocked(api.getReviewTasks).mockResolvedValue({
+      documentId: 'doc-1',
+      tasks: [{
+        ...task('pending'),
+        validationAttemptId: 'attempt-validation-correct',
+        validationCount: 2,
+        validationResult: 'correct',
+        validatedAt: '2026-07-21T00:03:00Z',
+      }],
+      total: 1,
+    })
+    renderQueue()
+
+    expect(await screen.findByText('最近一轮验证曾通过，但此后出现新的错误；当前仍需复习。')).toBeInTheDocument()
+    expect(screen.getByText(/已记录 2 次验证/)).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: '开始复习' })).toBeInTheDocument()
+    expect(screen.queryByText('本轮验证通过')).not.toBeInTheDocument()
+  })
+
   it('opens the exact awaiting task in validation mode', async () => {
     const user = userEvent.setup()
     vi.mocked(api.getReviewTasks).mockResolvedValue({
@@ -390,7 +410,7 @@ describe('ReviewTask validation view', () => {
     expect(screen.getByText(/缺少核心定义/)).toBeInTheDocument()
   })
 
-  it('does not present a replayed wrong attempt as passed from task status alone', async () => {
+  it('treats a contradictory replay response as historical instead of current', async () => {
     const user = userEvent.setup()
     vi.mocked(api.getReviewTask).mockResolvedValue(task('awaiting_validation'))
     vi.mocked(api.submitReviewValidation).mockResolvedValue({
@@ -409,8 +429,46 @@ describe('ReviewTask validation view', () => {
     await user.type(await screen.findByRole('textbox', { name: '验证答案' }), '旧轮次答案')
     await user.click(screen.getByRole('button', { name: '提交本轮验证' }))
 
-    expect(await screen.findByText('仍需复习')).toBeInTheDocument()
-    expect(screen.getByText(/旧轮次仍缺少定义/)).toBeInTheDocument()
+    expect(await screen.findByText('任务状态已进入其他轮次')).toBeInTheDocument()
+    expect(screen.getByText(/历史结果不会覆盖当前任务/)).toBeInTheDocument()
+    expect(screen.queryByText(/旧轮次仍缺少定义/)).not.toBeInTheDocument()
+    expect(screen.queryByText('本轮验证通过')).not.toBeInTheDocument()
+    expect(screen.queryByText(/本次新作答判定正确/)).not.toBeInTheDocument()
+  })
+
+  it('does not present an old correct replay as the current result after the task reopens', async () => {
+    const user = userEvent.setup()
+    const reopenedTask = {
+      ...task('pending'),
+      sourceAttemptId: 'attempt-new-wrong',
+      validationAttemptId: 'attempt-old-correct',
+      validationCount: 1,
+      validationResult: 'correct' as const,
+      validatedAt: '2026-07-21T00:03:00Z',
+    }
+    vi.mocked(api.getReviewTask)
+      .mockResolvedValueOnce(task('awaiting_validation'))
+      .mockResolvedValueOnce(reopenedTask)
+    vi.mocked(api.submitReviewValidation).mockResolvedValue({
+      reviewTaskId: 'review-1',
+      attemptId: 'attempt-old-correct',
+      result: 'correct',
+      missingPoints: [],
+      errorReason: '',
+      taskStatus: 'validated',
+      validationCount: 1,
+      validatedAt: '2026-07-21T00:03:00Z',
+      replayed: true,
+    })
+    renderReviewWorkbench()
+
+    await user.type(await screen.findByRole('textbox', { name: '验证答案' }), '旧轮次正确答案')
+    await user.click(screen.getByRole('button', { name: '提交本轮验证' }))
+
+    expect(await screen.findByText('任务状态已进入其他轮次')).toBeInTheDocument()
+    expect(screen.getByText(/历史结果不会覆盖当前任务/)).toBeInTheDocument()
+    expect(screen.getByText(/当前任务仍需复习/)).toBeInTheDocument()
+    expect(screen.queryByText('本轮验证通过')).not.toBeInTheDocument()
     expect(screen.queryByText(/本次新作答判定正确/)).not.toBeInTheDocument()
   })
 

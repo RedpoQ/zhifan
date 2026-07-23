@@ -476,7 +476,8 @@ def list_review_tasks(conn: sqlite3.Connection, document_id: str) -> list[sqlite
           CASE rt.status
             WHEN 'in_progress' THEN 0
             WHEN 'pending' THEN 1
-            ELSE 2
+            WHEN 'awaiting_validation' THEN 2
+            ELSE 3
           END,
           rt.created_at DESC,
           rt.id DESC;
