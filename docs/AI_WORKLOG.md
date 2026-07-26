@@ -32,6 +32,24 @@ Scope 可组合使用：
 - `config`
 - `design`
 
+## 2026-07-26 — codex — backend/frontend/tests/docs: unified learner-safe question reads
+
+- Executor: codex
+- Scope: `backend`, `frontend`, `tests`, `docs`
+- Boundary: only the confirmed P1 answer-before-read safety contract and its E2 parity. No schema migration, Question persistence rewrite, new question type, LLM, FSRS, scheduling, RAG, OCR, provider or unrelated flow changed.
+- Behavior changed: list, generate, next-practice and validation Question reads now use the same learner-safe representation. Explanations and source references move to the successful ordinary AnswerAttempt response. Persisted evidence-tracing rows deliver as independent text with no evidence options; ordinary and E2 judges both ignore injected option/evidence/chunk keys when no text is supplied.
+- Files changed: Question read/answer services, API and E2/Question/frontend review-flow tests; `API_CONTRACT.md`, `FRONTEND_SPEC.md`, `TEST_GATE.md`, this worklog.
+- Docs updated: API, frontend and E2 gates state the shared pre-submit whitelist, text-only evidence delivery, post-submit feedback/source boundary and cross-endpoint bypass coverage.
+- Validation:
+  - focused backend Question/E2 pytest → `34 passed`, exit 0; 3 FastAPI/Starlette deprecation warnings;
+  - focused frontend review flow → `23 passed`, exit 0.
+  - full backend pytest → `431 passed`, exit 0; same 3 deprecation warnings;
+  - storage migration pytest → `8 passed`, exit 0;
+  - frontend full Vitest → `23 passed`, ESLint, TypeScript no-emit and Vite build → passed, exit 0;
+  - `git diff --check` → passed; tracked-file and diff scans found no new secret, key, token or build-artifact issue (the diff contains only a test assertion using the word `secret`);
+  - `npm audit --offline` → `0 vulnerabilities`, exit 0; online `npm audit` was not run because its external lock-metadata upload was not approved. `package-lock.json` is unchanged, so the prior online audit risk is not refreshed by this run.
+- Risks / follow-up: online dependency-audit evidence is unavailable for this run; dependency changes are deliberately outside this P1 repair scope.
+
 ## 2026-07-26 — codex — backend/frontend/tests/docs: E2 evidence-tracing validation option leak repair
 
 - Executor: codex

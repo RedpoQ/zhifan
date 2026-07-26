@@ -178,12 +178,40 @@ def test_validation_question_is_exact_and_does_not_leak_answers() -> None:
 
     assert response.status_code == 200
     body = response.json()
+    assert set(body) == {
+        "reviewTaskId",
+        "questionId",
+        "learningUnitId",
+        "type",
+        "interactionMode",
+        "stem",
+        "options",
+        "difficulty",
+    }
     assert body["questionId"] == question_id
     assert body["stem"] == "请说明核心概念"
     forbidden = {"answer", "correctAnswers", "explanation", "sourceRefs", "evaluation", "distractors"}
     assert forbidden.isdisjoint(body)
     assert "secret" not in response.text
     assert "会泄题" not in response.text
+
+    # ReviewTask identifiers can lead to the ordinary question list, but that
+    # alternate pre-answer read must expose the same learner-safe shape.
+    ordinary_read = client.get(f"/api/learning-units/{body['learningUnitId']}/questions")
+    assert ordinary_read.status_code == 200
+    ordinary_question = ordinary_read.json()["questions"][0]
+    assert ordinary_question["id"] == question_id
+    assert set(ordinary_question) == {
+        "id",
+        "learningUnitId",
+        "type",
+        "interactionMode",
+        "stem",
+        "options",
+        "difficulty",
+    }
+    assert "secret" not in ordinary_read.text
+    assert "会泄题" not in ordinary_read.text
 
 
 def test_full_e1_to_e2_api_flow_persists_without_api_key(
@@ -669,6 +697,51 @@ def test_evidence_validation_requires_independent_text_without_option_hints() ->
     assert submitted.status_code == 200
     assert submitted.json()["result"] == "correct"
     assert submitted.json()["taskStatus"] == "validated"
+
+
+def test_evidence_validation_treats_structured_key_injection_as_unanswered() -> None:
+    task_id, question_id, _, _ = _seed_awaiting_task(suffix="evidence-injection")
+    correct_evidence = "主动回忆要求学习者先尝试提取知识，再根据反馈修正理解"
+    with database.get_connection(database.get_default_database_path()) as conn:
+        conn.execute(
+            """
+            UPDATE questions
+            SET type = 'evidence_tracing',
+                interaction_mode = 'evidence_tracing',
+                options_json = ?,
+                correct_answers_json = '["A"]',
+                answer = 'A'
+            WHERE id = ?;
+            """,
+            (
+                '[{"key":"A","text":"主动回忆要求学习者先尝试提取知识，再根据反馈修正理解"},'
+                '{"key":"B","text":"干扰依据"}]',
+                question_id,
+            ),
+        )
+        conn.commit()
+
+    empty = client.post(
+        f"/api/review-tasks/{task_id}/validate",
+        json={"idempotencyKey": "evidence-empty-001"},
+    )
+    assert empty.status_code == 422
+
+    injected = client.post(
+        f"/api/review-tasks/{task_id}/validate",
+        json={
+            "answerPayload": {
+                "selectedEvidenceKeys": ["A"],
+                "selectedOptionKeys": ["A"],
+                "selectedChunkIds": ["chunk-1"],
+            },
+            "idempotencyKey": "evidence-injection-001",
+        },
+    )
+    assert injected.status_code == 200
+    assert injected.json()["result"] == "unknown"
+    assert injected.json()["taskStatus"] == "pending"
+    assert correct_evidence
 
 
 def test_illegal_state_broken_association_and_idempotency_conflict() -> None:

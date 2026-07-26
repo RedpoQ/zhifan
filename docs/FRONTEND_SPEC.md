@@ -6,6 +6,8 @@
 
 ## 0. 当前 E2 PR candidate 补充
 
+- 普通训练与 E2 都只消费 learner-safe Question 字段；提交前不渲染反馈、解析或题目来源，`POST answer` 成功后才显示其解释与 `sourceRefs`；
+- `evidence_tracing` 即使持久化为该题型，也按 `interactionMode: text` 渲染独立文本输入，不渲染证据选项或键选择交互；
 - `awaiting_validation` 任务卡显示“开始验证”和“需要重新回答相关问题，以确认本轮复习效果”；
 - 验证入口保留 `reviewTaskId`，只加载任务精确关联的原始 Question，不调用普通题目生成接口；
 - 验证提交前不显示答案、解释、判分 rubric 或原文依据；依据追溯题在验证时改为独立文本作答，不回显会从选项文案推导正确项的依据选项；

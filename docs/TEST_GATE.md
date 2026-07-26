@@ -114,8 +114,10 @@ python -m pytest
 - AnswerAttempt、验证历史、WeaknessItem 与 ReviewTask 在同一事务提交或回滚；
 - 相同幂等键重放不增加 Attempt/次数，不同输入复用 key 返回冲突；
 - 已完成验证请求的旧幂等键重放不能逆转当前任务；`validated` 后出现新的普通失败 Attempt 时必须重开为 `pending`；
-- 验证题响应不包含答案、解释、判分 rubric 或原文依据；依据追溯验证不得返回可从文案推导正确项的选项，且独立文本作答仍由原题正确依据判分；
+- 列表、生成、下一题与验证题读取均只返回 learner-safe Question 字段；从 ReviewTask 的 `questionId` / `learningUnitId` 绕到普通读取也不能获得敏感字段；
+- 验证题响应不包含答案、解释、判分 rubric 或原文依据；普通训练与验证的依据追溯题均不得返回证据选项，必须独立文本作答；空答案或结构化键注入不得因为历史正确键被判正确，正确文本仍由持久化证据判分；
 - 前端失败保留输入，刷新从后端恢复 `validated` 或错误后的 `pending`；
+- 前端必须验证：提交前无反馈/来源，依据追溯为文本输入，提交后才显示反馈与来源，验证模式不读取普通题目；
 - 无 API Key 可完成全流程，且未调用 LLM 或题目生成；
 - 资料重处理先清理验证关联，再按既有安全顺序清理 ReviewTask 和 AnswerAttempt。
 

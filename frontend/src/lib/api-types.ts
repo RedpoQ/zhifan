@@ -223,13 +223,7 @@ export type QuestionResponse = {
   type: string
   interactionMode: QuestionInteractionMode
   stem: string
-  answer: string
-  explanation: string
   options: QuestionOption[]
-  correctAnswers: string[]
-  distractors: string[]
-  evaluation: QuestionEvaluation
-  sourceRefs: QuestionSourceRef[]
   difficulty: string | null
 }
 
@@ -270,6 +264,8 @@ export type AnswerSubmitResponse = {
   errorReason: string
   weaknessItemId: string | null
   evaluation: AnswerEvaluation
+  explanation: string
+  sourceRefs: QuestionSourceRef[]
 }
 
 export type NextPracticeQuestionResponse = {

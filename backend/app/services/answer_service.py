@@ -169,6 +169,12 @@ def _selected_answers_from_payload(
 def _payload_to_user_answer(answer_payload: dict[str, Any], fallback_answer: str, interaction_mode: str) -> str:
     if isinstance(answer_payload.get("text"), str):
         return str(answer_payload["text"]).strip()
+    # Evidence tracing is delivered as an independent-text question.  Never
+    # turn submitted option/chunk keys back into an answer: legacy evidence
+    # rows often use "A" as their correct key, so doing so would make a
+    # client-side key injection look like a correct response.
+    if interaction_mode == "evidence_tracing":
+        return fallback_answer.strip()
     selected = _selected_answers_from_payload(answer_payload, interaction_mode)
     if selected:
         return ",".join(selected)
@@ -180,7 +186,6 @@ def _judge_structured_answer(
     user_answer: str,
     answer_payload: dict[str, Any],
     question_row: Any,
-    validation_evidence_text: bool = False,
 ) -> JudgmentResult:
     interaction_mode = str(question_row["interaction_mode"] or "text")
     standard_answer = str(question_row["answer"] or "")
@@ -188,7 +193,10 @@ def _judge_structured_answer(
         _json_loads(question_row["correct_answers_json"], [])
     )
 
-    if validation_evidence_text and interaction_mode == "evidence_tracing":
+    if interaction_mode == "evidence_tracing":
+        # Both ordinary practice and review validation use this same learner
+        # boundary.  The persisted options remain available only to derive the
+        # expected evidence text for server-side judging.
         options = _json_loads(question_row["options_json"], [])
         expected_evidence = [
             str(option.get("text") or "").strip()
@@ -267,7 +275,6 @@ def submit_answer_in_connection(
     timestamp: str | None = None,
     attempt_id: str | None = None,
     sync_weakness: bool = True,
-    validation_evidence_text: bool = False,
 ) -> AnswerResult | None:
     """Create an AnswerAttempt using an existing caller-owned transaction.
 
@@ -287,7 +294,6 @@ def submit_answer_in_connection(
         user_answer=normalized_user_answer,
         answer_payload=payload,
         question_row=question_row,
-        validation_evidence_text=validation_evidence_text,
     )
 
     resolved_timestamp = timestamp or datetime.now(UTC).isoformat(timespec="seconds")

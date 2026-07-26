@@ -16,6 +16,16 @@ from app.storage.repositories import insert_question
 
 client = TestClient(app)
 
+LEARNER_QUESTION_FIELDS = {
+    "id",
+    "learningUnitId",
+    "type",
+    "interactionMode",
+    "stem",
+    "options",
+    "difficulty",
+}
+
 
 @pytest.fixture(autouse=True)
 def _patch_paths(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -99,11 +109,10 @@ def test_generate_questions_success() -> None:
     assert len(body["questions"]) >= 1
 
     q = body["questions"][0]
+    assert set(q) == LEARNER_QUESTION_FIELDS
     assert q["id"]
     assert q["type"] == "judgment"
     assert q["stem"]
-    assert q["answer"]
-    assert q["explanation"]
     assert "strategy" not in body
     assert "llmStatus" not in body
     assert "source" not in body
@@ -128,24 +137,77 @@ def test_get_questions_after_generate() -> None:
     assert body["questions"][0]["type"] == "judgment"
 
 
-def test_evidence_tracing_accepts_real_chunk_ids_and_maps_them_to_option_keys() -> None:
+def test_all_practice_question_reads_use_the_learner_safe_whitelist() -> None:
+    unit_id = _seed_with_units("doc-q-safe-reads")
+    generated = client.post(f"/api/learning-units/{unit_id}/generate-questions")
+    listed = client.get(f"/api/learning-units/{unit_id}/questions")
+    next_question = client.get(f"/api/learning-units/{unit_id}/practice/next")
+
+    assert generated.status_code == listed.status_code == next_question.status_code == 200
+    for question in generated.json()["questions"] + listed.json()["questions"]:
+        assert set(question) == LEARNER_QUESTION_FIELDS
+    assert set(next_question.json()["question"]) == LEARNER_QUESTION_FIELDS
+    serialized = "\n".join(
+        [generated.text, listed.text, next_question.text]
+    )
+    for forbidden in ("answer", "correctAnswers", "distractors", "explanation", "evaluation", "sourceRefs"):
+        assert f'"{forbidden}"' not in serialized
+
+
+def test_evidence_tracing_requires_independent_text_and_returns_feedback_only_after_submit() -> None:
     unit_id = _seed_with_units("doc-q-evidence-answer")
-    generate_response = client.post(f"/api/learning-units/{unit_id}/generate-questions")
-    assert generate_response.status_code == 200
-    evidence_question = next(
-        question for question in generate_response.json()["questions"] if question["type"] == "evidence_tracing"
-    )
+    question_id = "question-evidence-text"
+    correct_evidence = "主动回忆要求学习者先尝试提取知识，再根据反馈修正理解"
+    timestamp = "2026-07-26T00:00:00+00:00"
+    with database.get_connection(database.get_default_database_path()) as conn:
+        insert_question(
+            conn,
+            id=question_id,
+            learning_unit_id=unit_id,
+            type="evidence_tracing",
+            interaction_mode="evidence_tracing",
+            stem="请写出支持结论的原文依据。",
+            answer="A",
+            explanation="提交后可查看的解释",
+            options_json=json.dumps([
+                {"key": "A", "text": correct_evidence},
+                {"key": "B", "text": "干扰依据"},
+            ], ensure_ascii=False),
+            correct_answers_json='["A"]',
+            source_refs_json='[{"page":1,"excerpt":"提交后可查看的原文","chunkId":"chunk-safe"}]',
+            difficulty="L3",
+            created_at=timestamp,
+        )
+        conn.commit()
 
-    response = client.post(
-        f"/api/questions/{evidence_question['id']}/answer",
-        json={"answerPayload": {"selectedChunkIds": ["doc-q-evidence-answer-chunk-0001"]}},
-    )
+    pre_submit = client.get(f"/api/learning-units/{unit_id}/questions")
+    evidence_question = next(question for question in pre_submit.json()["questions"] if question["id"] == question_id)
+    assert set(evidence_question) == LEARNER_QUESTION_FIELDS
+    assert evidence_question["interactionMode"] == "text"
+    assert evidence_question["options"] == []
+    assert correct_evidence not in pre_submit.text
+    assert "提交后可查看" not in pre_submit.text
 
-    assert response.status_code == 200
-    body = response.json()
+    empty = client.post(f"/api/questions/{question_id}/answer", json={})
+    assert empty.status_code == 422
+
+    injected = client.post(
+        f"/api/questions/{question_id}/answer",
+        json={"answerPayload": {"selectedEvidenceKeys": ["A"], "selectedOptionKeys": ["A"]}},
+    )
+    assert injected.status_code == 200
+    assert injected.json()["result"] == "unknown"
+
+    submitted = client.post(
+        f"/api/questions/{question_id}/answer",
+        json={"answer": correct_evidence, "answerPayload": {"text": correct_evidence}},
+    )
+    assert submitted.status_code == 200
+    body = submitted.json()
     assert body["result"] == "correct"
-    assert body["evaluation"]["interactionMode"] == "evidence_tracing"
-    assert body["evaluation"]["matchedAnswers"] == ["A"]
+    assert body["evaluation"]["interactionMode"] == "text"
+    assert body["explanation"] == "提交后可查看的解释"
+    assert body["sourceRefs"] == [{"page": 1, "excerpt": "提交后可查看的原文", "chunkId": "chunk-safe"}]
 
 
 def test_generate_questions_uses_llm_candidates_when_available(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -191,21 +253,7 @@ def test_generate_questions_uses_llm_candidates_when_available(monkeypatch: pyte
     assert body["learningUnitId"] == unit_id
     assert body["generated"] == 2
     assert len(body["questions"]) == 2
-    assert set(body["questions"][0].keys()) == {
-        "id",
-        "learningUnitId",
-        "type",
-        "interactionMode",
-        "stem",
-        "answer",
-        "explanation",
-        "options",
-        "correctAnswers",
-        "distractors",
-        "evaluation",
-        "sourceRefs",
-        "difficulty",
-    }
+    assert set(body["questions"][0].keys()) == LEARNER_QUESTION_FIELDS
     assert "strategy" not in body
     assert "llmStatus" not in body
     assert body["questions"][0]["type"] == "judgment"

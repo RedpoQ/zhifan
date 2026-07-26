@@ -38,7 +38,11 @@ ReviewTask V1 只支持 `review_learning_unit`。状态只允许
 - `GET /api/review-tasks/{reviewTaskId}/validation-question`
 - `POST /api/review-tasks/{reviewTaskId}/validate`
 
-验证题接口只允许 `awaiting_validation`，且只返回精确关联 Question 的题干、题型、交互模式、选项和难度；不返回 `answer`、`correctAnswers`、`explanation`、`evaluation`、`sourceRefs` 或其他提交前泄题字段。提交接口创建新的 AnswerAttempt，并在同一 SQLite 事务中写入验证历史、更新 WeaknessItem 复习状态和 ReviewTask：正确进入 `validated`，其他结果回到 `pending`。`validated` 只表示本轮验证通过。
+所有答题前的 Question 读取（列表、生成结果、下一题与 E2 验证题）都使用 learner-safe 表示：只包含身份/所属单元、题型、面向学习者的交互方式、题干、中性选项和难度。不得返回 `answer`、`correctAnswers`、`distractors`、`explanation`、`evaluation`、`sourceRefs` 或可据此推导正确项的内容。`POST /api/questions/{questionId}/answer` 创建 Attempt 成功后才返回 `explanation` 与 `sourceRefs`，供反馈阶段显示。
+
+持久化的 `Question.type` 与 `interaction_mode` 保持历史兼容；但 `evidence_tracing` 的 learner delivery mode 固定为 `text`，且不返回证据选项。普通训练和 E2 都以服务端持久化的正确证据文本判分，提交 `selectedEvidenceKeys`、`selectedOptionKeys` 或 `selectedChunkIds` 而没有独立文本按未作答处理，不能因历史正确键（例如 `A`）被判正确。
+
+验证题接口只允许 `awaiting_validation`，且只返回精确关联 Question 的 learner-safe 题干、题型、交互模式、选项和难度；不返回 `answer`、`correctAnswers`、`explanation`、`evaluation`、`sourceRefs` 或其他提交前泄题字段。提交接口创建新的 AnswerAttempt，并在同一 SQLite 事务中写入验证历史、更新 WeaknessItem 复习状态和 ReviewTask：正确进入 `validated`，其他结果回到 `pending`。`validated` 只表示本轮验证通过。
 
 提交请求必须包含 8 到 128 字符的 `idempotencyKey`。相同任务、相同 key、相同输入重放时返回同一 Attempt 且 `replayed=true`；相同 key 用于不同输入返回 `409 IDEMPOTENCY_KEY_REUSED`；非 `awaiting_validation` 状态、已 `validated` 任务的新请求或损坏关联均返回明确 `409`，不创建半完成记录。验证链路复用现有规则判分，不生成题目、不读取 API Key、不调用 LLM。
 

@@ -118,6 +118,19 @@ function renderReviewWorkbench() {
   )
 }
 
+function renderPracticeWorkbench() {
+  return render(
+    <MemoryRouter initialEntries={[{
+      pathname: '/study/doc-1',
+      state: { unitId: unit.id },
+    }]}>
+      <Routes>
+        <Route path="/study/:documentId" element={<StudyWorkbenchPage />} />
+      </Routes>
+    </MemoryRouter>,
+  )
+}
+
 function renderWeaknessDetail() {
   return render(
     <MemoryRouter initialEntries={['/weakness/detail/weakness-1']}>
@@ -563,5 +576,69 @@ describe('ReviewTask validation view', () => {
     expect(await screen.findByText('已从本地数据库恢复验证结果')).toBeInTheDocument()
     expect(screen.getByText('仍需复习')).toBeInTheDocument()
     expect(screen.getByText(/重新开始下一轮复习/)).toBeInTheDocument()
+  })
+})
+
+describe('Practice safe-read view', () => {
+  it('uses independent text for evidence tracing and only renders feedback/source after submit', async () => {
+    const user = userEvent.setup()
+    vi.mocked(api.getQuestions).mockResolvedValue({
+      learningUnitId: unit.id,
+      questions: [{
+        id: 'question-evidence-1',
+        learningUnitId: unit.id,
+        type: 'evidence_tracing',
+        interactionMode: 'text',
+        stem: '请独立写出支持结论的依据。',
+        options: [],
+        difficulty: 'L3',
+      }],
+      total: 1,
+    })
+    vi.mocked(api.getNextPracticeQuestion).mockResolvedValue({
+      learningUnitId: unit.id,
+      question: {
+        id: 'question-evidence-1',
+        learningUnitId: unit.id,
+        type: 'evidence_tracing',
+        interactionMode: 'text',
+        stem: '请独立写出支持结论的依据。',
+        options: [],
+        difficulty: 'L3',
+      },
+      selectionReason: 'unseen',
+      answeredCount: 0,
+      total: 1,
+    })
+    vi.mocked(api.submitAnswer).mockResolvedValue({
+      attemptId: 'attempt-evidence-1',
+      result: 'correct',
+      missingPoints: [],
+      errorReason: '',
+      weaknessItemId: null,
+      evaluation: { interactionMode: 'text' },
+      explanation: '仅在提交后显示的解释',
+      sourceRefs: [{ page: 1, excerpt: 'source evidence only after submit', chunkId: 'chunk-evidence-1' }],
+    })
+
+    renderPracticeWorkbench()
+
+    const input = await screen.findByRole('textbox')
+    expect(input).toBeInTheDocument()
+    expect(screen.queryByText('仅在提交后显示的解释')).not.toBeInTheDocument()
+    expect(screen.queryByText('source evidence only after submit')).not.toBeInTheDocument()
+    expect(screen.queryByText('本题依据')).not.toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: /依据 A/ })).not.toBeInTheDocument()
+
+    await user.type(input, '主动回忆需要独立作答')
+    await user.click(screen.getByRole('button', { name: '提交答案' }))
+
+    await waitFor(() => expect(api.submitAnswer).toHaveBeenCalledWith(
+      'question-evidence-1',
+      '主动回忆需要独立作答',
+      { text: '主动回忆需要独立作答' },
+    ))
+    expect(await screen.findByText('仅在提交后显示的解释')).toBeInTheDocument()
+    expect(screen.getByText('本题依据')).toBeInTheDocument()
   })
 })

@@ -95,9 +95,9 @@ const FEEDBACK_TONE: Record<AnswerSubmitResponse['result'], FeedbackTone> = {
   },
 }
 
-function buildFeedbackNotes(result: AnswerSubmitResponse, question: QuestionResponse | null): string[] {
+function buildFeedbackNotes(result: AnswerSubmitResponse): string[] {
   const notes = [FEEDBACK_TONE[result.result].summary]
-  const explanation = question?.explanation?.trim()
+  const explanation = result.explanation.trim()
   const errorReason = result.errorReason.trim()
 
   if (explanation) {
@@ -441,8 +441,8 @@ export function StudyWorkbenchPage() {
     questionTotal > 0 ? Math.max(0, Math.min(100, Math.round((currentQuestionNumber / questionTotal) * 100))) : 0
   const sourceRefs = submittedWeakness?.sourceRefs.length
     ? submittedWeakness.sourceRefs
-    : currentQuestion?.sourceRefs ?? []
-  const hintText = currentQuestion?.explanation?.trim() ?? ''
+    : submissionResult?.sourceRefs ?? []
+  const hintText = submissionResult?.explanation.trim() ?? ''
 
   const workbenchState: WorkbenchViewState = useMemo(() => {
     if (docLoading || unitsLoading || hasCompletedRound) return hasCompletedRound ? 'completed' : 'loading'
@@ -582,8 +582,9 @@ export function StudyWorkbenchPage() {
       errorReason: '',
       weaknessItemId: null,
       evaluation: {},
+      explanation: '',
+      sourceRefs: [],
     },
-    currentQuestion,
   )
 
   if (docLoading || (documentId && document !== null && document.id !== documentId)) {
@@ -1401,12 +1402,6 @@ function validationQuestionModel(question: ReviewValidationQuestion): QuestionRe
   return {
     ...question,
     id: question.questionId,
-    answer: '',
-    explanation: '',
-    correctAnswers: [],
-    distractors: [],
-    evaluation: {},
-    sourceRefs: [],
   }
 }
 

@@ -225,9 +225,6 @@ def submit_review_validation(
                 answer_payload=payload,
                 timestamp=timestamp,
                 sync_weakness=False,
-                validation_evidence_text=(
-                    str(question["interaction_mode"] or "") == "evidence_tracing"
-                ),
             )
             if result is None:
                 raise ReviewValidationAssociationError(

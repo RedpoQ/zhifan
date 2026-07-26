@@ -659,32 +659,28 @@ class QuestionOptionItem(BaseModel):
     text: str
 
 
-class QuestionItem(BaseModel):
+class LearnerQuestionItem(BaseModel):
+    """Question data that is safe to read before the learner submits an answer."""
+
     id: str
     learningUnitId: str
     type: str
     interactionMode: str
     stem: str
-    answer: str
-    explanation: str
     options: list[QuestionOptionItem]
-    correctAnswers: list[str]
-    distractors: list[str]
-    evaluation: dict[str, Any]
-    sourceRefs: list[QuestionSourceRef]
     difficulty: str | None
 
 
 class QuestionListResponse(BaseModel):
     learningUnitId: str
-    questions: list[QuestionItem]
+    questions: list[LearnerQuestionItem]
     total: int
 
 
 class GenerateQuestionsResponse(BaseModel):
     learningUnitId: str
     generated: int
-    questions: list[QuestionItem]
+    questions: list[LearnerQuestionItem]
 
 
 def _safe_json_loads(value: object, fallback: Any) -> Any:
@@ -696,31 +692,33 @@ def _safe_json_loads(value: object, fallback: Any) -> Any:
         return fallback
 
 
-def _build_question_item(row: object) -> QuestionItem:
+def _question_source_refs(row: object) -> list[QuestionSourceRef]:
     sr_json = row["source_refs_json"]
+    return [
+        QuestionSourceRef(page=sr["page"], excerpt=sr["excerpt"], chunkId=sr["chunkId"])
+        for sr in _safe_json_loads(sr_json, [])
+        if isinstance(sr, dict)
+    ]
+
+
+def _build_learner_question_item(row: object) -> LearnerQuestionItem:
+    interaction_mode = row["interaction_mode"] or "text"
     options = _safe_json_loads(row["options_json"], [])
-    return QuestionItem(
+    # Evidence-tracing options are themselves the source evidence. Returning
+    # them before submission can reveal the correct answer, so this mode uses
+    # the same independent-text boundary as review validation.
+    safe_options = [] if interaction_mode == "evidence_tracing" else options
+    return LearnerQuestionItem(
         id=row["id"],
         learningUnitId=row["learning_unit_id"],
         type=normalize_question_type(row["type"]),
-        interactionMode=row["interaction_mode"] or "text",
+        interactionMode="text" if interaction_mode == "evidence_tracing" else interaction_mode,
         stem=row["stem"],
-        answer=row["answer"],
-        explanation=row["explanation"] or "",
         options=[
             QuestionOptionItem(key=str(option.get("key") or ""), text=str(option.get("text") or ""))
-            for option in options
+            for option in safe_options
             if isinstance(option, dict)
         ],
-        correctAnswers=[str(item) for item in _safe_json_loads(row["correct_answers_json"], [])],
-        distractors=[str(item) for item in _safe_json_loads(row["distractors_json"], [])],
-        evaluation=_safe_json_loads(row["evaluation_json"], {}),
-        sourceRefs=[
-            QuestionSourceRef(page=sr["page"], excerpt=sr["excerpt"], chunkId=sr["chunkId"])
-            for sr in json.loads(sr_json)
-        ]
-        if sr_json
-        else [],
         difficulty=row["difficulty"],
     )
 
@@ -742,7 +740,7 @@ def get_questions(learning_unit_id: str) -> QuestionListResponse:
 
     questions = []
     for row in rows:
-        questions.append(_build_question_item(row))
+        questions.append(_build_learner_question_item(row))
 
     return QuestionListResponse(
         learningUnitId=learning_unit_id,
@@ -771,7 +769,7 @@ def generate_questions(learning_unit_id: str) -> GenerateQuestionsResponse:
         if existing_rows:
             questions = []
             for row in existing_rows:
-                questions.append(_build_question_item(row))
+                questions.append(_build_learner_question_item(row))
 
             return GenerateQuestionsResponse(
                 learningUnitId=learning_unit_id,
@@ -800,7 +798,7 @@ def generate_questions(learning_unit_id: str) -> GenerateQuestionsResponse:
 
     questions = []
     for row in rows:
-        questions.append(_build_question_item(row))
+        questions.append(_build_learner_question_item(row))
 
     return GenerateQuestionsResponse(
         learningUnitId=learning_unit_id,
@@ -811,7 +809,7 @@ def generate_questions(learning_unit_id: str) -> GenerateQuestionsResponse:
 
 class NextPracticeQuestionResponse(BaseModel):
     learningUnitId: str
-    question: QuestionItem | None
+    question: LearnerQuestionItem | None
     selectionReason: str
     answeredCount: int
     total: int
@@ -876,7 +874,7 @@ def get_next_practice_question(learning_unit_id: str) -> NextPracticeQuestionRes
 
     return NextPracticeQuestionResponse(
         learningUnitId=learning_unit_id,
-        question=_build_question_item(selected) if selected is not None else None,
+        question=_build_learner_question_item(selected) if selected is not None else None,
         selectionReason=reason,
         answeredCount=answered_count,
         total=len(question_rows),
@@ -899,6 +897,8 @@ class AnswerResponse(BaseModel):
     errorReason: str
     weaknessItemId: str | None
     evaluation: dict[str, Any]
+    explanation: str
+    sourceRefs: list[QuestionSourceRef]
 
 
 @router.post("/questions/{question_id}/answer", response_model=AnswerResponse)
@@ -925,6 +925,14 @@ def answer_question(question_id: str, body: AnswerRequest) -> AnswerResponse:
             detail={"code": "QUESTION_NOT_FOUND", "message": "检查题不存在。"},
         )
 
+    with database.get_connection(db_path) as conn:
+        question = get_question(conn, question_id)
+    if question is None:
+        raise HTTPException(
+            status_code=404,
+            detail={"code": "QUESTION_NOT_FOUND", "message": "检查题不存在。"},
+        )
+
     return AnswerResponse(
         attemptId=result.attempt_id,
         result=result.result,
@@ -932,6 +940,8 @@ def answer_question(question_id: str, body: AnswerRequest) -> AnswerResponse:
         errorReason=result.error_reason,
         weaknessItemId=result.weakness_item_id,
         evaluation=result.evaluation,
+        explanation=question["explanation"] or "",
+        sourceRefs=_question_source_refs(question),
     )
 
 

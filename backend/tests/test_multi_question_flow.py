@@ -153,7 +153,7 @@ def test_rule_generation_creates_real_multi_question_metadata(db: Path) -> None:
     assert choice_question.evaluation["rubric"]
 
 
-def test_questions_api_returns_schema_backed_multi_question_fields() -> None:
+def test_questions_api_returns_learner_safe_multi_question_fields() -> None:
     unit_id = _seed_unit(database.get_default_database_path(), "doc-api-multi")
 
     response = client.post(f"/api/learning-units/{unit_id}/generate-questions")
@@ -169,14 +169,19 @@ def test_questions_api_returns_schema_backed_multi_question_fields() -> None:
         "application",
         "evidence_tracing",
     ]
-    first = body["questions"][0]
-    assert {
+    expected_fields = {
+        "id",
+        "learningUnitId",
+        "type",
         "interactionMode",
+        "stem",
         "options",
-        "correctAnswers",
-        "distractors",
-        "evaluation",
-    }.issubset(first.keys())
+        "difficulty",
+    }
+    assert all(set(question) == expected_fields for question in body["questions"])
+    evidence_question = next(question for question in body["questions"] if question["type"] == "evidence_tracing")
+    assert evidence_question["interactionMode"] == "text"
+    assert evidence_question["options"] == []
 
 
 def test_structured_choice_answer_records_payload_and_evaluation() -> None:
@@ -211,7 +216,7 @@ def test_structured_choice_answer_records_payload_and_evaluation() -> None:
     assert json.loads(row["evaluation_json"])["matchedAnswers"] == ["A"]
 
 
-def test_evidence_tracing_answer_uses_option_keys_payload_and_records_evaluation() -> None:
+def test_evidence_tracing_ignores_option_key_payload_and_records_unanswered_attempt() -> None:
     unit_id = _seed_unit(database.get_default_database_path(), "doc-evidence-payload")
     questions = generate_questions_for_learning_unit(
         unit_id,
@@ -228,9 +233,8 @@ def test_evidence_tracing_answer_uses_option_keys_payload_and_records_evaluation
 
     assert response.status_code == 200
     body = response.json()
-    assert body["result"] == "correct"
-    assert body["evaluation"]["matchedAnswers"] == ["A"]
-    assert body["evaluation"]["interactionMode"] == "evidence_tracing"
+    assert body["result"] == "unknown"
+    assert body["evaluation"]["interactionMode"] == "text"
 
     with database.get_connection(database.get_default_database_path()) as conn:
         row = conn.execute(
@@ -240,7 +244,7 @@ def test_evidence_tracing_answer_uses_option_keys_payload_and_records_evaluation
 
     assert row["interaction_mode"] == "evidence_tracing"
     assert json.loads(row["answer_payload_json"]) == {"selectedEvidenceKeys": ["A"]}
-    assert json.loads(row["evaluation_json"])["matchedAnswers"] == ["A"]
+    assert json.loads(row["evaluation_json"])["matchedAnswers"] == []
 
 
 def test_next_question_endpoint_uses_attempt_records_to_prioritize_unseen_then_wrong() -> None:
