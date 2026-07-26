@@ -38,9 +38,9 @@ ReviewTask V1 只支持 `review_learning_unit`。状态只允许
 - `GET /api/review-tasks/{reviewTaskId}/validation-question`
 - `POST /api/review-tasks/{reviewTaskId}/validate`
 
-所有答题前的 Question 读取（列表、生成结果、下一题与 E2 验证题）都使用 learner-safe 表示：只包含身份/所属单元、题型、面向学习者的交互方式、题干、中性选项和难度。不得返回 `answer`、`correctAnswers`、`distractors`、`explanation`、`evaluation`、`sourceRefs` 或可据此推导正确项的内容。`POST /api/questions/{questionId}/answer` 创建 Attempt 成功后才返回 `explanation` 与 `sourceRefs`，供反馈阶段显示。
+所有答题前的 Question 读取（列表、生成结果、下一题与 E2 验证题）都使用 learner-safe 表示：只包含身份/所属单元、题型、固定的 `interactionMode: text`、题干、空 `options` 和难度。不得返回 `answer`、`correctAnswers`、`distractors`、`explanation`、`evaluation`、`sourceRefs` 或可据此推导正确项的内容。`POST /api/questions/{questionId}/answer` 创建 Attempt 成功后才返回 `explanation` 与 `sourceRefs`，供反馈阶段显示。
 
-持久化的 `Question.type` 与 `interaction_mode` 保持历史兼容，但不等于可向学习者交付结构化选项。仅当 `evaluation_json.learnerSafeOptions` 记录当前规则生成器的 `rule-options-v1` 来源、中性干扰项与随机正确位置策略，并且服务端复核选项形状和文案后，判断、单选或多选才保留原交互方式和选项。旧数据、LLM 或未知来源、无标记、标记不完整、`evidence_tracing` 或任何无法证明安全的题目统一交付为 `interactionMode: text` 和空 `options`。普通训练与 E2 都在该降级路径忽略 `selectedEvidenceKeys`、`selectedOptionKeys` 和 `selectedChunkIds`；只以独立文本及服务端持久化的标准答案（必要时为正确选项文本）判分，不能因历史键（例如 `A`）被判正确。
+持久化的 `Question.type`、`interaction_mode` 与 `options` 保持历史兼容，但不等于当前可向学习者交付的交互。当前规则生成器不能证明判断、单选或多选的选项语义中性，因此没有结构化选项的放行路径；所有题型统一交付为 `interactionMode: text` 和空 `options`。普通训练与 E2 都忽略 `selectedEvidenceKeys`、`selectedOptionKeys`、`selectedChunkIds`、`judgment` 及其他非文本 payload；只以独立文本和服务端持久化的标准答案判分，必要时仅在服务端将持久化正确键转换为对应选项文本，不能因 `A` 等键被判正确。
 
 验证题接口只允许 `awaiting_validation`，且只返回精确关联 Question 的 learner-safe 题干、题型、交互模式、选项和难度；不返回 `answer`、`correctAnswers`、`explanation`、`evaluation`、`sourceRefs` 或其他提交前泄题字段。提交接口创建新的 AnswerAttempt，并在同一 SQLite 事务中写入验证历史、更新 WeaknessItem 复习状态和 ReviewTask：正确进入 `validated`，其他结果回到 `pending`。`validated` 只表示本轮验证通过。
 

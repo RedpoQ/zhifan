@@ -115,7 +115,7 @@ python -m pytest
 - 相同幂等键重放不增加 Attempt/次数，不同输入复用 key 返回冲突；
 - 已完成验证请求的旧幂等键重放不能逆转当前任务；`validated` 后出现新的普通失败 Attempt 时必须重开为 `pending`；
 - 列表、生成、下一题与验证题读取均只返回 learner-safe Question 字段；从 ReviewTask 的 `questionId` / `learningUnitId` 绕到普通读取也不能获得敏感字段；
-- 只有带当前规则生成安全标记、通过服务端选项形状与中性文案校验的判断、单选和多选可返回结构化选项并按键判分；旧数据、LLM/未知来源、无标记或不合格标记题，以及依据追溯题必须降级为文本与空选项；普通训练和验证中结构化键或 ChunkId 注入都不得判正确，独立正确文本仍可产生 Attempt 和反馈；
+- 列表、生成、下一题与验证题的所有题型都必须返回 `interactionMode: text` 和空 `options`；当前规则生成器不得被声明为可证明中性的结构化选择题来源；普通训练和验证中的 `selectedOptionKeys`、`selectedEvidenceKeys`、`selectedChunkIds`、`judgment` 或其他结构化注入都不得判正确，独立正确文本仍可产生 Attempt 和反馈；
 - 前端失败保留输入，刷新从后端恢复 `validated` 或错误后的 `pending`；
 - 前端必须验证：提交前无反馈/来源，依据追溯为文本输入，提交后才显示反馈与来源，验证模式不读取普通题目；
 - 无 API Key 可完成全流程，且未调用 LLM 或题目生成；

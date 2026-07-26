@@ -419,7 +419,7 @@ describe('ReviewTask validation view', () => {
     expect(screen.queryByRole('button', { name: /依据 A/ })).not.toBeInTheDocument()
   })
 
-  it('renders marked judgment options in the server-provided order and submits the selected value', async () => {
+  it('renders a persisted judgment as text input and submits independent text', async () => {
     const user = userEvent.setup()
     vi.mocked(api.getReviewTask).mockResolvedValue(task('awaiting_validation'))
     vi.mocked(api.getReviewValidationQuestion).mockResolvedValue({
@@ -427,25 +427,23 @@ describe('ReviewTask validation view', () => {
       questionId: 'question-safe-judgment',
       learningUnitId: 'lu-1',
       type: 'judgment',
-      interactionMode: 'judgment',
+      interactionMode: 'text',
       stem: '核心概念需要结合适用条件理解。这个说法是否正确？',
-      options: [
-        { key: 'false', text: '错误' },
-        { key: 'true', text: '正确' },
-      ],
+      options: [],
       difficulty: 'L1',
     })
     renderReviewWorkbench()
 
-    const buttons = await screen.findAllByRole('button', { name: /正确|错误/ })
-    expect(buttons.map((button) => button.textContent)).toEqual(['错误', '正确'])
-    await user.click(screen.getByRole('button', { name: '正确' }))
+    const input = await screen.findByRole('textbox', { name: '验证答案' })
+    await user.type(input, '核心概念需要结合适用条件理解')
+    expect(screen.queryByRole('button', { name: '正确' })).not.toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: '错误' })).not.toBeInTheDocument()
     await user.click(screen.getByRole('button', { name: '提交本轮验证' }))
 
     expect(api.submitReviewValidation).toHaveBeenCalledWith(
       'review-1',
-      '正确',
-      { judgment: true },
+      '核心概念需要结合适用条件理解',
+      { text: '核心概念需要结合适用条件理解' },
       expect.any(String),
     )
   })

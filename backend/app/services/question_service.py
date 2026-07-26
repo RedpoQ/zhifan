@@ -21,7 +21,6 @@ from app.services.question_llm_service import (
     LLMContextChunk,
     generate_question_candidates_with_llm,
 )
-from app.services.question_delivery import learner_safe_options_evaluation
 from app.services.question_types import normalize_question_type
 from app.storage import (
     get_connection,
@@ -636,11 +635,11 @@ def _build_rule_based_questions(
             options=_shuffled_judgment_options(),
             correct_answers=["true"],
             distractors=["false"],
-            evaluation=learner_safe_options_evaluation(_default_evaluation(
+            evaluation=_default_evaluation(
                 rubric="判断说法是否符合原文，并能说明依据。",
                 difficulty_level="L1",
                 source_refs=source_refs,
-            )),
+            ),
             difficulty="L1",
         ))
 
@@ -657,11 +656,11 @@ def _build_rule_based_questions(
         options=single_options,
         correct_answers=single_correct_answers,
         distractors=single_distractors,
-        evaluation=learner_safe_options_evaluation(_default_evaluation(
+        evaluation=_default_evaluation(
             rubric="从相近表述中识别正确概念。",
             difficulty_level="L2",
             source_refs=source_refs,
-        )),
+        ),
         difficulty="L2",
     ))
 
@@ -678,11 +677,11 @@ def _build_rule_based_questions(
         options=multiple_options,
         correct_answers=multiple_correct_answers,
         distractors=multiple_distractors,
-        evaluation=learner_safe_options_evaluation(_default_evaluation(
+        evaluation=_default_evaluation(
             rubric="同时识别多个正确特征，排除相近干扰项。",
             difficulty_level="L2",
             source_refs=source_refs,
-        )),
+        ),
         difficulty="L2",
     ))
 

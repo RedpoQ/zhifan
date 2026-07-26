@@ -21,7 +21,6 @@ from app.storage import (
     update_weakness_review_status,
     update_weakness_item,
 )
-from app.services.question_delivery import has_learner_safe_options
 
 
 @dataclass(slots=True)
@@ -42,7 +41,12 @@ class AnswerResult:
     evaluation: dict[str, Any] = field(default_factory=dict)
 
 
-def _judge_answer(user_answer: str, standard_answer: str) -> JudgmentResult:
+def _judge_answer(
+    user_answer: str,
+    standard_answer: str,
+    *,
+    short_standard_is_judgeable: bool = False,
+) -> JudgmentResult:
     """规则法判定用户答案。"""
     user = user_answer.strip()
     standard = standard_answer.strip()
@@ -55,6 +59,19 @@ def _judge_answer(user_answer: str, standard_answer: str) -> JudgmentResult:
             evaluation={"interactionMode": "text", "matchedAnswers": []},
         )
 
+    if user == standard:
+        return JudgmentResult(
+            result="correct",
+            missing_points=[],
+            error_reason="",
+            evaluation={
+                "interactionMode": "text",
+                "matchedAnswers": [standard],
+                "expectedAnswers": [standard],
+                "matchRatio": 1.0,
+            },
+        )
+
     key_phrases = [
         s.strip()
         for s in re.split(r"[，。；、\n]+", standard)
@@ -62,6 +79,18 @@ def _judge_answer(user_answer: str, standard_answer: str) -> JudgmentResult:
     ]
 
     if not key_phrases:
+        if short_standard_is_judgeable:
+            return JudgmentResult(
+                result="wrong",
+                missing_points=["答案未覆盖标准要点中的关键内容。"],
+                error_reason="答案未覆盖标准要点中的关键内容。",
+                evaluation={
+                    "interactionMode": "text",
+                    "matchedAnswers": [],
+                    "expectedAnswers": [standard],
+                    "matchRatio": 0.0,
+                },
+            )
         return JudgmentResult(
             result="unknown",
             missing_points=["标准答案过短，无法有效判定"],
@@ -123,69 +152,16 @@ def _normalize_key_list(value: object) -> list[str]:
     return []
 
 
-def _map_selected_chunk_ids_to_option_keys(
-    answer_payload: dict[str, Any],
-    question_row: Any | None,
-) -> list[str]:
-    selected_chunk_ids = _normalize_key_list(answer_payload.get("selectedChunkIds"))
-    if not selected_chunk_ids or question_row is None:
-        return selected_chunk_ids
-
-    options = _json_loads(question_row["options_json"], [])
-    if not isinstance(options, list):
-        return selected_chunk_ids
-
-    chunk_id_to_key: dict[str, str] = {}
-    for option in options:
-        if not isinstance(option, dict):
-            continue
-        chunk_id = str(option.get("chunkId") or "").strip()
-        key = str(option.get("key") or "").strip()
-        if chunk_id and key:
-            chunk_id_to_key[chunk_id] = key
-
-    mapped = [chunk_id_to_key[chunk_id] for chunk_id in selected_chunk_ids if chunk_id in chunk_id_to_key]
-    return mapped or selected_chunk_ids
-
-
-def _selected_answers_from_payload(
-    answer_payload: dict[str, Any],
-    interaction_mode: str,
-    question_row: Any | None = None,
-) -> list[str]:
-    if interaction_mode == "judgment":
-        raw_judgment = answer_payload.get("judgment")
-        if isinstance(raw_judgment, bool):
-            return ["true" if raw_judgment else "false"]
-        return _normalize_key_list(raw_judgment)
-    if interaction_mode == "evidence_tracing":
-        return (
-            _normalize_key_list(answer_payload.get("selectedEvidenceKeys"))
-            or _normalize_key_list(answer_payload.get("selectedOptionKeys"))
-            or _map_selected_chunk_ids_to_option_keys(answer_payload, question_row)
-        )
-    return _normalize_key_list(answer_payload.get("selectedOptionKeys"))
-
-
-def _payload_to_user_answer(answer_payload: dict[str, Any], fallback_answer: str, interaction_mode: str) -> str:
+def _payload_to_user_answer(answer_payload: dict[str, Any], fallback_answer: str) -> str:
     if isinstance(answer_payload.get("text"), str):
         return str(answer_payload["text"]).strip()
-    if interaction_mode == "text":
-        return fallback_answer.strip()
-    # Evidence tracing is delivered as an independent-text question.  Never
-    # turn submitted option/chunk keys back into an answer: legacy evidence
-    # rows often use "A" as their correct key, so doing so would make a
-    # client-side key injection look like a correct response.
-    if interaction_mode == "evidence_tracing":
-        return fallback_answer.strip()
-    selected = _selected_answers_from_payload(answer_payload, interaction_mode)
-    if selected:
-        return ",".join(selected)
     return fallback_answer.strip()
 
 
 def _standard_text_answer(question_row: Any, standard_answer: str, correct_answers: list[str]) -> str:
-    """Use option text, never an old option key, for text-only fallback."""
+    """Use the persisted answer, resolving it only when it is an old option key."""
+    if standard_answer.strip() not in correct_answers:
+        return standard_answer
     options = _json_loads(question_row["options_json"], [])
     if isinstance(options, list) and correct_answers:
         option_text = {
@@ -199,70 +175,30 @@ def _standard_text_answer(question_row: Any, standard_answer: str, correct_answe
     return standard_answer
 
 
-def _judge_structured_answer(
+def _judge_persisted_text_answer(
     *,
     user_answer: str,
     answer_payload: dict[str, Any],
     question_row: Any,
 ) -> JudgmentResult:
-    interaction_mode = str(question_row["interaction_mode"] or "text")
     standard_answer = str(question_row["answer"] or "")
+    interaction_mode = str(question_row["interaction_mode"] or "text")
     correct_answers = _normalize_key_list(
         _json_loads(question_row["correct_answers_json"], [])
     )
 
-    # Old rows, LLM candidates, evidence tracing, malformed metadata and any
-    # other unproven option source are text-only.  Ignore every structured
-    # key/chunk payload and judge against independent answer text.
-    if not has_learner_safe_options(question_row):
-        return _judge_answer(
-            user_answer,
-            _standard_text_answer(question_row, standard_answer, correct_answers),
-        )
-
-    if interaction_mode == "text" or (not answer_payload and not correct_answers):
-        judgment = _judge_answer(user_answer, standard_answer)
-        judgment.evaluation = {**judgment.evaluation, "interactionMode": interaction_mode}
-        return judgment
-
-    expected = correct_answers or [standard_answer]
-    selected_answers = _selected_answers_from_payload(
-        answer_payload,
-        interaction_mode,
-        question_row,
-    )
-    if not selected_answers and user_answer.strip() == standard_answer.strip():
-        selected_answers = expected
-    elif not selected_answers and user_answer:
-        selected_answers = _normalize_key_list(user_answer)
-
-    selected_set = set(selected_answers)
-    expected_set = set(expected)
-    matched = [answer for answer in selected_answers if answer in expected_set]
-    extra = [answer for answer in selected_answers if answer not in expected_set]
-    missing = [answer for answer in expected if answer not in selected_set]
-    evaluation = {
-        "interactionMode": interaction_mode,
-        "matchedAnswers": matched,
-        "expectedAnswers": expected,
-        "extraAnswers": extra,
-        "missingAnswers": missing,
-    }
-
-    if selected_set == expected_set:
-        return JudgmentResult("correct", [], "", evaluation)
-    if matched:
-        return JudgmentResult(
-            "partial",
-            [f"缺少正确选项：{answer}" for answer in missing] or ["存在多余选项"],
-            "答案部分正确，但选项不完整或包含干扰项。",
-            evaluation,
-        )
-    return JudgmentResult(
-        "wrong",
-        ["未选择正确答案"],
-        "答案未命中本题正确选项或依据。",
-        evaluation,
+    # Never map payload keys, booleans, or Chunk IDs back to persisted option
+    # data.  Those fields remain historical Attempt data only; correctness
+    # always comes from independently supplied text and the persisted answer.
+    return _judge_answer(
+        user_answer,
+        _standard_text_answer(question_row, standard_answer, correct_answers),
+        short_standard_is_judgeable=interaction_mode in {
+            "judgment",
+            "single_choice",
+            "multiple_choice",
+            "evidence_tracing",
+        },
     )
 
 
@@ -288,10 +224,8 @@ def submit_answer_in_connection(
     learning_unit_row = get_learning_unit(conn, question_row["learning_unit_id"])
 
     interaction_mode = str(question_row["interaction_mode"] or "text")
-    delivery_mode = interaction_mode if has_learner_safe_options(question_row) else "text"
-    normalized_user_answer = _payload_to_user_answer(payload, user_answer, delivery_mode)
-    standard_answer = question_row["answer"]
-    judgment = _judge_structured_answer(
+    normalized_user_answer = _payload_to_user_answer(payload, user_answer)
+    judgment = _judge_persisted_text_answer(
         user_answer=normalized_user_answer,
         answer_payload=payload,
         question_row=question_row,

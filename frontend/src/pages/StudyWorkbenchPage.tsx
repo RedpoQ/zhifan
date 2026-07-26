@@ -111,62 +111,11 @@ function buildFeedbackNotes(result: AnswerSubmitResponse): string[] {
   return Array.from(new Set(notes.filter(Boolean)))
 }
 
-function getSelectedOptionText(question: QuestionResponse, selectedKeys: string[]) {
-  const optionMap = new Map(question.options.map((option) => [option.key, option.text]))
-  return selectedKeys.map((key) => optionMap.get(key) ?? key).join('；')
-}
-
-function getQuestionHint(interactionMode: string): string {
-  switch (interactionMode) {
-    case 'single_choice':
-      return '请选择一个最符合题意的选项。'
-    case 'multiple_choice':
-      return '请选择所有符合题意的选项。'
-    case 'judgment':
-      return '请选择判断结果。'
-    case 'evidence_tracing':
-      return '请选择最能支持结论的原文依据。'
-    case 'text':
-    default:
-      return '先用自己的话回答，提交后再查看解析。'
-  }
-}
-
-function buildAnswerDisplay(
-  question: QuestionResponse,
-  answerDraft: string,
-  selectedOptionKeys: string[],
-  selectedJudgment: boolean | null,
-  selectedEvidenceKeys: string[],
-) {
-  if (question.interactionMode === 'judgment') {
-    return selectedJudgment === null ? '' : selectedJudgment ? '正确' : '错误'
-  }
-  if (question.interactionMode === 'single_choice' || question.interactionMode === 'multiple_choice') {
-    return getSelectedOptionText(question, selectedOptionKeys)
-  }
-  if (question.interactionMode === 'evidence_tracing') {
-    return getSelectedOptionText(question, selectedEvidenceKeys)
-  }
+function buildAnswerDisplay(answerDraft: string) {
   return answerDraft.trim()
 }
 
-function buildAnswerPayload(
-  question: QuestionResponse,
-  answerDraft: string,
-  selectedOptionKeys: string[],
-  selectedJudgment: boolean | null,
-  selectedEvidenceKeys: string[],
-): AnswerPayload | undefined {
-  if (question.interactionMode === 'judgment') {
-    return selectedJudgment === null ? undefined : { judgment: selectedJudgment }
-  }
-  if (question.interactionMode === 'single_choice' || question.interactionMode === 'multiple_choice') {
-    return selectedOptionKeys.length > 0 ? { selectedOptionKeys } : undefined
-  }
-  if (question.interactionMode === 'evidence_tracing') {
-    return selectedEvidenceKeys.length > 0 ? { selectedEvidenceKeys } : undefined
-  }
+function buildAnswerPayload(answerDraft: string): AnswerPayload | undefined {
   const text = answerDraft.trim()
   return text ? { text } : undefined
 }
@@ -218,9 +167,6 @@ export function StudyWorkbenchPage() {
   const [questionRetryCount, setQuestionRetryCount] = useState(0)
 
   const [answerDraft, setAnswerDraft] = useState('')
-  const [selectedOptionKeys, setSelectedOptionKeys] = useState<string[]>([])
-  const [selectedJudgment, setSelectedJudgment] = useState<boolean | null>(null)
-  const [selectedEvidenceKeys, setSelectedEvidenceKeys] = useState<string[]>([])
   const [submittedAnswer, setSubmittedAnswer] = useState('')
   const [submitLoading, setSubmitLoading] = useState(false)
   const [submitError, setSubmitError] = useState<string | null>(null)
@@ -379,9 +325,6 @@ export function StudyWorkbenchPage() {
       setQuestions([])
       setQuestionIndex(0)
       setAnswerDraft('')
-      setSelectedOptionKeys([])
-      setSelectedJudgment(null)
-      setSelectedEvidenceKeys([])
       setSubmittedAnswer('')
       setSubmissionResult(null)
       setSubmittedWeakness(null)
@@ -489,9 +432,6 @@ export function StudyWorkbenchPage() {
 
   function resetSubmissionState(nextDraft = '') {
     setAnswerDraft(nextDraft)
-    setSelectedOptionKeys([])
-    setSelectedJudgment(null)
-    setSelectedEvidenceKeys([])
     setSubmittedAnswer('')
     setSubmissionResult(null)
     setSubmittedWeakness(null)
@@ -541,38 +481,9 @@ export function StudyWorkbenchPage() {
     sourceEvidenceRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' })
   }
 
-  const answerPayload = currentQuestion
-    ? buildAnswerPayload(
-        currentQuestion,
-        answerDraft,
-        selectedOptionKeys,
-        selectedJudgment,
-        selectedEvidenceKeys,
-      )
-    : undefined
-  const answerDisplay = currentQuestion
-    ? buildAnswerDisplay(
-        currentQuestion,
-        answerDraft,
-        selectedOptionKeys,
-        selectedJudgment,
-        selectedEvidenceKeys,
-      )
-    : ''
+  const answerPayload = currentQuestion ? buildAnswerPayload(answerDraft) : undefined
+  const answerDisplay = currentQuestion ? buildAnswerDisplay(answerDraft) : ''
   const canSubmitAnswer = Boolean(answerDisplay.trim() || answerPayload)
-
-  function toggleOptionKey(key: string, multiple: boolean) {
-    setSelectedOptionKeys((current) => {
-      if (!multiple) return [key]
-      return current.includes(key)
-        ? current.filter((item) => item !== key)
-        : [...current, key]
-    })
-  }
-
-  function toggleEvidenceKey(key: string) {
-    setSelectedEvidenceKeys((current) => (current.includes(key) ? [] : [key]))
-  }
 
   const feedbackNotes = buildFeedbackNotes(
     submissionResult ?? {
@@ -928,98 +839,22 @@ export function StudyWorkbenchPage() {
                         {currentQuestion.stem}
                       </h2>
                       <p className="mb-8 text-[14px] leading-[22px] text-[#434655]">
-                        提示：{getQuestionHint(currentQuestion.interactionMode)}
+                        提示：先用自己的话回答，提交后再查看解析。
                       </p>
 
                       <div className="relative mb-8">
                         <div className="mb-3 flex items-center justify-between gap-3">
                           <h3 className="text-[18px] font-[650] leading-[26px] text-[#1a1b23]">你的回答</h3>
-                          <span className="text-[13px] text-[#6b7280]">{currentQuestion.interactionMode === 'text' ? '支持 Markdown 格式' : '选择后提交'}</span>
+                          <span className="text-[13px] text-[#6b7280]">支持 Markdown 格式</span>
                         </div>
 
-                        {currentQuestion.interactionMode === 'judgment' ? (
-                          <div className="grid gap-3 sm:grid-cols-2">
-                            {currentQuestion.options.map((option) => {
-                              const value = option.key === 'true'
-                              return (
-                              <button
-                                key={option.key}
-                                type="button"
-                                onClick={() => setSelectedJudgment(value)}
-                                className={[
-                                  'rounded-lg border p-4 text-left text-[14px] font-semibold transition-colors',
-                                  selectedJudgment === value
-                                    ? 'border-[#0037b0] bg-[#dce1ff] text-[#001551]'
-                                    : 'border-[var(--border-strong)] bg-white text-[#1a1b23] hover:bg-[#f3f2fe]',
-                                ].join(' ')}
-                              >
-                                {option.text}
-                              </button>
-                              )
-                            })}
-                          </div>
-                        ) : null}
-
-                        {(currentQuestion.interactionMode === 'single_choice' || currentQuestion.interactionMode === 'multiple_choice') ? (
-                          <div className="space-y-3">
-                            {currentQuestion.options.map((option) => {
-                              const selected = selectedOptionKeys.includes(option.key)
-                              return (
-                                <button
-                                  key={option.key}
-                                  type="button"
-                                  onClick={() => toggleOptionKey(option.key, currentQuestion.interactionMode === 'multiple_choice')}
-                                  className={[
-                                    'flex w-full items-start gap-3 rounded-lg border p-4 text-left transition-colors',
-                                    selected
-                                      ? 'border-[#0037b0] bg-[#dce1ff] text-[#001551]'
-                                      : 'border-[var(--border-strong)] bg-white text-[#1a1b23] hover:bg-[#f3f2fe]',
-                                  ].join(' ')}
-                                >
-                                  <span className="flex h-6 w-6 shrink-0 items-center justify-center rounded border border-current text-[12px] font-bold">
-                                    {option.key}
-                                  </span>
-                                  <span className="text-[14px] leading-[24px]">{option.text}</span>
-                                </button>
-                              )
-                            })}
-                          </div>
-                        ) : null}
-
-                        {currentQuestion.interactionMode === 'evidence_tracing' ? (
-                          <div className="space-y-3">
-                            {currentQuestion.options.map((option) => {
-                              const selected = selectedEvidenceKeys.includes(option.key)
-                              const displayLabel = `依据 ${option.key}`
-                              return (
-                                <button
-                                  key={option.key}
-                                  type="button"
-                                  onClick={() => toggleEvidenceKey(option.key)}
-                                  className={[
-                                    'w-full rounded-lg border p-4 text-left transition-colors',
-                                    selected
-                                      ? 'border-[#0037b0] bg-[#dce1ff] text-[#001551]'
-                                      : 'border-[var(--border-strong)] bg-white text-[#1a1b23] hover:bg-[#f3f2fe]',
-                                  ].join(' ')}
-                                >
-                                  <span className="text-[12px] font-bold text-[#0037b0]">{displayLabel}</span>
-                                  <p className="mt-2 text-[13px] leading-[24px] text-[#434655]">{option.text}</p>
-                                </button>
-                              )
-                            })}
-                          </div>
-                        ) : null}
-
-                        {currentQuestion.interactionMode === 'text' ? (
-                          <textarea
-                            id="study-answer"
-                            className="min-h-[200px] w-full rounded-lg border border-[var(--border-strong)] bg-white p-5 text-[14px] leading-[28px] text-[#1a1b23] outline-none transition-all focus:border-[#0037b0] focus:ring-2 focus:ring-[#0037b0]/20"
-                            value={answerDraft}
-                            onChange={(event) => setAnswerDraft(event.target.value)}
-                            placeholder="写下你的理解，不用担心写得好坏……"
-                          />
-                        ) : null}
+                        <textarea
+                          id="study-answer"
+                          className="min-h-[200px] w-full rounded-lg border border-[var(--border-strong)] bg-white p-5 text-[14px] leading-[28px] text-[#1a1b23] outline-none transition-all focus:border-[#0037b0] focus:ring-2 focus:ring-[#0037b0]/20"
+                          value={answerDraft}
+                          onChange={(event) => setAnswerDraft(event.target.value)}
+                          placeholder="写下你的理解，不用担心写得好坏……"
+                        />
                       </div>
 
                       {showHint ? (
@@ -1398,21 +1233,11 @@ function ReviewLearningUnitView({
   )
 }
 
-function validationQuestionModel(question: ReviewValidationQuestion): QuestionResponse {
-  return {
-    ...question,
-    id: question.questionId,
-  }
-}
-
 function ReviewValidationView({ task }: { task: ReviewTaskResponse }) {
   const [question, setQuestion] = useState<ReviewValidationQuestion | null>(null)
   const [loading, setLoading] = useState(true)
   const [loadError, setLoadError] = useState<string | null>(null)
   const [answerDraft, setAnswerDraft] = useState('')
-  const [selectedOptionKeys, setSelectedOptionKeys] = useState<string[]>([])
-  const [selectedJudgment, setSelectedJudgment] = useState<boolean | null>(null)
-  const [selectedEvidenceKeys, setSelectedEvidenceKeys] = useState<string[]>([])
   const [submitting, setSubmitting] = useState(false)
   const [submitError, setSubmitError] = useState<string | null>(null)
   const [result, setResult] = useState<ReviewValidationResponse | null>(null)
@@ -1466,39 +1291,9 @@ function ReviewValidationView({ task }: { task: ReviewTaskResponse }) {
     return <StaleValidationReplay task={staleReplayTask} />
   }
 
-  const model = validationQuestionModel(question)
-  const payload = buildAnswerPayload(
-    model,
-    answerDraft,
-    selectedOptionKeys,
-    selectedJudgment,
-    selectedEvidenceKeys,
-  )
-  const display = buildAnswerDisplay(
-    model,
-    answerDraft,
-    selectedOptionKeys,
-    selectedJudgment,
-    selectedEvidenceKeys,
-  )
+  const payload = buildAnswerPayload(answerDraft)
+  const display = buildAnswerDisplay(answerDraft)
   const canSubmit = Boolean(display.trim() || payload)
-  const selectionKeys = question.interactionMode === 'evidence_tracing'
-    ? selectedEvidenceKeys
-    : selectedOptionKeys
-
-  function toggleOption(key: string) {
-    if (question?.interactionMode === 'evidence_tracing') {
-      setSelectedEvidenceKeys((current) => current.includes(key) ? [] : [key])
-      return
-    }
-    const multiple = question?.interactionMode === 'multiple_choice'
-    setSelectedOptionKeys((current) => {
-      if (!multiple) return [key]
-      return current.includes(key)
-        ? current.filter((item) => item !== key)
-        : [...current, key]
-    })
-  }
 
   async function handleSubmit() {
     if (!canSubmit || submitting) return
@@ -1557,44 +1352,13 @@ function ReviewValidationView({ task }: { task: ReviewTaskResponse }) {
         </div>
         <h2 className="mt-5 text-xl font-semibold leading-8 text-gray-900">{question.stem}</h2>
 
-        {question.interactionMode === 'text' ? (
-          <textarea
-            aria-label="验证答案"
-            className="mt-6 min-h-36 w-full rounded-xl border border-gray-300 p-4 text-sm outline-none focus:border-indigo-500"
-            value={answerDraft}
-            onChange={(event) => setAnswerDraft(event.target.value)}
-            placeholder="请独立写下你的答案"
-          />
-        ) : question.interactionMode === 'judgment' ? (
-          <div className="mt-6 grid gap-3 sm:grid-cols-2">
-            {question.options.map((choice) => {
-              const value = choice.key === 'true'
-              return (
-              <Button
-                key={choice.key}
-                type="button"
-                variant={selectedJudgment === value ? 'default' : 'secondary'}
-                onClick={() => setSelectedJudgment(value)}
-              >
-                {choice.text}
-              </Button>
-              )
-            })}
-          </div>
-        ) : (
-          <div className="mt-6 space-y-3">
-            {question.options.map((option) => (
-              <button
-                key={option.key}
-                type="button"
-                className={`w-full rounded-xl border p-4 text-left text-sm ${selectionKeys.includes(option.key) ? 'border-indigo-500 bg-indigo-50' : 'border-gray-200 bg-white'}`}
-                onClick={() => toggleOption(option.key)}
-              >
-                <span className="mr-2 font-semibold">{option.key}</span>{option.text}
-              </button>
-            ))}
-          </div>
-        )}
+        <textarea
+          aria-label="验证答案"
+          className="mt-6 min-h-36 w-full rounded-xl border border-gray-300 p-4 text-sm outline-none focus:border-indigo-500"
+          value={answerDraft}
+          onChange={(event) => setAnswerDraft(event.target.value)}
+          placeholder="请独立写下你的答案"
+        />
 
         {submitError ? <p role="alert" className="mt-4 text-sm text-red-700">{submitError}</p> : null}
         <Button type="button" className="mt-6 w-full" disabled={!canSubmit || submitting} onClick={() => void handleSubmit()}>

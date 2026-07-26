@@ -203,12 +203,7 @@ export type QuestionOption = {
   text: string
 }
 
-export type QuestionInteractionMode =
-  | 'text'
-  | 'judgment'
-  | 'single_choice'
-  | 'multiple_choice'
-  | 'evidence_tracing'
+export type QuestionInteractionMode = 'text'
 
 export type QuestionEvaluation = {
   rubric?: string
@@ -241,9 +236,6 @@ export type GenerateQuestionsResponse = {
 
 export type AnswerPayload = {
   text?: string
-  judgment?: boolean
-  selectedOptionKeys?: string[]
-  selectedEvidenceKeys?: string[]
 }
 
 export type AnswerEvaluation = {

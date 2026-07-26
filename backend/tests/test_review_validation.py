@@ -648,7 +648,7 @@ def test_unmarked_structured_validation_downgrades_to_text_and_rejects_key_injec
     assert injected.json()["taskStatus"] == "pending"
 
 
-def test_marked_neutral_structured_validation_returns_options_and_judges_keys() -> None:
+def test_marked_structured_validation_still_requires_independent_text() -> None:
     task_id, question_id, _, _ = _seed_awaiting_task(suffix="safe-structured")
     with database.get_connection(database.get_default_database_path()) as conn:
         conn.execute(
@@ -658,7 +658,7 @@ def test_marked_neutral_structured_validation_returns_options_and_judges_keys() 
                 options_json = '[{"key":"B","text":"核心概念包含完整定义和适用条件"},{"key":"A","text":"仅按材料出现顺序整理信息"},{"key":"C","text":"不考虑概念适用的具体条件"}]',
                 correct_answers_json = '["B"]',
                 answer = '核心概念包含完整定义和适用条件',
-                evaluation_json = '{"learnerSafeOptions":{"version":"rule-options-v1","generator":"rule-v1","neutralDistractors":true,"correctPositionPolicy":"shuffled"}}'
+                evaluation_json = '{}'
             WHERE id = ?;
             """,
             (question_id,),
@@ -666,7 +666,7 @@ def test_marked_neutral_structured_validation_returns_options_and_judges_keys() 
         conn.commit()
 
     safe_question = client.get(f"/api/review-tasks/{task_id}/validation-question")
-    submitted = client.post(
+    injected = client.post(
         f"/api/review-tasks/{task_id}/validate",
         json={
             "answerPayload": {"selectedOptionKeys": ["B"]},
@@ -675,11 +675,47 @@ def test_marked_neutral_structured_validation_returns_options_and_judges_keys() 
     )
 
     assert safe_question.status_code == 200
-    assert safe_question.json()["interactionMode"] == "single_choice"
-    assert safe_question.json()["options"][0]["key"] == "B"
-    assert submitted.status_code == 200
-    assert submitted.json()["result"] == "correct"
-    assert submitted.json()["taskStatus"] == "validated"
+    assert safe_question.json()["interactionMode"] == "text"
+    assert safe_question.json()["options"] == []
+    assert injected.status_code == 200
+    assert injected.json()["result"] == "unknown"
+    assert injected.json()["taskStatus"] == "pending"
+
+
+@pytest.mark.parametrize(
+    "question_type,interaction_mode",
+    [
+        ("judgment", "judgment"),
+        ("single_choice", "single_choice"),
+        ("multiple_choice", "multiple_choice"),
+        ("evidence_tracing", "evidence_tracing"),
+        ("understanding", "text"),
+    ],
+)
+def test_validation_question_delivery_is_text_only_for_every_persisted_type(
+    question_type: str,
+    interaction_mode: str,
+) -> None:
+    task_id, question_id, _, _ = _seed_awaiting_task(suffix=f"delivery-{question_type}")
+    with database.get_connection(database.get_default_database_path()) as conn:
+        conn.execute(
+            """
+            UPDATE questions
+            SET type = ?, interaction_mode = ?,
+                options_json = '[{"key":"A","text":"持久化正确文本"},{"key":"B","text":"持久化其他文本"}]',
+                correct_answers_json = '["A"]', answer = '持久化正确文本'
+            WHERE id = ?;
+            """,
+            (question_type, interaction_mode, question_id),
+        )
+        conn.commit()
+
+    response = client.get(f"/api/review-tasks/{task_id}/validation-question")
+
+    assert response.status_code == 200
+    assert response.json()["type"] == question_type
+    assert response.json()["interactionMode"] == "text"
+    assert response.json()["options"] == []
 
 
 def test_evidence_validation_requires_independent_text_without_option_hints() -> None:

@@ -32,6 +32,26 @@ Scope 可组合使用：
 - `config`
 - `design`
 
+## 2026-07-26 — codex — backend/frontend/tests/docs: all-question text-only delivery boundary
+
+- Executor: codex
+- Scope: `backend`, `frontend`, `tests`, `docs`
+- Boundary: only the confirmed P1 semantic answer-leak repair. No schema migration; persisted `Question.type`, `interaction_mode`, option data and historical `AnswerAttempt` semantics remain unchanged. No LLM, provider, FSRS, scheduling, RAG, OCR or unrelated product work changed.
+- Finding: the prior `learnerSafeOptions` marker and shape checks did not prove that rule-generated judgment, single-choice or multiple-choice options were semantically neutral. Random position did not prevent subject-specific nouns and obvious negative distractors from disclosing the answer.
+- Fix: every pre-submit Question read now returns `interactionMode: text` and empty `options`, including list, generation results, next-practice and E2 validation. The obsolete safe-option marker and key-judging path are removed. Ordinary and E2 submission ignore option, evidence, ChunkId and boolean payload fields; only independently supplied text is judged against the persisted standard answer, with a legacy correct key resolved server-side to its stored option text when necessary. The frontend renders only text input for normal training and E2; post-submit feedback and sources are unchanged.
+- Files changed: `backend/app/services/question_delivery.py`, `question_service.py`, `answer_service.py`; focused backend tests; `frontend/src/lib/api-types.ts`, `StudyWorkbenchPage.tsx`, review-flow test; `API_CONTRACT.md`, `FRONTEND_SPEC.md`, `TEST_GATE.md`, this worklog.
+- Docs updated: API, frontend and E2 gate now state the current text-only delivery boundary and do not claim rule-generated structured options are proven neutral.
+- Validation so far:
+  - `cd backend && D:\zhifan\backend\.venv\Scripts\python.exe -m pytest tests\test_questions_api.py tests\test_multi_question_flow.py tests\test_review_validation.py -q` → `50 passed`, exit 0; 3 existing FastAPI/Starlette deprecation warnings.
+  - `cd frontend && npm test -- --run src/pages/review-flow.test.tsx` → `24 passed`, exit 0.
+  - `cd backend && D:\zhifan\backend\.venv\Scripts\python.exe -m pytest` → `440 passed`, exit 0; same 3 warnings.
+  - `cd backend && D:\zhifan\backend\.venv\Scripts\python.exe -m pytest tests\test_storage_schema.py -q` → `8 passed`, exit 0.
+  - `cd frontend && npm install` → lockfile unchanged; its online metadata reported 4 existing advisories (1 moderate, 3 high), with no dependency update attempted.
+  - `cd frontend && npm test && npm run lint && npx tsc --noEmit -p tsconfig.app.json && npm run build` → `24 passed`; lint, TypeScript and Vite build passed, exit 0.
+  - `git diff --check` → passed; final diff/security scan found no added secret, key, token or generated artifact (the only `token` match was removed code).
+  - `cd frontend && npm audit --offline` → `0 vulnerabilities`, exit 0.
+- Risks / follow-up: current persisted structured options are retained only for history and server-side legacy answer resolution. A future selection delivery mode needs a separately reviewed semantic-safety design and evidence; it is not represented as safe in this slice.
+
 ## 2026-07-26 — codex — backend/frontend/tests/docs: learner-safe options provenance repair
 
 - Executor: codex

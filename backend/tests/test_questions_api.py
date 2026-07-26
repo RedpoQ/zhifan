@@ -146,7 +146,11 @@ def test_all_practice_question_reads_use_the_learner_safe_whitelist() -> None:
     assert generated.status_code == listed.status_code == next_question.status_code == 200
     for question in generated.json()["questions"] + listed.json()["questions"]:
         assert set(question) == LEARNER_QUESTION_FIELDS
+        assert question["interactionMode"] == "text"
+        assert question["options"] == []
     assert set(next_question.json()["question"]) == LEARNER_QUESTION_FIELDS
+    assert next_question.json()["question"]["interactionMode"] == "text"
+    assert next_question.json()["question"]["options"] == []
     serialized = "\n".join(
         [generated.text, listed.text, next_question.text]
     )
