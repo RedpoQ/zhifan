@@ -21,6 +21,7 @@ from app.storage import (
     update_weakness_review_status,
     update_weakness_item,
 )
+from app.services.question_delivery import has_learner_safe_options
 
 
 @dataclass(slots=True)
@@ -169,6 +170,8 @@ def _selected_answers_from_payload(
 def _payload_to_user_answer(answer_payload: dict[str, Any], fallback_answer: str, interaction_mode: str) -> str:
     if isinstance(answer_payload.get("text"), str):
         return str(answer_payload["text"]).strip()
+    if interaction_mode == "text":
+        return fallback_answer.strip()
     # Evidence tracing is delivered as an independent-text question.  Never
     # turn submitted option/chunk keys back into an answer: legacy evidence
     # rows often use "A" as their correct key, so doing so would make a
@@ -179,6 +182,21 @@ def _payload_to_user_answer(answer_payload: dict[str, Any], fallback_answer: str
     if selected:
         return ",".join(selected)
     return fallback_answer.strip()
+
+
+def _standard_text_answer(question_row: Any, standard_answer: str, correct_answers: list[str]) -> str:
+    """Use option text, never an old option key, for text-only fallback."""
+    options = _json_loads(question_row["options_json"], [])
+    if isinstance(options, list) and correct_answers:
+        option_text = {
+            str(option.get("key") or "").strip(): str(option.get("text") or "").strip()
+            for option in options
+            if isinstance(option, dict)
+        }
+        expected = [option_text[key] for key in correct_answers if option_text.get(key)]
+        if expected:
+            return "\n".join(expected)
+    return standard_answer
 
 
 def _judge_structured_answer(
@@ -193,32 +211,14 @@ def _judge_structured_answer(
         _json_loads(question_row["correct_answers_json"], [])
     )
 
-    if interaction_mode == "evidence_tracing":
-        # Both ordinary practice and review validation use this same learner
-        # boundary.  The persisted options remain available only to derive the
-        # expected evidence text for server-side judging.
-        options = _json_loads(question_row["options_json"], [])
-        expected_evidence = [
-            str(option.get("text") or "").strip()
-            for option in options
-            if isinstance(option, dict)
-            and str(option.get("key") or "").strip() in set(correct_answers)
-            and str(option.get("text") or "").strip()
-        ]
-        if not expected_evidence:
-            return JudgmentResult(
-                result="unknown",
-                missing_points=["验证题缺少可判定的原文依据"],
-                error_reason="无法基于当前验证题进行有效判定。",
-                evaluation={"interactionMode": "text", "validationEvidenceMode": True},
-            )
-        judgment = _judge_answer(user_answer, "\n".join(expected_evidence))
-        judgment.evaluation = {
-            **judgment.evaluation,
-            "interactionMode": "text",
-            "validationEvidenceMode": True,
-        }
-        return judgment
+    # Old rows, LLM candidates, evidence tracing, malformed metadata and any
+    # other unproven option source are text-only.  Ignore every structured
+    # key/chunk payload and judge against independent answer text.
+    if not has_learner_safe_options(question_row):
+        return _judge_answer(
+            user_answer,
+            _standard_text_answer(question_row, standard_answer, correct_answers),
+        )
 
     if interaction_mode == "text" or (not answer_payload and not correct_answers):
         judgment = _judge_answer(user_answer, standard_answer)
@@ -288,7 +288,8 @@ def submit_answer_in_connection(
     learning_unit_row = get_learning_unit(conn, question_row["learning_unit_id"])
 
     interaction_mode = str(question_row["interaction_mode"] or "text")
-    normalized_user_answer = _payload_to_user_answer(payload, user_answer, interaction_mode)
+    delivery_mode = interaction_mode if has_learner_safe_options(question_row) else "text"
+    normalized_user_answer = _payload_to_user_answer(payload, user_answer, delivery_mode)
     standard_answer = question_row["answer"]
     judgment = _judge_structured_answer(
         user_answer=normalized_user_answer,

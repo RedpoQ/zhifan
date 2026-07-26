@@ -154,6 +154,58 @@ def test_all_practice_question_reads_use_the_learner_safe_whitelist() -> None:
         assert f'"{forbidden}"' not in serialized
 
 
+def test_unmarked_legacy_options_downgrade_on_list_generate_and_next_and_reject_key_injection() -> None:
+    unit_id = _seed_with_units("doc-q-unmarked-options")
+    timestamp = "2026-07-26T00:00:00+00:00"
+    with database.get_connection(database.get_default_database_path()) as conn:
+        insert_question(
+            conn,
+            id="question-unmarked-options",
+            learning_unit_id=unit_id,
+            type="single_choice",
+            interaction_mode="single_choice",
+            stem="历史选择题",
+            answer="A",
+            explanation="历史解析",
+            options_json=json.dumps([
+                {"key": "A", "text": "核心概念包含完整定义和适用条件"},
+                {"key": "B", "text": "历史干扰项"},
+            ], ensure_ascii=False),
+            correct_answers_json='["A"]',
+            evaluation_json='{}',
+            source_refs_json='[]',
+            difficulty="L2",
+            created_at=timestamp,
+        )
+        conn.commit()
+
+    listed = client.get(f"/api/learning-units/{unit_id}/questions")
+    generated = client.post(f"/api/learning-units/{unit_id}/generate-questions")
+    next_question = client.get(f"/api/learning-units/{unit_id}/practice/next")
+
+    for question in (
+        listed.json()["questions"][0],
+        generated.json()["questions"][0],
+        next_question.json()["question"],
+    ):
+        assert question["interactionMode"] == "text"
+        assert question["options"] == []
+
+    injected = client.post(
+        "/api/questions/question-unmarked-options/answer",
+        json={"answerPayload": {"selectedOptionKeys": ["A"], "selectedChunkIds": ["A"]}},
+    )
+    assert injected.status_code == 200
+    assert injected.json()["result"] == "unknown"
+
+    text_answer = client.post(
+        "/api/questions/question-unmarked-options/answer",
+        json={"answer": "核心概念包含完整定义和适用条件"},
+    )
+    assert text_answer.status_code == 200
+    assert text_answer.json()["result"] == "correct"
+
+
 def test_evidence_tracing_requires_independent_text_and_returns_feedback_only_after_submit() -> None:
     unit_id = _seed_with_units("doc-q-evidence-answer")
     question_id = "question-evidence-text"

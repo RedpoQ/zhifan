@@ -8,7 +8,11 @@ import pytest
 from fastapi.testclient import TestClient
 
 from app.main import app
-from app.services.question_service import generate_questions_for_learning_unit, save_questions
+from app.services.question_service import (
+    _shuffled_choice_options,
+    generate_questions_for_learning_unit,
+    save_questions,
+)
 from app.services.question_types import normalize_question_type, question_type_label
 from app.storage import database, init_database, insert_chunks, insert_document, insert_learning_unit
 
@@ -148,9 +152,38 @@ def test_rule_generation_creates_real_multi_question_metadata(db: Path) -> None:
     }
     choice_question = next(question for question in questions if question.type == "single_choice")
     assert len(choice_question.options) >= 3
-    assert choice_question.correct_answers == ["A"]
+    assert len(choice_question.correct_answers) == 1
+    assert set(choice_question.correct_answers).issubset(
+        {option["key"] for option in choice_question.options}
+    )
     assert choice_question.distractors
     assert choice_question.evaluation["rubric"]
+    assert choice_question.evaluation["learnerSafeOptions"] == {
+        "version": "rule-options-v1",
+        "generator": "rule-v1",
+        "neutralDistractors": True,
+        "correctPositionPolicy": "shuffled",
+    }
+    option_text = "\n".join(option["text"] for option in choice_question.options)
+    for forbidden in ("干扰项", "正确答案", "不能支持", "只需要记住"):
+        assert forbidden not in option_text
+
+
+def test_choice_shuffle_can_place_the_correct_answer_in_different_positions() -> None:
+    class KeepOrder:
+        def shuffle(self, values: list[object]) -> None:
+            return None
+
+    class ReverseOrder:
+        def shuffle(self, values: list[object]) -> None:
+            values.reverse()
+
+    option_specs = [("正确内容", True), ("中性选项一", False), ("中性选项二", False)]
+    _, first_correct, _ = _shuffled_choice_options(option_specs, randomizer=KeepOrder())
+    _, last_correct, _ = _shuffled_choice_options(option_specs, randomizer=ReverseOrder())
+
+    assert first_correct == ["A"]
+    assert last_correct == ["C"]
 
 
 def test_questions_api_returns_learner_safe_multi_question_fields() -> None:
@@ -196,13 +229,13 @@ def test_structured_choice_answer_records_payload_and_evaluation() -> None:
 
     response = client.post(
         f"/api/questions/{single_choice.id}/answer",
-        json={"answerPayload": {"selectedOptionKeys": ["A"]}},
+        json={"answerPayload": {"selectedOptionKeys": single_choice.correct_answers}},
     )
 
     assert response.status_code == 200
     body = response.json()
     assert body["result"] == "correct"
-    assert body["evaluation"]["matchedAnswers"] == ["A"]
+    assert body["evaluation"]["matchedAnswers"] == single_choice.correct_answers
     assert body["evaluation"]["interactionMode"] == "single_choice"
 
     with database.get_connection(database.get_default_database_path()) as conn:
@@ -212,8 +245,10 @@ def test_structured_choice_answer_records_payload_and_evaluation() -> None:
         ).fetchone()
 
     assert row["interaction_mode"] == "single_choice"
-    assert json.loads(row["answer_payload_json"]) == {"selectedOptionKeys": ["A"]}
-    assert json.loads(row["evaluation_json"])["matchedAnswers"] == ["A"]
+    assert json.loads(row["answer_payload_json"]) == {
+        "selectedOptionKeys": single_choice.correct_answers
+    }
+    assert json.loads(row["evaluation_json"])["matchedAnswers"] == single_choice.correct_answers
 
 
 def test_evidence_tracing_ignores_option_key_payload_and_records_unanswered_attempt() -> None:

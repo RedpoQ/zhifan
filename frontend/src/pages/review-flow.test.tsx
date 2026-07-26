@@ -419,6 +419,37 @@ describe('ReviewTask validation view', () => {
     expect(screen.queryByRole('button', { name: /依据 A/ })).not.toBeInTheDocument()
   })
 
+  it('renders marked judgment options in the server-provided order and submits the selected value', async () => {
+    const user = userEvent.setup()
+    vi.mocked(api.getReviewTask).mockResolvedValue(task('awaiting_validation'))
+    vi.mocked(api.getReviewValidationQuestion).mockResolvedValue({
+      reviewTaskId: 'review-1',
+      questionId: 'question-safe-judgment',
+      learningUnitId: 'lu-1',
+      type: 'judgment',
+      interactionMode: 'judgment',
+      stem: '核心概念需要结合适用条件理解。这个说法是否正确？',
+      options: [
+        { key: 'false', text: '错误' },
+        { key: 'true', text: '正确' },
+      ],
+      difficulty: 'L1',
+    })
+    renderReviewWorkbench()
+
+    const buttons = await screen.findAllByRole('button', { name: /正确|错误/ })
+    expect(buttons.map((button) => button.textContent)).toEqual(['错误', '正确'])
+    await user.click(screen.getByRole('button', { name: '正确' }))
+    await user.click(screen.getByRole('button', { name: '提交本轮验证' }))
+
+    expect(api.submitReviewValidation).toHaveBeenCalledWith(
+      'review-1',
+      '正确',
+      { judgment: true },
+      expect.any(String),
+    )
+  })
+
   it('shows a wrong result as still needing review', async () => {
     const user = userEvent.setup()
     vi.mocked(api.getReviewTask).mockResolvedValue(task('awaiting_validation'))

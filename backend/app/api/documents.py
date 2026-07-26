@@ -21,6 +21,7 @@ from app.services.question_service import (
     generate_questions_for_learning_unit,
     save_questions,
 )
+from app.services.question_delivery import learner_delivery
 from app.services.question_types import normalize_question_type
 from app.storage import database
 from app.storage.repositories import (
@@ -702,22 +703,16 @@ def _question_source_refs(row: object) -> list[QuestionSourceRef]:
 
 
 def _build_learner_question_item(row: object) -> LearnerQuestionItem:
-    interaction_mode = row["interaction_mode"] or "text"
-    options = _safe_json_loads(row["options_json"], [])
-    # Evidence-tracing options are themselves the source evidence. Returning
-    # them before submission can reveal the correct answer, so this mode uses
-    # the same independent-text boundary as review validation.
-    safe_options = [] if interaction_mode == "evidence_tracing" else options
+    interaction_mode, safe_options = learner_delivery(row)
     return LearnerQuestionItem(
         id=row["id"],
         learningUnitId=row["learning_unit_id"],
         type=normalize_question_type(row["type"]),
-        interactionMode="text" if interaction_mode == "evidence_tracing" else interaction_mode,
+        interactionMode=interaction_mode,
         stem=row["stem"],
         options=[
             QuestionOptionItem(key=str(option.get("key") or ""), text=str(option.get("text") or ""))
             for option in safe_options
-            if isinstance(option, dict)
         ],
         difficulty=row["difficulty"],
     )

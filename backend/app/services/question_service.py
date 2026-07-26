@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import re
+import secrets
 import sqlite3
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
@@ -20,6 +21,7 @@ from app.services.question_llm_service import (
     LLMContextChunk,
     generate_question_candidates_with_llm,
 )
+from app.services.question_delivery import learner_safe_options_evaluation
 from app.services.question_types import normalize_question_type
 from app.storage import (
     get_connection,
@@ -349,6 +351,37 @@ def _default_evaluation(*, rubric: str, difficulty_level: str, source_refs: list
     }
 
 
+def _shuffled_choice_options(
+    option_specs: list[tuple[str, bool]],
+    *,
+    randomizer: Any | None = None,
+) -> tuple[list[dict[str, str]], list[str], list[str]]:
+    """Assign visible keys only after a cryptographically random shuffle."""
+    shuffled = list(option_specs)
+    (randomizer or secrets.SystemRandom()).shuffle(shuffled)
+    options = [
+        {"key": chr(65 + index), "text": text}
+        for index, (text, _) in enumerate(shuffled)
+    ]
+    correct_answers = [
+        option["key"]
+        for option, (_, is_correct) in zip(options, shuffled, strict=True)
+        if is_correct
+    ]
+    distractors = [
+        option["key"]
+        for option, (_, is_correct) in zip(options, shuffled, strict=True)
+        if not is_correct
+    ]
+    return options, correct_answers, distractors
+
+
+def _shuffled_judgment_options(*, randomizer: Any | None = None) -> list[dict[str, str]]:
+    options = [{"key": "true", "text": "正确"}, {"key": "false", "text": "错误"}]
+    (randomizer or secrets.SystemRandom()).shuffle(options)
+    return options
+
+
 def _text_question(
     *,
     id: str,
@@ -569,6 +602,23 @@ def _build_rule_based_questions(
     # 构建干净的结论（用于 evidence_tracing）
     clean_claim = _build_clean_claim(primary, concept)
 
+    single_options, single_correct_answers, single_distractors = _shuffled_choice_options(
+        [
+            (concept, True),
+            ("仅按材料出现顺序整理信息", False),
+            ("把相关术语都视为同一个概念", False),
+            ("不考虑概念适用的具体条件", False),
+        ]
+    )
+    multiple_options, multiple_correct_answers, multiple_distractors = _shuffled_choice_options(
+        [
+            (concept, True),
+            (secondary, True),
+            ("概念之间不需要比较其使用条件", False),
+            ("理解概念时可以忽略材料中的限定", False),
+        ]
+    )
+
     questions = []
 
     # 判断题 - 使用干净的概念构建题干
@@ -583,14 +633,14 @@ def _build_rule_based_questions(
             answer="正确",
             explanation=_build_explanation(judgment_claim, unit_title),
             source_refs=source_refs,
-            options=[{"key": "true", "text": "正确"}, {"key": "false", "text": "错误"}],
+            options=_shuffled_judgment_options(),
             correct_answers=["true"],
             distractors=["false"],
-            evaluation=_default_evaluation(
+            evaluation=learner_safe_options_evaluation(_default_evaluation(
                 rubric="判断说法是否符合原文，并能说明依据。",
                 difficulty_level="L1",
                 source_refs=source_refs,
-            ),
+            )),
             difficulty="L1",
         ))
 
@@ -604,19 +654,14 @@ def _build_rule_based_questions(
         answer=concept,
         explanation=_build_explanation(concept, unit_title),
         source_refs=source_refs,
-        options=[
-            {"key": "A", "text": concept},
-            {"key": "B", "text": "概念 B 是与本题相近但不等同的干扰项"},
-            {"key": "C", "text": "只需要记住标题，不需要理解使用条件"},
-            {"key": "D", "text": "以上都不符合"},
-        ],
-        correct_answers=["A"],
-        distractors=["B", "C", "D"],
-        evaluation=_default_evaluation(
+        options=single_options,
+        correct_answers=single_correct_answers,
+        distractors=single_distractors,
+        evaluation=learner_safe_options_evaluation(_default_evaluation(
             rubric="从相近表述中识别正确概念。",
             difficulty_level="L2",
             source_refs=source_refs,
-        ),
+        )),
         difficulty="L2",
     ))
 
@@ -630,19 +675,14 @@ def _build_rule_based_questions(
         answer=f"{concept}；{secondary}",
         explanation=_build_explanation(f"{concept}；{secondary}", unit_title),
         source_refs=source_refs,
-        options=[
-            {"key": "A", "text": concept},
-            {"key": "B", "text": "概念 B 与本题核心概念完全相同"},
-            {"key": "C", "text": secondary},
-            {"key": "D", "text": "只要能选出一个关键词，就不需要回到原文依据"},
-        ],
-        correct_answers=["A", "C"],
-        distractors=["B", "D"],
-        evaluation=_default_evaluation(
+        options=multiple_options,
+        correct_answers=multiple_correct_answers,
+        distractors=multiple_distractors,
+        evaluation=learner_safe_options_evaluation(_default_evaluation(
             rubric="同时识别多个正确特征，排除相近干扰项。",
             difficulty_level="L2",
             source_refs=source_refs,
-        ),
+        )),
         difficulty="L2",
     ))
 

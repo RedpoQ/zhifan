@@ -614,7 +614,7 @@ def test_unknown_validation_updates_current_error_evidence() -> None:
     }
 
 
-def test_structured_validation_reuses_existing_answer_rules() -> None:
+def test_unmarked_structured_validation_downgrades_to_text_and_rejects_key_injection() -> None:
     task_id, question_id, _, _ = _seed_awaiting_task(suffix="structured")
     with database.get_connection(database.get_default_database_path()) as conn:
         conn.execute(
@@ -631,22 +631,52 @@ def test_structured_validation_reuses_existing_answer_rules() -> None:
         conn.commit()
 
     safe_question = client.get(f"/api/review-tasks/{task_id}/validation-question")
-    submitted = client.post(
+    injected = client.post(
         f"/api/review-tasks/{task_id}/validate",
         json={
-            "answer": "正确选项",
             "answerPayload": {"selectedOptionKeys": ["A"]},
             "idempotencyKey": "structured-request-001",
         },
     )
 
     assert safe_question.status_code == 200
-    assert safe_question.json()["interactionMode"] == "single_choice"
-    assert safe_question.json()["options"] == [
-        {"key": "A", "text": "正确选项"},
-        {"key": "B", "text": "干扰项"},
-    ]
+    assert safe_question.json()["interactionMode"] == "text"
+    assert safe_question.json()["options"] == []
     assert "correctAnswers" not in safe_question.json()
+    assert injected.status_code == 200
+    assert injected.json()["result"] == "unknown"
+    assert injected.json()["taskStatus"] == "pending"
+
+
+def test_marked_neutral_structured_validation_returns_options_and_judges_keys() -> None:
+    task_id, question_id, _, _ = _seed_awaiting_task(suffix="safe-structured")
+    with database.get_connection(database.get_default_database_path()) as conn:
+        conn.execute(
+            """
+            UPDATE questions
+            SET interaction_mode = 'single_choice',
+                options_json = '[{"key":"B","text":"核心概念包含完整定义和适用条件"},{"key":"A","text":"仅按材料出现顺序整理信息"},{"key":"C","text":"不考虑概念适用的具体条件"}]',
+                correct_answers_json = '["B"]',
+                answer = '核心概念包含完整定义和适用条件',
+                evaluation_json = '{"learnerSafeOptions":{"version":"rule-options-v1","generator":"rule-v1","neutralDistractors":true,"correctPositionPolicy":"shuffled"}}'
+            WHERE id = ?;
+            """,
+            (question_id,),
+        )
+        conn.commit()
+
+    safe_question = client.get(f"/api/review-tasks/{task_id}/validation-question")
+    submitted = client.post(
+        f"/api/review-tasks/{task_id}/validate",
+        json={
+            "answerPayload": {"selectedOptionKeys": ["B"]},
+            "idempotencyKey": "safe-structured-request-001",
+        },
+    )
+
+    assert safe_question.status_code == 200
+    assert safe_question.json()["interactionMode"] == "single_choice"
+    assert safe_question.json()["options"][0]["key"] == "B"
     assert submitted.status_code == 200
     assert submitted.json()["result"] == "correct"
     assert submitted.json()["taskStatus"] == "validated"

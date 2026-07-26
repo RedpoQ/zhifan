@@ -7,6 +7,7 @@
 ## 0. 当前 E2 PR candidate 补充
 
 - 普通训练与 E2 都只消费 learner-safe Question 字段；提交前不渲染反馈、解析或题目来源，`POST answer` 成功后才显示其解释与 `sourceRefs`；
+- `interactionMode` 由服务端 delivery mode 决定：旧题、LLM/未知来源、无安全标记或标记校验失败的结构化题按 `text` 与空选项渲染；只有当前规则生成并经服务端确认的安全判断、单选和多选保留原有选择交互。判断题也必须按 API 返回的安全选项顺序渲染，不得在客户端重建固定顺序；
 - `evidence_tracing` 即使持久化为该题型，也按 `interactionMode: text` 渲染独立文本输入，不渲染证据选项或键选择交互；
 - `awaiting_validation` 任务卡显示“开始验证”和“需要重新回答相关问题，以确认本轮复习效果”；
 - 验证入口保留 `reviewTaskId`，只加载任务精确关联的原始 Question，不调用普通题目生成接口；

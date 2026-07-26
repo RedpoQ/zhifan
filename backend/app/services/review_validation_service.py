@@ -11,6 +11,7 @@ from pathlib import Path
 from typing import Any
 
 from app.services.answer_service import submit_answer_in_connection
+from app.services.question_delivery import learner_delivery
 from app.services.question_types import normalize_question_type
 from app.storage import (
     get_connection,
@@ -137,22 +138,7 @@ def get_review_validation_question(
         if status != AWAITING_VALIDATION:
             raise ReviewValidationTransitionError(status)
 
-        interaction_mode = str(question["interaction_mode"] or "text")
-        # An evidence-tracing question's options are its source material.  In
-        # the current rule-generated form, their text (and even their labels)
-        # can disclose which option is correct.  Validation therefore asks for
-        # the supporting evidence in the learner's own words and keeps the
-        # original option text server-side for its validation-only judge.
-        if interaction_mode == "evidence_tracing":
-            interaction_mode = "text"
-            options: list[dict[str, str]] = []
-        else:
-            raw_options = _json(question["options_json"], [])
-            options = [
-                {"key": str(item.get("key") or ""), "text": str(item.get("text") or "")}
-                for item in raw_options
-                if isinstance(item, dict)
-            ]
+        interaction_mode, options = learner_delivery(question)
         return ValidationQuestion(
             review_task_id=review_task_id,
             question_id=str(question["id"]),

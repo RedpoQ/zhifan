@@ -939,24 +939,24 @@ export function StudyWorkbenchPage() {
 
                         {currentQuestion.interactionMode === 'judgment' ? (
                           <div className="grid gap-3 sm:grid-cols-2">
-                            {[
-                              { value: true, label: '正确' },
-                              { value: false, label: '错误' },
-                            ].map((option) => (
+                            {currentQuestion.options.map((option) => {
+                              const value = option.key === 'true'
+                              return (
                               <button
-                                key={option.label}
+                                key={option.key}
                                 type="button"
-                                onClick={() => setSelectedJudgment(option.value)}
+                                onClick={() => setSelectedJudgment(value)}
                                 className={[
                                   'rounded-lg border p-4 text-left text-[14px] font-semibold transition-colors',
-                                  selectedJudgment === option.value
+                                  selectedJudgment === value
                                     ? 'border-[#0037b0] bg-[#dce1ff] text-[#001551]'
                                     : 'border-[var(--border-strong)] bg-white text-[#1a1b23] hover:bg-[#f3f2fe]',
                                 ].join(' ')}
                               >
-                                {option.label}
+                                {option.text}
                               </button>
-                            ))}
+                              )
+                            })}
                           </div>
                         ) : null}
 
@@ -1567,16 +1567,19 @@ function ReviewValidationView({ task }: { task: ReviewTaskResponse }) {
           />
         ) : question.interactionMode === 'judgment' ? (
           <div className="mt-6 grid gap-3 sm:grid-cols-2">
-            {[{ label: '正确', value: true }, { label: '错误', value: false }].map((choice) => (
+            {question.options.map((choice) => {
+              const value = choice.key === 'true'
+              return (
               <Button
-                key={choice.label}
+                key={choice.key}
                 type="button"
-                variant={selectedJudgment === choice.value ? 'default' : 'secondary'}
-                onClick={() => setSelectedJudgment(choice.value)}
+                variant={selectedJudgment === value ? 'default' : 'secondary'}
+                onClick={() => setSelectedJudgment(value)}
               >
-                {choice.label}
+                {choice.text}
               </Button>
-            ))}
+              )
+            })}
           </div>
         ) : (
           <div className="mt-6 space-y-3">

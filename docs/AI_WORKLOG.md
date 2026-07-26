@@ -32,6 +32,23 @@ Scope 可组合使用：
 - `config`
 - `design`
 
+## 2026-07-26 — codex — backend/frontend/tests/docs: learner-safe options provenance repair
+
+- Executor: codex
+- Scope: `backend`, `frontend`, `tests`, `docs`
+- Boundary: only the confirmed P1 learner-safe structured-option delivery and server-side judgment boundary, including E2 parity. No schema migration; `Question.type`, persisted `interaction_mode`, historical Question/Attempt records, ReviewTask transaction and idempotency semantics remain unchanged. No provider, LLM generation behavior, FSRS, scheduling, RAG, OCR or unrelated product work changed.
+- Finding: persisted rule rows fixed correct positions at `true` / `A` / `A+C`, exposed self-identifying distractor wording, and list/generate/next/E2 returned old or LLM structured options without a durable proof that they were safe. The shared judge also accepted option-key payloads for these unproven rows.
+- Fix: `evaluation_json` now records `learnerSafeOptions` only for newly rule-generated judgment, single-choice and multiple-choice rows, with `rule-options-v1`, neutral-distractor and shuffled-position provenance. Server delivery additionally validates the exact marker, option shape, correct keys and prohibited revealing wording. All other rows, including historical, LLM, unknown and evidence-tracing rows, deliver as text with no options; their structured keys and ChunkId payloads are ignored and only independent text is judged. Safe rule rows retain their original interaction and key-based judging. The frontend renders judgment options in the server-provided order.
+- Files changed: `backend/app/services/question_delivery.py`, Question API/answer/generation/E2 services, focused backend tests, `StudyWorkbenchPage.tsx`, review-flow test, `API_CONTRACT.md`, `FRONTEND_SPEC.md`, `TEST_GATE.md`, this worklog.
+- Docs updated: API and frontend contracts define the server-owned delivery mode; the E2 gate requires the same provenance boundary in list/generate/next/validation and rejects all unproven key injections.
+- Validation so far:
+  - `cd backend && python -m pytest tests/test_multi_question_flow.py tests/test_questions_api.py tests/test_review_validation.py -q` → `44 passed`, exit 0; 3 existing FastAPI/Starlette deprecation warnings.
+  - `cd frontend && npm test -- src/pages/review-flow.test.tsx` → `24 passed`, exit 0.
+  - `cd backend && python -m pytest` → `434 passed`, exit 0; same 3 warnings.
+  - `cd frontend && npm install` → lockfile unchanged; package audit reports 4 existing advisories (1 moderate, 3 high), with no dependency update attempted in this scoped repair.
+  - `cd frontend && npm test && npm run lint && npm run build` → `24 passed`; lint and TypeScript/Vite production build passed, exit 0.
+- Risks / follow-up: all historical and LLM/unknown structured rows intentionally render as independent-text questions until a future, separately reviewed generator can establish the same persisted safety provenance. The dependency audit remains non-clean (4 advisories); dependency upgrades are outside this P1 repair scope and were not performed.
+
 ## 2026-07-26 — codex — backend/frontend/tests/docs: unified learner-safe question reads
 
 - Executor: codex
