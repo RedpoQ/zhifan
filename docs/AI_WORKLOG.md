@@ -32,6 +32,24 @@ Scope 可组合使用：
 - `config`
 - `design`
 
+## 2026-07-26 — codex — backend/frontend/tests/docs: E2 evidence-tracing validation option leak repair
+
+- Executor: codex
+- Scope: `backend`, `frontend`, `tests`, `docs`
+- Boundary: only the confirmed P1 E2 leak in the `awaiting_validation` evidence-tracing read/submit path. No schema, normal training question behavior, LLM, FSRS, scheduling, RAG, OCR, provider or unrelated flow changed.
+- Finding: the validation API returned evidence-tracing option text unchanged. The current rule-generated question stores the correct evidence as `A` and labels the distractor as unable to support the conclusion, so visible option wording directly revealed the answer before validation submission.
+- Fix: an evidence-tracing validation response now exposes no options and uses the existing text-input UI. The validation-only judge keeps the original correct evidence server-side and applies the existing rule-based text judge to the learner's independently written evidence. Normal training questions retain their structured options and existing judgment contract.
+- Files changed: `backend/app/services/answer_service.py`, `backend/app/services/review_validation_service.py`, `backend/tests/test_review_validation.py`, `frontend/src/pages/review-flow.test.tsx`, `docs/FRONTEND_SPEC.md`, `docs/DECISIONS.md`, `docs/TEST_GATE.md`, `docs/AI_WORKLOG.md`.
+- Docs updated: E2 UI, decision and test-gate contracts now explicitly forbid returning evidence-tracing option wording that can reveal the correct choice and require independent text judging.
+- Validation:
+  - focused E2 backend pytest: `python -m pytest tests\test_review_validation.py -q` → `15 passed`, exit 0; 3 existing FastAPI/Starlette deprecation warnings;
+  - focused frontend review flow: `npm test -- src/pages/review-flow.test.tsx` → `22 passed`, exit 0;
+  - full backend pytest: `python -m pytest` → `429 passed`, exit 0; same 3 warnings;
+  - migration/storage pytest: `python -m pytest tests\test_storage_schema.py -q` → `8 passed`, exit 0;
+  - frontend full Vitest, ESLint, `npx tsc --noEmit -p tsconfig.app.json` and Vite build → all passed, exit 0;
+  - `npm audit --offline` → `0 vulnerabilities`, exit 0; online `npm audit` → exit 1 with 4 dependency advisories (1 moderate, 3 high) for `brace-expansion`, `postcss` and `react-router`.
+- Risks / follow-up: online dependency audit is not clean. Updating dependencies is deliberately out of this P1 repair scope, so no commit, push or PR-body update is performed until the parent task owner provides direction or a separately scoped dependency-security repair passes its gates.
+
 ## 2026-07-23 — codex — backend/frontend/tests/docs: E2 takeover audit and failed-result trace repair
 
 - Executor: codex

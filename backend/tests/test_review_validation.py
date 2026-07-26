@@ -624,6 +624,53 @@ def test_structured_validation_reuses_existing_answer_rules() -> None:
     assert submitted.json()["taskStatus"] == "validated"
 
 
+def test_evidence_validation_requires_independent_text_without_option_hints() -> None:
+    task_id, question_id, _, _ = _seed_awaiting_task(suffix="evidence-safe")
+    correct_evidence = "主动回忆要求学习者先尝试提取知识，再根据反馈修正理解"
+    with database.get_connection(database.get_default_database_path()) as conn:
+        conn.execute(
+            """
+            UPDATE questions
+            SET type = 'evidence_tracing',
+                interaction_mode = 'evidence_tracing',
+                stem = '请选择最能支持结论的原文依据：主动回忆要求独立作答。',
+                options_json = ?,
+                correct_answers_json = '["A"]',
+                answer = 'A',
+                explanation = '依据片段：主动回忆要求学习者先尝试提取知识，再根据反馈修正理解'
+            WHERE id = ?;
+            """,
+            (
+                '[{"key":"A","text":"主动回忆要求学习者先尝试提取知识，再根据反馈修正理解"},'
+                '{"key":"B","text":"这是相近但不能直接支持结论的干扰依据"}]',
+                question_id,
+            ),
+        )
+        conn.commit()
+
+    safe_question = client.get(f"/api/review-tasks/{task_id}/validation-question")
+
+    assert safe_question.status_code == 200
+    assert safe_question.json()["type"] == "evidence_tracing"
+    assert safe_question.json()["interactionMode"] == "text"
+    assert safe_question.json()["options"] == []
+    assert correct_evidence not in safe_question.text
+    assert "不能直接支持" not in safe_question.text
+
+    submitted = client.post(
+        f"/api/review-tasks/{task_id}/validate",
+        json={
+            "answer": correct_evidence,
+            "answerPayload": {"text": correct_evidence},
+            "idempotencyKey": "evidence-safe-request-001",
+        },
+    )
+
+    assert submitted.status_code == 200
+    assert submitted.json()["result"] == "correct"
+    assert submitted.json()["taskStatus"] == "validated"
+
+
 def test_illegal_state_broken_association_and_idempotency_conflict() -> None:
     task_id, question_id, _, _ = _seed_awaiting_task(suffix="errors")
     submitted = client.post(

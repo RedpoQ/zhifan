@@ -137,18 +137,28 @@ def get_review_validation_question(
         if status != AWAITING_VALIDATION:
             raise ReviewValidationTransitionError(status)
 
-        raw_options = _json(question["options_json"], [])
-        options = [
-            {"key": str(item.get("key") or ""), "text": str(item.get("text") or "")}
-            for item in raw_options
-            if isinstance(item, dict)
-        ]
+        interaction_mode = str(question["interaction_mode"] or "text")
+        # An evidence-tracing question's options are its source material.  In
+        # the current rule-generated form, their text (and even their labels)
+        # can disclose which option is correct.  Validation therefore asks for
+        # the supporting evidence in the learner's own words and keeps the
+        # original option text server-side for its validation-only judge.
+        if interaction_mode == "evidence_tracing":
+            interaction_mode = "text"
+            options: list[dict[str, str]] = []
+        else:
+            raw_options = _json(question["options_json"], [])
+            options = [
+                {"key": str(item.get("key") or ""), "text": str(item.get("text") or "")}
+                for item in raw_options
+                if isinstance(item, dict)
+            ]
         return ValidationQuestion(
             review_task_id=review_task_id,
             question_id=str(question["id"]),
             learning_unit_id=str(question["learning_unit_id"]),
             type=normalize_question_type(question["type"]),
-            interaction_mode=str(question["interaction_mode"] or "text"),
+            interaction_mode=interaction_mode,
             stem=str(question["stem"]),
             options=options,
             difficulty=str(question["difficulty"]) if question["difficulty"] else None,
@@ -215,6 +225,9 @@ def submit_review_validation(
                 answer_payload=payload,
                 timestamp=timestamp,
                 sync_weakness=False,
+                validation_evidence_text=(
+                    str(question["interaction_mode"] or "") == "evidence_tracing"
+                ),
             )
             if result is None:
                 raise ReviewValidationAssociationError(

@@ -387,6 +387,25 @@ describe('ReviewTask validation view', () => {
     expect(api.generateQuestions).not.toHaveBeenCalled()
   })
 
+  it('renders an evidence validation as independent text input without option hints', async () => {
+    vi.mocked(api.getReviewTask).mockResolvedValue(task('awaiting_validation'))
+    vi.mocked(api.getReviewValidationQuestion).mockResolvedValue({
+      reviewTaskId: 'review-1',
+      questionId: 'question-evidence-1',
+      learningUnitId: 'lu-1',
+      type: 'evidence_tracing',
+      interactionMode: 'text',
+      stem: '请选择最能支持结论的原文依据：主动回忆要求独立作答。',
+      options: [],
+      difficulty: 'L3',
+    })
+    renderReviewWorkbench()
+
+    expect(await screen.findByRole('textbox', { name: '验证答案' })).toBeInTheDocument()
+    expect(screen.queryByText('这是相近但不能直接支持结论的干扰依据')).not.toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: /依据 A/ })).not.toBeInTheDocument()
+  })
+
   it('shows a wrong result as still needing review', async () => {
     const user = userEvent.setup()
     vi.mocked(api.getReviewTask).mockResolvedValue(task('awaiting_validation'))

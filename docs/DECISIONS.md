@@ -442,4 +442,4 @@
 - 每次验证创建新的 AnswerAttempt，并通过最小 `review_validation_attempts` 关联保留 ReviewTask、Attempt、幂等键和结果历史；不覆盖原错误 Attempt。
 - ReviewTask 保存最新验证 Attempt、验证次数、结果和时间。正确进入 `validated`，其产品语义仅为“本轮验证通过”；其他结果回到 `pending` 并把错误追溯更新到新 Attempt。
 - AnswerAttempt、验证历史、WeaknessItem 与 ReviewTask 状态在单个 `BEGIN IMMEDIATE` SQLite 事务内更新；相同幂等键可安全重放，不同输入复用 key 明确冲突。
-- 验证题读取模型不返回答案、解释、rubric 或原文依据。链路复用规则判分，不调用 LLM、不生成新题、不引入 FSRS、掌握度或间隔调度。
+- 验证题读取模型不返回答案、解释、rubric 或原文依据。依据追溯题在验证时不回显其选项文案，而要求用户独立写出支持依据；服务端仅以原题正确依据作验证专用的规则判分。链路不调用 LLM、不生成新题、不引入 FSRS、掌握度或间隔调度。

@@ -180,12 +180,37 @@ def _judge_structured_answer(
     user_answer: str,
     answer_payload: dict[str, Any],
     question_row: Any,
+    validation_evidence_text: bool = False,
 ) -> JudgmentResult:
     interaction_mode = str(question_row["interaction_mode"] or "text")
     standard_answer = str(question_row["answer"] or "")
     correct_answers = _normalize_key_list(
         _json_loads(question_row["correct_answers_json"], [])
     )
+
+    if validation_evidence_text and interaction_mode == "evidence_tracing":
+        options = _json_loads(question_row["options_json"], [])
+        expected_evidence = [
+            str(option.get("text") or "").strip()
+            for option in options
+            if isinstance(option, dict)
+            and str(option.get("key") or "").strip() in set(correct_answers)
+            and str(option.get("text") or "").strip()
+        ]
+        if not expected_evidence:
+            return JudgmentResult(
+                result="unknown",
+                missing_points=["验证题缺少可判定的原文依据"],
+                error_reason="无法基于当前验证题进行有效判定。",
+                evaluation={"interactionMode": "text", "validationEvidenceMode": True},
+            )
+        judgment = _judge_answer(user_answer, "\n".join(expected_evidence))
+        judgment.evaluation = {
+            **judgment.evaluation,
+            "interactionMode": "text",
+            "validationEvidenceMode": True,
+        }
+        return judgment
 
     if interaction_mode == "text" or (not answer_payload and not correct_answers):
         judgment = _judge_answer(user_answer, standard_answer)
@@ -242,6 +267,7 @@ def submit_answer_in_connection(
     timestamp: str | None = None,
     attempt_id: str | None = None,
     sync_weakness: bool = True,
+    validation_evidence_text: bool = False,
 ) -> AnswerResult | None:
     """Create an AnswerAttempt using an existing caller-owned transaction.
 
@@ -261,6 +287,7 @@ def submit_answer_in_connection(
         user_answer=normalized_user_answer,
         answer_payload=payload,
         question_row=question_row,
+        validation_evidence_text=validation_evidence_text,
     )
 
     resolved_timestamp = timestamp or datetime.now(UTC).isoformat(timespec="seconds")
