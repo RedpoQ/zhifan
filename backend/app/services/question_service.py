@@ -21,6 +21,7 @@ from app.services.question_llm_service import (
     LLMContextChunk,
     generate_question_candidates_with_llm,
 )
+from app.services.question_delivery import independent_free_response_prompt
 from app.services.question_types import normalize_question_type
 from app.storage import (
     get_connection,
@@ -452,8 +453,14 @@ def _build_generated_questions_from_llm_candidates(
         question_type = normalize_question_type(candidate.question_type)
         interaction_mode = _interaction_mode_for_type(question_type)
 
-        # 验证并修复题干
-        validated_stem = _validate_question_stem(candidate.question, question_type)
+        # Every persisted LLM row must be independently answerable.  This
+        # replaces selection-style wording without consulting the answer,
+        # explanation, or source evidence.
+        validated_stem = independent_free_response_prompt(
+            question_type=question_type,
+            learning_unit_title=unit_title,
+            original_stem=_validate_question_stem(candidate.question, question_type),
+        )
 
         # 如果验证失败（返回空字符串），跳过该题
         if not validated_stem:
@@ -628,7 +635,7 @@ def _build_rule_based_questions(
             learning_unit_id=learning_unit_id,
             type="judgment",
             interaction_mode="judgment",
-            stem=f"判断：{judgment_claim}。这个说法是否正确？",
+            stem=f"请用自己的话说明「{unit_title}」中「{concept}」相关结论为何成立，并给出理由。",
             answer="正确",
             explanation=_build_explanation(judgment_claim, unit_title),
             source_refs=source_refs,
@@ -649,7 +656,7 @@ def _build_rule_based_questions(
         learning_unit_id=learning_unit_id,
         type="single_choice",
         interaction_mode="single_choice",
-        stem=f"以下哪一项最符合「{unit_title}」中的核心概念？",
+        stem=f"请用自己的话说明「{unit_title}」中「{concept}」的含义、作用或成立条件。",
         answer=concept,
         explanation=_build_explanation(concept, unit_title),
         source_refs=source_refs,
@@ -670,7 +677,7 @@ def _build_rule_based_questions(
         learning_unit_id=learning_unit_id,
         type="multiple_choice",
         interaction_mode="multiple_choice",
-        stem=f"关于「{unit_title}」，哪些说法可以同时成立？",
+        stem=f"请用自己的话说明「{unit_title}」中「{concept}」与「{secondary}」的关键关系或特点。",
         answer=f"{concept}；{secondary}",
         explanation=_build_explanation(f"{concept}；{secondary}", unit_title),
         source_refs=source_refs,
@@ -718,7 +725,7 @@ def _build_rule_based_questions(
             learning_unit_id=learning_unit_id,
             type="evidence_tracing",
             interaction_mode="evidence_tracing",
-            stem=f"请选择最能支持以下结论的原文依据：\n「{clean_claim}」",
+            stem=f"请用自己的话说明「{unit_title}」中「{concept}」相关结论的资料依据。",
             answer="A",
             explanation=f"依据片段：{evidence_excerpt}",
             source_refs=source_refs,

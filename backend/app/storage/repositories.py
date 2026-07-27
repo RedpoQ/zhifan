@@ -550,6 +550,7 @@ def get_review_validation_attempt_by_key(
         """
         SELECT rva.*, aa.user_answer, aa.answer_payload_json,
                aa.missing_points_json, aa.error_reason, aa.evaluation_json,
+               q.explanation, q.source_refs_json,
                (
                  SELECT COUNT(*)
                  FROM review_validation_attempts previous
@@ -558,9 +559,32 @@ def get_review_validation_attempt_by_key(
                ) AS validation_count
         FROM review_validation_attempts rva
         JOIN answer_attempts aa ON aa.id = rva.answer_attempt_id
+        JOIN questions q ON q.id = aa.question_id
         WHERE rva.review_task_id = ? AND rva.idempotency_key = ?;
         """,
         (review_task_id, idempotency_key),
+    ).fetchone()
+
+
+def get_latest_review_validation_feedback(
+    conn: sqlite3.Connection,
+    *,
+    review_task_id: str,
+) -> sqlite3.Row | None:
+    """Return feedback only when an actual validation Attempt exists."""
+    return conn.execute(
+        """
+        SELECT rva.result, rva.created_at,
+               aa.missing_points_json, aa.error_reason,
+               q.explanation, q.source_refs_json
+        FROM review_validation_attempts rva
+        JOIN answer_attempts aa ON aa.id = rva.answer_attempt_id
+        JOIN questions q ON q.id = aa.question_id
+        WHERE rva.review_task_id = ?
+        ORDER BY rva.created_at DESC, rva.rowid DESC
+        LIMIT 1;
+        """,
+        (review_task_id,),
     ).fetchone()
 
 

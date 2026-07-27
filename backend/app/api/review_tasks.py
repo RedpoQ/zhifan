@@ -31,6 +31,15 @@ class ReviewTaskSourceRef(BaseModel):
     chunkId: str
 
 
+class ReviewTaskValidationFeedback(BaseModel):
+    result: str
+    missingPoints: list[str]
+    errorReason: str
+    explanation: str
+    sourceRefs: list[ReviewTaskSourceRef]
+    createdAt: str
+
+
 class ReviewTaskResponse(BaseModel):
     id: str
     weaknessItemId: str
@@ -53,6 +62,7 @@ class ReviewTaskResponse(BaseModel):
     validationCount: int
     validationResult: str | None
     validatedAt: str | None
+    validationFeedback: ReviewTaskValidationFeedback | None
 
 
 class ReviewTaskListResponse(BaseModel):
@@ -91,6 +101,25 @@ def _response(task: ReviewTask) -> ReviewTaskResponse:
         validationCount=task.validation_count,
         validationResult=task.validation_result,
         validatedAt=task.validated_at,
+        validationFeedback=(
+            ReviewTaskValidationFeedback(
+                result=task.validation_feedback.result,
+                missingPoints=task.validation_feedback.missing_points,
+                errorReason=task.validation_feedback.error_reason,
+                explanation=task.validation_feedback.explanation,
+                sourceRefs=[
+                    ReviewTaskSourceRef(
+                        page=int(ref.get("page") or 0),
+                        excerpt=str(ref.get("excerpt") or ""),
+                        chunkId=str(ref.get("chunkId") or ""),
+                    )
+                    for ref in task.validation_feedback.source_refs
+                ],
+                createdAt=task.validation_feedback.created_at,
+            )
+            if task.validation_feedback is not None
+            else None
+        ),
     )
 
 
@@ -163,6 +192,8 @@ class ValidationAnswerResponse(BaseModel):
     result: str
     missingPoints: list[str]
     errorReason: str
+    explanation: str
+    sourceRefs: list[ReviewTaskSourceRef]
     taskStatus: str
     validationCount: int
     validatedAt: str | None
@@ -305,6 +336,15 @@ def validate_review(
         result=result.result,
         missingPoints=result.missing_points,
         errorReason=result.error_reason,
+        explanation=result.explanation,
+        sourceRefs=[
+            ReviewTaskSourceRef(
+                page=int(ref.get("page") or 0),
+                excerpt=str(ref.get("excerpt") or ""),
+                chunkId=str(ref.get("chunkId") or ""),
+            )
+            for ref in result.source_refs
+        ],
         taskStatus=result.task_status,
         validationCount=result.validation_count,
         validatedAt=result.validated_at,

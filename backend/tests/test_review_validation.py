@@ -448,6 +448,49 @@ def test_regular_wrong_answer_reopens_a_validated_task() -> None:
     assert client.post(f"/api/review-tasks/{task_id}/start").status_code == 200
 
 
+def test_validation_feedback_is_post_submit_only_and_restores_from_validation_history() -> None:
+    task_id, _, _, _ = _seed_awaiting_task(suffix="feedback-recovery")
+
+    before = client.get(f"/api/review-tasks/{task_id}")
+    question = client.get(f"/api/review-tasks/{task_id}/validation-question")
+    assert before.status_code == 200 and before.json()["validationFeedback"] is None
+    assert question.status_code == 200
+    assert set(question.json()) == {
+        "reviewTaskId", "questionId", "learningUnitId", "type",
+        "interactionMode", "stem", "options", "difficulty",
+    }
+
+    submitted = client.post(
+        f"/api/review-tasks/{task_id}/validate",
+        json={
+            "answer": "核心概念包含完整定义和适用条件",
+            "idempotencyKey": "feedback-recovery-001",
+        },
+    )
+    assert submitted.status_code == 200
+    assert submitted.json()["explanation"] == "会泄露正确答案的解释"
+    assert submitted.json()["sourceRefs"] == [
+        {"page": 1, "excerpt": "会泄题的原文", "chunkId": "chunk-1"}
+    ]
+
+    detail = client.get(f"/api/review-tasks/{task_id}")
+    assert detail.status_code == 200
+    feedback = detail.json()["validationFeedback"]
+    assert feedback == {
+        "result": "correct",
+        "missingPoints": [],
+        "errorReason": "",
+        "explanation": submitted.json()["explanation"],
+        "sourceRefs": submitted.json()["sourceRefs"],
+        "createdAt": submitted.json()["validatedAt"],
+    }
+
+    document_id = detail.json()["documentId"]
+    listed = client.get(f"/api/documents/{document_id}/review-tasks")
+    assert listed.status_code == 200
+    assert listed.json()["tasks"][0]["validationFeedback"] == feedback
+
+
 def test_regular_unknown_answer_reopens_an_existing_validated_task() -> None:
     task_id, question_id, weakness_id, _ = _seed_awaiting_task(
         suffix="unknown-reopen-after-validated"

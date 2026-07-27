@@ -624,7 +624,7 @@ export function StudyWorkbenchPage() {
       (activeReviewTask.status === 'pending' &&
         activeReviewTask.validationResult !== null &&
         activeReviewTask.validationResult !== 'correct')
-    if (hasPersistedValidationResult) {
+    if (hasPersistedValidationResult && activeReviewTask.validationFeedback) {
       return <PersistedValidationResult task={activeReviewTask} />
     }
     return (
@@ -1410,11 +1410,11 @@ function ValidationResultCard({
           ? '本次新作答判定正确；这只代表本轮验证通过，不等于永久掌握。'
           : result.errorReason || '本次新作答未通过验证，任务已回到待复习。'}
       </p>
-      {!passed && result.missingPoints.length > 0 ? (
-        <ul className="mt-3 space-y-1 text-sm text-gray-700">
-          {result.missingPoints.map((point) => <li key={point}>· {point}</li>)}
-        </ul>
-      ) : null}
+      <ValidationFeedbackDetails
+        explanation={result.explanation ?? ''}
+        missingPoints={result.missingPoints}
+        sourceRefs={result.sourceRefs ?? []}
+      />
       <Button asChild className="mt-6">
         <Link to={`/weakness/document/${task.documentId}`}>返回复习队列</Link>
       </Button>
@@ -1424,6 +1424,7 @@ function ValidationResultCard({
 
 function PersistedValidationResult({ task }: { task: ReviewTaskResponse }) {
   const passed = task.status === 'validated' && task.validationResult === 'correct'
+  const feedback = task.validationFeedback
   return (
     <section className={`rounded-2xl border p-7 ${passed ? 'border-emerald-200 bg-emerald-50' : 'border-amber-200 bg-amber-50'}`}>
       <p className="text-sm font-semibold">已从本地数据库恢复验证结果</p>
@@ -1435,6 +1436,13 @@ function PersistedValidationResult({ task }: { task: ReviewTaskResponse }) {
           ? '本轮验证来自已保存的新作答，不等于永久掌握。'
           : '上轮验证未通过，任务已回到待开始；请返回队列重新开始下一轮复习。'}
       </p>
+      {feedback ? (
+        <ValidationFeedbackDetails
+          explanation={feedback.explanation}
+          missingPoints={feedback.missingPoints}
+          sourceRefs={feedback.sourceRefs}
+        />
+      ) : null}
       {task.validatedAt ? (
         <p className="mt-2 text-xs text-gray-500">验证时间：{new Date(task.validatedAt).toLocaleString('zh-CN')}</p>
       ) : null}
@@ -1442,5 +1450,38 @@ function PersistedValidationResult({ task }: { task: ReviewTaskResponse }) {
         <Link to={`/weakness/document/${task.documentId}`}>返回复习队列</Link>
       </Button>
     </section>
+  )
+}
+
+function ValidationFeedbackDetails({
+  explanation,
+  missingPoints,
+  sourceRefs,
+}: {
+  explanation: string
+  missingPoints: string[]
+  sourceRefs: { page: number; excerpt: string; chunkId: string }[]
+}) {
+  return (
+    <div className="mt-4 space-y-3 text-sm text-gray-700">
+      {explanation.trim() ? <p>{explanation}</p> : null}
+      {missingPoints.length > 0 ? (
+        <ul className="space-y-1">
+          {missingPoints.map((point) => <li key={point}>· {point}</li>)}
+        </ul>
+      ) : null}
+      {sourceRefs.length > 0 ? (
+        <div>
+          <p className="font-medium text-gray-800">原文出处</p>
+          <ul className="mt-1 space-y-1">
+            {sourceRefs.map((source, index) => (
+              <li key={`${source.chunkId}-${index}`}>
+                {formatSourceRef(source)}：{source.excerpt}
+              </li>
+            ))}
+          </ul>
+        </div>
+      ) : null}
+    </div>
   )
 }

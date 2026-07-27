@@ -13,6 +13,7 @@ from typing import Any
 from app.storage import (
     find_review_task_for_weakness,
     get_connection,
+    get_latest_review_validation_feedback,
     get_review_task,
     get_weakness_item,
     insert_review_task,
@@ -59,6 +60,17 @@ class ReviewTask:
     validation_count: int
     validation_result: str | None
     validated_at: str | None
+    validation_feedback: "ReviewTaskValidationFeedback | None"
+
+
+@dataclass(slots=True)
+class ReviewTaskValidationFeedback:
+    result: str
+    missing_points: list[str]
+    error_reason: str
+    explanation: str
+    source_refs: list[dict[str, Any]]
+    created_at: str
 
 
 def _now() -> str:
@@ -75,7 +87,30 @@ def _json_list(value: object) -> list[dict[str, Any]]:
     return [item for item in parsed if isinstance(item, dict)] if isinstance(parsed, list) else []
 
 
-def _to_review_task(row: sqlite3.Row) -> ReviewTask:
+def _json_string_list(value: object) -> list[str]:
+    if not value:
+        return []
+    try:
+        parsed = json.loads(str(value))
+    except json.JSONDecodeError:
+        return []
+    return [str(item) for item in parsed] if isinstance(parsed, list) else []
+
+
+def _to_review_task(
+    row: sqlite3.Row,
+    validation_feedback_row: sqlite3.Row | None = None,
+) -> ReviewTask:
+    feedback = None
+    if validation_feedback_row is not None:
+        feedback = ReviewTaskValidationFeedback(
+            result=str(validation_feedback_row["result"]),
+            missing_points=_json_string_list(validation_feedback_row["missing_points_json"]),
+            error_reason=str(validation_feedback_row["error_reason"] or ""),
+            explanation=str(validation_feedback_row["explanation"] or ""),
+            source_refs=_json_list(validation_feedback_row["source_refs_json"]),
+            created_at=str(validation_feedback_row["created_at"]),
+        )
     return ReviewTask(
         id=str(row["id"]),
         weakness_item_id=str(row["weakness_item_id"]),
@@ -104,6 +139,7 @@ def _to_review_task(row: sqlite3.Row) -> ReviewTask:
             str(row["validation_result"]) if row["validation_result"] else None
         ),
         validated_at=str(row["validated_at"]) if row["validated_at"] else None,
+        validation_feedback=feedback,
     )
 
 
@@ -162,8 +198,15 @@ def list_review_tasks_for_document(
                 except sqlite3.IntegrityError:
                     pass
         rows = list_review_tasks(conn, document_id)
+        tasks = [
+            _to_review_task(
+                row,
+                get_latest_review_validation_feedback(conn, review_task_id=str(row["id"])),
+            )
+            for row in rows
+        ]
         conn.commit()
-    return [_to_review_task(row) for row in rows]
+    return tasks
 
 
 def get_review_task_by_id(
@@ -173,7 +216,12 @@ def get_review_task_by_id(
 ) -> ReviewTask | None:
     with get_connection(Path(db_path)) as conn:
         row = get_review_task(conn, review_task_id)
-    return _to_review_task(row) if row is not None else None
+        feedback = (
+            get_latest_review_validation_feedback(conn, review_task_id=review_task_id)
+            if row is not None
+            else None
+        )
+    return _to_review_task(row, feedback) if row is not None else None
 
 
 def start_review_task(

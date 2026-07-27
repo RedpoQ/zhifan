@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+import re
 from datetime import UTC, datetime
 from pathlib import Path
 
@@ -159,6 +160,8 @@ def test_rule_generation_creates_real_multi_question_metadata(db: Path) -> None:
     assert choice_question.distractors
     assert choice_question.evaluation["rubric"]
     assert "learnerSafeOptions" not in choice_question.evaluation
+    forbidden_choice_language = re.compile(r"选择|哪一项|哪些说法|请选择|选项")
+    assert all(not forbidden_choice_language.search(question.stem) for question in questions)
 
 
 def test_choice_shuffle_can_place_the_correct_answer_in_different_positions() -> None:
@@ -206,6 +209,17 @@ def test_questions_api_returns_learner_safe_multi_question_fields() -> None:
     assert all(set(question) == expected_fields for question in body["questions"])
     assert all(question["interactionMode"] == "text" for question in body["questions"])
     assert all(question["options"] == [] for question in body["questions"])
+    forbidden_choice_language = re.compile(r"选择|哪一项|哪些说法|请选择|选项")
+    assert all(not forbidden_choice_language.search(question["stem"]) for question in body["questions"])
+
+    listed = client.get(f"/api/learning-units/{unit_id}/questions")
+    next_question = client.get(f"/api/learning-units/{unit_id}/practice/next")
+    assert listed.status_code == 200 and next_question.status_code == 200
+    assert all(
+        not forbidden_choice_language.search(question["stem"])
+        for question in listed.json()["questions"]
+    )
+    assert not forbidden_choice_language.search(next_question.json()["question"]["stem"])
 
 
 def test_structured_choice_key_injection_cannot_be_correct_but_text_answer_can() -> None:

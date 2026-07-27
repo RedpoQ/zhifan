@@ -84,6 +84,16 @@ function task(status: ReviewTaskResponse['status'] = 'pending'): ReviewTaskRespo
     validationCount: status === 'validated' ? 1 : 0,
     validationResult: status === 'validated' ? 'correct' : null,
     validatedAt: status === 'validated' ? '2026-07-21T00:03:00Z' : null,
+    validationFeedback: status === 'validated'
+      ? {
+          result: 'correct',
+          missingPoints: [],
+          errorReason: '',
+          explanation: '本轮作答已覆盖核心定义和适用条件。',
+          sourceRefs: [{ page: 1, excerpt: '验证后的原文依据', chunkId: 'validation-chunk-1' }],
+          createdAt: '2026-07-21T00:03:00Z',
+        }
+      : null,
   }
 }
 
@@ -589,6 +599,8 @@ describe('ReviewTask validation view', () => {
     expect(await screen.findByText('已从本地数据库恢复验证结果')).toBeInTheDocument()
     expect(screen.getByText('本轮验证通过')).toBeInTheDocument()
     expect(screen.getByText(/不等于永久掌握/)).toBeInTheDocument()
+    expect(screen.getByText('本轮作答已覆盖核心定义和适用条件。')).toBeInTheDocument()
+    expect(screen.getByText(/验证后的原文依据/)).toBeInTheDocument()
     expect(api.getReviewValidationQuestion).not.toHaveBeenCalled()
   })
 
@@ -599,12 +611,23 @@ describe('ReviewTask validation view', () => {
       validationCount: 1,
       validationResult: 'wrong',
       validatedAt: '2026-07-21T00:03:00Z',
+      validationFeedback: {
+        result: 'wrong',
+        missingPoints: ['仍缺少适用条件'],
+        errorReason: '定义不完整',
+        explanation: '需要同时说明定义和适用条件。',
+        sourceRefs: [{ page: 1, excerpt: '失败验证后的原文依据', chunkId: 'validation-chunk-2' }],
+        createdAt: '2026-07-21T00:03:00Z',
+      },
     })
     renderReviewWorkbench()
 
     expect(await screen.findByText('已从本地数据库恢复验证结果')).toBeInTheDocument()
     expect(screen.getByText('仍需复习')).toBeInTheDocument()
     expect(screen.getByText(/重新开始下一轮复习/)).toBeInTheDocument()
+    expect(screen.getByText('需要同时说明定义和适用条件。')).toBeInTheDocument()
+    expect(screen.getByText(/仍缺少适用条件/)).toBeInTheDocument()
+    expect(screen.getByText(/失败验证后的原文依据/)).toBeInTheDocument()
   })
 })
 

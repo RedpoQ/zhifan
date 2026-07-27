@@ -11,7 +11,7 @@ from pathlib import Path
 from typing import Any
 
 from app.services.answer_service import submit_answer_in_connection
-from app.services.question_delivery import learner_delivery
+from app.services.question_delivery import learner_delivery, learner_delivery_stem
 from app.services.question_types import normalize_question_type
 from app.storage import (
     get_connection,
@@ -68,6 +68,8 @@ class ValidationSubmission:
     result: str
     missing_points: list[str]
     error_reason: str
+    explanation: str = ""
+    source_refs: list[dict[str, Any]] = field(default_factory=list)
     evaluation: dict[str, Any] = field(default_factory=dict)
     task_status: str = PENDING
     validation_count: int = 0
@@ -137,6 +139,11 @@ def get_review_validation_question(
         status = str(task["status"])
         if status != AWAITING_VALIDATION:
             raise ReviewValidationTransitionError(status)
+        learning_unit = get_learning_unit(conn, str(question["learning_unit_id"]))
+        if learning_unit is None:
+            raise ReviewValidationAssociationError(
+                "复习任务关联的学习单元已损坏，请返回队列重新处理。"
+            )
 
         interaction_mode, options = learner_delivery(question)
         return ValidationQuestion(
@@ -145,7 +152,10 @@ def get_review_validation_question(
             learning_unit_id=str(question["learning_unit_id"]),
             type=normalize_question_type(question["type"]),
             interaction_mode=interaction_mode,
-            stem=str(question["stem"]),
+            stem=learner_delivery_stem(
+                question,
+                learning_unit_title=str(learning_unit["title"] or ""),
+            ),
             options=options,
             difficulty=str(question["difficulty"]) if question["difficulty"] else None,
         )
@@ -189,6 +199,12 @@ def submit_review_validation(
                     result=existing_result,
                     missing_points=[str(item) for item in _json(existing["missing_points_json"], [])],
                     error_reason=str(existing["error_reason"] or ""),
+                    explanation=str(existing["explanation"] or ""),
+                    source_refs=[
+                        item
+                        for item in _json(existing["source_refs_json"], [])
+                        if isinstance(item, dict)
+                    ],
                     evaluation=_json(existing["evaluation_json"], {}),
                     task_status=VALIDATED if existing_result == "correct" else PENDING,
                     validation_count=int(existing["validation_count"] or 0),
@@ -278,6 +294,12 @@ def submit_review_validation(
         result=result.result,
         missing_points=result.missing_points,
         error_reason=result.error_reason,
+        explanation=str(question["explanation"] or ""),
+        source_refs=[
+            item
+            for item in _json(question["source_refs_json"], [])
+            if isinstance(item, dict)
+        ],
         evaluation=result.evaluation,
         task_status=str(refreshed["status"]),
         validation_count=int(refreshed["validation_count"] or 0),

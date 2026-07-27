@@ -21,7 +21,7 @@ from app.services.question_service import (
     generate_questions_for_learning_unit,
     save_questions,
 )
-from app.services.question_delivery import learner_delivery
+from app.services.question_delivery import learner_delivery, learner_delivery_stem
 from app.services.question_types import normalize_question_type
 from app.storage import database
 from app.storage.repositories import (
@@ -702,14 +702,18 @@ def _question_source_refs(row: object) -> list[QuestionSourceRef]:
     ]
 
 
-def _build_learner_question_item(row: object) -> LearnerQuestionItem:
+def _build_learner_question_item(
+    row: object,
+    *,
+    learning_unit_title: str,
+) -> LearnerQuestionItem:
     interaction_mode, safe_options = learner_delivery(row)
     return LearnerQuestionItem(
         id=row["id"],
         learningUnitId=row["learning_unit_id"],
         type=normalize_question_type(row["type"]),
         interactionMode=interaction_mode,
-        stem=row["stem"],
+        stem=learner_delivery_stem(row, learning_unit_title=learning_unit_title),
         options=[
             QuestionOptionItem(key=str(option.get("key") or ""), text=str(option.get("text") or ""))
             for option in safe_options
@@ -735,7 +739,7 @@ def get_questions(learning_unit_id: str) -> QuestionListResponse:
 
     questions = []
     for row in rows:
-        questions.append(_build_learner_question_item(row))
+        questions.append(_build_learner_question_item(row, learning_unit_title=str(unit["title"] or "")))
 
     return QuestionListResponse(
         learningUnitId=learning_unit_id,
@@ -764,7 +768,7 @@ def generate_questions(learning_unit_id: str) -> GenerateQuestionsResponse:
         if existing_rows:
             questions = []
             for row in existing_rows:
-                questions.append(_build_learner_question_item(row))
+                questions.append(_build_learner_question_item(row, learning_unit_title=str(unit["title"] or "")))
 
             return GenerateQuestionsResponse(
                 learningUnitId=learning_unit_id,
@@ -789,11 +793,17 @@ def generate_questions(learning_unit_id: str) -> GenerateQuestionsResponse:
     save_questions(generated, db_path=db_path)
 
     with database.get_connection(db_path) as conn:
+        unit = get_learning_unit(conn, learning_unit_id)
         rows = list_questions(conn, learning_unit_id)
 
     questions = []
     for row in rows:
-        questions.append(_build_learner_question_item(row))
+        questions.append(
+            _build_learner_question_item(
+                row,
+                learning_unit_title=str(unit["title"] or "") if unit is not None else "",
+            )
+        )
 
     return GenerateQuestionsResponse(
         learningUnitId=learning_unit_id,
@@ -869,7 +879,11 @@ def get_next_practice_question(learning_unit_id: str) -> NextPracticeQuestionRes
 
     return NextPracticeQuestionResponse(
         learningUnitId=learning_unit_id,
-        question=_build_learner_question_item(selected) if selected is not None else None,
+        question=(
+            _build_learner_question_item(selected, learning_unit_title=str(unit["title"] or ""))
+            if selected is not None
+            else None
+        ),
         selectionReason=reason,
         answeredCount=answered_count,
         total=len(question_rows),

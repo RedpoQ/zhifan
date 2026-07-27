@@ -103,8 +103,9 @@ def _build_prompt(
         "IMPORTANT RULES:\n"
         "1. Questions must be self-contained. Do NOT use pronouns like 'it', 'this', 'that' without explicit referent.\n"
         "2. For concept_recall/understanding questions, include the specific concept name in the question.\n"
-        "3. For evidence_tracing questions, include the specific conclusion to support in the question.\n"
-        "4. Avoid vague references like 'the above', 'this concept', 'mentioned earlier'."
+        "3. Every question, including single_choice, multiple_choice, judgment and evidence_tracing, must be a standalone free-response prompt. Ask the learner to explain a concept, condition, relationship, or supporting basis in their own words.\n"
+        "4. Do not use choices, options, or wording such as select, which item, which statements, or choose.\n"
+        "5. Avoid vague references like 'the above', 'this concept', 'mentioned earlier'."
     )
 
 

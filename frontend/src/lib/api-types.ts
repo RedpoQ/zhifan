@@ -317,6 +317,16 @@ export type ReviewTaskResponse = {
   validationCount: number
   validationResult: AnswerSubmitResponse['result'] | null
   validatedAt: string | null
+  validationFeedback?: ReviewValidationFeedback | null
+}
+
+export type ReviewValidationFeedback = {
+  result: AnswerSubmitResponse['result']
+  missingPoints: string[]
+  errorReason: string
+  explanation: string
+  sourceRefs: WeaknessItemSourceRef[]
+  createdAt: string
 }
 
 export type ReviewTaskListResponse = {
@@ -342,6 +352,8 @@ export type ReviewValidationResponse = {
   result: AnswerSubmitResponse['result']
   missingPoints: string[]
   errorReason: string
+  explanation?: string
+  sourceRefs?: WeaknessItemSourceRef[]
   taskStatus: ReviewTaskStatus
   validationCount: number
   validatedAt: string | null

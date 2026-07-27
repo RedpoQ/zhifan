@@ -32,6 +32,17 @@ Scope 可组合使用：
 - `config`
 - `design`
 
+## 2026-07-27 — codex — backend/frontend/tests/docs: E2 feedback recovery and independent prompt repair
+
+- Executor: codex
+- Scope: `backend`, `frontend`, `tests`, `docs`
+- Worktree: `<worktree-root>\review-validation-v1`; branch `feat/review-validation-v1`.
+- Boundary: only the independently reviewed E2 P1 feedback repair and P2 worklog-path repair. No ReviewTask state transition, transaction, idempotency, task-isolation, provider, LLM invocation, FSRS, scheduling, RAG or OCR behavior changed.
+- Fix: every normal and E2 pre-submit Question read remains `text` with `[]`, and uses the same independent free-response prompt. Rule-generated single-choice, multiple-choice, judgment and evidence-tracing stored stems no longer depend on hidden choices. Historical, LLM and unknown choice-style wording falls back to a LearningUnit-topic prompt without deriving text from answer, explanation or source refs.
+- Fix: validation submission now returns the linked Question explanation and safe source refs after creating its Attempt. ReviewTask list/detail exposes `validationFeedback` only when `review_validation_attempts` contains a real latest validation Attempt. The pre-submit validation-question response remains feedback-free. Immediate and restored frontend cards use the same explanation, missing points and original excerpt display.
+- Tests: targeted Question/E2 backend tests → `32 passed`, storage schema/migration test → `8 passed`, full backend → `441 passed, 3 existing FastAPI/Starlette deprecation warnings`; frontend E2/full Vitest → `24 passed`; ESLint, TypeScript no-emit and Vite build → passed. `npm install` left the lockfile unchanged and reported 4 existing dependency advisories (1 moderate, 3 high); no dependency upgrade was attempted in this scoped repair.
+- P2: replaced the newly added machine-specific recovery directory with `<recovery-root>\...`; `git diff --check` and the final added-diff secret/path scan are recorded below.
+
 ## 2026-07-26 — codex — backend/frontend/tests/docs: all-question text-only delivery boundary
 
 - Executor: codex
@@ -144,7 +155,7 @@ Scope 可组合使用：
 
 - Executor: codex
 - Scope: `backend`, `tests`, `docs`
-- Recovery: confirmed the pre-existing E2 commit and all three later repair commits are still on `feat/review-validation-v1`; created independently stored patch, complete-history bundle and commit exports under `D:\zhifan-recovery\review-validation-v1\20260723-214830` without changing source history.
+- Recovery: confirmed the pre-existing E2 commit and all three later repair commits are still on `feat/review-validation-v1`; created independently stored patch, complete-history bundle and commit exports under `<recovery-root>\review-validation-v1\<timestamp>` without changing source history.
 - Independent recovery Reviewer round 1 confirmed: a `validated` task accepted a stale `complete` action with a no-op `200`; Scope labels omitted actual frontend changes; prior records could be read as claiming this recovery run had executed online `npm audit`; historical duplicate WeaknessItems let validation of one task update and reopen another task for the same Question.
 - Repair: `complete` now accepts only `in_progress` or idempotent `awaiting_validation`; `validated` returns the existing transition error. Scope labels include `frontend`; this recovery run records online `npm audit` as not rerun because external dependency-metadata access needs separate approval. Review validation now creates/judges its Attempt without question-wide WeaknessItem synchronization, then updates only its ReviewTask-owned WeaknessItem.
 - Validation: recovery targeted backend → `24 passed`; full backend → `428 passed`, each with 3 pre-existing FastAPI/Starlette deprecation warnings; frontend E2/full → `20 passed`, ESLint, TypeScript and Vite build → passed; `npm audit --offline` → `0 vulnerabilities`; online `npm audit` → not run in recovery phase (prior recorded result not reused as current evidence).

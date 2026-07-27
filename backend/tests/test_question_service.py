@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import re
 from pathlib import Path
 
 import pytest
@@ -138,7 +139,8 @@ def test_generate_questions_result_uses_llm_candidates_when_generated(db: Path) 
     assert result.llm_status == "generated"
     assert len(result.questions) == 1
     assert result.questions[0].type == "judgment"
-    assert result.questions[0].stem == "这个说法是否正确？"
+    assert "请用自己的话说明" in result.questions[0].stem
+    assert not re.search(r"选择|哪一项|哪些说法|请选择|选项", result.questions[0].stem)
     assert result.questions[0].answer == "正确，因为概念 A 是某种特定的理论框架。"
 
 
