@@ -21,6 +21,7 @@ from app.storage import (
     update_weakness_review_status,
     update_weakness_item,
 )
+from app.services.question_delivery import is_self_contained_text_judgment
 
 
 @dataclass(slots=True)
@@ -193,12 +194,10 @@ def _judge_persisted_text_answer(
     return _judge_answer(
         user_answer,
         _standard_text_answer(question_row, standard_answer, correct_answers),
-        short_standard_is_judgeable=interaction_mode in {
-            "judgment",
-            "single_choice",
-            "multiple_choice",
-            "evidence_tracing",
-        },
+        short_standard_is_judgeable=(
+            is_self_contained_text_judgment(question_row)
+            or interaction_mode in {"single_choice", "multiple_choice", "evidence_tracing"}
+        ),
     )
 
 

@@ -158,6 +158,78 @@ def test_all_practice_question_reads_use_the_learner_safe_whitelist() -> None:
         assert f'"{forbidden}"' not in serialized
 
 
+def test_rule_judgment_delivery_is_answerable_by_visible_text_only() -> None:
+    unit_id = _seed_with_units("doc-q-rule-judgment")
+    generated = client.post(f"/api/learning-units/{unit_id}/generate-questions")
+
+    assert generated.status_code == 200
+    question = next(
+        item for item in generated.json()["questions"] if item["type"] == "judgment"
+    )
+    assert question["interactionMode"] == "text"
+    assert question["options"] == []
+    assert question["stem"].startswith("命题：")
+    assert "请只输入“正确”或“错误”" in question["stem"]
+    assert all(
+        forbidden not in generated.text
+        for forbidden in ("correctAnswers", "distractors", "explanation", "evaluation", "sourceRefs")
+    )
+
+    correct = client.post(
+        f"/api/questions/{question['id']}/answer", json={"answer": "正确"}
+    )
+    wrong = client.post(
+        f"/api/questions/{question['id']}/answer", json={"answer": "错误"}
+    )
+    empty = client.post(
+        f"/api/questions/{question['id']}/answer", json={"answer": ""}
+    )
+    explanation = client.post(
+        f"/api/questions/{question['id']}/answer",
+        json={"answer": "正确，因为我认为这是一个合理的解释。"},
+    )
+    injected = client.post(
+        f"/api/questions/{question['id']}/answer",
+        json={"answerPayload": {"judgment": True, "selectedOptionKeys": ["true"]}},
+    )
+
+    assert correct.json()["result"] == "correct"
+    assert wrong.json()["result"] == "wrong"
+    assert empty.json()["result"] == "unknown"
+    assert explanation.json()["result"] != "correct"
+    assert injected.json()["result"] != "correct"
+
+
+def test_legacy_judgment_delivery_downgrades_without_hidden_answer_leakage() -> None:
+    unit_id = _seed_with_units("doc-q-legacy-judgment")
+    with database.get_connection(database.get_default_database_path()) as conn:
+        insert_question(
+            conn,
+            id="legacy-judgment-options",
+            learning_unit_id=unit_id,
+            type="judgment",
+            interaction_mode="judgment",
+            stem="以下哪一项关于核心概念的说法正确？",
+            answer="正确",
+            explanation="历史解析",
+            options_json='[{"key":"true","text":"正确"},{"key":"false","text":"错误"}]',
+            correct_answers_json='["true"]',
+            source_refs_json='[{"page":1,"excerpt":"不可提前返回的原文","chunkId":"legacy-hidden"}]',
+            difficulty="L1",
+            created_at="2026-07-30T00:00:00+00:00",
+        )
+        conn.commit()
+
+    response = client.get(f"/api/learning-units/{unit_id}/questions")
+    question = next(
+        item for item in response.json()["questions"] if item["id"] == "legacy-judgment-options"
+    )
+    assert question["interactionMode"] == "text"
+    assert question["options"] == []
+    assert "哪一项" not in question["stem"]
+    assert "不可提前返回" not in response.text
+
+
 def test_unmarked_legacy_options_downgrade_on_list_generate_and_next_and_reject_key_injection() -> None:
     unit_id = _seed_with_units("doc-q-unmarked-options")
     timestamp = "2026-07-26T00:00:00+00:00"
@@ -245,7 +317,8 @@ def test_evidence_tracing_requires_independent_text_and_returns_feedback_only_af
     assert "提交后可查看" not in pre_submit.text
 
     empty = client.post(f"/api/questions/{question_id}/answer", json={})
-    assert empty.status_code == 422
+    assert empty.status_code == 200
+    assert empty.json()["result"] == "unknown"
 
     injected = client.post(
         f"/api/questions/{question_id}/answer",

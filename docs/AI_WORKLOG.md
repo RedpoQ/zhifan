@@ -43,6 +43,22 @@ Scope 可组合使用：
 - Tests: targeted Question/E2 backend tests → `32 passed`, storage schema/migration test → `8 passed`, full backend → `441 passed, 3 existing FastAPI/Starlette deprecation warnings`; frontend E2/full Vitest → `24 passed`; ESLint, TypeScript no-emit and Vite build → passed. `npm install` left the lockfile unchanged and reported 4 existing dependency advisories (1 moderate, 3 high); no dependency upgrade was attempted in this scoped repair.
 - P2: replaced the newly added machine-specific recovery directory with `<recovery-root>\...`; `git diff --check` and the final added-diff secret/path scan are recorded below.
 
+## 2026-07-30 — codex — backend/tests/docs: judgment text-contract repair
+
+- Executor: codex
+- Scope: `backend`, `tests`, `docs`
+- Boundary: only the confirmed judgment delivery/validation mismatch and current-PR worklog path hygiene. No ReviewTask state machine, schema, transaction, idempotency, provider, LLM, FSRS, OCR, RAG or frontend behavior changed.
+- Fix: new rule-generated judgment rows persist a self-contained proposition and ask for the exact text `正确` or `错误`; their persisted standard answer and text-only pre-submit delivery now agree. Historical or damaged judgment rows still degrade to a source-safe independent prompt, without deriving a replacement from answer, explanation or source references.
+- Fix: ordinary answer and E2 validation both pass empty text to the same rule judge, which records `unknown`; structured boolean, option-key and other payload fields remain unable to produce a correct result.
+- Validation:
+  - `cd backend && <repo-root>\backend\.venv\Scripts\python.exe -m pytest tests\test_questions_api.py tests\test_multi_question_flow.py tests\test_review_validation.py tests\test_answer_weakness_api.py -q` → `64 passed`, exit 0; 3 existing FastAPI/Starlette deprecation warnings.
+  - `cd backend && <repo-root>\backend\.venv\Scripts\python.exe -m pytest tests\test_review_validation.py -q` → `24 passed`, exit 0; same 3 warnings.
+  - `cd backend && <repo-root>\backend\.venv\Scripts\python.exe -m pytest tests\test_questions_api.py -q` → `21 passed`, exit 0; same 3 warnings.
+  - `cd backend && <repo-root>\backend\.venv\Scripts\python.exe -m pytest tests\test_multi_question_flow.py -q` → `9 passed`, exit 0; same 3 warnings.
+  - `cd backend && <repo-root>\backend\.venv\Scripts\python.exe -m pytest tests\test_storage_schema.py -q` → `8 passed`, exit 0.
+  - `cd backend && <repo-root>\backend\.venv\Scripts\python.exe -m pytest` → `444 passed`, exit 0; same 3 warnings.
+  - `cd frontend && npm test -- --run` → `24 passed`, exit 0; `npm run lint`, `npx tsc --noEmit -p tsconfig.app.json` and `npm run build` → passed, exit 0.
+
 ## 2026-07-26 — codex — backend/frontend/tests/docs: all-question text-only delivery boundary
 
 - Executor: codex
@@ -53,10 +69,10 @@ Scope 可组合使用：
 - Files changed: `backend/app/services/question_delivery.py`, `question_service.py`, `answer_service.py`; focused backend tests; `frontend/src/lib/api-types.ts`, `StudyWorkbenchPage.tsx`, review-flow test; `API_CONTRACT.md`, `FRONTEND_SPEC.md`, `TEST_GATE.md`, this worklog.
 - Docs updated: API, frontend and E2 gate now state the current text-only delivery boundary and do not claim rule-generated structured options are proven neutral.
 - Validation so far:
-  - `cd backend && D:\zhifan\backend\.venv\Scripts\python.exe -m pytest tests\test_questions_api.py tests\test_multi_question_flow.py tests\test_review_validation.py -q` → `50 passed`, exit 0; 3 existing FastAPI/Starlette deprecation warnings.
+  - `cd backend && <repo-root>\backend\.venv\Scripts\python.exe -m pytest tests\test_questions_api.py tests\test_multi_question_flow.py tests\test_review_validation.py -q` → `50 passed`, exit 0; 3 existing FastAPI/Starlette deprecation warnings.
   - `cd frontend && npm test -- --run src/pages/review-flow.test.tsx` → `24 passed`, exit 0.
-  - `cd backend && D:\zhifan\backend\.venv\Scripts\python.exe -m pytest` → `440 passed`, exit 0; same 3 warnings.
-  - `cd backend && D:\zhifan\backend\.venv\Scripts\python.exe -m pytest tests\test_storage_schema.py -q` → `8 passed`, exit 0.
+  - `cd backend && <repo-root>\backend\.venv\Scripts\python.exe -m pytest` → `440 passed`, exit 0; same 3 warnings.
+  - `cd backend && <repo-root>\backend\.venv\Scripts\python.exe -m pytest tests\test_storage_schema.py -q` → `8 passed`, exit 0.
   - `cd frontend && npm install` → lockfile unchanged; its online metadata reported 4 existing advisories (1 moderate, 3 high), with no dependency update attempted.
   - `cd frontend && npm test && npm run lint && npx tsc --noEmit -p tsconfig.app.json && npm run build` → `24 passed`; lint, TypeScript and Vite build passed, exit 0.
   - `git diff --check` → passed; final diff/security scan found no added secret, key, token or generated artifact (the only `token` match was removed code).

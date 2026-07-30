@@ -12,6 +12,9 @@ import re
 
 
 _CHOICE_LANGUAGE = re.compile(r"选择|哪一项|哪些说法|请选择|选项")
+_SELF_CONTAINED_JUDGMENT = re.compile(
+    r'^命题：\s*.+\s*请只输入[“"]正确[”"]或[“"]错误[”"]。?$',
+)
 
 
 def learner_delivery(_question_row: object) -> tuple[str, list[dict[str, str]]]:
@@ -43,12 +46,28 @@ def independent_free_response_prompt(
     return f"请用自己的话说明「{topic}」的核心概念、成立条件或关键关系。"
 
 
+def is_self_contained_text_judgment(question_row: object) -> bool:
+    """Whether a persisted judgment row is safe to deliver and judge as text.
+
+    A judgment prompt can remain visible only when its own text supplies both
+    the proposition and the two allowed responses.  This deliberately ignores
+    historical option keys and never uses answer evidence to repair a stem.
+    """
+    return (
+        str(question_row["type"] or "").strip() == "judgment"
+        and str(question_row["answer"] or "").strip() in {"正确", "错误"}
+        and bool(_SELF_CONTAINED_JUDGMENT.fullmatch(str(question_row["stem"] or "").strip()))
+    )
+
+
 def learner_delivery_stem(
     question_row: object,
     *,
     learning_unit_title: str = "",
 ) -> str:
     """Build a safe prompt for a persisted Question row."""
+    if is_self_contained_text_judgment(question_row):
+        return str(question_row["stem"] or "").strip()
     return independent_free_response_prompt(
         question_type=str(question_row["type"] or "").strip(),
         learning_unit_title=learning_unit_title,

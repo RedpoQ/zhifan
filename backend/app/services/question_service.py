@@ -627,23 +627,23 @@ def _build_rule_based_questions(
 
     questions = []
 
-    # 判断题 - 使用干净的概念构建题干
+    # 判断题必须在题干中给出命题，并使用与可见文本一致的二元答案。
     judgment_claim = clean_claim or f"{concept}是一种有效的学习方法"
     if _is_good_concept_candidate(judgment_claim):
         questions.append(GeneratedQuestion(
             id=f"{learning_unit_id}-q-0001",
             learning_unit_id=learning_unit_id,
             type="judgment",
-            interaction_mode="judgment",
-            stem=f"请用自己的话说明「{unit_title}」中「{concept}」相关结论为何成立，并给出理由。",
+            interaction_mode="text",
+            stem=f"命题：{judgment_claim}。请只输入“正确”或“错误”。",
             answer="正确",
             explanation=_build_explanation(judgment_claim, unit_title),
             source_refs=source_refs,
-            options=_shuffled_judgment_options(),
-            correct_answers=["true"],
-            distractors=["false"],
+            options=[],
+            correct_answers=["正确"],
+            distractors=["错误"],
             evaluation=_default_evaluation(
-                rubric="判断说法是否符合原文，并能说明依据。",
+                rubric="判断题干中的命题是否符合原文。",
                 difficulty_level="L1",
                 source_refs=source_refs,
             ),

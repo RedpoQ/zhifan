@@ -304,11 +304,6 @@ def validate_review(
 ) -> ValidationAnswerResponse:
     answer = (body.answer or "").strip()
     answer_payload = body.answerPayload or {}
-    if not answer and not answer_payload:
-        raise HTTPException(
-            status_code=422,
-            detail={"code": "EMPTY_ANSWER", "message": "答案不能为空。"},
-        )
 
     try:
         result = submit_review_validation(

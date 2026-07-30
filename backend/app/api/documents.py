@@ -914,11 +914,6 @@ class AnswerResponse(BaseModel):
 def answer_question(question_id: str, body: AnswerRequest) -> AnswerResponse:
     answer_text = (body.answer or "").strip()
     answer_payload = body.answerPayload or {}
-    if not answer_text and not answer_payload:
-        raise HTTPException(
-            status_code=422,
-            detail={"code": "EMPTY_ANSWER", "message": "答案不能为空。"},
-        )
 
     db_path = database.get_default_database_path()
     result = submit_answer(

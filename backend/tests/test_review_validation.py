@@ -38,7 +38,13 @@ def _api_database(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     init_database(db_path)
 
 
-def _seed_awaiting_task(*, suffix: str) -> tuple[str, str, str, str]:
+def _seed_awaiting_task(
+    *,
+    suffix: str,
+    question_type: str = "concept_recall",
+    stem: str = "请说明核心概念",
+    answer: str = "核心概念包含完整定义和适用条件",
+) -> tuple[str, str, str, str]:
     db_path = database.get_default_database_path()
     timestamp = datetime.now(UTC).isoformat(timespec="seconds")
     document_id = f"doc-{suffix}"
@@ -76,10 +82,10 @@ def _seed_awaiting_task(*, suffix: str) -> tuple[str, str, str, str]:
             conn,
             id=question_id,
             learning_unit_id=learning_unit_id,
-            type="concept_recall",
+            type=question_type,
             interaction_mode="text",
-            stem="请说明核心概念",
-            answer="核心概念包含完整定义和适用条件",
+            stem=stem,
+            answer=answer,
             explanation="会泄露正确答案的解释",
             options_json="[]",
             correct_answers_json='["secret"]',
@@ -256,6 +262,71 @@ def test_full_e1_to_e2_api_flow_persists_without_api_key(
     assert restored.json()["status"] == "validated"
     assert restored.json()["validationAttemptId"] == validated.json()["attemptId"]
     assert restored.json()["validationCount"] == 1
+
+
+def test_judgment_answer_and_e2_validation_share_visible_text_semantics() -> None:
+    stem = "命题：核心概念是用于组织学习材料的理论框架。请只输入“正确”或“错误”。"
+
+    task_id, question_id, _, _ = _seed_awaiting_task(
+        suffix="judgment-parity-correct",
+        question_type="judgment",
+        stem=stem,
+        answer="正确",
+    )
+    delivered = client.get(f"/api/review-tasks/{task_id}/validation-question")
+    ordinary = client.post(f"/api/questions/{question_id}/answer", json={"answer": "正确"})
+    validated = client.post(
+        f"/api/review-tasks/{task_id}/validate",
+        json={"answer": "正确", "idempotencyKey": "judgment-parity-correct-001"},
+    )
+
+    assert delivered.status_code == 200
+    assert delivered.json()["stem"] == stem
+    assert delivered.json()["interactionMode"] == "text"
+    assert delivered.json()["options"] == []
+    assert ordinary.json()["result"] == validated.json()["result"] == "correct"
+    assert validated.json()["taskStatus"] == "validated"
+
+    wrong_task, _, _, _ = _seed_awaiting_task(
+        suffix="judgment-parity-wrong",
+        question_type="judgment",
+        stem=stem,
+        answer="正确",
+    )
+    wrong = client.post(
+        f"/api/review-tasks/{wrong_task}/validate",
+        json={"answer": "错误", "idempotencyKey": "judgment-parity-wrong-001"},
+    )
+    assert wrong.json()["result"] == "wrong"
+    assert wrong.json()["taskStatus"] == "pending"
+
+    empty_task, _, _, _ = _seed_awaiting_task(
+        suffix="judgment-parity-empty",
+        question_type="judgment",
+        stem=stem,
+        answer="正确",
+    )
+    empty = client.post(
+        f"/api/review-tasks/{empty_task}/validate",
+        json={"answer": "", "idempotencyKey": "judgment-parity-empty-001"},
+    )
+    assert empty.json()["result"] == "unknown"
+    assert empty.json()["taskStatus"] == "pending"
+
+    payload_task, _, _, _ = _seed_awaiting_task(
+        suffix="judgment-parity-payload",
+        question_type="judgment",
+        stem=stem,
+        answer="正确",
+    )
+    injected = client.post(
+        f"/api/review-tasks/{payload_task}/validate",
+        json={
+            "answerPayload": {"judgment": True, "selectedOptionKeys": ["true"]},
+            "idempotencyKey": "judgment-parity-payload-001",
+        },
+    )
+    assert injected.json()["result"] != "correct"
 
 
 def test_correct_validation_is_atomic_traceable_and_idempotent(
@@ -834,7 +905,10 @@ def test_evidence_validation_treats_structured_key_injection_as_unanswered() -> 
         f"/api/review-tasks/{task_id}/validate",
         json={"idempotencyKey": "evidence-empty-001"},
     )
-    assert empty.status_code == 422
+    assert empty.status_code == 200
+    assert empty.json()["result"] == "unknown"
+    assert client.post(f"/api/review-tasks/{task_id}/start").status_code == 200
+    assert client.post(f"/api/review-tasks/{task_id}/complete").status_code == 200
 
     injected = client.post(
         f"/api/review-tasks/{task_id}/validate",

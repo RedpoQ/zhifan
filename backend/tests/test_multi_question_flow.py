@@ -144,8 +144,13 @@ def test_rule_generation_creates_real_multi_question_metadata(db: Path) -> None:
         "application",
         "evidence_tracing",
     ]
+    judgment_question = next(question for question in questions if question.type == "judgment")
+    assert judgment_question.interaction_mode == "text"
+    assert judgment_question.options == []
+    assert judgment_question.correct_answers == ["正确"]
+    assert judgment_question.stem.startswith("命题：")
+    assert "请只输入“正确”或“错误”" in judgment_question.stem
     assert {question.interaction_mode for question in questions} == {
-        "judgment",
         "single_choice",
         "multiple_choice",
         "text",
