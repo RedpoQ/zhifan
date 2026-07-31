@@ -17,7 +17,9 @@ _JUDGMENT_PROMPT = re.compile(
 )
 _PROPOSITION_PREDICATE = re.compile(
     r"是|指|属于|称为|来自|源于|基于|通过|用于|包含|包括|"
-    r"需要|要求|可以|能够|应该|必须|会|由.+构成|与.+(?:相同|不同|相关|无关)"
+    r"需要|要求|可以|能够|应该|必须|"
+    r"会(?:提高|降低|帮助|促进|导致|影响|改善|增加|减少|独立作答|形成|产生|出现|改变)|"
+    r"由.+构成|与.+(?:相同|不同|相关|无关)"
 )
 _OPAQUE_ANSWER = re.compile(
     r"^(?:true|false|null|none|[A-Z]|[A-Za-z]+[-_:]?\d+|chunk[-_:].+|source[-_:].+)$",

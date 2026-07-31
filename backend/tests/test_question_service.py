@@ -420,13 +420,17 @@ def test_build_clean_claim() -> None:
     assert _build_clean_claim("", "主动回忆") is None
 
 
-@pytest.mark.parametrize("invalid", ["主动回忆", "第二章", "这个说法", "学习方法："])
+@pytest.mark.parametrize(
+    "invalid",
+    ["主动回忆", "第二章", "这个说法", "学习方法：", "学习者会议纪要", "神经会路标题"],
+)
 def test_rule_judgment_rejects_titles_noun_phrases_fragments_and_fallbacks(invalid: str) -> None:
     assert _rule_judgment_proposition(invalid) is None
 
 
 def test_rule_judgment_keeps_only_a_complete_source_proposition() -> None:
     assert _rule_judgment_proposition("主动回忆要求学习者独立作答") == "主动回忆要求学习者独立作答"
+    assert _rule_judgment_proposition("学习者会独立作答") == "学习者会独立作答"
 
 
 def test_generate_questions_no_dangling_pronoun_in_stem(db: Path) -> None:
