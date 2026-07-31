@@ -111,12 +111,24 @@ def _load_association(
     question = get_question(conn, str(task["question_id"]))
     weakness = get_weakness_item(conn, str(task["weakness_item_id"]))
     learning_unit = get_learning_unit(conn, str(task["learning_unit_id"]))
+    source_attempt = conn.execute(
+        "SELECT question_id FROM answer_attempts WHERE id = ?;",
+        (str(task["source_attempt_id"]),),
+    ).fetchone()
+    weakness_attempt = conn.execute(
+        "SELECT question_id FROM answer_attempts WHERE id = ?;",
+        (str(weakness["attempt_id"]),),
+    ).fetchone() if weakness is not None else None
     if (
         question is None
         or weakness is None
         or learning_unit is None
+        or source_attempt is None
+        or weakness_attempt is None
         or str(question["learning_unit_id"]) != str(task["learning_unit_id"])
         or str(weakness["question_id"]) != str(task["question_id"])
+        or str(source_attempt["question_id"]) != str(task["question_id"])
+        or str(weakness_attempt["question_id"]) != str(task["question_id"])
         or str(weakness["learning_unit_id"]) != str(task["learning_unit_id"])
         or str(weakness["document_id"]) != str(task["document_id"])
         or str(learning_unit["document_id"]) != str(task["document_id"])
@@ -139,12 +151,6 @@ def get_review_validation_question(
         status = str(task["status"])
         if status != AWAITING_VALIDATION:
             raise ReviewValidationTransitionError(status)
-        learning_unit = get_learning_unit(conn, str(question["learning_unit_id"]))
-        if learning_unit is None:
-            raise ReviewValidationAssociationError(
-                "复习任务关联的学习单元已损坏，请返回队列重新处理。"
-            )
-
         interaction_mode, options = learner_delivery(question)
         return ValidationQuestion(
             review_task_id=review_task_id,
@@ -152,10 +158,7 @@ def get_review_validation_question(
             learning_unit_id=str(question["learning_unit_id"]),
             type=normalize_question_type(question["type"]),
             interaction_mode=interaction_mode,
-            stem=learner_delivery_stem(
-                question,
-                learning_unit_title=str(learning_unit["title"] or ""),
-            ),
+            stem=learner_delivery_stem(question),
             options=options,
             difficulty=str(question["difficulty"]) if question["difficulty"] else None,
         )
@@ -178,6 +181,11 @@ def submit_review_validation(
             conn.execute("BEGIN IMMEDIATE;")
             task = get_review_task_record(conn, review_task_id)
             if task is None:
+                conn.rollback()
+                return None
+
+            task, question = _load_association(conn, review_task_id)
+            if task is None or question is None:
                 conn.rollback()
                 return None
 
@@ -212,10 +220,6 @@ def submit_review_validation(
                     replayed=True,
                 )
 
-            task, question = _load_association(conn, review_task_id)
-            if task is None or question is None:
-                conn.rollback()
-                return None
             status = str(task["status"])
             if status != AWAITING_VALIDATION:
                 raise ReviewValidationTransitionError(status)

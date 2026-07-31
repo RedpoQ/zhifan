@@ -40,11 +40,11 @@ ReviewTask V1 只支持 `review_learning_unit`。状态只允许
 
 所有答题前的 Question 读取（列表、生成结果、下一题与 E2 验证题）都使用 learner-safe 表示：只包含身份/所属单元、题型、固定的 `interactionMode: text`、题干、空 `options` 和难度。不得返回 `answer`、`correctAnswers`、`distractors`、`explanation`、`evaluation`、`sourceRefs` 或可据此推导正确项的内容。`POST /api/questions/{questionId}/answer` 创建 Attempt 成功后才返回 `explanation` 与 `sourceRefs`，供反馈阶段显示。
 
-持久化的 `Question.type`、`interaction_mode` 与 `options` 保持历史兼容，但不等于当前可向学习者交付的交互。当前规则生成器不能证明判断、单选或多选的选项语义中性，因此没有结构化选项的放行路径；所有题型统一交付为 `interactionMode: text` 和空 `options`。新规则判断题必须在题干给出明确命题，并要求精确输入 `正确` 或 `错误`；历史、损坏或依赖隐藏选项的判断题安全降级为不泄露答案的独立文本题干。普通训练与 E2 都忽略 `selectedEvidenceKeys`、`selectedOptionKeys`、`selectedChunkIds`、`judgment` 及其他非文本 payload；只以独立文本和服务端持久化的标准答案判分，必要时仅在服务端将持久化正确键转换为对应选项文本，不能因 `A` 等键被判正确。空文本同样进入共享判定器并记录为 `unknown`。
+持久化的 `Question.type`、`interaction_mode` 与 `options` 保持历史兼容，但不等于当前可向学习者交付的交互。所有答题前读取、普通作答与 E2 验证都共用最小 Learner Text Contract：可见题干必须是同一持久化 Question 中完整、自包含且不依赖隐藏选项的原始题干，标准文本答案也必须能在同一 Question 内被证明。当前规则生成器没有结构化选项的放行路径；可交付题统一为 `interactionMode: text` 和空 `options`。新规则 judgment 必须使用完整、明确、资料支持且可判断真假的命题，并要求精确输入 `正确` 或 `错误`；名词短语、标题、残句和虚构 fallback 不生成 judgment。历史、损坏或依赖隐藏选项而无法证明契约的题目不会降级或改写为 LearningUnit 通用题干，而是以 `409 QUESTION_TEXT_CONTRACT_UNAVAILABLE` fail closed；不得创建 AnswerAttempt 或更新 ReviewTask。普通训练与 E2 都忽略 `selectedEvidenceKeys`、`selectedOptionKeys`、`selectedChunkIds`、`judgment` 及其他非文本 payload；服务端只判定独立文本，且 option key、evidence key、ChunkId 或 boolean 不得成为正确答案。空文本同样进入共享判定器并记录为 `unknown`。
 
 验证题接口只允许 `awaiting_validation`，且只返回精确关联 Question 的 learner-safe 题干、题型、交互模式、选项和难度；不返回 `answer`、`correctAnswers`、`explanation`、`evaluation`、`sourceRefs` 或其他提交前泄题字段。提交接口创建新的 AnswerAttempt，并在同一 SQLite 事务中写入验证历史、更新 WeaknessItem 复习状态和 ReviewTask：正确进入 `validated`，其他结果回到 `pending`。`validated` 只表示本轮验证通过。
 
-提交请求必须包含 8 到 128 字符的 `idempotencyKey`。相同任务、相同 key、相同输入重放时返回同一 Attempt 且 `replayed=true`；相同 key 用于不同输入返回 `409 IDEMPOTENCY_KEY_REUSED`；非 `awaiting_validation` 状态、已 `validated` 任务的新请求或损坏关联均返回明确 `409`，不创建半完成记录。验证链路复用现有规则判分，不生成题目、不读取 API Key、不调用 LLM。
+提交请求必须包含 8 到 128 字符的 `idempotencyKey`。客户端仅在结果未知时为相同请求内容复用同一 key；编辑答案或 payload 后必须创建新 key。相同任务、相同 key、相同输入重放时返回同一 Attempt 且 `replayed=true`；相同 key 用于不同输入返回 `409 IDEMPOTENCY_KEY_REUSED`。ReviewTask 的 `sourceAttemptId` 和当前 WeaknessItem 的 `attemptId` 都必须指向该任务 `questionId` 的 Attempt；跨 Question 或缺失关联、非 `awaiting_validation` 状态、已 `validated` 任务的新请求均返回明确 `409`，不创建半完成记录。验证链路复用现有规则判分，不生成题目、不读取 API Key、不调用 LLM。
 
 验证接口不返回任何 API Key、token 或 secret。相同 key 的重放响应描述该历史 Attempt；客户端必须在
 `replayed=true` 时核对当前 ReviewTask，不能用历史结果覆盖已经进入其他轮次的任务状态。

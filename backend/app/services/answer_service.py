@@ -21,7 +21,10 @@ from app.storage import (
     update_weakness_review_status,
     update_weakness_item,
 )
-from app.services.question_delivery import is_self_contained_text_judgment
+from app.services.question_delivery import (
+    is_self_contained_text_judgment,
+    require_learner_text_contract,
+)
 
 
 @dataclass(slots=True)
@@ -145,35 +148,10 @@ def _json_loads(value: object, fallback: Any) -> Any:
         return fallback
 
 
-def _normalize_key_list(value: object) -> list[str]:
-    if isinstance(value, list):
-        return [str(item).strip() for item in value if str(item).strip()]
-    if isinstance(value, str) and value.strip():
-        return [value.strip()]
-    return []
-
-
 def _payload_to_user_answer(answer_payload: dict[str, Any], fallback_answer: str) -> str:
     if isinstance(answer_payload.get("text"), str):
         return str(answer_payload["text"]).strip()
     return fallback_answer.strip()
-
-
-def _standard_text_answer(question_row: Any, standard_answer: str, correct_answers: list[str]) -> str:
-    """Use the persisted answer, resolving it only when it is an old option key."""
-    if standard_answer.strip() not in correct_answers:
-        return standard_answer
-    options = _json_loads(question_row["options_json"], [])
-    if isinstance(options, list) and correct_answers:
-        option_text = {
-            str(option.get("key") or "").strip(): str(option.get("text") or "").strip()
-            for option in options
-            if isinstance(option, dict)
-        }
-        expected = [option_text[key] for key in correct_answers if option_text.get(key)]
-        if expected:
-            return "\n".join(expected)
-    return standard_answer
 
 
 def _judge_persisted_text_answer(
@@ -182,18 +160,15 @@ def _judge_persisted_text_answer(
     answer_payload: dict[str, Any],
     question_row: Any,
 ) -> JudgmentResult:
-    standard_answer = str(question_row["answer"] or "")
+    contract = require_learner_text_contract(question_row)
     interaction_mode = str(question_row["interaction_mode"] or "text")
-    correct_answers = _normalize_key_list(
-        _json_loads(question_row["correct_answers_json"], [])
-    )
 
     # Never map payload keys, booleans, or Chunk IDs back to persisted option
     # data.  Those fields remain historical Attempt data only; correctness
-    # always comes from independently supplied text and the persisted answer.
+    # always comes from independently supplied text and the shared contract.
     return _judge_answer(
         user_answer,
-        _standard_text_answer(question_row, standard_answer, correct_answers),
+        contract.standard_answer,
         short_standard_is_judgeable=(
             is_self_contained_text_judgment(question_row)
             or interaction_mode in {"single_choice", "multiple_choice", "evidence_tracing"}

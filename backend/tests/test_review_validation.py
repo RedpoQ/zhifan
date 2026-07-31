@@ -812,16 +812,28 @@ def test_validation_question_delivery_is_text_only_for_every_persisted_type(
 ) -> None:
     task_id, question_id, _, _ = _seed_awaiting_task(suffix=f"delivery-{question_type}")
     with database.get_connection(database.get_default_database_path()) as conn:
-        conn.execute(
-            """
-            UPDATE questions
-            SET type = ?, interaction_mode = ?,
-                options_json = '[{"key":"A","text":"持久化正确文本"},{"key":"B","text":"持久化其他文本"}]',
-                correct_answers_json = '["A"]', answer = '持久化正确文本'
-            WHERE id = ?;
-            """,
-            (question_type, interaction_mode, question_id),
-        )
+        if question_type == "judgment":
+            conn.execute(
+                """
+                UPDATE questions
+                SET type = ?, interaction_mode = ?,
+                    stem = '命题：核心概念需要结合适用条件理解。请只输入“正确”或“错误”。',
+                    options_json = '[]', correct_answers_json = '["正确"]', answer = '正确'
+                WHERE id = ?;
+                """,
+                (question_type, interaction_mode, question_id),
+            )
+        else:
+            conn.execute(
+                """
+                UPDATE questions
+                SET type = ?, interaction_mode = ?,
+                    options_json = '[{"key":"A","text":"持久化正确文本"},{"key":"B","text":"持久化其他文本"}]',
+                    correct_answers_json = '["A"]', answer = '持久化正确文本'
+                WHERE id = ?;
+                """,
+                (question_type, interaction_mode, question_id),
+            )
         conn.commit()
 
     response = client.get(f"/api/review-tasks/{task_id}/validation-question")
@@ -832,7 +844,7 @@ def test_validation_question_delivery_is_text_only_for_every_persisted_type(
     assert response.json()["options"] == []
 
 
-def test_evidence_validation_requires_independent_text_without_option_hints() -> None:
+def test_damaged_evidence_validation_fails_closed_without_option_hints() -> None:
     task_id, question_id, _, _ = _seed_awaiting_task(suffix="evidence-safe")
     correct_evidence = "主动回忆要求学习者先尝试提取知识，再根据反馈修正理解"
     with database.get_connection(database.get_default_database_path()) as conn:
@@ -858,25 +870,10 @@ def test_evidence_validation_requires_independent_text_without_option_hints() ->
 
     safe_question = client.get(f"/api/review-tasks/{task_id}/validation-question")
 
-    assert safe_question.status_code == 200
-    assert safe_question.json()["type"] == "evidence_tracing"
-    assert safe_question.json()["interactionMode"] == "text"
-    assert safe_question.json()["options"] == []
+    assert safe_question.status_code == 409
+    assert safe_question.json()["detail"]["code"] == "QUESTION_TEXT_CONTRACT_UNAVAILABLE"
     assert correct_evidence not in safe_question.text
     assert "不能直接支持" not in safe_question.text
-
-    submitted = client.post(
-        f"/api/review-tasks/{task_id}/validate",
-        json={
-            "answer": correct_evidence,
-            "answerPayload": {"text": correct_evidence},
-            "idempotencyKey": "evidence-safe-request-001",
-        },
-    )
-
-    assert submitted.status_code == 200
-    assert submitted.json()["result"] == "correct"
-    assert submitted.json()["taskStatus"] == "validated"
 
 
 def test_evidence_validation_treats_structured_key_injection_as_unanswered() -> None:
@@ -956,6 +953,119 @@ def test_illegal_state_broken_association_and_idempotency_conflict() -> None:
     assert broken.status_code == 409
     assert broken.json()["detail"]["code"] == "REVIEW_TASK_ASSOCIATION_BROKEN"
     assert question_id
+
+
+def test_damaged_learner_text_contract_fails_closed_without_new_attempt() -> None:
+    task_id, question_id, _, _ = _seed_awaiting_task(
+        suffix="damaged-contract",
+        question_type="judgment",
+        stem="核心概念",
+        answer="正确",
+    )
+
+    before = database.get_connection(database.get_default_database_path())
+    try:
+        initial_attempts = before.execute(
+            "SELECT COUNT(*) AS count FROM answer_attempts WHERE question_id = ?",
+            (question_id,),
+        ).fetchone()["count"]
+    finally:
+        before.close()
+
+    read = client.get(f"/api/review-tasks/{task_id}/validation-question")
+    submitted = client.post(
+        f"/api/review-tasks/{task_id}/validate",
+        json={"answer": "正确", "idempotencyKey": "damaged-contract-001"},
+    )
+
+    assert read.status_code == submitted.status_code == 409
+    assert read.json()["detail"]["code"] == "QUESTION_TEXT_CONTRACT_UNAVAILABLE"
+    assert submitted.json()["detail"]["code"] == "QUESTION_TEXT_CONTRACT_UNAVAILABLE"
+    with database.get_connection(database.get_default_database_path()) as conn:
+        attempts = conn.execute(
+            "SELECT COUNT(*) AS count FROM answer_attempts WHERE question_id = ?",
+            (question_id,),
+        ).fetchone()["count"]
+        task = conn.execute("SELECT status FROM review_tasks WHERE id = ?", (task_id,)).fetchone()
+    assert attempts == initial_attempts
+    assert task["status"] == "awaiting_validation"
+
+
+def test_cross_question_task_and_weakness_attempts_fail_closed_without_writes() -> None:
+    task_id, question_id, weakness_id, original_attempt_id = _seed_awaiting_task(
+        suffix="cross-question-attempts",
+    )
+    db_path = database.get_default_database_path()
+    timestamp = datetime.now(UTC).isoformat(timespec="seconds")
+    other_question_id = "question-cross-question-attempts-other"
+    other_attempt_id = "attempt-cross-question-attempts-other"
+    with database.get_connection(db_path) as conn:
+        task = conn.execute("SELECT * FROM review_tasks WHERE id = ?", (task_id,)).fetchone()
+        assert task is not None
+        insert_question(
+            conn,
+            id=other_question_id,
+            learning_unit_id=str(task["learning_unit_id"]),
+            type="concept_recall",
+            stem="请说明另一条概念",
+            answer="另一条概念包含完整定义",
+            explanation="另一题解释",
+            source_refs_json="[]",
+            difficulty="basic",
+            created_at=timestamp,
+        )
+        insert_answer_attempt(
+            conn,
+            id=other_attempt_id,
+            question_id=other_question_id,
+            user_answer="另一题错误答案",
+            result="wrong",
+            missing_points_json="[]",
+            error_reason="错误",
+            source_refs_json="[]",
+            created_at=timestamp,
+        )
+        conn.execute(
+            "UPDATE review_tasks SET source_attempt_id = ? WHERE id = ?",
+            (other_attempt_id, task_id),
+        )
+        conn.commit()
+
+    source_broken = client.post(
+        f"/api/review-tasks/{task_id}/validate",
+        json={"answer": "核心概念包含完整定义和适用条件", "idempotencyKey": "source-cross-001"},
+    )
+    assert source_broken.status_code == 409
+    assert source_broken.json()["detail"]["code"] == "REVIEW_TASK_ASSOCIATION_BROKEN"
+
+    with database.get_connection(db_path) as conn:
+        conn.execute(
+            "UPDATE review_tasks SET source_attempt_id = ? WHERE id = ?",
+            (original_attempt_id, task_id),
+        )
+        conn.execute(
+            "UPDATE weakness_items SET attempt_id = ? WHERE id = ?",
+            (other_attempt_id, weakness_id),
+        )
+        conn.commit()
+
+    weakness_broken = client.post(
+        f"/api/review-tasks/{task_id}/validate",
+        json={"answer": "核心概念包含完整定义和适用条件", "idempotencyKey": "weakness-cross-001"},
+    )
+    assert weakness_broken.status_code == 409
+    assert weakness_broken.json()["detail"]["code"] == "REVIEW_TASK_ASSOCIATION_BROKEN"
+    with database.get_connection(db_path) as conn:
+        validation_count = conn.execute(
+            "SELECT COUNT(*) AS count FROM review_validation_attempts WHERE review_task_id = ?",
+            (task_id,),
+        ).fetchone()["count"]
+        attempt_count = conn.execute(
+            "SELECT COUNT(*) AS count FROM answer_attempts WHERE question_id = ?",
+            (question_id,),
+        ).fetchone()["count"]
+    assert validation_count == 0
+    assert attempt_count == 1
 
 
 def test_failure_after_attempt_insert_rolls_back_everything(

@@ -21,7 +21,10 @@ from app.services.question_llm_service import (
     LLMContextChunk,
     generate_question_candidates_with_llm,
 )
-from app.services.question_delivery import independent_free_response_prompt
+from app.services.question_delivery import (
+    is_independent_text_stem,
+    judgment_proposition,
+)
 from app.services.question_types import normalize_question_type
 from app.storage import (
     get_connection,
@@ -176,6 +179,16 @@ def _is_valid_claim(text: str) -> bool:
         return False
 
     return True
+
+
+def _rule_judgment_proposition(primary: str) -> str | None:
+    """Keep only a complete source-derived proposition; never invent a fallback."""
+
+    proposition = primary.strip().rstrip("。.!！")
+    if not proposition or _has_dangling_pronoun(proposition):
+        return None
+    prompt = f"命题：{proposition}。请只输入“正确”或“错误”。"
+    return proposition if judgment_proposition(prompt) is not None else None
 
 
 def _build_clean_claim(primary: str, concept: str) -> str | None:
@@ -453,32 +466,24 @@ def _build_generated_questions_from_llm_candidates(
         question_type = normalize_question_type(candidate.question_type)
         interaction_mode = _interaction_mode_for_type(question_type)
 
-        # Every persisted LLM row must be independently answerable.  This
-        # replaces selection-style wording without consulting the answer,
-        # explanation, or source evidence.
-        validated_stem = independent_free_response_prompt(
-            question_type=question_type,
-            learning_unit_title=unit_title,
-            original_stem=_validate_question_stem(candidate.question, question_type),
-        )
+        # Persist only the candidate's own independently answerable stem.
+        # Never repair it from answer, options, explanation or source evidence.
+        validated_stem = _validate_question_stem(candidate.question, question_type).strip()
 
         # 如果验证失败（返回空字符串），跳过该题
         if not validated_stem:
             continue
-
-        # 对于证据追溯题，确保题干包含明确结论
-        if question_type == 'evidence_tracing':
-            # 检查题干中引用的结论是否包含悬空代词
-            claim_match = re.search(r'[「""]([^」""]+)[」""]', validated_stem)
-            if claim_match:
-                claim_text = claim_match.group(1).strip()
-                if _has_dangling_pronoun(claim_text):
-                    # 尝试从 answer 中提取结论
-                    if candidate.answer and len(candidate.answer) > 10 and not _has_dangling_pronoun(candidate.answer):
-                        validated_stem = f"请选择最能支持以下结论的原文依据：\n「{candidate.answer[:100]}」"
-                    else:
-                        # 无法修复，跳过该题
-                        continue
+        if question_type == "judgment":
+            if (
+                str(candidate.answer or "").strip() not in {"正确", "错误"}
+                or judgment_proposition(validated_stem) is None
+            ):
+                continue
+        elif not is_independent_text_stem(
+            question_type=question_type,
+            stem=validated_stem,
+        ):
+            continue
 
         # 对于证据追溯题，确保选项使用字母 key
         options = list(candidate.source_refs) if candidate.source_refs else []
@@ -627,9 +632,10 @@ def _build_rule_based_questions(
 
     questions = []
 
-    # 判断题必须在题干中给出命题，并使用与可见文本一致的二元答案。
-    judgment_claim = clean_claim or f"{concept}是一种有效的学习方法"
-    if _is_good_concept_candidate(judgment_claim):
+    # 判断题只使用资料中已有的完整命题；名词短语、标题、残句和
+    # 虚构 fallback 均不生成 judgment。
+    judgment_claim = _rule_judgment_proposition(primary)
+    if judgment_claim is not None:
         questions.append(GeneratedQuestion(
             id=f"{learning_unit_id}-q-0001",
             learning_unit_id=learning_unit_id,

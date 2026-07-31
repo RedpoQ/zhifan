@@ -21,7 +21,11 @@ from app.services.question_service import (
     generate_questions_for_learning_unit,
     save_questions,
 )
-from app.services.question_delivery import learner_delivery, learner_delivery_stem
+from app.services.question_delivery import (
+    LearnerTextContractError,
+    learner_delivery,
+    learner_delivery_stem,
+)
 from app.services.question_types import normalize_question_type
 from app.storage import database
 from app.storage.repositories import (
@@ -704,8 +708,6 @@ def _question_source_refs(row: object) -> list[QuestionSourceRef]:
 
 def _build_learner_question_item(
     row: object,
-    *,
-    learning_unit_title: str,
 ) -> LearnerQuestionItem:
     interaction_mode, safe_options = learner_delivery(row)
     return LearnerQuestionItem(
@@ -713,13 +715,26 @@ def _build_learner_question_item(
         learningUnitId=row["learning_unit_id"],
         type=normalize_question_type(row["type"]),
         interactionMode=interaction_mode,
-        stem=learner_delivery_stem(row, learning_unit_title=learning_unit_title),
+        stem=learner_delivery_stem(row),
         options=[
             QuestionOptionItem(key=str(option.get("key") or ""), text=str(option.get("text") or ""))
             for option in safe_options
         ],
         difficulty=row["difficulty"],
     )
+
+
+def _build_learner_question_items(rows: list[object]) -> list[LearnerQuestionItem]:
+    try:
+        return [_build_learner_question_item(row) for row in rows]
+    except LearnerTextContractError as exc:
+        raise HTTPException(
+            status_code=409,
+            detail={
+                "code": "QUESTION_TEXT_CONTRACT_UNAVAILABLE",
+                "message": str(exc),
+            },
+        ) from exc
 
 
 @router.get(
@@ -737,9 +752,7 @@ def get_questions(learning_unit_id: str) -> QuestionListResponse:
             )
         rows = list_questions(conn, learning_unit_id)
 
-    questions = []
-    for row in rows:
-        questions.append(_build_learner_question_item(row, learning_unit_title=str(unit["title"] or "")))
+    questions = _build_learner_question_items(rows)
 
     return QuestionListResponse(
         learningUnitId=learning_unit_id,
@@ -766,9 +779,7 @@ def generate_questions(learning_unit_id: str) -> GenerateQuestionsResponse:
         # 检查是否已存在 questions，如果存在则直接返回
         existing_rows = list_questions(conn, learning_unit_id)
         if existing_rows:
-            questions = []
-            for row in existing_rows:
-                questions.append(_build_learner_question_item(row, learning_unit_title=str(unit["title"] or "")))
+            questions = _build_learner_question_items(existing_rows)
 
             return GenerateQuestionsResponse(
                 learningUnitId=learning_unit_id,
@@ -796,14 +807,7 @@ def generate_questions(learning_unit_id: str) -> GenerateQuestionsResponse:
         unit = get_learning_unit(conn, learning_unit_id)
         rows = list_questions(conn, learning_unit_id)
 
-    questions = []
-    for row in rows:
-        questions.append(
-            _build_learner_question_item(
-                row,
-                learning_unit_title=str(unit["title"] or "") if unit is not None else "",
-            )
-        )
+    questions = _build_learner_question_items(rows)
 
     return GenerateQuestionsResponse(
         learningUnitId=learning_unit_id,
@@ -880,7 +884,7 @@ def get_next_practice_question(learning_unit_id: str) -> NextPracticeQuestionRes
     return NextPracticeQuestionResponse(
         learningUnitId=learning_unit_id,
         question=(
-            _build_learner_question_item(selected, learning_unit_title=str(unit["title"] or ""))
+            _build_learner_question_items([selected])[0]
             if selected is not None
             else None
         ),
@@ -916,12 +920,21 @@ def answer_question(question_id: str, body: AnswerRequest) -> AnswerResponse:
     answer_payload = body.answerPayload or {}
 
     db_path = database.get_default_database_path()
-    result = submit_answer(
-        question_id,
-        answer_text,
-        db_path=db_path,
-        answer_payload=answer_payload,
-    )
+    try:
+        result = submit_answer(
+            question_id,
+            answer_text,
+            db_path=db_path,
+            answer_payload=answer_payload,
+        )
+    except LearnerTextContractError as exc:
+        raise HTTPException(
+            status_code=409,
+            detail={
+                "code": "QUESTION_TEXT_CONTRACT_UNAVAILABLE",
+                "message": str(exc),
+            },
+        ) from exc
 
     if result is None:
         raise HTTPException(

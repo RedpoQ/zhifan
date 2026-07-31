@@ -103,9 +103,11 @@ def _build_prompt(
         "IMPORTANT RULES:\n"
         "1. Questions must be self-contained. Do NOT use pronouns like 'it', 'this', 'that' without explicit referent.\n"
         "2. For concept_recall/understanding questions, include the specific concept name in the question.\n"
-        "3. Every question, including single_choice, multiple_choice, judgment and evidence_tracing, must be a standalone free-response prompt. Ask the learner to explain a concept, condition, relationship, or supporting basis in their own words.\n"
-        "4. Do not use choices, options, or wording such as select, which item, which statements, or choose.\n"
-        "5. Avoid vague references like 'the above', 'this concept', 'mentioned earlier'."
+        "3. Every non-judgment question, including single_choice, multiple_choice and evidence_tracing, must be a standalone free-response prompt that keeps its own question-level meaning.\n"
+        "4. A judgment question must use the exact form 命题：<完整、明确、资料支持、可判断真假的命题>。请只输入“正确”或“错误”。 Its answer must be exactly 正确 or 错误. Do not use titles, noun phrases, fragments or invented fallback claims.\n"
+        "5. Do not use choices, options, or wording such as select, which item, which statements, or choose.\n"
+        "6. Answers must be learner-supplied text, never option letters, booleans or ChunkIds.\n"
+        "7. Avoid vague references like 'the above', 'this concept', 'mentioned earlier'."
     )
 
 

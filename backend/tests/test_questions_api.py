@@ -200,7 +200,7 @@ def test_rule_judgment_delivery_is_answerable_by_visible_text_only() -> None:
     assert injected.json()["result"] != "correct"
 
 
-def test_legacy_judgment_delivery_downgrades_without_hidden_answer_leakage() -> None:
+def test_damaged_judgment_contract_fails_closed_without_hidden_answer_leakage() -> None:
     unit_id = _seed_with_units("doc-q-legacy-judgment")
     with database.get_connection(database.get_default_database_path()) as conn:
         insert_question(
@@ -221,16 +221,12 @@ def test_legacy_judgment_delivery_downgrades_without_hidden_answer_leakage() -> 
         conn.commit()
 
     response = client.get(f"/api/learning-units/{unit_id}/questions")
-    question = next(
-        item for item in response.json()["questions"] if item["id"] == "legacy-judgment-options"
-    )
-    assert question["interactionMode"] == "text"
-    assert question["options"] == []
-    assert "哪一项" not in question["stem"]
+    assert response.status_code == 409
+    assert response.json()["detail"]["code"] == "QUESTION_TEXT_CONTRACT_UNAVAILABLE"
     assert "不可提前返回" not in response.text
 
 
-def test_unmarked_legacy_options_downgrade_on_list_generate_and_next_and_reject_key_injection() -> None:
+def test_damaged_selection_contract_fails_closed_on_every_pre_submit_path() -> None:
     unit_id = _seed_with_units("doc-q-unmarked-options")
     timestamp = "2026-07-26T00:00:00+00:00"
     with database.get_connection(database.get_default_database_path()) as conn:
@@ -259,27 +255,23 @@ def test_unmarked_legacy_options_downgrade_on_list_generate_and_next_and_reject_
     generated = client.post(f"/api/learning-units/{unit_id}/generate-questions")
     next_question = client.get(f"/api/learning-units/{unit_id}/practice/next")
 
-    for question in (
-        listed.json()["questions"][0],
-        generated.json()["questions"][0],
-        next_question.json()["question"],
-    ):
-        assert question["interactionMode"] == "text"
-        assert question["options"] == []
+    for response in (listed, generated, next_question):
+        assert response.status_code == 409
+        assert response.json()["detail"]["code"] == "QUESTION_TEXT_CONTRACT_UNAVAILABLE"
 
     injected = client.post(
         "/api/questions/question-unmarked-options/answer",
         json={"answerPayload": {"selectedOptionKeys": ["A"], "selectedChunkIds": ["A"]}},
     )
-    assert injected.status_code == 200
-    assert injected.json()["result"] == "unknown"
+    assert injected.status_code == 409
+    assert injected.json()["detail"]["code"] == "QUESTION_TEXT_CONTRACT_UNAVAILABLE"
 
     text_answer = client.post(
         "/api/questions/question-unmarked-options/answer",
         json={"answer": "核心概念包含完整定义和适用条件"},
     )
-    assert text_answer.status_code == 200
-    assert text_answer.json()["result"] == "correct"
+    assert text_answer.status_code == 409
+    assert text_answer.json()["detail"]["code"] == "QUESTION_TEXT_CONTRACT_UNAVAILABLE"
 
 
 def test_evidence_tracing_requires_independent_text_and_returns_feedback_only_after_submit() -> None:
@@ -352,16 +344,16 @@ def test_generate_questions_uses_llm_candidates_when_available(monkeypatch: pyte
                 {
                     "questions": [
                         {
-                            "question": "这个说法是否正确？",
-                            "answer": "正确，因为概念 A 是某种特定的理论框架。",
+                            "question": "命题：概念 A 是某种特定的理论框架。请只输入“正确”或“错误”。",
+                            "answer": "正确",
                             "question_type": "judgement",
                             "source_refs": [
                                 {"page": 1, "excerpt": "概念 A 是指某种特定的理论框架。", "chunkId": "doc-q-llm-success-chunk-0001"}
                             ],
                         },
                         {
-                            "question": "以下哪项最符合概念 A？",
-                            "answer": "它是一种特定的理论框架。",
+                            "question": "请用自己的话说明概念 A 的定义。",
+                            "answer": "概念 A 是一种特定的理论框架。",
                             "question_type": "multiple_choice",
                             "source_refs": [
                                 {"page": 1, "excerpt": "概念 A 是指某种特定的理论框架。", "chunkId": "doc-q-llm-success-chunk-0001"}
@@ -460,13 +452,17 @@ def _insert_legacy_question(unit_id: str, question_type: str, question_id: str) 
     db_path = database.get_default_database_path()
     timestamp = datetime.now(UTC).isoformat(timespec="seconds")
     with database.get_connection(db_path) as conn:
+        is_judgment = question_type in {"judgement", "judgment"}
         insert_question(
             conn,
             id=question_id,
             learning_unit_id=unit_id,
             type=question_type,
-            stem="历史题目",
-            answer="历史答案",
+            stem=(
+                "命题：历史概念需要结合适用条件理解。请只输入“正确”或“错误”。"
+                if is_judgment else "请说明历史题目"
+            ),
+            answer="正确" if is_judgment else "历史答案包含完整定义",
             explanation="历史解析",
             source_refs_json=json.dumps(
                 [{"page": 1, "excerpt": "历史引用", "chunkId": "legacy-chunk-001"}],

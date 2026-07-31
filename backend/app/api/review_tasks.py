@@ -19,6 +19,7 @@ from app.services.review_validation_service import (
     get_review_validation_question,
     submit_review_validation,
 )
+from app.services.question_delivery import LearnerTextContractError
 from app.storage import database
 from app.storage.repositories import get_document
 
@@ -164,6 +165,16 @@ def _association_error(exc: ReviewValidationAssociationError) -> HTTPException:
     )
 
 
+def _learner_text_contract_error(exc: LearnerTextContractError) -> HTTPException:
+    return HTTPException(
+        status_code=409,
+        detail={
+            "code": "QUESTION_TEXT_CONTRACT_UNAVAILABLE",
+            "message": str(exc),
+        },
+    )
+
+
 class ValidationQuestionOption(BaseModel):
     key: str
     text: str
@@ -289,6 +300,8 @@ def get_validation_question(review_task_id: str) -> ValidationQuestionResponse:
         raise _validation_transition_error(exc) from exc
     except ReviewValidationAssociationError as exc:
         raise _association_error(exc) from exc
+    except LearnerTextContractError as exc:
+        raise _learner_text_contract_error(exc) from exc
     if question is None:
         raise _not_found()
     return _validation_question_response(question)
@@ -317,6 +330,8 @@ def validate_review(
         raise _validation_transition_error(exc) from exc
     except ReviewValidationAssociationError as exc:
         raise _association_error(exc) from exc
+    except LearnerTextContractError as exc:
+        raise _learner_text_contract_error(exc) from exc
     except ReviewValidationIdempotencyConflict as exc:
         raise HTTPException(
             status_code=409,

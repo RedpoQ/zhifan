@@ -311,6 +311,19 @@ describe('ReviewTask queue', () => {
     expect(screen.queryByText(/当前复习状态：待复习/)).not.toBeInTheDocument()
     expect(screen.queryByText('已掌握')).not.toBeInTheDocument()
   })
+
+  it('does not call a validated task unverified', async () => {
+    vi.mocked(api.getReviewTasks).mockResolvedValueOnce({
+      documentId: 'doc-1',
+      tasks: [task('validated')],
+      total: 1,
+    })
+    renderWeaknessDetail()
+
+    expect(await screen.findByText('本轮验证通过（不等于永久掌握）')).toBeInTheDocument()
+    expect(screen.getByText('本轮验证已经通过；这不等于永久掌握，但当前不再处于“尚未验证”状态。')).toBeInTheDocument()
+    expect(screen.queryByText(/后续答题验证前/)).not.toBeInTheDocument()
+  })
 })
 
 describe('ReviewTask learning-unit view', () => {
@@ -590,6 +603,29 @@ describe('ReviewTask validation view', () => {
     expect(await screen.findByRole('alert')).toHaveTextContent('保存验证失败')
     expect(input).toHaveValue('不要丢失这段输入')
     expect(screen.getByTestId('location')).toHaveTextContent('reviewTaskId=review-1')
+  })
+
+  it('reuses a key only for the same uncertain answer and replaces it after editing', async () => {
+    const user = userEvent.setup()
+    vi.mocked(api.getReviewTask).mockResolvedValue(task('awaiting_validation'))
+    vi.mocked(api.submitReviewValidation).mockRejectedValue(new Error('网络结果未知'))
+    renderReviewWorkbench()
+
+    const input = await screen.findByRole('textbox', { name: '验证答案' })
+    await user.type(input, '第一次答案')
+    await user.click(screen.getByRole('button', { name: '提交本轮验证' }))
+    await waitFor(() => expect(api.submitReviewValidation).toHaveBeenCalledTimes(1))
+    const firstKey = vi.mocked(api.submitReviewValidation).mock.calls[0][3]
+
+    await user.click(screen.getByRole('button', { name: '提交本轮验证' }))
+    await waitFor(() => expect(api.submitReviewValidation).toHaveBeenCalledTimes(2))
+    expect(vi.mocked(api.submitReviewValidation).mock.calls[1][3]).toBe(firstKey)
+
+    await user.clear(input)
+    await user.type(input, '编辑后的答案')
+    await user.click(screen.getByRole('button', { name: '提交本轮验证' }))
+    await waitFor(() => expect(api.submitReviewValidation).toHaveBeenCalledTimes(3))
+    expect(vi.mocked(api.submitReviewValidation).mock.calls[2][3]).not.toBe(firstKey)
   })
 
   it('restores a persisted validated result after refresh', async () => {

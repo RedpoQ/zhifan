@@ -1242,7 +1242,7 @@ function ReviewValidationView({ task }: { task: ReviewTaskResponse }) {
   const [submitError, setSubmitError] = useState<string | null>(null)
   const [result, setResult] = useState<ReviewValidationResponse | null>(null)
   const [staleReplayTask, setStaleReplayTask] = useState<ReviewTaskResponse | null>(null)
-  const idempotencyKey = useRef<string | null>(null)
+  const idempotencyRequest = useRef<{ fingerprint: string; key: string } | null>(null)
 
   useEffect(() => {
     let cancelled = false
@@ -1297,10 +1297,14 @@ function ReviewValidationView({ task }: { task: ReviewTaskResponse }) {
 
   async function handleSubmit() {
     if (!canSubmit || submitting) return
-    if (!idempotencyKey.current) {
-      idempotencyKey.current = typeof crypto.randomUUID === 'function'
+    const requestFingerprint = JSON.stringify({ answer: display, answerPayload: payload })
+    const requestKey = idempotencyRequest.current?.fingerprint === requestFingerprint
+      ? idempotencyRequest.current.key
+      : typeof crypto.randomUUID === 'function'
         ? crypto.randomUUID()
         : `validation-${Date.now()}-${Math.random().toString(36).slice(2)}`
+    if (idempotencyRequest.current?.fingerprint !== requestFingerprint) {
+      idempotencyRequest.current = { fingerprint: requestFingerprint, key: requestKey }
     }
     setSubmitting(true)
     setSubmitError(null)
@@ -1309,7 +1313,7 @@ function ReviewValidationView({ task }: { task: ReviewTaskResponse }) {
         task.id,
         display,
         payload,
-        idempotencyKey.current,
+        requestKey,
       )
       if (response.replayed) {
         const currentTask = await getReviewTask(task.id)
@@ -1325,8 +1329,9 @@ function ReviewValidationView({ task }: { task: ReviewTaskResponse }) {
       }
       setResult(response)
     } catch (error) {
-      // Keep every input state and the idempotency key so a network retry cannot
-      // create a second AnswerAttempt after an uncertain first response.
+      // Keep every input state and the content-bound key so a retry of this
+      // exact request cannot create a second AnswerAttempt after an uncertain
+      // first response. Editing the answer deliberately creates a new key.
       setSubmitError(error instanceof Error ? error.message : '提交复习验证失败')
     } finally {
       setSubmitting(false)
