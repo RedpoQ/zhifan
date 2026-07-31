@@ -86,13 +86,24 @@ export function WeaknessDetailPage() {
   }
 
   const backTo = item.documentId ? `/weakness/document/${item.documentId}` : '/weakness'
-  const taskStatusLabel = reviewTask?.status === 'awaiting_validation'
+  const taskStatusLabel = reviewTask?.status === 'validated'
+    ? '本轮验证通过（不等于永久掌握）'
+    : reviewTask?.status === 'awaiting_validation'
     ? '复习动作已完成，等待再次验证'
     : reviewTask?.status === 'in_progress'
       ? '正在回看关联学习单元'
       : reviewTask?.status === 'pending'
         ? '待开始回看关联学习单元'
         : '薄弱点仍待验证'
+  const taskStatusExplanation = reviewTask?.status === 'validated'
+    ? '本轮验证已经通过；这不等于永久掌握，但当前不再处于“尚未验证”状态。'
+    : reviewTask?.status === 'awaiting_validation'
+      ? '复习动作已经完成，下一步是重新回答关联问题以完成本轮验证。'
+      : reviewTask?.status === 'in_progress'
+        ? '完成当前回看后，系统会引导你重新回答关联问题进行验证。'
+        : reviewTask?.status === 'pending'
+          ? '开始并完成回看后，系统会引导你重新回答关联问题进行验证。'
+          : '尚未找到可用的复习任务，因此当前薄弱点尚未进入验证流程。'
 
   return (
     <div className="space-y-6">
@@ -136,7 +147,7 @@ export function WeaknessDetailPage() {
               {taskStatusLabel}
             </div>
             <p className="mt-3 text-xs leading-6 text-[var(--secondary)]">
-              完成回看只代表执行了复习动作；在后续答题验证前，此薄弱点不会标记为已掌握。
+              {taskStatusExplanation}
             </p>
           </article>
 

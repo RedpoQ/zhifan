@@ -28,8 +28,10 @@ import {
   getNextPracticeQuestion,
   getQuestions,
   getReviewTask,
+  getReviewValidationQuestion,
   getWeaknessDetail,
   submitAnswer,
+  submitReviewValidation,
 } from '@/lib/api'
 import {
   getCurrentLearningUnit,
@@ -46,6 +48,8 @@ import type {
   LearningUnitResponse,
   QuestionResponse,
   ReviewTaskResponse,
+  ReviewValidationQuestion,
+  ReviewValidationResponse,
   WeaknessItemResponse,
 } from '@/lib/api-types'
 
@@ -91,9 +95,9 @@ const FEEDBACK_TONE: Record<AnswerSubmitResponse['result'], FeedbackTone> = {
   },
 }
 
-function buildFeedbackNotes(result: AnswerSubmitResponse, question: QuestionResponse | null): string[] {
+function buildFeedbackNotes(result: AnswerSubmitResponse): string[] {
   const notes = [FEEDBACK_TONE[result.result].summary]
-  const explanation = question?.explanation?.trim()
+  const explanation = result.explanation.trim()
   const errorReason = result.errorReason.trim()
 
   if (explanation) {
@@ -107,62 +111,11 @@ function buildFeedbackNotes(result: AnswerSubmitResponse, question: QuestionResp
   return Array.from(new Set(notes.filter(Boolean)))
 }
 
-function getSelectedOptionText(question: QuestionResponse, selectedKeys: string[]) {
-  const optionMap = new Map(question.options.map((option) => [option.key, option.text]))
-  return selectedKeys.map((key) => optionMap.get(key) ?? key).join('；')
-}
-
-function getQuestionHint(interactionMode: string): string {
-  switch (interactionMode) {
-    case 'single_choice':
-      return '请选择一个最符合题意的选项。'
-    case 'multiple_choice':
-      return '请选择所有符合题意的选项。'
-    case 'judgment':
-      return '请选择判断结果。'
-    case 'evidence_tracing':
-      return '请选择最能支持结论的原文依据。'
-    case 'text':
-    default:
-      return '先用自己的话回答，提交后再查看解析。'
-  }
-}
-
-function buildAnswerDisplay(
-  question: QuestionResponse,
-  answerDraft: string,
-  selectedOptionKeys: string[],
-  selectedJudgment: boolean | null,
-  selectedEvidenceKeys: string[],
-) {
-  if (question.interactionMode === 'judgment') {
-    return selectedJudgment === null ? '' : selectedJudgment ? '正确' : '错误'
-  }
-  if (question.interactionMode === 'single_choice' || question.interactionMode === 'multiple_choice') {
-    return getSelectedOptionText(question, selectedOptionKeys)
-  }
-  if (question.interactionMode === 'evidence_tracing') {
-    return getSelectedOptionText(question, selectedEvidenceKeys)
-  }
+function buildAnswerDisplay(answerDraft: string) {
   return answerDraft.trim()
 }
 
-function buildAnswerPayload(
-  question: QuestionResponse,
-  answerDraft: string,
-  selectedOptionKeys: string[],
-  selectedJudgment: boolean | null,
-  selectedEvidenceKeys: string[],
-): AnswerPayload | undefined {
-  if (question.interactionMode === 'judgment') {
-    return selectedJudgment === null ? undefined : { judgment: selectedJudgment }
-  }
-  if (question.interactionMode === 'single_choice' || question.interactionMode === 'multiple_choice') {
-    return selectedOptionKeys.length > 0 ? { selectedOptionKeys } : undefined
-  }
-  if (question.interactionMode === 'evidence_tracing') {
-    return selectedEvidenceKeys.length > 0 ? { selectedEvidenceKeys } : undefined
-  }
+function buildAnswerPayload(answerDraft: string): AnswerPayload | undefined {
   const text = answerDraft.trim()
   return text ? { text } : undefined
 }
@@ -214,9 +167,6 @@ export function StudyWorkbenchPage() {
   const [questionRetryCount, setQuestionRetryCount] = useState(0)
 
   const [answerDraft, setAnswerDraft] = useState('')
-  const [selectedOptionKeys, setSelectedOptionKeys] = useState<string[]>([])
-  const [selectedJudgment, setSelectedJudgment] = useState<boolean | null>(null)
-  const [selectedEvidenceKeys, setSelectedEvidenceKeys] = useState<string[]>([])
   const [submittedAnswer, setSubmittedAnswer] = useState('')
   const [submitLoading, setSubmitLoading] = useState(false)
   const [submitError, setSubmitError] = useState<string | null>(null)
@@ -375,9 +325,6 @@ export function StudyWorkbenchPage() {
       setQuestions([])
       setQuestionIndex(0)
       setAnswerDraft('')
-      setSelectedOptionKeys([])
-      setSelectedJudgment(null)
-      setSelectedEvidenceKeys([])
       setSubmittedAnswer('')
       setSubmissionResult(null)
       setSubmittedWeakness(null)
@@ -437,8 +384,8 @@ export function StudyWorkbenchPage() {
     questionTotal > 0 ? Math.max(0, Math.min(100, Math.round((currentQuestionNumber / questionTotal) * 100))) : 0
   const sourceRefs = submittedWeakness?.sourceRefs.length
     ? submittedWeakness.sourceRefs
-    : currentQuestion?.sourceRefs ?? []
-  const hintText = currentQuestion?.explanation?.trim() ?? ''
+    : submissionResult?.sourceRefs ?? []
+  const hintText = submissionResult?.explanation.trim() ?? ''
 
   const workbenchState: WorkbenchViewState = useMemo(() => {
     if (docLoading || unitsLoading || hasCompletedRound) return hasCompletedRound ? 'completed' : 'loading'
@@ -485,9 +432,6 @@ export function StudyWorkbenchPage() {
 
   function resetSubmissionState(nextDraft = '') {
     setAnswerDraft(nextDraft)
-    setSelectedOptionKeys([])
-    setSelectedJudgment(null)
-    setSelectedEvidenceKeys([])
     setSubmittedAnswer('')
     setSubmissionResult(null)
     setSubmittedWeakness(null)
@@ -537,38 +481,9 @@ export function StudyWorkbenchPage() {
     sourceEvidenceRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' })
   }
 
-  const answerPayload = currentQuestion
-    ? buildAnswerPayload(
-        currentQuestion,
-        answerDraft,
-        selectedOptionKeys,
-        selectedJudgment,
-        selectedEvidenceKeys,
-      )
-    : undefined
-  const answerDisplay = currentQuestion
-    ? buildAnswerDisplay(
-        currentQuestion,
-        answerDraft,
-        selectedOptionKeys,
-        selectedJudgment,
-        selectedEvidenceKeys,
-      )
-    : ''
+  const answerPayload = currentQuestion ? buildAnswerPayload(answerDraft) : undefined
+  const answerDisplay = currentQuestion ? buildAnswerDisplay(answerDraft) : ''
   const canSubmitAnswer = Boolean(answerDisplay.trim() || answerPayload)
-
-  function toggleOptionKey(key: string, multiple: boolean) {
-    setSelectedOptionKeys((current) => {
-      if (!multiple) return [key]
-      return current.includes(key)
-        ? current.filter((item) => item !== key)
-        : [...current, key]
-    })
-  }
-
-  function toggleEvidenceKey(key: string) {
-    setSelectedEvidenceKeys((current) => (current.includes(key) ? [] : [key]))
-  }
 
   const feedbackNotes = buildFeedbackNotes(
     submissionResult ?? {
@@ -578,8 +493,9 @@ export function StudyWorkbenchPage() {
       errorReason: '',
       weaknessItemId: null,
       evaluation: {},
+      explanation: '',
+      sourceRefs: [],
     },
-    currentQuestion,
   )
 
   if (docLoading || (documentId && document !== null && document.id !== documentId)) {
@@ -699,6 +615,18 @@ export function StudyWorkbenchPage() {
   }
 
   if (activeReviewTask) {
+    if (activeReviewTask.status === 'awaiting_validation') {
+      return <ReviewValidationView task={activeReviewTask} />
+    }
+    const hasPersistedValidationResult =
+      (activeReviewTask.status === 'validated' &&
+        activeReviewTask.validationResult === 'correct') ||
+      (activeReviewTask.status === 'pending' &&
+        activeReviewTask.validationResult !== null &&
+        activeReviewTask.validationResult !== 'correct')
+    if (hasPersistedValidationResult && activeReviewTask.validationFeedback) {
+      return <PersistedValidationResult task={activeReviewTask} />
+    }
     return (
       <ReviewLearningUnitView
         task={activeReviewTask}
@@ -911,98 +839,22 @@ export function StudyWorkbenchPage() {
                         {currentQuestion.stem}
                       </h2>
                       <p className="mb-8 text-[14px] leading-[22px] text-[#434655]">
-                        提示：{getQuestionHint(currentQuestion.interactionMode)}
+                        提示：先用自己的话回答，提交后再查看解析。
                       </p>
 
                       <div className="relative mb-8">
                         <div className="mb-3 flex items-center justify-between gap-3">
                           <h3 className="text-[18px] font-[650] leading-[26px] text-[#1a1b23]">你的回答</h3>
-                          <span className="text-[13px] text-[#6b7280]">{currentQuestion.interactionMode === 'text' ? '支持 Markdown 格式' : '选择后提交'}</span>
+                          <span className="text-[13px] text-[#6b7280]">支持 Markdown 格式</span>
                         </div>
 
-                        {currentQuestion.interactionMode === 'judgment' ? (
-                          <div className="grid gap-3 sm:grid-cols-2">
-                            {[
-                              { value: true, label: '正确' },
-                              { value: false, label: '错误' },
-                            ].map((option) => (
-                              <button
-                                key={option.label}
-                                type="button"
-                                onClick={() => setSelectedJudgment(option.value)}
-                                className={[
-                                  'rounded-lg border p-4 text-left text-[14px] font-semibold transition-colors',
-                                  selectedJudgment === option.value
-                                    ? 'border-[#0037b0] bg-[#dce1ff] text-[#001551]'
-                                    : 'border-[var(--border-strong)] bg-white text-[#1a1b23] hover:bg-[#f3f2fe]',
-                                ].join(' ')}
-                              >
-                                {option.label}
-                              </button>
-                            ))}
-                          </div>
-                        ) : null}
-
-                        {(currentQuestion.interactionMode === 'single_choice' || currentQuestion.interactionMode === 'multiple_choice') ? (
-                          <div className="space-y-3">
-                            {currentQuestion.options.map((option) => {
-                              const selected = selectedOptionKeys.includes(option.key)
-                              return (
-                                <button
-                                  key={option.key}
-                                  type="button"
-                                  onClick={() => toggleOptionKey(option.key, currentQuestion.interactionMode === 'multiple_choice')}
-                                  className={[
-                                    'flex w-full items-start gap-3 rounded-lg border p-4 text-left transition-colors',
-                                    selected
-                                      ? 'border-[#0037b0] bg-[#dce1ff] text-[#001551]'
-                                      : 'border-[var(--border-strong)] bg-white text-[#1a1b23] hover:bg-[#f3f2fe]',
-                                  ].join(' ')}
-                                >
-                                  <span className="flex h-6 w-6 shrink-0 items-center justify-center rounded border border-current text-[12px] font-bold">
-                                    {option.key}
-                                  </span>
-                                  <span className="text-[14px] leading-[24px]">{option.text}</span>
-                                </button>
-                              )
-                            })}
-                          </div>
-                        ) : null}
-
-                        {currentQuestion.interactionMode === 'evidence_tracing' ? (
-                          <div className="space-y-3">
-                            {currentQuestion.options.map((option) => {
-                              const selected = selectedEvidenceKeys.includes(option.key)
-                              const displayLabel = `依据 ${option.key}`
-                              return (
-                                <button
-                                  key={option.key}
-                                  type="button"
-                                  onClick={() => toggleEvidenceKey(option.key)}
-                                  className={[
-                                    'w-full rounded-lg border p-4 text-left transition-colors',
-                                    selected
-                                      ? 'border-[#0037b0] bg-[#dce1ff] text-[#001551]'
-                                      : 'border-[var(--border-strong)] bg-white text-[#1a1b23] hover:bg-[#f3f2fe]',
-                                  ].join(' ')}
-                                >
-                                  <span className="text-[12px] font-bold text-[#0037b0]">{displayLabel}</span>
-                                  <p className="mt-2 text-[13px] leading-[24px] text-[#434655]">{option.text}</p>
-                                </button>
-                              )
-                            })}
-                          </div>
-                        ) : null}
-
-                        {currentQuestion.interactionMode === 'text' ? (
-                          <textarea
-                            id="study-answer"
-                            className="min-h-[200px] w-full rounded-lg border border-[var(--border-strong)] bg-white p-5 text-[14px] leading-[28px] text-[#1a1b23] outline-none transition-all focus:border-[#0037b0] focus:ring-2 focus:ring-[#0037b0]/20"
-                            value={answerDraft}
-                            onChange={(event) => setAnswerDraft(event.target.value)}
-                            placeholder="写下你的理解，不用担心写得好坏……"
-                          />
-                        ) : null}
+                        <textarea
+                          id="study-answer"
+                          className="min-h-[200px] w-full rounded-lg border border-[var(--border-strong)] bg-white p-5 text-[14px] leading-[28px] text-[#1a1b23] outline-none transition-all focus:border-[#0037b0] focus:ring-2 focus:ring-[#0037b0]/20"
+                          value={answerDraft}
+                          onChange={(event) => setAnswerDraft(event.target.value)}
+                          placeholder="写下你的理解，不用担心写得好坏……"
+                        />
                       </div>
 
                       {showHint ? (
@@ -1377,6 +1229,264 @@ function ReviewLearningUnitView({
           </section>
         </aside>
       </div>
+    </div>
+  )
+}
+
+function ReviewValidationView({ task }: { task: ReviewTaskResponse }) {
+  const [question, setQuestion] = useState<ReviewValidationQuestion | null>(null)
+  const [loading, setLoading] = useState(true)
+  const [loadError, setLoadError] = useState<string | null>(null)
+  const [answerDraft, setAnswerDraft] = useState('')
+  const [submitting, setSubmitting] = useState(false)
+  const [submitError, setSubmitError] = useState<string | null>(null)
+  const [result, setResult] = useState<ReviewValidationResponse | null>(null)
+  const [staleReplayTask, setStaleReplayTask] = useState<ReviewTaskResponse | null>(null)
+  const idempotencyRequest = useRef<{ fingerprint: string; key: string } | null>(null)
+
+  useEffect(() => {
+    let cancelled = false
+    getReviewValidationQuestion(task.id)
+      .then((loaded) => {
+        if (!cancelled) setQuestion(loaded)
+      })
+      .catch((error) => {
+        if (!cancelled) {
+          setLoadError(error instanceof Error ? error.message : '获取验证题失败')
+        }
+      })
+      .finally(() => {
+        if (!cancelled) setLoading(false)
+      })
+    return () => {
+      cancelled = true
+    }
+  }, [task.id])
+
+  if (loading) {
+    return (
+      <div className="flex h-64 items-center justify-center text-sm text-gray-500">
+        <Loader2 className="mr-3 h-5 w-5 animate-spin" />
+        正在恢复复习验证题...
+      </div>
+    )
+  }
+
+  if (loadError || !question) {
+    return (
+      <section className="rounded-2xl border border-red-200 bg-red-50 p-6 text-center">
+        <p role="alert" className="text-sm text-red-700">{loadError ?? '验证题不存在'}</p>
+        <Button asChild variant="secondary" className="mt-4">
+          <Link to={`/weakness/document/${task.documentId}`}>返回复习队列</Link>
+        </Button>
+      </section>
+    )
+  }
+
+  if (result) {
+    return <ValidationResultCard task={task} result={result} />
+  }
+
+  if (staleReplayTask) {
+    return <StaleValidationReplay task={staleReplayTask} />
+  }
+
+  const payload = buildAnswerPayload(answerDraft)
+  const display = buildAnswerDisplay(answerDraft)
+  const canSubmit = Boolean(display.trim() || payload)
+
+  async function handleSubmit() {
+    if (!canSubmit || submitting) return
+    const requestFingerprint = JSON.stringify({ answer: display, answerPayload: payload })
+    const requestKey = idempotencyRequest.current?.fingerprint === requestFingerprint
+      ? idempotencyRequest.current.key
+      : typeof crypto.randomUUID === 'function'
+        ? crypto.randomUUID()
+        : `validation-${Date.now()}-${Math.random().toString(36).slice(2)}`
+    if (idempotencyRequest.current?.fingerprint !== requestFingerprint) {
+      idempotencyRequest.current = { fingerprint: requestFingerprint, key: requestKey }
+    }
+    setSubmitting(true)
+    setSubmitError(null)
+    try {
+      const response = await submitReviewValidation(
+        task.id,
+        display,
+        payload,
+        requestKey,
+      )
+      if (response.replayed) {
+        const currentTask = await getReviewTask(task.id)
+        const isCurrentAttempt =
+          currentTask.status === response.taskStatus &&
+          currentTask.validationAttemptId === response.attemptId &&
+          currentTask.validationResult === response.result &&
+          (response.result === 'correct' || currentTask.sourceAttemptId === response.attemptId)
+        if (!isCurrentAttempt) {
+          setStaleReplayTask(currentTask)
+          return
+        }
+      }
+      setResult(response)
+    } catch (error) {
+      // Keep every input state and the content-bound key so a retry of this
+      // exact request cannot create a second AnswerAttempt after an uncertain
+      // first response. Editing the answer deliberately creates a new key.
+      setSubmitError(error instanceof Error ? error.message : '提交复习验证失败')
+    } finally {
+      setSubmitting(false)
+    }
+  }
+
+  return (
+    <div className="space-y-6 pb-10">
+      <header className="rounded-2xl border border-indigo-200 bg-indigo-50 p-6">
+        <p className="text-sm font-semibold text-indigo-700">复习验证模式</p>
+        <h1 className="mt-2 text-2xl font-semibold text-gray-900">重新回答关联问题</h1>
+        <p className="mt-3 text-sm leading-7 text-gray-600">
+          本题精确关联当前复习任务。提交前不会展示答案、解释或原文依据。
+        </p>
+      </header>
+
+      <section className="rounded-2xl border border-gray-200 bg-white p-6 shadow-sm">
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <span className="text-xs font-semibold text-indigo-700">{getQuestionTypeLabel(question.type)}</span>
+          <Button asChild variant="secondary">
+            <Link to={`/weakness/document/${task.documentId}`}>返回复习队列</Link>
+          </Button>
+        </div>
+        <h2 className="mt-5 text-xl font-semibold leading-8 text-gray-900">{question.stem}</h2>
+
+        <textarea
+          aria-label="验证答案"
+          className="mt-6 min-h-36 w-full rounded-xl border border-gray-300 p-4 text-sm outline-none focus:border-indigo-500"
+          value={answerDraft}
+          onChange={(event) => setAnswerDraft(event.target.value)}
+          placeholder="请独立写下你的答案"
+        />
+
+        {submitError ? <p role="alert" className="mt-4 text-sm text-red-700">{submitError}</p> : null}
+        <Button type="button" className="mt-6 w-full" disabled={!canSubmit || submitting} onClick={() => void handleSubmit()}>
+          {submitting ? '正在保存验证...' : '提交本轮验证'}
+        </Button>
+      </section>
+    </div>
+  )
+}
+
+function StaleValidationReplay({ task }: { task: ReviewTaskResponse }) {
+  const currentState = task.status === 'validated'
+    ? '当前任务仍记录为本轮验证通过。'
+    : task.status === 'awaiting_validation'
+      ? '当前任务正在等待本轮验证。'
+      : task.status === 'in_progress'
+        ? '当前任务正在复习中。'
+        : '当前任务仍需复习。'
+  return (
+    <section className="rounded-2xl border border-amber-200 bg-amber-50 p-7">
+      <p className="text-sm font-semibold text-amber-800">历史提交已处理</p>
+      <h1 className="mt-2 text-2xl font-semibold text-gray-900">任务状态已进入其他轮次</h1>
+      <p className="mt-3 text-sm leading-7 text-gray-700">
+        此幂等键属于较早的验证提交，历史结果不会覆盖当前任务。{currentState}
+      </p>
+      <Button asChild className="mt-6">
+        <Link to={`/weakness/document/${task.documentId}`}>返回复习队列</Link>
+      </Button>
+    </section>
+  )
+}
+
+function ValidationResultCard({
+  task,
+  result,
+}: {
+  task: ReviewTaskResponse
+  result: ReviewValidationResponse
+}) {
+  const passed = result.result === 'correct' && result.taskStatus === 'validated'
+  return (
+    <section className={`rounded-2xl border p-7 ${passed ? 'border-emerald-200 bg-emerald-50' : 'border-amber-200 bg-amber-50'}`}>
+      <p className="text-sm font-semibold">复习验证结果</p>
+      <h1 className="mt-2 text-2xl font-semibold text-gray-900">
+        {passed ? '本轮验证通过' : '仍需复习'}
+      </h1>
+      <p className="mt-3 text-sm leading-7 text-gray-700">
+        {passed
+          ? '本次新作答判定正确；这只代表本轮验证通过，不等于永久掌握。'
+          : result.errorReason || '本次新作答未通过验证，任务已回到待复习。'}
+      </p>
+      <ValidationFeedbackDetails
+        explanation={result.explanation ?? ''}
+        missingPoints={result.missingPoints}
+        sourceRefs={result.sourceRefs ?? []}
+      />
+      <Button asChild className="mt-6">
+        <Link to={`/weakness/document/${task.documentId}`}>返回复习队列</Link>
+      </Button>
+    </section>
+  )
+}
+
+function PersistedValidationResult({ task }: { task: ReviewTaskResponse }) {
+  const passed = task.status === 'validated' && task.validationResult === 'correct'
+  const feedback = task.validationFeedback
+  return (
+    <section className={`rounded-2xl border p-7 ${passed ? 'border-emerald-200 bg-emerald-50' : 'border-amber-200 bg-amber-50'}`}>
+      <p className="text-sm font-semibold">已从本地数据库恢复验证结果</p>
+      <h1 className="mt-2 text-2xl font-semibold text-gray-900">
+        {passed ? '本轮验证通过' : '仍需复习'}
+      </h1>
+      <p className="mt-3 text-sm leading-7 text-gray-700">
+        {passed
+          ? '本轮验证来自已保存的新作答，不等于永久掌握。'
+          : '上轮验证未通过，任务已回到待开始；请返回队列重新开始下一轮复习。'}
+      </p>
+      {feedback ? (
+        <ValidationFeedbackDetails
+          explanation={feedback.explanation}
+          missingPoints={feedback.missingPoints}
+          sourceRefs={feedback.sourceRefs}
+        />
+      ) : null}
+      {task.validatedAt ? (
+        <p className="mt-2 text-xs text-gray-500">验证时间：{new Date(task.validatedAt).toLocaleString('zh-CN')}</p>
+      ) : null}
+      <Button asChild className="mt-6">
+        <Link to={`/weakness/document/${task.documentId}`}>返回复习队列</Link>
+      </Button>
+    </section>
+  )
+}
+
+function ValidationFeedbackDetails({
+  explanation,
+  missingPoints,
+  sourceRefs,
+}: {
+  explanation: string
+  missingPoints: string[]
+  sourceRefs: { page: number; excerpt: string; chunkId: string }[]
+}) {
+  return (
+    <div className="mt-4 space-y-3 text-sm text-gray-700">
+      {explanation.trim() ? <p>{explanation}</p> : null}
+      {missingPoints.length > 0 ? (
+        <ul className="space-y-1">
+          {missingPoints.map((point) => <li key={point}>· {point}</li>)}
+        </ul>
+      ) : null}
+      {sourceRefs.length > 0 ? (
+        <div>
+          <p className="font-medium text-gray-800">原文出处</p>
+          <ul className="mt-1 space-y-1">
+            {sourceRefs.map((source, index) => (
+              <li key={`${source.chunkId}-${index}`}>
+                {formatSourceRef(source)}：{source.excerpt}
+              </li>
+            ))}
+          </ul>
+        </div>
+      ) : null}
     </div>
   )
 }

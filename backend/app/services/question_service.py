@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import re
+import secrets
 import sqlite3
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
@@ -19,6 +20,10 @@ from app.services.llm_client import (
 from app.services.question_llm_service import (
     LLMContextChunk,
     generate_question_candidates_with_llm,
+)
+from app.services.question_delivery import (
+    is_independent_text_stem,
+    judgment_proposition,
 )
 from app.services.question_types import normalize_question_type
 from app.storage import (
@@ -174,6 +179,16 @@ def _is_valid_claim(text: str) -> bool:
         return False
 
     return True
+
+
+def _rule_judgment_proposition(primary: str) -> str | None:
+    """Keep only a complete source-derived proposition; never invent a fallback."""
+
+    proposition = primary.strip().rstrip("。.!！")
+    if not proposition or _has_dangling_pronoun(proposition):
+        return None
+    prompt = f"命题：{proposition}。请只输入“正确”或“错误”。"
+    return proposition if judgment_proposition(prompt) is not None else None
 
 
 def _build_clean_claim(primary: str, concept: str) -> str | None:
@@ -349,6 +364,37 @@ def _default_evaluation(*, rubric: str, difficulty_level: str, source_refs: list
     }
 
 
+def _shuffled_choice_options(
+    option_specs: list[tuple[str, bool]],
+    *,
+    randomizer: Any | None = None,
+) -> tuple[list[dict[str, str]], list[str], list[str]]:
+    """Assign visible keys only after a cryptographically random shuffle."""
+    shuffled = list(option_specs)
+    (randomizer or secrets.SystemRandom()).shuffle(shuffled)
+    options = [
+        {"key": chr(65 + index), "text": text}
+        for index, (text, _) in enumerate(shuffled)
+    ]
+    correct_answers = [
+        option["key"]
+        for option, (_, is_correct) in zip(options, shuffled, strict=True)
+        if is_correct
+    ]
+    distractors = [
+        option["key"]
+        for option, (_, is_correct) in zip(options, shuffled, strict=True)
+        if not is_correct
+    ]
+    return options, correct_answers, distractors
+
+
+def _shuffled_judgment_options(*, randomizer: Any | None = None) -> list[dict[str, str]]:
+    options = [{"key": "true", "text": "正确"}, {"key": "false", "text": "错误"}]
+    (randomizer or secrets.SystemRandom()).shuffle(options)
+    return options
+
+
 def _text_question(
     *,
     id: str,
@@ -420,26 +466,24 @@ def _build_generated_questions_from_llm_candidates(
         question_type = normalize_question_type(candidate.question_type)
         interaction_mode = _interaction_mode_for_type(question_type)
 
-        # 验证并修复题干
-        validated_stem = _validate_question_stem(candidate.question, question_type)
+        # Persist only the candidate's own independently answerable stem.
+        # Never repair it from answer, options, explanation or source evidence.
+        validated_stem = _validate_question_stem(candidate.question, question_type).strip()
 
         # 如果验证失败（返回空字符串），跳过该题
         if not validated_stem:
             continue
-
-        # 对于证据追溯题，确保题干包含明确结论
-        if question_type == 'evidence_tracing':
-            # 检查题干中引用的结论是否包含悬空代词
-            claim_match = re.search(r'[「""]([^」""]+)[」""]', validated_stem)
-            if claim_match:
-                claim_text = claim_match.group(1).strip()
-                if _has_dangling_pronoun(claim_text):
-                    # 尝试从 answer 中提取结论
-                    if candidate.answer and len(candidate.answer) > 10 and not _has_dangling_pronoun(candidate.answer):
-                        validated_stem = f"请选择最能支持以下结论的原文依据：\n「{candidate.answer[:100]}」"
-                    else:
-                        # 无法修复，跳过该题
-                        continue
+        if question_type == "judgment":
+            if (
+                str(candidate.answer or "").strip() not in {"正确", "错误"}
+                or judgment_proposition(validated_stem) is None
+            ):
+                continue
+        elif not is_independent_text_stem(
+            question_type=question_type,
+            stem=validated_stem,
+        ):
+            continue
 
         # 对于证据追溯题，确保选项使用字母 key
         options = list(candidate.source_refs) if candidate.source_refs else []
@@ -569,25 +613,43 @@ def _build_rule_based_questions(
     # 构建干净的结论（用于 evidence_tracing）
     clean_claim = _build_clean_claim(primary, concept)
 
+    single_options, single_correct_answers, single_distractors = _shuffled_choice_options(
+        [
+            (concept, True),
+            ("仅按材料出现顺序整理信息", False),
+            ("把相关术语都视为同一个概念", False),
+            ("不考虑概念适用的具体条件", False),
+        ]
+    )
+    multiple_options, multiple_correct_answers, multiple_distractors = _shuffled_choice_options(
+        [
+            (concept, True),
+            (secondary, True),
+            ("概念之间不需要比较其使用条件", False),
+            ("理解概念时可以忽略材料中的限定", False),
+        ]
+    )
+
     questions = []
 
-    # 判断题 - 使用干净的概念构建题干
-    judgment_claim = clean_claim or f"{concept}是一种有效的学习方法"
-    if _is_good_concept_candidate(judgment_claim):
+    # 判断题只使用资料中已有的完整命题；名词短语、标题、残句和
+    # 虚构 fallback 均不生成 judgment。
+    judgment_claim = _rule_judgment_proposition(primary)
+    if judgment_claim is not None:
         questions.append(GeneratedQuestion(
             id=f"{learning_unit_id}-q-0001",
             learning_unit_id=learning_unit_id,
             type="judgment",
-            interaction_mode="judgment",
-            stem=f"判断：{judgment_claim}。这个说法是否正确？",
+            interaction_mode="text",
+            stem=f"命题：{judgment_claim}。请只输入“正确”或“错误”。",
             answer="正确",
             explanation=_build_explanation(judgment_claim, unit_title),
             source_refs=source_refs,
-            options=[{"key": "true", "text": "正确"}, {"key": "false", "text": "错误"}],
-            correct_answers=["true"],
-            distractors=["false"],
+            options=[],
+            correct_answers=["正确"],
+            distractors=["错误"],
             evaluation=_default_evaluation(
-                rubric="判断说法是否符合原文，并能说明依据。",
+                rubric="判断题干中的命题是否符合原文。",
                 difficulty_level="L1",
                 source_refs=source_refs,
             ),
@@ -600,18 +662,13 @@ def _build_rule_based_questions(
         learning_unit_id=learning_unit_id,
         type="single_choice",
         interaction_mode="single_choice",
-        stem=f"以下哪一项最符合「{unit_title}」中的核心概念？",
+        stem=f"请用自己的话说明「{unit_title}」中「{concept}」的含义、作用或成立条件。",
         answer=concept,
         explanation=_build_explanation(concept, unit_title),
         source_refs=source_refs,
-        options=[
-            {"key": "A", "text": concept},
-            {"key": "B", "text": "概念 B 是与本题相近但不等同的干扰项"},
-            {"key": "C", "text": "只需要记住标题，不需要理解使用条件"},
-            {"key": "D", "text": "以上都不符合"},
-        ],
-        correct_answers=["A"],
-        distractors=["B", "C", "D"],
+        options=single_options,
+        correct_answers=single_correct_answers,
+        distractors=single_distractors,
         evaluation=_default_evaluation(
             rubric="从相近表述中识别正确概念。",
             difficulty_level="L2",
@@ -626,18 +683,13 @@ def _build_rule_based_questions(
         learning_unit_id=learning_unit_id,
         type="multiple_choice",
         interaction_mode="multiple_choice",
-        stem=f"关于「{unit_title}」，哪些说法可以同时成立？",
+        stem=f"请用自己的话说明「{unit_title}」中「{concept}」与「{secondary}」的关键关系或特点。",
         answer=f"{concept}；{secondary}",
         explanation=_build_explanation(f"{concept}；{secondary}", unit_title),
         source_refs=source_refs,
-        options=[
-            {"key": "A", "text": concept},
-            {"key": "B", "text": "概念 B 与本题核心概念完全相同"},
-            {"key": "C", "text": secondary},
-            {"key": "D", "text": "只要能选出一个关键词，就不需要回到原文依据"},
-        ],
-        correct_answers=["A", "C"],
-        distractors=["B", "D"],
+        options=multiple_options,
+        correct_answers=multiple_correct_answers,
+        distractors=multiple_distractors,
         evaluation=_default_evaluation(
             rubric="同时识别多个正确特征，排除相近干扰项。",
             difficulty_level="L2",
@@ -679,7 +731,7 @@ def _build_rule_based_questions(
             learning_unit_id=learning_unit_id,
             type="evidence_tracing",
             interaction_mode="evidence_tracing",
-            stem=f"请选择最能支持以下结论的原文依据：\n「{clean_claim}」",
+            stem=f"请用自己的话说明「{unit_title}」中「{concept}」相关结论的资料依据。",
             answer="A",
             explanation=f"依据片段：{evidence_excerpt}",
             source_refs=source_refs,

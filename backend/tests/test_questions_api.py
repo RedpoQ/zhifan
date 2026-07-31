@@ -16,6 +16,16 @@ from app.storage.repositories import insert_question
 
 client = TestClient(app)
 
+LEARNER_QUESTION_FIELDS = {
+    "id",
+    "learningUnitId",
+    "type",
+    "interactionMode",
+    "stem",
+    "options",
+    "difficulty",
+}
+
 
 @pytest.fixture(autouse=True)
 def _patch_paths(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -99,11 +109,10 @@ def test_generate_questions_success() -> None:
     assert len(body["questions"]) >= 1
 
     q = body["questions"][0]
+    assert set(q) == LEARNER_QUESTION_FIELDS
     assert q["id"]
     assert q["type"] == "judgment"
     assert q["stem"]
-    assert q["answer"]
-    assert q["explanation"]
     assert "strategy" not in body
     assert "llmStatus" not in body
     assert "source" not in body
@@ -128,24 +137,198 @@ def test_get_questions_after_generate() -> None:
     assert body["questions"][0]["type"] == "judgment"
 
 
-def test_evidence_tracing_accepts_real_chunk_ids_and_maps_them_to_option_keys() -> None:
+def test_all_practice_question_reads_use_the_learner_safe_whitelist() -> None:
+    unit_id = _seed_with_units("doc-q-safe-reads")
+    generated = client.post(f"/api/learning-units/{unit_id}/generate-questions")
+    listed = client.get(f"/api/learning-units/{unit_id}/questions")
+    next_question = client.get(f"/api/learning-units/{unit_id}/practice/next")
+
+    assert generated.status_code == listed.status_code == next_question.status_code == 200
+    for question in generated.json()["questions"] + listed.json()["questions"]:
+        assert set(question) == LEARNER_QUESTION_FIELDS
+        assert question["interactionMode"] == "text"
+        assert question["options"] == []
+    assert set(next_question.json()["question"]) == LEARNER_QUESTION_FIELDS
+    assert next_question.json()["question"]["interactionMode"] == "text"
+    assert next_question.json()["question"]["options"] == []
+    serialized = "\n".join(
+        [generated.text, listed.text, next_question.text]
+    )
+    for forbidden in ("answer", "correctAnswers", "distractors", "explanation", "evaluation", "sourceRefs"):
+        assert f'"{forbidden}"' not in serialized
+
+
+def test_rule_judgment_delivery_is_answerable_by_visible_text_only() -> None:
+    unit_id = _seed_with_units("doc-q-rule-judgment")
+    generated = client.post(f"/api/learning-units/{unit_id}/generate-questions")
+
+    assert generated.status_code == 200
+    question = next(
+        item for item in generated.json()["questions"] if item["type"] == "judgment"
+    )
+    assert question["interactionMode"] == "text"
+    assert question["options"] == []
+    assert question["stem"].startswith("命题：")
+    assert "请只输入“正确”或“错误”" in question["stem"]
+    assert all(
+        forbidden not in generated.text
+        for forbidden in ("correctAnswers", "distractors", "explanation", "evaluation", "sourceRefs")
+    )
+
+    correct = client.post(
+        f"/api/questions/{question['id']}/answer", json={"answer": "正确"}
+    )
+    wrong = client.post(
+        f"/api/questions/{question['id']}/answer", json={"answer": "错误"}
+    )
+    empty = client.post(
+        f"/api/questions/{question['id']}/answer", json={"answer": ""}
+    )
+    explanation = client.post(
+        f"/api/questions/{question['id']}/answer",
+        json={"answer": "正确，因为我认为这是一个合理的解释。"},
+    )
+    injected = client.post(
+        f"/api/questions/{question['id']}/answer",
+        json={"answerPayload": {"judgment": True, "selectedOptionKeys": ["true"]}},
+    )
+
+    assert correct.json()["result"] == "correct"
+    assert wrong.json()["result"] == "wrong"
+    assert empty.json()["result"] == "unknown"
+    assert explanation.json()["result"] != "correct"
+    assert injected.json()["result"] != "correct"
+
+
+def test_damaged_judgment_contract_fails_closed_without_hidden_answer_leakage() -> None:
+    unit_id = _seed_with_units("doc-q-legacy-judgment")
+    with database.get_connection(database.get_default_database_path()) as conn:
+        insert_question(
+            conn,
+            id="legacy-judgment-options",
+            learning_unit_id=unit_id,
+            type="judgment",
+            interaction_mode="judgment",
+            stem="以下哪一项关于核心概念的说法正确？",
+            answer="正确",
+            explanation="历史解析",
+            options_json='[{"key":"true","text":"正确"},{"key":"false","text":"错误"}]',
+            correct_answers_json='["true"]',
+            source_refs_json='[{"page":1,"excerpt":"不可提前返回的原文","chunkId":"legacy-hidden"}]',
+            difficulty="L1",
+            created_at="2026-07-30T00:00:00+00:00",
+        )
+        conn.commit()
+
+    response = client.get(f"/api/learning-units/{unit_id}/questions")
+    assert response.status_code == 409
+    assert response.json()["detail"]["code"] == "QUESTION_TEXT_CONTRACT_UNAVAILABLE"
+    assert "不可提前返回" not in response.text
+
+
+def test_damaged_selection_contract_fails_closed_on_every_pre_submit_path() -> None:
+    unit_id = _seed_with_units("doc-q-unmarked-options")
+    timestamp = "2026-07-26T00:00:00+00:00"
+    with database.get_connection(database.get_default_database_path()) as conn:
+        insert_question(
+            conn,
+            id="question-unmarked-options",
+            learning_unit_id=unit_id,
+            type="single_choice",
+            interaction_mode="single_choice",
+            stem="历史选择题",
+            answer="A",
+            explanation="历史解析",
+            options_json=json.dumps([
+                {"key": "A", "text": "核心概念包含完整定义和适用条件"},
+                {"key": "B", "text": "历史干扰项"},
+            ], ensure_ascii=False),
+            correct_answers_json='["A"]',
+            evaluation_json='{}',
+            source_refs_json='[]',
+            difficulty="L2",
+            created_at=timestamp,
+        )
+        conn.commit()
+
+    listed = client.get(f"/api/learning-units/{unit_id}/questions")
+    generated = client.post(f"/api/learning-units/{unit_id}/generate-questions")
+    next_question = client.get(f"/api/learning-units/{unit_id}/practice/next")
+
+    for response in (listed, generated, next_question):
+        assert response.status_code == 409
+        assert response.json()["detail"]["code"] == "QUESTION_TEXT_CONTRACT_UNAVAILABLE"
+
+    injected = client.post(
+        "/api/questions/question-unmarked-options/answer",
+        json={"answerPayload": {"selectedOptionKeys": ["A"], "selectedChunkIds": ["A"]}},
+    )
+    assert injected.status_code == 409
+    assert injected.json()["detail"]["code"] == "QUESTION_TEXT_CONTRACT_UNAVAILABLE"
+
+    text_answer = client.post(
+        "/api/questions/question-unmarked-options/answer",
+        json={"answer": "核心概念包含完整定义和适用条件"},
+    )
+    assert text_answer.status_code == 409
+    assert text_answer.json()["detail"]["code"] == "QUESTION_TEXT_CONTRACT_UNAVAILABLE"
+
+
+def test_evidence_tracing_requires_independent_text_and_returns_feedback_only_after_submit() -> None:
     unit_id = _seed_with_units("doc-q-evidence-answer")
-    generate_response = client.post(f"/api/learning-units/{unit_id}/generate-questions")
-    assert generate_response.status_code == 200
-    evidence_question = next(
-        question for question in generate_response.json()["questions"] if question["type"] == "evidence_tracing"
-    )
+    question_id = "question-evidence-text"
+    correct_evidence = "主动回忆要求学习者先尝试提取知识，再根据反馈修正理解"
+    timestamp = "2026-07-26T00:00:00+00:00"
+    with database.get_connection(database.get_default_database_path()) as conn:
+        insert_question(
+            conn,
+            id=question_id,
+            learning_unit_id=unit_id,
+            type="evidence_tracing",
+            interaction_mode="evidence_tracing",
+            stem="请写出支持结论的原文依据。",
+            answer="A",
+            explanation="提交后可查看的解释",
+            options_json=json.dumps([
+                {"key": "A", "text": correct_evidence},
+                {"key": "B", "text": "干扰依据"},
+            ], ensure_ascii=False),
+            correct_answers_json='["A"]',
+            source_refs_json='[{"page":1,"excerpt":"提交后可查看的原文","chunkId":"chunk-safe"}]',
+            difficulty="L3",
+            created_at=timestamp,
+        )
+        conn.commit()
 
-    response = client.post(
-        f"/api/questions/{evidence_question['id']}/answer",
-        json={"answerPayload": {"selectedChunkIds": ["doc-q-evidence-answer-chunk-0001"]}},
-    )
+    pre_submit = client.get(f"/api/learning-units/{unit_id}/questions")
+    evidence_question = next(question for question in pre_submit.json()["questions"] if question["id"] == question_id)
+    assert set(evidence_question) == LEARNER_QUESTION_FIELDS
+    assert evidence_question["interactionMode"] == "text"
+    assert evidence_question["options"] == []
+    assert correct_evidence not in pre_submit.text
+    assert "提交后可查看" not in pre_submit.text
 
-    assert response.status_code == 200
-    body = response.json()
+    empty = client.post(f"/api/questions/{question_id}/answer", json={})
+    assert empty.status_code == 200
+    assert empty.json()["result"] == "unknown"
+
+    injected = client.post(
+        f"/api/questions/{question_id}/answer",
+        json={"answerPayload": {"selectedEvidenceKeys": ["A"], "selectedOptionKeys": ["A"]}},
+    )
+    assert injected.status_code == 200
+    assert injected.json()["result"] == "unknown"
+
+    submitted = client.post(
+        f"/api/questions/{question_id}/answer",
+        json={"answer": correct_evidence, "answerPayload": {"text": correct_evidence}},
+    )
+    assert submitted.status_code == 200
+    body = submitted.json()
     assert body["result"] == "correct"
-    assert body["evaluation"]["interactionMode"] == "evidence_tracing"
-    assert body["evaluation"]["matchedAnswers"] == ["A"]
+    assert body["evaluation"]["interactionMode"] == "text"
+    assert body["explanation"] == "提交后可查看的解释"
+    assert body["sourceRefs"] == [{"page": 1, "excerpt": "提交后可查看的原文", "chunkId": "chunk-safe"}]
 
 
 def test_generate_questions_uses_llm_candidates_when_available(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -161,16 +344,16 @@ def test_generate_questions_uses_llm_candidates_when_available(monkeypatch: pyte
                 {
                     "questions": [
                         {
-                            "question": "这个说法是否正确？",
-                            "answer": "正确，因为概念 A 是某种特定的理论框架。",
+                            "question": "命题：概念 A 是某种特定的理论框架。请只输入“正确”或“错误”。",
+                            "answer": "正确",
                             "question_type": "judgement",
                             "source_refs": [
                                 {"page": 1, "excerpt": "概念 A 是指某种特定的理论框架。", "chunkId": "doc-q-llm-success-chunk-0001"}
                             ],
                         },
                         {
-                            "question": "以下哪项最符合概念 A？",
-                            "answer": "它是一种特定的理论框架。",
+                            "question": "请用自己的话说明概念 A 的定义。",
+                            "answer": "概念 A 是一种特定的理论框架。",
                             "question_type": "multiple_choice",
                             "source_refs": [
                                 {"page": 1, "excerpt": "概念 A 是指某种特定的理论框架。", "chunkId": "doc-q-llm-success-chunk-0001"}
@@ -191,21 +374,7 @@ def test_generate_questions_uses_llm_candidates_when_available(monkeypatch: pyte
     assert body["learningUnitId"] == unit_id
     assert body["generated"] == 2
     assert len(body["questions"]) == 2
-    assert set(body["questions"][0].keys()) == {
-        "id",
-        "learningUnitId",
-        "type",
-        "interactionMode",
-        "stem",
-        "answer",
-        "explanation",
-        "options",
-        "correctAnswers",
-        "distractors",
-        "evaluation",
-        "sourceRefs",
-        "difficulty",
-    }
+    assert set(body["questions"][0].keys()) == LEARNER_QUESTION_FIELDS
     assert "strategy" not in body
     assert "llmStatus" not in body
     assert body["questions"][0]["type"] == "judgment"
@@ -283,13 +452,17 @@ def _insert_legacy_question(unit_id: str, question_type: str, question_id: str) 
     db_path = database.get_default_database_path()
     timestamp = datetime.now(UTC).isoformat(timespec="seconds")
     with database.get_connection(db_path) as conn:
+        is_judgment = question_type in {"judgement", "judgment"}
         insert_question(
             conn,
             id=question_id,
             learning_unit_id=unit_id,
             type=question_type,
-            stem="历史题目",
-            answer="历史答案",
+            stem=(
+                "命题：历史概念需要结合适用条件理解。请只输入“正确”或“错误”。"
+                if is_judgment else "请说明历史题目"
+            ),
+            answer="正确" if is_judgment else "历史答案包含完整定义",
             explanation="历史解析",
             source_refs_json=json.dumps(
                 [{"page": 1, "excerpt": "历史引用", "chunkId": "legacy-chunk-001"}],

@@ -57,7 +57,95 @@ def _add_column_if_missing(
         connection.execute(f"ALTER TABLE {table_name} ADD COLUMN {column_sql};")
 
 
+def _upgrade_review_tasks_for_validation(connection: sqlite3.Connection) -> None:
+    row = connection.execute(
+        "SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'review_tasks';"
+    ).fetchone()
+    if row is None or "'validated'" in str(row["sql"] or ""):
+        return
+
+    # SQLite cannot extend an existing CHECK constraint with ALTER TABLE. The
+    # E1 table is rebuilt in place while preserving every existing task and its
+    # awaiting_validation status. The new history table is empty on this first
+    # E2 migration because it did not exist in E1.
+    connection.commit()
+    connection.execute("PRAGMA foreign_keys = OFF;")
+    try:
+        connection.executescript(
+            """
+            BEGIN IMMEDIATE;
+            DROP TABLE IF EXISTS review_validation_attempts;
+            ALTER TABLE review_tasks RENAME TO review_tasks_e1;
+
+            CREATE TABLE review_tasks (
+              id TEXT PRIMARY KEY,
+              weakness_item_id TEXT NOT NULL UNIQUE,
+              document_id TEXT NOT NULL,
+              learning_unit_id TEXT NOT NULL,
+              question_id TEXT NOT NULL,
+              source_attempt_id TEXT NOT NULL,
+              action_type TEXT NOT NULL CHECK(action_type = 'review_learning_unit'),
+              status TEXT NOT NULL DEFAULT 'pending'
+                CHECK(status IN ('pending', 'in_progress', 'awaiting_validation', 'validated')),
+              created_at TEXT NOT NULL,
+              started_at TEXT,
+              action_completed_at TEXT,
+              validation_attempt_id TEXT,
+              validation_count INTEGER NOT NULL DEFAULT 0 CHECK(validation_count >= 0),
+              validation_result TEXT
+                CHECK(validation_result IS NULL OR validation_result IN ('correct', 'partial', 'wrong', 'unknown')),
+              validated_at TEXT,
+              FOREIGN KEY(weakness_item_id) REFERENCES weakness_items(id),
+              FOREIGN KEY(document_id) REFERENCES documents(id),
+              FOREIGN KEY(learning_unit_id) REFERENCES learning_units(id),
+              FOREIGN KEY(question_id) REFERENCES questions(id),
+              FOREIGN KEY(source_attempt_id) REFERENCES answer_attempts(id),
+              FOREIGN KEY(validation_attempt_id) REFERENCES answer_attempts(id)
+            );
+
+            INSERT INTO review_tasks (
+              id, weakness_item_id, document_id, learning_unit_id, question_id,
+              source_attempt_id, action_type, status, created_at, started_at,
+              action_completed_at, validation_attempt_id, validation_count,
+              validation_result, validated_at
+            )
+            SELECT
+              id, weakness_item_id, document_id, learning_unit_id, question_id,
+              source_attempt_id, action_type, status, created_at, started_at,
+              action_completed_at, NULL, 0, NULL, NULL
+            FROM review_tasks_e1;
+
+            DROP TABLE review_tasks_e1;
+            CREATE INDEX idx_review_tasks_document_id ON review_tasks(document_id);
+            CREATE INDEX idx_review_tasks_status ON review_tasks(status);
+
+            CREATE TABLE review_validation_attempts (
+              answer_attempt_id TEXT PRIMARY KEY,
+              review_task_id TEXT NOT NULL,
+              idempotency_key TEXT NOT NULL,
+              request_fingerprint TEXT NOT NULL,
+              result TEXT NOT NULL CHECK(result IN ('correct', 'partial', 'wrong', 'unknown')),
+              created_at TEXT NOT NULL,
+              FOREIGN KEY(answer_attempt_id) REFERENCES answer_attempts(id),
+              FOREIGN KEY(review_task_id) REFERENCES review_tasks(id),
+              UNIQUE(review_task_id, idempotency_key)
+            );
+            CREATE INDEX idx_review_validation_attempts_task_id
+              ON review_validation_attempts(review_task_id);
+            COMMIT;
+            """
+        )
+    except Exception:
+        if connection.in_transaction:
+            connection.rollback()
+        raise
+    finally:
+        connection.execute("PRAGMA foreign_keys = ON;")
+
+
 def _migrate_existing_database(connection: sqlite3.Connection) -> None:
+    _upgrade_review_tasks_for_validation(connection)
+
     for column_name, column_sql in [
         ("interaction_mode", "interaction_mode TEXT NOT NULL DEFAULT 'text'"),
         ("options_json", "options_json TEXT NOT NULL DEFAULT '[]'"),

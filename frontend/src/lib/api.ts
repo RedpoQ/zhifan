@@ -17,6 +17,8 @@ import type {
   ReprocessDocumentResponse,
   ReviewTaskListResponse,
   ReviewTaskResponse,
+  ReviewValidationQuestion,
+  ReviewValidationResponse,
   UploadDocumentResponse,
   WeaknessItemListResponse,
   WrongQuestionDetailResponse,
@@ -410,6 +412,9 @@ const REVIEW_TASK_ERROR_MESSAGES: Record<string, string> = {
   DOCUMENT_NOT_FOUND: '文档不存在，请重新上传',
   REVIEW_TASK_NOT_FOUND: '复习任务不存在，请返回队列刷新',
   INVALID_REVIEW_TASK_TRANSITION: '当前任务状态已变化，请返回复习队列刷新',
+  INVALID_REVIEW_TASK_VALIDATION_STATE: '当前任务状态已变化，请返回复习队列刷新',
+  REVIEW_TASK_ASSOCIATION_BROKEN: '关联的原始题目已损坏，请返回复习队列重新处理',
+  IDEMPOTENCY_KEY_REUSED: '本次验证请求与已提交内容不一致，请刷新后重试',
 }
 
 export async function getReviewTasks(
@@ -473,6 +478,52 @@ export function startReviewTask(reviewTaskId: string): Promise<ReviewTaskRespons
 
 export function completeReviewTask(reviewTaskId: string): Promise<ReviewTaskResponse> {
   return updateReviewTask(reviewTaskId, 'complete')
+}
+
+export async function getReviewValidationQuestion(
+  reviewTaskId: string,
+): Promise<ReviewValidationQuestion> {
+  const response = await safeFetch(
+    `${API_BASE_URL}/api/review-tasks/${reviewTaskId}/validation-question`,
+  )
+  if (!response.ok) {
+    const errorInfo = await readErrorCode(response)
+    throw new Error(
+      REVIEW_TASK_ERROR_MESSAGES[errorInfo.code ?? ''] ??
+        errorInfo.message ??
+        '获取验证题失败',
+    )
+  }
+  return response.json() as Promise<ReviewValidationQuestion>
+}
+
+export async function submitReviewValidation(
+  reviewTaskId: string,
+  answer: string,
+  answerPayload: AnswerPayload | undefined,
+  idempotencyKey: string,
+): Promise<ReviewValidationResponse> {
+  const response = await safeFetch(
+    `${API_BASE_URL}/api/review-tasks/${reviewTaskId}/validate`,
+    {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        answer: answer.trim(),
+        ...(answerPayload ? { answerPayload } : {}),
+        idempotencyKey,
+      }),
+    },
+  )
+  if (!response.ok) {
+    const errorInfo = await readErrorCode(response)
+    throw new Error(
+      REVIEW_TASK_ERROR_MESSAGES[errorInfo.code ?? ''] ??
+        errorInfo.message ??
+        '提交复习验证失败',
+    )
+  }
+  return response.json() as Promise<ReviewValidationResponse>
 }
 
 export async function getWeaknessDetail(

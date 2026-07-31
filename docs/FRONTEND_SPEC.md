@@ -4,6 +4,18 @@
 >
 > 当前产品定位、范围与页面职责以 [`PRODUCT_CHARTER.md`](PRODUCT_CHARTER.md)、[`PRD.md`](PRD.md) 和 [`CURRENT_PRODUCT_SCOPE.md`](CURRENT_PRODUCT_SCOPE.md) 为准；与这些 canonical 文档冲突时，必须以前者为准。
 
+## 0. 当前 E2 PR candidate 补充
+
+- 普通训练与 E2 都只消费 learner-safe Question 字段；提交前不渲染反馈、解析或题目来源，`POST answer` 成功后才显示其解释与 `sourceRefs`；
+- 当前所有 pre-submit Question delivery 固定为 `interactionMode: text` 与空选项。前端始终渲染独立文本输入，不得根据 `Question.type`、历史 `interaction_mode`、选项或键重建判断、单选、多选或依据选择交互；
+- 判断、单选、多选和 `evidence_tracing` 的持久化题型只用于历史兼容和提交后的服务端判分，不能被前端描述或展示为已证明中性的规则选择题；
+- `awaiting_validation` 任务卡显示“开始验证”和“需要重新回答相关问题，以确认本轮复习效果”；
+- 验证入口保留 `reviewTaskId`，只加载任务精确关联的原始 Question，不调用普通题目生成接口；
+- 验证提交前不显示答案、解释、判分 rubric 或原文依据；依据追溯题在验证时改为独立文本作答，不回显会从选项文案推导正确项的依据选项；
+- API 成功后，正确显示“本轮验证通过”，错误显示“仍需复习”；不得出现“永久掌握”；
+- API 失败保留当前页面、输入和同一幂等键，避免不确定网络结果产生第二次 Attempt；
+- `validated` 或错误后 `pending` 状态及最近验证结果均从后端恢复，不用 React 临时状态伪造。
+
 ## 1. 当前实现基线
 
 前端当前不是静态骨架阶段，而是“真实数据链路已接入、UI 仍需重构”的阶段。

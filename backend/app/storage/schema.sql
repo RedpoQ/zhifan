@@ -157,15 +157,21 @@ CREATE TABLE IF NOT EXISTS review_tasks (
   source_attempt_id TEXT NOT NULL,
   action_type TEXT NOT NULL CHECK(action_type = 'review_learning_unit'),
   status TEXT NOT NULL DEFAULT 'pending'
-    CHECK(status IN ('pending', 'in_progress', 'awaiting_validation')),
+    CHECK(status IN ('pending', 'in_progress', 'awaiting_validation', 'validated')),
   created_at TEXT NOT NULL,
   started_at TEXT,
   action_completed_at TEXT,
+  validation_attempt_id TEXT,
+  validation_count INTEGER NOT NULL DEFAULT 0 CHECK(validation_count >= 0),
+  validation_result TEXT
+    CHECK(validation_result IS NULL OR validation_result IN ('correct', 'partial', 'wrong', 'unknown')),
+  validated_at TEXT,
   FOREIGN KEY(weakness_item_id) REFERENCES weakness_items(id),
   FOREIGN KEY(document_id) REFERENCES documents(id),
   FOREIGN KEY(learning_unit_id) REFERENCES learning_units(id),
   FOREIGN KEY(question_id) REFERENCES questions(id),
-  FOREIGN KEY(source_attempt_id) REFERENCES answer_attempts(id)
+  FOREIGN KEY(source_attempt_id) REFERENCES answer_attempts(id),
+  FOREIGN KEY(validation_attempt_id) REFERENCES answer_attempts(id)
 );
 
 CREATE INDEX IF NOT EXISTS idx_review_tasks_document_id
@@ -173,3 +179,18 @@ ON review_tasks(document_id);
 
 CREATE INDEX IF NOT EXISTS idx_review_tasks_status
 ON review_tasks(status);
+
+CREATE TABLE IF NOT EXISTS review_validation_attempts (
+  answer_attempt_id TEXT PRIMARY KEY,
+  review_task_id TEXT NOT NULL,
+  idempotency_key TEXT NOT NULL,
+  request_fingerprint TEXT NOT NULL,
+  result TEXT NOT NULL CHECK(result IN ('correct', 'partial', 'wrong', 'unknown')),
+  created_at TEXT NOT NULL,
+  FOREIGN KEY(answer_attempt_id) REFERENCES answer_attempts(id),
+  FOREIGN KEY(review_task_id) REFERENCES review_tasks(id),
+  UNIQUE(review_task_id, idempotency_key)
+);
+
+CREATE INDEX IF NOT EXISTS idx_review_validation_attempts_task_id
+ON review_validation_attempts(review_task_id);

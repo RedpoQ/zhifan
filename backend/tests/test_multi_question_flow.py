@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+import re
 from datetime import UTC, datetime
 from pathlib import Path
 
@@ -8,7 +9,11 @@ import pytest
 from fastapi.testclient import TestClient
 
 from app.main import app
-from app.services.question_service import generate_questions_for_learning_unit, save_questions
+from app.services.question_service import (
+    _shuffled_choice_options,
+    generate_questions_for_learning_unit,
+    save_questions,
+)
 from app.services.question_types import normalize_question_type, question_type_label
 from app.storage import database, init_database, insert_chunks, insert_document, insert_learning_unit
 
@@ -139,8 +144,13 @@ def test_rule_generation_creates_real_multi_question_metadata(db: Path) -> None:
         "application",
         "evidence_tracing",
     ]
+    judgment_question = next(question for question in questions if question.type == "judgment")
+    assert judgment_question.interaction_mode == "text"
+    assert judgment_question.options == []
+    assert judgment_question.correct_answers == ["正确"]
+    assert judgment_question.stem.startswith("命题：")
+    assert "请只输入“正确”或“错误”" in judgment_question.stem
     assert {question.interaction_mode for question in questions} == {
-        "judgment",
         "single_choice",
         "multiple_choice",
         "text",
@@ -148,12 +158,35 @@ def test_rule_generation_creates_real_multi_question_metadata(db: Path) -> None:
     }
     choice_question = next(question for question in questions if question.type == "single_choice")
     assert len(choice_question.options) >= 3
-    assert choice_question.correct_answers == ["A"]
+    assert len(choice_question.correct_answers) == 1
+    assert set(choice_question.correct_answers).issubset(
+        {option["key"] for option in choice_question.options}
+    )
     assert choice_question.distractors
     assert choice_question.evaluation["rubric"]
+    assert "learnerSafeOptions" not in choice_question.evaluation
+    forbidden_choice_language = re.compile(r"选择|哪一项|哪些说法|请选择|选项")
+    assert all(not forbidden_choice_language.search(question.stem) for question in questions)
 
 
-def test_questions_api_returns_schema_backed_multi_question_fields() -> None:
+def test_choice_shuffle_can_place_the_correct_answer_in_different_positions() -> None:
+    class KeepOrder:
+        def shuffle(self, values: list[object]) -> None:
+            return None
+
+    class ReverseOrder:
+        def shuffle(self, values: list[object]) -> None:
+            values.reverse()
+
+    option_specs = [("正确内容", True), ("中性选项一", False), ("中性选项二", False)]
+    _, first_correct, _ = _shuffled_choice_options(option_specs, randomizer=KeepOrder())
+    _, last_correct, _ = _shuffled_choice_options(option_specs, randomizer=ReverseOrder())
+
+    assert first_correct == ["A"]
+    assert last_correct == ["C"]
+
+
+def test_questions_api_returns_learner_safe_multi_question_fields() -> None:
     unit_id = _seed_unit(database.get_default_database_path(), "doc-api-multi")
 
     response = client.post(f"/api/learning-units/{unit_id}/generate-questions")
@@ -169,17 +202,32 @@ def test_questions_api_returns_schema_backed_multi_question_fields() -> None:
         "application",
         "evidence_tracing",
     ]
-    first = body["questions"][0]
-    assert {
+    expected_fields = {
+        "id",
+        "learningUnitId",
+        "type",
         "interactionMode",
+        "stem",
         "options",
-        "correctAnswers",
-        "distractors",
-        "evaluation",
-    }.issubset(first.keys())
+        "difficulty",
+    }
+    assert all(set(question) == expected_fields for question in body["questions"])
+    assert all(question["interactionMode"] == "text" for question in body["questions"])
+    assert all(question["options"] == [] for question in body["questions"])
+    forbidden_choice_language = re.compile(r"选择|哪一项|哪些说法|请选择|选项")
+    assert all(not forbidden_choice_language.search(question["stem"]) for question in body["questions"])
+
+    listed = client.get(f"/api/learning-units/{unit_id}/questions")
+    next_question = client.get(f"/api/learning-units/{unit_id}/practice/next")
+    assert listed.status_code == 200 and next_question.status_code == 200
+    assert all(
+        not forbidden_choice_language.search(question["stem"])
+        for question in listed.json()["questions"]
+    )
+    assert not forbidden_choice_language.search(next_question.json()["question"]["stem"])
 
 
-def test_structured_choice_answer_records_payload_and_evaluation() -> None:
+def test_structured_choice_key_injection_cannot_be_correct_but_text_answer_can() -> None:
     unit_id = _seed_unit(database.get_default_database_path(), "doc-answer-payload")
     questions = generate_questions_for_learning_unit(
         unit_id,
@@ -189,16 +237,22 @@ def test_structured_choice_answer_records_payload_and_evaluation() -> None:
     save_questions(questions, db_path=database.get_default_database_path())
     single_choice = next(question for question in questions if question.type == "single_choice")
 
-    response = client.post(
+    injected = client.post(
         f"/api/questions/{single_choice.id}/answer",
-        json={"answerPayload": {"selectedOptionKeys": ["A"]}},
+        json={"answerPayload": {"selectedOptionKeys": single_choice.correct_answers}},
     )
 
+    assert injected.status_code == 200
+    assert injected.json()["result"] == "unknown"
+
+    response = client.post(
+        f"/api/questions/{single_choice.id}/answer",
+        json={"answer": single_choice.answer},
+    )
     assert response.status_code == 200
     body = response.json()
     assert body["result"] == "correct"
-    assert body["evaluation"]["matchedAnswers"] == ["A"]
-    assert body["evaluation"]["interactionMode"] == "single_choice"
+    assert body["evaluation"]["interactionMode"] == "text"
 
     with database.get_connection(database.get_default_database_path()) as conn:
         row = conn.execute(
@@ -207,11 +261,11 @@ def test_structured_choice_answer_records_payload_and_evaluation() -> None:
         ).fetchone()
 
     assert row["interaction_mode"] == "single_choice"
-    assert json.loads(row["answer_payload_json"]) == {"selectedOptionKeys": ["A"]}
-    assert json.loads(row["evaluation_json"])["matchedAnswers"] == ["A"]
+    assert json.loads(row["answer_payload_json"]) == {}
+    assert json.loads(row["evaluation_json"])["interactionMode"] == "text"
 
 
-def test_evidence_tracing_answer_uses_option_keys_payload_and_records_evaluation() -> None:
+def test_evidence_tracing_ignores_option_key_payload_and_records_unanswered_attempt() -> None:
     unit_id = _seed_unit(database.get_default_database_path(), "doc-evidence-payload")
     questions = generate_questions_for_learning_unit(
         unit_id,
@@ -228,9 +282,8 @@ def test_evidence_tracing_answer_uses_option_keys_payload_and_records_evaluation
 
     assert response.status_code == 200
     body = response.json()
-    assert body["result"] == "correct"
-    assert body["evaluation"]["matchedAnswers"] == ["A"]
-    assert body["evaluation"]["interactionMode"] == "evidence_tracing"
+    assert body["result"] == "unknown"
+    assert body["evaluation"]["interactionMode"] == "text"
 
     with database.get_connection(database.get_default_database_path()) as conn:
         row = conn.execute(
@@ -240,7 +293,46 @@ def test_evidence_tracing_answer_uses_option_keys_payload_and_records_evaluation
 
     assert row["interaction_mode"] == "evidence_tracing"
     assert json.loads(row["answer_payload_json"]) == {"selectedEvidenceKeys": ["A"]}
-    assert json.loads(row["evaluation_json"])["matchedAnswers"] == ["A"]
+    assert json.loads(row["evaluation_json"])["matchedAnswers"] == []
+
+
+def test_every_question_type_ignores_structured_injection_but_accepts_correct_text() -> None:
+    unit_id = _seed_unit(database.get_default_database_path(), "doc-all-text-answers")
+    questions = generate_questions_for_learning_unit(
+        unit_id,
+        db_path=database.get_default_database_path(),
+        max_questions=6,
+    )
+    save_questions(questions, db_path=database.get_default_database_path())
+
+    injected_payload = {
+        "selectedOptionKeys": ["A"],
+        "selectedEvidenceKeys": ["A"],
+        "selectedChunkIds": ["chunk-1"],
+        "judgment": True,
+    }
+    for question in questions:
+        injected = client.post(
+            f"/api/questions/{question.id}/answer",
+            json={"answerPayload": injected_payload},
+        )
+        assert injected.status_code == 200
+        assert injected.json()["result"] != "correct"
+
+        correct_text = question.answer
+        option_texts = [
+            option["text"]
+            for option in question.options
+            if option.get("key") in question.correct_answers
+        ]
+        if option_texts:
+            correct_text = "\n".join(option_texts)
+        text_answer = client.post(
+            f"/api/questions/{question.id}/answer",
+            json={"answer": correct_text, "answerPayload": {"text": correct_text}},
+        )
+        assert text_answer.status_code == 200
+        assert text_answer.json()["result"] == "correct", question.type
 
 
 def test_next_question_endpoint_uses_attempt_records_to_prioritize_unseen_then_wrong() -> None:
@@ -259,10 +351,10 @@ def test_next_question_endpoint_uses_attempt_records_to_prioritize_unseen_then_w
 
     wrong_response = client.post(
         f"/api/questions/{questions[0].id}/answer",
-        json={"answerPayload": {"judgment": False}},
+        json={"answerPayload": {"judgment": False, "selectedOptionKeys": ["A"]}},
     )
     assert wrong_response.status_code == 200
-    assert wrong_response.json()["result"] == "wrong"
+    assert wrong_response.json()["result"] == "unknown"
 
     second = client.get(f"/api/learning-units/{unit_id}/practice/next")
     assert second.status_code == 200
@@ -272,7 +364,7 @@ def test_next_question_endpoint_uses_attempt_records_to_prioritize_unseen_then_w
     for question in questions[1:]:
         client.post(
             f"/api/questions/{question.id}/answer",
-            json={"answerPayload": {"selectedOptionKeys": question.correct_answers}},
+            json={"answer": question.answer},
         )
 
     retry = client.get(f"/api/learning-units/{unit_id}/practice/next")

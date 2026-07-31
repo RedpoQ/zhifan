@@ -21,6 +21,11 @@ from app.services.question_service import (
     generate_questions_for_learning_unit,
     save_questions,
 )
+from app.services.question_delivery import (
+    LearnerTextContractError,
+    learner_delivery,
+    learner_delivery_stem,
+)
 from app.services.question_types import normalize_question_type
 from app.storage import database
 from app.storage.repositories import (
@@ -659,32 +664,28 @@ class QuestionOptionItem(BaseModel):
     text: str
 
 
-class QuestionItem(BaseModel):
+class LearnerQuestionItem(BaseModel):
+    """Question data that is safe to read before the learner submits an answer."""
+
     id: str
     learningUnitId: str
     type: str
     interactionMode: str
     stem: str
-    answer: str
-    explanation: str
     options: list[QuestionOptionItem]
-    correctAnswers: list[str]
-    distractors: list[str]
-    evaluation: dict[str, Any]
-    sourceRefs: list[QuestionSourceRef]
     difficulty: str | None
 
 
 class QuestionListResponse(BaseModel):
     learningUnitId: str
-    questions: list[QuestionItem]
+    questions: list[LearnerQuestionItem]
     total: int
 
 
 class GenerateQuestionsResponse(BaseModel):
     learningUnitId: str
     generated: int
-    questions: list[QuestionItem]
+    questions: list[LearnerQuestionItem]
 
 
 def _safe_json_loads(value: object, fallback: Any) -> Any:
@@ -696,33 +697,44 @@ def _safe_json_loads(value: object, fallback: Any) -> Any:
         return fallback
 
 
-def _build_question_item(row: object) -> QuestionItem:
+def _question_source_refs(row: object) -> list[QuestionSourceRef]:
     sr_json = row["source_refs_json"]
-    options = _safe_json_loads(row["options_json"], [])
-    return QuestionItem(
+    return [
+        QuestionSourceRef(page=sr["page"], excerpt=sr["excerpt"], chunkId=sr["chunkId"])
+        for sr in _safe_json_loads(sr_json, [])
+        if isinstance(sr, dict)
+    ]
+
+
+def _build_learner_question_item(
+    row: object,
+) -> LearnerQuestionItem:
+    interaction_mode, safe_options = learner_delivery(row)
+    return LearnerQuestionItem(
         id=row["id"],
         learningUnitId=row["learning_unit_id"],
         type=normalize_question_type(row["type"]),
-        interactionMode=row["interaction_mode"] or "text",
-        stem=row["stem"],
-        answer=row["answer"],
-        explanation=row["explanation"] or "",
+        interactionMode=interaction_mode,
+        stem=learner_delivery_stem(row),
         options=[
             QuestionOptionItem(key=str(option.get("key") or ""), text=str(option.get("text") or ""))
-            for option in options
-            if isinstance(option, dict)
+            for option in safe_options
         ],
-        correctAnswers=[str(item) for item in _safe_json_loads(row["correct_answers_json"], [])],
-        distractors=[str(item) for item in _safe_json_loads(row["distractors_json"], [])],
-        evaluation=_safe_json_loads(row["evaluation_json"], {}),
-        sourceRefs=[
-            QuestionSourceRef(page=sr["page"], excerpt=sr["excerpt"], chunkId=sr["chunkId"])
-            for sr in json.loads(sr_json)
-        ]
-        if sr_json
-        else [],
         difficulty=row["difficulty"],
     )
+
+
+def _build_learner_question_items(rows: list[object]) -> list[LearnerQuestionItem]:
+    try:
+        return [_build_learner_question_item(row) for row in rows]
+    except LearnerTextContractError as exc:
+        raise HTTPException(
+            status_code=409,
+            detail={
+                "code": "QUESTION_TEXT_CONTRACT_UNAVAILABLE",
+                "message": str(exc),
+            },
+        ) from exc
 
 
 @router.get(
@@ -740,9 +752,7 @@ def get_questions(learning_unit_id: str) -> QuestionListResponse:
             )
         rows = list_questions(conn, learning_unit_id)
 
-    questions = []
-    for row in rows:
-        questions.append(_build_question_item(row))
+    questions = _build_learner_question_items(rows)
 
     return QuestionListResponse(
         learningUnitId=learning_unit_id,
@@ -769,9 +779,7 @@ def generate_questions(learning_unit_id: str) -> GenerateQuestionsResponse:
         # 检查是否已存在 questions，如果存在则直接返回
         existing_rows = list_questions(conn, learning_unit_id)
         if existing_rows:
-            questions = []
-            for row in existing_rows:
-                questions.append(_build_question_item(row))
+            questions = _build_learner_question_items(existing_rows)
 
             return GenerateQuestionsResponse(
                 learningUnitId=learning_unit_id,
@@ -796,11 +804,10 @@ def generate_questions(learning_unit_id: str) -> GenerateQuestionsResponse:
     save_questions(generated, db_path=db_path)
 
     with database.get_connection(db_path) as conn:
+        unit = get_learning_unit(conn, learning_unit_id)
         rows = list_questions(conn, learning_unit_id)
 
-    questions = []
-    for row in rows:
-        questions.append(_build_question_item(row))
+    questions = _build_learner_question_items(rows)
 
     return GenerateQuestionsResponse(
         learningUnitId=learning_unit_id,
@@ -811,7 +818,7 @@ def generate_questions(learning_unit_id: str) -> GenerateQuestionsResponse:
 
 class NextPracticeQuestionResponse(BaseModel):
     learningUnitId: str
-    question: QuestionItem | None
+    question: LearnerQuestionItem | None
     selectionReason: str
     answeredCount: int
     total: int
@@ -876,7 +883,11 @@ def get_next_practice_question(learning_unit_id: str) -> NextPracticeQuestionRes
 
     return NextPracticeQuestionResponse(
         learningUnitId=learning_unit_id,
-        question=_build_question_item(selected) if selected is not None else None,
+        question=(
+            _build_learner_question_items([selected])[0]
+            if selected is not None
+            else None
+        ),
         selectionReason=reason,
         answeredCount=answered_count,
         total=len(question_rows),
@@ -899,27 +910,41 @@ class AnswerResponse(BaseModel):
     errorReason: str
     weaknessItemId: str | None
     evaluation: dict[str, Any]
+    explanation: str
+    sourceRefs: list[QuestionSourceRef]
 
 
 @router.post("/questions/{question_id}/answer", response_model=AnswerResponse)
 def answer_question(question_id: str, body: AnswerRequest) -> AnswerResponse:
     answer_text = (body.answer or "").strip()
     answer_payload = body.answerPayload or {}
-    if not answer_text and not answer_payload:
-        raise HTTPException(
-            status_code=422,
-            detail={"code": "EMPTY_ANSWER", "message": "答案不能为空。"},
-        )
 
     db_path = database.get_default_database_path()
-    result = submit_answer(
-        question_id,
-        answer_text,
-        db_path=db_path,
-        answer_payload=answer_payload,
-    )
+    try:
+        result = submit_answer(
+            question_id,
+            answer_text,
+            db_path=db_path,
+            answer_payload=answer_payload,
+        )
+    except LearnerTextContractError as exc:
+        raise HTTPException(
+            status_code=409,
+            detail={
+                "code": "QUESTION_TEXT_CONTRACT_UNAVAILABLE",
+                "message": str(exc),
+            },
+        ) from exc
 
     if result is None:
+        raise HTTPException(
+            status_code=404,
+            detail={"code": "QUESTION_NOT_FOUND", "message": "检查题不存在。"},
+        )
+
+    with database.get_connection(db_path) as conn:
+        question = get_question(conn, question_id)
+    if question is None:
         raise HTTPException(
             status_code=404,
             detail={"code": "QUESTION_NOT_FOUND", "message": "检查题不存在。"},
@@ -932,6 +957,8 @@ def answer_question(question_id: str, body: AnswerRequest) -> AnswerResponse:
         errorReason=result.error_reason,
         weaknessItemId=result.weakness_item_id,
         evaluation=result.evaluation,
+        explanation=question["explanation"] or "",
+        sourceRefs=_question_source_refs(question),
     )
 
 

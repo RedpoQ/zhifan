@@ -1,5 +1,38 @@
 # 开发日志
 
+## 2026-07-23
+
+### ReviewTask E2 接管审计：失败验证追溯一致性
+
+- Executor: codex
+- Scope: backend, frontend, tests, docs
+- 保留并完整审计接管时已有的 `ab46e61`，未 amend、reset、rebase、stash 或重新实现。
+- confirmed finding：判分为 `unknown` 时，新 AnswerAttempt 与 ReviewTask 已更新，但 WeaknessItem 仍保留上一轮 Attempt 和错误原因，导致队列证据与当前任务追溯不一致。
+- 修复：所有未通过验证均在原事务内把 WeaknessItem 的 Attempt、缺失点、错误原因和来源同步到本轮新 Attempt；原始错误 Attempt 与验证历史继续保留。
+- Reviewer round 1 为 `P1=2 / FAIL`：旧幂等键跨轮重放混合旧结果与当前状态；`validated` 后普通训练再次答错没有重开一对一 ReviewTask。
+- 修复：重放返回原 Attempt 对应轮次状态；前端同时核对 Attempt 结果与任务状态；validated 后的新普通错误把任务和 WeaknessItem 重开为 `pending`，验证历史继续保留。
+- Reviewer round 2 为 `P1=3 / P2=2 / P3=1 / FAIL`：历史 correct 重放仍可被前端当作当前通过、普通 `unknown` 不重开任务、重放与普通答题存在 SQLite 锁升级 500、validated 排序压过待验证任务、重开后最近验证记录在 UI 消失、契约文字歧义。
+- 修复：重放时读取当前任务并隔离历史快照；已有 Weakness/Task 对所有非正确结果重开；普通答题预先取得写保留；validated 排到所有可执行状态之后；队列以历史语气显示最近验证次数/时间；同步 E2 契约和门禁文字。
+- 新增反例回归测试；接管时记录的 E2 定向 `13 passed`、ReviewTask/AnswerAttempt 回归 `28 passed`、后端完整 `426 passed`，前端 `20 passed`，lint、TypeScript、build、`npm audit` 和 Git 检查通过；本次恢复验收会单独记录实际重跑结果，不把该历史 audit 当作新证据。
+- Recovery Reviewer 新发现：validated 后过期的完成回看请求会无操作返回 200；历史重复 WeaknessItem 会让一个任务的验证串改另一任务。修复为仅允许 in_progress 完成，awaiting_validation 幂等，其他状态明确返回 transition error；验证判分只更新目标 ReviewTask 所属 WeaknessItem；并补齐本轮 Scope 中遗漏的 frontend 标记。
+- 恢复修复回归：目标后端 `24 passed`、完整后端 `428 passed`（均仅 3 条既有弃用警告）；`npm audit --offline` 为 `0 vulnerabilities`。在线 audit 本轮未运行，未把既有记录当作新证据。
+- 接管阶段的历史真实浏览器验证覆盖正确、错误、刷新、后端重启、错误后重新开始；无 API Key，未调用 LLM 或题目生成。本次恢复修复未重新执行浏览器验收。
+- 未改 API shape、schema 或 E2 Non-goals；前端只收紧真实结果/历史文案、可执行队列排序和重开任务恢复。
+
+## 2026-07-22
+
+### ReviewTask E2：复习后再次验证
+
+- Executor: codex
+- Scope: backend, frontend, tests, docs, config
+- `awaiting_validation` 任务现在可读取精确关联且不泄题的原始 Question，并提交新的 AnswerAttempt；不调用 LLM、不生成新题、无 API Key 可用。
+- 新增 `validated` 本轮通过状态；错误、部分正确或无法明确判定回到 `pending`，可重新开始下一轮复习，任何文案均不宣称永久掌握。
+- 新增最小验证历史关联和 ReviewTask 最新验证字段；相同幂等键重放不重复创建 Attempt 或增加次数，不同输入复用 key 返回 409。
+- AnswerAttempt、验证历史、WeaknessItem 与 ReviewTask 在同一 `BEGIN IMMEDIATE` 事务内提交；状态更新失败时整笔回滚。
+- 旧 E1 SQLite 表幂等升级并保留 `awaiting_validation`；资料重处理先清理验证关联，再清理 ReviewTask 与既有训练链。
+- 复习队列新增“开始验证”“本轮验证通过”和错误后“仍需复习”状态；验证页 API 失败时保留输入，刷新从后端恢复结果。
+- Non-goals: FSRS、间隔调度、掌握度评分、新题型、LLM 动态出题、更多 Provider、RAG、OCR、知识图谱和无关重构。
+
 ## 2026-07-21
 
 ### ReviewTask V1：可执行的学习单元回看任务

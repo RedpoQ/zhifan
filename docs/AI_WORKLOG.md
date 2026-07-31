@@ -32,6 +32,192 @@ Scope 可组合使用：
 - `config`
 - `design`
 
+## 2026-07-31 — codex — backend/frontend/tests/docs: E2 learner text contract closeout
+
+- Executor: codex
+- Scope: `backend`, `frontend`, `tests`, `docs`
+- Worktree: `<worktree-root>\\review-validation-v1`; branch `feat/review-validation-v1`.
+- Boundary: closes the six confirmed E2 findings only: learner-visible Question/standard-answer contract, rule judgment validity, historical/damaged fail-closed behavior, Attempt association isolation, content-bound idempotency and WeaknessDetail status truthfulness. No schema, state enum, LLM judge, new question type, provider, FSRS, OCR, RAG or dependency change.
+- Behavior: every pre-submit read, ordinary answer and E2 validation shares one persisted Learner Text Contract. The exact self-contained stem remains visible only when its standard text answer can be proven on that same Question; damaged, historical or hidden-option-dependent rows return `409 QUESTION_TEXT_CONTRACT_UNAVAILABLE` without an Attempt or ReviewTask update. Rule/LLM judgment rows require an explicit, complete proposition and exact `正确`/`错误` answer. ReviewTask source Attempt and current WeaknessItem Attempt must each belong to the task Question. The validation UI reuses a key only for an unchanged uncertain request, regenerates it after an edit, and a validated detail no longer claims it is unverified.
+- Docs updated: `docs/API_CONTRACT.md` and `docs/TEST_GATE.md` now state fail-closed contract, association and idempotency requirements.
+- Follow-up repair: an independent read-only review of `e2037db224b3fd4377bab8722dbe72578d0f54d0` found one P1 rule-judgment false positive: the standalone predicate alternative `会` accepted titles such as `学习者会议纪要`. The predicate now accepts only explicit `会` + action forms, with positive and title/noun-phrase regression coverage. No other behavior changed.
+- Follow-up validation: Question-service/API/E2 targeted pytest → `87 passed`, 3 existing FastAPI/Starlette deprecation warnings; full backend pytest → `453 passed`, the same 3 warnings; full frontend Vitest → `26 passed`; ESLint, TypeScript `--noEmit` and standalone Vite production build → passed.
+- Validation: Dirty Takeover audit passed (exactly four authorized initial files; `git diff --check`; Python AST 4/4). After repair, contract API/E2/Question-service/LLM targeted pytest → `107 passed`, 3 existing FastAPI/Starlette deprecation warnings; frontend `review-flow.test.tsx` → `26 passed`. Full backend pytest → `451 passed`, the same 3 existing warnings; full frontend Vitest → `26 passed`; ESLint, TypeScript `--noEmit` and standalone Vite production build → passed.
+- Risks / Follow-up: diff hygiene scan, ordinary commit/push and a new independent read-only review remain required before this Draft PR can be considered PASS.
+
+## 2026-07-27 — codex — backend/frontend/tests/docs: E2 feedback recovery and independent prompt repair
+
+- Executor: codex
+- Scope: `backend`, `frontend`, `tests`, `docs`
+- Worktree: `<worktree-root>\review-validation-v1`; branch `feat/review-validation-v1`.
+- Boundary: only the independently reviewed E2 P1 feedback repair and P2 worklog-path repair. No ReviewTask state transition, transaction, idempotency, task-isolation, provider, LLM invocation, FSRS, scheduling, RAG or OCR behavior changed.
+- Fix: every normal and E2 pre-submit Question read remains `text` with `[]`, and uses the same independent free-response prompt. Rule-generated single-choice, multiple-choice, judgment and evidence-tracing stored stems no longer depend on hidden choices. Historical, LLM and unknown choice-style wording falls back to a LearningUnit-topic prompt without deriving text from answer, explanation or source refs.
+- Fix: validation submission now returns the linked Question explanation and safe source refs after creating its Attempt. ReviewTask list/detail exposes `validationFeedback` only when `review_validation_attempts` contains a real latest validation Attempt. The pre-submit validation-question response remains feedback-free. Immediate and restored frontend cards use the same explanation, missing points and original excerpt display.
+- Tests: targeted Question/E2 backend tests → `32 passed`, storage schema/migration test → `8 passed`, full backend → `441 passed, 3 existing FastAPI/Starlette deprecation warnings`; frontend E2/full Vitest → `24 passed`; ESLint, TypeScript no-emit and Vite build → passed. `npm install` left the lockfile unchanged and reported 4 existing dependency advisories (1 moderate, 3 high); no dependency upgrade was attempted in this scoped repair.
+- P2: replaced the newly added machine-specific recovery directory with `<recovery-root>\...`; `git diff --check` and the final added-diff secret/path scan are recorded below.
+
+## 2026-07-30 — codex — backend/tests/docs: judgment text-contract repair
+
+- Executor: codex
+- Scope: `backend`, `tests`, `docs`
+- Boundary: only the confirmed judgment delivery/validation mismatch and current-PR worklog path hygiene. No ReviewTask state machine, schema, transaction, idempotency, provider, LLM, FSRS, OCR, RAG or frontend behavior changed.
+- Fix: new rule-generated judgment rows persist a self-contained proposition and ask for the exact text `正确` or `错误`; their persisted standard answer and text-only pre-submit delivery now agree. Historical or damaged judgment rows still degrade to a source-safe independent prompt, without deriving a replacement from answer, explanation or source references.
+- Fix: ordinary answer and E2 validation both pass empty text to the same rule judge, which records `unknown`; structured boolean, option-key and other payload fields remain unable to produce a correct result.
+- Validation:
+  - `cd backend && <repo-root>\backend\.venv\Scripts\python.exe -m pytest tests\test_questions_api.py tests\test_multi_question_flow.py tests\test_review_validation.py tests\test_answer_weakness_api.py -q` → `64 passed`, exit 0; 3 existing FastAPI/Starlette deprecation warnings.
+  - `cd backend && <repo-root>\backend\.venv\Scripts\python.exe -m pytest tests\test_review_validation.py -q` → `24 passed`, exit 0; same 3 warnings.
+  - `cd backend && <repo-root>\backend\.venv\Scripts\python.exe -m pytest tests\test_questions_api.py -q` → `21 passed`, exit 0; same 3 warnings.
+  - `cd backend && <repo-root>\backend\.venv\Scripts\python.exe -m pytest tests\test_multi_question_flow.py -q` → `9 passed`, exit 0; same 3 warnings.
+  - `cd backend && <repo-root>\backend\.venv\Scripts\python.exe -m pytest tests\test_storage_schema.py -q` → `8 passed`, exit 0.
+  - `cd backend && <repo-root>\backend\.venv\Scripts\python.exe -m pytest` → `444 passed`, exit 0; same 3 warnings.
+  - `cd frontend && npm test -- --run` → `24 passed`, exit 0; `npm run lint`, `npx tsc --noEmit -p tsconfig.app.json` and `npm run build` → passed, exit 0.
+
+## 2026-07-26 — codex — backend/frontend/tests/docs: all-question text-only delivery boundary
+
+- Executor: codex
+- Scope: `backend`, `frontend`, `tests`, `docs`
+- Boundary: only the confirmed P1 semantic answer-leak repair. No schema migration; persisted `Question.type`, `interaction_mode`, option data and historical `AnswerAttempt` semantics remain unchanged. No LLM, provider, FSRS, scheduling, RAG, OCR or unrelated product work changed.
+- Finding: the prior `learnerSafeOptions` marker and shape checks did not prove that rule-generated judgment, single-choice or multiple-choice options were semantically neutral. Random position did not prevent subject-specific nouns and obvious negative distractors from disclosing the answer.
+- Fix: every pre-submit Question read now returns `interactionMode: text` and empty `options`, including list, generation results, next-practice and E2 validation. The obsolete safe-option marker and key-judging path are removed. Ordinary and E2 submission ignore option, evidence, ChunkId and boolean payload fields; only independently supplied text is judged against the persisted standard answer, with a legacy correct key resolved server-side to its stored option text when necessary. The frontend renders only text input for normal training and E2; post-submit feedback and sources are unchanged.
+- Files changed: `backend/app/services/question_delivery.py`, `question_service.py`, `answer_service.py`; focused backend tests; `frontend/src/lib/api-types.ts`, `StudyWorkbenchPage.tsx`, review-flow test; `API_CONTRACT.md`, `FRONTEND_SPEC.md`, `TEST_GATE.md`, this worklog.
+- Docs updated: API, frontend and E2 gate now state the current text-only delivery boundary and do not claim rule-generated structured options are proven neutral.
+- Validation so far:
+  - `cd backend && <repo-root>\backend\.venv\Scripts\python.exe -m pytest tests\test_questions_api.py tests\test_multi_question_flow.py tests\test_review_validation.py -q` → `50 passed`, exit 0; 3 existing FastAPI/Starlette deprecation warnings.
+  - `cd frontend && npm test -- --run src/pages/review-flow.test.tsx` → `24 passed`, exit 0.
+  - `cd backend && <repo-root>\backend\.venv\Scripts\python.exe -m pytest` → `440 passed`, exit 0; same 3 warnings.
+  - `cd backend && <repo-root>\backend\.venv\Scripts\python.exe -m pytest tests\test_storage_schema.py -q` → `8 passed`, exit 0.
+  - `cd frontend && npm install` → lockfile unchanged; its online metadata reported 4 existing advisories (1 moderate, 3 high), with no dependency update attempted.
+  - `cd frontend && npm test && npm run lint && npx tsc --noEmit -p tsconfig.app.json && npm run build` → `24 passed`; lint, TypeScript and Vite build passed, exit 0.
+  - `git diff --check` → passed; final diff/security scan found no added secret, key, token or generated artifact (the only `token` match was removed code).
+  - `cd frontend && npm audit --offline` → `0 vulnerabilities`, exit 0.
+- Risks / follow-up: current persisted structured options are retained only for history and server-side legacy answer resolution. A future selection delivery mode needs a separately reviewed semantic-safety design and evidence; it is not represented as safe in this slice.
+
+## 2026-07-26 — codex — backend/frontend/tests/docs: learner-safe options provenance repair
+
+- Executor: codex
+- Scope: `backend`, `frontend`, `tests`, `docs`
+- Boundary: only the confirmed P1 learner-safe structured-option delivery and server-side judgment boundary, including E2 parity. No schema migration; `Question.type`, persisted `interaction_mode`, historical Question/Attempt records, ReviewTask transaction and idempotency semantics remain unchanged. No provider, LLM generation behavior, FSRS, scheduling, RAG, OCR or unrelated product work changed.
+- Finding: persisted rule rows fixed correct positions at `true` / `A` / `A+C`, exposed self-identifying distractor wording, and list/generate/next/E2 returned old or LLM structured options without a durable proof that they were safe. The shared judge also accepted option-key payloads for these unproven rows.
+- Fix: `evaluation_json` now records `learnerSafeOptions` only for newly rule-generated judgment, single-choice and multiple-choice rows, with `rule-options-v1`, neutral-distractor and shuffled-position provenance. Server delivery additionally validates the exact marker, option shape, correct keys and prohibited revealing wording. All other rows, including historical, LLM, unknown and evidence-tracing rows, deliver as text with no options; their structured keys and ChunkId payloads are ignored and only independent text is judged. Safe rule rows retain their original interaction and key-based judging. The frontend renders judgment options in the server-provided order.
+- Files changed: `backend/app/services/question_delivery.py`, Question API/answer/generation/E2 services, focused backend tests, `StudyWorkbenchPage.tsx`, review-flow test, `API_CONTRACT.md`, `FRONTEND_SPEC.md`, `TEST_GATE.md`, this worklog.
+- Docs updated: API and frontend contracts define the server-owned delivery mode; the E2 gate requires the same provenance boundary in list/generate/next/validation and rejects all unproven key injections.
+- Validation so far:
+  - `cd backend && python -m pytest tests/test_multi_question_flow.py tests/test_questions_api.py tests/test_review_validation.py -q` → `44 passed`, exit 0; 3 existing FastAPI/Starlette deprecation warnings.
+  - `cd frontend && npm test -- src/pages/review-flow.test.tsx` → `24 passed`, exit 0.
+  - `cd backend && python -m pytest` → `434 passed`, exit 0; same 3 warnings.
+  - `cd frontend && npm install` → lockfile unchanged; package audit reports 4 existing advisories (1 moderate, 3 high), with no dependency update attempted in this scoped repair.
+  - `cd frontend && npm test && npm run lint && npm run build` → `24 passed`; lint and TypeScript/Vite production build passed, exit 0.
+- Risks / follow-up: all historical and LLM/unknown structured rows intentionally render as independent-text questions until a future, separately reviewed generator can establish the same persisted safety provenance. The dependency audit remains non-clean (4 advisories); dependency upgrades are outside this P1 repair scope and were not performed.
+
+## 2026-07-26 — codex — backend/frontend/tests/docs: unified learner-safe question reads
+
+- Executor: codex
+- Scope: `backend`, `frontend`, `tests`, `docs`
+- Boundary: only the confirmed P1 answer-before-read safety contract and its E2 parity. No schema migration, Question persistence rewrite, new question type, LLM, FSRS, scheduling, RAG, OCR, provider or unrelated flow changed.
+- Behavior changed: list, generate, next-practice and validation Question reads now use the same learner-safe representation. Explanations and source references move to the successful ordinary AnswerAttempt response. Persisted evidence-tracing rows deliver as independent text with no evidence options; ordinary and E2 judges both ignore injected option/evidence/chunk keys when no text is supplied.
+- Files changed: Question read/answer services, API and E2/Question/frontend review-flow tests; `API_CONTRACT.md`, `FRONTEND_SPEC.md`, `TEST_GATE.md`, this worklog.
+- Docs updated: API, frontend and E2 gates state the shared pre-submit whitelist, text-only evidence delivery, post-submit feedback/source boundary and cross-endpoint bypass coverage.
+- Validation:
+  - focused backend Question/E2 pytest → `34 passed`, exit 0; 3 FastAPI/Starlette deprecation warnings;
+  - focused frontend review flow → `23 passed`, exit 0.
+  - full backend pytest → `431 passed`, exit 0; same 3 deprecation warnings;
+  - storage migration pytest → `8 passed`, exit 0;
+  - frontend full Vitest → `23 passed`, ESLint, TypeScript no-emit and Vite build → passed, exit 0;
+  - `git diff --check` → passed; tracked-file and diff scans found no new secret, key, token or build-artifact issue (the diff contains only a test assertion using the word `secret`);
+  - `npm audit --offline` → `0 vulnerabilities`, exit 0; online `npm audit` was not run because its external lock-metadata upload was not approved. `package-lock.json` is unchanged, so the prior online audit risk is not refreshed by this run.
+- Risks / follow-up: online dependency-audit evidence is unavailable for this run; dependency changes are deliberately outside this P1 repair scope.
+
+## 2026-07-26 — codex — backend/frontend/tests/docs: E2 evidence-tracing validation option leak repair
+
+- Executor: codex
+- Scope: `backend`, `frontend`, `tests`, `docs`
+- Boundary: only the confirmed P1 E2 leak in the `awaiting_validation` evidence-tracing read/submit path. No schema, normal training question behavior, LLM, FSRS, scheduling, RAG, OCR, provider or unrelated flow changed.
+- Finding: the validation API returned evidence-tracing option text unchanged. The current rule-generated question stores the correct evidence as `A` and labels the distractor as unable to support the conclusion, so visible option wording directly revealed the answer before validation submission.
+- Fix: an evidence-tracing validation response now exposes no options and uses the existing text-input UI. The validation-only judge keeps the original correct evidence server-side and applies the existing rule-based text judge to the learner's independently written evidence. Normal training questions retain their structured options and existing judgment contract.
+- Files changed: `backend/app/services/answer_service.py`, `backend/app/services/review_validation_service.py`, `backend/tests/test_review_validation.py`, `frontend/src/pages/review-flow.test.tsx`, `docs/FRONTEND_SPEC.md`, `docs/DECISIONS.md`, `docs/TEST_GATE.md`, `docs/AI_WORKLOG.md`.
+- Docs updated: E2 UI, decision and test-gate contracts now explicitly forbid returning evidence-tracing option wording that can reveal the correct choice and require independent text judging.
+- Validation:
+  - focused E2 backend pytest: `python -m pytest tests\test_review_validation.py -q` → `15 passed`, exit 0; 3 existing FastAPI/Starlette deprecation warnings;
+  - focused frontend review flow: `npm test -- src/pages/review-flow.test.tsx` → `22 passed`, exit 0;
+  - full backend pytest: `python -m pytest` → `429 passed`, exit 0; same 3 warnings;
+  - migration/storage pytest: `python -m pytest tests\test_storage_schema.py -q` → `8 passed`, exit 0;
+  - frontend full Vitest, ESLint, `npx tsc --noEmit -p tsconfig.app.json` and Vite build → all passed, exit 0;
+  - `npm audit --offline` → `0 vulnerabilities`, exit 0; online `npm audit` → exit 1 with 4 dependency advisories (1 moderate, 3 high) for `brace-expansion`, `postcss` and `react-router`.
+- Risks / follow-up: online dependency audit is not clean. Updating dependencies is deliberately out of this P1 repair scope, so no commit, push or PR-body update is performed until the parent task owner provides direction or a separately scoped dependency-security repair passes its gates.
+
+## 2026-07-23 — codex — backend/frontend/tests/docs: E2 takeover audit and failed-result trace repair
+
+- Executor: codex
+- Scope: `backend`, `frontend`, `tests`, `docs`
+- Takeover: preserved the pre-existing `ab46e61 feat(review): add post-review validation loop`; created local backup branch `backup/review-validation-ab46e61` at the same SHA; did not amend, reset, rebase, stash or recreate the implementation.
+- Full implementation audit covered the complete `origin/main...HEAD` diff, E1 migration, validation transaction, idempotency/concurrency, safe Question response, UI recovery, no-Key path and Non-goals.
+- Confirmed finding: an `unknown` validation created a new AnswerAttempt and updated ReviewTask pointers, but the WeaknessItem still referenced the previous failed Attempt and reason because the shared answer service only refreshes weakness evidence for `wrong` and `partial`.
+- Fix: every non-correct validation now explicitly aligns WeaknessItem attempt, missing point, error reason and source refs with the new Attempt inside the existing `BEGIN IMMEDIATE` transaction. Added a focused `unknown` regression test that also proves the original Attempt remains preserved.
+- Independent Reviewer round 1: `P0=0, P1=2, P2=0, P3=0 — FAIL`.
+  - confirmed: replaying an old idempotency key after a later round mixed the old Attempt result with the ReviewTask current status;
+  - confirmed: a new regular wrong answer after `validated` refreshed failure evidence but left the one-to-one task and WeaknessItem permanently validated;
+  - repair: a replay now returns the original Attempt round status/count/time, the UI requires both `result=correct` and `taskStatus=validated` before showing a pass, and a new regular failure reopens the long-lived task/weakness as `pending` while preserving validation history.
+- Independent Reviewer round 2: `P0=0, P1=3, P2=2, P3=1 — FAIL`; all six findings were confirmed.
+  - old correct replays are now checked against a fresh ReviewTask read, so a historical snapshot cannot present a reopened task as currently passed;
+  - an existing WeaknessItem/ReviewTask is refreshed and reopened for every non-correct ordinary result, including `unknown`;
+  - ordinary answer writes now start with `BEGIN IMMEDIATE`, preventing a validation replay from taking the SQLite reservation between the read and first write;
+  - `validated` tasks sort after every actionable state, and reopened `pending + prior correct` tasks display the last validation count/time as history without restoring a pass badge;
+  - E2 API and test-gate text now distinguishes immutable idempotent replay from a later real failed Attempt that must reopen the task.
+- Validation:
+  - E2 targeted pytest → `13 passed`, 3 pre-existing FastAPI/Starlette deprecation warnings;
+  - ReviewTask/AnswerAttempt regression pytest → `28 passed`, same 3 warnings;
+  - full backend pytest → `426 passed`, same 3 warnings;
+  - frontend E2 and full Vitest → `20 passed`;
+  - ESLint, TypeScript no-emit and Vite production build → passed;
+  - `npm audit` → `0 vulnerabilities`;
+  - `git diff --check` and final tracked/untracked inspection → passed.
+- Real browser/API/database evidence:
+  - two isolated tasks exercised pending → in_progress → awaiting_validation;
+  - the exact linked Question was shown without answer, explanation, rubric or source refs before submission;
+  - a correct new Attempt produced `validated`, survived refresh and backend restart, and retained the original error Attempt;
+  - a wrong new Attempt returned to `pending`, updated current error trace and could start another review round;
+  - the reproduced `unknown` mismatch was re-run after the fix and ReviewTask, WeaknessItem and validation history all pointed to the same new Attempt;
+  - `DEEPSEEK_API_KEY`, `ZHIFAN_LLM_API_KEY` and `ZHIFAN_LLM_ENABLED` were absent; the exercised routes did not call LLM or question generation.
+- Boundary: no API shape, schema, FSRS, scheduling, mastery score, new question type, provider, RAG, OCR or unrelated product flow was changed; frontend changes are limited to truthful replay/result rendering, actionable queue ordering and reopened-task history.
+
+## 2026-07-23 — codex — backend/tests/docs: E2 recovery protection and final-review repairs
+
+- Executor: codex
+- Scope: `backend`, `tests`, `docs`
+- Recovery: confirmed the pre-existing E2 commit and all three later repair commits are still on `feat/review-validation-v1`; created independently stored patch, complete-history bundle and commit exports under `<recovery-root>\review-validation-v1\<timestamp>` without changing source history.
+- Independent recovery Reviewer round 1 confirmed: a `validated` task accepted a stale `complete` action with a no-op `200`; Scope labels omitted actual frontend changes; prior records could be read as claiming this recovery run had executed online `npm audit`; historical duplicate WeaknessItems let validation of one task update and reopen another task for the same Question.
+- Repair: `complete` now accepts only `in_progress` or idempotent `awaiting_validation`; `validated` returns the existing transition error. Scope labels include `frontend`; this recovery run records online `npm audit` as not rerun because external dependency-metadata access needs separate approval. Review validation now creates/judges its Attempt without question-wide WeaknessItem synchronization, then updates only its ReviewTask-owned WeaknessItem.
+- Validation: recovery targeted backend → `24 passed`; full backend → `428 passed`, each with 3 pre-existing FastAPI/Starlette deprecation warnings; frontend E2/full → `20 passed`, ESLint, TypeScript and Vite build → passed; `npm audit --offline` → `0 vulnerabilities`; online `npm audit` → not run in recovery phase (prior recorded result not reused as current evidence).
+- Follow-up reviewer hardening: a replayed failed validation is historical whenever the current task source Attempt has moved on; the workbench now requires the replayed failed Attempt to equal the current source evidence before rendering it as current. The browser evidence above this recovery record remains historical takeover evidence, not a recovery-run claim.
+
+## 2026-07-22 — codex — backend/frontend/tests/docs: ReviewTask E2 validation loop
+
+- Executor: codex
+- Scope: `backend`, `frontend`, `tests`, `docs`, `config`
+- Worktree: `<worktree-root>\review-validation-v1`; branch `feat/review-validation-v1`; base `origin/main@1873074b67cf5ad3b39eee9f0acf3bf9df84d2e3`.
+- Boundary: only P0 post-review validation. No FSRS, scheduling, mastery score, new question type, LLM generation, provider, RAG, OCR, knowledge graph or unrelated refactor.
+- Backend:
+  - added safe exact-question read and transactional validation submission APIs;
+  - reused the existing answer judgment/Attempt/Weakness core through a caller-owned transaction;
+  - added `validated`, latest validation fields and minimal validation-attempt history with request fingerprint/idempotency;
+  - correct answers close the current round as `validated`; other results return the task to `pending` and move error evidence to the new Attempt;
+  - rebuilt the E1 SQLite ReviewTask table idempotently because SQLite cannot ALTER the existing status CHECK; existing `awaiting_validation` rows remain unchanged;
+  - reprocess cleanup now removes validation history before ReviewTask and AnswerAttempt records.
+- Frontend:
+  - queue cards show “开始验证”, “本轮验证通过” or the previous failed validation;
+  - validation mode loads only the ReviewTask-linked safe Question and never invokes question generation;
+  - submission errors keep the page, answer and idempotency key; persisted correct/wrong results restore from backend state.
+- Validation so far:
+  - backend E2/ReviewTask/AnswerAttempt/storage/reprocess targeted pytest → `36 passed`, 3 pre-existing deprecation warnings;
+  - full backend pytest → `420 passed`, 3 pre-existing deprecation warnings;
+  - frontend full/E2 Vitest → `16 passed`;
+  - `npm run lint` → passed;
+  - `npx tsc --noEmit -p tsconfig.app.json` → passed;
+  - `npm run build` → passed (`tsc -b` plus Vite production build);
+  - initial frontend test invocation before `npm install` did not run because `vitest` was absent; lockfile-driven `npm install` then passed, reporting one high-severity audit item without changing E2 behavior.
+- Product-flow evidence: real APIs produced WeaknessItem → ReviewTask pending → in_progress → awaiting_validation → safe original Question → new AnswerAttempt → validated; repeated database initialization and a fresh TestClient restored the persisted result without any API Key.
+- Remaining before final acceptance: final Git checks, commit/push, Draft PR and fresh independent Reviewer loop.
+
 ## 2026-07-21 — codex — backend/tests/docs: ReviewTask Reviewer round 2 repairs
 
 - Executor: codex

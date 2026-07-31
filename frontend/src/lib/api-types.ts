@@ -203,12 +203,7 @@ export type QuestionOption = {
   text: string
 }
 
-export type QuestionInteractionMode =
-  | 'text'
-  | 'judgment'
-  | 'single_choice'
-  | 'multiple_choice'
-  | 'evidence_tracing'
+export type QuestionInteractionMode = 'text'
 
 export type QuestionEvaluation = {
   rubric?: string
@@ -223,13 +218,7 @@ export type QuestionResponse = {
   type: string
   interactionMode: QuestionInteractionMode
   stem: string
-  answer: string
-  explanation: string
   options: QuestionOption[]
-  correctAnswers: string[]
-  distractors: string[]
-  evaluation: QuestionEvaluation
-  sourceRefs: QuestionSourceRef[]
   difficulty: string | null
 }
 
@@ -247,9 +236,6 @@ export type GenerateQuestionsResponse = {
 
 export type AnswerPayload = {
   text?: string
-  judgment?: boolean
-  selectedOptionKeys?: string[]
-  selectedEvidenceKeys?: string[]
 }
 
 export type AnswerEvaluation = {
@@ -270,6 +256,8 @@ export type AnswerSubmitResponse = {
   errorReason: string
   weaknessItemId: string | null
   evaluation: AnswerEvaluation
+  explanation: string
+  sourceRefs: QuestionSourceRef[]
 }
 
 export type NextPracticeQuestionResponse = {
@@ -305,7 +293,7 @@ export type WeaknessItemListResponse = {
   total: number
 }
 
-export type ReviewTaskStatus = 'pending' | 'in_progress' | 'awaiting_validation'
+export type ReviewTaskStatus = 'pending' | 'in_progress' | 'awaiting_validation' | 'validated'
 
 export type ReviewTaskResponse = {
   id: string
@@ -325,10 +313,49 @@ export type ReviewTaskResponse = {
   createdAt: string
   startedAt: string | null
   actionCompletedAt: string | null
+  validationAttemptId: string | null
+  validationCount: number
+  validationResult: AnswerSubmitResponse['result'] | null
+  validatedAt: string | null
+  validationFeedback?: ReviewValidationFeedback | null
+}
+
+export type ReviewValidationFeedback = {
+  result: AnswerSubmitResponse['result']
+  missingPoints: string[]
+  errorReason: string
+  explanation: string
+  sourceRefs: WeaknessItemSourceRef[]
+  createdAt: string
 }
 
 export type ReviewTaskListResponse = {
   documentId: string
   tasks: ReviewTaskResponse[]
   total: number
+}
+
+export type ReviewValidationQuestion = {
+  reviewTaskId: string
+  questionId: string
+  learningUnitId: string
+  type: string
+  interactionMode: QuestionInteractionMode
+  stem: string
+  options: QuestionOption[]
+  difficulty: string | null
+}
+
+export type ReviewValidationResponse = {
+  reviewTaskId: string
+  attemptId: string
+  result: AnswerSubmitResponse['result']
+  missingPoints: string[]
+  errorReason: string
+  explanation?: string
+  sourceRefs?: WeaknessItemSourceRef[]
+  taskStatus: ReviewTaskStatus
+  validationCount: number
+  validatedAt: string | null
+  replayed: boolean
 }

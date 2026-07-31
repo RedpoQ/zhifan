@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import re
 from pathlib import Path
 
 import pytest
@@ -15,6 +16,7 @@ from app.services.learning_unit_service import (
 )
 from app.services import question_service
 from app.services.question_service import (
+    _rule_judgment_proposition,
     _rephrase_as_question,
     _generate_questions_for_learning_unit_result,
     generate_questions_for_learning_unit,
@@ -116,8 +118,8 @@ def test_generate_questions_result_uses_llm_candidates_when_generated(db: Path) 
                 {
                     "questions": [
                         {
-                            "question": "这个说法是否正确？",
-                            "answer": "正确，因为概念 A 是某种特定的理论框架。",
+                            "question": "命题：概念 A 是某种特定的理论框架。请只输入“正确”或“错误”。",
+                            "answer": "正确",
                             "question_type": "judgement",
                             "source_refs": [
                                 {"page": 1, "excerpt": "概念 A 是指某种特定的理论框架。", "chunkId": "doc-001-chunk-0001"}
@@ -138,8 +140,9 @@ def test_generate_questions_result_uses_llm_candidates_when_generated(db: Path) 
     assert result.llm_status == "generated"
     assert len(result.questions) == 1
     assert result.questions[0].type == "judgment"
-    assert result.questions[0].stem == "这个说法是否正确？"
-    assert result.questions[0].answer == "正确，因为概念 A 是某种特定的理论框架。"
+    assert result.questions[0].stem == "命题：概念 A 是某种特定的理论框架。请只输入“正确”或“错误”。"
+    assert not re.search(r"选择|哪一项|哪些说法|请选择|选项", result.questions[0].stem)
+    assert result.questions[0].answer == "正确"
 
 
 def test_generate_questions_public_function_still_returns_list(db: Path) -> None:
@@ -415,6 +418,19 @@ def test_build_clean_claim() -> None:
 
     # 无法安全改写
     assert _build_clean_claim("", "主动回忆") is None
+
+
+@pytest.mark.parametrize(
+    "invalid",
+    ["主动回忆", "第二章", "这个说法", "学习方法：", "学习者会议纪要", "神经会路标题"],
+)
+def test_rule_judgment_rejects_titles_noun_phrases_fragments_and_fallbacks(invalid: str) -> None:
+    assert _rule_judgment_proposition(invalid) is None
+
+
+def test_rule_judgment_keeps_only_a_complete_source_proposition() -> None:
+    assert _rule_judgment_proposition("主动回忆要求学习者独立作答") == "主动回忆要求学习者独立作答"
+    assert _rule_judgment_proposition("学习者会独立作答") == "学习者会独立作答"
 
 
 def test_generate_questions_no_dangling_pronoun_in_stem(db: Path) -> None:

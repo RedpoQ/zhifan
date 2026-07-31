@@ -16,18 +16,21 @@ const STATUS_LABELS: Record<ReviewTaskStatus, string> = {
   pending: '待开始',
   in_progress: '复习中',
   awaiting_validation: '等待再次验证',
+  validated: '本轮验证通过',
 }
 
 const STATUS_STYLES: Record<ReviewTaskStatus, string> = {
   pending: 'border-blue-200 bg-blue-50 text-blue-700',
   in_progress: 'border-amber-200 bg-amber-50 text-amber-700',
   awaiting_validation: 'border-emerald-200 bg-emerald-50 text-emerald-700',
+  validated: 'border-teal-200 bg-teal-50 text-teal-700',
 }
 
 function actionLabel(task: ReviewTaskResponse) {
   if (task.status === 'pending') return '开始复习'
   if (task.status === 'in_progress') return '继续复习'
-  return '复习动作已完成'
+  if (task.status === 'awaiting_validation') return '开始验证'
+  return '本轮验证通过'
 }
 
 export function WeaknessPage() {
@@ -101,8 +104,17 @@ export function WeaknessPage() {
     })
   }
 
+  function openValidation(task: ReviewTaskResponse) {
+    saveCurrentLearningUnit(task.documentId, task.learningUnitId)
+    navigate(`/study/${task.documentId}?reviewTaskId=${encodeURIComponent(task.id)}&mode=validation`)
+  }
+
   async function handlePrimaryAction(task: ReviewTaskResponse) {
-    if (task.status === 'awaiting_validation' || startingId) return
+    if (task.status === 'validated' || startingId) return
+    if (task.status === 'awaiting_validation') {
+      openValidation(task)
+      return
+    }
     setActionError(null)
     setStartingId(task.id)
     try {
@@ -209,7 +221,7 @@ export function WeaknessPage() {
 
                   <Button
                     type="button"
-                    disabled={task.status === 'awaiting_validation' || startingId === task.id}
+                    disabled={task.status === 'validated' || startingId === task.id}
                     onClick={(event) => {
                       event.stopPropagation()
                       void handlePrimaryAction(task)
@@ -223,7 +235,35 @@ export function WeaknessPage() {
                 {task.status === 'awaiting_validation' ? (
                   <div className="mt-4 flex items-center gap-2 rounded-xl border border-emerald-200 bg-emerald-50 px-4 py-3 text-sm text-emerald-700">
                     <CheckCircle2 className="h-4 w-4" />
-                    复习动作已完成，等待再次验证
+                    需要重新回答相关问题，以确认本轮复习效果
+                  </div>
+                ) : null}
+
+                {task.status === 'validated' ? (
+                  <div className="mt-4 rounded-xl border border-teal-200 bg-teal-50 px-4 py-3 text-sm text-teal-700">
+                    <p className="font-medium">本轮验证通过</p>
+                    <p className="mt-1">验证时间：{task.validatedAt ? new Date(task.validatedAt).toLocaleString('zh-CN') : '已记录'}</p>
+                    <p className="mt-1 text-xs">仅代表本轮验证结果，不等于永久掌握。</p>
+                  </div>
+                ) : null}
+
+                {task.status === 'pending' && task.validationResult && task.validationResult !== 'correct' ? (
+                  <div className="mt-4 rounded-xl border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-700">
+                    <p>上轮验证未通过，仍需复习；可重新开始下一轮回看。</p>
+                    <p className="mt-1 text-xs">
+                      已记录 {task.validationCount} 次验证
+                      {task.validatedAt ? ` · 最近验证：${new Date(task.validatedAt).toLocaleString('zh-CN')}` : ''}
+                    </p>
+                  </div>
+                ) : null}
+
+                {task.status === 'pending' && task.validationResult === 'correct' ? (
+                  <div className="mt-4 rounded-xl border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-700">
+                    <p>最近一轮验证曾通过，但此后出现新的错误；当前仍需复习。</p>
+                    <p className="mt-1 text-xs">
+                      已记录 {task.validationCount} 次验证
+                      {task.validatedAt ? ` · 上次通过：${new Date(task.validatedAt).toLocaleString('zh-CN')}` : ''}
+                    </p>
                   </div>
                 ) : null}
               </article>
