@@ -8,7 +8,6 @@ import {
   ListChecks,
   Loader2,
   Map,
-  Search,
 } from 'lucide-react'
 import { Link, useNavigate, useParams } from 'react-router-dom'
 
@@ -32,15 +31,12 @@ import type {
   WeaknessItemResponse,
 } from '@/lib/api-types'
 
-type UnitStatus = '待学习' | '学习中' | '已完成' | '有未掌握点'
-
 type DisplayUnit = {
   unit: LearningUnitResponse
   displayTitle: string
   displaySummary: string
   sourceText: string
-  status: UnitStatus
-  weaknessCount: number
+  activeWeaknessCount: number
 }
 
 const GENERIC_TITLE_PATTERNS = [
@@ -70,45 +66,8 @@ const TEMPLATE_NOISE_PATTERNS = [
   /展开长文本/,
 ]
 
-function inferUnitStatus(
-  unit: LearningUnitResponse,
-  weaknessItems: WeaknessItemResponse[],
-): UnitStatus {
-  const raw = unit.status?.toLowerCase() ?? ''
-  if (raw.includes('review') || raw.includes('weak') || raw.includes('需要复习')) return '有未掌握点'
-  if (weaknessItems.some((w) => w.learningUnitId === unit.id)) return '有未掌握点'
-  if (
-    raw.includes('complete') ||
-    raw.includes('done') ||
-    raw.includes('mastered') ||
-    raw.includes('已完成')
-  ) {
-    return '已完成'
-  }
-  if (
-    raw.includes('in_progress') ||
-    raw.includes('in-progress') ||
-    raw.includes('progress') ||
-    raw.includes('learning') ||
-    raw.includes('学习中') ||
-    raw.includes('进行中')
-  ) {
-    return '学习中'
-  }
-  return '待学习'
-}
-
-function statusClassName(status: UnitStatus): string {
-  if (status === '有未掌握点') {
-    return 'border-amber-200 bg-amber-50 text-amber-700'
-  }
-  if (status === '已完成') {
-    return 'border-emerald-200 bg-emerald-50 text-emerald-700'
-  }
-  if (status === '学习中') {
-    return 'border-blue-200 bg-blue-50 text-blue-700'
-  }
-  return 'border-slate-200 bg-slate-50 text-slate-600'
+function isActiveWeaknessItem(weakness: WeaknessItemResponse): boolean {
+  return weakness.reviewStatus !== 'validated'
 }
 
 function looksGenericTitle(title: string): boolean {
@@ -202,14 +161,15 @@ function buildDisplayUnits(
   weaknessItems: WeaknessItemResponse[],
 ): DisplayUnit[] {
   return units.map((unit, index) => {
-    const unitWeaknessCount = weaknessItems.filter((w) => w.learningUnitId === unit.id).length
+    const activeWeaknessCount = weaknessItems.filter(
+      (weakness) => weakness.learningUnitId === unit.id && isActiveWeaknessItem(weakness),
+    ).length
     return {
       unit,
       displayTitle: getDisplayTitle(unit, index),
       displaySummary: getDisplaySummary(unit),
       sourceText: formatSourceRefs(unit.sourceRefs),
-      status: inferUnitStatus(unit, weaknessItems),
-      weaknessCount: unitWeaknessCount,
+      activeWeaknessCount,
     }
   })
 }
@@ -431,9 +391,9 @@ export function AnalysisPage() {
     () => units.reduce((sum, unit) => sum + (unit.keyPoints?.length ?? 0), 0),
     [units],
   )
-  const markedCount = useMemo(
-    () => 0,
-    [],
+  const activeWeaknessCount = useMemo(
+    () => weaknessItems.filter(isActiveWeaknessItem).length,
+    [weaknessItems],
   )
 
   function openStudyForUnit(unit: LearningUnitResponse) {
@@ -526,10 +486,6 @@ export function AnalysisPage() {
               </h2>
             </div>
             <div className="flex min-w-0 items-center gap-3">
-              <div className="hidden min-w-[220px] items-center gap-2 rounded-lg border border-[var(--border-default)] bg-[var(--surface-container-low)] px-3 py-2 text-sm text-[var(--secondary)] sm:flex">
-                <Search className="h-4 w-4" />
-                <span className="truncate">搜索当前资料</span>
-              </div>
               <button
                 type="button"
                 onClick={() => void handleReprocess()}
@@ -559,8 +515,7 @@ export function AnalysisPage() {
           <div className="flex flex-wrap gap-2">
             <Metric value={units.length} label="学习单元" />
             <Metric value={totalConcepts} label="核心概念" />
-            <Metric value={weaknessItems.length} label="未掌握点" />
-            <Metric value={markedCount} label="已标记" />
+            <Metric value={activeWeaknessCount} label="待复习点" />
           </div>
         </div>
       </header>
@@ -704,9 +659,11 @@ function PathUnitRow({
           <h4 className="min-w-0 flex-1 truncate text-[17px] font-semibold leading-snug text-slate-950">
             {item.displayTitle}
           </h4>
-          <span className={`shrink-0 rounded-md border px-2 py-0.5 text-[11px] font-semibold ${statusClassName(item.status)}`}>
-            {item.status}
-          </span>
+          {item.activeWeaknessCount > 0 && (
+            <span className="shrink-0 rounded-md border border-amber-200 bg-amber-50 px-2 py-0.5 text-[11px] font-semibold text-amber-700">
+              有待复习点
+            </span>
+          )}
         </div>
         <p className="mt-1 truncate text-[13px] leading-5 text-slate-500">
           {item.displaySummary}
@@ -725,10 +682,10 @@ function PathUnitRow({
             totalCount={item.unit.keyPoints?.length ?? 0}
             compact
           />
-          {item.weaknessCount > 0 && (
+          {item.activeWeaknessCount > 0 && (
             <span className="inline-flex shrink-0 items-center gap-1 text-amber-700">
               <AlertTriangle className="h-3.5 w-3.5" />
-              {item.weaknessCount} 个未掌握点
+              {item.activeWeaknessCount} 个待复习点
             </span>
           )}
         </div>
@@ -779,9 +736,11 @@ function DetailPanel({
                 {item.displayTitle}
               </h3>
               <div className="mt-2 flex flex-wrap items-center gap-2">
-                <span className={`rounded-md border px-2 py-0.5 text-[11px] font-semibold ${statusClassName(item.status)}`}>
-                  {item.status}
-                </span>
+                {item.activeWeaknessCount > 0 && (
+                  <span className="rounded-md border border-amber-200 bg-amber-50 px-2 py-0.5 text-[11px] font-semibold text-amber-700">
+                    有待复习点
+                  </span>
+                )}
                 <span className="text-xs text-[var(--secondary)]">{item.sourceText}</span>
               </div>
             </div>
