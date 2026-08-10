@@ -1,4 +1,4 @@
-import { screen, waitFor } from '@testing-library/react'
+import { render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { MemoryRouter, Route, Routes, useLocation } from 'react-router-dom'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
@@ -8,11 +8,13 @@ import type {
   DocumentDetailResponse,
   LearningUnitResponse,
   ReviewTaskResponse,
+  WeaknessItemListResponse,
+  WeaknessItemResponse,
 } from '@/lib/api-types'
+import { AnalysisPage } from '@/pages/AnalysisPage'
 import { StudyWorkbenchPage } from '@/pages/StudyWorkbenchPage'
 import { WeaknessDetailPage } from '@/pages/WeaknessDetailPage'
 import { WeaknessPage } from '@/pages/WeaknessPage'
-import { render } from '@testing-library/react'
 
 vi.mock('@/lib/api', () => ({
   completeReviewTask: vi.fn(),
@@ -20,6 +22,7 @@ vi.mock('@/lib/api', () => ({
   generateQuestions: vi.fn(),
   getDocumentById: vi.fn(),
   getLearningUnits: vi.fn(),
+  getWeaknessItems: vi.fn(),
   getNextPracticeQuestion: vi.fn(),
   getQuestions: vi.fn(),
   getReviewTask: vi.fn(),
@@ -151,6 +154,78 @@ function renderWeaknessDetail() {
   )
 }
 
+function learningMapUnit(id: string, title: string, status = 'completed'): LearningUnitResponse {
+  return {
+    ...unit,
+    id,
+    title,
+    summary: `${title} 的摘要`,
+    keyPoints: [`${title} 的关键点`],
+    sourceRefs: [{ page: 1, excerpt: `${title} 的原文依据`, chunkId: `${id}-chunk` }],
+    status,
+  }
+}
+
+function weaknessItem(
+  id: string,
+  learningUnitId: string,
+  reviewStatus: string,
+): WeaknessItemResponse {
+  return {
+    id,
+    documentId: 'doc-1',
+    learningUnitId,
+    questionId: `${id}-question`,
+    attemptId: `${id}-attempt`,
+    concept: '核心概念',
+    missingPoint: '缺少关键定义',
+    errorReason: '答案不完整',
+    sourceRefs: [{ page: 1, excerpt: '未掌握点依据', chunkId: `${id}-chunk` }],
+    reviewStatus,
+  }
+}
+
+function renderLearningMap(
+  units: LearningUnitResponse[],
+  items: WeaknessItemResponse[],
+  weaknessRequest: Promise<WeaknessItemListResponse> = Promise.resolve({
+    documentId: 'doc-1',
+    items,
+    total: items.length,
+  }),
+) {
+  vi.mocked(api.getDocumentById).mockResolvedValue(document)
+  vi.mocked(api.getLearningUnits).mockResolvedValue({
+    documentId: 'doc-1',
+    units,
+    total: units.length,
+  })
+  vi.mocked(api.getWeaknessItems).mockReturnValue(weaknessRequest)
+
+  return render(
+    <MemoryRouter initialEntries={['/analysis/doc-1']}>
+      <Routes>
+        <Route path="/analysis/:documentId" element={<AnalysisPage />} />
+      </Routes>
+    </MemoryRouter>,
+  )
+}
+
+async function findLearningMapRow(title: string): Promise<HTMLElement> {
+  const main = await screen.findByRole('main')
+  const heading = within(main).getByRole('heading', { name: title })
+  const row = heading.closest('article')
+  expect(row).not.toBeNull()
+  return row as HTMLElement
+}
+
+function pendingMetric(): HTMLElement {
+  const label = screen.getByText('待复习点')
+  const metric = label.parentElement
+  expect(metric).not.toBeNull()
+  return metric as HTMLElement
+}
+
 beforeEach(() => {
   vi.mocked(api.getDocumentById).mockResolvedValue(document)
   vi.mocked(api.getLearningUnits).mockResolvedValue({
@@ -158,6 +233,7 @@ beforeEach(() => {
     units: [staleUnit, unit],
     total: 2,
   })
+  vi.mocked(api.getWeaknessItems).mockResolvedValue({ documentId: 'doc-1', items: [], total: 0 })
   vi.mocked(api.getReviewTasks).mockResolvedValue({ documentId: 'doc-1', tasks: [task()], total: 1 })
   vi.mocked(api.getReviewTask).mockResolvedValue(task('in_progress'))
   vi.mocked(api.startReviewTask).mockResolvedValue(task('in_progress'))
@@ -194,6 +270,112 @@ beforeEach(() => {
     errorReason: '没有说明定义',
     sourceRefs: unit.sourceRefs,
     reviewStatus: 'pending',
+  })
+})
+
+describe('Learning Map review state', () => {
+  it('does not display a progress status when a unit has no weakness item', async () => {
+    const mapUnit = learningMapUnit('map-1', '学习主题一', 'completed')
+    renderLearningMap([mapUnit], [])
+
+    const row = await findLearningMapRow('学习主题一')
+    expect(within(row).queryByText('有待复习点')).not.toBeInTheDocument()
+    await waitFor(() => expect(pendingMetric()).toHaveTextContent('0'))
+    expect(screen.getByText('暂无易错点记录')).toBeInTheDocument()
+    for (const label of ['待学习', '学习中', '已完成', '有未掌握点']) {
+      expect(screen.queryByText(label)).not.toBeInTheDocument()
+    }
+  })
+
+  it('shows weakness data as unavailable when the read is rejected', async () => {
+    const mapUnit = learningMapUnit('map-1', '学习主题一')
+    renderLearningMap(
+      [mapUnit],
+      [],
+      Promise.reject(new Error('读取待复习数据失败')),
+    )
+
+    const row = await findLearningMapRow('学习主题一')
+    await waitFor(() => expect(pendingMetric()).toHaveTextContent('—'))
+    expect(pendingMetric()).not.toHaveTextContent('0')
+    expect(screen.getAllByText('待复习数据暂不可用').length).toBeGreaterThan(0)
+    expect(screen.queryByText('暂无易错点记录')).not.toBeInTheDocument()
+    expect(within(row).queryByText('有待复习点')).not.toBeInTheDocument()
+    expect(within(row).queryByText(/个待复习点/)).not.toBeInTheDocument()
+  })
+
+  it('does not claim zero or an empty record while the weakness read is unresolved', async () => {
+    const mapUnit = learningMapUnit('map-1', '学习主题一')
+    const unresolvedWeaknessRequest = new Promise<WeaknessItemListResponse>(() => {})
+    renderLearningMap([mapUnit], [], unresolvedWeaknessRequest)
+
+    const row = await findLearningMapRow('学习主题一')
+    await waitFor(() => expect(pendingMetric()).toHaveTextContent('—'))
+    expect(pendingMetric()).not.toHaveTextContent('0')
+    expect(screen.getByText('正在加载待复习数据…')).toBeInTheDocument()
+    expect(screen.queryByText('暂无易错点记录')).not.toBeInTheDocument()
+    expect(within(row).queryByText('有待复习点')).not.toBeInTheDocument()
+    expect(within(row).queryByText(/个待复习点/)).not.toBeInTheDocument()
+  })
+
+  it('shows the active weakness state and count for a non-validated item', async () => {
+    const mapUnit = learningMapUnit('map-1', '学习主题一')
+    renderLearningMap([mapUnit], [weaknessItem('weak-1', mapUnit.id, 'pending')])
+
+    const row = await findLearningMapRow('学习主题一')
+    expect(within(row).getByText('有待复习点')).toBeInTheDocument()
+    expect(within(row).getByText('1 个待复习点')).toBeInTheDocument()
+    expect(pendingMetric()).toHaveTextContent('1')
+  })
+
+  it('excludes a validated item without claiming permanent mastery', async () => {
+    const mapUnit = learningMapUnit('map-1', '学习主题一')
+    renderLearningMap([mapUnit], [weaknessItem('weak-1', mapUnit.id, 'validated')])
+
+    const row = await findLearningMapRow('学习主题一')
+    expect(within(row).queryByText('有待复习点')).not.toBeInTheDocument()
+    expect(pendingMetric()).toHaveTextContent('0')
+    expect(screen.queryByText('已掌握')).not.toBeInTheDocument()
+    expect(screen.queryByText('永久掌握')).not.toBeInTheDocument()
+  })
+
+  it('counts only non-validated items when a unit has mixed review states', async () => {
+    const mapUnit = learningMapUnit('map-1', '学习主题一')
+    renderLearningMap([mapUnit], [
+      weaknessItem('weak-pending', mapUnit.id, 'pending'),
+      weaknessItem('weak-validated', mapUnit.id, 'validated'),
+    ])
+
+    const row = await findLearningMapRow('学习主题一')
+    expect(within(row).getByText('有待复习点')).toBeInTheDocument()
+    expect(within(row).getByText('1 个待复习点')).toBeInTheDocument()
+    expect(within(row).queryByText('2 个待复习点')).not.toBeInTheDocument()
+    expect(pendingMetric()).toHaveTextContent('1')
+  })
+
+  it('attributes active weaknesses only to their matching learning unit', async () => {
+    const firstUnit = learningMapUnit('map-1', '学习主题一')
+    const secondUnit = learningMapUnit('map-2', '学习主题二')
+    renderLearningMap([firstUnit, secondUnit], [
+      weaknessItem('weak-1', firstUnit.id, 'pending'),
+      weaknessItem('weak-2', secondUnit.id, 'pending'),
+    ])
+
+    const firstRow = await findLearningMapRow('学习主题一')
+    const secondRow = await findLearningMapRow('学习主题二')
+    expect(within(firstRow).getByText('1 个待复习点')).toBeInTheDocument()
+    expect(within(secondRow).getByText('1 个待复习点')).toBeInTheDocument()
+    expect(pendingMetric()).toHaveTextContent('2')
+  })
+
+  it('removes fixed metrics, local fake search, and unsupported status labels', async () => {
+    const mapUnit = learningMapUnit('map-1', '学习主题一', 'in_progress')
+    renderLearningMap([mapUnit], [])
+
+    await findLearningMapRow('学习主题一')
+    for (const label of ['已标记', '搜索当前资料', '待学习', '学习中', '已完成', '有未掌握点']) {
+      expect(screen.queryByText(label)).not.toBeInTheDocument()
+    }
   })
 })
 
