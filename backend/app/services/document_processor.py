@@ -244,6 +244,8 @@ def reprocess_document(
     try:
         parser = get_parser(source_path)
         parsed_doc = parser(source_path)
+        parsed_doc.title = str(doc_row["title"])
+        parsed_doc.fileName = str(doc_row["file_name"])
         replaced = replace_document_content(
             document_id,
             parsed_doc,
