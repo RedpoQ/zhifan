@@ -8,6 +8,7 @@ import type {
   DocumentDetailResponse,
   LearningUnitResponse,
   ReviewTaskResponse,
+  WeaknessItemListResponse,
   WeaknessItemResponse,
 } from '@/lib/api-types'
 import { AnalysisPage } from '@/pages/AnalysisPage'
@@ -184,18 +185,22 @@ function weaknessItem(
   }
 }
 
-function renderLearningMap(units: LearningUnitResponse[], items: WeaknessItemResponse[]) {
+function renderLearningMap(
+  units: LearningUnitResponse[],
+  items: WeaknessItemResponse[],
+  weaknessRequest: Promise<WeaknessItemListResponse> = Promise.resolve({
+    documentId: 'doc-1',
+    items,
+    total: items.length,
+  }),
+) {
   vi.mocked(api.getDocumentById).mockResolvedValue(document)
   vi.mocked(api.getLearningUnits).mockResolvedValue({
     documentId: 'doc-1',
     units,
     total: units.length,
   })
-  vi.mocked(api.getWeaknessItems).mockResolvedValue({
-    documentId: 'doc-1',
-    items,
-    total: items.length,
-  })
+  vi.mocked(api.getWeaknessItems).mockReturnValue(weaknessRequest)
 
   return render(
     <MemoryRouter initialEntries={['/analysis/doc-1']}>
@@ -275,9 +280,42 @@ describe('Learning Map review state', () => {
 
     const row = await findLearningMapRow('学习主题一')
     expect(within(row).queryByText('有待复习点')).not.toBeInTheDocument()
+    await waitFor(() => expect(pendingMetric()).toHaveTextContent('0'))
+    expect(screen.getByText('暂无易错点记录')).toBeInTheDocument()
     for (const label of ['待学习', '学习中', '已完成', '有未掌握点']) {
       expect(screen.queryByText(label)).not.toBeInTheDocument()
     }
+  })
+
+  it('shows weakness data as unavailable when the read is rejected', async () => {
+    const mapUnit = learningMapUnit('map-1', '学习主题一')
+    renderLearningMap(
+      [mapUnit],
+      [],
+      Promise.reject(new Error('读取待复习数据失败')),
+    )
+
+    const row = await findLearningMapRow('学习主题一')
+    await waitFor(() => expect(pendingMetric()).toHaveTextContent('—'))
+    expect(pendingMetric()).not.toHaveTextContent('0')
+    expect(screen.getAllByText('待复习数据暂不可用').length).toBeGreaterThan(0)
+    expect(screen.queryByText('暂无易错点记录')).not.toBeInTheDocument()
+    expect(within(row).queryByText('有待复习点')).not.toBeInTheDocument()
+    expect(within(row).queryByText(/个待复习点/)).not.toBeInTheDocument()
+  })
+
+  it('does not claim zero or an empty record while the weakness read is unresolved', async () => {
+    const mapUnit = learningMapUnit('map-1', '学习主题一')
+    const unresolvedWeaknessRequest = new Promise<WeaknessItemListResponse>(() => {})
+    renderLearningMap([mapUnit], [], unresolvedWeaknessRequest)
+
+    const row = await findLearningMapRow('学习主题一')
+    await waitFor(() => expect(pendingMetric()).toHaveTextContent('—'))
+    expect(pendingMetric()).not.toHaveTextContent('0')
+    expect(screen.getByText('正在加载待复习数据…')).toBeInTheDocument()
+    expect(screen.queryByText('暂无易错点记录')).not.toBeInTheDocument()
+    expect(within(row).queryByText('有待复习点')).not.toBeInTheDocument()
+    expect(within(row).queryByText(/个待复习点/)).not.toBeInTheDocument()
   })
 
   it('shows the active weakness state and count for a non-validated item', async () => {

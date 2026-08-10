@@ -39,6 +39,8 @@ type DisplayUnit = {
   activeWeaknessCount: number
 }
 
+type WeaknessReadState = 'loading' | 'ready' | 'error'
+
 const GENERIC_TITLE_PATTERNS = [
   /^学习单元\s*\d+/i,
   /^unit\s*\d+/i,
@@ -281,6 +283,7 @@ export function AnalysisPage() {
   const [docError, setDocError] = useState<string | null>(null)
   const [units, setUnits] = useState<LearningUnitResponse[]>([])
   const [weaknessItems, setWeaknessItems] = useState<WeaknessItemResponse[]>([])
+  const [weaknessReadState, setWeaknessReadState] = useState<WeaknessReadState>('loading')
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState<string | null>(null)
   const [retryCount, setRetryCount] = useState(0)
@@ -362,11 +365,20 @@ export function AnalysisPage() {
     let cancelled = false
 
     async function loadWeakness() {
+      setWeaknessItems([])
+      setWeaknessReadState('loading')
+
       try {
         const data = await getWeaknessItems(documentId)
-        if (!cancelled) setWeaknessItems(data.items)
+        if (!cancelled) {
+          setWeaknessItems(data.items)
+          setWeaknessReadState('ready')
+        }
       } catch {
-        // Weakness data is optional for the learning map.
+        if (!cancelled) {
+          setWeaknessItems([])
+          setWeaknessReadState('error')
+        }
       }
     }
 
@@ -377,8 +389,8 @@ export function AnalysisPage() {
   }, [documentId, retryCount])
 
   const displayUnits = useMemo(
-    () => buildDisplayUnits(units, weaknessItems),
-    [units, weaknessItems],
+    () => buildDisplayUnits(units, weaknessReadState === 'ready' ? weaknessItems : []),
+    [units, weaknessItems, weaknessReadState],
   )
   const selectedDisplayUnit = useMemo(
     () => displayUnits.find((item) => item.unit.id === selectedUnitId) ?? displayUnits[0] ?? null,
@@ -392,8 +404,10 @@ export function AnalysisPage() {
     [units],
   )
   const activeWeaknessCount = useMemo(
-    () => weaknessItems.filter(isActiveWeaknessItem).length,
-    [weaknessItems],
+    () => weaknessReadState === 'ready'
+      ? weaknessItems.filter(isActiveWeaknessItem).length
+      : 0,
+    [weaknessItems, weaknessReadState],
   )
 
   function openStudyForUnit(unit: LearningUnitResponse) {
@@ -515,7 +529,15 @@ export function AnalysisPage() {
           <div className="flex flex-wrap gap-2">
             <Metric value={units.length} label="学习单元" />
             <Metric value={totalConcepts} label="核心概念" />
-            <Metric value={activeWeaknessCount} label="待复习点" />
+            <Metric
+              value={weaknessReadState === 'ready' ? activeWeaknessCount : '—'}
+              label="待复习点"
+            />
+            {weaknessReadState === 'error' && (
+              <span className="self-center text-xs text-[var(--error-text)]">
+                待复习数据暂不可用
+              </span>
+            )}
           </div>
         </div>
       </header>
@@ -587,9 +609,12 @@ export function AnalysisPage() {
           <DetailPanel
             item={selectedDisplayUnit}
             index={selectedUnitIndex >= 0 ? selectedUnitIndex : 0}
-            weaknessItems={weaknessItems.filter(
-              (weakness) => weakness.learningUnitId === selectedDisplayUnit.unit.id,
-            )}
+            weaknessState={weaknessReadState}
+            weaknessItems={weaknessReadState === 'ready'
+              ? weaknessItems.filter(
+                  (weakness) => weakness.learningUnitId === selectedDisplayUnit.unit.id,
+                )
+              : []}
             onOpen={() => openStudyForUnit(selectedDisplayUnit.unit)}
           />
         )}
@@ -598,7 +623,7 @@ export function AnalysisPage() {
   )
 }
 
-function Metric({ value, label }: { value: number; label: string }) {
+function Metric({ value, label }: { value: number | string; label: string }) {
   return (
     <div className="min-w-[92px] rounded-lg border border-[var(--border-soft)] bg-[var(--surface-container-low)] px-3 py-2">
       <div className="text-lg font-semibold leading-none text-[var(--on-surface)]">{value}</div>
@@ -711,11 +736,13 @@ function PathUnitRow({
 function DetailPanel({
   item,
   index,
+  weaknessState,
   weaknessItems,
   onOpen,
 }: {
   item: DisplayUnit
   index: number
+  weaknessState: WeaknessReadState
   weaknessItems: WeaknessItemResponse[]
   onOpen: () => void
 }) {
@@ -783,7 +810,11 @@ function DetailPanel({
                 易错点与原文片段
               </summary>
               <div className="mt-3 space-y-3 text-sm text-[var(--on-surface-variant)]">
-                {weaknessItems.length > 0 ? (
+                {weaknessState === 'loading' ? (
+                  <p>正在加载待复习数据…</p>
+                ) : weaknessState === 'error' ? (
+                  <p>待复习数据暂不可用</p>
+                ) : weaknessItems.length > 0 ? (
                   <div className="space-y-2">
                     {weaknessItems.slice(0, 3).map((weakness) => (
                       <p key={weakness.id}>· {weakness.missingPoint || weakness.errorReason || weakness.concept}</p>
