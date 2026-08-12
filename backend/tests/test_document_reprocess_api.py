@@ -81,7 +81,13 @@ def _docx_bytes(*, heading_style: str = "Heading1", heading_text: str, body_text
     return buffer.getvalue()
 
 
-def _upload_docx(file_name: str, heading_text: str, body_text: str) -> str:
+def _upload_docx(
+    file_name: str,
+    heading_text: str,
+    body_text: str,
+    *,
+    title: str | None = None,
+) -> str:
     response = client.post(
         "/api/documents/upload",
         files={
@@ -91,10 +97,41 @@ def _upload_docx(file_name: str, heading_text: str, body_text: str) -> str:
                 "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
             )
         },
-        data={"title": Path(file_name).stem},
+        data={"title": title if title is not None else Path(file_name).stem},
     )
     assert response.status_code == 200
     return str(response.json()["documentId"])
+
+
+def _upload_markdown(file_name: str, title: str) -> str:
+    response = client.post(
+        "/api/documents/upload",
+        files={
+            "file": (
+                file_name,
+                b"# Reprocess identity\n\nThis note has enough text to create a chunk.",
+                "text/markdown",
+            )
+        },
+        data={"title": title},
+    )
+    assert response.status_code == 200
+    body = response.json()
+    assert body["fileName"] == file_name
+    assert body["title"] == title
+    return str(body["documentId"])
+
+
+def _document_identity(document_id: str) -> tuple[str, str, str]:
+    db_path = database.get_default_database_path()
+    with database.get_connection(db_path) as conn:
+        row = conn.execute(
+            "SELECT id, title, file_name FROM documents WHERE id = ?;",
+            (document_id,),
+        ).fetchone()
+
+    assert row is not None
+    return str(row["id"]), str(row["title"]), str(row["file_name"])
 
 
 def _generate_units(document_id: str) -> list[dict[str, object]]:
@@ -118,12 +155,32 @@ def _answer_wrong(question_id: str) -> None:
     assert response.json()["result"] in {"wrong", "partial", "unknown"}
 
 
+def test_reprocess_preserves_markdown_identity_and_regenerates_learning_units() -> None:
+    document_id = _upload_markdown("notes.md", "自定义 Markdown 标题")
+    original_identity = _document_identity(document_id)
+    _generate_units(document_id)
+
+    response = client.post(f"/api/documents/{document_id}/reprocess")
+
+    assert response.status_code == 200
+    body = response.json()
+    assert body["documentId"] == document_id
+    assert body["chunksCount"] >= 1
+    assert body["learningUnitsCount"] >= 1
+    assert body["deletedCounts"]["chunks"] >= 1
+    assert body["deletedCounts"]["learningUnits"] >= 1
+    assert _document_identity(document_id) == original_identity
+    assert original_identity == (document_id, "自定义 Markdown 标题", "notes.md")
+
+
 def test_reprocess_rebuilds_learning_units_and_clears_related_records() -> None:
     document_id = _upload_docx(
         "dirty-outline.docx",
         "一、总体复习策略",
         "先梳理章节，再按重点概念完成回忆训练。",
+        title="保留的 DOCX 标题",
     )
+    original_identity = _document_identity(document_id)
     units = _generate_units(document_id)
     questions = _generate_questions(str(units[0]["id"]))
     _answer_wrong(str(questions[0]["id"]))
@@ -153,6 +210,8 @@ def test_reprocess_rebuilds_learning_units_and_clears_related_records() -> None:
     assert body["deletedCounts"]["reviewTasks"] >= 1
     assert "CHAIN_APPROX_SIMPLE" not in body["learningUnitTitles"]
     assert all(title not in {"1", "2", "3", "6"} for title in body["learningUnitTitles"])
+    assert _document_identity(document_id) == original_identity
+    assert original_identity == (document_id, "保留的 DOCX 标题", "dirty-outline.docx")
 
     with database.get_connection(db_path) as conn:
         unit_titles = [
