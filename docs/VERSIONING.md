@@ -7,8 +7,8 @@ are not part of the code's version state.
 
 The current maintenance-line candidate is:
 
-- `version`: `0.1.1`
-- `displayVersion`: `v0.1-alpha.1`
+- `version`: `0.1.2`
+- `displayVersion`: `v0.1-alpha.2`
 - `channel`: `alpha`
 
 The backend loads this manifest at runtime. A missing file, invalid JSON, or a
