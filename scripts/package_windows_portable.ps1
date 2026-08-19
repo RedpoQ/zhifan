@@ -37,6 +37,135 @@ function Get-GitOutput {
     return @($output | ForEach-Object { $_.ToString() })
 }
 
+function Get-RequiredGitOutput {
+    param(
+        [string[]]$Arguments,
+        [string]$Description
+    )
+
+    $output = @(Get-GitOutput -Arguments $Arguments)
+    if ($output.Count -ne 1 -or [string]::IsNullOrWhiteSpace($output[0])) {
+        throw "$Description returned unexpected output: $($output -join [Environment]::NewLine)"
+    }
+    return $output[0].Trim()
+}
+
+function Assert-GitDiffEmpty {
+    param(
+        [string[]]$Arguments,
+        [string]$Message
+    )
+
+    $originalErrorActionPreference = $ErrorActionPreference
+    try {
+        # Windows PowerShell 5.1 promotes native stderr to NativeCommandError
+        # under Stop. Git can emit harmless EOL warnings on stderr with exit 0,
+        # so capture the complete native result before applying fail-closed logic.
+        $ErrorActionPreference = "Continue"
+        $output = & git -C $repoRoot @Arguments 2>&1
+        $exitCode = $LASTEXITCODE
+    }
+    finally {
+        $ErrorActionPreference = $originalErrorActionPreference
+    }
+    $lines = @($output | ForEach-Object { $_.ToString() })
+    if ($exitCode -eq 0) {
+        return
+    }
+
+    $details = $lines -join [Environment]::NewLine
+    if ([string]::IsNullOrWhiteSpace($details)) {
+        $details = "git returned no diff output."
+    }
+    if ($exitCode -eq 1) {
+        throw "$Message`n$details"
+    }
+    throw "$Message could not be determined (git exit $exitCode).`n$details"
+}
+
+function Resolve-RustHostTarget {
+    $rustcOutput = & rustc -vV 2>&1
+    $rustcExitCode = $LASTEXITCODE
+    $rustcLines = @($rustcOutput | ForEach-Object { $_.ToString() })
+    if ($rustcExitCode -ne 0) {
+        throw "rustc -vV failed (exit $rustcExitCode): $($rustcLines -join [Environment]::NewLine)"
+    }
+
+    $hostLines = @($rustcLines | Where-Object { $_ -match '^\s*host\s*:' })
+    if ($hostLines.Count -ne 1) {
+        throw "rustc -vV must contain exactly one host line; found $($hostLines.Count)."
+    }
+
+    $hostMatch = [regex]::Match($hostLines[0], '^\s*host\s*:\s*(?<target>\S+)\s*$')
+    if (-not $hostMatch.Success) {
+        throw "rustc -vV host line is malformed: $($hostLines[0])"
+    }
+    $targetTriple = $hostMatch.Groups["target"].Value
+    $allowedTargets = @(
+        "x86_64-pc-windows-msvc",
+        "x86_64-pc-windows-gnu"
+    )
+    if ($allowedTargets -cnotcontains $targetTriple) {
+        throw "Unsupported Rust host target '$targetTriple'. Expected exactly x86_64-pc-windows-msvc or x86_64-pc-windows-gnu."
+    }
+    return $targetTriple
+}
+
+function Restore-CargoTomlWorktreeIfSafe {
+    param(
+        [string]$RelativePath,
+        [string]$ExpectedHeadBlob,
+        [string]$ExpectedIndexBlob
+    )
+
+    $currentHeadBlob = Get-RequiredGitOutput `
+        -Arguments @("rev-parse", "--verify", "HEAD:$RelativePath") `
+        -Description "HEAD blob for $RelativePath"
+    if ($currentHeadBlob -cne $ExpectedHeadBlob) {
+        throw "$RelativePath HEAD changed during the Tauri build; leaving the worktree copy untouched."
+    }
+
+    $currentIndexBlob = Get-RequiredGitOutput `
+        -Arguments @("rev-parse", "--verify", ":$RelativePath") `
+        -Description "index blob for $RelativePath"
+    if ($currentIndexBlob -cne $ExpectedIndexBlob) {
+        throw "$RelativePath index changed during the Tauri build; leaving the worktree copy untouched."
+    }
+    if ($currentIndexBlob -cne $ExpectedHeadBlob) {
+        throw "$RelativePath has a staged/index change; leaving the worktree copy untouched."
+    }
+    Assert-GitDiffEmpty `
+        -Arguments @("diff", "--cached", "--quiet", "--", $RelativePath) `
+        -Message "$RelativePath staged/index diff is not empty; leaving the worktree copy untouched."
+
+    $filteredWorktreeBlob = Get-RequiredGitOutput `
+        -Arguments @("hash-object", "--path=$RelativePath", "--", $RelativePath) `
+        -Description "Git-filtered worktree blob for $RelativePath"
+    if ($filteredWorktreeBlob -cne $ExpectedHeadBlob) {
+        throw "$RelativePath has a true content change after the Tauri build; leaving the worktree copy untouched."
+    }
+    Assert-GitDiffEmpty `
+        -Arguments @("diff", "--no-ext-diff", "--ignore-space-at-eol", "--exit-code", "--", $RelativePath) `
+        -Message "$RelativePath semantic diff is not empty; leaving the worktree copy untouched."
+
+    $restoreOutput = & git -C $repoRoot restore --worktree --source=HEAD -- $RelativePath 2>&1
+    $restoreExitCode = $LASTEXITCODE
+    if ($restoreExitCode -ne 0) {
+        $restoreDetails = @($restoreOutput | ForEach-Object { $_.ToString() }) -join [Environment]::NewLine
+        throw "Failed to restore only the $RelativePath worktree copy (git exit $restoreExitCode): $restoreDetails"
+    }
+
+    $restoredFilteredBlob = Get-RequiredGitOutput `
+        -Arguments @("hash-object", "--path=$RelativePath", "--", $RelativePath) `
+        -Description "restored Git-filtered worktree blob for $RelativePath"
+    if ($restoredFilteredBlob -cne $ExpectedHeadBlob) {
+        throw "$RelativePath worktree restore did not reproduce the HEAD blob."
+    }
+    Assert-GitDiffEmpty `
+        -Arguments @("diff", "--no-ext-diff", "--ignore-space-at-eol", "--exit-code", "--", $RelativePath) `
+        -Message "$RelativePath still has a semantic diff after the worktree-only restore."
+}
+
 function Get-RequiredManifestString {
     param(
         [object]$Manifest,
@@ -189,6 +318,17 @@ if (-not $Release) {
     Write-Host "This artifact is not a public release."
 }
 
+Write-Step "Resolving Rust host target"
+$targetTriple = Resolve-RustHostTarget
+$requiresStandaloneWebViewLoader = $targetTriple -ceq "x86_64-pc-windows-gnu"
+Write-Host "Rust host target: $targetTriple"
+if ($requiresStandaloneWebViewLoader) {
+    Write-Host "GNU target requires the target-output WebView2Loader.dll."
+}
+else {
+    Write-Host "MSVC target uses the statically linked WebView2Loader; no standalone loader DLL is required."
+}
+
 if ([string]::IsNullOrWhiteSpace($PythonPath)) {
     $PythonPath = Join-Path $repoRoot "backend\.venv\Scripts\python.exe"
 }
@@ -209,12 +349,26 @@ $releaseDir = $ReleaseRoot
 $stagingDir = Join-Path $releaseDir $artifactName
 $zipPath = Join-Path $releaseDir "$artifactName.zip"
 $shaPath = Join-Path $releaseDir "$artifactName.zip.sha256"
-$releaseExe = Join-Path $frontendDir "src-tauri\target\release\zhifan-desktop.exe"
-$webViewDll = Join-Path $frontendDir "src-tauri\target\release\WebView2Loader.dll"
+$targetReleaseDir = Join-Path $frontendDir "src-tauri\target\$targetTriple\release"
+$releaseExe = Join-Path $targetReleaseDir "zhifan-desktop.exe"
+$webViewDll = Join-Path $targetReleaseDir "WebView2Loader.dll"
 $stagingBackend = Join-Path $stagingDir "backend"
 $stagingPortablePython = Join-Path $stagingBackend ".portable-python"
 $stagingData = Join-Path $stagingDir "data"
 $builderScript = Join-Path $repoRoot "scripts\portable_python_runtime.py"
+$cargoTomlRelativePath = "frontend/src-tauri/Cargo.toml"
+$cargoTomlHeadBlob = Get-RequiredGitOutput `
+    -Arguments @("rev-parse", "--verify", "HEAD:$cargoTomlRelativePath") `
+    -Description "HEAD blob for $cargoTomlRelativePath before the Tauri build"
+$cargoTomlIndexBlobBeforeBuild = Get-RequiredGitOutput `
+    -Arguments @("rev-parse", "--verify", ":$cargoTomlRelativePath") `
+    -Description "index blob for $cargoTomlRelativePath before the Tauri build"
+if ($cargoTomlIndexBlobBeforeBuild -cne $cargoTomlHeadBlob) {
+    throw "$cargoTomlRelativePath index does not match HEAD before the Tauri build."
+}
+Assert-GitDiffEmpty `
+    -Arguments @("diff", "--cached", "--quiet", "--", $cargoTomlRelativePath) `
+    -Message "$cargoTomlRelativePath has a staged/index diff before the Tauri build."
 
 Assert-PathExists -Path $frontendDir -Message "frontend directory not found: $frontendDir"
 Assert-PathExists -Path $backendDir -Message "backend directory not found: $backendDir"
@@ -249,9 +403,17 @@ if (-not $SkipBuild) {
         $pathRemapFlags = "--remap-path-prefix=$repoRoot=/source --remap-path-prefix=$cargoHome=/cargo"
         $env:RUSTFLAGS = "$originalRustFlags $pathRemapFlags".Trim()
         try {
-            npx tauri build --no-bundle
-            if ($LASTEXITCODE -ne 0) {
-                throw "npx tauri build --no-bundle failed"
+            try {
+                npx tauri build --no-bundle --target $targetTriple
+                if ($LASTEXITCODE -ne 0) {
+                    throw "npx tauri build --no-bundle --target $targetTriple failed"
+                }
+            }
+            finally {
+                Restore-CargoTomlWorktreeIfSafe `
+                    -RelativePath $cargoTomlRelativePath `
+                    -ExpectedHeadBlob $cargoTomlHeadBlob `
+                    -ExpectedIndexBlob $cargoTomlIndexBlobBeforeBuild
             }
         }
         finally {
@@ -269,11 +431,15 @@ if (-not $SkipBuild) {
 }
 
 Assert-PathExists -Path $releaseExe -Message "desktop executable not found: $releaseExe"
-Assert-PathExists -Path $webViewDll -Message "WebView2Loader.dll not found: $webViewDll"
+if ($requiresStandaloneWebViewLoader) {
+    Assert-PathExists -Path $webViewDll -Message "WebView2Loader.dll not found: $webViewDll"
+}
 
 Write-Step "Copying runtime files"
 Copy-Item -LiteralPath $releaseExe -Destination (Join-Path $stagingDir "zhifan-desktop.exe")
-Copy-Item -LiteralPath $webViewDll -Destination (Join-Path $stagingDir "WebView2Loader.dll")
+if ($requiresStandaloneWebViewLoader) {
+    Copy-Item -LiteralPath $webViewDll -Destination (Join-Path $stagingDir "WebView2Loader.dll")
+}
 Copy-Item -LiteralPath $versionManifestPath -Destination (Join-Path $stagingDir "VERSION.json")
 Invoke-Robocopy -Source $backendDir -Destination $stagingBackend -ExtraArgs @(
     "/XD",
