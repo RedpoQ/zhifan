@@ -8,7 +8,7 @@
 
 Windows Desktop 是当前主要产品交付形态；资料和学习数据默认保存在本机。知返不是普通 RAG 聊天工具或 PDF 总结器，AI 是可选增强，不是基础学习流程能否使用的前提。
 
-当前源码维护候选是 `v0.1-alpha.1`；它描述当前代码版本，不代表已经公开发布。当前公开可下载版本仍是 `v0.1-alpha` 公开测试版：功能可运行、可验证，但不是稳定正式版。目标是让外部测试者 clone 仓库后能上传资料、生成学习单元与练习题、完成作答反馈，并把问题反馈回来。
+当前源码维护候选是 `v0.1-alpha.2`；它描述当前代码版本，不代表已经公开发布。当前公开可下载版本仍是 `v0.1-alpha` 公开测试版：功能可运行、可验证，但不是稳定正式版。目标是让外部测试者 clone 仓库后能上传资料、生成学习单元与练习题、完成作答反馈，并把问题反馈回来。
 
 ## 当前支持
 
@@ -82,7 +82,7 @@ cd D:\zhifan
 
 ### 3. Desktop 版
 
-Desktop 使用 Tauri。首次构建前请安装 Node.js、Rust toolchain 和系统所需 WebView2 运行环境。
+Desktop 使用 Tauri。首次构建前请安装 Node.js、Rust MSVC toolchain、Visual Studio Build Tools（含 Desktop development with C++、x64/x86 MSVC tools 和 Windows SDK），以及（按系统需要）WebView2 runtime。
 
 ```powershell
 cd D:\zhifan\frontend
