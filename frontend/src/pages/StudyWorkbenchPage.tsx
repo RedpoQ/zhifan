@@ -46,6 +46,7 @@ import type {
   AnswerSubmitResponse,
   DocumentDetailResponse,
   LearningUnitResponse,
+  NextPracticeQuestionResponse,
   QuestionResponse,
   ReviewTaskResponse,
   ReviewValidationQuestion,
@@ -140,6 +141,8 @@ export function StudyWorkbenchPage() {
   // 3. localStorage 中的 zhifan.current-document / zhifan.current-learning-unit
   const fallbackRequestedUnitId = readUnitIdFromState(location.state) ?? getCurrentLearningUnit(documentId)
   const sourceEvidenceRef = useRef<HTMLDivElement | null>(null)
+  const submitRequestIdRef = useRef(0)
+  const nextRequestIdRef = useRef(0)
 
   const [reviewTask, setReviewTask] = useState<ReviewTaskResponse | null>(null)
   const [reviewTaskLoading, setReviewTaskLoading] = useState(Boolean(reviewTaskId))
@@ -162,6 +165,10 @@ export function StudyWorkbenchPage() {
 
   const [questions, setQuestions] = useState<QuestionResponse[]>([])
   const [questionIndex, setQuestionIndex] = useState(0)
+  const [completedQuestionCount, setCompletedQuestionCount] = useState<number | null>(null)
+  const [practiceSelectionReason, setPracticeSelectionReason] =
+    useState<NextPracticeQuestionResponse['selectionReason'] | null>(null)
+  const [currentQuestionProgressCounted, setCurrentQuestionProgressCounted] = useState(false)
   const [questionLoading, setQuestionLoading] = useState(false)
   const [questionError, setQuestionError] = useState<string | null>(null)
   const [questionRetryCount, setQuestionRetryCount] = useState(0)
@@ -315,15 +322,21 @@ export function StudyWorkbenchPage() {
   }
 
   useEffect(() => {
+    submitRequestIdRef.current += 1
+    nextRequestIdRef.current += 1
     if (!resolvedActiveUnitId || reviewTaskId) return
 
     let cancelled = false
 
     async function loadQuestions() {
+      setSubmitLoading(false)
       setQuestionLoading(true)
       setQuestionError(null)
       setQuestions([])
       setQuestionIndex(0)
+      setCompletedQuestionCount(null)
+      setPracticeSelectionReason(null)
+      setCurrentQuestionProgressCounted(false)
       setAnswerDraft('')
       setSubmittedAnswer('')
       setSubmissionResult(null)
@@ -345,9 +358,17 @@ export function StudyWorkbenchPage() {
           setQuestions(data.questions)
           try {
             const nextPractice = await getNextPracticeQuestion(resolvedActiveUnitId)
+            if (cancelled) return
             const nextIndex = data.questions.findIndex((question) => question.id === nextPractice.question?.id)
+            setCompletedQuestionCount(nextPractice.answeredCount)
+            setPracticeSelectionReason(nextPractice.selectionReason)
+            setCurrentQuestionProgressCounted(false)
             setQuestionIndex(nextIndex >= 0 ? nextIndex : 0)
           } catch {
+            if (cancelled) return
+            setCompletedQuestionCount(null)
+            setPracticeSelectionReason(null)
+            setCurrentQuestionProgressCounted(false)
             setQuestionIndex(0)
           }
         }
@@ -380,8 +401,24 @@ export function StudyWorkbenchPage() {
   const questionTotal = questions.length
   const currentQuestionNumber = questionTotal === 0 ? 0 : questionIndex + 1
   const isFinalQuestion = questionTotal > 0 && questionIndex === questionTotal - 1
-  const questionProgressPercent =
-    questionTotal > 0 ? Math.max(0, Math.min(100, Math.round((currentQuestionNumber / questionTotal) * 100))) : 0
+  const activePracticeContextRef = useRef({
+    unitId: resolvedActiveUnitId,
+    questionId: currentQuestion?.id ?? null,
+  })
+  useEffect(() => {
+    activePracticeContextRef.current = {
+      unitId: resolvedActiveUnitId,
+      questionId: currentQuestion?.id ?? null,
+    }
+  }, [currentQuestion?.id, resolvedActiveUnitId])
+  const normalizedCompletedQuestionCount = completedQuestionCount === null
+    ? null
+    : Math.max(0, Math.min(questionTotal, completedQuestionCount))
+  const questionProgressPercent = normalizedCompletedQuestionCount === null
+    ? null
+    : questionTotal > 0
+      ? Math.round((normalizedCompletedQuestionCount / questionTotal) * 100)
+      : 0
   const sourceRefs = submittedWeakness?.sourceRefs.length
     ? submittedWeakness.sourceRefs
     : submissionResult?.sourceRefs ?? []
@@ -397,6 +434,15 @@ export function StudyWorkbenchPage() {
   async function handleSubmitAnswer(answerOverride?: string) {
     if (!currentQuestion || submitLoading) return
 
+    const submitRequestId = submitRequestIdRef.current + 1
+    submitRequestIdRef.current = submitRequestId
+    const submittedUnitId = resolvedActiveUnitId
+    const submittedQuestionId = currentQuestion.id
+    const isCurrentSubmitRequest = () => (
+      submitRequestIdRef.current === submitRequestId
+      && activePracticeContextRef.current.unitId === submittedUnitId
+      && activePracticeContextRef.current.questionId === submittedQuestionId
+    )
     const payload = answerOverride ? undefined : answerPayload
     const normalizedAnswer = (answerOverride ?? answerDisplay).trim()
     if (!normalizedAnswer && !payload) return
@@ -408,15 +454,24 @@ export function StudyWorkbenchPage() {
 
     try {
       const result = await submitAnswer(currentQuestion.id, normalizedAnswer, payload)
+      if (!isCurrentSubmitRequest()) return
       setSubmittedAnswer(normalizedAnswer)
       setSubmissionResult(result)
       setShowHint(false)
+      if (practiceSelectionReason === 'unseen' && !currentQuestionProgressCounted) {
+        setCompletedQuestionCount((count) => count === null ? null : count + 1)
+        setCurrentQuestionProgressCounted(true)
+      } else if (practiceSelectionReason === null) {
+        setCompletedQuestionCount(null)
+      }
 
       if (result.weaknessItemId) {
         try {
           const weakness = await getWeaknessDetail(result.weaknessItemId)
+          if (!isCurrentSubmitRequest()) return
           setSubmittedWeakness(weakness)
         } catch (error) {
+          if (!isCurrentSubmitRequest()) return
           setSubmittedWeakness(null)
           setWeaknessError(error instanceof Error ? error.message : '加载未掌握点详情失败')
         }
@@ -424,9 +479,12 @@ export function StudyWorkbenchPage() {
         setSubmittedWeakness(null)
       }
     } catch (error) {
+      if (!isCurrentSubmitRequest()) return
       setSubmitError(error instanceof Error ? error.message : '提交答案失败')
     } finally {
-      setSubmitLoading(false)
+      if (submitRequestIdRef.current === submitRequestId) {
+        setSubmitLoading(false)
+      }
     }
   }
 
@@ -444,17 +502,41 @@ export function StudyWorkbenchPage() {
 
   async function handleNextQuestion() {
     if (isFinalQuestion || questionTotal === 0 || !activeUnit) return
+    const requestedUnitId = activeUnit.id
+    const nextRequestId = nextRequestIdRef.current + 1
+    nextRequestIdRef.current = nextRequestId
+    submitRequestIdRef.current += 1
+    setSubmitLoading(false)
     resetSubmissionState()
+    setCompletedQuestionCount(null)
+    setPracticeSelectionReason(null)
+    setCurrentQuestionProgressCounted(false)
     try {
-      const nextPractice = await getNextPracticeQuestion(activeUnit.id)
+      const nextPractice = await getNextPracticeQuestion(requestedUnitId)
+      if (
+        nextRequestIdRef.current !== nextRequestId
+        || activePracticeContextRef.current.unitId !== requestedUnitId
+      ) return
       const nextIndex = questions.findIndex((question) => question.id === nextPractice.question?.id)
+      setCompletedQuestionCount(nextPractice.answeredCount)
+      setPracticeSelectionReason(nextPractice.selectionReason)
+      setCurrentQuestionProgressCounted(false)
       setQuestionIndex((index) => (nextIndex >= 0 ? nextIndex : index + 1))
     } catch {
+      if (
+        nextRequestIdRef.current !== nextRequestId
+        || activePracticeContextRef.current.unitId !== requestedUnitId
+      ) return
+      setCompletedQuestionCount(null)
+      setPracticeSelectionReason(null)
+      setCurrentQuestionProgressCounted(false)
       setQuestionIndex((index) => index + 1)
     }
   }
 
   function handleRetryAnswer() {
+    submitRequestIdRef.current += 1
+    setSubmitLoading(false)
     resetSubmissionState(submittedAnswer)
   }
 
@@ -658,12 +740,16 @@ export function StudyWorkbenchPage() {
             <div className="flex items-center gap-4">
               <span className="text-[12px] font-semibold text-[#434655]">学习进度</span>
               <div className="h-1.5 w-32 overflow-hidden rounded-full bg-[#e2e1ed]">
-                <div
-                  className="h-full rounded-full bg-[#0037b0]"
-                  style={{ width: `${questionProgressPercent}%` }}
-                />
+                {questionProgressPercent === null ? null : (
+                  <div
+                    className="h-full rounded-full bg-[#0037b0]"
+                    style={{ width: `${questionProgressPercent}%` }}
+                  />
+                )}
               </div>
-              <span className="text-[12px] font-semibold text-[#1a1b23]">{questionProgressPercent}%</span>
+              <span className="text-[12px] font-semibold text-[#1a1b23]">
+                {questionProgressPercent === null ? '—' : `${questionProgressPercent}%`}
+              </span>
             </div>
 
             <span className="text-[12px] font-semibold text-[#1a1b23]">
@@ -1053,19 +1139,25 @@ export function StudyWorkbenchPage() {
             <span className="text-[12px] font-semibold text-[#434655]">
               本轮 {currentQuestionNumber} / {Math.max(questionTotal, 0)}
             </span>
-            <div className="flex items-center gap-1">
+            <div
+              className="flex items-center gap-1"
+              role="progressbar"
+              aria-label="本轮完成进度"
+              aria-valuemin={0}
+              aria-valuemax={Math.max(questionTotal, 0)}
+              aria-valuenow={normalizedCompletedQuestionCount ?? undefined}
+              aria-valuetext={normalizedCompletedQuestionCount === null
+                ? '完成进度不可用'
+                : `已完成 ${normalizedCompletedQuestionCount} / ${Math.max(questionTotal, 0)} 题`}
+            >
               {Array.from({ length: Math.max(questionTotal, 1) }).map((_, index) => (
                 <div
                   key={`progress-${index}`}
                   className={[
                     'h-1.5 w-8 rounded-full',
-                    index < currentQuestionNumber
+                    normalizedCompletedQuestionCount !== null && index < normalizedCompletedQuestionCount
                       ? 'bg-[#0037b0]'
-                      : workbenchState === 'submitted_final'
-                        ? 'bg-[#0037b0]'
-                        : index === currentQuestionNumber
-                          ? 'bg-[#c4c7ca]'
-                          : 'bg-[#e2e1ed]',
+                      : 'bg-[#e2e1ed]',
                   ].join(' ')}
                 />
               ))}
