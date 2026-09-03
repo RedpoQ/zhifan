@@ -46,6 +46,7 @@ import type {
   AnswerSubmitResponse,
   DocumentDetailResponse,
   LearningUnitResponse,
+  NextPracticeQuestionResponse,
   QuestionResponse,
   ReviewTaskResponse,
   ReviewValidationQuestion,
@@ -140,6 +141,9 @@ export function StudyWorkbenchPage() {
   // 3. localStorage 中的 zhifan.current-document / zhifan.current-learning-unit
   const fallbackRequestedUnitId = readUnitIdFromState(location.state) ?? getCurrentLearningUnit(documentId)
   const sourceEvidenceRef = useRef<HTMLDivElement | null>(null)
+  const submitRequestIdRef = useRef(0)
+  const nextRequestIdRef = useRef(0)
+  const nextQuestionInFlightRef = useRef(false)
 
   const [reviewTask, setReviewTask] = useState<ReviewTaskResponse | null>(null)
   const [reviewTaskLoading, setReviewTaskLoading] = useState(Boolean(reviewTaskId))
@@ -162,7 +166,12 @@ export function StudyWorkbenchPage() {
 
   const [questions, setQuestions] = useState<QuestionResponse[]>([])
   const [questionIndex, setQuestionIndex] = useState(0)
+  const [completedQuestionCount, setCompletedQuestionCount] = useState<number | null>(null)
+  const [practiceSelectionReason, setPracticeSelectionReason] =
+    useState<NextPracticeQuestionResponse['selectionReason'] | null>(null)
+  const [currentQuestionProgressCounted, setCurrentQuestionProgressCounted] = useState(false)
   const [questionLoading, setQuestionLoading] = useState(false)
+  const [nextQuestionLoading, setNextQuestionLoading] = useState(false)
   const [questionError, setQuestionError] = useState<string | null>(null)
   const [questionRetryCount, setQuestionRetryCount] = useState(0)
 
@@ -269,6 +278,11 @@ export function StudyWorkbenchPage() {
         }
 
         if (!cancelled) {
+          submitRequestIdRef.current += 1
+          nextRequestIdRef.current += 1
+          nextQuestionInFlightRef.current = false
+          setNextQuestionLoading(false)
+          setWeaknessQueued(false)
           setUnits(data.units)
           setActiveUnitId(
             requestedUnitId && data.units.some((unit) => unit.id === requestedUnitId)
@@ -278,6 +292,11 @@ export function StudyWorkbenchPage() {
         }
       } catch (error) {
         if (!cancelled) {
+          submitRequestIdRef.current += 1
+          nextRequestIdRef.current += 1
+          nextQuestionInFlightRef.current = false
+          setNextQuestionLoading(false)
+          setWeaknessQueued(false)
           setUnitsError(error instanceof Error ? error.message : '加载学习单元失败')
           setUnits([])
           setActiveUnitId('')
@@ -310,20 +329,34 @@ export function StudyWorkbenchPage() {
   )
 
   function handleSelectUnit(unitId: string) {
+    if (unitId !== resolvedActiveUnitId) {
+      submitRequestIdRef.current += 1
+      nextRequestIdRef.current += 1
+      nextQuestionInFlightRef.current = false
+      setNextQuestionLoading(false)
+      setWeaknessQueued(false)
+    }
     saveCurrentLearningUnit(documentId, unitId)
     setActiveUnitId(unitId)
   }
 
   useEffect(() => {
-    if (!resolvedActiveUnitId || reviewTaskId) return
+    submitRequestIdRef.current += 1
+    nextRequestIdRef.current += 1
+    nextQuestionInFlightRef.current = false
 
     let cancelled = false
 
     async function loadQuestions() {
-      setQuestionLoading(true)
+      setNextQuestionLoading(false)
+      setSubmitLoading(false)
+      setQuestionLoading(false)
       setQuestionError(null)
       setQuestions([])
       setQuestionIndex(0)
+      setCompletedQuestionCount(null)
+      setPracticeSelectionReason(null)
+      setCurrentQuestionProgressCounted(false)
       setAnswerDraft('')
       setSubmittedAnswer('')
       setSubmissionResult(null)
@@ -331,6 +364,11 @@ export function StudyWorkbenchPage() {
       setWeaknessError(null)
       setSubmitError(null)
       setShowHint(false)
+      setWasSkipped(false)
+      setWeaknessQueued(false)
+      if (!resolvedActiveUnitId || reviewTaskId) return
+
+      setQuestionLoading(true)
       try {
         let data = await getQuestions(resolvedActiveUnitId)
         if (cancelled) return
@@ -345,9 +383,17 @@ export function StudyWorkbenchPage() {
           setQuestions(data.questions)
           try {
             const nextPractice = await getNextPracticeQuestion(resolvedActiveUnitId)
+            if (cancelled) return
             const nextIndex = data.questions.findIndex((question) => question.id === nextPractice.question?.id)
+            setCompletedQuestionCount(nextPractice.answeredCount)
+            setPracticeSelectionReason(nextPractice.selectionReason)
+            setCurrentQuestionProgressCounted(false)
             setQuestionIndex(nextIndex >= 0 ? nextIndex : 0)
           } catch {
+            if (cancelled) return
+            setCompletedQuestionCount(null)
+            setPracticeSelectionReason(null)
+            setCurrentQuestionProgressCounted(false)
             setQuestionIndex(0)
           }
         }
@@ -380,8 +426,24 @@ export function StudyWorkbenchPage() {
   const questionTotal = questions.length
   const currentQuestionNumber = questionTotal === 0 ? 0 : questionIndex + 1
   const isFinalQuestion = questionTotal > 0 && questionIndex === questionTotal - 1
-  const questionProgressPercent =
-    questionTotal > 0 ? Math.max(0, Math.min(100, Math.round((currentQuestionNumber / questionTotal) * 100))) : 0
+  const activePracticeContextRef = useRef({
+    unitId: resolvedActiveUnitId,
+    questionId: currentQuestion?.id ?? null,
+  })
+  useEffect(() => {
+    activePracticeContextRef.current = {
+      unitId: resolvedActiveUnitId,
+      questionId: currentQuestion?.id ?? null,
+    }
+  }, [currentQuestion?.id, resolvedActiveUnitId])
+  const normalizedCompletedQuestionCount = completedQuestionCount === null
+    ? null
+    : Math.max(0, Math.min(questionTotal, completedQuestionCount))
+  const questionProgressPercent = normalizedCompletedQuestionCount === null
+    ? null
+    : questionTotal > 0
+      ? Math.round((normalizedCompletedQuestionCount / questionTotal) * 100)
+      : 0
   const sourceRefs = submittedWeakness?.sourceRefs.length
     ? submittedWeakness.sourceRefs
     : submissionResult?.sourceRefs ?? []
@@ -395,8 +457,17 @@ export function StudyWorkbenchPage() {
   }, [docError, docLoading, hasCompletedRound, isFinalQuestion, submissionResult, unitsError, unitsLoading])
 
   async function handleSubmitAnswer(answerOverride?: string) {
-    if (!currentQuestion || submitLoading) return
+    if (!currentQuestion || submitLoading || nextQuestionInFlightRef.current || nextQuestionLoading) return
 
+    const submitRequestId = submitRequestIdRef.current + 1
+    submitRequestIdRef.current = submitRequestId
+    const submittedUnitId = resolvedActiveUnitId
+    const submittedQuestionId = currentQuestion.id
+    const isCurrentSubmitRequest = () => (
+      submitRequestIdRef.current === submitRequestId
+      && activePracticeContextRef.current.unitId === submittedUnitId
+      && activePracticeContextRef.current.questionId === submittedQuestionId
+    )
     const payload = answerOverride ? undefined : answerPayload
     const normalizedAnswer = (answerOverride ?? answerDisplay).trim()
     if (!normalizedAnswer && !payload) return
@@ -408,15 +479,24 @@ export function StudyWorkbenchPage() {
 
     try {
       const result = await submitAnswer(currentQuestion.id, normalizedAnswer, payload)
+      if (!isCurrentSubmitRequest()) return
       setSubmittedAnswer(normalizedAnswer)
       setSubmissionResult(result)
       setShowHint(false)
+      if (practiceSelectionReason === 'unseen' && !currentQuestionProgressCounted) {
+        setCompletedQuestionCount((count) => count === null ? null : count + 1)
+        setCurrentQuestionProgressCounted(true)
+      } else if (practiceSelectionReason === null) {
+        setCompletedQuestionCount(null)
+      }
 
       if (result.weaknessItemId) {
         try {
           const weakness = await getWeaknessDetail(result.weaknessItemId)
+          if (!isCurrentSubmitRequest()) return
           setSubmittedWeakness(weakness)
         } catch (error) {
+          if (!isCurrentSubmitRequest()) return
           setSubmittedWeakness(null)
           setWeaknessError(error instanceof Error ? error.message : '加载未掌握点详情失败')
         }
@@ -424,9 +504,12 @@ export function StudyWorkbenchPage() {
         setSubmittedWeakness(null)
       }
     } catch (error) {
+      if (!isCurrentSubmitRequest()) return
       setSubmitError(error instanceof Error ? error.message : '提交答案失败')
     } finally {
-      setSubmitLoading(false)
+      if (submitRequestIdRef.current === submitRequestId) {
+        setSubmitLoading(false)
+      }
     }
   }
 
@@ -442,20 +525,77 @@ export function StudyWorkbenchPage() {
     setWeaknessQueued(false)
   }
 
-  async function handleNextQuestion() {
-    if (isFinalQuestion || questionTotal === 0 || !activeUnit) return
-    resetSubmissionState()
-    try {
-      const nextPractice = await getNextPracticeQuestion(activeUnit.id)
-      const nextIndex = questions.findIndex((question) => question.id === nextPractice.question?.id)
-      setQuestionIndex((index) => (nextIndex >= 0 ? nextIndex : index + 1))
-    } catch {
+  function applyNextQuestionState(
+    nextIndex: number | null,
+    nextAnsweredCount: number | null,
+    nextSelectionReason: NextPracticeQuestionResponse['selectionReason'] | null,
+  ) {
+    if (nextIndex === null) {
       setQuestionIndex((index) => index + 1)
+    } else {
+      setQuestionIndex(nextIndex)
+    }
+    setCompletedQuestionCount(nextAnsweredCount)
+    setPracticeSelectionReason(nextSelectionReason)
+    setCurrentQuestionProgressCounted(false)
+    resetSubmissionState()
+    setSubmitLoading(false)
+    nextQuestionInFlightRef.current = false
+    setNextQuestionLoading(false)
+  }
+
+  async function handleNextQuestion() {
+    if (isFinalQuestion || questionTotal === 0 || !activeUnit || nextQuestionInFlightRef.current) return
+    nextQuestionInFlightRef.current = true
+    const requestedUnitId = activeUnit.id
+    const nextRequestId = nextRequestIdRef.current + 1
+    nextRequestIdRef.current = nextRequestId
+    submitRequestIdRef.current += 1
+    setNextQuestionLoading(true)
+    setCompletedQuestionCount(null)
+    setPracticeSelectionReason(null)
+    setCurrentQuestionProgressCounted(false)
+    try {
+      const nextPractice = await getNextPracticeQuestion(requestedUnitId)
+      if (
+        nextRequestIdRef.current !== nextRequestId
+        || activePracticeContextRef.current.unitId !== requestedUnitId
+      ) return
+      const nextIndex = questions.findIndex((question) => question.id === nextPractice.question?.id)
+      applyNextQuestionState(
+        nextIndex >= 0 ? nextIndex : null,
+        nextPractice.answeredCount,
+        nextPractice.selectionReason,
+      )
+    } catch {
+      if (
+        nextRequestIdRef.current !== nextRequestId
+        || activePracticeContextRef.current.unitId !== requestedUnitId
+      ) return
+      applyNextQuestionState(null, null, null)
+    } finally {
+      if (nextRequestIdRef.current === nextRequestId && nextQuestionInFlightRef.current) {
+        nextQuestionInFlightRef.current = false
+        setNextQuestionLoading(false)
+      }
     }
   }
 
   function handleRetryAnswer() {
+    if (nextQuestionInFlightRef.current || nextQuestionLoading) return
+    submitRequestIdRef.current += 1
+    setSubmitLoading(false)
     resetSubmissionState(submittedAnswer)
+  }
+
+  function handleToggleHint() {
+    if (nextQuestionInFlightRef.current) return
+    setShowHint((open) => !open)
+  }
+
+  function handleQueueWeakness() {
+    if (nextQuestionInFlightRef.current) return
+    setWeaknessQueued(true)
   }
 
   function handleFinishRound() {
@@ -658,12 +798,16 @@ export function StudyWorkbenchPage() {
             <div className="flex items-center gap-4">
               <span className="text-[12px] font-semibold text-[#434655]">学习进度</span>
               <div className="h-1.5 w-32 overflow-hidden rounded-full bg-[#e2e1ed]">
-                <div
-                  className="h-full rounded-full bg-[#0037b0]"
-                  style={{ width: `${questionProgressPercent}%` }}
-                />
+                {questionProgressPercent === null ? null : (
+                  <div
+                    className="h-full rounded-full bg-[#0037b0]"
+                    style={{ width: `${questionProgressPercent}%` }}
+                  />
+                )}
               </div>
-              <span className="text-[12px] font-semibold text-[#1a1b23]">{questionProgressPercent}%</span>
+              <span className="text-[12px] font-semibold text-[#1a1b23]">
+                {questionProgressPercent === null ? '—' : `${questionProgressPercent}%`}
+              </span>
             </div>
 
             <span className="text-[12px] font-semibold text-[#1a1b23]">
@@ -816,6 +960,7 @@ export function StudyWorkbenchPage() {
                             type="button"
                             variant="secondary"
                             className="rounded-lg border-[#d4ddeb] px-4 py-2 text-[#434655] hover:bg-[#ededf9]"
+                            disabled={nextQuestionLoading}
                             onClick={handleRetryAnswer}
                           >
                             <RotateCcw className="mr-2 h-4 w-4" />
@@ -852,7 +997,10 @@ export function StudyWorkbenchPage() {
                           id="study-answer"
                           className="min-h-[200px] w-full rounded-lg border border-[var(--border-strong)] bg-white p-5 text-[14px] leading-[28px] text-[#1a1b23] outline-none transition-all focus:border-[#0037b0] focus:ring-2 focus:ring-[#0037b0]/20"
                           value={answerDraft}
-                          onChange={(event) => setAnswerDraft(event.target.value)}
+                          disabled={nextQuestionLoading}
+                          onChange={(event) => {
+                            if (!nextQuestionInFlightRef.current) setAnswerDraft(event.target.value)
+                          }}
                           placeholder="写下你的理解，不用担心写得好坏……"
                         />
                       </div>
@@ -876,7 +1024,8 @@ export function StudyWorkbenchPage() {
                             type="button"
                             variant="secondary"
                             className="rounded-lg border-[#d4ddeb] px-4 py-2 text-[#434655] hover:bg-[#ededf9]"
-                            onClick={() => setShowHint((open) => !open)}
+                            disabled={nextQuestionLoading}
+                            onClick={handleToggleHint}
                           >
                             <Lightbulb className="mr-2 h-4 w-4" />
                             {showHint ? '收起提示' : '查看提示'}
@@ -886,7 +1035,7 @@ export function StudyWorkbenchPage() {
                             type="button"
                             variant="secondary"
                             className="rounded-lg border-[#d4ddeb] px-4 py-2 text-[#434655] hover:bg-[#ededf9]"
-                            disabled={submitLoading}
+                            disabled={submitLoading || nextQuestionLoading}
                             onClick={() => void handleSubmitAnswer('我不会')}
                           >
                             <SkipForward className="mr-2 h-4 w-4" />
@@ -897,7 +1046,7 @@ export function StudyWorkbenchPage() {
                         <Button
                           type="button"
                           className="rounded-lg bg-[#0037b0] px-8 py-3 text-[12px] font-semibold text-white hover:bg-[#1d4ed8]"
-                          disabled={!canSubmitAnswer || submitLoading}
+                          disabled={!canSubmitAnswer || submitLoading || nextQuestionLoading}
                           onClick={() => void handleSubmitAnswer()}
                         >
                           {submitLoading ? '提交中...' : '提交答案'}
@@ -1006,7 +1155,8 @@ export function StudyWorkbenchPage() {
                         <Button
                           type="button"
                           className="w-full rounded-lg bg-[#dce1ff] py-2 text-[#001551] hover:bg-[#c9d3ff]"
-                          onClick={() => setWeaknessQueued(true)}
+                          disabled={nextQuestionLoading}
+                          onClick={handleQueueWeakness}
                         >
                           加入复习队列
                         </Button>
@@ -1053,19 +1203,25 @@ export function StudyWorkbenchPage() {
             <span className="text-[12px] font-semibold text-[#434655]">
               本轮 {currentQuestionNumber} / {Math.max(questionTotal, 0)}
             </span>
-            <div className="flex items-center gap-1">
+            <div
+              className="flex items-center gap-1"
+              role="progressbar"
+              aria-label="本轮完成进度"
+              aria-valuemin={0}
+              aria-valuemax={Math.max(questionTotal, 0)}
+              aria-valuenow={normalizedCompletedQuestionCount ?? undefined}
+              aria-valuetext={normalizedCompletedQuestionCount === null
+                ? '完成进度不可用'
+                : `已完成 ${normalizedCompletedQuestionCount} / ${Math.max(questionTotal, 0)} 题`}
+            >
               {Array.from({ length: Math.max(questionTotal, 1) }).map((_, index) => (
                 <div
                   key={`progress-${index}`}
                   className={[
                     'h-1.5 w-8 rounded-full',
-                    index < currentQuestionNumber
+                    normalizedCompletedQuestionCount !== null && index < normalizedCompletedQuestionCount
                       ? 'bg-[#0037b0]'
-                      : workbenchState === 'submitted_final'
-                        ? 'bg-[#0037b0]'
-                        : index === currentQuestionNumber
-                          ? 'bg-[#c4c7ca]'
-                          : 'bg-[#e2e1ed]',
+                      : 'bg-[#e2e1ed]',
                   ].join(' ')}
                 />
               ))}
@@ -1087,6 +1243,7 @@ export function StudyWorkbenchPage() {
             <Button
               type="button"
               className="rounded-lg bg-[#0037b0] px-4 py-2 text-[12px] font-semibold text-white hover:bg-[#1d4ed8]"
+              disabled={nextQuestionLoading}
               onClick={() => void handleNextQuestion()}
             >
               下一题

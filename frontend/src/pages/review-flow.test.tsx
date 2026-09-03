@@ -1,12 +1,15 @@
-import { render, screen, waitFor, within } from '@testing-library/react'
+import { act, render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
-import { MemoryRouter, Route, Routes, useLocation } from 'react-router-dom'
+import { MemoryRouter, Route, Routes, useLocation, useNavigate } from 'react-router-dom'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 import * as api from '@/lib/api'
 import type {
+  AnswerSubmitResponse,
   DocumentDetailResponse,
   LearningUnitResponse,
+  NextPracticeQuestionResponse,
+  QuestionResponse,
   ReviewTaskResponse,
   WeaknessItemListResponse,
   WeaknessItemResponse,
@@ -142,6 +145,133 @@ function renderPracticeWorkbench() {
       </Routes>
     </MemoryRouter>,
   )
+}
+
+const nextUnit: LearningUnitResponse = {
+  ...unit,
+  id: 'lu-2',
+  title: '学习单元 02 · 后续概念',
+}
+
+function PracticeUnitSwitcher() {
+  const navigate = useNavigate()
+  return (
+    <>
+      <button type="button" onClick={() => navigate('/study/doc-1', { state: { unitId: 'lu-2' } })}>
+        切换测试单元
+      </button>
+      <button type="button" onClick={() => navigate('/study/doc-1', { state: { unitId: 'lu-1' } })}>
+        返回原测试单元
+      </button>
+    </>
+  )
+}
+
+function renderSwitchablePracticeWorkbench() {
+  return render(
+    <MemoryRouter initialEntries={[{
+      pathname: '/study/doc-1',
+      state: { unitId: unit.id },
+    }]}>
+      <Routes>
+        <Route
+          path="/study/:documentId"
+          element={<><StudyWorkbenchPage /><PracticeUnitSwitcher /></>}
+        />
+      </Routes>
+    </MemoryRouter>,
+  )
+}
+
+function PracticeReviewTaskSwitcher() {
+  const navigate = useNavigate()
+  return (
+    <>
+      <button
+        type="button"
+        onClick={() => navigate('/study/doc-1?reviewTaskId=review-1', { state: { unitId: unit.id } })}
+      >
+        进入复习任务
+      </button>
+      <button
+        type="button"
+        onClick={() => navigate('/study/doc-1', { state: { unitId: unit.id } })}
+      >
+        返回练习
+      </button>
+    </>
+  )
+}
+
+function renderPracticeReviewSwitchWorkbench() {
+  return render(
+    <MemoryRouter initialEntries={[{
+      pathname: '/study/doc-1',
+      state: { unitId: unit.id },
+    }]}>
+      <Routes>
+        <Route
+          path="/study/:documentId"
+          element={<><StudyWorkbenchPage /><PracticeReviewTaskSwitcher /></>}
+        />
+      </Routes>
+    </MemoryRouter>,
+  )
+}
+
+function practiceQuestionsForUnit(
+  targetUnit: LearningUnitResponse,
+  count: number,
+  prefix = 'question',
+): QuestionResponse[] {
+  return Array.from({ length: count }, (_, index) => ({
+    id: `${prefix}-${index + 1}`,
+    learningUnitId: targetUnit.id,
+    type: 'concept_recall',
+    interactionMode: 'text',
+    stem: `${targetUnit.title}第 ${index + 1} 题。`,
+    options: [],
+    difficulty: 'L1',
+  }))
+}
+
+function practiceQuestions(count: number): QuestionResponse[] {
+  return practiceQuestionsForUnit(unit, count)
+}
+
+function mockSwitchablePracticeUnits(
+  firstQuestions: QuestionResponse[],
+  nextQuestions: QuestionResponse[],
+) {
+  vi.mocked(api.getLearningUnits).mockResolvedValue({
+    documentId: 'doc-1',
+    units: [unit, nextUnit],
+    total: 2,
+  })
+  vi.mocked(api.getQuestions).mockImplementation(async (learningUnitId) => ({
+    learningUnitId,
+    questions: learningUnitId === nextUnit.id ? nextQuestions : firstQuestions,
+    total: learningUnitId === nextUnit.id ? nextQuestions.length : firstQuestions.length,
+  }))
+}
+
+function mockPracticeSession(
+  questions: QuestionResponse[],
+  answeredCount: number,
+  selectionReason: NextPracticeQuestionResponse['selectionReason'] = 'unseen',
+) {
+  vi.mocked(api.getQuestions).mockResolvedValue({
+    learningUnitId: unit.id,
+    questions,
+    total: questions.length,
+  })
+  vi.mocked(api.getNextPracticeQuestion).mockResolvedValue({
+    learningUnitId: unit.id,
+    question: questions[0] ?? null,
+    selectionReason,
+    answeredCount,
+    total: questions.length,
+  })
 }
 
 function renderWeaknessDetail() {
@@ -850,6 +980,891 @@ describe('ReviewTask validation view', () => {
 })
 
 describe('Practice safe-read view', () => {
+  it.each([
+    [0, '0%', 0],
+    [1, '20%', 1],
+    [5, '100%', 5],
+    [-1, '0%', 0],
+    [6, '100%', 5],
+  ] as const)('renders completed count %i out of five as %s', async (
+    answeredCount,
+    expectedPercent,
+    expectedCompletedCount,
+  ) => {
+    mockPracticeSession(
+      practiceQuestions(5),
+      answeredCount,
+      answeredCount === 5 ? 'completed_review' : 'unseen',
+    )
+
+    renderPracticeWorkbench()
+
+    await screen.findByRole('textbox')
+    expect(screen.getByText(expectedPercent)).toBeInTheDocument()
+    expect(screen.getAllByText('本轮 1 / 5')).toHaveLength(2)
+    const segmentedProgress = screen.getByRole('progressbar', { name: '本轮完成进度' })
+    expect(segmentedProgress).toHaveAttribute('aria-valuenow', String(expectedCompletedCount))
+    expect(segmentedProgress).toHaveAttribute(
+      'aria-valuetext',
+      `已完成 ${expectedCompletedCount} / 5 题`,
+    )
+    expect(Array.from(segmentedProgress.children).filter((segment) => (
+      segment.classList.contains('bg-[#0037b0]')
+    ))).toHaveLength(expectedCompletedCount)
+  })
+
+  it('shows unavailable progress when persisted completion cannot be loaded', async () => {
+    const questions = practiceQuestions(5)
+    vi.mocked(api.getQuestions).mockResolvedValue({
+      learningUnitId: unit.id,
+      questions,
+      total: questions.length,
+    })
+    vi.mocked(api.getNextPracticeQuestion).mockRejectedValue(new Error('进度读取失败'))
+
+    renderPracticeWorkbench()
+
+    await screen.findByRole('textbox')
+    expect(screen.getByText('—')).toBeInTheDocument()
+    expect(screen.queryByText('0%')).not.toBeInTheDocument()
+    const segmentedProgress = screen.getByRole('progressbar', { name: '本轮完成进度' })
+    expect(segmentedProgress).not.toHaveAttribute('aria-valuenow')
+    expect(Array.from(segmentedProgress.children).some((segment) => (
+      segment.classList.contains('bg-[#0037b0]')
+    ))).toBe(false)
+  })
+
+  it('keeps submitted Question A isolated while the next question is pending', async () => {
+    const user = userEvent.setup()
+    const questions = practiceQuestions(5)
+    let resolveOldWeakness!: (weakness: WeaknessItemResponse) => void
+    const oldWeakness = new Promise<WeaknessItemResponse>((resolve) => {
+      resolveOldWeakness = resolve
+    })
+    let resolveNext!: (result: NextPracticeQuestionResponse) => void
+    const pendingNext = new Promise<NextPracticeQuestionResponse>((resolve) => {
+      resolveNext = resolve
+    })
+    vi.mocked(api.getQuestions).mockResolvedValue({
+      learningUnitId: unit.id,
+      questions,
+      total: questions.length,
+    })
+    vi.mocked(api.getNextPracticeQuestion)
+      .mockResolvedValueOnce({
+        learningUnitId: unit.id,
+        question: questions[0],
+        selectionReason: 'unseen',
+        answeredCount: 0,
+        total: questions.length,
+      })
+      .mockReturnValueOnce(pendingNext)
+    vi.mocked(api.submitAnswer).mockResolvedValueOnce({
+      attemptId: 'attempt-question-a',
+      result: 'wrong',
+      missingPoints: ['Question A 的遗漏'],
+      errorReason: 'Question A 的错误',
+      weaknessItemId: 'weakness-question-a',
+      evaluation: {},
+      explanation: 'Question A 旧题反馈',
+      sourceRefs: [],
+    })
+    vi.mocked(api.getWeaknessDetail).mockReturnValue(oldWeakness)
+
+    renderPracticeWorkbench()
+
+    const input = await screen.findByRole('textbox')
+    await user.type(input, 'Question A 答案')
+    await user.click(screen.getByRole('button', { name: '提交答案' }))
+    expect(await screen.findByText('Question A 旧题反馈')).toBeInTheDocument()
+    await waitFor(() => expect(api.getWeaknessDetail).toHaveBeenCalledWith('weakness-question-a'))
+
+    const nextButton = screen.getByRole('button', { name: '下一题' })
+    await user.click(nextButton)
+    await waitFor(() => expect(api.getNextPracticeQuestion).toHaveBeenCalledTimes(2))
+
+    expect(nextButton).toBeDisabled()
+    expect(screen.getByText('Question A 旧题反馈')).toBeInTheDocument()
+    expect(screen.getByText('—')).toBeInTheDocument()
+    const staleAnswerInput = screen.queryByRole('textbox')
+
+    await user.click(nextButton)
+    if (staleAnswerInput) {
+      await user.type(staleAnswerInput, '不应提交的旧题答案')
+      await user.click(screen.getByRole('button', { name: '提交答案' }))
+    }
+    expect(staleAnswerInput).not.toBeInTheDocument()
+    expect(screen.getByRole('button', { name: '重新作答' })).toBeDisabled()
+    await user.click(screen.getByRole('button', { name: '重新作答' }))
+    expect(api.submitAnswer).toHaveBeenCalledTimes(1)
+    expect(api.getNextPracticeQuestion).toHaveBeenCalledTimes(2)
+    expect(api.submitAnswer).toHaveBeenCalledWith(
+      questions[0].id,
+      'Question A 答案',
+      { text: 'Question A 答案' },
+    )
+
+    await act(async () => {
+      resolveNext({
+        learningUnitId: unit.id,
+        question: questions[1],
+        selectionReason: 'unseen',
+        answeredCount: 1,
+        total: questions.length,
+      })
+    })
+
+    expect(await screen.findByText('学习单元 01 · 核心概念第 2 题。')).toBeInTheDocument()
+    expect(screen.queryByText('Question A 旧题反馈')).not.toBeInTheDocument()
+
+    await act(async () => {
+      resolveOldWeakness({
+        id: 'weakness-question-a',
+        documentId: 'doc-1',
+        learningUnitId: unit.id,
+        questionId: questions[0].id,
+        attemptId: 'attempt-question-a',
+        concept: 'Question A 旧薄弱点',
+        missingPoint: '旧题遗漏',
+        errorReason: '旧题错误',
+        sourceRefs: [],
+        reviewStatus: 'pending',
+      })
+    })
+
+    expect(screen.queryByText('Question A 旧题反馈')).not.toBeInTheDocument()
+    expect(screen.queryByText('Question A 旧薄弱点')).not.toBeInTheDocument()
+  })
+
+  it('resets practice state when returning from review with a pending next-question request', async () => {
+    const user = userEvent.setup()
+    const questions = practiceQuestions(5)
+    let resolveOldNext!: (result: NextPracticeQuestionResponse) => void
+    const oldNext = new Promise<NextPracticeQuestionResponse>((resolve) => {
+      resolveOldNext = resolve
+    })
+    let nextCalls = 0
+    vi.mocked(api.getQuestions).mockResolvedValue({
+      learningUnitId: unit.id,
+      questions,
+      total: questions.length,
+    })
+    vi.mocked(api.getNextPracticeQuestion).mockImplementation((learningUnitId) => {
+      nextCalls += 1
+      if (nextCalls === 2) return oldNext
+      return Promise.resolve({
+        learningUnitId,
+        question: questions[0],
+        selectionReason: 'unseen',
+        answeredCount: 0,
+        total: questions.length,
+      })
+    })
+    vi.mocked(api.submitAnswer).mockResolvedValueOnce({
+      attemptId: 'attempt-before-review',
+      result: 'wrong',
+      missingPoints: ['回看前的旧题遗漏'],
+      errorReason: '回看前的旧题错误',
+      weaknessItemId: null,
+      evaluation: {},
+      explanation: '回看前的旧题反馈',
+      sourceRefs: [],
+    })
+
+    renderPracticeReviewSwitchWorkbench()
+
+    const input = await screen.findByRole('textbox')
+    await user.type(input, '回看前的旧题答案')
+    await user.click(screen.getByRole('button', { name: '提交答案' }))
+    expect(await screen.findByText('回看前的旧题反馈')).toBeInTheDocument()
+
+    const nextButton = screen.getByRole('button', { name: '下一题' })
+    await user.click(nextButton)
+    await waitFor(() => expect(api.getNextPracticeQuestion).toHaveBeenCalledTimes(2))
+    expect(nextButton).toBeDisabled()
+    expect(screen.getByRole('button', { name: '重新作答' })).toBeDisabled()
+
+    await user.click(screen.getByRole('button', { name: '进入复习任务' }))
+    expect(await screen.findByText('复习任务 · 回看学习单元')).toBeInTheDocument()
+
+    await user.click(screen.getByRole('button', { name: '返回练习' }))
+    const restoredInput = await screen.findByRole('textbox')
+    await waitFor(() => expect(api.getNextPracticeQuestion).toHaveBeenCalledTimes(3))
+
+    expect(await screen.findByText('学习单元 01 · 核心概念第 1 题。')).toBeInTheDocument()
+    expect(restoredInput).toBeEnabled()
+    expect(screen.getByRole('button', { name: '提交答案' })).toBeDisabled()
+    await user.type(restoredInput, '回到练习后的新答案')
+    expect(screen.getByRole('button', { name: '提交答案' })).toBeEnabled()
+    expect(screen.getByRole('button', { name: '下一题' })).toBeDisabled()
+    expect(screen.getByText('0%')).toBeInTheDocument()
+    expect(screen.getByRole('progressbar', { name: '本轮完成进度' })).toHaveAttribute(
+      'aria-valuenow',
+      '0',
+    )
+    expect(screen.queryByText('回看前的旧题反馈')).not.toBeInTheDocument()
+    expect(screen.queryByText('回看前的旧题遗漏')).not.toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: '重新作答' })).not.toBeInTheDocument()
+
+    await act(async () => {
+      resolveOldNext({
+        learningUnitId: unit.id,
+        question: questions[4],
+        selectionReason: 'completed_review',
+        answeredCount: questions.length,
+        total: questions.length,
+      })
+    })
+
+    expect(screen.getByText('学习单元 01 · 核心概念第 1 题。')).toBeInTheDocument()
+    expect(screen.getByText('0%')).toBeInTheDocument()
+    expect(screen.queryByText('100%')).not.toBeInTheDocument()
+  })
+
+  it('clears weakness queue confirmation when switching learning units', async () => {
+    const user = userEvent.setup()
+    const firstQuestions = practiceQuestions(5)
+    const nextQuestions = practiceQuestionsForUnit(nextUnit, 5, 'next-unit-question')
+    mockSwitchablePracticeUnits(firstQuestions, nextQuestions)
+    vi.mocked(api.getNextPracticeQuestion).mockImplementation(async (learningUnitId) => ({
+      learningUnitId,
+      question: learningUnitId === nextUnit.id ? nextQuestions[0] : firstQuestions[0],
+      selectionReason: 'unseen',
+      answeredCount: 0,
+      total: 5,
+    }))
+    vi.mocked(api.submitAnswer)
+      .mockResolvedValueOnce({
+        attemptId: 'attempt-unit-a',
+        result: 'wrong',
+        missingPoints: ['单元 A 的遗漏'],
+        errorReason: '单元 A 的错误',
+        weaknessItemId: 'weakness-unit-a',
+        evaluation: {},
+        explanation: '单元 A 反馈',
+        sourceRefs: [],
+      })
+      .mockResolvedValueOnce({
+        attemptId: 'attempt-unit-b',
+        result: 'wrong',
+        missingPoints: ['单元 B 的遗漏'],
+        errorReason: '单元 B 的错误',
+        weaknessItemId: 'weakness-unit-b',
+        evaluation: {},
+        explanation: '单元 B 反馈',
+        sourceRefs: [],
+      })
+    vi.mocked(api.getWeaknessDetail)
+      .mockResolvedValueOnce({
+        id: 'weakness-unit-a',
+        documentId: 'doc-1',
+        learningUnitId: unit.id,
+        questionId: firstQuestions[0].id,
+        attemptId: 'attempt-unit-a',
+        concept: '单元 A 薄弱点',
+        missingPoint: '单元 A 遗漏',
+        errorReason: '单元 A 错误',
+        sourceRefs: [],
+        reviewStatus: 'pending',
+      })
+      .mockResolvedValueOnce({
+        id: 'weakness-unit-b',
+        documentId: 'doc-1',
+        learningUnitId: nextUnit.id,
+        questionId: nextQuestions[0].id,
+        attemptId: 'attempt-unit-b',
+        concept: '单元 B 薄弱点',
+        missingPoint: '单元 B 遗漏',
+        errorReason: '单元 B 错误',
+        sourceRefs: [],
+        reviewStatus: 'pending',
+      })
+
+    renderSwitchablePracticeWorkbench()
+
+    const firstInput = await screen.findByRole('textbox')
+    await user.type(firstInput, '单元 A 答案')
+    await user.click(screen.getByRole('button', { name: '提交答案' }))
+    expect(await screen.findByText('单元 A 反馈')).toBeInTheDocument()
+    await user.click(await screen.findByRole('button', { name: '加入复习队列' }))
+    expect(screen.getByText('✓ 已加入复习队列')).toBeInTheDocument()
+
+    await user.click(screen.getByRole('button', { name: '切换测试单元' }))
+    const secondInput = await screen.findByRole('textbox')
+    expect(await screen.findByText('学习单元 02 · 后续概念第 1 题。')).toBeInTheDocument()
+    expect(screen.queryByText('✓ 已加入复习队列')).not.toBeInTheDocument()
+
+    await user.type(secondInput, '单元 B 答案')
+    await user.click(screen.getByRole('button', { name: '提交答案' }))
+    expect(await screen.findByText('单元 B 反馈')).toBeInTheDocument()
+    expect(await screen.findByRole('button', { name: '加入复习队列' })).toBeEnabled()
+    expect(screen.queryByText('✓ 已加入复习队列')).not.toBeInTheDocument()
+  })
+
+  it('ignores a rejected progress read after switching to another learning unit', async () => {
+    const user = userEvent.setup()
+    const firstQuestions = practiceQuestions(5)
+    const nextQuestions = practiceQuestionsForUnit(nextUnit, 5, 'next-question')
+    let rejectFirstProgress!: (reason: Error) => void
+    const firstProgress = new Promise<NextPracticeQuestionResponse>((_, reject) => {
+      rejectFirstProgress = reject
+    })
+    mockSwitchablePracticeUnits(firstQuestions, nextQuestions)
+    vi.mocked(api.getNextPracticeQuestion).mockImplementation((learningUnitId) => (
+      learningUnitId === unit.id
+        ? firstProgress
+        : Promise.resolve({
+            learningUnitId: nextUnit.id,
+            question: nextQuestions[1],
+            selectionReason: 'unseen',
+            answeredCount: 1,
+            total: 5,
+          })
+    ))
+
+    renderSwitchablePracticeWorkbench()
+
+    await waitFor(() => expect(api.getNextPracticeQuestion).toHaveBeenCalledWith(unit.id))
+    await user.click(screen.getByRole('button', { name: '切换测试单元' }))
+    expect(await screen.findByText('学习单元 02 · 后续概念第 2 题。')).toBeInTheDocument()
+    expect(screen.getByText('20%')).toBeInTheDocument()
+
+    await act(async () => {
+      rejectFirstProgress(new Error('旧单元进度读取失败'))
+    })
+
+    expect(screen.getByText('学习单元 02 · 后续概念第 2 题。')).toBeInTheDocument()
+    expect(screen.getByText('20%')).toBeInTheDocument()
+    expect(screen.queryByText('—')).not.toBeInTheDocument()
+  })
+
+  it('ignores an old answer submission after switching to another learning unit', async () => {
+    const user = userEvent.setup()
+    const firstQuestions = practiceQuestions(5)
+    const nextQuestions = practiceQuestionsForUnit(nextUnit, 5, 'next-question')
+    let resolveOldSubmission!: (result: AnswerSubmitResponse) => void
+    const oldSubmission = new Promise<AnswerSubmitResponse>((resolve) => {
+      resolveOldSubmission = resolve
+    })
+    let resolveNewSubmission!: (result: AnswerSubmitResponse) => void
+    const newSubmission = new Promise<AnswerSubmitResponse>((resolve) => {
+      resolveNewSubmission = resolve
+    })
+    mockSwitchablePracticeUnits(firstQuestions, nextQuestions)
+    vi.mocked(api.getNextPracticeQuestion).mockImplementation(async (learningUnitId) => ({
+      learningUnitId,
+      question: learningUnitId === nextUnit.id ? nextQuestions[1] : firstQuestions[0],
+      selectionReason: 'unseen',
+      answeredCount: learningUnitId === nextUnit.id ? 1 : 0,
+      total: 5,
+    }))
+    vi.mocked(api.submitAnswer)
+      .mockReturnValueOnce(oldSubmission)
+      .mockReturnValueOnce(newSubmission)
+
+    renderSwitchablePracticeWorkbench()
+
+    const firstInput = await screen.findByRole('textbox')
+    await user.type(firstInput, '旧单元答案')
+    await user.click(screen.getByRole('button', { name: '提交答案' }))
+    await waitFor(() => expect(api.submitAnswer).toHaveBeenCalledTimes(1))
+
+    await user.click(screen.getByRole('button', { name: '切换测试单元' }))
+    expect(await screen.findByText('学习单元 02 · 后续概念第 2 题。')).toBeInTheDocument()
+    expect(screen.getByText('20%')).toBeInTheDocument()
+
+    const nextInput = screen.getByRole('textbox')
+    await user.type(nextInput, '新单元答案')
+    expect(screen.getByRole('button', { name: '提交答案' })).toBeEnabled()
+    await user.click(screen.getByRole('button', { name: '提交答案' }))
+    await waitFor(() => expect(api.submitAnswer).toHaveBeenCalledTimes(2))
+    expect(screen.getByRole('button', { name: '提交中...' })).toBeDisabled()
+
+    await act(async () => {
+      resolveOldSubmission({
+        attemptId: 'old-attempt',
+        result: 'correct',
+        missingPoints: [],
+        errorReason: '',
+        weaknessItemId: null,
+        evaluation: {},
+        explanation: '不应显示的旧单元反馈',
+        sourceRefs: [],
+      })
+    })
+
+    expect(screen.getByText('学习单元 02 · 后续概念第 2 题。')).toBeInTheDocument()
+    expect(screen.getByText('20%')).toBeInTheDocument()
+    expect(screen.queryByText('不应显示的旧单元反馈')).not.toBeInTheDocument()
+    expect(screen.getByRole('button', { name: '提交中...' })).toBeDisabled()
+
+    await act(async () => {
+      resolveNewSubmission({
+        attemptId: 'new-attempt',
+        result: 'correct',
+        missingPoints: [],
+        errorReason: '',
+        weaknessItemId: null,
+        evaluation: {},
+        explanation: '新单元反馈',
+        sourceRefs: [],
+      })
+    })
+
+    expect(screen.getByText('新单元反馈')).toBeInTheDocument()
+    expect(screen.getByText('40%')).toBeInTheDocument()
+  })
+
+  it('ignores an old answer submission error after switching to another learning unit', async () => {
+    const user = userEvent.setup()
+    const firstQuestions = practiceQuestions(5)
+    const nextQuestions = practiceQuestionsForUnit(nextUnit, 5, 'next-question')
+    let rejectOldSubmission!: (reason: Error) => void
+    const oldSubmission = new Promise<AnswerSubmitResponse>((_, reject) => {
+      rejectOldSubmission = reject
+    })
+    mockSwitchablePracticeUnits(firstQuestions, nextQuestions)
+    vi.mocked(api.getNextPracticeQuestion).mockImplementation(async (learningUnitId) => ({
+      learningUnitId,
+      question: learningUnitId === nextUnit.id ? nextQuestions[1] : firstQuestions[0],
+      selectionReason: 'unseen',
+      answeredCount: learningUnitId === nextUnit.id ? 1 : 0,
+      total: 5,
+    }))
+    vi.mocked(api.submitAnswer).mockReturnValue(oldSubmission)
+
+    renderSwitchablePracticeWorkbench()
+
+    const firstInput = await screen.findByRole('textbox')
+    await user.type(firstInput, '旧单元答案')
+    await user.click(screen.getByRole('button', { name: '提交答案' }))
+    await waitFor(() => expect(api.submitAnswer).toHaveBeenCalledTimes(1))
+
+    await user.click(screen.getByRole('button', { name: '切换测试单元' }))
+    expect(await screen.findByText('学习单元 02 · 后续概念第 2 题。')).toBeInTheDocument()
+    expect(screen.getByText('20%')).toBeInTheDocument()
+
+    await act(async () => {
+      rejectOldSubmission(new Error('不应显示的旧单元提交错误'))
+    })
+
+    expect(screen.getByText('学习单元 02 · 后续概念第 2 题。')).toBeInTheDocument()
+    expect(screen.getByText('20%')).toBeInTheDocument()
+    expect(screen.queryByText('不应显示的旧单元提交错误')).not.toBeInTheDocument()
+  })
+
+  it('invalidates a pending weakness read when moving to the next question', async () => {
+    const user = userEvent.setup()
+    const questions = practiceQuestions(5)
+    let resolveOldWeakness!: (weakness: WeaknessItemResponse) => void
+    const oldWeakness = new Promise<WeaknessItemResponse>((resolve) => {
+      resolveOldWeakness = resolve
+    })
+    let nextCalls = 0
+    vi.mocked(api.getQuestions).mockResolvedValue({
+      learningUnitId: unit.id,
+      questions,
+      total: questions.length,
+    })
+    vi.mocked(api.getNextPracticeQuestion).mockImplementation(async () => {
+      nextCalls += 1
+      return {
+        learningUnitId: unit.id,
+        question: questions[nextCalls === 1 ? 0 : 1],
+        selectionReason: 'unseen',
+        answeredCount: nextCalls === 1 ? 0 : 1,
+        total: questions.length,
+      }
+    })
+    vi.mocked(api.submitAnswer)
+      .mockResolvedValueOnce({
+        attemptId: 'attempt-with-slow-weakness',
+        result: 'wrong',
+        missingPoints: ['旧题遗漏'],
+        errorReason: '旧题错误',
+        weaknessItemId: 'old-weakness',
+        evaluation: {},
+        explanation: '旧题反馈',
+        sourceRefs: [],
+      })
+      .mockResolvedValueOnce({
+        attemptId: 'next-attempt',
+        result: 'correct',
+        missingPoints: [],
+        errorReason: '',
+        weaknessItemId: null,
+        evaluation: {},
+        explanation: '新题反馈',
+        sourceRefs: [],
+      })
+    vi.mocked(api.getWeaknessDetail).mockReturnValue(oldWeakness)
+
+    renderPracticeWorkbench()
+
+    const firstInput = await screen.findByRole('textbox')
+    await user.type(firstInput, '第一题答案')
+    await user.click(screen.getByRole('button', { name: '提交答案' }))
+    await user.click(await screen.findByRole('button', { name: '下一题' }))
+
+    const nextInput = await screen.findByRole('textbox')
+    expect(screen.getByText('学习单元 01 · 核心概念第 2 题。')).toBeInTheDocument()
+    await user.type(nextInput, '第二题答案')
+    expect(screen.getByRole('button', { name: '提交答案' })).toBeEnabled()
+    await user.click(screen.getByRole('button', { name: '提交答案' }))
+    expect(await screen.findByText('新题反馈')).toBeInTheDocument()
+
+    await act(async () => {
+      resolveOldWeakness({
+        id: 'old-weakness',
+        documentId: 'doc-1',
+        learningUnitId: unit.id,
+        questionId: questions[0].id,
+        attemptId: 'attempt-with-slow-weakness',
+        concept: '不应显示的旧题薄弱点',
+        missingPoint: '旧题遗漏',
+        errorReason: '旧题错误',
+        sourceRefs: [],
+        reviewStatus: 'pending',
+      })
+    })
+
+    expect(screen.getByText('新题反馈')).toBeInTheDocument()
+    expect(screen.getByText('40%')).toBeInTheDocument()
+    expect(screen.queryByText('不应显示的旧题薄弱点')).not.toBeInTheDocument()
+  })
+
+  it('invalidates a pending weakness read when retrying the same question', async () => {
+    const user = userEvent.setup()
+    const questions = practiceQuestions(5)
+    let resolveOldWeakness!: (weakness: WeaknessItemResponse) => void
+    const oldWeakness = new Promise<WeaknessItemResponse>((resolve) => {
+      resolveOldWeakness = resolve
+    })
+    mockPracticeSession(questions, 0)
+    vi.mocked(api.submitAnswer)
+      .mockResolvedValueOnce({
+        attemptId: 'attempt-before-retry',
+        result: 'wrong',
+        missingPoints: ['旧题遗漏'],
+        errorReason: '旧题错误',
+        weaknessItemId: 'old-retry-weakness',
+        evaluation: {},
+        explanation: '重试前反馈',
+        sourceRefs: [],
+      })
+      .mockResolvedValueOnce({
+        attemptId: 'attempt-after-retry',
+        result: 'correct',
+        missingPoints: [],
+        errorReason: '',
+        weaknessItemId: null,
+        evaluation: {},
+        explanation: '重试后反馈',
+        sourceRefs: [],
+      })
+    vi.mocked(api.getWeaknessDetail).mockReturnValue(oldWeakness)
+
+    renderPracticeWorkbench()
+
+    const firstInput = await screen.findByRole('textbox')
+    await user.type(firstInput, '第一题答案')
+    await user.click(screen.getByRole('button', { name: '提交答案' }))
+    await user.click(await screen.findByRole('button', { name: '重新作答' }))
+
+    const retryInput = await screen.findByRole('textbox')
+    await user.clear(retryInput)
+    await user.type(retryInput, '修正后的答案')
+    expect(screen.getByRole('button', { name: '提交答案' })).toBeEnabled()
+    await user.click(screen.getByRole('button', { name: '提交答案' }))
+    expect(await screen.findByText('重试后反馈')).toBeInTheDocument()
+
+    await act(async () => {
+      resolveOldWeakness({
+        id: 'old-retry-weakness',
+        documentId: 'doc-1',
+        learningUnitId: unit.id,
+        questionId: questions[0].id,
+        attemptId: 'attempt-before-retry',
+        concept: '不应显示的重试前薄弱点',
+        missingPoint: '旧题遗漏',
+        errorReason: '旧题错误',
+        sourceRefs: [],
+        reviewStatus: 'pending',
+      })
+    })
+
+    expect(screen.getByText('重试后反馈')).toBeInTheDocument()
+    expect(screen.getByText('20%')).toBeInTheDocument()
+    expect(screen.queryByText('不应显示的重试前薄弱点')).not.toBeInTheDocument()
+  })
+
+  it('ignores an old submission after switching away and back to the same question', async () => {
+    const user = userEvent.setup()
+    const firstQuestions = practiceQuestions(5)
+    const nextQuestions = practiceQuestionsForUnit(nextUnit, 5, 'next-question')
+    let resolveOldSubmission!: (result: AnswerSubmitResponse) => void
+    const oldSubmission = new Promise<AnswerSubmitResponse>((resolve) => {
+      resolveOldSubmission = resolve
+    })
+    mockSwitchablePracticeUnits(firstQuestions, nextQuestions)
+    vi.mocked(api.getNextPracticeQuestion).mockImplementation(async (learningUnitId) => ({
+      learningUnitId,
+      question: learningUnitId === nextUnit.id ? nextQuestions[1] : firstQuestions[0],
+      selectionReason: 'unseen',
+      answeredCount: learningUnitId === nextUnit.id ? 1 : 0,
+      total: 5,
+    }))
+    vi.mocked(api.submitAnswer).mockReturnValue(oldSubmission)
+
+    renderSwitchablePracticeWorkbench()
+
+    const firstInput = await screen.findByRole('textbox')
+    await user.type(firstInput, '旧 generation 答案')
+    await user.click(screen.getByRole('button', { name: '提交答案' }))
+    await waitFor(() => expect(api.submitAnswer).toHaveBeenCalledTimes(1))
+
+    await user.click(screen.getByRole('button', { name: '切换测试单元' }))
+    await screen.findByText('学习单元 02 · 后续概念第 2 题。')
+    await user.click(screen.getByRole('button', { name: '返回原测试单元' }))
+    expect(await screen.findByText('学习单元 01 · 核心概念第 1 题。')).toBeInTheDocument()
+    expect(screen.getByText('0%')).toBeInTheDocument()
+
+    await act(async () => {
+      resolveOldSubmission({
+        attemptId: 'old-generation-attempt',
+        result: 'correct',
+        missingPoints: [],
+        errorReason: '',
+        weaknessItemId: null,
+        evaluation: {},
+        explanation: '不应显示的旧 generation 反馈',
+        sourceRefs: [],
+      })
+    })
+
+    expect(screen.getByText('学习单元 01 · 核心概念第 1 题。')).toBeInTheDocument()
+    expect(screen.getByText('0%')).toBeInTheDocument()
+    expect(screen.queryByText('不应显示的旧 generation 反馈')).not.toBeInTheDocument()
+  })
+
+  it('ignores an old next-question response after switching to another learning unit', async () => {
+    const user = userEvent.setup()
+    const firstQuestions = practiceQuestions(5)
+    const nextQuestions = practiceQuestionsForUnit(nextUnit, 5, 'next-question')
+    let resolveOldNext!: (result: NextPracticeQuestionResponse) => void
+    const oldNext = new Promise<NextPracticeQuestionResponse>((resolve) => {
+      resolveOldNext = resolve
+    })
+    let firstUnitNextCalls = 0
+    mockSwitchablePracticeUnits(firstQuestions, nextQuestions)
+    vi.mocked(api.getNextPracticeQuestion).mockImplementation((learningUnitId) => {
+      if (learningUnitId === nextUnit.id) {
+        return Promise.resolve({
+          learningUnitId,
+          question: nextQuestions[1],
+          selectionReason: 'unseen',
+          answeredCount: 1,
+          total: 5,
+        })
+      }
+      firstUnitNextCalls += 1
+      if (firstUnitNextCalls === 2) return oldNext
+      return Promise.resolve({
+            learningUnitId,
+            question: firstQuestions[0],
+            selectionReason: 'unseen',
+            answeredCount: 0,
+            total: 5,
+          })
+    })
+    vi.mocked(api.submitAnswer).mockResolvedValue({
+      attemptId: 'first-attempt',
+      result: 'correct',
+      missingPoints: [],
+      errorReason: '',
+      weaknessItemId: null,
+      evaluation: {},
+      explanation: '',
+      sourceRefs: [],
+    })
+
+    renderSwitchablePracticeWorkbench()
+
+    const firstInput = await screen.findByRole('textbox')
+    await user.type(firstInput, '第一题答案')
+    await user.click(screen.getByRole('button', { name: '提交答案' }))
+    await user.click(await screen.findByRole('button', { name: '下一题' }))
+    await waitFor(() => expect(firstUnitNextCalls).toBe(2))
+    expect(screen.getByText('—')).toBeInTheDocument()
+    expect(screen.queryByText('20%')).not.toBeInTheDocument()
+
+    await user.click(screen.getByRole('button', { name: '切换测试单元' }))
+    expect(await screen.findByText('学习单元 02 · 后续概念第 2 题。')).toBeInTheDocument()
+    expect(screen.getByText('20%')).toBeInTheDocument()
+    await user.click(screen.getByRole('button', { name: '返回原测试单元' }))
+    expect(await screen.findByText('学习单元 01 · 核心概念第 1 题。')).toBeInTheDocument()
+    expect(screen.getByText('0%')).toBeInTheDocument()
+
+    await act(async () => {
+      resolveOldNext({
+        learningUnitId: unit.id,
+        question: firstQuestions[4],
+        selectionReason: 'completed_review',
+        answeredCount: 5,
+        total: 5,
+      })
+    })
+
+    expect(screen.getByText('学习单元 01 · 核心概念第 1 题。')).toBeInTheDocument()
+    expect(screen.getByText('0%')).toBeInTheDocument()
+    expect(screen.queryByText('100%')).not.toBeInTheDocument()
+  })
+
+  it('updates unseen-question progress after success, but not after failure or retry', async () => {
+    const user = userEvent.setup()
+    mockPracticeSession(practiceQuestions(5), 0)
+    vi.mocked(api.submitAnswer)
+      .mockRejectedValueOnce(new Error('提交答案失败'))
+      .mockResolvedValue({
+        attemptId: 'attempt-progress-1',
+        result: 'correct',
+        missingPoints: [],
+        errorReason: '',
+        weaknessItemId: null,
+        evaluation: {},
+        explanation: '',
+        sourceRefs: [],
+      })
+
+    renderPracticeWorkbench()
+
+    const input = await screen.findByRole('textbox')
+    expect(screen.getByText('0%')).toBeInTheDocument()
+    await user.type(input, '第一次答案')
+    await user.click(screen.getByRole('button', { name: '提交答案' }))
+
+    await screen.findByText('提交答案失败')
+    expect(screen.getByText('0%')).toBeInTheDocument()
+    expect(input).toHaveValue('第一次答案')
+
+    await user.click(screen.getByRole('button', { name: '提交答案' }))
+    await waitFor(() => expect(api.submitAnswer).toHaveBeenCalledTimes(2))
+    expect(screen.getByText('20%')).toBeInTheDocument()
+
+    await user.click(await screen.findByRole('button', { name: '重新作答' }))
+    await screen.findByRole('textbox')
+    await user.click(screen.getByRole('button', { name: '提交答案' }))
+    await waitFor(() => expect(api.submitAnswer).toHaveBeenCalledTimes(3))
+    expect(screen.getByText('20%')).toBeInTheDocument()
+  })
+
+  it.each(['retry_wrong', 'completed_review'] as const)(
+    'does not double-count a %s question',
+    async (selectionReason) => {
+      const user = userEvent.setup()
+      const questions = practiceQuestions(5)
+      vi.mocked(api.getQuestions).mockResolvedValue({
+        learningUnitId: unit.id,
+        questions,
+        total: questions.length,
+      })
+      vi.mocked(api.getNextPracticeQuestion)
+        .mockResolvedValueOnce({
+          learningUnitId: unit.id,
+          question: questions[0],
+          selectionReason: 'unseen',
+          answeredCount: 0,
+          total: questions.length,
+        })
+        .mockResolvedValueOnce({
+          learningUnitId: unit.id,
+          question: questions[1],
+          selectionReason,
+          answeredCount: 1,
+          total: questions.length,
+        })
+      vi.mocked(api.submitAnswer).mockResolvedValue({
+        attemptId: 'attempt-progress-2',
+        result: 'correct',
+        missingPoints: [],
+        errorReason: '',
+        weaknessItemId: null,
+        evaluation: {},
+        explanation: '',
+        sourceRefs: [],
+      })
+
+      renderPracticeWorkbench()
+
+      const firstInput = await screen.findByRole('textbox')
+      await user.type(firstInput, '第一题答案')
+      await user.click(screen.getByRole('button', { name: '提交答案' }))
+      await screen.findByRole('button', { name: '下一题' })
+      expect(screen.getByText('20%')).toBeInTheDocument()
+
+      await user.click(screen.getByRole('button', { name: '下一题' }))
+      await waitFor(() => expect(api.getNextPracticeQuestion).toHaveBeenCalledTimes(2))
+      expect(screen.getByText('第 2 / 5 题')).toBeInTheDocument()
+      expect(screen.getByText('20%')).toBeInTheDocument()
+
+      const secondInput = await screen.findByRole('textbox')
+      await user.type(secondInput, '第二题答案')
+      await user.click(screen.getByRole('button', { name: '提交答案' }))
+      await waitFor(() => expect(api.submitAnswer).toHaveBeenCalledTimes(2))
+      expect(screen.getByText('20%')).toBeInTheDocument()
+    },
+  )
+
+  it('stops asserting a stale percentage when next-question progress becomes unavailable', async () => {
+    const user = userEvent.setup()
+    const questions = practiceQuestions(5)
+    vi.mocked(api.getQuestions).mockResolvedValue({
+      learningUnitId: unit.id,
+      questions,
+      total: questions.length,
+    })
+    vi.mocked(api.getNextPracticeQuestion)
+      .mockResolvedValueOnce({
+        learningUnitId: unit.id,
+        question: questions[0],
+        selectionReason: 'unseen',
+        answeredCount: 0,
+        total: questions.length,
+      })
+      .mockRejectedValueOnce(new Error('下一题进度读取失败'))
+    vi.mocked(api.submitAnswer).mockResolvedValue({
+      attemptId: 'attempt-progress-fallback',
+      result: 'correct',
+      missingPoints: [],
+      errorReason: '',
+      weaknessItemId: null,
+      evaluation: {},
+      explanation: '',
+      sourceRefs: [],
+    })
+
+    renderPracticeWorkbench()
+
+    const firstInput = await screen.findByRole('textbox')
+    await user.type(firstInput, '第一题答案')
+    await user.click(screen.getByRole('button', { name: '提交答案' }))
+    await screen.findByRole('button', { name: '下一题' })
+    expect(screen.getByText('20%')).toBeInTheDocument()
+
+    await user.click(screen.getByRole('button', { name: '下一题' }))
+    expect(await screen.findByText('第 2 / 5 题')).toBeInTheDocument()
+    expect(screen.getByText('—')).toBeInTheDocument()
+    expect(screen.queryByText('20%')).not.toBeInTheDocument()
+
+    const secondInput = await screen.findByRole('textbox')
+    await user.type(secondInput, '第二题答案')
+    await user.click(screen.getByRole('button', { name: '提交答案' }))
+
+    await waitFor(() => expect(api.submitAnswer).toHaveBeenCalledTimes(2))
+    expect(screen.getByText('—')).toBeInTheDocument()
+    expect(screen.queryByText('20%')).not.toBeInTheDocument()
+  })
+
   it('uses independent text for evidence tracing and only renders feedback/source after submit', async () => {
     const user = userEvent.setup()
     vi.mocked(api.getQuestions).mockResolvedValue({
