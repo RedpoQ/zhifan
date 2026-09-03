@@ -183,6 +183,42 @@ function renderSwitchablePracticeWorkbench() {
   )
 }
 
+function PracticeReviewTaskSwitcher() {
+  const navigate = useNavigate()
+  return (
+    <>
+      <button
+        type="button"
+        onClick={() => navigate('/study/doc-1?reviewTaskId=review-1', { state: { unitId: unit.id } })}
+      >
+        进入复习任务
+      </button>
+      <button
+        type="button"
+        onClick={() => navigate('/study/doc-1', { state: { unitId: unit.id } })}
+      >
+        返回练习
+      </button>
+    </>
+  )
+}
+
+function renderPracticeReviewSwitchWorkbench() {
+  return render(
+    <MemoryRouter initialEntries={[{
+      pathname: '/study/doc-1',
+      state: { unitId: unit.id },
+    }]}>
+      <Routes>
+        <Route
+          path="/study/:documentId"
+          element={<><StudyWorkbenchPage /><PracticeReviewTaskSwitcher /></>}
+        />
+      </Routes>
+    </MemoryRouter>,
+  )
+}
+
 function practiceQuestionsForUnit(
   targetUnit: LearningUnitResponse,
   count: number,
@@ -1098,6 +1134,91 @@ describe('Practice safe-read view', () => {
 
     expect(screen.queryByText('Question A 旧题反馈')).not.toBeInTheDocument()
     expect(screen.queryByText('Question A 旧薄弱点')).not.toBeInTheDocument()
+  })
+
+  it('resets practice state when returning from review with a pending next-question request', async () => {
+    const user = userEvent.setup()
+    const questions = practiceQuestions(5)
+    let resolveOldNext!: (result: NextPracticeQuestionResponse) => void
+    const oldNext = new Promise<NextPracticeQuestionResponse>((resolve) => {
+      resolveOldNext = resolve
+    })
+    let nextCalls = 0
+    vi.mocked(api.getQuestions).mockResolvedValue({
+      learningUnitId: unit.id,
+      questions,
+      total: questions.length,
+    })
+    vi.mocked(api.getNextPracticeQuestion).mockImplementation((learningUnitId) => {
+      nextCalls += 1
+      if (nextCalls === 2) return oldNext
+      return Promise.resolve({
+        learningUnitId,
+        question: questions[0],
+        selectionReason: 'unseen',
+        answeredCount: 0,
+        total: questions.length,
+      })
+    })
+    vi.mocked(api.submitAnswer).mockResolvedValueOnce({
+      attemptId: 'attempt-before-review',
+      result: 'wrong',
+      missingPoints: ['回看前的旧题遗漏'],
+      errorReason: '回看前的旧题错误',
+      weaknessItemId: null,
+      evaluation: {},
+      explanation: '回看前的旧题反馈',
+      sourceRefs: [],
+    })
+
+    renderPracticeReviewSwitchWorkbench()
+
+    const input = await screen.findByRole('textbox')
+    await user.type(input, '回看前的旧题答案')
+    await user.click(screen.getByRole('button', { name: '提交答案' }))
+    expect(await screen.findByText('回看前的旧题反馈')).toBeInTheDocument()
+
+    const nextButton = screen.getByRole('button', { name: '下一题' })
+    await user.click(nextButton)
+    await waitFor(() => expect(api.getNextPracticeQuestion).toHaveBeenCalledTimes(2))
+    expect(nextButton).toBeDisabled()
+    expect(screen.getByRole('button', { name: '重新作答' })).toBeDisabled()
+
+    await user.click(screen.getByRole('button', { name: '进入复习任务' }))
+    expect(await screen.findByText('复习任务 · 回看学习单元')).toBeInTheDocument()
+
+    await user.click(screen.getByRole('button', { name: '返回练习' }))
+    const restoredInput = await screen.findByRole('textbox')
+    await waitFor(() => expect(api.getNextPracticeQuestion).toHaveBeenCalledTimes(3))
+
+    expect(await screen.findByText('学习单元 01 · 核心概念第 1 题。')).toBeInTheDocument()
+    expect(restoredInput).toBeEnabled()
+    expect(screen.getByRole('button', { name: '提交答案' })).toBeDisabled()
+    await user.type(restoredInput, '回到练习后的新答案')
+    expect(screen.getByRole('button', { name: '提交答案' })).toBeEnabled()
+    expect(screen.getByRole('button', { name: '下一题' })).toBeDisabled()
+    expect(screen.getByText('0%')).toBeInTheDocument()
+    expect(screen.getByRole('progressbar', { name: '本轮完成进度' })).toHaveAttribute(
+      'aria-valuenow',
+      '0',
+    )
+    expect(screen.queryByText('回看前的旧题反馈')).not.toBeInTheDocument()
+    expect(screen.queryByText('回看前的旧题遗漏')).not.toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: '重新作答' })).not.toBeInTheDocument()
+
+    await act(async () => {
+      resolveOldNext({
+        learningUnitId: unit.id,
+        question: questions[4],
+        selectionReason: 'completed_review',
+        answeredCount: questions.length,
+        total: questions.length,
+      })
+    })
+
+    expect(screen.getByText('学习单元 01 · 核心概念第 1 题。')).toBeInTheDocument()
+    expect(screen.getByText('0%')).toBeInTheDocument()
+    expect(screen.queryByText('100%')).not.toBeInTheDocument()
   })
 
   it('clears weakness queue confirmation when switching learning units', async () => {

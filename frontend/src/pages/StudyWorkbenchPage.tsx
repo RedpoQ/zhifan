@@ -344,13 +344,13 @@ export function StudyWorkbenchPage() {
     submitRequestIdRef.current += 1
     nextRequestIdRef.current += 1
     nextQuestionInFlightRef.current = false
-    if (!resolvedActiveUnitId || reviewTaskId) return
 
     let cancelled = false
 
     async function loadQuestions() {
+      setNextQuestionLoading(false)
       setSubmitLoading(false)
-      setQuestionLoading(true)
+      setQuestionLoading(false)
       setQuestionError(null)
       setQuestions([])
       setQuestionIndex(0)
@@ -366,6 +366,9 @@ export function StudyWorkbenchPage() {
       setShowHint(false)
       setWasSkipped(false)
       setWeaknessQueued(false)
+      if (!resolvedActiveUnitId || reviewTaskId) return
+
+      setQuestionLoading(true)
       try {
         let data = await getQuestions(resolvedActiveUnitId)
         if (cancelled) return
