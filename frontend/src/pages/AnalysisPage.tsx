@@ -134,7 +134,7 @@ function getDisplayTitle(unit: LearningUnitResponse, index: number): string {
   const candidates = [
     extractTitleSuffix(unit.title),
     !looksGenericTitle(rawTitle) && isUsefulTitleCandidate(rawTitle) ? rawTitle : '',
-    ...(unit.keyPoints ?? []).filter(isUsefulTitleCandidate),
+    ...effectiveKeyPoints(unit).filter(isUsefulTitleCandidate),
     ...splitSentences(unit.summary).filter(isUsefulTitleCandidate),
     ...splitSentences(unit.sourceRefs?.[0]?.excerpt ?? '').filter(isUsefulTitleCandidate),
   ]
@@ -148,8 +148,7 @@ function getDisplayTitle(unit: LearningUnitResponse, index: number): string {
 function getDisplaySummary(unit: LearningUnitResponse): string {
   const candidates = [
     ...splitSentences(unit.summary).filter(isUsefulTitleCandidate),
-    ...(unit.keyPoints ?? []).filter(isUsefulTitleCandidate),
-    ...(unit.difficulties ?? []).filter(isUsefulTitleCandidate),
+    ...effectiveKeyPoints(unit).filter(isUsefulTitleCandidate),
     ...splitSentences(unit.sourceRefs?.[0]?.excerpt ?? '').filter(isUsefulTitleCandidate),
   ]
 
@@ -182,65 +181,59 @@ function sourceExcerpt(unit: LearningUnitResponse): string {
   return excerpt.length > 120 ? `${excerpt.slice(0, 120)}...` : excerpt
 }
 
-function conceptChipText(concept: string): string {
-  const clean = cleanDisplayText(concept)
+const EMPTY_KEY_POINT_TEXT = '暂无核心要点'
+
+function normalizeKeyPointText(keyPoint: string): string {
+  return keyPoint.replace(/\s+/g, ' ').trim()
+}
+
+function effectiveKeyPoints(unit: LearningUnitResponse): string[] {
+  return (unit.keyPoints ?? [])
+    .map(normalizeKeyPointText)
+    .filter((keyPoint) => keyPoint && keyPoint !== EMPTY_KEY_POINT_TEXT)
+}
+
+function keyPointChipText(keyPoint: string): string {
+  const clean = normalizeKeyPointText(keyPoint)
   if (clean.length <= 14) return clean
   return `${clean.slice(0, 14)}...`
 }
 
-function conceptPreviewCandidates(item: DisplayUnit): string[] {
-  const candidates = [
-    ...(item.unit.keyPoints ?? []).filter(isUsefulTitleCandidate),
-    item.displayTitle,
-    ...splitSentences(item.displaySummary).filter(isUsefulTitleCandidate),
-    ...(item.unit.difficulties ?? []).filter(isUsefulTitleCandidate),
-  ]
-
-  const seen = new Set<string>()
-  return candidates
-    .map(conceptChipText)
-    .filter((concept) => {
-      if (!concept || seen.has(concept)) return false
-      seen.add(concept)
-      return true
-    })
-}
-
-function ConceptChips({
-  concepts,
+function KeyPointChips({
+  keyPoints,
   totalCount,
   limit = 2,
   compact = false,
 }: {
-  concepts?: string[]
+  keyPoints?: string[]
   totalCount?: number
   limit?: number
   compact?: boolean
 }) {
-  const usefulConcepts = (concepts ?? [])
-    .map(conceptChipText)
+  const usefulKeyPoints = (keyPoints ?? [])
+    .map(keyPointChipText)
     .filter(Boolean)
-  const visibleConcepts = usefulConcepts.slice(0, limit)
-  const hiddenCount = Math.max((totalCount ?? usefulConcepts.length) - visibleConcepts.length, 0)
+  const visibleKeyPoints = usefulKeyPoints.slice(0, limit)
+  const hiddenCount = Math.max((totalCount ?? usefulKeyPoints.length) - visibleKeyPoints.length, 0)
 
-  if (visibleConcepts.length === 0) {
+  if (visibleKeyPoints.length === 0) {
     return compact ? null : (
-      <span className="text-xs text-[var(--secondary)]">暂无核心概念</span>
+      <span className="text-xs text-[var(--secondary)]">暂无核心要点</span>
     )
   }
 
   return (
     <div className="flex min-w-0 flex-wrap items-center gap-1.5">
-      {visibleConcepts.map((concept, conceptIndex) => (
+      {visibleKeyPoints.map((keyPoint, keyPointIndex) => (
         <span
-          key={`${concept}-${conceptIndex}`}
+          key={`${keyPoint}-${keyPointIndex}`}
           className={[
             'max-w-[10rem] truncate rounded-md border border-slate-200 bg-slate-50 text-slate-600',
             compact ? 'px-1.5 py-0.5 text-[11px]' : 'px-2 py-1 text-xs',
           ].join(' ')}
-          title={concept}
+          title={keyPoint}
         >
-          {concept}
+          {keyPoint}
         </span>
       ))}
       {hiddenCount > 0 && (
@@ -399,8 +392,8 @@ export function AnalysisPage() {
   const selectedUnitIndex = selectedDisplayUnit
     ? displayUnits.findIndex((item) => item.unit.id === selectedDisplayUnit.unit.id)
     : -1
-  const totalConcepts = useMemo(
-    () => units.reduce((sum, unit) => sum + (unit.keyPoints?.length ?? 0), 0),
+  const totalKeyPoints = useMemo(
+    () => units.reduce((sum, unit) => sum + effectiveKeyPoints(unit).length, 0),
     [units],
   )
   const activeWeaknessCount = useMemo(
@@ -528,7 +521,7 @@ export function AnalysisPage() {
 
           <div className="flex flex-wrap gap-2">
             <Metric value={units.length} label="学习单元" />
-            <Metric value={totalConcepts} label="核心概念" />
+            <Metric value={totalKeyPoints} label="核心要点" />
             <Metric
               value={weaknessReadState === 'ready' ? activeWeaknessCount : '—'}
               label="待复习点"
@@ -548,7 +541,7 @@ export function AnalysisPage() {
             <div className="mb-4 flex flex-col gap-2 sm:flex-row sm:items-end sm:justify-between">
               <div>
                 <p className="text-sm font-semibold text-[var(--secondary)]">
-                  {units.length} 个学习单元 · {totalConcepts} 个核心概念
+                  {units.length} 个学习单元 · {totalKeyPoints} 个核心要点
                 </p>
                 <h3 className="mt-1 text-2xl font-semibold text-[var(--on-surface)]">
                   学习单元路径
@@ -700,11 +693,11 @@ function PathUnitRow({
           </span>
           <span className="inline-flex shrink-0 items-center gap-1">
             <Layers className="h-3.5 w-3.5 text-slate-300" />
-            {item.unit.keyPoints?.length ?? 0} 个概念
+            {effectiveKeyPoints(item.unit).length} 个要点
           </span>
-          <ConceptChips
-            concepts={conceptPreviewCandidates(item)}
-            totalCount={item.unit.keyPoints?.length ?? 0}
+          <KeyPointChips
+            keyPoints={effectiveKeyPoints(item.unit)}
+            totalCount={effectiveKeyPoints(item.unit).length}
             compact
           />
           {item.activeWeaknessCount > 0 && (
@@ -778,11 +771,11 @@ function DetailPanel({
           <section>
             <h4 className="mb-2 flex items-center gap-2 text-sm font-semibold text-[var(--on-surface)]">
               <ListChecks className="h-4 w-4 text-[var(--primary)]" />
-              核心概念
+              核心要点
             </h4>
-            <ConceptChips
-              concepts={conceptPreviewCandidates(item)}
-              totalCount={item.unit.keyPoints?.length ?? 0}
+            <KeyPointChips
+              keyPoints={effectiveKeyPoints(item.unit)}
+              totalCount={effectiveKeyPoints(item.unit).length}
               limit={8}
             />
           </section>
@@ -790,7 +783,7 @@ function DetailPanel({
           <section className="rounded-lg border border-[var(--border-soft)] bg-[var(--surface-container-low)] p-3">
             <details>
               <summary className="cursor-pointer text-sm font-semibold text-[var(--on-surface)]">
-                重难点摘要
+                补充提示
               </summary>
               <div className="mt-3 space-y-2 text-sm text-[var(--on-surface-variant)]">
                 {item.unit.difficulties?.length > 0 ? (
@@ -798,7 +791,7 @@ function DetailPanel({
                     <p key={`${difficulty}-${difficultyIndex}`}>· {difficulty}</p>
                   ))
                 ) : (
-                  <p>暂无重难点记录</p>
+                  <p>暂无补充提示</p>
                 )}
               </div>
             </details>
