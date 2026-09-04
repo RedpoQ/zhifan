@@ -1,0 +1,164 @@
+import { render, screen, within } from '@testing-library/react'
+import { MemoryRouter, Route, Routes } from 'react-router-dom'
+import { beforeEach, describe, expect, it, vi } from 'vitest'
+
+import * as api from '@/lib/api'
+import type { DocumentDetailResponse, LearningUnitResponse } from '@/lib/api-types'
+import { AnalysisPage } from '@/pages/AnalysisPage'
+
+vi.mock('@/lib/api', () => ({
+  generateLearningUnits: vi.fn(),
+  getDocumentById: vi.fn(),
+  getLearningUnits: vi.fn(),
+  getWeaknessItems: vi.fn(),
+  reprocessDocument: vi.fn(),
+}))
+
+const documentFixture: DocumentDetailResponse = {
+  id: 'doc-1',
+  title: '测试资料',
+  fileName: 'test.pdf',
+  pageCount: 1,
+  chunkCount: 1,
+  status: 'ready',
+  createdAt: '2026-09-04T00:00:00Z',
+}
+
+function learningUnit(overrides: Partial<LearningUnitResponse> = {}): LearningUnitResponse {
+  return {
+    id: 'lu-1',
+    documentId: documentFixture.id,
+    title: '主题一',
+    summary: '这是当前学习单元的摘要。',
+    keyPoints: ['要点一', '要点二'],
+    difficulties: ['规则生成的补充句子'],
+    sourceRefs: [{ page: 1, excerpt: '原文依据内容', chunkId: 'chunk-1' }],
+    status: 'active',
+    ...overrides,
+  }
+}
+
+function renderLearningMap(unit: LearningUnitResponse, weaknessUnavailable = false) {
+  vi.mocked(api.getDocumentById).mockResolvedValue(documentFixture)
+  vi.mocked(api.getLearningUnits).mockResolvedValue({
+    documentId: documentFixture.id,
+    units: [unit],
+    total: 1,
+  })
+
+  if (weaknessUnavailable) {
+    vi.mocked(api.getWeaknessItems).mockRejectedValue(new Error('weakness data unavailable'))
+  } else {
+    vi.mocked(api.getWeaknessItems).mockResolvedValue({
+      documentId: documentFixture.id,
+      items: [],
+      total: 0,
+    })
+  }
+
+  return render(
+    <MemoryRouter initialEntries={['/analysis/doc-1']}>
+      <Routes>
+        <Route path="/analysis/:documentId" element={<AnalysisPage />} />
+      </Routes>
+    </MemoryRouter>,
+  )
+}
+
+beforeEach(() => {
+  vi.clearAllMocks()
+})
+
+describe('Learning Map content truthfulness', () => {
+  it('keeps unavailable weakness data unknown instead of showing zero or an empty state', async () => {
+    renderLearningMap(learningUnit(), true)
+
+    expect(await screen.findAllByText('待复习数据暂不可用')).not.toHaveLength(0)
+    expect(screen.getByText('—')).toBeInTheDocument()
+    expect(screen.queryByText('0 个待复习点')).not.toBeInTheDocument()
+    expect(screen.queryByText('暂无易错点记录')).not.toBeInTheDocument()
+  })
+
+  it('shows explicit empty states for successful empty persisted content', async () => {
+    renderLearningMap(learningUnit({
+      title: '只用于标题的内容',
+      summary: '只用于摘要的内容',
+      keyPoints: [],
+      difficulties: [],
+    }))
+
+    expect(await screen.findByText('1 个学习单元 · 0 个核心要点')).toBeInTheDocument()
+    expect(screen.getByText('0 个要点')).toBeInTheDocument()
+    expect(screen.getByText('暂无补充提示')).toBeInTheDocument()
+    expect(screen.getByText('暂无易错点记录')).toBeInTheDocument()
+
+    const weaknessMetric = screen.getByText('待复习点').parentElement
+    expect(weaknessMetric).not.toBeNull()
+    expect(within(weaknessMetric as HTMLElement).getByText('0')).toBeInTheDocument()
+
+    const keyPointSection = screen.getByRole('heading', { name: '核心要点' }).closest('section')
+    expect(keyPointSection).not.toBeNull()
+    expect(within(keyPointSection as HTMLElement).getByText('暂无核心要点')).toBeInTheDocument()
+    expect(within(keyPointSection as HTMLElement).queryByText('只用于标题的内容')).not.toBeInTheDocument()
+    expect(within(keyPointSection as HTMLElement).queryByText('只用于摘要的内容')).not.toBeInTheDocument()
+  })
+
+  it('treats the persisted empty key-point sentinel as no key-point data', async () => {
+    renderLearningMap(learningUnit({
+      title: '主题二',
+      keyPoints: ['暂无核心要点'],
+      difficulties: ['仅来自 difficulties 的启发式句子'],
+    }))
+
+    expect(await screen.findByText('1 个学习单元 · 0 个核心要点')).toBeInTheDocument()
+    expect(screen.getByText('0 个要点')).toBeInTheDocument()
+    expect(screen.queryByTitle('暂无核心要点')).not.toBeInTheDocument()
+
+    const keyPointSection = screen.getByRole('heading', { name: '核心要点' }).closest('section')
+    expect(keyPointSection).not.toBeNull()
+    expect(within(keyPointSection as HTMLElement).getByText('暂无核心要点')).toBeInTheDocument()
+    expect(
+      within(keyPointSection as HTMLElement).queryByText('仅来自 difficulties 的启发式句子'),
+    ).not.toBeInTheDocument()
+
+    expect(screen.getByText('补充提示')).toBeInTheDocument()
+    expect(screen.getByText(/仅来自 difficulties 的启发式句子/)).toBeInTheDocument()
+    expect(screen.queryByText('核心概念')).not.toBeInTheDocument()
+    expect(screen.queryByText('重难点摘要')).not.toBeInTheDocument()
+    expect(screen.queryByText('暂无重难点记录')).not.toBeInTheDocument()
+  })
+
+  it('renders persisted key points and heuristic difficulties under truthful labels', async () => {
+    const longKeyPoint = '这是一个超过展示长度的持久化要点文本'
+
+    renderLearningMap(learningUnit({
+      title: '真实主题',
+      summary: '真实摘要',
+      keyPoints: ['  保留   的短要点  ', '第二个持久化要点', longKeyPoint],
+      difficulties: ['仅显示在补充提示中的启发式句子'],
+    }))
+
+    expect(await screen.findByText('1 个学习单元 · 3 个核心要点')).toBeInTheDocument()
+    expect(screen.getByText('3 个要点')).toBeInTheDocument()
+    expect(screen.getAllByText('保留 的短要点').length).toBeGreaterThan(0)
+    expect(screen.getAllByText('第二个持久化要点').length).toBeGreaterThan(0)
+    expect(screen.getByTitle(`${longKeyPoint.slice(0, 14)}...`)).toBeInTheDocument()
+
+    const keyPointSection = screen.getByRole('heading', { name: '核心要点' }).closest('section')
+    expect(keyPointSection).not.toBeNull()
+    expect(
+      within(keyPointSection as HTMLElement).queryByText('仅显示在补充提示中的启发式句子'),
+    ).not.toBeInTheDocument()
+
+    const supplementDetails = screen.getByText('补充提示').closest('details')
+    expect(supplementDetails).not.toBeNull()
+    expect(
+      within(supplementDetails as HTMLElement).getByText('· 仅显示在补充提示中的启发式句子'),
+    ).toBeInTheDocument()
+
+    expect(screen.queryByText('核心概念')).not.toBeInTheDocument()
+    expect(screen.queryByText(/个核心概念/)).not.toBeInTheDocument()
+    expect(screen.queryByText(/个概念$/)).not.toBeInTheDocument()
+    expect(screen.queryByText('重难点摘要')).not.toBeInTheDocument()
+  })
+})
