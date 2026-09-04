@@ -149,7 +149,6 @@ function getDisplaySummary(unit: LearningUnitResponse): string {
   const candidates = [
     ...splitSentences(unit.summary).filter(isUsefulTitleCandidate),
     ...(unit.keyPoints ?? []).filter(isUsefulTitleCandidate),
-    ...(unit.difficulties ?? []).filter(isUsefulTitleCandidate),
     ...splitSentences(unit.sourceRefs?.[0]?.excerpt ?? '').filter(isUsefulTitleCandidate),
   ]
 

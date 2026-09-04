@@ -161,4 +161,30 @@ describe('Learning Map content truthfulness', () => {
     expect(screen.queryByText(/个概念$/)).not.toBeInTheDocument()
     expect(screen.queryByText('重难点摘要')).not.toBeInTheDocument()
   })
+
+  it('does not promote a heuristic difficulty to the learning-unit summary', async () => {
+    renderLearningMap(learningUnit({
+      title: '数据结构基础',
+      summary: '',
+      keyPoints: [],
+      difficulties: ['启发式困难候选句子足够长但不是正式摘要'],
+      sourceRefs: [{
+        page: 1,
+        excerpt: '来自原文且可追溯的摘要回退内容',
+        chunkId: 'chunk-1',
+      }],
+    }))
+
+    const rowHeading = (await screen.findAllByRole('heading', { name: '数据结构基础' }))
+      .find((heading) => heading.closest('article'))
+    expect(rowHeading).toBeDefined()
+    const row = rowHeading?.closest('article')
+    expect(row).not.toBeNull()
+    expect(
+      within(row as HTMLElement).getByText('来自原文且可追溯的摘要回退内容'),
+    ).toBeInTheDocument()
+    expect(
+      within(row as HTMLElement).queryByText('启发式困难候选句子足够长但不是正式摘要'),
+    ).not.toBeInTheDocument()
+  })
 })
