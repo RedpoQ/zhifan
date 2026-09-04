@@ -104,15 +104,27 @@ describe('Learning Map content truthfulness', () => {
   })
 
   it('treats the persisted empty key-point sentinel as no key-point data', async () => {
+    const sourceFallback = '哨兵场景使用可追溯原文内容'
+
     renderLearningMap(learningUnit({
-      title: '主题二',
+      title: '学习单元 1 · ',
+      summary: '',
       keyPoints: ['暂无核心要点'],
       difficulties: ['仅来自 difficulties 的启发式句子'],
+      sourceRefs: [{ page: 1, excerpt: sourceFallback, chunkId: 'chunk-1' }],
     }))
 
     expect(await screen.findByText('1 个学习单元 · 0 个核心要点')).toBeInTheDocument()
     expect(screen.getByText('0 个要点')).toBeInTheDocument()
     expect(screen.queryByTitle('暂无核心要点')).not.toBeInTheDocument()
+
+    const rowHeading = (await screen.findAllByRole('heading', { name: sourceFallback }))
+      .find((heading) => heading.closest('article'))
+    expect(rowHeading).toBeDefined()
+    const row = rowHeading?.closest('article')
+    expect(row).not.toBeNull()
+    expect(within(row as HTMLElement).getAllByText(sourceFallback).length).toBeGreaterThan(0)
+    expect(within(row as HTMLElement).queryByText('暂无核心要点')).not.toBeInTheDocument()
 
     const keyPointSection = screen.getByRole('heading', { name: '核心要点' }).closest('section')
     expect(keyPointSection).not.toBeNull()

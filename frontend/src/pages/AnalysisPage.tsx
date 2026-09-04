@@ -134,7 +134,7 @@ function getDisplayTitle(unit: LearningUnitResponse, index: number): string {
   const candidates = [
     extractTitleSuffix(unit.title),
     !looksGenericTitle(rawTitle) && isUsefulTitleCandidate(rawTitle) ? rawTitle : '',
-    ...(unit.keyPoints ?? []).filter(isUsefulTitleCandidate),
+    ...effectiveKeyPoints(unit).filter(isUsefulTitleCandidate),
     ...splitSentences(unit.summary).filter(isUsefulTitleCandidate),
     ...splitSentences(unit.sourceRefs?.[0]?.excerpt ?? '').filter(isUsefulTitleCandidate),
   ]
@@ -148,7 +148,7 @@ function getDisplayTitle(unit: LearningUnitResponse, index: number): string {
 function getDisplaySummary(unit: LearningUnitResponse): string {
   const candidates = [
     ...splitSentences(unit.summary).filter(isUsefulTitleCandidate),
-    ...(unit.keyPoints ?? []).filter(isUsefulTitleCandidate),
+    ...effectiveKeyPoints(unit).filter(isUsefulTitleCandidate),
     ...splitSentences(unit.sourceRefs?.[0]?.excerpt ?? '').filter(isUsefulTitleCandidate),
   ]
 
