@@ -1,28 +1,21 @@
 @AGENTS.md
 
-# Claude Code Specific Instructions
+# Claude Code Compatibility
 
-## 1. Read Order
+`AGENTS.md` is the repository-wide instruction entry point. This file only adds Claude Code-specific compatibility guidance and must not duplicate repository governance.
 
-- 先阅读 `AGENTS.md`
-- 再阅读 `docs/HANDOFF.md`
-- 需要前端任务时阅读 `docs/FRONTEND_SPEC.md` 和 `docs/DESIGN.md`
-- 需要产品判断时阅读 `docs/PRD.md` 和 `docs/DECISIONS.md`
-- 需要开发计划时阅读 `docs/DEV_PLAN.md`
+## Read order
 
-Claude Code 必须先遵守 `AGENTS.md`，再按当前任务补读相关文档。
+1. Read `AGENTS.md`.
+2. Read only the canonical documents relevant to the current task.
+3. For frontend work, consult `docs/FRONTEND_SPEC.md` and `docs/DESIGN.md` when they are relevant.
+4. For product decisions, consult `docs/PRD.md` and `docs/DECISIONS.md`.
+5. For development workflow and validation, consult `docs/DEVELOPMENT_LOOP.md` and `docs/TEST_GATE.md`.
 
-## 2. Working Rules
+## Working rules
 
-- 开始工作前先确认当前路径是 `D:\zhifan`
-- 开始工作前先执行 `Get-Location` 和 `git status`
-- 每次修改后必须更新 `docs/AI_WORKLOG.md`
-- 如果是 Claude Code 修改，`AI_WORKLOG` 中 `Executor` 写 `claude`
-- 如果是 mimo 修改，`AI_WORKLOG` 中 `Executor` 写 `mimo`
-- 如果是 Codex 修改，`AI_WORKLOG` 中 `Executor` 写 `codex`
-
-## 3. Scope Control
-
-- 不要重复抄写 `AGENTS.md` 的全部内容
-- 只读取完成当前任务所需的文件
-- 如果任务超出当前阶段边界，先指出冲突，再决定是否实施
+- Do not assume a machine-specific absolute repository path.
+- Before writing, confirm the current repository/worktree, branch, `git status -sb`, and `HEAD` as required by `AGENTS.md`.
+- Do not redirect work to another worktree or directory merely because it was used historically.
+- Do not maintain `docs/AI_WORKLOG.md` as a mandatory per-change task log. Git commits, pull requests, test output, and task reports are the primary execution evidence.
+- Keep Claude-specific instructions here minimal. Stable repository rules belong in `AGENTS.md`; detailed domain rules belong in their canonical documents.
