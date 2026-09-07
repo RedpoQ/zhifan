@@ -27,6 +27,8 @@ Read only the documents needed for the current task.
 | Current development phase and ordering | `docs/ACTIVE_DEVELOPMENT_ROADMAP.md` |
 | Development workflow | `docs/DEVELOPMENT_LOOP.md` |
 | Validation and test requirements | `docs/TEST_GATE.md` |
+| Branch, worktree, merge, archive, and cleanup conventions | `docs/GIT_WORKFLOW.md` |
+| Lightweight Solo + Codex task entry point | `docs/CODEX_DEVELOPMENT_WORKFLOW.md` |
 
 When documents and implementation disagree, distinguish goals from facts. Reproducible implementation, persisted data, and current test results define implementation truth. Product intent comes from the product documents above. Do not describe planned work as implemented behavior.
 
@@ -94,9 +96,11 @@ Use the workflow in `docs/DEVELOPMENT_LOOP.md`.
 ## Git safety
 
 - Work on a task branch unless the user explicitly authorizes another workflow.
+- Keep the canonical `main` worktree clean and synchronized. Normally use one active feature worktree and, only when useful, one temporary review or diagnosis worktree; see `docs/GIT_WORKFLOW.md`.
 - Prefer pull requests for code and governance changes.
 - The normal merge strategy is a regular merge commit.
 - Do not use `reset`, `clean`, `stash`, `rebase`, `commit --amend`, force push, or other history-rewriting/destructive operations unless the current task explicitly authorizes them.
+- Before destructive branch, worktree, or history operations, verify the exact target and current state, preserve valuable work when needed, and stop when the evidence is uncertain.
 - Do not merge, publish, or start a new product phase automatically when the user has reserved that decision.
 
 ## Repository hygiene
