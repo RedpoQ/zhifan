@@ -1,135 +1,188 @@
-# TEST_GATE
+# TEST GATE
 
-## 目的
+## Purpose
 
-定义当前阶段的最小测试门槛与何时必须阻断继续开发。
+Choose validation from the actual change surface and risk. This file defines reusable test gates; feature-specific historical acceptance checklists do not belong here.
 
-## v0.1-alpha 公开测试发布门禁
+General order:
 
-发布前必须执行：
+```text
+targeted checks
+→ affected regression
+→ full checks when shared behavior, persistence, contracts, desktop packaging, or release scope justify them
+```
+
+Always report the commands actually run and their results. A required check that cannot run is `BLOCKED`, not `PASS`.
+
+## Baseline hygiene
+
+Before validating a change, inspect:
 
 ```powershell
-Get-Location
 git status -sb
+git diff --check
+```
 
-cd D:\zhifan\backend
-.\.venv\Scripts\python.exe -m pytest
+Use `rg` for repository search and audit work. Respect normal `.gitignore` filtering unless ignored files are explicitly relevant.
 
-cd D:\zhifan\frontend
-npm run lint
-npm run build
-npm run tauri build -- --no-bundle
+## Documentation-only changes
 
-cd D:\zhifan
+Trigger: only documentation or comments changed and no executable behavior, configuration, dependency, or release metadata changed.
+
+Minimum:
+
+```powershell
+git diff --check
 git diff --stat
-git ls-files frontend/src-tauri/target frontend/src-tauri/gen
 ```
 
-安全审计必须执行：
+Review changed documentation for:
+
+- claims that contradict current implementation;
+- stale source-of-truth links;
+- machine-specific paths or private information;
+- planned features described as implemented.
+
+No application build is required unless the documentation change also modifies generated/configured behavior.
+
+## Backend changes
+
+Trigger: backend application code, backend tests, persistence logic, API contracts, or backend dependency metadata changed.
+
+Start with the narrowest relevant test selection, for example:
 
 ```powershell
-git ls-files | findstr /i "env key secret token log cache target gen xwin"
-git grep -n -i -E "api_key|apikey|secret|token|sk-|password|authorization|bearer" -- .
+cd backend
+python -m pytest tests/<relevant-test-file>.py
 ```
 
-阻断条件：
-
-- 真实 API Key、token、secret、password 被提交
-- `.env`、日志、缓存、构建产物被提交
-- `frontend/src-tauri/target/**` 被提交
-- `frontend/src-tauri/gen/**` 被提交
-- `.xwin-cache` 被提交
-- Tauri Desktop 构建版依赖 5173
-- Tauri Desktop 默认打开外部浏览器
-- Tauri Desktop 强制 kill 未知 8010 进程
-- README / Release Note 把未完成能力写成已完成
-
-## 文档更新阶段
-
-仅修改文档时，最小门槛：
-
-- `Get-Location`
-- `git status`
-- 确认未误改业务代码
-
-## 前端改动阶段
-
-触发条件：
-
-- 修改 `frontend/src`
-
-最小门槛：
-
-```powershell
-cd frontend
-npm install
-npm test
-npm run lint
-npm run build
-```
-
-阻断条件：
-
-- `npm run build` 失败
-- `npm test` 或 `npm run lint` 失败
-- 路由与 `documentId` 上下文恢复失效
-- UI 出现英文导航或 demo document 回退
-
-## 后端改动阶段
-
-触发条件：
-
-- 修改 `backend/app`
-
-最小门槛：
+Run the full backend suite when the change affects shared application behavior, persistence, migrations/upgrades, core learning-state transitions, shared API contracts, or multiple backend areas:
 
 ```powershell
 cd backend
 python -m pytest
 ```
 
-阻断条件：
+Blocking conditions include confirmed regressions in persisted-data integrity, API contract behavior, source traceability, or the learning loop objects affected by the change.
 
-- metadata API 失效
-- `LearningUnit` / `Question` / `AnswerAttempt` / `WeaknessItem` 闭环中断
-- `source_refs` 丢失 `chunkId` / `page` / `excerpt`
+## Frontend changes
 
-## 跨阶段通用阻断条件
+Trigger: `frontend/src/**`, frontend tests, frontend configuration, or frontend dependency metadata changed.
 
-- 把未完成能力写成已完成
-- 引入 OCR
-- 引入多文档主路径
-- 引入向量检索作为当前默认方案
-- 引入 RAG-Anything / turbovec / MinerU / Docling
-- 引入与当前目标无关的重依赖
+Start with relevant Vitest coverage where a narrow test target exists. For normal frontend behavior changes, run:
 
-## ReviewTask E2 改动阶段
+```powershell
+cd frontend
+npm test
+npm run lint
+npm run build
+```
 
-触发条件：修改复习后再次验证、ReviewTask 状态、AnswerAttempt 关联或验证 UI。
+Do not run `npm install` on every frontend task.
 
-除前后端完整门禁外，必须定向验证：
+Use dependency installation only when needed:
 
-- 旧 E1 数据库幂等升级，`awaiting_validation` 不被误改为 `validated`；
-- 正确与错误验证都创建新 AnswerAttempt，且能追溯到 ReviewTask；
-- AnswerAttempt、验证历史、WeaknessItem 与 ReviewTask 在同一事务提交或回滚；
-- 相同幂等键重放不增加 Attempt/次数，不同输入复用 key 返回冲突；
-- 已完成验证请求的旧幂等键重放不能逆转当前任务；`validated` 后出现新的普通失败 Attempt 时必须重开为 `pending`；
-- 列表、生成、下一题与验证题读取均只返回 learner-safe Question 字段；从 ReviewTask 的 `questionId` / `learningUnitId` 绕到普通读取也不能获得敏感字段；
-- 列表、生成、下一题与验证题只在 Learner Text Contract 成立时返回 `interactionMode: text` 和空 `options`；可见题干必须保留同一持久化 Question 的题目级语义，不能改写为 LearningUnit 通用题干。新规则 judgment 必须包含完整可判断命题并要求输入 `正确` 或 `错误`；名词短语、标题、残句、虚构 fallback、历史损坏题或依赖隐藏选项的题目必须 `409 QUESTION_TEXT_CONTRACT_UNAVAILABLE` fail closed，不得创建 Attempt 或更新任务。当前规则生成器不得被声明为可证明中性的结构化选择题来源；普通训练和验证中的 `selectedOptionKeys`、`selectedEvidenceKeys`、`selectedChunkIds`、`judgment` 或其他结构化注入都不得判正确，空文本得到 `unknown`，独立正确文本仍可产生 Attempt 和反馈；
-- ReviewTask 的 `sourceAttemptId` 与当前 WeaknessItem `attemptId` 都必须属于该任务 `questionId`；任何跨题或缺失关联在读题和提交时都必须 `409`，且不创建 Attempt 或更新任务。前端同一答案在结果未知时重用 idempotency key，编辑答案后创建新 key；
-- 前端失败保留输入，刷新从后端恢复 `validated` 或错误后的 `pending`；
-- 前端必须验证：提交前无反馈/来源，依据追溯为文本输入，提交后才显示反馈与来源，验证模式不读取普通题目；
-- 无 API Key 可完成全流程，且未调用 LLM 或题目生成；
-- 资料重处理先清理验证关联，再按既有安全顺序清理 ReviewTask 和 AnswerAttempt。
+- `node_modules` is absent or unusable;
+- dependency metadata changed;
+- lockfile validation is part of the task;
+- the environment is intentionally clean.
 
-## 当前阶段通过标准
+Prefer `npm ci` when reproducing the committed lockfile in a clean environment.
 
-当前阶段要求：
+Blocking conditions include failing required tests/lint/build or a confirmed regression in the user flow affected by the change.
 
-1. 单个 PDF / DOCX / Markdown / PPTX 导入基础路径成立
-2. 文档上下文恢复稳定
-3. 训练闭环对象真实存在
-4. 多题型练习流可运行
-5. LLM 题目生成有规则法 fallback
-6. Desktop 可构建
-7. 文档口径与实现状态一致
+## Desktop / Tauri changes
+
+Trigger: `frontend/src-tauri/**`, Tauri configuration, Rust code, desktop startup behavior, packaging, or desktop-specific release metadata changed.
+
+Run the relevant Rust checks and desktop build required by the task. Typical validation is:
+
+```powershell
+cd frontend/src-tauri
+cargo test
+```
+
+and, when packaging/startup behavior or release readiness is affected:
+
+```powershell
+cd frontend
+npm run tauri build -- --no-bundle
+```
+
+A release-facing desktop change is blocked by a failed required Rust/Tauri check, reliance on an unintended development server, unsafe process handling, or startup behavior that contradicts the documented desktop contract.
+
+## Cross-cutting changes
+
+Trigger: a change spans frontend and backend behavior, modifies shared contracts, changes persisted state semantics, or affects a complete learning flow.
+
+Run the relevant backend and frontend gates together. Add focused integration/regression checks for the end-to-end behavior changed.
+
+For persistence or contract changes, verify both sides of the contract rather than relying only on unit tests from one layer.
+
+## Dependency changes
+
+Trigger: `package.json`, lockfiles, `pyproject.toml`, Cargo manifests/lockfiles, or equivalent dependency metadata changed.
+
+Verify:
+
+- the lockfile and manifest agree;
+- the clean/reproducible install path works when practical;
+- normal tests/builds for the affected component still pass;
+- no unrelated heavy dependency was introduced without a task-level reason.
+
+## Security and repository hygiene
+
+When the task touches configuration, release packaging, credentials handling, repository hygiene, or before a public release, inspect tracked files and changed content for accidental secrets or generated artifacts.
+
+Useful commands include:
+
+```powershell
+git ls-files | rg -i "(^|/)(\.env|.*\.log|.*cache.*|target|gen|xwin)(/|$)"
+rg -n -i "api[_-]?key|secret|token|password|authorization|bearer|sk-" -g "!*.lock"
+```
+
+Interpret matches; a text match is evidence to inspect, not automatic proof of a secret.
+
+Release is blocked by committed real credentials/access material, unintended logs/caches/build artifacts, or private machine-specific information.
+
+## Release gate
+
+Trigger: version/release metadata changes or a release candidate is being declared ready for user testing/distribution.
+
+At minimum, run the complete relevant component checks:
+
+```powershell
+cd backend
+python -m pytest
+
+cd ../frontend
+npm test
+npm run lint
+npm run build
+
+cd src-tauri
+cargo test
+```
+
+Also run the required Tauri release build from the repository's supported build path and perform:
+
+- version consistency verification;
+- repository hygiene / secret scan;
+- release-note truthfulness review;
+- desktop startup/package validation relevant to the release.
+
+A release is `BLOCKED` if any required release check cannot run or fails.
+
+## Risk escalation
+
+Broaden validation when any of the following is true:
+
+- persisted data can be created, migrated, deleted, or reinterpreted;
+- a shared API/schema/contract changes;
+- a core learning-state transition changes;
+- destructive filesystem/process behavior changes;
+- security or sensitive-data handling changes;
+- the change is release-facing;
+- a targeted test reveals a regression outside the initially assumed scope.
+
+Do not preserve old phase-specific checklists in this general gate. If a feature has durable invariants, encode them in tests and the appropriate contract/design document. Historical acceptance criteria remain available in Git history rather than accumulating indefinitely in this file.
