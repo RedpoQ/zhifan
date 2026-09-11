@@ -1,11 +1,9 @@
 """LLM question generation service.
 
-Service-level only:
-1. Build prompt from learning unit metadata
-2. Build context from provided chunks
-3. Call injected LLMClient
-4. Parse JSON defensively
-5. Return normalized candidates + status
+This module owns only the transport/envelope boundary.  The payload of each
+question is deliberately kept raw and is validated by ``question_service``
+against the current LearningUnit evidence scope before it can become a
+``GeneratedQuestion``.
 
 This module does NOT write DB rows, does NOT change API contracts,
 and does NOT replace the existing rule-based question service.
@@ -17,9 +15,6 @@ import json
 from dataclasses import dataclass
 
 from app.services.llm_client import LLMClient, LLMClientError, NotConfiguredLLMClient
-from app.services.question_types import (
-    normalize_question_type,
-)
 
 DEFAULT_MAX_QUESTIONS = 3
 
@@ -33,10 +28,15 @@ class LLMContextChunk:
 
 @dataclass(frozen=True, slots=True)
 class LLMQuestionCandidate:
-    question: str
-    answer: str
-    question_type: str
-    source_refs: list[dict]
+    """One untrusted item from the LLM response.
+
+    Keeping the item as an opaque payload is intentional.  Coercing values,
+    dropping malformed items, normalizing aliases, or filling missing
+    ``source_refs`` here would make the later trust boundary impossible to
+    audit.
+    """
+
+    payload: object
 
 
 @dataclass(frozen=True, slots=True)
@@ -44,38 +44,6 @@ class QuestionLLMResult:
     candidates: list[LLMQuestionCandidate]
     status: str  # "generated" | "no_context" | "llm_failed" | "parse_failed"
     error_message: str | None = None
-
-
-def _normalize_source_refs(
-    raw_refs: object,
-    fallback_source_refs: list[dict],
-) -> list[dict]:
-    if not isinstance(raw_refs, list):
-        return fallback_source_refs
-
-    normalized: list[dict] = []
-    for ref in raw_refs:
-        if not isinstance(ref, dict):
-            continue
-
-        chunk_id = str(ref.get("chunkId") or "").strip()
-        excerpt = str(ref.get("excerpt") or "").strip()
-        page = ref.get("page")
-
-        if not chunk_id or not excerpt:
-            continue
-        if not isinstance(page, int):
-            continue
-
-        normalized.append(
-            {
-                "page": page,
-                "excerpt": excerpt,
-                "chunkId": chunk_id,
-            }
-        )
-
-    return normalized or fallback_source_refs
 
 
 def _build_prompt(
@@ -93,21 +61,24 @@ def _build_prompt(
         f"Generate up to {max_questions} quiz questions.\n"
         "Return only valid JSON. No Markdown. No explanation.\n"
         "Top-level object: {\"questions\":[...]}\n"
-        "Each item: {\"question\":\"string\",\"answer\":\"string\","
+        "Each item: {\"question\":\"string\","
         "\"question_type\":\"concept_recall|understanding|application|judgment|single_choice|multiple_choice|evidence_tracing\","
+        "\"options\":[{\"key\":\"string\",\"text\":\"string\"}],"
+        "\"correct_answers\":[\"string\"],"
         "\"source_refs\":[{\"page\":int,\"excerpt\":\"string\",\"chunkId\":\"string\"}]}\n"
         f"Title: {learning_unit_title}\n"
         f"Summary: {learning_unit_summary}\n"
         f"Key points: {key_points_text}\n"
         f"Difficulties: {difficulties_text}\n\n"
         "IMPORTANT RULES:\n"
-        "1. Questions must be self-contained. Do NOT use pronouns like 'it', 'this', 'that' without explicit referent.\n"
-        "2. For concept_recall/understanding questions, include the specific concept name in the question.\n"
-        "3. Every non-judgment question, including single_choice, multiple_choice and evidence_tracing, must be a standalone free-response prompt that keeps its own question-level meaning.\n"
-        "4. A judgment question must use the exact form 命题：<完整、明确、资料支持、可判断真假的命题>。请只输入“正确”或“错误”。 Its answer must be exactly 正确 or 错误. Do not use titles, noun phrases, fragments or invented fallback claims.\n"
-        "5. Do not use choices, options, or wording such as select, which item, which statements, or choose.\n"
-        "6. Answers must be learner-supplied text, never option letters, booleans or ChunkIds.\n"
-        "7. Avoid vague references like 'the above', 'this concept', 'mentioned earlier'."
+        "1. Use only the seven exact canonical question_type values shown above; do not use aliases.\n"
+        "2. Every question must be self-contained and grounded in the provided context.\n"
+        "3. Every item must explicitly provide options, correct_answers, and source_refs; never omit them or invent fallbacks.\n"
+        "4. For concept_recall/understanding/application, options must be [] and correct_answers must contain exactly one learner-supplied text answer.\n"
+        "5. For judgment, options must be [{\"key\":\"true\",\"text\":\"正确\"},{\"key\":\"false\",\"text\":\"错误\"}] and correct_answers must contain exactly one key.\n"
+        "6. For single_choice/multiple_choice, provide unique key/text options and correct_answers as existing option keys.\n"
+        "7. For evidence_tracing, provide 2-4 unique complete verbatim evidence sentences, each with its exact chunkId/page locator; correct_answers must contain exactly one option key and source_refs must cite that same sentence.\n"
+        "8. Do not use vague references, raw IDs, answer text in the stem, or the legacy answer field."
     )
 
 
@@ -123,7 +94,7 @@ def _build_context(chunks: list[LLMContextChunk]) -> str:
 def _parse_candidates(
     raw_content: str,
     *,
-    fallback_source_refs: list[dict],
+    learning_unit_id: str = "",
 ) -> list[LLMQuestionCandidate]:
     data = json.loads(raw_content)
     if not isinstance(data, dict):
@@ -135,36 +106,15 @@ def _parse_candidates(
     if not isinstance(questions, list):
         raise ValueError("LLM 返回的 questions 不是 list。")
 
-    candidates: list[LLMQuestionCandidate] = []
-    for item in questions:
-        if not isinstance(item, dict):
-            continue
-
-        question = str(item.get("question") or "").strip()
-        answer = str(item.get("answer") or "").strip()
-        raw_question_type = item.get("question_type")
-        if not question or not answer:
-            continue
-
-        candidates.append(
-            LLMQuestionCandidate(
-                question=question,
-                answer=answer,
-                question_type=normalize_question_type(
-                    raw_question_type if isinstance(raw_question_type, str) else None
-                ),
-                source_refs=_normalize_source_refs(
-                    item.get("source_refs"),
-                    fallback_source_refs,
-                ),
-            )
-        )
-
-    return candidates
+    # Do not inspect or coerce item fields here.  A list item may be any JSON
+    # value; the downstream candidate validator must see the exact raw shape.
+    del learning_unit_id
+    return [LLMQuestionCandidate(payload=item) for item in questions]
 
 
 def generate_question_candidates_with_llm(
     *,
+    learning_unit_id: str = "",
     learning_unit_title: str,
     learning_unit_summary: str,
     key_points: list[str],
@@ -208,7 +158,7 @@ def generate_question_candidates_with_llm(
             error_message=str(exc),
         )
 
-    if not raw_content.strip():
+    if not isinstance(raw_content, str) or not raw_content.strip():
         return QuestionLLMResult(
             candidates=[],
             status="parse_failed",
@@ -218,7 +168,7 @@ def generate_question_candidates_with_llm(
     try:
         candidates = _parse_candidates(
             raw_content,
-            fallback_source_refs=source_refs,
+            learning_unit_id=learning_unit_id,
         )
     except (json.JSONDecodeError, ValueError) as exc:
         return QuestionLLMResult(
