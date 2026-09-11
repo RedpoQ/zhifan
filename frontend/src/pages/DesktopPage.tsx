@@ -1,9 +1,8 @@
-import { useCallback, useEffect, useState } from 'react'
+import { useCallback, useState } from 'react'
 import { useLocation, useNavigate, useRoutes } from 'react-router-dom'
 
 import { LauncherPanel } from '@/components/desktop/LauncherPanel'
 import { DesktopSettingsCard } from '@/components/settings/DesktopSettingsCard'
-import { getConfigStatus } from '@/lib/desktop-api'
 import { createAppRoutes } from '@/routes'
 
 type View = 'launcher' | 'settings'
@@ -16,46 +15,6 @@ function DesktopLauncherShell({
   autoOpen: boolean
 }) {
   const [view, setView] = useState<View>('launcher')
-  const [loadingStatus, setLoadingStatus] = useState(true)
-
-  useEffect(() => {
-    let cancelled = false
-
-    async function loadStatus() {
-      try {
-        const status = await getConfigStatus()
-        if (cancelled) {
-          return
-        }
-        setView(status.configured ? 'launcher' : 'settings')
-      } catch {
-        // Backend not ready yet — stay on launcher view (not settings).
-        // LauncherPanel will retry via its own polling.
-      } finally {
-        if (!cancelled) {
-          setLoadingStatus(false)
-        }
-      }
-    }
-
-    void loadStatus()
-    return () => {
-      cancelled = true
-    }
-  }, [])
-
-  if (loadingStatus) {
-    return (
-      <div className="min-h-screen bg-[var(--surface)]">
-        <main className="mx-auto max-w-4xl px-6 py-12">
-          <div className="rounded-[32px] border border-[var(--border)] bg-white px-8 py-10 shadow-[0_18px_38px_rgba(17,24,39,0.05)]">
-            <p className="text-sm font-medium text-[var(--primary-dark)]">知返桌面版</p>
-            <h1 className="mt-2 text-[1.8rem] font-semibold text-[var(--ink)]">正在准备启动器</h1>
-          </div>
-        </main>
-      </div>
-    )
-  }
 
   return (
     <div className="min-h-screen bg-[var(--surface)]">
