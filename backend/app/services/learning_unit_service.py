@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import json
 import re
+import sqlite3
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
@@ -235,25 +236,12 @@ def _auto_chunks_per_unit(chunk_count: int) -> int:
     return -(-chunk_count // 20)  # ceil division without math import
 
 
-def generate_learning_units_for_document(
+def _generate_learning_units_from_chunks(
     document_id: str,
+    chunk_rows: list[sqlite3.Row],
     *,
-    db_path: Path | str,
     chunks_per_unit: int | None = None,
 ) -> list[GeneratedLearningUnit]:
-    """为指定文档生成 learning units。
-
-    规则法：按 chunk 顺序每 chunks_per_unit 个 chunk 聚合为一个学习单元。
-
-    当 chunks_per_unit 为 None 时，使用自动策略：
-    - chunk_count <= 20 → chunks_per_unit = 1
-    - chunk_count > 20 → chunks_per_unit = ceil(chunk_count / 20)
-    """
-    resolved_db_path = Path(db_path)
-
-    with get_connection(resolved_db_path) as conn:
-        chunk_rows = list_chunks(conn, document_id)
-
     if not chunk_rows:
         return []
 
@@ -310,36 +298,99 @@ def generate_learning_units_for_document(
     return units
 
 
+def generate_learning_units_for_connection(
+    document_id: str,
+    connection: sqlite3.Connection,
+    *,
+    chunks_per_unit: int | None = None,
+) -> list[GeneratedLearningUnit]:
+    """在 caller-owned SQLite connection 上生成 learning units。
+
+    该函数只读取已经在 connection 中可见的 chunks，不打开新连接，也不
+    提交事务，供需要把生成结果与其他数据库变更放在同一短事务中的流程使用。
+    """
+    return _generate_learning_units_from_chunks(
+        document_id,
+        list_chunks(connection, document_id),
+        chunks_per_unit=chunks_per_unit,
+    )
+
+
+def generate_learning_units_for_document(
+    document_id: str,
+    *,
+    db_path: Path | str,
+    chunks_per_unit: int | None = None,
+) -> list[GeneratedLearningUnit]:
+    """为指定文档生成 learning units。
+
+    规则法：按 chunk 顺序每 chunks_per_unit 个 chunk 聚合为一个学习单元。
+
+    当 chunks_per_unit 为 None 时，使用自动策略：
+    - chunk_count <= 20 → chunks_per_unit = 1
+    - chunk_count > 20 → chunks_per_unit = ceil(chunk_count / 20)
+    """
+    resolved_db_path = Path(db_path)
+
+    with get_connection(resolved_db_path) as conn:
+        return generate_learning_units_for_connection(
+            document_id,
+            conn,
+            chunks_per_unit=chunks_per_unit,
+        )
+
+
+def _save_learning_units_to_connection(
+    document_id: str,
+    units: list[GeneratedLearningUnit],
+    connection: sqlite3.Connection,
+) -> None:
+    timestamp = datetime.now(UTC).isoformat(timespec="seconds")
+    for unit in units:
+        insert_learning_unit(
+            connection,
+            id=unit.id,
+            document_id=document_id,
+            title=unit.title,
+            summary=unit.summary,
+            key_points_json=json.dumps(unit.key_points, ensure_ascii=False),
+            difficulties_json=json.dumps(unit.difficulties, ensure_ascii=False),
+            source_refs_json=json.dumps(
+                [{"page": r.page, "excerpt": r.excerpt, "chunkId": r.chunkId} for r in unit.source_refs],
+                ensure_ascii=False,
+            ),
+            status="active",
+            created_at=timestamp,
+            updated_at=timestamp,
+        )
+
+
 def save_learning_units(
     document_id: str,
     units: list[GeneratedLearningUnit],
     *,
-    db_path: Path | str,
+    db_path: Path | str | None = None,
+    connection: sqlite3.Connection | None = None,
 ) -> None:
-    """将生成的 learning units 写入数据库。"""
+    """将生成的 learning units 写入数据库。
+
+    When ``connection`` is supplied, the caller owns the transaction and this
+    function only performs inserts.  The existing ``db_path`` mode retains its
+    standalone transaction behavior for other callers.
+    """
+    if connection is not None:
+        _save_learning_units_to_connection(document_id, units, connection)
+        return
+
+    if db_path is None:
+        raise ValueError("db_path or connection is required")
+
     resolved_db_path = Path(db_path)
-    timestamp = datetime.now(UTC).isoformat(timespec="seconds")
 
     with get_connection(resolved_db_path) as conn:
         try:
             conn.execute("BEGIN;")
-            for unit in units:
-                insert_learning_unit(
-                    conn,
-                    id=unit.id,
-                    document_id=document_id,
-                    title=unit.title,
-                    summary=unit.summary,
-                    key_points_json=json.dumps(unit.key_points, ensure_ascii=False),
-                    difficulties_json=json.dumps(unit.difficulties, ensure_ascii=False),
-                    source_refs_json=json.dumps(
-                        [{"page": r.page, "excerpt": r.excerpt, "chunkId": r.chunkId} for r in unit.source_refs],
-                        ensure_ascii=False,
-                    ),
-                    status="active",
-                    created_at=timestamp,
-                    updated_at=timestamp,
-                )
+            _save_learning_units_to_connection(document_id, units, conn)
             conn.commit()
         except Exception:
             conn.rollback()

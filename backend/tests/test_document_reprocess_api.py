@@ -8,6 +8,7 @@ import pytest
 from fastapi.testclient import TestClient
 
 from app.main import app
+from app.services import document_ingestion
 from app.storage import database
 
 client = TestClient(app)
@@ -134,6 +135,85 @@ def _document_identity(document_id: str) -> tuple[str, str, str]:
     return str(row["id"]), str(row["title"]), str(row["file_name"])
 
 
+def _learning_state_snapshot(document_id: str) -> dict[str, object]:
+    db_path = database.get_default_database_path()
+    with database.get_connection(db_path) as conn:
+        document = conn.execute(
+            "SELECT id, title, file_name, status, page_count FROM documents WHERE id = ?;",
+            (document_id,),
+        ).fetchone()
+        units = conn.execute(
+            "SELECT id, title, status FROM learning_units WHERE document_id = ? ORDER BY id;",
+            (document_id,),
+        ).fetchall()
+        questions = conn.execute(
+            """
+            SELECT q.id, q.learning_unit_id, q.stem
+            FROM questions q
+            JOIN learning_units lu ON lu.id = q.learning_unit_id
+            WHERE lu.document_id = ?
+            ORDER BY q.id;
+            """,
+            (document_id,),
+        ).fetchall()
+        attempts = conn.execute(
+            """
+            SELECT a.id, a.question_id, a.result
+            FROM answer_attempts a
+            JOIN questions q ON q.id = a.question_id
+            JOIN learning_units lu ON lu.id = q.learning_unit_id
+            WHERE lu.document_id = ?
+            ORDER BY a.id;
+            """,
+            (document_id,),
+        ).fetchall()
+        weaknesses = conn.execute(
+            "SELECT id, learning_unit_id, question_id, attempt_id, review_status FROM weakness_items WHERE document_id = ? ORDER BY id;",
+            (document_id,),
+        ).fetchall()
+        reviews = conn.execute(
+            "SELECT id, weakness_item_id, learning_unit_id, question_id, source_attempt_id, status FROM review_tasks WHERE document_id = ? ORDER BY id;",
+            (document_id,),
+        ).fetchall()
+        review_validation_attempts = conn.execute(
+            """
+            SELECT rva.answer_attempt_id, rva.review_task_id, rva.idempotency_key,
+                   rva.result, rva.created_at
+            FROM review_validation_attempts rva
+            JOIN review_tasks rt ON rt.id = rva.review_task_id
+            WHERE rt.document_id = ?
+            ORDER BY rva.answer_attempt_id;
+            """,
+            (document_id,),
+        ).fetchall()
+        chunks = conn.execute(
+            "SELECT id, page_start, page_end, content FROM chunks WHERE document_id = ? ORDER BY id;",
+            (document_id,),
+        ).fetchall()
+
+    def _rows(rows: list) -> list[tuple[object, ...]]:
+        return [tuple(row) for row in rows]
+
+    return {
+        "document": tuple(document) if document is not None else None,
+        "units": _rows(units),
+        "questions": _rows(questions),
+        "attempts": _rows(attempts),
+        "weaknesses": _rows(weaknesses),
+        "reviews": _rows(reviews),
+        "reviewValidationAttempts": _rows(review_validation_attempts),
+        "chunks": _rows(chunks),
+    }
+
+
+def _sidecar_bytes(document_id: str) -> dict[str, bytes]:
+    document_dir = database.get_default_data_dir() / "documents" / document_id
+    return {
+        name: (document_dir / name).read_bytes()
+        for name in ("metadata.json", "pages.jsonl", "chunks.jsonl")
+    }
+
+
 def _generate_units(document_id: str) -> list[dict[str, object]]:
     response = client.post(f"/api/documents/{document_id}/generate-learning-units")
     assert response.status_code == 200
@@ -255,6 +335,201 @@ def test_reprocess_rebuilds_learning_units_and_clears_related_records() -> None:
     assert weakness_count == 0
     assert review_task_count == 0
     assert all("CHAIN_APPROX_SIMPLE" not in title for title in unit_titles)
+
+
+def test_reprocess_sidecar_failure_preserves_learning_chain_and_can_retry(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    document_id = _upload_docx(
+        "sidecar-retry.docx",
+        "一、状态一致性",
+        "重新处理失败时，旧学习数据必须保持可恢复。" * 4,
+    )
+    units = _generate_units(document_id)
+    questions = _generate_questions(str(units[0]["id"]))
+    _answer_wrong(str(questions[0]["id"]))
+    review_tasks_response = client.get(f"/api/documents/{document_id}/review-tasks")
+    assert review_tasks_response.status_code == 200
+    assert review_tasks_response.json()["total"] >= 1
+
+    before_state = _learning_state_snapshot(document_id)
+    before_sidecars = _sidecar_bytes(document_id)
+    original_writer = document_ingestion._write_document_sidecars
+
+    def fail_sidecar_write(*args: object, **kwargs: object) -> None:
+        raise OSError("模拟 sidecar 写入失败")
+
+    monkeypatch.setattr(document_ingestion, "_write_document_sidecars", fail_sidecar_write)
+    failed = client.post(f"/api/documents/{document_id}/reprocess")
+
+    assert failed.status_code == 422
+    assert failed.json()["detail"]["code"] == "REPROCESS_FAILED"
+    assert _learning_state_snapshot(document_id) == before_state
+    assert _sidecar_bytes(document_id) == before_sidecars
+    assert before_state["reviews"]
+
+    document_dir = database.get_default_data_dir() / "documents" / document_id
+    assert list(document_dir.glob(".*.tmp")) == []
+    assert list(document_dir.glob(".*.bak")) == []
+
+    monkeypatch.setattr(document_ingestion, "_write_document_sidecars", original_writer)
+    retried = client.post(f"/api/documents/{document_id}/reprocess")
+
+    assert retried.status_code == 200
+    assert retried.json()["documentId"] == document_id
+    assert retried.json()["learningUnitsCount"] >= 1
+
+
+def test_reprocess_learning_unit_failure_rolls_back_old_learning_chain_and_can_retry(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    document_id = _upload_docx(
+        "learning-unit-retry.docx",
+        "二、短事务",
+        "LearningUnit 保存失败时，SQLite 必须回滚到旧学习链。" * 4,
+    )
+    units = _generate_units(document_id)
+    questions = _generate_questions(str(units[0]["id"]))
+    _answer_wrong(str(questions[0]["id"]))
+    review_tasks_response = client.get(f"/api/documents/{document_id}/review-tasks")
+    assert review_tasks_response.status_code == 200
+    assert review_tasks_response.json()["total"] >= 1
+    task = review_tasks_response.json()["tasks"][0]
+    task_id = str(task["id"])
+    assert client.post(f"/api/review-tasks/{task_id}/start").status_code == 200
+    assert client.post(f"/api/review-tasks/{task_id}/complete").status_code == 200
+    validated = client.post(
+        f"/api/review-tasks/{task_id}/validate",
+        json={
+            "answer": "真实流程概念包含完整定义和适用条件",
+            "idempotencyKey": "reprocess-rollback-validation-001",
+        },
+    )
+    assert validated.status_code == 200
+    assert validated.json()["attemptId"]
+
+    before_state = _learning_state_snapshot(document_id)
+    assert before_state["reviews"]
+    assert before_state["reviewValidationAttempts"]
+    original_save_learning_units = document_ingestion.learning_unit_service.save_learning_units
+
+    def fail_learning_unit_save(*args: object, **kwargs: object) -> None:
+        raise RuntimeError("模拟 LearningUnit 保存失败")
+
+    monkeypatch.setattr(
+        document_ingestion.learning_unit_service,
+        "save_learning_units",
+        fail_learning_unit_save,
+    )
+    failed = client.post(f"/api/documents/{document_id}/reprocess")
+
+    assert failed.status_code == 422
+    assert failed.json()["detail"]["code"] == "REPROCESS_FAILED"
+    assert _learning_state_snapshot(document_id) == before_state
+
+    monkeypatch.setattr(
+        document_ingestion.learning_unit_service,
+        "save_learning_units",
+        original_save_learning_units,
+    )
+    retried = client.post(f"/api/documents/{document_id}/reprocess")
+
+    assert retried.status_code == 200
+    assert retried.json()["documentId"] == document_id
+    assert retried.json()["learningUnitsCount"] >= 1
+
+
+def test_reprocess_sidecar_publish_failure_restores_original_files(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    document_id = _upload_docx(
+        "sidecar-publish-retry.docx",
+        "三、发布恢复",
+        "sidecar 发布中途失败时必须恢复原文件。" * 4,
+    )
+    units = _generate_units(document_id)
+    questions = _generate_questions(str(units[0]["id"]))
+    _answer_wrong(str(questions[0]["id"]))
+    review_tasks_response = client.get(f"/api/documents/{document_id}/review-tasks")
+    assert review_tasks_response.status_code == 200
+    assert review_tasks_response.json()["total"] >= 1
+
+    before_state = _learning_state_snapshot(document_id)
+    assert before_state["reviews"]
+    before_sidecars = _sidecar_bytes(document_id)
+    original_replace = document_ingestion.os.replace
+    temp_publish_count = 0
+
+    def fail_second_temp_publish(source: object, destination: object) -> None:
+        nonlocal temp_publish_count
+        if Path(source).suffix == ".tmp":
+            temp_publish_count += 1
+            if temp_publish_count == 2:
+                raise OSError("模拟 sidecar 发布失败")
+        original_replace(source, destination)
+
+    monkeypatch.setattr(document_ingestion.os, "replace", fail_second_temp_publish)
+    failed = client.post(f"/api/documents/{document_id}/reprocess")
+
+    assert failed.status_code == 422
+    assert failed.json()["detail"]["code"] == "REPROCESS_FAILED"
+    assert temp_publish_count == 2
+    assert _learning_state_snapshot(document_id) == before_state
+    assert _sidecar_bytes(document_id) == before_sidecars
+
+    document_dir = database.get_default_data_dir() / "documents" / document_id
+    assert list(document_dir.glob(".*.tmp")) == []
+    assert list(document_dir.glob(".*.bak")) == []
+
+    monkeypatch.setattr(document_ingestion.os, "replace", original_replace)
+    retried = client.post(f"/api/documents/{document_id}/reprocess")
+
+    assert retried.status_code == 200
+    assert retried.json()["documentId"] == document_id
+    assert retried.json()["learningUnitsCount"] >= 1
+
+
+def test_reprocess_no_chunks_preserves_existing_state_and_sidecars(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    document_id = _upload_docx(
+        "no-chunks-retry.docx",
+        "四、无 chunk 回退",
+        "没有可学习 chunk 时不能破坏已有学习数据。" * 4,
+    )
+    units = _generate_units(document_id)
+    questions = _generate_questions(str(units[0]["id"]))
+    _answer_wrong(str(questions[0]["id"]))
+    review_tasks_response = client.get(f"/api/documents/{document_id}/review-tasks")
+    assert review_tasks_response.status_code == 200
+    assert review_tasks_response.json()["total"] >= 1
+
+    before_state = _learning_state_snapshot(document_id)
+    before_sidecars = _sidecar_bytes(document_id)
+    original_chunk_builder = document_ingestion._build_chunk_rows
+
+    monkeypatch.setattr(
+        document_ingestion,
+        "_build_chunk_rows",
+        lambda *args: [],
+    )
+    failed = client.post(f"/api/documents/{document_id}/reprocess")
+
+    assert failed.status_code == 422
+    assert failed.json()["detail"]["code"] == "NO_CHUNKS"
+    assert _learning_state_snapshot(document_id) == before_state
+    assert _sidecar_bytes(document_id) == before_sidecars
+
+    document_dir = database.get_default_data_dir() / "documents" / document_id
+    assert list(document_dir.glob(".*.tmp")) == []
+    assert list(document_dir.glob(".*.bak")) == []
+
+    monkeypatch.setattr(document_ingestion, "_build_chunk_rows", original_chunk_builder)
+    retried = client.post(f"/api/documents/{document_id}/reprocess")
+
+    assert retried.status_code == 200
+    assert retried.json()["documentId"] == document_id
+    assert retried.json()["learningUnitsCount"] >= 1
 
 
 def test_reprocess_does_not_change_other_documents() -> None:

@@ -9,6 +9,7 @@ from app.storage import get_connection
 
 from .document_ingestion import (
     IngestedDocument,
+    NoChunksError,
     ingest_parsed_document,
     replace_document_content,
 )
@@ -35,6 +36,7 @@ class DocumentReprocessResult:
     chunk_count: int
     deleted_counts: dict[str, int]
     error_message: str | None = None
+    error_code: str | None = None
 
 
 def _to_path(value: Path | str) -> Path:
@@ -270,4 +272,26 @@ def reprocess_document(
             chunk_count=0,
             deleted_counts={},
             error_message=str(exc),
+        )
+    except NoChunksError as exc:
+        return DocumentReprocessResult(
+            document_id=document_id,
+            title=str(doc_row["title"]),
+            file_name=str(doc_row["file_name"]),
+            page_count=int(doc_row["page_count"]),
+            chunk_count=0,
+            deleted_counts={},
+            error_message=str(exc),
+            error_code="NO_CHUNKS",
+        )
+    except Exception as exc:
+        return DocumentReprocessResult(
+            document_id=document_id,
+            title=str(doc_row["title"]),
+            file_name=str(doc_row["file_name"]),
+            page_count=int(doc_row["page_count"]),
+            chunk_count=0,
+            deleted_counts={},
+            error_message=f"文档重新处理失败: {exc}",
+            error_code="REPROCESS_FAILED",
         )
