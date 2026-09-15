@@ -606,20 +606,11 @@ def reprocess_document(document_id: str) -> ReprocessResponse:
     if result.error_message:
         raise HTTPException(
             status_code=422,
-            detail={"code": "REPROCESS_FAILED", "message": result.error_message},
-        )
-
-    generated = generate_learning_units_for_document(document_id, db_path=db_path)
-    if not generated:
-        raise HTTPException(
-            status_code=422,
             detail={
-                "code": "NO_CHUNKS",
-                "message": "文档没有可学习的 chunk，无法生成学习单元。",
+                "code": result.error_code or "REPROCESS_FAILED",
+                "message": result.error_message,
             },
         )
-
-    save_learning_units(document_id, generated, db_path=db_path)
 
     with database.get_connection(db_path) as conn:
         rows = list_learning_units(conn, document_id)

@@ -45,7 +45,7 @@ $env:DEEPSEEK_API_KEY = "<your-deepseek-api-key>"
 在当前 PowerShell 窗口中临时启用 LLM：
 
 ```powershell
-cd D:\zhifan
+cd <repo-root>
 $env:ZHIFAN_LLM_ENABLED = "true"
 $env:DEEPSEEK_API_KEY = "<your-deepseek-api-key>"
 ```
@@ -59,10 +59,10 @@ $env:DEEPSEEK_API_KEY = "<your-deepseek-api-key>"
 步骤：
 
 ```powershell
-cd D:\zhifan\backend
+cd <repo-root>\backend
 $env:ZHIFAN_LLM_ENABLED = "false"
 $env:DEEPSEEK_API_KEY = "<your-deepseek-api-key>"
-D:\zhifan\backend\.venv\Scripts\python.exe -m pytest tests/test_question_service.py tests/test_questions_api.py -q
+<repo-root>\backend\.venv\Scripts\python.exe -m pytest tests/test_question_service.py tests/test_questions_api.py -q
 ```
 
 预期：
@@ -79,19 +79,19 @@ D:\zhifan\backend\.venv\Scripts\python.exe -m pytest tests/test_question_service
 步骤：
 
 ```powershell
-cd D:\zhifan\backend
+cd <repo-root>\backend
 $env:ZHIFAN_LLM_ENABLED = "true"
 Remove-Item Env:\DEEPSEEK_API_KEY -ErrorAction SilentlyContinue
-D:\zhifan\backend\.venv\Scripts\python.exe -m pytest tests/test_llm_client.py tests/test_question_service.py tests/test_questions_api.py -q
+<repo-root>\backend\.venv\Scripts\python.exe -m pytest tests/test_llm_client.py tests/test_question_service.py tests/test_questions_api.py -q
 ```
 
 也可以验证默认 enabled 但缺 key：
 
 ```powershell
-cd D:\zhifan\backend
+cd <repo-root>\backend
 Remove-Item Env:\ZHIFAN_LLM_ENABLED -ErrorAction SilentlyContinue
 Remove-Item Env:\DEEPSEEK_API_KEY -ErrorAction SilentlyContinue
-D:\zhifan\backend\.venv\Scripts\python.exe -m pytest tests/test_llm_client.py tests/test_question_service.py tests/test_questions_api.py -q
+<repo-root>\backend\.venv\Scripts\python.exe -m pytest tests/test_llm_client.py tests/test_question_service.py tests/test_questions_api.py -q
 ```
 
 预期：
@@ -115,10 +115,10 @@ D:\zhifan\backend\.venv\Scripts\python.exe -m pytest tests/test_llm_client.py te
 步骤：
 
 ```powershell
-cd D:\zhifan\backend
+cd <repo-root>\backend
 $env:ZHIFAN_LLM_ENABLED = "true"
 $env:DEEPSEEK_API_KEY = "<your-deepseek-api-key>"
-D:\zhifan\backend\.venv\Scripts\python.exe scripts\smoke_llm_question_generation.py --confirm-real-llm-call
+<repo-root>\backend\.venv\Scripts\python.exe scripts\smoke_llm_question_generation.py --confirm-real-llm-call
 ```
 
 预期：
@@ -142,10 +142,10 @@ D:\zhifan\backend\.venv\Scripts\python.exe scripts\smoke_llm_question_generation
 错误 key service 级验证：将下面占位符在本地 shell 中临时替换为一个错误 key，不要写入任何文件。
 
 ```powershell
-cd D:\zhifan\backend
+cd <repo-root>\backend
 $env:ZHIFAN_LLM_ENABLED = "true"
 $env:DEEPSEEK_API_KEY = "<your-deepseek-api-key>"
-D:\zhifan\backend\.venv\Scripts\python.exe scripts\smoke_llm_question_generation.py --confirm-real-llm-call --expect-fallback
+<repo-root>\backend\.venv\Scripts\python.exe scripts\smoke_llm_question_generation.py --confirm-real-llm-call --expect-fallback
 ```
 
 预期：
@@ -158,10 +158,10 @@ D:\zhifan\backend\.venv\Scripts\python.exe scripts\smoke_llm_question_generation
 API 层 fallback 验证：
 
 ```powershell
-cd D:\zhifan\backend
+cd <repo-root>\backend
 $env:ZHIFAN_LLM_ENABLED = "true"
 $env:DEEPSEEK_API_KEY = "<your-deepseek-api-key>"
-D:\zhifan\backend\.venv\Scripts\python.exe -m pytest tests/test_questions_api.py -q
+<repo-root>\backend\.venv\Scripts\python.exe -m pytest tests/test_questions_api.py -q
 ```
 
 预期：
@@ -175,7 +175,7 @@ D:\zhifan\backend\.venv\Scripts\python.exe -m pytest tests/test_questions_api.py
 运行：
 
 ```powershell
-cd D:\zhifan
+cd <repo-root>
 git status --short
 git diff --stat
 git diff

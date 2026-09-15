@@ -345,16 +345,24 @@ def test_generate_questions_uses_llm_candidates_when_available(monkeypatch: pyte
                     "questions": [
                         {
                             "question": "命题：概念 A 是某种特定的理论框架。请只输入“正确”或“错误”。",
-                            "answer": "正确",
-                            "question_type": "judgement",
+                            "question_type": "judgment",
+                            "options": [
+                                {"key": "true", "text": "正确"},
+                                {"key": "false", "text": "错误"},
+                            ],
+                            "correct_answers": ["true"],
                             "source_refs": [
                                 {"page": 1, "excerpt": "概念 A 是指某种特定的理论框架。", "chunkId": "doc-q-llm-success-chunk-0001"}
                             ],
                         },
                         {
                             "question": "请用自己的话说明概念 A 的定义。",
-                            "answer": "概念 A 是一种特定的理论框架。",
                             "question_type": "multiple_choice",
+                            "options": [
+                                {"key": "A", "text": "概念 A 是一种特定的理论框架。"},
+                                {"key": "B", "text": "概念 A 只表示材料的页码。"},
+                            ],
+                            "correct_answers": ["A"],
                             "source_refs": [
                                 {"page": 1, "excerpt": "概念 A 是指某种特定的理论框架。", "chunkId": "doc-q-llm-success-chunk-0001"}
                             ],
@@ -380,6 +388,49 @@ def test_generate_questions_uses_llm_candidates_when_available(monkeypatch: pyte
     assert body["questions"][0]["type"] == "judgment"
     assert body["questions"][1]["type"] == "multiple_choice"
     assert client_stub.calls == 1
+
+
+def test_generate_questions_rejects_invalid_llm_evidence_before_persistence(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    unit_id = _seed_with_units("doc-q-llm-invalid-evidence")
+
+    class InvalidEvidenceClient:
+        def answer_with_context(self, *, question: str, context: str) -> str:
+            return json.dumps(
+                {
+                    "questions": [
+                        {
+                            "question": "请说明概念 A 的定义。",
+                            "question_type": "concept_recall",
+                            "options": [],
+                            "correct_answers": ["概念 A 是一种特定的理论框架。"],
+                            "source_refs": [
+                                {
+                                    "page": 1,
+                                    "excerpt": "概念 A 是指某种特定的理论框架。",
+                                    "chunkId": "unknown-chunk",
+                                }
+                            ],
+                        }
+                    ]
+                },
+                ensure_ascii=False,
+            )
+
+    monkeypatch.setattr(
+        question_service,
+        "create_question_llm_client",
+        lambda: InvalidEvidenceClient(),
+    )
+
+    response = client.post(f"/api/learning-units/{unit_id}/generate-questions")
+    assert response.status_code == 422
+
+    stored = client.get(f"/api/learning-units/{unit_id}/questions")
+    assert stored.status_code == 200
+    assert stored.json()["total"] == 0
+    assert stored.json()["questions"] == []
 
 
 @pytest.mark.parametrize(

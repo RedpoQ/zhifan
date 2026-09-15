@@ -33,7 +33,11 @@ def db(tmp_path: Path) -> Path:
     return db_path
 
 
-def _seed_with_learning_units(db_path: Path) -> str:
+def _seed_with_learning_units(
+    db_path: Path,
+    *,
+    chunks_per_unit: int = 2,
+) -> str:
     """Seed a document with chunks and generate learning units, return first unit id."""
     from datetime import UTC, datetime
 
@@ -78,9 +82,38 @@ def _seed_with_learning_units(db_path: Path) -> str:
         )
         conn.commit()
 
-    units = generate_learning_units_for_document(doc_id, db_path=db_path, chunks_per_unit=2)
+    units = generate_learning_units_for_document(
+        doc_id,
+        db_path=db_path,
+        chunks_per_unit=chunks_per_unit,
+    )
     save_learning_units(doc_id, units, db_path=db_path)
     return units[0].id
+
+
+_CHUNK1_ID = "doc-001-chunk-0001"
+_CHUNK2_ID = "doc-001-chunk-0002"
+_CHUNK1_EVIDENCE = "概念 A 是指某种特定的理论框架。"
+
+
+class _JsonLLMClient:
+    def __init__(self, payloads: list[object]) -> None:
+        self.payloads = payloads
+
+    def answer_with_context(self, *, question: str, context: str) -> str:
+        return json.dumps({"questions": self.payloads}, ensure_ascii=False)
+
+
+def _run_llm_payloads(
+    db_path: Path,
+    unit_id: str,
+    payloads: list[object],
+) -> object:
+    return _generate_questions_for_learning_unit_result(
+        unit_id,
+        db_path=db_path,
+        llm_client=_JsonLLMClient(payloads),  # type: ignore[arg-type]
+    )
 
 
 def test_rephrase_as_question_with_definition() -> None:
@@ -120,7 +153,12 @@ def test_generate_questions_result_uses_llm_candidates_when_generated(db: Path) 
                         {
                             "question": "命题：概念 A 是某种特定的理论框架。请只输入“正确”或“错误”。",
                             "answer": "正确",
-                            "question_type": "judgement",
+                            "question_type": "judgment",
+                            "options": [
+                                {"key": "true", "text": "正确"},
+                                {"key": "false", "text": "错误"},
+                            ],
+                            "correct_answers": ["true"],
                             "source_refs": [
                                 {"page": 1, "excerpt": "概念 A 是指某种特定的理论框架。", "chunkId": "doc-001-chunk-0001"}
                             ],
@@ -143,6 +181,178 @@ def test_generate_questions_result_uses_llm_candidates_when_generated(db: Path) 
     assert result.questions[0].stem == "命题：概念 A 是某种特定的理论框架。请只输入“正确”或“错误”。"
     assert not re.search(r"选择|哪一项|哪些说法|请选择|选项", result.questions[0].stem)
     assert result.questions[0].answer == "正确"
+
+
+def test_llm_valid_candidate_with_current_learning_unit_evidence_passes(db: Path) -> None:
+    unit_id = _seed_with_learning_units(db)
+    result = _run_llm_payloads(
+        db,
+        unit_id,
+        [
+            {
+                "question": "请说明概念 A 的定义。",
+                "question_type": "concept_recall",
+                "options": [],
+                "correct_answers": [_CHUNK1_EVIDENCE],
+                "source_refs": [
+                    {"page": 1, "excerpt": _CHUNK1_EVIDENCE, "chunkId": _CHUNK1_ID}
+                ],
+            }
+        ],
+    )
+
+    assert result.strategy == "llm_generated"
+    assert len(result.questions) == 1
+    assert result.questions[0].source_refs == [
+        {"page": 1, "excerpt": _CHUNK1_EVIDENCE, "chunkId": _CHUNK1_ID}
+    ]
+
+
+def test_llm_candidate_from_sibling_learning_unit_chunk_is_rejected(db: Path) -> None:
+    unit_id = _seed_with_learning_units(db, chunks_per_unit=1)
+    result = _run_llm_payloads(
+        db,
+        unit_id,
+        [
+            {
+                "question": "请说明第二章应用内容的定义。",
+                "question_type": "concept_recall",
+                "options": [],
+                "correct_answers": ["第二章应用内容"],
+                "source_refs": [
+                    {
+                        "page": 2,
+                        "excerpt": "第二章 应用。在实际场景中应用概念。然而并非所有情况都适用。",
+                        "chunkId": _CHUNK2_ID,
+                    }
+                ],
+            }
+        ],
+    )
+
+    assert result.strategy == "llm_rejected"
+    assert result.questions == []
+
+
+def test_llm_candidate_with_unknown_chunk_id_is_rejected(db: Path) -> None:
+    unit_id = _seed_with_learning_units(db)
+    result = _run_llm_payloads(
+        db,
+        unit_id,
+        [
+            {
+                "question": "请说明概念 A 的定义。",
+                "question_type": "concept_recall",
+                "options": [],
+                "correct_answers": [_CHUNK1_EVIDENCE],
+                "source_refs": [
+                    {
+                        "page": 1,
+                        "excerpt": _CHUNK1_EVIDENCE,
+                        "chunkId": "doc-001-unknown-chunk",
+                    }
+                ],
+            }
+        ],
+    )
+
+    assert result.strategy == "llm_rejected"
+    assert result.questions == []
+
+
+@pytest.mark.parametrize(
+    "contract_patch",
+    [
+        {"options": {"key": "A", "text": "不是 list"}, "correct_answers": ["A"]},
+        {
+            "options": [
+                {"key": "A", "text": "概念 A 是一种理论框架。"},
+                {"key": "B", "text": "概念 A 只表示页码。"},
+            ],
+            "correct_answers": ["missing"],
+        },
+    ],
+)
+def test_llm_malformed_options_or_correct_key_is_rejected(
+    db: Path,
+    contract_patch: dict,
+) -> None:
+    unit_id = _seed_with_learning_units(db)
+    payload = {
+        "question": "请说明概念 A 的定义。",
+        "question_type": "single_choice",
+        "source_refs": [
+            {"page": 1, "excerpt": _CHUNK1_EVIDENCE, "chunkId": _CHUNK1_ID}
+        ],
+        **contract_patch,
+    }
+
+    result = _run_llm_payloads(db, unit_id, [payload])
+
+    assert result.strategy == "llm_rejected"
+    assert result.questions == []
+
+
+def _evidence_candidate(*, correct_answers: list[str]) -> dict:
+    return {
+        "question": "请说明概念 A 的原文依据。",
+        "question_type": "evidence_tracing",
+        "options": [
+            {
+                "key": "A",
+                "text": "它与概念 B 有重要区别。",
+                "chunkId": _CHUNK1_ID,
+                "page": 1,
+            },
+            {
+                "key": "B",
+                "text": _CHUNK1_EVIDENCE,
+                "chunkId": _CHUNK1_ID,
+                "page": 1,
+            },
+            {
+                "key": "C",
+                "text": "注意不要混淆两者。",
+                "chunkId": _CHUNK1_ID,
+                "page": 1,
+            },
+        ],
+        "correct_answers": correct_answers,
+        "source_refs": [
+            {"page": 1, "excerpt": _CHUNK1_EVIDENCE, "chunkId": _CHUNK1_ID}
+        ],
+    }
+
+
+def test_llm_evidence_without_trusted_correct_key_is_rejected(db: Path) -> None:
+    unit_id = _seed_with_learning_units(db)
+    result = _run_llm_payloads(db, unit_id, [_evidence_candidate(correct_answers=["Z"])])
+
+    assert result.strategy == "llm_rejected"
+    assert result.questions == []
+
+
+def test_llm_evidence_uses_explicit_nonfirst_correct_key_and_source(db: Path) -> None:
+    unit_id = _seed_with_learning_units(db)
+    result = _run_llm_payloads(db, unit_id, [_evidence_candidate(correct_answers=["B"])])
+
+    assert result.strategy == "llm_generated"
+    assert len(result.questions) == 1
+    question = result.questions[0]
+    assert question.correct_answers == ["B"]
+    assert question.answer == _CHUNK1_EVIDENCE
+    assert question.options[1]["key"] == "B"
+    assert question.source_refs == [
+        {"page": 1, "excerpt": _CHUNK1_EVIDENCE, "chunkId": _CHUNK1_ID}
+    ]
+
+
+def test_non_dict_llm_item_is_preserved_then_rejected_downstream(db: Path) -> None:
+    unit_id = _seed_with_learning_units(db)
+    result = _run_llm_payloads(db, unit_id, [None])
+
+    assert result.strategy == "llm_rejected"
+    assert result.questions == []
 
 
 def test_generate_questions_public_function_still_returns_list(db: Path) -> None:

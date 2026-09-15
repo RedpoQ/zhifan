@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+import os
 import shutil
 import uuid
 from dataclasses import dataclass
@@ -18,6 +19,7 @@ from app.storage import (
 )
 
 from .document_parsers import ParsedDocument
+from . import learning_unit_service
 from .text_chunker import chunk_pages
 
 
@@ -40,6 +42,10 @@ class ReplacedDocument:
     pageCount: int
     chunkCount: int
     deletedCounts: dict[str, int]
+
+
+class NoChunksError(ValueError):
+    """Raised before persistence when a reprocess yields no learnable chunks."""
 
 
 def _resolve_paths(
@@ -131,6 +137,7 @@ def _write_document_sidecars(
     status: str,
     page_rows: list[dict[str, object]],
     chunk_rows: list[dict[str, object]],
+    output_paths: dict[str, Path] | None = None,
 ) -> None:
     metadata = {
         "documentId": document_id,
@@ -139,9 +146,97 @@ def _write_document_sidecars(
         "pageCount": parsed_doc.pageCount,
         "status": status,
     }
-    _write_json(document_dir / "metadata.json", metadata)
-    _write_jsonl(document_dir / "pages.jsonl", page_rows)
-    _write_jsonl(document_dir / "chunks.jsonl", chunk_rows)
+    paths = output_paths or {
+        "metadata": document_dir / "metadata.json",
+        "pages": document_dir / "pages.jsonl",
+        "chunks": document_dir / "chunks.jsonl",
+    }
+    _write_json(paths["metadata"], metadata)
+    _write_jsonl(paths["pages"], page_rows)
+    _write_jsonl(paths["chunks"], chunk_rows)
+
+
+def _write_document_sidecars_atomically(
+    document_dir: Path,
+    *,
+    document_id: str,
+    parsed_doc: ParsedDocument,
+    status: str,
+    page_rows: list[dict[str, object]],
+    chunk_rows: list[dict[str, object]],
+) -> None:
+    """Stage all sidecars, then replace the published files outside SQLite.
+
+    The three sidecars are separate files, so the small backup/restore window
+    keeps a failed replacement from leaving a partially published set.  All
+    temporary and backup files live beside the published files.  Backups are
+    removed only after a complete publish, or are left in place when recovery
+    itself fails so the old sidecar remains recoverable.
+    """
+    final_paths = {
+        "metadata": document_dir / "metadata.json",
+        "pages": document_dir / "pages.jsonl",
+        "chunks": document_dir / "chunks.jsonl",
+    }
+    token = uuid.uuid4().hex
+    temporary_paths = {
+        name: path.with_name(f".{path.name}.{token}.tmp")
+        for name, path in final_paths.items()
+    }
+    backup_paths = {
+        name: path.with_name(f".{path.name}.{token}.bak")
+        for name, path in final_paths.items()
+    }
+    backed_up: list[tuple[Path, Path]] = []
+    published: list[Path] = []
+    publish_succeeded = False
+
+    try:
+        _write_document_sidecars(
+            document_dir,
+            document_id=document_id,
+            parsed_doc=parsed_doc,
+            status=status,
+            page_rows=page_rows,
+            chunk_rows=chunk_rows,
+            output_paths=temporary_paths,
+        )
+
+        for name, final_path in final_paths.items():
+            if final_path.exists():
+                os.replace(final_path, backup_paths[name])
+                backed_up.append((final_path, backup_paths[name]))
+
+        for name, final_path in final_paths.items():
+            os.replace(temporary_paths[name], final_path)
+            published.append(final_path)
+        publish_succeeded = True
+    except Exception:
+        for final_path in published:
+            try:
+                final_path.unlink()
+            except OSError:
+                pass
+
+        for final_path, backup_path in reversed(backed_up):
+            try:
+                if backup_path.exists():
+                    os.replace(backup_path, final_path)
+            except OSError:
+                pass
+        raise
+    finally:
+        for path in temporary_paths.values():
+            try:
+                path.unlink()
+            except OSError:
+                pass
+        if publish_succeeded:
+            for path in backup_paths.values():
+                try:
+                    path.unlink()
+                except OSError:
+                    pass
 
 
 def ingest_parsed_document(
@@ -266,7 +361,21 @@ def replace_document_content(
     timestamp = datetime.now(UTC).isoformat(timespec="seconds")
     page_rows = _build_page_rows(document_id, parsed_doc)
     chunk_rows = _build_chunk_rows(document_id, parsed_doc)
+    if not chunk_rows:
+        raise NoChunksError("文档没有可学习的 chunk，无法生成学习单元。")
+
+    # Source copying and all sidecar IO happen before the destructive database
+    # transaction.  A filesystem failure therefore leaves the old learning
+    # chain untouched and can be retried safely.
     stored_source_path = _copy_source_file(source_file_path, document_dir, parsed_doc.fileName)
+    _write_document_sidecars_atomically(
+        document_dir,
+        document_id=document_id,
+        parsed_doc=parsed_doc,
+        status="ready",
+        page_rows=page_rows,
+        chunk_rows=chunk_rows,
+    )
 
     with get_connection(target_db_path) as connection:
         counts_row = connection.execute(
@@ -430,19 +539,22 @@ def replace_document_content(
                     for row in chunk_rows
                 ],
             )
+
+            generated_units = learning_unit_service.generate_learning_units_for_connection(
+                document_id,
+                connection,
+            )
+            if not generated_units:
+                raise NoChunksError("文档没有可学习的 chunk，无法生成学习单元。")
+            learning_unit_service.save_learning_units(
+                document_id,
+                generated_units,
+                connection=connection,
+            )
             connection.commit()
         except Exception:
             connection.rollback()
             raise
-
-    _write_document_sidecars(
-        document_dir,
-        document_id=document_id,
-        parsed_doc=parsed_doc,
-        status="ready",
-        page_rows=page_rows,
-        chunk_rows=chunk_rows,
-    )
 
     return ReplacedDocument(
         documentId=document_id,

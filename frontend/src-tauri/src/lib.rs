@@ -1,5 +1,5 @@
 use std::collections::VecDeque;
-use std::fs::{self, OpenOptions};
+use std::fs::OpenOptions;
 use std::io::{BufRead, BufReader, Read, Write as IoWrite};
 use std::net::{SocketAddr, TcpStream};
 use std::path::{Path, PathBuf};
@@ -164,33 +164,6 @@ fn resolve_python_path(backend_dir: &Path) -> Option<PathBuf> {
     python_candidates(backend_dir)
         .into_iter()
         .find(|path| path.components().count() == 1 || path.exists())
-}
-
-fn desktop_config_path() -> Option<PathBuf> {
-    std::env::var_os("USERPROFILE")
-        .map(PathBuf::from)
-        .map(|path| path.join(".zhifan").join("config.json"))
-}
-
-fn desktop_config_has_api_key() -> bool {
-    let Some(path) = desktop_config_path() else {
-        return false;
-    };
-
-    let Ok(content) = fs::read_to_string(path) else {
-        return false;
-    };
-
-    let Ok(payload) = serde_json::from_str::<serde_json::Value>(&content) else {
-        return false;
-    };
-
-    payload
-        .get("llm")
-        .and_then(|llm| llm.get("api_key"))
-        .and_then(|value| value.as_str())
-        .map(|value| !value.trim().is_empty())
-        .unwrap_or(false)
 }
 
 // ---------------------------------------------------------------------------
@@ -844,24 +817,18 @@ pub fn run() {
             let bg_state = backend_state.clone();
             std::thread::spawn(move || {
                 slog("bg-thread: starting backend");
-                if desktop_config_has_api_key() {
-                    slog("bg-thread: API key found, starting backend");
-                    match start_backend_internal(&bg_state) {
-                        Ok(msg) => {
-                            slog(&format!("bg-thread: backend started: {}", msg));
-                            push_log(&bg_state, format!("[auto-start] {}", msg));
-                        }
-                        Err(err) => {
-                            slog(&format!("bg-thread: backend start failed: {}", err));
-                            push_log(&bg_state, format!("[auto-start] {}", err));
-                        }
+                // The local backend also serves the basic learning flow and the
+                // desktop configuration endpoints.  API-key availability is an
+                // optional AI capability, not a prerequisite for starting it.
+                match start_backend_internal(&bg_state) {
+                    Ok(msg) => {
+                        slog(&format!("bg-thread: backend started: {}", msg));
+                        push_log(&bg_state, format!("[auto-start] {}", msg));
                     }
-                } else {
-                    slog("bg-thread: no API key, skipping backend start");
-                    push_log(
-                        &bg_state,
-                        "[auto-start] skipped because no desktop API key configuration was found",
-                    );
+                    Err(err) => {
+                        slog(&format!("bg-thread: backend start failed: {}", err));
+                        push_log(&bg_state, format!("[auto-start] {}", err));
+                    }
                 }
             });
 

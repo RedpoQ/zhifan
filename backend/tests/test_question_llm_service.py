@@ -21,7 +21,6 @@ from app.services.question_llm_service import (
     LLMContextChunk,
     generate_question_candidates_with_llm,
 )
-from app.services.question_types import DEFAULT_QUESTION_TYPE
 
 
 def _make_chunks() -> list[LLMContextChunk]:
@@ -116,9 +115,12 @@ def test_generates_single_candidate_from_valid_json() -> None:
 
     assert result.status == "generated"
     assert len(result.candidates) == 1
-    assert result.candidates[0].question == "什么是监督学习？"
-    assert result.candidates[0].answer == "监督学习依赖带标签数据。"
-    assert result.candidates[0].question_type == "understanding"
+    assert result.candidates[0].payload == {
+        "question": "什么是监督学习？",
+        "answer": "监督学习依赖带标签数据。",
+        "question_type": "understanding",
+        "source_refs": [],
+    }
 
 
 def test_generates_multiple_candidates() -> None:
@@ -208,7 +210,7 @@ def test_questions_not_list_returns_parse_failed() -> None:
     assert "不是 list" in result.error_message
 
 
-def test_invalid_question_items_are_skipped() -> None:
+def test_invalid_question_items_are_preserved_for_downstream_validation() -> None:
     client = FakeLLMClient(
         json.dumps(
             {
@@ -237,11 +239,13 @@ def test_invalid_question_items_are_skipped() -> None:
     result = _run_service(client)
 
     assert result.status == "generated"
-    assert len(result.candidates) == 1
-    assert result.candidates[0].question == "保留的有效题目是什么？"
+    assert len(result.candidates) == 3
+    assert result.candidates[0].payload["question"] == ""
+    assert result.candidates[1].payload["answer"] == ""
+    assert result.candidates[2].payload["question"] == "保留的有效题目是什么？"
 
 
-def test_unknown_question_type_falls_back_to_default() -> None:
+def test_unknown_question_type_is_preserved_for_downstream_validation() -> None:
     result = _run_service(
         FakeLLMClient(
             json.dumps(
@@ -260,10 +264,10 @@ def test_unknown_question_type_falls_back_to_default() -> None:
     )
 
     assert result.status == "generated"
-    assert result.candidates[0].question_type == DEFAULT_QUESTION_TYPE
+    assert result.candidates[0].payload["question_type"] == "essay_like"
 
 
-def test_judgement_variant_is_normalized_to_judgment() -> None:
+def test_judgement_variant_is_preserved_without_normalization() -> None:
     result = _run_service(
         FakeLLMClient(
             json.dumps(
@@ -282,10 +286,10 @@ def test_judgement_variant_is_normalized_to_judgment() -> None:
     )
 
     assert result.status == "generated"
-    assert result.candidates[0].question_type == "judgment"
+    assert result.candidates[0].payload["question_type"] == "judgement"
 
 
-def test_multiple_choice_variant_is_normalized_to_single_choice() -> None:
+def test_multiple_choice_variant_is_preserved_without_normalization() -> None:
     result = _run_service(
         FakeLLMClient(
             json.dumps(
@@ -304,10 +308,10 @@ def test_multiple_choice_variant_is_normalized_to_single_choice() -> None:
     )
 
     assert result.status == "generated"
-    assert result.candidates[0].question_type == "multiple_choice"
+    assert result.candidates[0].payload["question_type"] == "multiple_choice"
 
 
-def test_missing_source_refs_falls_back_to_unit_refs() -> None:
+def test_missing_source_refs_is_preserved_without_fallback() -> None:
     result = _run_service(
         FakeLLMClient(
             json.dumps(
@@ -326,7 +330,7 @@ def test_missing_source_refs_falls_back_to_unit_refs() -> None:
     )
 
     assert result.status == "generated"
-    assert result.candidates[0].source_refs == _make_source_refs()
+    assert "source_refs" not in result.candidates[0].payload
 
 
 def test_request_error_returns_llm_failed() -> None:

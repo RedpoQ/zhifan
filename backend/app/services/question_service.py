@@ -19,6 +19,7 @@ from app.services.llm_client import (
 )
 from app.services.question_llm_service import (
     LLMContextChunk,
+    LLMQuestionCandidate,
     generate_question_candidates_with_llm,
 )
 from app.services.question_delivery import (
@@ -34,6 +35,23 @@ from app.storage import (
 )
 
 DEFAULT_MAX_QUESTIONS = 6
+
+_LLM_SUPPORTED_QUESTION_TYPES = frozenset(
+    {
+        "concept_recall",
+        "understanding",
+        "application",
+        "judgment",
+        "single_choice",
+        "multiple_choice",
+        "evidence_tracing",
+    }
+)
+_LLM_TEXT_QUESTION_TYPES = frozenset(
+    {"concept_recall", "understanding", "application"}
+)
+_LLM_EVIDENCE_MIN_EXCERPT_LENGTH = 6
+_LLM_EXCERPT_AMBIGUITY_LIMIT = 1
 
 # 悬空代词模式 - 句首出现且无明确先行词
 _DANGLING_PRONOUN_PATTERNS = [
@@ -252,6 +270,30 @@ class GeneratedQuestion:
 
 
 @dataclass(slots=True)
+class _LearningUnitEvidenceScope:
+    """The closed evidence set that an LLM question may cite.
+
+    A LearningUnit's persisted refs are an allowlist, not merely hints for
+    retrieval.  If any persisted ref cannot be proven against the current
+    document, the whole LLM context is closed so a model cannot widen the
+    scope to a sibling chunk.
+    """
+
+    document_id: str
+    material_by_chunk: dict[str, sqlite3.Row]
+    material_refs: list[dict[str, Any]]
+    unresolved_ref_count: int = 0
+
+    @property
+    def allowed_chunk_ids(self) -> frozenset[str]:
+        return frozenset(self.material_by_chunk)
+
+    @property
+    def resolved(self) -> bool:
+        return bool(self.material_by_chunk) and self.unresolved_ref_count == 0
+
+
+@dataclass(slots=True)
 class QuestionGenerationResult:
     questions: list[GeneratedQuestion]
     strategy: str
@@ -310,42 +352,130 @@ def create_question_llm_client() -> LLMClient:
         return NotConfiguredLLMClient()
 
 
-def _build_llm_context_chunks(
+def _canonical_chunk_excerpt(content: str) -> str:
+    excerpt = content[:150].replace("\n", " ").strip()
+    if len(content) > 150:
+        excerpt += "..."
+    return excerpt
+
+
+def _strict_source_ref_parts(ref: object) -> tuple[str, int, str] | None:
+    """Return a source locator only when its primitive fields are strict."""
+
+    if not isinstance(ref, dict):
+        return None
+    chunk_id = ref.get("chunkId")
+    page = ref.get("page")
+    excerpt = ref.get("excerpt")
+    if not isinstance(chunk_id, str) or not chunk_id or chunk_id != chunk_id.strip():
+        return None
+    if type(page) is not int:
+        return None
+    if not isinstance(excerpt, str) or not excerpt or excerpt != excerpt.strip():
+        return None
+    return chunk_id, page, excerpt
+
+
+def _source_ref_matches_chunk(
+    ref: object,
+    chunk_row: sqlite3.Row,
+    *,
+    allow_canonical_excerpt: bool,
+) -> bool:
+    parts = _strict_source_ref_parts(ref)
+    if parts is None:
+        return False
+    chunk_id, page, excerpt = parts
+    content = chunk_row["content"]
+    row_chunk_id = chunk_row["id"]
+    row_page = chunk_row["page_start"]
+    if (
+        not isinstance(row_chunk_id, str)
+        or chunk_id != row_chunk_id
+        or type(row_page) is not int
+        or page != row_page
+        or not isinstance(content, str)
+        or not content
+    ):
+        return False
+    if allow_canonical_excerpt and excerpt == _canonical_chunk_excerpt(content):
+        return True
+    return excerpt == content
+
+
+def _build_learning_unit_evidence_scope(
     conn: sqlite3.Connection,
     *,
-    document_id: str,
-    source_refs: list[dict],
-) -> list[LLMContextChunk]:
-    if not source_refs:
-        return []
+    unit_row: sqlite3.Row,
+    source_refs: object,
+) -> _LearningUnitEvidenceScope:
+    """Resolve the LU's persisted refs against only its current document."""
+
+    document_id = unit_row["document_id"]
+    if not isinstance(document_id, str) or not document_id:
+        return _LearningUnitEvidenceScope("", {}, [], 1)
 
     chunk_rows = list_chunks(conn, document_id)
-    chunk_map = {row["id"]: row for row in chunk_rows}
-    context_chunks: list[LLMContextChunk] = []
-    seen_chunk_ids: set[str] = set()
+    chunk_map = {
+        row["id"]: row
+        for row in chunk_rows
+        if isinstance(row["id"], str) and row["id"]
+    }
+    if not isinstance(source_refs, list) or not source_refs:
+        return _LearningUnitEvidenceScope(document_id, {}, [], 1)
 
+    resolved_refs: list[dict[str, Any]] = []
+    material_by_chunk: dict[str, sqlite3.Row] = {}
+    unresolved = 0
     for ref in source_refs:
-        chunk_id = str(ref.get("chunkId") or "").strip()
-        if not chunk_id or chunk_id in seen_chunk_ids:
+        parts = _strict_source_ref_parts(ref)
+        if parts is None:
+            unresolved += 1
             continue
-
+        chunk_id, page, excerpt = parts
         chunk_row = chunk_map.get(chunk_id)
-        if chunk_row is None:
+        if chunk_row is None or not _source_ref_matches_chunk(
+            ref,
+            chunk_row,
+            allow_canonical_excerpt=True,
+        ):
+            unresolved += 1
             continue
+        material_by_chunk[chunk_id] = chunk_row
+        resolved_refs.append({"page": page, "excerpt": excerpt, "chunkId": chunk_id})
 
-        content = str(chunk_row["content"] or "").strip()
-        if not content:
-            continue
+    if unresolved:
+        # Do not retain partially resolved material: a single stale or forged
+        # LU ref must not leave a usable context that can be widened by the LLM.
+        return _LearningUnitEvidenceScope(document_id, {}, [], unresolved)
+    return _LearningUnitEvidenceScope(
+        document_id,
+        material_by_chunk,
+        resolved_refs,
+        0,
+    )
 
-        seen_chunk_ids.add(chunk_id)
+
+def _build_llm_context_chunks(
+    *,
+    evidence_scope: _LearningUnitEvidenceScope,
+) -> list[LLMContextChunk]:
+    if not evidence_scope.resolved:
+        return []
+
+    context_chunks: list[LLMContextChunk] = []
+    for chunk_id, chunk_row in evidence_scope.material_by_chunk.items():
+        content = chunk_row["content"]
+        page = chunk_row["page_start"]
+        if not isinstance(content, str) or not content or type(page) is not int:
+            return []
         context_chunks.append(
             LLMContextChunk(
                 chunk_id=chunk_id,
-                page=int(ref.get("page") or chunk_row["page_start"] or 0),
+                page=page,
                 content=content,
             )
         )
-
     return context_chunks
 
 
@@ -455,78 +585,283 @@ def _validate_question_stem(stem: str, question_type: str) -> str:
     return stem
 
 
+def _strict_nonempty_string(value: object) -> str | None:
+    if not isinstance(value, str) or not value or value != value.strip():
+        return None
+    return value
+
+
+def _has_unique_literal_excerpt(content: object, excerpt: object) -> bool:
+    if not isinstance(content, str) or not isinstance(excerpt, str):
+        return False
+    if (
+        len(excerpt) < _LLM_EVIDENCE_MIN_EXCERPT_LENGTH
+        or not excerpt
+        or excerpt != excerpt.strip()
+        or "..." in excerpt
+        or "…" in excerpt
+    ):
+        return False
+    return content.count(excerpt) == _LLM_EXCERPT_AMBIGUITY_LIMIT
+
+
+def _validate_llm_source_refs(
+    raw_refs: object,
+    *,
+    evidence_scope: _LearningUnitEvidenceScope,
+) -> list[dict[str, Any]] | None:
+    if not evidence_scope.resolved or not isinstance(raw_refs, list) or not raw_refs:
+        return None
+
+    validated_refs: list[dict[str, Any]] = []
+    seen: set[tuple[str, int, str]] = set()
+    for raw_ref in raw_refs:
+        parts = _strict_source_ref_parts(raw_ref)
+        if parts is None:
+            return None
+        chunk_id, page, excerpt = parts
+        if chunk_id not in evidence_scope.allowed_chunk_ids:
+            return None
+        chunk_row = evidence_scope.material_by_chunk[chunk_id]
+        if page != chunk_row["page_start"]:
+            return None
+        if not (
+            _has_unique_literal_excerpt(chunk_row["content"], excerpt)
+            or excerpt == _canonical_chunk_excerpt(chunk_row["content"])
+        ):
+            return None
+        locator = (chunk_id, page, excerpt)
+        if locator in seen:
+            return None
+        seen.add(locator)
+        validated_refs.append(
+            {"page": page, "excerpt": excerpt, "chunkId": chunk_id}
+        )
+    return validated_refs
+
+
+def _validate_llm_options(
+    raw_options: object,
+    *,
+    question_type: str,
+    evidence_scope: _LearningUnitEvidenceScope,
+) -> list[dict[str, Any]] | None:
+    if not isinstance(raw_options, list):
+        return None
+    if question_type in _LLM_TEXT_QUESTION_TYPES:
+        return [] if not raw_options else None
+
+    options: list[dict[str, Any]] = []
+    seen_keys: set[str] = set()
+    seen_texts: set[str] = set()
+    for raw_option in raw_options:
+        if not isinstance(raw_option, dict):
+            return None
+        key = _strict_nonempty_string(raw_option.get("key"))
+        text = _strict_nonempty_string(raw_option.get("text"))
+        if key is None or text is None or key in seen_keys or text in seen_texts:
+            return None
+        seen_keys.add(key)
+        seen_texts.add(text)
+
+        if question_type != "evidence_tracing":
+            if any(field in raw_option for field in ("chunkId", "page", "excerpt")):
+                return None
+            options.append({"key": key, "text": text})
+            continue
+
+        chunk_id = raw_option.get("chunkId")
+        page = raw_option.get("page")
+        if not isinstance(chunk_id, str) or not chunk_id or chunk_id != chunk_id.strip():
+            return None
+        if type(page) is not int or chunk_id not in evidence_scope.allowed_chunk_ids:
+            return None
+        chunk_row = evidence_scope.material_by_chunk[chunk_id]
+        if page != chunk_row["page_start"] or not _has_unique_literal_excerpt(
+            chunk_row["content"], text
+        ):
+            return None
+        options.append({"key": key, "text": text, "chunkId": chunk_id, "page": page})
+
+    return options
+
+
+def _candidate_payload(candidate: object) -> object:
+    if isinstance(candidate, LLMQuestionCandidate):
+        return candidate.payload
+    # Keep tests and injected transports that use the same opaque protocol
+    # usable without restoring the old normalized candidate attributes.
+    return getattr(candidate, "payload", None)
+
+
+def _build_generated_question_from_llm_candidate(
+    *,
+    learning_unit_id: str,
+    unit_title: str,
+    candidate: object,
+    index: int,
+    evidence_scope: _LearningUnitEvidenceScope,
+) -> GeneratedQuestion | None:
+    payload = _candidate_payload(candidate)
+    if not isinstance(payload, dict):
+        return None
+
+    question_type = payload.get("question_type")
+    if (
+        not isinstance(question_type, str)
+        or question_type not in _LLM_SUPPORTED_QUESTION_TYPES
+    ):
+        return None
+
+    # ``answer`` is not used to construct the question.  If an older client
+    # still sends it, require a harmless scalar shape so malformed legacy
+    # payloads fail closed rather than becoming an accidental side channel.
+    if "answer" in payload and _strict_nonempty_string(payload["answer"]) is None:
+        return None
+
+    raw_stem = _strict_nonempty_string(payload.get("question"))
+    if raw_stem is None:
+        return None
+    validated_stem = _validate_question_stem(raw_stem, question_type)
+    if not validated_stem:
+        return None
+
+    source_refs = _validate_llm_source_refs(
+        payload.get("source_refs"), evidence_scope=evidence_scope
+    )
+    if source_refs is None:
+        return None
+
+    options = _validate_llm_options(
+        payload.get("options"),
+        question_type=question_type,
+        evidence_scope=evidence_scope,
+    )
+    if options is None:
+        return None
+
+    raw_correct_answers = payload.get("correct_answers")
+    if not isinstance(raw_correct_answers, list) or not raw_correct_answers:
+        return None
+    correct_answers: list[str] = []
+    for raw_answer in raw_correct_answers:
+        answer = _strict_nonempty_string(raw_answer)
+        if answer is None or answer in correct_answers:
+            return None
+        correct_answers.append(answer)
+
+    answer_text: str
+    difficulty = "L2"
+    if question_type in _LLM_TEXT_QUESTION_TYPES:
+        if len(correct_answers) != 1 or not is_independent_text_stem(
+            question_type=question_type,
+            stem=validated_stem,
+        ):
+            return None
+        answer_text = correct_answers[0]
+    elif question_type == "judgment":
+        option_map = {option["key"]: option["text"] for option in options}
+        if (
+            set(option_map) != {"true", "false"}
+            or option_map != {"true": "正确", "false": "错误"}
+            or len(correct_answers) != 1
+            or correct_answers[0] not in option_map
+            or judgment_proposition(validated_stem) is None
+        ):
+            return None
+        answer_text = option_map[correct_answers[0]]
+    elif question_type == "single_choice":
+        option_map = {option["key"]: option["text"] for option in options}
+        if (
+            len(options) < 2
+            or len(correct_answers) != 1
+            or correct_answers[0] not in option_map
+            or not is_independent_text_stem(
+                question_type=question_type,
+                stem=validated_stem,
+            )
+        ):
+            return None
+        answer_text = option_map[correct_answers[0]]
+    elif question_type == "multiple_choice":
+        option_map = {option["key"]: option["text"] for option in options}
+        if (
+            len(options) < 2
+            or any(answer not in option_map for answer in correct_answers)
+            or len(correct_answers) >= len(options)
+            or not is_independent_text_stem(
+                question_type=question_type,
+                stem=validated_stem,
+            )
+        ):
+            return None
+        answer_text = "；".join(option_map[key] for key in correct_answers)
+    else:
+        if (
+            not 2 <= len(options) <= 4
+            or len(correct_answers) != 1
+            or correct_answers[0] not in {option["key"] for option in options}
+            or len(source_refs) != 1
+            or not is_independent_text_stem(
+                question_type=question_type,
+                stem=validated_stem,
+            )
+        ):
+            return None
+        correct_option = next(
+            option for option in options if option["key"] == correct_answers[0]
+        )
+        if source_refs[0] != {
+            "page": correct_option["page"],
+            "excerpt": correct_option["text"],
+            "chunkId": correct_option["chunkId"],
+        }:
+            return None
+        answer_text = correct_option["text"]
+        difficulty = "L3"
+
+    distractors = [
+        option["key"] for option in options if option["key"] not in correct_answers
+    ]
+    return GeneratedQuestion(
+        id=f"{learning_unit_id}-q-{index:04d}",
+        learning_unit_id=learning_unit_id,
+        type=question_type,
+        stem=validated_stem,
+        answer=answer_text,
+        explanation=_build_explanation(answer_text, unit_title),
+        source_refs=source_refs,
+        interaction_mode=_interaction_mode_for_type(question_type),
+        correct_answers=correct_answers,
+        distractors=distractors,
+        options=options if question_type not in _LLM_TEXT_QUESTION_TYPES else [],
+        evaluation=_default_evaluation(
+            rubric="覆盖标准答案中的关键语义。",
+            difficulty_level=difficulty,
+            source_refs=source_refs,
+        ),
+        difficulty=difficulty,
+    )
+
+
 def _build_generated_questions_from_llm_candidates(
     *,
     learning_unit_id: str,
     unit_title: str,
     candidates: list,
+    evidence_scope: _LearningUnitEvidenceScope,
 ) -> list[GeneratedQuestion]:
     questions: list[GeneratedQuestion] = []
     for idx, candidate in enumerate(candidates, start=1):
-        question_type = normalize_question_type(candidate.question_type)
-        interaction_mode = _interaction_mode_for_type(question_type)
-
-        # Persist only the candidate's own independently answerable stem.
-        # Never repair it from answer, options, explanation or source evidence.
-        validated_stem = _validate_question_stem(candidate.question, question_type).strip()
-
-        # 如果验证失败（返回空字符串），跳过该题
-        if not validated_stem:
-            continue
-        if question_type == "judgment":
-            if (
-                str(candidate.answer or "").strip() not in {"正确", "错误"}
-                or judgment_proposition(validated_stem) is None
-            ):
-                continue
-        elif not is_independent_text_stem(
-            question_type=question_type,
-            stem=validated_stem,
-        ):
-            continue
-
-        # 对于证据追溯题，确保选项使用字母 key
-        options = list(candidate.source_refs) if candidate.source_refs else []
-        if question_type == 'evidence_tracing' and options:
-            # 重新映射选项 key 为字母
-            remapped_options = []
-            correct_answers = []
-            for i, opt in enumerate(options[:4]):  # 最多4个选项
-                letter = chr(65 + i)  # A, B, C, D
-                remapped_options.append({
-                    "key": letter,
-                    "text": opt.get("excerpt", opt.get("text", "")),
-                    "chunkId": opt.get("chunkId", ""),
-                    "page": opt.get("page"),
-                })
-                if i == 0:  # 第一个是正确答案
-                    correct_answers.append(letter)
-            options = remapped_options
-            answer_key = "A"
-        else:
-            answer_key = candidate.answer
-            correct_answers = [candidate.answer]
-
-        questions.append(
-            GeneratedQuestion(
-                id=f"{learning_unit_id}-q-{idx:04d}",
-                learning_unit_id=learning_unit_id,
-                type=question_type,
-                stem=validated_stem,
-                answer=answer_key,
-                explanation=_build_explanation(candidate.answer, unit_title),
-                source_refs=candidate.source_refs,
-                interaction_mode=interaction_mode,
-                correct_answers=correct_answers,
-                options=options if question_type in ('single_choice', 'multiple_choice', 'evidence_tracing', 'judgment') else [],
-                evaluation=_default_evaluation(
-                    rubric="覆盖标准答案中的关键语义。",
-                    difficulty_level="L2",
-                    source_refs=candidate.source_refs,
-                ),
-                difficulty="L2",
-            )
+        question = _build_generated_question_from_llm_candidate(
+            learning_unit_id=learning_unit_id,
+            unit_title=unit_title,
+            candidate=candidate,
+            index=idx,
+            evidence_scope=evidence_scope,
         )
+        if question is not None:
+            questions.append(question)
     return questions
 
 
@@ -538,16 +873,16 @@ def _try_generate_questions_with_llm(
     key_points: list[str],
     difficulties: list[str],
     source_refs: list[dict],
+    evidence_scope: _LearningUnitEvidenceScope,
     llm_client: LLMClient | None,
     max_questions: int,
 ) -> QuestionGenerationResult:
     context_chunks = _build_llm_context_chunks(
-        conn,
-        document_id=unit_row["document_id"],
-        source_refs=source_refs,
+        evidence_scope=evidence_scope,
     )
     client = llm_client if llm_client is not None else create_question_llm_client()
     result = generate_question_candidates_with_llm(
+        learning_unit_id=learning_unit_id,
         learning_unit_title=unit_row["title"],
         learning_unit_summary=unit_row["summary"] or "",
         key_points=key_points,
@@ -564,13 +899,15 @@ def _try_generate_questions_with_llm(
     if not result.candidates:
         return QuestionGenerationResult([], "fallback_empty_candidates", result.status)
 
+    questions = _build_generated_questions_from_llm_candidates(
+        learning_unit_id=learning_unit_id,
+        unit_title=unit_row["title"],
+        candidates=result.candidates,
+        evidence_scope=evidence_scope,
+    )
     return QuestionGenerationResult(
-        questions=_build_generated_questions_from_llm_candidates(
-            learning_unit_id=learning_unit_id,
-            unit_title=unit_row["title"],
-            candidates=result.candidates,
-        ),
-        strategy="llm_generated",
+        questions=questions,
+        strategy="llm_generated" if questions else "llm_rejected",
         llm_status=result.status,
     )
 
@@ -771,7 +1108,16 @@ def _generate_questions_for_learning_unit_result(
         difficulties_json = unit_row["difficulties_json"]
         difficulties = json.loads(difficulties_json) if difficulties_json else []
         source_refs_json = unit_row["source_refs_json"]
-        source_refs = json.loads(source_refs_json) if source_refs_json else []
+        try:
+            parsed_source_refs = json.loads(source_refs_json) if source_refs_json else []
+        except (TypeError, json.JSONDecodeError):
+            parsed_source_refs = []
+        source_refs = parsed_source_refs if isinstance(parsed_source_refs, list) else []
+        evidence_scope = _build_learning_unit_evidence_scope(
+            conn,
+            unit_row=unit_row,
+            source_refs=parsed_source_refs,
+        )
 
         llm_generated = _try_generate_questions_with_llm(
             conn=conn,
@@ -780,10 +1126,17 @@ def _generate_questions_for_learning_unit_result(
             key_points=key_points,
             difficulties=difficulties,
             source_refs=source_refs,
+            evidence_scope=evidence_scope,
             llm_client=llm_client,
             max_questions=max_questions,
         )
         if llm_generated.questions:
+            return llm_generated
+
+        # A configured LLM response containing only invalid candidates is a
+        # contract failure.  Do not hide it with rule questions that appear to
+        # be a successful LLM generation.
+        if llm_generated.strategy == "llm_rejected":
             return llm_generated
 
         if not key_points:

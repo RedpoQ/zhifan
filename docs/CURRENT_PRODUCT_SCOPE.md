@@ -10,7 +10,7 @@
 | 审计日期 | 2026-07-31 |
 | 当前 main 状态 | E1 可执行 ReviewTask、E2 复习后再次验证和 Phase 1 Agent goal loop 治理循环均已进入 `origin/main`；当前没有未合并功能分支被计入本文 Current |
 | 当前公开版本依据 | `v0.1-alpha`，发布提交 `3fa32feea454bccb35825fefdb299617dc760d9a` |
-| 源码维护候选 | `v0.1-alpha.1`，尚未由当前 README 声明为公开可下载版本 |
+| 源码维护候选 | `v0.1-alpha.2`，尚未由当前 README 声明为公开可下载版本 |
 
 `SHIPPED` 表示已进入公开发布版本；`MAIN` 表示审计基线的 `origin/main` 已有但未确认公开发布；`PR CANDIDATE` 仅表示仍未合并的候选分支；`EXPERIMENTAL` 仅表示存在于未合并实验；`PLANNED` 表示已进入方向但尚未成为 Current 能力；`NOT IN SCOPE` 表示不属于当前或近期范围。
 

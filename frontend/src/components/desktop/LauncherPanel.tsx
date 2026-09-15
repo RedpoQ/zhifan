@@ -114,7 +114,7 @@ export function LauncherPanel({ onOpenApp, onOpenSettings, autoOpen }: LauncherP
         setService({
           status: 'running',
           title: '知返已就绪',
-          message: '本地服务已准备完成，可以进入知返。',
+          message: '本地服务已准备完成，可以进入基础模式；AI 是可选增强功能。',
         })
       } else if (status.status === 'starting') {
         setService({
@@ -146,21 +146,22 @@ export function LauncherPanel({ onOpenApp, onOpenSettings, autoOpen }: LauncherP
   }, [appendUiLog])
 
   const tryAutoOpen = useCallback(
-    async (status: BackendStatus | null, config: ConfigStatus | null) => {
+    async (status: BackendStatus | null) => {
       // Only auto-navigate when autoOpen is enabled (first launch).
       // When user returned to launcher manually, autoOpen is false.
       if (!autoOpen) return
-      if (!status?.running || !config?.configured || autoOpenTriggeredRef.current) {
+      if (!status?.running || autoOpenTriggeredRef.current) {
         return
       }
 
+      autoOpenTriggeredRef.current = true
       const healthy = await checkBackendHealth(status.port)
       if (!healthy) {
+        autoOpenTriggeredRef.current = false
         return
       }
 
       if (!isMountedRef.current) return
-      autoOpenTriggeredRef.current = true
       appendUiLog('服务已就绪，正在进入知返')
       onOpenApp()
     },
@@ -280,29 +281,20 @@ export function LauncherPanel({ onOpenApp, onOpenSettings, autoOpen }: LauncherP
     let cancelled = false
 
     async function init() {
-      const [config, status] = await Promise.all([loadConfigStatus(), refreshStatus()])
+      const [, status] = await Promise.all([loadConfigStatus(), refreshStatus()])
       if (cancelled || !isMountedRef.current) {
         return
       }
 
-      // config === null means status unknown (backend not ready yet).
-      // Don't treat unknown as unconfigured — just wait for polling.
-      if (config === null) {
-        // Leave service in its current state; polling will resolve.
-        return
-      }
-
-      if (config.configured === false) {
-        setService({
-          status: status?.status === 'error' ? 'error' : 'stopped',
-          title: '请先完成 AI 配置',
-          message: '配置完成后，知返会自动准备本地服务并进入主界面。',
-        })
-        return
-      }
-
       if (status?.running) {
-        void tryAutoOpen(status, config)
+        void tryAutoOpen(status)
+        return
+      }
+
+      // Tauri starts the backend during setup.  While that process is still
+      // warming up, keep polling instead of issuing a second start request.
+      // Only a confirmed stopped backend should be started by the frontend.
+      if (status?.status !== 'stopped') {
         return
       }
 
@@ -310,7 +302,7 @@ export function LauncherPanel({ onOpenApp, onOpenSettings, autoOpen }: LauncherP
         autoStartTriggeredRef.current = true
         const started = await handleStart()
         if (!cancelled && isMountedRef.current) {
-          void tryAutoOpen(started, config)
+          void tryAutoOpen(started)
         }
       }
     }
@@ -331,14 +323,14 @@ export function LauncherPanel({ onOpenApp, onOpenSettings, autoOpen }: LauncherP
   // Auto-open effect: only fires when autoOpen=true (via tryAutoOpen guard).
   // When user returned to launcher, this effect is a no-op.
   useEffect(() => {
-    if (autoOpen && configStatus?.configured && backendStatus?.running) {
+    if (autoOpen && backendStatus?.running) {
       const timer = window.setTimeout(() => {
-        void tryAutoOpen(backendStatus, configStatus)
+        void tryAutoOpen(backendStatus)
       }, 0)
 
       return () => window.clearTimeout(timer)
     }
-  }, [autoOpen, backendStatus, configStatus, tryAutoOpen])
+  }, [autoOpen, backendStatus, tryAutoOpen])
 
   const mergedLogs = useMemo(
     () => [...uiLogs, ...backendLogs.filter((log) => !uiLogs.includes(log))].slice(0, 50),
@@ -387,22 +379,6 @@ export function LauncherPanel({ onOpenApp, onOpenSettings, autoOpen }: LauncherP
                 调整 AI 配置
               </button>
             </>
-          ) : configStatus === null ? (
-            <button
-              type="button"
-              disabled
-              className="rounded-2xl bg-gray-200 px-6 py-3 text-sm font-medium text-gray-500"
-            >
-              正在检查配置…
-            </button>
-          ) : configStatus.configured === false ? (
-            <button
-              type="button"
-              onClick={onOpenSettings}
-              className="rounded-2xl bg-[var(--primary)] px-6 py-3 text-sm font-medium text-white transition-all hover:bg-[var(--primary-dark)]"
-            >
-              配置 AI
-            </button>
           ) : service.status === 'running' ? (
             <>
               <button
@@ -417,7 +393,7 @@ export function LauncherPanel({ onOpenApp, onOpenSettings, autoOpen }: LauncherP
                 onClick={onOpenSettings}
                 className="rounded-2xl border border-[var(--border)] px-6 py-3 text-sm font-medium text-[var(--ink)] transition-all hover:border-[var(--primary)]"
               >
-                调整 AI 配置
+                {configStatus?.configured ? '调整 AI 配置' : '配置 AI（可选）'}
               </button>
               <button
                 type="button"
@@ -471,7 +447,7 @@ export function LauncherPanel({ onOpenApp, onOpenSettings, autoOpen }: LauncherP
               ? '正在检查配置状态…'
               : configStatus.configured
                 ? `${configStatus.provider === 'deepseek' ? 'DeepSeek' : 'MiMo'} / ${configStatus.model}`
-                : '请先选择服务商并填写 API Key。'}
+                : '基础学习功能仍可用；如需 AI 增强，可按需配置服务商和 API Key。'}
           </p>
           {configStatus?.last_test_message && (
             <p className="mt-2 text-sm text-[var(--secondary)]">{configStatus.last_test_message}</p>
