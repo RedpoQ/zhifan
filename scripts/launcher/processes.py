@@ -74,7 +74,6 @@ class ProcessManager:
         candidates = [
             os.environ.get("ZHIFAN_PYTHON_PATH"),
             str(self._project_root / "backend" / ".venv" / "Scripts" / "python.exe"),
-            r"D:\zhifan\backend\.venv\Scripts\python.exe",
         ]
         for candidate in candidates:
             if candidate and Path(candidate).exists():

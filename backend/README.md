@@ -27,7 +27,7 @@ python -m venv .venv
 ## 启动命令
 
 ```powershell
-cd D:\zhifan\backend
+cd <repo-root>\backend
 .\.venv\Scripts\python.exe -m uvicorn app.main:app --host 127.0.0.1 --port 8010 --reload
 ```
 
@@ -65,13 +65,13 @@ PDF 文本
 默认数据目录：
 
 ```text
-D:\zhifan\data
+<repo-root>\data
 ```
 
 默认 SQLite 路径：
 
 ```text
-D:\zhifan\data\index\zhifan.sqlite3
+<repo-root>\data\index\zhifan.sqlite3
 ```
 
 当前提供的最小能力：

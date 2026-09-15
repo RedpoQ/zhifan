@@ -64,8 +64,7 @@ function Wait-ForPort {
 function Resolve-PythonExe {
     $candidates = @(
         $env:ZHIFAN_PYTHON_PATH,
-        (Join-Path $ProjectRoot 'backend\.venv\Scripts\python.exe'),
-        'D:\zhifan\backend\.venv\Scripts\python.exe'
+        (Join-Path $ProjectRoot 'backend\.venv\Scripts\python.exe')
     ) | Where-Object { $_ }
 
     foreach ($candidate in $candidates) {

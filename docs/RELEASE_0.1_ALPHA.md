@@ -27,17 +27,17 @@
 开发版：
 
 ```powershell
-cd D:\zhifan\backend
+cd <repo-root>\backend
 .\.venv\Scripts\python.exe -m uvicorn app.main:app --host 127.0.0.1 --port 8010 --reload
 
-cd D:\zhifan\frontend
+cd <repo-root>\frontend
 npm run dev
 ```
 
 Desktop：
 
 ```powershell
-cd D:\zhifan\frontend
+cd <repo-root>\frontend
 npm run tauri build -- --no-bundle
 ```
 
@@ -48,10 +48,10 @@ npm run tauri build -- --no-bundle
 ## 回归命令
 
 ```powershell
-cd D:\zhifan\backend
+cd <repo-root>\backend
 .\.venv\Scripts\python.exe -m pytest
 
-cd D:\zhifan\frontend
+cd <repo-root>\frontend
 npm run lint
 npm run build
 npm run tauri build -- --no-bundle
