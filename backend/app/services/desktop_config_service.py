@@ -16,6 +16,7 @@ from app.models.desktop_config import (
     DesktopConfigRequest,
     DesktopConfigResponse,
     LLMProviderConfig,
+    LLMProviderConfigRequest,
     MaskedLLMProviderConfig,
     ModelFetchResult,
     ProviderId,
@@ -98,15 +99,28 @@ def _normalize_desktop_config(config: DesktopConfig) -> DesktopConfig:
     )
 
 
-def _merge_api_key(previous: str, incoming: str | None) -> str:
-    if incoming is None:
-        return previous
+def _credential_target(config: LLMProviderConfig) -> tuple[ProviderId, str]:
+    normalized = _normalize_llm_config(config)
+    return normalized.provider, normalized.base_url
 
-    incoming = incoming.strip()
-    if not incoming:
-        return previous
 
-    return incoming
+def resolve_llm_config(current: LLMProviderConfig, request: LLMProviderConfigRequest) -> LLMProviderConfig:
+    """Resolve request intent before any credential can be persisted or sent."""
+    request_data = request.model_dump(exclude={"api_key"})
+    request_data["provider"] = request.provider if "provider" in request.model_fields_set else current.provider
+    request_data["base_url"] = request.base_url.strip() or (
+        current.base_url if request_data["provider"] == current.provider else ""
+    )
+    request_data["model"] = request.model or current.model
+    resolved = _normalize_llm_config(LLMProviderConfig(**request_data, api_key=""))
+    if "api_key" in request.model_fields_set and request.api_key is None:
+        return resolved
+    incoming = (request.api_key or "").strip()
+    if incoming:
+        resolved.api_key = incoming
+    elif _credential_target(current) == _credential_target(resolved):
+        resolved.api_key = current.api_key.strip()
+    return resolved
 
 
 def _connection_target_changed(previous: LLMProviderConfig, current: LLMProviderConfig) -> bool:
@@ -184,15 +198,7 @@ def apply_saved_config_to_env() -> None:
 def _merge_request_into_config(current: DesktopConfig, request: DesktopConfigRequest) -> DesktopConfig:
     merged = _normalize_desktop_config(
         DesktopConfig(
-            llm=LLMProviderConfig(
-                provider=request.llm.provider,
-                api_key=_merge_api_key(current.llm.api_key, request.llm.api_key),
-                base_url=request.llm.base_url or current.llm.base_url,
-                model=request.llm.model or current.llm.model,
-                enabled=request.llm.enabled,
-                last_test_success=request.llm.last_test_success,
-                last_test_message=request.llm.last_test_message,
-            ),
+            llm=resolve_llm_config(current.llm, request.llm),
             backend_port=request.backend_port or current.backend_port,
         )
     )
@@ -218,10 +224,13 @@ def save_config(config: DesktopConfig | DesktopConfigRequest, *, preserve_test_s
         normalized.llm.last_test_message = None
 
     _ensure_config_dir()
-    CONFIG_FILE.write_text(
-        normalized.model_dump_json(indent=2),
-        encoding="utf-8",
-    )
+    # Creation mode protects new files even with a permissive umask. Tighten
+    # existing files before writing credentials; Windows keeps its ACL behavior.
+    fd = os.open(CONFIG_FILE, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+    with os.fdopen(fd, "w", encoding="utf-8") as config_file:
+        if os.name == "posix":
+            os.fchmod(config_file.fileno(), 0o600)
+        config_file.write(normalized.model_dump_json(indent=2))
     _apply_runtime_env(normalized)
     logger.info("Desktop config saved to %s", CONFIG_FILE)
     return normalized
@@ -245,8 +254,6 @@ def update_llm_config(
         if model is None:
             llm.model = defaults.default_model
 
-    if api_key is not None:
-        llm.api_key = _merge_api_key(config.llm.api_key, api_key)
     if base_url is not None:
         llm.base_url = base_url
     if model is not None:
@@ -254,8 +261,13 @@ def update_llm_config(
     if enabled is not None:
         llm.enabled = enabled
 
-    config.llm = llm
-    return save_config(config)
+    request_data = llm.model_dump(exclude={"api_key"})
+    if api_key is not None:
+        request_data["api_key"] = api_key
+    return save_config(DesktopConfigRequest(
+        llm=LLMProviderConfigRequest(**request_data),
+        backend_port=config.backend_port,
+    ))
 
 
 def build_config_status(config: DesktopConfig) -> ConfigStatus:

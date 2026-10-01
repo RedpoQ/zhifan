@@ -47,6 +47,7 @@ export function DesktopSettingsCard({ onConfigSaved }: DesktopSettingsCardProps)
 
   const [selectedProvider, setSelectedProvider] = useState<ProviderId>('deepseek')
   const [apiKey, setApiKey] = useState('')
+  const [clearApiKey, setClearApiKey] = useState(false)
   const [baseUrl, setBaseUrl] = useState('')
   const [model, setModel] = useState('')
   const [showApiKey, setShowApiKey] = useState(false)
@@ -73,6 +74,7 @@ export function DesktopSettingsCard({ onConfigSaved }: DesktopSettingsCardProps)
 
       setSelectedProvider(savedProvider)
       setApiKey('')
+      setClearApiKey(false)
       setBaseUrl(configData.llm.base_url || providerInfo.default_base_url)
       setModel(configData.llm.model || providerInfo.default_model)
       setAvailableModels(providerInfo.models)
@@ -96,15 +98,23 @@ export function DesktopSettingsCard({ onConfigSaved }: DesktopSettingsCardProps)
     [providers, selectedProvider],
   )
 
+  const canRetainSavedKey = Boolean(
+    config?.llm.has_api_key &&
+      config.llm.provider === selectedProvider &&
+      config.llm.base_url.trim().replace(/\/+$/, '') ===
+        (baseUrl.trim() || config.llm.base_url).replace(/\/+$/, ''),
+  )
+  const hasFormKey = !clearApiKey && Boolean(apiKey.trim() || canRetainSavedKey)
+
   const currentFormConfig = useMemo<LLMProviderConfig>(
     () => ({
       provider: selectedProvider,
-      api_key: apiKey.trim() || undefined,
+      api_key: clearApiKey ? null : apiKey.trim() || undefined,
       base_url: baseUrl.trim(),
       model: model.trim(),
-      enabled: Boolean(apiKey.trim() || status?.has_api_key || config?.llm.has_api_key),
+      enabled: hasFormKey,
     }),
-    [apiKey, baseUrl, config?.llm.has_api_key, model, selectedProvider, status?.has_api_key],
+    [apiKey, baseUrl, clearApiKey, hasFormKey, model, selectedProvider],
   )
 
   const statusState: ConfigState =
@@ -173,6 +183,7 @@ export function DesktopSettingsCard({ onConfigSaved }: DesktopSettingsCardProps)
       } satisfies DesktopConfigUpdateRequest)
       setConfig(updated)
       setApiKey('')
+      setClearApiKey(false)
 
       const nextStatus = await getConfigStatus()
       setStatus(nextStatus)
@@ -190,7 +201,9 @@ export function DesktopSettingsCard({ onConfigSaved }: DesktopSettingsCardProps)
       setError(null)
       const result = await testConnection(currentFormConfig)
       setTestResult(result)
+      setConfig(await getDesktopConfig())
       setApiKey('')
+      setClearApiKey(false)
 
       const nextStatus = await getConfigStatus()
       setStatus(nextStatus)
@@ -225,7 +238,7 @@ export function DesktopSettingsCard({ onConfigSaved }: DesktopSettingsCardProps)
             `~/.zhifan/config.json`，不会写入仓库。
           </p>
           <p className="mt-2 text-sm leading-7 text-[var(--secondary)]">
-            已保存 API Key。留空保存将保留原 Key。
+            留空仅在提供商和请求地址未变化时保留原 Key。切换目标后请输入新 Key。
           </p>
         </div>
         <span className={`rounded-full px-3 py-1 text-sm font-medium ${statusInfo.color} bg-gray-50`}>
@@ -282,8 +295,13 @@ export function DesktopSettingsCard({ onConfigSaved }: DesktopSettingsCardProps)
             <input
               type={showApiKey ? 'text' : 'password'}
               value={apiKey}
-              onChange={(event) => setApiKey(event.target.value)}
-              placeholder={status?.has_api_key ? '留空以保留原 Key' : '输入 API Key'}
+              onChange={(event) => {
+                setApiKey(event.target.value)
+                setClearApiKey(false)
+              }}
+              disabled={clearApiKey}
+              aria-label="API Key"
+              placeholder={canRetainSavedKey ? '留空以保留原 Key' : '输入 API Key'}
               className="w-full rounded-2xl border border-[var(--border)] px-4 py-2.5 pr-20 text-sm focus:border-[var(--primary)] focus:outline-none"
             />
             <button
@@ -294,6 +312,19 @@ export function DesktopSettingsCard({ onConfigSaved }: DesktopSettingsCardProps)
               {showApiKey ? '隐藏' : '显示'}
             </button>
           </div>
+          {config?.llm.has_api_key && (
+            <label className="mt-2 flex items-center gap-2 text-xs text-[var(--secondary)]">
+              <input
+                type="checkbox"
+                checked={clearApiKey}
+                onChange={(event) => {
+                  setClearApiKey(event.target.checked)
+                  setApiKey('')
+                }}
+              />
+              清除已保存的 API Key（保存后生效）
+            </label>
+          )}
         </div>
 
         <div>
@@ -378,7 +409,7 @@ export function DesktopSettingsCard({ onConfigSaved }: DesktopSettingsCardProps)
           <button
             type="button"
             onClick={handleTest}
-            disabled={testing || (!currentFormConfig.api_key && !status?.has_api_key)}
+            disabled={testing || !hasFormKey}
             className="rounded-2xl border border-[var(--border)] px-5 py-2.5 text-sm font-medium text-[var(--ink)] transition-all hover:border-[var(--primary)] disabled:opacity-50"
           >
             {testing ? '测试中...' : '测试连接'}

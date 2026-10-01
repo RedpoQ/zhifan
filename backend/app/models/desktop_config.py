@@ -24,10 +24,16 @@ class LLMProviderConfig(BaseModel):
     last_test_message: str | None = Field(default=None)
 
 
+class LLMProviderConfigRequest(LLMProviderConfig):
+    """Omitted/blank key retains only at the same target; null clears; nonblank replaces."""
+
+    api_key: str | None = Field(default=None, description="Omit/blank to retain at same target; null to clear")
+
+
 class DesktopConfigRequest(BaseModel):
     """Desktop configuration request body accepted from the UI."""
 
-    llm: LLMProviderConfig = Field(default_factory=LLMProviderConfig)
+    llm: LLMProviderConfigRequest = Field(default_factory=LLMProviderConfigRequest)
     backend_port: int = Field(default=8010)
 
 

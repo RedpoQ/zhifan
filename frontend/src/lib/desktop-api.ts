@@ -11,7 +11,8 @@ export type ConfigState = 'unconfigured' | 'configured' | 'connected' | 'failed'
 
 export interface LLMProviderConfig {
   provider: ProviderId
-  api_key?: string
+  // Omitted/blank retains only at the same provider + URL; null explicitly clears.
+  api_key?: string | null
   base_url: string
   model: string
   enabled: boolean
