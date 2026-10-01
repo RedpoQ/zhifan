@@ -5,7 +5,10 @@ from __future__ import annotations
 import json
 import logging
 import os
+from dataclasses import dataclass, field
+from hashlib import sha256
 from pathlib import Path
+from threading import RLock
 
 import httpx
 
@@ -28,6 +31,19 @@ logger = logging.getLogger(__name__)
 
 CONFIG_DIR = Path.home() / ".zhifan"
 CONFIG_FILE = CONFIG_DIR / "config.json"
+
+# Shared by sync route writers and async test completion. Never held across
+# network I/O; nested read/merge/save calls use the same short critical section.
+_CONFIG_LOCK = RLock()
+_latest_connection_test_id: object | None = None
+
+
+@dataclass(frozen=True)
+class ConnectionTestIdentity:
+    target: tuple[ProviderId, str]
+    credential_digest: str = field(repr=False)
+    test_id: object = field(repr=False)
+
 
 PROVIDER_CATALOG: dict[ProviderId, ProviderInfo] = {
     "deepseek": ProviderInfo(
@@ -142,15 +158,16 @@ def get_provider_defaults(provider: str) -> ProviderInfo:
 
 
 def load_config() -> DesktopConfig:
-    if not CONFIG_FILE.exists():
-        return DesktopConfig()
+    with _CONFIG_LOCK:
+        if not CONFIG_FILE.exists():
+            return DesktopConfig()
 
-    try:
-        data = json.loads(CONFIG_FILE.read_text(encoding="utf-8"))
-        return _normalize_desktop_config(DesktopConfig(**data))
-    except Exception as exc:
-        logger.warning("Failed to load desktop config, using defaults: %s", exc)
-        return DesktopConfig()
+        try:
+            data = json.loads(CONFIG_FILE.read_text(encoding="utf-8"))
+            return _normalize_desktop_config(DesktopConfig(**data))
+        except Exception as exc:
+            logger.warning("Failed to load desktop config, using defaults: %s", exc)
+            return DesktopConfig()
 
 
 def build_public_config(config: DesktopConfig) -> DesktopConfigResponse:
@@ -190,9 +207,10 @@ def _apply_runtime_env(config: DesktopConfig) -> None:
 
 
 def apply_saved_config_to_env() -> None:
-    if not CONFIG_FILE.exists():
-        return
-    _apply_runtime_env(load_config())
+    with _CONFIG_LOCK:
+        if not CONFIG_FILE.exists():
+            return
+        _apply_runtime_env(load_config())
 
 
 def _merge_request_into_config(current: DesktopConfig, request: DesktopConfigRequest) -> DesktopConfig:
@@ -213,27 +231,28 @@ def _merge_request_into_config(current: DesktopConfig, request: DesktopConfigReq
 
 
 def save_config(config: DesktopConfig | DesktopConfigRequest, *, preserve_test_state: bool = False) -> DesktopConfig:
-    current = load_config()
-    if isinstance(config, DesktopConfigRequest):
-        normalized = _merge_request_into_config(current, config)
-    else:
-        normalized = _normalize_desktop_config(config)
+    with _CONFIG_LOCK:
+        current = load_config()
+        if isinstance(config, DesktopConfigRequest):
+            normalized = _merge_request_into_config(current, config)
+        else:
+            normalized = _normalize_desktop_config(config)
 
-    if not preserve_test_state and _connection_target_changed(current.llm, normalized.llm):
-        normalized.llm.last_test_success = None
-        normalized.llm.last_test_message = None
+        if not preserve_test_state and _connection_target_changed(current.llm, normalized.llm):
+            normalized.llm.last_test_success = None
+            normalized.llm.last_test_message = None
 
-    _ensure_config_dir()
-    # Creation mode protects new files even with a permissive umask. Tighten
-    # existing files before writing credentials; Windows keeps its ACL behavior.
-    fd = os.open(CONFIG_FILE, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
-    with os.fdopen(fd, "w", encoding="utf-8") as config_file:
-        if os.name == "posix":
-            os.fchmod(config_file.fileno(), 0o600)
-        config_file.write(normalized.model_dump_json(indent=2))
-    _apply_runtime_env(normalized)
-    logger.info("Desktop config saved to %s", CONFIG_FILE)
-    return normalized
+        _ensure_config_dir()
+        # Creation mode protects new files even with a permissive umask. Tighten
+        # existing files before writing credentials; Windows keeps its ACL behavior.
+        fd = os.open(CONFIG_FILE, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+        with os.fdopen(fd, "w", encoding="utf-8") as config_file:
+            if os.name == "posix":
+                os.fchmod(config_file.fileno(), 0o600)
+            config_file.write(normalized.model_dump_json(indent=2))
+        _apply_runtime_env(normalized)
+        logger.info("Desktop config saved to %s", CONFIG_FILE)
+        return normalized
 
 
 def update_llm_config(
@@ -243,31 +262,32 @@ def update_llm_config(
     model: str | None = None,
     enabled: bool | None = None,
 ) -> DesktopConfig:
-    config = load_config()
-    llm = config.llm.model_copy()
+    with _CONFIG_LOCK:
+        config = load_config()
+        llm = config.llm.model_copy()
 
-    if provider is not None:
-        llm.provider = _normalize_provider(provider)
-        defaults = get_provider_defaults(llm.provider)
-        if base_url is None:
-            llm.base_url = defaults.default_base_url
-        if model is None:
-            llm.model = defaults.default_model
+        if provider is not None:
+            llm.provider = _normalize_provider(provider)
+            defaults = get_provider_defaults(llm.provider)
+            if base_url is None:
+                llm.base_url = defaults.default_base_url
+            if model is None:
+                llm.model = defaults.default_model
 
-    if base_url is not None:
-        llm.base_url = base_url
-    if model is not None:
-        llm.model = model
-    if enabled is not None:
-        llm.enabled = enabled
+        if base_url is not None:
+            llm.base_url = base_url
+        if model is not None:
+            llm.model = model
+        if enabled is not None:
+            llm.enabled = enabled
 
-    request_data = llm.model_dump(exclude={"api_key"})
-    if api_key is not None:
-        request_data["api_key"] = api_key
-    return save_config(DesktopConfigRequest(
-        llm=LLMProviderConfigRequest(**request_data),
-        backend_port=config.backend_port,
-    ))
+        request_data = llm.model_dump(exclude={"api_key"})
+        if api_key is not None:
+            request_data["api_key"] = api_key
+        return save_config(DesktopConfigRequest(
+            llm=LLMProviderConfigRequest(**request_data),
+            backend_port=config.backend_port,
+        ))
 
 
 def build_config_status(config: DesktopConfig) -> ConfigStatus:
@@ -398,8 +418,37 @@ async def test_connection(llm: LLMProviderConfig) -> ConnectionTestResult:
     )
 
 
-def save_test_result(config: DesktopConfig, result: ConnectionTestResult) -> DesktopConfig:
-    normalized = _normalize_desktop_config(config)
-    normalized.llm.last_test_success = result.success
-    normalized.llm.last_test_message = result.message
-    return save_config(normalized, preserve_test_state=True)
+def begin_connection_test(
+    request: LLMProviderConfigRequest | None,
+) -> tuple[LLMProviderConfig, ConnectionTestIdentity]:
+    """Apply explicit request edits, then capture identity without a writable snapshot."""
+    global _latest_connection_test_id
+    with _CONFIG_LOCK:
+        current = load_config()
+        if request is not None:
+            current = save_config(DesktopConfigRequest(llm=request, backend_port=current.backend_port))
+        llm = _normalize_llm_config(current.llm)
+        _latest_connection_test_id = object()
+        identity = ConnectionTestIdentity(
+            target=_credential_target(llm),
+            credential_digest=sha256(llm.api_key.encode("utf-8")).hexdigest(),
+            test_id=_latest_connection_test_id,
+        )
+        return llm, identity
+
+
+def save_test_result(identity: ConnectionTestIdentity, result: ConnectionTestResult) -> DesktopConfig:
+    """Merge only test-owned fields into the latest config if the result still applies."""
+    with _CONFIG_LOCK:
+        current = load_config()
+        # GET /models is model-agnostic. A changed credential invalidates its
+        # authentication result even when provider + URL remain unchanged.
+        if (
+            identity.test_id is not _latest_connection_test_id
+            or identity.target != _credential_target(current.llm)
+            or identity.credential_digest != sha256(current.llm.api_key.encode("utf-8")).hexdigest()
+        ):
+            return current
+        current.llm.last_test_success = result.success
+        current.llm.last_test_message = result.message
+        return save_config(current, preserve_test_state=True)

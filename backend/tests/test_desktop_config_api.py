@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import asyncio
 import json
 import os
 import stat
@@ -461,6 +462,140 @@ def test_provider_change_with_omitted_url_uses_new_default_without_old_key() -> 
     saved = desktop_config_service.load_config().llm
     assert saved.base_url == "https://api.xiaomimimo.com/v1"
     assert saved.api_key == ""
+
+
+@pytest.mark.parametrize(("changes", "expected_key", "result_applies"), [
+    pytest.param({"api_key": None}, "", False, id="clear"),
+    pytest.param({"provider": "mimo"}, "", False, id="provider-change"),
+    pytest.param({"base_url": "https://b.example/v1"}, "", False, id="url-change"),
+    pytest.param({"base_url": "https://b.example/v1", "api_key": "target-b-key"}, "target-b-key", False, id="new-target-key"),
+    pytest.param({"api_key": "replacement-key"}, "replacement-key", False, id="same-target-new-key"),
+    pytest.param({"model": "deepseek-reasoner"}, SECRET, True, id="model-only"),
+    pytest.param({"enabled": False}, SECRET, True, id="disabled"),
+    pytest.param({"base_url": " https://a.example/v1/// "}, SECRET, True, id="normalized-url"),
+])
+def test_connection_result_preserves_config_saved_during_network_wait(
+    changes: dict, expected_key: str, result_applies: bool, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    original = _seed_saved_key()
+    async_client = httpx.AsyncClient
+
+    async def scenario() -> None:
+        request_started = asyncio.Event()
+        release_request = asyncio.Event()
+
+        async def remote(outgoing: httpx.Request) -> httpx.Response:
+            assert str(outgoing.url) == "https://a.example/v1/models"
+            assert outgoing.headers["Authorization"] == f"Bearer {SECRET}"
+            # The connection check authenticates GET /models; it does not test
+            # inference or the selected model, so a model-only edit still applies.
+            assert outgoing.content == b""
+            request_started.set()
+            await release_request.wait()
+            return httpx.Response(200, json={"data": [{"id": "deepseek-chat"}]})
+
+        monkeypatch.setattr(httpx, "AsyncClient", lambda **kwargs: async_client(
+            transport=httpx.MockTransport(remote), **kwargs,
+        ))
+        async with async_client(transport=httpx.ASGITransport(app=app), base_url="http://test") as api:
+            pending = asyncio.create_task(api.post("/api/desktop/config/test-connection", json=original))
+            try:
+                await asyncio.wait_for(request_started.wait(), timeout=5)
+                saved = await api.put("/api/desktop/config", json={
+                    "llm": original | changes,
+                    "backend_port": 8020,
+                })
+                assert saved.status_code == 200
+                expected = saved.json()
+                expected_file = json.loads(desktop_config_service.CONFIG_FILE.read_text())
+                assert expected_file["llm"]["api_key"] == expected_key
+                for name in ("DEEPSEEK_API_KEY", "ZHIFAN_LLM_API_KEY"):
+                    assert os.environ.get(name, "") == expected_key
+                expected_env = {name: os.environ.get(name) for name in desktop_config_service._ENV_VAR_NAMES}
+            finally:
+                release_request.set()
+                completed = await asyncio.wait_for(pending, timeout=5)
+
+            assert completed.status_code == 200
+            assert completed.json()["success"] is True
+            if result_applies:
+                expected["llm"]["last_test_success"] = True
+                expected["llm"]["last_test_message"] = "连接成功"
+                expected_file["llm"]["last_test_success"] = True
+                expected_file["llm"]["last_test_message"] = "连接成功"
+            actual = await api.get("/api/desktop/config")
+            assert actual.json() == expected
+            assert json.loads(desktop_config_service.CONFIG_FILE.read_text()) == expected_file
+            assert {name: os.environ.get(name) for name in desktop_config_service._ENV_VAR_NAMES} == expected_env
+            assert SECRET not in actual.text
+            assert "replacement-key" not in actual.text
+            assert "target-b-key" not in actual.text
+            # Simulate startup with the resulting persisted config. A cleared
+            # credential must stay absent and cannot configure a later client.
+            desktop_config_service.apply_saved_config_to_env()
+            availability = create_llm_client_from_env()
+            assert availability.configured is bool(expected_key and expected["llm"]["enabled"])
+            for name in ("DEEPSEEK_API_KEY", "ZHIFAN_LLM_API_KEY"):
+                assert os.environ.get(name, "") == expected_key
+            if os.name == "posix":
+                assert stat.S_IMODE(desktop_config_service.CONFIG_FILE.stat().st_mode) == 0o600
+
+    asyncio.run(scenario())
+
+
+@pytest.mark.parametrize("with_body", [False, True], ids=["saved-config", "request-body"])
+def test_older_connection_result_cannot_overwrite_newer_test(
+    with_body: bool, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    request = _seed_saved_key()
+    async_client = httpx.AsyncClient
+
+    async def scenario() -> None:
+        started = [asyncio.Event(), asyncio.Event()]
+        release = [asyncio.Event(), asyncio.Event()]
+        call_count = 0
+
+        async def remote(outgoing: httpx.Request) -> httpx.Response:
+            nonlocal call_count
+            index = call_count
+            call_count += 1
+            assert outgoing.headers["Authorization"] == f"Bearer {SECRET}"
+            started[index].set()
+            await release[index].wait()
+            if index == 0:
+                return httpx.Response(200, json={"data": [{"id": "deepseek-chat"}]})
+            return httpx.Response(503)
+
+        monkeypatch.setattr(httpx, "AsyncClient", lambda **kwargs: async_client(
+            transport=httpx.MockTransport(remote), **kwargs,
+        ))
+        async with async_client(transport=httpx.ASGITransport(app=app), base_url="http://test") as api:
+            pending = []
+            try:
+                for index in range(2):
+                    kwargs = {"json": request} if with_body else {}
+                    pending.append(asyncio.create_task(api.post("/api/desktop/config/test-connection", **kwargs)))
+                    await asyncio.wait_for(started[index].wait(), timeout=5)
+                release[1].set()
+                newer = await asyncio.wait_for(pending[1], timeout=5)
+                assert newer.status_code == 200
+                assert newer.json()["success"] is False
+                newer_file = desktop_config_service.CONFIG_FILE.read_text()
+                newer_status = (await api.get("/api/desktop/config/status")).json()
+                assert newer_status["state"] == "failed"
+                release[0].set()
+                older = await asyncio.wait_for(pending[0], timeout=5)
+                assert older.status_code == 200
+                assert older.json()["success"] is True
+                assert desktop_config_service.CONFIG_FILE.read_text() == newer_file
+                assert (await api.get("/api/desktop/config/status")).json() == newer_status
+                assert desktop_config_service.load_config().llm.api_key == SECRET
+            finally:
+                for event in release:
+                    event.set()
+                await asyncio.wait_for(asyncio.gather(*pending), timeout=5)
+
+    asyncio.run(scenario())
 
 
 @pytest.mark.skipif(os.name != "posix", reason="Unix file mode contract")
