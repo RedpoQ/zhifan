@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 
 import {
   type ConfigState,
@@ -42,6 +42,7 @@ export function DesktopSettingsCard({ onConfigSaved }: DesktopSettingsCardProps)
   const [testing, setTesting] = useState(false)
   const [loadingModels, setLoadingModels] = useState(false)
   const [testResult, setTestResult] = useState<ConnectionTestResult | null>(null)
+  const connectionTestGeneration = useRef(0)
   const [modelResult, setModelResult] = useState<ModelFetchResult | null>(null)
   const [error, setError] = useState<string | null>(null)
 
@@ -125,19 +126,25 @@ export function DesktopSettingsCard({ onConfigSaved }: DesktopSettingsCardProps)
         : status?.state ?? 'unconfigured'
   const statusInfo = STATUS_LABELS[statusState]
 
+  function invalidateConnectionTest() {
+    connectionTestGeneration.current += 1
+    setTestResult(null)
+    setTesting(false)
+  }
+
   function handleProviderChange(provider: ProviderId) {
     const providerInfo = providers.find((item) => item.id === provider)
     if (!providerInfo) {
       return
     }
 
+    invalidateConnectionTest()
     setSelectedProvider(provider)
     setApiKey('')
     setBaseUrl(providerInfo.default_base_url)
     setModel(providerInfo.default_model)
     setAvailableModels(providerInfo.models)
     setModelResult(null)
-    setTestResult(null)
     setError(null)
   }
 
@@ -175,12 +182,14 @@ export function DesktopSettingsCard({ onConfigSaved }: DesktopSettingsCardProps)
     try {
       setSaving(true)
       setError(null)
-      setTestResult(null)
+      // Saving owns the next persisted state, even if an older test is waiting.
+      invalidateConnectionTest()
 
       const updated = await updateDesktopConfig({
         ...config,
         llm: currentFormConfig,
       } satisfies DesktopConfigUpdateRequest)
+      invalidateConnectionTest()
       setConfig(updated)
       setApiKey('')
       setClearApiKey(false)
@@ -196,22 +205,27 @@ export function DesktopSettingsCard({ onConfigSaved }: DesktopSettingsCardProps)
   }
 
   async function handleTest() {
+    const generation = ++connectionTestGeneration.current
     try {
       setTesting(true)
       setError(null)
+      setTestResult(null)
       const result = await testConnection(currentFormConfig)
+      if (generation !== connectionTestGeneration.current) return
+
+      const [nextConfig, nextStatus] = await Promise.all([getDesktopConfig(), getConfigStatus()])
+      // A save or form edit can also invalidate a test during the status refresh.
+      if (generation !== connectionTestGeneration.current) return
       setTestResult(result)
-      setConfig(await getDesktopConfig())
+      setConfig(nextConfig)
       setApiKey('')
       setClearApiKey(false)
-
-      const nextStatus = await getConfigStatus()
       setStatus(nextStatus)
       onConfigSaved?.(nextStatus)
     } catch {
-      setError('测试连接失败')
+      if (generation === connectionTestGeneration.current) setError('测试连接失败')
     } finally {
-      setTesting(false)
+      if (generation === connectionTestGeneration.current) setTesting(false)
     }
   }
 
@@ -296,6 +310,7 @@ export function DesktopSettingsCard({ onConfigSaved }: DesktopSettingsCardProps)
               type={showApiKey ? 'text' : 'password'}
               value={apiKey}
               onChange={(event) => {
+                invalidateConnectionTest()
                 setApiKey(event.target.value)
                 setClearApiKey(false)
               }}
@@ -318,6 +333,7 @@ export function DesktopSettingsCard({ onConfigSaved }: DesktopSettingsCardProps)
                 type="checkbox"
                 checked={clearApiKey}
                 onChange={(event) => {
+                  invalidateConnectionTest()
                   setClearApiKey(event.target.checked)
                   setApiKey('')
                 }}
@@ -332,7 +348,10 @@ export function DesktopSettingsCard({ onConfigSaved }: DesktopSettingsCardProps)
           <input
             type="text"
             value={baseUrl}
-            onChange={(event) => setBaseUrl(event.target.value)}
+            onChange={(event) => {
+              invalidateConnectionTest()
+              setBaseUrl(event.target.value)
+            }}
             className="mt-2 w-full rounded-2xl border border-[var(--border)] px-4 py-2.5 text-sm focus:border-[var(--primary)] focus:outline-none"
           />
         </div>
@@ -409,7 +428,7 @@ export function DesktopSettingsCard({ onConfigSaved }: DesktopSettingsCardProps)
           <button
             type="button"
             onClick={handleTest}
-            disabled={testing || !hasFormKey}
+            disabled={saving || testing || !hasFormKey}
             className="rounded-2xl border border-[var(--border)] px-5 py-2.5 text-sm font-medium text-[var(--ink)] transition-all hover:border-[var(--primary)] disabled:opacity-50"
           >
             {testing ? '测试中...' : '测试连接'}
