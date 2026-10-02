@@ -437,8 +437,8 @@ def begin_connection_test(
         return llm, identity
 
 
-def save_test_result(identity: ConnectionTestIdentity, result: ConnectionTestResult) -> DesktopConfig:
-    """Merge only test-owned fields into the latest config if the result still applies."""
+def save_test_result(identity: ConnectionTestIdentity, result: ConnectionTestResult) -> bool:
+    """Return whether this completion was applied to the latest config."""
     with _CONFIG_LOCK:
         current = load_config()
         # GET /models is model-agnostic. A changed credential invalidates its
@@ -448,7 +448,8 @@ def save_test_result(identity: ConnectionTestIdentity, result: ConnectionTestRes
             or identity.target != _credential_target(current.llm)
             or identity.credential_digest != sha256(current.llm.api_key.encode("utf-8")).hexdigest()
         ):
-            return current
+            return False
         current.llm.last_test_success = result.success
         current.llm.last_test_message = result.message
-        return save_config(current, preserve_test_state=True)
+        save_config(current, preserve_test_state=True)
+        return True

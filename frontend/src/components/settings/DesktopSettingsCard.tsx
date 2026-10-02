@@ -36,6 +36,8 @@ function providerTitle(provider: ProviderId) {
 export function DesktopSettingsCard({ onConfigSaved }: DesktopSettingsCardProps) {
   const [config, setConfig] = useState<DesktopConfig | null>(null)
   const [status, setStatus] = useState<ConfigStatus | null>(null)
+  // Cached test status may only describe the form until its identity is edited.
+  const [statusApplicable, setStatusApplicable] = useState(false)
   const [providers, setProviders] = useState<ProviderInfo[]>([])
   const [loading, setLoading] = useState(true)
   const [saving, setSaving] = useState(false)
@@ -65,6 +67,7 @@ export function DesktopSettingsCard({ onConfigSaved }: DesktopSettingsCardProps)
 
       setConfig(configData)
       setStatus(statusData)
+      setStatusApplicable(true)
       setProviders(providersData)
 
       const savedProvider = configData.llm.provider || 'deepseek'
@@ -123,12 +126,15 @@ export function DesktopSettingsCard({ onConfigSaved }: DesktopSettingsCardProps)
       ? 'connected'
       : testResult?.success === false
         ? 'failed'
-        : status?.state ?? 'unconfigured'
+        : statusApplicable
+          ? status?.state ?? 'unconfigured'
+          : hasFormKey ? 'configured' : 'unconfigured'
   const statusInfo = STATUS_LABELS[statusState]
 
   function invalidateConnectionTest() {
     connectionTestGeneration.current += 1
     setTestResult(null)
+    setStatusApplicable(false)
     setTesting(false)
   }
 
@@ -184,18 +190,23 @@ export function DesktopSettingsCard({ onConfigSaved }: DesktopSettingsCardProps)
       setError(null)
       // Saving owns the next persisted state, even if an older test is waiting.
       invalidateConnectionTest()
+      const generation = connectionTestGeneration.current
 
       const updated = await updateDesktopConfig({
         ...config,
         llm: currentFormConfig,
       } satisfies DesktopConfigUpdateRequest)
+      if (generation !== connectionTestGeneration.current) return
       invalidateConnectionTest()
+      const refreshGeneration = connectionTestGeneration.current
       setConfig(updated)
       setApiKey('')
       setClearApiKey(false)
 
       const nextStatus = await getConfigStatus()
+      if (refreshGeneration !== connectionTestGeneration.current) return
       setStatus(nextStatus)
+      setStatusApplicable(true)
       onConfigSaved?.(nextStatus)
     } catch {
       setError('保存配置失败')
@@ -216,11 +227,21 @@ export function DesktopSettingsCard({ onConfigSaved }: DesktopSettingsCardProps)
       const [nextConfig, nextStatus] = await Promise.all([getDesktopConfig(), getConfigStatus()])
       // A save or form edit can also invalidate a test during the status refresh.
       if (generation !== connectionTestGeneration.current) return
-      setTestResult(result)
+      setTestResult(result.applied ? result : null)
       setConfig(nextConfig)
       setApiKey('')
       setClearApiKey(false)
+      if (!result.applied) {
+        // A discarded completion belongs to an old identity. Rebase the form
+        // onto the authoritative configuration rather than interpreting it here.
+        setSelectedProvider(nextConfig.llm.provider)
+        setBaseUrl(nextConfig.llm.base_url)
+        setModel(nextConfig.llm.model)
+        setAvailableModels(providers.find((item) => item.id === nextConfig.llm.provider)?.models ?? [])
+        setModelResult(null)
+      }
       setStatus(nextStatus)
+      setStatusApplicable(true)
       onConfigSaved?.(nextStatus)
     } catch {
       if (generation === connectionTestGeneration.current) setError('测试连接失败')

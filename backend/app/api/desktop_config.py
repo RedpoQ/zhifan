@@ -68,5 +68,5 @@ async def fetch_models(llm: LLMProviderConfigRequest) -> ModelFetchResult:
 async def test_connection(llm: LLMProviderConfigRequest | None = None) -> ConnectionTestResult:
     tested_llm, identity = config_service.begin_connection_test(llm)
     result = await config_service.test_connection(tested_llm)
-    config_service.save_test_result(identity, result)
+    result.applied = config_service.save_test_result(identity, result)
     return result

@@ -261,6 +261,7 @@ def test_test_connection_uses_request_body_and_persists_connected_state(
 
     assert response.status_code == 200
     assert response.json()["success"] is True
+    assert response.json()["applied"] is True
     assert SECRET not in response.text
 
     status_response = client.get("/api/desktop/config/status")
@@ -314,6 +315,7 @@ def test_test_connection_failure_response_does_not_leak_api_key(
     assert response.status_code == 200
     assert response.json() == {
         "success": False,
+        "applied": True,
         "message": "无法获取远端模型列表，已显示内置推荐模型",
         "provider": "mimo",
         "model": "mimo-v2.5-pro",
@@ -464,7 +466,9 @@ def test_provider_change_with_omitted_url_uses_new_default_without_old_key() -> 
     assert saved.api_key == ""
 
 
+@pytest.mark.parametrize("remote_success", [True, False], ids=["success", "failure"])
 @pytest.mark.parametrize(("changes", "expected_key", "result_applies"), [
+    pytest.param({}, SECRET, True, id="unchanged"),
     pytest.param({"api_key": None}, "", False, id="clear"),
     pytest.param({"provider": "mimo"}, "", False, id="provider-change"),
     pytest.param({"base_url": "https://b.example/v1"}, "", False, id="url-change"),
@@ -475,7 +479,8 @@ def test_provider_change_with_omitted_url_uses_new_default_without_old_key() -> 
     pytest.param({"base_url": " https://a.example/v1/// "}, SECRET, True, id="normalized-url"),
 ])
 def test_connection_result_preserves_config_saved_during_network_wait(
-    changes: dict, expected_key: str, result_applies: bool, monkeypatch: pytest.MonkeyPatch,
+    changes: dict, expected_key: str, result_applies: bool, remote_success: bool,
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     original = _seed_saved_key()
     async_client = httpx.AsyncClient
@@ -492,7 +497,7 @@ def test_connection_result_preserves_config_saved_during_network_wait(
             assert outgoing.content == b""
             request_started.set()
             await release_request.wait()
-            return httpx.Response(200, json={"data": [{"id": "deepseek-chat"}]})
+            return httpx.Response(200, json={"data": [{"id": "deepseek-chat"}]}) if remote_success else httpx.Response(503)
 
         monkeypatch.setattr(httpx, "AsyncClient", lambda **kwargs: async_client(
             transport=httpx.MockTransport(remote), **kwargs,
@@ -517,12 +522,15 @@ def test_connection_result_preserves_config_saved_during_network_wait(
                 completed = await asyncio.wait_for(pending, timeout=5)
 
             assert completed.status_code == 200
-            assert completed.json()["success"] is True
+            assert completed.json()["success"] is remote_success
+            assert completed.json()["applied"] is result_applies
+            assert SECRET not in completed.text
             if result_applies:
-                expected["llm"]["last_test_success"] = True
-                expected["llm"]["last_test_message"] = "连接成功"
-                expected_file["llm"]["last_test_success"] = True
-                expected_file["llm"]["last_test_message"] = "连接成功"
+                message = "连接成功" if remote_success else "无法获取远端模型列表，已显示内置推荐模型"
+                expected["llm"]["last_test_success"] = remote_success
+                expected["llm"]["last_test_message"] = message
+                expected_file["llm"]["last_test_success"] = remote_success
+                expected_file["llm"]["last_test_message"] = message
             actual = await api.get("/api/desktop/config")
             assert actual.json() == expected
             assert json.loads(desktop_config_service.CONFIG_FILE.read_text()) == expected_file
@@ -580,6 +588,7 @@ def test_older_connection_result_cannot_overwrite_newer_test(
                 newer = await asyncio.wait_for(pending[1], timeout=5)
                 assert newer.status_code == 200
                 assert newer.json()["success"] is False
+                assert newer.json()["applied"] is True
                 newer_file = desktop_config_service.CONFIG_FILE.read_text()
                 newer_status = (await api.get("/api/desktop/config/status")).json()
                 assert newer_status["state"] == "failed"
@@ -587,6 +596,7 @@ def test_older_connection_result_cannot_overwrite_newer_test(
                 older = await asyncio.wait_for(pending[0], timeout=5)
                 assert older.status_code == 200
                 assert older.json()["success"] is True
+                assert older.json()["applied"] is False
                 assert desktop_config_service.CONFIG_FILE.read_text() == newer_file
                 assert (await api.get("/api/desktop/config/status")).json() == newer_status
                 assert desktop_config_service.load_config().llm.api_key == SECRET

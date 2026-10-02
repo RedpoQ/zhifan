@@ -61,7 +61,7 @@ function mockPersistedConfig(config: desktopApi.DesktopConfig, state: desktopApi
 }
 
 const successfulTest: desktopApi.ConnectionTestResult = {
-  success: true, message: '连接成功', provider: 'deepseek', model: 'deepseek-chat',
+  success: true, applied: true, message: '连接成功', provider: 'deepseek', model: 'deepseek-chat',
 }
 
 beforeEach(() => {
@@ -74,12 +74,105 @@ beforeEach(() => {
   })
   vi.mocked(desktopApi.listProviders).mockResolvedValue(providers)
   vi.mocked(desktopApi.updateDesktopConfig).mockResolvedValue(savedConfig)
-  vi.mocked(desktopApi.testConnection).mockResolvedValue({
-    success: true, message: '连接成功', provider: 'deepseek', model: 'deepseek-chat',
-  })
+  vi.mocked(desktopApi.testConnection).mockResolvedValue(successfulTest)
 })
 
 describe('DesktopSettingsCard connection test applicability', () => {
+  it.each(['clear', 'replacement', 'target'] as const)(
+    'renders authoritative state when the backend discards success after external %s', async (change) => {
+      mockPersistedConfig(savedConfig, 'connected')
+      const pending = deferred<desktopApi.ConnectionTestResult>()
+      vi.mocked(desktopApi.testConnection).mockReturnValue(pending.promise)
+      const onConfigSaved = vi.fn()
+      render(<DesktopSettingsCard onConfigSaved={onConfigSaved} />)
+      await screen.findByText('测试通过')
+      fireEvent.click(screen.getByRole('button', { name: '测试连接' }))
+
+      const currentConfig: desktopApi.DesktopConfig = { ...savedConfig, llm: {
+        ...savedConfig.llm,
+        ...(change === 'clear' ? { has_api_key: false, masked_api_key: null, enabled: false } : {}),
+        ...(change === 'target' ? { provider: 'mimo', base_url: 'https://b.example/v1', model: 'mimo-v2.5-pro' } : {}),
+      } }
+      mockPersistedConfig(currentConfig, change === 'clear' ? 'unconfigured' : 'configured')
+      await act(async () => pending.resolve({ ...successfulTest, applied: false }))
+
+      expect(screen.getByText(change === 'clear' ? '未配置' : '已配置')).toBeInTheDocument()
+      expect(screen.queryByText('测试通过')).not.toBeInTheDocument()
+      expect(screen.queryByText('连接成功')).not.toBeInTheDocument()
+      expect(screen.getByDisplayValue(currentConfig.llm.base_url)).toBeInTheDocument()
+      expect(screen.getByRole('combobox')).toHaveValue(currentConfig.llm.model)
+      if (change === 'clear') expect(screen.getByRole('button', { name: '测试连接' })).toBeDisabled()
+      expect(desktopApi.getDesktopConfig).toHaveBeenCalledTimes(2)
+      expect(desktopApi.getConfigStatus).toHaveBeenCalledTimes(2)
+      expect(onConfigSaved).toHaveBeenCalledWith(expect.objectContaining({
+        state: change === 'clear' ? 'unconfigured' : 'configured',
+      }))
+    },
+  )
+
+  it.each(['connected', 'failed'] as const)(
+    'invalidates cached %s status on identity edits', async (state) => {
+      mockPersistedConfig(savedConfig, state)
+      render(<DesktopSettingsCard />)
+      await screen.findByText(state === 'connected' ? '测试通过' : '测试失败')
+      fireEvent.click(screen.getByRole('checkbox'))
+      expect(screen.getByText('未配置')).toBeInTheDocument()
+      expect(screen.queryByText('测试通过')).not.toBeInTheDocument()
+      expect(screen.queryByText('测试失败')).not.toBeInTheDocument()
+    },
+  )
+
+  it.each(['key', 'provider', 'url'] as const)(
+    'invalidates cached connected status on an unsaved %s edit', async (change) => {
+      mockPersistedConfig(savedConfig, 'connected')
+      render(<DesktopSettingsCard />)
+      await screen.findByText('测试通过')
+      if (change === 'key') fireEvent.change(screen.getByLabelText('API Key'), { target: { value: 'replacement-key' } })
+      if (change === 'provider') fireEvent.click(screen.getByRole('button', { name: 'MiMo' }))
+      if (change === 'url') fireEvent.change(screen.getByDisplayValue('https://a.example/v1'), { target: { value: 'https://b.example/v1' } })
+      expect(screen.queryByText('测试通过')).not.toBeInTheDocument()
+      expect(screen.getByText(change === 'key' ? '已配置' : '未配置')).toBeInTheDocument()
+      expect(desktopApi.getConfigStatus).toHaveBeenCalledTimes(1)
+    },
+  )
+
+  it('keeps cached connected status on an unsaved model-only edit', async () => {
+    mockPersistedConfig(savedConfig, 'connected')
+    render(<DesktopSettingsCard />)
+    await screen.findByText('测试通过')
+    fireEvent.change(screen.getByRole('combobox'), { target: { value: 'deepseek-reasoner' } })
+    expect(screen.getByText('测试通过')).toBeInTheDocument()
+  })
+
+  it.each(['save', 'status-refresh'] as const)(
+    'does not restore cached connected status after a key edit during %s', async (phase) => {
+      mockPersistedConfig(savedConfig, 'connected')
+      const save = deferred<desktopApi.DesktopConfig>()
+      const refresh = deferred<desktopApi.ConfigStatus>()
+      const onConfigSaved = vi.fn()
+      render(<DesktopSettingsCard onConfigSaved={onConfigSaved} />)
+      await screen.findByText('测试通过')
+      const savedStatus = await vi.mocked(desktopApi.getConfigStatus).mock.results[0].value
+      vi.mocked(desktopApi.updateDesktopConfig).mockReturnValueOnce(save.promise)
+      vi.mocked(desktopApi.getConfigStatus).mockReturnValueOnce(refresh.promise)
+      fireEvent.click(screen.getByRole('button', { name: '保存配置' }))
+      if (phase === 'status-refresh') {
+        await act(async () => save.resolve(savedConfig))
+        expect(desktopApi.getConfigStatus).toHaveBeenCalledTimes(2)
+      }
+      fireEvent.change(screen.getByLabelText('API Key'), { target: { value: 'draft-key' } })
+      await act(async () => {
+        save.resolve(savedConfig)
+        refresh.resolve(savedStatus)
+      })
+      expect(screen.queryByText('测试通过')).not.toBeInTheDocument()
+      expect(screen.getByText('已配置')).toBeInTheDocument()
+      expect(screen.getByLabelText('API Key')).toHaveValue('draft-key')
+      expect(onConfigSaved).not.toHaveBeenCalled()
+      expect(screen.getByRole('button', { name: '保存配置' })).toBeEnabled()
+    },
+  )
+
   it('discards a successful old test after explicit clear and save', async () => {
     const pending = deferred<desktopApi.ConnectionTestResult>()
     vi.mocked(desktopApi.testConnection).mockReturnValue(pending.promise)

@@ -52,6 +52,8 @@ export interface ConfigStatus {
 
 export interface ConnectionTestResult {
   success: boolean
+  // Remote success validates the current config only when completion was applied.
+  applied: boolean
   message: string
   provider: ProviderId | null
   model: string | null

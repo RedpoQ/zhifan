@@ -81,6 +81,7 @@ class ConnectionTestResult(BaseModel):
     """Connection test result returned by the backend."""
 
     success: bool
+    applied: bool = Field(default=False, description="Completion was applied to the current configuration")
     message: str
     provider: ProviderId | None = None
     model: str | None = None
