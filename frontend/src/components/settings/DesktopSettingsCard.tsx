@@ -11,7 +11,6 @@ import {
   type ProviderId,
   type ProviderInfo,
   fetchProviderModels,
-  getConfigStatus,
   getDesktopConfig,
   listProviders,
   testConnection,
@@ -33,6 +32,33 @@ function providerTitle(provider: ProviderId) {
   return provider === 'deepseek' ? 'DeepSeek' : 'MiMo'
 }
 
+function normalizeBaseUrl(baseUrl: string) {
+  return baseUrl.trim().replace(/\/+$/, '')
+}
+
+function statusFromConfig(config: DesktopConfig): ConfigStatus {
+  const { llm } = config
+  const configured = llm.has_api_key
+  const state: ConfigState = !configured
+    ? 'unconfigured'
+    : llm.last_test_success === true
+      ? 'connected'
+      : llm.last_test_success === false
+        ? 'failed'
+        : 'configured'
+
+  return {
+    configured,
+    provider: configured ? llm.provider : null,
+    has_api_key: configured,
+    base_url: configured ? llm.base_url : null,
+    model: configured ? llm.model : null,
+    llm_enabled: llm.enabled,
+    state,
+    last_test_message: llm.last_test_message ?? null,
+  }
+}
+
 export function DesktopSettingsCard({ onConfigSaved }: DesktopSettingsCardProps) {
   const [config, setConfig] = useState<DesktopConfig | null>(null)
   const [status, setStatus] = useState<ConfigStatus | null>(null)
@@ -45,6 +71,7 @@ export function DesktopSettingsCard({ onConfigSaved }: DesktopSettingsCardProps)
   const [loadingModels, setLoadingModels] = useState(false)
   const [testResult, setTestResult] = useState<ConnectionTestResult | null>(null)
   const connectionTestGeneration = useRef(0)
+  const modelEditGeneration = useRef(0)
   const [modelResult, setModelResult] = useState<ModelFetchResult | null>(null)
   const [error, setError] = useState<string | null>(null)
 
@@ -59,14 +86,13 @@ export function DesktopSettingsCard({ onConfigSaved }: DesktopSettingsCardProps)
   const loadData = useCallback(async () => {
     try {
       setLoading(true)
-      const [configData, statusData, providersData] = await Promise.all([
+      const [configData, providersData] = await Promise.all([
         getDesktopConfig(),
-        getConfigStatus(),
         listProviders(),
       ])
 
       setConfig(configData)
-      setStatus(statusData)
+      setStatus(statusFromConfig(configData))
       setStatusApplicable(true)
       setProviders(providersData)
 
@@ -105,8 +131,8 @@ export function DesktopSettingsCard({ onConfigSaved }: DesktopSettingsCardProps)
   const canRetainSavedKey = Boolean(
     config?.llm.has_api_key &&
       config.llm.provider === selectedProvider &&
-      config.llm.base_url.trim().replace(/\/+$/, '') ===
-        (baseUrl.trim() || config.llm.base_url).replace(/\/+$/, ''),
+      normalizeBaseUrl(config.llm.base_url) ===
+        normalizeBaseUrl(baseUrl.trim() || config.llm.base_url),
   )
   const hasFormKey = !clearApiKey && Boolean(apiKey.trim() || canRetainSavedKey)
 
@@ -158,6 +184,7 @@ export function DesktopSettingsCard({ onConfigSaved }: DesktopSettingsCardProps)
     if (!currentProvider) {
       return
     }
+    modelEditGeneration.current += 1
     setModel(currentProvider.default_model)
   }
 
@@ -170,6 +197,7 @@ export function DesktopSettingsCard({ onConfigSaved }: DesktopSettingsCardProps)
       const result = await fetchProviderModels(currentFormConfig)
       setAvailableModels(result.models)
       if (!model || !result.models.includes(model)) {
+        modelEditGeneration.current += 1
         setModel(result.models[0] ?? model)
       }
       setModelResult(result)
@@ -198,13 +226,11 @@ export function DesktopSettingsCard({ onConfigSaved }: DesktopSettingsCardProps)
       } satisfies DesktopConfigUpdateRequest)
       if (generation !== connectionTestGeneration.current) return
       invalidateConnectionTest()
-      const refreshGeneration = connectionTestGeneration.current
       setConfig(updated)
       setApiKey('')
       setClearApiKey(false)
 
-      const nextStatus = await getConfigStatus()
-      if (refreshGeneration !== connectionTestGeneration.current) return
+      const nextStatus = statusFromConfig(updated)
       setStatus(nextStatus)
       setStatusApplicable(true)
       onConfigSaved?.(nextStatus)
@@ -217,29 +243,51 @@ export function DesktopSettingsCard({ onConfigSaved }: DesktopSettingsCardProps)
 
   async function handleTest() {
     const generation = ++connectionTestGeneration.current
+    const testedConfig = currentFormConfig
+    const testedBaseUrl = testedConfig.base_url || (
+      config?.llm.provider === testedConfig.provider
+        ? config.llm.base_url
+        : currentProvider?.default_base_url ?? ''
+    )
+    const testedModelEditGeneration = modelEditGeneration.current
     try {
       setTesting(true)
       setError(null)
       setTestResult(null)
-      const result = await testConnection(currentFormConfig)
+      const result = await testConnection(testedConfig)
       if (generation !== connectionTestGeneration.current) return
 
-      const [nextConfig, nextStatus] = await Promise.all([getDesktopConfig(), getConfigStatus()])
-      // A save or form edit can also invalidate a test during the status refresh.
+      const nextConfig = await getDesktopConfig()
+      // A save or credential edit can also invalidate a test during refresh.
       if (generation !== connectionTestGeneration.current) return
-      setTestResult(result.applied ? result : null)
+      const sameCredentialTarget =
+        nextConfig.llm.provider === testedConfig.provider &&
+        normalizeBaseUrl(nextConfig.llm.base_url) === normalizeBaseUrl(testedBaseUrl)
+      const resultIsPersisted =
+        result.applied &&
+        sameCredentialTarget &&
+        result.provider === testedConfig.provider &&
+        nextConfig.llm.last_test_success === result.success &&
+        nextConfig.llm.last_test_message === result.message
+
+      setTestResult(resultIsPersisted ? result : null)
       setConfig(nextConfig)
       setApiKey('')
       setClearApiKey(false)
-      if (!result.applied) {
-        // A discarded completion belongs to an old identity. Rebase the form
-        // onto the authoritative configuration rather than interpreting it here.
+      if (!sameCredentialTarget) {
+        // The target changed after the test began. Always rebase the form onto
+        // the authoritative target, even if its persisted result looks identical.
         setSelectedProvider(nextConfig.llm.provider)
         setBaseUrl(nextConfig.llm.base_url)
         setModel(nextConfig.llm.model)
         setAvailableModels(providers.find((item) => item.id === nextConfig.llm.provider)?.models ?? [])
         setModelResult(null)
+      } else if (modelEditGeneration.current === testedModelEditGeneration) {
+        // GET /models is model-agnostic, so keep a local model edit made while
+        // the request was pending. Otherwise use the refreshed persisted model.
+        setModel(nextConfig.llm.model)
       }
+      const nextStatus = statusFromConfig(nextConfig)
       setStatus(nextStatus)
       setStatusApplicable(true)
       onConfigSaved?.(nextStatus)
@@ -407,7 +455,10 @@ export function DesktopSettingsCard({ onConfigSaved }: DesktopSettingsCardProps)
           {availableModels.length > 0 ? (
             <select
               value={model}
-              onChange={(event) => setModel(event.target.value)}
+              onChange={(event) => {
+                modelEditGeneration.current += 1
+                setModel(event.target.value)
+              }}
               className="mt-2 w-full rounded-2xl border border-[var(--border)] px-4 py-2.5 text-sm focus:border-[var(--primary)] focus:outline-none"
             >
               {availableModels.map((item) => (
@@ -420,7 +471,10 @@ export function DesktopSettingsCard({ onConfigSaved }: DesktopSettingsCardProps)
             <input
               type="text"
               value={model}
-              onChange={(event) => setModel(event.target.value)}
+              onChange={(event) => {
+                modelEditGeneration.current += 1
+                setModel(event.target.value)
+              }}
               placeholder="输入模型名称"
               className="mt-2 w-full rounded-2xl border border-[var(--border)] px-4 py-2.5 text-sm focus:border-[var(--primary)] focus:outline-none"
             />
