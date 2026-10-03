@@ -12,7 +12,7 @@ from app.main import app
 from app.services.question_llm_service import QuestionLLMResult
 from app.services import question_service
 from app.storage import database, init_database, insert_chunks, insert_document
-from app.storage.repositories import insert_question
+from app.storage.repositories import insert_question, list_questions
 
 client = TestClient(app)
 
@@ -431,6 +431,60 @@ def test_generate_questions_rejects_invalid_llm_evidence_before_persistence(
     assert stored.status_code == 200
     assert stored.json()["total"] == 0
     assert stored.json()["questions"] == []
+
+
+def test_generate_questions_rejects_opaque_answer_without_persisting(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    document_id = "doc-q-llm-opaque-answer"
+    unit_id = _seed_with_units(document_id)
+    answer_text = "A"
+
+    class OpaqueAnswerClient:
+        def answer_with_context(self, *, question: str, context: str) -> str:
+            return json.dumps(
+                {
+                    "questions": [
+                        {
+                            "question": "请说明概念 A 的定义。",
+                            "question_type": "concept_recall",
+                            "options": [],
+                            "correct_answers": [answer_text],
+                            "source_refs": [
+                                {
+                                    "page": 1,
+                                    "excerpt": "概念 A 是指某种特定的理论框架。",
+                                    "chunkId": f"{document_id}-chunk-0001",
+                                }
+                            ],
+                        }
+                    ]
+                },
+                ensure_ascii=False,
+            )
+
+    monkeypatch.setattr(
+        question_service,
+        "create_question_llm_client",
+        lambda: OpaqueAnswerClient(),
+    )
+
+    response = client.post(f"/api/learning-units/{unit_id}/generate-questions")
+
+    assert response.status_code == 422
+    assert response.json()["detail"]["code"] == "NO_KEY_POINTS"
+    with database.get_connection(database.get_default_database_path()) as conn:
+        assert list_questions(conn, unit_id) == []
+
+    answer_text = "概念 A 是一种特定的理论框架。"
+    valid_response = client.post(
+        f"/api/learning-units/{unit_id}/generate-questions"
+    )
+    assert valid_response.status_code == 200
+    assert valid_response.json()["generated"] == 1
+    reloaded = client.get(f"/api/learning-units/{unit_id}/questions")
+    assert reloaded.status_code == 200
+    assert reloaded.json()["total"] == 1
 
 
 @pytest.mark.parametrize(

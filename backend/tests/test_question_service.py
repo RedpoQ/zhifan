@@ -17,13 +17,20 @@ from app.services.learning_unit_service import (
 from app.services import question_service
 from app.services.question_service import (
     _rule_judgment_proposition,
+    GeneratedQuestion,
+    _build_rule_based_questions,
     _rephrase_as_question,
     _generate_questions_for_learning_unit_result,
     generate_questions_for_learning_unit,
     save_questions,
 )
 from app.storage import database, init_database, insert_chunks, insert_document
-from app.storage.repositories import insert_question, list_questions
+from app.storage.repositories import insert_answer_attempt, insert_question, list_questions
+from app.services.question_delivery import (
+    LearnerTextContractError,
+    learner_delivery,
+    require_learner_text_contract,
+)
 
 
 @pytest.fixture()
@@ -108,11 +115,37 @@ def _run_llm_payloads(
     db_path: Path,
     unit_id: str,
     payloads: list[object],
+    *,
+    max_questions: int = 6,
 ) -> object:
     return _generate_questions_for_learning_unit_result(
         unit_id,
         db_path=db_path,
+        max_questions=max_questions,
         llm_client=_JsonLLMClient(payloads),  # type: ignore[arg-type]
+    )
+
+
+def _stored_text_question(
+    question_id: str,
+    unit_id: str,
+    *,
+    answer: str = "概念 A 是一种特定的理论框架。",
+    correct_answers: list[str] | None = None,
+    options: list[dict] | None = None,
+    question_type: str = "concept_recall",
+) -> GeneratedQuestion:
+    return GeneratedQuestion(
+        id=question_id,
+        learning_unit_id=unit_id,
+        type=question_type,
+        interaction_mode="text",
+        stem="请说明概念 A 的定义。",
+        answer=answer,
+        explanation="概念 A 的解析。",
+        source_refs=[],
+        options=options or [],
+        correct_answers=correct_answers if correct_answers is not None else [answer],
     )
 
 
@@ -206,6 +239,201 @@ def test_llm_valid_candidate_with_current_learning_unit_evidence_passes(db: Path
     assert result.questions[0].source_refs == [
         {"page": 1, "excerpt": _CHUNK1_EVIDENCE, "chunkId": _CHUNK1_ID}
     ]
+
+
+def test_llm_opaque_text_answer_is_rejected_before_persistence(db: Path) -> None:
+    unit_id = _seed_with_learning_units(db)
+    result = _run_llm_payloads(db, unit_id, [{
+        "question": "请说明概念 A 的定义。",
+        "question_type": "concept_recall",
+        "options": [],
+        "correct_answers": ["A"],
+        "source_refs": [
+            {"page": 1, "excerpt": _CHUNK1_EVIDENCE, "chunkId": _CHUNK1_ID}
+        ],
+    }])
+
+    assert result.strategy == "llm_rejected"
+    assert result.questions == []
+    save_questions(result.questions, db_path=db)
+    with database.get_connection(db) as conn:
+        assert list_questions(conn, unit_id) == []
+
+
+@pytest.mark.parametrize(
+    "candidate",
+    [
+        {
+            "question": "请说明概念 A 的定义。",
+            "question_type": "single_choice",
+            "options": [
+                {"key": "A", "text": "A"},
+                {"key": "B", "text": "概念 A 是一种特定的理论框架。"},
+            ],
+            "correct_answers": ["A"],
+            "source_refs": [
+                {"page": 1, "excerpt": _CHUNK1_EVIDENCE, "chunkId": _CHUNK1_ID}
+            ],
+        },
+    ],
+)
+def test_llm_opaque_answer_or_option_is_rejected(db: Path, candidate: dict) -> None:
+    unit_id = _seed_with_learning_units(db)
+
+    result = _run_llm_payloads(db, unit_id, [candidate])
+
+    assert result.strategy == "llm_rejected"
+    assert result.questions == []
+
+
+def test_llm_mixed_candidates_keep_only_learner_deliverable_question(db: Path) -> None:
+    unit_id = _seed_with_learning_units(db)
+    valid = {
+        "question": "请说明概念 A 的定义。",
+        "question_type": "concept_recall",
+        "options": [],
+        "correct_answers": ["概念 A 是一种特定的理论框架。"],
+        "source_refs": [
+            {"page": 1, "excerpt": _CHUNK1_EVIDENCE, "chunkId": _CHUNK1_ID}
+        ],
+    }
+    invalid = {**valid, "correct_answers": ["A"]}
+
+    result = _run_llm_payloads(db, unit_id, [invalid, valid])
+
+    assert result.strategy == "llm_generated"
+    assert len(result.questions) == 1
+    assert result.questions[0].answer == valid["correct_answers"][0]
+
+
+def test_valid_llm_questions_round_trip_all_supported_types(db: Path) -> None:
+    unit_id = _seed_with_learning_units(db)
+    source_ref = {
+        "page": 1,
+        "excerpt": _CHUNK1_EVIDENCE,
+        "chunkId": _CHUNK1_ID,
+    }
+    question = "请说明概念 A 的定义。"
+    judgment_stem = "命题：概念 A 是某种特定的理论框架。请只输入“正确”或“错误”。"
+
+    def candidate(
+        question_type: str,
+        correct_answers: list[str],
+        *,
+        options: list[dict] | None = None,
+        stem: str = question,
+    ) -> dict:
+        return {
+            "question": stem,
+            "question_type": question_type,
+            "options": options or [],
+            "correct_answers": correct_answers,
+            "source_refs": [source_ref],
+        }
+
+    candidates = [
+        candidate("concept_recall", ["概念 A 是一种特定的理论框架。"]),
+        candidate("understanding", ["概念 A 需要结合适用条件理解。"]),
+        candidate("application", ["先识别材料中的概念，再判断适用条件。"]),
+        candidate(
+            "judgment",
+            ["true"],
+            stem=judgment_stem,
+            options=[
+                {"key": "true", "text": "正确"},
+                {"key": "false", "text": "错误"},
+            ],
+        ),
+        candidate(
+            "single_choice",
+            ["A"],
+            options=[
+                {"key": "A", "text": "概念 A 是一种特定的理论框架。"},
+                {"key": "B", "text": "概念 A 只表示材料的页码。"},
+            ],
+        ),
+        candidate(
+            "multiple_choice",
+            ["A", "C"],
+            options=[
+                {"key": "A", "text": "理解概念 A 时需要结合适用条件。"},
+                {"key": "B", "text": "概念之间不需要比较使用条件。"},
+                {"key": "C", "text": "概念 A 与概念 B 有重要区别。"},
+            ],
+        ),
+        candidate(
+            "evidence_tracing",
+            ["A"],
+            stem="请说明概念 A 的原文依据。",
+            options=[
+                {
+                    "key": "A",
+                    "text": _CHUNK1_EVIDENCE,
+                    "chunkId": _CHUNK1_ID,
+                    "page": 1,
+                },
+                {
+                    "key": "B",
+                    "text": "它与概念 B 有重要区别。",
+                    "chunkId": _CHUNK1_ID,
+                    "page": 1,
+                },
+            ],
+        ),
+    ]
+
+    result = _run_llm_payloads(db, unit_id, candidates, max_questions=7)
+    assert result.strategy == "llm_generated"
+    assert [question.type for question in result.questions] == [
+        "concept_recall",
+        "understanding",
+        "application",
+        "judgment",
+        "single_choice",
+        "multiple_choice",
+        "evidence_tracing",
+    ]
+
+    save_questions(result.questions, db_path=db)
+
+    with database.get_connection(db) as conn:
+        rows = list_questions(conn, unit_id)
+    assert len(rows) == 7
+    expected_answers = {
+        "concept_recall": "概念 A 是一种特定的理论框架。",
+        "understanding": "概念 A 需要结合适用条件理解。",
+        "application": "先识别材料中的概念，再判断适用条件。",
+        "judgment": "正确",
+        "single_choice": "概念 A 是一种特定的理论框架。",
+        "multiple_choice": (
+            "理解概念 A 时需要结合适用条件。\n"
+            "概念 A 与概念 B 有重要区别。"
+        ),
+        "evidence_tracing": _CHUNK1_EVIDENCE,
+    }
+    for row in rows:
+        contract = require_learner_text_contract(row)
+        assert contract.stem == row["stem"]
+        assert contract.standard_answer == expected_answers[row["type"]]
+        assert learner_delivery(row) == ("text", [])
+
+
+def test_rule_questions_are_filtered_before_output_limit(db: Path) -> None:
+    unit_id = _seed_with_learning_units(db)
+
+    questions = _build_rule_based_questions(
+        learning_unit_id=unit_id,
+        key_points=["A", "B", "迁移方法"],
+        unit_title="A",
+        source_refs=[],
+        max_questions=1,
+    )
+
+    assert len(questions) == 1
+    assert questions[0].type == "application"
+    require_learner_text_contract(
+        question_service._serialized_question_values(questions[0])
+    )
 
 
 def test_llm_candidate_from_sibling_learning_unit_chunk_is_rejected(db: Path) -> None:
@@ -505,6 +733,121 @@ def test_save_questions_normalizes_legacy_type_before_write(db: Path) -> None:
         rows = list_questions(conn, unit_id)
 
     assert rows[0]["type"] == "judgment"
+    require_learner_text_contract(rows[0])
+
+
+def test_save_questions_preflights_entire_batch_without_changing_existing_state(
+    db: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from datetime import UTC, datetime
+
+    unit_id = _seed_with_learning_units(db)
+    existing = _stored_text_question("existing-question", unit_id)
+    save_questions([existing], db_path=db)
+    with database.get_connection(db) as conn:
+        insert_answer_attempt(
+            conn,
+            id="existing-attempt",
+            question_id=existing.id,
+            user_answer=existing.answer,
+            result="correct",
+            missing_points_json="[]",
+            error_reason="",
+            source_refs_json="[]",
+            created_at=datetime.now(UTC).isoformat(timespec="seconds"),
+        )
+        conn.commit()
+
+    valid = _stored_text_question("valid-pending", unit_id)
+    partial_option_resolution = _stored_text_question(
+        "invalid-partial-option-resolution",
+        unit_id,
+        answer="A meaningful visible answer",
+        correct_answers=["A", "missing"],
+        options=[{"key": "A", "text": "A meaningful visible answer"}],
+    )
+    with database.get_connection(db) as conn:
+        existing_question_before = tuple(
+            conn.execute(
+                "SELECT * FROM questions WHERE id = ?;", (existing.id,)
+            ).fetchone()
+        )
+        existing_attempt_before = tuple(
+            conn.execute(
+                "SELECT * FROM answer_attempts WHERE id = 'existing-attempt';"
+            ).fetchone()
+        )
+
+    with monkeypatch.context() as patch:
+        patch.setattr(
+            question_service,
+            "insert_question",
+            lambda *_args, **_kwargs: pytest.fail(
+                "invalid batch reached question insertion"
+            ),
+        )
+        with pytest.raises(LearnerTextContractError):
+            save_questions([valid, partial_option_resolution], db_path=db)
+
+    with database.get_connection(db) as conn:
+        question_rows = list_questions(conn, unit_id)
+        existing_question_after = tuple(
+            conn.execute(
+                "SELECT * FROM questions WHERE id = ?;", (existing.id,)
+            ).fetchone()
+        )
+        existing_attempt_after = tuple(
+            conn.execute(
+                "SELECT * FROM answer_attempts WHERE id = 'existing-attempt';"
+            ).fetchone()
+        )
+
+    assert [row["id"] for row in question_rows] == [existing.id]
+    assert existing_question_after == existing_question_before
+    assert existing_attempt_after == existing_attempt_before
+
+    after_preflight = _stored_text_question("after-preflight-failure", unit_id)
+    save_questions([after_preflight], db_path=db)
+    with database.get_connection(db) as conn:
+        assert {row["id"] for row in list_questions(conn, unit_id)} == {
+            existing.id,
+            after_preflight.id,
+        }
+
+
+def test_save_questions_rolls_back_storage_failure_after_partial_inserts(
+    db: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    unit_id = _seed_with_learning_units(db)
+    existing = _stored_text_question("existing-question", unit_id)
+    save_questions([existing], db_path=db)
+    first = _stored_text_question("rollback-first", unit_id)
+    second = _stored_text_question("rollback-second", unit_id)
+    insert_question_original = question_service.insert_question
+
+    def insert_then_fail(conn: object, **values: object) -> None:
+        insert_question_original(conn, **values)  # type: ignore[arg-type]
+        if values["id"] == second.id:
+            raise RuntimeError("forced insert failure")
+
+    with monkeypatch.context() as patch:
+        patch.setattr(question_service, "insert_question", insert_then_fail)
+        with pytest.raises(RuntimeError, match="forced insert failure"):
+            save_questions([first, second], db_path=db)
+
+    with database.get_connection(db) as conn:
+        rows = list_questions(conn, unit_id)
+    assert [row["id"] for row in rows] == [existing.id]
+
+    after_rollback = _stored_text_question("after-rollback", unit_id)
+    save_questions([after_rollback], db_path=db)
+    with database.get_connection(db) as conn:
+        assert {row["id"] for row in list_questions(conn, unit_id)} == {
+            existing.id,
+            after_rollback.id,
+        }
 
 
 @pytest.mark.parametrize(

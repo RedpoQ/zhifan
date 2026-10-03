@@ -23,8 +23,10 @@ from app.services.question_llm_service import (
     generate_question_candidates_with_llm,
 )
 from app.services.question_delivery import (
+    LearnerTextContractError,
     is_independent_text_stem,
     judgment_proposition,
+    require_learner_text_contract,
 )
 from app.services.question_types import normalize_question_type
 from app.storage import (
@@ -267,6 +269,34 @@ class GeneratedQuestion:
     distractors: list[str] = field(default_factory=list)
     evaluation: dict[str, Any] = field(default_factory=dict)
     difficulty: str | None = None
+
+
+def _serialized_question_values(question: GeneratedQuestion) -> dict[str, Any]:
+    """Return the exact normalized values used for a persisted Question row."""
+
+    return {
+        "id": question.id,
+        "learning_unit_id": question.learning_unit_id,
+        "type": normalize_question_type(question.type),
+        "interaction_mode": question.interaction_mode,
+        "stem": question.stem,
+        "answer": question.answer,
+        "explanation": question.explanation,
+        "options_json": json.dumps(question.options, ensure_ascii=False),
+        "correct_answers_json": json.dumps(question.correct_answers, ensure_ascii=False),
+        "distractors_json": json.dumps(question.distractors, ensure_ascii=False),
+        "evaluation_json": json.dumps(question.evaluation, ensure_ascii=False),
+        "source_refs_json": json.dumps(question.source_refs, ensure_ascii=False),
+        "difficulty": question.difficulty,
+    }
+
+
+def _is_learner_deliverable_question(question: GeneratedQuestion) -> bool:
+    try:
+        require_learner_text_contract(_serialized_question_values(question))
+    except LearnerTextContractError:
+        return False
+    return True
 
 
 @dataclass(slots=True)
@@ -823,7 +853,7 @@ def _build_generated_question_from_llm_candidate(
     distractors = [
         option["key"] for option in options if option["key"] not in correct_answers
     ]
-    return GeneratedQuestion(
+    question = GeneratedQuestion(
         id=f"{learning_unit_id}-q-{index:04d}",
         learning_unit_id=learning_unit_id,
         type=question_type,
@@ -842,6 +872,9 @@ def _build_generated_question_from_llm_candidate(
         ),
         difficulty=difficulty,
     )
+    if not _is_learner_deliverable_question(question):
+        return None
+    return question
 
 
 def _build_generated_questions_from_llm_candidates(
@@ -1086,7 +1119,11 @@ def _build_rule_based_questions(
             difficulty="L3",
         ))
 
-    return questions[:max_questions]
+    return [
+        question
+        for question in questions
+        if _is_learner_deliverable_question(question)
+    ][:max_questions]
 
 
 def _generate_questions_for_learning_unit_result(
@@ -1178,27 +1215,21 @@ def save_questions(
     db_path: Path | str,
 ) -> None:
     resolved_db_path = Path(db_path)
+    serialized_questions = [
+        _serialized_question_values(question) for question in questions
+    ]
+    for question_values in serialized_questions:
+        require_learner_text_contract(question_values)
+
     timestamp = datetime.now(UTC).isoformat(timespec="seconds")
 
     with get_connection(resolved_db_path) as conn:
         try:
             conn.execute("BEGIN;")
-            for q in questions:
+            for question_values in serialized_questions:
                 insert_question(
                     conn,
-                    id=q.id,
-                    learning_unit_id=q.learning_unit_id,
-                    type=normalize_question_type(q.type),
-                    interaction_mode=q.interaction_mode,
-                    stem=q.stem,
-                    answer=q.answer,
-                    explanation=q.explanation,
-                    options_json=json.dumps(q.options, ensure_ascii=False),
-                    correct_answers_json=json.dumps(q.correct_answers, ensure_ascii=False),
-                    distractors_json=json.dumps(q.distractors, ensure_ascii=False),
-                    evaluation_json=json.dumps(q.evaluation, ensure_ascii=False),
-                    source_refs_json=json.dumps(q.source_refs, ensure_ascii=False),
-                    difficulty=q.difficulty,
+                    **question_values,
                     created_at=timestamp,
                 )
             conn.commit()
