@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 
 import {
   type ConfigState,
@@ -11,7 +11,6 @@ import {
   type ProviderId,
   type ProviderInfo,
   fetchProviderModels,
-  getConfigStatus,
   getDesktopConfig,
   listProviders,
   testConnection,
@@ -33,20 +32,52 @@ function providerTitle(provider: ProviderId) {
   return provider === 'deepseek' ? 'DeepSeek' : 'MiMo'
 }
 
+function normalizeBaseUrl(baseUrl: string) {
+  return baseUrl.trim().replace(/\/+$/, '')
+}
+
+function statusFromConfig(config: DesktopConfig): ConfigStatus {
+  const { llm } = config
+  const configured = llm.has_api_key
+  const state: ConfigState = !configured
+    ? 'unconfigured'
+    : llm.last_test_success === true
+      ? 'connected'
+      : llm.last_test_success === false
+        ? 'failed'
+        : 'configured'
+
+  return {
+    configured,
+    provider: configured ? llm.provider : null,
+    has_api_key: configured,
+    base_url: configured ? llm.base_url : null,
+    model: configured ? llm.model : null,
+    llm_enabled: llm.enabled,
+    state,
+    last_test_message: llm.last_test_message ?? null,
+  }
+}
+
 export function DesktopSettingsCard({ onConfigSaved }: DesktopSettingsCardProps) {
   const [config, setConfig] = useState<DesktopConfig | null>(null)
   const [status, setStatus] = useState<ConfigStatus | null>(null)
+  // Cached test status may only describe the form until its identity is edited.
+  const [statusApplicable, setStatusApplicable] = useState(false)
   const [providers, setProviders] = useState<ProviderInfo[]>([])
   const [loading, setLoading] = useState(true)
   const [saving, setSaving] = useState(false)
   const [testing, setTesting] = useState(false)
   const [loadingModels, setLoadingModels] = useState(false)
   const [testResult, setTestResult] = useState<ConnectionTestResult | null>(null)
+  const connectionTestGeneration = useRef(0)
+  const modelEditGeneration = useRef(0)
   const [modelResult, setModelResult] = useState<ModelFetchResult | null>(null)
   const [error, setError] = useState<string | null>(null)
 
   const [selectedProvider, setSelectedProvider] = useState<ProviderId>('deepseek')
   const [apiKey, setApiKey] = useState('')
+  const [clearApiKey, setClearApiKey] = useState(false)
   const [baseUrl, setBaseUrl] = useState('')
   const [model, setModel] = useState('')
   const [showApiKey, setShowApiKey] = useState(false)
@@ -55,14 +86,14 @@ export function DesktopSettingsCard({ onConfigSaved }: DesktopSettingsCardProps)
   const loadData = useCallback(async () => {
     try {
       setLoading(true)
-      const [configData, statusData, providersData] = await Promise.all([
+      const [configData, providersData] = await Promise.all([
         getDesktopConfig(),
-        getConfigStatus(),
         listProviders(),
       ])
 
       setConfig(configData)
-      setStatus(statusData)
+      setStatus(statusFromConfig(configData))
+      setStatusApplicable(true)
       setProviders(providersData)
 
       const savedProvider = configData.llm.provider || 'deepseek'
@@ -73,6 +104,7 @@ export function DesktopSettingsCard({ onConfigSaved }: DesktopSettingsCardProps)
 
       setSelectedProvider(savedProvider)
       setApiKey('')
+      setClearApiKey(false)
       setBaseUrl(configData.llm.base_url || providerInfo.default_base_url)
       setModel(configData.llm.model || providerInfo.default_model)
       setAvailableModels(providerInfo.models)
@@ -96,15 +128,23 @@ export function DesktopSettingsCard({ onConfigSaved }: DesktopSettingsCardProps)
     [providers, selectedProvider],
   )
 
+  const canRetainSavedKey = Boolean(
+    config?.llm.has_api_key &&
+      config.llm.provider === selectedProvider &&
+      normalizeBaseUrl(config.llm.base_url) ===
+        normalizeBaseUrl(baseUrl.trim() || config.llm.base_url),
+  )
+  const hasFormKey = !clearApiKey && Boolean(apiKey.trim() || canRetainSavedKey)
+
   const currentFormConfig = useMemo<LLMProviderConfig>(
     () => ({
       provider: selectedProvider,
-      api_key: apiKey.trim() || undefined,
+      api_key: clearApiKey ? null : apiKey.trim() || undefined,
       base_url: baseUrl.trim(),
       model: model.trim(),
-      enabled: Boolean(apiKey.trim() || status?.has_api_key || config?.llm.has_api_key),
+      enabled: hasFormKey,
     }),
-    [apiKey, baseUrl, config?.llm.has_api_key, model, selectedProvider, status?.has_api_key],
+    [apiKey, baseUrl, clearApiKey, hasFormKey, model, selectedProvider],
   )
 
   const statusState: ConfigState =
@@ -112,8 +152,17 @@ export function DesktopSettingsCard({ onConfigSaved }: DesktopSettingsCardProps)
       ? 'connected'
       : testResult?.success === false
         ? 'failed'
-        : status?.state ?? 'unconfigured'
+        : statusApplicable
+          ? status?.state ?? 'unconfigured'
+          : hasFormKey ? 'configured' : 'unconfigured'
   const statusInfo = STATUS_LABELS[statusState]
+
+  function invalidateConnectionTest() {
+    connectionTestGeneration.current += 1
+    setTestResult(null)
+    setStatusApplicable(false)
+    setTesting(false)
+  }
 
   function handleProviderChange(provider: ProviderId) {
     const providerInfo = providers.find((item) => item.id === provider)
@@ -121,13 +170,13 @@ export function DesktopSettingsCard({ onConfigSaved }: DesktopSettingsCardProps)
       return
     }
 
+    invalidateConnectionTest()
     setSelectedProvider(provider)
     setApiKey('')
     setBaseUrl(providerInfo.default_base_url)
     setModel(providerInfo.default_model)
     setAvailableModels(providerInfo.models)
     setModelResult(null)
-    setTestResult(null)
     setError(null)
   }
 
@@ -135,6 +184,7 @@ export function DesktopSettingsCard({ onConfigSaved }: DesktopSettingsCardProps)
     if (!currentProvider) {
       return
     }
+    modelEditGeneration.current += 1
     setModel(currentProvider.default_model)
   }
 
@@ -147,6 +197,7 @@ export function DesktopSettingsCard({ onConfigSaved }: DesktopSettingsCardProps)
       const result = await fetchProviderModels(currentFormConfig)
       setAvailableModels(result.models)
       if (!model || !result.models.includes(model)) {
+        modelEditGeneration.current += 1
         setModel(result.models[0] ?? model)
       }
       setModelResult(result)
@@ -165,17 +216,23 @@ export function DesktopSettingsCard({ onConfigSaved }: DesktopSettingsCardProps)
     try {
       setSaving(true)
       setError(null)
-      setTestResult(null)
+      // Saving owns the next persisted state, even if an older test is waiting.
+      invalidateConnectionTest()
+      const generation = connectionTestGeneration.current
 
       const updated = await updateDesktopConfig({
         ...config,
         llm: currentFormConfig,
       } satisfies DesktopConfigUpdateRequest)
+      if (generation !== connectionTestGeneration.current) return
+      invalidateConnectionTest()
       setConfig(updated)
       setApiKey('')
+      setClearApiKey(false)
 
-      const nextStatus = await getConfigStatus()
+      const nextStatus = statusFromConfig(updated)
       setStatus(nextStatus)
+      setStatusApplicable(true)
       onConfigSaved?.(nextStatus)
     } catch {
       setError('保存配置失败')
@@ -185,20 +242,59 @@ export function DesktopSettingsCard({ onConfigSaved }: DesktopSettingsCardProps)
   }
 
   async function handleTest() {
+    const generation = ++connectionTestGeneration.current
+    const testedConfig = currentFormConfig
+    const testedBaseUrl = testedConfig.base_url || (
+      config?.llm.provider === testedConfig.provider
+        ? config.llm.base_url
+        : currentProvider?.default_base_url ?? ''
+    )
+    const testedModelEditGeneration = modelEditGeneration.current
     try {
       setTesting(true)
       setError(null)
-      const result = await testConnection(currentFormConfig)
-      setTestResult(result)
-      setApiKey('')
+      setTestResult(null)
+      const result = await testConnection(testedConfig)
+      if (generation !== connectionTestGeneration.current) return
 
-      const nextStatus = await getConfigStatus()
+      const nextConfig = await getDesktopConfig()
+      // A save or credential edit can also invalidate a test during refresh.
+      if (generation !== connectionTestGeneration.current) return
+      const sameCredentialTarget =
+        nextConfig.llm.provider === testedConfig.provider &&
+        normalizeBaseUrl(nextConfig.llm.base_url) === normalizeBaseUrl(testedBaseUrl)
+      const resultIsPersisted =
+        result.applied &&
+        sameCredentialTarget &&
+        result.provider === testedConfig.provider &&
+        nextConfig.llm.last_test_success === result.success &&
+        nextConfig.llm.last_test_message === result.message
+
+      setTestResult(resultIsPersisted ? result : null)
+      setConfig(nextConfig)
+      setApiKey('')
+      setClearApiKey(false)
+      if (!sameCredentialTarget) {
+        // The target changed after the test began. Always rebase the form onto
+        // the authoritative target, even if its persisted result looks identical.
+        setSelectedProvider(nextConfig.llm.provider)
+        setBaseUrl(nextConfig.llm.base_url)
+        setModel(nextConfig.llm.model)
+        setAvailableModels(providers.find((item) => item.id === nextConfig.llm.provider)?.models ?? [])
+        setModelResult(null)
+      } else if (modelEditGeneration.current === testedModelEditGeneration) {
+        // GET /models is model-agnostic, so keep a local model edit made while
+        // the request was pending. Otherwise use the refreshed persisted model.
+        setModel(nextConfig.llm.model)
+      }
+      const nextStatus = statusFromConfig(nextConfig)
       setStatus(nextStatus)
+      setStatusApplicable(true)
       onConfigSaved?.(nextStatus)
     } catch {
-      setError('测试连接失败')
+      if (generation === connectionTestGeneration.current) setError('测试连接失败')
     } finally {
-      setTesting(false)
+      if (generation === connectionTestGeneration.current) setTesting(false)
     }
   }
 
@@ -225,7 +321,7 @@ export function DesktopSettingsCard({ onConfigSaved }: DesktopSettingsCardProps)
             `~/.zhifan/config.json`，不会写入仓库。
           </p>
           <p className="mt-2 text-sm leading-7 text-[var(--secondary)]">
-            已保存 API Key。留空保存将保留原 Key。
+            留空仅在提供商和请求地址未变化时保留原 Key。切换目标后请输入新 Key。
           </p>
         </div>
         <span className={`rounded-full px-3 py-1 text-sm font-medium ${statusInfo.color} bg-gray-50`}>
@@ -282,8 +378,14 @@ export function DesktopSettingsCard({ onConfigSaved }: DesktopSettingsCardProps)
             <input
               type={showApiKey ? 'text' : 'password'}
               value={apiKey}
-              onChange={(event) => setApiKey(event.target.value)}
-              placeholder={status?.has_api_key ? '留空以保留原 Key' : '输入 API Key'}
+              onChange={(event) => {
+                invalidateConnectionTest()
+                setApiKey(event.target.value)
+                setClearApiKey(false)
+              }}
+              disabled={clearApiKey}
+              aria-label="API Key"
+              placeholder={canRetainSavedKey ? '留空以保留原 Key' : '输入 API Key'}
               className="w-full rounded-2xl border border-[var(--border)] px-4 py-2.5 pr-20 text-sm focus:border-[var(--primary)] focus:outline-none"
             />
             <button
@@ -294,6 +396,20 @@ export function DesktopSettingsCard({ onConfigSaved }: DesktopSettingsCardProps)
               {showApiKey ? '隐藏' : '显示'}
             </button>
           </div>
+          {config?.llm.has_api_key && (
+            <label className="mt-2 flex items-center gap-2 text-xs text-[var(--secondary)]">
+              <input
+                type="checkbox"
+                checked={clearApiKey}
+                onChange={(event) => {
+                  invalidateConnectionTest()
+                  setClearApiKey(event.target.checked)
+                  setApiKey('')
+                }}
+              />
+              清除已保存的 API Key（保存后生效）
+            </label>
+          )}
         </div>
 
         <div>
@@ -301,7 +417,10 @@ export function DesktopSettingsCard({ onConfigSaved }: DesktopSettingsCardProps)
           <input
             type="text"
             value={baseUrl}
-            onChange={(event) => setBaseUrl(event.target.value)}
+            onChange={(event) => {
+              invalidateConnectionTest()
+              setBaseUrl(event.target.value)
+            }}
             className="mt-2 w-full rounded-2xl border border-[var(--border)] px-4 py-2.5 text-sm focus:border-[var(--primary)] focus:outline-none"
           />
         </div>
@@ -336,7 +455,10 @@ export function DesktopSettingsCard({ onConfigSaved }: DesktopSettingsCardProps)
           {availableModels.length > 0 ? (
             <select
               value={model}
-              onChange={(event) => setModel(event.target.value)}
+              onChange={(event) => {
+                modelEditGeneration.current += 1
+                setModel(event.target.value)
+              }}
               className="mt-2 w-full rounded-2xl border border-[var(--border)] px-4 py-2.5 text-sm focus:border-[var(--primary)] focus:outline-none"
             >
               {availableModels.map((item) => (
@@ -349,7 +471,10 @@ export function DesktopSettingsCard({ onConfigSaved }: DesktopSettingsCardProps)
             <input
               type="text"
               value={model}
-              onChange={(event) => setModel(event.target.value)}
+              onChange={(event) => {
+                modelEditGeneration.current += 1
+                setModel(event.target.value)
+              }}
               placeholder="输入模型名称"
               className="mt-2 w-full rounded-2xl border border-[var(--border)] px-4 py-2.5 text-sm focus:border-[var(--primary)] focus:outline-none"
             />
@@ -378,7 +503,7 @@ export function DesktopSettingsCard({ onConfigSaved }: DesktopSettingsCardProps)
           <button
             type="button"
             onClick={handleTest}
-            disabled={testing || (!currentFormConfig.api_key && !status?.has_api_key)}
+            disabled={saving || testing || !hasFormKey}
             className="rounded-2xl border border-[var(--border)] px-5 py-2.5 text-sm font-medium text-[var(--ink)] transition-all hover:border-[var(--primary)] disabled:opacity-50"
           >
             {testing ? '测试中...' : '测试连接'}

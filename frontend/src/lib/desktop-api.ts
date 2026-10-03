@@ -11,7 +11,8 @@ export type ConfigState = 'unconfigured' | 'configured' | 'connected' | 'failed'
 
 export interface LLMProviderConfig {
   provider: ProviderId
-  api_key?: string
+  // Omitted/blank retains only at the same provider + URL; null explicitly clears.
+  api_key?: string | null
   base_url: string
   model: string
   enabled: boolean
@@ -51,6 +52,8 @@ export interface ConfigStatus {
 
 export interface ConnectionTestResult {
   success: boolean
+  // Remote success validates the current config only when completion was applied.
+  applied: boolean
   message: string
   provider: ProviderId | null
   model: string | null

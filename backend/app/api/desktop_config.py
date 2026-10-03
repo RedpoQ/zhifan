@@ -7,10 +7,9 @@ from fastapi import APIRouter
 from app.models.desktop_config import (
     ConfigStatus,
     ConnectionTestResult,
-    DesktopConfig,
     DesktopConfigRequest,
     DesktopConfigResponse,
-    LLMProviderConfig,
+    LLMProviderConfigRequest,
     ModelFetchResult,
     ProviderInfo,
 )
@@ -18,18 +17,6 @@ from app.services import desktop_config_service as config_service
 
 
 router = APIRouter(prefix="/desktop", tags=["desktop"])
-
-
-def _resolve_request_config(llm: LLMProviderConfig | None) -> DesktopConfig:
-    current = config_service.load_config()
-    if llm is None:
-        return current
-    return config_service.save_config(
-        DesktopConfigRequest(
-            llm=llm,
-            backend_port=current.backend_port,
-        )
-    )
 
 
 @router.get("/config", response_model=DesktopConfigResponse)
@@ -72,13 +59,14 @@ def list_providers() -> list[ProviderInfo]:
 
 
 @router.post("/models/fetch", response_model=ModelFetchResult)
-async def fetch_models(llm: LLMProviderConfig) -> ModelFetchResult:
-    return await config_service.fetch_models(llm)
+async def fetch_models(llm: LLMProviderConfigRequest) -> ModelFetchResult:
+    resolved = config_service.resolve_llm_config(config_service.load_config().llm, llm)
+    return await config_service.fetch_models(resolved)
 
 
 @router.post("/config/test-connection", response_model=ConnectionTestResult)
-async def test_connection(llm: LLMProviderConfig | None = None) -> ConnectionTestResult:
-    current = _resolve_request_config(llm)
-    result = await config_service.test_connection(current.llm)
-    config_service.save_test_result(current, result)
+async def test_connection(llm: LLMProviderConfigRequest | None = None) -> ConnectionTestResult:
+    tested_llm, identity = config_service.begin_connection_test(llm)
+    result = await config_service.test_connection(tested_llm)
+    result.applied = config_service.save_test_result(identity, result)
     return result
