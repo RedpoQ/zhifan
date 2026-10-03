@@ -108,3 +108,14 @@ Use the workflow in `docs/DEVELOPMENT_LOOP.md`.
 Do not commit credentials, access material, personal data, machine-specific absolute paths, private recovery locations, logs, caches, generated build output, or sensitive screenshots.
 
 Do not put internal model-routing details, subscription/usage information, temporary orchestration state, or machine-specific development instructions into public repository documentation.
+
+## Multi-agent policy
+
+- Root owns scope, architecture decisions, integration, acceptance, and final merge readiness.
+- Handle simple tasks directly; do not delegate merely because a task is complex.
+- Use Worker for bounded implementation and its relevant tests.
+- Use Explorer only when Root lacks repository, ownership, call-chain, or impact context.
+- Use Reviewer after material-risk changes involving security, concurrency, persistence, transactions, state ownership, trust boundaries, complex API contracts, or major refactors; preserve the review requirements above.
+- Explorer and Reviewer must not modify files even if runtime permissions allow writes.
+- Only Root delegates. Prefer serial work and the fewest useful agents; parallel work needs independent inputs and disjoint file ownership.
+- Use `.agents/skills/zhifan-orchestrate/SKILL.md` for delegation guidance.
