@@ -4,6 +4,7 @@ import { MemoryRouter, Route, Routes, useLocation, useNavigate } from 'react-rou
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 import * as api from '@/lib/api'
+import { ContentRevisionSupersededError } from '@/lib/api-errors'
 import type {
   AnswerSubmitResponse,
   DocumentDetailResponse,
@@ -691,6 +692,16 @@ describe('ReviewTask learning-unit view', () => {
     expect(screen.getByRole('link', { name: '返回复习队列' })).toBeInTheDocument()
   })
 
+  it('blocks a superseded review-task deep link with the current-scope message', async () => {
+    vi.mocked(api.getReviewTask).mockRejectedValueOnce(new ContentRevisionSupersededError())
+    renderReviewWorkbench()
+
+    expect(await screen.findByRole('link', { name: '返回复习队列' })).toBeInTheDocument()
+    expect(screen.getByText('资料已重新解析，旧学习内容不能继续执行，请返回当前资料。')).toBeInTheDocument()
+    expect(api.getReviewValidationQuestion).not.toHaveBeenCalled()
+    expect(api.completeReviewTask).not.toHaveBeenCalled()
+  })
+
   it('keeps the review task in progress when completion fails', async () => {
     const user = userEvent.setup()
     vi.mocked(api.completeReviewTask).mockRejectedValueOnce(new Error('完成回看请求失败'))
@@ -830,6 +841,33 @@ describe('ReviewTask validation view', () => {
     expect(screen.queryByText(/旧轮次仍缺少定义/)).not.toBeInTheDocument()
     expect(screen.queryByText('本轮验证通过')).not.toBeInTheDocument()
     expect(screen.queryByText(/本次新作答判定正确/)).not.toBeInTheDocument()
+  })
+
+  it('shows a committed historical replay without fetching or reactivating its task', async () => {
+    const user = userEvent.setup()
+    vi.mocked(api.getReviewTask).mockResolvedValueOnce(task('awaiting_validation'))
+    vi.mocked(api.submitReviewValidation).mockResolvedValue({
+      reviewTaskId: 'review-1',
+      attemptId: 'attempt-before-reprocess',
+      result: 'correct',
+      missingPoints: [],
+      errorReason: '',
+      taskStatus: 'validated',
+      validationCount: 1,
+      validatedAt: '2026-07-21T00:03:00Z',
+      replayed: true,
+      historical: true,
+    })
+    renderReviewWorkbench()
+
+    await user.type(await screen.findByRole('textbox', { name: '验证答案' }), '已提交的答案')
+    await user.click(screen.getByRole('button', { name: '提交本轮验证' }))
+
+    expect(await screen.findByText('本轮验证通过')).toBeInTheDocument()
+    expect(screen.getByText(/该结果来自资料重新解析前已提交的验证/)).toBeInTheDocument()
+    expect(screen.getByText(/旧任务不会恢复为当前任务/)).toBeInTheDocument()
+    expect(screen.queryByText(/本次新作答判定正确/)).not.toBeInTheDocument()
+    expect(api.getReviewTask).toHaveBeenCalledTimes(1)
   })
 
   it('does not present an old correct replay as the current result after the task reopens', async () => {
@@ -980,6 +1018,30 @@ describe('ReviewTask validation view', () => {
 })
 
 describe('Practice safe-read view', () => {
+  it('keeps an old local selection explicit instead of choosing the current unit by position', async () => {
+    vi.mocked(api.getLearningUnits).mockResolvedValue({
+      documentId: 'doc-1',
+      units: [unit],
+      total: 1,
+    })
+    render(
+      <MemoryRouter initialEntries={[{
+        pathname: '/study/doc-1',
+        state: { unitId: staleUnit.id },
+      }]}
+      >
+        <Routes>
+          <Route path="/study/:documentId" element={<StudyWorkbenchPage />} />
+        </Routes>
+      </MemoryRouter>,
+    )
+
+    expect(await screen.findByText('之前选择的学习单元已失效')).toBeInTheDocument()
+    expect(screen.getByText(/旧学习单元不能继续执行/)).toBeInTheDocument()
+    expect(screen.getByRole('link', { name: '返回学习地图' })).toHaveAttribute('href', '/analysis/doc-1')
+    expect(api.getQuestions).not.toHaveBeenCalled()
+  })
+
   it.each([
     [0, '0%', 0],
     [1, '20%', 1],
@@ -1032,6 +1094,74 @@ describe('Practice safe-read view', () => {
     expect(Array.from(segmentedProgress.children).some((segment) => (
       segment.classList.contains('bg-[#0037b0]')
     ))).toBe(false)
+  })
+
+  it('does not fall back to another stale local question after a revision conflict', async () => {
+    const user = userEvent.setup()
+    const questions = practiceQuestions(3)
+    vi.mocked(api.getQuestions).mockResolvedValue({
+      learningUnitId: unit.id,
+      questions,
+      total: questions.length,
+    })
+    vi.mocked(api.getNextPracticeQuestion)
+      .mockResolvedValueOnce({
+        learningUnitId: unit.id,
+        question: questions[0],
+        selectionReason: 'unseen',
+        answeredCount: 0,
+        total: questions.length,
+      })
+      .mockRejectedValueOnce(new ContentRevisionSupersededError())
+    vi.mocked(api.submitAnswer).mockResolvedValueOnce({
+      attemptId: 'attempt-current-before-reprocess',
+      result: 'correct',
+      missingPoints: [],
+      errorReason: '',
+      weaknessItemId: null,
+      evaluation: {},
+      explanation: '本次答案已保存',
+      sourceRefs: [],
+    })
+    renderPracticeWorkbench()
+
+    const input = await screen.findByRole('textbox')
+    await user.type(input, '本次答案')
+    await user.click(screen.getByRole('button', { name: '提交答案' }))
+    expect(await screen.findByText('本次答案已保存')).toBeInTheDocument()
+    await user.click(screen.getByRole('button', { name: '下一题' }))
+
+    expect(await screen.findByText('本次作答已保存')).toBeInTheDocument()
+    expect(screen.getByRole('status')).toHaveTextContent('结果：回答正确')
+    expect(screen.getByRole('link', { name: '返回当前学习地图' })).toHaveAttribute('href', '/analysis/doc-1')
+    expect(api.getNextPracticeQuestion).toHaveBeenCalledTimes(2)
+    expect(api.submitAnswer).toHaveBeenCalledTimes(1)
+  })
+
+  it('keeps a committed answer successful when its follow-up weakness read is superseded', async () => {
+    const user = userEvent.setup()
+    const questions = practiceQuestions(1)
+    mockPracticeSession(questions, 0)
+    vi.mocked(api.submitAnswer).mockResolvedValueOnce({
+      attemptId: 'attempt-committed',
+      result: 'wrong',
+      missingPoints: ['关键定义'],
+      errorReason: '未说明定义',
+      weaknessItemId: 'weakness-historical',
+      evaluation: {},
+      explanation: '已保存的作答反馈',
+      sourceRefs: [],
+    })
+    vi.mocked(api.getWeaknessDetail).mockRejectedValueOnce(new ContentRevisionSupersededError())
+    renderPracticeWorkbench()
+
+    const input = await screen.findByRole('textbox')
+    await user.type(input, '我的回答')
+    await user.click(screen.getByRole('button', { name: '提交答案' }))
+
+    expect(await screen.findByText('已保存的作答反馈')).toBeInTheDocument()
+    expect(screen.getByText('结果：回答有误')).toBeInTheDocument()
+    expect(api.submitAnswer).toHaveBeenCalledTimes(1)
   })
 
   it('keeps submitted Question A isolated while the next question is pending', async () => {

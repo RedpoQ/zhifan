@@ -1,6 +1,8 @@
 from __future__ import annotations
 
+import json
 import sqlite3
+import uuid
 from pathlib import Path
 
 
@@ -171,6 +173,37 @@ def _migrate_existing_database(connection: sqlite3.Connection) -> None:
             column_name=column_name,
             column_sql=column_sql,
         )
+
+    if not connection.in_transaction:
+        connection.execute("BEGIN IMMEDIATE;")
+    for table, column in [
+        ("documents", "current_content_revision_id"),
+        ("learning_units", "content_revision_id"),
+        ("questions", "instrument_snapshot_json"),
+        ("answer_attempts", "observation_context_json"),
+    ]:
+        _add_column_if_missing(connection, table_name=table, column_name=column,
+                               column_sql=f"{column} TEXT")
+    # One-time baseline identity describes the upgrade boundary, not first import.
+    for doc in connection.execute("SELECT id FROM documents WHERE current_content_revision_id IS NULL").fetchall():
+        connection.execute("UPDATE documents SET current_content_revision_id = ? WHERE id = ?",
+                           (f"baseline_{uuid.uuid4().hex}", doc["id"]))
+    connection.execute("""UPDATE learning_units SET content_revision_id = (
+        SELECT current_content_revision_id FROM documents WHERE documents.id = learning_units.document_id
+    ) WHERE content_revision_id IS NULL""")
+    from .history import ensure_instrument_snapshot, observation_context
+    for question in connection.execute("SELECT * FROM questions WHERE instrument_snapshot_json IS NULL").fetchall():
+        ensure_instrument_snapshot(connection, question)
+    for attempt in connection.execute("SELECT * FROM answer_attempts WHERE observation_context_json IS NULL").fetchall():
+        question = connection.execute("SELECT * FROM questions WHERE id = ?", (attempt["question_id"],)).fetchone()
+        snapshot = ensure_instrument_snapshot(connection, question)
+        connection.execute("UPDATE answer_attempts SET observation_context_json = ? WHERE id = ?",
+                           (json.dumps(observation_context(snapshot, legacy=True)), attempt["id"]))
+    connection.execute("CREATE INDEX IF NOT EXISTS idx_learning_units_revision ON learning_units(document_id, content_revision_id)")
+    connection.execute("""CREATE TRIGGER IF NOT EXISTS immutable_instrument_snapshot
+        BEFORE UPDATE OF instrument_snapshot_json ON questions
+        WHEN OLD.instrument_snapshot_json IS NOT NULL AND NEW.instrument_snapshot_json IS NOT OLD.instrument_snapshot_json
+        BEGIN SELECT RAISE(ABORT, 'instrument snapshot is immutable'); END""")
 
 
 def init_database(db_path: Path | None = None) -> Path:

@@ -10,6 +10,9 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
+from app.storage.history import require_current_unit
+from app.storage.repositories import list_current_weakness_items, list_current_review_tasks
+
 from app.storage import (
     find_review_task_for_weakness,
     get_connection,
@@ -17,8 +20,6 @@ from app.storage import (
     get_review_task,
     get_weakness_item,
     insert_review_task,
-    list_review_tasks,
-    list_weakness_items,
     update_review_task_completed,
     update_review_task_started,
 )
@@ -170,6 +171,7 @@ def get_or_create_review_task(
             conn.rollback()
             return None
 
+        require_current_unit(conn, str(weakness["learning_unit_id"]))
         row = find_review_task_for_weakness(conn, weakness_item_id)
         if row is None:
             try:
@@ -191,13 +193,13 @@ def list_review_tasks_for_document(
 ) -> list[ReviewTask]:
     with get_connection(Path(db_path)) as conn:
         conn.execute("BEGIN IMMEDIATE;")
-        for weakness in list_weakness_items(conn, document_id):
+        for weakness in list_current_weakness_items(conn, document_id):
             if find_review_task_for_weakness(conn, str(weakness["id"])) is None:
                 try:
                     _insert_for_weakness(conn, weakness)
                 except sqlite3.IntegrityError:
                     pass
-        rows = list_review_tasks(conn, document_id)
+        rows = list_current_review_tasks(conn, document_id)
         tasks = [
             _to_review_task(
                 row,
@@ -215,7 +217,10 @@ def get_review_task_by_id(
     db_path: Path | str,
 ) -> ReviewTask | None:
     with get_connection(Path(db_path)) as conn:
+        conn.execute("BEGIN;")
         row = get_review_task(conn, review_task_id)
+        if row is not None:
+            require_current_unit(conn, str(row["learning_unit_id"]))
         feedback = (
             get_latest_review_validation_feedback(conn, review_task_id=review_task_id)
             if row is not None
@@ -236,6 +241,7 @@ def start_review_task(
             conn.rollback()
             return None
 
+        require_current_unit(conn, str(row["learning_unit_id"]))
         status = str(row["status"])
         if status not in (PENDING, IN_PROGRESS):
             conn.rollback()
@@ -263,6 +269,7 @@ def complete_review_task_action(
             conn.rollback()
             return None
 
+        require_current_unit(conn, str(row["learning_unit_id"]))
         status = str(row["status"])
         if status not in (IN_PROGRESS, AWAITING_VALIDATION):
             conn.rollback()

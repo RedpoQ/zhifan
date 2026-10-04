@@ -18,7 +18,11 @@ import {
   getWeaknessItems,
   reprocessDocument,
 } from '@/lib/api'
-import { saveCurrentDocument, saveCurrentLearningUnit } from '@/lib/document-session'
+import {
+  clearCurrentLearningUnit,
+  saveCurrentDocument,
+  saveCurrentLearningUnit,
+} from '@/lib/document-session'
 import { useCurrentDocumentId } from '@/lib/use-current-document-id'
 import {
   formatSourceRefs,
@@ -410,7 +414,7 @@ export function AnalysisPage() {
 
   async function handleReprocess() {
     const confirmed = window.confirm(
-      '这会清除该资料已生成的学习单元、题目和相关学习记录，并按当前解析规则重新生成。是否继续？',
+      '这会按当前解析规则重建资料的当前内容。已有作答和复习记录会保留为历史记录；旧学习单元、题目和复习任务不能继续执行。是否继续？',
     )
     if (!confirmed) return
 
@@ -421,12 +425,13 @@ export function AnalysisPage() {
     try {
       const result = await reprocessDocument(documentId)
       setSelectedUnitId(null)
+      clearCurrentLearningUnit(documentId)
       setRetryCount((count) => count + 1)
       const titlePreview = result.learningUnitTitles.slice(0, 3).join(' / ')
       setReprocessMessage(
         titlePreview
-          ? `重新解析完成：${result.learningUnitsCount} 个学习单元，${result.chunksCount} 个 chunks。学习单元：${titlePreview}`
-          : `重新解析完成：${result.learningUnitsCount} 个学习单元，${result.chunksCount} 个 chunks。`,
+          ? `当前内容已重新解析并重建：${result.learningUnitsCount} 个学习单元，${result.chunksCount} 个 chunks。历史作答和复习记录已保留，旧题和旧任务不能继续执行。学习单元：${titlePreview}`
+          : `当前内容已重新解析并重建：${result.learningUnitsCount} 个学习单元，${result.chunksCount} 个 chunks。历史作答和复习记录已保留，旧题和旧任务不能继续执行。`,
       )
     } catch (err) {
       setReprocessError(err instanceof Error ? err.message : '重新解析资料失败')

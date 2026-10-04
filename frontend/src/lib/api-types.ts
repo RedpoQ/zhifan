@@ -189,6 +189,8 @@ export type ReprocessDocumentResponse = {
   learningUnitsCount: number
   learningUnitTitles: string[]
   deletedCounts: Record<string, number>
+  retainedCounts?: Record<string, number>
+  contentRevisionId?: string
   warning: string | null
 }
 
@@ -358,4 +360,5 @@ export type ReviewValidationResponse = {
   validationCount: number
   validatedAt: string | null
   replayed: boolean
+  historical?: boolean
 }

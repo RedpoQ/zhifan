@@ -65,6 +65,22 @@ export function saveCurrentLearningUnit(documentId: string, unitId: string) {
   )
 }
 
+export function clearCurrentLearningUnit(documentId: string) {
+  if (!canUseStorage()) return
+
+  const raw = window.localStorage.getItem(UNIT_SELECTION_KEY)
+  if (!raw) return
+
+  try {
+    const parsed = JSON.parse(raw) as { documentId?: unknown }
+    if (parsed.documentId === documentId) {
+      window.localStorage.removeItem(UNIT_SELECTION_KEY)
+    }
+  } catch {
+    window.localStorage.removeItem(UNIT_SELECTION_KEY)
+  }
+}
+
 export function getCurrentLearningUnit(documentId: string) {
   if (!canUseStorage()) return null
 

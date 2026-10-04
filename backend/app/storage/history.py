@@ -1,0 +1,186 @@
+"""Slice 0A boundaries: historical facts are readable, execution is current-only.
+
+Snapshots are bounded instrument context, not document version retention.
+No learner-state interpretation belongs in this module.
+"""
+from __future__ import annotations
+
+import hashlib
+import json
+import sqlite3
+from datetime import UTC, datetime
+from pathlib import Path
+from typing import Any, Literal, TypedDict
+
+
+class SupersededScopeError(ValueError):
+    def __init__(self) -> None:
+        super().__init__("资料已重新解析，旧学习内容不能继续执行，请返回当前资料。")
+
+
+def require_revision(conn: sqlite3.Connection, document_id: str, expected: str) -> None:
+    row = conn.execute(
+        "SELECT current_content_revision_id FROM documents WHERE id = ?", (document_id,)
+    ).fetchone()
+    if row is None or not expected or row[0] != expected:
+        raise SupersededScopeError()
+
+
+def require_current_unit(conn: sqlite3.Connection, unit_id: str) -> sqlite3.Row | None:
+    row = conn.execute("SELECT * FROM learning_units WHERE id = ?", (unit_id,)).fetchone()
+    if row is not None:
+        require_revision(conn, row["document_id"], row["content_revision_id"])
+    return row
+
+
+def require_current_question(conn: sqlite3.Connection, question_id: str) -> sqlite3.Row | None:
+    row = conn.execute("SELECT * FROM questions WHERE id = ?", (question_id,)).fetchone()
+    if row is not None:
+        require_current_unit(conn, row["learning_unit_id"])
+    return row
+
+
+def is_current_unit(conn: sqlite3.Connection, unit_id: str) -> bool:
+    return conn.execute(
+        """SELECT 1 FROM learning_units lu JOIN documents d ON d.id = lu.document_id
+           WHERE lu.id = ? AND lu.content_revision_id = d.current_content_revision_id""",
+        (unit_id,),
+    ).fetchone() is not None
+
+
+def sidecar_directory(document_dir: Path, revision: str) -> Path:
+    # Baselines/imports use the pre-existing flat files. Reprocess candidates
+    # never replace them; SQLite's revision identifies the published directory.
+    return document_dir / "revisions" / revision if revision.startswith("revision_") else document_dir
+
+
+def _json(value: object, default: Any) -> Any:
+    try:
+        return json.loads(str(value)) if value else default
+    except (ValueError, TypeError):
+        return default
+
+
+def instrument_snapshot(
+    conn: sqlite3.Connection,
+    question: Any,
+    *,
+    legacy: bool,
+    generation_path: str = "unknown",
+) -> dict[str, Any]:
+    unit = conn.execute(
+        "SELECT * FROM learning_units WHERE id = ?", (question["learning_unit_id"],)
+    ).fetchone()
+    doc = conn.execute("SELECT * FROM documents WHERE id = ?", (unit["document_id"],)).fetchone()
+    limitations = ["bounded_instrument_context_only"]
+    if legacy:
+        limitations += ["legacy_reconstruction_not_original_capture", "historical_delivery_unknown",
+                         "historical_generation_and_scorer_versions_unknown"]
+    refs = _json(question["source_refs_json"], [])
+    contexts = []
+    # The generator receives only this LU's material, never the full document.
+    scope_refs = _json(unit["source_refs_json"], [])
+    seen = set()
+    for ref in (scope_refs if isinstance(scope_refs, list) else []) + (refs if isinstance(refs, list) else []):
+        if not isinstance(ref, dict):
+            limitations.append("invalid_source_ref")
+            continue
+        chunk_id = ref.get("chunkId")
+        chunk = conn.execute(
+            "SELECT * FROM chunks WHERE id = ? AND document_id = ?", (chunk_id, doc["id"])
+        ).fetchone()
+        if chunk is None or not is_current_unit(conn, unit["id"]):
+            limitations.append("source_context_unrecoverable")
+            continue
+        excerpt = ref.get("excerpt")
+        canonical_excerpt = chunk["content"][:150].replace("\n", " ").strip()
+        if len(chunk["content"]) > 150:
+            canonical_excerpt += "..."
+        if (not isinstance(excerpt, str) or not excerpt or
+                (excerpt not in chunk["content"] and excerpt != canonical_excerpt) or
+                type(ref.get("page")) is not int or
+                not chunk["page_start"] <= ref["page"] <= chunk["page_end"]):
+            limitations.append("source_excerpt_unverified")
+            continue
+        if chunk_id not in seen:
+            seen.add(chunk_id)
+            contexts.append({"chunkId": chunk_id, "pageStart": chunk["page_start"],
+                             "pageEnd": chunk["page_end"], "section": chunk["section"],
+                             "text": chunk["content"]})
+    fingerprint = None
+    if not legacy:
+        metadata = sidecar_directory(Path(doc["file_path"]).parent, doc["current_content_revision_id"]) / "metadata.json"
+        if metadata.exists():
+            fingerprint = _json(metadata.read_text(encoding="utf-8"), {}).get("sourceFingerprint")
+    # Legacy declared interaction metadata is not proof of actual delivery.
+    standard_text = None
+    delivery = {"mode": "unknown", "visibleOptions": None, "stem": question["stem"]}
+    if not legacy:
+        from app.services.question_delivery import learner_delivery, learner_delivery_stem, require_learner_text_contract
+        standard_text = require_learner_text_contract(question).standard_answer
+        mode, options = learner_delivery(question)
+        delivery = {"mode": mode, "visibleOptions": options, "stem": learner_delivery_stem(question)}
+    return {
+        "formatVersion": 1, "id": f"instrument:{question['id']}:v1",
+        "capturedAt": datetime.now(UTC).isoformat(), "legacyReconstruction": legacy,
+        "questionId": question["id"], "documentId": doc["id"],
+        "learningUnitId": unit["id"], "contentRevisionId": unit["content_revision_id"],
+        "delivery": delivery, "declaredInteractionMode": question["interaction_mode"],
+        "type": question["type"], "answer": question["answer"], "standardTextAnswer": standard_text,
+        "correctAnswers": _json(question["correct_answers_json"], []),
+        "declaredOptions": _json(question["options_json"], []),
+        "explanation": question["explanation"], "evaluationCriterion": _json(question["evaluation_json"], {}),
+        "sourceRefs": refs, "context": contexts,
+        "learningUnitContext": {"title": unit["title"], "summary": unit["summary"],
+                                "keyPoints": _json(unit["key_points_json"], []),
+                                "difficulties": _json(unit["difficulties_json"], [])},
+        "sourceFingerprint": fingerprint,
+        "contextFingerprint": hashlib.sha256(json.dumps(contexts, ensure_ascii=False, sort_keys=True).encode()).hexdigest(),
+        "generation": {"path": generation_path, "version": "question_generation_v1" if generation_path != "unknown" else None},
+        "completeness": "recoverable_subset" if legacy or len(set(limitations)) > 1 else "bounded_capture",
+        "limitations": sorted(set(limitations)),
+    }
+
+
+def ensure_instrument_snapshot(conn: sqlite3.Connection, question: Any) -> dict[str, Any]:
+    if question["instrument_snapshot_json"]:
+        return json.loads(question["instrument_snapshot_json"])
+    snapshot = instrument_snapshot(conn, question, legacy=True)
+    conn.execute("UPDATE questions SET instrument_snapshot_json = ? WHERE id = ? AND instrument_snapshot_json IS NULL",
+                 (json.dumps(snapshot, ensure_ascii=False), question["id"]))
+    return snapshot
+
+
+class ObservationContext(TypedDict):
+    formatVersion: int
+    observationKind: Literal["unknown", "answer_submission"]
+    instrumentSnapshotId: str
+    legacyReconstruction: bool
+    scorer: dict[str, str | None]
+    evaluationCriterion: str | dict[str, Any]
+    limitations: list[str]
+    assistance: Literal["unknown"]
+    sourceAccess: Literal["unknown"]
+    answerExposure: Literal["unknown"]
+    familiarity: Literal["unknown", "same_instrument_previously_answered"]
+    delay: Literal["unknown"]
+    transfer: Literal["unknown"]
+
+
+class CapturedObservationContext(ObservationContext, total=False):
+    rawSubmission: dict[str, Any]
+    deliveredInstrument: dict[str, Any]
+
+
+def observation_context(snapshot: dict[str, Any], *, legacy: bool, familiar: bool = False) -> CapturedObservationContext:
+    return {
+        "formatVersion": 1, "observationKind": "unknown" if legacy else "answer_submission",
+        "instrumentSnapshotId": snapshot["id"], "legacyReconstruction": legacy,
+        "scorer": {"identity": None if legacy else "persisted_text_match",
+                   "version": None if legacy else "v1"},
+        "evaluationCriterion": "unknown" if legacy else "text_contract_match",
+        "limitations": ["legacy_context_unknown"] if legacy else ["text_similarity_is_not_competence", "no_independence_measurement"],
+        "assistance": "unknown", "sourceAccess": "unknown", "answerExposure": "unknown",
+        "familiarity": "same_instrument_previously_answered" if familiar and not legacy else "unknown",
+        "delay": "unknown", "transfer": "unknown",
+    }

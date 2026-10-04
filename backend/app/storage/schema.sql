@@ -8,7 +8,8 @@ CREATE TABLE IF NOT EXISTS documents (
   page_count INTEGER NOT NULL DEFAULT 0,
   status TEXT NOT NULL,
   created_at TEXT NOT NULL,
-  updated_at TEXT NOT NULL
+  updated_at TEXT NOT NULL,
+  current_content_revision_id TEXT
 );
 
 CREATE TABLE IF NOT EXISTS pages (
@@ -73,6 +74,7 @@ CREATE TABLE IF NOT EXISTS learning_units (
   key_points_json TEXT,
   difficulties_json TEXT,
   source_refs_json TEXT,
+  content_revision_id TEXT,
   status TEXT NOT NULL DEFAULT 'active',
   created_at TEXT NOT NULL,
   updated_at TEXT NOT NULL,
@@ -96,6 +98,7 @@ CREATE TABLE IF NOT EXISTS questions (
   evaluation_json TEXT NOT NULL DEFAULT '{}',
   source_refs_json TEXT,
   difficulty TEXT,
+  instrument_snapshot_json TEXT,
   created_at TEXT NOT NULL,
   FOREIGN KEY(learning_unit_id) REFERENCES learning_units(id)
 );
@@ -108,6 +111,7 @@ CREATE TABLE IF NOT EXISTS answer_attempts (
   question_id TEXT NOT NULL,
   interaction_mode TEXT NOT NULL DEFAULT 'text',
   user_answer TEXT NOT NULL,
+  observation_context_json TEXT,
   answer_payload_json TEXT NOT NULL DEFAULT '{}',
   result TEXT NOT NULL,
   missing_points_json TEXT,

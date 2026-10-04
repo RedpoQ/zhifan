@@ -209,6 +209,7 @@ class ValidationAnswerResponse(BaseModel):
     validationCount: int
     validatedAt: str | None
     replayed: bool
+    historical: bool = False
 
 
 def _validation_question_response(
@@ -315,7 +316,7 @@ def validate_review(
     review_task_id: str,
     body: ValidationAnswerRequest,
 ) -> ValidationAnswerResponse:
-    answer = (body.answer or "").strip()
+    answer = body.answer or ""
     answer_payload = body.answerPayload or {}
 
     try:
@@ -359,4 +360,5 @@ def validate_review(
         validationCount=result.validation_count,
         validatedAt=result.validated_at,
         replayed=result.replayed,
+        historical=result.historical,
     )

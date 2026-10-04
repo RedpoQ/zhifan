@@ -2,9 +2,10 @@ from __future__ import annotations
 
 import json
 import shutil
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 
+from app.storage.history import SupersededScopeError
 from app.storage import get_connection
 
 from .document_ingestion import (
@@ -35,6 +36,9 @@ class DocumentReprocessResult:
     page_count: int
     chunk_count: int
     deleted_counts: dict[str, int]
+    retained_counts: dict[str, int] = field(default_factory=dict)
+    content_revision_id: str | None = None
+    learning_unit_titles: list[str] = field(default_factory=list)
     error_message: str | None = None
     error_code: str | None = None
 
@@ -254,6 +258,7 @@ def reprocess_document(
             source_path,
             db_path=resolved_db_path,
             data_dir=resolved_data_dir,
+            expected_revision=str(doc_row["current_content_revision_id"]),
         )
         return DocumentReprocessResult(
             document_id=replaced.documentId,
@@ -262,7 +267,12 @@ def reprocess_document(
             page_count=replaced.pageCount,
             chunk_count=replaced.chunkCount,
             deleted_counts=replaced.deletedCounts,
+            retained_counts=replaced.retainedCounts,
+            content_revision_id=replaced.contentRevisionId,
+            learning_unit_titles=replaced.learningUnitTitles,
         )
+    except SupersededScopeError:
+        raise
     except ParseError as exc:
         return DocumentReprocessResult(
             document_id=document_id,

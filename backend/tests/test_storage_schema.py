@@ -97,7 +97,7 @@ def test_review_task_weakness_uniqueness_constraint(tmp_path: Path) -> None:
 
     with get_connection(db_path) as connection:
         connection.execute(
-            "INSERT INTO documents VALUES (?, ?, ?, ?, ?, ?, ?, ?);",
+            "INSERT INTO documents (id, title, file_name, file_path, page_count, status, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?);",
             ("doc", "资料", "a.pdf", "/a.pdf", 1, "ready", "t", "t"),
         )
         connection.execute(
@@ -156,7 +156,7 @@ def test_e1_review_task_migration_preserves_awaiting_validation(tmp_path: Path) 
 
     with get_connection(db_path) as connection:
         connection.execute(
-            "INSERT INTO documents VALUES (?, ?, ?, ?, ?, ?, ?, ?);",
+            "INSERT INTO documents (id, title, file_name, file_path, page_count, status, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?);",
             ("doc", "资料", "a.pdf", "/a.pdf", 1, "ready", "t", "t"),
         )
         connection.execute(
