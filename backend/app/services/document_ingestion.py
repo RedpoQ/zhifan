@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import hashlib
 import json
 import os
 import shutil
@@ -17,6 +18,8 @@ from app.storage import (
     insert_document,
     insert_pages,
 )
+
+from app.storage.history import require_revision, ensure_instrument_snapshot
 
 from .document_parsers import ParsedDocument
 from . import learning_unit_service
@@ -42,6 +45,9 @@ class ReplacedDocument:
     pageCount: int
     chunkCount: int
     deletedCounts: dict[str, int]
+    retainedCounts: dict[str, int]
+    contentRevisionId: str
+    learningUnitTitles: list[str]
 
 
 class NoChunksError(ValueError):
@@ -101,10 +107,10 @@ def _copy_source_file(source_path: Path, document_dir: Path, file_name: str) -> 
     return target_path
 
 
-def _build_page_rows(document_id: str, parsed_doc: ParsedDocument) -> list[dict[str, object]]:
+def _build_page_rows(document_id: str, parsed_doc: ParsedDocument, revision: str = "") -> list[dict[str, object]]:
     return [
         {
-            "id": f"{document_id}-page-{page.pageNumber:04d}",
+            "id": f"{document_id}{'-' + revision if revision else ''}-page-{page.pageNumber:04d}",
             "documentId": document_id,
             "pageNumber": page.pageNumber,
             "text": page.text,
@@ -113,11 +119,11 @@ def _build_page_rows(document_id: str, parsed_doc: ParsedDocument) -> list[dict[
     ]
 
 
-def _build_chunk_rows(document_id: str, parsed_doc: ParsedDocument) -> list[dict[str, object]]:
+def _build_chunk_rows(document_id: str, parsed_doc: ParsedDocument, revision: str = "") -> list[dict[str, object]]:
     chunks = chunk_pages(parsed_doc.pages, headings=parsed_doc.headings)
     return [
         {
-            "id": f"{document_id}-chunk-{index:04d}",
+            "id": f"{document_id}{'-' + revision if revision else ''}-chunk-{index:04d}",
             "documentId": document_id,
             "pageStart": chunk.pageStart,
             "pageEnd": chunk.pageEnd,
@@ -156,87 +162,30 @@ def _write_document_sidecars(
     _write_jsonl(paths["chunks"], chunk_rows)
 
 
-def _write_document_sidecars_atomically(
-    document_dir: Path,
-    *,
-    document_id: str,
-    parsed_doc: ParsedDocument,
-    status: str,
-    page_rows: list[dict[str, object]],
-    chunk_rows: list[dict[str, object]],
-) -> None:
-    """Stage all sidecars, then replace the published files outside SQLite.
-
-    The three sidecars are separate files, so the small backup/restore window
-    keeps a failed replacement from leaving a partially published set.  All
-    temporary and backup files live beside the published files.  Backups are
-    removed only after a complete publish, or are left in place when recovery
-    itself fails so the old sidecar remains recoverable.
-    """
-    final_paths = {
-        "metadata": document_dir / "metadata.json",
-        "pages": document_dir / "pages.jsonl",
-        "chunks": document_dir / "chunks.jsonl",
-    }
-    token = uuid.uuid4().hex
-    temporary_paths = {
-        name: path.with_name(f".{path.name}.{token}.tmp")
-        for name, path in final_paths.items()
-    }
-    backup_paths = {
-        name: path.with_name(f".{path.name}.{token}.bak")
-        for name, path in final_paths.items()
-    }
-    backed_up: list[tuple[Path, Path]] = []
-    published: list[Path] = []
-    publish_succeeded = False
-
+def _prepare_revision_sidecars(
+    document_dir: Path, revision: str, *, document_id: str,
+    parsed_doc: ParsedDocument, page_rows: list[dict[str, object]],
+    chunk_rows: list[dict[str, object]], source_file_path: Path,
+) -> Path:
+    revisions = document_dir / "revisions"
+    revisions.mkdir(parents=True, exist_ok=True)
+    staging = revisions / f".{revision}.tmp"
+    candidate = revisions / revision
+    staging.mkdir(exist_ok=False)
     try:
-        _write_document_sidecars(
-            document_dir,
-            document_id=document_id,
-            parsed_doc=parsed_doc,
-            status=status,
-            page_rows=page_rows,
-            chunk_rows=chunk_rows,
-            output_paths=temporary_paths,
-        )
-
-        for name, final_path in final_paths.items():
-            if final_path.exists():
-                os.replace(final_path, backup_paths[name])
-                backed_up.append((final_path, backup_paths[name]))
-
-        for name, final_path in final_paths.items():
-            os.replace(temporary_paths[name], final_path)
-            published.append(final_path)
-        publish_succeeded = True
+        _write_document_sidecars(staging, document_id=document_id, parsed_doc=parsed_doc,
+                                status="ready", page_rows=page_rows, chunk_rows=chunk_rows)
+        metadata_path = staging / "metadata.json"
+        metadata = json.loads(metadata_path.read_text(encoding="utf-8"))
+        metadata.update(contentRevisionId=revision,
+                        sourceFingerprint=hashlib.sha256(source_file_path.read_bytes()).hexdigest())
+        _write_json(metadata_path, metadata)
+        # Candidate must be available as a complete set before SQLite can name it.
+        os.replace(staging, candidate)
     except Exception:
-        for final_path in published:
-            try:
-                final_path.unlink()
-            except OSError:
-                pass
-
-        for final_path, backup_path in reversed(backed_up):
-            try:
-                if backup_path.exists():
-                    os.replace(backup_path, final_path)
-            except OSError:
-                pass
+        shutil.rmtree(staging, ignore_errors=True)
         raise
-    finally:
-        for path in temporary_paths.values():
-            try:
-                path.unlink()
-            except OSError:
-                pass
-        if publish_succeeded:
-            for path in backup_paths.values():
-                try:
-                    path.unlink()
-                except OSError:
-                    pass
+    return candidate
 
 
 def ingest_parsed_document(
@@ -269,9 +218,14 @@ def ingest_parsed_document(
             chunk_rows=chunk_rows,
         )
 
+        metadata_path = document_dir / "metadata.json"
+        metadata = json.loads(metadata_path.read_text(encoding="utf-8"))
+        metadata["sourceFingerprint"] = hashlib.sha256(stored_source_path.read_bytes()).hexdigest()
+        _write_json(metadata_path, metadata)
+
         with get_connection(target_db_path) as connection:
             try:
-                connection.execute("BEGIN;")
+                connection.execute("BEGIN IMMEDIATE;")
                 insert_document(
                     connection,
                     id=document_id,
@@ -350,6 +304,7 @@ def replace_document_content(
     *,
     db_path: Path | None = None,
     data_dir: Path | None = None,
+    expected_revision: str | None = None,
 ) -> ReplacedDocument:
     target_db_path, storage_root = _resolve_paths(db_path, data_dir)
     ensure_storage_dirs(storage_root)
@@ -358,30 +313,38 @@ def replace_document_content(
     document_dir = storage_root / "documents" / document_id
     document_dir.mkdir(parents=True, exist_ok=True)
 
+    with get_connection(target_db_path) as conn:
+        doc = conn.execute("SELECT * FROM documents WHERE id = ?", (document_id,)).fetchone()
+        if doc is None:
+            raise FileNotFoundError("文档不存在。")
+        expected_revision = expected_revision or doc["current_content_revision_id"]
+        stored_source_path = Path(doc["file_path"])
+    if source_file_path.resolve() != stored_source_path.resolve():
+        raise ValueError("reprocess must use the stored source")
+    revision = f"revision_{uuid.uuid4().hex}"
     timestamp = datetime.now(UTC).isoformat(timespec="seconds")
-    page_rows = _build_page_rows(document_id, parsed_doc)
-    chunk_rows = _build_chunk_rows(document_id, parsed_doc)
+    page_rows = _build_page_rows(document_id, parsed_doc, revision)
+    chunk_rows = _build_chunk_rows(document_id, parsed_doc, revision)
     if not chunk_rows:
         raise NoChunksError("文档没有可学习的 chunk，无法生成学习单元。")
 
-    # Source copying and all sidecar IO happen before the destructive database
-    # transaction.  A filesystem failure therefore leaves the old learning
-    # chain untouched and can be retried safely.
-    stored_source_path = _copy_source_file(source_file_path, document_dir, parsed_doc.fileName)
-    _write_document_sidecars_atomically(
-        document_dir,
-        document_id=document_id,
-        parsed_doc=parsed_doc,
-        status="ready",
-        page_rows=page_rows,
-        chunk_rows=chunk_rows,
-    )
+    _prepare_revision_sidecars(document_dir, revision, document_id=document_id,
+                              parsed_doc=parsed_doc, page_rows=page_rows,
+                              chunk_rows=chunk_rows, source_file_path=source_file_path)
 
     with get_connection(target_db_path) as connection:
+        connection.execute("BEGIN IMMEDIATE;")
+        require_revision(connection, document_id, expected_revision)
+        # Finalize all recoverable old instruments before current chunks disappear.
+        for question in connection.execute("""SELECT q.* FROM questions q
+            JOIN learning_units lu ON lu.id = q.learning_unit_id
+            WHERE lu.document_id = ? AND q.instrument_snapshot_json IS NULL""", (document_id,)).fetchall():
+            ensure_instrument_snapshot(connection, question)
         counts_row = connection.execute(
             """
             SELECT
               (SELECT COUNT(*) FROM chunks WHERE document_id = ?) AS chunks_count,
+              (SELECT COUNT(*) FROM pages WHERE document_id = ?) AS pages_count,
               (SELECT COUNT(*) FROM learning_units WHERE document_id = ?) AS learning_units_count,
               (
                 SELECT COUNT(*)
@@ -407,11 +370,11 @@ def replace_document_content(
             """,
             (
                 document_id, document_id, document_id, document_id,
-                document_id, document_id, document_id,
+                document_id, document_id, document_id, document_id,
             ),
         ).fetchone()
-        deleted_counts = {
-            "chunks": int(counts_row["chunks_count"] or 0),
+        deleted_counts = {"pages": int(counts_row["pages_count"]), "chunks": int(counts_row["chunks_count"])}
+        retained_counts = {
             "learningUnits": int(counts_row["learning_units_count"] or 0),
             "questions": int(counts_row["questions_count"] or 0),
             "answerAttempts": int(counts_row["answer_attempts_count"] or 0),
@@ -423,49 +386,6 @@ def replace_document_content(
         }
 
         try:
-            connection.execute("BEGIN;")
-            connection.execute(
-                """
-                DELETE FROM review_validation_attempts
-                WHERE review_task_id IN (
-                  SELECT id FROM review_tasks WHERE document_id = ?
-                );
-                """,
-                (document_id,),
-            )
-            connection.execute(
-                "DELETE FROM review_tasks WHERE document_id = ?;",
-                (document_id,),
-            )
-            connection.execute(
-                "DELETE FROM weakness_items WHERE document_id = ?;",
-                (document_id,),
-            )
-            connection.execute(
-                """
-                DELETE FROM answer_attempts
-                WHERE question_id IN (
-                  SELECT q.id
-                  FROM questions q
-                  JOIN learning_units lu ON lu.id = q.learning_unit_id
-                  WHERE lu.document_id = ?
-                );
-                """,
-                (document_id,),
-            )
-            connection.execute(
-                """
-                DELETE FROM questions
-                WHERE learning_unit_id IN (
-                  SELECT id FROM learning_units WHERE document_id = ?
-                );
-                """,
-                (document_id,),
-            )
-            connection.execute(
-                "DELETE FROM learning_units WHERE document_id = ?;",
-                (document_id,),
-            )
             connection.execute(
                 "DELETE FROM chunks_fts WHERE document_id = ?;",
                 (document_id,),
@@ -543,6 +463,7 @@ def replace_document_content(
             generated_units = learning_unit_service.generate_learning_units_for_connection(
                 document_id,
                 connection,
+                content_revision_id=revision,
             )
             if not generated_units:
                 raise NoChunksError("文档没有可学习的 chunk，无法生成学习单元。")
@@ -550,7 +471,10 @@ def replace_document_content(
                 document_id,
                 generated_units,
                 connection=connection,
+                expected_current_revision=expected_revision,
             )
+            connection.execute("UPDATE documents SET current_content_revision_id = ? WHERE id = ?",
+                               (revision, document_id))
             connection.commit()
         except Exception:
             connection.rollback()
@@ -562,5 +486,8 @@ def replace_document_content(
         fileName=parsed_doc.fileName,
         pageCount=parsed_doc.pageCount,
         chunkCount=len(chunk_rows),
-        deletedCounts=deleted_counts,
+        deletedCounts={**deleted_counts, **{key: 0 for key in retained_counts}},
+        retainedCounts=retained_counts,
+        contentRevisionId=revision,
+        learningUnitTitles=[unit.title for unit in generated_units],
     )

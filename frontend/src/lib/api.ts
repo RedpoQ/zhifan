@@ -24,6 +24,7 @@ import type {
   WrongQuestionDetailResponse,
   WrongQuestionListItemResponse,
 } from '@/lib/api-types'
+import { createApiError } from '@/lib/api-errors'
 
 const DEFAULT_API_BASE_URL = 'http://127.0.0.1:8010'
 
@@ -72,7 +73,7 @@ async function fetchJson<T>(path: string, fallbackMessage = '请求失败，请�
 
   if (!response.ok) {
     const errorInfo = await readErrorCode(response)
-    throw new Error(errorInfo.message ?? fallbackMessage)
+    throw createApiError(errorInfo.code, errorInfo.message ?? fallbackMessage)
   }
 
   return response.json() as Promise<T>
@@ -99,7 +100,7 @@ export async function getDocumentById(
       DOC_DETAIL_ERROR_MESSAGES[errorInfo.code ?? ''] ??
       errorInfo.message ??
       '获取文档信息失败'
-    throw new Error(message)
+    throw createApiError(errorInfo.code, message)
   }
 
   return response.json() as Promise<DocumentDetailResponse>
@@ -157,7 +158,7 @@ export async function uploadDocument(
       errorInfo.message ??
       UPLOAD_ERROR_MESSAGES[errorInfo.code ?? ''] ??
       '上传失败，请稍后重试'
-    throw new Error(message)
+    throw createApiError(errorInfo.code, message)
   }
 
   return response.json() as Promise<UploadDocumentResponse>
@@ -188,7 +189,7 @@ export async function askDocumentQuestion(
       ASK_ERROR_MESSAGES[errorInfo.code ?? ''] ??
       errorInfo.message ??
       '问答请求失败，请稍后重试'
-    throw new Error(message)
+    throw createApiError(errorInfo.code, message)
   }
 
   return response.json() as Promise<AskDocumentQuestionResponse>
@@ -234,7 +235,7 @@ export async function getLearningUnits(
       LU_ERROR_MESSAGES[errorInfo.code ?? ''] ??
       errorInfo.message ??
       '获取学习单元失败'
-    throw new Error(message)
+    throw createApiError(errorInfo.code, message)
   }
 
   return response.json() as Promise<LearningUnitListResponse>
@@ -254,7 +255,7 @@ export async function generateLearningUnits(
       LU_ERROR_MESSAGES[errorInfo.code ?? ''] ??
       errorInfo.message ??
       '生成学习单元失败'
-    throw new Error(message)
+    throw createApiError(errorInfo.code, message)
   }
 
   return response.json() as Promise<GenerateLearningUnitsResponse>
@@ -274,7 +275,7 @@ export async function reprocessDocument(
       LU_ERROR_MESSAGES[errorInfo.code ?? ''] ??
       errorInfo.message ??
       '重新解析资料失败'
-    throw new Error(message)
+    throw createApiError(errorInfo.code, message)
   }
 
   return response.json() as Promise<ReprocessDocumentResponse>
@@ -302,7 +303,7 @@ export async function getQuestions(
       Q_ERROR_MESSAGES[errorInfo.code ?? ''] ??
       errorInfo.message ??
       '获取检查题失败'
-    throw new Error(message)
+    throw createApiError(errorInfo.code, message)
   }
 
   return response.json() as Promise<QuestionListResponse>
@@ -322,7 +323,7 @@ export async function generateQuestions(
       Q_ERROR_MESSAGES[errorInfo.code ?? ''] ??
       errorInfo.message ??
       '生成检查题失败'
-    throw new Error(message)
+    throw createApiError(errorInfo.code, message)
   }
 
   return response.json() as Promise<GenerateQuestionsResponse>
@@ -341,7 +342,7 @@ export async function getNextPracticeQuestion(
       Q_ERROR_MESSAGES[errorInfo.code ?? ''] ??
       errorInfo.message ??
       '获取下一题失败'
-    throw new Error(message)
+    throw createApiError(errorInfo.code, message)
   }
 
   return response.json() as Promise<NextPracticeQuestionResponse>
@@ -379,7 +380,7 @@ export async function submitAnswer(
       ANSWER_ERROR_MESSAGES[errorInfo.code ?? ''] ??
       errorInfo.message ??
       '提交答案失败'
-    throw new Error(message)
+    throw createApiError(errorInfo.code, message)
   }
 
   return response.json() as Promise<AnswerSubmitResponse>
@@ -398,7 +399,7 @@ export async function getWeaknessItems(
 
   if (!response.ok) {
     const errorInfo = await readErrorCode(response)
-    throw new Error(errorInfo.message ?? '获取未掌握点失败')
+    throw createApiError(errorInfo.code, errorInfo.message ?? '获取未掌握点失败')
   }
 
   return response.json() as Promise<WeaknessItemListResponse>
@@ -426,7 +427,8 @@ export async function getReviewTasks(
 
   if (!response.ok) {
     const errorInfo = await readErrorCode(response)
-    throw new Error(
+    throw createApiError(
+      errorInfo.code,
       REVIEW_TASK_ERROR_MESSAGES[errorInfo.code ?? ''] ??
         errorInfo.message ??
         '获取复习任务失败',
@@ -441,7 +443,8 @@ export async function getReviewTask(reviewTaskId: string): Promise<ReviewTaskRes
 
   if (!response.ok) {
     const errorInfo = await readErrorCode(response)
-    throw new Error(
+    throw createApiError(
+      errorInfo.code,
       REVIEW_TASK_ERROR_MESSAGES[errorInfo.code ?? ''] ??
         errorInfo.message ??
         '获取复习任务详情失败',
@@ -462,7 +465,8 @@ async function updateReviewTask(
 
   if (!response.ok) {
     const errorInfo = await readErrorCode(response)
-    throw new Error(
+    throw createApiError(
+      errorInfo.code,
       REVIEW_TASK_ERROR_MESSAGES[errorInfo.code ?? ''] ??
         errorInfo.message ??
         '更新复习任务失败',
@@ -488,7 +492,8 @@ export async function getReviewValidationQuestion(
   )
   if (!response.ok) {
     const errorInfo = await readErrorCode(response)
-    throw new Error(
+    throw createApiError(
+      errorInfo.code,
       REVIEW_TASK_ERROR_MESSAGES[errorInfo.code ?? ''] ??
         errorInfo.message ??
         '获取验证题失败',
@@ -517,7 +522,8 @@ export async function submitReviewValidation(
   )
   if (!response.ok) {
     const errorInfo = await readErrorCode(response)
-    throw new Error(
+    throw createApiError(
+      errorInfo.code,
       REVIEW_TASK_ERROR_MESSAGES[errorInfo.code ?? ''] ??
         errorInfo.message ??
         '提交复习验证失败',
@@ -535,7 +541,7 @@ export async function getWeaknessDetail(
 
   if (!response.ok) {
     const errorInfo = await readErrorCode(response)
-    throw new Error(errorInfo.message ?? '获取未掌握点详情失败')
+    throw createApiError(errorInfo.code, errorInfo.message ?? '获取未掌握点详情失败')
   }
 
   return response.json() as Promise<import('@/lib/api-types').WeaknessItemResponse>

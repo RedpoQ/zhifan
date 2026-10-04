@@ -1,7 +1,31 @@
 from __future__ import annotations
 
+import json
 import sqlite3
+import uuid
 from typing import Any
+
+from .history import (
+    ensure_instrument_snapshot,
+    instrument_snapshot,
+    observation_context,
+    require_current_question,
+    require_current_unit,
+    require_revision,
+)
+
+
+def _reserve_write(conn: sqlite3.Connection) -> None:
+    if not conn.in_transaction:
+        conn.execute("BEGIN IMMEDIATE;")
+
+
+def _require_projection_current(conn: sqlite3.Connection, table: str, row_id: str) -> None:
+    _reserve_write(conn)
+    row = conn.execute(f"SELECT learning_unit_id, question_id FROM {table} WHERE id = ?", (row_id,)).fetchone()
+    if row is not None:
+        require_current_unit(conn, row["learning_unit_id"])
+        require_current_question(conn, row["question_id"])
 
 
 def insert_document(
@@ -15,6 +39,7 @@ def insert_document(
     status: str,
     created_at: str,
     updated_at: str,
+    current_content_revision_id: str | None = None,
 ) -> None:
     conn.execute(
         """
@@ -26,10 +51,11 @@ def insert_document(
           page_count,
           status,
           created_at,
-          updated_at
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?);
+          updated_at, current_content_revision_id
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?);
         """,
-        (id, title, file_name, file_path, page_count, status, created_at, updated_at),
+        (id, title, file_name, file_path, page_count, status, created_at, updated_at,
+         current_content_revision_id or f"initial_{uuid.uuid4().hex}"),
     )
 
 
@@ -147,18 +173,24 @@ def insert_learning_unit(
     status: str,
     created_at: str,
     updated_at: str,
+    content_revision_id: str | None = None,
+    expected_current_revision: str | None = None,
 ) -> None:
+    _reserve_write(conn)
+    doc = get_document(conn, document_id)
+    revision = content_revision_id or doc["current_content_revision_id"]
+    require_revision(conn, document_id, expected_current_revision or revision)
     conn.execute(
         """
         INSERT INTO learning_units (
           id, document_id, title, summary,
           key_points_json, difficulties_json, source_refs_json,
-          status, created_at, updated_at
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?);
+          status, created_at, updated_at, content_revision_id
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?);
         """,
         (id, document_id, title, summary,
          key_points_json, difficulties_json, source_refs_json,
-         status, created_at, updated_at),
+         status, created_at, updated_at, revision),
     )
 
 
@@ -205,11 +237,14 @@ def insert_question(
     correct_answers_json: str = "[]",
     distractors_json: str = "[]",
     evaluation_json: str = "{}",
+    generation_path: str = "unknown",
 ) -> None:
     # Keep storage importable on its own; importing the services package while
     # app.storage is still initializing creates a circular import.
     from app.services.question_types import normalize_question_type
 
+    _reserve_write(conn)
+    require_current_unit(conn, learning_unit_id)
     normalized_type = normalize_question_type(type)
     conn.execute(
         """
@@ -226,6 +261,11 @@ def insert_question(
             evaluation_json, source_refs_json, difficulty, created_at,
         ),
     )
+
+    question = get_question(conn, id)
+    snapshot = instrument_snapshot(conn, question, legacy=generation_path == "unknown", generation_path=generation_path)
+    conn.execute("UPDATE questions SET instrument_snapshot_json = ? WHERE id = ?",
+                 (json.dumps(snapshot, ensure_ascii=False), id))
 
 
 def list_questions(conn: sqlite3.Connection, learning_unit_id: str) -> list[sqlite3.Row]:
@@ -268,17 +308,23 @@ def insert_answer_attempt(
     interaction_mode: str = "text",
     answer_payload_json: str = "{}",
     evaluation_json: str = "{}",
+    observation_context_json: str | None = None,
 ) -> None:
+    _reserve_write(conn)
+    question = require_current_question(conn, question_id)
+    if observation_context_json is None:
+        snapshot = ensure_instrument_snapshot(conn, question)
+        observation_context_json = json.dumps(observation_context(snapshot, legacy=True))
     conn.execute(
         """
         INSERT INTO answer_attempts (
           id, question_id, interaction_mode, user_answer, answer_payload_json, result,
-          missing_points_json, error_reason, evaluation_json, source_refs_json, created_at
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?);
+          missing_points_json, error_reason, evaluation_json, source_refs_json, created_at, observation_context_json
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?);
         """,
         (
             id, question_id, interaction_mode, user_answer, answer_payload_json, result,
-            missing_points_json, error_reason, evaluation_json, source_refs_json, created_at,
+            missing_points_json, error_reason, evaluation_json, source_refs_json, created_at, observation_context_json,
         ),
     )
 
@@ -311,6 +357,9 @@ def insert_weakness_item(
     created_at: str,
     updated_at: str,
 ) -> None:
+    _reserve_write(conn)
+    require_current_unit(conn, learning_unit_id)
+    require_current_question(conn, question_id)
     conn.execute(
         """
         INSERT INTO weakness_items (
@@ -356,6 +405,7 @@ def update_weakness_item(
     source_refs_json: str,
     updated_at: str,
 ) -> None:
+    _require_projection_current(conn, "weakness_items", id)
     conn.execute(
         """
         UPDATE weakness_items
@@ -402,6 +452,9 @@ def insert_review_task(
     status: str,
     created_at: str,
 ) -> None:
+    _reserve_write(conn)
+    require_current_unit(conn, learning_unit_id)
+    require_current_question(conn, question_id)
     conn.execute(
         """
         INSERT INTO review_tasks (
@@ -494,6 +547,7 @@ def sync_review_task_source_attempt(
     source_attempt_id: str,
 ) -> None:
     """Align task evidence and reopen a previously validated task on new failure."""
+    _require_projection_current(conn, "weakness_items", weakness_item_id)
     conn.execute(
         """
         UPDATE review_tasks
@@ -514,6 +568,7 @@ def update_review_task_started(
     review_task_id: str,
     started_at: str,
 ) -> None:
+    _require_projection_current(conn, "review_tasks", review_task_id)
     conn.execute(
         """
         UPDATE review_tasks
@@ -530,6 +585,7 @@ def update_review_task_completed(
     review_task_id: str,
     action_completed_at: str,
 ) -> None:
+    _require_projection_current(conn, "review_tasks", review_task_id)
     conn.execute(
         """
         UPDATE review_tasks
@@ -598,6 +654,7 @@ def insert_review_validation_attempt(
     result: str,
     created_at: str,
 ) -> None:
+    _require_projection_current(conn, "review_tasks", review_task_id)
     conn.execute(
         """
         INSERT INTO review_validation_attempts (
@@ -626,6 +683,7 @@ def update_review_task_validation(
     validation_result: str,
     validated_at: str,
 ) -> bool:
+    _require_projection_current(conn, "review_tasks", review_task_id)
     cursor = conn.execute(
         """
         UPDATE review_tasks
@@ -661,6 +719,7 @@ def update_weakness_review_status(
     review_status: str,
     updated_at: str,
 ) -> None:
+    _require_projection_current(conn, "weakness_items", weakness_item_id)
     conn.execute(
         """
         UPDATE weakness_items
@@ -669,3 +728,25 @@ def update_weakness_review_status(
         """,
         (review_status, updated_at, weakness_item_id),
     )
+
+
+# Explicit operational projections. Raw getters/lists above remain historical reads.
+def list_current_learning_units(conn: sqlite3.Connection, document_id: str) -> list[sqlite3.Row]:
+    return list(conn.execute("""SELECT lu.* FROM learning_units lu JOIN documents d ON d.id = lu.document_id
+        WHERE lu.document_id = ? AND lu.content_revision_id = d.current_content_revision_id
+        ORDER BY lu.created_at, lu.id""", (document_id,)).fetchall())
+
+
+def list_current_weakness_items(conn: sqlite3.Connection, document_id: str) -> list[sqlite3.Row]:
+    return list(conn.execute("""SELECT wi.* FROM weakness_items wi
+        JOIN learning_units lu ON lu.id = wi.learning_unit_id JOIN documents d ON d.id = lu.document_id
+        WHERE wi.document_id = ? AND lu.content_revision_id = d.current_content_revision_id
+        ORDER BY wi.created_at DESC, wi.id DESC""", (document_id,)).fetchall())
+
+
+def list_current_review_tasks(conn: sqlite3.Connection, document_id: str) -> list[sqlite3.Row]:
+    return list(conn.execute(_REVIEW_TASK_SELECT + """
+        JOIN documents d ON d.id = lu.document_id
+        WHERE rt.document_id = ? AND lu.content_revision_id = d.current_content_revision_id
+        ORDER BY CASE rt.status WHEN 'in_progress' THEN 0 WHEN 'pending' THEN 1
+        WHEN 'awaiting_validation' THEN 2 ELSE 3 END, rt.created_at DESC, rt.id DESC""", (document_id,)).fetchall())

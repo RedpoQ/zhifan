@@ -4,12 +4,13 @@ from pathlib import Path
 
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import FileResponse
+from fastapi.responses import FileResponse, JSONResponse
 from starlette.staticfiles import StaticFiles
 
 from app.api.router import api_router
 from app.models.schemas import HealthResponse
 from app.services import desktop_config_service
+from app.storage.history import SupersededScopeError
 from app.storage.database import get_default_database_path, init_database
 from app.version import get_version
 
@@ -41,6 +42,13 @@ app.add_middleware(
     allow_methods=["*"],
     allow_headers=["*"],
 )
+
+@app.exception_handler(SupersededScopeError)
+async def superseded_scope_handler(request, exc: SupersededScopeError):
+    return JSONResponse(status_code=409, content={"detail": {
+        "code": "CONTENT_REVISION_SUPERSEDED", "message": str(exc),
+    }})
+
 
 app.include_router(api_router)
 

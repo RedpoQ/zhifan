@@ -29,9 +29,10 @@ from app.services.question_delivery import (
     require_learner_text_contract,
 )
 from app.services.question_types import normalize_question_type
+from app.storage.history import require_current_unit, require_revision
+
 from app.storage import (
     get_connection,
-    get_learning_unit,
     insert_question,
     list_chunks,
 )
@@ -269,6 +270,8 @@ class GeneratedQuestion:
     distractors: list[str] = field(default_factory=list)
     evaluation: dict[str, Any] = field(default_factory=dict)
     difficulty: str | None = None
+    content_revision_id: str | None = None
+    generation_path: str = "unknown"
 
 
 def _serialized_question_values(question: GeneratedQuestion) -> dict[str, Any]:
@@ -1137,7 +1140,8 @@ def _generate_questions_for_learning_unit_result(
 
     conn = get_connection(resolved_db_path)
     try:
-        unit_row = get_learning_unit(conn, learning_unit_id)
+        conn.execute("BEGIN;")
+        unit_row = require_current_unit(conn, learning_unit_id)
         if unit_row is None:
             return QuestionGenerationResult([], "fallback_rule_only")
         key_points_json = unit_row["key_points_json"]
@@ -1156,6 +1160,15 @@ def _generate_questions_for_learning_unit_result(
             source_refs=parsed_source_refs,
         )
 
+        # Input rows/context belong to one read snapshot. Release its read lock
+        # before LLM work; the later write must check this exact revision again.
+        conn.rollback()
+        def tagged(result: QuestionGenerationResult) -> QuestionGenerationResult:
+            for question in result.questions:
+                question.content_revision_id = unit_row["content_revision_id"]
+                question.generation_path = result.strategy
+            return result
+
         llm_generated = _try_generate_questions_with_llm(
             conn=conn,
             learning_unit_id=learning_unit_id,
@@ -1168,18 +1181,18 @@ def _generate_questions_for_learning_unit_result(
             max_questions=max_questions,
         )
         if llm_generated.questions:
-            return llm_generated
+            return tagged(llm_generated)
 
         # A configured LLM response containing only invalid candidates is a
         # contract failure.  Do not hide it with rule questions that appear to
         # be a successful LLM generation.
         if llm_generated.strategy == "llm_rejected":
-            return llm_generated
+            return tagged(llm_generated)
 
         if not key_points:
             return QuestionGenerationResult([], llm_generated.strategy, llm_generated.llm_status)
 
-        return QuestionGenerationResult(
+        return tagged(QuestionGenerationResult(
             questions=_build_rule_based_questions(
                 learning_unit_id=learning_unit_id,
                 key_points=key_points,
@@ -1189,7 +1202,7 @@ def _generate_questions_for_learning_unit_result(
             ),
             strategy=llm_generated.strategy,
             llm_status=llm_generated.llm_status,
-        )
+        ))
     finally:
         conn.close()
 
@@ -1225,12 +1238,18 @@ def save_questions(
 
     with get_connection(resolved_db_path) as conn:
         try:
-            conn.execute("BEGIN;")
-            for question_values in serialized_questions:
+            conn.execute("BEGIN IMMEDIATE;")
+            # Validate the complete batch before the first insert.
+            for question in questions:
+                unit = require_current_unit(conn, question.learning_unit_id)
+                if question.content_revision_id is not None:
+                    require_revision(conn, unit["document_id"], question.content_revision_id)
+            for question, question_values in zip(questions, serialized_questions):
                 insert_question(
                     conn,
                     **question_values,
                     created_at=timestamp,
+                    generation_path=question.generation_path,
                 )
             conn.commit()
         except Exception:

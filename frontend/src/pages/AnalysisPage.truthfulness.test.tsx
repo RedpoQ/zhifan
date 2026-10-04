@@ -1,4 +1,5 @@
 import { render, screen, within } from '@testing-library/react'
+import userEvent from '@testing-library/user-event'
 import { MemoryRouter, Route, Routes } from 'react-router-dom'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
@@ -70,6 +71,36 @@ beforeEach(() => {
 })
 
 describe('Learning Map content truthfulness', () => {
+  it('explains that reprocess rebuilds current content while retaining learning history', async () => {
+    const user = userEvent.setup()
+    const confirm = vi.spyOn(window, 'confirm').mockReturnValue(true)
+    vi.mocked(api.reprocessDocument).mockResolvedValue({
+      documentId: documentFixture.id,
+      chunksCount: 2,
+      learningUnitsCount: 1,
+      learningUnitTitles: ['新主题'],
+      deletedCounts: { pages: 1, chunks: 1 },
+      retainedCounts: { questions: 1, answerAttempts: 2 },
+      contentRevisionId: 'revision-2',
+      warning: null,
+    })
+    window.localStorage.setItem(
+      'zhifan.current-learning-unit',
+      JSON.stringify({ documentId: documentFixture.id, unitId: 'lu-old' }),
+    )
+    renderLearningMap(learningUnit())
+
+    await user.click(await screen.findByRole('button', { name: '重新解析资料' }))
+
+    expect(confirm).toHaveBeenCalledWith(expect.stringContaining('保留为历史记录'))
+    expect(confirm).toHaveBeenCalledWith(expect.stringContaining('旧学习单元、题目和复习任务不能继续执行'))
+    expect(api.reprocessDocument).toHaveBeenCalledWith(documentFixture.id)
+    expect(await screen.findByText(/当前内容已重新解析并重建/)).toBeInTheDocument()
+    expect(screen.getByText(/历史作答和复习记录已保留/)).toBeInTheDocument()
+    expect(window.localStorage.getItem('zhifan.current-learning-unit')).toBeNull()
+    confirm.mockRestore()
+  })
+
   it('keeps unavailable weakness data unknown instead of showing zero or an empty state', async () => {
     renderLearningMap(learningUnit(), true)
 

@@ -13,6 +13,8 @@ from typing import Any
 from app.services.answer_service import submit_answer_in_connection
 from app.services.question_delivery import learner_delivery, learner_delivery_stem
 from app.services.question_types import normalize_question_type
+from app.storage.history import require_current_unit, is_current_unit
+
 from app.storage import (
     get_connection,
     get_learning_unit,
@@ -75,6 +77,7 @@ class ValidationSubmission:
     validation_count: int = 0
     validated_at: str | None = None
     replayed: bool = False
+    historical: bool = False
 
 
 def _now() -> str:
@@ -145,9 +148,11 @@ def get_review_validation_question(
     db_path: Path | str,
 ) -> ValidationQuestion | None:
     with get_connection(Path(db_path)) as conn:
+        conn.execute("BEGIN;")
         task, question = _load_association(conn, review_task_id)
         if task is None or question is None:
             return None
+        require_current_unit(conn, str(task["learning_unit_id"]))
         status = str(task["status"])
         if status != AWAITING_VALIDATION:
             raise ReviewValidationTransitionError(status)
@@ -199,6 +204,7 @@ def submit_review_validation(
                     raise ReviewValidationIdempotencyConflict(
                         "同一幂等键不能用于不同的验证答案。"
                     )
+                historical = not is_current_unit(conn, str(task["learning_unit_id"]))
                 existing_result = str(existing["result"])
                 conn.commit()
                 return ValidationSubmission(
@@ -218,8 +224,10 @@ def submit_review_validation(
                     validation_count=int(existing["validation_count"] or 0),
                     validated_at=str(existing["created_at"]),
                     replayed=True,
+                    historical=historical,
                 )
 
+            require_current_unit(conn, str(task["learning_unit_id"]))
             status = str(task["status"])
             if status != AWAITING_VALIDATION:
                 raise ReviewValidationTransitionError(status)

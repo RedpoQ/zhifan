@@ -10,6 +10,8 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
+from app.storage.history import require_current_question, ensure_instrument_snapshot, observation_context
+
 from app.storage import (
     find_weakness_item_for_question,
     get_connection,
@@ -195,6 +197,7 @@ def submit_answer_in_connection(
     question_row = get_question(conn, question_id)
     if question_row is None:
         return None
+    require_current_question(conn, question_id)
     learning_unit_row = get_learning_unit(conn, question_row["learning_unit_id"])
 
     interaction_mode = str(question_row["interaction_mode"] or "text")
@@ -214,6 +217,22 @@ def submit_answer_in_connection(
         if isinstance(question_evaluation, dict) and question_evaluation.get("rubric"):
             evaluation["rubric"] = question_evaluation["rubric"]
 
+    snapshot = ensure_instrument_snapshot(conn, question_row)
+    # Prior legacy records do not prove the old delivery. A captured submission
+    # on this exact immutable instrument supports only same-instrument familiarity.
+    prior_contexts = conn.execute("SELECT observation_context_json FROM answer_attempts WHERE question_id = ?", (question_id,)).fetchall()
+    familiar = any(
+        (prior := _json_loads(row[0], {})).get("observationKind") == "answer_submission"
+        and prior.get("legacyReconstruction") is False
+        for row in prior_contexts
+    )
+    context = observation_context(snapshot, legacy=False, familiar=familiar)
+    contract = require_learner_text_contract(question_row)
+    context["deliveredInstrument"] = {"stem": contract.stem, "mode": contract.interaction_mode, "visibleOptions": []}
+    context["rawSubmission"] = {"answer": user_answer, "answerPayload": payload}
+    context["evaluationCriterion"] = {"identity": "text_contract_match", "rubric": evaluation.get("rubric"),
+                                     "standardTextAnswerUsed": contract.standard_answer,
+                                     "limitations": ["deterministic_text_match_only"]}
     insert_answer_attempt(
         conn,
         id=resolved_attempt_id,
@@ -227,6 +246,7 @@ def submit_answer_in_connection(
         evaluation_json=json.dumps(evaluation, ensure_ascii=False),
         source_refs_json=json.dumps(source_refs, ensure_ascii=False),
         created_at=resolved_timestamp,
+        observation_context_json=json.dumps(context, ensure_ascii=False),
     )
 
     weakness_item_id = None

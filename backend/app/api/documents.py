@@ -27,16 +27,15 @@ from app.services.question_delivery import (
     learner_delivery_stem,
 )
 from app.services.question_types import normalize_question_type
+from app.storage.history import require_current_unit, require_revision
 from app.storage import database
 from app.storage.repositories import (
     get_document,
-    get_learning_unit,
     get_question,
     get_weakness_item,
-    list_answer_attempts,
-    list_learning_units,
+    list_current_learning_units,
     list_questions,
-    list_weakness_items,
+    list_current_weakness_items,
 )
 from app.version import get_version
 
@@ -203,6 +202,7 @@ class DocumentListResponse(BaseModel):
 def list_all_documents() -> DocumentListResponse:
     db_path = database.get_default_database_path()
     with database.get_connection(db_path) as conn:
+        conn.execute("BEGIN;")
         rows = conn.execute(
             """
             SELECT d.*,
@@ -252,20 +252,15 @@ class DocumentDetailResponse(BaseModel):
 def get_document_detail(document_id: str) -> DocumentDetailResponse:
     db_path = database.get_default_database_path()
     with database.get_connection(db_path) as conn:
+        conn.execute("BEGIN;")
         doc = get_document(conn, document_id)
+        chunk_count = conn.execute("SELECT COUNT(*) FROM chunks WHERE document_id = ?", (document_id,)).fetchone()[0]
 
     if doc is None:
         raise HTTPException(
             status_code=404,
             detail={"code": "DOCUMENT_NOT_FOUND", "message": "文档不存在。"},
         )
-
-    with database.get_connection(db_path) as conn:
-        chunk_row = conn.execute(
-            "SELECT COUNT(*) AS cnt FROM chunks WHERE document_id = ?;",
-            (document_id,),
-        ).fetchone()
-        chunk_count = chunk_row["cnt"] if chunk_row else 0
 
     return DocumentDetailResponse(
         id=doc["id"],
@@ -419,6 +414,7 @@ class LearningUnitListResponse(BaseModel):
 def get_learning_units(document_id: str) -> LearningUnitListResponse:
     db_path = database.get_default_database_path()
     with database.get_connection(db_path) as conn:
+        conn.execute("BEGIN;")
         doc = get_document(conn, document_id)
         if doc is None:
             raise HTTPException(
@@ -426,7 +422,7 @@ def get_learning_units(document_id: str) -> LearningUnitListResponse:
                 detail={"code": "DOCUMENT_NOT_FOUND", "message": "文档不存在。"},
             )
 
-        rows = list_learning_units(conn, document_id)
+        rows = list_current_learning_units(conn, document_id)
 
     units = []
     for row in rows:
@@ -467,6 +463,8 @@ class ReprocessResponse(BaseModel):
     learningUnitsCount: int
     learningUnitTitles: list[str]
     deletedCounts: dict[str, int]
+    retainedCounts: dict[str, int]
+    contentRevisionId: str
     warning: str | None = None
 
 
@@ -489,6 +487,7 @@ def generate_learning_units(document_id: str) -> GenerateLearningUnitsResponse:
     db_path = database.get_default_database_path()
 
     with database.get_connection(db_path) as conn:
+        conn.execute("BEGIN;")
         doc = get_document(conn, document_id)
         if doc is None:
             raise HTTPException(
@@ -502,7 +501,7 @@ def generate_learning_units(document_id: str) -> GenerateLearningUnitsResponse:
             )
 
         # 检查是否已存在 learning units，如果存在则直接返回
-        existing_rows = list_learning_units(conn, document_id)
+        existing_rows = list_current_learning_units(conn, document_id)
         if existing_rows:
             units = []
             for row in existing_rows:
@@ -549,7 +548,9 @@ def generate_learning_units(document_id: str) -> GenerateLearningUnitsResponse:
 
     # 重新读取
     with database.get_connection(db_path) as conn:
-        rows = list_learning_units(conn, document_id)
+        conn.execute("BEGIN;")
+        require_revision(conn, document_id, generated[0].content_revision_id)
+        rows = list_current_learning_units(conn, document_id)
 
     units = []
     for row in rows:
@@ -584,6 +585,7 @@ def reprocess_document(document_id: str) -> ReprocessResponse:
     data_dir = database.get_default_data_dir()
 
     with database.get_connection(db_path) as conn:
+        conn.execute("BEGIN;")
         doc = get_document(conn, document_id)
         if doc is None:
             raise HTTPException(
@@ -612,15 +614,14 @@ def reprocess_document(document_id: str) -> ReprocessResponse:
             },
         )
 
-    with database.get_connection(db_path) as conn:
-        rows = list_learning_units(conn, document_id)
-
     return ReprocessResponse(
         documentId=document_id,
         chunksCount=result.chunk_count,
-        learningUnitsCount=len(rows),
-        learningUnitTitles=[str(row["title"]) for row in rows],
+        learningUnitsCount=len(result.learning_unit_titles),
+        learningUnitTitles=result.learning_unit_titles,
         deletedCounts=result.deleted_counts,
+        retainedCounts=result.retained_counts,
+        contentRevisionId=result.content_revision_id,
         warning=None,
     )
 
@@ -735,7 +736,8 @@ def _build_learner_question_items(rows: list[object]) -> list[LearnerQuestionIte
 def get_questions(learning_unit_id: str) -> QuestionListResponse:
     db_path = database.get_default_database_path()
     with database.get_connection(db_path) as conn:
-        unit = get_learning_unit(conn, learning_unit_id)
+        conn.execute("BEGIN;")
+        unit = require_current_unit(conn, learning_unit_id)
         if unit is None:
             raise HTTPException(
                 status_code=404,
@@ -760,7 +762,8 @@ def generate_questions(learning_unit_id: str) -> GenerateQuestionsResponse:
     db_path = database.get_default_database_path()
 
     with database.get_connection(db_path) as conn:
-        unit = get_learning_unit(conn, learning_unit_id)
+        conn.execute("BEGIN;")
+        unit = require_current_unit(conn, learning_unit_id)
         if unit is None:
             raise HTTPException(
                 status_code=404,
@@ -795,7 +798,8 @@ def generate_questions(learning_unit_id: str) -> GenerateQuestionsResponse:
     save_questions(generated, db_path=db_path)
 
     with database.get_connection(db_path) as conn:
-        unit = get_learning_unit(conn, learning_unit_id)
+        conn.execute("BEGIN;")
+        unit = require_current_unit(conn, learning_unit_id)
         rows = list_questions(conn, learning_unit_id)
 
     questions = _build_learner_question_items(rows)
@@ -831,7 +835,8 @@ def _latest_attempts_by_question(rows: list[object]) -> dict[str, object]:
 def get_next_practice_question(learning_unit_id: str) -> NextPracticeQuestionResponse:
     db_path = database.get_default_database_path()
     with database.get_connection(db_path) as conn:
-        unit = get_learning_unit(conn, learning_unit_id)
+        conn.execute("BEGIN;")
+        unit = require_current_unit(conn, learning_unit_id)
         if unit is None:
             raise HTTPException(
                 status_code=404,
@@ -907,7 +912,7 @@ class AnswerResponse(BaseModel):
 
 @router.post("/questions/{question_id}/answer", response_model=AnswerResponse)
 def answer_question(question_id: str, body: AnswerRequest) -> AnswerResponse:
-    answer_text = (body.answer or "").strip()
+    answer_text = body.answer or ""
     answer_payload = body.answerPayload or {}
 
     db_path = database.get_default_database_path()
@@ -934,6 +939,7 @@ def answer_question(question_id: str, body: AnswerRequest) -> AnswerResponse:
         )
 
     with database.get_connection(db_path) as conn:
+        conn.execute("BEGIN;")
         question = get_question(conn, question_id)
     if question is None:
         raise HTTPException(
@@ -990,13 +996,14 @@ class WeaknessItemListResponse(BaseModel):
 def get_weakness_items(document_id: str) -> WeaknessItemListResponse:
     db_path = database.get_default_database_path()
     with database.get_connection(db_path) as conn:
+        conn.execute("BEGIN;")
         doc = get_document(conn, document_id)
         if doc is None:
             raise HTTPException(
                 status_code=404,
                 detail={"code": "DOCUMENT_NOT_FOUND", "message": "文档不存在。"},
             )
-        rows = list_weakness_items(conn, document_id)
+        rows = list_current_weakness_items(conn, document_id)
 
     items = []
     for row in rows:
@@ -1035,7 +1042,10 @@ def get_weakness_items(document_id: str) -> WeaknessItemListResponse:
 def get_weakness_detail(weakness_item_id: str) -> WeaknessItemResponse:
     db_path = database.get_default_database_path()
     with database.get_connection(db_path) as conn:
+        conn.execute("BEGIN;")
         row = get_weakness_item(conn, weakness_item_id)
+        if row is not None:
+            require_current_unit(conn, row["learning_unit_id"])
 
     if row is None:
         raise HTTPException(

@@ -19,6 +19,7 @@ import {
 import { Link, useLocation, useNavigate, useParams } from 'react-router-dom'
 
 import { Button } from '@/components/ui/button'
+import { isContentRevisionSupersededError } from '@/lib/api-errors'
 import {
   generateLearningUnits,
   generateQuestions,
@@ -173,6 +174,7 @@ export function StudyWorkbenchPage() {
   const [questionLoading, setQuestionLoading] = useState(false)
   const [nextQuestionLoading, setNextQuestionLoading] = useState(false)
   const [questionError, setQuestionError] = useState<string | null>(null)
+  const [revisionError, setRevisionError] = useState<string | null>(null)
   const [questionRetryCount, setQuestionRetryCount] = useState(0)
 
   const [answerDraft, setAnswerDraft] = useState('')
@@ -352,6 +354,7 @@ export function StudyWorkbenchPage() {
       setSubmitLoading(false)
       setQuestionLoading(false)
       setQuestionError(null)
+      setRevisionError(null)
       setQuestions([])
       setQuestionIndex(0)
       setCompletedQuestionCount(null)
@@ -389,8 +392,9 @@ export function StudyWorkbenchPage() {
             setPracticeSelectionReason(nextPractice.selectionReason)
             setCurrentQuestionProgressCounted(false)
             setQuestionIndex(nextIndex >= 0 ? nextIndex : 0)
-          } catch {
+          } catch (error) {
             if (cancelled) return
+            if (isContentRevisionSupersededError(error)) throw error
             setCompletedQuestionCount(null)
             setPracticeSelectionReason(null)
             setCurrentQuestionProgressCounted(false)
@@ -399,7 +403,12 @@ export function StudyWorkbenchPage() {
         }
       } catch (error) {
         if (!cancelled) {
-          setQuestionError(error instanceof Error ? error.message : '加载检查题失败')
+          if (isContentRevisionSupersededError(error)) {
+            setRevisionError(error.message)
+            setQuestionError(null)
+          } else {
+            setQuestionError(error instanceof Error ? error.message : '加载检查题失败')
+          }
           setQuestions([])
         }
       } finally {
@@ -505,6 +514,10 @@ export function StudyWorkbenchPage() {
       }
     } catch (error) {
       if (!isCurrentSubmitRequest()) return
+      if (isContentRevisionSupersededError(error)) {
+        setRevisionError(error.message)
+        return
+      }
       setSubmitError(error instanceof Error ? error.message : '提交答案失败')
     } finally {
       if (submitRequestIdRef.current === submitRequestId) {
@@ -567,11 +580,15 @@ export function StudyWorkbenchPage() {
         nextPractice.answeredCount,
         nextPractice.selectionReason,
       )
-    } catch {
+    } catch (error) {
       if (
         nextRequestIdRef.current !== nextRequestId
         || activePracticeContextRef.current.unitId !== requestedUnitId
       ) return
+      if (isContentRevisionSupersededError(error)) {
+        setRevisionError(error.message)
+        return
+      }
       applyNextQuestionState(null, null, null)
     } finally {
       if (nextRequestIdRef.current === nextRequestId && nextQuestionInFlightRef.current) {
@@ -611,6 +628,10 @@ export function StudyWorkbenchPage() {
       setReviewTask(updated)
       navigate(`/weakness/document/${updated.documentId}`)
     } catch (error) {
+      if (isContentRevisionSupersededError(error)) {
+        setRevisionError(error.message)
+        return
+      }
       setReviewCompleteError(error instanceof Error ? error.message : '完成回看失败')
     } finally {
       setReviewCompleteLoading(false)
@@ -662,6 +683,26 @@ export function StudyWorkbenchPage() {
         <p className="text-sm text-[var(--error-text)]">{reviewTaskError ?? '复习任务不存在'}</p>
         <Button asChild variant="secondary" className="mt-4 rounded-lg">
           <Link to={documentId ? `/weakness/document/${documentId}` : '/weakness'}>返回复习队列</Link>
+        </Button>
+      </div>
+    )
+  }
+
+  if (revisionError) {
+    return (
+      <div className="rounded-[28px] border border-[var(--error-border)] bg-[var(--error-bg)] p-6 text-center">
+        {submissionResult ? (
+          <>
+            <p className="text-base font-semibold text-[var(--ink)]">本次作答已保存</p>
+            <p role="status" className="mt-2 text-sm text-[var(--error-text)]">
+              {FEEDBACK_TONE[submissionResult.result].label}。资料随后重新解析，旧学习内容不能继续执行。
+            </p>
+          </>
+        ) : (
+          <p role="alert" className="text-sm text-[var(--error-text)]">{revisionError}</p>
+        )}
+        <Button asChild variant="secondary" className="mt-4 rounded-lg">
+          <Link to={`/analysis/${documentId}`}>返回当前学习地图</Link>
         </Button>
       </div>
     )
@@ -732,11 +773,22 @@ export function StudyWorkbenchPage() {
   }
 
   if (!activeUnit) {
+    const requestedUnitIsHistorical = Boolean(
+      fallbackRequestedUnitId
+      && !unitsLoading
+      && !unitsError
+      && currentUnits.length > 0
+      && !currentUnits.some((unit) => unit.id === fallbackRequestedUnitId),
+    )
     return (
       <div className="rounded-[28px] border border-[var(--border)] bg-white p-8 text-center">
-        <p className="text-base font-semibold text-[var(--ink)]">尚未选择学习单元</p>
+        <p className="text-base font-semibold text-[var(--ink)]">
+          {requestedUnitIsHistorical ? '之前选择的学习单元已失效' : '尚未选择学习单元'}
+        </p>
         <p className="mt-2 text-sm leading-7 text-[var(--secondary)]">
-          请先从学习地图选择一个学习单元。
+          {requestedUnitIsHistorical
+            ? '资料已重新解析，旧学习单元不能继续执行。请从当前学习地图选择一个学习单元。'
+            : '请先从学习地图选择一个学习单元。'}
         </p>
         <Button asChild className="mt-5 rounded-lg bg-[#0037b0] hover:bg-[#1d4ed8]">
           <Link to={`/analysis/${documentId}`}>返回学习地图</Link>
@@ -1399,6 +1451,7 @@ function ReviewValidationView({ task }: { task: ReviewTaskResponse }) {
   const [submitError, setSubmitError] = useState<string | null>(null)
   const [result, setResult] = useState<ReviewValidationResponse | null>(null)
   const [staleReplayTask, setStaleReplayTask] = useState<ReviewTaskResponse | null>(null)
+  const [superseded, setSuperseded] = useState(false)
   const idempotencyRequest = useRef<{ fingerprint: string; key: string } | null>(null)
 
   useEffect(() => {
@@ -1440,6 +1493,17 @@ function ReviewValidationView({ task }: { task: ReviewTaskResponse }) {
     )
   }
 
+  if (superseded) {
+    return (
+      <section className="rounded-2xl border border-red-200 bg-red-50 p-6 text-center">
+        <p role="alert" className="text-sm text-red-700">资料已重新解析，旧学习内容不能继续执行，请返回当前资料。</p>
+        <Button asChild variant="secondary" className="mt-4">
+          <Link to={`/weakness/document/${task.documentId}`}>返回复习队列</Link>
+        </Button>
+      </section>
+    )
+  }
+
   if (result) {
     return <ValidationResultCard task={task} result={result} />
   }
@@ -1473,15 +1537,27 @@ function ReviewValidationView({ task }: { task: ReviewTaskResponse }) {
         requestKey,
       )
       if (response.replayed) {
-        const currentTask = await getReviewTask(task.id)
-        const isCurrentAttempt =
-          currentTask.status === response.taskStatus &&
-          currentTask.validationAttemptId === response.attemptId &&
-          currentTask.validationResult === response.result &&
-          (response.result === 'correct' || currentTask.sourceAttemptId === response.attemptId)
-        if (!isCurrentAttempt) {
-          setStaleReplayTask(currentTask)
+        if (response.historical) {
+          setResult(response)
           return
+        }
+        try {
+          const currentTask = await getReviewTask(task.id)
+          const isCurrentAttempt =
+            currentTask.status === response.taskStatus &&
+            currentTask.validationAttemptId === response.attemptId &&
+            currentTask.validationResult === response.result &&
+            (response.result === 'correct' || currentTask.sourceAttemptId === response.attemptId)
+          if (!isCurrentAttempt) {
+            setStaleReplayTask(currentTask)
+            return
+          }
+        } catch (error) {
+          if (isContentRevisionSupersededError(error)) {
+            setResult(response)
+            return
+          }
+          throw error
         }
       }
       setResult(response)
@@ -1489,7 +1565,11 @@ function ReviewValidationView({ task }: { task: ReviewTaskResponse }) {
       // Keep every input state and the content-bound key so a retry of this
       // exact request cannot create a second AnswerAttempt after an uncertain
       // first response. Editing the answer deliberately creates a new key.
-      setSubmitError(error instanceof Error ? error.message : '提交复习验证失败')
+      if (isContentRevisionSupersededError(error)) {
+        setSuperseded(true)
+      } else {
+        setSubmitError(error instanceof Error ? error.message : '提交复习验证失败')
+      }
     } finally {
       setSubmitting(false)
     }
@@ -1569,8 +1649,16 @@ function ValidationResultCard({
       </h1>
       <p className="mt-3 text-sm leading-7 text-gray-700">
         {passed
-          ? '本次新作答判定正确；这只代表本轮验证通过，不等于永久掌握。'
-          : result.errorReason || '本次新作答未通过验证，任务已回到待复习。'}
+          ? result.historical
+            ? '该结果来自资料重新解析前已提交的验证；旧任务不会恢复为当前任务。'
+            : result.replayed
+              ? '这是先前已保存的本轮验证结果；这不等于永久掌握。'
+              : '本次新作答判定正确；这只代表本轮验证通过，不等于永久掌握。'
+          : result.errorReason || (
+            result.historical || result.replayed
+              ? '这是先前已保存的验证结果；任务仍需复习。'
+              : '本次新作答未通过验证，任务已回到待复习。'
+          )}
       </p>
       <ValidationFeedbackDetails
         explanation={result.explanation ?? ''}

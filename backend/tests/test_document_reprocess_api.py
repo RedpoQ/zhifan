@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import io
+import json
 import zipfile
 from pathlib import Path
 
@@ -10,6 +11,7 @@ from fastapi.testclient import TestClient
 from app.main import app
 from app.services import document_ingestion
 from app.storage import database
+from app.storage.history import sidecar_directory
 
 client = TestClient(app)
 
@@ -139,7 +141,7 @@ def _learning_state_snapshot(document_id: str) -> dict[str, object]:
     db_path = database.get_default_database_path()
     with database.get_connection(db_path) as conn:
         document = conn.execute(
-            "SELECT id, title, file_name, status, page_count FROM documents WHERE id = ?;",
+            "SELECT id, title, file_name, status, page_count, current_content_revision_id FROM documents WHERE id = ?;",
             (document_id,),
         ).fetchone()
         units = conn.execute(
@@ -208,8 +210,11 @@ def _learning_state_snapshot(document_id: str) -> dict[str, object]:
 
 def _sidecar_bytes(document_id: str) -> dict[str, bytes]:
     document_dir = database.get_default_data_dir() / "documents" / document_id
+    with database.get_connection(database.get_default_database_path()) as conn:
+        revision = conn.execute("SELECT current_content_revision_id FROM documents WHERE id = ?", (document_id,)).fetchone()[0]
+    directory = sidecar_directory(document_dir, revision)
     return {
-        name: (document_dir / name).read_bytes()
+        name: (directory / name).read_bytes()
         for name in ("metadata.json", "pages.jsonl", "chunks.jsonl")
     }
 
@@ -248,12 +253,13 @@ def test_reprocess_preserves_markdown_identity_and_regenerates_learning_units() 
     assert body["chunksCount"] >= 1
     assert body["learningUnitsCount"] >= 1
     assert body["deletedCounts"]["chunks"] >= 1
-    assert body["deletedCounts"]["learningUnits"] >= 1
+    assert body["deletedCounts"]["learningUnits"] == 0
+    assert body["retainedCounts"]["learningUnits"] >= 1
     assert _document_identity(document_id) == original_identity
     assert original_identity == (document_id, "自定义 Markdown 标题", "notes.md")
 
 
-def test_reprocess_rebuilds_learning_units_and_clears_related_records() -> None:
+def test_reprocess_rebuilds_current_content_and_retains_learning_history() -> None:
     document_id = _upload_docx(
         "dirty-outline.docx",
         "一、总体复习策略",
@@ -283,11 +289,16 @@ def test_reprocess_rebuilds_learning_units_and_clears_related_records() -> None:
     assert body["documentId"] == document_id
     assert body["chunksCount"] >= 1
     assert body["learningUnitsCount"] >= 1
-    assert body["deletedCounts"]["learningUnits"] >= 1
-    assert body["deletedCounts"]["questions"] >= 1
-    assert body["deletedCounts"]["answerAttempts"] >= 1
-    assert body["deletedCounts"]["weaknessItems"] >= 1
-    assert body["deletedCounts"]["reviewTasks"] >= 1
+    assert body["deletedCounts"]["learningUnits"] == 0
+    assert body["retainedCounts"]["learningUnits"] >= 1
+    assert body["deletedCounts"]["questions"] == 0
+    assert body["retainedCounts"]["questions"] >= 1
+    assert body["deletedCounts"]["answerAttempts"] == 0
+    assert body["retainedCounts"]["answerAttempts"] >= 1
+    assert body["deletedCounts"]["weaknessItems"] == 0
+    assert body["retainedCounts"]["weaknessItems"] >= 1
+    assert body["deletedCounts"]["reviewTasks"] == 0
+    assert body["retainedCounts"]["reviewTasks"] >= 1
     assert "CHAIN_APPROX_SIMPLE" not in body["learningUnitTitles"]
     assert all(title not in {"1", "2", "3", "6"} for title in body["learningUnitTitles"])
     assert _document_identity(document_id) == original_identity
@@ -297,7 +308,8 @@ def test_reprocess_rebuilds_learning_units_and_clears_related_records() -> None:
         unit_titles = [
             row["title"]
             for row in conn.execute(
-                "SELECT title FROM learning_units WHERE document_id = ? ORDER BY id ASC;",
+                """SELECT lu.title FROM learning_units lu JOIN documents d ON d.id = lu.document_id
+                WHERE lu.document_id = ? AND lu.content_revision_id = d.current_content_revision_id ORDER BY lu.id""",
                 (document_id,),
             ).fetchall()
         ]
@@ -330,10 +342,15 @@ def test_reprocess_rebuilds_learning_units_and_clears_related_records() -> None:
         ).fetchone()["cnt"]
 
     assert unit_titles == body["learningUnitTitles"]
-    assert question_count == 0
-    assert attempt_count == 0
-    assert weakness_count == 0
-    assert review_task_count == 0
+    assert question_count == len(questions)
+    assert attempt_count == 1
+    assert weakness_count >= 1
+    assert review_task_count >= 1
+    assert client.get(f"/api/documents/{document_id}/weakness-items").json()["total"] == 0
+    assert client.get(f"/api/documents/{document_id}/review-tasks").json()["total"] == 0
+    assert client.post(f"/api/questions/{questions[0]['id']}/answer", json={"answer": "新答案"}).status_code == 409
+    with database.get_connection(db_path) as conn:
+        assert conn.execute("PRAGMA foreign_key_check").fetchall() == []
     assert all("CHAIN_APPROX_SIMPLE" not in title for title in unit_titles)
 
 
@@ -409,6 +426,7 @@ def test_reprocess_learning_unit_failure_rolls_back_old_learning_chain_and_can_r
     assert validated.json()["attemptId"]
 
     before_state = _learning_state_snapshot(document_id)
+    before_sidecars = _sidecar_bytes(document_id)
     assert before_state["reviews"]
     assert before_state["reviewValidationAttempts"]
     original_save_learning_units = document_ingestion.learning_unit_service.save_learning_units
@@ -426,6 +444,8 @@ def test_reprocess_learning_unit_failure_rolls_back_old_learning_chain_and_can_r
     assert failed.status_code == 422
     assert failed.json()["detail"]["code"] == "REPROCESS_FAILED"
     assert _learning_state_snapshot(document_id) == before_state
+
+    assert _sidecar_bytes(document_id) == before_sidecars
 
     monkeypatch.setattr(
         document_ingestion.learning_unit_service,
@@ -460,20 +480,20 @@ def test_reprocess_sidecar_publish_failure_restores_original_files(
     original_replace = document_ingestion.os.replace
     temp_publish_count = 0
 
-    def fail_second_temp_publish(source: object, destination: object) -> None:
+    def fail_candidate_publish(source: object, destination: object) -> None:
         nonlocal temp_publish_count
         if Path(source).suffix == ".tmp":
             temp_publish_count += 1
-            if temp_publish_count == 2:
+            if temp_publish_count == 1:
                 raise OSError("模拟 sidecar 发布失败")
         original_replace(source, destination)
 
-    monkeypatch.setattr(document_ingestion.os, "replace", fail_second_temp_publish)
+    monkeypatch.setattr(document_ingestion.os, "replace", fail_candidate_publish)
     failed = client.post(f"/api/documents/{document_id}/reprocess")
 
     assert failed.status_code == 422
     assert failed.json()["detail"]["code"] == "REPROCESS_FAILED"
-    assert temp_publish_count == 2
+    assert temp_publish_count == 1
     assert _learning_state_snapshot(document_id) == before_state
     assert _sidecar_bytes(document_id) == before_sidecars
 

@@ -34,6 +34,7 @@ class GeneratedLearningUnit:
     key_points: list[str]
     difficulties: list[str]
     source_refs: list[SourceRef]
+    content_revision_id: str | None = None
 
 
 _TITLE_FRAGMENT_BLACKLIST = {
@@ -241,6 +242,7 @@ def _generate_learning_units_from_chunks(
     chunk_rows: list[sqlite3.Row],
     *,
     chunks_per_unit: int | None = None,
+    content_revision_id: str | None = None,
 ) -> list[GeneratedLearningUnit]:
     if not chunk_rows:
         return []
@@ -277,7 +279,7 @@ def _generate_learning_units_from_chunks(
         # Prefer the section from the first chunk in the group.
         section = (group[0].get("section") or "").strip()
 
-        unit_id = f"{document_id}-lu-{group_index:04d}"
+        unit_id = f"{document_id}-{content_revision_id}-lu-{group_index:04d}"
         title = _format_learning_unit_title(group_index, _extract_title(group[0]["content"], section))
         summary = _extract_summary(combined_content)
         key_points = _extract_key_points(combined_content)
@@ -292,6 +294,7 @@ def _generate_learning_units_from_chunks(
                 key_points=key_points,
                 difficulties=difficulties,
                 source_refs=source_refs,
+                content_revision_id=content_revision_id,
             )
         )
 
@@ -303,16 +306,22 @@ def generate_learning_units_for_connection(
     connection: sqlite3.Connection,
     *,
     chunks_per_unit: int | None = None,
+    content_revision_id: str | None = None,
 ) -> list[GeneratedLearningUnit]:
     """在 caller-owned SQLite connection 上生成 learning units。
 
     该函数只读取已经在 connection 中可见的 chunks，不打开新连接，也不
     提交事务，供需要把生成结果与其他数据库变更放在同一短事务中的流程使用。
     """
+    if not connection.in_transaction:
+        connection.execute("BEGIN;")
+    doc = connection.execute("SELECT current_content_revision_id FROM documents WHERE id = ?", (document_id,)).fetchone()
+    revision = content_revision_id or (doc[0] if doc else None)
     return _generate_learning_units_from_chunks(
         document_id,
         list_chunks(connection, document_id),
         chunks_per_unit=chunks_per_unit,
+        content_revision_id=revision,
     )
 
 
@@ -344,6 +353,7 @@ def _save_learning_units_to_connection(
     document_id: str,
     units: list[GeneratedLearningUnit],
     connection: sqlite3.Connection,
+    expected_current_revision: str | None = None,
 ) -> None:
     timestamp = datetime.now(UTC).isoformat(timespec="seconds")
     for unit in units:
@@ -362,6 +372,8 @@ def _save_learning_units_to_connection(
             status="active",
             created_at=timestamp,
             updated_at=timestamp,
+            content_revision_id=unit.content_revision_id,
+            expected_current_revision=expected_current_revision,
         )
 
 
@@ -371,6 +383,7 @@ def save_learning_units(
     *,
     db_path: Path | str | None = None,
     connection: sqlite3.Connection | None = None,
+    expected_current_revision: str | None = None,
 ) -> None:
     """将生成的 learning units 写入数据库。
 
@@ -379,7 +392,7 @@ def save_learning_units(
     standalone transaction behavior for other callers.
     """
     if connection is not None:
-        _save_learning_units_to_connection(document_id, units, connection)
+        _save_learning_units_to_connection(document_id, units, connection, expected_current_revision)
         return
 
     if db_path is None:
@@ -389,7 +402,7 @@ def save_learning_units(
 
     with get_connection(resolved_db_path) as conn:
         try:
-            conn.execute("BEGIN;")
+            conn.execute("BEGIN IMMEDIATE;")
             _save_learning_units_to_connection(document_id, units, conn)
             conn.commit()
         except Exception:
