@@ -21,6 +21,7 @@ Read only the documents needed for the current task.
 | Need | Canonical source |
 | --- | --- |
 | Long-term product identity and principles | `docs/PRODUCT_CHARTER.md` |
+| Learning decision semantics; Evidence / Interpretation / Verification / Policy boundaries | `docs/LEARNING_MODEL_V1.md` |
 | Current product requirements and flows | `docs/PRD.md` |
 | Implemented capabilities, release boundary, known gaps | `docs/CURRENT_PRODUCT_SCOPE.md` |
 | Product and technical decisions | `docs/DECISIONS.md` |
