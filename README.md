@@ -38,6 +38,7 @@ Windows Desktop 是当前主要产品交付形态；资料和学习数据默认�
 ## 产品文档
 
 - [Product Charter](docs/PRODUCT_CHARTER.md)：长期产品方向、用户、原则与愿景
+- [Learning Model v1](docs/LEARNING_MODEL_V1.md)：学习决策语义，以及 Evidence / Interpretation / Verification / Policy 边界
 - [Product Requirements Document](docs/PRD.md)：当前产品流程、需求、阶段范围与指标
 - [Current Product Scope](docs/CURRENT_PRODUCT_SCOPE.md)：当前代码能力、发布边界与已知缺口
 - [Development Environment](docs/DEVELOPMENT_ENVIRONMENT.md)：当前开发环境分工、工具链与仓库工作流
