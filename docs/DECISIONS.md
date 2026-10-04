@@ -443,3 +443,41 @@
 - ReviewTask 保存最新验证 Attempt、验证次数、结果和时间。正确进入 `validated`，其产品语义仅为“本轮验证通过”；其他结果回到 `pending` 并把错误追溯更新到新 Attempt。
 - AnswerAttempt、验证历史、WeaknessItem 与 ReviewTask 状态在单个 `BEGIN IMMEDIATE` SQLite 事务内更新；相同幂等键可安全重放，不同输入复用 key 明确冲突。
 - 验证题读取模型不返回答案、解释、rubric 或原文依据。依据追溯题在验证时不回显其选项文案，而要求用户独立写出支持依据；服务端仅以原题正确依据作验证专用的规则判分。链路不调用 LLM、不生成新题、不引入 FSRS、掌握度或间隔调度。
+
+
+## 2026-10-04：Learning Model v1 进入 Design Freeze
+
+决定：
+
+- 知返长期学习决策主链冻结为：Goal → Objective → Evidence → Interpretation → Decision → Policy → Learning Action → New Evidence。
+- Evidence Ledger 是能力历史的 source of truth；Current State / Warranted Claim / Verification Claim 均为可重算推断，不是第二套事实来源。
+- Activity、Evidence 与 Verified Progress 必须分离；看完、完成、停留、confidence 等活动或自报信息不得自动升级 competence。
+- Evidence Interpretation 保持 policy-neutral：只回答当前 Evidence 有资格支持什么 bounded claim，不读取 deadline、考试分值或当前可用时间来改写能力事实。
+- Goal-aware Decision Analysis 与 Policy 单独处理“现在应该做什么”。
+- Minimum Evidence Sync 只服务下一学习决策；Formal Verification 独立使用更严格的 claim-specific criterion。
+- Verified / Stable / Transfer Verified 是 derived claims；历史 verification event 可以保留，但当前 claim 必须可重新计算。
+- Policy 比较当前 Objective × Candidate Action 的边际目标价值，不采用永久 Objective priority 分数，也不把 Priority 等同于 Weakness。
+- Allocation 与 Intervention 分层：Allocation 负责 SELECT / SWITCH / DEFER / STOP；Intervention 负责 BUILD / DIAGNOSE / VERIFY / MAINTAIN。
+- Review due 只提高候选价值，不拥有调度最高权威；STOP / DEFER 是合法输出。
+- 同类 intervention 连续没有产生预期 Evidence 时，Policy 必须重新检查 prerequisite、Objective 粒度、task validity、difficulty 或原 attribution，而不是机械重复。
+- Goal-relevant、长期缺少 Evidence 的 Objective 允许 bounded exploration，避免 recommendation feedback loop 只围绕已知弱点自我强化。
+- Objective / prerequisite 结构是 versioned、revisable model，不是永久心理事实。
+- V1 采用 Hybrid Evidence Adapter：small Construct Contract layer + Domain realization + Objective-specific criterion + shared Evidence kernel。
+- V1 Construct starting set 为 Retrieval / Access、Comprehension & Discrimination、Procedural Execution、Application / Integrated Problem Solving、Production / Construction、Argumentation / Evaluation；它不是永久认知 ontology。
+- AI 架构原则升级为“LLM 编译，算法运行，Agent 协调”。LLM 可以提出语义候选，但不得直接写 learner-state truth 或拥有 runtime Policy。
+- Product Charter、Learning Model、PRD 形成三层 canonical product documentation；Current Product Scope 继续只记录实现事实。
+
+Design Freeze 的含义：
+
+- **冻结语义与职责边界**，用于下一轮产品验证和代码架构审计；
+- **不冻结经验参数**，包括 heuristic 排序、probe 数量、Construct 数量、Objective 粒度、spacing 算法、verification threshold、UI、统计 learner model 和具体 Exam / Mastery 参数；
+- 若真实使用出现系统性 false mastery、false remediation、poor allocation、重要 domain 无法表达，或更简单模型能产生同等/更好决策，可以 reopen。
+
+原因：
+
+- 当前 Evidence、Interpretation、Verification、Policy 的职责已经经过第一性原理讨论、跨领域研究和反例压力测试；继续增加 learner labels 的边际价值较低。
+- 产品需要从“文档/题目/薄弱点链路”升级为能够跨学习场景维护 Goal、Evidence 与 Next Action 连续性的学习决策系统。
+- 冻结概念边界后，下一步应先让当前代码接受 KEEP / ADAPT / NEW / REMOVE 的只读架构审计，再决定最小迁移，不应直接重写实现。
+- 该模型包含 research-backed measurement principles、domain-dependent learning-science directions 和 Zhifan engineering heuristics；它不是关于人类认知结构的最终科学理论。
+
+当本条与 2026 年 6–7 月关于 Document → LearningUnit → Question → AnswerAttempt → WeaknessItem、固定复习队列排序或页面职责的历史决策发生产品语义冲突时，本条作为当前产品模型优先；旧条目继续保留为当时实现背景与历史记录。
