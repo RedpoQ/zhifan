@@ -1,76 +1,207 @@
 # 知返 Product Charter
 
-## 1. 产品类别与定位
+## 1. 产品类别与使命
 
 知返是一个**本地优先的个人主动学习工作台**。
 
-正式一句话定位：
+它不是以“AI 助手”作为产品类别，而是一个持续帮助用户做学习决策的个人学习系统。
 
-> 知返把已有学习资料整理成清晰、可追溯的学习单元，并通过理解、主动训练和复习行动帮助用户真正掌握。
+正式使命：
 
-知返从用户已经拥有的可信资料出发，把资料组织、内容理解、主动训练和薄弱点复习连成持续的学习闭环。AI 可以增强结构提取、解释和内容生成，但不是产品类别，也不是应用能否使用的前提。
+> **在不要求学习必须发生于知返内部的前提下，根据用户的学习目标和真实学习证据，持续减少对当前学习状态与下一步行动的不确定性，并帮助用户把有限时间投入到最有价值的学习行为中。**
 
-## 2. 用户优先级
+用户语言版本：
 
-首要用户是需要在有限时间内系统学习和复习课程资料的大学生。他们通常已有课程讲义、教材、课件或考试资料，但缺少清晰的学习结构、掌握验证和可执行复习路径。
+> 我想真正学会这件事。知返不必替我完成所有学习，但应帮助我判断自己现在在哪里、下一步最值得做什么，并在适当的时候确认我是否真的前进了。
 
-次要用户是使用成套资料长期学习专业或技术主题的自学者。他们与首要用户共享资料组织、训练和复习需求，但产品优先以大学生的课程学习与复习场景做取舍，不把所有学习者视为同等优先级。
+## 2. 首要用户
+
+首要用户：
+
+- 需要在有限时间内系统学习课程内容、备考和复习的大学生；
+- 有持续认知型学习目标、会跨教材、课堂、视频、AI、IDE、题库等工具学习的长期自学者。
+
+知返当前不试图覆盖所有“学习”类型。V1 重点仍是可通过知识与认知表现产生可靠 Evidence 的持续学习目标。
 
 ## 3. 用户核心问题
 
-- 资料很多或篇幅很长，却不知道应该按什么结构学习、从哪里开始；
-- 阅读流畅和“看懂”容易形成掌握错觉，缺少主动输出与真实验证；
-- 答错、遗漏或选择“我不会”后，不知道缺了什么、依据在哪里、下一步应该补什么；
-- 薄弱点如果只停留在列表，就无法形成明确复习动作和再次验证；
-- 课程资料、个人作答和学习弱点具有私密性，用户希望资料与记录默认保留在本机。
+知返优先解决四个长期问题：
 
-## 4. 核心循环
+1. **我到底会不会？**  
+   阅读流畅、熟悉感和完成活动容易制造“已经掌握”的错觉。
 
-```text
+2. **为什么不会？**  
+   失败可能来自 prerequisite、概念边界、程序执行、应用映射、一次失误或其他原因；错误归因会浪费学习时间。
+
+3. **现在最值得做什么？**  
+   阅读、解释、练习、检索、诊断、验证、复习、前进或停止都可能是合理动作，关键是当前哪一个价值最高。
+
+4. **我是真的前进了，还是只是花了时间？**  
+   Activity、Evidence 与 Verified Progress 必须分开。
+
+## 4. 用户层核心循环
+
+~~~text
 组织 → 理解 → 训练 → 复习
-```
+~~~
 
-- **组织：** 从学习资料形成学习单元、顺序和来源，让用户看清结构与下一步；
-- **理解：** 说明一个单元讲什么、为什么学、应该掌握什么，并连接原始依据；
-- **训练：** 通过主动回忆、判断、选择、解释或应用暴露真实掌握状态；
-- **复习：** 把薄弱点转化为回看、重学、纠正误区或重新练习等具体行动，并通过后续训练再次验证。
+这仍是用户可以理解的主循环：
 
-任何新增能力都应先说明它如何改善这条循环，不能仅因技术可用而进入产品主线。
+- **组织：** 看清当前目标、资料与学习结构；
+- **理解：** 建立必要的概念和上下文；
+- **训练：** 通过 retrieval、discrimination、procedure、application、production 等主动表现产生学习与 Evidence；
+- **复习：** 在合适时机修复、重新提取、再次验证并重新分配学习资源。
 
-## 5. 产品原则
+该循环不是 rigid pipeline。真实学习可以在知返之外发生，也可以在理解、检索、练习和反馈之间来回切换。
 
-1. **学习闭环优先于技术堆栈。** 先解决用户动作与结果，再决定是否需要模型、检索或调度技术。
-2. **主动回忆优先于被动阅读。** 理解阶段建立必要上下文，训练阶段让用户独立输出，避免提前泄露答案。
-3. **复习必须转化为具体行动。** 薄弱点、标签或详情本身不等于复习闭环。
-4. **学习结果必须能够再次验证。** 复习完成后应通过相关训练判断仍未掌握、有所改善或已经掌握。
-5. **出处可追溯。** 学习单元、题目、反馈和薄弱点应尽可能回到明确的原文依据。
-6. **本地优先与用户数据所有权。** 资料、作答与学习状态默认保存在用户设备，未来扩展也应尊重用户选择。
-7. **AI 是可选增强，不是产品本体。** 没有 API Key 或模型调用失败时，仍应保留清楚、可用的基础路径。
-8. **用户可理解的反馈优先于黑箱判断。** 系统应解释缺失点、依据和建议原因，不用不可解释分数替代学习行动。
-9. **逐步增加复杂度。** 先服务单用户、单设备和明确资料范围，验证价值后再增加多资料、调度和关系模型。
+## 5. 底层 Learning Alignment Loop
 
-## 6. 当前产品形态
+系统的底层长期方向是：
 
-- Windows Desktop 是主要产品交付形态；
-- 当前为单用户产品，无账号、无云同步；
-- 用户资料和学习数据默认保存在本机；
-- React Web 主要服务本地开发和调试，不是独立 Web SaaS；
-- AI 能力可以配置、关闭或降级，不应成为进入基础学习流程的硬前置。
+~~~text
+Goal
+→ Objective
+→ Evidence
+→ Interpretation
+→ Decision
+→ Policy
+→ Learning Action
+→ New Evidence
+↺
+~~~
 
-## 7. 非目标
+具体语义见 [LEARNING_MODEL_V1.md](LEARNING_MODEL_V1.md)。
 
-知返不是通用聊天机器人、PDF 摘要器、通用 RAG Chat、网盘、通用 Wiki 编辑器、项目管理工具、团队知识库、AI Agent 开发平台或热门 AI 技术展示集合。
+知返不要求拥有学习发生的全部场景。课堂、教材、视频、纸笔、IDE、题库、ChatGPT 或其他工具都可以成为学习发生的位置。
 
-在核心循环完成前，新题型、更多模型供应商、向量数据库、OCR、跨资料自动融合、完整知识图谱、复杂 FSRS 和通用 AI 聊天不会自动进入近期范围。这些方向不是永久禁止，但必须单独证明能够改善核心循环。
+知返真正需要维护的是：
 
-## 8. 长期愿景
+> **Goal → Objective → Evidence → Next Action 的连续性。**
 
-个人学习 Wiki 是知返的长期内容形态：由用户资料、学习过程、薄弱点和掌握状态共同形成可追溯的个人学习资产。
+## 6. 产品原则
 
-这一愿景不代表当前已经具备通用页面编辑器、页面历史、双向链接网络、跨资料自动融合、多人协作或完整知识图谱。当前继续使用“学习单元”作为用户可见主术语；知识页是未来内容展示形态。
+1. **Evidence first。**  
+   事实优先于标签；历史 Evidence 是能力推断的基础，当前解释必须可修正。
 
-## 9. 文档职责
+2. **Activity ≠ Evidence。**  
+   看过、读过、完成过、停留过不自动证明学会。
 
-本 Charter 只定义长期稳定的产品方向、用户、价值、原则和边界，不记录提交版本、测试数量、接口路径、供应商参数、数据库字段、合并状态或短期缺陷。
+3. **整体学习效率优先。**  
+   目标不是让用户做更多题或停留更久，而是在有限时间、精力和机会成本下提高有意义的学习进展。
 
-当前产品流程和需求见 [`PRD.md`](PRD.md)，当前代码能力和版本范围见 [`CURRENT_PRODUCT_SCOPE.md`](CURRENT_PRODUCT_SCOPE.md)。
+4. **Priority ≠ Weakness。**  
+   最弱的知识点不一定最值得现在处理；Goal relevance、prerequisite leverage、deadline、可推进性和成本都可能改变决策。
+
+5. **只测量会改变重要决策的东西。**  
+   额外 Evidence 必须证明其 decision value。系统允许不知道。
+
+6. **保留 productive cognitive effort，删除 product friction。**  
+   retrieval、reasoning、problem solving 等必要认知努力应保留；无意义导航、重复确认、过度测试和不必要模型等待应减少。
+
+7. **学习可以发生在产品外。**  
+   外部自然 performance 能成为 Evidence 时，应优先复用，而不是重复测试。
+
+8. **Formal Verification 与轻量决策分离。**  
+   “足以决定下一步”不等于“足以声明 Stable 或 Transfer Verified”。
+
+9. **本地优先与 Minimum Data。**  
+   默认保存最少必要的学习数据；不以持续摄像、全局键盘、窗口监控或完整浏览轨迹作为 learner model 基础。
+
+10. **AI 是能力，不是产品身份。**  
+    AI 可以帮助语义编译、生成、解释和开放回答处理，但不拥有 learner-state truth 或 runtime Policy。
+
+11. **解释性优先于伪精确。**  
+    不把未经校准的 mastery 百分比包装成心理事实。用户应该看到当前 Claim、依据、不确定性和推荐原因。
+
+12. **复杂度必须证明价值。**  
+    新的 Objective、Construct、measurement、LLM call 或算法，至少应改善 Evidence 解释、下一动作、延迟学习结果，或以更低成本取得同等效果。
+
+## 7. Exam Mode 与 Mastery Mode
+
+二者不是两套 learner model。
+
+它们共享：
+
+- Goal / Objective structure；
+- Evidence history；
+- Warranted Claims；
+- Action History。
+
+不同之处主要在 Policy：
+
+- **Exam Mode** 更重视 deadline、考试范围、分值、题型匹配和单位时间得分回报；
+- **Mastery Mode** 更重视 prerequisite structure、长期保持、未来复用和 transfer。
+
+目标可以改变“下一步怎么做”，不能改写已经发生的 Evidence。
+
+## 8. 产品边界
+
+知返不是：
+
+- 通用 AI Chat；
+- PDF Chat / 摘要器；
+- 题库；
+- Anki 克隆；
+- 课程平台；
+- 通用笔记或知识图谱工具；
+- 学生监控系统；
+- 心理、智力或“学习风格”测评系统；
+- 一个要求所有学习都必须发生于自身内部的封闭平台。
+
+长期可能出现 Wiki、更多资料组织、Agent、统计 learner model 等能力，但它们必须服务核心学习决策，而不是成为独立技术目标。
+
+## 9. AI / Algorithm / Agent 边界
+
+默认架构原则：
+
+> **LLM 编译，算法运行，Agent 协调。**
+
+- LLM 负责语义候选：Objective、Construct、rubric、probe、variant、explanation、misconception hypothesis；
+- 可重放算法负责 Evidence semantics、claim evaluation、spacing、Policy 和 runtime decision；
+- Agent 负责自然语言协调、Goal / constraints 捕获、工具编排和推荐解释。
+
+LLM 输出在经过规则、来源或 Evidence 验证之前只是假设。
+
+## 10. 当前产品形态
+
+当前代码与发布事实不由本 Charter 定义。
+
+截至最近一次正式事实审计，Windows Desktop 仍是主要交付形态，本地单用户、无账号、无云同步，资料与学习数据默认保存在本机。当前能力、代码边界与发布状态以 [CURRENT_PRODUCT_SCOPE.md](CURRENT_PRODUCT_SCOPE.md) 为准。
+
+本 Charter 的长期模型不表示当前代码已经具备 Goal / Objective / Evidence Ledger / Policy 等完整能力。
+
+## 11. 文档三层职责
+
+Canonical product documentation 分三层：
+
+1. **Product Charter — Why / Who / Boundary**  
+   [PRODUCT_CHARTER.md](PRODUCT_CHARTER.md) 负责长期产品定位、用户、核心问题、原则和非目标。
+
+2. **Learning Model — How learning decisions are reasoned about**  
+   [LEARNING_MODEL_V1.md](LEARNING_MODEL_V1.md) 负责 Goal、Objective、Evidence、Interpretation、Verification、Policy、Construct / Domain 和 AI 边界。
+
+3. **PRD — What product behavior is being built and validated**  
+   [PRD.md](PRD.md) 负责用户旅程、产品对象、交互行为、验证目标、成功指标和下一验证范围。
+
+另外：
+
+- [CURRENT_PRODUCT_SCOPE.md](CURRENT_PRODUCT_SCOPE.md) 只记录当前代码 / 发布事实；
+- [DECISIONS.md](DECISIONS.md) 保存历史决策，旧决策不得脱离时间背景解释为当前 canonical 方向。
+
+## 12. 长期成功标准
+
+知返的长期成功不是：
+
+- 用户做了更多题；
+- session 更长；
+- AI 调用更多；
+- mastery score 更高。
+
+更重要的是：
+
+- delayed novel performance 更好；
+- false mastery 更少；
+- false remediation 更少；
+- learning gain per study minute 更高；
+- 用户为获得有效学习决策付出的 assessment / product burden 更低；
+- 用户在“准备开始学习”时自然愿意回到知返，因为它能减少“现在该做什么”的决策负担。
