@@ -1,6 +1,8 @@
 # 知返当前产品范围
 
-> 本文记录随代码和发布状态变化的产品事实，不替代 Product Charter、Learning Model 或 PRD。状态结论以审计基线为准。\n>\n> **重要：** 2026-10-04 冻结的 Learning Model v1 是目标产品模型，不代表本文所述代码已经实现 Goal / Objective / Evidence Ledger / Policy。本文事实审计基线仍为 2026-07-31；在任何架构迁移前，需要先对当前 main 做一次新的只读 KEEP / ADAPT / NEW / REMOVE 审计。
+> 本文记录随代码和发布状态变化的产品事实，不替代 Product Charter、Learning Model 或 PRD。状态结论以审计基线为准。
+>
+> **重要：** 2026-10-04 冻结的 Learning Model v1 是目标产品模型，不代表本文所述代码已经实现 Goal / Objective / Evidence Ledger / Policy。本文事实审计基线仍为 2026-07-31；在任何架构迁移前，需要先对当前 main 做一次新的只读 KEEP / ADAPT / NEW / REMOVE 审计。
 
 ## 1. Scope Baseline
 
@@ -120,7 +122,8 @@ ReviewTask V1 已进入 `origin/main`，E2 复习后再次验证已随普通 mer
 | 内容 | 权威文档 |
 | --- | --- |
 | 长期产品定位、用户、原则与愿景 | [`PRODUCT_CHARTER.md`](PRODUCT_CHARTER.md) |
-| 学习决策语义、Evidence / Interpretation / Verification / Policy 边界 | [`LEARNING_MODEL_V1.md`](LEARNING_MODEL_V1.md) |\n| 用户旅程、产品行为、下一验证范围与指标 | [`PRD.md`](PRD.md) |
+| 学习决策语义、Evidence / Interpretation / Verification / Policy 边界 | [`LEARNING_MODEL_V1.md`](LEARNING_MODEL_V1.md) |
+| 用户旅程、产品行为、下一验证范围与指标 | [`PRD.md`](PRD.md) |
 | 当前代码能力、发布边界与产品缺口 | 本文 |
 | Agent 开发与审查流程 | [`DEVELOPMENT_LOOP.md`](DEVELOPMENT_LOOP.md) |
 | 当前阶段顺序与阶段状态 | [`ACTIVE_DEVELOPMENT_ROADMAP.md`](ACTIVE_DEVELOPMENT_ROADMAP.md) |
