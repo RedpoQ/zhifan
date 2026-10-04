@@ -2,295 +2,538 @@
 
 ## 1. 文档状态与职责
 
-本文是知返当前 canonical 产品需求文档，定义产品流程、页面职责、阶段范围、Near-Term 需求、用户故事、成功指标和产品风险。
+本文是知返当前 canonical PRD，负责定义**用户旅程、产品对象、产品行为、下一验证范围和验收指标**。
 
-- [`PRODUCT_CHARTER.md`](PRODUCT_CHARTER.md) 定义长期稳定的产品方向、用户、原则与愿景；
-- 本文定义当前产品流程和产品需求；
-- [`CURRENT_PRODUCT_SCOPE.md`](CURRENT_PRODUCT_SCOPE.md) 记录当前代码能力、发布边界和已知产品缺口。
+三层 Source of Truth：
 
-本文不决定具体 API、数据库表、状态枚举、算法参数或组件文件。代码事实发生变化时先更新 Current Product Scope；产品方向发生变化时必须形成新的决策记录。
+- [PRODUCT_CHARTER.md](PRODUCT_CHARTER.md)：为什么做、给谁做、产品边界；
+- [LEARNING_MODEL_V1.md](LEARNING_MODEL_V1.md)：Goal / Objective / Evidence / Interpretation / Policy 的学习决策语义；
+- 本文：用户在产品里如何完成目标，以及下一阶段要验证什么。
 
-## 2. 产品摘要
+另外：
 
-### 2.1 产品类别与定位
+- [CURRENT_PRODUCT_SCOPE.md](CURRENT_PRODUCT_SCOPE.md) 只记录当前代码与发布事实；
+- [DECISIONS.md](DECISIONS.md) 保存历史决策；
+- 本 PRD 不定义数据库表、API schema、算法参数、组件文件或路由实现。
+
+本次同步是**产品模型与需求同步，不代表当前代码已经实现 Learning Model v1**。
+
+## 2. 产品定义
 
 知返是一个**本地优先的个人主动学习工作台**。
 
-> 知返把已有学习资料整理成清晰、可追溯的学习单元，并通过理解、主动训练和复习行动帮助用户真正掌握。
+它的长期产品任务不是“替用户学习”，也不是把所有学习搬进一个 App，而是：
 
-### 2.2 首要用户
+> 根据用户的 Goal 和真实学习 Evidence，帮助用户判断当前在哪里、下一步最值得做什么，并在适当的时候确认是否真的取得了进展。
 
-首要用户是需要在有限时间内系统学习和复习课程资料的大学生。次要用户是使用成套资料长期学习专业或技术主题的自学者；近期产品取舍优先服务大学生课程学习场景。
+用户层仍使用：
 
-### 2.3 当前产品形态
-
-Windows Desktop 是主要交付形态。当前为本地单用户产品，无账号、无云同步，资料和学习数据默认保存在本机。React Web 主要作为本地开发和调试入口。AI 是可选增强，不是应用能否使用的前提。
-
-### 2.4 核心循环
-
-```text
+~~~text
 组织 → 理解 → 训练 → 复习
-```
+~~~
 
-组织形成学习单元、顺序和来源；理解建立必要上下文；训练通过主动回忆和应用暴露真实掌握状态；复习把薄弱点转化为具体行动并再次验证。
+底层决策模型见 [LEARNING_MODEL_V1.md](LEARNING_MODEL_V1.md)。
 
-## 3. 核心用户场景
+## 3. Target User
 
-初期主场景是：
+### Primary
 
-```text
-一名大学生
-＋ 一台本地 Windows 电脑
-＋ 一门课程或一个明确学习主题
-＋ 一份当前学习资料
-→ 导入资料
-→ 看清结构
-→ 理解学习单元
-→ 主动训练
-→ 处理薄弱点
-→ 再次验证
-```
+需要在有限时间内学习课程、准备考试、处理知识缺口的大学生。
 
-用户可以在资料中心保存多份独立资料，但当前每条学习主路径围绕一份资料运行，不能称为跨资料学习项目。少量明确资料的学习项目属于 Future，需要单独产品和技术设计。
+### Secondary
 
-## 4. 产品主流程
+围绕明确主题进行长期学习的自学者，例如编程、数学、语言、经济学、专业知识等。
 
-| 步骤 | 用户目标 | 系统行为 | 成功结果 | 主要失败状态 |
-| --- | --- | --- | --- | --- |
-| 启动应用 | 快速进入学习 | 准备本地运行环境并展示资料入口或清楚的基础模式选择 | 用户进入资料中心且理解当前模式 | 启动失败、运行冲突、无 Key 被硬阻断 |
-| 导入学习资料 | 把现有文件变成可学习内容 | 校验文件、提取文本并保留来源 | 资料处理完成，可进入学习结构 | 格式不支持、无可提取文本、解析失败 |
-| 形成学习单元 | 获得可理解的学习边界 | 从资料形成有顺序、有来源的学习单元 | 至少一个单元可读且可追溯 | 空单元、模板标题、来源缺失 |
-| 查看学习结构 | 知道资料讲什么和下一步学哪里 | 在学习地图展示结构、摘要、状态和入口 | 用户能选择下一学习单元 | 结构混乱、状态失真、入口不可用 |
-| 理解学习单元 | 建立训练前的必要理解 | 展示摘要、目标、核心概念和原文范围 | 用户知道讲什么、为什么学、应掌握什么 | 内容过薄、提前泄露答案、来源不可读 |
-| 开始主动训练 | 在不看答案时检验掌握 | 由用户主动切换到训练阶段并提供匹配题型的交互 | 题目可作答且没有提前泄题 | 空题、交互与题型不一致、模型失败无降级 |
-| 提交作答 | 保存自己的真实输出 | 记录作答并生成明确结果 | 作答被保存，用户获得可理解反馈 | 提交失败、无效数据、判定不可信 |
-| 查看反馈与出处 | 知道哪里对、哪里漏、依据在哪 | 展示结果、缺失点、错误原因和来源 | 用户能理解反馈并回到原文 | 只给分数、来源损坏、解释与资料冲突 |
-| 形成薄弱点 | 保留需要修复的知识缺口 | 对错误、部分正确或“我不会”形成薄弱点 | 复习队列出现可追溯条目 | 重复、错误归因、条目没有行动入口 |
-| 执行复习任务 | 采取明确修复行动 | 提供回看、重练、纠正误区或暂不处理等动作 | 用户完成选定动作并知道下一步 | 只有列表、动作无效果、状态无法表达 |
-| 再次验证 | 判断复习是否改善掌握 | 引导用户完成相关训练并比较结果 | 能表达仍未掌握、有所改善或已经掌握 | 没有相关训练、结果不可关联、状态虚假更新 |
+### Current boundary
 
-## 5. 核心循环
+V1 优先支持能够通过知识或认知 performance 产生可解释 Evidence 的学习目标，不承诺覆盖所有身体技能、情绪训练或开放式人生目标。
 
-### 5.1 首次价值循环
+## 4. Core JTBD
 
-```text
+### JTBD 1 — 我有目标，但不知道现在该学什么
+
+用户期望知返：
+
+- 看清 Goal；
+- 建立或维护可追踪 Objective；
+- 根据 Evidence 与约束给出一个默认 Next Action；
+- 说明为什么推荐它；
+- 允许用户覆盖、推迟或停止。
+
+### JTBD 2 — 我刚在别处学完，知返应该接得上
+
+用户可能刚刚：
+
+- 上完课；
+- 看完视频；
+- 读完教材；
+- 在 IDE 中完成任务；
+- 使用其他 AI 学习；
+- 做完外部题库或考试。
+
+知返不要求重放完整学习过程。它首先检查是否已有可信 natural Evidence；只有下一决策确实缺证据时，才使用 Minimum Evidence Sync。
+
+### JTBD 3 — 我不知道自己是真的会，还是只是看懂了
+
+产品必须明确区分：
+
+~~~text
+Activity
+≠ Evidence
+≠ Formal Verification
+~~~
+
+用户应能看到系统当前能支持什么 Claim，以及哪些地方仍然未知。
+
+### JTBD 4 — 我卡住了，但不想被无意义地重新学一遍
+
+当失败原因会导致不同 remediation 时，系统才做最小诊断。
+
+复杂任务失败不得自动把所有 prerequisite 或 construct 标为失败。
+
+### JTBD 5 — 我想确认自己真的学会了
+
+Formal Verification 与轻量 MES 分离。
+
+用户可以为了更强 Claim 进入：
+
+- Verified；
+- Stable；
+- Transfer Verified。
+
+具体 criterion 由 Objective / Construct / Domain 决定，而不是统一“答对 N 次”。
+
+### JTBD 6 — 我现在只有一点时间
+
+Policy 必须基于当前可行的 Objective × Action 做资源分配。
+
+如果没有值得做的动作，STOP / DEFER 是合法结果。
+
+## 5. Product Principles
+
+本 PRD 继承 Product Charter 和 Learning Model v1，产品行为必须满足：
+
+1. 不把 Activity 当能力 Evidence；
+2. 不显示未经校准的 mastery 百分比作为事实；
+3. Priority 不等于 Weakness；
+4. Goal 可以改变推荐，但不能改写 Evidence；
+5. 新 Evidence 到来后允许重新规划；
+6. 额外 measurement 必须有 decision value；
+7. 支持外部学习，不强迫所有学习在知返内部发生；
+8. 保留 productive cognitive effort，降低无关产品摩擦；
+9. 用户能够理解推荐原因，并能 override / skip / defer；
+10. LLM 不直接决定 learner-state truth 或 runtime Policy。
+
+## 6. Core Product Objects
+
+以下是产品语义对象，不等于当前数据库对象。
+
+| Product object | Product responsibility | Truth status |
+| --- | --- | --- |
+| Goal | 用户想达到什么，以及 deadline / mode / scope / constraints | Persisted fact / user intent |
+| Objective Model | 当前可追踪的学习能力结构与 prerequisite hypotheses | Persisted, versioned, revisable model |
+| Content Source | 教材、讲义、视频、题库、课程、外部 AI 等学习来源 | Persisted reference/context |
+| Activity | 用户或系统实际做过什么 | Persisted fact |
+| Learning Action | 系统建议或用户选择的学习行为 | Persisted decision/action |
+| Observed Performance | 可观察的回答、作品、代码、解题等表现 | Persisted fact |
+| Evidence Event | Performance + task / assistance / novelty / provenance 等解释上下文 | Persisted source-of-truth evidence |
+| Warranted Claim | 当前 Evidence 有资格支持什么能力主张 | Derived |
+| Decision | 为什么现在选择某 Objective × Action | Persisted audit history, recomputable policy output |
+| Verification Claim | Verified / Stable / Transfer Verified | Derived |
+| Policy Outcome | Action 是否执行、成本和后续 learning outcome | Persisted product-evaluation data |
+
+## 7. Transitional Mapping from Current Implementation
+
+当前代码仍以 Document / LearningUnit / Question / AnswerAttempt / WeaknessItem / ReviewTask 为主要对象。它们不需要因为 Learning Model v1 冻结就立即删除。
+
+下一阶段架构审计应按：
+
+~~~text
+KEEP
+ADAPT
+NEW
+REMOVE / DEPRECATE
+~~~
+
+映射现有对象。
+
+暂定语义关系，仅用于审计：
+
+| Current object | Learning Model direction |
+| --- | --- |
+| Document / Page / Chunk | Content Source / provenance infrastructure |
+| LearningUnit | 可能承载 Objective scope 或内容组织，但不能默认等于 Objective |
+| Question | Evidence Instrument / Learning Action realization |
+| AnswerAttempt | Observed Performance 的重要来源 |
+| WeaknessItem | 当前实现中的 remediation signal；未来不能成为 learner truth |
+| ReviewTask | 当前行动机制；未来应服从 Policy，而不是固定队列成为最高权威 |
+
+本 PRD 不提前决定 schema migration。
+
+## 8. User Journey A — Start from a Goal
+
+~~~text
+创建 / 选择 Goal
+→ 明确 Exam Mode 或 Mastery Mode
+→ 导入或关联已有学习资料 / 外部来源
+→ 得到初始 Objective Model
+→ 查看推荐的 Next Action
+~~~
+
+要求：
+
+- 用户可以修正 Goal、deadline、scope；
+- 初始 Objective Model 是候选结构，不是假装发现了真实认知 ontology；
+- 若没有足够信息，不得显示伪精确能力状态。
+
+## 9. User Journey B — Start from Learning Material
+
+~~~text
 导入资料
-→ 尽快看到有效学习结构
-→ 打开第一个学习单元
-```
+→ 提取可追溯内容
+→ 形成候选 Objectives / learning structure
+→ 用户进入学习
+→ Activity / Performance 持续产生 Evidence
+~~~
 
-首次价值不是文件上传成功，而是用户第一次看见可信结构，并知道下一步学什么。
+资料仍然重要，但不再是产品唯一入口或长期数据主脊柱。
 
-### 5.2 学习循环
+Source 能帮助定义内容范围和生成任务，但：
 
-```text
-组织
-→ 理解
-→ 训练
-→ 反馈
-→ 继续下一学习单元
-```
+> Source ≠ Evidence ≠ Truth about the learner.
 
-理解阶段提供必要上下文；训练阶段避免提前展示答案、直接提示和足以泄题的依据；提交后再展示反馈与来源。
+## 10. User Journey C — Return after External Learning
 
-### 5.3 复习循环
+用户点击类似“我刚刚在外部学了这个”时：
 
-```text
-产生薄弱点
-→ 选择复习动作
-→ 回看或重新训练
-→ 再次验证
-→ 更新状态
-```
+1. 记录 Activity / source context；
+2. 检查是否存在自然 performance evidence；
+3. 有可靠 Evidence → 直接复用；
+4. 没有 Evidence，但下一决策不依赖 competence → 不强制测；
+5. 下一决策依赖 competence → 进入最低成本 MES probe；
+6. action 稳定后立即停止测量。
 
-只有薄弱点列表不构成复习闭环。状态更新必须来自用户实际执行的复习和相关训练，而不是静态标签或黑箱推断。
+“看完视频”“学完了”“我觉得会了”默认不直接升级 competence Claim。
 
-## 6. 信息架构
+## 11. User Journey D — What should I do now?
 
-| 页面 | 主目标 | 主对象 | 主操作 | 不得承担的职责 |
-| --- | --- | --- | --- | --- |
-| 资料中心 | 导入资料、查看处理状态、继续最近学习 | 学习资料 | 上传、查看状态、继续学习 | 训练、复习调度、通用文件管理、AI 聊天 |
-| 学习地图 | 作为结构化知识目录展示单元结构、摘要、状态和下一步入口 | 学习单元列表 | 查看结构、选择单元、进入理解或训练 | 完整知识图谱、通用搜索、训练中反馈 |
-| 学习工作台 | 承载一个包含理解与训练的学习会话 | 学习单元、训练题、作答记录 | 理解单元、主动开始训练、作答、查看反馈、完成本轮 | 资料总览、通用问答、训练前泄露答案 |
-| 复习队列 | 回答复习什么、为什么、执行什么及是否改善 | 薄弱点、复习任务 | 回看、重练、纠正误区、暂不处理、再次验证 | 成熟 FSRS Dashboard、黑箱最优路径、通用任务管理 |
-| 设置 | 管理本地模型或 API 配置、基础运行设置和当前能力说明 | 本地配置 | 配置、测试连接、查看能力边界 | 成为产品主循环中心或首次使用硬门槛 |
+用户可以给出：
 
-学习地图是结构化知识目录，不是知识图谱。
+- 当前可用时间；
+- 是否能使用电脑 / 纸笔；
+- 当前学习环境；
+- 今天是否愿意做 Verification；
+- 其他明确约束。
 
-学习工作台正式定义为一个学习会话：
+Policy 比较当前可行 Objective × Action candidates。
 
-```text
-理解阶段
-→ 用户主动开始训练
-→ 训练阶段
-```
+输出至少包括：
 
-理解阶段允许展示单元摘要、学习目标、核心概念和原文范围。训练阶段不得提前暴露正确答案、直接提示或足以泄露答案的原文依据。
+~~~text
+Target Objective
+Allocation Decision
+Intervention Family
+Concrete Action
+Reason
+Evidence Basis
+Expected Purpose
+Estimated Cost Band
+Re-evaluation Condition
+~~~
 
-复习队列第一阶段只需清楚表达任务、原因、动作和再次验证结果，不承诺成熟 FSRS 或复杂调度 Dashboard。
+Allocation：
 
-## 7. 产品对象
+- SELECT；
+- SWITCH；
+- DEFER；
+- STOP。
 
-| 产品语言 | 技术对象 | 产品职责 |
-| --- | --- | --- |
-| 学习资料 | `Document` | 用户导入的来源，是学习路径和本地数据的入口 |
-| 学习单元 | `LearningUnit` | 有明确边界、顺序和来源的理解与训练范围 |
-| 训练题 | `Question` | 用主动回忆或应用检验当前学习单元 |
-| 作答记录 | `AnswerAttempt` | 保存一次真实作答及其反馈结果 |
-| 薄弱点 | `WeaknessItem` | 保存需要修复的知识缺口、原因和来源 |
-| 复习任务 | `ReviewTask` | 把薄弱点转化为可执行动作；当前只支持回看学习单元与后续最小再次验证，不代表成熟调度器 |
+Intervention：
 
-技术对象不直接决定用户语言。字段和数据结构由技术设计与 API 契约定义，不在本 PRD 中展开。
+- BUILD；
+- DIAGNOSE；
+- VERIFY；
+- MAINTAIN。
 
-## 8. 学习单元策略
+## 12. User Journey E — I am stuck
 
-- `LearningUnit` 是内部技术对象；
-- “学习单元”是当前用户可见主术语；
-- “知识页”是未来内容展示形态；
-- 当前一个 `LearningUnit` 约等于一个未来知识页的内容边界；
-- 本 PRD 不提出 schema 修改，也不要求立即修改所有 UI 命名。
+当用户失败时，产品不能自动生成永久 weakness label。
 
-学习单元近期应优先变得可读，而不是通过改名制造能力升级。通用编辑、页面历史、双向链接和跨资料融合属于长期 Wiki 愿景，不是当前能力。
+优先检查：
 
-## 9. Current / Near-Term / Future / Non-Goal
+1. 失败是否有明确可观察 attribution；
+2. 如果 attribution 不明确，不同解释是否会导致不同 Action；
+3. 若不会 → 直接选共享的低风险学习动作；
+4. 若会 → 做最小 targeted probe；
+5. 若相同 intervention 连续不产生预期 Evidence → 重新检查 prerequisite、Objective 粒度、task validity、difficulty 或 intervention hypothesis。
 
-### 9.1 Current
+Repeated non-response 必须质疑系统假设，而不只是把用户判得“更弱”。
 
-Current 只以 `origin/main` 和公开发布事实为依据，具体状态见 Current Product Scope。当前包括：
+## 13. User Journey F — Formal Verification
 
-- Windows 本地 Desktop、单用户、无账号、无云同步；
-- 单资料 PDF、DOCX、Markdown、PPTX 导入；
-- LearningUnit 学习地图和来源追溯；
-- 判断、单选、多选、短答/概念理解、应用迁移、依据追溯等多题型训练；
-- Question、AnswerAttempt、WeaknessItem 主链；
-- OpenAI-compatible LLM 路径和规则 fallback；
-- 本地设置、基础复习队列和薄弱点详情。
+Formal Verification 是显式、更严格的产品动作。
 
-基础复习队列不等于可执行复习闭环。FSRS、ReviewCard、ReviewLog 和未合并 Question Quality 实现都不是 Current。
+要求：
 
-### 9.2 Near-Term
+- 与 Objective claim 对齐；
+- 尽量独立；
+- 对需要 novelty 的 construct 使用新任务；
+- Stable 必须包含 meaningful delayed evidence；
+- Transfer Verified 必须预先定义 transfer condition；
+- 允许系统 abstain / 保持 Unknown；
+- 不因一次 success 或一个 scalar score 永久写死 learner state。
 
-Near-Term 只包括：
+## 14. Learning Actions
 
-- P0：复习任务可执行；
-- P0：复习后再次验证；
-- P1：学习单元可读；
-- P1：无 Key 基础模式产品化。
+产品可以使用的具体 Learning Action 包括但不限于：
 
-只允许加入直接服务这四项的必要 UX 修复，不新增产品大方向。
+- Read / Observe；
+- Short Explanation；
+- Worked Example；
+- Retrieval；
+- Discrimination；
+- Procedure Practice；
+- Problem Solving；
+- Production；
+- Error Diagnosis；
+- Review / Recheck；
+- Formal Verification；
+- External Learning；
+- Switch Objective；
+- Stop / Defer。
 
-### 9.3 Future
+这些是可实现动作，不是 learner-state taxonomy。
 
-- 由学习单元逐步形成的长期个人学习 Wiki；
-- 用户控制下的少量明确资料学习项目；
-- 可追溯的学习历史、复习记录和掌握变化；
-- 更可靠、可解释且经过验证的复习调度；
-- 可替换、可关闭并经过用户价值验证的 AI 增强能力。
+Question 不是顶层产品目标；它可以服务 BUILD、DIAGNOSE、VERIFY 或 MAINTAIN。
 
-Future 不代表确定版本、日期或交付承诺。
+## 15. Evidence UX
 
-### 9.4 Non-Goal
+用户应看到足够解释决策的信息，但不需要看到内部所有 schema。
 
-- 通用 RAG Chat 或 PDF Chat；
-- 把向量数据库作为当前必需能力；
-- 完整知识图谱或通用 Wiki 编辑器；
-- 云端多人协作、团队知识库、账号与同步；
-- 通用 Agent 平台或项目管理工具。
+推荐展示模式：
 
-在核心闭环完成前，新题型、更多 LLM provider、OCR、跨文档自动融合、复杂 FSRS 和通用 AI 聊天同样不自动进入 Near-Term。
+> **当前支持的 Claim**  
+> 近期两个新例中均能无提示完成，但还没有延迟验证。
+>
+> **为什么推荐这个动作**  
+> 当前最重要的未知会决定是继续前进还是补 prerequisite。
+>
+> **下一步**  
+> 做一个约 2 分钟的区分任务。
 
-## 10. Near-Term 产品需求
+不推荐：
 
-### 10.1 P0：复习任务可执行
+> 掌握度 73%。
 
-- **用户问题：** `WeaknessItem` 已产生，但队列大多停留在展示，用户不知道如何修复。
-- **产品目标：** 每个复习条目都给出明确、可执行且结果可感知的下一步。
-- **产品行为：** 至少支持回看对应学习单元、重新练习、纠正误区和标记暂不处理。
-- **验收标准：** 用户能从条目进入正确资料和学习单元；所选动作真实发生；返回后能识别已执行动作及后续验证入口。
-- **非目标：** 本项不定义 API、数据表、状态枚举、调度算法或 FSRS 参数。
+关键 UX 语义：
 
-`origin/main` 当前最小切片只实现“回看对应学习单元”：任务开始后进入该单元的理解内容，用户确认完成回看后进入“等待再次验证”。回看完成不解释为掌握；重练、纠正误区或暂不处理仍按后续独立切片验收。
+- Unknown ≠ Failed；
+- Contested ≠ Incapable；
+- hinted success ≠ independent success；
+- skip ≠ incorrect；
+- user override ≠ learning failure。
 
-### 10.2 P0：复习后再次验证
+## 16. Exam Mode
 
-- **用户问题：** 完成回看或重练后，产品无法说明薄弱点是否真正改善。
-- **产品目标：** 用相关训练结果验证复习效果，而不是由用户点击“完成”即声称掌握。
-- **产品行为：** 复习后引导相关训练，并能表达“仍未掌握”“有所改善”“已经掌握”。
-- **验收标准：** 验证与正确的薄弱点和学习单元关联；状态来自真实作答；用户能理解变化依据。
-- **非目标：** 本项不决定掌握算法、分数阈值、状态机或间隔调度。
+Exam Mode 优化截止日期前的目标考试表现。
 
-当前 E2 PR candidate 采用最小语义：只允许 `awaiting_validation` 任务重新回答其精确关联的原始 Question，并保存新的 AnswerAttempt。正确进入 `validated`，只表达“本轮验证通过”；错误、部分正确或无法明确判定均回到 `pending`，开始下一轮复习。请求状态更新必须与新 AnswerAttempt 同事务，并保留每轮验证追溯；本切片不生成新题、不调用 LLM、不引入掌握算法或间隔调度。
+Policy 更重视：
 
-### 10.3 P1：学习单元可读
+- syllabus / exam blueprint；
+- expected score contribution；
+- deadline；
+- exam task format；
+- current learnability；
+- score return per unit time。
 
-- **用户问题：** 当前摘要、要点和片段不足以稳定建立训练前理解。
-- **产品目标：** 学习单元清楚回答讲什么、为什么需要学习、应该掌握什么、原始依据在哪里、何时适合开始训练。
-- **产品行为：** 在理解阶段展示摘要、目标、核心概念和原文范围，并由用户主动开始训练。
-- **验收标准：** 用户无需猜测即可说明本单元目标；来源可追溯；训练前不泄露当前题目答案。
-- **非目标：** 本项不要求完整 WikiPage、通用编辑器、跨资料链接或 schema 重命名。
+允许：
 
-### 10.4 P1：无 Key 基础模式产品化
+- 理性跳过低收益深度内容；
+- narrower sufficiency criterion；
+- 更强 opportunity-cost 考虑。
 
-- **用户问题：** 现有 Desktop 默认体验容易让用户误以为没有 API Key 就不能使用。
-- **产品目标：** 无 Key 用户仍能获得从导入到基础训练的本地学习价值。
-- **产品行为：** 允许导入支持资料、查看规则生成的学习结构、进行基础训练，并清楚标注哪些功能是 AI 增强。
-- **验收标准：** 用户可以跳过 AI 配置进入资料中心；基础流程不伪装成 AI 能力；后续仍可主动配置模型。
-- **非目标：** 本项不增加 provider、不修改 LLM 算法，也不承诺规则内容达到 AI 增强质量。
+但不能：
 
-## 11. 用户故事
+- 将“当前够考试用”改写成长期 Stable；
+- 删除失败 Evidence；
+- 把熟题正确自动当 transfer。
 
-| Scope | As a | I want | So that | Acceptance Criteria |
-| --- | --- | --- | --- | --- |
-| Current | 首次启动的用户 | 看见清楚的产品说明和主要入口 | 我知道知返不是聊天或摘要工具 | 说明本地主动学习定位；主入口指向资料；不要求理解技术术语 |
-| Near-Term | 无 API Key 用户 | 跳过 AI 配置并使用基础模式 | 我仍能开始学习 | 能进入资料中心、导入资料、查看规则结构并进行基础训练 |
-| Current | 导入资料的用户 | 上传一份支持的文件并看到明确状态 | 我知道是否可以开始学习 | 成功显示资料和可用入口；失败说明格式、文本或解析问题 |
-| Near-Term | 理解单元的用户 | 在训练前看到清晰的摘要、目标、概念和来源 | 我建立必要上下文 | 内容可读、来源可追溯、不展示当前题目答案 |
-| Near-Term | 准备训练的用户 | 主动从理解阶段进入训练阶段 | 我明确知道训练已经开始 | 阶段切换清楚；训练交互不提前泄题 |
-| Current | 答错的用户 | 查看遗漏、原因和原文依据 | 我知道错在哪里 | 反馈区分错误或部分正确，并提供可读来源 |
-| Current | 点击“我不会”的用户 | 把本题标记为未掌握 | 我可以诚实跳过并稍后处理 | 形成或更新薄弱点，不把跳过描述为普通答错 |
-| Current | 产生薄弱点的用户 | 在复习队列看到可追溯条目 | 我不会丢失知识缺口 | 条目关联正确资料、学习单元、原因和来源 |
-| Near-Term | 执行复习的用户 | 选择回看、重练、纠正误区或暂不处理 | 我能采取明确行动 | 动作真实进入对应内容或流程，并保留后续验证入口 |
-| Near-Term | 完成复习的用户 | 通过相关训练再次验证 | 我知道是否改善 | 能表达仍未掌握、有所改善或已经掌握，且依据真实作答 |
-| Current / Near-Term | 完成学习单元的用户 | 明确结束本轮并选择下一步 | 我不会被错误跳转打断 | 最后一题显示完成语义；可返回地图、继续下一单元或查看薄弱点 |
-| Future | 完成整份资料的用户 | 看到真实结果和下一步选择 | 我能决定继续、复习或结束 | 只使用真实学习记录，不编造掌握分；提供进入复习的清楚入口；当前不排期，且不属于四项 Near-Term 需求 |
-| Near-Term | 返回应用的用户 | 直接看到待处理复习任务 | 我可以持续修复薄弱点 | 展示原因、动作和最近验证结果，不把已改善条目当作同样优先级 |
+## 17. Mastery Mode
 
-## 12. 成功指标
+Mastery Mode 优化长期理解、保持、迁移和未来重建能力。
 
-当前没有完整 telemetry。先固定指标定义，可使用本地统计、测试数据和人工可用性测试验证；真实目标值在外部测试后制定，不在本 PRD 中编造数字。
+Policy 更重视：
 
-| 指标 | 定义 | 当前可用验证方式 |
-| --- | --- | --- |
-| Activation | 用户成功导入资料并进入第一个学习单元 | 本地记录、测试样本、人工流程测试 |
-| Time to First Value | 从启动到首次看到有效学习结构的时间 | 计时可用性测试 |
-| Learning Start Rate | 成功导入后开始一个学习单元的比例 | 本地统计或测试数据 |
-| Learning Session Completion | 进入学习会话后完成理解和所选学习动作的比例 | 本地统计或人工可用性测试 |
-| Practice Session Completion | 开始一轮训练后完成本轮的比例 | 作答记录与完成事件 |
-| Weakness Action Rate | 产生薄弱点后执行复习动作的比例 | 复习动作记录或测试数据 |
-| Review Task Completion | 开始复习任务后完成所选动作的比例 | 本地统计或人工流程测试 |
-| Return to Review | 用户后续是否回来处理待复习任务 | 本地时间记录与人工回访 |
-| Second Attempt Improvement | 同一知识点再次作答相较上次是否改善 | 可关联的多次作答记录与抽样审查 |
+- core conceptual structure；
+- prerequisite leverage；
+- delayed retrieval；
+- future reuse；
+- broader application / transfer；
+- maintenance over longer horizon。
 
-指标默认不得上传原文、作答正文、API Key 或可识别私人资料。
+Mastery 不等于永不遗忘细节；长期目标更关心结构、独立使用和遗忘后的快速恢复。
 
-## 13. 产品风险
+## 18. External Learning and Minimum Data
 
-| 风险 | 产品影响 | 缓解方向 |
-| --- | --- | --- |
-| 学习单元内容不够可读 | 用户看见结构但无法建立理解，首次价值失败 | 用真实资料验证摘要、目标、概念和来源是否足够 |
-| 学习工作台退化成纯答题页 | 产品缺少理解阶段，只剩刷题 | 保持两阶段学习会话和用户主动开始训练 |
-| 复习队列停留在薄弱点列表 | 核心循环停在“看见错误” | 优先补真实动作、结果和后续验证 |
-| AI 配置阻塞无 Key 用户 | 基础规则能力无法形成产品价值 | 提供清楚的基础模式入口和能力说明 |
-| 产品范围重新被技术方向拉散 | RAG、题型、provider 或图谱挤占闭环 | 新方向必须单独证明改善核心循环 |
-| Wiki 概念造成能力误解 | 用户期待编辑、链接和跨资料融合 | 当前坚持“学习单元”主术语，Wiki 只作长期愿景 |
-| 复习动作缺少再次验证 | 点击完成被错误等同于掌握 | 状态变化必须关联相关训练和真实结果 |
+知返默认不需要持续监控用户的全部学习过程。
 
-## 14. 开放产品问题
+优先级：
 
-以下问题不阻碍 canonical 文档建立，但需要后续产品设计；本 PRD 不提前作技术实现决定：
+~~~text
+可信外部结果
+> 用户主动导入 artifact / outcome
+> 本地分析的 task evidence
+> 选择性导入内容
+> 被动 telemetry
+> 持续全局监控
+~~~
 
-1. 复习任务第一版需要哪些状态？
-2. “纠正误区”与“重学概念”是否使用不同交互？
-3. 理解阶段与训练阶段使用同一路由还是子路由？
-4. 资料完成后如何引导进入复习？
-5. 少量多资料学习项目何时进入范围？
+默认不使用：
+
+- 持续摄像；
+- 全局键盘监听；
+- 全部窗口监控；
+- 完整浏览历史；
+- 无限制吸收所有 AI 对话。
+
+Minimum Evidence 同时意味着 Minimum Data。
+
+## 19. AI Strategy
+
+用户不应该因为没有 API Key 而失去基础学习闭环。
+
+AI 的产品作用：
+
+- 资料语义编译；
+- Objective / prerequisite candidates；
+- domain-realized probe / variant；
+- explanation；
+- rubric；
+- constrained open-response evaluation；
+- misconception hypotheses。
+
+运行时 Evidence 和 Policy 主干必须可以通过确定性逻辑重放和测试。
+
+## 20. Information Architecture
+
+Learning Model v1 冻结**不等于当前 UI 路由立即重做**。
+
+当前资料中心、学习地图、学习工作台、复习队列和设置仍属于 Current implementation surface，具体事实见 Current Product Scope。
+
+下一 IA 设计必须服务六个用户旅程：
+
+- Goal；
+- Material；
+- External Learning Sync；
+- What should I do now；
+- Stuck / Repair；
+- Formal Verification。
+
+在完成代码架构审计前，本 PRD 不锁定新页面数量、路由或导航结构。
+
+## 21. Next Validation Scope
+
+下一阶段不以“增加最多功能”为目标，而验证 Learning Model v1 是否能改善真实学习决策。
+
+在架构审计后，优先寻找**最小可实现切片**，至少覆盖以下能力中的必要子集：
+
+1. Goal / Mode 的最小表达；
+2. Objective 与现有 LearningUnit / Question 的可追溯映射；
+3. Evidence Ledger 最小语义；
+4. Warranted Claim 的可解释投影；
+5. deterministic Next Action；
+6. MES 的 0/1/2-probe stopping experiment；
+7. Formal Verification 与普通 practice 分离；
+8. Action / Decision reason 可追溯。
+
+候选公开版本可能是 v0.2-alpha，但版本号和发布范围**尚未在本 PRD 锁定**。
+
+## 22. Success Metrics
+
+学习有效性优先于 engagement。
+
+### Primary learning metrics
+
+- delayed novel-item performance；
+- false mastery；
+- false remediation；
+- learning gain per study minute；
+- time to criterion；
+- Formal Verification success / later retention；
+- decision-quality errors。
+
+### Product burden / sustainability
+
+- assessment burden；
+- abandonment；
+- override / skip rate with reason；
+- user-perceived recommendation usefulness；
+- return to study / review。
+
+### Guardrail only
+
+以下不能单独证明学习效果：
+
+- DAU；
+- session duration；
+- question count；
+- streak；
+- completion rate。
+
+## 23. V1 Product Experiments
+
+优先实验：
+
+1. MES vs no-sync vs fixed quiz；
+2. decision-stopping vs fixed item count；
+3. natural external Evidence reuse vs repeated assessment；
+4. passive Activity updating competence vs context-only；
+5. one diagnostic probe vs several shallow items；
+6. generic vs domain-realized probe；
+7. lightweight decision criterion vs Formal Verification criterion；
+8. information-only probe vs information + learning-value probe；
+9. policy recommendation vs user override outcome；
+10. repeated intervention non-response handling。
+
+实验结果必须落到 learning outcome 和 burden，而不只看点击率。
+
+## 24. Evidence Labels for Product Decisions
+
+后续设计文档、Issue 或 PR 中的重要学习模型规则应尽量标明：
+
+- **Research-backed**
+- **Domain-dependent**
+- **Engineering heuristic**
+- **Zhifan empirical**
+
+不能把产品 heuristic 写成学习科学定律，也不能因为单个用户一次主观反馈就升级为普适规则。
+
+## 25. Non-Goals for the next validation cycle
+
+- global mastery score；
+- general intelligence / learning-style profile；
+- universal critical-thinking score；
+- DKT / RL / bandit-first architecture；
+- calibrated IRT/CAT without a reusable calibrated item bank；
+- complete automatic knowledge graph；
+- full student surveillance telemetry；
+- generic AI chat as product center；
+- large-scale cloud/team/account complexity；
+- feature expansion unrelated to decision quality.
+
+## 26. Open Questions
+
+以下明确不在 Design Freeze 内：
+
+1. exact Objective granularity；
+2. six Construct families 是否最终增删；
+3. exact probe budget；
+4. spacing algorithm；
+5. verification threshold；
+6. Exam / Mastery heuristic ordering；
+7. best IA / page structure；
+8. which current objects should be migrated or retained；
+9. when statistical learner models beat deterministic baselines；
+10. which Policy feedback signals predict later learning outcomes。
+
+这些问题应通过代码审计、真实使用和实验逐步回答，而不是继续在 PRD 中制造伪精确。
