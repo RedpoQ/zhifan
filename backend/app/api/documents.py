@@ -849,7 +849,7 @@ def get_next_practice_question(learning_unit_id: str) -> NextPracticeQuestionRes
             FROM answer_attempts a
             INNER JOIN questions q ON q.id = a.question_id
             WHERE q.learning_unit_id = ?
-            ORDER BY a.created_at DESC, a.id DESC;
+            ORDER BY a.created_at DESC, a.rowid DESC;
             """,
             (learning_unit_id,),
         ).fetchall()

@@ -4,7 +4,7 @@ import json
 import pytest
 
 from app.services import answer_service
-from app.storage import database, init_database
+from app.storage import database, init_database, list_answer_attempts
 from tests.test_review_validation import _api_database, _seed_awaiting_task, _seed_unanswered_question, client
 
 
@@ -15,6 +15,67 @@ def _row(table, row_id):
 
 def _context(attempt_id):
     return json.loads(_row('answer_attempts', attempt_id)['observation_context_json'])
+
+
+@pytest.mark.parametrize(
+    'submissions, expected_results, expected_kinds, expected_reasons',
+    [
+        (
+            [{'answer': '完全错误'}, {'action': 'skip'}],
+            ['wrong', 'unknown'], ['performance', 'skip'],
+            ['retry_wrong', 'retry_unobserved'],
+        ),
+        (
+            [{'action': 'skip'}, {'answer': '真实流程概念包含完整定义和适用条件'}],
+            ['unknown', 'correct'], ['skip', 'performance'],
+            ['retry_unobserved', 'completed_review'],
+        ),
+    ],
+    ids=['wrong-then-skip', 'skip-then-correct'],
+)
+def test_same_second_latest_observation_uses_submission_order(
+    submissions, expected_results, expected_kinds, expected_reasons, monkeypatch,
+):
+    _, question = _seed_unanswered_question(suffix='same-second')
+    unit = _row('questions', question)['learning_unit_id']
+    timestamp = '2026-10-05T00:00:00+00:00'
+    # Make UUID-style lexical ordering disagree with actual submission order.
+    attempt_ids = ['attempt-ffffffffffff', 'attempt-000000000000']
+    pending_ids = iter(attempt_ids)
+    original_submit = answer_service.submit_answer_in_connection
+
+    def submit_at_fixed_time(*args, **kwargs):
+        return original_submit(
+            *args, **kwargs, timestamp=timestamp, attempt_id=next(pending_ids),
+        )
+
+    monkeypatch.setattr(answer_service, 'submit_answer_in_connection', submit_at_fixed_time)
+    for index, body in enumerate(submissions):
+        response = client.post(f'/api/questions/{question}/answer', json=body)
+        assert response.status_code == 200
+        submitted = response.json()
+        assert submitted['attemptId'] == attempt_ids[index]
+        assert submitted['result'] == expected_results[index]
+        assert submitted['observation']['observationKind'] == expected_kinds[index]
+        selected = client.get(f'/api/learning-units/{unit}/practice/next')
+        assert selected.status_code == 200
+        assert selected.json()['question']['id'] == question
+        assert selected.json()['selectionReason'] == expected_reasons[index]
+        assert selected.json()['answeredCount'] == 1
+
+    db_path = database.get_default_database_path()
+    with database.get_connection(db_path) as conn:
+        attempts = [dict(row) for row in list_answer_attempts(conn, question)]
+    assert [row['id'] for row in attempts] == attempt_ids[::-1]
+    assert [row['created_at'] for row in attempts] == [timestamp, timestamp]
+    assert attempts[0]['result'] == expected_results[-1]
+    assert json.loads(attempts[0]['observation_context_json'])['observationKind'] == expected_kinds[-1]
+
+    # Reinitializing and reconnecting must retain the facts and their ordering.
+    init_database(db_path)
+    with database.get_connection(db_path) as conn:
+        assert [dict(row) for row in list_answer_attempts(conn, question)] == attempts
+    assert client.get(f'/api/learning-units/{unit}/practice/next').json()['selectionReason'] == expected_reasons[-1]
 
 
 @pytest.mark.parametrize('answer', ['', '  \n\t', None])
