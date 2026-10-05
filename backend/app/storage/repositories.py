@@ -330,11 +330,12 @@ def insert_answer_attempt(
 
 
 def list_answer_attempts(conn: sqlite3.Connection, question_id: str) -> list[sqlite3.Row]:
+    """Newest first; append-only rowid breaks timestamp ties by insertion order."""
     rows = conn.execute(
         """
         SELECT * FROM answer_attempts
         WHERE question_id = ?
-        ORDER BY created_at DESC, id DESC;
+        ORDER BY created_at DESC, rowid DESC;
         """,
         (question_id,),
     ).fetchall()
