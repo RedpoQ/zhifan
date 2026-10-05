@@ -72,9 +72,19 @@ Linux: clone → develop → test → commit/push
 Windows: release validation
 ```
 
-The Linux environment owns day-to-day implementation and test execution. The
-Windows environment validates the Desktop, MSVC, Tauri Windows, and portable
-artifact path after the development changes are pushed.
+Omarchy owns the authoritative development checkout, implementation, normal
+build/test execution, and repository Agent configuration. Windows provides Codex
+Desktop/general interaction and Windows-specific verification when needed; it
+does not maintain a persistent Zhifan development checkout or require checkout
+synchronization with Omarchy. Windows verification uses the relevant task's source
+or artifacts.
+
+The canonical backend development environment is `backend/.venv`, using the exact
+version in `backend/.python-version`. Setup is in
+[`backend/README.md`](../backend/README.md#linux-development-environment); tests use
+`bash scripts/backend-python.sh -m pytest` as defined in
+[`TEST_GATE.md`](TEST_GATE.md#canonical-backend-interpreter). The dated Linux
+baseline above is historical validation provenance, not current test evidence.
 
 ## Scope and Non-Claims
 

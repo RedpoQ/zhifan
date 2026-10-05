@@ -90,7 +90,7 @@ General rules:
 Use the workflow in `docs/DEVELOPMENT_LOOP.md`.
 
 - Low-risk changes may use self-review plus relevant validation.
-- Normal code changes require an independent review before merge.
+- For normal code changes, use the review triggers in `docs/DEVELOPMENT_LOOP.md`; do not require a separate Reviewer for every local fix.
 - High-risk changes require an independent review of the latest relevant diff plus the broader validation required by `docs/TEST_GATE.md`.
 - Merge is blocked by unresolved correctness, safety, data-loss, security, contract, or release findings. Advisory style or cleanup suggestions do not block by themselves.
 

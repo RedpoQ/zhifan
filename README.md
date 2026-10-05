@@ -43,6 +43,21 @@ Windows Desktop 是当前主要产品交付形态；资料和学习数据默认�
 - [Current Product Scope](docs/CURRENT_PRODUCT_SCOPE.md)：当前代码能力、发布边界与已知缺口
 - [Development Environment](docs/DEVELOPMENT_ENVIRONMENT.md)：当前开发环境分工、工具链与仓库工作流
 
+## 仓库导航
+
+| 区域 | 职责／实现入口 |
+| --- | --- |
+| `backend/app/api/` | 本地 HTTP 接口；入口为 `backend/app/api/router.py` |
+| `backend/app/services/` | 资料入库、学习单元、题目、作答与复习编排 |
+| `backend/app/storage/` | SQLite 连接、schema 与 repository：`database.py`、`schema.sql`、`repositories.py` |
+| `frontend/src/` | React 页面与组件；业务 HTTP client 为 `lib/api.ts` |
+| `frontend/src-tauri/` | Desktop 壳与后端进程生命周期 |
+| `scripts/` | 开发与打包工具 |
+| `docs/` | 产品、契约与开发门禁文档 |
+
+以上入口已按当前仓库路径核对。接口边界见 [API Contract](docs/API_CONTRACT.md)，
+产品意图与实现事实按上方 canonical 文档的各自职责读取。
+
 ## 快速开始
 
 当前开发环境分工、工具链和验证流程见 [Development Environment](docs/DEVELOPMENT_ENVIRONMENT.md)。

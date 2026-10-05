@@ -49,18 +49,38 @@ No application build is required unless the documentation change also modifies g
 
 Trigger: backend application code, backend tests, persistence logic, API contracts, or backend dependency metadata changed.
 
-Start with the narrowest relevant test selection, for example:
+### Canonical backend interpreter
 
-```powershell
-cd backend
-python -m pytest tests/<relevant-test-file>.py
+The canonical development environment is `backend/.venv`, created with the exact
+Python version in `backend/.python-version`. Setup is defined in
+[`backend/README.md`](../backend/README.md#linux-development-environment).
+The project uses standard Python venv and its existing `pyproject.toml` dev extra;
+there is no project uv/mise environment or dependency lockfile.
+
+From the repository root on Linux, use:
+
+```bash
+bash scripts/backend-python.sh -m pytest tests/<relevant-test-file>.py
 ```
+
+This entrypoint locates `backend/.venv/bin/python` relative to the script, checks
+its version against `backend/.python-version`, reports `sys.executable` and the
+Python version, then runs from `backend`. It does not depend on the caller's cwd,
+activation, PATH Python, or `ZHIFAN_BACKEND_PYTHON`. Missing environment, version
+mismatch, or missing dependencies means `BLOCKED`; verification never installs
+packages or falls back to a temporary/system interpreter.
+
+For Windows-specific verification, use `backend/.venv/Scripts/python.exe` and
+report its executable/version against the same pin. That platform's environment
+setup and execution need their own verification.
+
+Start with the narrowest relevant test selection.
 
 Run the full backend suite when the change affects shared application behavior, persistence, migrations/upgrades, core learning-state transitions, shared API contracts, or multiple backend areas:
 
-```powershell
-cd backend
-python -m pytest
+```bash
+# From the repository root:
+bash scripts/backend-python.sh -m pytest
 ```
 
 Blocking conditions include confirmed regressions in persisted-data integrity, API contract behavior, source traceability, or the learning loop objects affected by the change.
@@ -151,11 +171,11 @@ Trigger: version/release metadata changes or a release candidate is being declar
 
 At minimum, run the complete relevant component checks:
 
-```powershell
-cd backend
-python -m pytest
+Run the full backend suite through the canonical entrypoint above. Then, from the
+repository root:
 
-cd ../frontend
+```powershell
+cd frontend
 npm test
 npm run lint
 npm run build

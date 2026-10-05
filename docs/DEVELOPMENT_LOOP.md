@@ -121,7 +121,11 @@ Examples: ordinary frontend/backend bug fixes, localized feature work, non-destr
 Required:
 
 - relevant targeted tests and affected regression;
-- one independent review before merge.
+- main-agent self-review is normally sufficient for an ordinary local bug fix;
+- independent review is required when the change affects a shared contract,
+  schema, authentication, concurrency, a large behavioral surface, merge-critical
+  correctness, or leaves high uncertainty. Reviewers are not a fixed step for
+  every task.
 
 If fixes are made after review, re-review the changed/fixed area and any newly affected code. A completely new reviewer is not required unless independence would otherwise be compromised.
 

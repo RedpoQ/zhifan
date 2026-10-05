@@ -29,9 +29,34 @@ acceptance, and final merge readiness. Preserve AGENTS.md and its canonical rule
 5. Root integrates, verifies actual commands/results, resolves findings and makes the
    final decision. Worker owns relevant tests; avoid fixed agent pipelines.
 
-Typical flow: Root -> Worker -> Root. Needed discovery returns to Root before
-implementation. Material-risk work adds Reviewer after Root integration, then Root
-accepts.
+Needed discovery returns to Root before implementation. Material-risk work adds
+Reviewer after Root integration, then Root accepts. Ordinary local bug fixes
+normally use Root self-review and relevant tests; use the canonical review triggers
+in `docs/DEVELOPMENT_LOOP.md`.
+
+## Fresh Reviewer context
+
+When a Reviewer is warranted, use `fork_turns="none"` with the named `reviewer`
+role. Explicitly request `model="gpt-6.1-sol"` and `reasoning_effort="medium"` when
+the native spawn API exposes them. Do not use `fork_turns="all"` by default: it
+inherits the implementation conversation and can inherit Root's high effort.
+
+Send a compact assignment containing only:
+
+`TASK`, `EXPECTED_BEHAVIOR`, `RELEVANT_INVARIANTS`, `FILES_CHANGED / DIFF`,
+`TEST_EVIDENCE`, and `KNOWN_UNVERIFIED`.
+
+Identify the repository and exact base/HEAD or working diff. Give paths and test
+results, not Root's implementation reasoning. The Reviewer independently reads
+changed files, relevant contracts, and necessary repository docs; fresh context
+must not remove access to the repository or diff. No separate packet file is
+required.
+
+Use high only when the task explicitly justifies it and the current platform
+supports that override. Inspect actual child model/effort metadata; if platform
+routing overrides the requested effort, report it rather than changing global
+agent defaults or adding a workaround. The role file remains the default Sol
+medium configuration.
 
 Explorer and Reviewer must not modify files or mutate external services. Reviewer
 reports findings only: no fixes, commits or pushes. Read-only intent is not enforced
