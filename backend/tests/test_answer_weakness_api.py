@@ -143,14 +143,14 @@ def test_answer_wrong_creates_weakness() -> None:
     assert body["missingPoints"]
 
 
-def test_answer_empty_records_unknown_attempt() -> None:
+def test_answer_empty_is_rejected() -> None:
     _, q_id = _seed_full("doc-ans-empty")
     response = client.post(
         f"/api/questions/{q_id}/answer",
         json={"answer": ""},
     )
-    assert response.status_code == 200
-    assert response.json()["result"] == "unknown"
+    assert response.status_code == 422
+    assert response.json()["detail"]["code"] == "INVALID_OBSERVATION_SUBMISSION"
 
 
 def test_answer_nonexistent_question() -> None:

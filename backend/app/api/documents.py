@@ -4,13 +4,13 @@ import json
 import os
 import uuid
 from pathlib import Path
-from typing import Any
+from typing import Any, Literal
 
 from fastapi import APIRouter, Form, HTTPException, UploadFile
 from pydantic import BaseModel, Field
 
 from app.services import document_processor, get_parser
-from app.services.answer_service import submit_answer
+from app.services.answer_service import submit_answer, InvalidObservationSubmission
 from app.services.learning_unit_service import (
     generate_learning_units_for_document,
     save_learning_units,
@@ -870,7 +870,8 @@ def get_next_practice_question(learning_unit_id: str) -> NextPracticeQuestionRes
             latest = latest_attempts.get(row["id"])
             if latest is not None and latest["result"] in ("wrong", "partial", "unknown"):
                 selected = row
-                reason = "retry_wrong"
+                context = json.loads(latest["observation_context_json"] or "{}")
+                reason = "retry_wrong" if context.get("observationKind") == "performance" and latest["result"] in {"wrong", "partial"} else "retry_unobserved"
                 break
 
     if selected is None and question_rows:
@@ -895,11 +896,13 @@ def get_next_practice_question(learning_unit_id: str) -> NextPracticeQuestionRes
 
 
 class AnswerRequest(BaseModel):
+    action: Literal["answer", "skip"] = "answer"
     answer: str | None = None
     answerPayload: dict[str, Any] | None = None
 
 
 class AnswerResponse(BaseModel):
+    observation: dict[str, Any]
     attemptId: str
     result: str
     missingPoints: list[str]
@@ -922,7 +925,10 @@ def answer_question(question_id: str, body: AnswerRequest) -> AnswerResponse:
             answer_text,
             db_path=db_path,
             answer_payload=answer_payload,
+            action=body.action,
         )
+    except InvalidObservationSubmission as exc:
+        raise HTTPException(status_code=422, detail={"code": "INVALID_OBSERVATION_SUBMISSION", "message": str(exc)}) from exc
     except LearnerTextContractError as exc:
         raise HTTPException(
             status_code=409,
@@ -953,7 +959,8 @@ def answer_question(question_id: str, body: AnswerRequest) -> AnswerResponse:
         missingPoints=result.missing_points,
         errorReason=result.error_reason,
         weaknessItemId=result.weakness_item_id,
-        evaluation=result.evaluation,
+        evaluation={key: value for key, value in result.evaluation.items() if key in {"interactionMode", "matchRatio"}},
+        observation=result.observation,
         explanation=question["explanation"] or "",
         sourceRefs=_question_source_refs(question),
     )

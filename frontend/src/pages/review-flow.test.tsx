@@ -718,6 +718,22 @@ describe('ReviewTask learning-unit view', () => {
 })
 
 describe('ReviewTask validation view', () => {
+  it('shows an unknown validation as unobserved without claiming failure', async () => {
+    const user = userEvent.setup()
+    vi.mocked(api.getReviewTask).mockResolvedValue(task('awaiting_validation'))
+    vi.mocked(api.submitReviewValidation).mockResolvedValue({
+      reviewTaskId: 'review-1', attemptId: 'unknown-attempt', result: 'unknown',
+      missingPoints: [], errorReason: '', taskStatus: 'awaiting_validation',
+      validationCount: 1, validatedAt: '2026-07-21T00:03:00Z', replayed: false,
+    })
+    renderReviewWorkbench()
+    await user.type(await screen.findByRole('textbox', { name: '验证答案' }), '无法判定的提交')
+    await user.click(screen.getByRole('button', { name: '提交本轮验证' }))
+    expect(await screen.findByText('本次未产生可判定结果')).toBeInTheDocument()
+    expect(screen.queryByText('仍需复习')).not.toBeInTheDocument()
+    expect(screen.queryByText(/任务已回到待复习/)).not.toBeInTheDocument()
+  })
+
   it('loads the exact safe question and persists a correct validation attempt', async () => {
     const user = userEvent.setup()
     vi.mocked(api.getReviewTask).mockResolvedValue(task('awaiting_validation'))
@@ -2056,4 +2072,43 @@ describe('Practice safe-read view', () => {
     expect(await screen.findByText('仅在提交后显示的解释')).toBeInTheDocument()
     expect(screen.getByText('本题依据')).toBeInTheDocument()
   })
+  it('records explicit skip without claiming failure or queuing a weakness', async () => {
+    const user = userEvent.setup()
+    const questions = practiceQuestions(2)
+    mockPracticeSession(questions, 0)
+    vi.mocked(api.submitAnswer).mockResolvedValue({
+      attemptId: 'skip-attempt', result: 'unknown', missingPoints: [], errorReason: '',
+      weaknessItemId: null, evaluation: {}, explanation: '', sourceRefs: [],
+      observation: {
+        observationKind: 'skip', instrumentSnapshotId: 'instrument:question-1:v1',
+        criterionApplicable: false, scorerRan: false, performanceResult: null,
+        provenance: 'answer_api', legacyReconstruction: false,
+      },
+    })
+    renderPracticeWorkbench()
+    await user.click(await screen.findByRole('button', { name: '跳过本题' }))
+    expect(api.submitAnswer).toHaveBeenCalledWith(questions[0].id, '', undefined, 'skip')
+    expect(await screen.findByText('已记录跳过本题')).toBeInTheDocument()
+    expect(screen.queryByText('已标记为未掌握')).not.toBeInTheDocument()
+    expect(screen.queryByText('系统已将该知识点加入复习队列。')).not.toBeInTheDocument()
+    expect(api.getWeaknessDetail).not.toHaveBeenCalled()
+    expect(await screen.findByRole('button', { name: '下一题' })).toBeEnabled()
+  })
+
+  it('submits free-text 我不会 as ordinary text', async () => {
+    const user = userEvent.setup()
+    const questions = practiceQuestions(2)
+    mockPracticeSession(questions, 0)
+    vi.mocked(api.submitAnswer).mockResolvedValue({
+      attemptId: 'text-attempt', result: 'wrong', missingPoints: ['缺少内容'], errorReason: '',
+      weaknessItemId: null, evaluation: {}, explanation: '', sourceRefs: [],
+    })
+    renderPracticeWorkbench()
+    await user.type(await screen.findByRole('textbox'), '我不会')
+    await user.click(screen.getByRole('button', { name: '提交答案' }))
+    expect(api.submitAnswer).toHaveBeenCalledWith(questions[0].id, '我不会', { text: '我不会' })
+    expect(await screen.findByText('结果：回答有误')).toBeInTheDocument()
+    expect(screen.queryByText('已记录跳过本题')).not.toBeInTheDocument()
+  })
+
 })

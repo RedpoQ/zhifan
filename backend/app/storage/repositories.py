@@ -605,7 +605,7 @@ def get_review_validation_attempt_by_key(
     return conn.execute(
         """
         SELECT rva.*, aa.user_answer, aa.answer_payload_json,
-               aa.missing_points_json, aa.error_reason, aa.evaluation_json,
+               aa.missing_points_json, aa.error_reason, aa.evaluation_json, aa.observation_context_json,
                q.explanation, q.source_refs_json,
                (
                  SELECT COUNT(*)

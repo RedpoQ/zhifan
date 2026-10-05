@@ -153,7 +153,7 @@ def ensure_instrument_snapshot(conn: sqlite3.Connection, question: Any) -> dict[
 
 class ObservationContext(TypedDict):
     formatVersion: int
-    observationKind: Literal["unknown", "answer_submission"]
+    observationKind: Literal["unknown", "performance", "skip", "self_report"]
     instrumentSnapshotId: str
     legacyReconstruction: bool
     scorer: dict[str, str | None]
@@ -170,11 +170,16 @@ class ObservationContext(TypedDict):
 class CapturedObservationContext(ObservationContext, total=False):
     rawSubmission: dict[str, Any]
     deliveredInstrument: dict[str, Any]
+    criterionApplicable: bool | None
+    scorerRan: bool | None
+    performanceResult: str | None
+    provenance: str
+    semanticsReconstruction: bool
 
 
 def observation_context(snapshot: dict[str, Any], *, legacy: bool, familiar: bool = False) -> CapturedObservationContext:
     return {
-        "formatVersion": 1, "observationKind": "unknown" if legacy else "answer_submission",
+        "formatVersion": 2, "observationKind": "unknown" if legacy else "performance",
         "instrumentSnapshotId": snapshot["id"], "legacyReconstruction": legacy,
         "scorer": {"identity": None if legacy else "persisted_text_match",
                    "version": None if legacy else "v1"},
@@ -183,4 +188,39 @@ def observation_context(snapshot: dict[str, Any], *, legacy: bool, familiar: boo
         "assistance": "unknown", "sourceAccess": "unknown", "answerExposure": "unknown",
         "familiarity": "same_instrument_previously_answered" if familiar and not legacy else "unknown",
         "delay": "unknown", "transfer": "unknown",
+        "criterionApplicable": None if legacy else True,
+        "scorerRan": None if legacy else True,
+        "performanceResult": None,
+        "provenance": "legacy_reconstruction" if legacy else "answer_api",
     }
+
+
+def upgrade_observation_context(context: dict[str, Any]) -> dict[str, Any]:
+    """Add semantics without guessing historical intent or changing raw facts.
+
+    0A's answer_submission also captured the UI's textual skip sentinel. Its
+    pipeline provenance therefore cannot prove a performance observation.
+    """
+    if context.get("formatVersion", 1) >= 2:
+        return context
+    return {
+        **context,
+        "formatVersion": 2,
+        "observationKind": "unknown",
+        "previousObservationKind": context.get("observationKind", "unknown"),
+        "criterionApplicable": None,
+        "scorerRan": True if context.get("observationKind") == "answer_submission" else None,
+        "performanceResult": None,
+        "provenance": "legacy_reconstruction",
+        "semanticsReconstruction": True,
+        "limitations": list(dict.fromkeys(context.get("limitations", []) + ["historical_submission_intent_unknown"])),
+    }
+
+
+def learner_observation(context: dict[str, Any]) -> dict[str, Any]:
+    """Explicit allowlist: never serialize snapshot, raw answers or criteria."""
+    context = upgrade_observation_context(context)
+    return {key: context.get(key) for key in (
+        "observationKind", "instrumentSnapshotId", "criterionApplicable",
+        "scorerRan", "performanceResult", "provenance", "legacyReconstruction",
+    )}

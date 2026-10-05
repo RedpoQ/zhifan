@@ -186,7 +186,6 @@ export function StudyWorkbenchPage() {
   const [weaknessError, setWeaknessError] = useState<string | null>(null)
   const [hasCompletedRound, setHasCompletedRound] = useState(false)
   const [showHint, setShowHint] = useState(false)
-  const [wasSkipped, setWasSkipped] = useState(false)
   const [weaknessQueued, setWeaknessQueued] = useState(false)
 
   useEffect(() => {
@@ -367,7 +366,6 @@ export function StudyWorkbenchPage() {
       setWeaknessError(null)
       setSubmitError(null)
       setShowHint(false)
-      setWasSkipped(false)
       setWeaknessQueued(false)
       if (!resolvedActiveUnitId || reviewTaskId) return
 
@@ -465,7 +463,7 @@ export function StudyWorkbenchPage() {
     return 'answering'
   }, [docError, docLoading, hasCompletedRound, isFinalQuestion, submissionResult, unitsError, unitsLoading])
 
-  async function handleSubmitAnswer(answerOverride?: string) {
+  async function handleSubmitAnswer(action?: 'skip') {
     if (!currentQuestion || submitLoading || nextQuestionInFlightRef.current || nextQuestionLoading) return
 
     const submitRequestId = submitRequestIdRef.current + 1
@@ -477,17 +475,18 @@ export function StudyWorkbenchPage() {
       && activePracticeContextRef.current.unitId === submittedUnitId
       && activePracticeContextRef.current.questionId === submittedQuestionId
     )
-    const payload = answerOverride ? undefined : answerPayload
-    const normalizedAnswer = (answerOverride ?? answerDisplay).trim()
-    if (!normalizedAnswer && !payload) return
+    const payload = action === 'skip' ? undefined : answerPayload
+    const normalizedAnswer = action === 'skip' ? '' : answerDisplay.trim()
+    if (action !== 'skip' && !normalizedAnswer && !payload) return
 
     setSubmitLoading(true)
     setSubmitError(null)
     setWeaknessError(null)
-    setWasSkipped(normalizedAnswer === '我不会')
 
     try {
-      const result = await submitAnswer(currentQuestion.id, normalizedAnswer, payload)
+      const result = action === 'skip'
+        ? await submitAnswer(currentQuestion.id, '', undefined, 'skip')
+        : await submitAnswer(currentQuestion.id, normalizedAnswer, payload)
       if (!isCurrentSubmitRequest()) return
       setSubmittedAnswer(normalizedAnswer)
       setSubmissionResult(result)
@@ -534,7 +533,6 @@ export function StudyWorkbenchPage() {
     setWeaknessError(null)
     setSubmitError(null)
     setShowHint(false)
-    setWasSkipped(false)
     setWeaknessQueued(false)
   }
 
@@ -645,6 +643,7 @@ export function StudyWorkbenchPage() {
   const answerPayload = currentQuestion ? buildAnswerPayload(answerDraft) : undefined
   const answerDisplay = currentQuestion ? buildAnswerDisplay(answerDraft) : ''
   const canSubmitAnswer = Boolean(answerDisplay.trim() || answerPayload)
+  const wasSkipped = submissionResult?.observation?.observationKind === 'skip'
 
   const feedbackNotes = buildFeedbackNotes(
     submissionResult ?? {
@@ -1088,10 +1087,10 @@ export function StudyWorkbenchPage() {
                             variant="secondary"
                             className="rounded-lg border-[#d4ddeb] px-4 py-2 text-[#434655] hover:bg-[#ededf9]"
                             disabled={submitLoading || nextQuestionLoading}
-                            onClick={() => void handleSubmitAnswer('我不会')}
+                            onClick={() => void handleSubmitAnswer('skip')}
                           >
                             <SkipForward className="mr-2 h-4 w-4" />
-                            我不会，跳过本题
+                            跳过本题
                           </Button>
                         </div>
 
@@ -1125,12 +1124,11 @@ export function StudyWorkbenchPage() {
                 >
                   <CircleAlert className={['mt-0.5 h-6 w-6 shrink-0', wasSkipped ? 'text-[#b45309]' : FEEDBACK_TONE[submissionResult.result].iconClassName].join(' ')} />
                   <div>
-                    <p className="text-[12px] font-bold">{wasSkipped ? '已标记为未掌握' : FEEDBACK_TONE[submissionResult.result].label}</p>
+                    <p className="text-[12px] font-bold">{wasSkipped ? '已记录跳过本题' : FEEDBACK_TONE[submissionResult.result].label}</p>
                     <div className="mt-1 space-y-2 text-[10px] leading-[18px] opacity-90">
                       {wasSkipped ? (
                         <>
-                          <p>系统已将该知识点加入复习队列。</p>
-                          <p>你选择了"我不会"，建议稍后根据原文重新学习。</p>
+                          <p>本次未作答，没有产生可判定的表现结果。</p>
                         </>
                       ) : (
                         feedbackNotes.map((note) => (
@@ -1141,7 +1139,7 @@ export function StudyWorkbenchPage() {
                   </div>
                 </div>
 
-                <div className="mb-6">
+                {!wasSkipped && submissionResult.result !== 'unknown' && <div className="mb-6">
                   <h4 className="mb-3 text-[12px] font-bold text-[#1a1b23]">你遗漏了</h4>
                   {submissionResult.missingPoints.length > 0 ? (
                     <ul className="flex flex-col gap-2">
@@ -1155,7 +1153,7 @@ export function StudyWorkbenchPage() {
                   ) : (
                     <p className="text-[13px] text-[#434655]">当前回答没有新增遗漏点。</p>
                   )}
-                </div>
+                </div>}
 
                 <div ref={sourceEvidenceRef} className="mb-6 border-t border-[var(--border-strong)] pt-4">
                   <h4 className="mb-3 text-[12px] font-bold text-[#1a1b23]">本题依据</h4>
@@ -1547,7 +1545,7 @@ function ReviewValidationView({ task }: { task: ReviewTaskResponse }) {
             currentTask.status === response.taskStatus &&
             currentTask.validationAttemptId === response.attemptId &&
             currentTask.validationResult === response.result &&
-            (response.result === 'correct' || currentTask.sourceAttemptId === response.attemptId)
+            (response.result === 'correct' || response.result === 'unknown' || currentTask.sourceAttemptId === response.attemptId)
           if (!isCurrentAttempt) {
             setStaleReplayTask(currentTask)
             return
@@ -1641,14 +1639,17 @@ function ValidationResultCard({
   result: ReviewValidationResponse
 }) {
   const passed = result.result === 'correct' && result.taskStatus === 'validated'
+  const unobserved = result.result === 'unknown'
   return (
     <section className={`rounded-2xl border p-7 ${passed ? 'border-emerald-200 bg-emerald-50' : 'border-amber-200 bg-amber-50'}`}>
       <p className="text-sm font-semibold">复习验证结果</p>
       <h1 className="mt-2 text-2xl font-semibold text-gray-900">
-        {passed ? '本轮验证通过' : '仍需复习'}
+        {unobserved ? '本次未产生可判定结果' : passed ? '本轮验证通过' : '仍需复习'}
       </h1>
       <p className="mt-3 text-sm leading-7 text-gray-700">
-        {passed
+        {unobserved
+          ? '本次没有可判定的表现结果，不能据此判断回答错误。'
+          : passed
           ? result.historical
             ? '该结果来自资料重新解析前已提交的验证；旧任务不会恢复为当前任务。'
             : result.replayed

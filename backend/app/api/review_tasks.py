@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+from typing import Literal
+
 from fastapi import APIRouter, HTTPException
 from pydantic import BaseModel, Field
 
@@ -11,6 +13,7 @@ from app.services.review_task_service import (
     list_review_tasks_for_document,
     start_review_task,
 )
+from app.services.answer_service import InvalidObservationSubmission
 from app.services.review_validation_service import (
     ReviewValidationAssociationError,
     ReviewValidationIdempotencyConflict,
@@ -192,12 +195,14 @@ class ValidationQuestionResponse(BaseModel):
 
 
 class ValidationAnswerRequest(BaseModel):
+    action: Literal["answer", "skip"] = "answer"
     answer: str | None = None
     answerPayload: dict[str, object] | None = None
     idempotencyKey: str = Field(min_length=8, max_length=128)
 
 
 class ValidationAnswerResponse(BaseModel):
+    observation: dict[str, object]
     reviewTaskId: str
     attemptId: str
     result: str
@@ -326,7 +331,10 @@ def validate_review(
             answer_payload=answer_payload,
             idempotency_key=body.idempotencyKey,
             db_path=database.get_default_database_path(),
+            action=body.action,
         )
+    except InvalidObservationSubmission as exc:
+        raise HTTPException(status_code=422, detail={"code": "INVALID_OBSERVATION_SUBMISSION", "message": str(exc)}) from exc
     except ReviewValidationTransitionError as exc:
         raise _validation_transition_error(exc) from exc
     except ReviewValidationAssociationError as exc:
@@ -361,4 +369,5 @@ def validate_review(
         validatedAt=result.validated_at,
         replayed=result.replayed,
         historical=result.historical,
+        observation=result.observation,
     )

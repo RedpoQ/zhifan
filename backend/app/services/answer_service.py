@@ -10,7 +10,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
-from app.storage.history import require_current_question, ensure_instrument_snapshot, observation_context
+from app.storage.history import require_current_question, ensure_instrument_snapshot, observation_context, learner_observation
 
 from app.storage import (
     find_weakness_item_for_question,
@@ -45,6 +45,11 @@ class AnswerResult:
     error_reason: str
     weakness_item_id: str | None
     evaluation: dict[str, Any] = field(default_factory=dict)
+    observation: dict[str, Any] = field(default_factory=dict)
+
+
+class InvalidObservationSubmission(ValueError):
+    pass
 
 
 def _judge_answer(
@@ -187,6 +192,8 @@ def submit_answer_in_connection(
     timestamp: str | None = None,
     attempt_id: str | None = None,
     sync_weakness: bool = True,
+    action: str = "answer",
+    provenance: str = "answer_api",
 ) -> AnswerResult | None:
     """Create an AnswerAttempt using an existing caller-owned transaction.
 
@@ -201,8 +208,15 @@ def submit_answer_in_connection(
     learning_unit_row = get_learning_unit(conn, question_row["learning_unit_id"])
 
     interaction_mode = str(question_row["interaction_mode"] or "text")
+    contract = require_learner_text_contract(question_row)
     normalized_user_answer = _payload_to_user_answer(payload, user_answer)
-    judgment = _judge_persisted_text_answer(
+    if action not in {"answer", "skip"}:
+        raise InvalidObservationSubmission("不支持的作答动作。")
+    if action == "answer" and not normalized_user_answer:
+        raise InvalidObservationSubmission("答案不能为空；跳过请使用明确的跳过动作。")
+    if action == "skip" and (user_answer.strip() or payload):
+        raise InvalidObservationSubmission("跳过动作不能同时提交答案。")
+    judgment = JudgmentResult("unknown", [], "") if action == "skip" else _judge_persisted_text_answer(
         user_answer=normalized_user_answer,
         answer_payload=payload,
         question_row=question_row,
@@ -212,7 +226,7 @@ def submit_answer_in_connection(
     resolved_attempt_id = attempt_id or f"attempt-{uuid.uuid4().hex[:12]}"
     source_refs = _json_loads(question_row["source_refs_json"], [])
     evaluation = judgment.evaluation or {}
-    if "rubric" not in evaluation:
+    if judgment.result != "unknown" and "rubric" not in evaluation:
         question_evaluation = _json_loads(question_row["evaluation_json"], {})
         if isinstance(question_evaluation, dict) and question_evaluation.get("rubric"):
             evaluation["rubric"] = question_evaluation["rubric"]
@@ -222,17 +236,33 @@ def submit_answer_in_connection(
     # on this exact immutable instrument supports only same-instrument familiarity.
     prior_contexts = conn.execute("SELECT observation_context_json FROM answer_attempts WHERE question_id = ?", (question_id,)).fetchall()
     familiar = any(
-        (prior := _json_loads(row[0], {})).get("observationKind") == "answer_submission"
+        (prior := _json_loads(row[0], {})).get("observationKind") == "performance"
         and prior.get("legacyReconstruction") is False
         for row in prior_contexts
     )
     context = observation_context(snapshot, legacy=False, familiar=familiar)
-    contract = require_learner_text_contract(question_row)
     context["deliveredInstrument"] = {"stem": contract.stem, "mode": contract.interaction_mode, "visibleOptions": []}
-    context["rawSubmission"] = {"answer": user_answer, "answerPayload": payload}
+    context["rawSubmission"] = {"answer": user_answer, "answerPayload": payload, "action": action}
     context["evaluationCriterion"] = {"identity": "text_contract_match", "rubric": evaluation.get("rubric"),
                                      "standardTextAnswerUsed": contract.standard_answer,
                                      "limitations": ["deterministic_text_match_only"]}
+    context["provenance"] = provenance
+    context["scorerRan"] = action == "answer"
+    context["performanceResult"] = judgment.result if judgment.result != "unknown" else None
+    if action == "skip":
+        context["observationKind"] = "skip"
+        context["criterionApplicable"] = False
+        context["scorer"] = {"identity": None, "version": None}
+        context["evaluationCriterion"] = "not_applicable"
+    elif judgment.result == "unknown":
+        context["observationKind"] = "unknown"
+        context["criterionApplicable"] = False
+        context["limitations"].append("criterion_could_not_evaluate_submission")
+    if judgment.result == "unknown":
+        # Compatibility sentinel only; there is no performance result/failure.
+        judgment.missing_points = []
+        judgment.error_reason = ""
+        evaluation = {}
     insert_answer_attempt(
         conn,
         id=resolved_attempt_id,
@@ -250,7 +280,7 @@ def submit_answer_in_connection(
     )
 
     weakness_item_id = None
-    if sync_weakness and judgment.result != "correct":
+    if sync_weakness and context["observationKind"] == "performance" and judgment.result in {"wrong", "partial"}:
         lu_id = question_row["learning_unit_id"]
         doc_id = learning_unit_row["document_id"] if learning_unit_row else ""
         missing_point = judgment.missing_points[0] if judgment.missing_points else ""
@@ -312,6 +342,7 @@ def submit_answer_in_connection(
         error_reason=judgment.error_reason,
         weakness_item_id=weakness_item_id,
         evaluation=evaluation,
+        observation=learner_observation(context),
     )
 
 
@@ -321,6 +352,7 @@ def submit_answer(
     *,
     db_path: Path | str,
     answer_payload: dict[str, Any] | None = None,
+    action: str = "answer",
 ) -> AnswerResult | None:
     """Submit an answer and atomically create/update weakness evidence."""
     resolved_db_path = Path(db_path)
@@ -336,6 +368,7 @@ def submit_answer(
                 question_id,
                 user_answer,
                 answer_payload=answer_payload,
+                action=action,
             )
             if result is None:
                 conn.rollback()

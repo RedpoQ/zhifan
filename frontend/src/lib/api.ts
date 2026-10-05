@@ -361,6 +361,7 @@ export async function submitAnswer(
   questionId: string,
   answer: string,
   answerPayload?: AnswerPayload,
+  action?: 'skip',
 ): Promise<AnswerSubmitResponse> {
   const response = await safeFetch(
     `${API_BASE_URL}/api/questions/${questionId}/answer`,
@@ -370,6 +371,7 @@ export async function submitAnswer(
       body: JSON.stringify({
         answer: answer.trim(),
         ...(answerPayload ? { answerPayload } : {}),
+        ...(action ? { action } : {}),
       }),
     },
   )

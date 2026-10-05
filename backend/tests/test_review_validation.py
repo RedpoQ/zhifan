@@ -310,8 +310,7 @@ def test_judgment_answer_and_e2_validation_share_visible_text_semantics() -> Non
         f"/api/review-tasks/{empty_task}/validate",
         json={"answer": "", "idempotencyKey": "judgment-parity-empty-001"},
     )
-    assert empty.json()["result"] == "unknown"
-    assert empty.json()["taskStatus"] == "pending"
+    assert empty.status_code == 422
 
     payload_task, _, _, _ = _seed_awaiting_task(
         suffix="judgment-parity-payload",
@@ -326,7 +325,7 @@ def test_judgment_answer_and_e2_validation_share_visible_text_semantics() -> Non
             "idempotencyKey": "judgment-parity-payload-001",
         },
     )
-    assert injected.json()["result"] != "correct"
+    assert injected.status_code == 422
 
 
 def test_correct_validation_is_atomic_traceable_and_idempotent(
@@ -562,7 +561,7 @@ def test_validation_feedback_is_post_submit_only_and_restores_from_validation_hi
     assert listed.json()["tasks"][0]["validationFeedback"] == feedback
 
 
-def test_regular_unknown_answer_reopens_an_existing_validated_task() -> None:
+def test_regular_blank_answer_does_not_reopen_validated_task() -> None:
     task_id, question_id, weakness_id, _ = _seed_awaiting_task(
         suffix="unknown-reopen-after-validated"
     )
@@ -584,9 +583,7 @@ def test_regular_unknown_answer_reopens_an_existing_validated_task() -> None:
         },
     )
 
-    assert regular_unknown.status_code == 200
-    assert regular_unknown.json()["result"] == "unknown"
-    new_attempt_id = regular_unknown.json()["attemptId"]
+    assert regular_unknown.status_code == 422
     with database.get_connection(database.get_default_database_path()) as conn:
         task = conn.execute(
             "SELECT * FROM review_tasks WHERE id = ?",
@@ -598,11 +595,10 @@ def test_regular_unknown_answer_reopens_an_existing_validated_task() -> None:
         ).fetchone()
 
     assert task is not None and weakness is not None
-    assert task["status"] == "pending"
-    assert task["source_attempt_id"] == new_attempt_id
-    assert weakness["attempt_id"] == new_attempt_id
-    assert weakness["review_status"] == "pending"
-    assert client.post(f"/api/review-tasks/{task_id}/start").status_code == 200
+    assert task["status"] == "validated"
+    assert weakness["attempt_id"] == task["source_attempt_id"]
+    assert weakness["review_status"] == "validated"
+    assert client.post(f"/api/review-tasks/{task_id}/start").status_code == 409
 
 
 def test_validation_updates_only_its_own_weakness_when_history_has_duplicates() -> None:
@@ -680,7 +676,7 @@ def test_validation_updates_only_its_own_weakness_when_history_has_duplicates() 
     assert weakness_b["review_status"] == "pending"
 
 
-def test_unknown_validation_updates_current_error_evidence() -> None:
+def test_unknown_validation_preserves_current_error_evidence() -> None:
     task_id, question_id, weakness_id, original_attempt_id = _seed_awaiting_task(
         suffix="unknown"
     )
@@ -698,7 +694,7 @@ def test_unknown_validation_updates_current_error_evidence() -> None:
 
     assert response.status_code == 200
     assert response.json()["result"] == "unknown"
-    assert response.json()["taskStatus"] == "pending"
+    assert response.json()["taskStatus"] == "awaiting_validation"
     validation_attempt_id = response.json()["attemptId"]
     assert validation_attempt_id != original_attempt_id
 
@@ -717,11 +713,11 @@ def test_unknown_validation_updates_current_error_evidence() -> None:
         ).fetchall()
 
     assert task is not None and weakness is not None
-    assert task["source_attempt_id"] == validation_attempt_id
+    assert task["source_attempt_id"] == original_attempt_id
     assert task["validation_attempt_id"] == validation_attempt_id
-    assert weakness["attempt_id"] == validation_attempt_id
-    assert weakness["missing_point"] == "标准答案过短，无法有效判定"
-    assert weakness["error_reason"] == "无法基于当前标准答案进行有效判定。"
+    assert weakness["attempt_id"] == original_attempt_id
+    assert weakness["missing_point"] == "缺少定义"
+    assert weakness["error_reason"] == "没有说明定义"
     assert {row["id"] for row in attempts} == {
         original_attempt_id,
         validation_attempt_id,
@@ -757,9 +753,7 @@ def test_unmarked_structured_validation_downgrades_to_text_and_rejects_key_injec
     assert safe_question.json()["interactionMode"] == "text"
     assert safe_question.json()["options"] == []
     assert "correctAnswers" not in safe_question.json()
-    assert injected.status_code == 200
-    assert injected.json()["result"] == "unknown"
-    assert injected.json()["taskStatus"] == "pending"
+    assert injected.status_code == 422
 
 
 def test_marked_structured_validation_still_requires_independent_text() -> None:
@@ -791,9 +785,7 @@ def test_marked_structured_validation_still_requires_independent_text() -> None:
     assert safe_question.status_code == 200
     assert safe_question.json()["interactionMode"] == "text"
     assert safe_question.json()["options"] == []
-    assert injected.status_code == 200
-    assert injected.json()["result"] == "unknown"
-    assert injected.json()["taskStatus"] == "pending"
+    assert injected.status_code == 422
 
 
 @pytest.mark.parametrize(
@@ -902,10 +894,7 @@ def test_evidence_validation_treats_structured_key_injection_as_unanswered() -> 
         f"/api/review-tasks/{task_id}/validate",
         json={"idempotencyKey": "evidence-empty-001"},
     )
-    assert empty.status_code == 200
-    assert empty.json()["result"] == "unknown"
-    assert client.post(f"/api/review-tasks/{task_id}/start").status_code == 200
-    assert client.post(f"/api/review-tasks/{task_id}/complete").status_code == 200
+    assert empty.status_code == 422
 
     injected = client.post(
         f"/api/review-tasks/{task_id}/validate",
@@ -918,9 +907,7 @@ def test_evidence_validation_treats_structured_key_injection_as_unanswered() -> 
             "idempotencyKey": "evidence-injection-001",
         },
     )
-    assert injected.status_code == 200
-    assert injected.json()["result"] == "unknown"
-    assert injected.json()["taskStatus"] == "pending"
+    assert injected.status_code == 422
     assert correct_evidence
 
 
