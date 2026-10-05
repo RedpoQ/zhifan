@@ -13,7 +13,7 @@ from typing import Any
 from app.services.answer_service import submit_answer_in_connection
 from app.services.question_delivery import learner_delivery, learner_delivery_stem
 from app.services.question_types import normalize_question_type
-from app.storage.history import require_current_unit, is_current_unit
+from app.storage.history import require_current_unit, is_current_unit, learner_observation
 
 from app.storage import (
     get_connection,
@@ -78,6 +78,7 @@ class ValidationSubmission:
     validated_at: str | None = None
     replayed: bool = False
     historical: bool = False
+    observation: dict[str, Any] = field(default_factory=dict)
 
 
 def _now() -> str:
@@ -93,14 +94,21 @@ def _json(value: object, fallback: Any) -> Any:
         return fallback
 
 
-def _fingerprint(answer: str, answer_payload: dict[str, Any]) -> str:
+def _fingerprint(answer: str, answer_payload: dict[str, Any], action: str = "answer") -> str:
     canonical = json.dumps(
-        {"answer": answer.strip(), "answerPayload": answer_payload},
+        {"answer": answer.strip(), "answerPayload": answer_payload, **({"action": action} if action != "answer" else {})},
         ensure_ascii=False,
         sort_keys=True,
         separators=(",", ":"),
     )
     return hashlib.sha256(canonical.encode("utf-8")).hexdigest()
+
+
+def _submission_status(result: str, context: dict[str, Any]) -> str:
+    # Old committed outcomes retain their historical transition on replay.
+    if result == "unknown" and context.get("formatVersion", 1) >= 2 and context.get("provenance") != "legacy_reconstruction":
+        return AWAITING_VALIDATION
+    return VALIDATED if result == "correct" else PENDING
 
 
 def _load_association(
@@ -176,9 +184,10 @@ def submit_review_validation(
     answer_payload: dict[str, Any] | None,
     idempotency_key: str,
     db_path: Path | str,
+    action: str = "answer",
 ) -> ValidationSubmission | None:
     payload = answer_payload or {}
-    fingerprint = _fingerprint(answer, payload)
+    fingerprint = _fingerprint(answer, payload, action)
     timestamp = _now()
 
     with get_connection(Path(db_path)) as conn:
@@ -206,6 +215,7 @@ def submit_review_validation(
                     )
                 historical = not is_current_unit(conn, str(task["learning_unit_id"]))
                 existing_result = str(existing["result"])
+                context = _json(existing["observation_context_json"], {})
                 conn.commit()
                 return ValidationSubmission(
                     review_task_id=review_task_id,
@@ -220,11 +230,12 @@ def submit_review_validation(
                         if isinstance(item, dict)
                     ],
                     evaluation=_json(existing["evaluation_json"], {}),
-                    task_status=VALIDATED if existing_result == "correct" else PENDING,
+                    task_status=_submission_status(existing_result, context),
                     validation_count=int(existing["validation_count"] or 0),
                     validated_at=str(existing["created_at"]),
                     replayed=True,
                     historical=historical,
+                    observation=learner_observation(context),
                 )
 
             require_current_unit(conn, str(task["learning_unit_id"]))
@@ -239,17 +250,15 @@ def submit_review_validation(
                 answer_payload=payload,
                 timestamp=timestamp,
                 sync_weakness=False,
+                action=action,
+                provenance="review_validation_api",
             )
             if result is None:
                 raise ReviewValidationAssociationError(
                     "复习任务关联的原始题目已不存在，请返回队列重新处理。"
                 )
 
-            if result.result != "correct":
-                # The shared answer service already refreshes WeaknessItem for
-                # wrong/partial judgments. Validation also treats an
-                # unjudgeable answer as a failed round, so explicitly align
-                # every failed result with the new Attempt here.
+            if result.observation["observationKind"] == "performance" and result.result in {"wrong", "partial"}:
                 update_weakness_item(
                     conn,
                     id=str(task["weakness_item_id"]),
@@ -274,7 +283,7 @@ def submit_review_validation(
                 result=result.result,
                 created_at=timestamp,
             )
-            next_status = VALIDATED if result.result == "correct" else PENDING
+            next_status = _submission_status(result.result, {"formatVersion": 2, **result.observation})
             if not update_review_task_validation(
                 conn,
                 review_task_id=review_task_id,
@@ -286,12 +295,13 @@ def submit_review_validation(
             ):
                 raise ReviewValidationTransitionError(status)
 
-            update_weakness_review_status(
-                conn,
-                weakness_item_id=str(task["weakness_item_id"]),
-                review_status=next_status,
-                updated_at=timestamp,
-            )
+            if result.observation["observationKind"] == "performance":
+                update_weakness_review_status(
+                    conn,
+                    weakness_item_id=str(task["weakness_item_id"]),
+                    review_status=next_status,
+                    updated_at=timestamp,
+                )
             refreshed = get_review_task_record(conn, review_task_id)
             conn.commit()
         except Exception:
@@ -317,4 +327,5 @@ def submit_review_validation(
         validation_count=int(refreshed["validation_count"] or 0),
         validated_at=str(refreshed["validated_at"]) if refreshed["validated_at"] else None,
         replayed=False,
+        observation=result.observation,
     )

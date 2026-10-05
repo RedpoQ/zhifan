@@ -242,8 +242,7 @@ def test_structured_choice_key_injection_cannot_be_correct_but_text_answer_can()
         json={"answerPayload": {"selectedOptionKeys": single_choice.correct_answers}},
     )
 
-    assert injected.status_code == 200
-    assert injected.json()["result"] == "unknown"
+    assert injected.status_code == 422
 
     response = client.post(
         f"/api/questions/{single_choice.id}/answer",
@@ -265,35 +264,15 @@ def test_structured_choice_key_injection_cannot_be_correct_but_text_answer_can()
     assert json.loads(row["evaluation_json"])["interactionMode"] == "text"
 
 
-def test_evidence_tracing_ignores_option_key_payload_and_records_unanswered_attempt() -> None:
+def test_evidence_tracing_rejects_option_key_payload_without_text() -> None:
     unit_id = _seed_unit(database.get_default_database_path(), "doc-evidence-payload")
-    questions = generate_questions_for_learning_unit(
-        unit_id,
-        db_path=database.get_default_database_path(),
-        max_questions=6,
-    )
+    questions = generate_questions_for_learning_unit(unit_id, db_path=database.get_default_database_path(), max_questions=6)
     save_questions(questions, db_path=database.get_default_database_path())
-    evidence_question = next(question for question in questions if question.type == "evidence_tracing")
-
-    response = client.post(
-        f"/api/questions/{evidence_question.id}/answer",
-        json={"answerPayload": {"selectedEvidenceKeys": ["A"]}},
-    )
-
-    assert response.status_code == 200
-    body = response.json()
-    assert body["result"] == "unknown"
-    assert body["evaluation"]["interactionMode"] == "text"
-
+    question = next(q for q in questions if q.type == "evidence_tracing")
+    response = client.post(f"/api/questions/{question.id}/answer", json={"answerPayload": {"selectedEvidenceKeys": ["A"]}})
+    assert response.status_code == 422
     with database.get_connection(database.get_default_database_path()) as conn:
-        row = conn.execute(
-            "SELECT * FROM answer_attempts WHERE id = ?;",
-            (body["attemptId"],),
-        ).fetchone()
-
-    assert row["interaction_mode"] == "evidence_tracing"
-    assert json.loads(row["answer_payload_json"]) == {"selectedEvidenceKeys": ["A"]}
-    assert json.loads(row["evaluation_json"])["matchedAnswers"] == []
+        assert conn.execute("SELECT COUNT(*) FROM answer_attempts WHERE question_id = ?", (question.id,)).fetchone()[0] == 0
 
 
 def test_every_question_type_ignores_structured_injection_but_accepts_correct_text() -> None:
@@ -316,8 +295,7 @@ def test_every_question_type_ignores_structured_injection_but_accepts_correct_te
             f"/api/questions/{question.id}/answer",
             json={"answerPayload": injected_payload},
         )
-        assert injected.status_code == 200
-        assert injected.json()["result"] != "correct"
+        assert injected.status_code == 422
 
         correct_text = question.answer
         option_texts = [
@@ -351,7 +329,7 @@ def test_next_question_endpoint_uses_attempt_records_to_prioritize_unseen_then_w
 
     wrong_response = client.post(
         f"/api/questions/{questions[0].id}/answer",
-        json={"answerPayload": {"judgment": False, "selectedOptionKeys": ["A"]}},
+        json={"action": "skip"},
     )
     assert wrong_response.status_code == 200
     assert wrong_response.json()["result"] == "unknown"
@@ -370,4 +348,4 @@ def test_next_question_endpoint_uses_attempt_records_to_prioritize_unseen_then_w
     retry = client.get(f"/api/learning-units/{unit_id}/practice/next")
     assert retry.status_code == 200
     assert retry.json()["question"]["id"] == questions[0].id
-    assert retry.json()["selectionReason"] == "retry_wrong"
+    assert retry.json()["selectionReason"] == "retry_unobserved"

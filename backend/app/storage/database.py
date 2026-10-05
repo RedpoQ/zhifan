@@ -191,7 +191,7 @@ def _migrate_existing_database(connection: sqlite3.Connection) -> None:
     connection.execute("""UPDATE learning_units SET content_revision_id = (
         SELECT current_content_revision_id FROM documents WHERE documents.id = learning_units.document_id
     ) WHERE content_revision_id IS NULL""")
-    from .history import ensure_instrument_snapshot, observation_context
+    from .history import ensure_instrument_snapshot, observation_context, upgrade_observation_context
     for question in connection.execute("SELECT * FROM questions WHERE instrument_snapshot_json IS NULL").fetchall():
         ensure_instrument_snapshot(connection, question)
     for attempt in connection.execute("SELECT * FROM answer_attempts WHERE observation_context_json IS NULL").fetchall():
@@ -199,6 +199,12 @@ def _migrate_existing_database(connection: sqlite3.Connection) -> None:
         snapshot = ensure_instrument_snapshot(connection, question)
         connection.execute("UPDATE answer_attempts SET observation_context_json = ? WHERE id = ?",
                            (json.dumps(observation_context(snapshot, legacy=True)), attempt["id"]))
+    for attempt in connection.execute("SELECT id, observation_context_json FROM answer_attempts").fetchall():
+        context = json.loads(attempt["observation_context_json"])
+        upgraded = upgrade_observation_context(context)
+        if upgraded != context:
+            connection.execute("UPDATE answer_attempts SET observation_context_json = ? WHERE id = ?",
+                               (json.dumps(upgraded, ensure_ascii=False), attempt["id"]))
     connection.execute("CREATE INDEX IF NOT EXISTS idx_learning_units_revision ON learning_units(document_id, content_revision_id)")
     connection.execute("""CREATE TRIGGER IF NOT EXISTS immutable_instrument_snapshot
         BEFORE UPDATE OF instrument_snapshot_json ON questions

@@ -195,9 +195,9 @@ def test_rule_judgment_delivery_is_answerable_by_visible_text_only() -> None:
 
     assert correct.json()["result"] == "correct"
     assert wrong.json()["result"] == "wrong"
-    assert empty.json()["result"] == "unknown"
+    assert empty.status_code == 422
     assert explanation.json()["result"] != "correct"
-    assert injected.json()["result"] != "correct"
+    assert injected.status_code == 422
 
 
 def test_damaged_judgment_contract_fails_closed_without_hidden_answer_leakage() -> None:
@@ -309,15 +309,13 @@ def test_evidence_tracing_requires_independent_text_and_returns_feedback_only_af
     assert "提交后可查看" not in pre_submit.text
 
     empty = client.post(f"/api/questions/{question_id}/answer", json={})
-    assert empty.status_code == 200
-    assert empty.json()["result"] == "unknown"
+    assert empty.status_code == 422
 
     injected = client.post(
         f"/api/questions/{question_id}/answer",
         json={"answerPayload": {"selectedEvidenceKeys": ["A"], "selectedOptionKeys": ["A"]}},
     )
-    assert injected.status_code == 200
-    assert injected.json()["result"] == "unknown"
+    assert injected.status_code == 422
 
     submitted = client.post(
         f"/api/questions/{question_id}/answer",

@@ -251,7 +251,18 @@ export type AnswerEvaluation = {
   [key: string]: unknown
 }
 
+export type ObservationMetadata = {
+  observationKind: 'performance' | 'skip' | 'self_report' | 'unknown'
+  instrumentSnapshotId: string
+  criterionApplicable: boolean | null
+  scorerRan: boolean | null
+  performanceResult: 'correct' | 'partial' | 'wrong' | null
+  provenance: string
+  legacyReconstruction: boolean
+}
+
 export type AnswerSubmitResponse = {
+  observation?: ObservationMetadata
   attemptId: string
   result: 'correct' | 'partial' | 'wrong' | 'unknown'
   missingPoints: string[]
@@ -265,7 +276,7 @@ export type AnswerSubmitResponse = {
 export type NextPracticeQuestionResponse = {
   learningUnitId: string
   question: QuestionResponse | null
-  selectionReason: 'unseen' | 'retry_wrong' | 'completed_review' | 'empty'
+  selectionReason: 'unseen' | 'retry_wrong' | 'retry_unobserved' | 'completed_review' | 'empty'
   answeredCount: number
   total: number
 }
@@ -349,6 +360,7 @@ export type ReviewValidationQuestion = {
 }
 
 export type ReviewValidationResponse = {
+  observation?: ObservationMetadata
   reviewTaskId: string
   attemptId: string
   result: AnswerSubmitResponse['result']

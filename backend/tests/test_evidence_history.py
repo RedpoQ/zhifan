@@ -132,7 +132,7 @@ def test_snapshot_and_context_remain_interpretable_without_old_chunks():
     assert first.status_code == 200  # 0A does not reinterpret this as skip/self-report.
     before = facts(q)
     context = json.loads(before[1][0]["observation_context_json"])
-    assert context["observationKind"] == "answer_submission"
+    assert context["observationKind"] == "performance"
     assert context["instrumentSnapshotId"] == snapshot["id"]
     assert context["scorer"] == {"identity": "persisted_text_match", "version": "v1"}
     for field in ("assistance", "sourceAccess", "answerExposure", "familiarity", "delay", "transfer"):
@@ -362,6 +362,25 @@ def test_legacy_upgrade_stable_and_honest_about_unknowns():
         assert original_task == tuple(conn.execute("SELECT * FROM review_tasks").fetchone())
         assert get_learning_unit(conn, lu)["content_revision_id"] == first_revision
         assert conn.execute("PRAGMA foreign_key_check").fetchall() == []
+
+
+def test_skip_validation_historical_replay_and_stale_write_gate():
+    doc, _, question, task = seed(task_status="awaiting_validation")
+    body = {"action": "skip", "idempotencyKey": "skip-history-key-001"}
+    route = f"/api/review-tasks/{task}/validate"
+    submitted = client.post(route, json=body)
+    assert submitted.status_code == 200
+    assert submitted.json()["taskStatus"] == "awaiting_validation"
+    before = facts(question)
+    assert reprocess(doc).error_message is None
+    assert client.post(f"/api/questions/{question}/answer", json={"action": "skip"}).status_code == 409
+    assert client.post(route, json={**body, "idempotencyKey": "skip-new-history-key"}).status_code == 409
+    replay = client.post(route, json=body).json()
+    assert replay["historical"] and replay["replayed"]
+    assert replay["attemptId"] == submitted.json()["attemptId"]
+    assert replay["observation"] == submitted.json()["observation"]
+    assert replay["taskStatus"] == "awaiting_validation"
+    assert facts(question) == before
 
 
 def test_stale_learning_unit_batch_cannot_be_saved():
