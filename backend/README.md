@@ -16,6 +16,43 @@ FastAPI mock API 阶段。
 
 但当前仍只初始化 schema，不写真实业务数据。
 
+## Linux development environment
+
+The canonical backend environment is repository-local `backend/.venv`. Its exact
+Python version is tracked in `backend/.python-version`; dependency requirements
+and the `dev` extra remain in `backend/pyproject.toml`.
+
+From the repository root, using the already installed mise Python matching the
+pin, perform setup once:
+
+```bash
+python_version="$(cat backend/.python-version)"
+python_home="$(mise where "python@$python_version")" || exit 1
+"$python_home/bin/python" -m venv backend/.venv
+backend/.venv/bin/python -m pip install -e './backend[dev]'
+backend/.venv/bin/python -m pip check
+```
+
+`mise where` resolves an installed runtime; it does not install Python or change
+global configuration. If that runtime is absent, setup is blocked until runtime
+installation is separately authorized. Do not reuse a `/tmp` environment or copy
+an existing venv: venv paths and installed entrypoints are location-dependent.
+Run setup only when `backend/.venv` is absent; inspect an existing environment
+before changing it. Dependencies currently use version ranges without a lockfile,
+so this pins the interpreter and environment location, not every package version.
+
+For tests and other backend commands, use the entrypoint below. It locates the
+repository environment, validates the Python pin, reports executable/version,
+and sets the backend working directory:
+
+```bash
+bash scripts/backend-python.sh -m pytest tests/test_text_chunker.py
+bash scripts/backend-python.sh -m uvicorn app.main:app --host 127.0.0.1 --port 8010 --reload
+```
+
+The Windows commands below use the corresponding `backend/.venv/Scripts/python.exe`;
+select an installed interpreter matching `backend/.python-version` for setup.
+
 ## 安装命令
 
 ```powershell

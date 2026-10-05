@@ -90,7 +90,7 @@ General rules:
 Use the workflow in `docs/DEVELOPMENT_LOOP.md`.
 
 - Low-risk changes may use self-review plus relevant validation.
-- Normal code changes require an independent review before merge.
+- For normal code changes, use the review triggers in `docs/DEVELOPMENT_LOOP.md`; do not require a separate Reviewer for every local fix.
 - High-risk changes require an independent review of the latest relevant diff plus the broader validation required by `docs/TEST_GATE.md`.
 - Merge is blocked by unresolved correctness, safety, data-loss, security, contract, or release findings. Advisory style or cleanup suggestions do not block by themselves.
 
@@ -112,11 +112,7 @@ Do not put internal model-routing details, subscription/usage information, tempo
 
 ## Multi-agent policy
 
-- Root owns scope, architecture decisions, integration, acceptance, and final merge readiness.
-- Handle simple tasks directly; do not delegate merely because a task is complex.
-- Use Worker for bounded implementation and its relevant tests.
-- Use Explorer only when Root lacks repository, ownership, call-chain, or impact context.
-- Use Reviewer after material-risk changes involving security, concurrency, persistence, transactions, state ownership, trust boundaries, complex API contracts, or major refactors; preserve the review requirements above.
-- Explorer and Reviewer must not modify files even if runtime permissions allow writes.
-- Only Root delegates. Prefer serial work and the fewest useful agents; parallel work needs independent inputs and disjoint file ownership.
+- Root normally owns the task, including scope, architecture decisions, integration, acceptance, and final merge readiness.
+- Delegate only when an independent child has clear quality, context, or cost value.
+- Only Root delegates.
 - Use `.agents/skills/zhifan-orchestrate/SKILL.md` for delegation guidance.
