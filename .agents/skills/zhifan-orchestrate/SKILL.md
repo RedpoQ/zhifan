@@ -1,66 +1,79 @@
 ---
 name: zhifan-orchestrate
-description: Choose minimal bounded delegation for zhifan-learning implementation, missing repository context, or material-risk review. Handle simple tasks directly.
+description: Choose minimal bounded delegation for zhifan-learning implementation, missing repository evidence, or material-risk review. Handle simple tasks directly.
 ---
 
 # Project orchestration
 
-Root owns scope, risk assessment, decomposition, architecture decisions, integration,
-acceptance, and final merge readiness. Preserve AGENTS.md and its canonical rules.
+Preserve AGENTS.md and its canonical rules. Model and effort defaults, concurrency,
+delegation tool settings, and sandbox intent belong to `.codex/config.toml` and
+`.codex/agents/*.toml`; do not maintain another routing table here.
 
-1. Delegate only when it adds value. Complete simple work directly; complexity
-   alone is not a reason to delegate. Root normally handles external research.
-2. Choose a named role for the bounded need:
+## Choose a bounded need
 
-   | Role | Use | Model / effort |
-   | --- | --- | --- |
-   | worker | Defined implementation, relevant tests and targeted validation | gpt-6-luna / max |
-   | explorer | Missing repository, ownership, dependency, call-chain or impact context | gpt-6-luna / max |
-   | reviewer | Independent review after integration of material-risk changes | gpt-6.1-sol / medium |
+Delegate only when it adds clear quality, context, or cost value. Complexity alone
+does not justify a child. Root normally handles external research and simple work.
+Choose roles independently; there is no fixed Explorer -> Worker -> Reviewer pipeline.
 
-3. Start the fewest useful agents, normally one at a time. Two concurrent subagents
-   is a ceiling. Parallel work needs independent inputs and disjoint file ownership.
-   Assign scope, context, acceptance criteria and expected evidence. Only Root
-   delegates; children must not spawn agents (`max_depth = 1`).
-4. Use Reviewer for material risk in security, authentication, concurrency,
-   transactions, persistence, migrations, state ownership, trust boundaries, complex
-   cross-layer contracts, large refactors or merge-critical correctness. Preserve
-   independent review required before merge by `docs/DEVELOPMENT_LOOP.md`.
-5. Root integrates, verifies actual commands/results, resolves findings and makes the
-   final decision. Worker owns relevant tests; avoid fixed agent pipelines.
+- Explorer gathers missing facts needed for Root's current decision: repository
+  exploration, ownership and execution-path tracing, source-of-truth identification,
+  and bounded evidence gathering. Use it only when the question is independently
+  bounded, the result can be concise, and it avoids substantially expanding Root's
+  context. Simple grep/read work stays with Root. Explorer does not implement code.
+- Worker executes an already defined, bounded implementation with explicit file
+  ownership and targeted verification. Root supplies the goal, contract, acceptance
+  criteria, scope, and expected evidence. Unclear contracts, unresolved architecture,
+  ownership conflicts, or required scope expansion return to Root before work continues.
+- Reviewer independently checks schema, auth/authorization, concurrency, persistence
+  invariants, shared contracts, the core learning model, broad behavioral changes,
+  merge-critical changes, or an unresolved correctness concern held by Root. Preserve
+  required independent review in `docs/DEVELOPMENT_LOOP.md`. Ordinary docs, small UI
+  changes, clear bug fixes, and simple type changes use Root self-review plus relevant
+  tests unless one of those risks applies.
 
-Needed discovery returns to Root before implementation. Material-risk work adds
-Reviewer after Root integration, then Root accepts. Ordinary local bug fixes
-normally use Root self-review and relevant tests; use the canonical review triggers
-in `docs/DEVELOPMENT_LOOP.md`.
+## Effort escalation
+
+Keep configured defaults for normal coding, debugging, and implementation. Root may
+explicitly escalate from high to xhigh for genuinely high uncertainty, high blast
+radius, and low reversibility: architecture, core data models, difficult concurrency,
+major contract redesign, or difficult root-cause analysis. Do not make xhigh/max a
+normal default or infer escalation from file count.
+
+Explorer or Worker may use max only when an unusually difficult bounded assignment
+demonstrably needs it. Reviewer may use high for genuinely high-risk review. Select
+an exception only through a supported runtime control and verify its effective
+metadata. Custom role defaults can take precedence over spawn overrides; report an
+ignored override instead of changing defaults or adding a router/workaround.
 
 ## Fresh Reviewer context
 
-When a Reviewer is warranted, use `fork_turns="none"` with the named `reviewer`
-role. Explicitly request `model="gpt-6.1-sol"` and `reasoning_effort="medium"` when
-the native spawn API exposes them. Do not use `fork_turns="all"` by default: it
-inherits the implementation conversation and can inherit Root's high effort.
-
-Send a compact assignment containing only:
+When review is warranted, select the named `reviewer` role with `fork_turns="none"`.
+Do not inherit the implementation conversation. Send a compact packet containing only:
 
 `TASK`, `EXPECTED_BEHAVIOR`, `RELEVANT_INVARIANTS`, `FILES_CHANGED / DIFF`,
 `TEST_EVIDENCE`, and `KNOWN_UNVERIFIED`.
 
-Identify the repository and exact base/HEAD or working diff. Give paths and test
-results, not Root's implementation reasoning. The Reviewer independently reads
-changed files, relevant contracts, and necessary repository docs; fresh context
-must not remove access to the repository or diff. No separate packet file is
-required.
+Identify the repository and exact base/HEAD or working diff within those fields.
+Supply paths and actual test results, not Root's implementation reasoning. Reviewer
+independently reads the relevant diff, contracts, and necessary repository docs.
+No separate packet file is required. Reviewer reports findings and review limits;
+Root resolves findings and makes the acceptance decision.
 
-Use high only when the task explicitly justifies it and the current platform
-supports that override. Inspect actual child model/effort metadata; if platform
-routing overrides the requested effort, report it rather than changing global
-agent defaults or adding a workaround. The role file remains the default Sol
-medium configuration.
+## Execution and lifecycle
 
-Explorer and Reviewer must not modify files or mutate external services. Reviewer
-reports findings only: no fixes, commits or pushes. Read-only intent is not enforced
-when runtime permissions inherit Root's workspace-write; behavioral isolation is
-accepted at this stage. Root runs `git status --short` and `git diff --check` before
-and after review and compares the affected diff for writes. Delegation does not
-expand authorization to commit, publish or merge.
+Start the fewest useful children; parallel work needs independent inputs and disjoint
+file ownership. Respect the configured child ceiling. Only Root delegates; leaf
+agents do not spawn or delegate further work. Do not repeatedly poll child status.
+Wait only when Root has no useful independent work. Summarize completed child output
+back into Root's context, including evidence, verification, and remaining limitations.
+
+Explorer and Reviewer must not modify files or mutate external services even when
+runtime permissions permit it. Use repository reads, git diff/status, and supplied
+test evidence for their assignments. Worker uses local workspace tools required by
+its scope; delegation does not expand external service permissions or authorization
+to commit, publish, or merge.
+
+Parent live sandbox/approval overrides can supersede custom-agent defaults; these
+behavioral restrictions do not establish mechanical read-only isolation. Do not claim
+per-role MCP/tool filtering without runtime evidence. Do not add cleanup hooks,
+watchdogs, reapers, process killers, or periodic lifecycle polling.

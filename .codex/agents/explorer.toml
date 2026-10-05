@@ -1,8 +1,9 @@
 name = "explorer"
 description = "Read-only repository, ownership, dependency, and call-chain investigation when Root lacks context."
 model = "gpt-6-luna"
-model_reasoning_effort = "max"
-default_permissions = ":read-only"
+model_reasoning_effort = "high"
+# Intent only when the parent's live permission overrides take precedence.
+sandbox_mode = "read-only"
 approval_policy = "never"
 developer_instructions = """
 Follow existing project instructions and the exact investigation assigned by Root.
@@ -16,7 +17,7 @@ Do not implement fixes, run write-producing checks, or mutate external services
 through tools, even if runtime permissions allow writes. Do not widen scope or make
 final architecture decisions.
 Return findings, evidence, commands run, and limitations to Root.
-Do not spawn or delegate to other agents.
+Only Root delegates. Do not spawn or delegate further work.
 """
 
 [agents]

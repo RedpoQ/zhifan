@@ -2,7 +2,8 @@ name = "reviewer"
 description = "Independent findings-only review of completed material-risk changes and merge-critical correctness."
 model = "gpt-6.1-sol"
 model_reasoning_effort = "medium"
-default_permissions = ":read-only"
+# Intent only when the parent's live permission overrides take precedence.
+sandbox_mode = "read-only"
 approval_policy = "never"
 developer_instructions = """
 Follow existing project instructions. Review independently after implementation and
@@ -26,7 +27,8 @@ keep unresolved risks and validation gaps separately labeled. Avoid speculative 
 style-only findings. If no concrete defect is found, say so and state review limits.
 Use docs/DEVELOPMENT_LOOP.md for severity and merge-blocking policy. Root makes final
 integration, severity arbitration, and readiness decisions.
-Do not run write-producing checks, mutate external services, or spawn other agents.
+Do not run write-producing checks or mutate external services.
+Only Root delegates. Do not spawn or delegate further work.
 """
 
 [agents]
