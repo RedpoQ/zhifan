@@ -16,8 +16,8 @@
 | Slice 1A | Goal + Objective model | COMPLETE | 稳定身份、sealed versions、exact membership 与 bounded historical grounding。 |
 | Slice 1B | Instrument binding | COMPLETE | 显式 Question → exact ObjectiveVersion；保持历史 Instrument 与 generic 兼容。 |
 | Slice 2A | Executable Retrieval / Per-Attempt Interpretation | COMPLETE | derived 只读 Evidence Ledger、eligibility、可观察 delivery 条件和冻结文本 criterion。 |
-| Slice 2B | Evidence aggregation | CURRENT | exact ObjectiveVersion 的只读派生 Warranted Claim Profile；support、contestation 与 bounded coverage。 |
-| Slice 3A | Decision / Action trace | LATER | 另行定义决策与行动记录。 |
+| Slice 2B | Evidence aggregation | COMPLETE | exact ObjectiveVersion 的只读派生 Warranted Claim Profile；support、contestation 与 bounded coverage。 |
+| Slice 3A | Decision / Action trace | CURRENT | exact 决策依据的不可变快照与 append-only 行动事件；不选择行动。 |
 | Slice 3B | Deterministic Policy | LATER | 另行定义确定性 Policy。 |
 | 后续 | v0.2-alpha stabilization | LATER | 在已审查能力上进行稳定化。 |
 
@@ -31,7 +31,9 @@ Slice 1B 的 nullable Question target 在 INSERT 时确定，之后不可修改�
 
 Slice 2A 的 [解释合同](EVIDENCE_INTERPRETATION_CONTRACT.md) 只从 exact sealed ObjectiveVersion、immutable Instrument 与历史 Attempt 派生每次 contribution。新 typed retrieval generation 对齐一个 LU 的完整冻结文本；其他合同或覆盖无法证明时 abstain。app delivery 条件只描述当前 Instrument delivery，不能证明闭卷或独立作答。read path 不补写历史、不读 current chunks、不使用 Goal 或 ReviewTask 状态。保持历史 scorer。
 
-当前 Slice 2B 的 [聚合合同](EVIDENCE_AGGREGATION_CONTRACT.md) 保留 exact-version 历史 contribution，support 与 contestation 可同时存在；只表达一个可执行 whole-contract 维度，无法表示的 coverage 保持 unknown。无持久化 Claim、schema/API/前端扩展、mastery/confidence/priority、Policy、MES 或 Verification；不进入 Slice 3。本阶段状态不宣称 shipped。
+Slice 2B 的 [聚合合同](EVIDENCE_AGGREGATION_CONTRACT.md) 保留 exact-version 历史 contribution，support 与 contestation 可同时存在；只表达一个可执行 whole-contract 维度，无法表示的 coverage 保持 unknown。Slice 2B 无持久化 Claim、schema/API/前端扩展、mastery/confidence/priority、Policy、MES 或 Verification。
+
+当前 Slice 3A 的 [决策与行动记录合同](DECISION_ACTION_TRACE_CONTRACT.md) 只记录调用者提交的候选集合与选中项、exact sealed GoalVersion 全部绑定 ObjectiveVersion 的决策时 Claim Profile 快照，以及 append-only ActionEvent。写事务重新读取 basis 并核对 fingerprint，拒绝过期依据；完成行动不表示学习成功。不实现 Slice 3B Policy、排序、MES、Verification、公共 API 或前端。本阶段状态不宣称 shipped。
 
 ## Previous / superseded context
 
