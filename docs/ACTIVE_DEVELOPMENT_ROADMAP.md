@@ -2,7 +2,7 @@
 
 ## 使用规则
 
-本路线图只锁定当前阶段顺序，不改变 `PRODUCT_CHARTER.md`、`PRD.md`、`CURRENT_PRODUCT_SCOPE.md`、`DECISIONS.md` 或 `TEST_GATE.md` 的 canonical 职责。每一阶段必须遵守 `DEVELOPMENT_LOOP.md`：单一目标、授权 worktree、真实验证、Draft PR、Fresh Reviewer、最新 Head all-zero PASS、Head 锁定与用户批准后的普通 merge commit。
+本路线图只锁定当前阶段顺序，不改变 `PRODUCT_CHARTER.md`、`PRD.md`、`CURRENT_PRODUCT_SCOPE.md`、`DECISIONS.md` 或 `TEST_GATE.md` 的 canonical 职责。每一阶段遵守 `DEVELOPMENT_LOOP.md` 的 risk-based review 与 `TEST_GATE.md`；schema、persistence 和 shared semantic contract 仍要求 Fresh Independent Reviewer。阶段状态不等于 shipped capability。
 
 阶段顺序不可因便利功能、技术探索或未审查修复而跳跃。除当前阶段外，后续阶段都不是已完成能力或交付承诺。
 
@@ -10,19 +10,25 @@
 
 | 阶段 | 名称 | 状态 | 目标 |
 | --- | --- | --- | --- |
-| Phase 0 | E2 closeout | 已完成 | 完成复习后再次验证的收尾与独立审查闭环。 |
-| Phase 1 | Agent goal loop | 已完成 | 正式落库并执行 Agent 开发治理循环。 |
-| Phase 2 | D0 Desktop Surface Truthfulness | 当前阶段 | 审计 Desktop 可见表面是否与真实产品状态一致，并只在后续独立最小切片中处理已确认问题。 |
-| Phase 3 | D1 LearningUnit Readable V1 | 后续 | 让学习单元成为可读、可理解且可追溯的学习入口。 |
-| Phase 4 | D2 No-Key Basic Mode V1 | 后续 | 让无 Key 的基础模式具备清晰、可用的产品路径。 |
-| Phase 5 | v0.2-alpha Stabilization | 后续 | 在已完成阶段基础上进行范围内稳定化。 |
-| 最后 | 用户手动测试 | 等待前置阶段完成 | 由用户在真实使用环境中验证产品流程。 |
+| Slice 0A | Evidence history | COMPLETE | 保留历史 Evidence、Instrument Snapshot 与 revision identity。 |
+| Slice 0B | Observation semantics | COMPLETE | 分离 performance、skip、self-report 与 unknown。 |
+| P2 | Attempt ordering | COMPLETE | 同秒 AnswerAttempt 以持久化写入顺序确定 latest。 |
+| Slice 1A | Goal + Objective model | CURRENT | 稳定身份、sealed versions、exact membership 与 bounded historical grounding。 |
+| Slice 1B | Instrument binding | NEXT | 显式 Question → ObjectiveVersion；本 Slice 不实施。 |
+| Slice 2 | Evidence Interpretation | LATER | 另行定义解释合同与验收。 |
+| Slice 3A | Decision / Action trace | LATER | 另行定义决策与行动记录。 |
+| Slice 3B | Deterministic Policy | LATER | 另行定义确定性 Policy。 |
+| 后续 | v0.2-alpha stabilization | LATER | 在已审查能力上进行稳定化。 |
 
 ## 当前授权边界
 
-Phase 2 当前目标是 D0 Desktop Surface Truthfulness。当前阶段只表示可以进入 D0 的审计和后续独立最小切片；本次 baseline sync 本身不实施 D0，也不表示 D0 能力已经进入 Current。
+Slice 1A 只建立 Goal → GoalVersion → exact ObjectiveVersion set，以及 Objective → ObjectiveVersion → exact historical LearningUnit/content revision。sealed 只表示版本集合完整并冻结；grounding freshness 是资料元数据，不是学习者能力状态。
 
-D0 必须使用单一目标、授权 worktree 与分支、Draft PR、Fresh Reviewer、最新 Head all-zero PASS，以及用户批准后的普通 merge commit。D0 不会自动进入 D1、D2、Stabilization、用户手动测试或版本发布。
+不实现 Question/Attempt binding、mastery/confidence/priority、Supported/Contested、Policy、Verification 或 Goal/Objective 前端。旧 Question 与 Attempt 保持 unbound；本 Slice 不宣称已经成为 Current shipped capability。
+
+## Previous / superseded context
+
+旧路线图的 D0 Desktop Surface Truthfulness、D1 LearningUnit Readable V1、D2 No-Key Basic Mode V1 已不再定义当前开发顺序；此对齐不声明它们已完成。历史 E2 closeout 与 Agent 治理背景保留在 Git history。
 
 ## Future 与 Non-Goal
 

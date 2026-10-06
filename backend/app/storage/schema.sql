@@ -198,3 +198,149 @@ CREATE TABLE IF NOT EXISTS review_validation_attempts (
 
 CREATE INDEX IF NOT EXISTS idx_review_validation_attempts_task_id
 ON review_validation_attempts(review_task_id);
+
+-- Slice 1A: stable identities and sealed definition sets; no learner state.
+CREATE TABLE IF NOT EXISTS goals (
+  id TEXT PRIMARY KEY NOT NULL,
+  created_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS goal_versions (
+  id TEXT PRIMARY KEY NOT NULL,
+  goal_id TEXT NOT NULL,
+  version_no INTEGER NOT NULL CHECK(typeof(version_no) = 'integer' AND version_no > 0),
+  outcome_text TEXT NOT NULL,
+  mode TEXT NOT NULL CHECK(mode IN ('exam', 'mastery')),
+  deadline TEXT,
+  scope_json TEXT NOT NULL,
+  created_at TEXT NOT NULL,
+  sealed_at TEXT CHECK(sealed_at IS NULL OR length(trim(sealed_at)) > 0),
+  UNIQUE(goal_id, version_no),
+  FOREIGN KEY(goal_id) REFERENCES goals(id) ON DELETE RESTRICT ON UPDATE RESTRICT
+);
+
+CREATE TABLE IF NOT EXISTS objectives (
+  id TEXT PRIMARY KEY NOT NULL,
+  created_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS objective_versions (
+  id TEXT PRIMARY KEY NOT NULL,
+  objective_id TEXT NOT NULL,
+  version_no INTEGER NOT NULL CHECK(typeof(version_no) = 'integer' AND version_no > 0),
+  action_text TEXT NOT NULL,
+  content_text TEXT NOT NULL,
+  condition_json TEXT NOT NULL,
+  criterion_json TEXT NOT NULL,
+  construct_family TEXT NOT NULL,
+  grounding_snapshot_json TEXT NOT NULL,
+  created_at TEXT NOT NULL,
+  sealed_at TEXT CHECK(sealed_at IS NULL OR length(trim(sealed_at)) > 0),
+  UNIQUE(objective_id, version_no),
+  UNIQUE(objective_id, id),
+  FOREIGN KEY(objective_id) REFERENCES objectives(id) ON DELETE RESTRICT ON UPDATE RESTRICT
+);
+
+CREATE TABLE IF NOT EXISTS goal_objective_bindings (
+  goal_version_id TEXT NOT NULL,
+  objective_id TEXT NOT NULL,
+  objective_version_id TEXT NOT NULL,
+  PRIMARY KEY(goal_version_id, objective_id),
+  FOREIGN KEY(goal_version_id) REFERENCES goal_versions(id) ON DELETE RESTRICT ON UPDATE RESTRICT,
+  FOREIGN KEY(objective_id, objective_version_id) REFERENCES objective_versions(objective_id, id)
+    ON DELETE RESTRICT ON UPDATE RESTRICT
+);
+
+CREATE TABLE IF NOT EXISTS objective_learning_unit_bindings (
+  objective_version_id TEXT NOT NULL,
+  learning_unit_id TEXT NOT NULL,
+  document_id TEXT NOT NULL,
+  content_revision_id TEXT NOT NULL,
+  PRIMARY KEY(objective_version_id, learning_unit_id),
+  FOREIGN KEY(objective_version_id) REFERENCES objective_versions(id) ON DELETE RESTRICT ON UPDATE RESTRICT,
+  FOREIGN KEY(learning_unit_id, document_id, content_revision_id)
+    REFERENCES learning_units(id, document_id, content_revision_id) ON DELETE RESTRICT ON UPDATE RESTRICT
+);
+
+CREATE INDEX IF NOT EXISTS idx_goal_bindings_objective_version
+  ON goal_objective_bindings(objective_version_id);
+CREATE INDEX IF NOT EXISTS idx_objective_bindings_learning_unit
+  ON objective_learning_unit_bindings(learning_unit_id, document_id, content_revision_id);
+
+-- Reject REPLACE collisions too: SQLite may omit DELETE triggers for REPLACE.
+CREATE TRIGGER IF NOT EXISTS goal_versions_insert_unsealed
+BEFORE INSERT ON goal_versions
+WHEN NEW.sealed_at IS NOT NULL OR EXISTS (
+  SELECT 1 FROM goal_versions
+  WHERE sealed_at IS NOT NULL
+    AND (id = NEW.id OR (goal_id = NEW.goal_id AND version_no = NEW.version_no))
+)
+BEGIN SELECT RAISE(ABORT, 'version must be assembled unsealed; sealed version is immutable'); END;
+
+CREATE TRIGGER IF NOT EXISTS goal_versions_immutable_update
+BEFORE UPDATE ON goal_versions
+WHEN OLD.sealed_at IS NOT NULL OR EXISTS (
+  SELECT 1 FROM goal_versions
+  WHERE sealed_at IS NOT NULL
+    AND (id = NEW.id OR (goal_id = NEW.goal_id AND version_no = NEW.version_no))
+)
+BEGIN SELECT RAISE(ABORT, 'sealed version is immutable'); END;
+
+CREATE TRIGGER IF NOT EXISTS goal_versions_immutable_delete
+BEFORE DELETE ON goal_versions
+WHEN OLD.sealed_at IS NOT NULL
+BEGIN SELECT RAISE(ABORT, 'sealed version is immutable'); END;
+
+-- Reject REPLACE collisions too: SQLite may omit DELETE triggers for REPLACE.
+CREATE TRIGGER IF NOT EXISTS objective_versions_insert_unsealed
+BEFORE INSERT ON objective_versions
+WHEN NEW.sealed_at IS NOT NULL OR EXISTS (
+  SELECT 1 FROM objective_versions
+  WHERE sealed_at IS NOT NULL
+    AND (id = NEW.id OR (objective_id = NEW.objective_id AND version_no = NEW.version_no))
+)
+BEGIN SELECT RAISE(ABORT, 'version must be assembled unsealed; sealed version is immutable'); END;
+
+CREATE TRIGGER IF NOT EXISTS objective_versions_immutable_update
+BEFORE UPDATE ON objective_versions
+WHEN OLD.sealed_at IS NOT NULL OR EXISTS (
+  SELECT 1 FROM objective_versions
+  WHERE sealed_at IS NOT NULL
+    AND (id = NEW.id OR (objective_id = NEW.objective_id AND version_no = NEW.version_no))
+)
+BEGIN SELECT RAISE(ABORT, 'sealed version is immutable'); END;
+
+CREATE TRIGGER IF NOT EXISTS objective_versions_immutable_delete
+BEFORE DELETE ON objective_versions
+WHEN OLD.sealed_at IS NOT NULL
+BEGIN SELECT RAISE(ABORT, 'sealed version is immutable'); END;
+
+CREATE TRIGGER IF NOT EXISTS goal_objective_bindings_sealed_insert
+BEFORE INSERT ON goal_objective_bindings
+WHEN EXISTS (SELECT 1 FROM goal_versions WHERE id = NEW.goal_version_id AND sealed_at IS NOT NULL)
+BEGIN SELECT RAISE(ABORT, 'sealed binding set is immutable'); END;
+
+CREATE TRIGGER IF NOT EXISTS goal_objective_bindings_sealed_update
+BEFORE UPDATE ON goal_objective_bindings
+WHEN EXISTS (SELECT 1 FROM goal_versions WHERE id = OLD.goal_version_id AND sealed_at IS NOT NULL) OR EXISTS (SELECT 1 FROM goal_versions WHERE id = NEW.goal_version_id AND sealed_at IS NOT NULL)
+BEGIN SELECT RAISE(ABORT, 'sealed binding set is immutable'); END;
+
+CREATE TRIGGER IF NOT EXISTS goal_objective_bindings_sealed_delete
+BEFORE DELETE ON goal_objective_bindings
+WHEN EXISTS (SELECT 1 FROM goal_versions WHERE id = OLD.goal_version_id AND sealed_at IS NOT NULL)
+BEGIN SELECT RAISE(ABORT, 'sealed binding set is immutable'); END;
+
+CREATE TRIGGER IF NOT EXISTS objective_learning_unit_bindings_sealed_insert
+BEFORE INSERT ON objective_learning_unit_bindings
+WHEN EXISTS (SELECT 1 FROM objective_versions WHERE id = NEW.objective_version_id AND sealed_at IS NOT NULL)
+BEGIN SELECT RAISE(ABORT, 'sealed binding set is immutable'); END;
+
+CREATE TRIGGER IF NOT EXISTS objective_learning_unit_bindings_sealed_update
+BEFORE UPDATE ON objective_learning_unit_bindings
+WHEN EXISTS (SELECT 1 FROM objective_versions WHERE id = OLD.objective_version_id AND sealed_at IS NOT NULL) OR EXISTS (SELECT 1 FROM objective_versions WHERE id = NEW.objective_version_id AND sealed_at IS NOT NULL)
+BEGIN SELECT RAISE(ABORT, 'sealed binding set is immutable'); END;
+
+CREATE TRIGGER IF NOT EXISTS objective_learning_unit_bindings_sealed_delete
+BEFORE DELETE ON objective_learning_unit_bindings
+WHEN EXISTS (SELECT 1 FROM objective_versions WHERE id = OLD.objective_version_id AND sealed_at IS NOT NULL)
+BEGIN SELECT RAISE(ABORT, 'sealed binding set is immutable'); END;

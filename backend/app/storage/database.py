@@ -184,6 +184,10 @@ def _migrate_existing_database(connection: sqlite3.Connection) -> None:
     ]:
         _add_column_if_missing(connection, table_name=table, column_name=column,
                                column_sql=f"{column} TEXT")
+    # Create the Slice 1A composite parent key after legacy revision columns
+    # exist, but before any parent-row updates can invoke the new foreign key.
+    connection.execute("""CREATE UNIQUE INDEX IF NOT EXISTS uq_learning_units_grounding
+        ON learning_units(id, document_id, content_revision_id)""")
     # One-time baseline identity describes the upgrade boundary, not first import.
     for doc in connection.execute("SELECT id FROM documents WHERE current_content_revision_id IS NULL").fetchall():
         connection.execute("UPDATE documents SET current_content_revision_id = ? WHERE id = ?",
