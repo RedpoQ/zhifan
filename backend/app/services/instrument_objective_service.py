@@ -18,6 +18,7 @@ from app.storage.history import require_current_unit, require_revision
 from app.services import question_service as questions
 from app.services.llm_client import LLMClient
 from app.services.question_llm_service import generate_question_candidates_with_llm
+from app.services.retrieval_contract import APP_CONDITION, retrieval_task
 
 
 def load_objective_scope(
@@ -133,7 +134,19 @@ def admit_objective_question(conn: sqlite3.Connection, question: Any) -> dict[st
             validate(json.loads(question[key]))
     except (TypeError, json.JSONDecodeError) as exc:
         raise ValueError("malformed Question source-bearing payload") from exc
-    questions.require_learner_text_contract(question)
+    learner_contract = questions.require_learner_text_contract(question)
+    criterion = json.loads(admission["objective"]["criterion_json"])
+    if criterion.get("type") == "retrieval_text_set_v1":
+        task = retrieval_task(admission["objective"])
+        if (json.loads(admission["objective"]["condition_json"]) != APP_CONDITION
+                or json.loads(question["evaluation_json"]).get("retrievalTask") != task
+                or question["stem"] != task["prompt"]
+                or question["interaction_mode"] != "text"
+                or question["type"] != "concept_recall"
+                or question["answer"] != criterion["requiredElements"][0]["acceptedTexts"][0]
+                or learner_contract.standard_answer != question["answer"].strip()
+                or {ref["chunkId"] for ref in refs} != scope.allowed_chunk_ids):
+            raise ValueError("objective retrieval instrument alignment is unproven")
     return admission
 
 
@@ -157,7 +170,18 @@ def generate_questions_for_objective(
     condition, criterion = json.loads(objective["condition_json"]), json.loads(objective["criterion_json"])
     contract = {"action": objective["action_text"], "content": objective["content_text"],
                 "condition": condition, "criterion": criterion}
-    if llm_client is not None:
+    if criterion.get("type") == "retrieval_text_set_v1":
+        if condition != APP_CONDITION or llm_client is not None:
+            raise ValueError("unsupported executable retrieval generation contract")
+        task = retrieval_task(objective)
+        generated = [questions._text_question(
+            id="pending", learning_unit_id=learning_unit_id, question_type="concept_recall",
+            stem=task["prompt"], answer=criterion["requiredElements"][0]["acceptedTexts"][0],
+            explanation="目标文本来自此 exact ObjectiveVersion 的冻结材料。",
+            source_refs=scope.material_refs, rubric="完整文本精确匹配", difficulty_level="L1",
+        )]
+        generated[0].evaluation["retrievalTask"] = task
+    elif llm_client is not None:
         # Reuse the opaque transport and candidate validator. Supply neither LU
         # summary nor key points/difficulties as extra material.
         result = generate_question_candidates_with_llm(

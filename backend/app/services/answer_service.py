@@ -27,6 +27,7 @@ from app.services.question_delivery import (
     is_self_contained_text_judgment,
     require_learner_text_contract,
 )
+from app.services.retrieval_contract import DELIVERY_FACTS
 
 
 @dataclass(slots=True)
@@ -242,6 +243,12 @@ def submit_answer_in_connection(
     )
     context = observation_context(snapshot, legacy=False, familiar=familiar)
     context["deliveredInstrument"] = {"stem": contract.stem, "mode": contract.interaction_mode, "visibleOptions": []}
+    # These facts describe this server's instrument delivery only. Other app
+    # surfaces, prior feedback, and external assistance remain unobserved.
+    snapshot_criterion = snapshot.get("evaluationCriterion")
+    task = snapshot_criterion.get("retrievalTask") if isinstance(snapshot_criterion, dict) else None
+    if isinstance(task, dict) and task.get("prompt") == contract.stem:
+        context["appDeliveryFacts"] = dict(DELIVERY_FACTS)
     context["rawSubmission"] = {"answer": user_answer, "answerPayload": payload, "action": action}
     context["evaluationCriterion"] = {"identity": "text_contract_match", "rubric": evaluation.get("rubric"),
                                      "standardTextAnswerUsed": contract.standard_answer,

@@ -14,8 +14,9 @@
 | Slice 0B | Observation semantics | COMPLETE | 分离 performance、skip、self-report 与 unknown。 |
 | P2 | Attempt ordering | COMPLETE | 同秒 AnswerAttempt 以持久化写入顺序确定 latest。 |
 | Slice 1A | Goal + Objective model | COMPLETE | 稳定身份、sealed versions、exact membership 与 bounded historical grounding。 |
-| Slice 1B | Instrument binding | CURRENT | 显式 Question → exact ObjectiveVersion；保持历史 Instrument 与 generic 兼容。 |
-| Slice 2 | Evidence Interpretation | LATER | 另行定义解释合同与验收。 |
+| Slice 1B | Instrument binding | COMPLETE | 显式 Question → exact ObjectiveVersion；保持历史 Instrument 与 generic 兼容。 |
+| Slice 2A | Executable Retrieval / Per-Attempt Interpretation | CURRENT | derived 只读 Evidence Ledger、eligibility、可观察 delivery 条件和冻结文本 criterion。 |
+| Slice 2B | Evidence aggregation | NEXT | 另行定义聚合合同与验收；当前不实现。 |
 | Slice 3A | Decision / Action trace | LATER | 另行定义决策与行动记录。 |
 | Slice 3B | Deterministic Policy | LATER | 另行定义确定性 Policy。 |
 | 后续 | v0.2-alpha stabilization | LATER | 在已审查能力上进行稳定化。 |
@@ -26,7 +27,9 @@ Slice 1A 只建立 Goal → GoalVersion → exact ObjectiveVersion set，以及 
 
 Slice 1B 的 nullable Question target 在 INSERT 时确定，之后不可修改；bound Instrument payload 与 v2 snapshot 一起原子创建并冻结。binding 仅表示“该 Instrument 被设计来观察此 exact ObjectiveVersion”，不表示 Attempt 已成为有效 Evidence 或 Objective Claim。新 generic snapshot 为 v2/null target；旧 v1 不改，legacy 缺失 snapshot 仍重建 v1，不补 binding。Objective-aware service 以显式版本和 bound LU 为入口，材料限于两者 grounding 的交集；所有 Objective sources 在创建时须 current/ready，写入时重新检查。
 
-已创建 Instrument 的 execution 只服从自己的 Question/LU revision gate；其他 Objective source 后来 stale 不增加 execution gate。review 与 replay 使用原 Question、原 target 和原 snapshot。ObservationContext 不复制 target。不实现 mastery/confidence/priority、Supported/Contested、Policy、Verification 或 Goal/Objective 前端，不进入 Slice 2/3。本阶段状态不宣称 shipped。
+已创建 Instrument 的 execution 只服从自己的 Question/LU revision gate；其他 Objective source 后来 stale 不增加 execution gate。review 与 replay 使用原 Question、原 target 和原 snapshot。ObservationContext 不复制 target。
+
+Slice 2A 的 [解释合同](EVIDENCE_INTERPRETATION_CONTRACT.md) 只从 exact sealed ObjectiveVersion、immutable Instrument 与历史 Attempt 派生每次 contribution。新 typed retrieval generation 对齐一个 LU 的完整冻结文本；其他合同或覆盖无法证明时 abstain。app delivery 条件只描述当前 Instrument delivery，不能证明闭卷或独立作答。read path 不补写历史、不读 current chunks、不使用 Goal 或 ReviewTask 状态。保持历史 scorer；不实现聚合、mastery/confidence/priority、Supported/Contested、Policy、MES、Verification 或 Goal/Objective 前端，不进入 Slice 2B/3。本阶段状态不宣称 shipped。
 
 ## Previous / superseded context
 
