@@ -13,8 +13,8 @@
 | Slice 0A | Evidence history | COMPLETE | 保留历史 Evidence、Instrument Snapshot 与 revision identity。 |
 | Slice 0B | Observation semantics | COMPLETE | 分离 performance、skip、self-report 与 unknown。 |
 | P2 | Attempt ordering | COMPLETE | 同秒 AnswerAttempt 以持久化写入顺序确定 latest。 |
-| Slice 1A | Goal + Objective model | CURRENT | 稳定身份、sealed versions、exact membership 与 bounded historical grounding。 |
-| Slice 1B | Instrument binding | NEXT | 显式 Question → ObjectiveVersion；本 Slice 不实施。 |
+| Slice 1A | Goal + Objective model | COMPLETE | 稳定身份、sealed versions、exact membership 与 bounded historical grounding。 |
+| Slice 1B | Instrument binding | CURRENT | 显式 Question → exact ObjectiveVersion；保持历史 Instrument 与 generic 兼容。 |
 | Slice 2 | Evidence Interpretation | LATER | 另行定义解释合同与验收。 |
 | Slice 3A | Decision / Action trace | LATER | 另行定义决策与行动记录。 |
 | Slice 3B | Deterministic Policy | LATER | 另行定义确定性 Policy。 |
@@ -24,7 +24,9 @@
 
 Slice 1A 只建立 Goal → GoalVersion → exact ObjectiveVersion set，以及 Objective → ObjectiveVersion → exact historical LearningUnit/content revision。sealed 只表示版本集合完整并冻结；grounding freshness 是资料元数据，不是学习者能力状态。
 
-不实现 Question/Attempt binding、mastery/confidence/priority、Supported/Contested、Policy、Verification 或 Goal/Objective 前端。旧 Question 与 Attempt 保持 unbound；本 Slice 不宣称已经成为 Current shipped capability。
+Slice 1B 的 nullable Question target 在 INSERT 时确定，之后不可修改；bound Instrument payload 与 v2 snapshot 一起原子创建并冻结。binding 仅表示“该 Instrument 被设计来观察此 exact ObjectiveVersion”，不表示 Attempt 已成为有效 Evidence 或 Objective Claim。新 generic snapshot 为 v2/null target；旧 v1 不改，legacy 缺失 snapshot 仍重建 v1，不补 binding。Objective-aware service 以显式版本和 bound LU 为入口，材料限于两者 grounding 的交集；所有 Objective sources 在创建时须 current/ready，写入时重新检查。
+
+已创建 Instrument 的 execution 只服从自己的 Question/LU revision gate；其他 Objective source 后来 stale 不增加 execution gate。review 与 replay 使用原 Question、原 target 和原 snapshot。ObservationContext 不复制 target。不实现 mastery/confidence/priority、Supported/Contested、Policy、Verification 或 Goal/Objective 前端，不进入 Slice 2/3。本阶段状态不宣称 shipped。
 
 ## Previous / superseded context
 

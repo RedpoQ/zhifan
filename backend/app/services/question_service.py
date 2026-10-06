@@ -272,6 +272,7 @@ class GeneratedQuestion:
     difficulty: str | None = None
     content_revision_id: str | None = None
     generation_path: str = "unknown"
+    objective_version_id: str | None = None
 
 
 def _serialized_question_values(question: GeneratedQuestion) -> dict[str, Any]:
@@ -291,6 +292,7 @@ def _serialized_question_values(question: GeneratedQuestion) -> dict[str, Any]:
         "evaluation_json": json.dumps(question.evaluation, ensure_ascii=False),
         "source_refs_json": json.dumps(question.source_refs, ensure_ascii=False),
         "difficulty": question.difficulty,
+        "objective_version_id": question.objective_version_id,
     }
 
 
@@ -1231,6 +1233,7 @@ def save_questions(
     serialized_questions = [
         _serialized_question_values(question) for question in questions
     ]
+    execution_metadata = [(question.content_revision_id, question.generation_path) for question in questions]
     for question_values in serialized_questions:
         require_learner_text_contract(question_values)
 
@@ -1240,16 +1243,21 @@ def save_questions(
         try:
             conn.execute("BEGIN IMMEDIATE;")
             # Validate the complete batch before the first insert.
-            for question in questions:
-                unit = require_current_unit(conn, question.learning_unit_id)
-                if question.content_revision_id is not None:
-                    require_revision(conn, unit["document_id"], question.content_revision_id)
-            for question, question_values in zip(questions, serialized_questions):
+            for question_values, (revision, _) in zip(serialized_questions, execution_metadata):
+                unit = require_current_unit(conn, question_values["learning_unit_id"])
+                if unit is None:
+                    raise ValueError("LearningUnit does not exist")
+                if revision is not None:
+                    require_revision(conn, unit["document_id"], revision)
+                if question_values["objective_version_id"] is not None:
+                    from app.services.instrument_objective_service import admit_objective_question
+                    admit_objective_question(conn, question_values)
+            for question_values, (_, generation_path) in zip(serialized_questions, execution_metadata):
                 insert_question(
                     conn,
                     **question_values,
                     created_at=timestamp,
-                    generation_path=question.generation_path,
+                    generation_path=generation_path,
                 )
             conn.commit()
         except Exception:

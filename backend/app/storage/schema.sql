@@ -99,6 +99,7 @@ CREATE TABLE IF NOT EXISTS questions (
   source_refs_json TEXT,
   difficulty TEXT,
   instrument_snapshot_json TEXT,
+  objective_version_id TEXT REFERENCES objective_versions(id) ON DELETE RESTRICT ON UPDATE RESTRICT,
   created_at TEXT NOT NULL,
   FOREIGN KEY(learning_unit_id) REFERENCES learning_units(id)
 );

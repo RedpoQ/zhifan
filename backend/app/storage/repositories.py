@@ -7,7 +7,7 @@ from typing import Any
 
 from .history import (
     ensure_instrument_snapshot,
-    instrument_snapshot,
+    instrument_snapshot_v2,
     observation_context,
     require_current_question,
     require_current_unit,
@@ -238,6 +238,7 @@ def insert_question(
     distractors_json: str = "[]",
     evaluation_json: str = "{}",
     generation_path: str = "unknown",
+    objective_version_id: str | None = None,
 ) -> None:
     # Keep storage importable on its own; importing the services package while
     # app.storage is still initializing creates a circular import.
@@ -246,26 +247,51 @@ def insert_question(
     _reserve_write(conn)
     require_current_unit(conn, learning_unit_id)
     normalized_type = normalize_question_type(type)
+    values = {
+        "id": id, "learning_unit_id": learning_unit_id, "type": normalized_type,
+        "interaction_mode": interaction_mode, "stem": stem, "answer": answer,
+        "explanation": explanation, "options_json": options_json,
+        "correct_answers_json": correct_answers_json, "distractors_json": distractors_json,
+        "evaluation_json": evaluation_json, "source_refs_json": source_refs_json,
+        "difficulty": difficulty, "created_at": created_at,
+        "objective_version_id": objective_version_id,
+    }
+    objective_target = None
+    admitted_scope = None
+    if objective_version_id is not None:
+        # Keep storage importable while service modules are initializing. The
+        # admission is repeated inside this transaction immediately before the
+        # snapshot and single INSERT are built.
+        from app.services.instrument_objective_service import admit_objective_question
+        admission = admit_objective_question(conn, values)
+        objective = admission["objective"]
+        admitted_scope = admission["scope"]
+        objective_target = {
+            "objectiveId": objective["objective_id"],
+            "objectiveVersionId": objective_version_id,
+            "constructFamily": objective["construct_family"],
+            "bindingSemantics": "designed_to_observe",
+        }
+    snapshot = instrument_snapshot_v2(
+        conn, values, generation_path=generation_path,
+        objective_target=objective_target, admitted_scope=admitted_scope,
+    )
     conn.execute(
         """
         INSERT INTO questions (
           id, learning_unit_id, type, interaction_mode, stem, answer,
-          explanation, options_json, correct_answers_json,
-          distractors_json, evaluation_json, source_refs_json,
-          difficulty, created_at
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?);
+          explanation, options_json, correct_answers_json, distractors_json,
+          evaluation_json, source_refs_json, difficulty, instrument_snapshot_json,
+          objective_version_id, created_at
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?);
         """,
         (
             id, learning_unit_id, normalized_type, interaction_mode, stem, answer,
             explanation, options_json, correct_answers_json, distractors_json,
-            evaluation_json, source_refs_json, difficulty, created_at,
+            evaluation_json, source_refs_json, difficulty,
+            json.dumps(snapshot, ensure_ascii=False), objective_version_id, created_at,
         ),
     )
-
-    question = get_question(conn, id)
-    snapshot = instrument_snapshot(conn, question, legacy=generation_path == "unknown", generation_path=generation_path)
-    conn.execute("UPDATE questions SET instrument_snapshot_json = ? WHERE id = ?",
-                 (json.dumps(snapshot, ensure_ascii=False), id))
 
 
 def list_questions(conn: sqlite3.Connection, learning_unit_id: str) -> list[sqlite3.Row]:

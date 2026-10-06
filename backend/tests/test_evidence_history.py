@@ -336,6 +336,11 @@ def test_legacy_upgrade_stable_and_honest_about_unknowns():
         original_task = tuple(conn.execute("SELECT * FROM review_tasks").fetchone())
         conn.execute("DROP TRIGGER immutable_instrument_snapshot")
         conn.execute("DROP INDEX idx_learning_units_revision")
+        # Strip 1B-only guards/target before reconstructing pre-0A schema.
+        for trigger in conn.execute("SELECT name FROM sqlite_master WHERE type='trigger' AND name LIKE 'questions_%'").fetchall():
+            conn.execute(f"DROP TRIGGER {trigger[0]}")
+        conn.execute("DROP INDEX idx_questions_objective_version_id")
+        conn.execute("ALTER TABLE questions DROP COLUMN objective_version_id")
         # This fixture deliberately reconstructs pre-0A storage. Slice 1A
         # tables/indexes did not exist there and reference the revision column.
         # Remove only empty additive schema; all historical-fact checks below
