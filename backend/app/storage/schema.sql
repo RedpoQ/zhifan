@@ -345,3 +345,168 @@ CREATE TRIGGER IF NOT EXISTS objective_learning_unit_bindings_sealed_delete
 BEFORE DELETE ON objective_learning_unit_bindings
 WHEN EXISTS (SELECT 1 FROM objective_versions WHERE id = OLD.objective_version_id AND sealed_at IS NOT NULL)
 BEGIN SELECT RAISE(ABORT, 'sealed binding set is immutable'); END;
+
+-- Slice 3A: immutable decision facts and append-only activity. No persisted Claim.
+CREATE UNIQUE INDEX IF NOT EXISTS uq_goal_exact_objective_version
+  ON goal_objective_bindings(goal_version_id, objective_version_id);
+
+CREATE TABLE IF NOT EXISTS decision_traces (
+  id TEXT PRIMARY KEY NOT NULL,
+  trace_version TEXT NOT NULL CHECK(trace_version = 'zhifan_decision_trace_v1'),
+  goal_version_id TEXT NOT NULL,
+  basis_json TEXT NOT NULL CHECK(json_valid(basis_json) AND json_type(basis_json) = 'object'),
+  basis_fingerprint TEXT NOT NULL CHECK(length(basis_fingerprint) = 64
+    AND basis_fingerprint NOT GLOB '*[^0-9a-f]*'),
+  candidates_json TEXT NOT NULL CHECK(json_valid(candidates_json)
+    AND json_type(candidates_json) = 'array' AND json_array_length(candidates_json) > 0),
+  selected_candidate_id TEXT NOT NULL CHECK(length(trim(selected_candidate_id)) > 0),
+  allocation TEXT NOT NULL CHECK(allocation IN ('SELECT', 'SWITCH', 'DEFER', 'STOP')),
+  target_objective_version_id TEXT,
+  from_objective_version_id TEXT,
+  intervention TEXT CHECK(intervention IN ('BUILD', 'DIAGNOSE', 'VERIFY', 'MAINTAIN')),
+  action_spec_json TEXT CHECK(action_spec_json IS NULL OR
+    (json_valid(action_spec_json) AND json_type(action_spec_json) = 'object')),
+  reason_codes_json TEXT NOT NULL CHECK(json_valid(reason_codes_json) AND json_type(reason_codes_json) = 'array'),
+  provenance_json TEXT NOT NULL CHECK(json_valid(provenance_json) AND json_type(provenance_json) = 'object'),
+  created_at TEXT NOT NULL,
+  FOREIGN KEY(goal_version_id) REFERENCES goal_versions(id) ON DELETE RESTRICT ON UPDATE RESTRICT,
+  FOREIGN KEY(goal_version_id, target_objective_version_id)
+    REFERENCES goal_objective_bindings(goal_version_id, objective_version_id) ON DELETE RESTRICT ON UPDATE RESTRICT,
+  FOREIGN KEY(goal_version_id, from_objective_version_id)
+    REFERENCES goal_objective_bindings(goal_version_id, objective_version_id) ON DELETE RESTRICT ON UPDATE RESTRICT,
+  CHECK(
+    (allocation = 'SELECT' AND target_objective_version_id IS NOT NULL
+      AND from_objective_version_id IS NULL AND intervention IS NOT NULL AND action_spec_json IS NOT NULL)
+    OR (allocation = 'SWITCH' AND target_objective_version_id IS NOT NULL
+      AND from_objective_version_id IS NOT NULL AND from_objective_version_id <> target_objective_version_id
+      AND intervention IS NOT NULL AND action_spec_json IS NOT NULL)
+    OR (allocation = 'DEFER' AND target_objective_version_id IS NOT NULL
+      AND from_objective_version_id IS NULL AND intervention IS NULL AND action_spec_json IS NULL)
+    OR (allocation = 'STOP' AND target_objective_version_id IS NULL
+      AND from_objective_version_id IS NULL AND intervention IS NULL AND action_spec_json IS NULL)
+  )
+);
+CREATE INDEX IF NOT EXISTS idx_decision_traces_goal ON decision_traces(goal_version_id);
+
+CREATE TRIGGER IF NOT EXISTS decision_traces_insert_guard
+BEFORE INSERT ON decision_traces
+BEGIN
+  SELECT RAISE(ABORT, 'decision id already exists')
+    WHERE EXISTS (SELECT 1 FROM decision_traces WHERE id = NEW.id);
+  SELECT RAISE(ABORT, 'decision requires exact sealed goal and full basis') WHERE
+    NOT EXISTS (SELECT 1 FROM goal_versions WHERE id = NEW.goal_version_id AND sealed_at IS NOT NULL)
+    OR json_extract(NEW.basis_json, '$.basisVersion') IS NOT 'zhifan_decision_basis_v1'
+    OR json_extract(NEW.basis_json, '$.goalVersion.id') IS NOT NEW.goal_version_id
+    OR json_extract(NEW.basis_json, '$.runtimeContext.formatVersion') IS NOT 1
+    OR json_type(NEW.basis_json, '$.runtimeContext.constraints') IS NOT 'object'
+    OR json_type(NEW.basis_json, '$.runtimeContext.currentObjectiveVersionId') NOT IN ('null', 'text')
+    OR json_type(NEW.basis_json, '$.runtimeContext.currentObjectiveVersionId') IS NULL
+    OR (json_extract(NEW.basis_json, '$.runtimeContext.currentObjectiveVersionId') IS NOT NULL
+      AND NOT EXISTS (SELECT 1 FROM goal_objective_bindings b WHERE b.goal_version_id = NEW.goal_version_id
+        AND b.objective_version_id = json_extract(NEW.basis_json, '$.runtimeContext.currentObjectiveVersionId')))
+    OR json_type(NEW.basis_json, '$.objectives') IS NOT 'array'
+    OR json_array_length(NEW.basis_json, '$.objectives') IS NOT (
+      SELECT COUNT(*) FROM goal_objective_bindings WHERE goal_version_id = NEW.goal_version_id)
+    OR (SELECT COUNT(DISTINCT json_extract(value, '$.objectiveVersionId'))
+        FROM json_each(NEW.basis_json, '$.objectives')) IS NOT json_array_length(NEW.basis_json, '$.objectives')
+    OR EXISTS (SELECT 1 FROM json_each(NEW.basis_json, '$.objectives') p WHERE
+      NOT EXISTS (SELECT 1 FROM goal_objective_bindings b WHERE b.goal_version_id = NEW.goal_version_id
+        AND b.objective_version_id = json_extract(p.value, '$.objectiveVersionId')
+        AND b.objective_id = json_extract(p.value, '$.objectiveId'))
+      OR json_extract(p.value, '$.claimProfile.objectiveVersionId') IS NOT json_extract(p.value, '$.objectiveVersionId'));
+  SELECT RAISE(ABORT, 'candidate IDs must be distinct nonempty text') WHERE
+    (SELECT COUNT(DISTINCT json_extract(value, '$.id')) FROM json_each(NEW.candidates_json))
+      <> json_array_length(NEW.candidates_json)
+    OR EXISTS (SELECT 1 FROM json_each(NEW.candidates_json) WHERE json_type(value, '$.id') IS NOT 'text'
+      OR length(trim(json_extract(value, '$.id'))) = 0);
+  SELECT RAISE(ABORT, 'candidate outside exact goal or invalid allocation') WHERE EXISTS (
+    SELECT 1 FROM json_each(NEW.candidates_json) c WHERE
+      (json_extract(c.value, '$.targetObjectiveVersionId') IS NOT NULL AND NOT EXISTS (
+        SELECT 1 FROM goal_objective_bindings b WHERE b.goal_version_id = NEW.goal_version_id
+          AND b.objective_version_id = json_extract(c.value, '$.targetObjectiveVersionId')))
+      OR (json_extract(c.value, '$.fromObjectiveVersionId') IS NOT NULL AND NOT EXISTS (
+        SELECT 1 FROM goal_objective_bindings b WHERE b.goal_version_id = NEW.goal_version_id
+          AND b.objective_version_id = json_extract(c.value, '$.fromObjectiveVersionId')))
+      OR NOT COALESCE(
+        (json_extract(c.value, '$.allocation') IN ('SELECT', 'SWITCH')
+          AND json_type(c.value, '$.targetObjectiveVersionId') = 'text'
+          AND json_extract(c.value, '$.intervention') IN ('BUILD', 'DIAGNOSE', 'VERIFY', 'MAINTAIN')
+          AND json_type(c.value, '$.actionSpec') = 'object'
+          AND json_extract(c.value, '$.actionSpec.formatVersion') = 1
+          AND json_type(c.value, '$.actionSpec.kind') = 'text'
+          AND length(trim(json_extract(c.value, '$.actionSpec.kind'))) > 0
+          AND json_type(c.value, '$.actionSpec.payload') = 'object'
+          AND ((json_extract(c.value, '$.allocation') = 'SELECT' AND json_type(c.value, '$.fromObjectiveVersionId') = 'null')
+            OR (json_extract(c.value, '$.allocation') = 'SWITCH'
+              AND json_type(c.value, '$.fromObjectiveVersionId') = 'text'
+              AND json_extract(c.value, '$.fromObjectiveVersionId') = json_extract(NEW.basis_json, '$.runtimeContext.currentObjectiveVersionId')
+              AND json_extract(c.value, '$.fromObjectiveVersionId') <> json_extract(c.value, '$.targetObjectiveVersionId'))))
+        OR (json_extract(c.value, '$.allocation') IN ('DEFER', 'STOP')
+          AND json_type(c.value, '$.fromObjectiveVersionId') = 'null'
+          AND json_type(c.value, '$.intervention') = 'null' AND json_type(c.value, '$.actionSpec') = 'null'
+          AND ((json_extract(c.value, '$.allocation') = 'DEFER' AND json_type(c.value, '$.targetObjectiveVersionId') = 'text')
+            OR (json_extract(c.value, '$.allocation') = 'STOP' AND json_type(c.value, '$.targetObjectiveVersionId') = 'null'))), 0)
+  );
+  SELECT RAISE(ABORT, 'selected candidate projection mismatch') WHERE NOT EXISTS (
+    SELECT 1 FROM json_each(NEW.candidates_json) c WHERE
+      json_extract(c.value, '$.id') = NEW.selected_candidate_id
+      AND json_extract(c.value, '$.allocation') IS NEW.allocation
+      AND json_extract(c.value, '$.targetObjectiveVersionId') IS NEW.target_objective_version_id
+      AND json_extract(c.value, '$.fromObjectiveVersionId') IS NEW.from_objective_version_id
+      AND json_extract(c.value, '$.intervention') IS NEW.intervention
+      AND json_extract(c.value, '$.actionSpec') IS json(NEW.action_spec_json)
+  );
+END;
+CREATE TRIGGER IF NOT EXISTS decision_traces_immutable_update BEFORE UPDATE ON decision_traces
+BEGIN SELECT RAISE(ABORT, 'decision trace is immutable'); END;
+CREATE TRIGGER IF NOT EXISTS decision_traces_immutable_delete BEFORE DELETE ON decision_traces
+BEGIN SELECT RAISE(ABORT, 'decision trace is immutable'); END;
+
+CREATE TABLE IF NOT EXISTS action_events (
+  id TEXT PRIMARY KEY NOT NULL,
+  event_version TEXT NOT NULL CHECK(event_version = 'zhifan_action_event_v1'),
+  decision_trace_id TEXT NOT NULL,
+  event_type TEXT NOT NULL CHECK(event_type IN ('started', 'completed', 'abandoned')),
+  attempt_ids_json TEXT NOT NULL CHECK(json_valid(attempt_ids_json) AND json_type(attempt_ids_json) = 'array'),
+  reason_codes_json TEXT NOT NULL CHECK(json_valid(reason_codes_json) AND json_type(reason_codes_json) = 'array'),
+  provenance_json TEXT NOT NULL CHECK(json_valid(provenance_json) AND json_type(provenance_json) = 'object'),
+  created_at TEXT NOT NULL,
+  FOREIGN KEY(decision_trace_id) REFERENCES decision_traces(id) ON DELETE RESTRICT ON UPDATE RESTRICT,
+  UNIQUE(decision_trace_id, event_type),
+  CHECK(event_type <> 'started' OR json_array_length(attempt_ids_json) = 0)
+);
+CREATE UNIQUE INDEX IF NOT EXISTS uq_action_events_terminal ON action_events(decision_trace_id)
+  WHERE event_type IN ('completed', 'abandoned');
+CREATE TRIGGER IF NOT EXISTS action_events_insert_guard BEFORE INSERT ON action_events
+BEGIN
+  SELECT RAISE(ABORT, 'action event id already exists') WHERE EXISTS (SELECT 1 FROM action_events WHERE id = NEW.id);
+  SELECT RAISE(ABORT, 'decision has no executable action') WHERE NOT EXISTS (
+    SELECT 1 FROM decision_traces WHERE id = NEW.decision_trace_id AND allocation IN ('SELECT', 'SWITCH'));
+  SELECT RAISE(ABORT, 'terminal event requires prior start') WHERE NEW.event_type IN ('completed', 'abandoned')
+    AND NOT EXISTS (SELECT 1 FROM action_events WHERE decision_trace_id = NEW.decision_trace_id AND event_type = 'started');
+  -- Guard uniqueness explicitly too: OR REPLACE must never discard an event.
+  SELECT RAISE(ABORT, 'action lifecycle conflict') WHERE EXISTS (
+    SELECT 1 FROM action_events WHERE decision_trace_id = NEW.decision_trace_id
+      AND (event_type = NEW.event_type OR (event_type IN ('completed', 'abandoned') AND NEW.event_type IN ('completed', 'abandoned'))));
+  SELECT RAISE(ABORT, 'produced Attempts must exist and be distinct') WHERE
+    (SELECT COUNT(DISTINCT value) FROM json_each(NEW.attempt_ids_json)) <> json_array_length(NEW.attempt_ids_json)
+    OR EXISTS (SELECT 1 FROM json_each(NEW.attempt_ids_json) a WHERE a.type <> 'text'
+      OR NOT EXISTS (SELECT 1 FROM answer_attempts WHERE id = a.value));
+END;
+CREATE TRIGGER IF NOT EXISTS action_events_immutable_update BEFORE UPDATE ON action_events
+BEGIN SELECT RAISE(ABORT, 'action event is immutable'); END;
+CREATE TRIGGER IF NOT EXISTS action_events_immutable_delete BEFORE DELETE ON action_events
+BEGIN SELECT RAISE(ABORT, 'action event is immutable'); END;
+
+-- JSON references avoid a third business table but retain RESTRICT semantics.
+CREATE TRIGGER IF NOT EXISTS action_attempt_reference_delete BEFORE DELETE ON answer_attempts
+WHEN EXISTS (SELECT 1 FROM action_events e, json_each(e.attempt_ids_json) a WHERE a.value = OLD.id)
+BEGIN SELECT RAISE(ABORT, 'Attempt referenced by action history'); END;
+CREATE TRIGGER IF NOT EXISTS action_attempt_reference_id_update BEFORE UPDATE OF id ON answer_attempts
+WHEN NEW.id IS NOT OLD.id AND EXISTS (
+  SELECT 1 FROM action_events e, json_each(e.attempt_ids_json) a WHERE a.value IN (OLD.id, NEW.id))
+BEGIN SELECT RAISE(ABORT, 'Attempt referenced by action history'); END;
+CREATE TRIGGER IF NOT EXISTS action_attempt_reference_replace BEFORE INSERT ON answer_attempts
+WHEN EXISTS (SELECT 1 FROM answer_attempts WHERE id = NEW.id) AND EXISTS (
+  SELECT 1 FROM action_events e, json_each(e.attempt_ids_json) a WHERE a.value = NEW.id)
+BEGIN SELECT RAISE(ABORT, 'Attempt referenced by action history'); END;

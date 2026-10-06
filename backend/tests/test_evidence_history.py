@@ -341,11 +341,13 @@ def test_legacy_upgrade_stable_and_honest_about_unknowns():
             conn.execute(f"DROP TRIGGER {trigger[0]}")
         conn.execute("DROP INDEX idx_questions_objective_version_id")
         conn.execute("ALTER TABLE questions DROP COLUMN objective_version_id")
-        # This fixture deliberately reconstructs pre-0A storage. Slice 1A
-        # tables/indexes did not exist there and reference the revision column.
+        # This fixture deliberately reconstructs pre-0A storage. Slice 1A/3A
+        # tables/guards did not exist there and reference newer schema.
         # Remove only empty additive schema; all historical-fact checks below
         # still exercise the original upgrade and preservation requirements.
-        for table in ("goal_objective_bindings", "objective_learning_unit_bindings",
+        for trigger in conn.execute("SELECT name FROM sqlite_master WHERE type='trigger' AND name LIKE 'action_attempt_reference_%'").fetchall():
+            conn.execute(f"DROP TRIGGER {trigger[0]}")
+        for table in ("action_events", "decision_traces", "goal_objective_bindings", "objective_learning_unit_bindings",
                       "goal_versions", "objective_versions", "goals", "objectives"):
             assert conn.execute(f"SELECT COUNT(*) FROM {table}").fetchone()[0] == 0
             conn.execute(f"DROP TABLE {table}")
