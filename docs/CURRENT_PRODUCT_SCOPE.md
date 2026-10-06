@@ -125,7 +125,7 @@ ReviewTask V1 已进入 `origin/main`，E2 复习后再次验证已随普通 mer
 | 学习决策语义、Evidence / Interpretation / Verification / Policy 边界 | [`LEARNING_MODEL_V1.md`](LEARNING_MODEL_V1.md) |
 | 用户旅程、产品行为、下一验证范围与指标 | [`PRD.md`](PRD.md) |
 | 当前代码能力、发布边界与产品缺口 | 本文 |
-| Agent 开发与审查流程 | [`DEVELOPMENT_LOOP.md`](DEVELOPMENT_LOOP.md) |
+| Git 权限与合并政策 | [`GIT_WORKFLOW.md`](GIT_WORKFLOW.md) |
 | 当前阶段顺序与阶段状态 | [`ACTIVE_DEVELOPMENT_ROADMAP.md`](ACTIVE_DEVELOPMENT_ROADMAP.md) |
 | 当前 API 行为 | FastAPI 路由、请求/响应模型、相关 service / repository 实现和 API 测试；入口见 [`backend/app/main.py`](../backend/app/main.py)、[`backend/app/api/router.py`](../backend/app/api/router.py) 与 [`backend/tests`](../backend/tests) |
 | 部分历史 API 契约 | [`API_CONTRACT.md`](API_CONTRACT.md)；尚未完整同步当前真实 API，不得独立作为当前接口实现依据 |

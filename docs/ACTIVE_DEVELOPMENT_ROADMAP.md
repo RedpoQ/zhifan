@@ -2,7 +2,7 @@
 
 ## 使用规则
 
-本路线图只锁定当前阶段顺序，不改变 `PRODUCT_CHARTER.md`、`PRD.md`、`CURRENT_PRODUCT_SCOPE.md`、`DECISIONS.md` 或 `TEST_GATE.md` 的 canonical 职责。每一阶段遵守 `DEVELOPMENT_LOOP.md` 的 risk-based review 与 `TEST_GATE.md`；schema、persistence 和 shared semantic contract 仍要求 Fresh Independent Reviewer。阶段状态不等于 shipped capability。
+本路线图只锁定当前阶段顺序，不改变 `PRODUCT_CHARTER.md`、`PRD.md`、`CURRENT_PRODUCT_SCOPE.md`、`DECISIONS.md` 或 `TEST_GATE.md` 的 canonical 职责。每一阶段遵守 `TEST_GATE.md`。阶段状态不等于 shipped capability。
 
 阶段顺序不可因便利功能、技术探索或未审查修复而跳跃。除当前阶段外，后续阶段都不是已完成能力或交付承诺。
 

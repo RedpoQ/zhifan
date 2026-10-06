@@ -1,208 +1,108 @@
 # TEST GATE
 
-## Purpose
+This is the canonical validation contract. Apply every row that matches the change.
 
-Choose validation from the actual change surface and risk. This file defines reusable test gates; feature-specific historical acceptance checklists do not belong here.
+## Changed surface → minimum required validation
 
-General order:
+| Changed surface | Minimum required validation |
+| --- | --- |
+| Documentation/comments only; no executable behavior, configuration, dependency, or release metadata changes | `git diff --check` for unstaged changes and `git diff --cached --check` for staged changes; check changed claims, canonical links, and private information against current facts. No application build required. |
+| Repository governance/tool configuration without application behavior changes | Applicable syntax checks, active-reference checks, and diff whitespace checks. No application suite required. |
+| Localized backend behavior or tests | Relevant pytest files through the canonical backend interpreter below. |
+| Shared backend behavior, persistence, migrations/upgrades, core learning semantics/state transitions, shared API contracts, or multiple backend areas | Full backend suite through the canonical interpreter, including regression coverage for affected persisted-data integrity, API behavior, and source traceability. |
+| Frontend behavior, tests, application configuration, or dependency metadata | Frontend tests, lint, and build below. |
+| Rust/Tauri code or configuration | Rust tests below and checks covering the changed desktop behavior. |
+| Desktop startup, packaging, or desktop release behavior/metadata | Rust tests, Tauri build below, and startup/package validation on the affected platform. Check process handling and independence from an unintended development server. |
+| Cross-frontend/backend contracts, persisted-state semantics, or a complete learning flow | Applicable backend and frontend gates, plus integration/regression checks covering the changed flow and both sides of the contract. |
+| Dependency manifests or lockfiles | Manifest/lockfile agreement where a lockfile exists, affected component gates, and the clean/reproducible setup path when practical. Dependency setup is separate from validation. |
+| Release metadata or a release candidate for user testing/distribution | Full release gate below. |
 
-```text
-targeted checks
-→ affected regression
-→ full checks when shared behavior, persistence, contracts, desktop packaging, or release scope justify them
-```
+## Canonical backend interpreter
 
-Always report the commands actually run and their results. A required check that cannot run is `BLOCKED`, not `PASS`.
-
-## Baseline hygiene
-
-Before validating a change, inspect:
-
-```powershell
-git status -sb
-git diff --check
-```
-
-Use `rg` for repository search and audit work. Respect normal `.gitignore` filtering unless ignored files are explicitly relevant.
-
-## Documentation-only changes
-
-Trigger: only documentation or comments changed and no executable behavior, configuration, dependency, or release metadata changed.
-
-Minimum:
-
-```powershell
-git diff --check
-git diff --stat
-```
-
-Review changed documentation for:
-
-- claims that contradict current implementation;
-- stale source-of-truth links;
-- machine-specific paths or private information;
-- planned features described as implemented.
-
-No application build is required unless the documentation change also modifies generated/configured behavior.
-
-## Backend changes
-
-Trigger: backend application code, backend tests, persistence logic, API contracts, or backend dependency metadata changed.
-
-### Canonical backend interpreter
-
-The canonical development environment is `backend/.venv`, created with the exact
-Python version in `backend/.python-version`. Setup is defined in
+The canonical environment is `backend/.venv`, created with the exact Python
+version in `backend/.python-version`. Setup is defined in
 [`backend/README.md`](../backend/README.md#linux-development-environment).
-The project uses standard Python venv and its existing `pyproject.toml` dev extra;
-there is no project uv/mise environment or dependency lockfile.
+The backend uses standard venv and the `pyproject.toml` dev extra; it has no
+project uv/mise environment or dependency lockfile.
 
-From the repository root on Linux, use:
+From the repository root on Linux:
 
 ```bash
 bash scripts/backend-python.sh -m pytest tests/<relevant-test-file>.py
 ```
 
-This entrypoint locates `backend/.venv/bin/python` relative to the script, checks
-its version against `backend/.python-version`, reports `sys.executable` and the
-Python version, then runs from `backend`. It does not depend on the caller's cwd,
-activation, PATH Python, or `ZHIFAN_BACKEND_PYTHON`. Missing environment, version
-mismatch, or missing dependencies means `BLOCKED`; verification never installs
-packages or falls back to a temporary/system interpreter.
-
-For Windows-specific verification, use `backend/.venv/Scripts/python.exe` and
-report its executable/version against the same pin. That platform's environment
-setup and execution need their own verification.
-
-Start with the narrowest relevant test selection.
-
-Run the full backend suite when the change affects shared application behavior, persistence, migrations/upgrades, core learning-state transitions, shared API contracts, or multiple backend areas:
+For the full backend suite:
 
 ```bash
-# From the repository root:
 bash scripts/backend-python.sh -m pytest
 ```
 
-Blocking conditions include confirmed regressions in persisted-data integrity, API contract behavior, source traceability, or the learning loop objects affected by the change.
+The entrypoint locates `backend/.venv/bin/python` relative to the script, checks
+the exact pinned version, reports the executable/version, and runs from `backend`.
+It does not rely on cwd, activation, PATH Python, or `ZHIFAN_BACKEND_PYTHON`.
+Missing environment, dependencies, or a version mismatch means `BLOCKED`.
+Validation must not silently install dependencies or switch to system/temporary
+Python; backend verification uses the canonical environment.
 
-## Frontend changes
+For Windows-specific verification, use `backend/.venv/Scripts/python.exe` and
+report its executable/version against the same pin. Windows environment setup
+and execution require their own verification.
 
-Trigger: `frontend/src/**`, frontend tests, frontend configuration, or frontend dependency metadata changed.
+## Frontend gate
 
-Start with relevant Vitest coverage where a narrow test target exists. For normal frontend behavior changes, run:
+From `frontend`:
 
-```powershell
-cd frontend
+```bash
 npm test
 npm run lint
 npm run build
 ```
 
-Do not run `npm install` on every frontend task.
+## Rust / Tauri gate
 
-Use dependency installation only when needed:
+From `frontend/src-tauri`:
 
-- `node_modules` is absent or unusable;
-- dependency metadata changed;
-- lockfile validation is part of the task;
-- the environment is intentionally clean.
-
-Prefer `npm ci` when reproducing the committed lockfile in a clean environment.
-
-Blocking conditions include failing required tests/lint/build or a confirmed regression in the user flow affected by the change.
-
-## Desktop / Tauri changes
-
-Trigger: `frontend/src-tauri/**`, Tauri configuration, Rust code, desktop startup behavior, packaging, or desktop-specific release metadata changed.
-
-Run the relevant Rust checks and desktop build required by the task. Typical validation is:
-
-```powershell
-cd frontend/src-tauri
+```bash
 cargo test
 ```
 
-and, when packaging/startup behavior or release readiness is affected:
+When desktop startup, packaging, or release readiness is affected, from `frontend`:
 
-```powershell
-cd frontend
+```bash
 npm run tauri build -- --no-bundle
 ```
 
-A release-facing desktop change is blocked by a failed required Rust/Tauri check, reliance on an unintended development server, unsafe process handling, or startup behavior that contradicts the documented desktop contract.
-
-## Cross-cutting changes
-
-Trigger: a change spans frontend and backend behavior, modifies shared contracts, changes persisted state semantics, or affects a complete learning flow.
-
-Run the relevant backend and frontend gates together. Add focused integration/regression checks for the end-to-end behavior changed.
-
-For persistence or contract changes, verify both sides of the contract rather than relying only on unit tests from one layer.
-
-## Dependency changes
-
-Trigger: `package.json`, lockfiles, `pyproject.toml`, Cargo manifests/lockfiles, or equivalent dependency metadata changed.
-
-Verify:
-
-- the lockfile and manifest agree;
-- the clean/reproducible install path works when practical;
-- normal tests/builds for the affected component still pass;
-- no unrelated heavy dependency was introduced without a task-level reason.
-
-## Security and repository hygiene
-
-When the task touches configuration, release packaging, credentials handling, repository hygiene, or before a public release, inspect tracked files and changed content for accidental secrets or generated artifacts.
-
-Useful commands include:
-
-```powershell
-git ls-files | rg -i "(^|/)(\.env|.*\.log|.*cache.*|target|gen|xwin)(/|$)"
-rg -n -i "api[_-]?key|secret|token|password|authorization|bearer|sk-" -g "!*.lock"
-```
-
-Interpret matches; a text match is evidence to inspect, not automatic proof of a secret.
-
-Release is blocked by committed real credentials/access material, unintended logs/caches/build artifacts, or private machine-specific information.
+Validate the resulting desktop startup/package on the affected platform. Windows
+portable packaging uses [`scripts/package_windows_portable.ps1`](../scripts/package_windows_portable.ps1).
+A no-bundle build alone does not establish portable artifact readiness.
 
 ## Release gate
 
-Trigger: version/release metadata changes or a release candidate is being declared ready for user testing/distribution.
+Required:
 
-At minimum, run the complete relevant component checks:
+- Full backend suite through the canonical entrypoint.
+- Frontend tests, lint, and build.
+- Rust tests and the Tauri release build from the supported platform/build path.
+- Version consistency across release metadata.
+- Tracked-file and changed-content checks for real credentials/access material,
+  private machine information, and unintended generated output/logs/caches.
+- Release-note claims supported by current implementation and validation.
+- Desktop startup and package/artifact validation relevant to the release.
 
-Run the full backend suite through the canonical entrypoint above. Then, from the
-repository root:
+Configuration, credentials handling, packaging, and repository-hygiene changes
+also require the applicable private-information and generated-artifact checks.
+A release cannot be declared ready while any required check fails or lacks
+current execution evidence.
 
-```powershell
-cd frontend
-npm test
-npm run lint
-npm run build
+## Validation evidence
 
-cd src-tauri
-cargo test
-```
+Report exact commands and current results:
 
-Also run the required Tauri release build from the repository's supported build path and perform:
+- `PASS`: executed successfully.
+- `FAIL`: executed and failed.
+- `BLOCKED`: required validation could not execute, including environment,
+  dependency, or version problems.
+- `NOT RUN`: not executed; state why. An unexecuted required check never counts as `PASS`.
 
-- version consistency verification;
-- repository hygiene / secret scan;
-- release-note truthfulness review;
-- desktop startup/package validation relevant to the release.
-
-A release is `BLOCKED` if any required release check cannot run or fails.
-
-## Risk escalation
-
-Broaden validation when any of the following is true:
-
-- persisted data can be created, migrated, deleted, or reinterpreted;
-- a shared API/schema/contract changes;
-- a core learning-state transition changes;
-- destructive filesystem/process behavior changes;
-- security or sensitive-data handling changes;
-- the change is release-facing;
-- a targeted test reveals a regression outside the initially assumed scope.
-
-Do not preserve old phase-specific checklists in this general gate. If a feature has durable invariants, encode them in tests and the appropriate contract/design document. Historical acceptance criteria remain available in Git history rather than accumulating indefinitely in this file.
+Historical results are context, not current evidence. A regression outside the
+initial change surface requires the additional affected gate and regression checks.

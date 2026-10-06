@@ -1,12 +1,3 @@
-# Project defaults for Codex runtime 0.160.0. Live runtime overrides take precedence.
-model = "gpt-6.1-sol"
-model_reasoning_effort = "high"
+# Shared permission defaults. Live runtime overrides take precedence.
 sandbox_mode = "workspace-write"
 approval_policy = "on-request"
-
-[agents]
-enabled = true
-# Excludes the primary agent; this is a ceiling, not a delegation target.
-max_concurrent_threads_per_session = 2
-default_subagent_model = "gpt-6-luna"
-default_subagent_reasoning_effort = "high"

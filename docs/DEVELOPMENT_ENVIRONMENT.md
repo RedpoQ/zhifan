@@ -1,8 +1,7 @@
 # Development Environment
 
 This document records the current local development and release-validation
-responsibilities. It complements the development process in
-[`DEVELOPMENT_LOOP.md`](DEVELOPMENT_LOOP.md), Git conventions in
+responsibilities. It complements Git conventions in
 [`GIT_WORKFLOW.md`](GIT_WORKFLOW.md), and validation gates in
 [`TEST_GATE.md`](TEST_GATE.md).
 
