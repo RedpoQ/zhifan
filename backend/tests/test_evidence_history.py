@@ -336,6 +336,15 @@ def test_legacy_upgrade_stable_and_honest_about_unknowns():
         original_task = tuple(conn.execute("SELECT * FROM review_tasks").fetchone())
         conn.execute("DROP TRIGGER immutable_instrument_snapshot")
         conn.execute("DROP INDEX idx_learning_units_revision")
+        # This fixture deliberately reconstructs pre-0A storage. Slice 1A
+        # tables/indexes did not exist there and reference the revision column.
+        # Remove only empty additive schema; all historical-fact checks below
+        # still exercise the original upgrade and preservation requirements.
+        for table in ("goal_objective_bindings", "objective_learning_unit_bindings",
+                      "goal_versions", "objective_versions", "goals", "objectives"):
+            assert conn.execute(f"SELECT COUNT(*) FROM {table}").fetchone()[0] == 0
+            conn.execute(f"DROP TABLE {table}")
+        conn.execute("DROP INDEX uq_learning_units_grounding")
         for table, column in [("documents", "current_content_revision_id"), ("learning_units", "content_revision_id"),
                               ("questions", "instrument_snapshot_json"), ("answer_attempts", "observation_context_json")]:
             conn.execute(f"ALTER TABLE {table} DROP COLUMN {column}")

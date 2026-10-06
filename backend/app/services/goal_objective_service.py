@@ -1,0 +1,303 @@
+"""Slice 1A definition contracts and bounded historical material grounding.
+
+Sealing means a complete immutable definition set, never a competence claim.
+No Question binding, Evidence interpretation or learner-state inference.
+"""
+from __future__ import annotations
+
+import hashlib
+import json
+import re
+import sqlite3
+import uuid
+from contextlib import closing
+from dataclasses import dataclass
+from datetime import UTC, date, datetime
+from pathlib import Path, PureWindowsPath
+from typing import Any
+
+from app.storage.database import get_connection
+from app.storage import goal_objective_repository as repository
+from app.storage.history import require_revision, sidecar_directory
+from app.services.question_service import _build_learning_unit_evidence_scope
+
+# Full selected chunks, not a document copy or a silently truncated excerpt.
+MAX_GROUNDING_TEXT_CHARS = 16_000
+MAX_GROUNDING_SOURCES = 32
+
+
+@dataclass(frozen=True)
+class GroundingSelection:
+    document_id: str
+    content_revision_id: str
+    learning_unit_id: str
+    chunk_ids: tuple[str, ...]
+
+
+@dataclass(frozen=True)
+class ObjectiveCandidate:
+    action_text: str
+    content_text: str
+    condition_json: str
+    criterion_json: str
+    construct_family: str
+    sources: tuple[GroundingSelection, ...]
+
+
+def _text(value: object, label: str) -> str:
+    if not isinstance(value, str) or not value.strip():
+        raise ValueError(f"{label} must be nonempty text")
+    return value
+
+
+def _json_object(value: object, label: str) -> str:
+    """Only JSON values; detach candidate contracts from mutable caller objects."""
+    def validate(item: object) -> None:
+        if item is None or type(item) in (str, bool, int, float):
+            return
+        if type(item) is list:
+            for child in item:
+                validate(child)
+            return
+        if type(item) is dict and all(type(key) is str for key in item):
+            for child in item.values():
+                validate(child)
+            return
+        raise ValueError(f"{label} must contain only JSON values")
+
+    if type(value) is not dict or not value:
+        raise ValueError(f"{label} must be a nonempty JSON object")
+    validate(value)
+    return json.dumps(value, ensure_ascii=False, allow_nan=False, sort_keys=True)
+
+
+def prepare_objective(
+    *, action_text: str, content_text: str, condition: dict[str, Any],
+    criterion: dict[str, Any], sources: tuple[GroundingSelection, ...],
+    construct_family: str = "retrieval_access",
+) -> ObjectiveCandidate:
+    """Lock-free preparation; all material is re-resolved inside the write lock."""
+    if construct_family != "retrieval_access":
+        raise ValueError("Slice 1A runtime supports retrieval_access only")
+    selections = tuple(sources)
+    if not selections or any(not isinstance(source, GroundingSelection) for source in selections):
+        raise ValueError("grounding selections are required")
+    if len({source.learning_unit_id for source in selections}) != len(selections):
+        raise ValueError("select each LearningUnit once")
+    copied = []
+    for source in selections:
+        for name in ("document_id", "content_revision_id", "learning_unit_id"):
+            _text(getattr(source, name), name)
+        chunks = tuple(source.chunk_ids)
+        if not chunks or len(set(chunks)) != len(chunks):
+            raise ValueError("select nonempty distinct chunk IDs")
+        for chunk in chunks:
+            _text(chunk, "chunk_id")
+        copied.append(GroundingSelection(
+            source.document_id, source.content_revision_id, source.learning_unit_id, chunks,
+        ))
+    if sum(len(source.chunk_ids) for source in copied) > MAX_GROUNDING_SOURCES:
+        raise ValueError("grounding too large; narrow the Objective or material selection")
+    return ObjectiveCandidate(
+        _text(action_text, "action_text"), _text(content_text, "content_text"),
+        _json_object(condition, "condition"), _json_object(criterion, "criterion"),
+        construct_family, tuple(copied),
+    )
+
+
+def _source_fingerprint(document: sqlite3.Row) -> str | None:
+    metadata_path = sidecar_directory(
+        Path(document["file_path"]).parent, document["current_content_revision_id"],
+    ) / "metadata.json"
+    try:
+        metadata = json.loads(metadata_path.read_text(encoding="utf-8"))
+        fingerprint = metadata.get("sourceFingerprint") if isinstance(metadata, dict) else None
+    except (OSError, ValueError, UnicodeError):
+        return None
+    return fingerprint if isinstance(fingerprint, str) and re.fullmatch(r"[a-fA-F0-9]{64}", fingerprint) else None
+
+
+def _capture_grounding(
+    conn: sqlite3.Connection, candidate: ObjectiveCandidate, timestamp: str,
+) -> tuple[dict[str, Any], list[tuple[str, str, str]]]:
+    sources: list[dict[str, Any]] = []
+    bindings = []
+    limitations = {"bounded_definition_grounding_only", "parser_provenance_unknown"}
+    total_chars = 0
+    for selection in candidate.sources:
+        document = conn.execute("SELECT * FROM documents WHERE id = ?", (selection.document_id,)).fetchone()
+        require_revision(conn, selection.document_id, selection.content_revision_id)
+        if document["status"] != "ready":
+            raise ValueError("grounding requires a ready Document")
+        unit = conn.execute("SELECT * FROM learning_units WHERE id = ?", (selection.learning_unit_id,)).fetchone()
+        if unit is None or (unit["document_id"], unit["content_revision_id"]) != (
+            selection.document_id, selection.content_revision_id,
+        ):
+            raise ValueError("LearningUnit must belong to the exact Document revision")
+        try:
+            refs = json.loads(unit["source_refs_json"])
+        except (TypeError, ValueError) as exc:
+            raise ValueError("invalid LearningUnit material scope") from exc
+        # Reuse the existing fail-closed material allowlist, not Question facts
+        # or a Question -> LU -> Objective relationship.
+        scope = _build_learning_unit_evidence_scope(conn, unit_row=unit, source_refs=refs)
+        if not scope.resolved or not set(selection.chunk_ids) <= scope.allowed_chunk_ids:
+            raise ValueError("grounding refs must close within the LearningUnit material scope")
+        fingerprint = _source_fingerprint(document)
+        if fingerprint is None:
+            limitations.add("source_fingerprint_unknown")
+        for chunk_id in selection.chunk_ids:
+            chunk = scope.material_by_chunk[chunk_id]
+            text = _text(chunk["content"], "grounding text")
+            if (type(chunk["page_start"]) is not int or type(chunk["page_end"]) is not int
+                    or not 1 <= chunk["page_start"] <= chunk["page_end"]):
+                raise ValueError("invalid grounding page range")
+            total_chars += len(text)
+            if total_chars > MAX_GROUNDING_TEXT_CHARS:
+                raise ValueError("grounding too large; narrow the Objective or material selection")
+            sources.append({
+                "documentId": document["id"], "contentRevisionId": selection.content_revision_id,
+                "documentTitle": document["title"],
+                "fileName": PureWindowsPath(document["file_name"]).name,
+                "learningUnitId": unit["id"], "chunkId": chunk_id,
+                "pageStart": chunk["page_start"], "pageEnd": chunk["page_end"],
+                "section": chunk["section"], "text": text,
+                "completeness": "full_selected_chunk",
+                "sourceFingerprint": fingerprint,
+                "textFingerprint": hashlib.sha256(text.encode("utf-8")).hexdigest(),
+                "provenance": {"capture": "current_ready_material", "parser": None},
+            })
+        bindings.append((unit["id"], document["id"], selection.content_revision_id))
+    return {
+        "formatVersion": 1, "capturedAt": timestamp,
+        "limitations": sorted(limitations), "sources": sources,
+    }, bindings
+
+
+def create_objective_version(
+    candidate: ObjectiveCandidate, *, db_path: Path, objective_id: str | None = None,
+) -> dict[str, Any]:
+    # Revalidate even directly constructed candidates before acquiring a lock.
+    candidate = prepare_objective(
+        action_text=candidate.action_text, content_text=candidate.content_text,
+        condition=json.loads(candidate.condition_json), criterion=json.loads(candidate.criterion_json),
+        construct_family=candidate.construct_family, sources=candidate.sources,
+    )
+    identity = _text(objective_id, "objective_id") if objective_id is not None else f"objective_{uuid.uuid4().hex}"
+    version_id = f"objective_version_{uuid.uuid4().hex}"
+    with closing(get_connection(db_path)) as conn:
+        with repository.version_set_transaction(conn):
+            timestamp = datetime.now(UTC).isoformat()
+            snapshot, bindings = _capture_grounding(conn, candidate, timestamp)
+            repository.insert_objective_version_set(
+                conn, objective_id=identity, version_id=version_id, new_identity=objective_id is None,
+                action_text=candidate.action_text, content_text=candidate.content_text,
+                condition_json=candidate.condition_json, criterion_json=candidate.criterion_json,
+                construct_family=candidate.construct_family,
+                grounding_snapshot_json=json.dumps(snapshot, ensure_ascii=False, allow_nan=False),
+                bindings=bindings, timestamp=timestamp,
+            )
+        return dict(repository.get_objective_version(conn, version_id))
+
+
+def create_goal_version(
+    *, db_path: Path, outcome_text: str, mode: str, scope: dict[str, Any],
+    objective_version_ids: tuple[str, ...], deadline: str | None = None,
+    goal_id: str | None = None,
+) -> dict[str, Any]:
+    outcome_text = _text(outcome_text, "outcome_text")
+    if mode not in ("exam", "mastery"):
+        raise ValueError("mode must be exam or mastery")
+    if deadline is not None:
+        _text(deadline, "deadline")
+        try:
+            date.fromisoformat(deadline)
+        except ValueError:
+            datetime.fromisoformat(deadline)
+    scope_json = _json_object(scope, "scope")
+    scope = json.loads(scope_json)
+    # A material scope is a durable contract, not today's Policy context.
+    documents = scope.get("documentIds")
+    if set(scope) != {"documentIds"} or type(documents) is not list or not documents:
+        raise ValueError("scope must contain only a nonempty documentIds list")
+    for document in documents:
+        _text(document, "documentId")
+    if len(set(documents)) != len(documents):
+        raise ValueError("documentIds must be distinct")
+    version_ids = tuple(objective_version_ids)
+    for version_id in version_ids:
+        _text(version_id, "objective_version_id")
+    if len(set(version_ids)) != len(version_ids):
+        raise ValueError("ObjectiveVersion IDs must be distinct")
+    identity = _text(goal_id, "goal_id") if goal_id is not None else f"goal_{uuid.uuid4().hex}"
+    version_id = f"goal_version_{uuid.uuid4().hex}"
+    timestamp = datetime.now(UTC).isoformat()
+    with closing(get_connection(db_path)) as conn:
+        with repository.version_set_transaction(conn):
+            bindings = []
+            for objective_version_id in version_ids:
+                objective = repository.get_objective_version(conn, objective_version_id)
+                if objective is None:
+                    raise ValueError("Goal membership requires an exact sealed ObjectiveVersion")
+                grounded = repository.get_objective_bindings(conn, objective_version_id)
+                if not grounded or not {row["document_id"] for row in grounded} <= set(documents):
+                    raise ValueError("Objective material is outside the Goal scope")
+                bindings.append((objective["objective_id"], objective_version_id))
+            if len({identity_id for identity_id, _ in bindings}) != len(bindings):
+                raise ValueError("Goal can adopt only one version per Objective identity")
+            repository.insert_goal_version_set(
+                conn, goal_id=identity, version_id=version_id, new_identity=goal_id is None,
+                outcome_text=outcome_text, mode=mode, deadline=deadline, scope_json=scope_json,
+                bindings=bindings, timestamp=timestamp,
+            )
+        return dict(repository.get_goal_version(conn, version_id))
+
+
+def grounding_freshness(conn: sqlite3.Connection, snapshot: dict[str, Any]) -> dict[str, Any]:
+    """Derived material freshness, never learner success or failure."""
+    results = []
+    raw_sources = snapshot.get("sources")
+    sources = raw_sources if isinstance(raw_sources, list) else []
+    for source in sources:
+        document_id = source.get("documentId") if isinstance(source, dict) else None
+        revision = source.get("contentRevisionId") if isinstance(source, dict) else None
+        status = "unknown"
+        if isinstance(document_id, str) and document_id:
+            document = conn.execute(
+                "SELECT current_content_revision_id FROM documents WHERE id = ?", (document_id,),
+            ).fetchone()
+            if document is None:
+                status = "unavailable"
+            elif isinstance(revision, str) and revision and document[0]:
+                status = "current" if document[0] == revision else "stale"
+        results.append({"documentId": document_id, "contentRevisionId": revision, "freshness": status})
+    states = {result["freshness"] for result in results}
+    overall = next((state for state in ("unavailable", "stale", "unknown") if state in states), None)
+    return {"sources": results, "overall": overall or ("current" if results else "unknown")}
+
+
+def read_objective_version(*, db_path: Path, version_id: str) -> dict[str, Any] | None:
+    with closing(get_connection(db_path)) as conn:
+        # Snapshot and derived freshness share one read transaction.
+        conn.execute("BEGIN")
+        row = repository.get_objective_version(conn, version_id)
+        if row is None:
+            return None
+        snapshot = json.loads(row["grounding_snapshot_json"])
+        return {
+            **dict(row), "grounding": snapshot,
+            "learningUnitBindings": [dict(binding) for binding in repository.get_objective_bindings(conn, version_id)],
+            "freshness": grounding_freshness(conn, snapshot),
+        }
+
+
+def read_goal_version(*, db_path: Path, version_id: str) -> dict[str, Any] | None:
+    with closing(get_connection(db_path)) as conn:
+        conn.execute("BEGIN")
+        row = repository.get_goal_version(conn, version_id)
+        if row is None:
+            return None
+        return {
+            **dict(row),
+            "objectiveBindings": [dict(binding) for binding in repository.get_goal_bindings(conn, version_id)],
+        }
