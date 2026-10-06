@@ -67,6 +67,8 @@ def instrument_snapshot(
     *,
     legacy: bool,
     generation_path: str = "unknown",
+    admitted_scope: Any = None,
+    objective_bound: bool = False,
 ) -> dict[str, Any]:
     unit = conn.execute(
         "SELECT * FROM learning_units WHERE id = ?", (question["learning_unit_id"],)
@@ -79,9 +81,15 @@ def instrument_snapshot(
     refs = _json(question["source_refs_json"], [])
     contexts = []
     # The generator receives only this LU's material, never the full document.
-    scope_refs = _json(unit["source_refs_json"], [])
+    scope_refs = (
+        getattr(admitted_scope, "material_refs", [])
+        if objective_bound else _json(unit["source_refs_json"], [])
+    )
     seen = set()
-    for ref in (scope_refs if isinstance(scope_refs, list) else []) + (refs if isinstance(refs, list) else []):
+    candidates = (scope_refs if isinstance(scope_refs, list) else [])
+    if not objective_bound:
+        candidates += refs if isinstance(refs, list) else []
+    for ref in candidates:
         if not isinstance(ref, dict):
             limitations.append("invalid_source_ref")
             continue
@@ -131,9 +139,11 @@ def instrument_snapshot(
         "declaredOptions": _json(question["options_json"], []),
         "explanation": question["explanation"], "evaluationCriterion": _json(question["evaluation_json"], {}),
         "sourceRefs": refs, "context": contexts,
-        "learningUnitContext": {"title": unit["title"], "summary": unit["summary"],
-                                "keyPoints": _json(unit["key_points_json"], []),
-                                "difficulties": _json(unit["difficulties_json"], [])},
+        **({} if objective_bound else {
+            "learningUnitContext": {"title": unit["title"], "summary": unit["summary"],
+                                    "keyPoints": _json(unit["key_points_json"], []),
+                                    "difficulties": _json(unit["difficulties_json"], [])},
+        }),
         "sourceFingerprint": fingerprint,
         "contextFingerprint": hashlib.sha256(json.dumps(contexts, ensure_ascii=False, sort_keys=True).encode()).hexdigest(),
         "generation": {"path": generation_path, "version": "question_generation_v1" if generation_path != "unknown" else None},
@@ -142,13 +152,102 @@ def instrument_snapshot(
     }
 
 
+def _validate_instrument_snapshot(
+    conn: sqlite3.Connection, question: Any, snapshot: dict[str, Any],
+) -> dict[str, Any]:
+    version = snapshot.get("formatVersion")
+    if (type(version) is not int or version not in (1, 2)
+            or snapshot.get("id") != f"instrument:{question['id']}:v{version}"):
+        raise ValueError("invalid instrument snapshot identity or format version")
+    if version == 2:
+        if (snapshot.get("questionId") != question["id"]
+                or snapshot.get("learningUnitId") != question["learning_unit_id"]):
+            raise ValueError("v2 instrument snapshot question identity is inconsistent")
+        unit = conn.execute(
+            "SELECT document_id, content_revision_id FROM learning_units WHERE id = ?",
+            (question["learning_unit_id"],),
+        ).fetchone()
+        if unit is None or (snapshot.get("documentId"), snapshot.get("contentRevisionId")) != (
+            unit["document_id"], unit["content_revision_id"],
+        ):
+            raise ValueError("v2 instrument snapshot material identity is inconsistent")
+    keys = set(question.keys()) if hasattr(question, "keys") else set(question)
+    objective_version_id = question["objective_version_id"] if "objective_version_id" in keys else None
+    target = snapshot.get("objectiveTarget")
+    if objective_version_id is None:
+        if version == 2 and ("objectiveTarget" not in snapshot or target is not None):
+            raise ValueError("unbound question snapshot has an objective target")
+        return snapshot
+    if version != 2 or not isinstance(target, dict):
+        raise ValueError("objective-bound question requires a v2 objective target")
+    expected_keys = {"objectiveId", "objectiveVersionId", "constructFamily", "bindingSemantics"}
+    if (set(target) != expected_keys
+            or target.get("objectiveVersionId") != objective_version_id
+            or target.get("bindingSemantics") != "designed_to_observe"):
+        raise ValueError("objective-bound question snapshot target is inconsistent")
+    objective = conn.execute(
+        "SELECT objective_id, construct_family FROM objective_versions WHERE id = ?",
+        (objective_version_id,),
+    ).fetchone()
+    if objective is None or (target.get("objectiveId"), target.get("constructFamily")) != (
+        objective["objective_id"], objective["construct_family"],
+    ):
+        raise ValueError("objective-bound question snapshot does not match its Objective version")
+    return snapshot
+
+
+def instrument_snapshot_v2(
+    conn: sqlite3.Connection,
+    question: Any,
+    *,
+    generation_path: str,
+    objective_target: dict[str, str] | None = None,
+    admitted_scope: Any = None,
+) -> dict[str, Any]:
+    """Capture a new instrument, optionally bounded to an admitted Objective scope."""
+    from app.services.question_delivery import LearnerTextContractError
+    try:
+        snapshot = instrument_snapshot(
+            conn, question, legacy=False, generation_path=generation_path,
+            admitted_scope=admitted_scope, objective_bound=objective_target is not None,
+        )
+    except LearnerTextContractError:
+        # Legacy direct repository callers may leave generation metadata
+        # unknown for historical question shapes. Preserve that unbound path
+        # with unknown delivery while keeping new rows explicitly v2.
+        if objective_target is not None or generation_path != "unknown":
+            raise
+        snapshot = instrument_snapshot(
+            conn, question, legacy=True, generation_path=generation_path,
+            admitted_scope=admitted_scope, objective_bound=False,
+        )
+        snapshot["legacyReconstruction"] = False
+        snapshot["limitations"] = sorted(
+            set(snapshot["limitations"])
+            - {"legacy_reconstruction_not_original_capture", "historical_delivery_unknown",
+               "historical_generation_and_scorer_versions_unknown"}
+            | {"learner_text_contract_unavailable"}
+        )
+        snapshot["generation"] = {
+            "path": generation_path,
+            "version": "question_generation_v1" if generation_path != "unknown" else None,
+        }
+    snapshot["formatVersion"] = 2
+    snapshot["id"] = f"instrument:{question['id']}:v2"
+    snapshot["objectiveTarget"] = objective_target
+    return snapshot
+
+
 def ensure_instrument_snapshot(conn: sqlite3.Connection, question: Any) -> dict[str, Any]:
     if question["instrument_snapshot_json"]:
-        return json.loads(question["instrument_snapshot_json"])
+        snapshot = json.loads(question["instrument_snapshot_json"])
+        if not isinstance(snapshot, dict):
+            raise ValueError("invalid instrument snapshot")
+        return _validate_instrument_snapshot(conn, question, snapshot)
     snapshot = instrument_snapshot(conn, question, legacy=True)
     conn.execute("UPDATE questions SET instrument_snapshot_json = ? WHERE id = ? AND instrument_snapshot_json IS NULL",
                  (json.dumps(snapshot, ensure_ascii=False), question["id"]))
-    return snapshot
+    return _validate_instrument_snapshot(conn, question, snapshot)
 
 
 class ObservationContext(TypedDict):

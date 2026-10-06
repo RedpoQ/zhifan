@@ -110,8 +110,11 @@ def test_new_database_tables_indexes_triggers_and_fk(db):
 
 def test_slice_0_database_upgrade_preserves_raw_history_and_is_idempotent(tmp_path):
     path = tmp_path / "legacy.sqlite3"
-    # The pre-Slice 1A schema remains intact above the additive section.
+    # Reconstruct pre-1A/1B storage: no Objective tables or Question target.
     old_schema = Path(database.__file__).with_name("schema.sql").read_text().split("-- Slice 1A:")[0]
+    old_schema = old_schema.replace(
+        "  objective_version_id TEXT REFERENCES objective_versions(id) ON DELETE RESTRICT ON UPDATE RESTRICT,\n", "",
+    )
     with sqlite3.connect(path) as conn:
         conn.executescript(old_schema)
         conn.execute("""INSERT INTO documents(id, title, file_name, file_path, status,
@@ -127,15 +130,16 @@ def test_slice_0_database_upgrade_preserves_raw_history_and_is_idempotent(tmp_pa
             ('{ "formatVersion": 2, "observationKind": "performance", "performanceResult": "unknown" }',))
         before = {table: conn.execute(f"SELECT * FROM {table}").fetchall()
                   for table in ("documents", "learning_units", "questions", "answer_attempts")}
+        columns = {table: ",".join(row[1] for row in conn.execute(f"PRAGMA table_info({table})")) for table in before}
     for _ in range(3):
         database.init_database(path)
         with closing(database.get_connection(path)) as conn:
-            assert {table: [tuple(row) for row in conn.execute(f"SELECT * FROM {table}")]
+            assert {table: [tuple(row) for row in conn.execute(f"SELECT {columns[table]} FROM {table}")]
                     for table in before} == before
             assert conn.execute("PRAGMA foreign_key_check").fetchall() == []
             for table in TABLES:
                 assert conn.execute(f"SELECT COUNT(*) FROM {table}").fetchone()[0] == 0
-            assert not any("objective" in row[1] for row in conn.execute("PRAGMA table_info(questions)"))
+            assert conn.execute("SELECT objective_version_id FROM questions").fetchone()[0] is None
             assert not any("objective" in row[1] for row in conn.execute("PRAGMA table_info(answer_attempts)"))
 
 

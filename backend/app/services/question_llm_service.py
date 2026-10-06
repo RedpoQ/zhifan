@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import json
 from dataclasses import dataclass
+from typing import Any
 
 from app.services.llm_client import LLMClient, LLMClientError, NotConfiguredLLMClient
 
@@ -123,6 +124,7 @@ def generate_question_candidates_with_llm(
     source_refs: list[dict],
     llm_client: LLMClient | None = None,
     max_questions: int = DEFAULT_MAX_QUESTIONS,
+    objective_contract: dict[str, Any] | None = None,
 ) -> QuestionLLMResult:
     """Generate question candidates via LLM.
 
@@ -143,6 +145,12 @@ def generate_question_candidates_with_llm(
         difficulties=difficulties,
         max_questions=max_questions,
     )
+    if objective_contract is not None:
+        prompt += (
+            "\nExact Objective contract: " + json.dumps(objective_contract, ensure_ascii=False)
+            + "\nDesign only concept_recall questions to observe this retrieval_access contract."
+              " Use only the supplied selected grounding. Do not supply Objective IDs."
+        )
     context = _build_context(non_empty_chunks)
     client = llm_client if llm_client is not None else NotConfiguredLLMClient()
 

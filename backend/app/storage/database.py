@@ -184,6 +184,12 @@ def _migrate_existing_database(connection: sqlite3.Connection) -> None:
     ]:
         _add_column_if_missing(connection, table_name=table, column_name=column,
                                column_sql=f"{column} TEXT")
+    _add_column_if_missing(
+        connection,
+        table_name="questions",
+        column_name="objective_version_id",
+        column_sql="objective_version_id TEXT REFERENCES objective_versions(id) ON DELETE RESTRICT ON UPDATE RESTRICT",
+    )
     # Create the Slice 1A composite parent key after legacy revision columns
     # exist, but before any parent-row updates can invoke the new foreign key.
     connection.execute("""CREATE UNIQUE INDEX IF NOT EXISTS uq_learning_units_grounding
@@ -195,7 +201,7 @@ def _migrate_existing_database(connection: sqlite3.Connection) -> None:
     connection.execute("""UPDATE learning_units SET content_revision_id = (
         SELECT current_content_revision_id FROM documents WHERE documents.id = learning_units.document_id
     ) WHERE content_revision_id IS NULL""")
-    from .history import ensure_instrument_snapshot, observation_context, upgrade_observation_context
+    from .history import ensure_instrument_snapshot, observation_context
     for question in connection.execute("SELECT * FROM questions WHERE instrument_snapshot_json IS NULL").fetchall():
         ensure_instrument_snapshot(connection, question)
     for attempt in connection.execute("SELECT * FROM answer_attempts WHERE observation_context_json IS NULL").fetchall():
@@ -203,17 +209,75 @@ def _migrate_existing_database(connection: sqlite3.Connection) -> None:
         snapshot = ensure_instrument_snapshot(connection, question)
         connection.execute("UPDATE answer_attempts SET observation_context_json = ? WHERE id = ?",
                            (json.dumps(observation_context(snapshot, legacy=True)), attempt["id"]))
-    for attempt in connection.execute("SELECT id, observation_context_json FROM answer_attempts").fetchall():
-        context = json.loads(attempt["observation_context_json"])
-        upgraded = upgrade_observation_context(context)
-        if upgraded != context:
-            connection.execute("UPDATE answer_attempts SET observation_context_json = ? WHERE id = ?",
-                               (json.dumps(upgraded, ensure_ascii=False), attempt["id"]))
     connection.execute("CREATE INDEX IF NOT EXISTS idx_learning_units_revision ON learning_units(document_id, content_revision_id)")
+    connection.execute("CREATE INDEX IF NOT EXISTS idx_questions_objective_version_id ON questions(objective_version_id)")
     connection.execute("""CREATE TRIGGER IF NOT EXISTS immutable_instrument_snapshot
         BEFORE UPDATE OF instrument_snapshot_json ON questions
         WHEN OLD.instrument_snapshot_json IS NOT NULL AND NEW.instrument_snapshot_json IS NOT OLD.instrument_snapshot_json
         BEGIN SELECT RAISE(ABORT, 'instrument snapshot is immutable'); END""")
+    connection.execute("""CREATE TRIGGER IF NOT EXISTS questions_reject_id_replace
+        BEFORE INSERT ON questions
+        WHEN EXISTS (SELECT 1 FROM questions WHERE id = NEW.id)
+        BEGIN SELECT RAISE(ABORT, 'question id already exists'); END""")
+    connection.execute("""CREATE TRIGGER IF NOT EXISTS questions_objective_binding_insert_guard
+        BEFORE INSERT ON questions
+        WHEN NEW.objective_version_id IS NOT NULL AND NOT EXISTS (
+          SELECT 1
+          FROM objective_versions ov
+          JOIN objective_learning_unit_bindings b
+            ON b.objective_version_id = ov.id
+          JOIN learning_units lu ON lu.id = b.learning_unit_id
+          JOIN documents d ON d.id = lu.document_id
+          WHERE ov.id = NEW.objective_version_id
+            AND ov.sealed_at IS NOT NULL
+            AND b.learning_unit_id = NEW.learning_unit_id
+            AND b.document_id = lu.document_id
+            AND b.content_revision_id = lu.content_revision_id
+            AND lu.content_revision_id = d.current_content_revision_id
+            AND json_valid(NEW.instrument_snapshot_json)
+            AND json_extract(NEW.instrument_snapshot_json, '$.formatVersion') = 2
+            AND json_extract(NEW.instrument_snapshot_json, '$.id') = 'instrument:' || NEW.id || ':v2'
+            AND json_extract(NEW.instrument_snapshot_json, '$.questionId') = NEW.id
+            AND json_extract(NEW.instrument_snapshot_json, '$.learningUnitId') = NEW.learning_unit_id
+            AND json_extract(NEW.instrument_snapshot_json, '$.documentId') = b.document_id
+            AND json_extract(NEW.instrument_snapshot_json, '$.contentRevisionId') = b.content_revision_id
+            AND json_type(NEW.instrument_snapshot_json, '$.objectiveTarget') = 'object'
+            AND (SELECT COUNT(*) FROM json_each(NEW.instrument_snapshot_json, '$.objectiveTarget')) = 4
+            AND json_extract(NEW.instrument_snapshot_json, '$.objectiveTarget.objectiveId') = ov.objective_id
+            AND json_extract(NEW.instrument_snapshot_json, '$.objectiveTarget.objectiveVersionId') = ov.id
+            AND json_extract(NEW.instrument_snapshot_json, '$.objectiveTarget.constructFamily') = ov.construct_family
+            AND json_extract(NEW.instrument_snapshot_json, '$.objectiveTarget.bindingSemantics') = 'designed_to_observe'
+        )
+        BEGIN SELECT RAISE(ABORT, 'bound question requires a sealed objective and matching v2 snapshot'); END""")
+    connection.execute("""CREATE TRIGGER IF NOT EXISTS questions_objective_binding_immutable
+        BEFORE UPDATE ON questions
+        WHEN OLD.objective_version_id IS NOT NEW.objective_version_id
+          OR (OLD.objective_version_id IS NOT NULL AND (
+            OLD.id IS NOT NEW.id
+            OR OLD.learning_unit_id IS NOT NEW.learning_unit_id
+            OR OLD.type IS NOT NEW.type
+            OR OLD.interaction_mode IS NOT NEW.interaction_mode
+            OR OLD.stem IS NOT NEW.stem
+            OR OLD.answer IS NOT NEW.answer
+            OR OLD.explanation IS NOT NEW.explanation
+            OR OLD.options_json IS NOT NEW.options_json
+            OR OLD.correct_answers_json IS NOT NEW.correct_answers_json
+            OR OLD.distractors_json IS NOT NEW.distractors_json
+            OR OLD.evaluation_json IS NOT NEW.evaluation_json
+            OR OLD.source_refs_json IS NOT NEW.source_refs_json
+            OR OLD.difficulty IS NOT NEW.difficulty
+            OR OLD.instrument_snapshot_json IS NOT NEW.instrument_snapshot_json
+            OR OLD.created_at IS NOT NEW.created_at
+          ))
+        BEGIN SELECT RAISE(ABORT, 'objective-bound question is immutable'); END""")
+    connection.execute("""CREATE TRIGGER IF NOT EXISTS questions_reject_id_update_replace
+        BEFORE UPDATE OF id ON questions
+        WHEN OLD.id IS NOT NEW.id AND EXISTS (SELECT 1 FROM questions WHERE id = NEW.id)
+        BEGIN SELECT RAISE(ABORT, 'question id already exists'); END""")
+    connection.execute("""CREATE TRIGGER IF NOT EXISTS questions_objective_binding_immutable_delete
+        BEFORE DELETE ON questions
+        WHEN OLD.objective_version_id IS NOT NULL
+        BEGIN SELECT RAISE(ABORT, 'objective-bound question is immutable'); END""")
 
 
 def init_database(db_path: Path | None = None) -> Path:

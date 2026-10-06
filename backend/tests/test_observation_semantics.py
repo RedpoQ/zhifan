@@ -5,6 +5,7 @@ import pytest
 
 from app.services import answer_service
 from app.storage import database, init_database, list_answer_attempts
+from app.storage.history import upgrade_observation_context, learner_observation
 from tests.test_review_validation import _api_database, _seed_awaiting_task, _seed_unanswered_question, client
 
 
@@ -164,7 +165,7 @@ def test_unknown_does_not_overwrite_failure_and_replays():
 
 
 @pytest.mark.parametrize('kind', ['unknown', 'answer_submission'])
-def test_legacy_upgrade_preserves_raw_facts_and_is_repeatable(kind):
+def test_legacy_reader_preserves_persisted_context_bytes_and_is_repeatable(kind):
     _, question = _seed_unanswered_question(suffix='legacy')
     response = client.post(f'/api/questions/{question}/answer', json={'answer': '我不会'}).json()
     attempt = response['attemptId']
@@ -179,11 +180,12 @@ def test_legacy_upgrade_preserves_raw_facts_and_is_repeatable(kind):
     before = _row('answer_attempts', attempt)
     init_database(database.get_default_database_path())
     upgraded = _row('answer_attempts', attempt)
-    assert {k: v for k, v in before.items() if k != 'observation_context_json'} == {k: v for k, v in upgraded.items() if k != 'observation_context_json'}
-    new_context = _context(attempt)
+    assert before == upgraded
+    new_context = upgrade_observation_context(_context(attempt))
     assert new_context['observationKind'] == 'unknown'
     assert new_context['performanceResult'] is None
     assert new_context['rawSubmission'] == context['rawSubmission']
+    assert learner_observation(_context(attempt))['observationKind'] == 'unknown'
     init_database(database.get_default_database_path())
     assert _row('answer_attempts', attempt) == upgraded
 
