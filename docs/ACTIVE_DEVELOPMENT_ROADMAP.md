@@ -17,8 +17,8 @@
 | Slice 1B | Instrument binding | COMPLETE | 显式 Question → exact ObjectiveVersion；保持历史 Instrument 与 generic 兼容。 |
 | Slice 2A | Executable Retrieval / Per-Attempt Interpretation | COMPLETE | derived 只读 Evidence Ledger、eligibility、可观察 delivery 条件和冻结文本 criterion。 |
 | Slice 2B | Evidence aggregation | COMPLETE | exact ObjectiveVersion 的只读派生 Warranted Claim Profile；support、contestation 与 bounded coverage。 |
-| Slice 3A | Decision / Action trace | CURRENT | exact 决策依据的不可变快照与 append-only 行动事件；不选择行动。 |
-| Slice 3B | Deterministic Policy | LATER | 另行定义确定性 Policy。 |
+| Slice 3A | Decision / Action trace | COMPLETE | exact 决策依据的不可变快照与 append-only 行动事件；不选择行动。 |
+| Slice 3B | Deterministic Policy | CURRENT | bounded retrieval_access 的纯确定性候选、选择与理由；沿用 3A 记录边界。 |
 | 后续 | v0.2-alpha stabilization | LATER | 在已审查能力上进行稳定化。 |
 
 ## 当前授权边界
@@ -33,7 +33,9 @@ Slice 2A 的 [解释合同](EVIDENCE_INTERPRETATION_CONTRACT.md) 只从 exact se
 
 Slice 2B 的 [聚合合同](EVIDENCE_AGGREGATION_CONTRACT.md) 保留 exact-version 历史 contribution，support 与 contestation 可同时存在；只表达一个可执行 whole-contract 维度，无法表示的 coverage 保持 unknown。Slice 2B 无持久化 Claim、schema/API/前端扩展、mastery/confidence/priority、Policy、MES 或 Verification。
 
-当前 Slice 3A 的 [决策与行动记录合同](DECISION_ACTION_TRACE_CONTRACT.md) 只记录调用者提交的候选集合与选中项、exact sealed GoalVersion 全部绑定 ObjectiveVersion 的决策时 Claim Profile 快照，以及 append-only ActionEvent。写事务重新读取 basis 并核对 fingerprint，拒绝过期依据；完成行动不表示学习成功。不实现 Slice 3B Policy、排序、MES、Verification、公共 API 或前端。本阶段状态不宣称 shipped。
+Slice 3A 的 [决策与行动记录合同](DECISION_ACTION_TRACE_CONTRACT.md) 只记录调用者提交的候选集合与选中项、exact sealed GoalVersion 全部绑定 ObjectiveVersion 的决策时 Claim Profile 快照，以及 append-only ActionEvent。写事务重新读取 basis 并核对 fingerprint，拒绝过期依据；完成行动不表示学习成功。不实现 Slice 3B Policy、排序、MES、Verification、公共 API 或前端。
+
+当前 Slice 3B 的 [确定性 Policy 合同](DETERMINISTIC_POLICY_CONTRACT.md) 以 `zhifan_deterministic_policy_v1` 消费既有 `zhifan_decision_basis_v1`，只生成 BUILD / DIAGNOSE 或 DEFER / STOP 候选及显式理由。保留可行动的当前 focus、BUILD 优先和 lexical tie-break 均为 Engineering heuristic；unknown 与累计 contestation 保持 abstention。无第二份 Policy 持久化、schema/API/前端、Verification、MAINTAIN 或 mode/deadline/history 选择语义；沿用 3A stale-basis gate。本阶段状态不宣称 shipped，v0.2-alpha stabilization 仍为 LATER。
 
 ## Previous / superseded context
 
