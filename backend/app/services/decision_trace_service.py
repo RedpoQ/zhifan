@@ -124,14 +124,24 @@ def _read_connection(db_path: Path | str) -> sqlite3.Connection:
     return conn
 
 
+def prepare_decision_basis_in_connection(
+    conn: sqlite3.Connection, *, goal_version_id: str, runtime_context: dict,
+) -> dict:
+    """Prepare exact facts using the caller's existing transaction snapshot."""
+    if not conn.in_transaction:
+        raise ValueError("decision basis requires a transaction")
+    basis = _basis_in_connection(conn, goal_version_id, _runtime_context(runtime_context))
+    return {"basis": basis, "fingerprint": _fingerprint(basis)}
+
+
 def prepare_decision_basis(
     *, db_path: Path | str, goal_version_id: str, runtime_context: dict,
 ) -> dict:
     """Read all exact bound profiles consistently; does not generate candidates."""
-    runtime = _runtime_context(runtime_context)
     with closing(_read_connection(db_path)) as conn:
-        basis = _basis_in_connection(conn, goal_version_id, runtime)
-    return {"basis": basis, "fingerprint": _fingerprint(basis)}
+        return prepare_decision_basis_in_connection(
+            conn, goal_version_id=goal_version_id, runtime_context=runtime_context,
+        )
 
 
 def _candidates(value: Any, basis: dict) -> list[dict]:
@@ -198,36 +208,52 @@ def record_decision(
     Only the freshly re-read, matching basis is persisted, never a caller snapshot.
     The database must already be initialized via the normal storage entrypoint.
     """
+    with closing(get_connection(db_path)) as conn:
+        with version_set_transaction(conn):
+            return record_decision_in_connection(
+                conn, goal_version_id=goal_version_id, runtime_context=runtime_context,
+                expected_basis_fingerprint=expected_basis_fingerprint, candidates=candidates,
+                selected_candidate_id=selected_candidate_id, reason_codes=reason_codes,
+                provenance=provenance,
+            )
+
+
+def record_decision_in_connection(
+    conn: sqlite3.Connection, *, goal_version_id: str, runtime_context: dict,
+    expected_basis_fingerprint: str, candidates: list[dict], selected_candidate_id: str,
+    reason_codes: list[str], provenance: dict,
+) -> dict:
+    """Reuse the 3A stale gate within a caller-owned immediate transaction."""
+    if not conn.in_transaction:
+        raise ValueError("decision write requires a transaction")
     runtime, producer = _runtime_context(runtime_context), _provenance(provenance)
     reasons = _reasons(reason_codes)
     _text(expected_basis_fingerprint, "expected basis fingerprint")
     _text(selected_candidate_id, "selected candidate ID")
-    with closing(get_connection(db_path)) as conn:
-        with version_set_transaction(conn):
-            basis = _basis_in_connection(conn, goal_version_id, runtime)
-            fingerprint = _fingerprint(basis)
-            if fingerprint != expected_basis_fingerprint:
-                raise StaleDecisionBasisError("decision basis changed; prepare again")
-            candidate_set = _candidates(candidates, basis)
-            selected = next((c for c in candidate_set if c["id"] == selected_candidate_id), None)
-            if selected is None:
-                raise ValueError("selected candidate is missing from candidate set")
-            identity = f"decision_{uuid.uuid4().hex}"
-            conn.execute(
-                """INSERT INTO decision_traces(
-                   id, trace_version, goal_version_id, basis_json, basis_fingerprint,
-                   candidates_json, selected_candidate_id, allocation,
-                   target_objective_version_id, from_objective_version_id, intervention,
-                   action_spec_json, reason_codes_json, provenance_json, created_at
-                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
-                (identity, DECISION_TRACE_VERSION, goal_version_id, canonical_json(basis),
-                 fingerprint, canonical_json(candidate_set), selected_candidate_id,
-                 selected["allocation"], selected["targetObjectiveVersionId"],
-                 selected["fromObjectiveVersionId"], selected["intervention"],
-                 canonical_json(selected["actionSpec"]) if selected["actionSpec"] is not None else None,
-                 canonical_json(reasons), canonical_json(producer), datetime.now(UTC).isoformat()),
-            )
-        return _decode_trace(conn.execute("SELECT * FROM decision_traces WHERE id=?", (identity,)).fetchone())
+    basis = _basis_in_connection(conn, goal_version_id, runtime)
+    fingerprint = _fingerprint(basis)
+    if fingerprint != expected_basis_fingerprint:
+        raise StaleDecisionBasisError("decision basis changed; prepare again")
+    candidate_set = _candidates(candidates, basis)
+    selected = next((c for c in candidate_set if c["id"] == selected_candidate_id), None)
+    if selected is None:
+        raise ValueError("selected candidate is missing from candidate set")
+    identity = f"decision_{uuid.uuid4().hex}"
+    conn.execute(
+        """INSERT INTO decision_traces(
+           id, trace_version, goal_version_id, basis_json, basis_fingerprint,
+           candidates_json, selected_candidate_id, allocation,
+           target_objective_version_id, from_objective_version_id, intervention,
+           action_spec_json, reason_codes_json, provenance_json, created_at
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+        (identity, DECISION_TRACE_VERSION, goal_version_id, canonical_json(basis),
+         fingerprint, canonical_json(candidate_set), selected_candidate_id,
+         selected["allocation"], selected["targetObjectiveVersionId"],
+         selected["fromObjectiveVersionId"], selected["intervention"],
+         canonical_json(selected["actionSpec"]) if selected["actionSpec"] is not None else None,
+         canonical_json(reasons), canonical_json(producer), datetime.now(UTC).isoformat()),
+    )
+    return _decode_trace(conn.execute("SELECT * FROM decision_traces WHERE id=?", (identity,)).fetchone())
 
 
 def _decode_event(row: sqlite3.Row) -> dict:
@@ -247,6 +273,21 @@ def append_action_event(
     One selected action per trace, one start and at most one terminal event.
     Attempt references are caller attribution, not an effectiveness assertion.
     """
+    with closing(get_connection(db_path)) as conn:
+        with version_set_transaction(conn):
+            return append_action_event_in_connection(
+                conn, decision_trace_id=decision_trace_id, event_type=event_type,
+                attempt_ids=attempt_ids, reason_codes=reason_codes, provenance=provenance,
+            )
+
+
+def append_action_event_in_connection(
+    conn: sqlite3.Connection, *, decision_trace_id: str, event_type: str,
+    attempt_ids: list[str], reason_codes: list[str], provenance: dict,
+) -> dict:
+    """Append through the existing lifecycle guards without committing."""
+    if not conn.in_transaction:
+        raise ValueError("action event write requires a transaction")
     _text(decision_trace_id, "decision trace ID")
     if event_type not in ("started", "completed", "abandoned"):
         raise ValueError("unknown action event type")
@@ -257,17 +298,15 @@ def append_action_event(
         raise ValueError("Attempt IDs must be distinct and belong to a terminal event")
     producer, reasons = _provenance(provenance), _reasons(reason_codes)
     identity = f"action_event_{uuid.uuid4().hex}"
-    with closing(get_connection(db_path)) as conn:
-        with version_set_transaction(conn):
-            conn.execute(
-                """INSERT INTO action_events(id, event_version, decision_trace_id, event_type,
-                   attempt_ids_json, reason_codes_json, provenance_json, created_at)
-                   VALUES (?, ?, ?, ?, ?, ?, ?, ?)""",
-                (identity, ACTION_EVENT_VERSION, decision_trace_id, event_type,
-                 canonical_json(attempts), canonical_json(reasons), canonical_json(producer),
-                 datetime.now(UTC).isoformat()),
-            )
-        return _decode_event(conn.execute("SELECT * FROM action_events WHERE id=?", (identity,)).fetchone())
+    conn.execute(
+        """INSERT INTO action_events(id, event_version, decision_trace_id, event_type,
+           attempt_ids_json, reason_codes_json, provenance_json, created_at)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?)""",
+        (identity, ACTION_EVENT_VERSION, decision_trace_id, event_type,
+         canonical_json(attempts), canonical_json(reasons), canonical_json(producer),
+         datetime.now(UTC).isoformat()),
+    )
+    return _decode_event(conn.execute("SELECT * FROM action_events WHERE id=?", (identity,)).fetchone())
 
 
 def get_decision_trace(*, db_path: Path | str, decision_trace_id: str) -> dict | None:

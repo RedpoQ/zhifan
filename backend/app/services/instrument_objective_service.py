@@ -165,7 +165,27 @@ def generate_questions_for_objective(
         conn.execute("BEGIN")
         admission = load_objective_scope(conn, objective_version_id, learning_unit_id)
         unit = dict(require_current_unit(conn, learning_unit_id))
-        conn.rollback()
+    return _generate_objective_questions(admission, unit, max_questions, llm_client)
+
+
+def generate_questions_for_objective_in_connection(
+    conn: sqlite3.Connection, objective_version_id: str, learning_unit_id: str, *,
+    max_questions: int = 1, llm_client: LLMClient | None = None,
+) -> list[questions.GeneratedQuestion]:
+    """Generate against one caller-owned snapshot; saving repeats admission."""
+    if not conn.in_transaction:
+        raise ValueError("objective generation requires a transaction")
+    admission = load_objective_scope(conn, objective_version_id, learning_unit_id)
+    unit = dict(require_current_unit(conn, learning_unit_id))
+    return _generate_objective_questions(admission, unit, max_questions, llm_client)
+
+
+def _generate_objective_questions(
+    admission: dict, unit: dict, max_questions: int, llm_client: LLMClient | None,
+) -> list[questions.GeneratedQuestion]:
+    if type(max_questions) is not int or max_questions < 1:
+        raise ValueError("max_questions must be positive")
+    objective_version_id, learning_unit_id = admission["objective"]["id"], unit["id"]
     objective, scope = admission["objective"], admission["scope"]
     condition, criterion = json.loads(objective["condition_json"]), json.loads(objective["criterion_json"])
     contract = {"action": objective["action_text"], "content": objective["content_text"],
