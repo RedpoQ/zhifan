@@ -1,0 +1,402 @@
+"""4B1 execution over real Policy, frozen Instruments and ordinary Attempts."""
+from __future__ import annotations
+
+import json
+import sqlite3
+from concurrent.futures import ThreadPoolExecutor
+from contextlib import closing
+from dataclasses import replace
+from threading import Event
+
+import pytest
+
+from app.services import action_session_service as sessions
+from app.services import decision_trace_service as traces
+from app.services.answer_service import InvalidObservationSubmission, submit_answer
+from app.services.deterministic_policy_service import evaluate_policy
+from app.services.evidence_aggregation_service import read_claim_profile
+from app.services.evidence_interpretation_service import read_evidence_ledger
+from app.storage import database
+from app.storage.history import SupersededScopeError
+from tests.test_decision_trace import append, prepare, question, record, candidate as trace_candidate, runtime
+from tests.test_deterministic_policy import make_basis, selected
+from tests.test_evidence_interpretation import typed_objective
+from tests.test_goal_objective_model import candidate, db, goal
+
+
+def start(path, gv, prepared=None, context=None):
+    context = runtime() if context is None else context
+    prepared = prepared or prepare(path, gv, context)
+    return sessions.start_action_session(
+        db_path=path, goal_version_id=gv["id"], runtime_context=context,
+        expected_basis_fingerprint=prepared["fingerprint"])
+
+
+def read(path, session):
+    return sessions.read_action_session(db_path=path, decision_trace_id=session["decisionTraceId"])
+
+
+def submit(path, session, answer):
+    return sessions.submit_retrieval_answer(
+        db_path=path, decision_trace_id=session["decisionTraceId"], user_answer=answer)
+
+
+def complete(path, session):
+    return sessions.complete_grounded_review(db_path=path, decision_trace_id=session["decisionTraceId"])
+
+
+def abandon(path, session):
+    return sessions.abandon_action_session(db_path=path, decision_trace_id=session["decisionTraceId"])
+
+
+def dump(path):
+    with closing(database.get_connection(path)) as conn:
+        return list(conn.iterdump())
+
+
+def rows(path, table):
+    with closing(database.get_connection(path)) as conn:
+        return [dict(row) for row in conn.execute(f"SELECT * FROM {table} ORDER BY rowid")]
+
+
+def stored_question(path, session):
+    return next(q for q in rows(path, "questions") if q["id"] == session["question"]["questionId"])
+
+
+@pytest.mark.parametrize("states,current", [
+    (("unobserved",), None), (("counter",), None),
+    (("supported", "unobserved"), 0), (("supported", "counter"), 0),
+    (("unobserved", "counter"), 0),
+])
+def test_start_recomputes_policy_and_records_exact_selection(db, make_basis, states, current):
+    gv, versions, prepared = make_basis(*states, current=current)
+    context = prepared["basis"]["runtimeContext"]
+    decision = evaluate_policy(prepared["basis"])
+    chosen = selected(decision)
+    attempts_before = rows(db, "answer_attempts")
+    session = start(db, gv, prepared, context)
+    assert session["state"] == "started"
+    assert session["goalVersionId"] == gv["id"]
+    assert session["objectiveVersionId"] == chosen["targetObjectiveVersionId"]
+    assert session["fromObjectiveVersionId"] == chosen["fromObjectiveVersionId"]
+    assert session["allocation"] == chosen["allocation"]
+    assert session["kind"] == chosen["actionSpec"]["kind"]
+    trace = traces.get_decision_trace(db_path=db, decision_trace_id=session["decisionTraceId"])
+    assert trace["basis"] == prepared["basis"] and trace["basis_fingerprint"] == prepared["fingerprint"]
+    assert trace["candidates"] == decision["candidates"]
+    assert trace["selected_candidate_id"] == chosen["id"]
+    assert trace["reasonCodes"] == decision["reasonCodes"]
+    assert trace["provenance"] == decision["provenance"]
+    events = traces.read_action_events(db_path=db, decision_trace_id=trace["id"])
+    assert len(events) == 1 and events[0]["event_type"] == "started"
+    assert events[0]["attemptIds"] == [] and events[0]["provenance"] == sessions.PROVENANCE
+    assert rows(db, "answer_attempts") == attempts_before
+    before = dump(db)
+    assert read(db, session) == session
+    assert dump(db) == before
+
+
+def test_retrieval_delivery_is_allowlisted_and_one_exact_frozen_instrument(db, make_basis):
+    gv, (ov,), _ = make_basis("unobserved")
+    schema = [line for line in dump(db) if line.startswith("CREATE")]
+    session = start(db, gv)
+    q = stored_question(db, session)
+    assert len(rows(db, "questions")) == 1
+    assert q["objective_version_id"] == ov["id"]
+    snapshot = json.loads(q["instrument_snapshot_json"])
+    assert snapshot["objectiveTarget"]["objectiveVersionId"] == ov["id"]
+    assert set(session) == {"sessionVersion", "decisionTraceId", "goalVersionId", "objectiveVersionId",
+                            "allocation", "fromObjectiveVersionId", "kind", "state", "attemptIds", "question"}
+    assert session["question"] == {"questionId": q["id"], "stem": q["stem"], "interactionMode": "text"}
+    sources = json.loads(ov["grounding_snapshot_json"])["sources"]
+    delivered = json.dumps(session, ensure_ascii=False)
+    assert q["answer"] not in delivered
+    assert all(s["text"] not in delivered and s["chunkId"] not in delivered for s in sources)
+    assert rows(db, "answer_attempts") == []
+    assert [line for line in dump(db) if line.startswith("CREATE")] == schema
+    with closing(database.get_connection(db)) as conn, pytest.raises(sqlite3.IntegrityError):
+        conn.execute("UPDATE questions SET id='other' WHERE id=?", (q["id"],))
+
+
+@pytest.mark.parametrize("change", ["target_support", "alternative_counter", "excluded_skip"])
+def test_stale_start_reuses_3a_gate_and_writes_nothing(db, make_basis, change):
+    gv, versions, prepared = make_basis("unobserved", "unobserved", current=0)
+    target = versions[1] if change == "alternative_counter" else versions[0]
+    q = question(db, target)
+    if change == "excluded_skip":
+        submit_answer(q.id, db_path=db, action="skip")
+    else:
+        submit_answer(q.id, q.answer if change == "target_support" else "无关", db_path=db)
+    before = dump(db)
+    with pytest.raises(traces.StaleDecisionBasisError):
+        start(db, gv, prepared, prepared["basis"]["runtimeContext"])
+    assert dump(db) == before
+    # A fresh start can only follow the newly evaluated selection.
+    fresh = prepare(db, gv, prepared["basis"]["runtimeContext"])
+    expected = selected(evaluate_policy(fresh["basis"]))
+    session = start(db, gv, fresh, fresh["basis"]["runtimeContext"])
+    assert session["kind"] == expected["actionSpec"]["kind"]
+    assert session["objectiveVersionId"] == expected["targetObjectiveVersionId"]
+
+
+@pytest.mark.parametrize("state", ["supported", "unknown", "contested", "empty"])
+def test_no_active_policy_action_rejects_without_trace(db, make_basis, state):
+    gv, _, _ = make_basis(*(() if state == "empty" else (state,)))
+    before = dump(db)
+    with pytest.raises(sessions.ActionSessionError):
+        start(db, gv)
+    assert dump(db) == before
+
+
+@pytest.mark.parametrize("correct", [True, False])
+def test_retrieval_completion_attributes_only_its_new_normal_attempt(db, make_basis, correct):
+    gv, (ov,), _ = make_basis("unobserved")
+    session = start(db, gv)
+    q = stored_question(db, session)
+    unrelated = question(db, ov)
+    outside = submit_answer(unrelated.id, unrelated.answer, db_path=db)
+    # Once started, changing the Claim/Policy does not retroactively gate the
+    # session. Its original Question's ordinary execution gate still applies.
+    result = submit(db, session, q["answer"] if correct else "无关")
+    assert result["state"] == "completed"
+    answer = result.pop("answerResult")
+    assert result["attemptIds"] == [answer.attempt_id] and outside.attempt_id not in result["attemptIds"]
+    assert "nextAction" not in result and "question" not in result
+    attempt = next(a for a in rows(db, "answer_attempts") if a["id"] == answer.attempt_id)
+    assert attempt["question_id"] == q["id"]
+    context = json.loads(attempt["observation_context_json"])
+    assert context["provenance"] == "action_session_execution"
+    assert context["observationKind"] == "performance"
+    assert context["appDeliveryFacts"]["sourceExposure"] == "none_before_submission"
+    assert json.loads(q["instrument_snapshot_json"])["objectiveTarget"]["objectiveVersionId"] == ov["id"]
+    assert answer.result == ("correct" if correct else "wrong")
+    assert bool(answer.weakness_item_id) == (not correct)
+    assert read(db, session) == result
+    events = traces.read_action_events(db_path=db, decision_trace_id=session["decisionTraceId"])
+    assert [e["event_type"] for e in events] == ["started", "completed"]
+    assert events[-1]["attemptIds"] == [answer.attempt_id]
+    profile = read_claim_profile(db_path=db, objective_version_id=ov["id"])
+    assert profile["supported"] and profile["contested"] == (not correct)
+    assert len(rows(db, "decision_traces")) == 1
+
+
+def test_empty_answer_is_atomic_and_session_can_still_be_submitted(db, make_basis):
+    gv, _, _ = make_basis("unobserved")
+    session = start(db, gv)
+    before = dump(db)
+    with pytest.raises(InvalidObservationSubmission):
+        submit(db, session, " ")
+    assert dump(db) == before and read(db, session)["state"] == "started"
+    assert submit(db, session, "无关")["state"] == "completed"
+
+
+def test_review_only_exposes_exact_frozen_material_and_never_creates_evidence(db, make_basis):
+    gv, (ov,), _ = make_basis("counter")
+    # Review needs historical grounding, not current document availability.
+    with closing(database.get_connection(db)) as conn, conn:
+        conn.execute("UPDATE chunks SET content='新的文本'")
+        conn.execute("UPDATE learning_units SET summary='额外摘要'")
+        conn.execute("UPDATE documents SET status='error', current_content_revision_id='later'")
+    before_facts = {table: rows(db, table) for table in ("questions", "answer_attempts", "weakness_items", "review_tasks")}
+    before_profile = read_claim_profile(db_path=db, objective_version_id=ov["id"])
+    before_ledger = read_evidence_ledger(db_path=db, objective_version_id=ov["id"])
+    session = start(db, gv)
+    assert session["material"] == json.loads(ov["grounding_snapshot_json"])["sources"]
+    assert "新的文本" not in json.dumps(session, ensure_ascii=False)
+    assert "额外摘要" not in json.dumps(session, ensure_ascii=False)
+    assert "question" not in session
+    assert read(db, session) == session
+    result = complete(db, session)
+    assert result["state"] == "completed" and result["attemptIds"] == []
+    assert "material" not in result and "nextAction" not in result
+    assert read_claim_profile(db_path=db, objective_version_id=ov["id"]) == before_profile
+    assert read_evidence_ledger(db_path=db, objective_version_id=ov["id"]) == before_ledger
+    assert {table: rows(db, table) for table in before_facts} == before_facts
+    # 4B1 does not implement BUILD -> probe or choose a next action.
+    decision = evaluate_policy(prepare(db, gv)["basis"])
+    assert selected(decision)["actionSpec"]["kind"] == "review_grounded_material"
+    assert len(rows(db, "decision_traces")) == 1
+
+
+@pytest.mark.parametrize("state", ["unobserved", "counter"])
+def test_abandonment_records_behavior_only_and_preserves_prepared_question(db, make_basis, state):
+    gv, (ov,), _ = make_basis(state)
+    session = start(db, gv)
+    profile = read_claim_profile(db_path=db, objective_version_id=ov["id"])
+    facts = {table: rows(db, table) for table in ("questions", "answer_attempts", "weakness_items", "review_tasks")}
+    result = abandon(db, session)
+    assert result["state"] == "abandoned" and result["attemptIds"] == []
+    assert read(db, session) == result
+    assert read_claim_profile(db_path=db, objective_version_id=ov["id"]) == profile
+    assert {table: rows(db, table) for table in facts} == facts
+
+
+@pytest.mark.parametrize("state,terminal", [("unobserved", "completed"), ("counter", "completed"),
+                                            ("unobserved", "abandoned"), ("counter", "abandoned")])
+def test_invalid_lifecycle_and_wrong_completion_method_never_write(db, make_basis, state, terminal):
+    gv, _, _ = make_basis(state)
+    session = start(db, gv)
+    before = dump(db)
+    with pytest.raises(sessions.ActionSessionError):
+        complete(db, session) if state == "unobserved" else submit(db, session, "无关")
+    assert dump(db) == before
+    if terminal == "abandoned":
+        abandon(db, session)
+    elif state == "unobserved":
+        submit(db, session, "无关")
+    else:
+        complete(db, session)
+    before = dump(db)
+    for operation in (lambda: complete(db, session), lambda: submit(db, session, "无关"), lambda: abandon(db, session)):
+        with pytest.raises(sessions.ActionSessionError):
+            operation()
+        assert dump(db) == before
+    trace = traces.get_decision_trace(db_path=db, decision_trace_id=session["decisionTraceId"])
+    with pytest.raises(sqlite3.IntegrityError):
+        append(db, trace, "started")
+    assert dump(db) == before
+
+
+def test_missing_and_unstarted_caller_traces_are_not_executable_sessions(db, make_basis):
+    gv, (ov,), _ = make_basis("unobserved")
+    trace = record(db, gv, [trace_candidate(ov)])
+    before = dump(db)
+    for identity in (trace["id"], "missing"):
+        session = {"decisionTraceId": identity}
+        for operation in (lambda: read(db, session), lambda: complete(db, session), lambda: abandon(db, session),
+                          lambda: submit(db, session, "无关")):
+            with pytest.raises(sessions.ActionSessionError):
+                operation()
+            assert dump(db) == before
+
+
+@pytest.mark.parametrize("state", ["unobserved", "counter"])
+def test_exact_versions_survive_newer_definitions_and_reopen(db, make_basis, state):
+    gv, (old,), _ = make_basis(state)
+    new = typed_objective(db, replace(candidate(), content_text="新版目标"), objective_id=old["objective_id"])
+    newer_goal = goal(db, new, goal_id=gv["goal_id"])
+    session = start(db, gv)
+    assert session["goalVersionId"] == gv["id"] != newer_goal["id"]
+    assert session["objectiveVersionId"] == old["id"] != new["id"]
+    assert read(db, session) == session
+    if state == "unobserved":
+        q = stored_question(db, session)
+        submit(db, session, q["answer"])
+        assert read_claim_profile(db_path=db, objective_version_id=old["id"])["supported"]
+        assert not read_claim_profile(db_path=db, objective_version_id=new["id"])["supported"]
+    else:
+        assert session["material"] == json.loads(old["grounding_snapshot_json"])["sources"]
+        complete(db, session)
+    trace = traces.get_decision_trace(db_path=db, decision_trace_id=session["decisionTraceId"])
+    assert trace["basis"]["goalVersion"]["id"] == gv["id"]
+    assert trace["target_objective_version_id"] == old["id"]
+
+
+@pytest.mark.parametrize("phase", ["generation", "question_saved", "started_event"])
+def test_start_failures_roll_back_trace_question_snapshot_and_event(db, make_basis, monkeypatch, phase):
+    gv, _, _ = make_basis("unobserved")
+    name = {"generation": "generate_questions_for_objective_in_connection",
+            "question_saved": "save_questions_in_connection", "started_event": None}[phase]
+    owner = sessions if name else traces
+    name = name or "append_action_event_in_connection"
+    original = getattr(owner, name)
+
+    def fail(*args, **kwargs):
+        original(*args, **kwargs)
+        raise RuntimeError("injected after write boundary")
+
+    before = dump(db)
+    with monkeypatch.context() as patch:
+        patch.setattr(owner, name, fail)
+        with pytest.raises(RuntimeError, match="injected"):
+            start(db, gv)
+    assert dump(db) == before
+    assert start(db, gv)["state"] == "started"
+
+
+@pytest.mark.parametrize("state,phase", [("unobserved", "attempt"), ("unobserved", "terminal"),
+                                         ("counter", "terminal")])
+def test_terminal_failure_rolls_back_all_attempt_weakness_and_event_writes(db, make_basis, monkeypatch, state, phase):
+    gv, _, _ = make_basis(state)
+    session = start(db, gv)
+    owner, name = ((sessions, "submit_answer_in_connection") if phase == "attempt"
+                   else (traces, "append_action_event_in_connection"))
+    original = getattr(owner, name)
+
+    def fail(*args, **kwargs):
+        original(*args, **kwargs)
+        raise RuntimeError("injected after write boundary")
+
+    before = dump(db)
+    with monkeypatch.context() as patch:
+        patch.setattr(owner, name, fail)
+        with pytest.raises(RuntimeError, match="injected"):
+            submit(db, session, "无关") if state == "unobserved" else complete(db, session)
+    assert dump(db) == before and read(db, session)["state"] == "started"
+    result = submit(db, session, "无关") if state == "unobserved" else complete(db, session)
+    assert result["state"] == "completed"
+
+
+def test_current_revision_gate_rejects_start_or_submission_without_partial_history(db, make_basis):
+    gv, _, _ = make_basis("unobserved")
+    session = start(db, gv)
+    with closing(database.get_connection(db)) as conn, conn:
+        conn.execute("UPDATE documents SET current_content_revision_id='later' WHERE id='d1'")
+    before = dump(db)
+    with pytest.raises(SupersededScopeError):
+        start(db, gv)
+    assert dump(db) == before
+    with pytest.raises(SupersededScopeError):
+        submit(db, session, "无关")
+    assert dump(db) == before
+    assert abandon(db, session)["state"] == "abandoned"
+
+
+def test_start_serializes_before_competing_attempt_and_freezes_original_basis(db, make_basis, monkeypatch):
+    gv, (ov,), prepared = make_basis("unobserved")
+    q = question(db, ov)
+    reserved, release, attempt_entered = Event(), Event(), Event()
+    original = sessions.evaluate_policy
+
+    def blocked_policy(basis):
+        reserved.set()
+        assert release.wait(5)
+        return original(basis)
+
+    def competing_answer():
+        attempt_entered.set()
+        return submit_answer(q.id, q.answer, db_path=db)
+
+    monkeypatch.setattr(sessions, "evaluate_policy", blocked_policy)
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        started = pool.submit(start, db, gv, prepared)
+        try:
+            assert reserved.wait(5)
+            attempt = pool.submit(competing_answer)
+            assert attempt_entered.wait(5)
+            assert not attempt.done()
+        finally:
+            release.set()
+        session, answer = started.result(timeout=10), attempt.result(timeout=10)
+    trace = traces.get_decision_trace(db_path=db, decision_trace_id=session["decisionTraceId"])
+    assert trace["basis"] == prepared["basis"]
+    assert read_claim_profile(db_path=db, objective_version_id=ov["id"])["supported"]
+    assert trace["basis"]["objectives"][0]["claimProfile"]["supported"] is False
+    assert answer.attempt_id not in read(db, session)["attemptIds"]
+
+
+def test_competing_submission_and_abandonment_have_one_terminal_and_no_orphan_attempt(db, make_basis):
+    gv, _, _ = make_basis("unobserved")
+    session = start(db, gv)
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        futures = [pool.submit(submit, db, session, "无关"), pool.submit(abandon, db, session)]
+        outcomes = []
+        for future in futures:
+            try:
+                outcomes.append(future.result(timeout=10))
+            except sessions.ActionSessionError:
+                outcomes.append(None)
+    assert sum(result is not None for result in outcomes) == 1
+    final = read(db, session)
+    assert len(rows(db, "answer_attempts")) == (1 if final["state"] == "completed" else 0)
+    assert len(rows(db, "action_events")) == 2

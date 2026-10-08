@@ -1229,7 +1229,20 @@ def save_questions(
     *,
     db_path: Path | str,
 ) -> None:
-    resolved_db_path = Path(db_path)
+    with get_connection(Path(db_path)) as conn:
+        try:
+            conn.execute("BEGIN IMMEDIATE;")
+            save_questions_in_connection(conn, questions)
+            conn.commit()
+        except Exception:
+            conn.rollback()
+            raise
+
+
+def save_questions_in_connection(conn: sqlite3.Connection, questions: list[GeneratedQuestion]) -> None:
+    """Admit and freeze a complete batch in the caller's write transaction."""
+    if not conn.in_transaction:
+        raise ValueError("question write requires a transaction")
     serialized_questions = [
         _serialized_question_values(question) for question in questions
     ]
@@ -1239,27 +1252,20 @@ def save_questions(
 
     timestamp = datetime.now(UTC).isoformat(timespec="seconds")
 
-    with get_connection(resolved_db_path) as conn:
-        try:
-            conn.execute("BEGIN IMMEDIATE;")
-            # Validate the complete batch before the first insert.
-            for question_values, (revision, _) in zip(serialized_questions, execution_metadata):
-                unit = require_current_unit(conn, question_values["learning_unit_id"])
-                if unit is None:
-                    raise ValueError("LearningUnit does not exist")
-                if revision is not None:
-                    require_revision(conn, unit["document_id"], revision)
-                if question_values["objective_version_id"] is not None:
-                    from app.services.instrument_objective_service import admit_objective_question
-                    admit_objective_question(conn, question_values)
-            for question_values, (_, generation_path) in zip(serialized_questions, execution_metadata):
-                insert_question(
-                    conn,
-                    **question_values,
-                    created_at=timestamp,
-                    generation_path=generation_path,
-                )
-            conn.commit()
-        except Exception:
-            conn.rollback()
-            raise
+    # Validate the complete batch before the first insert.
+    for question_values, (revision, _) in zip(serialized_questions, execution_metadata):
+        unit = require_current_unit(conn, question_values["learning_unit_id"])
+        if unit is None:
+            raise ValueError("LearningUnit does not exist")
+        if revision is not None:
+            require_revision(conn, unit["document_id"], revision)
+        if question_values["objective_version_id"] is not None:
+            from app.services.instrument_objective_service import admit_objective_question
+            admit_objective_question(conn, question_values)
+    for question_values, (_, generation_path) in zip(serialized_questions, execution_metadata):
+        insert_question(
+            conn,
+            **question_values,
+            created_at=timestamp,
+            generation_path=generation_path,
+        )

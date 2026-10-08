@@ -19,9 +19,10 @@
 | Slice 2B | Evidence aggregation | COMPLETE | exact ObjectiveVersion 的只读派生 Warranted Claim Profile；support、contestation 与 bounded coverage。 |
 | Slice 3A | Decision / Action trace | COMPLETE | exact 决策依据的不可变快照与 append-only 行动事件；不选择行动。 |
 | Slice 3B | Deterministic Policy | COMPLETE | bounded retrieval_access 的纯确定性候选、选择与理由；沿用 3A 记录边界。 |
-| 当前阶段 | v0.2-alpha stabilization | CURRENT | 在既有能力上进行稳定化；当前授权为 Slice 4A。 |
-| Slice 4A | Learning Loop Product Projection | CURRENT | 在既有 basis / Policy 上建立薄只读产品合同，保留 exact versions 与理由。 |
-| Slice 4B | 后续产品工作 | LATER | 未授权；目标、范围和验收须另行决定。 |
+| 当前阶段 | v0.2-alpha stabilization | CURRENT | 在既有能力上进行稳定化；当前授权为 Slice 4B1。 |
+| Slice 4A | Learning Loop Product Projection | COMPLETE | 在既有 basis / Policy 上建立薄只读产品合同，保留 exact versions 与理由。 |
+| Slice 4B1 | Action Session Execution | COMPLETE | 通过既有 DecisionTrace / ActionEvents 原子执行一次 Policy v1 行动。 |
+| Slice 4B2 | 后续产品工作 | LATER | 未授权；目标、范围和验收须另行决定。 |
 
 ## 当前授权边界
 
@@ -39,7 +40,11 @@ Slice 3A 的 [决策与行动记录合同](DECISION_ACTION_TRACE_CONTRACT.md) �
 
 已完成 Slice 3B 的 [确定性 Policy 合同](DETERMINISTIC_POLICY_CONTRACT.md) 以 `zhifan_deterministic_policy_v1` 消费既有 `zhifan_decision_basis_v1`，只生成 BUILD / DIAGNOSE 或 DEFER / STOP 候选及显式理由。保留可行动的当前 focus、BUILD 优先和 lexical tie-break 均为 Engineering heuristic；unknown 与累计 contestation 保持 abstention。无第二份 Policy 持久化、schema/API/前端、Verification、MAINTAIN 或 mode/deadline/history 选择语义；沿用 3A stale-basis gate。COMPLETE 不宣称 shipped 或已稳定化。
 
-当前为 v0.2-alpha stabilization / Slice 4A。[产品投影合同](LEARNING_LOOP_PRODUCT_PROJECTION_CONTRACT.md) 复用 `prepare_decision_basis()` 与 `evaluate_policy()`；SELECT / SWITCH 投影为 `policy_action`，仅按既有 STOP reason codes 区分 `abstention` 与 `no_active_action`，无法识别的 Policy 合同报错。保留 exact GoalVersion / ObjectiveVersion 身份，Objective 展示文本仅来自 exact sealed definition，不暴露原始合同、grounding、basis、Claim Profile 或 fingerprint。STOP 不表示 Goal 完成，support 不表示 mastered / verified，unknown / abstention 不表示失败。本阶段只读，无 trace/event 写入、schema/migration、公共 API、前端、行动执行、Goal → Objective 创建或 BUILD → probe 编排；不启动 Slice 4B。阶段状态不等于发布或 release gate 完成。
+已完成 Slice 4A 的[产品投影合同](LEARNING_LOOP_PRODUCT_PROJECTION_CONTRACT.md) 复用 `prepare_decision_basis()` 与 `evaluate_policy()`；SELECT / SWITCH 投影为 `policy_action`，仅按既有 STOP reason codes 区分 `abstention` 与 `no_active_action`，无法识别的 Policy 合同报错。保留 exact GoalVersion / ObjectiveVersion 身份，Objective 展示文本仅来自 exact sealed definition，不暴露原始合同、grounding、basis、Claim Profile 或 fingerprint。STOP 不表示 Goal 完成，support 不表示 mastered / verified，unknown / abstention 不表示失败。4A 本身保持只读；投影不授予执行授权。
+
+当前为 v0.2-alpha stabilization / Slice 4B1。[行动执行合同](ACTION_SESSION_EXECUTION_CONTRACT.md) 在 immediate transaction 内重算 exact Decision Basis 和 Policy v1，复用 3A stale-basis gate，以 DecisionTrace + append-only ActionEvents 表示会话。`retrieval_probe` 原子保存一个 exact Objective-bound Question，提交时原子创建普通 AnswerAttempt 并以其 ID 完成行动；提交前只交付题干和输入方式。`review_grounded_material` 只交付 exact ObjectiveVersion 冻结资料，完成只记录行为，不产生 competence Evidence。支持 started → completed / abandoned；完成不表示 learned / mastered / verified / supported / successful。4B1 只结束行动，不选择下一步或引入 BUILD → probe 规则。无新表、schema/migration、公共 API、前端、Goal → Objective compiler 或 learner-state semantics；不启动 Policy v2 / Slice 4B2。阶段状态不等于发布或 release gate 完成。
+
+4B1 的 COMPLETE 表示本任务分支实现及本地验证完成；focused / affected regressions 为 459 passed，完整 canonical backend suite 为 1032 passed，均有 3 个既有弃用警告。验证命令见[行动执行合同](ACTION_SESSION_EXECUTION_CONTRACT.md#validation)。当前授权在 4B1 收口，不包含 commit、push、PR、merge 或后续阶段。
 
 ## Previous / superseded context
 
