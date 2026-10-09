@@ -14,7 +14,7 @@
 | --- | --- | --- |
 | Phase 0-A / 架构与 API 审计 | PASS | 对 `main@6717e73a497862ef41e3e9eb84d8cd4e55efeac8` 静态审计，区分用户路径、内部 Service 和未提交候选；没有应用测试通过声明 |
 | Phase 0-B / 产品合同 v1.1 | PASS | 用户批准范围、样本定义、自主核对、AI 人工质量门槛、最低历史及隔离规则；Phase 0 PASS 不等于实现验收 |
-| Phase 1 / 产品合同与文档对齐 | CURRENT — AWAITING REVIEW | 仅修订 Charter、PRD、Current Scope、本路线图；合同一致、每项 P0 可执行、事实与计划分离、diff check 和原工作区保留后等待用户 Review |
+| Phase 1 / 产品合同与文档对齐 | COMPLETE / 用户批准 | 四份文档已审核通过，两项 P2 审查问题已修复；合同一致、每项 P0 可执行、事实与计划分离；正式 Git 收口须通过 documentation-only 检查、原工作区保留核验及 PR 合并核验，不表示产品实现或业务验收通过 |
 | Phase 2 / 技术选型与开源对照 | NOT_STARTED / NOT_AUTHORIZED | 固定样本补齐和标注、三类版本隔离对照，功能/保真/性能/Windows 打包成本有证据；方案推荐等待用户决定 |
 | Phase 3 / 最小 P0 实现 | PLANNED / NOT_AUTHORIZED | Phase 2 对照通过、选型获用户批准且另获实施授权后，按 P0 最小合同复用现有模块；N1–N3 经对照选择、独立 Review；适用工程检查与集成回归通过才可进入业务验收，P0-01/P0-03 正式重构不得提前启动 |
 | Phase 4 / 真实业务验收 | PLANNED / NOT_AUTHORIZED | 无 Key / AI 两条真实用户流程分别通过；真实 Provider / Model 生成固定 12 个 AI 任务，覆盖四格式并逐题人工核验，关键项目全部通过；历史/版本/快照适用回归通过；在明确候选 Windows 构建/包上通过启动、导入、阅读、任务、核对、历史、复习及失败路径的真实 Windows E2E。必需证据缺失或失败不得宣称验收通过 |
@@ -27,7 +27,7 @@
 
 从指定已提交基线创建独立文档 worktree，只修改 `docs/PRODUCT_CHARTER.md`、`docs/PRD.md`、`docs/CURRENT_PRODUCT_SCOPE.md`、`docs/ACTIVE_DEVELOPMENT_ROADMAP.md`。本轮不改源码、测试、数据库、配置或依赖，不跑应用测试、不操作真实学习数据库、不开始 N1–N3 修复、不安装解析库、不启动 Phase 2。原 dirty main 的 24 个修改文件和 1 个未跟踪文件保留，不清理、覆盖、暂存或提交。
 
-文档检查遵守 [TEST_GATE.md](TEST_GATE.md) 的 documentation-only gate：检查事实、canonical 链接及私密信息，执行 `git diff --check` / `git diff --cached --check`，确认仅四份授权文件变化及原工作区完整。本次独立审查 follow-up 进一步限于 `docs/PRD.md` 与 `docs/ACTIVE_DEVELOPMENT_ROADMAP.md`，保留其余已有修改。独立审查结论为 PASS_WITH_FIXES，Phase 1 正式收口仍等待用户最终批准，不提前宣称通过；正式批准时将阶段表的 Phase 1 更新为 COMPLETE / 用户批准，并同步 PRD 的待审状态为完成。批准不自动启动或授权 Phase 2。
+文档检查遵守 [TEST_GATE.md](TEST_GATE.md) 的 documentation-only gate：检查事实、canonical 链接及私密信息，执行 `git diff --check` / `git diff --cached --check`，确认仅四份授权文件变化及原工作区完整。独立审查的两项 P2 已修复：PRD 与路线图统一 Phase 3 实现 / Phase 4 真实业务验收 / Phase 5 发布决策及硬门槛；开源对照按候选实际能力执行，独立 Parser 的 B03/C01 可记录 NOT_APPLICABLE，但不计通过，也不降低集成后的全部缺陷回归门槛。用户已批准 Phase 1 文档完成及正式 Git 收口，授权文档提交、推送当前文档分支、创建仅含四份文档的 PR，并在范围、基线、差异和检查结果通过且无阻塞项时以普通 Merge Commit 合并到 main；超范围修改、冲突或检查失败时停止，不强制合并。仅在文档 worktree 执行，不在原 dirty main 同步或改写工作内容；远端合并结果须另行核验。批准不启动或授权 Phase 2，Phase 2 保持 NOT_STARTED / NOT_AUTHORIZED。
 
 ## Phase 2 的独立版本与对照合同（待授权）
 
@@ -94,7 +94,7 @@ Slice 3A 的 [决策与行动记录合同](DECISION_ACTION_TRACE_CONTRACT.md) �
 
 历史 v0.2-alpha stabilization / Slice 4B1 的实现边界：[行动执行合同](ACTION_SESSION_EXECUTION_CONTRACT.md) 在 immediate transaction 内重算 exact Decision Basis 和 Policy v1，复用 3A stale-basis gate，以 DecisionTrace + append-only ActionEvents 表示会话。`retrieval_probe` 原子保存一个 exact Objective-bound Question，提交时原子创建普通 AnswerAttempt 并以其 ID 完成行动；提交前只交付题干和输入方式。`review_grounded_material` 只交付 exact ObjectiveVersion 冻结资料，完成只记录行为，不产生 competence Evidence。支持 started → completed / abandoned；完成不表示 learned / mastered / verified / supported / successful。4B1 只结束行动，不选择下一步或引入 BUILD → probe 规则。无新表、schema/migration、公共 API、前端、Goal → Objective compiler 或 learner-state semantics；不启动 Policy v2 / Slice 4B2。阶段状态不等于发布或 release gate 完成。
 
-4B1 的 COMPLETE 是既有技术切片收口记录。原记录报告 focused / affected regressions 为 459 passed，完整 canonical backend suite 为 1032 passed，均有 3 个既有弃用警告；这些是历史候选验证，不是本轮、N1–N3 或 v0.2-alpha 产品验收的执行证据。验证命令见[行动执行合同](ACTION_SESSION_EXECUTION_CONTRACT.md#validation)。旧授权在 4B1 收口；本次授权仅本文当前 Phase 1 文档工作，不包含 commit、push、PR、merge 或后续阶段。
+4B1 的 COMPLETE 是既有技术切片收口记录。原记录报告 focused / affected regressions 为 459 passed，完整 canonical backend suite 为 1032 passed，均有 3 个既有弃用警告；这些是历史候选验证，不是本轮、N1–N3 或 v0.2-alpha 产品验收的执行证据。验证命令见[行动执行合同](ACTION_SESSION_EXECUTION_CONTRACT.md#validation)。旧授权在 4B1 收口；本次授权仅本文当前 Phase 1 文档与 Git 收口，不包含后续阶段或发布。
 
 ## Previous / superseded context
 

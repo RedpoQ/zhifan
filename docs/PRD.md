@@ -7,7 +7,7 @@
 | 适用版本 | Zhifan v0.2-alpha |
 | 产品合同 | Phase 0-B v1.1，2026-10-09 用户批准，Phase 0 PASS |
 | 代码审计基线 | `main@6717e73a497862ef41e3e9eb84d8cd4e55efeac8` |
-| 本文状态 | Phase 1 文档对齐，等待用户 Review；需求批准不表示实现或发布通过 |
+| 本文状态 | Phase 1 COMPLETE / 用户批准；文档审查通过，需求批准不表示实现或发布通过 |
 | 验证状态 | 固定样本资产未齐，实际 Provider / Model 待选；本轮不运行测试 |
 
 本文负责用户流程、P0 / P1 / DEFER 范围和验收合同，不指定数据库迁移、API schema、组件或解析依赖。[PRODUCT_CHARTER.md](PRODUCT_CHARTER.md) 负责长期定位，[LEARNING_MODEL_V1.md](LEARNING_MODEL_V1.md) 负责学习语义，[CURRENT_PRODUCT_SCOPE.md](CURRENT_PRODUCT_SCOPE.md) 负责实现与验证事实，[ACTIVE_DEVELOPMENT_ROADMAP.md](ACTIVE_DEVELOPMENT_ROADMAP.md) 负责阶段及授权。历史决策保留在 [DECISIONS.md](DECISIONS.md)。
@@ -580,4 +580,4 @@ alpha 工程验收依据第 5–10 节，阶段编号及硬门槛如下：
 
 长期未冻结的 Objective 粒度、Construct 分类、probe 预算、spacing 算法、verification 阈值、Exam/Mastery 排序及统计模型价值，仍需后续证据，不作为本次实施前提。
 
-Phase 1 原授权为四份文档修订和只读检查；本次独立审查 follow-up 仅允许修改本文与 ACTIVE_DEVELOPMENT_ROADMAP.md。不得开始 Phase 2、修复 N1–N3、安装开源依赖、操作真实学习数据、提交、推送、创建 PR 或合并。独立审查结论为 PASS_WITH_FIXES，Phase 1 正式收口仍等待用户最终批准，不提前宣称通过；正式批准时将本文待审状态更新为完成，并同步路线图阶段状态。下一阶段授权以 [ACTIVE_DEVELOPMENT_ROADMAP.md](ACTIVE_DEVELOPMENT_ROADMAP.md) 为准。
+Phase 1 文档已审核通过，用户已批准正式收口：仅允许四份指定产品文档的状态同步、documentation-only 检查、文档提交、推送当前文档分支、创建 PR，并在范围与检查通过且无阻塞项时以普通 Merge Commit 合并到 main。原 dirty main 的 24 个修改文件和 1 个未跟踪文件须完整保留，不在该工作区执行同步、暂存、提交或重置。此次完成状态只表示文档合同完成，不表示产品实现、业务验收或发布通过；Git 合并结果须另行核验。Phase 2 保持 NOT_STARTED / NOT_AUTHORIZED；不得修复 N1–N3、安装开源依赖或操作真实学习数据。下一阶段授权以 [ACTIVE_DEVELOPMENT_ROADMAP.md](ACTIVE_DEVELOPMENT_ROADMAP.md) 为准。
