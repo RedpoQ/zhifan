@@ -1,0 +1,173 @@
+{
+  "ordered_blocks": [
+    {
+      "kind": "paragraph",
+      "text": "前言资料组织说明",
+      "section_path": [],
+      "style": "Normal",
+      "block_id": "b01"
+    },
+    {
+      "kind": "paragraph",
+      "text": "",
+      "section_path": [],
+      "style": "Normal",
+      "block_id": "b02"
+    },
+    {
+      "kind": "heading",
+      "text": "VIS 可视化",
+      "section_path": [
+        "VIS"
+      ],
+      "style": "Heading1",
+      "block_id": "b03"
+    },
+    {
+      "kind": "heading",
+      "text": "重复标题",
+      "section_path": [
+        "VIS",
+        "重复标题@VIS"
+      ],
+      "style": "Heading2",
+      "block_id": "b04"
+    },
+    {
+      "kind": "paragraph",
+      "text": "VIS 使用 matplotlib.pyplot 将完整图表保存为 lesson_chart.png。",
+      "section_path": [
+        "VIS",
+        "重复标题@VIS"
+      ],
+      "style": "Normal",
+      "block_id": "b05"
+    },
+    {
+      "kind": "table",
+      "cells": [
+        [
+          "文件名",
+          "技术标识符"
+        ],
+        [
+          "lesson_chart.png",
+          "matplotlib.pyplot"
+        ]
+      ],
+      "section_path": [
+        "VIS",
+        "重复标题@VIS"
+      ],
+      "block_id": "b06"
+    },
+    {
+      "kind": "paragraph",
+      "text": "",
+      "section_path": [
+        "VIS",
+        "重复标题@VIS"
+      ],
+      "style": "Normal",
+      "block_id": "b07"
+    },
+    {
+      "kind": "heading",
+      "text": "OPS 运维",
+      "section_path": [
+        "OPS"
+      ],
+      "style": "Heading1",
+      "block_id": "b08"
+    },
+    {
+      "kind": "heading",
+      "text": "重复标题",
+      "section_path": [
+        "OPS",
+        "重复标题@OPS"
+      ],
+      "style": "Heading2",
+      "block_id": "b09"
+    },
+    {
+      "kind": "paragraph",
+      "text": "OPS 使用 service_restart_identifier 检查完整服务状态。",
+      "section_path": [
+        "OPS",
+        "重复标题@OPS"
+      ],
+      "style": "Normal",
+      "block_id": "b10"
+    },
+    {
+      "kind": "heading",
+      "text": "LRN 学习",
+      "section_path": [
+        "LRN"
+      ],
+      "style": "Heading1",
+      "block_id": "b11"
+    },
+    {
+      "kind": "paragraph",
+      "text": "LRN 先写下回忆内容，再核对完整原文。",
+      "section_path": [
+        "LRN"
+      ],
+      "style": "Normal",
+      "block_id": "b12"
+    }
+  ],
+  "heading_paths": [
+    [
+      "b03",
+      "Heading1",
+      "VIS 可视化",
+      [
+        "VIS"
+      ]
+    ],
+    [
+      "b04",
+      "Heading2",
+      "重复标题",
+      [
+        "VIS",
+        "重复标题@VIS"
+      ]
+    ],
+    [
+      "b08",
+      "Heading1",
+      "OPS 运维",
+      [
+        "OPS"
+      ]
+    ],
+    [
+      "b09",
+      "Heading2",
+      "重复标题",
+      [
+        "OPS",
+        "重复标题@OPS"
+      ]
+    ],
+    [
+      "b11",
+      "Heading1",
+      "LRN 学习",
+      [
+        "LRN"
+      ]
+    ]
+  ],
+  "assertions": [
+    "5 heading occurrences with H1/H2 hierarchy; repeated H2 titles retain different parent/position identities",
+    "All non-empty paragraph/table facts retained in order and annotated section",
+    "No OPS/LRN text belongs to VIS; table belongs to VIS repeated-title subchapter",
+    "Logical DOCX body block ordinal, not fabricated physical page number",
+    "Empty blocks need not appear in text, but cannot offset source identities"
+  ]
+}

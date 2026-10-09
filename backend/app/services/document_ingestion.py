@@ -21,7 +21,7 @@ from app.storage import (
 
 from app.storage.history import require_revision, ensure_instrument_snapshot
 
-from .document_parsers import ParsedDocument
+from .document_parsers import ParseError, ParsedDocument
 from . import learning_unit_service
 from .text_chunker import chunk_pages
 
@@ -120,7 +120,7 @@ def _build_page_rows(document_id: str, parsed_doc: ParsedDocument, revision: str
 
 
 def _build_chunk_rows(document_id: str, parsed_doc: ParsedDocument, revision: str = "") -> list[dict[str, object]]:
-    chunks = chunk_pages(parsed_doc.pages, headings=parsed_doc.headings)
+    chunks = chunk_pages(parsed_doc.pages, headings=parsed_doc.headings, blocks=parsed_doc.blocks)
     return [
         {
             "id": f"{document_id}{'-' + revision if revision else ''}-chunk-{index:04d}",
@@ -130,6 +130,14 @@ def _build_chunk_rows(document_id: str, parsed_doc: ParsedDocument, revision: st
             "section": chunk.section,
             "content": chunk.content,
             "tokenCount": chunk.tokenCount,
+            "contentRevisionId": revision,
+            "sourceStatus": "RESOLVED" if chunk.sourceSegments else "UNLOCATABLE",
+            "sourceSegments": [
+                {**segment, "documentId": document_id, "contentRevisionId": revision,
+                 "sourceSha256": parsed_doc.sourceSha256}
+                for segment in chunk.sourceSegments
+            ],
+            "overBudget": len(chunk.content) > 1000,
         }
         for index, chunk in enumerate(chunks, start=1)
     ]
@@ -162,6 +170,21 @@ def _write_document_sidecars(
     _write_jsonl(paths["chunks"], chunk_rows)
 
 
+def _write_source_evidence(directory: Path, parsed_doc: ParsedDocument, source_path: Path) -> None:
+    """Keep immutable original bytes beside the revision's derived sidecars."""
+    if parsed_doc.blocks is None:
+        return  # Legacy formats have no new exact locator contract.
+    data = source_path.read_bytes()
+    if hashlib.sha256(data).hexdigest() != parsed_doc.sourceSha256:
+        raise ParseError("原始资料在解析后发生变化，请重试；不能发布不匹配的来源。")
+    name = "source-evidence" + source_path.suffix.lower()
+    (directory / name).write_bytes(data)
+    metadata_path = directory / "metadata.json"
+    metadata = json.loads(metadata_path.read_text(encoding="utf-8"))
+    metadata["sourceEvidenceFile"] = name
+    _write_json(metadata_path, metadata)
+
+
 def _prepare_revision_sidecars(
     document_dir: Path, revision: str, *, document_id: str,
     parsed_doc: ParsedDocument, page_rows: list[dict[str, object]],
@@ -180,6 +203,7 @@ def _prepare_revision_sidecars(
         metadata.update(contentRevisionId=revision,
                         sourceFingerprint=hashlib.sha256(source_file_path.read_bytes()).hexdigest())
         _write_json(metadata_path, metadata)
+        _write_source_evidence(staging, parsed_doc, source_file_path)
         # Candidate must be available as a complete set before SQLite can name it.
         os.replace(staging, candidate)
     except Exception:
@@ -204,8 +228,9 @@ def ingest_parsed_document(
 
     timestamp = datetime.now(UTC).isoformat(timespec="seconds")
     status = "parsed"
+    revision = f"initial_{uuid.uuid4().hex}"
     page_rows = _build_page_rows(document_id, parsed_doc)
-    chunk_rows = _build_chunk_rows(document_id, parsed_doc)
+    chunk_rows = _build_chunk_rows(document_id, parsed_doc, revision)
 
     try:
         stored_source_path = _copy_source_file(source_pdf_path, document_dir, parsed_doc.fileName)
@@ -221,7 +246,9 @@ def ingest_parsed_document(
         metadata_path = document_dir / "metadata.json"
         metadata = json.loads(metadata_path.read_text(encoding="utf-8"))
         metadata["sourceFingerprint"] = hashlib.sha256(stored_source_path.read_bytes()).hexdigest()
+        metadata["contentRevisionId"] = revision
         _write_json(metadata_path, metadata)
+        _write_source_evidence(document_dir, parsed_doc, stored_source_path)
 
         with get_connection(target_db_path) as connection:
             try:
@@ -236,6 +263,7 @@ def ingest_parsed_document(
                     status=status,
                     created_at=timestamp,
                     updated_at=timestamp,
+                    current_content_revision_id=revision,
                 )
                 insert_pages(
                     connection,

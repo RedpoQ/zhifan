@@ -204,13 +204,14 @@ def _extract_difficulties(content: str, max_items: int = 2) -> list[str]:
 def _build_source_refs(chunk_group: list[dict]) -> list[SourceRef]:
     """从 chunk 组构建原文引用。"""
     refs = []
-    seen_pages: set[int] = set()
+    # A logical DOCX/Markdown page can contain many distinct source chunks.
+    seen_chunks: set[str] = set()
 
     for chunk in chunk_group:
         page = chunk["page_start"]
-        if page in seen_pages:
+        if chunk["id"] in seen_chunks:
             continue
-        seen_pages.add(page)
+        seen_chunks.add(chunk["id"])
 
         content = chunk["content"]
         excerpt = content[:150].replace("\n", " ").strip()
@@ -264,10 +265,16 @@ def _generate_learning_units_from_chunks(
     if chunks_per_unit is None:
         chunks_per_unit = _auto_chunks_per_unit(len(chunks))
 
-    # 按 chunks_per_unit 分组
+    if chunks_per_unit <= 0:
+        raise ValueError("chunks_per_unit 必须大于 0")
+
+    # Selectively reuse N1–N3's section gate, not its text normalization.
     groups: list[list[dict]] = []
-    for i in range(0, len(chunks), chunks_per_unit):
-        groups.append(chunks[i : i + chunks_per_unit])
+    for chunk in chunks:
+        if (not groups or len(groups[-1]) >= chunks_per_unit
+                or (groups[-1][-1]["section"] or "") != (chunk["section"] or "")):
+            groups.append([])
+        groups[-1].append(chunk)
 
     units: list[GeneratedLearningUnit] = []
     timestamp = datetime.now(UTC).isoformat(timespec="seconds")

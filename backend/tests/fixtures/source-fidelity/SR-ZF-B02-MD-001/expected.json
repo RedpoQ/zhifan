@@ -1,0 +1,119 @@
+{
+  "code_lines": [
+    "def render_chart(enabled):",
+    "    if enabled:",
+    "        output_file = \"lesson_chart.png\"",
+    "        api_name = \"matplotlib.pyplot\"",
+    "        long_identifier = \"very_long_identifier_very_long_identifier_very_long_identifier_very_long_identifier_very_long_identifier_very_long_identifier_very_long_identifier_very_long_identifier_very_long_identifier_very_long_identifier_very_long_identifier_very_long_identifier_very_long_identifier_very_long_identifier_very_long_identifier_very_long_identifier_very_long_identifier_very_long_identifier_very_long_identifier_very_long_identifier_very_long_identifier_very_long_identifier_very_long_identifier_very_long_identifier_very_long_identifier_ lesson_chart.png matplotlib.pyplot\"",
+    "        return output_file",
+    "    return None"
+  ],
+  "leading_spaces": [
+    0,
+    4,
+    8,
+    8,
+    8,
+    8,
+    4
+  ],
+  "critical_identifiers": [
+    "lesson_chart.png",
+    "matplotlib.pyplot",
+    "very_long_identifier_very_long_identifier_very_long_identifier_very_long_identifier_very_long_identifier_very_long_identifier_very_long_identifier_very_long_identifier_very_long_identifier_very_long_identifier_very_long_identifier_very_long_identifier_very_long_identifier_very_long_identifier_very_long_identifier_very_long_identifier_very_long_identifier_very_long_identifier_very_long_identifier_very_long_identifier_very_long_identifier_very_long_identifier_very_long_identifier_very_long_identifier_very_long_identifier_"
+  ],
+  "assertions": [
+    "Every code line exact, same order and leading spaces 0/4/8; no global strip before comparison",
+    "Full 25-repeat identifier remains one untruncated source line",
+    "Both list item facts stay in VIS, separate from OPS",
+    "All critical identifier occurrences and surrounding facts preserved",
+    "Logical provenance locates matching original block/line; DOCX logical position is not physical pagination"
+  ],
+  "markdown_lines": [
+    {
+      "line": 1,
+      "text": "# VIS 技术代码"
+    },
+    {
+      "line": 2,
+      "text": ""
+    },
+    {
+      "line": 3,
+      "text": "代码每行的缩进和长行必须完整保留。"
+    },
+    {
+      "line": 4,
+      "text": ""
+    },
+    {
+      "line": 5,
+      "text": "```python"
+    },
+    {
+      "line": 6,
+      "text": "def render_chart(enabled):"
+    },
+    {
+      "line": 7,
+      "text": "    if enabled:"
+    },
+    {
+      "line": 8,
+      "text": "        output_file = \"lesson_chart.png\""
+    },
+    {
+      "line": 9,
+      "text": "        api_name = \"matplotlib.pyplot\""
+    },
+    {
+      "line": 10,
+      "text": "        long_identifier = \"very_long_identifier_very_long_identifier_very_long_identifier_very_long_identifier_very_long_identifier_very_long_identifier_very_long_identifier_very_long_identifier_very_long_identifier_very_long_identifier_very_long_identifier_very_long_identifier_very_long_identifier_very_long_identifier_very_long_identifier_very_long_identifier_very_long_identifier_very_long_identifier_very_long_identifier_very_long_identifier_very_long_identifier_very_long_identifier_very_long_identifier_very_long_identifier_very_long_identifier_ lesson_chart.png matplotlib.pyplot\""
+    },
+    {
+      "line": 11,
+      "text": "        return output_file"
+    },
+    {
+      "line": 12,
+      "text": "    return None"
+    },
+    {
+      "line": 13,
+      "text": "```"
+    },
+    {
+      "line": 14,
+      "text": ""
+    },
+    {
+      "line": 15,
+      "text": "- 第一步：使用 matplotlib.pyplot。"
+    },
+    {
+      "line": 16,
+      "text": "- 第二步：保存 lesson_chart.png，不静默截断限定条件。"
+    },
+    {
+      "line": 17,
+      "text": ""
+    },
+    {
+      "line": 18,
+      "text": "# OPS 相邻主题"
+    },
+    {
+      "line": 19,
+      "text": ""
+    },
+    {
+      "line": 20,
+      "text": "OPS 只检查 service_restart_identifier；不是图表步骤。"
+    }
+  ],
+  "heading_paths": [
+    "VIS 技术代码",
+    "OPS 相邻主题"
+  ],
+  "format_normalization": "Fences and list bullet representation may normalize, but code-line exactness, fact text, order and section provenance may not."
+}

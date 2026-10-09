@@ -1,8 +1,8 @@
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 
-from .document_parsers import ParsedPage
+from .document_parsers import ParsedPage, SourceBlock
 
 
 @dataclass(slots=True)
@@ -13,6 +13,57 @@ class TextChunk:
     section: str | None
     content: str
     tokenCount: int
+    sourceSegments: list[dict] = field(default_factory=list)
+
+
+def _chunk_source_blocks(blocks: list[SourceBlock], budget: int, overlap: int) -> list[TextChunk]:
+    """Section-first atomic chunking, selectively adapted from frozen N1–N3.
+
+    An oversized paragraph/table/code block stays intact; budget is not a model
+    context guarantee. No strip, guessed character alignment or cross-section
+    overlap. Display separators are derived, not attributed to the source.
+    """
+    groups: list[list[SourceBlock]] = []
+    for block in blocks:
+        if not groups or groups[-1][-1].section != block.section:
+            groups.append([])
+        groups[-1].append(block)
+    chunks = []
+    for group in groups:
+        if not any(b.text.strip() for b in group):
+            continue
+        first = 0
+        while first < len(group):
+            last = first + 1
+            size = len(group[first].text)
+            while last < len(group) and size + 1 + len(group[last].text) <= budget:
+                size += 1 + len(group[last].text)
+                last += 1
+            chosen = group[first:last]
+            content = "\n".join(b.text for b in chosen)
+            segments = []
+            cursor = 0
+            for block in chosen:
+                for source in block.sources:
+                    start, end = source["blockCharRange"]
+                    segments.append({**source, "blockId": block.id,
+                                     "chunkCharRange": [cursor + start, cursor + end]})
+                cursor += len(block.text) + 1
+            if content.strip():
+                chunks.append(TextChunk(f"chunk-{len(chunks) + 1:04d}", 1, 1,
+                                        chosen[0].section, content, len(content), segments))
+            if last == len(group):
+                break
+            next_first = last
+            tail_size = 0
+            while next_first > first + 1:
+                candidate = len(group[next_first - 1].text) + (1 if tail_size else 0)
+                if tail_size + candidate > overlap or tail_size + candidate + 1 + len(group[last].text) > budget:
+                    break
+                tail_size += candidate
+                next_first -= 1
+            first = next_first
+    return chunks
 
 
 def _normalize_page_text(text: str) -> str:
@@ -99,6 +150,8 @@ def chunk_pages(
     chunk_size: int = 1000,
     chunk_overlap: int = 150,
     headings: list[tuple[int, str]] | None = None,
+    *,
+    blocks: list[SourceBlock] | None = None,
 ) -> list[TextChunk]:
     if chunk_size <= 0:
         raise ValueError("chunk_size 必须大于 0")
@@ -109,6 +162,10 @@ def chunk_pages(
     if chunk_overlap >= chunk_size:
         raise ValueError("chunk_overlap 必须小于 chunk_size")
 
+    if blocks is not None:
+        return _chunk_source_blocks(blocks, chunk_size, chunk_overlap)
+
+    # Legacy page-only callers (including PDF/PPTX) retain their behavior.
     combined_text, page_ranges, heading_positions = _build_text_stream(pages, headings)
     if not combined_text or not page_ranges:
         return []
