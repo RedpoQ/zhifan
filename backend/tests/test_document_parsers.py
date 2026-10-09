@@ -127,7 +127,7 @@ class TestParseMarkdown:
         assert "这是正文内容" in parsed.pages[0].text
         assert "二级标题" in parsed.pages[0].text
 
-    def test_strips_markdown_syntax(self, tmp_path: Path) -> None:
+    def test_readable_inline_text_retains_alt_and_link_targets(self, tmp_path: Path) -> None:
         md_path = tmp_path / "syntax.md"
         md_path.write_text(
             "**粗体** 和 *斜体*\n"
@@ -144,8 +144,9 @@ class TestParseMarkdown:
         assert "粗体" in text
         assert "斜体" in text
         assert "链接文字" in text
-        assert "https://example.com" not in text
-        assert "图片描述" not in text
+        # Formatting can be derived, but inline facts must not be discarded.
+        assert "链接文字 (https://example.com)" in text
+        assert "图片描述" in text
         assert "引用内容" in text
         assert "行内代码" in text
 
@@ -633,7 +634,7 @@ class TestDocxHeadingDetection:
         # Second heading offset > 0.
         assert parsed.headings[1][0] > parsed.headings[0][0]
 
-    def test_heading3_and_below_not_treated_as_section(self, tmp_path: Path) -> None:
+    def test_heading3_retains_its_hierarchy_as_a_section(self, tmp_path: Path) -> None:
         docx_path = _create_docx_with_styles(
             tmp_path / "h3.docx",
             [
@@ -645,10 +646,11 @@ class TestDocxHeadingDetection:
 
         parsed = parse_docx(docx_path)
 
-        # Only Heading1 should be detected; Heading3 should not.
+        # The approved parser contract now preserves all basic heading levels.
         assert parsed.headings is not None
-        assert len(parsed.headings) == 1
+        assert len(parsed.headings) == 2
         assert parsed.headings[0][1] == "主章节"
+        assert parsed.headings[1][1] == "小节标题不应作为章节"
 
     def test_toc_paragraphs_filtered_from_content(self, tmp_path: Path) -> None:
         docx_path = _create_docx_with_styles(
@@ -672,7 +674,7 @@ class TestDocxHeadingDetection:
         # Heading should still be present.
         assert "总体复习策略" in text
 
-    def test_page_number_lines_filtered(self, tmp_path: Path) -> None:
+    def test_body_numbers_not_silently_filtered(self, tmp_path: Path) -> None:
         docx_path = _create_docx_with_styles(
             tmp_path / "pagenum.docx",
             [
@@ -689,9 +691,10 @@ class TestDocxHeadingDetection:
         parsed = parse_docx(docx_path)
         text = parsed.pages[0].text
 
-        # Page numbers should be filtered out.
-        assert "第 3 页" not in text
-        assert "page 3 of 15" not in text
+        # A body number may be a fact/code line. Do not guess header/footer
+        # roles from text and discard original material.
+        assert "第 3 页" in text
+        assert "page 3 of 15" in text
         # Heading and real content should remain.
         assert "特征提取" in text
         assert "SIFT 特征点检测" in text

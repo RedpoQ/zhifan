@@ -1,21 +1,26 @@
-"""Unified document parser interface.
+"""Format parsers. DOCX/Markdown expose source atoms; pages remain compatible.
 
-Provides a common data model and parser dispatch for all supported file types.
-Each format-specific parser converts its input into ParsedDocument, which the
-downstream text_chunker and ingestion pipeline consume.
+A DOCX/Markdown page number is a logical container, not a physical page locator.
+Source atoms carry actual OOXML positions or UTF-8 ranges, never text-search hits.
 """
-
 from __future__ import annotations
 
+import hashlib
+import io
 import re
 import xml.etree.ElementTree as ET
 import zipfile
 from dataclasses import dataclass
 from pathlib import Path
 
+from docx import Document
+from docx.oxml.ns import qn
+from docx.text.paragraph import Paragraph
+from markdown_it import MarkdownIt
+
 
 class ParseError(Exception):
-    """Raised when a document cannot be parsed into copyable text."""
+    """Raised when a document cannot be parsed into reliable copyable text."""
 
 
 @dataclass(slots=True)
@@ -25,332 +30,306 @@ class ParsedPage:
 
 
 @dataclass(slots=True)
+class SourceBlock:
+    id: str
+    text: str
+    section: str | None
+    sources: list[dict]
+
+
+@dataclass(slots=True)
 class ParsedDocument:
     title: str
     fileName: str
     pageCount: int
     pages: list[ParsedPage]
     headings: list[tuple[int, str]] | None = None
+    blocks: list[SourceBlock] | None = None
+    sourceSha256: str | None = None
 
 
-# ---------------------------------------------------------------------------
-# Markdown parser
-# ---------------------------------------------------------------------------
+class _Sections:
+    def __init__(self) -> None:
+        self.path: list[dict] = []
 
-_HEADING_RE = re.compile(r"^#{1,6}\s+", re.MULTILINE)
-_LINK_RE = re.compile(r"\[([^\]]*)\]\([^)]*\)")
-_IMAGE_RE = re.compile(r"!\[[^\]]*\]\([^)]*\)")
-_BOLD_RE = re.compile(r"\*\*(.+?)\*\*")
-_ITALIC_RE = re.compile(r"(?<!\*)\*(?!\*)(.+?)(?<!\*)\*(?!\*)")
-_CODE_BLOCK_FENCE_OPEN_RE = re.compile(r"^```[^\n]*\n", re.MULTILINE)
-_CODE_BLOCK_FENCE_CLOSE_RE = re.compile(r"\n?```\s*$", re.MULTILINE)
-_INLINE_CODE_RE = re.compile(r"`([^`]+)`")
-_BLOCKQUOTE_RE = re.compile(r"^>\s?", re.MULTILINE)
-_HRULE_RE = re.compile(r"^[-*_]{3,}\s*$", re.MULTILINE)
-_HTML_TAG_RE = re.compile(r"<[^>]+>")
+    def heading(self, text: str, level: int, position: str) -> None:
+        while self.path and self.path[-1]["level"] >= level:
+            self.path.pop()
+        self.path.append({"text": text, "level": level, "sourcePosition": position})
+
+    @property
+    def label(self) -> str | None:
+        if not self.path:
+            return None
+        # Full parent path plus occurrence position distinguishes repeated titles.
+        return " / ".join(p["text"] for p in self.path) + f' [{self.path[-1]["sourcePosition"]}]'
+
+    def source(self, locator: dict, quote: str, display: str) -> dict:
+        return {
+            "status": "RESOLVED", "locator": locator, "quote": quote,
+            "quoteSha256": hashlib.sha256(quote.encode("utf-8")).hexdigest(),
+            "displaySha256": hashlib.sha256(display.encode("utf-8")).hexdigest(),
+            "headingPath": [dict(p) for p in self.path],
+            "blockCharRange": [0, len(display)],
+            "textRelation": "literal" if quote == display else "derived_from_source_span",
+        }
 
 
-def _strip_markdown(text: str) -> str:
-    """Remove markdown syntax while keeping readable text."""
-    result = _CODE_BLOCK_FENCE_OPEN_RE.sub("", text)
-    result = _CODE_BLOCK_FENCE_CLOSE_RE.sub("", result)
-    result = _IMAGE_RE.sub("", result)
-    result = _LINK_RE.sub(r"\1", result)
-    result = _HEADING_RE.sub("", result)
-    result = _BOLD_RE.sub(r"\1", result)
-    result = _ITALIC_RE.sub(r"\1", result)
-    result = _INLINE_CODE_RE.sub(r"\1", result)
-    result = _BLOCKQUOTE_RE.sub("", result)
-    result = _HRULE_RE.sub("", result)
-    result = _HTML_TAG_RE.sub("", result)
-    result = re.sub(r"\n{3,}", "\n\n", result)
-    return result.strip()
+def _document(path: Path, data: bytes, blocks: list[SourceBlock], title: str) -> ParsedDocument:
+    text = "\n".join(b.text for b in blocks)
+    if not text.strip():
+        raise ParseError(f"该 {path.suffix[1:].upper()} 文件没有可提取文本。")
+    headings = []
+    cursor = 0
+    for block in blocks:
+        source = block.sources[0]
+        heading_path = source["headingPath"]
+        if heading_path and heading_path[-1]["sourcePosition"] == block.id:
+            headings.append((cursor, heading_path[-1]["text"]))
+        cursor += len(block.text) + 1
+    return ParsedDocument(title, path.name, 1, [ParsedPage(1, text)], headings,
+                          blocks, hashlib.sha256(data).hexdigest())
+
+
+# Markdown: original bytes are evidence; token maps are the structure layer.
+def _inline_text(token) -> str:
+    """Keep inline textual facts (including alt/targets), without image OCR."""
+    parts = []
+    links = []
+    for child in token.children or []:
+        if child.type in ("text", "code_inline", "html_inline"):
+            parts.append(child.content)
+        elif child.type in ("softbreak", "hardbreak"):
+            parts.append("\n")
+        elif child.type == "image":
+            parts.append(_inline_text(child) if child.children is not None else child.content)
+        elif child.type == "link_open":
+            links.append(child.attrGet("href"))
+        elif child.type == "link_close" and links:
+            target = links.pop()
+            if target:
+                parts.append(f" ({target})")
+    return "".join(parts)
 
 
 def parse_markdown(file_path: Path) -> ParsedDocument:
-    """Parse a Markdown file into a single-page ParsedDocument."""
-    target_path = Path(file_path)
-
-    if not target_path.exists():
-        raise ParseError(f"Markdown 文件不存在: {target_path}")
-
-    suffix = target_path.suffix.lower()
-    if suffix not in (".md", ".markdown"):
-        raise ParseError(f"文件不是 Markdown: {target_path.name}")
-
+    path = Path(file_path)
+    if not path.exists():
+        raise ParseError(f"Markdown 文件不存在: {path}")
+    if path.suffix.lower() not in (".md", ".markdown"):
+        raise ParseError(f"文件不是 Markdown: {path.name}")
     try:
-        raw_text = target_path.read_text(encoding="utf-8")
+        data = path.read_bytes()
+        raw = data.decode("utf-8")
     except UnicodeDecodeError as exc:
-        raise ParseError(f"Markdown 文件编码错误: {target_path.name}") from exc
+        raise ParseError(f"Markdown 文件编码错误: {path.name}") from exc
+    # Unlike read_text(), this retains CRLF/CR in the evidence and code payload.
+    lines = re.findall(r"[^\r\n]*(?:\r\n|\r|\n|$)", raw)
+    if lines and lines[-1] == "":
+        lines.pop()
+    offsets = [0]
+    byte_offsets = [0]
+    for line in lines:
+        offsets.append(offsets[-1] + len(line))
+        byte_offsets.append(byte_offsets[-1] + len(line.encode("utf-8")))
+    tokens = MarkdownIt("commonmark").parse(raw)
+    sections = _Sections()
+    blocks = []
+    covered_until = 0
+    for index, token in enumerate(tokens):
+        # Container maps include all nested text. Retain the raw container once
+        # rather than guessing alignment or duplicating overlapping leaf maps.
+        if token.level != 0 or not token.map:
+            continue
+        a, b = token.map
+        if a < covered_until:
+            continue
+        position = f"markdown:{a + 1}"
+        if token.type == "heading_open":
+            display = _inline_text(tokens[index + 1])
+            sections.heading(display, int(token.tag[1:]), position)
+        elif token.type == "paragraph_open":
+            display = _inline_text(tokens[index + 1])
+        elif token.type == "fence":
+            a += 1
+            # A fence may be unclosed; only remove a closing marker if present.
+            closing = r" {0,3}" + re.escape(token.markup[0]) + "{" + str(len(token.markup)) + r",}[ \t]*(?:\r\n|\r|\n)?"
+            if b > a and re.fullmatch(closing, lines[b - 1]):
+                b -= 1
+            display = "".join(lines[a:b])
+        elif token.type in ("code_block", "bullet_list_open", "ordered_list_open", "blockquote_open"):
+            display = "".join(lines[a:b])
+        elif token.type == "html_block":
+            raise ParseError("Markdown 包含暂不支持的 HTML 块，无法可靠保真。")
+        else:
+            continue
+        covered_until = token.map[1]
+        if not display.strip():
+            continue
+        quote = raw[offsets[a]:offsets[b]]
+        locator = {"format": "markdown", "lines1BasedHalfOpen": [a + 1, b + 1],
+                   "charRange": [offsets[a], offsets[b]], "byteRange": [byte_offsets[a], byte_offsets[b]]}
+        blocks.append(SourceBlock(position, display, sections.label,
+                                  [sections.source(locator, quote, display)]))
+    return _document(path, data, blocks, path.stem)
 
-    cleaned = _strip_markdown(raw_text)
-    if not cleaned:
-        raise ParseError("该 Markdown 文件没有可提取文本。")
 
-    return ParsedDocument(
-        title=target_path.stem,
-        fileName=target_path.name,
-        pageCount=1,
-        pages=[ParsedPage(pageNumber=1, text=cleaned)],
-    )
-
-
-# ---------------------------------------------------------------------------
-# DOCX parser
-# ---------------------------------------------------------------------------
-
+# DOCX: python-docx for package/styles; finite OOXML access for literal text
+# and physical body/row/cell/paragraph ordinals (not inferred layout positions).
 _UNSUPPORTED_DOCX_MSG = "暂不支持 .doc，请转换为 .docx 后上传。"
-_DOCX_NS = {"w": "http://schemas.openxmlformats.org/wordprocessingml/2006/main", "dc": "http://purl.org/dc/elements/1.1/"}
-
-_DOCX_HEADING_STYLE_RE = re.compile(r"heading\s*(\d+)", re.IGNORECASE)
+_DOCX_HEADING_STYLE_RE = re.compile(r"heading\s*([1-9])$", re.IGNORECASE)
 _DOCX_TOC_STYLE_RE = re.compile(r"^toc\s*\d*$", re.IGNORECASE)
-
-# Section marker format embedded in text for downstream chunker consumption.
-_SECTION_MARKER_RE = re.compile(r"^\[(H[12]):\s*(.+?)\]\s*$")
-
-# Page-number / header / footer patterns.
-_PAGE_NUM_RE = re.compile(
-    r"^(第\s*)?\d+\s*(页|/\s*共\s*\d+\s*页|页\s*/\s*共\s*\d+\s*页?)?$"
-    r"|^page\s*\d+\s*(of\s*\d+)?$"
-    r"|^\d+\s*/\s*\d+$"
-    r"|^-\s*\d+\s*-$",
-    re.IGNORECASE,
-)
+_UNSUPPORTED_BODY_TAGS = {qn("w:" + name) for name in (
+    "ins", "del", "sdt", "drawing", "pict", "object", "fldChar", "instrText",
+    "footnoteReference", "endnoteReference", "sym", "altChunk", "fldSimple", "ptab", "subDoc",
+)} | {
+    "{http://schemas.openxmlformats.org/officeDocument/2006/math}oMath",
+    "{http://schemas.openxmlformats.org/officeDocument/2006/math}oMathPara",
+}
 
 
-def _docx_paragraph_style(paragraph: ET.Element) -> str:
-    """Extract the w:pStyle val attribute from a paragraph, or '' if absent."""
-    ppr = paragraph.find('w:pPr', _DOCX_NS)
-    if ppr is not None:
-        style = ppr.find('w:pStyle', _DOCX_NS)
-        if style is not None:
-            return style.get('{http://schemas.openxmlformats.org/wordprocessingml/2006/main}val', '')
-    return ''
+def _docx_paragraph_text(node) -> str:
+    """Literal supported OOXML text stream, including tabs and hard breaks."""
+    parts = []
+    for child in node.iter():
+        if child.tag == qn("w:t"):
+            parts.append(child.text or "")
+        elif child.tag == qn("w:tab"):
+            parts.append("\t")
+        elif child.tag in (qn("w:br"), qn("w:cr")):
+            parts.append("\n")
+        elif child.tag == qn("w:noBreakHyphen"):
+            parts.append("\u2011")
+        elif child.tag == qn("w:softHyphen"):
+            parts.append("\u00ad")
+    return "".join(parts)
 
 
-def _docx_heading_level(style_name: str) -> int | None:
-    """Return heading level (1 or 2) if the style name looks like a heading.
-
-    Only Heading 1 and Heading 2 are treated as section boundaries.
-    Returns None for Heading 3+ or non-heading styles.
-    """
-    m = _DOCX_HEADING_STYLE_RE.search(style_name)
-    if m:
-        level = int(m.group(1))
-        if level in (1, 2):
-            return level
+def _outline_level(node) -> int | None:
+    outline = node.find(qn("w:pPr"))
+    outline = outline.find(qn("w:outlineLvl")) if outline is not None else None
+    if outline is not None:
+        value = int(outline.get(qn("w:val")))
+        if not 0 <= value <= 9:
+            raise ValueError("invalid DOCX outline level")
+        return value + 1 if value < 9 else 0  # explicit body text overrides inheritance
     return None
 
 
-def _is_toc_style(style_name: str) -> bool:
-    return bool(_DOCX_TOC_STYLE_RE.match(style_name))
-
-
-def _read_docx_style_map(styles_xml: bytes) -> dict[str, str]:
-    """Read word/styles.xml and return {styleId: styleName} mapping.
-
-    The style name comes from the ``w:name`` element and is the canonical
-    human-readable name (e.g. "heading 1", "toc 1") regardless of locale.
-    """
-    try:
-        root = ET.fromstring(styles_xml)
-    except ET.ParseError:
-        return {}
-
-    mapping: dict[str, str] = {}
-    for style_el in root.findall('.//w:style', _DOCX_NS):
-        style_id = style_el.get('{http://schemas.openxmlformats.org/wordprocessingml/2006/main}styleId', '')
-        name_el = style_el.find('w:name', _DOCX_NS)
-        name = name_el.get('{http://schemas.openxmlformats.org/wordprocessingml/2006/main}val', '') if name_el is not None else ''
-        if style_id and name:
-            mapping[style_id] = name
-    return mapping
-
-
-def _resolve_docx_style_name(style_id: str, style_map: dict[str, str]) -> str:
-    """Look up the canonical style name for a style ID.
-
-    If the ID is not in *style_map*, return the ID itself as a fallback
-    (handles documents that use human-readable IDs like "Heading1").
-    """
-    return style_map.get(style_id, style_id)
-
-
-def _is_page_number_line(text: str) -> bool:
-    return bool(_PAGE_NUM_RE.match(text.strip()))
-
-
-def _clean_docx_line(text: str) -> str:
-    return re.sub(r"\s+", " ", text).strip()
-
-
-def _docx_paragraph_text(paragraph: ET.Element) -> str:
-    texts = [node.text or "" for node in paragraph.findall('.//w:t', _DOCX_NS)]
-    return _clean_docx_line("".join(texts))
-
-
-def _docx_table_text(table: ET.Element) -> str:
-    rows: list[str] = []
-    for row in table.findall('./w:tr', _DOCX_NS):
-        cells: list[str] = []
-        for cell in row.findall('./w:tc', _DOCX_NS):
-            parts = [_docx_paragraph_text(paragraph) for paragraph in cell.findall('./w:p', _DOCX_NS)]
-            cell_text = _clean_docx_line(" ".join(part for part in parts if part))
-            if cell_text:
-                cells.append(cell_text)
-        if cells:
-            rows.append(" | ".join(cells))
-    return "\n".join(rows)
-
-
-def _parse_docx_xml(
-    document_xml: bytes,
-    style_map: dict[str, str] | None = None,
-) -> tuple[str, list[tuple[int, str]]]:
-    """Parse DOCX body XML, returning (text, heading_positions).
-
-    *heading_positions* is ``[(char_offset, heading_text), ...]`` giving the
-    character offset in *text* where each Heading 1 / Heading 2 paragraph
-    starts.  The downstream text chunker uses these offsets to assign sections.
-
-    *style_map* is the ``{styleId: styleName}`` mapping from
-    ``word/styles.xml``.  When provided, paragraph style IDs are resolved to
-    their canonical names before heading / TOC detection, which correctly
-    handles documents whose style IDs are opaque numbers (e.g. "1" → "heading 1").
-
-    TOC-style paragraphs and page-number-only lines are filtered out.
-    """
-    root = ET.fromstring(document_xml)
-    body = root.find('w:body', _DOCX_NS)
-    if body is None:
-        return "", []
-
-    blocks: list[str] = []
-    headings: list[tuple[int, str]] = []
-    sm = style_map or {}
-    char_pos = 0
-    first_block = True
-
-    for child in body:
-        tag = child.tag.rsplit('}', 1)[-1]
-        if tag == 'p':
-            style_id = _docx_paragraph_style(child)
-            style_name = _resolve_docx_style_name(style_id, sm)
-            text = _docx_paragraph_text(child)
-            if not text:
-                continue
-
-            # Skip TOC entries.
-            if _is_toc_style(style_name):
-                continue
-
-            # Skip page-number-only lines.
-            if _is_page_number_line(text):
-                continue
-
-            if not first_block:
-                char_pos += 2  # "\n\n" separator
-            first_block = False
-
-            level = _docx_heading_level(style_name)
-            if level is not None:
-                headings.append((char_pos, text))
-
-            char_pos += len(text)
-            blocks.append(text)
-
-        elif tag == 'tbl':
-            table_text = _docx_table_text(child)
-            if table_text:
-                if not first_block:
-                    char_pos += 2
-                first_block = False
-                char_pos += len(table_text)
-                blocks.append(table_text)
-
-    return "\n\n".join(blocks).strip(), headings
-
-
-def _parse_docx_title(core_xml: bytes | None, fallback: str) -> str:
-    if not core_xml:
-        return fallback
-    try:
-        root = ET.fromstring(core_xml)
-    except ET.ParseError:
-        return fallback
-
-    title_node = root.find('.//dc:title', _DOCX_NS)
-    title = (title_node.text or '').strip() if title_node is not None else ''
-    return title or fallback
+def _heading_level(paragraph, style_name: str) -> int | None:
+    direct = _outline_level(paragraph._p)
+    if direct is not None:
+        return direct or None
+    style = paragraph.style
+    seen = set()
+    while style is not None and style.style_id not in seen:
+        seen.add(style.style_id)
+        match = _DOCX_HEADING_STYLE_RE.fullmatch(style.name or "")
+        level = _outline_level(style.element)
+        if level is not None:
+            return level or None
+        if match:
+            return int(match[1])
+        style = style.base_style
+    match = _DOCX_HEADING_STYLE_RE.fullmatch(style_name)
+    return int(match[1]) if match else None
 
 
 def parse_docx(file_path: Path) -> ParsedDocument:
-    """Parse a Word (.docx) file, extracting headings, paragraphs, and tables."""
-    target_path = Path(file_path)
-
-    if not target_path.exists():
-        raise ParseError(f"DOCX 文件不存在: {target_path}")
-
-    suffix = target_path.suffix.lower()
-    if suffix == '.doc':
+    path = Path(file_path)
+    if not path.exists():
+        raise ParseError(f"DOCX 文件不存在: {path}")
+    if path.suffix.lower() == ".doc":
         raise ParseError(_UNSUPPORTED_DOCX_MSG)
-    if suffix != '.docx':
-        raise ParseError(f"文件不是 DOCX: {target_path.name}")
-
+    if path.suffix.lower() != ".docx":
+        raise ParseError(f"文件不是 DOCX: {path.name}")
     try:
-        with zipfile.ZipFile(target_path) as archive:
-            document_xml = archive.read('word/document.xml')
-            core_xml = archive.read('docProps/core.xml') if 'docProps/core.xml' in archive.namelist() else None
-            styles_xml = archive.read('word/styles.xml') if 'word/styles.xml' in archive.namelist() else None
-    except KeyError as exc:
-        raise ParseError(f"DOCX 缺少必要内容: {target_path.name}") from exc
-    except zipfile.BadZipFile as exc:
-        raise ParseError(f"DOCX 解析失败: {target_path.name}") from exc
+        data = path.read_bytes()
+        doc = Document(io.BytesIO(data))
+        # Also resolve declared names when a small OOXML package has no styles
+        # relationship. Ordinary packages use python-docx's inherited styles.
+        with zipfile.ZipFile(io.BytesIO(data)) as archive:
+            styles = ET.fromstring(archive.read("word/styles.xml")) if "word/styles.xml" in archive.namelist() else None
+        style_names = {}
+        if styles is not None:
+            for style in styles.findall(qn("w:style")):
+                name = style.find(qn("w:name"))
+                if name is not None:
+                    style_names[style.get(qn("w:styleId"))] = name.get(qn("w:val"), "")
+        sections = _Sections()
+        blocks = []
+        for ordinal, node in enumerate(doc.element.body, 1):
+            if node.tag == qn("w:sectPr"):
+                continue
+            if node.tag not in (qn("w:p"), qn("w:tbl")) or any(n.tag in _UNSUPPORTED_BODY_TAGS for n in node.iter()):
+                raise ParseError("DOCX 包含暂不支持的正文结构（如修订、字段或绘图），无法可靠保真。")
+            locator = {"format": "docx", "part": "word/document.xml", "bodyChildOrdinal": ordinal}
+            position = f"docx:{ordinal}"
+            if node.tag == qn("w:p"):
+                paragraph = Paragraph(node, doc)
+                style_id = paragraph._p.style or ""
+                style_name = style_names.get(style_id, style_id)
+                if _DOCX_TOC_STYLE_RE.fullmatch(style_name):
+                    continue
+                text = _docx_paragraph_text(node)
+                level = _heading_level(paragraph, style_name)
+                if level and text.strip():
+                    sections.heading(text, level, position)
+                sources = [sections.source(locator, text, text)]
+            else:
+                if any(n.tag in (qn("w:gridSpan"), qn("w:vMerge")) for n in node.iter()) or len(list(node.iter(qn("w:tbl")))) != 1:
+                    raise ParseError("DOCX 合并或嵌套表格暂不支持，无法可靠保真。")
+                parts = []
+                sources = []
+                cursor = 0
+                for ri, row in enumerate(node.findall(qn("w:tr")), 1):
+                    if ri > 1:
+                        parts.append("\n")
+                        cursor += 1
+                    for ci, cell in enumerate(row.findall(qn("w:tc")), 1):
+                        if ci > 1:
+                            parts.append(" | ")
+                            cursor += 3
+                        for pi, pnode in enumerate(cell.findall(qn("w:p")), 1):
+                            if pi > 1:
+                                parts.append("\n")
+                                cursor += 1
+                            cell_text = _docx_paragraph_text(pnode)
+                            cell_locator = {**locator, "rowOrdinal": ri, "cellOrdinal": ci, "paragraphOrdinal": pi}
+                            source = sections.source(cell_locator, cell_text, cell_text)
+                            source["blockCharRange"] = [cursor, cursor + len(cell_text)]
+                            sources.append(source)
+                            parts.append(cell_text)
+                            cursor += len(cell_text)
+                text = "".join(parts)
+            if sources:  # Retain blank paragraphs as well as code whitespace.
+                blocks.append(SourceBlock(position, text, sections.label, sources))
+        return _document(path, data, blocks, (doc.core_properties.title or "").strip() or path.stem)
+    except ParseError:
+        raise
     except Exception as exc:
-        raise ParseError(f"DOCX 解析失败: {target_path.name}") from exc
-
-    style_map = _read_docx_style_map(styles_xml) if styles_xml else {}
-    content, headings = _parse_docx_xml(document_xml, style_map)
-    if not content:
-        raise ParseError('该 DOCX 没有可提取文本。')
-
-    return ParsedDocument(
-        title=_parse_docx_title(core_xml, target_path.stem),
-        fileName=target_path.name,
-        pageCount=1,
-        pages=[ParsedPage(pageNumber=1, text=content)],
-        headings=headings,
-    )
+        raise ParseError(f"DOCX 解析失败: {path.name}") from exc
 
 
-# ---------------------------------------------------------------------------
-# PPTX parser
-# ---------------------------------------------------------------------------
-
+# PPTX baseline intentionally unchanged in this DOCX/Markdown slice.
 _UNSUPPORTED_PPTX_MSG = "旧版 .ppt 格式不支持，请转换为 .pptx 后重新上传。"
 
 
 def parse_pptx(file_path: Path) -> ParsedDocument:
-    """Parse a PowerPoint (.pptx) file, extracting text from each slide."""
     from pptx import Presentation
-    from pptx.util import Pt  # noqa: F811 – shadow OK inside function
 
     target_path = Path(file_path)
-
     if not target_path.exists():
         raise ParseError(f"PPTX 文件不存在: {target_path}")
-
     suffix = target_path.suffix.lower()
     if suffix == ".ppt":
         raise ParseError(_UNSUPPORTED_PPTX_MSG)
     if suffix != ".pptx":
         raise ParseError(f"文件不是 PPTX: {target_path.name}")
-
     try:
         prs = Presentation(str(target_path))
     except Exception as exc:
         raise ParseError(f"PPTX 解析失败: {target_path.name}") from exc
-
     pages: list[ParsedPage] = []
     for slide_index, slide in enumerate(prs.slides, start=1):
         texts: list[str] = []
@@ -369,66 +348,33 @@ def parse_pptx(file_path: Path) -> ParsedDocument:
         slide_text = "\n".join(texts).strip()
         if slide_text:
             pages.append(ParsedPage(pageNumber=slide_index, text=slide_text))
-
     if not pages:
         raise ParseError("该 PPTX 没有可提取文本。")
+    title = (prs.core_properties.title or "").strip() or target_path.name
+    return ParsedDocument(title=title, fileName=target_path.name,
+                          pageCount=len(prs.slides), pages=pages)
 
-    # Use presentation title if available, otherwise fall back to file name
-    core_props = prs.core_properties
-    title = (core_props.title or "").strip() or target_path.name
-
-    return ParsedDocument(
-        title=title,
-        fileName=target_path.name,
-        pageCount=len(prs.slides),
-        pages=pages,
-    )
-
-
-# ---------------------------------------------------------------------------
-# Parser registry
-# ---------------------------------------------------------------------------
 
 _PARSER_MAP: dict[str, object] = {
-    ".md": parse_markdown,
-    ".markdown": parse_markdown,
-    ".pptx": parse_pptx,
-    ".docx": parse_docx,
+    ".md": parse_markdown, ".markdown": parse_markdown,
+    ".pptx": parse_pptx, ".docx": parse_docx,
 }
-
-# PDF parser is registered lazily to avoid hard dependency on fitz at import time.
 _PDF_SUFFIXES = (".pdf",)
-
-# Explicitly unsupported formats with clear messaging
-_UNSUPPORTED_FORMATS: dict[str, str] = {
-    ".ppt": _UNSUPPORTED_PPTX_MSG,
-    ".doc": _UNSUPPORTED_DOCX_MSG,
-}
+_UNSUPPORTED_FORMATS = {".ppt": _UNSUPPORTED_PPTX_MSG, ".doc": _UNSUPPORTED_DOCX_MSG}
 
 
 def _get_pdf_parser() -> object:
     from .pdf_parser import parse_pdf
-
     return parse_pdf
 
 
 def get_parser(file_path: Path) -> object:
-    """Return the appropriate parser function for the given file.
-
-    Raises ParseError if the file type is not supported.
-    """
     suffix = Path(file_path).suffix.lower()
-
     if suffix in _PARSER_MAP:
         return _PARSER_MAP[suffix]
-
     if suffix in _PDF_SUFFIXES:
         return _get_pdf_parser()
-
     if suffix in _UNSUPPORTED_FORMATS:
         raise ParseError(_UNSUPPORTED_FORMATS[suffix])
-
-    supported = sorted(set(_PARSER_MAP.keys()) | set(_PDF_SUFFIXES))
-    raise ParseError(
-        f"不支持的文件格式: {suffix}。当前支持: {', '.join(supported)}"
-    )
+    supported = sorted(set(_PARSER_MAP) | set(_PDF_SUFFIXES))
+    raise ParseError(f"不支持的文件格式: {suffix}。当前支持: {', '.join(supported)}")
