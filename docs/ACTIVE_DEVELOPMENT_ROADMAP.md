@@ -6,7 +6,58 @@
 
 阶段顺序不可因便利功能、技术探索或未审查修复而跳跃。除当前阶段外，后续阶段都不是已完成能力或交付承诺。
 
-## 阶段
+## v0.2-alpha 产品阶段（2026-10-09）
+
+依据用户批准的 Phase 0-B v1.1：Materials-first；AI 是长期核心语义能力，alpha 至少提供可信任务与参考反馈；无 Key 可靠阅读、主动回忆、自主核对及历史访问；完整 Learning Loop 用户集成、知识同步、通用 AI 自动评分和 4B2 延期。详细 P0 / P1 / DEFER 与验收以 [PRD.md](PRD.md) 为准，不重开范围讨论。
+
+| 阶段 | 状态 | 工作与退出门槛 |
+| --- | --- | --- |
+| Phase 0-A / 架构与 API 审计 | PASS | 对 `main@6717e73a497862ef41e3e9eb84d8cd4e55efeac8` 静态审计，区分用户路径、内部 Service 和未提交候选；没有应用测试通过声明 |
+| Phase 0-B / 产品合同 v1.1 | PASS | 用户批准范围、样本定义、自主核对、AI 人工质量门槛、最低历史及隔离规则；Phase 0 PASS 不等于实现验收 |
+| Phase 1 / 产品合同与文档对齐 | CURRENT — AWAITING REVIEW | 仅修订 Charter、PRD、Current Scope、本路线图；合同一致、每项 P0 可执行、事实与计划分离、diff check 和原工作区保留后等待用户 Review |
+| Phase 2 / 技术选型与开源对照 | NOT_STARTED / NOT_AUTHORIZED | 固定样本补齐和标注、三类版本隔离对照，功能/保真/性能/Windows 打包成本有证据；方案推荐等待用户决定 |
+| Phase 3 / 最小 P0 实现 | PLANNED / NOT_AUTHORIZED | Phase 2 对照通过、选型获用户批准且另获实施授权后，按 P0 最小合同复用现有模块；N1–N3 经对照选择、独立 Review；适用工程检查与集成回归通过才可进入业务验收，P0-01/P0-03 正式重构不得提前启动 |
+| Phase 4 / 真实业务验收 | PLANNED / NOT_AUTHORIZED | 无 Key / AI 两条真实用户流程分别通过；真实 Provider / Model 生成固定 12 个 AI 任务，覆盖四格式并逐题人工核验，关键项目全部通过；历史/版本/快照适用回归通过；在明确候选 Windows 构建/包上通过启动、导入、阅读、任务、核对、历史、复习及失败路径的真实 Windows E2E。必需证据缺失或失败不得宣称验收通过 |
+| Phase 5 / 发布决策 | PLANNED / NOT_AUTHORIZED | 单独执行 GO / NO-GO / DEFER；GO 须 Phase 4 通过且适用完整 TEST_GATE 有当前通过证据，发布仍须用户明确批准；验收通过不自动等于 GO 或发布授权 |
+| 完整 Learning Loop / 同步 / 4B2 | DEFER | 不作为 alpha 阻塞，目标、验收和授权另定 |
+
+后续阶段不是隐含授权。完成文档、开源评估、测试或 Review 均不自动授权代码写入、提交、推送、PR、合并或发布。
+
+## 当前 Phase 1 授权
+
+从指定已提交基线创建独立文档 worktree，只修改 `docs/PRODUCT_CHARTER.md`、`docs/PRD.md`、`docs/CURRENT_PRODUCT_SCOPE.md`、`docs/ACTIVE_DEVELOPMENT_ROADMAP.md`。本轮不改源码、测试、数据库、配置或依赖，不跑应用测试、不操作真实学习数据库、不开始 N1–N3 修复、不安装解析库、不启动 Phase 2。原 dirty main 的 24 个修改文件和 1 个未跟踪文件保留，不清理、覆盖、暂存或提交。
+
+文档检查遵守 [TEST_GATE.md](TEST_GATE.md) 的 documentation-only gate：检查事实、canonical 链接及私密信息，执行 `git diff --check` / `git diff --cached --check`，确认仅四份授权文件变化及原工作区完整。本次独立审查 follow-up 进一步限于 `docs/PRD.md` 与 `docs/ACTIVE_DEVELOPMENT_ROADMAP.md`，保留其余已有修改。独立审查结论为 PASS_WITH_FIXES，Phase 1 正式收口仍等待用户最终批准，不提前宣称通过；正式批准时将阶段表的 Phase 1 更新为 COMPLETE / 用户批准，并同步 PRD 的待审状态为完成。批准不自动启动或授权 Phase 2。
+
+## Phase 2 的独立版本与对照合同（待授权）
+
+| 对照对象 | 必须形成的稳定身份 |
+| --- | --- |
+| 已提交 main | 精确 commit SHA；初始基线 `6717e73a497862ef41e3e9eb84d8cd4e55efeac8`；测试环境与配置 |
+| N1–N3 候选 | 基础 SHA、完整 diff 内容与摘要/哈希、未跟踪文件完整内容与摘要/哈希、快照身份及环境；冻结后变化必须建立新身份并重验 |
+| 开源候选 | Docling / Docling Core（含 docling-slim 方案）、Unstructured、Microsoft MarkItDown 等的精确项目/版本、配置、依赖、许可证、模型及环境；不以 latest 或项目热度作选型证据 |
+
+三个对象分别运行、分别归属结果。候选快照保留未知来源修改，不追责会话身份；测试在隔离环境和测试数据中执行，不能覆盖原工作区或破坏真实学习数据。比较工具与依赖不同时写入正式知返依赖。
+
+统一固定样本目录、资产身份与预期来自 PRD，但按各候选实际能力执行对应测试。B01/B02 可比较解析结果；B03/C01 不要求独立 Parser 执行，对应项使用 NOT_APPLICABLE 并记录不适用理由。具备任务生成或评价/Evidence 能力的候选须执行对应适用测试。NOT_APPLICABLE 不计通过，不得掩盖实际失败、缺资产、未执行或阻塞；NEEDS_ASSET/NOT_RUN/BLOCKED 也不算通过，人工最小反例标记 SYNTHETIC_REGRESSION。对照必须记录：
+
+1. 功能与章节准确性，包括重复标题、多级标题、表格及主题归属。
+2. 原始事实、代码缩进、技术标识符、文件名完整性及正文/摘要区分。
+3. 来源追溯：PDF 页码、PPTX 幻灯片编号、DOCX 逻辑位置、Chunk 与阅读正文对应。
+4. 分块长度、语义边界、跨章节与重叠行为；关键内容不能静默损坏。
+5. CPU、峰值内存、处理时间；记录硬件、输入大小、配置与测量方法，基于实测比较。
+6. Windows Desktop 打包体积、运行/安装依赖及兼容成本；其他系统的数据不得冒充 Windows 实测。
+7. 本地离线运行要求，包括是否下载或运行第三方模型。
+8. 许可证、第三方模型依赖及分发条件；未知项明确记录，不臆断允许。
+9. 接入 Document / Chunk / LU / SourceRef、Revision 与历史模型的适配及维护成本。
+
+各候选报告逐样本 PASS/FAIL/BLOCKED/NOT_RUN/NOT_APPLICABLE、适用范围、实际输出与限制，缺资产保留 NEEDS_ASSET；适用的关键保真/来源断言全部通过，不能可靠保真的部分需明确限制，不生成可信任务。选取满足既定样本验收且维护合理的方案；性能与打包资源预算须在比较前明确，尚未指定具体数值，不凭缺失测量宣称可接受。扫描 PDF 全面 OCR 延期，无法提取文本必须明确告知。
+
+开源对照通过只允许进入方案决策讨论，不授权替换 Parser、重构、提交或合并。选型集成后另执行 B01/B02/B03/C01 的适用端到端验证；独立解析对照不替代 Phase 4 真实业务验收，不降低固定缺陷回归覆盖门槛。新解析器不得改写旧 Instrument Snapshot / AnswerAttempt，历史兼容须有适用回归证据。
+
+## 历史内部技术切片
+
+下表 COMPLETE 表示已有内部实现/历史收口，不表示本次产品 CURRENT VALIDATED 或公共 API/UI 交付。Slice 0A/0B 与此次 Phase 0-A/0-B 是不同命名空间。
 
 | 阶段 | 名称 | 状态 | 目标 |
 | --- | --- | --- | --- |
@@ -19,12 +70,11 @@
 | Slice 2B | Evidence aggregation | COMPLETE | exact ObjectiveVersion 的只读派生 Warranted Claim Profile；support、contestation 与 bounded coverage。 |
 | Slice 3A | Decision / Action trace | COMPLETE | exact 决策依据的不可变快照与 append-only 行动事件；不选择行动。 |
 | Slice 3B | Deterministic Policy | COMPLETE | bounded retrieval_access 的纯确定性候选、选择与理由；沿用 3A 记录边界。 |
-| 当前阶段 | v0.2-alpha stabilization | CURRENT | 在既有能力上进行稳定化；当前授权为 Slice 4B1。 |
 | Slice 4A | Learning Loop Product Projection | COMPLETE | 在既有 basis / Policy 上建立薄只读产品合同，保留 exact versions 与理由。 |
 | Slice 4B1 | Action Session Execution | COMPLETE | 通过既有 DecisionTrace / ActionEvents 原子执行一次 Policy v1 行动。 |
-| Slice 4B2 | 后续产品工作 | LATER | 未授权；目标、范围和验收须另行决定。 |
+| Slice 4B2 | 后续产品工作 | DEFER | alpha 明确延期；未经单独授权不得启动。 |
 
-## 当前授权边界
+## 历史切片技术事实与边界
 
 Slice 1A 只建立 Goal → GoalVersion → exact ObjectiveVersion set，以及 Objective → ObjectiveVersion → exact historical LearningUnit/content revision。sealed 只表示版本集合完整并冻结；grounding freshness 是资料元数据，不是学习者能力状态。
 
@@ -42,9 +92,9 @@ Slice 3A 的 [决策与行动记录合同](DECISION_ACTION_TRACE_CONTRACT.md) �
 
 已完成 Slice 4A 的[产品投影合同](LEARNING_LOOP_PRODUCT_PROJECTION_CONTRACT.md) 复用 `prepare_decision_basis()` 与 `evaluate_policy()`；SELECT / SWITCH 投影为 `policy_action`，仅按既有 STOP reason codes 区分 `abstention` 与 `no_active_action`，无法识别的 Policy 合同报错。保留 exact GoalVersion / ObjectiveVersion 身份，Objective 展示文本仅来自 exact sealed definition，不暴露原始合同、grounding、basis、Claim Profile 或 fingerprint。STOP 不表示 Goal 完成，support 不表示 mastered / verified，unknown / abstention 不表示失败。4A 本身保持只读；投影不授予执行授权。
 
-当前为 v0.2-alpha stabilization / Slice 4B1。[行动执行合同](ACTION_SESSION_EXECUTION_CONTRACT.md) 在 immediate transaction 内重算 exact Decision Basis 和 Policy v1，复用 3A stale-basis gate，以 DecisionTrace + append-only ActionEvents 表示会话。`retrieval_probe` 原子保存一个 exact Objective-bound Question，提交时原子创建普通 AnswerAttempt 并以其 ID 完成行动；提交前只交付题干和输入方式。`review_grounded_material` 只交付 exact ObjectiveVersion 冻结资料，完成只记录行为，不产生 competence Evidence。支持 started → completed / abandoned；完成不表示 learned / mastered / verified / supported / successful。4B1 只结束行动，不选择下一步或引入 BUILD → probe 规则。无新表、schema/migration、公共 API、前端、Goal → Objective compiler 或 learner-state semantics；不启动 Policy v2 / Slice 4B2。阶段状态不等于发布或 release gate 完成。
+历史 v0.2-alpha stabilization / Slice 4B1 的实现边界：[行动执行合同](ACTION_SESSION_EXECUTION_CONTRACT.md) 在 immediate transaction 内重算 exact Decision Basis 和 Policy v1，复用 3A stale-basis gate，以 DecisionTrace + append-only ActionEvents 表示会话。`retrieval_probe` 原子保存一个 exact Objective-bound Question，提交时原子创建普通 AnswerAttempt 并以其 ID 完成行动；提交前只交付题干和输入方式。`review_grounded_material` 只交付 exact ObjectiveVersion 冻结资料，完成只记录行为，不产生 competence Evidence。支持 started → completed / abandoned；完成不表示 learned / mastered / verified / supported / successful。4B1 只结束行动，不选择下一步或引入 BUILD → probe 规则。无新表、schema/migration、公共 API、前端、Goal → Objective compiler 或 learner-state semantics；不启动 Policy v2 / Slice 4B2。阶段状态不等于发布或 release gate 完成。
 
-4B1 的 COMPLETE 表示本任务分支实现及本地验证完成；focused / affected regressions 为 459 passed，完整 canonical backend suite 为 1032 passed，均有 3 个既有弃用警告。验证命令见[行动执行合同](ACTION_SESSION_EXECUTION_CONTRACT.md#validation)。当前授权在 4B1 收口，不包含 commit、push、PR、merge 或后续阶段。
+4B1 的 COMPLETE 是既有技术切片收口记录。原记录报告 focused / affected regressions 为 459 passed，完整 canonical backend suite 为 1032 passed，均有 3 个既有弃用警告；这些是历史候选验证，不是本轮、N1–N3 或 v0.2-alpha 产品验收的执行证据。验证命令见[行动执行合同](ACTION_SESSION_EXECUTION_CONTRACT.md#validation)。旧授权在 4B1 收口；本次授权仅本文当前 Phase 1 文档工作，不包含 commit、push、PR、merge 或后续阶段。
 
 ## Previous / superseded context
 

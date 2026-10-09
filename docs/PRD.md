@@ -1,56 +1,225 @@
 # 知返产品需求文档
 
-## 1. 文档状态与职责
+## 1. 合同状态与职责
 
-本文是知返当前 canonical PRD，负责定义**用户旅程、产品对象、产品行为、下一验证范围和验收指标**。
+| 项目 | 值 |
+| --- | --- |
+| 适用版本 | Zhifan v0.2-alpha |
+| 产品合同 | Phase 0-B v1.1，2026-10-09 用户批准，Phase 0 PASS |
+| 代码审计基线 | `main@6717e73a497862ef41e3e9eb84d8cd4e55efeac8` |
+| 本文状态 | Phase 1 文档对齐，等待用户 Review；需求批准不表示实现或发布通过 |
+| 验证状态 | 固定样本资产未齐，实际 Provider / Model 待选；本轮不运行测试 |
 
-三层 Source of Truth：
+本文负责用户流程、P0 / P1 / DEFER 范围和验收合同，不指定数据库迁移、API schema、组件或解析依赖。[PRODUCT_CHARTER.md](PRODUCT_CHARTER.md) 负责长期定位，[LEARNING_MODEL_V1.md](LEARNING_MODEL_V1.md) 负责学习语义，[CURRENT_PRODUCT_SCOPE.md](CURRENT_PRODUCT_SCOPE.md) 负责实现与验证事实，[ACTIVE_DEVELOPMENT_ROADMAP.md](ACTIVE_DEVELOPMENT_ROADMAP.md) 负责阶段及授权。历史决策保留在 [DECISIONS.md](DECISIONS.md)。
 
-- [PRODUCT_CHARTER.md](PRODUCT_CHARTER.md)：为什么做、给谁做、产品边界；
-- [LEARNING_MODEL_V1.md](LEARNING_MODEL_V1.md)：Goal / Objective / Evidence / Interpretation / Policy 的学习决策语义；
-- 本文：用户在产品里如何完成目标，以及下一阶段要验证什么。
+## 2. 产品定义与用户
 
-另外：
+知返是本地优先的个人主动学习工作台，用户层循环为组织 → 理解 → 训练 → 复习。首要用户是学习课程、备考的大学生及围绕明确主题持续学习的自学者。
 
-- [CURRENT_PRODUCT_SCOPE.md](CURRENT_PRODUCT_SCOPE.md) 只记录当前代码与发布事实；
-- [DECISIONS.md](DECISIONS.md) 保存历史决策；
-- 本 PRD 不定义数据库表、API schema、算法参数、组件文件或路由实现。
+v0.2-alpha 使用 **Materials-first**。AI 是未来完整版的核心语义能力，alpha 最低 AI 交付为可信学习任务与有依据的参考反馈。无 Key 提供可靠阅读、主动回忆、自主核对与历史访问。优先复用既有存储、API、组件和工作流，并评估成熟开源资料处理方案。
 
-本次同步是**产品模型与需求同步，不代表当前代码已经实现 Learning Model v1**。
+长期学习决策目标仍是依据 Goal 与真实学习 Evidence 减少对当前状态和下一行动的不确定性。长期模型不要求本次实现 Goal-first、Today-first 或完整 Learning Loop 用户闭环；V1 主要面向知识与认知表现，不承诺覆盖所有身体技能、情绪训练或开放人生目标。
 
-## 2. 产品定义
+## 3. v0.2-alpha 范围
 
-知返是一个**本地优先的个人主动学习工作台**。
+| 编号 | 能力 | 优先级与策略 |
+| --- | --- | --- |
+| P0-01 | 资料解析与原文保真 | P0 / ADAPT，开源优先评估 |
+| P0-02 | 完整内容阅读 | P0 / NEW，复用现有存储 |
+| P0-03 | LearningUnit 组织 | P0 / ADAPT |
+| P0-04 | 无 Key 主动回忆 | P0 / ADAPT，候选方向需验证 |
+| P0-05 | 用户自主核对与结果保存 | P0 / ADAPT / NEW |
+| P0-06 | AI 学习任务与参考反馈 | P0 / ADAPT |
+| P0-07 | 评分、unknown 与 Evidence 边界 | P0 / ADAPT |
+| P0-08 | 基础历史保存、访问与复习 | P0 / KEEP / ADAPT |
+| P0-09 | 资料主入口与生成状态反馈 | P0 / KEEP / ADAPT |
+| P1-01 | 独立完整学习历史管理页面 | P1 |
+| P1-02 | 资料自由 AI 问答界面 | P1 |
+| P1-03 | 高级章节摘要、语义组织及交互优化 | P1 |
+| D-01 | 完整 Goal / Objective / Evidence / Policy / Action Session 用户集成，Goal-first / Today-first 入口 | DEFER |
+| D-02 | 通用开放回答 AI 自动评分 | DEFER |
+| D-03 | 高级自适应模型（FSRS / BKT / IRT 等）、复杂知识图谱及跨学科能力扩展 | DEFER |
+| D-04 | 外部学习、知识及多设备自动同步 | DEFER |
+| D-05 | 全面 OCR、复杂扫描件支持 | DEFER |
+| D-06 | 4B2 | DEFER |
 
-它的长期产品任务不是“替用户学习”，也不是把所有学习搬进一个 App，而是：
+P1 不阻塞 alpha。若某项 P1 被证明是完成 P0 的必要前提，须经范围变更批准；不得默默加入实施。通用 RAG Chat、云端多人协作、账号平台、通用 Agent 平台不属于本次产品范围。DEFER 不删除已有内部服务，也不把其存在解释为用户交付。
 
-> 根据用户的 Goal 和真实学习 Evidence，帮助用户判断当前在哪里、下一步最值得做什么，并在适当的时候确认是否真的取得了进展。
+## 4. 最低用户流程
 
-用户层仍使用：
+```text
+资料主入口 → 导入资料 → 检查解析状态与限制 → 选择 LearningUnit → 阅读完整有效正文
+→ 无 Key：开放回忆 → 保存原始回答 → 查看冻结原文与来源 → 自主核对并保存
+→ 有 Key：生成 AI 候选 → 校验后交付任务 → 保存回答 → 查看有依据的参考反馈
+→ 查看本次与既往记录 → 继续学习或进入基础复习
+```
 
-~~~text
-组织 → 理解 → 训练 → 复习
-~~~
+两条路径都必须在正式用户界面分别验收。提交前不暴露本次任务答案和参考反馈；阅读阶段可阅读原文，因此不能据此宣称闭卷、独立作答。系统应允许明确跳过；若评价不适用，反馈显示未评价或 unknown，并仍保留真实活动。
 
-底层决策模型见 [LEARNING_MODEL_V1.md](LEARNING_MODEL_V1.md)。
+复习沿用原任务与冻结来源的历史身份，另存再次回答；ReviewTask 的本轮 `validated` 只描述这次复习状态，不等同 Formal Verification、永久掌握或长期稳定。
 
-## 3. Target User
+## 5. P0 可执行验收场景
 
-### Primary
+所有 PASS 必须归属精确候选版本、环境、固定输入和实际输出；未执行、缺资产或缺真实 Provider 的项目不得标记通过。适用工程检查遵守 [TEST_GATE.md](TEST_GATE.md)。
 
-需要在有限时间内学习课程、准备考试、处理知识缺口的大学生。
+| 编号 | 固定输入与执行场景 | PASS 条件 |
+| --- | --- | --- |
+| P0-01 | 对规定 DOCX / 文字 PDF / Markdown / PPTX 导入，并对扫描或无文本资料执行失败路径 | 标注关键事实、标题归属、文件名、技术标识符、代码缩进与结构全部通过样本检查；来源可追溯。不能可靠保真的内容明确提示限制，不能静默继续生成可信任务；扫描或无文本资料不伪装成功。PDF 页码、PPTX 幻灯片编号、DOCX 逻辑位置分别表达 |
+| P0-02 | 选择包含长正文、代码、表格和多段落的学习单元；在正式界面阅读并定位来源 | 可读取选定内容的完整有效正文，覆盖标注范围而非仅摘要、150 字引用或截断片段；正文与规则摘要明确区分，代码及关键信息保真；展示内容与该 revision/source 对应，重复重叠分块不造成内容丢失或归属混淆 |
+| P0-03 | 多级标题、重复章节标题、相邻不同主题及 B01 DOCX；比对标注章节与 LU | 单元属于正确章节，重复标题有可区别的来源位置；不跨主题混合并错误归属；每个相关内容片段可追溯。规则摘要、要点及难点标明其派生性质，不宣称完整语义理解；LearningUnit 不自动等于 Objective |
+| P0-04 | 清空测试配置中的 API Key，在正式界面选择有效正文、发起开放回忆、提交并继续学习 | 不调用远程模型也能完成任务、保存原始回答并查看对应冻结原文；题干不编造概念或迁移情境；不依赖字符串语义评分，评价不可靠时弃判。无法建立来源时明确无法生成 |
+| P0-05 | 无 Key 完成回答、查看参考、选择自评、保存、重新打开；另执行自评修订与重处理 | 第 7 节字段、显示语义与历史保持一致；用户自评和系统评价分别记录；修订保留旧事实；不因自评产生掌握或失败 Evidence |
+| P0-06 | 选定具体 Provider / Model，使用四格式固定材料实际生成初始 12 个任务并人工核验 | 第 8 节每道任务的关键项目全部通过，保存真实输出与版本；错误答案或无依据引用使该轮 FAIL；假客户端、合法 JSON 或 SourceRef 存在不能代替真实 AI 与语义核验 |
+| P0-07 | 执行 C01 否定、同义改写、部分正确、skip、空答及不可评分输入，并核对记录和后续状态 | 高风险开放回答不凭关键词提升为能力支持或反证；无可靠适用 criterion 时 unknown；skip 与 unknown 不伪装失败，不产生虚假负面 Evidence。系统评价、自评、原始表现与派生能力解释分开；正确也不自动宣布掌握 |
+| P0-08 | 同一资料多轮回答、自主核对、复习再次回答后重新解析；从正式历史入口读取各轮记录 | 第 9 节信息可查且归属正确；旧 Question / Attempt / Review / Snapshot/revision 的适用回归通过；不使用新规则改写旧评价；历史读取无隐式写入 |
+| P0-09 | 从资料入口分别走通无 Key 与 AI 路径，再执行未配置、生成中、无有效候选、连接/生成失败及历史题复用 | 不要求先配 Key 才能基础学习；状态区分 AI 任务、基础任务、无法生成和失败；回退如被使用须明确声明，历史题不得因新配置 Key 改称 AI 新任务；所有用户可见状态对应持久化事实或可核验运行结果，无假成功 |
 
-### Secondary
+## 6. 固定验收样本
 
-围绕明确主题进行长期学习的自学者，例如编程、数学、语言、经济学、专业知识等。
+### 6.1 样本身份
 
-### Current boundary
+每个案例记录以下字段。`asset_path` 指向实际测试文件，`asset_sha256` 由内容计算；缺真实资产时两者留空，标记 NEEDS_ASSET。不得用描述或临时替代文件宣称历史事故复现通过。
 
-V1 优先支持能够通过知识或认知 performance 产生可解释 Evidence 的学习目标，不承诺覆盖所有身体技能、情绪训练或开放式人生目标。
+```yaml
+fixture_id:
+defect_id:
+asset_path:
+asset_sha256:
+source_format:
+source_origin:
+defect_description:
+expected_result:
+acceptance_assertions:
+asset_status: AVAILABLE | NEEDS_ASSET
+test_status: NOT_RUN | PASS | FAIL | BLOCKED | NOT_APPLICABLE
+```
 
-## 4. Core JTBD
+`source_origin` 区分真实事故材料与 `SYNTHETIC_REGRESSION`。C01 可建立人工最小反例，但不能冒充真实事故文件。
 
-### JTBD 1 — 我有目标，但不知道现在该学什么
+### 6.2 初始缺陷目录
+
+| 样本 ID | 缺陷与预期结果 | 当前资产状态 |
+| --- | --- | --- |
+| ZF-B01-01 | 多章节 DOCX 标题与正文归属正确，不跨章节混合 | NEEDS_ASSET |
+| ZF-B02-01 | 技术资料中 `lesson_chart.png`、`matplotlib.pyplot` 等标识符完整 | NEEDS_ASSET |
+| ZF-B02-02 | Python 缩进、列表和长行的重要结构及字符不静默损坏 | NEEDS_ASSET |
+| ZF-B03-01 | 题干、答案、引用一致；错误概念猜测与虚构迁移题不正常交付 | NEEDS_ASSET |
+| ZF-C01-01 | 否定回答含参考关键词时，不仅凭关键词判正确 | NEEDS_ASSET |
+| ZF-C01-02 | 同义改写没有可靠语义评价时，不自动判能力失败 | NEEDS_ASSET |
+| ZF-C01-03 | skip 或不可评分提交不产生虚假负面能力 Evidence | NEEDS_ASSET |
+
+另需覆盖：多级标题、表格与重复标题 DOCX；带章节和真实页码的文字 PDF；标题、列表与代码块 Markdown；多幻灯片 PPTX；无法可靠评分的开放回答、部分正确；重新解析后的旧 Question / Attempt / Review。以上为覆盖要求，实际资产路径、哈希、输入输出和标注待补齐，本轮未建立或执行案例。
+
+### 6.3 覆盖门槛
+
+每个 B01/B02/B03/C01 缺陷至少有一个可执行固定回归案例，具有机器可检查或人工可核验的明确预期。NEEDS_ASSET、NOT_RUN、BLOCKED 不计覆盖完成或通过；不得只改期望值消除失败。已标注关键事实、标识符、代码结构和章节来源全部通过相应检查。
+
+Phase 2 对 main、N1–N3 及开源候选统一使用固定样本目录、资产身份和预期，但按照候选实际能力执行对应测试，不要求不同能力对象运行全部业务用例。B01/B02 可比较解析结果；独立 Parser 不负责 B03 的任务生成一致性或 C01 的评价/Evidence 语义，对应项使用 NOT_APPLICABLE 并记录不适用理由，不要求其独立执行。具备对应能力的候选仍须执行适用测试；NOT_APPLICABLE 不计通过，不得用于掩盖实际失败、缺资产、未执行或阻塞。缺失样本在报告中明确保留。
+
+选型集成后另执行 B01/B02/B03/C01 的适用端到端验证；独立解析对照通过不替代业务验收，也不降低全部缺陷的固定回归覆盖门槛。
+
+## 7. 自主核对保存合同（P0-05）
+
+### 7.1 交互与枚举
+
+展示任务 → 用户提交 → 保存原始回答 → 展示冻结参考与来源 → 选择自评 → 保存核对结果及时间 → 返回查看。
+
+```text
+MATCHES_REFERENCE
+PARTIALLY_MATCHES
+DOES_NOT_MATCH
+UNSURE
+```
+
+分别表示用户认为符合、部分符合、不符合或无法确定。它们是主观记录，不是系统自动评分或正式能力验证。
+
+### 7.2 最低保存信息
+
+| 字段 | 含义 |
+| --- | --- |
+| attemptId / questionId | 原始回答与学习任务身份 |
+| documentId / learningUnitId | 资料和学习单元身份 |
+| instrumentSnapshotId | 当时冻结任务与参考内容身份 |
+| contentRevisionId | 当时资料版本 |
+| rawAnswer / answerPayload | 实际原始提交 |
+| answerSubmittedAt | 回答提交时间 |
+| referenceSourceRefs | 核对采用的冻结来源 |
+| selfAssessment / selfCheckedAt | 用户自评及核对完成时间 |
+| systemEvaluation | 若存在，分别保存并显示当时系统评价、评价方法及适用限制 |
+
+可以复用 AnswerAttempt、ObservationContext 和 Instrument Snapshot；具体持久化方式留给后续技术设计，不能为保存自评改写不可变快照。不得用自评覆盖原始回答或自动 correct/wrong；MATCHES_REFERENCE 不宣布掌握，UNSURE 不建立失败 Evidence。资料重处理后保留原版本关系。重新核对或修订自评保留此前事实与时间，不静默覆盖历史。
+
+## 8. AI 学习任务与参考反馈（P0-06）
+
+### 8.1 真实运行身份
+
+```text
+PROVIDER=
+BASE_URL=
+MODEL_ID=
+MODEL_VERSION_IF_AVAILABLE=
+API_COMPATIBILITY=
+PROMPT_VERSION=
+GENERATOR_VERSION=
+MATERIAL_FIXTURE_IDS=
+GENERATED_TASK_IDS=
+EXECUTION_TIMESTAMP=
+LATENCY=
+TOKEN_USAGE_IF_AVAILABLE=
+COST_IF_AVAILABLE=
+HUMAN_REVIEWER=
+```
+
+Provider、模型与实际材料填写具体值，不得写“任意兼容模型”。当前 `PROVIDER / MODEL=PENDING_SELECTION`。版本无法获得或可选计量未提供时记录限制；运行证据不包含 API Key 等秘密。
+
+### 8.2 固定 12 个任务
+
+初始正式验收集固定 **12 个实际 AI 生成任务**，覆盖 PDF、DOCX、Markdown、PPTX 四种资料，每种格式至少一个任务。每个任务关联实际材料、生成输出和运行身份。各格式分配及具体材料待选，不新增超出合同的任务类型要求。
+
+样本未齐标记 BLOCKED_BY_FIXTURE；Provider / Model 未选或未实际调用不标 PASS。不得虚构任务数量，假客户端回归不能代替真实 AI 验收。模型输出不能完全复现时仍须保存当次实际输出、Prompt/生成器版本与执行身份。
+
+### 8.3 逐题人工质量门槛
+
+| 维度 | PASS 条件 |
+| --- | --- |
+| 题干可答性 | 题目清楚，知道需要回答什么 |
+| 参考答案正确性 | 没有事实错误或关键遗漏 |
+| 引用支撑 | 实际冻结来源支撑参考答案关键主张 |
+| 任务与来源一致 | 不混入其他章节或资料 |
+| 歧义控制 | 多个合理答案时，不以未声明的唯一答案限制用户 |
+| 资料完整性 | 不以截断、损坏或错误归属材料生成可信任务 |
+| 交付安全性 | 本次作答前不暴露答案与参考反馈 |
+| 失败处理 | 无有效任务时明确失败，或使用已声明的基础路径 |
+
+12 个任务逐项记录人工结论；每道任务的关键项目全部通过才可标记该轮 PASS，任何确认错误答案或无依据引用使该轮 FAIL。合法结构、Chunk ID、SourceRef 只是前置检查。提交后给出有依据的参考反馈，并区分参考答案、系统评价和自主核对；不要求 LLM 对用户回答自动语义评分。
+
+## 9. 最低历史访问与复习（P0-08）
+
+在资料详情或现有学习工作台提供该资料只读既往记录入口，不要求独立一级历史管理页面。所有已保存 Attempt 都能沿该资料历史流程找到，可以分页或按需加载。
+
+用户必须查看：原始回答、任务、每次时间、当时系统评价或明确未评价状态、已保存用户自评、原资料 revision、冻结参考来源、复习再次作答的身份与结果，包括可用历史 revision。
+
+重处理不否定旧活动。旧评价标为当时评价，不用最新规则静默覆盖；旧版来源不完整时准确显示“历史记录 / 来源信息不完整”等限制，不编造补齐。历史只读访问不重做题、不创建 Attempt、不隐式更新 ReviewTask。复习执行是显式动作，保留原 Question/Snapshot 绑定并新增回答。
+
+独立历史中心、统计图表、全文检索和跨资料分析属于 P1，完整 Policy 调度与 Formal Verification 延期。
+
+## 10. 资料处理与开源优先合同
+
+REUSE 成熟库的格式解析、结构识别和分块；ADAPT 为既有 Document / Chunk / LearningUnit / SourceRef；BUILD 仅承担知返特有身份、Revision、历史兼容、任务绑定和交互；DEFER 无实际需求的 OCR、复杂版面、云解析与额外模型系统。
+
+正文与规则摘要区分；代码缩进、文件名和技术标识符尽量保真，标注关键项须通过固定样本。不能保真时暴露限制，不用损坏内容继续生成可信任务。不跨章节错误归属，不编造 Chunk/位置/原文；PDF 页码、PPTX 幻灯片、DOCX 逻辑位置不混称真实页码。阅读正文与 AI Chunk 可以不同，但都能追溯来源。
+
+Docling / Docling Core（含 docling-slim 方案）、Unstructured、Microsoft MarkItDown 是待比较候选，不同时加入正式依赖。未完成真实样本比较不授权替换 Parser；比较必须独立覆盖已提交 main、稳定 N1–N3 候选和精确版本开源方案。功能、保真、来源、性能、离线与 Windows 打包、许可证/模型依赖及历史适配门槛见路线图。新 Parser 不改写历史 Instrument Snapshot 或 AnswerAttempt。
+
+## 11. 保留的长期 Learning Model 方向（不阻塞 alpha）
+
+以下保留既有产品模型，不是 v0.2-alpha 实施或发布承诺。完整 Goal / Objective / Evidence / Policy / Action Session 集成、外部同步、正式能力验证与 Exam/Mastery 个性化路线延期；不存在默认启动授权。
+
+现有对象优先 KEEP / ADAPT / NEW / DEFER：Document / Page / Chunk 承担资料与来源；LearningUnit 是内容组织，不自动等于 Objective；Question 是任务及可能的 Instrument；AnswerAttempt 保存原始表现及历史评价；WeaknessItem 是实现中的复习信号，不是能力真值；ReviewTask 是基础行动机制，不是 Policy 最高权威。保留原数据，不提前决定 schema migration。
+
+### 11.1 长期用户问题
+
+#### JTBD 1 — 我有目标，但不知道现在该学什么
 
 用户期望知返：
 
@@ -60,7 +229,7 @@ V1 优先支持能够通过知识或认知 performance 产生可解释 Evidence 
 - 说明为什么推荐它；
 - 允许用户覆盖、推迟或停止。
 
-### JTBD 2 — 我刚在别处学完，知返应该接得上
+#### JTBD 2 — 我刚在别处学完，知返应该接得上
 
 用户可能刚刚：
 
@@ -73,7 +242,7 @@ V1 优先支持能够通过知识或认知 performance 产生可解释 Evidence 
 
 知返不要求重放完整学习过程。它首先检查是否已有可信 natural Evidence；只有下一决策确实缺证据时，才使用 Minimum Evidence Sync。
 
-### JTBD 3 — 我不知道自己是真的会，还是只是看懂了
+#### JTBD 3 — 我不知道自己是真的会，还是只是看懂了
 
 产品必须明确区分：
 
@@ -85,13 +254,13 @@ Activity
 
 用户应能看到系统当前能支持什么 Claim，以及哪些地方仍然未知。
 
-### JTBD 4 — 我卡住了，但不想被无意义地重新学一遍
+#### JTBD 4 — 我卡住了，但不想被无意义地重新学一遍
 
 当失败原因会导致不同 remediation 时，系统才做最小诊断。
 
 复杂任务失败不得自动把所有 prerequisite 或 construct 标为失败。
 
-### JTBD 5 — 我想确认自己真的学会了
+#### JTBD 5 — 我想确认自己真的学会了
 
 Formal Verification 与轻量 MES 分离。
 
@@ -103,28 +272,13 @@ Formal Verification 与轻量 MES 分离。
 
 具体 criterion 由 Objective / Construct / Domain 决定，而不是统一“答对 N 次”。
 
-### JTBD 6 — 我现在只有一点时间
+#### JTBD 6 — 我现在只有一点时间
 
 Policy 必须基于当前可行的 Objective × Action 做资源分配。
 
 如果没有值得做的动作，STOP / DEFER 是合法结果。
 
-## 5. Product Principles
-
-本 PRD 继承 Product Charter 和 Learning Model v1，产品行为必须满足：
-
-1. 不把 Activity 当能力 Evidence；
-2. 不显示未经校准的 mastery 百分比作为事实；
-3. Priority 不等于 Weakness；
-4. Goal 可以改变推荐，但不能改写 Evidence；
-5. 新 Evidence 到来后允许重新规划；
-6. 额外 measurement 必须有 decision value；
-7. 支持外部学习，不强迫所有学习在知返内部发生；
-8. 保留 productive cognitive effort，降低无关产品摩擦；
-9. 用户能够理解推荐原因，并能 override / skip / defer；
-10. LLM 不直接决定 learner-state truth 或 runtime Policy。
-
-## 6. Core Product Objects
+### 11.2 长期产品语义对象
 
 以下是产品语义对象，不等于当前数据库对象。
 
@@ -142,35 +296,7 @@ Policy 必须基于当前可行的 Objective × Action 做资源分配。
 | Verification Claim | Verified / Stable / Transfer Verified | Derived |
 | Policy Outcome | Action 是否执行、成本和后续 learning outcome | Persisted product-evaluation data |
 
-## 7. Transitional Mapping from Current Implementation
-
-当前代码仍以 Document / LearningUnit / Question / AnswerAttempt / WeaknessItem / ReviewTask 为主要对象。它们不需要因为 Learning Model v1 冻结就立即删除。
-
-下一阶段架构审计应按：
-
-~~~text
-KEEP
-ADAPT
-NEW
-REMOVE / DEPRECATE
-~~~
-
-映射现有对象。
-
-暂定语义关系，仅用于审计：
-
-| Current object | Learning Model direction |
-| --- | --- |
-| Document / Page / Chunk | Content Source / provenance infrastructure |
-| LearningUnit | 可能承载 Objective scope 或内容组织，但不能默认等于 Objective |
-| Question | Evidence Instrument / Learning Action realization |
-| AnswerAttempt | Observed Performance 的重要来源 |
-| WeaknessItem | 当前实现中的 remediation signal；未来不能成为 learner truth |
-| ReviewTask | 当前行动机制；未来应服从 Policy，而不是固定队列成为最高权威 |
-
-本 PRD 不提前决定 schema migration。
-
-## 8. User Journey A — Start from a Goal
+### 11.3 Goal-first 旅程
 
 ~~~text
 创建 / 选择 Goal
@@ -186,23 +312,7 @@ REMOVE / DEPRECATE
 - 初始 Objective Model 是候选结构，不是假装发现了真实认知 ontology；
 - 若没有足够信息，不得显示伪精确能力状态。
 
-## 9. User Journey B — Start from Learning Material
-
-~~~text
-导入资料
-→ 提取可追溯内容
-→ 形成候选 Objectives / learning structure
-→ 用户进入学习
-→ Activity / Performance 持续产生 Evidence
-~~~
-
-资料仍然重要，但不再是产品唯一入口或长期数据主脊柱。
-
-Source 能帮助定义内容范围和生成任务，但：
-
-> Source ≠ Evidence ≠ Truth about the learner.
-
-## 10. User Journey C — Return after External Learning
+### 11.4 外部学习与 Minimum Evidence Sync
 
 用户点击类似“我刚刚在外部学了这个”时：
 
@@ -215,7 +325,7 @@ Source 能帮助定义内容范围和生成任务，但：
 
 “看完视频”“学完了”“我觉得会了”默认不直接升级 competence Claim。
 
-## 11. User Journey D — What should I do now?
+### 11.5 Policy 与下一行动
 
 用户可以给出：
 
@@ -255,7 +365,7 @@ Intervention：
 - VERIFY；
 - MAINTAIN。
 
-## 12. User Journey E — I am stuck
+### 11.6 卡住时的诊断
 
 当用户失败时，产品不能自动生成永久 weakness label。
 
@@ -269,7 +379,7 @@ Intervention：
 
 Repeated non-response 必须质疑系统假设，而不只是把用户判得“更弱”。
 
-## 13. User Journey F — Formal Verification
+### 11.7 Formal Verification
 
 Formal Verification 是显式、更严格的产品动作。
 
@@ -283,7 +393,7 @@ Formal Verification 是显式、更严格的产品动作。
 - 允许系统 abstain / 保持 Unknown；
 - 不因一次 success 或一个 scalar score 永久写死 learner state。
 
-## 14. Learning Actions
+### 11.8 长期 Learning Actions
 
 产品可以使用的具体 Learning Action 包括但不限于：
 
@@ -306,7 +416,7 @@ Formal Verification 是显式、更严格的产品动作。
 
 Question 不是顶层产品目标；它可以服务 BUILD、DIAGNOSE、VERIFY 或 MAINTAIN。
 
-## 15. Evidence UX
+### 11.9 长期 Evidence UX
 
 用户应看到足够解释决策的信息，但不需要看到内部所有 schema。
 
@@ -333,7 +443,7 @@ Question 不是顶层产品目标；它可以服务 BUILD、DIAGNOSE、VERIFY �
 - skip ≠ incorrect；
 - user override ≠ learning failure。
 
-## 16. Exam Mode
+### 11.10 Exam Mode
 
 Exam Mode 优化截止日期前的目标考试表现。
 
@@ -358,7 +468,7 @@ Policy 更重视：
 - 删除失败 Evidence；
 - 把熟题正确自动当 transfer。
 
-## 17. Mastery Mode
+### 11.11 Mastery Mode
 
 Mastery Mode 优化长期理解、保持、迁移和未来重建能力。
 
@@ -373,7 +483,7 @@ Policy 更重视：
 
 Mastery 不等于永不遗忘细节；长期目标更关心结构、独立使用和遗忘后的快速恢复。
 
-## 18. External Learning and Minimum Data
+### 11.12 外部学习与 Minimum Data
 
 知返默认不需要持续监控用户的全部学习过程。
 
@@ -398,57 +508,17 @@ Mastery 不等于永不遗忘细节；长期目标更关心结构、独立使用
 
 Minimum Evidence 同时意味着 Minimum Data。
 
-## 19. AI Strategy
+## 12. 工程验收与长期学习有效性
 
-用户不应该因为没有 API Key 而失去基础学习闭环。
+alpha 工程验收依据第 5–10 节，阶段编号及硬门槛如下：
 
-AI 的产品作用：
+- **Phase 3 / 最小 P0 实现**：须 Phase 2 对照通过、选型获用户批准且另获实施授权；仅实现已批准 P0 最小合同，N1–N3 独立 Review，适用工程检查与集成回归通过后才可进入业务验收。
+- **Phase 4 / 真实业务验收**：no-Key 与 AI 两条正式业务路径分别通过；具体真实 Provider / Model 生成的固定 12 个任务覆盖四格式并逐题人工核验，第 8 节关键项目全部通过；旧 revision/快照/历史适用回归、清楚失败状态和明确候选 Windows 构建/包上的真实 Windows E2E 均须通过。任何必需证据缺失或失败均不得宣称验收通过。
+- **Phase 5 / 发布决策**：单独执行 GO / NO-GO / DEFER；以 Phase 4 通过和适用完整 [TEST_GATE.md](TEST_GATE.md) 的当前证据为 GO 前提，发布仍须用户明确批准。验收通过不自动等于 GO 或发布授权。
 
-- 资料语义编译；
-- Objective / prerequisite candidates；
-- domain-realized probe / variant；
-- explanation；
-- rubric；
-- constrained open-response evaluation；
-- misconception hypotheses。
+所有测试绑定明确候选版本。后续阶段须单独授权，本轮仅文档对齐，不运行上述应用验证，也不发布。
 
-运行时 Evidence 和 Policy 主干必须可以通过确定性逻辑重放和测试。
-
-## 20. Information Architecture
-
-Learning Model v1 冻结**不等于当前 UI 路由立即重做**。
-
-当前资料中心、学习地图、学习工作台、复习队列和设置仍属于 Current implementation surface，具体事实见 Current Product Scope。
-
-下一 IA 设计必须服务六个用户旅程：
-
-- Goal；
-- Material；
-- External Learning Sync；
-- What should I do now；
-- Stuck / Repair；
-- Formal Verification。
-
-在完成代码架构审计前，本 PRD 不锁定新页面数量、路由或导航结构。
-
-## 21. Next Validation Scope
-
-下一阶段不以“增加最多功能”为目标，而验证 Learning Model v1 是否能改善真实学习决策。
-
-在架构审计后，优先寻找**最小可实现切片**，至少覆盖以下能力中的必要子集：
-
-1. Goal / Mode 的最小表达；
-2. Objective 与现有 LearningUnit / Question 的可追溯映射；
-3. Evidence Ledger 最小语义；
-4. Warranted Claim 的可解释投影；
-5. deterministic Next Action；
-6. MES 的 0/1/2-probe stopping experiment；
-7. Formal Verification 与普通 practice 分离；
-8. Action / Decision reason 可追溯。
-
-候选公开版本可能是 v0.2-alpha，但版本号和发布范围**尚未在本 PRD 锁定**。
-
-## 22. Success Metrics
+以下长期指标与实验保留作为研究方向，不加入本次 P0：
 
 学习有效性优先于 engagement。
 
@@ -480,9 +550,7 @@ Learning Model v1 冻结**不等于当前 UI 路由立即重做**。
 - streak；
 - completion rate。
 
-## 23. V1 Product Experiments
-
-优先实验：
+长期候选实验（DEFER）：
 
 1. MES vs no-sync vs fixed quiz；
 2. decision-stopping vs fixed item count；
@@ -497,8 +565,6 @@ Learning Model v1 冻结**不等于当前 UI 路由立即重做**。
 
 实验结果必须落到 learning outcome 和 burden，而不只看点击率。
 
-## 24. Evidence Labels for Product Decisions
-
 后续设计文档、Issue 或 PR 中的重要学习模型规则应尽量标明：
 
 - **Research-backed**
@@ -508,32 +574,10 @@ Learning Model v1 冻结**不等于当前 UI 路由立即重做**。
 
 不能把产品 heuristic 写成学习科学定律，也不能因为单个用户一次主观反馈就升级为普适规则。
 
-## 25. Non-Goals for the next validation cycle
+## 13. 当前待确定项与授权边界
 
-- global mastery score；
-- general intelligence / learning-style profile；
-- universal critical-thinking score；
-- DKT / RL / bandit-first architecture；
-- calibrated IRT/CAT without a reusable calibrated item bank；
-- complete automatic knowledge graph；
-- full student surveillance telemetry；
-- generic AI chat as product center；
-- large-scale cloud/team/account complexity；
-- feature expansion unrelated to decision quality.
+待确定：固定资产及哈希、逐例标注与预期、Provider / Model、12 任务的格式分配、开源精确版本与配置、资源及打包对照环境、P0 最小技术设计。它们不改变已批准 Materials-first / AI 角色 / P0 / P1 / DEFER 范围。
 
-## 26. Open Questions
+长期未冻结的 Objective 粒度、Construct 分类、probe 预算、spacing 算法、verification 阈值、Exam/Mastery 排序及统计模型价值，仍需后续证据，不作为本次实施前提。
 
-以下明确不在 Design Freeze 内：
-
-1. exact Objective granularity；
-2. six Construct families 是否最终增删；
-3. exact probe budget；
-4. spacing algorithm；
-5. verification threshold；
-6. Exam / Mastery heuristic ordering；
-7. best IA / page structure；
-8. which current objects should be migrated or retained；
-9. when statistical learner models beat deterministic baselines；
-10. which Policy feedback signals predict later learning outcomes。
-
-这些问题应通过代码审计、真实使用和实验逐步回答，而不是继续在 PRD 中制造伪精确。
+Phase 1 原授权为四份文档修订和只读检查；本次独立审查 follow-up 仅允许修改本文与 ACTIVE_DEVELOPMENT_ROADMAP.md。不得开始 Phase 2、修复 N1–N3、安装开源依赖、操作真实学习数据、提交、推送、创建 PR 或合并。独立审查结论为 PASS_WITH_FIXES，Phase 1 正式收口仍等待用户最终批准，不提前宣称通过；正式批准时将本文待审状态更新为完成，并同步路线图阶段状态。下一阶段授权以 [ACTIVE_DEVELOPMENT_ROADMAP.md](ACTIVE_DEVELOPMENT_ROADMAP.md) 为准。
