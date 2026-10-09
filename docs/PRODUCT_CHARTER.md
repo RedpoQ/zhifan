@@ -4,6 +4,8 @@
 
 知返是一个**本地优先的个人主动学习工作台**。
 
+2026-10-09 批准的 Phase 0-B v1.1 已冻结 v0.2-alpha 的 Materials-first 范围。长期使命与本次交付分开：alpha 从学习资料进入，最低流程为导入资料 → 可靠阅读 → 主动回忆 / AI 学习任务 → 对照参考反馈 → 保存记录 → 继续学习或复习。详细范围与验收由 [PRD.md](PRD.md) 定义。
+
 它不是以“AI 助手”作为产品类别，而是一个持续帮助用户做学习决策的个人学习系统。
 
 正式使命：
@@ -105,10 +107,10 @@ Goal
    “足以决定下一步”不等于“足以声明 Stable 或 Transfer Verified”。
 
 9. **本地优先与 Minimum Data。**  
-   默认保存最少必要的学习数据；不以持续摄像、全局键盘、窗口监控或完整浏览轨迹作为 learner model 基础。
+   资料与学习记录默认在本机保存；核心阅读与基础学习无需远程模型。用户明确配置并使用远程 Provider 时，模型所需材料会按该功能发送到所选服务，本地优先不等于远程 AI 请求完全离线。默认保存最少必要的学习数据；不以持续摄像、全局键盘、窗口监控或完整浏览轨迹作为 learner model 基础。
 
 10. **AI 是能力，不是产品身份。**  
-    AI 可以帮助语义编译、生成、解释和开放回答处理，但不拥有 learner-state truth 或 runtime Policy。
+    AI 是未来完整版学习体验的核心语义能力，承担语义编译、学习任务生成、参考解释及受约束分析。v0.2-alpha 至少交付可信学习任务与有依据的参考反馈；无 Key 时仍提供可靠阅读、主动回忆、自主核对与历史访问。AI 不拥有 learner-state truth 或 runtime Policy，通用开放回答 AI 自动评分不在本次交付范围。
 
 11. **解释性优先于伪精确。**  
     不把未经校准的 mastery 百分比包装成心理事实。用户应该看到当前 Claim、依据、不确定性和推荐原因。
@@ -160,7 +162,9 @@ Goal
 - 可重放算法负责 Evidence semantics、claim evaluation、spacing、Policy 和 runtime decision；
 - Agent 负责自然语言协调、Goal / constraints 捕获、工具编排和推荐解释。
 
-LLM 输出在经过规则、来源或 Evidence 验证之前只是假设。
+LLM 输出首先是候选，不直接成为能力事实。结构合法或来源可定位只证明相应前置条件，不能单独证明答案的语义正确性；alpha 的 AI 任务需要真实 Provider 运行与人工语义核验。
+
+原始回答、历史系统评价、用户自评与能力 Evidence 分别记录。AI 判断或规则评分必须具有明确适用合同；不可靠时弃判，保留 unknown。skip、不知道、完成阅读或自评“符合参考”不自动表示能力失败或掌握。能力解释必须依据可追溯表现、冻结任务与条件；Formal Verification 需要独立的相应证据，工程验收通过也不证明长期学习效率提高。
 
 ## 10. 当前产品形态
 
@@ -168,7 +172,7 @@ LLM 输出在经过规则、来源或 Evidence 验证之前只是假设。
 
 截至最近一次正式事实审计，Windows Desktop 仍是主要交付形态，本地单用户、无账号、无云同步，资料与学习数据默认保存在本机。当前能力、代码边界与发布状态以 [CURRENT_PRODUCT_SCOPE.md](CURRENT_PRODUCT_SCOPE.md) 为准。
 
-本 Charter 的长期模型不表示当前代码已经具备 Goal / Objective / Evidence Ledger / Policy 等完整能力。
+本 Charter 的长期模型不表示当前用户产品已具备完整 Learning Loop。已提交 main 存在的 Goal / Objective / Evidence / Policy / Action Session 内部服务及其集成边界由 Current Product Scope 记录；完整用户集成、知识同步及 4B2 延期。资料解析优先评估成熟开源方案，保留资料身份、版本、来源和历史；具体选型必须经过固定样本对照，不由本 Charter 指定依赖。
 
 ## 11. 文档三层职责
 
