@@ -47,6 +47,8 @@ export function LearningRecordView({ initial }: { initial: LearningRecord }) {
 
   return <section className="space-y-5">
     <p role="status">{record.selfAssessment ? '自主核对已保存' : '已提交，等待自主核对'}{record.activity === 'skip' ? ' · 已跳过（不表示错误）' : ''}</p>
+    <p>{record.generationPath === 'grounded_ai_learning_v1' ? 'AI 生成 · 历史任务' : record.generationPath === 'source_bound_recall_v1' ? '基础回忆 · 历史任务' : `历史任务 · ${record.generationPath}`}</p>
+    {record.generationProvenance?.modelId && <p className="break-all text-sm">当时生成：{record.generationProvenance.provider} · {record.generationProvenance.modelId} · {record.generationProvenance.baseUrl} · {record.generationProvenance.generatedAt} · {record.generationProvenance.generationTaskId}</p>}
     <h2 className="text-xl font-semibold">原任务</h2><p>{record.stem}</p>
     <p>{record.reviewTaskId ? '复习再次回答' : '初次/普通回答'} · 提交时间：{record.answerSubmittedAt}</p>
     <p className="break-all text-sm">Revision：{record.contentRevisionId ?? '未知'} · Snapshot：{record.instrumentSnapshotId ?? '缺失'}</p>
@@ -57,6 +59,7 @@ export function LearningRecordView({ initial }: { initial: LearningRecord }) {
     <p className="text-sm text-[var(--secondary)]">系统评价与用户自主核对独立保存；自评不表示掌握或系统认证。</p>
     {record.systemEvaluation.scorer?.identity && <p>当时评价方法：{record.systemEvaluation.scorer.identity} {record.systemEvaluation.scorer.version}</p>}
     {record.systemEvaluation.limitations.map((text) => <p key={text} className="text-sm">评价限制：{text}</p>)}
+    {record.generationPath === 'grounded_ai_learning_v1' && <section className="space-y-2"><h2 className="text-xl font-semibold">冻结参考答案</h2><pre className="whitespace-pre-wrap">{record.frozenReference}</pre>{record.explanation && <p>解释：{record.explanation}</p>}<p>结构与来源定位校验不等于参考答案语义已获证明；请对照原文自主核对。</p>{record.referenceSourceRefs.map((ref, index) => <p key={index}>引用原文：{ref.excerpt} · Chunk：{ref.chunkId} · 位置号：{ref.page}</p>)}</section>}
     <h2 className="text-xl font-semibold">冻结参考内容与来源</h2>
     {reference ? <>
       <p>{reference.documentTitle} · {reference.unitTitle} · {reference.status}</p>
@@ -86,7 +89,7 @@ export function LearningRecordView({ initial }: { initial: LearningRecord }) {
     </ol></section>}
     {error && <p role="alert">{error}</p>}
     <div className="flex flex-wrap gap-4">
-      {record.generationPath === 'source_bound_recall_v1' && <Button onClick={review} disabled={busy}>再次主动回忆</Button>}
+      {['source_bound_recall_v1', 'grounded_ai_learning_v1'].includes(record.generationPath) && <Button onClick={review} disabled={busy}>{record.generationPath === 'grounded_ai_learning_v1' ? '再次复习 AI 任务' : '再次主动回忆'}</Button>}
       <Link to={`/history/${record.documentId}`} className="text-[var(--primary)]">查看资料学习历史</Link>
       <Link to={`/study/${record.documentId}`} state={{ unitId: record.learningUnitId }} className="text-[var(--primary)]">继续学习</Link>
     </div>

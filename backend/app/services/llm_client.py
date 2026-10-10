@@ -31,6 +31,10 @@ class LLMRequestError(LLMClientError):
     """请求阶段错误（timeout / network / HTTP 4xx/5xx）。"""
 
 
+class LLMTimeoutError(LLMRequestError):
+    """Provider request timed out."""
+
+
 class LLMResponseError(LLMClientError):
     """响应解析错误（非 JSON / 字段缺失）。"""
 
@@ -434,13 +438,13 @@ class DeepSeekClient:
                 timeout=httpx.Timeout(self._timeout_seconds)
             ).post(url, headers=headers, json=payload)
         except httpx.TimeoutException as exc:
-            raise LLMRequestError(f"请求超时：{exc}") from exc
+            raise LLMTimeoutError("请求超时。") from exc
         except httpx.RequestError as exc:
-            raise LLMRequestError(f"请求异常：{exc}") from exc
+            raise LLMRequestError("Provider 请求异常。") from exc
 
         if response.status_code >= 400:
             raise LLMRequestError(
-                f"HTTP {response.status_code}：{response.text[:200]}"
+                f"HTTP {response.status_code}：Provider 请求失败。"
             )
 
         # 解析响应
@@ -449,16 +453,23 @@ class DeepSeekClient:
         except (json.JSONDecodeError, ValueError) as exc:
             raise LLMResponseError(f"响应不是合法 JSON：{exc}") from exc
 
+        if not isinstance(data, dict):
+            raise LLMResponseError("响应顶层必须为 object。")
         choices = data.get("choices")
-        if not choices:
-            raise LLMResponseError("响应中 choices 缺失或为空。")
-
+        if not isinstance(choices, list) or not choices or not isinstance(choices[0], dict):
+            raise LLMResponseError("响应中 choices 无效。")
         message = choices[0].get("message")
-        if not message:
-            raise LLMResponseError("响应中 message 缺失。")
-
+        if not isinstance(message, dict):
+            raise LLMResponseError("响应中 message 无效。")
         content = message.get("content")
-        if content is None or not str(content).strip():
-            raise LLMResponseError("响应中 content 缺失或为空。")
+        if not isinstance(content, str) or not content.strip():
+            raise LLMResponseError("响应中 content 无效。")
+        self.last_response_metadata = {
+            "modelVersion": data.get("model_version") if isinstance(data.get("model_version"), str) else None,
+            "responseModelId": data.get("model") if isinstance(data.get("model"), str) else None,
+            "tokenUsage": {key: value for key, value in data.get("usage", {}).items()
+                           if key in {"prompt_tokens", "completion_tokens", "total_tokens"}
+                           and type(value) is int and value >= 0} if isinstance(data.get("usage"), dict) else None,
+        }
 
         return str(content).strip()

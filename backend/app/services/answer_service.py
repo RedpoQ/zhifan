@@ -10,7 +10,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
-from app.storage.history import require_answerable_question, is_source_bound_recall, ensure_instrument_snapshot, observation_context, learner_observation
+from app.storage.history import require_answerable_question, is_self_checked_task, ensure_instrument_snapshot, observation_context, learner_observation
 
 from app.storage import (
     find_weakness_item_for_question,
@@ -168,7 +168,7 @@ def _judge_persisted_text_answer(
     answer_payload: dict[str, Any],
     question_row: Any,
 ) -> JudgmentResult:
-    if is_source_bound_recall(question_row):
+    if is_self_checked_task(question_row):
         return JudgmentResult('unknown', [], '')
     contract = require_learner_text_contract(question_row)
     interaction_mode = str(question_row["interaction_mode"] or "text")
@@ -212,7 +212,7 @@ def submit_answer_in_connection(
 
     interaction_mode = str(question_row["interaction_mode"] or "text")
     contract = require_learner_text_contract(question_row)
-    recall = is_source_bound_recall(question_row)
+    recall = is_self_checked_task(question_row)
     normalized_user_answer = (payload.get('text', user_answer) if recall
                               else _payload_to_user_answer(payload, user_answer))
     if not isinstance(normalized_user_answer, str):

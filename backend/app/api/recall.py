@@ -75,3 +75,9 @@ def self_check(document_id: str, attempt_id: str, body: SelfCheckRequest):
 @router.post('/documents/{document_id}/history/{attempt_id}/review')
 def start_review(document_id: str, attempt_id: str, body: KeyRequest):
     return _run(service.start_review, document_id, attempt_id, body.idempotencyKey)
+
+
+@router.post('/documents/{document_id}/learning-units/{unit_id}/ai-tasks')
+def create_ai_tasks(document_id: str, unit_id: str):
+    from app.services.ai_learning_service import generate_ai_tasks
+    return _run(generate_ai_tasks, document_id, unit_id)
