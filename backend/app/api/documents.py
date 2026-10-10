@@ -384,6 +384,37 @@ async def ask_document(
 # ---------------------------------------------------------------------------
 
 
+class ReadingBlock(BaseModel):
+    id: str
+    text: str
+    section: str | None
+    chunkIds: list[str]
+    locationType: Literal["logical", "page", "slide"]
+    number: int | None = None
+    sources: list[dict[str, Any]]
+
+
+class LearningUnitReadingResponse(BaseModel):
+    documentId: str
+    learningUnitId: str
+    contentRevisionId: str | None
+    documentTitle: str
+    unitTitle: str
+    status: Literal["RESOLVED", "PAGE_SCOPE", "UNLOCATABLE"]
+    blocks: list[ReadingBlock]
+    limitations: list[str]
+
+
+@router.get("/documents/{document_id}/learning-units/{learning_unit_id}/reading", response_model=LearningUnitReadingResponse)
+def get_learning_unit_reading(document_id: str, learning_unit_id: str) -> dict:
+    from app.services.document_reading import read_learning_unit
+
+    try:
+        return read_learning_unit(document_id, learning_unit_id, db_path=database.get_default_database_path())
+    except LookupError as exc:
+        raise HTTPException(status_code=404, detail={"code": "LEARNING_UNIT_NOT_FOUND", "message": str(exc)}) from exc
+
+
 class SourceRefItem(BaseModel):
     page: int
     excerpt: str

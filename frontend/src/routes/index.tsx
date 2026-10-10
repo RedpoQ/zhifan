@@ -3,6 +3,7 @@ import { createBrowserRouter, Navigate, type RouteObject } from 'react-router-do
 import { AppShell } from '@/components/layout/AppShell'
 import { AnalysisPage } from '@/pages/AnalysisPage'
 import { DesktopPage } from '@/pages/DesktopPage'
+import { ReadingPage } from '@/pages/ReadingPage'
 import { SettingsPage } from '@/pages/SettingsPage'
 import { StudyWorkbenchPage } from '@/pages/StudyWorkbenchPage'
 import { UploadPage } from '@/pages/UploadPage'
@@ -20,6 +21,7 @@ export function createAppRoutes(onBackToLauncher?: () => void): RouteObject[] {
         { index: true, element: <UploadPage /> },
         { path: 'analysis', element: <AnalysisPage /> },
         { path: 'analysis/:documentId', element: <AnalysisPage /> },
+        { path: 'read/:documentId/:unitId', element: <ReadingPage /> },
         { path: 'study', element: <StudyWorkbenchPage /> },
         { path: 'study/:documentId', element: <StudyWorkbenchPage /> },
         { path: 'weakness', element: <WeaknessPage /> },

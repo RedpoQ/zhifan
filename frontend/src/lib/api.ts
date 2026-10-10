@@ -1,4 +1,5 @@
 import type {
+  ReadingResponse,
   AnswerPayload,
   AnswerSubmitResponse,
   AskDocumentQuestionResponse,
@@ -77,6 +78,10 @@ async function fetchJson<T>(path: string, fallbackMessage = '请求失败，请�
   }
 
   return response.json() as Promise<T>
+}
+
+export function getLearningUnitReading(documentId: string, unitId: string): Promise<ReadingResponse> {
+  return fetchJson<ReadingResponse>(`/api/documents/${encodeURIComponent(documentId)}/learning-units/${encodeURIComponent(unitId)}/reading`, '读取正文失败')
 }
 
 export function getDocuments(): Promise<DocumentListResponse> {

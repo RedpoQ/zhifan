@@ -160,6 +160,35 @@ export type LearningUnitSourceRef = {
   chunkId: string
 }
 
+export type ReadingResponse = {
+  documentId: string
+  learningUnitId: string
+  contentRevisionId: string | null
+  documentTitle: string
+  unitTitle: string
+  status: 'RESOLVED' | 'PAGE_SCOPE' | 'UNLOCATABLE'
+  limitations: string[]
+  blocks: {
+    id: string
+    text: string
+    section: string | null
+    chunkIds: string[]
+    locationType: 'logical' | 'page' | 'slide'
+    number?: number | null
+    sources: {
+      quote: string
+      locator: {
+        format: 'markdown' | 'docx'
+        lines1BasedHalfOpen?: [number, number]
+        bodyChildOrdinal?: number
+        rowOrdinal?: number
+        cellOrdinal?: number
+        paragraphOrdinal?: number
+      }
+    }[]
+  }[]
+}
+
 export type LearningUnitResponse = {
   id: string
   documentId: string

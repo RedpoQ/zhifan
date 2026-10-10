@@ -204,6 +204,9 @@ def test_reprocess_changes_only_current_revision_not_frozen_history(suffix, tmp_
     old_chunk = json.loads(before["learning_units"][0]["source_refs_json"])[0]["chunkId"]
     original_source = get_chunk_sources(document_id, old_revision, old_chunk, db_path=db)
     assert original_source["status"] == "RESOLVED"
+    reading_url = f"/api/documents/{document_id}/learning-units/{lu}/reading"
+    original_reading = client.get(reading_url).json()
+    assert original_reading["status"] == "RESOLVED"
     # Simulate a changed uploaded file, in isolated data only.
     source = Path(document["file_path"])
     if suffix == "md":
@@ -224,6 +227,7 @@ def test_reprocess_changes_only_current_revision_not_frozen_history(suffix, tmp_
     # Frozen original bytes/locations survive replacing current chunks/source.
     db_hash = hashlib.sha256(db.read_bytes()).hexdigest()
     assert get_chunk_sources(document_id, old_revision, old_chunk, db_path=db) == original_source
+    assert client.get(reading_url).json() == original_reading
     assert hashlib.sha256(db.read_bytes()).hexdigest() == db_hash
     assert get_chunk_sources(document_id, result.content_revision_id, old_chunk, db_path=db)["status"] == "UNLOCATABLE"
     current_units = generate_learning_units_for_document(document_id, db_path=db)
@@ -234,6 +238,7 @@ def test_reprocess_changes_only_current_revision_not_frozen_history(suffix, tmp_
     evidence = Path(document["file_path"]).parent / ("source-evidence." + suffix)
     evidence.write_bytes(b"tampered")
     assert get_chunk_sources(document_id, old_revision, old_chunk, db_path=db)["status"] == "UNLOCATABLE"
+    assert client.get(reading_url).json()["status"] == "UNLOCATABLE"
 
 
 def test_docx_special_hyphens_are_not_silently_dropped(tmp_path):

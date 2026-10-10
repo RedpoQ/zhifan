@@ -164,6 +164,7 @@ function getDisplaySummary(unit: LearningUnitResponse): string {
 function buildDisplayUnits(
   units: LearningUnitResponse[],
   weaknessItems: WeaknessItemResponse[],
+  fileName?: string,
 ): DisplayUnit[] {
   return units.map((unit, index) => {
     const activeWeaknessCount = weaknessItems.filter(
@@ -173,7 +174,7 @@ function buildDisplayUnits(
       unit,
       displayTitle: getDisplayTitle(unit, index),
       displaySummary: getDisplaySummary(unit),
-      sourceText: formatSourceRefs(unit.sourceRefs),
+      sourceText: formatSourceRefs(unit.sourceRefs, fileName),
       activeWeaknessCount,
     }
   })
@@ -386,8 +387,8 @@ export function AnalysisPage() {
   }, [documentId, retryCount])
 
   const displayUnits = useMemo(
-    () => buildDisplayUnits(units, weaknessReadState === 'ready' ? weaknessItems : []),
-    [units, weaknessItems, weaknessReadState],
+    () => buildDisplayUnits(units, weaknessReadState === 'ready' ? weaknessItems : [], document?.fileName),
+    [units, weaknessItems, weaknessReadState, document?.fileName],
   )
   const selectedDisplayUnit = useMemo(
     () => displayUnits.find((item) => item.unit.id === selectedUnitId) ?? displayUnits[0] ?? null,
@@ -830,6 +831,9 @@ function DetailPanel({
         </div>
 
         <div className="border-t border-[var(--border-default)] p-5">
+          <Link className="mb-3 block text-center text-sm font-semibold text-[var(--primary)]" to={`/read/${item.unit.documentId}/${item.unit.id}`}>
+            阅读完整正文
+          </Link>
           <button
             type="button"
             onClick={onOpen}

@@ -311,7 +311,7 @@ def parse_docx(file_path: Path) -> ParsedDocument:
         raise ParseError(f"DOCX 解析失败: {path.name}") from exc
 
 
-# PPTX baseline intentionally unchanged in this DOCX/Markdown slice.
+# PPTX textual extraction; geometry and bullet levels are not literal indent.
 _UNSUPPORTED_PPTX_MSG = "旧版 .ppt 格式不支持，请转换为 .pptx 后重新上传。"
 
 
@@ -335,18 +335,15 @@ def parse_pptx(file_path: Path) -> ParsedDocument:
         texts: list[str] = []
         for shape in slide.shapes:
             if shape.has_text_frame:
-                for paragraph in shape.text_frame.paragraphs:
-                    line = paragraph.text.strip()
-                    if line:
-                        texts.append(line)
+                # python-pptx represents a soft line break as vertical tab.
+                frame_text = "\n".join(p.text.replace("\v", "\n") for p in shape.text_frame.paragraphs)
+                if frame_text.strip():
+                    texts.append(frame_text)
             if shape.has_table:
                 for row in shape.table.rows:
-                    for cell in row.cells:
-                        cell_text = cell.text.strip()
-                        if cell_text:
-                            texts.append(cell_text)
-        slide_text = "\n".join(texts).strip()
-        if slide_text:
+                    texts.append(" | ".join(cell.text.replace("\v", "\n") for cell in row.cells))
+        slide_text = "\n".join(texts)
+        if slide_text.strip():
             pages.append(ParsedPage(pageNumber=slide_index, text=slide_text))
     if not pages:
         raise ParseError("该 PPTX 没有可提取文本。")
