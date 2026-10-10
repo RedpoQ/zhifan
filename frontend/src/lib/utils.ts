@@ -18,15 +18,22 @@ type SourceRefLike = {
  * Hides raw chunk_id, shows "第 X 页 · 片段 Y" format.
  * Falls back to "来源位置未知" if parsing fails.
  */
-export function formatSourceRef(ref: SourceRefLike): string {
+function pageLabel(page: number | string, fileName?: string): string {
+  const suffix = fileName?.split('.').pop()?.toLowerCase()
+  if (suffix === 'pptx') return `幻灯片 ${page}`
+  if (suffix === 'docx' || suffix === 'md' || suffix === 'markdown') return '逻辑来源（位置见阅读器）'
+  return `第 ${page} 页`
+}
+
+export function formatSourceRef(ref: SourceRefLike, fileName?: string): string {
   const page = ref.page
   const chunkNum = parseChunkNumber(ref.chunkId)
 
   if (page != null && chunkNum != null) {
-    return `第 ${page} 页 · 片段 ${chunkNum}`
+    return `${pageLabel(page, fileName)} · 片段 ${chunkNum}`
   }
   if (page != null) {
-    return `第 ${page} 页`
+    return pageLabel(page, fileName)
   }
   if (chunkNum != null) {
     return `片段 ${chunkNum}`
@@ -38,9 +45,9 @@ export function formatSourceRef(ref: SourceRefLike): string {
  * Format multiple source refs into an aggregated display.
  * e.g. "第 1 页 · 片段 1-3" or "第 1-2 页"
  */
-export function formatSourceRefs(refs: SourceRefLike[]): string {
+export function formatSourceRefs(refs: SourceRefLike[], fileName?: string): string {
   if (refs.length === 0) return '暂无来源'
-  if (refs.length === 1) return formatSourceRef(refs[0])
+  if (refs.length === 1) return formatSourceRef(refs[0], fileName)
 
   const pages = refs.map((r) => r.page).filter((p): p is number => p != null)
   const chunks = refs
@@ -52,7 +59,7 @@ export function formatSourceRefs(refs: SourceRefLike[]): string {
   if (pages.length > 0) {
     const minPage = Math.min(...pages)
     const maxPage = Math.max(...pages)
-    parts.push(minPage === maxPage ? `第 ${minPage} 页` : `第 ${minPage}-${maxPage} 页`)
+    parts.push(pageLabel(minPage === maxPage ? minPage : `${minPage}-${maxPage}`, fileName))
   }
 
   if (chunks.length > 0) {

@@ -6,9 +6,11 @@ import type { SourceResponse } from '@/lib/api-types'
 type SourceCardProps = {
   index: number
   source: SourceResponse
+  locationLabel?: string
+  hideOpen?: boolean
 }
 
-export function SourceCard({ index, source }: SourceCardProps) {
+export function SourceCard({ index, source, locationLabel, hideOpen = false }: SourceCardProps) {
   return (
     <article className="rounded-[24px] border border-[var(--border)] bg-white p-5 shadow-[0_12px_28px_rgba(17,24,39,0.04)]">
       <div className="flex items-start justify-between gap-3">
@@ -18,7 +20,7 @@ export function SourceCard({ index, source }: SourceCardProps) {
           </span>
           <p className="text-sm font-semibold text-[var(--ink)]">出处 {index}</p>
         </div>
-        <p className="text-sm text-[var(--secondary)]">第 {source.page} 页</p>
+        <p className="text-sm text-[var(--secondary)]">{locationLabel ?? `第 ${source.page} 页`}</p>
       </div>
 
       <div className="mt-4 space-y-3">
@@ -27,15 +29,15 @@ export function SourceCard({ index, source }: SourceCardProps) {
           <p className="text-sm text-[var(--secondary)]">{source.section}</p>
         ) : null}
         <p className="text-sm font-medium text-[var(--primary-dark)]">原文片段</p>
-        <p className="rounded-[18px] bg-[var(--surface-soft)] px-4 py-4 text-sm leading-7 text-[var(--secondary)]">
+        <p className="whitespace-pre-wrap break-words rounded-[18px] bg-[var(--surface-soft)] px-4 py-4 text-sm leading-7 text-[var(--secondary)]">
           {source.excerpt}
         </p>
       </div>
 
-      <Button type="button" variant="secondary" className="mt-4 w-full justify-between rounded-2xl">
+      {!hideOpen && <Button type="button" variant="secondary" className="mt-4 w-full justify-between rounded-2xl">
         <span>在阅读器中打开</span>
         <ArrowUpRight className="h-4 w-4" />
-      </Button>
+      </Button>}
     </article>
   )
 }

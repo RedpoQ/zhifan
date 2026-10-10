@@ -1,3 +1,4 @@
+import type { ReactNode } from 'react'
 import { SourceCard } from '@/components/source/SourceCard'
 import { Button } from '@/components/ui/button'
 import { ArrowUpRight, FileText } from 'lucide-react'
@@ -15,6 +16,7 @@ type SourcePanelProps = {
   status?: SourcePanelStatus
   sources?: SourceResponse[]
   showRelatedDocument?: boolean
+  children?: ReactNode
 }
 
 const STATUS_MESSAGES: Record<SourcePanelStatus, string> = {
@@ -30,6 +32,7 @@ export function SourcePanel({
   status = 'no_document',
   sources = [],
   showRelatedDocument = false,
+  children,
 }: SourcePanelProps) {
   const relatedSource = sources[0]
 
@@ -39,7 +42,7 @@ export function SourcePanel({
         <p className="text-base font-semibold text-[var(--ink)]">{title}</p>
       </div>
 
-      {status === 'has_citations' && sources.length > 0 ? (
+      {children ?? (status === 'has_citations' && sources.length > 0 ? (
         <div className="mt-5 space-y-4">
           {sources.map((source, index) => (
             <SourceCard key={source.id} index={index + 1} source={source} />
@@ -80,7 +83,7 @@ export function SourcePanel({
         <p className="mt-6 text-sm leading-7 text-[var(--secondary)]">
           {STATUS_MESSAGES[status]}
         </p>
-      )}
+      ))}
     </aside>
   )
 }

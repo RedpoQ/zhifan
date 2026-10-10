@@ -637,7 +637,11 @@ export function StudyWorkbenchPage() {
   }
 
   function scrollToEvidence() {
-    sourceEvidenceRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' })
+    const sourceUnitId = currentQuestion?.learningUnitId ?? resolvedActiveUnitId
+    if (documentId && sourceUnitId) {
+      const chunk = sourceRefs[0]?.chunkId
+      navigate(`/read/${documentId}/${sourceUnitId}${chunk ? `?chunkId=${encodeURIComponent(chunk)}` : ''}`)
+    }
   }
 
   const answerPayload = currentQuestion ? buildAnswerPayload(answerDraft) : undefined
@@ -880,6 +884,7 @@ export function StudyWorkbenchPage() {
       </header>
 
       <main className="px-7 pb-24 pt-6">
+        {resolvedActiveUnitId && <Link className="mb-4 inline-block text-sm text-[#0037b0]" to={`/read/${documentId}/${resolvedActiveUnitId}`}>阅读完整正文</Link>}
         <div className="flex items-center gap-2 py-1 text-[12px] font-semibold">
           <span className="text-[#434655]">当前阶段：</span>
           <span className="font-bold text-[#0037b0]">
@@ -1162,7 +1167,7 @@ export function StudyWorkbenchPage() {
                       {sourceRefs.map((source, index) => (
                         <div key={`${source.chunkId ?? 'chunk'}-${index}`} className="rounded-lg bg-[#f3f2fe] p-3">
                           <div className="flex justify-between gap-3 text-[10px] font-bold text-[#0037b0]">
-                            <span>{formatSourceRef(source)}</span>
+                            <Link to={`/read/${documentId}/${currentQuestion?.learningUnitId ?? resolvedActiveUnitId}?chunkId=${encodeURIComponent(source.chunkId)}`}>{formatSourceRef(source, currentDocument?.fileName)} · 打开原文</Link>
                           </div>
                           <p className="mt-2 text-[13px] italic leading-[28px] text-[#434655]">
                             {isTextCorrupted(source.excerpt)
@@ -1194,7 +1199,7 @@ export function StudyWorkbenchPage() {
                       </p>
                       <div className="mb-3 text-[10px] text-[#6b7280]">
                         {submittedWeakness.sourceRefs[0]
-                          ? `来源：${formatSourceRef(submittedWeakness.sourceRefs[0])}`
+                          ? `来源：${formatSourceRef(submittedWeakness.sourceRefs[0], currentDocument?.fileName)}`
                           : '来源待补充'}
                       </div>
                       {weaknessQueued ? (
@@ -1396,7 +1401,7 @@ function ReviewLearningUnitView({
             <div className="mt-4 space-y-4">
               {unit.sourceRefs.map((source) => (
                 <div key={source.chunkId} className="rounded-xl bg-gray-50 p-4">
-                  <p className="text-xs font-semibold text-blue-700">第 {source.page} 页</p>
+                  <Link className="text-xs font-semibold text-blue-700" to={`/read/${unit.documentId}/${unit.id}?chunkId=${encodeURIComponent(source.chunkId)}`}>查看原文依据（来源位置以阅读器为准）</Link>
                   <p className="mt-2 text-sm leading-6 text-gray-600">{source.excerpt}</p>
                 </div>
               ))}
@@ -1662,6 +1667,7 @@ function ValidationResultCard({
           )}
       </p>
       <ValidationFeedbackDetails
+        task={task}
         explanation={result.explanation ?? ''}
         missingPoints={result.missingPoints}
         sourceRefs={result.sourceRefs ?? []}
@@ -1689,6 +1695,7 @@ function PersistedValidationResult({ task }: { task: ReviewTaskResponse }) {
       </p>
       {feedback ? (
         <ValidationFeedbackDetails
+          task={task}
           explanation={feedback.explanation}
           missingPoints={feedback.missingPoints}
           sourceRefs={feedback.sourceRefs}
@@ -1705,10 +1712,12 @@ function PersistedValidationResult({ task }: { task: ReviewTaskResponse }) {
 }
 
 function ValidationFeedbackDetails({
+  task,
   explanation,
   missingPoints,
   sourceRefs,
 }: {
+  task: ReviewTaskResponse
   explanation: string
   missingPoints: string[]
   sourceRefs: { page: number; excerpt: string; chunkId: string }[]
@@ -1727,7 +1736,7 @@ function ValidationFeedbackDetails({
           <ul className="mt-1 space-y-1">
             {sourceRefs.map((source, index) => (
               <li key={`${source.chunkId}-${index}`}>
-                {formatSourceRef(source)}：{source.excerpt}
+                <Link className="text-blue-700" to={`/read/${task.documentId}/${task.learningUnitId}?chunkId=${encodeURIComponent(source.chunkId)}`}>查看原文依据（精确位置见阅读器）</Link>：{source.excerpt}
               </li>
             ))}
           </ul>
