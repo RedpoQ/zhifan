@@ -1,0 +1,303 @@
+"""Phase 3C SYNTHETIC_REGRESSION, isolated DB and persisted four-format sources."""
+import hashlib
+import json
+import sqlite3
+from concurrent.futures import ThreadPoolExecutor
+from pathlib import Path
+
+import pytest
+from fastapi.testclient import TestClient
+
+from app.main import app
+from app.services import answer_service, question_service, document_processor
+from app.services.recall_service import create_recall, submit_recall
+from app.storage import database
+from tests.test_document_reading import fixed_input, upload_and_units
+from tests.test_review_validation import _seed_awaiting_task
+
+
+@pytest.fixture(autouse=True)
+def isolated(tmp_path, monkeypatch):
+    root = tmp_path / 'data'
+    monkeypatch.setattr(database, 'get_default_data_dir', lambda: root)
+    monkeypatch.setattr(database, 'get_default_database_path', lambda: root / 'index' / 'zhifan.sqlite3')
+    monkeypatch.delenv('DEEPSEEK_API_KEY', raising=False)
+    monkeypatch.delenv('OPENAI_API_KEY', raising=False)
+    monkeypatch.delenv('ZHIFAN_LLM_API_KEY', raising=False)
+    def forbidden(*args, **kwargs):
+        raise AssertionError('No-key recall must not call model generation or text scoring')
+    monkeypatch.setattr(question_service, 'create_question_llm_client', forbidden)
+    monkeypatch.setattr(answer_service, '_judge_answer', forbidden)
+    return root
+
+
+def setup(tmp_path, suffix='md'):
+    client = TestClient(app)
+    doc, units = upload_and_units(client, fixed_input(tmp_path, suffix))
+    url = f'/api/documents/{doc}/learning-units/{units[0].id}/recall'
+    response = client.post(url)
+    assert response.status_code == 200, response.text
+    return client, doc, units[0], response.json(), url
+
+
+def submit(client, task, answer='  原始回答\n\t保留空格  ', key='submit', action='answer', review=None):
+    response = client.post(f"/api/recall/questions/{task['questionId']}/answer",
+                           json={'answer': answer, 'action': action, 'idempotencyKey': key, 'reviewTaskId': review})
+    assert response.status_code == 200, response.text
+    return response.json()
+
+
+def rows(table):
+    with database.get_connection(database.get_default_database_path()) as conn:
+        return [dict(r) for r in conn.execute(f'SELECT * FROM {table}')]
+
+
+@pytest.mark.parametrize('suffix', ['md', 'docx', 'pdf', 'pptx'])
+def test_full_no_key_grounded_loop(suffix, tmp_path):
+    client, doc, unit, task, url = setup(tmp_path, suffix)
+    assert task['generationPath'] == 'source_bound_recall_v1'
+    assert task['contentRevisionId'] == unit.content_revision_id
+    assert client.post(url).json() == task
+    safe = client.get(f"/api/recall/questions/{task['questionId']}").json()
+    assert safe == task
+    assert not any(key in safe for key in ('answer', 'sourceRefs', 'referenceReading', 'evaluation', 'explanation'))
+    old_delivery = client.get(f'/api/learning-units/{unit.id}/questions').json()
+    assert 'referenceReading' not in json.dumps(old_delivery)
+    assert 'lesson_chart.png' not in json.dumps(safe)
+    record = submit(client, task)
+    assert record['rawAnswer'] == '  原始回答\n\t保留空格  '
+    assert rows('answer_attempts')[0]['user_answer'] == record['rawAnswer']
+    assert record['answerSubmittedAt'] and record['instrumentSnapshotId'] == task['instrumentSnapshotId']
+    assert record['systemEvaluation']['result'] == 'unknown'
+    assert record['systemEvaluation']['scorerRan'] is False
+    assert record['systemEvaluation']['scorer']['identity'] is None
+    reading = client.get(f'/api/documents/{doc}/learning-units/{unit.id}/reading').json()
+    assert record['referenceReading'] == reading
+    assert reading['status'] == ('PAGE_SCOPE' if suffix in {'pdf', 'pptx'} else 'RESOLVED')
+    assert record['referenceSourceRefs']
+    assert not rows('weakness_items')
+    assert not rows('review_tasks')
+    attempt_before = rows('answer_attempts')
+    question_before = rows('questions')
+    for assessment in ('MATCHES_REFERENCE', 'PARTIALLY_MATCHES', 'DOES_NOT_MATCH', 'UNSURE'):
+        response = client.post(f"/api/documents/{doc}/history/{record['attemptId']}/self-check",
+                               json={'selfAssessment': assessment, 'idempotencyKey': assessment})
+        assert response.status_code == 200, response.text
+        result = response.json()
+        assert result['selfAssessment'] == assessment
+        assert result['selfCheckedAt']
+    assert len(result['selfAssessments']) == 4
+    assert [r['selfAssessment'] for r in result['selfAssessments']] == ['MATCHES_REFERENCE', 'PARTIALLY_MATCHES', 'DOES_NOT_MATCH', 'UNSURE']
+    assert rows('answer_attempts') == attempt_before and rows('questions') == question_before
+    assert not rows('weakness_items')
+    assert client.get(f"/api/documents/{doc}/history/{record['attemptId']}").json() == result
+    from app.services.evidence_interpretation_service import read_evidence_ledger
+    ledger = read_evidence_ledger(db_path=database.get_default_database_path())
+    assert ledger and all(event['contribution'] == 'excluded' for event in ledger)
+
+
+@pytest.mark.parametrize('answer', ['字典查找失败时不会抛出 KeyError。', '找不到映射的键会引发异常。', '字典查找失败时会抛出 KeyError。'])
+def test_c01_negation_synonym_and_literal_abstain(answer, tmp_path):
+    path = tmp_path / 'c01.md'
+    path.write_text('# 字典\n\n字典查找失败时会抛出 KeyError。', encoding='utf-8')
+    client = TestClient(app)
+    doc, units = upload_and_units(client, path)
+    task = client.post(f'/api/documents/{doc}/learning-units/{units[0].id}/recall').json()
+    record = submit(client, task, answer)
+    assert record['systemEvaluation']['result'] == 'unknown'
+    assert record['activity'] == 'answer' and record['observationKind'] == 'unknown'
+    assert not rows('weakness_items')
+    assert record['generationPath'] == 'source_bound_recall_v1'
+    context = json.loads(rows('answer_attempts')[0]['observation_context_json'])
+    assert context['performanceResult'] is None and context['criterionApplicable'] is False
+
+
+def test_skip_empty_invalid_and_duplicate_submission(tmp_path):
+    client, doc, unit, task, _ = setup(tmp_path)
+    url = f"/api/recall/questions/{task['questionId']}/answer"
+    assert client.post(url, json={'answer': '   ', 'idempotencyKey': 'empty'}).status_code == 422
+    assert client.post(url, json={'action': 'skip', 'answer': 'x', 'idempotencyKey': 'invalid'}).status_code == 422
+    assert not rows('answer_attempts')
+    record = submit(client, task, '', action='skip')
+    assert record['activity'] == 'skip' and record['rawAnswer'] == ''
+    assert record['systemEvaluation']['result'] == 'unknown'
+    assert submit(client, task, '', action='skip') == record
+    assert len(rows('answer_attempts')) == 1
+    assert client.post(url, json={'answer': 'different', 'idempotencyKey': 'submit'}).status_code == 409
+    check_url = f"/api/documents/{doc}/history/{record['attemptId']}/self-check"
+    body = {'selfAssessment': 'UNSURE', 'idempotencyKey': 'check'}
+    assert client.post(check_url, json=body).status_code == 200
+    assert client.post(check_url, json=body).status_code == 200
+    assert len(rows('attempt_self_assessments')) == 1
+    assert client.post(check_url, json={**body, 'selfAssessment': 'DOES_NOT_MATCH'}).status_code == 409
+    assert client.post(check_url, json={**body, 'selfAssessment': 'CORRECT'}).status_code == 422
+    assert client.post(check_url.replace(doc, 'wrong'), json=body).status_code == 404
+    assert not rows('weakness_items')
+    with database.get_connection(database.get_default_database_path()) as conn:
+        with pytest.raises(sqlite3.IntegrityError, match='append-only'):
+            conn.execute("UPDATE attempt_self_assessments SET self_assessment = 'MATCHES_REFERENCE'")
+        with pytest.raises(sqlite3.IntegrityError, match='append-only'):
+            conn.execute("INSERT OR REPLACE INTO attempt_self_assessments VALUES (1, ?, 'MATCHES_REFERENCE', 'replacement', 'check')", (record['attemptId'],))
+
+
+def test_history_get_readonly_all_revisions_and_review(tmp_path, isolated):
+    client, doc, unit, task, _ = setup(tmp_path, 'docx')
+    record = submit(client, task)
+    original_question = rows('questions')
+    revised = document_processor.reprocess_document(doc, db_path=database.get_default_database_path(), data_dir=isolated)
+    assert revised.error_message is None
+    assert revised.content_revision_id != task['contentRevisionId']
+    # A missing original sidecar cannot cause reference regeneration or repair.
+    with database.get_connection(database.get_default_database_path()) as conn:
+        source = Path(conn.execute('SELECT file_path FROM documents WHERE id = ?', (doc,)).fetchone()[0])
+    (source.parent / 'chunks.jsonl').unlink()
+    before = hashlib.sha256(database.get_default_database_path().read_bytes()).hexdigest()
+    assert client.get(f"/api/documents/{doc}/history/{record['attemptId']}").json() == record
+    history = client.get(f'/api/documents/{doc}/history').json()
+    assert history['attempts'][0]['contentRevisionId'] == task['contentRevisionId']
+    assert client.get(f"/api/recall/questions/{task['questionId']}").json() == task
+    assert client.get(f'/api/documents/{doc}/history/missing').status_code == 404
+    assert hashlib.sha256(database.get_default_database_path().read_bytes()).hexdigest() == before
+    review_url = f"/api/documents/{doc}/history/{record['attemptId']}/review"
+    review = client.post(review_url, json={'idempotencyKey': 'review'}).json()
+    assert client.post(review_url, json={'idempotencyKey': 'review'}).json() == review
+    assert review['question'] == task
+    assert rows('review_tasks')[0]['weakness_item_id'] is None
+    again = submit(client, task, '再次复述', key='again', review=review['reviewTaskId'])
+    assert client.get(f"/api/recall/reviews/{review['reviewTaskId']}").json() == {
+        'reviewTaskId': review['reviewTaskId'], 'status': 'awaiting_validation',
+        'attemptId': again['attemptId'], 'question': task}
+    assert again['attemptId'] != record['attemptId']
+    assert again['sourceAttemptId'] == record['attemptId']
+    assert again['referenceReading'] == record['referenceReading']
+    assert again['instrumentSnapshotId'] == record['instrumentSnapshotId']
+    assert len(rows('answer_attempts')) == 2
+    assert rows('review_tasks')[0]['status'] == 'awaiting_validation'
+    assert rows('review_tasks')[0]['validation_result'] == 'unknown'
+    assert rows('questions') == original_question
+    assert not rows('weakness_items')
+    assert len(client.get(f'/api/documents/{doc}/history').json()['attempts']) == 2
+    before = database.get_default_database_path().read_bytes()
+    client.get(f'/api/documents/{doc}/history')
+    client.get(f"/api/documents/{doc}/history/{again['attemptId']}")
+    client.get(f"/api/recall/reviews/{review['reviewTaskId']}")
+    assert database.get_default_database_path().read_bytes() == before
+
+
+def test_unreliable_source_refuses_without_persistence(tmp_path):
+    client, doc, unit, task, url = setup(tmp_path)
+    with database.get_connection(database.get_default_database_path()) as conn:
+        source = Path(conn.execute('SELECT file_path FROM documents WHERE id = ?', (doc,)).fetchone()[0])
+    (source.parent / 'chunks.jsonl').unlink()
+    before = database.get_default_database_path().read_bytes()
+    response = client.post(url)
+    assert response.status_code == 422 and response.json()['detail']['code'] == 'NO_RELIABLE_TASK'
+    assert database.get_default_database_path().read_bytes() == before
+    assert client.post(url.replace(doc, 'wrong')).status_code == 404
+
+
+def test_source_absent_before_first_task_never_creates_question(tmp_path):
+    client = TestClient(app)
+    doc, units = upload_and_units(client, fixed_input(tmp_path, 'docx'))
+    with database.get_connection(database.get_default_database_path()) as conn:
+        conn.execute("UPDATE learning_units SET source_refs_json = '[]' WHERE id = ?", (units[0].id,))
+    result = client.post(f'/api/documents/{doc}/learning-units/{units[0].id}/recall')
+    assert result.status_code == 422 and result.json()['detail']['code'] == 'NO_RELIABLE_TASK'
+    assert not rows('questions') and not rows('answer_attempts')
+
+
+def test_revision_changes_during_admission_reject_new_instrument(tmp_path, monkeypatch):
+    client = TestClient(app)
+    doc, units = upload_and_units(client, fixed_input(tmp_path, 'docx'))
+    from app.services import recall_service
+    read = recall_service.read_learning_unit
+    def stale_read(*args, **kwargs):
+        result = read(*args, **kwargs)
+        with database.get_connection(database.get_default_database_path()) as conn:
+            conn.execute("UPDATE documents SET current_content_revision_id = 'replacement' WHERE id = ?", (doc,))
+        return result
+    monkeypatch.setattr(recall_service, 'read_learning_unit', stale_read)
+    response = client.post(f'/api/documents/{doc}/learning-units/{units[0].id}/recall')
+    assert response.status_code == 409 and response.json()['detail']['code'] == 'CONTENT_REVISION_SUPERSEDED'
+    assert not rows('questions')
+
+
+def test_wrong_or_completed_review_cannot_append_attempt(tmp_path):
+    client, doc, unit, task, _ = setup(tmp_path)
+    record = submit(client, task)
+    review = client.post(f"/api/documents/{doc}/history/{record['attemptId']}/review", json={'idempotencyKey': 'start'}).json()
+    url = f"/api/recall/questions/{task['questionId']}/answer"
+    assert client.post(url, json={'answer': 'a', 'idempotencyKey': 'other', 'reviewTaskId': 'missing'}).status_code == 409
+    result = submit(client, task, 'again', key='valid', review=review['reviewTaskId'])
+    assert submit(client, task, 'again', key='valid', review=review['reviewTaskId']) == result
+    assert client.post(url, json={'answer': 'third', 'idempotencyKey': 'new', 'reviewTaskId': review['reviewTaskId']}).status_code == 409
+    assert len(rows('answer_attempts')) == 2 and len(rows('review_validation_attempts')) == 1
+    assert client.get('/api/recall/reviews/missing').status_code == 404
+
+
+def test_concurrent_generation_and_submission_are_idempotent(tmp_path):
+    client, doc, unit, task, _ = setup(tmp_path, 'docx')
+    db = database.get_default_database_path()
+    with ThreadPoolExecutor(4) as pool:
+        generated = list(pool.map(lambda _: create_recall(doc, unit.id, db_path=db), range(4)))
+        attempts = list(pool.map(lambda _: submit_recall(task['questionId'], answer='one', action='answer',
+                                idempotency_key='same', db_path=db), range(4)))
+    assert all(g == task for g in generated)
+    assert len({a['attemptId'] for a in attempts}) == 1
+    assert len(rows('answer_attempts')) == 1
+
+
+def test_existing_database_upgrade_preserves_legacy_review_history(tmp_path, monkeypatch):
+    database.init_database(database.get_default_database_path())
+    # Allow the historical scorer only for seeding an old task. No old regrade.
+    task_id, question_id, _, original = _seed_awaiting_task(suffix='old')
+    db = database.get_default_database_path()
+    from app.services.review_validation_service import submit_review_validation
+    historical_review = submit_review_validation(task_id, answer='', answer_payload={}, action='skip',
+                                                idempotency_key='old-skip', db_path=db)
+    assert historical_review.result == 'unknown'
+    validation_before = rows('review_validation_attempts')
+    with database.get_connection(db) as conn:
+        conn.execute('PRAGMA foreign_keys = OFF')
+        sql = conn.execute("SELECT sql FROM sqlite_master WHERE name='review_tasks'").fetchone()[0]
+        conn.execute(sql.replace('CREATE TABLE review_tasks', 'CREATE TABLE old_review', 1).replace('weakness_item_id TEXT UNIQUE', 'weakness_item_id TEXT NOT NULL UNIQUE'))
+        conn.execute('INSERT INTO old_review SELECT * FROM review_tasks')
+        conn.execute('DROP TABLE review_tasks')
+        conn.execute('ALTER TABLE old_review RENAME TO review_tasks')
+    before = rows('review_tasks'), rows('questions'), rows('answer_attempts')
+    database.init_database(db)
+    database.init_database(db)
+    assert (rows('review_tasks'), rows('questions'), rows('answer_attempts')) == before
+    assert rows('review_validation_attempts') == validation_before
+    with database.get_connection(db) as conn:
+        assert not conn.execute('PRAGMA foreign_key_check').fetchall()
+        assert not next(row['notnull'] for row in conn.execute('PRAGMA table_info(review_tasks)') if row['name'] == 'weakness_item_id')
+    client = TestClient(app)
+    fingerprint = db.read_bytes()
+    old = client.get(f'/api/documents/doc-old/history/{original}').json()
+    assert old['questionId'] == question_id and old['systemEvaluation']['result'] == 'wrong'
+    assert old['referenceReading'] is None and old['limitations']
+    assert db.read_bytes() == fingerprint
+
+
+def test_ordinary_answer_api_is_also_isolated_for_source_bound_questions(tmp_path):
+    client, doc, unit, task, _ = setup(tmp_path)
+    raw = '  否定回答不会符合关键词评分\n\t  '
+    response = client.post(f"/api/questions/{task['questionId']}/answer", json={'answerPayload': {'text': raw}})
+    assert response.status_code == 200, response.text
+    result = response.json()
+    assert result['result'] == 'unknown' and result['observation']['scorerRan'] is False
+    assert result['weaknessItemId'] is None
+    record = client.get(f"/api/documents/{doc}/history/{result['attemptId']}").json()
+    assert record['rawAnswer'] == raw and record['answerPayload'] == {'text': raw}
+    assert rows('answer_attempts')[0]['user_answer'] == raw
+    assert not rows('weakness_items')
+
+
+def test_failure_rolls_back_attempt_and_review(tmp_path, monkeypatch):
+    client, doc, unit, task, _ = setup(tmp_path)
+    from app.services import recall_service
+    monkeypatch.setattr(recall_service, '_detail', lambda *args: (_ for _ in ()).throw(RuntimeError('failure after attempt insert')))
+    with pytest.raises(RuntimeError, match='failure after'):
+        submit(client, task)
+    assert not rows('answer_attempts') and not rows('recall_submissions')

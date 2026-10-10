@@ -3,7 +3,7 @@ import { spawn, type ChildProcess } from 'node:child_process'
 import { createServer } from 'node:net'
 import { resolve } from 'node:path'
 import process from 'node:process'
-import { render, screen, fireEvent } from '@testing-library/react'
+import { render, screen, fireEvent, waitFor } from '@testing-library/react'
 import { MemoryRouter, Route, Routes, useRoutes } from 'react-router-dom'
 import { afterAll, beforeAll, expect, it, vi } from 'vitest'
 
@@ -138,6 +138,52 @@ it('opens real persisted question evidence from the workbench and returns to the
   fireEvent.click(getReadingUnitLink())
   expect(await screen.findByText('当前阶段：')).toBeInTheDocument()
 })
+
+it.each(['browser', 'desktop'])('real %s no-key reader → recall → self-check → history → review loop', async (environment) => {
+  const { documentId, unitId } = fixtures.pptx
+  const view = render(<MemoryRouter initialEntries={[`/read/${documentId}/${unitId}`]}>
+    {environment === 'desktop' ? <Desktop /> : <BrowserRoutes />}
+  </MemoryRouter>)
+  fireEvent.click(await screen.findByRole('link', { name: '开始无 Key 主动回忆' }))
+  fireEvent.click(screen.getByRole('button', { name: '开始主动回忆' }))
+  await screen.findByText('正在回忆')
+  expect(screen.queryByText('冻结参考内容与来源')).not.toBeInTheDocument()
+  expect(screen.queryByText(/Name \| Value/)).not.toBeInTheDocument()
+  const raw = '  字典查找失败时不会抛出 KeyError。\n\t我的原始回答  '
+  fireEvent.change(screen.getByRole('textbox', { name: '你的回答' }), { target: { value: raw } })
+  fireEvent.click(screen.getByRole('button', { name: '提交回答' }))
+  await screen.findByText('已提交，等待自主核对')
+  expect(view.container.querySelector('pre')?.textContent).toBe(raw)
+  expect(screen.getByText('未评价（unknown）')).toBeInTheDocument()
+  expect(screen.getByText('幻灯片 1')).toBeInTheDocument()
+  fireEvent.click(screen.getByRole('radio', { name: '部分符合' }))
+  fireEvent.click(screen.getByRole('button', { name: '保存自主核对' }))
+  await screen.findByText('自主核对已保存')
+  const saved = (await api.getLearningHistory(documentId)).attempts[0]
+  expect(saved.selfAssessment).toBe('PARTIALLY_MATCHES')
+  fireEvent.click(screen.getByRole('link', { name: '查看资料学习历史' }))
+  const entries = await screen.findAllByRole('link', { name: /初次\/普通回答 ·/ })
+  fireEvent.click(entries[0])
+  await screen.findByText('自主核对已保存')
+  expect(screen.getByRole('radio', { name: '部分符合' })).toBeChecked()
+  fireEvent.click(screen.getByRole('radio', { name: '无法确定' }))
+  fireEvent.click(screen.getByRole('button', { name: '保存自主核对' }))
+  await waitFor(() => expect(view.container.querySelectorAll('ol li')).toHaveLength(2))
+  const original = await api.getLearningRecord(documentId, saved.attemptId)
+  expect(original.selfAssessments).toHaveLength(2)
+  fireEvent.click(screen.getByRole('button', { name: '再次主动回忆' }))
+  await screen.findByText('正在回忆 · 复习再次回答')
+  expect(screen.queryByText('冻结参考内容与来源')).not.toBeInTheDocument()
+  fireEvent.click(screen.getByRole('button', { name: '明确跳过' }))
+  await screen.findByText(/已跳过（不表示错误）/)
+  const again = (await api.getLearningHistory(documentId)).attempts[0]
+  expect(again.attemptId).not.toBe(saved.attemptId)
+  expect(again.reviewTaskId).toBeTruthy()
+  const repeat = await api.getLearningRecord(documentId, again.attemptId)
+  expect(repeat.referenceReading).toEqual(original.referenceReading)
+  expect(repeat.instrumentSnapshotId).toBe(original.instrumentSnapshotId)
+  expect(repeat.sourceAttemptId).toBe(original.attemptId)
+}, 15000)
 
 function getReadingUnitLink() { return screen.getByRole('link', { name: /返回学习工作台/ }) }
 

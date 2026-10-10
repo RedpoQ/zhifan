@@ -577,6 +577,37 @@ def _insert_legacy_question(unit_id: str, question_type: str, question_id: str) 
         conn.commit()
 
 
+@pytest.mark.parametrize("evaluation_json", ['[]', '"legacy"', 'null', '42', 'true'])
+def test_legacy_non_object_evaluation_remains_deliverable(evaluation_json: str) -> None:
+    unit_id = _seed_with_units("doc-q-legacy-evaluation")
+    question_id = f"{unit_id}-legacy-question"
+    db_path = database.get_default_database_path()
+    # Seed the historical persisted shape without today's snapshot constructor.
+    with database.get_connection(db_path) as conn:
+        conn.execute(
+            """INSERT INTO questions
+               (id, learning_unit_id, type, stem, answer, evaluation_json, created_at)
+               VALUES (?, ?, 'concept_recall', '请说明历史题目',
+                       '历史答案包含完整定义', ?, '2026-07-26T00:00:00+00:00')""",
+            (question_id, unit_id, evaluation_json),
+        )
+        conn.commit()
+    before = db_path.read_bytes()
+
+    listed = client.get(f"/api/learning-units/{unit_id}/questions")
+    next_question = client.get(f"/api/learning-units/{unit_id}/practice/next")
+
+    assert listed.status_code == next_question.status_code == 200
+    question = listed.json()["questions"][0]
+    assert question["id"] == question_id
+    assert question["stem"] == "请说明历史题目"
+    assert question["interactionMode"] == "text"
+    assert set(question) == LEARNER_QUESTION_FIELDS
+    assert next_question.json()["question"] == question
+    # Delivery must not repair old Questions, Attempts or Instrument Snapshots.
+    assert db_path.read_bytes() == before
+
+
 @pytest.mark.parametrize(
     ("legacy_type", "canonical_type"),
     [

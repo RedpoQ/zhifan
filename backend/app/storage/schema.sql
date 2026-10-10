@@ -126,6 +126,35 @@ CREATE TABLE IF NOT EXISTS answer_attempts (
 CREATE INDEX IF NOT EXISTS idx_answer_attempts_question_id
 ON answer_attempts(question_id);
 
+-- User self-checks are subjective append-only facts, never system evaluations.
+CREATE TABLE IF NOT EXISTS attempt_self_assessments (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  attempt_id TEXT NOT NULL REFERENCES answer_attempts(id),
+  self_assessment TEXT NOT NULL CHECK(self_assessment IN
+    ('MATCHES_REFERENCE', 'PARTIALLY_MATCHES', 'DOES_NOT_MATCH', 'UNSURE')),
+  self_checked_at TEXT NOT NULL,
+  idempotency_key TEXT NOT NULL,
+  UNIQUE(attempt_id, idempotency_key)
+);
+CREATE TRIGGER IF NOT EXISTS self_assessments_no_replace BEFORE INSERT ON attempt_self_assessments
+WHEN EXISTS (SELECT 1 FROM attempt_self_assessments
+             WHERE id = NEW.id OR (attempt_id = NEW.attempt_id AND idempotency_key = NEW.idempotency_key))
+BEGIN SELECT RAISE(ABORT, 'self assessment is append-only'); END;
+CREATE TRIGGER IF NOT EXISTS self_assessments_no_update BEFORE UPDATE ON attempt_self_assessments
+BEGIN SELECT RAISE(ABORT, 'self assessment is append-only'); END;
+CREATE TRIGGER IF NOT EXISTS self_assessments_no_delete BEFORE DELETE ON attempt_self_assessments
+BEGIN SELECT RAISE(ABORT, 'self assessment is append-only'); END;
+
+-- Exact submission fingerprint prevents retries from creating duplicate Attempts.
+CREATE TABLE IF NOT EXISTS recall_submissions (
+  question_id TEXT NOT NULL REFERENCES questions(id),
+  idempotency_key TEXT NOT NULL,
+  request_fingerprint TEXT NOT NULL,
+  attempt_id TEXT NOT NULL UNIQUE REFERENCES answer_attempts(id),
+  review_task_id TEXT REFERENCES review_tasks(id),
+  PRIMARY KEY(question_id, idempotency_key)
+);
+
 CREATE TABLE IF NOT EXISTS weakness_items (
   id TEXT PRIMARY KEY,
   document_id TEXT NOT NULL,
@@ -155,7 +184,7 @@ ON weakness_items(learning_unit_id);
 
 CREATE TABLE IF NOT EXISTS review_tasks (
   id TEXT PRIMARY KEY,
-  weakness_item_id TEXT NOT NULL UNIQUE,
+  weakness_item_id TEXT UNIQUE,
   document_id TEXT NOT NULL,
   learning_unit_id TEXT NOT NULL,
   question_id TEXT NOT NULL,

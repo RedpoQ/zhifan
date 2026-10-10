@@ -10,7 +10,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
-from app.storage.history import require_current_question, ensure_instrument_snapshot, observation_context, learner_observation
+from app.storage.history import require_answerable_question, is_source_bound_recall, ensure_instrument_snapshot, observation_context, learner_observation
 
 from app.storage import (
     find_weakness_item_for_question,
@@ -168,6 +168,8 @@ def _judge_persisted_text_answer(
     answer_payload: dict[str, Any],
     question_row: Any,
 ) -> JudgmentResult:
+    if is_source_bound_recall(question_row):
+        return JudgmentResult('unknown', [], '')
     contract = require_learner_text_contract(question_row)
     interaction_mode = str(question_row["interaction_mode"] or "text")
 
@@ -205,15 +207,19 @@ def submit_answer_in_connection(
     question_row = get_question(conn, question_id)
     if question_row is None:
         return None
-    require_current_question(conn, question_id)
+    require_answerable_question(conn, question_id)
     learning_unit_row = get_learning_unit(conn, question_row["learning_unit_id"])
 
     interaction_mode = str(question_row["interaction_mode"] or "text")
     contract = require_learner_text_contract(question_row)
-    normalized_user_answer = _payload_to_user_answer(payload, user_answer)
+    recall = is_source_bound_recall(question_row)
+    normalized_user_answer = (payload.get('text', user_answer) if recall
+                              else _payload_to_user_answer(payload, user_answer))
+    if not isinstance(normalized_user_answer, str):
+        raise InvalidObservationSubmission('回答必须是文本。')
     if action not in {"answer", "skip"}:
         raise InvalidObservationSubmission("不支持的作答动作。")
-    if action == "answer" and not normalized_user_answer:
+    if action == "answer" and not normalized_user_answer.strip():
         raise InvalidObservationSubmission("答案不能为空；跳过请使用明确的跳过动作。")
     if action == "skip" and (user_answer.strip() or payload):
         raise InvalidObservationSubmission("跳过动作不能同时提交答案。")
@@ -270,6 +276,11 @@ def submit_answer_in_connection(
         judgment.missing_points = []
         judgment.error_reason = ""
         evaluation = {}
+    if recall:
+        context['scorerRan'] = False
+        context['scorer'] = {'identity': None, 'version': None}
+        context['evaluationCriterion'] = 'not_applicable_open_recall'
+        context['limitations'] = ['open_recall_not_semantically_evaluated', 'no_independence_measurement']
     insert_answer_attempt(
         conn,
         id=resolved_attempt_id,

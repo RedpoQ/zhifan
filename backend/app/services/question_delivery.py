@@ -136,6 +136,12 @@ def learner_text_contract(question_row: object) -> LearnerTextContract | None:
 
     question_type = str(question_row["type"] or "").strip()
     stem = str(question_row["stem"] or "").strip()
+    criterion = _json(question_row['evaluation_json'], {})
+    if isinstance(criterion, dict) and criterion.get('identity') == 'source_bound_recall_v1':
+        answer = str(question_row['answer'] or '')
+        if stem and answer.strip():
+            return LearnerTextContract(stem=stem, standard_answer=answer)
+        return None
     if question_type == "judgment":
         if not is_self_contained_text_judgment(question_row):
             return None

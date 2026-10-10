@@ -1,5 +1,9 @@
 import type {
   ReadingResponse,
+  RecallQuestion,
+  LearningRecord,
+  LearningHistory,
+  SelfAssessment,
   AnswerPayload,
   AnswerSubmitResponse,
   AskDocumentQuestionResponse,
@@ -82,6 +86,42 @@ async function fetchJson<T>(path: string, fallbackMessage = '请求失败，请�
 
 export function getLearningUnitReading(documentId: string, unitId: string): Promise<ReadingResponse> {
   return fetchJson<ReadingResponse>(`/api/documents/${encodeURIComponent(documentId)}/learning-units/${encodeURIComponent(unitId)}/reading`, '读取正文失败')
+}
+
+async function postRecall<T>(path: string, body: object = {}): Promise<T> {
+  const response = await safeFetch(`${API_BASE_URL}${path}`, {
+    method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body),
+  })
+  if (!response.ok) {
+    const info = await readErrorCode(response)
+    throw createApiError(info.code, info.message ?? '学习记录操作失败')
+  }
+  return response.json() as Promise<T>
+}
+
+export function createRecall(documentId: string, unitId: string) {
+  return postRecall<RecallQuestion>(`/api/documents/${encodeURIComponent(documentId)}/learning-units/${encodeURIComponent(unitId)}/recall`)
+}
+export function getRecall(questionId: string) {
+  return fetchJson<RecallQuestion>(`/api/recall/questions/${encodeURIComponent(questionId)}`)
+}
+export function getRecallReview(reviewTaskId: string) {
+  return fetchJson<{ reviewTaskId: string; status: 'in_progress' | 'awaiting_validation'; attemptId: string | null; question: RecallQuestion }>(`/api/recall/reviews/${encodeURIComponent(reviewTaskId)}`)
+}
+export function submitRecall(questionId: string, answer: string, action: 'answer' | 'skip', idempotencyKey: string, reviewTaskId?: string) {
+  return postRecall<LearningRecord>(`/api/recall/questions/${encodeURIComponent(questionId)}/answer`, { answer, action, idempotencyKey, reviewTaskId })
+}
+export function getLearningHistory(documentId: string) {
+  return fetchJson<LearningHistory>(`/api/documents/${encodeURIComponent(documentId)}/history`)
+}
+export function getLearningRecord(documentId: string, attemptId: string) {
+  return fetchJson<LearningRecord>(`/api/documents/${encodeURIComponent(documentId)}/history/${encodeURIComponent(attemptId)}`)
+}
+export function saveSelfCheck(documentId: string, attemptId: string, selfAssessment: SelfAssessment, idempotencyKey: string) {
+  return postRecall<LearningRecord>(`/api/documents/${encodeURIComponent(documentId)}/history/${encodeURIComponent(attemptId)}/self-check`, { selfAssessment, idempotencyKey })
+}
+export function startRecallReview(documentId: string, attemptId: string, idempotencyKey: string) {
+  return postRecall<{ reviewTaskId: string; question: RecallQuestion }>(`/api/documents/${encodeURIComponent(documentId)}/history/${encodeURIComponent(attemptId)}/review`, { idempotencyKey })
 }
 
 export function getDocuments(): Promise<DocumentListResponse> {

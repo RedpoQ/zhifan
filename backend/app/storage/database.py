@@ -145,8 +145,37 @@ def _upgrade_review_tasks_for_validation(connection: sqlite3.Connection) -> None
         connection.execute("PRAGMA foreign_keys = ON;")
 
 
+def _upgrade_optional_review_weakness(connection: sqlite3.Connection) -> None:
+    """Manual recall reviews must not manufacture a WeaknessItem."""
+    columns = connection.execute("PRAGMA table_info(review_tasks)").fetchall()
+    if not any(row['name'] == 'weakness_item_id' and row['notnull'] for row in columns):
+        return
+    connection.commit()
+    connection.execute("PRAGMA foreign_keys = OFF")
+    try:
+        connection.execute("BEGIN IMMEDIATE")
+        sql = connection.execute("SELECT sql FROM sqlite_master WHERE name = 'review_tasks'").fetchone()[0]
+        sql = 'CREATE TABLE review_tasks_optional (' + sql.partition('(')[2]
+        sql = sql.replace('weakness_item_id TEXT NOT NULL UNIQUE', 'weakness_item_id TEXT UNIQUE', 1)
+        connection.execute(sql)
+        connection.execute("INSERT INTO review_tasks_optional SELECT * FROM review_tasks")
+        connection.execute("DROP TABLE review_tasks")
+        connection.execute("ALTER TABLE review_tasks_optional RENAME TO review_tasks")
+        connection.execute("CREATE INDEX idx_review_tasks_document_id ON review_tasks(document_id)")
+        connection.execute("CREATE INDEX idx_review_tasks_status ON review_tasks(status)")
+        if connection.execute("PRAGMA foreign_key_check").fetchall():
+            raise ValueError("review migration broke foreign keys")
+        connection.commit()
+    except Exception:
+        connection.rollback()
+        raise
+    finally:
+        connection.execute("PRAGMA foreign_keys = ON")
+
+
 def _migrate_existing_database(connection: sqlite3.Connection) -> None:
     _upgrade_review_tasks_for_validation(connection)
+    _upgrade_optional_review_weakness(connection)
 
     for column_name, column_sql in [
         ("interaction_mode", "interaction_mode TEXT NOT NULL DEFAULT 'text'"),
