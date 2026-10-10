@@ -18,6 +18,8 @@ if __name__ == "__main__":
         main.get_default_database_path = database.get_default_database_path
         os.environ.pop("ZHIFAN_DESKTOP_MODE", None)
         os.environ.pop("DEEPSEEK_API_KEY", None)
+        os.environ.pop("ZHIFAN_LLM_API_KEY", None)
+        os.environ.pop("OPENAI_API_KEY", None)
         if "--fixtures" in sys.argv:
             # Reuse the exact deterministic four-format API fixtures, not any
             # developer/user learning database or configured provider.

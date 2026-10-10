@@ -40,6 +40,25 @@ def require_current_question(conn: sqlite3.Connection, question_id: str) -> sqli
     return row
 
 
+def is_source_bound_recall(question: Any) -> bool:
+    snapshot = _json(question['instrument_snapshot_json'], {})
+    return snapshot.get('generation', {}).get('path') == 'source_bound_recall_v1'
+
+
+def require_answerable_question(conn: sqlite3.Connection, question_id: str) -> sqlite3.Row | None:
+    question = conn.execute('SELECT * FROM questions WHERE id = ?', (question_id,)).fetchone()
+    if question is not None and is_source_bound_recall(question):
+        snapshot = _validate_instrument_snapshot(conn, question, _json(question['instrument_snapshot_json'], {}))
+        reference = snapshot.get('evaluationCriterion', {}).get('referenceReading', {})
+        if (reference.get('status') not in {'RESOLVED', 'PAGE_SCOPE'} or not reference.get('blocks')
+                or reference.get('contentRevisionId') != snapshot.get('contentRevisionId')
+                or reference.get('documentId') != snapshot.get('documentId')
+                or reference.get('learningUnitId') != snapshot.get('learningUnitId')):
+            raise ValueError('frozen recall reference unavailable')
+        return question
+    return require_current_question(conn, question_id)
+
+
 def is_current_unit(conn: sqlite3.Connection, unit_id: str) -> bool:
     return conn.execute(
         """SELECT 1 FROM learning_units lu JOIN documents d ON d.id = lu.document_id
@@ -235,6 +254,8 @@ def instrument_snapshot_v2(
     snapshot["formatVersion"] = 2
     snapshot["id"] = f"instrument:{question['id']}:v2"
     snapshot["objectiveTarget"] = objective_target
+    if generation_path == 'source_bound_recall_v1':
+        snapshot['generation']['version'] = 'source_bound_recall_v1'
     return snapshot
 
 

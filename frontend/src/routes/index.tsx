@@ -4,6 +4,8 @@ import { AppShell } from '@/components/layout/AppShell'
 import { AnalysisPage } from '@/pages/AnalysisPage'
 import { DesktopPage } from '@/pages/DesktopPage'
 import { ReadingPage } from '@/pages/ReadingPage'
+import { RecallPage } from '@/pages/RecallPage'
+import { LearningHistoryPage } from '@/pages/LearningHistoryPage'
 import { SettingsPage } from '@/pages/SettingsPage'
 import { StudyWorkbenchPage } from '@/pages/StudyWorkbenchPage'
 import { UploadPage } from '@/pages/UploadPage'
@@ -22,6 +24,9 @@ export function createAppRoutes(onBackToLauncher?: () => void): RouteObject[] {
         { path: 'analysis', element: <AnalysisPage /> },
         { path: 'analysis/:documentId', element: <AnalysisPage /> },
         { path: 'read/:documentId/:unitId', element: <ReadingPage /> },
+        { path: 'recall/:documentId/:unitId', element: <RecallPage /> },
+        { path: 'history/:documentId', element: <LearningHistoryPage /> },
+        { path: 'history/:documentId/:attemptId', element: <LearningHistoryPage /> },
         { path: 'study', element: <StudyWorkbenchPage /> },
         { path: 'study/:documentId', element: <StudyWorkbenchPage /> },
         { path: 'weakness', element: <WeaknessPage /> },

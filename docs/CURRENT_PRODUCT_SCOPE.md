@@ -2,6 +2,23 @@
 
 > 本文记录基线代码、用户入口、验证证据和缺口。产品目标由 [PRD.md](PRD.md) 定义；计划、内部 Service、未提交候选与历史测试不等于当前已验证产品。
 
+## Slice 3C 候选补充（未提交 / 独立 Review 待定）
+
+以下候选建立在已核实的远端 `main@242eb1beb7fe5d488bfc49cba722ccdc6b8009ea`
+（Slice 3A/3B 合并基线），分支 `feat/phase3c-no-key-loop`，不是下方旧审计的能力声明。
+用户本轮仅授权最小无 Key 主动回忆、自主核对、资料内只读历史及主动再次复习；不授权
+Commit、Push、PR、Merge、Slice 3D 或 Phase 4/5 收口。
+
+候选已接入共用 React 路由：阅读器/工作台 → 来源绑定自主复述 → 原始回答或明确 skip
+→ 保存后揭示冻结参考 → 四档追加式自评 → 资料历史 → 原 Snapshot 再次复习。
+新路径不调用模型或关键词评分，系统结果为 unknown，不制造 WeaknessItem 或能力主张。
+PDF/PPTX 仍为 PAGE_SCOPE；旧模板训练/评分保持兼容，不宣称已修复全部旧路径。
+
+具体 API、迁移及限制见 [NO_KEY_RECALL_CONTRACT.md](NO_KEY_RECALL_CONTRACT.md)，
+执行检查与候选文件清单见 [PHASE_3C_REVIEW_REPORT.md](PHASE_3C_REVIEW_REPORT.md)。
+自动化及合成本地集成检查通过不等于固定真实资产、独立 Review、真实 AI 或 Windows
+业务验收通过；本候选尚未合并/发布。下方保留的是历史基线审计事实。
+
 ## 1. 审计基线与状态词
 
 | 项目 | 值 |

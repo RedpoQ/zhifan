@@ -337,7 +337,8 @@ def insert_answer_attempt(
     observation_context_json: str | None = None,
 ) -> None:
     _reserve_write(conn)
-    question = require_current_question(conn, question_id)
+    from .history import require_answerable_question
+    question = require_answerable_question(conn, question_id)
     if observation_context_json is None:
         snapshot = ensure_instrument_snapshot(conn, question)
         observation_context_json = json.dumps(observation_context(snapshot, legacy=True))

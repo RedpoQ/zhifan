@@ -6,6 +6,19 @@
 
 阶段顺序不可因便利功能、技术探索或未审查修复而跳跃。除当前阶段外，后续阶段都不是已完成能力或交付承诺。
 
+## 当前任务授权补充：Phase 3 / Slice 3C 候选
+
+本轮用户明确授权从 Slice 3B 合并基线
+`242eb1beb7fe5d488bfc49cba722ccdc6b8009ea` 在独立 worktree/分支实施
+无 Key 来源绑定主动回忆、自主核对追加修订、只读资料历史及主动再次复习。
+这是对下方历史阶段授权记录的任务级补充，不改写此前审计/决策事实，不隐含启动
+Slice 3D、真实 AI、Phase 4 或 Phase 5。
+
+候选分支 `feat/phase3c-no-key-loop`；实施与验证记录见
+[PHASE_3C_REVIEW_REPORT.md](PHASE_3C_REVIEW_REPORT.md)。最终停止在独立 Review 待定状态，
+不 Commit、Push、创建 PR、Merge 或发布；原 dirty main 的 24 个修改文件及 1 个未跟踪
+文件保持原样。工程测试不是真实产品验收，后续阶段仍须单独授权。
+
 ## v0.2-alpha 产品阶段（2026-10-09）
 
 依据用户批准的 Phase 0-B v1.1：Materials-first；AI 是长期核心语义能力，alpha 至少提供可信任务与参考反馈；无 Key 可靠阅读、主动回忆、自主核对及历史访问；完整 Learning Loop 用户集成、知识同步、通用 AI 自动评分和 4B2 延期。详细 P0 / P1 / DEFER 与验收以 [PRD.md](PRD.md) 为准，不重开范围讨论。

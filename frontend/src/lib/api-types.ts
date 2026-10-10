@@ -160,6 +160,49 @@ export type LearningUnitSourceRef = {
   chunkId: string
 }
 
+export type SelfAssessment = 'MATCHES_REFERENCE' | 'PARTIALLY_MATCHES' | 'DOES_NOT_MATCH' | 'UNSURE'
+
+export interface RecallQuestion {
+  questionId: string
+  documentId: string
+  learningUnitId: string
+  contentRevisionId: string
+  instrumentSnapshotId: string
+  generationPath: 'source_bound_recall_v1'
+  stem: string
+  interactionMode: 'text'
+}
+
+export interface LearningRecord {
+  attemptId: string
+  questionId: string
+  documentId: string
+  learningUnitId: string
+  contentRevisionId: string | null
+  instrumentSnapshotId: string | null
+  stem: string
+  rawAnswer: string
+  answerPayload: Record<string, unknown>
+  answerSubmittedAt: string
+  activity: string
+  systemEvaluation: { result: string; scorer: { identity: string | null; version: string | null } | null; scorerRan: boolean | null; limitations: string[] }
+  generationPath: string
+  referenceReading: ReadingResponse | null
+  frozenReference: string | null
+  referenceSourceRefs: Array<{ chunkId: string; page: number; excerpt: string }>
+  selfAssessments: Array<{ id: number; selfAssessment: SelfAssessment; selfCheckedAt: string }>
+  selfAssessment: SelfAssessment | null
+  selfCheckedAt: string | null
+  reviewTaskId: string | null
+  sourceAttemptId: string | null
+  limitations: string[]
+}
+
+export interface LearningHistory {
+  documentId: string
+  attempts: Array<Pick<LearningRecord, 'attemptId' | 'questionId' | 'learningUnitId' | 'contentRevisionId' | 'answerSubmittedAt' | 'activity' | 'selfAssessment' | 'reviewTaskId' | 'generationPath'>>
+}
+
 export type ReadingResponse = {
   documentId: string
   learningUnitId: string

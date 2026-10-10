@@ -884,7 +884,11 @@ export function StudyWorkbenchPage() {
       </header>
 
       <main className="px-7 pb-24 pt-6">
-        {resolvedActiveUnitId && <Link className="mb-4 inline-block text-sm text-[#0037b0]" to={`/read/${documentId}/${resolvedActiveUnitId}`}>阅读完整正文</Link>}
+        <nav className="mb-4 flex flex-wrap gap-4 text-sm text-[#0037b0]">
+          {resolvedActiveUnitId && <><Link to={`/read/${documentId}/${resolvedActiveUnitId}`}>阅读完整正文</Link>
+            <Link to={`/recall/${documentId}/${resolvedActiveUnitId}`}>无 Key 主动回忆与自主核对</Link></>}
+          <Link to={`/history/${documentId}`}>资料学习历史</Link>
+        </nav>
         <div className="flex items-center gap-2 py-1 text-[12px] font-semibold">
           <span className="text-[#434655]">当前阶段：</span>
           <span className="font-bold text-[#0037b0]">
