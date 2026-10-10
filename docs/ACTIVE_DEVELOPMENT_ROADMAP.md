@@ -6,6 +6,19 @@
 
 阶段顺序不可因便利功能、技术探索或未审查修复而跳跃。除当前阶段外，后续阶段都不是已完成能力或交付承诺。
 
+## 当前任务授权补充：Phase 3 / Slice 3D 候选
+
+本轮用户从已核验远端 `main@63bd8280d97955679c7e926a7a46520e09e96401`
+（3A/3B/3C 已合并）明确授权独立 `feat/phase3d-ai-tasks` 候选：可信 AI 学习任务、
+冻结参考反馈、复用 3C 回答/自主核对/只读历史/手动复习及工程验证。
+此任务级授权替代下方 3C 记录对“尚未授权 3D”的当前适用性；保留历史授权事实。
+
+仍禁止 Commit、Push、创建 PR、Merge 或 Release；原 dirty main 保留。
+真实付费模型调用须额外授权。独立 Review 待定；Phase 4 的真实模型 12 题人工验收和
+Windows E2E 及 Phase 5 发布决策均未启动。技术合同见
+[AI_LEARNING_TASK_CONTRACT.md](AI_LEARNING_TASK_CONTRACT.md)，验证见
+[PHASE_3D_AI_TASKS_REPORT.md](reports/PHASE_3D_AI_TASKS_REPORT.md)。
+
 ## 当前任务授权补充：Phase 3 / Slice 3C 候选
 
 本轮用户明确授权从 Slice 3B 合并基线

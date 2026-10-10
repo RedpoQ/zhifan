@@ -45,6 +45,7 @@ export function ReadingPage() {
         <Link to={`/analysis/${documentId}`}>返回学习地图</Link>
         <Link to={`/study/${documentId}`} state={{ unitId }}>返回学习工作台 · 继续主动回忆</Link>
         <Link to={`/recall/${documentId}/${unitId}`}>开始无 Key 主动回忆</Link>
+        <Link to={`/recall/${documentId}/${unitId}?mode=ai`}>AI 学习任务</Link>
         <Link to={`/history/${documentId}`}>资料学习历史</Link>
       </nav>
       <h1 className="text-2xl font-bold">{reading?.documentTitle ?? '资料阅读'}</h1>

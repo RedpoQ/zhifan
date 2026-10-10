@@ -2,6 +2,19 @@
 
 > 本文记录基线代码、用户入口、验证证据和缺口。产品目标由 [PRD.md](PRD.md) 定义；计划、内部 Service、未提交候选与历史测试不等于当前已验证产品。
 
+## Slice 3D 候选补充（未提交 / 独立 Review 待定）
+
+基线为已核验远端 `main@63bd8280d97955679c7e926a7a46520e09e96401`，其已合并
+3A/3B/3C；下方 3C 候选和 Phase 0 审计段落保留为历史事实。
+`feat/phase3d-ai-tasks` 新候选提供明确 AI 入口、真实单元原文上下文、严格候选/来源/
+Revision 校验、保存生成身份、提交后冻结参考反馈及同一套四档自主核对/只读历史/
+原任务复习。新 AI 开放回答系统评价 unknown，无自动能力判断；基础回忆独立可用。
+
+本地四格式 Mock HTTP/Chromium 集成与工程检查的具体执行结果见
+[实施报告](reports/PHASE_3D_AI_TASKS_REPORT.md)，边界见
+[AI 合同](AI_LEARNING_TASK_CONTRACT.md)。候选不是 main 已提交或发布能力；
+真实 Provider、12 题人工质量验收、Windows E2E 均 NOT_RUN，独立 Review PENDING。
+
 ## Slice 3C 候选补充（未提交 / 独立 Review 待定）
 
 以下候选建立在已核实的远端 `main@242eb1beb7fe5d488bfc49cba722ccdc6b8009ea`

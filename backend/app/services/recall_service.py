@@ -15,7 +15,7 @@ from pathlib import Path
 from app.services.answer_service import submit_answer_in_connection
 from app.services.document_reading import read_learning_unit
 from app.storage import get_connection, insert_question
-from app.storage.history import is_source_bound_recall, require_revision
+from app.storage.history import is_source_bound_recall, is_self_checked_task, require_revision
 
 PATH = 'source_bound_recall_v1'
 PROMPT = '不看原文，用自己的话复述刚阅读的内容：你记得哪些要点、条件或步骤？这是来源绑定的自主复述练习，系统不判断语义正确性。'
@@ -54,7 +54,7 @@ def _question(conn, question_id):
     question = conn.execute('SELECT * FROM questions WHERE id = ?', (question_id,)).fetchone()
     if question is None:
         raise RecallError('QUESTION_NOT_FOUND', '回忆任务不存在。', 404)
-    if not is_source_bound_recall(question):
+    if not is_self_checked_task(question):
         raise RecallError('NOT_SOURCE_BOUND_RECALL', '此任务不属于来源绑定自主回忆路径。')
     return question
 
@@ -63,7 +63,8 @@ def delivery(question):
     snapshot = _json(question['instrument_snapshot_json'], {})
     return {'questionId': question['id'], 'learningUnitId': snapshot['learningUnitId'],
             'documentId': snapshot['documentId'], 'contentRevisionId': snapshot['contentRevisionId'],
-            'instrumentSnapshotId': snapshot['id'], 'generationPath': PATH,
+            'instrumentSnapshotId': snapshot['id'], 'generationPath': snapshot['generation']['path'],
+            'generationProvenance': {k: v for k, v in snapshot['generation'].items() if k not in {'path', 'version'}},
             'stem': snapshot['delivery']['stem'], 'interactionMode': 'text'}
 
 
@@ -150,7 +151,8 @@ def _detail(conn, attempt_id, document_id):
                                  'evaluation': _json(row['evaluation_json'], {}),
                                  'limitations': context.get('limitations', [])},
             'generationPath': snapshot.get('generation', {}).get('path', 'unknown'),
-            'referenceReading': reference,
+            'referenceReading': reference, 'explanation': snapshot.get('explanation', ''),
+            'generationProvenance': snapshot.get('generation', {}),
             'frozenReference': snapshot.get('standardTextAnswer') or snapshot.get('answer'),
             'referenceSourceRefs': snapshot.get('sourceRefs', []),
             'selfAssessments': checks, 'selfAssessment': checks[-1]['selfAssessment'] if checks else None,

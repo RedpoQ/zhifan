@@ -162,13 +162,28 @@ export type LearningUnitSourceRef = {
 
 export type SelfAssessment = 'MATCHES_REFERENCE' | 'PARTIALLY_MATCHES' | 'DOES_NOT_MATCH' | 'UNSURE'
 
+export interface GenerationProvenance {
+  provider?: string
+  baseUrl?: string
+  modelId?: string
+  modelVersion?: string | null
+  promptVersion?: string
+  generatorVersion?: string
+  generatedAt?: string
+  generationTaskId?: string
+  latencyMs?: number
+  tokenUsage?: Record<string, unknown> | null
+  cost?: number | null
+}
+
 export interface RecallQuestion {
   questionId: string
   documentId: string
   learningUnitId: string
   contentRevisionId: string
   instrumentSnapshotId: string
-  generationPath: 'source_bound_recall_v1'
+  generationPath: 'source_bound_recall_v1' | 'grounded_ai_learning_v1'
+  generationProvenance?: GenerationProvenance
   stem: string
   interactionMode: 'text'
 }
@@ -189,6 +204,8 @@ export interface LearningRecord {
   generationPath: string
   referenceReading: ReadingResponse | null
   frozenReference: string | null
+  explanation?: string
+  generationProvenance?: GenerationProvenance
   referenceSourceRefs: Array<{ chunkId: string; page: number; excerpt: string }>
   selfAssessments: Array<{ id: number; selfAssessment: SelfAssessment; selfCheckedAt: string }>
   selfAssessment: SelfAssessment | null

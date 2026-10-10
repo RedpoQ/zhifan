@@ -593,3 +593,7 @@ export async function getWeaknessDetail(
 
   return response.json() as Promise<import('@/lib/api-types').WeaknessItemResponse>
 }
+
+export function createAiTasks(documentId: string, unitId: string) {
+  return postRecall<{ status: 'generated' | 'reused'; questions: RecallQuestion[]; rejectedCount?: number }>(`/api/documents/${encodeURIComponent(documentId)}/learning-units/${encodeURIComponent(unitId)}/ai-tasks`)
+}

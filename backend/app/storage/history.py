@@ -45,9 +45,14 @@ def is_source_bound_recall(question: Any) -> bool:
     return snapshot.get('generation', {}).get('path') == 'source_bound_recall_v1'
 
 
+def is_self_checked_task(question: Any) -> bool:
+    snapshot = _json(question['instrument_snapshot_json'], {})
+    return snapshot.get('generation', {}).get('path') in {'source_bound_recall_v1', 'grounded_ai_learning_v1'}
+
+
 def require_answerable_question(conn: sqlite3.Connection, question_id: str) -> sqlite3.Row | None:
     question = conn.execute('SELECT * FROM questions WHERE id = ?', (question_id,)).fetchone()
-    if question is not None and is_source_bound_recall(question):
+    if question is not None and is_self_checked_task(question):
         snapshot = _validate_instrument_snapshot(conn, question, _json(question['instrument_snapshot_json'], {}))
         reference = snapshot.get('evaluationCriterion', {}).get('referenceReading', {})
         if (reference.get('status') not in {'RESOLVED', 'PAGE_SCOPE'} or not reference.get('blocks')
@@ -256,6 +261,12 @@ def instrument_snapshot_v2(
     snapshot["objectiveTarget"] = objective_target
     if generation_path == 'source_bound_recall_v1':
         snapshot['generation']['version'] = 'source_bound_recall_v1'
+    if generation_path == 'grounded_ai_learning_v1':
+        criterion = snapshot['evaluationCriterion']
+        snapshot['generation'] = {'path': generation_path, 'version': generation_path,
+                                  **criterion['generationProvenance']}
+        snapshot['context'] = criterion['aiContext']
+        snapshot['contextFingerprint'] = hashlib.sha256(json.dumps(snapshot['context'], ensure_ascii=False, sort_keys=True).encode()).hexdigest()
     return snapshot
 
 

@@ -33,6 +33,7 @@ function History({ documentId, attemptId }: { documentId: string; attemptId?: st
       {history.attempts.length === 0 && <p>尚无已保存的学习记录。</p>}
       <ol className="space-y-4">{history.attempts.map((item) => <li key={item.attemptId} className="rounded-xl border p-4">
         <Link to={`/history/${documentId}/${item.attemptId}`} className="text-[var(--primary)]">{item.reviewTaskId ? '复习再次回答' : '初次/普通回答'} · {item.answerSubmittedAt}</Link>
+        <p>{item.generationPath === 'grounded_ai_learning_v1' ? 'AI 生成' : item.generationPath === 'source_bound_recall_v1' ? '基础回忆' : `历史任务 · ${item.generationPath}`}</p>
         <p className="break-all">Revision：{item.contentRevisionId ?? '未知'} · {item.activity === 'skip' ? '已跳过' : '已保存回答'}</p>
         <p>{item.selfAssessment ? SELF_ASSESSMENT_LABELS[item.selfAssessment] : '尚未自主核对'}</p>
       </li>)}</ol>
