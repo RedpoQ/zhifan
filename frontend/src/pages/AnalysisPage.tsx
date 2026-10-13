@@ -11,6 +11,7 @@ import {
 } from 'lucide-react'
 import { Link, useNavigate, useParams } from 'react-router-dom'
 
+import { Button } from '@/components/ui/button'
 import {
   generateLearningUnits,
   getDocumentById,
@@ -720,29 +721,41 @@ function PathUnitRow({
       </button>
 
       <div className="col-span-2 flex flex-wrap items-center justify-end gap-3">
-        <UnitActions unit={item.unit} />
-        <button
-          type="button"
-          onClick={(event) => {
-            event.stopPropagation()
-            onOpen()
-          }}
-          className="inline-flex shrink-0 items-center gap-1 rounded-lg bg-[var(--primary)] px-3 py-2 text-sm font-semibold text-white hover:bg-[var(--on-primary-fixed-variant)]"
-        >
-          旧版训练
-          <ArrowRight className="h-4 w-4" />
-        </button>
+        <UnitActions unit={item.unit} onOpen={onOpen} />
       </div>
     </article>
   )
 }
 
-function UnitActions({ unit }: { unit: LearningUnitResponse }) {
-  return <nav aria-label="单元学习方式" className="flex flex-wrap gap-3 text-sm font-semibold text-[var(--primary)]">
-    <Link to={`/read/${unit.documentId}/${unit.id}`}>阅读完整正文</Link>
-    <Link to={`/recall/${unit.documentId}/${unit.id}`}>直接主动回忆</Link>
-    <Link to={`/recall/${unit.documentId}/${unit.id}?mode=ai`}>AI 学习任务（可选）</Link>
-  </nav>
+function UnitActions({ unit, onOpen }: { unit: LearningUnitResponse; onOpen: () => void }) {
+  return (
+    <nav
+      aria-label="单元学习方式"
+      className="flex flex-wrap items-center gap-3 text-sm"
+      onClick={(event) => event.stopPropagation()}
+    >
+      <Button asChild>
+        <Link to={`/read/${unit.documentId}/${unit.id}`}>阅读完整正文</Link>
+      </Button>
+      <Button asChild variant="secondary">
+        <Link to={`/recall/${unit.documentId}/${unit.id}`}>直接主动回忆</Link>
+      </Button>
+      <Link
+        className="py-2 text-[var(--primary)] hover:underline"
+        to={`/recall/${unit.documentId}/${unit.id}?mode=ai`}
+      >
+        AI 学习任务（可选）
+      </Link>
+      <button
+        type="button"
+        onClick={onOpen}
+        className="inline-flex items-center gap-1 py-2 text-xs text-[var(--secondary)] hover:underline"
+      >
+        旧版训练
+        <ArrowRight className="h-3 w-3" />
+      </button>
+    </nav>
+  )
 }
 
 function DetailPanel({
@@ -844,15 +857,7 @@ function DetailPanel({
         </div>
 
         <div className="border-t border-[var(--border-default)] p-5">
-          <UnitActions unit={item.unit} />
-          <button
-            type="button"
-            onClick={onOpen}
-            className="flex w-full items-center justify-center gap-2 rounded-lg bg-[var(--primary)] px-4 py-3 text-sm font-semibold text-white hover:bg-[var(--on-primary-fixed-variant)]"
-          >
-            旧版训练
-            <ArrowRight className="h-4 w-4" />
-          </button>
+          <UnitActions unit={item.unit} onOpen={onOpen} />
         </div>
       </div>
     </aside>

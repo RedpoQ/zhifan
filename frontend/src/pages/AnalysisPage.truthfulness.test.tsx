@@ -1,6 +1,6 @@
 import { render, screen, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
-import { MemoryRouter, Route, Routes } from 'react-router-dom'
+import { MemoryRouter, Route, Routes, useLocation } from 'react-router-dom'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 import * as api from '@/lib/api'
@@ -39,6 +39,11 @@ function learningUnit(overrides: Partial<LearningUnitResponse> = {}): LearningUn
   }
 }
 
+function NavigationTarget() {
+  const location = useLocation()
+  return <p data-testid="navigation-target">{JSON.stringify(location)}</p>
+}
+
 function renderLearningMap(unit: LearningUnitResponse, weaknessUnavailable = false, status = 'ready') {
   vi.mocked(api.getDocumentById).mockResolvedValue({ ...documentFixture, status })
   vi.mocked(api.getLearningUnits).mockResolvedValue({
@@ -61,6 +66,9 @@ function renderLearningMap(unit: LearningUnitResponse, weaknessUnavailable = fal
     <MemoryRouter initialEntries={['/analysis/doc-1']}>
       <Routes>
         <Route path="/analysis/:documentId" element={<AnalysisPage />} />
+        <Route path="/read/:documentId/:unitId" element={<NavigationTarget />} />
+        <Route path="/recall/:documentId/:unitId" element={<NavigationTarget />} />
+        <Route path="/study/:documentId" element={<NavigationTarget />} />
       </Routes>
     </MemoryRouter>,
   )
@@ -101,16 +109,61 @@ describe('Learning Map content truthfulness', () => {
     confirm.mockRestore()
   })
 
-  it('offers full reading and direct basic or optional AI tasks outside the hidden detail panel', async () => {
+  it('uses the same reading-first hierarchy in rows and detail, with wrapping row actions outside the hidden sidebar', async () => {
     renderLearningMap(learningUnit())
-    const row = (await screen.findAllByRole('navigation', { name: '单元学习方式' })).find((nav) => nav.closest('article'))!.closest('article')!
-    const actions = within(row).getByRole('navigation', { name: '单元学习方式' })
-    expect(within(actions).getByRole('link', { name: '阅读完整正文' })).toHaveAttribute('href', '/read/doc-1/lu-1')
-    expect(within(actions).getByRole('link', { name: '直接主动回忆' })).toHaveAttribute('href', '/recall/doc-1/lu-1')
-    expect(within(actions).getByRole('link', { name: 'AI 学习任务（可选）' })).toHaveAttribute('href', '/recall/doc-1/lu-1?mode=ai')
-    expect(actions.closest('aside')).toBeNull()
-    expect(within(row).getByRole('button', { name: '旧版训练' })).toBeEnabled()
+    const groups = await screen.findAllByRole('navigation', { name: '单元学习方式' })
+    expect(groups).toHaveLength(2)
+    for (const actions of groups) {
+      const reading = within(actions).getByRole('link', { name: '阅读完整正文' })
+      const recall = within(actions).getByRole('link', { name: '直接主动回忆' })
+      const ai = within(actions).getByRole('link', { name: 'AI 学习任务（可选）' })
+      const legacy = within(actions).getByRole('button', { name: '旧版训练' })
+      expect(reading).toHaveAttribute('href', '/read/doc-1/lu-1')
+      expect(reading).toHaveClass('bg-[var(--primary)]', 'text-white')
+      expect(recall).toHaveAttribute('href', '/recall/doc-1/lu-1')
+      expect(recall).toHaveClass('border', 'bg-white')
+      expect(ai).toHaveAttribute('href', '/recall/doc-1/lu-1?mode=ai')
+      expect(ai).toHaveClass('hover:underline')
+      expect(legacy).toHaveClass('text-xs', 'text-[var(--secondary)]', 'hover:underline')
+      expect(legacy).toBeEnabled()
+      for (const secondary of [recall, ai, legacy]) {
+        expect(secondary).not.toHaveClass('bg-[var(--primary)]')
+        expect(secondary).not.toHaveClass('text-white')
+      }
+      expect(Array.from(actions.children)).toEqual([reading, recall, ai, legacy])
+      expect(actions).toHaveClass('flex-wrap')
+    }
+    const rowActions = groups.find((nav) => nav.closest('article'))!
+    expect(rowActions.closest('aside')).toBeNull()
+    for (let node: HTMLElement | null = rowActions; node; node = node.parentElement) {
+      expect(node.className).not.toMatch(/(^|\s)(hidden|\S+:hidden)(\s|$)/)
+    }
+    expect(groups.find((nav) => nav.closest('aside'))).toBeDefined()
     expect(screen.getByRole('link', { name: '资料学习历史' })).toHaveAttribute('href', '/history/doc-1')
+  })
+
+  describe.each(['row', 'detail'])('%s learning actions', (surface) => {
+    it.each([
+      ['阅读完整正文', '/read/doc-1/lu-1', ''],
+      ['直接主动回忆', '/recall/doc-1/lu-1', ''],
+      ['AI 学习任务（可选）', '/recall/doc-1/lu-1', '?mode=ai'],
+      ['旧版训练', '/study/doc-1', ''],
+    ])('navigates %s directly with the correct unit identity', async (name, pathname, search) => {
+      const user = userEvent.setup()
+      renderLearningMap(learningUnit())
+      const groups = await screen.findAllByRole('navigation', { name: '单元学习方式' })
+      const actions = groups.find((nav) => nav.closest(surface === 'row' ? 'article' : 'aside'))!
+      await user.click(within(actions).getByRole(name === '旧版训练' ? 'button' : 'link', { name }))
+      const location = JSON.parse((await screen.findByTestId('navigation-target')).textContent!)
+      expect(location.pathname).toBe(pathname)
+      expect(location.search).toBe(search)
+      if (name === '旧版训练') {
+        expect(location.state).toEqual({ unitId: 'lu-1' })
+        expect(JSON.parse(window.localStorage.getItem('zhifan.current-learning-unit')!))
+          .toEqual({ documentId: 'doc-1', unitId: 'lu-1' })
+      }
+      expect(api.generateLearningUnits).not.toHaveBeenCalled()
+    })
   })
 
   it.each(['processing', 'failed', 'unexpected'])('shows actual document status %s rather than parsed success', async (status) => {
