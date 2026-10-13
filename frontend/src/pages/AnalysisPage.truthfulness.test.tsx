@@ -1,4 +1,4 @@
-import { render, screen, within } from '@testing-library/react'
+import { act, render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { MemoryRouter, Route, Routes, useLocation } from 'react-router-dom'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
@@ -76,7 +76,8 @@ function renderLearningMap(unit: LearningUnitResponse, weaknessUnavailable = fal
 }
 
 beforeEach(() => {
-  vi.clearAllMocks()
+  vi.resetAllMocks()
+  localStorage.clear()
 })
 
 describe('Learning Map content truthfulness', () => {
@@ -110,7 +111,7 @@ describe('Learning Map content truthfulness', () => {
     confirm.mockRestore()
   })
 
-  it('uses the same reading-first hierarchy in rows and detail, with wrapping row actions outside the hidden sidebar', async () => {
+  it('uses the same reading-first hierarchy in rows and responsive detail, with wrapping actions', async () => {
     renderLearningMap(learningUnit())
     const groups = await screen.findAllByRole('navigation', { name: '单元学习方式' })
     expect(groups).toHaveLength(2)
@@ -142,7 +143,11 @@ describe('Learning Map content truthfulness', () => {
     for (let node: HTMLElement | null = rowActions; node; node = node.parentElement) {
       expect(node.className).not.toMatch(/(^|\s)(hidden|\S+:hidden)(\s|$)/)
     }
-    expect(groups.find((nav) => nav.closest('aside'))).toBeDefined()
+    const panel = groups.find((nav) => nav.closest('aside'))!.closest('aside')!
+    expect(panel).toHaveAccessibleName('所选学习单元详情')
+    expect(panel).not.toHaveClass('hidden')
+    expect(panel.className).not.toMatch(/(^|\s)\S*:hidden(\s|$)/)
+    expect(screen.getAllByText(/规则整理/).length).toBeGreaterThan(0)
     expect(screen.getByRole('link', { name: '资料学习历史' })).toHaveAttribute('href', '/history/doc-1')
   })
 
@@ -174,6 +179,10 @@ describe('Learning Map content truthfulness', () => {
     renderLearningMap(learningUnit(), false, status)
     expect(await screen.findByText(status === 'processing' ? '解析中' : status === 'failed' ? '解析失败' : '状态未知（unexpected）')).toBeInTheDocument()
     expect(screen.queryByText('已解析')).not.toBeInTheDocument()
+    expect(api.getLearningUnits).not.toHaveBeenCalled()
+    expect(api.generateLearningUnits).not.toHaveBeenCalled()
+    expect(screen.queryByRole('link', { name: '阅读完整正文' })).not.toBeInTheDocument()
+    expect(screen.getByRole('link', { name: '资料学习历史' })).toHaveAttribute('href', '/history/doc-1')
   })
 
   it('keeps unavailable weakness data unknown instead of showing zero or an empty state', async () => {
@@ -260,7 +269,8 @@ describe('Learning Map content truthfulness', () => {
     expect(screen.getByText('3 个要点')).toBeInTheDocument()
     expect(screen.getAllByText('保留 的短要点').length).toBeGreaterThan(0)
     expect(screen.getAllByText('第二个持久化要点').length).toBeGreaterThan(0)
-    expect(screen.getByTitle(`${longKeyPoint.slice(0, 14)}...`)).toBeInTheDocument()
+    expect(screen.getByTitle(longKeyPoint)).toBeInTheDocument()
+    expect(screen.getByText(longKeyPoint)).toBeInTheDocument()
 
     const keyPointSection = screen.getByRole('heading', { name: '核心要点' }).closest('section')
     expect(keyPointSection).not.toBeNull()
@@ -304,5 +314,81 @@ describe('Learning Map content truthfulness', () => {
     expect(
       within(row as HTMLElement).queryByText('启发式困难候选句子足够长但不是正式摘要'),
     ).not.toBeInTheDocument()
+  })
+
+  it('does not turn pending unit counts into zero or display actionable stale details', async () => {
+    renderLearningMap(learningUnit())
+    vi.mocked(api.getLearningUnits).mockReturnValue(new Promise(() => {}))
+    expect(await screen.findByText('正在加载学习单元...')).toBeInTheDocument()
+    expect(screen.getByText('单元与要点数量尚未确认')).toBeInTheDocument()
+    expect(screen.queryByText('0 个学习单元 · 0 个核心要点')).not.toBeInTheDocument()
+    expect(screen.queryByRole('navigation', { name: '单元学习方式' })).not.toBeInTheDocument()
+  })
+
+  it('does not generate when unit loading fails and recovers on explicit retry', async () => {
+    renderLearningMap(learningUnit())
+    vi.mocked(api.getLearningUnits).mockRejectedValueOnce(new Error('单元网络失败')).mockResolvedValueOnce({ documentId: 'doc-1', units: [learningUnit()], total: 1 })
+    expect(await screen.findByText('单元网络失败')).toBeInTheDocument()
+    expect(api.generateLearningUnits).not.toHaveBeenCalled()
+    expect(screen.queryByRole('navigation', { name: '单元学习方式' })).not.toBeInTheDocument()
+    expect(screen.getByText('单元与要点数量尚未确认')).toBeInTheDocument()
+    await userEvent.click(screen.getByRole('button', { name: '重试' }))
+    expect(await screen.findAllByRole('navigation', { name: '单元学习方式' })).toHaveLength(2)
+  })
+
+  it('distinguishes creating rules from loading and acknowledges a confirmed empty result', async () => {
+    let finish!: (value: { documentId: string; units: LearningUnitResponse[]; generated: number }) => void
+    renderLearningMap(learningUnit())
+    vi.mocked(api.getLearningUnits).mockResolvedValue({ documentId: 'doc-1', units: [], total: 0 })
+    vi.mocked(api.generateLearningUnits).mockReturnValue(new Promise((done) => { finish = done }))
+    expect(await screen.findByText('正在创建并保存规则学习单元…')).toBeInTheDocument()
+    expect(screen.queryByText('暂无学习单元')).not.toBeInTheDocument()
+    expect(screen.queryByText('0 个学习单元 · 0 个核心要点')).not.toBeInTheDocument()
+    await act(async () => { finish({ documentId: 'doc-1', units: [], generated: 0 }) })
+    expect(screen.getByText('暂无学习单元')).toBeInTheDocument()
+    expect(screen.getByText('0 个学习单元 · 0 个核心要点')).toBeInTheDocument()
+    expect(api.generateLearningUnits).toHaveBeenCalledExactlyOnceWith('doc-1')
+  })
+
+  it('keeps generation failure distinct from empty success', async () => {
+    renderLearningMap(learningUnit())
+    vi.mocked(api.getLearningUnits).mockResolvedValue({ documentId: 'doc-1', units: [], total: 0 })
+    vi.mocked(api.generateLearningUnits).mockRejectedValue(new Error('无法创建单元'))
+    expect(await screen.findByText('无法创建单元')).toBeInTheDocument()
+    expect(screen.queryByText('暂无学习单元')).not.toBeInTheDocument()
+    expect(screen.queryByRole('navigation', { name: '单元学习方式' })).not.toBeInTheDocument()
+  })
+
+  it('retains unit identity when a reprocess request fails and does not report history saved anew', async () => {
+    const confirm = vi.spyOn(window, 'confirm').mockReturnValue(true)
+    vi.mocked(api.reprocessDocument).mockRejectedValue(new Error('重建失败'))
+    localStorage.setItem('zhifan.current-learning-unit', JSON.stringify({ documentId: 'doc-1', unitId: 'lu-1' }))
+    renderLearningMap(learningUnit())
+    await screen.findAllByRole('navigation', { name: '单元学习方式' })
+    await userEvent.click(screen.getByRole('button', { name: '重新解析资料' }))
+    expect(await screen.findByText('重建失败')).toBeInTheDocument()
+    expect(screen.queryByText(/当前内容已重新解析并重建/)).not.toBeInTheDocument()
+    expect(JSON.parse(localStorage.getItem('zhifan.current-learning-unit')!).unitId).toBe('lu-1')
+    expect(screen.getAllByRole('link', { name: '阅读完整正文' })[0]).toHaveAttribute('href', '/read/doc-1/lu-1')
+    confirm.mockRestore()
+  })
+
+  it('requires confirmation before rebuilding a revision', async () => {
+    const confirm = vi.spyOn(window, 'confirm').mockReturnValue(false)
+    renderLearningMap(learningUnit())
+    await screen.findAllByRole('navigation', { name: '单元学习方式' })
+    await userEvent.click(screen.getByRole('button', { name: '重新解析资料' }))
+    expect(api.reprocessDocument).not.toHaveBeenCalled()
+    confirm.mockRestore()
+  })
+
+  it('offers document fetch retry without loading or creating units on failure', async () => {
+    vi.mocked(api.getDocumentById).mockRejectedValueOnce(new Error('资料网络失败'))
+    renderLearningMap(learningUnit())
+    expect(await screen.findByText('资料网络失败')).toBeInTheDocument()
+    expect(api.getLearningUnits).not.toHaveBeenCalled()
+    expect(api.generateLearningUnits).not.toHaveBeenCalled()
+    await userEvent.click(screen.getByRole('button', { name: '重试资料加载' }))
+    await waitFor(() => expect(screen.getAllByRole('link', { name: '阅读完整正文' })).toHaveLength(2))
   })
 })

@@ -7,11 +7,15 @@ import {
   Layers,
   ListChecks,
   Loader2,
-  Map,
 } from 'lucide-react'
 import { Link, useNavigate, useParams } from 'react-router-dom'
 
+import { Alert, AlertDescription } from '@/components/ui/alert'
+import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
+import { Card, CardContent, CardHeader } from '@/components/ui/card'
+import { Separator } from '@/components/ui/separator'
+import { Skeleton } from '@/components/ui/skeleton'
 import {
   generateLearningUnits,
   getDocumentById,
@@ -27,7 +31,6 @@ import {
 import { useCurrentDocumentId } from '@/lib/use-current-document-id'
 import {
   formatSourceRefs,
-  getCorruptedTextMessage,
   isTextCorrupted,
 } from '@/lib/utils'
 import type {
@@ -159,7 +162,7 @@ function getDisplaySummary(unit: LearningUnitResponse): string {
 
   const summary = candidates.find(Boolean)
   if (summary) return summary
-  return '暂无摘要，建议进入工作台后围绕本单元检查题进行主动回忆。'
+  return '暂无摘要，可先阅读正文，也可直接主动回忆。'
 }
 
 function buildDisplayUnits(
@@ -183,7 +186,7 @@ function buildDisplayUnits(
 
 function sourceExcerpt(unit: LearningUnitResponse): string {
   const excerpt = unit.sourceRefs?.find((ref) => !isTextCorrupted(ref.excerpt))?.excerpt
-  if (!excerpt) return getCorruptedTextMessage()
+  if (!excerpt) return '暂无可展示的可靠原文片段，请在阅读页确认来源。'
   return excerpt.length > 120 ? `${excerpt.slice(0, 120)}...` : excerpt
 }
 
@@ -224,23 +227,21 @@ function KeyPointChips({
 
   if (visibleKeyPoints.length === 0) {
     return compact ? null : (
-      <span className="text-xs text-[var(--secondary)]">暂无核心要点</span>
+      <span className="text-xs text-muted-foreground">暂无核心要点</span>
     )
   }
 
   return (
     <div className="flex min-w-0 flex-wrap items-center gap-1.5">
       {visibleKeyPoints.map((keyPoint, keyPointIndex) => (
-        <span
+        <Badge
           key={`${keyPoint}-${keyPointIndex}`}
-          className={[
-            'max-w-[10rem] truncate rounded-md border border-slate-200 bg-slate-50 text-slate-600',
-            compact ? 'px-1.5 py-0.5 text-[11px]' : 'px-2 py-1 text-xs',
-          ].join(' ')}
-          title={keyPoint}
+          variant="outline"
+          className={compact ? 'max-w-[10rem] truncate text-[11px] font-normal' : 'max-w-full whitespace-normal break-words font-normal'}
+          title={normalizeKeyPointText(keyPoints?.[keyPointIndex] ?? keyPoint)}
         >
-          {keyPoint}
-        </span>
+          {compact ? keyPoint : normalizeKeyPointText(keyPoints?.[keyPointIndex] ?? keyPoint)}
+        </Badge>
       ))}
       {hiddenCount > 0 && (
         <span className={compact ? 'text-[11px] text-slate-400' : 'text-xs text-slate-400'}>
@@ -261,13 +262,13 @@ function EmptyState({
   action: React.ReactNode
 }) {
   return (
-    <div className="w-full px-4 py-12 text-center sm:px-8">
-      <div className="rounded-xl border border-[var(--border-default)] bg-white p-8">
-        <p className="text-base font-semibold text-[var(--on-surface)]">{title}</p>
-        <p className="mt-2 text-sm text-[var(--secondary)]">{description}</p>
+    <Card className="mx-auto my-8 max-w-xl text-center">
+      <CardContent className="p-8">
+        <h1 className="text-xl font-semibold">{title}</h1>
+        <p className="mt-2 text-sm text-muted-foreground">{description}</p>
         <div className="mt-5">{action}</div>
-      </div>
-    </div>
+      </CardContent>
+    </Card>
   )
 }
 
@@ -284,6 +285,7 @@ export function AnalysisPage() {
   const [weaknessItems, setWeaknessItems] = useState<WeaknessItemResponse[]>([])
   const [weaknessReadState, setWeaknessReadState] = useState<WeaknessReadState>('loading')
   const [loading, setLoading] = useState(true)
+  const [generating, setGenerating] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const [retryCount, setRetryCount] = useState(0)
   const [selectedUnitId, setSelectedUnitId] = useState<string | null>(null)
@@ -298,6 +300,13 @@ export function AnalysisPage() {
     async function loadDocument() {
       setDocLoading(true)
       setDocError(null)
+      setError(null)
+      setDocument(null)
+      setUnits([])
+      setLoading(true)
+      setWeaknessItems([])
+      setWeaknessReadState('loading')
+      setSelectedUnitId(null)
       try {
         const doc = await getDocumentById(documentId)
         if (!cancelled) {
@@ -326,11 +335,12 @@ export function AnalysisPage() {
   }, [documentId, retryCount])
 
   useEffect(() => {
-    if (!documentId) return
+    if (!document || document.id !== documentId || document.status !== 'ready') return
     let cancelled = false
 
     async function loadUnits() {
       setLoading(true)
+      setGenerating(false)
       setError(null)
       try {
         const data = await getLearningUnits(documentId)
@@ -339,6 +349,7 @@ export function AnalysisPage() {
           setUnits(data.units)
           setSelectedUnitId((prev) => prev ?? data.units[0].id)
         } else {
+          setGenerating(true)
           const generated = await generateLearningUnits(documentId)
           if (cancelled) return
           setUnits(generated.units)
@@ -349,7 +360,7 @@ export function AnalysisPage() {
       } catch (err) {
         if (!cancelled) setError(err instanceof Error ? err.message : '加载学习单元失败')
       } finally {
-        if (!cancelled) setLoading(false)
+        if (!cancelled) { setLoading(false); setGenerating(false) }
       }
     }
 
@@ -357,7 +368,7 @@ export function AnalysisPage() {
     return () => {
       cancelled = true
     }
-  }, [documentId, retryCount])
+  }, [document, documentId])
 
   useEffect(() => {
     if (!documentId) return
@@ -427,6 +438,9 @@ export function AnalysisPage() {
     try {
       const result = await reprocessDocument(documentId)
       setSelectedUnitId(null)
+      setUnits([])
+      setLoading(true)
+      setDocLoading(true)
       clearCurrentLearningUnit(documentId)
       setRetryCount((count) => count + 1)
       const titlePreview = result.learningUnitTitles.slice(0, 3).join(' / ')
@@ -444,9 +458,10 @@ export function AnalysisPage() {
 
   if (docLoading) {
     return (
-      <div className="flex h-64 items-center justify-center">
-        <Loader2 className="h-6 w-6 animate-spin text-[var(--primary)]" />
-        <span className="ml-3 text-sm text-[var(--secondary)]">正在加载文档信息...</span>
+      <div role="status" className="mx-auto w-full max-w-6xl space-y-4 p-5">
+        <p className="text-sm text-muted-foreground">正在加载文档信息...</p>
+        <Skeleton className="h-32 w-full" />
+        <Skeleton className="h-48 w-full" />
       </div>
     )
   }
@@ -456,14 +471,7 @@ export function AnalysisPage() {
       <EmptyState
         title="缺少资料上下文"
         description="请先从资料中心上传资料，或从最近资料进入学习地图。"
-        action={
-          <Link
-            to="/"
-            className="inline-block rounded-lg bg-[var(--primary)] px-4 py-2 text-sm font-semibold text-white"
-          >
-            返回资料中心
-          </Link>
-        }
+        action={<Button asChild><Link to="/">返回资料中心</Link></Button>}
       />
     )
   }
@@ -471,70 +479,59 @@ export function AnalysisPage() {
   if (docError || !document) {
     return (
       <EmptyState
-        title="文档信息不可用"
-        description={docError ?? '文档不存在'}
+        title="资料信息不可用"
+        description={docError ?? '资料不存在'}
         action={
-          <Link
-            to="/"
-            className="inline-block rounded-lg border border-[var(--border-default)] bg-white px-4 py-2 text-sm font-semibold text-[var(--on-surface)]"
-          >
-            返回资料中心
-          </Link>
+          <div className="flex flex-wrap justify-center gap-2">
+            <Button variant="secondary" onClick={() => setRetryCount((count) => count + 1)}>重试资料加载</Button>
+            <Button asChild variant="ghost"><Link to="/">返回资料中心</Link></Button>
+          </div>
         }
       />
     )
   }
 
   return (
-    <div className="flex h-[calc(100vh-64px)] min-w-0 flex-col overflow-hidden">
-      <header className="border-b border-[var(--border-default)] bg-white px-5 py-4 lg:px-6">
+    <div className="mx-auto w-full max-w-7xl space-y-6 p-4 text-foreground sm:p-6">
+      <header>
+        <Card>
+        <CardHeader>
         <div className="flex min-w-0 flex-col gap-4">
           <div className="flex min-w-0 flex-col gap-3 lg:flex-row lg:items-start lg:justify-between">
             <div className="min-w-0">
-              <div className="flex items-center gap-2 text-xs font-semibold text-[var(--secondary)]">
-                <Map className="h-4 w-4" />
-                学习地图
-              </div>
-              <h2 className="mt-1 truncate text-xl font-semibold text-[var(--on-surface)]">
-                {document.title}
-              </h2>
+              <Button asChild variant="ghost" className="mb-2 -ml-3"><Link to="/">返回资料中心</Link></Button>
+              <p className="text-xs font-medium tracking-widest text-muted-foreground">资料 / 学习单元</p>
+              <h1 className="mt-2 break-words text-2xl font-semibold tracking-tight">{document.title}</h1>
+              <p className="mt-2 break-all text-xs text-muted-foreground">{document.fileName}</p>
             </div>
             <div className="flex min-w-0 flex-wrap items-center gap-3">
-              <button
+              <Button
                 type="button"
+                variant="secondary"
                 onClick={() => void handleReprocess()}
-                disabled={isReprocessing}
-                className="shrink-0 rounded-md border border-[var(--border-default)] bg-white px-3 py-2 text-xs font-semibold text-[var(--on-surface)] hover:bg-slate-50 disabled:cursor-not-allowed disabled:opacity-60"
+                disabled={isReprocessing || (loading && document.status === 'ready') || document.status === 'processing'}
               >
                 {isReprocessing ? '重新解析中…' : '重新解析资料'}
-              </button>
-              <span className="shrink-0 rounded-md border border-[var(--border-default)] bg-[var(--surface-container-low)] px-2 py-1 text-xs font-semibold text-[var(--on-surface)]">
+              </Button>
+              <Badge variant={document.status === 'failed' ? 'destructive' : 'outline'}>
                 {document.status === 'ready' ? '已解析' : document.status === 'processing' ? '解析中' : document.status === 'failed' ? '解析失败' : `状态未知（${document.status || '未返回'}）`}
-              </span>
+              </Badge>
             </div>
           </div>
 
-          {reprocessMessage ? (
-            <div className="rounded-lg border border-emerald-200 bg-emerald-50 px-3 py-2 text-sm text-emerald-700">
-              {reprocessMessage}
-            </div>
-          ) : null}
+          {reprocessMessage && <Alert role="status"><AlertDescription>{reprocessMessage}</AlertDescription></Alert>}
+          {reprocessError && <Alert variant="destructive"><AlertDescription>{reprocessError}</AlertDescription></Alert>}
 
-          {reprocessError ? (
-            <div className="rounded-lg border border-[var(--error-border)] bg-[var(--error-bg)] px-3 py-2 text-sm text-[var(--error-text)]">
-              {reprocessError}
-            </div>
-          ) : null}
-
-          <nav className="flex flex-wrap gap-4 text-sm text-[var(--primary)]">
-            <Link to={`/history/${documentId}`}>资料学习历史</Link>
-            <Link to={`/weakness/document/${documentId}`}>查看已有复习队列</Link>
+          <nav aria-label="资料记录" className="flex flex-wrap gap-2">
+            <Button asChild variant="secondary"><Link to={`/history/${documentId}`}>资料学习历史</Link></Button>
+            <Button asChild variant="ghost"><Link to={`/weakness/document/${documentId}`}>查看已有复习队列</Link></Button>
           </nav>
-          <div className="flex flex-wrap gap-2">
-            <Metric value={units.length} label="学习单元" />
-            <Metric value={totalKeyPoints} label="核心要点" />
+          <Separator />
+          <div className="flex flex-wrap gap-3">
+            <Metric value={loading || error || isReprocessing || document.status !== 'ready' ? '—' : units.length} label="学习单元" />
+            <Metric value={loading || error || isReprocessing || document.status !== 'ready' ? '—' : totalKeyPoints} label="核心要点" />
             <Metric
-              value={weaknessReadState === 'ready' ? activeWeaknessCount : '—'}
+              value={!isReprocessing && document.status === 'ready' && weaknessReadState === 'ready' ? activeWeaknessCount : '—'}
               label="待复习点"
             />
             {weaknessReadState === 'error' && (
@@ -544,55 +541,56 @@ export function AnalysisPage() {
             )}
           </div>
         </div>
+        </CardHeader>
+        </Card>
       </header>
 
-      <div className="flex min-h-0 flex-1 overflow-hidden">
-        <main className="min-w-0 flex-1 overflow-y-auto px-4 py-4 lg:px-5">
+      {document.status !== 'ready' && (
+        <Alert role="status" variant={document.status === 'failed' ? 'destructive' : 'default'}>
+          <p className="mb-1 font-medium">当前资料尚不可开始学习</p>
+          <AlertDescription>仅在确认解析完成后加载或创建学习单元；已有历史记录仍可访问。</AlertDescription>
+          <Button variant="secondary" className="mt-3" onClick={() => setRetryCount((count) => count + 1)}>刷新解析状态</Button>
+        </Alert>
+      )}
+      {document.status === 'ready' && <div className="grid items-start gap-6 xl:grid-cols-[minmax(0,1fr)_340px]">
+        <main aria-labelledby="units-heading" className="min-w-0">
           <div className="w-full min-w-0">
             <div className="mb-4 flex flex-col gap-2 sm:flex-row sm:items-end sm:justify-between">
               <div>
-                <p className="text-sm font-semibold text-[var(--secondary)]">
-                  {units.length} 个学习单元 · {totalKeyPoints} 个核心要点
+                <p className="text-xs text-muted-foreground">
+                  {loading || error || isReprocessing ? '单元与要点数量尚未确认' : `${units.length} 个学习单元 · ${totalKeyPoints} 个核心要点`}
                 </p>
-                <h3 className="mt-1 text-2xl font-semibold text-[var(--on-surface)]">
-                  学习单元路径
-                </h3>
+                <h2 id="units-heading" className="mt-1 text-xl font-semibold">学习单元</h2>
               </div>
               <p className="max-w-md text-sm text-[var(--secondary)]">
-                规则摘要与要点仅供预览，不是完整正文。可直接回忆，也可先阅读；AI 为可选能力。
+                规则整理的摘要与要点仅供预览，不是完整正文。可直接回忆，也可先阅读；AI 为可选能力。首次进入空单元列表时会创建规则单元。
               </p>
             </div>
 
-            {loading && (
-              <div className="flex items-center justify-center rounded-xl border border-[var(--border-default)] bg-white py-12">
-                <Loader2 className="h-6 w-6 animate-spin text-[var(--primary)]" />
-                <span className="ml-3 text-sm text-[var(--secondary)]">正在加载学习单元...</span>
+            {(loading || isReprocessing) && (
+              <div role="status" className="space-y-3">
+                <p className="flex items-center gap-2 text-sm text-muted-foreground"><Loader2 className="h-4 w-4 motion-safe:animate-spin" aria-hidden="true" />{isReprocessing ? '正在重新解析当前资料…' : generating ? '正在创建并保存规则学习单元…' : '正在加载学习单元...'}</p>
+                <Skeleton className="h-40 w-full" /><Skeleton className="h-40 w-full" />
               </div>
             )}
 
-            {error && (
-              <div className="rounded-xl border border-[var(--error-border)] bg-[var(--error-bg)] p-6 text-center">
-                <p className="text-sm text-[var(--error-text)]">{error}</p>
-                <button
-                  type="button"
-                  className="mt-4 rounded-lg border border-[var(--border-default)] bg-white px-4 py-2 text-sm font-semibold text-[var(--on-surface)]"
-                  onClick={() => setRetryCount((count) => count + 1)}
-                >
-                  重试
-                </button>
-              </div>
+            {error && !isReprocessing && (
+              <Alert variant="destructive">
+                <p className="mb-2 font-medium">学习单元暂不可用</p>
+                <AlertDescription>{error}</AlertDescription>
+                <Button variant="secondary" className="mt-4" onClick={() => setRetryCount((count) => count + 1)}>重试</Button>
+              </Alert>
             )}
 
-            {!loading && !error && displayUnits.length === 0 && (
-              <div className="rounded-xl border border-[var(--border-default)] bg-white p-8 text-center">
-                <p className="text-base font-semibold text-[var(--on-surface)]">暂无学习单元</p>
-                <p className="mt-2 text-sm text-[var(--secondary)]">
-                  当前资料还没有可展示的学习路径，请稍后重试。
-                </p>
-              </div>
+            {!loading && !error && !isReprocessing && displayUnits.length === 0 && (
+              <Card><CardContent className="p-8 text-center">
+                <h3 className="font-semibold">暂无学习单元</h3>
+                <p className="mt-2 text-sm text-muted-foreground">本次创建未返回学习单元，不表示资料已经学完。可检查原文件或重新解析。</p>
+                <Button variant="secondary" className="mt-4" onClick={() => setRetryCount((count) => count + 1)}>重试</Button>
+              </CardContent></Card>
             )}
 
-            {!loading && !error && displayUnits.length > 0 && (
+            {!loading && !error && !isReprocessing && displayUnits.length > 0 && (
               <div className="space-y-2">
                 {displayUnits.map((item, index) => (
                   <PathUnitRow
@@ -609,7 +607,7 @@ export function AnalysisPage() {
           </div>
         </main>
 
-        {selectedDisplayUnit && (
+        {!loading && !error && !isReprocessing && selectedDisplayUnit && (
           <DetailPanel
             item={selectedDisplayUnit}
             index={selectedUnitIndex >= 0 ? selectedUnitIndex : 0}
@@ -622,16 +620,16 @@ export function AnalysisPage() {
             onOpen={() => openStudyForUnit(selectedDisplayUnit.unit)}
           />
         )}
-      </div>
+      </div>}
     </div>
   )
 }
 
 function Metric({ value, label }: { value: number | string; label: string }) {
   return (
-    <div className="min-w-[92px] rounded-lg border border-[var(--border-soft)] bg-[var(--surface-container-low)] px-3 py-2">
-      <div className="text-lg font-semibold leading-none text-[var(--on-surface)]">{value}</div>
-      <div className="mt-1 text-[11px] text-[var(--secondary)]">{label}</div>
+    <div className="min-w-[92px] rounded-lg bg-surface-container-low px-3 py-2">
+      <div className="text-lg font-semibold leading-none">{value}</div>
+      <div className="mt-1 text-xs text-muted-foreground">{label}</div>
     </div>
   )
 }
@@ -650,24 +648,16 @@ function PathUnitRow({
   onOpen: () => void
 }) {
   return (
-    <article
-      className={[
-        'relative grid min-w-0 grid-cols-[auto_minmax(0,1fr)] gap-3 overflow-hidden rounded-lg border bg-white p-3 shadow-[0_4px_14px_rgba(15,23,42,0.025)] transition-colors',
-        selected
-          ? 'border-blue-300 bg-blue-50/40 shadow-[0_8px_22px_rgba(37,99,235,0.08)]'
-          : 'border-[var(--border-default)] hover:border-slate-300 hover:bg-slate-50/40',
-      ].join(' ')}
-      onClick={onSelect}
-    >
-      {selected && <div className="absolute inset-y-0 left-0 w-1 bg-blue-600" />}
+    <article>
+      <Card className={[
+        'grid min-w-0 grid-cols-[auto_minmax(0,1fr)] gap-3 p-4 transition-colors sm:p-5',
+        selected ? 'border-primary' : 'hover:border-primary/40',
+      ].join(' ')}>
       <button
         type="button"
-        className={[
-          'mt-0.5 flex h-9 w-9 items-center justify-center rounded-lg text-sm font-semibold transition-colors',
-          selected
-            ? 'bg-blue-700 text-white shadow-sm'
-            : 'bg-slate-100 text-slate-700',
-        ].join(' ')}
+        aria-label={`选择学习单元 ${index + 1}`}
+        aria-pressed={selected}
+        className="mt-0.5 flex h-10 w-10 items-center justify-center rounded-lg bg-surface-container-low text-sm font-semibold focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--ring)]"
         onClick={(event) => {
           event.stopPropagation()
           onSelect()
@@ -678,26 +668,25 @@ function PathUnitRow({
 
       <button
         type="button"
-        className="min-w-0 text-left"
+        aria-pressed={selected}
+        className="min-w-0 rounded-md text-left focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--ring)]"
         onClick={(event) => {
           event.stopPropagation()
           onSelect()
         }}
       >
         <div className="flex min-w-0 items-start gap-2">
-          <h4 className="min-w-0 flex-1 truncate text-[17px] font-semibold leading-snug text-slate-950">
+          <h3 title={item.unit.title} className="min-w-0 flex-1 break-words text-base font-semibold leading-snug">
             {item.displayTitle}
-          </h4>
+          </h3>
           {item.activeWeaknessCount > 0 && (
-            <span className="shrink-0 rounded-md border border-amber-200 bg-amber-50 px-2 py-0.5 text-[11px] font-semibold text-amber-700">
-              有待复习点
-            </span>
+            <Badge variant="outline" className="shrink-0">有待复习点</Badge>
           )}
         </div>
-        <p className="mt-1 truncate text-[13px] leading-5 text-slate-500">
+        <p className="mt-2 line-clamp-2 break-words text-sm leading-6 text-muted-foreground">
           {item.displaySummary}
         </p>
-        <div className="mt-2 flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1.5 text-[11px] text-slate-400">
+        <div className="mt-3 flex min-w-0 flex-wrap items-center gap-x-3 gap-y-2 text-xs text-muted-foreground">
           <span className="inline-flex min-w-0 max-w-full items-center gap-1">
             <FileText className="h-3.5 w-3.5 shrink-0 text-slate-300" />
             <span className="truncate">{item.sourceText}</span>
@@ -720,9 +709,11 @@ function PathUnitRow({
         </div>
       </button>
 
-      <div className="col-span-2 flex flex-wrap items-center justify-end gap-3">
+      <div className="col-span-2 space-y-3">
+        <Separator />
         <UnitActions unit={item.unit} onOpen={onOpen} />
       </div>
+      </Card>
     </article>
   )
 }
@@ -772,9 +763,9 @@ function DetailPanel({
   onOpen: () => void
 }) {
   return (
-    <aside className="hidden w-[320px] shrink-0 border-l border-[var(--border-default)] bg-white min-[1440px]:flex min-[1600px]:w-[360px]">
-      <div className="flex min-h-0 w-full flex-col">
-        <div className="border-b border-[var(--border-default)] p-5">
+    <aside aria-label="所选学习单元详情" className="min-w-0 xl:sticky xl:top-6">
+      <Card>
+        <CardHeader>
           <div className="flex items-center gap-2 text-xs font-semibold text-[var(--secondary)]">
             <BookOpenText className="h-4 w-4" />
             当前选中单元
@@ -797,9 +788,10 @@ function DetailPanel({
               </div>
             </div>
           </div>
-        </div>
+        </CardHeader>
 
-        <div className="min-h-0 flex-1 space-y-5 overflow-y-auto p-5">
+        <CardContent className="space-y-5">
+          <p className="text-xs leading-6 text-muted-foreground">以下摘要、核心要点及补充提示为规则整理的预览，不是完整正文或你的能力状态。</p>
           <section>
             <h4 className="mb-2 flex items-center gap-2 text-sm font-semibold text-[var(--on-surface)]">
               <ListChecks className="h-4 w-4 text-[var(--primary)]" />
@@ -854,12 +846,15 @@ function DetailPanel({
               </div>
             </details>
           </section>
-        </div>
-
-        <div className="border-t border-[var(--border-default)] p-5">
+          <details className="text-sm">
+            <summary className="cursor-pointer font-medium">完整规则摘要与单元标题</summary>
+            <p className="mt-3 break-words font-medium">{item.unit.title}</p>
+            <p className="mt-2 whitespace-pre-wrap break-words leading-6 text-muted-foreground">{item.unit.summary || '暂无规则摘要'}</p>
+          </details>
+          <Separator />
           <UnitActions unit={item.unit} onOpen={onOpen} />
-        </div>
-      </div>
+        </CardContent>
+      </Card>
     </aside>
   )
 }

@@ -345,7 +345,7 @@ function renderLearningMap(
 
 async function findLearningMapRow(title: string): Promise<HTMLElement> {
   const main = await screen.findByRole('main')
-  const heading = within(main).getByRole('heading', { name: title })
+  const heading = await within(main).findByRole('heading', { name: title })
   const row = heading.closest('article')
   expect(row).not.toBeNull()
   return row as HTMLElement
