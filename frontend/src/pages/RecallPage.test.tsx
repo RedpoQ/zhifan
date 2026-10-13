@@ -1,4 +1,4 @@
-import { fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { MemoryRouter, Route, Routes } from 'react-router-dom'
 import { beforeEach, expect, it, vi } from 'vitest'
 import { RecallPage } from './RecallPage'
@@ -213,6 +213,9 @@ it('multiple validated AI tasks use independent submission keys and feedback', a
   const calls = vi.mocked(api.submitRecall).mock.calls
   expect(calls[0][0]).toBe('q'); expect(calls[1][0]).toBe('q2')
   expect(calls[0][3]).not.toBe(calls[1][3])
+  await screen.findByText('冻结参考答案')
+  expect(screen.queryByRole('button', { name: '继续任务 1' })).not.toBeInTheDocument()
+  expect(screen.queryByRole('button', { name: '继续任务 2' })).not.toBeInTheDocument()
 })
 
 
@@ -222,4 +225,121 @@ it('a reopened basic task keeps its stored identity even when the URL requests A
   expect(screen.getByRole('heading', { name: '无 Key 主动回忆' })).toBeInTheDocument()
   expect(screen.queryByRole('heading', { name: 'AI 学习任务' })).not.toBeInTheDocument()
   expect(api.createAiTasks).not.toHaveBeenCalled()
+})
+
+it('loads a frozen task with accessible busy state, then shows snapshot identity without reference', async () => {
+  let resolve!: (value: RecallQuestion) => void
+  vi.mocked(api.getRecall).mockReturnValue(new Promise(done => { resolve = done }))
+  renderFlow('/recall/doc/unit?questionId=q')
+  expect(screen.getByRole('status')).toHaveTextContent('读取原任务…')
+  expect(screen.queryByRole('textbox')).not.toBeInTheDocument()
+  expect(screen.queryByRole('button', { name: '开始主动回忆' })).not.toBeInTheDocument()
+  await act(async () => resolve(question))
+  expect(screen.getByText('snapshot')).toBeInTheDocument()
+  expect(screen.getByText('old')).toBeInTheDocument()
+  expect(screen.getByRole('textbox', { name: '你的回答' })).toHaveAccessibleDescription(/保存成功后才显示冻结参考/)
+  expect(screen.queryByText(record.frozenReference!)).not.toBeInTheDocument()
+  expect(api.createRecall).not.toHaveBeenCalled()
+})
+
+it('failed frozen-task reads can explicitly retry without generating or submitting', async () => {
+  vi.mocked(api.getRecall).mockRejectedValueOnce(new Error('读取连接失败')).mockResolvedValueOnce(question)
+  renderFlow('/recall/doc/unit?questionId=q')
+  expect(await screen.findByRole('alert')).toHaveTextContent('读取连接失败')
+  expect(screen.queryByRole('textbox')).not.toBeInTheDocument()
+  fireEvent.click(screen.getByRole('button', { name: '重试读取原任务' }))
+  await screen.findByText(question.stem)
+  expect(api.getRecall).toHaveBeenCalledTimes(2)
+  expect(api.createRecall).not.toHaveBeenCalled()
+  expect(api.submitRecall).not.toHaveBeenCalled()
+})
+
+it('rejects a mismatched frozen task instead of showing a form or another unit reference', async () => {
+  vi.mocked(api.getRecall).mockResolvedValue({ ...question, learningUnitId: 'other-unit' })
+  renderFlow('/recall/doc/unit?questionId=q')
+  expect(await screen.findByRole('alert')).toHaveTextContent('任务与资料/单元不匹配')
+  expect(screen.queryByRole('textbox')).not.toBeInTheDocument()
+  expect(screen.queryByText(record.frozenReference!)).not.toBeInTheDocument()
+  expect(api.submitRecall).not.toHaveBeenCalled()
+})
+
+it('rejects a mismatched saved review record without inventing an active task', async () => {
+  vi.mocked(api.getRecallReview).mockResolvedValue({ reviewTaskId: 'review', question, status: 'awaiting_validation', attemptId: 'a' })
+  vi.mocked(api.getLearningRecord).mockResolvedValue({ ...record, questionId: 'other-question' })
+  renderFlow('/recall/doc/unit?questionId=q&reviewTaskId=review')
+  expect(await screen.findByRole('alert')).toHaveTextContent('已保存记录与任务不匹配')
+  expect(screen.queryByRole('textbox')).not.toBeInTheDocument()
+  expect(screen.queryByText(record.frozenReference!)).not.toBeInTheDocument()
+})
+
+it('does not start a new recall for an incomplete review URL', () => {
+  renderFlow('/recall/doc/unit?reviewTaskId=review')
+  expect(screen.getByRole('alert')).toHaveTextContent('匹配的原任务')
+  expect(screen.queryByRole('button')).not.toBeInTheDocument()
+  expect(api.createRecall).not.toHaveBeenCalled()
+  expect(api.getRecallReview).not.toHaveBeenCalled()
+})
+
+it('a native answer form blocks whitespace-only input and hides reference until persistence resolves', async () => {
+  let resolve!: (value: LearningRecord) => void
+  vi.mocked(api.submitRecall).mockReturnValue(new Promise(done => { resolve = done }))
+  const view = renderFlow()
+  fireEvent.click(screen.getByRole('button', { name: '开始主动回忆' }))
+  const textbox = await screen.findByRole('textbox', { name: '你的回答' })
+  fireEvent.change(textbox, { target: { value: ' \n\t ' } })
+  expect(screen.getByRole('button', { name: '提交回答' })).toBeDisabled()
+  fireEvent.submit(view.container.querySelector('form')!)
+  expect(api.submitRecall).not.toHaveBeenCalled()
+  fireEvent.change(textbox, { target: { value: record.rawAnswer } })
+  fireEvent.submit(view.container.querySelector('form')!)
+  expect(textbox).toBeDisabled()
+  expect(screen.getByRole('button', { name: '正在确认保存…' })).toBeDisabled()
+  expect(screen.getByText('正在回忆')).toHaveAttribute('role', 'status')
+  expect(screen.getByText('正在保存原始回答，参考尚未显示…')).toHaveAttribute('role', 'status')
+  expect(screen.queryByText(record.frozenReference!)).not.toBeInTheDocument()
+  expect(screen.queryByRole('radio')).not.toBeInTheDocument()
+  await act(async () => resolve(record))
+  expect(screen.getByRole('heading', { name: '已保存记录与自主核对' })).toBeInTheDocument()
+  expect(api.submitRecall).toHaveBeenCalledWith('q', record.rawAnswer, 'answer', expect.any(String), undefined)
+})
+
+it('a failed skip retries the exact empty skip request without revealing reference or accepting changed text', async () => {
+  vi.mocked(api.submitRecall).mockRejectedValueOnce(new Error('响应未确认')).mockResolvedValueOnce({ ...record, rawAnswer: '', activity: 'skip' })
+  renderFlow()
+  fireEvent.click(screen.getByRole('button', { name: '开始主动回忆' }))
+  fireEvent.change(await screen.findByRole('textbox'), { target: { value: '不应作为回答提交的草稿' } })
+  fireEvent.click(screen.getByRole('button', { name: '明确跳过' }))
+  expect(await screen.findByRole('alert')).toHaveTextContent('提交未确认')
+  expect(screen.getByRole('textbox')).toBeDisabled()
+  expect(screen.queryByText(record.frozenReference!)).not.toBeInTheDocument()
+  expect(screen.queryByRole('button', { name: '明确跳过' })).not.toBeInTheDocument()
+  fireEvent.click(screen.getByRole('button', { name: '重试原提交' }))
+  await screen.findByText(/已跳过（不表示错误）/)
+  expect(vi.mocked(api.submitRecall).mock.calls[0]).toEqual(vi.mocked(api.submitRecall).mock.calls[1])
+  expect(api.submitRecall).toHaveBeenCalledWith('q', '', 'skip', expect.any(String), undefined)
+})
+
+it('empty AI deliveries show no false saved state and retain the basic recall escape', async () => {
+  vi.mocked(api.createAiTasks).mockResolvedValue({ status: 'generated', questions: [] })
+  renderFlow('/recall/doc/unit?mode=ai')
+  fireEvent.click(screen.getByRole('button', { name: '生成 AI 学习任务' }))
+  expect(await screen.findByRole('alert')).toHaveTextContent('没有可用的 AI 任务')
+  expect(screen.queryByText(/已生成并保存/)).not.toBeInTheDocument()
+  expect(screen.queryByRole('textbox')).not.toBeInTheDocument()
+  expect(screen.getByRole('link', { name: '基础主动回忆（无需 AI）' })).toHaveAttribute('href', '/recall/doc/unit')
+})
+
+it('AI task switching before submission stays reference-free and uses a new submission identity', async () => {
+  const second = { ...aiQuestion, questionId: 'q2', stem: '第二个任务' }
+  vi.mocked(api.createAiTasks).mockResolvedValue({ status: 'generated', questions: [aiQuestion, second] })
+  renderFlow('/recall/doc/unit?mode=ai')
+  fireEvent.click(screen.getByRole('button', { name: '生成 AI 学习任务' }))
+  await screen.findByText(aiQuestion.stem)
+  expect(screen.getByRole('button', { name: '任务 1' })).toHaveAttribute('aria-current', 'step')
+  fireEvent.change(screen.getByRole('textbox'), { target: { value: '第一题未提交草稿' } })
+  fireEvent.click(screen.getByRole('button', { name: '任务 2' }))
+  expect(screen.getByRole('heading', { name: '第二个任务' })).toBeInTheDocument()
+  expect(screen.getByRole('textbox')).toHaveValue('')
+  expect(screen.queryByText(aiRecord.frozenReference!)).not.toBeInTheDocument()
+  expect(api.submitRecall).not.toHaveBeenCalled()
 })
