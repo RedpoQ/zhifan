@@ -12,6 +12,7 @@
     "tauri": "tauri"
   },
   "dependencies": {
+    "@radix-ui/react-separator": "^1.2.0",
     "@radix-ui/react-slot": "^1.2.4",
     "@tauri-apps/api": "^2.11.1",
     "@tauri-apps/plugin-shell": "^2.3.5",

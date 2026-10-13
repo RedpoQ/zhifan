@@ -7,6 +7,9 @@
   --color-card: var(--card);
   --color-card-foreground: var(--foreground);
   --color-primary-foreground: var(--primary-foreground);
+  --color-secondary-foreground: var(--on-primary);
+  --color-destructive: var(--error-text);
+  --color-destructive-foreground: var(--on-primary);
   --color-muted-foreground: var(--muted-foreground);
   --color-accent: var(--accent);
   --color-accent-foreground: var(--foreground);
