@@ -12,7 +12,7 @@ import pytest
 
 from app.services import goal_objective_service as objectives, instrument_objective_service as instruments
 from app.services import question_service, document_processor
-from app.services.answer_service import submit_answer
+from tests.historical_performance import seed_historical_performance
 from app.services.evidence_interpretation_service import (
     interpret_attempt, read_evidence_ledger, evidence_ledger_in_connection,
 )
@@ -43,7 +43,7 @@ def frozen_event(path, ov=None, response=None):
     ov = ov or typed_objective(path)
     q = instruments.generate_questions_for_objective(ov["id"], "d1-u1", db_path=path)[0]
     question_service.save_questions([q], db_path=path)
-    result = submit_answer(q.id, response or q.answer, db_path=path)
+    result = seed_historical_performance(q.id, response or q.answer, db_path=path)
     with closing(database.get_connection(path)) as conn:
         question = dict(conn.execute("SELECT * FROM questions WHERE id=?", (q.id,)).fetchone())
         attempt = dict(conn.execute("SELECT * FROM answer_attempts WHERE id=?", (result.attempt_id,)).fetchone())
@@ -196,7 +196,7 @@ def test_historical_wrong_can_support_typed_contract(db):
 def test_real_historical_correct_does_not_hide_negation(db, event):
     qid = event["question"]["id"]
     text = "不是" + event["attempt"]["user_answer"]
-    submitted = submit_answer(qid, text, db_path=db)
+    submitted = seed_historical_performance(qid, text, db_path=db)
     assert submitted.result == "correct"  # Historical substring scorer fact.
     before = db.read_bytes()
     result = read_evidence_ledger(db_path=db)[1]
@@ -212,7 +212,7 @@ def test_real_generic_question_is_never_inferred_from_lu(db, event):
         insert_question(conn, id="generic", learning_unit_id="d1-u1", type="concept_recall",
             stem="请回忆资料中的定义", answer=event["attempt"]["user_answer"], explanation="",
             source_refs_json="[]", difficulty=None, created_at="t", generation_path="rule")
-    submit_answer("generic", event["attempt"]["user_answer"], db_path=db)
+    seed_historical_performance("generic", event["attempt"]["user_answer"], db_path=db)
     result = read_evidence_ledger(db_path=db)[1]
     assert result["objectiveVersionId"] is None
     assert result["observationStatus"] == "performance"
@@ -348,7 +348,7 @@ def test_effective_standard_answer_cannot_be_replaced_by_hidden_options(db):
 def test_ledger_all_attempts_exact_versions_and_policy_neutrality(db, event):
     old = event["objective"]
     qid = event["question"]["id"]
-    submit_answer(qid, "完全无关的答案", db_path=db)
+    seed_historical_performance(qid, "完全无关的答案", db_path=db)
     before = read_evidence_ledger(db_path=db, objective_version_id=old["id"])
     assert [r["contribution"] for r in before] == ["supporting", "counter"]
     newer = typed_objective(db, objective_id=old["objective_id"])
@@ -387,8 +387,7 @@ def test_real_review_replay_and_reprocess_keep_exact_historical_interpretation(l
     ov = typed_objective(path, prepared)
     q = instruments.generate_questions_for_objective(ov["id"], unit, db_path=path)[0]
     question_service.save_questions([q], db_path=path)
-    answered = client.post(f"/api/questions/{q.id}/answer", json={"answer": "无关的错误答案"})
-    assert answered.status_code == 200
+    seed_historical_performance(q.id, "无关的错误答案", db_path=path)
     tasks = client.get(f"/api/documents/{doc}/review-tasks").json()["tasks"]
     task = tasks[0]["id"]
     assert client.post(f"/api/review-tasks/{task}/start").status_code == 200
@@ -399,7 +398,9 @@ def test_real_review_replay_and_reprocess_keep_exact_historical_interpretation(l
     result = client.post(f"/api/review-tasks/{task}/validate", json=body)
     assert result.status_code == 200
     before = read_evidence_ledger(db_path=path)
-    assert [r["contribution"] for r in before] == ["counter", "supporting"]
+    assert result.json()['result'] == 'unknown'
+    assert result.json()['taskStatus'] == 'awaiting_validation'
+    assert [r["contribution"] for r in before] == ["counter", "excluded"]
     assert before[1]["attemptId"] == result.json()["attemptId"]
     assert before[1]["historicalScorer"]["provenance"] == "review_validation_api"
     newer = typed_objective(path, prepared, objective_id=ov["objective_id"])

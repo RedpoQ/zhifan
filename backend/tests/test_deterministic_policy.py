@@ -10,6 +10,7 @@ import pytest
 from app.services import decision_trace_service as traces
 from app.services import deterministic_policy_service as policy
 from app.services.answer_service import submit_answer
+from tests.historical_performance import seed_historical_performance
 from tests.test_decision_trace import facts, prepare, question, runtime
 from tests.test_evidence_interpretation import typed_objective
 from tests.test_goal_objective_model import db, goal, objective
@@ -25,9 +26,9 @@ def make_basis(db):
             if state in ("supported", "counter", "contested"):
                 q = question(db, ov)
                 if state in ("counter", "contested"):
-                    submit_answer(q.id, "无关", db_path=db)
+                    seed_historical_performance(q.id, "无关", db_path=db)
                 if state in ("supported", "contested"):
-                    submit_answer(q.id, q.answer, db_path=db)
+                    seed_historical_performance(q.id, q.answer, db_path=db)
         gv = goal(db, *versions)
         context = runtime(versions[current]["id"] if current is not None else None)
         return gv, versions, prepare(db, gv, context)
@@ -158,7 +159,7 @@ def test_more_support_preserves_cumulative_contestation_and_historical_selection
     trace = record_policy(db, prepared, before)
     q = question(db, ov)
     for _ in range(3):
-        submit_answer(q.id, q.answer, db_path=db)
+        seed_historical_performance(q.id, q.answer, db_path=db)
     updated = prepare(db, gv)
     profile = updated["basis"]["objectives"][0]["claimProfile"]
     assert profile["supported"] and profile["contested"]

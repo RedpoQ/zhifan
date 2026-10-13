@@ -79,7 +79,7 @@ def _ensure_second_question(db_path: Path, first_question_id: str) -> list[str]:
             "SELECT * FROM questions WHERE id = ?;",
             (first_question_id,),
         ).fetchone()
-        question_rows = list_questions(conn, first_question["learning_unit_id"])
+        question_rows = [row for row in list_questions(conn, first_question["learning_unit_id"]) if row['type'] == 'judgment']
         if len(question_rows) >= 2:
             return [row["id"] for row in question_rows[:2]]
 
@@ -89,9 +89,9 @@ def _ensure_second_question(db_path: Path, first_question_id: str) -> list[str]:
             conn,
             id=second_question_id,
             learning_unit_id=first_question["learning_unit_id"],
-            type="回忆题",
-            stem="请回忆：概念 B 与概念 A 的区别是什么？",
-            answer="概念 B 与概念 A 有重要区别",
+            type="judgment",
+            stem="命题：概念 B 与概念 A 是不同的理论框架。请只输入“正确”或“错误”。",
+            answer="正确",
             explanation="标准要点：概念 B 与概念 A 有重要区别",
             source_refs_json=first_question["source_refs_json"],
             difficulty=None,

@@ -232,12 +232,9 @@ def _generate_questions(learning_unit_id: str) -> list[dict[str, object]]:
 
 
 def _answer_wrong(question_id: str) -> None:
-    response = client.post(
-        f"/api/questions/{question_id}/answer",
-        json={"answer": "错误答案"},
-    )
-    assert response.status_code == 200
-    assert response.json()["result"] in {"wrong", "partial", "unknown"}
+    """Seed old persisted failure for history-retention tests, not current grading."""
+    from tests.historical_performance import seed_historical_performance
+    seed_historical_performance(question_id, "错误答案", db_path=database.get_default_database_path())
 
 
 def test_reprocess_preserves_markdown_identity_and_regenerates_learning_units() -> None:

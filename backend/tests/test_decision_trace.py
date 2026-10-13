@@ -13,6 +13,7 @@ from threading import Event
 import pytest
 
 from app.services import answer_service, decision_trace_service as traces, document_processor
+from tests.historical_performance import seed_historical_performance
 from app.services import instrument_objective_service as instruments, question_service
 from app.services.evidence_aggregation_service import read_claim_profile
 from app.storage import database
@@ -98,8 +99,8 @@ def world(db):
 def test_basis_all_exact_profiles_deterministic_and_read_only(world):
     path, gv, first, second, unknown = world
     q = question(path, first)
-    answer_service.submit_answer(q.id, q.answer, db_path=path)
-    answer_service.submit_answer(q.id, "无关", db_path=path)
+    seed_historical_performance(q.id, q.answer, db_path=path)
+    seed_historical_performance(q.id, "无关", db_path=path)
     before = path.read_bytes()
     prepared = prepare(path, gv, runtime(first["id"], availableMinutes=10, extra={"b": 2, "a": 1}))
     assert path.read_bytes() == before
@@ -126,7 +127,7 @@ def test_basis_all_exact_profiles_deterministic_and_read_only(world):
 def test_snapshot_preserves_bounded_uncertainty(world, response, supported, contested):
     path, gv, first, *_ = world
     q = question(path, first)
-    answer_service.submit_answer(q.id, q.answer if response == "support" else "无关" if response == "counter" else "",
+    seed_historical_performance(q.id, q.answer if response == "support" else "无关" if response == "counter" else "",
                                 action="skip" if response == "skip" else "answer", db_path=path)
     trace = record(path, gv, [candidate(first)])
     snapshot = next(p["claimProfile"] for p in trace["basis"]["objectives"] if p["objectiveVersionId"] == first["id"])
@@ -292,7 +293,7 @@ def test_completion_references_ordinary_attempts_without_interpreting_them(world
     q = question(path, first)
     trace = record(path, gv, [candidate(first)])
     append(path, trace, "started")
-    result = answer_service.submit_answer(q.id, q.answer if kind in ("supporting", "unjudgeable") else "无关" if kind == "counter" else "",
+    result = seed_historical_performance(q.id, q.answer if kind in ("supporting", "unjudgeable") else "无关" if kind == "counter" else "",
                                          action="skip" if kind == "excluded" else "answer", db_path=path)
     attempt_id = result.attempt_id
     if kind == "unjudgeable":

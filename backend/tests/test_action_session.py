@@ -166,17 +166,19 @@ def test_retrieval_completion_attributes_only_its_new_normal_attempt(db, make_ba
     assert attempt["question_id"] == q["id"]
     context = json.loads(attempt["observation_context_json"])
     assert context["provenance"] == "action_session_execution"
-    assert context["observationKind"] == "performance"
+    assert context["observationKind"] == "unknown"
+    assert context['scorerRan'] is False
     assert context["appDeliveryFacts"]["sourceExposure"] == "none_before_submission"
     assert json.loads(q["instrument_snapshot_json"])["objectiveTarget"]["objectiveVersionId"] == ov["id"]
-    assert answer.result == ("correct" if correct else "wrong")
-    assert bool(answer.weakness_item_id) == (not correct)
+    assert answer.result == 'unknown'
+    assert answer.weakness_item_id is None
     assert read(db, session) == result
     events = traces.read_action_events(db_path=db, decision_trace_id=session["decisionTraceId"])
     assert [e["event_type"] for e in events] == ["started", "completed"]
     assert events[-1]["attemptIds"] == [answer.attempt_id]
     profile = read_claim_profile(db_path=db, objective_version_id=ov["id"])
-    assert profile["supported"] and profile["contested"] == (not correct)
+    assert not profile['supported'] and not profile['contested']
+    assert profile['relevantUnobserved'] is True
     assert len(rows(db, "decision_traces")) == 1
 
 
@@ -282,7 +284,7 @@ def test_exact_versions_survive_newer_definitions_and_reopen(db, make_basis, sta
     if state == "unobserved":
         q = stored_question(db, session)
         submit(db, session, q["answer"])
-        assert read_claim_profile(db_path=db, objective_version_id=old["id"])["supported"]
+        assert not read_claim_profile(db_path=db, objective_version_id=old["id"])["supported"]
         assert not read_claim_profile(db_path=db, objective_version_id=new["id"])["supported"]
     else:
         assert session["material"] == json.loads(old["grounding_snapshot_json"])["sources"]
@@ -380,7 +382,8 @@ def test_start_serializes_before_competing_attempt_and_freezes_original_basis(db
         session, answer = started.result(timeout=10), attempt.result(timeout=10)
     trace = traces.get_decision_trace(db_path=db, decision_trace_id=session["decisionTraceId"])
     assert trace["basis"] == prepared["basis"]
-    assert read_claim_profile(db_path=db, objective_version_id=ov["id"])["supported"]
+    assert answer.result == 'unknown'
+    assert not read_claim_profile(db_path=db, objective_version_id=ov["id"])["supported"]
     assert trace["basis"]["objectives"][0]["claimProfile"]["supported"] is False
     assert answer.attempt_id not in read(db, session)["attemptIds"]
 

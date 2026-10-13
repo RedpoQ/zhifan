@@ -41,9 +41,10 @@ def _api_database(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
 def _seed_awaiting_task(
     *,
     suffix: str,
-    question_type: str = "concept_recall",
-    stem: str = "请说明核心概念",
-    answer: str = "核心概念包含完整定义和适用条件",
+    # Transition/transaction tests use an actually closed contract, not open grading.
+    question_type: str = "judgment",
+    stem: str = "命题：核心概念需要结合适用条件理解。请只输入“正确”或“错误”。",
+    answer: str = "正确",
 ) -> tuple[str, str, str, str]:
     db_path = database.get_default_database_path()
     timestamp = datetime.now(UTC).isoformat(timespec="seconds")
@@ -165,9 +166,9 @@ def _seed_unanswered_question(*, suffix: str) -> tuple[str, str]:
             conn,
             id=question_id,
             learning_unit_id=learning_unit_id,
-            type="concept_recall",
-            stem="请说明真实流程概念",
-            answer="真实流程概念包含完整定义和适用条件",
+            type="judgment",
+            stem="命题：真实流程概念需要结合适用条件理解。请只输入“正确”或“错误”。",
+            answer="正确",
             explanation="解释",
             source_refs_json='[{"page":1,"excerpt":"原文","chunkId":"chunk-flow"}]',
             difficulty="basic",
@@ -195,7 +196,7 @@ def test_validation_question_is_exact_and_does_not_leak_answers() -> None:
         "difficulty",
     }
     assert body["questionId"] == question_id
-    assert body["stem"] == "请说明核心概念"
+    assert body["stem"] == "命题：核心概念需要结合适用条件理解。请只输入“正确”或“错误”。"
     forbidden = {"answer", "correctAnswers", "explanation", "sourceRefs", "evaluation", "distractors"}
     assert forbidden.isdisjoint(body)
     assert "secret" not in response.text
@@ -244,7 +245,7 @@ def test_full_e1_to_e2_api_flow_persists_without_api_key(
     validated = client.post(
         f"/api/review-tasks/{task['id']}/validate",
         json={
-            "answer": "真实流程概念包含完整定义和适用条件",
+            "answer": "正确",
             "idempotencyKey": "full-product-flow-001",
         },
     )
@@ -336,7 +337,7 @@ def test_correct_validation_is_atomic_traceable_and_idempotent(
         suffix="correct"
     )
     request = {
-        "answer": "核心概念包含完整定义和适用条件",
+        "answer": "正确",
         "idempotencyKey": "correct-request-001",
     }
 
@@ -401,7 +402,7 @@ def test_cross_round_replay_returns_the_original_attempt_state() -> None:
     second = client.post(
         f"/api/review-tasks/{task_id}/validate",
         json={
-            "answer": "核心概念包含完整定义和适用条件",
+            "answer": "正确",
             "idempotencyKey": "cross-round-correct-002",
         },
     )
@@ -477,7 +478,7 @@ def test_regular_wrong_answer_reopens_a_validated_task() -> None:
     validated = client.post(
         f"/api/review-tasks/{task_id}/validate",
         json={
-            "answer": "核心概念包含完整定义和适用条件",
+            "answer": "正确",
             "idempotencyKey": "validated-before-reopen-001",
         },
     )
@@ -533,7 +534,7 @@ def test_validation_feedback_is_post_submit_only_and_restores_from_validation_hi
     submitted = client.post(
         f"/api/review-tasks/{task_id}/validate",
         json={
-            "answer": "核心概念包含完整定义和适用条件",
+            "answer": "正确",
             "idempotencyKey": "feedback-recovery-001",
         },
     )
@@ -568,7 +569,7 @@ def test_regular_blank_answer_does_not_reopen_validated_task() -> None:
     validated = client.post(
         f"/api/review-tasks/{task_id}/validate",
         json={
-            "answer": "核心概念包含完整定义和适用条件",
+            "answer": "正确",
             "idempotencyKey": "validated-before-unknown-001",
         },
     )
@@ -632,7 +633,7 @@ def test_validation_updates_only_its_own_weakness_when_history_has_duplicates() 
     validated_a = client.post(
         f"/api/review-tasks/{task_a.id}/validate",
         json={
-            "answer": "核心概念包含完整定义和适用条件",
+            "answer": "正确",
             "idempotencyKey": "duplicate-history-correct-001",
         },
     )
@@ -678,7 +679,7 @@ def test_validation_updates_only_its_own_weakness_when_history_has_duplicates() 
 
 def test_unknown_validation_preserves_current_error_evidence() -> None:
     task_id, question_id, weakness_id, original_attempt_id = _seed_awaiting_task(
-        suffix="unknown"
+        suffix="unknown", question_type="concept_recall", stem="请说明核心概念"
     )
     with database.get_connection(database.get_default_database_path()) as conn:
         conn.execute(
@@ -730,7 +731,7 @@ def test_unmarked_structured_validation_downgrades_to_text_and_rejects_key_injec
         conn.execute(
             """
             UPDATE questions
-            SET interaction_mode = 'single_choice',
+            SET type = 'single_choice', interaction_mode = 'single_choice',
                 options_json = '[{"key":"A","text":"正确选项"},{"key":"B","text":"干扰项"}]',
                 correct_answers_json = '["A"]',
                 answer = 'A'
@@ -762,7 +763,7 @@ def test_marked_structured_validation_still_requires_independent_text() -> None:
         conn.execute(
             """
             UPDATE questions
-            SET interaction_mode = 'single_choice',
+            SET type = 'single_choice', interaction_mode = 'single_choice',
                 options_json = '[{"key":"B","text":"核心概念包含完整定义和适用条件"},{"key":"A","text":"仅按材料出现顺序整理信息"},{"key":"C","text":"不考虑概念适用的具体条件"}]',
                 correct_answers_json = '["B"]',
                 answer = '核心概念包含完整定义和适用条件',
@@ -1067,7 +1068,7 @@ def test_failure_after_attempt_insert_rolls_back_everything(
     with pytest.raises(RuntimeError, match="forced state update failure"):
         submit_review_validation(
             task_id,
-            answer="核心概念包含完整定义和适用条件",
+            answer="正确",
             answer_payload=None,
             idempotency_key="rollback-request-001",
             db_path=database.get_default_database_path(),
@@ -1097,7 +1098,7 @@ def test_two_fast_identical_submissions_create_one_attempt() -> None:
     def submit_once():
         return submit_review_validation(
             task_id,
-            answer="核心概念包含完整定义和适用条件",
+            answer="正确",
             answer_payload=None,
             idempotency_key="concurrent-request-001",
             db_path=database.get_default_database_path(),
@@ -1122,7 +1123,7 @@ def test_regular_answer_reserves_write_before_replay_reads(
 ) -> None:
     task_id, question_id, _, _ = _seed_awaiting_task(suffix="answer-replay-lock")
     validation_request = {
-        "answer": "核心概念包含完整定义和适用条件",
+        "answer": "正确",
         "idempotencyKey": "answer-replay-lock-001",
     }
     validated = client.post(

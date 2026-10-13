@@ -11,7 +11,7 @@ import pytest
 
 from app.services import document_processor, goal_objective_service as objectives
 from app.services import instrument_objective_service as instruments, question_service, review_task_service
-from app.services.answer_service import submit_answer
+from tests.historical_performance import seed_historical_performance
 from app.services.evidence_aggregation_service import (
     PROFILE_VERSION, aggregate_evidence, claim_profile_in_connection, read_claim_profile,
 )
@@ -71,7 +71,7 @@ def test_all_historical_contributions_survive_later_attempts(db, responses, supp
     ids = {"support": [], "counter": [], "skip": []}
     for response in responses:
         text = {"support": q.answer, "counter": "无关答案", "skip": ""}[response]
-        submitted = submit_answer(q.id, text,
+        submitted = seed_historical_performance(q.id, text,
                                   action="skip" if response == "skip" else "answer", db_path=db)
         ids[response].append(submitted.attempt_id)
     result = profile(db, ov)
@@ -111,9 +111,9 @@ def test_non_judgeable_records_remain_auditable_and_do_not_observe(event, kind, 
 
 def test_duplicate_identity_and_arbitrary_order_are_deterministic(db, event):
     ov, qid = event["objective"], event["question"]["id"]
-    submit_answer(qid, "无关答案", db_path=db)
-    submit_answer(qid, "无关答案", db_path=db)  # distinct PK, same answer remains distinct
-    submit_answer(qid, "", action="skip", db_path=db)
+    seed_historical_performance(qid, "无关答案", db_path=db)
+    seed_historical_performance(qid, "无关答案", db_path=db)  # distinct historical PKs
+    seed_historical_performance(qid, "", action="skip", db_path=db)
     records = read_evidence_ledger(db_path=db)
     expected = profile(db, ov)
     assert len(expected["counterAttemptIds"]) == 2
@@ -141,7 +141,7 @@ def test_exact_versions_and_other_objectives_are_isolated(db, event):
 
 def test_abstention_audit_order_and_duplicate_json_key_order_are_stable(db, event):
     ov, qid = event["objective"], event["question"]["id"]
-    skipped = submit_answer(qid, "", action="skip", db_path=db)
+    skipped = seed_historical_performance(qid, "", action="skip", db_path=db)
     records = read_evidence_ledger(db_path=db)
     edit_json(event, "attempt", "observation_context_json", lambda c: c.pop("appDeliveryFacts"))
     unjudgeable = interpret_attempt(**event)
@@ -189,7 +189,7 @@ def test_unrepresentable_frozen_contract_has_unknown_coverage(event, change):
 
 def test_goal_deadline_review_and_weakness_state_do_not_change_profile(db, event):
     ov = event["objective"]
-    submitted = submit_answer(event["question"]["id"], "无关答案", db_path=db)
+    submitted = seed_historical_performance(event["question"]["id"], "无关答案", db_path=db)
     review_task_service.get_or_create_review_task(submitted.weakness_item_id, db_path=db)
     before = profile(db, ov)
     first = goal(db, ov)
@@ -210,7 +210,7 @@ def test_old_scorer_cannot_determine_support_or_contestation(db):
     assert interpret_attempt(**event)["historicalScorer"]["result"] == "wrong"
     assert profile(db, ov)["supported"] is True
     event2 = frozen_event(db, ov)
-    bad = submit_answer(event2["question"]["id"], "不是" + event2["attempt"]["user_answer"], db_path=db)
+    bad = seed_historical_performance(event2["question"]["id"], "不是" + event2["attempt"]["user_answer"], db_path=db)
     assert bad.result == "correct"
     records = read_evidence_ledger(db_path=db)
     assert records[-1]["historicalScorer"]["evaluation"]["matchRatio"] == 1.0
@@ -278,7 +278,7 @@ def test_real_review_replay_and_reprocess_preserve_historical_profile(live):
     ov = typed_objective(path, prepared)
     q = instruments.generate_questions_for_objective(ov["id"], unit, db_path=path)[0]
     question_service.save_questions([q], db_path=path)
-    assert client.post(f"/api/questions/{q.id}/answer", json={"answer": "无关答案"}).status_code == 200
+    seed_historical_performance(q.id, "无关答案", db_path=path)
     task = client.get(f"/api/documents/{doc}/review-tasks").json()["tasks"][0]["id"]
     assert client.post(f"/api/review-tasks/{task}/start").status_code == 200
     assert client.post(f"/api/review-tasks/{task}/complete").status_code == 200
@@ -286,8 +286,11 @@ def test_real_review_replay_and_reprocess_preserve_historical_profile(live):
     submitted = client.post(f"/api/review-tasks/{task}/validate", json=body)
     assert submitted.status_code == 200
     before = profile(path, ov)
-    assert before["supported"] is True and before["contested"] is True
-    assert before["supportingAttemptIds"] == [submitted.json()["attemptId"]]
+    assert submitted.json()['result'] == 'unknown'
+    assert submitted.json()['taskStatus'] == 'awaiting_validation'
+    assert before["supported"] is False and before["contested"] is True
+    assert before["supportingAttemptIds"] == []
+    assert any(row['attemptId'] == submitted.json()['attemptId'] for row in before['excludedRecords'])
     newer = typed_objective(path, prepared, objective_id=ov["objective_id"])
     assert document_processor.reprocess_document(doc, db_path=path, data_dir=root).error_message is None
     assert profile(path, ov) == before

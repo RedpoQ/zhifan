@@ -158,8 +158,8 @@ def _json_loads(value: object, fallback: Any) -> Any:
 
 def _payload_to_user_answer(answer_payload: dict[str, Any], fallback_answer: str) -> str:
     if isinstance(answer_payload.get("text"), str):
-        return str(answer_payload["text"]).strip()
-    return fallback_answer.strip()
+        return answer_payload["text"]
+    return fallback_answer
 
 
 def _judge_persisted_text_answer(
@@ -168,10 +168,16 @@ def _judge_persisted_text_answer(
     answer_payload: dict[str, Any],
     question_row: Any,
 ) -> JudgmentResult:
-    if is_self_checked_task(question_row):
-        return JudgmentResult('unknown', [], '')
     contract = require_learner_text_contract(question_row)
-    interaction_mode = str(question_row["interaction_mode"] or "text")
+    if (
+        is_self_checked_task(question_row)
+        or not is_self_contained_text_judgment(question_row)
+        or contract.standard_answer != str(question_row['answer']).strip()
+    ):
+        # A delivery contract or an exact-looking reference is not a semantic
+        # scoring contract. Legacy choice labels also deliver free text;
+        # hidden option mappings must not replace the visible binary criterion.
+        return JudgmentResult('unknown', [], '')
 
     # Never map payload keys, booleans, or Chunk IDs back to persisted option
     # data.  Those fields remain historical Attempt data only; correctness
@@ -179,10 +185,7 @@ def _judge_persisted_text_answer(
     return _judge_answer(
         user_answer,
         contract.standard_answer,
-        short_standard_is_judgeable=(
-            is_self_contained_text_judgment(question_row)
-            or interaction_mode in {"single_choice", "multiple_choice", "evidence_tracing"}
-        ),
+        short_standard_is_judgeable=True,
     )
 
 
@@ -213,6 +216,11 @@ def submit_answer_in_connection(
     interaction_mode = str(question_row["interaction_mode"] or "text")
     contract = require_learner_text_contract(question_row)
     recall = is_self_checked_task(question_row)
+    open_answer = (
+        recall
+        or not is_self_contained_text_judgment(question_row)
+        or contract.standard_answer != str(question_row['answer']).strip()
+    )
     normalized_user_answer = (payload.get('text', user_answer) if recall
                               else _payload_to_user_answer(payload, user_answer))
     if not isinstance(normalized_user_answer, str):
@@ -276,11 +284,16 @@ def submit_answer_in_connection(
         judgment.missing_points = []
         judgment.error_reason = ""
         evaluation = {}
-    if recall:
+    if open_answer and action == 'answer':
         context['scorerRan'] = False
         context['scorer'] = {'identity': None, 'version': None}
-        context['evaluationCriterion'] = 'not_applicable_open_recall'
-        context['limitations'] = ['open_recall_not_semantically_evaluated', 'no_independence_measurement']
+        context['evaluationCriterion'] = (
+            'not_applicable_open_recall' if recall else 'not_applicable_open_answer'
+        )
+        context['limitations'] = [
+            'open_recall_not_semantically_evaluated' if recall else 'open_answer_not_semantically_evaluated',
+            'no_independence_measurement',
+        ]
     insert_answer_attempt(
         conn,
         id=resolved_attempt_id,

@@ -323,8 +323,10 @@ def test_evidence_tracing_requires_independent_text_and_returns_feedback_only_af
     )
     assert submitted.status_code == 200
     body = submitted.json()
-    assert body["result"] == "correct"
-    assert body["evaluation"]["interactionMode"] == "text"
+    assert body['result'] == 'unknown'
+    assert body['evaluation'] == {}
+    assert body['weaknessItemId'] is None
+    assert body['observation']['scorerRan'] is False
     assert body["explanation"] == "提交后可查看的解释"
     assert body["sourceRefs"] == [{"page": 1, "excerpt": "提交后可查看的原文", "chunkId": "chunk-safe"}]
 

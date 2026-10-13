@@ -312,13 +312,13 @@ def test_locator_metadata_corruption_and_missing_legacy_fails_closed(corruption,
 
 @pytest.mark.parametrize(("raw", "display"), [
     ("![保留 **Revision** 与 `Instrument Snapshot`](diagram.png)\n",
-     "保留 Revision 与 Instrument Snapshot"),
+     "保留 Revision 与 Instrument Snapshot (diagram.png)"),
     ("[参考资料](https://example.com/guide?id=42#history)\n",
      "参考资料 (https://example.com/guide?id=42#history)"),
     ("[参考资料][guide]\n\n[guide]: https://example.com/revision\n",
      "参考资料 (https://example.com/revision)"),
     ("[![图表说明](diagram.png)](https://example.com/chart)\n",
-     "图表说明 (https://example.com/chart)"),
+     "图表说明 (diagram.png) (https://example.com/chart)"),
 ])
 def test_markdown_inline_facts_preserved_with_original_source(raw, display, tmp_path, isolated):
     path = tmp_path / "inline.md"

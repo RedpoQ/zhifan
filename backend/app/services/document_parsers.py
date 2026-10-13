@@ -103,6 +103,9 @@ def _inline_text(token) -> str:
             parts.append("\n")
         elif child.type == "image":
             parts.append(_inline_text(child) if child.children is not None else child.content)
+            target = child.attrGet("src")
+            if target:
+                parts.append(f" ({target})")
         elif child.type == "link_open":
             links.append(child.attrGet("href"))
         elif child.type == "link_close" and links:
