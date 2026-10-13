@@ -107,9 +107,14 @@ def test_fresh_read_reflects_new_evidence_without_recording_activity(db, make_ba
     gv, (ov,), _ = make_basis("unobserved")
     assert read(db, gv)["action"]["kind"] == "retrieval_probe"
     q = question(db, ov)
-    submit_answer(q.id, q.answer, db_path=db)
+    # Current open submissions remain unobserved; only actual historical
+    # performance facts exercise the old supported/contested projections.
+    assert submit_answer(q.id, q.answer, db_path=db).result == 'unknown'
+    assert read(db, gv)['action']['kind'] == 'retrieval_probe'
+    from tests.historical_performance import seed_historical_performance
+    seed_historical_performance(q.id, q.answer, db_path=db)
     assert read(db, gv)["state"] == "no_active_action"
-    submit_answer(q.id, "无关", db_path=db)
+    seed_historical_performance(q.id, "无关", db_path=db)
     assert read(db, gv)["state"] == "abstention"
     with closing(database.get_connection(db)) as conn:
         assert conn.execute("SELECT COUNT(*) FROM decision_traces").fetchone()[0] == 0

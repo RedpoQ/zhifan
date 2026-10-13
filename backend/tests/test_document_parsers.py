@@ -185,7 +185,8 @@ class TestParseMarkdown:
 
     def test_raises_for_empty_text(self, tmp_path: Path) -> None:
         md_path = tmp_path / "empty.md"
-        md_path.write_text("![](image.png)\n\n---\n", encoding="utf-8")
+        # An image target is itself a textual fact; use a truly empty target.
+        md_path.write_text("![]()\n\n---\n", encoding="utf-8")
 
         with pytest.raises(ParseError, match="没有可提取文本"):
             parse_markdown(md_path)

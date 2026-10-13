@@ -264,7 +264,7 @@ def test_bound_answer_other_source_stale_but_own_lu_current(db):
     with closing(database.get_connection(db)) as conn, conn:
         conn.execute("UPDATE documents SET current_content_revision_id='new' WHERE id='d2'")
     result = submit_answer(q.id, q.answer, db_path=db)
-    assert result.result == "correct"
+    assert result.result == "unknown"  # Binding alone does not authorize open scoring.
     with closing(database.get_connection(db)) as conn:
         context = json.loads(conn.execute("SELECT observation_context_json FROM answer_attempts").fetchone()[0])
         assert context["formatVersion"] == 2
@@ -285,8 +285,8 @@ def test_real_bound_review_exact_version_replay_and_reprocess_retention(live):
     before = row(path, q.id)
     newer = objectives.create_objective_version(prepared, db_path=path, objective_id=ov["objective_id"])
     assert newer["id"] != ov["id"]
-    answer = client.post(f"/api/questions/{q.id}/answer", json={"answer": "完全错误的无关回答"})
-    assert answer.status_code == 200 and answer.json()["weaknessItemId"]
+    from tests.historical_performance import seed_historical_performance
+    seed_historical_performance(q.id, "完全错误的无关回答", db_path=path)
     tasks = client.get(f"/api/documents/{doc}/review-tasks").json()["tasks"]
     task = tasks[0]["id"]
     assert client.post(f"/api/review-tasks/{task}/start").status_code == 200
@@ -295,7 +295,8 @@ def test_real_bound_review_exact_version_replay_and_reprocess_retention(live):
     assert delivery.status_code == 200 and delivery.json()["questionId"] == q.id
     body = {"answer": q.answer, "idempotencyKey": "bound-review"}
     validated = client.post(f"/api/review-tasks/{task}/validate", json=body)
-    assert validated.status_code == 200 and validated.json()["result"] == "correct"
+    assert validated.status_code == 200 and validated.json()["result"] == "unknown"
+    assert validated.json()['taskStatus'] == 'awaiting_validation'
     assert row(path, q.id) == before
     result = document_processor.reprocess_document(doc, db_path=path, data_dir=root)
     assert result.error_message is None

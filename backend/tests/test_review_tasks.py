@@ -81,9 +81,9 @@ def _seed_chain(db_path: Path, *, suffix: str = "1") -> tuple[str, str]:
             conn,
             id=question_id,
             learning_unit_id=learning_unit_id,
-            type="concept_recall",
-            stem="什么是核心概念？",
-            answer="标准答案",
+            type="judgment",
+            stem="命题：核心概念需要结合适用条件理解。请只输入“正确”或“错误”。",
+            answer="正确",
             explanation="解释",
             source_refs_json='[{"page": 1, "excerpt": "原文依据", "chunkId": "chunk-1"}]',
             difficulty=None,
@@ -150,7 +150,7 @@ def test_list_backfills_existing_weakness_once_and_detail_reads_it(db: Path) -> 
     detail = get_review_task_by_id(first[0].id, db_path=db)
     assert detail is not None
     assert detail.learning_unit_title.endswith("核心概念")
-    assert detail.question_stem == "什么是核心概念？"
+    assert detail.question_stem == "命题：核心概念需要结合适用条件理解。请只输入“正确”或“错误”。"
 
 
 def test_list_places_awaiting_validation_before_validated(db: Path) -> None:

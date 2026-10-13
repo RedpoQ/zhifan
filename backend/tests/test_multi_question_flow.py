@@ -250,8 +250,10 @@ def test_structured_choice_key_injection_cannot_be_correct_but_text_answer_can()
     )
     assert response.status_code == 200
     body = response.json()
-    assert body["result"] == "correct"
-    assert body["evaluation"]["interactionMode"] == "text"
+    assert body['result'] == 'unknown'
+    assert body['evaluation'] == {}
+    assert body['observation']['scorerRan'] is False
+    assert body['weaknessItemId'] is None
 
     with database.get_connection(database.get_default_database_path()) as conn:
         row = conn.execute(
@@ -261,7 +263,8 @@ def test_structured_choice_key_injection_cannot_be_correct_but_text_answer_can()
 
     assert row["interaction_mode"] == "single_choice"
     assert json.loads(row["answer_payload_json"]) == {}
-    assert json.loads(row["evaluation_json"])["interactionMode"] == "text"
+    assert json.loads(row['evaluation_json']) == {}
+    assert row['user_answer'] == single_choice.answer
 
 
 def test_evidence_tracing_rejects_option_key_payload_without_text() -> None:
@@ -310,7 +313,10 @@ def test_every_question_type_ignores_structured_injection_but_accepts_correct_te
             json={"answer": correct_text, "answerPayload": {"text": correct_text}},
         )
         assert text_answer.status_code == 200
-        assert text_answer.json()["result"] == "correct", question.type
+        expected = 'correct' if question.type == 'judgment' else 'unknown'
+        assert text_answer.json()['result'] == expected, question.type
+        assert text_answer.json()['weaknessItemId'] is None
+        assert text_answer.json()['observation']['scorerRan'] is (question.type == 'judgment')
 
 
 def test_next_question_endpoint_uses_attempt_records_to_prioritize_unseen_then_wrong() -> None:

@@ -148,8 +148,8 @@ def _extract_summary(content: str, max_len: int = 200) -> str:
 
 def _extract_key_points(content: str, max_points: int = 3) -> list[str]:
     """从 chunk 内容提取核心要点：取较长的句子。"""
-    # 按中文句号、英文句号、分号分割
-    sentences = re.split(r"[。；.;\n]+", content)
+    # A dot inside an identifier is not a sentence boundary.
+    sentences = re.split(r"[。；;\n]+|\.(?=\s|$)", content)
     sentences = [s.strip() for s in sentences if len(s.strip()) > 15]
 
     # 按长度排序，取较长的作为要点（更有信息量）
@@ -158,9 +158,7 @@ def _extract_key_points(content: str, max_points: int = 3) -> list[str]:
 
     points = []
     for sent, _ in scored[:max_points]:
-        # 截断过长的句子
-        if len(sent) > 100:
-            sent = sent[:97].strip() + "..."
+        # Retain the selected sentence, including trailing applicability conditions.
         points.append(sent)
 
     return points if points else ["暂无核心要点"]
@@ -172,7 +170,7 @@ def _extract_difficulties(content: str, max_items: int = 2) -> list[str]:
         "区别", "不同", "注意", "容易", "误解", "难点", "复杂",
         "特殊", "例外", "但是", "然而", "并非", "不一定",
     ]
-    sentences = re.split(r"[。；.;\n]+", content)
+    sentences = re.split(r"[。；;\n]+|\.(?=\s|$)", content)
     sentences = [s.strip() for s in sentences if len(s.strip()) > 10]
 
     candidates = []
@@ -186,16 +184,12 @@ def _extract_difficulties(content: str, max_items: int = 2) -> list[str]:
         mid = len(sentences) // 2
         if mid < len(sentences):
             s = sentences[mid]
-            if len(s) > 80:
-                s = s[:77].strip() + "..."
             return [s]
         return []
 
     candidates.sort(key=lambda x: x[1], reverse=True)
     result = []
     for sent, _ in candidates[:max_items]:
-        if len(sent) > 80:
-            sent = sent[:77].strip() + "..."
         result.append(sent)
 
     return result

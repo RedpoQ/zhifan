@@ -27,7 +27,7 @@ def _context(attempt_id):
             ['retry_wrong', 'retry_unobserved'],
         ),
         (
-            [{'action': 'skip'}, {'answer': '真实流程概念包含完整定义和适用条件'}],
+            [{'action': 'skip'}, {'answer': '正确'}],
             ['unknown', 'correct'], ['skip', 'performance'],
             ['retry_unobserved', 'completed_review'],
         ),
@@ -136,7 +136,7 @@ def test_free_text_is_not_self_report(answer):
 
 def test_performance_and_safe_metadata():
     _, question = _seed_unanswered_question(suffix='performance')
-    response = client.post(f'/api/questions/{question}/answer', json={'answer': '真实流程概念包含完整定义和适用条件'})
+    response = client.post(f'/api/questions/{question}/answer', json={'answer': '正确'})
     body = response.json()
     assert body['result'] == 'correct'
     assert body['observation']['performanceResult'] == 'correct'
@@ -146,13 +146,13 @@ def test_performance_and_safe_metadata():
 
 
 def test_unknown_does_not_overwrite_failure_and_replays():
-    task, question, weakness, original = _seed_awaiting_task(suffix='unknown', answer='abc')
+    task, question, weakness, original = _seed_awaiting_task(suffix='unknown', answer='abc', question_type='concept_recall', stem='请说明核心概念')
     before = _row('weakness_items', weakness)
     body = {'answer': 'nonempty', 'idempotencyKey': 'unknown-key-001'}
     path = f'/api/review-tasks/{task}/validate'
     response = client.post(path, json=body).json()
     assert response['observation']['observationKind'] == 'unknown'
-    assert response['observation']['scorerRan'] is True
+    assert response['observation']['scorerRan'] is False
     assert response['observation']['performanceResult'] is None
     assert response['taskStatus'] == 'awaiting_validation'
     assert response['missingPoints'] == [] and response['errorReason'] == ''
@@ -211,7 +211,7 @@ def test_skip_then_performance_and_old_replay_preserves_current_task():
     skip_body = {'action': 'skip', 'idempotencyKey': 'skip-before-performance'}
     skipped = client.post(route, json=skip_body).json()
     performance = client.post(route, json={
-        'answer': '核心概念包含完整定义和适用条件', 'idempotencyKey': 'performance-after-skip',
+        'answer': '正确', 'idempotencyKey': 'performance-after-skip',
     }).json()
     assert performance['result'] == 'correct' and performance['taskStatus'] == 'validated'
     before_task = _row('review_tasks', task)
@@ -224,10 +224,12 @@ def test_skip_then_performance_and_old_replay_preserves_current_task():
 
 
 def test_unknown_ordinary_submission_does_not_reopen_validated_task():
-    task, question, weakness, _ = _seed_awaiting_task(suffix='unknown-after-validated', answer='abc')
-    assert client.post(f'/api/review-tasks/{task}/validate', json={
-        'answer': 'abc', 'idempotencyKey': 'correct-short-answer',
-    }).json()['taskStatus'] == 'validated'
+    task, question, weakness, _ = _seed_awaiting_task(suffix='unknown-after-validated', answer='abc', question_type='concept_recall', stem='请说明核心概念')
+    # Persist an old validation fact; the current open scorer must not recreate it.
+    with database.get_connection(database.get_default_database_path()) as conn:
+        conn.execute("UPDATE review_tasks SET status='validated' WHERE id=?", (task,))
+        conn.execute("UPDATE weakness_items SET review_status='validated' WHERE id=?", (weakness,))
+        conn.commit()
     before_task = _row('review_tasks', task)
     before_weakness = _row('weakness_items', weakness)
     unknown = client.post(f'/api/questions/{question}/answer', json={'answer': 'nonempty'}).json()
