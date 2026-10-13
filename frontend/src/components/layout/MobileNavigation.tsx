@@ -1,0 +1,50 @@
+import { useEffect, useRef, type KeyboardEvent } from 'react'
+import { Menu, X } from 'lucide-react'
+
+import { Sidebar } from '@/components/layout/Sidebar'
+import { Button } from '@/components/ui/button'
+
+// Native modal dialog supplies focus containment, background inertness and Escape.
+export function MobileNavigation() {
+  const dialog = useRef<HTMLDialogElement>(null)
+  const trigger = useRef<HTMLButtonElement>(null)
+
+  function close() {
+    dialog.current?.close()
+    trigger.current?.focus()
+  }
+
+  function containFocus(event: KeyboardEvent<HTMLDialogElement>) {
+    if (event.key !== 'Tab') return
+    const targets = Array.from(event.currentTarget.querySelectorAll<HTMLElement>('button:not(:disabled), a[href]'))
+    const first = targets[0]
+    const last = targets.at(-1)
+    if (event.shiftKey && document.activeElement === first) {
+      event.preventDefault()
+      last?.focus()
+    } else if (!event.shiftKey && document.activeElement === last) {
+      event.preventDefault()
+      first?.focus()
+    }
+  }
+
+  useEffect(() => {
+    if (!window.matchMedia) return
+    const query = window.matchMedia('(min-width: 768px)')
+    function onResize() {
+      if (query.matches && dialog.current?.open) dialog.current.close()
+    }
+    query.addEventListener('change', onResize)
+    return () => query.removeEventListener('change', onResize)
+  }, [])
+
+  return <div className="md:hidden">
+    <Button ref={trigger} variant="ghost" aria-label="打开导航" aria-haspopup="dialog" aria-controls="navigation-dialog" onClick={() => dialog.current?.showModal()} className="h-11 w-11 p-0"><Menu aria-hidden="true" className="h-5 w-5" /></Button>
+    <dialog ref={dialog} id="navigation-dialog" aria-labelledby="navigation-title" className="shell-navigation-dialog" onKeyDown={containFocus} onClick={(event) => { if (event.target === event.currentTarget) close() }} onCancel={() => trigger.current?.focus()}>
+      <div className="flex h-full flex-col bg-[var(--panel-bg)]">
+        <div className="flex items-center justify-between px-4 py-2"><h2 id="navigation-title" className="font-semibold">导航</h2><Button variant="ghost" aria-label="关闭导航" onClick={close} autoFocus className="h-11 w-11 p-0"><X aria-hidden="true" className="h-5 w-5" /></Button></div>
+        <Sidebar mobile onNavigate={close} />
+      </div>
+    </dialog>
+  </div>
+}

@@ -1,5 +1,7 @@
 import { useLocation } from 'react-router-dom'
 
+import { MobileNavigation } from '@/components/layout/MobileNavigation'
+import { Button } from '@/components/ui/button'
 import { APP_DISPLAY_VERSION } from '@/lib/version'
 
 interface TopNavProps {
@@ -9,40 +11,24 @@ interface TopNavProps {
 function getPageLabel(pathname: string) {
   if (pathname === '/') return '资料中心'
   if (pathname.startsWith('/analysis')) return '学习地图'
-  if (pathname.startsWith('/weakness')) return '复习队列'
+  if (pathname.startsWith('/read/')) return '阅读'
+  if (pathname.startsWith('/recall/')) return '主动回忆'
+  if (pathname.startsWith('/history/')) return '本资料学习记录'
+  if (pathname.startsWith('/weakness')) return '旧复习队列'
   if (pathname.startsWith('/settings')) return '设置'
   return '知返'
 }
 
 export function TopNav({ onBackToLauncher }: TopNavProps) {
   const location = useLocation()
-
-  if (location.pathname === '/study' || location.pathname.startsWith('/study/')) {
-    return null
-  }
+  if (location.pathname === '/study' || location.pathname.startsWith('/study/')) return null
 
   return (
-    <header className="fixed inset-x-0 top-0 z-10 flex h-16 items-center justify-between border-b border-[var(--border-default)] bg-[var(--surface)] px-8 md:ml-60">
-      <div className="min-w-0 flex-1">
-        <p className="truncate text-sm font-medium text-[var(--on-surface)]">
-          {getPageLabel(location.pathname)}
-        </p>
-      </div>
-
-      <div className="flex items-center gap-4 text-[var(--on-surface-variant)]">
-        {onBackToLauncher && (
-          <button
-            type="button"
-            onClick={onBackToLauncher}
-            className="rounded-xl border border-[var(--border-default)] px-3 py-1.5 text-xs font-medium transition-colors hover:bg-[var(--surface-container)]"
-          >
-            返回启动器
-          </button>
-        )}
-        <div className="text-xs font-medium text-[var(--secondary)]">
-          {APP_DISPLAY_VERSION} 本地版
-        </div>
-      </div>
+    <header className="sticky top-0 z-10 flex min-h-16 items-center gap-2 border-b border-[var(--border)] bg-[var(--panel-bg)] px-3 md:px-6">
+      <MobileNavigation />
+      <div className="min-w-0 flex-1"><p className="truncate text-sm font-semibold">{getPageLabel(location.pathname)}</p></div>
+      {onBackToLauncher && <Button variant="secondary" onClick={onBackToLauncher} className="shrink-0 px-3 text-xs">返回启动器</Button>}
+      <span className="hidden shrink-0 text-xs text-[var(--secondary)] sm:block">{APP_DISPLAY_VERSION} 本地版</span>
     </header>
   )
 }
