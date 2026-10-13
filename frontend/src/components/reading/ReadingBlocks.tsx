@@ -47,14 +47,14 @@ export function ReadingBlocks({ reading, chunkId }: ReadingBlocksProps) {
           </CardHeader>
         </Card>
       ) : (
-        <div className="space-y-6">
+        <div className="min-w-0 space-y-6">
           {reading.blocks.map((block) => {
             const isTargeted = Boolean(chunkId && block.chunkIds.includes(chunkId))
 
             return (
               <section
                 key={block.id}
-                className={`scroll-mt-6 rounded-xl border p-4 transition-colors ${
+                className={`min-w-0 scroll-mt-6 rounded-xl border p-4 transition-colors ${
                   isTargeted
                     ? 'border-primary/50 bg-primary/[0.02] ring-1 ring-primary/20'
                     : 'border-border/60 bg-card hover:border-border'
@@ -82,9 +82,9 @@ export function ReadingBlocks({ reading, chunkId }: ReadingBlocksProps) {
                 )}
 
                 {/* Literal untruncated content */}
-                <div className="relative mt-2 rounded-lg bg-[var(--surface-soft)]/50 p-4">
+                <div className="relative mt-2 min-w-0 max-w-full rounded-lg bg-[var(--surface-soft)]/50 p-4">
                   <pre
-                    className="whitespace-pre-wrap break-words font-mono text-sm leading-7 text-foreground"
+                    className="min-w-0 max-w-full whitespace-pre-wrap break-words break-all font-mono text-sm leading-7 text-foreground"
                     style={{ tabSize: 4 }}
                   >
                     {block.text}

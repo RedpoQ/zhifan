@@ -194,6 +194,9 @@ describe('ReadingBlocks component', () => {
     expect(pres[0].textContent).toContain("def verify_boundary():\n    return 'Activity != Evidence != Verified Progress'")
     expect(pres[0].className).toContain('whitespace-pre-wrap')
     expect(pres[0].className).toContain('break-words')
+    expect(pres[0].className).toContain('break-all')
+    expect(pres[0].className).toContain('min-w-0')
+    expect(pres[0].className).toContain('max-w-full')
 
     expect(document.getElementById('chunk-chunk-a')).toHaveClass('scroll-mt-24')
     expect(document.getElementById('chunk-chunk-b')).toHaveClass('scroll-mt-24')

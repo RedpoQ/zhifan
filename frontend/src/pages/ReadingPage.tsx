@@ -86,7 +86,7 @@ export function ReadingPage() {
       ) : reading.status === 'UNLOCATABLE' ? (
         <ReadingUnlocatableAlert documentId={documentId} />
       ) : (
-        <div className="grid items-start gap-6 xl:grid-cols-[1fr_22rem]">
+        <div className="grid min-w-0 grid-cols-1 items-start gap-6 xl:grid-cols-[minmax(0,1fr)_22rem]">
           <ReadingBlocks reading={reading} chunkId={chunkId} />
           <ReadingSourcePanel reading={reading} />
         </div>
