@@ -56,7 +56,7 @@ function RecallSession({ documentId, unitId, questionId, reviewTaskId, ai }: { d
 
   const isAi = question ? question.generationPath === 'grounded_ai_learning_v1' : ai
   return <main className="mx-auto max-w-5xl space-y-5 p-6 text-[var(--ink)]">
-    <nav className="flex gap-4 text-[var(--primary)]"><Link to={`/read/${documentId}/${unitId}`}>返回阅读</Link><Link to={`/history/${documentId}`}>资料学习历史</Link></nav>
+    <nav className="flex flex-wrap gap-4 text-[var(--primary)]"><Link to={`/read/${documentId}/${unitId}`}>返回阅读</Link><Link to={`/history/${documentId}`}>资料学习历史</Link></nav>
     <h1 className="text-2xl font-bold">{isAi ? 'AI 学习任务' : '无 Key 主动回忆'}</h1>
     {isAi ? <p>使用已配置的 Provider / Model，发送当前单元资料生成任务。参考答案用于自主核对，系统不自动评价开放回答。<Link to="/settings">配置模型</Link> · <Link to={`/recall/${documentId}/${unitId}`}>基础主动回忆（无需 AI）</Link></p> : <p>无需配置 AI API Key，基础学习可用。本路径不调用远程模型，也不自动判断回答正确性。</p>}
     {generationStatus && <p role="status">{generationStatus}</p>}

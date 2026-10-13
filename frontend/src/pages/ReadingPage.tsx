@@ -41,9 +41,9 @@ export function ReadingPage() {
 
   return (
     <main className="mx-auto max-w-6xl space-y-5 p-6 text-[var(--ink)]">
-      <nav className="flex gap-5 text-[var(--primary)]">
+      <nav className="flex flex-wrap gap-5 text-[var(--primary)]">
         <Link to={`/analysis/${documentId}`}>返回学习地图</Link>
-        <Link to={`/study/${documentId}`} state={{ unitId }}>返回学习工作台 · 继续主动回忆</Link>
+        <Link to={`/study/${documentId}`} state={{ unitId }}>旧版训练（兼容入口）</Link>
         <Link to={`/recall/${documentId}/${unitId}`}>开始无 Key 主动回忆</Link>
         <Link to={`/recall/${documentId}/${unitId}?mode=ai`}>AI 学习任务</Link>
         <Link to={`/history/${documentId}`}>资料学习历史</Link>

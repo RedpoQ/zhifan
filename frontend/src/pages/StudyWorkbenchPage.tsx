@@ -186,7 +186,6 @@ export function StudyWorkbenchPage() {
   const [weaknessError, setWeaknessError] = useState<string | null>(null)
   const [hasCompletedRound, setHasCompletedRound] = useState(false)
   const [showHint, setShowHint] = useState(false)
-  const [weaknessQueued, setWeaknessQueued] = useState(false)
 
   useEffect(() => {
     if (!reviewTaskId) return
@@ -232,14 +231,14 @@ export function StudyWorkbenchPage() {
         const doc = await getDocumentById(documentId)
         if (!cancelled) {
           setDocument(doc)
-          saveCurrentDocument({
+          if (doc.status === 'ready' || doc.status === 'processing') saveCurrentDocument({
             id: doc.id,
             title: doc.title,
             fileName: doc.fileName,
             totalPages: doc.pageCount,
-            parsedPages: doc.pageCount,
+            parsedPages: doc.status === 'ready' ? doc.pageCount : 0,
             chunkCount: doc.chunkCount,
-            status: doc.status === 'ready' ? 'ready' : 'processing',
+            status: doc.status,
           })
         }
       } catch (error) {
@@ -283,7 +282,6 @@ export function StudyWorkbenchPage() {
           nextRequestIdRef.current += 1
           nextQuestionInFlightRef.current = false
           setNextQuestionLoading(false)
-          setWeaknessQueued(false)
           setUnits(data.units)
           setActiveUnitId(
             requestedUnitId && data.units.some((unit) => unit.id === requestedUnitId)
@@ -297,7 +295,6 @@ export function StudyWorkbenchPage() {
           nextRequestIdRef.current += 1
           nextQuestionInFlightRef.current = false
           setNextQuestionLoading(false)
-          setWeaknessQueued(false)
           setUnitsError(error instanceof Error ? error.message : '加载学习单元失败')
           setUnits([])
           setActiveUnitId('')
@@ -335,7 +332,6 @@ export function StudyWorkbenchPage() {
       nextRequestIdRef.current += 1
       nextQuestionInFlightRef.current = false
       setNextQuestionLoading(false)
-      setWeaknessQueued(false)
     }
     saveCurrentLearningUnit(documentId, unitId)
     setActiveUnitId(unitId)
@@ -366,7 +362,6 @@ export function StudyWorkbenchPage() {
       setWeaknessError(null)
       setSubmitError(null)
       setShowHint(false)
-      setWeaknessQueued(false)
       if (!resolvedActiveUnitId || reviewTaskId) return
 
       setQuestionLoading(true)
@@ -533,7 +528,6 @@ export function StudyWorkbenchPage() {
     setWeaknessError(null)
     setSubmitError(null)
     setShowHint(false)
-    setWeaknessQueued(false)
   }
 
   function applyNextQuestionState(
@@ -610,7 +604,7 @@ export function StudyWorkbenchPage() {
 
   function handleQueueWeakness() {
     if (nextQuestionInFlightRef.current) return
-    setWeaknessQueued(true)
+    navigate(`/weakness/document/${documentId}`)
   }
 
   function handleFinishRound() {
@@ -1206,20 +1200,14 @@ export function StudyWorkbenchPage() {
                           ? `来源：${formatSourceRef(submittedWeakness.sourceRefs[0], currentDocument?.fileName)}`
                           : '来源待补充'}
                       </div>
-                      {weaknessQueued ? (
-                        <div className="w-full rounded-lg bg-[#ecfdf5] py-2 text-center text-[12px] font-semibold text-[#0f766e]">
-                          ✓ 已加入复习队列
-                        </div>
-                      ) : (
-                        <Button
-                          type="button"
-                          className="w-full rounded-lg bg-[#dce1ff] py-2 text-[#001551] hover:bg-[#c9d3ff]"
-                          disabled={nextQuestionLoading}
-                          onClick={handleQueueWeakness}
-                        >
-                          加入复习队列
-                        </Button>
-                      )}
+                      <Button
+                        type="button"
+                        className="w-full rounded-lg bg-[#dce1ff] py-2 text-[#001551] hover:bg-[#c9d3ff]"
+                        disabled={nextQuestionLoading}
+                        onClick={handleQueueWeakness}
+                      >
+                        查看已有复习队列
+                      </Button>
                     </div>
                   ) : submissionResult.weaknessItemId ? (
                     <div className="rounded-lg border border-[var(--error-border)] bg-[var(--error-bg)] px-4 py-4 text-[13px] text-[var(--error-text)]">

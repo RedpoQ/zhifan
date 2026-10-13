@@ -1,8 +1,9 @@
 import { render, screen, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
-import { MemoryRouter, Route, Routes } from 'react-router-dom'
+import { MemoryRouter, Route, Routes, useLocation } from 'react-router-dom'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
+import { buttonVariants } from '@/components/ui/button-variants'
 import * as api from '@/lib/api'
 import type { DocumentDetailResponse, LearningUnitResponse } from '@/lib/api-types'
 import { AnalysisPage } from '@/pages/AnalysisPage'
@@ -39,8 +40,13 @@ function learningUnit(overrides: Partial<LearningUnitResponse> = {}): LearningUn
   }
 }
 
-function renderLearningMap(unit: LearningUnitResponse, weaknessUnavailable = false) {
-  vi.mocked(api.getDocumentById).mockResolvedValue(documentFixture)
+function NavigationTarget() {
+  const location = useLocation()
+  return <p data-testid="navigation-target">{JSON.stringify(location)}</p>
+}
+
+function renderLearningMap(unit: LearningUnitResponse, weaknessUnavailable = false, status = 'ready') {
+  vi.mocked(api.getDocumentById).mockResolvedValue({ ...documentFixture, status })
   vi.mocked(api.getLearningUnits).mockResolvedValue({
     documentId: documentFixture.id,
     units: [unit],
@@ -61,6 +67,9 @@ function renderLearningMap(unit: LearningUnitResponse, weaknessUnavailable = fal
     <MemoryRouter initialEntries={['/analysis/doc-1']}>
       <Routes>
         <Route path="/analysis/:documentId" element={<AnalysisPage />} />
+        <Route path="/read/:documentId/:unitId" element={<NavigationTarget />} />
+        <Route path="/recall/:documentId/:unitId" element={<NavigationTarget />} />
+        <Route path="/study/:documentId" element={<NavigationTarget />} />
       </Routes>
     </MemoryRouter>,
   )
@@ -93,12 +102,78 @@ describe('Learning Map content truthfulness', () => {
     await user.click(await screen.findByRole('button', { name: '重新解析资料' }))
 
     expect(confirm).toHaveBeenCalledWith(expect.stringContaining('保留为历史记录'))
-    expect(confirm).toHaveBeenCalledWith(expect.stringContaining('旧学习单元、题目和复习任务不能继续执行'))
+    expect(confirm).toHaveBeenCalledWith(expect.stringContaining('旧版训练入口不能继续执行'))
     expect(api.reprocessDocument).toHaveBeenCalledWith(documentFixture.id)
     expect(await screen.findByText(/当前内容已重新解析并重建/)).toBeInTheDocument()
     expect(screen.getByText(/历史作答和复习记录已保留/)).toBeInTheDocument()
     expect(window.localStorage.getItem('zhifan.current-learning-unit')).toBeNull()
     confirm.mockRestore()
+  })
+
+  it('uses the same reading-first hierarchy in rows and detail, with wrapping row actions outside the hidden sidebar', async () => {
+    renderLearningMap(learningUnit())
+    const groups = await screen.findAllByRole('navigation', { name: '单元学习方式' })
+    expect(groups).toHaveLength(2)
+    for (const actions of groups) {
+      const reading = within(actions).getByRole('link', { name: '阅读完整正文' })
+      const recall = within(actions).getByRole('link', { name: '直接主动回忆' })
+      const ai = within(actions).getByRole('link', { name: 'AI 学习任务（可选）' })
+      const legacy = within(actions).getByRole('button', { name: '旧版训练' })
+      expect(reading).toHaveAttribute('href', '/read/doc-1/lu-1')
+      expect(reading).toHaveClass(buttonVariants({ variant: 'default' }))
+      expect(reading).toHaveClass('bg-[var(--primary)]')
+      expect(recall).toHaveAttribute('href', '/recall/doc-1/lu-1')
+      expect(recall).toHaveClass(buttonVariants({ variant: 'secondary' }))
+      expect(ai).toHaveAttribute('href', '/recall/doc-1/lu-1?mode=ai')
+      expect(ai).toHaveClass('hover:underline')
+      expect(legacy).toHaveClass('text-xs', 'text-[var(--secondary)]', 'hover:underline')
+      expect(legacy).toBeEnabled()
+      for (const secondary of [recall, ai, legacy]) {
+        expect(secondary).not.toHaveClass('bg-[var(--primary)]')
+      }
+      for (const textAction of [ai, legacy]) {
+        expect(textAction.className).not.toMatch(/(^|\s)(\S+:)?bg-\S+/)
+      }
+      expect(Array.from(actions.children)).toEqual([reading, recall, ai, legacy])
+      expect(actions).toHaveClass('flex-wrap')
+    }
+    const rowActions = groups.find((nav) => nav.closest('article'))!
+    expect(rowActions.closest('aside')).toBeNull()
+    for (let node: HTMLElement | null = rowActions; node; node = node.parentElement) {
+      expect(node.className).not.toMatch(/(^|\s)(hidden|\S+:hidden)(\s|$)/)
+    }
+    expect(groups.find((nav) => nav.closest('aside'))).toBeDefined()
+    expect(screen.getByRole('link', { name: '资料学习历史' })).toHaveAttribute('href', '/history/doc-1')
+  })
+
+  describe.each(['row', 'detail'])('%s learning actions', (surface) => {
+    it.each([
+      ['阅读完整正文', '/read/doc-1/lu-1', ''],
+      ['直接主动回忆', '/recall/doc-1/lu-1', ''],
+      ['AI 学习任务（可选）', '/recall/doc-1/lu-1', '?mode=ai'],
+      ['旧版训练', '/study/doc-1', ''],
+    ])('navigates %s directly with the correct unit identity', async (name, pathname, search) => {
+      const user = userEvent.setup()
+      renderLearningMap(learningUnit())
+      const groups = await screen.findAllByRole('navigation', { name: '单元学习方式' })
+      const actions = groups.find((nav) => nav.closest(surface === 'row' ? 'article' : 'aside'))!
+      await user.click(within(actions).getByRole(name === '旧版训练' ? 'button' : 'link', { name }))
+      const location = JSON.parse((await screen.findByTestId('navigation-target')).textContent!)
+      expect(location.pathname).toBe(pathname)
+      expect(location.search).toBe(search)
+      if (name === '旧版训练') {
+        expect(location.state).toEqual({ unitId: 'lu-1' })
+        expect(JSON.parse(window.localStorage.getItem('zhifan.current-learning-unit')!))
+          .toEqual({ documentId: 'doc-1', unitId: 'lu-1' })
+      }
+      expect(api.generateLearningUnits).not.toHaveBeenCalled()
+    })
+  })
+
+  it.each(['processing', 'failed', 'unexpected'])('shows actual document status %s rather than parsed success', async (status) => {
+    renderLearningMap(learningUnit(), false, status)
+    expect(await screen.findByText(status === 'processing' ? '解析中' : status === 'failed' ? '解析失败' : '状态未知（unexpected）')).toBeInTheDocument()
+    expect(screen.queryByText('已解析')).not.toBeInTheDocument()
   })
 
   it('keeps unavailable weakness data unknown instead of showing zero or an empty state', async () => {
