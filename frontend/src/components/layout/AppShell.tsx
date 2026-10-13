@@ -1,31 +1,32 @@
+import { useState, type CSSProperties } from 'react'
 import { Outlet, useLocation } from 'react-router-dom'
 
+import { MobileNavigation } from '@/components/layout/MobileNavigation'
 import { Sidebar } from '@/components/layout/Sidebar'
 import { TopNav } from '@/components/layout/TopNav'
+import { Button } from '@/components/ui/button'
 
 interface AppShellProps {
   onBackToLauncher?: () => void
 }
 
 export function AppShell({ onBackToLauncher }: AppShellProps) {
-  const location = useLocation()
-  const isFullWidthPage =
-    location.pathname.startsWith('/analysis') ||
-    location.pathname.startsWith('/weakness')
+  const { pathname } = useLocation()
+  const [collapsed, setCollapsed] = useState(false)
+  const isStudy = /^\/study(\/|$)/.test(pathname)
+  const isFullWidthPage = isStudy || pathname.startsWith('/analysis') || pathname.startsWith('/weakness')
 
   return (
-    <div className="flex min-h-screen flex-row overflow-hidden bg-[var(--app-bg)] text-[var(--on-surface)] antialiased">
-      <Sidebar />
-      <TopNav onBackToLauncher={onBackToLauncher} />
-      <main className="mt-16 flex min-h-0 flex-1 flex-col">
-        {isFullWidthPage ? (
-          <Outlet />
-        ) : (
-          <div className="w-full px-4 pb-8 pt-6 lg:px-6 xl:px-8">
-            <Outlet />
-          </div>
-        )}
-      </main>
+    <div className="app-shell flex min-h-screen bg-[var(--app-bg)] text-[var(--on-surface)] antialiased" data-sidebar={collapsed ? 'collapsed' : 'expanded'} data-study={isStudy} style={{ '--shell-sidebar-width': collapsed ? '5rem' : '15rem' } as CSSProperties}>
+      <a href="#main-content" className="shell-skip-link">跳到主要内容</a>
+      <Sidebar collapsed={collapsed} onToggle={() => setCollapsed(!collapsed)} />
+      <div className="min-w-0 flex-1">
+        <TopNav key={pathname} onBackToLauncher={onBackToLauncher} />
+        {isStudy && <div className="flex items-center gap-2 border-b border-[var(--border)] bg-[var(--panel-bg)] px-3 py-1 md:hidden"><MobileNavigation key={pathname} /><span className="flex-1 text-sm font-semibold">兼容工作台</span>{onBackToLauncher && <Button variant="secondary" onClick={onBackToLauncher} className="text-xs">返回启动器</Button>}</div>}
+        <main id="main-content" tabIndex={-1} className="flex min-h-0 min-w-0 flex-col">
+          {isFullWidthPage ? <Outlet /> : <div className="w-full px-4 pb-8 pt-6 lg:px-6 xl:px-8"><Outlet /></div>}
+        </main>
+      </div>
     </div>
   )
 }

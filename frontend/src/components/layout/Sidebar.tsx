@@ -1,148 +1,46 @@
-import {
-  BookOpenText,
-  Compass,
-  LayoutDashboard,
-  Library,
-  Repeat,
-  Settings,
-} from 'lucide-react'
-import { NavLink, useLocation } from 'react-router-dom'
+import { BookOpenText, Compass, History, Library, PanelLeftClose, PanelLeftOpen, Repeat, Settings } from 'lucide-react'
+import { Link, useLocation } from 'react-router-dom'
 
-import {
-  getCurrentDocumentFromStorage,
-  getCurrentLearningUnit,
-} from '@/lib/document-session'
+import { Button } from '@/components/ui/button'
 import { useCurrentDocumentId } from '@/lib/use-current-document-id'
+import { cn } from '@/lib/utils'
 import { APP_DISPLAY_VERSION } from '@/lib/version'
 
-const DOCUMENT_ID_PREFIXES = ['/analysis/', '/study/', '/weakness/document/']
-
-function extractDocumentIdFromPath(pathname: string): string | null {
-  for (const prefix of DOCUMENT_ID_PREFIXES) {
-    if (pathname.startsWith(prefix)) {
-      const rest = pathname.slice(prefix.length)
-      const id = rest.split('/')[0]
-      if (id) return id
-    }
-  }
-  return null
+interface SidebarProps {
+  collapsed?: boolean
+  onToggle?: () => void
+  onNavigate?: () => void
+  mobile?: boolean
 }
 
-function resolveStudyWorkbenchTo(pathname: string): string {
-  // Priority 1: documentId from current URL
-  const urlDocId = extractDocumentIdFromPath(pathname)
-  if (urlDocId) {
-    const unitId = getCurrentLearningUnit(urlDocId)
-    if (unitId) return `/study/${urlDocId}`
-    return `/analysis/${urlDocId}`
-  }
-
-  // Priority 2: documentId from storage
-  const doc = getCurrentDocumentFromStorage()
-  if (doc?.id) {
-    const unitId = getCurrentLearningUnit(doc.id)
-    if (unitId) return `/study/${doc.id}`
-    return `/analysis/${doc.id}`
-  }
-
-  // Priority 3: no context
-  return '/'
-}
-
-export function Sidebar() {
-  const location = useLocation()
+export function Sidebar({ collapsed = false, onToggle, onNavigate, mobile = false }: SidebarProps) {
+  const { pathname } = useLocation()
   const documentId = useCurrentDocumentId()
-
   const analysisTo = documentId ? `/analysis/${documentId}` : '/analysis'
-  const studyTo = resolveStudyWorkbenchTo(location.pathname)
-  const weaknessTo = documentId ? `/weakness/document/${documentId}` : '/weakness'
-
-  const sidebarItems = [
-    {
-      label: '资料中心',
-      icon: Library,
-      to: '/',
-      isActive: (pathname: string) => pathname === '/',
-    },
-    {
-      label: '学习地图',
-      icon: BookOpenText,
-      to: analysisTo,
-      isActive: (pathname: string) => pathname.startsWith('/analysis'),
-    },
-    {
-      label: '学习工作台',
-      icon: LayoutDashboard,
-      to: studyTo,
-      isActive: (pathname: string) => pathname.startsWith('/study'),
-    },
-    {
-      label: '复习队列',
-      icon: Repeat,
-      to: weaknessTo,
-      isActive: (pathname: string) => pathname.startsWith('/weakness'),
-    },
+  const items = [
+    { label: '资料中心', icon: Library, to: '/', active: pathname === '/' },
+    { label: '学习地图', icon: BookOpenText, to: analysisTo, active: /^\/(analysis|read|recall)(\/|$)/.test(pathname) },
+    ...(documentId ? [{ label: '本资料记录', icon: History, to: `/history/${documentId}`, active: pathname.startsWith('/history/') }] : []),
+    { label: documentId ? '本资料旧复习' : '旧复习队列', icon: Repeat, to: documentId ? `/weakness/document/${documentId}` : '/weakness', active: pathname.startsWith('/weakness') },
+    { label: '设置', icon: Settings, to: '/settings', active: pathname.startsWith('/settings') },
   ]
 
   return (
-    <aside className="hidden w-60 shrink-0 md:block">
-      <div className="fixed left-0 top-0 z-20 flex h-full w-60 flex-col border-r border-[var(--border-default)] bg-white">
-        <div className="p-6">
-          <div className="mb-8 flex items-center gap-3">
-            <div className="flex h-8 w-8 items-center justify-center rounded-lg bg-[var(--primary)] text-white">
-              <Compass className="h-5 w-5" />
-            </div>
-            <div>
-              <h1 className="text-lg font-bold tracking-tight text-[var(--on-surface)]">知返</h1>
-              <p className="mt-0.5 text-xs text-[var(--secondary)]">Zhifan Professional Learning</p>
-            </div>
-          </div>
-
-          <nav className="flex flex-col gap-1">
-            {sidebarItems.map((item) => {
-              const Icon = item.icon
-              const active = item.isActive(location.pathname)
-
-              return (
-                <NavLink
-                  key={item.label}
-                  to={item.to}
-                  className={[
-                    'mx-2 my-1 flex items-center gap-3 rounded-xl px-4 py-3 text-sm transition-colors',
-                    active
-                      ? 'bg-[var(--secondary-container)] font-medium text-[var(--primary)]'
-                      : 'text-[var(--secondary)] hover:bg-[var(--surface-container)]',
-                  ].join(' ')}
-                >
-                  <Icon className="h-5 w-5" />
-                  <span>{item.label}</span>
-                </NavLink>
-              )
-            })}
-          </nav>
-        </div>
-
-        <div className="mt-auto flex flex-col">
-          <NavLink
-            to="/settings"
-            className={[
-              'mx-4 my-1 flex items-center gap-3 rounded-xl px-4 py-3 text-sm transition-colors',
-              location.pathname === '/settings'
-                ? 'bg-[var(--secondary-container)] font-medium text-[var(--primary)]'
-                : 'text-[var(--secondary)] hover:bg-[var(--surface-container)]',
-            ].join(' ')}
-          >
-            <Settings className="h-5 w-5" />
-            <span>设置</span>
-          </NavLink>
-
-          <div className="p-4 text-center">
-            <span className="text-[10px] font-normal text-[var(--secondary)] opacity-50">
-              {APP_DISPLAY_VERSION} 本地版
-            </span>
-          </div>
-        </div>
+    <aside className={cn('shell-sidebar flex shrink-0 flex-col overflow-y-auto border-r border-[var(--border)] bg-[var(--panel-bg)]', mobile ? 'min-h-0 w-full flex-1' : cn('sticky top-0 hidden h-dvh md:flex', collapsed ? 'w-20' : 'w-60'))} aria-label="应用导航">
+      <div className={cn('flex items-center gap-3 p-4', collapsed && 'justify-center')}>
+        <Compass aria-hidden="true" className="h-7 w-7 shrink-0 text-[var(--primary)]" />
+        {!collapsed && <div><p className="font-bold">知返</p><p className="text-xs text-[var(--secondary)]">个人主动学习工作台</p></div>}
       </div>
+      {onToggle && <Button variant="ghost" onClick={onToggle} aria-label={collapsed ? '展开侧栏' : '收起侧栏'} aria-expanded={!collapsed} aria-controls="desktop-navigation" className="mx-3 mb-3">
+        {collapsed ? <PanelLeftOpen aria-hidden="true" className="h-5 w-5" /> : <><PanelLeftClose aria-hidden="true" className="mr-2 h-5 w-5" />收起侧栏</>}
+      </Button>}
+      <nav id={mobile ? 'mobile-navigation' : 'desktop-navigation'} aria-label={mobile ? '窄屏主导航' : '主导航'} className="flex flex-col gap-1 px-3">
+        {items.map(({ label, icon: Icon, to, active }) => <Link key={label} to={to} onClick={onNavigate} aria-current={active ? 'page' : false} title={collapsed ? label : undefined} className={cn('shell-nav-link flex min-h-11 items-center gap-3 rounded-xl px-3 py-3 text-sm transition-colors', collapsed && 'justify-center', active ? 'bg-[var(--accent)] font-semibold text-[var(--primary)]' : 'text-[var(--secondary)] hover:bg-[var(--state-hover)]')}>
+          <Icon aria-hidden="true" className="h-5 w-5 shrink-0" /><span className={collapsed ? 'sr-only' : undefined}>{label}</span>
+        </Link>)}
+      </nav>
+      {!collapsed && <p className="px-6 pt-4 text-xs text-[var(--secondary)]">旧复习仅保留既有队列，不代表全局复习或掌握状态。</p>}
+      <div className="mt-auto p-4 text-center text-xs text-[var(--secondary)]">{collapsed ? <span title={`${APP_DISPLAY_VERSION} 本地版`}>{APP_DISPLAY_VERSION}</span> : `${APP_DISPLAY_VERSION} 本地版`}</div>
     </aside>
   )
 }
