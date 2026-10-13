@@ -1,8 +1,7 @@
-import { BookOpenText, Compass, History, LayoutDashboard, Library, PanelLeftClose, PanelLeftOpen, Repeat, Settings } from 'lucide-react'
+import { BookOpenText, Compass, History, Library, PanelLeftClose, PanelLeftOpen, Repeat, Settings } from 'lucide-react'
 import { Link, useLocation } from 'react-router-dom'
 
 import { Button } from '@/components/ui/button'
-import { getCurrentLearningUnit } from '@/lib/document-session'
 import { useCurrentDocumentId } from '@/lib/use-current-document-id'
 import { cn } from '@/lib/utils'
 import { APP_DISPLAY_VERSION } from '@/lib/version'
@@ -18,13 +17,9 @@ export function Sidebar({ collapsed = false, onToggle, onNavigate, mobile = fals
   const { pathname } = useLocation()
   const documentId = useCurrentDocumentId()
   const analysisTo = documentId ? `/analysis/${documentId}` : '/analysis'
-  const studyTo = documentId
-    ? getCurrentLearningUnit(documentId) ? `/study/${documentId}` : analysisTo
-    : '/'
   const items = [
     { label: '资料中心', icon: Library, to: '/', active: pathname === '/' },
     { label: '学习地图', icon: BookOpenText, to: analysisTo, active: /^\/(analysis|read|recall)(\/|$)/.test(pathname) },
-    { label: '兼容工作台', icon: LayoutDashboard, to: studyTo, active: /^\/study(\/|$)/.test(pathname) },
     ...(documentId ? [{ label: '本资料记录', icon: History, to: `/history/${documentId}`, active: pathname.startsWith('/history/') }] : []),
     { label: documentId ? '本资料旧复习' : '旧复习队列', icon: Repeat, to: documentId ? `/weakness/document/${documentId}` : '/weakness', active: pathname.startsWith('/weakness') },
     { label: '设置', icon: Settings, to: '/settings', active: pathname.startsWith('/settings') },

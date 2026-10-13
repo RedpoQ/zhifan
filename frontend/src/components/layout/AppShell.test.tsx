@@ -11,6 +11,22 @@ function renderShell(path = '/') {
   return render(<MemoryRouter initialEntries={[path]}><Routes><Route element={<AppShell />}><Route path="*" element={<><h1>页面正文</h1><header>工作台自有标题</header><footer className="fixed">工作台自有操作</footer></>} /></Route></Routes></MemoryRouter>)
 }
 
+function expectContextLinks(nav: HTMLElement, documentId?: string) {
+  const links = within(nav)
+  expect(links.queryByRole('link', { name: '兼容工作台' })).not.toBeInTheDocument()
+  expect(nav.querySelector('a[href^="/study"]')).toBeNull()
+  expect(links.getAllByRole('link')).toHaveLength(documentId ? 5 : 4)
+  expect(links.getByRole('link', { name: '资料中心' })).toHaveAttribute('href', '/')
+  expect(links.getByRole('link', { name: '学习地图' })).toHaveAttribute('href', documentId ? `/analysis/${documentId}` : '/analysis')
+  if (documentId) {
+    expect(links.getByRole('link', { name: '本资料记录' })).toHaveAttribute('href', `/history/${documentId}`)
+  } else {
+    expect(links.queryByRole('link', { name: '本资料记录' })).not.toBeInTheDocument()
+  }
+  expect(links.getByRole('link', { name: documentId ? '本资料旧复习' : '旧复习队列' })).toHaveAttribute('href', documentId ? `/weakness/document/${documentId}` : '/weakness')
+  expect(links.getByRole('link', { name: '设置' })).toHaveAttribute('href', '/settings')
+}
+
 beforeEach(() => {
   Object.defineProperty(HTMLDialogElement.prototype, 'showModal', { configurable: true, value: function (this: HTMLDialogElement) {
     this.setAttribute('open', '')
@@ -28,9 +44,10 @@ describe('AppShell accessible navigation', () => {
     expect(within(desktop).getByRole('link', { name: '学习地图' })).toHaveAttribute('href', '/analysis/doc-url')
     expect(within(desktop).getByRole('link', { name: '学习地图' })).toHaveAttribute('aria-current', 'page')
     expect(within(desktop).getByRole('link', { name: '本资料记录' })).toHaveAttribute('href', '/history/doc-url')
-    expect(within(desktop).getByRole('link', { name: '兼容工作台' })).toHaveAttribute('href', '/study/doc-url')
+    expectContextLinks(desktop, 'doc-url')
     fireEvent.click(screen.getByRole('button', { name: '收起侧栏' }))
     expect(container.querySelector('.app-shell')).toHaveAttribute('data-sidebar', 'collapsed')
+    expectContextLinks(desktop, 'doc-url')
     expect(container.querySelector('.app-shell')).toHaveStyle('--shell-sidebar-width: 5rem')
     expect(within(desktop).getByRole('link', { name: '资料中心' })).toHaveAttribute('title', '资料中心')
     fireEvent.click(screen.getByRole('button', { name: '展开侧栏' }))
@@ -43,7 +60,7 @@ describe('AppShell accessible navigation', () => {
     fireEvent.click(trigger)
     const dialog = screen.getByRole('dialog', { name: '导航' })
     expect(within(dialog).getByRole('button', { name: '关闭导航' })).toHaveFocus()
-    expect(within(dialog).getByRole('link', { name: '本资料记录' })).toHaveAttribute('href', '/history/doc-url')
+    expectContextLinks(within(dialog).getByRole('navigation', { name: '窄屏主导航' }), 'doc-url')
     const close = within(dialog).getByRole('button', { name: '关闭导航' })
     const last = within(dialog).getByRole('link', { name: '设置' })
     last.focus()
@@ -69,7 +86,18 @@ describe('AppShell accessible navigation', () => {
     expect(screen.getByRole('button', { name: '打开导航' })).toBeInTheDocument()
     expect(container.querySelectorAll('header')).toHaveLength(1)
     fireEvent.click(screen.getByRole('button', { name: '打开导航' }))
-    expect(within(screen.getByRole('dialog')).getByRole('link', { name: '资料中心' })).toHaveAttribute('href', '/')
+    expectContextLinks(within(screen.getByRole('dialog')).getByRole('navigation', { name: '窄屏主导航' }), 'doc-url')
+  })
+
+  it('keeps context-free destinations without a global workbench entry', () => {
+    localStorage.clear()
+    renderShell('/')
+    const desktop = screen.getByRole('navigation', { name: '主导航' })
+    expectContextLinks(desktop)
+    fireEvent.click(screen.getByRole('button', { name: '收起侧栏' }))
+    expectContextLinks(desktop)
+    fireEvent.click(screen.getByRole('button', { name: '打开导航' }))
+    expectContextLinks(within(screen.getByRole('dialog')).getByRole('navigation', { name: '窄屏主导航' }))
   })
 
   it.each([
