@@ -25,6 +25,9 @@ function renderReader(chunk = 'old-chunk') {
   return render(<MemoryRouter initialEntries={[`/read/doc/old-unit?chunkId=${chunk}`]}><Routes>
     <Route path="/read/:documentId/:unitId" element={<ReadingPage />} />
     <Route path="/study/:documentId" element={<Workbench />} />
+    <Route path="/recall/:documentId/:unitId" element={<p>Recall page</p>} />
+    <Route path="/history/:documentId" element={<p>History page</p>} />
+    <Route path="/analysis/:documentId" element={<p>Analysis page</p>} />
   </Routes></MemoryRouter>)
 }
 
@@ -72,10 +75,48 @@ describe('revision-scoped reader', () => {
     expect(await screen.findByRole('alert')).toHaveTextContent('不属于此单元修订')
   })
 
-  it('shows backend failure with no replacement content', async () => {
-    vi.mocked(getLearningUnitReading).mockRejectedValue(new Error('读取正文失败'))
+  it('shows backend failure with no replacement content and supports retry', async () => {
+    vi.mocked(getLearningUnitReading).mockRejectedValueOnce(new Error('读取正文失败')).mockResolvedValueOnce(fixture)
     const view = renderReader()
     await waitFor(() => expect(screen.getByRole('alert')).toHaveTextContent('读取正文失败'))
     expect(view.container.querySelector('pre')).toBeNull()
+
+    fireEvent.click(screen.getByRole('button', { name: '重新尝试' }))
+    await screen.findByRole('heading', { name: 'Reading document', level: 1 })
+    expect(view.container.querySelector('pre')).not.toBeNull()
+  })
+
+  it('navigates to no-key direct recall and optional AI tasks', async () => {
+    vi.mocked(getLearningUnitReading).mockResolvedValue(fixture)
+    renderReader()
+    await screen.findByRole('heading', { name: 'Reading document', level: 1 })
+
+    const recallLink = screen.getByRole('link', { name: '开始无 Key 主动回忆' })
+    expect(recallLink).toHaveAttribute('href', '/recall/doc/old-unit')
+
+    const aiLink = screen.getByRole('link', { name: 'AI 学习任务' })
+    expect(aiLink).toHaveAttribute('href', '/recall/doc/old-unit?mode=ai')
+
+    const historyLink = screen.getByRole('link', { name: '资料学习历史' })
+    expect(historyLink).toHaveAttribute('href', '/history/doc')
+
+    const mapLink = screen.getByRole('link', { name: '返回学习地图' })
+    expect(mapLink).toHaveAttribute('href', '/analysis/doc')
+  })
+
+  it('renders loading skeleton state before reading data resolves', async () => {
+    let resolvePromise: (value: ReadingResponse) => void = () => {}
+    vi.mocked(getLearningUnitReading).mockReturnValue(
+      new Promise((resolve) => {
+        resolvePromise = resolve
+      })
+    )
+
+    renderReader()
+    expect(screen.getByText('正在读取正文…')).toBeInTheDocument()
+    expect(screen.getByTestId('reading-skeleton')).toBeInTheDocument()
+
+    resolvePromise(fixture)
+    await screen.findByRole('heading', { name: 'Reading document', level: 1 })
   })
 })
