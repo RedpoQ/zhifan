@@ -1,19 +1,12 @@
 import { useEffect, useState } from 'react'
-import {
-  ArrowRight,
-  BookOpen,
-  CircleAlert,
-  FileText,
-  HelpCircle,
-  Info,
-  Loader2,
-  Map,
-  Play,
-  RefreshCcw,
-  ScanSearch,
-} from 'lucide-react'
-import { Link, useNavigate } from 'react-router-dom'
+import { BookOpen, FileText, Loader2, RefreshCcw } from 'lucide-react'
+import { Link } from 'react-router-dom'
 
+import { Alert, AlertDescription } from '@/components/ui/alert'
+import { Badge } from '@/components/ui/badge'
+import { Button } from '@/components/ui/button'
+import { Card, CardContent, CardDescription, CardHeader } from '@/components/ui/card'
+import { Skeleton } from '@/components/ui/skeleton'
 import { UploadCard } from '@/components/workspace/UploadCard'
 import { getDocumentById, getDocuments } from '@/lib/api'
 import type { CurrentDocumentResponse, DocumentListItem, UploadDocumentResponse } from '@/lib/api-types'
@@ -22,499 +15,204 @@ import { mapUploadToCurrentDocument, saveCurrentDocument, saveCurrentDocumentId 
 type UploadFlowState =
   | { phase: 'idle' }
   | { phase: 'uploading'; fileName: string }
-  | { phase: 'processing'; document: CurrentDocumentResponse }
-  | { phase: 'ready'; document: CurrentDocumentResponse }
-  | { phase: 'failed'; fileName?: string; message: string; unknownStatus?: boolean }
+  | { phase: 'processing' | 'ready'; document: CurrentDocumentResponse }
+  | { phase: 'issue'; fileName?: string; message: string; label: string }
 
-type RecentDocumentEntry =
-  | { kind: 'persisted'; item: DocumentListItem }
-  | { kind: 'uploading'; fileName: string }
-  | { kind: 'failed'; fileName?: string; message: string; unknownStatus?: boolean }
-
-const emptyUploadState: UploadFlowState = { phase: 'idle' }
+function statusLabel(status: string) {
+  return status === 'ready' ? '已解析' : status === 'processing' ? '解析中' : status === 'failed' ? '解析失败' : `状态未知（${status || '未返回'}）`
+}
 
 function formatDate(value: string) {
   const date = new Date(value)
-  if (Number.isNaN(date.getTime())) return value
-
-  return new Intl.DateTimeFormat('zh-CN', {
-    year: 'numeric',
-    month: '2-digit',
-    day: '2-digit',
-  }).format(date)
+  return Number.isNaN(date.getTime()) ? value : new Intl.DateTimeFormat('zh-CN', { year: 'numeric', month: '2-digit', day: '2-digit' }).format(date)
 }
 
-function formatDocumentMeta(item: DocumentListItem) {
-  const unitText = item.chunkCount > 0 ? `${item.chunkCount} 个 chunks` : '待生成 chunks'
-  return `${unitText} • ${item.pageCount} 页 • ${formatDate(item.createdAt)}`
+function locationCount(item: DocumentListItem) {
+  const extension = item.fileName.split('.').pop()?.toLowerCase()
+  if (extension === 'pdf') return `${item.pageCount} 页 PDF`
+  if (extension === 'pptx') return `${item.pageCount} 张幻灯片`
+  if (extension === 'docx' || extension === 'md' || extension === 'markdown') return `${item.pageCount} 个逻辑页（非排版页码）`
+  return `${item.pageCount} 个位置（格式未确认）`
 }
 
-function mapDocumentStatus(status: string) {
-  if (status === 'ready') {
-    return {
-      label: '已解析',
-      chipClassName: 'bg-[#dcf1e3] text-[#166534]',
-      iconWrapClassName: 'bg-[#ecfdf5] text-[#16a34a]',
-      progress: false,
-    }
-  }
-
-  if (status === 'processing') {
-    return {
-      label: '解析中',
-      chipClassName: 'bg-[#dbe2fa] text-[#5d6478]',
-      iconWrapClassName: 'bg-[#dce1ff] text-[#0037b0]',
-      progress: true,
-    }
-  }
-
-  return {
-    label: status === 'failed' ? '解析失败' : `状态未知（${status || '未返回'}）`,
-    chipClassName: 'bg-[#ffdad6] text-[#93000a]',
-    iconWrapClassName: 'bg-[#ffede9] text-[#ba1a1a]',
-    progress: false,
-  }
+function MaterialActions({ documentId }: { documentId: string }) {
+  return (
+    <div className="flex flex-wrap gap-2">
+      <Button asChild>
+        <Link to={`/analysis/${documentId}`} onClick={() => saveCurrentDocumentId(documentId)}>
+          <BookOpen className="h-4 w-4" aria-hidden="true" />打开学习单元
+        </Link>
+      </Button>
+      <Button asChild variant="ghost">
+        <Link to={`/history/${documentId}`}>学习历史</Link>
+      </Button>
+    </div>
+  )
 }
 
 export function UploadPage() {
-  const navigate = useNavigate()
-  const [uploadState, setUploadState] = useState<UploadFlowState>(emptyUploadState)
-  const [recentDocuments, setRecentDocuments] = useState<DocumentListItem[]>([])
+  const [uploadState, setUploadState] = useState<UploadFlowState>({ phase: 'idle' })
+  const [documents, setDocuments] = useState<DocumentListItem[]>([])
   const [documentsError, setDocumentsError] = useState('')
   const [isLoadingDocuments, setIsLoadingDocuments] = useState(true)
+  const [listRevision, setListRevision] = useState(0)
+  const [pollRevision, setPollRevision] = useState(0)
+  const [pollMessage, setPollMessage] = useState('')
 
-  async function loadRecentDocuments() {
-    try {
-      const response = await getDocuments()
-      setRecentDocuments(response.documents)
+  useEffect(() => {
+    let cancelled = false
+    async function load() {
+      setIsLoadingDocuments(true)
       setDocumentsError('')
-    } catch (error) {
-      setDocumentsError(error instanceof Error ? error.message : '获取最近资料失败')
-    } finally {
-      setIsLoadingDocuments(false)
+      try {
+        const response = await getDocuments()
+        if (!cancelled) setDocuments(response.documents)
+      } catch (error) {
+        if (!cancelled) setDocumentsError(error instanceof Error ? error.message : '获取资料失败')
+      } finally {
+        if (!cancelled) setIsLoadingDocuments(false)
+      }
     }
-  }
+    void load()
+    return () => { cancelled = true }
+  }, [listRevision])
 
   useEffect(() => {
-    const timer = window.setTimeout(() => {
-      void loadRecentDocuments()
-    }, 0)
-
-    return () => window.clearTimeout(timer)
-  }, [])
-
-  useEffect(() => {
-    if (uploadState.phase !== 'processing') return undefined
-
+    if (uploadState.phase !== 'processing') return
     let cancelled = false
     let attempts = 0
-
-    const poll = window.setInterval(async () => {
+    let timer: number
+    async function poll() {
       attempts += 1
-
       try {
-        const document = await getDocumentById(uploadState.document.id)
+        const document = await getDocumentById(uploadState.phase === 'processing' ? uploadState.document.id : '')
         if (cancelled) return
-
         if (document.status === 'ready') {
           const nextDocument: CurrentDocumentResponse = {
-            id: document.id,
-            title: document.title,
-            fileName: document.fileName,
-            totalPages: document.pageCount,
-            parsedPages: document.pageCount,
-            chunkCount: document.chunkCount,
-            status: 'ready',
+            id: document.id, title: document.title, fileName: document.fileName,
+            totalPages: document.pageCount, parsedPages: document.pageCount,
+            chunkCount: document.chunkCount, status: 'ready',
           }
           saveCurrentDocument(nextDocument)
+          setPollMessage('')
           setUploadState({ phase: 'ready', document: nextDocument })
-          setIsLoadingDocuments(true)
-          void loadRecentDocuments()
-          window.clearInterval(poll)
-        } else if (document.status !== 'processing') {
-          setUploadState({
-            phase: 'failed',
-            fileName: uploadState.document.fileName,
-            unknownStatus: document.status !== 'failed',
-            message: document.status === 'failed' ? '资料解析失败，请更换文件后重试。' : `解析状态未知（${document.status || '未返回'}），请查看资料列表。`,
-          })
-          window.clearInterval(poll)
-        } else if (attempts >= 15) {
-          window.clearInterval(poll)
+          setListRevision((count) => count + 1)
+          return
         }
-      } catch (error) {
-        if (cancelled) return
-        if (error instanceof Error && error.message.includes('无法连接本地后端服务')) {
-          setUploadState({
-            phase: 'failed',
-            fileName: uploadState.document.fileName,
-            message: error.message,
-          })
-          window.clearInterval(poll)
+        if (document.status !== 'processing') {
+          setUploadState({ phase: 'issue', fileName: document.fileName, label: statusLabel(document.status), message: document.status === 'failed' ? '后端报告解析失败，请检查文件后重新上传。' : '后端未返回可识别的解析状态，请刷新资料列表确认。' })
+          setListRevision((count) => count + 1)
           return
         }
         if (attempts >= 15) {
-          window.clearInterval(poll)
+          setPollMessage('最后确认的状态为解析中；已停止自动查询，请刷新确认最新状态。')
+          return
         }
+      } catch (error) {
+        if (cancelled) return
+        setPollMessage(`最新解析状态暂未确认：${error instanceof Error ? error.message : '查询失败'}。请刷新确认，不代表解析失败。`)
+        return
       }
-    }, 2000)
-
-    return () => {
-      cancelled = true
-      window.clearInterval(poll)
+      timer = window.setTimeout(() => { void poll() }, 2000)
     }
-  }, [uploadState])
+    timer = window.setTimeout(() => { void poll() }, 2000)
+    return () => { cancelled = true; window.clearTimeout(timer) }
+  }, [uploadState, pollRevision])
 
-  function handleUploadStart(payload: { fileName: string }) {
-    setUploadState({ phase: 'uploading', fileName: payload.fileName })
+  function refresh() {
+    setListRevision((count) => count + 1)
+    setPollRevision((count) => count + 1)
+    setPollMessage('')
   }
 
   function handleUploadSuccess(result: UploadDocumentResponse) {
-    if (!result.documentId) {
-      setUploadState({
-        phase: 'failed',
-        fileName: result.fileName,
-        message: '后端返回成功响应，但缺少 documentId',
-      })
+    setListRevision((count) => count + 1)
+    if (!result.documentId || (result.status !== 'ready' && result.status !== 'processing')) {
+      setUploadState({ phase: 'issue', fileName: result.fileName, label: result.documentId ? statusLabel(result.status) : '上传结果未知', message: !result.documentId ? '响应缺少资料身份，无法确认保存结果；请刷新列表确认。' : '请按资料列表中的实际状态检查或重试。' })
       return
     }
-
-    if (result.status !== 'ready' && result.status !== 'processing') {
-      setUploadState({ phase: 'failed', fileName: result.fileName, unknownStatus: result.status !== 'failed', message: result.status === 'failed' ? '资料解析失败。' : `解析状态未知（${result.status || '未返回'}），请查看资料列表。` })
-      void loadRecentDocuments()
-      return
-    }
-
-    const nextDocument = mapUploadToCurrentDocument(result)
-    saveCurrentDocument(nextDocument)
-
-    if (nextDocument.status === 'ready') {
-      setUploadState({ phase: 'ready', document: nextDocument })
-    } else {
-      setUploadState({ phase: 'processing', document: nextDocument })
-    }
-
-    setIsLoadingDocuments(true)
-    void loadRecentDocuments()
+    const document = mapUploadToCurrentDocument(result)
+    saveCurrentDocument(document)
+    setUploadState({ phase: document.status === 'ready' ? 'ready' : 'processing', document })
   }
 
-  function handleUploadError(payload: { fileName?: string; message: string }) {
-    setUploadState({ phase: 'failed', fileName: payload.fileName, message: payload.message })
-  }
-
-  function prepareAnalysisNavigation(documentId: string) {
-    saveCurrentDocumentId(documentId)
-  }
-
-  function openStudy(documentId: string) {
-    saveCurrentDocumentId(documentId)
-    navigate(`/analysis/${documentId}`)
-  }
-
-  const currentDocumentId =
-    uploadState.phase === 'ready' || uploadState.phase === 'processing'
-      ? uploadState.document.id
-      : null
-
-  const recentEntries: RecentDocumentEntry[] = []
-
-  if (uploadState.phase === 'uploading') {
-    recentEntries.push({ kind: 'uploading', fileName: uploadState.fileName })
-  }
-
-  if (uploadState.phase === 'failed') {
-    recentEntries.push({
-      kind: 'failed',
-      fileName: uploadState.fileName,
-      message: uploadState.message,
-      unknownStatus: uploadState.unknownStatus,
-    })
-  }
-
-  recentEntries.push(
-    ...recentDocuments
-      .filter((item) => item.id !== currentDocumentId)
-      .map((item) => ({ kind: 'persisted' as const, item })),
-  )
-
-  if (uploadState.phase === 'ready' || uploadState.phase === 'processing') {
-    recentEntries.unshift({
-      kind: 'persisted',
-      item: {
-        id: uploadState.document.id,
-        title: uploadState.document.title,
-        fileName: uploadState.document.fileName ?? uploadState.document.title,
-        pageCount: uploadState.document.totalPages,
-        chunkCount: uploadState.document.chunkCount,
-        status: uploadState.document.status,
-        createdAt: new Date().toISOString(),
-      },
-    })
-  }
+  const activeDocument = uploadState.phase === 'ready' || uploadState.phase === 'processing' ? uploadState.document : null
+  const showActiveDocument = activeDocument && !documents.some((item) => item.id === activeDocument.id && item.status === activeDocument.status)
 
   return (
-    <div className="grid w-full max-w-[2048px] gap-6 xl:grid-cols-[minmax(0,1fr)_320px] 2xl:grid-cols-[minmax(0,1fr)_360px]">
-      <section className="space-y-6">
-        <div className="space-y-2">
-          <h1 className="text-[2rem] font-semibold tracking-[-0.02em] text-[#1a1b23]">资料中心</h1>
-          <p className="max-w-3xl text-sm leading-7 text-[#434655]">
-            上传 PDF、Markdown、PPTX 或 DOCX 资料，系统会将内容拆分为学习单元，用于后续出题、答题和复习。
-          </p>
-        </div>
-
-        <UploadCard
-          onUploadStart={handleUploadStart}
-          onUploadSuccess={handleUploadSuccess}
-          onUploadError={handleUploadError}
-        />
-
-        <section className="space-y-4">
-          <div className="flex items-center justify-between gap-4">
-            <h2 className="text-[1.4rem] font-semibold tracking-[-0.01em] text-[#1a1b23]">最近资料</h2>
-            <p className="inline-flex items-center gap-2 text-sm font-medium text-[#0037b0]">
-              {isLoadingDocuments ? '正在更新' : `共 ${recentEntries.length} 项`}
-              <ArrowRight className="h-4 w-4" />
-            </p>
-          </div>
-
-          {documentsError ? (
-            <div className="rounded-xl border border-[#f2b8a6] bg-[#ffdad6] px-4 py-3 text-sm text-[#93000a]">
-              最近资料加载失败：{documentsError}
-            </div>
-          ) : null}
-
-          {recentEntries.length === 0 && !isLoadingDocuments ? (
-            <div className="rounded-xl border border-[#e2e8f0] bg-white px-5 py-8 text-sm text-[#5d6478] shadow-[0_4px_12px_rgba(0,0,0,0.03)]">
-              当前还没有真实资料。上传首个 PDF / Markdown / PPTX / DOCX 文件后，会在这里显示解析状态与后续入口。
-            </div>
-          ) : null}
-
-          <div className="space-y-4">
-            {recentEntries.map((entry, index) => {
-              if (entry.kind === 'uploading') {
-                return (
-                  <article
-                    key={`uploading-${entry.fileName}-${index}`}
-                    className="rounded-xl border border-[#e2e8f0] bg-white p-4 shadow-[0_4px_12px_rgba(0,0,0,0.03)]"
-                  >
-                    <div className="flex items-center justify-between gap-4">
-                      <div className="flex items-center gap-4">
-                        <div className="flex h-10 w-10 items-center justify-center rounded-lg bg-[#dce1ff] text-[#0037b0]">
-                          <Loader2 className="h-5 w-5 animate-spin" />
-                        </div>
-                        <div>
-                          <div className="flex flex-wrap items-center gap-2">
-                            <p className="text-base font-semibold text-[#1a1b23]">{entry.fileName}</p>
-                            <span className="rounded-full bg-[#dbe2fa] px-2 py-0.5 text-[10px] font-bold text-[#5d6478]">
-                              上传中
-                            </span>
-                          </div>
-                          <p className="mt-1 text-xs leading-6 text-[#5d6478]">
-                            正在调用上传接口并等待解析结果。
-                          </p>
-                        </div>
-                      </div>
-                      <span className="text-sm font-semibold text-[#0037b0]">处理中</span>
-                    </div>
-                    <div className="mt-4 h-1 overflow-hidden rounded-full bg-[#e2e8f0]">
-                      <div className="h-full w-1/2 animate-pulse rounded-full bg-[#0037b0]" />
-                    </div>
-                  </article>
-                )
-              }
-
-              if (entry.kind === 'failed') {
-                return (
-                  <article
-                    key={`failed-${entry.fileName ?? 'unknown'}-${index}`}
-                    className="rounded-xl border border-[#f2b8a6] bg-white p-4 shadow-[0_4px_12px_rgba(0,0,0,0.03)]"
-                  >
-                    <div className="flex items-start justify-between gap-4">
-                      <div className="flex items-start gap-4">
-                        <div className="mt-1 flex h-10 w-10 items-center justify-center rounded-lg bg-[#ffdad6] text-[#ba1a1a]">
-                          <CircleAlert className="h-5 w-5" />
-                        </div>
-                        <div>
-                          <div className="flex flex-wrap items-center gap-2">
-                            <p className="text-base font-semibold text-[#1a1b23]">
-                              {entry.fileName || '本次上传'}
-                            </p>
-                            <span className="rounded-full bg-[#ffdad6] px-2 py-0.5 text-[10px] font-bold text-[#93000a]">
-                              {entry.unknownStatus ? '状态未知' : '解析失败'}
-                            </span>
-                          </div>
-                          <p className="mt-1 text-sm leading-6 text-[#93000a]">{entry.message}</p>
-                        </div>
-                      </div>
-                      <button
-                        type="button"
-                        onClick={() => window.scrollTo({ top: 0, behavior: 'smooth' })}
-                        className="rounded-lg border border-[#0037b0] px-4 py-2 text-sm font-medium text-[#0037b0] transition-colors hover:bg-[#f3f2fe]"
-                      >
-                        重新上传
-                      </button>
-                    </div>
-                  </article>
-                )
-              }
-
-              const item = entry.item
-              const statusMeta = mapDocumentStatus(item.status)
-
-              return (
-                <article
-                  key={item.id}
-                  className="rounded-xl border border-[#e2e8f0] bg-white p-4 shadow-[0_4px_12px_rgba(0,0,0,0.03)]"
-                >
-                  <div className="flex flex-col gap-4 2xl:flex-row 2xl:items-center 2xl:justify-between">
-                    <div className="flex items-center gap-4">
-                      <div
-                        className={[
-                          'flex h-10 w-10 items-center justify-center rounded-lg',
-                          statusMeta.iconWrapClassName,
-                        ].join(' ')}
-                      >
-                        {statusMeta.progress ? (
-                          <RefreshCcw className="h-5 w-5 animate-spin" />
-                        ) : (
-                          <FileText className="h-5 w-5" />
-                        )}
-                      </div>
-                      <div>
-                        <div className="flex flex-wrap items-center gap-2">
-                          <p className="text-base font-semibold text-[#1a1b23]">{item.title}</p>
-                          <span className={['rounded-full px-2 py-0.5 text-[10px] font-bold', statusMeta.chipClassName].join(' ')}>
-                            {statusMeta.label}
-                          </span>
-                        </div>
-                        <p className="mt-1 text-xs leading-6 text-[#5d6478]">{formatDocumentMeta(item)}</p>
-                        {item.status === 'processing' ? (
-                          <p className="mt-1 text-xs leading-6 text-[#5d6478]">
-                            正在提取文本并生成学习单元。
-                          </p>
-                        ) : null}
-                      </div>
-                    </div>
-
-                    {item.status === 'ready' ? (
-                      <div className="flex flex-wrap items-center gap-2">
-                        <Link
-                          to={`/analysis/${item.id}`}
-                          onClick={() => prepareAnalysisNavigation(item.id)}
-                          className="inline-flex items-center gap-2 rounded-lg bg-[#0037b0] px-4 py-2 text-sm font-medium text-white transition-opacity hover:opacity-90"
-                        >
-                          <Map className="h-4 w-4" />
-                          查看学习地图
-                        </Link>
-                        <button
-                          type="button"
-                          onClick={() => void openStudy(item.id)}
-                          className="rounded-lg border border-[#0037b0] px-4 py-2 text-sm font-medium text-[#0037b0] transition-colors hover:bg-[#f3f2fe]"
-                        >
-                          开始学习
-                        </button>
-                      </div>
-                    ) : (
-                      <span className="text-sm font-semibold text-[#0037b0]">{statusMeta.label}</span>
-                    )}
-                  </div>
-
-                  {statusMeta.progress ? (
-                    <div className="mt-4 h-1 overflow-hidden rounded-full bg-[#e2e8f0]">
-                      <div className="h-full w-1/2 animate-pulse rounded-full bg-[#0037b0]" />
-                    </div>
-                  ) : null}
-                </article>
-              )
-            })}
-          </div>
-        </section>
-      </section>
-
-      <aside className="space-y-6">
-        <section className="rounded-xl border border-[#e2e8f0] bg-white p-6 shadow-[0_4px_12px_rgba(0,0,0,0.03)]">
-          <h2 className="flex items-center gap-2 text-[1.4rem] font-semibold tracking-[-0.01em] text-[#1a1b23]">
-            <Info className="h-5 w-5 text-[#0037b0]" />
-            上传后会发生什么
-          </h2>
-          <ol className="mt-5 space-y-3 text-sm leading-7 text-[#434655]">
-            <li className="flex gap-3">
-              <span className="font-semibold text-[#0037b0]">1.</span>
-              <span>提取文档文本</span>
-            </li>
-            <li className="flex gap-3">
-              <span className="font-semibold text-[#0037b0]">2.</span>
-              <span>拆分为学习单元</span>
-            </li>
-            <li className="flex gap-3">
-              <span className="font-semibold text-[#0037b0]">3.</span>
-              <span>生成基础回忆题</span>
-            </li>
-            <li className="flex gap-3">
-              <span className="font-semibold text-[#0037b0]">4.</span>
-              <span>进入学习地图与学习工作台</span>
-            </li>
-          </ol>
-        </section>
-
-        <section className="rounded-xl border border-[#e2e8f0] bg-white p-6 shadow-[0_4px_12px_rgba(0,0,0,0.03)]">
-          <h2 className="flex items-center gap-2 text-[1.4rem] font-semibold tracking-[-0.01em] text-[#1a1b23]">
-            <ScanSearch className="h-5 w-5 text-[#7f2500]" />
-            当前限制
-          </h2>
-          <div className="mt-5 space-y-3 text-sm leading-7 text-[#5d6478]">
-            <div className="flex items-center gap-3">
-              <BookOpen className="h-4 w-4 text-[#747686]" />
-              <span>支持：PDF / Markdown / PPTX / DOCX</span>
-            </div>
-            <div className="flex items-center gap-3 opacity-75">
-              <CircleAlert className="h-4 w-4 text-[#747686]" />
-              <span>暂不支持：扫描版 PDF / 旧版 .ppt / .doc / OCR</span>
-            </div>
-            <div className="flex items-center gap-3 opacity-75">
-              <CircleAlert className="h-4 w-4 text-[#747686]" />
-              <span>不做：多文档合并 / AI 总结</span>
-            </div>
-          </div>
-        </section>
-
-        <section className="rounded-xl border border-[#e2e8f0] bg-white p-6 shadow-[0_4px_12px_rgba(0,0,0,0.03)]">
-          <h2 className="flex items-center gap-2 text-[1.4rem] font-semibold tracking-[-0.01em] text-[#1a1b23]">
-            <HelpCircle className="h-5 w-5 text-[#0037b0]" />
-            学习说明
-          </h2>
-          <p className="mt-5 text-sm leading-8 text-[#434655]">
-            解析后选择学习单元，可阅读完整正文、直接主动回忆或选择 AI 任务。自主核对与活动记录不表示掌握；已有复习记录可从历史访问。
-          </p>
-
-          {uploadState.phase === 'ready' ? (
-            <div className="mt-5 rounded-xl border border-[#e2e8f0] bg-[#f8fafc] p-4">
-              <p className="text-sm font-semibold text-[#1a1b23]">{uploadState.document.title}</p>
-              <p className="mt-1 text-xs leading-6 text-[#5d6478]">
-                已解析完成，可直接进入学习地图或开始学习。
-              </p>
-              <div className="mt-3 flex flex-wrap gap-2">
-                <Link
-                  to={`/analysis/${uploadState.document.id}`}
-                  onClick={() => prepareAnalysisNavigation(uploadState.document.id)}
-                  className="inline-flex items-center gap-2 rounded-lg bg-[#0037b0] px-4 py-2 text-sm font-medium text-white transition-opacity hover:opacity-90"
-                >
-                  <Map className="h-4 w-4" />
-                  查看学习地图
-                </Link>
-                <button
-                  type="button"
-                  onClick={() => void openStudy(uploadState.document.id)}
-                  className="inline-flex items-center gap-2 rounded-lg border border-[#0037b0] px-4 py-2 text-sm font-medium text-[#0037b0] transition-colors hover:bg-[#f3f2fe]"
-                >
-                  <Play className="h-4 w-4" />
-                  开始学习
-                </button>
+    <div className="mx-auto w-full max-w-6xl space-y-6 text-foreground">
+      <header className="space-y-2">
+        <p className="text-xs font-medium uppercase tracking-widest text-muted-foreground">组织 → 理解 → 训练 → 复习</p>
+        <h1 className="text-3xl font-semibold tracking-tight">资料中心</h1>
+        <p className="text-sm leading-6 text-muted-foreground">从一份资料开始。选择学习单元后，可阅读完整正文，也可直接主动回忆；AI 学习任务为可选入口。</p>
+      </header>
+      <div className="grid items-start gap-6 lg:grid-cols-[minmax(0,1fr)_280px]">
+        <main className="min-w-0 space-y-6">
+          <UploadCard
+            onUploadStart={({ fileName }) => { setPollMessage(''); setUploadState({ phase: 'uploading', fileName }) }}
+            onUploadSuccess={handleUploadSuccess}
+            onUploadError={({ fileName, message }) => setUploadState({ phase: 'issue', fileName, message, label: '上传未完成' })}
+          />
+          {uploadState.phase === 'uploading' && <p role="status" className="break-words text-sm text-muted-foreground">正在上传 {uploadState.fileName}；尚未确认保存结果。</p>}
+          {uploadState.phase === 'issue' && (
+            <Alert variant={uploadState.label.includes('失败') ? 'destructive' : 'default'}>
+              <p className="mb-1 break-words font-medium">{uploadState.fileName || '本次上传'} · {uploadState.label}</p>
+              <AlertDescription>{uploadState.message}</AlertDescription>
+            </Alert>
+          )}
+          {showActiveDocument && (
+            <Card>
+              <CardHeader>
+                <p className="text-xs text-muted-foreground">本次上传 · 后端已返回</p>
+                <h2 className="break-words text-base font-semibold">{activeDocument.title}</h2>
+                <Badge variant="outline" className="w-fit">{statusLabel(activeDocument.status)}</Badge>
+              </CardHeader>
+              <CardContent>
+                {activeDocument.status === 'ready' ? <MaterialActions documentId={activeDocument.id} /> : <p role="status" className="text-sm text-muted-foreground">正在等待解析结果，没有可验证的进度百分比。</p>}
+              </CardContent>
+            </Card>
+          )}
+          {pollMessage && <Alert role="status"><AlertDescription>{pollMessage}</AlertDescription></Alert>}
+          <section aria-labelledby="materials-heading" className="space-y-4">
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <div>
+                <h2 id="materials-heading" className="text-xl font-semibold">已保存的资料</h2>
+                <p className="mt-1 text-xs text-muted-foreground">{isLoadingDocuments ? '正在确认资料列表…' : documentsError ? '资料数量暂不可用' : `共 ${documents.length} 份资料`}</p>
               </div>
+              <Button variant="secondary" onClick={refresh} disabled={isLoadingDocuments}>
+                <RefreshCcw className="h-4 w-4" aria-hidden="true" />刷新资料
+              </Button>
             </div>
-          ) : null}
-        </section>
-      </aside>
+            {documentsError && <Alert variant="destructive"><p className="mb-1 font-medium">资料列表加载失败</p><AlertDescription>{documentsError}。下方如有资料，仅为上次加载结果。</AlertDescription></Alert>}
+            {isLoadingDocuments && <div role="status" className="space-y-3"><span className="text-sm text-muted-foreground">正在加载已保存的资料…</span><Skeleton className="h-24 w-full" /><Skeleton className="h-24 w-full" /></div>}
+            {!isLoadingDocuments && !documentsError && documents.length === 0 && (
+              <Card><CardContent className="py-8 text-center"><FileText className="mx-auto mb-3 h-6 w-6 text-muted-foreground" aria-hidden="true" /><h3 className="font-medium">还没有已保存的资料</h3><p className="mt-2 text-sm text-muted-foreground">选择上方的本地文件开始，解析状态将在这里显示。</p></CardContent></Card>
+            )}
+            <div className="space-y-3" aria-busy={isLoadingDocuments}>
+              {documents.map((item) => (
+                <Card key={item.id}>
+                  <CardContent className="flex flex-col gap-4 p-5 xl:flex-row xl:items-center xl:justify-between">
+                    <div className="min-w-0 space-y-2">
+                      <div className="flex flex-wrap items-center gap-2"><h3 className="break-words font-semibold">{item.title}</h3><Badge variant={item.status === 'failed' ? 'destructive' : item.status === 'ready' ? 'secondary' : 'outline'}>{statusLabel(item.status)}</Badge></div>
+                      <p className="break-all text-xs text-muted-foreground">{item.fileName}</p>
+                      <p className="text-xs text-muted-foreground">{locationCount(item)} · {item.chunkCount} 个文本块 · 导入于 {formatDate(item.createdAt)}</p>
+                      {item.status === 'processing' && <p className="inline-flex items-center gap-2 text-xs text-muted-foreground"><Loader2 className="h-3 w-3 motion-safe:animate-spin" aria-hidden="true" />最后确认的状态为解析中，刷新可查看最新状态。</p>}
+                    </div>
+                    {item.status === 'ready' ? <MaterialActions documentId={item.id} /> : <Button asChild variant="ghost"><Link to={`/history/${item.id}`}>查看已有历史</Link></Button>}
+                  </CardContent>
+                </Card>
+              ))}
+            </div>
+          </section>
+        </main>
+        <aside className="space-y-4">
+          <Card>
+            <CardHeader><h2 className="font-semibold">导入之后</h2><CardDescription>资料解析不等于学会，也不会自动生成 AI 任务。</CardDescription></CardHeader>
+            <CardContent><ol className="space-y-4 text-sm leading-6 text-muted-foreground"><li><span className="font-medium text-foreground">1. 选择学习单元</span><br />首次进入时按当前资料生成规则单元。</li><li><span className="font-medium text-foreground">2. 阅读或直接回忆</span><br />摘要只是预览；阅读不是回忆的前置条件。</li><li><span className="font-medium text-foreground">3. 自主核对与再次复习</span><br />保存记录后核对冻结参考，从资料历史访问已有记录。</li></ol></CardContent>
+          </Card>
+          <Card><CardHeader><h2 className="font-semibold">当前边界</h2></CardHeader><CardContent className="space-y-3 text-sm leading-6 text-muted-foreground"><p>暂不支持扫描版 PDF / OCR、旧版 .ppt / .doc 或多文档合并。</p><p>PDF 页码、PPTX 幻灯片、DOCX 逻辑位置各有不同；阅读页会说明来源与提取限制。</p><p>自主核对是你的主观记录，不是系统评分或掌握证明。</p></CardContent></Card>
+        </aside>
+      </div>
     </div>
   )
 }

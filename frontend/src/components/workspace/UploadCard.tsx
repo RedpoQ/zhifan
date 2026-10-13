@@ -1,6 +1,10 @@
 import { useRef, useState } from 'react'
-import { Loader2, Plus, Upload, XCircle } from 'lucide-react'
+import { Loader2, Plus, Upload } from 'lucide-react'
 
+import { Alert, AlertDescription } from '@/components/ui/alert'
+import { Button } from '@/components/ui/button'
+import { Card, CardContent } from '@/components/ui/card'
+import { Input } from '@/components/ui/input'
 import { uploadDocument } from '@/lib/api'
 import type { UploadDocumentResponse } from '@/lib/api-types'
 
@@ -39,6 +43,7 @@ type UploadStatus = 'idle' | 'uploading' | 'failed'
 
 export function UploadCard({ onUploadStart, onUploadSuccess, onUploadError }: UploadCardProps) {
   const fileInputRef = useRef<HTMLInputElement>(null)
+  const uploadInFlight = useRef(false)
 
   const [status, setStatus] = useState<UploadStatus>('idle')
   const [isDragActive, setIsDragActive] = useState(false)
@@ -57,6 +62,8 @@ export function UploadCard({ onUploadStart, onUploadSuccess, onUploadError }: Up
   }
 
   async function startUpload(file: File) {
+    if (uploadInFlight.current) return
+    uploadInFlight.current = true
     setStatus('uploading')
     setActiveFileName(file.name)
     setErrorMessage('')
@@ -74,17 +81,14 @@ export function UploadCard({ onUploadStart, onUploadSuccess, onUploadError }: Up
       setErrorMessage(message)
       onUploadError?.({ fileName: file.name, message })
       resetInput()
+    } finally {
+      uploadInFlight.current = false
     }
   }
 
   function validateAndUpload(file: File | null) {
-    if (!file) {
-      const message = '未选择文件'
-      setStatus('failed')
-      setErrorMessage(message)
-      onUploadError?.({ message })
-      return
-    }
+    // Cancelling the native picker is not an upload failure.
+    if (!file || uploadInFlight.current) return
 
     const fileCheck = isAllowedFile(file)
     if (!fileCheck.allowed) {
@@ -127,104 +131,65 @@ export function UploadCard({ onUploadStart, onUploadSuccess, onUploadError }: Up
   function handleDrop(event: React.DragEvent<HTMLDivElement>) {
     event.preventDefault()
     setIsDragActive(false)
-    if (status === 'uploading') return
+    if (uploadInFlight.current) return
+    if (event.dataTransfer.files.length > 1) {
+      const message = '每次仅支持上传一个文件，请逐份导入。'
+      setStatus('failed')
+      setErrorMessage(message)
+      onUploadError?.({ message })
+      return
+    }
     validateAndUpload(event.dataTransfer.files?.[0] ?? null)
   }
 
   return (
-    <section className="rounded-xl border border-[#e2e8f0] bg-white p-6 shadow-[0_4px_12px_rgba(0,0,0,0.03)]">
-      <div
-        role="button"
-        tabIndex={0}
-        onClick={openPicker}
-        onKeyDown={(event) => {
-          if (event.key === 'Enter' || event.key === ' ') {
-            event.preventDefault()
-            openPicker()
-          }
-        }}
-        onDragOver={handleDragOver}
-        onDragLeave={handleDragLeave}
-        onDrop={handleDrop}
-        className={[
-          'flex min-h-[308px] cursor-pointer flex-col items-center justify-center rounded-xl border-2 border-dashed px-6 py-10 text-center transition-colors',
-          status === 'uploading'
-            ? 'border-[#cbd5e1] bg-[#f8fafc]'
-            : isDragActive
-              ? 'border-[#1d4ed8] bg-[#dce1ff]/30'
-              : 'border-[#cbd5e1] bg-white hover:border-[#1d4ed8]',
-        ].join(' ')}
-        aria-disabled={status === 'uploading'}
-      >
-        <input
-          ref={fileInputRef}
-          type="file"
-          accept={ACCEPT_ATTRIBUTE}
-          onChange={handleFileChange}
-          className="hidden"
-          disabled={status === 'uploading'}
-        />
-
-        <div className="flex h-16 w-16 items-center justify-center rounded-full bg-[#dce1ff] text-[#0037b0]">
-          {status === 'uploading' ? (
-            <Loader2 className="h-8 w-8 animate-spin" />
-          ) : (
-            <Upload className="h-8 w-8" />
-          )}
-        </div>
-
-        <div className="mt-8">
-          <p className="text-[1.75rem] font-semibold tracking-[-0.01em] text-[#1a1b23] sm:text-[2rem]">
-            {status === 'uploading'
-              ? '正在上传并解析资料'
-              : '拖拽 PDF / Markdown / PPTX / DOCX 到这里，或点击选择文件'}
-          </p>
-          <p className="mt-3 text-sm leading-7 text-[#434655]">
-            {status === 'uploading'
-              ? `${activeFileName || '当前文件'} 上传后会立即进入现有文档解析链路。`
-              : '支持 PDF、Markdown、PPTX、DOCX 格式的单个文件上传，暂不支持扫描版 PDF 或多文档合并。'}
-          </p>
-        </div>
-
-        <button
-          type="button"
-          onClick={(event) => {
-            event.stopPropagation()
-            openPicker()
-          }}
-          disabled={status === 'uploading'}
-          className="mt-8 inline-flex items-center gap-2 rounded-lg bg-[#0037b0] px-6 py-3 text-sm font-medium text-white transition-opacity hover:opacity-90 disabled:cursor-not-allowed disabled:opacity-60"
+    <Card>
+      <CardContent className="p-5 sm:p-6">
+        <div
+          onDragOver={handleDragOver}
+          onDragLeave={handleDragLeave}
+          onDrop={handleDrop}
+          className={[
+            'flex flex-col items-center justify-center rounded-lg border-2 border-dashed px-4 py-8 text-center transition-colors',
+            isDragActive ? 'border-primary bg-surface-container-low' : 'border-border bg-background',
+          ].join(' ')}
+          aria-busy={status === 'uploading'}
         >
-          {status === 'uploading' ? (
-            <>
-              <Loader2 className="h-4 w-4 animate-spin" />
-              上传中
-            </>
-          ) : (
-            <>
-              <Plus className="h-4 w-4" />
-              选择文件
-            </>
-          )}
-        </button>
-      </div>
-
-      {status === 'uploading' && (
-        <div className="mt-4 rounded-xl border border-[#e2e8f0] bg-[#f8fafc] px-4 py-3">
-          <p className="text-sm font-medium text-[#1a1b23]">{activeFileName}</p>
-          <p className="mt-1 text-xs text-[#5d6478]">正在调用现有上传接口，请稍候。</p>
-        </div>
-      )}
-
-      {status === 'failed' && errorMessage && (
-        <div className="mt-4 flex items-start gap-3 rounded-xl border border-[#f2b8a6] bg-[#ffdad6] px-4 py-3 text-[#93000a]">
-          <XCircle className="mt-0.5 h-5 w-5 shrink-0" />
-          <div>
-            <p className="text-sm font-semibold">上传失败</p>
-            <p className="mt-1 text-sm leading-6">{errorMessage}</p>
+          <Input
+            ref={fileInputRef}
+            aria-label="上传资料文件"
+            type="file"
+            tabIndex={-1}
+            accept={ACCEPT_ATTRIBUTE}
+            onChange={handleFileChange}
+            className="hidden"
+            disabled={status === 'uploading'}
+          />
+          <div className="mb-4 rounded-xl bg-surface-container-low p-3 text-primary" aria-hidden="true">
+            {status === 'uploading' ? <Loader2 className="h-6 w-6 motion-safe:animate-spin" /> : <Upload className="h-6 w-6" />}
           </div>
+          <h2 className="text-lg font-semibold text-foreground">导入一份学习资料</h2>
+          <p className="mt-2 max-w-lg text-sm leading-6 text-muted-foreground">
+            拖拽文件到这里，或选择本地文件。支持 PDF / Markdown / PPTX / DOCX，单个文件不超过 10MB。
+          </p>
+          <Button type="button" onClick={openPicker} disabled={status === 'uploading'} className="mt-5">
+            {status === 'uploading' ? <Loader2 className="h-4 w-4 motion-safe:animate-spin" /> : <Plus className="h-4 w-4" />}
+            {status === 'uploading' ? '上传中' : '选择文件'}
+          </Button>
+          <p className="mt-3 text-xs text-muted-foreground">无需配置 AI 即可导入、阅读与主动回忆。</p>
         </div>
-      )}
-    </section>
+        {status === 'uploading' && (
+          <p role="status" className="mt-4 break-words text-sm text-muted-foreground">
+            正在上传 {activeFileName}，等待后端返回解析状态；暂无可验证的进度百分比。
+          </p>
+        )}
+        {status === 'failed' && errorMessage && (
+          <Alert variant="destructive" className="mt-4">
+            <p className="mb-1 font-medium">上传未完成</p>
+            <AlertDescription>{errorMessage}</AlertDescription>
+          </Alert>
+        )}
+      </CardContent>
+    </Card>
   )
 }
