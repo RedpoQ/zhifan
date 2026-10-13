@@ -189,7 +189,9 @@ describe('Learning Map content truthfulness', () => {
     renderLearningMap(learningUnit(), true)
 
     expect(await screen.findAllByText('待复习数据暂不可用')).not.toHaveLength(0)
-    expect(screen.getByText('—')).toBeInTheDocument()
+    const weaknessMetric = screen.getByText('待复习点').parentElement
+    expect(weaknessMetric).not.toBeNull()
+    expect(within(weaknessMetric as HTMLElement).getByText('—')).toBeInTheDocument()
     expect(screen.queryByText('0 个待复习点')).not.toBeInTheDocument()
     expect(screen.queryByText('暂无易错点记录')).not.toBeInTheDocument()
   })
