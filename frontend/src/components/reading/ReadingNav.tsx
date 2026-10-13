@@ -44,7 +44,7 @@ export function ReadingNav({ documentId, unitId, reading }: ReadingNavProps) {
   }
 
   return (
-    <header className="space-y-4">
+    <header className="min-w-0 space-y-4">
       {/* Primary action & contextual navigation bar */}
       <nav aria-label="阅读上下文导航" className="flex flex-wrap items-center justify-between gap-3 border-b border-border pb-4">
         <div className="flex flex-wrap items-center gap-2">
@@ -95,13 +95,13 @@ export function ReadingNav({ documentId, unitId, reading }: ReadingNavProps) {
       </nav>
 
       {/* Document & Unit Headers */}
-      <div className="space-y-1">
-        <h1 className="text-2xl font-bold tracking-tight text-foreground">
+      <div className="min-w-0 space-y-1">
+        <h1 className="break-words break-all [overflow-wrap:anywhere] text-2xl font-bold tracking-tight text-foreground">
           {reading?.documentTitle ?? '资料阅读'}
         </h1>
         {reading && (
           <div className="flex flex-wrap items-center gap-3 pt-1">
-            <h2 className="text-xl font-semibold text-foreground">
+            <h2 className="break-words break-all [overflow-wrap:anywhere] text-xl font-semibold text-foreground">
               {reading.unitTitle}
             </h2>
             {statusBadge()}
@@ -111,12 +111,12 @@ export function ReadingNav({ documentId, unitId, reading }: ReadingNavProps) {
 
       {/* Metadata and limitations */}
       {reading && (
-        <div className="space-y-1.5">
-          <p className="break-all text-xs text-[var(--secondary)]">
+        <div className="min-w-0 space-y-1.5">
+          <p className="break-words break-all [overflow-wrap:anywhere] text-xs text-[var(--secondary)]">
             内容修订：{reading.contentRevisionId ?? '未知'} · {reading.status}
           </p>
           {reading.limitations.map((text) => (
-            <p key={text} className="text-sm text-[var(--secondary)]">
+            <p key={text} className="break-words break-all [overflow-wrap:anywhere] text-sm text-[var(--secondary)]">
               {text}
             </p>
           ))}

@@ -176,6 +176,34 @@ describe('ReadingNav component', () => {
     )
     expect(screen.getByText('无法定位原文')).toBeInTheDocument()
   })
+
+  it('wraps long unbroken document and unit titles without truncation', () => {
+    const longUnbrokenTitle = '2026-03-31-long-corporate-governance-deck-v2-final-unbroken-slug-identifier.pdf'
+    const longUnbrokenUnit = 'unit-chapter-01-super-long-unbroken-slug-title-identifier-for-layout-testing'
+    render(
+      <MemoryRouter>
+        <ReadingNav
+          documentId="doc-1"
+          unitId="unit-1"
+          reading={{
+            ...mockReading,
+            documentTitle: longUnbrokenTitle,
+            unitTitle: longUnbrokenUnit,
+          }}
+        />
+      </MemoryRouter>
+    )
+
+    const h1 = screen.getByRole('heading', { level: 1 })
+    expect(h1).toHaveTextContent(longUnbrokenTitle)
+    expect(h1.className).toContain('break-all')
+    expect(h1.className).toContain('break-words')
+
+    const h2 = screen.getByRole('heading', { level: 2 })
+    expect(h2).toHaveTextContent(longUnbrokenUnit)
+    expect(h2.className).toContain('break-all')
+    expect(h2.className).toContain('break-words')
+  })
 })
 
 describe('ReadingBlocks component', () => {
@@ -235,6 +263,22 @@ describe('ReadingSourcePanel component', () => {
     expect(
       screen.getByText(/页级提取文本；不是精确字符引用，未验证原始字节定位。/)
     ).toBeInTheDocument()
+  })
+
+  it('wraps long unbroken source document titles without truncation', () => {
+    const longUnbrokenTitle = '2026-03-31-long-corporate-governance-deck-v2-final-unbroken-slug-identifier.pdf'
+    const view = render(
+      <ReadingSourcePanel
+        reading={{
+          ...mockReading,
+          documentTitle: longUnbrokenTitle,
+        }}
+      />
+    )
+
+    expect(screen.getAllByText(longUnbrokenTitle).length).toBeGreaterThan(0)
+    const cardWrappers = view.container.querySelectorAll('.min-w-0.break-all')
+    expect(cardWrappers.length).toBeGreaterThan(0)
   })
 })
 
