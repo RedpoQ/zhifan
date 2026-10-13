@@ -179,6 +179,7 @@ function renderSwitchablePracticeWorkbench() {
           path="/study/:documentId"
           element={<><StudyWorkbenchPage /><PracticeUnitSwitcher /></>}
         />
+        <Route path="/weakness/document/:documentId" element={<p>已有复习队列页面</p>} />
       </Routes>
     </MemoryRouter>,
   )
@@ -1432,8 +1433,8 @@ describe('Practice safe-read view', () => {
     await user.type(firstInput, '单元 A 答案')
     await user.click(screen.getByRole('button', { name: '提交答案' }))
     expect(await screen.findByText('单元 A 反馈')).toBeInTheDocument()
-    await user.click(await screen.findByRole('button', { name: '加入复习队列' }))
-    expect(screen.getByText('✓ 已加入复习队列')).toBeInTheDocument()
+    expect(await screen.findByRole('button', { name: '查看已有复习队列' })).toBeEnabled()
+    expect(screen.queryByText('✓ 已加入复习队列')).not.toBeInTheDocument()
 
     await user.click(screen.getByRole('button', { name: '切换测试单元' }))
     const secondInput = await screen.findByRole('textbox')
@@ -1443,7 +1444,8 @@ describe('Practice safe-read view', () => {
     await user.type(secondInput, '单元 B 答案')
     await user.click(screen.getByRole('button', { name: '提交答案' }))
     expect(await screen.findByText('单元 B 反馈')).toBeInTheDocument()
-    expect(await screen.findByRole('button', { name: '加入复习队列' })).toBeEnabled()
+    await user.click(await screen.findByRole('button', { name: '查看已有复习队列' }))
+    expect(await screen.findByText('已有复习队列页面')).toBeInTheDocument()
     expect(screen.queryByText('✓ 已加入复习队列')).not.toBeInTheDocument()
   })
 

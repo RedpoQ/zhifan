@@ -26,7 +26,7 @@ function History({ documentId, attemptId }: { documentId: string; attemptId?: st
     return () => { cancelled = true }
   }, [documentId, attemptId])
   return <main className="mx-auto max-w-5xl space-y-5 p-6 text-[var(--ink)]">
-    <nav className="flex gap-4 text-[var(--primary)]"><Link to={`/study/${documentId}`}>返回学习工作台</Link>{attemptId && <Link to={`/history/${documentId}`}>全部资料记录</Link>}</nav>
+    <nav className="flex flex-wrap gap-4 text-[var(--primary)]"><Link to={`/analysis/${documentId}`}>返回学习单元</Link><Link to={`/study/${documentId}`}>旧版训练（兼容入口）</Link>{attemptId && <Link to={`/history/${documentId}`}>全部资料记录</Link>}</nav>
     <h1 className="text-2xl font-bold">资料学习历史</h1>
     <p>包含保留的旧 Revision；查看记录不创建作答或复习任务。</p>
     {error ? <p role="alert">{error}</p> : record ? <LearningRecordView key={record.attemptId} initial={record} /> : history ? <>

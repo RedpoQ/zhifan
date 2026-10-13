@@ -301,14 +301,14 @@ export function AnalysisPage() {
         const doc = await getDocumentById(documentId)
         if (!cancelled) {
           setDocument(doc)
-          saveCurrentDocument({
+          if (doc.status === 'ready' || doc.status === 'processing') saveCurrentDocument({
             id: doc.id,
             title: doc.title,
             fileName: doc.fileName,
             totalPages: doc.pageCount,
-            parsedPages: doc.pageCount,
+            parsedPages: doc.status === 'ready' ? doc.pageCount : 0,
             chunkCount: doc.chunkCount,
-            status: doc.status === 'ready' ? 'ready' : 'processing',
+            status: doc.status,
           })
         }
       } catch (err) {
@@ -415,7 +415,7 @@ export function AnalysisPage() {
 
   async function handleReprocess() {
     const confirmed = window.confirm(
-      '这会按当前解析规则重建资料的当前内容。已有作答和复习记录会保留为历史记录；旧学习单元、题目和复习任务不能继续执行。是否继续？',
+      '这会按当前解析规则重建资料的当前内容。已有作答和复习记录会保留为历史记录；旧版训练入口不能继续执行；来源绑定的历史任务可从历史入口再次回答。是否继续？',
     )
     if (!confirmed) return
 
@@ -431,8 +431,8 @@ export function AnalysisPage() {
       const titlePreview = result.learningUnitTitles.slice(0, 3).join(' / ')
       setReprocessMessage(
         titlePreview
-          ? `当前内容已重新解析并重建：${result.learningUnitsCount} 个学习单元，${result.chunksCount} 个 chunks。历史作答和复习记录已保留，旧题和旧任务不能继续执行。学习单元：${titlePreview}`
-          : `当前内容已重新解析并重建：${result.learningUnitsCount} 个学习单元，${result.chunksCount} 个 chunks。历史作答和复习记录已保留，旧题和旧任务不能继续执行。`,
+          ? `当前内容已重新解析并重建：${result.learningUnitsCount} 个学习单元，${result.chunksCount} 个 chunks。历史作答和复习记录已保留，旧版训练入口不能继续执行；来源绑定的历史任务可从历史入口再次回答。学习单元：${titlePreview}`
+          : `当前内容已重新解析并重建：${result.learningUnitsCount} 个学习单元，${result.chunksCount} 个 chunks。历史作答和复习记录已保留，旧版训练入口不能继续执行；来源绑定的历史任务可从历史入口再次回答。`,
       )
     } catch (err) {
       setReprocessError(err instanceof Error ? err.message : '重新解析资料失败')
@@ -498,7 +498,7 @@ export function AnalysisPage() {
                 {document.title}
               </h2>
             </div>
-            <div className="flex min-w-0 items-center gap-3">
+            <div className="flex min-w-0 flex-wrap items-center gap-3">
               <button
                 type="button"
                 onClick={() => void handleReprocess()}
@@ -507,8 +507,8 @@ export function AnalysisPage() {
               >
                 {isReprocessing ? '重新解析中…' : '重新解析资料'}
               </button>
-              <span className="shrink-0 rounded-md border border-[var(--success-text)]/20 bg-[var(--success-bg)] px-2 py-1 text-xs font-semibold text-[var(--success-text)]">
-                已解析
+              <span className="shrink-0 rounded-md border border-[var(--border-default)] bg-[var(--surface-container-low)] px-2 py-1 text-xs font-semibold text-[var(--on-surface)]">
+                {document.status === 'ready' ? '已解析' : document.status === 'processing' ? '解析中' : document.status === 'failed' ? '解析失败' : `状态未知（${document.status || '未返回'}）`}
               </span>
             </div>
           </div>
@@ -525,6 +525,10 @@ export function AnalysisPage() {
             </div>
           ) : null}
 
+          <nav className="flex flex-wrap gap-4 text-sm text-[var(--primary)]">
+            <Link to={`/history/${documentId}`}>资料学习历史</Link>
+            <Link to={`/weakness/document/${documentId}`}>查看已有复习队列</Link>
+          </nav>
           <div className="flex flex-wrap gap-2">
             <Metric value={units.length} label="学习单元" />
             <Metric value={totalKeyPoints} label="核心要点" />
@@ -554,7 +558,7 @@ export function AnalysisPage() {
                 </h3>
               </div>
               <p className="max-w-md text-sm text-[var(--secondary)]">
-                按主题顺序扫读学习单元，选择一个单元进入学习工作台。
+                规则摘要与要点仅供预览，不是完整正文。可直接回忆，也可先阅读；AI 为可选能力。
               </p>
             </div>
 
@@ -647,7 +651,7 @@ function PathUnitRow({
   return (
     <article
       className={[
-        'relative grid min-w-0 grid-cols-[auto_minmax(0,1fr)] gap-3 overflow-hidden rounded-lg border bg-white p-3 shadow-[0_4px_14px_rgba(15,23,42,0.025)] transition-colors md:grid-cols-[auto_minmax(0,1fr)_auto]',
+        'relative grid min-w-0 grid-cols-[auto_minmax(0,1fr)] gap-3 overflow-hidden rounded-lg border bg-white p-3 shadow-[0_4px_14px_rgba(15,23,42,0.025)] transition-colors',
         selected
           ? 'border-blue-300 bg-blue-50/40 shadow-[0_8px_22px_rgba(37,99,235,0.08)]'
           : 'border-[var(--border-default)] hover:border-slate-300 hover:bg-slate-50/40',
@@ -715,7 +719,8 @@ function PathUnitRow({
         </div>
       </button>
 
-      <div className="col-span-2 flex items-center justify-end md:col-span-1">
+      <div className="col-span-2 flex flex-wrap items-center justify-end gap-3">
+        <UnitActions unit={item.unit} />
         <button
           type="button"
           onClick={(event) => {
@@ -724,12 +729,20 @@ function PathUnitRow({
           }}
           className="inline-flex shrink-0 items-center gap-1 rounded-lg bg-[var(--primary)] px-3 py-2 text-sm font-semibold text-white hover:bg-[var(--on-primary-fixed-variant)]"
         >
-          进入工作台
+          旧版训练
           <ArrowRight className="h-4 w-4" />
         </button>
       </div>
     </article>
   )
+}
+
+function UnitActions({ unit }: { unit: LearningUnitResponse }) {
+  return <nav aria-label="单元学习方式" className="flex flex-wrap gap-3 text-sm font-semibold text-[var(--primary)]">
+    <Link to={`/read/${unit.documentId}/${unit.id}`}>阅读完整正文</Link>
+    <Link to={`/recall/${unit.documentId}/${unit.id}`}>直接主动回忆</Link>
+    <Link to={`/recall/${unit.documentId}/${unit.id}?mode=ai`}>AI 学习任务（可选）</Link>
+  </nav>
 }
 
 function DetailPanel({
@@ -831,15 +844,13 @@ function DetailPanel({
         </div>
 
         <div className="border-t border-[var(--border-default)] p-5">
-          <Link className="mb-3 block text-center text-sm font-semibold text-[var(--primary)]" to={`/read/${item.unit.documentId}/${item.unit.id}`}>
-            阅读完整正文
-          </Link>
+          <UnitActions unit={item.unit} />
           <button
             type="button"
             onClick={onOpen}
             className="flex w-full items-center justify-center gap-2 rounded-lg bg-[var(--primary)] px-4 py-3 text-sm font-semibold text-white hover:bg-[var(--on-primary-fixed-variant)]"
           >
-            进入学习工作台
+            旧版训练
             <ArrowRight className="h-4 w-4" />
           </button>
         </div>

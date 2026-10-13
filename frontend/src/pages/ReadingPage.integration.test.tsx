@@ -88,7 +88,7 @@ it('reads real backend long body and source in React, then returns to workbench 
   expect(actual).toBe(body.blocks.map((b) => b.text).join('\n'))
   expect(actual).toContain(code.repeat(80))
   expect(screen.getByText('原文依据与逻辑位置')).toBeInTheDocument()
-  fireEvent.click(screen.getByRole('link', { name: /返回学习工作台/ }))
+  fireEvent.click(screen.getByRole('link', { name: /旧版训练/ }))
   expect(await screen.findByText('主动回忆工作台入口')).toBeInTheDocument()
 })
 
@@ -120,11 +120,22 @@ function BrowserRoutes() { return useRoutes(createAppRoutes()) }
 it('navigates from the real learning map to body and back to the real workbench', async () => {
   const { documentId } = await importMaterial()
   render(<MemoryRouter initialEntries={[`/analysis/${documentId}`]}><BrowserRoutes /></MemoryRouter>)
-  const entry = await screen.findByRole('link', { name: '阅读完整正文' })
+  const entry = (await screen.findAllByRole('link', { name: '阅读完整正文' }))[0]
   fireEvent.click(entry)
   await screen.findByText('持久化正文（非规则摘要）')
-  fireEvent.click(screen.getByRole('link', { name: /返回学习工作台/ }))
+  fireEvent.click(screen.getByRole('link', { name: /旧版训练/ }))
   expect(await screen.findByText('当前阶段：')).toBeInTheDocument()
+})
+
+it('enters basic recall directly from a unit without a reading prerequisite', async () => {
+  const { documentId } = fixtures.md
+  render(<MemoryRouter initialEntries={[`/analysis/${documentId}`]}><BrowserRoutes /></MemoryRouter>)
+  fireEvent.click((await screen.findAllByRole('link', { name: '直接主动回忆' }))[0])
+  expect(await screen.findByRole('button', { name: '开始主动回忆' })).toBeEnabled()
+  expect(screen.queryByText('持久化正文（非规则摘要）')).not.toBeInTheDocument()
+  fireEvent.click(screen.getByRole('button', { name: '开始主动回忆' }))
+  expect(await screen.findByRole('textbox', { name: '你的回答' })).toBeInTheDocument()
+  expect(screen.queryByText('冻结参考内容与来源')).not.toBeInTheDocument()
 })
 
 it('opens real persisted question evidence from the workbench and returns to the same unit', async () => {
@@ -185,7 +196,7 @@ it.each(['browser', 'desktop'])('real %s no-key reader → recall → self-check
   expect(repeat.sourceAttemptId).toBe(original.attemptId)
 }, 15000)
 
-function getReadingUnitLink() { return screen.getByRole('link', { name: /返回学习工作台/ }) }
+function getReadingUnitLink() { return screen.getByRole('link', { name: /旧版训练/ }) }
 
 it.each(['browser', 'desktop'])('reader reachable through real %s route tree with no API key', async (environment) => {
   const { documentId, unit } = await importMaterial()

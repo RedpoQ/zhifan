@@ -39,8 +39,8 @@ function learningUnit(overrides: Partial<LearningUnitResponse> = {}): LearningUn
   }
 }
 
-function renderLearningMap(unit: LearningUnitResponse, weaknessUnavailable = false) {
-  vi.mocked(api.getDocumentById).mockResolvedValue(documentFixture)
+function renderLearningMap(unit: LearningUnitResponse, weaknessUnavailable = false, status = 'ready') {
+  vi.mocked(api.getDocumentById).mockResolvedValue({ ...documentFixture, status })
   vi.mocked(api.getLearningUnits).mockResolvedValue({
     documentId: documentFixture.id,
     units: [unit],
@@ -93,12 +93,30 @@ describe('Learning Map content truthfulness', () => {
     await user.click(await screen.findByRole('button', { name: '重新解析资料' }))
 
     expect(confirm).toHaveBeenCalledWith(expect.stringContaining('保留为历史记录'))
-    expect(confirm).toHaveBeenCalledWith(expect.stringContaining('旧学习单元、题目和复习任务不能继续执行'))
+    expect(confirm).toHaveBeenCalledWith(expect.stringContaining('旧版训练入口不能继续执行'))
     expect(api.reprocessDocument).toHaveBeenCalledWith(documentFixture.id)
     expect(await screen.findByText(/当前内容已重新解析并重建/)).toBeInTheDocument()
     expect(screen.getByText(/历史作答和复习记录已保留/)).toBeInTheDocument()
     expect(window.localStorage.getItem('zhifan.current-learning-unit')).toBeNull()
     confirm.mockRestore()
+  })
+
+  it('offers full reading and direct basic or optional AI tasks outside the hidden detail panel', async () => {
+    renderLearningMap(learningUnit())
+    const row = (await screen.findAllByRole('navigation', { name: '单元学习方式' })).find((nav) => nav.closest('article'))!.closest('article')!
+    const actions = within(row).getByRole('navigation', { name: '单元学习方式' })
+    expect(within(actions).getByRole('link', { name: '阅读完整正文' })).toHaveAttribute('href', '/read/doc-1/lu-1')
+    expect(within(actions).getByRole('link', { name: '直接主动回忆' })).toHaveAttribute('href', '/recall/doc-1/lu-1')
+    expect(within(actions).getByRole('link', { name: 'AI 学习任务（可选）' })).toHaveAttribute('href', '/recall/doc-1/lu-1?mode=ai')
+    expect(actions.closest('aside')).toBeNull()
+    expect(within(row).getByRole('button', { name: '旧版训练' })).toBeEnabled()
+    expect(screen.getByRole('link', { name: '资料学习历史' })).toHaveAttribute('href', '/history/doc-1')
+  })
+
+  it.each(['processing', 'failed', 'unexpected'])('shows actual document status %s rather than parsed success', async (status) => {
+    renderLearningMap(learningUnit(), false, status)
+    expect(await screen.findByText(status === 'processing' ? '解析中' : status === 'failed' ? '解析失败' : '状态未知（unexpected）')).toBeInTheDocument()
+    expect(screen.queryByText('已解析')).not.toBeInTheDocument()
   })
 
   it('keeps unavailable weakness data unknown instead of showing zero or an empty state', async () => {

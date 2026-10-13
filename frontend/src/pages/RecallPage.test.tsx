@@ -42,6 +42,7 @@ it('reader enters honest no-key recall; hides reference until saved answer; save
   fireEvent.change(screen.getByRole('textbox', { name: '你的回答' }), { target: { value: record.rawAnswer } })
   fireEvent.click(screen.getByRole('button', { name: '提交回答' }))
   await screen.findByText('已提交，等待自主核对')
+  expect(screen.getByRole('link', { name: '继续学习 · 选择当前单元' })).toHaveAttribute('href', '/analysis/doc')
   expect(api.submitRecall).toHaveBeenCalledWith('q', record.rawAnswer, 'answer', expect.any(String), undefined)
   expect(view.container.querySelector('pre')?.textContent).toBe(record.rawAnswer)
   expect(screen.getByText('未评价（unknown）')).toBeInTheDocument()

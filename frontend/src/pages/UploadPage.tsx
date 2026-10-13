@@ -15,7 +15,7 @@ import {
 import { Link, useNavigate } from 'react-router-dom'
 
 import { UploadCard } from '@/components/workspace/UploadCard'
-import { getDocumentById, getDocuments, getLearningUnits } from '@/lib/api'
+import { getDocumentById, getDocuments } from '@/lib/api'
 import type { CurrentDocumentResponse, DocumentListItem, UploadDocumentResponse } from '@/lib/api-types'
 import { mapUploadToCurrentDocument, saveCurrentDocument, saveCurrentDocumentId } from '@/lib/document-session'
 
@@ -24,12 +24,12 @@ type UploadFlowState =
   | { phase: 'uploading'; fileName: string }
   | { phase: 'processing'; document: CurrentDocumentResponse }
   | { phase: 'ready'; document: CurrentDocumentResponse }
-  | { phase: 'failed'; fileName?: string; message: string }
+  | { phase: 'failed'; fileName?: string; message: string; unknownStatus?: boolean }
 
 type RecentDocumentEntry =
   | { kind: 'persisted'; item: DocumentListItem }
   | { kind: 'uploading'; fileName: string }
-  | { kind: 'failed'; fileName?: string; message: string }
+  | { kind: 'failed'; fileName?: string; message: string; unknownStatus?: boolean }
 
 const emptyUploadState: UploadFlowState = { phase: 'idle' }
 
@@ -69,7 +69,7 @@ function mapDocumentStatus(status: string) {
   }
 
   return {
-    label: '解析失败',
+    label: status === 'failed' ? '解析失败' : `状态未知（${status || '未返回'}）`,
     chipClassName: 'bg-[#ffdad6] text-[#93000a]',
     iconWrapClassName: 'bg-[#ffede9] text-[#ba1a1a]',
     progress: false,
@@ -135,7 +135,8 @@ export function UploadPage() {
           setUploadState({
             phase: 'failed',
             fileName: uploadState.document.fileName,
-            message: '资料解析失败，请更换文件后重试。',
+            unknownStatus: document.status !== 'failed',
+            message: document.status === 'failed' ? '资料解析失败，请更换文件后重试。' : `解析状态未知（${document.status || '未返回'}），请查看资料列表。`,
           })
           window.clearInterval(poll)
         } else if (attempts >= 15) {
@@ -178,6 +179,12 @@ export function UploadPage() {
       return
     }
 
+    if (result.status !== 'ready' && result.status !== 'processing') {
+      setUploadState({ phase: 'failed', fileName: result.fileName, unknownStatus: result.status !== 'failed', message: result.status === 'failed' ? '资料解析失败。' : `解析状态未知（${result.status || '未返回'}），请查看资料列表。` })
+      void loadRecentDocuments()
+      return
+    }
+
     const nextDocument = mapUploadToCurrentDocument(result)
     saveCurrentDocument(nextDocument)
 
@@ -199,18 +206,9 @@ export function UploadPage() {
     saveCurrentDocumentId(documentId)
   }
 
-  async function openStudy(documentId: string) {
+  function openStudy(documentId: string) {
     saveCurrentDocumentId(documentId)
-    try {
-      const { units } = await getLearningUnits(documentId)
-      if (units.length > 0) {
-        navigate(`/study/${documentId}`, { state: { unitId: units[0].id } })
-      } else {
-        navigate(`/analysis/${documentId}`)
-      }
-    } catch {
-      navigate(`/analysis/${documentId}`)
-    }
+    navigate(`/analysis/${documentId}`)
   }
 
   const currentDocumentId =
@@ -229,6 +227,7 @@ export function UploadPage() {
       kind: 'failed',
       fileName: uploadState.fileName,
       message: uploadState.message,
+      unknownStatus: uploadState.unknownStatus,
     })
   }
 
@@ -291,7 +290,7 @@ export function UploadPage() {
           ) : null}
 
           <div className="space-y-4">
-            {recentEntries.slice(0, 6).map((entry, index) => {
+            {recentEntries.map((entry, index) => {
               if (entry.kind === 'uploading') {
                 return (
                   <article
@@ -341,7 +340,7 @@ export function UploadPage() {
                               {entry.fileName || '本次上传'}
                             </p>
                             <span className="rounded-full bg-[#ffdad6] px-2 py-0.5 text-[10px] font-bold text-[#93000a]">
-                              解析失败
+                              {entry.unknownStatus ? '状态未知' : '解析失败'}
                             </span>
                           </div>
                           <p className="mt-1 text-sm leading-6 text-[#93000a]">{entry.message}</p>
@@ -416,7 +415,7 @@ export function UploadPage() {
                         </button>
                       </div>
                     ) : (
-                      <span className="text-sm font-semibold text-[#0037b0]">解析中</span>
+                      <span className="text-sm font-semibold text-[#0037b0]">{statusMeta.label}</span>
                     )}
                   </div>
 
@@ -485,7 +484,7 @@ export function UploadPage() {
             学习说明
           </h2>
           <p className="mt-5 text-sm leading-8 text-[#434655]">
-            完成资料解析后，系统会生成学习单元。每个单元完成训练后，未掌握点会进入复习队列。
+            解析后选择学习单元，可阅读完整正文、直接主动回忆或选择 AI 任务。自主核对与活动记录不表示掌握；已有复习记录可从历史访问。
           </p>
 
           {uploadState.phase === 'ready' ? (

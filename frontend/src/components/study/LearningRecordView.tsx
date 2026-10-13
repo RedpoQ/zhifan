@@ -91,7 +91,7 @@ export function LearningRecordView({ initial }: { initial: LearningRecord }) {
     <div className="flex flex-wrap gap-4">
       {['source_bound_recall_v1', 'grounded_ai_learning_v1'].includes(record.generationPath) && <Button onClick={review} disabled={busy}>{record.generationPath === 'grounded_ai_learning_v1' ? '再次复习 AI 任务' : '再次主动回忆'}</Button>}
       <Link to={`/history/${record.documentId}`} className="text-[var(--primary)]">查看资料学习历史</Link>
-      <Link to={`/study/${record.documentId}`} state={{ unitId: record.learningUnitId }} className="text-[var(--primary)]">继续学习</Link>
+      <Link to={`/analysis/${record.documentId}`} className="text-[var(--primary)]">继续学习 · 选择当前单元</Link>
     </div>
   </section>
 }

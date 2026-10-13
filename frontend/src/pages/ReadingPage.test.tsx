@@ -48,7 +48,7 @@ describe('revision-scoped reader', () => {
     expect(document.getElementById('chunk-old-chunk')).toHaveClass('scroll-mt-24')
     await waitFor(() => expect(Element.prototype.scrollIntoView).toHaveBeenCalledWith({ block: 'start' }))
     expect(getLearningUnitReading).toHaveBeenCalledWith('doc', 'old-unit')
-    fireEvent.click(screen.getByRole('link', { name: /返回学习工作台/ }))
+    fireEvent.click(screen.getByRole('link', { name: /旧版训练/ }))
     expect(await screen.findByText('Workbench unit: old-unit')).toBeInTheDocument()
   })
 
