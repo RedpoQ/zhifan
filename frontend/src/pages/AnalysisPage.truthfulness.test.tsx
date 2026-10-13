@@ -3,6 +3,7 @@ import userEvent from '@testing-library/user-event'
 import { MemoryRouter, Route, Routes, useLocation } from 'react-router-dom'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
+import { buttonVariants } from '@/components/ui/button-variants'
 import * as api from '@/lib/api'
 import type { DocumentDetailResponse, LearningUnitResponse } from '@/lib/api-types'
 import { AnalysisPage } from '@/pages/AnalysisPage'
@@ -119,16 +120,19 @@ describe('Learning Map content truthfulness', () => {
       const ai = within(actions).getByRole('link', { name: 'AI 学习任务（可选）' })
       const legacy = within(actions).getByRole('button', { name: '旧版训练' })
       expect(reading).toHaveAttribute('href', '/read/doc-1/lu-1')
-      expect(reading).toHaveClass('bg-[var(--primary)]', 'text-white')
+      expect(reading).toHaveClass(buttonVariants({ variant: 'default' }))
+      expect(reading).toHaveClass('bg-[var(--primary)]')
       expect(recall).toHaveAttribute('href', '/recall/doc-1/lu-1')
-      expect(recall).toHaveClass('border', 'bg-white')
+      expect(recall).toHaveClass(buttonVariants({ variant: 'secondary' }))
       expect(ai).toHaveAttribute('href', '/recall/doc-1/lu-1?mode=ai')
       expect(ai).toHaveClass('hover:underline')
       expect(legacy).toHaveClass('text-xs', 'text-[var(--secondary)]', 'hover:underline')
       expect(legacy).toBeEnabled()
       for (const secondary of [recall, ai, legacy]) {
         expect(secondary).not.toHaveClass('bg-[var(--primary)]')
-        expect(secondary).not.toHaveClass('text-white')
+      }
+      for (const textAction of [ai, legacy]) {
+        expect(textAction.className).not.toMatch(/(^|\s)(\S+:)?bg-\S+/)
       }
       expect(Array.from(actions.children)).toEqual([reading, recall, ai, legacy])
       expect(actions).toHaveClass('flex-wrap')
