@@ -35,12 +35,12 @@ export function Sidebar({ collapsed = false, onToggle, onNavigate, mobile = fals
           {collapsed ? <PanelLeftOpen aria-hidden="true" className="h-5 w-5" /> : <PanelLeftClose aria-hidden="true" className="h-5 w-5" />}
         </Button>}
       </div>
-      <nav id={mobile ? 'mobile-navigation' : 'desktop-navigation'} aria-label={mobile ? '窄屏主导航' : '主导航'} className="flex shrink-0 flex-col gap-1 px-3 pb-3">
+      <nav id={mobile ? 'mobile-navigation' : 'desktop-navigation'} aria-label={mobile ? '窄屏主导航' : '主导航'} className="flex min-h-14 flex-col gap-1 overflow-y-auto px-3 pb-3">
         {items.map(({ label, icon: Icon, to, active }) => <Link key={label} to={to} onClick={onNavigate} aria-current={active ? 'page' : false} title={collapsed ? label : undefined} className={linkClass(active)}>
           <Icon aria-hidden="true" className="h-5 w-5 shrink-0" /><span className={collapsed ? 'sr-only' : undefined}>{label}</span>
         </Link>)}
       </nav>
-      <footer className="sticky bottom-0 mt-auto shrink-0 border-t border-[var(--border)] bg-[var(--panel-bg)] px-3 py-3">
+      <footer className="mt-auto shrink-0 border-t border-[var(--border)] bg-[var(--panel-bg)] px-3 py-3">
         <Link to="/settings" onClick={onNavigate} aria-current={pathname.startsWith('/settings') ? 'page' : false} title={collapsed ? '设置' : undefined} className={linkClass(pathname.startsWith('/settings'))}>
           <Settings aria-hidden="true" className="h-5 w-5 shrink-0" /><span className={collapsed ? 'sr-only' : undefined}>设置</span>
         </Link>

@@ -6,6 +6,7 @@ import { APP_DISPLAY_VERSION } from '@/lib/version'
 
 interface TopNavProps {
   onBackToLauncher?: () => void
+  onNavigationClose?: (restoreFocus: () => void) => void
 }
 
 function getPageLabel(pathname: string) {
@@ -19,13 +20,13 @@ function getPageLabel(pathname: string) {
   return '知返'
 }
 
-export function TopNav({ onBackToLauncher }: TopNavProps) {
+export function TopNav({ onBackToLauncher, onNavigationClose }: TopNavProps) {
   const location = useLocation()
   if (location.pathname === '/study' || location.pathname.startsWith('/study/')) return null
 
   return (
     <header className="sticky top-0 z-10 flex min-h-16 items-center gap-2 border-b border-[var(--border)] bg-[var(--panel-bg)] px-3 md:px-6">
-      <MobileNavigation />
+      <MobileNavigation onNavigationClose={onNavigationClose} />
       <div className="min-w-0 flex-1"><p className="truncate text-sm font-semibold">{getPageLabel(location.pathname)}</p></div>
       {onBackToLauncher && <Button variant="secondary" onClick={onBackToLauncher} className="shrink-0 px-3 text-xs">返回启动器</Button>}
       <span className="hidden shrink-0 text-xs text-[var(--secondary)] sm:block">{APP_DISPLAY_VERSION} 本地版</span>

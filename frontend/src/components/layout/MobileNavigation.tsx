@@ -5,13 +5,13 @@ import { Sidebar } from '@/components/layout/Sidebar'
 import { Button } from '@/components/ui/button'
 
 // Native modal dialog supplies focus containment, background inertness and Escape.
-export function MobileNavigation() {
+export function MobileNavigation({ onNavigationClose }: { onNavigationClose?: (restoreFocus: () => void) => void }) {
   const dialog = useRef<HTMLDialogElement>(null)
   const trigger = useRef<HTMLButtonElement>(null)
 
   function restoreFocus() {
     const desktop = window.matchMedia?.('(min-width: 768px)').matches
-    const target = desktop ? null : trigger.current ?? document.querySelector<HTMLButtonElement>('button[aria-controls="navigation-dialog"]')
+    const target = desktop ? null : (trigger.current?.isConnected ? trigger.current : document.querySelector<HTMLButtonElement>('button[aria-controls="navigation-dialog"]'))
     const focusTarget = target ?? document.getElementById('main-content')
     focusTarget?.focus()
   }
@@ -19,8 +19,12 @@ export function MobileNavigation() {
   function close() {
     dialog.current?.close()
     restoreFocus()
-    // Navigation may replace the trigger when entering/leaving the legacy workbench.
-    requestAnimationFrame(restoreFocus)
+  }
+
+  function onNavigate() {
+    close()
+    // The shell survives both trigger variants and restores focus after route commit.
+    onNavigationClose?.(restoreFocus)
   }
 
   function containFocus(event: KeyboardEvent<HTMLDialogElement>) {
@@ -55,7 +59,7 @@ export function MobileNavigation() {
     <dialog ref={dialog} id="navigation-dialog" aria-labelledby="navigation-title" className="shell-navigation-dialog" onKeyDown={containFocus} onClick={(event) => { if (event.target === event.currentTarget) close() }} onCancel={(event) => { event.preventDefault(); close() }}>
       <div className="flex h-full flex-col bg-[var(--panel-bg)]">
         <div className="flex shrink-0 items-center justify-between px-4 py-2"><h2 id="navigation-title" className="font-semibold">导航</h2><Button variant="ghost" aria-label="关闭导航" onClick={close} autoFocus className="h-11 w-11 p-0"><X aria-hidden="true" className="h-5 w-5" /></Button></div>
-        <Sidebar mobile onNavigate={close} />
+        <Sidebar mobile onNavigate={onNavigate} />
       </div>
     </dialog>
   </div>
