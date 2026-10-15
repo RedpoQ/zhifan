@@ -39,7 +39,7 @@ describe('TopNav truthfulness', () => {
   it.each([
     ['/read/doc-1/unit-1', '阅读'],
     ['/recall/doc-1/unit-1', '主动回忆'],
-    ['/history/doc-1/attempt-1', '本资料学习记录'],
+    ['/history/doc-1/attempt-1', '本资料学习历史'],
     ['/weakness/document/doc-1', '旧复习队列'],
   ])('shows the current title for %s', (path, title) => {
     renderTopNav(path)

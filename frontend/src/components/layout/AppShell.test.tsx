@@ -15,16 +15,19 @@ function expectContextLinks(nav: HTMLElement, documentId?: string) {
   const links = within(nav)
   expect(links.queryByRole('link', { name: '兼容工作台' })).not.toBeInTheDocument()
   expect(nav.querySelector('a[href^="/study"]')).toBeNull()
-  expect(links.getAllByRole('link')).toHaveLength(documentId ? 5 : 4)
+  expect(links.getAllByRole('link')).toHaveLength(documentId ? 3 : 2)
   expect(links.getByRole('link', { name: '资料中心' })).toHaveAttribute('href', '/')
   expect(links.getByRole('link', { name: '学习地图' })).toHaveAttribute('href', documentId ? `/analysis/${documentId}` : '/analysis')
   if (documentId) {
-    expect(links.getByRole('link', { name: '本资料记录' })).toHaveAttribute('href', `/history/${documentId}`)
+    expect(links.getByRole('link', { name: '本资料学习历史' })).toHaveAttribute('href', `/history/${documentId}`)
   } else {
-    expect(links.queryByRole('link', { name: '本资料记录' })).not.toBeInTheDocument()
+    expect(links.queryByRole('link', { name: '本资料学习历史' })).not.toBeInTheDocument()
   }
-  expect(links.getByRole('link', { name: documentId ? '本资料旧复习' : '旧复习队列' })).toHaveAttribute('href', documentId ? `/weakness/document/${documentId}` : '/weakness')
-  expect(links.getByRole('link', { name: '设置' })).toHaveAttribute('href', '/settings')
+  expect(nav.querySelector('a[href^="/weakness"]')).toBeNull()
+  expect(links.queryByRole('link', { name: '设置' })).not.toBeInTheDocument()
+  const footer = nav.parentElement!.querySelector('footer')!
+  expect(within(footer).getByRole('link', { name: '设置' })).toHaveAttribute('href', '/settings')
+  expect(footer).toHaveTextContent('v-test')
 }
 
 beforeEach(() => {
@@ -43,7 +46,7 @@ describe('AppShell accessible navigation', () => {
     const desktop = screen.getByRole('navigation', { name: '主导航' })
     expect(within(desktop).getByRole('link', { name: '学习地图' })).toHaveAttribute('href', '/analysis/doc-url')
     expect(within(desktop).getByRole('link', { name: '学习地图' })).toHaveAttribute('aria-current', 'page')
-    expect(within(desktop).getByRole('link', { name: '本资料记录' })).toHaveAttribute('href', '/history/doc-url')
+    expect(within(desktop).getByRole('link', { name: '本资料学习历史' })).toHaveAttribute('href', '/history/doc-url')
     expectContextLinks(desktop, 'doc-url')
     fireEvent.click(screen.getByRole('button', { name: '收起侧栏' }))
     expect(container.querySelector('.app-shell')).toHaveAttribute('data-sidebar', 'collapsed')
@@ -74,6 +77,7 @@ describe('AppShell accessible navigation', () => {
     fireEvent.click(trigger)
     fireEvent.click(within(dialog).getByRole('link', { name: '设置' }))
     expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
+    expect(trigger).toHaveFocus()
     expect(screen.getByRole('main')).toHaveTextContent('页面正文')
   })
 
@@ -103,7 +107,7 @@ describe('AppShell accessible navigation', () => {
   it.each([
     ['/read/doc-context/unit-1', '学习地图'],
     ['/recall/doc-context/unit-1', '学习地图'],
-    ['/history/doc-context/attempt-1', '本资料记录'],
+    ['/history/doc-context/attempt-1', '本资料学习历史'],
   ])('marks the contextual navigation active on %s', (path, label) => {
     // New-route URL priority is owned by PR57; supply matching persisted context here.
     saveCurrentDocumentId('doc-context')
@@ -111,10 +115,11 @@ describe('AppShell accessible navigation', () => {
     expect(within(screen.getByRole('navigation', { name: '主导航' })).getByRole('link', { name: label })).toHaveAttribute('aria-current', 'page')
   })
 
-  it('does not present legacy queue as a mastery or global review system', () => {
+  it('keeps legacy route identity without advertising a first-level review system', () => {
     renderShell('/weakness/document/doc-url')
     const nav = screen.getByRole('navigation', { name: '主导航' })
-    expect(within(nav).getByRole('link', { name: '本资料旧复习' })).toHaveAttribute('href', '/weakness/document/doc-url')
-    expect(within(nav.parentElement!).getByText('旧复习仅保留既有队列，不代表全局复习或掌握状态。')).toBeInTheDocument()
+    expectContextLinks(nav, 'doc-url')
+    expect(nav.querySelector('a[href^="/weakness"]')).toBeNull()
+    expect(screen.getByText('旧复习队列')).toBeInTheDocument()
   })
 })
