@@ -1,3 +1,4 @@
+import type { MouseEvent } from 'react'
 import { BookOpenText, Compass, History, Library, PanelLeftClose, PanelLeftOpen, Settings } from 'lucide-react'
 import { Link, useLocation } from 'react-router-dom'
 
@@ -9,7 +10,7 @@ import { APP_DISPLAY_VERSION } from '@/lib/version'
 interface SidebarProps {
   collapsed?: boolean
   onToggle?: () => void
-  onNavigate?: () => void
+  onNavigate?: (event: MouseEvent<HTMLAnchorElement>) => void
   mobile?: boolean
 }
 

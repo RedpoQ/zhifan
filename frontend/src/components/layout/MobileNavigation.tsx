@@ -1,4 +1,4 @@
-import { useEffect, useRef, type KeyboardEvent } from 'react'
+import { useEffect, useRef, type KeyboardEvent, type MouseEvent } from 'react'
 import { Menu, X } from 'lucide-react'
 
 import { Sidebar } from '@/components/layout/Sidebar'
@@ -21,7 +21,9 @@ export function MobileNavigation({ onNavigationClose }: { onNavigationClose?: (r
     restoreFocus()
   }
 
-  function onNavigate() {
+  function onNavigate(event: MouseEvent<HTMLAnchorElement>) {
+    // Match Router's same-tab click eligibility before closing or owing focus.
+    if (event.defaultPrevented || event.button !== 0 || event.metaKey || event.altKey || event.ctrlKey || event.shiftKey || (event.currentTarget.target && event.currentTarget.target !== '_self')) return
     close()
     // The shell survives both trigger variants and restores focus after route commit.
     onNavigationClose?.(restoreFocus)

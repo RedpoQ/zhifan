@@ -1,4 +1,5 @@
 import { act, fireEvent, render, screen, within } from '@testing-library/react'
+import userEvent from '@testing-library/user-event'
 import { createMemoryRouter, redirect, RouterProvider } from 'react-router-dom'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
@@ -130,5 +131,56 @@ describe('mobile navigation focus across route commits', () => {
     act(() => resize?.())
     expect(dialog).not.toHaveAttribute('open')
     expect(screen.getByRole('main')).toHaveFocus()
+  })
+
+  describe.each(['本资料学习历史', '设置'])('%s native link behavior', (label) => {
+    it.each([
+      ['Control-click', { ctrlKey: true }, false],
+      ['Meta-click', { metaKey: true }, false],
+      ['Shift-click', { shiftKey: true }, false],
+      ['Alt-click', { altKey: true }, false],
+      ['middle-click', { button: 1 }, false],
+      ['secondary-click', { button: 2 }, false],
+      ['already prevented click', {}, true],
+    ] as const)('keeps the drawer open and leaves later route focus alone after %s', async (_, init, alreadyPrevented) => {
+      const router = renderShell('/analysis/legacy-doc')
+      const originalKey = router.state.location.key
+      const { dialog } = openNavigation()
+      const link = within(dialog).getByRole('link', { name: label })
+      if (alreadyPrevented) link.addEventListener('click', (event) => event.preventDefault(), { once: true })
+      link.focus()
+      let nativeDefaultPrevented: boolean | undefined
+      // Observe after React's root handler, then suppress jsdom's unsupported native navigation.
+      document.addEventListener('click', (event) => {
+        nativeDefaultPrevented = event.defaultPrevented
+        event.preventDefault()
+      }, { once: true })
+      fireEvent.click(link, init)
+      expect(nativeDefaultPrevented).toBe(alreadyPrevented)
+      expect(router.state.location.key).toBe(originalKey)
+      const drawerStillOpen = dialog.hasAttribute('open')
+      const focusAfterClick = document.activeElement
+
+      // Explicit dismissal must not leave an unrelated route commit owing drawer focus.
+      if (drawerStillOpen) fireEvent.click(within(dialog).getByRole('button', { name: '关闭导航' }))
+      const main = screen.getByRole('main')
+      main.focus()
+      await act(async () => { await router.navigate('/history/legacy-doc') })
+      expect(router.state.location.pathname).toBe('/history/legacy-doc')
+      expect(main).toHaveFocus()
+      expect(drawerStillOpen).toBe(true)
+      expect(focusAfterClick).toBe(link)
+    })
+  })
+
+  it('closes and restores focus after Enter activates a drawer link', async () => {
+    const user = userEvent.setup()
+    const router = renderShell('/study/legacy-doc')
+    const { dialog } = openNavigation()
+    within(dialog).getByRole('link', { name: '学习地图' }).focus()
+    await user.keyboard('{Enter}')
+    expect(router.state.location.pathname).toBe('/analysis/legacy-doc')
+    expect(dialog).not.toHaveAttribute('open')
+    expect(screen.getByRole('button', { name: '打开导航' })).toHaveFocus()
   })
 })
