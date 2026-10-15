@@ -1,30 +1,48 @@
 # AGENTS.md
 
-## Product identity
+## Product
 
 知返 is a local-first personal active-learning workspace: 组织 → 理解 → 训练 → 复习.
-AI is an optional enhancement. Do not expand the product into generic RAG chat, cloud collaboration, or a general-purpose agent platform without an explicit product decision.
+AI is an optional enhancement. Do not expand into generic RAG chat, cloud collaboration, or an agent platform without an explicit product decision.
 
 ## Canonical sources
 
-Read only the canonical documents relevant to the current task.
+Read only what the current task needs.
 
-| Need | Canonical source |
+| Need | Source |
 | --- | --- |
-| Product identity and principles | `docs/PRODUCT_CHARTER.md` |
-| Learning semantics; Evidence / Interpretation / Verification / Policy boundaries | `docs/LEARNING_MODEL_V1.md` |
+| Product identity | `docs/PRODUCT_CHARTER.md` |
+| Learning semantics (Evidence / Interpretation / Verification / Policy) | `docs/LEARNING_MODEL_V1.md` |
 | Requirements and flows | `docs/PRD.md` |
-| Implemented capabilities, release boundary, known gaps | `docs/CURRENT_PRODUCT_SCOPE.md` |
-| Product and technical decisions | `docs/DECISIONS.md` |
-| Current phase and authorization boundary | `docs/ACTIVE_DEVELOPMENT_ROADMAP.md` |
-| Validation requirements | `docs/TEST_GATE.md` |
-| Git permissions and merge policy | `docs/GIT_WORKFLOW.md` |
+| Implemented scope and known gaps | `docs/CURRENT_PRODUCT_SCOPE.md` |
+| Decisions | `docs/DECISIONS.md` |
+| Current phase and authorization | `docs/ACTIVE_DEVELOPMENT_ROADMAP.md` |
+| Validation | `docs/TEST_GATE.md` |
+| Git and merge policy | `docs/GIT_WORKFLOW.md` |
 
-## Truth and permissions
+## Layout
 
-- Distinguish planned behavior from implemented facts. User-visible state must reflect persisted data or verifiable facts.
-- Do not claim tests, builds, reviews, merges, or releases that were not performed.
-- Do not overwrite unrelated user changes. Destructive Git or history operations require explicit authorization.
-- Do not merge, publish, or start the next product phase when the user has reserved that decision.
+`backend/` Python (`app/`, `tests/`) · `frontend/` React/Vite · `frontend/src-tauri/` Tauri shell · `scripts/` · `docs/` · `data/`, `design/` local assets.
 
-Follow `docs/TEST_GATE.md` for validation and `docs/GIT_WORKFLOW.md` for Git operations.
+## Validate
+
+Which rows apply: `docs/TEST_GATE.md`.
+
+```bash
+bash scripts/backend-python.sh -m pytest [tests/<file>.py]
+(cd frontend && npm test && npm run lint && npm run build)
+(cd frontend/src-tauri && cargo test)
+```
+
+Use only `backend/.venv`; do not fall back to system Python. In your own worktree you may set up `backend/.venv` as described in `backend/README.md` and run `npm ci` in `frontend/`; never add, upgrade, or remove dependencies. If the environment is still unusable, report `BLOCKED`.
+
+## Rules
+
+- Report only validation that was actually run. Distinguish planned behavior from implemented fact.
+- Work on a task branch in its own worktree; never on `main`.
+- Do not merge, publish, or start the next phase unless the user reserved it for you.
+- No `git push --force`, `git reset --hard`, `git branch -D`, or `rm -rf` on repo/worktree directories.
+- Do not read, print, or commit credentials, tokens, `.env`, or auth/backup files.
+- Use only the 31xx/32xx ports assigned in the task contract; never 18xxx (manual acceptance environment).
+- Logs and scratch output go to `.logs/` inside the worktree (git-ignored), never `/tmp`.
+- Do not overwrite unrelated changes. Stay inside the files named in the task contract.

@@ -4,7 +4,7 @@
 
 - `main` is the canonical integration branch and default merge target; keep its
   canonical worktree clean and stable.
-- Work on a task branch unless the user explicitly authorizes otherwise.
+- All changes must be made on a task branch.
   Recommended names are `feat/<short-name>` and `fix/<short-name>`.
 - Preserve unrelated or unknown user work, including tracked, untracked, and
   ignored content.
