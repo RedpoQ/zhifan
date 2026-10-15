@@ -15,10 +15,13 @@ import type {
   WeaknessItemListResponse,
   WeaknessItemResponse,
 } from '@/lib/api-types'
+import { AppShell } from '@/components/layout/AppShell'
 import { AnalysisPage } from '@/pages/AnalysisPage'
 import { StudyWorkbenchPage } from '@/pages/StudyWorkbenchPage'
 import { WeaknessDetailPage } from '@/pages/WeaknessDetailPage'
 import { WeaknessPage } from '@/pages/WeaknessPage'
+
+vi.mock('@/lib/version', () => ({ APP_DISPLAY_VERSION: 'v-test' }))
 
 vi.mock('@/lib/api', () => ({
   completeReviewTask: vi.fn(),
@@ -403,6 +406,73 @@ beforeEach(() => {
     sourceRefs: unit.sourceRefs,
     reviewStatus: 'pending',
   })
+})
+
+it('keeps the real workbench inside the unpadded full-width Shell contract', async () => {
+  mockPracticeSession(practiceQuestions(1), 0)
+  const { container } = render(<MemoryRouter initialEntries={[{ pathname: '/study/doc-1', state: { unitId: unit.id } }]}>
+    <Routes><Route element={<AppShell />}><Route path="/study/:documentId" element={<StudyWorkbenchPage />} /></Route></Routes>
+  </MemoryRouter>)
+  await screen.findByRole('button', { name: '提交答案' })
+  const outlet = container.querySelector('#main-content > div')!
+  expect(outlet).toHaveClass('w-full', 'min-w-0')
+  expect(outlet.className).not.toMatch(/(?:^|\s)(?:\w+:)?-m[xy]-/)
+  expect(outlet.querySelector('header')).not.toBeNull()
+  expect(outlet.querySelector('footer')).not.toBeNull()
+  expect(within(outlet as HTMLElement).getByRole('link', { name: '阅读完整正文' })).toHaveAttribute('href', '/read/doc-1/lu-1')
+})
+
+it('keeps every unit reachable in a bounded menu and closes it without altering selection semantics', async () => {
+  const user = userEvent.setup()
+  const units = Array.from({ length: 18 }, (_, index) => ({ ...unit, id: index ? `lu-${index + 1}` : unit.id, title: `学习单元 ${index + 1} · ${'LongTitle'.repeat(30)}` }))
+  const original = structuredClone(units)
+  vi.mocked(api.getLearningUnits).mockResolvedValue({ documentId: document.id, units, total: units.length })
+  mockPracticeSession(practiceQuestions(20), 0)
+  const { container } = renderPracticeWorkbench()
+  const trigger = await screen.findByRole('button', { name: /当前单元.*查看全部单元/ })
+  expect(trigger).toHaveAttribute('aria-expanded', 'false')
+  await user.click(trigger)
+  expect(trigger).toHaveAttribute('aria-expanded', 'true')
+  const list = container.querySelector('#study-unit-list') as HTMLElement
+  expect(trigger).toHaveAttribute('aria-controls', list.id)
+  expect(list).toHaveClass('max-h-[min(24rem,50dvh)]', 'w-[min(18rem,calc(100vw-3.5rem))]', 'overflow-y-auto', 'left-0')
+  expect(list.parentElement?.parentElement).toHaveClass('relative', 'flex-wrap')
+  expect(within(list).getAllByRole('button')).toHaveLength(18)
+  await user.click(within(list).getAllByRole('button')[17])
+  await waitFor(() => expect(api.getQuestions).toHaveBeenLastCalledWith(units[17].id))
+  expect(trigger).toHaveAttribute('aria-expanded', 'false')
+  expect(container.querySelector('#study-unit-list')).toBeNull()
+  await user.click(trigger)
+  await user.click(trigger)
+  expect(container.querySelector('#study-unit-list')).toBeNull()
+  expect(units).toEqual(original)
+})
+
+it('lets all progress segments shrink without hiding the count or changing progress facts', async () => {
+  mockPracticeSession(practiceQuestions(20), 7)
+  renderPracticeWorkbench()
+  await screen.findByRole('button', { name: '提交答案' })
+  const progress = screen.getByRole('progressbar', { name: '本轮完成进度' })
+  expect(progress).toHaveAttribute('aria-valuemax', '20')
+  expect(progress).toHaveAttribute('aria-valuenow', '7')
+  expect(progress).toHaveClass('min-w-0', 'flex-1')
+  expect(progress.children).toHaveLength(20)
+  for (const segment of progress.children) {
+    expect(segment).toHaveClass('min-w-0', 'flex-1')
+    expect(segment).not.toHaveClass('w-8')
+  }
+  expect(progress.parentElement).toHaveClass('min-w-0', 'flex-1')
+  expect(progress.previousElementSibling).toHaveClass('shrink-0', 'whitespace-nowrap')
+  expect(screen.getByText('PDF', { exact: true })).toHaveClass('shrink-0', 'whitespace-nowrap')
+})
+
+it.each(['getDocumentById', 'getLearningUnits', 'getQuestions'] as const)('wraps the complete %s error without clipping or changing its text', async (method) => {
+  const message = 'TechnicalErrorIdentifier_'.repeat(20)
+  vi.mocked(api[method]).mockRejectedValueOnce(new Error(message))
+  const { container } = renderPracticeWorkbench()
+  expect(await screen.findByText(message)).toHaveTextContent(message)
+  expect(container.firstElementChild).toHaveClass('min-w-0', '[overflow-wrap:anywhere]')
+  expect(container.firstElementChild?.className).not.toMatch(/overflow-hidden|truncate|line-clamp/)
 })
 
 describe('Learning Map review state', () => {

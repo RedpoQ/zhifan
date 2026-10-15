@@ -35,7 +35,20 @@ const DEFAULT_API_BASE_URL = 'http://127.0.0.1:8010'
 
 const API_BASE_URL = (import.meta.env.VITE_API_BASE_URL || DEFAULT_API_BASE_URL).replace(/\/+$/, '')
 
-const BACKEND_UNREACHABLE_MESSAGE = '无法连接本地后端服务，请确认 http://127.0.0.1:8010 已启动。'
+function backendUnreachableMessage() {
+  try {
+    // Show only the effective origin, never credentials or private path/query/fragment values.
+    const url = new URL(API_BASE_URL, window.location.href)
+    if (url.protocol === 'http:' || url.protocol === 'https:') {
+      return `无法连接本地后端服务，请确认 ${url.origin} 已启动。`
+    }
+  } catch {
+    // Invalid configuration must not be echoed into user-visible errors.
+  }
+  return '无法连接本地后端服务，请确认后端服务已启动。'
+}
+
+const BACKEND_UNREACHABLE_MESSAGE = backendUnreachableMessage()
 
 function isNetworkError(error: unknown) {
   return error instanceof TypeError

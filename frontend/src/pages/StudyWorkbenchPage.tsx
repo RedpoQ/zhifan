@@ -130,6 +130,11 @@ function readUnitIdFromState(state: unknown): string | null {
 }
 
 export function StudyWorkbenchPage() {
+  // Keep all workbench states (including early loading/error/review returns) readable.
+  return <div className="min-w-0 w-full [overflow-wrap:anywhere]"><StudyWorkbenchContent /></div>
+}
+
+function StudyWorkbenchContent() {
   const params = useParams()
   const location = useLocation()
   const navigate = useNavigate()
@@ -828,7 +833,7 @@ export function StudyWorkbenchPage() {
   }
 
   return (
-    <div className="-mx-4 -my-4 min-h-0 bg-[#f7f9fc] pb-24 sm:-mx-5 sm:-my-5 lg:-mx-6 lg:-my-6 xl:-mx-8 xl:-my-8">
+    <div className="min-h-0 min-w-0 w-full bg-[#f7f9fc] pb-24">
       <header className="sticky top-0 z-20 border-b border-[var(--border-strong)] bg-[#faf8ff] px-7 py-4 backdrop-blur">
         <div className="flex flex-wrap items-center justify-between gap-6">
           <div className="flex min-w-0 items-center gap-3">
@@ -837,7 +842,7 @@ export function StudyWorkbenchPage() {
               {currentDocument.title}
             </h1>
             {getFileTypeLabel(currentDocument.fileName) ? (
-              <span className="rounded border border-[#f2b8a6] bg-[#fff3ed] px-2 py-0.5 text-[10px] font-bold text-[#b91c1c]">
+              <span className="shrink-0 whitespace-nowrap rounded border border-[#f2b8a6] bg-[#fff3ed] px-2 py-0.5 text-[10px] font-bold text-[#b91c1c]">
                 {getFileTypeLabel(currentDocument.fileName)}
               </span>
             ) : null}
@@ -883,16 +888,18 @@ export function StudyWorkbenchPage() {
             <Link to={`/recall/${documentId}/${resolvedActiveUnitId}`}>无 Key 主动回忆与自主核对</Link><Link to={`/recall/${documentId}/${resolvedActiveUnitId}?mode=ai`}>AI 学习任务</Link></>}
           <Link to={`/history/${documentId}`}>资料学习历史</Link>
         </nav>
-        <div className="flex items-center gap-2 py-1 text-[12px] font-semibold">
+        <div className="relative flex flex-wrap items-center gap-2 py-1 text-[12px] font-semibold">
           <span className="text-[#434655]">当前阶段：</span>
           <span className="font-bold text-[#0037b0]">
             {workbenchState === 'answering' ? '主动回忆' : '查看反馈'}
           </span>
 
-          <div className="relative ml-4">
+          <div className="ml-4">
             <button
               type="button"
               className="flex items-center gap-1 text-[#434655] transition-colors hover:text-[#0037b0]"
+              aria-expanded={showUnitList}
+              aria-controls="study-unit-list"
               onClick={() => setShowUnitList((open) => !open)}
             >
               <span>
@@ -902,7 +909,7 @@ export function StudyWorkbenchPage() {
             </button>
 
             {showUnitList ? (
-              <div className="absolute left-0 top-full z-30 mt-2 w-72 rounded-xl border border-[var(--border-strong)] bg-[#faf8ff] p-4 shadow-lg">
+              <div id="study-unit-list" className="absolute left-0 top-full z-30 mt-2 max-h-[min(24rem,50dvh)] w-[min(18rem,calc(100vw-3.5rem))] overflow-y-auto rounded-xl border border-[var(--border-strong)] bg-[#faf8ff] p-4 shadow-lg sm:left-36">
                 <h5 className="mb-3 text-[12px] font-semibold text-[#1a1b23]">
                   学习地图（{currentUnits.length} 个单元）
                 </h5>
@@ -922,7 +929,7 @@ export function StudyWorkbenchPage() {
                           active ? 'bg-[#dce1ff]/40' : 'hover:bg-[#ededf9]',
                         ].join(' ')}
                       >
-                        <div className="flex items-center gap-2">
+                        <div className="flex min-w-0 flex-1 items-center gap-2">
                           <span className={active ? 'text-[12px]' : 'text-[12px] text-[#9ca3af]'}>
                             {index + 1}.
                           </span>
@@ -937,7 +944,7 @@ export function StudyWorkbenchPage() {
                             )}
                           </div>
                         </div>
-                        <span className={active ? 'text-[10px] text-[#0037b0]' : 'text-[10px] text-[#9ca3af]'}>
+                        <span className={active ? 'shrink-0 text-[10px] text-[#0037b0]' : 'shrink-0 text-[10px] text-[#9ca3af]'}>
                           {active ? '训练中' : '未开始'}
                         </span>
                       </button>
@@ -1246,12 +1253,12 @@ export function StudyWorkbenchPage() {
             上一题
           </Button>
 
-          <div className="flex items-center gap-4">
-            <span className="text-[12px] font-semibold text-[#434655]">
+          <div className="flex min-w-0 max-w-sm flex-1 basis-48 items-center gap-4">
+            <span className="shrink-0 whitespace-nowrap text-[12px] font-semibold text-[#434655]">
               本轮 {currentQuestionNumber} / {Math.max(questionTotal, 0)}
             </span>
             <div
-              className="flex items-center gap-1"
+              className="flex min-w-0 flex-1 items-center"
               role="progressbar"
               aria-label="本轮完成进度"
               aria-valuemin={0}
@@ -1265,7 +1272,7 @@ export function StudyWorkbenchPage() {
                 <div
                   key={`progress-${index}`}
                   className={[
-                    'h-1.5 w-8 rounded-full',
+                    'h-1.5 min-w-0 max-w-8 flex-1 rounded-full shadow-[inset_0_0_0_1px_#faf8ff]',
                     normalizedCompletedQuestionCount !== null && index < normalizedCompletedQuestionCount
                       ? 'bg-[#0037b0]'
                       : 'bg-[#e2e1ed]',
@@ -1299,7 +1306,7 @@ export function StudyWorkbenchPage() {
           ) : null}
 
           {workbenchState === 'submitted_final' ? (
-            <div className="flex items-center gap-4">
+            <div className="flex flex-wrap items-center gap-4">
               <Link className="text-[12px] text-[#434655] transition-colors hover:text-[#0037b0]" to={`/weakness/document/${documentId}`}>
                 查看复习队列
               </Link>

@@ -45,7 +45,7 @@ export function LearningRecordView({ initial }: { initial: LearningRecord }) {
     finally { setBusy(false) }
   }
 
-  return <section className="space-y-5">
+  return <section className="min-w-0 space-y-5 [overflow-wrap:anywhere]">
     <p role="status">{record.selfAssessment ? '自主核对已保存' : '已提交，等待自主核对'}{record.activity === 'skip' ? ' · 已跳过（不表示错误）' : ''}</p>
     <p>{record.generationPath === 'grounded_ai_learning_v1' ? 'AI 生成 · 历史任务' : record.generationPath === 'source_bound_recall_v1' ? '基础回忆 · 历史任务' : `历史任务 · ${record.generationPath}`}</p>
     {record.generationProvenance?.modelId && <p className="break-all text-sm">当时生成：{record.generationProvenance.provider} · {record.generationProvenance.modelId} · {record.generationProvenance.baseUrl} · {record.generationProvenance.generatedAt} · {record.generationProvenance.generationTaskId}</p>}
@@ -62,7 +62,7 @@ export function LearningRecordView({ initial }: { initial: LearningRecord }) {
     {record.generationPath === 'grounded_ai_learning_v1' && <section className="space-y-2"><h2 className="text-xl font-semibold">冻结参考答案</h2><pre className="whitespace-pre-wrap">{record.frozenReference}</pre>{record.explanation && <p>解释：{record.explanation}</p>}<p>结构与来源定位校验不等于参考答案语义已获证明；请对照原文自主核对。</p>{record.referenceSourceRefs.map((ref, index) => <p key={index}>引用原文：{ref.excerpt} · Chunk：{ref.chunkId} · 位置号：{ref.page}</p>)}</section>}
     <h2 className="text-xl font-semibold">冻结参考内容与来源</h2>
     {reference ? <>
-      <p>{reference.documentTitle} · {reference.unitTitle} · {reference.status}</p>
+      <p className="min-w-0 [overflow-wrap:anywhere]">{reference.documentTitle} · {reference.unitTitle} · {reference.status}</p>
       {reference.limitations.map((text) => <p key={text} className="text-sm">{text}</p>)}
       {reference.status === 'PAGE_SCOPE' && <p>页/幻灯片范围，不是精确字符引用。</p>}
       {reference.blocks.map((block) => <section key={block.id} className="space-y-2 rounded-xl border p-4">
