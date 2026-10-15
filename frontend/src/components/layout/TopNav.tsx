@@ -13,7 +13,7 @@ function getPageLabel(pathname: string) {
   if (pathname.startsWith('/analysis')) return '学习地图'
   if (pathname.startsWith('/read/')) return '阅读'
   if (pathname.startsWith('/recall/')) return '主动回忆'
-  if (pathname.startsWith('/history/')) return '本资料学习记录'
+  if (pathname.startsWith('/history/')) return '本资料学习历史'
   if (pathname.startsWith('/weakness')) return '旧复习队列'
   if (pathname.startsWith('/settings')) return '设置'
   return '知返'

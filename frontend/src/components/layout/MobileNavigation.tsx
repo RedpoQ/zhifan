@@ -9,9 +9,18 @@ export function MobileNavigation() {
   const dialog = useRef<HTMLDialogElement>(null)
   const trigger = useRef<HTMLButtonElement>(null)
 
+  function restoreFocus() {
+    const desktop = window.matchMedia?.('(min-width: 768px)').matches
+    const target = desktop ? null : trigger.current ?? document.querySelector<HTMLButtonElement>('button[aria-controls="navigation-dialog"]')
+    const focusTarget = target ?? document.getElementById('main-content')
+    focusTarget?.focus()
+  }
+
   function close() {
     dialog.current?.close()
-    trigger.current?.focus()
+    restoreFocus()
+    // Navigation may replace the trigger when entering/leaving the legacy workbench.
+    requestAnimationFrame(restoreFocus)
   }
 
   function containFocus(event: KeyboardEvent<HTMLDialogElement>) {
@@ -32,7 +41,10 @@ export function MobileNavigation() {
     if (!window.matchMedia) return
     const query = window.matchMedia('(min-width: 768px)')
     function onResize() {
-      if (query.matches && dialog.current?.open) dialog.current.close()
+      if (query.matches && dialog.current?.open) {
+        dialog.current.close()
+        document.getElementById('main-content')?.focus()
+      }
     }
     query.addEventListener('change', onResize)
     return () => query.removeEventListener('change', onResize)
@@ -40,9 +52,9 @@ export function MobileNavigation() {
 
   return <div className="md:hidden">
     <Button ref={trigger} variant="ghost" aria-label="打开导航" aria-haspopup="dialog" aria-controls="navigation-dialog" onClick={() => dialog.current?.showModal()} className="h-11 w-11 p-0"><Menu aria-hidden="true" className="h-5 w-5" /></Button>
-    <dialog ref={dialog} id="navigation-dialog" aria-labelledby="navigation-title" className="shell-navigation-dialog" onKeyDown={containFocus} onClick={(event) => { if (event.target === event.currentTarget) close() }} onCancel={() => trigger.current?.focus()}>
+    <dialog ref={dialog} id="navigation-dialog" aria-labelledby="navigation-title" className="shell-navigation-dialog" onKeyDown={containFocus} onClick={(event) => { if (event.target === event.currentTarget) close() }} onCancel={(event) => { event.preventDefault(); close() }}>
       <div className="flex h-full flex-col bg-[var(--panel-bg)]">
-        <div className="flex items-center justify-between px-4 py-2"><h2 id="navigation-title" className="font-semibold">导航</h2><Button variant="ghost" aria-label="关闭导航" onClick={close} autoFocus className="h-11 w-11 p-0"><X aria-hidden="true" className="h-5 w-5" /></Button></div>
+        <div className="flex shrink-0 items-center justify-between px-4 py-2"><h2 id="navigation-title" className="font-semibold">导航</h2><Button variant="ghost" aria-label="关闭导航" onClick={close} autoFocus className="h-11 w-11 p-0"><X aria-hidden="true" className="h-5 w-5" /></Button></div>
         <Sidebar mobile onNavigate={close} />
       </div>
     </dialog>
