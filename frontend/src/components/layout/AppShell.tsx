@@ -14,6 +14,7 @@ export function AppShell({ onBackToLauncher }: AppShellProps) {
   const { pathname } = useLocation()
   const [collapsed, setCollapsed] = useState(false)
   const isStudy = /^\/study(\/|$)/.test(pathname)
+  // Full-width pages own their spacing; /study must not cancel Shell padding with negative margins.
   const isFullWidthPage = isStudy || pathname.startsWith('/analysis') || pathname.startsWith('/weakness')
 
   return (

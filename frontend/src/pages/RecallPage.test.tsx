@@ -67,6 +67,61 @@ it('reader enters honest no-key recall; hides reference until saved answer; save
   expect(screen.getByText(/不符合参考内容 · 2026-01-02T10:01:00Z/)).toBeInTheDocument()
 })
 
+it('wraps full unspaced frozen metadata without changing history or source facts', async () => {
+  const reference = { ...reading, documentTitle: `${'LongFilename'.repeat(12)}.pptx`, unitTitle: 'LongUnitTitle'.repeat(12) }
+  const historical = { ...record, referenceReading: reference }
+  const original = structuredClone(historical)
+  vi.mocked(api.getLearningRecord).mockResolvedValue(historical)
+  renderFlow('/history/doc/a')
+  const metadata = await screen.findByText(`${reference.documentTitle} · ${reference.unitTitle} · ${reference.status}`)
+  expect(metadata.textContent).toBe(`${reference.documentTitle} · ${reference.unitTitle} · ${reference.status}`)
+  expect(metadata).toHaveClass('min-w-0', '[overflow-wrap:anywhere]')
+  expect(metadata.closest('section')).toHaveClass('min-w-0')
+  expect(metadata.className).not.toMatch(/truncate|line-clamp|overflow-hidden/)
+  expect(historical).toEqual(original)
+  expect(api.saveSelfCheck).not.toHaveBeenCalled()
+  expect(api.submitRecall).not.toHaveBeenCalled()
+})
+
+it.each([true, false])('wraps long historical task/answer/reference content with source present=%s without rewriting frozen facts', async (hasSource) => {
+  const token = 'UnspacedTechnicalIdentifier_'.repeat(20)
+  const historical: LearningRecord = {
+    ...record, stem: token, rawAnswer: `    ${token}\n\t${token}`, frozenReference: `    ${token}`,
+    generationPath: 'grounded_ai_learning_v1', explanation: token,
+    referenceReading: hasSource ? { ...reading, documentTitle: token, blocks: [{ ...reading.blocks[0], text: token }] } : null,
+    limitations: [token], referenceSourceRefs: [{ chunkId: token, page: 2, excerpt: token }],
+  }
+  const original = structuredClone(historical)
+  vi.mocked(api.getLearningRecord).mockResolvedValue(historical)
+  const { container } = renderFlow('/history/doc/a')
+  await screen.findByRole('heading', { name: '原始回答' })
+  const answer = container.querySelector('pre')!
+  expect(answer.textContent).toBe(historical.rawAnswer)
+  expect(answer).toHaveClass('whitespace-pre-wrap')
+  expect(answer.closest('section')).toHaveClass('[overflow-wrap:anywhere]')
+  expect(Array.from(container.querySelectorAll('pre'), (node) => node.textContent)).toContain(historical.frozenReference)
+  expect(container.textContent).toContain(historical.stem)
+  expect(historical).toEqual(original)
+  expect(api.saveSelfCheck).not.toHaveBeenCalled()
+  expect(api.submitRecall).not.toHaveBeenCalled()
+  expect(api.startRecallReview).not.toHaveBeenCalled()
+})
+
+it('wraps unknown historical generation labels and history errors without concealing their full value', async () => {
+  const token = 'LegacyGenerationIdentifier_'.repeat(20)
+  vi.mocked(api.getLearningHistory).mockResolvedValue({ documentId: 'doc', attempts: [{ ...record, generationPath: token }] })
+  const view = renderFlow('/history/doc')
+  const label = await screen.findByText(`历史任务 · ${token}`)
+  expect(label.textContent).toBe(`历史任务 · ${token}`)
+  expect(label.closest('main')).toHaveClass('min-w-0', '[overflow-wrap:anywhere]')
+  view.unmount()
+  vi.mocked(api.getLearningHistory).mockRejectedValueOnce(new Error(token))
+  renderFlow('/history/doc')
+  const error = await screen.findByRole('alert')
+  expect(error.textContent).toBe(token)
+  expect(error.closest('main')).toHaveClass('[overflow-wrap:anywhere]')
+})
+
 it('explicit skip is unknown, not an error; historical review reuses original task with a new submission', async () => {
   vi.mocked(api.submitRecall).mockResolvedValue({ ...record, rawAnswer: '', activity: 'skip' })
   vi.mocked(api.startRecallReview).mockResolvedValue({ question, reviewTaskId: 'review' })
