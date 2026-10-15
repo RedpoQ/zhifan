@@ -61,3 +61,6 @@ frontend/src-tauri/gen/schemas
 
 # python package metadata
 *.egg-info/
+
+# local logs
+.logs/
