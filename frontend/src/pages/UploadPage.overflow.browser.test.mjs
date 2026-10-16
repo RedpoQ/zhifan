@@ -29,10 +29,12 @@ if (process.env.VITEST) {
  *
  * Assertions:
  * - documentElement.scrollWidth <= documentElement.clientWidth (no page horizontal overflow)
- * - h3.getBoundingClientRect().right <= cardContent.getBoundingClientRect().right (title within card)
- * - badge.getBoundingClientRect().right <= cardContent.getBoundingClientRect().right (badge within card)
+ * - All 6 declared sample document headings actually appear in the DOM
+ * - h3.getBoundingClientRect().right <= cardContent.getBoundingClientRect().right (title within card content)
+ * - badge.getBoundingClientRect().right <= cardContent.getBoundingClientRect().right (badge within card content)
+ * - badge is within card content left boundary and clientWidth
  * - No visual overlap between h3 and badge
- * - Wide-screen (768px, 1200px) layout non-degradation
+ * - Wide-screen (768px, 1200px) sample, card, title, and badge checks are fully executed and non-degraded
  */
 
 import { spawn } from 'node:child_process';
@@ -43,11 +45,7 @@ const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 const rootDir = path.resolve(__dirname, '../../..');
 
-// Locate playwright
-const playwrightPath = '/home/redpoq/.local/share/mise/installs/npm-playwright/latest/node_modules/playwright/index.mjs';
-const { chromium } = await import(playwrightPath);
-
-const PORT = 3218;
+const PORT = process.env.PORT ? parseInt(process.env.PORT, 10) : 3218;
 
 // Test dataset matching DEFECT_REPORT Section 4.5
 const testDocuments = [
@@ -116,6 +114,8 @@ const VIEWPORTS = [
 ];
 
 async function runTest() {
+  const { chromium } = await import('@playwright/test');
+
   console.log(`[F-02 Geometric Regression Test] Starting Vite preview server on port ${PORT}...`);
   const server = spawn('npx', ['vite', 'preview', '--port', String(PORT)], {
     cwd: path.resolve(rootDir, 'frontend'),
@@ -135,7 +135,7 @@ async function runTest() {
 
   console.log(`[F-02 Geometric Regression Test] Preview server ready at http://localhost:${PORT}/`);
 
-  let failures = [];
+  const failures = [];
   const perWidthResults = {};
 
   try {
@@ -154,16 +154,33 @@ async function runTest() {
       });
 
       await page.goto(`http://localhost:${PORT}/`);
-      await page.waitForSelector('h3');
 
-      const vpResult = await page.evaluate(() => {
+      // Wait until all declared sample documents are rendered in the DOM
+      await page.waitForFunction((expectedTitles) => {
+        const headings = Array.from(document.querySelectorAll('h3')).map((h) => (h.textContent || '').trim());
+        return expectedTitles.every((title) => headings.includes(title));
+      }, testDocuments.map((d) => d.title), { timeout: 10000 });
+
+      const vpResult = await page.evaluate((expectedDocList) => {
         const docEl = document.documentElement;
         const clientWidth = docEl.clientWidth;
         const scrollWidth = docEl.scrollWidth;
         const overflowX = scrollWidth - clientWidth;
 
-        const items = Array.from(document.querySelectorAll('h3')).map((h3) => {
-          const titleText = h3.textContent || '';
+        const h3Elements = Array.from(document.querySelectorAll('h3'));
+        const renderedHeadings = h3Elements.map((h) => (h.textContent || '').trim());
+
+        const samplePresence = expectedDocList.map((doc) => {
+          const matchingH3 = h3Elements.find((h) => (h.textContent || '').trim() === doc.title);
+          return {
+            id: doc.id,
+            title: doc.title,
+            appeared: !!matchingH3,
+          };
+        });
+
+        const items = h3Elements.map((h3) => {
+          const titleText = (h3.textContent || '').trim();
           const h3Rect = h3.getBoundingClientRect();
           const card = h3.closest('.rounded-lg');
           const cardRect = card ? card.getBoundingClientRect() : null;
@@ -171,9 +188,11 @@ async function runTest() {
           const contentRect = cardContent ? cardContent.getBoundingClientRect() : null;
           const badge = card ? card.querySelector('.rounded-full') : null;
           const badgeRect = badge ? badge.getBoundingClientRect() : null;
+          const badgeText = badge ? (badge.textContent || '').trim() : '';
 
           // Card content padding is p-5 = 20px
           const maxContentRight = contentRect ? contentRect.right - 20 : clientWidth;
+          const minContentLeft = contentRect ? contentRect.left + 20 : 0;
 
           // Check if badge overlaps h3
           let badgeOverlapsH3 = false;
@@ -189,15 +208,27 @@ async function runTest() {
           const sameLine = badgeRect ? Math.abs(h3Rect.top - badgeRect.top) < 10 : false;
           const badgeGap = (badgeRect && sameLine) ? (badgeRect.left - h3Rect.right) : null;
 
+          const hasBadge = !!badge;
+          const badgeExceedsContent = badgeRect ? badgeRect.right > (maxContentRight + 0.5) : false;
+          const badgeExceedsClientWidth = badgeRect ? badgeRect.right > clientWidth : false;
+          const badgeWithinContentLeft = badgeRect ? badgeRect.left >= (minContentLeft - 0.5) : false;
+
           return {
             title: titleText,
             h3X: h3Rect.x,
             h3Width: h3Rect.width,
             h3Right: h3Rect.right,
             maxContentRight,
+            minContentLeft,
             cardRight: cardRect ? cardRect.right : null,
+            hasBadge,
+            badgeText,
+            badgeLeft: badgeRect ? badgeRect.left : null,
             badgeRight: badgeRect ? badgeRect.right : null,
             badgeOverlapsH3,
+            badgeExceedsContent,
+            badgeExceedsClientWidth,
+            badgeWithinContentLeft,
             sameLine,
             badgeGap,
             h3ExceedsContent: h3Rect.right > (maxContentRight + 0.5),
@@ -209,9 +240,11 @@ async function runTest() {
           clientWidth,
           scrollWidth,
           overflowX,
-          items
+          renderedHeadings,
+          samplePresence,
+          items,
         };
-      });
+      }, testDocuments);
 
       perWidthResults[vp.width] = vpResult;
 
@@ -219,10 +252,22 @@ async function runTest() {
       console.log(`Document scrollWidth: ${vpResult.scrollWidth}px`);
       console.log(`Horizontal overflow: ${vpResult.overflowX}px`);
 
+      // Assertion 1: No horizontal overflow
       if (vpResult.overflowX > 0) {
         failures.push(`[${vp.name}] Horizontal page overflow: scrollWidth (${vpResult.scrollWidth}px) > clientWidth (${vpResult.clientWidth}px) by ${vpResult.overflowX}px`);
       }
 
+      // Assertion 2: All declared sample documents/headings actually appear
+      if (vpResult.items.length !== testDocuments.length) {
+        failures.push(`[${vp.name}] Expected ${testDocuments.length} document cards, found ${vpResult.items.length}`);
+      }
+      for (const sp of vpResult.samplePresence) {
+        if (!sp.appeared) {
+          failures.push(`[${vp.name}] Declared sample document did not appear: "${sp.title}" (id=${sp.id})`);
+        }
+      }
+
+      // Assertion 3: Per-item title and badge containment within card content
       for (const item of vpResult.items) {
         if (item.h3ExceedsContent) {
           failures.push(`[${vp.name}] Title "${item.title}" exceeds card content: right edge ${item.h3Right.toFixed(1)}px > allowed ${item.maxContentRight.toFixed(1)}px (width=${item.h3Width.toFixed(1)}px)`);
@@ -230,18 +275,53 @@ async function runTest() {
         if (item.h3ExceedsClientWidth) {
           failures.push(`[${vp.name}] Title "${item.title}" exceeds client width: right edge ${item.h3Right.toFixed(1)}px > clientWidth ${vpResult.clientWidth}px`);
         }
-        if (item.badgeOverlapsH3) {
-          failures.push(`[${vp.name}] Badge overlaps title "${item.title}"`);
+        if (!item.hasBadge) {
+          failures.push(`[${vp.name}] Card for "${item.title}" is missing status Badge`);
+        } else {
+          if (item.badgeExceedsContent) {
+            failures.push(`[${vp.name}] Badge for "${item.title}" exceeds card content: right edge ${item.badgeRight.toFixed(1)}px > allowed ${item.maxContentRight.toFixed(1)}px`);
+          }
+          if (item.badgeExceedsClientWidth) {
+            failures.push(`[${vp.name}] Badge for "${item.title}" exceeds client width: right edge ${item.badgeRight.toFixed(1)}px > clientWidth ${vpResult.clientWidth}px`);
+          }
+          if (!item.badgeWithinContentLeft) {
+            failures.push(`[${vp.name}] Badge for "${item.title}" left edge ${item.badgeLeft.toFixed(1)}px is outside card content left ${item.minContentLeft.toFixed(1)}px`);
+          }
+          if (item.badgeOverlapsH3) {
+            failures.push(`[${vp.name}] Badge overlaps title "${item.title}"`);
+          }
         }
       }
 
-      // Check desktop / tablet non-degradation on short title
+      // Assertion 4: Wide-screen sample/card/title/badge checks are not skipped
       if (vp.width >= 768) {
-        const normZh = vpResult.items.find(i => i.title.includes('主动学习核心概念'));
-        if (normZh) {
+        for (const doc of testDocuments) {
+          const sampleItem = vpResult.items.find((i) => i.title === doc.title);
+          if (!sampleItem) {
+            failures.push(`[${vp.name}] Wide-screen sample check missing: "${doc.title}" not found`);
+            continue;
+          }
+          if (sampleItem.cardRight !== null && sampleItem.cardRight > vpResult.clientWidth + 0.5) {
+            failures.push(`[${vp.name}] Wide-screen card for "${doc.title}" exceeds client width: cardRight=${sampleItem.cardRight.toFixed(1)}px > clientWidth=${vpResult.clientWidth}px`);
+          }
+          if (sampleItem.h3ExceedsContent) {
+            failures.push(`[${vp.name}] Wide-screen title for "${doc.title}" exceeds card content`);
+          }
+          if (!sampleItem.hasBadge || sampleItem.badgeExceedsContent) {
+            failures.push(`[${vp.name}] Wide-screen badge for "${doc.title}" is missing or exceeds card content`);
+          }
+        }
+
+        const normZh = vpResult.items.find((i) => i.title === '主动学习核心概念与实战指导');
+        if (!normZh) {
+          failures.push(`[${vp.name}] Wide-screen short title check failed: sample "主动学习核心概念与实战指导" not found`);
+        } else {
           console.log(`  Short title check on ${vp.width}px: sameLine=${normZh.sameLine}, gap=${normZh.badgeGap ? normZh.badgeGap.toFixed(1) : 'none'}px`);
           if (!normZh.sameLine) {
             failures.push(`[${vp.name}] Wide-screen layout degraded: short title and badge did not stay on same line`);
+          }
+          if (normZh.badgeGap === null || normZh.badgeGap < 0) {
+            failures.push(`[${vp.name}] Wide-screen layout degraded: non-positive gap between short title and badge (${normZh.badgeGap})`);
           }
         }
       }
@@ -257,10 +337,22 @@ async function runTest() {
 
   console.log('\n=== PER-WIDTH MEASUREMENT SUMMARY ===');
   for (const [w, res] of Object.entries(perWidthResults)) {
-    console.log(`Viewport ${w}px: clientWidth=${res.clientWidth}px, scrollWidth=${res.scrollWidth}px, overflowX=${res.overflowX}px`);
+    console.log(`\nViewport ${w}px: clientWidth=${res.clientWidth}px, scrollWidth=${res.scrollWidth}px, overflowX=${res.overflowX}px`);
+    console.log(`  Rendered sample headings: ${res.items.length}/${testDocuments.length}`);
     for (const it of res.items) {
-      const mark = (it.h3ExceedsContent || it.h3ExceedsClientWidth || it.badgeOverlapsH3) ? 'FAIL' : 'OK';
-      console.log(`  [${mark}] ${it.title.slice(0, 25).padEnd(25)}: w=${it.h3Width.toFixed(1)}px, r=${it.h3Right.toFixed(1)}px (max=${it.maxContentRight.toFixed(1)}px)`);
+      const issues = [];
+      if (it.h3ExceedsContent) issues.push('TITLE_EXCEEDS_CONTENT');
+      if (it.h3ExceedsClientWidth) issues.push('TITLE_EXCEEDS_VIEWPORT');
+      if (!it.hasBadge) issues.push('MISSING_BADGE');
+      else if (it.badgeExceedsContent) issues.push('BADGE_EXCEEDS_CONTENT');
+      else if (it.badgeExceedsClientWidth) issues.push('BADGE_EXCEEDS_VIEWPORT');
+      if (it.badgeOverlapsH3) issues.push('BADGE_OVERLAPS_TITLE');
+      const mark = issues.length > 0 ? `FAIL (${issues.join(',')})` : 'OK';
+      const badgeInfo = it.hasBadge
+        ? `badge=[${it.badgeText}] (L=${it.badgeLeft.toFixed(1)}px, R=${it.badgeRight.toFixed(1)}px, inside=${!it.badgeExceedsContent})`
+        : 'badge=NONE';
+      const lineInfo = it.sameLine ? `inline(gap=${it.badgeGap?.toFixed(1)}px)` : 'wrapped';
+      console.log(`  [${mark}] ${it.title.slice(0, 28).padEnd(28)}: title(w=${it.h3Width.toFixed(1)}px, r=${it.h3Right.toFixed(1)}px / max=${it.maxContentRight.toFixed(1)}px) | ${badgeInfo} | ${lineInfo}`);
     }
   }
 
@@ -274,7 +366,7 @@ async function runTest() {
     process.exit(1);
   } else {
     console.log('\n========================================');
-    console.log('ALL GEOMETRIC ASSERTIONS PASSED (All 5 viewports: no overflow, no card exceedance, no badge overlap, no desktop degradation).');
+    console.log('ALL GEOMETRIC ASSERTIONS PASSED (All 5 viewports: no overflow, all samples present, badge contained within card, no desktop degradation).');
     console.log('========================================');
     process.exit(0);
   }
