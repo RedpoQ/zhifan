@@ -80,10 +80,12 @@ function DesktopLauncherShell({
 export function DesktopPage() {
   const location = useLocation()
   const navigate = useNavigate()
-  const [showApp, setShowApp] = useState(false)
+  // A deep link opens straight into the app, so it counts as already entered: otherwise
+  // navigating to `/` would unmount AppShell (losing focus restoration) and auto-reopen it.
+  const [showApp, setShowApp] = useState(() => location.pathname !== '/')
   // Track whether user has ever entered the main app in this session.
   // Once they return from app, autoOpen is disabled so launcher stays visible.
-  const [hasBeenInApp, setHasBeenInApp] = useState(false)
+  const [hasBeenInApp, setHasBeenInApp] = useState(() => location.pathname !== '/')
 
   const handleOpenApp = useCallback(() => {
     setHasBeenInApp(true)
