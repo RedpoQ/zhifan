@@ -193,7 +193,7 @@ export function UploadPage() {
                 <Card key={item.id}>
                   <CardContent className="flex flex-col gap-4 p-5 xl:flex-row xl:items-center xl:justify-between">
                     <div className="min-w-0 space-y-2">
-                      <div className="flex flex-wrap items-center gap-2"><h3 className="break-words font-semibold">{item.title}</h3><Badge variant={item.status === 'failed' ? 'destructive' : item.status === 'ready' ? 'secondary' : 'outline'}>{statusLabel(item.status)}</Badge></div>
+                      <div className="flex flex-wrap items-center gap-2"><h3 className="min-w-0 break-words font-semibold">{item.title}</h3><Badge variant={item.status === 'failed' ? 'destructive' : item.status === 'ready' ? 'secondary' : 'outline'}>{statusLabel(item.status)}</Badge></div>
                       <p className="break-all text-xs text-muted-foreground">{item.fileName}</p>
                       <p className="text-xs text-muted-foreground">{locationCount(item)} · {item.chunkCount} 个文本块 · 导入于 {formatDate(item.createdAt)}</p>
                       {item.status === 'processing' && <p className="inline-flex items-center gap-2 text-xs text-muted-foreground"><Loader2 className="h-3 w-3 motion-safe:animate-spin" aria-hidden="true" />最后确认的状态为解析中，刷新可查看最新状态。</p>}
