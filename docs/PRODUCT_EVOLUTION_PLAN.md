@@ -119,6 +119,27 @@ DSH 子进程 → 知返提供的学习工具 → 现有业务服务。
 
 ## 7. 评审与状态维护
 
+GitHub 执行入口为 [总计划 Issue #84](https://github.com/RedpoQ/zhifan-learning/issues/84)，
+其中维护顺序、依赖和当前状态；具体解决方案与验收清单在以下 Issue：
+
+| 任务 | GitHub |
+| --- | --- |
+| A01/A02 文档与历史保留 | [#71](https://github.com/RedpoQ/zhifan-learning/issues/71) |
+| A03 静态路径边界 | [#72](https://github.com/RedpoQ/zhifan-learning/issues/72) |
+| A04 后端身份 | [#11](https://github.com/RedpoQ/zhifan-learning/issues/11)，已有 PR #69 |
+| A05 导入响应与限制 | [#73](https://github.com/RedpoQ/zhifan-learning/issues/73) |
+| A06 备份恢复 | [#12](https://github.com/RedpoQ/zhifan-learning/issues/12) |
+| A07 AI 生命周期 | [#74](https://github.com/RedpoQ/zhifan-learning/issues/74) |
+| A08 真实 AI 验收 | [#75](https://github.com/RedpoQ/zhifan-learning/issues/75) |
+| A09 Windows 与发布判断 | [#76](https://github.com/RedpoQ/zhifan-learning/issues/76) |
+| A10 启动体验 | [#77](https://github.com/RedpoQ/zhifan-learning/issues/77) |
+| B01 历史规模 | [#78](https://github.com/RedpoQ/zhifan-learning/issues/78) |
+| B02 用户观察 | [#79](https://github.com/RedpoQ/zhifan-learning/issues/79) |
+| B03 AI 回归策略 | [#80](https://github.com/RedpoQ/zhifan-learning/issues/80) |
+| B04 DSH 原型 | [#81](https://github.com/RedpoQ/zhifan-learning/issues/81) |
+| B05 交互理解 / OpenUI | [#82](https://github.com/RedpoQ/zhifan-learning/issues/82) |
+| C01–C11 后续候选 | [#83](https://github.com/RedpoQ/zhifan-learning/issues/83) |
+
 A01/A02 的文档部分可在本次文档 PR 中收口；其他代码、原型和运行验收尚未执行。
 评审时检查：任务范围是否与 PRD 一致、A06 门槛处置、候选功能是否混入 alpha、
 真实 Provider 与 Windows 证据是否属于同一候选且覆盖相应场景。
