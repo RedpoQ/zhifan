@@ -84,6 +84,7 @@ revision sidecar 构成存储。Windows Desktop 是主要交付形态，当前�
 | [PR #55](https://github.com/RedpoQ/zhifan-learning/pull/55) | 最终提示合同修复报告 83 项 focused 测试；此前 Prompt 的真实 DeepSeek 四格式批次 11/12 候选准入，PDF 空白不一致引用被拒绝 | 最终 Prompt 的新一轮真实 Provider 已验收，或 12 题逐题人工语义质量通过 |
 | [PR #67](https://github.com/RedpoQ/zhifan-learning/pull/67) | 候选 `911107bf00ccd475c03b0c5926dbc6b15f19e2bf`：前端 329、后端 1270 等历史检查及 Linux 浏览器记录 | 当前主分支已重新执行全套，或真实 AI 与完整 Windows 发布 gate 通过 |
 | [PR #68](https://github.com/RedpoQ/zhifan-learning/pull/68) | Windows 候选 `88885f0fee98e20a17f48855e7127e242d2f6650`：Sprint 3A 原生验收 33 PASS，覆盖焦点/窄屏修复、剩余验收项、冒烟及退出释放端口 | 四格式 AI/no-Key 全业务、旧库迁移或 v0.2-alpha 整体发布通过 |
+| [草稿 PR #69](https://github.com/RedpoQ/zhifan-learning/pull/69) | 未合并候选 `82e05a0a980f7fba661346a9f7003175180c5383`：后端身份校验，报告 Linux Rust 19 项测试及 Tauri 构建通过；版本仅作诊断 | main 已包含修复，或 Windows 原生验收已收口；本轮未重跑 |
 
 3B/3C/3D 实施报告及 v0.2 并行审查报告保留各自原始基线和 NOT_RUN 的历史含义。
 报告中的“未提交”“旧开放题关键词评分”“图片文字地址遗漏”等结论需对照本基线，
@@ -94,7 +95,7 @@ revision sidecar 构成存储。Windows Desktop 是主要交付形态，当前�
 | 观察 | 证据 / 边界 | 计划 |
 | --- | --- | --- |
 | 静态资源路径未校验目录归属 | [main.py](../backend/app/main.py) 中 SPA fallback 直接拼接路径；请求级风险尚未复现 | A03 |
-| 服务健康探测只判断成功状态 | [Tauri](../frontend/src-tauri/src/lib.rs) 未核验服务身份/兼容版本 | A04 |
+| 主线服务健康探测只判断成功状态 | [Tauri](../frontend/src-tauri/src/lib.rs)；PR #69 已有未合并身份校验候选，版本仅作诊断，Windows 验收待收口 | A04 / Issue #11，复用现有候选 |
 | 上传同步解析阻塞异步处理；全量读取后限制大小 | [documents.py](../backend/app/api/documents.py)；未进行慢资料耗时测量 | A05 |
 | 最低一致性备份/恢复路径缺口 | SQLite 与原文件/revision sidecar 必须共同恢复；[Issue #12](https://github.com/RedpoQ/zhifan-learning/issues/12) | A06 |
 | 历史列表规模成本 | [list_history](../backend/app/services/recall_service.py) 全量列表逐项读取详情；未做性能测试 | B01 |
