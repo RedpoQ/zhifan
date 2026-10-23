@@ -2,7 +2,7 @@ import logging
 import os
 from pathlib import Path
 
-from fastapi import FastAPI
+from fastapi import FastAPI, HTTPException
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse, JSONResponse
 from starlette.staticfiles import StaticFiles
@@ -13,6 +13,7 @@ from app.services import desktop_config_service
 from app.storage.history import SupersededScopeError
 from app.storage.database import get_default_database_path, init_database
 from app.version import get_version
+from app.static_paths import resolve_frontend_path
 
 logger = logging.getLogger(__name__)
 
@@ -85,8 +86,12 @@ def _setup_static_serving() -> None:
         )
         return
 
-    assets_dir = FRONTEND_DIST / "assets"
-    if assets_dir.is_dir():
+    try:
+        assets_dir = resolve_frontend_path(FRONTEND_DIST, "assets")
+    except (ValueError, OSError, RuntimeError):
+        assets_dir = None
+        logger.warning("Skipping frontend assets outside the bundled resource directory")
+    if assets_dir is not None and assets_dir.is_dir():
         app.mount(
             "/assets",
             StaticFiles(directory=str(assets_dir)),
@@ -97,14 +102,17 @@ def _setup_static_serving() -> None:
     async def serve_spa(full_path: str):
         # Reject unknown /api and /api/* routes with 404, don't fallback to index.html
         if full_path == "api" or full_path.startswith("api/"):
-            from fastapi import HTTPException
             raise HTTPException(status_code=404, detail="API route not found")
-        # Serve exact file if it exists (favicon.ico, vite.svg, etc.)
-        file_path = FRONTEND_DIST / full_path
-        if file_path.is_file():
-            return FileResponse(str(file_path))
-        # SPA fallback: return index.html for client-side routing
-        return FileResponse(str(FRONTEND_DIST / "index.html"))
+        try:
+            file_path = resolve_frontend_path(FRONTEND_DIST, full_path)
+            if not file_path.is_file():
+                # SPA routes may fall back only to an in-directory index file.
+                file_path = resolve_frontend_path(FRONTEND_DIST, "index.html")
+            if not file_path.is_file():
+                raise HTTPException(status_code=404, detail="Frontend resource not found")
+        except (ValueError, OSError, RuntimeError):
+            raise HTTPException(status_code=404, detail="Frontend resource not found") from None
+        return FileResponse(str(file_path))
 
 
 _setup_static_serving()
