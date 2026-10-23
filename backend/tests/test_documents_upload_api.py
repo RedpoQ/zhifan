@@ -1,8 +1,13 @@
 from __future__ import annotations
 
 from pathlib import Path
+import asyncio
+import io
+import threading
 
+import httpx
 import pytest
+from fastapi import HTTPException, UploadFile
 from fastapi.testclient import TestClient
 
 from app.api import documents
@@ -227,6 +232,89 @@ def test_temp_file_cleaned_on_failure(monkeypatch: pytest.MonkeyPatch) -> None:
     assert response.status_code == 500
     assert len(captured_paths) == 1
     assert not captured_paths[0].exists(), "temp file should be cleaned after failure"
+
+
+@pytest.mark.parametrize("length", [127, 128, 129, 4096])
+def test_upload_limits_actual_bytes_and_cleans_partial_copy(length, monkeypatch):
+    class TrackedUpload(io.BytesIO):
+        def __init__(self):
+            super().__init__(b"x" * length)
+            self.bytes_read = 0
+
+        def read(self, size=-1):
+            assert size > 0, "Upload must never request an unbounded read"
+            block = super().read(size)
+            self.bytes_read += len(block)
+            return block
+
+    stream = TrackedUpload()
+    upload = UploadFile(filename="bounded.md", file=stream)
+    captured = []
+
+    def process(path, **kwargs):
+        captured.append(path.read_bytes())
+        return _success_result()
+
+    monkeypatch.setattr(documents, "MAX_FILE_SIZE", 128)
+    monkeypatch.setattr(documents, "UPLOAD_READ_SIZE", 32)
+    monkeypatch.setattr(document_processor, "process_document", process)
+    try:
+        if length > 128:
+            with pytest.raises(HTTPException) as exc:
+                documents.upload_document(upload)
+            assert exc.value.status_code == 413
+            assert not captured
+        else:
+            assert documents.upload_document(upload).status == "ready"
+            assert captured == [b"x" * length]
+        assert stream.bytes_read <= 129
+        assert not list(documents._get_tmp_dir().iterdir())
+    finally:
+        stream.close()
+
+
+def test_partial_read_failure_cleans_temporary_file(monkeypatch):
+    class BrokenUpload(io.BytesIO):
+        def read(self, size=-1):
+            if self.tell():
+                raise OSError("synthetic read failure")
+            return super().read(1)
+
+    with BrokenUpload(b"body") as stream:
+        with pytest.raises(OSError, match="synthetic read failure"):
+            documents.upload_document(UploadFile(filename="broken.md", file=stream))
+    assert not list(documents._get_tmp_dir().iterdir())
+
+
+def test_slow_parse_does_not_block_health_request(monkeypatch):
+    entered, release = threading.Event(), threading.Event()
+
+    def slow_process(*args, **kwargs):
+        entered.set()
+        if not release.wait(timeout=5):
+            raise AssertionError("Health request could not run while parsing")
+        return _success_result()
+
+    monkeypatch.setattr(document_processor, "process_document", slow_process)
+
+    async def run():
+        transport = httpx.ASGITransport(app=app)
+        async with httpx.AsyncClient(transport=transport, base_url="http://test") as async_client:
+            upload = asyncio.create_task(async_client.post(
+                "/api/documents/upload", files={"file": ("slow.md", b"# Test", "text/markdown")}))
+            try:
+                assert await asyncio.to_thread(entered.wait, 2)
+                assert not upload.done()
+                health = await asyncio.wait_for(async_client.get("/health"), timeout=2)
+                assert health.status_code == 200
+                assert health.json()["service"] == "zhifan-backend"
+                assert not upload.done()
+            finally:
+                release.set()
+                response = await upload
+            assert response.status_code == 200
+
+    asyncio.run(run())
 
 
 # ---------------------------------------------------------------------------

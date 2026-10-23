@@ -42,6 +42,7 @@ from app.version import get_version
 router = APIRouter()
 
 MAX_FILE_SIZE = 10 * 1024 * 1024  # 10MB
+UPLOAD_READ_SIZE = 64 * 1024
 DOCUMENT_PROCESSING_FAILED_MESSAGE = "document processing failed"
 LLM_FAILED_MESSAGE = "failed to generate answer"
 
@@ -86,7 +87,7 @@ def _get_tmp_dir() -> Path:
 
 
 @router.post("/documents/upload", response_model=UploadResponse)
-async def upload_document(
+def upload_document(
     file: UploadFile,
     title: str | None = Form(default=None),
 ) -> UploadResponse:
@@ -124,19 +125,26 @@ async def upload_document(
             },
         )
 
-    content = await file.read()
-    if len(content) > MAX_FILE_SIZE:
-        raise HTTPException(
-            status_code=413,
-            detail={"code": "FILE_TOO_LARGE", "message": "文件大小超过 10MB 限制。"},
-        )
-
     tmp_dir = _get_tmp_dir()
     tmp_filename = f"{uuid.uuid4().hex}{suffix}"
     tmp_path = tmp_dir / tmp_filename
 
     try:
-        tmp_path.write_bytes(content)
+        # FastAPI dispatches this synchronous route through its bounded worker
+        # pool. File copying, parsing and SQLite work stay off the event loop;
+        # each processor creates its connections in that same worker thread.
+        # Multipart parsing has already spooled the upload before this route:
+        # this bounds our copy/read, not the entire HTTP request body.
+        remaining = MAX_FILE_SIZE
+        with tmp_path.open("xb") as target:
+            while content := file.file.read(min(UPLOAD_READ_SIZE, remaining + 1)):
+                remaining -= len(content)
+                if remaining < 0:
+                    raise HTTPException(
+                        status_code=413,
+                        detail={"code": "FILE_TOO_LARGE", "message": "文件大小超过 10MB 限制。"},
+                    )
+                target.write(content)
 
         db_path = database.get_default_database_path()
         data_dir = database.get_default_data_dir()
