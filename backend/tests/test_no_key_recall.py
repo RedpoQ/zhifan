@@ -140,6 +140,35 @@ def test_skip_empty_invalid_and_duplicate_submission(tmp_path):
             conn.execute("INSERT OR REPLACE INTO attempt_self_assessments VALUES (1, ?, 'MATCHES_REFERENCE', 'replacement', 'check')", (record['attemptId'],))
 
 
+@pytest.mark.parametrize('suffix', ['md', 'docx', 'pdf', 'pptx'])
+def test_reprocess_preserves_existing_review_and_self_checks(suffix, tmp_path, isolated):
+    client, doc, _, task, _ = setup(tmp_path, suffix)
+    record = submit(client, task)
+    checked = client.post(f"/api/documents/{doc}/history/{record['attemptId']}/self-check", json={
+        'selfAssessment': 'UNSURE', 'idempotencyKey': 'check-before-reprocess'})
+    assert checked.status_code == 200
+    record = checked.json()
+    review_response = client.post(f"/api/documents/{doc}/history/{record['attemptId']}/review", json={
+        'idempotencyKey': 'review-before-reprocess'})
+    assert review_response.status_code == 200
+    review = review_response.json()
+    record = client.get(f"/api/documents/{doc}/history/{record['attemptId']}").json()
+    tables = ('learning_units', 'questions', 'answer_attempts', 'attempt_self_assessments',
+              'review_tasks', 'weakness_items', 'review_validation_attempts')
+    preserved = {table: rows(table) for table in tables}
+    assert preserved['review_tasks'] and preserved['attempt_self_assessments']
+    revised = document_processor.reprocess_document(doc, db_path=database.get_default_database_path(), data_dir=isolated)
+    assert revised.error_message is None
+    assert revised.content_revision_id != task['contentRevisionId']
+    # Reopening/initializing the current schema must not rewrite the saved facts.
+    database.init_database(database.get_default_database_path())
+    assert {table: rows(table) for table in tables} == preserved
+    before = database.get_default_database_path().read_bytes()
+    assert client.get(f"/api/documents/{doc}/history/{record['attemptId']}").json() == record
+    assert client.get(f"/api/recall/reviews/{review['reviewTaskId']}").json()['question'] == task
+    assert database.get_default_database_path().read_bytes() == before
+
+
 def test_history_get_readonly_all_revisions_and_review(tmp_path, isolated):
     client, doc, unit, task, _ = setup(tmp_path, 'docx')
     record = submit(client, task)
