@@ -192,6 +192,46 @@ def change(field, value):
     return mutate
 
 
+def test_failed_generation_can_retry_without_losing_task_identity(tmp_path, monkeypatch):
+    model = MockModel(error=LLMTimeoutError('synthetic timeout'))
+    client, _, _, _, url = setup(tmp_path, monkeypatch, model=model)
+    failed = client.post(url)
+    assert failed.status_code == 502
+    assert failed.json()['detail']['code'] == 'PROVIDER_TIMEOUT'
+    assert not rows('questions') and not rows('answer_attempts')
+    model.error = None
+    generated = client.post(url)
+    assert generated.status_code == 200
+    assert generated.json()['status'] == 'generated'
+    assert len(model.calls) == 2
+    task = generated.json()['questions'][0]
+    first = submit(client, task, key='same-submission')
+    assert submit(client, task, key='same-submission') == first
+    assert len(rows('answer_attempts')) == 1
+    model._model = 'new-configured-model'
+    reused = client.post(url)
+    assert reused.json()['status'] == 'reused'
+    assert reused.json()['questions'] == [task]
+    assert len(model.calls) == 2
+
+
+def test_concurrent_ai_generation_persists_one_task_set(tmp_path, monkeypatch):
+    from concurrent.futures import ThreadPoolExecutor
+    from threading import Barrier
+
+    both_generating = Barrier(2)
+    model = MockModel(before_return=lambda: both_generating.wait(timeout=5))
+    _, doc, unit, _, _ = setup(tmp_path, monkeypatch, model=model)
+    db_path = database.get_default_database_path()
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        results = list(pool.map(lambda _: ai.generate_ai_tasks(doc, unit.id, db_path=db_path), range(2)))
+    assert sorted(result['status'] for result in results) == ['generated', 'reused']
+    assert results[0]['questions'] == results[1]['questions']
+    assert len(rows('questions')) == 1
+    # Persistence is idempotent; this does not promise deduplicated provider cost.
+    assert len(model.calls) == 2
+
+
 @pytest.mark.parametrize('mutate,code', [
     (lambda _: '{bad JSON', 'INVALID_MODEL_RESPONSE'),
     (lambda _: [], 'INVALID_MODEL_RESPONSE'),
