@@ -1,85 +1,61 @@
 # ACTIVE DEVELOPMENT ROADMAP
 
-## 使用规则
+## 1. 当前入口（2026-10-22）
 
-本路线图只锁定当前阶段顺序，不改变 `PRODUCT_CHARTER.md`、`PRD.md`、`CURRENT_PRODUCT_SCOPE.md`、`DECISIONS.md` 或 `TEST_GATE.md` 的 canonical 职责。每一阶段遵守 `TEST_GATE.md`。阶段状态不等于 shipped capability。
+代码核对基线：`main@a827a59ad5f7c6e7d03cbe402d4bb71793d42606`。
+阶段状态、实现能力、候选验证和发布分别记录。产品行为由 [PRD](PRD.md) 定义，
+实现与证据由 [Current Scope](CURRENT_PRODUCT_SCOPE.md) 定义，
+任务 ID、依赖和退出条件由 [产品演进计划](PRODUCT_EVOLUTION_PLAN.md) 维护。
 
-阶段顺序不可因便利功能、技术探索或未审查修复而跳跃。除当前阶段外，后续阶段都不是已完成能力或交付承诺。
+本轮工作：更新 PRD、路线图、Current Scope、存储设计中的历史冲突，
+新增产品演进计划；在任务分支执行文档检查、创建草稿 PR；
+将任务与详细解决方案登记为 GitHub Issues，复用既有同类问题。
+不修改产品代码、依赖、数据库或发布元数据，不合并或发布。
+后续实施按具体 Issue 的范围与适用 TEST_GATE 开展，不从候选登记推断全量实施授权。
 
-## 当前任务授权补充：Phase 3 / Slice 3D 候选
+## 2. 当前阶段事实
 
-本轮用户从已核验远端 `main@63bd8280d97955679c7e926a7a46520e09e96401`
-（3A/3B/3C 已合并）明确授权独立 `feat/phase3d-ai-tasks` 候选：可信 AI 学习任务、
-冻结参考反馈、复用 3C 回答/自主核对/只读历史/手动复习及工程验证。
-此任务级授权替代下方 3C 记录对“尚未授权 3D”的当前适用性；保留历史授权事实。
-
-仍禁止 Commit、Push、创建 PR、Merge 或 Release；原 dirty main 保留。
-真实付费模型调用须额外授权。独立 Review 待定；Phase 4 的真实模型 12 题人工验收和
-Windows E2E 及 Phase 5 发布决策均未启动。技术合同见
-[AI_LEARNING_TASK_CONTRACT.md](AI_LEARNING_TASK_CONTRACT.md)，验证见
-[PHASE_3D_AI_TASKS_REPORT.md](reports/PHASE_3D_AI_TASKS_REPORT.md)。
-
-## 当前任务授权补充：Phase 3 / Slice 3C 候选
-
-本轮用户明确授权从 Slice 3B 合并基线
-`242eb1beb7fe5d488bfc49cba722ccdc6b8009ea` 在独立 worktree/分支实施
-无 Key 来源绑定主动回忆、自主核对追加修订、只读资料历史及主动再次复习。
-这是对下方历史阶段授权记录的任务级补充，不改写此前审计/决策事实，不隐含启动
-Slice 3D、真实 AI、Phase 4 或 Phase 5。
-
-候选分支 `feat/phase3c-no-key-loop`；实施与验证记录见
-[PHASE_3C_REVIEW_REPORT.md](PHASE_3C_REVIEW_REPORT.md)。最终停止在独立 Review 待定状态，
-不 Commit、Push、创建 PR、Merge 或发布；原 dirty main 的 24 个修改文件及 1 个未跟踪
-文件保持原样。工程测试不是真实产品验收，后续阶段仍须单独授权。
-
-## v0.2-alpha 产品阶段（2026-10-09）
-
-依据用户批准的 Phase 0-B v1.1：Materials-first；AI 是长期核心语义能力，alpha 至少提供可信任务与参考反馈；无 Key 可靠阅读、主动回忆、自主核对及历史访问；完整 Learning Loop 用户集成、知识同步、通用 AI 自动评分和 4B2 延期。详细 P0 / P1 / DEFER 与验收以 [PRD.md](PRD.md) 为准，不重开范围讨论。
-
-| 阶段 | 状态 | 工作与退出门槛 |
+| 阶段 | 当前事实 | 下一步 |
 | --- | --- | --- |
-| Phase 0-A / 架构与 API 审计 | PASS | 对 `main@6717e73a497862ef41e3e9eb84d8cd4e55efeac8` 静态审计，区分用户路径、内部 Service 和未提交候选；没有应用测试通过声明 |
-| Phase 0-B / 产品合同 v1.1 | PASS | 用户批准范围、样本定义、自主核对、AI 人工质量门槛、最低历史及隔离规则；Phase 0 PASS 不等于实现验收 |
-| Phase 1 / 产品合同与文档对齐 | COMPLETE / 用户批准 | 四份文档已审核通过，两项 P2 审查问题已修复；合同一致、每项 P0 可执行、事实与计划分离；正式 Git 收口须通过 documentation-only 检查、原工作区保留核验及 PR 合并核验，不表示产品实现或业务验收通过 |
-| Phase 2 / 技术选型与开源对照 | NOT_STARTED / NOT_AUTHORIZED | 固定样本补齐和标注、三类版本隔离对照，功能/保真/性能/Windows 打包成本有证据；方案推荐等待用户决定 |
-| Phase 3 / 最小 P0 实现 | PLANNED / NOT_AUTHORIZED | Phase 2 对照通过、选型获用户批准且另获实施授权后，按 P0 最小合同复用现有模块；N1–N3 经对照选择、独立 Review；适用工程检查与集成回归通过才可进入业务验收，P0-01/P0-03 正式重构不得提前启动 |
-| Phase 4 / 真实业务验收 | PLANNED / NOT_AUTHORIZED | 无 Key / AI 两条真实用户流程分别通过；真实 Provider / Model 生成固定 12 个 AI 任务，覆盖四格式并逐题人工核验，关键项目全部通过；历史/版本/快照适用回归通过；在明确候选 Windows 构建/包上通过启动、导入、阅读、任务、核对、历史、复习及失败路径的真实 Windows E2E。必需证据缺失或失败不得宣称验收通过 |
-| Phase 5 / 发布决策 | PLANNED / NOT_AUTHORIZED | 单独执行 GO / NO-GO / DEFER；GO 须 Phase 4 通过且适用完整 TEST_GATE 有当前通过证据，发布仍须用户明确批准；验收通过不自动等于 GO 或发布授权 |
-| 完整 Learning Loop / 同步 / 4B2 | DEFER | 不作为 alpha 阻塞，目标、验收和授权另定 |
+| Phase 0/1 | 既有审计和产品合同为历史基线；本轮更新已过时的现状与执行记录 | 文档和 Issue 评审，不把文档通过当业务验收 |
+| Phase 2 / 选型 | 原阶段表的 NOT_STARTED 不足以描述现在已有解析和后续切片；本轮未重验完整历史选型材料 | 新 Parser 替换仍按 PRD 第 10 节做固定样本对照；不补造历史 PASS |
+| Phase 3 / 实现及收口 | 3A–3D 已进入主线；阅读、基础回忆、自评、历史、AI 任务及后续导航修复已有代码 | 执行演进计划 A 类最小修复及适用回归 |
+| Phase 4 / 真实业务验收 | 已有此前 Prompt 的真实模型试跑、部分 Windows 原生验收记录；完整 alpha 验收未收口 | 精确候选上的真实 12 题人工质量与完整 Windows 业务验证 |
+| Phase 5 / 发布决策 | 无本轮 GO 或发布结论 | Phase 4 和适用完整 TEST_GATE 通过后单独决定 GO / NO-GO / DEFER |
+| DSH / 交互式理解 / 其他候选 | 已登记产品方向；没有集成或原型验证声明 | B04/B05 独立评估，再决定后续实施 |
+| 完整 Learning Loop / 同步 / 4B2 | DEFER | 不作为 alpha 阻塞 |
 
-后续阶段不是隐含授权。完成文档、开源评估、测试或 Review 均不自动授权代码写入、提交、推送、PR、合并或发布。
+证据边界：PR #55 的 11/12 是此前 Prompt 的候选准入记录；PR #68 的 33 PASS 是
+Sprint 3A Windows 范围。它们不等于当前版本所有 AI 语义、迁移或发布场景通过。
+详情与链接见 Current Scope。
 
-## 当前 Phase 1 授权
+## 3. 发布准备顺序
 
-从指定已提交基线创建独立文档 worktree，只修改 `docs/PRODUCT_CHARTER.md`、`docs/PRD.md`、`docs/CURRENT_PRODUCT_SCOPE.md`、`docs/ACTIVE_DEVELOPMENT_ROADMAP.md`。本轮不改源码、测试、数据库、配置或依赖，不跑应用测试、不操作真实学习数据库、不开始 N1–N3 修复、不安装解析库、不启动 Phase 2。原 dirty main 的 24 个修改文件和 1 个未跟踪文件保留，不清理、覆盖、暂存或提交。
+1. A01/A02：校正文档事实，消除重处理删除历史的旧指令。
+2. A03–A07、A10：资源目录边界、后端身份、导入响应、恢复方案、
+   AI 任务生命周期和启动体验。A06 的建议发布门槛须在发布决定中明确处置。
+3. 固定候选 SHA、样本与包身份，执行 A08/A09 和适用 TEST_GATE。
+4. 单独作发布判断；不把部分 PASS、文档合并或 Issue 关闭当发布授权。
 
-文档检查遵守 [TEST_GATE.md](TEST_GATE.md) 的 documentation-only gate：检查事实、canonical 链接及私密信息，执行 `git diff --check` / `git diff --cached --check`，确认仅四份授权文件变化及原工作区完整。独立审查的两项 P2 已修复：PRD 与路线图统一 Phase 3 实现 / Phase 4 真实业务验收 / Phase 5 发布决策及硬门槛；开源对照按候选实际能力执行，独立 Parser 的 B03/C01 可记录 NOT_APPLICABLE，但不计通过，也不降低集成后的全部缺陷回归门槛。用户已批准 Phase 1 文档完成及正式 Git 收口，授权文档提交、推送当前文档分支、创建仅含四份文档的 PR，并在范围、基线、差异和检查结果通过且无阻塞项时以普通 Merge Commit 合并到 main；超范围修改、冲突或检查失败时停止，不强制合并。仅在文档 worktree 执行，不在原 dirty main 同步或改写工作内容；远端合并结果须另行核验。批准不启动或授权 Phase 2，Phase 2 保持 NOT_STARTED / NOT_AUTHORIZED。
+A04 已有 [草稿 PR #69](https://github.com/RedpoQ/zhifan-learning/pull/69)，
+先收口该候选的 Windows 验收与评审，不重复开发。A10 的正常就绪判断依赖 A04；
+实施分支应基于已评审的接口，集成后重新验证启动流程。
 
-## Phase 2 的独立版本与对照合同（待授权）
+B 类工作用于评估和验证，C 类保留为后续候选；具体状态只在演进计划与相关 Issue
+按实际证据更新，不把新的产品想法全部塞进 v0.2-alpha。
+每个实施任务须明确负责范围、依赖、失败处理和验证证据位置。
 
-| 对照对象 | 必须形成的稳定身份 |
-| --- | --- |
-| 已提交 main | 精确 commit SHA；初始基线 `6717e73a497862ef41e3e9eb84d8cd4e55efeac8`；测试环境与配置 |
-| N1–N3 候选 | 基础 SHA、完整 diff 内容与摘要/哈希、未跟踪文件完整内容与摘要/哈希、快照身份及环境；冻结后变化必须建立新身份并重验 |
-| 开源候选 | Docling / Docling Core（含 docling-slim 方案）、Unstructured、Microsoft MarkItDown 等的精确项目/版本、配置、依赖、许可证、模型及环境；不以 latest 或项目热度作选型证据 |
+## 4. 旧任务记录与选型边界
 
-三个对象分别运行、分别归属结果。候选快照保留未知来源修改，不追责会话身份；测试在隔离环境和测试数据中执行，不能覆盖原工作区或破坏真实学习数据。比较工具与依赖不同时写入正式知返依赖。
+旧 Phase 1 文档专属授权、3C/3D 未提交候选状态以及原工作区 24+1 文件记录，
+保留在 Git 历史及对应实施报告，已不作为当前执行入口。本轮未访问或清理那些工作区。
+N1–N3 不整体移植；需要使用历史实验时重新冻结 base SHA、diff/内容身份和环境，
+在隔离测试数据上与当前主线比较。
 
-统一固定样本目录、资产身份与预期来自 PRD，但按各候选实际能力执行对应测试。B01/B02 可比较解析结果；B03/C01 不要求独立 Parser 执行，对应项使用 NOT_APPLICABLE 并记录不适用理由。具备任务生成或评价/Evidence 能力的候选须执行对应适用测试。NOT_APPLICABLE 不计通过，不得掩盖实际失败、缺资产、未执行或阻塞；NEEDS_ASSET/NOT_RUN/BLOCKED 也不算通过，人工最小反例标记 SYNTHETIC_REGRESSION。对照必须记录：
-
-1. 功能与章节准确性，包括重复标题、多级标题、表格及主题归属。
-2. 原始事实、代码缩进、技术标识符、文件名完整性及正文/摘要区分。
-3. 来源追溯：PDF 页码、PPTX 幻灯片编号、DOCX 逻辑位置、Chunk 与阅读正文对应。
-4. 分块长度、语义边界、跨章节与重叠行为；关键内容不能静默损坏。
-5. CPU、峰值内存、处理时间；记录硬件、输入大小、配置与测量方法，基于实测比较。
-6. Windows Desktop 打包体积、运行/安装依赖及兼容成本；其他系统的数据不得冒充 Windows 实测。
-7. 本地离线运行要求，包括是否下载或运行第三方模型。
-8. 许可证、第三方模型依赖及分发条件；未知项明确记录，不臆断允许。
-9. 接入 Document / Chunk / LU / SourceRef、Revision 与历史模型的适配及维护成本。
-
-各候选报告逐样本 PASS/FAIL/BLOCKED/NOT_RUN/NOT_APPLICABLE、适用范围、实际输出与限制，缺资产保留 NEEDS_ASSET；适用的关键保真/来源断言全部通过，不能可靠保真的部分需明确限制，不生成可信任务。选取满足既定样本验收且维护合理的方案；性能与打包资源预算须在比较前明确，尚未指定具体数值，不凭缺失测量宣称可接受。扫描 PDF 全面 OCR 延期，无法提取文本必须明确告知。
-
-开源对照通过只允许进入方案决策讨论，不授权替换 Parser、重构、提交或合并。选型集成后另执行 B01/B02/B03/C01 的适用端到端验证；独立解析对照不替代 Phase 4 真实业务验收，不降低固定缺陷回归覆盖门槛。新解析器不得改写旧 Instrument Snapshot / AnswerAttempt，历史兼容须有适用回归证据。
+新的解析方案仍遵守 PRD 的固定样本、来源/章节保真、Windows 成本、离线、
+许可与历史兼容合同。独立 Parser 对任务生成/评分的非适用项可标
+NOT_APPLICABLE，但不计通过，也不替代集成业务验收。
+不能以旧表“未开始”否认主线代码，也不能因代码存在补填未核验的选型审批或验收结果。
 
 ## 历史内部技术切片
 
@@ -120,12 +96,13 @@ Slice 3A 的 [决策与行动记录合同](DECISION_ACTION_TRACE_CONTRACT.md) �
 
 历史 v0.2-alpha stabilization / Slice 4B1 的实现边界：[行动执行合同](ACTION_SESSION_EXECUTION_CONTRACT.md) 在 immediate transaction 内重算 exact Decision Basis 和 Policy v1，复用 3A stale-basis gate，以 DecisionTrace + append-only ActionEvents 表示会话。`retrieval_probe` 原子保存一个 exact Objective-bound Question，提交时原子创建普通 AnswerAttempt 并以其 ID 完成行动；提交前只交付题干和输入方式。`review_grounded_material` 只交付 exact ObjectiveVersion 冻结资料，完成只记录行为，不产生 competence Evidence。支持 started → completed / abandoned；完成不表示 learned / mastered / verified / supported / successful。4B1 只结束行动，不选择下一步或引入 BUILD → probe 规则。无新表、schema/migration、公共 API、前端、Goal → Objective compiler 或 learner-state semantics；不启动 Policy v2 / Slice 4B2。阶段状态不等于发布或 release gate 完成。
 
-4B1 的 COMPLETE 是既有技术切片收口记录。原记录报告 focused / affected regressions 为 459 passed，完整 canonical backend suite 为 1032 passed，均有 3 个既有弃用警告；这些是历史候选验证，不是本轮、N1–N3 或 v0.2-alpha 产品验收的执行证据。验证命令见[行动执行合同](ACTION_SESSION_EXECUTION_CONTRACT.md#validation)。旧授权在 4B1 收口；本次授权仅本文当前 Phase 1 文档与 Git 收口，不包含后续阶段或发布。
+4B1 的 COMPLETE 是既有技术切片收口记录。原记录报告 focused / affected regressions 为 459 passed，完整 canonical backend suite 为 1032 passed，均有 3 个既有弃用警告；这些是历史候选验证，不是本轮、N1–N3 或 v0.2-alpha 产品验收的执行证据。验证命令见[行动执行合同](ACTION_SESSION_EXECUTION_CONTRACT.md#validation)。旧授权在 4B1 收口；这段历史记录不定义本轮文档和 Issue 任务的授权。
 
-## Previous / superseded context
-
-旧路线图的 D0 Desktop Surface Truthfulness、D1 LearningUnit Readable V1、D2 No-Key Basic Mode V1 已不再定义当前开发顺序；此对齐不声明它们已完成。历史 E2 closeout 与 Agent 治理背景保留在 Git history。
 
 ## Future 与 Non-Goal
 
-Future 工作必须另行定义目标、范围和验收证据；不得借路线图默认进入实施。当前 Non-Goal 仍包括通用 RAG Chat、向量数据库作为当前必需能力、完整知识图谱或通用 Wiki 编辑器、云端多人协作、团队知识库、账号同步、通用 Agent 平台，以及未经单独授权的复杂调度或资料处理扩展。
+完整 Goal-first/Today-first、自动同步、正式能力验证、高级调度和 4B2 继续延期。
+DSH 作为可替换学习能力候选，交互式理解服务具体认知任务；二者不把知返改为通用
+Agent 平台、通用 RAG Chat 或任意程序执行平台。未来实施范围以明确产品决定和
+对应任务合同为准，验证遵守 [TEST_GATE](TEST_GATE.md)，Git 操作遵守
+[Git Workflow](GIT_WORKFLOW.md)。

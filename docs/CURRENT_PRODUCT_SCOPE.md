@@ -1,88 +1,63 @@
 # 知返当前产品范围
 
-> 本文记录基线代码、用户入口、验证证据和缺口。产品目标由 [PRD.md](PRD.md) 定义；计划、内部 Service、未提交候选与历史测试不等于当前已验证产品。
+> 本文记录代码、用户入口、证据和缺口。产品行为由 [PRD](PRD.md) 定义，
+> 发布任务与后续候选见 [产品演进计划](PRODUCT_EVOLUTION_PLAN.md)，阶段入口见
+> [路线图](ACTIVE_DEVELOPMENT_ROADMAP.md)。代码存在、历史测试和正式验收分别记录。
 
-## Slice 3D 候选补充（未提交 / 独立 Review 待定）
-
-基线为已核验远端 `main@63bd8280d97955679c7e926a7a46520e09e96401`，其已合并
-3A/3B/3C；下方 3C 候选和 Phase 0 审计段落保留为历史事实。
-`feat/phase3d-ai-tasks` 新候选提供明确 AI 入口、真实单元原文上下文、严格候选/来源/
-Revision 校验、保存生成身份、提交后冻结参考反馈及同一套四档自主核对/只读历史/
-原任务复习。新 AI 开放回答系统评价 unknown，无自动能力判断；基础回忆独立可用。
-
-本地四格式 Mock HTTP/Chromium 集成与工程检查的具体执行结果见
-[实施报告](reports/PHASE_3D_AI_TASKS_REPORT.md)，边界见
-[AI 合同](AI_LEARNING_TASK_CONTRACT.md)。候选不是 main 已提交或发布能力；
-真实 Provider、12 题人工质量验收、Windows E2E 均 NOT_RUN，独立 Review PENDING。
-
-## Slice 3C 候选补充（未提交 / 独立 Review 待定）
-
-以下候选建立在已核实的远端 `main@242eb1beb7fe5d488bfc49cba722ccdc6b8009ea`
-（Slice 3A/3B 合并基线），分支 `feat/phase3c-no-key-loop`，不是下方旧审计的能力声明。
-用户本轮仅授权最小无 Key 主动回忆、自主核对、资料内只读历史及主动再次复习；不授权
-Commit、Push、PR、Merge、Slice 3D 或 Phase 4/5 收口。
-
-候选已接入共用 React 路由：阅读器/工作台 → 来源绑定自主复述 → 原始回答或明确 skip
-→ 保存后揭示冻结参考 → 四档追加式自评 → 资料历史 → 原 Snapshot 再次复习。
-新路径不调用模型或关键词评分，系统结果为 unknown，不制造 WeaknessItem 或能力主张。
-PDF/PPTX 仍为 PAGE_SCOPE；旧模板训练/评分保持兼容，不宣称已修复全部旧路径。
-
-具体 API、迁移及限制见 [NO_KEY_RECALL_CONTRACT.md](NO_KEY_RECALL_CONTRACT.md)，
-执行检查与候选文件清单见 [PHASE_3C_REVIEW_REPORT.md](PHASE_3C_REVIEW_REPORT.md)。
-自动化及合成本地集成检查通过不等于固定真实资产、独立 Review、真实 AI 或 Windows
-业务验收通过；本候选尚未合并/发布。下方保留的是历史基线审计事实。
-
-## 1. 审计基线与状态词
+## 1. 核对基线与状态
 
 | 项目 | 值 |
 | --- | --- |
-| 代码基线 | 已提交 `main@6717e73a497862ef41e3e9eb84d8cd4e55efeac8` |
-| 审计日期及方法 | 2026-10-09，Phase 0-A 与架构/API 只读静态审计；Phase 1 核对基线源码与用户入口 |
-| 产品合同 | Phase 0-B v1.1 用户批准，Phase 0 PASS；v0.2-alpha 冻结 Materials-first |
-| 验证边界 | 本轮未运行应用测试、真实 Provider 调用、构建、数据库迁移或 Windows E2E |
-| 原 main 工作区 | 审计时 24 个已修改文件 + 1 个未跟踪文件，N1–N3 未提交候选；不属于本文 main 能力 |
-| 发布边界 | 仓库 README 仍标公开版本 `v0.1-alpha`、源码维护候选 `v0.1-alpha.2`；本轮未核验远程发布/下载，不宣布 v0.2-alpha 已发布 |
+| 日期 / 方法 | 2026-10-22；主分支源码、路由、服务、文档及 GitHub PR 只读核对 |
+| 代码基线 | `main@a827a59ad5f7c6e7d03cbe402d4bb71793d42606`（PR #68 合并） |
+| 产品方向 | v0.2-alpha Materials-first；本地优先，AI 可选；完整 Learning Loop 集成延期 |
+| 本轮新增运行证据 | 无；未运行应用测试、真实 Provider、迁移、构建或 Windows E2E |
+| 发布状态 | 本次未核验 Releases / 下载资产；不声明 v0.2-alpha 已公开发布 |
 
-状态必须分别记录：
+- **IMPLEMENTED**：本基线源码已有实现。
+- **INTEGRATED**：正式路由和调用链静态接通，不代表本轮运行通过。
+- **HISTORICAL EVIDENCE**：注明候选 SHA、平台和场景的既有记录，不外推到全部功能。
+- **INTERNAL-ONLY**：内部服务已有，但没有完整用户入口。
+- **PENDING ACCEPTANCE**：需要精确候选上的真实验收，不能因实现存在就标 PASS。
+- **CANDIDATE / DEFER**：后续产品候选或延期，不计当前交付。
 
-- **CURRENT IMPLEMENTED**：本基线已提交实现，源码可核对；不等于已验证。
-- **CURRENT INTEGRATED**：正式用户入口与调用链静态接通；不等于本次实际走通。
-- **CURRENT VALIDATED**：具有对应精确版本、环境、输入输出和当前执行证据；本轮没有新增此类应用证据。
-- **INTERNAL-ONLY**：后端 Service 实现，未注册公共 API 或接入正式 UI。
-- **UNVERIFIED CANDIDATE**：未提交或未验证的修复；不得算作 main。
-- **PLANNED**：批准合同要求但未完成实现/验收；**DEFER**：本次明确延期。
+旧版 `6717e73`、`242eb1b`、`63bd828` 基线及“3C/3D 未提交候选”表述
+是历史任务快照，已不代表本基线。旧版全文及授权保留在 Git 历史。
 
-旧版本文以 2026-07-31 的 `27c7e76c7c033c6dffd790ee161e6f8aa63b603d` 为事实基线，已被本次审计取代。旧版 SHIPPED 标签不作为此次精确 main 的质量、公开包或运行证据。
-
-## 2. CURRENT IMPLEMENTED：已提交 main 事实
+## 2. 当前实现与入口
 
 ### 2.1 架构与存储
 
-Tauri 2 / React 本地前端配合 Python FastAPI；Desktop 启动本地 uvicorn，生产前端加载构建资源，不以 Vite 5173 为生产入口。本地 SQLite、FTS5 与原文件及解析 sidecar 构成存储。当前单用户、无账号、无云同步。Windows Desktop 是主要交付形态，React Web 是本地开发入口；本轮未验证 Windows 安装包、启动或打包体积。
+Tauri 2 / React + 本地 Python FastAPI / uvicorn；SQLite、FTS5、原文件和
+revision sidecar 构成存储。Windows Desktop 是主要交付形态，当前无账号或云同步。
+当前组合适合单用户工作台；本轮没有性能、Windows 包体或运行可靠性的新增测量。
 
-依据：[Tauri 入口](../frontend/src-tauri/src/lib.rs)、[FastAPI 入口](../backend/app/main.py)、[存储 schema](../backend/app/storage/schema.sql)、[资料处理](../backend/app/services/document_processor.py)。
+### 2.2 用户流程
 
-### 2.2 资料、学习与复习
+| 能力 | 本基线可核对事实 | 入口 / 限制 |
+| --- | --- | --- |
+| 资料导入与 LU | PDF/DOCX/Markdown/PPTX 解析、Chunk 和单元生成已存在；Markdown 文字目标地址保留，LU 要点分句已保护标识符内句点并保留所选句子 | 资料页 → 学习地图；不是全格式/复杂版面保真保证 |
+| 完整有效正文阅读 | reading API 与 ReadingPage 已接通；DOCX/Markdown 使用逻辑来源，PDF/PPTX 保留 PAGE_SCOPE 边界 | 正文页；页级内容可能含相邻单元，不宣称精确字符定位 |
+| 无 Key 回忆 | 来源绑定任务、原始回答或 skip、提交后冻结参考已接入 | 正式 recall 页面；不调用远程模型，不自动语义评分 |
+| AI 学习任务 | 显式生成 API、单元资料上下文、结构/来源/revision gate、生成身份保存、已存在任务复用 | 与基础回忆分开；新生成与历史复用明确区分；引用合法不证明答案正确 |
+| 自主核对 | 四枚举自评及追加修订保存；不覆盖原始回答或旧事实 | 回忆反馈 / 学习记录；自评不形成能力结论 |
+| 资料历史 | 资料内历史列表、详情、冻结来源与历史评价入口已存在 | 所有 Attempt 的资料内查询；当前未分页，逐条读取详情存在规模成本 |
+| 手动再次复习 | 从已保存记录启动原任务复习，新建回答并保留原身份 | 历史入口；可在重处理后使用合格冻结任务；不是完整自动调度 |
+| 旧工作台兼容 | 旧路由和记录保留；当前开放文本回答无可靠评分条件时 unknown，仅符合适用合同的完整二值判断题保留规则评价 | 不可沿用旧审查结论认定所有开放题仍按关键词评分；历史评价不重算 |
+| revision / 快照 | 重处理更新当前 Pages/Chunks 并保留历史 LU、Question、Attempt、Review 与冻结快照；自评记录独立保存 | 保留关系仍须候选迁移/重处理回归验证 |
+| 主导航 | Materials、Learning Map、资料内 Learning History；Settings 在底部，旧复习路由保留 | 近期导航/窄屏修复已合并；不等于完整业务验收 |
+| 启动 | 无 Key 自动启动/进入能力已存在；Launcher 仍展示服务与 AI 状态及控制 | PRD P0-10 的简化体验待实施，不能当作已有界面 |
+| 模型配置 | Provider、模型、Key、本机配置、连接测试和脱敏响应 | 配置成功/连接成功不等于题目质量验收 |
 
-| 能力 | main 实现事实 | 正式入口静态接通 | 本轮实际验证与限制 |
-| --- | --- | --- | --- |
-| PDF / DOCX / Markdown / PPTX 导入 | Parser → Page → Chunk → 持久化 Document、FTS 与原文件；没有全面 OCR | 资料上传页 | NOT_RUN；仅基础提取，不宣称保真通过。DOCX 逻辑单页、PPTX 原幻灯片编号、PDF 页码不同 |
-| LearningUnit | 显式生成并保存规则摘要、要点、难点及来源；首次上传不自动创建 LU，前端随后请求生成 | 学习地图 / 工作台 | NOT_RUN；固定字符分块、标题位置、标识符分句、同页来源去重和截断存在审计缺口 |
-| 完整内容阅读 | 存储中有正文/Chunk；当前公共学习接口主要交付摘要和片段 | 现有地图与工作台提供内容片段 | P0-02 PLANNED；不能据此宣称完整有效正文可读 |
-| 无 Key 任务 | 规则模板及部分 LLM 失败 fallback；可生成多种内部题型 | 工作台已有生成与训练调用 | NOT_RUN；模板概念/迁移与来源可信度尚未完成 P0 验收。不是已验收的开放回忆自主核对产品 |
-| AI 任务 | 已配置模型的候选生成、结构及 SourceRef 校验、保存；全拒绝候选不以规则题掩盖 | 工作台与模型设置 | NOT_RUN；未选择本次 Provider/Model、未真实生成固定 12 任务。来源合法不证明答案语义正确 |
-| 作答前交付 | learner text contract 交付独立题干与文本输入，不公开答案/解释 | 工作台、复习验证 | NOT_RUN；持久化题型不等于前端已有多题型交互 |
-| 回答与反馈 | AnswerAttempt 保存原始 payload、ObservationContext、历史评价；普通反馈为确定性规则评分，非 AI 评分 | 工作台 | NOT_RUN；精确文本与关键词片段匹配不能可靠处理否定/同义改写，不能宣称能力评价可信 |
-| skip / unknown | 明确观察类型，普通提交不为 skip/unknown 创建错误薄弱点 | 工作台提交 / 跳过 | NOT_RUN；开放回答仍可能先被旧规则误判，P0-07 尚未验收 |
-| WeaknessItem | wrong/partial 可创建或更新薄弱点 | 资料薄弱点列表及详情 | NOT_RUN；它是复习信号，不是正式能力 Evidence 或能力真值 |
-| 基础 ReviewTask | 列表、start、complete、原题再次回答；正确可 validated，失败回 pending，新 unknown/skip 保留 awaiting_validation | 薄弱点页与工作台 | NOT_RUN；列表 GET 可懒创建任务，不能作为 P0-08 纯只读历史入口；validated 不等于 Formal Verification |
-| Revision 与历史保存 | 重处理替换当前内容并保留旧 LU/Question/Attempt/Review；冻结 Instrument Snapshot 和版本身份；同秒 Attempt 有稳定顺序 | 地图重处理；部分当前反馈入口 | NOT_RUN；迁移、旧库、重处理及完整历史兼容需后续回归 |
-| 全部 Attempt 历史访问 | repository 有历史读取能力，当前无完整公开历史 API/正式入口 | 有当前反馈和局部复习结果，不能找到全部历史 | P0-08 最低资料内历史访问 PLANNED；独立历史中心 P1 |
-| 自主核对结果保存 | 有 AnswerAttempt / context / snapshot 基础；未形成四枚举自评保存及修订完整产品合同 | 没有 P0-05 完整正式流程 | P0-05 PLANNED；候选评分弃判不等于用户核对已保存 |
-| 无 Key 进入应用 | Launcher 根据服务就绪/健康进入，不要求先配置 Key | Desktop Launcher → 资料入口 | 静态已接通，Windows 实际流程 NOT_RUN；旧版“Key 为进入前提”已过时 |
-| 模型设置 | 本机 Provider、模型、Key、连接测试与公开响应脱敏 | Settings / Launcher | NOT_RUN；连接测试成功不等于 AI 任务质量通过 |
-
-主要源码依据：[Parser](../backend/app/services/document_parsers.py)、[分块](../backend/app/services/text_chunker.py)、[LU](../backend/app/services/learning_unit_service.py)、[题目生成](../backend/app/services/question_service.py)、[题干交付](../backend/app/services/question_delivery.py)、[作答](../backend/app/services/answer_service.py)、[快照与上下文](../backend/app/storage/history.py)、[复习 API](../backend/app/api/review_tasks.py)、[再次回答](../backend/app/services/review_validation_service.py)、[资料 API](../backend/app/api/documents.py)。
+依据：[解析](../backend/app/services/document_parsers.py)、
+[单元](../backend/app/services/learning_unit_service.py)、
+[阅读](../backend/app/services/document_reading.py)、
+[回忆/历史](../backend/app/services/recall_service.py)、
+[AI 任务](../backend/app/services/ai_learning_service.py)、
+[评分边界](../backend/app/services/answer_service.py)、
+[重处理](../backend/app/services/document_ingestion.py)、
+[路由](../frontend/src/routes/index.tsx)、
+[启动页](../frontend/src/components/desktop/LauncherPanel.tsx)。
 
 ### 2.3 INTERNAL-ONLY 与其他非正式表面
 
@@ -99,39 +74,51 @@ Tauri 2 / React 本地前端配合 Python FastAPI；Desktop 启动本地 uvicorn
 
 依据：[实际 API 注册](../backend/app/api/router.py)、[正式前端路由](../frontend/src/routes/index.tsx)、[Launcher](../frontend/src/components/desktop/LauncherPanel.tsx)、[前端 API](../frontend/src/lib/api.ts)、[Goal/Objective](../backend/app/services/goal_objective_service.py)、[Evidence](../backend/app/services/evidence_interpretation_service.py)、[聚合](../backend/app/services/evidence_aggregation_service.py)、[Policy](../backend/app/services/deterministic_policy_service.py)、[Session](../backend/app/services/action_session_service.py)。内部服务的技术合同保留在相应既有文档，不能因此列为用户已交付。
 
-## 3. CURRENT INTEGRATED 与 CURRENT VALIDATED
 
-正式入口在代码中连接了资料上传/列表、学习地图、学习工作台、薄弱点/复习和设置，见上述路由和 API 引用。这里的 integrated 是静态调用关系，不声明已经在本次正式包中实际走通。
+## 3. 已有证据及其适用范围
 
-本轮没有应用 CURRENT VALIDATED 新结论。此前 E1/E2 以及内部 slices 的历史测试记录只说明当时对应候选的验证背景；不能套用到 dirty main、N1–N3 或新的 alpha 合同。Phase 0 PASS 是审计/合同通过；Phase 1 文档检查通过也不是产品验收。
+以下是从既有 PR 核对的记录，本轮未独立重跑，也未取得所有原始运行日志：
 
-## 4. UNVERIFIED CANDIDATE：N1–N3
-
-2026-10-09 原 main 的 24 个已修改文件和 `backend/tests/no_key_fixtures.py` 未跟踪文件均保留，不猜测操作者，不计 main 已修复。
-
-| 候选范围 | 差异方向（静态审计） | 状态 |
+| 来源 | 已记录证据 | 不能据此宣称 |
 | --- | --- | --- |
-| `text_chunker.py` / `learning_unit_service.py` | 标题偏移、分块边界、完整片段与来源、规则要点/难点处理 | 未提交、未验证；是否保留待同批固定样本及开源对照 |
-| `question_service.py` / `answer_service.py` / `storage/history.py` / `api/documents.py` | 有来源开放回忆、评分适用与弃判、generation provenance、失败代码 | 未提交、未验证；不等于完整内容阅读、自评保存或历史 UI 已完成 |
-| 18 个已修改测试文件及未跟踪辅助文件 | 更新无 Key、评分、历史、复习与 Evidence 的回归期望/样例 | 文件存在不证明通过；本轮 NOT_RUN |
+| [PR #55](https://github.com/RedpoQ/zhifan-learning/pull/55) | 最终提示合同修复报告 83 项 focused 测试；此前 Prompt 的真实 DeepSeek 四格式批次 11/12 候选准入，PDF 空白不一致引用被拒绝 | 最终 Prompt 的新一轮真实 Provider 已验收，或 12 题逐题人工语义质量通过 |
+| [PR #67](https://github.com/RedpoQ/zhifan-learning/pull/67) | 候选 `911107bf00ccd475c03b0c5926dbc6b15f19e2bf`：前端 329、后端 1270 等历史检查及 Linux 浏览器记录 | 当前主分支已重新执行全套，或真实 AI 与完整 Windows 发布 gate 通过 |
+| [PR #68](https://github.com/RedpoQ/zhifan-learning/pull/68) | Windows 候选 `88885f0fee98e20a17f48855e7127e242d2f6650`：Sprint 3A 原生验收 33 PASS，覆盖焦点/窄屏修复、剩余验收项、冒烟及退出释放端口 | 四格式 AI/no-Key 全业务、旧库迁移或 v0.2-alpha 整体发布通过 |
+| [草稿 PR #69](https://github.com/RedpoQ/zhifan-learning/pull/69) | 未合并候选 `82e05a0a980f7fba661346a9f7003175180c5383`：后端身份校验，报告 Linux Rust 19 项测试及 Tauri 构建通过；版本仅作诊断 | main 已包含修复，或 Windows 原生验收已收口；本轮未重跑 |
 
-阶段 2 之前形成稳定候选身份：base SHA、完整 diff/内容哈希、未跟踪文件完整内容/哈希及环境。验证在隔离副本和测试数据上进行，不覆盖原工作区、不破坏真实学习数据；候选变化后旧结果失效。禁止直接在 dirty main 暂存、提交、清理或推送。独立 Review 与用户批准后才决定提交/PR/合并。
+3B/3C/3D 实施报告及 v0.2 并行审查报告保留各自原始基线和 NOT_RUN 的历史含义。
+报告中的“未提交”“旧开放题关键词评分”“图片文字地址遗漏”等结论需对照本基线，
+不能不经复核作为仍未修复的当前事实。不能把历史报告原文改造成伪造的新验收记录。
 
-## 5. PLANNED 与当前缺口
+## 4. 当前缺口与待验证风险
 
-P0 的完整产品定义与验收只在 [PRD.md](PRD.md) 维护：可靠解析与来源、完整阅读、正确 LU 组织、无 Key 开放回忆、自主核对保存、可信 AI 任务/参考反馈、可靠评价边界、最低历史访问及准确状态。
+| 观察 | 证据 / 边界 | 计划 |
+| --- | --- | --- |
+| 静态资源路径未校验目录归属 | [main.py](../backend/app/main.py) 中 SPA fallback 直接拼接路径；请求级风险尚未复现 | A03 |
+| 主线服务健康探测只判断成功状态 | [Tauri](../frontend/src-tauri/src/lib.rs)；PR #69 已有未合并身份校验候选，版本仅作诊断，Windows 验收待收口 | A04 / Issue #11，复用现有候选 |
+| 上传同步解析阻塞异步处理；全量读取后限制大小 | [documents.py](../backend/app/api/documents.py)；未进行慢资料耗时测量 | A05 |
+| 最低一致性备份/恢复路径缺口 | SQLite 与原文件/revision sidecar 必须共同恢复；[Issue #12](https://github.com/RedpoQ/zhifan-learning/issues/12) | A06 |
+| 历史列表规模成本 | [list_history](../backend/app/services/recall_service.py) 全量列表逐项读取详情；未做性能测试 | B01 |
+| 启动体验仍暴露服务管理 | [LauncherPanel](../frontend/src/components/desktop/LauncherPanel.tsx) | A10 |
+| 完整真实 AI 与 Windows 候选证据待收口 | 第 3 节的部分通过不能补齐 PRD 全部条件 | A08/A09 |
 
-当前静态审计的主要缺口是：DOCX/chunk 结构和章节保真；技术标识符与摘要截断；规则模板不能保证可信任务；关键词评分误判风险；完整正文和全部历史的正式访问；用户自评保存；生成路径与失败状态的产品表达；真实 AI 固定 12 任务核验及 Windows E2E。固定样本资产和 Provider/Model 仍待补齐，无任何上述 P0 全面验收 PASS 结论。
+PDF/PPTX 的页级定位、复杂版面、提取顺序等已知边界仍须准确展示并按固定样本验证。
+结构合法、SourceRef 存在、测试数量或一次演示不能证明语义正确或学习有效。
 
-P1 与 DEFER 按 PRD 冻结；完整 Learning Loop 用户集成、知识同步、通用 AI 自动评分、全面 OCR、高级算法和 4B2 明确延期，不阻塞 alpha。开源方案仅待对照，未安装、集成或选定 Parser。
+## 5. 历史候选与未来范围
 
-## 6. 发布与历史边界
+2026-10-09 的 N1–N3 未提交实验及当时工作区状态只属于旧审计背景；本轮没有访问、
+清理或验证用户其他机器上的工作区。不能把旧的“24+1 文件”当作当前环境事实。
+主线已选择性发展相关能力，不整体移植旧候选；未来要采用旧实验时重新冻结身份并比较。
 
-保留历史事实：E1/E2 已在早期 main 集成，E2 历史 merge 为 `3314bf5bce16f588b3a0b900e08470dddd219d98`；`v0.1-alpha` 历史发布提交记录为 `3fa32feea454bccb35825fefdb299617dc760d9a`。这些身份不构成本次公开资产检查或 alpha 验收。
+DSH Agent、交互式理解、断点续学、困惑标记、对比辨析、渐进提示、错例修复及日期复习
+均为后续候选，不声明已有产品集成。完整 Goal/Policy、Formal Verification、同步、
+全面 OCR、高级算法和 4B2 继续延期。既有多个资料独立保存不等于跨资料知识融合。
 
-开发 Agent 治理是开发工具背景，不是用户学习功能。多份资料可独立保存，但现有学习链仍绑定资料/单元，不等于跨资料项目或自动知识融合。没有正式知识图谱、通用 Wiki 编辑器、向量数据库必需路径或复杂 FSRS 能力；旧文档中的未来方向不计 current。
+README 的 `v0.1-alpha` / `v0.1-alpha.2` 是现有发布/维护口径；本轮未核验公开资产，
+不改版本号或发布说明，不把新需求登记当作 v0.2-alpha 已发布。
 
-## 7. Source of Truth
+## 6. Source of Truth
 
 | 内容 | 权威来源 |
 | --- | --- |

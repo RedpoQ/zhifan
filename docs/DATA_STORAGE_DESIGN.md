@@ -1,5 +1,11 @@
 # 本地数据存储设计 / v0.1-alpha
 
+> 本文主体是 v0.1-alpha 历史设计，不是当前完整 schema 或迁移规范。
+> 2026-10-22 对照 `main@a827a59` 修正重处理历史保留规则。
+> 当前事实见 [CURRENT_PRODUCT_SCOPE.md](CURRENT_PRODUCT_SCOPE.md)，实际持久化以
+> [schema.sql](../backend/app/storage/schema.sql)、[database.py](../backend/app/storage/database.py)
+> 和 [history.py](../backend/app/storage/history.py) 为准；下方旧目录/字段示例不可直接用于当前迁移。
+
 ## 1. 目标
 
 v0.1-alpha 的本地数据存储服务于以下场景：
@@ -235,8 +241,14 @@ CREATE TABLE wrong_questions (
 - `created_at / started_at / action_completed_at`
 
 唯一性由 `UNIQUE(weakness_item_id)` 保证。初始化通过 `CREATE TABLE/INDEX IF NOT EXISTS`
-幂等升级旧 SQLite；资料重新解析时必须先删除 ReviewTask，再删除 WeaknessItem、AnswerAttempt、
-Question 和 LearningUnit，避免外键阻断。
+幂等升级旧 SQLite。当前资料重处理只替换当前 Pages/Chunks/FTS 并建立新 revision；
+必须保留旧 LearningUnit、Question、AnswerAttempt、WeaknessItem、ReviewTask、
+ReviewValidationAttempt、冻结 Instrument Snapshot 及追加自评的历史关系。
+不得通过删除学习历史绕过外键约束，也不得用当前资料或新规则改写旧回答/评价。
+实现见 [replace_document_content](../backend/app/services/document_ingestion.py)。
+旧任务是否可执行由各自 revision / frozen-source 合同决定，不等于保留后全部仍可普通训练。
+当前 ReviewTask 还支持 `validated`；手动来源绑定复习允许无 WeaknessItem，不能把上方
+旧字段/状态列表当完整当前合同。升级和重处理须在隔离数据上验证历史可访问及快照不变。
 
 ReviewTask 展示 WeaknessItem 当前的遗漏点、错误原因和出处，因此 `source_attempt_id` 也必须与
 WeaknessItem 的 `attempt_id` 保持同一证据版本。同一题再次答错时，两者在写 AnswerAttempt 的事务中
