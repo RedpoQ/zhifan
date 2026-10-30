@@ -1,5 +1,8 @@
 """Exercise decoded URL paths through the ASGI routes with a real static root."""
 
+import asyncio
+
+import httpx
 import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
@@ -47,9 +50,24 @@ def test_invalid_urls_never_serve_root_external_content(path, static_site):
 
 def test_double_encoded_path_is_not_decoded_again(static_site):
     _, create_client = static_site
-    response = create_client().get("/%252e%252e%252foutside.txt")
+    application = create_client().app
+
+    async def once_decoded_app(scope, receive, send):
+        # TestClient double-decodes this URL. ASGI servers supply a path decoded
+        # once, where the remaining percent escapes are literal filename text.
+        assert scope["path"] == "/%2e%2e%2foutside.txt"
+        assert scope["raw_path"] == b"/%252e%252e%252foutside.txt"
+        await application(scope, receive, send)
+
+    async def run():
+        transport = httpx.ASGITransport(app=once_decoded_app)
+        async with httpx.AsyncClient(transport=transport, base_url="http://test") as client:
+            return await client.get("/%252e%252e%252foutside.txt")
+
+    response = asyncio.run(run())
     assert response.status_code == 200
     assert response.text == "bundled SPA"
+    assert "PRIVATE_SENTINEL" not in response.text
 
 
 def test_normal_resources_spa_and_api_routes(static_site):

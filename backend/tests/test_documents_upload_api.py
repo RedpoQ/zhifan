@@ -317,6 +317,83 @@ def test_slow_parse_does_not_block_health_request(monkeypatch):
     asyncio.run(run())
 
 
+def test_concurrent_pdf_uploads_parse_and_persist_distinct_content(monkeypatch):
+    import fitz
+
+    # Build fixtures on the main thread before concurrent requests begin.
+    payloads = []
+    for index in range(3):
+        with fitz.open() as pdf:
+            pdf.set_metadata({"title": f"Concurrent PDF {index}"})
+            for page_number in range(1, 3):
+                page = pdf.new_page()
+                page.insert_text((72, 72), f"Document {index} page {page_number} unique evidence.")
+            payloads.append(pdf.tobytes())
+
+    # Unsupported native thread use need not crash on every small fixture.
+    # Enforce the main-thread contract deterministically in this process; a
+    # spawned parser imports its own unpatched PyMuPDF and extracts real text.
+    real_open = fitz.open
+
+    def main_thread_only_open(*args, **kwargs):
+        assert threading.current_thread() is threading.main_thread(), (
+            "PyMuPDF must not run in an ASGI request worker thread"
+        )
+        return real_open(*args, **kwargs)
+
+    monkeypatch.setattr(fitz, "open", main_thread_only_open)
+
+    # Synchronize entry only; parsing and ingestion use the real implementation.
+    # This prevents a fast machine from accidentally testing sequential uploads.
+    barrier = threading.Barrier(len(payloads), timeout=10)
+    real_get_parser = document_processor.get_parser
+
+    def concurrent_parser(path):
+        parser = real_get_parser(path)
+
+        def parse(file_path):
+            barrier.wait()
+            return parser(file_path)
+
+        return parse
+
+    monkeypatch.setattr(document_processor, "get_parser", concurrent_parser)
+    database.init_database(database.get_default_database_path())
+
+    async def run():
+        transport = httpx.ASGITransport(app=app)
+        async with httpx.AsyncClient(transport=transport, base_url="http://test") as async_client:
+            return await asyncio.wait_for(asyncio.gather(*(
+                async_client.post("/api/documents/upload", files={
+                    "file": (f"concurrent-{index}.pdf", payload, "application/pdf"),
+                })
+                for index, payload in enumerate(payloads)
+            )), timeout=30)
+
+    responses = asyncio.run(run())
+    document_ids = []
+    with database.get_connection(database.get_default_database_path()) as connection:
+        for index, response in enumerate(responses):
+            assert response.status_code == 200, response.text
+            body = response.json()
+            document_ids.append(body["documentId"])
+            assert body["status"] == "ready"
+            assert body["title"] == f"Concurrent PDF {index}"
+            assert body["fileName"] == f"concurrent-{index}.pdf"
+            assert body["pageCount"] == 2
+            assert body["chunkCount"] > 0
+            pages = connection.execute(
+                "SELECT page_number, text FROM pages WHERE document_id = ? ORDER BY page_number",
+                (body["documentId"],),
+            ).fetchall()
+            assert [(row["page_number"], row["text"]) for row in pages] == [
+                (number, f"Document {index} page {number} unique evidence.")
+                for number in range(1, 3)
+            ]
+    assert len(set(document_ids)) == len(payloads)
+    assert not list(documents._get_tmp_dir().iterdir())
+
+
 # ---------------------------------------------------------------------------
 # Markdown upload tests
 # ---------------------------------------------------------------------------
@@ -722,3 +799,126 @@ def test_upload_docx_end_to_end() -> None:
     assert learning_units_body["generated"] >= 1
     assert learning_units_body["units"][0]["title"].startswith("学习单元 01")
     assert "总体复习策略" in learning_units_body["units"][0]["title"]
+
+
+@pytest.mark.parametrize("suffix", [".pdf", ".md", ".docx", ".pptx"])
+@pytest.mark.parametrize("cancel_request", [False, True])
+def test_slow_real_upload_keeps_reads_available_and_finishes_cleanly(
+    suffix, cancel_request, monkeypatch,
+):
+    import time
+
+    if suffix == ".pdf":
+        import fitz
+
+        with fitz.open() as pdf:
+            page = pdf.new_page()
+            page.insert_text((72, 72), "Cancellation boundary evidence.")
+            payload = pdf.tobytes()
+        expected_text = "Cancellation boundary evidence."
+    elif suffix == ".md":
+        payload = _md_bytes()
+        expected_text = "这是正文内容。"
+    elif suffix == ".docx":
+        payload = _docx_bytes()
+        expected_text = "先梳理章节"
+    else:
+        payload = _make_pptx_bytes()
+        expected_text = _PPTX_SLIDE_TITLE
+
+    seed = client.post(
+        "/api/documents/upload",
+        files={"file": ("existing.md", b"# Existing\n\nKeep readable.")},
+    )
+    assert seed.status_code == 200, seed.text
+    seed_id = seed.json()["documentId"]
+    entered, release, finished = threading.Event(), threading.Event(), threading.Event()
+    real_process = document_processor.process_document
+    results = []
+
+    def slow_process(*args, **kwargs):
+        entered.set()
+        try:
+            assert release.wait(10), "upload was not released"
+            result = real_process(*args, **kwargs)
+            results.append(result)
+            return result
+        finally:
+            finished.set()
+
+    monkeypatch.setattr(document_processor, "process_document", slow_process)
+
+    async def run():
+        transport = httpx.ASGITransport(app=app)
+        async with httpx.AsyncClient(transport=transport, base_url="http://test") as session:
+            upload = asyncio.create_task(session.post(
+                "/api/documents/upload", files={"file": ("slow" + suffix, payload)},
+            ))
+            try:
+                assert await asyncio.to_thread(entered.wait, 3)
+                assert not upload.done()
+                health, detail, listing = await asyncio.wait_for(asyncio.gather(
+                    session.get("/health"),
+                    session.get(f"/api/documents/{seed_id}"),
+                    session.get("/api/documents"),
+                ), timeout=3)
+                assert health.status_code == detail.status_code == listing.status_code == 200
+                assert detail.json()["id"] == seed_id
+                assert listing.json()["total"] == 1
+                assert not upload.done()
+                if cancel_request:
+                    upload.cancel()
+                    with pytest.raises(asyncio.CancelledError):
+                        await upload
+            finally:
+                release.set()
+                if not cancel_request or not upload.cancelled():
+                    response = await asyncio.wait_for(upload, timeout=15)
+                    assert response.status_code == 200, response.text
+                # Cancelling an awaiting client does not stop a synchronous worker.
+                # Wait for its real ingestion and route cleanup before inspecting data.
+                assert await asyncio.to_thread(finished.wait, 15)
+                deadline = time.monotonic() + 3
+                while list(documents._get_tmp_dir().iterdir()) and time.monotonic() < deadline:
+                    await asyncio.sleep(0.01)
+
+    asyncio.run(run())
+    assert len(results) == 1
+    result = results[0]
+    assert result.status == "ready", result.error_message
+    assert result.chunk_count > 0
+    assert not list(documents._get_tmp_dir().iterdir())
+    with database.get_connection(database.get_default_database_path()) as connection:
+        rows = connection.execute("SELECT id, status, file_path FROM documents").fetchall()
+        assert len(rows) == 2
+        assert all(row["status"] == "ready" and Path(row["file_path"]).exists() for row in rows)
+        chunks = connection.execute(
+            "SELECT content FROM chunks WHERE document_id = ?", (result.document_id,),
+        ).fetchall()
+        assert expected_text in " ".join(row["content"] for row in chunks)
+    assert client.get(f"/api/documents/{seed_id}").status_code == 200
+
+
+@pytest.mark.parametrize("declared_length", [None, "1", "999999999"])
+def test_http_upload_limit_uses_actual_bytes_not_content_length(declared_length, monkeypatch):
+    monkeypatch.setattr(documents, "MAX_FILE_SIZE", 128)
+    called = []
+    monkeypatch.setattr(document_processor, "process_document", lambda *a, **k: called.append(a))
+
+    async def run():
+        transport = httpx.ASGITransport(app=app)
+        async with httpx.AsyncClient(transport=transport, base_url="http://test") as session:
+            request = session.build_request(
+                "POST", "/api/documents/upload", files={"file": ("large.md", b"x" * 4096)},
+            )
+            if declared_length is None:
+                del request.headers["content-length"]
+            else:
+                request.headers["content-length"] = declared_length
+            return await session.send(request)
+
+    response = asyncio.run(run())
+    assert response.status_code == 413, response.text
+    assert response.json()["detail"]["code"] == "FILE_TOO_LARGE"
+    assert not called
+    assert not list(documents._get_tmp_dir().iterdir())

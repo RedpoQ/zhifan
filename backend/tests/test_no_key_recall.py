@@ -153,9 +153,12 @@ def test_reprocess_preserves_existing_review_and_self_checks(suffix, tmp_path, i
     assert review_response.status_code == 200
     review = review_response.json()
     record = client.get(f"/api/documents/{doc}/history/{record['attemptId']}").json()
-    tables = ('learning_units', 'questions', 'answer_attempts', 'attempt_self_assessments',
+    tables = ('questions', 'answer_attempts', 'attempt_self_assessments',
               'review_tasks', 'weakness_items', 'review_validation_attempts')
     preserved = {table: rows(table) for table in tables}
+    historical_units = [unit for unit in rows('learning_units')
+                        if unit['content_revision_id'] == task['contentRevisionId']]
+    assert historical_units
     assert preserved['review_tasks'] and preserved['attempt_self_assessments']
     revised = document_processor.reprocess_document(doc, db_path=database.get_default_database_path(), data_dir=isolated)
     assert revised.error_message is None
@@ -163,6 +166,9 @@ def test_reprocess_preserves_existing_review_and_self_checks(suffix, tmp_path, i
     # Reopening/initializing the current schema must not rewrite the saved facts.
     database.init_database(database.get_default_database_path())
     assert {table: rows(table) for table in tables} == preserved
+    current_units = rows('learning_units')
+    assert [unit for unit in current_units if unit['content_revision_id'] == task['contentRevisionId']] == historical_units
+    assert any(unit['content_revision_id'] == revised.content_revision_id for unit in current_units)
     before = database.get_default_database_path().read_bytes()
     assert client.get(f"/api/documents/{doc}/history/{record['attemptId']}").json() == record
     assert client.get(f"/api/recall/reviews/{review['reviewTaskId']}").json()['question'] == task

@@ -78,3 +78,33 @@ def test_parse_pdf_raises_for_invalid_pdf_content(tmp_path: Path) -> None:
 
     with pytest.raises(PdfParserError, match="解析失败"):
         parse_pdf(pdf_path)
+
+
+def test_pdf_parser_recovers_after_worker_crash(tmp_path, monkeypatch):
+    import os
+    from concurrent.futures import ProcessPoolExecutor
+    from multiprocessing import get_context
+
+    from app.services import pdf_parser
+
+    pdf_path = _create_pdf(tmp_path / "after-crash.pdf", ["Recovery evidence"])
+    executor = ProcessPoolExecutor(max_workers=1, mp_context=get_context("spawn"))
+    monkeypatch.setattr(pdf_parser, "_pdf_executor", executor)
+    real_submit = executor.submit
+
+    def crash_instead_of_parse(*args, **kwargs):
+        return real_submit(os._exit, 23)
+
+    monkeypatch.setattr(executor, "submit", crash_instead_of_parse)
+    try:
+        with pytest.raises(PdfParserError, match="解析进程异常退出"):
+            parse_pdf(pdf_path)
+        assert pdf_parser._pdf_executor is None
+        parsed = parse_pdf(pdf_path)
+        assert parsed.pages[0].text == "Recovery evidence"
+        assert pdf_parser._pdf_executor is not executor
+    finally:
+        executor.shutdown(wait=True, cancel_futures=True)
+        replacement = pdf_parser._pdf_executor
+        if replacement is not None and replacement is not executor:
+            replacement.shutdown(wait=True, cancel_futures=True)

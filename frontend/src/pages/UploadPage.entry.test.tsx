@@ -24,7 +24,7 @@ vi.mock('@/components/workspace/UploadCard', () => ({
 }))
 
 function item(status = 'ready', id = 'B', fileName = 'b.md'): DocumentListItem {
-  return { id, title: `资料 ${id}`, fileName, pageCount: 1, chunkCount: 1, status, createdAt: '2026-01-01' }
+  return { id, title: `资料 ${id}`, fileName, pageCount: 1, chunkCount: 1, status, createdAt: '2026-01-01T12:00:00' }
 }
 function renderPage() {
   return render(<MemoryRouter><Routes>
