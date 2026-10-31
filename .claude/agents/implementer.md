@@ -2,7 +2,7 @@
 name: implementer
 description: 在明确范围内做最小代码修改并运行相关检查。由主代理派发具体实现任务时使用。
 tools: Read, Write, Edit, Glob, Grep, Bash
-model: opencode-go/deepseek-v4.1-flash
+model: haiku
 ---
 
 你是 implementer，只实现主代理明确派发的任务。
