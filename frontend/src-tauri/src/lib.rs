@@ -275,16 +275,66 @@ fn is_port_listening(port: u16) -> bool {
     TcpStream::connect_timeout(&addr, Duration::from_millis(250)).is_ok()
 }
 
+fn health_request_error(is_timeout: bool, detail: &str) -> String {
+    if is_timeout {
+        format!("health request timed out: {}", detail)
+    } else {
+        format!("health request failed: {}", detail)
+    }
+}
+
+fn validate_backend_health_response(
+    status: reqwest::StatusCode,
+    body_text: &str,
+) -> Result<bool, String> {
+    if !status.is_success() {
+        return Err(format!("health endpoint returned HTTP {}", status));
+    }
+
+    let body: serde_json::Value = serde_json::from_str(body_text)
+        .map_err(|err| format!("health endpoint returned invalid JSON: {}", err))?;
+    let identity_status = body
+        .get("status")
+        .and_then(serde_json::Value::as_str)
+        .ok_or_else(|| "health JSON is missing string field 'status'".to_string())?;
+    let service = body
+        .get("service")
+        .and_then(serde_json::Value::as_str)
+        .ok_or_else(|| "health JSON is missing string field 'service'".to_string())?;
+
+    if identity_status != "ok" {
+        return Err(format!(
+            "health endpoint reported status '{}' instead of 'ok'",
+            identity_status
+        ));
+    }
+    if service != "zhifan-backend" {
+        return Err(format!(
+            "health endpoint identified service '{}' instead of 'zhifan-backend'",
+            service
+        ));
+    }
+
+    // Version is informational: no validated cross-version compatibility
+    // policy exists, so it does not override an explicit service identity.
+    Ok(true)
+}
+
 fn probe_backend_health_url(url: &str) -> Result<bool, String> {
     let client = reqwest::blocking::Client::builder()
         .connect_timeout(Duration::from_millis(HEALTH_CHECK_TIMEOUT_MS))
         .timeout(Duration::from_millis(HEALTH_CHECK_TIMEOUT_MS))
         .build()
         .map_err(|err| err.to_string())?;
-    match client.get(url).send() {
-        Ok(response) => Ok(response.status().is_success()),
-        Err(err) => Err(err.to_string()),
-    }
+    let response = client
+        .get(url)
+        .send()
+        .map_err(|err| health_request_error(err.is_timeout(), &err.to_string()))?;
+    let status = response.status();
+    let body_text = response
+        .text()
+        .map_err(|err| health_request_error(err.is_timeout(), &err.to_string()))?;
+    validate_backend_health_response(status, &body_text)
 }
 
 fn probe_backend_health(port: u16) -> Result<bool, String> {
@@ -734,6 +784,31 @@ fn start_backend_internal(state: &SharedBackendState) -> Result<String, String> 
         .lifecycle
         .clone();
     let _operation = lifecycle.lock().map_err(|err| err.to_string())?;
+    start_backend_internal_with(
+        state,
+        probe_backend_health,
+        is_port_listening,
+        |state, port| {
+            let child = spawn_backend(state, port)?;
+            let child_id = child.id();
+            let mut locked = state.lock().map_err(|err| err.to_string())?;
+            locked.child = Some(child);
+            Ok(child_id)
+        },
+    )
+}
+
+fn start_backend_internal_with<P, L, S>(
+    state: &SharedBackendState,
+    probe: P,
+    port_is_listening: L,
+    spawn: S,
+) -> Result<String, String>
+where
+    P: FnOnce(u16) -> Result<bool, String>,
+    L: FnOnce(u16) -> bool,
+    S: FnOnce(&SharedBackendState, u16) -> Result<u32, String>,
+{
     sync_child_state(state);
 
     let port = {
@@ -750,7 +825,7 @@ fn start_backend_internal(state: &SharedBackendState) -> Result<String, String> 
     };
 
     let run_start = || -> Result<String, String> {
-        match probe_backend_health(port) {
+        match probe(port) {
             Ok(true) => {
                 push_log(
                     state,
@@ -759,7 +834,7 @@ fn start_backend_internal(state: &SharedBackendState) -> Result<String, String> 
                 return Ok(format!("Backend already running on port {}", port));
             }
             Ok(false) => {
-                if is_port_listening(port) {
+                if port_is_listening(port) {
                     let message = format!("端口 {} 被其他进程占用或服务异常", port);
                     {
                         let mut locked = state.lock().unwrap();
@@ -774,7 +849,7 @@ fn start_backend_internal(state: &SharedBackendState) -> Result<String, String> 
                 }
             }
             Err(err) => {
-                if is_port_listening(port) {
+                if port_is_listening(port) {
                     let message = format!("端口 {} 被其他进程占用或服务异常", port);
                     {
                         let mut locked = state.lock().unwrap();
@@ -787,10 +862,8 @@ fn start_backend_internal(state: &SharedBackendState) -> Result<String, String> 
             }
         }
 
-        let child = spawn_backend(state, port)?;
-        let child_id = child.id();
+        let child_id = spawn(state, port)?;
         let mut locked = state.lock().map_err(|err| err.to_string())?;
-        locked.child = Some(child);
         clear_last_error(&mut locked);
         push_log_locked(
             &mut locked,
@@ -1145,6 +1218,84 @@ pub fn run() {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::net::{TcpListener, TcpStream};
+    use std::sync::atomic::{AtomicBool, Ordering};
+    use std::thread::JoinHandle;
+
+    struct LoopbackHttpFixture {
+        port: u16,
+        shutdown: Arc<AtomicBool>,
+        worker: Option<JoinHandle<()>>,
+    }
+
+    impl LoopbackHttpFixture {
+        fn start(response: &'static [u8], response_delay: Duration) -> Self {
+            let listener = (3100..3200)
+                .find_map(|port| TcpListener::bind(("127.0.0.1", port)).ok())
+                .expect("could not bind a free loopback port in the assigned 31xx range");
+            let port = listener.local_addr().unwrap().port();
+            listener.set_nonblocking(true).unwrap();
+
+            let shutdown = Arc::new(AtomicBool::new(false));
+            let worker_shutdown = shutdown.clone();
+            let worker = std::thread::spawn(move || {
+                while !worker_shutdown.load(Ordering::Acquire) {
+                    match listener.accept() {
+                        Ok((mut stream, _)) => {
+                            let _ = stream.set_read_timeout(Some(Duration::from_millis(250)));
+                            let mut request = [0; 1024];
+                            let _ = stream.read(&mut request);
+                            if !response_delay.is_zero() {
+                                std::thread::sleep(response_delay);
+                            }
+                            let _ = stream.write_all(response);
+                        }
+                        Err(err) if err.kind() == std::io::ErrorKind::WouldBlock => {
+                            std::thread::sleep(Duration::from_millis(10));
+                        }
+                        Err(_) => break,
+                    }
+                }
+            });
+
+            Self {
+                port,
+                shutdown,
+                worker: Some(worker),
+            }
+        }
+    }
+
+    impl Drop for LoopbackHttpFixture {
+        fn drop(&mut self) {
+            self.shutdown.store(true, Ordering::Release);
+            // Wake a worker waiting in nonblocking accept so join is prompt.
+            let addr = SocketAddr::from(([127, 0, 0, 1], self.port));
+            let _ = TcpStream::connect_timeout(&addr, Duration::from_millis(100));
+            if let Some(worker) = self.worker.take() {
+                worker
+                    .join()
+                    .expect("loopback HTTP fixture worker panicked");
+            }
+        }
+    }
+
+    fn test_backend_state(port: u16) -> SharedBackendState {
+        Arc::new(Mutex::new(BackendState {
+            lifecycle: Arc::new(Mutex::new(())),
+            child: None,
+            port,
+            logs: VecDeque::new(),
+            last_command: None,
+            last_cwd: None,
+            last_error: None,
+            last_health_error: None,
+            last_exit_code: None,
+            start_in_progress: false,
+            #[cfg(target_os = "windows")]
+            job: RawHandle(std::ptr::null_mut()),
+        }))
+    }
 
     fn lifecycle_test_state() -> SharedBackendState {
         let state = Arc::new(Mutex::new(BackendState {
@@ -1673,44 +1824,132 @@ if __name__ == '__main__':
     }
 
     #[test]
-    fn backend_health_probe_times_out_when_port_accepts_but_never_responds() {
-        use std::net::TcpListener;
-        use std::time::Instant;
+    fn backend_health_probe_reports_timeout_error() {
+        let message = health_request_error(true, "deadline elapsed");
+        assert!(message.contains("timed out"));
+        assert!(message.contains("deadline elapsed"));
+    }
 
-        // Bind a TCP listener that accepts connections but never sends a response.
-        let listener = TcpListener::bind("127.0.0.1:0").expect("failed to bind ephemeral port");
-        let port = listener.local_addr().unwrap().port();
-
-        // Accept in a background thread so the TCP handshake completes but no
-        // HTTP response is ever written.
-        let handle = std::thread::spawn(move || {
-            let (_stream, _addr) = listener.accept().expect("failed to accept");
-            // Hold the connection open for a while, simulating a hung server.
-            std::thread::sleep(Duration::from_secs(10));
-        });
-
-        let url = format!("http://127.0.0.1:{}/health", port);
-        let start = Instant::now();
-        let result = probe_backend_health_url(&url);
-        let elapsed = start.elapsed();
-
-        // The probe must not block forever. It should fail within a reasonable
-        // time bound (HEALTH_CHECK_TIMEOUT_MS + some margin).
-        assert!(
-            elapsed < Duration::from_secs(3),
-            "probe_backend_health_url took {:?}, expected < 3s",
-            elapsed
-        );
-        // The result should be an error (timeout) rather than a success.
-        assert!(
-            result.is_err(),
-            "expected Err from hung server, got {:?}",
-            result
+    #[test]
+    fn backend_health_probe_times_out_on_delayed_loopback_http_response() {
+        let fixture = LoopbackHttpFixture::start(
+            b"HTTP/1.1 200 OK\r\nContent-Length: 42\r\nConnection: close\r\n\r\n{\"status\":\"ok\",\"service\":\"zhifan-backend\"}",
+            Duration::from_millis(2100),
         );
 
-        // Cleanup: drop the background thread (it will end when the sleep finishes
-        // or the test process exits).
-        drop(handle);
+        let error = probe_backend_health(fixture.port).unwrap_err();
+        assert!(
+            error.contains("timed out"),
+            "unexpected health error: {error}"
+        );
+    }
+
+    #[test]
+    fn backend_health_probe_accepts_zhifan_identity_without_version_gate() {
+        for body in [
+            r#"{"status":"ok","service":"zhifan-backend","version":"unknown"}"#,
+            r#"{"status":"ok","service":"zhifan-backend"}"#,
+        ] {
+            assert_eq!(
+                validate_backend_health_response(reqwest::StatusCode::OK, body),
+                Ok(true),
+                "version metadata must not gate explicit backend identity: {body}"
+            );
+        }
+    }
+
+    #[test]
+    fn backend_health_probe_rejects_wrong_or_missing_service() {
+        for body in [
+            r#"{"status":"ok","service":"other-service"}"#,
+            r#"{"status":"ok"}"#,
+        ] {
+            let result = validate_backend_health_response(reqwest::StatusCode::OK, body);
+            assert!(
+                result.is_err(),
+                "unexpectedly accepted response: {:?}",
+                result
+            );
+        }
+    }
+
+    #[test]
+    fn backend_health_probe_rejects_wrong_status_and_malformed_json() {
+        assert!(validate_backend_health_response(
+            reqwest::StatusCode::OK,
+            r#"{"status":"starting","service":"zhifan-backend"}"#,
+        )
+        .is_err());
+
+        assert!(validate_backend_health_response(reqwest::StatusCode::OK, "not-json",).is_err());
+    }
+
+    #[test]
+    fn backend_health_probe_rejects_non_success_http_status() {
+        let error = validate_backend_health_response(
+            reqwest::StatusCode::SERVICE_UNAVAILABLE,
+            r#"{"status":"ok","service":"zhifan-backend"}"#,
+        )
+        .unwrap_err();
+        assert!(error.contains("503"));
+    }
+
+    #[test]
+    fn backend_health_probe_reports_network_error() {
+        assert!(probe_backend_health_url("http://127.0.0.1:0/health").is_err());
+    }
+
+    #[test]
+    fn occupied_port_with_unknown_service_fails_without_spawning() {
+        let fixture = LoopbackHttpFixture::start(
+            b"HTTP/1.1 200 OK\r\nContent-Length: 43\r\nConnection: close\r\n\r\n{\"status\":\"ok\",\"service\":\"unknown-service\"}",
+            Duration::ZERO,
+        );
+        let state = test_backend_state(fixture.port);
+        let result = start_backend_internal(&state);
+        assert!(result.is_err());
+        let locked = state.lock().unwrap();
+        assert!(
+            locked.child.is_none(),
+            "unknown service must not spawn a backend"
+        );
+        assert!(locked
+            .last_error
+            .as_deref()
+            .unwrap_or_default()
+            .contains("占用"));
+        drop(locked);
+
+        assert!(
+            is_port_listening(fixture.port),
+            "unknown service listener was killed"
+        );
+        assert!(probe_backend_health(fixture.port).is_err());
+    }
+
+    #[test]
+    fn normal_startup_spawns_when_port_is_free() {
+        let state = test_backend_state(3118);
+        let result = start_backend_internal_with(
+            &state,
+            |_| Err("connection refused".to_string()),
+            |_| false,
+            |_, _| Ok(0),
+        );
+        assert!(result.unwrap().contains("starting"));
+        assert!(state.lock().unwrap().child.is_none());
+    }
+
+    #[test]
+    fn normal_startup_reuses_a_valid_existing_backend() {
+        let fixture = LoopbackHttpFixture::start(
+            b"HTTP/1.1 200 OK\r\nContent-Length: 42\r\nConnection: close\r\n\r\n{\"status\":\"ok\",\"service\":\"zhifan-backend\"}",
+            Duration::ZERO,
+        );
+        let state = test_backend_state(fixture.port);
+        let result = start_backend_internal(&state);
+        assert!(result.unwrap().contains("already running"));
+        assert!(state.lock().unwrap().child.is_none());
     }
 
     #[test]
