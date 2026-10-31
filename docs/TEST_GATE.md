@@ -12,10 +12,30 @@ This is the canonical validation contract. Apply every row that matches the chan
 | Shared backend behavior, persistence, migrations/upgrades, core learning semantics/state transitions, shared API contracts, or multiple backend areas | Full backend suite through the canonical interpreter, including regression coverage for affected persisted-data integrity, API behavior, and source traceability. |
 | Frontend behavior, tests, application configuration, or dependency metadata | Frontend tests, lint, and build below. |
 | Rust/Tauri code or configuration | Rust tests below and checks covering the changed desktop behavior. |
-| Desktop startup, packaging, or desktop release behavior/metadata | Rust tests, Tauri build below, and startup/package validation on the affected platform. Check process handling and independence from an unintended development server. |
+| Desktop startup, packaging, or desktop release behavior/metadata | Rust tests, Tauri build below, and startup/package validation on the affected platform. Check process handling and independence from an unintended development server. On Windows, `scripts/desktop-acceptance/run-e2e.ps1` is the reference harness — see [Desktop acceptance](#desktop-acceptance-windows). |
 | Cross-frontend/backend contracts, persisted-state semantics, or a complete learning flow | Applicable backend and frontend gates, plus integration/regression checks covering the changed flow and both sides of the contract. |
 | Dependency manifests or lockfiles | Manifest/lockfile agreement where a lockfile exists, affected component gates, and the clean/reproducible setup path when practical. Dependency setup is separate from validation. |
 | Release metadata or a release candidate for user testing/distribution | Full release gate below. |
+
+## Desktop acceptance (Windows)
+
+`scripts/desktop-acceptance/` holds the reference harness for the desktop-startup row above. It drives the real `zhifan-desktop.exe` and a real WebView2 instance; nothing in the desktop path is stubbed.
+
+```bash
+pwsh -NoProfile -File scripts/desktop-acceptance/run-e2e.ps1 > .logs/win-e2e.log 2>&1
+```
+
+Four scenarios: a foreign listener on 8010 must be refused without spawning, a healthy `zhifan-backend` must be reused, a free port must produce a real spawn with cleanup on exit, and a CDP-driven pass over the real WebView2 must render the app with no console errors. The exit code is the number of failed checks. Outputs go to `.logs/`, which is git-ignored; back up the previous run before re-running.
+
+Scope limits: it exercises the debug build's `devUrl` path, **not** a packaged `frontendDist` build, and it needs an already-built executable. Only one run at a time — 8010/5173/3199 are fixed ports. Invoke the `desktop-acceptance` skill for preconditions, result reading, and the known pitfalls.
+
+Rust checks on Windows: the default `x86_64-pc-windows-gnu` toolchain fails to link this crate (`ld.exe: error: export ordinal too large`). Run the Rust gate with the installed MSVC toolchain instead:
+
+```bash
+rustup run stable-x86_64-pc-windows-msvc cargo test
+```
+
+Verified on this repository: `24 passed; 0 failed; finished in 2.11s`. `cargo test` does not rebuild `target/debug/zhifan-desktop.exe`, so an existing acceptance binary stays valid across a test run.
 
 ## Canonical backend interpreter
 
