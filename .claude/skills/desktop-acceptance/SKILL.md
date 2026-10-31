@@ -28,8 +28,12 @@ description: 用真实 zhifan-desktop.exe + 真实 WebView2 对桌面端做端�
 
 | 工作 | 在哪跑 | 原因 |
 |---|---|---|
-| 写代码、后端 pytest、前端 test/lint/build、Rust cargo test | Linux 可以 | 避开 Windows 的 MinGW 链接失败、GBK 编码与 MSYS 路径转译 |
+| 写代码、后端 pytest、前端 test/lint/build | Linux 可以 | 避开 Windows 的 MinGW 链接失败、GBK 编码与 MSYS 路径转译 |
+| `cargo test` | **两边都要** | 测试集不相交，见下 |
+| Windows exe 构建 | **只能 Windows + MSVC** | 默认 GNU 工具链链接失败 |
 | **桌面端验收** | **只能 Windows** | WebView2、Job Object、`Get-CimInstance` 进程树、8010/5173/3199 绑定都依赖 Windows |
+
+Rust 改动两边都要跑：Linux 上编译不到 `cfg(windows)` 的测试（`windows_supervisor_*`、Job Object 相关），Windows 上又覆盖不到 Linux 分支。所以「Linux 过了」不等于 Rust 改动安全。
 
 关键约束：debug 构建加载 `devUrl`，vite 从**本机工作树**取文件。所以在 Linux 上改完前端、推送之后，Windows 这边必须先 `git pull` 再验收，否则验的是旧代码。报告里要同时写明两边的 `git rev-parse HEAD`。
 
