@@ -60,6 +60,7 @@ export function LauncherPanel({ onOpenApp, onOpenSettings, autoOpen }: LauncherP
   const isRefreshingRef = useRef(false)
   const isLoadingConfigRef = useRef(false)
   const isStartingRef = useRef(false)
+  const backendRunningRef = useRef(false)
 
   useEffect(() => {
     isMountedRef.current = true
@@ -75,6 +76,9 @@ export function LauncherPanel({ onOpenApp, onOpenSettings, autoOpen }: LauncherP
   }, [])
 
   const loadConfigStatus = useCallback(async (): Promise<ConfigStatus | null> => {
+    // The desktop window can appear before the backend starts listening, so
+    // skip the request entirely until getBackendStatus() reports running.
+    if (!backendRunningRef.current) return null
     if (isLoadingConfigRef.current) return null
     isLoadingConfigRef.current = true
     try {
@@ -101,6 +105,7 @@ export function LauncherPanel({ onOpenApp, onOpenSettings, autoOpen }: LauncherP
     try {
       const status = await getBackendStatus()
       if (!isMountedRef.current) return null
+      backendRunningRef.current = status.running
       setBackendStatus(status)
       setBackendLogs(status.recent_logs)
 
@@ -133,6 +138,9 @@ export function LauncherPanel({ onOpenApp, onOpenSettings, autoOpen }: LauncherP
       return status
     } catch (error) {
       if (!isMountedRef.current) return null
+      // Status read failed: no longer assume the backend is usable, so later polling does not
+      // send config requests to an unavailable backend.
+      backendRunningRef.current = false
       setService({
         status: 'error',
         title: '启动失败',
@@ -281,7 +289,7 @@ export function LauncherPanel({ onOpenApp, onOpenSettings, autoOpen }: LauncherP
     let cancelled = false
 
     async function init() {
-      const [, status] = await Promise.all([loadConfigStatus(), refreshStatus()])
+      const status = await refreshStatus()
       if (cancelled || !isMountedRef.current) {
         return
       }
@@ -319,6 +327,17 @@ export function LauncherPanel({ onOpenApp, onOpenSettings, autoOpen }: LauncherP
       window.clearInterval(timer)
     }
   }, [handleStart, loadConfigStatus, refreshStatus, tryAutoOpen])
+
+  // Load AI config as soon as the backend reports running, rather than waiting
+  // for the next 2 second polling tick.
+  useEffect(() => {
+    if (!backendStatus?.running) return
+    const timer = window.setTimeout(() => {
+      void loadConfigStatus()
+    }, 0)
+
+    return () => window.clearTimeout(timer)
+  }, [backendStatus?.running, loadConfigStatus])
 
   // Auto-open effect: only fires when autoOpen=true (via tryAutoOpen guard).
   // When user returned to launcher, this effect is a no-op.

@@ -36,6 +36,15 @@ bash scripts/backend-python.sh -m pytest [tests/<file>.py]
 
 Use only `backend/.venv`; do not fall back to system Python. In your own worktree you may set up `backend/.venv` as described in `backend/README.md` and run `npm ci` in `frontend/`; never add, upgrade, or remove dependencies. If the environment is still unusable, report `BLOCKED`.
 
+## Multi-agent workflow
+
+Role definitions live in `.claude/agents/`.
+
+- Implementation tasks go to `implementer`; test tasks go to `tester`.
+- Every implementation gets a read-only `reviewer` pass. Each finding carries `file:line` and a triggering condition; the reviewer never edits files.
+- Subagents do not commit, push, merge, or publish. The main agent collects the evidence and decides the next step.
+- Subagent reports are in Chinese and cite the commands actually run, with their real output.
+
 ## Rules
 
 - Report only validation that was actually run. Distinguish planned behavior from implemented fact.

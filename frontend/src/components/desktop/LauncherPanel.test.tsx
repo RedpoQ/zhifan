@@ -1,5 +1,5 @@
-import { fireEvent, render, screen, waitFor } from '@testing-library/react'
-import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import * as desktopApi from '@/lib/desktop-api'
 import { LauncherPanel } from './LauncherPanel'
@@ -58,6 +58,10 @@ beforeEach(() => {
   getBackendStatus.mockResolvedValue(backendStatus())
   getConfigStatus.mockResolvedValue(configStatus(false))
   startBackend.mockResolvedValue('Backend starting on port 8010')
+})
+
+afterEach(() => {
+  vi.useRealTimers()
 })
 
 describe('LauncherPanel', () => {
@@ -141,5 +145,158 @@ describe('LauncherPanel', () => {
       expect(screen.getAllByText('正在启动本地服务，请稍候。').length).toBeGreaterThan(0),
     )
     expect(startBackend).not.toHaveBeenCalled()
+  })
+
+  it('never requests AI config while the backend stays in the starting window', async () => {
+    vi.useFakeTimers()
+    getBackendStatus.mockResolvedValue(
+      backendStatus({
+        running: false,
+        healthy: false,
+        has_child: false,
+        controlled_by_desktop: false,
+        port_in_use: false,
+        status: 'starting',
+        message: '正在等待后端健康检查',
+      }),
+    )
+
+    render(<LauncherPanel onOpenApp={vi.fn()} onOpenSettings={vi.fn()} autoOpen />)
+
+    // Cover several 2s polling ticks (window show() leads backend spawn by ~1.8s).
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(6000)
+    })
+
+    expect(getConfigStatus).not.toHaveBeenCalled()
+    expect(startBackend).not.toHaveBeenCalled()
+    expect(screen.getAllByText('正在启动本地服务，请稍候。').length).toBeGreaterThan(0)
+  })
+
+  it('loads AI config once the backend transitions from starting to running', async () => {
+    vi.useFakeTimers()
+    getBackendStatus
+      .mockResolvedValueOnce(
+        backendStatus({
+          running: false,
+          healthy: false,
+          status: 'starting',
+          message: '正在等待后端健康检查',
+        }),
+      )
+      .mockResolvedValue(backendStatus())
+
+    render(<LauncherPanel onOpenApp={vi.fn()} onOpenSettings={vi.fn()} autoOpen={false} />)
+
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(0)
+    })
+    expect(screen.getAllByText('正在启动本地服务，请稍候。').length).toBeGreaterThan(0)
+    expect(screen.getAllByText('正在检查…').length).toBeGreaterThan(0)
+    expect(getConfigStatus).not.toHaveBeenCalled()
+
+    // Next polling tick flips the backend to running and should load config.
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(2000)
+    })
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(10)
+    })
+
+    expect(getConfigStatus).toHaveBeenCalled()
+    expect(screen.queryByText('正在检查…')).not.toBeInTheDocument()
+    expect(screen.getAllByText('AI 未配置').length).toBeGreaterThan(0)
+  })
+
+  it('still records a real AI config failure once the backend is running', async () => {
+    vi.useFakeTimers()
+    getBackendStatus.mockResolvedValue(backendStatus())
+    getConfigStatus.mockRejectedValue(new Error('config unavailable'))
+
+    render(<LauncherPanel onOpenApp={vi.fn()} onOpenSettings={vi.fn()} autoOpen={false} />)
+
+    // Resolve the initial status check, then run the effect that loads config.
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(0)
+    })
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(10)
+    })
+
+    expect(getConfigStatus).toHaveBeenCalled()
+    expect(screen.getAllByText('知返已就绪').length).toBeGreaterThan(0)
+
+    fireEvent.click(screen.getByText('高级诊断'))
+    expect(screen.getByText(/加载 AI 配置状态失败/)).toBeInTheDocument()
+  })
+
+  it('stops AI config requests after the backend status read fails', async () => {
+    vi.useFakeTimers()
+    getBackendStatus
+      .mockResolvedValueOnce(backendStatus())
+      .mockRejectedValue(new Error('invoke failed'))
+
+    render(<LauncherPanel onOpenApp={vi.fn()} onOpenSettings={vi.fn()} autoOpen={false} />)
+
+    // The initial running status should load AI config via the running effect.
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(0)
+    })
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(10)
+    })
+    expect(getConfigStatus).toHaveBeenCalled()
+
+    // One polling tick where the status read rejects: readiness resets to false.
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(2000)
+    })
+    expect(screen.getByRole('heading', { name: '启动失败' })).toBeInTheDocument()
+
+    // Further polling must not request config from the unusable backend.
+    // Clear first so the call racing inside the failing tick is not counted.
+    getConfigStatus.mockClear()
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(2000)
+    })
+    expect(getConfigStatus).not.toHaveBeenCalled()
+  })
+
+  it('starts a stopped backend from the launcher and loads AI config once running', async () => {
+    vi.useFakeTimers()
+    getBackendStatus
+      .mockResolvedValueOnce(
+        backendStatus({
+          running: false,
+          healthy: false,
+          has_child: false,
+          controlled_by_desktop: false,
+          port_in_use: false,
+          status: 'stopped',
+        }),
+      )
+      .mockResolvedValue(backendStatus())
+
+    render(<LauncherPanel onOpenApp={vi.fn()} onOpenSettings={vi.fn()} autoOpen={false} />)
+
+    // Let init() observe the stopped backend and enter handleStart().
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(0)
+    })
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(10)
+    })
+
+    // handleStart polls after 1s; the backend then reports running.
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(1000)
+    })
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(10)
+    })
+
+    expect(startBackend).toHaveBeenCalled()
+    expect(getConfigStatus).toHaveBeenCalled()
+    expect(screen.getAllByText('知返已就绪').length).toBeGreaterThan(0)
   })
 })
