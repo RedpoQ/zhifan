@@ -37,6 +37,10 @@ Rust 改动两边都要跑：Linux 上编译不到 `cfg(windows)` 的测试（`w
 
 关键约束：debug 构建加载 `devUrl`，vite 从**本机工作树**取文件。所以在 Linux 上改完前端、推送之后，Windows 这边必须先 `git pull` 再验收，否则验的是旧代码。报告里要同时写明两边的 `git rev-parse HEAD`。
 
+**换机器或跨版本拉取后，先 `npm ci`。** 依赖陈旧的表现是一批 import 解析失败（例如 `Failed to resolve import "@radix-ui/react-separator"`），看着像代码坏了，实际只是 `node_modules` 没跟上——在 omarchy 上就因为这一条多排查了一轮 9 个文件的失败。
+
+同一提交下的对照数据：`src/pages/ReadingPage.integration.test.tsx` 在 Linux 全过（341/341），在 Windows 失败。它用 `bash scripts/backend-python.sh` 找 `backend/.venv/bin/python`，而 Windows 的 venv 布局是 `Scripts/`。这类失败是环境问题，别当成代码缺陷。
+
 ## 跑法
 
 ```bash
