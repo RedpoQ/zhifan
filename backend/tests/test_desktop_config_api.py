@@ -930,3 +930,64 @@ def test_windows_upgrades_plaintext_file_backend_to_dpapi(monkeypatch: pytest.Mo
     upgraded = json.loads(secret_path.read_text(encoding="utf-8"))
     assert upgraded["backend"] == "dpapi-current-user"
     assert SECRET not in secret_path.read_text(encoding="utf-8")
+
+def test_secret_verification_failure_rolls_back(monkeypatch: pytest.MonkeyPatch) -> None:
+    _seed_saved_key()
+    real_save = desktop_config_service.secret_store.save_secret
+
+    def flaky(path, secret, target):
+        real_save(path, secret, target)
+        if secret == "replacement-key":
+            raise desktop_config_service.secret_store.SecretStoreError("verification failed")
+        return None
+
+    monkeypatch.setattr(desktop_config_service.secret_store, "save_secret", flaky)
+
+    with pytest.raises(desktop_config_service.secret_store.SecretStoreError):
+        client.put(
+            "/api/desktop/config",
+            json={
+                "llm": {
+                    "provider": "deepseek",
+                    "api_key": "replacement-key",
+                    "base_url": "https://a.example/v1",
+                    "model": "deepseek-chat",
+                }
+            },
+        )
+
+    assert desktop_config_service.load_config().llm.api_key == SECRET
+
+
+@pytest.mark.skipif(os.name != "nt", reason="DPAPI upgrade is Windows-only")
+def test_plaintext_migration_upgrades_matching_file_backend(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    desktop_config_service.CONFIG_DIR.mkdir()
+    desktop_config_service.CONFIG_FILE.write_text(
+        json.dumps(
+            {
+                "llm": {
+                    "api_key": SECRET,
+                    "base_url": "https://a.example/v1",
+                    "model": "deepseek-chat",
+                }
+            }
+        ),
+        encoding="utf-8",
+    )
+    secret_path = desktop_config_service._secret_file_path()
+    with monkeypatch.context() as scoped:
+        scoped.setattr(desktop_config_service.secret_store, "IS_WINDOWS", False)
+        desktop_config_service.secret_store.save_secret(
+            secret_path,
+            SECRET,
+            {"provider": "deepseek", "base_url": "https://a.example/v1"},
+        )
+    assert json.loads(secret_path.read_text(encoding="utf-8"))["backend"] == "file-0600"
+
+    loaded = desktop_config_service.load_config()
+
+    assert loaded.llm.api_key == SECRET
+    assert json.loads(secret_path.read_text(encoding="utf-8"))["backend"] == "dpapi-current-user"
+    assert SECRET not in secret_path.read_text(encoding="utf-8")

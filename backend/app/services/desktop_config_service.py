@@ -227,6 +227,15 @@ def _migrate_legacy_credential(config: DesktopConfig, target: dict[str, str]) ->
                 "Desktop credential migration failed; keeping the existing config: %s", exc
             )
             return legacy
+    if (
+        record is not None
+        and secret_store.IS_WINDOWS
+        and record.backend == secret_store.FILE_BACKEND
+    ):
+        try:
+            secret_store.save_secret(_secret_file_path(), legacy, target)
+        except secret_store.SecretStoreError as exc:
+            logger.warning("Desktop credential could not be upgraded: %s", exc)
     try:
         _write_config_file(config)
     except OSError as exc:
@@ -379,9 +388,13 @@ def save_config(config: DesktopConfig | DesktopConfigRequest, *, preserve_test_s
         explicit_clear = _explicitly_clears_key(config)
         if secret:
             previous = _read_record_for_rollback()
-            # Store and verify the credential before touching config.json.
-            secret_store.save_secret(_secret_file_path(), secret, _secret_target(normalized.llm))
             try:
+                # Store, verify, and only then rewrite config.json. Any failure,
+                # including a post-replace verification failure inside
+                # save_secret, restores the credential that was active before.
+                secret_store.save_secret(
+                    _secret_file_path(), secret, _secret_target(normalized.llm)
+                )
                 _write_config_file(normalized)
             except BaseException:
                 _restore_previous_secret(previous)
