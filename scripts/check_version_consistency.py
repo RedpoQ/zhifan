@@ -21,6 +21,7 @@ PACKAGE_LOCK = ROOT / "frontend" / "package-lock.json"
 CARGO_TOML = ROOT / "frontend" / "src-tauri" / "Cargo.toml"
 CARGO_LOCK = ROOT / "frontend" / "src-tauri" / "Cargo.lock"
 TAURI_CONFIG = ROOT / "frontend" / "src-tauri" / "tauri.conf.json"
+BACKEND_PYPROJECT = ROOT / "backend" / "pyproject.toml"
 VITE_CONFIG = ROOT / "frontend" / "vite.config.ts"
 FRONTEND_VERSION_MODULE = ROOT / "frontend" / "src" / "lib" / "version.ts"
 SIDEBAR = ROOT / "frontend" / "src" / "components" / "layout" / "Sidebar.tsx"
@@ -81,6 +82,19 @@ def cargo_manifest_version(path: Path) -> str | None:
         return None
     version_match = re.search(
         r'^version\s*=\s*"([^"]+)"\s*$', package_match.group(1), re.MULTILINE
+    )
+    return version_match.group(1) if version_match else None
+
+
+def project_manifest_version(path: Path) -> str | None:
+    source = read_source(path)
+    project_match = re.search(
+        r'^\[project\]\s*$([\s\S]*?)(?=^\[|\Z)', source, re.MULTILINE
+    )
+    if project_match is None:
+        return None
+    version_match = re.search(
+        r'^version\s*=\s*"([^"]+)"\s*$', project_match.group(1), re.MULTILINE
     )
     return version_match.group(1) if version_match else None
 
@@ -154,6 +168,12 @@ def check_version_mirrors(manifest: dict[str, object]) -> None:
         "frontend/src-tauri/tauri.conf.json version",
         expected,
         tauri_config.get("version"),
+    )
+
+    require_version(
+        "backend/pyproject.toml project version",
+        expected,
+        project_manifest_version(BACKEND_PYPROJECT),
     )
 
     require_source_tokens(

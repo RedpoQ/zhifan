@@ -31,7 +31,7 @@ python scripts/check_version_consistency.py
 ```
 
 It validates the root manifest and its SemVer machine version, the npm, Cargo,
-and Tauri mirrors, the Vite build-time injection, and removal of legacy UI
+Tauri, and backend Python package mirrors, the Vite build-time injection, and removal of legacy UI
 version labels. The frontend does not fetch `VERSION.json` at runtime; changing
 the version requires rebuilding the frontend. Lockfiles remain tool-generated
 mirrors and must not be edited as independent version sources.
