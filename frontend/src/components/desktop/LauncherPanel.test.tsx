@@ -2,7 +2,7 @@ import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import * as desktopApi from '@/lib/desktop-api'
-import { LauncherPanel } from './LauncherPanel'
+import { LauncherPanel, SLOW_THRESHOLD_MS, START_TIMEOUT_MS } from './LauncherPanel'
 
 vi.mock('@/lib/desktop-api', () => ({
   checkBackendHealth: vi.fn(),
@@ -102,7 +102,7 @@ describe('LauncherPanel', () => {
     expect(startBackend).not.toHaveBeenCalled()
   })
 
-  it('does not enter the app when backend startup fails and exposes retry diagnostics', async () => {
+  it('does not enter the app when backend startup fails and offers retry plus diagnostics', async () => {
     getBackendStatus.mockResolvedValue(
       backendStatus({
         running: false,
@@ -123,8 +123,22 @@ describe('LauncherPanel', () => {
 
     await waitFor(() => expect(screen.getByRole('heading', { name: '启动失败' })).toBeInTheDocument())
     expect(onOpenApp).not.toHaveBeenCalled()
-    expect(screen.getByRole('button', { name: '重试启动' })).toBeInTheDocument()
-    expect(screen.getAllByText('无法启动本地服务').length).toBeGreaterThan(0)
+    expect(
+      screen.getAllByText('知返的本地服务没有成功启动。请重试；如果仍然失败，可以查看诊断了解原因。')
+        .length,
+    ).toBeGreaterThan(0)
+    expect(screen.getByRole('button', { name: '重试' })).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: '查看诊断' })).toBeInTheDocument()
+    // 非 AI 原因的启动故障不以调整 AI 配置作为默认修复引导。
+    expect(screen.queryByRole('button', { name: /AI 配置/ })).not.toBeInTheDocument()
+    // 原始错误留在诊断层，普通文案不展示。
+    expect(screen.getByRole('status')).not.toHaveTextContent('spawn failed')
+    const diagnostics = screen.getByText('高级诊断').closest('details')
+    expect(diagnostics).not.toHaveAttribute('open')
+
+    fireEvent.click(screen.getByRole('button', { name: '查看诊断' }))
+    expect(diagnostics).toHaveAttribute('open')
+    expect(screen.getByText(/spawn failed/)).toBeInTheDocument()
   })
 
   it('does not issue a duplicate frontend start while Tauri reports backend starting', async () => {
@@ -142,7 +156,7 @@ describe('LauncherPanel', () => {
     )
 
     await waitFor(() =>
-      expect(screen.getAllByText('正在启动本地服务，请稍候。').length).toBeGreaterThan(0),
+      expect(screen.getAllByText('正在准备本地学习空间，请稍候。').length).toBeGreaterThan(0),
     )
     expect(startBackend).not.toHaveBeenCalled()
   })
@@ -170,7 +184,7 @@ describe('LauncherPanel', () => {
 
     expect(getConfigStatus).not.toHaveBeenCalled()
     expect(startBackend).not.toHaveBeenCalled()
-    expect(screen.getAllByText('正在启动本地服务，请稍候。').length).toBeGreaterThan(0)
+    expect(screen.getAllByText('正在准备本地学习空间，请稍候。').length).toBeGreaterThan(0)
   })
 
   it('loads AI config once the backend transitions from starting to running', async () => {
@@ -191,7 +205,7 @@ describe('LauncherPanel', () => {
     await act(async () => {
       await vi.advanceTimersByTimeAsync(0)
     })
-    expect(screen.getAllByText('正在启动本地服务，请稍候。').length).toBeGreaterThan(0)
+    expect(screen.getAllByText('正在准备本地学习空间，请稍候。').length).toBeGreaterThan(0)
     expect(screen.getAllByText('正在检查…').length).toBeGreaterThan(0)
     expect(getConfigStatus).not.toHaveBeenCalled()
 
@@ -287,9 +301,9 @@ describe('LauncherPanel', () => {
       await vi.advanceTimersByTimeAsync(10)
     })
 
-    // handleStart polls after 1s; the backend then reports running.
+    // The unified 2s poll observes the backend turning running.
     await act(async () => {
-      await vi.advanceTimersByTimeAsync(1000)
+      await vi.advanceTimersByTimeAsync(2000)
     })
     await act(async () => {
       await vi.advanceTimersByTimeAsync(10)
@@ -298,5 +312,181 @@ describe('LauncherPanel', () => {
     expect(startBackend).toHaveBeenCalled()
     expect(getConfigStatus).toHaveBeenCalled()
     expect(screen.getAllByText('知返已就绪').length).toBeGreaterThan(0)
+  })
+
+  it('opens with the app identity while the first status check is pending', () => {
+    getBackendStatus.mockReturnValue(new Promise(() => {}))
+
+    render(<LauncherPanel onOpenApp={vi.fn()} onOpenSettings={vi.fn()} autoOpen={false} />)
+
+    expect(screen.getByRole('heading', { name: '正在打开知返…' })).toBeInTheDocument()
+    expect(screen.getByRole('status')).toHaveTextContent('正在准备本地学习空间，请稍候。')
+    expect(screen.queryByText(/\d+\s*%/)).not.toBeInTheDocument()
+  })
+
+  it('switches to an honest slow hint only after the measured cold-start threshold', async () => {
+    vi.useFakeTimers()
+    getBackendStatus.mockResolvedValue(
+      backendStatus({
+        running: false,
+        healthy: false,
+        status: 'starting',
+        message: '正在等待后端健康检查',
+      }),
+    )
+
+    render(<LauncherPanel onOpenApp={vi.fn()} onOpenSettings={vi.fn()} autoOpen={false} />)
+
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(SLOW_THRESHOLD_MS - 1)
+    })
+    expect(screen.getByRole('heading', { name: '正在打开知返…' })).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: '查看诊断' })).not.toBeInTheDocument()
+
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(1)
+    })
+    expect(screen.getByRole('heading', { name: '仍在准备本地服务' })).toBeInTheDocument()
+    expect(screen.getByRole('status')).toHaveTextContent(/本地服务还在准备中/)
+    // 不显示虚假百分比。
+    expect(screen.queryByText(/\d+\s*%/)).not.toBeInTheDocument()
+
+    // 仍在准备时后续轮询不会把 slow 退回 preparing。
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(4000)
+    })
+    expect(screen.getByRole('heading', { name: '仍在准备本地服务' })).toBeInTheDocument()
+
+    fireEvent.click(screen.getByRole('button', { name: '查看诊断' }))
+    expect(screen.getByText('高级诊断').closest('details')).toHaveAttribute('open')
+  })
+
+  it('explains a port conflict instead of a generic startup failure', async () => {
+    getBackendStatus.mockResolvedValue(
+      backendStatus({
+        running: false,
+        healthy: false,
+        has_child: false,
+        port_in_use: true,
+        status: 'error',
+        message: '端口 8010 被其他进程占用或服务异常',
+        last_error: '端口 8010 被其他进程占用或服务异常',
+      }),
+    )
+
+    render(<LauncherPanel onOpenApp={vi.fn()} onOpenSettings={vi.fn()} autoOpen={false} />)
+
+    await waitFor(() => expect(screen.getByRole('heading', { name: '启动失败' })).toBeInTheDocument())
+    expect(screen.getByRole('status')).toHaveTextContent(/端口被其他程序占用/)
+  })
+
+  it('distinguishes a responding but incompatible service on the port', async () => {
+    getBackendStatus.mockResolvedValue(
+      backendStatus({
+        running: false,
+        healthy: false,
+        has_child: false,
+        port_in_use: true,
+        status: 'error',
+        message: '端口 8010 被其他进程占用或服务异常',
+        last_error: null,
+        last_health_error: 'http://127.0.0.1:8010/health returned non-success status',
+      }),
+    )
+
+    render(<LauncherPanel onOpenApp={vi.fn()} onOpenSettings={vi.fn()} autoOpen={false} />)
+
+    await waitFor(() => expect(screen.getByRole('heading', { name: '启动失败' })).toBeInTheDocument())
+    expect(screen.getByRole('status')).toHaveTextContent(/不是健康的知返本地服务/)
+  })
+
+  it('accepts a retry as soon as the timeout failure is shown even when probes are slow', async () => {
+    vi.useFakeTimers()
+    // Rust 的健康探测最多等待约 1.5s。让每次状态读取都耗这么久，旧实现里
+    // 「15 轮 ×（1s 等待 + 探测）」会把启动锁占过超时提示出现的时刻。
+    const stopped = backendStatus({
+      running: false,
+      healthy: false,
+      has_child: false,
+      controlled_by_desktop: false,
+      port_in_use: false,
+      status: 'stopped',
+    })
+    const starting = backendStatus({
+      running: false,
+      healthy: false,
+      status: 'starting',
+      message: '正在等待后端健康检查',
+    })
+    let probes = 0
+    getBackendStatus.mockImplementation(
+      () =>
+        new Promise((resolve) => {
+          setTimeout(() => resolve(probes++ === 0 ? stopped : starting), 1500)
+        }),
+    )
+
+    render(<LauncherPanel onOpenApp={vi.fn()} onOpenSettings={vi.fn()} autoOpen={false} />)
+
+    // 首次探测 1.5s 后才看到 stopped 并开始启动；超时从那时起算。
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(START_TIMEOUT_MS + 2000)
+    })
+    expect(screen.getByRole('heading', { name: '启动失败' })).toBeInTheDocument()
+
+    // 旧的启动任务此时已结束，重试应立即发起新的启动请求。
+    fireEvent.click(screen.getByRole('button', { name: '重试' }))
+    expect(startBackend).toHaveBeenCalledTimes(2)
+    expect(screen.getByRole('heading', { name: '正在打开知返…' })).toBeInTheDocument()
+
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(2000)
+    })
+  })
+
+  it('keeps the timeout failure visible until the user retries', async () => {
+    vi.useFakeTimers()
+    getBackendStatus
+      .mockResolvedValueOnce(
+        backendStatus({
+          running: false,
+          healthy: false,
+          has_child: false,
+          controlled_by_desktop: false,
+          port_in_use: false,
+          status: 'stopped',
+        }),
+      )
+      .mockResolvedValue(
+        backendStatus({
+          running: false,
+          healthy: false,
+          status: 'starting',
+          message: '正在等待后端健康检查',
+        }),
+      )
+
+    render(<LauncherPanel onOpenApp={vi.fn()} onOpenSettings={vi.fn()} autoOpen={false} />)
+
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(START_TIMEOUT_MS + 2000)
+    })
+
+    expect(screen.getByRole('heading', { name: '启动失败' })).toBeInTheDocument()
+    expect(screen.getByRole('status')).toHaveTextContent(/启动时间超过预期/)
+
+    // 轮询仍看到 starting，但已判超时，失败提示不应被冲掉。
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(4000)
+    })
+    expect(screen.getByRole('heading', { name: '启动失败' })).toBeInTheDocument()
+
+    fireEvent.click(screen.getByRole('button', { name: '重试' }))
+    expect(screen.getByRole('heading', { name: '正在打开知返…' })).toBeInTheDocument()
+    expect(startBackend).toHaveBeenCalledTimes(2)
+
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(1000)
+    })
   })
 })

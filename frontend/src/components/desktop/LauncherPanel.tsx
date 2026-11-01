@@ -11,12 +11,88 @@ import {
   type ConfigStatus,
 } from '@/lib/desktop-api'
 
-type ServiceStatus = 'stopped' | 'starting' | 'running' | 'error' | 'stopping'
+/**
+ * 用户可见的启动阶段。进程、端口、探测结果等实现细节只出现在「高级诊断」。
+ * stopped / stopping 不属于启动流程，只用于用户主动停止本地服务后的状态。
+ */
+type LauncherStatus = 'preparing' | 'slow' | 'ready' | 'failed' | 'stopped' | 'stopping'
+
+/** 启动失败的可执行原因；原始错误仍保留在诊断层。 */
+type LauncherFailureReason = 'port-conflict' | 'backend-unavailable' | 'incompatible-service'
 
 interface ServiceInfo {
-  status: ServiceStatus
+  status: LauncherStatus
   title: string
   message: string
+}
+
+/**
+ * 慢启动提示阈值。
+ *
+ * 依据：本机 Windows 上用新建的 backend/.venv（Python 3.12.0，FastAPI 0.162.0，
+ * uvicorn 0.54.0）冷启动（进程创建 → `GET /health` 返回成功）实测 3 次：
+ * 3.30s（venv 首次运行，含磁盘/杀毒扫描）/ 1.09s / 1.09s，未加 `--reload`。
+ * Tauri 窗口先于后端进程显示，首屏到就绪还会多出窗口显示与首轮轮询的约 1-2s。
+ * 取 8s（约为首次冷启动实测值的 2.4 倍）作为阈值：正常冷/热启动不会闪现 slow
+ * 提示，明显更慢时才如实告知用户仍在准备，不伪造进度。
+ */
+export const SLOW_THRESHOLD_MS = 8000
+/** 超过该时长仍未就绪则判为失败；约为首次冷启动实测值的 4.5 倍，避免误报。 */
+export const START_TIMEOUT_MS = 15000
+const POLL_INTERVAL_MS = 2000
+
+const PREPARING_INFO: ServiceInfo = {
+  status: 'preparing',
+  title: '正在打开知返…',
+  message: '正在准备本地学习空间，请稍候。',
+}
+
+const SLOW_INFO: ServiceInfo = {
+  status: 'slow',
+  title: '仍在准备本地服务',
+  message: '本地服务还在准备中，首次启动或系统繁忙时会久一些，请稍候。你可以查看诊断了解进度。',
+}
+
+const READY_INFO: ServiceInfo = {
+  status: 'ready',
+  title: '知返已就绪',
+  message: '本地服务已准备完成，可以进入基础模式；AI 是可选增强功能。',
+}
+
+const STOPPED_INFO: ServiceInfo = {
+  status: 'stopped',
+  title: '知返尚未启动',
+  message: '本地服务已停止。需要时可以重新启动。',
+}
+
+const START_TIMEOUT_MESSAGE = '本地服务启动时间超过预期。请重试；如果仍然失败，可以查看诊断了解原因。'
+
+const FAILURE_MESSAGES: Record<LauncherFailureReason, string> = {
+  'port-conflict': '本地服务的端口被其他程序占用，知返无法启动。关闭占用该端口的程序后重试。',
+  'backend-unavailable': '知返的本地服务没有成功启动。请重试；如果仍然失败，可以查看诊断了解原因。',
+  'incompatible-service': '该端口上已有服务在响应，但不是健康的知返本地服务。关闭它后再重试。',
+}
+
+function failureInfo(reason: LauncherFailureReason, message = FAILURE_MESSAGES[reason]): ServiceInfo {
+  return { status: 'failed', title: '启动失败', message }
+}
+
+/**
+ * 只依据后端状态合同里的字段归类失败原因，原始错误文本留给诊断层：
+ * - 健康探测收到响应但不是成功状态：端口上响应的不是健康的知返服务；
+ * - 错误信息表明端口被占用：端口冲突；
+ * - 其余（进程无法创建、已退出、状态读取失败、超时）：后端无法启动。
+ */
+function classifyFailure(status: BackendStatus | null): LauncherFailureReason {
+  if (!status) return 'backend-unavailable'
+  if (status.last_health_error && /returned non-success status/i.test(status.last_health_error)) {
+    return 'incompatible-service'
+  }
+  const errorText = [status.last_error, status.message].filter(Boolean).join(' ')
+  if (/already in use|10048|eaddrinuse/i.test(errorText) || /端口.*占用/.test(errorText)) {
+    return 'port-conflict'
+  }
+  return 'backend-unavailable'
 }
 
 interface LauncherPanelProps {
@@ -39,16 +115,8 @@ function getAiStateLabel(state: ConfigState | null) {
   return 'AI 未配置'
 }
 
-function hasBlockingBackendError(status: BackendStatus | null) {
-  return status?.status === 'error'
-}
-
 export function LauncherPanel({ onOpenApp, onOpenSettings, autoOpen }: LauncherPanelProps) {
-  const [service, setService] = useState<ServiceInfo>({
-    status: 'starting',
-    title: '知返正在准备',
-    message: '正在检查本地服务状态',
-  })
+  const [service, setService] = useState<ServiceInfo>(PREPARING_INFO)
   const [configStatus, setConfigStatus] = useState<ConfigStatus | null>(null)
   const [backendStatus, setBackendStatus] = useState<BackendStatus | null>(null)
   const [backendLogs, setBackendLogs] = useState<string[]>([])
@@ -61,9 +129,26 @@ export function LauncherPanel({ onOpenApp, onOpenSettings, autoOpen }: LauncherP
   const isLoadingConfigRef = useRef(false)
   const isStartingRef = useRef(false)
   const backendRunningRef = useRef(false)
+  // 本次启动（首屏自动启动或用户重试）的开始时间，用于 slow 阈值判断。
+  // 挂载后在 effect 中取当前时间，避免在渲染期间调用 Date.now()。
+  const preparingSinceRef = useRef(0)
+  // 是否已尝试过启动：区分「等待自动启动」与「用户主动停止」两种 stopped。
+  const hasAttemptedStartRef = useRef(false)
+  // 本次启动是否已判超时：超时后继续轮询到 starting 时不把失败提示冲掉。
+  const startTimedOutRef = useRef(false)
+  const diagnosticsRef = useRef<HTMLDetailsElement>(null)
+
+  const revealDiagnostics = useCallback(() => {
+    const details = diagnosticsRef.current
+    if (!details) return
+    details.open = true
+    details.scrollIntoView?.({ behavior: 'smooth', block: 'start' })
+  }, [])
 
   useEffect(() => {
     isMountedRef.current = true
+    // Must run before the slow-hint timer effect below, which reads this value.
+    preparingSinceRef.current = Date.now()
     return () => {
       isMountedRef.current = false
     }
@@ -74,6 +159,48 @@ export function LauncherPanel({ onOpenApp, onOpenSettings, autoOpen }: LauncherP
     const timestamp = new Date().toLocaleTimeString()
     setUiLogs((prev) => [`[${timestamp}] ${message}`, ...prev].slice(0, 20))
   }, [])
+
+  const showPreparingOrSlow = useCallback(() => {
+    if (!isMountedRef.current) return
+    const elapsed = Date.now() - preparingSinceRef.current
+    setService(elapsed >= SLOW_THRESHOLD_MS ? SLOW_INFO : PREPARING_INFO)
+  }, [])
+
+  // 后端仍在准备时，到点把 preparing 切换为 slow；只有准备中才计时。
+  useEffect(() => {
+    if (service.status !== 'preparing') return
+
+    const toSlow = () => {
+      setService((prev) => (prev.status === 'preparing' ? SLOW_INFO : prev))
+    }
+    const remaining = SLOW_THRESHOLD_MS - (Date.now() - preparingSinceRef.current)
+    if (remaining <= 0) {
+      toSlow()
+      return
+    }
+
+    const timer = window.setTimeout(toSlow, remaining)
+    return () => window.clearTimeout(timer)
+  }, [service.status])
+
+  // 超时兜底：无论后端由前端重试还是 Tauri 启动，长时间未就绪都转为可重试的失败，
+  // 避免 slow 提示无限停留、用户没有恢复入口。
+  useEffect(() => {
+    if (service.status !== 'preparing' && service.status !== 'slow') return
+
+    const failForTimeout = () => {
+      startTimedOutRef.current = true
+      setService(failureInfo('backend-unavailable', START_TIMEOUT_MESSAGE))
+    }
+    const remaining = START_TIMEOUT_MS - (Date.now() - preparingSinceRef.current)
+    if (remaining <= 0) {
+      failForTimeout()
+      return
+    }
+
+    const timer = window.setTimeout(failForTimeout, remaining)
+    return () => window.clearTimeout(timer)
+  }, [service.status])
 
   const loadConfigStatus = useCallback(async (): Promise<ConfigStatus | null> => {
     // The desktop window can appear before the backend starts listening, so
@@ -110,29 +237,20 @@ export function LauncherPanel({ onOpenApp, onOpenSettings, autoOpen }: LauncherP
       setBackendLogs(status.recent_logs)
 
       if (!status.running && status.status === 'error') {
-        setService({
-          status: 'error',
-          title: '启动失败',
-          message: status.message ?? '本地服务启动失败，请查看详情后重试。',
-        })
+        setService(failureInfo(classifyFailure(status)))
       } else if (status.running) {
-        setService({
-          status: 'running',
-          title: '知返已就绪',
-          message: '本地服务已准备完成，可以进入基础模式；AI 是可选增强功能。',
-        })
+        setService(READY_INFO)
       } else if (status.status === 'starting') {
-        setService({
-          status: 'starting',
-          title: '知返正在准备',
-          message: '正在启动本地服务，请稍候。',
-        })
+        // 已判超时就保持失败提示，直到用户重试或后端真的就绪。
+        if (!startTimedOutRef.current) {
+          showPreparingOrSlow()
+        }
+      } else if (status.status === 'stopped' && !hasAttemptedStartRef.current) {
+        // 首次打开时 Tauri 可能还没来得及拉起后端，仍按「正在打开」展示，
+        // 由 init() 负责发起启动，避免首屏闪出「尚未启动」。
+        showPreparingOrSlow()
       } else {
-        setService({
-          status: 'stopped',
-          title: '知返尚未启动',
-          message: '需要先启动本地服务后才能进入知返。',
-        })
+        setService(STOPPED_INFO)
       }
 
       return status
@@ -141,17 +259,15 @@ export function LauncherPanel({ onOpenApp, onOpenSettings, autoOpen }: LauncherP
       // Status read failed: no longer assume the backend is usable, so later polling does not
       // send config requests to an unavailable backend.
       backendRunningRef.current = false
-      setService({
-        status: 'error',
-        title: '启动失败',
-        message: error instanceof Error ? error.message : '无法读取本地服务状态',
-      })
-      appendUiLog('读取后端状态失败')
+      setService(failureInfo('backend-unavailable'))
+      appendUiLog(
+        `读取后端状态失败：${error instanceof Error ? error.message : '未知错误'}`,
+      )
       return null
     } finally {
       isRefreshingRef.current = false
     }
-  }, [appendUiLog])
+  }, [appendUiLog, showPreparingOrSlow])
 
   const tryAutoOpen = useCallback(
     async (status: BackendStatus | null) => {
@@ -179,51 +295,29 @@ export function LauncherPanel({ onOpenApp, onOpenSettings, autoOpen }: LauncherP
   const handleStart = useCallback(async () => {
     if (isStartingRef.current) return null
     isStartingRef.current = true
+    hasAttemptedStartRef.current = true
+    startTimedOutRef.current = false
+    preparingSinceRef.current = Date.now()
 
     if (isMountedRef.current) {
-      setService({
-        status: 'starting',
-        title: '知返正在准备',
-        message: '正在启动本地服务，请稍候。',
-      })
+      setService(PREPARING_INFO)
     }
     appendUiLog('正在启动本地服务')
 
     try {
       const result = await startBackend()
       appendUiLog(result)
-
-      for (let attempt = 0; attempt < 15; attempt += 1) {
-        await wait(1000)
-        if (!isMountedRef.current) return null
-        const status = await refreshStatus()
-        if (status?.running) {
-          appendUiLog('本地服务已就绪')
-          return status
-        }
-        if (status?.status === 'error') {
-          return status
-        }
-      }
-
-      if (isMountedRef.current) {
-        setService({
-          status: 'error',
-          title: '启动失败',
-          message: '本地服务启动超时，请查看高级诊断后重试。',
-        })
-      }
-      appendUiLog('本地服务启动超时')
-      return null
+      // 启动结果由统一的 2s 轮询跟进，slow / 超时 / 失败分别由上面的 effect 处理。
+      // 这里不再串行等待多轮探测：启动请求返回并完成一次状态读取后就释放 isStartingRef，
+      // 保证失败页出现时「重试」不会被旧的启动任务挡住。
+      return await refreshStatus()
     } catch (error) {
       if (isMountedRef.current) {
-        setService({
-          status: 'error',
-          title: '启动失败',
-          message: error instanceof Error ? error.message : '本地服务启动失败',
-        })
+        setService(failureInfo('backend-unavailable'))
       }
-      appendUiLog('启动本地服务失败')
+      appendUiLog(
+        `启动本地服务失败：${error instanceof Error ? error.message : '未知错误'}`,
+      )
       return null
     } finally {
       isStartingRef.current = false
@@ -231,6 +325,8 @@ export function LauncherPanel({ onOpenApp, onOpenSettings, autoOpen }: LauncherP
   }, [appendUiLog, refreshStatus])
 
   async function handleStop() {
+    // 用户主动停止后保持「已停止」，不要退回「正在打开」的等待态。
+    hasAttemptedStartRef.current = true
     if (isMountedRef.current) {
       setService({
         status: 'stopping',
@@ -246,15 +342,13 @@ export function LauncherPanel({ onOpenApp, onOpenSettings, autoOpen }: LauncherP
       autoOpenTriggeredRef.current = false
       autoStartTriggeredRef.current = false
       await refreshStatus()
-    } catch {
+    } catch (error) {
       if (isMountedRef.current) {
-        setService({
-          status: 'error',
-          title: '停止失败',
-          message: '停止本地服务失败，请查看高级诊断。',
-        })
+        setService(failureInfo('backend-unavailable', '停止本地服务失败，请查看诊断后重试。'))
       }
-      appendUiLog('停止本地服务失败')
+      appendUiLog(
+        `停止本地服务失败：${error instanceof Error ? error.message : '未知错误'}`,
+      )
     }
   }
 
@@ -262,22 +356,14 @@ export function LauncherPanel({ onOpenApp, onOpenSettings, autoOpen }: LauncherP
     const status = await refreshStatus()
     if (!isMountedRef.current) return
     if (!status?.running) {
-      setService({
-        status: 'error',
-        title: '启动失败',
-        message: status?.message ?? '本地服务尚未就绪，请先重试启动。',
-      })
+      setService(failureInfo(classifyFailure(status)))
       return
     }
 
     const healthy = await checkBackendHealth(status.port)
     if (!isMountedRef.current) return
     if (!healthy) {
-      setService({
-        status: 'error',
-        title: '启动失败',
-        message: '健康检查未通过，请查看高级诊断。',
-      })
+      setService(failureInfo('backend-unavailable', '本地服务未通过健康检查，请重试或查看诊断。'))
       return
     }
 
@@ -320,7 +406,7 @@ export function LauncherPanel({ onOpenApp, onOpenSettings, autoOpen }: LauncherP
     const timer = window.setInterval(() => {
       void refreshStatus()
       void loadConfigStatus()
-    }, 2000)
+    }, POLL_INTERVAL_MS)
 
     return () => {
       cancelled = true
@@ -355,16 +441,28 @@ export function LauncherPanel({ onOpenApp, onOpenSettings, autoOpen }: LauncherP
     () => [...uiLogs, ...backendLogs.filter((log) => !uiLogs.includes(log))].slice(0, 50),
     [backendLogs, uiLogs],
   )
-  const showBackendError = hasBlockingBackendError(backendStatus)
+
+  const retryStart = () => {
+    autoOpenTriggeredRef.current = false
+    autoStartTriggeredRef.current = true
+    void handleStart()
+  }
 
   return (
     <div className="space-y-6">
-      <section className="rounded-[32px] border border-[var(--border)] bg-white px-6 py-7 shadow-[0_18px_38px_rgba(17,24,39,0.05)] sm:px-8">
+      <section
+        aria-busy={service.status === 'preparing' || service.status === 'slow'}
+        className="rounded-[32px] border border-[var(--border)] bg-white px-6 py-7 shadow-[0_18px_38px_rgba(17,24,39,0.05)] sm:px-8"
+      >
         <div className="flex flex-wrap items-start justify-between gap-4">
           <div>
             <p className="text-sm font-medium text-[var(--primary-dark)]">知返桌面版</p>
             <h1 className="mt-2 text-[1.8rem] font-semibold text-[var(--ink)]">{service.title}</h1>
-            <p className="mt-3 max-w-2xl text-sm leading-7 text-[var(--secondary)]">
+            <p
+              role="status"
+              aria-live="polite"
+              className="mt-3 max-w-2xl text-sm leading-7 text-[var(--secondary)]"
+            >
               {service.message}
             </p>
           </div>
@@ -377,28 +475,32 @@ export function LauncherPanel({ onOpenApp, onOpenSettings, autoOpen }: LauncherP
         </div>
 
         <div className="mt-6 flex flex-wrap gap-3">
-          {showBackendError ? (
+          {service.status === 'failed' ? (
             <>
               <button
                 type="button"
-                onClick={() => {
-                  autoOpenTriggeredRef.current = false
-                  autoStartTriggeredRef.current = true
-                  void handleStart()
-                }}
+                onClick={retryStart}
                 className="rounded-2xl bg-[var(--primary)] px-6 py-3 text-sm font-medium text-white transition-all hover:bg-[var(--primary-dark)]"
               >
-                重试启动
+                重试
               </button>
               <button
                 type="button"
-                onClick={onOpenSettings}
+                onClick={revealDiagnostics}
                 className="rounded-2xl border border-[var(--border)] px-6 py-3 text-sm font-medium text-[var(--ink)] transition-all hover:border-[var(--primary)]"
               >
-                调整 AI 配置
+                查看诊断
               </button>
             </>
-          ) : service.status === 'running' ? (
+          ) : service.status === 'slow' ? (
+            <button
+              type="button"
+              onClick={revealDiagnostics}
+              className="rounded-2xl border border-[var(--border)] px-6 py-3 text-sm font-medium text-[var(--ink)] transition-all hover:border-[var(--primary)]"
+            >
+              查看诊断
+            </button>
+          ) : service.status === 'ready' ? (
             <>
               <button
                 type="button"
@@ -422,23 +524,19 @@ export function LauncherPanel({ onOpenApp, onOpenSettings, autoOpen }: LauncherP
                 停止本地服务
               </button>
             </>
-          ) : service.status === 'starting' || service.status === 'stopping' ? (
+          ) : service.status === 'preparing' || service.status === 'stopping' ? (
             <button
               type="button"
               disabled
               className="rounded-2xl bg-gray-200 px-6 py-3 text-sm font-medium text-gray-500"
             >
-              {service.status === 'starting' ? '正在准备中...' : '正在停止中...'}
+              {service.status === 'preparing' ? '正在准备中...' : '正在停止中...'}
             </button>
           ) : (
             <>
               <button
                 type="button"
-                onClick={() => {
-                  autoOpenTriggeredRef.current = false
-                  autoStartTriggeredRef.current = true
-                  void handleStart()
-                }}
+                onClick={retryStart}
                 className="rounded-2xl bg-[var(--primary)] px-6 py-3 text-sm font-medium text-white transition-all hover:bg-[var(--primary-dark)]"
               >
                 重试启动
@@ -480,7 +578,10 @@ export function LauncherPanel({ onOpenApp, onOpenSettings, autoOpen }: LauncherP
         </article>
       </section>
 
-      <details className="rounded-[28px] border border-[var(--border)] bg-white px-5 py-5 shadow-[0_14px_32px_rgba(17,24,39,0.04)]">
+      <details
+        ref={diagnosticsRef}
+        className="rounded-[28px] border border-[var(--border)] bg-white px-5 py-5 shadow-[0_14px_32px_rgba(17,24,39,0.04)]"
+      >
         <summary className="cursor-pointer list-none text-sm font-medium text-[var(--primary-dark)]">
           高级诊断
         </summary>
