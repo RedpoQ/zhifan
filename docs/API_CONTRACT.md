@@ -53,8 +53,10 @@ ReviewTask V1 只支持 `review_learning_unit`。状态只允许
 
 用途：
 
-- 重新读取 `documents.file_path` 指向的稳定原始文件
-- 只清理当前资料下旧 `chunks / learning_units / questions / answer_attempts / weakness_items / review_tasks`
+- 重新读取 `documents.file_path` 指向的稳定原始文件，并建立新的 content revision
+- 只替换当前资料的 `pages`、`chunks` 与 `chunks_fts`；`deletedCounts` 的 `pages` / `chunks` 为实际替换数量，其余保留类别固定为 0（兼容旧响应字段）
+- 保留旧 `learning_units / questions / answer_attempts / weakness_items / review_tasks / review_validation_attempts`、追加的自评记录及冻结 Instrument Snapshot；不静默改写旧回答或旧评价
+- 旧任务是否仍可执行由各自 revision / frozen-source 合同决定，不等于全部旧任务继续可训练
 - 重新生成 `chunks` 与 `learning_units`
 
 成功响应：
@@ -69,7 +71,16 @@ ReviewTask V1 只支持 `review_learning_unit`。状态只允许
     "学习单元 02 · 图像处理基础"
   ],
   "deletedCounts": {
+    "pages": 3,
     "chunks": 8,
+    "learningUnits": 0,
+    "questions": 0,
+    "answerAttempts": 0,
+    "weaknessItems": 0,
+    "reviewTasks": 0,
+    "reviewValidationAttempts": 0
+  },
+  "retainedCounts": {
     "learningUnits": 4,
     "questions": 4,
     "answerAttempts": 2,
@@ -77,6 +88,7 @@ ReviewTask V1 只支持 `review_learning_unit`。状态只允许
     "reviewTasks": 1,
     "reviewValidationAttempts": 1
   },
+  "contentRevisionId": "revision_xxx",
   "warning": null
 }
 ```
@@ -85,8 +97,12 @@ ReviewTask V1 只支持 `review_learning_unit`。状态只允许
 
 - `404 DOCUMENT_NOT_FOUND`
 - `409 SOURCE_FILE_MISSING`
+- `409 CONTENT_REVISION_SUPERSEDED`
 - `422 REPROCESS_FAILED`
 - `422 NO_CHUNKS`
+
+实现见 [replace_document_content](../backend/app/services/document_ingestion.py) 与
+[reprocess_document](../backend/app/services/document_processor.py)。
 
 ### `GET /api/version`
 
