@@ -26,7 +26,7 @@ from app.models.desktop_config import (
     ProviderInfo,
 )
 from app.services import secret_store
-from app.services.private_files import write_private_text
+from app.services.private_files import write_private_bytes, write_private_text
 
 
 logger = logging.getLogger(__name__)
@@ -245,21 +245,39 @@ def _migrate_legacy_credential(config: DesktopConfig, target: dict[str, str]) ->
     return legacy
 
 
-def _read_record_for_rollback() -> secret_store.StoredSecret | None:
+@dataclass(frozen=True)
+class _SecretFileSnapshot:
+    existed: bool
+    data: bytes | None
+
+
+def _snapshot_secret_file() -> _SecretFileSnapshot | None:
+    """Capture the raw credential file so a failed save can restore it.
+
+    Raw bytes are used deliberately: an unreadable credential may still be
+    recoverable later, so a failed replacement must not destroy it.
+    """
+
+    path = _secret_file_path()
     try:
-        return secret_store.load_record(_secret_file_path())
-    except secret_store.SecretStoreError as exc:
-        logger.warning("Desktop credential could not be read for rollback: %s", exc)
+        if not path.exists():
+            return _SecretFileSnapshot(existed=False, data=None)
+        return _SecretFileSnapshot(existed=True, data=path.read_bytes())
+    except OSError as exc:
+        logger.warning("Desktop credential could not be snapshotted for rollback: %s", exc)
         return None
 
 
-def _restore_previous_secret(record: secret_store.StoredSecret | None) -> None:
+def _restore_secret_snapshot(snapshot: _SecretFileSnapshot | None) -> None:
+    if snapshot is None:
+        return
+    path = _secret_file_path()
     try:
-        if record is None:
-            secret_store.delete_secret(_secret_file_path())
-        else:
-            secret_store.save_secret(_secret_file_path(), record.secret, record.target)
-    except secret_store.SecretStoreError as exc:
+        if not snapshot.existed:
+            secret_store.delete_secret(path)
+        elif snapshot.data is not None:
+            write_private_bytes(path, snapshot.data)
+    except (OSError, secret_store.SecretStoreError) as exc:
         logger.warning("Desktop credential rollback failed: %s", exc)
 
 
@@ -387,17 +405,17 @@ def save_config(config: DesktopConfig | DesktopConfigRequest, *, preserve_test_s
         secret = normalized.llm.api_key.strip()
         explicit_clear = _explicitly_clears_key(config)
         if secret:
-            previous = _read_record_for_rollback()
+            snapshot = _snapshot_secret_file()
             try:
                 # Store, verify, and only then rewrite config.json. Any failure,
                 # including a post-replace verification failure inside
-                # save_secret, restores the credential that was active before.
+                # save_secret, restores the raw credential file from before.
                 secret_store.save_secret(
                     _secret_file_path(), secret, _secret_target(normalized.llm)
                 )
                 _write_config_file(normalized)
             except BaseException:
-                _restore_previous_secret(previous)
+                _restore_secret_snapshot(snapshot)
                 raise
             _apply_runtime_env(normalized)
         else:

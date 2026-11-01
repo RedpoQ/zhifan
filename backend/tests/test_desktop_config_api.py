@@ -991,3 +991,37 @@ def test_plaintext_migration_upgrades_matching_file_backend(
     assert loaded.llm.api_key == SECRET
     assert json.loads(secret_path.read_text(encoding="utf-8"))["backend"] == "dpapi-current-user"
     assert SECRET not in secret_path.read_text(encoding="utf-8")
+
+def test_failed_replacement_keeps_unreadable_credential_file(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    desktop_config_service.CONFIG_DIR.mkdir()
+    desktop_config_service.CONFIG_FILE.write_text(
+        json.dumps({"llm": {"provider": "deepseek", "base_url": "https://a.example/v1"}}),
+        encoding="utf-8",
+    )
+    secret_path = desktop_config_service._secret_file_path()
+    unreadable = b"\xff\xfe-still-recoverable"
+    secret_path.write_bytes(unreadable)
+
+    def fail_before_write(path, secret, target):
+        raise desktop_config_service.secret_store.SecretStoreError("encryption failed")
+
+    monkeypatch.setattr(
+        desktop_config_service.secret_store, "save_secret", fail_before_write
+    )
+
+    with pytest.raises(desktop_config_service.secret_store.SecretStoreError):
+        client.put(
+            "/api/desktop/config",
+            json={
+                "llm": {
+                    "provider": "deepseek",
+                    "api_key": "new-key",
+                    "base_url": "https://a.example/v1",
+                    "model": "deepseek-chat",
+                }
+            },
+        )
+
+    assert secret_path.read_bytes() == unreadable
