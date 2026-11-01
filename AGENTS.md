@@ -45,6 +45,7 @@ The main agent implements and tests. One read-only `reviewer` subagent (`.claude
 - Treat the report as input, not fact: confirm or refute every blocking finding before acting on it.
 - The reviewer does not commit, push, merge, or publish.
 - Reports are in Chinese and cite the commands actually run, with their real output.
+- Skip the pass for a one- or two-line change, a wording fix, or a diff you have read line by line yourself — you still own the result.
 
 ## Rules
 
