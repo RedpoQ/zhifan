@@ -27,7 +27,7 @@ pwsh -NoProfile -File scripts/desktop-acceptance/run-e2e.ps1 > .logs/win-e2e.log
 
 Four scenarios: a foreign listener on 8010 must be refused without spawning, a healthy `zhifan-backend` must be reused, a free port must produce a real spawn with cleanup on exit, and a CDP-driven pass over the real WebView2 must render the app with no console errors. The exit code is the number of failed checks. Outputs go to `.logs/`, which is git-ignored; back up the previous run before re-running.
 
-Scope limits: it exercises the debug build's `devUrl` path, **not** a packaged `frontendDist` build, and it needs an already-built executable. Only one run at a time — 8010/5173/3199 are fixed ports. Invoke the `desktop-acceptance` skill for preconditions, result reading, and the known pitfalls.
+Scope limits: it exercises the debug build's `devUrl` path, **not** a packaged `frontendDist` build, and it needs an already-built executable. Only one run at a time — 8010/5173/3199 are fixed ports. The executable must be newer than `frontend/src-tauri/src/`; a stale binary lets every check pass against old code. Python and Node helpers are launched windowless, but the debug build is a console-subsystem binary, so launch it through the script rather than by hand.
 
 Rust checks on Windows: the default `x86_64-pc-windows-gnu` toolchain fails to link this crate (`ld.exe: error: export ordinal too large`). Run the Rust gate with the installed MSVC toolchain instead:
 
