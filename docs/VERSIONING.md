@@ -7,9 +7,14 @@ are not part of the code's version state.
 
 The current maintenance-line candidate is:
 
-- `version`: `0.1.2`
-- `displayVersion`: `v0.1-alpha.2`
+- `version`: `0.2.0-alpha.1`
+- `displayVersion`: `v0.2-alpha.1`
 - `channel`: `alpha`
+
+`version` is the SemVer machine version consumed by package managers and build
+tools; `displayVersion` is the product label used by the UI, `/health`, and
+artifact names. Neither is derived from the other; both are maintained
+explicitly in `VERSION.json`.
 
 The backend loads this manifest at runtime. A missing file, invalid JSON, or a
 missing required field is a startup error; the backend does not silently fall
@@ -26,7 +31,7 @@ python scripts/check_version_consistency.py
 ```
 
 It validates the root manifest and its SemVer machine version, the npm, Cargo,
-and Tauri mirrors, the Vite build-time injection, and removal of legacy UI
+Tauri, and backend Python package mirrors, the Vite build-time injection, and removal of legacy UI
 version labels. The frontend does not fetch `VERSION.json` at runtime; changing
 the version requires rebuilding the frontend. Lockfiles remain tool-generated
 mirrors and must not be edited as independent version sources.

@@ -115,8 +115,9 @@ DSH Agent、交互式理解、断点续学、困惑标记、对比辨析、渐�
 均为后续候选，不声明已有产品集成。完整 Goal/Policy、Formal Verification、同步、
 全面 OCR、高级算法和 4B2 继续延期。既有多个资料独立保存不等于跨资料知识融合。
 
-README 的 `v0.1-alpha` / `v0.1-alpha.2` 是现有发布/维护口径；本轮未核验公开资产，
-不改版本号或发布说明，不把新需求登记当作 v0.2-alpha 已发布。
+README 的公开可下载版本仍是 `v0.1-alpha`；源码维护候选已提升为 `v0.2-alpha.1`
+（SemVer `0.2.0-alpha.1`，待重新构建）。本轮未核验公开资产，不把版本提升当作
+v0.2-alpha 已发布。
 
 ## 6. Source of Truth
 

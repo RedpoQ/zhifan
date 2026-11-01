@@ -91,9 +91,9 @@ def test_packaging_repair_does_not_change_version_metadata() -> None:
 
     assert manifest == {
         "schemaVersion": 1,
-        "version": "0.1.2",
+        "version": "0.2.0-alpha.1",
         "channel": "alpha",
-        "displayVersion": "v0.1-alpha.2",
+        "displayVersion": "v0.2-alpha.1",
     }
     assert 'Join-Path $repoRoot "VERSION.json"' in _source()
 

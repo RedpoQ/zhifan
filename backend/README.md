@@ -379,7 +379,7 @@ answer = client.answer_with_context(question="什么是机器学习？", context
 {
   "status": "ok",
   "service": "zhifan-backend",
-  "version": "0.1-alpha"
+  "version": "v0.2-alpha.1"
 }
 ```
 
