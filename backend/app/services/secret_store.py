@@ -5,6 +5,10 @@ the current Windows logon and is stored outside the ordinary configuration
 file. Other platforms keep the credential in a separate 0600 file; that is
 filesystem permission protection, not encryption, and the docs say so.
 
+A stored credential carries the provider target it belongs to. The config
+service only uses it when that target still matches, so a failed or interrupted
+save cannot silently attach a new key to an old service address.
+
 No custom cryptography and no fixed key are used. Errors never include the
 secret or its ciphertext.
 """
@@ -16,6 +20,7 @@ import ctypes
 import ctypes.wintypes
 import json
 import os
+from dataclasses import dataclass
 from pathlib import Path
 
 from app.services.private_files import write_private_text
@@ -33,6 +38,13 @@ class SecretStoreError(RuntimeError):
     """Credential storage failure with a sanitized message."""
 
 
+@dataclass(frozen=True)
+class StoredSecret:
+    secret: str
+    target: dict[str, str]
+    backend: str
+
+
 class _DataBlob(ctypes.Structure):
     _fields_ = [
         ("cbData", ctypes.wintypes.DWORD),
@@ -40,55 +52,66 @@ class _DataBlob(ctypes.Structure):
     ]
 
 
-def load_secret(path: Path) -> str | None:
-    """Return the stored secret, or None when the store does not exist."""
+def load_record(path: Path) -> StoredSecret | None:
+    """Return the stored credential and its target, or None when absent."""
 
     _cleanup_stale_temp_files(path)
     if not path.exists():
         return None
     try:
         payload = json.loads(path.read_text(encoding="utf-8"))
-    except (OSError, json.JSONDecodeError) as exc:
+    except (OSError, UnicodeDecodeError, json.JSONDecodeError) as exc:
         raise SecretStoreError("credential file is unreadable") from exc
     if not isinstance(payload, dict) or payload.get("schemaVersion") != SCHEMA_VERSION:
         raise SecretStoreError("credential file has an unsupported format")
 
+    target = _normalize_target(payload.get("target"))
     backend = payload.get("backend")
     if backend == DPAPI_BACKEND:
         if not IS_WINDOWS:
             raise SecretStoreError("credential file requires Windows DPAPI")
-        return _dpapi_unprotect(payload.get("ciphertext"))
-    if backend == FILE_BACKEND:
+        secret = _dpapi_unprotect(payload.get("ciphertext"))
+    elif backend == FILE_BACKEND:
         secret = payload.get("secret")
         if not isinstance(secret, str) or not secret:
             raise SecretStoreError("credential file is malformed")
-        return secret
-    raise SecretStoreError("credential file has an unknown backend")
+    else:
+        raise SecretStoreError("credential file has an unknown backend")
+    return StoredSecret(secret=secret, target=target, backend=backend)
 
 
-def save_secret(path: Path, secret: str) -> None:
-    """Persist and verify one secret, replacing any previous credential."""
+def load_secret(path: Path) -> str | None:
+    record = load_record(path)
+    return None if record is None else record.secret
+
+
+def save_secret(path: Path, secret: str, target: dict[str, str]) -> None:
+    """Persist and verify one credential for an explicit provider target."""
 
     if not isinstance(secret, str) or not secret:
         raise SecretStoreError("refusing to store an empty credential")
+    normalized_target = _normalize_target(target)
     _cleanup_stale_temp_files(path)
     if IS_WINDOWS:
         payload = {
             "schemaVersion": SCHEMA_VERSION,
             "backend": DPAPI_BACKEND,
+            "target": normalized_target,
             "ciphertext": _dpapi_protect(secret),
         }
     else:
         payload = {
             "schemaVersion": SCHEMA_VERSION,
             "backend": FILE_BACKEND,
+            "target": normalized_target,
             "secret": secret,
         }
     try:
         write_private_text(path, json.dumps(payload, ensure_ascii=False, indent=2) + "\n")
     except OSError as exc:
         raise SecretStoreError("credential file could not be written") from exc
-    if load_secret(path) != secret:
+    stored = load_record(path)
+    if stored is None or stored.secret != secret or stored.target != normalized_target:
         raise SecretStoreError("stored credential could not be verified")
 
 
@@ -98,6 +121,21 @@ def delete_secret(path: Path) -> None:
         path.unlink(missing_ok=True)
     except OSError as exc:
         raise SecretStoreError("credential file could not be removed") from exc
+
+
+def _normalize_target(target: object) -> dict[str, str]:
+    if not isinstance(target, dict):
+        raise SecretStoreError("credential target is missing")
+    provider = target.get("provider")
+    base_url = target.get("base_url")
+    if (
+        not isinstance(provider, str)
+        or not provider
+        or not isinstance(base_url, str)
+        or not base_url
+    ):
+        raise SecretStoreError("credential target is malformed")
+    return {"provider": provider, "base_url": base_url}
 
 
 def _cleanup_stale_temp_files(path: Path) -> None:

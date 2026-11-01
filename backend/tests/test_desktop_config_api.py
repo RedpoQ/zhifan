@@ -652,10 +652,12 @@ def test_saved_key_lives_only_in_protected_secret_store() -> None:
 
     secret_path = desktop_config_service._secret_file_path()
     secret_text = secret_path.read_text(encoding="utf-8")
-    assert SECRET not in secret_text
     payload = json.loads(secret_text)
     if os.name == "nt":
+        assert SECRET not in secret_text
         assert payload["backend"] == desktop_config_service.secret_store.DPAPI_BACKEND
+    else:
+        assert payload["backend"] == desktop_config_service.secret_store.FILE_BACKEND
     assert desktop_config_service.load_config().llm.api_key == SECRET
 
 
@@ -708,16 +710,18 @@ def test_migration_failure_preserves_legacy_plaintext(monkeypatch, caplog) -> No
     assert SECRET not in caplog.text
 
 
-def test_interrupted_migration_prefers_stored_secret_and_rewrites_config() -> None:
+def test_interrupted_migration_recovers_and_rewrites_config() -> None:
     desktop_config_service.CONFIG_DIR.mkdir()
     desktop_config_service.secret_store.save_secret(
-        desktop_config_service._secret_file_path(), "new-store-key"
+        desktop_config_service._secret_file_path(),
+        "pending-key",
+        {"provider": "deepseek", "base_url": "https://a.example/v1"},
     )
     desktop_config_service.CONFIG_FILE.write_text(
         json.dumps(
             {
                 "llm": {
-                    "api_key": "old-plain-key",
+                    "api_key": "pending-key",
                     "base_url": "https://a.example/v1",
                     "model": "deepseek-chat",
                 }
@@ -728,8 +732,42 @@ def test_interrupted_migration_prefers_stored_secret_and_rewrites_config() -> No
 
     loaded = desktop_config_service.load_config()
 
-    assert loaded.llm.api_key == "new-store-key"
-    assert "old-plain-key" not in desktop_config_service.CONFIG_FILE.read_text(encoding="utf-8")
+    assert loaded.llm.api_key == "pending-key"
+    migrated = desktop_config_service.CONFIG_FILE.read_text(encoding="utf-8")
+    assert "pending-key" not in migrated
+    assert json.loads(migrated)["llm"]["api_key"] == ""
+
+
+def test_plaintext_config_replaces_differing_stored_secret() -> None:
+    desktop_config_service.CONFIG_DIR.mkdir()
+    desktop_config_service.secret_store.save_secret(
+        desktop_config_service._secret_file_path(),
+        "older-stored-key",
+        {"provider": "deepseek", "base_url": "https://a.example/v1"},
+    )
+    desktop_config_service.CONFIG_FILE.write_text(
+        json.dumps(
+            {
+                "llm": {
+                    "api_key": "newer-plaintext-key",
+                    "base_url": "https://a.example/v1",
+                    "model": "deepseek-chat",
+                }
+            }
+        ),
+        encoding="utf-8",
+    )
+
+    loaded = desktop_config_service.load_config()
+
+    assert loaded.llm.api_key == "newer-plaintext-key"
+    record = desktop_config_service.secret_store.load_record(
+        desktop_config_service._secret_file_path()
+    )
+    assert record is not None and record.secret == "newer-plaintext-key"
+    assert "newer-plaintext-key" not in desktop_config_service.CONFIG_FILE.read_text(
+        encoding="utf-8"
+    )
 
 
 def test_corrupt_secret_is_unconfigured_and_log_has_no_credential(caplog) -> None:
@@ -760,3 +798,135 @@ def test_clearing_key_removes_protected_secret_and_keeps_service() -> None:
     assert not desktop_config_service._secret_file_path().exists()
     assert "ZHIFAN_LLM_API_KEY" not in os.environ
     assert client.get("/api/desktop/config/status").json()["state"] == "unconfigured"
+
+def test_config_write_failure_rolls_back_credential() -> None:
+    _seed_saved_key()
+    secret_path = desktop_config_service._secret_file_path()
+
+    original_write = desktop_config_service._write_config_file
+
+    def fail_write(config):
+        raise OSError("disk full")
+
+    desktop_config_service._write_config_file = fail_write
+    try:
+        with pytest.raises(OSError):
+            client.put(
+                "/api/desktop/config",
+                json={
+                    "llm": {
+                        "provider": "mimo",
+                        "api_key": "replacement-key",
+                        "base_url": "https://b.example/v1",
+                        "model": "mimo-v2.5",
+                    }
+                },
+            )
+    finally:
+        desktop_config_service._write_config_file = original_write
+
+    loaded = desktop_config_service.load_config()
+    assert loaded.llm.provider == "deepseek"
+    assert loaded.llm.base_url == "https://a.example/v1"
+    assert loaded.llm.api_key == SECRET
+    record = desktop_config_service.secret_store.load_record(secret_path)
+    assert record is not None
+    assert record.target == {"provider": "deepseek", "base_url": "https://a.example/v1"}
+
+
+def test_credential_bound_to_another_target_is_not_used() -> None:
+    desktop_config_service.CONFIG_DIR.mkdir()
+    desktop_config_service.CONFIG_FILE.write_text(
+        json.dumps(
+            {
+                "llm": {
+                    "provider": "deepseek",
+                    "base_url": "https://a.example/v1",
+                    "model": "deepseek-chat",
+                }
+            }
+        ),
+        encoding="utf-8",
+    )
+    desktop_config_service.secret_store.save_secret(
+        desktop_config_service._secret_file_path(),
+        "key-for-another-target",
+        {"provider": "mimo", "base_url": "https://b.example/v1"},
+    )
+
+    loaded = desktop_config_service.load_config()
+
+    assert loaded.llm.api_key == ""
+    assert client.get("/api/desktop/config/status").json()["state"] == "unconfigured"
+
+
+def test_unreadable_credential_is_not_deleted_by_ordinary_save() -> None:
+    desktop_config_service.CONFIG_DIR.mkdir()
+    desktop_config_service.CONFIG_FILE.write_text(
+        json.dumps({"llm": {"provider": "deepseek", "base_url": "https://a.example/v1"}}),
+        encoding="utf-8",
+    )
+    secret_path = desktop_config_service._secret_file_path()
+    secret_path.write_bytes(b"\xff\xfe-not-utf8")
+
+    response = client.put("/api/desktop/config", json={"llm": {"model": "deepseek-reasoner"}})
+
+    assert response.status_code == 200
+    assert secret_path.exists()
+    assert desktop_config_service.load_config().llm.api_key == ""
+
+
+def test_explicit_clear_removes_unreadable_credential() -> None:
+    desktop_config_service.CONFIG_DIR.mkdir()
+    desktop_config_service.CONFIG_FILE.write_text(
+        json.dumps({"llm": {"provider": "deepseek", "base_url": "https://a.example/v1"}}),
+        encoding="utf-8",
+    )
+    secret_path = desktop_config_service._secret_file_path()
+    secret_path.write_bytes(b"\xff\xfe-not-utf8")
+
+    response = client.put("/api/desktop/config", json={"llm": {"api_key": None}})
+
+    assert response.status_code == 200
+    assert not secret_path.exists()
+
+
+def test_non_utf8_secret_does_not_break_config_load(caplog) -> None:
+    desktop_config_service.CONFIG_DIR.mkdir()
+    desktop_config_service.CONFIG_FILE.write_text(
+        json.dumps({"llm": {"provider": "deepseek", "base_url": "https://a.example/v1"}}),
+        encoding="utf-8",
+    )
+    desktop_config_service._secret_file_path().write_bytes(b"\xff\xfe-not-utf8")
+
+    with caplog.at_level("WARNING"):
+        loaded = desktop_config_service.load_config()
+
+    assert loaded.llm.api_key == ""
+    assert "credential file is unreadable" in caplog.text
+    assert client.get("/api/desktop/config/status").status_code == 200
+
+
+@pytest.mark.skipif(os.name != "nt", reason="DPAPI upgrade is Windows-only")
+def test_windows_upgrades_plaintext_file_backend_to_dpapi(monkeypatch: pytest.MonkeyPatch) -> None:
+    desktop_config_service.CONFIG_DIR.mkdir()
+    desktop_config_service.CONFIG_FILE.write_text(
+        json.dumps({"llm": {"provider": "deepseek", "base_url": "https://a.example/v1"}}),
+        encoding="utf-8",
+    )
+    secret_path = desktop_config_service._secret_file_path()
+    with monkeypatch.context() as scoped:
+        scoped.setattr(desktop_config_service.secret_store, "IS_WINDOWS", False)
+        desktop_config_service.secret_store.save_secret(
+            secret_path,
+            SECRET,
+            {"provider": "deepseek", "base_url": "https://a.example/v1"},
+        )
+    assert json.loads(secret_path.read_text(encoding="utf-8"))["backend"] == "file-0600"
+
+    loaded = desktop_config_service.load_config()
+
+    assert loaded.llm.api_key == SECRET
+    upgraded = json.loads(secret_path.read_text(encoding="utf-8"))
+    assert upgraded["backend"] == "dpapi-current-user"
+    assert SECRET not in secret_path.read_text(encoding="utf-8")
