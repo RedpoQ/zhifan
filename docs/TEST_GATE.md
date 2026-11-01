@@ -12,22 +12,22 @@ This is the canonical validation contract. Apply every row that matches the chan
 | Shared backend behavior, persistence, migrations/upgrades, core learning semantics/state transitions, shared API contracts, or multiple backend areas | Full backend suite through the canonical interpreter, including regression coverage for affected persisted-data integrity, API behavior, and source traceability. |
 | Frontend behavior, tests, application configuration, or dependency metadata | Frontend tests, lint, and build below. |
 | Rust/Tauri code or configuration | Rust tests below and checks covering the changed desktop behavior. |
-| Desktop startup, packaging, or desktop release behavior/metadata | Rust tests, Tauri build below, and startup/package validation on the affected platform. Check process handling and independence from an unintended development server. On Windows, `scripts/desktop-acceptance/run-e2e.ps1` is the reference harness — see [Desktop acceptance](#desktop-acceptance-windows). |
+| Desktop startup, packaging, or desktop release behavior/metadata | Rust tests, Tauri build below, and startup/package validation on the affected platform. Check process handling and independence from an unintended development server. On Windows, desktop acceptance follows the `windows-tauri-acceptance` skill — see [Desktop acceptance](#desktop-acceptance-windows). |
 | Cross-frontend/backend contracts, persisted-state semantics, or a complete learning flow | Applicable backend and frontend gates, plus integration/regression checks covering the changed flow and both sides of the contract. |
 | Dependency manifests or lockfiles | Manifest/lockfile agreement where a lockfile exists, affected component gates, and the clean/reproducible setup path when practical. Dependency setup is separate from validation. |
 | Release metadata or a release candidate for user testing/distribution | Full release gate below. |
 
 ## Desktop acceptance (Windows)
 
-`scripts/desktop-acceptance/` holds the reference harness for the desktop-startup row above. It drives the real `zhifan-desktop.exe` and a real WebView2 instance; nothing in the desktop path is stubbed.
+Desktop acceptance drives the real `zhifan-desktop.exe` and a real WebView2 instance; nothing in the desktop path is stubbed. The procedure is defined by the `windows-tauri-acceptance` skill, which lives outside this repository — candidate identity, process isolation, the backend scenario set and the evidence format all come from there. This repository does not ship an acceptance harness, so a desktop pass is only as good as the skill version it was run under; record that.
 
-```bash
-pwsh -NoProfile -File scripts/desktop-acceptance/run-e2e.ps1 > .logs/win-e2e.log 2>&1
-```
+Three constraints that have bitten this project before, worth checking before a run is accepted:
 
-Four scenarios: a foreign listener on 8010 must be refused without spawning, a healthy `zhifan-backend` must be reused, a free port must produce a real spawn with cleanup on exit, and a CDP-driven pass over the real WebView2 must render the app with no console errors. The exit code is the number of failed checks. Outputs go to `.logs/`, which is git-ignored; back up the previous run before re-running.
+- The executable must be newer than `frontend/src-tauri/src/`. A stale binary lets every check pass against old code.
+- The debug build is a console-subsystem binary — `windows_subsystem = "windows"` applies only to release — so launching it directly opens a console window. Hide the auxiliary processes; do not close a window that carries the `devUrl` server.
+- A page showing `ERR_CONNECTION_REFUSED` with a `localhost` origin means the debug path was launched without its `devUrl` server. Record the page URL, the launch command, the EXE path and the build provenance before concluding anything about the backend, keys or network.
 
-Scope limits: it exercises the debug build's `devUrl` path, **not** a packaged `frontendDist` build, and it needs an already-built executable. Only one run at a time — 8010/5173/3199 are fixed ports. The executable must be newer than `frontend/src-tauri/src/`; a stale binary lets every check pass against old code. Python and Node helpers are launched windowless, but the debug build is a console-subsystem binary, so launch it through the script rather than by hand.
+One run at a time: 8010, 5173 and 3199 are fixed ports, and a packaged `frontendDist` build is a different path from the `devUrl` one.
 
 Rust checks on Windows: the default `x86_64-pc-windows-gnu` toolchain fails to link this crate (`ld.exe: error: export ordinal too large`). Run the Rust gate with the installed MSVC toolchain instead:
 
