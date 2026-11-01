@@ -14,6 +14,11 @@ $ErrorActionPreference = 'Stop'
 $Root   = (Resolve-Path (Join-Path $PSScriptRoot '..\..')).Path
 $OutDir = Join-Path $Root '.logs'
 $Exe  = Join-Path $Root 'frontend\src-tauri\target\debug\zhifan-desktop.exe'
+# Debug builds are console-subsystem binaries: main.rs applies
+# windows_subsystem = "windows" only to release. Launching the exe therefore
+# creates a console window, so every Start-Process below passes
+# -WindowStyle Hidden. That hides the console only; the Tauri window is
+# created later by winit and does not follow STARTUPINFO's show state.
 $Log  = Join-Path $Root 'frontend\src-tauri\target\debug\desktop-startup.log'
 $Py   = Join-Path $Root 'backend\.venv\Scripts\python.exe'
 $Fake = Join-Path $PSScriptRoot 'fake-health.py'
@@ -142,7 +147,7 @@ $fakeA = Start-Process -FilePath $Py -ArgumentList @($Fake, "$Port", 'foreign') 
 if (-not (Wait-PortState $Port $true 15)) { W "PRECONDITION FAILED: fake server did not listen"; exit 2 }
 W "fake health body: $(Get-Health $Port)"
 
-$appA = Start-Process -FilePath $Exe -PassThru
+$appA = Start-Process -FilePath $Exe -PassThru -WindowStyle Hidden
 W "app pid=$($appA.Id); waiting for bg-thread outcome..."
 $seenA = Wait-LogMatch 'bg-thread: backend' 25
 Start-Sleep -Seconds 2
@@ -172,7 +177,7 @@ $fakeB = Start-Process -FilePath $Py -ArgumentList @($Fake, "$Port", 'zhifan') -
 if (-not (Wait-PortState $Port $true 15)) { W "PRECONDITION FAILED: fake server did not listen"; exit 2 }
 W "fake health body: $(Get-Health $Port)"
 
-$appB = Start-Process -FilePath $Exe -PassThru
+$appB = Start-Process -FilePath $Exe -PassThru -WindowStyle Hidden
 W "app pid=$($appB.Id); waiting for bg-thread outcome..."
 $seenB = Wait-LogMatch 'bg-thread: backend' 25
 Start-Sleep -Seconds 2
@@ -202,7 +207,7 @@ $portFreeC = Wait-PortState $Port $false 15
 W "port $Port free: $portFreeC"
 if (-not $portFreeC) { W "PRECONDITION FAILED: port busy"; exit 2 }
 
-$appC = Start-Process -FilePath $Exe -PassThru
+$appC = Start-Process -FilePath $Exe -PassThru -WindowStyle Hidden
 W "app pid=$($appC.Id); waiting for bg-thread outcome..."
 $seenC = Wait-LogMatch 'bg-thread: backend' 30
 Start-Sleep -Seconds 3
@@ -285,7 +290,7 @@ try {
 $d = $null; $cdpUp = $false; $dExit = -1
 $env:WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS = "--remote-debugging-port=$CdpPort"
 try {
-    $appD = Start-Process -FilePath $Exe -PassThru
+    $appD = Start-Process -FilePath $Exe -PassThru -WindowStyle Hidden
     W "app pid=$($appD.Id); webview2 args=$($env:WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS)"
     $cdpUp = Wait-PortState $CdpPort $true 40
     W "cdp endpoint on ${CdpPort}: $cdpUp"
