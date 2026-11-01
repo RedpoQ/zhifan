@@ -9,13 +9,15 @@ description: 在本仓库按 implementer → tester → reviewer 流水线派发
 
 定义在 `.claude/agents/`，分工写进 `AGENTS.md` 的 `## Multi-agent workflow`：
 
-| 角色 | 模型（档位别名） | 实际落到 | 权限 |
-|---|---|---|---|
-| `implementer` | `haiku` | `deepseek-v4.1-flash` | Read/Write/Edit/Glob/Grep/Bash，只改派工范围内文件 |
-| `tester` | `haiku` | `deepseek-v4.1-flash` | 同上，写入仅限测试文件 |
-| `reviewer` | `sonnet` | `deepseek-v4-pro` | **只读**（Read/Grep/Glob/Bash），输出 `文件:行号` + 触发条件 |
+| 角色 | 档位别名 | 权限 |
+|---|---|---|
+| `implementer` | `haiku` | Read/Write/Edit/Glob/Grep/Bash，只改派工范围内文件 |
+| `tester` | `haiku` | 同上，写入仅限测试文件 |
+| `reviewer` | `sonnet` | **只读**（Read/Grep/Glob/Bash），输出 `文件:行号` + 触发条件 |
 
-用档位别名而不是显式 model id：别名由 Magpie 的 `claude-desktop.tiers.json` 映射到具体模型，换模型只改那张表、不动角色文件。档位别名这条路已实测；显式 id 是否原样透传未验证。
+用档位别名而不是显式 model id：别名由 Magpie 的 `claude-desktop.tiers.json` 映射到具体模型，换模型只改那张表、不动角色文件。
+
+**不要在文档里写死"实际落到哪个模型"。** 那张映射表一天之内改过三次，写下来必然过时。要确认当下跑的是什么，去看 `usage.jsonl` 的 `served`，判据见下一节。
 
 ## 流水线
 
@@ -52,6 +54,7 @@ tail -40 ~/.config/magpie/usage.jsonl | grep -oE '"req":"[^"]*"|"served":"[^"]*"
 ```
 
 - `served` 与期望模型一致才算生效；
+- **判据只能用 `served`，不要用 `req`**：子代理请求里的 `req` 记的是档位解析后的模型 id（如 `codex/gpt-6-luna`），不是角色文件里写的别名（`sonnet`），所以 `grep '"req":"sonnet"'` 永远是 0 条。主对话的 `req` 才是别名（`claude-sonnet-5`），两种流量语义不同；
 - 还要看 routing 里有没有改写对象：出现 `"subagent":{"asked":…,"to":…}` 说明请求被 `subagent_model` 这个全局设置覆盖了——`asked` 是角色文件声明的，`to` 才是实际用的。2026-10-31 就踩过：reviewer 声明 v4-pro，被改写成 v4.1-flash，跑了 24 次全都是 flash；
 - 清空 `subagent_model` 后该对象会消失，子代理按请求原样派发，此时才能按角色区分模型。
 
