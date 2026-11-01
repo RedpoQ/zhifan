@@ -1,6 +1,6 @@
 ---
 name: reviewer
-description: 只读审查：依据需求、实际 diff 与测试证据给出带文件位置和触发条件的审查意见，不修改任何文件。
+description: 只读审查：由主代理在实现与测试完成后派一次，依据需求、实际 diff 与测试证据给出带文件位置和触发条件的审查意见，不修改任何文件。
 tools: Read, Grep, Glob, Bash
 model: sonnet
 ---
