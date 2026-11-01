@@ -16,6 +16,7 @@ const checkBackendHealth = vi.mocked(desktopApi.checkBackendHealth)
 const getBackendStatus = vi.mocked(desktopApi.getBackendStatus)
 const getConfigStatus = vi.mocked(desktopApi.getConfigStatus)
 const startBackend = vi.mocked(desktopApi.startBackend)
+const stopBackend = vi.mocked(desktopApi.stopBackend)
 
 function backendStatus(
   overrides: Partial<desktopApi.BackendStatus> = {},
@@ -389,8 +390,10 @@ describe('LauncherPanel', () => {
         port_in_use: true,
         status: 'error',
         message: '端口 8010 被其他进程占用或服务异常',
-        last_error: null,
-        last_health_error: 'http://127.0.0.1:8010/health returned non-success status',
+        last_error: '端口 8010 被其他进程占用或服务异常',
+        // 合并后 lib.rs 的真实文本：2xx 但 service 不匹配。
+        last_health_error:
+          "health endpoint identified service 'other-service' instead of 'zhifan-backend'",
       }),
     )
 
@@ -488,5 +491,25 @@ describe('LauncherPanel', () => {
     await act(async () => {
       await vi.advanceTimersByTimeAsync(1000)
     })
+  })
+
+  it('offers a stop retry when stopping the local service fails', async () => {
+    getBackendStatus.mockResolvedValue(
+      backendStatus({ running: true, healthy: true, status: 'running' }),
+    )
+    stopBackend.mockRejectedValue(new Error('TerminateJobObject failed'))
+
+    render(<LauncherPanel onOpenApp={vi.fn()} onOpenSettings={vi.fn()} autoOpen={false} />)
+
+    await waitFor(() =>
+      expect(screen.getByRole('button', { name: '停止本地服务' })).toBeInTheDocument(),
+    )
+    fireEvent.click(screen.getByRole('button', { name: '停止本地服务' }))
+
+    await waitFor(() => expect(screen.getByRole('heading', { name: '停止失败' })).toBeInTheDocument())
+    expect(screen.getByRole('button', { name: '重试停止' })).toBeInTheDocument()
+
+    fireEvent.click(screen.getByRole('button', { name: '重试停止' }))
+    expect(stopBackend).toHaveBeenCalledTimes(2)
   })
 })

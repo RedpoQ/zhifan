@@ -24,6 +24,8 @@ interface ServiceInfo {
   status: LauncherStatus
   title: string
   message: string
+  /** 失败后「重试」应对应的动作；只有 failed 状态使用。 */
+  action?: 'start' | 'stop'
 }
 
 /**
@@ -73,19 +75,31 @@ const FAILURE_MESSAGES: Record<LauncherFailureReason, string> = {
   'incompatible-service': '该端口上已有服务在响应，但不是健康的知返本地服务。关闭它后再重试。',
 }
 
-function failureInfo(reason: LauncherFailureReason, message = FAILURE_MESSAGES[reason]): ServiceInfo {
-  return { status: 'failed', title: '启动失败', message }
+function failureInfo(
+  reason: LauncherFailureReason,
+  message = FAILURE_MESSAGES[reason],
+  title = '启动失败',
+  action: 'start' | 'stop' = 'start',
+): ServiceInfo {
+  return { status: 'failed', title, message, action }
 }
 
 /**
  * 只依据后端状态合同里的字段归类失败原因，原始错误文本留给诊断层：
- * - 健康探测收到响应但不是成功状态：端口上响应的不是健康的知返服务；
+ * - 健康探测收到响应但校验失败：端口上响应的不是健康的知返服务；
  * - 错误信息表明端口被占用：端口冲突；
  * - 其余（进程无法创建、已退出、状态读取失败、超时）：后端无法启动。
+ *
+ * last_health_error 的实际文本来自合并后的 lib.rs validate_backend_health_response：
+ * 非 2xx、坏 JSON、缺字段、status 非 ok、service 不匹配。旧实现的
+ * "returned non-success status" 也一并识别。
  */
+const INCOMPATIBLE_HEALTH_ERROR =
+  /returned non-success status|health endpoint returned HTTP|health endpoint returned invalid JSON|health endpoint reported status|health endpoint identified service|health JSON is missing string field/i
+
 function classifyFailure(status: BackendStatus | null): LauncherFailureReason {
   if (!status) return 'backend-unavailable'
-  if (status.last_health_error && /returned non-success status/i.test(status.last_health_error)) {
+  if (status.last_health_error && INCOMPATIBLE_HEALTH_ERROR.test(status.last_health_error)) {
     return 'incompatible-service'
   }
   const errorText = [status.last_error, status.message].filter(Boolean).join(' ')
@@ -344,7 +358,9 @@ export function LauncherPanel({ onOpenApp, onOpenSettings, autoOpen }: LauncherP
       await refreshStatus()
     } catch (error) {
       if (isMountedRef.current) {
-        setService(failureInfo('backend-unavailable', '停止本地服务失败，请查看诊断后重试。'))
+        setService(
+          failureInfo('backend-unavailable', '停止本地服务失败，请查看诊断后重试。', '停止失败', 'stop'),
+        )
       }
       appendUiLog(
         `停止本地服务失败：${error instanceof Error ? error.message : '未知错误'}`,
@@ -479,10 +495,10 @@ export function LauncherPanel({ onOpenApp, onOpenSettings, autoOpen }: LauncherP
             <>
               <button
                 type="button"
-                onClick={retryStart}
+                onClick={service.action === 'stop' ? () => void handleStop() : retryStart}
                 className="rounded-2xl bg-[var(--primary)] px-6 py-3 text-sm font-medium text-white transition-all hover:bg-[var(--primary-dark)]"
               >
-                重试
+                {service.action === 'stop' ? '重试停止' : '重试'}
               </button>
               <button
                 type="button"
