@@ -1025,3 +1025,24 @@ def test_failed_replacement_keeps_unreadable_credential_file(
         )
 
     assert secret_path.read_bytes() == unreadable
+
+def test_unavailable_snapshot_refuses_to_replace_credential(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    _seed_saved_key()
+    monkeypatch.setattr(desktop_config_service, "_snapshot_secret_file", lambda: None)
+
+    with pytest.raises(desktop_config_service.secret_store.SecretStoreError):
+        client.put(
+            "/api/desktop/config",
+            json={
+                "llm": {
+                    "provider": "deepseek",
+                    "api_key": "replacement-key",
+                    "base_url": "https://a.example/v1",
+                    "model": "deepseek-chat",
+                }
+            },
+        )
+
+    assert desktop_config_service.load_config().llm.api_key == SECRET

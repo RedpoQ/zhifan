@@ -406,6 +406,12 @@ def save_config(config: DesktopConfig | DesktopConfigRequest, *, preserve_test_s
         explicit_clear = _explicitly_clears_key(config)
         if secret:
             snapshot = _snapshot_secret_file()
+            if snapshot is None:
+                # An existing credential could not be captured for rollback.
+                # Replacing it now could destroy a recoverable key on failure.
+                raise secret_store.SecretStoreError(
+                    "existing credential could not be snapshotted; refusing to replace it"
+                )
             try:
                 # Store, verify, and only then rewrite config.json. Any failure,
                 # including a post-replace verification failure inside
