@@ -25,6 +25,8 @@ from app.models.desktop_config import (
     ProviderId,
     ProviderInfo,
 )
+from app.services import secret_store
+from app.services.private_files import write_private_bytes, write_private_text
 
 
 logger = logging.getLogger(__name__)
@@ -157,6 +159,156 @@ def get_provider_defaults(provider: str) -> ProviderInfo:
     return PROVIDER_CATALOG[_normalize_provider(provider)]
 
 
+def _secret_file_path() -> Path:
+    # Keep the credential beside the configuration so profile overrides of
+    # CONFIG_FILE isolate the credential file as well.
+    return CONFIG_FILE.parent / "secrets.json"
+
+
+def _secret_target(llm: LLMProviderConfig) -> dict[str, str]:
+    normalized = _normalize_llm_config(llm)
+    return {"provider": normalized.provider, "base_url": normalized.base_url}
+
+
+def _read_stored_secret(target: dict[str, str]) -> str | None:
+    try:
+        record = secret_store.load_record(_secret_file_path())
+    except secret_store.SecretStoreError as exc:
+        logger.warning("Desktop credential could not be loaded: %s", exc)
+        return None
+    if record is None:
+        return None
+    if record.target != target:
+        logger.warning(
+            "Desktop credential is bound to a different provider target; ignoring it"
+        )
+        return None
+    if secret_store.IS_WINDOWS and record.backend == secret_store.FILE_BACKEND:
+        try:
+            secret_store.save_secret(_secret_file_path(), record.secret, record.target)
+            logger.info("Desktop credential upgraded to DPAPI protection")
+        except secret_store.SecretStoreError as exc:
+            logger.warning("Desktop credential could not be upgraded: %s", exc)
+    return record.secret
+
+
+def _write_config_file(config: DesktopConfig) -> None:
+    data = config.model_dump()
+    # The ordinary configuration never carries the credential.
+    data["llm"]["api_key"] = ""
+    write_private_text(CONFIG_FILE, json.dumps(data, ensure_ascii=False, indent=2) + "\n")
+
+
+def _migrate_legacy_credential(config: DesktopConfig, target: dict[str, str]) -> str:
+    """Move a plaintext key to protected storage, then blank the config copy.
+
+    The secret is written and read back before the config is rewritten. If any
+    step fails, the legacy plaintext stays intact and remains usable. A
+    plaintext key in config.json always describes the current target, so it
+    replaces any credential left by an earlier interrupted write.
+    """
+
+    legacy = config.llm.api_key.strip()
+    if not legacy:
+        return ""
+    try:
+        record = secret_store.load_record(_secret_file_path())
+    except secret_store.SecretStoreError as exc:
+        logger.warning("Desktop credential store is unreadable: %s", exc)
+        record = None
+    if not (record is not None and record.secret == legacy and record.target == target):
+        try:
+            secret_store.save_secret(_secret_file_path(), legacy, target)
+            stored = secret_store.load_record(_secret_file_path())
+            if stored is None or stored.secret != legacy or stored.target != target:
+                raise secret_store.SecretStoreError("stored credential could not be verified")
+        except secret_store.SecretStoreError as exc:
+            logger.warning(
+                "Desktop credential migration failed; keeping the existing config: %s", exc
+            )
+            return legacy
+    if (
+        record is not None
+        and secret_store.IS_WINDOWS
+        and record.backend == secret_store.FILE_BACKEND
+    ):
+        try:
+            secret_store.save_secret(_secret_file_path(), legacy, target)
+        except secret_store.SecretStoreError as exc:
+            logger.warning("Desktop credential could not be upgraded: %s", exc)
+    try:
+        _write_config_file(config)
+    except OSError as exc:
+        logger.warning(
+            "Desktop credential migration could not rewrite config; will retry: %s", exc
+        )
+    return legacy
+
+
+@dataclass(frozen=True)
+class _SecretFileSnapshot:
+    existed: bool
+    data: bytes | None
+
+
+def _snapshot_secret_file() -> _SecretFileSnapshot | None:
+    """Capture the raw credential file so a failed save can restore it.
+
+    Raw bytes are used deliberately: an unreadable credential may still be
+    recoverable later, so a failed replacement must not destroy it.
+    """
+
+    path = _secret_file_path()
+    try:
+        if not path.exists():
+            return _SecretFileSnapshot(existed=False, data=None)
+        return _SecretFileSnapshot(existed=True, data=path.read_bytes())
+    except OSError as exc:
+        logger.warning("Desktop credential could not be snapshotted for rollback: %s", exc)
+        return None
+
+
+def _restore_secret_snapshot(snapshot: _SecretFileSnapshot | None) -> None:
+    if snapshot is None:
+        return
+    path = _secret_file_path()
+    try:
+        if not snapshot.existed:
+            secret_store.delete_secret(path)
+        elif snapshot.data is not None:
+            write_private_bytes(path, snapshot.data)
+    except (OSError, secret_store.SecretStoreError) as exc:
+        logger.warning("Desktop credential rollback failed: %s", exc)
+
+
+def _delete_secret_if_readable(*, force: bool) -> None:
+    path = _secret_file_path()
+    if not path.exists():
+        return
+    if not force:
+        try:
+            secret_store.load_record(path)
+        except secret_store.SecretStoreError as exc:
+            # Keep a credential we cannot read: it can be recoverable after a
+            # transient permissions or DPAPI failure, and an ordinary settings
+            # save is not an instruction to destroy it.
+            logger.warning("Keeping an unreadable credential instead of deleting it: %s", exc)
+            return
+    try:
+        secret_store.delete_secret(path)
+    except secret_store.SecretStoreError as exc:
+        logger.warning("Desktop credential could not be removed: %s", exc)
+        raise
+
+
+def _explicitly_clears_key(config: DesktopConfig | DesktopConfigRequest) -> bool:
+    return (
+        isinstance(config, DesktopConfigRequest)
+        and "api_key" in config.llm.model_fields_set
+        and config.llm.api_key is None
+    )
+
+
 def load_config() -> DesktopConfig:
     with _CONFIG_LOCK:
         if not CONFIG_FILE.exists():
@@ -164,10 +316,17 @@ def load_config() -> DesktopConfig:
 
         try:
             data = json.loads(CONFIG_FILE.read_text(encoding="utf-8"))
-            return _normalize_desktop_config(DesktopConfig(**data))
+            config = _normalize_desktop_config(DesktopConfig(**data))
         except Exception as exc:
             logger.warning("Failed to load desktop config, using defaults: %s", exc)
             return DesktopConfig()
+
+        target = _secret_target(config.llm)
+        if config.llm.api_key.strip():
+            config.llm.api_key = _migrate_legacy_credential(config, target)
+        else:
+            config.llm.api_key = _read_stored_secret(target) or ""
+        return config
 
 
 def build_public_config(config: DesktopConfig) -> DesktopConfigResponse:
@@ -243,14 +402,33 @@ def save_config(config: DesktopConfig | DesktopConfigRequest, *, preserve_test_s
             normalized.llm.last_test_message = None
 
         _ensure_config_dir()
-        # Creation mode protects new files even with a permissive umask. Tighten
-        # existing files before writing credentials; Windows keeps its ACL behavior.
-        fd = os.open(CONFIG_FILE, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
-        with os.fdopen(fd, "w", encoding="utf-8") as config_file:
-            if os.name == "posix":
-                os.fchmod(config_file.fileno(), 0o600)
-            config_file.write(normalized.model_dump_json(indent=2))
-        _apply_runtime_env(normalized)
+        secret = normalized.llm.api_key.strip()
+        explicit_clear = _explicitly_clears_key(config)
+        if secret:
+            snapshot = _snapshot_secret_file()
+            if snapshot is None:
+                # An existing credential could not be captured for rollback.
+                # Replacing it now could destroy a recoverable key on failure.
+                raise secret_store.SecretStoreError(
+                    "existing credential could not be snapshotted; refusing to replace it"
+                )
+            try:
+                # Store, verify, and only then rewrite config.json. Any failure,
+                # including a post-replace verification failure inside
+                # save_secret, restores the raw credential file from before.
+                secret_store.save_secret(
+                    _secret_file_path(), secret, _secret_target(normalized.llm)
+                )
+                _write_config_file(normalized)
+            except BaseException:
+                _restore_secret_snapshot(snapshot)
+                raise
+            _apply_runtime_env(normalized)
+        else:
+            _write_config_file(normalized)
+            _apply_runtime_env(normalized)
+            # Drop the credential only when the config no longer references it.
+            _delete_secret_if_readable(force=explicit_clear)
         logger.info("Desktop config saved to %s", CONFIG_FILE)
         return normalized
 

@@ -36,8 +36,9 @@
 ## 数据与安全
 
 - 数据默认保存在本地
-- Desktop API Key 配置保存在用户本机 `~/.zhifan/config.json`
-- 当前不是生产级密钥保险箱
+- Desktop API Key 保存在用户本机 `~/.zhifan/secrets.json`：Windows 使用 DPAPI（CurrentUser）绑定当前 Windows 用户加密；其他平台为 0600 权限的独立文件，属于权限保护而非加密。普通配置 `config.json` 不保存明文 Key。
+- 旧版 `config.json` 中的明文 Key 会在启动/读取时迁移；迁移失败会保留旧文件与旧 Key，不静默丢失。
+- 仍不是生产级密钥保险箱：同一 Windows 用户下的恶意进程可能以该用户身份解密凭据；备份/导出默认不应包含 `secrets.json`。
 - 测试者不要把真实 API Key、私人资料、日志或本机配置提交到仓库或 issue
 
 ## 当前不做
