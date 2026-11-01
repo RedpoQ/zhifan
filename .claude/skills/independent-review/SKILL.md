@@ -58,6 +58,7 @@ tail -40 ~/.config/magpie/usage.jsonl | grep -oE '"req":"[^"]*"|"served":"[^"]*"
 
 - `served` 与期望模型一致才算生效；
 - **判据只能用 `served`，不要用 `req`**：子代理请求里的 `req` 记的是档位解析后的模型 id（如 `codex/gpt-6-luna`），不是角色文件里写的别名（`sonnet`），所以 `grep '"req":"sonnet"'` 永远是 0 条。主对话的 `req` 才是别名，两种流量语义不同；
+- 每条子代理记录都带一个纯字符串的 `"subagent":"<id>"`，那是子代理标识，不是改写标记——别拿它判断是否被覆盖；
 - 还要看 routing 里有没有改写对象：出现 `"subagent":{"asked":…,"to":…}` 说明请求被 `subagent_model` 这个全局设置覆盖了——`asked` 是角色文件声明的，`to` 才是实际用的。2026-10-31 就踩过：reviewer 声明 v4-pro，被改写成 v4.1-flash，跑了 24 次全都是 flash；
 - 清空 `subagent_model` 后该对象会消失，子代理按请求原样派发。
 
