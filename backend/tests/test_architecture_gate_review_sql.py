@@ -25,6 +25,8 @@ and code generated or rewritten before commit.
 from __future__ import annotations
 
 import re
+
+import pytest
 from pathlib import Path
 
 from tests.architecture_gate_support import (
@@ -41,20 +43,23 @@ RULE = "G3"
 STORAGE_PACKAGE = ("app", "storage")
 DETAIL_LIMIT = 80
 
+# SQLite accepts comments in place of whitespace and a conflict clause after
+# INSERT/UPDATE. Both keep the statement fully literal, so the gate must see
+# through them; a quoted identifier has to close to count as this table.
+_SQL_GAP = r"(?:\s+|/\*.*?\*/|--[^\n]*(?:\n|$))+"
+_TABLE = (
+    r"(?:\"review_tasks\"|'review_tasks'|`review_tasks`|\[review_tasks\]"
+    r"|review_tasks)(?![A-Za-z0-9_])"
+)
+
 _WRITE_PATTERN = re.compile(
-    r"""
-    \b(?:
-        INSERT \s+ (?: OR \s+ [A-Za-z]+ \s+ )? INTO
-      | REPLACE \s+ INTO
-      | UPDATE
-      | DELETE \s+ FROM
-    )
-    \s+
-    (?: [A-Za-z_] [A-Za-z0-9_]* \s* \. \s* )?      # optional schema qualifier
-    ["'`\[]? review_tasks ["'`\]]?
-    (?![A-Za-z0-9_])
-    """,
-    re.IGNORECASE | re.VERBOSE,
+    r"\b(?:"
+    rf"INSERT{_SQL_GAP}(?:OR{_SQL_GAP}[A-Za-z]+{_SQL_GAP})?INTO"
+    rf"|REPLACE{_SQL_GAP}INTO"
+    rf"|UPDATE(?:{_SQL_GAP}OR{_SQL_GAP}[A-Za-z]+)?"
+    rf"|DELETE{_SQL_GAP}FROM"
+    rf"){_SQL_GAP}(?:[A-Za-z_][A-Za-z0-9_]*\s*\.\s*)?{_TABLE}",
+    re.IGNORECASE | re.DOTALL,
 )
 
 
@@ -318,3 +323,45 @@ def test_an_unknown_module_that_does_not_write_has_no_violations(tmp_path: Path)
     )
 
     assert detect_review_task_writes(root) == []
+
+
+# ---------------------------------------------------------------------------
+# Review follow-up: conflict clauses and SQL comments stay literal SQL
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    "sql",
+    [
+        "UPDATE OR IGNORE review_tasks SET status = 'completed'",
+        "UPDATE /* reason */ review_tasks SET status = 'completed'",
+        "INSERT /* reason */ INTO review_tasks (id) VALUES (?)",
+        "UPDATE\nOR\nROLLBACK\nreview_tasks SET status = 1",
+    ],
+)
+def test_conflict_clauses_and_sql_comments_are_detected(
+    tmp_path: Path, sql: str
+) -> None:
+    source = f"def write(conn):\n    conn.execute({sql!r})\n"
+
+    violations = _detect_one(tmp_path, "app/services/bad.py", source)
+
+    assert len(violations) == 1
+    assert violations[0].key == "app/services/bad.py:2"
+
+
+@pytest.mark.parametrize(
+    "sql",
+    [
+        'UPDATE "review_tasks archive" SET status = 1',
+        'UPDATE "review_tasks.backup" SET status = 1',
+    ],
+)
+def test_quoted_look_alike_identifiers_are_not_detected(
+    tmp_path: Path, sql: str
+) -> None:
+    source = f"def write(conn):\n    conn.execute({sql!r})\n"
+
+    violations = _detect_one(tmp_path, "app/services/bad.py", source)
+
+    assert violations == []
