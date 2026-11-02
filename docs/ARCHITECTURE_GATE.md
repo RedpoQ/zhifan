@@ -53,8 +53,8 @@ bash scripts/backend-python.sh -m pytest \
 
 门禁不能证明下列情况，也不得对外宣称覆盖它们：
 
-- 运行时拼接的 SQL（表名来自变量、`format`/`%`/字符串加法）。`executescript` 收到的是
-  字面量时，里面的多语句仍逐条可见；运行期拼出来的片段看不到；
+- 运行时拼接的 SQL（表名来自变量、`format`/`%`/字符串加法）。`executescript` 收到字面量
+  时，其中的写语句会让门禁失败，但一个字面量只报第一处；运行期拼出来的片段看不到；
 - 经 `importlib`、`__import__`、`exec`、`eval` 产生的导入；
 - 提交前生成、构建期改写或配置驱动的代码路径；
 - 跨仓库、跨进程的耦合。
@@ -66,11 +66,13 @@ bash scripts/backend-python.sh -m pytest \
   期执行）；以及导入子模块时隐式执行祖先包 `__init__` 产生的边——本仓的
   `app/services/__init__.py`、`app/storage/__init__.py` 会重导出包内几乎所有模块，
   把这类边建模进去会让包本身永久成环，掩盖真正的初始化失败。
-  `if TYPE_CHECKING:` 块内的导入也不算运行期边——它不执行，而且正是打破类型期环的
-  常规写法。G1/G2 相反，仍然统计这类导入：它们判断的是依赖方向，不是执行时机。
+  `if TYPE_CHECKING:` 被保护的那一段导入不算运行期边——它不执行，而且正是打破类型期
+  环的常规写法；`else` 分支照常统计，它在导入时确实会执行。只认 `TYPE_CHECKING` 名字、
+  `typing.TYPE_CHECKING`、`typing_extensions.TYPE_CHECKING` 三种写法。G1/G2 相反，仍然
+  统计这类导入：它们判断的是依赖方向，不是执行时机。
 - G3 覆盖单个字符串字面量中的写语句，包括冲突子句（`UPDATE OR IGNORE`）、SQL 注释，
-  以及 schema 前缀（`main.review_tasks`、`"main"."review_tasks"`，点号两侧可夹注释）；
-  运行时拼表名、字符串加法、`%`、`format` 仍不覆盖。
+  以及 schema 前缀（`main.review_tasks`、`"main"."review_tasks"`，点号两侧可夹注释，
+  引号内用双写转义）；运行时拼表名、字符串加法、`%`、`format` 仍不覆盖。
 
 检测器只对自己能解析的源码断言。发现无法静态判断的写法时，应在评审中说明，而不是
 放宽规则去“通过”。

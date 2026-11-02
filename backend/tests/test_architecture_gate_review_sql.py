@@ -59,12 +59,13 @@ _QUOTED_TABLE = (
     r")"
 )
 # A schema qualifier is one identifier followed by a dot; SQLite quotes it with
-# the same four delimiters as the table and allows comments around the dot.
+# the same four delimiters as the table, escapes a delimiter by doubling it,
+# and allows comments around the dot.
 _QUOTED_NAME = (
-    r'"[^"]*"'
-    r"|'[^']*'"
-    r"|`[^`]*`"
-    r"|\[[^\]]*\]"
+    r'"(?:[^"]|"")*"'
+    r"|'(?:[^']|'')*'"
+    r"|`(?:[^`]|``)*`"
+    r"|\[(?:[^\]]|\]\])*\]"
 )
 _SCHEMA = (
     rf"(?:[A-Za-z_][A-Za-z0-9_]*|{_QUOTED_NAME})"
@@ -456,6 +457,10 @@ def test_keywords_glued_to_a_column_name_are_not_detected(
         "DELETE FROM [main].[review_tasks]",
         "UPDATE main/*x*/.review_tasks SET x = 1",
         "UPDATE main. /*x*/ review_tasks SET x = 1",
+        'UPDATE "ma""in".review_tasks SET status = 1',
+        "UPDATE `ma``in`.review_tasks SET status = 1",
+        "UPDATE [ma]]in].review_tasks SET status = 1",
+        "UPDATE 'ma''in'.review_tasks SET status = 1",
     ],
 )
 def test_schema_qualified_writes_are_detected(tmp_path: Path, sql: str) -> None:

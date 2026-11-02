@@ -120,31 +120,45 @@ def _all_imports(source: Path, root: Path) -> list[tuple[str, int]]:
 
 
 def _is_type_checking(test: ast.expr) -> bool:
-    """``TYPE_CHECKING`` or ``typing.TYPE_CHECKING``."""
+    """``TYPE_CHECKING``, ``typing.TYPE_CHECKING``, ``typing_extensions.…``.
+
+    The attribute form only counts on the ``typing`` modules; any other
+    ``something.TYPE_CHECKING`` can hold ``True`` at run time, so its body
+    still executes.
+    """
     if isinstance(test, ast.Name):
         return test.id == "TYPE_CHECKING"
-    return isinstance(test, ast.Attribute) and test.attr == "TYPE_CHECKING"
+    if not isinstance(test, ast.Attribute) or test.attr != "TYPE_CHECKING":
+        return False
+    value = test.value
+    return isinstance(value, ast.Name) and value.id in {
+        "typing",
+        "typing_extensions",
+    }
 
 
 def _module_level_imports(source: Path, root: Path) -> list[tuple[str, int]]:
     """Imports that run when the module is imported.
 
-    Function bodies and ``if TYPE_CHECKING:`` blocks are excluded: neither runs
-    at import time, and the guarded block is the usual way to break a cycle
-    that only exists for the type checker.
+    Function bodies and the guarded body of ``if TYPE_CHECKING:`` are excluded:
+    neither runs at import time, and that block is the usual way to break a
+    cycle that only exists for the type checker. The ``else`` branch does run,
+    so it is still walked.
     """
     targets: list[tuple[str, int]] = []
 
     def visit(node: ast.AST) -> None:
+        if isinstance(node, (ast.Import, ast.ImportFrom)):
+            targets.extend(_targets_from_node(node, source, root))
+            return
+        if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
+            return
+        if isinstance(node, ast.If) and _is_type_checking(node.test):
+            for statement in node.orelse:
+                visit(statement)
+            return
         for child in ast.iter_child_nodes(node):
-            if isinstance(child, (ast.FunctionDef, ast.AsyncFunctionDef)):
-                continue
-            if isinstance(child, ast.If) and _is_type_checking(child.test):
-                continue
-            if isinstance(child, (ast.Import, ast.ImportFrom)):
-                targets.extend(_targets_from_node(child, source, root))
-            else:
-                visit(child)
+            visit(child)
 
     visit(parse(source))
     return targets
@@ -572,3 +586,52 @@ def test_g6_ignores_type_checking_imports(tmp_path: Path) -> None:
 
     # A guarded import never runs, so neither pair is an import-time cycle.
     assert detect_import_cycles(root) == []
+
+
+def test_g6_walks_the_else_branch_of_a_type_checking_guard(
+    tmp_path: Path,
+) -> None:
+    root = _package_tree(
+        tmp_path,
+        {
+            "app/a.py": (
+                "from typing import TYPE_CHECKING\n"
+                "\n"
+                "if TYPE_CHECKING:\n"
+                "    pass\n"
+                "else:\n"
+                "    from app.b import B\n"
+            ),
+            "app/b.py": "from app.a import A\n",
+        },
+    )
+
+    # The else branch runs at import time, so this cycle is real.
+    assert [violation.key for violation in detect_import_cycles(root)] == [
+        "app.a -> app.b -> app.a"
+    ]
+
+
+def test_g6_does_not_trust_a_lookalike_type_checking_attribute(
+    tmp_path: Path,
+) -> None:
+    root = _package_tree(
+        tmp_path,
+        {
+            "app/a.py": (
+                "class Flags:\n"
+                "    TYPE_CHECKING = True\n"
+                "\n"
+                "flags = Flags()\n"
+                "\n"
+                "if flags.TYPE_CHECKING:\n"
+                "    import app.b\n"
+            ),
+            "app/b.py": "import app.a\n",
+        },
+    )
+
+    # Only typing.TYPE_CHECKING means "never runs"; this attribute is True.
+    assert [violation.key for violation in detect_import_cycles(root)] == [
+        "app.a -> app.b -> app.a"
+    ]
