@@ -9,6 +9,7 @@ This is the canonical validation contract. Apply every row that matches the chan
 | Documentation/comments only; no executable behavior, configuration, dependency, or release metadata changes | `git diff --check` for unstaged changes and `git diff --cached --check` for staged changes; check changed claims, canonical links, and private information against current facts. No application build required. |
 | Repository governance/tool configuration without application behavior changes | Applicable syntax checks, active-reference checks, and diff whitespace checks. No application suite required. |
 | Localized backend behavior or tests | Relevant pytest files through the canonical backend interpreter below. |
+| Architecture gate tests (`backend/tests/test_architecture_gate_*.py`), a new gate rule, or the gate baseline | The gate's own pytest files and the full backend suite; every new rule must include a negative test that fails on an injected violation. |
 | Shared backend behavior, persistence, migrations/upgrades, core learning semantics/state transitions, shared API contracts, or multiple backend areas | Full backend suite through the canonical interpreter, including regression coverage for affected persisted-data integrity, API behavior, and source traceability. |
 | Frontend behavior, tests, application configuration, or dependency metadata | Frontend tests, lint, and build below. |
 | Rust/Tauri code or configuration | Rust tests below and checks covering the changed desktop behavior. |
