@@ -21,6 +21,8 @@ import ast
 from collections import deque
 from pathlib import Path
 
+import pytest
+
 from tests.architecture_gate_support import (
     Violation,
     assert_no_unexpected,
@@ -586,6 +588,47 @@ def test_g6_ignores_type_checking_imports(tmp_path: Path) -> None:
 
     # A guarded import never runs, so neither pair is an import-time cycle.
     assert detect_import_cycles(root) == []
+
+
+def test_g6_ignores_typing_extensions_type_checking(tmp_path: Path) -> None:
+    root = _package_tree(
+        tmp_path,
+        {
+            "app/a.py": (
+                "import typing_extensions\n"
+                "\n"
+                "if typing_extensions.TYPE_CHECKING:\n"
+                "    import app.b\n"
+            ),
+            "app/b.py": "import app.a\n",
+        },
+    )
+
+    assert detect_import_cycles(root) == []
+
+
+@pytest.mark.parametrize(
+    "branch",
+    [
+        "elif True:\n    import app.b\n",
+        "else:\n    import app.b\n",
+    ],
+)
+def test_g6_walks_every_branch_after_a_type_checking_guard(
+    tmp_path: Path, branch: str
+) -> None:
+    # One tree per branch: the detector reports a single canonical cycle per
+    # strongly connected component, so two edges into `a` collapse to one.
+    source = "import typing\n\nif typing.TYPE_CHECKING:\n    pass\n" + branch
+    root = _package_tree(
+        tmp_path,
+        {"app/a.py": source, "app/b.py": "import app.a\n"},
+    )
+
+    # Only the guarded body never runs; `elif` and `else` both do.
+    assert [violation.key for violation in detect_import_cycles(root)] == [
+        "app.a -> app.b -> app.a"
+    ]
 
 
 def test_g6_walks_the_else_branch_of_a_type_checking_guard(

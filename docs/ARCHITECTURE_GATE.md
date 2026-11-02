@@ -67,12 +67,14 @@ bash scripts/backend-python.sh -m pytest \
   `app/services/__init__.py`、`app/storage/__init__.py` 会重导出包内几乎所有模块，
   把这类边建模进去会让包本身永久成环，掩盖真正的初始化失败。
   `if TYPE_CHECKING:` 被保护的那一段导入不算运行期边——它不执行，而且正是打破类型期
-  环的常规写法；`else` 分支照常统计，它在导入时确实会执行。只认 `TYPE_CHECKING` 名字、
-  `typing.TYPE_CHECKING`、`typing_extensions.TYPE_CHECKING` 三种写法。G1/G2 相反，仍然
-  统计这类导入：它们判断的是依赖方向，不是执行时机。
+  环的常规写法；`else` 和 `elif` 分支照常统计，它们在导入时确实会执行。只认
+  `TYPE_CHECKING` 名字、`typing.TYPE_CHECKING`、`typing_extensions.TYPE_CHECKING` 三种
+  写法；裸名假定来自 `typing`，若模块自己把同名变量赋成 `True`，这一段会被漏判。
+  G1/G2 相反，仍然统计这类导入：它们判断的是依赖方向，不是执行时机。
 - G3 覆盖单个字符串字面量中的写语句，包括冲突子句（`UPDATE OR IGNORE`）、SQL 注释，
-  以及 schema 前缀（`main.review_tasks`、`"main"."review_tasks"`，点号两侧可夹注释，
-  引号内用双写转义）；运行时拼表名、字符串加法、`%`、`format` 仍不覆盖。
+  以及 schema 前缀（`main.review_tasks`、`"main"."review_tasks"`，点号两侧可夹注释）；
+  双引号、单引号、反引号标识符用双写转义，方括号标识符不能含 `]`（SQLite 也不支持
+  `]]`）。运行时拼表名、字符串加法、`%`、`format` 仍不覆盖。
 
 检测器只对自己能解析的源码断言。发现无法静态判断的写法时，应在评审中说明，而不是
 放宽规则去“通过”。
