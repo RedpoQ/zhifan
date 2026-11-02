@@ -1,0 +1,540 @@
+"""Architecture Gate v1: import-boundary detectors for G1, G2 and G6.
+
+Static only: sources are parsed with the standard library ``ast``; nothing is
+imported, executed, or connected to the application. Every detector is a pure
+function over the tree rooted at ``root`` (the directory containing ``app``).
+
+Static limits (see ``docs/ARCHITECTURE_GATE.md``): imports produced through
+``importlib``/``__import__``/``exec``, code generated before commit, and
+build-time rewriting are invisible here. Ancestor-package initialisation is not
+modelled as a separate edge: ``from pkg import sub`` becomes an edge to
+``pkg.sub`` when that module exists, otherwise to ``pkg``.
+
+G6 reports one canonical cycle per strongly connected component (shortest,
+then lexicographically smallest, rotated to start at its smallest module), so
+the reported key is stable across unrelated edits.
+"""
+
+from __future__ import annotations
+
+import ast
+from collections import deque
+from pathlib import Path
+
+from tests.architecture_gate_support import (
+    Violation,
+    assert_no_unexpected,
+    backend_root,
+    iter_modules,
+    load_baseline,
+    parse,
+)
+
+G1 = "G1"
+G2 = "G2"
+G6 = "G6"
+
+STORAGE_PACKAGE = "app.storage"
+SERVICES_PACKAGE = "app.services"
+API_PACKAGE = "app.api"
+
+
+# ---------------------------------------------------------------------------
+# Static helpers
+# ---------------------------------------------------------------------------
+
+
+def _relative(path: Path, root: Path) -> str:
+    return path.relative_to(root).as_posix()
+
+
+def _module_name(path: Path, root: Path) -> str:
+    parts = list(path.relative_to(root).with_suffix("").parts)
+    if parts and parts[-1] == "__init__":
+        parts.pop()
+    return ".".join(parts)
+
+
+def _is_package_file(path: Path) -> bool:
+    return path.name == "__init__.py"
+
+
+def _module_exists(root: Path, module: str) -> bool:
+    if not module:
+        return False
+    base = root.joinpath(*module.split("."))
+    return base.with_suffix(".py").is_file() or (base / "__init__.py").is_file()
+
+
+def _resolve_relative(
+    importer: Path, root: Path, level: int, module: str | None
+) -> str | None:
+    """Resolve ``from <..> module import ...`` to an absolute dotted module."""
+    package = _module_name(importer, root)
+    if not _is_package_file(importer):
+        package = package.rpartition(".")[0]
+    parts = package.split(".") if package else []
+    keep = len(parts) - (level - 1)
+    if keep < 0:
+        return None
+    base = ".".join(parts[:keep])
+    if module:
+        return f"{base}.{module}" if base else module
+    return base or None
+
+
+def _in_package(path: Path, root: Path, package: str) -> bool:
+    rel = path.relative_to(root)
+    return rel.parts[: len(package.split("."))] == tuple(package.split("."))
+
+
+def _targets_from_node(
+    node: ast.Import | ast.ImportFrom, source: Path, root: Path
+) -> list[tuple[str, int]]:
+    """Imported modules (not symbols) and their source lines for one import."""
+    if isinstance(node, ast.Import):
+        return [(alias.name, node.lineno) for alias in node.names]
+    if node.level:
+        base = _resolve_relative(source, root, node.level, node.module)
+        if not base:
+            return []
+    else:
+        base = node.module or ""
+    submodules = [
+        f"{base}.{alias.name}"
+        for alias in node.names
+        if alias.name != "*" and _module_exists(root, f"{base}.{alias.name}")
+    ]
+    if submodules:
+        return [(module, node.lineno) for module in submodules]
+    return [(base, node.lineno)] if base else []
+
+
+def _all_imports(source: Path, root: Path) -> list[tuple[str, int]]:
+    """Every import in the file, including imports inside functions."""
+    targets: list[tuple[str, int]] = []
+    for node in ast.walk(parse(source)):
+        if isinstance(node, (ast.Import, ast.ImportFrom)):
+            targets.extend(_targets_from_node(node, source, root))
+    return targets
+
+
+def _module_level_imports(source: Path, root: Path) -> list[tuple[str, int]]:
+    """Imports that run at module import time (function bodies excluded)."""
+    targets: list[tuple[str, int]] = []
+
+    def visit(node: ast.AST) -> None:
+        for child in ast.iter_child_nodes(node):
+            if isinstance(child, (ast.FunctionDef, ast.AsyncFunctionDef)):
+                continue
+            if isinstance(child, (ast.Import, ast.ImportFrom)):
+                targets.extend(_targets_from_node(child, source, root))
+            else:
+                visit(child)
+
+    visit(parse(source))
+    return targets
+
+
+def _matches(target: str, package: str) -> bool:
+    return target == package or target.startswith(package + ".")
+
+
+def _boundary_violations(
+    root: Path, rule: str, *, importer_package: str, forbidden: str
+) -> list[Violation]:
+    violations: list[Violation] = []
+    for _, path in iter_modules(root):
+        if not _in_package(path, root, importer_package):
+            continue
+        importer = _relative(path, root)
+        for target, line in _all_imports(path, root):
+            if not _matches(target, forbidden):
+                continue
+            violations.append(
+                Violation(
+                    rule=rule,
+                    key=f"{importer} -> {target}",
+                    path=importer,
+                    line=line,
+                    detail=(
+                        f"{importer} imports {target}: "
+                        f"{importer_package} must not depend on {forbidden}"
+                    ),
+                )
+            )
+    return sorted(violations, key=lambda item: (item.path, item.line, item.key))
+
+
+# ---------------------------------------------------------------------------
+# G1: app/storage must not depend on app/services
+# ---------------------------------------------------------------------------
+
+
+def detect_reverse_dependencies(root: Path) -> list[Violation]:
+    """G1: imports of ``app.services`` from ``app/storage``."""
+    return _boundary_violations(
+        root, G1, importer_package=STORAGE_PACKAGE, forbidden=SERVICES_PACKAGE
+    )
+
+
+# ---------------------------------------------------------------------------
+# G2: app/services must not depend on app/api
+# ---------------------------------------------------------------------------
+
+
+def detect_service_api_imports(root: Path) -> list[Violation]:
+    """G2: imports of ``app.api`` from ``app.services``."""
+    return _boundary_violations(
+        root, G2, importer_package=SERVICES_PACKAGE, forbidden=API_PACKAGE
+    )
+
+
+# ---------------------------------------------------------------------------
+# G6: no import cycles inside app
+# ---------------------------------------------------------------------------
+
+
+def _app_graph(root: Path) -> tuple[dict[str, Path], dict[str, dict[str, int]]]:
+    modules = {_module_name(path, root): path for _, path in iter_modules(root)}
+    edges: dict[str, dict[str, int]] = {module: {} for module in modules}
+    for module, path in modules.items():
+        for target, line in _module_level_imports(path, root):
+            if target in modules and target not in edges[module]:
+                edges[module][target] = line
+    return modules, edges
+
+
+def _strongly_connected(edges: dict[str, dict[str, int]]) -> list[set[str]]:
+    """Tarjan's algorithm, iterative to keep the gate safe on deep graphs."""
+    index: dict[str, int] = {}
+    low: dict[str, int] = {}
+    on_stack: set[str] = set()
+    stack: list[str] = []
+    components: list[set[str]] = []
+    counter = 0
+
+    for start in sorted(edges):
+        if start in index:
+            continue
+        work: list[tuple[str, int]] = [(start, 0)]
+        while work:
+            node, child_index = work[-1]
+            if child_index == 0:
+                index[node] = low[node] = counter
+                counter += 1
+                stack.append(node)
+                on_stack.add(node)
+            children = sorted(edges[node])
+            if child_index < len(children):
+                work[-1] = (node, child_index + 1)
+                child = children[child_index]
+                if child not in index:
+                    work.append((child, 0))
+                elif child in on_stack:
+                    low[node] = min(low[node], index[child])
+                continue
+            work.pop()
+            if work:
+                parent = work[-1][0]
+                low[parent] = min(low[parent], low[node])
+            if low[node] == index[node]:
+                component: set[str] = set()
+                while True:
+                    member = stack.pop()
+                    on_stack.discard(member)
+                    component.add(member)
+                    if member == node:
+                        break
+                components.append(component)
+    return components
+
+
+def _normalize_cycle(cycle: list[str]) -> list[str]:
+    pivot = cycle.index(min(cycle))
+    return cycle[pivot:] + cycle[:pivot]
+
+
+def _canonical_cycle(
+    component: set[str], edges: dict[str, dict[str, int]]
+) -> list[str] | None:
+    """Shortest cycle inside one component, normalised to start at its minimum."""
+    best: tuple[int, str, list[str]] | None = None
+    for start in sorted(component):
+        parents: dict[str, str | None] = {start: None}
+        queue: deque[str] = deque([start])
+        found: list[str] | None = None
+        while queue and found is None:
+            node = queue.popleft()
+            for child in sorted(edges[node]):
+                if child not in component:
+                    continue
+                if child == start:
+                    path = [node]
+                    parent = parents[node]
+                    while parent is not None:
+                        path.append(parent)
+                        parent = parents[parent]
+                    path.reverse()
+                    found = path
+                    break
+                if child not in parents:
+                    parents[child] = node
+                    queue.append(child)
+        if found is None:
+            continue
+        normalized = _normalize_cycle(found)
+        key = " -> ".join(normalized + [normalized[0]])
+        candidate = (len(normalized), key, normalized)
+        if best is None or candidate[:2] < best[:2]:
+            best = candidate
+    return best[2] if best else None
+
+
+def detect_import_cycles(root: Path) -> list[Violation]:
+    """G6: import cycles between modules of the ``app`` package."""
+    modules, edges = _app_graph(root)
+    violations: list[Violation] = []
+    for component in _strongly_connected(edges):
+        if len(component) == 1:
+            only = next(iter(component))
+            if only not in edges[only]:
+                continue
+        cycle = _canonical_cycle(component, edges)
+        if cycle is None:
+            continue
+        # Human-readable location: the import that opens the cycle.
+        first, second = cycle[0], cycle[1] if len(cycle) > 1 else cycle[0]
+        path = modules[first]
+        violations.append(
+            Violation(
+                rule=G6,
+                key=" -> ".join(cycle + [cycle[0]]),
+                path=_relative(path, root),
+                line=edges[first][second],
+                detail="import cycle: " + " -> ".join(cycle + [cycle[0]]),
+            )
+        )
+    return sorted(violations, key=lambda item: item.key)
+
+
+# ---------------------------------------------------------------------------
+# Gate tests against the real repository
+# ---------------------------------------------------------------------------
+
+
+def test_g1_storage_does_not_depend_on_services() -> None:
+    violations = detect_reverse_dependencies(backend_root())
+    assert_no_unexpected(G1, violations, load_baseline())
+
+    baseline_keys = set(load_baseline()[G1])
+    assert {violation.key for violation in violations} == baseline_keys
+    # Four historical import sites collapse into three (importer -> target)
+    # keys: history.py imports app.services.question_delivery twice.
+    assert len(violations) == 4
+    assert len(baseline_keys) == 3
+    history = [v for v in violations if v.path == "app/storage/history.py"]
+    assert len(history) == 2
+    assert {v.key for v in history} == {
+        "app/storage/history.py -> app.services.question_delivery"
+    }
+
+
+def test_g2_services_do_not_depend_on_api() -> None:
+    violations = detect_service_api_imports(backend_root())
+    assert load_baseline()[G2] == {}
+    assert_no_unexpected(G2, violations, load_baseline())
+    assert violations == []
+
+
+def test_g6_app_has_no_import_cycles() -> None:
+    violations = detect_import_cycles(backend_root())
+    assert load_baseline()[G6] == {}
+    assert_no_unexpected(G6, violations, load_baseline())
+    assert violations == []
+
+
+# ---------------------------------------------------------------------------
+# Synthetic trees: negative tests (a gate without one is not a gate)
+# ---------------------------------------------------------------------------
+
+
+def _write_tree(root: Path, files: dict[str, str]) -> Path:
+    for relative, source in files.items():
+        target = root / relative
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_text(source, encoding="utf-8")
+    return root
+
+
+def _package_tree(tmp_path: Path, files: dict[str, str]) -> Path:
+    base = tmp_path / "tree"
+    skeletons = {
+        "app/__init__.py": "",
+        "app/storage/__init__.py": "",
+        "app/services/__init__.py": "",
+        "app/api/__init__.py": "",
+    }
+    return _write_tree(base, {**skeletons, **files})
+
+
+def test_g1_detects_absolute_service_import(tmp_path: Path) -> None:
+    root = _package_tree(
+        tmp_path, {"app/storage/bad.py": "from app.services.x import y\n"}
+    )
+
+    violations = detect_reverse_dependencies(root)
+
+    assert [violation.key for violation in violations] == [
+        "app/storage/bad.py -> app.services.x"
+    ]
+    assert violations[0].line == 1
+    assert violations[0].rule == G1
+
+
+def test_g1_detects_relative_service_import(tmp_path: Path) -> None:
+    root = _package_tree(
+        tmp_path, {"app/storage/rel.py": "from ..services.x import y\n"}
+    )
+
+    violations = detect_reverse_dependencies(root)
+
+    assert [violation.key for violation in violations] == [
+        "app/storage/rel.py -> app.services.x"
+    ]
+
+
+def test_g1_detects_plain_and_from_service_package_imports(tmp_path: Path) -> None:
+    root = _package_tree(
+        tmp_path,
+        {
+            "app/services/x.py": "",
+            "app/storage/plain.py": "import app.services.x\n",
+            "app/storage/package.py": "from app.services.x import y\n",
+            "app/storage/submodule.py": "from app.services import x\n",
+        },
+    )
+
+    keys = {violation.key for violation in detect_reverse_dependencies(root)}
+
+    assert keys == {
+        "app/storage/plain.py -> app.services.x",
+        "app/storage/package.py -> app.services.x",
+        "app/storage/submodule.py -> app.services.x",
+    }
+
+
+def test_g1_detects_service_import_inside_a_function(tmp_path: Path) -> None:
+    source = (
+        "def load():\n"
+        "    from app.services.question_delivery import learner_delivery\n"
+        "    return learner_delivery\n"
+    )
+    root = _package_tree(tmp_path, {"app/storage/deferred.py": source})
+
+    violations = detect_reverse_dependencies(root)
+
+    assert [violation.key for violation in violations] == [
+        "app/storage/deferred.py -> app.services.question_delivery"
+    ]
+    assert violations[0].line == 2
+
+
+def test_g2_detects_service_importing_api(tmp_path: Path) -> None:
+    root = _package_tree(
+        tmp_path, {"app/services/bad.py": "from app.api.x import y\n"}
+    )
+
+    violations = detect_service_api_imports(root)
+
+    assert [violation.key for violation in violations] == [
+        "app/services/bad.py -> app.api.x"
+    ]
+
+
+def test_g6_detects_a_two_module_cycle(tmp_path: Path) -> None:
+    root = _package_tree(
+        tmp_path,
+        {
+            "app/a.py": "import app.b\n",
+            "app/b.py": "from app import a\n",
+        },
+    )
+
+    violations = detect_import_cycles(root)
+
+    assert [violation.key for violation in violations] == ["app.a -> app.b -> app.a"]
+    assert violations[0].path == "app/a.py"
+    assert violations[0].line == 1
+
+
+def test_g6_detects_a_self_import_cycle(tmp_path: Path) -> None:
+    root = _package_tree(tmp_path, {"app/a.py": "import app.a\n"})
+
+    violations = detect_import_cycles(root)
+
+    assert [violation.key for violation in violations] == ["app.a -> app.a"]
+
+
+# ---------------------------------------------------------------------------
+# Synthetic trees: false-positive guards
+# ---------------------------------------------------------------------------
+
+
+def test_g1_ignores_same_package_and_prefix_lookalikes(tmp_path: Path) -> None:
+    root = _package_tree(
+        tmp_path,
+        {
+            "app/storage/y.py": "",
+            "app/storage/ok.py": (
+                "import app.storage.y\n"
+                "from app.storage import y\n"
+                "import app.services_extra\n"
+                "from app.servicesx import y\n"
+                "from . import y\n"
+            ),
+            "app/services_extra.py": "",
+        },
+    )
+
+    assert detect_reverse_dependencies(root) == []
+    assert detect_service_api_imports(root) == []
+
+
+def test_g1_ignores_mentions_in_comments_and_strings(tmp_path: Path) -> None:
+    source = (
+        '"""Docstring mentioning app.services.question_delivery."""\n'
+        "# from app.services.question_delivery import learner_delivery\n"
+        "NOTE = 'import app.services.question_delivery'\n"
+        "OTHER = b'from app.services.x import y'\n"
+    )
+    root = _package_tree(tmp_path, {"app/storage/quiet.py": source})
+
+    assert detect_reverse_dependencies(root) == []
+
+
+def test_g6_ignores_an_acyclic_tree(tmp_path: Path) -> None:
+    root = _package_tree(
+        tmp_path,
+        {
+            "app/a.py": "import app.b\n",
+            "app/b.py": "from app.c import thing\n",
+            "app/c.py": "thing = 1\n",
+        },
+    )
+
+    assert detect_import_cycles(root) == []
+
+
+def test_g6_ignores_deferred_imports_inside_functions(tmp_path: Path) -> None:
+    root = _package_tree(
+        tmp_path,
+        {
+            "app/a.py": "def load():\n    import app.b\n    return app.b\n",
+            "app/b.py": "import app.a\n",
+        },
+    )
+
+    # Module-level graph only: a's edge to b is deferred, so there is no cycle
+    # at import time.
+    assert detect_import_cycles(root) == []
