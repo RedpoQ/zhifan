@@ -14,7 +14,13 @@ from pathlib import Path
 
 from app.services.answer_service import submit_answer_in_connection
 from app.services.document_reading import read_learning_unit
-from app.storage import get_connection, insert_question
+from app.storage import (
+    get_connection,
+    insert_question,
+    insert_recall_review_task,
+    insert_recall_review_validation_attempt,
+    update_recall_review_task_completed,
+)
 from app.storage.history import is_source_bound_recall, is_self_checked_task, require_revision
 
 PATH = 'source_bound_recall_v1'
@@ -206,14 +212,22 @@ def submit_recall(question_id, *, answer, action, idempotency_key, review_task_i
         conn.execute('INSERT INTO recall_submissions VALUES (?, ?, ?, ?, ?)',
                      (question_id, idempotency_key, fingerprint, result.attempt_id, review_task_id))
         if task:
-            conn.execute('''INSERT INTO review_validation_attempts
-                         (answer_attempt_id, review_task_id, idempotency_key, request_fingerprint, result, created_at)
-                         VALUES (?, ?, ?, ?, 'unknown', ?)''',
-                         (result.attempt_id, review_task_id, idempotency_key, fingerprint, _now()))
-            conn.execute('''UPDATE review_tasks SET status = 'awaiting_validation',
-                         action_completed_at = ?, validation_attempt_id = ?, validation_count = 1,
-                         validation_result = 'unknown', validated_at = ? WHERE id = ?''',
-                         (_now(), result.attempt_id, _now(), review_task_id))
+            insert_recall_review_validation_attempt(
+                conn,
+                answer_attempt_id=result.attempt_id,
+                review_task_id=review_task_id,
+                idempotency_key=idempotency_key,
+                request_fingerprint=fingerprint,
+                result='unknown',
+                created_at=_now(),
+            )
+            update_recall_review_task_completed(
+                conn,
+                review_task_id=review_task_id,
+                action_completed_at=_now(),
+                validation_attempt_id=result.attempt_id,
+                validated_at=_now(),
+            )
         detail = _detail(conn, result.attempt_id, info['documentId'])
         conn.commit()
         return detail
@@ -247,9 +261,15 @@ def start_review(document_id, attempt_id, key, *, db_path):
         question = _question(conn, detail['questionId'])
         existing = conn.execute('SELECT * FROM review_tasks WHERE id = ?', (task_id,)).fetchone()
         if existing is None:
-            conn.execute('''INSERT INTO review_tasks (id, weakness_item_id, document_id, learning_unit_id,
-                         question_id, source_attempt_id, action_type, status, created_at, started_at)
-                         VALUES (?, NULL, ?, ?, ?, ?, 'review_learning_unit', 'in_progress', ?, ?)''',
-                         (task_id, document_id, detail['learningUnitId'], detail['questionId'], attempt_id, _now(), _now()))
+            insert_recall_review_task(
+                conn,
+                id=task_id,
+                document_id=document_id,
+                learning_unit_id=detail['learningUnitId'],
+                question_id=detail['questionId'],
+                source_attempt_id=attempt_id,
+                created_at=_now(),
+                started_at=_now(),
+            )
         conn.commit()
         return {'reviewTaskId': task_id, 'question': delivery(question)}

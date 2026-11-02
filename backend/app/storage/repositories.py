@@ -505,6 +505,34 @@ def insert_review_task(
     )
 
 
+def insert_recall_review_task(
+    conn: sqlite3.Connection,
+    *,
+    id: str,
+    document_id: str,
+    learning_unit_id: str,
+    question_id: str,
+    source_attempt_id: str,
+    created_at: str,
+    started_at: str,
+) -> None:
+    """Create a record-derived recall review in the caller's transaction.
+
+    Recall reviews have no WeaknessItem, so they cannot use insert_review_task.
+    """
+    _reserve_write(conn)
+    conn.execute(
+        """
+        INSERT INTO review_tasks (
+          id, weakness_item_id, document_id, learning_unit_id,
+          question_id, source_attempt_id, action_type, status,
+          created_at, started_at
+        ) VALUES (?, NULL, ?, ?, ?, ?, 'review_learning_unit', 'in_progress', ?, ?);
+        """,
+        (id, document_id, learning_unit_id, question_id, source_attempt_id, created_at, started_at),
+    )
+
+
 _REVIEW_TASK_SELECT = """
 SELECT
   rt.*,
@@ -624,6 +652,35 @@ def update_review_task_completed(
     )
 
 
+def update_recall_review_task_completed(
+    conn: sqlite3.Connection,
+    *,
+    review_task_id: str,
+    action_completed_at: str,
+    validation_attempt_id: str,
+    validated_at: str,
+) -> None:
+    """Record the single recall validation Attempt on a record-derived review.
+
+    This is the recall path's own completion shape; it is not the
+    WeaknessItem-backed transition in update_review_task_validation.
+    """
+    _reserve_write(conn)
+    conn.execute(
+        """
+        UPDATE review_tasks
+        SET status = 'awaiting_validation',
+            action_completed_at = ?,
+            validation_attempt_id = ?,
+            validation_count = 1,
+            validation_result = 'unknown',
+            validated_at = ?
+        WHERE id = ?;
+        """,
+        (action_completed_at, validation_attempt_id, validated_at, review_task_id),
+    )
+
+
 def get_review_validation_attempt_by_key(
     conn: sqlite3.Connection,
     *,
@@ -698,6 +755,29 @@ def insert_review_validation_attempt(
             result,
             created_at,
         ),
+    )
+
+
+def insert_recall_review_validation_attempt(
+    conn: sqlite3.Connection,
+    *,
+    answer_attempt_id: str,
+    review_task_id: str,
+    idempotency_key: str,
+    request_fingerprint: str,
+    result: str,
+    created_at: str,
+) -> None:
+    """Insert the recall path's validation row in the caller's transaction."""
+    _reserve_write(conn)
+    conn.execute(
+        """
+        INSERT INTO review_validation_attempts (
+          answer_attempt_id, review_task_id, idempotency_key,
+          request_fingerprint, result, created_at
+        ) VALUES (?, ?, ?, ?, ?, ?);
+        """,
+        (answer_attempt_id, review_task_id, idempotency_key, request_fingerprint, result, created_at),
     )
 
 

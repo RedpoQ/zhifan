@@ -9,8 +9,12 @@ import pytest
 from fastapi.testclient import TestClient
 
 from app.main import app
-from app.services import answer_service, question_service, document_processor
+from app.services import answer_service, question_service, document_processor, recall_service
 from app.services.recall_service import create_recall, submit_recall
+from app.services.review_validation_service import (
+    ReviewValidationAssociationError,
+    submit_review_validation,
+)
 from app.storage import database
 from tests.test_document_reading import fixed_input, upload_and_units
 from tests.test_review_validation import _seed_awaiting_task
@@ -336,3 +340,143 @@ def test_failure_rolls_back_attempt_and_review(tmp_path, monkeypatch):
     with pytest.raises(RuntimeError, match='failure after'):
         submit(client, task)
     assert not rows('answer_attempts') and not rows('recall_submissions')
+
+
+def test_recall_review_records_pin_dual_shape_and_validation_semantics(tmp_path):
+    client, doc, unit, task, _ = setup(tmp_path, 'md')
+    record = submit(client, task)
+    review = client.post(
+        f"/api/documents/{doc}/history/{record['attemptId']}/review",
+        json={'idempotencyKey': 'characterize-review'},
+    ).json()
+
+    created = rows('review_tasks')
+    assert len(created) == 1
+    task_row = created[0]
+    assert task_row['id'] == review['reviewTaskId']
+    assert task_row['weakness_item_id'] is None
+    assert task_row['document_id'] == doc
+    assert task_row['learning_unit_id'] == unit.id
+    assert task_row['question_id'] == task['questionId']
+    assert task_row['source_attempt_id'] == record['attemptId']
+    assert task_row['action_type'] == 'review_learning_unit'
+    assert task_row['status'] == 'in_progress'
+    assert task_row['validation_count'] == 0
+    assert task_row['validation_result'] is None
+    assert task_row['created_at'] and task_row['started_at']
+
+    again = submit(
+        client, task, '再次复述', key='characterize-answer',
+        review=review['reviewTaskId'],
+    )
+    completed = rows('review_tasks')[0]
+    assert completed['status'] == 'awaiting_validation'
+    assert completed['validation_attempt_id'] == again['attemptId']
+    assert completed['validation_count'] == 1
+    assert completed['validation_result'] == 'unknown'
+    assert completed['action_completed_at'] and completed['validated_at']
+
+    validations = rows('review_validation_attempts')
+    assert len(validations) == 1
+    assert validations[0]['answer_attempt_id'] == again['attemptId']
+    assert validations[0]['review_task_id'] == review['reviewTaskId']
+    assert validations[0]['idempotency_key'] == 'characterize-answer'
+    assert validations[0]['result'] == 'unknown'
+    assert validations[0]['request_fingerprint']
+    assert not rows('weakness_items')
+
+
+def test_recall_review_is_rejected_by_e2_validation(tmp_path):
+    client, doc, _unit, task, _ = setup(tmp_path, 'md')
+    record = submit(client, task)
+    review = client.post(
+        f"/api/documents/{doc}/history/{record['attemptId']}/review",
+        json={'idempotencyKey': 'e2-reject'},
+    ).json()
+
+    with pytest.raises(ReviewValidationAssociationError):
+        submit_review_validation(
+            review['reviewTaskId'],
+            answer='验证答案',
+            answer_payload=None,
+            idempotency_key='e2',
+            db_path=database.get_default_database_path(),
+        )
+
+    assert rows('review_tasks')[0]['status'] == 'in_progress'
+    assert len(rows('answer_attempts')) == 1
+
+def test_recall_review_uses_stable_timestamp_sequence(tmp_path, monkeypatch):
+    client, doc, _unit, task, _ = setup(tmp_path, 'md')
+    record = submit(client, task)
+
+    calls = []
+
+    def fake_now():
+        value = f'2026-01-01T00:00:{len(calls):02d}+00:00'
+        calls.append(value)
+        return value
+
+    monkeypatch.setattr(recall_service, '_now', fake_now)
+    review = client.post(
+        f"/api/documents/{doc}/history/{record['attemptId']}/review",
+        json={'idempotencyKey': 'timestamp-order'},
+    ).json()
+    task_row = rows('review_tasks')[0]
+    assert task_row['created_at'] == calls[0]
+    assert task_row['started_at'] == calls[1]
+
+    submit(client, task, '再次复述', key='timestamp-order-answer', review=review['reviewTaskId'])
+    completed = rows('review_tasks')[0]
+    assert completed['action_completed_at'] == calls[3]
+    assert completed['validated_at'] == calls[4]
+    validation = rows('review_validation_attempts')[0]
+    assert validation['created_at'] == calls[2]
+    assert len(calls) == 5
+
+
+def test_recall_review_failure_rolls_back_all_writes(tmp_path, monkeypatch):
+    client, doc, _unit, task, _ = setup(tmp_path, 'md')
+    record = submit(client, task)
+    review = client.post(
+        f"/api/documents/{doc}/history/{record['attemptId']}/review",
+        json={'idempotencyKey': 'rollback'},
+    ).json()
+
+    def fail(*args, **kwargs):
+        raise RuntimeError('failure after review writes')
+
+    monkeypatch.setattr(recall_service, 'update_recall_review_task_completed', fail)
+    with pytest.raises(RuntimeError, match='failure after review writes'):
+        submit(client, task, '再次复述', key='rollback-answer', review=review['reviewTaskId'])
+
+    assert not rows('review_validation_attempts')
+    assert [row['idempotency_key'] for row in rows('recall_submissions')] == ['submit']
+    task_row = rows('review_tasks')[0]
+    assert task_row['status'] == 'in_progress'
+    assert task_row['validation_count'] == 0
+    assert len(rows('answer_attempts')) == 1
+
+
+def test_recall_review_full_update_rolls_back_when_later_step_fails(tmp_path, monkeypatch):
+    client, doc, _unit, task, _ = setup(tmp_path, 'md')
+    record = submit(client, task)
+    review = client.post(
+        f"/api/documents/{doc}/history/{record['attemptId']}/review",
+        json={'idempotencyKey': 'rollback-after-update'},
+    ).json()
+
+    def fail_detail(*args, **kwargs):
+        raise RuntimeError('failure after review update')
+
+    monkeypatch.setattr(recall_service, '_detail', fail_detail)
+    with pytest.raises(RuntimeError, match='failure after review update'):
+        submit(client, task, '再次复述', key='rollback-after-update-answer', review=review['reviewTaskId'])
+
+    assert not rows('review_validation_attempts')
+    assert [row['idempotency_key'] for row in rows('recall_submissions')] == ['submit']
+    task_row = rows('review_tasks')[0]
+    assert task_row['status'] == 'in_progress'
+    assert task_row['validation_count'] == 0
+    assert task_row['validation_attempt_id'] is None
+    assert len(rows('answer_attempts')) == 1
