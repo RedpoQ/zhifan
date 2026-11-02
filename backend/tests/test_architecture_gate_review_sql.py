@@ -44,12 +44,17 @@ STORAGE_PACKAGE = ("app", "storage")
 DETAIL_LIMIT = 80
 
 # SQLite accepts comments in place of whitespace and a conflict clause after
-# INSERT/UPDATE. Both keep the statement fully literal, so the gate must see
-# through them; a quoted identifier has to close to count as this table.
-_SQL_GAP = r"(?:\s+|/\*.*?\*/|--[^\n]*(?:\n|$))+"
+# INSERT/UPDATE. Each gap unit consumes a disjoint first character and a block
+# comment cannot run past its own closing delimiter, so the gaps stay linear
+# instead of backtracking over partitions. A quoted identifier ends at its
+# closing quote, which also lets `"review_tasks"SET` count as a write.
+_SQL_GAP = r"(?:\s|/\*(?:[^*]|\*(?!/))*\*/|--[^\n]*(?:\n|$))*"
 _TABLE = (
-    r"(?:\"review_tasks\"|'review_tasks'|`review_tasks`|\[review_tasks\]"
-    r"|review_tasks)(?![A-Za-z0-9_])"
+    r'(?:"review_tasks"(?!")'
+    r"|'review_tasks'(?!')"
+    r"|`review_tasks`(?!`)"
+    r"|\[review_tasks\](?!\])"
+    r"|review_tasks(?![A-Za-z0-9_]))"
 )
 
 _WRITE_PATTERN = re.compile(
@@ -360,6 +365,36 @@ def test_conflict_clauses_and_sql_comments_are_detected(
 def test_quoted_look_alike_identifiers_are_not_detected(
     tmp_path: Path, sql: str
 ) -> None:
+    source = f"def write(conn):\n    conn.execute({sql!r})\n"
+
+    violations = _detect_one(tmp_path, "app/services/bad.py", source)
+
+    assert violations == []
+
+
+@pytest.mark.parametrize(
+    "sql",
+    [
+        'UPDATE "review_tasks"SET status = 1',
+        "UPDATE" + " " * 2000 + "review_tasks SET status = 1",
+    ],
+)
+def test_tightly_quoted_and_wide_gaps_are_detected(tmp_path: Path, sql: str) -> None:
+    source = f"def write(conn):\n    conn.execute({sql!r})\n"
+
+    violations = _detect_one(tmp_path, "app/services/bad.py", source)
+
+    assert len(violations) == 1
+
+
+@pytest.mark.parametrize(
+    "sql",
+    [
+        "UPDATE /* a */ other_table SET /* b */ review_tasks = 1",
+        'UPDATE "review_tasks""archive" SET status = 1',
+    ],
+)
+def test_comments_do_not_swallow_the_next_token(tmp_path: Path, sql: str) -> None:
     source = f"def write(conn):\n    conn.execute({sql!r})\n"
 
     violations = _detect_one(tmp_path, "app/services/bad.py", source)

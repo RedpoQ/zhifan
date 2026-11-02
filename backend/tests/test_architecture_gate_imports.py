@@ -330,12 +330,9 @@ def test_g1_storage_does_not_depend_on_services() -> None:
     baseline_keys = set(load_baseline()[G1])
     assert {violation.key for violation in violations} == baseline_keys
     # The rule constrains (importer -> target) relationships, so several import
-    # sites of one relationship collapse into a single key. The number of sites
-    # is deliberately not pinned: fixing one of them must keep the gate green.
-    history = [v for v in violations if v.path == "app/storage/history.py"]
-    assert {v.key for v in history} == {
-        "app/storage/history.py -> app.services.question_delivery"
-    }
+    # sites of one relationship collapse into a single key. Nothing here pins a
+    # count or a specific historical key: repairing one site, or all of them
+    # together with their baseline entry, must keep the gate green.
 
 
 def test_g2_services_do_not_depend_on_api() -> None:
