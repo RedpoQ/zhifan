@@ -862,3 +862,13 @@ def list_current_review_tasks(conn: sqlite3.Connection, document_id: str) -> lis
         WHERE rt.document_id = ? AND lu.content_revision_id = d.current_content_revision_id
         ORDER BY CASE rt.status WHEN 'in_progress' THEN 0 WHEN 'pending' THEN 1
         WHEN 'awaiting_validation' THEN 2 ELSE 3 END, rt.created_at DESC, rt.id DESC""", (document_id,)).fetchall())
+
+
+def list_document_ids_with_weakness_items(conn: sqlite3.Connection) -> list[str]:
+    """Documents that own at least one WeaknessItem, for repair scans."""
+    return [
+        str(row[0])
+        for row in conn.execute(
+            "SELECT DISTINCT document_id FROM weakness_items ORDER BY document_id;"
+        ).fetchall()
+    ]

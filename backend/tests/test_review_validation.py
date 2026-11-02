@@ -1219,20 +1219,98 @@ def _answer_count(question_id: str) -> int:
         )
 
 
-def test_first_wrong_answer_does_not_create_a_review_task() -> None:
+def test_first_wrong_answer_creates_the_review_task_in_the_same_write() -> None:
+    """New spec (was: answering never creates a task; GET materialized it).
+
+    The task now appears as part of the failing write, so a learner never needs
+    a separate list read to own an executable task.
+    """
     document_id, question_id = _seed_unanswered_question(suffix="first-failure")
 
     answered = client.post(f"/api/questions/{question_id}/answer", json={"answer": "完全错误"})
 
     assert answered.status_code == 200
     assert answered.json()["result"] == "wrong"
-    assert answered.json()["weaknessItemId"] is not None
+    weakness_item_id = answered.json()["weaknessItemId"]
+    assert weakness_item_id is not None
     with database.get_connection(database.get_default_database_path()) as conn:
         tasks = conn.execute(
-            "SELECT COUNT(*) AS count FROM review_tasks WHERE document_id = ?", (document_id,)
+            "SELECT * FROM review_tasks WHERE document_id = ?", (document_id,)
+        ).fetchall()
+        attempts = conn.execute(
+            "SELECT COUNT(*) AS count FROM answer_attempts WHERE question_id = ?",
+            (question_id,),
         ).fetchone()["count"]
-    # Task materialization stays lazy (Task B owns that); answering never creates one.
-    assert tasks == 0
+    assert attempts == 1
+    assert len(tasks) == 1
+    task = dict(tasks[0])
+    assert task["weakness_item_id"] == weakness_item_id
+    assert task["status"] == "pending"
+    # The task points at the Attempt that created it, in that same transaction.
+    assert task["source_attempt_id"] == answered.json()["attemptId"]
+    # Reading the list is a pure read and yields the already-created task.
+    listed = client.get(f"/api/documents/{document_id}/review-tasks")
+    assert listed.json()["total"] == 1
+    assert listed.json()["tasks"][0]["sourceAttemptId"] == answered.json()["attemptId"]
+
+
+def test_created_task_failure_rolls_back_attempt_weakness_and_task(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    _, question_id = _seed_unanswered_question(suffix="create-rollback")
+    original = review_task_service.ensure_review_task_for_weakness_in_connection
+    inserted: list[str] = []
+
+    def fail_after_insert(conn, weakness_item_id: str):
+        row = original(conn, weakness_item_id)
+        inserted.append(str(row["id"]) if row is not None else "missing")
+        raise RuntimeError("injected after review task insert")
+
+    monkeypatch.setattr(
+        review_task_service,
+        "ensure_review_task_for_weakness_in_connection",
+        fail_after_insert,
+    )
+    with pytest.raises(RuntimeError, match="injected after review task insert"):
+        answer_service.submit_answer(
+            question_id,
+            "完全错误",
+            db_path=database.get_default_database_path(),
+        )
+
+    # The insert really happened before the failure...
+    assert len(inserted) == 1 and inserted[0] != "missing"
+    # ...and the whole write rolled back with it.
+    assert _answer_count(question_id) == 0
+    with database.get_connection(database.get_default_database_path()) as conn:
+        assert conn.execute("SELECT COUNT(*) FROM weakness_items").fetchone()[0] == 0
+        assert conn.execute("SELECT COUNT(*) FROM review_tasks").fetchone()[0] == 0
+
+
+def test_repeated_wrong_answers_keep_one_task_on_the_latest_attempt() -> None:
+    document_id, question_id = _seed_unanswered_question(suffix="repeat-wrong")
+    first = client.post(f"/api/questions/{question_id}/answer", json={"answer": "完全错误"})
+    assert first.status_code == 200
+    with database.get_connection(database.get_default_database_path()) as conn:
+        created = dict(conn.execute("SELECT * FROM review_tasks").fetchone())
+
+    second = client.post(f"/api/questions/{question_id}/answer", json={"answer": "还是完全错误"})
+
+    assert second.status_code == 200 and second.json()["result"] == "wrong"
+    with database.get_connection(database.get_default_database_path()) as conn:
+        rows = conn.execute(
+            "SELECT * FROM review_tasks WHERE document_id = ?", (document_id,)
+        ).fetchall()
+    assert len(rows) == 1
+    task = dict(rows[0])
+    assert task["id"] == created["id"]
+    assert task["source_attempt_id"] == second.json()["attemptId"]
+    assert task["source_attempt_id"] != created["source_attempt_id"]
+    assert task["status"] == "pending"
+    assert task["validation_count"] == created["validation_count"] == 0
+    assert task["validation_attempt_id"] is None
+    assert task["validated_at"] is None
+    assert _answer_count(question_id) == 2
 
 
 def test_pending_task_keeps_status_and_advances_source_attempt() -> None:

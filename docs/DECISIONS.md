@@ -486,12 +486,16 @@ Design Freeze 的含义：
 
 决定：
 
-- `answer_service` 只写 `answer_attempts` / `weakness_items` 事实并返回 `result`、`attemptId`、`weaknessItemId`；不再直接写 `review_tasks`。
+- `answer_service` 只写 `answer_attempts` / `weakness_items` 事实并返回 `result`、`attemptId`、`weaknessItemId`；不直接写 `review_tasks`。
 - 重开规则收敛到 Review 领域单一入口 `review_task_service.sync_review_task_evidence_in_connection`，由纯函数 `reconcile_decision(current_status, observed_result)` 判定：只有失败观察（`wrong`/`partial`）且 `current_status == "validated"` 才翻回 `pending`，其余状态保留，`correct`/`unknown` 不改变状态。
-- 该入口不自带 `BEGIN`/`COMMIT`/`ROLLBACK`，必须运行在调用方事务内；Task A 不创建缺失任务，任务物化仍由 GET 惰性路径负责。
+- 该入口不自带 `BEGIN`/`COMMIT`/`ROLLBACK`，必须运行在调用方事务内。
+- 任务创建也归该入口：失败写事件（`wrong`/`partial` 作答）在同一事务内创建 WeaknessItem 所属的 ReviewTask，不再依赖 GET 惰性物化。
+- 历史 WeaknessItem 由启动时的幂等 reconcile（`reconcile_all_review_tasks`）补齐；它只补新建，不重写已有任务，也不为已被 superseded 的 revision 建任务。
+- `GET /api/documents/{id}/review-tasks` 是纯读：使用只读连接，不创建任务、不改写任何行。
 
 原因：
 
-- 重开是复习生命周期语义，不是作答判定语义；规则留在作答域会让作答服务承担第二个领域的状态所有权。
+- 重开与创建都是复习生命周期语义，不是作答判定语义；规则留在作答域会让作答服务承担第二个领域的状态所有权。
 - 规则以 SQL `CASE` 内联在存储层时无法单测、无法给出原因码，也无法区分“未观察”和“保留状态”。
-- 保持同事务与“不创建任务”边界，避免引入第二个状态源、异步投影或隐含副作用。
+- 创建跟随失败写事件，保证学习者不需要额外一次列表读取就拥有可执行任务，且与 Attempt/Weakness 同事务回滚。
+- GET 写库会使读接口变成写入者，并在旧 revision 上产生隐式补建；把修复显式化为启动 reconcile 后，读路径无副作用且可幂等重跑。

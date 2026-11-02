@@ -285,8 +285,11 @@ def test_real_bound_review_exact_version_replay_and_reprocess_retention(live):
     before = row(path, q.id)
     newer = objectives.create_objective_version(prepared, db_path=path, objective_id=ov["objective_id"])
     assert newer["id"] != ov["id"]
+    from app.services.review_task_service import get_or_create_review_task
     from tests.historical_performance import seed_historical_performance
-    seed_historical_performance(q.id, "完全错误的无关回答", db_path=path)
+    seeded = seed_historical_performance(q.id, "完全错误的无关回答", db_path=path)
+    assert seeded.weakness_item_id
+    assert get_or_create_review_task(seeded.weakness_item_id, db_path=path)
     tasks = client.get(f"/api/documents/{doc}/review-tasks").json()["tasks"]
     task = tasks[0]["id"]
     assert client.post(f"/api/review-tasks/{task}/start").status_code == 200

@@ -256,6 +256,11 @@ WeaknessItem 的 `attempt_id` 保持同一证据版本。同一题再次作答�
 Attempt / WeaknessItem 事实：只有此前已 `validated` 的任务在新的失败观察下翻回 `pending`，其余状态保留；
 重开只改状态与来源证据，保留验证历史列与 `review_validation_attempts` 行，不构成掌握判断。
 
+任务创建也发生在该失败写事件事务内（同一入口）；历史 WeaknessItem 缺少任务时，由启动时的
+幂等 reconcile（`reconcile_all_review_tasks`）补齐。reconcile 只补新建，不重写已有任务，
+也不为已被 superseded 的 revision 建任务，可重复执行。任务列表读取是纯读：使用只读连接，
+不创建、不改写任何行。
+
 ## 5. FTS5 设计
 
 第一版默认使用 SQLite FTS5 做本地关键词检索，不上向量检索。

@@ -56,7 +56,19 @@ app.include_router(api_router)
 
 @app.on_event("startup")
 def _startup_init_database() -> None:
-    init_database(get_default_database_path())
+    db_path = get_default_database_path()
+    init_database(db_path)
+    # Facts written before ReviewTasks were created on the write path still own
+    # an executable task. Repair is idempotent; failures must fail startup.
+    from app.services.review_task_service import reconcile_all_review_tasks
+
+    repaired = reconcile_all_review_tasks(db_path=db_path)
+    if repaired.created:
+        logger.info(
+            "reconciled %s review task(s) across %s document(s)",
+            repaired.created,
+            repaired.documents,
+        )
     if os.environ.get("ZHIFAN_DESKTOP_MODE") == "1":
         desktop_config_service.apply_saved_config_to_env()
 

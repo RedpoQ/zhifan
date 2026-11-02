@@ -278,16 +278,43 @@ def test_writer_order_serializes_execution_with_reprocess(monkeypatch, action, s
 
 
 def test_backfill_does_not_create_historical_task():
+    """Split spec: the write event owns task creation, reconcile excludes stale facts.
+
+    Old spec: answering never created a task and the list read backfilled one, so
+    a superseded WeaknessItem proved nothing could be created. Now the failure
+    write creates its own task, and the repair scan must still refuse to create
+    anything for a WeaknessItem whose revision has been superseded.
+    """
     doc, _, q, _ = seed()
-    response = client.post(f"/api/questions/{q}/answer", json={"answer": "无关的错误"})
+    response = client.post("/api/questions/" + q + "/answer", json={"answer": "无关的错误"})
     weakness = response.json()["weaknessItemId"]
     assert weakness
+    db_path = database.get_default_database_path()
+    with database.get_connection(db_path) as conn:
+        created = [dict(row) for row in conn.execute("SELECT * FROM review_tasks")]
+    assert len(created) == 1
+    assert created[0]["weakness_item_id"] == weakness
+    assert created[0]["source_attempt_id"] == response.json()["attemptId"]
+
     assert reprocess(doc).error_message is None
-    assert client.get(f"/api/documents/{doc}/review-tasks").json()["total"] == 0
+
+    # The row still exists, but it belongs to the superseded revision.
+    assert client.get("/api/documents/" + doc + "/review-tasks").json()["total"] == 0
     with pytest.raises(SupersededScopeError):
-        review_task_service.get_or_create_review_task(weakness, db_path=database.get_default_database_path())
-    with database.get_connection(database.get_default_database_path()) as conn:
-        assert conn.execute("SELECT COUNT(*) FROM review_tasks").fetchone()[0] == 0
+        review_task_service.get_or_create_review_task(weakness, db_path=db_path)
+
+    document_scope = review_task_service.reconcile_review_tasks_for_document(doc, db_path=db_path)
+    # The write event already owns this task, so the repair scan has nothing to
+    # do: it neither creates a duplicate nor rewrites the existing row.
+    assert document_scope.created == 0
+    assert document_scope.skipped == ()
+    everything = review_task_service.reconcile_all_review_tasks(db_path=db_path)
+    assert everything.created == 0
+    assert everything.skipped == ()
+
+    with database.get_connection(db_path) as conn:
+        assert conn.execute("SELECT COUNT(*) FROM review_tasks").fetchone()[0] == 1
+    assert client.get("/api/documents/" + doc + "/review-tasks").json()["total"] == 0
 
 
 def test_committed_answer_response_survives_reprocess_before_feedback_read(monkeypatch):
