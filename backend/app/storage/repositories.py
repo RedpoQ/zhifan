@@ -242,7 +242,7 @@ def insert_question(
 ) -> None:
     # Keep storage importable on its own; importing the services package while
     # app.storage is still initializing creates a circular import.
-    from app.services.question_types import normalize_question_type
+    from app.models.question_types import normalize_question_type
 
     _reserve_write(conn)
     require_current_unit(conn, learning_unit_id)

@@ -26,7 +26,7 @@ from app.services.question_delivery import (
     learner_delivery,
     learner_delivery_stem,
 )
-from app.services.question_types import normalize_question_type
+from app.models.question_types import normalize_question_type
 from app.storage.history import require_current_unit, require_revision
 from app.storage import database
 from app.storage.repositories import (

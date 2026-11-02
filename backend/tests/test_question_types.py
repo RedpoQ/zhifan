@@ -1,4 +1,4 @@
-from app.services.question_types import normalize_question_type, question_type_label
+from app.models.question_types import normalize_question_type, question_type_label
 
 
 def test_chinese_recall_variants_map_to_concept_recall() -> None:
