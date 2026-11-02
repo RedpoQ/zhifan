@@ -44,26 +44,32 @@ STORAGE_PACKAGE = ("app", "storage")
 DETAIL_LIMIT = 80
 
 # SQLite accepts comments in place of whitespace and a conflict clause after
-# INSERT/UPDATE. Each gap unit consumes a disjoint first character and a block
-# comment cannot run past its own closing delimiter, so the gaps stay linear
-# instead of backtracking over partitions. A quoted identifier ends at its
-# closing quote, which also lets `"review_tasks"SET` count as a write.
-_SQL_GAP = r"(?:\s|/\*(?:[^*]|\*(?!/))*\*/|--[^\n]*(?:\n|$))*"
-_TABLE = (
+# INSERT/UPDATE. A gap unit consumes one whitespace character or one whole
+# comment whose body cannot cross its own closing delimiter, so gaps stay
+# linear. A bare table name must be separated from the keyword (or from the
+# schema qualifier); a quoted identifier may close directly against the next
+# keyword, which is still a token boundary.
+_SQL_RUN = r"(?:\s|/\*(?:[^*]|\*(?!/))*\*/|--[^\n]*(?:\n|$))+"
+_BARE_TABLE = r"review_tasks(?![A-Za-z0-9_])"
+_QUOTED_TABLE = (
     r'(?:"review_tasks"(?!")'
     r"|'review_tasks'(?!')"
     r"|`review_tasks`(?!`)"
     r"|\[review_tasks\](?!\])"
-    r"|review_tasks(?![A-Za-z0-9_]))"
+    r")"
+)
+_TABLE_EXPR = (
+    rf"(?:{_SQL_RUN}(?:[A-Za-z_][A-Za-z0-9_]*\s*\.\s*)?{_BARE_TABLE}"
+    rf"|(?:{_SQL_RUN})?{_QUOTED_TABLE})"
 )
 
 _WRITE_PATTERN = re.compile(
-    r"\b(?:"
-    rf"INSERT{_SQL_GAP}(?:OR{_SQL_GAP}[A-Za-z]+{_SQL_GAP})?INTO"
-    rf"|REPLACE{_SQL_GAP}INTO"
-    rf"|UPDATE(?:{_SQL_GAP}OR{_SQL_GAP}[A-Za-z]+)?"
-    rf"|DELETE{_SQL_GAP}FROM"
-    rf"){_SQL_GAP}(?:[A-Za-z_][A-Za-z0-9_]*\s*\.\s*)?{_TABLE}",
+    rf"\b(?:"
+    rf"INSERT{_SQL_RUN}(?:OR{_SQL_RUN}[A-Za-z]+{_SQL_RUN})?INTO"
+    rf"|REPLACE{_SQL_RUN}INTO"
+    rf"|UPDATE(?:{_SQL_RUN}OR{_SQL_RUN}[A-Za-z]+)?"
+    rf"|DELETE{_SQL_RUN}FROM"
+    rf"){_TABLE_EXPR}",
     re.IGNORECASE | re.DOTALL,
 )
 
@@ -398,5 +404,23 @@ def test_comments_do_not_swallow_the_next_token(tmp_path: Path, sql: str) -> Non
     source = f"def write(conn):\n    conn.execute({sql!r})\n"
 
     violations = _detect_one(tmp_path, "app/services/bad.py", source)
+
+    assert violations == []
+
+
+@pytest.mark.parametrize(
+    "sql",
+    [
+        "SELECT UPDATEreview_tasks FROM other_table",
+        "SELECT INSERTINTOreview_tasks FROM other_table",
+        "SELECT DELETEFROMreview_tasks FROM other_table",
+    ],
+)
+def test_keywords_glued_to_a_column_name_are_not_detected(
+    tmp_path: Path, sql: str
+) -> None:
+    source = f"def read(conn):\n    conn.execute({sql!r})\n"
+
+    violations = _detect_one(tmp_path, "app/services/ok.py", source)
 
     assert violations == []
