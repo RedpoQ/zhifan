@@ -21,6 +21,7 @@ from app.storage.repositories import (
 from app.storage import (
     find_review_task_for_weakness,
     get_connection,
+    get_readonly_connection,
     get_latest_review_validation_feedback,
     get_review_task,
     get_weakness_item,
@@ -319,8 +320,15 @@ def ensure_review_task_for_weakness_in_connection(
         try:
             _insert_for_weakness(conn, weakness)
         except sqlite3.IntegrityError:
-            pass
-        row = find_review_task_for_weakness(conn, weakness_item_id)
+            # Only a lost UNIQUE(weakness_item_id) race is benign, and only if
+            # the winner's row is visible here. Otherwise the failure is real
+            # (id collision, missing foreign key, ...) and must abort the
+            # caller's transaction rather than look like "no task".
+            row = find_review_task_for_weakness(conn, weakness_item_id)
+            if row is None:
+                raise
+        else:
+            row = find_review_task_for_weakness(conn, weakness_item_id)
     return row
 
 
@@ -341,20 +349,13 @@ def get_or_create_review_task(
     return _to_review_task(row) if row is not None else None
 
 
-def _read_connection(db_path: Path | str) -> sqlite3.Connection:
-    """Read-only connection: reads must never create or migrate the database."""
-    conn = sqlite3.connect(Path(db_path).resolve().as_uri() + "?mode=ro", uri=True)
-    conn.row_factory = sqlite3.Row
-    return conn
-
-
 def list_review_tasks_for_document(
     document_id: str,
     *,
     db_path: Path | str,
 ) -> list[ReviewTask]:
     """Pure read of persisted tasks; task creation happens on the write path."""
-    with closing(_read_connection(db_path)) as conn:
+    with closing(get_readonly_connection(db_path)) as conn:
         conn.execute("BEGIN;")
         rows = list_current_review_tasks(conn, document_id)
         tasks = [
@@ -380,7 +381,7 @@ def reconcile_review_tasks_for_document(
     never materializes a task for a superseded revision.
     """
     if dry_run:
-        with closing(_read_connection(db_path)) as conn:
+        with closing(get_readonly_connection(db_path)) as conn:
             conn.execute("BEGIN;")
             weaknesses = list_weakness_items(conn, document_id)
             candidates: list[str] = []
@@ -418,9 +419,6 @@ def reconcile_review_tasks_for_document(
                 except SupersededScopeError:
                     skipped.append(ReconcileSkip(weakness_id, "superseded_scope"))
                     continue
-                except sqlite3.IntegrityError:
-                    skipped.append(ReconcileSkip(weakness_id, "unique_race"))
-                    continue
                 if row is None:
                     skipped.append(ReconcileSkip(weakness_id, "weakness_missing"))
                     continue
@@ -445,7 +443,7 @@ def reconcile_all_review_tasks(
 ) -> ReconcileResult:
     """Repair scan across every document that owns WeaknessItems."""
     if dry_run:
-        with closing(_read_connection(db_path)) as conn:
+        with closing(get_readonly_connection(db_path)) as conn:
             conn.execute("BEGIN;")
             document_ids = list_document_ids_with_weakness_items(conn)
     else:

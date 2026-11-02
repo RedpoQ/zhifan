@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from contextlib import closing
 from typing import Literal
 
 from fastapi import APIRouter, HTTPException
@@ -238,12 +239,16 @@ def _validation_question_response(
 )
 def get_review_tasks(document_id: str) -> ReviewTaskListResponse:
     db_path = database.get_default_database_path()
-    with database.get_connection(db_path) as conn:
-        if get_document(conn, document_id) is None:
-            raise HTTPException(
-                status_code=404,
-                detail={"code": "DOCUMENT_NOT_FOUND", "message": "文档不存在。"},
-            )
+    # The precondition must not create storage: a missing database is an error,
+    # not an empty library. Same read-only contract as the task list itself.
+    with closing(database.get_readonly_connection(db_path)) as conn:
+        conn.execute("BEGIN;")
+        document = get_document(conn, document_id)
+    if document is None:
+        raise HTTPException(
+            status_code=404,
+            detail={"code": "DOCUMENT_NOT_FOUND", "message": "文档不存在。"},
+        )
 
     tasks = list_review_tasks_for_document(document_id, db_path=db_path)
     return ReviewTaskListResponse(

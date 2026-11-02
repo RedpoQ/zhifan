@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import sqlite3
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import closing
 from datetime import UTC, datetime
@@ -433,6 +434,29 @@ def test_reconcile_concurrent_runs_create_one_task_per_weakness(db: Path) -> Non
             "SELECT weakness_item_id, COUNT(*) FROM review_tasks GROUP BY weakness_item_id"
         ).fetchall()
     assert [(row[0], row[1]) for row in rows] == [(weakness_id, 1)]
+
+
+def test_readonly_connection_refuses_to_create_a_missing_database(tmp_path: Path) -> None:
+    missing = tmp_path / "nested" / "does-not-exist.sqlite3"
+
+    with pytest.raises(sqlite3.OperationalError):
+        database.get_readonly_connection(missing)
+
+    assert not missing.exists()
+    assert not missing.parent.exists()
+
+
+def test_get_review_tasks_does_not_recreate_a_missing_database() -> None:
+    """The GET precondition must not fall back to a write connection."""
+    db_path = database.get_default_database_path()
+    document_id, _ = _seed_chain(db_path, suffix="missing-db")
+    with TestClient(app, raise_server_exceptions=False) as tolerant:
+        # Startup initialized storage above; now simulate the file vanishing.
+        db_path.unlink()
+        response = tolerant.get(f"/api/documents/{document_id}/review-tasks")
+
+    assert response.status_code >= 500
+    assert not db_path.exists()
 
 
 def test_reconcile_all_covers_every_document_with_weaknesses(db: Path) -> None:

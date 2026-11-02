@@ -491,7 +491,8 @@ Design Freeze 的含义：
 - 该入口不自带 `BEGIN`/`COMMIT`/`ROLLBACK`，必须运行在调用方事务内。
 - 任务创建也归该入口：失败写事件（`wrong`/`partial` 作答）在同一事务内创建 WeaknessItem 所属的 ReviewTask，不再依赖 GET 惰性物化。
 - 历史 WeaknessItem 由启动时的幂等 reconcile（`reconcile_all_review_tasks`）补齐；它只补新建，不重写已有任务，也不为已被 superseded 的 revision 建任务。
-- `GET /api/documents/{id}/review-tasks` 是纯读：使用只读连接，不创建任务、不改写任何行。
+- `GET /api/documents/{id}/review-tasks` 是纯读：列表与其前置文档存在性检查都使用只读连接（`database.get_readonly_connection`，`mode=ro`），不创建任务、不改写任何行，数据库文件缺失时直接失败而不是隐式建库。
+- 任务插入失败不等于“没有任务”：`ensure_review_task_for_weakness_in_connection` 只在重新查询确实读到该 WeaknessItem 的任务时把 `IntegrityError` 视为并发唯一约束竞态；否则原样抛出并回滚调用方事务。reconcile 同样不吞真实插入错误。
 
 原因：
 

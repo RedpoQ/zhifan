@@ -3,6 +3,7 @@ from .database import (
     get_connection,
     get_default_data_dir,
     get_default_database_path,
+    get_readonly_connection,
     init_database,
 )
 from .repositories import (
@@ -63,6 +64,7 @@ __all__ = [
     "get_connection",
     "get_default_data_dir",
     "get_default_database_path",
+    "get_readonly_connection",
     "init_database",
     "insert_answer_attempt",
     "insert_chunks",

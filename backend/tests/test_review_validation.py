@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import sqlite3
 from concurrent.futures import ThreadPoolExecutor
 from datetime import UTC, datetime
 from pathlib import Path
@@ -1284,6 +1285,133 @@ def test_created_task_failure_rolls_back_attempt_weakness_and_task(
     assert _answer_count(question_id) == 0
     with database.get_connection(database.get_default_database_path()) as conn:
         assert conn.execute("SELECT COUNT(*) FROM weakness_items").fetchone()[0] == 0
+        assert conn.execute("SELECT COUNT(*) FROM review_tasks").fetchone()[0] == 0
+
+
+def test_real_task_insert_failure_aborts_the_whole_answer(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A genuine insert failure must not be mistaken for "no task".
+
+    Regression: an unconditional ``except sqlite3.IntegrityError: pass`` let a
+    real failure (id collision, missing foreign key, ...) look like a missing
+    task, so the failing answer committed without its review task.
+    """
+    _, question_id = _seed_unanswered_question(suffix="insert-failure")
+
+    def fail_insert(conn, weakness: object) -> None:
+        raise sqlite3.IntegrityError("injected constraint failure")
+
+    monkeypatch.setattr(review_task_service, "_insert_for_weakness", fail_insert)
+    with pytest.raises(sqlite3.IntegrityError, match="injected constraint failure"):
+        answer_service.submit_answer(
+            question_id,
+            "完全错误",
+            db_path=database.get_default_database_path(),
+        )
+
+    assert _answer_count(question_id) == 0
+    with database.get_connection(database.get_default_database_path()) as conn:
+        assert conn.execute("SELECT COUNT(*) FROM weakness_items").fetchone()[0] == 0
+        assert conn.execute("SELECT COUNT(*) FROM review_tasks").fetchone()[0] == 0
+
+
+def _seed_taskless_weakness(*, suffix: str) -> tuple[str, str]:
+    """Legacy fact: a WeaknessItem that predates write-path task creation."""
+    document_id, question_id = _seed_unanswered_question(suffix=suffix)
+    db_path = database.get_default_database_path()
+    timestamp = datetime.now(UTC).isoformat(timespec="seconds")
+    attempt_id = f"attempt-{suffix}"
+    weakness_id = f"weakness-{suffix}"
+    with database.get_connection(db_path) as conn:
+        insert_answer_attempt(
+            conn,
+            id=attempt_id,
+            question_id=question_id,
+            user_answer="完全错误",
+            result="wrong",
+            missing_points_json="[]",
+            error_reason="错误原因",
+            source_refs_json="[]",
+            created_at=timestamp,
+        )
+        insert_weakness_item(
+            conn,
+            id=weakness_id,
+            document_id=document_id,
+            learning_unit_id=f"lu-{suffix}",
+            question_id=question_id,
+            attempt_id=attempt_id,
+            concept="遗留概念",
+            missing_point="遗留遗漏点",
+            error_reason="错误原因",
+            source_refs_json="[]",
+            review_status="pending",
+            created_at=timestamp,
+            updated_at=timestamp,
+        )
+        conn.commit()
+    with database.get_connection(db_path) as conn:
+        assert conn.execute("SELECT COUNT(*) FROM review_tasks").fetchone()[0] == 0
+    return document_id, weakness_id
+
+
+def test_lost_unique_race_is_still_treated_as_success(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The benign case stays benign: if the winner's row is visible, reuse it.
+
+    The helper only tolerates an IntegrityError when the task for that
+    WeaknessItem is readable afterwards (the UNIQUE race lost to a concurrent
+    writer). Every other integrity failure is re-raised.
+    """
+    _, weakness_id = _seed_taskless_weakness(suffix="unique-race")
+    db_path = database.get_default_database_path()
+    original = review_task_service._insert_for_weakness
+
+    def insert_then_lose(conn, weakness) -> None:
+        # The concurrent winner's row is now visible in this transaction.
+        original(conn, weakness)
+        raise sqlite3.IntegrityError(
+            "UNIQUE constraint failed: review_tasks.weakness_item_id"
+        )
+
+    monkeypatch.setattr(review_task_service, "_insert_for_weakness", insert_then_lose)
+    with database.get_connection(db_path) as conn:
+        try:
+            conn.execute("BEGIN IMMEDIATE;")
+            row = review_task_service.ensure_review_task_for_weakness_in_connection(
+                conn, weakness_id
+            )
+            conn.commit()
+        except Exception:
+            conn.rollback()
+            raise
+
+    assert row is not None
+    assert str(row["weakness_item_id"]) == weakness_id
+    with database.get_connection(db_path) as conn:
+        assert (
+            conn.execute(
+                "SELECT COUNT(*) FROM review_tasks WHERE weakness_item_id = ?", (weakness_id,)
+            ).fetchone()[0]
+            == 1
+        )
+
+
+def test_reconcile_propagates_a_real_insert_failure(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Reconcile must roll back and raise, not silently skip a real failure."""
+    document_id, _ = _seed_taskless_weakness(suffix="reconcile-failure")
+    db_path = database.get_default_database_path()
+
+    def fail_insert(conn, weakness: object) -> None:
+        raise sqlite3.IntegrityError("injected reconcile constraint failure")
+
+    monkeypatch.setattr(review_task_service, "_insert_for_weakness", fail_insert)
+    with pytest.raises(sqlite3.IntegrityError, match="injected reconcile constraint failure"):
+        review_task_service.reconcile_review_tasks_for_document(document_id, db_path=db_path)
+
+    with database.get_connection(db_path) as conn:
         assert conn.execute("SELECT COUNT(*) FROM review_tasks").fetchone()[0] == 0
 
 

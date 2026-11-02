@@ -41,6 +41,19 @@ def get_connection(db_path: Path | None = None) -> sqlite3.Connection:
     return connection
 
 
+def get_readonly_connection(db_path: Path | str | None = None) -> sqlite3.Connection:
+    """Open read-only: reads must never create or migrate the database.
+
+    A missing file is an error (``sqlite3.OperationalError``) instead of an
+    implicitly created empty database. No write PRAGMA is issued here because a
+    ``mode=ro`` connection rejects them.
+    """
+    target_path = Path(db_path) if db_path is not None else get_default_database_path()
+    connection = sqlite3.connect(target_path.resolve().as_uri() + "?mode=ro", uri=True)
+    connection.row_factory = sqlite3.Row
+    return connection
+
+
 def _column_names(connection: sqlite3.Connection, table_name: str) -> set[str]:
     return {
         row["name"]
