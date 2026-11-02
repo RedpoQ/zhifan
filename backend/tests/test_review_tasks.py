@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from contextlib import closing
 from datetime import UTC, datetime
 from pathlib import Path
 
@@ -8,15 +9,19 @@ from fastapi.testclient import TestClient
 
 from app.main import app
 from app.services.review_task_service import (
+    ReopenDecision,
     ReviewTaskTransitionError,
     complete_review_task_action,
     get_or_create_review_task,
     get_review_task_by_id,
     list_review_tasks_for_document,
+    reconcile_decision,
     start_review_task,
+    sync_review_task_evidence_in_connection,
 )
 from app.storage import (
     database,
+    get_connection,
     init_database,
     insert_answer_attempt,
     insert_document,
@@ -363,3 +368,73 @@ def test_review_task_api_not_found_errors() -> None:
     assert client.get("/api/review-tasks/missing").status_code == 404
     assert client.post("/api/review-tasks/missing/start").status_code == 404
     assert client.post("/api/review-tasks/missing/complete").status_code == 404
+
+
+@pytest.mark.parametrize(
+    "current_status,observed_result,expected_status,expected_reopen,expected_reason",
+    [
+        # A real failure observation advances evidence without moving a task
+        # that was never validated.
+        ("pending", "wrong", "pending", False, "status_preserved"),
+        ("pending", "partial", "pending", False, "status_preserved"),
+        ("in_progress", "wrong", "in_progress", False, "status_preserved"),
+        ("in_progress", "partial", "in_progress", False, "status_preserved"),
+        ("awaiting_validation", "wrong", "awaiting_validation", False, "status_preserved"),
+        ("awaiting_validation", "partial", "awaiting_validation", False, "status_preserved"),
+        # Only a previously validated task reopens.
+        ("validated", "wrong", "pending", True, "reopened_from_validated"),
+        ("validated", "partial", "pending", True, "reopened_from_validated"),
+        # Non-failure observations never move a task, in any status.
+        ("pending", "correct", "pending", False, "not_a_failure_observation"),
+        ("pending", "unknown", "pending", False, "not_a_failure_observation"),
+        ("in_progress", "correct", "in_progress", False, "not_a_failure_observation"),
+        ("in_progress", "unknown", "in_progress", False, "not_a_failure_observation"),
+        ("awaiting_validation", "correct", "awaiting_validation", False, "not_a_failure_observation"),
+        ("awaiting_validation", "unknown", "awaiting_validation", False, "not_a_failure_observation"),
+        ("validated", "correct", "validated", False, "not_a_failure_observation"),
+        ("validated", "unknown", "validated", False, "not_a_failure_observation"),
+    ],
+)
+def test_reconcile_decision_table(
+    current_status: str,
+    observed_result: str,
+    expected_status: str,
+    expected_reopen: bool,
+    expected_reason: str,
+) -> None:
+    decision = reconcile_decision(current_status, observed_result)
+
+    assert isinstance(decision, ReopenDecision)
+    assert decision.next_status == expected_status
+    assert decision.reopen is expected_reopen
+    assert decision.reason == expected_reason
+
+
+def test_sync_review_task_evidence_requires_caller_owned_transaction(db: Path) -> None:
+    with closing(get_connection(db)) as conn:
+        assert conn.in_transaction is False
+        with pytest.raises(RuntimeError, match="caller-owned transaction"):
+            sync_review_task_evidence_in_connection(
+                conn,
+                weakness_item_id="weakness-1",
+                attempt_id="attempt-1",
+                observed_result="wrong",
+            )
+        # The guard must not leave a write reservation behind.
+        assert conn.in_transaction is False
+
+
+def test_sync_review_task_evidence_without_weakness_reports_no_task(db: Path) -> None:
+    with closing(get_connection(db)) as conn:
+        conn.execute("BEGIN IMMEDIATE;")
+        outcome = sync_review_task_evidence_in_connection(
+            conn,
+            weakness_item_id=None,
+            attempt_id="attempt-1",
+            observed_result="wrong",
+        )
+        conn.rollback()
+
+    assert outcome.applied is False
+    assert outcome.task_id is None
+    assert outcome.reason == "no_task"

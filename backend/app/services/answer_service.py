@@ -19,7 +19,6 @@ from app.storage import (
     get_question,
     insert_answer_attempt,
     insert_weakness_item,
-    sync_review_task_source_attempt,
     update_weakness_review_status,
     update_weakness_item,
 )
@@ -203,6 +202,10 @@ def submit_answer_in_connection(
 ) -> AnswerResult | None:
     """Create an AnswerAttempt using an existing caller-owned transaction.
 
+    This writes Attempt and WeaknessItem facts only. It never writes review
+    tasks: reopening a validated ReviewTask is a Review-domain decision applied
+    by the caller through review_task_service, in this same transaction.
+
     Review validation owns a specific WeaknessItem through its ReviewTask, so
     it disables the ordinary question-wide weakness synchronization.
     """
@@ -357,14 +360,6 @@ def submit_answer_in_connection(
                 review_status="pending",
                 updated_at=resolved_timestamp,
             )
-            # ReviewTask V1 is one-to-one with the WeaknessItem and presents
-            # that item's current reason/source refs. A new real failure after
-            # validation reopens the same long-lived task for another round.
-            sync_review_task_source_attempt(
-                conn,
-                weakness_item_id=weakness_item_id,
-                source_attempt_id=resolved_attempt_id,
-            )
 
     return AnswerResult(
         attempt_id=resolved_attempt_id,
@@ -404,6 +399,18 @@ def submit_answer(
             if result is None:
                 conn.rollback()
                 return None
+            # ReviewTask V1 is one-to-one with the WeaknessItem and presents
+            # that item's current reason/source refs, so new evidence must
+            # reach the task inside this transaction. The decision to reopen a
+            # previously validated task belongs to the Review domain.
+            from app.services import review_task_service
+
+            review_task_service.sync_review_task_evidence_in_connection(
+                conn,
+                weakness_item_id=result.weakness_item_id,
+                attempt_id=result.attempt_id,
+                observed_result=result.result,
+            )
             conn.commit()
             return result
         except Exception:

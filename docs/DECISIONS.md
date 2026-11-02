@@ -481,3 +481,17 @@ Design Freeze 的含义：
 - 该模型包含 research-backed measurement principles、domain-dependent learning-science directions 和 Zhifan engineering heuristics；它不是关于人类认知结构的最终科学理论。
 
 当本条与 2026 年 6–7 月关于 Document → LearningUnit → Question → AnswerAttempt → WeaknessItem、固定复习队列排序或页面职责的历史决策发生产品语义冲突时，本条作为当前产品模型优先；旧条目继续保留为当时实现背景与历史记录。
+
+## 2026-11-02：ReviewTask 重开由 Review 领域决策，作答域只提供事实
+
+决定：
+
+- `answer_service` 只写 `answer_attempts` / `weakness_items` 事实并返回 `result`、`attemptId`、`weaknessItemId`；不再直接写 `review_tasks`。
+- 重开规则收敛到 Review 领域单一入口 `review_task_service.sync_review_task_evidence_in_connection`，由纯函数 `reconcile_decision(current_status, observed_result)` 判定：只有失败观察（`wrong`/`partial`）且 `current_status == "validated"` 才翻回 `pending`，其余状态保留，`correct`/`unknown` 不改变状态。
+- 该入口不自带 `BEGIN`/`COMMIT`/`ROLLBACK`，必须运行在调用方事务内；Task A 不创建缺失任务，任务物化仍由 GET 惰性路径负责。
+
+原因：
+
+- 重开是复习生命周期语义，不是作答判定语义；规则留在作答域会让作答服务承担第二个领域的状态所有权。
+- 规则以 SQL `CASE` 内联在存储层时无法单测、无法给出原因码，也无法区分“未观察”和“保留状态”。
+- 保持同事务与“不创建任务”边界，避免引入第二个状态源、异步投影或隐含副作用。

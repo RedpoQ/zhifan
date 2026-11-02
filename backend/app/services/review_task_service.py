@@ -20,6 +20,7 @@ from app.storage import (
     get_review_task,
     get_weakness_item,
     insert_review_task,
+    sync_review_task_source_attempt,
     update_review_task_completed,
     update_review_task_started,
 )
@@ -30,12 +31,110 @@ IN_PROGRESS = "in_progress"
 AWAITING_VALIDATION = "awaiting_validation"
 VALIDATED = "validated"
 
+FAILURE_RESULTS = frozenset({"wrong", "partial"})
+
 
 class ReviewTaskTransitionError(ValueError):
     def __init__(self, *, current_status: str, action: str) -> None:
         self.current_status = current_status
         self.action = action
         super().__init__(f"cannot {action} review task from {current_status}")
+
+
+@dataclass(frozen=True, slots=True)
+class ReopenDecision:
+    """Review-domain decision for a task that just gained new evidence."""
+
+    next_status: str
+    reopen: bool
+    reason: str
+
+
+@dataclass(frozen=True, slots=True)
+class ReopenOutcome:
+    """What actually happened when new evidence reached a review task."""
+
+    applied: bool
+    task_id: str | None
+    previous_status: str | None
+    next_status: str | None
+    reason: str
+
+
+def reconcile_decision(current_status: str, observed_result: str) -> ReopenDecision:
+    """Decide the review-task status for one new observation.
+
+    Only a real failure observation can move a task, and only a previously
+    validated task reopens. Every other state keeps its status while the task's
+    source evidence still advances to the newest Attempt.
+    """
+    if observed_result not in FAILURE_RESULTS:
+        return ReopenDecision(
+            next_status=current_status,
+            reopen=False,
+            reason="not_a_failure_observation",
+        )
+    if current_status == VALIDATED:
+        return ReopenDecision(next_status=PENDING, reopen=True, reason="reopened_from_validated")
+    return ReopenDecision(
+        next_status=current_status,
+        reopen=False,
+        reason="status_preserved",
+    )
+
+
+def sync_review_task_evidence_in_connection(
+    conn: sqlite3.Connection,
+    *,
+    weakness_item_id: str | None,
+    attempt_id: str,
+    observed_result: str,
+) -> ReopenOutcome:
+    """Record one Attempt as a review task's current evidence.
+
+    This is the Review domain's only in-transaction state transition for new
+    evidence. The caller owns the transaction: this function never begins,
+    commits, or rolls back, and it lets exceptions propagate so the caller's
+    rollback covers the whole write. A missing task is not created here.
+    """
+    if not conn.in_transaction:
+        raise RuntimeError(
+            "sync_review_task_evidence_in_connection requires a caller-owned transaction"
+        )
+    if not weakness_item_id:
+        return ReopenOutcome(
+            applied=False,
+            task_id=None,
+            previous_status=None,
+            next_status=None,
+            reason="no_task",
+        )
+
+    task = find_review_task_for_weakness(conn, weakness_item_id)
+    if task is None:
+        return ReopenOutcome(
+            applied=False,
+            task_id=None,
+            previous_status=None,
+            next_status=None,
+            reason="no_task",
+        )
+
+    require_current_unit(conn, str(task["learning_unit_id"]))
+    decision = reconcile_decision(str(task["status"]), observed_result)
+    rows = sync_review_task_source_attempt(
+        conn,
+        review_task_id=str(task["id"]),
+        source_attempt_id=attempt_id,
+        next_status=decision.next_status,
+    )
+    return ReopenOutcome(
+        applied=rows == 1,
+        task_id=str(task["id"]),
+        previous_status=str(task["status"]),
+        next_status=decision.next_status,
+        reason=decision.reason,
+    )
 
 
 @dataclass(slots=True)

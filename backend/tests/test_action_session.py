@@ -12,6 +12,7 @@ import pytest
 
 from app.services import action_session_service as sessions
 from app.services import decision_trace_service as traces
+from app.services import review_task_service
 from app.services.answer_service import InvalidObservationSubmission, submit_answer
 from app.services.deterministic_policy_service import evaluate_policy
 from app.services.evidence_aggregation_service import read_claim_profile
@@ -403,3 +404,30 @@ def test_competing_submission_and_abandonment_have_one_terminal_and_no_orphan_at
     final = read(db, session)
     assert len(rows(db, "answer_attempts")) == (1 if final["state"] == "completed" else 0)
     assert len(rows(db, "action_events")) == 2
+
+
+def test_retrieval_completion_wires_review_evidence_in_the_same_transaction(
+    db, make_basis, monkeypatch,
+):
+    gv, _, _ = make_basis("unobserved")
+    session = start(db, gv)
+    q = stored_question(db, session)
+    calls = []
+    original = review_task_service.sync_review_task_evidence_in_connection
+
+    def record(conn, **kwargs):
+        calls.append({"in_transaction": conn.in_transaction, **kwargs})
+        return original(conn, **kwargs)
+
+    monkeypatch.setattr(review_task_service, "sync_review_task_evidence_in_connection", record)
+    result = submit(db, session, q["answer"])
+
+    assert result["state"] == "completed"
+    assert len(calls) == 1
+    call = calls[0]
+    # The Review entry runs inside the session's own version-set transaction.
+    assert call["in_transaction"] is True
+    assert call["attempt_id"] == result["answerResult"].attempt_id
+    assert call["observed_result"] == result["answerResult"].result
+    assert call["weakness_item_id"] == result["answerResult"].weakness_item_id
+    assert call["weakness_item_id"] is None

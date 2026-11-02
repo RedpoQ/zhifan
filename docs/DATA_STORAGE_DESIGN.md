@@ -251,8 +251,10 @@ ReviewValidationAttempt、冻结 Instrument Snapshot 及追加自评的历史关
 旧字段/状态列表当完整当前合同。升级和重处理须在隔离数据上验证历史可访问及快照不变。
 
 ReviewTask 展示 WeaknessItem 当前的遗漏点、错误原因和出处，因此 `source_attempt_id` 也必须与
-WeaknessItem 的 `attempt_id` 保持同一证据版本。同一题再次答错时，两者在写 AnswerAttempt 的事务中
-同步更新；这只刷新任务来源证据，不改变 ReviewTask 状态，也不构成掌握判断。
+WeaknessItem 的 `attempt_id` 保持同一证据版本。同一题再次作答时，两者在写 AnswerAttempt 的事务中
+同步更新。是否改变 `review_tasks.status` 由 Review 领域单独判定（`review_task_service`），作答域只提供
+Attempt / WeaknessItem 事实：只有此前已 `validated` 的任务在新的失败观察下翻回 `pending`，其余状态保留；
+重开只改状态与来源证据，保留验证历史列与 `review_validation_attempts` 行，不构成掌握判断。
 
 ## 5. FTS5 设计
 

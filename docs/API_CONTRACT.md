@@ -31,6 +31,10 @@ ReviewTask V1 只支持 `review_learning_unit`。状态只允许
 同一题再次产生错误/部分正确尝试时，WeaknessItem 的最新原因、出处和 `attemptId` 在同一事务内更新，
 关联 ReviewTask 的 `sourceAttemptId` 同步指向该最新证据。E1 不定义 `validated`；进入 E2 后，若任务此前
 已通过验证，新的普通失败 Attempt 会把同一个长期任务和 WeaknessItem 重开为 `pending`，同时保留验证历史。
+重开是 Review 领域的决策，不是作答领域的副作用：作答域只写 Attempt 与 WeaknessItem 事实并返回
+`result`/`attemptId`/`weaknessItemId`，由 Review 领域在同一事务内判定状态（只有 `validated` 翻回 `pending`，
+其余状态保留原状态、仅推进 `sourceAttemptId`；`correct`/`unknown` 不改变状态）。作答域不直接写
+`review_tasks`。
 这些接口不读取 LLM 配置，无 API Key 时仍可使用。
 
 当前功能分支 `feat/review-validation-v1` 增加 E2 接口：

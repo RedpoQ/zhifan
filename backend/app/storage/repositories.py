@@ -599,23 +599,27 @@ def list_review_tasks(conn: sqlite3.Connection, document_id: str) -> list[sqlite
 def sync_review_task_source_attempt(
     conn: sqlite3.Connection,
     *,
-    weakness_item_id: str,
+    review_task_id: str,
     source_attempt_id: str,
-) -> None:
-    """Align task evidence and reopen a previously validated task on new failure."""
-    _require_projection_current(conn, "weakness_items", weakness_item_id)
-    conn.execute(
+    next_status: str,
+) -> int:
+    """Point the task at new evidence and apply the caller's status decision.
+
+    The transition itself is a Review-domain rule, so this primitive only
+    writes the already-decided status. It returns the row count so callers can
+    tell an applied update from a missing task.
+    """
+    _require_projection_current(conn, "review_tasks", review_task_id)
+    cursor = conn.execute(
         """
         UPDATE review_tasks
         SET source_attempt_id = ?,
-            status = CASE
-              WHEN status = 'validated' THEN 'pending'
-              ELSE status
-            END
-        WHERE weakness_item_id = ?;
+            status = ?
+        WHERE id = ?;
         """,
-        (source_attempt_id, weakness_item_id),
+        (source_attempt_id, next_status, review_task_id),
     )
+    return cursor.rowcount
 
 
 def update_review_task_started(
