@@ -28,7 +28,7 @@ from app.services.question_delivery import (
     judgment_proposition,
     require_learner_text_contract,
 )
-from app.services.question_types import normalize_question_type
+from app.models.question_types import normalize_question_type
 from app.storage.history import require_current_unit, require_revision
 
 from app.storage import (

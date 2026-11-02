@@ -13,7 +13,7 @@ from typing import Any
 
 from app.services.answer_service import submit_answer_in_connection
 from app.services.question_delivery import learner_delivery, learner_delivery_stem
-from app.services.question_types import normalize_question_type
+from app.models.question_types import normalize_question_type
 from app.storage.history import require_current_unit, is_current_unit, learner_observation
 
 from app.storage import (

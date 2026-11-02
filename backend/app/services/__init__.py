@@ -35,7 +35,7 @@ from .question_llm_service import (
     QuestionLLMResult,
     generate_question_candidates_with_llm,
 )
-from .question_types import normalize_question_type, question_type_label
+from app.models.question_types import normalize_question_type, question_type_label
 from .question_service import (
     GeneratedQuestion,
     create_question_llm_client,
