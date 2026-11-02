@@ -119,13 +119,27 @@ def _all_imports(source: Path, root: Path) -> list[tuple[str, int]]:
     return targets
 
 
+def _is_type_checking(test: ast.expr) -> bool:
+    """``TYPE_CHECKING`` or ``typing.TYPE_CHECKING``."""
+    if isinstance(test, ast.Name):
+        return test.id == "TYPE_CHECKING"
+    return isinstance(test, ast.Attribute) and test.attr == "TYPE_CHECKING"
+
+
 def _module_level_imports(source: Path, root: Path) -> list[tuple[str, int]]:
-    """Imports that run at module import time (function bodies excluded)."""
+    """Imports that run when the module is imported.
+
+    Function bodies and ``if TYPE_CHECKING:`` blocks are excluded: neither runs
+    at import time, and the guarded block is the usual way to break a cycle
+    that only exists for the type checker.
+    """
     targets: list[tuple[str, int]] = []
 
     def visit(node: ast.AST) -> None:
         for child in ast.iter_child_nodes(node):
             if isinstance(child, (ast.FunctionDef, ast.AsyncFunctionDef)):
+                continue
+            if isinstance(child, ast.If) and _is_type_checking(child.test):
                 continue
             if isinstance(child, (ast.Import, ast.ImportFrom)):
                 targets.extend(_targets_from_node(child, source, root))
@@ -532,4 +546,29 @@ def test_g6_ignores_deferred_imports_inside_functions(tmp_path: Path) -> None:
 
     # Module-level graph only: a's edge to b is deferred, so there is no cycle
     # at import time.
+    assert detect_import_cycles(root) == []
+
+
+def test_g6_ignores_type_checking_imports(tmp_path: Path) -> None:
+    root = _package_tree(
+        tmp_path,
+        {
+            "app/a.py": (
+                "from typing import TYPE_CHECKING\n"
+                "\n"
+                "if TYPE_CHECKING:\n"
+                "    import app.b\n"
+            ),
+            "app/b.py": "import app.a\n",
+            "app/c.py": (
+                "import typing\n"
+                "\n"
+                "if typing.TYPE_CHECKING:\n"
+                "    import app.d\n"
+            ),
+            "app/d.py": "import app.c\n",
+        },
+    )
+
+    # A guarded import never runs, so neither pair is an import-time cycle.
     assert detect_import_cycles(root) == []

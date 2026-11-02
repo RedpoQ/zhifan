@@ -19,17 +19,20 @@ G4/G5/G7 需要先确定各自的检测语义，不在 v1 内。
 
 ## 检测合同
 
-所有检测器遵循同一形状，实现在 `backend/tests/architecture_gate_support.py`：
+所有检测器遵循同一形状。共享合同（`Violation`、`iter_modules`、`string_constants`、`assert_no_unexpected`）在
+`backend/tests/architecture_gate_support.py`；各规则的 `detect_*` 与测试在`backend/tests/test_architecture_gate_*.py`：
 
 - `detect_<rule>(root: Path) -> list[Violation]` 是纯函数；`root` 是包含 `app`
   包的目录（本仓库的 `backend/`）。
 - 每条规则必须带负向测试：把同一个函数指向 `tmp_path` 下的合成目录树，证明注入
   违规后检测器确实失败。没有负向测试的规则不算门禁。
 - `Violation.key` 是对照基线的稳定身份，`path:line` 只给人看。基线里已有的条目必须
-  用能承受无关改动的 key（例如 `导入方 -> 目标`）；空基线的规则可以用 `path:line`，
-  但一旦要新增豁免，必须先把 key 换成稳定形式。
-- `assert_no_unexpected` 同时检查两个方向：基线里没有的新违规要失败，基线里已经
-  检测不到的旧条目也要失败（棘轮，只许收缩）。
+  用能承受无关改动的 key（例如 `导入方 -> 目标`）。G2/G3/G6 的基线现在为空，对应测试
+  还断言它保持为空；给这三条规则新增豁免是一次需要评审的改动：同时改
+  `architecture_baseline.json` 和那条断言，并把 key 换成稳定形式。
+- `assert_no_unexpected` 同时检查两个方向：基线里没有的新**关系**要失败，基线里已经
+  检测不到的旧条目也要失败（棘轮，只许收缩）。粒度是 key：同一对 `导入方 -> 目标`
+  再加一处 import，key 不变，不会单独报警。
 
 运行：
 
@@ -50,7 +53,8 @@ bash scripts/backend-python.sh -m pytest \
 
 门禁不能证明下列情况，也不得对外宣称覆盖它们：
 
-- 运行时拼接的 SQL（表名来自变量、`format`/`%`/字符串加法、`executescript` 之外的动态构造）；
+- 运行时拼接的 SQL（表名来自变量、`format`/`%`/字符串加法）。`executescript` 收到的是
+  字面量时，里面的多语句仍逐条可见；运行期拼出来的片段看不到；
 - 经 `importlib`、`__import__`、`exec`、`eval` 产生的导入；
 - 提交前生成、构建期改写或配置驱动的代码路径；
 - 跨仓库、跨进程的耦合。
@@ -62,7 +66,10 @@ bash scripts/backend-python.sh -m pytest \
   期执行）；以及导入子模块时隐式执行祖先包 `__init__` 产生的边——本仓的
   `app/services/__init__.py`、`app/storage/__init__.py` 会重导出包内几乎所有模块，
   把这类边建模进去会让包本身永久成环，掩盖真正的初始化失败。
-- G3 覆盖单个字符串字面量中的写语句，包括冲突子句（`UPDATE OR IGNORE`）与 SQL 注释；
+  `if TYPE_CHECKING:` 块内的导入也不算运行期边——它不执行，而且正是打破类型期环的
+  常规写法。G1/G2 相反，仍然统计这类导入：它们判断的是依赖方向，不是执行时机。
+- G3 覆盖单个字符串字面量中的写语句，包括冲突子句（`UPDATE OR IGNORE`）、SQL 注释，
+  以及 schema 前缀（`main.review_tasks`、`"main"."review_tasks"`，点号两侧可夹注释）；
   运行时拼表名、字符串加法、`%`、`format` 仍不覆盖。
 
 检测器只对自己能解析的源码断言。发现无法静态判断的写法时，应在评审中说明，而不是

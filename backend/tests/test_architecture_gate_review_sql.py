@@ -58,9 +58,21 @@ _QUOTED_TABLE = (
     r"|\[review_tasks\](?!\])"
     r")"
 )
+# A schema qualifier is one identifier followed by a dot; SQLite quotes it with
+# the same four delimiters as the table and allows comments around the dot.
+_QUOTED_NAME = (
+    r'"[^"]*"'
+    r"|'[^']*'"
+    r"|`[^`]*`"
+    r"|\[[^\]]*\]"
+)
+_SCHEMA = (
+    rf"(?:[A-Za-z_][A-Za-z0-9_]*|{_QUOTED_NAME})"
+    rf"(?:{_SQL_RUN})?\.(?:{_SQL_RUN})?"
+)
 _TABLE_EXPR = (
-    rf"(?:{_SQL_RUN}(?:[A-Za-z_][A-Za-z0-9_]*\s*\.\s*)?{_BARE_TABLE}"
-    rf"|(?:{_SQL_RUN})?{_QUOTED_TABLE})"
+    rf"(?:{_SQL_RUN}(?:{_SCHEMA})?{_BARE_TABLE}"
+    rf"|(?:{_SQL_RUN})?(?:{_SCHEMA})?{_QUOTED_TABLE})"
 )
 
 _WRITE_PATTERN = re.compile(
@@ -314,14 +326,22 @@ def test_comments_and_docstrings_are_not_detected(tmp_path: Path) -> None:
 
 
 def test_writes_outside_the_app_package_are_not_detected(tmp_path: Path) -> None:
-    violations = _detect_one(
+    # The tree must contain app/ so the scan is non-empty: otherwise the test
+    # would pass even if the detector walked the whole root.
+    root = _write_tree(
         tmp_path,
-        "tests/write.py",
-        'def write(conn):\n'
-        '    conn.execute("UPDATE review_tasks SET status = ?", ("x",))\n',
+        {
+            "app/__init__.py": "",
+            "app/services/ok.py": "VALUE = 1\n",
+            "tests/write.py": (
+                "def write(conn):\n"
+                '    conn.execute("UPDATE review_tasks SET status = ?", ("x",))\n'
+            ),
+        },
     )
 
-    assert violations == []
+    assert iter_modules(root)
+    assert detect_review_task_writes(root) == []
 
 
 def test_an_unknown_module_that_does_not_write_has_no_violations(tmp_path: Path) -> None:
@@ -424,3 +444,23 @@ def test_keywords_glued_to_a_column_name_are_not_detected(
     violations = _detect_one(tmp_path, "app/services/ok.py", source)
 
     assert violations == []
+
+
+@pytest.mark.parametrize(
+    "sql",
+    [
+        'UPDATE "main"."review_tasks" SET status = 1',
+        'UPDATE main."review_tasks" SET status = 1',
+        'UPDATE "main".review_tasks SET status = 1',
+        "UPDATE `main`.`review_tasks` SET status = 1",
+        "DELETE FROM [main].[review_tasks]",
+        "UPDATE main/*x*/.review_tasks SET x = 1",
+        "UPDATE main. /*x*/ review_tasks SET x = 1",
+    ],
+)
+def test_schema_qualified_writes_are_detected(tmp_path: Path, sql: str) -> None:
+    source = f"def write(conn):\n    conn.execute({sql!r})\n"
+
+    violations = _detect_one(tmp_path, "app/services/bad.py", source)
+
+    assert len(violations) == 1
