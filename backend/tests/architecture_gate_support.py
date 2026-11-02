@@ -70,6 +70,7 @@ def string_constants(tree: ast.AST) -> list[tuple[str, int]]:
 
     F-strings are folded to their literal segments: a literal table name next
     to an interpolated value stays visible, a fully interpolated one does not.
+    The segments are not reported a second time on their own.
     """
     docstrings: set[int] = set()
     for node in ast.walk(tree):
@@ -83,10 +84,14 @@ def string_constants(tree: ast.AST) -> list[tuple[str, int]]:
                     and isinstance(first.value.value, str)
                 ):
                     docstrings.add(id(first.value))
+    joined_parts: set[int] = set()
+    for node in ast.walk(tree):
+        if isinstance(node, ast.JoinedStr):
+            joined_parts.update(id(part) for part in node.values)
     constants: list[tuple[str, int]] = []
     for node in ast.walk(tree):
         if isinstance(node, ast.Constant) and isinstance(node.value, str):
-            if id(node) not in docstrings:
+            if id(node) not in docstrings and id(node) not in joined_parts:
                 constants.append((node.value, node.lineno))
         elif isinstance(node, ast.JoinedStr):
             literal = "".join(

@@ -25,16 +25,21 @@ G4/G5/G7 需要先确定各自的检测语义，不在 v1 内。
   包的目录（本仓库的 `backend/`）。
 - 每条规则必须带负向测试：把同一个函数指向 `tmp_path` 下的合成目录树，证明注入
   违规后检测器确实失败。没有负向测试的规则不算门禁。
-- `Violation.key` 是对照基线的稳定身份，`path:line` 只给人看。key 必须能承受无关
-  改动；行号不能。
+- `Violation.key` 是对照基线的稳定身份，`path:line` 只给人看。基线里已有的条目必须
+  用能承受无关改动的 key（例如 `导入方 -> 目标`）；空基线的规则可以用 `path:line`，
+  但一旦要新增豁免，必须先把 key 换成稳定形式。
 - `assert_no_unexpected` 同时检查两个方向：基线里没有的新违规要失败，基线里已经
   检测不到的旧条目也要失败（棘轮，只许收缩）。
 
 运行：
 
 ```bash
-bash scripts/backend-python.sh -m pytest tests/test_architecture_gate_*.py
+bash scripts/backend-python.sh -m pytest \
+  tests/test_architecture_gate_imports.py \
+  tests/test_architecture_gate_review_sql.py
 ```
+
+（仓库根目录的 shell 不会展开 `tests/` 下的 glob，pytest 也不展开；新增规则时按文件名列出。）
 
 ## 基线
 
