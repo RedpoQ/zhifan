@@ -170,29 +170,54 @@ def _matches(target: str, package: str) -> bool:
     return target == package or target.startswith(package + ".")
 
 
+def _boundary_key(importer: str, target: str, occurrence: int) -> str:
+    """Baseline key for the ``occurrence``-th import site of one relationship.
+
+    The first site keeps the bare ``importer -> target`` key; later sites append
+    ``#2``, ``#3``, ... so a new import cannot hide behind an existing baseline
+    entry that only covers an earlier site.
+    """
+    if occurrence == 1:
+        return f"{importer} -> {target}"
+    return f"{importer} -> {target}#{occurrence}"
+
+
 def _boundary_violations(
     root: Path, rule: str, *, importer_package: str, forbidden: str
 ) -> list[Violation]:
-    violations: list[Violation] = []
+    """Imports that cross one boundary, keyed per import site.
+
+    Sites of the same relationship are numbered in line order; the suffix only
+    depends on their relative order, so moving lines, reformatting, or editing
+    unrelated code does not churn keys.
+    """
+    sites: list[tuple[str, str, int]] = []
     for _, path in iter_modules(root):
         if not _in_package(path, root, importer_package):
             continue
         importer = _relative(path, root)
         for target, line in _all_imports(path, root):
-            if not _matches(target, forbidden):
-                continue
-            violations.append(
-                Violation(
-                    rule=rule,
-                    key=f"{importer} -> {target}",
-                    path=importer,
-                    line=line,
-                    detail=(
-                        f"{importer} imports {target}: "
-                        f"{importer_package} must not depend on {forbidden}"
-                    ),
-                )
+            if _matches(target, forbidden):
+                sites.append((importer, target, line))
+
+    seen: dict[tuple[str, str], int] = {}
+    violations: list[Violation] = []
+    for importer, target, line in sorted(sites):
+        pair = (importer, target)
+        occurrence = seen.get(pair, 0) + 1
+        seen[pair] = occurrence
+        violations.append(
+            Violation(
+                rule=rule,
+                key=_boundary_key(importer, target, occurrence),
+                path=importer,
+                line=line,
+                detail=(
+                    f"{importer} imports {target}: "
+                    f"{importer_package} must not depend on {forbidden}"
+                ),
             )
+        )
     return sorted(violations, key=lambda item: (item.path, item.line, item.key))
 
 
@@ -359,10 +384,11 @@ def test_g1_storage_does_not_depend_on_services() -> None:
 
     baseline_keys = set(load_baseline()[G1])
     assert {violation.key for violation in violations} == baseline_keys
-    # The rule constrains (importer -> target) relationships, so several import
-    # sites of one relationship collapse into a single key. Nothing here pins a
-    # count or a specific historical key: repairing one site, or all of them
-    # together with their baseline entry, must keep the gate green.
+    # Keys are per import site: the first site of a relationship keeps the bare
+    # "importer -> target" key and later sites get "#2", "#3", ..., so a new
+    # import under an already exempted relationship shows up as a new key.
+    # Nothing here pins a count: repairing a site together with its baseline
+    # entry must keep the gate green.
 
 
 def test_g2_services_do_not_depend_on_api() -> None:
@@ -474,6 +500,203 @@ def test_g2_detects_service_importing_api(tmp_path: Path) -> None:
 
     assert [violation.key for violation in violations] == [
         "app/services/bad.py -> app.api.x"
+    ]
+
+
+TWO_SITES = "from app.services.x import y\nfrom app.services.x import z\n"
+
+
+def _baseline_for(rule: str, *keys: str) -> dict[str, dict[str, str]]:
+    return {rule: {key: "synthetic exemption" for key in keys}}
+
+
+def test_g1_flags_a_second_import_site_of_an_exempted_relationship(
+    tmp_path: Path,
+) -> None:
+    """One baseline entry must not cover a second site of the same pair."""
+    root = _package_tree(tmp_path, {"app/storage/two.py": TWO_SITES})
+
+    violations = detect_reverse_dependencies(root)
+
+    assert [violation.key for violation in violations] == [
+        "app/storage/two.py -> app.services.x",
+        "app/storage/two.py -> app.services.x#2",
+    ]
+    assert [violation.line for violation in violations] == [1, 2]
+    # The old granularity would have passed here: both sites collapsed into the
+    # single exempted key.
+    with pytest.raises(AssertionError, match="new violations"):
+        assert_no_unexpected(
+            G1,
+            violations,
+            _baseline_for(G1, "app/storage/two.py -> app.services.x"),
+        )
+
+
+def test_g1_flags_a_third_site_beyond_a_two_entry_baseline(
+    tmp_path: Path,
+) -> None:
+    """The reported hole: a new import under a twice-exempted relationship."""
+    root = _package_tree(
+        tmp_path,
+        {
+            "app/storage/three.py": (
+                "from app.services.x import y\n"
+                "from app.services.x import z\n"
+                "from app.services.x import w\n"
+            )
+        },
+    )
+
+    violations = detect_reverse_dependencies(root)
+
+    assert [violation.key for violation in violations] == [
+        "app/storage/three.py -> app.services.x",
+        "app/storage/three.py -> app.services.x#2",
+        "app/storage/three.py -> app.services.x#3",
+    ]
+    # The rendered message carries path:line, not the key; the extra #3 key is
+    # asserted above and is what makes the gate fail here.
+    with pytest.raises(AssertionError, match="new violations"):
+        assert_no_unexpected(
+            G1,
+            violations,
+            _baseline_for(
+                G1,
+                "app/storage/three.py -> app.services.x",
+                "app/storage/three.py -> app.services.x#2",
+            ),
+        )
+
+
+def test_g1_accepts_a_numbered_entry_for_the_second_site(tmp_path: Path) -> None:
+    root = _package_tree(tmp_path, {"app/storage/two.py": TWO_SITES})
+
+    violations = detect_reverse_dependencies(root)
+
+    assert_no_unexpected(
+        G1,
+        violations,
+        _baseline_for(
+            G1,
+            "app/storage/two.py -> app.services.x",
+            "app/storage/two.py -> app.services.x#2",
+        ),
+    )
+
+
+def test_g1_reports_a_stale_entry_after_the_second_site_is_removed(
+    tmp_path: Path,
+) -> None:
+    root = _package_tree(
+        tmp_path, {"app/storage/two.py": "from app.services.x import y\n"}
+    )
+
+    violations = detect_reverse_dependencies(root)
+
+    assert [violation.key for violation in violations] == [
+        "app/storage/two.py -> app.services.x"
+    ]
+    with pytest.raises(AssertionError, match="no longer detected"):
+        assert_no_unexpected(
+            G1,
+            violations,
+            _baseline_for(
+                G1,
+                "app/storage/two.py -> app.services.x",
+                "app/storage/two.py -> app.services.x#2",
+            ),
+        )
+
+
+@pytest.mark.parametrize(
+    "source",
+    [
+        # Same sites, pushed down by blank lines, comments and other code.
+        (
+            "# leading comment\n"
+            "\n"
+            "VALUE = 1\n"
+            "\n"
+            "from app.services.x import y\n"
+            "\n"
+            "\n"
+            "def helper():\n"
+            "    return VALUE\n"
+            "\n"
+            "from app.services.x import z\n"
+        ),
+        # Same two sites in the opposite source order.
+        "from app.services.x import z\nfrom app.services.x import y\n",
+    ],
+)
+def test_g1_site_numbering_does_not_churn_on_line_movement(
+    tmp_path: Path, source: str
+) -> None:
+    root = _package_tree(tmp_path, {"app/storage/two.py": source})
+
+    violations = detect_reverse_dependencies(root)
+
+    assert {violation.key for violation in violations} == {
+        "app/storage/two.py -> app.services.x",
+        "app/storage/two.py -> app.services.x#2",
+    }
+    assert_no_unexpected(
+        G1,
+        violations,
+        _baseline_for(
+            G1,
+            "app/storage/two.py -> app.services.x",
+            "app/storage/two.py -> app.services.x#2",
+        ),
+    )
+
+
+def test_g1_numbering_survives_deleting_unrelated_code(tmp_path: Path) -> None:
+    source = (
+        "from app.services.x import y\n"
+        "\n"
+        "\n"
+        "def unused_helper(value):\n"
+        "    return value\n"
+    )
+    root = _package_tree(tmp_path, {"app/storage/one.py": source})
+
+    violations = detect_reverse_dependencies(root)
+
+    # Removing the helper is unrelated to the boundary: the key stays bare and
+    # the one baseline entry still matches.
+    (root / "app/storage/one.py").write_text(
+        "from app.services.x import y\n", encoding="utf-8"
+    )
+
+    assert [violation.key for violation in detect_reverse_dependencies(root)] == [
+        "app/storage/one.py -> app.services.x"
+    ]
+    assert_no_unexpected(
+        G1,
+        violations,
+        _baseline_for(G1, "app/storage/one.py -> app.services.x"),
+    )
+
+
+def test_g2_numbers_repeated_sites_too(tmp_path: Path) -> None:
+    """G2 shares the boundary detector, so the suffix rule applies there as well."""
+    root = _package_tree(
+        tmp_path,
+        {
+            "app/services/two.py": (
+                "from app.api.x import y\n"
+                "from app.api.x import z\n"
+            )
+        },
+    )
+
+    violations = detect_service_api_imports(root)
+
+    assert [violation.key for violation in violations] == [
+        "app/services/two.py -> app.api.x",
+        "app/services/two.py -> app.api.x#2",
     ]
 
 
