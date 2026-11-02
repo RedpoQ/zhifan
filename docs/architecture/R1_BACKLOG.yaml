@@ -68,7 +68,7 @@ tasks:
     title: "Storage → Services 反向依赖治理"
     domain: storage
     priority: P0
-    status: BLOCKED
+    status: DONE
     goal: >
       消除 app/storage 对 app/services 的运行时反向依赖，让 G1 基线从 3 条降到 0。
     invariants:
@@ -95,21 +95,23 @@ tasks:
       - "G1 基线条目同步删除"
       - "全量后端套件通过"
     tests:
-      command: "门禁 tests/test_architecture_gate_*.py + 全量 pytest（在 chore/r1-trial-question-types 上）"
+      command: "集成 HEAD b557f55 上：门禁 + 全量 pytest"
       result: "56 passed（门禁）/ 1471 passed, 4 skipped（全量）"
-      run_at: "2026-11-02"
-      interpreter: "Python 3.12.14"
-      note: "由主控在试运行分支上独立复跑，非采用 Worker 自述。"
+      run_at: "2026-11-03"
+      interpreter: "Python 3.12.14（backend/.venv，按 backend/.python-version 重建）"
+      note: "首次在系统 python 3.14.7 上跑出的同样数字不计为合规 PASS；重建 venv 后复跑。"
     audit:
-      rounds: 1
+      rounds: 2
       blocking_found: 1
       blocking_fixed: 1
-      final: "1 BLOCKER（授权范围）已通过补充 scope 解决；1 WARNING 记入 notes"
+      final: "0 BLOCKER；1 WARNING（services/__init__ 仍重导出词汇）留待后续"
       reports:
-        - "architecture-auditor：1 BLOCKER（两个业务测试的 import 改动超出 scope.allowed）、1 WARNING（services/__init__ 仍重导出词汇）"
-    commit: "68960ac（在 chore/r1-trial-question-types 上，尚未集成）"
-    blocked_reason: "实现已完成并审计，但集成到 chore/r1-workflow-v1 需要用户授权（本轮禁止自动 merge）。"
+        - "第 1 轮（68960ac）：1 BLOCKER，授权范围漏列两份业务测试，通过补充 scope 解决"
+        - "第 2 轮（b557f55 集成后）：0 BLOCKER；指出测试解释器与固定版本不符，已重建 venv 复跑"
+    commit: "b557f55"
+    blocked_reason: null
     notes: >
+      已集成到 chore/r1-integration-v1（合并提交 b557f55），G1 基线收缩为两条关系。
       试运行消除了 app/storage/repositories.py -> app.services.question_types，
       G1 在试运行分支上从 3 条降到 2 条。剩余两条：
       app/storage/history.py -> app.services.question_delivery、
@@ -123,6 +125,50 @@ tasks:
       还原后 exit=0。注意 key 粒度是"导入方 -> 目标"，给已有基线关系再加一处 import
       不会报警，所以演示特意选择了基线里不存在的关系。
 
+  - id: R1-009
+    title: "G1 基线粒度：按站点编号，防止已豁免关系吞掉新增导入"
+    domain: governance
+    priority: P0
+    status: DONE
+    goal: >
+      key 从「导入方 -> 目标」改为「第 N 个站点」：同一关系第 1 处沿用裸 key，
+      第 2 处起追加 #2、#3，已豁免的关系下再新增 import 必须失败。
+    invariants:
+      - "只改 G1/G2 共用的边界检测器，不改 G6"
+      - "序号只依赖同关系站点的相对顺序，不依赖绝对行号"
+      - "删除站点后未更新基线必须报过期条目"
+    depends_on: ["R1-001"]
+    scope:
+      allowed:
+        - "backend/tests/test_architecture_gate_imports.py"
+        - "backend/tests/architecture_baseline.json"
+        - "docs/ARCHITECTURE_GATE.md"
+      forbidden:
+        - "backend/app/**"
+    acceptance:
+      - "已豁免关系下新增 import 会失败"
+      - "移动/格式化/换序不产生基线震荡"
+      - "删站点未更新基线会报过期"
+    tests:
+      command: "门禁 + 全量 pytest（集成 HEAD 上）"
+      result: "64 passed（门禁）/ 1479 passed, 4 skipped（全量）"
+      run_at: "2026-11-03"
+      interpreter: "Python 3.12.14"
+      note: "变异验证：把 _boundary_key 改回恒返回裸 key，7 个测试变红；还原后 28 passed。"
+    audit:
+      rounds: 1
+      blocking_found: 0
+      final: "0 BLOCKER；1 WARNING（key 表示站点数量而非站点身份，等数量替换不报警），已写进文档限制"
+      reports:
+        - "architecture-auditor：建议合入，并要求把「不会掩盖真实新增」改为可证明的表述"
+    commit: "1b667d4"
+    blocked_reason: null
+    notes: >
+      历史违规现在按站点计数：history.py 的两处导入对应一条裸 key 与一条 #2，
+      repositories.py 的单处保持裸 key，合计 3 个站点 / 2 对关系。
+      实现提交 f452a5d，文档限制说明提交 1b667d4（本条 commit 字段记录后者）。
+      已知限制：同一关系内「删一处、加另一处」总数不变时不会报警——门禁验证的是数量，
+      不是每一处代码；这一点已写入 docs/ARCHITECTURE_GATE.md。
   - id: R1-003
     title: "事务与连接所有权统一"
     domain: storage
@@ -145,12 +191,30 @@ tasks:
     acceptance:
       - "存在一个可测试的 Unit of Work / 连接所有权契约"
       - "回归测试覆盖正常、异常、嵌套三种路径"
-    tests: null
-    audit: null
+    tests:
+      command: "本轮只读审计，未执行代码改动或测试"
+      result: "NOT RUN（审计任务本身不产生测试证据）"
+      run_at: "2026-11-03"
+    audit:
+      rounds: 1
+      blocking_found: 0
+      final: "审计完成：5 个已确认缺陷、6 个推测风险、4 个 UNKNOWN；见 notes"
+      reports:
+        - "transactions-audit：事务入口清单、所有权矩阵、8 个可独立切片（HEAD b557f55）"
     commit: null
     blocked_reason: null
     notes: >
-      需先做只读审计：列出所有 conn.commit()/context manager 使用点，再决定方案。
+      只读审计已完成（HEAD b557f55；此后仅门禁测试与文档变更）。已确认缺陷 5 个：
+      (1) with get_connection(...) 只提交/回滚、不关闭连接，至少 33 处；
+      (2) 迁移 DDL 未纳入显式事务；
+      (3) reprocess 先发布 revisions/<new> 再开事务，DB 失败不清理孤儿目录；
+      (4) process_document 跨两个事务，崩溃后 status='parsed' 无启动修复；
+      (5) decision_trace_service._read_connection 在 BEGIN 失败时泄漏连接。
+      推测风险 6 个，UNKNOWN 4 个，详见本轮审计报告。
+      推荐方案 A：Application 层 Unit of Work（database.connection/read_transaction/write_transaction），
+      仓储改为只接受 conn 并用断言替代 _reserve_write；已排除方案 B（仓储自带事务会重现部分提交）。
+      可独立切片（风险升序）：连接生命周期 → 事务辅助器统一 → 迁移原子化 →
+      reprocess sidecar 原子性 → 仓储所有权收紧 → API 只读契约 → process_document 状态机 → 并发写复核。
 
   - id: R1-004
     title: "GET 只读合同治理"
