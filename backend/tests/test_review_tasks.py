@@ -10,6 +10,7 @@ import pytest
 from fastapi.testclient import TestClient
 
 from app.main import app
+from app.services import review_task_service
 from app.services.review_task_service import (
     ReopenDecision,
     ReviewTaskTransitionError,
@@ -397,6 +398,33 @@ def test_reconcile_reports_candidates_and_skips_superseded_weaknesses(db: Path) 
     again = reconcile_review_tasks_for_document(document_id, db_path=db)
     assert again.created == 0
     assert [skip.weakness_item_id for skip in again.skipped] == [stale]
+
+
+def test_reconcile_rolls_back_every_insert_when_a_later_one_fails(
+    db: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A failure on any insert rolls back the tasks already inserted."""
+    document_id, current, _ = _seed_revision_mix(db, suffix="rollback")
+    assert len(current) == 2
+    original = review_task_service._insert_for_weakness
+    calls = 0
+
+    def insert_then_fail(conn: sqlite3.Connection, weakness: sqlite3.Row) -> None:
+        nonlocal calls
+        calls += 1
+        if calls == 1:
+            original(conn, weakness)
+            return
+        raise sqlite3.IntegrityError("injected second insert failure")
+
+    monkeypatch.setattr(review_task_service, "_insert_for_weakness", insert_then_fail)
+
+    with pytest.raises(sqlite3.IntegrityError, match="injected second insert failure"):
+        reconcile_review_tasks_for_document(document_id, db_path=db)
+
+    assert calls == 2
+    with database.get_connection(db) as conn:
+        assert conn.execute("SELECT COUNT(*) FROM review_tasks").fetchone()[0] == 0
 
 
 def test_reconcile_never_rewrites_an_existing_task(db: Path) -> None:
