@@ -5,6 +5,7 @@ from __future__ import annotations
 import hashlib
 import json
 import sqlite3
+from contextlib import closing
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from pathlib import Path
@@ -19,6 +20,7 @@ from app.storage import (
     get_connection,
     get_learning_unit,
     get_question,
+    get_readonly_connection,
     get_review_task_record,
     get_review_validation_attempt_by_key,
     get_weakness_item,
@@ -155,7 +157,8 @@ def get_review_validation_question(
     *,
     db_path: Path | str,
 ) -> ValidationQuestion | None:
-    with get_connection(Path(db_path)) as conn:
+    # Detail read: same read-only contract as the task list and task detail.
+    with closing(get_readonly_connection(db_path)) as conn:
         conn.execute("BEGIN;")
         task, question = _load_association(conn, review_task_id)
         if task is None or question is None:

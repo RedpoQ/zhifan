@@ -12,12 +12,12 @@ import pytest
 
 from app.services import action_session_service as sessions
 from app.services import decision_trace_service as traces
-from app.services import review_task_service
+from app.services import review_task_service, review_validation_service
 from app.services.answer_service import InvalidObservationSubmission, submit_answer
 from app.services.deterministic_policy_service import evaluate_policy
 from app.services.evidence_aggregation_service import read_claim_profile
 from app.services.evidence_interpretation_service import read_evidence_ledger
-from app.storage import database
+from app.storage import database, insert_question
 from app.storage.history import SupersededScopeError
 from tests.test_decision_trace import append, prepare, question, record, candidate as trace_candidate, runtime
 from tests.test_deterministic_policy import make_basis, selected
@@ -431,3 +431,200 @@ def test_retrieval_completion_wires_review_evidence_in_the_same_transaction(
     assert call["observed_result"] == result["answerResult"].result
     assert call["weakness_item_id"] == result["answerResult"].weakness_item_id
     assert call["weakness_item_id"] is None
+
+
+# ---------------------------------------------------------------------------
+# ReviewTask integration on real execution paths
+#
+# The retrieval probe is an unscored recall instrument by contract: every
+# objective probe is generated as ``concept_recall`` and
+# ``answer_service._judge_persisted_text_answer`` returns ``unknown`` for
+# anything that is not a self-contained binary judgment. The ActionSession path
+# therefore cannot produce ``wrong``/``partial``, so it can neither create nor
+# reopen a ReviewTask. The tests below pin that limitation on the real session
+# path (start_action_session -> submit_retrieval_answer), then cover the scored
+# write path that calls the same Review-domain entry in its own transaction.
+# ---------------------------------------------------------------------------
+
+JUDGMENT_STEM = "命题：核心概念需要结合适用条件理解。请只输入“正确”或“错误”。"
+
+
+def _seed_judgment_question(path, *, question_id: str = "question-scored-review") -> str:
+    """Persist one answerable binary judgment question in the fixture document."""
+    with closing(database.get_connection(path)) as conn, conn:
+        insert_question(
+            conn,
+            id=question_id,
+            learning_unit_id="d1-u1",
+            type="judgment",
+            interaction_mode="text",
+            stem=JUDGMENT_STEM,
+            answer="正确",
+            explanation="解释",
+            options_json="[]",
+            correct_answers_json="[]",
+            source_refs_json="[]",
+            difficulty=None,
+            created_at="2026-01-01T00:00:00+00:00",
+        )
+    return question_id
+
+
+def _validated_task(path, task_id: str) -> dict:
+    """Take one task to ``validated`` through the public E2 contract."""
+    assert review_task_service.start_review_task(task_id, db_path=path) is not None
+    assert review_task_service.complete_review_task_action(task_id, db_path=path) is not None
+    submitted = review_validation_service.submit_review_validation(
+        task_id,
+        answer="正确",
+        answer_payload={},
+        idempotency_key="action-session-validated",
+        db_path=path,
+    )
+    assert submitted is not None
+    assert submitted.task_status == "validated"
+    return rows(path, "review_tasks")[0]
+
+
+@pytest.mark.parametrize("choice", ["garbage", "exact", "judgment_word"])
+def test_probe_execution_is_unscored_and_never_creates_a_review_task(db, make_basis, choice):
+    gv, _, _ = make_basis("unobserved")
+    session = start(db, gv)
+    q = stored_question(db, session)
+    assert q["type"] == "concept_recall"
+    answer = {"garbage": "完全错误的无关内容", "exact": q["answer"], "judgment_word": "正确"}[choice]
+
+    result = submit(db, session, answer)
+
+    # Unscored by contract: no performance result, so no WeaknessItem/task and
+    # no correct/wrong/partial outcome to hand to the Review domain.
+    assert result["state"] == "completed"
+    assert result["answerResult"].result == "unknown"
+    assert result["answerResult"].weakness_item_id is None
+    assert rows(db, "weakness_items") == []
+    assert rows(db, "review_tasks") == []
+    assert [a["result"] for a in rows(db, "answer_attempts")] == ["unknown"]
+    assert len(rows(db, "action_events")) == 2
+
+    before = dump(db)
+    with pytest.raises(sessions.ActionSessionError):
+        submit(db, session, "再次提交")
+    assert dump(db) == before
+
+
+def test_probe_execution_does_not_reopen_or_create_tasks(db, make_basis):
+    """An existing validated task keeps its exact state across a probe run."""
+    question_id = _seed_judgment_question(db)
+    created = submit_answer(question_id, "错误", db_path=db)
+    assert created is not None and created.result == "wrong"
+    assert created.weakness_item_id is not None
+
+    task_id = rows(db, "review_tasks")[0]["id"]
+    validated_row = _validated_task(db, task_id)
+    assert validated_row["status"] == "validated"
+
+    gv, _, _ = make_basis("unobserved")
+    session = start(db, gv)
+    probe = submit(db, session, "无关内容")
+
+    assert probe["answerResult"].result == "unknown"
+    # Exactly the one scored task, byte-identical to its validated state.
+    assert len(rows(db, "review_tasks")) == 1
+    assert rows(db, "review_tasks")[0] == validated_row
+
+
+def test_scored_failure_creates_then_reopens_the_same_review_task(db):
+    """The scored write path owns the same Review entry the session calls."""
+    question_id = _seed_judgment_question(db)
+
+    first = submit_answer(question_id, "错误", db_path=db)
+    assert first is not None and first.result == "wrong"
+    tasks = rows(db, "review_tasks")
+    assert len(tasks) == 1
+    assert tasks[0]["weakness_item_id"] == first.weakness_item_id
+    assert tasks[0]["source_attempt_id"] == first.attempt_id
+    assert tasks[0]["status"] == "pending"
+
+    validated_row = _validated_task(db, tasks[0]["id"])
+
+    # A correct answer must not touch a validated task.
+    correct = submit_answer(question_id, "正确", db_path=db)
+    assert correct is not None and correct.result == "correct"
+    assert rows(db, "review_tasks")[0] == validated_row
+
+    # A new real failure reopens the same long-lived task and keeps history.
+    second = submit_answer(question_id, "错误", db_path=db)
+    assert second is not None and second.result == "wrong"
+    reopened = rows(db, "review_tasks")
+    assert len(reopened) == 1
+    assert reopened[0]["id"] == validated_row["id"]
+    assert reopened[0]["status"] == "pending"
+    assert reopened[0]["source_attempt_id"] == second.attempt_id
+    assert reopened[0]["validation_attempt_id"] == validated_row["validation_attempt_id"]
+    assert reopened[0]["validation_count"] == validated_row["validation_count"]
+    assert reopened[0]["validated_at"] == validated_row["validated_at"]
+
+
+def test_scored_write_rollback_keeps_attempt_weakness_and_task_consistent(db, monkeypatch):
+    question_id = _seed_judgment_question(db)
+    original = review_task_service.sync_review_task_evidence_in_connection
+    written: list[str] = []
+
+    def sync_then_fail(conn, **kwargs):
+        output = original(conn, **kwargs)
+        written.append(output.task_id or "")
+        raise RuntimeError("injected after the review write")
+
+    monkeypatch.setattr(
+        review_task_service, "sync_review_task_evidence_in_connection", sync_then_fail
+    )
+
+    with pytest.raises(RuntimeError, match="injected after the review write"):
+        submit_answer(question_id, "错误", db_path=db)
+
+    # The task really was created before the failure...
+    assert written and written[0]
+    # ...and the whole answer rolled back with it.
+    assert rows(db, "answer_attempts") == []
+    assert rows(db, "weakness_items") == []
+    assert rows(db, "review_tasks") == []
+
+    monkeypatch.undo()
+    retry = submit_answer(question_id, "错误", db_path=db)
+    assert retry is not None and retry.result == "wrong"
+    attempts = rows(db, "answer_attempts")
+    weaknesses = rows(db, "weakness_items")
+    tasks = rows(db, "review_tasks")
+    assert [a["id"] for a in attempts] == [retry.attempt_id]
+    assert [w["attempt_id"] for w in weaknesses] == [retry.attempt_id]
+    assert [t["source_attempt_id"] for t in tasks] == [retry.attempt_id]
+    assert tasks[0]["weakness_item_id"] == weaknesses[0]["id"]
+
+
+def test_probe_submission_rollback_leaves_no_attempt_weakness_or_task(db, make_basis, monkeypatch):
+    gv, _, _ = make_basis("unobserved")
+    session = start(db, gv)
+    original = traces.append_action_event_in_connection
+    calls = {"count": 0}
+
+    def fail_after_attempt(conn, **kwargs):
+        calls["count"] += 1
+        original(conn, **kwargs)
+        raise RuntimeError("injected after the completion event")
+
+    monkeypatch.setattr(traces, "append_action_event_in_connection", fail_after_attempt)
+
+    with pytest.raises(RuntimeError, match="injected after the completion event"):
+        submit(db, session, "无关内容")
+
+    assert calls["count"] == 1
+    assert rows(db, "answer_attempts") == []
+    assert rows(db, "weakness_items") == []
+    assert rows(db, "review_tasks") == []
+    assert read(db, session)["state"] == "started"
+
+    monkeypatch.undo()
+    result = submit(db, session, "无关内容")
+    assert result["state"] == "completed"
+    assert len(rows(db, "answer_attempts")) == 1
+    assert rows(db, "review_tasks") == []

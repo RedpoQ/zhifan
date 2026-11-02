@@ -471,7 +471,9 @@ def get_review_task_by_id(
     *,
     db_path: Path | str,
 ) -> ReviewTask | None:
-    with get_connection(Path(db_path)) as conn:
+    # Detail reads follow the same contract as the document list: a read must
+    # never create or migrate storage, so a missing database is an error.
+    with closing(get_readonly_connection(db_path)) as conn:
         conn.execute("BEGIN;")
         row = get_review_task(conn, review_task_id)
         if row is not None:
