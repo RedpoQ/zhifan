@@ -1,0 +1,251 @@
+# R1 任务队列 —— 唯一状态来源。
+#
+# 规则见 docs/architecture/R1_EXECUTION_CHARTER.md。
+# 手工维护，但字段必须能被机器校验：id 唯一、depends_on 指向存在的 id、
+# DONE 必须有 tests / audit / commit 三项证据。
+#
+# 状态：BLOCKED / READY / IN_PROGRESS / DONE
+
+version: 1
+updated: "2026-11-02"
+base_branch: "chore/r1-workflow-v1"
+
+references:
+  charter: "docs/architecture/R1_EXECUTION_CHARTER.md"
+  metrics: "docs/architecture/R1_QUALITY_METRICS.md"
+  gate: "docs/ARCHITECTURE_GATE.md"
+  r1_draft: "PR #101 docs/architecture/R1_VNEXT_DOMAIN_BOUNDARIES_DRAFT.md (DRAFT, 未合并)"
+
+tasks:
+  - id: R1-001
+    title: "Architecture Gate v1 收尾与 CI 接入"
+    domain: governance
+    priority: P0
+    status: DONE
+    goal: >
+      门禁规则与基线稳定，本地入口与 CI 使用同一套命令；门禁自身的负向测试可证明
+      注入违规会让它失败。
+    invariants:
+      - "不改 backend/app，纯测试与文档改动"
+      - "G1/G2/G3/G6 的语义不因收尾而放宽"
+      - "新增测试必须能在去掉对应实现后变红"
+    depends_on: []
+    scope:
+      allowed:
+        - "backend/tests/test_architecture_gate_*.py"
+        - "backend/tests/architecture_gate_support.py"
+        - "backend/tests/architecture_baseline.json"
+        - "docs/ARCHITECTURE_GATE.md"
+        - "docs/TEST_GATE.md"
+        - ".github/workflows/architecture-gate.yml"
+      forbidden:
+        - "backend/app/**"
+        - "frontend/**"
+    acceptance:
+      - "门禁测试全部通过"
+      - "全量后端套件通过"
+      - "注入违规的负向测试存在且真实失败"
+    tests:
+      command: "backend/.venv/bin/python -m pytest tests/test_architecture_gate_*.py && backend/.venv/bin/python -m pytest"
+      result: "56 passed（门禁）/ 1471 passed, 4 skipped（全量）"
+      run_at: "2026-11-02"
+      interpreter: "Python 3.12.14"
+    audit:
+      rounds: 4
+      blocking_found: 3
+      blocking_fixed: 3
+      final: "0 blocker"
+      reports:
+        - "Sonnet(DeepSeek) 整体 diff：0 阻断，5 建议"
+        - "Opus(GPT-6.1-Sol) 增量：1 阻断（TYPE_CHECKING else 分支），已修"
+        - "Sonnet(GPT-6-Luna) 增量：0 阻断，4 建议，已修 3 条、1 条转文档说明"
+    commit: "7c66056"
+    blocked_reason: null
+    notes: >
+      CI 文件已写入但从未在 GitHub 上执行（本轮不 push），状态记为 NOT RUN 而非 PASS。
+
+  - id: R1-002
+    title: "Storage → Services 反向依赖治理"
+    domain: storage
+    priority: P0
+    status: READY
+    goal: >
+      消除 app/storage 对 app/services 的运行时反向依赖，让 G1 基线从 3 条降到 0。
+    invariants:
+      - "不改任何表结构或迁移"
+      - "不改产品可见行为；改动只改变依赖方向"
+      - "G1 基线只许收缩：修一处就删一条，否则门禁报过期条目"
+      - "不得通过把逻辑搬进 storage 来绕开依赖（那只是把耦合换个方向）"
+    depends_on: ["R1-001"]
+    scope:
+      allowed:
+        - "backend/app/storage/**"
+        - "backend/app/services/**（仅限被反向依赖的符号调用方）"
+        - "backend/tests/architecture_baseline.json"
+        - "backend/tests/test_architecture_gate_imports.py（仅当需要调整历史断言）"
+      forbidden:
+        - "backend/app/api/**"
+        - "frontend/**"
+    acceptance:
+      - "detect_reverse_dependencies 返回空"
+      - "G1 基线条目同步删除"
+      - "全量后端套件通过"
+    tests: null
+    audit: null
+    commit: null
+    blocked_reason: null
+    notes: >
+      当前三条：app/storage/history.py -> app.services.question_delivery、
+      app/storage/repositories.py -> app.services.instrument_objective_service、
+      app/storage/repositories.py -> app.services.question_types。
+
+  - id: R1-003
+    title: "事务与连接所有权统一"
+    domain: storage
+    priority: P0
+    status: READY
+    goal: >
+      明确应用级数据库连接的唯一所有权与事务契约，消除多模块各自 commit 的情况。
+    invariants:
+      - "正常路径、异常回滚、嵌套事务的可观察行为保持不变"
+      - "不得在 auditor 给出证据前改动写入顺序"
+      - "SQLite 与文件系统没有原生跨资源原子提交，不得用换顺序冒充修复"
+    depends_on: ["R1-001"]
+    scope:
+      allowed:
+        - "backend/app/storage/database.py"
+        - "backend/app/storage/**"
+        - "backend/tests/**（回归测试）"
+      forbidden:
+        - "backend/app/api/**（仅当调用方签名不变）"
+    acceptance:
+      - "存在一个可测试的 Unit of Work / 连接所有权契约"
+      - "回归测试覆盖正常、异常、嵌套三种路径"
+    tests: null
+    audit: null
+    commit: null
+    blocked_reason: null
+    notes: >
+      需先做只读审计：列出所有 conn.commit()/context manager 使用点，再决定方案。
+
+  - id: R1-004
+    title: "GET 只读合同治理"
+    domain: api
+    priority: P1
+    status: READY
+    goal: >
+      GET 端点不得产生数据库写入；在入口处建立可验证的只读合同。
+    invariants:
+      - "不改变响应 schema 与状态码"
+      - "不以前端行为变化为代价"
+      - "动态拼接的写 SQL 不在静态门禁覆盖范围，必须由测试或运行时断言证明"
+    depends_on: ["R1-001"]
+    scope:
+      allowed:
+        - "backend/app/api/**"
+        - "backend/app/services/**（只读路径）"
+        - "backend/tests/**"
+      forbidden:
+        - "frontend/**"
+    acceptance:
+      - "存在可复现的测试证明 GET 不写库"
+      - "全量后端套件通过"
+    tests: null
+    audit: null
+    commit: null
+    blocked_reason: null
+
+  - id: R1-005
+    title: "ReviewTask 双形状语义 ADR"
+    domain: review
+    priority: P0
+    status: BLOCKED
+    goal: >
+      决定 ReviewTask 的两种形态（历史复习任务 vs 新学习任务）是否合并、如何兼容，
+      并产出 ADR。
+    invariants:
+      - "不改代码，只产出 ADR 与证据"
+      - "不把待批准的产品语义当作既成事实"
+    depends_on: []
+    scope:
+      allowed:
+        - "docs/architecture/**"
+      forbidden:
+        - "backend/**"
+        - "frontend/**"
+    acceptance:
+      - "ADR 包含现状证据、至少一个替代方案、代价、失败场景与回滚边界"
+      - "待用户确认后方可进入实施"
+    tests: null
+    audit: null
+    commit: null
+    blocked_reason: "需要用户决定产品语义：ReviewTask 完成是否等同 Verification、历史任务如何兼容。"
+
+  - id: R1-006
+    title: "前端状态所有权与模块边界审计"
+    domain: frontend
+    priority: P1
+    status: READY
+    goal: >
+      只读审计前端的状态来源与模块边界，产出可执行的低风险重构清单。
+    invariants:
+      - "只读：不修改前端代码"
+      - "结论必须有文件级证据"
+    depends_on: []
+    scope:
+      allowed:
+        - ".logs/**（报告输出）"
+      forbidden:
+        - "frontend/**"
+    acceptance:
+      - "列出重复状态源、跨模块隐式依赖、可安全合并的投影"
+      - "每条附 file:line 与触发条件"
+    tests: null
+    audit: null
+    commit: null
+    blocked_reason: null
+
+  - id: R1-007
+    title: "前端低风险架构重构"
+    domain: frontend
+    priority: P2
+    status: BLOCKED
+    goal: "按 R1-006 的清单执行低风险重构。"
+    invariants:
+      - "不改变产品语义与视觉行为"
+      - "每项改动必须能对应 R1-006 的一条证据"
+    depends_on: ["R1-006"]
+    scope:
+      allowed:
+        - "frontend/src/**"
+      forbidden:
+        - "backend/**"
+    acceptance:
+      - "前端测试、lint、build 通过"
+    tests: null
+    audit: null
+    commit: null
+    blocked_reason: "依赖 R1-006 的审计结论。"
+
+  - id: R1-008
+    title: "R1 跨端集成与回归验收"
+    domain: integration
+    priority: P1
+    status: BLOCKED
+    goal: "在完整集成结果上验证后端、前端与桌面路径。"
+    invariants:
+      - "只针对完整集成结果验收，不针对单个工作分支"
+      - "未执行的检查记为 NOT RUN，不得计为通过"
+    depends_on: ["R1-002", "R1-003", "R1-004", "R1-007"]
+    scope:
+      allowed:
+        - "backend/tests/**（集成回归）"
+        - "docs/**"
+      forbidden:
+        - "backend/app/**（只修集成暴露的问题，且需单独任务）"
+    acceptance:
+      - "按 TEST_GATE 对应行执行并记录真实输出"
+    tests: null
+    audit: null
+    commit: null
+    blocked_reason: "依赖前置任务完成。"
