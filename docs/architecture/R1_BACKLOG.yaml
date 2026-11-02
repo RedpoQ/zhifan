@@ -169,6 +169,7 @@ tasks:
       实现提交 f452a5d，文档限制说明提交 1b667d4（本条 commit 字段记录后者）。
       已知限制：同一关系内「删一处、加另一处」总数不变时不会报警——门禁验证的是数量，
       不是每一处代码；这一点已写入 docs/ARCHITECTURE_GATE.md。
+
   - id: R1-003
     title: "事务与连接所有权统一"
     domain: storage
@@ -238,10 +239,27 @@ tasks:
     acceptance:
       - "存在可复现的测试证明 GET 不写库"
       - "全量后端套件通过"
-    tests: null
-    audit: null
+    tests:
+      command: "本轮只读审计，未执行代码改动或测试"
+      result: "NOT RUN"
+      run_at: "2026-11-03"
+    audit:
+      rounds: 1
+      blocking_found: 0
+      final: "审计完成：Documents 的 9 个 GET 中 0 个确认写业务状态，7 个仍用写连接"
+      reports:
+        - "documents-get-audit：端点表、五类判定、三阶段治理方案（HEAD f452a5d）"
     commit: null
     blocked_reason: null
+    notes: >
+      9 个 GET 中 0 个写入业务状态（仓储调用均为 SELECT），但 7 个仍用写连接
+      get_connection（列表、详情、学习单元、检查题、下一题、弱点列表、弱点详情），
+      因此具备"库文件缺失时隐式创建空库"的副作用。阅读端点已是 mode=ro，
+      Review/History 域 GET 早已只读，可直接作为改造范式。
+      三阶段：先加只读证据测试（不改行为）→ 核对派生数据都有显式 POST 入口 →
+      再切 get_readonly_connection + closing，并翻转"不得重建缺失库"的断言。
+      域外确认发现：GET /api/desktop/config 在 load_config 中执行凭据迁移与配置写入，
+      已单独立项为 R1-010，不在本任务顺手改。
 
   - id: R1-005
     title: "ReviewTask 双形状语义 ADR"
@@ -288,10 +306,26 @@ tasks:
     acceptance:
       - "列出重复状态源、跨模块隐式依赖、可安全合并的投影"
       - "每条附 file:line 与触发条件"
-    tests: null
-    audit: null
+    tests:
+      command: "本轮只读审计，未执行代码改动或构建/测试"
+      result: "NOT RUN"
+      run_at: "2026-11-03"
+    audit:
+      rounds: 1
+      blocking_found: 0
+      final: "审计完成：15 个已确认问题、3 个推测风险、4 个 UNKNOWN、7 个切片"
+      reports:
+        - "frontend-audit：模块依赖概览、状态所有者表、可保留设计、切片排序（HEAD 1b667d4）"
     commit: null
     blocked_reason: null
+    notes: >
+      核心问题不是文件体积，而是同一实体没有唯一所有者：current-document 有 5 个写入点，
+      saveCurrentDocumentId 会用旧缓存的 title/status 配新 id；Document 被 4 个页面各自拉取；
+      ReviewTask 状态语义有 4 处实现；路由形状硬编码在 5 个文件里。
+      StudyWorkbenchPage 1746 行、40 个 useState，且是被标为"旧版训练"的入口，
+      当前复习任务流程却导航到它。
+      明确应保留：无全局 store、路由身份守卫、Study 的请求代次守卫（有测试覆盖）、幂等键实现。
+      切片第一条（当前资料会话单点化）只动 1 个 lib + 5 个调用点，现有测试可直接兜住。
 
   - id: R1-007
     title: "前端低风险架构重构"
@@ -337,3 +371,33 @@ tasks:
     audit: null
     commit: null
     blocked_reason: "依赖前置任务完成。"
+
+  - id: R1-010
+    title: "Desktop 配置 GET 的隐式迁移写入"
+    domain: api
+    priority: P1
+    status: READY
+    goal: >
+      消除 GET /api/desktop/config 在读取时执行凭据迁移与配置写入的副作用。
+    invariants:
+      - "不改变配置读取的返回结构"
+      - "迁移逻辑改为显式入口或启动期一次性 repair"
+    depends_on: ["R1-001"]
+    scope:
+      allowed:
+        - "backend/app/api/desktop_config.py"
+        - "backend/app/services/desktop_config_service.py"
+        - "backend/tests/**"
+      forbidden:
+        - "frontend/**"
+    acceptance:
+      - "GET 不再写 secret store 或配置文件"
+      - "既有迁移行为有替代入口且被测试覆盖"
+    tests: null
+    audit: null
+    commit: null
+    blocked_reason: null
+    notes: >
+      来源：Documents GET 审计的域外发现。证据指向 desktop_config_service.load_config
+      调用 _migrate_legacy_credential，后者执行 secret_store.save_secret 与
+      _write_config_file。尚未独立复核，执行前需先确认调用链与触发条件。
