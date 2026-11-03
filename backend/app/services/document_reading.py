@@ -3,8 +3,10 @@ from __future__ import annotations
 
 import json
 import re
-import sqlite3
+from contextlib import closing
 from pathlib import Path
+
+from app.storage.database import get_readonly_connection
 
 from .source_traceability import get_chunk_sources
 
@@ -49,13 +51,9 @@ def _validate_block_ranges(content: str, sources: list[dict], start: int, end: i
 
 
 def read_learning_unit(document_id: str, unit_id: str, *, db_path: Path | str) -> dict:
-    connection = sqlite3.connect(Path(db_path).resolve().as_uri() + "?mode=ro", uri=True)
-    connection.row_factory = sqlite3.Row
-    try:
+    with closing(get_readonly_connection(db_path)) as connection:
         unit = connection.execute("SELECT * FROM learning_units WHERE id = ? AND document_id = ?", (unit_id, document_id)).fetchone()
         doc = connection.execute("SELECT * FROM documents WHERE id = ?", (document_id,)).fetchone()
-    finally:
-        connection.close()
     if unit is None or doc is None:
         raise LookupError("学习单元或文档不存在。")
     revision = unit["content_revision_id"]

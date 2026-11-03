@@ -1,12 +1,12 @@
 """Slice 4A: read-only product projection of the existing deterministic Policy."""
 from __future__ import annotations
 
-import sqlite3
 from contextlib import closing
 from pathlib import Path
 
 from app.services.decision_trace_service import prepare_decision_basis
 from app.services.deterministic_policy_service import evaluate_policy
+from app.storage.database import get_readonly_connection
 
 PROJECTION_VERSION = "zhifan_learning_loop_projection_v1"
 _SUPPORTED_POLICY_VERSION = "zhifan_deterministic_policy_v1"
@@ -57,8 +57,7 @@ def read_learning_loop_projection(
     state = _product_state(decision, selected)
     objectives = []
     candidates = {item["targetObjectiveVersionId"]: item for item in decision["candidates"]}
-    with closing(sqlite3.connect(Path(db_path).resolve().as_uri() + "?mode=ro", uri=True)) as conn:
-        conn.row_factory = sqlite3.Row
+    with closing(get_readonly_connection(db_path)) as conn:
         for member in basis["objectives"]:
             target = member["objectiveVersionId"]
             row = conn.execute(

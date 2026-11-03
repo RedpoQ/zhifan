@@ -17,6 +17,8 @@ from pathlib import Path
 
 from docx.oxml.ns import qn
 
+from app.storage.database import get_readonly_connection
+
 from .document_parsers import _docx_paragraph_text
 
 
@@ -81,7 +83,7 @@ def get_chunk_sources(document_id: str, content_revision_id: str, chunk_id: str,
         if not re.fullmatch(r"[A-Za-z0-9_-]+", content_revision_id):
             raise ValueError("invalid revision identity")
         # mode=ro prevents database creation or accidental migration on reads.
-        connection = sqlite3.connect(Path(db_path).resolve().as_uri() + "?mode=ro", uri=True)
+        connection = get_readonly_connection(db_path)
         try:
             doc = connection.execute("SELECT file_path, current_content_revision_id FROM documents WHERE id = ?", (document_id,)).fetchone()
             if doc is None:

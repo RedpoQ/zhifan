@@ -6,7 +6,6 @@ from __future__ import annotations
 
 import hashlib
 import json
-import sqlite3
 import uuid
 from contextlib import contextmanager
 from datetime import UTC, datetime
@@ -17,6 +16,7 @@ from app.services.document_reading import read_learning_unit
 from app.storage import (
     connection,
     insert_question,
+    readonly_connection,
     insert_recall_review_task,
     insert_recall_review_validation_attempt,
     update_recall_review_task_completed,
@@ -47,13 +47,9 @@ def _json(value, default):
 
 @contextmanager
 def readonly(db_path):
-    conn = sqlite3.connect(Path(db_path).resolve().as_uri() + '?mode=ro', uri=True)
-    conn.row_factory = sqlite3.Row
-    try:
+    with readonly_connection(db_path) as conn:
         conn.execute('BEGIN')
         yield conn
-    finally:
-        conn.close()
 
 
 def _question(conn, question_id):

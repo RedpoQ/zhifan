@@ -9,6 +9,7 @@ from typing import Iterable
 
 from app.services.evidence_interpretation_service import evidence_ledger_in_connection
 from app.services.retrieval_contract import APP_CONDITION, INTERPRETATION_VERSION, retrieval_task
+from app.storage.database import get_readonly_connection
 from app.storage.goal_objective_repository import get_objective_version
 
 PROFILE_VERSION = "zhifan_warranted_claim_profile_v1"
@@ -110,7 +111,6 @@ def claim_profile_in_connection(conn: sqlite3.Connection, *, objective_version_i
 
 def read_claim_profile(*, db_path: Path | str, objective_version_id: str) -> dict:
     """Read existing frozen facts and interpretations in one read-only transaction."""
-    with closing(sqlite3.connect(Path(db_path).resolve().as_uri() + "?mode=ro", uri=True)) as conn:
-        conn.row_factory = sqlite3.Row
+    with closing(get_readonly_connection(db_path)) as conn:
         conn.execute("BEGIN")
         return claim_profile_in_connection(conn, objective_version_id=objective_version_id)

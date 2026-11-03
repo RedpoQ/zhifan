@@ -450,3 +450,83 @@ def test_the_audited_endpoint_sets_are_covered() -> None:
     assert len(set(paths)) == 7
     assert READING_PATH not in paths
     assert "/api/version" not in paths
+
+
+# ---------------------------------------------------------------------------
+# The other eight database-backed GETs: same tripwire, same expectation
+# ---------------------------------------------------------------------------
+
+# Paths that read the database but live outside the documents-domain set above.
+# The status (and error code where the fixture makes the endpoint fail) pins what
+# this seeded chain actually produces, so the tripwire cannot pass by
+# short-circuiting before the handler reaches its read path.
+OTHER_DATABASE_GETS = [
+    pytest.param(READING_PATH, 200, None, id="reading"),
+    pytest.param(f"/api/documents/{DOC}/review-tasks", 200, None, id="review-tasks"),
+    pytest.param(f"/api/review-tasks/{REVIEW_TASK}", 200, None, id="review-task-detail"),
+    # The seeded task is pending, so validation delivery refuses with 409 after
+    # it has already opened its read-only connection.
+    pytest.param(
+        f"/api/review-tasks/{REVIEW_TASK}/validation-question",
+        409,
+        "INVALID_REVIEW_TASK_VALIDATION_STATE",
+        id="validation-question",
+    ),
+    # The seeded question is not a source-bound recall instrument.
+    pytest.param(
+        f"/api/recall/questions/{QUESTION}",
+        409,
+        "NOT_SOURCE_BOUND_RECALL",
+        id="recall-question",
+    ),
+    # The seeded task is WeaknessItem-backed, so it is not a recall review.
+    pytest.param(
+        f"/api/recall/reviews/{REVIEW_TASK}",
+        404,
+        "INVALID_REVIEW",
+        id="recall-review",
+    ),
+    pytest.param(f"/api/documents/{DOC}/history", 200, None, id="history-list"),
+    pytest.param(f"/api/documents/{DOC}/history/{ATTEMPT}", 200, None, id="history-detail"),
+]
+
+
+@pytest.mark.parametrize(("path", "expected_status", "expected_code"), OTHER_DATABASE_GETS)
+def test_other_database_gets_refuse_a_writable_connection(
+    _isolated_storage: Path,
+    path: str,
+    expected_status: int,
+    expected_code: str | None,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The remaining DB-backed GETs must not open the writable factory either.
+
+    Same tripwire as ``test_get_never_opens_a_writable_connection``: the
+    writable factory raises, so any GET path - handler or the service it calls -
+    that still opens it fails loudly instead of silently reintroducing writes or
+    implicit database creation.
+    """
+    db_path = _isolated_storage
+    _seed_chain(db_path)
+
+    def forbid(*args: object, **kwargs: object) -> None:
+        raise AssertionError("GET opened a writable connection")
+
+    monkeypatch.setattr(database, "get_connection", forbid)
+
+    response = client.get(path)
+
+    assert response.status_code == expected_status, response.text
+    if expected_code is not None:
+        assert response.json()["detail"]["code"] == expected_code
+
+
+def test_the_full_database_get_set_is_covered() -> None:
+    """Seven documents-domain GETs plus these eight: fifteen database reads."""
+    documents_domain = [param.values[0] for param in WRITABLE_CONNECTION_GETS]
+    others = [param.values[0] for param in OTHER_DATABASE_GETS]
+
+    assert len(documents_domain) == 7
+    assert len(others) == 8
+    assert len(set(documents_domain) | set(others)) == 15
+    assert not set(documents_domain) & set(others)
