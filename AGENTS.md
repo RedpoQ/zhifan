@@ -12,7 +12,7 @@ Do not expand into generic RAG chat, cloud collaboration, or an agent platform w
 | Need | Source |
 | --- | --- |
 | 模块所有权、依赖方向、复用规则、状态/事务语义（改代码前必读） | `docs/ARCHITECTURE_CONTRACT.md` |
-| 机检架构规则 G1/G2/G3/G6、基线格式、检测能力边界 | `docs/ARCHITECTURE_GATE.md` |
+| 机检架构规则 G1/G2/G3/G6/G8/G9、基线格式、检测能力边界 | `docs/ARCHITECTURE_GATE.md` |
 | 改动面 → 必需验证 | `docs/TEST_GATE.md` |
 | 分支、PR、合并、破坏性操作 | `docs/GIT_WORKFLOW.md` |
 | Product identity | `docs/PRODUCT_CHARTER.md` |
@@ -57,7 +57,10 @@ Do not expand into generic RAG chat, cloud collaboration, or an agent platform w
 
 ```bash
 bash scripts/backend-python.sh -m pytest \
-  tests/test_architecture_gate_imports.py tests/test_architecture_gate_review_sql.py
+  tests/test_architecture_gate_imports.py
+  tests/test_architecture_gate_review_sql.py
+  tests/test_architecture_gate_sqlite.py
+  tests/test_architecture_gate_frontend.py
 (cd frontend && npm test && npm run lint && npm run build)
 (cd frontend/src-tauri && cargo test)
 ```

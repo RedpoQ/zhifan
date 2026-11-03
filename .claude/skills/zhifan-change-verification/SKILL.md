@@ -26,7 +26,10 @@ description: Worker 完成修改、准备提交或交付前使用。按改动面
 
 ```bash
 bash scripts/backend-python.sh -m pytest \
-  tests/test_architecture_gate_imports.py tests/test_architecture_gate_review_sql.py
+  tests/test_architecture_gate_imports.py
+  tests/test_architecture_gate_review_sql.py
+  tests/test_architecture_gate_sqlite.py
+  tests/test_architecture_gate_frontend.py
 bash scripts/backend-python.sh -m pytest            # 按风险决定是否全量
 (cd frontend && npm test && npm run lint && npm run build)
 (cd frontend/src-tauri && cargo test)

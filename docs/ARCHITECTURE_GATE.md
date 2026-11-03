@@ -73,7 +73,9 @@ G1/G2 共用同一个边界检测器，key 规则一致：
 ```bash
 bash scripts/backend-python.sh -m pytest \
   tests/test_architecture_gate_imports.py \
-  tests/test_architecture_gate_review_sql.py
+  tests/test_architecture_gate_review_sql.py \
+  tests/test_architecture_gate_sqlite.py \
+  tests/test_architecture_gate_frontend.py
 ```
 
 （仓库根目录的 shell 不会展开 `tests/` 下的 glob，pytest 也不展开；新增规则时按文件名列出。）
