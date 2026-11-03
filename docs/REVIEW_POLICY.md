@@ -1,6 +1,7 @@
 # REVIEW POLICY V1
 
-> 状态：ACTIVE。日期：2026-11-03。基线：`chore/r1-integration-v1` @ `0b70003`。
+> 状态：ACTIVE，**V1 已冻结**（2026-11-03）。基线：`chore/r1-integration-v1` @ `0b70003`。
+> 冻结后任何改变本文件治理行为的修改按 §6.1 处理。
 > 本文件规定**什么改动需要什么验证、什么时候派独立审查、什么条件下阻断集成**。
 > 它不定义架构约束（见 [`ARCHITECTURE_CONTRACT.md`](ARCHITECTURE_CONTRACT.md)），
 > 也不复制「改动面 → 验证命令」的矩阵（见 [`TEST_GATE.md`](TEST_GATE.md)）。
