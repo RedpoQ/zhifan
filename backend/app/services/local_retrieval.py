@@ -5,7 +5,9 @@ from __future__ import annotations
 from dataclasses import dataclass
 from pathlib import Path
 
-from app.storage import get_connection
+# The call site binds the result to a local named `connection`; importing the
+# manager under that name would shadow it and raise UnboundLocalError.
+from app.storage import connection as storage_connection
 
 
 @dataclass(frozen=True, slots=True)
@@ -85,7 +87,7 @@ def search_chunks(
         """
         params = (fts_query, top_k)
 
-    with get_connection(resolved_db_path) as connection:
+    with storage_connection(resolved_db_path) as connection:
         try:
             rows = connection.execute(sql, params).fetchall()
         except Exception:

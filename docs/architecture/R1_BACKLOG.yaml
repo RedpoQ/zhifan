@@ -193,28 +193,37 @@ tasks:
       - "存在一个可测试的 Unit of Work / 连接所有权契约"
       - "回归测试覆盖正常、异常、嵌套三种路径"
     tests:
-      command: "切片 1 集成 HEAD 26d118c 上：目标测试 / 门禁 / 全量"
-      result: "10 passed（连接合同）/ 64 passed（门禁）/ 1489 passed, 4 skipped（全量）"
+      command: "切片 1 于 26d118c、切片 2 于 6d9d0d0 上分别复跑：目标测试 / 门禁 / 全量"
+      result: "切片 1：10 / 64 / 1489；切片 2：14 passed / 64 passed / 1493 passed, 4 skipped"
       run_at: "2026-11-03"
       interpreter: "Python 3.12.14（backend/.venv）"
       note: "上述三条由主控在集成 worktree 独立复跑，未采信 Worker 自述。"
     audit:
-      rounds: 2
+      rounds: 3
       blocking_found: 0
-      final: "切片 1：0 BLOCKER、0 WARNING、1 UNKNOWN（嵌套路径未定义），建议合入"
+      final: "切片 1：0 BLOCKER/0 WARNING/1 UNKNOWN；切片 2：0 BLOCKER/1 WARNING/0 UNKNOWN，建议合入"
       reports:
         - "transactions-audit：事务入口清单、所有权矩阵、8 个可独立切片（HEAD b557f55）"
         - "conn-slice1（0dca144..26d118c）：提交/回滚语义、关闭覆盖、monkeypatch 查找、两处迁移等价性"
+        - "conn-slice2（26d118c..6d9d0d0）：7 处逐点核对、别名遮蔽、连接逃逸、monkeypatch 残留；1 WARNING = document_processor 与 ai_learning_service 缺服务级异常回滚回归"
     commit: null
     blocked_reason: null
     notes: >
       切片进度（共 33 处调用点，按风险升序）：
       [已完成] 切片 1 = 建立合同 + 迁移 2 处（answer_service、review_validation_service），
       已集成到 chore/r1-integration-v1 @ 26d118c；新增 database.connection / readonly_connection。
-      [进行中] 切片 2 = document_processor、document_ingestion、ai_learning_service（7 处）。
-      [待派] 切片 3 = recall_service、review_task_service、learning_unit_service、
-      question_service、local_retrieval（10 处）。
-      [待派] 切片 4 = api 层与其余调用点；其中 api/documents.py 与 R1-004 共享文件，必须串行。
+      [已完成] 切片 2 = document_processor、document_ingestion、ai_learning_service（7 处），
+      提交 6d9d0d0，集成于 1115ce8。其 1 条 WARNING（服务级异常回滚测试缺口）并入切片 3 补齐。
+      [已完成] 切片 3 = recall_service、review_task_service、learning_unit_service、
+      question_service、local_retrieval（10 处），提交 1cdfaf6，集成于 442e33e；
+      并补齐切片 2 审计点名的两条服务级异常回滚用例。
+      [已并入 R1-004 批次] 切片 4 = api/documents.py 的 14 处；与 R1-004 阶段 2 是同一批，不再单列。
+      站点普查（AST 分类，2026-11-03）：审计所说的"至少 33 处"到切片 3 结束时已经清零——
+      服务层 19 处全部迁移；api/documents.py 剩余 14 处（7 GET + 7 POST）转入 R1-004 批次。
+      另外 12 处 `closing(get_connection(...))` 从来不是泄漏：closing 本来就会关闭连接，
+      且写路径由 version_set_transaction 自己 BEGIN IMMEDIATE + 提交/回滚，自洽；
+      question_service 的手写连接也有 finally: conn.close()。**不要把它们一并"统一"**，
+      那只会多一层空包装，违反"不得制造无业务价值的抽象"。
       合同定义（架构决策，后续切片一律遵守）：
       "嵌套"指同一 db_path 上在外层 connection() 内层再开一个 connection()。SQLite 下这会
       产生第二个连接并争用写锁，**不支持也不模拟**；出现即视为所有权错误，评审直接拒绝。
@@ -254,13 +263,15 @@ tasks:
       - "存在可复现的测试证明 GET 不写库"
       - "全量后端套件通过"
     tests:
-      command: "本轮只读审计，未执行代码改动或测试"
-      result: "NOT RUN"
+      command: "阶段 1 于 dc0cbd7 上：新测试文件 + 全量后端"
+      result: "18 passed（test_documents_get_readonly.py）/ 1511 passed, 4 skipped（全量）"
       run_at: "2026-11-03"
+      interpreter: "Python 3.12.14（backend/.venv）"
+      note: "阶段 2（documents.py 批量迁移）进行中；阶段 3 在阶段 2 之后验收。"
     audit:
       rounds: 1
       blocking_found: 0
-      final: "审计完成：Documents 的 9 个 GET 中 0 个确认写业务状态，7 个仍用写连接"
+      final: "阶段 1 完成：18 个行为测试钉住当前行为（7 个 GET 不写业务表、但会隐式建库）；阶段 2 执行中"
       reports:
         - "documents-get-audit：端点表、五类判定、三阶段治理方案（HEAD f452a5d）"
     commit: null
@@ -274,6 +285,9 @@ tasks:
       再切 get_readonly_connection + closing，并翻转"不得重建缺失库"的断言。
       域外确认发现：GET /api/desktop/config 在 load_config 中执行凭据迁移与配置写入，
       已单独立项为 R1-010，不在本任务顺手改。
+      阶段 1 已落地（dc0cbd7，18 个测试）。阶段 2 与 R1-003 切片 4 合并为同一批：
+      api/documents.py 共 14 处连接点，7 个 GET 切只读（缺库不再建库）、7 个 POST 切 connection()，
+      行号与路由对应关系见该批派工单。
 
   - id: R1-005
     title: "ReviewTask 双形状语义 ADR"
@@ -305,7 +319,7 @@ tasks:
     title: "前端状态所有权与模块边界审计"
     domain: frontend
     priority: P1
-    status: READY
+    status: IN_PROGRESS
     goal: >
       只读审计前端的状态来源与模块边界，产出可执行的低风险重构清单。
     invariants:
@@ -321,18 +335,27 @@ tasks:
       - "列出重复状态源、跨模块隐式依赖、可安全合并的投影"
       - "每条附 file:line 与触发条件"
     tests:
-      command: "本轮只读审计，未执行代码改动或构建/测试"
-      result: "NOT RUN"
+      command: "切片 1 于 178d202 上：npm test / npm run lint / npm run build"
+      result: "355 passed（25 files）/ lint 通过 / build 通过"
       run_at: "2026-11-03"
+      interpreter: "Node 24 / npm 11；该 worktree 的 backend/.venv 为 Python 3.12.14（ReadingPage 集成测试需要）"
     audit:
-      rounds: 1
+      rounds: 2
       blocking_found: 0
-      final: "审计完成：15 个已确认问题、3 个推测风险、4 个 UNKNOWN、7 个切片"
+      final: "切片 1：0 BLOCKER、1 WARNING（跨标签页写入不通知）、0 UNKNOWN，建议合入"
       reports:
         - "frontend-audit：模块依赖概览、状态所有者表、可保留设计、切片排序（HEAD 1b667d4）"
+        - "frontend-slice1（0dca144..178d202）：拼接修正、useSyncExternalStore 用法、路由优先级、通知边界"
     commit: null
     blocked_reason: null
     notes: >
+      切片 1（已集成 @ deca82c）：修正 saveCurrentDocumentId 用旧缓存 title/status 配新 id
+      造成的拼接记录；新增模块级 subscribeCurrentDocument，useCurrentDocumentId 最后一段
+      localStorage 读取改用 useSyncExternalStore。路由优先规则与页面业务逻辑未动。
+      审计确认的限制（ACCEPTED）：其他标签页写 localStorage 不会触发本页通知（没有 storage 事件监听）。
+      判定依据：桌面端是单窗口 Tauri 应用，多标签页只存在于浏览器开发场景；单页内的生产写入
+      只有 document-session 的两个 helper，二者都会通知，没有页面绕开。若将来需要多窗口同步，
+      再补 storage 事件监听，不在本切片扩范围。
       核心问题不是文件体积，而是同一实体没有唯一所有者：current-document 有 5 个写入点，
       saveCurrentDocumentId 会用旧缓存的 title/status 配新 id；Document 被 4 个页面各自拉取；
       ReviewTask 状态语义有 4 处实现；路由形状硬编码在 5 个文件里。

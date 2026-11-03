@@ -19,6 +19,7 @@ from app.storage.repositories import (
 )
 
 from app.storage import (
+    connection,
     find_review_task_for_weakness,
     get_connection,
     get_readonly_connection,
@@ -491,7 +492,7 @@ def start_review_task(
     *,
     db_path: Path | str,
 ) -> ReviewTask | None:
-    with get_connection(Path(db_path)) as conn:
+    with connection(Path(db_path)) as conn:
         conn.execute("BEGIN IMMEDIATE;")
         row = get_review_task(conn, review_task_id)
         if row is None:
@@ -519,7 +520,7 @@ def complete_review_task_action(
     *,
     db_path: Path | str,
 ) -> ReviewTask | None:
-    with get_connection(Path(db_path)) as conn:
+    with connection(Path(db_path)) as conn:
         conn.execute("BEGIN IMMEDIATE;")
         row = get_review_task(conn, review_task_id)
         if row is None:

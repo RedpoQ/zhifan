@@ -32,6 +32,7 @@ from app.models.question_types import normalize_question_type
 from app.storage.history import require_current_unit, require_revision
 
 from app.storage import (
+    connection,
     get_connection,
     insert_question,
     list_chunks,
@@ -1229,7 +1230,7 @@ def save_questions(
     *,
     db_path: Path | str,
 ) -> None:
-    with get_connection(Path(db_path)) as conn:
+    with connection(Path(db_path)) as conn:
         try:
             conn.execute("BEGIN IMMEDIATE;")
             save_questions_in_connection(conn, questions)
