@@ -1148,7 +1148,9 @@ const STALE_REPLAY_STATE: Record<ReviewTaskStatus, string> = {
 }
 
 function StaleValidationReplay({ task }: { task: ReviewTaskResponse }) {
-  const currentState = STALE_REPLAY_STATE[task.status]
+  // The replaced ladder ended in an unconditional fallback: anything outside the
+  // four known statuses still rendered the pending copy.
+  const currentState = STALE_REPLAY_STATE[task.status] ?? '当前任务仍需复习。'
   return (
     <section className="rounded-2xl border border-amber-200 bg-amber-50 p-7">
       <p className="text-sm font-semibold text-amber-800">历史提交已处理</p>

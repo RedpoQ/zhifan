@@ -106,11 +106,13 @@ export function WeaknessDetailPage() {
   }
 
   const backTo = item.documentId ? `/weakness/document/${item.documentId}` : '/weakness'
+  // The ladders this replaces ended in an unconditional fallback, so a status
+  // outside the union still rendered the no-task copy instead of nothing.
   const taskStatusLabel = reviewTask
-    ? TASK_STATUS_LABELS[reviewTask.status]
+    ? TASK_STATUS_LABELS[reviewTask.status] ?? NO_TASK_STATUS_LABEL
     : NO_TASK_STATUS_LABEL
   const taskStatusExplanation = reviewTask
-    ? TASK_STATUS_EXPLANATIONS[reviewTask.status]
+    ? TASK_STATUS_EXPLANATIONS[reviewTask.status] ?? NO_TASK_STATUS_EXPLANATION
     : NO_TASK_STATUS_EXPLANATION
 
   return (

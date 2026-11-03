@@ -697,6 +697,22 @@ describe('ReviewTask queue', () => {
     expect(screen.queryByText('已掌握')).not.toBeInTheDocument()
   })
 
+  it('falls back to the no-task copy for a status outside the contract', async () => {
+    // The page used to end its status ladder in an unconditional fallback; an
+    // unexpected status must not render an empty panel.
+    vi.mocked(api.getReviewTasks).mockResolvedValueOnce({
+      documentId: 'doc-1',
+      tasks: [{ ...task('pending'), status: 'archived' } as unknown as ReviewTaskResponse],
+      total: 1,
+    })
+    renderWeaknessDetail()
+
+    expect(await screen.findByText('薄弱点仍待验证')).toBeInTheDocument()
+    expect(
+      screen.getByText('尚未找到可用的复习任务，因此当前薄弱点尚未进入验证流程。'),
+    ).toBeInTheDocument()
+  })
+
   it('does not call a validated task unverified', async () => {
     vi.mocked(api.getReviewTasks).mockResolvedValueOnce({
       documentId: 'doc-1',
@@ -992,6 +1008,35 @@ describe('ReviewTask validation view', () => {
     expect(screen.getByText(/当前任务仍需复习/)).toBeInTheDocument()
     expect(screen.queryByText('本轮验证通过')).not.toBeInTheDocument()
     expect(screen.queryByText(/本次新作答判定正确/)).not.toBeInTheDocument()
+  })
+
+  it('falls back to the pending copy when a stale replay reports an unknown status', async () => {
+    const user = userEvent.setup()
+    const unexpectedTask = {
+      ...task('pending'),
+      status: 'archived',
+    } as unknown as ReviewTaskResponse
+    vi.mocked(api.getReviewTask)
+      .mockResolvedValueOnce(task('awaiting_validation'))
+      .mockResolvedValueOnce(unexpectedTask)
+    vi.mocked(api.submitReviewValidation).mockResolvedValue({
+      reviewTaskId: 'review-1',
+      attemptId: 'attempt-replayed',
+      result: 'unknown',
+      missingPoints: [],
+      errorReason: '',
+      taskStatus: 'pending',
+      validationCount: 1,
+      validatedAt: '2026-07-21T00:03:00Z',
+      replayed: true,
+    })
+    renderReviewWorkbench()
+
+    await user.type(await screen.findByRole('textbox', { name: '验证答案' }), '旧轮次答案')
+    await user.click(screen.getByRole('button', { name: '提交本轮验证' }))
+
+    expect(await screen.findByText('任务状态已进入其他轮次')).toBeInTheDocument()
+    expect(screen.getByText(/当前任务仍需复习/)).toBeInTheDocument()
   })
 
   it('treats an old failed replay as historical when newer failure evidence exists', async () => {
