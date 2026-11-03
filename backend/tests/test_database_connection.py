@@ -10,11 +10,15 @@ fails loudly.
 from __future__ import annotations
 
 import sqlite3
+from contextlib import contextmanager
 from pathlib import Path
+from typing import Iterator
 
 import pytest
 
-from app.storage import database
+from app.services import document_ingestion, document_processor
+from app.services.document_parsers import ParsedDocument, ParsedPage
+from app.storage import database, init_database
 
 
 @pytest.fixture()
@@ -184,3 +188,160 @@ def test_connection_uses_a_monkeypatched_get_connection(
     assert calls == [(db_path,)]
     assert _ids(db_path) == ["patched"]
     assert _is_closed(conn)
+
+
+# ---------------------------------------------------------------------------
+# Migrated call sites (slice 2): the services now go through connection()
+# ---------------------------------------------------------------------------
+
+
+def _parsed_document() -> ParsedDocument:
+    pages = [
+        ParsedPage(1, "第一页内容，用于写入 pages 表。" * 20),
+        ParsedPage(2, "第二页内容，用于写入 pages 表。" * 20),
+    ]
+    return ParsedDocument(
+        title="入库测试文档",
+        fileName="source.md",
+        pageCount=2,
+        pages=pages,
+    )
+
+
+def _spy_on_connection(
+    monkeypatch: pytest.MonkeyPatch, module: object, attribute: str = "connection"
+) -> list[sqlite3.Connection]:
+    """Record the connections a migrated call site obtains from the manager.
+
+    ``attribute`` is the name the module imports it under; two modules alias it
+    to ``storage_connection`` because they bind the connection to a local named
+    ``connection``.
+    """
+    captured: list[sqlite3.Connection] = []
+
+    @contextmanager
+    def spy(db_path: Path | str | None = None) -> Iterator[sqlite3.Connection]:
+        with database.connection(db_path) as conn:
+            captured.append(conn)
+            yield conn
+
+    monkeypatch.setattr(module, attribute, spy)
+    return captured
+
+
+def _raw_count(db_path: Path, table: str) -> int:
+    raw = sqlite3.connect(db_path)
+    try:
+        return int(raw.execute(f"SELECT COUNT(*) FROM {table}").fetchone()[0])
+    finally:
+        raw.close()
+
+
+def test_ingest_parsed_document_commits_and_closes(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    data_dir = tmp_path / "data"
+    db_path = data_dir / "index" / "zhifan.sqlite3"
+    source = tmp_path / "source.md"
+    source.write_text("# 主动回忆\n\n主动回忆是提取练习。", encoding="utf-8")
+    captured = _spy_on_connection(monkeypatch, document_ingestion, "storage_connection")
+
+    ingested = document_ingestion.ingest_parsed_document(
+        _parsed_document(), source, db_path=db_path, data_dir=data_dir
+    )
+
+    # The BEGIN IMMEDIATE path committed: a fresh connection sees the rows.
+    raw = sqlite3.connect(db_path)
+    try:
+        document = raw.execute(
+            "SELECT title, status, page_count FROM documents WHERE id = ?",
+            (ingested.documentId,),
+        ).fetchone()
+        page_count = raw.execute(
+            "SELECT COUNT(*) FROM pages WHERE document_id = ?", (ingested.documentId,)
+        ).fetchone()[0]
+        chunk_count = raw.execute(
+            "SELECT COUNT(*) FROM chunks WHERE document_id = ?", (ingested.documentId,)
+        ).fetchone()[0]
+    finally:
+        raw.close()
+
+    assert document == ("入库测试文档", "parsed", 2)
+    assert page_count == 2
+    assert chunk_count >= 1
+    # The call site really uses connection(), and it closed what it opened.
+    assert len(captured) == 1
+    assert _is_closed(captured[0])
+
+
+def test_ingest_parsed_document_rolls_back_when_the_write_path_fails(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    data_dir = tmp_path / "data"
+    db_path = data_dir / "index" / "zhifan.sqlite3"
+    source = tmp_path / "source.md"
+    source.write_text("# 主动回忆\n\n主动回忆是提取练习。", encoding="utf-8")
+
+    def fail_insert_pages(conn: sqlite3.Connection, rows: list[dict[str, object]]) -> None:
+        raise RuntimeError("injected page insert failure")
+
+    # insert_document already ran inside BEGIN IMMEDIATE at this point.
+    monkeypatch.setattr(document_ingestion, "insert_pages", fail_insert_pages)
+
+    with pytest.raises(RuntimeError) as caught:
+        document_ingestion.ingest_parsed_document(
+            _parsed_document(), source, db_path=db_path, data_dir=data_dir
+        )
+
+    assert str(caught.value) == "injected page insert failure"
+    assert _raw_count(db_path, "documents") == 0
+    assert _raw_count(db_path, "pages") == 0
+    assert _raw_count(db_path, "chunks") == 0
+    # The failure path also removes the half-written sidecars.
+    assert not any((data_dir / "documents").iterdir())
+
+
+def test_document_processor_cleanup_commits_and_closes(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    data_dir = tmp_path / "data"
+    db_path = data_dir / "index" / "zhifan.sqlite3"
+    init_database(db_path)
+    raw = sqlite3.connect(db_path)
+    try:
+        raw.execute(
+            "INSERT INTO documents (id, title, file_name, file_path, page_count,"
+            " status, created_at, updated_at) VALUES ('doc-cleanup', 't', 'f.md',"
+            " '/tmp/f.md', 1, 'parsed', 't', 't')"
+        )
+        raw.execute(
+            "INSERT INTO pages (id, document_id, page_number, text, created_at)"
+            " VALUES ('page-1', 'doc-cleanup', 1, 'text', 't')"
+        )
+        raw.execute(
+            "INSERT INTO chunks (id, document_id, page_start, page_end, section,"
+            " content, token_count, created_at) VALUES ('chunk-1', 'doc-cleanup',"
+            " 1, 1, NULL, 'text', 1, 't')"
+        )
+        raw.commit()
+    finally:
+        raw.close()
+    captured = _spy_on_connection(monkeypatch, document_processor, "storage_connection")
+
+    document_processor._cleanup_ingested_document(
+        db_path=db_path, data_dir=data_dir, document_id="doc-cleanup"
+    )
+
+    assert captured
+    assert all(_is_closed(conn) for conn in captured)
+    assert _raw_count(db_path, "documents") == 0
+    assert _raw_count(db_path, "pages") == 0
+    assert _raw_count(db_path, "chunks") == 0
+
+def test_ai_learning_service_uses_the_closing_context_manager() -> None:
+    # Its single call site binds `conn`, so it imports the manager under its own
+    # name; this pins that the import is the closing context manager and not the
+    # bare get_connection factory.
+    from app.services import ai_learning_service
+
+    assert ai_learning_service.connection is database.connection
