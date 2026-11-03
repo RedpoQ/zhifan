@@ -28,7 +28,7 @@ from app.services.question_delivery import (
 )
 from app.models.question_types import normalize_question_type
 from app.storage.history import require_current_unit, require_revision
-from app.storage import database
+from app.storage import connection, database, readonly_connection
 from app.storage.repositories import (
     get_document,
     get_question,
@@ -209,7 +209,7 @@ class DocumentListResponse(BaseModel):
 @router.get("/documents", response_model=DocumentListResponse)
 def list_all_documents() -> DocumentListResponse:
     db_path = database.get_default_database_path()
-    with database.get_connection(db_path) as conn:
+    with readonly_connection(db_path) as conn:
         conn.execute("BEGIN;")
         rows = conn.execute(
             """
@@ -259,7 +259,7 @@ class DocumentDetailResponse(BaseModel):
 @router.get("/documents/{document_id}", response_model=DocumentDetailResponse)
 def get_document_detail(document_id: str) -> DocumentDetailResponse:
     db_path = database.get_default_database_path()
-    with database.get_connection(db_path) as conn:
+    with readonly_connection(db_path) as conn:
         conn.execute("BEGIN;")
         doc = get_document(conn, document_id)
         chunk_count = conn.execute("SELECT COUNT(*) FROM chunks WHERE document_id = ?", (document_id,)).fetchone()[0]
@@ -452,7 +452,7 @@ class LearningUnitListResponse(BaseModel):
 )
 def get_learning_units(document_id: str) -> LearningUnitListResponse:
     db_path = database.get_default_database_path()
-    with database.get_connection(db_path) as conn:
+    with readonly_connection(db_path) as conn:
         conn.execute("BEGIN;")
         doc = get_document(conn, document_id)
         if doc is None:
@@ -525,7 +525,7 @@ class VersionResponse(BaseModel):
 def generate_learning_units(document_id: str) -> GenerateLearningUnitsResponse:
     db_path = database.get_default_database_path()
 
-    with database.get_connection(db_path) as conn:
+    with connection(db_path) as conn:
         conn.execute("BEGIN;")
         doc = get_document(conn, document_id)
         if doc is None:
@@ -586,7 +586,7 @@ def generate_learning_units(document_id: str) -> GenerateLearningUnitsResponse:
     save_learning_units(document_id, generated, db_path=db_path)
 
     # 重新读取
-    with database.get_connection(db_path) as conn:
+    with connection(db_path) as conn:
         conn.execute("BEGIN;")
         require_revision(conn, document_id, generated[0].content_revision_id)
         rows = list_current_learning_units(conn, document_id)
@@ -623,7 +623,7 @@ def reprocess_document(document_id: str) -> ReprocessResponse:
     db_path = database.get_default_database_path()
     data_dir = database.get_default_data_dir()
 
-    with database.get_connection(db_path) as conn:
+    with connection(db_path) as conn:
         conn.execute("BEGIN;")
         doc = get_document(conn, document_id)
         if doc is None:
@@ -774,7 +774,7 @@ def _build_learner_question_items(rows: list[object]) -> list[LearnerQuestionIte
 )
 def get_questions(learning_unit_id: str) -> QuestionListResponse:
     db_path = database.get_default_database_path()
-    with database.get_connection(db_path) as conn:
+    with readonly_connection(db_path) as conn:
         conn.execute("BEGIN;")
         unit = require_current_unit(conn, learning_unit_id)
         if unit is None:
@@ -800,7 +800,7 @@ def get_questions(learning_unit_id: str) -> QuestionListResponse:
 def generate_questions(learning_unit_id: str) -> GenerateQuestionsResponse:
     db_path = database.get_default_database_path()
 
-    with database.get_connection(db_path) as conn:
+    with connection(db_path) as conn:
         conn.execute("BEGIN;")
         unit = require_current_unit(conn, learning_unit_id)
         if unit is None:
@@ -836,7 +836,7 @@ def generate_questions(learning_unit_id: str) -> GenerateQuestionsResponse:
 
     save_questions(generated, db_path=db_path)
 
-    with database.get_connection(db_path) as conn:
+    with connection(db_path) as conn:
         conn.execute("BEGIN;")
         unit = require_current_unit(conn, learning_unit_id)
         rows = list_questions(conn, learning_unit_id)
@@ -873,7 +873,7 @@ def _latest_attempts_by_question(rows: list[object]) -> dict[str, object]:
 )
 def get_next_practice_question(learning_unit_id: str) -> NextPracticeQuestionResponse:
     db_path = database.get_default_database_path()
-    with database.get_connection(db_path) as conn:
+    with readonly_connection(db_path) as conn:
         conn.execute("BEGIN;")
         unit = require_current_unit(conn, learning_unit_id)
         if unit is None:
@@ -983,7 +983,7 @@ def answer_question(question_id: str, body: AnswerRequest) -> AnswerResponse:
             detail={"code": "QUESTION_NOT_FOUND", "message": "检查题不存在。"},
         )
 
-    with database.get_connection(db_path) as conn:
+    with connection(db_path) as conn:
         conn.execute("BEGIN;")
         question = get_question(conn, question_id)
     if question is None:
@@ -1041,7 +1041,7 @@ class WeaknessItemListResponse(BaseModel):
 )
 def get_weakness_items(document_id: str) -> WeaknessItemListResponse:
     db_path = database.get_default_database_path()
-    with database.get_connection(db_path) as conn:
+    with readonly_connection(db_path) as conn:
         conn.execute("BEGIN;")
         doc = get_document(conn, document_id)
         if doc is None:
@@ -1087,7 +1087,7 @@ def get_weakness_items(document_id: str) -> WeaknessItemListResponse:
 )
 def get_weakness_detail(weakness_item_id: str) -> WeaknessItemResponse:
     db_path = database.get_default_database_path()
-    with database.get_connection(db_path) as conn:
+    with readonly_connection(db_path) as conn:
         conn.execute("BEGIN;")
         row = get_weakness_item(conn, weakness_item_id)
         if row is not None:

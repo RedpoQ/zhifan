@@ -1,20 +1,22 @@
 """R1-004 stage 1: executable evidence for the document-domain GET endpoints.
 
-Stage 1 adds tests only; ``backend/app/**`` is untouched. Two current facts are
-pinned so stage 2 (switching the connections to ``mode=ro``) has a control:
+Stage 1 added tests only and pinned two facts so stage 2 had a control. Stage 2
+applied the migration in ``app/api/documents.py``: the seven read-only GETs now
+open ``readonly_connection`` (``mode=ro``) and the seven write-path POSTs open
+``connection``. The facts below are pinned as they now stand:
 
 1. **No GET writes business state.** All nine endpoints in
-   ``app/api/documents.py`` only SELECT. For the seven that still open the
-   *writable* ``database.get_connection``, row contents and file bytes are
-   compared before and after the call.
-2. **The writable connection creates the database file when it is missing.**
-   A Get whose database file is absent therefore leaves behind an empty SQLite
-   file before failing. That implicit side effect is asserted on purpose and is
-   marked inline as the assertion stage 3 will invert.
+   ``app/api/documents.py`` only SELECT. For the seven audited GETs, row
+   contents and file bytes are compared before and after the call.
+2. **A GET no longer creates a missing database file.** Stage 1 pinned the
+   opposite for the writable connection; ``mode=ro`` refuses to open a missing
+   file, so the file stays absent. That inversion is deliberate and is marked
+   inline; the stage-1 "writes no business state" assertions are unchanged.
 
 The reading endpoint (already ``mode=ro``) is the control: a missing file is
-*not* recreated and the driver refuses to open it. ``GET /api/version`` never
-opens a connection at all.
+*not* recreated and the driver refuses to open it. The audited GETs must fail in
+exactly the same way; ``test_missing_database_failure_matches_the_reading_endpoint``
+compares the two sets. ``GET /api/version`` never opens a connection at all.
 
 Every test uses a tmp_path database through the same monkeypatch fixture the
 other API tests use; the real ``data/`` directory is never touched.
@@ -293,34 +295,93 @@ def test_get_leaves_every_table_unchanged(
 
 
 # ---------------------------------------------------------------------------
-# (b) The writable connection implicitly creates a missing database file
+# (b) GETs no longer create a missing database file (stage 2 inversion)
 # ---------------------------------------------------------------------------
 
 
 @pytest.mark.parametrize(("path", "expected"), WRITABLE_CONNECTION_GETS)
-def test_get_creates_an_empty_database_when_the_file_is_missing(
+def test_get_does_not_create_a_missing_database(
     _isolated_storage: Path,
     path: str,
     expected: tuple[tuple[str, object], ...],
 ) -> None:
-    """Pins the CURRENT implicit side effect, not the intended contract.
+    """Stage 2 inversion of the stage-1 fact, on purpose.
 
-    Stage 3 (``mode=ro`` connections) must INVERT this test: the file must stay
-    absent and the failure must come from the read-only driver. It may only be
-    rewritten when that production change lands; do not weaken it to go green.
+    Stage 1 pinned the writable connection's implicit file creation. The seven
+    audited GETs now open ``readonly_connection`` (``mode=ro``), so a missing
+    file is an error from the driver and nothing is created. The stage-1
+    "GET writes no business state" assertions above are untouched.
     """
     del expected  # the endpoint cannot answer without a schema
     db_path = _isolated_storage
     db_path.parent.mkdir(parents=True, exist_ok=True)
     assert not db_path.exists()
 
-    with pytest.raises(sqlite3.OperationalError, match="no such table"):
+    with pytest.raises(sqlite3.OperationalError, match="unable to open database file"):
         client.get(path)
 
-    # The side effect under test: a writable connect() created an empty file.
-    assert db_path.exists()
-    assert db_path.stat().st_size == 0
-    assert db_path.read_bytes()[:16] != b"SQLite format 3\x00"
+    assert not db_path.exists()
+
+
+@pytest.mark.parametrize(("path", "expected"), WRITABLE_CONNECTION_GETS)
+def test_get_never_opens_a_writable_connection(
+    _isolated_storage: Path,
+    path: str,
+    expected: tuple[tuple[str, object], ...],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A migrated GET must not fall back to the writable factory, even indirectly.
+
+    The writable factory is replaced with a tripwire, so any remaining writable
+    connection on the GET path (handler or a service it calls) fails loudly
+    instead of silently reintroducing writes or implicit database creation.
+    """
+    db_path = _isolated_storage
+    _seed_chain(db_path)
+
+    def forbid(*args: object, **kwargs: object) -> None:
+        raise AssertionError("GET opened a writable connection")
+
+    monkeypatch.setattr(database, "get_connection", forbid)
+
+    response = client.get(path)
+
+    assert response.status_code == 200, response.text
+    for field, value in expected:
+        _assert_body(field, value, response.json())
+
+
+def test_missing_database_failure_matches_the_reading_endpoint(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """All seven GETs fail exactly like the already read-only reading endpoint.
+
+    Same driver failure and the same filesystem result. If a GET still reached a
+    service that opens a writable connection, either the error or the created
+    file would differ and this test would say so.
+    """
+
+    def probe(path: str, label: str) -> tuple[type[BaseException], str]:
+        root = tmp_path / label
+        data_dir = root / "data"
+        db_path = data_dir / "index" / "zhifan.sqlite3"
+        db_path.parent.mkdir(parents=True, exist_ok=True)
+        monkeypatch.setattr(database, "get_default_data_dir", lambda: data_dir)
+        monkeypatch.setattr(database, "get_default_database_path", lambda: db_path)
+        assert not db_path.exists()
+
+        with pytest.raises(sqlite3.OperationalError) as caught:
+            client.get(path)
+
+        assert not db_path.exists(), f"{path} recreated {db_path}"
+        return type(caught.value), str(caught.value)
+
+    reference = probe(READING_PATH, "reading")
+    assert reference == (sqlite3.OperationalError, "unable to open database file")
+
+    for index, param in enumerate(WRITABLE_CONNECTION_GETS):
+        path = param.values[0]
+        assert probe(path, f"get-{index}") == reference, param.id
 
 
 # ---------------------------------------------------------------------------
