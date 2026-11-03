@@ -10,8 +10,9 @@ from datetime import UTC, datetime
 from pathlib import Path
 
 from app.storage import (
+    # Aliased because two call sites bind the connection to a local `connection`.
+    connection as storage_connection,
     ensure_storage_dirs,
-    get_connection,
     init_database,
     insert_chunks,
     insert_chunks_fts,
@@ -250,7 +251,7 @@ def ingest_parsed_document(
         _write_json(metadata_path, metadata)
         _write_source_evidence(document_dir, parsed_doc, stored_source_path)
 
-        with get_connection(target_db_path) as connection:
+        with storage_connection(target_db_path) as connection:
             try:
                 connection.execute("BEGIN IMMEDIATE;")
                 insert_document(
@@ -341,7 +342,7 @@ def replace_document_content(
     document_dir = storage_root / "documents" / document_id
     document_dir.mkdir(parents=True, exist_ok=True)
 
-    with get_connection(target_db_path) as conn:
+    with storage_connection(target_db_path) as conn:
         doc = conn.execute("SELECT * FROM documents WHERE id = ?", (document_id,)).fetchone()
         if doc is None:
             raise FileNotFoundError("文档不存在。")
@@ -360,7 +361,7 @@ def replace_document_content(
                               parsed_doc=parsed_doc, page_rows=page_rows,
                               chunk_rows=chunk_rows, source_file_path=source_file_path)
 
-    with get_connection(target_db_path) as connection:
+    with storage_connection(target_db_path) as connection:
         connection.execute("BEGIN IMMEDIATE;")
         require_revision(connection, document_id, expected_revision)
         # Finalize all recoverable old instruments before current chunks disappear.

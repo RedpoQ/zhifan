@@ -14,7 +14,7 @@ from app.services.llm_client import (DeepSeekClient, LLMConfigurationError, LLMR
                                     LLMResponseError, LLMClientError, create_llm_client_from_env)
 from app.services.question_llm_service import LLMQuestionCandidate, _parse_candidates
 from app.services.recall_service import RecallError, delivery, readonly, _now
-from app.storage import get_connection
+from app.storage import connection
 from app.storage.history import require_current_unit, require_revision
 
 PATH = 'grounded_ai_learning_v1'
@@ -208,7 +208,7 @@ def generate_ai_tasks(document_id, unit_id, *, db_path):
         accepted.append(question)
     if not accepted:
         raise RecallError('CANDIDATES_REJECTED', 'AI 候选全部未通过结构或来源校验；未保存任务。', 422)
-    with get_connection(db_path) as conn:
+    with connection(db_path) as conn:
         conn.execute('BEGIN IMMEDIATE')
         require_revision(conn, document_id, revision)
         existing = _existing(conn, unit_id)
