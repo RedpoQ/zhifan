@@ -11,6 +11,8 @@
 | G2 | `app/services` 不得依赖 `app/api` | 已实现，基线为空 |
 | G3 | `review_tasks` 的写 SQL 只能出现在 `app/storage` | 已实现，基线为空 |
 | G6 | `app` 内**显式的模块级 import 语句**不得成环 | 已实现，基线为空 |
+| G8 | `sqlite3.connect(` 只能出现在 `app/storage` | 已实现，基线为空 |
+| G9 | 前端除约定 Transport（`lib/desktop-api.ts`）与 `*.d.ts` 外，不得 import `@tauri-apps/api*`，也不得引用 `window.__TAURI__` / `globalThis.__TAURI__` | 已实现，基线为空 |
 | G4 | `review_tasks` 状态推导只在 Review 服务内 | 未实现 |
 | G5 | review 域 GET 必须使用只读连接 | 未实现 |
 | G7 | 不得跨模块导入私有符号 | 未实现 |
@@ -107,6 +109,14 @@ bash scripts/backend-python.sh -m pytest \
   以及 schema 前缀（`main.review_tasks`、`"main"."review_tasks"`，点号两侧可夹注释）；
   双引号、单引号、反引号标识符用双写转义，方括号标识符不能含 `]`（SQLite 也不支持
   `]]`）。运行时拼表名、字符串加法、`%`、`format` 仍不覆盖。
+- G8 只认**直接写出的调用**：`sqlite3.connect(...)`、`import sqlite3 as X; X.connect(...)`、
+  `from sqlite3 import connect [as Y]; Y(...)`。`getattr(sqlite3, "connect")`、经
+  `importlib`/`exec` 取得、或先把工厂另存别名（`open_db = sqlite3.connect; open_db(...)`）
+  再调用的写法都看不到；扫描范围是 `root/app`，测试与 `scripts/` 天然在范围外。
+- G9 是**文本级导入扫描**，只挡常见直连：运行期拼接的模块名（`import('@tauri-apps/' + 'api/core')`、
+  `import(someVar)`）、计算出的 specifier、以及通过别名间接取全局（`const g = window; g.__TAURI__`、
+  `window[key]`）都覆盖不到；注释会被先剥离（注释里的包名不会误报），但字符串字面量里
+  只是提到包名仍会命中。它不能替代架构审查。
 
 检测器只对自己能解析的源码断言。发现无法静态判断的写法时，应在评审中说明，而不是
 放宽规则去“通过”。

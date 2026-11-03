@@ -28,7 +28,12 @@ jobs:
       # Same entry point as docs/TEST_GATE.md: the gate's own files first, so a
       # gate regression is reported on its own line.
       - name: Architecture gate
-        run: python -m pytest tests/test_architecture_gate_imports.py tests/test_architecture_gate_review_sql.py
+        run: >
+          python -m pytest
+          tests/test_architecture_gate_imports.py
+          tests/test_architecture_gate_review_sql.py
+          tests/test_architecture_gate_sqlite.py
+          tests/test_architecture_gate_frontend.py
 
       - name: Backend suite
         run: python -m pytest
