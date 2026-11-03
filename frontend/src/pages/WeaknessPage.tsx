@@ -4,11 +4,9 @@ import { Link, useNavigate, useParams } from 'react-router-dom'
 
 import { Button } from '@/components/ui/button'
 import { getReviewTasks, startReviewTask } from '@/lib/api'
-import {
-  getCurrentDocumentFromStorage,
-  saveCurrentLearningUnit,
-} from '@/lib/document-session'
+import { saveCurrentLearningUnit } from '@/lib/document-session'
 import type { ReviewTaskResponse, ReviewTaskStatus } from '@/lib/api-types'
+import { useCurrentDocumentId } from '@/lib/use-current-document-id'
 import { useDocument } from '@/lib/use-document'
 import { formatLearningUnitTitle, formatSourceRefs } from '@/lib/utils'
 
@@ -36,7 +34,10 @@ function actionLabel(task: ReviewTaskResponse) {
 export function WeaknessPage() {
   const params = useParams()
   const navigate = useNavigate()
-  const documentId = params.documentId ?? getCurrentDocumentFromStorage()?.id ?? null
+  // Same identity rule as the other document pages: the URL wins, the shared
+  // context is the fallback, and the context subscribes to session writes.
+  const fallbackDocumentId = useCurrentDocumentId()
+  const documentId = params.documentId ?? fallbackDocumentId ?? null
 
   const [tasks, setTasks] = useState<ReviewTaskResponse[]>([])
   const [selectedId, setSelectedId] = useState<string | null>(null)
