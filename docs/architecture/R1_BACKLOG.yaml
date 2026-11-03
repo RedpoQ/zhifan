@@ -307,7 +307,7 @@ tasks:
     title: "前端状态所有权与模块边界审计"
     domain: frontend
     priority: P1
-    status: READY
+    status: IN_PROGRESS
     goal: >
       只读审计前端的状态来源与模块边界，产出可执行的低风险重构清单。
     invariants:
@@ -323,18 +323,24 @@ tasks:
       - "列出重复状态源、跨模块隐式依赖、可安全合并的投影"
       - "每条附 file:line 与触发条件"
     tests:
-      command: "本轮只读审计，未执行代码改动或构建/测试"
-      result: "NOT RUN"
+      command: "切片 1 于 178d202 上：npm test / npm run lint / npm run build"
+      result: "355 passed（25 files）/ lint 通过 / build 通过"
       run_at: "2026-11-03"
+      interpreter: "Node 24 / npm 11；该 worktree 的 backend/.venv 为 Python 3.12.14（ReadingPage 集成测试需要）"
     audit:
-      rounds: 1
+      rounds: 2
       blocking_found: 0
-      final: "审计完成：15 个已确认问题、3 个推测风险、4 个 UNKNOWN、7 个切片"
+      final: "切片 1 已提交并集成；审计进行中（待回填结论）"
       reports:
         - "frontend-audit：模块依赖概览、状态所有者表、可保留设计、切片排序（HEAD 1b667d4）"
+        - "frontend-slice1（0dca144..178d202）：拼接修正、useSyncExternalStore 用法、路由优先级、通知边界"
     commit: null
     blocked_reason: null
     notes: >
+      切片 1（已集成 @ deca82c）：修正 saveCurrentDocumentId 用旧缓存 title/status 配新 id
+      造成的拼接记录；新增模块级 subscribeCurrentDocument，useCurrentDocumentId 最后一段
+      localStorage 读取改用 useSyncExternalStore。路由优先规则与页面业务逻辑未动。
+      已发现并记录的限制：其他标签页写 localStorage 不会触发通知（无 storage 事件）。
       核心问题不是文件体积，而是同一实体没有唯一所有者：current-document 有 5 个写入点，
       saveCurrentDocumentId 会用旧缓存的 title/status 配新 id；Document 被 4 个页面各自拉取；
       ReviewTask 状态语义有 4 处实现；路由形状硬编码在 5 个文件里。
