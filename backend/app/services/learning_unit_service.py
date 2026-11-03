@@ -13,7 +13,9 @@ from datetime import UTC, datetime
 from pathlib import Path
 
 from app.storage import (
-    get_connection,
+    # Aliased: save_learning_units takes a parameter named `connection`, which
+    # would shadow the manager and make the `with` expression call None.
+    connection as storage_connection,
     insert_learning_unit,
     list_chunks,
 )
@@ -342,7 +344,7 @@ def generate_learning_units_for_document(
     """
     resolved_db_path = Path(db_path)
 
-    with get_connection(resolved_db_path) as conn:
+    with storage_connection(resolved_db_path) as conn:
         return generate_learning_units_for_connection(
             document_id,
             conn,
@@ -401,7 +403,7 @@ def save_learning_units(
 
     resolved_db_path = Path(db_path)
 
-    with get_connection(resolved_db_path) as conn:
+    with storage_connection(resolved_db_path) as conn:
         try:
             conn.execute("BEGIN IMMEDIATE;")
             _save_learning_units_to_connection(document_id, units, conn)
