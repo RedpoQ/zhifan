@@ -80,8 +80,14 @@ bash scripts/backend-python.sh -m pytest \
 
 ## Review
 
-实现与测试由主代理自己做，完成后派一次只读 reviewer 审**真实 diff**；报告是输入不是事实，逐条核验后再改。
-派工方式、模型路由判定与已知坑见 `.claude/skills/independent-review/SKILL.md` 与 `.claude/agents/reviewer.md`，此处不重复。
+实现与测试由主代理自己做，审查按风险决定（`docs/REVIEW_POLICY.md §6`）：低与中风险默认不派，
+高风险派一次风险聚焦的只读审查（优先 `architecture-auditor`），看的是**真实 diff**。
+
+**治理元变更**——改变放行条件、风险分类、检查覆盖、豁免机制或权限边界的改动——一律按高风险处理，
+不受「纯文档」豁免（`docs/REVIEW_POLICY.md §6.1`）。
+
+报告是输入不是事实，逐条核验后再改。派工方式、模型路由判定与已知坑见
+`.claude/skills/independent-review/SKILL.md` 与 `.claude/agents/reviewer.md`，此处不重复。
 
 ## Stop and ask
 
