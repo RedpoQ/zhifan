@@ -3,6 +3,8 @@ from __future__ import annotations
 import json
 import sqlite3
 import uuid
+from collections.abc import Iterator
+from contextlib import contextmanager
 from pathlib import Path
 
 
@@ -52,6 +54,39 @@ def get_readonly_connection(db_path: Path | str | None = None) -> sqlite3.Connec
     connection = sqlite3.connect(target_path.resolve().as_uri() + "?mode=ro", uri=True)
     connection.row_factory = sqlite3.Row
     return connection
+
+
+@contextmanager
+def connection(db_path: Path | str | None = None) -> Iterator[sqlite3.Connection]:
+    """Yield a writable connection that commits, rolls back, and always closes.
+
+    ``with conn:`` keeps sqlite3's own commit-on-success / rollback-on-error
+    behaviour that callers already rely on; this wrapper only adds the
+    ``close()`` that ``with get_connection(...)`` never performed. Wrapping
+    ``get_connection`` in ``contextlib.closing`` instead would silently drop
+    those commit/rollback semantics.
+
+    ``get_connection`` is looked up on the module at call time so tests that
+    monkeypatch ``app.storage.database.get_connection`` keep working.
+    """
+    conn = get_connection(Path(db_path) if db_path is not None else None)
+    try:
+        with conn:
+            yield conn
+    finally:
+        conn.close()
+
+
+@contextmanager
+def readonly_connection(
+    db_path: Path | str | None = None,
+) -> Iterator[sqlite3.Connection]:
+    """Yield a read-only connection and always close it on the way out."""
+    conn = get_readonly_connection(db_path)
+    try:
+        yield conn
+    finally:
+        conn.close()
 
 
 def _column_names(connection: sqlite3.Connection, table_name: str) -> set[str]:

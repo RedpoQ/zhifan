@@ -17,7 +17,7 @@ from app.models.question_types import normalize_question_type
 from app.storage.history import require_current_unit, is_current_unit, learner_observation
 
 from app.storage import (
-    get_connection,
+    connection,
     get_learning_unit,
     get_question,
     get_readonly_connection,
@@ -193,7 +193,7 @@ def submit_review_validation(
     fingerprint = _fingerprint(answer, payload, action)
     timestamp = _now()
 
-    with get_connection(Path(db_path)) as conn:
+    with connection(Path(db_path)) as conn:
         try:
             conn.execute("BEGIN IMMEDIATE;")
             task = get_review_task_record(conn, review_task_id)

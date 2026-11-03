@@ -13,8 +13,8 @@ from typing import Any
 from app.storage.history import require_answerable_question, is_self_checked_task, ensure_instrument_snapshot, observation_context, learner_observation
 
 from app.storage import (
+    connection,
     find_weakness_item_for_question,
-    get_connection,
     get_learning_unit,
     get_question,
     insert_answer_attempt,
@@ -382,7 +382,7 @@ def submit_answer(
 ) -> AnswerResult | None:
     """Submit an answer and atomically create/update weakness evidence."""
     resolved_db_path = Path(db_path)
-    with get_connection(resolved_db_path) as conn:
+    with connection(resolved_db_path) as conn:
         try:
             # Acquire the SQLite write reservation before reading. Otherwise a
             # concurrent validation replay can reserve the database between
