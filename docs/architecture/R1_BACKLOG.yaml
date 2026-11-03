@@ -335,7 +335,7 @@ tasks:
     title: "前端状态所有权与模块边界审计"
     domain: frontend
     priority: P1
-    status: IN_PROGRESS
+    status: DONE
     goal: >
       只读审计前端的状态来源与模块边界，产出可执行的低风险重构清单。
     invariants:
@@ -362,7 +362,7 @@ tasks:
       reports:
         - "frontend-audit：模块依赖概览、状态所有者表、可保留设计、切片排序（HEAD 1b667d4）"
         - "frontend-slice1（0dca144..178d202）：拼接修正、useSyncExternalStore 用法、路由优先级、通知边界"
-    commit: null
+    commit: "908ee8a"
     blocked_reason: null
     notes: >
       切片 1（已集成 @ deca82c）：修正 saveCurrentDocumentId 用旧缓存 title/status 配新 id
@@ -396,12 +396,17 @@ tasks:
       当前复习任务流程却导航到它。
       明确应保留：无全局 store、路由身份守卫、Study 的请求代次守卫（有测试覆盖）、幂等键实现。
       切片第一条（当前资料会话单点化）只动 1 个 lib + 5 个调用点，现有测试可直接兜住。
+      收尾（2026-11-03）：审计清单的四条重复来源已全部处理——current-document 读取与写入
+      各只剩一个入口、Document 读取收口到 useDocument、ReviewTask 状态语义收口到
+      lib/review-task-status.ts、路由形状收口到 lib/routes.ts。页面语境专属的文案
+      仍留在页面内（它们是不同的话，不是同一份映射的副本），这是刻意的所有权方向。
+      剩下的「failed 资料是否接管会话」是产品语义问题，不是重构缺口，已拆成 R1-014（BLOCKED）。
 
   - id: R1-007
     title: "前端低风险架构重构"
     domain: frontend
     priority: P2
-    status: BLOCKED
+    status: DONE
     goal: "按 R1-006 的清单执行低风险重构。"
     invariants:
       - "不改变产品语义与视觉行为"
@@ -414,16 +419,30 @@ tasks:
         - "backend/**"
     acceptance:
       - "前端测试、lint、build 通过"
-    tests: null
-    audit: null
-    commit: null
-    blocked_reason: "依赖 R1-006 的审计结论。"
+    tests:
+      command: "每个批次在自己的分支上：npm test / npm run lint / npm run build"
+      result: "355 → 387 passed（25 → 29 files），lint 与 build 全绿"
+      run_at: "2026-11-03"
+      interpreter: "Node 24 / npm 11"
+      note: "集成 worktree 没有 frontend/node_modules，前端门禁在分支上执行并逐批记录；集成树与已验证分支 tip 逐字节相同（git diff 只含 backend 改动）。"
+    audit:
+      rounds: 6
+      blocking_found: 0
+      final: "6 个批次各自独立审计：0 BLOCKER；其中第 6 批在审计前由主控发现一次兜底回归并修复"
+      reports:
+        - "每个批次的审计报告见对应 R1-006 notes 的批次编号"
+    commit: "908ee8a"
+    blocked_reason: null
+    notes: >
+      本任务的六批改动以 R1-006 的审计清单为依据，全部是「行为不变的收口」：
+      会话写入单点化、会话读取单点化、Document 读取 hook、答题会话抽离、路由常量收口、
+      ReviewTask 状态语义单点化。没有改产品或视觉语义。
 
   - id: R1-008
     title: "R1 跨端集成与回归验收"
     domain: integration
     priority: P1
-    status: BLOCKED
+    status: READY
     goal: "在完整集成结果上验证后端、前端与桌面路径。"
     invariants:
       - "只针对完整集成结果验收，不针对单个工作分支"
@@ -440,7 +459,7 @@ tasks:
     tests: null
     audit: null
     commit: null
-    blocked_reason: "依赖前置任务完成。"
+    blocked_reason: null
 
   - id: R1-010
     title: "Desktop 配置 GET 的隐式迁移写入"
@@ -633,3 +652,28 @@ tasks:
       不是本任务处理、也不应"统一"的：12 处 `closing(get_connection(...))` 写路径
       —— closing 本来就会关闭，写事务由 version_set_transaction 自己提交/回滚（见 R1-003 notes）。
 
+  - id: R1-014
+    title: "failed 资料的会话接管语义"
+    domain: frontend
+    priority: P2
+    status: BLOCKED
+    goal: >
+      决定「当前会话指向 A 时，打开一份解析失败的 B」是否应当把会话切到 B。
+    invariants:
+      - "先有产品决定，再改行为；不得为了让测试好写而改语义"
+    depends_on: ["R1-006"]
+    scope:
+      allowed:
+        - "frontend/src/**（决定之后）"
+        - "docs/**"
+      forbidden:
+        - "backend/**"
+    acceptance:
+      - "产品决定被写入 DECISIONS 或 PRD，并据此调整行为与测试"
+    tests: null
+    audit: null
+    commit: null
+    blocked_reason: >
+      产品语义未决：failed 资料大多不可继续阅读，切换会话可能让用户丢掉当前可用的资料；
+      不切换则用户点击后看不到自己刚打开的那份。两种都说得通，需要产品方裁定。
+      当前实现保持会话在 A，已有测试钉住现状并标注为开放问题。
