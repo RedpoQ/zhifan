@@ -7,7 +7,7 @@
 
 | 编号 | 规则 | 状态 |
 | --- | --- | --- |
-| G1 | `app/storage` 不得反向依赖 `app/services` | 已实现，3 条历史豁免（2 对关系 / 3 个导入点） |
+| G1 | `app/storage` 不得反向依赖 `app/services` | 已实现，1 条历史豁免（1 对关系 / 1 个导入点，附书面理由） |
 | G2 | `app/services` 不得依赖 `app/api` | 已实现，基线为空 |
 | G3 | `review_tasks` 的写 SQL 只能出现在 `app/storage` | 已实现，基线为空 |
 | G6 | `app` 内**显式的模块级 import 语句**不得成环 | 已实现，基线为空 |
