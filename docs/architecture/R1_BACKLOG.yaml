@@ -174,7 +174,7 @@ tasks:
     title: "事务与连接所有权统一"
     domain: storage
     priority: P0
-    status: READY
+    status: IN_PROGRESS
     goal: >
       明确应用级数据库连接的唯一所有权与事务契约，消除多模块各自 commit 的情况。
     invariants:
@@ -193,18 +193,32 @@ tasks:
       - "存在一个可测试的 Unit of Work / 连接所有权契约"
       - "回归测试覆盖正常、异常、嵌套三种路径"
     tests:
-      command: "本轮只读审计，未执行代码改动或测试"
-      result: "NOT RUN（审计任务本身不产生测试证据）"
+      command: "切片 1 集成 HEAD 26d118c 上：目标测试 / 门禁 / 全量"
+      result: "10 passed（连接合同）/ 64 passed（门禁）/ 1489 passed, 4 skipped（全量）"
       run_at: "2026-11-03"
+      interpreter: "Python 3.12.14（backend/.venv）"
+      note: "上述三条由主控在集成 worktree 独立复跑，未采信 Worker 自述。"
     audit:
-      rounds: 1
+      rounds: 2
       blocking_found: 0
-      final: "审计完成：5 个已确认缺陷、6 个推测风险、4 个 UNKNOWN；见 notes"
+      final: "切片 1：0 BLOCKER、0 WARNING、1 UNKNOWN（嵌套路径未定义），建议合入"
       reports:
         - "transactions-audit：事务入口清单、所有权矩阵、8 个可独立切片（HEAD b557f55）"
+        - "conn-slice1（0dca144..26d118c）：提交/回滚语义、关闭覆盖、monkeypatch 查找、两处迁移等价性"
     commit: null
     blocked_reason: null
     notes: >
+      切片进度（共 33 处调用点，按风险升序）：
+      [已完成] 切片 1 = 建立合同 + 迁移 2 处（answer_service、review_validation_service），
+      已集成到 chore/r1-integration-v1 @ 26d118c；新增 database.connection / readonly_connection。
+      [进行中] 切片 2 = document_processor、document_ingestion、ai_learning_service（7 处）。
+      [待派] 切片 3 = recall_service、review_task_service、learning_unit_service、
+      question_service、local_retrieval（10 处）。
+      [待派] 切片 4 = api 层与其余调用点；其中 api/documents.py 与 R1-004 共享文件，必须串行。
+      合同定义（架构决策，后续切片一律遵守）：
+      "嵌套"指同一 db_path 上在外层 connection() 内层再开一个 connection()。SQLite 下这会
+      产生第二个连接并争用写锁，**不支持也不模拟**；出现即视为所有权错误，评审直接拒绝。
+      需要复合可观察行为时，在同一个 connection() 内完成，不得嵌套包装。
       只读审计已完成（HEAD b557f55；此后仅门禁测试与文档变更）。已确认缺陷 5 个：
       (1) with get_connection(...) 只提交/回滚、不关闭连接，至少 33 处；
       (2) 迁移 DDL 未纳入显式事务；
