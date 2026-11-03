@@ -1,0 +1,132 @@
+# DESKTOP IPC PROTOCOL V1
+
+> 状态：FROZEN（2026-11-03）。基线：`chore/r1-integration-v1` @ `436d803`。
+> 本文件是 React ⇄ Rust ⇄ Python 的唯一通信合同。实现与测试以本文件为准；
+> 修改它会改变放行条件与检查范围，按 `docs/REVIEW_POLICY.md §6.1` 处理。
+
+## 1. 范围
+
+正式 Windows Desktop 的**业务通信**。浏览器开发环境不属于本协议，继续走 HTTP。
+开发与测试工具（Vite 5173、验收端口 8010/3199）可以继续监听，但不得成为正式桌面业务依赖。
+
+## 2. 拓扑
+
+```
+React  --Tauri command-->  Rust  --stdio NDJSON-->  Python worker  --ASGITransport-->  FastAPI app
+```
+
+- 正式 Desktop 不启动 uvicorn，不绑定任何业务端口。
+- **Rust 不实现业务规则**：它只负责进程、请求关联、超时、取消、大小限制、错误分类。
+- **Python worker 不感知 Tauri**：它只读 stdin、写 stdout。
+- **FastAPI 应用不感知传输**：路由、依赖注入、校验、错误映射原样复用。
+
+## 3. 分帧
+
+- 一行一个 JSON 对象，UTF-8，以 LF 结尾。对象内部不得出现裸换行（由 JSON 转义保证）。
+- **stdout 只写协议帧。** 日志、告警、第三方库输出一律走 stderr。
+- 单帧上限 32 MiB。超限：worker 以退出码 3 退出。
+- 无法解析的行：worker 以退出码 4 退出。**不跳过、不猜边界、不缓存半帧。**
+- worker 完成初始化后先发 `ready`，Rust 收到 `ready` 之前不接受业务请求。
+
+## 4. 消息
+
+### 4.1 ready
+
+```json
+{"op":"ready","protocol":1,"pid":1234}
+```
+
+### 4.2 call
+
+```json
+{"op":"call","id":"<调用方生成>","method":"GET","path":"/api/documents",
+ "query":{},"json":null,"form":null,"timeoutMs":30000}
+```
+
+| 字段 | 规则 |
+| --- | --- |
+| `id` | 唯一字符串，由 Rust 生成 |
+| `method` | `GET` / `POST` / `PUT` / `DELETE` |
+| `path` | **必须以 `/api/` 开头**；否则回 `IPC_INVALID_PATH` |
+| `query` | 字符串键值对，可选 |
+| `json` | JSON 请求体，可选；与 `form` 互斥 |
+| `form` | `{"fields":{...},"file":{"name":"a.pdf","contentType":"application/pdf","base64":"..."}}`，可选 |
+| `timeoutMs` | worker 侧软超时，可选 |
+
+### 4.3 result
+
+```json
+{"op":"result","id":"...","status":200,"contentType":"application/json","body":"{...}"}
+```
+
+`status` / `body` 是 ASGI 应用的真实响应，**原样透传**。业务错误（4xx/5xx）也走
+`result`，不走 `error`——这样前端错误映射与 HTTP 完全一致，不需要维护第二套错误码表。
+
+`body` 为 UTF-8 文本；若响应不是 UTF-8，置 `"encoding":"base64"` 并把 body 换成 base64。
+
+### 4.4 error（仅协议层）
+
+```json
+{"op":"error","id":"...","error":{"code":"IPC_TIMEOUT","message":"..."}}
+```
+
+协议层错误码：`IPC_INVALID_PATH`、`IPC_INVALID_FRAME`、`IPC_TOO_LARGE`、
+`IPC_CANCELLED`、`IPC_TIMEOUT`、`IPC_INTERNAL`。
+
+### 4.5 cancel
+
+```json
+{"op":"cancel","id":"..."}
+```
+
+尽力取消；被取消的请求仍必须回一条 `result`（`status` 499）或 `error`。
+
+### 4.6 shutdown
+
+```json
+{"op":"shutdown"}
+```
+
+worker 正常退出（退出码 0），不等待进行中的请求。
+
+## 5. 关联、超时、取消
+
+- Rust 维护 `id → pending`；每条请求**恰好完成一次**：result / error / 超时 / 进程退出 / 前端取消。
+- 硬超时：默认 30 s；`POST /api/documents/upload` 为 180 s；调用方可覆盖。超时 → 回
+  `IPC_TIMEOUT`，同时向 worker 发 `cancel`。
+- 前端 `AbortSignal` → `ipc_cancel` → Rust 立即以 `IPC_CANCELLED` 完成该请求，并尽力通知 worker。
+- **竞争**：以 Rust 侧第一次完成为准，之后的重复完成忽略。worker 侧若请求已经正常完成，取消是空操作。
+- 不可取消：进程退出、shutdown。
+
+## 6. 进程生命周期
+
+- 启动：`<python> -u -m app.ipc_worker`，cwd 为 backend 目录，env 与现状一致并加
+  `ZHIFAN_DESKTOP_MODE=1`。
+- `ready` 超时 30 s → 结束进程，报 `BACKEND_START_FAILED`。
+- 运行中退出 → 所有 pending 以 `BACKEND_EXITED` 失败，后端状态置 `stopped`，附带退出码。
+- 应用关闭 → `shutdown` → 最多等 5 s → 结束进程树。
+- 全程不绑定端口。
+
+## 7. 上传与文件
+
+- 文件内容以 base64 进入 `form.file`，**不传路径**，因此不存在路径穿越与任意文件读取面。
+- 解码后单请求上限 24 MiB；超过 → Rust 在发送前拒绝并回 `IPC_TOO_LARGE`，前端给出可读文案。
+- worker 解码后交给既有的上传处理，临时文件生命周期不变。
+
+## 8. 权限
+
+- Tauri 命令白名单只有：`ipc_send`、`ipc_cancel`、`start_backend`、`stop_backend`、
+  `get_backend_status`、`check_backend_health`。
+- 不提供任意命令执行入口；`path` 前缀由 Rust 与 worker **双方**校验。
+- capability 仍然只对 `main` 窗口开放。
+- 取消本地端口不等于获得安全性：文件访问与状态规则仍由 Python 侧既有实现裁决。
+
+## 9. 与 HTTP 的关系
+
+- 浏览器开发：`VITE_API_BASE_URL` + HTTP adapter，行为不变。
+- Windows Desktop：无 HTTP 监听，业务调用全部走 IPC。
+- 两者的**业务语义必须一致**：同一 path/method/body 产生同一 status/body。
+
+## 10. 版本
+
+`protocol: 1`。不兼容变更必须递增版本号并同时更新 Rust 与 Python 两侧。
