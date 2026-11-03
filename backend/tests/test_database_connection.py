@@ -559,3 +559,113 @@ def test_local_retrieval_shadowed_connection_name_executes(
     assert [result.chunk_id for result in results] == [f"{_DOCUMENT_ID}-chunk-1"]
     assert len(captured) == 1
     assert _is_closed(captured[0])
+
+
+# ---------------------------------------------------------------------------
+# Slice 2 audit follow-up: service-level rollback regressions
+# ---------------------------------------------------------------------------
+
+
+def test_document_processor_cleanup_rolls_back_when_a_delete_fails(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    data_dir = tmp_path / "data"
+    db_path = data_dir / "index" / "zhifan.sqlite3"
+    init_database(db_path)
+    raw = sqlite3.connect(db_path)
+    try:
+        raw.execute(
+            "INSERT INTO documents (id, title, file_name, file_path, page_count,"
+            " status, created_at, updated_at) VALUES ('doc-cleanup', 't', 'f.md',"
+            " '/tmp/f.md', 1, 'parsed', 't', 't')"
+        )
+        raw.execute(
+            "INSERT INTO pages (id, document_id, page_number, text, created_at)"
+            " VALUES ('page-1', 'doc-cleanup', 1, 'text', 't')"
+        )
+        raw.execute(
+            "INSERT INTO chunks (id, document_id, page_start, page_end, section,"
+            " content, token_count, created_at) VALUES ('chunk-1', 'doc-cleanup',"
+            " 1, 1, NULL, 'text', 1, 't')"
+        )
+        raw.execute(
+            "INSERT INTO chunks_fts (chunk_id, document_id, content)"
+            " VALUES ('chunk-1', 'doc-cleanup', 'text')"
+        )
+        # The cleanup deletes chunks_fts, then chunks, then pages, then documents;
+        # aborting on the second statement proves the first one rolls back too.
+        raw.execute(
+            "CREATE TRIGGER reject_chunk_delete BEFORE DELETE ON chunks"
+            " BEGIN SELECT RAISE(ABORT, 'injected delete failure'); END"
+        )
+        raw.commit()
+    finally:
+        raw.close()
+    captured = _spy_on_connection(monkeypatch, document_processor, "storage_connection")
+
+    with pytest.raises(sqlite3.IntegrityError, match="injected delete failure"):
+        document_processor._cleanup_ingested_document(
+            db_path=db_path, data_dir=data_dir, document_id="doc-cleanup"
+        )
+
+    # A separate connection still sees the complete original data, including the
+    # chunks_fts row whose DELETE already ran inside the rolled-back transaction.
+    assert _raw_count(db_path, "documents") == 1
+    assert _raw_count(db_path, "pages") == 1
+    assert _raw_count(db_path, "chunks") == 1
+    assert _raw_count(db_path, "chunks_fts") == 1
+    assert captured
+    assert all(_is_closed(conn) for conn in captured)
+
+
+def test_ai_learning_generation_rolls_back_when_the_write_fails(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # Reuse the ai-learning fixtures without their module's autouse isolation, so
+    # apply the same isolation here: otherwise the upload would target the
+    # repository database instead of tmp_path.
+    from tests.test_ai_learning_tasks import setup as ai_setup
+
+    data_root = tmp_path / "data"
+    monkeypatch.setattr(database, "get_default_data_dir", lambda: data_root)
+    monkeypatch.setattr(
+        database,
+        "get_default_database_path",
+        lambda: data_root / "index" / "zhifan.sqlite3",
+    )
+    monkeypatch.setattr(
+        ai_learning_service.settings, "CONFIG_FILE", tmp_path / "config.json"
+    )
+    for name in (
+        "DEEPSEEK_API_KEY",
+        "ZHIFAN_LLM_API_KEY",
+        "ZHIFAN_LLM_ENABLED",
+        "ZHIFAN_DESKTOP_MODE",
+    ):
+        monkeypatch.delenv(name, raising=False)
+
+    _, document_id, unit, _, _ = ai_setup(tmp_path, monkeypatch)
+    db_path = database.get_default_database_path()
+    questions_before = _raw_count(db_path, "questions")
+    review_tasks_before = _raw_count(db_path, "review_tasks")
+    captured = _spy_on_connection(monkeypatch, ai_learning_service)
+
+    failure = RuntimeError("injected write failure")
+
+    def fail_save_questions(conn, questions):
+        raise failure
+
+    # The only write stage after BEGIN IMMEDIATE; the candidate checks already
+    # passed with the mock model, so this is the first persistence attempt.
+    monkeypatch.setattr(
+        question_service, "save_questions_in_connection", fail_save_questions
+    )
+
+    with pytest.raises(RuntimeError) as caught:
+        ai_learning_service.generate_ai_tasks(document_id, unit.id, db_path=db_path)
+
+    assert caught.value is failure
+    assert _raw_count(db_path, "questions") == questions_before
+    assert _raw_count(db_path, "review_tasks") == review_tasks_before
+    assert len(captured) == 1
+    assert _is_closed(captured[0])
