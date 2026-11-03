@@ -1,4 +1,5 @@
 import type {
+  ActiveReviewTaskStatus,
   ReadingResponse,
   RecallQuestion,
   LearningRecord,
@@ -119,7 +120,7 @@ export function getRecall(questionId: string) {
   return fetchJson<RecallQuestion>(`/api/recall/questions/${encodeURIComponent(questionId)}`)
 }
 export function getRecallReview(reviewTaskId: string) {
-  return fetchJson<{ reviewTaskId: string; status: 'in_progress' | 'awaiting_validation'; attemptId: string | null; question: RecallQuestion }>(`/api/recall/reviews/${encodeURIComponent(reviewTaskId)}`)
+  return fetchJson<{ reviewTaskId: string; status: ActiveReviewTaskStatus; attemptId: string | null; question: RecallQuestion }>(`/api/recall/reviews/${encodeURIComponent(reviewTaskId)}`)
 }
 export function submitRecall(questionId: string, answer: string, action: 'answer' | 'skip', idempotencyKey: string, reviewTaskId?: string) {
   return postRecall<LearningRecord>(`/api/recall/questions/${encodeURIComponent(questionId)}/answer`, { answer, action, idempotencyKey, reviewTaskId })

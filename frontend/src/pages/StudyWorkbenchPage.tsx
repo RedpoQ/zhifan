@@ -37,6 +37,7 @@ import type {
   AnswerSubmitResponse,
   LearningUnitResponse,
   ReviewTaskResponse,
+  ReviewTaskStatus,
   ReviewValidationResponse,
 } from '@/lib/api-types'
 
@@ -1137,14 +1138,19 @@ function ReviewValidationView({ task }: { task: ReviewTaskResponse }) {
   )
 }
 
+// Copy for a stale validation replay: the task has already moved to another
+// round, so the panel names the status it now records.
+const STALE_REPLAY_STATE: Record<ReviewTaskStatus, string> = {
+  validated: '当前任务仍记录为本轮验证通过。',
+  awaiting_validation: '当前任务正在等待本轮验证。',
+  in_progress: '当前任务正在复习中。',
+  pending: '当前任务仍需复习。',
+}
+
 function StaleValidationReplay({ task }: { task: ReviewTaskResponse }) {
-  const currentState = task.status === 'validated'
-    ? '当前任务仍记录为本轮验证通过。'
-    : task.status === 'awaiting_validation'
-      ? '当前任务正在等待本轮验证。'
-      : task.status === 'in_progress'
-        ? '当前任务正在复习中。'
-        : '当前任务仍需复习。'
+  // The replaced ladder ended in an unconditional fallback: anything outside the
+  // four known statuses still rendered the pending copy.
+  const currentState = STALE_REPLAY_STATE[task.status] ?? '当前任务仍需复习。'
   return (
     <section className="rounded-2xl border border-amber-200 bg-amber-50 p-7">
       <p className="text-sm font-semibold text-amber-800">历史提交已处理</p>

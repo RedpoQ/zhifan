@@ -397,6 +397,9 @@ export type WeaknessItemListResponse = {
 
 export type ReviewTaskStatus = 'pending' | 'in_progress' | 'awaiting_validation' | 'validated'
 
+/** The subset a recall review can report (it never starts or completes one). */
+export type ActiveReviewTaskStatus = Extract<ReviewTaskStatus, 'in_progress' | 'awaiting_validation'>
+
 export type ReviewTaskResponse = {
   id: string
   weaknessItemId: string
