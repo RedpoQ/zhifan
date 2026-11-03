@@ -1,0 +1,173 @@
+"""R1-011: reading the credential must not delete anything.
+
+``secret_store.load_record`` used to call ``_cleanup_stale_temp_files`` before
+even checking whether the credential file existed, so ``GET /api/desktop/config``
+and ``/config/status`` removed ``.secrets.json.<pid>.tmp`` leftovers. Cleanup is
+now a write-path job; these tests pin both the purity of the read and the
+survival of the cleanup.
+"""
+
+from __future__ import annotations
+
+import json
+import os
+from pathlib import Path
+
+import pytest
+from fastapi.testclient import TestClient
+
+from app.main import app
+from app.services import desktop_config_service, secret_store
+
+client = TestClient(app)
+ENV_NAMES = (
+    "DEEPSEEK_API_KEY",
+    "DEEPSEEK_BASE_URL",
+    "DEEPSEEK_MODEL",
+    "ZHIFAN_LLM_API_KEY",
+    "ZHIFAN_LLM_BASE_URL",
+    "ZHIFAN_LLM_MODEL",
+    "ZHIFAN_LLM_ENABLED",
+)
+TARGET = {"provider": "deepseek", "base_url": "https://a.example/v1"}
+
+
+@pytest.fixture(autouse=True)
+def isolated_desktop_config(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
+    """Point the service at a throwaway config directory; never the real one."""
+    config_dir = tmp_path / ".zhifan"
+    config_file = config_dir / "config.json"
+    monkeypatch.setattr(desktop_config_service, "CONFIG_DIR", config_dir)
+    monkeypatch.setattr(desktop_config_service, "CONFIG_FILE", config_file)
+    for name in ENV_NAMES:
+        monkeypatch.delenv(name, raising=False)
+    config_dir.mkdir(parents=True, exist_ok=True)
+    return config_file
+
+
+def _secret_path() -> Path:
+    return desktop_config_service._secret_file_path()
+
+
+def _write_migrated_config() -> None:
+    """A config whose key lives in the secret store, so reads load it."""
+    desktop_config_service.CONFIG_FILE.write_text(
+        json.dumps({"llm": {"api_key": "", "base_url": TARGET["base_url"]}}),
+        encoding="utf-8",
+    )
+
+
+def _stale_temp_file() -> Path:
+    """The leftover an interrupted ``write_private_text`` would leave behind."""
+    leftover = _secret_path().parent / f".{_secret_path().name}.4242.tmp"
+    leftover.write_text('{"schemaVersion": 1, "partial": ', encoding="utf-8")
+    return leftover
+
+
+def _fingerprint(path: Path) -> tuple[bool, bytes, int]:
+    if not path.exists():
+        return (False, b"", 0)
+    return (True, path.read_bytes(), path.stat().st_mtime_ns)
+
+
+# ---------------------------------------------------------------------------
+# Reads leave the leftover alone
+# ---------------------------------------------------------------------------
+
+
+def test_get_config_and_status_keep_the_stale_temp_file() -> None:
+    _write_migrated_config()
+    secret_store.save_secret(_secret_path(), "sk-live-secret", TARGET)
+    leftover = _stale_temp_file()
+    before = _fingerprint(leftover)
+    secret_before = _fingerprint(_secret_path())
+
+    config_response = client.get("/api/desktop/config")
+    status_response = client.get("/api/desktop/config/status")
+
+    assert config_response.status_code == 200, config_response.text
+    assert config_response.json()["llm"]["has_api_key"] is True
+    assert status_response.status_code == 200, status_response.text
+    # The leftover and the credential are untouched: reads do not delete.
+    assert leftover.exists()
+    assert _fingerprint(leftover) == before
+    assert _fingerprint(_secret_path()) == secret_before
+
+
+def test_load_record_keeps_the_stale_temp_file_when_the_credential_is_absent() -> None:
+    """The audit's case: cleanup ran before the exists() check."""
+    leftover = _stale_temp_file()
+    before = _fingerprint(leftover)
+    assert not _secret_path().exists()
+
+    assert secret_store.load_record(_secret_path()) is None
+    assert secret_store.load_secret(_secret_path()) is None
+
+    assert leftover.exists()
+    assert _fingerprint(leftover) == before
+
+
+def test_load_record_keeps_the_stale_temp_file_when_the_credential_exists() -> None:
+    secret_store.save_secret(_secret_path(), "sk-live-secret", TARGET)
+    leftover = _stale_temp_file()
+    before = _fingerprint(leftover)
+
+    record = secret_store.load_record(_secret_path())
+
+    assert record is not None and record.secret == "sk-live-secret"
+    assert leftover.exists()
+    assert _fingerprint(leftover) == before
+
+
+# ---------------------------------------------------------------------------
+# The write path still cleans it up
+# ---------------------------------------------------------------------------
+
+
+def test_save_secret_removes_the_stale_temp_file() -> None:
+    leftover = _stale_temp_file()
+
+    secret_store.save_secret(_secret_path(), "sk-new-secret", TARGET)
+
+    assert not leftover.exists()
+    record = secret_store.load_record(_secret_path())
+    assert record is not None and record.secret == "sk-new-secret"
+
+
+def test_delete_secret_removes_the_stale_temp_file() -> None:
+    secret_store.save_secret(_secret_path(), "sk-live-secret", TARGET)
+    leftover = _stale_temp_file()
+
+    secret_store.delete_secret(_secret_path())
+
+    assert not leftover.exists()
+    assert not _secret_path().exists()
+
+
+def test_saving_the_desktop_config_removes_the_stale_temp_file() -> None:
+    """The real write path (PUT /api/desktop/config) cleans up as well."""
+    _write_migrated_config()
+    leftover = _stale_temp_file()
+
+    response = client.put(
+        "/api/desktop/config",
+        json={"llm": {"provider": "deepseek", "api_key": "sk-put-secret"}},
+    )
+
+    assert response.status_code == 200, response.text
+    assert not leftover.exists()
+    assert secret_store.load_secret(_secret_path()) == "sk-put-secret"
+
+
+def test_temp_cleanup_ignores_unrelated_files() -> None:
+    """Only ``.{name}.*.tmp`` siblings are candidates, and only on a write."""
+    _write_migrated_config()
+    secret_store.save_secret(_secret_path(), "sk-live-secret", TARGET)
+    unrelated = _secret_path().parent / "notes.tmp"
+    unrelated.write_text("keep me", encoding="utf-8")
+
+    client.get("/api/desktop/config")
+    secret_store.save_secret(_secret_path(), "sk-next-secret", TARGET)
+
+    assert unrelated.read_text(encoding="utf-8") == "keep me"
+    assert os.path.exists(unrelated)

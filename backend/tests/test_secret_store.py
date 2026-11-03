@@ -121,11 +121,16 @@ def test_failed_write_keeps_previous_credential(tmp_path, monkeypatch) -> None:
     assert secret_store.load_secret(path) == "previous-key"
 
 
-def test_stale_temp_file_is_removed_on_next_access(tmp_path) -> None:
+def test_stale_temp_file_is_removed_on_the_next_write(tmp_path) -> None:
     path = tmp_path / "secrets.json"
     stale = tmp_path / ".secrets.json.crash.tmp"
     stale.write_text("leftover", encoding="utf-8")
 
+    # R1-011: reading is pure, so the read keeps the leftover...
     assert secret_store.load_secret(path) is None
+    assert stale.exists()
+
+    # ...and the cleanup moved to the write path.
+    secret_store.save_secret(path, SECRET, TARGET)
 
     assert not stale.exists()

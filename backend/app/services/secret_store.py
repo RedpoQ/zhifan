@@ -53,9 +53,14 @@ class _DataBlob(ctypes.Structure):
 
 
 def load_record(path: Path) -> StoredSecret | None:
-    """Return the stored credential and its target, or None when absent."""
+    """Return the stored credential and its target, or None when absent.
 
-    _cleanup_stale_temp_files(path)
+    Pure read: it never creates, rewrites, or deletes a file. Cleaning up
+    leftovers from an interrupted write is a write-path job (``save_secret`` /
+    ``delete_secret``), because a GET that removed files would be a side effect
+    of reading.
+    """
+
     if not path.exists():
         return None
     try:
@@ -91,6 +96,8 @@ def save_secret(path: Path, secret: str, target: dict[str, str]) -> None:
     if not isinstance(secret, str) or not secret:
         raise SecretStoreError("refusing to store an empty credential")
     normalized_target = _normalize_target(target)
+    # Explicit cleanup point: the leftover belongs to a failed write, and a
+    # write is the only place that may remove it (a read must not).
     _cleanup_stale_temp_files(path)
     if IS_WINDOWS:
         payload = {
@@ -142,8 +149,11 @@ def _cleanup_stale_temp_files(path: Path) -> None:
     """Remove leftovers from a write interrupted by a crash.
 
     write_private_text writes through a same-directory temp file; a hard exit
-    can leave that file behind. Removing it on the next access prevents a
-    credential copy from lingering in the profile.
+    can leave that file behind. Removing it on the next write (``save_secret`` /
+    ``delete_secret``) prevents a credential copy from lingering in the profile.
+
+    Never called from ``load_record``: reading the credential must not delete
+    anything, even when the credential file itself is absent.
     """
 
     try:
