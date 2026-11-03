@@ -90,7 +90,7 @@ def _seed_task(*, suffix: str = "detail", status: str = "pending") -> str:
     attempt_id = f"attempt-{suffix}"
     weakness_id = f"weakness-{suffix}"
 
-    with database.get_connection(db_path) as conn:
+    with database.connection(db_path) as conn:
         insert_document(
             conn,
             id=document_id,
@@ -258,7 +258,7 @@ def test_validation_question_rejects_a_task_that_is_not_awaiting_validation() ->
 def test_detail_reads_report_a_superseded_revision_without_writing() -> None:
     task_id = _seed_task(suffix="superseded")
     db_path = database.get_default_database_path()
-    with database.get_connection(db_path) as conn, conn:
+    with database.connection(db_path) as conn:
         conn.execute("UPDATE documents SET current_content_revision_id = 'later' WHERE id = 'doc-superseded'")
     before = db_path.read_bytes()
 
@@ -322,7 +322,7 @@ def test_detail_reads_do_not_change_any_business_row() -> None:
     def snapshot() -> dict[str, list[dict[str, object]]]:
         tables = ("documents", "learning_units", "questions", "answer_attempts",
                   "weakness_items", "review_tasks", "review_validation_attempts")
-        with database.get_connection(db_path) as conn:
+        with database.connection(db_path) as conn:
             return {table: [dict(row) for row in conn.execute(f"SELECT * FROM {table} ORDER BY rowid")]
                     for table in tables}
 
