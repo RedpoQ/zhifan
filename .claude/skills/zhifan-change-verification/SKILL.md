@@ -42,15 +42,17 @@ bash scripts/backend-python.sh -m pytest            # 按风险决定是否全�
 
 逐条回答，答不上来就是没做完：
 
-1. **有没有新增第二个状态写者？** 你写的状态是否已有所有者；`weakness_items`/`review_tasks`/`documents` 的写入是否并入了
-   既有入口（`docs/ARCHITECTURE_CONTRACT.md §4.3`）。
-2. **有没有在 API 层或服务层开了不该开的事务？** API 层不应直连 `app.storage`、不写 SQL、不自持事务（`docs/ARCHITECTURE_CONTRACT.md §4.1`）；
+1. **有没有绕开已有的状态所有者？** 你写的状态是否已有所有者；`weakness_items`/`review_tasks`/`documents` 的写入是否并入了
+   既有入口、是否仍在同一事务内先校验当前状态（判定标准见 `docs/ARCHITECTURE_CONTRACT.md §4.6.1`——写入口多本身不是缺陷）。
+2. **有没有在 API 层或服务层开了不该开的事务？** API 层不应直连 `app.storage`、不写 SQL、不自持事务
+   （`docs/ARCHITECTURE_CONTRACT.md §3`）；存量的登记例外与未清偿债务见 `§4.1`、`§4.2`，都不许复制。
    事务起止与回滚归属是否与 `docs/ARCHITECTURE_CONTRACT.md §6` 一致。
 3. **有没有复制已有业务规则？** ReviewTask 状态决策、资料身份判定、队列文案、只读连接、HTTP/桌面入口是否被复制成第二份（`docs/ARCHITECTURE_CONTRACT.md §5`）。
 4. **有没有跨到不相关领域？** 改动是否超出你声明的范围；跨领域时说明里是否写清所有者、公共接口、受影响的持久化/API 形状（`docs/ARCHITECTURE_CONTRACT.md §7`）。
 5. **跨资源副作用顺序对不对？** SQLite + 文件的写入是否「先 staging → 原子命名 → 再提交库，失败清理已命名产物」；
-   没有复制 reprocess 的现状顺序（`docs/ARCHITECTURE_CONTRACT.md §4.2`、`§6`）。
+   没有复制 reprocess 的现状顺序（`docs/ARCHITECTURE_CONTRACT.md §4.3`、`§6`）。
 6. **门禁基线有没有被放宽？** 新增 `backend/tests/architecture_baseline.json` 条目必须有评审理由（`docs/ARCHITECTURE_GATE.md`）。
+   G10 的 14 条是已登记的只读例外，**只许收缩**：迁移完一个模块就删掉它对应的条目。
 
 只查 `diff` 能支撑的事实；不确定的写成「待确认」，不要写成结论。
 

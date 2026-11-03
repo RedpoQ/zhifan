@@ -157,7 +157,7 @@
 | 债务 | 站点 |
 | --- | --- |
 | API 层直接打开可写连接 | `app/api/documents.py:304,430`、`app/api/learning_units.py:100,161`、`app/api/questions.py:150,186,332`（7 处） |
-| 只读连接上再手写 `BEGIN;`（无实际作用，但仍是 API 层管理事务） | `app/api/documents.py:191,241`、`app/api/learning_units.py:51`、`app/api/questions.py:125,224`、`app/api/review_tasks.py:245`、`app/api/weakness.py:58,104`（8 处） |
+| 只读连接上再手写 `BEGIN;`（不改变数据，但仍是 API 层在管理事务） | `app/api/documents.py:191,241`、`app/api/learning_units.py:51`、`app/api/questions.py:125,224`、`app/api/review_tasks.py:245`、`app/api/weakness.py:58,104`（8 处） |
 | 可写连接上自持 `BEGIN;` | `app/api/documents.py:431`、`app/api/learning_units.py:101,162`、`app/api/questions.py:151,187,333`（6 处） |
 | API 模块自己写 SQL 文本（目前均为 SELECT） | `app/api/documents.py:192-204`（含子查询的列表查询）、`app/api/documents.py:243`（`COUNT(*)`）、`app/api/questions.py:232-241`（Attempt JOIN） |
 
@@ -204,7 +204,7 @@ Application / Storage。迁移这些站点时，**先抽出 Application 查询�
 
 | 实体 | 结论 | 依据 |
 | --- | --- | --- |
-| `review_tasks` | 合规 | 写入点（`app/services/review_task_service.py:165,287,508,536`、`review_validation_service.py:290`、`recall_service.py:220,260`）全部经 `app/storage/repositories.py` 原语（G3 强制）；每处对应各自的领域事件（reconcile 决策 / E2 验证结论 / 回忆完成）；关键转换在同一事务内先读状态、再带 `expected_status` 前置条件写入（`update_review_task_validation`）。**状态机规则仍只在 `review_task_service::reconcile_decision`**。 |
+| `review_tasks` | 合规 | 写入点（`app/services/review_task_service.py:165,287,508,536`、`review_validation_service.py:290`、`recall_service.py:220,260`）全部经 `app/storage/repositories.py` 原语（G3 强制）；每处对应各自的领域事件（reconcile 决策 / 动作 start·complete / E2 验证结论 / 回忆完成）。转换的前置条件**有三种写法并存**，不是都有 `expected_status` 参数：① `update_review_task_validation`（`repositories.py:788-824`）显式收 `expected_status`；② `update_review_task_started` / `update_review_task_completed`（`:625-656`）把前置状态写死在 SQL `WHERE ... AND status = ?` 里；③ `update_recall_review_task_completed`（`:659-685`）只按 `id` 更新，靠调用方在同一写事务内先读并校验 `in_progress`（`recall_service.py:199-205`）。状态**决策**也不只有一个位置：reconcile 决策在 `review_task_service::reconcile_decision`，start/complete 的转换判断在同模块的对应动作里，E2 转换在 `review_validation_service::submit_review_validation`。 |
 | `weakness_items` | 合规 | 写入口分属「作答失败产生 weakness」（`answer_service.py:331,348,357`）与「验证结论更新 review_status」（`review_validation_service.py:265,302`）两个领域事件，各自经原语、各自在自己的事务内。 |
 | `documents` | 合规 | `document_ingestion.py:432`（元数据）、`:505`（`current_content_revision_id`）、`document_processor.py:89`（`status`）各写不同列；`storage/database.py:276` 的迁移只在 `current_content_revision_id IS NULL` 时回填，属于升级边界，不与运行期写入竞争。 |
 
@@ -223,9 +223,11 @@ Application / Storage。迁移这些站点时，**先抽出 Application 查询�
 ## 5. 复用规则
 
 1. **先找所有者，再动手**。按 §2 定位归属；同一职责已有所有者时改所有者，不另起一份。
-2. **不复制业务状态机**。ReviewTask 状态决策只在 `app/services/review_task_service.py::reconcile_decision`；
+2. **不复制业务状态机**。ReviewTask 的 reconcile 决策只在
+   `app/services/review_task_service.py::reconcile_decision`，动作 start/complete 的转换只在同模块的对应动作里；
    E2 转换只在 `app/services/review_validation_service.py::submit_review_validation`；队列文案只在
    `src/lib/review-task-status.ts`；资料身份规则只在 `src/lib/use-current-document-id.ts`。
+   （写入口与前置条件的完整清单见 §4.6.1，别按「只有一个决策点」去简化。）
 3. **不因形似而抽象**。`useDocument`（单资料读取）与 `useStudySession`（答题会话）职责不同，保持独立；
    `UploadPage` 的上传相位机形状相近但语义不同，仍留在页面内。抽象前提是有第二个真实调用方。
 4. **不造没有调用方的通用工具**。新增 `lib/*`、`services/*` 模块必须当场有使用点。
