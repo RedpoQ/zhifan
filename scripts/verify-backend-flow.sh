@@ -104,12 +104,21 @@ jq -e '(.generated) > 0' "$EVIDENCE/generate.json" >/dev/null ||
   fail "learning-unit generation produced nothing; see $EVIDENCE/generate.json"
 
 curl -fsS "$BASE/api/documents/$DOC_ID/learning-units" -o "$EVIDENCE/units.json"
+jq -e --arg doc "$DOC_ID" '.documentId == $doc' "$EVIDENCE/units.json" >/dev/null ||
+  fail "units response belongs to another document; see $EVIDENCE/units.json"
 jq -e '(.units | length) > 0' "$EVIDENCE/units.json" >/dev/null ||
   fail "no learning units were produced; see $EVIDENCE/units.json"
 UNIT_ID="$(jq -r '.units[0].id' "$EVIDENCE/units.json")"
 
 curl -fsS "$BASE/api/documents/$DOC_ID/learning-units/$UNIT_ID/reading" \
   -o "$EVIDENCE/reading.json"
+# The response must be the requested unit's resolved content: a block count alone
+# would also pass if the backend returned another unit or document, or an
+# unresolved status that happened to carry matching text.
+jq -e --arg doc "$DOC_ID" --arg unit "$UNIT_ID" \
+  '.documentId == $doc and .learningUnitId == $unit and .status == "RESOLVED"' \
+  "$EVIDENCE/reading.json" >/dev/null ||
+  fail "reading is not the requested unit's resolved content; see $EVIDENCE/reading.json"
 jq -e '(.blocks | length) > 0' "$EVIDENCE/reading.json" >/dev/null ||
   fail "reading returned no blocks; see $EVIDENCE/reading.json"
 jq -r '.blocks[].text' "$EVIDENCE/reading.json" | grep -qi "active recall" ||
