@@ -248,7 +248,7 @@ tasks:
     title: "GET 只读合同治理"
     domain: api
     priority: P1
-    status: READY
+    status: DONE
     goal: >
       GET 端点不得产生数据库写入；在入口处建立可验证的只读合同。
     invariants:
@@ -265,20 +265,22 @@ tasks:
         - "frontend/**"
     acceptance:
       - "存在可复现的测试证明 GET 不写库"
+      - "15 个 DB 型 GET 全部纳入可写连接绊线"
       - "全量后端套件通过"
     tests:
-      command: "阶段 1 于 dc0cbd7 上：新测试文件 + 全量后端"
-      result: "26 passed（test_documents_get_readonly.py）/ 1525 passed, 4 skipped（全量，集成 HEAD）"
+      command: "集成 HEAD 5f64db8 上：GET 只读套件 / 门禁 / 全量后端"
+      result: "35 passed（test_documents_get_readonly.py）/ 64 passed（门禁）/ 1552 passed, 4 skipped（全量）"
       run_at: "2026-11-03"
       interpreter: "Python 3.12.14（backend/.venv）"
-      note: "阶段 2 已完成并集成（363c109）；阶段 3 剩余：确认派生数据的显式 POST 入口覆盖。"
+      note: "阶段 3 的核对结论是「已满足」，并把 8 个此前没有绊线的 DB 型 GET 补进了同一组参数化用例（见 R1-013）。"
     audit:
       rounds: 1
       blocking_found: 0
-      final: "阶段 1+2 完成：7 个 GET 切只读（缺库不再建库）、7 个 POST 切 connection()；26 个测试守住两条不变量"
+      final: "阶段 1+2：7 个 GET 切只读、7 个 POST 切 connection()；阶段 3：0 BLOCKER / 0 WARNING / 0 UNKNOWN，建议合入"
       reports:
         - "documents-get-audit：端点表、五类判定、三阶段治理方案（HEAD f452a5d）"
-    commit: null
+        - "阶段 3 核对：27 条 GET 全量枚举，15 条 DB 型全部 mode=ro，派生数据均有显式写入口"
+    commit: "5f64db8"
     blocked_reason: null
     notes: >
       9 个 GET 中 0 个写入业务状态（仓储调用均为 SELECT），但 7 个仍用写连接
@@ -292,6 +294,16 @@ tasks:
       阶段 1 已落地（dc0cbd7，18 个测试）。阶段 2 与 R1-003 切片 4 合并为同一批：
       api/documents.py 共 14 处连接点，7 个 GET 切只读（缺库不再建库）、7 个 POST 切 connection()，
       行号与路由对应关系见该批派工单。
+      阶段 3 结论（2026-11-03）：逐条核对 27 条 GET——15 条访问数据库，全部只使用 mode=ro；
+      12 条不访问数据库（7 个 mock、/api/version、/health、3 个 desktop-config 读文件）。
+      派生数据（学习单元、题目、review_tasks、weakness_items、history）都有非 GET 的产生者：
+      POST upload/reprocess/generate-learning-units/generate-questions/recall/answer/validate，
+      或启动期 reconcile。**不存在「只有 GET 能拿到、且要等 GET 才被创建」的数据。**
+      两处曾存疑的端点已核实：`GET /review-tasks/{id}/validation-question` 只做关联读取
+      （review_validation_service.py:155 起，mode=ro、全 SELECT）；`/api/documents/current`
+      是 mock 常量（app/api/routes/mock.py:25），无 IO。
+      核对同时暴露一个验证缺口：可写连接绊线原先只覆盖 7 个端点。
+      已在 R1-013 把其余 8 个补进同一组参数化用例，现在 15/15 覆盖。
 
   - id: R1-005
     title: "ReviewTask 双形状语义 ADR"
@@ -327,7 +339,7 @@ tasks:
     goal: >
       只读审计前端的状态来源与模块边界，产出可执行的低风险重构清单。
     invariants:
-      - "只读：不修改前端代码"
+      - "审计阶段只读；后续批次按 Backlog 授权改为可修改前端代码（本块 notes 逐批记录）"
       - "结论必须有文件级证据"
     depends_on: []
     scope:
@@ -371,6 +383,12 @@ tasks:
       第 5 批（已集成）：`WeaknessPage` 不再直接读 localStorage，改用 `useCurrentDocumentId()`，
       会话读取也只剩一个入口；补「挂载后写入会话应触发更新」与「URL 仍然优先」两条测试。
       审计逐条核对了三个路由场景的优先级，确认与改前一致。
+      第 6 批（已集成 @ 908ee8a）：ReviewTask 四状态的「状态 → 展示语义」收敛到
+      `lib/review-task-status.ts`（标签 / 徽标样式 / CTA 文案 / 点击动作），四个页面不再各自编码；
+      页面语境专属的解释文案保留在页面内，但改成穷尽的 `Record<ReviewTaskStatus, string>`；
+      `lib/api.ts` 用 `ActiveReviewTaskStatus` 复用 API 类型，不再重复字面量联合。
+      审查时发现一次真实回归：改查表后丢掉了旧条件梯最后无条件 else 的兜底，
+      联合类型之外的状态会渲染空白；已补 `??` 兜底并用非法状态值写了页面级回归测试。
       核心问题不是文件体积，而是同一实体没有唯一所有者：current-document 有 5 个写入点，
       saveCurrentDocumentId 会用旧缓存的 title/status 配新 id；Document 被 4 个页面各自拉取；
       ReviewTask 状态语义有 4 处实现；路由形状硬编码在 5 个文件里。
@@ -563,4 +581,55 @@ tasks:
       准入策略属于服务层。挪进 storage 等于把业务策略塞进数据层；改成由调用方传入回调，
       门禁会变绿但每个调用点漏传就会静默跳过准入校验——比保留一条有书面理由的违规更糟。
       因此 Q8 的目标由「降至 0」改为「保留 1 条并说明理由」，不是指标美化，是记录为什么不能降到 0。
+
+  - id: R1-013
+    title: "只读连接单一实现"
+    domain: storage
+    priority: P1
+    status: DONE
+    goal: >
+      让「只读连接」只有一个实现，并把 15 个 DB 型 GET 全部纳入可写连接的绊线。
+    invariants:
+      - "不改 SQL、查询条件、返回值、异常类型与文案"
+      - "行对象语义不变（原本依赖 tuple 的站点不得静默改变行为）"
+      - "门禁基线只许收缩，不许新增条目"
+    depends_on: ["R1-003", "R1-004"]
+    scope:
+      allowed:
+        - "backend/app/services/**"
+        - "backend/tests/**"
+      forbidden:
+        - "frontend/**"
+        - "backend/app/storage/database.py（本任务不修改合同本身）"
+    acceptance:
+      - "服务层不再有手写的 ?mode=ro 连接"
+      - "15 个 DB 型 GET 全部有可写连接绊线"
+      - "全量后端套件通过"
+    tests:
+      command: "集成 HEAD 5f64db8 上：GET 只读套件 / 门禁 / 全量"
+      result: "35 passed（其中 8 条为新增端点）/ 64 passed / 1552 passed, 4 skipped"
+      run_at: "2026-11-03"
+      interpreter: "Python 3.12.14（backend/.venv）"
+      note: "主控在合并后的分支上独立复跑，未采信 Worker 自述。"
+    audit:
+      rounds: 1
+      blocking_found: 0
+      final: "0 BLOCKER / 0 WARNING / 0 UNKNOWN，建议合入"
+      reports:
+        - "readonly-audit（f1d9c26..02bf682）：7 个站点的行对象用法、连接生命周期、URI 与异常等价性、8 条新用例的实际读路径"
+    commit: "02bf682"
+    blocked_reason: null
+    notes: >
+      7 处手写 `sqlite3.connect(uri + "?mode=ro", uri=True)` 收敛到
+      `database.get_readonly_connection()` / `app.storage.readonly_connection()`：
+      decision_trace_service、document_reading、evidence_aggregation_service、
+      evidence_interpretation_service、learning_loop_projection_service、
+      recall_service、source_traceability。
+      行对象核查：6 个站点原本就设置 sqlite3.Row；`source_traceability` 是唯一原本用 tuple 的，
+      但它只取 `doc[0]` / `doc[1]`，sqlite3.Row 对整数下标的语义相同，因此可以收敛。
+      审计确认其余站点没有依赖 tuple 解包 / tuple 相等 / `tuple(row)` 的用法。
+      绊线从 7 个端点扩到 15 个；新增的 8 条各自固定了真实种子数据下的 status 与 error code，
+      避免测试在读到数据库之前就短路通过。改动前 15/15 全绿，这是重构的基线证据。
+      不是本任务处理、也不应"统一"的：12 处 `closing(get_connection(...))` 写路径
+      —— closing 本来就会关闭，写事务由 version_set_transaction 自己提交/回滚（见 R1-003 notes）。
 
