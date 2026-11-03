@@ -20,6 +20,7 @@ import ctypes
 import ctypes.wintypes
 import json
 import os
+import time
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -145,12 +146,26 @@ def _normalize_target(target: object) -> dict[str, str]:
     return {"provider": provider, "base_url": base_url}
 
 
+# Only a temp file this old is treated as a leftover. write_private_text creates
+# its temp file with mkstemp and replaces the target a moment later, so a fresh
+# ``.{name}.*.tmp`` is most likely an in-flight write of another process:
+# deleting it would make that writer fail between its write and its os.replace.
+# Ten minutes is orders of magnitude longer than one small credential write,
+# while still reclaiming real crash leftovers on the next save.
+STALE_TEMP_FILE_AGE_SECONDS = 10 * 60
+
+
 def _cleanup_stale_temp_files(path: Path) -> None:
     """Remove leftovers from a write interrupted by a crash.
 
     write_private_text writes through a same-directory temp file; a hard exit
     can leave that file behind. Removing it on the next write (``save_secret`` /
     ``delete_secret``) prevents a credential copy from lingering in the profile.
+
+    Only files older than ``STALE_TEMP_FILE_AGE_SECONDS`` are removed: a younger
+    temp file may belong to a concurrent save in another process, and unlinking
+    it would break that save's ``os.replace``. No lock is taken - the age window
+    is what separates "leftover" from "in flight".
 
     Never called from ``load_record``: reading the credential must not delete
     anything, even when the credential file itself is absent.
@@ -160,8 +175,11 @@ def _cleanup_stale_temp_files(path: Path) -> None:
         candidates = path.parent.glob(f".{path.name}.*.tmp")
     except OSError:
         return
+    cutoff = time.time() - STALE_TEMP_FILE_AGE_SECONDS
     for candidate in candidates:
         try:
+            if candidate.stat().st_mtime > cutoff:
+                continue  # possibly an in-flight write; leave it alone
             candidate.unlink()
         except OSError:
             pass

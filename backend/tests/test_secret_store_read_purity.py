@@ -5,12 +5,17 @@ even checking whether the credential file existed, so ``GET /api/desktop/config`
 and ``/config/status`` removed ``.secrets.json.<pid>.tmp`` leftovers. Cleanup is
 now a write-path job; these tests pin both the purity of the read and the
 survival of the cleanup.
+
+The write-path cleanup only removes temp files older than
+``secret_store.STALE_TEMP_FILE_AGE_SECONDS``: a fresh one may be an in-flight
+save in another process, and unlinking it would break that save's ``os.replace``.
 """
 
 from __future__ import annotations
 
 import json
 import os
+import time
 from pathlib import Path
 
 import pytest
@@ -57,11 +62,19 @@ def _write_migrated_config() -> None:
     )
 
 
-def _stale_temp_file() -> Path:
-    """The leftover an interrupted ``write_private_text`` would leave behind."""
+def _stale_temp_file(age_seconds: float = 0.0) -> Path:
+    """A ``write_private_text`` temp file, optionally aged with ``os.utime``."""
     leftover = _secret_path().parent / f".{_secret_path().name}.4242.tmp"
     leftover.write_text('{"schemaVersion": 1, "partial": ', encoding="utf-8")
+    if age_seconds:
+        past = time.time() - age_seconds
+        os.utime(leftover, (past, past))
     return leftover
+
+
+def _long_stale() -> float:
+    """Comfortably beyond the cleanup age threshold."""
+    return secret_store.STALE_TEMP_FILE_AGE_SECONDS + 3600
 
 
 def _fingerprint(path: Path) -> tuple[bool, bytes, int]:
@@ -78,7 +91,7 @@ def _fingerprint(path: Path) -> tuple[bool, bytes, int]:
 def test_get_config_and_status_keep_the_stale_temp_file() -> None:
     _write_migrated_config()
     secret_store.save_secret(_secret_path(), "sk-live-secret", TARGET)
-    leftover = _stale_temp_file()
+    leftover = _stale_temp_file(_long_stale())
     before = _fingerprint(leftover)
     secret_before = _fingerprint(_secret_path())
 
@@ -96,7 +109,7 @@ def test_get_config_and_status_keep_the_stale_temp_file() -> None:
 
 def test_load_record_keeps_the_stale_temp_file_when_the_credential_is_absent() -> None:
     """The audit's case: cleanup ran before the exists() check."""
-    leftover = _stale_temp_file()
+    leftover = _stale_temp_file(_long_stale())
     before = _fingerprint(leftover)
     assert not _secret_path().exists()
 
@@ -109,7 +122,7 @@ def test_load_record_keeps_the_stale_temp_file_when_the_credential_is_absent() -
 
 def test_load_record_keeps_the_stale_temp_file_when_the_credential_exists() -> None:
     secret_store.save_secret(_secret_path(), "sk-live-secret", TARGET)
-    leftover = _stale_temp_file()
+    leftover = _stale_temp_file(_long_stale())
     before = _fingerprint(leftover)
 
     record = secret_store.load_record(_secret_path())
@@ -120,12 +133,34 @@ def test_load_record_keeps_the_stale_temp_file_when_the_credential_exists() -> N
 
 
 # ---------------------------------------------------------------------------
+# The age threshold: a concurrent save's temp file must survive
+# ---------------------------------------------------------------------------
+
+
+def test_fresh_temp_file_survives_a_concurrent_save() -> None:
+    """Regression for the write-write race the write-path cleanup introduced.
+
+    Another process creates its temp file with mkstemp and is about to
+    os.replace() it; if our save unlinked it, that save would fail.
+    """
+    fresh = _stale_temp_file()  # mtime is "now"
+    before = _fingerprint(fresh)
+
+    secret_store.save_secret(_secret_path(), "sk-our-secret", TARGET)
+
+    assert fresh.exists()
+    assert _fingerprint(fresh) == before
+    # Our own save still succeeded.
+    assert secret_store.load_secret(_secret_path()) == "sk-our-secret"
+
+
+# ---------------------------------------------------------------------------
 # The write path still cleans it up
 # ---------------------------------------------------------------------------
 
 
-def test_save_secret_removes_the_stale_temp_file() -> None:
-    leftover = _stale_temp_file()
+def test_aged_temp_file_is_removed_by_save_secret() -> None:
+    leftover = _stale_temp_file(_long_stale())
 
     secret_store.save_secret(_secret_path(), "sk-new-secret", TARGET)
 
@@ -136,7 +171,7 @@ def test_save_secret_removes_the_stale_temp_file() -> None:
 
 def test_delete_secret_removes_the_stale_temp_file() -> None:
     secret_store.save_secret(_secret_path(), "sk-live-secret", TARGET)
-    leftover = _stale_temp_file()
+    leftover = _stale_temp_file(_long_stale())
 
     secret_store.delete_secret(_secret_path())
 
@@ -147,7 +182,7 @@ def test_delete_secret_removes_the_stale_temp_file() -> None:
 def test_saving_the_desktop_config_removes_the_stale_temp_file() -> None:
     """The real write path (PUT /api/desktop/config) cleans up as well."""
     _write_migrated_config()
-    leftover = _stale_temp_file()
+    leftover = _stale_temp_file(_long_stale())
 
     response = client.put(
         "/api/desktop/config",
