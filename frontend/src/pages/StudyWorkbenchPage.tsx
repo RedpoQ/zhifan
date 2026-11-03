@@ -24,7 +24,6 @@ import {
   generateLearningUnits,
   generateQuestions,
   completeReviewTask,
-  getDocumentById,
   getLearningUnits,
   getNextPracticeQuestion,
   getQuestions,
@@ -36,16 +35,15 @@ import {
 } from '@/lib/api'
 import {
   getCurrentLearningUnit,
-  saveCurrentDocument,
   saveCurrentLearningUnit,
 } from '@/lib/document-session'
 import { getQuestionTypeLabel } from '@/lib/questionTypes'
 import { useCurrentDocumentId } from '@/lib/use-current-document-id'
+import { useDocument } from '@/lib/use-document'
 import { formatSourceRef, isTextCorrupted, getCorruptedTextMessage, formatLearningUnitTitle, formatLearningUnitSubtitle, getFileTypeLabel } from '@/lib/utils'
 import type {
   AnswerPayload,
   AnswerSubmitResponse,
-  DocumentDetailResponse,
   LearningUnitResponse,
   NextPracticeQuestionResponse,
   QuestionResponse,
@@ -159,9 +157,10 @@ function StudyWorkbenchContent() {
   const activeReviewTask = reviewTaskId ? reviewTask : null
   const requestedUnitId = activeReviewTask?.learningUnitId ?? fallbackRequestedUnitId
 
-  const [document, setDocument] = useState<DocumentDetailResponse | null>(null)
-  const [docLoading, setDocLoading] = useState(!!documentId)
-  const [docError, setDocError] = useState<string | null>(null)
+  const documentRead = useDocument(documentId || null)
+  const document = documentRead.document
+  const docLoading = documentRead.loading
+  const docError = documentRead.error
 
   const [units, setUnits] = useState<LearningUnitResponse[]>([])
   const [unitsLoading, setUnitsLoading] = useState(true)
@@ -223,46 +222,6 @@ function StudyWorkbenchContent() {
       cancelled = true
     }
   }, [documentId, reviewTaskId])
-
-  useEffect(() => {
-    if (!documentId) return
-
-    let cancelled = false
-
-    async function loadDocument() {
-      setDocLoading(true)
-      setDocError(null)
-      try {
-        const doc = await getDocumentById(documentId)
-        if (!cancelled) {
-          setDocument(doc)
-          if (doc.status === 'ready' || doc.status === 'processing') saveCurrentDocument({
-            id: doc.id,
-            title: doc.title,
-            fileName: doc.fileName,
-            totalPages: doc.pageCount,
-            parsedPages: doc.status === 'ready' ? doc.pageCount : 0,
-            chunkCount: doc.chunkCount,
-            status: doc.status,
-          })
-        }
-      } catch (error) {
-        if (!cancelled) {
-          setDocError(error instanceof Error ? error.message : '加载文档信息失败')
-        }
-      } finally {
-        if (!cancelled) {
-          setDocLoading(false)
-        }
-      }
-    }
-
-    void loadDocument()
-
-    return () => {
-      cancelled = true
-    }
-  }, [documentId])
 
   useEffect(() => {
     if (!documentId) return
