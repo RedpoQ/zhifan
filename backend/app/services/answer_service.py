@@ -22,7 +22,7 @@ from app.storage import (
     update_weakness_review_status,
     update_weakness_item,
 )
-from app.services.question_delivery import (
+from app.models.question_delivery import (
     is_self_contained_text_judgment,
     require_learner_text_contract,
 )

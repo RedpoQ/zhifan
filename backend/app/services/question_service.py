@@ -22,7 +22,7 @@ from app.services.question_llm_service import (
     LLMQuestionCandidate,
     generate_question_candidates_with_llm,
 )
-from app.services.question_delivery import (
+from app.models.question_delivery import (
     LearnerTextContractError,
     is_independent_text_stem,
     judgment_proposition,

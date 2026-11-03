@@ -26,7 +26,7 @@ from app.services.question_service import (
 )
 from app.storage import database, init_database, insert_chunks, insert_document
 from app.storage.repositories import insert_answer_attempt, insert_question, list_questions
-from app.services.question_delivery import (
+from app.models.question_delivery import (
     LearnerTextContractError,
     learner_delivery,
     require_learner_text_contract,

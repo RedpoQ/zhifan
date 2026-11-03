@@ -10,7 +10,7 @@ from app.services import decision_trace_service as traces
 from app.services.answer_service import submit_answer_in_connection
 from app.services.deterministic_policy_service import evaluate_policy
 from app.services.instrument_objective_service import generate_questions_for_objective_in_connection
-from app.services.question_delivery import require_learner_text_contract
+from app.models.question_delivery import require_learner_text_contract
 from app.services.question_service import save_questions_in_connection
 from app.storage.database import get_connection
 from app.storage.goal_objective_repository import get_objective_version, version_set_transaction
