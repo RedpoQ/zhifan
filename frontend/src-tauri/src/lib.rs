@@ -1,75 +1,23 @@
-use std::collections::VecDeque;
+use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
 use std::fs::OpenOptions;
 use std::io::{BufRead, BufReader, Read, Write as IoWrite};
-use std::net::{SocketAddr, TcpStream};
 use std::path::{Path, PathBuf};
-use std::process::{Child, Command, Stdio};
-use std::sync::{Arc, Mutex};
-use std::time::Duration;
+use std::process::{Child, ChildStdin, ChildStdout, Command, ExitStatus, Stdio};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::{Arc, Condvar, Mutex};
+use std::time::{Duration, Instant};
+use serde::{Deserialize, Serialize};
 use tauri::Manager;
 
 const MAX_LOG_LINES: usize = 200;
-const HEALTH_CHECK_TIMEOUT_MS: u64 = 1500;
-
-// The supervisor remains the Unix process-group leader until it kills its own
-// group. No saved PID/PGID is ever signalled after it may have been reused.
-// Its stdin is a desktop-liveness pipe; EOF also handles abrupt desktop exit.
-// Unix stdout is exclusively a bounded outcome pipe, read synchronously after
-// supervisor exit. Backend stdout/stderr both go to the stderr log pipe.
-// On Windows the launcher is suspended until Job Object assignment; the script
-// gate is released only after its initial thread has been resumed.
-const BACKEND_SUPERVISOR: &str = r#"
-import json, os, signal, subprocess, sys, threading
-if sys.stdin.buffer.readline() != b'start\n':
-    sys.exit(1)
-if os.name == 'posix':
-    def stop_group():
-        os.killpg(os.getpgrp(), signal.SIGKILL)
-    def finish(code=None, error=None):
-        try:
-            def record():
-                return json.dumps({'code': code, 'error': error}, ensure_ascii=True).encode('ascii')
-            outcome = record()
-            # Fit even the POSIX minimum PIPE_BUF in one write to an empty pipe.
-            while len(outcome) > 512:
-                error = error[:len(error) // 2]
-                outcome = record()
-            os.write(sys.stdout.fileno(), outcome)
-        finally:
-            stop_group()
-    def watch_desktop():
-        sys.stdin.buffer.read(1)
-        stop_group()
-    threading.Thread(target=watch_desktop, daemon=True).start()
-    def failure(stage, error):
-        message = f'Failed to {stage} backend: {type(error).__name__}: {error}'
-        finish(error=message.encode('utf-8', errors='replace').decode('utf-8')[:256])
-    try:
-        # Replacing fd 1 prevents descendants from inheriting the outcome pipe.
-        backend = subprocess.Popen(sys.argv[1:], stdin=subprocess.DEVNULL, stdout=sys.stderr)
-    except Exception as error:
-        failure('launch', error)
-    try:
-        code = backend.wait()
-    except Exception as error:
-        failure('wait for', error)
-    finish(code=code)
-else:
-    # CREATE_NO_WINDOW is not inherited by multiprocessing descendants.
-    # Give the backend a hidden console that spawned workers can share.
-    startupinfo = subprocess.STARTUPINFO()
-    startupinfo.dwFlags |= subprocess.STARTF_USESHOWWINDOW
-    startupinfo.wShowWindow = subprocess.SW_HIDE
-    backend = subprocess.Popen(sys.argv[1:], stdin=subprocess.DEVNULL,
-                               creationflags=subprocess.CREATE_NEW_CONSOLE,
-                               startupinfo=startupinfo)
-    # Preserve Windows DWORD exception codes; sys.exit() narrows via C long.
-    import ctypes
-    from ctypes import wintypes
-    kernel32 = ctypes.WinDLL('kernel32', use_last_error=True)
-    kernel32.ExitProcess.argtypes = [wintypes.UINT]
-    kernel32.ExitProcess(backend.wait())
-"#;
+const IPC_PROTOCOL_VERSION: u32 = 1;
+const IPC_READY_TIMEOUT: Duration = Duration::from_secs(30);
+const IPC_DEFAULT_TIMEOUT: Duration = Duration::from_secs(30);
+const IPC_UPLOAD_TIMEOUT: Duration = Duration::from_secs(180);
+const IPC_UPLOAD_PATH: &str = "/api/documents/upload";
+const IPC_MAX_UPLOAD_BYTES: usize = 24 * 1024 * 1024;
+const IPC_MAX_FRAME_BYTES: usize = 32 * 1024 * 1024;
+const IPC_STOP_TIMEOUT: Duration = Duration::from_secs(5);
 
 // ---------------------------------------------------------------------------
 // File-based startup log (writes beside the exe, no console needed)
@@ -110,6 +58,40 @@ fn chrono_stamp() -> String {
 
 type SharedBackendState = Arc<Mutex<BackendState>>;
 
+#[derive(Clone)]
+struct IpcBridge {
+    stdin: Arc<Mutex<Option<ChildStdin>>>,
+    pending: Arc<Mutex<HashMap<String, Arc<PendingRequest>>>>,
+    ready: Arc<(Mutex<Option<Result<(), String>>>, Condvar)>,
+    next_id: Arc<AtomicU64>,
+    exited: Arc<AtomicBool>,
+    cancelled: Arc<Mutex<HashSet<String>>>,
+}
+
+impl Default for IpcBridge {
+    fn default() -> Self {
+        Self {
+            stdin: Arc::new(Mutex::new(None)),
+            pending: Arc::new(Mutex::new(HashMap::new())),
+            ready: Arc::new((Mutex::new(None), Condvar::new())),
+            next_id: Arc::new(AtomicU64::new(0)),
+            exited: Arc::new(AtomicBool::new(true)),
+            cancelled: Arc::new(Mutex::new(HashSet::new())),
+        }
+    }
+}
+
+struct PendingRequest {
+    slot: Mutex<Option<IpcCompletion>>,
+    cv: Condvar,
+}
+
+#[derive(Clone)]
+enum IpcCompletion {
+    Result(IpcResponse),
+    Error(IpcErrorPayload),
+}
+
 struct BackendState {
     lifecycle: Arc<Mutex<()>>,
     child: Option<Child>,
@@ -121,6 +103,7 @@ struct BackendState {
     last_health_error: Option<String>,
     last_exit_code: Option<i32>,
     start_in_progress: bool,
+    ipc: IpcBridge,
     #[cfg(target_os = "windows")]
     job: RawHandle,
 }
@@ -267,30 +250,226 @@ fn read_pipe_lines<R: Read + Send + 'static>(
 }
 
 // ---------------------------------------------------------------------------
-// Port & health helpers
+// Desktop IPC bridge
 // ---------------------------------------------------------------------------
 
-fn is_port_listening(port: u16) -> bool {
-    let addr = SocketAddr::from(([127, 0, 0, 1], port));
-    TcpStream::connect_timeout(&addr, Duration::from_millis(250)).is_ok()
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+struct IpcErrorPayload {
+    code: String,
+    message: String,
 }
 
-fn health_request_error(is_timeout: bool, detail: &str) -> String {
-    if is_timeout {
-        format!("health request timed out: {}", detail)
-    } else {
-        format!("health request failed: {}", detail)
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+struct IpcResponse {
+    status: u16,
+    #[serde(default)]
+    content_type: String,
+    #[serde(default)]
+    body: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    encoding: Option<String>,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct IpcRequest {
+    method: String,
+    path: String,
+    #[serde(default)]
+    query: Option<BTreeMap<String, String>>,
+    #[serde(default)]
+    json: Option<serde_json::Value>,
+    #[serde(default)]
+    form: Option<IpcForm>,
+    #[serde(default)]
+    timeout_ms: Option<u64>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct IpcForm {
+    #[serde(default)]
+    fields: BTreeMap<String, String>,
+    #[serde(default)]
+    file: Option<IpcFile>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct IpcFile {
+    name: String,
+    #[serde(default)]
+    content_type: Option<String>,
+    base64: String,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct CallFrame<'a> {
+    op: &'static str,
+    id: &'a str,
+    method: &'a str,
+    path: &'a str,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    query: Option<&'a BTreeMap<String, String>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    json: Option<&'a serde_json::Value>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    form: Option<&'a IpcForm>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    timeout_ms: Option<u64>,
+}
+
+#[derive(Debug)]
+enum WorkerMessage {
+    Ready { protocol: u32, pid: Option<u32> },
+    Result { id: String, response: IpcResponse },
+    Error { id: String, error: IpcErrorPayload },
+}
+
+fn ipc_error(code: &str, message: impl Into<String>) -> IpcErrorPayload {
+    IpcErrorPayload {
+        code: code.to_string(),
+        message: message.into(),
     }
 }
 
-fn validate_backend_health_response(
-    status: reqwest::StatusCode,
-    body_text: &str,
-) -> Result<bool, String> {
-    if !status.is_success() {
+fn validate_ipc_path(path: &str) -> Result<(), IpcErrorPayload> {
+    if path.starts_with("/api/") {
+        Ok(())
+    } else {
+        Err(ipc_error("IPC_INVALID_PATH", "path must start with /api/"))
+    }
+}
+
+fn effective_timeout(method: &str, path: &str, override_ms: Option<u64>) -> Duration {
+    match override_ms {
+        Some(ms) => Duration::from_millis(ms.max(1)),
+        None if method.eq_ignore_ascii_case("POST") && path == IPC_UPLOAD_PATH => {
+            IPC_UPLOAD_TIMEOUT
+        }
+        None => IPC_DEFAULT_TIMEOUT,
+    }
+}
+
+fn encode_frame<T: Serialize>(value: &T) -> Result<Vec<u8>, String> {
+    let mut bytes = serde_json::to_vec(value).map_err(|err| err.to_string())?;
+    bytes.push(b'\n');
+    Ok(bytes)
+}
+
+fn parse_worker_line(line: &str) -> Result<WorkerMessage, String> {
+    let value: serde_json::Value =
+        serde_json::from_str(line).map_err(|err| format!("invalid JSON frame: {}", err))?;
+    let op = value
+        .get("op")
+        .and_then(serde_json::Value::as_str)
+        .ok_or_else(|| "frame is missing string field 'op'".to_string())?;
+    match op {
+        "ready" => {
+            let protocol = value
+                .get("protocol")
+                .and_then(serde_json::Value::as_u64)
+                .ok_or_else(|| "ready frame is missing numeric field 'protocol'".to_string())?;
+            let pid = value
+                .get("pid")
+                .and_then(serde_json::Value::as_u64)
+                .map(|pid| pid as u32);
+            Ok(WorkerMessage::Ready {
+                protocol: protocol as u32,
+                pid,
+            })
+        }
+        "result" => {
+            let id = value
+                .get("id")
+                .and_then(serde_json::Value::as_str)
+                .ok_or_else(|| "result frame is missing string field 'id'".to_string())?
+                .to_string();
+            let status = value
+                .get("status")
+                .and_then(serde_json::Value::as_u64)
+                .ok_or_else(|| "result frame is missing numeric field 'status'".to_string())?;
+            let status = u16::try_from(status)
+                .map_err(|_| "result frame status is out of range".to_string())?;
+            let content_type = value
+                .get("contentType")
+                .and_then(serde_json::Value::as_str)
+                .unwrap_or("")
+                .to_string();
+            let body = value
+                .get("body")
+                .and_then(serde_json::Value::as_str)
+                .unwrap_or("")
+                .to_string();
+            let encoding = value
+                .get("encoding")
+                .and_then(serde_json::Value::as_str)
+                .map(str::to_string);
+            Ok(WorkerMessage::Result {
+                id,
+                response: IpcResponse {
+                    status,
+                    content_type,
+                    body,
+                    encoding,
+                },
+            })
+        }
+        "error" => {
+            let id = value
+                .get("id")
+                .and_then(serde_json::Value::as_str)
+                .ok_or_else(|| "error frame is missing string field 'id'".to_string())?
+                .to_string();
+            let error = value
+                .get("error")
+                .ok_or_else(|| "error frame is missing 'error'".to_string())?;
+            let code = error
+                .get("code")
+                .and_then(serde_json::Value::as_str)
+                .ok_or_else(|| "error frame is missing string field 'code'".to_string())?;
+            let message = error
+                .get("message")
+                .and_then(serde_json::Value::as_str)
+                .unwrap_or("")
+                .to_string();
+            Ok(WorkerMessage::Error {
+                id,
+                error: IpcErrorPayload {
+                    code: code.to_string(),
+                    message,
+                },
+            })
+        }
+        other => Err(format!("unknown worker frame op '{}'", other)),
+    }
+}
+
+fn base64_decoded_len(input: &str) -> Option<usize> {
+    if input.is_empty() {
+        return Some(0);
+    }
+    if input.len() % 4 != 0 {
+        return None;
+    }
+    let padding = input
+        .bytes()
+        .rev()
+        .take_while(|byte| *byte == b'=')
+        .count();
+    if padding > 2 {
+        return None;
+    }
+    Some(input.len() / 4 * 3 - padding)
+}
+
+fn validate_health_payload(status: u16, body_text: &str) -> Result<bool, String> {
+    if !(200..300).contains(&status) {
         return Err(format!("health endpoint returned HTTP {}", status));
     }
-
     let body: serde_json::Value = serde_json::from_str(body_text)
         .map_err(|err| format!("health endpoint returned invalid JSON: {}", err))?;
     let identity_status = body
@@ -301,7 +480,6 @@ fn validate_backend_health_response(
         .get("service")
         .and_then(serde_json::Value::as_str)
         .ok_or_else(|| "health JSON is missing string field 'service'".to_string())?;
-
     if identity_status != "ok" {
         return Err(format!(
             "health endpoint reported status '{}' instead of 'ok'",
@@ -314,33 +492,299 @@ fn validate_backend_health_response(
             service
         ));
     }
-
-    // Version is informational: no validated cross-version compatibility
-    // policy exists, so it does not override an explicit service identity.
     Ok(true)
 }
 
-fn probe_backend_health_url(url: &str) -> Result<bool, String> {
-    let client = reqwest::blocking::Client::builder()
-        .connect_timeout(Duration::from_millis(HEALTH_CHECK_TIMEOUT_MS))
-        .timeout(Duration::from_millis(HEALTH_CHECK_TIMEOUT_MS))
-        .build()
-        .map_err(|err| err.to_string())?;
-    let response = client
-        .get(url)
-        .send()
-        .map_err(|err| health_request_error(err.is_timeout(), &err.to_string()))?;
-    let status = response.status();
-    let body_text = response
-        .text()
-        .map_err(|err| health_request_error(err.is_timeout(), &err.to_string()))?;
-    validate_backend_health_response(status, &body_text)
+fn ipc_bridge(state: &SharedBackendState) -> IpcBridge {
+    state.lock().unwrap().ipc.clone()
 }
 
-fn probe_backend_health(port: u16) -> Result<bool, String> {
-    let url = format!("http://127.0.0.1:{}/health", port);
-    probe_backend_health_url(&url)
+fn complete_pending(bridge: &IpcBridge, id: &str, completion: IpcCompletion) -> bool {
+    let pending = bridge.pending.lock().unwrap().get(id).cloned();
+    let Some(pending) = pending else {
+        return false;
+    };
+    let mut slot = pending.slot.lock().unwrap();
+    if slot.is_none() {
+        *slot = Some(completion);
+    }
+    drop(slot);
+    pending.cv.notify_all();
+    true
 }
+
+fn cancel_pending(bridge: &IpcBridge, id: &str, code: &str, message: &str) -> bool {
+    let pending = bridge.pending.lock().unwrap().remove(id);
+    let Some(pending) = pending else {
+        return false;
+    };
+    let mut slot = pending.slot.lock().unwrap();
+    if slot.is_none() {
+        *slot = Some(IpcCompletion::Error(ipc_error(code, message)));
+    }
+    drop(slot);
+    pending.cv.notify_all();
+    true
+}
+
+fn fail_all_pending(bridge: &IpcBridge, code: &str, message: &str) {
+    let pending: Vec<Arc<PendingRequest>> = bridge
+        .pending
+        .lock()
+        .unwrap()
+        .drain()
+        .map(|(_, pending)| pending)
+        .collect();
+    for pending in pending {
+        let mut slot = pending.slot.lock().unwrap();
+        if slot.is_none() {
+            *slot = Some(IpcCompletion::Error(ipc_error(code, message)));
+        }
+        drop(slot);
+        pending.cv.notify_all();
+    }
+    bridge.exited.store(true, Ordering::Release);
+    *bridge.stdin.lock().unwrap() = None;
+    let (lock, cv) = &*bridge.ready;
+    let mut ready = lock.lock().unwrap();
+    if ready.is_none() {
+        *ready = Some(Err(message.to_string()));
+    }
+    drop(ready);
+    cv.notify_all();
+}
+
+fn write_frame(bridge: &IpcBridge, bytes: &[u8]) -> Result<(), IpcErrorPayload> {
+    let mut stdin = bridge.stdin.lock().unwrap();
+    let Some(stdin) = stdin.as_mut() else {
+        return Err(ipc_error("BACKEND_EXITED", "backend worker is not running"));
+    };
+    stdin
+        .write_all(bytes)
+        .and_then(|_| stdin.flush())
+        .map_err(|err| {
+            ipc_error(
+                "BACKEND_EXITED",
+                format!("failed to write to backend worker: {}", err),
+            )
+        })
+}
+
+fn send_worker_frame<T: Serialize>(bridge: &IpcBridge, value: &T) -> Result<(), IpcErrorPayload> {
+    let bytes = encode_frame(value).map_err(|err| ipc_error("IPC_INTERNAL", err))?;
+    // Refuse locally instead of letting the worker abort with exit code 3.
+    if bytes.len() > IPC_MAX_FRAME_BYTES {
+        return Err(ipc_error("IPC_TOO_LARGE", "request frame exceeds 32 MiB"));
+    }
+    write_frame(bridge, &bytes)
+}
+
+fn handle_worker_message(state: &SharedBackendState, bridge: &IpcBridge, line: &str) {
+    match parse_worker_line(line) {
+        Ok(WorkerMessage::Ready { protocol, pid }) => {
+            push_log(
+                state,
+                format!("[backend:ipc] ready protocol={} pid={:?}", protocol, pid),
+            );
+            let (lock, cv) = &*bridge.ready;
+            let mut ready = lock.lock().unwrap();
+            if ready.is_none() {
+                *ready = Some(if protocol == IPC_PROTOCOL_VERSION {
+                    Ok(())
+                } else {
+                    Err(format!("unsupported IPC protocol {}", protocol))
+                });
+            }
+            drop(ready);
+            cv.notify_all();
+        }
+        Ok(WorkerMessage::Result { id, response }) => {
+            complete_pending(bridge, &id, IpcCompletion::Result(response));
+        }
+        Ok(WorkerMessage::Error { id, error }) => {
+            complete_pending(bridge, &id, IpcCompletion::Error(error));
+        }
+        Err(err) => push_log(state, format!("[backend:ipc] invalid frame: {}", err)),
+    }
+}
+
+fn read_worker_stdout(pipe: ChildStdout, state: SharedBackendState) {
+    std::thread::spawn(move || {
+        let bridge = ipc_bridge(&state);
+        let reader = BufReader::new(pipe);
+        for line in reader.lines() {
+            match line {
+                Ok(line) => handle_worker_message(&state, &bridge, line.trim_end_matches('\r')),
+                Err(err) => {
+                    push_log(
+                        &state,
+                        format!("[backend:ipc] failed to read frame: {}", err),
+                    );
+                    break;
+                }
+            }
+        }
+        fail_all_pending(&bridge, "BACKEND_EXITED", "backend worker exited");
+    });
+}
+
+fn wait_for_ready(bridge: &IpcBridge, timeout: Duration) -> Result<(), String> {
+    let (lock, cv) = &*bridge.ready;
+    let deadline = Instant::now() + timeout;
+    let mut ready = lock.lock().unwrap();
+    loop {
+        if let Some(result) = ready.as_ref() {
+            return result.clone();
+        }
+        let now = Instant::now();
+        if now >= deadline {
+            return Err(format!(
+                "backend worker did not report ready within {} s",
+                timeout.as_secs()
+            ));
+        }
+        let (next, _) = cv.wait_timeout(ready, deadline - now).unwrap();
+        ready = next;
+    }
+}
+
+fn check_upload_limits(request: &IpcRequest) -> Result<(), IpcErrorPayload> {
+    if request.json.is_some() && request.form.is_some() {
+        return Err(ipc_error(
+            "IPC_INTERNAL",
+            "json and form are mutually exclusive",
+        ));
+    }
+    if let Some(file) = request.form.as_ref().and_then(|form| form.file.as_ref()) {
+        let decoded = base64_decoded_len(&file.base64).ok_or_else(|| {
+            ipc_error("IPC_INTERNAL", "form.file.base64 has an invalid length")
+        })?;
+        if decoded > IPC_MAX_UPLOAD_BYTES {
+            return Err(ipc_error("IPC_TOO_LARGE", "decoded upload exceeds 24 MiB"));
+        }
+    }
+    Ok(())
+}
+
+fn ipc_call(
+    state: &SharedBackendState,
+    id: String,
+    request: IpcRequest,
+    allow_health: bool,
+) -> Result<IpcResponse, IpcErrorPayload> {
+    if !allow_health {
+        validate_ipc_path(&request.path)?;
+    }
+    check_upload_limits(&request)?;
+    let bridge = ipc_bridge(state);
+    if bridge.exited.load(Ordering::Acquire) {
+        return Err(ipc_error("BACKEND_EXITED", "backend worker is not running"));
+    }
+    // A cancel may arrive before the command thread registers this id.
+    if bridge.cancelled.lock().unwrap().remove(&id) {
+        return Err(ipc_error("IPC_CANCELLED", "request cancelled"));
+    }
+    let pending = Arc::new(PendingRequest {
+        slot: Mutex::new(None),
+        cv: Condvar::new(),
+    });
+    {
+        let mut map = bridge.pending.lock().unwrap();
+        if map.contains_key(&id) {
+            return Err(ipc_error("IPC_INTERNAL", "duplicate request id"));
+        }
+        map.insert(id.clone(), Arc::clone(&pending));
+    }
+    let timeout = effective_timeout(&request.method, &request.path, request.timeout_ms);
+    let frame = CallFrame {
+        op: "call",
+        id: &id,
+        method: &request.method,
+        path: &request.path,
+        query: request.query.as_ref(),
+        json: request.json.as_ref(),
+        form: request.form.as_ref(),
+        timeout_ms: request.timeout_ms,
+    };
+    if let Err(err) = send_worker_frame(&bridge, &frame) {
+        bridge.pending.lock().unwrap().remove(&id);
+        return Err(err);
+    }
+
+    let deadline = Instant::now() + timeout;
+    let mut slot = pending.slot.lock().unwrap();
+    loop {
+        if let Some(completion) = slot.clone() {
+            drop(slot);
+            bridge.pending.lock().unwrap().remove(&id);
+            return match completion {
+                IpcCompletion::Result(response) => Ok(response),
+                IpcCompletion::Error(error) => Err(error),
+            };
+        }
+        let now = Instant::now();
+        if now >= deadline {
+            drop(slot);
+            let _ = send_worker_frame(&bridge, &serde_json::json!({"op": "cancel", "id": id}));
+            if bridge.pending.lock().unwrap().remove(&id).is_none() {
+                // A concurrent ipc_cancel owns this id now.
+                let slot = pending.slot.lock().unwrap();
+                if let Some(completion) = slot.clone() {
+                    return match completion {
+                        IpcCompletion::Result(response) => Ok(response),
+                        IpcCompletion::Error(error) => Err(error),
+                    };
+                }
+            }
+            return Err(ipc_error(
+                "IPC_TIMEOUT",
+                format!("request timed out after {} ms", timeout.as_millis()),
+            ));
+        }
+        let (next, _) = pending.cv.wait_timeout(slot, deadline - now).unwrap();
+        slot = next;
+    }
+}
+
+fn ipc_cancel_internal(state: &SharedBackendState, id: &str) {
+    let bridge = ipc_bridge(state);
+    if cancel_pending(&bridge, id, "IPC_CANCELLED", "request cancelled") {
+        let _ = send_worker_frame(&bridge, &serde_json::json!({"op": "cancel", "id": id}));
+        return;
+    }
+    // Remember a cancel that beat the ipc_send command to the bridge.
+    let mut cancelled = bridge.cancelled.lock().unwrap();
+    if cancelled.len() >= 256 {
+        cancelled.clear();
+    }
+    cancelled.insert(id.to_string());
+}
+
+fn check_backend_health_internal(state: &SharedBackendState) -> bool {
+    let bridge = ipc_bridge(state);
+    if bridge.exited.load(Ordering::Acquire) {
+        return false;
+    }
+    let id = format!(
+        "health-{}",
+        bridge.next_id.fetch_add(1, Ordering::Relaxed) + 1
+    );
+    let request = IpcRequest {
+        method: "GET".to_string(),
+        path: "/health".to_string(),
+        query: None,
+        json: None,
+        form: None,
+        timeout_ms: Some(1500),
+    };
+    matches!(
+        ipc_call(state, id, request, true),
+        Ok(response) if validate_health_payload(response.status, &response.body).is_ok()
+    )
+}
+
+
+
 
 // ---------------------------------------------------------------------------
 // Windows Job Object (kill children on parent exit)
@@ -491,6 +935,7 @@ fn spawn_owned_process(state: &SharedBackendState, cmd: &mut Command) -> Result<
         cmd.creation_flags(CREATE_NO_WINDOW | CREATE_SUSPENDED);
     }
     cmd.stdin(Stdio::piped());
+    #[cfg_attr(not(target_os = "windows"), allow(unused_mut))]
     let mut child = cmd.spawn().map_err(|err| err.to_string())?;
     #[cfg(target_os = "windows")]
     if let Err(err) = assign_child_to_job(state, &child, backend_job_handle(state))
@@ -502,12 +947,21 @@ fn spawn_owned_process(state: &SharedBackendState, cmd: &mut Command) -> Result<
     }
     #[cfg(not(target_os = "windows"))]
     let _ = state;
-    if let Err(err) = child.stdin.as_mut().unwrap().write_all(b"start\n") {
-        drop(child.stdin.take());
-        let _ = child.wait();
-        return Err(format!("Failed to release backend startup gate: {}", err));
-    }
     Ok(child)
+}
+
+#[cfg(unix)]
+fn kill_process_group(process_group: u32) {
+    // spawn_owned_process makes the child its own group leader, so the group
+    // id equals its pid. Killing the group replaces the removed supervisor's
+    // cleanup and also reaps any helpers the worker may have spawned.
+    extern "C" {
+        fn killpg(pgrp: i32, sig: i32) -> i32;
+    }
+    const SIGKILL: i32 = 9;
+    unsafe {
+        killpg(process_group as i32, SIGKILL);
+    }
 }
 
 fn terminate_owned_backend(locked: &mut BackendState) -> Result<bool, String> {
@@ -523,9 +977,10 @@ fn terminate_owned_backend(locked: &mut BackendState) -> Result<bool, String> {
         }
     }
     if let Some(child) = locked.child.as_mut() {
-        // Unix EOF asks the still-live group leader to kill its own group.
-        // Windows termination above kills all job descendants, even if the
-        // supervisor/backend has already exited.
+        // Unix kills the worker's process group; Windows termination above
+        // kills all job descendants, even if the worker has already exited.
+        #[cfg(unix)]
+        kill_process_group(child.id());
         drop(child.stdin.take());
         child.wait().map_err(|err| err.to_string())?;
         locked.child = None;
@@ -539,55 +994,10 @@ fn terminate_owned_backend(locked: &mut BackendState) -> Result<bool, String> {
 // Backend lifecycle
 // ---------------------------------------------------------------------------
 
-fn backend_exit_outcome(
-    child: &mut Child,
-    status: std::process::ExitStatus,
-) -> (Option<i32>, Option<String>) {
-    #[cfg(unix)]
-    {
-        #[derive(serde::Deserialize)]
-        struct Outcome {
-            code: Option<i32>,
-            error: Option<String>,
-        }
-
-        let mut read_outcome = || -> Result<Outcome, String> {
-            let pipe = child
-                .stdout
-                .take()
-                .ok_or("missing supervisor outcome pipe")?;
-            let mut bytes = Vec::new();
-            // Only the exited supervisor owned this pipe's write end. Its
-            // record is already available; no log-reader thread or state lock
-            // handoff can race status publication or block pipe EOF.
-            pipe.take(4097)
-                .read_to_end(&mut bytes)
-                .map_err(|err| err.to_string())?;
-            if bytes.len() > 4096 {
-                return Err("oversized supervisor outcome".into());
-            }
-            let outcome: Outcome = serde_json::from_slice(&bytes).map_err(|err| err.to_string())?;
-            if outcome.code.is_none() && outcome.error.as_deref().unwrap_or("").is_empty() {
-                return Err("empty supervisor outcome".into());
-            }
-            Ok(outcome)
-        };
-        match read_outcome() {
-            Ok(outcome) => (outcome.code, outcome.error),
-            Err(err) => (
-                None,
-                Some(format!(
-                    "Unix backend supervisor exited without a valid outcome ({}): {}",
-                    status, err
-                )),
-            ),
-        }
-    }
-    #[cfg(not(unix))]
-    {
-        let _ = child;
-        (status.code(), None)
-    }
+fn backend_exit_outcome(status: ExitStatus) -> (Option<i32>, Option<String>) {
+    // The worker is a direct child; its stdout is the protocol pipe, so exit
+    // diagnostics come from the process status and the stderr log ring.
+    (status.code(), None)
 }
 
 fn sync_child_state(state: &SharedBackendState) {
@@ -599,7 +1009,8 @@ fn sync_child_state(state: &SharedBackendState) {
 
     match result {
         Ok(Some(status)) => {
-            let (code, error) = backend_exit_outcome(locked.child.as_mut().unwrap(), status);
+            let (code, error) = backend_exit_outcome(status);
+            fail_all_pending(&locked.ipc, "BACKEND_EXITED", "backend worker exited");
             push_log_locked(
                 &mut locked,
                 format!("[backend] Process exited with code {:?}", code),
@@ -654,31 +1065,19 @@ fn clear_last_error(locked: &mut BackendState) {
 }
 
 fn derive_backend_status(
-    port: u16,
     has_child: bool,
-    port_in_use: bool,
     last_exit_code: Option<i32>,
     last_error: Option<String>,
 ) -> (&'static str, Option<String>) {
     if has_child {
         return (
             "starting",
-            Some(format!(
-                "Desktop 已启动后端进程，等待 http://127.0.0.1:{}/health 就绪",
-                port
-            )),
+            Some("Desktop 已启动本地后端进程，等待 IPC ready".to_string()),
         );
     }
 
     if let Some(message) = last_error {
         return ("error", Some(message));
-    }
-
-    if port_in_use {
-        return (
-            "error",
-            Some(format!("端口 {} 被其他进程占用或服务异常", port)),
-        );
     }
 
     if let Some(code) = last_exit_code {
@@ -688,13 +1087,10 @@ fn derive_backend_status(
         );
     }
 
-    (
-        "stopped",
-        Some(format!("后端未运行，目标地址 127.0.0.1:{}", port)),
-    )
+    ("stopped", Some("后端未运行（Desktop IPC）".to_string()))
 }
 
-fn spawn_backend(state: &SharedBackendState, port: u16) -> Result<Child, String> {
+fn spawn_backend(state: &SharedBackendState) -> Result<Child, String> {
     let backend_dir = resolve_backend_dir().ok_or_else(|| {
         let message = "Backend dir not found. Set ZHIFAN_REPO_ROOT to the zhifan repository root."
             .to_string();
@@ -720,42 +1116,18 @@ fn spawn_backend(state: &SharedBackendState, port: u16) -> Result<Child, String>
         set_last_error(state, message)
     })?;
 
-    let command_for_log = format!(
-        "{} -m uvicorn app.main:app --host 127.0.0.1 --port {}",
-        python_exe.display(),
-        port
-    );
+    let command_for_log = format!("{} -u -m app.ipc_worker", python_exe.display());
     let cwd_for_log = backend_dir.display().to_string();
 
     let mut cmd = Command::new(&python_exe);
-    cmd.args(["-u", "-c", BACKEND_SUPERVISOR])
-        .arg(&python_exe)
-        .args([
-            "-m",
-            "uvicorn",
-            "app.main:app",
-            "--app-dir",
-            backend_dir.to_string_lossy().as_ref(),
-            "--host",
-            "127.0.0.1",
-            "--port",
-            &port.to_string(),
-        ])
+    cmd.args(["-u", "-m", "app.ipc_worker"])
         .env("ZHIFAN_DESKTOP_MODE", "1")
         .current_dir(&backend_dir)
         .stdout(Stdio::piped())
         .stderr(Stdio::piped());
 
     match spawn_owned_process(state, &mut cmd) {
-        Ok(mut child) => {
-            #[cfg(not(unix))]
-            if let Some(stdout) = child.stdout.take() {
-                read_pipe_lines(stdout, "stdout", Arc::clone(state));
-            }
-            if let Some(stderr) = child.stderr.take() {
-                read_pipe_lines(stderr, "stderr", Arc::clone(state));
-            }
-
+        Ok(child) => {
             let mut locked = state.lock().unwrap();
             locked.last_command = Some(command_for_log.clone());
             locked.last_cwd = Some(cwd_for_log.clone());
@@ -777,6 +1149,60 @@ fn spawn_backend(state: &SharedBackendState, port: u16) -> Result<Child, String>
     }
 }
 
+fn request_shutdown(bridge: &IpcBridge) {
+    let _ = send_worker_frame(bridge, &serde_json::json!({"op": "shutdown"}));
+    // Closing stdin also releases a worker blocked in readline.
+    *bridge.stdin.lock().unwrap() = None;
+}
+
+fn wait_for_child_exit(state: &SharedBackendState, timeout: Duration) -> Result<bool, String> {
+    let deadline = Instant::now() + timeout;
+    loop {
+        let status = {
+            let mut locked = state.lock().map_err(|err| err.to_string())?;
+            match locked.child.as_mut() {
+                Some(child) => child.try_wait().map_err(|err| err.to_string())?,
+                None => return Ok(false),
+            }
+        };
+        match status {
+            Some(_) => return Ok(true),
+            None if Instant::now() >= deadline => return Ok(false),
+            None => std::thread::sleep(Duration::from_millis(50)),
+        }
+    }
+}
+
+fn force_kill_child(state: &SharedBackendState) -> Result<(), String> {
+    #[cfg(target_os = "windows")]
+    {
+        let mut locked = state.lock().map_err(|err| err.to_string())?;
+        if !locked.job.0.is_null() {
+            unsafe {
+                winapi::um::jobapi2::TerminateJobObject(locked.job.0, 1);
+            }
+        }
+    }
+    #[cfg(not(target_os = "windows"))]
+    {
+        let mut locked = state.lock().map_err(|err| err.to_string())?;
+        if let Some(child) = locked.child.as_mut() {
+            let _ = child.kill();
+        }
+    }
+    Ok(())
+}
+
+fn shutdown_and_terminate(state: &SharedBackendState) -> Result<bool, String> {
+    let bridge = ipc_bridge(state);
+    request_shutdown(&bridge);
+    if !wait_for_child_exit(state, IPC_STOP_TIMEOUT)? {
+        force_kill_child(state)?;
+    }
+    let mut locked = state.lock().map_err(|err| err.to_string())?;
+    terminate_owned_backend(&mut locked)
+}
+
 fn start_backend_internal(state: &SharedBackendState) -> Result<String, String> {
     let lifecycle = state
         .lock()
@@ -784,101 +1210,73 @@ fn start_backend_internal(state: &SharedBackendState) -> Result<String, String> 
         .lifecycle
         .clone();
     let _operation = lifecycle.lock().map_err(|err| err.to_string())?;
-    start_backend_internal_with(
-        state,
-        probe_backend_health,
-        is_port_listening,
-        |state, port| {
-            let child = spawn_backend(state, port)?;
-            let child_id = child.id();
-            let mut locked = state.lock().map_err(|err| err.to_string())?;
-            locked.child = Some(child);
-            Ok(child_id)
-        },
-    )
-}
-
-fn start_backend_internal_with<P, L, S>(
-    state: &SharedBackendState,
-    probe: P,
-    port_is_listening: L,
-    spawn: S,
-) -> Result<String, String>
-where
-    P: FnOnce(u16) -> Result<bool, String>,
-    L: FnOnce(u16) -> bool,
-    S: FnOnce(&SharedBackendState, u16) -> Result<u32, String>,
-{
     sync_child_state(state);
 
-    let port = {
+    let bridge = {
         let mut locked = state.lock().map_err(|err| err.to_string())?;
         if locked.child.is_some() {
-            return Ok(format!("Backend already running on port {}", locked.port));
+            return Ok("Backend already running".to_string());
         }
         if locked.start_in_progress {
-            return Ok(format!("Backend starting on port {}", locked.port));
+            return Ok("Backend starting".to_string());
         }
         locked.start_in_progress = true;
+        locked.last_exit_code = None;
+        locked.last_health_error = None;
         clear_last_error(&mut locked);
-        locked.port
+        locked.ipc.clone()
     };
 
-    let run_start = || -> Result<String, String> {
-        match probe(port) {
-            Ok(true) => {
-                push_log(
-                    state,
-                    format!("[backend] Healthy backend already running on port {}", port),
-                );
-                return Ok(format!("Backend already running on port {}", port));
-            }
-            Ok(false) => {
-                if port_is_listening(port) {
-                    let message = format!("端口 {} 被其他进程占用或服务异常", port);
-                    {
-                        let mut locked = state.lock().unwrap();
-                        locked.last_error = Some(message.clone());
-                        locked.last_health_error = Some(format!(
-                            "http://127.0.0.1:{}/health returned non-success status",
-                            port
-                        ));
-                    }
-                    push_log(state, format!("[backend] {}", message));
-                    return Err(message);
-                }
-            }
-            Err(err) => {
-                if port_is_listening(port) {
-                    let message = format!("端口 {} 被其他进程占用或服务异常", port);
-                    {
-                        let mut locked = state.lock().unwrap();
-                        locked.last_error = Some(message.clone());
-                        locked.last_health_error = Some(err.clone());
-                    }
-                    push_log(state, format!("[backend] {}: {}", message, err));
-                    return Err(message);
-                }
-            }
+    *bridge.stdin.lock().unwrap() = None;
+    bridge.pending.lock().unwrap().clear();
+    bridge.cancelled.lock().unwrap().clear();
+    bridge.exited.store(false, Ordering::Release);
+    *bridge.ready.0.lock().unwrap() = None;
+
+    let result = (|| -> Result<(), String> {
+        let mut child = spawn_backend(state)?;
+        let child_id = child.id();
+        let stdin = child.stdin.take();
+        let stdout = child.stdout.take();
+        let stderr = child.stderr.take();
+        *bridge.stdin.lock().unwrap() = stdin;
+        {
+            let mut locked = state.lock().map_err(|err| err.to_string())?;
+            locked.child = Some(child);
+            push_log_locked(&mut locked, "[backend] Worker spawned (IPC)");
         }
-
-        let child_id = spawn(state, port)?;
-        let mut locked = state.lock().map_err(|err| err.to_string())?;
-        clear_last_error(&mut locked);
-        push_log_locked(
-            &mut locked,
-            format!("[backend] Process spawned on port {}", port),
-        );
-        drop(locked);
+        if let Some(stdout) = stdout {
+            read_worker_stdout(stdout, Arc::clone(state));
+        }
+        if let Some(stderr) = stderr {
+            read_pipe_lines(stderr, "stderr", Arc::clone(state));
+        }
         watch_backend_exit(state, child_id);
-        Ok(format!("Backend starting on port {}", port))
-    };
+        wait_for_ready(&bridge, IPC_READY_TIMEOUT)
+    })();
 
-    let res = run_start();
     if let Ok(mut locked) = state.lock() {
         locked.start_in_progress = false;
     }
-    res
+
+    match result {
+        Ok(()) => {
+            push_log(state, "[backend] Worker ready (IPC)");
+            Ok("Backend started".to_string())
+        }
+        Err(err) => {
+            let message = format!("BACKEND_START_FAILED: Backend failed to start: {}", err);
+            push_log(state, format!("[backend] ERROR: {}", message));
+            if let Err(cleanup_err) = shutdown_and_terminate(state) {
+                push_log(
+                    state,
+                    format!("[backend] Failed to clean up start failure: {}", cleanup_err),
+                );
+            }
+            bridge.exited.store(true, Ordering::Release);
+            Err(set_last_error(state, message))
+        }
+    }
 }
 
 fn stop_backend_internal(state: &SharedBackendState) -> Result<String, String> {
@@ -888,31 +1286,23 @@ fn stop_backend_internal(state: &SharedBackendState) -> Result<String, String> {
         .lifecycle
         .clone();
     let _operation = lifecycle.lock().map_err(|err| err.to_string())?;
-    let (port, stopped) = {
-        let mut locked = state.lock().map_err(|err| err.to_string())?;
-        let stopped = terminate_owned_backend(&mut locked)?;
-        if stopped {
-            locked.last_exit_code = None;
-            clear_last_error(&mut locked);
-        }
-        (locked.port, stopped)
-    };
-
-    if stopped {
-        push_log(
-            state,
-            format!("[backend] Desktop child on port {} stopped", port),
-        );
-        return Ok("Backend stopped".to_string());
+    let had_child = state
+        .lock()
+        .map_err(|err| err.to_string())?
+        .child
+        .is_some();
+    if !had_child {
+        return Ok("Backend already stopped".to_string());
     }
 
-    if is_port_listening(port) {
-        let message = format!(
-            "端口 {} 上存在非 Desktop 管理的进程，已保留，未执行强制结束",
-            port
-        );
-        push_log(state, format!("[backend] {}", message));
-        return Ok(message);
+    let stopped = shutdown_and_terminate(state)?;
+    if stopped {
+        let mut locked = state.lock().map_err(|err| err.to_string())?;
+        locked.last_exit_code = None;
+        locked.last_health_error = None;
+        clear_last_error(&mut locked);
+        push_log_locked(&mut locked, "[backend] Desktop IPC worker stopped");
+        return Ok("Backend stopped".to_string());
     }
 
     Ok("Backend already stopped".to_string())
@@ -921,18 +1311,21 @@ fn stop_backend_internal(state: &SharedBackendState) -> Result<String, String> {
 fn kill_backend(state: &SharedBackendState) {
     let lifecycle = state.lock().unwrap().lifecycle.clone();
     let _operation = lifecycle.lock().unwrap();
-    let mut locked = state.lock().unwrap();
-    match terminate_owned_backend(&mut locked) {
+    match shutdown_and_terminate(state) {
         Ok(stopped) => {
             if stopped {
+                let mut locked = state.lock().unwrap();
                 locked.last_exit_code = None;
+                locked.last_health_error = None;
                 clear_last_error(&mut locked);
             }
-            push_log_locked(&mut locked, "[cleanup] Desktop process tree stopped");
+            push_log(state, "[cleanup] Desktop process tree stopped");
         }
         Err(err) => {
-            push_log_locked(&mut locked, format!("[cleanup] {}", err));
-            locked.last_error = Some(err);
+            push_log(state, format!("[cleanup] {}", err));
+            if let Ok(mut locked) = state.lock() {
+                locked.last_error = Some(err);
+            }
         }
     }
 }
@@ -970,8 +1363,28 @@ fn stop_backend(state: tauri::State<'_, SharedBackendState>) -> Result<String, S
 }
 
 #[tauri::command]
-fn check_backend_health(port: u16) -> Result<bool, String> {
-    Ok(probe_backend_health(port).unwrap_or(false))
+fn check_backend_health(
+    state: tauri::State<'_, SharedBackendState>,
+    port: u16,
+) -> Result<bool, String> {
+    // The frontend still passes a port; IPC has no port to probe.
+    let _ = port;
+    Ok(check_backend_health_internal(state.inner()))
+}
+
+#[tauri::command]
+fn ipc_send(
+    state: tauri::State<'_, SharedBackendState>,
+    id: String,
+    request: IpcRequest,
+) -> Result<IpcResponse, IpcErrorPayload> {
+    ipc_call(state.inner(), id, request, false)
+}
+
+#[tauri::command]
+fn ipc_cancel(state: tauri::State<'_, SharedBackendState>, id: String) -> Result<(), String> {
+    ipc_cancel_internal(state.inner(), &id);
+    Ok(())
 }
 
 #[tauri::command]
@@ -993,19 +1406,12 @@ fn get_backend_status(
         )
     };
 
-    let port_in_use = is_port_listening(port);
-    let (healthy, last_health_error) = match probe_backend_health(port) {
-        Ok(true) => (true, None),
-        Ok(false) => (
-            false,
-            Some(format!(
-                "http://127.0.0.1:{}/health returned non-success status",
-                port
-            )),
-        ),
-        Err(err) => (false, Some(err)),
+    let healthy = has_child && check_backend_health_internal(state.inner());
+    let last_health_error = if has_child && !healthy {
+        Some("backend IPC health check failed".to_string())
+    } else {
+        None
     };
-
     {
         let mut locked = state.lock().map_err(|err| err.to_string())?;
         locked.last_health_error = last_health_error.clone();
@@ -1014,21 +1420,15 @@ fn get_backend_status(
     let (status, message) = if healthy {
         (
             "running",
-            if has_child {
-                Some(format!("Desktop 已启动本地后端，监听 127.0.0.1:{}", port))
-            } else {
-                Some(format!("端口 {} 上已有健康后端服务", port))
-            },
+            Some("Desktop 本地后端通过 IPC 运行".to_string()),
         )
     } else {
-        derive_backend_status(
-            port,
-            has_child,
-            port_in_use,
-            last_exit_code,
-            last_error.clone(),
-        )
+        derive_backend_status(has_child, last_exit_code, last_error.clone())
     };
+
+    // Kept for frontend field compatibility. No business port exists in IPC
+    // mode, so this only reports reachability through the worker.
+    let port_in_use = healthy;
 
     Ok(serde_json::json!({
         "running": healthy,
@@ -1068,6 +1468,7 @@ pub fn run() {
         last_health_error: None,
         last_exit_code: None,
         start_in_progress: false,
+        ipc: IpcBridge::default(),
         #[cfg(target_os = "windows")]
         job: RawHandle(std::ptr::null_mut()),
     }));
@@ -1203,7 +1604,9 @@ pub fn run() {
             start_backend,
             stop_backend,
             check_backend_health,
-            get_backend_status
+            get_backend_status,
+            ipc_send,
+            ipc_cancel
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");
@@ -1218,73 +1621,12 @@ pub fn run() {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::net::{TcpListener, TcpStream};
-    use std::sync::atomic::{AtomicBool, Ordering};
-    use std::thread::JoinHandle;
 
-    struct LoopbackHttpFixture {
-        port: u16,
-        shutdown: Arc<AtomicBool>,
-        worker: Option<JoinHandle<()>>,
-    }
-
-    impl LoopbackHttpFixture {
-        fn start(response: &'static [u8], response_delay: Duration) -> Self {
-            let listener = (3100..3200)
-                .find_map(|port| TcpListener::bind(("127.0.0.1", port)).ok())
-                .expect("could not bind a free loopback port in the assigned 31xx range");
-            let port = listener.local_addr().unwrap().port();
-            listener.set_nonblocking(true).unwrap();
-
-            let shutdown = Arc::new(AtomicBool::new(false));
-            let worker_shutdown = shutdown.clone();
-            let worker = std::thread::spawn(move || {
-                while !worker_shutdown.load(Ordering::Acquire) {
-                    match listener.accept() {
-                        Ok((mut stream, _)) => {
-                            let _ = stream.set_read_timeout(Some(Duration::from_millis(250)));
-                            let mut request = [0; 1024];
-                            let _ = stream.read(&mut request);
-                            if !response_delay.is_zero() {
-                                std::thread::sleep(response_delay);
-                            }
-                            let _ = stream.write_all(response);
-                        }
-                        Err(err) if err.kind() == std::io::ErrorKind::WouldBlock => {
-                            std::thread::sleep(Duration::from_millis(10));
-                        }
-                        Err(_) => break,
-                    }
-                }
-            });
-
-            Self {
-                port,
-                shutdown,
-                worker: Some(worker),
-            }
-        }
-    }
-
-    impl Drop for LoopbackHttpFixture {
-        fn drop(&mut self) {
-            self.shutdown.store(true, Ordering::Release);
-            // Wake a worker waiting in nonblocking accept so join is prompt.
-            let addr = SocketAddr::from(([127, 0, 0, 1], self.port));
-            let _ = TcpStream::connect_timeout(&addr, Duration::from_millis(100));
-            if let Some(worker) = self.worker.take() {
-                worker
-                    .join()
-                    .expect("loopback HTTP fixture worker panicked");
-            }
-        }
-    }
-
-    fn test_backend_state(port: u16) -> SharedBackendState {
+    fn test_state() -> SharedBackendState {
         Arc::new(Mutex::new(BackendState {
             lifecycle: Arc::new(Mutex::new(())),
             child: None,
-            port,
+            port: 8010,
             logs: VecDeque::new(),
             last_command: None,
             last_cwd: None,
@@ -1292,36 +1634,30 @@ mod tests {
             last_health_error: None,
             last_exit_code: None,
             start_in_progress: false,
+            ipc: IpcBridge::default(),
             #[cfg(target_os = "windows")]
             job: RawHandle(std::ptr::null_mut()),
         }))
     }
 
+    #[cfg(target_os = "windows")]
     fn lifecycle_test_state() -> SharedBackendState {
-        let state = Arc::new(Mutex::new(BackendState {
-            lifecycle: Arc::new(Mutex::new(())),
-            child: None,
-            port: 0, // No test service or listening port is needed.
-            logs: VecDeque::new(),
-            last_command: None,
-            last_cwd: None,
-            last_error: None,
-            last_health_error: None,
-            last_exit_code: None,
-            start_in_progress: false,
-            #[cfg(target_os = "windows")]
-            job: RawHandle(std::ptr::null_mut()),
-        }));
-        #[cfg(target_os = "windows")]
-        {
-            let job = create_kill_on_close_job(&state);
-            assert!(!job.is_null(), "test Job Object must be available");
-            state.lock().unwrap().job = RawHandle(job);
-        }
+        let state = test_state();
+        let job = create_kill_on_close_job(&state);
+        assert!(!job.is_null(), "test Job Object must be available");
+        state.lock().unwrap().job = RawHandle(job);
         state
     }
 
+    #[cfg(not(target_os = "windows"))]
+    fn lifecycle_test_state() -> SharedBackendState {
+        test_state()
+    }
+
     fn test_python() -> PathBuf {
+        if let Some(path) = std::env::var_os("ZHIFAN_TEST_PYTHON") {
+            return PathBuf::from(path);
+        }
         let backend = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../backend");
         #[cfg(target_os = "windows")]
         let python = backend.join(".venv/Scripts/python.exe");
@@ -1331,641 +1667,27 @@ mod tests {
         python
     }
 
-    fn owned_grandchild_fixture(
-        state: &SharedBackendState,
-        crash_backend: bool,
-    ) -> std::sync::mpsc::Receiver<()> {
-        // The grandchild retains stderr pointing at the backend log pipe.
-        // EOF therefore proves it is gone, even after its backend parent exits.
-        let fixture = r#"
-import os, subprocess, sys, time
-worker = subprocess.Popen(
-    [sys.executable, '-u', '-c', 'import time; print("ready", flush=True); time.sleep(120)'],
-    stdout=subprocess.PIPE, stderr=sys.stdout)
-assert worker.stdout.readline().rstrip(b'\r\n') == b'ready'
-print('ready', flush=True)
-if sys.argv[1] == 'crash':
-    os._exit(7)
-time.sleep(120)
-"#;
-        let python = test_python();
-        let mut cmd = Command::new(&python);
-        cmd.args(["-u", "-c", BACKEND_SUPERVISOR])
-            .arg(&python)
-            .args([
-                "-u",
-                "-c",
-                fixture,
-                if crash_backend { "crash" } else { "wait" },
-            ])
-            .stdout(Stdio::piped())
-            .stderr(Stdio::piped());
-        let mut child = spawn_owned_process(state, &mut cmd).unwrap();
-        #[cfg(unix)]
-        let stdout = child.stderr.take().unwrap();
-        #[cfg(not(unix))]
-        let stdout = child.stdout.take().unwrap();
-        state.lock().unwrap().child = Some(child);
-        let (ready_tx, ready_rx) = std::sync::mpsc::channel();
-        let (done_tx, done_rx) = std::sync::mpsc::channel();
-        std::thread::spawn(move || {
-            let mut reader = BufReader::new(stdout);
-            let mut line = String::new();
-            reader.read_line(&mut line).unwrap();
-            ready_tx.send(line).unwrap();
-            let mut rest = Vec::new();
-            reader.read_to_end(&mut rest).unwrap();
-            let _ = done_tx.send(());
+    fn register_pending(bridge: &IpcBridge, id: &str) -> Arc<PendingRequest> {
+        let pending = Arc::new(PendingRequest {
+            slot: Mutex::new(None),
+            cv: Condvar::new(),
         });
-        assert_eq!(
-            ready_rx
-                .recv_timeout(Duration::from_secs(10))
-                .unwrap()
-                .trim_end_matches(['\r', '\n']),
-            "ready"
-        );
-        done_rx
+        bridge
+            .pending
+            .lock()
+            .unwrap()
+            .insert(id.to_string(), Arc::clone(&pending));
+        pending
     }
 
-    #[test]
-    fn owned_grandchildren_exit_on_stop_close_crash_and_restart() {
-        let state = lifecycle_test_state();
-        let mut foreign = Command::new(test_python())
-            .args([
-                "-u",
-                "-c",
-                "import sys; print('ready', flush=True); sys.stdin.buffer.read(1)",
-            ])
-            .stdin(Stdio::piped())
-            .stdout(Stdio::piped())
-            .spawn()
-            .unwrap();
-        let mut line = String::new();
-        BufReader::new(foreign.stdout.take().unwrap())
-            .read_line(&mut line)
-            .unwrap();
-        assert_eq!(line.trim_end_matches(['\r', '\n']), "ready");
-
-        // Reuse the same state/job across restarts, as the desktop does.
-        for action in ["stop", "close", "crash", "pipe_eof", "stop"] {
-            let done = owned_grandchild_fixture(&state, action == "crash");
-            if action == "stop" || action == "close" {
-                let mut locked = state.lock().unwrap();
-                locked.last_exit_code = Some(7);
-                locked.last_error = Some("previous failure".into());
-            }
-            match action {
-                "close" => cleanup_backend(&state, "test window close"),
-                "crash" => {
-                    let deadline = std::time::Instant::now() + Duration::from_secs(10);
-                    loop {
-                        sync_child_state(&state);
-                        if state.lock().unwrap().child.is_none() {
-                            break;
-                        }
-                        assert!(
-                            std::time::Instant::now() < deadline,
-                            "crash cleanup timed out"
-                        );
-                        std::thread::sleep(Duration::from_millis(10));
-                    }
-                }
-                #[cfg(unix)]
-                "pipe_eof" => {
-                    // Simulate desktop process exit closing its liveness pipe.
-                    drop(state.lock().unwrap().child.as_mut().unwrap().stdin.take());
-                    done.recv_timeout(Duration::from_secs(10))
-                        .expect("EOF must kill the tree");
-                    let deadline = std::time::Instant::now() + Duration::from_secs(10);
-                    loop {
-                        sync_child_state(&state);
-                        if state.lock().unwrap().child.is_none() {
-                            break;
-                        }
-                        assert!(
-                            std::time::Instant::now() < deadline,
-                            "EOF cleanup timed out"
-                        );
-                        std::thread::sleep(Duration::from_millis(10));
-                    }
-                    assert!(foreign.try_wait().unwrap().is_none());
-                    continue;
-                }
-                _ => {
-                    stop_backend_internal(&state).unwrap();
-                }
-            }
-            done.recv_timeout(Duration::from_secs(10))
-                .unwrap_or_else(|err| panic!("grandchild survived {}: {}", action, err));
-            assert!(state.lock().unwrap().child.is_none());
-            let locked = state.lock().unwrap();
-            if action == "crash" {
-                assert_eq!(locked.last_exit_code, Some(7));
-                assert_eq!(
-                    derive_backend_status(
-                        locked.port,
-                        false,
-                        false,
-                        locked.last_exit_code,
-                        locked.last_error.clone(),
-                    )
-                    .0,
-                    "error"
-                );
-            } else {
-                assert_eq!(locked.last_exit_code, None);
-                assert_eq!(locked.last_error, None);
-                assert_eq!(
-                    derive_backend_status(
-                        locked.port,
-                        false,
-                        false,
-                        locked.last_exit_code,
-                        locked.last_error.clone(),
-                    )
-                    .0,
-                    "stopped"
-                );
-            }
-            drop(locked);
-            assert!(
-                foreign.try_wait().unwrap().is_none(),
-                "foreign process must survive"
-            );
-        }
-        // Stopping with no owned backend also preserves the foreign process.
-        stop_backend_internal(&state).unwrap();
-        assert!(foreign.try_wait().unwrap().is_none());
-        drop(foreign.stdin.take());
-        assert!(foreign.wait().unwrap().success());
+    fn ok_response(status: u16) -> IpcCompletion {
+        IpcCompletion::Result(IpcResponse {
+            status,
+            content_type: "application/json".to_string(),
+            body: "{}".to_string(),
+            encoding: None,
+        })
     }
 
-    #[cfg(unix)]
-    fn wait_for_backend_exit(state: &SharedBackendState) {
-        let deadline = std::time::Instant::now() + Duration::from_secs(10);
-        loop {
-            sync_child_state(state);
-            if state.lock().unwrap().child.is_none() {
-                return;
-            }
-            assert!(
-                std::time::Instant::now() < deadline,
-                "backend exit timed out"
-            );
-            std::thread::sleep(Duration::from_millis(10));
-        }
-    }
-
-    #[cfg(target_os = "windows")]
-    #[test]
-    fn windows_backend_and_spawned_worker_share_a_hidden_console() {
-        let fixture = r#"
-import multiprocessing
-probe = '''
-import ctypes, json
-from ctypes import wintypes
-kernel32 = ctypes.WinDLL('kernel32', use_last_error=True)
-user32 = ctypes.WinDLL('user32', use_last_error=True)
-kernel32.GetConsoleWindow.restype = wintypes.HWND
-user32.IsWindowVisible.argtypes = [wintypes.HWND]
-user32.IsWindowVisible.restype = wintypes.BOOL
-handle = kernel32.GetConsoleWindow()
-print(json.dumps({'role': role, 'handle': handle,
-                  'visible': bool(user32.IsWindowVisible(handle))}), flush=True)
-'''
-if __name__ == '__main__':
-    exec("role = 'backend'\n" + probe)
-    worker = multiprocessing.get_context('spawn').Process(
-        target=exec, args=("role = 'spawned'\n" + probe,))
-    worker.start()
-    worker.join(10)
-    if worker.is_alive():
-        worker.terminate()
-        worker.join(5)
-        raise RuntimeError('spawned console probe timed out')
-    assert worker.exitcode == 0, worker.exitcode
-"#;
-        let state = lifecycle_test_state();
-        let python = test_python();
-        let mut cmd = Command::new(&python);
-        cmd.args(["-u", "-c", BACKEND_SUPERVISOR])
-            .arg(&python)
-            .args(["-u", "-c", fixture])
-            .stdout(Stdio::piped());
-        let mut child = spawn_owned_process(&state, &mut cmd).unwrap();
-        let mut stdout = child.stdout.take().unwrap();
-        state.lock().unwrap().child = Some(child);
-        let (tx, rx) = std::sync::mpsc::channel();
-        std::thread::spawn(move || {
-            let mut output = String::new();
-            let result = stdout.read_to_string(&mut output).map(|_| output);
-            let _ = tx.send(result);
-        });
-        let output = rx.recv_timeout(Duration::from_secs(20));
-        // Clean up the entire job even if the probe failed or timed out.
-        let deadline = std::time::Instant::now() + Duration::from_secs(5);
-        while state.lock().unwrap().child.is_some() && std::time::Instant::now() < deadline {
-            sync_child_state(&state);
-            std::thread::sleep(Duration::from_millis(10));
-        }
-        let exit_code = state.lock().unwrap().last_exit_code;
-        stop_backend_internal(&state).unwrap();
-        let output = output.expect("console probe timed out").unwrap();
-        assert_eq!(exit_code, Some(0), "console probe failed: {output}");
-        let records: Vec<serde_json::Value> = output
-            .lines()
-            .map(|line| serde_json::from_str(line).unwrap())
-            .collect();
-        assert_eq!(records.len(), 2, "{output}");
-        assert_eq!(records[0]["role"], "backend");
-        assert_eq!(records[1]["role"], "spawned");
-        let handle = records[0]["handle"].as_u64().unwrap();
-        assert_ne!(handle, 0, "backend must own a console to pass to workers");
-        for record in &records {
-            assert_eq!(record["handle"].as_u64(), Some(handle));
-            assert_eq!(record["visible"], false, "{record}");
-        }
-    }
-
-    #[cfg(target_os = "windows")]
-    #[test]
-    fn windows_supervisor_preserves_native_exception_code() {
-        let state = lifecycle_test_state();
-        let python = test_python();
-        let mut cmd = Command::new(&python);
-        cmd.args(["-u", "-c", BACKEND_SUPERVISOR])
-            .arg(&python)
-            .args([
-                "-c",
-                "import ctypes; ctypes.windll.kernel32.ExitProcess(0xC0000005)",
-            ]);
-        let child = spawn_owned_process(&state, &mut cmd).unwrap();
-        let child_id = child.id();
-        state.lock().unwrap().child = Some(child);
-        watch_backend_exit(&state, child_id);
-        let deadline = std::time::Instant::now() + Duration::from_secs(10);
-        while state.lock().unwrap().child.is_some() && std::time::Instant::now() < deadline {
-            std::thread::sleep(Duration::from_millis(10));
-        }
-        let code = state.lock().unwrap().last_exit_code;
-        stop_backend_internal(&state).unwrap();
-        assert_eq!(code, Some(0xC0000005u32 as i32));
-    }
-
-    #[test]
-    fn backend_crash_cleanup_does_not_require_status_polling() {
-        let state = lifecycle_test_state();
-        let closed = owned_grandchild_fixture(&state, true);
-        let child_id = state.lock().unwrap().child.as_ref().unwrap().id();
-        watch_backend_exit(&state, child_id);
-        let result = closed.recv_timeout(Duration::from_secs(10));
-        let deadline = std::time::Instant::now() + Duration::from_secs(3);
-        while state.lock().unwrap().child.is_some() && std::time::Instant::now() < deadline {
-            std::thread::sleep(Duration::from_millis(10));
-        }
-        let exited = state.lock().unwrap().child.is_none();
-        stop_backend_internal(&state).unwrap();
-        result.expect("owned worker survived backend crash without UI status polling");
-        assert!(exited);
-    }
-
-    #[cfg(unix)]
-    #[test]
-    fn unix_backend_exit_outcome_is_synchronous_and_separate_from_logs() {
-        for code in [0, 7] {
-            let state = lifecycle_test_state();
-            let python = test_python();
-            let mut cmd = Command::new(&python);
-            cmd.args(["-u", "-c", BACKEND_SUPERVISOR])
-                .arg(&python)
-                .args([
-                    "-c",
-                    // Backend stdout cannot corrupt the private outcome pipe.
-                    "import sys; print('not an outcome', flush=True); sys.exit(int(sys.argv[1]))",
-                    &code.to_string(),
-                ])
-                .stderr(Stdio::null());
-            let child = spawn_owned_process(&state, &mut cmd).unwrap();
-            state.lock().unwrap().child = Some(child);
-            wait_for_backend_exit(&state);
-            let locked = state.lock().unwrap();
-            assert_eq!(locked.last_exit_code, Some(code));
-            assert_eq!(locked.last_error, None);
-            let (status, message) = derive_backend_status(
-                locked.port,
-                false,
-                false,
-                locked.last_exit_code,
-                locked.last_error.clone(),
-            );
-            assert_eq!(status, "error");
-            assert!(message.unwrap().contains(&format!("exit code {}", code)));
-        }
-    }
-
-    #[cfg(unix)]
-    #[test]
-    fn unix_backend_launch_failure_publishes_diagnostic_before_status() {
-        let state = lifecycle_test_state();
-        let mut cmd = Command::new(test_python());
-        cmd.args(["-u", "-c", BACKEND_SUPERVISOR])
-            // A directory cannot be executed as a backend, even as root.
-            .arg(env!("CARGO_MANIFEST_DIR"))
-            .stderr(Stdio::null());
-        let child = spawn_owned_process(&state, &mut cmd).unwrap();
-        state.lock().unwrap().child = Some(child);
-        wait_for_backend_exit(&state);
-        let locked = state.lock().unwrap();
-        assert_eq!(locked.last_exit_code, None);
-        let error = locked
-            .last_error
-            .clone()
-            .expect("launch failure diagnostic");
-        assert!(error.contains("Failed to launch backend: PermissionError:"));
-        let (status, message) = derive_backend_status(
-            locked.port,
-            false,
-            false,
-            locked.last_exit_code,
-            locked.last_error.clone(),
-        );
-        assert_eq!(status, "error");
-        assert_eq!(message.as_deref(), Some(error.as_str()));
-        assert!(locked.logs.iter().any(|line| line.contains(&error)));
-    }
-
-    #[test]
-    fn close_requested_requires_cleanup_and_exit() {
-        assert_eq!(
-            window_close_behavior(WindowLifecycleEvent::CloseRequested),
-            WindowCloseBehavior::CleanupBackendAndExitApp
-        );
-    }
-
-    #[test]
-    fn destroyed_only_requires_cleanup() {
-        assert_eq!(
-            window_close_behavior(WindowLifecycleEvent::Destroyed),
-            WindowCloseBehavior::CleanupBackendOnly
-        );
-    }
-
-    #[test]
-    fn other_event_is_ignored() {
-        assert_eq!(
-            window_close_behavior(WindowLifecycleEvent::Other),
-            WindowCloseBehavior::Ignore
-        );
-    }
-
-    #[test]
-    fn cleanup_backend_is_idempotent() {
-        let state = Arc::new(Mutex::new(BackendState {
-            lifecycle: Arc::new(Mutex::new(())),
-            child: None,
-            port: 8010,
-            logs: VecDeque::new(),
-            last_command: None,
-            last_cwd: None,
-            last_error: None,
-            last_health_error: None,
-            last_exit_code: None,
-            start_in_progress: false,
-            #[cfg(target_os = "windows")]
-            job: RawHandle(std::ptr::null_mut()),
-        }));
-        cleanup_backend(&state, "first call");
-        cleanup_backend(&state, "second call");
-        let locked = state.lock().unwrap();
-        assert!(locked.child.is_none());
-    }
-
-    #[test]
-    fn portable_python_runtime_is_preferred_when_present() {
-        let candidates = python_candidates(Path::new("C:/repo/backend"));
-
-        assert_eq!(
-            candidates.first(),
-            Some(&PathBuf::from(
-                "C:/repo/backend/.portable-python/python.exe"
-            ))
-        );
-    }
-
-    #[test]
-    fn test_python_candidates_dev_mode() {
-        let candidates = python_candidates_with_mode(Path::new("C:/repo/backend"), true);
-        assert!(candidates.contains(&PathBuf::from("python")));
-        assert!(candidates.contains(&PathBuf::from("C:/repo/backend/.venv/Scripts/python.exe")));
-    }
-
-    #[test]
-    fn test_python_candidates_packaged_mode() {
-        let candidates = python_candidates_with_mode(Path::new("C:/repo/backend"), false);
-        assert!(!candidates.contains(&PathBuf::from("python")));
-        assert!(!candidates.contains(&PathBuf::from("C:/repo/backend/.venv/Scripts/python.exe")));
-        assert_eq!(
-            candidates.last(),
-            Some(&PathBuf::from(
-                "C:/repo/backend/.portable-python/python.exe"
-            ))
-        );
-    }
-
-    #[test]
-    fn test_concurrent_start_mutex() {
-        let state = Arc::new(Mutex::new(BackendState {
-            lifecycle: Arc::new(Mutex::new(())),
-            child: None,
-            port: 8010,
-            logs: VecDeque::new(),
-            last_command: None,
-            last_cwd: None,
-            last_error: None,
-            last_health_error: None,
-            last_exit_code: None,
-            start_in_progress: false,
-            #[cfg(target_os = "windows")]
-            job: RawHandle(std::ptr::null_mut()),
-        }));
-
-        // 模拟抢占成功
-        {
-            let mut locked = state.lock().unwrap();
-            locked.start_in_progress = true;
-        }
-
-        // 模拟另一个并发调用，此时应该直接返回 "Backend starting on port 8010"
-        let res = start_backend_internal(&state);
-        assert!(res.is_ok());
-        assert!(res.unwrap().contains("starting"));
-
-        // 模拟抢占结束
-        {
-            let mut locked = state.lock().unwrap();
-            locked.start_in_progress = false;
-        }
-    }
-
-    #[cfg(target_os = "windows")]
-    #[test]
-    fn backend_job_handle_can_be_reused_without_holding_state_lock() {
-        let state = lifecycle_test_state();
-
-        let job = backend_job_handle(&state);
-        push_log(&state, "[test] log after reading job handle");
-
-        let locked = state.lock().unwrap();
-        assert_eq!(job, locked.job.0);
-        assert_eq!(
-            locked.logs.front().map(String::as_str),
-            Some("[test] log after reading job handle")
-        );
-    }
-
-    #[test]
-    fn backend_health_probe_reports_timeout_error() {
-        let message = health_request_error(true, "deadline elapsed");
-        assert!(message.contains("timed out"));
-        assert!(message.contains("deadline elapsed"));
-    }
-
-    #[test]
-    fn backend_health_probe_times_out_on_delayed_loopback_http_response() {
-        let fixture = LoopbackHttpFixture::start(
-            b"HTTP/1.1 200 OK\r\nContent-Length: 42\r\nConnection: close\r\n\r\n{\"status\":\"ok\",\"service\":\"zhifan-backend\"}",
-            Duration::from_millis(2100),
-        );
-
-        let error = probe_backend_health(fixture.port).unwrap_err();
-        assert!(
-            error.contains("timed out"),
-            "unexpected health error: {error}"
-        );
-    }
-
-    #[test]
-    fn backend_health_probe_accepts_zhifan_identity_without_version_gate() {
-        for body in [
-            r#"{"status":"ok","service":"zhifan-backend","version":"unknown"}"#,
-            r#"{"status":"ok","service":"zhifan-backend"}"#,
-        ] {
-            assert_eq!(
-                validate_backend_health_response(reqwest::StatusCode::OK, body),
-                Ok(true),
-                "version metadata must not gate explicit backend identity: {body}"
-            );
-        }
-    }
-
-    #[test]
-    fn backend_health_probe_rejects_wrong_or_missing_service() {
-        for body in [
-            r#"{"status":"ok","service":"other-service"}"#,
-            r#"{"status":"ok"}"#,
-        ] {
-            let result = validate_backend_health_response(reqwest::StatusCode::OK, body);
-            assert!(
-                result.is_err(),
-                "unexpectedly accepted response: {:?}",
-                result
-            );
-        }
-    }
-
-    #[test]
-    fn backend_health_probe_rejects_wrong_status_and_malformed_json() {
-        assert!(validate_backend_health_response(
-            reqwest::StatusCode::OK,
-            r#"{"status":"starting","service":"zhifan-backend"}"#,
-        )
-        .is_err());
-
-        assert!(validate_backend_health_response(reqwest::StatusCode::OK, "not-json",).is_err());
-    }
-
-    #[test]
-    fn backend_health_probe_rejects_non_success_http_status() {
-        let error = validate_backend_health_response(
-            reqwest::StatusCode::SERVICE_UNAVAILABLE,
-            r#"{"status":"ok","service":"zhifan-backend"}"#,
-        )
-        .unwrap_err();
-        assert!(error.contains("503"));
-    }
-
-    #[test]
-    fn backend_health_probe_reports_network_error() {
-        assert!(probe_backend_health_url("http://127.0.0.1:0/health").is_err());
-    }
-
-    #[test]
-    fn occupied_port_with_unknown_service_fails_without_spawning() {
-        let fixture = LoopbackHttpFixture::start(
-            b"HTTP/1.1 200 OK\r\nContent-Length: 43\r\nConnection: close\r\n\r\n{\"status\":\"ok\",\"service\":\"unknown-service\"}",
-            Duration::ZERO,
-        );
-        let state = test_backend_state(fixture.port);
-        let result = start_backend_internal(&state);
-        assert!(result.is_err());
-        let locked = state.lock().unwrap();
-        assert!(
-            locked.child.is_none(),
-            "unknown service must not spawn a backend"
-        );
-        assert!(locked
-            .last_error
-            .as_deref()
-            .unwrap_or_default()
-            .contains("占用"));
-        drop(locked);
-
-        assert!(
-            is_port_listening(fixture.port),
-            "unknown service listener was killed"
-        );
-        assert!(probe_backend_health(fixture.port).is_err());
-    }
-
-    #[test]
-    fn normal_startup_spawns_when_port_is_free() {
-        let state = test_backend_state(3118);
-        let result = start_backend_internal_with(
-            &state,
-            |_| Err("connection refused".to_string()),
-            |_| false,
-            |_, _| Ok(0),
-        );
-        assert!(result.unwrap().contains("starting"));
-        assert!(state.lock().unwrap().child.is_none());
-    }
-
-    #[test]
-    fn normal_startup_reuses_a_valid_existing_backend() {
-        let fixture = LoopbackHttpFixture::start(
-            b"HTTP/1.1 200 OK\r\nContent-Length: 42\r\nConnection: close\r\n\r\n{\"status\":\"ok\",\"service\":\"zhifan-backend\"}",
-            Duration::ZERO,
-        );
-        let state = test_backend_state(fixture.port);
-        let result = start_backend_internal(&state);
-        assert!(result.unwrap().contains("already running"));
-        assert!(state.lock().unwrap().child.is_none());
-    }
-
-    #[test]
-    fn backend_status_prefers_last_error_over_generic_stopped_state() {
-        let status = derive_backend_status(
-            8010,
-            false,
-            false,
-            None,
-            Some("portable python runtime missing / invalid".to_string()),
-        );
-
-        assert_eq!(status.0, "error");
-        assert_eq!(
-            status.1.as_deref(),
-            Some("portable python runtime missing / invalid")
-        );
-    }
+    mod cases;
 }

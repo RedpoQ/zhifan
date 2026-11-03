@@ -54,8 +54,9 @@ async def superseded_scope_handler(request, exc: SupersededScopeError):
 app.include_router(api_router)
 
 
-@app.on_event("startup")
-def _startup_init_database() -> None:
+def init_app_state() -> None:
+    # ASGITransport does not run lifespan/startup hooks, so the IPC worker
+    # calls this directly. HTTP and IPC must observe the same initialized state.
     db_path = get_default_database_path()
     init_database(db_path)
     # Facts written before ReviewTasks were created on the write path still own
@@ -84,6 +85,11 @@ def _startup_init_database() -> None:
         except Exception as exc:  # noqa: BLE001 - startup must not be blocked
             logger.warning("Desktop credential migration failed at startup: %s", exc)
         desktop_config_service.apply_saved_config_to_env()
+
+
+@app.on_event("startup")
+def _startup_init_database() -> None:
+    init_app_state()
 
 
 @app.get("/health", response_model=HealthResponse)
