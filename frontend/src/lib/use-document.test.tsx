@@ -3,7 +3,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 import * as api from '@/lib/api'
 import type { DocumentDetailResponse } from '@/lib/api-types'
-import { getCurrentDocumentFromStorage } from '@/lib/document-session'
+import { getCurrentDocumentFromStorage, saveCurrentDocument } from '@/lib/document-session'
 import { useDocument } from '@/lib/use-document'
 
 vi.mock('@/lib/api', () => ({ getDocumentById: vi.fn() }))
@@ -166,5 +166,195 @@ describe('useDocument owns document polling', () => {
     } finally {
       vi.useRealTimers()
     }
+  })
+})
+
+/** A promise the test settles explicitly, so request ordering is under control. */
+function deferred<T>() {
+  let resolve!: (value: T) => void
+  let reject!: (reason?: unknown) => void
+  const promise = new Promise<T>((resolvePromise, rejectPromise) => {
+    resolve = resolvePromise
+    reject = rejectPromise
+  })
+  return { promise, resolve, reject }
+}
+
+describe('useDocument ignores superseded reads', () => {
+  it('keeps the newer refresh result when an older read answers afterwards', async () => {
+    const older = deferred<DocumentDetailResponse>()
+    const newer = deferred<DocumentDetailResponse>()
+    vi.mocked(api.getDocumentById)
+      .mockReturnValueOnce(older.promise)
+      .mockReturnValueOnce(newer.promise)
+
+    const { result } = renderHook(() => useDocument('doc-1'))
+
+    // refresh() supersedes the read that is still in flight
+    act(() => result.current.refresh())
+    expect(api.getDocumentById).toHaveBeenCalledTimes(2)
+
+    await act(async () => { newer.resolve(documentWith({ title: '新结果' })) })
+    expect(result.current.document?.title).toBe('新结果')
+    expect(getCurrentDocumentFromStorage()).toMatchObject({ title: '新结果' })
+
+    // the superseded read answers last: it must not win the render or the session
+    await act(async () => { older.resolve(documentWith({ title: '旧结果' })) })
+    expect(result.current.document?.title).toBe('新结果')
+    expect(result.current.error).toBeNull()
+    expect(getCurrentDocumentFromStorage()).toMatchObject({ title: '新结果' })
+  })
+
+  it('drops an in-flight read of the previous document after the identity changes', async () => {
+    const documentA = documentWith({ id: 'doc-a', title: '资料 A', fileName: 'a.md' })
+    const documentB = documentWith({ id: 'doc-b', title: '资料 B', fileName: 'b.md' })
+    const lateReadOfA = deferred<DocumentDetailResponse>()
+    const readOfB = deferred<DocumentDetailResponse>()
+    vi.mocked(api.getDocumentById)
+      .mockResolvedValueOnce(documentA)        // initial read of A
+      .mockReturnValueOnce(lateReadOfA.promise) // A re-read that stays in flight
+      .mockReturnValueOnce(readOfB.promise)     // B read after the switch
+
+    const { result, rerender } = renderHook(
+      ({ documentId }: { documentId: string }) => useDocument(documentId),
+      { initialProps: { documentId: 'doc-a' } },
+    )
+
+    // A is on screen and in the session
+    await act(async () => {})
+    expect(result.current.document?.id).toBe('doc-a')
+    expect(getCurrentDocumentFromStorage()).toMatchObject({ id: 'doc-a' })
+
+    // start a re-read of A, then switch identity while it is still pending
+    act(() => result.current.refresh())
+    rerender({ documentId: 'doc-b' })
+
+    await act(async () => { readOfB.resolve(documentB) })
+    expect(result.current.document?.id).toBe('doc-b')
+    expect(getCurrentDocumentFromStorage()).toMatchObject({ id: 'doc-b' })
+
+    await act(async () => { lateReadOfA.resolve(documentA) })
+    expect(result.current.document?.id).toBe('doc-b')
+    expect(result.current.error).toBeNull()
+    expect(getCurrentDocumentFromStorage()).toMatchObject({ id: 'doc-b' })
+  })
+})
+
+describe('useDocument restarts polling on refresh', () => {
+  it('cancels the running loop, drops its read and starts exactly one new loop', async () => {
+    vi.useFakeTimers()
+    try {
+      const cancelledRead = deferred<DocumentDetailResponse>()
+      const refreshedRead = deferred<DocumentDetailResponse>()
+      const onSettled = vi.fn()
+      vi.mocked(api.getDocumentById)
+        .mockReturnValueOnce(cancelledRead.promise)
+        .mockReturnValueOnce(refreshedRead.promise)
+
+      const { result } = renderHook(() =>
+        useDocument('doc-1', {
+          poll: {
+            intervalMs: 1000,
+            startDelayMs: 1000,
+            continueWhile: () => false,
+            onSettled,
+          },
+        }),
+      )
+
+      // first poll is now in flight
+      await act(async () => { await vi.advanceTimersByTimeAsync(1000) })
+      expect(api.getDocumentById).toHaveBeenCalledTimes(1)
+
+      act(() => result.current.refresh())
+
+      // the cancelled poll answers afterwards: no render, no session, no callback
+      await act(async () => { cancelledRead.resolve(documentWith({ title: '被取消的轮询' })) })
+      expect(result.current.document).toBeNull()
+      expect(getCurrentDocumentFromStorage()).toBeNull()
+      expect(onSettled).not.toHaveBeenCalled()
+
+      // exactly one loop restarted (a leaked timer would make this two calls)
+      await act(async () => { await vi.advanceTimersByTimeAsync(1000) })
+      expect(api.getDocumentById).toHaveBeenCalledTimes(2)
+
+      await act(async () => { refreshedRead.resolve(documentWith({ title: '刷新后的轮询' })) })
+      expect(result.current.document?.title).toBe('刷新后的轮询')
+      expect(onSettled).toHaveBeenCalledTimes(1)
+
+      // the cancelled loop must not come back later
+      await act(async () => { await vi.advanceTimersByTimeAsync(5000) })
+      expect(api.getDocumentById).toHaveBeenCalledTimes(2)
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+})
+
+describe('useDocument restarts polling on refresh', () => {
+  it('clears the pending poll timer so only one loop survives the restart', async () => {
+    vi.useFakeTimers()
+    try {
+      vi.mocked(api.getDocumentById).mockResolvedValue(documentWith({ status: 'processing' }))
+
+      const { result } = renderHook(() =>
+        useDocument('doc-1', {
+          poll: {
+            intervalMs: 1000,
+            startDelayMs: 1000,
+            continueWhile: (document) => document.status === 'processing',
+            maxAttempts: 99,
+          },
+        }),
+      )
+
+      // first poll resolves as processing and arms the next timer
+      await act(async () => { await vi.advanceTimersByTimeAsync(1000) })
+      expect(api.getDocumentById).toHaveBeenCalledTimes(1)
+
+      // refresh while a timer (not a request) is pending
+      act(() => result.current.refresh())
+
+      // a leaked timer would fire here as well: two loops, three calls
+      await act(async () => { await vi.advanceTimersByTimeAsync(1000) })
+      expect(api.getDocumentById).toHaveBeenCalledTimes(2)
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+})
+
+describe('useDocument session projection for a failed read', () => {
+  it('keeps the previous session when the read document is failed', async () => {
+    // CURRENT BEHAVIOUR, NOT AN APPROVED PRODUCT CONTRACT.
+    // Whether visiting a failed document B should move the current-document
+    // session from A to B is an open R1-006 question for the product to decide.
+    // This test only pins what the code does today; do not "fix" it here.
+    saveCurrentDocument({
+      id: 'doc-a',
+      title: '资料 A',
+      fileName: 'a.md',
+      totalPages: 2,
+      parsedPages: 2,
+      chunkCount: 2,
+      status: 'ready',
+    })
+    vi.mocked(api.getDocumentById).mockResolvedValue(
+      documentWith({ id: 'doc-b', title: '资料 B', fileName: 'b.md', status: 'failed' }),
+    )
+
+    const { result } = renderHook(() => useDocument('doc-b'))
+
+    await waitFor(() => expect(result.current.document?.id).toBe('doc-b'))
+    expect(result.current.document?.status).toBe('failed')
+    expect(getCurrentDocumentFromStorage()).toEqual({
+      id: 'doc-a',
+      title: '资料 A',
+      fileName: 'a.md',
+      totalPages: 2,
+      parsedPages: 2,
+      chunkCount: 2,
+      status: 'ready',
+    })
   })
 })
