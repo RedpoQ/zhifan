@@ -442,7 +442,7 @@ tasks:
     title: "R1 跨端集成与回归验收"
     domain: integration
     priority: P1
-    status: READY
+    status: IN_PROGRESS
     goal: "在完整集成结果上验证后端、前端与桌面路径。"
     invariants:
       - "只针对完整集成结果验收，不针对单个工作分支"
@@ -456,10 +456,48 @@ tasks:
         - "backend/app/**（只修集成暴露的问题，且需单独任务）"
     acceptance:
       - "按 TEST_GATE 对应行执行并记录真实输出"
-    tests: null
+    tests:
+      command: "Windows 本机：npm test / npm run lint / npm run build、tauri build、真实 EXE 启动与关闭、cargo test(MSVC)"
+      result: >
+        前端 375 passed + 12 skipped（1 个文件 BLOCKED）/ lint 通过 / tauri release 构建通过 /
+        桌面 EXE 真实运行通过 / Rust 24 passed（5 次全量中 2 次 flaky 失败 1 条）
+      run_at: "2026-11-03"
+      interpreter: "Node 24.14.1 / npm 11.11.0；Rust 1.96.0 (stable-x86_64-pc-windows-msvc)"
+      note: >
+        候选 = 集成分支 e34feab（本地 worktree，工作区干净）；EXE sha256 474a9746…，13,440,000 字节，
+        构建于 2026-11-03 14:59:52，晚于全部 src-tauri 源码。
+        后端解释器用的是本机 3.12.0 venv（通过 ZHIFAN_PYTHON_PATH 显式指定），**不是** pin 的 3.12.14，
+        因此桌面行为证据成立，后端版本身份不成立。
+        完整证据（截图、DOM 文本、进程表、构建日志）在验收 worktree 的 .logs/r1-windows-acceptance-20261103/。
     audit: null
     commit: null
-    blocked_reason: null
+    blocked_reason: >
+      本机只装了 Python 3.12.0，没有 backend/.python-version 要求的 3.12.14，因此
+      「Windows 上跑 canonical 后端门禁」与「前端 ReadingPage.integration 测试」在本机无法执行：
+      前者是版本 pin 不满足，后者是 scripts/backend-python.sh 只认 POSIX 的 backend/.venv/bin/python，
+      Windows venv 只有 Scripts/。两项均记 BLOCKED，未计为通过。
+      加装 3.12.14 属于环境变更，未擅自执行。
+    notes: >
+      **已执行（PASS）**：
+      - 前端 `npm test`：375 passed / 12 skipped；`npm run lint` 通过；`tauri build --no-bundle` 通过。
+      - 真实桌面 EXE 启动（隔离 USERPROFILE/APPDATA/LOCALAPPDATA + 独立 WebView2 profile + 独立 data/），
+        后端自启并在约 8 秒内健康：`{"status":"ok","service":"zhifan-backend","version":"v0.2-alpha.1"}`；
+        进程树 zhifan-desktop → python supervisor → uvicorn，归属清楚。
+      - 真实 WebView2 中走用户可走的交互：首页（0 份资料）→ 选择文件上传 sample.md → 解析成功
+        （1 个逻辑页 / 3 个文本块）→ 打开学习单元（规则生成 3 个）→ 阅读完整正文（含原文位置）→ 回资料中心；
+        刷新页面后会话仍指向同一份资料（导航 href 绑定 doc id），R1-006 的会话所有权在桌面端成立。
+      - 全程 0 条 console error、0 条 pageerror。
+      - 无 Key 路径：设置页显示「未配置」，主动回忆页明确「无需配置 AI API Key」。
+      - 正常关闭窗口：桌面进程退出，其自启后端与全部 WebView2 子进程退出，8010 无残留监听。
+      - Rust（MSVC）：24 passed；但 5 次全量中有 2 次 `owned_grandchildren_exit_on_stop_close_crash_and_restart`
+        失败，单独跑该用例必过——**flaky**，与本次改动无关（R1 未改任何 Rust 源码，main..分支 的 src-tauri 差集为空）。
+      **NOT RUN（说明原因）**：
+      - 复用既有后端 / 拒绝错误服务 / 异常健康响应 / 恢复重试：R1 未改桌面后端识别逻辑，本次范围不含。
+      - 主动回忆的作答提交：会写入复习数据，未获授权，只验证到作答页。
+      - 便携包打包与完整发布 gate：本任务不要求，保持 NOT RUN。
+      **BLOCKED**：Windows 上的 canonical 后端全量门禁（缺 Python 3.12.14）、
+      ReadingPage.integration 12 条用例（POSIX-only 入口脚本）。canonical 后端全量已在 Linux 上执行：
+      1552 passed / 4 skipped（Python 3.12.14）。
 
   - id: R1-010
     title: "Desktop 配置 GET 的隐式迁移写入"
