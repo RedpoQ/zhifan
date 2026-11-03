@@ -6,9 +6,11 @@
 
 from __future__ import annotations
 
+import sqlite3
+from contextlib import contextmanager
 from pathlib import Path
 from types import SimpleNamespace
-from typing import Any
+from typing import Any, Iterator
 
 import pytest
 from fastapi.testclient import TestClient
@@ -17,7 +19,7 @@ from app.api import documents
 from app.main import app
 from app.services.llm_client import LLMConfigurationError
 from app.services.question_answering import Citation, DocumentAnswer
-from app.storage import database
+from app.storage import connection as storage_connection, database, init_database
 
 client = TestClient(app)
 
@@ -66,6 +68,11 @@ def _fake_connection_context(doc_row: dict[str, Any] | None):
             return _FakeConn()
 
         def __exit__(self, *args: Any) -> None:
+            pass
+
+        def close(self) -> None:
+            # The endpoint now opens connections through database.connection(),
+            # which closes on exit; the double has to tolerate that close().
             pass
 
     def _get_connection(db_path: Any = None) -> _FakeContextManager:
@@ -483,3 +490,46 @@ def test_question_trimmed_before_passing_to_service(
     assert response.status_code == 200
     assert captured.get("question") == "什么是深度学习？"
     assert response.json()["question"] == "什么是深度学习？"
+
+def test_ask_opens_the_writable_connection_and_closes_it(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """``ask_document`` uses ``connection()``, not a bare factory call.
+
+    This is the call-site regression for the batch migration; the generic
+    commit/rollback/close contract of the manager itself stays in
+    ``tests/test_database_connection.py``.
+    """
+    # Only get_document is stubbed here, so the connection stays real; the tmp
+    # database therefore has to exist (the other tests fake the whole factory).
+    init_database(database.get_default_database_path())
+    monkeypatch.setattr(documents, "get_document", _fake_get_document(_ready_doc()))
+    _patch_env(monkeypatch)
+    monkeypatch.setattr(
+        documents,
+        "ask_document_question",
+        lambda **kwargs: _answered_result(),
+    )
+
+    captured: list[sqlite3.Connection] = []
+
+    @contextmanager
+    def spy(db_path: Any = None) -> Iterator[sqlite3.Connection]:
+        with storage_connection(db_path) as conn:
+            captured.append(conn)
+            yield conn
+
+    monkeypatch.setattr(documents, "connection", spy)
+
+    response = client.post(
+        "/api/documents/doc_001/ask",
+        json={"question": "什么是机器学习？"},
+    )
+
+    assert response.status_code == 200, response.text
+    assert len(captured) == 1
+    # The connection was created in the TestClient thread, so probe a property
+    # instead of execute(): in_transaction is thread-safe and raises the same
+    # driver error for a closed connection.
+    with pytest.raises(sqlite3.ProgrammingError, match="Cannot operate on a closed database"):
+        captured[0].in_transaction

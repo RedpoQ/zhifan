@@ -323,7 +323,7 @@ async def ask_document(
 
     # 查询 document
     db_path = database.get_default_database_path()
-    with database.get_connection(db_path) as conn:
+    with connection(db_path) as conn:
         doc = get_document(conn, document_id)
 
     if doc is None:
