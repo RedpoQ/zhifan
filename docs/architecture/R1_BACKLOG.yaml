@@ -174,7 +174,7 @@ tasks:
     title: "事务与连接所有权统一"
     domain: storage
     priority: P0
-    status: IN_PROGRESS
+    status: DONE
     goal: >
       明确应用级数据库连接的唯一所有权与事务契约，消除多模块各自 commit 的情况。
     invariants:
@@ -193,8 +193,11 @@ tasks:
       - "存在一个可测试的 Unit of Work / 连接所有权契约"
       - "回归测试覆盖正常、异常、嵌套三种路径"
     tests:
-      command: "切片 1 于 26d118c、切片 2 于 6d9d0d0 上分别复跑：目标测试 / 门禁 / 全量"
-      result: "切片 1：10 / 64 / 1489；切片 2：14 passed / 64 passed / 1493 passed, 4 skipped"
+      command: "集成 HEAD 363c109 上：连接合同测试 / 门禁 / 全量"
+      result: "26 passed（合同与迁移回归）/ 64 passed / 1525 passed, 4 skipped"
+      run_at: "2026-11-03"
+      interpreter: "Python 3.12.14（backend/.venv）"
+      note: "主控在每个切片的合并分支上独立复跑，未采信 Worker 自述。"
       run_at: "2026-11-03"
       interpreter: "Python 3.12.14（backend/.venv）"
       note: "上述三条由主控在集成 worktree 独立复跑，未采信 Worker 自述。"
@@ -206,7 +209,7 @@ tasks:
         - "transactions-audit：事务入口清单、所有权矩阵、8 个可独立切片（HEAD b557f55）"
         - "conn-slice1（0dca144..26d118c）：提交/回滚语义、关闭覆盖、monkeypatch 查找、两处迁移等价性"
         - "conn-slice2（26d118c..6d9d0d0）：7 处逐点核对、别名遮蔽、连接逃逸、monkeypatch 残留；1 WARNING = document_processor 与 ai_learning_service 缺服务级异常回滚回归"
-    commit: null
+    commit: "363c109"
     blocked_reason: null
     notes: >
       切片进度（共 33 处调用点，按风险升序）：
@@ -217,7 +220,8 @@ tasks:
       [已完成] 切片 3 = recall_service、review_task_service、learning_unit_service、
       question_service、local_retrieval（10 处），提交 1cdfaf6，集成于 442e33e；
       并补齐切片 2 审计点名的两条服务级异常回滚用例。
-      [已并入 R1-004 批次] 切片 4 = api/documents.py 的 14 处；与 R1-004 阶段 2 是同一批，不再单列。
+      [已完成] 切片 4 = api/documents.py 的 14 处，随 R1-004 阶段 2 一起完成，集成于 363c109。
+      至此 `with get_connection(...)` 形态在全仓归零：服务层 19 处 + api 层 14 处。
       站点普查（AST 分类，2026-11-03）：审计所说的"至少 33 处"到切片 3 结束时已经清零——
       服务层 19 处全部迁移；api/documents.py 剩余 14 处（7 GET + 7 POST）转入 R1-004 批次。
       另外 12 处 `closing(get_connection(...))` 从来不是泄漏：closing 本来就会关闭连接，
@@ -264,14 +268,14 @@ tasks:
       - "全量后端套件通过"
     tests:
       command: "阶段 1 于 dc0cbd7 上：新测试文件 + 全量后端"
-      result: "18 passed（test_documents_get_readonly.py）/ 1511 passed, 4 skipped（全量）"
+      result: "26 passed（test_documents_get_readonly.py）/ 1525 passed, 4 skipped（全量，集成 HEAD）"
       run_at: "2026-11-03"
       interpreter: "Python 3.12.14（backend/.venv）"
-      note: "阶段 2（documents.py 批量迁移）进行中；阶段 3 在阶段 2 之后验收。"
+      note: "阶段 2 已完成并集成（363c109）；阶段 3 剩余：确认派生数据的显式 POST 入口覆盖。"
     audit:
       rounds: 1
       blocking_found: 0
-      final: "阶段 1 完成：18 个行为测试钉住当前行为（7 个 GET 不写业务表、但会隐式建库）；阶段 2 执行中"
+      final: "阶段 1+2 完成：7 个 GET 切只读（缺库不再建库）、7 个 POST 切 connection()；26 个测试守住两条不变量"
       reports:
         - "documents-get-audit：端点表、五类判定、三阶段治理方案（HEAD f452a5d）"
     commit: null

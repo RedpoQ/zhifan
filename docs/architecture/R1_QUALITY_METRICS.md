@@ -13,19 +13,19 @@
 | Q3 | 单文件规模 | 最大模块行数 | 1,271（`services/question_service.py`） | 同上 | 拆分到可读范围 |
 | Q4 | 门禁违规 | G1/G2/G3/G6 当前命中站点 | G1=3 个站点 / 2 对关系，G2=0，G3=0，G6=0 | `architecture_baseline.json` + 门禁运行 | 单调下降 |
 | Q5 | 门禁测试数 | 两个门禁测试文件的用例数 | 64 | `pytest --collect-only` | 随规则增加 |
-| Q6 | 后端回归套件 | 全量后端测试通过/跳过 | 1,498 passed / 4 skipped | `pytest`（canonical interpreter） | 通过数不减 |
+| Q6 | 后端回归套件 | 全量后端测试通过/跳过 | 1,525 passed / 4 skipped | `pytest`（canonical interpreter） | 通过数不减 |
 | Q7 | 测试函数数 | `backend/tests/test_*.py` 中的 `test_*` 定义 | 806（56 个文件） | `ast` 统计 | 覆盖随改动增长 |
 | Q8 | 分层反向依赖 | G1 关系数 | 3 | 门禁 | 降至 0 |
 | Q9 | 门禁盲区 | 已知不覆盖的动态行为 | 见 `ARCHITECTURE_GATE.md` §边界 | 文档 | 只允许缩小 |
 
-## 2. 基线快照（2026-11-03，`chore/r1-integration-v1` @ `442e33e`）
+## 2. 基线快照（2026-11-03，`chore/r1-integration-v1` @ `363c109`）
 
 ```
 app 模块数 55，总行数 13,312（模块迁移为 100% 重命名，行数不变）
 按包：services 33 / api 8 / storage 5 / models 4 / 根 4 / core 1
 测试文件 56，门禁基线：G1=3 个站点（2 对关系），G2/G3/G6=0
 门禁测试 64 passed
-全量后端 1,498 passed / 4 skipped（Python 3.12.14）；前端 355 passed / 25 files
+全量后端 1,525 passed / 4 skipped（Python 3.12.14）；前端 355 passed / 25 files
 ```
 
 与上一版相比：G1 从 3 对关系降到 2 对关系；门禁测试 +8（按站点编号与负向用例）；
