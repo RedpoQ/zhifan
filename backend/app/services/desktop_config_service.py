@@ -171,6 +171,7 @@ def _secret_target(llm: LLMProviderConfig) -> dict[str, str]:
 
 
 def _read_stored_secret(target: dict[str, str]) -> str | None:
+    """Read the stored credential for ``target``; never writes anything."""
     try:
         record = secret_store.load_record(_secret_file_path())
     except secret_store.SecretStoreError as exc:
@@ -183,13 +184,29 @@ def _read_stored_secret(target: dict[str, str]) -> str | None:
             "Desktop credential is bound to a different provider target; ignoring it"
         )
         return None
-    if secret_store.IS_WINDOWS and record.backend == secret_store.FILE_BACKEND:
-        try:
-            secret_store.save_secret(_secret_file_path(), record.secret, record.target)
-            logger.info("Desktop credential upgraded to DPAPI protection")
-        except secret_store.SecretStoreError as exc:
-            logger.warning("Desktop credential could not be upgraded: %s", exc)
     return record.secret
+
+
+def _upgrade_file_backend_secret(target: dict[str, str]) -> None:
+    """Re-save a file-backend credential so Windows protects it with DPAPI.
+
+    Moved out of the read path: the read must not write, so the upgrade runs as
+    part of the explicit credential migration instead.
+    """
+    try:
+        record = secret_store.load_record(_secret_file_path())
+    except secret_store.SecretStoreError as exc:
+        logger.warning("Desktop credential could not be loaded: %s", exc)
+        return
+    if record is None or record.target != target:
+        return
+    if not (secret_store.IS_WINDOWS and record.backend == secret_store.FILE_BACKEND):
+        return
+    try:
+        secret_store.save_secret(_secret_file_path(), record.secret, record.target)
+        logger.info("Desktop credential upgraded to DPAPI protection")
+    except secret_store.SecretStoreError as exc:
+        logger.warning("Desktop credential could not be upgraded: %s", exc)
 
 
 def _write_config_file(config: DesktopConfig) -> None:
@@ -309,24 +326,64 @@ def _explicitly_clears_key(config: DesktopConfig | DesktopConfigRequest) -> bool
     )
 
 
+def _read_config_from_file() -> DesktopConfig | None:
+    """Parse config.json, or return None when it is missing or unreadable."""
+    if not CONFIG_FILE.exists():
+        return None
+    try:
+        data = json.loads(CONFIG_FILE.read_text(encoding="utf-8"))
+        return _normalize_desktop_config(DesktopConfig(**data))
+    except Exception as exc:
+        logger.warning("Failed to load desktop config, using defaults: %s", exc)
+        return None
+
+
 def load_config() -> DesktopConfig:
+    """Read the desktop configuration without writing anything to disk.
+
+    A GET must be side-effect free, so the legacy-credential migration no
+    longer runs here: it used to write the secret store and rewrite config.json
+    on the read path. ``migrate_legacy_credentials`` performs that work once at
+    startup. A config that still holds a plaintext key is returned as-is here
+    and keeps working until the next migration attempt.
+    """
     with _CONFIG_LOCK:
-        if not CONFIG_FILE.exists():
+        config = _read_config_from_file()
+        if config is None:
             return DesktopConfig()
-
-        try:
-            data = json.loads(CONFIG_FILE.read_text(encoding="utf-8"))
-            config = _normalize_desktop_config(DesktopConfig(**data))
-        except Exception as exc:
-            logger.warning("Failed to load desktop config, using defaults: %s", exc)
-            return DesktopConfig()
-
-        target = _secret_target(config.llm)
-        if config.llm.api_key.strip():
-            config.llm.api_key = _migrate_legacy_credential(config, target)
-        else:
-            config.llm.api_key = _read_stored_secret(target) or ""
+        if not config.llm.api_key.strip():
+            config.llm.api_key = _read_stored_secret(_secret_target(config.llm)) or ""
         return config
+
+
+def migrate_legacy_credentials() -> bool:
+    """Run the one-time credential migration outside the read path.
+
+    Moves a plaintext ``api_key`` out of config.json into the protected secret
+    store, then blanks the config copy (and upgrades a file-backend credential
+    to DPAPI on Windows). Returns True when a plaintext key was found and
+    migration was attempted, False when there was nothing to do.
+
+    Failures are logged and swallowed: startup must continue, and until the
+    next attempt ``load_config`` keeps returning the unmigrated value.
+    """
+    with _CONFIG_LOCK:
+        config = _read_config_from_file()
+        if config is None:
+            return False
+        target = _secret_target(config.llm)
+        legacy = config.llm.api_key.strip()
+        try:
+            if legacy:
+                _migrate_legacy_credential(config, target)
+                return True
+            _upgrade_file_backend_secret(target)
+        except Exception as exc:  # noqa: BLE001 - migration must never block startup
+            logger.warning(
+                "Desktop credential migration failed; continuing with the stored config: %s",
+                exc,
+            )
+        return False
 
 
 def build_public_config(config: DesktopConfig) -> DesktopConfigResponse:

@@ -70,6 +70,19 @@ def _startup_init_database() -> None:
             repaired.documents,
         )
     if os.environ.get("ZHIFAN_DESKTOP_MODE") == "1":
+        # The legacy-credential migration used to run inside the config read
+        # path, so a GET wrote the secret store and config.json. It runs once
+        # here instead, before the saved configuration is applied. A failure is
+        # logged and never blocks startup: the read path keeps serving the
+        # unmigrated value until the next attempt.
+        #
+        # Desktop mode only: outside it the saved desktop config is never
+        # applied to this process, so there is nothing to migrate for it - and
+        # a plain pytest run must not rewrite the user's own ~/.zhifan files.
+        try:
+            desktop_config_service.migrate_legacy_credentials()
+        except Exception as exc:  # noqa: BLE001 - startup must not be blocked
+            logger.warning("Desktop credential migration failed at startup: %s", exc)
         desktop_config_service.apply_saved_config_to_env()
 
 

@@ -672,6 +672,8 @@ def test_legacy_plaintext_config_is_migrated_idempotently() -> None:
     }
     desktop_config_service.CONFIG_FILE.write_text(json.dumps(legacy), encoding="utf-8")
 
+    # Since R1-010 the read path never writes; migration is an explicit entry.
+    desktop_config_service.migrate_legacy_credentials()
     first = desktop_config_service.load_config()
 
     assert first.llm.api_key == SECRET
@@ -730,6 +732,8 @@ def test_interrupted_migration_recovers_and_rewrites_config() -> None:
         encoding="utf-8",
     )
 
+    # Since R1-010 the read path never writes; migration is an explicit entry.
+    desktop_config_service.migrate_legacy_credentials()
     loaded = desktop_config_service.load_config()
 
     assert loaded.llm.api_key == "pending-key"
@@ -758,6 +762,8 @@ def test_plaintext_config_replaces_differing_stored_secret() -> None:
         encoding="utf-8",
     )
 
+    # Since R1-010 the read path never writes; migration is an explicit entry.
+    desktop_config_service.migrate_legacy_credentials()
     loaded = desktop_config_service.load_config()
 
     assert loaded.llm.api_key == "newer-plaintext-key"
@@ -924,6 +930,8 @@ def test_windows_upgrades_plaintext_file_backend_to_dpapi(monkeypatch: pytest.Mo
         )
     assert json.loads(secret_path.read_text(encoding="utf-8"))["backend"] == "file-0600"
 
+    # Since R1-010 the read path never writes; migration is an explicit entry.
+    desktop_config_service.migrate_legacy_credentials()
     loaded = desktop_config_service.load_config()
 
     assert loaded.llm.api_key == SECRET
@@ -986,6 +994,8 @@ def test_plaintext_migration_upgrades_matching_file_backend(
         )
     assert json.loads(secret_path.read_text(encoding="utf-8"))["backend"] == "file-0600"
 
+    # Since R1-010 the read path never writes; migration is an explicit entry.
+    desktop_config_service.migrate_legacy_credentials()
     loaded = desktop_config_service.load_config()
 
     assert loaded.llm.api_key == SECRET
