@@ -148,7 +148,7 @@ def instrument_snapshot(
     standard_text = None
     delivery = {"mode": "unknown", "visibleOptions": None, "stem": question["stem"]}
     if not legacy:
-        from app.services.question_delivery import learner_delivery, learner_delivery_stem, require_learner_text_contract
+        from app.models.question_delivery import learner_delivery, learner_delivery_stem, require_learner_text_contract
         standard_text = require_learner_text_contract(question).standard_answer
         mode, options = learner_delivery(question)
         delivery = {"mode": mode, "visibleOptions": options, "stem": learner_delivery_stem(question)}
@@ -229,7 +229,7 @@ def instrument_snapshot_v2(
     admitted_scope: Any = None,
 ) -> dict[str, Any]:
     """Capture a new instrument, optionally bounded to an admitted Objective scope."""
-    from app.services.question_delivery import LearnerTextContractError
+    from app.models.question_delivery import LearnerTextContractError
     try:
         snapshot = instrument_snapshot(
             conn, question, legacy=False, generation_path=generation_path,

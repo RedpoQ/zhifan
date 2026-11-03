@@ -10,7 +10,7 @@ from pydantic import BaseModel
 
 from app.models.question_types import normalize_question_type
 from app.services.answer_service import InvalidObservationSubmission, submit_answer
-from app.services.question_delivery import (
+from app.models.question_delivery import (
     LearnerTextContractError,
     learner_delivery,
     learner_delivery_stem,

@@ -11,7 +11,7 @@ from app.services.answer_service import AnswerResult, _judge_answer
 from app.storage import database, insert_answer_attempt, insert_weakness_item
 from app.storage.history import ensure_instrument_snapshot, observation_context, learner_observation
 from app.services.retrieval_contract import DELIVERY_FACTS
-from app.services.question_delivery import is_self_contained_text_judgment
+from app.models.question_delivery import is_self_contained_text_judgment
 
 
 def seed_historical_performance(question_id, user_answer='', *, db_path, action='answer', answer_payload=None):

@@ -23,7 +23,7 @@ from app.services.review_validation_service import (
     get_review_validation_question,
     submit_review_validation,
 )
-from app.services.question_delivery import LearnerTextContractError
+from app.models.question_delivery import LearnerTextContractError
 from app.storage import database
 from app.storage.repositories import get_document
 
