@@ -6,5 +6,21 @@
   "G3": {},
   "G6": {},
   "G8": {},
-  "G9": {}
+  "G9": {},
+  "G10": {
+    "app/api/documents.py -> app.storage.database": "Registered read-only exception (ARCHITECTURE_CONTRACT §4.1): document list/detail GETs read storage directly.",
+    "app/api/documents.py -> app.storage.repositories": "Registered read-only exception (ARCHITECTURE_CONTRACT §4.1): get_document in the detail GET.",
+    "app/api/learning_units.py -> app.storage.database": "Registered read-only exception (ARCHITECTURE_CONTRACT §4.1): learning-unit GETs read storage directly.",
+    "app/api/learning_units.py -> app.storage.history": "Registered read-only exception (ARCHITECTURE_CONTRACT §4.1): require_revision guard in the learning-unit GET.",
+    "app/api/learning_units.py -> app.storage.repositories": "Registered read-only exception (ARCHITECTURE_CONTRACT §4.1): unit list/detail primitives.",
+    "app/api/questions.py -> app.storage.database": "Registered read-only exception (ARCHITECTURE_CONTRACT §4.1): question GETs read storage directly.",
+    "app/api/questions.py -> app.storage.history": "Registered read-only exception (ARCHITECTURE_CONTRACT §4.1): require_current_unit guard in the question GET.",
+    "app/api/questions.py -> app.storage.repositories": "Registered read-only exception (ARCHITECTURE_CONTRACT §4.1): question primitives.",
+    "app/api/recall.py -> app.storage.database": "Registered read-only exception (ARCHITECTURE_CONTRACT §4.1): recall GETs resolve the database path.",
+    "app/api/review_tasks.py -> app.storage.database": "Registered read-only exception (ARCHITECTURE_CONTRACT §4.1): review-task GETs read storage directly.",
+    "app/api/review_tasks.py -> app.storage.repositories": "Registered read-only exception (ARCHITECTURE_CONTRACT §4.1): get_document in the task detail GET.",
+    "app/api/weakness.py -> app.storage.database": "Registered read-only exception (ARCHITECTURE_CONTRACT §4.1): weakness GETs read storage directly.",
+    "app/api/weakness.py -> app.storage.history": "Registered read-only exception (ARCHITECTURE_CONTRACT §4.1): require_current_unit guard in the weakness GET.",
+    "app/api/weakness.py -> app.storage.repositories": "Registered read-only exception (ARCHITECTURE_CONTRACT §4.1): weakness primitives."
+  }
 }

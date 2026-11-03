@@ -13,6 +13,7 @@
 | G6 | `app` 内**显式的模块级 import 语句**不得成环 | 已实现，基线为空 |
 | G8 | `sqlite3.connect(` 只能出现在 `app/storage` | 已实现，基线为空 |
 | G9 | 前端除约定 Transport（`lib/desktop-api.ts`）与 `*.d.ts` 外，不得 import `@tauri-apps/api*`，也不得引用 `window.__TAURI__` / `globalThis.__TAURI__` | 已实现，基线为空 |
+| G10 | `app/api` 不得依赖 `app/storage` | 已实现，14 条登记例外（6 个模块 / 14 个导入点，见 `ARCHITECTURE_CONTRACT.md` §4.1，只许收缩） |
 | G4 | `review_tasks` 状态推导只在 Review 服务内 | 未实现 |
 | G5 | review 域 GET 必须使用只读连接 | 未实现 |
 | G7 | 不得跨模块导入私有符号 | 未实现 |
@@ -29,16 +30,18 @@ G4/G5/G7 需要先确定各自的检测语义，不在 v1 内。
 - 每条规则必须带负向测试：把同一个函数指向 `tmp_path` 下的合成目录树，证明注入
   违规后检测器确实失败。没有负向测试的规则不算门禁。
 - `Violation.key` 是对照基线的稳定身份，`path:line` 只给人看。基线里已有的条目必须
-  用能承受无关改动的 key（格式见下节「key 粒度」）。G2/G3/G6 的基线现在为空，对应测试
-  还断言它保持为空；给这三条规则新增豁免是一次需要评审的改动：同时改
-  `architecture_baseline.json` 和那条断言，并把 key 换成稳定形式。
+  用能承受无关改动的 key（格式见下节「key 粒度」）。G2/G3/G6/G8/G9 的基线现在为空，对应
+  测试还断言它保持为空；给这几条规则新增豁免是一次需要评审的改动：同时改
+  `architecture_baseline.json` 和那条断言，并把 key 换成稳定形式。G10 的基线不是空表，
+  而是合同 §4.1 登记的 14 个只读例外——它只许收缩，不新增；`assert_no_unexpected` 的
+  两个方向（新站点失败 / 过期条目失败）在这里同样生效。
 - `assert_no_unexpected` 同时检查两个方向：基线里没有的新**导入点**要失败，基线里已经
   检测不到的旧条目也要失败（棘轮，只许收缩）。粒度是「一对关系里的一处导入」：
   已被豁免的关系下再加一处 import 会产生一个新 key，门禁会报警，不会塌缩进原条目。
 
 ## key 粒度
 
-G1/G2 共用同一个边界检测器，key 规则一致：
+G1/G2/G10 共用同一个边界检测器，key 规则一致：
 
 - 基础形式是 `<导入方文件相对路径> -> <目标模块>`，例如
   `app/storage/history.py -> app.services.question_delivery`。
@@ -119,6 +122,12 @@ bash scripts/backend-python.sh -m pytest \
   `import(someVar)`）、计算出的 specifier、以及通过别名间接取全局（`const g = window; g.__TAURI__`、
   `window[key]`）都覆盖不到；注释会被先剥离（注释里的包名不会误报），但字符串字面量里
   只是提到包名仍会命中。它不能替代架构审查。
+- G10 只挡**导入**，不挡导入之后的行为。已经在基线里的模块继续在 API 层写裸 SQL、开可写
+  连接或自持事务，门禁看不见（对应 `ARCHITECTURE_CONTRACT.md` §4.2 的未清偿债务，靠评审）。
+  粒度也是「一条 import 语句一条边」，不是「一个符号一条边」：`from app.storage.database
+  import connection, readonly_connection` 只记一条 `-> app.storage.database`，在同一语句里
+  追加同模块的符号不会产生新 key。要新增对另一个 storage 模块的依赖（另一条 key），仍然会被
+  挡下；被放过的只是「同一模块、同一语句内多取一个符号」。
 
 检测器只对自己能解析的源码断言。发现无法静态判断的写法时，应在评审中说明，而不是
 放宽规则去“通过”。

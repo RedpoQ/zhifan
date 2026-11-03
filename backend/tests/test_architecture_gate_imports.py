@@ -1,4 +1,4 @@
-"""Architecture Gate v1: import-boundary detectors for G1, G2 and G6.
+"""Architecture Gate v1: import-boundary detectors for G1, G2, G6 and G10.
 
 Static only: sources are parsed with the standard library ``ast``; nothing is
 imported, executed, or connected to the application. Every detector is a pure
@@ -35,6 +35,7 @@ from tests.architecture_gate_support import (
 G1 = "G1"
 G2 = "G2"
 G6 = "G6"
+G10 = "G10"
 
 STORAGE_PACKAGE = "app.storage"
 SERVICES_PACKAGE = "app.services"
@@ -246,6 +247,25 @@ def detect_service_api_imports(root: Path) -> list[Violation]:
 
 
 # ---------------------------------------------------------------------------
+# G10: app/api must not depend on app/storage
+# ---------------------------------------------------------------------------
+
+
+def detect_api_storage_imports(root: Path) -> list[Violation]:
+    """G10: imports of ``app.storage`` from ``app.api``.
+
+    Registering the current sites in the baseline keeps them from being
+    rewritten in this phase while still making a *new* storage import in the
+    API layer fail. It scopes only the import: bare SQL and transactions
+    written inside a module that already carries a baselined import stay
+    invisible here (see ``docs/ARCHITECTURE_GATE.md``).
+    """
+    return _boundary_violations(
+        root, G10, importer_package=API_PACKAGE, forbidden=STORAGE_PACKAGE
+    )
+
+
+# ---------------------------------------------------------------------------
 # G6: no import cycles inside app
 # ---------------------------------------------------------------------------
 
@@ -398,6 +418,16 @@ def test_g2_services_do_not_depend_on_api() -> None:
     assert violations == []
 
 
+def test_g10_api_does_not_depend_on_storage() -> None:
+    violations = detect_api_storage_imports(backend_root())
+    assert_no_unexpected(G10, violations, load_baseline())
+    # The baseline is the register in ARCHITECTURE_CONTRACT.md §4.1: six API
+    # modules, fourteen import sites. It may only shrink: a module that is fully
+    # migrated must drop its entries, and a new import site in an already
+    # baselined module shows up as a "#N" key instead of hiding behind them.
+    assert {violation.key for violation in violations} == set(load_baseline()[G10])
+
+
 def test_g6_app_has_no_import_cycles() -> None:
     violations = detect_import_cycles(backend_root())
     assert load_baseline()[G6] == {}
@@ -501,6 +531,53 @@ def test_g2_detects_service_importing_api(tmp_path: Path) -> None:
     assert [violation.key for violation in violations] == [
         "app/services/bad.py -> app.api.x"
     ]
+
+
+def test_g10_detects_api_importing_storage(tmp_path: Path) -> None:
+    root = _package_tree(
+        tmp_path, {"app/api/routes.py": "from app.storage import database\n"}
+    )
+
+    violations = detect_api_storage_imports(root)
+
+    assert [violation.key for violation in violations] == [
+        "app/api/routes.py -> app.storage"
+    ]
+    assert violations[0].rule == G10
+
+
+def test_g10_detects_api_importing_a_storage_submodule(tmp_path: Path) -> None:
+    root = _package_tree(
+        tmp_path,
+        {
+            "app/storage/repositories.py": "",
+            "app/api/routes.py": "from app.storage.repositories import get_document\n",
+        },
+    )
+
+    violations = detect_api_storage_imports(root)
+
+    assert [violation.key for violation in violations] == [
+        "app/api/routes.py -> app.storage.repositories"
+    ]
+
+
+def test_g10_flags_a_second_site_in_a_baselined_module(tmp_path: Path) -> None:
+    root = _package_tree(
+        tmp_path,
+        {
+            "app/storage/repositories.py": "",
+            "app/api/routes.py": (
+                "from app.storage import database\n"
+                "from app.storage.repositories import get_document\n"
+            ),
+        },
+    )
+
+    baseline = _baseline_for(G10, "app/api/routes.py -> app.storage")
+
+    with pytest.raises(AssertionError, match=r"imports app\.storage\.repositories"):
+        assert_no_unexpected(G10, detect_api_storage_imports(root), baseline)
 
 
 TWO_SITES = "from app.services.x import y\nfrom app.services.x import z\n"
