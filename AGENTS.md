@@ -14,6 +14,7 @@ Do not expand into generic RAG chat, cloud collaboration, or an agent platform w
 | 模块所有权、依赖方向、复用规则、状态/事务语义（改代码前必读） | `docs/ARCHITECTURE_CONTRACT.md` |
 | 机检架构规则 G1/G2/G3/G6/G8/G9/G10、基线格式、检测能力边界 | `docs/ARCHITECTURE_GATE.md` |
 | 改动面 → 必需验证 | `docs/TEST_GATE.md` |
+| 何时审查、阻断标准、证据要求 | `docs/REVIEW_POLICY.md` |
 | 分支、PR、合并、破坏性操作 | `docs/GIT_WORKFLOW.md` |
 | Product identity | `docs/PRODUCT_CHARTER.md` |
 | Learning semantics (Evidence / Interpretation / Verification / Policy) | `docs/LEARNING_MODEL_V1.md` |
@@ -33,8 +34,8 @@ Do not expand into generic RAG chat, cloud collaboration, or an agent platform w
 | 做什么 | 读哪个文件 |
 | --- | --- |
 | 新增或修改业务功能 | `.claude/skills/zhifan-feature-development/SKILL.md` |
-| 提交/交付前的自检 | `.claude/skills/zhifan-change-verification/SKILL.md` |
-| 独立审查（只读 reviewer 看真实 diff） | `.claude/skills/independent-review/SKILL.md` |
+| 提交/交付前的自检与经验性验证 | `.claude/skills/zhifan-change-verification/SKILL.md` |
+| 高风险改动的独立审查（按需，不是默认） | `.claude/skills/independent-review/SKILL.md` |
 
 这些 Skill 是**仓库内的普通 Markdown**：任何 Agent（Claude Code / Pi / Codex）都直接用上面的路径读取并照做。
 不要假设某个工具会自动加载它们，也不要等它被「适配」成别的格式。
@@ -43,8 +44,8 @@ Do not expand into generic RAG chat, cloud collaboration, or an agent platform w
 
 只列最容易违反的七条；说明与债务清单见合同对应章节。
 
-1. 一个实体只有一个写者。`weakness_items`/`review_tasks`/`documents` 当前是多写者，新增写入必须并入既有入口，不新开第二个（`docs/ARCHITECTURE_CONTRACT.md` §4.3）。
-2. API 层只做「校验入参 → 调用 service → 映射错误码」，不直连 `app.storage`、不写 SQL 文本、不自持事务（§4.1）。
+1. 一个实体只有一个决定状态转换的地方。`weakness_items`/`review_tasks`/`documents` 的写入必须并入既有入口，并在同一事务内先校验当前状态（判定标准见 §4.6.1）。
+2. API 层只做「校验入参 → 调用 Application 层 → 映射错误码」，不直连 `app.storage`、不写 SQL 文本、不自持事务（§3）；存量例外见 §4.1、未清偿债务见 §4.2。
 3. 页面与组件不直接 `fetch`/`invoke`；数据只经 `src/lib/api.ts` 与 `src/lib/desktop-api.ts`（§2.2）。
 4. 迁移、回填与修复只发生在启动期，读取路径不得写库（§6）。
 5. 跨资源（SQLite + 文件）写入必须「先 staging → 原子命名 → 再提交数据库，失败时清理已命名产物」（§6）。
@@ -57,9 +58,9 @@ Do not expand into generic RAG chat, cloud collaboration, or an agent platform w
 
 ```bash
 bash scripts/backend-python.sh -m pytest \
-  tests/test_architecture_gate_imports.py
-  tests/test_architecture_gate_review_sql.py
-  tests/test_architecture_gate_sqlite.py
+  tests/test_architecture_gate_imports.py \
+  tests/test_architecture_gate_review_sql.py \
+  tests/test_architecture_gate_sqlite.py \
   tests/test_architecture_gate_frontend.py
 (cd frontend && npm test && npm run lint && npm run build)
 (cd frontend/src-tauri && cargo test)
