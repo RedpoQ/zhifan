@@ -360,6 +360,14 @@ tasks:
       判定依据：桌面端是单窗口 Tauri 应用，多标签页只存在于浏览器开发场景；单页内的生产写入
       只有 document-session 的两个 helper，二者都会通知，没有页面绕开。若将来需要多窗口同步，
       再补 storage 事件监听，不在本切片扩范围。
+      第 2 批（已集成 @ efc5d43）：新增 `useDocument` 收口 Document 读取与轮询，
+      Analysis / Study / Upload / Weakness 四个页面各删掉自己的 loading/error/fetch 副本；
+      修一处真实回归（切换资料后残留上一资料的学习单元与选中项，改用渲染期派生状态重置）。
+      第 3 批（已集成 @ 3888b79 + ff0814a）：`StudyWorkbenchPage` 1705→1270 行、useState 40→7，
+      答题会话抽成 `useStudySession`，代次守卫三个 ref 与幂等键整体迁移。
+      第 4 批（已集成 @ efc5d43）：移除 hook 三个无消费方的返回成员；路由前缀收敛到 `lib/routes.ts`。
+      **开放的产品问题（未决，勿自行裁定）**：current-document 指向 A 时读取状态为 failed 的 B，
+      会话是否应切到 B。当前行为是会话保持 A，已有测试钉住现状并标注为开放问题。
       核心问题不是文件体积，而是同一实体没有唯一所有者：current-document 有 5 个写入点，
       saveCurrentDocumentId 会用旧缓存的 title/status 配新 id；Document 被 4 个页面各自拉取；
       ReviewTask 状态语义有 4 处实现；路由形状硬编码在 5 个文件里。
@@ -417,7 +425,7 @@ tasks:
     title: "Desktop 配置 GET 的隐式迁移写入"
     domain: api
     priority: P1
-    status: READY
+    status: DONE
     goal: >
       消除 GET /api/desktop/config 在读取时执行凭据迁移与配置写入的副作用。
     invariants:
@@ -428,17 +436,80 @@ tasks:
       allowed:
         - "backend/app/api/desktop_config.py"
         - "backend/app/services/desktop_config_service.py"
+        - "backend/app/main.py（启动期迁移接线，派工前补登）"
         - "backend/tests/**"
       forbidden:
         - "frontend/**"
     acceptance:
       - "GET 不再写 secret store 或配置文件"
       - "既有迁移行为有替代入口且被测试覆盖"
-    tests: null
-    audit: null
-    commit: null
+    tests:
+      command: "集成 HEAD 上：desktop_config 相关 + 全量"
+      result: "89 passed（desktop_config）/ 1535 passed, 4 skipped（全量，本任务并入时）"
+      run_at: "2026-11-03"
+      interpreter: "Python 3.12.14（backend/.venv）"
+      note: "全量数字随后由 R1-011 与本批合并提升；见 R1-011 条目。"
+    audit:
+      rounds: 1
+      blocking_found: 1
+      blocking_fixed: 1
+      final: >
+        1 BLOCKER（scope 未列 backend/app/main.py，属派工单缺陷，已补登 scope 而非改代码）
+        + 2 WARNING：读路径仍删除临时文件（转 R1-011 修复）、迁移失败仅日志可见（接受）
+      reports:
+        - "r1-010 审计：GET 三条链路核对、启动接线与顺序、升级路径脱敏一致、失败容忍、幂等"
+    commit: "54d7187"
     blocked_reason: null
     notes: >
-      来源：Documents GET 审计的域外发现。证据指向 desktop_config_service.load_config
-      调用 _migrate_legacy_credential，后者执行 secret_store.save_secret 与
-      _write_config_file。尚未独立复核，执行前需先确认调用链与触发条件。
+      改动：`load_config()` 不再调用 `_migrate_legacy_credential`；迁移改为
+      `migrate_legacy_credentials()` 显式入口，由 `app/main.py` 的 startup hook 在
+      桌面模式下执行一次，异常被捕获并记 warning，不阻止启动。
+      派工单最初漏写 `backend/app/main.py` 到 scope.allowed，审计据此判 BLOCKER；
+      这是派工侧错误，补登 scope 并在此记录，不改代码迎合单据。
+
+  - id: R1-011
+    title: "Secret store 读路径的删除副作用"
+    domain: storage
+    priority: P1
+    status: DONE
+    goal: >
+      `secret_store.load_record()` 不再删除任何文件；遗留临时文件改由写路径回收。
+    invariants:
+      - "读凭据不产生任何文件系统写入"
+      - "遗留临时文件仍会被回收，不在读路径堆积"
+      - "凭据存储格式与读写契约不变"
+    depends_on: ["R1-010"]
+    scope:
+      allowed:
+        - "backend/app/services/secret_store.py"
+        - "backend/tests/**"
+      forbidden:
+        - "frontend/**"
+    acceptance:
+      - "GET config / GET status 之后遗留临时文件仍然存在"
+      - "写路径仍会回收过期临时文件"
+      - "并发写入者的临时文件不会被误删"
+    tests:
+      command: "集成 HEAD 上：凭据与配置相关 + 门禁 + 全量"
+      result: "108 passed（secret/desktop_config）/ 64 passed（门禁）/ 1543 passed, 4 skipped（全量）"
+      run_at: "2026-11-03"
+      interpreter: "Python 3.12.14（backend/.venv）"
+    audit:
+      rounds: 2
+      blocking_found: 0
+      final: >
+        第 1 轮：0 BLOCKER + 1 WARNING——把清理移到写路径引入了写-写竞态
+        （两进程并发保存时互删临时文件）。第 2 轮加 10 分钟 mtime 阈值后：
+        0 BLOCKER + 1 WARNING（阈值降低但非互斥，TOCTOU 与时钟跳变仍存残余窗口，接受）
+      reports:
+        - "r1-011 审计第 1 轮：读路径纯度、清理入口可达性、写-写竞态"
+        - "r1-011 审计第 2 轮（与前端清理合并审）：阈值实现的残余窗口、TOCTOU、测试判别力"
+    commit: "96458cc"
+    blocked_reason: null
+    notes: >
+      来源：R1-010 审计的 WARNING。`load_record()` 原来在检查凭据文件是否存在**之前**
+      就调用 `_cleanup_stale_temp_files()`，因此读配置也会删文件。
+      现在读路径只读；清理留在 `save_secret` / `delete_secret`，并加
+      `STALE_TEMP_FILE_AGE_SECONDS = 600` 的 mtime 阈值，避免删掉并发写入者正在用的临时文件。
+      已知残余风险（接受）：写入进程若暂停超过 10 分钟，其临时文件可能被判为陈旧；
+      stat 与 unlink 之间不是原子操作。正常的小体积凭据写入不会接近该阈值。
