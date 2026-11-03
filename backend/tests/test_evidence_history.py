@@ -319,7 +319,8 @@ def test_backfill_does_not_create_historical_task():
 
 def test_committed_answer_response_survives_reprocess_before_feedback_read(monkeypatch):
     doc, _, q, _ = seed()
-    import app.api.documents as api
+    # submit_answer is used by the question answer endpoint (app.api.questions).
+    import app.api.questions as api
     original = api.submit_answer
     def submit_then_reprocess(*args, **kwargs):
         result = original(*args, **kwargs)
