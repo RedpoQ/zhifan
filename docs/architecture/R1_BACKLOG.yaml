@@ -193,25 +193,27 @@ tasks:
       - "存在一个可测试的 Unit of Work / 连接所有权契约"
       - "回归测试覆盖正常、异常、嵌套三种路径"
     tests:
-      command: "切片 1 集成 HEAD 26d118c 上：目标测试 / 门禁 / 全量"
-      result: "10 passed（连接合同）/ 64 passed（门禁）/ 1489 passed, 4 skipped（全量）"
+      command: "切片 1 于 26d118c、切片 2 于 6d9d0d0 上分别复跑：目标测试 / 门禁 / 全量"
+      result: "切片 1：10 / 64 / 1489；切片 2：14 passed / 64 passed / 1493 passed, 4 skipped"
       run_at: "2026-11-03"
       interpreter: "Python 3.12.14（backend/.venv）"
       note: "上述三条由主控在集成 worktree 独立复跑，未采信 Worker 自述。"
     audit:
-      rounds: 2
+      rounds: 3
       blocking_found: 0
-      final: "切片 1：0 BLOCKER、0 WARNING、1 UNKNOWN（嵌套路径未定义），建议合入"
+      final: "切片 1：0 BLOCKER/0 WARNING/1 UNKNOWN；切片 2：0 BLOCKER/1 WARNING/0 UNKNOWN，建议合入"
       reports:
         - "transactions-audit：事务入口清单、所有权矩阵、8 个可独立切片（HEAD b557f55）"
         - "conn-slice1（0dca144..26d118c）：提交/回滚语义、关闭覆盖、monkeypatch 查找、两处迁移等价性"
+        - "conn-slice2（26d118c..6d9d0d0）：7 处逐点核对、别名遮蔽、连接逃逸、monkeypatch 残留；1 WARNING = document_processor 与 ai_learning_service 缺服务级异常回滚回归"
     commit: null
     blocked_reason: null
     notes: >
       切片进度（共 33 处调用点，按风险升序）：
       [已完成] 切片 1 = 建立合同 + 迁移 2 处（answer_service、review_validation_service），
       已集成到 chore/r1-integration-v1 @ 26d118c；新增 database.connection / readonly_connection。
-      [进行中] 切片 2 = document_processor、document_ingestion、ai_learning_service（7 处）。
+      [已完成] 切片 2 = document_processor、document_ingestion、ai_learning_service（7 处），
+      提交 6d9d0d0，集成于 1115ce8。其 1 条 WARNING（服务级异常回滚测试缺口）并入切片 3 补齐。
       [待派] 切片 3 = recall_service、review_task_service、learning_unit_service、
       question_service、local_retrieval（10 处）。
       [待派] 切片 4 = api 层与其余调用点；其中 api/documents.py 与 R1-004 共享文件，必须串行。
