@@ -65,7 +65,6 @@ export type StudySession = {
   unitsLoading: boolean
   unitsError: string | null
   currentUnits: LearningUnitResponse[]
-  activeUnitId: string
   activeUnit: LearningUnitResponse | null
   resolvedActiveUnitId: string
   showUnitList: boolean
@@ -92,8 +91,6 @@ export type StudySession = {
   // Answer draft and submission
   answerDraft: string
   setAnswerDraft: (value: string) => void
-  answerPayload: AnswerPayload | undefined
-  answerDisplay: string
   canSubmitAnswer: boolean
   submittedAnswer: string
   submitLoading: boolean
@@ -473,7 +470,6 @@ export function useStudySession({
     unitsLoading,
     unitsError,
     currentUnits,
-    activeUnitId,
     activeUnit,
     resolvedActiveUnitId,
     showUnitList,
@@ -498,8 +494,6 @@ export function useStudySession({
     isNextQuestionInFlight: () => nextQuestionInFlightRef.current,
     answerDraft,
     setAnswerDraft,
-    answerPayload,
-    answerDisplay,
     canSubmitAnswer,
     submittedAnswer,
     submitLoading,

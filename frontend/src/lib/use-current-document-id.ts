@@ -2,9 +2,7 @@ import { useSyncExternalStore } from 'react'
 import { useLocation } from 'react-router-dom'
 
 import { getCurrentDocumentFromStorage, subscribeCurrentDocument } from '@/lib/document-session'
-
-const DOCUMENT_ID_ROUTES = ['/analysis/', '/study/', '/read/', '/recall/', '/history/', '/weakness/document/']
-const WEAKNESS_DETAIL_ROUTE = '/weakness/detail/'
+import { DOCUMENT_ID_ROUTE_PREFIXES, WEAKNESS_DETAIL_ROUTE } from '@/lib/routes'
 
 function getStoredDocumentId(): string | null {
   return getCurrentDocumentFromStorage()?.id ?? null
@@ -46,7 +44,7 @@ export function useCurrentDocumentId(): string | null {
 }
 
 export function extractDocumentId(pathname: string): string | null {
-  for (const prefix of DOCUMENT_ID_ROUTES) {
+  for (const prefix of DOCUMENT_ID_ROUTE_PREFIXES) {
     if (pathname.startsWith(prefix)) {
       const rest = pathname.slice(prefix.length)
       const id = rest.split('/')[0]

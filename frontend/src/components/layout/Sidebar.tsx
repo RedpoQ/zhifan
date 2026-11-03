@@ -3,6 +3,7 @@ import { BookOpenText, Compass, History, Library, PanelLeftClose, PanelLeftOpen,
 import { Link, useLocation } from 'react-router-dom'
 
 import { Button } from '@/components/ui/button'
+import { isDocumentHistoryPath, isHomePath, isLearningMapPath, isSettingsPath } from '@/lib/routes'
 import { useCurrentDocumentId } from '@/lib/use-current-document-id'
 import { cn } from '@/lib/utils'
 import { APP_DISPLAY_VERSION } from '@/lib/version'
@@ -19,9 +20,9 @@ export function Sidebar({ collapsed = false, onToggle, onNavigate, mobile = fals
   const documentId = useCurrentDocumentId()
   const analysisTo = documentId ? `/analysis/${documentId}` : '/analysis'
   const items = [
-    { label: '资料中心', icon: Library, to: '/', active: pathname === '/' },
-    { label: '学习地图', icon: BookOpenText, to: analysisTo, active: /^\/(analysis|read|recall)(\/|$)/.test(pathname) },
-    ...(documentId ? [{ label: '本资料学习历史', icon: History, to: `/history/${documentId}`, active: pathname.startsWith('/history/') }] : []),
+    { label: '资料中心', icon: Library, to: '/', active: isHomePath(pathname) },
+    { label: '学习地图', icon: BookOpenText, to: analysisTo, active: isLearningMapPath(pathname) },
+    ...(documentId ? [{ label: '本资料学习历史', icon: History, to: `/history/${documentId}`, active: isDocumentHistoryPath(pathname) }] : []),
   ]
   const linkClass = (active: boolean) => cn('shell-nav-link flex min-h-11 items-center gap-3 rounded-xl px-3 py-3 text-sm transition-colors', collapsed && 'justify-center', active ? 'bg-[var(--accent)] font-semibold text-[var(--primary)]' : 'text-[var(--secondary)] hover:bg-[var(--state-hover)]')
 
@@ -42,7 +43,7 @@ export function Sidebar({ collapsed = false, onToggle, onNavigate, mobile = fals
         </Link>)}
       </nav>
       <footer className="mt-auto shrink-0 border-t border-[var(--border)] bg-[var(--panel-bg)] px-3 py-3">
-        <Link to="/settings" onClick={onNavigate} aria-current={pathname.startsWith('/settings') ? 'page' : false} title={collapsed ? '设置' : undefined} className={linkClass(pathname.startsWith('/settings'))}>
+        <Link to="/settings" onClick={onNavigate} aria-current={isSettingsPath(pathname) ? 'page' : false} title={collapsed ? '设置' : undefined} className={linkClass(isSettingsPath(pathname))}>
           <Settings aria-hidden="true" className="h-5 w-5 shrink-0" /><span className={collapsed ? 'sr-only' : undefined}>设置</span>
         </Link>
         <div className="pt-2 text-center text-xs text-[var(--secondary)]">{collapsed ? <span className="break-all" title={`${APP_DISPLAY_VERSION} 本地版`}>{APP_DISPLAY_VERSION}</span> : `${APP_DISPLAY_VERSION} 本地版`}</div>
