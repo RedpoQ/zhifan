@@ -3,13 +3,13 @@ import { BookOpen, CheckCircle2, FileQuestion, Info, Loader2, Play, RefreshCcw }
 import { Link, useNavigate, useParams } from 'react-router-dom'
 
 import { Button } from '@/components/ui/button'
-import { getDocumentById, getReviewTasks, startReviewTask } from '@/lib/api'
+import { getReviewTasks, startReviewTask } from '@/lib/api'
 import {
   getCurrentDocumentFromStorage,
-  saveCurrentDocument,
   saveCurrentLearningUnit,
 } from '@/lib/document-session'
-import type { DocumentDetailResponse, ReviewTaskResponse, ReviewTaskStatus } from '@/lib/api-types'
+import type { ReviewTaskResponse, ReviewTaskStatus } from '@/lib/api-types'
+import { useDocument } from '@/lib/use-document'
 import { formatLearningUnitTitle, formatSourceRefs } from '@/lib/utils'
 
 const STATUS_LABELS: Record<ReviewTaskStatus, string> = {
@@ -38,14 +38,17 @@ export function WeaknessPage() {
   const navigate = useNavigate()
   const documentId = params.documentId ?? getCurrentDocumentFromStorage()?.id ?? null
 
-  const [document, setDocument] = useState<DocumentDetailResponse | null>(null)
   const [tasks, setTasks] = useState<ReviewTaskResponse[]>([])
   const [selectedId, setSelectedId] = useState<string | null>(null)
-  const [loading, setLoading] = useState(Boolean(documentId))
-  const [error, setError] = useState<string | null>(null)
+  const [tasksLoading, setTasksLoading] = useState(Boolean(documentId))
+  const [tasksError, setTasksError] = useState<string | null>(null)
   const [actionError, setActionError] = useState<string | null>(null)
   const [startingId, setStartingId] = useState<string | null>(null)
   const [reloadKey, setReloadKey] = useState(0)
+
+  // The queue needs the document title; the read itself is owned by useDocument.
+  const documentRead = useDocument(documentId, { fallbackErrorMessage: '加载复习队列失败' })
+  const document = documentRead.document
 
   useEffect(() => {
     if (!documentId) return
@@ -53,36 +56,23 @@ export function WeaknessPage() {
     const id = documentId
 
     async function loadQueue() {
-      setLoading(true)
-      setError(null)
+      setTasksLoading(true)
+      setTasksError(null)
       try {
-        const [doc, response] = await Promise.all([
-          getDocumentById(id),
-          getReviewTasks(id),
-        ])
+        const response = await getReviewTasks(id)
         if (cancelled) return
-        setDocument(doc)
         setTasks(response.tasks)
         setSelectedId((current) =>
           current && response.tasks.some((task) => task.id === current)
             ? current
             : response.tasks[0]?.id ?? null,
         )
-        saveCurrentDocument({
-          id: doc.id,
-          title: doc.title,
-          fileName: doc.fileName,
-          totalPages: doc.pageCount,
-          parsedPages: doc.pageCount,
-          chunkCount: doc.chunkCount,
-          status: doc.status === 'ready' ? 'ready' : 'processing',
-        })
       } catch (loadError) {
         if (!cancelled) {
-          setError(loadError instanceof Error ? loadError.message : '加载复习队列失败')
+          setTasksError(loadError instanceof Error ? loadError.message : '加载复习队列失败')
         }
       } finally {
-        if (!cancelled) setLoading(false)
+        if (!cancelled) setTasksLoading(false)
       }
     }
 
@@ -91,6 +81,9 @@ export function WeaknessPage() {
       cancelled = true
     }
   }, [documentId, reloadKey])
+
+  const loading = documentRead.loading || tasksLoading
+  const error = documentRead.error ?? tasksError
 
   const selectedTask = useMemo(
     () => tasks.find((task) => task.id === selectedId) ?? tasks[0] ?? null,
@@ -151,7 +144,7 @@ export function WeaknessPage() {
   if (error) {
     return (
       <QueueMessage title="复习队列暂时不可用" description={error}>
-        <Button type="button" variant="secondary" onClick={() => setReloadKey((value) => value + 1)}>
+        <Button type="button" variant="secondary" onClick={() => { setReloadKey((value) => value + 1); documentRead.refresh() }}>
           <RefreshCcw className="mr-2 h-4 w-4" />
           重试
         </Button>

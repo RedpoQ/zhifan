@@ -2184,3 +2184,34 @@ describe('Practice safe-read view', () => {
   })
 
 })
+
+describe('Document session projection from the queue read', () => {
+  it('records a ready document with the parsed page count', async () => {
+    localStorage.clear()
+    renderQueue()
+    await screen.findAllByText('核心概念')
+
+    await waitFor(() => expect(localStorage.getItem('zhifan.current-document')).not.toBeNull())
+    expect(JSON.parse(localStorage.getItem('zhifan.current-document')!)).toEqual({
+      id: 'doc-1',
+      title: '测试资料',
+      fileName: 'test.pdf',
+      totalPages: 2,
+      parsedPages: 2,
+      chunkCount: 2,
+      status: 'ready',
+    })
+  })
+
+  it('does not project an unparseable document status into the session', async () => {
+    localStorage.clear()
+    // R1-006 batch 2 decision: only ready/processing describe a usable document.
+    // The queue used to write `status: 'processing'` even for a failed document,
+    // claiming parsing was still running after the server said it failed.
+    vi.mocked(api.getDocumentById).mockResolvedValue({ ...document, status: 'failed' })
+    renderQueue()
+    await screen.findAllByText('核心概念')
+
+    expect(localStorage.getItem('zhifan.current-document')).toBeNull()
+  })
+})
