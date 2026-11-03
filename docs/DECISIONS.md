@@ -500,3 +500,21 @@ Design Freeze 的含义：
 - 规则以 SQL `CASE` 内联在存储层时无法单测、无法给出原因码，也无法区分“未观察”和“保留状态”。
 - 创建跟随失败写事件，保证学习者不需要额外一次列表读取就拥有可执行任务，且与 Attempt/Weakness 同事务回滚。
 - GET 写库会使读接口变成写入者，并在旧 revision 上产生隐式补建；把修复显式化为启动 reconcile 后，读路径无副作用且可幂等重跑。
+
+## 2026-11-03：Desktop 业务通信改为 Tauri IPC + stdio，取消本地 HTTP
+
+决定：
+
+- 正式 Windows Desktop 不再启动 uvicorn，不绑定任何业务 TCP 端口。
+- 链路固定为：React → Tauri command → Rust → stdio NDJSON → Python worker → httpx `ASGITransport` → FastAPI app。
+- Rust 只负责进程、关联、超时、取消与大小限制，不复制任何业务规则；Python worker 不感知 Tauri；FastAPI 应用不感知传输。
+- 浏览器开发环境继续使用 HTTP adapter，业务语义与 IPC 必须一致。
+- 协议细节见 `docs/DESKTOP_IPC_PROTOCOL.md`（V1 已冻结）。
+
+原因：
+
+- 现有业务通道建在 localhost TCP 上，端口既是攻击面，也是当前最常见的启动失败来源（占用、防火墙、IPv6 解析差异）。把 8010 换成随机端口只是隐藏了端口，没有取消监听。
+- Rust 侧的 spawn 已经建立 stdin/stdout 管道，stdio 不需要 named pipe、不需要新依赖，Windows 打包与子进程清理路径最短。
+- 复用 `httpx.ASGITransport` 让路由、依赖注入、Pydantic 校验、异常处理器与错误码零复制；Rust 逐条重写路由会把业务规则变成第二份实现，直接违反 Architecture Contract 的单一所有者原则。
+- 文件上传改为传字节而非传路径：WebView2 的 `File` 对象本来就没有真实路径，传字节同时消灭了路径穿越面。
+- 拒绝的方案：随机端口（仍在监听 TCP）；named pipe（Windows 可行，但多一层 ACL 与生命周期，收益不足）；Rust 内嵌 Python（打包与崩溃隔离代价更大）。
