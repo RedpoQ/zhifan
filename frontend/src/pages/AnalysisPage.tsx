@@ -293,6 +293,22 @@ export function AnalysisPage() {
   const docLoading = documentRead.loading
   const docError = documentRead.error
 
+  // Everything below (units, selected unit, weakness projection, loading) is
+  // derived from ONE document. Switching identity must drop it, otherwise the
+  // new document renders with the previous document's unit list and the
+  // selected unit keeps pointing at an id the new list does not contain.
+  // The read itself belongs to useDocument; this only resets page-derived
+  // state, during render, so the new identity never paints the old units.
+  const [unitsDocumentId, setUnitsDocumentId] = useState(documentId)
+  if (unitsDocumentId !== documentId) {
+    setUnitsDocumentId(documentId)
+    setUnits([])
+    setSelectedUnitId(null)
+    setWeaknessItems([])
+    setWeaknessReadState('loading')
+    setLoading(true)
+  }
+
   useEffect(() => {
     if (!document || document.id !== documentId || document.status !== 'ready') return
     let cancelled = false
