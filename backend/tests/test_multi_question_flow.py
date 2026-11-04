@@ -14,7 +14,7 @@ from app.services.question_service import (
     generate_questions_for_learning_unit,
     save_questions,
 )
-from app.services.question_types import normalize_question_type, question_type_label
+from app.models.question_types import normalize_question_type, question_type_label
 from app.storage import database, init_database, insert_chunks, insert_document, insert_learning_unit
 
 client = TestClient(app)

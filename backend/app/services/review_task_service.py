@@ -5,21 +5,29 @@ from __future__ import annotations
 import json
 import sqlite3
 import uuid
+from contextlib import closing
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
-from app.storage.history import require_current_unit
-from app.storage.repositories import list_current_weakness_items, list_current_review_tasks
+from app.storage.history import SupersededScopeError, require_current_unit
+from app.storage.repositories import (
+    list_current_review_tasks,
+    list_document_ids_with_weakness_items,
+    list_weakness_items,
+)
 
 from app.storage import (
+    connection,
     find_review_task_for_weakness,
     get_connection,
+    get_readonly_connection,
     get_latest_review_validation_feedback,
     get_review_task,
     get_weakness_item,
     insert_review_task,
+    sync_review_task_source_attempt,
     update_review_task_completed,
     update_review_task_started,
 )
@@ -30,12 +38,143 @@ IN_PROGRESS = "in_progress"
 AWAITING_VALIDATION = "awaiting_validation"
 VALIDATED = "validated"
 
+FAILURE_RESULTS = frozenset({"wrong", "partial"})
+
 
 class ReviewTaskTransitionError(ValueError):
     def __init__(self, *, current_status: str, action: str) -> None:
         self.current_status = current_status
         self.action = action
         super().__init__(f"cannot {action} review task from {current_status}")
+
+
+@dataclass(frozen=True, slots=True)
+class ReopenDecision:
+    """Review-domain decision for a task that just gained new evidence."""
+
+    next_status: str
+    reopen: bool
+    reason: str
+
+
+@dataclass(frozen=True, slots=True)
+class ReopenOutcome:
+    """What actually happened when new evidence reached a review task."""
+
+    applied: bool
+    task_id: str | None
+    previous_status: str | None
+    next_status: str | None
+    reason: str
+
+
+@dataclass(frozen=True, slots=True)
+class ReconcileSkip:
+    """One WeaknessItem that the repair scan did not turn into a task."""
+
+    weakness_item_id: str
+    reason: str
+
+
+@dataclass(frozen=True, slots=True)
+class ReconcileResult:
+    """Outcome of an idempotent ReviewTask repair scan."""
+
+    scanned: int = 0
+    created: int = 0
+    skipped: tuple[ReconcileSkip, ...] = ()
+    candidates: tuple[str, ...] = ()
+    dry_run: bool = False
+    documents: int = 0
+
+    def merged(self, other: "ReconcileResult") -> "ReconcileResult":
+        return ReconcileResult(
+            scanned=self.scanned + other.scanned,
+            created=self.created + other.created,
+            skipped=self.skipped + other.skipped,
+            candidates=self.candidates + other.candidates,
+            dry_run=self.dry_run,
+            documents=self.documents + other.documents,
+        )
+
+
+def reconcile_decision(current_status: str, observed_result: str) -> ReopenDecision:
+    """Decide the review-task status for one new observation.
+
+    Only a real failure observation can move a task, and only a previously
+    validated task reopens. Every other state keeps its status while the task's
+    source evidence still advances to the newest Attempt.
+    """
+    if observed_result not in FAILURE_RESULTS:
+        return ReopenDecision(
+            next_status=current_status,
+            reopen=False,
+            reason="not_a_failure_observation",
+        )
+    if current_status == VALIDATED:
+        return ReopenDecision(next_status=PENDING, reopen=True, reason="reopened_from_validated")
+    return ReopenDecision(
+        next_status=current_status,
+        reopen=False,
+        reason="status_preserved",
+    )
+
+
+def sync_review_task_evidence_in_connection(
+    conn: sqlite3.Connection,
+    *,
+    weakness_item_id: str | None,
+    attempt_id: str,
+    observed_result: str,
+) -> ReopenOutcome:
+    """Record one Attempt as a review task's current evidence.
+
+    This is the Review domain's only in-transaction state transition for new
+    evidence, and it is also where a failure observation creates the task. The
+    caller owns the transaction: this function never begins, commits, or rolls
+    back, and it lets exceptions propagate so the caller's rollback covers the
+    whole write.
+    """
+    if not conn.in_transaction:
+        raise RuntimeError(
+            "sync_review_task_evidence_in_connection requires a caller-owned transaction"
+        )
+    if not weakness_item_id:
+        return ReopenOutcome(
+            applied=False,
+            task_id=None,
+            previous_status=None,
+            next_status=None,
+            reason="no_task",
+        )
+
+    existing = find_review_task_for_weakness(conn, weakness_item_id)
+    task = ensure_review_task_for_weakness_in_connection(conn, weakness_item_id)
+    if task is None:
+        return ReopenOutcome(
+            applied=False,
+            task_id=None,
+            previous_status=None,
+            next_status=None,
+            reason="no_task",
+        )
+    created = existing is None
+
+    previous_status = str(task["status"])
+    decision = reconcile_decision(previous_status, observed_result)
+    rows = sync_review_task_source_attempt(
+        conn,
+        review_task_id=str(task["id"]),
+        source_attempt_id=attempt_id,
+        next_status=decision.next_status,
+    )
+    return ReopenOutcome(
+        applied=rows == 1,
+        task_id=str(task["id"]),
+        previous_status=None if created else previous_status,
+        next_status=decision.next_status,
+        reason="created" if created else decision.reason,
+    )
 
 
 @dataclass(slots=True)
@@ -159,29 +298,54 @@ def _insert_for_weakness(conn: sqlite3.Connection, weakness: sqlite3.Row) -> Non
     )
 
 
+def ensure_review_task_for_weakness_in_connection(
+    conn: sqlite3.Connection,
+    weakness_item_id: str,
+) -> sqlite3.Row | None:
+    """Return the task for a WeaknessItem, creating it once if missing.
+
+    Runs inside the caller's transaction so a failure observation and its task
+    commit or roll back together. The UNIQUE(weakness_item_id) constraint is
+    the final guard when two connections race.
+    """
+    if not conn.in_transaction:
+        raise RuntimeError(
+            "ensure_review_task_for_weakness_in_connection requires a caller-owned transaction"
+        )
+    weakness = get_weakness_item(conn, weakness_item_id)
+    if weakness is None:
+        return None
+    require_current_unit(conn, str(weakness["learning_unit_id"]))
+    row = find_review_task_for_weakness(conn, weakness_item_id)
+    if row is None:
+        try:
+            _insert_for_weakness(conn, weakness)
+        except sqlite3.IntegrityError:
+            # Only a lost UNIQUE(weakness_item_id) race is benign, and only if
+            # the winner's row is visible here. Otherwise the failure is real
+            # (id collision, missing foreign key, ...) and must abort the
+            # caller's transaction rather than look like "no task".
+            row = find_review_task_for_weakness(conn, weakness_item_id)
+            if row is None:
+                raise
+        else:
+            row = find_review_task_for_weakness(conn, weakness_item_id)
+    return row
+
+
 def get_or_create_review_task(
     weakness_item_id: str,
     *,
     db_path: Path | str,
 ) -> ReviewTask | None:
-    with get_connection(Path(db_path)) as conn:
-        conn.execute("BEGIN IMMEDIATE;")
-        weakness = get_weakness_item(conn, weakness_item_id)
-        if weakness is None:
+    with closing(get_connection(Path(db_path))) as conn:
+        try:
+            conn.execute("BEGIN IMMEDIATE;")
+            row = ensure_review_task_for_weakness_in_connection(conn, weakness_item_id)
+            conn.commit()
+        except Exception:
             conn.rollback()
-            return None
-
-        require_current_unit(conn, str(weakness["learning_unit_id"]))
-        row = find_review_task_for_weakness(conn, weakness_item_id)
-        if row is None:
-            try:
-                _insert_for_weakness(conn, weakness)
-            except sqlite3.IntegrityError:
-                # The UNIQUE(weakness_item_id) constraint is the final guard if
-                # another connection created the task first.
-                pass
-            row = find_review_task_for_weakness(conn, weakness_item_id)
-        conn.commit()
+            raise
 
     return _to_review_task(row) if row is not None else None
 
@@ -191,14 +355,9 @@ def list_review_tasks_for_document(
     *,
     db_path: Path | str,
 ) -> list[ReviewTask]:
-    with get_connection(Path(db_path)) as conn:
-        conn.execute("BEGIN IMMEDIATE;")
-        for weakness in list_current_weakness_items(conn, document_id):
-            if find_review_task_for_weakness(conn, str(weakness["id"])) is None:
-                try:
-                    _insert_for_weakness(conn, weakness)
-                except sqlite3.IntegrityError:
-                    pass
+    """Pure read of persisted tasks; task creation happens on the write path."""
+    with closing(get_readonly_connection(db_path)) as conn:
+        conn.execute("BEGIN;")
         rows = list_current_review_tasks(conn, document_id)
         tasks = [
             _to_review_task(
@@ -207,8 +366,105 @@ def list_review_tasks_for_document(
             )
             for row in rows
         ]
-        conn.commit()
     return tasks
+
+
+def reconcile_review_tasks_for_document(
+    document_id: str,
+    *,
+    db_path: Path | str,
+    dry_run: bool = False,
+) -> ReconcileResult:
+    """Idempotently give current WeaknessItems the review task they own.
+
+    Repair path for facts written before tasks were created on the write path.
+    It only creates what is missing: it never rewrites an existing task and
+    never materializes a task for a superseded revision.
+    """
+    if dry_run:
+        with closing(get_readonly_connection(db_path)) as conn:
+            conn.execute("BEGIN;")
+            weaknesses = list_weakness_items(conn, document_id)
+            candidates: list[str] = []
+            skipped: list[ReconcileSkip] = []
+            for weakness in weaknesses:
+                weakness_id = str(weakness["id"])
+                if find_review_task_for_weakness(conn, weakness_id) is not None:
+                    continue
+                if not _is_current_weakness(conn, weakness):
+                    skipped.append(ReconcileSkip(weakness_id, "superseded_scope"))
+                    continue
+                candidates.append(weakness_id)
+        return ReconcileResult(
+            scanned=len(weaknesses),
+            created=0,
+            skipped=tuple(skipped),
+            candidates=tuple(candidates),
+            dry_run=True,
+            documents=1,
+        )
+
+    scanned = 0
+    created = 0
+    skipped = []
+    with closing(get_connection(Path(db_path))) as conn:
+        try:
+            conn.execute("BEGIN IMMEDIATE;")
+            for weakness in list_weakness_items(conn, document_id):
+                scanned += 1
+                weakness_id = str(weakness["id"])
+                if find_review_task_for_weakness(conn, weakness_id) is not None:
+                    continue
+                try:
+                    row = ensure_review_task_for_weakness_in_connection(conn, weakness_id)
+                except SupersededScopeError:
+                    skipped.append(ReconcileSkip(weakness_id, "superseded_scope"))
+                    continue
+                if row is None:
+                    skipped.append(ReconcileSkip(weakness_id, "weakness_missing"))
+                    continue
+                created += 1
+            conn.commit()
+        except Exception:
+            conn.rollback()
+            raise
+    return ReconcileResult(
+        scanned=scanned,
+        created=created,
+        skipped=tuple(skipped),
+        dry_run=False,
+        documents=1,
+    )
+
+
+def reconcile_all_review_tasks(
+    *,
+    db_path: Path | str,
+    dry_run: bool = False,
+) -> ReconcileResult:
+    """Repair scan across every document that owns WeaknessItems."""
+    if dry_run:
+        with closing(get_readonly_connection(db_path)) as conn:
+            conn.execute("BEGIN;")
+            document_ids = list_document_ids_with_weakness_items(conn)
+    else:
+        with closing(get_connection(Path(db_path))) as conn:
+            document_ids = list_document_ids_with_weakness_items(conn)
+
+    total = ReconcileResult(dry_run=dry_run)
+    for document_id in document_ids:
+        total = total.merged(
+            reconcile_review_tasks_for_document(document_id, db_path=db_path, dry_run=dry_run)
+        )
+    return total
+
+
+def _is_current_weakness(conn: sqlite3.Connection, weakness: sqlite3.Row) -> bool:
+    try:
+        require_current_unit(conn, str(weakness["learning_unit_id"]))
+    except SupersededScopeError:
+        return False
+    return True
 
 
 def get_review_task_by_id(
@@ -216,7 +472,9 @@ def get_review_task_by_id(
     *,
     db_path: Path | str,
 ) -> ReviewTask | None:
-    with get_connection(Path(db_path)) as conn:
+    # Detail reads follow the same contract as the document list: a read must
+    # never create or migrate storage, so a missing database is an error.
+    with closing(get_readonly_connection(db_path)) as conn:
         conn.execute("BEGIN;")
         row = get_review_task(conn, review_task_id)
         if row is not None:
@@ -234,7 +492,7 @@ def start_review_task(
     *,
     db_path: Path | str,
 ) -> ReviewTask | None:
-    with get_connection(Path(db_path)) as conn:
+    with connection(Path(db_path)) as conn:
         conn.execute("BEGIN IMMEDIATE;")
         row = get_review_task(conn, review_task_id)
         if row is None:
@@ -262,7 +520,7 @@ def complete_review_task_action(
     *,
     db_path: Path | str,
 ) -> ReviewTask | None:
-    with get_connection(Path(db_path)) as conn:
+    with connection(Path(db_path)) as conn:
         conn.execute("BEGIN IMMEDIATE;")
         row = get_review_task(conn, review_task_id)
         if row is None:

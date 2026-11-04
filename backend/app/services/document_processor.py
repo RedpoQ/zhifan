@@ -6,7 +6,10 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 from app.storage.history import SupersededScopeError
-from app.storage import get_connection
+# Several call sites bind the connection to a local named `connection`; importing
+# the context manager under that same name would shadow it and raise
+# UnboundLocalError at the `with` expression, so it is aliased instead.
+from app.storage import connection as storage_connection
 
 from .document_ingestion import (
     IngestedDocument,
@@ -78,7 +81,7 @@ def _set_document_ready(
         encoding="utf-8",
     )
 
-    with get_connection(db_path) as connection:
+    with storage_connection(db_path) as connection:
         try:
             connection.execute("BEGIN;")
             connection.execute(
@@ -96,7 +99,7 @@ def _set_document_ready(
 
 
 def _cleanup_ingested_document(*, db_path: Path, data_dir: Path, document_id: str) -> None:
-    with get_connection(db_path) as connection:
+    with storage_connection(db_path) as connection:
         connection.execute("BEGIN;")
         connection.execute("DELETE FROM chunks_fts WHERE document_id = ?;", (document_id,))
         connection.execute("DELETE FROM chunks WHERE document_id = ?;", (document_id,))
@@ -234,7 +237,7 @@ def reprocess_document(
     resolved_db_path = _to_path(db_path)
     resolved_data_dir = _to_path(data_dir)
 
-    with get_connection(resolved_db_path) as conn:
+    with storage_connection(resolved_db_path) as conn:
         doc_row = conn.execute(
             "SELECT * FROM documents WHERE id = ?;",
             (document_id,),

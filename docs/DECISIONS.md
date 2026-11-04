@@ -481,3 +481,40 @@ Design Freeze 的含义：
 - 该模型包含 research-backed measurement principles、domain-dependent learning-science directions 和 Zhifan engineering heuristics；它不是关于人类认知结构的最终科学理论。
 
 当本条与 2026 年 6–7 月关于 Document → LearningUnit → Question → AnswerAttempt → WeaknessItem、固定复习队列排序或页面职责的历史决策发生产品语义冲突时，本条作为当前产品模型优先；旧条目继续保留为当时实现背景与历史记录。
+
+## 2026-11-02：ReviewTask 重开由 Review 领域决策，作答域只提供事实
+
+决定：
+
+- `answer_service` 只写 `answer_attempts` / `weakness_items` 事实并返回 `result`、`attemptId`、`weaknessItemId`；不直接写 `review_tasks`。
+- 重开规则收敛到 Review 领域单一入口 `review_task_service.sync_review_task_evidence_in_connection`，由纯函数 `reconcile_decision(current_status, observed_result)` 判定：只有失败观察（`wrong`/`partial`）且 `current_status == "validated"` 才翻回 `pending`，其余状态保留，`correct`/`unknown` 不改变状态。
+- 该入口不自带 `BEGIN`/`COMMIT`/`ROLLBACK`，必须运行在调用方事务内。
+- 任务创建也归该入口：失败写事件（`wrong`/`partial` 作答）在同一事务内创建 WeaknessItem 所属的 ReviewTask，不再依赖 GET 惰性物化。
+- 历史 WeaknessItem 由启动时的幂等 reconcile（`reconcile_all_review_tasks`）补齐；它只补新建，不重写已有任务，也不为已被 superseded 的 revision 建任务。
+- `GET /api/documents/{id}/review-tasks` 是纯读：列表与其前置文档存在性检查都使用只读连接（`database.get_readonly_connection`，`mode=ro`），不创建任务、不改写任何行，数据库文件缺失时直接失败而不是隐式建库。
+- 任务插入失败不等于“没有任务”：`ensure_review_task_for_weakness_in_connection` 只在重新查询确实读到该 WeaknessItem 的任务时把 `IntegrityError` 视为并发唯一约束竞态；否则原样抛出并回滚调用方事务。reconcile 同样不吞真实插入错误。
+
+原因：
+
+- 重开与创建都是复习生命周期语义，不是作答判定语义；规则留在作答域会让作答服务承担第二个领域的状态所有权。
+- 规则以 SQL `CASE` 内联在存储层时无法单测、无法给出原因码，也无法区分“未观察”和“保留状态”。
+- 创建跟随失败写事件，保证学习者不需要额外一次列表读取就拥有可执行任务，且与 Attempt/Weakness 同事务回滚。
+- GET 写库会使读接口变成写入者，并在旧 revision 上产生隐式补建；把修复显式化为启动 reconcile 后，读路径无副作用且可幂等重跑。
+
+## 2026-11-03：Desktop 业务通信改为 Tauri IPC + stdio，取消本地 HTTP
+
+决定：
+
+- 正式 Windows Desktop 不再启动 uvicorn，不绑定任何业务 TCP 端口。
+- 链路固定为：React → Tauri command → Rust → stdio NDJSON → Python worker → httpx `ASGITransport` → FastAPI app。
+- Rust 只负责进程、关联、超时、取消与大小限制，不复制任何业务规则；Python worker 不感知 Tauri；FastAPI 应用不感知传输。
+- 浏览器开发环境继续使用 HTTP adapter，业务语义与 IPC 必须一致。
+- 协议细节见 `docs/DESKTOP_IPC_PROTOCOL.md`（V1 已冻结）。
+
+原因：
+
+- 现有业务通道建在 localhost TCP 上，端口既是攻击面，也是当前最常见的启动失败来源（占用、防火墙、IPv6 解析差异）。把 8010 换成随机端口只是隐藏了端口，没有取消监听。
+- Rust 侧的 spawn 已经建立 stdin/stdout 管道，stdio 不需要 named pipe、不需要新依赖，Windows 打包与子进程清理路径最短。
+- 复用 `httpx.ASGITransport` 让路由、依赖注入、Pydantic 校验、异常处理器与错误码零复制；Rust 逐条重写路由会把业务规则变成第二份实现，直接违反 Architecture Contract 的单一所有者原则。
+- 文件上传改为传字节而非传路径：WebView2 的 `File` 对象本来就没有真实路径，传字节同时消灭了路径穿越面。
+- 拒绝的方案：随机端口（仍在监听 TCP）；named pipe（Windows 可行，但多一层 ACL 与生命周期，收益不足）；Rust 内嵌 Python（打包与崩溃隔离代价更大）。

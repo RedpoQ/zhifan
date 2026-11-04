@@ -232,9 +232,22 @@ def _generate_questions(learning_unit_id: str) -> list[dict[str, object]]:
 
 
 def _answer_wrong(question_id: str) -> None:
-    """Seed old persisted failure for history-retention tests, not current grading."""
+    """Seed old persisted failure for history-retention tests, not current grading.
+
+    The fixture writes Attempt/WeaknessItem facts directly, so the ReviewTask it
+    would own in production is materialized explicitly here (reads no longer
+    repair missing tasks).
+    """
+    from app.services.review_task_service import get_or_create_review_task
     from tests.historical_performance import seed_historical_performance
-    seed_historical_performance(question_id, "错误答案", db_path=database.get_default_database_path())
+
+    seeded = seed_historical_performance(
+        question_id, "错误答案", db_path=database.get_default_database_path()
+    )
+    assert seeded.weakness_item_id
+    assert get_or_create_review_task(
+        seeded.weakness_item_id, db_path=database.get_default_database_path()
+    )
 
 
 def test_reprocess_preserves_markdown_identity_and_regenerates_learning_units() -> None:

@@ -6,7 +6,6 @@ from __future__ import annotations
 
 import hashlib
 import json
-import sqlite3
 import uuid
 from contextlib import contextmanager
 from datetime import UTC, datetime
@@ -15,8 +14,9 @@ from pathlib import Path
 from app.services.answer_service import submit_answer_in_connection
 from app.services.document_reading import read_learning_unit
 from app.storage import (
-    get_connection,
+    connection,
     insert_question,
+    readonly_connection,
     insert_recall_review_task,
     insert_recall_review_validation_attempt,
     update_recall_review_task_completed,
@@ -47,13 +47,9 @@ def _json(value, default):
 
 @contextmanager
 def readonly(db_path):
-    conn = sqlite3.connect(Path(db_path).resolve().as_uri() + '?mode=ro', uri=True)
-    conn.row_factory = sqlite3.Row
-    try:
+    with readonly_connection(db_path) as conn:
         conn.execute('BEGIN')
         yield conn
-    finally:
-        conn.close()
 
 
 def _question(conn, question_id):
@@ -99,7 +95,7 @@ def create_recall(document_id, unit_id, *, db_path):
         raise RecallError('NO_RELIABLE_TASK', '无法建立可靠来源的回忆任务；请检查资料来源。', 422)
     for block in reading['blocks']:
         block.setdefault('number', None)  # Match the public reading response shape.
-    with get_connection(Path(db_path)) as conn:
+    with connection(Path(db_path)) as conn:
         conn.execute('BEGIN IMMEDIATE')
         require_revision(conn, document_id, reading['contentRevisionId'])
         for row in conn.execute('SELECT * FROM questions WHERE learning_unit_id = ?', (unit_id,)):
@@ -190,7 +186,7 @@ def submit_recall(question_id, *, answer, action, idempotency_key, review_task_i
     request = json.dumps({'answer': answer, 'action': action, 'reviewTaskId': review_task_id},
                          ensure_ascii=False, sort_keys=True)
     fingerprint = hashlib.sha256(request.encode()).hexdigest()
-    with get_connection(Path(db_path)) as conn:
+    with connection(Path(db_path)) as conn:
         conn.execute('BEGIN IMMEDIATE')
         question = _question(conn, question_id)
         info = delivery(question)
@@ -236,7 +232,7 @@ def submit_recall(question_id, *, answer, action, idempotency_key, review_task_i
 def save_self_check(document_id, attempt_id, assessment, key, *, db_path):
     if assessment not in ASSESSMENTS:
         raise RecallError('INVALID_SELF_ASSESSMENT', '不支持的自主核对档位。', 422)
-    with get_connection(Path(db_path)) as conn:
+    with connection(Path(db_path)) as conn:
         conn.execute('BEGIN IMMEDIATE')
         _detail(conn, attempt_id, document_id)
         prior = conn.execute('SELECT self_assessment FROM attempt_self_assessments WHERE attempt_id = ? AND idempotency_key = ?',
@@ -255,7 +251,7 @@ def save_self_check(document_id, attempt_id, assessment, key, *, db_path):
 def start_review(document_id, attempt_id, key, *, db_path):
     # A deterministic ID makes a transport retry reopen the same explicit action.
     task_id = 'recall-review-' + hashlib.sha256(json.dumps([attempt_id, key]).encode()).hexdigest()
-    with get_connection(Path(db_path)) as conn:
+    with connection(Path(db_path)) as conn:
         conn.execute('BEGIN IMMEDIATE')
         detail = _detail(conn, attempt_id, document_id)
         question = _question(conn, detail['questionId'])

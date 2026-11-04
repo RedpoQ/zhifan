@@ -3,49 +3,38 @@ import { BookOpen, CheckCircle2, FileQuestion, Info, Loader2, Play, RefreshCcw }
 import { Link, useNavigate, useParams } from 'react-router-dom'
 
 import { Button } from '@/components/ui/button'
-import { getDocumentById, getReviewTasks, startReviewTask } from '@/lib/api'
+import { getReviewTasks, startReviewTask } from '@/lib/api'
+import { saveCurrentLearningUnit } from '@/lib/document-session'
+import type { ReviewTaskResponse } from '@/lib/api-types'
 import {
-  getCurrentDocumentFromStorage,
-  saveCurrentDocument,
-  saveCurrentLearningUnit,
-} from '@/lib/document-session'
-import type { DocumentDetailResponse, ReviewTaskResponse, ReviewTaskStatus } from '@/lib/api-types'
+  REVIEW_TASK_LABELS,
+  REVIEW_TASK_STYLES,
+  reviewTaskAction,
+  reviewTaskCta,
+} from '@/lib/review-task-status'
+import { useCurrentDocumentId } from '@/lib/use-current-document-id'
+import { useDocument } from '@/lib/use-document'
 import { formatLearningUnitTitle, formatSourceRefs } from '@/lib/utils'
-
-const STATUS_LABELS: Record<ReviewTaskStatus, string> = {
-  pending: '待开始',
-  in_progress: '复习中',
-  awaiting_validation: '等待再次验证',
-  validated: '本轮验证通过',
-}
-
-const STATUS_STYLES: Record<ReviewTaskStatus, string> = {
-  pending: 'border-blue-200 bg-blue-50 text-blue-700',
-  in_progress: 'border-amber-200 bg-amber-50 text-amber-700',
-  awaiting_validation: 'border-emerald-200 bg-emerald-50 text-emerald-700',
-  validated: 'border-teal-200 bg-teal-50 text-teal-700',
-}
-
-function actionLabel(task: ReviewTaskResponse) {
-  if (task.status === 'pending') return '开始复习'
-  if (task.status === 'in_progress') return '继续复习'
-  if (task.status === 'awaiting_validation') return '开始验证'
-  return '本轮验证通过'
-}
 
 export function WeaknessPage() {
   const params = useParams()
   const navigate = useNavigate()
-  const documentId = params.documentId ?? getCurrentDocumentFromStorage()?.id ?? null
+  // Same identity rule as the other document pages: the URL wins, the shared
+  // context is the fallback, and the context subscribes to session writes.
+  const fallbackDocumentId = useCurrentDocumentId()
+  const documentId = params.documentId ?? fallbackDocumentId ?? null
 
-  const [document, setDocument] = useState<DocumentDetailResponse | null>(null)
   const [tasks, setTasks] = useState<ReviewTaskResponse[]>([])
   const [selectedId, setSelectedId] = useState<string | null>(null)
-  const [loading, setLoading] = useState(Boolean(documentId))
-  const [error, setError] = useState<string | null>(null)
+  const [tasksLoading, setTasksLoading] = useState(Boolean(documentId))
+  const [tasksError, setTasksError] = useState<string | null>(null)
   const [actionError, setActionError] = useState<string | null>(null)
   const [startingId, setStartingId] = useState<string | null>(null)
   const [reloadKey, setReloadKey] = useState(0)
+
+  // The queue needs the document title; the read itself is owned by useDocument.
+  const documentRead = useDocument(documentId, { fallbackErrorMessage: '加载复习队列失败' })
+  const document = documentRead.document
 
   useEffect(() => {
     if (!documentId) return
@@ -53,36 +42,23 @@ export function WeaknessPage() {
     const id = documentId
 
     async function loadQueue() {
-      setLoading(true)
-      setError(null)
+      setTasksLoading(true)
+      setTasksError(null)
       try {
-        const [doc, response] = await Promise.all([
-          getDocumentById(id),
-          getReviewTasks(id),
-        ])
+        const response = await getReviewTasks(id)
         if (cancelled) return
-        setDocument(doc)
         setTasks(response.tasks)
         setSelectedId((current) =>
           current && response.tasks.some((task) => task.id === current)
             ? current
             : response.tasks[0]?.id ?? null,
         )
-        saveCurrentDocument({
-          id: doc.id,
-          title: doc.title,
-          fileName: doc.fileName,
-          totalPages: doc.pageCount,
-          parsedPages: doc.pageCount,
-          chunkCount: doc.chunkCount,
-          status: doc.status === 'ready' ? 'ready' : 'processing',
-        })
       } catch (loadError) {
         if (!cancelled) {
-          setError(loadError instanceof Error ? loadError.message : '加载复习队列失败')
+          setTasksError(loadError instanceof Error ? loadError.message : '加载复习队列失败')
         }
       } finally {
-        if (!cancelled) setLoading(false)
+        if (!cancelled) setTasksLoading(false)
       }
     }
 
@@ -91,6 +67,9 @@ export function WeaknessPage() {
       cancelled = true
     }
   }, [documentId, reloadKey])
+
+  const loading = documentRead.loading || tasksLoading
+  const error = documentRead.error ?? tasksError
 
   const selectedTask = useMemo(
     () => tasks.find((task) => task.id === selectedId) ?? tasks[0] ?? null,
@@ -110,15 +89,16 @@ export function WeaknessPage() {
   }
 
   async function handlePrimaryAction(task: ReviewTaskResponse) {
-    if (task.status === 'validated' || startingId) return
-    if (task.status === 'awaiting_validation') {
+    const action = reviewTaskAction(task.status)
+    if (action === 'done' || startingId) return
+    if (action === 'validation') {
       openValidation(task)
       return
     }
     setActionError(null)
     setStartingId(task.id)
     try {
-      const current = task.status === 'pending' ? await startReviewTask(task.id) : task
+      const current = action === 'start' ? await startReviewTask(task.id) : task
       setTasks((items) => items.map((item) => (item.id === current.id ? current : item)))
       openReview(current)
     } catch (actionFailure) {
@@ -151,7 +131,7 @@ export function WeaknessPage() {
   if (error) {
     return (
       <QueueMessage title="复习队列暂时不可用" description={error}>
-        <Button type="button" variant="secondary" onClick={() => setReloadKey((value) => value + 1)}>
+        <Button type="button" variant="secondary" onClick={() => { setReloadKey((value) => value + 1); documentRead.refresh() }}>
           <RefreshCcw className="mr-2 h-4 w-4" />
           重试
         </Button>
@@ -201,8 +181,8 @@ export function WeaknessPage() {
                 <div className="flex flex-wrap items-start justify-between gap-4">
                   <div className="min-w-0 flex-1">
                     <div className="flex flex-wrap items-center gap-2">
-                      <span className={`rounded-full border px-2.5 py-1 text-xs font-semibold ${STATUS_STYLES[task.status]}`}>
-                        {STATUS_LABELS[task.status]}
+                      <span className={`rounded-full border px-2.5 py-1 text-xs font-semibold ${REVIEW_TASK_STYLES[task.status]}`}>
+                        {REVIEW_TASK_LABELS[task.status]}
                       </span>
                       <span className="rounded-full border border-gray-200 bg-gray-50 px-2.5 py-1 text-xs text-gray-600">
                         动作：回看学习单元
@@ -221,14 +201,14 @@ export function WeaknessPage() {
 
                   <Button
                     type="button"
-                    disabled={task.status === 'validated' || startingId === task.id}
+                    disabled={reviewTaskAction(task.status) === 'done' || startingId === task.id}
                     onClick={(event) => {
                       event.stopPropagation()
                       void handlePrimaryAction(task)
                     }}
                   >
-                    {task.status === 'pending' ? <Play className="mr-2 h-4 w-4" /> : <BookOpen className="mr-2 h-4 w-4" />}
-                    {startingId === task.id ? '正在开始...' : actionLabel(task)}
+                    {reviewTaskAction(task.status) === 'start' ? <Play className="mr-2 h-4 w-4" /> : <BookOpen className="mr-2 h-4 w-4" />}
+                    {startingId === task.id ? '正在开始...' : reviewTaskCta(task.status)}
                   </Button>
                 </div>
 
@@ -277,7 +257,7 @@ export function WeaknessPage() {
                 <Detail label="复习什么" value={selectedTask.concept || selectedTask.questionStem} />
                 <Detail label="为什么复习" value={selectedTask.errorReason || selectedTask.missingPoint} />
                 <Detail label="执行动作" value="回看对应学习单元" />
-                <Detail label="当前状态" value={STATUS_LABELS[selectedTask.status]} />
+                <Detail label="当前状态" value={REVIEW_TASK_LABELS[selectedTask.status]} />
                 <Detail label="关联学习单元" value={formatLearningUnitTitle(selectedTask.learningUnitTitle)} />
                 <Detail label="原文位置" value={formatSourceRefs(selectedTask.sourceRefs)} />
               </dl>

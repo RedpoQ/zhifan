@@ -27,10 +27,16 @@ ReviewTask V1 只支持 `review_learning_unit`。状态只允许
 
 列表响应中的每个任务包含 `weaknessItemId`、`documentId`、`learningUnitId`、
 `questionId`、`sourceAttemptId`、动作、状态、回看原因、学习单元标题、原文依据和三个时间字段。
-读取列表会为历史 WeaknessItem 幂等补建任务；数据库唯一约束保证一个 WeaknessItem 只有一个任务。
+任务在失败写事件（`wrong`/`partial` 作答）的同一事务内创建；历史 WeaknessItem 由启动时的幂等 reconcile
+补齐；读取列表只读，前置的文档存在性检查与任务列表都使用只读连接，不创建、不改写任何数据，
+数据库文件缺失时直接失败而不是隐式建库。数据库唯一约束保证一个 WeaknessItem 只有一个任务。
 同一题再次产生错误/部分正确尝试时，WeaknessItem 的最新原因、出处和 `attemptId` 在同一事务内更新，
 关联 ReviewTask 的 `sourceAttemptId` 同步指向该最新证据。E1 不定义 `validated`；进入 E2 后，若任务此前
 已通过验证，新的普通失败 Attempt 会把同一个长期任务和 WeaknessItem 重开为 `pending`，同时保留验证历史。
+重开与创建都是 Review 领域的决策，不是作答领域的副作用：作答域只写 Attempt 与 WeaknessItem 事实并返回
+`result`/`attemptId`/`weaknessItemId`，由 Review 领域在同一事务内判定状态（只有 `validated` 翻回 `pending`，
+其余状态保留原状态、仅推进 `sourceAttemptId`；`correct`/`unknown` 不改变状态）。作答域不直接写
+`review_tasks`。
 这些接口不读取 LLM 配置，无 API Key 时仍可使用。
 
 当前功能分支 `feat/review-validation-v1` 增加 E2 接口：

@@ -12,6 +12,7 @@ from app.services.retrieval_contract import (
     APP_CONDITION, DELIVERY_FACTS, INTERPRETATION_VERSION,
     evaluate_text, retrieval_task, validate_criterion,
 )
+from app.storage.database import get_readonly_connection
 
 
 def _json(value: Any, expected: type) -> Any:
@@ -227,7 +228,6 @@ def evidence_ledger_in_connection(conn: sqlite3.Connection, *, objective_version
 
 def read_evidence_ledger(*, db_path: Path | str, objective_version_id: str | None = None) -> list[dict]:
     """Read an existing DB through SQLite's read-only URI, in one consistent read transaction."""
-    with closing(sqlite3.connect(Path(db_path).resolve().as_uri() + "?mode=ro", uri=True)) as conn:
-        conn.row_factory = sqlite3.Row
+    with closing(get_readonly_connection(db_path)) as conn:
         conn.execute("BEGIN")
         return evidence_ledger_in_connection(conn, objective_version_id=objective_version_id)

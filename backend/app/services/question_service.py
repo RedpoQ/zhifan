@@ -22,16 +22,17 @@ from app.services.question_llm_service import (
     LLMQuestionCandidate,
     generate_question_candidates_with_llm,
 )
-from app.services.question_delivery import (
+from app.models.question_delivery import (
     LearnerTextContractError,
     is_independent_text_stem,
     judgment_proposition,
     require_learner_text_contract,
 )
-from app.services.question_types import normalize_question_type
+from app.models.question_types import normalize_question_type
 from app.storage.history import require_current_unit, require_revision
 
 from app.storage import (
+    connection,
     get_connection,
     insert_question,
     list_chunks,
@@ -1229,7 +1230,7 @@ def save_questions(
     *,
     db_path: Path | str,
 ) -> None:
-    with get_connection(Path(db_path)) as conn:
+    with connection(Path(db_path)) as conn:
         try:
             conn.execute("BEGIN IMMEDIATE;")
             save_questions_in_connection(conn, questions)

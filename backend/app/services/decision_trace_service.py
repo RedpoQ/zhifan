@@ -11,7 +11,7 @@ from pathlib import Path
 from typing import Any
 
 from app.services.evidence_aggregation_service import claim_profile_in_connection
-from app.storage.database import get_connection
+from app.storage.database import get_connection, get_readonly_connection
 from app.storage.goal_objective_repository import (
     get_goal_bindings, get_goal_version, version_set_transaction,
 )
@@ -118,8 +118,7 @@ def _fingerprint(basis: dict) -> str:
 
 
 def _read_connection(db_path: Path | str) -> sqlite3.Connection:
-    conn = sqlite3.connect(Path(db_path).resolve().as_uri() + "?mode=ro", uri=True)
-    conn.row_factory = sqlite3.Row
+    conn = get_readonly_connection(db_path)
     conn.execute("BEGIN")
     return conn
 

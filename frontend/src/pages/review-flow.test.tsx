@@ -16,6 +16,7 @@ import type {
   WeaknessItemResponse,
 } from '@/lib/api-types'
 import { AppShell } from '@/components/layout/AppShell'
+import { saveCurrentDocument } from '@/lib/document-session'
 import { AnalysisPage } from '@/pages/AnalysisPage'
 import { StudyWorkbenchPage } from '@/pages/StudyWorkbenchPage'
 import { WeaknessDetailPage } from '@/pages/WeaknessDetailPage'
@@ -696,6 +697,22 @@ describe('ReviewTask queue', () => {
     expect(screen.queryByText('已掌握')).not.toBeInTheDocument()
   })
 
+  it('falls back to the no-task copy for a status outside the contract', async () => {
+    // The page used to end its status ladder in an unconditional fallback; an
+    // unexpected status must not render an empty panel.
+    vi.mocked(api.getReviewTasks).mockResolvedValueOnce({
+      documentId: 'doc-1',
+      tasks: [{ ...task('pending'), status: 'archived' } as unknown as ReviewTaskResponse],
+      total: 1,
+    })
+    renderWeaknessDetail()
+
+    expect(await screen.findByText('薄弱点仍待验证')).toBeInTheDocument()
+    expect(
+      screen.getByText('尚未找到可用的复习任务，因此当前薄弱点尚未进入验证流程。'),
+    ).toBeInTheDocument()
+  })
+
   it('does not call a validated task unverified', async () => {
     vi.mocked(api.getReviewTasks).mockResolvedValueOnce({
       documentId: 'doc-1',
@@ -991,6 +1008,35 @@ describe('ReviewTask validation view', () => {
     expect(screen.getByText(/当前任务仍需复习/)).toBeInTheDocument()
     expect(screen.queryByText('本轮验证通过')).not.toBeInTheDocument()
     expect(screen.queryByText(/本次新作答判定正确/)).not.toBeInTheDocument()
+  })
+
+  it('falls back to the pending copy when a stale replay reports an unknown status', async () => {
+    const user = userEvent.setup()
+    const unexpectedTask = {
+      ...task('pending'),
+      status: 'archived',
+    } as unknown as ReviewTaskResponse
+    vi.mocked(api.getReviewTask)
+      .mockResolvedValueOnce(task('awaiting_validation'))
+      .mockResolvedValueOnce(unexpectedTask)
+    vi.mocked(api.submitReviewValidation).mockResolvedValue({
+      reviewTaskId: 'review-1',
+      attemptId: 'attempt-replayed',
+      result: 'unknown',
+      missingPoints: [],
+      errorReason: '',
+      taskStatus: 'pending',
+      validationCount: 1,
+      validatedAt: '2026-07-21T00:03:00Z',
+      replayed: true,
+    })
+    renderReviewWorkbench()
+
+    await user.type(await screen.findByRole('textbox', { name: '验证答案' }), '旧轮次答案')
+    await user.click(screen.getByRole('button', { name: '提交本轮验证' }))
+
+    expect(await screen.findByText('任务状态已进入其他轮次')).toBeInTheDocument()
+    expect(screen.getByText(/当前任务仍需复习/)).toBeInTheDocument()
   })
 
   it('treats an old failed replay as historical when newer failure evidence exists', async () => {
@@ -2183,4 +2229,101 @@ describe('Practice safe-read view', () => {
     expect(screen.queryByText('已记录跳过本题')).not.toBeInTheDocument()
   })
 
+})
+
+describe('Queue document identity without a route param', () => {
+  it('follows a session document written while it is mounted, without a reload', async () => {
+    // R1-006: the queue used to read localStorage directly, so a session write
+    // neither re-rendered it nor went through the shared identity rule.
+    vi.mocked(api.getDocumentById).mockResolvedValue({ ...document, id: 'doc-live' })
+    vi.mocked(api.getReviewTasks).mockResolvedValue({ documentId: 'doc-live', tasks: [], total: 0 })
+
+    render(
+      <MemoryRouter initialEntries={['/weakness']}>
+        <Routes>
+          <Route path="/weakness" element={<WeaknessPage />} />
+        </Routes>
+      </MemoryRouter>,
+    )
+
+    // no URL param and no session yet: the page has no document context
+    expect(screen.getByText('缺少资料上下文')).toBeInTheDocument()
+    expect(api.getReviewTasks).not.toHaveBeenCalled()
+
+    act(() => {
+      saveCurrentDocument({
+        id: 'doc-live',
+        title: '会话资料',
+        fileName: 'live.md',
+        totalPages: 1,
+        parsedPages: 1,
+        chunkCount: 1,
+        status: 'ready',
+      })
+    })
+
+    await waitFor(() => expect(api.getReviewTasks).toHaveBeenCalledWith('doc-live'))
+    expect(await screen.findByText('暂无复习任务')).toBeInTheDocument()
+    expect(screen.queryByText('缺少资料上下文')).not.toBeInTheDocument()
+  })
+
+  it('still prefers the route document over a different session document', async () => {
+    // The fallback changed owner, not priority: URL > session, exactly as
+    // useCurrentDocumentId orders them for every other document page.
+    vi.mocked(api.getDocumentById).mockResolvedValue({ ...document, id: 'doc-url' })
+    vi.mocked(api.getReviewTasks).mockResolvedValue({ documentId: 'doc-url', tasks: [task()], total: 1 })
+    act(() => {
+      saveCurrentDocument({
+        id: 'doc-session',
+        title: '会话资料',
+        fileName: 'session.md',
+        totalPages: 1,
+        parsedPages: 1,
+        chunkCount: 1,
+        status: 'ready',
+      })
+    })
+
+    render(
+      <MemoryRouter initialEntries={['/weakness/document/doc-url']}>
+        <Routes>
+          <Route path="/weakness/document/:documentId" element={<WeaknessPage />} />
+        </Routes>
+      </MemoryRouter>,
+    )
+
+    await waitFor(() => expect(api.getReviewTasks).toHaveBeenCalledWith('doc-url'))
+    expect(api.getReviewTasks).not.toHaveBeenCalledWith('doc-session')
+  })
+})
+
+describe('Document session projection from the queue read', () => {
+  it('records a ready document with the parsed page count', async () => {
+    localStorage.clear()
+    renderQueue()
+    await screen.findAllByText('核心概念')
+
+    await waitFor(() => expect(localStorage.getItem('zhifan.current-document')).not.toBeNull())
+    expect(JSON.parse(localStorage.getItem('zhifan.current-document')!)).toEqual({
+      id: 'doc-1',
+      title: '测试资料',
+      fileName: 'test.pdf',
+      totalPages: 2,
+      parsedPages: 2,
+      chunkCount: 2,
+      status: 'ready',
+    })
+  })
+
+  it('does not project an unparseable document status into the session', async () => {
+    localStorage.clear()
+    // R1-006 batch 2 decision: only ready/processing describe a usable document.
+    // The queue used to write `status: 'processing'` even for a failed document,
+    // claiming parsing was still running after the server said it failed.
+    vi.mocked(api.getDocumentById).mockResolvedValue({ ...document, status: 'failed' })
+    renderQueue()
+    await screen.findAllByText('核心概念')
+
+    expect(localStorage.getItem('zhifan.current-document')).toBeNull()
+  })
 })

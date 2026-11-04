@@ -2,58 +2,98 @@
 
 ## Product
 
-知返 is a local-first personal active-learning workspace: 组织 → 理解 → 训练 → 复习.
-AI is an optional enhancement. Do not expand into generic RAG chat, cloud collaboration, or an agent platform without an explicit product decision.
+知返 is a local-first personal active-learning workspace: 组织 → 理解 → 训练 → 复习. AI is an optional enhancement.
+Do not expand into generic RAG chat, cloud collaboration, or an agent platform without an explicit product decision.
+
+本文件只做**入口与索引**：规则各自有唯一来源，不要在这里找细节。
 
 ## Canonical sources
 
-Read only what the current task needs.
-
 | Need | Source |
 | --- | --- |
+| 模块所有权、依赖方向、复用规则、状态/事务语义（改代码前必读） | `docs/ARCHITECTURE_CONTRACT.md` |
+| 机检架构规则 G1/G2/G3/G6/G8/G9/G10、基线格式、检测能力边界 | `docs/ARCHITECTURE_GATE.md` |
+| 改动面 → 必需验证 | `docs/TEST_GATE.md` |
+| 何时审查、阻断标准、证据要求 | `docs/REVIEW_POLICY.md` |
+| 分支、PR、合并、破坏性操作 | `docs/GIT_WORKFLOW.md` |
 | Product identity | `docs/PRODUCT_CHARTER.md` |
 | Learning semantics (Evidence / Interpretation / Verification / Policy) | `docs/LEARNING_MODEL_V1.md` |
 | Requirements and flows | `docs/PRD.md` |
 | Implemented scope and known gaps | `docs/CURRENT_PRODUCT_SCOPE.md` |
 | Decisions | `docs/DECISIONS.md` |
 | Current phase and authorization | `docs/ACTIVE_DEVELOPMENT_ROADMAP.md` |
-| Validation | `docs/TEST_GATE.md` |
-| Git and merge policy | `docs/GIT_WORKFLOW.md` |
+| 任务队列、授权矩阵、停止条件 | `docs/architecture/R1_BACKLOG.yaml`、`docs/architecture/R1_EXECUTION_CHARTER.md` |
 
 ## Layout
 
-`backend/` Python (`app/`, `tests/`) · `frontend/` React/Vite · `frontend/src-tauri/` Tauri shell · `scripts/` · `docs/` · `data/`, `design/` local assets.
+`backend/app/{api,services,storage,models}` · `backend/tests/`（含 `test_architecture_gate_*.py` 与 `architecture_baseline.json`）·
+`frontend/src/{lib,pages,components}` · `frontend/src-tauri/` · `scripts/` · `docs/` · `data/`、`design/`（本地资产）。
+
+## Workflows
+
+| 做什么 | 读哪个文件 |
+| --- | --- |
+| 新增或修改业务功能 | `.claude/skills/zhifan-feature-development/SKILL.md` |
+| 提交/交付前的自检与经验性验证 | `.claude/skills/zhifan-change-verification/SKILL.md` |
+| 高风险改动的独立审查（按需，不是默认） | `.claude/skills/independent-review/SKILL.md` |
+
+这些 Skill 是**仓库内的普通 Markdown**：任何 Agent（Claude Code / Pi / Codex）都直接用上面的路径读取并照做。
+不要假设某个工具会自动加载它们，也不要等它被「适配」成别的格式。
+
+## Invariants
+
+只列最容易违反的七条；说明与债务清单见合同对应章节。
+
+1. 一个实体只有一个决定状态转换的地方。`weakness_items`/`review_tasks`/`documents` 的写入必须并入既有入口，并在同一事务内先校验当前状态（判定标准见 §4.6.1）。
+2. API 层只做「校验入参 → 调用 Application 层 → 映射错误码」，不直连 `app.storage`、不写 SQL 文本、不自持事务（§3）；存量例外见 §4.1、未清偿债务见 §4.2。
+3. 页面与组件不直接 `fetch`/`invoke`；数据只经 `src/lib/api.ts` 与 `src/lib/desktop-api.ts`（§2.2）。
+4. 迁移、回填与修复只发生在启动期，读取路径不得写库（§6）。
+5. 跨资源（SQLite + 文件）写入必须「先 staging → 原子命名 → 再提交数据库，失败时清理已命名产物」（§6）。
+6. 同一业务规则不得复制：ReviewTask 状态决策、资料身份判定、队列文案各只有一个所有者（§5）。
+7. 门禁基线只许收缩；新增豁免属于架构变更，需评审说明理由（`docs/ARCHITECTURE_GATE.md`）。
 
 ## Validate
 
-Which rows apply: `docs/TEST_GATE.md`.
+按 `docs/TEST_GATE.md` 选行，最小机械检查：
 
 ```bash
-bash scripts/backend-python.sh -m pytest [tests/<file>.py]
+bash scripts/backend-python.sh -m pytest \
+  tests/test_architecture_gate_imports.py \
+  tests/test_architecture_gate_review_sql.py \
+  tests/test_architecture_gate_sqlite.py \
+  tests/test_architecture_gate_frontend.py
 (cd frontend && npm test && npm run lint && npm run build)
 (cd frontend/src-tauri && cargo test)
 ```
 
-Use only `backend/.venv`; do not fall back to system Python. In your own worktree you may set up `backend/.venv` as described in `backend/README.md` and run `npm ci` in `frontend/`; never add, upgrade, or remove dependencies. If the environment is still unusable, report `BLOCKED`.
+只用 `backend/.venv`（版本见 `backend/.python-version`）；不装、不升级依赖，环境不可用就报 `BLOCKED`。
+固定验收端口 8010/5173/3199 一次只跑一个；不要占用 18xxx 手动验收环境。
+只报告本轮真实执行过的命令与结果（`docs/TEST_GATE.md` §Validation evidence）。
+
+## Git and data safety
+
+- 任务分支 + 独立 worktree；不在 `main` 上改。
+- 不 push、不 merge、不发布、不改写历史，除非用户对本任务明确授权。
+- 不读、不打印、不提交凭据、token、`.env`、认证或备份文件。
+- 日志与临时输出写 worktree 内的 `.logs/`（git-ignored）；不写 `/tmp`，不提交生成物。
+- 不覆盖他人改动；破坏性操作与清理流程见 `docs/GIT_WORKFLOW.md`。
 
 ## Review
 
-The main agent implements and tests. One read-only `reviewer` subagent (`.claude/agents/reviewer.md`) takes an independent pass over the finished diff.
+实现与测试由主代理自己做，审查按风险决定（`docs/REVIEW_POLICY.md §6`）：低与中风险默认不派，
+高风险派一次风险聚焦的只读审查（优先 `architecture-auditor`），看的是**真实 diff**。
 
-- Dispatch it only after the change is complete and its checks have run, so it reviews the real diff rather than the plan.
-- Each finding carries `file:line` and a triggering condition; the reviewer never edits files.
-- Treat the report as input, not fact: confirm or refute every blocking finding before acting on it.
-- The reviewer does not commit, push, merge, or publish.
-- Reports are in Chinese and cite the commands actually run, with their real output.
-- Skip the pass for a one- or two-line change, a wording fix, or a diff you have read line by line yourself — you still own the result.
+**治理元变更**——改变放行条件、风险分类、检查覆盖、豁免机制或权限边界的改动——一律按高风险处理，
+不受「纯文档」豁免（`docs/REVIEW_POLICY.md §6.1`）。
 
-## Rules
+报告是输入不是事实，逐条核验后再改。派工方式、模型路由判定与已知坑见
+`.claude/skills/independent-review/SKILL.md` 与 `.claude/agents/reviewer.md`，此处不重复。
 
-- Report only validation that was actually run. Distinguish planned behavior from implemented fact.
-- Work on a task branch in its own worktree; never on `main`.
-- Do not merge, publish, or start the next phase unless the user reserved it for you.
-- No `git push --force`, `git reset --hard`, `git branch -D`, or `rm -rf` on repo/worktree directories.
-- Do not read, print, or commit credentials, tokens, `.env`, or auth/backup files.
-- Use only the 31xx/32xx ports assigned in the task contract; never 18xxx (manual acceptance environment).
-- Logs and scratch output go to `.logs/` inside the worktree (git-ignored), never `/tmp`.
-- Do not overwrite unrelated changes. Stay inside the files named in the task contract.
+## Stop and ask
+
+遇到下列情况先停下，写 ADR 或请示，不要自行决定：
+
+- 需要改变模块所有权、公共接口或事务语义（§7）。
+- 产品语义未定：`R1-005`（ReviewTask 双形状）与 `R1-014`（failed 资料是否接管会话）在 BACKLOG 中仍为 `BLOCKED`。
+- 需要新增/升级依赖、跨仓库改动、发布，或修改正式数据库。
+- 环境不可用（缺 `backend/.venv`、`npm ci` 失败）→ 报 `BLOCKED`，不退回系统 Python。

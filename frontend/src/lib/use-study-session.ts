@@ -1,0 +1,640 @@
+import { useEffect, useMemo, useRef, useState } from 'react'
+
+import {
+  generateLearningUnits,
+  generateQuestions,
+  getLearningUnits,
+  getNextPracticeQuestion,
+  getQuestions,
+  getReviewTask,
+  getReviewValidationQuestion,
+  getWeaknessDetail,
+  submitAnswer as submitAnswerRequest,
+  submitReviewValidation,
+} from '@/lib/api'
+import { isContentRevisionSupersededError } from '@/lib/api-errors'
+import type {
+  AnswerPayload,
+  AnswerSubmitResponse,
+  LearningUnitResponse,
+  NextPracticeQuestionResponse,
+  QuestionResponse,
+  ReviewTaskResponse,
+  ReviewValidationQuestion,
+  ReviewValidationResponse,
+  WeaknessItemResponse,
+} from '@/lib/api-types'
+import { saveCurrentLearningUnit } from '@/lib/document-session'
+
+/**
+ * The answering session of the study workbench.
+ *
+ * Everything that decides *which* unit and question is active, what the learner
+ * has typed, and what may still be allowed to write a result lives here. The
+ * page keeps layout, wording and button wiring.
+ *
+ * Two guards move with the state because they only make sense next to it:
+ *
+ * - request generations (`submitRequestIdRef`, `nextRequestIdRef`) plus the
+ *   practice-context snapshot (`activePracticeContextRef`) decide whether an
+ *   in-flight answer/next-question response may still write anything;
+ * - `nextQuestionInFlightRef` serialises "next question" against submit/retry.
+ */
+
+export type SelectionReason = NextPracticeQuestionResponse['selectionReason']
+
+export function buildAnswerDisplay(answerDraft: string) {
+  return answerDraft.trim()
+}
+
+export function buildAnswerPayload(answerDraft: string): AnswerPayload | undefined {
+  const text = answerDraft.trim()
+  return text ? { text } : undefined
+}
+
+export type StudySessionOptions = {
+  documentId: string
+  /** Review mode suppresses the ordinary question load. */
+  reviewTaskId: string | null
+  /** Unit requested by the route state / session / review task. */
+  requestedUnitId: string | null
+}
+
+export type StudySession = {
+  // Learning units
+  unitsLoading: boolean
+  unitsError: string | null
+  currentUnits: LearningUnitResponse[]
+  activeUnit: LearningUnitResponse | null
+  resolvedActiveUnitId: string
+  showUnitList: boolean
+  toggleUnitList: () => void
+  closeUnitList: () => void
+  selectUnit: (unitId: string) => void
+  retryUnits: () => void
+  // Questions
+  questionLoading: boolean
+  nextQuestionLoading: boolean
+  questionError: string | null
+  revisionError: string | null
+  setRevisionError: (message: string) => void
+  questions: QuestionResponse[]
+  questionIndex: number
+  questionTotal: number
+  currentQuestion: QuestionResponse | null
+  isFinalQuestion: boolean
+  completedQuestionCount: number | null
+  practiceSelectionReason: SelectionReason | null
+  retryQuestions: () => void
+  nextQuestion: () => Promise<void>
+  isNextQuestionInFlight: () => boolean
+  // Answer draft and submission
+  answerDraft: string
+  setAnswerDraft: (value: string) => void
+  canSubmitAnswer: boolean
+  submittedAnswer: string
+  submitLoading: boolean
+  submitError: string | null
+  submissionResult: AnswerSubmitResponse | null
+  submittedWeakness: WeaknessItemResponse | null
+  weaknessError: string | null
+  showHint: boolean
+  toggleHint: () => void
+  submitAnswer: (action?: 'skip') => Promise<void>
+  retryAnswer: () => void
+}
+
+export function useStudySession({
+  documentId,
+  reviewTaskId,
+  requestedUnitId,
+}: StudySessionOptions): StudySession {
+  const submitRequestIdRef = useRef(0)
+  const nextRequestIdRef = useRef(0)
+  const nextQuestionInFlightRef = useRef(false)
+
+  const [units, setUnits] = useState<LearningUnitResponse[]>([])
+  const [unitsLoading, setUnitsLoading] = useState(true)
+  const [unitsError, setUnitsError] = useState<string | null>(null)
+  const [activeUnitId, setActiveUnitId] = useState('')
+  const [unitsRetryCount, setUnitsRetryCount] = useState(0)
+  const [showUnitList, setShowUnitList] = useState(false)
+
+  const [questions, setQuestions] = useState<QuestionResponse[]>([])
+  const [questionIndex, setQuestionIndex] = useState(0)
+  const [completedQuestionCount, setCompletedQuestionCount] = useState<number | null>(null)
+  const [practiceSelectionReason, setPracticeSelectionReason] =
+    useState<SelectionReason | null>(null)
+  const [currentQuestionProgressCounted, setCurrentQuestionProgressCounted] = useState(false)
+  const [questionLoading, setQuestionLoading] = useState(false)
+  const [nextQuestionLoading, setNextQuestionLoading] = useState(false)
+  const [questionError, setQuestionError] = useState<string | null>(null)
+  const [revisionError, setRevisionError] = useState<string | null>(null)
+  const [questionRetryCount, setQuestionRetryCount] = useState(0)
+
+  const [answerDraft, setAnswerDraftState] = useState('')
+  const [submittedAnswer, setSubmittedAnswer] = useState('')
+  const [submitLoading, setSubmitLoading] = useState(false)
+  const [submitError, setSubmitError] = useState<string | null>(null)
+  const [submissionResult, setSubmissionResult] = useState<AnswerSubmitResponse | null>(null)
+  const [submittedWeakness, setSubmittedWeakness] = useState<WeaknessItemResponse | null>(null)
+  const [weaknessError, setWeaknessError] = useState<string | null>(null)
+  const [showHint, setShowHint] = useState(false)
+
+  useEffect(() => {
+    if (!documentId) return
+
+    let cancelled = false
+
+    async function loadUnits() {
+      setUnitsLoading(true)
+      setUnitsError(null)
+      try {
+        let data = await getLearningUnits(documentId)
+        if (cancelled) return
+
+        if (data.units.length === 0) {
+          const generated = await generateLearningUnits(documentId)
+          if (cancelled) return
+          data = { ...data, units: generated.units }
+        }
+
+        if (!cancelled) {
+          submitRequestIdRef.current += 1
+          nextRequestIdRef.current += 1
+          nextQuestionInFlightRef.current = false
+          setNextQuestionLoading(false)
+          setUnits(data.units)
+          setActiveUnitId(
+            requestedUnitId && data.units.some((unit) => unit.id === requestedUnitId)
+              ? requestedUnitId
+              : '',
+          )
+        }
+      } catch (error) {
+        if (!cancelled) {
+          submitRequestIdRef.current += 1
+          nextRequestIdRef.current += 1
+          nextQuestionInFlightRef.current = false
+          setNextQuestionLoading(false)
+          setUnitsError(error instanceof Error ? error.message : '加载学习单元失败')
+          setUnits([])
+          setActiveUnitId('')
+        }
+      } finally {
+        if (!cancelled) {
+          setUnitsLoading(false)
+        }
+      }
+    }
+
+    void loadUnits()
+
+    return () => {
+      cancelled = true
+    }
+  }, [documentId, requestedUnitId, unitsRetryCount])
+
+  const currentUnits = useMemo(
+    () => units.filter((unit) => unit.documentId === documentId),
+    [documentId, units],
+  )
+  const resolvedActiveUnitId =
+    currentUnits.some((unit) => unit.id === activeUnitId) ? activeUnitId : ''
+
+  const activeUnit = useMemo(
+    () => currentUnits.find((unit) => unit.id === resolvedActiveUnitId) ?? null,
+    [currentUnits, resolvedActiveUnitId],
+  )
+
+  function selectUnit(unitId: string) {
+    if (unitId !== resolvedActiveUnitId) {
+      submitRequestIdRef.current += 1
+      nextRequestIdRef.current += 1
+      nextQuestionInFlightRef.current = false
+      setNextQuestionLoading(false)
+    }
+    saveCurrentLearningUnit(documentId, unitId)
+    setActiveUnitId(unitId)
+  }
+
+  useEffect(() => {
+    submitRequestIdRef.current += 1
+    nextRequestIdRef.current += 1
+    nextQuestionInFlightRef.current = false
+
+    let cancelled = false
+
+    async function loadQuestions() {
+      setNextQuestionLoading(false)
+      setSubmitLoading(false)
+      setQuestionLoading(false)
+      setQuestionError(null)
+      setRevisionError(null)
+      setQuestions([])
+      setQuestionIndex(0)
+      setCompletedQuestionCount(null)
+      setPracticeSelectionReason(null)
+      setCurrentQuestionProgressCounted(false)
+      setAnswerDraftState('')
+      setSubmittedAnswer('')
+      setSubmissionResult(null)
+      setSubmittedWeakness(null)
+      setWeaknessError(null)
+      setSubmitError(null)
+      setShowHint(false)
+      if (!resolvedActiveUnitId || reviewTaskId) return
+
+      setQuestionLoading(true)
+      try {
+        let data = await getQuestions(resolvedActiveUnitId)
+        if (cancelled) return
+
+        if (data.questions.length === 0) {
+          const generated = await generateQuestions(resolvedActiveUnitId)
+          if (cancelled) return
+          data = { ...data, questions: generated.questions }
+        }
+
+        if (!cancelled) {
+          setQuestions(data.questions)
+          try {
+            const nextPractice = await getNextPracticeQuestion(resolvedActiveUnitId)
+            if (cancelled) return
+            const nextIndex = data.questions.findIndex((question) => question.id === nextPractice.question?.id)
+            setCompletedQuestionCount(nextPractice.answeredCount)
+            setPracticeSelectionReason(nextPractice.selectionReason)
+            setCurrentQuestionProgressCounted(false)
+            setQuestionIndex(nextIndex >= 0 ? nextIndex : 0)
+          } catch (error) {
+            if (cancelled) return
+            if (isContentRevisionSupersededError(error)) throw error
+            setCompletedQuestionCount(null)
+            setPracticeSelectionReason(null)
+            setCurrentQuestionProgressCounted(false)
+            setQuestionIndex(0)
+          }
+        }
+      } catch (error) {
+        if (!cancelled) {
+          if (isContentRevisionSupersededError(error)) {
+            setRevisionError(error.message)
+            setQuestionError(null)
+          } else {
+            setQuestionError(error instanceof Error ? error.message : '加载检查题失败')
+          }
+          setQuestions([])
+        }
+      } finally {
+        if (!cancelled) {
+          setQuestionLoading(false)
+        }
+      }
+    }
+
+    void loadQuestions()
+
+    return () => {
+      cancelled = true
+    }
+  }, [questionRetryCount, resolvedActiveUnitId, reviewTaskId])
+
+  const currentQuestion = questions[questionIndex] ?? null
+  const questionTotal = questions.length
+  const isFinalQuestion = questionTotal > 0 && questionIndex === questionTotal - 1
+
+  const activePracticeContextRef = useRef({
+    unitId: resolvedActiveUnitId,
+    questionId: currentQuestion?.id ?? null,
+  })
+  useEffect(() => {
+    activePracticeContextRef.current = {
+      unitId: resolvedActiveUnitId,
+      questionId: currentQuestion?.id ?? null,
+    }
+  }, [currentQuestion?.id, resolvedActiveUnitId])
+
+  const answerPayload = currentQuestion ? buildAnswerPayload(answerDraft) : undefined
+  const answerDisplay = currentQuestion ? buildAnswerDisplay(answerDraft) : ''
+  const canSubmitAnswer = Boolean(answerDisplay.trim() || answerPayload)
+
+  function setAnswerDraft(value: string) {
+    setAnswerDraftState(value)
+  }
+
+  async function submitAnswer(action?: 'skip') {
+    if (!currentQuestion || submitLoading || nextQuestionInFlightRef.current || nextQuestionLoading) return
+
+    const submitRequestId = submitRequestIdRef.current + 1
+    submitRequestIdRef.current = submitRequestId
+    const submittedUnitId = resolvedActiveUnitId
+    const submittedQuestionId = currentQuestion.id
+    const isCurrentSubmitRequest = () => (
+      submitRequestIdRef.current === submitRequestId
+      && activePracticeContextRef.current.unitId === submittedUnitId
+      && activePracticeContextRef.current.questionId === submittedQuestionId
+    )
+    const payload = action === 'skip' ? undefined : answerPayload
+    const normalizedAnswer = action === 'skip' ? '' : answerDisplay.trim()
+    if (action !== 'skip' && !normalizedAnswer && !payload) return
+
+    setSubmitLoading(true)
+    setSubmitError(null)
+    setWeaknessError(null)
+
+    try {
+      const result = action === 'skip'
+        ? await submitAnswerRequest(currentQuestion.id, '', undefined, 'skip')
+        : await submitAnswerRequest(currentQuestion.id, normalizedAnswer, payload)
+      if (!isCurrentSubmitRequest()) return
+      setSubmittedAnswer(normalizedAnswer)
+      setSubmissionResult(result)
+      setShowHint(false)
+      if (practiceSelectionReason === 'unseen' && !currentQuestionProgressCounted) {
+        setCompletedQuestionCount((count) => count === null ? null : count + 1)
+        setCurrentQuestionProgressCounted(true)
+      } else if (practiceSelectionReason === null) {
+        setCompletedQuestionCount(null)
+      }
+
+      if (result.weaknessItemId) {
+        try {
+          const weakness = await getWeaknessDetail(result.weaknessItemId)
+          if (!isCurrentSubmitRequest()) return
+          setSubmittedWeakness(weakness)
+        } catch (error) {
+          if (!isCurrentSubmitRequest()) return
+          setSubmittedWeakness(null)
+          setWeaknessError(error instanceof Error ? error.message : '加载未掌握点详情失败')
+        }
+      } else {
+        setSubmittedWeakness(null)
+      }
+    } catch (error) {
+      if (!isCurrentSubmitRequest()) return
+      if (isContentRevisionSupersededError(error)) {
+        setRevisionError(error.message)
+        return
+      }
+      setSubmitError(error instanceof Error ? error.message : '提交答案失败')
+    } finally {
+      if (submitRequestIdRef.current === submitRequestId) {
+        setSubmitLoading(false)
+      }
+    }
+  }
+
+  function resetSubmissionState(nextDraft = '') {
+    setAnswerDraftState(nextDraft)
+    setSubmittedAnswer('')
+    setSubmissionResult(null)
+    setSubmittedWeakness(null)
+    setWeaknessError(null)
+    setSubmitError(null)
+    setShowHint(false)
+  }
+
+  function applyNextQuestionState(
+    nextIndex: number | null,
+    nextAnsweredCount: number | null,
+    nextSelectionReason: SelectionReason | null,
+  ) {
+    if (nextIndex === null) {
+      setQuestionIndex((index) => index + 1)
+    } else {
+      setQuestionIndex(nextIndex)
+    }
+    setCompletedQuestionCount(nextAnsweredCount)
+    setPracticeSelectionReason(nextSelectionReason)
+    setCurrentQuestionProgressCounted(false)
+    resetSubmissionState()
+    setSubmitLoading(false)
+    nextQuestionInFlightRef.current = false
+    setNextQuestionLoading(false)
+  }
+
+  async function nextQuestion() {
+    if (isFinalQuestion || questionTotal === 0 || !activeUnit || nextQuestionInFlightRef.current) return
+    nextQuestionInFlightRef.current = true
+    const requestedNextUnitId = activeUnit.id
+    const nextRequestId = nextRequestIdRef.current + 1
+    nextRequestIdRef.current = nextRequestId
+    submitRequestIdRef.current += 1
+    setNextQuestionLoading(true)
+    setCompletedQuestionCount(null)
+    setPracticeSelectionReason(null)
+    setCurrentQuestionProgressCounted(false)
+    try {
+      const nextPractice = await getNextPracticeQuestion(requestedNextUnitId)
+      if (
+        nextRequestIdRef.current !== nextRequestId
+        || activePracticeContextRef.current.unitId !== requestedNextUnitId
+      ) return
+      const nextIndex = questions.findIndex((question) => question.id === nextPractice.question?.id)
+      applyNextQuestionState(
+        nextIndex >= 0 ? nextIndex : null,
+        nextPractice.answeredCount,
+        nextPractice.selectionReason,
+      )
+    } catch (error) {
+      if (
+        nextRequestIdRef.current !== nextRequestId
+        || activePracticeContextRef.current.unitId !== requestedNextUnitId
+      ) return
+      if (isContentRevisionSupersededError(error)) {
+        setRevisionError(error.message)
+        return
+      }
+      applyNextQuestionState(null, null, null)
+    } finally {
+      if (nextRequestIdRef.current === nextRequestId && nextQuestionInFlightRef.current) {
+        nextQuestionInFlightRef.current = false
+        setNextQuestionLoading(false)
+      }
+    }
+  }
+
+  function retryAnswer() {
+    if (nextQuestionInFlightRef.current || nextQuestionLoading) return
+    submitRequestIdRef.current += 1
+    setSubmitLoading(false)
+    resetSubmissionState(submittedAnswer)
+  }
+
+  function toggleHint() {
+    if (nextQuestionInFlightRef.current) return
+    setShowHint((open) => !open)
+  }
+
+  return {
+    unitsLoading,
+    unitsError,
+    currentUnits,
+    activeUnit,
+    resolvedActiveUnitId,
+    showUnitList,
+    toggleUnitList: () => setShowUnitList((open) => !open),
+    closeUnitList: () => setShowUnitList(false),
+    selectUnit,
+    retryUnits: () => setUnitsRetryCount((count) => count + 1),
+    questionLoading,
+    nextQuestionLoading,
+    questionError,
+    revisionError,
+    setRevisionError,
+    questions,
+    questionIndex,
+    questionTotal,
+    currentQuestion,
+    isFinalQuestion,
+    completedQuestionCount,
+    practiceSelectionReason,
+    retryQuestions: () => setQuestionRetryCount((count) => count + 1),
+    nextQuestion,
+    isNextQuestionInFlight: () => nextQuestionInFlightRef.current,
+    answerDraft,
+    setAnswerDraft,
+    canSubmitAnswer,
+    submittedAnswer,
+    submitLoading,
+    submitError,
+    submissionResult,
+    submittedWeakness,
+    weaknessError,
+    showHint,
+    toggleHint,
+    submitAnswer,
+    retryAnswer,
+  }
+}
+
+/**
+ * The E2 review-validation submission, including its content-bound idempotency
+ * key. The key is intentionally kept for the exact same request so an uncertain
+ * first response cannot create a second AnswerAttempt; editing the answer
+ * creates a new key.
+ */
+export type ReviewValidationSession = {
+  question: ReviewValidationQuestion | null
+  loading: boolean
+  loadError: string | null
+  answerDraft: string
+  setAnswerDraft: (value: string) => void
+  submitting: boolean
+  submitError: string | null
+  result: ReviewValidationResponse | null
+  staleReplayTask: ReviewTaskResponse | null
+  superseded: boolean
+  canSubmit: boolean
+  submit: () => Promise<void>
+}
+
+export function useReviewValidationSession(task: ReviewTaskResponse): ReviewValidationSession {
+  const [question, setQuestion] = useState<ReviewValidationQuestion | null>(null)
+  const [loading, setLoading] = useState(true)
+  const [loadError, setLoadError] = useState<string | null>(null)
+  const [answerDraft, setAnswerDraftState] = useState('')
+  const [submitting, setSubmitting] = useState(false)
+  const [submitError, setSubmitError] = useState<string | null>(null)
+  const [result, setResult] = useState<ReviewValidationResponse | null>(null)
+  const [staleReplayTask, setStaleReplayTask] = useState<ReviewTaskResponse | null>(null)
+  const [superseded, setSuperseded] = useState(false)
+  const idempotencyRequest = useRef<{ fingerprint: string; key: string } | null>(null)
+
+  useEffect(() => {
+    let cancelled = false
+    getReviewValidationQuestion(task.id)
+      .then((loaded) => {
+        if (!cancelled) setQuestion(loaded)
+      })
+      .catch((error) => {
+        if (!cancelled) {
+          setLoadError(error instanceof Error ? error.message : '获取验证题失败')
+        }
+      })
+      .finally(() => {
+        if (!cancelled) setLoading(false)
+      })
+    return () => {
+      cancelled = true
+    }
+  }, [task.id])
+
+  const payload = buildAnswerPayload(answerDraft)
+  const display = buildAnswerDisplay(answerDraft)
+  const canSubmit = Boolean(display.trim() || payload)
+
+  async function submit() {
+    if (!canSubmit || submitting) return
+    const requestFingerprint = JSON.stringify({ answer: display, answerPayload: payload })
+    const requestKey = idempotencyRequest.current?.fingerprint === requestFingerprint
+      ? idempotencyRequest.current.key
+      : typeof crypto.randomUUID === 'function'
+        ? crypto.randomUUID()
+        : `validation-${Date.now()}-${Math.random().toString(36).slice(2)}`
+    if (idempotencyRequest.current?.fingerprint !== requestFingerprint) {
+      idempotencyRequest.current = { fingerprint: requestFingerprint, key: requestKey }
+    }
+    setSubmitting(true)
+    setSubmitError(null)
+    try {
+      const response = await submitReviewValidation(
+        task.id,
+        display,
+        payload,
+        requestKey,
+      )
+      if (response.replayed) {
+        if (response.historical) {
+          setResult(response)
+          return
+        }
+        try {
+          const currentTask = await getReviewTask(task.id)
+          const isCurrentAttempt =
+            currentTask.status === response.taskStatus &&
+            currentTask.validationAttemptId === response.attemptId &&
+            currentTask.validationResult === response.result &&
+            (response.result === 'correct' || response.result === 'unknown' || currentTask.sourceAttemptId === response.attemptId)
+          if (!isCurrentAttempt) {
+            setStaleReplayTask(currentTask)
+            return
+          }
+        } catch (error) {
+          if (isContentRevisionSupersededError(error)) {
+            setResult(response)
+            return
+          }
+          throw error
+        }
+      }
+      setResult(response)
+    } catch (error) {
+      // Keep every input state and the content-bound key so a retry of this
+      // exact request cannot create a second AnswerAttempt after an uncertain
+      // first response. Editing the answer deliberately creates a new key.
+      if (isContentRevisionSupersededError(error)) {
+        setSuperseded(true)
+      } else {
+        setSubmitError(error instanceof Error ? error.message : '提交复习验证失败')
+      }
+    } finally {
+      setSubmitting(false)
+    }
+  }
+
+  return {
+    question,
+    loading,
+    loadError,
+    answerDraft,
+    setAnswerDraft: setAnswerDraftState,
+    submitting,
+    submitError,
+    result,
+    staleReplayTask,
+    superseded,
+    canSubmit,
+    submit,
+  }
+}

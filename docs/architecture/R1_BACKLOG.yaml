@@ -1,0 +1,728 @@
+# R1 任务队列 —— 唯一状态来源。
+#
+# 规则见 docs/architecture/R1_EXECUTION_CHARTER.md。
+# 手工维护，但字段必须能被机器校验：id 唯一、depends_on 指向存在的 id、
+# DONE 必须有 tests / audit / commit 三项证据。
+#
+# 状态：BLOCKED / READY / IN_PROGRESS / DONE
+
+version: 1
+updated: "2026-11-02"
+base_branch: "chore/r1-workflow-v1"
+
+references:
+  charter: "docs/architecture/R1_EXECUTION_CHARTER.md"
+  metrics: "docs/architecture/R1_QUALITY_METRICS.md"
+  gate: "docs/ARCHITECTURE_GATE.md"
+  r1_draft: "PR #101 docs/architecture/R1_VNEXT_DOMAIN_BOUNDARIES_DRAFT.md (DRAFT, 未合并)"
+
+tasks:
+  - id: R1-001
+    title: "Architecture Gate v1 收尾与 CI 接入"
+    domain: governance
+    priority: P0
+    status: DONE
+    goal: >
+      门禁规则与基线稳定，本地入口与 CI 使用同一套命令；门禁自身的负向测试可证明
+      注入违规会让它失败。
+    invariants:
+      - "不改 backend/app，纯测试与文档改动"
+      - "G1/G2/G3/G6 的语义不因收尾而放宽"
+      - "新增测试必须能在去掉对应实现后变红"
+    depends_on: []
+    scope:
+      allowed:
+        - "backend/tests/test_architecture_gate_*.py"
+        - "backend/tests/architecture_gate_support.py"
+        - "backend/tests/architecture_baseline.json"
+        - "docs/ARCHITECTURE_GATE.md"
+        - "docs/TEST_GATE.md"
+        - ".github/workflows/architecture-gate.yml"
+      forbidden:
+        - "backend/app/**"
+        - "frontend/**"
+    acceptance:
+      - "门禁测试全部通过"
+      - "全量后端套件通过"
+      - "注入违规的负向测试存在且真实失败"
+    tests:
+      command: "backend/.venv/bin/python -m pytest tests/test_architecture_gate_*.py && backend/.venv/bin/python -m pytest"
+      result: "56 passed（门禁）/ 1471 passed, 4 skipped（全量）"
+      run_at: "2026-11-02"
+      interpreter: "Python 3.12.14"
+    audit:
+      rounds: 4
+      blocking_found: 3
+      blocking_fixed: 3
+      final: "0 blocker"
+      reports:
+        - "Sonnet(DeepSeek) 整体 diff：0 阻断，5 建议"
+        - "Opus(GPT-6.1-Sol) 增量：1 阻断（TYPE_CHECKING else 分支），已修"
+        - "Sonnet(GPT-6-Luna) 增量：0 阻断，4 建议，已修 3 条、1 条转文档说明"
+    commit: "7c66056"
+    blocked_reason: null
+    notes: >
+      CI 文件已写入但从未在 GitHub 上执行（本轮不 push），状态记为 NOT RUN 而非 PASS。
+
+  - id: R1-002
+    title: "Storage → Services 反向依赖治理"
+    domain: storage
+    priority: P0
+    status: DONE
+    goal: >
+      消除 app/storage 对 app/services 的运行时反向依赖，让 G1 基线从 3 条降到 0。
+    invariants:
+      - "不改任何表结构或迁移"
+      - "不改产品可见行为；改动只改变依赖方向"
+      - "G1 基线只许收缩：修一处就删一条，否则门禁报过期条目"
+      - "不得通过把逻辑搬进 storage 来绕开依赖（那只是把耦合换个方向）"
+    depends_on: ["R1-001"]
+    scope:
+      allowed:
+        - "backend/app/storage/**"
+        - "backend/app/services/**（仅限被反向依赖的符号调用方）"
+        - "backend/app/models/**（仅当被移动的模块是纯叶子模块）"
+        - "backend/tests/architecture_baseline.json"
+        - "backend/tests/test_architecture_gate_imports.py（仅当需要调整历史断言）"
+        # 移动模块时，调用方测试的 import 路径属于必要连带改动。
+        # 第一次试运行的审计把这一条判为阻断，原因是此处漏列；已补入。
+        - "backend/tests/test_*.py（仅限更新被移动模块的 import 路径）"
+      forbidden:
+        - "backend/app/api/**"
+        - "frontend/**"
+    acceptance:
+      - "detect_reverse_dependencies 返回空"
+      - "G1 基线条目同步删除"
+      - "全量后端套件通过"
+    tests:
+      command: "集成 HEAD b557f55 上：门禁 + 全量 pytest"
+      result: "56 passed（门禁）/ 1471 passed, 4 skipped（全量）"
+      run_at: "2026-11-03"
+      interpreter: "Python 3.12.14（backend/.venv，按 backend/.python-version 重建）"
+      note: "首次在系统 python 3.14.7 上跑出的同样数字不计为合规 PASS；重建 venv 后复跑。"
+    audit:
+      rounds: 2
+      blocking_found: 1
+      blocking_fixed: 1
+      final: "0 BLOCKER；1 WARNING（services/__init__ 仍重导出词汇）留待后续"
+      reports:
+        - "第 1 轮（68960ac）：1 BLOCKER，授权范围漏列两份业务测试，通过补充 scope 解决"
+        - "第 2 轮（b557f55 集成后）：0 BLOCKER；指出测试解释器与固定版本不符，已重建 venv 复跑"
+    commit: "b557f55"
+    blocked_reason: null
+    notes: >
+      已集成到 chore/r1-integration-v1（合并提交 b557f55），G1 基线收缩为两条关系。
+      试运行消除了 app/storage/repositories.py -> app.services.question_types，
+      G1 在试运行分支上从 3 条降到 2 条。剩余两条：
+      app/storage/history.py -> app.services.question_delivery、
+      app/storage/repositories.py -> app.services.instrument_objective_service。
+      WARNING：app/services/__init__.py 仍从 app.models 重导出
+      normalize_question_type / question_type_label，调用方仍可能把它当作 service API；
+      当前无证据表明有调用方这样用，留给后续任务处理。
+
+      门禁失败能力演示（在 .logs 的只读副本上做，工作区未改）：
+      无注入 exit=0；注入过期基线条目 exit=1；注入新的 storage->services 依赖 exit=1；
+      还原后 exit=0。注意 key 粒度是"导入方 -> 目标"，给已有基线关系再加一处 import
+      不会报警，所以演示特意选择了基线里不存在的关系。
+
+  - id: R1-009
+    title: "G1 基线粒度：按站点编号，防止已豁免关系吞掉新增导入"
+    domain: governance
+    priority: P0
+    status: DONE
+    goal: >
+      key 从「导入方 -> 目标」改为「第 N 个站点」：同一关系第 1 处沿用裸 key，
+      第 2 处起追加 #2、#3，已豁免的关系下再新增 import 必须失败。
+    invariants:
+      - "只改 G1/G2 共用的边界检测器，不改 G6"
+      - "序号只依赖同关系站点的相对顺序，不依赖绝对行号"
+      - "删除站点后未更新基线必须报过期条目"
+    depends_on: ["R1-001"]
+    scope:
+      allowed:
+        - "backend/tests/test_architecture_gate_imports.py"
+        - "backend/tests/architecture_baseline.json"
+        - "docs/ARCHITECTURE_GATE.md"
+      forbidden:
+        - "backend/app/**"
+    acceptance:
+      - "已豁免关系下新增 import 会失败"
+      - "移动/格式化/换序不产生基线震荡"
+      - "删站点未更新基线会报过期"
+    tests:
+      command: "门禁 + 全量 pytest（集成 HEAD 上）"
+      result: "64 passed（门禁）/ 1479 passed, 4 skipped（全量）"
+      run_at: "2026-11-03"
+      interpreter: "Python 3.12.14"
+      note: "变异验证：把 _boundary_key 改回恒返回裸 key，7 个测试变红；还原后 28 passed。"
+    audit:
+      rounds: 1
+      blocking_found: 0
+      final: "0 BLOCKER；1 WARNING（key 表示站点数量而非站点身份，等数量替换不报警），已写进文档限制"
+      reports:
+        - "architecture-auditor：建议合入，并要求把「不会掩盖真实新增」改为可证明的表述"
+    commit: "1b667d4"
+    blocked_reason: null
+    notes: >
+      历史违规现在按站点计数：history.py 的两处导入对应一条裸 key 与一条 #2，
+      repositories.py 的单处保持裸 key，合计 3 个站点 / 2 对关系。
+      实现提交 f452a5d，文档限制说明提交 1b667d4（本条 commit 字段记录后者）。
+      已知限制：同一关系内「删一处、加另一处」总数不变时不会报警——门禁验证的是数量，
+      不是每一处代码；这一点已写入 docs/ARCHITECTURE_GATE.md。
+
+  - id: R1-003
+    title: "事务与连接所有权统一"
+    domain: storage
+    priority: P0
+    status: DONE
+    goal: >
+      明确应用级数据库连接的唯一所有权与事务契约，消除多模块各自 commit 的情况。
+    invariants:
+      - "正常路径、异常回滚、嵌套事务的可观察行为保持不变"
+      - "不得在 auditor 给出证据前改动写入顺序"
+      - "SQLite 与文件系统没有原生跨资源原子提交，不得用换顺序冒充修复"
+    depends_on: ["R1-001"]
+    scope:
+      allowed:
+        - "backend/app/storage/database.py"
+        - "backend/app/storage/**"
+        - "backend/tests/**（回归测试）"
+      forbidden:
+        - "backend/app/api/**（仅当调用方签名不变）"
+    acceptance:
+      - "存在一个可测试的 Unit of Work / 连接所有权契约"
+      - "回归测试覆盖正常、异常、嵌套三种路径"
+    tests:
+      command: "集成 HEAD 363c109 上：连接合同测试 / 门禁 / 全量"
+      result: "26 passed（合同与迁移回归）/ 64 passed / 1525 passed, 4 skipped"
+      run_at: "2026-11-03"
+      interpreter: "Python 3.12.14（backend/.venv）"
+      note: "主控在每个切片的合并分支上独立复跑，未采信 Worker 自述。"
+      run_at: "2026-11-03"
+      interpreter: "Python 3.12.14（backend/.venv）"
+      note: "上述三条由主控在集成 worktree 独立复跑，未采信 Worker 自述。"
+    audit:
+      rounds: 3
+      blocking_found: 0
+      final: "切片 1：0 BLOCKER/0 WARNING/1 UNKNOWN；切片 2：0 BLOCKER/1 WARNING/0 UNKNOWN，建议合入"
+      reports:
+        - "transactions-audit：事务入口清单、所有权矩阵、8 个可独立切片（HEAD b557f55）"
+        - "conn-slice1（0dca144..26d118c）：提交/回滚语义、关闭覆盖、monkeypatch 查找、两处迁移等价性"
+        - "conn-slice2（26d118c..6d9d0d0）：7 处逐点核对、别名遮蔽、连接逃逸、monkeypatch 残留；1 WARNING = document_processor 与 ai_learning_service 缺服务级异常回滚回归"
+    commit: "363c109"
+    blocked_reason: null
+    notes: >
+      切片进度（共 33 处调用点，按风险升序）：
+      [已完成] 切片 1 = 建立合同 + 迁移 2 处（answer_service、review_validation_service），
+      已集成到 chore/r1-integration-v1 @ 26d118c；新增 database.connection / readonly_connection。
+      [已完成] 切片 2 = document_processor、document_ingestion、ai_learning_service（7 处），
+      提交 6d9d0d0，集成于 1115ce8。其 1 条 WARNING（服务级异常回滚测试缺口）并入切片 3 补齐。
+      [已完成] 切片 3 = recall_service、review_task_service、learning_unit_service、
+      question_service、local_retrieval（10 处），提交 1cdfaf6，集成于 442e33e；
+      并补齐切片 2 审计点名的两条服务级异常回滚用例。
+      [已完成] 切片 4 = api/documents.py 的 14 处，随 R1-004 阶段 2 一起完成，集成于 363c109。
+      至此 `with get_connection(...)` 形态在全仓归零：服务层 19 处 + api 层 14 处。
+      站点普查（AST 分类，2026-11-03）：审计所说的"至少 33 处"到切片 3 结束时已经清零——
+      服务层 19 处全部迁移；api/documents.py 剩余 14 处（7 GET + 7 POST）转入 R1-004 批次。
+      另外 12 处 `closing(get_connection(...))` 从来不是泄漏：closing 本来就会关闭连接，
+      且写路径由 version_set_transaction 自己 BEGIN IMMEDIATE + 提交/回滚，自洽；
+      question_service 的手写连接也有 finally: conn.close()。**不要把它们一并"统一"**，
+      那只会多一层空包装，违反"不得制造无业务价值的抽象"。
+      合同定义（架构决策，后续切片一律遵守）：
+      "嵌套"指同一 db_path 上在外层 connection() 内层再开一个 connection()。SQLite 下这会
+      产生第二个连接并争用写锁，**不支持也不模拟**；出现即视为所有权错误，评审直接拒绝。
+      需要复合可观察行为时，在同一个 connection() 内完成，不得嵌套包装。
+      只读审计已完成（HEAD b557f55；此后仅门禁测试与文档变更）。已确认缺陷 5 个：
+      (1) with get_connection(...) 只提交/回滚、不关闭连接，至少 33 处；
+      (2) 迁移 DDL 未纳入显式事务；
+      (3) reprocess 先发布 revisions/<new> 再开事务，DB 失败不清理孤儿目录；
+      (4) process_document 跨两个事务，崩溃后 status='parsed' 无启动修复；
+      (5) decision_trace_service._read_connection 在 BEGIN 失败时泄漏连接。
+      推测风险 6 个，UNKNOWN 4 个，详见本轮审计报告。
+      推荐方案 A：Application 层 Unit of Work（database.connection/read_transaction/write_transaction），
+      仓储改为只接受 conn 并用断言替代 _reserve_write；已排除方案 B（仓储自带事务会重现部分提交）。
+      可独立切片（风险升序）：连接生命周期 → 事务辅助器统一 → 迁移原子化 →
+      reprocess sidecar 原子性 → 仓储所有权收紧 → API 只读契约 → process_document 状态机 → 并发写复核。
+
+  - id: R1-004
+    title: "GET 只读合同治理"
+    domain: api
+    priority: P1
+    status: DONE
+    goal: >
+      GET 端点不得产生数据库写入；在入口处建立可验证的只读合同。
+    invariants:
+      - "不改变响应 schema 与状态码"
+      - "不以前端行为变化为代价"
+      - "动态拼接的写 SQL 不在静态门禁覆盖范围，必须由测试或运行时断言证明"
+    depends_on: ["R1-001"]
+    scope:
+      allowed:
+        - "backend/app/api/**"
+        - "backend/app/services/**（只读路径）"
+        - "backend/tests/**"
+      forbidden:
+        - "frontend/**"
+    acceptance:
+      - "存在可复现的测试证明 GET 不写库"
+      - "15 个 DB 型 GET 全部纳入可写连接绊线"
+      - "全量后端套件通过"
+    tests:
+      command: "集成 HEAD 5f64db8 上：GET 只读套件 / 门禁 / 全量后端"
+      result: "35 passed（test_documents_get_readonly.py）/ 64 passed（门禁）/ 1552 passed, 4 skipped（全量）"
+      run_at: "2026-11-03"
+      interpreter: "Python 3.12.14（backend/.venv）"
+      note: "阶段 3 的核对结论是「已满足」，并把 8 个此前没有绊线的 DB 型 GET 补进了同一组参数化用例（见 R1-013）。"
+    audit:
+      rounds: 1
+      blocking_found: 0
+      final: "阶段 1+2：7 个 GET 切只读、7 个 POST 切 connection()；阶段 3：0 BLOCKER / 0 WARNING / 0 UNKNOWN，建议合入"
+      reports:
+        - "documents-get-audit：端点表、五类判定、三阶段治理方案（HEAD f452a5d）"
+        - "阶段 3 核对：27 条 GET 全量枚举，15 条 DB 型全部 mode=ro，派生数据均有显式写入口"
+    commit: "5f64db8"
+    blocked_reason: null
+    notes: >
+      9 个 GET 中 0 个写入业务状态（仓储调用均为 SELECT），但 7 个仍用写连接
+      get_connection（列表、详情、学习单元、检查题、下一题、弱点列表、弱点详情），
+      因此具备"库文件缺失时隐式创建空库"的副作用。阅读端点已是 mode=ro，
+      Review/History 域 GET 早已只读，可直接作为改造范式。
+      三阶段：先加只读证据测试（不改行为）→ 核对派生数据都有显式 POST 入口 →
+      再切 get_readonly_connection + closing，并翻转"不得重建缺失库"的断言。
+      域外确认发现：GET /api/desktop/config 在 load_config 中执行凭据迁移与配置写入，
+      已单独立项为 R1-010，不在本任务顺手改。
+      阶段 1 已落地（dc0cbd7，18 个测试）。阶段 2 与 R1-003 切片 4 合并为同一批：
+      api/documents.py 共 14 处连接点，7 个 GET 切只读（缺库不再建库）、7 个 POST 切 connection()，
+      行号与路由对应关系见该批派工单。
+      阶段 3 结论（2026-11-03）：逐条核对 27 条 GET——15 条访问数据库，全部只使用 mode=ro；
+      12 条不访问数据库（7 个 mock、/api/version、/health、3 个 desktop-config 读文件）。
+      派生数据（学习单元、题目、review_tasks、weakness_items、history）都有非 GET 的产生者：
+      POST upload/reprocess/generate-learning-units/generate-questions/recall/answer/validate，
+      或启动期 reconcile。**不存在「只有 GET 能拿到、且要等 GET 才被创建」的数据。**
+      两处曾存疑的端点已核实：`GET /review-tasks/{id}/validation-question` 只做关联读取
+      （review_validation_service.py:155 起，mode=ro、全 SELECT）；`/api/documents/current`
+      是 mock 常量（app/api/routes/mock.py:25），无 IO。
+      核对同时暴露一个验证缺口：可写连接绊线原先只覆盖 7 个端点。
+      已在 R1-013 把其余 8 个补进同一组参数化用例，现在 15/15 覆盖。
+
+  - id: R1-005
+    title: "ReviewTask 双形状语义 ADR"
+    domain: review
+    priority: P0
+    status: BLOCKED
+    goal: >
+      决定 ReviewTask 的两种形态（历史复习任务 vs 新学习任务）是否合并、如何兼容，
+      并产出 ADR。
+    invariants:
+      - "不改代码，只产出 ADR 与证据"
+      - "不把待批准的产品语义当作既成事实"
+    depends_on: []
+    scope:
+      allowed:
+        - "docs/architecture/**"
+      forbidden:
+        - "backend/**"
+        - "frontend/**"
+    acceptance:
+      - "ADR 包含现状证据、至少一个替代方案、代价、失败场景与回滚边界"
+      - "待用户确认后方可进入实施"
+    tests: null
+    audit: null
+    commit: null
+    blocked_reason: "需要用户决定产品语义：ReviewTask 完成是否等同 Verification、历史任务如何兼容。"
+
+  - id: R1-006
+    title: "前端状态所有权与模块边界审计"
+    domain: frontend
+    priority: P1
+    status: DONE
+    goal: >
+      只读审计前端的状态来源与模块边界，产出可执行的低风险重构清单。
+    invariants:
+      - "审计阶段只读；后续批次按 Backlog 授权改为可修改前端代码（本块 notes 逐批记录）"
+      - "结论必须有文件级证据"
+    depends_on: []
+    scope:
+      allowed:
+        - ".logs/**（报告输出）"
+      forbidden:
+        - "frontend/**"
+    acceptance:
+      - "列出重复状态源、跨模块隐式依赖、可安全合并的投影"
+      - "每条附 file:line 与触发条件"
+    tests:
+      command: "切片 1 于 178d202 上：npm test / npm run lint / npm run build"
+      result: "355 passed（25 files）/ lint 通过 / build 通过"
+      run_at: "2026-11-03"
+      interpreter: "Node 24 / npm 11；该 worktree 的 backend/.venv 为 Python 3.12.14（ReadingPage 集成测试需要）"
+    audit:
+      rounds: 2
+      blocking_found: 0
+      final: "切片 1：0 BLOCKER、1 WARNING（跨标签页写入不通知）、0 UNKNOWN，建议合入"
+      reports:
+        - "frontend-audit：模块依赖概览、状态所有者表、可保留设计、切片排序（HEAD 1b667d4）"
+        - "frontend-slice1（0dca144..178d202）：拼接修正、useSyncExternalStore 用法、路由优先级、通知边界"
+    commit: "908ee8a"
+    blocked_reason: null
+    notes: >
+      切片 1（已集成 @ deca82c）：修正 saveCurrentDocumentId 用旧缓存 title/status 配新 id
+      造成的拼接记录；新增模块级 subscribeCurrentDocument，useCurrentDocumentId 最后一段
+      localStorage 读取改用 useSyncExternalStore。路由优先规则与页面业务逻辑未动。
+      审计确认的限制（ACCEPTED）：其他标签页写 localStorage 不会触发本页通知（没有 storage 事件监听）。
+      判定依据：桌面端是单窗口 Tauri 应用，多标签页只存在于浏览器开发场景；单页内的生产写入
+      只有 document-session 的两个 helper，二者都会通知，没有页面绕开。若将来需要多窗口同步，
+      再补 storage 事件监听，不在本切片扩范围。
+      第 2 批（已集成 @ efc5d43）：新增 `useDocument` 收口 Document 读取与轮询，
+      Analysis / Study / Upload / Weakness 四个页面各删掉自己的 loading/error/fetch 副本；
+      修一处真实回归（切换资料后残留上一资料的学习单元与选中项，改用渲染期派生状态重置）。
+      第 3 批（已集成 @ 3888b79 + ff0814a）：`StudyWorkbenchPage` 1705→1270 行、useState 40→7，
+      答题会话抽成 `useStudySession`，代次守卫三个 ref 与幂等键整体迁移。
+      第 4 批（已集成 @ efc5d43）：移除 hook 三个无消费方的返回成员；路由前缀收敛到 `lib/routes.ts`。
+      **开放的产品问题（未决，勿自行裁定）**：current-document 指向 A 时读取状态为 failed 的 B，
+      会话是否应切到 B。当前行为是会话保持 A，已有测试钉住现状并标注为开放问题。
+      第 5 批（已集成）：`WeaknessPage` 不再直接读 localStorage，改用 `useCurrentDocumentId()`，
+      会话读取也只剩一个入口；补「挂载后写入会话应触发更新」与「URL 仍然优先」两条测试。
+      审计逐条核对了三个路由场景的优先级，确认与改前一致。
+      第 6 批（已集成 @ 908ee8a）：ReviewTask 四状态的「状态 → 展示语义」收敛到
+      `lib/review-task-status.ts`（标签 / 徽标样式 / CTA 文案 / 点击动作），四个页面不再各自编码；
+      页面语境专属的解释文案保留在页面内，但改成穷尽的 `Record<ReviewTaskStatus, string>`；
+      `lib/api.ts` 用 `ActiveReviewTaskStatus` 复用 API 类型，不再重复字面量联合。
+      审查时发现一次真实回归：改查表后丢掉了旧条件梯最后无条件 else 的兜底，
+      联合类型之外的状态会渲染空白；已补 `??` 兜底并用非法状态值写了页面级回归测试。
+      核心问题不是文件体积，而是同一实体没有唯一所有者：current-document 有 5 个写入点，
+      saveCurrentDocumentId 会用旧缓存的 title/status 配新 id；Document 被 4 个页面各自拉取；
+      ReviewTask 状态语义有 4 处实现；路由形状硬编码在 5 个文件里。
+      StudyWorkbenchPage 1746 行、40 个 useState，且是被标为"旧版训练"的入口，
+      当前复习任务流程却导航到它。
+      明确应保留：无全局 store、路由身份守卫、Study 的请求代次守卫（有测试覆盖）、幂等键实现。
+      切片第一条（当前资料会话单点化）只动 1 个 lib + 5 个调用点，现有测试可直接兜住。
+      收尾（2026-11-03）：审计清单的四条重复来源已全部处理——current-document 读取与写入
+      各只剩一个入口、Document 读取收口到 useDocument、ReviewTask 状态语义收口到
+      lib/review-task-status.ts、路由形状收口到 lib/routes.ts。页面语境专属的文案
+      仍留在页面内（它们是不同的话，不是同一份映射的副本），这是刻意的所有权方向。
+      剩下的「failed 资料是否接管会话」是产品语义问题，不是重构缺口，已拆成 R1-014（BLOCKED）。
+
+  - id: R1-007
+    title: "前端低风险架构重构"
+    domain: frontend
+    priority: P2
+    status: DONE
+    goal: "按 R1-006 的清单执行低风险重构。"
+    invariants:
+      - "不改变产品语义与视觉行为"
+      - "每项改动必须能对应 R1-006 的一条证据"
+    depends_on: ["R1-006"]
+    scope:
+      allowed:
+        - "frontend/src/**"
+      forbidden:
+        - "backend/**"
+    acceptance:
+      - "前端测试、lint、build 通过"
+    tests:
+      command: "每个批次在自己的分支上：npm test / npm run lint / npm run build"
+      result: "355 → 387 passed（25 → 29 files），lint 与 build 全绿"
+      run_at: "2026-11-03"
+      interpreter: "Node 24 / npm 11"
+      note: "集成 worktree 没有 frontend/node_modules，前端门禁在分支上执行并逐批记录；集成树与已验证分支 tip 逐字节相同（git diff 只含 backend 改动）。"
+    audit:
+      rounds: 6
+      blocking_found: 0
+      final: "6 个批次各自独立审计：0 BLOCKER；其中第 6 批在审计前由主控发现一次兜底回归并修复"
+      reports:
+        - "每个批次的审计报告见对应 R1-006 notes 的批次编号"
+    commit: "908ee8a"
+    blocked_reason: null
+    notes: >
+      本任务的六批改动以 R1-006 的审计清单为依据，全部是「行为不变的收口」：
+      会话写入单点化、会话读取单点化、Document 读取 hook、答题会话抽离、路由常量收口、
+      ReviewTask 状态语义单点化。没有改产品或视觉语义。
+
+  - id: R1-008
+    title: "R1 跨端集成与回归验收"
+    domain: integration
+    priority: P1
+    status: IN_PROGRESS
+    goal: "在完整集成结果上验证后端、前端与桌面路径。"
+    invariants:
+      - "只针对完整集成结果验收，不针对单个工作分支"
+      - "未执行的检查记为 NOT RUN，不得计为通过"
+    depends_on: ["R1-002", "R1-003", "R1-004", "R1-007"]
+    scope:
+      allowed:
+        - "backend/tests/**（集成回归）"
+        - "docs/**"
+      forbidden:
+        - "backend/app/**（只修集成暴露的问题，且需单独任务）"
+    acceptance:
+      - "按 TEST_GATE 对应行执行并记录真实输出"
+    tests:
+      command: "Windows 本机：npm test / npm run lint / npm run build、tauri build、真实 EXE 启动与关闭、cargo test(MSVC)"
+      result: >
+        前端 375 passed + 12 skipped（1 个文件 BLOCKED）/ lint 通过 / tauri release 构建通过 /
+        桌面 EXE 真实运行通过 / Rust 24 passed（5 次全量中 2 次 flaky 失败 1 条）/
+        后端全量（Windows，3.12.0 venv）1534 passed / 16 failed / 6 skipped，16 条全部在 main 上复现
+      run_at: "2026-11-03"
+      interpreter: "Node 24.14.1 / npm 11.11.0；Rust 1.96.0 (stable-x86_64-pc-windows-msvc)"
+      note: >
+        候选 = 集成分支 e34feab（本地 worktree，工作区干净）；EXE sha256 474a9746…，13,440,000 字节，
+        构建于 2026-11-03 14:59:52，晚于全部 src-tauri 源码。
+        后端解释器用的是本机 3.12.0 venv（通过 ZHIFAN_PYTHON_PATH 显式指定），**不是** pin 的 3.12.14，
+        因此桌面行为证据成立，后端版本身份不成立。
+        完整证据（截图、DOM 文本、进程表、构建日志）在验收 worktree 的 .logs/r1-windows-acceptance-20261103/。
+    audit: null
+    commit: null
+    blocked_reason: >
+      剩余一项 BLOCKED：「前端 ReadingPage.integration 的 12 条用例」。
+      scripts/backend-python.sh 只认 POSIX 的 backend/.venv/bin/python（Windows venv 只有 Scripts/），
+      且会校验 3.12.14 pin，本机是 3.12.0。windows 后端全量改为直接调用 venv 解释器执行（用户授权），
+      已得到真实结果；但这 12 条依赖那个入口脚本，仍无法在 Windows 上跑。
+      其余 387 条前端用例在 Windows 上全部通过。
+    notes: >
+      **Windows 后端全量（3.12.0 venv，直接调用解释器）**：1534 passed / 16 failed / 6 skipped。
+      16 条失败全部与 R1 无关，且在 main 上原样复现：15 条 test_source_fidelity（平台默认编码/换行，
+      GBK 解码错误与 CRLF 断言不等）+ 1 条 test_document_reading[md]（同一原因）。
+      **R1 自己引入的 2 条已修**：test_review_task_detail_readonly.py 的 seed helper 用了
+      `with database.get_connection(...)`——sqlite3 的 with 只提交/回滚、不关闭连接，
+      Linux 上删打开中的文件不报错，Windows 上 PermissionError WinError 32。
+      三处改为 `database.connection(...)`（与 R1-003 在生产代码做过的同一件事），提交 ce581d2，
+      修复后该文件在 Windows 全绿、Linux 全量仍是 1552 passed / 4 skipped。
+      残留同类写法仍在个别测试文件里（test_action_session、test_ai_learning_tasks 等），属于测试侧债务，
+      本轮未扩大范围。
+      **已执行（PASS）**：
+      - 前端 `npm test`：375 passed / 12 skipped；`npm run lint` 通过；`tauri build --no-bundle` 通过。
+      - 真实桌面 EXE 启动（隔离 USERPROFILE/APPDATA/LOCALAPPDATA + 独立 WebView2 profile + 独立 data/），
+        后端自启并在约 8 秒内健康：`{"status":"ok","service":"zhifan-backend","version":"v0.2-alpha.1"}`；
+        进程树 zhifan-desktop → python supervisor → uvicorn，归属清楚。
+      - 真实 WebView2 中走用户可走的交互：首页（0 份资料）→ 选择文件上传 sample.md → 解析成功
+        （1 个逻辑页 / 3 个文本块）→ 打开学习单元（规则生成 3 个）→ 阅读完整正文（含原文位置）→ 回资料中心；
+        刷新页面后会话仍指向同一份资料（导航 href 绑定 doc id），R1-006 的会话所有权在桌面端成立。
+      - 全程 0 条 console error、0 条 pageerror。
+      - 无 Key 路径：设置页显示「未配置」，主动回忆页明确「无需配置 AI API Key」。
+      - 正常关闭窗口：桌面进程退出，其自启后端与全部 WebView2 子进程退出，8010 无残留监听。
+      - Rust（MSVC）：24 passed；但 5 次全量中有 2 次 `owned_grandchildren_exit_on_stop_close_crash_and_restart`
+        失败，单独跑该用例必过——**flaky**，与本次改动无关（R1 未改任何 Rust 源码，main..分支 的 src-tauri 差集为空）。
+      **NOT RUN（说明原因）**：
+      - 复用既有后端 / 拒绝错误服务 / 异常健康响应 / 恢复重试：R1 未改桌面后端识别逻辑，本次范围不含。
+      - 主动回忆的作答提交：会写入复习数据，未获授权，只验证到作答页。
+      - 便携包打包与完整发布 gate：本任务不要求，保持 NOT RUN。
+      **BLOCKED**：Windows 上的 canonical 后端全量门禁（缺 Python 3.12.14）、
+      ReadingPage.integration 12 条用例（POSIX-only 入口脚本）。canonical 后端全量已在 Linux 上执行：
+      1552 passed / 4 skipped（Python 3.12.14）。
+
+  - id: R1-010
+    title: "Desktop 配置 GET 的隐式迁移写入"
+    domain: api
+    priority: P1
+    status: DONE
+    goal: >
+      消除 GET /api/desktop/config 在读取时执行凭据迁移与配置写入的副作用。
+    invariants:
+      - "不改变配置读取的返回结构"
+      - "迁移逻辑改为显式入口或启动期一次性 repair"
+    depends_on: ["R1-001"]
+    scope:
+      allowed:
+        - "backend/app/api/desktop_config.py"
+        - "backend/app/services/desktop_config_service.py"
+        - "backend/app/main.py（启动期迁移接线，派工前补登）"
+        - "backend/tests/**"
+      forbidden:
+        - "frontend/**"
+    acceptance:
+      - "GET 不再写 secret store 或配置文件"
+      - "既有迁移行为有替代入口且被测试覆盖"
+    tests:
+      command: "集成 HEAD 上：desktop_config 相关 + 全量"
+      result: "89 passed（desktop_config）/ 1535 passed, 4 skipped（全量，本任务并入时）"
+      run_at: "2026-11-03"
+      interpreter: "Python 3.12.14（backend/.venv）"
+      note: "全量数字随后由 R1-011 与本批合并提升；见 R1-011 条目。"
+    audit:
+      rounds: 1
+      blocking_found: 1
+      blocking_fixed: 1
+      final: >
+        1 BLOCKER（scope 未列 backend/app/main.py，属派工单缺陷，已补登 scope 而非改代码）
+        + 2 WARNING：读路径仍删除临时文件（转 R1-011 修复）、迁移失败仅日志可见（接受）
+      reports:
+        - "r1-010 审计：GET 三条链路核对、启动接线与顺序、升级路径脱敏一致、失败容忍、幂等"
+    commit: "54d7187"
+    blocked_reason: null
+    notes: >
+      改动：`load_config()` 不再调用 `_migrate_legacy_credential`；迁移改为
+      `migrate_legacy_credentials()` 显式入口，由 `app/main.py` 的 startup hook 在
+      桌面模式下执行一次，异常被捕获并记 warning，不阻止启动。
+      派工单最初漏写 `backend/app/main.py` 到 scope.allowed，审计据此判 BLOCKER；
+      这是派工侧错误，补登 scope 并在此记录，不改代码迎合单据。
+
+  - id: R1-011
+    title: "Secret store 读路径的删除副作用"
+    domain: storage
+    priority: P1
+    status: DONE
+    goal: >
+      `secret_store.load_record()` 不再删除任何文件；遗留临时文件改由写路径回收。
+    invariants:
+      - "读凭据不产生任何文件系统写入"
+      - "遗留临时文件仍会被回收，不在读路径堆积"
+      - "凭据存储格式与读写契约不变"
+    depends_on: ["R1-010"]
+    scope:
+      allowed:
+        - "backend/app/services/secret_store.py"
+        - "backend/tests/**"
+      forbidden:
+        - "frontend/**"
+    acceptance:
+      - "GET config / GET status 之后遗留临时文件仍然存在"
+      - "写路径仍会回收过期临时文件"
+      - "并发写入者的临时文件不会被误删"
+    tests:
+      command: "集成 HEAD 上：凭据与配置相关 + 门禁 + 全量"
+      result: "108 passed（secret/desktop_config）/ 64 passed（门禁）/ 1543 passed, 4 skipped（全量）"
+      run_at: "2026-11-03"
+      interpreter: "Python 3.12.14（backend/.venv）"
+    audit:
+      rounds: 2
+      blocking_found: 0
+      final: >
+        第 1 轮：0 BLOCKER + 1 WARNING——把清理移到写路径引入了写-写竞态
+        （两进程并发保存时互删临时文件）。第 2 轮加 10 分钟 mtime 阈值后：
+        0 BLOCKER + 1 WARNING（阈值降低但非互斥，TOCTOU 与时钟跳变仍存残余窗口，接受）
+      reports:
+        - "r1-011 审计第 1 轮：读路径纯度、清理入口可达性、写-写竞态"
+        - "r1-011 审计第 2 轮（与前端清理合并审）：阈值实现的残余窗口、TOCTOU、测试判别力"
+    commit: "96458cc"
+    blocked_reason: null
+    notes: >
+      来源：R1-010 审计的 WARNING。`load_record()` 原来在检查凭据文件是否存在**之前**
+      就调用 `_cleanup_stale_temp_files()`，因此读配置也会删文件。
+      现在读路径只读；清理留在 `save_secret` / `delete_secret`，并加
+      `STALE_TEMP_FILE_AGE_SECONDS = 600` 的 mtime 阈值，避免删掉并发写入者正在用的临时文件。
+      已知残余风险（接受）：写入进程若暂停超过 10 分钟，其临时文件可能被判为陈旧；
+      stat 与 unlink 之间不是原子操作。正常的小体积凭据写入不会接近该阈值。
+
+  - id: R1-012
+    title: "G1 反向依赖清理"
+    domain: storage
+    priority: P1
+    status: IN_PROGRESS
+    goal: >
+      消掉 `app/storage` 对 `app/services` 的反向依赖，把纯业务规则放到两层都能依赖的地方。
+    invariants:
+      - "只搬位置，不改规则本身"
+      - "门禁基线只许收缩，不许新增条目"
+    depends_on: ["R1-002"]
+    scope:
+      allowed:
+        - "backend/app/models/**"
+        - "backend/app/services/**（仅 import 路径）"
+        - "backend/app/storage/**（仅 import 路径）"
+        - "backend/app/api/**（仅 import 路径）"
+        - "backend/tests/**（import 路径与基线）"
+      forbidden:
+        - "frontend/**"
+    acceptance:
+      - "G1 基线从 3 个站点收缩"
+      - "门禁与全量测试通过，且迁移文件内容零改动"
+    tests:
+      command: "集成 HEAD 上：门禁 + 全量"
+      result: "64 passed（门禁）/ 1543 passed, 4 skipped（全量）"
+      run_at: "2026-11-03"
+      interpreter: "Python 3.12.14（backend/.venv）"
+      note: "审计用 sha256 比对确认迁移文件逐字节相同（9df3a0ea…），不是「搬的时候顺手改了」。"
+    audit:
+      rounds: 1
+      blocking_found: 0
+      final: "0 BLOCKER / 0 WARNING / 0 UNKNOWN；建议合入"
+      reports:
+        - "g1-a 审计：文件哈希一致、8 处导入点核对、基线删除恰好两条、新旧依赖方向无环"
+    commit: "4593107"
+    blocked_reason: null
+    notes: >
+      已完成的部分：`question_delivery`（176 行，纯规则）从 `app/services/` 整体迁到
+      `app/models/`，与既有先例 `models/question_types.py` 同层；8 处导入更新；
+      G1 基线删掉 `history.py` 的两条（裸 key 与 #2）。G1 由 3 个站点 / 2 对关系降为 1 个站点 / 1 对关系。
+      **未处理且不再追求清零的一处**：`app/storage/repositories.py -> app.services.instrument_objective_service`。
+      它在一个写事务内、构造 snapshot 与 INSERT 之前重新做一次准入检查，是刻意的 TOCTOU 防护，
+      准入策略属于服务层。挪进 storage 等于把业务策略塞进数据层；改成由调用方传入回调，
+      门禁会变绿但每个调用点漏传就会静默跳过准入校验——比保留一条有书面理由的违规更糟。
+      因此 Q8 的目标由「降至 0」改为「保留 1 条并说明理由」，不是指标美化，是记录为什么不能降到 0。
+
+  - id: R1-013
+    title: "只读连接单一实现"
+    domain: storage
+    priority: P1
+    status: DONE
+    goal: >
+      让「只读连接」只有一个实现，并把 15 个 DB 型 GET 全部纳入可写连接的绊线。
+    invariants:
+      - "不改 SQL、查询条件、返回值、异常类型与文案"
+      - "行对象语义不变（原本依赖 tuple 的站点不得静默改变行为）"
+      - "门禁基线只许收缩，不许新增条目"
+    depends_on: ["R1-003", "R1-004"]
+    scope:
+      allowed:
+        - "backend/app/services/**"
+        - "backend/tests/**"
+      forbidden:
+        - "frontend/**"
+        - "backend/app/storage/database.py（本任务不修改合同本身）"
+    acceptance:
+      - "服务层不再有手写的 ?mode=ro 连接"
+      - "15 个 DB 型 GET 全部有可写连接绊线"
+      - "全量后端套件通过"
+    tests:
+      command: "集成 HEAD 5f64db8 上：GET 只读套件 / 门禁 / 全量"
+      result: "35 passed（其中 8 条为新增端点）/ 64 passed / 1552 passed, 4 skipped"
+      run_at: "2026-11-03"
+      interpreter: "Python 3.12.14（backend/.venv）"
+      note: "主控在合并后的分支上独立复跑，未采信 Worker 自述。"
+    audit:
+      rounds: 1
+      blocking_found: 0
+      final: "0 BLOCKER / 0 WARNING / 0 UNKNOWN，建议合入"
+      reports:
+        - "readonly-audit（f1d9c26..02bf682）：7 个站点的行对象用法、连接生命周期、URI 与异常等价性、8 条新用例的实际读路径"
+    commit: "02bf682"
+    blocked_reason: null
+    notes: >
+      7 处手写 `sqlite3.connect(uri + "?mode=ro", uri=True)` 收敛到
+      `database.get_readonly_connection()` / `app.storage.readonly_connection()`：
+      decision_trace_service、document_reading、evidence_aggregation_service、
+      evidence_interpretation_service、learning_loop_projection_service、
+      recall_service、source_traceability。
+      行对象核查：6 个站点原本就设置 sqlite3.Row；`source_traceability` 是唯一原本用 tuple 的，
+      但它只取 `doc[0]` / `doc[1]`，sqlite3.Row 对整数下标的语义相同，因此可以收敛。
+      审计确认其余站点没有依赖 tuple 解包 / tuple 相等 / `tuple(row)` 的用法。
+      绊线从 7 个端点扩到 15 个；新增的 8 条各自固定了真实种子数据下的 status 与 error code，
+      避免测试在读到数据库之前就短路通过。改动前 15/15 全绿，这是重构的基线证据。
+      不是本任务处理、也不应"统一"的：12 处 `closing(get_connection(...))` 写路径
+      —— closing 本来就会关闭，写事务由 version_set_transaction 自己提交/回滚（见 R1-003 notes）。
+
+  - id: R1-014
+    title: "failed 资料的会话接管语义"
+    domain: frontend
+    priority: P2
+    status: BLOCKED
+    goal: >
+      决定「当前会话指向 A 时，打开一份解析失败的 B」是否应当把会话切到 B。
+    invariants:
+      - "先有产品决定，再改行为；不得为了让测试好写而改语义"
+    depends_on: ["R1-006"]
+    scope:
+      allowed:
+        - "frontend/src/**（决定之后）"
+        - "docs/**"
+      forbidden:
+        - "backend/**"
+    acceptance:
+      - "产品决定被写入 DECISIONS 或 PRD，并据此调整行为与测试"
+    tests: null
+    audit: null
+    commit: null
+    blocked_reason: >
+      产品语义未决：failed 资料大多不可继续阅读，切换会话可能让用户丢掉当前可用的资料；
+      不切换则用户点击后看不到自己刚打开的那份。两种都说得通，需要产品方裁定。
+      当前实现保持会话在 A，已有测试钉住现状并标注为开放问题。

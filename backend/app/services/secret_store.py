@@ -20,6 +20,7 @@ import ctypes
 import ctypes.wintypes
 import json
 import os
+import time
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -53,9 +54,14 @@ class _DataBlob(ctypes.Structure):
 
 
 def load_record(path: Path) -> StoredSecret | None:
-    """Return the stored credential and its target, or None when absent."""
+    """Return the stored credential and its target, or None when absent.
 
-    _cleanup_stale_temp_files(path)
+    Pure read: it never creates, rewrites, or deletes a file. Cleaning up
+    leftovers from an interrupted write is a write-path job (``save_secret`` /
+    ``delete_secret``), because a GET that removed files would be a side effect
+    of reading.
+    """
+
     if not path.exists():
         return None
     try:
@@ -91,6 +97,8 @@ def save_secret(path: Path, secret: str, target: dict[str, str]) -> None:
     if not isinstance(secret, str) or not secret:
         raise SecretStoreError("refusing to store an empty credential")
     normalized_target = _normalize_target(target)
+    # Explicit cleanup point: the leftover belongs to a failed write, and a
+    # write is the only place that may remove it (a read must not).
     _cleanup_stale_temp_files(path)
     if IS_WINDOWS:
         payload = {
@@ -138,20 +146,40 @@ def _normalize_target(target: object) -> dict[str, str]:
     return {"provider": provider, "base_url": base_url}
 
 
+# Only a temp file this old is treated as a leftover. write_private_text creates
+# its temp file with mkstemp and replaces the target a moment later, so a fresh
+# ``.{name}.*.tmp`` is most likely an in-flight write of another process:
+# deleting it would make that writer fail between its write and its os.replace.
+# Ten minutes is orders of magnitude longer than one small credential write,
+# while still reclaiming real crash leftovers on the next save.
+STALE_TEMP_FILE_AGE_SECONDS = 10 * 60
+
+
 def _cleanup_stale_temp_files(path: Path) -> None:
     """Remove leftovers from a write interrupted by a crash.
 
     write_private_text writes through a same-directory temp file; a hard exit
-    can leave that file behind. Removing it on the next access prevents a
-    credential copy from lingering in the profile.
+    can leave that file behind. Removing it on the next write (``save_secret`` /
+    ``delete_secret``) prevents a credential copy from lingering in the profile.
+
+    Only files older than ``STALE_TEMP_FILE_AGE_SECONDS`` are removed: a younger
+    temp file may belong to a concurrent save in another process, and unlinking
+    it would break that save's ``os.replace``. No lock is taken - the age window
+    is what separates "leftover" from "in flight".
+
+    Never called from ``load_record``: reading the credential must not delete
+    anything, even when the credential file itself is absent.
     """
 
     try:
         candidates = path.parent.glob(f".{path.name}.*.tmp")
     except OSError:
         return
+    cutoff = time.time() - STALE_TEMP_FILE_AGE_SECONDS
     for candidate in candidates:
         try:
+            if candidate.stat().st_mtime > cutoff:
+                continue  # possibly an in-flight write; leave it alone
             candidate.unlink()
         except OSError:
             pass

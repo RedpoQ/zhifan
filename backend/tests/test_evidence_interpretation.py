@@ -11,7 +11,7 @@ from dataclasses import replace
 import pytest
 
 from app.services import goal_objective_service as objectives, instrument_objective_service as instruments
-from app.services import question_service, document_processor
+from app.services import question_service, document_processor, review_task_service
 from tests.historical_performance import seed_historical_performance
 from app.services.evidence_interpretation_service import (
     interpret_attempt, read_evidence_ledger, evidence_ledger_in_connection,
@@ -387,7 +387,9 @@ def test_real_review_replay_and_reprocess_keep_exact_historical_interpretation(l
     ov = typed_objective(path, prepared)
     q = instruments.generate_questions_for_objective(ov["id"], unit, db_path=path)[0]
     question_service.save_questions([q], db_path=path)
-    seed_historical_performance(q.id, "无关的错误答案", db_path=path)
+    seeded = seed_historical_performance(q.id, "无关的错误答案", db_path=path)
+    assert seeded.weakness_item_id
+    review_task_service.get_or_create_review_task(seeded.weakness_item_id, db_path=path)
     tasks = client.get(f"/api/documents/{doc}/review-tasks").json()["tasks"]
     task = tasks[0]["id"]
     assert client.post(f"/api/review-tasks/{task}/start").status_code == 200

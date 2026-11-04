@@ -18,23 +18,21 @@ import { Separator } from '@/components/ui/separator'
 import { Skeleton } from '@/components/ui/skeleton'
 import {
   generateLearningUnits,
-  getDocumentById,
   getLearningUnits,
   getWeaknessItems,
   reprocessDocument,
 } from '@/lib/api'
 import {
   clearCurrentLearningUnit,
-  saveCurrentDocument,
   saveCurrentLearningUnit,
 } from '@/lib/document-session'
 import { useCurrentDocumentId } from '@/lib/use-current-document-id'
+import { useDocument } from '@/lib/use-document'
 import {
   formatSourceRefs,
   isTextCorrupted,
 } from '@/lib/utils'
 import type {
-  DocumentDetailResponse,
   LearningUnitResponse,
   WeaknessItemResponse,
 } from '@/lib/api-types'
@@ -278,9 +276,6 @@ export function AnalysisPage() {
   const fallbackDocumentId = useCurrentDocumentId()
   const documentId = params.documentId ?? fallbackDocumentId ?? ''
 
-  const [document, setDocument] = useState<DocumentDetailResponse | null>(null)
-  const [docLoading, setDocLoading] = useState(!!documentId)
-  const [docError, setDocError] = useState<string | null>(null)
   const [units, setUnits] = useState<LearningUnitResponse[]>([])
   const [weaknessItems, setWeaknessItems] = useState<WeaknessItemResponse[]>([])
   const [weaknessReadState, setWeaknessReadState] = useState<WeaknessReadState>('loading')
@@ -293,46 +288,26 @@ export function AnalysisPage() {
   const [reprocessMessage, setReprocessMessage] = useState<string | null>(null)
   const [reprocessError, setReprocessError] = useState<string | null>(null)
 
-  useEffect(() => {
-    if (!documentId) return
-    let cancelled = false
+  const documentRead = useDocument(documentId || null, { refreshToken: retryCount })
+  const document = documentRead.document
+  const docLoading = documentRead.loading
+  const docError = documentRead.error
 
-    async function loadDocument() {
-      setDocLoading(true)
-      setDocError(null)
-      setError(null)
-      setDocument(null)
-      setUnits([])
-      setLoading(true)
-      setWeaknessItems([])
-      setWeaknessReadState('loading')
-      setSelectedUnitId(null)
-      try {
-        const doc = await getDocumentById(documentId)
-        if (!cancelled) {
-          setDocument(doc)
-          if (doc.status === 'ready' || doc.status === 'processing') saveCurrentDocument({
-            id: doc.id,
-            title: doc.title,
-            fileName: doc.fileName,
-            totalPages: doc.pageCount,
-            parsedPages: doc.status === 'ready' ? doc.pageCount : 0,
-            chunkCount: doc.chunkCount,
-            status: doc.status,
-          })
-        }
-      } catch (err) {
-        if (!cancelled) setDocError(err instanceof Error ? err.message : '加载文档信息失败')
-      } finally {
-        if (!cancelled) setDocLoading(false)
-      }
-    }
-
-    void loadDocument()
-    return () => {
-      cancelled = true
-    }
-  }, [documentId, retryCount])
+  // Everything below (units, selected unit, weakness projection, loading) is
+  // derived from ONE document. Switching identity must drop it, otherwise the
+  // new document renders with the previous document's unit list and the
+  // selected unit keeps pointing at an id the new list does not contain.
+  // The read itself belongs to useDocument; this only resets page-derived
+  // state, during render, so the new identity never paints the old units.
+  const [unitsDocumentId, setUnitsDocumentId] = useState(documentId)
+  if (unitsDocumentId !== documentId) {
+    setUnitsDocumentId(documentId)
+    setUnits([])
+    setSelectedUnitId(null)
+    setWeaknessItems([])
+    setWeaknessReadState('loading')
+    setLoading(true)
+  }
 
   useEffect(() => {
     if (!document || document.id !== documentId || document.status !== 'ready') return
@@ -440,7 +415,6 @@ export function AnalysisPage() {
       setSelectedUnitId(null)
       setUnits([])
       setLoading(true)
-      setDocLoading(true)
       clearCurrentLearningUnit(documentId)
       setRetryCount((count) => count + 1)
       const titlePreview = result.learningUnitTitles.slice(0, 3).join(' / ')

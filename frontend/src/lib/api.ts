@@ -1,4 +1,5 @@
 import type {
+  ActiveReviewTaskStatus,
   ReadingResponse,
   RecallQuestion,
   LearningRecord,
@@ -30,44 +31,30 @@ import type {
   WrongQuestionListItemResponse,
 } from '@/lib/api-types'
 import { createApiError } from '@/lib/api-errors'
+import { getTransport, type TransportResponse } from '@/lib/transport'
 
-const DEFAULT_API_BASE_URL = 'http://127.0.0.1:8010'
+export { API_BASE_URL } from '@/lib/transport'
 
-const API_BASE_URL = (import.meta.env.VITE_API_BASE_URL || DEFAULT_API_BASE_URL).replace(/\/+$/, '')
-
-function backendUnreachableMessage() {
-  try {
-    // Show only the effective origin, never credentials or private path/query/fragment values.
-    const url = new URL(API_BASE_URL, window.location.href)
-    if (url.protocol === 'http:' || url.protocol === 'https:') {
-      return `无法连接本地后端服务，请确认 ${url.origin} 已启动。`
-    }
-  } catch {
-    // Invalid configuration must not be echoed into user-visible errors.
-  }
-  return '无法连接本地后端服务，请确认后端服务已启动。'
+function isSuccess(status: number) {
+  return status >= 200 && status < 300
 }
 
-const BACKEND_UNREACHABLE_MESSAGE = backendUnreachableMessage()
-
-function isNetworkError(error: unknown) {
-  return error instanceof TypeError
+function parseJson<T>(response: TransportResponse): T {
+  return JSON.parse(response.text) as T
 }
 
-async function safeFetch(input: string, init?: RequestInit) {
-  try {
-    return await fetch(input, init)
-  } catch (error) {
-    if (isNetworkError(error)) {
-      throw new Error(BACKEND_UNREACHABLE_MESSAGE, { cause: error })
-    }
-    throw error
-  }
+type ErrorBody = {
+  detail?: string | { code?: string; message?: string }
+  code?: string
+  message?: string
 }
 
-async function readErrorCode(response: Response) {
+function readErrorCode(response: TransportResponse): {
+  code: string | undefined
+  message: string | undefined
+} {
   try {
-    const errorBody = await response.json()
+    const errorBody = JSON.parse(response.text) as ErrorBody | null
     const detail = errorBody?.detail
     if (typeof detail === 'string') {
       return { code: undefined, message: detail }
@@ -87,14 +74,14 @@ async function readErrorCode(response: Response) {
 }
 
 async function fetchJson<T>(path: string, fallbackMessage = '请求失败，请稍后重试'): Promise<T> {
-  const response = await safeFetch(`${API_BASE_URL}${path}`)
+  const response = await getTransport().send({ method: 'GET', path })
 
-  if (!response.ok) {
-    const errorInfo = await readErrorCode(response)
+  if (!isSuccess(response.status)) {
+    const errorInfo = readErrorCode(response)
     throw createApiError(errorInfo.code, errorInfo.message ?? fallbackMessage)
   }
 
-  return response.json() as Promise<T>
+  return parseJson<T>(response)
 }
 
 export function getLearningUnitReading(documentId: string, unitId: string): Promise<ReadingResponse> {
@@ -102,14 +89,12 @@ export function getLearningUnitReading(documentId: string, unitId: string): Prom
 }
 
 async function postRecall<T>(path: string, body: object = {}): Promise<T> {
-  const response = await safeFetch(`${API_BASE_URL}${path}`, {
-    method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body),
-  })
-  if (!response.ok) {
-    const info = await readErrorCode(response)
+  const response = await getTransport().send({ method: 'POST', path, json: body })
+  if (!isSuccess(response.status)) {
+    const info = readErrorCode(response)
     throw createApiError(info.code, info.message ?? '学习记录操作失败')
   }
-  return response.json() as Promise<T>
+  return parseJson<T>(response)
 }
 
 export function createRecall(documentId: string, unitId: string) {
@@ -119,7 +104,7 @@ export function getRecall(questionId: string) {
   return fetchJson<RecallQuestion>(`/api/recall/questions/${encodeURIComponent(questionId)}`)
 }
 export function getRecallReview(reviewTaskId: string) {
-  return fetchJson<{ reviewTaskId: string; status: 'in_progress' | 'awaiting_validation'; attemptId: string | null; question: RecallQuestion }>(`/api/recall/reviews/${encodeURIComponent(reviewTaskId)}`)
+  return fetchJson<{ reviewTaskId: string; status: ActiveReviewTaskStatus; attemptId: string | null; question: RecallQuestion }>(`/api/recall/reviews/${encodeURIComponent(reviewTaskId)}`)
 }
 export function submitRecall(questionId: string, answer: string, action: 'answer' | 'skip', idempotencyKey: string, reviewTaskId?: string) {
   return postRecall<LearningRecord>(`/api/recall/questions/${encodeURIComponent(questionId)}/answer`, { answer, action, idempotencyKey, reviewTaskId })
@@ -148,12 +133,13 @@ const DOC_DETAIL_ERROR_MESSAGES: Record<string, string> = {
 export async function getDocumentById(
   documentId: string,
 ): Promise<DocumentDetailResponse> {
-  const response = await safeFetch(
-    `${API_BASE_URL}/api/documents/${documentId}`,
-  )
+  const response = await getTransport().send({
+    method: 'GET',
+    path: `/api/documents/${documentId}`,
+  })
 
-  if (!response.ok) {
-    const errorInfo = await readErrorCode(response)
+  if (!isSuccess(response.status)) {
+    const errorInfo = readErrorCode(response)
     const message =
       DOC_DETAIL_ERROR_MESSAGES[errorInfo.code ?? ''] ??
       errorInfo.message ??
@@ -161,7 +147,7 @@ export async function getDocumentById(
     throw createApiError(errorInfo.code, message)
   }
 
-  return response.json() as Promise<DocumentDetailResponse>
+  return parseJson<DocumentDetailResponse>(response)
 }
 
 export function getSources() {
@@ -199,19 +185,17 @@ export async function uploadDocument(
   file: File,
   title?: string,
 ): Promise<UploadDocumentResponse> {
-  const formData = new FormData()
-  formData.append('file', file)
-  if (title) {
-    formData.append('title', title)
-  }
-
-  const response = await safeFetch(`${API_BASE_URL}/api/documents/upload`, {
+  const response = await getTransport().send({
     method: 'POST',
-    body: formData,
+    path: '/api/documents/upload',
+    form: {
+      ...(title ? { fields: { title } } : {}),
+      file,
+    },
   })
 
-  if (!response.ok) {
-    const errorInfo = await readErrorCode(response)
+  if (!isSuccess(response.status)) {
+    const errorInfo = readErrorCode(response)
     const message =
       errorInfo.message ??
       UPLOAD_ERROR_MESSAGES[errorInfo.code ?? ''] ??
@@ -219,7 +203,7 @@ export async function uploadDocument(
     throw createApiError(errorInfo.code, message)
   }
 
-  return response.json() as Promise<UploadDocumentResponse>
+  return parseJson<UploadDocumentResponse>(response)
 }
 
 const ASK_ERROR_MESSAGES: Record<string, string> = {
@@ -235,14 +219,14 @@ export async function askDocumentQuestion(
   question: string,
   topK = 5,
 ): Promise<AskDocumentQuestionResponse> {
-  const response = await safeFetch(`${API_BASE_URL}/api/documents/${documentId}/ask`, {
+  const response = await getTransport().send({
     method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ question: question.trim(), topK }),
+    path: `/api/documents/${documentId}/ask`,
+    json: { question: question.trim(), topK },
   })
 
-  if (!response.ok) {
-    const errorInfo = await readErrorCode(response)
+  if (!isSuccess(response.status)) {
+    const errorInfo = readErrorCode(response)
     const message =
       ASK_ERROR_MESSAGES[errorInfo.code ?? ''] ??
       errorInfo.message ??
@@ -250,7 +234,7 @@ export async function askDocumentQuestion(
     throw createApiError(errorInfo.code, message)
   }
 
-  return response.json() as Promise<AskDocumentQuestionResponse>
+  return parseJson<AskDocumentQuestionResponse>(response)
 }
 
 export function mapQaToViewData(qa: QaMockResponse): QAViewData {
@@ -266,7 +250,6 @@ export function mapQaToViewData(qa: QaMockResponse): QAViewData {
   }
 }
 
-export { API_BASE_URL }
 
 // ---------------------------------------------------------------------------
 // Learning Units API
@@ -283,12 +266,13 @@ const LU_ERROR_MESSAGES: Record<string, string> = {
 export async function getLearningUnits(
   documentId: string,
 ): Promise<LearningUnitListResponse> {
-  const response = await safeFetch(
-    `${API_BASE_URL}/api/documents/${documentId}/learning-units`,
-  )
+  const response = await getTransport().send({
+    method: 'GET',
+    path: `/api/documents/${documentId}/learning-units`,
+  })
 
-  if (!response.ok) {
-    const errorInfo = await readErrorCode(response)
+  if (!isSuccess(response.status)) {
+    const errorInfo = readErrorCode(response)
     const message =
       LU_ERROR_MESSAGES[errorInfo.code ?? ''] ??
       errorInfo.message ??
@@ -296,19 +280,19 @@ export async function getLearningUnits(
     throw createApiError(errorInfo.code, message)
   }
 
-  return response.json() as Promise<LearningUnitListResponse>
+  return parseJson<LearningUnitListResponse>(response)
 }
 
 export async function generateLearningUnits(
   documentId: string,
 ): Promise<GenerateLearningUnitsResponse> {
-  const response = await safeFetch(
-    `${API_BASE_URL}/api/documents/${documentId}/generate-learning-units`,
-    { method: 'POST' },
-  )
+  const response = await getTransport().send({
+    method: 'POST',
+    path: `/api/documents/${documentId}/generate-learning-units`,
+  })
 
-  if (!response.ok) {
-    const errorInfo = await readErrorCode(response)
+  if (!isSuccess(response.status)) {
+    const errorInfo = readErrorCode(response)
     const message =
       LU_ERROR_MESSAGES[errorInfo.code ?? ''] ??
       errorInfo.message ??
@@ -316,19 +300,19 @@ export async function generateLearningUnits(
     throw createApiError(errorInfo.code, message)
   }
 
-  return response.json() as Promise<GenerateLearningUnitsResponse>
+  return parseJson<GenerateLearningUnitsResponse>(response)
 }
 
 export async function reprocessDocument(
   documentId: string,
 ): Promise<ReprocessDocumentResponse> {
-  const response = await safeFetch(
-    `${API_BASE_URL}/api/documents/${documentId}/reprocess`,
-    { method: 'POST' },
-  )
+  const response = await getTransport().send({
+    method: 'POST',
+    path: `/api/documents/${documentId}/reprocess`,
+  })
 
-  if (!response.ok) {
-    const errorInfo = await readErrorCode(response)
+  if (!isSuccess(response.status)) {
+    const errorInfo = readErrorCode(response)
     const message =
       LU_ERROR_MESSAGES[errorInfo.code ?? ''] ??
       errorInfo.message ??
@@ -336,7 +320,7 @@ export async function reprocessDocument(
     throw createApiError(errorInfo.code, message)
   }
 
-  return response.json() as Promise<ReprocessDocumentResponse>
+  return parseJson<ReprocessDocumentResponse>(response)
 }
 
 // ---------------------------------------------------------------------------
@@ -351,12 +335,13 @@ const Q_ERROR_MESSAGES: Record<string, string> = {
 export async function getQuestions(
   learningUnitId: string,
 ): Promise<QuestionListResponse> {
-  const response = await safeFetch(
-    `${API_BASE_URL}/api/learning-units/${learningUnitId}/questions`,
-  )
+  const response = await getTransport().send({
+    method: 'GET',
+    path: `/api/learning-units/${learningUnitId}/questions`,
+  })
 
-  if (!response.ok) {
-    const errorInfo = await readErrorCode(response)
+  if (!isSuccess(response.status)) {
+    const errorInfo = readErrorCode(response)
     const message =
       Q_ERROR_MESSAGES[errorInfo.code ?? ''] ??
       errorInfo.message ??
@@ -364,19 +349,19 @@ export async function getQuestions(
     throw createApiError(errorInfo.code, message)
   }
 
-  return response.json() as Promise<QuestionListResponse>
+  return parseJson<QuestionListResponse>(response)
 }
 
 export async function generateQuestions(
   learningUnitId: string,
 ): Promise<GenerateQuestionsResponse> {
-  const response = await safeFetch(
-    `${API_BASE_URL}/api/learning-units/${learningUnitId}/generate-questions`,
-    { method: 'POST' },
-  )
+  const response = await getTransport().send({
+    method: 'POST',
+    path: `/api/learning-units/${learningUnitId}/generate-questions`,
+  })
 
-  if (!response.ok) {
-    const errorInfo = await readErrorCode(response)
+  if (!isSuccess(response.status)) {
+    const errorInfo = readErrorCode(response)
     const message =
       Q_ERROR_MESSAGES[errorInfo.code ?? ''] ??
       errorInfo.message ??
@@ -384,18 +369,19 @@ export async function generateQuestions(
     throw createApiError(errorInfo.code, message)
   }
 
-  return response.json() as Promise<GenerateQuestionsResponse>
+  return parseJson<GenerateQuestionsResponse>(response)
 }
 
 export async function getNextPracticeQuestion(
   learningUnitId: string,
 ): Promise<NextPracticeQuestionResponse> {
-  const response = await safeFetch(
-    `${API_BASE_URL}/api/learning-units/${learningUnitId}/practice/next`,
-  )
+  const response = await getTransport().send({
+    method: 'GET',
+    path: `/api/learning-units/${learningUnitId}/practice/next`,
+  })
 
-  if (!response.ok) {
-    const errorInfo = await readErrorCode(response)
+  if (!isSuccess(response.status)) {
+    const errorInfo = readErrorCode(response)
     const message =
       Q_ERROR_MESSAGES[errorInfo.code ?? ''] ??
       errorInfo.message ??
@@ -403,7 +389,7 @@ export async function getNextPracticeQuestion(
     throw createApiError(errorInfo.code, message)
   }
 
-  return response.json() as Promise<NextPracticeQuestionResponse>
+  return parseJson<NextPracticeQuestionResponse>(response)
 }
 
 // ---------------------------------------------------------------------------
@@ -421,21 +407,18 @@ export async function submitAnswer(
   answerPayload?: AnswerPayload,
   action?: 'skip',
 ): Promise<AnswerSubmitResponse> {
-  const response = await safeFetch(
-    `${API_BASE_URL}/api/questions/${questionId}/answer`,
-    {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        answer: answer.trim(),
-        ...(answerPayload ? { answerPayload } : {}),
-        ...(action ? { action } : {}),
-      }),
+  const response = await getTransport().send({
+    method: 'POST',
+    path: `/api/questions/${questionId}/answer`,
+    json: {
+      answer: answer.trim(),
+      ...(answerPayload ? { answerPayload } : {}),
+      ...(action ? { action } : {}),
     },
-  )
+  })
 
-  if (!response.ok) {
-    const errorInfo = await readErrorCode(response)
+  if (!isSuccess(response.status)) {
+    const errorInfo = readErrorCode(response)
     const message =
       ANSWER_ERROR_MESSAGES[errorInfo.code ?? ''] ??
       errorInfo.message ??
@@ -443,7 +426,7 @@ export async function submitAnswer(
     throw createApiError(errorInfo.code, message)
   }
 
-  return response.json() as Promise<AnswerSubmitResponse>
+  return parseJson<AnswerSubmitResponse>(response)
 }
 
 // ---------------------------------------------------------------------------
@@ -453,16 +436,17 @@ export async function submitAnswer(
 export async function getWeaknessItems(
   documentId: string,
 ): Promise<WeaknessItemListResponse> {
-  const response = await safeFetch(
-    `${API_BASE_URL}/api/documents/${documentId}/weakness-items`,
-  )
+  const response = await getTransport().send({
+    method: 'GET',
+    path: `/api/documents/${documentId}/weakness-items`,
+  })
 
-  if (!response.ok) {
-    const errorInfo = await readErrorCode(response)
+  if (!isSuccess(response.status)) {
+    const errorInfo = readErrorCode(response)
     throw createApiError(errorInfo.code, errorInfo.message ?? '获取未掌握点失败')
   }
 
-  return response.json() as Promise<WeaknessItemListResponse>
+  return parseJson<WeaknessItemListResponse>(response)
 }
 
 // ---------------------------------------------------------------------------
@@ -481,12 +465,13 @@ const REVIEW_TASK_ERROR_MESSAGES: Record<string, string> = {
 export async function getReviewTasks(
   documentId: string,
 ): Promise<ReviewTaskListResponse> {
-  const response = await safeFetch(
-    `${API_BASE_URL}/api/documents/${documentId}/review-tasks`,
-  )
+  const response = await getTransport().send({
+    method: 'GET',
+    path: `/api/documents/${documentId}/review-tasks`,
+  })
 
-  if (!response.ok) {
-    const errorInfo = await readErrorCode(response)
+  if (!isSuccess(response.status)) {
+    const errorInfo = readErrorCode(response)
     throw createApiError(
       errorInfo.code,
       REVIEW_TASK_ERROR_MESSAGES[errorInfo.code ?? ''] ??
@@ -495,14 +480,17 @@ export async function getReviewTasks(
     )
   }
 
-  return response.json() as Promise<ReviewTaskListResponse>
+  return parseJson<ReviewTaskListResponse>(response)
 }
 
 export async function getReviewTask(reviewTaskId: string): Promise<ReviewTaskResponse> {
-  const response = await safeFetch(`${API_BASE_URL}/api/review-tasks/${reviewTaskId}`)
+  const response = await getTransport().send({
+    method: 'GET',
+    path: `/api/review-tasks/${reviewTaskId}`,
+  })
 
-  if (!response.ok) {
-    const errorInfo = await readErrorCode(response)
+  if (!isSuccess(response.status)) {
+    const errorInfo = readErrorCode(response)
     throw createApiError(
       errorInfo.code,
       REVIEW_TASK_ERROR_MESSAGES[errorInfo.code ?? ''] ??
@@ -511,20 +499,20 @@ export async function getReviewTask(reviewTaskId: string): Promise<ReviewTaskRes
     )
   }
 
-  return response.json() as Promise<ReviewTaskResponse>
+  return parseJson<ReviewTaskResponse>(response)
 }
 
 async function updateReviewTask(
   reviewTaskId: string,
   action: 'start' | 'complete',
 ): Promise<ReviewTaskResponse> {
-  const response = await safeFetch(
-    `${API_BASE_URL}/api/review-tasks/${reviewTaskId}/${action}`,
-    { method: 'POST' },
-  )
+  const response = await getTransport().send({
+    method: 'POST',
+    path: `/api/review-tasks/${reviewTaskId}/${action}`,
+  })
 
-  if (!response.ok) {
-    const errorInfo = await readErrorCode(response)
+  if (!isSuccess(response.status)) {
+    const errorInfo = readErrorCode(response)
     throw createApiError(
       errorInfo.code,
       REVIEW_TASK_ERROR_MESSAGES[errorInfo.code ?? ''] ??
@@ -533,7 +521,7 @@ async function updateReviewTask(
     )
   }
 
-  return response.json() as Promise<ReviewTaskResponse>
+  return parseJson<ReviewTaskResponse>(response)
 }
 
 export function startReviewTask(reviewTaskId: string): Promise<ReviewTaskResponse> {
@@ -547,11 +535,12 @@ export function completeReviewTask(reviewTaskId: string): Promise<ReviewTaskResp
 export async function getReviewValidationQuestion(
   reviewTaskId: string,
 ): Promise<ReviewValidationQuestion> {
-  const response = await safeFetch(
-    `${API_BASE_URL}/api/review-tasks/${reviewTaskId}/validation-question`,
-  )
-  if (!response.ok) {
-    const errorInfo = await readErrorCode(response)
+  const response = await getTransport().send({
+    method: 'GET',
+    path: `/api/review-tasks/${reviewTaskId}/validation-question`,
+  })
+  if (!isSuccess(response.status)) {
+    const errorInfo = readErrorCode(response)
     throw createApiError(
       errorInfo.code,
       REVIEW_TASK_ERROR_MESSAGES[errorInfo.code ?? ''] ??
@@ -559,7 +548,7 @@ export async function getReviewValidationQuestion(
         '获取验证题失败',
     )
   }
-  return response.json() as Promise<ReviewValidationQuestion>
+  return parseJson<ReviewValidationQuestion>(response)
 }
 
 export async function submitReviewValidation(
@@ -568,20 +557,17 @@ export async function submitReviewValidation(
   answerPayload: AnswerPayload | undefined,
   idempotencyKey: string,
 ): Promise<ReviewValidationResponse> {
-  const response = await safeFetch(
-    `${API_BASE_URL}/api/review-tasks/${reviewTaskId}/validate`,
-    {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        answer: answer.trim(),
-        ...(answerPayload ? { answerPayload } : {}),
-        idempotencyKey,
-      }),
+  const response = await getTransport().send({
+    method: 'POST',
+    path: `/api/review-tasks/${reviewTaskId}/validate`,
+    json: {
+      answer: answer.trim(),
+      ...(answerPayload ? { answerPayload } : {}),
+      idempotencyKey,
     },
-  )
-  if (!response.ok) {
-    const errorInfo = await readErrorCode(response)
+  })
+  if (!isSuccess(response.status)) {
+    const errorInfo = readErrorCode(response)
     throw createApiError(
       errorInfo.code,
       REVIEW_TASK_ERROR_MESSAGES[errorInfo.code ?? ''] ??
@@ -589,22 +575,23 @@ export async function submitReviewValidation(
         '提交复习验证失败',
     )
   }
-  return response.json() as Promise<ReviewValidationResponse>
+  return parseJson<ReviewValidationResponse>(response)
 }
 
 export async function getWeaknessDetail(
   weaknessItemId: string,
 ): Promise<import('@/lib/api-types').WeaknessItemResponse> {
-  const response = await safeFetch(
-    `${API_BASE_URL}/api/weakness-items/${weaknessItemId}`,
-  )
+  const response = await getTransport().send({
+    method: 'GET',
+    path: `/api/weakness-items/${weaknessItemId}`,
+  })
 
-  if (!response.ok) {
-    const errorInfo = await readErrorCode(response)
+  if (!isSuccess(response.status)) {
+    const errorInfo = readErrorCode(response)
     throw createApiError(errorInfo.code, errorInfo.message ?? '获取未掌握点详情失败')
   }
 
-  return response.json() as Promise<import('@/lib/api-types').WeaknessItemResponse>
+  return parseJson<import('@/lib/api-types').WeaknessItemResponse>(response)
 }
 
 export function createAiTasks(documentId: string, unitId: string) {

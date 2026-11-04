@@ -1,0 +1,351 @@
+"""Question resource endpoints: list, generate, next practice, answer."""
+
+from __future__ import annotations
+
+import json
+from typing import Any, Literal
+
+from fastapi import APIRouter, HTTPException
+from pydantic import BaseModel
+
+from app.models.question_types import normalize_question_type
+from app.services.answer_service import InvalidObservationSubmission, submit_answer
+from app.models.question_delivery import (
+    LearnerTextContractError,
+    learner_delivery,
+    learner_delivery_stem,
+)
+from app.services.question_service import (
+    generate_questions_for_learning_unit,
+    save_questions,
+)
+from app.storage import connection, database, readonly_connection
+from app.storage.history import require_current_unit
+from app.storage.repositories import get_question, list_questions
+
+router = APIRouter()
+
+
+# ---------------------------------------------------------------------------
+# Questions API
+# ---------------------------------------------------------------------------
+
+
+class QuestionSourceRef(BaseModel):
+    page: int
+    excerpt: str
+    chunkId: str
+
+
+class QuestionOptionItem(BaseModel):
+    key: str
+    text: str
+
+
+class LearnerQuestionItem(BaseModel):
+    """Question data that is safe to read before the learner submits an answer."""
+
+    id: str
+    learningUnitId: str
+    type: str
+    interactionMode: str
+    stem: str
+    options: list[QuestionOptionItem]
+    difficulty: str | None
+
+
+class QuestionListResponse(BaseModel):
+    learningUnitId: str
+    questions: list[LearnerQuestionItem]
+    total: int
+
+
+class GenerateQuestionsResponse(BaseModel):
+    learningUnitId: str
+    generated: int
+    questions: list[LearnerQuestionItem]
+
+
+def _safe_json_loads(value: object, fallback: Any) -> Any:
+    if not value:
+        return fallback
+    try:
+        return json.loads(str(value))
+    except json.JSONDecodeError:
+        return fallback
+
+
+def _question_source_refs(row: object) -> list[QuestionSourceRef]:
+    sr_json = row["source_refs_json"]
+    return [
+        QuestionSourceRef(page=sr["page"], excerpt=sr["excerpt"], chunkId=sr["chunkId"])
+        for sr in _safe_json_loads(sr_json, [])
+        if isinstance(sr, dict)
+    ]
+
+
+def _build_learner_question_item(
+    row: object,
+) -> LearnerQuestionItem:
+    interaction_mode, safe_options = learner_delivery(row)
+    return LearnerQuestionItem(
+        id=row["id"],
+        learningUnitId=row["learning_unit_id"],
+        type=normalize_question_type(row["type"]),
+        interactionMode=interaction_mode,
+        stem=learner_delivery_stem(row),
+        options=[
+            QuestionOptionItem(key=str(option.get("key") or ""), text=str(option.get("text") or ""))
+            for option in safe_options
+        ],
+        difficulty=row["difficulty"],
+    )
+
+
+def _build_learner_question_items(rows: list[object]) -> list[LearnerQuestionItem]:
+    try:
+        return [_build_learner_question_item(row) for row in rows]
+    except LearnerTextContractError as exc:
+        raise HTTPException(
+            status_code=409,
+            detail={
+                "code": "QUESTION_TEXT_CONTRACT_UNAVAILABLE",
+                "message": str(exc),
+            },
+        ) from exc
+
+
+@router.get(
+    "/learning-units/{learning_unit_id}/questions",
+    response_model=QuestionListResponse,
+)
+def get_questions(learning_unit_id: str) -> QuestionListResponse:
+    db_path = database.get_default_database_path()
+    with readonly_connection(db_path) as conn:
+        conn.execute("BEGIN;")
+        unit = require_current_unit(conn, learning_unit_id)
+        if unit is None:
+            raise HTTPException(
+                status_code=404,
+                detail={"code": "LEARNING_UNIT_NOT_FOUND", "message": "学习单元不存在。"},
+            )
+        rows = list_questions(conn, learning_unit_id)
+
+    questions = _build_learner_question_items(rows)
+
+    return QuestionListResponse(
+        learningUnitId=learning_unit_id,
+        questions=questions,
+        total=len(questions),
+    )
+
+
+@router.post(
+    "/learning-units/{learning_unit_id}/generate-questions",
+    response_model=GenerateQuestionsResponse,
+)
+def generate_questions(learning_unit_id: str) -> GenerateQuestionsResponse:
+    db_path = database.get_default_database_path()
+
+    with connection(db_path) as conn:
+        conn.execute("BEGIN;")
+        unit = require_current_unit(conn, learning_unit_id)
+        if unit is None:
+            raise HTTPException(
+                status_code=404,
+                detail={"code": "LEARNING_UNIT_NOT_FOUND", "message": "学习单元不存在。"},
+            )
+
+        # 检查是否已存在 questions，如果存在则直接返回
+        existing_rows = list_questions(conn, learning_unit_id)
+        if existing_rows:
+            questions = _build_learner_question_items(existing_rows)
+
+            return GenerateQuestionsResponse(
+                learningUnitId=learning_unit_id,
+                generated=len(questions),
+                questions=questions,
+            )
+
+    generated = generate_questions_for_learning_unit(
+        learning_unit_id,
+        db_path=db_path,
+    )
+
+    if not generated:
+        raise HTTPException(
+            status_code=422,
+            detail={
+                "code": "NO_KEY_POINTS",
+                "message": "学习单元没有核心要点，无法生成检查题。",
+            },
+        )
+
+    save_questions(generated, db_path=db_path)
+
+    with connection(db_path) as conn:
+        conn.execute("BEGIN;")
+        unit = require_current_unit(conn, learning_unit_id)
+        rows = list_questions(conn, learning_unit_id)
+
+    questions = _build_learner_question_items(rows)
+
+    return GenerateQuestionsResponse(
+        learningUnitId=learning_unit_id,
+        generated=len(questions),
+        questions=questions,
+    )
+
+
+class NextPracticeQuestionResponse(BaseModel):
+    learningUnitId: str
+    question: LearnerQuestionItem | None
+    selectionReason: str
+    answeredCount: int
+    total: int
+
+
+def _latest_attempts_by_question(rows: list[object]) -> dict[str, object]:
+    latest: dict[str, object] = {}
+    for row in rows:
+        question_id = row["question_id"]
+        if question_id not in latest:
+            latest[question_id] = row
+    return latest
+
+
+@router.get(
+    "/learning-units/{learning_unit_id}/practice/next",
+    response_model=NextPracticeQuestionResponse,
+)
+def get_next_practice_question(learning_unit_id: str) -> NextPracticeQuestionResponse:
+    db_path = database.get_default_database_path()
+    with readonly_connection(db_path) as conn:
+        conn.execute("BEGIN;")
+        unit = require_current_unit(conn, learning_unit_id)
+        if unit is None:
+            raise HTTPException(
+                status_code=404,
+                detail={"code": "LEARNING_UNIT_NOT_FOUND", "message": "学习单元不存在。"},
+            )
+        question_rows = list_questions(conn, learning_unit_id)
+        attempt_rows = conn.execute(
+            """
+            SELECT a.*
+            FROM answer_attempts a
+            INNER JOIN questions q ON q.id = a.question_id
+            WHERE q.learning_unit_id = ?
+            ORDER BY a.created_at DESC, a.rowid DESC;
+            """,
+            (learning_unit_id,),
+        ).fetchall()
+
+    latest_attempts = _latest_attempts_by_question(list(attempt_rows))
+    answered_count = len(latest_attempts)
+
+    selected = None
+    reason = "empty"
+    for row in question_rows:
+        if row["id"] not in latest_attempts:
+            selected = row
+            reason = "unseen"
+            break
+
+    if selected is None:
+        for row in question_rows:
+            latest = latest_attempts.get(row["id"])
+            if latest is not None and latest["result"] in ("wrong", "partial", "unknown"):
+                selected = row
+                context = json.loads(latest["observation_context_json"] or "{}")
+                reason = "retry_wrong" if context.get("observationKind") == "performance" and latest["result"] in {"wrong", "partial"} else "retry_unobserved"
+                break
+
+    if selected is None and question_rows:
+        selected = question_rows[0]
+        reason = "completed_review"
+
+    return NextPracticeQuestionResponse(
+        learningUnitId=learning_unit_id,
+        question=(
+            _build_learner_question_items([selected])[0]
+            if selected is not None
+            else None
+        ),
+        selectionReason=reason,
+        answeredCount=answered_count,
+        total=len(question_rows),
+    )
+# ---------------------------------------------------------------------------
+# Answer API
+# ---------------------------------------------------------------------------
+
+
+class AnswerRequest(BaseModel):
+    action: Literal["answer", "skip"] = "answer"
+    answer: str | None = None
+    answerPayload: dict[str, Any] | None = None
+
+
+class AnswerResponse(BaseModel):
+    observation: dict[str, Any]
+    attemptId: str
+    result: str
+    missingPoints: list[str]
+    errorReason: str
+    weaknessItemId: str | None
+    evaluation: dict[str, Any]
+    explanation: str
+    sourceRefs: list[QuestionSourceRef]
+
+
+@router.post("/questions/{question_id}/answer", response_model=AnswerResponse)
+def answer_question(question_id: str, body: AnswerRequest) -> AnswerResponse:
+    answer_text = body.answer or ""
+    answer_payload = body.answerPayload or {}
+
+    db_path = database.get_default_database_path()
+    try:
+        result = submit_answer(
+            question_id,
+            answer_text,
+            db_path=db_path,
+            answer_payload=answer_payload,
+            action=body.action,
+        )
+    except InvalidObservationSubmission as exc:
+        raise HTTPException(status_code=422, detail={"code": "INVALID_OBSERVATION_SUBMISSION", "message": str(exc)}) from exc
+    except LearnerTextContractError as exc:
+        raise HTTPException(
+            status_code=409,
+            detail={
+                "code": "QUESTION_TEXT_CONTRACT_UNAVAILABLE",
+                "message": str(exc),
+            },
+        ) from exc
+
+    if result is None:
+        raise HTTPException(
+            status_code=404,
+            detail={"code": "QUESTION_NOT_FOUND", "message": "检查题不存在。"},
+        )
+
+    with connection(db_path) as conn:
+        conn.execute("BEGIN;")
+        question = get_question(conn, question_id)
+    if question is None:
+        raise HTTPException(
+            status_code=404,
+            detail={"code": "QUESTION_NOT_FOUND", "message": "检查题不存在。"},
+        )
+
+    return AnswerResponse(
+        attemptId=result.attempt_id,
+        result=result.result,
+        missingPoints=result.missing_points,
+        errorReason=result.error_reason,
+        weaknessItemId=result.weakness_item_id,
+        evaluation={key: value for key, value in result.evaluation.items() if key in {"interactionMode", "matchRatio"}},
+        observation=result.observation,
+        explanation=question["explanation"] or "",
+        sourceRefs=_question_source_refs(question),
+    )

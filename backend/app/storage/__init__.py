@@ -1,9 +1,12 @@
 from .database import (
+    connection,
     ensure_storage_dirs,
     get_connection,
     get_default_data_dir,
     get_default_database_path,
+    get_readonly_connection,
     init_database,
+    readonly_connection,
 )
 from .repositories import (
     delete_learning_units_by_document,
@@ -49,6 +52,7 @@ from .repositories import (
 __all__ = [
     "delete_learning_units_by_document",
     "delete_questions_by_learning_unit",
+    "connection",
     "ensure_storage_dirs",
     "find_weakness_item_for_question",
     "find_review_task_for_weakness",
@@ -63,6 +67,7 @@ __all__ = [
     "get_connection",
     "get_default_data_dir",
     "get_default_database_path",
+    "get_readonly_connection",
     "init_database",
     "insert_answer_attempt",
     "insert_chunks",
@@ -83,6 +88,7 @@ __all__ = [
     "list_questions",
     "list_review_tasks",
     "list_weakness_items",
+    "readonly_connection",
     "sync_review_task_source_attempt",
     "update_recall_review_task_completed",
     "update_review_task_completed",

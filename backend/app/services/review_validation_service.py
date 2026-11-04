@@ -5,20 +5,22 @@ from __future__ import annotations
 import hashlib
 import json
 import sqlite3
+from contextlib import closing
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
 from app.services.answer_service import submit_answer_in_connection
-from app.services.question_delivery import learner_delivery, learner_delivery_stem
-from app.services.question_types import normalize_question_type
+from app.models.question_delivery import learner_delivery, learner_delivery_stem
+from app.models.question_types import normalize_question_type
 from app.storage.history import require_current_unit, is_current_unit, learner_observation
 
 from app.storage import (
-    get_connection,
+    connection,
     get_learning_unit,
     get_question,
+    get_readonly_connection,
     get_review_task_record,
     get_review_validation_attempt_by_key,
     get_weakness_item,
@@ -155,7 +157,8 @@ def get_review_validation_question(
     *,
     db_path: Path | str,
 ) -> ValidationQuestion | None:
-    with get_connection(Path(db_path)) as conn:
+    # Detail read: same read-only contract as the task list and task detail.
+    with closing(get_readonly_connection(db_path)) as conn:
         conn.execute("BEGIN;")
         task, question = _load_association(conn, review_task_id)
         if task is None or question is None:
@@ -190,7 +193,7 @@ def submit_review_validation(
     fingerprint = _fingerprint(answer, payload, action)
     timestamp = _now()
 
-    with get_connection(Path(db_path)) as conn:
+    with connection(Path(db_path)) as conn:
         try:
             conn.execute("BEGIN IMMEDIATE;")
             task = get_review_task_record(conn, review_task_id)

@@ -1,83 +1,15 @@
 /**
- * Desktop configuration API client.
- * These endpoints are only available when running in Tauri desktop mode.
+ * Tauri-facing desktop shell API.
+ *
+ * This is the only module allowed to touch the Tauri API (architecture gate G9).
+ * It owns desktop-mode detection, the Tauri command wrappers and backend process
+ * lifecycle. Business calls to `/api/desktop/*` live in `desktop-config-api.ts`
+ * and are re-exported here so existing import paths keep working.
  */
 
-const isTauri = typeof window !== 'undefined' && '__TAURI__' in window
-const API_BASE = 'http://127.0.0.1:8010/api/desktop'
+export * from './desktop-config-api'
 
-export type ProviderId = 'deepseek' | 'mimo'
-export type ConfigState = 'unconfigured' | 'configured' | 'connected' | 'failed'
-
-export interface LLMProviderConfig {
-  provider: ProviderId
-  // Omitted/blank retains only at the same provider + URL; null explicitly clears.
-  api_key?: string | null
-  base_url: string
-  model: string
-  enabled: boolean
-  last_test_success?: boolean | null
-  last_test_message?: string | null
-}
-
-export interface DesktopConfig {
-  llm: {
-    provider: ProviderId
-    base_url: string
-    model: string
-    enabled: boolean
-    has_api_key: boolean
-    masked_api_key?: string | null
-    last_test_success?: boolean | null
-    last_test_message?: string | null
-  }
-  backend_port: number
-}
-
-export interface DesktopConfigUpdateRequest {
-  llm: LLMProviderConfig
-  backend_port: number
-}
-
-export interface ConfigStatus {
-  configured: boolean
-  provider: ProviderId | null
-  has_api_key: boolean
-  base_url: string | null
-  model: string | null
-  llm_enabled: boolean
-  state: ConfigState
-  last_test_message: string | null
-}
-
-export interface ConnectionTestResult {
-  success: boolean
-  // Remote success validates the current config only when completion was applied.
-  applied: boolean
-  message: string
-  provider: ProviderId | null
-  model: string | null
-}
-
-export interface ProviderInfo {
-  id: ProviderId
-  name: string
-  default_base_url: string
-  default_model: string
-  models: string[]
-  models_source: 'builtin'
-  api_format: 'openai-compatible'
-  auth_header: 'Authorization: Bearer'
-  supports_remote_models: boolean
-}
-
-export interface ModelFetchResult {
-  provider: ProviderId
-  models: string[]
-  source: 'remote' | 'builtin'
-  success: boolean
-  message: string
-}
+export const isTauri = typeof window !== 'undefined' && '__TAURI__' in window
 
 export interface BackendStatus {
   running: boolean
@@ -96,32 +28,31 @@ export interface BackendStatus {
   cwd: string | null
 }
 
-async function fetchWithTimeout(
-  input: RequestInfo | URL,
-  init?: RequestInit & { timeout?: number }
-): Promise<Response> {
-  const timeout = init?.timeout ?? 3000
-  const controller = new AbortController()
-  const { signal } = controller
+export interface IpcFilePayload {
+  name: string
+  contentType: string
+  base64: string
+}
 
-  const timer = setTimeout(() => {
-    controller.abort()
-  }, timeout)
+export interface IpcRequestPayload {
+  method: 'GET' | 'POST' | 'PUT' | 'DELETE'
+  path: string
+  query?: Record<string, string>
+  json?: unknown
+  form?: { fields?: Record<string, string>; file?: IpcFilePayload }
+  timeoutMs?: number
+}
 
-  try {
-    const response = await fetch(input, {
-      ...init,
-      signal,
-    })
-    return response
-  } catch (error) {
-    if (error instanceof Error && error.name === 'AbortError') {
-      throw new Error(`请求超时 (${timeout}ms)`, { cause: error })
-    }
-    throw error
-  } finally {
-    clearTimeout(timer)
-  }
+export interface IpcResult {
+  status: number
+  contentType: string
+  body: string
+  encoding?: 'base64'
+}
+
+export interface IpcCall {
+  id: string
+  result: Promise<IpcResult>
 }
 
 async function invoke<T>(cmd: string, args?: Record<string, unknown>): Promise<T> {
@@ -133,76 +64,27 @@ async function invoke<T>(cmd: string, args?: Record<string, unknown>): Promise<T
   return tauriInvoke(cmd, args)
 }
 
-export async function getDesktopConfig(): Promise<DesktopConfig> {
-  const response = await fetchWithTimeout(`${API_BASE}/config`)
-  if (!response.ok) throw new Error('获取配置失败')
-  return response.json()
+function createRequestId(): string {
+  if (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') {
+    return crypto.randomUUID()
+  }
+  return `ipc-${Date.now().toString(36)}-${Math.random().toString(36).slice(2)}`
 }
 
-export async function updateDesktopConfig(config: DesktopConfigUpdateRequest): Promise<DesktopConfig> {
-  const response = await fetchWithTimeout(`${API_BASE}/config`, {
-    method: 'PUT',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify(config),
-  })
-  if (!response.ok) throw new Error('保存配置失败')
-  return response.json()
+/**
+ * Send one business request through Rust.
+ *
+ * Tauri command contract: `ipc_send({ id, request })` where `id` is the
+ * correlation key used by `ipc_cancel({ id })`. The id is generated here so the
+ * caller can cancel before the response arrives.
+ */
+export function invokeIpc(request: IpcRequestPayload): IpcCall {
+  const id = createRequestId()
+  return { id, result: invoke<IpcResult>('ipc_send', { id, request }) }
 }
 
-export async function getConfigStatus(): Promise<ConfigStatus> {
-  const response = await fetchWithTimeout(`${API_BASE}/config/status`)
-  if (!response.ok) throw new Error('获取配置状态失败')
-  return response.json()
-}
-
-export async function updateLLMConfig(params: {
-  provider?: string
-  api_key?: string
-  base_url?: string
-  model?: string
-  enabled?: boolean
-}): Promise<DesktopConfig> {
-  const searchParams = new URLSearchParams()
-  if (params.provider !== undefined) searchParams.set('provider', params.provider)
-  if (params.api_key !== undefined) searchParams.set('api_key', params.api_key)
-  if (params.base_url !== undefined) searchParams.set('base_url', params.base_url)
-  if (params.model !== undefined) searchParams.set('model', params.model)
-  if (params.enabled !== undefined) searchParams.set('enabled', String(params.enabled))
-
-  const response = await fetchWithTimeout(`${API_BASE}/config/llm?${searchParams}`, {
-    method: 'PUT',
-  })
-  if (!response.ok) throw new Error('更新配置失败')
-  return response.json()
-}
-
-export async function listProviders(): Promise<ProviderInfo[]> {
-  const response = await fetchWithTimeout(`${API_BASE}/providers`)
-  if (!response.ok) throw new Error('获取提供商列表失败')
-  return response.json()
-}
-
-export async function fetchProviderModels(config: LLMProviderConfig): Promise<ModelFetchResult> {
-  const response = await fetchWithTimeout(`${API_BASE}/models/fetch`, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify(config),
-  })
-  if (!response.ok) throw new Error('获取模型列表失败')
-  return response.json()
-}
-
-export async function testConnection(
-  config?: LLMProviderConfig,
-): Promise<ConnectionTestResult> {
-  const response = await fetchWithTimeout(`${API_BASE}/config/test-connection`, {
-    method: 'POST',
-    headers: config ? { 'Content-Type': 'application/json' } : undefined,
-    body: config ? JSON.stringify(config) : undefined,
-    timeout: 8000,
-  })
-  if (!response.ok) throw new Error('测试连接失败')
-  return response.json()
+export function cancelIpc(id: string): Promise<void> {
+  return invoke<void>('ipc_cancel', { id })
 }
 
 export async function startBackend(): Promise<string> {
@@ -243,14 +125,23 @@ export async function getBackendStatus(): Promise<BackendStatus> {
   }
 }
 
+/**
+ * Process-health probe. It is not a business request: `/health` is outside the
+ * `/api/` namespace owned by Transport, so the browser fallback keeps its direct
+ * fetch. In desktop mode the Tauri command handles it.
+ */
 export async function checkBackendHealth(port: number = 8010): Promise<boolean> {
   if (isTauri) {
     return invoke<boolean>('check_backend_health', { port })
   }
+  const controller = new AbortController()
+  const timer = setTimeout(() => controller.abort(), 1500)
   try {
-    const response = await fetchWithTimeout(`http://127.0.0.1:${port}/health`, { timeout: 1500 })
+    const response = await fetch(`http://127.0.0.1:${port}/health`, { signal: controller.signal })
     return response.ok
   } catch {
     return false
+  } finally {
+    clearTimeout(timer)
   }
 }

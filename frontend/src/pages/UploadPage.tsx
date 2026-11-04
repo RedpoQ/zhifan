@@ -8,9 +8,10 @@ import { Button } from '@/components/ui/button'
 import { Card, CardContent, CardDescription, CardHeader } from '@/components/ui/card'
 import { Skeleton } from '@/components/ui/skeleton'
 import { UploadCard } from '@/components/workspace/UploadCard'
-import { getDocumentById, getDocuments } from '@/lib/api'
+import { getDocuments } from '@/lib/api'
 import type { CurrentDocumentResponse, DocumentListItem, UploadDocumentResponse } from '@/lib/api-types'
 import { mapUploadToCurrentDocument, saveCurrentDocument, saveCurrentDocumentId } from '@/lib/document-session'
+import { toCurrentDocumentRecord, useDocument } from '@/lib/use-document'
 
 type UploadFlowState =
   | { phase: 'idle' }
@@ -56,7 +57,6 @@ export function UploadPage() {
   const [documentsError, setDocumentsError] = useState('')
   const [isLoadingDocuments, setIsLoadingDocuments] = useState(true)
   const [listRevision, setListRevision] = useState(0)
-  const [pollRevision, setPollRevision] = useState(0)
   const [pollMessage, setPollMessage] = useState('')
 
   useEffect(() => {
@@ -77,51 +77,42 @@ export function UploadPage() {
     return () => { cancelled = true }
   }, [listRevision])
 
-  useEffect(() => {
-    if (uploadState.phase !== 'processing') return
-    let cancelled = false
-    let attempts = 0
-    let timer: number
-    async function poll() {
-      attempts += 1
-      try {
-        const document = await getDocumentById(uploadState.phase === 'processing' ? uploadState.document.id : '')
-        if (cancelled) return
-        if (document.status === 'ready') {
-          const nextDocument: CurrentDocumentResponse = {
-            id: document.id, title: document.title, fileName: document.fileName,
-            totalPages: document.pageCount, parsedPages: document.pageCount,
-            chunkCount: document.chunkCount, status: 'ready',
+  // The upload flow owns its phase machine; the read and its bounded polling are
+  // owned by useDocument, so this page carries no polling loop of its own.
+  const pollRead = useDocument(
+    uploadState.phase === 'processing' ? uploadState.document.id : null,
+    {
+      enabled: uploadState.phase === 'processing',
+      poll: {
+        continueWhile: (document) => document.status === 'processing',
+        onSettled: (document) => {
+          if (document.status === 'ready') {
+            const ready = toCurrentDocumentRecord(document)
+            if (!ready) return
+            setPollMessage('')
+            setUploadState({ phase: 'ready', document: ready })
+            setListRevision((count) => count + 1)
+            return
           }
-          saveCurrentDocument(nextDocument)
-          setPollMessage('')
-          setUploadState({ phase: 'ready', document: nextDocument })
           setListRevision((count) => count + 1)
-          return
-        }
-        if (document.status !== 'processing') {
-          setUploadState({ phase: 'issue', fileName: document.fileName, label: statusLabel(document.status), message: document.status === 'failed' ? '后端报告解析失败，请检查文件后重新上传。' : '后端未返回可识别的解析状态，请刷新资料列表确认。' })
-          setListRevision((count) => count + 1)
-          return
-        }
-        if (attempts >= 15) {
-          setPollMessage('最后确认的状态为解析中；已停止自动查询，请刷新确认最新状态。')
-          return
-        }
-      } catch (error) {
-        if (cancelled) return
-        setPollMessage(`最新解析状态暂未确认：${error instanceof Error ? error.message : '查询失败'}。请刷新确认，不代表解析失败。`)
-        return
-      }
-      timer = window.setTimeout(() => { void poll() }, 2000)
-    }
-    timer = window.setTimeout(() => { void poll() }, 2000)
-    return () => { cancelled = true; window.clearTimeout(timer) }
-  }, [uploadState, pollRevision])
+          setUploadState({
+            phase: 'issue',
+            fileName: document.fileName,
+            label: statusLabel(document.status),
+            message: document.status === 'failed'
+              ? '后端报告解析失败，请检查文件后重新上传。'
+              : '后端未返回可识别的解析状态，请刷新资料列表确认。',
+          })
+        },
+        onExhausted: () => setPollMessage('最后确认的状态为解析中；已停止自动查询，请刷新确认最新状态。'),
+        onError: (message) => setPollMessage(`最新解析状态暂未确认：${message}。请刷新确认，不代表解析失败。`),
+      },
+    },
+  )
 
   function refresh() {
     setListRevision((count) => count + 1)
-    setPollRevision((count) => count + 1)
+    pollRead.refresh()
     setPollMessage('')
   }
 

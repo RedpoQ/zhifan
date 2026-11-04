@@ -242,7 +242,7 @@ def insert_question(
 ) -> None:
     # Keep storage importable on its own; importing the services package while
     # app.storage is still initializing creates a circular import.
-    from app.services.question_types import normalize_question_type
+    from app.models.question_types import normalize_question_type
 
     _reserve_write(conn)
     require_current_unit(conn, learning_unit_id)
@@ -599,23 +599,27 @@ def list_review_tasks(conn: sqlite3.Connection, document_id: str) -> list[sqlite
 def sync_review_task_source_attempt(
     conn: sqlite3.Connection,
     *,
-    weakness_item_id: str,
+    review_task_id: str,
     source_attempt_id: str,
-) -> None:
-    """Align task evidence and reopen a previously validated task on new failure."""
-    _require_projection_current(conn, "weakness_items", weakness_item_id)
-    conn.execute(
+    next_status: str,
+) -> int:
+    """Point the task at new evidence and apply the caller's status decision.
+
+    The transition itself is a Review-domain rule, so this primitive only
+    writes the already-decided status. It returns the row count so callers can
+    tell an applied update from a missing task.
+    """
+    _require_projection_current(conn, "review_tasks", review_task_id)
+    cursor = conn.execute(
         """
         UPDATE review_tasks
         SET source_attempt_id = ?,
-            status = CASE
-              WHEN status = 'validated' THEN 'pending'
-              ELSE status
-            END
-        WHERE weakness_item_id = ?;
+            status = ?
+        WHERE id = ?;
         """,
-        (source_attempt_id, weakness_item_id),
+        (source_attempt_id, next_status, review_task_id),
     )
+    return cursor.rowcount
 
 
 def update_review_task_started(
@@ -858,3 +862,13 @@ def list_current_review_tasks(conn: sqlite3.Connection, document_id: str) -> lis
         WHERE rt.document_id = ? AND lu.content_revision_id = d.current_content_revision_id
         ORDER BY CASE rt.status WHEN 'in_progress' THEN 0 WHEN 'pending' THEN 1
         WHEN 'awaiting_validation' THEN 2 ELSE 3 END, rt.created_at DESC, rt.id DESC""", (document_id,)).fetchall())
+
+
+def list_document_ids_with_weakness_items(conn: sqlite3.Connection) -> list[str]:
+    """Documents that own at least one WeaknessItem, for repair scans."""
+    return [
+        str(row[0])
+        for row in conn.execute(
+            "SELECT DISTINCT document_id FROM weakness_items ORDER BY document_id;"
+        ).fetchall()
+    ]

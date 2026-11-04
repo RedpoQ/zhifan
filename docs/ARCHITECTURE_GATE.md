@@ -1,0 +1,133 @@
+# ARCHITECTURE GATE
+
+静态门禁，用标准库 `ast` 解析源码，不导入、不执行、不连接应用。目标是让领域边界
+在代码里可机检，而不是靠评审记忆。
+
+## 规则
+
+| 编号 | 规则 | 状态 |
+| --- | --- | --- |
+| G1 | `app/storage` 不得反向依赖 `app/services` | 已实现，1 条历史豁免（1 对关系 / 1 个导入点，附书面理由） |
+| G2 | `app/services` 不得依赖 `app/api` | 已实现，基线为空 |
+| G3 | `review_tasks` 的写 SQL 只能出现在 `app/storage` | 已实现，基线为空 |
+| G6 | `app` 内**显式的模块级 import 语句**不得成环 | 已实现，基线为空 |
+| G8 | `sqlite3.connect(` 只能出现在 `app/storage` | 已实现，基线为空 |
+| G9 | 前端除约定 Transport（`lib/desktop-api.ts`）与 `*.d.ts` 外，不得 import `@tauri-apps/api*`，也不得引用 `window.__TAURI__` / `globalThis.__TAURI__` | 已实现，基线为空 |
+| G10 | `app/api` 不得依赖 `app/storage` | 已实现，14 条登记例外（6 个模块 / 14 个导入点，见 `ARCHITECTURE_CONTRACT.md` §4.1，只许收缩） |
+| G4 | `review_tasks` 状态推导只在 Review 服务内 | 未实现 |
+| G5 | review 域 GET 必须使用只读连接 | 未实现 |
+| G7 | 不得跨模块导入私有符号 | 未实现 |
+
+G4/G5/G7 需要先确定各自的检测语义，不在 v1 内。
+
+## 检测合同
+
+所有检测器遵循同一形状。共享合同（`Violation`、`iter_modules`、`string_constants`、`assert_no_unexpected`）在
+`backend/tests/architecture_gate_support.py`；各规则的 `detect_*` 与测试在`backend/tests/test_architecture_gate_*.py`：
+
+- `detect_<rule>(root: Path) -> list[Violation]` 是纯函数；`root` 是包含 `app`
+  包的目录（本仓库的 `backend/`）。
+- 每条规则必须带负向测试：把同一个函数指向 `tmp_path` 下的合成目录树，证明注入
+  违规后检测器确实失败。没有负向测试的规则不算门禁。
+- `Violation.key` 是对照基线的稳定身份，`path:line` 只给人看。基线里已有的条目必须
+  用能承受无关改动的 key（格式见下节「key 粒度」）。G2/G3/G6/G8/G9 的基线现在为空，对应
+  测试还断言它保持为空；给这几条规则新增豁免是一次需要评审的改动：同时改
+  `architecture_baseline.json` 和那条断言，并把 key 换成稳定形式。G10 的基线不是空表，
+  而是合同 §4.1 登记的 14 个只读例外——它只许收缩，不新增；`assert_no_unexpected` 的
+  两个方向（新站点失败 / 过期条目失败）在这里同样生效。
+- `assert_no_unexpected` 同时检查两个方向：基线里没有的新**导入点**要失败，基线里已经
+  检测不到的旧条目也要失败（棘轮，只许收缩）。粒度是「一对关系里的一处导入」：
+  已被豁免的关系下再加一处 import 会产生一个新 key，门禁会报警，不会塌缩进原条目。
+
+## key 粒度
+
+G1/G2/G10 共用同一个边界检测器，key 规则一致：
+
+- 基础形式是 `<导入方文件相对路径> -> <目标模块>`，例如
+  `app/storage/history.py -> app.services.question_delivery`。
+- 同一对 `(导入方, 目标)` 只有一处导入时，key 就是上面的裸形式，不加后缀。
+- 同一对关系有多处导入时，站点按 **行号升序** 编号：第 1 处沿用裸 key，第 2 处追加
+  `#2`，第 3 处追加 `#3`，依此类推。例如历史豁免的两处
+  `app/storage/history.py` → `app.services.question_delivery` 记为一条裸 key 加一条
+  `...#2`。
+- 每一处导入点都要在基线里单独有对应条目：在已豁免的关系下再写一行 import，会多出
+  `#N` 这条新 key，门禁因此失败。这正是「塌缩成一条 key 会漏报」的修复点。
+
+不会引起震荡的改动（key 集合保持不变，基线无需变动）：
+
+- 同一文件内移动 import、增删空行、加注释、调整代码格式；
+- 在 import 前后插入或删除与该边界无关的代码（行号变化不影响 key）；
+- 交换同一对关系两处导入的先后顺序（裸 key 与 `#2` 的归属互换，集合不变）。
+
+会改变 key 的情况（属于真实结构变更，需要同步更新基线并在评审中说明）：
+
+- 新增或删除一处跨边界导入（新增得新 key，删除使对应条目变成「过期条目」）；
+- 模块文件改名或换目录（key 里的导入方路径随之变化）；
+- 改变 `from X import y` 中 `y` 是否为真实子模块，从而改变目标模块名。
+
+注意：序号只依赖同一对关系内部站点的相对位置，不依赖绝对行号，因此行号漂移不会
+产生误报。它的边界也要说清楚：key 表示「同一对关系的第 N 个站点」，**不是语法站点的
+身份**。所以在同一对关系内删掉一处、又新增另一处（总数不变）时，key 集合不变，门禁
+不会报警——它验证的是站点数量，不是每一处代码。纯新增（不删旧的）一定会失败，这一点
+由 `test_g1_flags_a_second_import_site_of_an_exempted_relationship` 覆盖。
+
+运行：
+
+```bash
+bash scripts/backend-python.sh -m pytest \
+  tests/test_architecture_gate_imports.py \
+  tests/test_architecture_gate_review_sql.py \
+  tests/test_architecture_gate_sqlite.py \
+  tests/test_architecture_gate_frontend.py
+```
+
+（仓库根目录的 shell 不会展开 `tests/` 下的 glob，pytest 也不展开；新增规则时按文件名列出。）
+
+## 基线
+
+`backend/tests/architecture_baseline.json` 按规则记录豁免，每条附原因。新增豁免必须
+在评审里说明；修复后必须删除对应条目，否则门禁失败。
+
+## 静态检测的边界
+
+门禁不能证明下列情况，也不得对外宣称覆盖它们：
+
+- 运行时拼接的 SQL（表名来自变量、`format`/`%`/字符串加法）。`executescript` 收到字面量
+  时，其中的写语句会让门禁失败，但一个字面量只报第一处；运行期拼出来的片段看不到；
+- 经 `importlib`、`__import__`、`exec`、`eval` 产生的导入；
+- 提交前生成、构建期改写或配置驱动的代码路径；
+- 跨仓库、跨进程的耦合。
+
+规则自身的范围限制也要如实写在这里：
+
+- G6 只建模**显式的模块级 import 语句**。两类边界不覆盖：函数体内的延迟导入（本仓用
+  它避免模块初始化期的反向依赖，但若函数在模块顶层被立即调用，其内部导入仍会在初始化
+  期执行）；以及导入子模块时隐式执行祖先包 `__init__` 产生的边——本仓的
+  `app/services/__init__.py`、`app/storage/__init__.py` 会重导出包内几乎所有模块，
+  把这类边建模进去会让包本身永久成环，掩盖真正的初始化失败。
+  `if TYPE_CHECKING:` 被保护的那一段导入不算运行期边——它不执行，而且正是打破类型期
+  环的常规写法；`else` 和 `elif` 分支照常统计，它们在导入时确实会执行。只认
+  `TYPE_CHECKING` 名字、`typing.TYPE_CHECKING`、`typing_extensions.TYPE_CHECKING` 三种
+  写法；裸名假定来自 `typing`，若模块自己把同名变量赋成 `True`，这一段会被漏判。
+  G1/G2 相反，仍然统计这类导入：它们判断的是依赖方向，不是执行时机。
+- G3 覆盖单个字符串字面量中的写语句，包括冲突子句（`UPDATE OR IGNORE`）、SQL 注释，
+  以及 schema 前缀（`main.review_tasks`、`"main"."review_tasks"`，点号两侧可夹注释）；
+  双引号、单引号、反引号标识符用双写转义，方括号标识符不能含 `]`（SQLite 也不支持
+  `]]`）。运行时拼表名、字符串加法、`%`、`format` 仍不覆盖。
+- G8 只认**直接写出的调用**：`sqlite3.connect(...)`、`import sqlite3 as X; X.connect(...)`、
+  `from sqlite3 import connect [as Y]; Y(...)`。`getattr(sqlite3, "connect")`、经
+  `importlib`/`exec` 取得、或先把工厂另存别名（`open_db = sqlite3.connect; open_db(...)`）
+  再调用的写法都看不到；扫描范围是 `root/app`，测试与 `scripts/` 天然在范围外。
+- G9 是**文本级导入扫描**，只挡常见直连：运行期拼接的模块名（`import('@tauri-apps/' + 'api/core')`、
+  `import(someVar)`）、计算出的 specifier、以及通过别名间接取全局（`const g = window; g.__TAURI__`、
+  `window[key]`）都覆盖不到；注释会被先剥离（注释里的包名不会误报），但字符串字面量里
+  只是提到包名仍会命中。它不能替代架构审查。
+- G10 只挡**导入**，不挡导入之后的行为。已经在基线里的模块继续在 API 层写裸 SQL、开可写
+  连接或自持事务，门禁看不见（对应 `ARCHITECTURE_CONTRACT.md` §4.2 的未清偿债务，靠评审）。
+  粒度也是「一条 import 语句一条边」，不是「一个符号一条边」：`from app.storage.database
+  import connection, readonly_connection` 只记一条 `-> app.storage.database`，在同一语句里
+  追加同模块的符号不会产生新 key。要新增对另一个 storage 模块的依赖（另一条 key），仍然会被
+  挡下；被放过的只是「同一模块、同一语句内多取一个符号」。
+
+检测器只对自己能解析的源码断言。发现无法静态判断的写法时，应在评审中说明，而不是
+放宽规则去“通过”。

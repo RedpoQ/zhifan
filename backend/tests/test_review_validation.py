@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import sqlite3
 from concurrent.futures import ThreadPoolExecutor
 from datetime import UTC, datetime
 from pathlib import Path
@@ -9,7 +10,7 @@ import pytest
 from fastapi.testclient import TestClient
 
 from app.main import app
-from app.services import answer_service, review_validation_service
+from app.services import answer_service, review_task_service, review_validation_service
 from app.services.review_task_service import (
     complete_review_task_action,
     get_or_create_review_task,
@@ -1188,3 +1189,385 @@ def test_regular_answer_reserves_write_before_replay_reads(
     persisted = client.get(f"/api/review-tasks/{task_id}")
     assert persisted.status_code == 200
     assert persisted.json()["status"] == "pending"
+
+
+# ---------------------------------------------------------------------------
+# W1b: reopening a validated ReviewTask is a Review-domain decision.
+# The answering domain only supplies Attempt/Weakness facts.
+# ---------------------------------------------------------------------------
+
+
+def _task_row(review_task_id: str) -> dict[str, object]:
+    with database.get_connection(database.get_default_database_path()) as conn:
+        row = conn.execute("SELECT * FROM review_tasks WHERE id = ?", (review_task_id,)).fetchone()
+    assert row is not None
+    return dict(row)
+
+
+def _set_task_status(review_task_id: str, status: str) -> None:
+    with database.get_connection(database.get_default_database_path()) as conn:
+        conn.execute("UPDATE review_tasks SET status = ? WHERE id = ?", (status, review_task_id))
+        conn.commit()
+
+
+def _answer_count(question_id: str) -> int:
+    with database.get_connection(database.get_default_database_path()) as conn:
+        return int(
+            conn.execute(
+                "SELECT COUNT(*) AS count FROM answer_attempts WHERE question_id = ?",
+                (question_id,),
+            ).fetchone()["count"]
+        )
+
+
+def test_first_wrong_answer_creates_the_review_task_in_the_same_write() -> None:
+    """New spec (was: answering never creates a task; GET materialized it).
+
+    The task now appears as part of the failing write, so a learner never needs
+    a separate list read to own an executable task.
+    """
+    document_id, question_id = _seed_unanswered_question(suffix="first-failure")
+
+    answered = client.post(f"/api/questions/{question_id}/answer", json={"answer": "完全错误"})
+
+    assert answered.status_code == 200
+    assert answered.json()["result"] == "wrong"
+    weakness_item_id = answered.json()["weaknessItemId"]
+    assert weakness_item_id is not None
+    with database.get_connection(database.get_default_database_path()) as conn:
+        tasks = conn.execute(
+            "SELECT * FROM review_tasks WHERE document_id = ?", (document_id,)
+        ).fetchall()
+        attempts = conn.execute(
+            "SELECT COUNT(*) AS count FROM answer_attempts WHERE question_id = ?",
+            (question_id,),
+        ).fetchone()["count"]
+    assert attempts == 1
+    assert len(tasks) == 1
+    task = dict(tasks[0])
+    assert task["weakness_item_id"] == weakness_item_id
+    assert task["status"] == "pending"
+    # The task points at the Attempt that created it, in that same transaction.
+    assert task["source_attempt_id"] == answered.json()["attemptId"]
+    # Reading the list is a pure read and yields the already-created task.
+    listed = client.get(f"/api/documents/{document_id}/review-tasks")
+    assert listed.json()["total"] == 1
+    assert listed.json()["tasks"][0]["sourceAttemptId"] == answered.json()["attemptId"]
+
+
+def test_created_task_failure_rolls_back_attempt_weakness_and_task(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    _, question_id = _seed_unanswered_question(suffix="create-rollback")
+    original = review_task_service.ensure_review_task_for_weakness_in_connection
+    inserted: list[str] = []
+
+    def fail_after_insert(conn, weakness_item_id: str):
+        row = original(conn, weakness_item_id)
+        inserted.append(str(row["id"]) if row is not None else "missing")
+        raise RuntimeError("injected after review task insert")
+
+    monkeypatch.setattr(
+        review_task_service,
+        "ensure_review_task_for_weakness_in_connection",
+        fail_after_insert,
+    )
+    with pytest.raises(RuntimeError, match="injected after review task insert"):
+        answer_service.submit_answer(
+            question_id,
+            "完全错误",
+            db_path=database.get_default_database_path(),
+        )
+
+    # The insert really happened before the failure...
+    assert len(inserted) == 1 and inserted[0] != "missing"
+    # ...and the whole write rolled back with it.
+    assert _answer_count(question_id) == 0
+    with database.get_connection(database.get_default_database_path()) as conn:
+        assert conn.execute("SELECT COUNT(*) FROM weakness_items").fetchone()[0] == 0
+        assert conn.execute("SELECT COUNT(*) FROM review_tasks").fetchone()[0] == 0
+
+
+def test_real_task_insert_failure_aborts_the_whole_answer(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A genuine insert failure must not be mistaken for "no task".
+
+    Regression: an unconditional ``except sqlite3.IntegrityError: pass`` let a
+    real failure (id collision, missing foreign key, ...) look like a missing
+    task, so the failing answer committed without its review task.
+    """
+    _, question_id = _seed_unanswered_question(suffix="insert-failure")
+
+    def fail_insert(conn, weakness: object) -> None:
+        raise sqlite3.IntegrityError("injected constraint failure")
+
+    monkeypatch.setattr(review_task_service, "_insert_for_weakness", fail_insert)
+    with pytest.raises(sqlite3.IntegrityError, match="injected constraint failure"):
+        answer_service.submit_answer(
+            question_id,
+            "完全错误",
+            db_path=database.get_default_database_path(),
+        )
+
+    assert _answer_count(question_id) == 0
+    with database.get_connection(database.get_default_database_path()) as conn:
+        assert conn.execute("SELECT COUNT(*) FROM weakness_items").fetchone()[0] == 0
+        assert conn.execute("SELECT COUNT(*) FROM review_tasks").fetchone()[0] == 0
+
+
+def _seed_taskless_weakness(*, suffix: str) -> tuple[str, str]:
+    """Legacy fact: a WeaknessItem that predates write-path task creation."""
+    document_id, question_id = _seed_unanswered_question(suffix=suffix)
+    db_path = database.get_default_database_path()
+    timestamp = datetime.now(UTC).isoformat(timespec="seconds")
+    attempt_id = f"attempt-{suffix}"
+    weakness_id = f"weakness-{suffix}"
+    with database.get_connection(db_path) as conn:
+        insert_answer_attempt(
+            conn,
+            id=attempt_id,
+            question_id=question_id,
+            user_answer="完全错误",
+            result="wrong",
+            missing_points_json="[]",
+            error_reason="错误原因",
+            source_refs_json="[]",
+            created_at=timestamp,
+        )
+        insert_weakness_item(
+            conn,
+            id=weakness_id,
+            document_id=document_id,
+            learning_unit_id=f"lu-{suffix}",
+            question_id=question_id,
+            attempt_id=attempt_id,
+            concept="遗留概念",
+            missing_point="遗留遗漏点",
+            error_reason="错误原因",
+            source_refs_json="[]",
+            review_status="pending",
+            created_at=timestamp,
+            updated_at=timestamp,
+        )
+        conn.commit()
+    with database.get_connection(db_path) as conn:
+        assert conn.execute("SELECT COUNT(*) FROM review_tasks").fetchone()[0] == 0
+    return document_id, weakness_id
+
+
+def test_lost_unique_race_is_still_treated_as_success(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The benign case stays benign: if the winner's row is visible, reuse it.
+
+    The helper only tolerates an IntegrityError when the task for that
+    WeaknessItem is readable afterwards (the UNIQUE race lost to a concurrent
+    writer). Every other integrity failure is re-raised.
+    """
+    _, weakness_id = _seed_taskless_weakness(suffix="unique-race")
+    db_path = database.get_default_database_path()
+    original = review_task_service._insert_for_weakness
+
+    def insert_then_lose(conn, weakness) -> None:
+        # The concurrent winner's row is now visible in this transaction.
+        original(conn, weakness)
+        raise sqlite3.IntegrityError(
+            "UNIQUE constraint failed: review_tasks.weakness_item_id"
+        )
+
+    monkeypatch.setattr(review_task_service, "_insert_for_weakness", insert_then_lose)
+    with database.get_connection(db_path) as conn:
+        try:
+            conn.execute("BEGIN IMMEDIATE;")
+            row = review_task_service.ensure_review_task_for_weakness_in_connection(
+                conn, weakness_id
+            )
+            conn.commit()
+        except Exception:
+            conn.rollback()
+            raise
+
+    assert row is not None
+    assert str(row["weakness_item_id"]) == weakness_id
+    with database.get_connection(db_path) as conn:
+        assert (
+            conn.execute(
+                "SELECT COUNT(*) FROM review_tasks WHERE weakness_item_id = ?", (weakness_id,)
+            ).fetchone()[0]
+            == 1
+        )
+
+
+def test_reconcile_propagates_a_real_insert_failure(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Reconcile must roll back and raise, not silently skip a real failure."""
+    document_id, _ = _seed_taskless_weakness(suffix="reconcile-failure")
+    db_path = database.get_default_database_path()
+
+    def fail_insert(conn, weakness: object) -> None:
+        raise sqlite3.IntegrityError("injected reconcile constraint failure")
+
+    monkeypatch.setattr(review_task_service, "_insert_for_weakness", fail_insert)
+    with pytest.raises(sqlite3.IntegrityError, match="injected reconcile constraint failure"):
+        review_task_service.reconcile_review_tasks_for_document(document_id, db_path=db_path)
+
+    with database.get_connection(db_path) as conn:
+        assert conn.execute("SELECT COUNT(*) FROM review_tasks").fetchone()[0] == 0
+
+
+def test_repeated_wrong_answers_keep_one_task_on_the_latest_attempt() -> None:
+    document_id, question_id = _seed_unanswered_question(suffix="repeat-wrong")
+    first = client.post(f"/api/questions/{question_id}/answer", json={"answer": "完全错误"})
+    assert first.status_code == 200
+    with database.get_connection(database.get_default_database_path()) as conn:
+        created = dict(conn.execute("SELECT * FROM review_tasks").fetchone())
+
+    second = client.post(f"/api/questions/{question_id}/answer", json={"answer": "还是完全错误"})
+
+    assert second.status_code == 200 and second.json()["result"] == "wrong"
+    with database.get_connection(database.get_default_database_path()) as conn:
+        rows = conn.execute(
+            "SELECT * FROM review_tasks WHERE document_id = ?", (document_id,)
+        ).fetchall()
+    assert len(rows) == 1
+    task = dict(rows[0])
+    assert task["id"] == created["id"]
+    assert task["source_attempt_id"] == second.json()["attemptId"]
+    assert task["source_attempt_id"] != created["source_attempt_id"]
+    assert task["status"] == "pending"
+    assert task["validation_count"] == created["validation_count"] == 0
+    assert task["validation_attempt_id"] is None
+    assert task["validated_at"] is None
+    assert _answer_count(question_id) == 2
+
+
+def test_pending_task_keeps_status_and_advances_source_attempt() -> None:
+    task_id, question_id, weakness_id, original_attempt_id = _seed_awaiting_task(
+        suffix="pending-preserved"
+    )
+    _set_task_status(task_id, "pending")
+
+    answered = client.post(f"/api/questions/{question_id}/answer", json={"answer": "仍然完全错误"})
+
+    assert answered.status_code == 200
+    assert answered.json()["result"] == "wrong"
+    task = _task_row(task_id)
+    assert task["status"] == "pending"
+    assert task["source_attempt_id"] == answered.json()["attemptId"]
+    assert task["source_attempt_id"] != original_attempt_id
+    with database.get_connection(database.get_default_database_path()) as conn:
+        weakness = conn.execute(
+            "SELECT attempt_id FROM weakness_items WHERE id = ?", (weakness_id,)
+        ).fetchone()
+    assert weakness["attempt_id"] == task["source_attempt_id"]
+
+
+@pytest.mark.parametrize("status", ["in_progress", "awaiting_validation"])
+def test_unvalidated_task_status_is_preserved_on_new_failure(status: str) -> None:
+    task_id, question_id, weakness_id, original_attempt_id = _seed_awaiting_task(
+        suffix=f"preserved-{status}"
+    )
+    _set_task_status(task_id, status)
+    before = _task_row(task_id)
+
+    answered = client.post(f"/api/questions/{question_id}/answer", json={"answer": "仍然完全错误"})
+
+    assert answered.status_code == 200
+    assert answered.json()["result"] == "wrong"
+    task = _task_row(task_id)
+    # Pins the current behaviour: only `validated` reopens.
+    assert task["status"] == status
+    assert task["source_attempt_id"] == answered.json()["attemptId"]
+    assert task["source_attempt_id"] != original_attempt_id
+    assert task["validation_count"] == before["validation_count"]
+    assert task["validation_attempt_id"] == before["validation_attempt_id"]
+    with database.get_connection(database.get_default_database_path()) as conn:
+        weakness = conn.execute(
+            "SELECT attempt_id FROM weakness_items WHERE id = ?", (weakness_id,)
+        ).fetchone()
+    assert weakness["attempt_id"] == task["source_attempt_id"]
+
+
+def test_reopen_preserves_validation_history_columns_and_rows() -> None:
+    task_id, question_id, _, _ = _seed_awaiting_task(suffix="reopen-history")
+    validated = client.post(
+        f"/api/review-tasks/{task_id}/validate",
+        json={"answer": "正确", "idempotencyKey": "reopen-history-001"},
+    )
+    assert validated.status_code == 200
+    assert validated.json()["taskStatus"] == "validated"
+    before = _task_row(task_id)
+    with database.get_connection(database.get_default_database_path()) as conn:
+        history_before = conn.execute(
+            "SELECT COUNT(*) AS count FROM review_validation_attempts WHERE review_task_id = ?",
+            (task_id,),
+        ).fetchone()["count"]
+    assert history_before == 1
+
+    answered = client.post(f"/api/questions/{question_id}/answer", json={"answer": "新的普通错误答案"})
+
+    assert answered.status_code == 200
+    assert answered.json()["result"] == "wrong"
+    after = _task_row(task_id)
+    assert after["status"] == "pending"
+    assert after["source_attempt_id"] == answered.json()["attemptId"]
+    # Reopening is a status-only transition: validation history is preserved.
+    for column in (
+        "validation_attempt_id",
+        "validation_count",
+        "validation_result",
+        "validated_at",
+        "action_completed_at",
+        "started_at",
+        "created_at",
+    ):
+        assert after[column] == before[column], column
+    with database.get_connection(database.get_default_database_path()) as conn:
+        history_after = conn.execute(
+            "SELECT COUNT(*) AS count FROM review_validation_attempts WHERE review_task_id = ?",
+            (task_id,),
+        ).fetchone()["count"]
+    assert history_after == history_before
+
+
+def test_review_evidence_write_failure_rolls_back_the_whole_answer(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    task_id, question_id, weakness_id, _ = _seed_awaiting_task(suffix="evidence-rollback")
+    validated = client.post(
+        f"/api/review-tasks/{task_id}/validate",
+        json={"answer": "正确", "idempotencyKey": "evidence-rollback-001"},
+    )
+    assert validated.status_code == 200
+    task_before = _task_row(task_id)
+    attempts_before = _answer_count(question_id)
+    with database.get_connection(database.get_default_database_path()) as conn:
+        weakness_before = dict(
+            conn.execute("SELECT * FROM weakness_items WHERE id = ?", (weakness_id,)).fetchone()
+        )
+
+    original = review_task_service.sync_review_task_evidence_in_connection
+
+    def fail_after_write(*args: object, **kwargs: object):
+        original(*args, **kwargs)
+        raise RuntimeError("injected after review evidence write")
+
+    monkeypatch.setattr(
+        review_task_service,
+        "sync_review_task_evidence_in_connection",
+        fail_after_write,
+    )
+    with pytest.raises(RuntimeError, match="injected after review evidence write"):
+        answer_service.submit_answer(
+            question_id,
+            "新的普通错误答案",
+            db_path=database.get_default_database_path(),
+        )
+
+    assert _answer_count(question_id) == attempts_before
+    assert _task_row(task_id) == task_before
+    with database.get_connection(database.get_default_database_path()) as conn:
+        weakness_after = dict(
+            conn.execute("SELECT * FROM weakness_items WHERE id = ?", (weakness_id,)).fetchone()
+        )
+    assert weakness_after == weakness_before
