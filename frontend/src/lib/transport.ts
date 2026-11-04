@@ -1,0 +1,234 @@
+import {
+  cancelIpc,
+  invokeIpc,
+  isTauri,
+  type IpcFilePayload,
+  type IpcRequestPayload,
+  type IpcResult,
+} from './desktop-api'
+
+export type TransportRequest = {
+  method: 'GET' | 'POST' | 'PUT' | 'DELETE'
+  path: string
+  query?: Record<string, string>
+  json?: unknown
+  form?: { fields?: Record<string, string>; file?: File }
+  signal?: AbortSignal
+  timeoutMs?: number
+}
+
+export type TransportResponse = {
+  status: number
+  contentType: string
+  text: string
+}
+
+export type Transport = {
+  readonly kind: 'http' | 'ipc'
+  send(req: TransportRequest): Promise<TransportResponse>
+}
+
+const DEFAULT_API_BASE_URL = 'http://127.0.0.1:8010'
+
+export const API_BASE_URL = (import.meta.env.VITE_API_BASE_URL || DEFAULT_API_BASE_URL).replace(/\/+$/, '')
+
+function backendUnreachableMessage() {
+  try {
+    // Show only the effective origin, never credentials or private path/query/fragment values.
+    const url = new URL(API_BASE_URL, window.location.href)
+    if (url.protocol === 'http:' || url.protocol === 'https:') {
+      return `无法连接本地后端服务，请确认 ${url.origin} 已启动。`
+    }
+  } catch {
+    // Invalid configuration must not be echoed into user-visible errors.
+  }
+  return '无法连接本地后端服务，请确认后端服务已启动。'
+}
+
+const BACKEND_UNREACHABLE_MESSAGE = backendUnreachableMessage()
+
+function isNetworkError(error: unknown) {
+  return error instanceof TypeError
+}
+
+function buildUrl(path: string, query?: Record<string, string>) {
+  if (!query || Object.keys(query).length === 0) {
+    return `${API_BASE_URL}${path}`
+  }
+  return `${API_BASE_URL}${path}?${new URLSearchParams(query).toString()}`
+}
+
+function buildInit(req: TransportRequest): RequestInit | undefined {
+  const hasBody = req.json !== undefined || req.form !== undefined
+  if (req.method === 'GET' && !hasBody && !req.signal && req.timeoutMs === undefined) {
+    return undefined
+  }
+
+  const init: RequestInit = { method: req.method }
+  if (req.json !== undefined) {
+    init.headers = { 'Content-Type': 'application/json' }
+    init.body = JSON.stringify(req.json)
+  } else if (req.form !== undefined) {
+    const formData = new FormData()
+    if (req.form.file) {
+      formData.append('file', req.form.file)
+    }
+    for (const [key, value] of Object.entries(req.form.fields ?? {})) {
+      formData.append(key, value)
+    }
+    init.body = formData
+  }
+  return init
+}
+
+async function sendHttp(req: TransportRequest): Promise<TransportResponse> {
+  let init = buildInit(req)
+  let timer: ReturnType<typeof setTimeout> | undefined
+  let timedOut = false
+  let abortHandler: (() => void) | undefined
+
+  if (req.signal || req.timeoutMs !== undefined) {
+    const controller = new AbortController()
+    if (req.signal) {
+      const signal = req.signal
+      if (signal.aborted) {
+        controller.abort(signal.reason)
+      } else {
+        abortHandler = () => controller.abort(signal.reason)
+        signal.addEventListener('abort', abortHandler, { once: true })
+      }
+    }
+    if (req.timeoutMs !== undefined) {
+      timer = setTimeout(() => {
+        timedOut = true
+        controller.abort()
+      }, req.timeoutMs)
+    }
+    init = { ...(init ?? {}), signal: controller.signal }
+  }
+
+  try {
+    const response = await fetch(buildUrl(req.path, req.query), init)
+    return {
+      status: response.status,
+      contentType: response.headers.get('content-type') ?? '',
+      text: await response.text(),
+    }
+  } catch (error) {
+    if (timedOut && error instanceof Error && error.name === 'AbortError') {
+      throw new Error(`请求超时 (${req.timeoutMs}ms)`, { cause: error })
+    }
+    if (isNetworkError(error)) {
+      throw new Error(BACKEND_UNREACHABLE_MESSAGE, { cause: error })
+    }
+    throw error
+  } finally {
+    if (timer !== undefined) {
+      clearTimeout(timer)
+    }
+    if (req.signal && abortHandler) {
+      req.signal.removeEventListener('abort', abortHandler)
+    }
+  }
+}
+
+function arrayBufferToBase64(buffer: ArrayBuffer): string {
+  const bytes = new Uint8Array(buffer)
+  // Chunked conversion: String.fromCharCode(...bytes) overflows the call stack on
+  // large uploads (the protocol allows up to 24 MiB after decoding).
+  const chunkSize = 0x8000
+  let binary = ''
+  for (let offset = 0; offset < bytes.length; offset += chunkSize) {
+    binary += String.fromCharCode(...Array.from(bytes.subarray(offset, offset + chunkSize)))
+  }
+  return btoa(binary)
+}
+
+async function toIpcFile(file: File): Promise<IpcFilePayload> {
+  return {
+    name: file.name,
+    contentType: file.type || 'application/octet-stream',
+    base64: arrayBufferToBase64(await file.arrayBuffer()),
+  }
+}
+
+function decodeIpcBody(result: IpcResult): string {
+  if (result.encoding !== 'base64') {
+    return result.body
+  }
+  const binary = atob(result.body)
+  return new TextDecoder().decode(Uint8Array.from(binary, char => char.charCodeAt(0)))
+}
+
+function normalizeIpcError(error: unknown): Error {
+  if (typeof error === 'string') {
+    return new Error(error)
+  }
+  if (error instanceof Error) {
+    return error
+  }
+  if (typeof error === 'object' && error !== null) {
+    const record = error as { code?: unknown; message?: unknown }
+    const message = typeof record.message === 'string' ? record.message : '桌面通信失败，请稍后重试'
+    if (typeof record.code === 'string') {
+      return Object.assign(new Error(message), { code: record.code })
+    }
+    return new Error(message)
+  }
+  return new Error(String(error))
+}
+
+async function sendIpc(req: TransportRequest): Promise<TransportResponse> {
+  const payload: IpcRequestPayload = {
+    method: req.method,
+    path: req.path,
+    ...(req.query ? { query: req.query } : {}),
+    ...(req.json !== undefined ? { json: req.json } : {}),
+    ...(req.timeoutMs !== undefined ? { timeoutMs: req.timeoutMs } : {}),
+  }
+  if (req.form) {
+    payload.form = {
+      ...(req.form.fields ? { fields: req.form.fields } : {}),
+      ...(req.form.file ? { file: await toIpcFile(req.form.file) } : {}),
+    }
+  }
+
+  const call = invokeIpc(payload)
+  const onAbort = () => {
+    // Best effort: Rust completes the request as IPC_CANCELLED.
+    void cancelIpc(call.id).catch(() => undefined)
+  }
+  if (req.signal) {
+    if (req.signal.aborted) {
+      onAbort()
+    } else {
+      req.signal.addEventListener('abort', onAbort, { once: true })
+    }
+  }
+
+  try {
+    const result = await call.result
+    return {
+      status: result.status,
+      contentType: result.contentType,
+      text: decodeIpcBody(result),
+    }
+  } catch (error) {
+    throw normalizeIpcError(error)
+  } finally {
+    req.signal?.removeEventListener('abort', onAbort)
+  }
+}
+
+const httpTransport: Transport = { kind: 'http', send: sendHttp }
+const ipcTransport: Transport = { kind: 'ipc', send: sendIpc }
+
+let cachedTransport: Transport | undefined
+
+export function getTransport(): Transport {
+  if (!cachedTransport) {
+    // `isTauri` is resolved at module import time, matching desktop-api's guard.
+    cachedTransport = isTauri ? ipcTransport : httpTransport
+  }
+  return cachedTransport
+}
