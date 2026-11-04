@@ -569,3 +569,11 @@ fn cancel_before_send_fails_the_next_call_with_cancelled() {
     let error = ipc_call(&state, "early".to_string(), request, false).unwrap_err();
     assert_eq!(error.code, "IPC_CANCELLED");
 }
+
+#[test]
+fn validate_ipc_path_rejects_dot_segments_that_leave_the_api_namespace() {
+    assert!(validate_ipc_path("/api/documents").is_ok());
+    assert!(validate_ipc_path("/api/../health").is_err());
+    assert!(validate_ipc_path("/api/./documents").is_err());
+    assert!(validate_ipc_path("/health").is_err());
+}

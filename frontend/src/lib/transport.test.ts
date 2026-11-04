@@ -154,3 +154,18 @@ describe('ipc transport', () => {
     })
   })
 })
+
+describe('ipc transport errors', () => {
+  it('maps protocol error codes to readable text and keeps the code', async () => {
+    mocks.isTauri = true
+    mocks.invokeIpc.mockReturnValue({
+      id: 'r1',
+      result: Promise.reject({ code: 'BACKEND_EXITED', message: 'backend worker is not running' }),
+    })
+    const { getTransport } = await loadTransport()
+    await expect(getTransport().send({ method: 'GET', path: '/api/documents' })).rejects.toMatchObject({
+      message: '本地服务已停止，请重新启动知返',
+      code: 'BACKEND_EXITED',
+    })
+  })
+})

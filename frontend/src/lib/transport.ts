@@ -160,6 +160,16 @@ function decodeIpcBody(result: IpcResult): string {
   return new TextDecoder().decode(Uint8Array.from(binary, char => char.charCodeAt(0)))
 }
 
+const IPC_ERROR_MESSAGES: Record<string, string> = {
+  IPC_TIMEOUT: '本地服务响应超时，请重试',
+  IPC_CANCELLED: '请求已取消',
+  IPC_TOO_LARGE: '文件或请求过大，无法通过本地通道传输',
+  IPC_INVALID_PATH: '请求地址不合法',
+  IPC_INTERNAL: '本地服务内部错误，请重试',
+  BACKEND_EXITED: '本地服务已停止，请重新启动知返',
+  BACKEND_START_FAILED: '本地服务启动失败，请重试',
+}
+
 function normalizeIpcError(error: unknown): Error {
   if (typeof error === 'string') {
     return new Error(error)
@@ -169,7 +179,11 @@ function normalizeIpcError(error: unknown): Error {
   }
   if (typeof error === 'object' && error !== null) {
     const record = error as { code?: unknown; message?: unknown }
-    const message = typeof record.message === 'string' ? record.message : '桌面通信失败，请稍后重试'
+    const fallbackMessage = typeof record.message === 'string' ? record.message : '桌面通信失败，请稍后重试'
+    const message =
+      typeof record.code === 'string' && IPC_ERROR_MESSAGES[record.code]
+        ? IPC_ERROR_MESSAGES[record.code]
+        : fallbackMessage
     if (typeof record.code === 'string') {
       return Object.assign(new Error(message), { code: record.code })
     }

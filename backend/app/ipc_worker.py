@@ -103,6 +103,10 @@ class FrameWriter:
 
 
 def _valid_path(path: str) -> bool:
+    # `/api/../health` satisfies the literal prefix but normalises to `/health`
+    # inside ASGITransport, so the prefix alone does not bound the namespace.
+    if any(segment in ("..", ".") for segment in path.split("/")):
+        return False
     return path.startswith("/api/") or path == HEALTH_PATH
 
 

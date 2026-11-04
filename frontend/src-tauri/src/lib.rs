@@ -337,10 +337,16 @@ fn ipc_error(code: &str, message: impl Into<String>) -> IpcErrorPayload {
 }
 
 fn validate_ipc_path(path: &str) -> Result<(), IpcErrorPayload> {
-    if path.starts_with("/api/") {
+    // A literal prefix is not enough: `/api/../health` normalises to `/health`
+    // inside the ASGI transport, so dot segments would escape the API namespace.
+    let has_dot_segment = path.split('/').any(|segment| segment == ".." || segment == ".");
+    if path.starts_with("/api/") && !has_dot_segment {
         Ok(())
     } else {
-        Err(ipc_error("IPC_INVALID_PATH", "path must start with /api/"))
+        Err(ipc_error(
+            "IPC_INVALID_PATH",
+            "path must start with /api/ and contain no dot segments",
+        ))
     }
 }
 
@@ -694,6 +700,13 @@ fn ipc_call(
             return Err(ipc_error("IPC_INTERNAL", "duplicate request id"));
         }
         map.insert(id.clone(), Arc::clone(&pending));
+    }
+    // A cancel that lands between the first check and this registration is only
+    // recorded in `cancelled`; without this second look it would be lost and the
+    // aborted request would still run to completion and report success.
+    if bridge.cancelled.lock().unwrap().remove(&id) {
+        bridge.pending.lock().unwrap().remove(&id);
+        return Err(ipc_error("IPC_CANCELLED", "request cancelled"));
     }
     let timeout = effective_timeout(&request.method, &request.path, request.timeout_ms);
     let frame = CallFrame {

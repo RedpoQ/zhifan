@@ -218,6 +218,20 @@ def test_invalid_path_is_a_protocol_error_not_a_process_exit(worker: WorkerProce
     assert worker.read()["status"] == 200
 
 
+@pytest.mark.parametrize(
+    "path", ["/api/../health", "/api/./documents", "/api/records/../../health"]
+)
+def test_dot_segments_cannot_escape_the_api_namespace(
+    worker: WorkerProcess, path: str
+) -> None:
+    # The literal prefix is satisfied, but ASGITransport normalises the path, so
+    # the prefix alone would let these reach routes outside /api/.
+    worker.send({"op": "call", "id": "dots", "method": "GET", "path": path})
+    frame = worker.read()
+    assert frame["op"] == "error", frame
+    assert frame["error"]["code"] == "IPC_INVALID_PATH"
+
+
 def test_soft_timeout_returns_ipc_timeout(worker: WorkerProcess) -> None:
     worker.send(
         {
