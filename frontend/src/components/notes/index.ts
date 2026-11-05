@@ -26,6 +26,10 @@ export function createNoteViewEntry(): ViewRegistryEntry {
 }
 
 export { NoteView } from './NoteView'
+export { NoteOrganizer } from './NoteOrganizer'
+export type { NoteOrganizerGoal, NoteOrganizerProps } from './NoteOrganizer'
+export { NoteSearch } from './NoteSearch'
+export type { NoteSearchProps } from './NoteSearch'
 export {
   createNoteViewAdapter,
   isNoteViewAdapter,

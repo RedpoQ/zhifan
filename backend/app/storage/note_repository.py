@@ -22,13 +22,15 @@ import sqlite3
 
 #: The one projection that means "the note as it is now". ``deleted_at`` is
 #: returned so callers can decide whether a soft-deleted note is visible in
-#: their context instead of guessing from a NULL title.
+#: their context instead of guessing from a NULL title. ``folder_id`` is the
+#: organizational pointer only: NULL means "未整理" (there is no unfiled row).
 _NOTE_VIEW_SELECT = """
 SELECT n.id AS id,
        n.current_revision AS current_revision,
        n.created_at AS created_at,
        n.updated_at AS updated_at,
        n.deleted_at AS deleted_at,
+       n.folder_id AS folder_id,
        r.title AS title,
        r.body_markdown AS body_markdown,
        r.created_at AS revision_created_at
@@ -177,21 +179,67 @@ def list_note_views(
     include_deleted: bool,
     limit: int,
     offset: int,
+    folder_id: str | None = None,
+    unfiled: bool = False,
 ) -> list[sqlite3.Row]:
-    clause = "" if include_deleted else " WHERE n.deleted_at IS NULL"
+    """Current-revision projections, newest first.
+
+    ``unfiled`` is the "未整理" listing and means ``folder_id IS NULL``: one
+    definition, no synthetic folder row. ``folder_id`` and ``unfiled`` are
+    mutually exclusive (the service enforces it).
+    """
+    where: list[str] = []
+    params: list[object] = []
+    if not include_deleted:
+        where.append("n.deleted_at IS NULL")
+    if unfiled:
+        where.append("n.folder_id IS NULL")
+    elif folder_id is not None:
+        where.append("n.folder_id = ?")
+        params.append(folder_id)
+    clause = f" WHERE {' AND '.join(where)}" if where else ""
     return list(
         conn.execute(
             f"{_NOTE_VIEW_SELECT}{clause}"
             " ORDER BY n.updated_at DESC, n.id ASC LIMIT ? OFFSET ?;",
-            (limit, offset),
+            (*params, limit, offset),
         ).fetchall()
     )
 
 
-def count_note_views(conn: sqlite3.Connection, *, include_deleted: bool) -> int:
-    clause = "" if include_deleted else " AND deleted_at IS NULL"
+def count_note_views(
+    conn: sqlite3.Connection,
+    *,
+    include_deleted: bool,
+    folder_id: str | None = None,
+    unfiled: bool = False,
+) -> int:
+    where: list[str] = []
+    params: list[object] = []
+    if not include_deleted:
+        where.append("deleted_at IS NULL")
+    if unfiled:
+        where.append("folder_id IS NULL")
+    elif folder_id is not None:
+        where.append("folder_id = ?")
+        params.append(folder_id)
+    clause = f" WHERE {' AND '.join(where)}" if where else ""
     return int(
-        conn.execute(f"SELECT COUNT(*) FROM notes WHERE 1 = 1{clause};").fetchone()[0]
+        conn.execute(f"SELECT COUNT(*) FROM notes{clause};", tuple(params)).fetchone()[0]
+    )
+
+
+def count_notes_per_folder(conn: sqlite3.Connection) -> list[sqlite3.Row]:
+    """Live note counts grouped by ``folder_id`` (NULL = 未整理)."""
+    return list(
+        conn.execute(
+            """
+            SELECT folder_id, COUNT(*) AS note_count
+            FROM notes
+            WHERE deleted_at IS NULL
+            GROUP BY folder_id;
+            """
+        ).fetchall()
     )
 
 
@@ -207,4 +255,402 @@ def list_note_revisions(conn: sqlite3.Connection, note_id: str) -> list[sqlite3.
             """,
             (note_id,),
         ).fetchall()
+    )
+
+
+# ---------------------------------------------------------------------------
+# Folders
+# ---------------------------------------------------------------------------
+
+
+def insert_note_folder(
+    conn: sqlite3.Connection,
+    *,
+    id: str,
+    name: str,
+    parent_id: str | None,
+    created_at: str,
+    updated_at: str,
+) -> None:
+    conn.execute(
+        """
+        INSERT INTO note_folders (id, name, parent_id, created_at, updated_at, deleted_at)
+        VALUES (?, ?, ?, ?, ?, NULL);
+        """,
+        (id, name, parent_id, created_at, updated_at),
+    )
+
+
+def get_note_folder(conn: sqlite3.Connection, folder_id: str) -> sqlite3.Row | None:
+    return conn.execute(
+        "SELECT * FROM note_folders WHERE id = ?;", (folder_id,)
+    ).fetchone()
+
+
+def find_live_note_folder_by_name(
+    conn: sqlite3.Connection, *, name: str, parent_id: str | None
+) -> sqlite3.Row | None:
+    """A live sibling with this name, if any (deleted folders do not block reuse)."""
+    return conn.execute(
+        """
+        SELECT * FROM note_folders
+        WHERE name = ? AND deleted_at IS NULL
+          AND COALESCE(parent_id, '') = COALESCE(?, '');
+        """,
+        (name, parent_id),
+    ).fetchone()
+
+
+def list_note_folders(
+    conn: sqlite3.Connection, *, include_deleted: bool = False
+) -> list[sqlite3.Row]:
+    clause = "" if include_deleted else " WHERE deleted_at IS NULL"
+    return list(
+        conn.execute(
+            f"SELECT * FROM note_folders{clause} ORDER BY COALESCE(parent_id, ''), name, id;"
+        ).fetchall()
+    )
+
+
+def list_child_folder_ids(conn: sqlite3.Connection, folder_id: str) -> list[str]:
+    return [
+        row["id"]
+        for row in conn.execute(
+            "SELECT id FROM note_folders WHERE parent_id = ? AND deleted_at IS NULL;",
+            (folder_id,),
+        )
+    ]
+
+
+def rename_note_folder(
+    conn: sqlite3.Connection, *, folder_id: str, name: str, updated_at: str
+) -> int:
+    cursor = conn.execute(
+        """
+        UPDATE note_folders
+        SET name = ?, updated_at = ?
+        WHERE id = ? AND deleted_at IS NULL;
+        """,
+        (name, updated_at, folder_id),
+    )
+    return cursor.rowcount
+
+
+def soft_delete_note_folder(
+    conn: sqlite3.Connection, *, folder_id: str, deleted_at: str, updated_at: str
+) -> int:
+    cursor = conn.execute(
+        """
+        UPDATE note_folders
+        SET deleted_at = ?, updated_at = ?
+        WHERE id = ? AND deleted_at IS NULL;
+        """,
+        (deleted_at, updated_at, folder_id),
+    )
+    return cursor.rowcount
+
+
+def clear_folder_for_notes(conn: sqlite3.Connection, folder_id: str) -> int:
+    """Move every note in a folder to "未整理" (``folder_id = NULL``).
+
+    Not part of a note's content, so ``updated_at`` (last content change) stays as
+    it is: a folder deletion must not reshuffle the note list.
+    """
+    cursor = conn.execute(
+        "UPDATE notes SET folder_id = NULL WHERE folder_id = ?;", (folder_id,)
+    )
+    return cursor.rowcount
+
+
+def set_note_folder(
+    conn: sqlite3.Connection, *, note_id: str, folder_id: str | None
+) -> int:
+    cursor = conn.execute(
+        "UPDATE notes SET folder_id = ? WHERE id = ?;", (folder_id, note_id)
+    )
+    return cursor.rowcount
+
+
+# ---------------------------------------------------------------------------
+# Tags
+# ---------------------------------------------------------------------------
+
+
+def insert_note_tag(
+    conn: sqlite3.Connection, *, id: str, name: str, created_at: str
+) -> None:
+    conn.execute(
+        "INSERT INTO note_tags (id, name, created_at) VALUES (?, ?, ?);",
+        (id, name, created_at),
+    )
+
+
+def get_note_tag(conn: sqlite3.Connection, tag_id: str) -> sqlite3.Row | None:
+    return conn.execute("SELECT * FROM note_tags WHERE id = ?;", (tag_id,)).fetchone()
+
+
+def find_note_tag_by_name(conn: sqlite3.Connection, name: str) -> sqlite3.Row | None:
+    """Name lookup is case-insensitive through the column's NOCASE collation."""
+    return conn.execute("SELECT * FROM note_tags WHERE name = ?;", (name,)).fetchone()
+
+
+def list_note_tags(conn: sqlite3.Connection) -> list[sqlite3.Row]:
+    return list(conn.execute("SELECT * FROM note_tags ORDER BY name, id;").fetchall())
+
+
+def delete_note_tag(conn: sqlite3.Connection, tag_id: str) -> int:
+    return conn.execute("DELETE FROM note_tags WHERE id = ?;", (tag_id,)).rowcount
+
+
+def link_note_tag(
+    conn: sqlite3.Connection, *, note_id: str, tag_id: str, created_at: str
+) -> None:
+    conn.execute(
+        """
+        INSERT INTO note_tag_relations (note_id, tag_id, created_at)
+        VALUES (?, ?, ?)
+        ON CONFLICT(note_id, tag_id) DO NOTHING;
+        """,
+        (note_id, tag_id, created_at),
+    )
+
+
+def unlink_note_tag(conn: sqlite3.Connection, *, note_id: str, tag_id: str) -> int:
+    return conn.execute(
+        "DELETE FROM note_tag_relations WHERE note_id = ? AND tag_id = ?;",
+        (note_id, tag_id),
+    ).rowcount
+
+
+def clear_note_tag_relations(conn: sqlite3.Connection, note_id: str) -> int:
+    return conn.execute(
+        "DELETE FROM note_tag_relations WHERE note_id = ?;", (note_id,)
+    ).rowcount
+
+
+def count_tag_relations(conn: sqlite3.Connection, tag_id: str) -> int:
+    return int(
+        conn.execute(
+            "SELECT COUNT(*) FROM note_tag_relations WHERE tag_id = ?;", (tag_id,)
+        ).fetchone()[0]
+    )
+
+
+def count_tag_relations_per_tag(conn: sqlite3.Connection) -> list[sqlite3.Row]:
+    return list(
+        conn.execute(
+            """
+            SELECT r.tag_id AS tag_id, COUNT(*) AS note_count
+            FROM note_tag_relations AS r
+            JOIN notes AS n ON n.id = r.note_id AND n.deleted_at IS NULL
+            GROUP BY r.tag_id;
+            """
+        ).fetchall()
+    )
+
+
+def list_note_tags_of(conn: sqlite3.Connection, note_id: str) -> list[sqlite3.Row]:
+    return list(
+        conn.execute(
+            """
+            SELECT t.id AS id, t.name AS name
+            FROM note_tag_relations AS r
+            JOIN note_tags AS t ON t.id = r.tag_id
+            WHERE r.note_id = ?
+            ORDER BY t.name, t.id;
+            """,
+            (note_id,),
+        ).fetchall()
+    )
+
+
+def list_tags_for_notes(
+    conn: sqlite3.Connection, note_ids: list[str]
+) -> dict[str, list[dict[str, str]]]:
+    """Batch tag lookup for a listing (one query, not one per note)."""
+    if not note_ids:
+        return {}
+    placeholders = ", ".join("?" for _ in note_ids)
+    rows = conn.execute(
+        f"""
+        SELECT r.note_id AS note_id, t.id AS id, t.name AS name
+        FROM note_tag_relations AS r
+        JOIN note_tags AS t ON t.id = r.tag_id
+        WHERE r.note_id IN ({placeholders})
+        ORDER BY t.name, t.id;
+        """,
+        tuple(note_ids),
+    ).fetchall()
+    grouped: dict[str, list[dict[str, str]]] = {note_id: [] for note_id in note_ids}
+    for row in rows:
+        grouped[row["note_id"]].append({"id": row["id"], "name": row["name"]})
+    return grouped
+
+
+# ---------------------------------------------------------------------------
+# Goal links (many relations, one body)
+# ---------------------------------------------------------------------------
+
+
+def link_note_goal(
+    conn: sqlite3.Connection, *, note_id: str, goal_id: str, created_at: str
+) -> None:
+    conn.execute(
+        """
+        INSERT INTO note_goal_relations (note_id, goal_id, created_at)
+        VALUES (?, ?, ?)
+        ON CONFLICT(note_id, goal_id) DO NOTHING;
+        """,
+        (note_id, goal_id, created_at),
+    )
+
+
+def unlink_note_goal(conn: sqlite3.Connection, *, note_id: str, goal_id: str) -> int:
+    return conn.execute(
+        "DELETE FROM note_goal_relations WHERE note_id = ? AND goal_id = ?;",
+        (note_id, goal_id),
+    ).rowcount
+
+
+def clear_note_goal_relations(conn: sqlite3.Connection, note_id: str) -> int:
+    return conn.execute(
+        "DELETE FROM note_goal_relations WHERE note_id = ?;", (note_id,)
+    ).rowcount
+
+
+def list_note_goal_ids(conn: sqlite3.Connection, note_id: str) -> list[str]:
+    return [
+        row["goal_id"]
+        for row in conn.execute(
+            "SELECT goal_id FROM note_goal_relations WHERE note_id = ? ORDER BY goal_id;",
+            (note_id,),
+        )
+    ]
+
+
+def list_goal_ids_for_notes(
+    conn: sqlite3.Connection, note_ids: list[str]
+) -> dict[str, list[str]]:
+    if not note_ids:
+        return {}
+    placeholders = ", ".join("?" for _ in note_ids)
+    rows = conn.execute(
+        f"""
+        SELECT note_id, goal_id
+        FROM note_goal_relations
+        WHERE note_id IN ({placeholders})
+        ORDER BY goal_id;
+        """,
+        tuple(note_ids),
+    ).fetchall()
+    grouped: dict[str, list[str]] = {note_id: [] for note_id in note_ids}
+    for row in rows:
+        grouped[row["note_id"]].append(row["goal_id"])
+    return grouped
+
+
+def count_notes_linked_to_goal(conn: sqlite3.Connection, goal_id: str) -> int:
+    return int(
+        conn.execute(
+            """
+            SELECT COUNT(*) FROM note_goal_relations AS r
+            JOIN notes AS n ON n.id = r.note_id AND n.deleted_at IS NULL
+            WHERE r.goal_id = ?;
+            """,
+            (goal_id,),
+        ).fetchone()[0]
+    )
+
+
+# ---------------------------------------------------------------------------
+# Search
+# ---------------------------------------------------------------------------
+
+#: Search joins the index to the note it belongs to. The index holds one row per
+#: note (its current revision), and the join `revision = current_revision` keeps
+#: that honest even if an older build left a stale row behind. Deleted notes are
+#: excluded here, not by deleting index rows, so a future restore needs no
+#: re-indexing.
+_SEARCH_SELECT = """
+SELECT f.note_id AS note_id,
+       f.revision AS revision,
+       r.title AS title,
+       r.body_markdown AS body_markdown,
+       n.folder_id AS folder_id,
+       n.updated_at AS updated_at
+FROM note_search_fts AS f
+JOIN notes AS n ON n.id = f.note_id AND n.current_revision = f.revision
+JOIN note_revisions AS r ON r.note_id = f.note_id AND r.revision = f.revision
+"""
+
+
+def search_notes_fts(
+    conn: sqlite3.Connection, match_query: str, *, limit: int, offset: int
+) -> list[sqlite3.Row]:
+    return list(
+        conn.execute(
+            """
+            SELECT note_id, revision, title, body_markdown, folder_id, updated_at, score
+            FROM (
+              SELECT f.note_id AS note_id,
+                     f.revision AS revision,
+                     r.title AS title,
+                     r.body_markdown AS body_markdown,
+                     n.folder_id AS folder_id,
+                     n.updated_at AS updated_at,
+                     bm25(note_search_fts) AS score
+              FROM note_search_fts AS f
+              JOIN notes AS n ON n.id = f.note_id AND n.current_revision = f.revision
+              JOIN note_revisions AS r ON r.note_id = f.note_id AND r.revision = f.revision
+              WHERE note_search_fts MATCH ? AND n.deleted_at IS NULL
+            )
+            ORDER BY score ASC, updated_at DESC, note_id ASC
+            LIMIT ? OFFSET ?;
+            """,
+            (match_query, limit, offset),
+        ).fetchall()
+    )
+
+
+def count_notes_fts(conn: sqlite3.Connection, match_query: str) -> int:
+    return int(
+        conn.execute(
+            """
+            SELECT COUNT(*)
+            FROM note_search_fts AS f
+            JOIN notes AS n ON n.id = f.note_id AND n.current_revision = f.revision
+            WHERE note_search_fts MATCH ? AND n.deleted_at IS NULL;
+            """,
+            (match_query,),
+        ).fetchone()[0]
+    )
+
+
+def search_notes_like(
+    conn: sqlite3.Connection, pattern: str, *, limit: int, offset: int
+) -> list[sqlite3.Row]:
+    return list(
+        conn.execute(
+            f"""
+            {_SEARCH_SELECT}
+            WHERE n.deleted_at IS NULL
+              AND (r.title LIKE ? ESCAPE '\\' OR r.body_markdown LIKE ? ESCAPE '\\')
+            ORDER BY n.updated_at DESC, n.id ASC
+            LIMIT ? OFFSET ?;
+            """,
+            (pattern, pattern, limit, offset),
+        ).fetchall()
+    )
+
+
+def count_notes_like(conn: sqlite3.Connection, pattern: str) -> int:
+    return int(
+        conn.execute(
+            f"""
+            SELECT COUNT(*) FROM ({_SEARCH_SELECT}
+              WHERE n.deleted_at IS NULL
+                AND (r.title LIKE ? ESCAPE '\\' OR r.body_markdown LIKE ? ESCAPE '\\'));
+            """,
+            (pattern, pattern),
+        ).fetchone()[0]
     )
