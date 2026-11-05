@@ -260,7 +260,7 @@ def test_ingest_parsed_document_commits_and_closes(
     data_dir = tmp_path / "data"
     db_path = data_dir / "index" / "zhifan.sqlite3"
     source = tmp_path / "source.md"
-    source.write_text("# 主动回忆\n\n主动回忆是提取练习。", encoding="utf-8")
+    source.write_text("# 主动回忆\n\n主动回忆是提取练习。", encoding="utf-8", newline="\n")
     captured = _spy_on_connection(monkeypatch, document_ingestion, "storage_connection")
 
     ingested = document_ingestion.ingest_parsed_document(
@@ -297,7 +297,7 @@ def test_ingest_parsed_document_rolls_back_when_the_write_path_fails(
     data_dir = tmp_path / "data"
     db_path = data_dir / "index" / "zhifan.sqlite3"
     source = tmp_path / "source.md"
-    source.write_text("# 主动回忆\n\n主动回忆是提取练习。", encoding="utf-8")
+    source.write_text("# 主动回忆\n\n主动回忆是提取练习。", encoding="utf-8", newline="\n")
 
     def fail_insert_pages(conn: sqlite3.Connection, rows: list[dict[str, object]]) -> None:
         raise RuntimeError("injected page insert failure")

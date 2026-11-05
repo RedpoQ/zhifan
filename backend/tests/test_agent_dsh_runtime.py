@@ -11,6 +11,7 @@ import json
 import os
 import sys
 import time
+import types
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -71,18 +72,32 @@ class Recorder(RuntimeCallbacks):
             time.sleep(0.02)
 
 
-def _executable(tmp_path: Path) -> Path:
-    """A launcher with the same shape as the real single-file dsh binary."""
+def _install_interpreter_launch(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Make the adapter launch ``<interpreter> fake_dsh_runtime.py``.
 
-    wrapper = tmp_path / "fake-dsh"
-    wrapper.write_text(
-        f"#!{sys.executable}\n"
-        "import os, sys\n"
-        f"os.execv(sys.executable, [sys.executable, {str(FIXTURE)!r}, *sys.argv[1:]])\n",
-        encoding="utf-8",
-    )
-    wrapper.chmod(0o755)
-    return wrapper
+    The fake runtime used to be reached through a shebang launcher with the
+    shape of the real single-file ``dsh`` binary. That shape is POSIX-only:
+    Windows ``CreateProcess`` cannot execute a script, and a ``.cmd`` wrapper
+    needs a shell the adapter deliberately does not use, so every spawn failed
+    with ``[WinError 193]``. A CPython script plus ``sys.executable`` is the
+    one launch command that works unchanged on both platforms, and it uses the
+    adapter's existing multi-argument launch path (the one
+    ``resolve_bundled_launch_args`` feeds), so spawn, handshake, pollution,
+    cancel and approval handling stay exactly the code under test.
+
+    Only the launch-command resolution is stubbed; nothing else about the run
+    is faked. ``test_explicit_dsh_bin_wins_over_the_bundled_runtime`` keeps the
+    ``dsh_bin`` branch of that resolution covered.
+    """
+
+    module = types.ModuleType("deepseek_harness_runtime")
+    module.resolve_bundled_launch_args = lambda: (sys.executable, str(FIXTURE))  # type: ignore[attr-defined]
+    monkeypatch.setitem(sys.modules, "deepseek_harness_runtime", module)
+
+
+@pytest.fixture(autouse=True)
+def _launch_via_interpreter(monkeypatch: pytest.MonkeyPatch) -> None:
+    _install_interpreter_launch(monkeypatch)
 
 
 def make_runtime(
@@ -94,10 +109,18 @@ def make_runtime(
     home_root: Path | None = None,
 ) -> tuple[DshRuntime, Path]:
     environment = {"FAKE_DSH_MODE": mode}
+    if os.name == "nt":
+        # The fake runtime is a CPython process, so it needs the few Windows
+        # variables the interpreter's loader reads. The adapter's env stays a
+        # whitelist - nothing here comes from blindly inheriting os.environ.
+        for name in ("SYSTEMROOT", "SystemRoot", "TEMP", "TMP"):
+            value = os.environ.get(name)
+            if value:
+                environment[name] = value
     environment.update(env or {})
     config = DshRuntimeConfig(
         home_root=(home_root or (tmp_path / "homes")).resolve(),
-        dsh_bin=_executable(tmp_path),
+        dsh_bin=None,
         patches=patches,
         env=environment,
         initialize_timeout_seconds=5.0,
@@ -189,7 +212,7 @@ def test_message_without_deltas_still_surfaces_the_answer(tmp_path: Path) -> Non
 
 def test_patch_and_home_are_passed_to_the_runtime(tmp_path: Path) -> None:
     patch = tmp_path / "converged.patch.yml"
-    patch.write_text("- id: tool-bash\n  disabled: true\n", encoding="utf-8")
+    patch.write_text("- id: tool-bash\n  disabled: true\n", encoding="utf-8", newline="\n")
     log = tmp_path / "runtime.log"
     runtime, _homes = make_runtime(
         tmp_path, mode="ok", patches=(patch,), env={"FAKE_DSH_LOG": str(log)}
@@ -197,9 +220,26 @@ def test_patch_and_home_are_passed_to_the_runtime(tmp_path: Path) -> None:
     recorder, handle = start(runtime)
     recorder.wait()
 
-    launch = next(line for line in log.read_text(encoding="utf-8").splitlines() if "launch" in line)
-    assert str(patch.resolve()) in launch
+    lines = log.read_text(encoding="utf-8").splitlines()
+    # The log records each patch as its own raw path, so this compares the value
+    # the runtime actually received instead of a repr that escapes separators.
+    received = [line.split("=", 1)[1] for line in lines if line.startswith("patch=")]
+    assert received == [str(patch.resolve())]
     runtime.close(handle, timeout_seconds=2.0)
+
+
+def test_explicit_dsh_bin_wins_over_the_bundled_runtime(tmp_path: Path) -> None:
+    """An explicit binary stays a single-path launch command (the real layout)."""
+
+    binary = tmp_path / "dsh"
+    binary.write_text("", encoding="utf-8", newline="\n")
+    runtime = DshRuntime(
+        DshRuntimeConfig(home_root=(tmp_path / "homes").resolve(), dsh_bin=binary)
+    )
+
+    # The bundled-runtime stub the autouse fixture installs resolves to the
+    # interpreter; the configured binary must win over it, unresolved-to-args.
+    assert runtime._resolve_launch_args() == (str(binary.resolve()),)  # noqa: SLF001
 
 
 # ---------------------------------------------------------------------------

@@ -59,7 +59,7 @@ def test_parse_pdf_raises_for_missing_file(tmp_path: Path) -> None:
 
 def test_parse_pdf_raises_for_non_pdf_suffix(tmp_path: Path) -> None:
     text_path = tmp_path / "notes.txt"
-    text_path.write_text("not a pdf", encoding="utf-8")
+    text_path.write_text("not a pdf", encoding="utf-8", newline="\n")
 
     with pytest.raises(PdfParserError, match="不是 PDF"):
         parse_pdf(text_path)

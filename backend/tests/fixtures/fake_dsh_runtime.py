@@ -38,7 +38,7 @@ SESSION = "unset"  # adopted from the session/prompt the adapter sends
 
 def note(message: str) -> None:
     if LOG:
-        with open(LOG, "a", encoding="utf-8") as handle:
+        with open(LOG, "a", encoding="utf-8", newline="\n") as handle:
             handle.write(message + "\n")
 
 
@@ -168,6 +168,14 @@ def emit_turn(with_deltas: bool = True) -> None:
 
 
 def main(argv: list[str]) -> int:
+    # The adapter speaks UTF-8 over the pipe and decodes with encoding="utf-8".
+    # Python's console streams use the locale encoding instead (cp1252, cp936,
+    # ...) and translate newlines, so pin both streams before any frame is
+    # written: otherwise the non-ASCII payload either raises on encode or
+    # arrives as mojibake on Windows.
+    for stream in (sys.stdin, sys.stdout):
+        stream.reconfigure(encoding="utf-8")
+    sys.stdout.reconfigure(newline="\n")
     profile = None
     patches: list[str] = []
     index = 0
@@ -183,7 +191,12 @@ def main(argv: list[str]) -> int:
             continue
         index += 1
     home = os.environ.get("DSH_HOME", "")
-    note(f"launch profile={profile} patches={patches} home={home}")
+    note(f"launch profile={profile} patches={len(patches)} home={home}")
+    # One line per patch with the raw path. A list repr escapes Windows
+    # backslashes (and the home path is never repr-ed), so the launch line
+    # cannot be compared against a real path.
+    for patch in patches:
+        note(f"patch={patch}")
     if not home:
         sys.stderr.write("fake-dsh: DSH_HOME is required\n")
         return 2

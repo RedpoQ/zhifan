@@ -103,7 +103,7 @@ def test_full_no_key_grounded_loop(suffix, tmp_path):
 @pytest.mark.parametrize('answer', ['字典查找失败时不会抛出 KeyError。', '找不到映射的键会引发异常。', '字典查找失败时会抛出 KeyError。'])
 def test_c01_negation_synonym_and_literal_abstain(answer, tmp_path):
     path = tmp_path / 'c01.md'
-    path.write_text('# 字典\n\n字典查找失败时会抛出 KeyError。', encoding='utf-8')
+    path.write_text('# 字典\n\n字典查找失败时会抛出 KeyError。', encoding='utf-8', newline="\n")
     client = TestClient(app)
     doc, units = upload_and_units(client, path)
     task = client.post(f'/api/documents/{doc}/learning-units/{units[0].id}/recall').json()

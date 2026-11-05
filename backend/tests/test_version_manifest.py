@@ -18,7 +18,7 @@ def _write_manifest(path: Path) -> None:
                 "displayVersion": "v0.1-alpha.1",
             }
         ),
-        encoding="utf-8",
+        encoding="utf-8", newline="\n",
     )
 
 
@@ -47,7 +47,7 @@ def test_get_version_fails_when_manifest_is_invalid_json(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
     manifest_path = tmp_path / "VERSION.json"
-    manifest_path.write_text("{invalid", encoding="utf-8")
+    manifest_path.write_text("{invalid", encoding="utf-8", newline="\n")
     monkeypatch.setattr(version_module, "VERSION_FILE", manifest_path)
 
     with pytest.raises(RuntimeError, match="VERSION.json is not valid JSON"):
@@ -69,7 +69,7 @@ def test_get_version_fails_when_required_field_is_missing(
     }
     del manifest[missing_field]
     manifest_path = tmp_path / "VERSION.json"
-    manifest_path.write_text(json.dumps(manifest), encoding="utf-8")
+    manifest_path.write_text(json.dumps(manifest), encoding="utf-8", newline="\n")
     monkeypatch.setattr(version_module, "VERSION_FILE", manifest_path)
 
     with pytest.raises(RuntimeError, match=f"VERSION.json missing field: {missing_field}"):
