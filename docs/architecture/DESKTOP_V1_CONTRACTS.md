@@ -149,6 +149,6 @@ export interface ViewAdapter {
 | CodeMirror 6 | 笔记编辑器 | 待 W0 依赖 ADR，未安装 |
 | `pdfjs-dist` | PDF 原件视图 | 待定；本轮不做原件视图 |
 | `@openuidev/react-lang` + `zod` | OpenUI 官方 renderer | 待定；本轮先自研 catalog |
-| DSH Python SDK | Agent runtime | 待 W2 试验结论 |
+| `deepseek-harness-sdk==0.2.1rc2`（含 `runtime-bin`） | Agent runtime | 2026-11-05 用户授权**隔离试验**；装在 worktree 内独立 venv，不进入仓库依赖与 lockfile，打包决策待实测 |
 
 任何安装都必须由 W0 一次性提交精确版本、用途、替代方案与打包影响。
