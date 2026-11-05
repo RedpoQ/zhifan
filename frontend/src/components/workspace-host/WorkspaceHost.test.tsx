@@ -5,7 +5,12 @@ import { WorkspaceHost } from './WorkspaceHost'
 import { createViewRegistry, type TabRendererProps, type ViewRegistry } from './registry'
 import type { ContentRef } from '@/lib/workspace/content-ref'
 import { createWorkspaceStore, viewStateKey } from '@/lib/workspace/workspace-store'
-import type { ViewAdapter, ViewAdapterInit } from '@/lib/workspace/view-adapter'
+import {
+  createAdapterIndex,
+  type AdapterIndex,
+  type ViewAdapter,
+  type ViewAdapterInit,
+} from '@/lib/workspace/view-adapter'
 
 const NOTE: ContentRef = { kind: 'note', id: 'note_1', revision: 1 }
 const DOC: ContentRef = { kind: 'document', id: 'doc_1' }
@@ -66,6 +71,14 @@ function emptyLog(): AdapterLog {
   return { loads: [], restores: [], releases: 0 }
 }
 
+function renderHost(
+  store: ReturnType<typeof createWorkspaceStore>,
+  registry: ViewRegistry,
+  adapterIndex: AdapterIndex = createAdapterIndex(),
+) {
+  return render(<WorkspaceHost store={store} registry={registry} adapterIndex={adapterIndex} />)
+}
+
 function dataTransfer() {
   const data = new Map<string, string>()
   return {
@@ -84,7 +97,7 @@ describe('分区渲染', () => {
     const store = createWorkspaceStore()
     store.openTab({ kind: 'review', id: 'review_1' })
 
-    render(<WorkspaceHost store={store} registry={createViewRegistry()} />)
+    renderHost(store, createViewRegistry())
 
     expect(screen.getByTestId('workspace-missing-resource')).toHaveAttribute(
       'data-reason',
@@ -96,7 +109,7 @@ describe('分区渲染', () => {
     const store = createWorkspaceStore()
     store.openTab({ kind: 'unresolved', reason: 'unknown-kind', rawKind: 'plan', raw: '{"kind":"plan"}' })
 
-    render(<WorkspaceHost store={store} registry={createViewRegistry()} />)
+    renderHost(store, createViewRegistry())
 
     expect(screen.getByTestId('workspace-missing-resource')).toHaveAttribute(
       'data-reason',
@@ -108,7 +121,7 @@ describe('分区渲染', () => {
   it('空分区给出提示而不是崩溃', () => {
     const store = createWorkspaceStore()
 
-    render(<WorkspaceHost store={store} registry={createViewRegistry()} />)
+    renderHost(store, createViewRegistry())
 
     expect(screen.getByText('空分区。拖入标签，或从导航打开内容。')).toBeInTheDocument()
   })
@@ -119,7 +132,7 @@ describe('分区渲染', () => {
     store.openTab(DOC)
     const log = emptyLog()
 
-    render(<WorkspaceHost store={store} registry={createRegistry(log)} />)
+    renderHost(store, createRegistry(log))
     expect(screen.getByTestId('document-renderer')).toBeInTheDocument()
 
     fireEvent.click(screen.getByTestId('workspace-tab-tab_1'))
@@ -139,9 +152,7 @@ describe('同一资源的两个视图', () => {
 
     const log = emptyLog()
     const drafts = { value: { scrollTop: 12 } }
-    const { unmount } = render(
-      <WorkspaceHost store={store} registry={createRegistry(log, drafts)} />,
-    )
+    const { unmount } = renderHost(store, createRegistry(log, drafts))
 
     expect(screen.getAllByTestId('note-renderer')).toHaveLength(2)
     expect(log.loads).toHaveLength(2)
@@ -158,7 +169,7 @@ describe('同一资源的两个视图', () => {
     store.setViewState(viewStateKey('pane_1', 'tab_1'), { scrollTop: 480 })
     const log = emptyLog()
 
-    render(<WorkspaceHost store={store} registry={createRegistry(log)} />)
+    renderHost(store, createRegistry(log))
 
     expect(log.restores).toEqual([{ scrollTop: 480 }])
   })
@@ -171,7 +182,7 @@ describe('生命周期', () => {
     const log = emptyLog()
     const view = { value: { scrollTop: 77 } }
 
-    render(<WorkspaceHost store={store} registry={createRegistry(log, view)} />)
+    renderHost(store, createRegistry(log, view))
     fireEvent.click(screen.getByTestId('workspace-tab-close-tab_1'))
 
     expect(log.releases).toBe(1)
@@ -184,7 +195,7 @@ describe('生命周期', () => {
     const log = emptyLog()
 
     for (let round = 0; round < 3; round += 1) {
-      const { unmount } = render(<WorkspaceHost store={store} registry={createRegistry(log)} />)
+      const { unmount } = renderHost(store, createRegistry(log))
       expect(store.subscriberCount()).toBeGreaterThan(0)
       unmount()
       expect(store.subscriberCount()).toBe(0)
@@ -199,7 +210,7 @@ describe('生命周期', () => {
     store.openTab({ kind: 'note', id: 'note_2' })
     const log = emptyLog()
 
-    render(<WorkspaceHost store={store} registry={createRegistry(log)} />)
+    renderHost(store, createRegistry(log))
     expect(log.releases).toBe(0)
     expect(log.loads).toHaveLength(1)
 
@@ -216,7 +227,7 @@ describe('可测试交互', () => {
     const store = createWorkspaceStore()
     store.split('pane_1', 'horizontal')
 
-    render(<WorkspaceHost store={store} registry={createViewRegistry()} />)
+    renderHost(store, createViewRegistry())
     const handle = screen.getByRole('separator')
 
     fireEvent.keyDown(handle, { key: 'ArrowRight' })
@@ -234,7 +245,7 @@ describe('可测试交互', () => {
     const secondPane = store.split('pane_1', 'horizontal')
     if (!secondPane) throw new Error('split failed')
 
-    render(<WorkspaceHost store={store} registry={createRegistry(emptyLog())} />)
+    renderHost(store, createRegistry(emptyLog()))
     const transfer = dataTransfer()
 
     fireEvent.dragStart(screen.getByTestId('workspace-tab-tab_1'), { dataTransfer: transfer })
@@ -250,12 +261,50 @@ describe('可测试交互', () => {
 describe('订阅与通知', () => {
   it('store 变化驱动重新渲染', () => {
     const store = createWorkspaceStore()
-    render(<WorkspaceHost store={store} registry={createRegistry(emptyLog())} />)
+    renderHost(store, createRegistry(emptyLog()))
 
     act(() => {
       store.openTab(NOTE)
     })
 
     expect(screen.getByTestId('note-renderer')).toBeInTheDocument()
+  })
+})
+
+describe('adapter 暴露给宿主', () => {
+  it('挂载时按 viewKey 登记 adapter，卸载后清空索引', () => {
+    const store = createWorkspaceStore()
+    store.openTab(NOTE)
+    const adapterIndex = createAdapterIndex()
+
+    const { unmount } = renderHost(store, createRegistry(emptyLog()), adapterIndex)
+
+    expect(adapterIndex.get(viewStateKey('pane_1', 'tab_1'))?.rendererKey).toBe(
+      'test:pane_1:tab_1',
+    )
+    expect(adapterIndex.size()).toBe(1)
+
+    unmount()
+
+    expect(adapterIndex.size()).toBe(0)
+  })
+
+  it('切换标签后索引指向新视图的 adapter', () => {
+    const store = createWorkspaceStore()
+    store.openTab(NOTE)
+    store.openTab({ kind: 'note', id: 'note_2' })
+    const adapterIndex = createAdapterIndex()
+
+    renderHost(store, createRegistry(emptyLog()), adapterIndex)
+    expect(adapterIndex.get(viewStateKey('pane_1', 'tab_2'))?.rendererKey).toBe(
+      'test:pane_1:tab_2',
+    )
+
+    fireEvent.click(screen.getByTestId('workspace-tab-tab_1'))
+
+    expect(adapterIndex.get(viewStateKey('pane_1', 'tab_1'))?.rendererKey).toBe(
+      'test:pane_1:tab_1',
+    )
+    expect(adapterIndex.size()).toBe(1)
   })
 })

@@ -35,3 +35,42 @@ export interface ViewAdapter {
   isDirty(): boolean
   release(): void
 }
+
+/**
+ * 当前挂载中的视图适配器索引（`paneId::tabId` → adapter）。
+ *
+ * 上下文请求需要“按视图读取”，而 adapter 实例由渲染层创建，所以由宿主维护一份
+ * 索引：PaneView 挂载时 `set`、卸载时 `delete`。索引用同一把 view key
+ * （{@link viewStateKey}），不会给同一视图造出第二套身份。
+ */
+export type AdapterIndex = {
+  set(viewKey: string, adapter: ViewAdapter): void
+  get(viewKey: string): ViewAdapter | null
+  delete(viewKey: string): void
+  keys(): string[]
+  size(): number
+}
+
+export function createAdapterIndex(): AdapterIndex {
+  const adapters = new Map<string, ViewAdapter>()
+  return {
+    set(viewKey, adapter) {
+      adapters.set(viewKey, adapter)
+    },
+    get(viewKey) {
+      return adapters.get(viewKey) ?? null
+    },
+    delete(viewKey) {
+      adapters.delete(viewKey)
+    },
+    keys() {
+      return [...adapters.keys()]
+    },
+    size() {
+      return adapters.size
+    },
+  }
+}
+
+/** 模块级索引：Shell 同时挂载 WorkspaceHost 与上下文面板时使用。 */
+export const workspaceAdapterIndex: AdapterIndex = createAdapterIndex()

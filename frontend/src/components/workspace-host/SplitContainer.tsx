@@ -12,6 +12,7 @@ import { PaneView } from './PaneView'
 import type { ViewRegistry } from './registry'
 import { MAX_SPLIT_RATIO, MIN_SPLIT_RATIO, type LayoutNode, type SplitAxis } from '@/lib/workspace/layout'
 import type { WorkspaceStore } from '@/lib/workspace/workspace-store'
+import type { AdapterIndex } from '@/lib/workspace/view-adapter'
 
 const KEYBOARD_STEP = 0.05
 
@@ -20,9 +21,16 @@ export interface SplitContainerProps {
   store: WorkspaceStore
   registry: ViewRegistry
   focusedPaneId: string
+  adapterIndex: AdapterIndex
 }
 
-export function SplitContainer({ node, store, registry, focusedPaneId }: SplitContainerProps) {
+export function SplitContainer({
+  node,
+  store,
+  registry,
+  focusedPaneId,
+  adapterIndex,
+}: SplitContainerProps) {
   if (node.kind === 'pane') {
     return (
       <PaneView
@@ -30,6 +38,7 @@ export function SplitContainer({ node, store, registry, focusedPaneId }: SplitCo
         store={store}
         registry={registry}
         focused={node.paneId === focusedPaneId}
+        adapterIndex={adapterIndex}
       />
     )
   }
@@ -51,6 +60,7 @@ export function SplitContainer({ node, store, registry, focusedPaneId }: SplitCo
           store={store}
           registry={registry}
           focusedPaneId={focusedPaneId}
+          adapterIndex={adapterIndex}
         />
       </div>
       <SplitHandle axis={node.axis} ratio={node.ratio} splitId={node.splitId} store={store} />
@@ -60,6 +70,7 @@ export function SplitContainer({ node, store, registry, focusedPaneId }: SplitCo
           store={store}
           registry={registry}
           focusedPaneId={focusedPaneId}
+          adapterIndex={adapterIndex}
         />
       </div>
     </div>

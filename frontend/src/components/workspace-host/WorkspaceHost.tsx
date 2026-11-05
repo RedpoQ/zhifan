@@ -9,13 +9,23 @@
 import { SplitContainer } from './SplitContainer'
 import { defaultViewRegistry, type ViewRegistry } from './registry'
 import { useWorkspaceState, workspaceStore, type WorkspaceStore } from '@/lib/workspace/workspace-store'
+import { workspaceAdapterIndex, type AdapterIndex } from '@/lib/workspace/view-adapter'
 
 export interface WorkspaceHostProps {
   store?: WorkspaceStore
   registry?: ViewRegistry
+  /**
+   * 视图适配器索引。上下文面板（`ContextComposer`）必须拿到同一份索引，
+   * 所以挂载方把它同时传给两者；默认用模块级索引。
+   */
+  adapterIndex?: AdapterIndex
 }
 
-export function WorkspaceHost({ store = workspaceStore, registry = defaultViewRegistry }: WorkspaceHostProps) {
+export function WorkspaceHost({
+  store = workspaceStore,
+  registry = defaultViewRegistry,
+  adapterIndex = workspaceAdapterIndex,
+}: WorkspaceHostProps) {
   const state = useWorkspaceState(store)
 
   return (
@@ -30,6 +40,7 @@ export function WorkspaceHost({ store = workspaceStore, registry = defaultViewRe
         store={store}
         registry={registry}
         focusedPaneId={state.focusedPaneId}
+        adapterIndex={adapterIndex}
       />
     </section>
   )
