@@ -45,6 +45,32 @@ beforeAll(async () => {
   Object.assign(globalThis, { __ZHIFAN_VERSION__: 'test', __ZHIFAN_CHANNEL__: 'test', __ZHIFAN_DISPLAY_VERSION__: 'test' })
   vi.stubEnv('VITE_API_BASE_URL', base)
   vi.resetModules()
+
+  // The desktop route tree now mounts the startup gate first. These tests exercise the
+  // route content, not startup, so give the gate a healthy backend without a real Tauri host.
+  vi.doMock("@/lib/desktop-api", async (importOriginal) => {
+    const actual = await importOriginal<typeof import("@/lib/desktop-api")>()
+    return {
+      ...actual,
+      getBackendStatus: vi.fn(async () => ({
+        running: true,
+        healthy: true,
+        has_child: true,
+        controlled_by_desktop: true,
+        port: 8010,
+        port_in_use: true,
+        status: "running",
+        message: "test backend",
+        recent_logs: [],
+        last_error: null,
+        last_health_error: null,
+        last_exit_code: null,
+        command: null,
+        cwd: null,
+      })),
+      startBackend: vi.fn(async () => "Backend already running"),
+    }
+  })
   api = await import('@/lib/api')
   ;({ ReadingPage: Reader } = await import('./ReadingPage'))
   ;({ createAppRoutes } = await import('@/routes'))
