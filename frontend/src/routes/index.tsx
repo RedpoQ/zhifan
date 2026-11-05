@@ -14,11 +14,11 @@ import { WeaknessPage } from '@/pages/WeaknessPage'
 
 const isTauri = typeof window !== 'undefined' && '__TAURI__' in window
 
-export function createAppRoutes(onBackToLauncher?: () => void): RouteObject[] {
+export function createAppRoutes(): RouteObject[] {
   return [
     {
       path: '/',
-      element: <AppShell onBackToLauncher={onBackToLauncher} />,
+      element: <AppShell />,
       children: [
         { index: true, element: <UploadPage /> },
         { path: 'analysis', element: <AnalysisPage /> },

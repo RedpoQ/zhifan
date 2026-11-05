@@ -1,115 +1,14 @@
-import { useCallback, useState } from 'react'
-import { useLocation, useNavigate, useRoutes } from 'react-router-dom'
+import { useRoutes } from 'react-router-dom'
 
-import { LauncherPanel } from '@/components/desktop/LauncherPanel'
-import { DesktopSettingsCard } from '@/components/settings/DesktopSettingsCard'
+import { AppStartupGate } from '@/components/desktop/AppStartupGate'
 import { createAppRoutes } from '@/routes'
 
-type View = 'launcher' | 'settings'
-
-function DesktopLauncherShell({
-  onOpenApp,
-  autoOpen,
-}: {
-  onOpenApp: () => void
-  autoOpen: boolean
-}) {
-  const [view, setView] = useState<View>('launcher')
-
-  return (
-    <div className="min-h-screen bg-[var(--surface)]">
-      <header className="sticky top-0 z-10 border-b border-[var(--border)] bg-white/80 backdrop-blur-sm">
-        <div className="mx-auto flex max-w-4xl items-center justify-between px-6 py-4">
-          <div className="flex items-center gap-3">
-            <div className="flex h-10 w-10 items-center justify-center rounded-2xl bg-[var(--primary)] text-lg font-bold text-white">
-              知
-            </div>
-            <div>
-              <h1 className="text-lg font-semibold text-[var(--ink)]">知返</h1>
-              <p className="text-xs text-[var(--secondary)]">AI 学习训练系统</p>
-            </div>
-          </div>
-          <nav className="flex gap-1 rounded-2xl bg-gray-100 p-1">
-            <button
-              type="button"
-              onClick={() => setView('launcher')}
-              className={`rounded-xl px-4 py-2 text-sm font-medium transition-all ${
-                view === 'launcher'
-                  ? 'bg-white text-[var(--ink)] shadow-sm'
-                  : 'text-[var(--secondary)] hover:text-[var(--ink)]'
-              }`}
-            >
-              准备知返
-            </button>
-            <button
-              type="button"
-              onClick={() => setView('settings')}
-              className={`rounded-xl px-4 py-2 text-sm font-medium transition-all ${
-                view === 'settings'
-                  ? 'bg-white text-[var(--ink)] shadow-sm'
-                  : 'text-[var(--secondary)] hover:text-[var(--ink)]'
-              }`}
-            >
-              AI 配置
-            </button>
-          </nav>
-        </div>
-      </header>
-
-      <main className="mx-auto max-w-4xl px-6 py-8">
-        {view === 'launcher' ? (
-          <LauncherPanel
-            onOpenApp={onOpenApp}
-            onOpenSettings={() => setView('settings')}
-            autoOpen={autoOpen}
-          />
-        ) : (
-          <DesktopSettingsCard
-            onConfigSaved={(status) => {
-              if (status.configured) {
-                setView('launcher')
-              }
-            }}
-          />
-        )}
-      </main>
-    </div>
-  )
-}
-
+/**
+ * Tauri 窗口的唯一入口：启动门负责等待本地服务，就绪后直接渲染当前路由。
+ * 不再有启动台视图，因此深链接（如 /study/:id）直接进入对应页面。
+ */
 export function DesktopPage() {
-  const location = useLocation()
-  const navigate = useNavigate()
-  // A deep link opens straight into the app, so it counts as already entered: otherwise
-  // navigating to `/` would unmount AppShell (losing focus restoration) and auto-reopen it.
-  const [showApp, setShowApp] = useState(() => location.pathname !== '/')
-  // Track whether user has ever entered the main app in this session.
-  // Once they return from app, autoOpen is disabled so launcher stays visible.
-  const [hasBeenInApp, setHasBeenInApp] = useState(() => location.pathname !== '/')
+  const appElement = useRoutes(createAppRoutes())
 
-  const handleOpenApp = useCallback(() => {
-    setHasBeenInApp(true)
-    setShowApp(true)
-  }, [])
-
-  const handleBackToLauncher = useCallback(() => {
-    setShowApp(false)
-    navigate('/', { replace: true })
-  }, [navigate])
-
-  const appElement = useRoutes(createAppRoutes(handleBackToLauncher))
-  const isAppMode = showApp || location.pathname !== '/'
-
-  if (isAppMode) {
-    return appElement
-  }
-
-  // First launch: autoOpen=true so LauncherPanel auto-navigates to app after startup.
-  // Returning from app: autoOpen=false so user stays on launcher to manage backend.
-  return (
-    <DesktopLauncherShell
-      onOpenApp={handleOpenApp}
-      autoOpen={!hasBeenInApp}
-    />
-  )
+  return <AppStartupGate>{appElement}</AppStartupGate>
 }

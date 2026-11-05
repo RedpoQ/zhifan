@@ -1,30 +1,14 @@
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
+import type { ReactNode } from 'react'
 import { MemoryRouter, useLocation } from 'react-router-dom'
-import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
-let DesktopPage: typeof import('./DesktopPage').DesktopPage
+import { DesktopPage } from './DesktopPage'
 
-// Stage A experiment (F-01): the launcher mock mimics LauncherPanel.tryAutoOpen, which calls
-// onOpenApp() asynchronously once when autoOpen is true and the backend is healthy.
-const launcher = { mounts: 0, autoOpenProps: [] as boolean[] }
-
-vi.mock('@/components/desktop/LauncherPanel', async () => {
-  const { useEffect } = await import('react')
-  return {
-    LauncherPanel: ({ onOpenApp, autoOpen }: { onOpenApp: () => void; autoOpen: boolean }) => {
-      useEffect(() => {
-        launcher.mounts += 1
-        launcher.autoOpenProps.push(autoOpen)
-        if (!autoOpen) return
-        let live = true
-        void Promise.resolve().then(() => { if (live) onOpenApp() })
-        return () => { live = false }
-      }, [autoOpen, onOpenApp])
-      return <div data-testid="launcher">launcher</div>
-    },
-  }
-})
-vi.mock('@/components/settings/DesktopSettingsCard', () => ({ DesktopSettingsCard: () => <div /> }))
+// The startup gate has its own suite; desktop routing/focus tests only need it to pass through.
+vi.mock('@/components/desktop/AppStartupGate', () => ({
+  AppStartupGate: ({ children }: { children: ReactNode }) => <>{children}</>,
+}))
 vi.mock('@/pages/StudyWorkbenchPage', () => ({ StudyWorkbenchPage: () => <h1>工作台</h1> }))
 vi.mock('@/pages/UploadPage', () => ({ UploadPage: () => <h1>资料中心页</h1> }))
 vi.mock('@/pages/AnalysisPage', () => ({ AnalysisPage: () => <h1>学习地图页</h1> }))
@@ -34,14 +18,7 @@ vi.mock('@/lib/version', () => ({ APP_DISPLAY_VERSION: 'v-test' }))
 const originalShowModal = Object.getOwnPropertyDescriptor(HTMLDialogElement.prototype, 'showModal')
 const originalClose = Object.getOwnPropertyDescriptor(HTMLDialogElement.prototype, 'close')
 
-beforeAll(async () => {
-  Object.assign(globalThis, { __ZHIFAN_VERSION__: 'test', __ZHIFAN_CHANNEL__: 'test', __ZHIFAN_DISPLAY_VERSION__: 'test' })
-  ;({ DesktopPage } = await import('./DesktopPage'))
-})
-
 beforeEach(() => {
-  launcher.mounts = 0
-  launcher.autoOpenProps = []
   vi.stubGlobal('matchMedia', () => ({ matches: false, addEventListener: () => {}, removeEventListener: () => {} }))
   Object.defineProperty(HTMLDialogElement.prototype, 'showModal', { configurable: true, value: function (this: HTMLDialogElement) {
     this.setAttribute('open', '')
@@ -84,7 +61,7 @@ async function navigateViaDrawer(label: string) {
 }
 
 describe('DesktopPage deep-link app mode and focus return (F-01)', () => {
-  it('keeps the same AppShell and never shows the launcher for deep link /study/:id -> /', async () => {
+  it('keeps the same AppShell for deep link /study/:id -> /', async () => {
     const { container } = renderDesktop('/study/doc-1')
     const shell = shellOf(container)!
     expect(shell).toBeTruthy()
@@ -92,7 +69,6 @@ describe('DesktopPage deep-link app mode and focus return (F-01)', () => {
     await navigateViaDrawer('资料中心')
 
     expect(screen.getByTestId('path')).toHaveTextContent(/^\/$/)
-    expect(launcher.mounts).toBe(0)
     expect(shell.isConnected).toBe(true)
     expect(shellOf(container)).toBe(shell)
   })
@@ -115,17 +91,13 @@ describe('DesktopPage deep-link app mode and focus return (F-01)', () => {
     const shell = shellOf(container)!
     await navigateViaDrawer('学习地图')
     expect(screen.getByTestId('path')).toHaveTextContent('/analysis/doc-1')
-    expect(launcher.mounts).toBe(0)
     expect(shellOf(container)).toBe(shell)
     expect(document.activeElement).toBe(screen.getByRole('button', { name: '打开导航' }))
   })
 
-  it('keeps AppShell mounted for normal entry (launcher -> app -> study -> /) (control)', async () => {
+  it('keeps AppShell mounted for normal entry (workspace -> settings -> /)', async () => {
     const { container } = renderDesktop('/')
     await settle()
-    expect(shellOf(container)).toBeTruthy()
-    // Normal entry: navigate to the workbench, then back to the library.
-    act(() => { window.history.pushState({}, '', '/') })
     const shell = shellOf(container)!
     fireEvent.click(desktopSettingsLink())
     await settle()
@@ -133,18 +105,8 @@ describe('DesktopPage deep-link app mode and focus return (F-01)', () => {
     fireEvent.click(within(screen.getByRole('navigation', { name: '主导航' })).getByRole('link', { name: '资料中心' }))
     await settle()
     expect(screen.getByTestId('path')).toHaveTextContent(/^\/$/)
-    expect(launcher.mounts).toBe(1) // only the initial first-launch launcher
     expect(shellOf(container)).toBe(shell)
-  })
-
-  it('manual 返回启动器 after a deep link shows the launcher without auto re-entering', async () => {
-    const { container } = renderDesktop('/study/doc-1')
-    fireEvent.click(screen.getByRole('button', { name: '返回启动器' }))
-    await settle()
-    await settle()
-    expect(screen.getByTestId('launcher')).toBeInTheDocument()
-    expect(launcher.autoOpenProps).toEqual([false])
-    expect(shellOf(container)).toBeNull()
+    expect(screen.queryByRole('button', { name: '返回启动器' })).not.toBeInTheDocument()
   })
 
   it('P2-03: Control-click on a drawer link leaves no pending focus for an unrelated navigation', async () => {
