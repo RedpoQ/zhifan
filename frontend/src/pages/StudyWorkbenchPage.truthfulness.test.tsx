@@ -227,6 +227,51 @@ describe('StudyWorkbench copy truthfulness', () => {
     expect(screen.queryByText('收起提示')).not.toBeInTheDocument()
   })
 
+  it('labels the submitted explanation as an explanation instead of answering advice', async () => {
+    const user = userEvent.setup()
+    vi.mocked(api.submitAnswer).mockResolvedValueOnce({
+      attemptId: 'attempt-1',
+      result: 'partial',
+      missingPoints: ['关键点二'],
+      errorReason: '遗漏了适用条件',
+      weaknessItemId: null,
+      evaluation: {},
+      explanation: '本题的完整解析内容。',
+      sourceRefs: [],
+    })
+    renderPracticeWorkbench()
+
+    expect(await screen.findByText('作答建议：先用自己的话回答，提交后再查看解析。')).toBeInTheDocument()
+
+    await user.type(screen.getByRole('textbox'), '我的回答')
+    await user.click(screen.getByRole('button', { name: '提交答案' }))
+
+    expect(await screen.findByText('解析：本题的完整解析内容。')).toBeInTheDocument()
+    expect(screen.queryByText(/作答建议/)).not.toBeInTheDocument()
+    expect(screen.queryByText(/本题未提供额外提示/)).not.toBeInTheDocument()
+  })
+
+  it('does not call a missing submitted explanation answering advice', async () => {
+    const user = userEvent.setup()
+    vi.mocked(api.submitAnswer).mockResolvedValueOnce({
+      attemptId: 'attempt-1',
+      result: 'wrong',
+      missingPoints: [],
+      errorReason: '未说明定义',
+      weaknessItemId: null,
+      evaluation: {},
+      explanation: '',
+      sourceRefs: [],
+    })
+    renderPracticeWorkbench()
+
+    await user.type(await screen.findByRole('textbox'), '我的回答')
+    await user.click(screen.getByRole('button', { name: '提交答案' }))
+
+    expect(await screen.findByText('解析：本题未提供额外解析')).toBeInTheDocument()
+    expect(screen.queryByText(/作答建议/)).not.toBeInTheDocument()
+  })
+
   it('describes the delivered answering mode instead of the persisted question type', async () => {
     renderPracticeWorkbench()
 

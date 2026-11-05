@@ -203,7 +203,7 @@ function StudyWorkbenchContent() {
   const sourceRefs = submittedWeakness?.sourceRefs.length
     ? submittedWeakness.sourceRefs
     : submissionResult?.sourceRefs ?? []
-  const hintText = submissionResult?.explanation.trim() ?? ''
+  const explanationText = submissionResult?.explanation.trim() ?? ''
 
   const workbenchState: WorkbenchViewState = useMemo(() => {
     if (docLoading || unitsLoading || hasCompletedRound) return hasCompletedRound ? 'completed' : 'loading'
@@ -612,7 +612,7 @@ function StudyWorkbenchContent() {
                     <>
                       <h2 className="mb-3 text-[28px] font-bold leading-[36px] text-[#1a1b23]">你的回答</h2>
                       <p className="mb-8 text-[14px] leading-[22px] text-[#434655]">
-                        作答建议：{hintText || '本题未提供额外提示'}
+                        解析：{explanationText || '本题未提供额外解析'}
                       </p>
                       <div className="mb-8 rounded-lg border border-[var(--border-strong)] bg-[#f3f6fb] p-5 text-[14px] leading-[28px] text-[#1a1b23]">
                         {submittedAnswer}
