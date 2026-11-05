@@ -168,9 +168,10 @@ describe('恢复', () => {
     store.openTab(DOC, { paneId: 'pane_2' })
 
     const port = createMemorySnapshotPort()
-    await saveWorkspaceSnapshot(port, store.getSnapshot())
+    const saved = await saveWorkspaceSnapshot(port, store.getSnapshot(), { expectedRevision: 0 })
+    expect(saved.status).toBe('saved')
     const loaded = await loadWorkspaceSnapshot(port)
-    if (!loaded.ok) throw new Error(loaded.reason)
+    if (loaded.status !== 'loaded') throw new Error(loaded.status)
 
     const restored = createWorkspaceStore()
     restored.restoreState(loaded.state)
