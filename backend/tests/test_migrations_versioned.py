@@ -44,10 +44,12 @@ def test_fresh_database_records_baseline_then_each_step(db_path: Path) -> None:
 
     versions = [version for version, _applied_at in _ledger(db_path)]
 
-    assert versions == ["0001_baseline", "0002_activity_observation"]
+    assert versions == list(migrations.baseline_and_steps())
+    # The ledger test owns this list: adding a step is a deliberate change here.
     assert migrations.baseline_and_steps() == (
         "0001_baseline",
         "0002_activity_observation",
+        "0004_agent_tables",
     )
     tables = _table_names(db_path)
     assert {
@@ -83,10 +85,9 @@ def test_existing_database_without_a_ledger_is_stamped_not_replayed(db_path: Pat
 
     database.init_database(db_path)
 
-    assert [version for version, _ in _ledger(db_path)] == [
-        "0001_baseline",
-        "0002_activity_observation",
-    ]
+    assert [version for version, _ in _ledger(db_path)] == list(
+        migrations.baseline_and_steps()
+    )
     with closing(database.get_connection(db_path)) as conn:
         row = conn.execute("SELECT current_content_revision_id FROM documents WHERE id = 'doc-1'").fetchone()
     # The baseline row records "the historical patches already ran"; it never
@@ -144,10 +145,9 @@ def test_failing_step_rolls_back_and_is_not_recorded(
     # A retry after the cause is fixed still works: nothing was recorded.
     monkeypatch.setattr(migrations, "registered", real_registered)
     database.init_database(db_path)
-    assert [version for version, _ in _ledger(db_path)] == [
-        "0001_baseline",
-        "0002_activity_observation",
-    ]
+    assert [version for version, _ in _ledger(db_path)] == list(
+        migrations.baseline_and_steps()
+    )
 
 
 def test_step_that_breaks_foreign_keys_is_rolled_back(
@@ -229,10 +229,9 @@ def test_concurrent_first_starts_produce_a_single_ledger(db_path: Path) -> None:
         for future in [pool.submit(boot) for _ in range(4)]:
             future.result()
 
-    assert [version for version, _ in _ledger(db_path)] == [
-        "0001_baseline",
-        "0002_activity_observation",
-    ]
+    assert [version for version, _ in _ledger(db_path)] == list(
+        migrations.baseline_and_steps()
+    )
 
 
 def test_read_path_does_not_create_or_migrate(db_path: Path) -> None:
@@ -240,7 +239,9 @@ def test_read_path_does_not_create_or_migrate(db_path: Path) -> None:
     before = db_path.read_bytes()
 
     with closing(database.get_readonly_connection(db_path)) as conn:
-        assert conn.execute("SELECT COUNT(*) FROM schema_migrations").fetchone()[0] == 2
+        assert conn.execute("SELECT COUNT(*) FROM schema_migrations").fetchone()[0] == len(
+            migrations.baseline_and_steps()
+        )
 
     assert db_path.read_bytes() == before
 
