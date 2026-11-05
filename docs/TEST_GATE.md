@@ -85,6 +85,15 @@ than by assertions:
   Windows `CreateProcess` cannot execute a script. No POSIX shell is involved,
   so the same spawn/handshake/cancel assertions run on both platforms.
 
+Test code must not depend on the platform's default text encoding or newline
+sequence. The gate is also run on a Chinese Windows checkout, where the default
+encoding is cp936 and the default write newline is CRLF, so a test that writes
+Chinese source text or compares text/bytes must pass `encoding="utf-8"` and,
+wherever the written bytes are later read back, hashed or parsed as evidence,
+`newline="\n"`. Product code already opens user files and sidecars with an
+explicit `encoding="utf-8"`; nothing in `backend/app` reads a user file with the
+locale default.
+
 ## Frontend gate
 
 From `frontend`:

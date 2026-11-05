@@ -62,7 +62,7 @@ def _write_legacy_config() -> None:
                 }
             }
         ),
-        encoding="utf-8",
+        encoding="utf-8", newline="\n",
     )
 
 
@@ -122,7 +122,7 @@ def test_get_config_does_not_rewrite_a_migrated_configuration(
     )
     desktop_config_service.CONFIG_FILE.write_text(
         json.dumps({"llm": {"api_key": "", "base_url": "https://a.example/v1"}}),
-        encoding="utf-8",
+        encoding="utf-8", newline="\n",
     )
     before = _snapshot(_tracked_paths())
 

@@ -473,7 +473,7 @@ def test_fresh_and_pre_3a_upgrade_paths_preserve_existing_facts(world, tmp_path)
     answer_service.submit_answer(q.id, q.answer, db_path=path)
     old_facts = facts(path)
     # Reconstruct an actual pre-3A DB from the canonical pre-3A schema and rows.
-    old_schema = Path(database.__file__).with_name("schema.sql").read_text().split("-- Slice 3A:")[0]
+    old_schema = Path(database.__file__).with_name("schema.sql").read_text(encoding="utf-8").split("-- Slice 3A:")[0]
     legacy = tmp_path / "pre3a.sqlite3"
     with closing(database.get_connection(path)) as conn:
         rows = {table: [dict(row) for row in conn.execute(f'SELECT * FROM "{table}"')]

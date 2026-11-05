@@ -14,16 +14,16 @@ class FrontendPathTests(unittest.TestCase):
         self.directory = Path(temporary.name)
         self.root = self.directory / "dist"
         self.root.mkdir()
-        (self.root / "index.html").write_text("bundled index", encoding="utf-8")
+        (self.root / "index.html").write_text("bundled index", encoding="utf-8", newline="\n")
         self.sentinel = self.directory / "outside.txt"
-        self.sentinel.write_text("outside sentinel", encoding="utf-8")
+        self.sentinel.write_text("outside sentinel", encoding="utf-8", newline="\n")
 
     def test_normal_and_nested_resources(self):
         nested = self.root / "icons"
         nested.mkdir()
-        (nested / "logo.svg").write_text("bundled icon", encoding="utf-8")
-        self.assertEqual(resolve_frontend_path(self.root, "icons/logo.svg").read_text(), "bundled icon")
-        self.assertEqual(resolve_frontend_path(self.root, "icons/../index.html").read_text(), "bundled index")
+        (nested / "logo.svg").write_text("bundled icon", encoding="utf-8", newline="\n")
+        self.assertEqual(resolve_frontend_path(self.root, "icons/logo.svg").read_text(encoding="utf-8"), "bundled icon")
+        self.assertEqual(resolve_frontend_path(self.root, "icons/../index.html").read_text(encoding="utf-8"), "bundled index")
 
     def test_parent_and_absolute_paths_cannot_read_sentinel(self):
         for requested in ("../outside.txt", "x/../../outside.txt", str(self.sentinel)):
@@ -38,7 +38,7 @@ class FrontendPathTests(unittest.TestCase):
     def test_directory_prefix_is_not_membership(self):
         sibling = self.directory / "dist-other"
         sibling.mkdir()
-        (sibling / "file.txt").write_text("outside sibling", encoding="utf-8")
+        (sibling / "file.txt").write_text("outside sibling", encoding="utf-8", newline="\n")
         with self.assertRaises(ValueError):
             resolve_frontend_path(self.root, "../dist-other/file.txt")
 
@@ -55,7 +55,7 @@ class FrontendPathTests(unittest.TestCase):
             (self.root / "entry.html").symlink_to(self.root / "index.html")
         except (OSError, NotImplementedError):
             self.skipTest("Platform cannot create symlinks in the test directory")
-        self.assertEqual(resolve_frontend_path(self.root, "entry.html").read_text(), "bundled index")
+        self.assertEqual(resolve_frontend_path(self.root, "entry.html").read_text(encoding="utf-8"), "bundled index")
 
     def test_url_escapes_are_not_decoded_twice(self):
         candidate = resolve_frontend_path(self.root, "%2e%2e%2foutside.txt")

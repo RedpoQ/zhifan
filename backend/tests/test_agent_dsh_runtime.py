@@ -212,7 +212,7 @@ def test_message_without_deltas_still_surfaces_the_answer(tmp_path: Path) -> Non
 
 def test_patch_and_home_are_passed_to_the_runtime(tmp_path: Path) -> None:
     patch = tmp_path / "converged.patch.yml"
-    patch.write_text("- id: tool-bash\n  disabled: true\n", encoding="utf-8")
+    patch.write_text("- id: tool-bash\n  disabled: true\n", encoding="utf-8", newline="\n")
     log = tmp_path / "runtime.log"
     runtime, _homes = make_runtime(
         tmp_path, mode="ok", patches=(patch,), env={"FAKE_DSH_LOG": str(log)}
@@ -229,7 +229,7 @@ def test_explicit_dsh_bin_wins_over_the_bundled_runtime(tmp_path: Path) -> None:
     """An explicit binary stays a single-path launch command (the real layout)."""
 
     binary = tmp_path / "dsh"
-    binary.write_text("", encoding="utf-8")
+    binary.write_text("", encoding="utf-8", newline="\n")
     runtime = DshRuntime(
         DshRuntimeConfig(home_root=(tmp_path / "homes").resolve(), dsh_bin=binary)
     )

@@ -97,7 +97,7 @@ def test_process_pdf_document_returns_failed_for_missing_file(tmp_path: Path) ->
 
 def test_process_pdf_document_returns_failed_for_non_pdf_suffix(tmp_path: Path) -> None:
     text_path = tmp_path / "notes.txt"
-    text_path.write_text("not a pdf", encoding="utf-8")
+    text_path.write_text("not a pdf", encoding="utf-8", newline="\n")
     data_dir = tmp_path / "data"
     db_path = data_dir / "index" / "zhifan.sqlite3"
 
@@ -157,7 +157,7 @@ def test_process_pdf_document_cleans_up_when_ingestion_returns_no_chunks(
                 },
                 ensure_ascii=False,
             ),
-            encoding="utf-8",
+            encoding="utf-8", newline="\n",
         )
 
         with get_connection(Path(db_path)) as connection:
@@ -231,7 +231,7 @@ def test_process_pdf_document_returns_failed_when_ingest_raises_midway(
     existing_doc_id = "doc_existing"
     existing_dir = data_dir / "documents" / existing_doc_id
     existing_dir.mkdir(parents=True)
-    (existing_dir / "metadata.json").write_text('{"status":"ready"}', encoding="utf-8")
+    (existing_dir / "metadata.json").write_text('{"status":"ready"}', encoding="utf-8", newline="\n")
     with get_connection(db_path) as conn:
         conn.execute(
             """
@@ -254,7 +254,7 @@ def test_process_pdf_document_returns_failed_when_ingest_raises_midway(
         document_dir.mkdir(parents=True, exist_ok=False)
         (document_dir / "metadata.json").write_text(
             json.dumps({"documentId": partial_doc_id, "status": "parsed"}, ensure_ascii=False),
-            encoding="utf-8",
+            encoding="utf-8", newline="\n",
         )
         resolved_db = Path(db_path)
         with get_connection(resolved_db) as conn:
@@ -332,7 +332,7 @@ def test_process_pdf_document_cleans_up_when_ready_finalization_fails(
     existing_doc_id = "doc_existing_ready"
     existing_dir = data_dir / "documents" / existing_doc_id
     existing_dir.mkdir(parents=True)
-    (existing_dir / "metadata.json").write_text('{"status":"ready"}', encoding="utf-8")
+    (existing_dir / "metadata.json").write_text('{"status":"ready"}', encoding="utf-8", newline="\n")
     init_database(db_path)
     with get_connection(db_path) as conn:
         conn.execute(

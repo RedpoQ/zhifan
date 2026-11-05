@@ -147,9 +147,9 @@ def test_missing_sidecar_fails_closed_and_revision_is_not_substituted(tmp_path):
     url = f"/api/documents/{document_id}/learning-units/{units[0].id}/reading"
     directory = Path(doc["file_path"]).parent
     meta_path = directory / "metadata.json"
-    metadata = json.loads(meta_path.read_text())
+    metadata = json.loads(meta_path.read_text(encoding="utf-8"))
     metadata["contentRevisionId"] = "unrelated_revision"
-    meta_path.write_text(json.dumps(metadata))
+    meta_path.write_text(json.dumps(metadata), encoding="utf-8", newline="\n")
     result = client.get(url).json()
     assert result["status"] == "UNLOCATABLE" and result["blocks"] == []
     assert result["contentRevisionId"] == units[0].content_revision_id
@@ -163,9 +163,9 @@ def test_malformed_metadata_returns_unlocatable_not_server_error(metadata, tmp_p
         source = Path(conn.execute("SELECT file_path FROM documents WHERE id = ?", (document_id,)).fetchone()[0])
     metadata_path = source.parent / "metadata.json"
     if metadata == "null_title":
-        metadata = json.loads(metadata_path.read_text())
+        metadata = json.loads(metadata_path.read_text(encoding="utf-8"))
         metadata["title"] = None
-    metadata_path.write_text(json.dumps(metadata))
+    metadata_path.write_text(json.dumps(metadata), encoding="utf-8", newline="\n")
     response = client.get(f"/api/documents/{document_id}/learning-units/{units[0].id}/reading")
     assert response.status_code == 200
     assert response.json()["status"] == "UNLOCATABLE"
@@ -190,7 +190,7 @@ def test_incomplete_persisted_content_never_silently_dropped(damage, tmp_path):
     with database.get_connection(database.get_default_database_path()) as conn:
         source = Path(conn.execute("SELECT file_path FROM documents WHERE id = ?", (document_id,)).fetchone()[0])
     sidecar = source.parent / ("pages.jsonl" if damage == "missing_page" else "chunks.jsonl")
-    rows = [json.loads(line) for line in sidecar.read_text().splitlines()]
+    rows = [json.loads(line) for line in sidecar.read_text(encoding="utf-8").splitlines()]
     if damage == "extra_tail":
         rows[0]["content"] += "unattributed tail must not be silently dropped"
     elif damage in ("table_separator", "missing_table_atom"):
@@ -205,7 +205,7 @@ def test_incomplete_persisted_content_never_silently_dropped(damage, tmp_path):
                                                    and s["locator"].get("cellOrdinal") == 2)]
     else:
         rows.pop(0)
-    sidecar.write_text("\n".join(json.dumps(row) for row in rows) + "\n")
+    sidecar.write_text("\n".join(json.dumps(row) for row in rows) + "\n", encoding="utf-8", newline="\n")
     result = client.get(f"/api/documents/{document_id}/learning-units/{units[0].id}/reading").json()
     assert result["status"] == "UNLOCATABLE"
     assert result["blocks"] == []

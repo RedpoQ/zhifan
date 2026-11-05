@@ -58,14 +58,14 @@ def _write_migrated_config() -> None:
     """A config whose key lives in the secret store, so reads load it."""
     desktop_config_service.CONFIG_FILE.write_text(
         json.dumps({"llm": {"api_key": "", "base_url": TARGET["base_url"]}}),
-        encoding="utf-8",
+        encoding="utf-8", newline="\n",
     )
 
 
 def _stale_temp_file(age_seconds: float = 0.0) -> Path:
     """A ``write_private_text`` temp file, optionally aged with ``os.utime``."""
     leftover = _secret_path().parent / f".{_secret_path().name}.4242.tmp"
-    leftover.write_text('{"schemaVersion": 1, "partial": ', encoding="utf-8")
+    leftover.write_text('{"schemaVersion": 1, "partial": ', encoding="utf-8", newline="\n")
     if age_seconds:
         past = time.time() - age_seconds
         os.utime(leftover, (past, past))
@@ -199,7 +199,7 @@ def test_temp_cleanup_ignores_unrelated_files() -> None:
     _write_migrated_config()
     secret_store.save_secret(_secret_path(), "sk-live-secret", TARGET)
     unrelated = _secret_path().parent / "notes.tmp"
-    unrelated.write_text("keep me", encoding="utf-8")
+    unrelated.write_text("keep me", encoding="utf-8", newline="\n")
 
     client.get("/api/desktop/config")
     secret_store.save_secret(_secret_path(), "sk-next-secret", TARGET)

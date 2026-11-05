@@ -444,7 +444,7 @@ def _write_tree(root: Path, files: dict[str, str]) -> Path:
     for relative, source in files.items():
         target = root / relative
         target.parent.mkdir(parents=True, exist_ok=True)
-        target.write_text(source, encoding="utf-8")
+        target.write_text(source, encoding="utf-8", newline="\n")
     return root
 
 
@@ -744,7 +744,7 @@ def test_g1_numbering_survives_deleting_unrelated_code(tmp_path: Path) -> None:
     # Removing the helper is unrelated to the boundary: the key stays bare and
     # the one baseline entry still matches.
     (root / "app/storage/one.py").write_text(
-        "from app.services.x import y\n", encoding="utf-8"
+        "from app.services.x import y\n", encoding="utf-8", newline="\n"
     )
 
     assert [violation.key for violation in detect_reverse_dependencies(root)] == [

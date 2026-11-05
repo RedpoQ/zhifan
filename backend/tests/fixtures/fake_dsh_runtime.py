@@ -33,7 +33,7 @@ SESSION = "unset"  # adopted from the session/prompt the adapter sends
 
 def note(message: str) -> None:
     if LOG:
-        with open(LOG, "a", encoding="utf-8") as handle:
+        with open(LOG, "a", encoding="utf-8", newline="\n") as handle:
             handle.write(message + "\n")
 
 
