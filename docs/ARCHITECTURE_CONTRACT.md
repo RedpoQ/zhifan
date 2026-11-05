@@ -86,6 +86,8 @@
   Application 层**不要求 Service 类**：一个模块级公开函数就够（例如
   `app/services/document_reading.py::read_learning_unit`）。不要为单个查询新建类、转发层或中间对象。
 - **services → models 的纯契约**。正例：`app/services/answer_service.py:25` 使用 `app/models/question_delivery.py`。
+- **services → services 的公开函数**。Application 之间可以协作：工具 handler 调用领域服务，只允许调用模块级公开函数；
+  禁止跨模块调用 `_` 前缀私有符号（G7 未实现，靠评审）。正例：Agent 工具目录调用 `document_reading.read_learning_unit`。
 - **storage → storage**。正例：`app/storage/repositories.py` 复用 `app/storage/history.py::require_current_question`。
 - **frontend pages/components → lib → api/desktop-api**。正例：`src/pages/WeaknessPage.tsx` 使用
   `src/lib/review-task-status.ts` 与 `src/lib/use-document.ts`。

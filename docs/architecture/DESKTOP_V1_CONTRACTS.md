@@ -133,7 +133,9 @@ export interface ViewAdapter {
 | `backend/app/services/activity_service.py`、`backend/app/api/activities.py` | W1 | 调用其公开函数 |
 | `backend/app/storage/repositories.py` | W1 协调 | 旧表规则变化须列出全部调用方 |
 | `backend/app/api/router.py`、`main.py` 启动钩子 | W0 | 提交路由注册 patch |
-| `backend/app/api/agent*.py`、`services/agent/**`、`services/llm_*` 扩展、`api/desktop_config.py` | W2 | 只经公开函数 |
+| `backend/app/services/agent/**`、`backend/app/api/agent.py`、`backend/app/models/agent.py`、`backend/app/services/document_query_service.py` | W2 | 只经公开函数 |
+| `backend/app/services/llm_*` 扩展、`backend/app/api/desktop_config.py`、`backend/app/models/desktop_config.py` | W2 | 不改既有 LLMProviderConfig 的 Key/endpoint/model 语义 |
+| `frontend/src/lib/clients/agent.ts`、`frontend/src/lib/agent-runs.ts`、`frontend/src/components/agent/**` | W2 | 不改 api.ts / transport.ts / routes / AppShell |
 | `frontend/src/lib/workspace/**`、`components/workspace-host/**` | W3 | 注册 ViewAdapter / renderer |
 | `frontend/src/lib/api.ts`、`transport.ts`、`api-types.ts`、`desktop-api.ts` | W0 | 领域 client 放独立文件，提交 facade 注册项 |
 | `frontend/src/routes/index.tsx`、`lib/routes.ts`、`components/layout/AppShell.tsx`、`TopNav.tsx`、`Sidebar.tsx` | W0 | 提交挂载点/route manifest 变更请求 |
