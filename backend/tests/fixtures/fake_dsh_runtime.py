@@ -153,7 +153,12 @@ def main(argv: list[str]) -> int:
             continue
         index += 1
     home = os.environ.get("DSH_HOME", "")
-    note(f"launch profile={profile} patches={patches} home={home}")
+    note(f"launch profile={profile} patches={len(patches)} home={home}")
+    # One line per patch with the raw path. A list repr escapes Windows
+    # backslashes (and the home path is never repr-ed), so the launch line
+    # cannot be compared against a real path.
+    for patch in patches:
+        note(f"patch={patch}")
     if not home:
         sys.stderr.write("fake-dsh: DSH_HOME is required\n")
         return 2
