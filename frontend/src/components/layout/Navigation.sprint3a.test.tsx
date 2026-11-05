@@ -3,7 +3,7 @@ import { MemoryRouter, Route, Routes } from 'react-router-dom'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { AppShell } from '@/components/layout/AppShell'
-import { saveCurrentDocumentId } from '@/lib/document-session'
+import { PRIMARY_NAV, SETTINGS_NAV, pageTitleForPath } from '@/lib/routes'
 import { APP_DISPLAY_VERSION } from '@/lib/version'
 import { createAppRoutes } from '@/routes/index'
 
@@ -42,69 +42,57 @@ function renderShell(initialPath = '/') {
   )
 }
 
-describe('Sprint 3A Navigation & Sidebar Convergence Contract', () => {
+describe('Five-item navigation manifest', () => {
+  it('declares the five primary entries and settings as the only navigation owners', () => {
+    expect(PRIMARY_NAV.map((item) => item.label)).toEqual(['概览', '目标', '学习', '笔记', '复习'])
+    expect(PRIMARY_NAV.map((item) => item.to)).toEqual(['/', '/goals', '/learning', '/notes', '/review'])
+    expect(SETTINGS_NAV.label).toBe('设置')
+    expect(SETTINGS_NAV.to).toBe('/settings')
+    // Icon and label come from the same manifest entry.
+    for (const item of PRIMARY_NAV) expect(item.icon).toBeTruthy()
+  })
+
+  it('keeps route titles aligned with the new information architecture', () => {
+    expect(pageTitleForPath('/')).toBe('概览')
+    expect(pageTitleForPath('/goals')).toBe('目标')
+    expect(pageTitleForPath('/learning')).toBe('学习')
+    expect(pageTitleForPath('/notes')).toBe('笔记')
+    expect(pageTitleForPath('/review')).toBe('复习')
+    expect(pageTitleForPath('/upload')).toBe('资料中心')
+    expect(pageTitleForPath('/analysis/doc-1')).toBe('学习地图')
+    expect(pageTitleForPath('/weakness/document/doc-1')).toBe('旧复习队列')
+  })
+
   describe('Desktop expanded: Brand row and toggle composition', () => {
     it('places compact collapse toggle IN the brand row container rather than a separate full row', () => {
       const { container } = renderShell('/')
       const sidebar = container.querySelector('aside.shell-sidebar')
       expect(sidebar).toBeInTheDocument()
 
-      // The brand header container (top row of desktop sidebar)
       const brandRow = sidebar?.firstElementChild as HTMLElement | null
       expect(brandRow).not.toBeNull()
 
-      // Collapse toggle button must reside inside the brand row
       const collapseBtn = within(brandRow!).getByRole('button', { name: '收起侧栏' })
-      expect(collapseBtn).toBeInTheDocument()
       expect(brandRow?.contains(collapseBtn)).toBe(true)
 
-      // Contract check: toggle must not be a standalone element forming a separate full row
       const standaloneToggleRow = sidebar?.querySelector(':scope > button.mx-3.mb-3')
       expect(standaloneToggleRow).toBeNull()
     })
   })
 
   describe('Desktop expanded: Main navigation composition', () => {
-    it('renders ONLY 资料中心 and 学习地图 in main navigation when no document context exists', () => {
+    it('renders exactly the five manifest entries, without document-context or legacy queue links', () => {
       renderShell('/')
       const nav = screen.getByRole('navigation', { name: '主导航' })
       const links = within(nav).getAllByRole('link')
 
-      // Main navigation contains ONLY 资料中心 and 学习地图
-      expect(links).toHaveLength(2)
-      expect(within(nav).getByRole('link', { name: '资料中心' })).toHaveAttribute('href', '/')
-      expect(within(nav).getByRole('link', { name: '学习地图' })).toHaveAttribute('href', '/analysis')
+      expect(links).toHaveLength(5)
+      expect(within(nav).getByRole('link', { name: '概览' })).toHaveAttribute('href', '/')
+      expect(within(nav).getByRole('link', { name: '学习' })).toHaveAttribute('href', '/learning')
 
-      // Document history must NOT be present without document context
-      expect(within(nav).queryByRole('link', { name: '本资料学习历史' })).not.toBeInTheDocument()
-      expect(within(nav).queryByRole('link', { name: '本资料记录' })).not.toBeInTheDocument()
-
-      // Legacy review must NOT be present in first-level sidebar navigation
-      expect(within(nav).queryByRole('link', { name: /复习|薄弱点/ })).not.toBeInTheDocument()
+      // 旧路由与旧复习队列不占用一级导航位置。
       expect(nav.querySelector('a[href^="/weakness"]')).toBeNull()
-
-      // Settings must NOT be inside main nav; it is separated in bottom region
-      expect(within(nav).queryByRole('link', { name: '设置' })).not.toBeInTheDocument()
-    })
-
-    it('renders ONLY 资料中心, 学习地图, and 本资料学习历史 when valid document context exists', () => {
-      saveCurrentDocumentId('doc-synthetic-B')
-      renderShell('/analysis/doc-synthetic-B')
-
-      const nav = screen.getByRole('navigation', { name: '主导航' })
-      const links = within(nav).getAllByRole('link')
-
-      // Main navigation contains EXACTLY 3 links
-      expect(links).toHaveLength(3)
-      expect(within(nav).getByRole('link', { name: '资料中心' })).toHaveAttribute('href', '/')
-      expect(within(nav).getByRole('link', { name: '学习地图' })).toHaveAttribute('href', '/analysis/doc-synthetic-B')
-      expect(within(nav).getByRole('link', { name: '本资料学习历史' })).toHaveAttribute('href', '/history/doc-synthetic-B')
-
-      // Legacy review must NOT be in main navigation
-      expect(within(nav).queryByRole('link', { name: /复习|薄弱点/ })).not.toBeInTheDocument()
-      expect(nav.querySelector('a[href^="/weakness"]')).toBeNull()
-
-      // Settings must NOT be in main nav
+      expect(nav.querySelector('a[href^="/analysis"]')).toBeNull()
       expect(within(nav).queryByRole('link', { name: '设置' })).not.toBeInTheDocument()
     })
   })
@@ -115,14 +103,10 @@ describe('Sprint 3A Navigation & Sidebar Convergence Contract', () => {
       const nav = screen.getByRole('navigation', { name: '主导航' })
       const sidebar = container.querySelector('aside.shell-sidebar') as HTMLElement
 
-      // Settings link exists in sidebar
       const settingsLink = within(sidebar).getByRole('link', { name: '设置' })
       expect(settingsLink).toHaveAttribute('href', '/settings')
-
-      // Settings link must NOT be a child of main navigation
       expect(nav.contains(settingsLink)).toBe(false)
 
-      // Fixed bottom region contains settings and APP_DISPLAY_VERSION
       const bottomRegion = settingsLink.closest('div, footer')
       expect(bottomRegion).not.toBeNull()
       expect(sidebar.textContent).toContain(APP_DISPLAY_VERSION)
@@ -131,135 +115,97 @@ describe('Sprint 3A Navigation & Sidebar Convergence Contract', () => {
 
   describe('Collapsed narrow rail', () => {
     it('provides accessible titled icons, separated expand control, and bottom settings when collapsed', () => {
-      saveCurrentDocumentId('doc-synthetic-B')
-      const { container } = renderShell('/analysis/doc-synthetic-B')
+      const { container } = renderShell('/notes')
 
-      // Collapse the sidebar
-      const collapseBtn = screen.getByRole('button', { name: '收起侧栏' })
-      fireEvent.click(collapseBtn)
-
+      fireEvent.click(screen.getByRole('button', { name: '收起侧栏' }))
       expect(container.querySelector('.app-shell')).toHaveAttribute('data-sidebar', 'collapsed')
 
-      // Expand toggle button is now accessible as 展开侧栏
       const expandBtn = screen.getByRole('button', { name: '展开侧栏' })
-      expect(expandBtn).toBeInTheDocument()
       expect(expandBtn).toHaveAttribute('aria-expanded', 'false')
 
       const nav = screen.getByRole('navigation', { name: '主导航' })
+      for (const item of PRIMARY_NAV) {
+        expect(within(nav).getByRole('link', { name: item.label })).toHaveAttribute('title', item.label)
+      }
 
-      // Main nav items have titles matching their labels
-      expect(within(nav).getByRole('link', { name: '资料中心' })).toHaveAttribute('title', '资料中心')
-      expect(within(nav).getByRole('link', { name: '学习地图' })).toHaveAttribute('title', '学习地图')
-      expect(within(nav).getByRole('link', { name: '本资料学习历史' })).toHaveAttribute('title', '本资料学习历史')
-
-      // Settings is at bottom with accessible title
       const sidebar = container.querySelector('aside.shell-sidebar') as HTMLElement
       const settingsLink = within(sidebar).getByRole('link', { name: '设置' })
       expect(settingsLink).toHaveAttribute('title', '设置')
       expect(nav.contains(settingsLink)).toBe(false)
 
-      // Restore expanded state
       fireEvent.click(expandBtn)
       expect(container.querySelector('.app-shell')).toHaveAttribute('data-sidebar', 'expanded')
     })
   })
 
-  describe('No first-level weakness & Route preservation', () => {
-    it('removes legacy review from sidebar first level in desktop and mobile views', () => {
-      saveCurrentDocumentId('doc-synthetic-B')
-      const { container } = renderShell('/analysis/doc-synthetic-B')
+  describe('Legacy route preservation', () => {
+    it('keeps every legacy entry point registered in createAppRoutes', () => {
+      const routes = createAppRoutes()
+      const shellRoute = routes.find((route) => route.path === '/')
+      const childPaths = shellRoute?.children?.map((child) => child.path) ?? []
 
-      const sidebar = container.querySelector('aside.shell-sidebar') as HTMLElement
-      expect(sidebar.querySelector('a[href^="/weakness"]')).toBeNull()
-      expect(within(sidebar).queryByRole('link', { name: /复习/ })).not.toBeInTheDocument()
-
-      // Also verify mobile drawer
-      const mobileTrigger = screen.getByRole('button', { name: '打开导航' })
-      fireEvent.click(mobileTrigger)
-      const mobileNav = screen.getByRole('navigation', { name: '窄屏主导航' })
-      expect(mobileNav.querySelector('a[href^="/weakness"]')).toBeNull()
-      expect(within(mobileNav).queryByRole('link', { name: /复习/ })).not.toBeInTheDocument()
+      for (const path of [
+        'upload',
+        'analysis/:documentId',
+        'read/:documentId/:unitId',
+        'reading/:documentId/:unitId',
+        'recall/:documentId/:unitId',
+        'history/:documentId',
+        'study/:documentId',
+        'weakness',
+        'weakness/document/:documentId',
+        'weakness/detail/:id',
+      ]) {
+        expect(childPaths).toContain(path)
+      }
     })
 
-    it('preserves underlying weakness and review routes in createAppRoutes for deep links', () => {
-      const routes = createAppRoutes()
-      const shellRoute = routes.find((r) => r.path === '/')
-      const childPaths = shellRoute?.children?.map((c) => c.path) ?? []
+    it('does not put a legacy review system into the first level of either viewport', () => {
+      const { container } = renderShell('/weakness')
+      const sidebar = container.querySelector('aside.shell-sidebar') as HTMLElement
+      expect(sidebar.querySelector('a[href^="/weakness"]')).toBeNull()
 
-      expect(childPaths).toContain('weakness')
-      expect(childPaths).toContain('weakness/document/:documentId')
-      expect(childPaths).toContain('weakness/detail/:id')
+      fireEvent.click(screen.getByRole('button', { name: '打开导航' }))
+      const mobileNav = screen.getByRole('navigation', { name: '窄屏主导航' })
+      expect(mobileNav.querySelector('a[href^="/weakness"]')).toBeNull()
+      // 旧复习队列仍然点亮“复习”分区。
+      expect(within(mobileNav).getByRole('link', { name: '复习' })).toHaveAttribute('aria-current', 'page')
     })
   })
 
   describe('Mobile navigation semantics and focus containment', () => {
-    it('mirrors desktop semantic IA inside native dialog with focus containment and close actions', () => {
-      saveCurrentDocumentId('doc-synthetic-B')
-      renderShell('/analysis/doc-synthetic-B')
+    it('mirrors desktop IA inside the native dialog with focus containment and close actions', () => {
+      renderShell('/notes')
 
       const trigger = screen.getByRole('button', { name: '打开导航' })
       expect(trigger).toHaveAttribute('aria-haspopup', 'dialog')
       expect(trigger).toHaveAttribute('aria-controls', 'navigation-dialog')
 
-      // Open drawer dialog
       fireEvent.click(trigger)
       const dialog = screen.getByRole('dialog', { name: '导航' })
-      expect(dialog).toBeInTheDocument()
-
-      // Close button receives focus
       const closeBtn = within(dialog).getByRole('button', { name: '关闭导航' })
       expect(closeBtn).toHaveFocus()
 
-      // Mobile nav has same IA: exactly 3 main nav links and bottom settings
       const mobileNav = within(dialog).getByRole('navigation', { name: '窄屏主导航' })
-      const navLinks = within(mobileNav).getAllByRole('link')
-      expect(navLinks).toHaveLength(3)
-      expect(within(mobileNav).getByRole('link', { name: '资料中心' })).toHaveAttribute('href', '/')
-      expect(within(mobileNav).getByRole('link', { name: '学习地图' })).toHaveAttribute('href', '/analysis/doc-synthetic-B')
-      expect(within(mobileNav).getByRole('link', { name: '本资料学习历史' })).toHaveAttribute('href', '/history/doc-synthetic-B')
+      expect(within(mobileNav).getAllByRole('link')).toHaveLength(5)
 
-      // Settings exists outside main nav
       const settingsLink = within(dialog).getByRole('link', { name: '设置' })
       expect(settingsLink).toHaveAttribute('href', '/settings')
       expect(mobileNav.contains(settingsLink)).toBe(false)
 
-      // Focus containment: Tab from settings wraps back to close button
       settingsLink.focus()
       fireEvent.keyDown(settingsLink, { key: 'Tab' })
       expect(closeBtn).toHaveFocus()
-
-      // Shift+Tab from close button wraps to settings
       fireEvent.keyDown(closeBtn, { key: 'Tab', shiftKey: true })
       expect(settingsLink).toHaveFocus()
 
-      // Explicit close button click restores focus to trigger
       fireEvent.click(closeBtn)
       expect(dialog).not.toHaveAttribute('open')
       expect(trigger).toHaveFocus()
 
-      // Reopen and test clicking a navigation link closes drawer
       fireEvent.click(trigger)
-      const homeLink = within(dialog).getByRole('link', { name: '资料中心' })
-      fireEvent.click(homeLink)
+      fireEvent.click(within(dialog).getByRole('link', { name: '概览' }))
       expect(dialog).not.toHaveAttribute('open')
-    })
-  })
-
-  describe('Active route indication semantics', () => {
-    it.each([
-      ['/', '资料中心'],
-      ['/analysis/doc-synthetic-B', '学习地图'],
-      ['/read/doc-synthetic-B/unit-01', '学习地图'],
-      ['/recall/doc-synthetic-B/unit-01', '学习地图'],
-      ['/history/doc-synthetic-B', '本资料学习历史'],
-      ['/history/doc-synthetic-B/attempt-01', '本资料学习历史'],
-      ['/settings', '设置'],
-    ])('marks %s as active page for %s', (path, expectedLabel) => {
-      saveCurrentDocumentId('doc-synthetic-B')
-      const { container } = renderShell(path)
-      const activeLink = container.querySelector('a[aria-current="page"]')
-      expect(activeLink).not.toBeNull()
-      expect(activeLink?.textContent).toContain(expectedLabel)
     })
   })
 })

@@ -320,7 +320,7 @@ function StudyWorkbenchContent() {
           请先从资料中心上传资料，或从学习地图选择资料后再进入学习工作台。
         </p>
         <Button asChild className="mt-5 rounded-lg bg-[#0037b0] hover:bg-[#1d4ed8]">
-          <Link to="/">返回资料中心</Link>
+          <Link to="/upload">返回资料中心</Link>
         </Button>
       </div>
     )
@@ -331,7 +331,7 @@ function StudyWorkbenchContent() {
       <div className="rounded-[28px] border border-[var(--error-border)] bg-[var(--error-bg)] p-6 text-center">
         <p className="text-sm text-[var(--error-text)]">{docError ?? '文档不存在'}</p>
         <Button asChild variant="secondary" className="mt-4 rounded-lg">
-          <Link to="/">返回资料中心</Link>
+          <Link to="/upload">返回资料中心</Link>
         </Button>
       </div>
     )
