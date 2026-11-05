@@ -70,6 +70,22 @@ def init_app_state() -> None:
             repaired.created,
             repaired.documents,
         )
+    # Agent services use the durable tables from migration 0004. The runtime
+    # registry stays empty on purpose: a run fails with MODEL_NOT_CONFIGURED
+    # until a real runtime is connected, instead of pretending FakeRuntime is
+    # a provider. Startup is never blocked by this.
+    try:
+        from app.services.agent.wiring import build_services, configure
+        from app.services.agent_store_sqlite import build_store
+
+        services = build_services(store=build_store(db_path), db_path=db_path)
+        configure(services)
+        converged = services.runs.reconcile_after_restart()
+        if converged:
+            logger.info("converged %s interrupted agent run(s)", len(converged))
+    except Exception as exc:  # noqa: BLE001 - startup must not be blocked
+        logger.warning("Agent service initialization failed at startup: %s", exc)
+
     if os.environ.get("ZHIFAN_DESKTOP_MODE") == "1":
         # The legacy-credential migration used to run inside the config read
         # path, so a GET wrote the secret store and config.json. It runs once
