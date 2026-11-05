@@ -143,7 +143,7 @@ try {
   // route content is NOT_RUN here.
   await call('Page.addScriptToEvaluateOnNewDocument', { source: 'window.__TAURI__ = {}' })
   await call('Page.navigate', { url: `${web}/read/${fixtures.docx.documentId}/${fixtures.docx.unitId}` })
-  await until(() => evaluate("document.body?.innerText.includes('知返桌面版')"), 'desktop startup gate')
+  await until(() => evaluate("document.querySelector('[data-testid=desktop-startup-gate]') !== null"), 'desktop startup gate')
   assert.equal(await evaluate("document.body.innerText.includes('返回启动器')"), false)
   console.log('PASS Chromium desktop gate branch (startup gate mounted, no launcher); native Tauri startup / desktop route content NOT_RUN')
   console.log('Native Tauri startup / Windows E2E / real Provider: NOT_RUN')

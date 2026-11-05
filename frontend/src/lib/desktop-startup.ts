@@ -44,10 +44,8 @@ const PREPARING_VIEW: StartupView = {
 }
 
 const SLOW_VIEW: StartupView = {
-  phase: 'initializing',
+  ...PREPARING_VIEW,
   slow: true,
-  title: '仍在准备本地服务',
-  message: '本地服务还在准备中，首次启动或系统繁忙时会久一些，请稍候。你可以查看诊断了解进度。',
 }
 
 const READY_VIEW: StartupView = {

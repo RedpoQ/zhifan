@@ -102,9 +102,30 @@ describe('AppStartupGate', () => {
     renderGate()
 
     expect(await screen.findByText('无法读取本地服务状态')).toBeInTheDocument()
+    // The recovery screen keeps the existing desktop card, retry and diagnostics.
+    expect(screen.getByText('知返桌面版')).toBeInTheDocument()
     expect(screen.queryByTestId('workspace')).not.toBeInTheDocument()
     expect(screen.getByRole('button', { name: '重试' })).toBeInTheDocument()
     expect(screen.getByRole('button', { name: '查看诊断' })).toBeInTheDocument()
+  })
+
+  it('starts with a lightweight full-screen splash, not a card page with diagnostics', async () => {
+    vi.useFakeTimers()
+    getBackendStatus.mockResolvedValue(
+      backendStatus({ running: false, healthy: false, status: 'starting' }),
+    )
+
+    renderGate()
+    await flush()
+
+    expect(screen.getByTestId('desktop-startup-gate')).toBeInTheDocument()
+    expect(screen.getByText('正在打开知返…')).toBeInTheDocument()
+    expect(screen.getByTestId('startup-indicator')).toBeInTheDocument()
+    expect(screen.getByTestId('startup-status')).toHaveAttribute('aria-busy', 'true')
+    expect(screen.queryByText('知返桌面版')).not.toBeInTheDocument()
+    expect(screen.queryByText('高级诊断')).not.toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: '查看诊断' })).not.toBeInTheDocument()
+    expect(screen.queryByTestId('workspace')).not.toBeInTheDocument()
   })
 
   it('reports a classified backend failure from the status contract', async () => {
@@ -169,13 +190,25 @@ describe('AppStartupGate', () => {
     renderGate()
     await flush()
     expect(screen.queryByText('仍在准备本地服务')).not.toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: '查看诊断' })).not.toBeInTheDocument()
 
     await act(async () => {
       await vi.advanceTimersByTimeAsync(SLOW_THRESHOLD_MS)
     })
 
+    // Still the same lightweight splash: one extra line and the diagnostics entry.
+    expect(screen.getByText('正在打开知返…')).toBeInTheDocument()
+    expect(screen.getByTestId('startup-indicator')).toBeInTheDocument()
     expect(screen.getByText('仍在准备本地服务')).toBeInTheDocument()
-    expect(screen.getByRole('button', { name: '正在准备中...' })).toBeDisabled()
+    expect(screen.getByRole('button', { name: '查看诊断' })).toBeInTheDocument()
+    expect(screen.queryByText('高级诊断')).not.toBeInTheDocument()
+    expect(screen.queryByText('知返桌面版')).not.toBeInTheDocument()
+
+    fireEvent.click(screen.getByRole('button', { name: '查看诊断' }))
+
+    expect(screen.getByText('高级诊断')).toBeInTheDocument()
+    expect(screen.getByText('状态：starting')).toBeInTheDocument()
+    expect(screen.queryByTestId('workspace')).not.toBeInTheDocument()
   })
 
   it('fails with a retry action after the startup timeout and does not auto-retry forever', async () => {
