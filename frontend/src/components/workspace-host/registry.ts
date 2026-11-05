@@ -16,6 +16,11 @@ export type TabRendererProps = {
   paneId: string
   tabId: string
   active: boolean
+  /**
+   * 该视图的 ViewAdapter。内容类型注册了 `createAdapter` 时由 PaneView 创建并传入；
+   * 纯展示型 renderer 可以忽略它。
+   */
+  adapter: ViewAdapter | null
 }
 
 export type ViewRegistryEntry = {

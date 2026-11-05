@@ -3,8 +3,13 @@
  *
  * 生命周期契约（W0 `DESKTOP_V1_CONTRACTS.md` §1.6）：tab 关闭或内容变化时，
  * `release()` 必须确定性调用；切回来时用同一 view state 恢复滚动/选区。
- * 这里每个 effect 实例对应一个 adapter，cleanup 同步写回状态并释放，因此
- * 快速切换不会累积订阅（计划 §13.3）。
+ *
+ * 结构：PaneView 只做“分区外壳 + 标签条”，活动标签交给**按 viewKey keyed 的**
+ * `TabContentView`。标签切换等于旧视图卸载、新视图挂载，因此 adapter 的创建/
+ * 恢复/保存/释放全部跟着一次挂载走，不会跨标签复用实例。
+ *
+ * effect 的声明顺序有意义：索引登记 → 恢复+加载（cleanup 保存）→ release
+ * （cleanup 最后执行），保证“先保存、后释放”。
  */
 
 import { useEffect, useState } from 'react'
@@ -12,12 +17,7 @@ import { useEffect, useState } from 'react'
 import { MissingResourceView } from './MissingResourceView'
 import { TabStrip } from './TabStrip'
 import { defaultViewRegistry, type ViewRegistry } from './registry'
-import {
-  contentKindLabel,
-  contentRefIdentity,
-  isUnresolvedContent,
-  type TabContent,
-} from '@/lib/workspace/content-ref'
+import { contentKindLabel, isUnresolvedContent } from '@/lib/workspace/content-ref'
 import type { Tab } from '@/lib/workspace/layout'
 import {
   useWorkspaceState,
@@ -25,56 +25,31 @@ import {
   workspaceStore,
   type WorkspaceStore,
 } from '@/lib/workspace/workspace-store'
+import {
+  workspaceAdapterIndex,
+  type AdapterIndex,
+  type ViewAdapter,
+} from '@/lib/workspace/view-adapter'
 
 export interface PaneViewProps {
   paneId: string
   store?: WorkspaceStore
   registry?: ViewRegistry
   focused?: boolean
+  adapterIndex?: AdapterIndex
 }
-
-type TabFailure = { key: string; message: string }
 
 export function PaneView({
   paneId,
   store = workspaceStore,
   registry = defaultViewRegistry,
   focused = false,
+  adapterIndex = workspaceAdapterIndex,
 }: PaneViewProps) {
   const state = useWorkspaceState(store)
   const pane = state.layout.panes[paneId] ?? null
   const activeTab = pane?.tabs.find((tab) => tab.tabId === pane.activeTabId) ?? null
-  const failure = useTabView({ store, registry, paneId, tab: activeTab })
-
-  function body(tab: Tab | null) {
-    if (!tab) {
-      return (
-        <div className="flex h-full items-center justify-center px-4 py-10 text-center">
-          <p className="text-sm leading-6 text-[var(--secondary)]">
-            空分区。拖入标签，或从导航打开内容。
-          </p>
-        </div>
-      )
-    }
-
-    if (isUnresolvedContent(tab.content)) {
-      return (
-        <MissingResourceView
-          reason="unresolved-ref"
-          detail={`${tab.content.reason}${tab.content.rawKind ? ` · ${tab.content.rawKind}` : ''}`}
-        />
-      )
-    }
-
-    const entry = registry.get(tab.content.kind)
-    if (!entry) {
-      return <MissingResourceView reason="renderer-unregistered" detail={contentKindLabel(tab.content.kind)} />
-    }
-    if (failure) return <MissingResourceView reason="load-failed" detail={failure.message} />
-
-    const Renderer = entry.renderer
-    return <Renderer content={tab.content} paneId={paneId} tabId={tab.tabId} active />
-  }
+  const viewKey = activeTab ? viewStateKey(paneId, activeTab.tabId) : null
 
   return (
     <section
@@ -104,61 +79,98 @@ export function PaneView({
           store.moveTab(tabId, paneId)
         }}
       >
-        {body(activeTab)}
+        {activeTab && viewKey ? (
+          <TabContentView
+            key={viewKey}
+            viewKey={viewKey}
+            paneId={paneId}
+            tab={activeTab}
+            store={store}
+            registry={registry}
+            adapterIndex={adapterIndex}
+          />
+        ) : (
+          <div className="flex h-full items-center justify-center px-4 py-10 text-center">
+            <p className="text-sm leading-6 text-[var(--secondary)]">
+              空分区。拖入标签，或从导航打开内容。
+            </p>
+          </div>
+        )}
       </div>
     </section>
   )
 }
 
-type UseTabViewArgs = {
+type TabContentViewProps = {
+  viewKey: string
+  paneId: string
+  tab: Tab
   store: WorkspaceStore
   registry: ViewRegistry
-  paneId: string
-  tab: Tab | null
+  adapterIndex: AdapterIndex
 }
 
-/**
- * 创建/恢复/释放 adapter。失败用“key 快照”表达（与 `useDocument` 同一惯例），
- * 不在 effect 里同步写 state。
- */
-function useTabView({ store, registry, paneId, tab }: UseTabViewArgs): TabFailure | null {
-  const [failure, setFailure] = useState<TabFailure | null>(null)
+function TabContentView({ viewKey, paneId, tab, store, registry, adapterIndex }: TabContentViewProps) {
+  const content = tab.content
+  const entry = isUnresolvedContent(content) ? null : registry.get(content.kind)
+  const [adapter] = useState<ViewAdapter | null>(() =>
+    entry?.createAdapter ? entry.createAdapter({ paneId, tabId: tab.tabId }) : null,
+  )
+  const [failure, setFailure] = useState<string | null>(null)
 
-  const content: TabContent | null = tab?.content ?? null
-  const tabId = tab?.tabId ?? null
-  const key = content && tabId ? `${tabId}|${contentRefIdentity(content)}` : null
-  const entry = content && !isUnresolvedContent(content) ? registry.get(content.kind) : null
-  const rendererKey = entry?.rendererKey ?? null
-  const createAdapter = entry?.createAdapter ?? null
-
+  // 1. 让宿主能按 viewKey 找到当前 adapter（ContextEnvelope 的目标来源）。
   useEffect(() => {
-    if (!content || !tabId || !key || !rendererKey || !createAdapter) return
-    if (isUnresolvedContent(content)) return
+    if (!adapter) return
+    adapterIndex.set(viewKey, adapter)
+    return () => {
+      adapterIndex.delete(viewKey)
+    }
+  }, [adapter, adapterIndex, viewKey])
 
-    const viewKey = viewStateKey(paneId, tabId)
-    const adapter = createAdapter({ paneId, tabId })
+  // 2. 恢复视图状态 → 加载内容；卸载时把状态写回（只限标签仍存在）。
+  useEffect(() => {
+    if (!adapter || isUnresolvedContent(content)) return
+
     const saved = store.getViewState(viewKey)
     if (saved !== undefined) adapter.restoreState(saved)
 
     let cancelled = false
     void adapter.load(content).catch((reason: unknown) => {
       if (cancelled) return
-      setFailure({
-        key,
-        message: reason instanceof Error && reason.message ? reason.message : '内容加载失败',
-      })
+      setFailure(reason instanceof Error && reason.message ? reason.message : '内容加载失败')
     })
 
     return () => {
       cancelled = true
-      // 只为“仍然存在的标签”写回视图状态：关闭标签时 store 已删除该 key，
-      // 从 cleanup 写回会把它重新插回来（泄漏）。
       const pane = store.getSnapshot().layout.panes[paneId]
-      const stillOpen = pane?.tabs.some((candidate) => candidate.tabId === tabId) ?? false
+      const stillOpen = pane?.tabs.some((candidate) => candidate.tabId === tab.tabId) ?? false
       if (stillOpen) store.setViewState(viewKey, adapter.serializeState())
+    }
+  }, [adapter, content, paneId, store, tab.tabId, viewKey])
+
+  // 3. 释放放在最后声明：cleanup 顺序与声明一致，先保存再释放。
+  useEffect(() => {
+    if (!adapter) return
+    return () => {
       adapter.release()
     }
-  }, [content, createAdapter, key, paneId, rendererKey, store, tabId])
+  }, [adapter])
 
-  return failure && failure.key === key ? failure : null
+  if (isUnresolvedContent(content)) {
+    return (
+      <MissingResourceView
+        reason="unresolved-ref"
+        detail={`${content.reason}${content.rawKind ? ` · ${content.rawKind}` : ''}`}
+      />
+    )
+  }
+
+  if (!entry) {
+    return <MissingResourceView reason="renderer-unregistered" detail={contentKindLabel(content.kind)} />
+  }
+
+  if (failure) return <MissingResourceView reason="load-failed" detail={failure} />
+
+  const Renderer = entry.renderer
+  return <Renderer content={content} paneId={paneId} tabId={tab.tabId} active adapter={adapter} />
 }
