@@ -28,7 +28,12 @@ def ensure_storage_dirs(data_dir: Path | None = None) -> Path:
     return storage_root
 
 
-def _infer_data_dir_from_db_path(db_path: Path) -> Path:
+def infer_data_dir_from_db_path(db_path: Path) -> Path:
+    """The data root that owns ``db_path`` (``<root>/index/zhifan.sqlite3``).
+
+    Public because backup/restore has to copy the sibling file resources from the
+    same root; it is a path rule, not a second source of truth for the layout.
+    """
     if db_path.parent.name == "index":
         return db_path.parent.parent
     return db_path.parent
@@ -444,7 +449,7 @@ def _apply_schema_migrations(connection: sqlite3.Connection) -> None:
 
 def init_database(db_path: Path | None = None) -> Path:
     target_path = Path(db_path) if db_path is not None else get_default_database_path()
-    ensure_storage_dirs(_infer_data_dir_from_db_path(target_path))
+    ensure_storage_dirs(infer_data_dir_from_db_path(target_path))
     target_path.parent.mkdir(parents=True, exist_ok=True)
 
     schema_sql = _get_schema_path().read_text(encoding="utf-8")
