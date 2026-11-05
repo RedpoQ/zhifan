@@ -1,8 +1,9 @@
+import { LocalServiceDiagnostics } from '@/components/settings/LocalServiceDiagnostics'
 import { DesktopSettingsCard } from '@/components/settings/DesktopSettingsCard'
 import { APP_DISPLAY_VERSION } from '@/lib/version'
 
 const CURRENT_CAPABILITIES = [
-  '单个文本型 PDF 上传与解析',
+  '单篇资料 PDF / DOCX / Markdown / PPTX 文本提取',
   '学习单元展示与来源信息查看',
   '检查题作答与基础反馈',
   '未掌握点写入与复习入口查看',
@@ -20,6 +21,8 @@ export function SettingsPage() {
       </section>
 
       <DesktopSettingsCard />
+
+      <LocalServiceDiagnostics />
 
       <section className="grid gap-4 lg:grid-cols-3">
         <article className="rounded-[28px] border border-[var(--border)] bg-white px-5 py-5 shadow-[0_14px_32px_rgba(17,24,39,0.04)]">
