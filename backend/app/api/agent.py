@@ -32,7 +32,11 @@ from app.services.agent.run_events import (
 )
 from app.services.agent.run_service import AgentError, RunService
 from app.services.agent.runtime_adapter import RuntimeUnavailable
-from app.services.agent.usage_service import ProfileNotConfigured
+from app.services.agent.usage_service import (
+    DEFAULT_CALL_PAGE,
+    MAX_CALL_PAGE,
+    ProfileNotConfigured,
+)
 from app.services.agent.wiring import AgentServices, AgentUnavailable, get_services
 
 router = APIRouter(tags=["agent"])
@@ -43,6 +47,9 @@ _ERROR_STATUS: dict[str, int] = {
     "REVISION_CONFLICT": 409,
     "STALE_CONTEXT": 409,
     "AUTHORIZATION_REQUIRED": 403,
+    # A credential was sent and refused (gateway 401/403). Distinct from
+    # MODEL_NOT_CONFIGURED (nothing configured) and PROVIDER_UNAVAILABLE (down).
+    "AUTH_INVALID": 401,
     "MODEL_NOT_CONFIGURED": 503,
     "PROVIDER_UNAVAILABLE": 502,
     "MODEL_CAPABILITY_UNSUPPORTED": 400,
@@ -61,6 +68,28 @@ def _http_error(exc: AgentError) -> HTTPException:
     body: dict[str, object] = {"code": code, "message": str(exc)}
     body.update(getattr(exc, "detail", {}) or {})
     return HTTPException(status_code=_ERROR_STATUS.get(code, 500), detail=body)
+
+
+def _terminal_payload(services: AgentServices, record) -> dict[str, object] | None:
+    """Payload of the run's terminal event, if it has one.
+
+    The run row stores the domain code; the HTTP status and provider code live in
+    the terminal event (no schema change needed), so they are read back here.
+    """
+
+    if record.last_seq <= 0:
+        return None
+    events = services.store.list_events(
+        record.id, after_seq=record.last_seq - 1, limit=1
+    )
+    if not events:
+        return None
+    payload = getattr(events[0], "payload", None)
+    return dict(payload) if isinstance(payload, dict) else None
+
+
+def _run_response(services: AgentServices, record) -> "RunResponse":
+    return RunResponse.of(record, _terminal_payload(services, record))
 
 
 def _services() -> AgentServices:
@@ -99,12 +128,20 @@ class RunResponse(BaseModel):
     finishReason: str | None = None
     errorCode: str | None = None
     errorMessage: str | None = None
+    # Provider-level diagnostics from the terminal event, so the UI can say
+    # "网关 401" without reading the whole event stream. Null when the run did
+    # not fail at the provider.
+    httpStatus: int | None = None
+    providerCode: str | None = None
     lastSeq: int
     createdAt: str
     updatedAt: str
 
     @classmethod
-    def of(cls, record) -> "RunResponse":
+    def of(cls, record, terminal_payload: dict | None = None) -> "RunResponse":
+        payload = terminal_payload or {}
+        http_status = payload.get("httpStatus")
+        provider_code = payload.get("providerCode")
         return cls(
             runId=record.id,
             conversationId=record.conversation_id,
@@ -113,6 +150,8 @@ class RunResponse(BaseModel):
             finishReason=record.finish_reason,
             errorCode=record.error_code,
             errorMessage=record.error_message,
+            httpStatus=http_status if isinstance(http_status, int) else None,
+            providerCode=provider_code if isinstance(provider_code, str) else None,
             lastSeq=record.last_seq,
             createdAt=record.created_at.isoformat(),
             updatedAt=record.updated_at.isoformat(),
@@ -168,6 +207,9 @@ class ToolListResponse(BaseModel):
 
 class UsageResponse(BaseModel):
     summary: dict[str, object]
+    calls: list[dict[str, object]]
+    nextCursor: str | None = None
+    hasMore: bool = False
 
 
 # ---------------------------------------------------------------------------
@@ -230,14 +272,14 @@ def create_run(request: RunCreateRequest, response: Response) -> RunResponse:
         conversation=(),
     )
     response.headers["Location"] = f"/api/agent/runs/{record.id}"
-    return RunResponse.of(record)
+    return _run_response(services, record)
 
 
 @router.get("/agent/runs/{run_id}", response_model=RunResponse)
 def get_run(run_id: str) -> RunResponse:
     services = _services()
     try:
-        return RunResponse.of(services.runs.get_run(run_id))
+        return _run_response(services, services.runs.get_run(run_id))
     except AgentError as exc:
         raise _http_error(exc) from exc
 
@@ -267,7 +309,7 @@ def cancel_run(run_id: str, request: CancelRequest | None = None) -> RunResponse
     services = _services()
     reason = (request.reason if request else "user") or "user"
     try:
-        return RunResponse.of(services.runs.cancel(run_id, reason=reason))
+        return _run_response(services, services.runs.cancel(run_id, reason=reason))
     except AgentError as exc:
         raise _http_error(exc) from exc
 
@@ -335,6 +377,14 @@ def dispatch_action(request: DispatchRequest) -> DispatchResponse:
     )
 
 
+@router.get("/agent/profiles")
+def list_profiles() -> dict[str, object]:
+    """Configured provider profiles, without any credential material."""
+
+    services = _services()
+    return {"profiles": services.profiles.public_views()}
+
+
 @router.get("/agent/tools", response_model=ToolListResponse)
 def list_tools() -> ToolListResponse:
     services = _services()
@@ -342,13 +392,23 @@ def list_tools() -> ToolListResponse:
 
 
 @router.get("/agent/runs/{run_id}/usage", response_model=UsageResponse)
-def get_usage(run_id: str) -> UsageResponse:
+def get_usage(
+    run_id: str,
+    cursor: str | None = Query(default=None),
+    limit: int = Query(default=DEFAULT_CALL_PAGE, ge=1, le=MAX_CALL_PAGE),
+) -> UsageResponse:
     services = _services()
     try:
         services.runs.get_run(run_id)
     except AgentError as exc:
         raise _http_error(exc) from exc
-    return UsageResponse(summary=services.usage.summary(run_id))
+    page = services.usage.page(run_id, cursor=cursor, limit=limit)
+    return UsageResponse(
+        summary=services.usage.summary(run_id),
+        calls=list(page.to_wire()["calls"]),
+        nextCursor=page.next_cursor,
+        hasMore=page.has_more,
+    )
 
 
 @router.get("/conversations/{conversation_id}/messages", response_model=MessagePageResponse)

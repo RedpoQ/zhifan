@@ -302,7 +302,7 @@ function QueueMessage({
       {!children ? (
         <div className="mt-5 flex justify-center">
           <Button asChild variant="secondary">
-            <Link to="/">返回资料中心</Link>
+            <Link to="/upload">返回资料中心</Link>
           </Button>
         </div>
       ) : null}

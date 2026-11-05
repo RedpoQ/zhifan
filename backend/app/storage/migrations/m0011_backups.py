@@ -1,4 +1,10 @@
-"""0010: the backup ledger.
+"""0011: the backup ledger.
+
+Numbering: 0010 belongs to W4's `0010_note_links`. A version number, once
+allocated, is never reused; this step was renumbered from 0010 to 0011 before
+integration, so an installation that only has 0009 applies 0010 and then 0011 in
+that order on the next start (the runner applies every registered version that
+is missing from the ledger, in version order).
 
 Contract: `docs/ARCHITECTURE_CONTRACT.md` §6 — a cross-resource write is
 "staging → atomic rename → commit the database row, cleaning the published
@@ -48,4 +54,4 @@ def apply(connection: sqlite3.Connection) -> None:
         connection.execute(statement)
 
 
-MIGRATION = Migration(version="0010_backups", name="backups", apply=apply)
+MIGRATION = Migration(version="0011_backups", name="backups", apply=apply)

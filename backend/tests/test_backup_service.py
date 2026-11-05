@@ -82,7 +82,7 @@ def _ledger_ids(db_path: Path) -> list[str]:
 # ---------------------------------------------------------------------------
 
 
-def test_migration_0010_registers_and_is_repeatable(install: tuple[Path, Path]) -> None:
+def test_migration_0011_registers_and_is_repeatable(install: tuple[Path, Path]) -> None:
     db_path, _data_root = install
     versions = [
         row[0]
@@ -92,7 +92,9 @@ def test_migration_0010_registers_and_is_repeatable(install: tuple[Path, Path]) 
     ]
 
     assert versions == list(migrations.baseline_and_steps())
-    assert "0010_backups" in versions
+    assert "0011_backups" in versions
+    # 0010 belongs to W4's note links; the backup ledger follows it.
+    assert versions.index("0010_note_links") < versions.index("0011_backups")
     assert "backups" in migrations.created_tables()
 
     database.init_database(db_path)
@@ -473,3 +475,48 @@ def test_restore_works_on_a_fresh_install(tmp_path: Path) -> None:
     assert restored["documents"] == 1
     assert _document_ids(db_path) == ["doc_1"]
     assert (data_root / "documents" / "doc_1" / "source.pdf").read_bytes() == b"portable"
+
+
+def test_an_installation_stamped_at_0009_gains_note_links_then_the_backup_ledger(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Renumbering consequence: a version number is never reused, and a missing
+    higher step is applied later, in version order, on the next start."""
+    db_path = tmp_path / "data" / "index" / "zhifan.sqlite3"
+    real_registered = migrations.registered
+    through_0009 = tuple(
+        migration for migration in real_registered()
+        if migration.version <= "0009_review_feedback"
+    )
+    monkeypatch.setattr(migrations, "registered", lambda: through_0009)
+    database.init_database(db_path)
+
+    def _ledger() -> list[str]:
+        with database.get_connection(db_path) as conn:
+            return [
+                row[0]
+                for row in conn.execute("SELECT version FROM schema_migrations ORDER BY version")
+            ]
+
+    def _tables() -> set[str]:
+        with database.get_connection(db_path) as conn:
+            return {
+                row[0]
+                for row in conn.execute("SELECT name FROM sqlite_master WHERE type = 'table'")
+            }
+
+    assert _ledger()[-1] == "0009_review_feedback"
+    assert "backups" not in _tables() and "note_links" not in _tables()
+
+    # The next start sees the full registry: 0010 and 0011 are both pending.
+    monkeypatch.setattr(migrations, "registered", real_registered)
+    database.init_database(db_path)
+
+    assert _ledger() == list(migrations.baseline_and_steps())
+    assert {"note_links", "backups"} <= _tables()
+    with database.get_connection(db_path) as conn:
+        assert conn.execute("PRAGMA foreign_key_check").fetchall() == []
+
+    # And the backup service works on that upgraded installation.
+    summary = create_backup(db_path=db_path)
+    assert summary["snapshotId"].startswith("backup_")

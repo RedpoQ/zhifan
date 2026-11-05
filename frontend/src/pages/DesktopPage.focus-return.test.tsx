@@ -10,7 +10,10 @@ vi.mock('@/components/desktop/AppStartupGate', () => ({
   AppStartupGate: ({ children }: { children: ReactNode }) => <>{children}</>,
 }))
 vi.mock('@/pages/StudyWorkbenchPage', () => ({ StudyWorkbenchPage: () => <h1>工作台</h1> }))
-vi.mock('@/pages/UploadPage', () => ({ UploadPage: () => <h1>资料中心页</h1> }))
+vi.mock('@/pages/OverviewPage', () => ({ OverviewPage: () => <h1>概览页</h1> }))
+vi.mock('@/pages/NotesPage', () => ({ NotesPage: () => <h1>笔记页</h1> }))
+vi.mock('@/pages/ReviewPage', () => ({ ReviewPage: () => <h1>复习页</h1> }))
+vi.mock('@/pages/GoalsPage', () => ({ GoalsPage: () => <h1>目标页</h1> }))
 vi.mock('@/pages/AnalysisPage', () => ({ AnalysisPage: () => <h1>学习地图页</h1> }))
 vi.mock('@/pages/SettingsPage', () => ({ SettingsPage: () => <h1>设置页</h1> }))
 vi.mock('@/lib/version', () => ({ APP_DISPLAY_VERSION: 'v-test' }))
@@ -66,7 +69,7 @@ describe('DesktopPage deep-link app mode and focus return (F-01)', () => {
     const shell = shellOf(container)!
     expect(shell).toBeTruthy()
 
-    await navigateViaDrawer('资料中心')
+    await navigateViaDrawer('概览')
 
     expect(screen.getByTestId('path')).toHaveTextContent(/^\/$/)
     expect(shell.isConnected).toBe(true)
@@ -75,7 +78,7 @@ describe('DesktopPage deep-link app mode and focus return (F-01)', () => {
 
   it('leaves focus on a connected, meaningful element after deep link /study/:id -> /', async () => {
     const { container } = renderDesktop('/study/doc-1')
-    await navigateViaDrawer('资料中心')
+    await navigateViaDrawer('概览')
     await waitFor(() => expect(shellOf(container)).toBeTruthy())
 
     const active = document.activeElement as HTMLElement
@@ -89,8 +92,8 @@ describe('DesktopPage deep-link app mode and focus return (F-01)', () => {
   it('keeps AppShell mounted for deep link /study/:id -> /analysis/:id (control)', async () => {
     const { container } = renderDesktop('/study/doc-1')
     const shell = shellOf(container)!
-    await navigateViaDrawer('学习地图')
-    expect(screen.getByTestId('path')).toHaveTextContent('/analysis/doc-1')
+    await navigateViaDrawer('学习')
+    expect(screen.getByTestId('path')).toHaveTextContent('/learning')
     expect(shellOf(container)).toBe(shell)
     expect(document.activeElement).toBe(screen.getByRole('button', { name: '打开导航' }))
   })
@@ -102,7 +105,7 @@ describe('DesktopPage deep-link app mode and focus return (F-01)', () => {
     fireEvent.click(desktopSettingsLink())
     await settle()
     expect(screen.getByTestId('path')).toHaveTextContent('/settings')
-    fireEvent.click(within(screen.getByRole('navigation', { name: '主导航' })).getByRole('link', { name: '资料中心' }))
+    fireEvent.click(within(screen.getByRole('navigation', { name: '主导航' })).getByRole('link', { name: '概览' }))
     await settle()
     expect(screen.getByTestId('path')).toHaveTextContent(/^\/$/)
     expect(shellOf(container)).toBe(shell)
@@ -114,7 +117,7 @@ describe('DesktopPage deep-link app mode and focus return (F-01)', () => {
     renderDesktop('/analysis/doc-1')
     fireEvent.click(screen.getByRole('button', { name: '打开导航' }))
     const dialog = screen.getByRole('dialog', { name: '导航' })
-    const link = within(dialog).getByRole('link', { name: '本资料学习历史' })
+    const link = within(dialog).getByRole('link', { name: '复习' })
     document.addEventListener('click', (event) => event.preventDefault(), { once: true })
     fireEvent.click(link, { ctrlKey: true })
     expect(dialog).toHaveAttribute('open')

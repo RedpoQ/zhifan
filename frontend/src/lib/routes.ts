@@ -1,11 +1,29 @@
 /**
- * Shape of the app's routes, in one place.
+ * Shape of the app's routes and navigation, in one place.
  *
- * Route *registration* still lives in `src/routes/index.tsx`; this module only
+ * Route *registration* still lives in `src/routes/index.tsx`; this module
  * describes how existing paths are read: which ones carry the current document,
- * what each one is called, and which navigation entry they activate. Adding a
- * route should not require hunting for prefixes in components.
+ * what each one is called, which navigation entry they activate, and what the
+ * five primary navigation entries are (label + path + icon from one manifest).
+ *
+ * 五导航（概览／目标／学习／笔记／复习）与设置都由 {@link PRIMARY_NAV} /
+ * {@link SETTINGS_NAV} 提供，Sidebar、MobileNavigation、TopNav 都从这里读，
+ * 不在组件里各写一份名称或路径。
+ *
+ * 旧路由（`/analysis`、`/read`、`/reading`、`/recall`、`/history`、`/study`、
+ * `/weakness`、`/upload`）继续可达；它们的激活归属写在对应导航项的
+ * `legacyPrefixes` 里，所以“学习”“复习”两个分区仍然覆盖旧页面。
  */
+
+import {
+  BookOpenCheck,
+  LayoutDashboard,
+  NotebookPen,
+  RotateCcw,
+  Settings,
+  Target,
+  type LucideIcon,
+} from 'lucide-react'
 
 /**
  * Paths whose first segment after the prefix is the current document id.
@@ -15,6 +33,7 @@ export const DOCUMENT_ID_ROUTE_PREFIXES = [
   '/analysis/',
   '/study/',
   '/read/',
+  '/reading/',
   '/recall/',
   '/history/',
   '/weakness/document/',
@@ -23,14 +42,77 @@ export const DOCUMENT_ID_ROUTE_PREFIXES = [
 /** Carries the document id in router state instead of the path. */
 export const WEAKNESS_DETAIL_ROUTE = '/weakness/detail/'
 
-/** Route segments that the navigation treats as "learning map". */
-const LEARNING_MAP_SEGMENTS = ['analysis', 'read', 'recall'] as const
+/** 概览页（F0）。旧首页 `/` 曾直接是资料中心，现在资料中心在 `/upload`。 */
+export const OVERVIEW_PATH = '/'
+/** 中央工作区：常驻在应用壳里，只有这个路径显示它。 */
+export const WORKSPACE_PATH = '/learning'
+/** 资料中心／资料导入入口（旧链接 `/upload` 继续可用）。 */
+export const UPLOAD_PATH = '/upload'
 
-const LEARNING_MAP_PATTERN = new RegExp(`^/(${LEARNING_MAP_SEGMENTS.join('|')})(/|$)`)
+export type PrimaryNavId = 'overview' | 'goals' | 'learning' | 'notes' | 'review'
+export type NavId = PrimaryNavId | 'settings'
+
+export type NavItem = {
+  id: NavId
+  label: string
+  /** 规范化后的目标路径（不含资料上下文，上下文由页面自己解析）。 */
+  to: string
+  icon: LucideIcon
+  /**
+   * 同一分区的旧路由前缀：进入这些路径时该导航仍算当前分区。
+   * `to` 本身始终参与匹配，不需要重复写在这里。
+   */
+  legacyPrefixes?: readonly string[]
+}
+
+/** 五个一级导航，顺序即显示顺序。 */
+export const PRIMARY_NAV: readonly NavItem[] = [
+  { id: 'overview', label: '概览', to: OVERVIEW_PATH, icon: LayoutDashboard },
+  { id: 'goals', label: '目标', to: '/goals', icon: Target },
+  {
+    id: 'learning',
+    label: '学习',
+    to: WORKSPACE_PATH,
+    icon: BookOpenCheck,
+    legacyPrefixes: ['/upload', '/analysis', '/read', '/reading', '/recall', '/study', '/history'],
+  },
+  { id: 'notes', label: '笔记', to: '/notes', icon: NotebookPen },
+  { id: 'review', label: '复习', to: '/review', icon: RotateCcw, legacyPrefixes: ['/weakness'] },
+]
+
+/** 设置是全局低频入口，固定在侧栏底部，不属于五个一级导航。 */
+export const SETTINGS_NAV: NavItem = { id: 'settings', label: '设置', to: '/settings', icon: Settings }
+
+function matchesPrefix(pathname: string, prefix: string): boolean {
+  if (prefix === '/') return pathname === '/'
+  return pathname === prefix || pathname.startsWith(`${prefix}/`)
+}
+
+/** 当前路径是否属于该导航项（含旧路由）。 */
+export function isNavItemActive(item: NavItem, pathname: string): boolean {
+  if (matchesPrefix(pathname, item.to)) return true
+  return (item.legacyPrefixes ?? []).some((prefix) => matchesPrefix(pathname, prefix))
+}
+
+/** 当前路径是否渲染中央工作区（只有 `/learning` 精确匹配）。 */
+export function isWorkspacePath(pathname: string): boolean {
+  return pathname === WORKSPACE_PATH
+}
+
+/** 概览是 `/`；标题与侧栏激活都以它为准，而不是“路径为空”。 */
+export function isOverviewPath(pathname: string): boolean {
+  return pathname === OVERVIEW_PATH
+}
 
 /** Prefix → page title, first match wins. */
 export const ROUTE_TITLES = [
+  { prefix: '/goals', title: '目标' },
+  { prefix: '/learning', title: '学习' },
+  { prefix: '/upload', title: '资料中心' },
+  { prefix: '/notes', title: '笔记' },
+  { prefix: '/review', title: '复习' },
   { prefix: '/analysis', title: '学习地图' },
+  { prefix: '/reading', title: '阅读' },
   { prefix: '/read/', title: '阅读' },
   { prefix: '/recall/', title: '主动回忆' },
   { prefix: '/history/', title: '本资料学习历史' },
@@ -39,7 +121,7 @@ export const ROUTE_TITLES = [
 ] as const
 
 export function isHomePath(pathname: string): boolean {
-  return pathname === '/'
+  return pathname === OVERVIEW_PATH
 }
 
 /** The study workbench renders its own header, so the top bar is hidden there. */
@@ -48,14 +130,18 @@ export function hidesTopNav(pathname: string): boolean {
 }
 
 export function pageTitleForPath(pathname: string): string {
-  if (isHomePath(pathname)) return '资料中心'
+  if (isOverviewPath(pathname)) return '概览'
   for (const route of ROUTE_TITLES) {
     if (pathname.startsWith(route.prefix)) return route.title
   }
   return '知返'
 }
 
-/** "学习地图" stays active on the analysis, reading and recall routes. */
+/** 旧路由 `/analysis`、`/read`、`/recall` 仍然属于学习地图分区。 */
+const LEARNING_MAP_SEGMENTS = ['analysis', 'read', 'recall'] as const
+
+const LEARNING_MAP_PATTERN = new RegExp(`^/(${LEARNING_MAP_SEGMENTS.join('|')})(/|$)`)
+
 export function isLearningMapPath(pathname: string): boolean {
   return LEARNING_MAP_PATTERN.test(pathname)
 }

@@ -23,7 +23,7 @@ from __future__ import annotations
 import logging
 from dataclasses import dataclass
 from datetime import UTC, datetime
-from typing import Callable, Mapping, Sequence
+from typing import Callable, Mapping, Protocol, Sequence
 from uuid import uuid4
 
 from app.services.agent.agent_store import AgentStore, RunRecord
@@ -80,6 +80,26 @@ class InvalidTransition(AgentError):
     code = "STALE_CONTEXT"
 
 
+class UsageRecorder(Protocol):
+    """Accounting hook called once per settled run.
+
+    Declared here (not imported from ``usage_service``) because that module
+    imports ``AgentError`` from this one; a concrete implementation is injected
+    by the composition root.
+    """
+
+    def record_from_run(
+        self,
+        *,
+        run_id: str,
+        config: RuntimeConfigSnapshot | None,
+        events: Sequence[object],
+        started_at: datetime | None,
+        ended_at: datetime | None,
+        status: str,
+    ) -> object: ...
+
+
 # ---------------------------------------------------------------------------
 # Limits
 # ---------------------------------------------------------------------------
@@ -106,11 +126,13 @@ class RunService:
         clock: Callable[[], datetime] | None = None,
         id_factory: Callable[[], str] | None = None,
         limits: RunLimits | None = None,
+        usage_recorder: UsageRecorder | None = None,
     ) -> None:
         self._store = store
         self._clock = clock or (lambda: datetime.now(UTC))
         self._new_id = id_factory or (lambda: f"run_{uuid4().hex}")
         self._limits = limits or RunLimits()
+        self._usage = usage_recorder
         self._writer = RunEventWriter(store, clock=self._clock)
         # Process-local: a restart loses handles, which is exactly why the
         # reconcile step exists.
@@ -222,8 +244,14 @@ class RunService:
                 run_id,
                 RunState.FAILED,
                 finish_reason=FinishReason.ERROR,
-                error_code="PROVIDER_UNAVAILABLE",
+                # The adapter classifies (unknown model / rejected credential /
+                # unreachable provider); only fall back when it did not.
+                error_code=getattr(exc, "code", None) or "PROVIDER_UNAVAILABLE",
                 error_message=str(exc),
+                payload={
+                    "httpStatus": getattr(exc, "http_status", None),
+                    "providerCode": getattr(exc, "provider_code", None),
+                },
             )
             return self.get_run(run_id)
         self._handles[run_id] = handle
@@ -368,6 +396,7 @@ class RunService:
     ) -> RunRecord:
         if state not in TERMINAL_RUN_STATES:
             raise InvalidTransition(f"{state} is not a terminal state")
+        snapshot = self._snapshots.get(run_id)
         # Buffered text must land while the run is still non-terminal; after the
         # commit the store refuses new events, by design.
         try:
@@ -397,7 +426,28 @@ class RunService:
         except Exception:  # noqa: BLE001 - the state is already the commit point
             logger.warning("failed to append the terminal event for run %s", run_id)
         self._snapshots.pop(run_id, None)
+        self._record_usage(updated, snapshot)
         return updated
+
+    def _record_usage(
+        self, record: RunRecord, snapshot: RuntimeConfigSnapshot | None
+    ) -> None:
+        """Account for the run once it settled. Never raises into the caller."""
+
+        if self._usage is None:
+            return
+        try:
+            events = self._store.list_events(record.id, after_seq=0, limit=10_000)
+            self._usage.record_from_run(
+                run_id=record.id,
+                config=snapshot,
+                events=events,
+                started_at=record.started_at or record.created_at,
+                ended_at=record.finished_at or self._clock(),
+                status=str(record.state),
+            )
+        except Exception:  # noqa: BLE001 - accounting must not break the state machine
+            logger.exception("usage accounting failed for run %s", record.id)
 
 
 class _RunCallbacks(RuntimeCallbacks):
@@ -437,15 +487,24 @@ class _RunCallbacks(RuntimeCallbacks):
         record = self._service.get_run(self._run_id)
         if record.state in TERMINAL_RUN_STATES:
             return
+        payload: dict[str, object] = {}
+        if outcome.final_response:
+            payload["finalResponse"] = outcome.final_response
+        if outcome.error_code:
+            # The UI shows "网关 401" from these two fields; they must travel with
+            # the terminal event because the run row stores only the domain code.
+            payload["errorCode"] = outcome.error_code
+            payload["httpStatus"] = outcome.http_status
+            payload["providerCode"] = outcome.provider_code
+            if outcome.error_message:
+                payload["errorMessage"] = outcome.error_message
         self._service._finish(
             self._run_id,
             state,
             finish_reason=outcome.finish_reason,
             error_code=outcome.error_code,
             error_message=outcome.error_message,
-            payload={"finalResponse": outcome.final_response}
-            if outcome.final_response
-            else None,
+            payload=payload or None,
         )
         self._service._handles.pop(self._run_id, None)
         self._service._adapters.pop(self._run_id, None)

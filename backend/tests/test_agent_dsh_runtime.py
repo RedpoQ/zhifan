@@ -391,15 +391,34 @@ def test_assistant_text_and_turn_reason_helpers() -> None:
     )
     assert assistant_text({"type": "turn/end", "data": {}}) is None
 
-    assert turn_finish_reason(
+    completed = turn_finish_reason(
         {"type": "turn/end", "data": {"reason": {"kind": "completed"}}}
-    ) == ("completed", None, None)
-    assert turn_finish_reason(
+    )
+    assert completed is not None
+    assert (completed.kind, completed.provider_code, completed.message) == (
+        "completed",
+        None,
+        None,
+    )
+    assert completed.http_status is None
+
+    failed = turn_finish_reason(
         {
             "type": "turn/end",
-            "data": {"reason": {"kind": "error", "error": {"code": "MISSING_CREDENTIAL", "message": "no key"}}},
+            "data": {
+                "reason": {
+                    "kind": "error",
+                    "error": {"code": "MISSING_CREDENTIAL", "message": "no key"},
+                }
+            },
         }
-    ) == ("error", "MISSING_CREDENTIAL", "no key")
+    )
+    assert failed is not None
+    assert (failed.kind, failed.provider_code, failed.message) == (
+        "error",
+        "MISSING_CREDENTIAL",
+        "no key",
+    )
     assert turn_finish_reason({"type": "turn/end", "data": {}}) is None
     assert turn_finish_reason({"type": "assistant/message", "data": {}}) is None
 
@@ -442,3 +461,141 @@ def test_stdout_violations_survive_the_session(tmp_path: Path) -> None:
     # The session is gone, but the diagnostic is still available to the caller
     # that reports the failed deployment.
     assert runtime.stdout_violations("run-1")
+
+
+# ---------------------------------------------------------------------------
+# Provider failure classification (W2-07)
+# ---------------------------------------------------------------------------
+
+
+def test_classify_provider_error_table() -> None:
+    from app.services.agent.dsh_runtime import classify_provider_error
+    from app.services.agent.runtime_adapter import ProviderErrorKind
+
+    cases = [
+        # (kwargs, expected kind, expected domain code, expected status)
+        (
+            {"provider_code": "MISSING_CREDENTIAL"},
+            ProviderErrorKind.MISSING_CREDENTIAL,
+            "MODEL_NOT_CONFIGURED",
+            None,
+        ),
+        (
+            {
+                "message": 'llm-deepseek: no API key for provider route "deepseek-official"',
+            },
+            ProviderErrorKind.MISSING_CREDENTIAL,
+            "MODEL_NOT_CONFIGURED",
+            None,
+        ),
+        # llm-pi-ai's shape: code AUTH plus a "401: {…}" message, no status field.
+        (
+            {"provider_code": "AUTH", "message": '401: {"message":"nope"}'},
+            ProviderErrorKind.AUTH_INVALID,
+            "AUTH_INVALID",
+            401,
+        ),
+        (
+            {"http_status": 403, "message": "forbidden"},
+            ProviderErrorKind.AUTH_INVALID,
+            "AUTH_INVALID",
+            403,
+        ),
+        (
+            {"message": "fetch failed: connect ECONNREFUSED 192.168.1.173:3425"},
+            ProviderErrorKind.PROVIDER_UNAVAILABLE,
+            "PROVIDER_UNAVAILABLE",
+            None,
+        ),
+        (
+            {"http_status": 503, "message": "service unavailable"},
+            ProviderErrorKind.PROVIDER_UNAVAILABLE,
+            "PROVIDER_UNAVAILABLE",
+            503,
+        ),
+        (
+            {
+                "message": (
+                    'pi-ai provider "magpie" has no configured model '
+                    '"opencode-go/nope"'
+                )
+            },
+            ProviderErrorKind.MODEL_NOT_CONFIGURED,
+            "MODEL_NOT_CONFIGURED",
+            None,
+        ),
+        # "no API key" must not be reported as a rejected key.
+        (
+            {"message": "401 unauthorized: api key is not set"},
+            ProviderErrorKind.MISSING_CREDENTIAL,
+            "MODEL_NOT_CONFIGURED",
+            None,
+        ),
+    ]
+    for kwargs, kind, domain, status in cases:
+        failure = classify_provider_error(**kwargs)
+        assert failure.kind is kind, kwargs
+        assert failure.domain_code == domain, kwargs
+        assert failure.http_status == status, kwargs
+
+
+def test_extract_http_status_only_accepts_explicit_shapes() -> None:
+    from app.services.agent.dsh_runtime import extract_http_status
+
+    assert extract_http_status({"status": 401}) == 401
+    assert extract_http_status({"error": {"statusCode": "nope"}}) is None
+    assert extract_http_status('401: {"message":"nope"}') == 401
+    assert extract_http_status("HTTP 502 from gateway") == 502
+    # A stack-trace line number is not an HTTP status.
+    assert extract_http_status("at file:///x/profile-boot.js:245:42") is None
+    assert extract_http_status(None) is None
+
+
+def test_auth_failure_carries_the_gateway_status(tmp_path: Path) -> None:
+    runtime, _homes = make_runtime(tmp_path, mode="auth401")
+    recorder, handle = start(runtime)
+
+    outcome = recorder.wait()
+
+    assert outcome.finish_reason is FinishReason.ERROR
+    assert outcome.error_code == "AUTH_INVALID"
+    assert outcome.provider_code == "AUTH"
+    assert outcome.http_status == 401
+    assert "not an enabled magpie gateway key" in (outcome.error_message or "")
+    runtime.close(handle, timeout_seconds=2.0)
+
+
+def test_unreachable_gateway_is_provider_unavailable(tmp_path: Path) -> None:
+    runtime, _homes = make_runtime(tmp_path, mode="unreachable")
+    recorder, handle = start(runtime)
+
+    outcome = recorder.wait()
+
+    assert outcome.error_code == "PROVIDER_UNAVAILABLE"
+    assert outcome.http_status is None
+    runtime.close(handle, timeout_seconds=2.0)
+
+
+def test_unknown_model_fails_at_initialize_as_model_not_configured(tmp_path: Path) -> None:
+    runtime, homes = make_runtime(tmp_path, mode="model_unknown")
+
+    with pytest.raises(RuntimeStartError) as excinfo:
+        runtime.start(
+            RuntimeStartRequest(run_id="run-1", config=snapshot(), user_input="ping"),
+            Recorder(),
+        )
+
+    assert excinfo.value.code == "MODEL_NOT_CONFIGURED"
+    assert "no configured model" in str(excinfo.value)
+    assert homes.exists()  # home may exist, but no run was reported
+
+
+def test_missing_credential_has_no_http_status(tmp_path: Path) -> None:
+    runtime, _homes = make_runtime(tmp_path, mode="missing_credential")
+    recorder, handle = start(runtime)
+
+    outcome = recorder.wait()
+
+    assert outcome.error_code == "MODEL_NOT_CONFIGURED"
+    assert outcome.http_status is None
+    runtime.close(handle, timeout_seconds=2.0)

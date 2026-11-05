@@ -22,6 +22,8 @@ function run(state: RunView['state'] = 'running', lastSeq = 0): RunView {
     finishReason: null,
     errorCode: null,
     errorMessage: null,
+    httpStatus: null,
+    providerCode: null,
     lastSeq,
     createdAt: '2026-11-05T12:00:00+00:00',
     updatedAt: '2026-11-05T12:00:00+00:00',

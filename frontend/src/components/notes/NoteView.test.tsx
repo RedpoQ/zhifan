@@ -165,7 +165,8 @@ describe('编辑与保存', () => {
     const editor = (await screen.findByTestId('note-editor')) as HTMLTextAreaElement
     fireEvent.input(editor, { target: { value: '改过的正文' } })
 
-    expect(screen.getByTestId('note-status')).toHaveTextContent('有未保存的修改')
+    // 编辑器在 effect 里挂上监听：断言要等草稿真的写入（否则是时序碰运气）。
+    await waitFor(() => expect(screen.getByTestId('note-status')).toHaveTextContent('有未保存的修改'))
     expect(noteDraftStore.isDirty(REF)).toBe(true)
     expect(adapter.isDirty()).toBe(true)
 
@@ -329,7 +330,7 @@ describe('共享草稿与视图状态', () => {
     const editor = (await screen.findByTestId('note-editor')) as HTMLTextAreaElement
     expect(screen.getByTestId('note-view')).toHaveAttribute('data-adapter', 'missing')
     fireEvent.input(editor, { target: { value: '本地可编辑' } })
-    expect(screen.getByTestId('note-status')).toHaveTextContent('有未保存的修改')
+    await waitFor(() => expect(screen.getByTestId('note-status')).toHaveTextContent('有未保存的修改'))
   })
 
   it('传入非笔记的 ViewAdapter（mock）不崩溃，也不接管编辑器', async () => {

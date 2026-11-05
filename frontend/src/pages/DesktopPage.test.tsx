@@ -11,11 +11,11 @@ vi.mock('@/components/desktop/AppStartupGate', () => ({
   AppStartupGate: ({ children }: { children: ReactNode }) => <>{children}</>,
 }))
 
-vi.mock('@/pages/UploadPage', () => ({
-  UploadPage: () => (
+vi.mock('@/pages/OverviewPage', () => ({
+  OverviewPage: () => (
     <div>
-      <h1>资料中心</h1>
-      <p>上传资料</p>
+      <h1>概览</h1>
+      <p>继续学习</p>
     </div>
   ),
 }))
@@ -44,8 +44,8 @@ describe('DesktopPage', () => {
   it('opens straight into the workspace without a launcher screen', () => {
     renderDesktop('/')
 
-    expect(screen.getByRole('heading', { name: '资料中心' })).toBeInTheDocument()
-    expect(screen.getByText('上传资料')).toBeInTheDocument()
+    expect(screen.getByRole('heading', { name: '概览' })).toBeInTheDocument()
+    expect(screen.getByText('继续学习')).toBeInTheDocument()
     expect(screen.queryByText('准备知返')).not.toBeInTheDocument()
     expect(screen.queryByText(/启动台/)).not.toBeInTheDocument()
     expect(screen.queryByText(/学习训练系统/)).not.toBeInTheDocument()
