@@ -1,0 +1,264 @@
+"""Thin API for product goals, intent versions, lifecycle and plans.
+
+This layer only validates the request, calls ``app/services/goal_intent_service``
+and maps errors. It never imports ``app.storage`` (architecture gate G10), never
+holds a transaction and never writes SQL.
+
+Router registration is owned by W0 (``app/api/router.py``); until that lands the
+router is not reachable through ``app.main:app``. Tests mount it directly.
+
+Every write is ``POST`` on purpose: the frozen transport (``lib/transport.ts``)
+supports ``GET``/``POST`` only, and there is no patch path in it.
+"""
+from __future__ import annotations
+
+from typing import Any, Literal
+
+from fastapi import APIRouter, HTTPException, Query
+from pydantic import BaseModel, Field
+
+from app.services import goal_intent_service as service
+
+router = APIRouter(tags=["goals"])
+
+GoalKind = Literal["exam", "project", "open_learning"]
+LifecycleStatus = Literal["active", "paused", "completed", "archived"]
+TaskStatus = Literal["todo", "in_progress", "done", "skipped", "cancelled"]
+PhaseStatus = Literal["planned", "active", "completed", "skipped"]
+
+
+class CreateGoalRequest(BaseModel):
+    name: str = Field(min_length=1, max_length=200)
+    goalKind: GoalKind
+    shortName: str | None = Field(default=None, max_length=100)
+    description: str | None = Field(default=None, max_length=4000)
+    deadline: str | None = Field(default=None, max_length=10)
+    weeklyBudgetMinutes: int | None = Field(default=None, ge=1)
+    completionCriteria: str | None = Field(default=None, max_length=2000)
+
+
+class UpdateIntentRequest(BaseModel):
+    """Every field is optional: omitted means "keep the current value"."""
+
+    name: str | None = Field(default=None, min_length=1, max_length=200)
+    shortName: str | None = Field(default=None, max_length=100)
+    description: str | None = Field(default=None, max_length=4000)
+    goalKind: GoalKind | None = None
+    deadline: str | None = Field(default=None, max_length=10)
+    weeklyBudgetMinutes: int | None = Field(default=None, ge=1)
+    completionCriteria: str | None = Field(default=None, max_length=2000)
+    expectedVersionNo: int | None = Field(default=None, ge=1)
+
+
+class LifecycleRequest(BaseModel):
+    status: LifecycleStatus
+    note: str | None = Field(default=None, max_length=1000)
+    expectedStatus: LifecycleStatus | None = None
+
+
+class CapabilityRequest(BaseModel):
+    name: str = Field(min_length=1, max_length=200)
+    description: str | None = Field(default=None, max_length=2000)
+    sortOrder: int | None = 0
+
+
+class PhaseRequest(BaseModel):
+    name: str = Field(min_length=1, max_length=200)
+    description: str | None = Field(default=None, max_length=2000)
+    status: PhaseStatus = "planned"
+    sortOrder: int | None = 0
+    startOn: str | None = Field(default=None, max_length=10)
+    endOn: str | None = Field(default=None, max_length=10)
+
+
+class PlanTaskInput(BaseModel):
+    title: str = Field(min_length=1, max_length=300)
+    description: str | None = Field(default=None, max_length=4000)
+    phaseId: str | None = Field(default=None, max_length=200)
+    capabilityId: str | None = Field(default=None, max_length=200)
+    dueOn: str | None = Field(default=None, max_length=10)
+    estimatedMinutes: int | None = Field(default=None, ge=1)
+    sortOrder: int | None = None
+
+
+class ProposePlanRequest(BaseModel):
+    title: str = Field(min_length=1, max_length=200)
+    summary: str | None = Field(default=None, max_length=4000)
+    tasks: list[PlanTaskInput] = Field(default_factory=list)
+
+
+class UpdatePlanTaskRequest(BaseModel):
+    status: TaskStatus | None = None
+    title: str | None = Field(default=None, min_length=1, max_length=300)
+    description: str | None = Field(default=None, max_length=4000)
+    dueOn: str | None = Field(default=None, max_length=10)
+    estimatedMinutes: int | None = Field(default=None, ge=1)
+    expectedStatus: TaskStatus | None = None
+
+
+_INTENT_FIELDS = {
+    "name": "name",
+    "shortName": "short_name",
+    "description": "description",
+    "goalKind": "goal_kind",
+    "deadline": "deadline",
+    "weeklyBudgetMinutes": "weekly_budget_minutes",
+    "completionCriteria": "completion_criteria",
+}
+
+_TASK_FIELDS = {
+    "status": "status",
+    "title": "title",
+    "description": "description",
+    "dueOn": "due_on",
+    "estimatedMinutes": "estimated_minutes",
+}
+
+
+def _call(fn, *args, **kwargs):
+    try:
+        return fn(*args, db_path=service.default_db_path(), **kwargs)
+    except service.GoalError as exc:
+        raise HTTPException(
+            status_code=exc.status, detail={"code": exc.code, "message": str(exc)}
+        ) from exc
+
+
+def _provided(body: BaseModel, mapping: dict[str, str]) -> dict[str, Any]:
+    """Map only the fields the caller actually sent (``None`` clears optional ones)."""
+    sent = body.model_fields_set
+    return {
+        target: getattr(body, source)
+        for source, target in mapping.items()
+        if source in sent
+    }
+
+
+@router.post("/goals")
+def create_goal(body: CreateGoalRequest):
+    return _call(
+        service.create_goal,
+        name=body.name,
+        goal_kind=body.goalKind,
+        short_name=body.shortName,
+        description=body.description,
+        deadline=body.deadline,
+        weekly_budget_minutes=body.weeklyBudgetMinutes,
+        completion_criteria=body.completionCriteria,
+    )
+
+
+@router.get("/goals")
+def list_goals(lifecycle: LifecycleStatus | None = Query(default=None)):
+    return _call(service.list_goals, lifecycle_status=lifecycle)
+
+
+@router.get("/goals/{goal_id}")
+def get_goal(goal_id: str):
+    return _call(service.get_goal, goal_id)
+
+
+@router.post("/goals/{goal_id}/intent")
+def update_intent(goal_id: str, body: UpdateIntentRequest):
+    # ``model_fields_set`` separates "omitted → keep" from "sent as null → clear";
+    # the service uses its ``UNSET`` sentinel for the first case.
+    changes = _provided(body, _INTENT_FIELDS)
+    return _call(
+        service.update_goal,
+        goal_id,
+        **changes,
+        expected_version_no=body.expectedVersionNo,
+    )
+
+
+@router.post("/goals/{goal_id}/lifecycle")
+def change_lifecycle(goal_id: str, body: LifecycleRequest):
+    return _call(
+        service.change_lifecycle,
+        goal_id,
+        target_status=body.status,
+        note=body.note,
+        expected_status=body.expectedStatus,
+    )
+
+
+@router.post("/goals/{goal_id}/capabilities")
+def create_capability(goal_id: str, body: CapabilityRequest):
+    return _call(
+        service.create_capability,
+        goal_id,
+        name=body.name,
+        description=body.description,
+        sort_order=body.sortOrder,
+    )
+
+
+@router.post("/goals/{goal_id}/phases")
+def create_phase(goal_id: str, body: PhaseRequest):
+    return _call(
+        service.create_phase,
+        goal_id,
+        name=body.name,
+        description=body.description,
+        status=body.status,
+        sort_order=body.sortOrder,
+        start_on=body.startOn,
+        end_on=body.endOn,
+    )
+
+
+@router.post("/goals/{goal_id}/plans")
+def propose_plan(goal_id: str, body: ProposePlanRequest):
+    return _call(
+        service.propose_plan,
+        goal_id,
+        title=body.title,
+        summary=body.summary,
+        tasks=[task.model_dump() for task in body.tasks],
+    )
+
+
+@router.post("/goals/{goal_id}/plans/{revision_id}/accept")
+def accept_plan(goal_id: str, revision_id: str):
+    return _call(service.accept_plan, goal_id, proposal_revision_id=revision_id)
+
+
+@router.get("/goals/{goal_id}/plans/{revision_id}/tasks")
+def list_plan_tasks(goal_id: str, revision_id: str):
+    result = _call(service.list_plan_tasks, revision_id)
+    if result["goalId"] != goal_id:
+        raise HTTPException(
+            status_code=404,
+            detail={"code": "RESOURCE_NOT_FOUND", "message": "计划版本不属于该目标。"},
+        )
+    return result
+
+
+@router.get("/goals/{goal_id}/plan-tasks/{task_id}")
+def get_plan_task(goal_id: str, task_id: str):
+    task = _call(service.get_plan_task, task_id)
+    if task["goalId"] != goal_id:
+        raise HTTPException(
+            status_code=404,
+            detail={"code": "RESOURCE_NOT_FOUND", "message": "计划任务不属于该目标。"},
+        )
+    return task
+
+
+@router.post("/goals/{goal_id}/plan-tasks/{task_id}")
+def update_plan_task(goal_id: str, task_id: str, body: UpdatePlanTaskRequest):
+    changes = _provided(body, _TASK_FIELDS)
+    if "status" in changes and changes["status"] is None:
+        changes.pop("status")
+    task = _call(
+        service.update_plan_task,
+        task_id,
+        **changes,
+        expected_status=body.expectedStatus,
+    )
+    if task["task"]["goalId"] != goal_id:
+        raise HTTPException(
+            status_code=404,
+            detail={"code": "RESOURCE_NOT_FOUND", "message": "计划任务不属于该目标。"},
+        )
+    return task
