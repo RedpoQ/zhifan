@@ -61,8 +61,9 @@ def _load_registry() -> tuple[Migration, ...]:
     # Imported lazily per module so adding a step is a one-line change and the
     # package stays free of import cycles with app.storage.database.
     from .m0002_activity_observation import MIGRATION as activity_observation
+    from .m0006_review_sessions import MIGRATION as review_sessions
 
-    return (activity_observation,)
+    return (activity_observation, review_sessions)
 
 
 def registered() -> tuple[Migration, ...]:
