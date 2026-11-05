@@ -518,3 +518,31 @@ Design Freeze 的含义：
 - 复用 `httpx.ASGITransport` 让路由、依赖注入、Pydantic 校验、异常处理器与错误码零复制；Rust 逐条重写路由会把业务规则变成第二份实现，直接违反 Architecture Contract 的单一所有者原则。
 - 文件上传改为传字节而非传路径：WebView2 的 `File` 对象本来就没有真实路径，传字节同时消灭了路径穿越面。
 - 拒绝的方案：随机端口（仍在监听 TCP）；named pipe（Windows 可行，但多一层 ACL 与生命周期，收益不足）；Rust 内嵌 Python（打包与崩溃隔离代价更大）。
+
+## 2026-11-05：Desktop V1 A 波次契约决策（W0）
+
+决定：
+
+- **工作区快照存 SQLite**，由 W1 增表；单窗口单 workspace，`workspaceId` 由后端生成。`localStorage` 仍只由 `document-session.ts` 独占，工作区不新增第二个 localStorage 所有者。前端以 `SnapshotPort` 接口隔离实现。
+- **ContentRef 增加 `reading` 成员**（`{kind:reading, documentId, unitId, contentRevisionId?}`）。旧路由 `/read/:documentId/:unitId` 需要一个稳定内容身份，`document` 无法定位单元；`document` 成员保持不含 unit。
+- **R1-014 采纳实施计划 §6.2 的推荐**：failed 资料可在新 tab 打开并显示错误；原有效活动 A 的阅读位置与活动身份不变；“继续学习”仍指向最近可恢复的有效活动。实现落地前 backlog 状态不变，不提前标 DONE。
+- **迁移采用增量版本表，不重写既有补丁**：保留 `schema.sql` 与 `_migrate_existing_database` 的幂等结构探测；新增 `schema_migrations`，现有结构在首次运行标记为 `0001_baseline`；新步骤放 `app/storage/migrations/`，每步单事务、提交前 `foreign_key_check`。这样新步骤有顺序与已执行事实，又不要求一次性重构历史补丁。
+- **新表 DDL 归 W1，领域 repository 归各领域**：W1 只写 `schema.sql`、迁移步骤、活动/观察/外部记录 repository 与共享原语，避免两个 owner 改同一文件。
+- **OpenUI 先自研 catalog 与 artifact 契约**；官方 `@openuidev/react-lang` renderer 待依赖 ADR 与 Windows 实测，不在本轮安装。
+- **PDF 原件视图本轮不做**：先交付提取正文视图与页号/引用跳转；原件依赖、后端二进制端点与传输通道另立授权切片。IPC 协议 V1 保持冻结。
+- **布局上限是参数不是产品约束**：默认最多 4 个可见 pane，记为实现参数，可由用户配置调整。
+- **旧 `current-document` 会话只保留在 LegacyRouteAdapter**；新工作区视图按 ContentRef 读取，不依赖全局“当前资料”。该边界在 W3 落地时同步写入 Architecture Contract §2.2。
+- **本轮不启用 WAL、不改默认数据目录**；打包数据目录策略留到 Windows 候选阶段统一处理。
+
+共享类型、错误码与文件所有权见 `docs/architecture/DESKTOP_V1_CONTRACTS.md`。
+
+原因：
+
+- 现有迁移补丁已经被真实旧库与测试覆盖，重写会同时引入历史数据与启动失败两类风险；版本表只解决“新步骤的顺序与已执行事实”，代价最小。
+- 工作区需要重启恢复与版本降级，`localStorage` 不满足一致性；但它的写权限必须保持单一，所以新存储必须走 SQLite。
+- R1-014 与 ContentRef 的选择直接决定多 tab 是否会把 failed 资料覆盖到有效活动上，必须先冻结再实现。
+
+替代方案：
+
+- 迁移整体重写为单一版本化框架：收益是概念统一，代价是重放全部历史补丁、重新验证旧库迁移，本轮否决。
+- 工作区快照放 `localStorage`：实现快，但无法参与备份/恢复，也会制造第二个 localStorage 所有者，否决。

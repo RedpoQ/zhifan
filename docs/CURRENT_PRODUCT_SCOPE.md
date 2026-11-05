@@ -57,7 +57,7 @@ revision sidecar 构成存储。Windows Desktop 是主要交付形态，当前�
 [评分边界](../backend/app/services/answer_service.py)、
 [重处理](../backend/app/services/document_ingestion.py)、
 [路由](../frontend/src/routes/index.tsx)、
-[启动页](../frontend/src/components/desktop/LauncherPanel.tsx)。
+[启动门](../frontend/src/components/desktop/AppStartupGate.tsx)、[启动状态](../frontend/src/lib/desktop-startup.ts)。
 
 ### 2.3 INTERNAL-ONLY 与其他非正式表面
 
@@ -72,7 +72,7 @@ revision sidecar 构成存储。Windows Desktop 是主要交付形态，当前�
 | 资料自由问答 | 已注册 `/api/documents/{document_id}/ask`，FTS5 + LLM、有来源 | 未接入当前正式路由；界面属 P1，不是 RAG Chat 主路径 |
 | Mock 路由 | 固定示例返回仍注册；`/api/documents/current` 是 mock | 不作为正式资料/学习能力或真实数据库事实 |
 
-依据：[实际 API 注册](../backend/app/api/router.py)、[正式前端路由](../frontend/src/routes/index.tsx)、[Launcher](../frontend/src/components/desktop/LauncherPanel.tsx)、[前端 API](../frontend/src/lib/api.ts)、[Goal/Objective](../backend/app/services/goal_objective_service.py)、[Evidence](../backend/app/services/evidence_interpretation_service.py)、[聚合](../backend/app/services/evidence_aggregation_service.py)、[Policy](../backend/app/services/deterministic_policy_service.py)、[Session](../backend/app/services/action_session_service.py)。内部服务的技术合同保留在相应既有文档，不能因此列为用户已交付。
+依据：[实际 API 注册](../backend/app/api/router.py)、[正式前端路由](../frontend/src/routes/index.tsx)、[启动门](../frontend/src/components/desktop/AppStartupGate.tsx)、[前端 API](../frontend/src/lib/api.ts)、[Goal/Objective](../backend/app/services/goal_objective_service.py)、[Evidence](../backend/app/services/evidence_interpretation_service.py)、[聚合](../backend/app/services/evidence_aggregation_service.py)、[Policy](../backend/app/services/deterministic_policy_service.py)、[Session](../backend/app/services/action_session_service.py)。内部服务的技术合同保留在相应既有文档，不能因此列为用户已交付。
 
 
 ## 3. 已有证据及其适用范围
@@ -99,7 +99,7 @@ revision sidecar 构成存储。Windows Desktop 是主要交付形态，当前�
 | 上传同步解析阻塞异步处理；全量读取后限制大小 | [documents.py](../backend/app/api/documents.py)；未进行慢资料耗时测量 | A05 |
 | 最低一致性备份/恢复路径缺口 | SQLite 与原文件/revision sidecar 必须共同恢复；[Issue #12](https://github.com/RedpoQ/zhifan-learning/issues/12) | A06 |
 | 历史列表规模成本 | [list_history](../backend/app/services/recall_service.py) 全量列表逐项读取详情；未做性能测试 | B01 |
-| 启动体验仍暴露服务管理 | [LauncherPanel](../frontend/src/components/desktop/LauncherPanel.tsx) | A10 |
+| 启动台已移除；启动失败重试与诊断入口在启动门与设置页 | [AppStartupGate](../frontend/src/components/desktop/AppStartupGate.tsx)、[诊断](../frontend/src/components/settings/LocalServiceDiagnostics.tsx)；Windows 候选验收仍未收口 | A10（已落地，待验收） |
 | 完整真实 AI 与 Windows 候选证据待收口 | 第 3 节的部分通过不能补齐 PRD 全部条件 | A08/A09 |
 
 PDF/PPTX 的页级定位、复杂版面、提取顺序等已知边界仍须准确展示并按固定样本验证。
