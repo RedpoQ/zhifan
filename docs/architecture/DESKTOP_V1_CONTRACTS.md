@@ -115,6 +115,26 @@ export interface ViewAdapter {
 - 旧 `answer_attempts` / `attempt_self_assessments` / `recall_submissions` **不复制**；通过 `ObservationRef` adapter 只读引用。
 - 工具成功、页面停留、任务勾选不构成「已掌握」证据（计划 §5.3）。
 
+### 2.1 工作区快照
+
+```sql
+workspace_snapshots(
+  workspace_id TEXT PRIMARY KEY,
+  revision INTEGER NOT NULL,
+  schema_version INTEGER NOT NULL,
+  payload_json TEXT NOT NULL,
+  updated_at TEXT NOT NULL
+)
+```
+
+- 单窗口单 workspace；`workspaceId` 由后端在首次保存时生成，客户端不得自造。
+- 保存必须带 `expectedRevision`；冲突返回 `REVISION_CONFLICT` 409，客户端保留本地布局并在 UI 上让用户选择。
+- `payload_json` 只存布局、tab、尺寸、焦点与各 view 的 `serializeState()`；**不存领域正文**，也不存未保存的笔记正文。
+- 坏快照或未知 `schema_version`：返回 `payload = null` + `resetRequired = true`，客户端只重置布局，不触碰领域数据。
+
+API（W3 client，W1 落库）：
+`GET /api/workspaces/{workspaceId}/snapshot`、`PUT /api/workspaces/{workspaceId}/snapshot`。
+
 ## 3. 迁移约定
 
 1. 现有 `schema.sql` + `_migrate_existing_database` 幂等结构探测保留；不得重写既有补丁。
