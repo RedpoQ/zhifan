@@ -1,10 +1,9 @@
 import type { MouseEvent } from 'react'
-import { BookOpenText, Compass, History, Library, PanelLeftClose, PanelLeftOpen, Settings } from 'lucide-react'
+import { Compass, PanelLeftClose, PanelLeftOpen } from 'lucide-react'
 import { Link, useLocation } from 'react-router-dom'
 
 import { Button } from '@/components/ui/button'
-import { isDocumentHistoryPath, isHomePath, isLearningMapPath, isSettingsPath } from '@/lib/routes'
-import { useCurrentDocumentId } from '@/lib/use-current-document-id'
+import { isNavItemActive, PRIMARY_NAV, SETTINGS_NAV } from '@/lib/routes'
 import { cn } from '@/lib/utils'
 import { APP_DISPLAY_VERSION } from '@/lib/version'
 
@@ -15,15 +14,16 @@ interface SidebarProps {
   mobile?: boolean
 }
 
+/**
+ * 五个一级导航 + 底部设置。
+ *
+ * 每一项都来自 `lib/routes.ts` 的 manifest：名称、路径、图标同源，组件不再自己
+ * 决定“这个分区叫什么”。旧路由（学习地图、阅读、回忆、历史、旧复习队列、
+ * 资料中心）通过 manifest 的 `legacyPrefixes` 继续点亮对应导航，而不是再往
+ * 一级导航里塞第二个入口。
+ */
 export function Sidebar({ collapsed = false, onToggle, onNavigate, mobile = false }: SidebarProps) {
   const { pathname } = useLocation()
-  const documentId = useCurrentDocumentId()
-  const analysisTo = documentId ? `/analysis/${documentId}` : '/analysis'
-  const items = [
-    { label: '资料中心', icon: Library, to: '/', active: isHomePath(pathname) },
-    { label: '学习地图', icon: BookOpenText, to: analysisTo, active: isLearningMapPath(pathname) },
-    ...(documentId ? [{ label: '本资料学习历史', icon: History, to: `/history/${documentId}`, active: isDocumentHistoryPath(pathname) }] : []),
-  ]
   const linkClass = (active: boolean) => cn('shell-nav-link flex min-h-11 items-center gap-3 rounded-xl px-3 py-3 text-sm transition-colors', collapsed && 'justify-center', active ? 'bg-[var(--accent)] font-semibold text-[var(--primary)]' : 'text-[var(--secondary)] hover:bg-[var(--state-hover)]')
 
   return (
@@ -38,13 +38,16 @@ export function Sidebar({ collapsed = false, onToggle, onNavigate, mobile = fals
         </Button>}
       </div>
       <nav id={mobile ? 'mobile-navigation' : 'desktop-navigation'} aria-label={mobile ? '窄屏主导航' : '主导航'} className="flex min-h-14 flex-col gap-1 overflow-y-auto px-3 pb-3">
-        {items.map(({ label, icon: Icon, to, active }) => <Link key={label} to={to} onClick={onNavigate} aria-current={active ? 'page' : false} title={collapsed ? label : undefined} className={linkClass(active)}>
-          <Icon aria-hidden="true" className="h-5 w-5 shrink-0" /><span className={collapsed ? 'sr-only' : undefined}>{label}</span>
-        </Link>)}
+        {PRIMARY_NAV.map(({ id, label, icon: Icon, to, legacyPrefixes }) => {
+          const active = isNavItemActive({ id, label, icon: Icon, to, legacyPrefixes }, pathname)
+          return <Link key={id} to={to} onClick={onNavigate} aria-current={active ? 'page' : false} title={collapsed ? label : undefined} className={linkClass(active)} data-nav-id={id}>
+            <Icon aria-hidden="true" className="h-5 w-5 shrink-0" /><span className={collapsed ? 'sr-only' : undefined}>{label}</span>
+          </Link>
+        })}
       </nav>
       <footer className="mt-auto shrink-0 border-t border-[var(--border)] bg-[var(--panel-bg)] px-3 py-3">
-        <Link to="/settings" onClick={onNavigate} aria-current={isSettingsPath(pathname) ? 'page' : false} title={collapsed ? '设置' : undefined} className={linkClass(isSettingsPath(pathname))}>
-          <Settings aria-hidden="true" className="h-5 w-5 shrink-0" /><span className={collapsed ? 'sr-only' : undefined}>设置</span>
+        <Link to={SETTINGS_NAV.to} onClick={onNavigate} aria-current={isNavItemActive(SETTINGS_NAV, pathname) ? 'page' : false} title={collapsed ? SETTINGS_NAV.label : undefined} className={linkClass(isNavItemActive(SETTINGS_NAV, pathname))}>
+          <SETTINGS_NAV.icon aria-hidden="true" className="h-5 w-5 shrink-0" /><span className={collapsed ? 'sr-only' : undefined}>{SETTINGS_NAV.label}</span>
         </Link>
         <div className="pt-2 text-center text-xs text-[var(--secondary)]">{collapsed ? <span className="break-all" title={`${APP_DISPLAY_VERSION} 本地版`}>{APP_DISPLAY_VERSION}</span> : `${APP_DISPLAY_VERSION} 本地版`}</div>
       </footer>

@@ -445,7 +445,7 @@ export function AnalysisPage() {
       <EmptyState
         title="缺少资料上下文"
         description="请先从资料中心上传资料，或从最近资料进入学习地图。"
-        action={<Button asChild><Link to="/">返回资料中心</Link></Button>}
+        action={<Button asChild><Link to="/upload">返回资料中心</Link></Button>}
       />
     )
   }
@@ -458,7 +458,7 @@ export function AnalysisPage() {
         action={
           <div className="flex flex-wrap justify-center gap-2">
             <Button variant="secondary" onClick={() => setRetryCount((count) => count + 1)}>重试资料加载</Button>
-            <Button asChild variant="ghost"><Link to="/">返回资料中心</Link></Button>
+            <Button asChild variant="ghost"><Link to="/upload">返回资料中心</Link></Button>
           </div>
         }
       />
@@ -473,7 +473,7 @@ export function AnalysisPage() {
         <div className="flex min-w-0 flex-col gap-4">
           <div className="flex min-w-0 flex-col gap-3 lg:flex-row lg:items-start lg:justify-between">
             <div className="min-w-0">
-              <Button asChild variant="ghost" className="mb-2 -ml-3"><Link to="/">返回资料中心</Link></Button>
+              <Button asChild variant="ghost" className="mb-2 -ml-3"><Link to="/upload">返回资料中心</Link></Button>
               <p className="text-xs font-medium tracking-widest text-muted-foreground">资料 / 学习单元</p>
               <h1 className="mt-2 break-words text-2xl font-semibold tracking-tight">{document.title}</h1>
               <p className="mt-2 break-all text-xs text-muted-foreground">{document.fileName}</p>
