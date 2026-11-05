@@ -217,6 +217,9 @@ const KNOWN_CODES = new Set([
   'INVALID_PLAN_TASK',
   'INVALID_PLAN_TRANSITION',
   'INVALID_PHASE_STATUS',
+  'INVALID_BUDGET_INPUT',
+  'INVALID_EXTERNAL_RECORD',
+  'INVALID_DEDUPE_KEY',
   'GOAL_ARCHIVED',
 ])
 
@@ -391,4 +394,295 @@ export function updatePlanTask(
     `${goalPath(goalId)}/plan-tasks/${encodeURIComponent(taskId)}`,
     { json: input, signal },
   )
+}
+
+// ---------------------------------------------------------------------------
+// W5-06: self-reported learning outside the app (parse first, then one write)
+// ---------------------------------------------------------------------------
+
+export type ReportQuantity = {
+  value: number
+  unit: string
+  span: string
+}
+
+export type ExternalReportParse = {
+  parserVersion: string
+  occurredOn: string | null
+  occurredOnSource: string | null
+  durationMinutes: number | null
+  durationParts: { minutes: number; span: string }[]
+  topics: string[]
+  quantities: ReportQuantity[]
+  accuracyPercent: number | null
+  reportedPercentages: number[]
+  reportedScores: number[]
+  unparsedText: string | null
+  assumptions: string[]
+  ambiguities: string[]
+  sourceType: 'user_report'
+  verification: 'not_verified'
+  capabilityClaim: null
+}
+
+export type ExternalReportRecord = {
+  id: string
+  activityId: string | null
+  rawText: string
+  parsed: Record<string, unknown>
+  occurredOn: string | null
+  timezone: string | null
+  reportedAt: string
+  sourceType: 'user_report'
+  dedupeKey: string
+  createdAt: string
+  verification: 'not_verified'
+}
+
+export type ExternalReportWrite = {
+  status: 'applied' | 'already_applied'
+  parse: ExternalReportParse
+  activity: {
+    id: string
+    activityKind: string
+    goalIds: string[]
+    status: string
+    resources: { kind: string; id: string; revision: string | null }[]
+  }
+  record: ExternalReportRecord
+  verification: 'not_verified'
+  capabilityClaim: null
+}
+
+export type RecordExternalReportInput = {
+  rawText: string
+  dedupeKey: string
+  occurredOn?: string | null
+  timezone?: string | null
+  reportedAt?: string | null
+  activityId?: string | null
+  resourceRef?: { kind: string; id: string; revision?: string | null } | null
+  durationMinutes?: number | null
+  topics?: string[] | null
+  referenceDate?: string | null
+}
+
+export function parseExternalReport(
+  input: { rawText: string; referenceDate?: string | null },
+  signal?: AbortSignal,
+): Promise<ExternalReportParse> {
+  return request<ExternalReportParse>('POST', '/api/external-learning-reports/parse', {
+    json: input,
+    signal,
+  })
+}
+
+export function recordExternalReport(
+  input: RecordExternalReportInput,
+  signal?: AbortSignal,
+): Promise<ExternalReportWrite> {
+  return request<ExternalReportWrite>('POST', '/api/external-learning-reports', {
+    json: input,
+    signal,
+  })
+}
+
+// ---------------------------------------------------------------------------
+// W5-07: read-only progress projection (four independent components)
+// ---------------------------------------------------------------------------
+
+export type ActivityCompletion = {
+  kind: 'activity_completion'
+  activities: number
+  byStatus: Record<string, number>
+  byKind: Record<string, number>
+  activitiesWithDuration: number
+  recordedMinutes: number | null
+  observations: number
+  note: string
+  combinedWithOthers: false
+}
+
+export type TaskCompletion = {
+  kind: 'task_completion'
+  planRevisionNo: number | null
+  planRevisionId?: string
+  tasks: number
+  byStatus: Record<string, number>
+  tasksWithEstimate?: number
+  note: string
+  combinedWithOthers: false
+}
+
+export type SelfReportClaim = {
+  recordId: string
+  reportedAt: string
+  occurredOn: string | null
+  sourceType: 'user_report'
+  verification: 'not_verified'
+  accuracyPercent: number | null
+  reportedPercentages: number[]
+  durationMinutes: number | null
+  topics: string[]
+  parserVersion: string | null
+  masteryPercent: null
+}
+
+export type SelfReportProgress = {
+  kind: 'self_report'
+  records: number
+  recentClaims: SelfReportClaim[]
+  reportedPercentages: number[]
+  sourceType: 'user_report'
+  verification: 'not_verified'
+  note: string
+  combinedWithOthers: false
+}
+
+export type EvidenceObjectiveProfile = {
+  objectiveId?: string
+  objectiveVersionId: string
+  status: 'bounded_profile' | 'unavailable'
+  supported?: boolean
+  contested?: boolean
+  coverageStatus?: string
+  supportingCount?: number
+  counterCount?: number
+  limitations?: string[]
+  masteryPercent?: null
+}
+
+export type EvidenceConclusion = {
+  kind: 'evidence_conclusion'
+  status: 'not_established' | 'sealed_model_present'
+  goalVersionId?: string
+  goalVersionNo?: number
+  goalVersionCount?: number
+  objectiveProfiles: EvidenceObjectiveProfile[]
+  combinedPercentage: null
+  limitations: string[]
+  note: string
+  combinedWithOthers: false
+}
+
+export type GoalProgress = {
+  projectionVersion: string
+  readOnly: true
+  goal: {
+    id: string
+    intentStatus: 'current' | 'missing'
+    intentVersionNo: number | null
+    name: string | null
+    shortName: string | null
+    goalKind: GoalKind | null
+    deadline: string | null
+    weeklyBudgetMinutes: number | null
+    lifecycleStatus: LifecycleStatus | 'unspecified'
+    capabilityNames: string[]
+    phaseNames: string[]
+  }
+  progress: {
+    activityCompletion: ActivityCompletion
+    taskCompletion: TaskCompletion
+    selfReport: SelfReportProgress
+    evidenceConclusion: EvidenceConclusion
+  }
+  components: string[]
+  combinedPercentage: null
+  limitations: string[]
+}
+
+export type ProgressOverviewEntry = {
+  goalId: string
+  intentStatus: 'current' | 'missing'
+  name: string | null
+  shortName: string | null
+  goalKind: GoalKind | null
+  deadline: string | null
+  weeklyBudgetMinutes: number | null
+  lifecycleStatus: LifecycleStatus | 'unspecified'
+  activityCompletion: { kind: 'activity_completion'; activities: number }
+  taskCompletion: { kind: 'task_completion'; planRevisionNo: number | null; tasks: number; done: number }
+  selfReport: { kind: 'self_report'; records: number; verification: 'not_verified' }
+  evidenceConclusion: {
+    kind: 'evidence_conclusion'
+    status: 'not_established' | 'sealed_model_present'
+    sealedGoalVersionCount: number
+    combinedPercentage: null
+  }
+}
+
+export type ProgressOverview = {
+  projectionVersion: string
+  readOnly: true
+  goals: ProgressOverviewEntry[]
+  total: number
+  components: string[]
+  combinedPercentage: null
+  externalRecords: { total: number; linked: number; unlinked: number }
+  limitations: string[]
+}
+
+export type BudgetGoal = {
+  goalId: string
+  name: string | null
+  lifecycleStatus: LifecycleStatus | 'unspecified'
+  deadline: string | null
+  weeklyBudgetMinutes: number | null
+  intentVersionNo: number | null
+}
+
+export type BudgetConflict = {
+  code: 'weekly_budget_exceeds_available_time'
+  committedMinutes: number
+  availableMinutes: number
+  overageMinutes: number
+  detail: string
+  goalIds: string[]
+}
+
+export type BudgetSuggestion = {
+  code: string
+  goalId?: string
+  message: string
+  fromMinutes?: number
+  toMinutes?: number
+  reductionMinutes?: number
+  deadlineUnchanged?: string | null
+}
+
+export type BudgetConflictResult = {
+  projectionVersion: string
+  readOnly: true
+  status: 'conflict' | 'no_conflict' | 'unknown_available_time' | 'no_budgeted_goals'
+  goals: BudgetGoal[]
+  budgetedGoals: BudgetGoal[]
+  unbudgetedGoals: BudgetGoal[]
+  committedWeeklyMinutes: number
+  availableWeeklyMinutes: number | null
+  headroomMinutes?: number
+  deadlinesUnchanged: true
+  note: string
+  conflicts: BudgetConflict[]
+  suggestions: BudgetSuggestion[]
+}
+
+export function getGoalProgress(goalId: string, signal?: AbortSignal): Promise<GoalProgress> {
+  return request<GoalProgress>('GET', `${goalPath(goalId)}/progress`, { signal })
+}
+
+export function getGoalsProgress(signal?: AbortSignal): Promise<ProgressOverview> {
+  return request<ProgressOverview>('GET', '/api/goals/progress', { signal })
+}
+
+export function getBudgetConflicts(
+  availableWeeklyMinutes: number | null,
+  signal?: AbortSignal,
+): Promise<BudgetConflictResult> {
+  return request<BudgetConflictResult>('GET', '/api/goals/budget-conflicts', {
+    ...(availableWeeklyMinutes !== null
+      ? { query: { availableWeeklyMinutes: String(availableWeeklyMinutes) } }
+      : {}),
+    signal,
+  })
 }

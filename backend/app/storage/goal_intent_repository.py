@@ -442,3 +442,19 @@ def update_plan_task_details(
         (title, description, due_on, estimated_minutes, updated_at, task_id),
     )
     return cursor.rowcount
+
+
+def count_plan_tasks_by_status(
+    conn: sqlite3.Connection, plan_revision_id: str
+) -> dict[str, int]:
+    """Task counts for one revision; a status with no rows is simply absent."""
+    rows = conn.execute(
+        """
+        SELECT status, COUNT(*) AS total
+        FROM plan_tasks
+        WHERE plan_revision_id = ?
+        GROUP BY status;
+        """,
+        (plan_revision_id,),
+    ).fetchall()
+    return {str(row["status"]): int(row["total"]) for row in rows}
