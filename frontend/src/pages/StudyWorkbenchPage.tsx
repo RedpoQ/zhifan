@@ -28,7 +28,6 @@ import {
   getCurrentLearningUnit,
   saveCurrentLearningUnit,
 } from '@/lib/document-session'
-import { getQuestionTypeLabel } from '@/lib/questionTypes'
 import { useCurrentDocumentId } from '@/lib/use-current-document-id'
 import { useDocument } from '@/lib/use-document'
 import { useReviewValidationSession, useStudySession } from '@/lib/use-study-session'
@@ -204,7 +203,7 @@ function StudyWorkbenchContent() {
   const sourceRefs = submittedWeakness?.sourceRefs.length
     ? submittedWeakness.sourceRefs
     : submissionResult?.sourceRefs ?? []
-  const hintText = submissionResult?.explanation.trim() ?? ''
+  const explanationText = submissionResult?.explanation.trim() ?? ''
 
   const workbenchState: WorkbenchViewState = useMemo(() => {
     if (docLoading || unitsLoading || hasCompletedRound) return hasCompletedRound ? 'completed' : 'loading'
@@ -453,7 +452,7 @@ function StudyWorkbenchContent() {
 
           <div className="flex flex-wrap items-center gap-6 text-sm">
             <div className="flex items-center gap-4">
-              <span className="text-[12px] font-semibold text-[#434655]">学习进度</span>
+              <span className="text-[12px] font-semibold text-[#434655]">本轮题目进度</span>
               <div className="h-1.5 w-32 overflow-hidden rounded-full bg-[#e2e1ed]">
                 {questionProgressPercent === null ? null : (
                   <div
@@ -547,9 +546,9 @@ function StudyWorkbenchContent() {
                             )}
                           </div>
                         </div>
-                        <span className={active ? 'shrink-0 text-[10px] text-[#0037b0]' : 'shrink-0 text-[10px] text-[#9ca3af]'}>
-                          {active ? '训练中' : '未开始'}
-                        </span>
+                        {active ? (
+                          <span className="shrink-0 text-[10px] text-[#0037b0]">当前</span>
+                        ) : null}
                       </button>
                     )
                   })}
@@ -573,7 +572,7 @@ function StudyWorkbenchContent() {
 
               <div className="mb-8 flex items-center gap-3">
                 <span className="rounded-md bg-[#dce1ff] px-3 py-1 text-[12px] font-semibold text-[#0037b0]">
-                  题型：{getQuestionTypeLabel(currentQuestion?.type)}
+                  作答方式：文本输入
                 </span>
                 <span className="text-[12px] font-semibold text-[#434655]">
                   第 {currentQuestionNumber} / {Math.max(questionTotal, 0)} 题
@@ -613,7 +612,7 @@ function StudyWorkbenchContent() {
                     <>
                       <h2 className="mb-3 text-[28px] font-bold leading-[36px] text-[#1a1b23]">你的回答</h2>
                       <p className="mb-8 text-[14px] leading-[22px] text-[#434655]">
-                        提示：{hintText || '本题未提供额外提示'}
+                        解析：{explanationText || '本题未提供额外解析'}
                       </p>
                       <div className="mb-8 rounded-lg border border-[var(--border-strong)] bg-[#f3f6fb] p-5 text-[14px] leading-[28px] text-[#1a1b23]">
                         {submittedAnswer}
@@ -648,7 +647,7 @@ function StudyWorkbenchContent() {
                         {currentQuestion.stem}
                       </h2>
                       <p className="mb-8 text-[14px] leading-[22px] text-[#434655]">
-                        提示：先用自己的话回答，提交后再查看解析。
+                        作答建议：先用自己的话回答，提交后再查看解析。
                       </p>
 
                       <div className="relative mb-8">
@@ -671,7 +670,7 @@ function StudyWorkbenchContent() {
 
                       {showHint ? (
                         <div className="mb-6 rounded-lg border border-[var(--border-strong)] bg-[#f3f2fe] p-4">
-                          <p className="text-[12px] font-semibold text-[#1a1b23]">提示</p>
+                          <p className="text-[12px] font-semibold text-[#1a1b23]">作答建议</p>
                           <p className="mt-2 text-[13px] leading-[22px] text-[#434655]">
                             请先尝试独立回忆本题关键点，提交后再查看完整解析。
                           </p>
@@ -692,7 +691,7 @@ function StudyWorkbenchContent() {
                             onClick={handleToggleHint}
                           >
                             <Lightbulb className="mr-2 h-4 w-4" />
-                            {showHint ? '收起提示' : '查看提示'}
+                            {showHint ? '收起作答建议' : '查看作答建议'}
                           </Button>
 
                           <Button
@@ -1114,7 +1113,7 @@ function ReviewValidationView({ task }: { task: ReviewTaskResponse }) {
 
       <section className="rounded-2xl border border-gray-200 bg-white p-6 shadow-sm">
         <div className="flex flex-wrap items-center justify-between gap-3">
-          <span className="text-xs font-semibold text-indigo-700">{getQuestionTypeLabel(question.type)}</span>
+          <span className="text-xs font-semibold text-indigo-700">文本作答</span>
           <Button asChild variant="secondary">
             <Link to={`/weakness/document/${task.documentId}`}>返回复习队列</Link>
           </Button>
