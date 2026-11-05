@@ -57,6 +57,9 @@ export type RunView = {
   finishReason: string | null
   errorCode: string | null
   errorMessage: string | null
+  /** Provider-level detail from the terminal event, e.g. 401 from the gateway. */
+  httpStatus: number | null
+  providerCode: string | null
   lastSeq: number
   createdAt: string
   updatedAt: string
@@ -98,6 +101,38 @@ export type ToolView = {
   dependsOn: string | null
 }
 
+export type ProviderProfileView = {
+  profileId: string
+  provider: string
+  modelId: string
+  baseUrl: string
+  protocol: string
+  /** Name of the environment variable holding the key, never the key itself. */
+  apiKeyEnv: string | null
+  capabilities: string[]
+  maxOutputTokens: number | null
+  hasCredentialRef: boolean
+}
+
+export type RunUsageCall = {
+  id: string
+  runId: string
+  providerProfileId: string
+  provider: string
+  modelId: string
+  startedAt: string
+  endedAt: string | null
+  durationMs: number | null
+  status: string
+  promptTokens: number | null
+  completionTokens: number | null
+  totalTokens: number | null
+  usageSource: 'provider' | 'unknown'
+  costEstimate: number | null
+  costCurrency: string | null
+  priceVersion: string | null
+}
+
 export type RunUsage = {
   runId: string
   calls: number
@@ -108,6 +143,15 @@ export type RunUsage = {
   cost: number | null
   costCurrency: string | null
   costSource: string | null
+  /** True when at least one call was not measured, so totals are unknown. */
+  partial: boolean
+}
+
+export type RunUsagePage = {
+  summary: RunUsage
+  calls: RunUsageCall[]
+  nextCursor: string | null
+  hasMore: boolean
 }
 
 export type ConfirmResult = {
@@ -133,6 +177,9 @@ const ERROR_CODES = new Set([
   'REVISION_CONFLICT',
   'STALE_CONTEXT',
   'AUTHORIZATION_REQUIRED',
+  // A credential was sent and refused by the gateway (401/403). Distinct from
+  // MODEL_NOT_CONFIGURED (nothing configured) and PROVIDER_UNAVAILABLE (down).
+  'AUTH_INVALID',
   'MODEL_NOT_CONFIGURED',
   'PROVIDER_UNAVAILABLE',
   'MODEL_CAPABILITY_UNSUPPORTED',
@@ -265,12 +312,28 @@ export function listTools(signal?: AbortSignal): Promise<ToolView[]> {
   )
 }
 
-export function getRunUsage(runId: string, signal?: AbortSignal): Promise<RunUsage> {
-  return request<{ summary: RunUsage }>(
+export function getRunUsage(
+  runId: string,
+  options: { cursor?: string; limit?: number; signal?: AbortSignal } = {},
+): Promise<RunUsagePage> {
+  const query: Record<string, string> = {}
+  if (options.cursor !== undefined) {
+    query.cursor = options.cursor
+  }
+  if (options.limit !== undefined) {
+    query.limit = String(options.limit)
+  }
+  return request<RunUsagePage>(
     'GET',
     `/api/agent/runs/${encodeURIComponent(runId)}/usage`,
-    { signal },
-  ).then((body) => body.summary)
+    { ...(Object.keys(query).length ? { query } : {}), signal: options.signal },
+  )
+}
+
+export function listProfiles(signal?: AbortSignal): Promise<ProviderProfileView[]> {
+  return request<{ profiles: ProviderProfileView[] }>('GET', '/api/agent/profiles', {
+    signal,
+  }).then((body) => body.profiles)
 }
 
 export function listMessages(

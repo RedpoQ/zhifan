@@ -40,6 +40,7 @@ import json
 import logging
 import os
 import queue
+import re
 import signal
 import subprocess
 import threading
@@ -50,6 +51,7 @@ from pathlib import Path
 from typing import Any, Callable, Mapping, Sequence
 
 from app.services.agent.runtime_adapter import (
+    PROVIDER_ERROR_TO_DOMAIN,
     EventType,
     FinishReason,
     RunHandle,
@@ -58,6 +60,7 @@ from app.services.agent.runtime_adapter import (
     RuntimeConfigSnapshot,
     RuntimeEventDraft,
     RuntimeOutcome,
+    ProviderErrorKind,
     RuntimeStartError,
     RuntimeStartRequest,
     RuntimeUnavailable,
@@ -530,8 +533,164 @@ def assistant_text(event: Mapping[str, Any]) -> str | None:
     return "".join(parts)
 
 
-def turn_finish_reason(event: Mapping[str, Any]) -> tuple[str, str | None, str | None] | None:
-    """Return ``(kind, error_code, error_message)`` for a ``turn/end`` event."""
+# Matches the leading HTTP status some adapters put in front of the body, e.g.
+# llm-pi-ai's `"401: {\"message\": \"…\"}"`. Deliberately anchored: a bare
+# three-digit match anywhere would also hit stack-trace line numbers.
+_LEADING_HTTP_STATUS = re.compile(r"^\s*([1-5]\d{2})\s*[:\-\u2013]")
+# Labelled form, e.g. "HTTP 502" or "statusCode: 429". The label is required: a
+# bare number anywhere in a message is usually a line number, not a status.
+_LABELLED_HTTP_STATUS = re.compile(
+    r"\b(?:HTTP|status(?:Code)?)\b\W{0,4}([1-5]\d{2})\b", re.IGNORECASE
+)
+
+# Message shapes that identify a local configuration problem rather than an
+# outage. Kept as patterns, not equality checks, because the wording belongs to
+# the adapter and changes between releases.
+_MISSING_CREDENTIAL_HINTS = (
+    "no api key",
+    "missing credential",
+    "missing_credential",
+    "api key is not set",
+    "no credential",
+)
+_AUTH_HINTS = ("unauthorized", "invalid api key", "invalid_api_key", "authentication")
+_MODEL_HINTS = (
+    "no configured model",
+    "unsupported model",
+    "unknown model",
+    "no adapter registered",
+    "model not found",
+    "model is not configured",
+)
+_UNAVAILABLE_HINTS = (
+    "econnrefused",
+    "etimedout",
+    "enotfound",
+    "econnreset",
+    "fetch failed",
+    "network",
+    "socket hang up",
+    "timed out",
+    "timeout",
+    "service unavailable",
+    "bad gateway",
+)
+
+
+@dataclass(frozen=True, slots=True)
+class ProviderFailure:
+    """A classified provider failure, ready to become a terminal run outcome."""
+
+    kind: ProviderErrorKind
+    domain_code: str
+    provider_code: str | None
+    http_status: int | None
+    message: str | None
+
+    def outcome_kwargs(self) -> dict[str, object]:
+        return {
+            "error_code": self.domain_code,
+            "error_message": self.message,
+            "provider_code": self.provider_code,
+            "http_status": self.http_status,
+        }
+
+
+def extract_http_status(*values: object) -> int | None:
+    """First HTTP status found in a structured field or a message prefix."""
+
+    for value in values:
+        if isinstance(value, dict):
+            for key in ("status", "statusCode", "httpStatus", "status_code"):
+                candidate = value.get(key)
+                if isinstance(candidate, int) and not isinstance(candidate, bool):
+                    if 100 <= candidate <= 599:
+                        return candidate
+            found = extract_http_status(*value.values())
+            if found is not None:
+                return found
+        elif isinstance(value, list):
+            found = extract_http_status(*value)
+            if found is not None:
+                return found
+        elif isinstance(value, str):
+            # Only a bounded prefix is inspected: an error message can be huge,
+            # and the status this adapter reports sits at the start of it.
+            head = value[:200]
+            match = _LEADING_HTTP_STATUS.match(head) or _LABELLED_HTTP_STATUS.search(head)
+            if match:
+                return int(match.group(1))
+    return None
+
+
+def classify_provider_error(
+    *,
+    provider_code: str | None = None,
+    message: str | None = None,
+    http_status: int | None = None,
+) -> ProviderFailure:
+    """Map an adapter's error report onto the four provider failure kinds.
+
+    Order matters: an explicit status code beats an adapter code, which beats
+    message hints. ``MISSING_CREDENTIAL`` is checked before the generic auth hint
+    so "no API key" is not reported as a rejected key.
+    """
+
+    lowered = (message or "").lower()
+    code_upper = (provider_code or "").upper()
+    status = http_status
+
+    if code_upper == "MISSING_CREDENTIAL" or any(
+        hint in lowered for hint in _MISSING_CREDENTIAL_HINTS
+    ):
+        kind = ProviderErrorKind.MISSING_CREDENTIAL
+    elif status in (401, 403) or code_upper in {"AUTH", "AUTH_INVALID", "UNAUTHORIZED"}:
+        kind = ProviderErrorKind.AUTH_INVALID
+        # An auth failure without a status is still an auth failure: 401 is the
+        # only status the gateway documents for it.
+        status = status or 401
+    elif code_upper in {"MODEL_NOT_CONFIGURED", "MODEL_UNKNOWN"} or any(
+        hint in lowered for hint in _MODEL_HINTS
+    ):
+        kind = ProviderErrorKind.MODEL_NOT_CONFIGURED
+    elif any(hint in lowered for hint in _AUTH_HINTS):
+        kind = ProviderErrorKind.AUTH_INVALID
+        status = status or 401
+    elif status is not None and status >= 500:
+        kind = ProviderErrorKind.PROVIDER_UNAVAILABLE
+    elif status in (408, 429):
+        kind = ProviderErrorKind.PROVIDER_UNAVAILABLE
+    else:
+        kind = ProviderErrorKind.PROVIDER_UNAVAILABLE
+
+    return ProviderFailure(
+        kind=kind,
+        domain_code=PROVIDER_ERROR_TO_DOMAIN[kind],
+        provider_code=provider_code,
+        http_status=status if kind is not ProviderErrorKind.MISSING_CREDENTIAL else status,
+        message=message,
+    )
+
+
+@dataclass(frozen=True, slots=True)
+class TurnEnd:
+    """The parsed ``turn/end`` reason."""
+
+    kind: str
+    provider_code: str | None
+    message: str | None
+    http_status: int | None
+
+    def failure(self) -> ProviderFailure:
+        return classify_provider_error(
+            provider_code=self.provider_code,
+            message=self.message,
+            http_status=self.http_status,
+        )
+
+
+def turn_finish_reason(event: Mapping[str, Any]) -> TurnEnd | None:
+    """Return the parsed ``turn/end`` reason, including any HTTP status."""
 
     if event.get("type") != "turn/end":
         return None
@@ -543,18 +702,20 @@ def turn_finish_reason(event: Mapping[str, Any]) -> tuple[str, str | None, str |
     if not isinstance(kind, str):
         return None
     error = reason.get("error")
-    code = message = None
+    provider_code = message = None
+    http_status = None
     if isinstance(error, dict):
         raw_code = error.get("code")
-        code = str(raw_code) if isinstance(raw_code, (str, int)) else None
+        provider_code = str(raw_code) if isinstance(raw_code, (str, int)) else None
         raw_message = error.get("message")
         message = str(raw_message) if raw_message is not None else None
-    return kind, code, message
-
-
-DSH_ERROR_CODE_MAP: Mapping[str, str] = {
-    "MISSING_CREDENTIAL": "MODEL_NOT_CONFIGURED",
-}
+        http_status = extract_http_status(error)
+    return TurnEnd(
+        kind=kind,
+        provider_code=provider_code,
+        message=message,
+        http_status=http_status,
+    )
 
 FINISH_REASON_MAP: Mapping[str, FinishReason] = {
     "completed": FinishReason.COMPLETED,
@@ -637,7 +798,15 @@ class DshRuntime:
             )
         except DshError as exc:
             process.terminate(timeout_seconds=self._config.cancel_timeout_seconds)
-            raise RuntimeStartError(str(exc)) from exc
+            failure = classify_provider_error(
+                message=str(exc), http_status=extract_http_status(str(exc))
+            )
+            raise RuntimeStartError(
+                str(exc),
+                code=failure.domain_code,
+                http_status=failure.http_status,
+                provider_code=failure.provider_code,
+            ) from exc
 
         session = _Session(
             run_id=request.run_id,
@@ -769,7 +938,7 @@ class _Session:
     # -- worker ----------------------------------------------------------
     def _pump(self) -> None:
         deadline = time.monotonic() + self.runtime_config.run_timeout_seconds
-        finish: tuple[str, str | None, str | None] | None = None
+        finish: TurnEnd | None = None
         final_text: str | None = None
         emitted_text = False
         try:
@@ -864,18 +1033,20 @@ class _Session:
             self.callbacks.on_event(
                 RuntimeEventDraft(type=EventType.TEXT_DELTA, payload={"text": final_text})
             )
-        kind, error_code, error_message = finish or ("completed", None, None)
-        mapped = FINISH_REASON_MAP.get(kind, FinishReason.ERROR)
+        turn = finish or TurnEnd(
+            kind="completed", provider_code=None, message=None, http_status=None
+        )
+        mapped = FINISH_REASON_MAP.get(turn.kind, FinishReason.ERROR)
+        failure_kwargs: dict[str, object] = {}
+        if mapped is FinishReason.ERROR:
+            # The adapter reported a failure: classify it once, here, so the
+            # run's error code, provider code and HTTP status stay consistent.
+            failure_kwargs = turn.failure().outcome_kwargs()
         self._finish(
             RuntimeOutcome(
                 finish_reason=mapped,
                 final_response=final_text or "",
-                error_code=(
-                    DSH_ERROR_CODE_MAP.get(error_code, "PROVIDER_UNAVAILABLE")
-                    if error_code
-                    else None
-                ),
-                error_message=error_message,
+                **failure_kwargs,  # type: ignore[arg-type]
             )
         )
 
@@ -892,7 +1063,6 @@ class _Session:
 
 
 __all__ = [
-    "DSH_ERROR_CODE_MAP",
     "DshError",
     "DshRpcError",
     "DshRuntime",
@@ -900,7 +1070,11 @@ __all__ = [
     "DshTimeout",
     "DshTransportClosed",
     "FINISH_REASON_MAP",
+    "ProviderFailure",
+    "TurnEnd",
     "assistant_text",
+    "classify_provider_error",
+    "extract_http_status",
     "map_session_event",
     "turn_finish_reason",
 ]

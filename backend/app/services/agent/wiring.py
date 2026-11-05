@@ -76,8 +76,15 @@ def build_services(
     catalog: ToolCatalog | None = None,
 ) -> AgentServices:
     resolved_clock = clock or (lambda: datetime.now(UTC))
+    # Built before the run service: the run service accounts every settled run
+    # through it (one provider_call row per run, from that run's own events).
+    usage = UsageService(store, prices=prices, clock=resolved_clock)
     runs = RunService(
-        store, clock=resolved_clock, id_factory=id_factory, limits=limits
+        store,
+        clock=resolved_clock,
+        id_factory=id_factory,
+        limits=limits,
+        usage_recorder=usage,
     )
     authorizations = AuthorizationService(store, clock=resolved_clock)
     resolved_catalog = catalog or build_default_catalog()
@@ -99,7 +106,7 @@ def build_services(
         context=context,
         dispatcher=dispatcher,
         conversations=ConversationService(store, clock=resolved_clock),
-        usage=UsageService(store, prices=prices, clock=resolved_clock),
+        usage=usage,
         profiles=profiles or ProviderProfileRegistry(),
         runtimes=runtimes or ConfigurableRuntimeProvider(),
     )

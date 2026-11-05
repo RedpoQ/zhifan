@@ -81,6 +81,31 @@ RUN_STATE_ORDER: Mapping[RunState, frozenset[RunState]] = {
 }
 
 
+class ProviderErrorKind(StrEnum):
+    """Why a provider call failed, before it is mapped to a domain code.
+
+    Two of these are *not* domain codes: ``MISSING_CREDENTIAL`` is a local
+    configuration problem (the run cannot be configured) and ``AUTH_INVALID`` is
+    the gateway rejecting the credential we do have. Keeping them separate is what
+    lets the UI say "网关 401" instead of "provider 不可用".
+    """
+
+    MISSING_CREDENTIAL = "MISSING_CREDENTIAL"
+    AUTH_INVALID = "AUTH_INVALID"
+    PROVIDER_UNAVAILABLE = "PROVIDER_UNAVAILABLE"
+    MODEL_NOT_CONFIGURED = "MODEL_NOT_CONFIGURED"
+
+
+PROVIDER_ERROR_TO_DOMAIN: Mapping[ProviderErrorKind, str] = {
+    # No credential is configured locally: the model is unusable, not "down".
+    ProviderErrorKind.MISSING_CREDENTIAL: "MODEL_NOT_CONFIGURED",
+    # A credential was sent and refused: the caller must act on the key.
+    ProviderErrorKind.AUTH_INVALID: "AUTH_INVALID",
+    ProviderErrorKind.PROVIDER_UNAVAILABLE: "PROVIDER_UNAVAILABLE",
+    ProviderErrorKind.MODEL_NOT_CONFIGURED: "MODEL_NOT_CONFIGURED",
+}
+
+
 class FinishReason(StrEnum):
     """Terminal outcome reported by a runtime (maps to a terminal run state)."""
 
@@ -136,6 +161,11 @@ class RuntimeOutcome:
     final_response: str = ""
     error_code: str | None = None
     error_message: str | None = None
+    # Provider-level diagnostics: the raw adapter code (e.g. ``AUTH``) and the
+    # HTTP status when the failure came from an HTTP response. Both are carried
+    # into the terminal event payload so the UI can show "网关 401".
+    provider_code: str | None = None
+    http_status: int | None = None
 
 
 # ---------------------------------------------------------------------------
@@ -246,6 +276,26 @@ class RuntimeUnavailable(RuntimeError):
 
 
 class RuntimeStartError(RuntimeError):
-    """The runtime could not be started (maps to PROVIDER_UNAVAILABLE)."""
+    """The runtime could not be started.
+
+    ``code`` is a domain code chosen by the adapter after classification
+    (``MODEL_NOT_CONFIGURED`` for an unknown model/route, ``AUTH_INVALID`` for a
+    rejected credential, ``PROVIDER_UNAVAILABLE`` otherwise), and the HTTP status
+    is kept for the run's terminal event.
+    """
 
     code = "PROVIDER_UNAVAILABLE"
+
+    def __init__(
+        self,
+        message: str,
+        *,
+        code: str | None = None,
+        http_status: int | None = None,
+        provider_code: str | None = None,
+    ) -> None:
+        super().__init__(message)
+        if code:
+            self.code = code
+        self.http_status = http_status
+        self.provider_code = provider_code

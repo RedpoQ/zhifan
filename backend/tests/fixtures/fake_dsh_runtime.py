@@ -12,6 +12,11 @@ Behaviour is selected with ``FAKE_DSH_MODE``:
                        ``turn/end`` completed, then ``session.status`` idle
 ``message_only``      no deltas: only ``assistant/message`` (final-text path)
 ``missing_credential`` ``turn/end`` with ``error.code = MISSING_CREDENTIAL``
+``auth401``           ``turn/end`` in the llm-pi-ai shape: code ``AUTH`` plus a
+                       ``"401: {…}"`` message and no structured status field
+``unreachable``       ``turn/end`` with a transport failure message and no code
+``model_unknown``     ``initialize`` answers with a JSON-RPC error, the way
+                       llm-pi-ai rejects a model that is not in its catalog
 ``hang``              replies to the prompt then never goes idle (cancel test)
 ``crash``             exits 1 right after the prompt acknowledgement
 ``pollute``           writes a non-JSON line to stdout before answering
@@ -112,7 +117,40 @@ def emit_turn(with_deltas: bool = True) -> None:
         )
         answer = json.loads(sys.stdin.readline() or "{}")
         note("approval_answer=" + json.dumps(answer.get("result"), ensure_ascii=False))
-    if MODE == "missing_credential":
+    if MODE == "auth401":
+        event(
+            "turn/end",
+            13,
+            {
+                "turn": 1,
+                "reason": {
+                    "kind": "error",
+                    "error": {
+                        "code": "AUTH",
+                        "message": (
+                            '401: {"code":null,"message":"the API key is not an '
+                            'enabled magpie gateway key","param":null,'
+                            '"type":"authentication_error"}'
+                        ),
+                    },
+                },
+            },
+        )
+    elif MODE == "unreachable":
+        event(
+            "turn/end",
+            13,
+            {
+                "turn": 1,
+                "reason": {
+                    "kind": "error",
+                    "error": {
+                        "message": "fetch failed: connect ECONNREFUSED 192.168.1.173:3425",
+                    },
+                },
+            },
+        )
+    elif MODE == "missing_credential":
         event(
             "turn/end",
             13,
@@ -173,6 +211,13 @@ def main(argv: list[str]) -> int:
         method = message.get("method")
         request_id = message.get("id")
         if method == "initialize":
+            if MODE == "model_unknown":
+                error(
+                    request_id,
+                    -32603,
+                    'pi-ai provider "magpie" has no configured model "opencode-go/nope"',
+                )
+                continue
             result(
                 request_id,
                 {
