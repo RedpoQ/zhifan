@@ -17,6 +17,7 @@ from pathlib import Path
 import pytest
 
 from app.storage import database
+from app.storage import migrations
 from app.storage.migrations.m0003_notes import TABLES as NOTE_TABLES
 
 
@@ -58,7 +59,7 @@ def _seed_note(conn: sqlite3.Connection, note_id: str = "note-1") -> None:
 
 
 def test_fresh_database_records_the_notes_step_and_creates_both_tables(db_path: Path) -> None:
-    assert _ledger(db_path) == ["0001_baseline", "0002_activity_observation", "0003_notes"]
+    assert _ledger(db_path) == list(migrations.baseline_and_steps())
     assert set(NOTE_TABLES) == {"notes", "note_revisions"}
     assert set(NOTE_TABLES) <= _tables(db_path)
     with closing(database.get_connection(db_path)) as conn:

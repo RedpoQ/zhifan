@@ -21,10 +21,17 @@ Rules for a step (enforced by ``database._apply_schema_migrations``):
   ``sqlite3.connect`` (G8).
 * A step's ``version`` is ``NNNN_snake_name`` with a zero-padded four digit
   prefix; ordering is plain string ordering of that prefix.
+
+Numbers are allocated up front and must not be reused: the runner applies every
+registered version that is missing from the ledger, in version order, so a step
+registered *after* a higher number has shipped still runs on the next start
+(late, not skipped). That is why a Work asks W1 for a number before writing DDL
+instead of picking one locally.
 """
 from __future__ import annotations
 
 import re
+import sys
 from dataclasses import dataclass
 from typing import Callable, Sequence
 
@@ -62,8 +69,9 @@ def _load_registry() -> tuple[Migration, ...]:
     # package stays free of import cycles with app.storage.database.
     from .m0002_activity_observation import MIGRATION as activity_observation
     from .m0003_notes import MIGRATION as notes
+    from .m0004_agent_tables import MIGRATION as agent_tables
 
-    return (activity_observation, notes)
+    return (activity_observation, notes, agent_tables)
 
 
 def registered() -> tuple[Migration, ...]:
@@ -78,3 +86,17 @@ def registered() -> tuple[Migration, ...]:
 def baseline_and_steps() -> Sequence[str]:
     """Every version the current code expects, for diagnostics and tests."""
     return (BASELINE_VERSION, *(migration.version for migration in registered()))
+
+
+def created_tables() -> frozenset[str]:
+    """Every table the registered steps create.
+
+    A step may expose ``TABLES``; schema tests use this to assert "the upgrade
+    added exactly the expected tables" without hardcoding a list that rots as
+    soon as another Work registers a step.
+    """
+    tables: set[str] = set()
+    for migration in registered():
+        module = sys.modules[migration.apply.__module__]
+        tables.update(getattr(module, "TABLES", ()))
+    return frozenset(tables)
