@@ -546,3 +546,21 @@ Design Freeze 的含义：
 
 - 迁移整体重写为单一版本化框架：收益是概念统一，代价是重放全部历史补丁、重新验证旧库迁移，本轮否决。
 - 工作区快照放 `localStorage`：实现快，但无法参与备份/恢复，也会制造第二个 localStorage 所有者，否决。
+
+## 2026-11-05：复习域新旧链路兼容（R1-005）
+
+决定（W6 草案经 W0 收编）：
+
+- 旧 `review_tasks` 的两种形态**显式保留**，只在新视图层给出稳定标签 `legacy_weakness`（`weakness_item_id IS NOT NULL`）与 `legacy_recall`（`weakness_item_id IS NULL`）；不新增状态枚举、不迁移历史行。
+- 真实身份是旧 `review_task_id`，不生成影子 ID；列表是只读联合投影，旧分支只 `SELECT`，不复制状态列。
+- 旧任务的开始/完成/验证仍调用 `review_task_service` / `recall_service` 既有入口；投影不提供任何“把旧任务变成新会话”的写接口。
+- `completed ≠ mastered`：新 `review_sessions.state = completed` 只表示本次活动结束，不写弱点或旧任务状态，`mastery` / `capabilityConclusion` 恒为 null。
+- 旧 `validated` 渲染为 `verification.scope = "this_round"`、`mastery = null`，界面沿用“本轮验证通过”，禁止“已掌握”。
+- `review_schedules` 只回答“何时再检查”，不做掌握判定，不引入 FSRS 或固定掌握率；`due_at` 未知为 null。
+- 新会话的提示/回答只落 `user_report` / `app_observed` / `model_inference`；自评永不写成 `app_observed` 的正确性结论。
+
+原因：旧链路已经是“双形态单表 + 单一状态机”，重写枚举会同时破坏历史 Attempt 可解释性、弱点驱动重开语义和 recall 型“不做语义判定”的诚实边界。
+
+替代方案：把所有旧任务迁移成新会话状态枚举——被否决，等于用展示层目标改写历史事实与既有验证合同。
+
+`R1_BACKLOG.yaml` 的 R1-005 状态在集成验收完成前保持 BLOCKED，不在本条目中提前标 DONE。
