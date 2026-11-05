@@ -258,6 +258,25 @@ describe('AppStartupGate', () => {
     expect(screen.getByText(/desktop-startup\.log/)).toBeInTheDocument()
   })
 
+  it('stops polling and clears the slow/timeout timers once the workspace is ready', async () => {
+    vi.useFakeTimers()
+
+    renderGate()
+    await flush()
+    expect(screen.getByTestId('workspace')).toBeInTheDocument()
+    const callsWhenReady = getBackendStatus.mock.calls.length
+
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(POLL_INTERVAL_MS * 5 + SLOW_THRESHOLD_MS + START_TIMEOUT_MS)
+    })
+
+    expect(getBackendStatus.mock.calls.length).toBe(callsWhenReady)
+    expect(screen.getByTestId('workspace')).toBeInTheDocument()
+    // The cleared timers must not push a late slow hint or timeout error over the app.
+    expect(screen.queryByText('仍在准备本地服务')).not.toBeInTheDocument()
+    expect(screen.queryByText(/启动失败/)).not.toBeInTheDocument()
+  })
+
   it('clears polling timers on unmount', async () => {
     vi.useFakeTimers()
     getBackendStatus.mockResolvedValue(

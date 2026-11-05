@@ -45,6 +45,19 @@ export function AppStartupGate({ children }: AppStartupGateProps) {
     mountedRef.current = true
     let cancelled = false
 
+    // 定时器由 effect 持有，ready 后连同轮询一起清掉：应用运行期间不再发 IPC。
+    let slowTimer: number | undefined
+    let timeoutTimer: number | undefined
+    let pollTimer: number | undefined
+    function stopTimers() {
+      if (slowTimer !== undefined) window.clearTimeout(slowTimer)
+      if (timeoutTimer !== undefined) window.clearTimeout(timeoutTimer)
+      if (pollTimer !== undefined) window.clearInterval(pollTimer)
+      slowTimer = undefined
+      timeoutTimer = undefined
+      pollTimer = undefined
+    }
+
     async function startIfStopped(next: BackendStatus) {
       if (startInFlightRef.current || startAttemptedRef.current) return
       // Rust setup 已经拉起后端；starting 阶段只轮询，不重复 start。
@@ -73,6 +86,11 @@ export function AppStartupGate({ children }: AppStartupGateProps) {
         setReadFailed(false)
         // 只有真正有进展才清掉启动失败：stopped 说明 start_backend 没拉起服务。
         if (next.running || next.status === 'starting') setStartFailed(false)
+        if (next.running && next.healthy) {
+          // 就绪就是终点：停掉轮询与 slow/timeout 计时器，不再制造并行状态。
+          stopTimers()
+          return
+        }
         // 启动请求不阻塞轮询：Rust 的启动调用内部有生命周期锁，可能持续数秒。
         void startIfStopped(next)
       } catch {
@@ -85,22 +103,20 @@ export function AppStartupGate({ children }: AppStartupGateProps) {
 
     void poll()
 
-    const slowTimer = window.setTimeout(() => {
+    slowTimer = window.setTimeout(() => {
       if (!cancelled) setSlow(true)
     }, SLOW_THRESHOLD_MS)
-    const timeoutTimer = window.setTimeout(() => {
+    timeoutTimer = window.setTimeout(() => {
       if (!cancelled) setTimedOut(true)
     }, START_TIMEOUT_MS)
-    const pollTimer = window.setInterval(() => {
+    pollTimer = window.setInterval(() => {
       void poll()
     }, POLL_INTERVAL_MS)
 
     return () => {
       cancelled = true
       mountedRef.current = false
-      window.clearTimeout(slowTimer)
-      window.clearTimeout(timeoutTimer)
-      window.clearInterval(pollTimer)
+      stopTimers()
     }
   }, [attempt])
 
