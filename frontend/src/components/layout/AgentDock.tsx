@@ -3,7 +3,7 @@ import { Bot, Send, Square, X } from 'lucide-react'
 import { Link } from 'react-router-dom'
 
 import { Button } from '@/components/ui/button'
-import { cancelRun, createRun, getRun, getRunEvents } from '@/lib/clients/agent'
+import { cancelRun, createRun, getRun, getRunEvents, TERMINAL_RUN_STATES } from '@/lib/clients/agent'
 import { AgentRunTracker, type RunTrackerSnapshot } from '@/lib/clients/agent-runs'
 import { getConfigStatus } from '@/lib/desktop-config-api'
 import { cn } from '@/lib/utils'
@@ -15,7 +15,9 @@ import { cn } from '@/lib/utils'
  * - 这里是**壳层的抽屉与就绪判定**，不是第二套 Agent 领域 UI；
  * - 未配置模型时不发任何 `/api/agent/*` 请求，只显示明确空状态与设置入口；
  * - 已配置时复用既有 client（`lib/clients/agent`）与 `AgentRunTracker` 轮询，
- *   不在这里自建计时器或事件去重规则。
+ *   不在这里自建计时器或事件去重规则；
+ * - 一次只跟踪一个 run：运行中不给第二次发送留出"静默丢 run"的路径；
+ *   抽屉关闭/卸载时停轮询、丢弃在途 `createRun` 的结果，不留无人跟踪的轮询。
  */
 
 const AGENT_RUN_SOURCE = { getRun, getRunEvents, cancelRun }
@@ -93,40 +95,74 @@ function AgentComposer() {
   const [error, setError] = useState<string | null>(null)
   const [snapshot, setSnapshot] = useState<RunTrackerSnapshot | null>(null)
   const trackerRef = useRef<AgentRunTracker | null>(null)
+  /** 卸载后丢弃在途 `createRun` 的结果，否则会留下没有 owner 的 tracker。 */
+  const mountedRef = useRef(true)
+  const createRunAbortRef = useRef<AbortController | null>(null)
 
-  useEffect(
-    () => () => {
+  /**
+   * 关闭抽屉/卸载 = 停止本地跟踪：
+   * - 在途 `createRun` 被 abort，且它的结果一律丢弃（否则会留下没有 owner 的轮询）；
+   * - 已在跟踪的 run 停止轮询，不再请求 `/api/agent/*`。
+   *
+   * 已知边界：关闭抽屉**不会**取消服务端 run（取消必须由用户明确点“停止”）。
+   * 因此运行中关闭抽屉会结束本地跟踪，重新打开是新的会话——这也是运行中禁止
+   * 二次发送、必须先点“停止”的原因：发送路径不会静默丢弃一个仍在运行的 run。
+   */
+  useEffect(() => {
+    mountedRef.current = true
+    return () => {
+      mountedRef.current = false
+      createRunAbortRef.current?.abort()
+      createRunAbortRef.current = null
       trackerRef.current?.stop()
       trackerRef.current = null
-    },
-    [],
-  )
+    }
+  }, [])
+
+  // 轮询只在当前 run 未到终态时进行；一条 run 结束前不允许再发一条，
+  // 否则前一条就再也看不见、也无法从 UI 取消。
+  const runActive = snapshot !== null && !TERMINAL_RUN_STATES.has(snapshot.state)
 
   async function send() {
     const text = input.trim()
-    if (!text || sending) return
+    // 运行中不创建第二条 run：按钮已禁用，这里再挡一次程序化提交。
+    if (!text || sending || runActive) return
     setSending(true)
     setError(null)
+    const controller = new AbortController()
+    createRunAbortRef.current = controller
     try {
-      const run = await createRun({ input: text })
+      const run = await createRun({ input: text }, controller.signal)
+      // 抽屉已关闭：run 结果一律丢弃，不创建 tracker（W-1）。
+      if (!mountedRef.current) return
       setInput('')
       trackerRef.current?.stop()
       const tracker = new AgentRunTracker(AGENT_RUN_SOURCE, run.runId, run)
       trackerRef.current = tracker
-      tracker.subscribe(setSnapshot)
+      tracker.subscribe((next) => {
+        if (mountedRef.current) setSnapshot(next)
+      })
       tracker.start()
     } catch (reason) {
+      if (!mountedRef.current) return
+      // 关闭抽屉引起的中止不是用户可见的错误。
+      if (reason instanceof DOMException && reason.name === 'AbortError') return
       setError(describeError(reason))
     } finally {
-      setSending(false)
+      createRunAbortRef.current = null
+      if (mountedRef.current) setSending(false)
     }
   }
 
   function stop() {
     const tracker = trackerRef.current
     if (!tracker) return
+    // 先停本地轮询，再用 tracker.cancel() 显式取消服务端 run：两步都不省略，
+    // 否则服务端会留下没人跟踪的 running；取消结果回到快照后“发送”才会重新可用。
     tracker.stop()
-    void Promise.resolve(cancelRun(tracker.getSnapshot().runId)).catch((reason: unknown) => setError(describeError(reason)))
+    void tracker.cancel().catch((reason: unknown) => {
+      if (mountedRef.current) setError(describeError(reason))
+    })
   }
 
   const events = snapshot?.events ?? []
@@ -157,6 +193,7 @@ function AgentComposer() {
           </p>
         )}
         {error ? <p role="alert" className="rounded-xl border border-[var(--border)] bg-[var(--surface-soft)] p-2 text-[var(--secondary)]">{error}</p> : null}
+
       </div>
       <form
         className="shrink-0 space-y-2 border-t border-[var(--border)] p-3"
@@ -175,13 +212,18 @@ function AgentComposer() {
           className="w-full resize-none rounded-xl border border-[var(--border)] bg-[var(--panel-bg)] px-3 py-2 text-sm text-[var(--ink)]"
         />
         <div className="flex items-center gap-2">
-          <Button type="submit" disabled={sending || !input.trim()}>
+          <Button type="submit" disabled={sending || runActive || !input.trim()}>
             <Send aria-hidden="true" className="h-4 w-4" />{sending ? '发送中…' : '发送'}
           </Button>
           <Button type="button" variant="ghost" onClick={stop} disabled={!snapshot || isTerminal(snapshot)}>
             <Square aria-hidden="true" className="h-4 w-4" />停止
           </Button>
         </div>
+        {runActive ? (
+          <p role="status" data-testid="agent-run-active-notice" className="text-xs leading-5 text-[var(--secondary)]">
+            上一个运行仍在进行中：等它结束，或先点“停止”再发送。
+          </p>
+        ) : null}
       </form>
     </div>
   )
