@@ -537,10 +537,15 @@ def build_default_catalog() -> ToolCatalog:
                 else ToolRisk.WRITE,
                 description=description,
                 input_schema=schema,
-                handler=_unavailable(name, depends_on, f"{depends_on} has not landed"),
+                handler=_unavailable(name, depends_on, "the agent write path is not wired yet"),
                 requires_grant=not name.endswith(".propose"),
                 depends_on=depends_on,
-                unavailable_reason=f"{depends_on} has not landed",
+                # The domain service may already exist (note_service, activity_service);
+                # what is missing is this agent-side write path. Saying "W4 has not
+                # landed" after W4 landed would be a false statement to the model.
+                unavailable_reason=(
+                    f"the agent write path is not wired yet (slice {depends_on})"
+                ),
             )
         )
     return catalog
