@@ -278,6 +278,12 @@ def find_response_by_dedupe_key(
     ).fetchone()
 
 
+def get_response(conn: sqlite3.Connection, response_id: str) -> sqlite3.Row | None:
+    return conn.execute(
+        "SELECT * FROM review_session_responses WHERE id = ?;", (response_id,)
+    ).fetchone()
+
+
 def insert_response(
     conn: sqlite3.Connection,
     *,
@@ -354,6 +360,7 @@ def insert_teaching_segment(
     state: str,
     artifact_kind: str | None,
     artifact_id: str | None,
+    draft_ref: str | None,
     started_at: str,
     ended_at: str | None,
     dedupe_key: str,
@@ -365,13 +372,13 @@ def insert_teaching_segment(
         """
         INSERT INTO review_teaching_segments (
           id, session_id, reason, state, artifact_kind, artifact_id,
-          started_at, ended_at, dedupe_key, request_fingerprint,
+          draft_ref, started_at, ended_at, dedupe_key, request_fingerprint,
           created_at, updated_at
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?);
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?);
         """,
         (
             id, session_id, reason, state, artifact_kind, artifact_id,
-            started_at, ended_at, dedupe_key, request_fingerprint,
+            draft_ref, started_at, ended_at, dedupe_key, request_fingerprint,
             created_at, updated_at,
         ),
     )
@@ -521,3 +528,77 @@ def find_open_teaching_segment(
         " ORDER BY started_at, id LIMIT 1;",
         (session_id,),
     ).fetchone()
+
+
+# ---------------------------------------------------------------------------
+# review_response_feedback
+# ---------------------------------------------------------------------------
+
+
+def find_feedback_by_dedupe_key(
+    conn: sqlite3.Connection, dedupe_key: str
+) -> sqlite3.Row | None:
+    return conn.execute(
+        "SELECT * FROM review_response_feedback WHERE dedupe_key = ?;",
+        (dedupe_key,),
+    ).fetchone()
+
+
+def insert_feedback(
+    conn: sqlite3.Connection,
+    *,
+    id: str,
+    response_id: str,
+    source_type: str,
+    verdict: str | None,
+    body: str,
+    model_ref: str | None,
+    produced_at: str,
+    dedupe_key: str,
+    request_fingerprint: str,
+    created_at: str,
+) -> None:
+    conn.execute(
+        """
+        INSERT INTO review_response_feedback (
+          id, response_id, source_type, verdict, body, model_ref,
+          produced_at, dedupe_key, request_fingerprint, created_at
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?);
+        """,
+        (
+            id, response_id, source_type, verdict, body, model_ref,
+            produced_at, dedupe_key, request_fingerprint, created_at,
+        ),
+    )
+
+
+def list_feedbacks(
+    conn: sqlite3.Connection, response_id: str
+) -> list[sqlite3.Row]:
+    return list(
+        conn.execute(
+            """
+            SELECT * FROM review_response_feedback
+            WHERE response_id = ?
+            ORDER BY produced_at, id;
+            """,
+            (response_id,),
+        ).fetchall()
+    )
+
+
+def list_session_feedbacks(
+    conn: sqlite3.Connection, session_id: str
+) -> list[sqlite3.Row]:
+    """Every feedback row of a session, with its response id, in one query."""
+    return list(
+        conn.execute(
+            """
+            SELECT f.* FROM review_response_feedback f
+            JOIN review_session_responses r ON r.id = f.response_id
+            WHERE r.session_id = ?
+            ORDER BY f.produced_at, f.id;
+            """,
+            (session_id,),
+        ).fetchall()
+    )

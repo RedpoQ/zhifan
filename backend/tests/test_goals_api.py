@@ -233,3 +233,138 @@ def test_reads_do_not_write_the_database(api: tuple[TestClient, Path]) -> None:
     assert client.get(f"/api/goals/{created['id']}").status_code == 200
 
     assert db_path.read_bytes() == before
+
+
+# ---------------------------------------------------------------------------
+# W5-06/W5-07: external-learning reports and read-only progress
+# ---------------------------------------------------------------------------
+
+
+def test_parsing_a_report_is_a_preview_without_a_write(api: tuple[TestClient, Path]) -> None:
+    client, db_path = api
+    before = db_path.read_bytes()
+
+    response = client.post(
+        "/api/external-learning-reports/parse",
+        json={"rawText": "两套听力各约 65%", "referenceDate": "2026-11-05"},
+    )
+
+    assert response.status_code == 200, response.text
+    parsed = response.json()
+    assert parsed["quantities"][0] == {"value": 2, "unit": "套", "span": "两套"}
+    assert parsed["accuracyPercent"] == 65
+    assert parsed["topics"] == ["听力"]
+    assert parsed["sourceType"] == "user_report"
+    assert parsed["verification"] == "not_verified"
+    assert db_path.read_bytes() == before
+
+
+def test_recording_a_report_keeps_the_words_and_replays_safely(
+    api: tuple[TestClient, Path],
+) -> None:
+    client, _db_path = api
+    body = {
+        "rawText": "昨天两套听力各约 65%，练了30分钟",
+        "dedupeKey": "report-1",
+        "reportedAt": "2026-11-05T20:00:00+00:00",
+    }
+
+    first = client.post("/api/external-learning-reports", json=body)
+    replay = client.post("/api/external-learning-reports", json=body)
+
+    assert first.status_code == 200, first.text
+    payload = first.json()
+    assert payload["status"] == "applied"
+    assert payload["record"]["rawText"] == body["rawText"]
+    assert payload["record"]["sourceType"] == "user_report"
+    assert payload["record"]["verification"] == "not_verified"
+    assert payload["record"]["occurredOn"] == "2026-11-04"
+    assert payload["parse"]["durationMinutes"] == 30
+    assert payload["verification"] == "not_verified"
+    assert payload["capabilityClaim"] is None
+    assert replay.json()["status"] == "already_applied"
+    assert replay.json()["record"]["id"] == payload["record"]["id"]
+
+
+def test_progress_endpoint_returns_four_components_and_no_percentage(
+    api: tuple[TestClient, Path],
+) -> None:
+    client, _db_path = api
+    goal = _create(client, weeklyBudgetMinutes=90, deadline="2026-03-01")
+    activities_app = FastAPI()
+    from app.api.activities import router as activity_router
+
+    activities_app.include_router(activity_router, prefix="/api")
+    activities = TestClient(activities_app)
+    activity = activities.post(
+        "/api/activities",
+        json={"activityKind": "practice", "goalIds": [goal["id"]]},
+    ).json()
+    report = client.post(
+        "/api/external-learning-reports",
+        json={
+            "rawText": "两套听力各约 65%",
+            "dedupeKey": "report-1",
+            "activityId": activity["id"],
+        },
+    )
+    assert report.status_code == 200, report.text
+
+    proposal = client.post(
+        f"/api/goals/{goal['id']}/plans",
+        json={"title": "计划", "tasks": [{"title": "摸底"}, {"title": "复盘"}]},
+    ).json()["proposal"]
+    accepted = client.post(f"/api/goals/{goal['id']}/plans/{proposal['id']}/accept").json()
+    task_id = accepted["revision"]["tasks"][0]["id"]
+    client.post(f"/api/goals/{goal['id']}/plan-tasks/{task_id}", json={"status": "done"})
+
+    response = client.get(f"/api/goals/{goal['id']}/progress")
+
+    assert response.status_code == 200, response.text
+    progress = response.json()
+    assert progress["combinedPercentage"] is None
+    assert set(progress["progress"]) == {
+        "activityCompletion",
+        "taskCompletion",
+        "selfReport",
+        "evidenceConclusion",
+    }
+    assert progress["progress"]["activityCompletion"]["activities"] == 1
+    assert progress["progress"]["taskCompletion"]["byStatus"]["done"] == 1
+    assert progress["progress"]["selfReport"]["reportedPercentages"] == [65.0]
+    assert progress["progress"]["selfReport"]["verification"] == "not_verified"
+    assert progress["progress"]["evidenceConclusion"]["status"] == "not_established"
+    # The goal itself did not become "completed" because a task was ticked.
+    assert client.get(f"/api/goals/{goal['id']}").json()["lifecycleStatus"] == "active"
+
+
+def test_progress_overview_and_budget_conflicts(api: tuple[TestClient, Path]) -> None:
+    client, db_path = api
+    _create(client, name="听力", weeklyBudgetMinutes=90)
+    _create(client, name="写作", goalKind="project", weeklyBudgetMinutes=60)
+    before = db_path.read_bytes()
+
+    overview = client.get("/api/goals/progress")
+    conflict = client.get("/api/goals/budget-conflicts", params={"availableWeeklyMinutes": 120})
+    no_time = client.get("/api/goals/budget-conflicts")
+
+    assert overview.status_code == 200, overview.text
+    assert overview.json()["total"] == 2
+    assert overview.json()["combinedPercentage"] is None
+    assert conflict.status_code == 200, conflict.text
+    assert conflict.json()["status"] == "conflict"
+    assert conflict.json()["conflicts"][0]["overageMinutes"] == 30
+    assert conflict.json()["deadlinesUnchanged"] is True
+    assert no_time.json()["status"] == "unknown_available_time"
+    assert db_path.read_bytes() == before
+
+
+def test_invalid_available_time_and_unknown_goal_progress(api: tuple[TestClient, Path]) -> None:
+    client, _db_path = api
+
+    invalid = client.get("/api/goals/budget-conflicts", params={"availableWeeklyMinutes": 0})
+    missing = client.get("/api/goals/goal-missing/progress")
+
+    assert invalid.status_code == 422
+    assert missing.status_code == 404
+    assert missing.json()["detail"]["code"] == "RESOURCE_NOT_FOUND"
