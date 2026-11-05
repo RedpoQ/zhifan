@@ -2,6 +2,7 @@ import { act, fireEvent, render, screen } from '@testing-library/react'
 import { describe, expect, it } from 'vitest'
 
 import { WorkspaceHost } from './WorkspaceHost'
+import { createOpenUIViewEntry } from './openui'
 import { createViewRegistry, type TabRendererProps, type ViewRegistry } from './registry'
 import type { ContentRef } from '@/lib/workspace/content-ref'
 import { createWorkspaceStore, viewStateKey } from '@/lib/workspace/workspace-store'
@@ -306,5 +307,37 @@ describe('adapter 暴露给宿主', () => {
       'test:pane_1:tab_1',
     )
     expect(adapterIndex.size()).toBe(1)
+  })
+})
+
+describe('openui 内容类型', () => {
+  it('按注册的入口渲染交互内容，卸载时清理 adapter 索引', async () => {
+    const store = createWorkspaceStore()
+    store.openTab({ kind: 'openui', id: 'art_1' })
+    const adapterIndex = createAdapterIndex()
+    const registry = createViewRegistry()
+    registry.register(
+      'openui',
+      createOpenUIViewEntry({
+        resolveArtifact: async () => ({
+          artifactId: 'art_1',
+          schemaVersion: 1,
+          catalogVersion: 1,
+          revision: 1,
+          document: {
+            components: [{ id: 'a1', component: 'markdown', props: { text: '生成的说明' } }],
+          },
+        }),
+      }),
+    )
+
+    const { unmount } = renderHost(store, registry, adapterIndex)
+
+    expect(await screen.findByText('生成的说明')).toBeInTheDocument()
+    expect(adapterIndex.get(viewStateKey('pane_1', 'tab_1'))?.rendererKey).toBe('openui')
+
+    unmount()
+
+    expect(adapterIndex.size()).toBe(0)
   })
 })

@@ -1,0 +1,500 @@
+/**
+ * 八个 catalog 组件的渲染实现。
+ *
+ * 安全约定（A30）：
+ * - 所有属性都作为 React 文本节点渲染：没有 `dangerouslySetInnerHTML`，不解析
+ *   HTML/链接/数学，因此模型内容无法注入标记或触发导航；
+ * - 没有 `eval`/`new Function`，没有任何“执行描述”的入口；
+ * - 组件只能通过 `handlers` 发起本地动作或提交，不能读全局、不能发请求。
+ *
+ * 交互约定（A21）：只有 `shortAnswer` / `choice` 的“提交”按钮会走 `handlers.submit`；
+ * 展开提示、拖动参数、切换示例、输入草稿、选择选项都只走 `handlers.local`。
+ */
+
+import type { ReactNode } from 'react'
+
+import type { OpenUIAnswer, OpenUILocalAction } from '@/lib/workspace/openui/actions'
+import type { OpenUIResultStatus } from '@/lib/workspace/openui/catalog'
+import type { OpenUIInteractiveState } from '@/lib/workspace/openui/state'
+import type { OpenUIDocumentNode, OpenUINormalizedNode } from '@/lib/workspace/openui/validate'
+
+export type OpenUIBlockHandlers = {
+  local: (action: OpenUILocalAction) => void
+  submit: (componentId: string, answer: OpenUIAnswer) => void
+}
+
+export interface OpenUIBlockProps {
+  node: OpenUIDocumentNode
+  state: OpenUIInteractiveState
+  handlers: OpenUIBlockHandlers
+}
+
+function textProp(node: OpenUINormalizedNode, key: string): string | null {
+  const value = node.props[key]
+  return typeof value === 'string' && value.trim().length > 0 ? value : null
+}
+
+function numberProp(node: OpenUINormalizedNode, key: string): number | null {
+  const value = node.props[key]
+  return typeof value === 'number' && Number.isFinite(value) ? value : null
+}
+
+function listProp(node: OpenUINormalizedNode, key: string): string[] {
+  const value = node.props[key]
+  return Array.isArray(value) ? value.filter((item): item is string => typeof item === 'string') : []
+}
+
+function examplesProp(node: OpenUINormalizedNode, key: string): { label: string; value: number }[] {
+  const value = node.props[key]
+  if (!Array.isArray(value)) return []
+  return value.flatMap((entry) => {
+    if (typeof entry !== 'object' || entry === null) return []
+    const candidate = entry as { label?: unknown; value?: unknown }
+    if (typeof candidate.label !== 'string' || typeof candidate.value !== 'number') return []
+    return [{ label: candidate.label, value: candidate.value }]
+  })
+}
+
+function rowsProp(
+  node: OpenUINormalizedNode,
+  key: string,
+): { label?: string; left: string; right: string }[] {
+  const value = node.props[key]
+  if (!Array.isArray(value)) return []
+  return value.flatMap((entry) => {
+    if (typeof entry !== 'object' || entry === null) return []
+    const candidate = entry as { label?: unknown; left?: unknown; right?: unknown }
+    if (typeof candidate.left !== 'string' || typeof candidate.right !== 'string') return []
+    return [
+      {
+        ...(typeof candidate.label === 'string' ? { label: candidate.label } : {}),
+        left: candidate.left,
+        right: candidate.right,
+      },
+    ]
+  })
+}
+
+function statusProp(node: OpenUINormalizedNode): OpenUIResultStatus | null {
+  const value = node.props.status
+  if (value === 'correct' || value === 'partial' || value === 'wrong' || value === 'unknown') {
+    return value
+  }
+  return null
+}
+
+/** 统一的外壳，保证每块都有稳定锚点与可读标题。 */
+function Block({
+  node,
+  title,
+  children,
+}: {
+  node: OpenUIDocumentNode
+  title?: string | null
+  children: ReactNode
+}) {
+  return (
+    <section
+      data-testid={`openui-block-${node.id}`}
+      data-component={node.component}
+      aria-label={title ?? undefined}
+      className="rounded-2xl border border-[var(--border)] bg-white p-3"
+    >
+      {title ? <h3 className="mb-2 text-sm font-semibold text-[var(--ink)]">{title}</h3> : null}
+      {children}
+    </section>
+  )
+}
+
+export function OpenUIBlock({ node, state, handlers }: OpenUIBlockProps) {
+  if (node.component === 'unsupported') {
+    return (
+      <Block node={node} title="暂不支持的组件">
+        <p className="text-sm text-[var(--secondary)]" data-testid="openui-unsupported">
+          {node.requested
+            ? `这份交互内容请求了组件「${node.requested}」，当前版本没有渲染它。`
+            : '这份交互内容包含一个无法识别的组件。'}
+          其它内容不受影响。
+        </p>
+      </Block>
+    )
+  }
+
+  switch (node.component) {
+    case 'markdown':
+      return <MarkdownBlock node={node} />
+    case 'steps':
+      return <StepsBlock node={node} />
+    case 'comparison':
+      return <ComparisonBlock node={node} />
+    case 'slider':
+      return <SliderBlock node={node} state={state} handlers={handlers} />
+    case 'hint':
+      return <HintBlock node={node} state={state} handlers={handlers} />
+    case 'shortAnswer':
+      return <ShortAnswerBlock node={node} state={state} handlers={handlers} />
+    case 'choice':
+      return <ChoiceBlock node={node} state={state} handlers={handlers} />
+    case 'result':
+      return <ResultBlock node={node} />
+  }
+}
+
+// ---------------------------------------------------------------------------
+// display
+// ---------------------------------------------------------------------------
+
+/**
+ * 说明文字：只做段落与 `- ` 列表的结构化，**不解析行内格式、HTML 或链接**。
+ * 因此模型写的 `http://…` 只会显示为文本，不会变成可点击链接。
+ */
+function MarkdownBlock({ node }: { node: OpenUINormalizedNode }) {
+  const text = textProp(node, 'text') ?? ''
+  const blocks: ({ kind: 'paragraph'; lines: string[] } | { kind: 'list'; items: string[] })[] = []
+
+  for (const line of text.split(/\r?\n/)) {
+    const bullet = /^\s*[-*]\s+(.*)$/.exec(line)
+    const last = blocks[blocks.length - 1]
+
+    if (bullet) {
+      const item = bullet[1].trim()
+      if (!item) continue
+      if (last && last.kind === 'list') last.items.push(item)
+      else blocks.push({ kind: 'list', items: [item] })
+      continue
+    }
+
+    if (line.trim().length === 0) {
+      if (last && last.kind === 'paragraph') blocks.push({ kind: 'paragraph', lines: [] })
+      continue
+    }
+
+    if (last && last.kind === 'paragraph') last.lines.push(line)
+    else blocks.push({ kind: 'paragraph', lines: [line] })
+  }
+
+  return (
+    <Block node={node}>
+      <div className="space-y-2 text-sm leading-7 text-[var(--ink)]">
+        {blocks.map((block, index) =>
+          block.kind === 'list' ? (
+            <ul key={index} className="list-disc space-y-1 pl-5">
+              {block.items.map((item, itemIndex) => (
+                <li key={itemIndex} className="break-words">
+                  {item}
+                </li>
+              ))}
+            </ul>
+          ) : block.lines.length > 0 ? (
+            <p key={index} className="whitespace-pre-wrap break-words">
+              {block.lines.join('\n')}
+            </p>
+          ) : null,
+        )}
+      </div>
+    </Block>
+  )
+}
+
+function StepsBlock({ node }: { node: OpenUINormalizedNode }) {
+  const title = textProp(node, 'title')
+  const steps = listProp(node, 'steps')
+
+  return (
+    <Block node={node} title={title ?? '分步解释'}>
+      <ol className="list-decimal space-y-1 pl-5 text-sm leading-7 text-[var(--ink)]">
+        {steps.map((step, index) => (
+          <li key={index} className="break-words">
+            {step}
+          </li>
+        ))}
+      </ol>
+    </Block>
+  )
+}
+
+function ComparisonBlock({ node }: { node: OpenUINormalizedNode }) {
+  const title = textProp(node, 'title') ?? '概念对比'
+  const leftLabel = textProp(node, 'leftLabel') ?? '左'
+  const rightLabel = textProp(node, 'rightLabel') ?? '右'
+  const rows = rowsProp(node, 'rows')
+
+  return (
+    <Block node={node} title={title}>
+      <table className="w-full table-fixed border-collapse text-sm">
+        <thead>
+          <tr className="text-left text-[var(--secondary)]">
+            <th scope="col" className="w-1/4 border-b border-[var(--border)] py-1 pr-2 font-medium">
+              项目
+            </th>
+            <th scope="col" className="w-[37.5%] border-b border-[var(--border)] py-1 pr-2 font-medium">
+              {leftLabel}
+            </th>
+            <th scope="col" className="w-[37.5%] border-b border-[var(--border)] py-1 font-medium">
+              {rightLabel}
+            </th>
+          </tr>
+        </thead>
+        <tbody>
+          {rows.map((row, index) => (
+            <tr key={index} className="align-top">
+              <th scope="row" className="border-b border-[var(--border)] py-1 pr-2 text-left font-normal text-[var(--secondary)]">
+                {row.label ?? `对比 ${index + 1}`}
+              </th>
+              <td className="break-words border-b border-[var(--border)] py-1 pr-2 text-[var(--ink)]">
+                {row.left}
+              </td>
+              <td className="break-words border-b border-[var(--border)] py-1 text-[var(--ink)]">
+                {row.right}
+              </td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
+    </Block>
+  )
+}
+
+function ResultBlock({ node }: { node: OpenUINormalizedNode }) {
+  const status = statusProp(node)
+  const title = textProp(node, 'title')
+  const detail = textProp(node, 'detail')
+
+  const labels: Record<OpenUIResultStatus, string> = {
+    correct: '正确',
+    partial: '部分正确',
+    wrong: '错误',
+    unknown: '未判定',
+  }
+
+  return (
+    <Block node={node} title={title ?? '结果反馈'}>
+      {status ? (
+        <p className="text-sm font-semibold text-[var(--ink)]" data-testid="openui-result-status">
+          {labels[status]}
+        </p>
+      ) : null}
+      {detail ? (
+        <p className="mt-1 whitespace-pre-wrap break-words text-sm leading-7 text-[var(--secondary)]">
+          {detail}
+        </p>
+      ) : null}
+      <p className="mt-2 text-xs text-[var(--secondary)]">
+        这里只是反馈展示，不构成本轮掌握证据。
+      </p>
+    </Block>
+  )
+}
+
+// ---------------------------------------------------------------------------
+// local interaction
+// ---------------------------------------------------------------------------
+
+function SliderBlock({
+  node,
+  state,
+  handlers,
+}: {
+  node: OpenUINormalizedNode
+  state: OpenUIInteractiveState
+  handlers: OpenUIBlockHandlers
+}) {
+  const label = textProp(node, 'label') ?? '参数'
+  const min = numberProp(node, 'min') ?? 0
+  const max = numberProp(node, 'max') ?? 100
+  const step = numberProp(node, 'step') ?? 1
+  const unit = textProp(node, 'unit')
+  const examples = examplesProp(node, 'examples')
+  const stored = state.sliderValues[node.id]
+  const value = stored !== undefined && Number.isFinite(stored) ? stored : (numberProp(node, 'value') ?? min)
+  const inputId = `${node.id}-slider`
+
+  return (
+    <Block node={node} title={label}>
+      <div className="flex items-center gap-3">
+        <input
+          id={inputId}
+          type="range"
+          min={min}
+          max={max}
+          step={step}
+          value={value}
+          aria-label={label}
+          onChange={(event) => handlers.local({ type: 'set-slider', componentId: node.id, value: Number(event.currentTarget.value) })}
+          className="min-w-0 flex-1"
+        />
+        <output htmlFor={inputId} className="shrink-0 font-mono text-sm text-[var(--ink)]">
+          {value}
+          {unit ?? ''}
+        </output>
+      </div>
+      {examples.length > 0 ? (
+        <div className="mt-2 flex flex-wrap gap-1">
+          {examples.map((example, index) => (
+            <button
+              key={`${example.label}-${index}`}
+              type="button"
+              aria-pressed={state.selectedExamples[node.id] === index}
+              onClick={() => handlers.local({ type: 'select-example', componentId: node.id, index })}
+              className="rounded-lg border border-[var(--border)] px-2 py-1 text-xs text-[var(--secondary)]"
+            >
+              {example.label}
+            </button>
+          ))}
+        </div>
+      ) : null}
+      <p className="mt-2 text-xs text-[var(--secondary)]">拖动与切换示例只改本地显示。</p>
+    </Block>
+  )
+}
+
+function HintBlock({
+  node,
+  state,
+  handlers,
+}: {
+  node: OpenUINormalizedNode
+  state: OpenUIInteractiveState
+  handlers: OpenUIBlockHandlers
+}) {
+  const summary = textProp(node, 'summary') ?? '提示'
+  const body = textProp(node, 'body') ?? ''
+  const open = state.hintsOpen[node.id] === true
+  const bodyId = `${node.id}-hint`
+
+  return (
+    <Block node={node}>
+      <button
+        type="button"
+        aria-expanded={open}
+        aria-controls={bodyId}
+        onClick={() => handlers.local({ type: 'toggle-hint', componentId: node.id })}
+        className="w-full text-left text-sm font-medium text-[var(--primary)]"
+      >
+        {summary}
+      </button>
+      {open ? (
+        <div id={bodyId} className="mt-2 whitespace-pre-wrap break-words text-sm leading-7 text-[var(--secondary)]">
+          {body}
+        </div>
+      ) : null}
+    </Block>
+  )
+}
+
+// ---------------------------------------------------------------------------
+// submit
+// ---------------------------------------------------------------------------
+
+function SubmittedNote({ submitted }: { submitted: boolean }) {
+  if (!submitted) return null
+  return (
+    <p role="status" className="mt-2 text-xs text-[var(--secondary)]" data-testid="openui-submitted">
+      已提交。同一内容只记录一次，重复点击不会再产生记录。
+    </p>
+  )
+}
+
+function ShortAnswerBlock({
+  node,
+  state,
+  handlers,
+}: {
+  node: OpenUINormalizedNode
+  state: OpenUIInteractiveState
+  handlers: OpenUIBlockHandlers
+}) {
+  const prompt = textProp(node, 'prompt') ?? '你的回答'
+  const placeholder = textProp(node, 'placeholder') ?? undefined
+  const hint = textProp(node, 'hint')
+  const submitLabel = textProp(node, 'submitLabel') ?? '提交回答'
+  const maxLength = numberProp(node, 'maxLength') ?? 1000
+  const draft = state.drafts[node.id] ?? ''
+  const submitted = Boolean(state.submissions[node.id])
+  const inputId = `${node.id}-answer`
+
+  return (
+    <Block node={node} title={prompt}>
+      <textarea
+        id={inputId}
+        value={draft}
+        placeholder={placeholder}
+        maxLength={maxLength}
+        disabled={submitted}
+        aria-label={prompt}
+        onChange={(event) => handlers.local({ type: 'set-draft', componentId: node.id, text: event.currentTarget.value })}
+        className="min-h-24 w-full resize-y rounded-xl border border-[var(--border)] p-2 text-sm leading-7 disabled:bg-[var(--surface-soft)]"
+      />
+      {hint ? <p className="mt-1 text-xs text-[var(--secondary)]">{hint}</p> : null}
+      <div className="mt-2 flex items-center gap-2">
+        <button
+          type="button"
+          disabled={submitted || draft.trim().length === 0}
+          onClick={() => handlers.submit(node.id, { kind: 'short-answer', text: draft })}
+          className="rounded-xl bg-[var(--primary)] px-3 py-1.5 text-sm font-medium text-white disabled:opacity-50"
+        >
+          {submitLabel}
+        </button>
+        <span className="text-xs text-[var(--secondary)]">
+          点击提交才会记录作答；展示与提示不算掌握证据。
+        </span>
+      </div>
+      <SubmittedNote submitted={submitted} />
+    </Block>
+  )
+}
+
+function ChoiceBlock({
+  node,
+  state,
+  handlers,
+}: {
+  node: OpenUINormalizedNode
+  state: OpenUIInteractiveState
+  handlers: OpenUIBlockHandlers
+}) {
+  const prompt = textProp(node, 'prompt') ?? '选择作答'
+  const hint = textProp(node, 'hint')
+  const submitLabel = textProp(node, 'submitLabel') ?? '提交选择'
+  const options = listProp(node, 'options')
+  const selected = state.selections[node.id]
+  const submitted = Boolean(state.submissions[node.id])
+  const groupName = `${node.id}-choice`
+
+  return (
+    <Block node={node} title={prompt}>
+      <div role="radiogroup" aria-label={prompt} className="space-y-1">
+        {options.map((option, index) => (
+          <label key={index} className="flex items-center gap-2 text-sm text-[var(--ink)]">
+            <input
+              type="radio"
+              name={groupName}
+              checked={selected === index}
+              disabled={submitted}
+              onChange={() => handlers.local({ type: 'select-option', componentId: node.id, optionIndex: index })}
+            />
+            <span className="break-words">{option}</span>
+          </label>
+        ))}
+      </div>
+      {hint ? <p className="mt-1 text-xs text-[var(--secondary)]">{hint}</p> : null}
+      <div className="mt-2 flex items-center gap-2">
+        <button
+          type="button"
+          disabled={submitted || selected === undefined}
+          onClick={() => {
+            if (selected === undefined) return
+            handlers.submit(node.id, { kind: 'choice', optionIndex: selected })
+          }}
+          className="rounded-xl bg-[var(--primary)] px-3 py-1.5 text-sm font-medium text-white disabled:opacity-50"
+        >
+          {submitLabel}
+        </button>
+        <span className="text-xs text-[var(--secondary)]">
+          只有“提交”会记录作答；仅选择选项不算。
+        </span>
+      </div>
+      <SubmittedNote submitted={submitted} />
+    </Block>
+  )
+}
