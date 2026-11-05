@@ -13,6 +13,7 @@ from threading import Event
 import pytest
 
 from app.services import answer_service, decision_trace_service as traces, document_processor
+from app.storage.migrations.m0002_activity_observation import TABLES as ACTIVITY_TABLES
 from tests.historical_performance import seed_historical_performance
 from app.services import instrument_objective_service as instruments, question_service
 from app.services.evidence_aggregation_service import read_claim_profile
@@ -73,8 +74,12 @@ def profile(path, ov):
 
 def facts(path, tables=None):
     with closing(database.get_connection(path)) as conn:
+        # decision_traces/action_events are the 3A tables under test; the
+        # schema_migrations ledger records *when* a database was upgraded, not an
+        # engine fact, so it is excluded from cross-database comparisons.
         tables = tables or [row[0] for row in conn.execute(
-            "SELECT name FROM sqlite_master WHERE type='table' AND name NOT IN ('decision_traces','action_events') ORDER BY name")]
+            "SELECT name FROM sqlite_master WHERE type='table' AND name NOT IN"
+            " ('decision_traces','action_events','schema_migrations') ORDER BY name")]
         return {table: sorted([tuple(row) for row in conn.execute(f'SELECT * FROM "{table}"')], key=repr)
                 for table in tables}
 
@@ -479,12 +484,25 @@ def test_fresh_and_pre_3a_upgrade_paths_preserve_existing_facts(world, tmp_path)
         # Sealed-version insert guards are for normal writes, not historical fixture restoration.
         guards = conn.execute("SELECT name FROM sqlite_master WHERE type='trigger'").fetchall()
         for (guard,) in guards: conn.execute(f'DROP TRIGGER "{guard}"')
+        # Tables introduced after the pre-3A schema (the 3A tables and later
+        # migrations) did not exist in that database and must not be restored.
+        legacy_tables = {row[0] for row in conn.execute("SELECT name FROM sqlite_master WHERE type='table'")}
         for table, records in rows.items():
+            if table not in legacy_tables:
+                continue
             for row in records: raw_insert(conn, table, row)
-    assert facts(legacy) == old_facts
+
+    def legacy_facts():
+        """Facts the pre-3A schema can hold; later tables are asserted separately."""
+        return {table: rows for table, rows in facts(legacy).items()
+                if table in legacy_tables and not table.startswith("chunks_fts")}
+
+    expected_facts = {table: old_facts[table] for table in legacy_tables
+                      if table in old_facts and not table.startswith("chunks_fts")}
+    assert legacy_facts() == expected_facts
     for _ in range(2):
         database.init_database(legacy)
-        assert facts(legacy) == old_facts
+        assert legacy_facts() == expected_facts
         with closing(database.get_connection(legacy)) as conn:
             assert conn.execute("PRAGMA foreign_key_check").fetchall() == []
             for table in ("decision_traces", "action_events"):
@@ -500,4 +518,8 @@ def test_fresh_and_pre_3a_upgrade_paths_preserve_existing_facts(world, tmp_path)
     with sqlite3.connect(":memory:") as conn:
         conn.executescript(old_schema)
         previous_tables = {row[0] for row in conn.execute("SELECT name FROM sqlite_master WHERE type='table'")}
-    assert tables - previous_tables == {"decision_traces", "action_events"}
+    # The upgrade adds exactly the 3A tables, the migration ledger and every
+    # table later migrations create - no accidental extras.
+    assert tables - previous_tables == {
+        "decision_traces", "action_events", "schema_migrations", *ACTIVITY_TABLES,
+    }

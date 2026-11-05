@@ -5,7 +5,10 @@ import sqlite3
 import uuid
 from collections.abc import Iterator
 from contextlib import contextmanager
+from datetime import UTC, datetime
 from pathlib import Path
+
+from . import migrations
 
 
 def get_default_data_dir() -> Path:
@@ -357,6 +360,88 @@ def _migrate_existing_database(connection: sqlite3.Connection) -> None:
         BEGIN SELECT RAISE(ABORT, 'objective-bound question is immutable'); END""")
 
 
+def _now_utc() -> str:
+    return datetime.now(UTC).isoformat(timespec="seconds")
+
+
+def _stamp_baseline_if_unversioned(connection: sqlite3.Connection) -> None:
+    """Record ``0001_baseline`` once, without replaying the historical patches.
+
+    By the time this runs, ``schema.sql`` and ``_migrate_existing_database`` have
+    already brought *any* database - brand new or legacy - to the baseline
+    structure. An empty ledger therefore means "everything up to the baseline is
+    in place", which is exactly what the baseline row records. Historical
+    patches stay where they are and are never replayed from the ledger.
+    """
+    connection.execute("BEGIN IMMEDIATE")
+    try:
+        count = int(connection.execute("SELECT COUNT(*) FROM schema_migrations").fetchone()[0])
+        if count == 0:
+            connection.execute(
+                "INSERT INTO schema_migrations(version, applied_at) VALUES (?, ?)",
+                (migrations.BASELINE_VERSION, _now_utc()),
+            )
+        connection.commit()
+    except BaseException:
+        connection.rollback()
+        raise
+
+
+def _applied_versions(connection: sqlite3.Connection) -> set[str]:
+    rows = connection.execute("SELECT version FROM schema_migrations").fetchall()
+    return {str(row[0]) for row in rows}
+
+
+def _run_migration_step(
+    connection: sqlite3.Connection, migration: migrations.Migration
+) -> None:
+    """Apply one step inside its own ``BEGIN IMMEDIATE`` and record it.
+
+    The step must not commit (``executescript`` does) - a step that ends the
+    transaction is treated as a failure rather than silently losing atomicity.
+    ``PRAGMA foreign_key_check`` runs before the ledger row is written, so a
+    step that breaks references is rolled back and never recorded as applied.
+    """
+    connection.execute("BEGIN IMMEDIATE")
+    try:
+        migration.apply(connection)
+        if not connection.in_transaction:
+            raise migrations.MigrationFailed(
+                migration.version, "step ended its transaction; do not commit inside a step"
+            )
+        violations = connection.execute("PRAGMA foreign_key_check").fetchall()
+        if violations:
+            tables = ", ".join(sorted({str(row[0]) for row in violations}))
+            raise migrations.MigrationFailed(
+                migration.version, f"foreign_key_check reported violations in: {tables}"
+            )
+        connection.execute(
+            "INSERT INTO schema_migrations(version, applied_at) VALUES (?, ?)",
+            (migration.version, _now_utc()),
+        )
+        connection.commit()
+    except migrations.MigrationFailed:
+        connection.rollback()
+        raise
+    except Exception as exc:  # noqa: BLE001 - re-raised as a migration failure
+        connection.rollback()
+        raise migrations.MigrationFailed(
+            migration.version, f"{type(exc).__name__}: {exc}", cause=exc
+        ) from exc
+
+
+def _apply_schema_migrations(connection: sqlite3.Connection) -> None:
+    """Stamp the baseline, then apply every registered step in version order."""
+    if connection.in_transaction:
+        raise RuntimeError("schema migrations require a connection without a pending transaction")
+    _stamp_baseline_if_unversioned(connection)
+    applied = _applied_versions(connection)
+    for migration in migrations.registered():
+        if migration.version in applied:
+            continue
+        _run_migration_step(connection, migration)
+
+
 def init_database(db_path: Path | None = None) -> Path:
     target_path = Path(db_path) if db_path is not None else get_default_database_path()
     ensure_storage_dirs(_infer_data_dir_from_db_path(target_path))
@@ -366,8 +451,11 @@ def init_database(db_path: Path | None = None) -> Path:
     connection = get_connection(target_path)
     try:
         connection.executescript(schema_sql)
+        # 0001_baseline: the historical idempotent patches stay exactly as they
+        # are; the ledger is stamped after them and never replays them.
         _migrate_existing_database(connection)
         connection.commit()
+        _apply_schema_migrations(connection)
     finally:
         connection.close()
 
