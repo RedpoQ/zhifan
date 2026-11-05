@@ -62,16 +62,43 @@ function session(overrides: Partial<ReviewSession> = {}): ReviewSession {
           promptId: 'prompt-1',
           body: '需要有序数组。',
           selfAssessment: 'partial',
+          selfAssessmentSource: 'user_report',
           sourceType: 'user_report',
           hintUsed: true,
           occurredAt: '2026-11-05T10:03:00+00:00',
           observationId: null,
           createdAt: '2026-11-05T10:03:00+00:00',
+          feedbacks: [
+            {
+              id: 'feedback-1',
+              responseId: 'response-1',
+              sourceType: 'model_inference',
+              verdict: 'partial',
+              body: '还要说明随机访问。',
+              modelRef: 'test-model',
+              producedAt: '2026-11-05T10:03:30+00:00',
+              createdAt: '2026-11-05T10:03:30+00:00',
+              mastery: null,
+              capabilityConclusion: null,
+            },
+          ],
           verification: null,
           capabilityConclusion: null,
         },
       ],
-      teachingSegments: [],
+      teachingSegments: [
+        {
+          id: 'segment-1',
+          sessionId: 'review-session-1',
+          reason: '需要补学',
+          state: 'closed',
+          artifactKind: null,
+          artifactId: null,
+          draftRef: 'draft:review-session-1',
+          startedAt: '2026-11-05T10:04:00+00:00',
+          endedAt: '2026-11-05T10:06:00+00:00',
+        },
+      ],
     },
     ...overrides,
   }
@@ -162,7 +189,49 @@ describe('ReviewView', () => {
     expect(screen.getByTestId('review-completion-notice').textContent).toContain('不代表已经掌握')
     expect(screen.getByTestId('review-hints').textContent).toContain('先想适用条件。')
     expect(screen.getByTestId('review-responses').textContent).toContain('需要有序数组。')
+    // The self-report and the model judgement stay two separate statements.
+    expect(screen.getByTestId('review-self-assessment').textContent).toContain('自报')
+    expect(screen.getByTestId('review-feedback').textContent).toContain('模型反馈')
+    expect(screen.getByTestId('review-feedback').textContent).toContain('还要说明随机访问。')
+    expect(screen.getByTestId('review-teaching-segments').textContent).toContain(
+      'draft:review-session-1',
+    )
     expect(screen.queryByText(/已掌握/)).toBeNull()
+    adapter.release()
+  })
+
+  it('explains a next check whose due date is unknown', async () => {
+    transport.send
+      .mockResolvedValueOnce(respond(200, session()))
+      .mockResolvedValueOnce(
+        respond(200, {
+          sessionId: 'review-session-1',
+          dueAt: null,
+          reasons: ['no_explicit_due_date', 'hint_was_used'],
+          evidence: {
+            promptCount: 1,
+            unansweredPromptCount: 0,
+            hintCount: 1,
+            responseCount: 1,
+            teachingSegmentCount: 0,
+            selfAssessments: ['partial'],
+          },
+          orderingBasis: 'explicit_due_at_or_user_choice',
+          mastery: null,
+          capabilityConclusion: null,
+        }),
+      )
+    const adapter = new ReviewSessionAdapter({ paneId: 'pane-1', tabId: 'tab-1' })
+    await adapter.load({ kind: 'review', id: 'review-session-1' })
+
+    render(<ReviewView adapter={adapter} />)
+
+    expect(screen.getByTestId('review-suggestion-due').textContent).toContain('未设定明确时间')
+    expect(screen.getByTestId('review-next-suggestion').textContent).toContain(
+      '本次使用过提示',
+    )
+    expect(screen.getByTestId('review-suggestion-evidence').textContent).toContain('提示 1')
+    expect(screen.queryByText(/掌握率 [0-9]/)).toBeNull()
     adapter.release()
   })
 

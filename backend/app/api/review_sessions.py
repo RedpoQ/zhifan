@@ -80,10 +80,24 @@ class ResponseRequest(BaseModel):
     dedupeKey: str | None = Field(default=None, max_length=200)
 
 
+FeedbackSource = Literal["model_inference", "user_report"]
+FeedbackVerdict = Literal["correct", "partial", "wrong", "unknown"]
+
+
+class FeedbackRequest(BaseModel):
+    body: str = Field(min_length=1)
+    sourceType: FeedbackSource = "model_inference"
+    verdict: FeedbackVerdict | None = None
+    modelRef: str | None = Field(default=None, max_length=200)
+    producedAt: str | None = Field(default=None, max_length=64)
+    dedupeKey: str | None = Field(default=None, max_length=200)
+
+
 class TeachingSegmentRequest(BaseModel):
     reason: str = Field(min_length=1)
     artifactKind: TeachingArtifactKind | None = None
     artifactId: str | None = Field(default=None, max_length=200)
+    draftRef: str | None = Field(default=None, max_length=200)
     dedupeKey: str | None = Field(default=None, max_length=200)
 
 
@@ -100,6 +114,17 @@ class UpdateScheduleRequest(BaseModel):
     state: ScheduleState
     expectedRevision: int = Field(ge=1)
     dueAt: str | None = Field(default=None, max_length=64)
+    reason: str | None = Field(default=None, max_length=400)
+
+
+class DeferScheduleRequest(BaseModel):
+    expectedRevision: int = Field(ge=1)
+    dueAt: str | None = Field(default=None, max_length=64)
+    reason: str | None = Field(default=None, max_length=400)
+
+
+class IgnoreScheduleRequest(BaseModel):
+    expectedRevision: int = Field(ge=1)
     reason: str | None = Field(default=None, max_length=400)
 
 
@@ -196,6 +221,21 @@ def record_response(session_id: str, body: ResponseRequest):
     )
 
 
+@router.post("/review-sessions/{session_id}/responses/{response_id}/feedback")
+def record_feedback(session_id: str, response_id: str, body: FeedbackRequest):
+    return _call(
+        service.record_feedback,
+        response_id,
+        session_id=session_id,
+        body=body.body,
+        source_type=body.sourceType,
+        verdict=body.verdict,
+        model_ref=body.modelRef,
+        produced_at=body.producedAt,
+        dedupe_key=body.dedupeKey,
+    )
+
+
 @router.post("/review-sessions/{session_id}/teaching-segments")
 def open_teaching_segment(session_id: str, body: TeachingSegmentRequest):
     return _call(
@@ -204,6 +244,7 @@ def open_teaching_segment(session_id: str, body: TeachingSegmentRequest):
         reason=body.reason,
         artifact_kind=body.artifactKind,
         artifact_id=body.artifactId,
+        draft_ref=body.draftRef,
         dedupe_key=body.dedupeKey,
     )
 
@@ -254,6 +295,27 @@ def update_schedule(schedule_id: str, body: UpdateScheduleRequest):
         state=body.state,
         expected_revision=body.expectedRevision,
         due_at=body.dueAt,
+        reason=body.reason,
+    )
+
+
+@router.post("/review-schedules/{schedule_id}/defer")
+def defer_schedule(schedule_id: str, body: DeferScheduleRequest):
+    return _call(
+        service.defer_check,
+        schedule_id,
+        expected_revision=body.expectedRevision,
+        due_at=body.dueAt,
+        reason=body.reason,
+    )
+
+
+@router.post("/review-schedules/{schedule_id}/ignore")
+def ignore_schedule(schedule_id: str, body: IgnoreScheduleRequest):
+    return _call(
+        service.ignore_check,
+        schedule_id,
+        expected_revision=body.expectedRevision,
         reason=body.reason,
     )
 

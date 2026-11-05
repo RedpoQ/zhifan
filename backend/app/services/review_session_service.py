@@ -44,8 +44,20 @@ from pathlib import Path
 from typing import Any, Mapping
 
 from app.storage import database as storage_database
-from app.storage.activity_repository import get_activity, get_observation
+from app.storage.activity_repository import (
+    get_activity,
+    get_document_current_revision,
+    get_learning_unit_revision,
+    get_observation,
+)
 from app.storage.database import connection, get_readonly_connection
+from app.storage.goal_intent_repository import get_capability, get_goal, get_phase
+from app.storage.note_repository import get_note, get_note_revision
+from app.storage.repositories import get_learning_unit
+from app.storage.migrations.m0007_review_feedback import (
+    FEEDBACK_SOURCE_TYPES,
+    FEEDBACK_VERDICTS,
+)
 from app.storage.migrations.m0006_review_sessions import (
     PROMPT_INTERACTIONS,
     PROMPT_ORIGINS,
@@ -53,11 +65,11 @@ from app.storage.migrations.m0006_review_sessions import (
     SCHEDULE_STATES,
     SCOPE_KINDS,
     SELF_ASSESSMENTS,
-    SESSION_STATES,
     TEACHING_ARTIFACT_KINDS,
 )
 from app.storage.review_session_repository import (
     close_teaching_segment as _close_teaching_segment,
+    find_feedback_by_dedupe_key,
     find_hint_by_dedupe_key,
     find_open_teaching_segment,
     find_prompt_by_dedupe_key,
@@ -66,9 +78,11 @@ from app.storage.review_session_repository import (
     find_session_by_idempotency_key,
     find_teaching_segment_by_dedupe_key,
     get_prompt,
+    get_response,
     get_schedule,
     get_session as _get_session_row,
     get_teaching_segment as _get_teaching_segment_row,
+    insert_feedback,
     insert_hint,
     insert_prompt,
     insert_response,
@@ -79,6 +93,7 @@ from app.storage.review_session_repository import (
     list_prompts,
     list_responses,
     list_schedules as _list_schedules,
+    list_session_feedbacks,
     list_sessions as _list_sessions,
     list_teaching_segments,
     next_prompt_sequence,
@@ -203,6 +218,82 @@ def validate_scope(scope_kind: object, scope: object) -> dict[str, Any]:
     return normalized
 
 
+def _verified_scope(conn: sqlite3.Connection, scope_kind: str, scope: Mapping[str, Any]) -> dict[str, Any]:
+    """Check the scope against the server's own rows and freeze its revision.
+
+    W6-03 requires stable ids *and* the revision that was reviewed. W4 (notes),
+    W1 (documents/units) and W5 (goals/capabilities/phases) own those rows, so
+    this function only reads them through their repositories:
+
+    * ``note``: the note must exist and not be soft-deleted; ``noteRevision`` is
+      kept when the caller froze one (an older revision is legitimately
+      reviewable) and filled from the note's current revision otherwise;
+    * ``resource_section``: the unit must exist and belong to the document;
+      ``contentRevisionId`` is compared with the unit's revision
+      (``REVISION_CONFLICT`` when they differ) and filled from it otherwise;
+    * ``capability`` / ``phase``: the row must exist, and a supplied ``goalId``
+      must be that row's goal (``INVALID_REVIEW_SCOPE`` otherwise);
+    * ``concept``: there is no concept table (concepts are user words); a
+      supplied ``goalId`` must still reference an existing goal.
+
+    A frozen revision is a record of what the learner reviewed, never a claim
+    that the current content is verified.
+    """
+    frozen = dict(scope)
+    if scope_kind == "note":
+        note = get_note(conn, str(frozen["noteId"]))
+        if note is None or note["deleted_at"] is not None:
+            raise ReviewSessionError("RESOURCE_NOT_FOUND", "笔记不存在或已删除。", 404)
+        revision = frozen.get("noteRevision")
+        current = int(note["current_revision"])
+        if revision is None:
+            frozen["noteRevision"] = current
+        else:
+            if isinstance(revision, bool) or not isinstance(revision, int) or revision < 1:
+                raise ReviewSessionError("INVALID_REVIEW_SCOPE", "笔记修订号必须是正整数。")
+            if get_note_revision(conn, str(frozen["noteId"]), revision) is None:
+                raise ReviewSessionError(
+                    "RESOURCE_NOT_FOUND", f"笔记修订 {revision} 不存在。", 404
+                )
+        return frozen
+    if scope_kind == "resource_section":
+        document_id = str(frozen["documentId"])
+        unit_id = str(frozen["unitId"])
+        if get_document_current_revision(conn, document_id) is None:
+            raise ReviewSessionError("RESOURCE_NOT_FOUND", "资料不存在。", 404)
+        unit = get_learning_unit(conn, unit_id)
+        if unit is None or unit["document_id"] != document_id:
+            raise ReviewSessionError("RESOURCE_NOT_FOUND", "学习单元不属于该资料。", 404)
+        unit_revision = get_learning_unit_revision(conn, unit_id)
+        revision = frozen.get("contentRevisionId")
+        if revision is None:
+            if unit_revision is not None:
+                frozen["contentRevisionId"] = unit_revision
+        elif unit_revision is not None and str(revision) != unit_revision:
+            raise ReviewSessionError(
+                "REVISION_CONFLICT", "学习单元已在别处更新，请重新读取后再创建复习。", 409
+            )
+        return frozen
+    if scope_kind == "capability":
+        capability = get_capability(conn, str(frozen["capabilityId"]))
+        if capability is None:
+            raise ReviewSessionError("RESOURCE_NOT_FOUND", "能力维度不存在。", 404)
+        if frozen.get("goalId") is not None and str(frozen["goalId"]) != capability["goal_id"]:
+            raise ReviewSessionError("INVALID_REVIEW_SCOPE", "能力维度不属于该目标。")
+        return frozen
+    if scope_kind == "phase":
+        phase = get_phase(conn, str(frozen["phaseId"]))
+        if phase is None:
+            raise ReviewSessionError("RESOURCE_NOT_FOUND", "阶段不存在。", 404)
+        if frozen.get("goalId") is not None and str(frozen["goalId"]) != phase["goal_id"]:
+            raise ReviewSessionError("INVALID_REVIEW_SCOPE", "阶段不属于该目标。")
+        return frozen
+    goal_id = frozen.get("goalId")
+    if goal_id is not None and get_goal(conn, str(goal_id)) is None:
+        raise ReviewSessionError("RESOURCE_NOT_FOUND", "目标不存在。", 404)
+    return frozen
+
+
 def _scope_json(scope: Mapping[str, Any]) -> str:
     return json.dumps(dict(scope), ensure_ascii=False, sort_keys=True)
 
@@ -237,18 +328,40 @@ def _hint_dict(row: sqlite3.Row) -> dict[str, Any]:
     }
 
 
-def _response_dict(row: sqlite3.Row) -> dict[str, Any]:
+def _feedback_dict(row: sqlite3.Row) -> dict[str, Any]:
+    return {
+        "id": row["id"],
+        "responseId": row["response_id"],
+        "sourceType": row["source_type"],
+        "verdict": row["verdict"],
+        "body": row["body"],
+        "modelRef": row["model_ref"],
+        "producedAt": row["produced_at"],
+        "createdAt": row["created_at"],
+        # Feedback is attributed feedback, not a mastered state.
+        "mastery": None,
+        "capabilityConclusion": None,
+    }
+
+
+def _response_dict(
+    row: sqlite3.Row, feedbacks: list[dict[str, Any]] | None = None
+) -> dict[str, Any]:
     return {
         "id": row["id"],
         "sessionId": row["session_id"],
         "promptId": row["prompt_id"],
         "body": row["body"],
         "selfAssessment": row["self_assessment"],
+        # The assessment is always the learner's own report. It never becomes an
+        # observed correctness fact; a model judgement is a separate row below.
+        "selfAssessmentSource": None if row["self_assessment"] is None else "user_report",
         "sourceType": row["source_type"],
         "hintUsed": bool(row["hint_used"]),
         "occurredAt": row["occurred_at"],
         "observationId": row["observation_id"],
         "createdAt": row["created_at"],
+        "feedbacks": list(feedbacks or ()),
         # A self-report and a recorded answer are facts; neither is a verdict.
         "verification": None,
         "capabilityConclusion": None,
@@ -263,6 +376,9 @@ def _teaching_segment_dict(row: sqlite3.Row) -> dict[str, Any]:
         "state": row["state"],
         "artifactKind": row["artifact_kind"],
         "artifactId": row["artifact_id"],
+        # Opaque client reference to the answer draft that must survive the
+        # teaching detour. The draft itself stays in the workspace draft store.
+        "draftRef": row["draft_ref"],
         "startedAt": row["started_at"],
         "endedAt": row["ended_at"],
     }
@@ -279,6 +395,9 @@ def _schedule_dict(row: sqlite3.Row) -> dict[str, Any]:
         "reason": row["reason"],
         "evidence": json.loads(row["evidence_json"] or "{}"),
         "revision": int(row["revision"]),
+        # A check schedule never carries a mastery judgement.
+        "mastery": None,
+        "capabilityConclusion": None,
         "createdAt": row["created_at"],
         "updatedAt": row["updated_at"],
     }
@@ -306,10 +425,19 @@ def _session_dict(
         "capabilityConclusion": None,
     }
     if include_records:
+        responses = list_responses(conn, row["id"])
+        feedback_by_response: dict[str, list[dict[str, Any]]] = {}
+        for feedback in list_session_feedbacks(conn, row["id"]):
+            feedback_by_response.setdefault(str(feedback["response_id"]), []).append(
+                _feedback_dict(feedback)
+            )
         payload["records"] = {
             "prompts": [_prompt_dict(item) for item in list_prompts(conn, row["id"])],
             "hints": [_hint_dict(item) for item in list_hints(conn, row["id"])],
-            "responses": [_response_dict(item) for item in list_responses(conn, row["id"])],
+            "responses": [
+                _response_dict(item, feedback_by_response.get(str(item["id"])))
+                for item in responses
+            ],
             "teachingSegments": [
                 _teaching_segment_dict(item)
                 for item in list_teaching_segments(conn, row["id"])
@@ -396,11 +524,12 @@ def create_session(
             raise ReviewSessionError("IDEMPOTENCY_CONFLICT", "复习会话标识已存在。", 409)
         if activity_id is not None and get_activity(conn, activity_id) is None:
             raise ReviewSessionError("RESOURCE_NOT_FOUND", "活动不存在。", 404)
+        verified = _verified_scope(conn, scope_kind, normalized)
         insert_session(
             conn,
             id=identifier,
             scope_kind=scope_kind,
-            scope_json=_scope_json(normalized),
+            scope_json=_scope_json(verified),
             state="prepared",
             revision=1,
             activity_id=activity_id,
@@ -612,7 +741,13 @@ def record_hint(
     revealed_at: str | None = None,
     dedupe_key: str | None = None,
 ) -> dict[str, Any]:
-    """Record a revealed hint as its own fact, tied to the session."""
+    """Record a revealed hint as its own fact, tied to the session.
+
+    A hint is an observation *condition*: it stays in the record even when the
+    learner later answers correctly. Nothing updates or removes a hint row
+    (append-only triggers), and the follow-up suggestion keeps reporting
+    ``hint_was_used`` regardless of the later self-assessment.
+    """
     body_value = _require_text(body, code="INVALID_HINT", message="提示内容不能为空。")
     if level is not None:
         if isinstance(level, bool) or not isinstance(level, int) or level < 1:
@@ -746,6 +881,97 @@ def record_response(
     return {"status": APPLIED, "response": payload}
 
 
+def record_feedback(
+    response_id: str,
+    *,
+    body: str,
+    db_path: Path | str,
+    session_id: str | None = None,
+    source_type: str = "model_inference",
+    verdict: str | None = None,
+    model_ref: str | None = None,
+    produced_at: str | None = None,
+    dedupe_key: str | None = None,
+) -> dict[str, Any]:
+    """Attach attributed feedback to one response, as its own fact.
+
+    A self-assessment stays on ``response.selfAssessment`` and is always a
+    ``user_report``. A model (or explicit user) judgement is stored here with
+    its own ``sourceType`` and an optional ``verdict``. Keeping them apart is
+    what lets the UI show "我的自评" and "自动判定（模型）" as two statements
+    instead of one blended score.
+
+    Feedback may arrive after the session ended (a model reply can be slower
+    than the activity); the row is still attributed to the response that
+    existed when it was produced. It never writes ``weakness_items`` /
+    ``review_tasks`` and never asserts mastery.
+    """
+    body_value = _require_text(body, code="INVALID_FEEDBACK", message="反馈内容不能为空。")
+    source_value = _require_member(
+        source_type,
+        FEEDBACK_SOURCE_TYPES,
+        code="INVALID_FEEDBACK_SOURCE",
+        message="不支持的反馈来源。",
+    )
+    verdict_value = None
+    if verdict is not None:
+        verdict_value = _require_member(
+            verdict,
+            FEEDBACK_VERDICTS,
+            code="INVALID_FEEDBACK_VERDICT",
+            message="不支持的反馈结论。",
+        )
+    model = None if model_ref is None else _require_text(
+        model_ref, code="INVALID_FEEDBACK", message="模型标识不能为空。"
+    )
+    key = dedupe_key or f"feedback-{uuid.uuid4().hex}"
+    payload_fingerprint = _fingerprint(
+        {
+            "responseId": response_id,
+            "sourceType": source_value,
+            "verdict": verdict_value,
+            "body": body_value,
+            "modelRef": model,
+            "producedAt": produced_at,
+        }
+    )
+
+    with connection(Path(db_path)) as conn:
+        conn.execute("BEGIN IMMEDIATE")
+        response = get_response(conn, response_id)
+        if response is None:
+            raise ReviewSessionError("RESOURCE_NOT_FOUND", "回答不存在。", 404)
+        if session_id is not None and str(response["session_id"]) != session_id:
+            # A feedback call must not write into another review session.
+            raise ReviewSessionError("RESOURCE_NOT_FOUND", "回答不属于该复习会话。", 404)
+        _require_session(conn, str(response["session_id"]))
+        prior = find_feedback_by_dedupe_key(conn, key)
+        if prior is not None:
+            if prior["request_fingerprint"] != payload_fingerprint:
+                raise ReviewSessionError(
+                    "IDEMPOTENCY_CONFLICT", "同一记录标识不能写入不同的反馈。", 409
+                )
+            payload = _feedback_dict(prior)
+            conn.rollback()
+            return {"status": ALREADY_APPLIED, "feedback": payload}
+        insert_feedback(
+            conn,
+            id=f"review-feedback-{uuid.uuid4().hex}",
+            response_id=response_id,
+            source_type=source_value,
+            verdict=verdict_value,
+            body=body_value,
+            model_ref=model,
+            produced_at=produced_at or _now(),
+            dedupe_key=key,
+            request_fingerprint=payload_fingerprint,
+            created_at=_now(),
+        )
+        payload = _feedback_dict(find_feedback_by_dedupe_key(conn, key))
+        conn.commit()
+    return {"status": APPLIED, "feedback": payload}
+
+
 # ---------------------------------------------------------------------------
 # Teaching segments
 # ---------------------------------------------------------------------------
@@ -758,9 +984,14 @@ def open_teaching_segment(
     db_path: Path | str,
     artifact_kind: str | None = None,
     artifact_id: str | None = None,
+    draft_ref: str | None = None,
     dedupe_key: str | None = None,
 ) -> dict[str, Any]:
     """Open a teaching segment inside the same session/activity.
+
+    ``draft_ref`` is the opaque key of the answer draft the learner must return
+    to. Storing it here (not the draft text) is what keeps "review → teaching →
+    review" on the same session, the same ``activity_id`` and the same draft.
 
     At most one segment is open per session: a second request returns the
     existing open segment instead of creating a parallel one, so a transport
@@ -784,6 +1015,9 @@ def open_teaching_segment(
     artifact = None if artifact_id is None else _require_text(
         artifact_id, code="INVALID_TEACHING_SEGMENT", message="教学产物标识不能为空。"
     )
+    draft = None if draft_ref is None else _require_text(
+        draft_ref, code="INVALID_TEACHING_SEGMENT", message="草稿引用不能为空。"
+    )
     key = dedupe_key or f"teaching-{uuid.uuid4().hex}"
     payload_fingerprint = _fingerprint(
         {
@@ -791,6 +1025,7 @@ def open_teaching_segment(
             "reason": reason_value,
             "artifactKind": kind,
             "artifactId": artifact,
+            "draftRef": draft,
         }
     )
 
@@ -826,6 +1061,7 @@ def open_teaching_segment(
             state="open",
             artifact_kind=kind,
             artifact_id=artifact,
+            draft_ref=draft,
             started_at=now,
             ended_at=None,
             dedupe_key=key,
@@ -841,16 +1077,23 @@ def open_teaching_segment(
 def close_teaching_segment(
     segment_id: str, *, db_path: Path | str, ended_at: str | None = None
 ) -> dict[str, Any]:
-    """Close a teaching segment; the session and its activity stay unchanged."""
+    """Close a teaching segment and return to the *same* session.
+
+    The response carries the session (same id, same activity, same records) and
+    the segment's ``draftRef``, so the client restores its draft instead of
+    starting a new review.
+    """
     with connection(Path(db_path)) as conn:
         conn.execute("BEGIN IMMEDIATE")
         row = _get_teaching_segment_row(conn, segment_id)
         if row is None:
             raise ReviewSessionError("RESOURCE_NOT_FOUND", "教学片段不存在。", 404)
+        session = _require_session(conn, str(row["session_id"]))
         if row["state"] == "closed":
             payload = _teaching_segment_dict(row)
+            resumed = _session_dict(conn, session, include_records=True)
             conn.rollback()
-            return {"status": "already_closed", "segment": payload}
+            return {"status": "already_closed", "segment": payload, "session": resumed}
         now = _now()
         updated = _close_teaching_segment(
             conn, segment_id=segment_id, ended_at=ended_at or now, updated_at=now
@@ -860,8 +1103,11 @@ def close_teaching_segment(
                 "REVISION_CONFLICT", "教学片段状态已变化，请重新读取。", 409
             )
         payload = _teaching_segment_dict(_get_teaching_segment_row(conn, segment_id))
+        resumed = _session_dict(
+            conn, _require_session(conn, str(row["session_id"])), include_records=True
+        )
         conn.commit()
-    return {"status": APPLIED, "segment": payload}
+    return {"status": APPLIED, "segment": payload, "session": resumed}
 
 
 # ---------------------------------------------------------------------------
@@ -880,6 +1126,8 @@ def _suggestion(session: sqlite3.Row, conn: sqlite3.Connection, due_at: str | No
     reasons: list[str] = []
     if due_at is None:
         reasons.append("no_explicit_due_date")
+    else:
+        reasons.append("explicit_due_at")
     if any(row["state"] == "closed" for row in segments):
         reasons.append("teaching_segment_closed")
     if unanswered:
@@ -989,6 +1237,42 @@ def list_schedules(
         ]
 
 
+def defer_check(
+    schedule_id: str,
+    *,
+    db_path: Path | str,
+    expected_revision: int,
+    due_at: str | None = None,
+    reason: str | None = None,
+) -> dict[str, Any]:
+    """Manual "check again later". A null ``due_at`` stays null, not "worst"."""
+    return update_schedule(
+        schedule_id,
+        db_path=db_path,
+        state="deferred",
+        expected_revision=expected_revision,
+        due_at=due_at,
+        reason=reason or "user_deferred",
+    )
+
+
+def ignore_check(
+    schedule_id: str,
+    *,
+    db_path: Path | str,
+    expected_revision: int,
+    reason: str | None = None,
+) -> dict[str, Any]:
+    """Manual "do not suggest this again"; it says nothing about learning."""
+    return update_schedule(
+        schedule_id,
+        db_path=db_path,
+        state="ignored",
+        expected_revision=expected_revision,
+        reason=reason or "user_ignored",
+    )
+
+
 def update_schedule(
     schedule_id: str,
     *,
@@ -1042,11 +1326,14 @@ __all__ = [
     "close_session",
     "close_teaching_segment",
     "create_session",
+    "defer_check",
     "default_db_path",
     "get_session",
+    "ignore_check",
     "list_schedules",
     "list_sessions",
     "open_teaching_segment",
+    "record_feedback",
     "record_hint",
     "record_prompt",
     "record_response",

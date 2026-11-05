@@ -70,17 +70,37 @@ export type ReviewHint = {
   createdAt: string
 }
 
+export type ReviewFeedbackSource = 'model_inference' | 'user_report'
+export type ReviewFeedbackVerdict = 'correct' | 'partial' | 'wrong' | 'unknown'
+
+export type ReviewFeedback = {
+  id: string
+  responseId: string
+  sourceType: ReviewFeedbackSource
+  verdict: ReviewFeedbackVerdict | null
+  body: string
+  modelRef: string | null
+  producedAt: string
+  createdAt: string
+  mastery: null
+  capabilityConclusion: null
+}
+
 export type ReviewResponse = {
   id: string
   sessionId: string
   promptId: string | null
   body: string
   selfAssessment: ReviewSelfAssessment | null
+  /** A self-assessment is always the learner's own report, never a verdict. */
+  selfAssessmentSource: 'user_report' | null
   sourceType: ReviewSourceType
   hintUsed: boolean
   occurredAt: string
   observationId: string | null
   createdAt: string
+  /** Model/user judgements are separate rows, attributed to their source. */
+  feedbacks: ReviewFeedback[]
   /** Always null: an answer is a fact and a self-report is not a verdict. */
   verification: null
   capabilityConclusion: null
@@ -93,6 +113,8 @@ export type ReviewTeachingSegment = {
   state: 'open' | 'closed'
   artifactKind: ReviewTeachingArtifactKind | null
   artifactId: string | null
+  /** Opaque client key of the answer draft that survives the teaching detour. */
+  draftRef: string | null
   startedAt: string
   endedAt: string | null
 }
@@ -153,6 +175,8 @@ export type ReviewSchedule = {
   revision: number
   createdAt: string
   updatedAt: string
+  mastery: null
+  capabilityConclusion: null
 }
 
 export type ReviewSessionTransition = 'already_open' | 'already_closed' | 'applied' | 'already_applied'
@@ -160,6 +184,8 @@ export type ReviewSessionTransition = 'already_open' | 'already_closed' | 'appli
 export type ReviewTeachingSegmentResult = {
   status: ReviewSessionTransition
   segment: ReviewTeachingSegment
+  /** Present when closing: the same session, activity and records to resume. */
+  session?: ReviewSession
 }
 
 export type LegacyReviewItem = {
@@ -248,6 +274,9 @@ const ERROR_CODES = new Set([
   'INVALID_SELF_ASSESSMENT',
   'INVALID_SOURCE_TYPE',
   'INVALID_TEACHING_SEGMENT',
+  'INVALID_FEEDBACK',
+  'INVALID_FEEDBACK_SOURCE',
+  'INVALID_FEEDBACK_VERDICT',
   'INVALID_SCHEDULE_STATE',
   'INVALID_SCHEDULE_TRANSITION',
 ])
@@ -426,12 +455,35 @@ export function recordReviewResponse(
   })
 }
 
+export type RecordReviewFeedbackInput = {
+  body: string
+  sourceType?: ReviewFeedbackSource
+  verdict?: ReviewFeedbackVerdict | null
+  modelRef?: string
+  producedAt?: string
+  dedupeKey?: string
+}
+
+export function recordReviewFeedback(
+  sessionId: string,
+  responseId: string,
+  input: RecordReviewFeedbackInput,
+  signal?: AbortSignal,
+): Promise<ReviewWriteResult<ReviewFeedback, 'feedback'>> {
+  return request(
+    'POST',
+    `/api/review-sessions/${encodeURIComponent(sessionId)}/responses/${encodeURIComponent(responseId)}/feedback`,
+    { json: input, signal },
+  )
+}
+
 export function openReviewTeachingSegment(
   sessionId: string,
   input: {
     reason: string
     artifactKind?: ReviewTeachingArtifactKind
     artifactId?: string
+    draftRef?: string
     dedupeKey?: string
   },
   signal?: AbortSignal,
@@ -503,6 +555,28 @@ export function updateReviewSchedule(
   signal?: AbortSignal,
 ): Promise<ReviewSchedule> {
   return request('POST', `/api/review-schedules/${encodeURIComponent(scheduleId)}`, {
+    json: input,
+    signal,
+  })
+}
+
+export function deferReviewCheck(
+  scheduleId: string,
+  input: { expectedRevision: number; dueAt?: string; reason?: string },
+  signal?: AbortSignal,
+): Promise<ReviewSchedule> {
+  return request('POST', `/api/review-schedules/${encodeURIComponent(scheduleId)}/defer`, {
+    json: input,
+    signal,
+  })
+}
+
+export function ignoreReviewCheck(
+  scheduleId: string,
+  input: { expectedRevision: number; reason?: string },
+  signal?: AbortSignal,
+): Promise<ReviewSchedule> {
+  return request('POST', `/api/review-schedules/${encodeURIComponent(scheduleId)}/ignore`, {
     json: input,
     signal,
   })

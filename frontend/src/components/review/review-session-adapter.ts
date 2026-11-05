@@ -16,7 +16,9 @@
 
 import {
   ReviewApiError,
+  getReviewNextSuggestion,
   getReviewSession,
+  type ReviewNextSuggestion,
   type ReviewSession,
 } from '@/lib/clients/review'
 import type { ContentRef } from '@/lib/workspace/content-ref'
@@ -33,12 +35,23 @@ export type ReviewViewState = {
 }
 
 export type ReviewViewSnapshot =
-  | { status: 'idle'; session: null; error: null }
-  | { status: 'loading'; session: null; error: null }
-  | { status: 'ready'; session: ReviewSession; error: null }
-  | { status: 'error'; session: null; error: ReviewApiError }
+  | { status: 'idle'; session: null; suggestion: null; error: null }
+  | { status: 'loading'; session: null; suggestion: null; error: null }
+  | {
+      status: 'ready'
+      session: ReviewSession
+      /** Explainable follow-up check; `null` when it could not be read. */
+      suggestion: ReviewNextSuggestion | null
+      error: null
+    }
+  | { status: 'error'; session: null; suggestion: null; error: ReviewApiError }
 
-const IDLE: ReviewViewSnapshot = { status: 'idle', session: null, error: null }
+const IDLE: ReviewViewSnapshot = {
+  status: 'idle',
+  session: null,
+  suggestion: null,
+  error: null,
+}
 
 function initialState(): ReviewViewState {
   return {
@@ -102,28 +115,44 @@ export class ReviewSessionAdapter implements ViewAdapter {
       this.setSnapshot({
         status: 'error',
         session: null,
+        suggestion: null,
         error: new ReviewApiError('这块内容不是复习会话。', 'RESOURCE_NOT_FOUND', 400),
       })
       return
     }
     this.ref = ref
     this.setState({ sessionId: ref.id })
-    this.setSnapshot({ status: 'loading', session: null, error: null })
-    try {
-      const session = await getReviewSession(ref.id)
-      // The tab may have closed while the request was in flight: never write a
-      // late response into a released adapter.
-      if (this.released) return
-      const activePrompt = session.records?.prompts[0]?.id ?? null
-      this.setState({
-        sessionId: session.id,
-        selectedPromptId: this.state.selectedPromptId ?? activePrompt,
+    this.setSnapshot({ status: 'loading', session: null, suggestion: null, error: null })
+    // The session is required; the follow-up suggestion is explanatory. A
+    // suggestion failure must not hide the session or fake an empty one.
+    const [sessionResult, suggestionResult] = await Promise.allSettled([
+      getReviewSession(ref.id),
+      getReviewNextSuggestion(ref.id),
+    ])
+    // The tab may have closed while the requests were in flight: never write a
+    // late response into a released adapter.
+    if (this.released) return
+    if (sessionResult.status === 'rejected') {
+      this.setSnapshot({
+        status: 'error',
+        session: null,
+        suggestion: null,
+        error: toReviewApiError(sessionResult.reason),
       })
-      this.setSnapshot({ status: 'ready', session, error: null })
-    } catch (error) {
-      if (this.released) return
-      this.setSnapshot({ status: 'error', session: null, error: toReviewApiError(error) })
+      return
     }
+    const session = sessionResult.value
+    const activePrompt = session.records?.prompts[0]?.id ?? null
+    this.setState({
+      sessionId: session.id,
+      selectedPromptId: this.state.selectedPromptId ?? activePrompt,
+    })
+    this.setSnapshot({
+      status: 'ready',
+      session,
+      suggestion: suggestionResult.status === 'fulfilled' ? suggestionResult.value : null,
+      error: null,
+    })
   }
 
   readContext(): { paneId: string; tabId: string; resource: ContentRef; expectedRevision?: number } | null {

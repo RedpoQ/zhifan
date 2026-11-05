@@ -18,7 +18,7 @@ from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
 from app.api.review_sessions import router
-from app.services import legacy_review_adapter
+from app.services import legacy_review_adapter, review_session_service
 from app.services.review_task_service import get_or_create_review_task
 from app.storage import (
     database,
@@ -330,3 +330,68 @@ def test_api_lists_both_shapes_and_refuses_legacy_writes(api: TestClient) -> Non
 
     assert api.get("/api/review/legacy-tasks/recall-review-absent").status_code == 404
     assert api.post(f"/api/review/legacy-tasks/{recall_task_id}", json={}).status_code == 405
+
+
+def _legacy_snapshot(db_path: Path) -> dict[str, list[tuple]]:
+    tables = ("review_tasks", "weakness_items", "review_validation_attempts")
+    with closing(database.get_connection(db_path)) as conn:
+        return {
+            table: [tuple(row) for row in conn.execute(f"SELECT * FROM {table} ORDER BY rowid")]
+            for table in tables
+        }
+
+
+def test_completing_a_review_session_writes_nothing_to_the_legacy_tables(
+    db_path: Path,
+) -> None:
+    weakness_task_id, recall_task_id = _seed_weakness_task(db_path)
+    before = _legacy_snapshot(db_path)
+
+    created = review_session_service.create_session(
+        scope_kind="concept",
+        scope={"conceptId": "concept-1", "label": "二分查找"},
+        db_path=db_path,
+        title="复习概念",
+    )["session"]
+    active = review_session_service.activate_session(
+        created["id"], db_path=db_path, expected_revision=created["revision"]
+    )
+    prompt = review_session_service.record_prompt(
+        active["id"], interaction="recall", body="复述要点。", origin="user", db_path=db_path
+    )["prompt"]
+    review_session_service.record_hint(
+        active["id"], body="提示一", prompt_id=prompt["id"], db_path=db_path
+    )
+    response = review_session_service.record_response(
+        active["id"],
+        body="我的回答",
+        prompt_id=prompt["id"],
+        self_assessment="understood",
+        db_path=db_path,
+    )["response"]
+    review_session_service.record_feedback(
+        response["id"],
+        body="模型反馈",
+        verdict="partial",
+        model_ref="test-model",
+        db_path=db_path,
+    )
+    segment = review_session_service.open_teaching_segment(
+        active["id"], reason="需要补学", draft_ref="draft:1", db_path=db_path
+    )["segment"]
+    review_session_service.close_teaching_segment(segment["id"], db_path=db_path)
+    completed = review_session_service.close_session(
+        active["id"], db_path=db_path, expected_revision=active["revision"]
+    )
+
+    assert completed["state"] == "completed"
+    assert completed["mastery"] is None
+    assert len(completed["records"]["responses"][0]["feedbacks"]) == 1
+    # Legacy facts are untouched: no status, count or evidence row moved.
+    assert _legacy_snapshot(db_path) == before
+
+    projection = legacy_review_adapter.list_legacy_review_items(db_path=db_path)
+    by_id = {item["reviewTaskId"]: item for item in projection["items"]}
+    assert by_id[weakness_task_id]["legacyStatus"] == "pending"
+    assert by_id[recall_task_id]["legacyStatus"] == "in_progress"
+    assert all(item["mastery"] is None for item in projection["items"])
