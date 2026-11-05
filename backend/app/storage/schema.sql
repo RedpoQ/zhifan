@@ -539,3 +539,11 @@ CREATE TRIGGER IF NOT EXISTS action_attempt_reference_replace BEFORE INSERT ON a
 WHEN EXISTS (SELECT 1 FROM answer_attempts WHERE id = NEW.id) AND EXISTS (
   SELECT 1 FROM action_events e, json_each(e.attempt_ids_json) a WHERE a.value = NEW.id)
 BEGIN SELECT RAISE(ABORT, 'Attempt referenced by action history'); END;
+
+-- Migration ledger (infrastructure, not domain data): app/storage/database.py
+-- stamps the baseline once and records every applied step from
+-- app/storage/migrations/. Steps are the only place new DDL may live.
+CREATE TABLE IF NOT EXISTS schema_migrations (
+  version TEXT PRIMARY KEY NOT NULL,
+  applied_at TEXT NOT NULL
+);
