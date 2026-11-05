@@ -8,6 +8,7 @@ from app.api.weakness import router as weakness_router
 from app.api.routes.mock import router as mock_router
 from app.api.review_tasks import router as review_tasks_router
 from app.api.recall import router as recall_router
+from app.api.activities import router as activities_router
 
 api_router = APIRouter(prefix="/api")
 api_router.include_router(mock_router)
@@ -18,3 +19,4 @@ api_router.include_router(weakness_router)
 api_router.include_router(desktop_router)
 api_router.include_router(review_tasks_router)
 api_router.include_router(recall_router)
+api_router.include_router(activities_router)
