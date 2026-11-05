@@ -173,7 +173,7 @@ describe('编辑与保存', () => {
 
     await waitFor(() => expect(screen.getByTestId('note-status')).toHaveTextContent('已保存为 revision 2'))
     const put = calls.find((call) => call.method === 'PUT')
-    expect(put?.url).toBe('http://127.0.0.1:8010/notes/note-1')
+    expect(put?.url).toBe('http://127.0.0.1:8010/api/notes/note-1')
     expect(put?.body).toMatchObject({ expectedRevision: 1, bodyMarkdown: '改过的正文' })
     expect(typeof (put?.body as { idempotencyKey: string }).idempotencyKey).toBe('string')
     expect((put?.body as { idempotencyKey: string }).idempotencyKey.length).toBeGreaterThan(0)

@@ -16,12 +16,20 @@ Boundary (plan §5.4, DESKTOP_V1_CONTRACTS §1.3):
   and never a silent overwrite;
 * deletion is soft. The revision trail stays intact; editing a deleted note is
   refused instead of resurrecting it behind the user's back;
+* **organization is not content.** Folders, tags and goal links are separate
+  relations keyed by the note id; they never create a second body, never change
+  the revision counter and never touch ``updated_at``. "未整理" is the query
+  ``folder_id IS NULL``, not a stored folder;
+* **search is derived, and updated where the write happens.** ``note_search_fts``
+  is maintained by a trigger on ``note_revisions``, so a save and its index entry
+  commit or roll back together and a read never has to repair the index;
 * reads use a read-only connection and never migrate, backfill or write.
 
-What this module deliberately does **not** own: SQL (``app/storage/note_repository.py``),
-folders/tags/links/search (C wave), and the shared action log that will supply
-``WriteResult.actionId`` (W1-03). Until that lands the write result carries
-``status`` / ``resourceIds`` / ``revisions`` and the note snapshot.
+What this module deliberately does **not** own: SQL
+(``app/storage/note_repository.py``), the shared action log that will supply
+``WriteResult.actionId`` (W1-03), Markdown export, and link parsing between notes
+(W4-04). Until that lands the write result carries ``status`` /
+``resourceIds`` / ``revisions`` and the note snapshot.
 """
 from __future__ import annotations
 
@@ -38,13 +46,41 @@ from app.storage import database as storage_database
 from app.storage.database import connection, readonly_connection
 from app.storage.note_repository import (
     advance_current_revision,
+    clear_folder_for_notes,
+    count_notes_fts,
+    count_notes_like,
+    count_notes_per_folder,
     count_note_views,
+    count_tag_relations_per_tag,
+    delete_note_tag as _delete_note_tag_row,
+    find_live_note_folder_by_name,
+    find_note_tag_by_name,
     find_revision_by_idempotency_key,
+    get_note_folder,
+    get_note_tag,
     get_note_view,
     insert_note,
+    insert_note_folder,
     insert_note_revision,
+    insert_note_tag,
+    link_note_goal,
+    link_note_tag,
+    list_child_folder_ids,
+    list_goal_ids_for_notes,
+    list_note_folders as _list_note_folders,
+    list_note_goal_ids,
+    list_note_tags as _list_note_tags,
+    list_note_tags_of,
     list_note_views,
+    list_tags_for_notes,
+    rename_note_folder as _rename_note_folder_row,
+    search_notes_fts,
+    search_notes_like,
+    set_note_folder as _set_note_folder_row,
     soft_delete_note as _soft_delete_note_row,
+    soft_delete_note_folder as _soft_delete_note_folder_row,
+    unlink_note_goal,
+    unlink_note_tag,
 )
 
 APPLIED = "applied"
@@ -52,11 +88,22 @@ ALREADY_APPLIED = "already_applied"
 
 MAX_ID_LENGTH = 200
 MAX_TITLE_LENGTH = 200
+MAX_FOLDER_NAME_LENGTH = 200
+MAX_TAG_NAME_LENGTH = 60
 #: 2 MiB of Markdown. The bound exists so one note cannot make snapshots and
 #: future FTS updates unbounded; it is a parameter, not a product rule.
 MAX_BODY_LENGTH = 2 * 1024 * 1024
 DEFAULT_LIST_LIMIT = 50
 MAX_LIST_LIMIT = 200
+
+#: FTS5's trigram tokenizer cannot match queries shorter than three characters.
+#: Below that the service takes the explicit substring path instead of returning
+#: a misleading "no results".
+FTS_MIN_QUERY_LENGTH = 3
+MAX_SEARCH_QUERY_LENGTH = 200
+DEFAULT_SEARCH_LIMIT = 20
+MAX_SEARCH_LIMIT = 100
+EXCERPT_RADIUS = 40
 
 
 class NoteError(ValueError):
@@ -200,7 +247,28 @@ def _note_dict(row: sqlite3.Row) -> dict[str, Any]:
         "createdAt": row["created_at"],
         "updatedAt": row["updated_at"],
         "deletedAt": row["deleted_at"],
+        # NULL means "未整理"; there is no unfiled folder row to drift from.
+        "folderId": row["folder_id"],
     }
+
+
+def _with_relations(
+    conn: sqlite3.Connection, notes: list[dict[str, Any]]
+) -> list[dict[str, Any]]:
+    """Attach tags and goal ids in two batched queries (never one per note)."""
+    if not notes:
+        return notes
+    note_ids = [note["id"] for note in notes]
+    tags = list_tags_for_notes(conn, note_ids)
+    goals = list_goal_ids_for_notes(conn, note_ids)
+    for note in notes:
+        note["tags"] = tags.get(note["id"], [])
+        note["goalIds"] = goals.get(note["id"], [])
+    return notes
+
+
+def _one_with_relations(conn: sqlite3.Connection, row: sqlite3.Row) -> dict[str, Any]:
+    return _with_relations(conn, [_note_dict(row)])[0]
 
 
 def _write_result(status: str, note: Mapping[str, Any]) -> dict[str, Any]:
@@ -449,9 +517,9 @@ def get_note(
     identifier = _require_id(note_id)
     with _readable(db_path) as conn:
         row = get_note_view(conn, identifier)
-    if row is None or (row["deleted_at"] is not None and not include_deleted):
-        raise NoteError("RESOURCE_NOT_FOUND", "笔记不存在。", 404)
-    return _note_dict(row)
+        if row is not None and (row["deleted_at"] is None or include_deleted):
+            return _one_with_relations(conn, row)
+    raise NoteError("RESOURCE_NOT_FOUND", "笔记不存在。", 404)
 
 
 def list_notes(
@@ -460,22 +528,470 @@ def list_notes(
     include_deleted: bool = False,
     limit: int = DEFAULT_LIST_LIMIT,
     offset: int = 0,
+    folder_id: str | None = None,
+    unfiled: bool = False,
 ) -> dict[str, Any]:
-    if isinstance(limit, bool) or not isinstance(limit, int) or limit < 1:
-        raise NoteError("INVALID_NOTE_INPUT", "limit 必须是正整数。")
-    if limit > MAX_LIST_LIMIT:
-        raise NoteError("INVALID_NOTE_INPUT", f"limit 不能超过 {MAX_LIST_LIMIT}。")
-    if isinstance(offset, bool) or not isinstance(offset, int) or offset < 0:
-        raise NoteError("INVALID_NOTE_INPUT", "offset 不能为负。")
+    """List current revisions, optionally scoped to one folder or to 未整理.
+
+    ``unfiled`` and ``folder_id`` are mutually exclusive: "未整理" is
+    ``folder_id IS NULL``, not a folder id, so the caller must say which listing
+    it wants instead of passing a magic value.
+    """
+    limit, offset = _paging(limit=limit, offset=offset, max_limit=MAX_LIST_LIMIT)
+    if unfiled and folder_id is not None:
+        raise NoteError("INVALID_NOTE_INPUT", "folderId 与 unfiled 不能同时使用。")
+    if folder_id is not None:
+        folder_id = _require_id(folder_id)
 
     with _readable(db_path) as conn:
         rows = list_note_views(
-            conn, include_deleted=include_deleted, limit=limit, offset=offset
+            conn,
+            include_deleted=include_deleted,
+            limit=limit,
+            offset=offset,
+            folder_id=folder_id,
+            unfiled=unfiled,
         )
-        total = count_note_views(conn, include_deleted=include_deleted)
+        total = count_note_views(
+            conn,
+            include_deleted=include_deleted,
+            folder_id=folder_id,
+            unfiled=unfiled,
+        )
+        items = _with_relations(conn, [_note_dict(row) for row in rows])
+    return {"items": items, "total": total, "limit": limit, "offset": offset}
+
+
+# ---------------------------------------------------------------------------
+# Shared input helpers for organization
+# ---------------------------------------------------------------------------
+
+
+def _paging(*, limit: int, offset: int, max_limit: int) -> tuple[int, int]:
+    if isinstance(limit, bool) or not isinstance(limit, int) or limit < 1:
+        raise NoteError("INVALID_NOTE_INPUT", "limit 必须是正整数。")
+    if limit > max_limit:
+        raise NoteError("INVALID_NOTE_INPUT", f"limit 不能超过 {max_limit}。")
+    if isinstance(offset, bool) or not isinstance(offset, int) or offset < 0:
+        raise NoteError("INVALID_NOTE_INPUT", "offset 不能为负。")
+    return limit, offset
+
+
+def _require_label(value: object, *, max_length: int, what: str) -> str:
+    if not isinstance(value, str):
+        raise NoteError("INVALID_NOTE_INPUT", f"{what}必须是文本。")
+    text = value.strip()
+    if not text:
+        raise NoteError("INVALID_NOTE_INPUT", f"{what}不能为空。")
+    if len(text) > max_length:
+        raise NoteError("INVALID_NOTE_INPUT", f"{what}不能超过 {max_length} 个字符。")
+    return text
+
+
+def _unique_ids(values: object, *, what: str) -> list[str]:
+    """Order-preserving de-duplication; rejects non-lists and empty ids."""
+    if values is None:
+        return []
+    if isinstance(values, (str, bytes)) or not isinstance(values, (list, tuple)):
+        raise NoteError("INVALID_NOTE_INPUT", f"{what}必须是数组。")
+    seen: set[str] = set()
+    result: list[str] = []
+    for value in values:
+        identifier = _require_id(value)
+        if identifier in seen:
+            continue
+        seen.add(identifier)
+        result.append(identifier)
+    return result
+
+
+def _folder_dict(row: sqlite3.Row, note_count: int) -> dict[str, Any]:
     return {
-        "items": [_note_dict(row) for row in rows],
-        "total": total,
-        "limit": limit,
-        "offset": offset,
+        "id": row["id"],
+        "name": row["name"],
+        "parentId": row["parent_id"],
+        "createdAt": row["created_at"],
+        "updatedAt": row["updated_at"],
+        "deletedAt": row["deleted_at"],
+        "noteCount": note_count,
     }
+
+
+def _require_live_note(conn: sqlite3.Connection, identifier: str) -> sqlite3.Row:
+    row = get_note_view(conn, identifier)
+    if row is None:
+        raise NoteError("RESOURCE_NOT_FOUND", "笔记不存在。", 404)
+    if row["deleted_at"] is not None:
+        raise NoteError("RESOURCE_NOT_FOUND", "笔记已删除。", 404)
+    return row
+
+
+# ---------------------------------------------------------------------------
+# Folders
+# ---------------------------------------------------------------------------
+
+
+def create_note_folder(
+    *,
+    db_path: Path | str,
+    name: str,
+    parent_id: str | None = None,
+    folder_id: str | None = None,
+) -> dict[str, Any]:
+    """Create a folder. Folders never own notes, so nothing is copied or moved."""
+    clean_name = _require_label(
+        name, max_length=MAX_FOLDER_NAME_LENGTH, what="文件夹名称"
+    )
+    parent = None if parent_id is None else _require_id(parent_id)
+    identifier = _require_id(folder_id) if folder_id is not None else f"folder-{uuid.uuid4().hex}"
+    timestamp = _now()
+
+    with _writable(db_path) as conn:
+        conn.execute("BEGIN IMMEDIATE")
+        if parent is not None:
+            parent_row = get_note_folder(conn, parent)
+            if parent_row is None or parent_row["deleted_at"] is not None:
+                raise NoteError("RESOURCE_NOT_FOUND", "上级文件夹不存在。", 404)
+        sibling = find_live_note_folder_by_name(conn, name=clean_name, parent_id=parent)
+        if sibling is not None:
+            raise NoteError(
+                "IDEMPOTENCY_CONFLICT",
+                "同级已存在同名文件夹，请换一个名称。",
+                409,
+                details={"folderId": sibling["id"]},
+            )
+        if get_note_folder(conn, identifier) is not None:
+            raise NoteError(
+                "IDEMPOTENCY_CONFLICT",
+                "文件夹标识已存在。",
+                409,
+                details={"folderId": identifier},
+            )
+        insert_note_folder(
+            conn,
+            id=identifier,
+            name=clean_name,
+            parent_id=parent,
+            created_at=timestamp,
+            updated_at=timestamp,
+        )
+        folder = _folder_dict(get_note_folder(conn, identifier), 0)
+        conn.commit()
+    return folder
+
+
+def list_note_folders(*, db_path: Path | str) -> dict[str, Any]:
+    """Live folders plus the 未整理 count (``folder_id IS NULL``)."""
+    with _readable(db_path) as conn:
+        rows = _list_note_folders(conn)
+        counts = {
+            row["folder_id"]: int(row["note_count"]) for row in count_notes_per_folder(conn)
+        }
+    return {
+        "items": [_folder_dict(row, counts.get(row["id"], 0)) for row in rows],
+        "unfiledCount": counts.get(None, 0),
+    }
+
+
+def rename_note_folder(folder_id: str, *, db_path: Path | str, name: str) -> dict[str, Any]:
+    """Rename in place: notes keep their folder link and their own identity."""
+    identifier = _require_id(folder_id)
+    clean_name = _require_label(
+        name, max_length=MAX_FOLDER_NAME_LENGTH, what="文件夹名称"
+    )
+    timestamp = _now()
+
+    with _writable(db_path) as conn:
+        conn.execute("BEGIN IMMEDIATE")
+        folder = get_note_folder(conn, identifier)
+        if folder is None or folder["deleted_at"] is not None:
+            raise NoteError("RESOURCE_NOT_FOUND", "文件夹不存在。", 404)
+        sibling = find_live_note_folder_by_name(
+            conn, name=clean_name, parent_id=folder["parent_id"]
+        )
+        if sibling is not None and sibling["id"] != identifier:
+            raise NoteError(
+                "IDEMPOTENCY_CONFLICT",
+                "同级已存在同名文件夹，请换一个名称。",
+                409,
+                details={"folderId": sibling["id"]},
+            )
+        if _rename_note_folder_row(
+            conn, folder_id=identifier, name=clean_name, updated_at=timestamp
+        ) != 1:
+            raise NoteError("RESOURCE_NOT_FOUND", "文件夹不存在。", 404)
+        renamed = _folder_dict(get_note_folder(conn, identifier), 0)
+        conn.commit()
+    return renamed
+
+
+def delete_note_folder(folder_id: str, *, db_path: Path | str) -> dict[str, Any]:
+    """Delete a folder without deleting a single note.
+
+    Notes move to 未整理 (``folder_id = NULL``) in the same transaction, then the
+    folder row is soft-deleted. Refuses while live child folders exist instead of
+    leaving orphans that render as unreachable.
+    """
+    identifier = _require_id(folder_id)
+    timestamp = _now()
+
+    with _writable(db_path) as conn:
+        conn.execute("BEGIN IMMEDIATE")
+        folder = get_note_folder(conn, identifier)
+        if folder is None or folder["deleted_at"] is not None:
+            raise NoteError("RESOURCE_NOT_FOUND", "文件夹不存在。", 404)
+        children = list_child_folder_ids(conn, identifier)
+        if children:
+            raise NoteError(
+                "REVISION_CONFLICT",
+                "文件夹还有子文件夹，请先移动或删除它们。",
+                409,
+                details={"folderId": identifier, "childFolderIds": children},
+            )
+        moved = clear_folder_for_notes(conn, identifier)
+        if _soft_delete_note_folder_row(
+            conn, folder_id=identifier, deleted_at=timestamp, updated_at=timestamp
+        ) != 1:
+            raise NoteError("RESOURCE_NOT_FOUND", "文件夹不存在。", 404)
+        deleted = _folder_dict(get_note_folder(conn, identifier), 0)
+        conn.commit()
+    return {"status": APPLIED, "folder": deleted, "movedNoteCount": moved}
+
+
+def move_note_to_folder(
+    note_id: str, *, db_path: Path | str, folder_id: str | None
+) -> dict[str, Any]:
+    """Point a note at a folder (or at 未整理 when ``folder_id`` is None).
+
+    Deliberately not a revision write: the id, the revision counter, the body and
+    ``updated_at`` are untouched, so a move can neither lose text nor make a
+    concurrent editor's ``expectedRevision`` stale.
+    """
+    identifier = _require_id(note_id)
+    target = None if folder_id is None else _require_id(folder_id)
+
+    with _writable(db_path) as conn:
+        conn.execute("BEGIN IMMEDIATE")
+        _require_live_note(conn, identifier)
+        if target is not None:
+            folder = get_note_folder(conn, target)
+            if folder is None or folder["deleted_at"] is not None:
+                raise NoteError("RESOURCE_NOT_FOUND", "文件夹不存在。", 404)
+        if _set_note_folder_row(conn, note_id=identifier, folder_id=target) != 1:
+            raise NoteError("RESOURCE_NOT_FOUND", "笔记不存在。", 404)
+        note = _one_with_relations(conn, get_note_view(conn, identifier))
+        conn.commit()
+    return note
+
+
+# ---------------------------------------------------------------------------
+# Tags
+# ---------------------------------------------------------------------------
+
+
+def create_note_tag(*, db_path: Path | str, name: str, tag_id: str | None = None) -> dict[str, Any]:
+    clean_name = _require_label(name, max_length=MAX_TAG_NAME_LENGTH, what="标签名称")
+    identifier = _require_id(tag_id) if tag_id is not None else f"tag-{uuid.uuid4().hex}"
+    timestamp = _now()
+
+    with _writable(db_path) as conn:
+        conn.execute("BEGIN IMMEDIATE")
+        existing = find_note_tag_by_name(conn, clean_name)
+        if existing is not None:
+            raise NoteError(
+                "IDEMPOTENCY_CONFLICT",
+                "标签已存在。",
+                409,
+                details={"tagId": existing["id"]},
+            )
+        if get_note_tag(conn, identifier) is not None:
+            raise NoteError(
+                "IDEMPOTENCY_CONFLICT", "标签标识已存在。", 409, details={"tagId": identifier}
+            )
+        insert_note_tag(conn, id=identifier, name=clean_name, created_at=timestamp)
+        created = {"id": identifier, "name": clean_name, "createdAt": timestamp, "noteCount": 0}
+        conn.commit()
+    return created
+
+
+def list_note_tags(*, db_path: Path | str) -> dict[str, Any]:
+    with _readable(db_path) as conn:
+        rows = _list_note_tags(conn)
+        counts = {row["tag_id"]: int(row["note_count"]) for row in count_tag_relations_per_tag(conn)}
+    return {
+        "items": [
+            {
+                "id": row["id"],
+                "name": row["name"],
+                "createdAt": row["created_at"],
+                "noteCount": counts.get(row["id"], 0),
+            }
+            for row in rows
+        ]
+    }
+
+
+def delete_note_tag(tag_id: str, *, db_path: Path | str) -> dict[str, Any]:
+    """Delete a tag and its relations. Notes and their text are untouched."""
+    identifier = _require_id(tag_id)
+
+    with _writable(db_path) as conn:
+        conn.execute("BEGIN IMMEDIATE")
+        tag = get_note_tag(conn, identifier)
+        if tag is None:
+            raise NoteError("RESOURCE_NOT_FOUND", "标签不存在。", 404)
+        detached = int(
+            conn.execute(
+                "SELECT COUNT(*) FROM note_tag_relations WHERE tag_id = ?;", (identifier,)
+            ).fetchone()[0]
+        )
+        conn.execute("DELETE FROM note_tag_relations WHERE tag_id = ?;", (identifier,))
+        if _delete_note_tag_row(conn, identifier) != 1:
+            raise NoteError("RESOURCE_NOT_FOUND", "标签不存在。", 404)
+        conn.commit()
+    return {"status": APPLIED, "tagId": identifier, "detachedNoteCount": detached}
+
+
+def set_note_tags(
+    note_id: str, *, db_path: Path | str, tag_ids: object
+) -> dict[str, Any]:
+    """Replace a note's tags. Idempotent: the same set twice is a no-op."""
+    identifier = _require_id(note_id)
+    wanted = _unique_ids(tag_ids, what="tagIds")
+    timestamp = _now()
+
+    with _writable(db_path) as conn:
+        conn.execute("BEGIN IMMEDIATE")
+        _require_live_note(conn, identifier)
+        for tag_id in wanted:
+            if get_note_tag(conn, tag_id) is None:
+                raise NoteError(
+                    "RESOURCE_NOT_FOUND", "标签不存在。", 404, details={"tagId": tag_id}
+                )
+        current = {row["id"] for row in list_note_tags_of(conn, identifier)}
+        for tag_id in current - set(wanted):
+            unlink_note_tag(conn, note_id=identifier, tag_id=tag_id)
+        for tag_id in wanted:
+            link_note_tag(conn, note_id=identifier, tag_id=tag_id, created_at=timestamp)
+        note = _one_with_relations(conn, get_note_view(conn, identifier))
+        conn.commit()
+    return note
+
+
+# ---------------------------------------------------------------------------
+# Goal links
+# ---------------------------------------------------------------------------
+
+
+def set_note_goals(
+    note_id: str, *, db_path: Path | str, goal_ids: object
+) -> dict[str, Any]:
+    """Replace a note's goal links.
+
+    Several goals, one note: each link is a row in ``note_goal_relations``; the
+    body stays a single append-only revision chain (A16).
+    """
+    identifier = _require_id(note_id)
+    wanted = _unique_ids(goal_ids, what="goalIds")
+    timestamp = _now()
+
+    with _writable(db_path) as conn:
+        conn.execute("BEGIN IMMEDIATE")
+        _require_live_note(conn, identifier)
+        current = set(list_note_goal_ids(conn, identifier))
+        for goal_id in current - set(wanted):
+            unlink_note_goal(conn, note_id=identifier, goal_id=goal_id)
+        for goal_id in wanted:
+            try:
+                link_note_goal(
+                    conn, note_id=identifier, goal_id=goal_id, created_at=timestamp
+                )
+            except sqlite3.IntegrityError as exc:
+                raise NoteError(
+                    "RESOURCE_NOT_FOUND", "目标不存在。", 404, details={"goalId": goal_id}
+                ) from exc
+        note = _one_with_relations(conn, get_note_view(conn, identifier))
+        conn.commit()
+    return note
+
+
+# ---------------------------------------------------------------------------
+# Search
+# ---------------------------------------------------------------------------
+
+
+def _fts_phrase(query: str) -> str:
+    """A quoted FTS5 string: user text is matched literally, quotes doubled."""
+    return '"' + query.replace('"', '""') + '"'
+
+
+def _like_pattern(query: str) -> str:
+    escaped = (
+        query.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
+    )
+    return f"%{escaped}%"
+
+
+def _excerpt(body: str, query: str) -> str:
+    """A plain-text window around the first match; no Markdown rendering."""
+    if not body:
+        return ""
+    index = body.find(query)
+    if index < 0:
+        window = body.strip().splitlines()[0] if body.strip() else ""
+        return window[: EXCERPT_RADIUS * 2]
+    start = max(0, index - EXCERPT_RADIUS)
+    end = min(len(body), index + len(query) + EXCERPT_RADIUS)
+    prefix = "…" if start > 0 else ""
+    suffix = "…" if end < len(body) else ""
+    return f"{prefix}{body[start:end].strip()}{suffix}"
+
+
+def search_notes(
+    *,
+    db_path: Path | str,
+    query: str,
+    limit: int = DEFAULT_SEARCH_LIMIT,
+    offset: int = 0,
+) -> dict[str, Any]:
+    """Full-text search over note titles and bodies.
+
+    Three outcomes are kept distinct on purpose (plan §10):
+    empty query is a validation error, no match is an empty page with
+    ``total = 0``, and a failing database raises instead of pretending the vault
+    is empty. ``mode`` reports which path answered, so a short query is never
+    silently presented as "nothing found".
+    """
+    if not isinstance(query, str):
+        raise NoteError("INVALID_NOTE_INPUT", "查询必须是文本。")
+    text = query.strip()
+    if not text:
+        raise NoteError("INVALID_NOTE_INPUT", "请输入要搜索的内容。")
+    if len(text) > MAX_SEARCH_QUERY_LENGTH:
+        raise NoteError(
+            "INVALID_NOTE_INPUT", f"查询不能超过 {MAX_SEARCH_QUERY_LENGTH} 个字符。"
+        )
+    limit, offset = _paging(limit=limit, offset=offset, max_limit=MAX_SEARCH_LIMIT)
+
+    mode = "fts" if len(text) >= FTS_MIN_QUERY_LENGTH else "substring"
+    with _readable(db_path) as conn:
+        if mode == "fts":
+            match = _fts_phrase(text)
+            rows = search_notes_fts(conn, match, limit=limit, offset=offset)
+            total = count_notes_fts(conn, match)
+        else:
+            pattern = _like_pattern(text)
+            rows = search_notes_like(conn, pattern, limit=limit, offset=offset)
+            total = count_notes_like(conn, pattern)
+        items = [
+            {
+                "id": row["note_id"],
+                "revision": int(row["revision"]),
+                "title": row["title"],
+                "excerpt": _excerpt(row["body_markdown"], text),
+                "folderId": row["folder_id"],
+                "updatedAt": row["updated_at"],
+            }
+            for row in rows
+        ]
+    return {"items": items, "total": total, "limit": limit, "offset": offset, "mode": mode}

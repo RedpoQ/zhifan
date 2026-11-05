@@ -20,12 +20,17 @@ from app.storage import database
 
 
 @pytest.fixture()
-def api(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> TestClient:
+def notes_db(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     data_dir = tmp_path / "data"
     db_path = data_dir / "index" / "zhifan.sqlite3"
     monkeypatch.setattr(database, "get_default_data_dir", lambda: data_dir)
     monkeypatch.setattr(database, "get_default_database_path", lambda: db_path)
     database.init_database(db_path)
+    return db_path
+
+
+@pytest.fixture()
+def api(notes_db: Path) -> TestClient:
     api_app = FastAPI()
     api_app.include_router(router, prefix="/api")
     return TestClient(api_app)
@@ -164,3 +169,136 @@ def test_the_api_rejects_shape_errors_before_the_service(api: TestClient) -> Non
         ).status_code
         == 422
     )
+
+
+# ---------------------------------------------------------------------------
+# Organization and search
+# ---------------------------------------------------------------------------
+
+
+def test_search_route_wins_over_the_note_id_route(api: TestClient) -> None:
+    _create(api, title="二分查找", bodyMarkdown="每次把区间减半", idempotencyKey="create-1")
+
+    response = api.get("/api/notes/search", params={"q": "区间减半"})
+
+    assert response.status_code == 200
+    body = response.json()
+    assert body["mode"] == "fts"
+    assert body["total"] == 1
+    assert body["items"][0]["title"] == "二分查找"
+
+
+def test_search_separates_validation_empty_and_no_match(api: TestClient) -> None:
+    _create(api)
+
+    assert api.get("/api/notes/search", params={"q": ""}).status_code == 422
+    assert api.get("/api/notes/search", params={"q": "   "}).status_code == 422
+
+    no_match = api.get("/api/notes/search", params={"q": "完全不存在的词"})
+    assert no_match.status_code == 200
+    assert no_match.json() == {
+        "items": [],
+        "total": 0,
+        "limit": 20,
+        "offset": 0,
+        "mode": "fts",
+    }
+
+
+def test_folder_lifecycle_over_http(api: TestClient) -> None:
+    note_id = _create(api)["note"]["id"]
+
+    created = api.post("/api/notes/folders", json={"name": "算法"})
+    assert created.status_code == 200
+    folder = created.json()
+    assert folder["noteCount"] == 0
+
+    assert api.post("/api/notes/folders", json={"name": "算法"}).status_code == 409
+
+    move = api.put(f"/api/notes/{note_id}/folder", json={"folderId": folder["id"]})
+    assert move.status_code == 200
+    assert move.json()["folderId"] == folder["id"]
+
+    listed = api.get("/api/notes/folders").json()
+    assert listed["items"][0]["noteCount"] == 1
+    assert listed["unfiledCount"] == 0
+    assert api.get("/api/notes", params={"folderId": folder["id"]}).json()["total"] == 1
+    assert api.get("/api/notes", params={"unfiled": True}).json()["total"] == 0
+
+    renamed = api.put(f"/api/notes/folders/{folder['id']}", json={"name": "算法与结构"})
+    assert renamed.status_code == 200
+    assert renamed.json()["name"] == "算法与结构"
+
+    deleted = api.delete(f"/api/notes/folders/{folder['id']}")
+    assert deleted.status_code == 200
+    assert deleted.json()["movedNoteCount"] == 1
+    # The note survives, unfiled.
+    assert api.get(f"/api/notes/{note_id}").json()["folderId"] is None
+    assert api.get("/api/notes", params={"unfiled": True}).json()["total"] == 1
+
+
+def test_folder_filters_are_mutually_exclusive(api: TestClient) -> None:
+    folder = api.post("/api/notes/folders", json={"name": "x"}).json()
+    response = api.get("/api/notes", params={"folderId": folder["id"], "unfiled": True})
+    assert response.status_code == 422
+    assert response.json()["detail"]["code"] == "INVALID_NOTE_INPUT"
+
+
+def test_tag_endpoints_never_delete_notes(api: TestClient) -> None:
+    note_id = _create(api)["note"]["id"]
+    tag = api.post("/api/notes/tags", json={"name": "复习"}).json()
+
+    tagged = api.put(f"/api/notes/{note_id}/tags", json={"tagIds": [tag["id"]]})
+    assert tagged.status_code == 200
+    assert [item["name"] for item in tagged.json()["tags"]] == ["复习"]
+
+    listed = api.get("/api/notes/tags").json()
+    assert listed["items"][0]["noteCount"] == 1
+
+    deleted = api.delete(f"/api/notes/tags/{tag['id']}")
+    assert deleted.status_code == 200
+    assert deleted.json()["detachedNoteCount"] == 1
+
+    note = api.get(f"/api/notes/{note_id}")
+    assert note.status_code == 200
+    assert note.json()["tags"] == []
+    assert note.json()["title"] == "笔记"
+
+
+def test_goal_links_over_http_keep_one_body(api: TestClient, notes_db: Path) -> None:
+    import sqlite3
+
+    with sqlite3.connect(notes_db) as conn:
+        for goal_id in ("goal-1", "goal-2"):
+            conn.execute(
+                "INSERT INTO goals (id, created_at) VALUES (?, '2026-11-05T00:00:00+00:00')",
+                (goal_id,),
+            )
+        conn.commit()
+    note_id = _create(api)["note"]["id"]
+
+    linked = api.put(f"/api/notes/{note_id}/goals", json={"goalIds": ["goal-1", "goal-2"]})
+    assert linked.status_code == 200
+    assert linked.json()["goalIds"] == ["goal-1", "goal-2"]
+
+    # one body: a single revision row, unchanged content
+    with sqlite3.connect(notes_db) as conn:
+        rows = conn.execute(
+            "SELECT revision, body_markdown FROM note_revisions WHERE note_id = ?", (note_id,)
+        ).fetchall()
+    assert rows == [(1, "# 正文\n")]
+
+
+def test_organization_errors_are_structured(api: TestClient) -> None:
+    missing_note = api.put("/api/notes/absent/folder", json={"folderId": None})
+    assert missing_note.status_code == 404
+    assert missing_note.json()["detail"]["code"] == "RESOURCE_NOT_FOUND"
+
+    missing_tag = api.delete("/api/notes/tags/absent")
+    assert missing_tag.status_code == 404
+    assert missing_tag.json()["detail"]["code"] == "RESOURCE_NOT_FOUND"
+
+    note_id = _create(api)["note"]["id"]
+    bad_tags = api.put(f"/api/notes/{note_id}/tags", json={"tagIds": ["absent"]})
+    assert bad_tags.status_code == 404
+    assert bad_tags.json()["detail"]["details"]["tagId"] == "absent"
