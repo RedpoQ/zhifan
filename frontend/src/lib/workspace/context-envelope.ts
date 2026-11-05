@@ -11,10 +11,12 @@
 
 import {
   contentKindLabel,
+  contentRefIdentity,
   contentRefRevision,
-  contentRefsEqual,
+  contentRefVersion,
   isUnresolvedContent,
   type ContentRef,
+  type TabContent,
 } from './content-ref'
 import { findPane, findTab, listPaneIds, type WorkspaceLayout } from './layout'
 import { viewStateKey } from './workspace-store'
@@ -122,16 +124,44 @@ export function validateContextTarget(
   const tab = pane.tabs.find((candidate) => candidate.tabId === target.tabId)
   if (!tab) return stale(target, 'tab-closed')
 
-  if (!contentRefsEqual(tab.content, target.resource)) return stale(target, 'resource-changed')
+  // 身份（kind + 领域 id）必须一致：tab 换成别的内容就是 resource-changed。
+  if (contentRefIdentity(tab.content) !== contentRefIdentity(target.resource)) {
+    return stale(target, 'resource-changed')
+  }
+
+  const currentVersion = contentRefVersion(tab.content)
+  const frozenVersion = contentRefVersion(target.resource)
+
+  if (currentVersion !== frozenVersion) {
+    // note 的 revision 单调递增：adapter 在加载/保存后会报告**更新**的 revision，
+    // 这不会让已发送的上下文失效（同一份正文）；只有 tab 已经走到冻结版本之后
+    // 才算失效。document/reading 的 contentRevisionId 是不透明版本号，任何差异
+    // 都表示内容修订变了。
+    if (isNotePair(tab.content, target.resource)) {
+      const current = contentRefRevision(tab.content)
+      const frozen = contentRefRevision(target.resource)
+      if (current !== null && frozen !== null && current > frozen) {
+        return stale(target, 'revision-changed')
+      }
+    } else {
+      return stale(target, 'revision-changed')
+    }
+  }
 
   if (target.expectedRevision !== undefined) {
-    const revision = contentRefRevision(tab.content)
-    if (revision !== null && revision !== target.expectedRevision) {
+    const current = contentRefRevision(tab.content)
+    // 只有在 tab 已经**超过**冻结基准版本时才失效；adapter 报告的更大 revision
+    // 属于同一资源的正常推进（写入冲突由领域服务的 expectedRevision 判定）。
+    if (current !== null && current > target.expectedRevision) {
       return stale(target, 'revision-changed')
     }
   }
 
   return { status: 'ok', target }
+}
+
+function isNotePair(a: TabContent, b: TabContent): boolean {
+  return a.kind === 'note' && b.kind === 'note'
 }
 
 function stale(target: ViewTarget, reason: ContextStaleReason): ContextValidation {
@@ -315,7 +345,7 @@ export function resolveContextResponse(
   const target = validation.target
   if (validation.reason === 'pane-closed' || validation.reason === 'tab-closed') {
     const moved = findTab(layout, target.tabId)
-    if (moved && contentRefsEqual(moved.tab.content, target.resource)) {
+    if (moved && contentRefIdentity(moved.tab.content) === contentRefIdentity(target.resource)) {
       return {
         status: 'apply',
         relocated: true,

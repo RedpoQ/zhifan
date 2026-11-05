@@ -1,0 +1,353 @@
+import { fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+
+import { WorkspaceHost } from './WorkspaceHost'
+import { createWorkspaceContentRegistry } from './registry'
+import type { ReadingResponse } from '@/lib/api-types'
+import type { NoteRecord } from '@/lib/clients/notes'
+import type { ReviewSession } from '@/lib/clients/review'
+import type { ContentRef } from '@/lib/workspace/content-ref'
+import { deserializeWorkspace, serializeWorkspace } from '@/lib/workspace/workspace-snapshot'
+import {
+  createWorkspaceStore,
+  viewStateKey,
+  type WorkspaceStore,
+} from '@/lib/workspace/workspace-store'
+import { createAdapterIndex, type AdapterIndex } from '@/lib/workspace/view-adapter'
+
+vi.mock('@/lib/api', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('@/lib/api')>()
+  return { ...actual, getLearningUnitReading: vi.fn() }
+})
+
+vi.mock('@/lib/clients/notes', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('@/lib/clients/notes')>()
+  return { ...actual, getNote: vi.fn() }
+})
+
+vi.mock('@/lib/clients/review', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('@/lib/clients/review')>()
+  return {
+    ...actual,
+    getReviewSession: vi.fn(),
+    getReviewNextSuggestion: vi.fn(),
+  }
+})
+
+import { getLearningUnitReading } from '@/lib/api'
+import { getNote } from '@/lib/clients/notes'
+import { getReviewNextSuggestion, getReviewSession } from '@/lib/clients/review'
+import { noteDraftStore } from '@/lib/notes/editor-adapter'
+
+const READING: ReadingResponse = {
+  documentId: 'doc_1',
+  learningUnitId: 'unit_1',
+  contentRevisionId: 'rev_a',
+  documentTitle: '测试资料',
+  unitTitle: '第一单元',
+  status: 'RESOLVED',
+  limitations: [],
+  blocks: [
+    {
+      id: 'block_1',
+      text: '阅读正文段落',
+      section: '第一节',
+      chunkIds: ['chunk_1'],
+      locationType: 'page',
+      number: 2,
+      sources: [],
+    },
+  ],
+}
+
+const NOTE: NoteRecord = {
+  id: 'note_1',
+  title: '笔记标题',
+  bodyMarkdown: '笔记正文',
+  revision: 2,
+  folderId: null,
+  createdAt: '2026-11-05T10:00:00+00:00',
+  updatedAt: '2026-11-05T10:00:00+00:00',
+  deletedAt: null,
+}
+
+const REVIEW: ReviewSession = {
+  id: 'review-session-1',
+  scopeKind: 'note',
+  scope: { noteId: 'note_1', noteRevision: 2 },
+  state: 'active',
+  revision: 3,
+  activityId: null,
+  title: '复习笔记',
+  createdAt: '2026-11-05T10:00:00+00:00',
+  updatedAt: '2026-11-05T10:05:00+00:00',
+  startedAt: '2026-11-05T10:01:00+00:00',
+  endedAt: null,
+  mastery: null,
+  capabilityConclusion: null,
+  records: {
+    prompts: [
+      {
+        id: 'prompt-1',
+        sessionId: 'review-session-1',
+        sequence: 1,
+        interaction: 'recall',
+        body: '复述要点。',
+        origin: 'user',
+        originRef: null,
+        createdAt: '2026-11-05T10:02:00+00:00',
+      },
+    ],
+    hints: [],
+    responses: [],
+    teachingSegments: [],
+  },
+}
+
+const OPENUI_ARTIFACT = {
+  artifactId: 'art_1',
+  schemaVersion: 1,
+  catalogVersion: 1,
+  revision: 1,
+  document: {
+    components: [{ id: 'a1', component: 'markdown', props: { text: '生成的说明' } }],
+  },
+}
+
+const READING_REF: ContentRef = { kind: 'reading', documentId: 'doc_1', unitId: 'unit_1' }
+const NOTE_REF: ContentRef = { kind: 'note', id: 'note_1', revision: 2 }
+const REVIEW_REF: ContentRef = { kind: 'review', id: 'review-session-1' }
+const OPENUI_REF: ContentRef = { kind: 'openui', id: 'art_1' }
+
+beforeEach(() => {
+  vi.mocked(getLearningUnitReading).mockReset()
+  vi.mocked(getLearningUnitReading).mockResolvedValue(READING)
+  vi.mocked(getNote).mockReset()
+  vi.mocked(getNote).mockResolvedValue(NOTE)
+  vi.mocked(getReviewSession).mockReset()
+  vi.mocked(getReviewSession).mockResolvedValue(REVIEW)
+  vi.mocked(getReviewNextSuggestion).mockReset()
+  vi.mocked(getReviewNextSuggestion).mockRejectedValue(new Error('no suggestion'))
+})
+
+afterEach(() => {
+  // `noteDraftStore` 是跨视图共享的模块单例：测试之间必须清掉，否则上一个用例
+  // 的草稿会让下一个用例看不到服务端正文。
+  noteDraftStore.clear(NOTE_REF)
+  noteDraftStore.clear({ kind: 'note', id: 'note_2', revision: 1 })
+})
+
+function mountHost(store: WorkspaceStore, adapterIndex: AdapterIndex = createAdapterIndex()) {
+  const registry = createWorkspaceContentRegistry({
+    openui: { resolveArtifact: async () => OPENUI_ARTIFACT },
+  })
+  return {
+    ...render(<WorkspaceHost store={store} registry={registry} adapterIndex={adapterIndex} />),
+    store,
+    adapterIndex,
+    registry,
+  }
+}
+
+/** 四个 pane，每个打开一种内容。 */
+function fourContentWorkspace() {
+  const store = createWorkspaceStore({ workspaceId: 'ws_1' })
+  store.openTab(READING_REF)
+  const pane2 = store.split('pane_1', 'horizontal')
+  if (!pane2) throw new Error('split failed')
+  store.openTab(NOTE_REF, { paneId: pane2 })
+  const pane3 = store.split(pane2, 'vertical')
+  if (!pane3) throw new Error('split failed')
+  store.openTab(REVIEW_REF, { paneId: pane3 })
+  const pane4 = store.split(pane3, 'horizontal')
+  if (!pane4) throw new Error('split failed')
+  store.openTab(OPENUI_REF, { paneId: pane4 })
+
+  return { store, paneIds: { reading: 'pane_1', note: pane2, review: pane3, openui: pane4 } }
+}
+
+async function expectFourContentsRendered() {
+  expect(await screen.findByText('阅读正文段落')).toBeInTheDocument()
+  expect(await screen.findByDisplayValue('笔记正文')).toBeInTheDocument()
+  expect(await screen.findByText(/复述要点。/)).toBeInTheDocument()
+  expect(await screen.findByText('生成的说明')).toBeInTheDocument()
+}
+
+describe('七类内容注册', () => {
+  it('note/reading/review/openui 用真实视图，document/lesson/practice 用可读占位', async () => {
+    const store = createWorkspaceStore({ workspaceId: 'ws_1' })
+    store.openTab({ kind: 'document', id: 'doc_1' })
+    const { adapterIndex } = mountHost(store)
+
+    expect(await screen.findByTestId('workspace-missing-resource')).toHaveAttribute(
+      'data-reason',
+      'renderer-unregistered',
+    )
+    // 占位类型不创建 adapter，索引保持为空。
+    expect(adapterIndex.size()).toBe(0)
+  })
+})
+
+describe('四种内容同时打开', () => {
+  it('每个 pane 渲染各自的真实视图', async () => {
+    const { store } = fourContentWorkspace()
+    const { adapterIndex } = mountHost(store)
+
+    await expectFourContentsRendered()
+
+    // 四个视图各自登记在宿主索引里。
+    expect(adapterIndex.size()).toBe(4)
+    expect(adapterIndex.get(viewStateKey('pane_1', 'tab_1'))?.rendererKey).toBe('reading')
+    expect(adapterIndex.get(viewStateKey('pane_2', 'tab_2'))?.rendererKey).toBe('note:textarea')
+    expect(adapterIndex.get(viewStateKey('pane_3', 'tab_3'))?.rendererKey).toBe('review')
+    expect(adapterIndex.get(viewStateKey('pane_4', 'tab_4'))?.rendererKey).toBe('openui')
+  })
+
+  it('切 pane / 切标签后索引与焦点跟着变，旧视图被释放', async () => {
+    const { store, paneIds } = fourContentWorkspace()
+    const { adapterIndex } = mountHost(store)
+    await expectFourContentsRendered()
+
+    // 在同一个 pane 里加第二个标签并切换。
+    store.openTab({ kind: 'note', id: 'note_2', revision: 1 }, { paneId: paneIds.note })
+    const secondTabId = store.getSnapshot().layout.panes[paneIds.note].activeTabId
+    if (!secondTabId) throw new Error('expected active tab')
+
+    await waitFor(() =>
+      expect(adapterIndex.get(viewStateKey(paneIds.note, secondTabId))).not.toBeNull(),
+    )
+
+    fireEvent.click(screen.getByTestId('workspace-tab-tab_2'))
+
+    expect(adapterIndex.get(viewStateKey(paneIds.note, 'tab_2'))).not.toBeNull()
+    expect(adapterIndex.get(viewStateKey(paneIds.note, secondTabId))).toBeNull()
+
+    // 焦点跟随点击的分区。
+    fireEvent.pointerDown(screen.getByTestId(`workspace-pane-${paneIds.review}`))
+    expect(store.getSnapshot().focusedPaneId).toBe(paneIds.review)
+  })
+})
+
+describe('同一笔记的两个 pane', () => {
+  function twoPaneNoteWorkspace() {
+    const store = createWorkspaceStore({ workspaceId: 'ws_1' })
+    store.openTab(NOTE_REF)
+    const secondPane = store.split('pane_1', 'horizontal')
+    if (!secondPane) throw new Error('split failed')
+    store.openTab(NOTE_REF, { paneId: secondPane })
+    return { store, secondPane }
+  }
+
+  it('共享同一份草稿，但两个视图各有独立 adapter', async () => {
+    const { store, secondPane } = twoPaneNoteWorkspace()
+    const { adapterIndex } = mountHost(store)
+
+    await waitFor(() => expect(screen.getAllByDisplayValue<HTMLTextAreaElement>('笔记正文')).toHaveLength(2))
+    const textareas = screen.getAllByDisplayValue<HTMLTextAreaElement>('笔记正文')
+
+    // 编辑器监听的是原生 input 事件（正文所有权在编辑器，不在 React 受控值）。
+    fireEvent.input(textareas[0], { target: { value: '共享的草稿' } })
+
+    // 另一个 pane 不重新加载也能看到同一份草稿（A06）。
+    await waitFor(() => expect(screen.getAllByDisplayValue<HTMLTextAreaElement>('共享的草稿')).toHaveLength(2))
+
+    expect(adapterIndex.get(viewStateKey('pane_1', 'tab_1'))).not.toBe(
+      adapterIndex.get(viewStateKey(secondPane, 'tab_2')),
+    )
+  })
+
+  it('选区/滚动按视图保存：卸载后只写回仍打开的标签', async () => {
+    const { store, secondPane } = twoPaneNoteWorkspace()
+    const { adapterIndex, unmount } = mountHost(store)
+
+    await waitFor(() => expect(screen.getAllByDisplayValue<HTMLTextAreaElement>('笔记正文')).toHaveLength(2))
+    const textareas = screen.getAllByDisplayValue<HTMLTextAreaElement>('笔记正文')
+    textareas[0].setSelectionRange(1, 3)
+    textareas[0].scrollTop = 24
+
+    // 卸载（切页/关窗）触发 serializeState；标签仍然存在，所以写回 view state。
+    unmount()
+
+    expect(store.getViewState(viewStateKey('pane_1', 'tab_1'))).toEqual({
+      selectionStart: 1,
+      selectionEnd: 3,
+      scrollTop: 24,
+    })
+    // 第二个视图没有被第一个视图的状态污染。
+    const secondState = store.getViewState(viewStateKey(secondPane, 'tab_2'))
+    expect(secondState === undefined || (secondState as { scrollTop?: number }).scrollTop !== 24).toBe(
+      true,
+    )
+    expect(adapterIndex.size()).toBe(0)
+  })
+})
+
+describe('快照往返恢复', () => {
+  it('四种内容 + 视图状态序列化后能在新 store 上恢复', async () => {
+    const { store, paneIds } = fourContentWorkspace()
+    const first = mountHost(store)
+    await expectFourContentsRendered()
+
+    // 笔记视图的选区/滚动属于可恢复状态：卸载时写回（标签仍然存在）。
+    const textarea = screen.getByDisplayValue<HTMLTextAreaElement>('笔记正文')
+    textarea.setSelectionRange(2, 4)
+    textarea.scrollTop = 40
+
+    const serializedBefore = serializeWorkspace(store.getSnapshot())
+    expect(serializedBefore.length).toBeGreaterThan(0)
+    first.unmount()
+
+    expect(store.getViewState(viewStateKey(paneIds.note, 'tab_2'))).toEqual({
+      selectionStart: 2,
+      selectionEnd: 4,
+      scrollTop: 40,
+    })
+
+    const serialized = serializeWorkspace(store.getSnapshot())
+
+    const decoded = deserializeWorkspace(serialized)
+    expect(decoded.ok).toBe(true)
+    if (!decoded.ok) throw new Error(decoded.reason)
+
+    const restoredStore = createWorkspaceStore()
+    restoredStore.restoreState(decoded.state)
+    expect(restoredStore.getSnapshot().layout).toEqual(store.getSnapshot().layout)
+
+    mountHost(restoredStore)
+    await expectFourContentsRendered()
+
+    const restoredTextarea = screen.getByDisplayValue<HTMLTextAreaElement>('笔记正文')
+    await waitFor(() => expect(restoredTextarea.selectionStart).toBe(2))
+    expect(restoredTextarea.selectionEnd).toBe(4)
+    expect(restoredTextarea.scrollTop).toBe(40)
+  })
+})
+
+describe('生命周期', () => {
+  it('反复挂载/卸载不累积订阅，也不留 adapter 索引', async () => {
+    const { store } = fourContentWorkspace()
+    const adapterIndex = createAdapterIndex()
+
+    for (let round = 0; round < 3; round += 1) {
+      const { unmount } = mountHost(store, adapterIndex)
+      await expectFourContentsRendered()
+      expect(adapterIndex.size()).toBe(4)
+      expect(store.subscriberCount()).toBeGreaterThan(0)
+
+      unmount()
+
+      expect(adapterIndex.size()).toBe(0)
+      expect(store.subscriberCount()).toBe(0)
+    }
+  })
+
+  it('已关闭标签的 adapter 不会被写回视图状态', async () => {
+    const { store } = fourContentWorkspace()
+    mountHost(store)
+    await expectFourContentsRendered()
+
+    store.closeTab('tab_3')
+
+    expect(store.getViewState(viewStateKey('pane_3', 'tab_3'))).toBeUndefined()
+  })
+})
