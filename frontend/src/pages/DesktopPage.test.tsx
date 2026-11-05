@@ -48,7 +48,7 @@ describe('DesktopPage', () => {
     expect(screen.getByText('上传资料')).toBeInTheDocument()
     expect(screen.queryByText('准备知返')).not.toBeInTheDocument()
     expect(screen.queryByText(/启动台/)).not.toBeInTheDocument()
-    expect(screen.queryByText('AI 学习训练系统')).not.toBeInTheDocument()
+    expect(screen.queryByText(/学习训练系统/)).not.toBeInTheDocument()
   })
 
   it('keeps /settings reachable inside the app shell', () => {
