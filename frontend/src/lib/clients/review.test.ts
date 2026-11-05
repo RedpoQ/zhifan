@@ -2,8 +2,11 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import {
   ReviewApiError,
+  deferReviewCheck,
   getReviewSession,
+  ignoreReviewCheck,
   listLegacyReviewTasks,
+  recordReviewFeedback,
   recordReviewResponse,
 } from './review'
 
@@ -67,6 +70,80 @@ describe('review client', () => {
       json: { body: '我的回答', promptId: 'prompt-1', selfAssessment: 'partial', hintUsed: true },
     })
     expect(result.response.verification).toBeNull()
+  })
+
+  it('records model feedback as its own attributed row', async () => {
+    transport.send.mockResolvedValueOnce(
+      respond(200, {
+        status: 'applied',
+        feedback: {
+          id: 'feedback-1',
+          responseId: 'response-1',
+          sourceType: 'model_inference',
+          verdict: 'partial',
+          body: '还要说明随机访问。',
+          modelRef: 'test-model',
+          producedAt: '2026-11-05T10:03:30+00:00',
+          createdAt: '2026-11-05T10:03:30+00:00',
+          mastery: null,
+          capabilityConclusion: null,
+        },
+      }),
+    )
+
+    const result = await recordReviewFeedback('review-session-1', 'response-1', {
+      body: '还要说明随机访问。',
+      verdict: 'partial',
+      modelRef: 'test-model',
+    })
+
+    expect(transport.send).toHaveBeenCalledWith({
+      method: 'POST',
+      path: '/api/review-sessions/review-session-1/responses/response-1/feedback',
+      json: { body: '还要说明随机访问。', verdict: 'partial', modelRef: 'test-model' },
+    })
+    expect(result.feedback.sourceType).toBe('model_inference')
+    expect(result.feedback.mastery).toBeNull()
+  })
+
+  it('defers and ignores a check through the explicit endpoints', async () => {
+    const schedule = {
+      id: 'review-schedule-1',
+      sessionId: 'review-session-1',
+      scopeKind: 'note',
+      scope: { noteId: 'note-1' },
+      dueAt: null,
+      state: 'scheduled',
+      reason: 'no_explicit_due_date',
+      evidence: {},
+      revision: 1,
+      createdAt: '2026-11-05T10:00:00+00:00',
+      updatedAt: '2026-11-05T10:00:00+00:00',
+      mastery: null,
+      capabilityConclusion: null,
+    }
+    transport.send
+      .mockResolvedValueOnce(respond(200, { ...schedule, state: 'deferred', revision: 2 }))
+      .mockResolvedValueOnce(respond(200, { ...schedule, state: 'ignored', revision: 3 }))
+
+    const deferred = await deferReviewCheck('review-schedule-1', {
+      expectedRevision: 1,
+      dueAt: '2026-11-20T09:00:00+00:00',
+    })
+    const ignored = await ignoreReviewCheck('review-schedule-1', { expectedRevision: 2 })
+
+    expect(transport.send).toHaveBeenNthCalledWith(1, {
+      method: 'POST',
+      path: '/api/review-schedules/review-schedule-1/defer',
+      json: { expectedRevision: 1, dueAt: '2026-11-20T09:00:00+00:00' },
+    })
+    expect(transport.send).toHaveBeenNthCalledWith(2, {
+      method: 'POST',
+      path: '/api/review-schedules/review-schedule-1/ignore',
+      json: { expectedRevision: 2 },
+    })
+    expect(deferred.state).toBe('deferred')
+    expect(ignored.state).toBe('ignored')
   })
 
   it('maps a frozen error code onto ReviewApiError', async () => {

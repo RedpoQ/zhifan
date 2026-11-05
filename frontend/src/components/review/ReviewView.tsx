@@ -18,9 +18,12 @@ import { useCallback, useEffect, useMemo, useState, useSyncExternalStore } from 
 import {
   LEGACY_REVIEW_STATUS_LABELS,
   REVIEW_COMPLETION_NOTICE,
+  type ReviewFeedback,
   type ReviewHint,
+  type ReviewNextSuggestion,
   type ReviewPrompt,
   type ReviewResponse,
+  type ReviewSelfAssessment,
   type ReviewSession,
   type ReviewTeachingSegment,
 } from '@/lib/clients/review'
@@ -42,6 +45,36 @@ const STATE_LABELS: Record<ReviewSession['state'], string> = {
   active: '复习中',
   completed: '本次复习已完成',
   abandoned: '已放弃',
+}
+
+const SELF_ASSESSMENT_LABELS: Record<ReviewSelfAssessment, string> = {
+  understood: '记得（自报）',
+  partial: '部分记得（自报）',
+  unsure: '不确定（自报）',
+}
+
+const FEEDBACK_SOURCE_LABELS: Record<ReviewFeedback['sourceType'], string> = {
+  model_inference: '模型反馈',
+  user_report: '用户补充',
+}
+
+/** Explainable reason -> user-facing sentence. Unknown codes are shown as-is. */
+const SUGGESTION_REASON_LABELS: Record<string, string> = {
+  no_explicit_due_date: '还没有明确的检查时间（不会因此被排成最差）',
+  explicit_due_at: '已手动指定检查时间',
+  teaching_segment_closed: '转教学已经结束',
+  unanswered_prompt: '还有题目没有作答',
+  hint_was_used: '本次使用过提示',
+  self_reported_partial: '自评为「部分记得」',
+  self_reported_unsure: '自评为「不确定」',
+  session_state_prepared: '会话尚未开始',
+  session_state_active: '会话仍在进行',
+  session_state_completed: '会话已结束',
+  session_state_abandoned: '会话已放弃',
+}
+
+function suggestionReasonLabel(reason: string): string {
+  return SUGGESTION_REASON_LABELS[reason] ?? reason
 }
 
 function PromptList({
@@ -105,16 +138,42 @@ function PromptList({
                 {promptResponses.length === 0 ? (
                   <p className="text-muted-foreground">还没有保存的回答。</p>
                 ) : (
-                  <ul className="space-y-1">
+                  <ul className="space-y-2">
                     {promptResponses.map((response) => (
                       <li key={response.id}>
                         <p>{response.body}</p>
-                        <p className="text-muted-foreground">
+                        <p className="text-muted-foreground" data-testid="review-self-assessment">
                           自评：
-                          {response.selfAssessment === null ? '未自评' : response.selfAssessment}
+                          {response.selfAssessment === null
+                            ? '未自评'
+                            : SELF_ASSESSMENT_LABELS[response.selfAssessment]}
                           {' · '}
-                          自动判定：未提供（本会话不产生正确性结论）
+                          来源：用户自报（不是自动判定）
                         </p>
+                        <div data-testid="review-feedback" className="mt-1 space-y-1">
+                          <p className="text-muted-foreground">
+                            反馈（{response.feedbacks.length}）：
+                          </p>
+                          {response.feedbacks.length === 0 ? (
+                            <p className="text-muted-foreground">暂无模型或用户补充反馈。</p>
+                          ) : (
+                            <ul className="space-y-1">
+                              {response.feedbacks.map((feedback) => (
+                                <li key={feedback.id}>
+                                  <span className="font-medium">
+                                    {FEEDBACK_SOURCE_LABELS[feedback.sourceType]}
+                                  </span>
+                                  {feedback.verdict === null ? '' : `（结论：${feedback.verdict}）`}
+                                  ：{feedback.body}
+                                  {feedback.modelRef === null ? '' : ` · ${feedback.modelRef}`}
+                                </li>
+                              ))}
+                            </ul>
+                          )}
+                          <p className="text-muted-foreground">
+                            反馈是带来源的记录，不构成本会话的掌握结论。
+                          </p>
+                        </div>
                       </li>
                     ))}
                   </ul>
@@ -138,10 +197,47 @@ function TeachingSegmentList({ segments }: { segments: ReviewTeachingSegment[] }
           <li key={segment.id}>
             {segment.state === 'open' ? '进行中' : '已结束'}：{segment.reason}
             {segment.artifactKind ? `（${segment.artifactKind}:${segment.artifactId}）` : ''}
+            {segment.draftRef === null ? '' : ` · 草稿引用：${segment.draftRef}`}
           </li>
         ))}
       </ul>
-      <p className="text-muted-foreground">教学结束后回到同一会话；作答草稿仍由本视图保存。</p>
+      <p className="text-muted-foreground">
+        教学结束后回到同一会话与同一活动；作答草稿仍由本视图按草稿引用恢复。
+      </p>
+    </section>
+  )
+}
+
+function NextSuggestionPanel({ suggestion }: { suggestion: ReviewNextSuggestion | null }) {
+  if (suggestion === null) {
+    return (
+      <section data-testid="review-next-suggestion" className="space-y-1 text-xs">
+        <h2 className="text-sm font-medium">下次检查建议</h2>
+        <p className="text-muted-foreground">建议暂时不可用；会话内容不受影响。</p>
+      </section>
+    )
+  }
+  return (
+    <section data-testid="review-next-suggestion" className="space-y-1 text-xs">
+      <h2 className="text-sm font-medium">下次检查建议</h2>
+      <p data-testid="review-suggestion-due">
+        时间：{suggestion.dueAt ?? '未设定明确时间'}
+        {suggestion.dueAt === null ? '（未知不会排成最差，也不会伪造掌握率）' : ''}
+      </p>
+      <ul className="list-disc pl-4 text-muted-foreground">
+        {suggestion.reasons.map((reason) => (
+          <li key={reason}>{suggestionReasonLabel(reason)}</li>
+        ))}
+      </ul>
+      <p className="text-muted-foreground" data-testid="review-suggestion-evidence">
+        题目 {suggestion.evidence.promptCount} · 未作答{' '}
+        {suggestion.evidence.unansweredPromptCount} · 提示 {suggestion.evidence.hintCount} ·
+        回答 {suggestion.evidence.responseCount} · 转教学{' '}
+        {suggestion.evidence.teachingSegmentCount}
+      </p>
+      <p className="text-muted-foreground">
+        可以稍后由用户推迟或忽略；这里没有掌握率或科学最优间隔的结论。
+      </p>
     </section>
   )
 }
@@ -238,6 +334,8 @@ export function ReviewView({ adapter }: { adapter: ReviewSessionAdapter }) {
       </label>
 
       <TeachingSegmentList segments={records.teachingSegments} />
+
+      <NextSuggestionPanel suggestion={snapshot.suggestion} />
 
       <p className="text-xs text-muted-foreground" data-testid="review-legacy-note">
         旧资料的 weakness／recall 复习仍由原服务处理，状态不变；本视图不复制旧任务状态。
