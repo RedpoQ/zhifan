@@ -302,3 +302,83 @@ def test_organization_errors_are_structured(api: TestClient) -> None:
     bad_tags = api.put(f"/api/notes/{note_id}/tags", json={"tagIds": ["absent"]})
     assert bad_tags.status_code == 404
     assert bad_tags.json()["detail"]["details"]["tagId"] == "absent"
+
+
+# ---------------------------------------------------------------------------
+# Links
+# ---------------------------------------------------------------------------
+
+
+def test_link_candidates_route_is_static_and_reports_every_match(api: TestClient) -> None:
+    _create(api, title="同名", bodyMarkdown="a", idempotencyKey="dup-1")
+    _create(api, title="同名", bodyMarkdown="b", idempotencyKey="dup-2")
+
+    response = api.get("/api/notes/link-candidates", params={"label": "同名"})
+
+    assert response.status_code == 200
+    body = response.json()
+    assert body["count"] == 2
+    assert len({candidate["id"] for candidate in body["candidates"]}) == 2
+    # Static path: it must not be captured by /notes/{note_id}.
+    assert "label" in body
+
+
+def test_outgoing_links_and_backlinks_over_http(api: TestClient) -> None:
+    target = _create(api, title="目标笔记", bodyMarkdown="目标正文", idempotencyKey="t-1")["note"]
+    source = _create(
+        api, title="来源", bodyMarkdown="参考 [[目标笔记]]", idempotencyKey="s-1"
+    )["note"]
+
+    links = api.get(f"/api/notes/{source['id']}/links")
+    assert links.status_code == 200
+    assert links.json()["total"] == 1
+    assert links.json()["items"][0]["targetNoteId"] == target["id"]
+    assert links.json()["items"][0]["status"] == "resolved"
+
+    backlinks = api.get(f"/api/notes/{target['id']}/backlinks")
+    assert backlinks.status_code == 200
+    assert backlinks.json()["total"] == 1
+    assert backlinks.json()["items"][0]["sourceNoteId"] == source["id"]
+    assert backlinks.json()["items"][0]["label"] == "目标笔记"
+
+
+def test_ambiguous_and_unresolved_links_are_reported_without_a_target(api: TestClient) -> None:
+    _create(api, title="重名", bodyMarkdown="x", idempotencyKey="amb-1")
+    _create(api, title="重名", bodyMarkdown="y", idempotencyKey="amb-2")
+    source = _create(
+        api, title="来源", bodyMarkdown="[[重名]] 与 [[还没写]]", idempotencyKey="s-1"
+    )["note"]
+
+    items = api.get(f"/api/notes/{source['id']}/links").json()["items"]
+    by_label = {item["label"]: item for item in items}
+
+    assert by_label["重名"]["status"] == "ambiguous"
+    assert by_label["重名"]["targetNoteId"] is None
+    assert len(by_label["重名"]["candidates"]) == 2
+    assert by_label["还没写"]["status"] == "unresolved"
+    assert by_label["还没写"]["targetNoteId"] is None
+    # and nothing was created for the unresolved label
+    assert api.get("/api/notes", params={"limit": 50}).json()["total"] == 3
+
+
+def test_a_deleted_target_shows_a_broken_link_over_http(api: TestClient) -> None:
+    target = _create(api, title="要删的", bodyMarkdown="x", idempotencyKey="t-1")["note"]
+    source = _create(api, title="来源", bodyMarkdown="[[要删的]]", idempotencyKey="s-1")["note"]
+    api.delete(f"/api/notes/{target['id']}", params={"expectedRevision": 1})
+
+    item = api.get(f"/api/notes/{source['id']}/links").json()["items"][0]
+
+    assert item["status"] == "deleted"
+    assert item["targetNoteId"] == target["id"]
+    assert "已删除" in item["hint"]
+    # A deleted note has no backlink surface of its own.
+    assert api.get(f"/api/notes/{target['id']}/backlinks").status_code == 404
+
+
+def test_link_endpoints_report_structured_errors(api: TestClient) -> None:
+    missing = api.get("/api/notes/absent/links")
+    assert missing.status_code == 404
+    assert missing.json()["detail"]["code"] == "RESOURCE_NOT_FOUND"
+
+    blank = api.get("/api/notes/link-candidates", params={"label": ""})
+    assert blank.status_code == 422

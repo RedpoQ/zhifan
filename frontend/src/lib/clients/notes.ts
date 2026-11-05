@@ -94,6 +94,44 @@ export type NoteSearchResult = {
   mode: NoteSearchMode
 }
 
+/** 一条出链的状态。`deleted` 是**派生**状态：行里只记录解析结果，删除由读取时判断。 */
+export type NoteLinkStatus = 'resolved' | 'unresolved' | 'ambiguous' | 'deleted'
+
+export type NoteLinkCandidate = { id: string; title: string }
+
+export type NoteLink = {
+  /** 正文里写下的 `[[label]]`，保留原样用于显示。 */
+  label: string
+  status: NoteLinkStatus
+  /** 稳定目标 id；未解析与重名时为 `null`（不会静默选第一条）。 */
+  targetNoteId: string | null
+  targetTitle: string | null
+  targetRevision: number | null
+  /** 产生这条链接的 revision。 */
+  sourceRevision: number
+  /** 重名时的候选；其余情况为空数组。 */
+  candidates: NoteLinkCandidate[]
+  hint: string
+}
+
+export type NoteLinkList = { items: NoteLink[]; total: number; revision: number }
+
+export type NoteBacklink = {
+  sourceNoteId: string
+  sourceTitle: string
+  sourceRevision: number
+  label: string
+  updatedAt: string
+}
+
+export type NoteBacklinkList = { items: NoteBacklink[]; total: number }
+
+export type NoteLinkCandidates = {
+  label: string
+  candidates: { id: string; title: string; updatedAt: string }[]
+  count: number
+}
+
 export type DeleteNoteFolderResult = {
   status: 'applied'
   folder: NoteFolder
@@ -387,6 +425,38 @@ export async function setNoteGoals(noteId: string, goalIds: string[]): Promise<N
     method: 'PUT',
     path: `${notePath(noteId)}/goals`,
     json: { goalIds },
+  })
+}
+
+// ---------------------------------------------------------------------------
+// Links
+// ---------------------------------------------------------------------------
+
+/** 出链：正文里的 `[[label]]` 按保存时的解析结果显示状态与提示。 */
+export async function listNoteLinks(noteId: string): Promise<NoteLinkList> {
+  return request<NoteLinkList>({
+    method: 'GET',
+    path: `${notePath(noteId)}/links`,
+  })
+}
+
+/** 反链：当前修订里链接到这篇笔记的来源。 */
+export async function listNoteBacklinks(noteId: string): Promise<NoteBacklinkList> {
+  return request<NoteBacklinkList>({
+    method: 'GET',
+    path: `${notePath(noteId)}/backlinks`,
+  })
+}
+
+/**
+ * 重名消歧候选：返回**全部**同名笔记，而不是“最合适的一条”。
+ * 由用户显式选择，避免静默连接到错的笔记（A17）。
+ */
+export async function getNoteLinkCandidates(label: string): Promise<NoteLinkCandidates> {
+  return request<NoteLinkCandidates>({
+    method: 'GET',
+    path: `${BASE}/link-candidates`,
+    query: toQuery({ label }),
   })
 }
 

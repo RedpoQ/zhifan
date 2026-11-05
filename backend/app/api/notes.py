@@ -8,9 +8,9 @@ Router registration is owned by W0 (``app/api/router.py``); until that lands the
 router is not reachable through ``app.main:app``. Tests mount it directly, under
 the same ``/api`` prefix the application uses.
 
-Route order matters: the static ``/notes/search``, ``/notes/folders`` and
-``/notes/tags`` paths are declared before ``/notes/{note_id}`` so a note id can
-never shadow them.
+Route order matters: the static ``/notes/search``, ``/notes/link-candidates``,
+``/notes/folders`` and ``/notes/tags`` paths are declared before
+``/notes/{note_id}`` so a note id can never shadow them.
 
 Write endpoints require ``idempotencyKey``. That is not ceremony: without it a
 retried save (timeout, double click, IPC retry) would append another revision
@@ -92,6 +92,11 @@ def _call(fn, *args, **kwargs) -> Any:
 # ---------------------------------------------------------------------------
 # Search and organization: static paths first
 # ---------------------------------------------------------------------------
+
+
+@router.get("/notes/link-candidates")
+def note_link_candidates(label: str = Query(min_length=1, max_length=MAX_TITLE_LENGTH)):
+    return _call(service.link_candidates, label=label)
 
 
 @router.get("/notes/search")
@@ -212,3 +217,15 @@ def set_note_tags(note_id: str, body: SetTagsRequest):
 @router.put("/notes/{note_id}/goals")
 def set_note_goals(note_id: str, body: SetGoalsRequest):
     return _call(service.set_note_goals, note_id, goal_ids=body.goalIds)
+
+
+@router.get("/notes/{note_id}/links")
+def list_note_links(note_id: str):
+    """Outgoing ``[[label]]`` links of the current revision, with resolution status."""
+    return _call(service.list_note_links, note_id)
+
+
+@router.get("/notes/{note_id}/backlinks")
+def list_note_backlinks(note_id: str):
+    """Notes that link here from their current revision."""
+    return _call(service.list_note_backlinks, note_id)

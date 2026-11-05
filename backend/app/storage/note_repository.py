@@ -654,3 +654,148 @@ def count_notes_like(conn: sqlite3.Connection, pattern: str) -> int:
             (pattern, pattern),
         ).fetchone()[0]
     )
+
+
+# ---------------------------------------------------------------------------
+# Links
+# ---------------------------------------------------------------------------
+
+#: One link row joined to what it points at. ``deleted_at`` is returned rather
+#: than stored, so "the target was deleted" can never go stale.
+_LINK_SELECT = """
+SELECT l.source_note_id AS source_note_id,
+       l.label AS label,
+       l.source_revision AS source_revision,
+       l.target_note_id AS target_note_id,
+       l.resolution AS resolution,
+       l.candidate_note_ids AS candidate_note_ids,
+       l.created_at AS created_at,
+       t.title AS target_title,
+       tn.current_revision AS target_revision,
+       tn.deleted_at AS target_deleted_at
+FROM note_links AS l
+LEFT JOIN notes AS tn ON tn.id = l.target_note_id
+LEFT JOIN note_revisions AS t
+  ON t.note_id = tn.id AND t.revision = tn.current_revision
+"""
+
+
+def clear_note_links(conn: sqlite3.Connection, note_id: str) -> int:
+    """Drop the link set derived from a note's previous revision."""
+    return conn.execute(
+        "DELETE FROM note_links WHERE source_note_id = ?;", (note_id,)
+    ).rowcount
+
+
+def insert_note_link(
+    conn: sqlite3.Connection,
+    *,
+    source_note_id: str,
+    label: str,
+    source_revision: int,
+    target_note_id: str | None,
+    resolution: str,
+    candidate_note_ids: str,
+    created_at: str,
+) -> None:
+    conn.execute(
+        """
+        INSERT INTO note_links (
+          source_note_id, label, source_revision, target_note_id, resolution,
+          candidate_note_ids, created_at
+        ) VALUES (?, ?, ?, ?, ?, ?, ?);
+        """,
+        (
+            source_note_id,
+            label,
+            source_revision,
+            target_note_id,
+            resolution,
+            candidate_note_ids,
+            created_at,
+        ),
+    )
+
+
+def find_notes_by_title(
+    conn: sqlite3.Connection, title: str, *, include_deleted: bool = False
+) -> list[sqlite3.Row]:
+    """Notes whose current revision carries exactly this title.
+
+    More than one *live* row means the title is ambiguous - the caller must not
+    pick the first one (A17). ``include_deleted`` lets the resolver recognise
+    "this link used to point at a note that was deleted", so a re-save keeps the
+    broken-link hint instead of degrading it to "never existed".
+    """
+    clause = "" if include_deleted else " AND n.deleted_at IS NULL"
+    return list(
+        conn.execute(
+            f"""
+            SELECT n.id AS id, r.title AS title, n.updated_at AS updated_at,
+                   n.deleted_at AS deleted_at
+            FROM notes AS n
+            JOIN note_revisions AS r
+              ON r.note_id = n.id AND r.revision = n.current_revision
+            WHERE r.title = ?{clause}
+            ORDER BY n.updated_at DESC, n.id ASC;
+            """,
+            (title,),
+        ).fetchall()
+    )
+
+
+def list_note_link_rows(conn: sqlite3.Connection, note_id: str) -> list[sqlite3.Row]:
+    """Outgoing links of a note's *current* revision, in label order."""
+    return list(
+        conn.execute(
+            f"""
+            {_LINK_SELECT}
+            JOIN notes AS sn ON sn.id = l.source_note_id
+            WHERE l.source_note_id = ? AND l.source_revision = sn.current_revision
+            ORDER BY l.label ASC;
+            """,
+            (note_id,),
+        ).fetchall()
+    )
+
+
+def list_backlink_rows(conn: sqlite3.Connection, note_id: str) -> list[sqlite3.Row]:
+    """Notes whose current revision links here; stale rows and deleted sources excluded."""
+    return list(
+        conn.execute(
+            """
+            SELECT l.source_note_id AS source_note_id,
+                   l.label AS label,
+                   l.source_revision AS source_revision,
+                   l.created_at AS created_at,
+                   s.title AS source_title,
+                   n.current_revision AS source_revision_current,
+                   n.updated_at AS source_updated_at
+            FROM note_links AS l
+            JOIN notes AS n ON n.id = l.source_note_id AND n.deleted_at IS NULL
+            JOIN note_revisions AS s
+              ON s.note_id = n.id AND s.revision = n.current_revision
+            WHERE l.target_note_id = ?
+              AND l.source_revision = n.current_revision
+              AND l.source_note_id <> ?
+            ORDER BY n.updated_at DESC, l.source_note_id ASC, l.label ASC;
+            """,
+            (note_id, note_id),
+        ).fetchall()
+    )
+
+
+def count_backlinks(conn: sqlite3.Connection, note_id: str) -> int:
+    return int(
+        conn.execute(
+            """
+            SELECT COUNT(*)
+            FROM note_links AS l
+            JOIN notes AS n ON n.id = l.source_note_id AND n.deleted_at IS NULL
+            WHERE l.target_note_id = ?
+              AND l.source_revision = n.current_revision
+              AND l.source_note_id <> ?;
+            """,
+            (note_id, note_id),
+        ).fetchone()[0]
+    )

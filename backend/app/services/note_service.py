@@ -44,9 +44,11 @@ from typing import Any, Iterator, Mapping
 
 from app.storage import database as storage_database
 from app.storage.database import connection, readonly_connection
+from app.storage.note_link_parser import parse_note_links
 from app.storage.note_repository import (
     advance_current_revision,
     clear_folder_for_notes,
+    clear_note_links,
     count_notes_fts,
     count_notes_like,
     count_notes_per_folder,
@@ -55,20 +57,24 @@ from app.storage.note_repository import (
     delete_note_tag as _delete_note_tag_row,
     find_live_note_folder_by_name,
     find_note_tag_by_name,
+    find_notes_by_title,
     find_revision_by_idempotency_key,
     get_note_folder,
     get_note_tag,
     get_note_view,
     insert_note,
     insert_note_folder,
+    insert_note_link,
     insert_note_revision,
     insert_note_tag,
     link_note_goal,
     link_note_tag,
+    list_backlink_rows,
     list_child_folder_ids,
     list_goal_ids_for_notes,
     list_note_folders as _list_note_folders,
     list_note_goal_ids,
+    list_note_link_rows,
     list_note_tags as _list_note_tags,
     list_note_tags_of,
     list_note_views,
@@ -374,6 +380,13 @@ def create_note(
             request_fingerprint=None if key is None else fingerprint,
             created_at=timestamp,
         )
+        _sync_note_links(
+            conn,
+            note_id=identifier,
+            revision=1,
+            body_markdown=body,
+            created_at=timestamp,
+        )
         note = _note_dict(get_note_view(conn, identifier))
         conn.commit()
     return _write_result(APPLIED, note)
@@ -454,6 +467,18 @@ def update_note(
         if moved != 1:
             raise _conflict(identifier, expected)
 
+        # The link set is derived from the revision that was just written, in the
+        # same transaction: a rollback takes the links with it, and a conflict
+        # leaves the previous set untouched.
+        _sync_note_links(
+            conn,
+            note_id=identifier,
+            revision=next_revision,
+            body_markdown=(
+                new_body if new_body is not None else current["body_markdown"]
+            ),
+            created_at=timestamp,
+        )
         note = _note_dict(get_note_view(conn, identifier))
         conn.commit()
     return _write_result(APPLIED, note)
@@ -995,3 +1020,185 @@ def search_notes(
             for row in rows
         ]
     return {"items": items, "total": total, "limit": limit, "offset": offset, "mode": mode}
+
+
+# ---------------------------------------------------------------------------
+# Links
+# ---------------------------------------------------------------------------
+
+#: A resolved link whose target was deleted is *derived* on read; it is not a
+#: stored state, so a restore cannot leave a stale "broken" flag behind.
+LINK_RESOLVED = "resolved"
+LINK_UNRESOLVED = "unresolved"
+LINK_AMBIGUOUS = "ambiguous"
+LINK_TARGET_DELETED = "deleted"
+
+
+def _resolve_label(
+    conn: sqlite3.Connection, label: str
+) -> tuple[str | None, str, list[str]]:
+    """``(target_id, resolution, candidate_ids)`` for one ``[[label]]``.
+
+    Order of preference, and why:
+
+    1. exactly one *live* note with that title -> resolved to its stable id;
+    2. several live notes -> ambiguous, candidates recorded, **no target**: A17
+       forbids silently linking the first one;
+    3. no live note but exactly one deleted note with that title -> resolved to
+       the deleted id, which surfaces as a broken link with a hint instead of
+       pretending the note never existed;
+    4. otherwise -> unresolved. Nothing is created; a link is not a create
+       request.
+    """
+    rows = find_notes_by_title(conn, label, include_deleted=True)
+    live = [row for row in rows if row["deleted_at"] is None]
+    gone = [row for row in rows if row["deleted_at"] is not None]
+
+    if len(live) == 1:
+        return str(live[0]["id"]), LINK_RESOLVED, []
+    if len(live) > 1:
+        return None, LINK_AMBIGUOUS, [str(row["id"]) for row in live]
+    if len(gone) == 1:
+        return str(gone[0]["id"]), LINK_RESOLVED, []
+    return None, LINK_UNRESOLVED, []
+
+
+def _sync_note_links(
+    conn: sqlite3.Connection,
+    *,
+    note_id: str,
+    revision: int,
+    body_markdown: str,
+    created_at: str,
+) -> None:
+    """Replace a note's link set from the revision that was just written.
+
+    Runs inside the caller's transaction (both save paths). Labels come from
+    ``app/storage/note_link_parser.py``, the same codec the 0010 backfill uses, so
+    a note saved before and after the upgrade indexes identically.
+    """
+    clear_note_links(conn, note_id)
+    for label in parse_note_links(body_markdown):
+        target, resolution, candidates = _resolve_label(conn, label)
+        insert_note_link(
+            conn,
+            source_note_id=note_id,
+            label=label,
+            source_revision=revision,
+            target_note_id=target,
+            resolution=resolution,
+            candidate_note_ids=json.dumps(candidates, ensure_ascii=False),
+            created_at=created_at,
+        )
+
+
+def _link_dict(row: sqlite3.Row, *, live_candidates: list[sqlite3.Row]) -> dict[str, Any]:
+    label = row["label"]
+    stored = row["resolution"]
+    target_id = row["target_note_id"]
+
+    if stored == LINK_RESOLVED and row["target_deleted_at"] is not None:
+        status = LINK_TARGET_DELETED
+        hint = "目标笔记已删除，链接已断。"
+    elif stored == LINK_RESOLVED:
+        status = LINK_RESOLVED
+        title = row["target_title"]
+        hint = f"目标已改名为「{title}」，链接仍然有效。" if title and title != label else ""
+    elif stored == LINK_AMBIGUOUS:
+        status = LINK_AMBIGUOUS
+        hint = "有多篇同名笔记，链接未自动选择；请写明完整标题，或先查看候选。"
+    else:
+        status = LINK_UNRESOLVED
+        hint = "还没有同名笔记；保存不会自动创建，链接保持未解析。"
+
+    return {
+        "label": label,
+        "status": status,
+        "targetNoteId": target_id,
+        "targetTitle": row["target_title"],
+        "targetRevision": (
+            int(row["target_revision"]) if row["target_revision"] is not None else None
+        ),
+        "sourceRevision": int(row["source_revision"]),
+        # Candidates are re-read live: the stored array is the decision made at
+        # save time, while the UI must show what is true now.
+        "candidates": (
+            [
+                {"id": str(candidate["id"]), "title": str(candidate["title"])}
+                for candidate in live_candidates
+            ]
+            if status == LINK_AMBIGUOUS
+            else []
+        ),
+        "hint": hint,
+    }
+
+
+def list_note_links(note_id: str, *, db_path: Path | str) -> dict[str, Any]:
+    """Outgoing links of the note's current revision, with resolution status."""
+    identifier = _require_id(note_id)
+    with _readable(db_path) as conn:
+        note = get_note_view(conn, identifier)
+        if note is None or note["deleted_at"] is not None:
+            raise NoteError("RESOURCE_NOT_FOUND", "笔记不存在。", 404)
+        rows = list_note_link_rows(conn, identifier)
+        items = [
+            _link_dict(
+                row,
+                live_candidates=(
+                    find_notes_by_title(conn, str(row["label"]))
+                    if row["resolution"] == LINK_AMBIGUOUS
+                    else []
+                ),
+            )
+            for row in rows
+        ]
+    return {
+        "items": items,
+        "total": len(items),
+        "revision": int(note["current_revision"]),
+    }
+
+
+def list_note_backlinks(note_id: str, *, db_path: Path | str) -> dict[str, Any]:
+    """Notes whose current revision links to this one."""
+    identifier = _require_id(note_id)
+    with _readable(db_path) as conn:
+        note = get_note_view(conn, identifier)
+        if note is None or note["deleted_at"] is not None:
+            raise NoteError("RESOURCE_NOT_FOUND", "笔记不存在。", 404)
+        rows = list_backlink_rows(conn, identifier)
+    items = [
+        {
+            "sourceNoteId": row["source_note_id"],
+            "sourceTitle": row["source_title"],
+            "sourceRevision": int(row["source_revision"]),
+            "label": row["label"],
+            "updatedAt": row["source_updated_at"],
+        }
+        for row in rows
+    ]
+    return {"items": items, "total": len(items)}
+
+
+def link_candidates(label: str, *, db_path: Path | str) -> dict[str, Any]:
+    """Notes that share a title, for explicit disambiguation (A17).
+
+    Returns every live match, not "the best one": choosing for the user is the
+    bug this endpoint exists to avoid.
+    """
+    text = _require_label(label, max_length=MAX_TITLE_LENGTH, what="链接标题")
+    with _readable(db_path) as conn:
+        rows = find_notes_by_title(conn, text)
+    return {
+        "label": text,
+        "candidates": [
+            {
+                "id": row["id"],
+                "title": row["title"],
+                "updatedAt": row["updated_at"],
+            }
+            for row in rows
+        ],
+        "count": len(rows),
+    }

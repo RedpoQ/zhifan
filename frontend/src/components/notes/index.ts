@@ -30,6 +30,8 @@ export { NoteOrganizer } from './NoteOrganizer'
 export type { NoteOrganizerGoal, NoteOrganizerProps } from './NoteOrganizer'
 export { NoteSearch } from './NoteSearch'
 export type { NoteSearchProps } from './NoteSearch'
+export { NoteLinks } from './NoteLinks'
+export type { NoteLinksProps } from './NoteLinks'
 export {
   createNoteViewAdapter,
   isNoteViewAdapter,
