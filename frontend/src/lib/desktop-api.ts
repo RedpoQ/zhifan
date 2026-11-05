@@ -94,13 +94,6 @@ export async function startBackend(): Promise<string> {
   throw new Error('启动后端仅在桌面模式下可用')
 }
 
-export async function stopBackend(): Promise<string> {
-  if (isTauri) {
-    return invoke<string>('stop_backend')
-  }
-  throw new Error('停止后端仅在桌面模式下可用')
-}
-
 export async function getBackendStatus(): Promise<BackendStatus> {
   if (isTauri) {
     return invoke<BackendStatus>('get_backend_status')

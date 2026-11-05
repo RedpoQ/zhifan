@@ -1,4 +1,4 @@
-import { fireEvent, render, screen, within } from '@testing-library/react'
+import { render, screen, within } from '@testing-library/react'
 import { MemoryRouter } from 'react-router-dom'
 import { describe, expect, it, vi } from 'vitest'
 
@@ -8,10 +8,10 @@ vi.mock('@/lib/version', () => ({
   APP_DISPLAY_VERSION: 'v-test',
 }))
 
-function renderTopNav(pathname: string, onBackToLauncher?: () => void) {
+function renderTopNav(pathname: string) {
   return render(
     <MemoryRouter initialEntries={[pathname]}>
-      <TopNav onBackToLauncher={onBackToLauncher} />
+      <TopNav />
     </MemoryRouter>,
   )
 }
@@ -27,13 +27,12 @@ describe('TopNav truthfulness', () => {
     expect(screen.queryByRole('textbox')).not.toBeInTheDocument()
   })
 
-  it('keeps the launcher return action functional when supplied', () => {
-    const onBackToLauncher = vi.fn()
-    renderTopNav('/settings', onBackToLauncher)
+  it('no longer offers a launcher return action', () => {
+    renderTopNav('/settings')
 
     expect(within(screen.getByRole('banner')).getByText('设置', { selector: 'p.truncate' })).toBeInTheDocument()
-    fireEvent.click(screen.getByRole('button', { name: '返回启动器' }))
-    expect(onBackToLauncher).toHaveBeenCalledTimes(1)
+    expect(screen.queryByRole('button', { name: '返回启动器' })).not.toBeInTheDocument()
+    expect(within(screen.getByRole('banner')).queryByText(/启动器/)).not.toBeInTheDocument()
   })
 
   it.each([

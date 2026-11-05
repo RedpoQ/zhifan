@@ -89,6 +89,7 @@ describe('AppShell accessible navigation', () => {
     expect(container.querySelector('main')).not.toHaveClass('mt-16')
     expect(screen.getByRole('button', { name: '打开导航' })).toBeInTheDocument()
     expect(container.querySelectorAll('header')).toHaveLength(1)
+    expect(screen.queryByRole('button', { name: '返回启动器' })).not.toBeInTheDocument()
     fireEvent.click(screen.getByRole('button', { name: '打开导航' }))
     expectContextLinks(within(screen.getByRole('dialog')).getByRole('navigation', { name: '窄屏主导航' }), 'doc-url')
   })

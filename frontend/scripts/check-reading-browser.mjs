@@ -168,12 +168,14 @@ try {
     console.log(`PASS Chromium ${environment}: reader -> recall -> raw answer -> reference -> self-check revision -> history -> frozen review skip`)
   }
   await recallLoop('browser')
-  // This tests the real desktop routing branch, NOT native Tauri IPC/startup.
+  // This exercises the real desktop routing branch (DesktopPage -> AppStartupGate), NOT
+  // native Tauri IPC/startup: without a Tauri host the gate can only reach its error view,
+  // so route content is not asserted here.
   await call('Page.addScriptToEvaluateOnNewDocument', { source: 'window.__TAURI__ = {}' })
-  await navigate(`/read/${documentId}/${unitId}`)
-  assert.ok(await evaluate("document.body.innerText.includes('返回启动器')"))
-  console.log('PASS Chromium desktop route branch; native Tauri window NOT_RUN')
-  await recallLoop('desktop')
+  await call('Page.navigate', { url: `${web}/read/${documentId}/${unitId}` })
+  await until(() => evaluate("document.querySelector('[data-testid=desktop-startup-gate]') !== null"), 'desktop startup gate')
+  assert.equal(await evaluate("document.body.innerText.includes('返回启动器')"), false)
+  console.log('PASS Chromium desktop gate branch (startup gate mounted, no launcher); native Tauri startup / desktop route content NOT_RUN')
 } finally {
   socket?.close()
   for (const child of children.reverse()) {

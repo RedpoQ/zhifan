@@ -138,9 +138,14 @@ try {
     console.log(`PASS Chromium ${environment} ${suffix}: real API AI generation -> raw answer -> frozen reference -> self-check -> history -> original snapshot review`)
   }
   for (const suffix of Object.keys(fixtures)) await aiLoop(suffix, 'browser')
+  // Desktop routing branch only: with window.__TAURI__ injected the app must mount the
+  // startup gate. Without a real Tauri host the gate cannot reach ready, so the reader/AI
+  // route content is NOT_RUN here.
   await call('Page.addScriptToEvaluateOnNewDocument', { source: 'window.__TAURI__ = {}' })
-  await aiLoop('docx', 'desktop routing branch')
-  assert.ok(await evaluate("document.body.innerText.includes('返回启动器')"))
+  await call('Page.navigate', { url: `${web}/read/${fixtures.docx.documentId}/${fixtures.docx.unitId}` })
+  await until(() => evaluate("document.querySelector('[data-testid=desktop-startup-gate]') !== null"), 'desktop startup gate')
+  assert.equal(await evaluate("document.body.innerText.includes('返回启动器')"), false)
+  console.log('PASS Chromium desktop gate branch (startup gate mounted, no launcher); native Tauri startup / desktop route content NOT_RUN')
   console.log('Native Tauri startup / Windows E2E / real Provider: NOT_RUN')
 } finally {
   socket?.close()
