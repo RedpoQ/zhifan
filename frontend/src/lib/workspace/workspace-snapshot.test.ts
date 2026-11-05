@@ -2,9 +2,9 @@ import { describe, expect, it } from 'vitest'
 
 import {
   createMemorySnapshotPort,
+  type SnapshotPort,
   decodeWorkspaceSnapshot,
   deserializeWorkspace,
-  emptyWorkspaceState,
   loadWorkspaceSnapshot,
   saveWorkspaceSnapshot,
   serializeWorkspace,
@@ -155,33 +155,97 @@ describe('版本迁移', () => {
 })
 
 describe('SnapshotPort', () => {
-  it('内存端口往返，且不写 localStorage', async () => {
+  it('没有快照时返回 absent（不是错误）', async () => {
+    const loaded = await loadWorkspaceSnapshot(createMemorySnapshotPort(null))
+    expect(loaded).toEqual({ status: 'absent' })
+  })
+
+  it('保存后能读回同一布局，并推进 revision', async () => {
     const port = createMemorySnapshotPort()
     const state = stateWithTwoPanes()
 
-    await saveWorkspaceSnapshot(port, state, () => '2026-11-05T00:00:00.000Z')
-    const saved = port.current() as { savedAt?: string }
-    expect(saved.savedAt).toBe('2026-11-05T00:00:00.000Z')
+    const saved = await saveWorkspaceSnapshot(port, state, {
+      expectedRevision: 0,
+      now: () => '2026-11-05T00:00:00.000Z',
+    })
+    expect(saved).toEqual({ status: 'saved', revision: 1, savedAt: '2026-11-05T00:00:00.000Z' })
+    expect(port.currentRevision()).toBe(1)
 
     const loaded = await loadWorkspaceSnapshot(port)
-    expect(loaded.ok).toBe(true)
-    if (!loaded.ok) throw new Error(loaded.reason)
+    expect(loaded.status).toBe('loaded')
+    if (loaded.status !== 'loaded') throw new Error(loaded.status)
+    expect(loaded.revision).toBe(1)
     expect(loaded.state.layout).toEqual(state.layout)
+    expect(loaded.state.viewStates).toEqual(state.viewStates)
     expect(window.localStorage.length).toBe(0)
   })
 
-  it('没有快照时给空布局而不是错误', async () => {
-    const loaded = await loadWorkspaceSnapshot(createMemorySnapshotPort(null))
-    expect(loaded.ok).toBe(true)
-    if (!loaded.ok) throw new Error(loaded.reason)
-    expect(loaded.state).toEqual(emptyWorkspaceState())
+  it('expectedRevision 不一致时返回 conflict，且不覆盖原快照', async () => {
+    const port = createMemorySnapshotPort()
+    const state = stateWithTwoPanes()
+    await saveWorkspaceSnapshot(port, state, { expectedRevision: 0 })
+
+    const conflicting = await saveWorkspaceSnapshot(port, state, { expectedRevision: 0 })
+    expect(conflicting).toEqual({ status: 'conflict', currentRevision: 1 })
+    expect(port.currentRevision()).toBe(1)
   })
 
-  it('端口里是字符串时按 JSON 解码', async () => {
-    const state = stateWithTwoPanes()
-    const loaded = await loadWorkspaceSnapshot(createMemorySnapshotPort(serializeWorkspace(state)))
-    expect(loaded.ok).toBe(true)
-    if (!loaded.ok) throw new Error(loaded.reason)
+  it('端口里是 JSON 字符串时按快照解码', async () => {
+    const port = createMemorySnapshotPort(serializeWorkspace(stateWithTwoPanes()))
+    const loaded = await loadWorkspaceSnapshot(port)
+
+    expect(loaded.status).toBe('loaded')
+    if (loaded.status !== 'loaded') throw new Error(loaded.status)
     expect(loaded.state.workspaceId).toBe('ws_1')
+  })
+
+  it('payload 无法解码时返回 invalid，并保留 revision 供下次保存使用', async () => {
+    const port = createMemorySnapshotPort(
+      {
+        schemaVersion: WORKSPACE_SCHEMA_VERSION,
+        workspaceId: 'ws_1',
+        revision: 7,
+        layout: { kind: 'mystery' },
+        panes: [],
+        viewStates: {},
+      },
+      7,
+    )
+
+    const loaded = await loadWorkspaceSnapshot(port)
+    expect(loaded.status).toBe('invalid')
+    if (loaded.status !== 'invalid') throw new Error(loaded.status)
+    expect(loaded.revision).toBe(7)
+    expect(loaded.reason).toBe('invalid-layout')
+    expect(loaded.recovered.layout.root).toEqual({ kind: 'pane', paneId: 'pane_1' })
+  })
+
+  it('端口的 unavailable / reset-required 原样透传', async () => {
+    const unavailable: SnapshotPort = {
+      async load() {
+        return { status: 'unavailable', message: '连不上', retryable: true }
+      },
+      async save() {
+        return { status: 'failed', message: '连不上', retryable: true }
+      },
+    }
+    expect(await loadWorkspaceSnapshot(unavailable)).toEqual({
+      status: 'unavailable',
+      message: '连不上',
+      retryable: true,
+    })
+
+    const reset: SnapshotPort = {
+      async load() {
+        return { status: 'reset-required', reason: '服务端判定快照损坏' }
+      },
+      async save() {
+        return { status: 'conflict', currentRevision: null }
+      },
+    }
+    expect(await loadWorkspaceSnapshot(reset)).toEqual({
+      status: 'reset-required',
+      reason: '服务端判定快照损坏',
+    })
   })
 })

@@ -53,44 +53,132 @@ export type SnapshotDecodeResult =
   | { ok: false; reason: SnapshotRejectReason; recovered: WorkspaceState }
 
 /**
- * 持久化端口。W1 的 SQLite 实现落在此接口后面；本轮只有内存实现（测试与骨架）。
+ * 持久化端口：远端快照的唯一出口。
+ *
+ * 语义按 W0 冻结的 `docs/architecture/DESKTOP_V1_CONTRACTS.md` §2.1：
+ * - `load()` 区分「还没有快照」「有快照」「后端要求重置」「连不上」四种事实；
+ * - `save()` 必须带 `expectedRevision`；版本不一致返回 `conflict`，
+ *   调用方保留本地布局并让用户选择，不静默覆盖；
+ * - 端口自己不决定 UI：重置布局、冲突决策都在上层（`workspace-persistence.ts`）。
+ *
+ * 具体实现：
+ * - `createServerSnapshotPort`（`server-snapshot-port.ts`）→ W1 的 SQLite 表；
+ * - `createMemorySnapshotPort` → 测试与本地骨架。
  */
+export type SnapshotLoad =
+  | { status: 'absent' }
+  | { status: 'loaded'; value: unknown; revision: number }
+  | { status: 'reset-required'; reason: string }
+  | { status: 'unavailable'; message: string; retryable: boolean }
+
+export type SnapshotSaveResult =
+  | { status: 'saved'; revision: number; savedAt: string }
+  | { status: 'conflict'; currentRevision: number | null }
+  | { status: 'failed'; message: string; retryable: boolean }
+
 export interface SnapshotPort {
-  load(): Promise<unknown | null>
-  save(snapshot: WorkspaceSnapshot): Promise<void>
+  load(): Promise<SnapshotLoad>
+  save(
+    snapshot: WorkspaceSnapshot,
+    options: { expectedRevision: number },
+  ): Promise<SnapshotSaveResult>
 }
 
-export function createMemorySnapshotPort(seed: unknown = null): SnapshotPort & { current(): unknown } {
+export type SnapshottedMemoryPort = SnapshotPort & {
+  current(): unknown
+  currentRevision(): number
+}
+
+/**
+ * 内存端口：用于骨架与测试，语义与真实端口一致（含 revision 冲突）。
+ * `revision` 是「服务端当前 revision」，默认 0（还没有快照）。
+ */
+export function createMemorySnapshotPort(
+  seed: unknown = null,
+  revision = 0,
+): SnapshottedMemoryPort {
   let store: unknown = seed
+  let currentRevision = revision
+
   return {
     async load() {
-      return store
+      if (store === null || store === undefined) return { status: 'absent' }
+      return { status: 'loaded', value: store, revision: currentRevision }
     },
-    async save(snapshot: WorkspaceSnapshot) {
+    async save(snapshot, options) {
+      if (options.expectedRevision !== currentRevision) {
+        return { status: 'conflict', currentRevision }
+      }
       store = snapshot
+      currentRevision += 1
+      return {
+        status: 'saved',
+        revision: currentRevision,
+        savedAt: snapshot.savedAt ?? new Date().toISOString(),
+      }
     },
     current() {
       return store
     },
+    currentRevision() {
+      return currentRevision
+    },
   }
 }
 
-/** 读出并解码；没有快照时返回空布局（不是错误）。 */
-export async function loadWorkspaceSnapshot(port: SnapshotPort): Promise<SnapshotDecodeResult> {
-  const raw = await port.load()
-  if (raw === null || raw === undefined) {
-    return { ok: true, state: emptyWorkspaceState(), migratedFrom: null }
+export type SnapshotLoadResult =
+  | { status: 'absent' }
+  | { status: 'unavailable'; message: string; retryable: boolean }
+  | { status: 'reset-required'; reason: string }
+  | {
+      status: 'loaded'
+      state: WorkspaceState
+      revision: number
+      migratedFrom: number | null
+    }
+  /** 端口给了 payload，但本地 codec 读不懂：按「重置布局」处理，revision 仍保留。 */
+  | {
+      status: 'invalid'
+      reason: SnapshotRejectReason
+      recovered: WorkspaceState
+      revision: number
+    }
+
+/** 读出并解码。没有快照不是错误；坏 payload 只回带可恢复的空布局。 */
+export async function loadWorkspaceSnapshot(port: SnapshotPort): Promise<SnapshotLoadResult> {
+  const loaded = await port.load()
+  if (loaded.status !== 'loaded') return loaded
+
+  const raw = loaded.value
+  const decoded = typeof raw === 'string' ? deserializeWorkspace(raw) : decodeWorkspaceSnapshot(raw)
+
+  if (decoded.ok) {
+    return {
+      status: 'loaded',
+      state: decoded.state,
+      revision: loaded.revision,
+      migratedFrom: decoded.migratedFrom,
+    }
   }
-  if (typeof raw === 'string') return deserializeWorkspace(raw)
-  return decodeWorkspaceSnapshot(raw)
+
+  return {
+    status: 'invalid',
+    reason: decoded.reason,
+    recovered: decoded.recovered,
+    revision: loaded.revision,
+  }
 }
 
 export async function saveWorkspaceSnapshot(
   port: SnapshotPort,
   state: WorkspaceState,
-  now: () => string = () => new Date().toISOString(),
-): Promise<void> {
-  await port.save({ ...snapshotFromState(state), savedAt: now() })
+  options: { expectedRevision: number; now?: () => string },
+): Promise<SnapshotSaveResult> {
+  const now = options.now ?? (() => new Date().toISOString())
+  return port.save(
+    { ...snapshotFromState(state), savedAt: now() },
+    { expectedRevision: options.expectedRevision },
+  )
 }
 
 export function emptyWorkspaceSnapshot(
