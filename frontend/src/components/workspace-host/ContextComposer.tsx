@@ -12,26 +12,24 @@
 import { useState } from 'react'
 
 import { ContextTargetPicker } from './ContextTargetPicker'
+import { StaleContextNotice } from './StaleContextNotice'
+import { createContextBridge, type ContextSendOutcome } from './context-bridge'
 import { contentKindLabel } from '@/lib/workspace/content-ref'
 import {
-  createContextEnvelopeForView,
   defaultResourceName,
   listViewSelections,
-  resolveContextResponse,
   type ContextEnvelope,
-  type ContextResponseResolution,
 } from '@/lib/workspace/context-envelope'
 import { useWorkspaceState, workspaceStore, type WorkspaceStore } from '@/lib/workspace/workspace-store'
 import { workspaceAdapterIndex, type AdapterIndex } from '@/lib/workspace/view-adapter'
 
-type ApplyResolution = Extract<ContextResponseResolution, { status: 'apply' }>
-type ReopenResolution = Extract<ContextResponseResolution, { status: 'reopen' }>
+type StaleOutcome = Extract<ContextSendOutcome, { status: 'stale' }>
 
 type ComposerStatus =
   | { kind: 'idle' }
   | { kind: 'sending' }
-  | { kind: 'applied'; resolution: ApplyResolution }
-  | { kind: 'reopen'; resolution: ReopenResolution; opened: boolean }
+  | { kind: 'applied'; relocated: boolean }
+  | { kind: 'stale'; outcome: StaleOutcome; opened: boolean }
   | { kind: 'no-target' }
   | { kind: 'error'; message: string }
 
@@ -66,44 +64,29 @@ export function ContextComposer({
   async function submit() {
     if (!selected || status.kind === 'sending') return
 
-    const envelope = createContextEnvelopeForView({
-      workspaceId,
-      conversationId,
-      view: {
-        paneId: selected.paneId,
-        tabId: selected.tabId,
-        resource: selected.resource,
-      },
-      adapter: adapterIndex.get(selected.viewKey),
-    })
-
+    // 信封在宿主侧冻结；adapter 只负责报告自己的资源与 revision。
+    const bridge = createContextBridge({ store, adapterIndex, workspaceId, conversationId, dispatch })
     setStatus({ kind: 'sending' })
-    try {
-      await dispatch(envelope)
-    } catch (error) {
-      setStatus({
-        kind: 'error',
-        message: error instanceof Error && error.message ? error.message : '请求失败，请稍后重试',
-      })
-      return
-    }
 
-    // 校验用的是冻结目标 + 当前布局，不重读“当前焦点”。
-    const resolution = resolveContextResponse(envelope, store.getSnapshot().layout)
-    if (resolution.status === 'no-target') {
+    const outcome = await bridge.sendForSelection(selected)
+    if (outcome.status === 'no-target') {
       setStatus({ kind: 'no-target' })
       return
     }
-    if (resolution.status === 'apply') {
-      setStatus({ kind: 'applied', resolution })
+    if (outcome.status === 'failed') {
+      setStatus({ kind: 'error', message: outcome.message })
       return
     }
-    setStatus({ kind: 'reopen', resolution, opened: false })
+    if (outcome.status === 'applied') {
+      setStatus({ kind: 'applied', relocated: outcome.relocated })
+      return
+    }
+    setStatus({ kind: 'stale', outcome, opened: false })
   }
 
-  function openResult(resolution: ReopenResolution) {
-    store.openTab(resolution.openable)
-    setStatus({ kind: 'reopen', resolution, opened: true })
+  function openResult(outcome: StaleOutcome) {
+    store.openTab(outcome.openable)
+    setStatus({ kind: 'stale', outcome, opened: true })
   }
 
   return (
@@ -144,21 +127,14 @@ export function ContextComposer({
         </p>
       </div>
 
-      {status.kind === 'reopen' ? (
-        <div className="space-y-2 rounded-xl border border-[var(--border)] bg-[var(--surface-soft)] p-2">
-          <p className="text-xs text-[var(--secondary)]" data-testid="context-openable">
-            结果属于 {describeOpenable(status.resolution)}，不会写入其它分区。
-          </p>
-          <button
-            type="button"
-            data-testid="context-open-result"
-            disabled={status.opened}
-            onClick={() => openResult(status.resolution)}
-            className="rounded-lg border border-[var(--border)] px-2 py-1 text-xs font-medium text-[var(--ink)] disabled:opacity-50"
-          >
-            {status.opened ? '已在新标签打开' : '在新标签打开结果'}
-          </button>
-        </div>
+      {status.kind === 'stale' ? (
+        <StaleContextNotice
+          reason={status.outcome.reason}
+          openableLabel={describeOpenable(status.outcome.openable)}
+          targetLabel={`${status.outcome.target.paneId} / ${status.outcome.target.tabId}`}
+          opened={status.opened}
+          onOpen={() => openResult(status.outcome)}
+        />
       ) : null}
     </section>
   )
@@ -171,10 +147,10 @@ function statusText(status: ComposerStatus): string {
     case 'sending':
       return '已冻结本次目标，等待响应。'
     case 'applied':
-      return status.resolution.relocated
+      return status.relocated
         ? '原标签被移动到别的分区，结果已写回同一个标签。'
         : '结果已写回原分区。'
-    case 'reopen':
+    case 'stale':
       return '原标签已关闭或内容已更换，结果没有写入任何分区。'
     case 'no-target':
       return '这次请求没有目标分区。'
@@ -183,7 +159,6 @@ function statusText(status: ComposerStatus): string {
   }
 }
 
-function describeOpenable(resolution: ReopenResolution): string {
-  const { openable, target } = resolution
-  return `${contentKindLabel(openable.kind)} · ${defaultResourceName(openable)}（原分区 ${target.paneId} / ${target.tabId}）`
+function describeOpenable(openable: StaleOutcome['openable']): string {
+  return `${contentKindLabel(openable.kind)} · ${defaultResourceName(openable)}`
 }
