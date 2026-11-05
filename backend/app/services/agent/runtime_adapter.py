@@ -1,0 +1,251 @@
+"""Runtime contract: states, event types, DTOs and the adapter Protocol.
+
+This module is a pure contract. It performs no IO, imports no storage and no
+API code, and holds no business state. Both the deterministic test runtime and
+a future DSH adapter implement :class:`RuntimeAdapter`; the run state machine
+stays in :mod:`app.services.agent.run_service` so an adapter can never decide a
+run's terminal state on its own.
+
+Cancel semantics (fixed by W0 for Desktop V1):
+
+* the adapter's ``cancel`` means "terminate the running runtime, then stop";
+* subsequent writes are refused by :mod:`action_dispatcher` because the run is
+  no longer active, not because the runtime said so;
+* an adapter must never report an action as rolled back. Anything already
+  committed stays committed.
+"""
+
+from __future__ import annotations
+
+from dataclasses import dataclass, field
+from datetime import datetime
+from enum import StrEnum
+from typing import Mapping, Protocol
+
+
+# ---------------------------------------------------------------------------
+# States
+# ---------------------------------------------------------------------------
+
+
+class RunState(StrEnum):
+    """Run lifecycle. ``RUN_STATE_ORDER`` fixes the legal transitions."""
+
+    QUEUED = "queued"
+    RUNNING = "running"
+    AWAITING_CONFIRMATION = "awaiting_confirmation"
+    COMPLETED = "completed"
+    FAILED = "failed"
+    CANCELLED = "cancelled"
+    INTERRUPTED = "interrupted"
+
+
+TERMINAL_RUN_STATES: frozenset[RunState] = frozenset(
+    {
+        RunState.COMPLETED,
+        RunState.FAILED,
+        RunState.CANCELLED,
+        RunState.INTERRUPTED,
+    }
+)
+
+ACTIVE_RUN_STATES: frozenset[RunState] = frozenset(
+    {
+        RunState.QUEUED,
+        RunState.RUNNING,
+        RunState.AWAITING_CONFIRMATION,
+    }
+)
+
+# A confirmation resumes the run, so awaiting_confirmation -> running is legal.
+RUN_STATE_ORDER: Mapping[RunState, frozenset[RunState]] = {
+    RunState.QUEUED: frozenset(
+        {RunState.RUNNING, RunState.CANCELLED, RunState.FAILED, RunState.INTERRUPTED}
+    ),
+    RunState.RUNNING: frozenset(
+        {
+            RunState.AWAITING_CONFIRMATION,
+            RunState.COMPLETED,
+            RunState.FAILED,
+            RunState.CANCELLED,
+            RunState.INTERRUPTED,
+        }
+    ),
+    RunState.AWAITING_CONFIRMATION: frozenset(
+        {RunState.RUNNING, RunState.CANCELLED, RunState.FAILED, RunState.INTERRUPTED}
+    ),
+    RunState.COMPLETED: frozenset(),
+    RunState.FAILED: frozenset(),
+    RunState.CANCELLED: frozenset(),
+    RunState.INTERRUPTED: frozenset(),
+}
+
+
+class FinishReason(StrEnum):
+    """Terminal outcome reported by a runtime (maps to a terminal run state)."""
+
+    COMPLETED = "completed"
+    MAX_TOKENS = "max-tokens"
+    CANCELLED = "cancelled"
+    ERROR = "error"
+    INTERRUPTED = "interrupted"
+
+
+FINISH_REASON_TO_STATE: Mapping[FinishReason, RunState] = {
+    FinishReason.COMPLETED: RunState.COMPLETED,
+    FinishReason.MAX_TOKENS: RunState.COMPLETED,
+    FinishReason.CANCELLED: RunState.CANCELLED,
+    FinishReason.ERROR: RunState.FAILED,
+    FinishReason.INTERRUPTED: RunState.INTERRUPTED,
+}
+
+
+# ---------------------------------------------------------------------------
+# Events
+# ---------------------------------------------------------------------------
+
+
+class EventType(StrEnum):
+    """The frozen AgentEvent types (DESKTOP_V1_CONTRACTS §1.4)."""
+
+    TEXT_DELTA = "text_delta"
+    TOOL_PROPOSED = "tool_proposed"
+    TOOL_RESULT = "tool_result"
+    ARTIFACT_READY = "artifact_ready"
+    USAGE = "usage"
+    TERMINAL = "terminal"
+
+
+@dataclass(frozen=True, slots=True)
+class RuntimeEventDraft:
+    """An event produced by a runtime, before ``run_id``/``seq`` are assigned.
+
+    ``seq`` belongs to the store (single writer per run), so adapters cannot
+    invent it and cannot create gaps by emitting out of order.
+    """
+
+    type: EventType
+    payload: Mapping[str, object] = field(default_factory=dict)
+
+
+@dataclass(frozen=True, slots=True)
+class RuntimeOutcome:
+    """How a runtime finished. The run service turns this into a terminal state."""
+
+    finish_reason: FinishReason
+    final_response: str = ""
+    error_code: str | None = None
+    error_message: str | None = None
+
+
+# ---------------------------------------------------------------------------
+# Configuration snapshot
+# ---------------------------------------------------------------------------
+
+
+@dataclass(frozen=True, slots=True)
+class RuntimeConfigSnapshot:
+    """One run's frozen provider/model configuration.
+
+    Settings edited while a run is active must not change that run, so the
+    snapshot is copied at start and never re-read.
+
+    ``credential_ref`` is a reference (``secret_store`` target or profile id),
+    never a secret value. Nothing in this object may be logged verbatim.
+    """
+
+    provider_profile_id: str
+    provider: str
+    model_id: str
+    base_url: str
+    credential_ref: str
+    capabilities: frozenset[str] = frozenset()
+    max_output_tokens: int | None = None
+    timeout_seconds: int = 600
+
+    def public_view(self) -> dict[str, object]:
+        """Configuration that is safe to return to the UI (no credential ref)."""
+
+        return {
+            "providerProfileId": self.provider_profile_id,
+            "provider": self.provider,
+            "modelId": self.model_id,
+            "baseUrl": self.base_url,
+            "capabilities": sorted(self.capabilities),
+            "maxOutputTokens": self.max_output_tokens,
+            "timeoutSeconds": self.timeout_seconds,
+        }
+
+
+# ---------------------------------------------------------------------------
+# Adapter protocol
+# ---------------------------------------------------------------------------
+
+
+@dataclass(frozen=True, slots=True)
+class RunHandle:
+    """Opaque handle identifying one runtime instance owned by one run."""
+
+    run_id: str
+    kind: str
+    native_id: str | None = None
+
+
+@dataclass(frozen=True, slots=True)
+class RuntimeStartRequest:
+    run_id: str
+    config: RuntimeConfigSnapshot
+    user_input: str
+    conversation: tuple[Mapping[str, object], ...] = ()
+    tool_names: tuple[str, ...] = ()
+    context: Mapping[str, object] = field(default_factory=dict)
+
+
+class RuntimeCallbacks(Protocol):
+    """Callbacks a runtime uses to report progress.
+
+    Both are called by the runtime's own thread. Implementations must be
+    thread-safe and must not raise; the run service records the failure.
+    """
+
+    def on_event(self, draft: RuntimeEventDraft) -> None: ...
+
+    def on_finished(self, outcome: RuntimeOutcome) -> None: ...
+
+
+class RuntimeAdapter(Protocol):
+    """The only seam between the run service and an agent runtime.
+
+    ``start`` may block for the duration of the run (a DSH subprocess does), so
+    the run service always calls it off the event loop.
+    """
+
+    kind: str
+
+    def start(
+        self,
+        request: RuntimeStartRequest,
+        callbacks: RuntimeCallbacks,
+    ) -> RunHandle: ...
+
+    def cancel(self, handle: RunHandle, *, reason: str) -> None:
+        """Terminate the running runtime. Idempotent and safe after exit."""
+        ...
+
+    def close(self, handle: RunHandle, *, timeout_seconds: float) -> None:
+        """Release runtime resources; called on cancellation and shutdown."""
+        ...
+
+    def is_alive(self, handle: RunHandle) -> bool: ...
+
+
+class RuntimeUnavailable(RuntimeError):
+    """No runtime is configured for this run (maps to MODEL_NOT_CONFIGURED)."""
+
+    code = "MODEL_NOT_CONFIGURED"
+
+
+class RuntimeStartError(RuntimeError):
+    """The runtime could not be started (maps to PROVIDER_UNAVAILABLE)."""
+
+    code = "PROVIDER_UNAVAILABLE"
