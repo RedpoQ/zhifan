@@ -1,8 +1,13 @@
-"""Thin API for product goals, intent versions, lifecycle and plans.
+"""Thin API for product goals, intent versions, lifecycle, plans and progress.
 
-This layer only validates the request, calls ``app/services/goal_intent_service``
-and maps errors. It never imports ``app.storage`` (architecture gate G10), never
-holds a transaction and never writes SQL.
+This layer only validates the request, calls the application services and maps
+errors. It never imports ``app.storage`` (architecture gate G10), never holds a
+transaction and never writes SQL.
+
+Two routers' worth of behavior live here on purpose: goal planning and the
+goal-facing progress/report reads. External-learning *writes* still go through
+W1's ``activity_service.record_external_learning`` — the parser in front of it is
+the only addition.
 
 Router registration is owned by W0 (``app/api/router.py``); until that lands the
 router is not reachable through ``app.main:app``. Tests mount it directly.
@@ -12,12 +17,16 @@ supports ``GET``/``POST`` only, and there is no patch path in it.
 """
 from __future__ import annotations
 
+from datetime import date
 from typing import Any, Literal
 
 from fastapi import APIRouter, HTTPException, Query
 from pydantic import BaseModel, Field
 
+from app.services import activity_service
+from app.services import external_learning_service as learning_service
 from app.services import goal_intent_service as service
+from app.services import goal_progress_service as progress_service
 
 router = APIRouter(tags=["goals"])
 
@@ -115,10 +124,49 @@ _TASK_FIELDS = {
 }
 
 
+class ExternalResourceRef(BaseModel):
+    kind: Literal["note", "document", "reading", "lesson", "openui", "practice", "review"]
+    id: str = Field(min_length=1, max_length=200)
+    revision: str | None = Field(default=None, max_length=200)
+
+
+class ParseExternalReportRequest(BaseModel):
+    rawText: str = Field(min_length=1)
+    referenceDate: str | None = Field(default=None, max_length=10)
+
+
+class RecordExternalReportRequest(BaseModel):
+    rawText: str = Field(min_length=1)
+    dedupeKey: str = Field(min_length=1, max_length=200)
+    occurredOn: str | None = Field(default=None, max_length=10)
+    timezone: str | None = Field(default=None, max_length=64)
+    reportedAt: str | None = Field(default=None, max_length=64)
+    activityId: str | None = Field(default=None, max_length=200)
+    resourceRef: ExternalResourceRef | None = None
+    durationMinutes: int | None = Field(default=None, ge=1)
+    topics: list[str] | None = None
+    referenceDate: str | None = Field(default=None, max_length=10)
+
+
+def _reference_date(value: str | None) -> date | None:
+    if value is None:
+        return None
+    try:
+        return date.fromisoformat(value)
+    except ValueError as exc:
+        raise HTTPException(
+            status_code=422,
+            detail={
+                "code": "INVALID_EXTERNAL_RECORD",
+                "message": "参考日期必须是本地日历日 YYYY-MM-DD。",
+            },
+        ) from exc
+
+
 def _call(fn, *args, **kwargs):
     try:
         return fn(*args, db_path=service.default_db_path(), **kwargs)
-    except service.GoalError as exc:
+    except (service.GoalError, activity_service.ActivityError) as exc:
         raise HTTPException(
             status_code=exc.status, detail={"code": exc.code, "message": str(exc)}
         ) from exc
@@ -151,6 +199,68 @@ def create_goal(body: CreateGoalRequest):
 @router.get("/goals")
 def list_goals(lifecycle: LifecycleStatus | None = Query(default=None)):
     return _call(service.list_goals, lifecycle_status=lifecycle)
+
+
+# Declared before ``/goals/{goal_id}`` so the literal paths are not swallowed.
+@router.get("/goals/progress")
+def goal_progress_overview():
+    return _call(progress_service.read_goal_progress_overview)
+
+
+@router.get("/goals/budget-conflicts")
+def budget_conflicts(
+    availableWeeklyMinutes: int | None = Query(default=None, ge=1),
+):
+    return _call(
+        progress_service.read_budget_conflicts,
+        available_weekly_minutes=availableWeeklyMinutes,
+    )
+
+
+@router.get("/goals/{goal_id}/progress")
+def goal_progress(goal_id: str):
+    return _call(progress_service.read_goal_progress, goal_id)
+
+
+@router.post("/external-learning-reports/parse")
+def parse_external_report(body: ParseExternalReportRequest):
+    """Preview the deterministic parse. No row is written."""
+    try:
+        return learning_service.parse_external_learning_report(
+            body.rawText, reference_date=_reference_date(body.referenceDate)
+        )
+    except activity_service.ActivityError as exc:
+        raise HTTPException(
+            status_code=exc.status, detail={"code": exc.code, "message": str(exc)}
+        ) from exc
+
+
+@router.post("/external-learning-reports")
+def record_external_report(body: RecordExternalReportRequest):
+    """Parse the learner's words, then write once through W1's activity service."""
+    resource = None if body.resourceRef is None else body.resourceRef.model_dump()
+    write = _call(
+        learning_service.record_external_learning_report,
+        raw_text=body.rawText,
+        dedupe_key=body.dedupeKey,
+        occurred_on=body.occurredOn,
+        timezone=body.timezone,
+        reported_at=body.reportedAt,
+        activity_id=body.activityId,
+        resource=resource,
+        duration_minutes=body.durationMinutes,
+        topics=body.topics,
+        reference_date=_reference_date(body.referenceDate),
+    )
+    return {
+        "status": write.status,
+        "parse": write.parse,
+        "activity": write.activity,
+        "record": write.record,
+        # Explicit: the record is the learner's claim, not a verified result.
+        "verification": "not_verified",
+        "capabilityClaim": None,
+    }
 
 
 @router.get("/goals/{goal_id}")

@@ -1,6 +1,9 @@
 import { useCallback, useEffect, useState } from 'react'
 
+import { BudgetConflictPanel } from '@/components/goals/BudgetConflictPanel'
+import { ExternalLearningForm } from '@/components/goals/ExternalLearningForm'
 import { GoalCard } from '@/components/goals/GoalCard'
+import { ProgressPanel } from '@/components/goals/ProgressPanel'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
@@ -13,12 +16,16 @@ import {
   createGoal,
   createGoalCapability,
   createGoalPhase,
+  getBudgetConflicts,
   getGoal,
+  getGoalProgress,
   listGoals,
   proposePlan,
   updatePlanTask,
+  type BudgetConflictResult,
   type GoalDetail,
   type GoalKind,
+  type GoalProgress,
   type GoalSummary,
   type LifecycleStatus,
   type TaskStatus,
@@ -38,6 +45,7 @@ export function GoalsPage() {
   const [goals, setGoals] = useState<GoalSummary[]>([])
   const [selectedId, setSelectedId] = useState<string | null>(null)
   const [detail, setDetail] = useState<GoalDetail | null>(null)
+  const [goalProgress, setGoalProgress] = useState<GoalProgress | null>(null)
   const [error, setError] = useState('')
   const [busy, setBusy] = useState(false)
 
@@ -52,6 +60,8 @@ export function GoalsPage() {
   const [phaseName, setPhaseName] = useState('')
   const [planTitle, setPlanTitle] = useState('')
   const [planTasks, setPlanTasks] = useState('')
+  const [availableMinutes, setAvailableMinutes] = useState('')
+  const [budgetResult, setBudgetResult] = useState<BudgetConflictResult | null>(null)
 
   const loadGoals = useCallback(async () => {
     const result = await listGoals()
@@ -63,6 +73,7 @@ export function GoalsPage() {
     const loaded = await getGoal(goalId)
     setSelectedId(goalId)
     setDetail(loaded)
+    setGoalProgress(await getGoalProgress(goalId))
     return loaded
   }, [])
 
@@ -116,6 +127,7 @@ export function GoalsPage() {
       await loadGoals()
       setSelectedId(created.id)
       setDetail(created)
+      setGoalProgress(await getGoalProgress(created.id))
     })
   }
 
@@ -181,6 +193,14 @@ export function GoalsPage() {
     await run(async () => {
       await updatePlanTask(selectedId, taskId, { status })
       await openGoal(selectedId)
+    })
+  }
+
+  async function checkBudget() {
+    await run(async () => {
+      setBudgetResult(
+        await getBudgetConflicts(availableMinutes.trim() ? Number(availableMinutes) : null),
+      )
     })
   }
 
@@ -275,6 +295,38 @@ export function GoalsPage() {
           ))}
         </ul>
       </section>
+
+      <section aria-labelledby="budget-check-heading" className="space-y-2 rounded-xl border p-4">
+        <h2 id="budget-check-heading" className="text-lg font-semibold">
+          多目标预算检查
+        </h2>
+        <div className="flex flex-wrap items-end gap-2">
+          <label className="space-y-1 text-sm">
+            <span>每周可用时间（分钟，可留空）</span>
+            <Input
+              aria-label="每周可用时间（分钟）"
+              inputMode="numeric"
+              value={availableMinutes}
+              onChange={(event) => setAvailableMinutes(event.target.value)}
+            />
+          </label>
+          <Button type="button" variant="secondary" disabled={busy} onClick={() => void checkBudget()}>
+            检查冲突
+          </Button>
+        </div>
+        {budgetResult ? <BudgetConflictPanel result={budgetResult} /> : null}
+      </section>
+
+      {goalProgress && detail ? <ProgressPanel projection={goalProgress} /> : null}
+
+      <ExternalLearningForm
+        onSaved={() => {
+          if (!selectedId) return
+          void run(async () => {
+            await openGoal(selectedId)
+          })
+        }}
+      />
 
       {detail ? (
         <section aria-labelledby="goal-detail-heading" className="space-y-4 rounded-xl border p-4">
