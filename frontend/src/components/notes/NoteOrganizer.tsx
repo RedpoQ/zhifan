@@ -7,9 +7,10 @@
  * - 移动/打标签/关联目标都是组织操作：不改正文、不改 revision，因此**不**传
  *   `expectedRevision`。文本框由 `NoteView` 单独负责，两者互不覆盖；
  * - 多目标关联只是关系行的增减：一篇笔记两份关系，正文仍然只有一份（A16）；
- * - 数据只经 `lib/clients/notes.ts`；组件不碰 `fetch`，也不改工作区/路由。
- * - 目标列表由宿主通过 `goals` prop 提供：W5 的 goals 路由本轮尚未注册，组件不自己
- *   取跨域列表；未提供时不渲染目标区，而不是显示一个必然失败的区域。
+ * - 数据只经 `lib/clients/notes.ts`（目标列表经 W5 的 `lib/clients/goals.ts`，仍走同一个
+ *   transport）：组件不碰 `fetch`，也不改工作区/路由；
+ * - 目标列表默认由本组件自己取；宿主已经有一份列表时可以用 `goals` prop 覆盖，
+ *   避免重复请求（也可以用它固定测试数据）。
  */
 
 import { useCallback, useEffect, useState } from 'react'
@@ -26,12 +27,13 @@ import {
   type NoteRecord,
   type NoteTag,
 } from '@/lib/clients/notes'
+import { listGoals } from '@/lib/clients/goals'
 
 export type NoteOrganizerGoal = { id: string; title: string }
 
 export type NoteOrganizerProps = {
   noteId: string
-  /** 可选：宿主提供目标列表后才会渲染目标关联区。 */
+  /** 可选：宿主已有目标列表时直接传入，省一次请求。 */
   goals?: NoteOrganizerGoal[]
   /** 组织操作成功后回调（宿主可据此刷新列表）。 */
   onChanged?: (note: NoteRecord) => void
@@ -39,7 +41,15 @@ export type NoteOrganizerProps = {
 
 type LoadState =
   | { status: 'loading' }
-  | { status: 'ready'; note: NoteRecord; folders: NoteFolder[]; tags: NoteTag[]; unfiledCount: number }
+  | {
+      status: 'ready'
+      note: NoteRecord
+      folders: NoteFolder[]
+      tags: NoteTag[]
+      unfiledCount: number
+      /** `null` 表示目标列表没取到：目标区隐藏，其余组织能力照常可用。 */
+      goals: NoteOrganizerGoal[] | null
+    }
   | { status: 'error'; message: string }
 
 type SaveState = { status: 'idle' } | { status: 'saving' } | { status: 'saved' } | { status: 'failed'; message: string }
@@ -53,6 +63,9 @@ export function NoteOrganizer({ noteId, goals, onChanged }: NoteOrganizerProps) 
   const [load, setLoad] = useState<LoadState>({ status: 'loading' })
   const [save, setSave] = useState<SaveState>({ status: 'idle' })
   const [reloadToken, setReloadToken] = useState(0)
+  // 宿主传入的目标列表在挂载时快照一次：把它放 into effect 依赖会让内联数组每次渲染
+  // 都触发新一轮请求。需要换列表时由宿主重新挂载（key）而不是热替换。
+  const [goalsOverride] = useState(goals)
 
   useEffect(() => {
     let cancelled = false
@@ -63,6 +76,18 @@ export function NoteOrganizer({ noteId, goals, onChanged }: NoteOrganizerProps) 
           listNoteFolders(),
           listNoteTags(),
         ])
+        // 目标列表是可选区：它取不到时整个面板不报错，只是不显示目标行
+        // （组织笔记不必依赖 W5 的可用性）。
+        const goalList =
+          goalsOverride ??
+          (await listGoals()
+            .then((result) =>
+              result.goals.map((goal) => ({
+                id: goal.id,
+                title: goal.name ?? goal.shortName ?? goal.id,
+              })),
+            )
+            .catch(() => null))
         if (cancelled) return
         setLoad({
           status: 'ready',
@@ -70,6 +95,7 @@ export function NoteOrganizer({ noteId, goals, onChanged }: NoteOrganizerProps) 
           folders: folders.items,
           tags: tags.items,
           unfiledCount: folders.unfiledCount,
+          goals: goalList,
         })
       } catch (error) {
         if (cancelled) return
@@ -79,7 +105,7 @@ export function NoteOrganizer({ noteId, goals, onChanged }: NoteOrganizerProps) 
     return () => {
       cancelled = true
     }
-  }, [noteId, reloadToken])
+  }, [goalsOverride, noteId, reloadToken])
 
   const applyNote = useCallback(
     (note: NoteRecord) => {
@@ -134,7 +160,7 @@ export function NoteOrganizer({ noteId, goals, onChanged }: NoteOrganizerProps) 
     )
   }
 
-  const { note, folders, tags, unfiledCount } = load
+  const { note, folders, tags, unfiledCount, goals: availableGoals } = load
   const selectedTagIds = new Set((note.tags ?? []).map((tag) => tag.id))
   const selectedGoalIds = new Set(note.goalIds ?? [])
 
@@ -201,10 +227,10 @@ export function NoteOrganizer({ noteId, goals, onChanged }: NoteOrganizerProps) 
         )}
       </div>
 
-      {goals && goals.length > 0 ? (
+      {availableGoals && availableGoals.length > 0 ? (
         <div className="flex flex-wrap items-center gap-2">
           <span className="font-semibold text-[var(--ink)]">目标</span>
-          {goals.map((goal) => {
+          {availableGoals.map((goal) => {
             const active = selectedGoalIds.has(goal.id)
             return (
               <button

@@ -18,6 +18,7 @@ type Routes = {
   note: () => Reply
   folders?: () => Reply
   tags?: () => Reply
+  goals?: () => Reply
   move?: (call: Call) => Reply
   tagSet?: (call: Call) => Reply
   goalSet?: (call: Call) => Reply
@@ -52,6 +53,7 @@ function stubApi(routes: Routes): Call[] {
     else if (url.endsWith('/api/notes/note-1')) reply = routes.note()
     else if (url.endsWith('/api/notes/folders')) reply = routes.folders?.()
     else if (url.endsWith('/api/notes/tags')) reply = routes.tags?.()
+    else if (url.endsWith('/api/goals')) reply = routes.goals?.()
     if (!reply) reply = { status: 500, body: { detail: { code: 'UNEXPECTED', message: '未预期的请求' } } }
 
     return new Response(JSON.stringify(reply.body), {
@@ -83,6 +85,22 @@ const TAGS = {
     { id: 'tag-a', name: '复习', createdAt: 't', noteCount: 2 },
     { id: 'tag-b', name: '重点', createdAt: 't', noteCount: 1 },
   ],
+}
+
+function goalSummary(id: string, name: string) {
+  return {
+    id,
+    createdAt: 't',
+    intentStatus: 'current',
+    name,
+    shortName: null,
+    goalKind: 'exam',
+    deadline: null,
+    weeklyBudgetMinutes: null,
+    intentVersionNo: 1,
+    lifecycleStatus: 'active',
+    planRevisionNo: null,
+  }
 }
 
 beforeEach(() => {
@@ -200,12 +218,30 @@ it('目标关联可以有两个目标，界面上仍是同一篇笔记', async (
   expect(screen.getByTestId('note-organizer')).toHaveAttribute('data-note-id', 'note-1')
 })
 
-it('没有提供目标列表时不渲染目标区（不显示必然失败的入口）', async () => {
-  stubApi({ note: () => ({ body: { ...NOTE } }), folders: () => ({ body: FOLDERS }), tags: () => ({ body: TAGS }) })
+it('默认从 goals client 取目标列表并渲染关联入口', async () => {
+  stubApi({
+    note: () => ({ body: { ...NOTE } }),
+    folders: () => ({ body: FOLDERS }),
+    tags: () => ({ body: TAGS }),
+    goals: () => ({ body: { goals: [goalSummary('goal-1', '通过考试')], total: 1 } }),
+  })
+  render(<NoteOrganizer noteId="note-1" />)
+
+  expect(await screen.findByTestId('note-goal-goal-1')).toHaveTextContent('通过考试')
+})
+
+it('目标列表取不到时只隐藏目标区，不让整个组织面板失败', async () => {
+  stubApi({
+    note: () => ({ body: { ...NOTE } }),
+    folders: () => ({ body: FOLDERS }),
+    tags: () => ({ body: TAGS }),
+    goals: () => ({ status: 503, body: { detail: { code: 'MIGRATION_REQUIRED', message: '不可用' } } }),
+  })
   render(<NoteOrganizer noteId="note-1" />)
 
   await screen.findByTestId('note-folder-select')
   expect(screen.queryByText('目标')).toBeNull()
+  expect(screen.queryByTestId('note-organizer-error')).toBeNull()
 })
 
 it('组织写入失败时保留原状态并给出错误码', async () => {
@@ -247,7 +283,9 @@ it('加载失败给出可重试的错误', async () => {
       ? FOLDERS
       : url.endsWith('/api/notes/tags')
         ? TAGS
-        : { ...NOTE }
+        : url.endsWith('/api/goals')
+          ? { goals: [], total: 0 }
+          : { ...NOTE }
     return new Response(JSON.stringify(body), { status: 200, headers: { 'Content-Type': 'application/json' } })
   })
   vi.stubGlobal('fetch', fetchMock)
