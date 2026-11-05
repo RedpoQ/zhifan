@@ -2,23 +2,21 @@
  * 编辑器端口、视图状态编解码与笔记 ViewAdapter 的行为。
  *
  * 这些测试不 mock 工作区：它们用真实的 `ResourceDraftStore` 与真实的 DOM
- * textarea，验证的是「端点行为」而不是转发调用。
+ * textarea，验证的是「端点行为」而不是转发调用。adapter 是宿主
+ * （`workspace-host/PaneView.tsx`）创建并传给渲染器的那个实例，所以这里直接驱动
+ * 同一套生命周期：`restoreState` → `load` → 渲染器 `attachEditor`/`reportRevision`
+ * → `serializeState` → `release`。
  */
 import { beforeEach, describe, expect, it } from 'vitest'
 
 import { createResourceDraftStore } from '@/lib/workspace/resource-draft-store'
 import type { ContentRef } from '@/lib/workspace/content-ref'
 import {
-  attachNoteEditor,
   createNoteViewAdapter,
   createTextareaEditorAdapter,
   decodeNoteViewState,
-  detachNoteEditor,
-  getAttachedNoteEditor,
+  isNoteViewAdapter,
   noteDraftStore,
-  noteViewKey,
-  reportNoteRevision,
-  resetNoteViewBridge,
 } from './editor-adapter'
 
 const NOTE: ContentRef = { kind: 'note', id: 'note-1', revision: 3 }
@@ -32,7 +30,6 @@ function mountTextarea(initial = '第一段\n第二段'): HTMLTextAreaElement {
 }
 
 beforeEach(() => {
-  resetNoteViewBridge()
   document.body.innerHTML = ''
   noteDraftStore.clear(NOTE)
 })
@@ -144,7 +141,7 @@ describe('笔记 ViewAdapter', () => {
   it('渲染器登记的当前 revision 优先于打开时的引用版本', async () => {
     const adapter = createNoteViewAdapter(INIT)
     await adapter.load(NOTE)
-    reportNoteRevision(noteViewKey(INIT), 5)
+    adapter.reportRevision(5)
 
     expect(adapter.readContext()).toEqual({
       paneId: 'pane_1',
@@ -152,6 +149,10 @@ describe('笔记 ViewAdapter', () => {
       resource: { kind: 'note', id: 'note-1', revision: 5 },
       expectedRevision: 5,
     })
+
+    adapter.reportRevision('垃圾值')
+    adapter.reportRevision(0)
+    expect(adapter.readContext()?.expectedRevision).toBe(5)
   })
 
   it('没有版本号时不编造 expectedRevision', async () => {
@@ -188,49 +189,49 @@ describe('笔记 ViewAdapter', () => {
     expect(adapter.serializeState()).toBeNull()
 
     adapter.restoreState({ selectionStart: 1, selectionEnd: 2, scrollTop: 7 })
+    expect(adapter.restoredViewState()).toEqual({ selectionStart: 1, selectionEnd: 2, scrollTop: 7 })
     expect(adapter.serializeState()).toEqual({ selectionStart: 1, selectionEnd: 2, scrollTop: 7 })
 
     adapter.restoreState('坏数据')
+    expect(adapter.restoredViewState()).toBeNull()
     expect(adapter.serializeState()).toBeNull()
 
-    adapter.restoreState({ selectionStart: 0, selectionEnd: 0, scrollTop: 0 })
     const element = mountTextarea('正文')
     const editor = createTextareaEditorAdapter(element)
-    attachNoteEditor(noteViewKey(INIT), editor)
+    adapter.attachEditor(editor)
     editor.setSelection({ start: 1, end: 2 })
     editor.scrollTo(33)
 
     expect(adapter.serializeState()).toEqual({ selectionStart: 1, selectionEnd: 2, scrollTop: 33 })
-    adapter.release()
-    expect(getAttachedNoteEditor(noteViewKey(INIT))).toBeNull()
+
+    // detach 后仍能回放最后状态：宿主 cleanup 顺序不影响写回。
+    adapter.detachEditor()
+    expect(adapter.serializeState()).toEqual({ selectionStart: 1, selectionEnd: 2, scrollTop: 33 })
   })
 
-  it('release 之后不再提供上下文，也不再拿新的编辑器', async () => {
+  it('release 之后不再提供上下文，也不再接管新的编辑器', async () => {
     const adapter = createNoteViewAdapter(INIT)
     await adapter.load(NOTE)
     const element = mountTextarea('正文')
-    attachNoteEditor(noteViewKey(INIT), createTextareaEditorAdapter(element))
+    const editor = createTextareaEditorAdapter(element)
+    editor.setSelection({ start: 0, end: 1 })
+    adapter.attachEditor(editor)
 
     adapter.release()
 
     expect(adapter.readContext()).toBeNull()
-    expect(getAttachedNoteEditor(noteViewKey(INIT))).toBeNull()
+    // release 前把最新视图状态锁下来，供宿主复算写回。
+    expect(adapter.serializeState()).toEqual({ selectionStart: 0, selectionEnd: 1, scrollTop: 0 })
+
+    // 迟到的挂载不能复活已释放的视图。
+    const late = createTextareaEditorAdapter(mountTextarea('迟到'))
+    late.setSelection({ start: 0, end: 2 })
+    adapter.attachEditor(late)
+    expect(adapter.serializeState()).toEqual({ selectionStart: 0, selectionEnd: 1, scrollTop: 0 })
+
     // 草稿属于资源，不因一个视图释放而消失（A06）。
     noteDraftStore.set(NOTE, '仍有草稿')
     expect(adapter.isDirty()).toBe(true)
-  })
-
-  it('detach 只移除同一实例，避免快速切换误删新视图', () => {
-    const first = createTextareaEditorAdapter(mountTextarea('a'))
-    const second = createTextareaEditorAdapter(mountTextarea('b'))
-    attachNoteEditor('pane_1::tab_1', first)
-    attachNoteEditor('pane_1::tab_1', second)
-
-    detachNoteEditor('pane_1::tab_1', first)
-    expect(getAttachedNoteEditor('pane_1::tab_1')).toBe(second)
-
-    detachNoteEditor('pane_1::tab_1', second)
-    expect(getAttachedNoteEditor('pane_1::tab_1')).toBeNull()
   })
 
   it('release 不会因为迟到的 load 把上下文复活', async () => {
@@ -240,17 +241,41 @@ describe('笔记 ViewAdapter', () => {
     expect(adapter.readContext()).toBeNull()
   })
 
-  it('测试隔离：resetNoteViewBridge 清空登记但不动资源级草稿', async () => {
-    const adapter = createNoteViewAdapter(INIT)
-    await adapter.load(NOTE)
-    noteDraftStore.set(NOTE, '草稿')
-    reportNoteRevision(noteViewKey(INIT), 9)
-    const element = mountTextarea('x')
-    attachNoteEditor(noteViewKey(INIT), createTextareaEditorAdapter(element))
+  it('两个 adapter 之间不共享编辑器、revision 或选区（同一资源两个 pane）', async () => {
+    const first = createNoteViewAdapter(INIT)
+    const second = createNoteViewAdapter({ paneId: 'pane_2', tabId: 'tab_2' })
+    await first.load({ kind: 'note', id: 'note-1', revision: 1 })
+    await second.load({ kind: 'note', id: 'note-1', revision: 1 })
 
-    resetNoteViewBridge()
+    const firstEditor = createTextareaEditorAdapter(mountTextarea('aaa'))
+    const secondEditor = createTextareaEditorAdapter(mountTextarea('bbb'))
+    first.attachEditor(firstEditor)
+    second.attachEditor(secondEditor)
+    firstEditor.setSelection({ start: 0, end: 1 })
+    secondEditor.setSelection({ start: 1, end: 2 })
+    first.reportRevision(4)
 
-    expect(getAttachedNoteEditor(noteViewKey(INIT))).toBeNull()
-    expect(adapter.isDirty()).toBe(true)
+    expect(first.readContext()?.expectedRevision).toBe(4)
+    expect(second.readContext()?.expectedRevision).toBe(1)
+    expect(first.serializeState()).toEqual({ selectionStart: 0, selectionEnd: 1, scrollTop: 0 })
+    expect(second.serializeState()).toEqual({ selectionStart: 1, selectionEnd: 2, scrollTop: 0 })
+  })
+
+  it('isNoteViewAdapter 只认笔记 adapter，其它 ViewAdapter 不会被误判', async () => {
+    const note = createNoteViewAdapter(INIT)
+    expect(isNoteViewAdapter(note)).toBe(true)
+    expect(isNoteViewAdapter(null)).toBe(false)
+    expect(isNoteViewAdapter(undefined)).toBe(false)
+    expect(
+      isNoteViewAdapter({
+        rendererKey: 'test',
+        load: async () => undefined,
+        readContext: () => null,
+        serializeState: () => null,
+        restoreState: () => undefined,
+        isDirty: () => false,
+        release: () => undefined,
+      }),
+    ).toBe(false)
   })
 })

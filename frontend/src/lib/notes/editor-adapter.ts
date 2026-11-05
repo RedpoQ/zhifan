@@ -6,8 +6,22 @@
  * 宿主（`components/workspace-host`）只通过 `registry.register(kind, {renderer,
  * createAdapter})` 拿到一个纯对象；`lib/workspace/**` 不能 import 组件，所以
  * ViewAdapter 实现必须留在 `lib` 里。它依赖的全部是端口：编辑器、共享草稿
- * （`ResourceDraftStore`）与视图状态登记表，不渲染任何 UI。正文的加载与保存归
- * `components/notes/NoteView.tsx`（一个视图一个渲染器），不在这里再取一次。
+ * （`ResourceDraftStore`），不渲染任何 UI。
+ *
+ * ## 谁拥有什么
+ *
+ * - **宿主**：创建 adapter、在 `load()` 前 `restoreState()`、卸载时先
+ *   `serializeState()` 再 `release()`（见 `workspace-host/PaneView.tsx`）；
+ * - **渲染器**（`components/notes/NoteView.tsx`）：取正文、编辑、保存。它通过
+ *   `attachEditor()` / `detachEditor()` 把编辑器实例交给 adapter，并在加载/保存后
+ *   `reportRevision()` 登记服务端 revision；
+ * - **adapter**：持有引用、当前 revision、编辑器与可恢复视图状态。
+ *   `readContext()` / `serializeState()` / `isDirty()` 全部由这些字段回答，
+ *   不依赖任何模块级登记表，因此同一资源开两个 pane 不会互相踩状态。
+ *
+ * 之前用「按 view key 的模块级 map」做桥接；W3 把 adapter 直接传给渲染器之后，
+ * 桥接变成 adapter 自己的字段，少一层隐式全局，也修掉了「子组件 cleanup 早于宿主
+ * cleanup 时丢选区」的顺序依赖。
  *
  * ## 临时适配器
  *
@@ -26,7 +40,6 @@ import {
   type ResourceDraftStore,
 } from '@/lib/workspace/resource-draft-store'
 import type { ViewAdapter, ViewAdapterInit } from '@/lib/workspace/view-adapter'
-import { viewStateKey } from '@/lib/workspace/workspace-store'
 
 /** 编辑器选区，单位是 UTF-16 code unit（textarea 的 `selectionStart`）。 */
 export type EditorSelection = { start: number; end: number }
@@ -186,81 +199,36 @@ function isIndex(value: unknown): value is number {
   return typeof value === 'number' && Number.isInteger(value) && value >= 0
 }
 
-/**
- * 视图身份键：与 `lib/workspace/workspace-store.ts` 的 `viewStateKey` 同一个约定
- * （同一 `paneId` + `tabId` 就是一个视图）。共用同一个函数而不是再写一份格式化，
- * 避免两个模块对「同一视图」给出不同字符串。
- */
-export function noteViewKey(init: ViewAdapterInit): string {
-  return viewStateKey(init.paneId, init.tabId)
-}
-
 /** 笔记正文的共享草稿：按资源身份（不含 revision），两个 pane 打开同一笔记共用。 */
 export const noteDraftStore: ResourceDraftStore = createResourceDraftStore()
 
-const attachedEditors = new Map<string, EditorAdapter>()
-const restoredStates = new Map<string, NoteViewState>()
-const reportedRevisions = new Map<string, number>()
-
-export function attachNoteEditor(viewKey: string, editor: EditorAdapter): void {
-  attachedEditors.set(viewKey, editor)
-}
-
-/** 只移除仍然指向同一个编辑器的条目，避免快速切换时误删新视图。 */
-export function detachNoteEditor(viewKey: string, editor?: EditorAdapter): void {
-  const current = attachedEditors.get(viewKey)
-  if (!current) return
-  if (editor && current !== editor) return
-  attachedEditors.delete(viewKey)
-}
-
-export function getAttachedNoteEditor(viewKey: string): EditorAdapter | null {
-  return attachedEditors.get(viewKey) ?? null
-}
-
 /**
- * 渲染器把「当前已加载/已保存的服务端 revision」登记给 ViewAdapter。
+ * 笔记视图 adapter（`ViewAdapter` 的笔记扩展）。
  *
- * 为什么不让 adapter 自己取：一次打开只应有一个加载者（`NoteView`），否则同一
- * 内容会被取两次，且失败态会分叉。adapter 需要的只是版本号。
+ * 多出来的四个成员是渲染器与 adapter 之间唯一允许的额外约定；宿主持有的仍然是
+ * 标准 `ViewAdapter`，`PaneView` 不需要知道笔记的任何细节。
  */
-export function reportNoteRevision(viewKey: string, revision: unknown): void {
-  if (typeof revision !== 'number' || !Number.isInteger(revision) || revision < 1) return
-  reportedRevisions.set(viewKey, revision)
+export type NoteViewAdapter = ViewAdapter & {
+  readonly noteView: 'note'
+  /** 渲染器把挂载好的编辑器交给 adapter（`serializeState` 的来源）。 */
+  attachEditor(editor: EditorAdapter): void
+  /** 卸载或切换内容时调用：先把最新选区/滚动存下来，再解除引用。 */
+  detachEditor(): void
+  /** 渲染器登记「服务端当前 revision」——`readContext().expectedRevision` 的唯一来源。 */
+  reportRevision(revision: unknown): void
+  /** 宿主的 `restoreState()` 暂存值，供渲染器首次挂载时应用。 */
+  restoredViewState(): NoteViewState | null
 }
 
-export function reportedNoteRevision(viewKey: string): number | null {
-  return reportedRevisions.get(viewKey) ?? null
+export function isNoteViewAdapter(
+  adapter: ViewAdapter | null | undefined,
+): adapter is NoteViewAdapter {
+  if (!adapter) return false
+  return (adapter as { noteView?: unknown }).noteView === 'note'
 }
 
 /**
- * 视图状态由 `restoreState` 暂存；编辑器挂载后 `serializeState` 以编辑器为准。
- *
- * 注意：渲染器读初始滚动/选区走 `workspaceStore.getViewState`——宿主的 effect
- * 在子组件之后运行，等 adapter 的 `restoreState` 再驱动渲染会晚一拍。
- */
-export function rememberNoteViewState(viewKey: string, state: unknown): void {
-  const decoded = decodeNoteViewState(state)
-  if (decoded === null) {
-    restoredStates.delete(viewKey)
-    return
-  }
-  restoredStates.set(viewKey, decoded)
-}
-
-export function recallNoteViewState(viewKey: string): NoteViewState | null {
-  return restoredStates.get(viewKey) ?? null
-}
-
-/** 测试隔离用：清空视图级登记（草稿是资源级状态，按资源清理）。 */
-export function resetNoteViewBridge(): void {
-  attachedEditors.clear()
-  restoredStates.clear()
-  reportedRevisions.clear()
-}
-
-/**
- * 笔记的 `ViewAdapter`（DESKTOP_V1_CONTRACTS §1.6）。
+ * 笔记的 `ViewAdapter` 实现。
  *
  * `load()` 只认引用、登记版本，不取正文：加载失败必须由渲染器呈现为可重试的错误
  * 状态并保留草稿，而不是让宿主把整个 tab 换成「加载失败」。
@@ -268,42 +236,48 @@ export function resetNoteViewBridge(): void {
 export function createNoteViewAdapter(
   init: ViewAdapterInit,
   drafts: ResourceDraftStore = noteDraftStore,
-): ViewAdapter {
-  const viewKey = noteViewKey(init)
+): NoteViewAdapter {
   let ref: NoteContentRef | null = null
+  let editor: EditorAdapter | null = null
+  let revision: number | null = null
+  let cachedState: NoteViewState | null = null
   let released = false
+
+  function rememberEditorState(): void {
+    if (editor) cachedState = editorViewState(editor)
+  }
 
   return {
     rendererKey: 'note:textarea',
+    noteView: 'note',
 
     async load(next: ContentRef) {
       if (next.kind !== 'note') {
         throw new Error('NoteView 只能打开 note 类型的内容。')
       }
       ref = next
-      if (typeof next.revision === 'number') reportNoteRevision(viewKey, next.revision)
+      if (typeof next.revision === 'number') revision = next.revision
     },
 
     readContext() {
       if (!ref || released) return null
-      const revision = reportedNoteRevision(viewKey) ?? ref.revision
+      const expected = revision ?? ref.revision
       const resource: ContentRef =
-        revision === undefined
+        expected === undefined
           ? { kind: 'note', id: ref.id }
-          : { kind: 'note', id: ref.id, revision }
-      return revision === undefined
+          : { kind: 'note', id: ref.id, revision: expected }
+      return expected === undefined
         ? { paneId: init.paneId, tabId: init.tabId, resource }
-        : { paneId: init.paneId, tabId: init.tabId, resource, expectedRevision: revision }
+        : { paneId: init.paneId, tabId: init.tabId, resource, expectedRevision: expected }
     },
 
     serializeState() {
-      if (released) return recallNoteViewState(viewKey)
-      const editor = getAttachedNoteEditor(viewKey)
-      return editor ? editorViewState(editor) : recallNoteViewState(viewKey)
+      // 编辑器还在就读它；已卸载则回放 detach 时存下的值，宿主 cleanup 顺序不影响结果。
+      return editor ? editorViewState(editor) : cachedState
     },
 
     restoreState(state: unknown) {
-      rememberNoteViewState(viewKey, state)
+      cachedState = decodeNoteViewState(state)
     },
 
     isDirty() {
@@ -311,8 +285,29 @@ export function createNoteViewAdapter(
     },
 
     release() {
+      if (released) return
+      rememberEditorState()
       released = true
-      detachNoteEditor(viewKey)
+      editor = null
+    },
+
+    attachEditor(next) {
+      if (released) return
+      editor = next
+    },
+
+    detachEditor() {
+      rememberEditorState()
+      editor = null
+    },
+
+    reportRevision(next) {
+      if (typeof next !== 'number' || !Number.isInteger(next) || next < 1) return
+      revision = next
+    },
+
+    restoredViewState() {
+      return cachedState
     },
   }
 }
