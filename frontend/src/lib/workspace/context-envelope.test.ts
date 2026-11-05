@@ -164,6 +164,30 @@ describe('expectedRevision', () => {
     expect(expectedRevisionOf({ kind: 'document', id: 'doc_1', contentRevisionId: 'rev_a' })).toBeUndefined()
   })
 
+  it('adapter 报告更新的 note revision 不让上下文失效（同一份正文）', () => {
+    const store = noteWorkspace()
+    // tab 里记录的 revision 是 3；adapter 在加载/保存后报告 5。
+    const envelope = createContextEnvelope({
+      workspaceId: 'ws_1',
+      conversationId: 'conv_1',
+      target: {
+        paneId: 'pane_1',
+        tabId: 'tab_1',
+        resource: { kind: 'note', id: 'note_1', revision: 5 },
+        expectedRevision: 5,
+      },
+    })
+
+    expect(validateContextTarget(envelope, store.getSnapshot().layout)).toEqual({
+      status: 'ok',
+      target: envelope.target,
+    })
+    expect(resolveContextResponse(envelope, store.getSnapshot().layout)).toMatchObject({
+      status: 'apply',
+      relocated: false,
+    })
+  })
+
   it('版本已变化 → revision-changed', () => {
     const store = noteWorkspace()
     const envelope = createContextEnvelope({
