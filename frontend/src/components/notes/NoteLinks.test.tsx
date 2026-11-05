@@ -152,6 +152,73 @@ it('未解析链接只显示提示，不可跳转', async () => {
   expect(opened).toEqual([])
 })
 
+it('未解析链接在目标后来出现时列出“现在的同名笔记”，但仍保持未解析', async () => {
+  stubApi(
+    {
+      body: {
+        items: [
+          link({
+            label: '以后才建的',
+            status: 'unresolved',
+            targetNoteId: null,
+            targetTitle: null,
+            targetRevision: null,
+            hint: '保存时没有同名笔记；现在有 1 篇「以后才建的」，重新保存这篇笔记后链接会指向它。',
+            candidates: [{ id: 'note-later', title: '以后才建的' }],
+          }),
+        ],
+        total: 1,
+        revision: 1,
+      },
+    },
+    { body: EMPTY_BACKLINKS },
+  )
+  const opened: string[] = []
+  render(<NoteLinks noteId={NOTE_ID} onOpen={(id) => opened.push(id)} />)
+
+  expect(await screen.findByTestId('note-link-status-以后才建的')).toHaveTextContent('未解析')
+  const hint = screen.getByTestId('note-link-hint-以后才建的')
+  // 保存时的事实与当前事实分开陈述，不再断言“还没有同名笔记”。
+  expect(hint).toHaveTextContent('保存时没有同名笔记')
+  expect(hint).toHaveTextContent('现在有 1 篇')
+  expect(hint).not.toHaveTextContent('还没有同名笔记')
+  // 仍然没有“目标”可点：状态冻结在保存时。
+  expect(screen.queryByTestId('note-link-open-以后才建的')).toBeNull()
+  // 但可以打开“现在的同名笔记”看一眼。
+  fireEvent.click(screen.getByTestId('note-link-candidate-note-later'))
+  expect(opened).toEqual(['note-later'])
+})
+
+it('重名候选减少时提示与候选数量一致', async () => {
+  stubApi(
+    {
+      body: {
+        items: [
+          link({
+            label: '同名',
+            status: 'ambiguous',
+            targetNoteId: null,
+            targetTitle: null,
+            targetRevision: null,
+            hint: '保存时有多篇同名笔记（2 篇）；现在只剩 1 篇「同名」，重新保存这篇笔记后会解析到它。',
+            candidates: [{ id: 'note-only-left', title: '同名' }],
+          }),
+        ],
+        total: 1,
+        revision: 1,
+      },
+    },
+    { body: EMPTY_BACKLINKS },
+  )
+  render(<NoteLinks noteId={NOTE_ID} />)
+
+  const hint = await screen.findByTestId('note-link-hint-同名')
+  expect(hint).toHaveTextContent('保存时有多篇同名笔记（2 篇）')
+  expect(hint).toHaveTextContent('现在只剩 1 篇')
+  expect(hint).not.toHaveTextContent('请写明完整标题，或先查看候选')
+  expect(screen.getAllByTestId(/note-link-candidate-/)).toHaveLength(1)
+})
+
 it('目标已删除时显示断链提示，且不提供跳转', async () => {
   stubApi(
     {

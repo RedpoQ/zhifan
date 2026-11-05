@@ -45,6 +45,13 @@ from typing import Any, Iterator, Mapping
 from app.storage import database as storage_database
 from app.storage.database import connection, readonly_connection
 from app.storage.note_link_parser import parse_note_links
+from app.storage.note_link_resolution import (
+    LINK_AMBIGUOUS,
+    LINK_RESOLVED,
+    LINK_UNRESOLVED,
+    LinkResolution,
+    classify_link_candidates,
+)
 from app.storage.note_repository import (
     advance_current_revision,
     clear_folder_for_notes,
@@ -1028,39 +1035,23 @@ def search_notes(
 
 #: A resolved link whose target was deleted is *derived* on read; it is not a
 #: stored state, so a restore cannot leave a stale "broken" flag behind.
-LINK_RESOLVED = "resolved"
-LINK_UNRESOLVED = "unresolved"
-LINK_AMBIGUOUS = "ambiguous"
+#: The three stored values themselves live in
+#: ``app/storage/note_link_resolution.py`` so the 0010 backfill uses the same
+#: policy instead of a second copy of it.
 LINK_TARGET_DELETED = "deleted"
 
 
-def _resolve_label(
-    conn: sqlite3.Connection, label: str
-) -> tuple[str | None, str, list[str]]:
-    """``(target_id, resolution, candidate_ids)`` for one ``[[label]]``.
+def _label_candidates(conn: sqlite3.Connection, label: str) -> list[tuple[str, bool]]:
+    """Every note carrying this title, live or soft-deleted."""
+    return [
+        (str(row["id"]), row["deleted_at"] is not None)
+        for row in find_notes_by_title(conn, label, include_deleted=True)
+    ]
 
-    Order of preference, and why:
 
-    1. exactly one *live* note with that title -> resolved to its stable id;
-    2. several live notes -> ambiguous, candidates recorded, **no target**: A17
-       forbids silently linking the first one;
-    3. no live note but exactly one deleted note with that title -> resolved to
-       the deleted id, which surfaces as a broken link with a hint instead of
-       pretending the note never existed;
-    4. otherwise -> unresolved. Nothing is created; a link is not a create
-       request.
-    """
-    rows = find_notes_by_title(conn, label, include_deleted=True)
-    live = [row for row in rows if row["deleted_at"] is None]
-    gone = [row for row in rows if row["deleted_at"] is not None]
-
-    if len(live) == 1:
-        return str(live[0]["id"]), LINK_RESOLVED, []
-    if len(live) > 1:
-        return None, LINK_AMBIGUOUS, [str(row["id"]) for row in live]
-    if len(gone) == 1:
-        return str(gone[0]["id"]), LINK_RESOLVED, []
-    return None, LINK_UNRESOLVED, []
+def _resolve_label(conn: sqlite3.Connection, label: str) -> LinkResolution:
+    """Resolution for one ``[[label]]``; the policy lives in one shared module."""
+    return classify_link_candidates(_label_candidates(conn, label))
 
 
 def _sync_note_links(
@@ -1079,58 +1070,129 @@ def _sync_note_links(
     """
     clear_note_links(conn, note_id)
     for label in parse_note_links(body_markdown):
-        target, resolution, candidates = _resolve_label(conn, label)
+        decision = _resolve_label(conn, label)
         insert_note_link(
             conn,
             source_note_id=note_id,
             label=label,
             source_revision=revision,
-            target_note_id=target,
-            resolution=resolution,
-            candidate_note_ids=json.dumps(candidates, ensure_ascii=False),
+            target_note_id=decision.target_note_id,
+            resolution=decision.resolution,
+            candidate_note_ids=json.dumps(list(decision.candidate_note_ids), ensure_ascii=False),
             created_at=created_at,
         )
 
 
+def _stored_candidate_ids(row: sqlite3.Row) -> list[str]:
+    try:
+        parsed = json.loads(row["candidate_note_ids"] or "[]")
+    except (TypeError, ValueError):  # pragma: no cover - the column has a JSON CHECK
+        return []
+    if not isinstance(parsed, list):
+        return []
+    return [str(value) for value in parsed]
+
+
+def _link_hint(
+    *,
+    status: str,
+    label: str,
+    target_title: str | None,
+    live_ids: list[str],
+    stored_ids: list[str],
+) -> str:
+    """Explain the stored decision **and** what is true now, separately.
+
+    The resolution itself is frozen at save time (a link is a relation recorded by
+    a revision), so the hint must never assert a present-tense fact it cannot
+    guarantee: "还没有同名笔记" was wrong as soon as someone created a note with
+    that title, and "有多篇同名笔记" was wrong as soon as one of them was deleted.
+    Each branch therefore states what was recorded, what is true now when it
+    differs, and what action re-resolves it.
+    """
+    if status == LINK_TARGET_DELETED:
+        # No restore endpoint exists yet, so the hint must not promise one.
+        return "目标笔记已删除，链接已断。"
+
+    if status == LINK_RESOLVED:
+        if target_title and target_title != label:
+            return f"目标已改名为「{target_title}」，链接仍然有效。"
+        return ""
+
+    if status == LINK_UNRESOLVED:
+        if not live_ids:
+            return "保存时没有同名笔记（保存不会自动创建）；重新保存这篇笔记会重新解析。"
+        if len(live_ids) == 1:
+            return (
+                f"保存时没有同名笔记；现在有 1 篇「{label}」，"
+                "重新保存这篇笔记后链接会指向它。"
+            )
+        return (
+            f"保存时没有同名笔记；现在有 {len(live_ids)} 篇同名笔记，"
+            "重新保存时需要写明完整标题以消歧。"
+        )
+
+    # stored == ambiguous
+    if len(live_ids) == len(stored_ids) and len(live_ids) > 1:
+        return "保存时有多篇同名笔记，链接未自动选择；请写明完整标题，或先查看候选。"
+    if not live_ids:
+        return (
+            f"保存时有多篇同名笔记（{len(stored_ids)} 篇）；"
+            "这些同名笔记现在都不在了（可能已删除或改名），链接仍未选择目标。"
+        )
+    if len(live_ids) == 1:
+        return (
+            f"保存时有多篇同名笔记（{len(stored_ids)} 篇）；现在只剩 1 篇「{label}」，"
+            "重新保存这篇笔记后会解析到它。"
+        )
+    return (
+        f"保存时有多篇同名笔记（{len(stored_ids)} 篇）；现在有 {len(live_ids)} 篇，"
+        "重新保存后会按当前情况重新消歧。"
+    )
+
+
 def _link_dict(row: sqlite3.Row, *, live_candidates: list[sqlite3.Row]) -> dict[str, Any]:
-    label = row["label"]
+    label = str(row["label"])
     stored = row["resolution"]
-    target_id = row["target_note_id"]
+    stored_ids = _stored_candidate_ids(row)
+    live_ids = [str(candidate["id"]) for candidate in live_candidates]
 
     if stored == LINK_RESOLVED and row["target_deleted_at"] is not None:
         status = LINK_TARGET_DELETED
-        hint = "目标笔记已删除，链接已断。"
     elif stored == LINK_RESOLVED:
         status = LINK_RESOLVED
-        title = row["target_title"]
-        hint = f"目标已改名为「{title}」，链接仍然有效。" if title and title != label else ""
     elif stored == LINK_AMBIGUOUS:
         status = LINK_AMBIGUOUS
-        hint = "有多篇同名笔记，链接未自动选择；请写明完整标题，或先查看候选。"
     else:
         status = LINK_UNRESOLVED
-        hint = "还没有同名笔记；保存不会自动创建，链接保持未解析。"
 
     return {
         "label": label,
         "status": status,
-        "targetNoteId": target_id,
+        "targetNoteId": row["target_note_id"],
         "targetTitle": row["target_title"],
         "targetRevision": (
             int(row["target_revision"]) if row["target_revision"] is not None else None
         ),
         "sourceRevision": int(row["source_revision"]),
-        # Candidates are re-read live: the stored array is the decision made at
-        # save time, while the UI must show what is true now.
+        # Live candidates for the statuses that have no target yet. They are
+        # re-read rather than echoed from the stored array: the stored array is
+        # the evidence of the save-time decision, this is "which notes match now".
         "candidates": (
             [
                 {"id": str(candidate["id"]), "title": str(candidate["title"])}
                 for candidate in live_candidates
             ]
-            if status == LINK_AMBIGUOUS
+            if status in (LINK_AMBIGUOUS, LINK_UNRESOLVED)
             else []
         ),
-        "hint": hint,
+        "hint": _link_hint(
+            status=status,
+            label=label,
+            target_title=row["target_title"],
+            live_ids=live_ids,
+            stored_ids=stored_ids,
+        ),
     }
 
 
@@ -1147,7 +1209,7 @@ def list_note_links(note_id: str, *, db_path: Path | str) -> dict[str, Any]:
                 row,
                 live_candidates=(
                     find_notes_by_title(conn, str(row["label"]))
-                    if row["resolution"] == LINK_AMBIGUOUS
+                    if row["resolution"] in (LINK_AMBIGUOUS, LINK_UNRESOLVED)
                     else []
                 ),
             )

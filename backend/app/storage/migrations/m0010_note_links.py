@@ -40,6 +40,7 @@ import sqlite3
 
 from . import Migration
 from ..note_link_parser import parse_note_links
+from ..note_link_resolution import classify_link_candidates
 
 RESOLUTIONS = ("resolved", "unresolved", "ambiguous")
 
@@ -97,17 +98,27 @@ STATEMENTS: tuple[str, ...] = (
 )
 
 #: Backfill labels that already exist in current revisions, so the first read
-#: after the upgrade is not silently empty. Title resolution mirrors the live
-#: save path but is written out here in plain SQL: a migration step must keep
-#: behaving the same way even if the service's policy evolves. The *labels* come
-#: from `note_link_parser`, the one codec the service also uses - two copies of
-#: a Markdown scanner would drift, and the difference would show up as missing
-#: backlinks rather than as a broken test.
+#: after the upgrade is not silently empty.
+#:
+#: Two pieces are shared with the live save path on purpose, because a second
+#: copy of either would drift and the drift would be invisible (a wrong status,
+#: not a crash):
+#:
+#: * the labels come from `note_link_parser` (one Markdown scanner);
+#: * the decision comes from `note_link_resolution.classify_link_candidates`
+#:   (one policy). An earlier version resolved in SQL against live notes only,
+#:   so a link to a soft-deleted note was written as `unresolved` and the UI
+#:   claimed the note never existed - the opposite of what a re-save produces.
+#:
+#: What stays local is only the *lookup*: this SELECT has to keep returning the
+#: same rows a decade from now, so it is written out here rather than imported
+#: from the evolving repository. It returns live and deleted notes alike, and the
+#: shared classifier decides what that means.
 _RESOLUTION_SQL = """
-SELECT n.id AS id
+SELECT n.id AS id, n.deleted_at AS deleted_at
 FROM notes AS n
 JOIN note_revisions AS r ON r.note_id = n.id AND r.revision = n.current_revision
-WHERE r.title = ? AND n.deleted_at IS NULL
+WHERE r.title = ?
 ORDER BY n.id
 """
 
@@ -121,12 +132,15 @@ INSERT OR IGNORE INTO note_links (
 
 def _resolve_target(connection: sqlite3.Connection, label: str) -> tuple[str | None, str, str]:
     """``(target_id, resolution, candidate_ids_json)`` for one label."""
-    candidates = [str(row[0]) for row in connection.execute(_RESOLUTION_SQL, (label,))]
-    if len(candidates) == 1:
-        return candidates[0], "resolved", "[]"
-    if not candidates:
-        return None, "unresolved", "[]"
-    return None, "ambiguous", json.dumps(candidates, ensure_ascii=False)
+    rows = connection.execute(_RESOLUTION_SQL, (label,)).fetchall()
+    decision = classify_link_candidates(
+        [(str(row[0]), row[1] is not None) for row in rows]
+    )
+    return (
+        decision.target_note_id,
+        decision.resolution,
+        json.dumps(list(decision.candidate_note_ids), ensure_ascii=False),
+    )
 
 
 def _backfill(connection: sqlite3.Connection) -> None:

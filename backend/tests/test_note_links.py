@@ -331,7 +331,13 @@ def test_the_link_set_follows_the_current_revision(db_path: Path) -> None:
     assert note_service.list_note_backlinks(target["id"], db_path=db_path)["total"] == 1
 
 
-def test_links_roll_back_with_the_revision(db_path: Path) -> None:
+def test_a_manual_transaction_rollback_does_not_keep_link_rows(db_path: Path) -> None:
+    """Storage-level fact only: SQLite rolls the rows back with the transaction.
+
+    This does **not** prove the save path rolls back - that is
+    ``test_a_failed_link_write_rolls_back_the_revision_through_the_service``
+    below, which goes through ``update_note``.
+    """
     target = _note(db_path, title="目标")
     source = _note(db_path, title="来源", body="[[目标]]")
     before = _raw_links(db_path, source["id"])
@@ -348,6 +354,58 @@ def test_links_roll_back_with_the_revision(db_path: Path) -> None:
         conn.rollback()
 
     assert _raw_links(db_path, source["id"]) == before
+
+
+def test_a_failed_link_write_rolls_back_the_revision_through_the_service(
+    db_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The real write path: ``clear_note_links`` already ran, then the insert fails.
+
+    That window is the one worth proving: the old link set must come back, the
+    revision must not advance, and the body must not be replaced by the text that
+    only half-saved.
+    """
+    target = _note(db_path, title="目标")
+    source = _note(db_path, title="来源", body="[[目标]]")
+    before_links = _raw_links(db_path, source["id"])
+    before_note = note_service.get_note(source["id"], db_path=db_path)
+
+    def boom(*args: object, **kwargs: object) -> None:
+        raise RuntimeError("注入：链接写入失败")
+
+    monkeypatch.setattr(note_service, "insert_note_link", boom)
+
+    with pytest.raises(RuntimeError, match="链接写入失败"):
+        note_service.update_note(
+            source["id"],
+            expected_revision=1,
+            idempotency_key="save-fails",
+            db_path=db_path,
+            body_markdown="换成 [[目标]] 与 [[新链接]]",
+        )
+
+    after_note = note_service.get_note(source["id"], db_path=db_path)
+    assert after_note["revision"] == before_note["revision"] == 1
+    assert after_note["bodyMarkdown"] == before_note["bodyMarkdown"] == "[[目标]]"
+    # clear_note_links ran inside the failed transaction; the rollback restored the set.
+    assert _raw_links(db_path, source["id"]) == before_links
+    assert [link["label"] for link in _links(db_path, source["id"])] == ["目标"]
+
+    # And the idempotency key was not consumed by the failed attempt.
+    monkeypatch.undo()
+    retried = note_service.update_note(
+        source["id"],
+        expected_revision=1,
+        idempotency_key="save-fails",
+        db_path=db_path,
+        body_markdown="换成 [[目标]] 与 [[新链接]]",
+    )
+    assert retried["status"] == "applied"
+    assert retried["note"]["revision"] == 2
+    assert sorted(link["label"] for link in _links(db_path, source["id"])) == [
+        "新链接",
+        "目标",
+    ]
 
 
 def test_a_revision_conflict_leaves_the_previous_links_alone(db_path: Path) -> None:
@@ -430,3 +488,193 @@ def test_a_note_without_links_reports_an_empty_list(db_path: Path) -> None:
         "items": [],
         "total": 0,
     }
+
+
+# ---------------------------------------------------------------------------
+# Backfill / save-path parity (W7 W-1)
+# ---------------------------------------------------------------------------
+
+
+def _rerun_backfill(db_path: Path) -> None:
+    """Re-index every note with the frozen 0010 step, as an upgrade would."""
+    from app.storage.migrations import m0010_note_links
+
+    with closing(database.get_connection(db_path)) as conn:
+        conn.execute("DELETE FROM note_links")
+        conn.commit()
+    with closing(database.get_connection(db_path)) as conn:
+        conn.execute("BEGIN IMMEDIATE")
+        m0010_note_links.apply(conn)
+        conn.commit()
+
+
+def test_backfill_resolves_a_link_to_a_soft_deleted_note_like_a_resave_would(
+    db_path: Path,
+) -> None:
+    """W7 W-1: a pre-0010 database must not upgrade into "the note never existed".
+
+    The backfill used to look only at live notes, so a link to a soft-deleted
+    note became ``unresolved`` - the exact wording the design forbids, and the
+    opposite of what re-saving the same note produces.
+    """
+    target = _note(db_path, title="将被删除")
+    source = _note(db_path, title="来源", body="[[将被删除]]")
+    note_service.soft_delete_note(target["id"], db_path=db_path, expected_revision=1)
+
+    saved = _links(db_path, source["id"])[0]
+    assert (saved["status"], saved["targetNoteId"]) == ("deleted", target["id"])
+
+    _rerun_backfill(db_path)
+    upgraded = _links(db_path, source["id"])[0]
+
+    assert upgraded["status"] == "deleted"
+    assert upgraded["targetNoteId"] == target["id"]
+    assert "已删除" in upgraded["hint"]
+    assert upgraded["hint"] == saved["hint"], "upgrade and re-save must agree"
+
+
+def test_backfill_and_save_path_agree_on_every_resolution_branch(db_path: Path) -> None:
+    """The two implementations may not disagree again (W7 W-1 root cause)."""
+    from app.storage.note_link_resolution import classify_link_candidates
+
+    # (labels in the source body) -> scenario built below
+    cases: dict[str, tuple[str | None, str]] = {}
+
+    live = _note(db_path, title="唯一活笔记", key="live-1")
+    cases["唯一活笔记"] = (live["id"], "resolved")
+
+    dup_a = _note(db_path, title="两篇同名", key="dup-1")
+    _note(db_path, title="两篇同名", key="dup-2")
+    cases["两篇同名"] = (None, "ambiguous")
+
+    gone = _note(db_path, title="唯一已删除", key="gone-1")
+    note_service.soft_delete_note(gone["id"], db_path=db_path, expected_revision=1)
+    cases["唯一已删除"] = (gone["id"], "resolved")
+
+    gone_a = _note(db_path, title="两篇都已删除", key="da-1")
+    gone_b = _note(db_path, title="两篇都已删除", key="da-2")
+    note_service.soft_delete_note(gone_a["id"], db_path=db_path, expected_revision=1)
+    note_service.soft_delete_note(gone_b["id"], db_path=db_path, expected_revision=1)
+    cases["两篇都已删除"] = (None, "unresolved")
+
+    cases["从未存在"] = (None, "unresolved")
+
+    body = " ".join(f"[[{label}]]" for label in cases)
+    source = _note(db_path, title="来源", body=body)
+
+    # The save path stores these decisions ...
+    saved_rows = {row[0]: (row[2], row[3]) for row in _raw_links(db_path, source["id"])}
+    assert saved_rows == cases
+    # ... and reports them like this (the deleted target is a derived status).
+    saved_view = {
+        link["label"]: (link["status"], link["targetNoteId"], link["hint"])
+        for link in _links(db_path, source["id"])
+    }
+    assert saved_view["唯一已删除"] == ("deleted", gone["id"], saved_view["唯一已删除"][2])
+
+    _rerun_backfill(db_path)
+    upgraded_rows = {row[0]: (row[2], row[3]) for row in _raw_links(db_path, source["id"])}
+    upgraded_view = {
+        link["label"]: (link["status"], link["targetNoteId"], link["hint"])
+        for link in _links(db_path, source["id"])
+    }
+
+    assert upgraded_rows == saved_rows, "the upgrade must store what a re-save stores"
+    assert upgraded_view == saved_view, "and the UI must show the same thing"
+
+    # And the shared classifier is what both sides call.
+    assert classify_link_candidates([("a", False)]).resolution == "resolved"
+    assert classify_link_candidates([("a", True)]).resolution == "resolved"
+    assert classify_link_candidates([("a", False), ("b", False)]).resolution == "ambiguous"
+    assert classify_link_candidates([("a", True), ("b", True)]).resolution == "unresolved"
+    assert classify_link_candidates([]).resolution == "unresolved"
+
+
+def test_backfill_candidate_order_matches_the_save_path(db_path: Path) -> None:
+    """W7 D-4: the stored candidate array is a set, not an accident of query order."""
+    _note(db_path, title="同名", key="o-1")
+    _note(db_path, title="同名", key="o-2")
+    source = _note(db_path, title="来源", body="[[同名]]")
+
+    saved = _raw_links(db_path, source["id"])[0][4]
+    _rerun_backfill(db_path)
+    upgraded = _raw_links(db_path, source["id"])[0][4]
+
+    assert json.loads(saved) == json.loads(upgraded)
+    assert json.loads(saved) == sorted(json.loads(saved))
+
+
+# ---------------------------------------------------------------------------
+# Hints describe save-time facts, never a wrong present tense (W7 W-2)
+# ---------------------------------------------------------------------------
+
+
+def test_an_unresolved_hint_admits_the_target_may_have_appeared_since(db_path: Path) -> None:
+    source = _note(db_path, title="来源", body="[[以后才建的]]")
+    assert "保存时没有同名笔记" in _links(db_path, source["id"])[0]["hint"]
+
+    later = _note(db_path, title="以后才建的")
+
+    link = _links(db_path, source["id"])[0]
+    assert link["status"] == "unresolved", "status stays frozen at save time"
+    assert "还没有同名笔记" not in link["hint"]
+    assert "现在有 1 篇" in link["hint"]
+    assert "重新保存" in link["hint"]
+    # The response no longer contradicts itself: live candidates are listed.
+    assert [candidate["id"] for candidate in link["candidates"]] == [later["id"]]
+
+
+def test_an_unresolved_hint_counts_the_titles_that_appeared_since(db_path: Path) -> None:
+    source = _note(db_path, title="来源", body="[[后来重名]]")
+    _note(db_path, title="后来重名", key="l-1")
+    _note(db_path, title="后来重名", key="l-2")
+
+    link = _links(db_path, source["id"])[0]
+
+    assert "现在有 2 篇同名笔记" in link["hint"]
+    assert "写明完整标题" in link["hint"]
+    assert len(link["candidates"]) == 2
+
+
+def test_an_ambiguous_hint_follows_the_candidates_down_to_one(db_path: Path) -> None:
+    first = _note(db_path, title="同名", key="a-1")
+    _note(db_path, title="同名", key="a-2")
+    source = _note(db_path, title="来源", body="[[同名]]")
+
+    unchanged = _links(db_path, source["id"])[0]
+    assert "有多篇同名笔记" in unchanged["hint"]
+    assert len(unchanged["candidates"]) == 2
+
+    note_service.soft_delete_note(first["id"], db_path=db_path, expected_revision=1)
+
+    shrunk = _links(db_path, source["id"])[0]
+    assert len(shrunk["candidates"]) == 1, "hint and candidates must agree"
+    # It may still describe the save-time fact, but must not assert it as current,
+    # and must not give the "multiple titles, disambiguate" advice that no longer fits.
+    assert "保存时有多篇同名笔记（2 篇）" in shrunk["hint"]
+    assert "现在只剩 1 篇" in shrunk["hint"]
+    assert "请写明完整标题，或先查看候选" not in shrunk["hint"]
+
+
+def test_an_ambiguous_hint_handles_both_candidates_disappearing(db_path: Path) -> None:
+    first = _note(db_path, title="同名", key="b-1")
+    second = _note(db_path, title="同名", key="b-2")
+    source = _note(db_path, title="来源", body="[[同名]]")
+    note_service.soft_delete_note(first["id"], db_path=db_path, expected_revision=1)
+    note_service.soft_delete_note(second["id"], db_path=db_path, expected_revision=1)
+
+    link = _links(db_path, source["id"])[0]
+
+    assert link["status"] == "ambiguous"
+    assert link["candidates"] == []
+    assert "现在都不在了" in link["hint"]
+    assert "请写明完整标题，或先查看候选" not in link["hint"]
+
+
+def test_a_resolved_hint_does_not_claim_a_rename_that_did_not_happen(db_path: Path) -> None:
+    _note(db_path, title="目标")
+    source = _note(db_path, title="来源", body="[[目标]]")
+
+    assert _links(db_path, source["id"])[0]["hint"] == ""
+    _note(db_path, title="另一个目标")
+    assert _links(db_path, source["id"])[0]["hint"] == ""

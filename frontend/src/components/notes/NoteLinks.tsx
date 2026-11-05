@@ -122,9 +122,11 @@ export function NoteLinks({ noteId, onOpen }: NoteLinksProps) {
         ) : (
           <ul data-testid="note-links-list" className="flex flex-col gap-1">
             {links.map((link) => {
-              const openable =
-                (link.status === 'resolved' && Boolean(link.targetNoteId)) ||
-                link.status === 'ambiguous'
+              // 未解析/重名都可能已经有同名笔记：候选来自读取时的实时查询，
+              // 所以两种状态都要显示，而不是只在 ambiguous 时显示。
+              const showsCandidates =
+                (link.status === 'ambiguous' || link.status === 'unresolved') &&
+                link.candidates.length > 0
               return (
                 <li
                   key={link.label}
@@ -155,9 +157,11 @@ export function NoteLinks({ noteId, onOpen }: NoteLinksProps) {
                       {link.hint}
                     </span>
                   ) : null}
-                  {openable && link.status === 'ambiguous' && link.candidates.length > 0 ? (
+                  {showsCandidates ? (
                     <span className="flex flex-wrap items-center gap-1">
-                      <span className="text-[11px]">候选：</span>
+                      <span className="text-[11px]">
+                        {link.status === 'ambiguous' ? '候选：' : '现在的同名笔记：'}
+                      </span>
                       {link.candidates.map((candidate) => (
                         <button
                           key={candidate.id}
