@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import json
+
 from pathlib import Path
 
 import pytest
@@ -337,3 +339,126 @@ def test_dispatch_endpoint_refuses_without_confirmation() -> None:
 
     assert response.status_code == 400
     assert _error(response)["code"] == "MODEL_CAPABILITY_UNSUPPORTED"
+
+
+# ---------------------------------------------------------------------------
+# W2-07: provider detail in the run view, paginated usage, profiles
+# ---------------------------------------------------------------------------
+
+
+def test_run_view_and_terminal_event_expose_the_gateway_status() -> None:
+    runtime = FakeRuntime(
+        outcome=RuntimeOutcome(
+            finish_reason=FinishReason.ERROR,
+            error_code="AUTH_INVALID",
+            error_message='401: {"message":"the API key is not enabled"}',
+            provider_code="AUTH",
+            http_status=401,
+        )
+    )
+    _wire(runtime=runtime)
+    client = _client()
+
+    created = client.post("/api/agent/runs", json={"input": "ping"})
+    run_id = created.json()["runId"]
+    assert created.status_code == 202
+
+    view = client.get(f"/api/agent/runs/{run_id}").json()
+    assert view["state"] == "failed"
+    assert view["errorCode"] == "AUTH_INVALID"
+    assert view["httpStatus"] == 401
+    assert view["providerCode"] == "AUTH"
+
+    events = client.get(f"/api/agent/runs/{run_id}/events").json()["events"]
+    terminal = [event for event in events if event["type"] == "terminal"]
+    assert len(terminal) == 1
+    payload = terminal[0]["payload"]
+    assert payload["errorCode"] == "AUTH_INVALID"
+    assert payload["httpStatus"] == 401
+    assert payload["providerCode"] == "AUTH"
+
+
+def test_usage_endpoint_is_paginated_and_reports_unknown() -> None:
+    services, store, _clock = _wire(runtime=FakeRuntime())
+    from app.services.agent.agent_store import ProviderCallRecord
+    from datetime import UTC, datetime, timedelta
+
+    start = datetime(2026, 11, 5, 12, 0, tzinfo=UTC)
+    for index in range(3):
+        store.record_provider_call(
+            ProviderCallRecord(
+                id=f"call-{index}",
+                run_id="run-usage",
+                provider_profile_id="profile-test",
+                provider="magpie",
+                model_id="opencode-go/deepseek-v4.1-flash",
+                started_at=start + timedelta(seconds=index),
+                ended_at=start + timedelta(seconds=index, milliseconds=10),
+                status="completed",
+                prompt_tokens=None if index == 2 else 5,
+                completion_tokens=None if index == 2 else 5,
+                total_tokens=None if index == 2 else 10,
+                usage_source="unknown" if index == 2 else "provider",
+                cost_estimate=None,
+                cost_currency=None,
+                price_version=None,
+            )
+        )
+    # The endpoint checks that the run exists first; the store is the source.
+    run = services.runs.create_run(
+        conversation_id="conv-usage",
+        user_input="x",
+        runtime_kind="fake",
+        config=default_profile().snapshot(),
+        run_id="run-usage",
+    )
+    client = _client()
+
+    first = client.get(f"/api/agent/runs/{run.id}/usage", params={"limit": 2}).json()
+    assert [call["id"] for call in first["calls"]] == ["call-0", "call-1"]
+    assert first["hasMore"] is True
+    assert first["nextCursor"]
+    # One unmeasured call keeps the run total unknown rather than partial.
+    assert first["summary"]["promptTokens"] is None
+    assert first["summary"]["partial"] is True
+
+    second = client.get(
+        f"/api/agent/runs/{run.id}/usage",
+        params={"cursor": first["nextCursor"], "limit": 2},
+    ).json()
+    assert [call["id"] for call in second["calls"]] == ["call-2"]
+    assert second["hasMore"] is False
+    assert second["calls"][0]["usageSource"] == "unknown"
+    assert second["calls"][0]["totalTokens"] is None
+    assert second["calls"][0]["durationMs"] == 10
+
+
+def test_profiles_endpoint_exposes_configuration_without_credentials() -> None:
+    services, _store, _clock = _wire(runtime=FakeRuntime(), profile=False)
+    from app.services.agent.usage_service import ProviderProfile
+
+    services.profiles.register(
+        ProviderProfile(
+            profile_id="magpie-mac",
+            provider="magpie",
+            model_id="opencode-go/deepseek-v4.1-flash",
+            base_url="http://192.168.1.173:3425/v1",
+            protocol="openai-compatible",
+            api_key_env="MAGPIE_GATEWAY_KEY",
+            credential_ref="secret://magpie/gateway",
+        )
+    )
+    client = _client()
+
+    body = client.get("/api/agent/profiles").json()
+
+    assert len(body["profiles"]) == 1
+    entry = body["profiles"][0]
+    assert entry["provider"] == "magpie"
+    assert entry["modelId"] == "opencode-go/deepseek-v4.1-flash"
+    assert entry["baseUrl"] == "http://192.168.1.173:3425/v1"
+    assert entry["apiKeyEnv"] == "MAGPIE_GATEWAY_KEY"
+    assert entry["hasCredentialRef"] is True
+    serialized = json.dumps(body)
+    assert "sk-" not in serialized
+    assert "secret://magpie/gateway" not in serialized  # only a boolean is exposed

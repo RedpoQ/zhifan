@@ -312,3 +312,92 @@ def test_store_refuses_a_transition_the_state_machine_forbids() -> None:
 
     assert refused is None
     assert services.runs.get_run(record.id).state == RunState.COMPLETED
+
+
+# ---------------------------------------------------------------------------
+# Provider failure detail and usage accounting (W2-07)
+# ---------------------------------------------------------------------------
+
+
+def test_terminal_event_carries_the_provider_status(tmp_path) -> None:
+    runtime = FakeRuntime(
+        outcome=RuntimeOutcome(
+            finish_reason=FinishReason.ERROR,
+            error_code="AUTH_INVALID",
+            error_message='401: {"message":"the API key is not enabled"}',
+            provider_code="AUTH",
+            http_status=401,
+        )
+    )
+    services, store, _clock = make_services(runtime=runtime, profile=default_profile())
+
+    record = _start(services, runtime)
+
+    final = services.runs.get_run(record.id)
+    assert final.state == RunState.FAILED
+    assert final.error_code == "AUTH_INVALID"
+    terminal = [event for event in store.events_for(record.id) if event.type == "terminal"]
+    assert len(terminal) == 1
+    payload = dict(terminal[0].payload)
+    assert payload["errorCode"] == "AUTH_INVALID"
+    assert payload["httpStatus"] == 401
+    assert payload["providerCode"] == "AUTH"
+    assert "not enabled" in str(payload["errorMessage"])
+
+
+def test_usage_is_recorded_once_from_the_run_events() -> None:
+    runtime = FakeRuntime(
+        script=[
+            tool_result("document.list"),
+            __import__(
+                "app.services.agent.fake_runtime", fromlist=["ScriptedEvent"]
+            ).ScriptedEvent(
+                __import__(
+                    "app.services.agent.runtime_adapter", fromlist=["EventType"]
+                ).EventType.USAGE,
+                {"prompt_tokens": 9, "completion_tokens": 4, "total_tokens": 13},
+            ),
+        ],
+        outcome=RuntimeOutcome(finish_reason=FinishReason.COMPLETED, final_response="ok"),
+    )
+    services, store, _clock = make_services(runtime=runtime, profile=default_profile())
+    record = _start(services, runtime)
+
+    calls = store.list_provider_calls(record.id)
+    assert len(calls) == 1
+    call = calls[0]
+    assert call.model_id == "deepseek-v4-flash"
+    assert call.provider == "deepseek-official"
+    assert (call.prompt_tokens, call.completion_tokens, call.total_tokens) == (9, 4, 13)
+    assert call.usage_source == "provider"
+    assert call.status == str(RunState.COMPLETED)
+
+    summary = services.usage.summary(record.id)
+    assert summary["usageSource"] == "provider"
+    assert summary["totalTokens"] == 13
+    assert summary["partial"] is False
+
+
+def test_usage_records_unknown_when_the_runtime_reported_nothing() -> None:
+    runtime = FakeRuntime(outcome=RuntimeOutcome(finish_reason=FinishReason.COMPLETED))
+    services, store, _clock = make_services(runtime=runtime, profile=default_profile())
+    record = _start(services, runtime)
+
+    calls = store.list_provider_calls(record.id)
+    assert len(calls) == 1
+    assert calls[0].usage_source == "unknown"
+    assert calls[0].total_tokens is None
+    assert services.usage.summary(record.id)["usageSource"] == "unknown"
+
+
+def test_cancelled_run_is_accounted_without_inventing_tokens() -> None:
+    runtime = FakeRuntime(mode="hang")
+    services, store, _clock = make_services(runtime=runtime, profile=default_profile())
+    record = _start(services, runtime)
+    services.runs.cancel(record.id, reason="user")
+
+    calls = store.list_provider_calls(record.id)
+    assert len(calls) == 1
+    assert calls[0].status == str(RunState.CANCELLED)
+    assert calls[0].usage_source == "unknown"
+    assert calls[0].total_tokens is None
