@@ -4,6 +4,13 @@
  * `lib/workspace/**` 只能有纯接口；这里把 `ContentKind` 映射到 React 渲染器与
  * ViewAdapter 工厂。W4（笔记）、W6（复习）、W3（阅读/OpenUI）在挂载前各自
  * `register`，未注册的类型渲染 {@link MissingResourceView} 占位而不是空白或崩溃。
+ *
+ * 已提供的注册入口：
+ * - `adapters/reading/index.ts::createReadingViewEntry()`
+ * - `openui/index.ts::createOpenUIViewEntry({ resolveArtifact, onSubmit })`
+ *
+ * 本模块**不**预注册任何内容类型：注册是挂载方的显式决定（谁提供数据、谁接收
+ * 提交由宿主负责），这样未接入的内容会稳定显示占位，而不是悄悄渲染半成品。
  */
 
 import type { ComponentType } from 'react'
