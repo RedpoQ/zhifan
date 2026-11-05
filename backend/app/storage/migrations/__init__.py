@@ -71,8 +71,9 @@ def _load_registry() -> tuple[Migration, ...]:
     from .m0003_notes import MIGRATION as notes
     from .m0004_agent_tables import MIGRATION as agent_tables
     from .m0005_goal_planning import MIGRATION as goal_planning
+    from .m0006_review_sessions import MIGRATION as review_sessions
 
-    return (activity_observation, notes, agent_tables, goal_planning)
+    return (activity_observation, notes, agent_tables, goal_planning, review_sessions)
 
 
 def registered() -> tuple[Migration, ...]:
