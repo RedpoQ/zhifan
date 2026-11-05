@@ -32,7 +32,10 @@ def isolated(tmp_path, monkeypatch):
 def fixed_input(tmp_path, suffix):
     path = tmp_path / ("reading." + suffix)
     if suffix == "md":
-        path.write_text("# Repeated\n\n" + "\n\n".join(f"paragraph-{i:02d}: " + "正文事实。" * 12 for i in range(40)) + "\n\n```python\n" + CODE * 100 + "```\n\n# Repeated\n\nDifferent topic.\n", encoding="utf-8")
+        # newline="\n" keeps the input bytes identical on every platform: the
+        # parser preserves source line endings by design, so a text-mode write
+        # on Windows (LF -> CRLF) would change the text under test, not the code.
+        path.write_text("# Repeated\n\n" + "\n\n".join(f"paragraph-{i:02d}: " + "正文事实。" * 12 for i in range(40)) + "\n\n```python\n" + CODE * 100 + "```\n\n# Repeated\n\nDifferent topic.\n", encoding="utf-8", newline="\n")
     elif suffix == "docx":
         doc = Document()
         doc.add_heading("Reading chapter", 1)

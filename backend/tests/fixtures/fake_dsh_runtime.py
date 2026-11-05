@@ -130,6 +130,14 @@ def emit_turn(with_deltas: bool = True) -> None:
 
 
 def main(argv: list[str]) -> int:
+    # The adapter speaks UTF-8 over the pipe and decodes with encoding="utf-8".
+    # Python's console streams use the locale encoding instead (cp1252, cp936,
+    # ...) and translate newlines, so pin both streams before any frame is
+    # written: otherwise the non-ASCII payload either raises on encode or
+    # arrives as mojibake on Windows.
+    for stream in (sys.stdin, sys.stdout):
+        stream.reconfigure(encoding="utf-8")
+    sys.stdout.reconfigure(newline="\n")
     profile = None
     patches: list[str] = []
     index = 0
