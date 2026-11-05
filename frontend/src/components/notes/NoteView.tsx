@@ -1,7 +1,18 @@
 /**
  * 笔记视图（W4-02）：Markdown 正文的读取、编辑、保存与冲突恢复。
  *
- * 边界：
+ * 与宿主的分工（W3 `TabRendererProps` / `ViewAdapter`）：
+ * - 宿主经由 `createAdapter` 创建 {@link NoteViewAdapter}，把它作为 `adapter` prop
+ *   传给本组件；本组件**不做第二套 adapter**，也**不**把 `adapter` 当可选项忽略：
+ *   编辑器实例通过 `attachEditor()` 交给它，加载/保存后 `reportRevision()` 登记
+ *   服务端 revision，`ContextEnvelope.target.expectedRevision` 由此而来；
+ * - 宿主的 `restoreState()` 在 `load()` 前执行，本组件首次挂载编辑器时从
+ *   `restoredViewState()` 取回选区/滚动；
+ * - adapter 不是笔记 adapter（未注册 `createAdapter` 或传了别的实现）时，编辑仍可用，
+ *   但本视图不再向外提供 revision 与视图状态，`data-adapter` 标记为 `missing`，
+ *   便于诊断接线错误——不假装已经接好。
+ *
+ * 其它边界：
  * - 数据只经 `lib/clients/notes.ts`（再经 `getTransport()`），组件不直接 `fetch`；
  * - 正文草稿归 W3 的 `ResourceDraftStore`（按资源身份共享，两个 pane 打开同一笔记
  *   共用一份草稿），每个 pane 的选区/滚动归自己的编辑器实例；
@@ -25,20 +36,14 @@ import {
   type NoteRecord,
 } from '@/lib/clients/notes'
 import {
-  attachNoteEditor,
   createTextareaEditorAdapter,
-  decodeNoteViewState,
-  detachNoteEditor,
-  editorViewState,
+  isNoteViewAdapter,
   noteDraftStore,
-  noteViewKey,
-  rememberNoteViewState,
-  reportNoteRevision,
   TEMPORARY_EDITOR_NOTICE,
   type EditorAdapter,
+  type NoteViewAdapter,
 } from '@/lib/notes/editor-adapter'
 import type { NoteContentRef } from '@/lib/workspace/content-ref'
-import { viewStateKey, workspaceStore } from '@/lib/workspace/workspace-store'
 
 type LoadError = { message: string; code: string | undefined }
 
@@ -76,7 +81,7 @@ function viewOf(snapshot: LoadSnapshot | null, key: string): LoadView {
   }
 }
 
-export function NoteView({ content, paneId, tabId, active = true }: TabRendererProps) {
+export function NoteView({ content, active = true, adapter }: TabRendererProps) {
   if (content.kind !== 'note') {
     // 注册表按 kind 分发，走到这里说明接线错了：显式说明，不假装是空笔记。
     return (
@@ -85,19 +90,18 @@ export function NoteView({ content, paneId, tabId, active = true }: TabRendererP
       </p>
     )
   }
-  return <NoteEditorSurface content={content} paneId={paneId} tabId={tabId} active={active} />
+  return <NoteEditorSurface content={content} active={active} adapter={adapter} />
 }
 
 type NoteEditorSurfaceProps = {
   content: NoteContentRef
-  paneId: string
-  tabId: string
   active: boolean
+  /** 宿主提供的 ViewAdapter；只有笔记 adapter 才能接管编辑器与 revision。 */
+  adapter: TabRendererProps['adapter']
 }
 
-function NoteEditorSurface({ content, paneId, tabId, active }: NoteEditorSurfaceProps) {
-  const viewKey = noteViewKey({ paneId, tabId })
-  const storageKey = viewStateKey(paneId, tabId)
+function NoteEditorSurface({ content, active, adapter }: NoteEditorSurfaceProps) {
+  const noteAdapter: NoteViewAdapter | null = isNoteViewAdapter(adapter) ? adapter : null
   const textareaRef = useRef<HTMLTextAreaElement | null>(null)
   const editorRef = useRef<EditorAdapter | null>(null)
   const [reloadToken, setReloadToken] = useState(0)
@@ -105,10 +109,7 @@ function NoteEditorSurface({ content, paneId, tabId, active }: NoteEditorSurface
   const [save, setSave] = useState<SaveState>({ status: 'idle' })
 
   const requestKey = `${content.id}|${reloadToken}`
-  const view = useMemo(
-    () => viewOf(snapshot, requestKey),
-    [snapshot, requestKey],
-  )
+  const view = useMemo(() => viewOf(snapshot, requestKey), [snapshot, requestKey])
 
   // 共享草稿：同一笔记在另一个 pane 输入时这里也会更新（A06）。
   const draft = useSyncExternalStore(
@@ -124,7 +125,7 @@ function NoteEditorSurface({ content, paneId, tabId, active }: NoteEditorSurface
         const note = await getNote(content.id)
         if (cancelled) return
         setSnapshot({ key: requestKey, note, error: null })
-        reportNoteRevision(viewKey, note.revision)
+        noteAdapter?.reportRevision(note.revision)
       } catch (error) {
         if (cancelled) return
         setSnapshot({
@@ -137,7 +138,7 @@ function NoteEditorSurface({ content, paneId, tabId, active }: NoteEditorSurface
     return () => {
       cancelled = true
     }
-  }, [content.id, requestKey, viewKey])
+  }, [content.id, noteAdapter, requestKey])
 
   // 编辑器实例按视图挂载：选区/滚动是 view state，正文是资源状态。
   const ready = view.status === 'ready'
@@ -147,9 +148,10 @@ function NoteEditorSurface({ content, paneId, tabId, active }: NoteEditorSurface
     if (!element) return
     const editor = createTextareaEditorAdapter(element)
     editorRef.current = editor
-    attachNoteEditor(viewKey, editor)
+    noteAdapter?.attachEditor(editor)
 
-    const restored = decodeNoteViewState(workspaceStore.getViewState(storageKey))
+    // 宿主已在 load() 前 restoreState()；这里只负责把值应用到真实编辑器。
+    const restored = noteAdapter?.restoredViewState() ?? null
     if (restored) {
       editor.setSelection({ start: restored.selectionStart, end: restored.selectionEnd })
       editor.scrollTo(restored.scrollTop)
@@ -160,14 +162,13 @@ function NoteEditorSurface({ content, paneId, tabId, active }: NoteEditorSurface
     })
     return () => {
       unsubscribe()
-      // 卸载时先把最新选区/滚动锁进 adapter 的视图状态：宿主的 cleanup 可能在本组件
-      // 之后才调 `serializeState()`，那时编辑器已不在登记表里。
-      rememberNoteViewState(viewKey, editorViewState(editor))
-      detachNoteEditor(viewKey, editor)
+      // 先 detach（缓存最新选区/滚动）再销毁：宿主的 serializeState() 可能在
+      // 本组件 cleanup 之后才调用。
+      noteAdapter?.detachEditor()
       editor.destroy()
       editorRef.current = null
     }
-  }, [ready, content, storageKey, viewKey])
+  }, [ready, content, noteAdapter])
 
   // 外部更新（另一个 pane 输入、放弃草稿、重新读取）时同步文本；组字中不打断输入。
   const draftText = draft?.text
@@ -196,7 +197,7 @@ function NoteEditorSurface({ content, paneId, tabId, active }: NoteEditorSurface
       })
       setSnapshot({ key: requestKey, note: result.note, error: null })
       noteDraftStore.markSaved(content)
-      reportNoteRevision(viewKey, result.note.revision)
+      noteAdapter?.reportRevision(result.note.revision)
       setSave({ status: 'saved', revision: result.note.revision })
     } catch (error) {
       if (error instanceof NotesApiError && error.code === 'REVISION_CONFLICT') {
@@ -207,7 +208,7 @@ function NoteEditorSurface({ content, paneId, tabId, active }: NoteEditorSurface
       }
       setSave({ status: 'failed', message: messageOf(error) })
     }
-  }, [content, currentText, requestKey, view, viewKey])
+  }, [content, currentText, noteAdapter, requestKey, view])
 
   // 「读取最新版本」保留本地草稿：读取后 revision 前进，下次保存才有机会成功。
   const reloadKeepingDraft = useCallback(() => {
@@ -229,6 +230,7 @@ function NoteEditorSurface({ content, paneId, tabId, active }: NoteEditorSurface
       data-testid="note-view"
       data-note-id={content.id}
       data-active={active ? 'true' : 'false'}
+      data-adapter={noteAdapter ? 'note' : 'missing'}
       aria-busy={view.status === 'loading' || save.status === 'saving'}
       className="flex h-full min-h-0 flex-col bg-white"
     >
@@ -265,7 +267,13 @@ function NoteEditorSurface({ content, paneId, tabId, active }: NoteEditorSurface
         </div>
       </header>
 
-      <StatusLine load={view} save={save} dirty={dirty} onRetry={retryLoad} onDiscard={discardDraft} />
+      <StatusLine
+        load={view}
+        save={save}
+        dirty={dirty}
+        onRetry={retryLoad}
+        onDiscard={discardDraft}
+      />
 
       {view.status === 'ready' ? (
         <textarea
