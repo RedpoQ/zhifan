@@ -14,6 +14,7 @@ import pytest
 
 from app.services import answer_service, decision_trace_service as traces, document_processor
 from app.storage.migrations.m0002_activity_observation import TABLES as ACTIVITY_TABLES
+from app.storage.migrations.m0003_notes import TABLES as NOTE_TABLES
 from tests.historical_performance import seed_historical_performance
 from app.services import instrument_objective_service as instruments, question_service
 from app.services.evidence_aggregation_service import read_claim_profile
@@ -521,5 +522,5 @@ def test_fresh_and_pre_3a_upgrade_paths_preserve_existing_facts(world, tmp_path)
     # The upgrade adds exactly the 3A tables, the migration ledger and every
     # table later migrations create - no accidental extras.
     assert tables - previous_tables == {
-        "decision_traces", "action_events", "schema_migrations", *ACTIVITY_TABLES,
+        "decision_traces", "action_events", "schema_migrations", *ACTIVITY_TABLES, *NOTE_TABLES,
     }
