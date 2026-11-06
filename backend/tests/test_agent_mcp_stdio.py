@@ -202,7 +202,7 @@ def test_initialized_notification_produces_no_frame() -> None:
     assert [frame.get("id") for frame in mcp.frames()] == [9]
 
 
-def test_tools_list_exposes_only_available_read_tools() -> None:
+def test_tools_list_exposes_only_available_tools() -> None:
     with McpHarness() as mcp:
         mcp.initialize()
         frame = mcp.call(2, "tools/list")
@@ -216,6 +216,8 @@ def test_tools_list_exposes_only_available_read_tools() -> None:
         "document_search",
         "review_queue",
         "review_task",
+        # W2 wired the first write tool, so it is advertised here too.
+        "artifact_create",
     }
     for tool in tools:
         assert tool["inputSchema"]["type"] == "object"
