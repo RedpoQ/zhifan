@@ -10,14 +10,22 @@ from __future__ import annotations
 import io
 import json
 import queue
+import sqlite3
 import threading
 import time
+from dataclasses import replace
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
 import pytest
 
+from app.services.agent.action_dispatcher import (
+    ActionDispatcher,
+    WriteCommand,
+    fingerprint_of,
+)
+from app.services.agent.authorization import AuthorizationError, AuthorizationService
 from app.services.agent.mcp_stdio import (
     DEFAULT_PROTOCOL_VERSION,
     JSONRPC_INVALID_PARAMS,
@@ -25,7 +33,11 @@ from app.services.agent.mcp_stdio import (
     JSONRPC_PARSE_ERROR,
     McpStdioServer,
     exposed_name,
+    is_write_tool,
 )
+from app.services.agent.fake_runtime import FakeRuntime
+from app.services.agent.memory_store import MemoryAgentStore
+from app.services.agent.run_service import RunService
 from app.services.agent.tool_catalog import (
     ToolCatalog,
     ToolContext,
@@ -37,6 +49,7 @@ from app.services.agent.tool_catalog import (
 )
 from app.storage import database
 from app.storage.repositories import insert_chunks, insert_chunks_fts, insert_document
+from tests.agent_support import CounterIds, MutableClock, default_profile
 
 
 # ---------------------------------------------------------------------------
@@ -216,15 +229,35 @@ def test_tools_list_exposes_only_available_tools() -> None:
         "document_search",
         "review_queue",
         "review_task",
-        # W2 wired the first write tool, so it is advertised here too.
-        "artifact_create",
     }
     for tool in tools:
         assert tool["inputSchema"]["type"] == "object"
         assert tool["description"]
         assert "." not in tool["name"]
-    # Declared-but-unimplemented write tools are not advertised.
+    # Declared-but-unimplemented write tools are not advertised either.
     assert "note_create" not in names
+
+
+def test_tools_list_never_advertises_a_write_tool() -> None:
+    """The rule is the registry's, not a hand-maintained name list."""
+
+    catalog = build_default_catalog()
+    write_specs = {spec.name for spec in catalog.all() if is_write_tool(spec)}
+    readable_specs = {
+        spec.name for spec in catalog.all() if spec.available and not is_write_tool(spec)
+    }
+    # Guard against a vacuous pass: the default catalog must still have both.
+    assert "artifact.create" in write_specs
+    assert readable_specs
+
+    with McpHarness(catalog=catalog) as mcp:
+        mcp.initialize()
+        frame = mcp.call(2, "tools/list")
+
+    advertised = {tool["name"] for tool in frame["result"]["tools"]}
+    assert advertised.isdisjoint({exposed_name(name) for name in write_specs})
+    assert advertised == {exposed_name(name) for name in readable_specs}
+    assert "artifact_create" not in advertised
 
 
 def test_exposed_name_is_stable() -> None:
@@ -261,20 +294,139 @@ def test_tools_call_search_uses_the_local_index(db_path: Path) -> None:
     assert payload["payload"]["total"] >= 1
 
 
-def test_write_tool_returns_unavailable_instead_of_faking_success() -> None:
-    with McpHarness() as mcp:
-        mcp.initialize()
-        frame = mcp.call(
-            5, "tools/call", {"name": "note_create", "arguments": {"title": "t", "body": "b"}}
+def test_unavailable_tool_returns_its_reason_instead_of_faking_success() -> None:
+    """An unimplemented *read* tool still answers with the missing dependency."""
+
+    catalog = ToolCatalog()
+    catalog.register(
+        ToolSpec(
+            name="test.pending",
+            group=ToolGroup.QUERY,
+            risk=ToolRisk.READ,
+            description="declared but not implemented",
+            input_schema={"type": "object", "additionalProperties": True},
+            handler=None,
+            depends_on="W9-99",
+            unavailable_reason="the agent read path is not wired yet (slice W9-99)",
         )
+    )
+
+    with McpHarness(catalog=catalog) as mcp:
+        mcp.initialize()
+        frame = mcp.call(5, "tools/call", {"name": "test_pending", "arguments": {}})
 
     result = frame["result"]
     assert result["isError"] is True
     assert "not available" in result["content"][0]["text"]
-    assert "W4" in result["content"][0]["text"] or "has not landed" in result["content"][0]["text"]
+    assert "W9-99" in result["content"][0]["text"]
     assert result["structuredContent"]["error"]["reason"] == "dependency_not_ready"
     # Nothing claims a saved note.
     assert "resourceIds" not in result["structuredContent"]
+
+
+# ---------------------------------------------------------------------------
+# Write tools: refused by name, before anything is written
+# ---------------------------------------------------------------------------
+
+
+def _write_counts(db_path: Path) -> dict[str, int]:
+    """Rows a write would create (artifact, action) plus anything announced."""
+
+    with sqlite3.connect(db_path) as connection:
+        return {
+            table: connection.execute(f"SELECT count(*) FROM {table}").fetchone()[0]
+            for table in ("artifacts", "agent_actions", "run_events")
+        }
+
+
+def test_tools_call_rejects_artifact_create_without_writing(db_path: Path) -> None:
+    """The MCP stdio path has no run, so it must not perform a write at all."""
+
+    before = _write_counts(db_path)
+    with McpHarness(db_path=db_path) as mcp:
+        mcp.initialize()
+        frame = mcp.call(
+            6,
+            "tools/call",
+            {
+                "name": "artifact_create",
+                # Arguments a successful write would accept, so this test fails
+                # loudly if the refusal ever stops happening before the handler.
+                "arguments": {
+                    "title": "教我二分查找",
+                    "blocks": [
+                        {"id": "intro", "component": "markdown", "props": {"text": "正文"}}
+                    ],
+                },
+            },
+        )
+
+    result = frame["result"]
+    assert result["isError"] is True
+    assert "artifact.create" in result["content"][0]["text"]
+    assert "not over MCP stdio" in result["content"][0]["text"]
+    error = result["structuredContent"]["error"]
+    # The frozen code is reused; no MCP-specific error code is invented.
+    assert error["code"] == "MODEL_CAPABILITY_UNSUPPORTED"
+    assert error["reason"] == "tool_not_allowed"
+    assert error["tool"] == "artifact.create"
+    # No artifact row, no action row, no announced event.
+    assert _write_counts(db_path) == before
+
+
+def test_write_tool_is_refused_before_its_handler_runs(db_path: Path) -> None:
+    """A write tool the client calls by name never reaches its handler."""
+
+    calls: list[dict[str, Any]] = []
+    catalog = ToolCatalog()
+    catalog.register(
+        ToolSpec(
+            name="test.write",
+            group=ToolGroup.NOTE,
+            risk=ToolRisk.WRITE,
+            description="test-only write",
+            input_schema={"type": "object", "additionalProperties": True},
+            handler=lambda context, arguments: (
+                calls.append(dict(arguments)) or ToolResult(resource_ids=("note-1",))
+            ),
+            requires_grant=True,
+        )
+    )
+    before = _write_counts(db_path)
+
+    with McpHarness(catalog=catalog, db_path=db_path) as mcp:
+        mcp.initialize()
+        frame = mcp.call(
+            7, "tools/call", {"name": "test_write", "arguments": {"title": "t", "body": "b"}}
+        )
+
+    assert frame["result"]["isError"] is True
+    assert calls == []
+    assert _write_counts(db_path) == before
+
+
+def test_a_propose_only_tool_without_a_grant_stays_callable(db_path: Path) -> None:
+    """The guard keys on ``risk``/``requires_grant``, not on the group name."""
+
+    catalog = ToolCatalog()
+    catalog.register(
+        ToolSpec(
+            name="test.propose",
+            group=ToolGroup.GOAL,
+            risk=ToolRisk.PROPOSE,
+            description="proposes, writes nothing",
+            input_schema={"type": "object", "additionalProperties": True},
+            handler=lambda context, arguments: ToolResult(payload={"proposed": True}),
+            requires_grant=False,
+        )
+    )
+
+    with McpHarness(catalog=catalog, db_path=db_path) as mcp:
+        mcp.initialize()
+        frame = mcp.call(8, "tools/call", {"name": "test_propose", "arguments": {}})
+
+    assert frame["result"]["isError"] is False
+    assert json.loads(frame["result"]["content"][0]["text"])["payload"] == {"proposed": True}
 
 
 def test_unknown_tool_and_bad_arguments_are_protocol_errors() -> None:
@@ -435,3 +587,94 @@ def test_colliding_exposed_names_fail_at_construction() -> None:
     with pytest.raises(ValueError) as excinfo:
         McpHarness(catalog=catalog)
     assert "collision" in str(excinfo.value)
+
+
+def test_mcp_refusal_leaves_dispatcher_authorization_and_idempotency_intact() -> None:
+    """Refusing a write over MCP changes nothing about who owns the write path.
+
+    The dispatcher still demands a run, a proposal, a one-shot grant and an
+    idempotency key; the MCP refusal only removes a path that never had them.
+    """
+
+    calls: list[dict[str, Any]] = []
+    catalog = ToolCatalog()
+
+    def handler(context: ToolContext, arguments: dict[str, Any]) -> ToolResult:
+        calls.append(dict(arguments))
+        return ToolResult(
+            payload={"saved": True}, resource_ids=("note-1",), revisions={"note-1": 1}
+        )
+
+    catalog.register(
+        ToolSpec(
+            name="test.write",
+            group=ToolGroup.NOTE,
+            risk=ToolRisk.WRITE,
+            description="test-only write",
+            input_schema={"type": "object", "additionalProperties": True},
+            handler=handler,
+            requires_grant=True,
+        )
+    )
+
+    store = MemoryAgentStore()
+    clock = MutableClock()
+    runs = RunService(store, clock=clock, id_factory=CounterIds("run"))
+    authorizations = AuthorizationService(store, clock=clock)
+    dispatcher = ActionDispatcher(
+        store=store,
+        runs=runs,
+        authorizations=authorizations,
+        catalog=catalog,
+        context=ToolContext(db_path="unused.sqlite3"),
+        clock=clock,
+        id_factory=CounterIds("act"),
+    )
+    runtime = FakeRuntime(mode="hang")
+    record = runs.create_run(
+        conversation_id="conv-1",
+        user_input="写一个笔记",
+        runtime_kind=runtime.kind,
+        config=default_profile().snapshot(),
+    )
+    runs.start_run(record.id, adapter=runtime)
+
+    # 1. The MCP stdio path behaves exactly as before: refused, handler never runs.
+    with McpHarness(catalog=catalog) as mcp:
+        mcp.initialize()
+        frame = mcp.call(
+            51, "tools/call", {"name": "test_write", "arguments": {"title": "t", "body": "b"}}
+        )
+    assert frame["result"]["isError"] is True
+    assert frame["result"]["structuredContent"]["error"]["reason"] == "tool_not_allowed"
+    assert calls == []
+    # The refusal left no action behind, so nothing can be replayed as applied.
+    assert store.find_action(run_id=record.id, idempotency_key="key-1") is None
+
+    # 2. Authorization is still the dispatcher's, and still mandatory.
+    command = WriteCommand(
+        command_id="cmd-1", idempotency_key="key-1", payload={"title": "t", "body": "b"}
+    )
+    with pytest.raises(AuthorizationError) as excinfo:
+        dispatcher.dispatch(run_id=record.id, tool_name="test.write", command=command)
+    assert excinfo.value.detail == {"reason": "missing"}
+    assert calls == []
+
+    # 3. Through the dispatcher the same write still executes, once.
+    grant = authorizations.issue(
+        run_id=record.id,
+        action_category="test.write",
+        scope={
+            "runId": record.id,
+            "tool": "test.write",
+            "fingerprint": fingerprint_of("test.write", command),
+        },
+    )
+    result = dispatcher.dispatch(
+        run_id=record.id,
+        tool_name="test.write",
+        command=replace(command, authorization_ref=grant.ref),
+    )
+    assert calls == [{"title": "t", "body": "b"}]
+    assert result.status == "applied"
+    assert result.resource_ids == ("note-1",)
