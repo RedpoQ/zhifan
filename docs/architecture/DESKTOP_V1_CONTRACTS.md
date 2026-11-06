@@ -293,3 +293,55 @@ GET /api/artifacts/{artifactId}
 | `backend/app/api/router.py`、`frontend/src/lib/api.ts` | W0 |
 
 合并顺序：W1（表）→ W3（领域与前端）→ W2（工具，依赖 `artifact_service` 的公开函数）。W2 可先按本节接口并行开发，合并前以 W3 的实际签名为准。
+
+## 7. 剩余写工具：第一批（2026-11-06 增补，W0）
+
+范围只到 `note.create`、`note.patch`、`note.link`、`activity.record_external`。
+`goal.*`、`plan.*`、`review.record_attempt` 另起一节，不随本批授权。
+
+### 7.1 通用规则
+
+1. 写工具只能由 `tool_catalog._WRITE_IMPLEMENTATIONS` 接通，经 `ActionDispatcher` 既有顺序执行；
+   MCP stdio 路径一律拒绝（`mcp_stdio.is_write_tool`）。
+2. **幂等键只有一个来源**：`command.idempotency_key`。领域层已有 `idempotency_key` / `dedupe_key`
+   参数时，用同一个值传下去，不要在工具层另造键。
+3. 成功必须返回领域写入后的**真实 id 与 revision**；「已完成但没有 id」是缺陷，不是风格问题。
+4. 本批**不新增事件类型**。`tool_result` 已经让 UI 知道结果；只有产生可独立打开的产物
+   （`artifact_ready`）才需要额外事件。
+5. 不新增错误码。领域错误原样上报；参数形状错误沿用 `MODEL_CAPABILITY_UNSUPPORTED`
+   且 `reason=invalid_arguments`。
+6. 工具层只校验「参数形状 + 本层能判定的约束」，领域服务已有的校验不重复实现。
+
+### 7.2 `note.create`
+
+- `title` / `body` 必填，`body` 映射到领域参数 `body_markdown`。
+- `goalIds` 非空 → **拒绝**（`invalid_arguments`，`argument=goalIds`）。`create_note` 没有目标关联参数，
+  静默丢弃会让调用方以为关联成功。
+- 成功返回 `resource_ids=[noteId]`、`revisions={noteId: revision}`。
+
+### 7.3 `note.patch`
+
+- `patch` 只接受 `title` / `body` 两个键；出现其他键 → 拒绝（`invalid_arguments`，并指出键名）。
+- 映射到 `note_service.update_note(expected_revision=expectedRevision, ...)`；
+  版本冲突由领域抛既有码，工具层不改写、不吞掉。
+- 成功返回最新的 `revision`。
+
+### 7.4 `note.link`
+
+**本轮保持不可用。** `note_links` 的唯一写入者是 `note_service._sync_note_links`——链接由正文里的
+`[[wikilink]]` 推导。直接插链会成为第二个写入者，违反不变量 6（同一业务规则只有一个所有者）。
+
+若产品需要「显式建链」，先决定链接是「由正文推导」还是「显式登记」，写 ADR 后再改；
+不得在本轮用工具层绕过推导。
+
+### 7.5 `activity.record_external`
+
+- `verbatim` 原样进入 `raw_text`，保留学习者自己的话。
+- `occurredAt` 只接受 `YYYY-MM-DD`；其他格式拒绝（`invalid_arguments`）。
+- `durationMinutes` 放进领域参数 `parsed`。
+- 去重键：`command.idempotency_key` → 领域参数 `dedupe_key`。
+- `user_report` 标记与「未经验证」语义由领域负责；工具层不得声称已核验。
+
+### 7.6 所有权
+
+本批仍只由 W2 改 `backend/app/services/agent/**` 与其测试；本节由 W0 维护。
