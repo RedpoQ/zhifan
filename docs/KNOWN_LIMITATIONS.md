@@ -1,6 +1,6 @@
 # v0.1-alpha 已知限制
 
-本文件只描述当前公开测试版真实限制，不承诺后续版本时间。
+本文件保留 v0.1-alpha 的历史限制；不代表当前 main 全部行为或可下载资产已核实。当前事实见 [CURRENT_PRODUCT_SCOPE.md](CURRENT_PRODUCT_SCOPE.md)，新产品范围见 [PRD.md](PRD.md)。
 
 ## 产品范围
 

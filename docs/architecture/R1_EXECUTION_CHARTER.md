@@ -1,10 +1,16 @@
 # R1 EXECUTION CHARTER
 
-> 状态：**ACTIVE**。本文件定义 R1 重构的授权范围、角色、执行链路、停止条件与恢复方式。
+> 状态：**HISTORICAL / 已被当前入口替代（2026-11-06）**。本文件定义 R1 重构的授权范围、角色、执行链路、停止条件与恢复方式。
 > 它不重复定义测试要求、Git 规则或架构门禁——那些分别以
 > [`TEST_GATE.md`](../TEST_GATE.md)、[`GIT_WORKFLOW.md`](../GIT_WORKFLOW.md)、
 > [`ARCHITECTURE_GATE.md`](../ARCHITECTURE_GATE.md) 为唯一来源。
 > 日期：2026-11-02。
+
+## 0. 当前适用性
+
+下文保存 11-02 批次原文；旧集成分支、角色流水线、模型别名、每任务全量测试和一律审计均不自动适用于新任务。
+当前任务从 [路线图](../ACTIVE_DEVELOPMENT_ROADMAP.md) 进入，Git 操作遵守 [GIT_WORKFLOW](../GIT_WORKFLOW.md)，检查与审查分别遵守 [TEST_GATE](../TEST_GATE.md) 和 [REVIEW_POLICY](../REVIEW_POLICY.md)。不因本文件的历史授权增加权限，也不削弱现行门禁或高风险独立审查。
+R1_BACKLOG 的 DONE/BLOCKED 是历史记录；R1-005/R1-014 未决语义继续保留。主线已合入部分 R1/IPC 不能反写成所有任务已完成。
 
 ## 1. 目的与边界
 

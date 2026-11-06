@@ -2,11 +2,11 @@
 
 ## 1. 产品类别与使命
 
-知返是一个**本地优先的个人主动学习工作台**。
+知返是一个**本地优先、以统一学习 Agent 为核心的个人主动学习工作台**。
 
-2026-10-09 批准的 Phase 0-B v1.1 已冻结 v0.2-alpha 的 Materials-first 范围。长期使命与本次交付分开：alpha 从学习资料进入，最低流程为导入资料 → 可靠阅读 → 主动回忆 / AI 学习任务 → 对照参考反馈 → 保存记录 → 继续学习或复习。详细范围与验收由 [PRD.md](PRD.md) 定义。
+2026-11 的产品方向已转为统一学习 Agent 与可直接操作的工作台：用户可在产品内理解、练习、修正和复习，也可记录产品外的学习。目标、资料、Key 均不成为全部基础能力的前置条件。11-01 已取消原 v0.2 发布推进；旧 Materials-first 合同保留为历史，当前范围与验收由 [PRD.md](PRD.md) 定义。
 
-它不是以“AI 助手”作为产品类别，而是一个持续帮助用户做学习决策的个人学习系统。
+Agent 是核心交互与学习协调方式；产品目的仍是帮助用户学习和做下一步决策，用户也可直接操作同一份学习内容。
 
 正式使命：
 
@@ -29,16 +29,16 @@
 
 知返优先解决四个长期问题：
 
-1. **我到底会不会？**  
+1. **我到底会不会？**
    阅读流畅、熟悉感和完成活动容易制造“已经掌握”的错觉。
 
-2. **为什么不会？**  
+2. **为什么不会？**
    失败可能来自 prerequisite、概念边界、程序执行、应用映射、一次失误或其他原因；错误归因会浪费学习时间。
 
-3. **现在最值得做什么？**  
+3. **现在最值得做什么？**
    阅读、解释、练习、检索、诊断、验证、复习、前进或停止都可能是合理动作，关键是当前哪一个价值最高。
 
-4. **我是真的前进了，还是只是花了时间？**  
+4. **我是真的前进了，还是只是花了时间？**
    Activity、Evidence 与 Verified Progress 必须分开。
 
 ## 4. 用户层核心循环
@@ -82,40 +82,40 @@ Goal
 
 ## 6. 产品原则
 
-1. **Evidence first。**  
+1. **Evidence first。**
    事实优先于标签；历史 Evidence 是能力推断的基础，当前解释必须可修正。
 
-2. **Activity ≠ Evidence。**  
+2. **Activity ≠ Evidence。**
    看过、读过、完成过、停留过不自动证明学会。
 
-3. **整体学习效率优先。**  
+3. **整体学习效率优先。**
    目标不是让用户做更多题或停留更久，而是在有限时间、精力和机会成本下提高有意义的学习进展。
 
-4. **Priority ≠ Weakness。**  
+4. **Priority ≠ Weakness。**
    最弱的知识点不一定最值得现在处理；Goal relevance、prerequisite leverage、deadline、可推进性和成本都可能改变决策。
 
-5. **只测量会改变重要决策的东西。**  
+5. **只测量会改变重要决策的东西。**
    额外 Evidence 必须证明其 decision value。系统允许不知道。
 
-6. **保留 productive cognitive effort，删除 product friction。**  
+6. **保留 productive cognitive effort，删除 product friction。**
    retrieval、reasoning、problem solving 等必要认知努力应保留；无意义导航、重复确认、过度测试和不必要模型等待应减少。
 
-7. **学习可以发生在产品外。**  
+7. **学习可以发生在产品外。**
    外部自然 performance 能成为 Evidence 时，应优先复用，而不是重复测试。
 
-8. **Formal Verification 与轻量决策分离。**  
+8. **Formal Verification 与轻量决策分离。**
    “足以决定下一步”不等于“足以声明 Stable 或 Transfer Verified”。
 
-9. **本地优先与 Minimum Data。**  
+9. **本地优先与 Minimum Data。**
    资料与学习记录默认在本机保存；核心阅读与基础学习无需远程模型。用户明确配置并使用远程 Provider 时，模型所需材料会按该功能发送到所选服务，本地优先不等于远程 AI 请求完全离线。默认保存最少必要的学习数据；不以持续摄像、全局键盘、窗口监控或完整浏览轨迹作为 learner model 基础。
 
-10. **AI 是能力，不是产品身份。**  
-    AI 是未来完整版学习体验的核心语义能力，承担语义编译、学习任务生成、参考解释及受约束分析。v0.2-alpha 至少交付可信学习任务与有依据的参考反馈；无 Key 时仍提供可靠阅读、主动回忆、自主核对与历史访问。AI 不拥有 learner-state truth 或 runtime Policy，通用开放回答 AI 自动评分不在本次交付范围。
+10. **Agent 核心交互，事实由产品持有。**
+    Agent 承担教学协调、任务与计划候选、参考解释及受约束分析；用户可直接编辑内容、接受或拒绝建议。无 Key 时保留本地阅读、记录、手动行动与历史，不伪造 AI。AI 不拥有 learner-state truth 或 runtime Policy，不因输出流畅就获得能力判定权。
 
-11. **解释性优先于伪精确。**  
+11. **解释性优先于伪精确。**
     不把未经校准的 mastery 百分比包装成心理事实。用户应该看到当前 Claim、依据、不确定性和推荐原因。
 
-12. **复杂度必须证明价值。**  
+12. **复杂度必须证明价值。**
     新的 Objective、Construct、measurement、LLM call 或算法，至少应改善 Evidence 解释、下一动作、延迟学习结果，或以更低成本取得同等效果。
 
 ## 7. Exam Mode 与 Mastery Mode
@@ -150,7 +150,7 @@ Goal
 - 心理、智力或“学习风格”测评系统；
 - 一个要求所有学习都必须发生于自身内部的封闭平台。
 
-长期可能出现 Wiki、更多资料组织、Agent、统计 learner model 等能力，但它们必须服务核心学习决策，而不是成为独立技术目标。
+独立笔记、知识关系、交互学习和扩展能力服务学习内容与行动；完整 Wiki、自动知识本体和统计 learner model 仍须证明价值，不能因采用 Agent 形态自动扩大范围。
 
 ## 9. AI / Algorithm / Agent 边界
 
@@ -172,19 +172,19 @@ LLM 输出首先是候选，不直接成为能力事实。结构合法或来源�
 
 截至最近一次正式事实审计，Windows Desktop 仍是主要交付形态，本地单用户、无账号、无云同步，资料与学习数据默认保存在本机。当前能力、代码边界与发布状态以 [CURRENT_PRODUCT_SCOPE.md](CURRENT_PRODUCT_SCOPE.md) 为准。
 
-本 Charter 的长期模型不表示当前用户产品已具备完整 Learning Loop。已提交 main 存在的 Goal / Objective / Evidence / Policy / Action Session 内部服务及其集成边界由 Current Product Scope 记录；完整用户集成、知识同步及 4B2 延期。资料解析优先评估成熟开源方案，保留资料身份、版本、来源和历史；具体选型必须经过固定样本对照，不由本 Charter 指定依赖。
+本 Charter 的长期模型不表示主线已具备完整 Learning Loop。Goal / Objective / Evidence / Policy / Action Session 的内部实现与用户集成差距由 Current Product Scope 记录；哪些内容进入下一切片以 PRD 和路线图为准，不沿用旧 alpha 的整批延期标签替代当前范围。资料解析优先评估成熟开源方案，保留资料身份、版本、来源和历史；具体选型必须经过固定样本对照，不由本 Charter 指定依赖。
 
 ## 11. 文档三层职责
 
 Canonical product documentation 分三层：
 
-1. **Product Charter — Why / Who / Boundary**  
+1. **Product Charter — Why / Who / Boundary**
    [PRODUCT_CHARTER.md](PRODUCT_CHARTER.md) 负责长期产品定位、用户、核心问题、原则和非目标。
 
-2. **Learning Model — How learning decisions are reasoned about**  
+2. **Learning Model — How learning decisions are reasoned about**
    [LEARNING_MODEL_V1.md](LEARNING_MODEL_V1.md) 负责 Goal、Objective、Evidence、Interpretation、Verification、Policy、Construct / Domain 和 AI 边界。
 
-3. **PRD — What product behavior is being built and validated**  
+3. **PRD — What product behavior is being built and validated**
    [PRD.md](PRD.md) 负责用户旅程、产品对象、交互行为、验证目标、成功指标和下一验证范围。
 
 另外：

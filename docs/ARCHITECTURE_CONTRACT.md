@@ -1,6 +1,6 @@
 # ARCHITECTURE CONTRACT
 
-> 状态：ACTIVE（Engineering Harness V1）。日期：2026-11-03。基线：`chore/r1-integration-v1` @ `dd830c5`。
+> 状态：ACTIVE（Engineering Harness V1）。2026-11-06 校正实现锚点；静态基线 main@0e24bb01d10f9db7f4e0b8205212460a49b16b1c。
 > 本文件是**模块所有权、依赖方向、复用规则、状态/事务规则、Desktop IPC 边界**的唯一规范来源。
 > 新增代码与评审都对照本文件。
 
@@ -17,7 +17,7 @@
 | 静态门禁规则 G1/G2/G3/G6/G8/G9/G10、基线格式、key 粒度、检测边界 | [`ARCHITECTURE_GATE.md`](ARCHITECTURE_GATE.md) |
 | 改动面 → 必需验证 | [`TEST_GATE.md`](TEST_GATE.md) |
 | 分支、PR、合并、破坏性操作 | [`GIT_WORKFLOW.md`](GIT_WORKFLOW.md) |
-| 任务状态、授权矩阵、停止条件、并行判定 | [`architecture/R1_EXECUTION_CHARTER.md`](architecture/R1_EXECUTION_CHARTER.md)、`architecture/R1_BACKLOG.yaml` |
+| 当前任务与历史 R1 适用性 | [`ACTIVE_DEVELOPMENT_ROADMAP.md`](ACTIVE_DEVELOPMENT_ROADMAP.md)；R1_EXECUTION_CHARTER/BACKLOG 保留历史证据 |
 | 学习语义、产品范围、已定决策 | `LEARNING_MODEL_V1.md`、`CURRENT_PRODUCT_SCOPE.md`、`DECISIONS.md` |
 
 **不定义产品语义**。`R1-005`（ReviewTask 双形状）与 `R1-014`（failed 资料是否接管会话）在 BACKLOG 中为 `BLOCKED`；
@@ -52,7 +52,7 @@
 
 | 模块 | 职责 | 拥有的状态 | 公共接口 | 路径 |
 | --- | --- | --- | --- | --- |
-| HTTP 客户端 | 唯一 `fetch` 出口、URL 拼装、错误码 → 文案 | 无 | `getReviewTasks`、`submitAnswer`、`getDocumentById` … | `src/lib/api.ts`（`api-types.ts`、`api-errors.ts`） |
+| 业务 client 与 Transport | 业务函数、错误映射；Transport 统一选择 HTTP/IPC 并处理请求 | 传输选择与请求生命周期 | `getReviewTasks`、`submitAnswer`、`getDocumentById`、`getTransport().send` … | `src/lib/api.ts`、`transport.ts`、`api-types.ts`、`api-errors.ts` |
 | current-document 会话 | 会话记录的**唯一写入点**与订阅 | `localStorage['zhifan.current-document']` 内容与写事件 | `saveCurrentDocument`、`saveCurrentDocumentId`、`subscribeCurrentDocument`、`getCurrentDocumentFromStorage` | `src/lib/document-session.ts` |
 | 资料身份判定 | 唯一身份规则：URL > weakness/detail state > 会话 | 无（订阅会话写入） | `useCurrentDocumentId()`、`extractDocumentId()` | `src/lib/use-current-document-id.ts` |
 | Document 读取 | 当前资料的**唯一**读取者与 `ready`/`processing` 会话投影 | 读取结果、loading/error、轮询预算 | `useDocument()`、`toCurrentDocumentRecord()`、`syncDocumentSession()` | `src/lib/use-document.ts` |
@@ -70,9 +70,9 @@
 
 | 边界 | 归属 | 说明 | 路径 |
 | --- | --- | --- | --- |
-| 进程生命周期（启动/健康/停止/端口） | Tauri 壳 | 以 `python -m uvicorn app.main:app --host 127.0.0.1 --port <p>` 拉起后端并注入 `ZHIFAN_DESKTOP_MODE=1`；只做进程管理 | `frontend/src-tauri/src/lib.rs` |
-| 业务数据 | Python 后端 | 桌面端与浏览器端共用同一 HTTP API；前端不直接访问 SQLite | `backend/app/main.py`、`backend/app/api/router.py` |
-| 桌面配置与凭据 | 后端 `desktop_config` + `desktop_config_service`/`secret_store` | 前端经 `desktop-api.ts`；密钥只以掩码回传 | `backend/app/api/desktop_config.py` |
+| 进程生命周期与 IPC | Tauri 壳 | 正式 Desktop 拉起 Python worker，以 stdio NDJSON 通信；不启动业务 uvicorn，不绑定业务端口 | `frontend/src-tauri/src/lib.rs` |
+| 业务数据 | Python 后端 | 浏览器 HTTP 与 worker ASGITransport 共用 FastAPI/API/Application 语义；前端不直接访问 SQLite | `backend/app/ipc_worker.py`、`backend/app/main.py`、`backend/app/api/router.py` |
+| 桌面配置与凭据 | 后端 `desktop_config` + `desktop_config_service`/`secret_store` | 前端经 `desktop-config-api.ts` 与统一 client/Transport；`desktop-api.ts` 保留兼容重导出，密钥只以掩码回传 | `backend/app/api/desktop_config.py` |
 | 启动期副作用 | 后端启动钩子 | `init_database` → `reconcile_all_review_tasks` → 桌面模式下的凭据迁移与配置应用 | `backend/app/main.py` |
 
 ## 3. 依赖方向
@@ -180,11 +180,11 @@ Application / Storage。迁移这些站点时，**先抽出 Application 查询�
 `app/services/instrument_objective_service.py:209`（`questions._build_llm_context_chunks`）、
 `app/services/source_traceability.py:22`（`_docx_paragraph_text`）。
 
-### 4.5 前端硬编码与取消能力
+### 4.5 Transport 与取消的当前边界
 
-- 后端端口 `8010` 硬编码：`src/lib/api.ts:35`、`src/lib/desktop-api.ts:7,227,233,239,246`（`checkBackendHealth` 默认值）。
-- 业务请求无取消：全仓唯一 `AbortController` 在 `src/lib/desktop-api.ts:104`，只用于超时；`src/lib/api.ts` 的请求没有
-  signal，页面切换无法中止在途请求（`useDocument`/`useStudySession` 用 `cancelled` 标志丢弃结果，不取消网络请求）。
+- `transport.ts` 持有浏览器 HTTP 默认地址；`desktop-api.ts` 的 `/health` 浏览器后备保留端口参数。正式桌面业务走 IPC，不能据这些开发后备值重新引入业务监听。
+- Transport 已接受 signal/timeout，HTTP 使用 AbortController，IPC 使用 invokeIpc/cancelIpc。不能再写“完全没有取消”。
+- 传输有取消不证明每个页面已传 signal，也不证明全部业务副作用可回滚；新增用例仍核对发起方、后端事务和取消后结果。
 
 ### 4.6 已复核、不构成架构缺陷
 
@@ -283,40 +283,32 @@ Application / Storage。迁移这些站点时，**先抽出 Application 查询�
 9. **前端分层单向性**没有门禁：`lib → pages` 反向导入只能靠评审发现。
 10. **函数体延迟导入**绕过 G6（`ARCHITECTURE_GATE.md` 已声明该边界），可用来隐藏常态依赖。
 
-## 9. Desktop IPC 工程约束（新增实现强制）
+## 9. Desktop IPC 工程约束
 
-R1 之后的下一阶段是 Desktop IPC。本节只规定**新增实现必须守住的边界**，不定义 IPC 协议本身（报文格式、
-通道划分属于落地设计）。现状锚点用来判断兼容性，不是要求现在改。
+IPC 已存在于静态核对基线；协议唯一来源为 [DESKTOP_IPC_PROTOCOL.md](DESKTOP_IPC_PROTOCOL.md)。本次只校正过时实现描述，不修改冻结协议、G1–G10、事务约束或验收标准。
 
 ### 9.1 六条硬约束
 
-| # | 约束 | 现状锚点 | 检查方式 |
+| # | 约束 | 当前实现锚点 | 检查方式 |
 | --- | --- | --- | --- |
-| 1 | React 不得直接依赖 Tauri `invoke` | 全仓唯一的 Tauri 动态导入在 `src/lib/desktop-api.ts:132`；`src/lib` 之外没有 `@tauri-apps/api` 导入 | G9（硬门禁） |
-| 2 | Transport 必须有清晰的公共接口 | `src/lib/api.ts` 是唯一 `fetch` 出口（`:60`）；业务模块只调用它导出的函数，不自己拼 URL | 评审 + §5 第 5 条 |
-| 3 | Rust 不得重实现 Python 业务逻辑 | `frontend/src-tauri/src/lib.rs` 只有 4 个 `#[tauri::command]`（进程生命周期与配置转发，`:962,967,972,977`），没有领域规则 | 评审 |
-| 4 | Python core 不得依赖 transport | `app/services/**`、`app/storage/**` 不导入 `app/api/**`（G2），也不导入任何 IPC/HTTP 类型 | G2（硬门禁） |
-| 5 | HTTP dev adapter 与 IPC adapter 共存 | 浏览器走 `api.ts` → `127.0.0.1:<port>`；桌面端另有 `desktop-api.ts`，两者并存不是过渡态 | 评审 + 运行验证 |
-| 6 | 权限、进程生命周期、错误、取消各有唯一 owner | 见 §9.3 | 评审 |
+| 1 | 页面和组件不直接使用 Tauri invoke | desktop-api.ts 集中动态导入和 invoke；业务走 client | G9 与评审 |
+| 2 | Transport 有公共接口 | api.ts → transport.ts::getTransport().send；业务 HTTP fetch 在 sendHttp | 评审与既有门禁 |
+| 3 | Rust 不实现 Python 业务规则 | lib.rs 只负责进程、协议请求关联与限制；worker 转 ASGI | 评审及真实运行 |
+| 4 | Python 核心不依赖传输 | services/storage 不导入 api 或 IPC 类型 | G2 与评审 |
+| 5 | HTTP dev 与正式 IPC 并存 | 浏览器 HTTP，Desktop stdio；正式业务不启动 uvicorn/监听端口 | 两路径验证 |
+| 6 | 权限、生命周期、错误、取消各有 owner | 见下表 | 评审与失败路径验证 |
 
-### 9.2 新增能力时的写法
+### 9.2 新能力接入
 
-- **先定后端契约，再定传输**：在 `app/api/` 加 Pydantic 模型 + Application 函数，在 `src/lib/api.ts` 加一个导出函数。
-  不要为 IPC 另写一套数据结构，也不要新增第二个 `fetch` / `invoke` 站点。
-- **传输选择只允许出现在一处**：HTTP 在 `api.ts::safeFetch`，桌面命令在 `desktop-api.ts::tauriInvoke`。
-  页面、hook、组件都不得出现 `invoke(`、`@tauri-apps/api`、`window.__TAURI__`（G9 挡前两者）。
-- **IPC adapter 落地时的最小形状**：一个与 `api.ts` 同签名的传输实现，由 `api.ts` 在启动时按 `isTauri` 选择；
-  业务模块看到的仍然是 `api.ts` 导出的函数。**不要让页面或 hook 感知传输方式。**
-- **注意 `isTauri` 的求值时机**：`src/lib/desktop-api.ts:6` 在模块导入期求值，新增传输选择不要依赖
-  「运行时才注入的全局」——要么同样在导入期确定，要么显式传参，二者选一并在实现里写明。
-- **不再新增硬编码端口**：`8010` 目前硬编码在 `src/lib/api.ts:35` 与 `src/lib/desktop-api.ts:7,227,233,239,246`（§4.5）。
-  IPC 阶段应改为由 Tauri 壳注入端口，新代码不得再加第三处。
+后端模型和 Application 入口复用同一合同；前端经 api.ts/Transport。不要让页面判断桌面环境或新增自己的 fetch/invoke。
+desktop-api.ts 的浏览器 /health 探测是既有诊断后备，不能作为复制第二套业务 client 的理由。
+不新增正式 Desktop 业务端口，不改造成由壳注入 HTTP 端口的旧方案。协议帧、大小限制、取消和退出行为继续按冻结 IPC 合同验收。
 
-### 9.3 四个语义的 owner
+### 9.3 语义所有权
 
-| 语义 | 唯一 owner | 规则 |
-| --- | --- | --- |
-| 权限（前端能调哪些能力） | Tauri 壳 | 命令白名单在 `src-tauri/src/lib.rs::invoke_handler`（`:1202`）与 `src-tauri/capabilities/default.json`。新增命令只能加在这两处，不得在前端用字符串拼命令名绕过白名单。 |
-| 进程生命周期（启动 / 健康 / 停止 / 端口） | Tauri 壳 | Python 后端不管理父进程，也不感知桌面模式之外的启动方式；后端只暴露 `/health`（§2.3）。 |
-| 错误语义 | 后端定义，前端只映射 | 领域错误码由 `app/api/` 产生，`src/lib/api-errors.ts` 负责 → 文案。**IPC adapter 必须透传同一错误码**，不得引入第二套错误分类；Rust 只搬运，不改写。 |
-| 取消 | 发起方持有 signal，传输层透传 | 现状没有业务取消（§4.5）。新增可取消操作时：hook 持有 `AbortSignal` → Transport 透传 → 后端在连接断开后不得留下半成品（与 §6 的事务规则一致）。**不得用超时冒充取消**，也不得只在前端丢弃结果。 |
+| 语义 | Owner 与边界 |
+| --- | --- |
+| 权限 | Tauri 命令/能力约束与 Python worker/API 校验共同执行各层边界；模型或前端不能授予自身权限 |
+| 生命周期 | Rust 管 Python worker 的启动、ready、停止与退出；Python 不管理父进程 |
+| 错误 | Python/FastAPI 定义业务错误，IPC 透传 status/body，前端映射；协议错误不伪装业务成功 |
+| 取消 | 调用方持有 signal/意图，Transport 透传 IPC cancel；Rust/worker 执行协议取消。领域事务不变量保持不变；不能用超时或仅丢弃结果声称完整业务取消 |

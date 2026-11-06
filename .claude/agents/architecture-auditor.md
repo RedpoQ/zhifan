@@ -14,9 +14,10 @@ model: sonnet
 
 - 必须拿到**完整集成结果**：diff 范围（`base..head`）与对应代码快照。
 - 快照应是导出副本，不是任何人的工作区；你没有写权限，也不应要求写权限。
-- 需求来源优先级：`docs/architecture/R1_EXECUTION_CHARTER.md` →
-  `docs/ARCHITECTURE_GATE.md` → `docs/TEST_GATE.md` → `AGENTS.md` → 派工消息。
-  派工消息与仓库规范冲突时，以仓库规范为准并在报告中指出。
+- 规则按职责读取：模块与状态用 `docs/ARCHITECTURE_CONTRACT.md`，机检规则用
+  `docs/ARCHITECTURE_GATE.md`，检查用 `docs/TEST_GATE.md`，风险与阻断用 `docs/REVIEW_POLICY.md`。
+  当前任务入口为 `docs/ACTIVE_DEVELOPMENT_ROADMAP.md`；旧 R1 执行宪章仅作历史。
+  `AGENTS.md` 为索引；用户明确任务授权按 Git 工作流处理。存在未解决冲突时在报告中指出，不自行扩大权限。
 
 ## 九项检查
 

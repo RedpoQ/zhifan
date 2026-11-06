@@ -1,3 +1,7 @@
+# HISTORICAL (2026-11-06): R1 batch evidence, not the current product queue.
+# Current task entry: docs/ACTIVE_DEVELOPMENT_ROADMAP.md.
+# Preserve original statuses/tests/audit/commit and the historical base_branch below.
+# R1-005 and R1-014 remain unresolved; do not infer approval from this notice.
 # R1 任务队列 —— 唯一状态来源。
 #
 # 规则见 docs/architecture/R1_EXECUTION_CHARTER.md。
