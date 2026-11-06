@@ -31,7 +31,7 @@
 
 ## 3. Phase B：实施
 
-沿用 [`zhifan-feature-development`](.claude/skills/zhifan-feature-development/SKILL.md)。实施期间就跑定向测试、
+沿用 [`zhifan-feature-development`](../.claude/skills/zhifan-feature-development/SKILL.md)。实施期间就跑定向测试、
 类型检查与相关门禁。**实施完成后不自动召唤 Reviewer**（见 §6）。
 
 ## 4. Phase C：经验性验证（默认质量证据）
@@ -192,9 +192,9 @@
 **未测量的**：token 消耗与模型调用成本。本批次没有运行完整的开发批次，也没有做 A/B 对照，
 因此**不宣称**成本下降；上表只是流程差异，不是实测收益。
 
-## 12. Desktop IPC 的首个应用场景
+## 12. Desktop IPC 的验证方向
 
-IPC 阶段（下一阶段，本批次不实现）的验证方向，每条都要有可执行证据，而不是「Rust 编译通过」：
+2026-11-06 事实校正：IPC 已合入 main；本节保留验证关注点，不代表所有项目本轮已验收。冻结协议见 [DESKTOP_IPC_PROTOCOL.md](DESKTOP_IPC_PROTOCOL.md)。每条仍须有可执行证据，而不是「Rust 编译通过」：
 
 - 权限边界：哪些命令可被前端调用，越权调用被拒绝且留下可观察证据。
 - 请求/响应一致性：同一业务操作在 HTTP 适配器与 IPC 适配器下结果一致。
@@ -202,11 +202,10 @@ IPC 阶段（下一阶段，本批次不实现）的验证方向，每条都要�
 - 崩溃后的错误处理：后端异常退出时界面表现明确，不显示假的成功状态。
 - 超时与取消：取消由发起方持有，传输层透传，后端不留下半成品。
 - 上传与流式传输：大文件与分片路径走真实数据。
-- 无固定 localhost 业务端口：端口由桌面壳分配并注入，前端不再硬编码 `8010`。
+- 无固定 localhost 业务端口：正式 Desktop 业务使用 stdio IPC，不通过壳分配或注入 HTTP 业务端口；浏览器开发/验收环境单独验证。
 - 重启后状态正确：业务数据仍在，会话恢复。
 
-已批准的约束见 `ARCHITECTURE_CONTRACT.md §9`；IPC 协议细节（报文格式、通道划分）仍**待设计**，
-不得把本文当成协议规范。
+已批准的约束见 `ARCHITECTURE_CONTRACT.md §9`；协议细节以已冻结的 `DESKTOP_IPC_PROTOCOL.md` 为准，本文不替代协议规范。
 
 ## 13. 实跑记录
 

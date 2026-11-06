@@ -4,6 +4,8 @@ The files in this directory are retained as **historical product-research and mi
 
 They are not the current canonical source of truth.
 
+Start with [the current document index](../README.md). New UX decisions live in [UX_BASELINE.md](../UX_BASELINE.md).
+
 Use:
 
 - [../PRODUCT_CHARTER.md](../PRODUCT_CHARTER.md) for product purpose, users, principles, and boundaries;

@@ -1,5 +1,7 @@
 # 知返 v0.1-alpha 开发计划
 
+> **历史快照（2026-11-06 退出当前执行入口）。** 当前产品与任务见 [PRD](PRD.md)、[路线图](ACTIVE_DEVELOPMENT_ROADMAP.md) 和 [文档索引](README.md)。下文的“当前”“下一步”仅属于原日期，不能用来禁止学习 Agent、恢复旧 alpha 发布或覆盖现行审查规则。原始问题与证据继续保留。
+
 > **文档状态：历史开发计划与早期阶段快照，非当前 canonical 规格。** 本文保留其原有规划历史；其中“当前”能力、输入范围、设置页和页面职责描述不代表当前代码事实，也不构成新的排期。
 >
 > 当前产品定位、范围与页面职责以 [`PRODUCT_CHARTER.md`](PRODUCT_CHARTER.md)、[`PRD.md`](PRD.md) 和 [`CURRENT_PRODUCT_SCOPE.md`](CURRENT_PRODUCT_SCOPE.md) 为准；与这些 canonical 文档冲突时，必须以前者为准。
