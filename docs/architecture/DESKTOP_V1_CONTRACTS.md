@@ -400,3 +400,54 @@ backend/app/services/agent/tools/
 3. 既有测试**除 import 行外不得修改**；测试仍然全部通过是这次重构的验收标准。
 4. 单个模块超过约 250 行或承担两类以上职责时，必须再拆。
 5. 新增依赖不允许。
+
+## 9. 剩余写工具：第二批（goals，2026-11-06 增补，W0）
+
+### 9.1 范围与排除
+
+本批只接 `goal.create`、`plan.propose`、`plan.apply`。
+
+**`review.record_attempt` 不在本批**：它最终要落到 ReviewTask 的形态上，而 R1-005（ReviewTask 双形状）在
+`docs/architecture/R1_BACKLOG.yaml` 中仍为 `BLOCKED`，产品语义未定。工具层不得替产品决定这条语义，
+因此它继续保持「声明但不可用」，直到 R1-005 解冻。
+
+### 9.2 `goal.create`
+
+工具参数与领域参数的三处对不上，按下表映射（这是本节的**决定**，不是建议）：
+
+| 工具参数 | 领域参数 | 说明 |
+| --- | --- | --- |
+| `title`（**改为必填**） | `name` | 领域要求非空名称；工具原来把它写成可选，等于允许创建一个没有名字的目标 |
+| `intent` | `description` | 学习者原话原样存，不改写、不总结 |
+| `targetDate`（可选） | `deadline` | 只接受 `YYYY-MM-DD` |
+| 新增可选 `kind` | `goal_kind` | 枚举 `exam` / `project` / `open_learning`，**默认 `open_learning`**；缺省不得猜成考试或作品 |
+
+- 成功返回 `resource_ids=[goalId]`、`revisions={goalId: 1}`——这里的 1 是目标的 `intent_version.version_no`，
+  创建后本工具不再改动它。
+
+### 9.3 `plan.propose`
+
+- 它写的是**提案**，不是计划本身（领域：`propose_plan` 只落一条 revision，目标内容不变）。
+  因此 `risk=PROPOSE`、`requires_grant=False` 保持现状。
+- 工具参数新增**可选** `title`，缺省取该目标当前的名称；不必要的提问应由模型自己决定，而不是由工具强制。
+- `tasks` 原样传给领域的 `tasks`。
+- 成功返回 `resource_ids=[proposalId]`（即 `plan_revision_*` 的 id），`revisions` 为空——提案不是目标的版本。
+
+### 9.4 `plan.apply`
+
+- 工具参数里的 `expectedRevision` **删除**。领域 `accept_plan` 没有这个约束，保留一个被忽略的字段，
+  会让调用方以为并发冲突会被拦住，而实际不会。
+- `proposalId` → 领域的 `proposal_revision_id`。
+- 重复采纳：领域返回 `already_applied` 并给出它已经变成的那条 revision，工具**原样返回同一条**，
+  不报错、不新建。
+
+### 9.5 通用
+
+- 幂等键仍只有一个来源：`command.idempotency_key`。
+- 不新增错误码；领域码原样上报。
+- 本批不发事件。
+
+### 9.6 所有权
+
+仅由 W2 改 `backend/app/services/agent/tools/goals.py`（必要时 `spec.py` 的共享参数校验）与其测试。
+API、领域服务、前端、迁移均不改。
