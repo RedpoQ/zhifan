@@ -139,7 +139,7 @@ API（W3 client，W1 落库）：
 
 1. 现有 `schema.sql` + `_migrate_existing_database` 幂等结构探测保留；不得重写既有补丁。
 2. 新增 `schema_migrations(version TEXT PRIMARY KEY, applied_at TEXT NOT NULL)`；现有结构在首次运行标记为 `0001_baseline`，不重放历史补丁。
-3. 新迁移放 `backend/app/storage/migrations/`，命名 `NNNN_<snake_name>.py`，由 `database.py` 的注册列表按版本序执行。
+3. 新迁移放 `backend/app/storage/migrations/`，命名 `NNNN_<snake_name>.py`，并在 `backend/app/storage/migrations/__init__.py` 的 `_load_registry()` 里追加导入；`database.py` 只是消费 `migrations.registered()` 按版本序执行，它本身没有注册列表。
 4. 每个新步骤在**单个** `BEGIN IMMEDIATE` 内完成，提交前执行 `PRAGMA foreign_key_check`；失败回滚该步骤并上抛。
 5. 读取路径不迁移、不回填；迁移只在 `init_app_state()` / IPC worker 启动时执行。
 6. 新表 DDL 归 W1 写；领域 repository 文件归对应领域 Work（见 §4），W1 只提供活动/观察/外部记录与共享原语。
