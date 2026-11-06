@@ -18,9 +18,16 @@ Rules from the Desktop V1 contracts and the DSH trial:
 * **stdout carries protocol frames only.** Diagnostics go to ``stderr``; a single
   stray ``print`` would corrupt the stream, so nothing here writes to stdout
   except complete JSON-RPC frames.
-* **A unavailable tool never fakes success.** A write tool that is declared but
-  not implemented answers with ``isError: true`` and the missing dependency, so
-  the model sees a failed call instead of a fabricated save.
+* **A unavailable tool never fakes success.** A tool that is declared but not
+  implemented answers with ``isError: true`` and the missing dependency, so the
+  model sees a failed call instead of a fabricated save.
+* **A write tool is never reachable here.** This transport has no run, no
+  proposal, no confirmation and no idempotency key, so a write over stdio would
+  bypass ``ActionDispatcher``'s order (run active → tool available → idempotency
+  → authorization → revision → execute). Write tools are therefore not listed,
+  and a direct call by name is refused before any handler runs. The rule reads
+  ``ToolSpec.risk`` / ``ToolSpec.requires_grant``, so the next wired write tool
+  is covered without touching this file.
 * **A cancelled call has no result.** The response for a cancelled request is not
   written at all (the client has abandoned it), and shutdown on EOF does not wait
   for in-flight work to finish producing a half-written answer.
@@ -47,6 +54,7 @@ from app.services.agent.tool_catalog import (
     ToolContext,
     ToolNotAllowed,
     ToolResourceNotFound,
+    ToolRisk,
     ToolSpec,
     build_default_catalog,
 )
@@ -82,6 +90,17 @@ def exposed_name(spec_name: str) -> str:
     """Tool name as seen by the MCP client (dots are not portable in names)."""
 
     return spec_name.replace(".", "_")
+
+
+def is_write_tool(spec: ToolSpec) -> bool:
+    """Whether running this tool writes, and therefore needs a dispatcher path.
+
+    The classification comes from the registry (``risk`` / ``requires_grant``),
+    never from a name list, so a newly wired write tool is refused here without
+    any change to this module.
+    """
+
+    return spec.risk is ToolRisk.WRITE or spec.requires_grant
 
 
 @dataclass(slots=True)
@@ -243,6 +262,10 @@ class McpStdioServer:
                 # around a capability this build cannot perform. A direct call
                 # still answers with the explicit reason (see _run_tool).
                 continue
+            if is_write_tool(spec):
+                # Not advertised: a write is only reachable through the action
+                # dispatcher, and this session has no run to dispatch in.
+                continue
             tools.append(
                 {
                     "name": exposed_name(spec.name),
@@ -299,6 +322,27 @@ class McpStdioServer:
                         JSONRPC_INVALID_PARAMS,
                         f"unknown tool {name!r}",
                         data={"knownTools": sorted(self.by_name)},
+                    ),
+                )
+                return
+            if is_write_tool(spec):
+                # Refused *before* the handler: a rejected call must not create
+                # an artifact, an action row, or an event. The frozen tool code
+                # is reused; no new error code is invented here.
+                self._respond(
+                    call,
+                    _result_frame(
+                        call.request_id,
+                        _error_result(
+                            f"{spec.name} is a write tool: writes are executed only "
+                            "through the action dispatcher (propose → confirm), "
+                            "not over MCP stdio",
+                            data={
+                                "reason": "tool_not_allowed",
+                                "tool": spec.name,
+                                "code": ToolNotAllowed.code,
+                            },
+                        ),
                     ),
                 )
                 return
@@ -483,5 +527,6 @@ __all__ = [
     "McpStdioServer",
     "SUPPORTED_PROTOCOL_VERSIONS",
     "exposed_name",
+    "is_write_tool",
     "main",
 ]
