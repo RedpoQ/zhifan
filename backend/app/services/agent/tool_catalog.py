@@ -7,25 +7,35 @@ Rules encoded here:
   so the model-facing tool list cannot drift from the executable one;
 * handlers only call public Application services (no SQL, no file paths, no
   private helpers). A write handler is wired only after its domain service
-  landed: ``artifact.create`` is the one wired write (contracts §6.4) and it
-  calls ``artifact_service``, while the rest are registered as unavailable and
-  refuse with an explicit error instead of pretending to save;
+  landed (contracts §6.4, §7): ``artifact.create`` calls ``artifact_service``,
+  ``note.create`` / ``note.patch`` call ``note_service`` and
+  ``activity.record_external`` calls ``activity_service``. Every other write
+  tool is registered as unavailable and refuses with an explicit error instead
+  of pretending to save; ``note.link`` is deliberately still one of them (§7.4);
 * an unavailable tool stays visible with a stated reason, which is what lets the
   UI say "笔记功能尚未就绪" rather than "已完成";
 * a write that commits also declares the event it announces (contracts §6.5).
   The declaration lives next to the handler so the event name and its payload
-  have one owner; the dispatcher is the only writer of events.
+  have one owner; the dispatcher is the only writer of events. This batch
+  announces nothing (contracts §7.1 rule 4): ``tool_result`` already tells the
+  UI what happened, so those tools carry ``on_commit=None``.
 """
 
 from __future__ import annotations
 
 import json
+import re
 from dataclasses import dataclass, field
 from enum import StrEnum
 from pathlib import Path
 from typing import Callable, Mapping, Sequence
 
-from app.services import artifact_service, document_query_service
+from app.services import (
+    activity_service,
+    artifact_service,
+    document_query_service,
+    note_service,
+)
 from app.services.agent.run_service import AgentError
 from app.services.agent.runtime_adapter import EventType
 
@@ -69,6 +79,11 @@ class ToolContext:
     #: write tool stamps it on the row it creates. ``None`` is the honest value
     #: outside a run (the MCP stdio path has no run), so it has to be optional.
     run_id: str | None = None
+    #: The dispatch's ``command.idempotency_key``, which is the *only* source of
+    #: a write's dedupe key (contracts §7.1 rule 2). The handler passes this same
+    #: value to its domain service instead of minting a second key; ``None``
+    #: outside a dispatch, where no write can happen anyway.
+    idempotency_key: str | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -138,6 +153,22 @@ class ToolSpec:
 def _require(arguments: Mapping[str, object], key: str) -> str:
     value = arguments.get(key)
     if not isinstance(value, str) or not value.strip():
+        raise ToolNotAllowed(
+            f"argument '{key}' is required",
+            detail={"reason": "invalid_arguments", "argument": key},
+        )
+    return value
+
+
+def _string_argument(arguments: Mapping[str, object], key: str) -> str:
+    """A required string argument whose emptiness the domain decides.
+
+    ``note.create`` refuses a blank title but accepts an empty body, and that
+    split belongs to the note service (contracts §7.1 rule 6): repeating it here
+    would fork the rule.
+    """
+    value = arguments.get(key)
+    if not isinstance(value, str):
         raise ToolNotAllowed(
             f"argument '{key}' is required",
             detail={"reason": "invalid_arguments", "argument": key},
@@ -366,13 +397,189 @@ class _WriteImplementation:
     on_commit: CommittedEventBuilder | None = None
 
 
+# ---------------------------------------------------------------------------
+# Notes and external activity (contracts §7)
+# ---------------------------------------------------------------------------
+
+#: The only keys ``note.patch`` may carry (contracts §7.3). A free-form patch
+#: object would let the caller address fields the note service does not own
+#: (revision, dedupe key, deletion), so the accepted set is stated once here and
+#: any other key is refused by name instead of being dropped.
+NOTE_PATCH_KEYS: tuple[str, ...] = ("title", "body")
+
+#: ``occurredAt`` is a calendar day, not an instant (contracts §7.5). Only the
+#: shape is checked here; whether that day exists is the domain's job.
+_CALENDAR_DAY = re.compile(r"[0-9]{4}-[0-9]{2}-[0-9]{2}")
+
+
+def _idempotency_key(context: ToolContext, tool: str) -> str:
+    """The dispatch's own key, never a second one (contracts §7.1 rule 2).
+
+    A write reached through ``ActionDispatcher`` always has a key. Without one
+    here the write would either create a duplicate on retry or need a locally
+    minted key, and both are worse than refusing: the capability is simply not
+    reachable on this path.
+    """
+    key = context.idempotency_key
+    if not key:
+        raise ToolNotAllowed(
+            f"{tool} needs the dispatch idempotency key",
+            detail={"reason": "dependency_not_ready", "tool": tool},
+        )
+    return key
+
+
+def _note_result(write: Mapping[str, object]) -> ToolResult:
+    """Report the note the service read back, not the arguments (contracts §7.1 rule 3)."""
+    note = write.get("note")
+    if not isinstance(note, Mapping) or not note.get("id"):
+        # Unreachable through the two handlers below; refusing loudly beats
+        # reporting a write without the id the client has to open.
+        raise RuntimeError("note write returned no stored note")
+    note_id = str(note["id"])
+    return ToolResult(
+        payload={"note": dict(note), "status": str(write.get("status", ""))},
+        resource_ids=(note_id,),
+        revisions={note_id: int(note["revision"])},
+    )
+
+
+def _reject_goal_ids(arguments: Mapping[str, object]) -> None:
+    """Refuse a non-empty ``goalIds`` instead of silently dropping it (§7.2).
+
+    ``create_note`` has no goal-link parameter, and goal links are a separate
+    relation (contracts §1.3 in the note module). Creating the note anyway would
+    let the caller believe the link exists.
+    """
+    goal_ids = arguments.get("goalIds")
+    if goal_ids is None:
+        return
+    if not isinstance(goal_ids, list):
+        raise ToolNotAllowed(
+            "argument 'goalIds' must be an array",
+            detail={"reason": "invalid_arguments", "argument": "goalIds"},
+        )
+    if goal_ids:
+        raise ToolNotAllowed(
+            "note.create cannot link goals: create the note, then link it explicitly",
+            detail={"reason": "invalid_arguments", "argument": "goalIds"},
+        )
+
+
+def _note_create(context: ToolContext, arguments: Mapping[str, object]) -> ToolResult:
+    """Create one note at revision 1 (contracts §7.2).
+
+    ``body`` is the model's Markdown and maps to the domain's ``body_markdown``;
+    the note id is assigned by the service, so nothing here invents one.
+    """
+    title = _require(arguments, "title")
+    body = _string_argument(arguments, "body")
+    _reject_goal_ids(arguments)
+    write = note_service.create_note(
+        db_path=context.db_path,
+        title=title,
+        body_markdown=body,
+        idempotency_key=_idempotency_key(context, "note.create"),
+    )
+    return _note_result(write)
+
+
+def _note_patch(context: ToolContext, arguments: Mapping[str, object]) -> ToolResult:
+    """Append one note revision (contracts §7.3).
+
+    ``patch`` is a whitelist, not a free-form object: only ``title`` / ``body``
+    are accepted, because everything else about a note is owned by another
+    write path. A revision conflict is the domain's ``REVISION_CONFLICT`` and is
+    propagated untouched — this layer neither rewrites nor swallows it.
+    """
+    note_id = _require(arguments, "noteId")
+    expected = arguments.get("expectedRevision")
+    if isinstance(expected, bool) or not isinstance(expected, int) or expected < 1:
+        raise ToolNotAllowed(
+            "argument 'expectedRevision' must be a positive integer",
+            detail={"reason": "invalid_arguments", "argument": "expectedRevision"},
+        )
+    patch = arguments.get("patch")
+    if not isinstance(patch, Mapping):
+        raise ToolNotAllowed(
+            "argument 'patch' must be an object",
+            detail={"reason": "invalid_arguments", "argument": "patch"},
+        )
+    unknown = sorted(str(key) for key in patch if key not in NOTE_PATCH_KEYS)
+    if unknown:
+        raise ToolNotAllowed(
+            "argument 'patch' has unsupported key(s): " + ", ".join(unknown),
+            detail={"reason": "invalid_arguments", "argument": "patch", "keys": unknown},
+        )
+    title = patch.get("title")
+    body = patch.get("body")
+    for key, value in (("title", title), ("body", body)):
+        if value is not None and not isinstance(value, str):
+            raise ToolNotAllowed(
+                f"argument 'patch.{key}' must be a string",
+                detail={"reason": "invalid_arguments", "argument": f"patch.{key}"},
+            )
+    write = note_service.update_note(
+        note_id,
+        expected_revision=expected,
+        idempotency_key=_idempotency_key(context, "note.patch"),
+        db_path=context.db_path,
+        title=title if isinstance(title, str) else None,
+        body_markdown=body if isinstance(body, str) else None,
+    )
+    return _note_result(write)
+
+
+def _activity_record_external(
+    context: ToolContext, arguments: Mapping[str, object]
+) -> ToolResult:
+    """Store one user-reported external learning record (contracts §7.5).
+
+    The learner's words go into ``raw_text`` unchanged, the parsed number goes
+    into ``parsed`` and the calendar day into ``occurred_on``. Whether the record
+    is verified is the domain's answer (``user_report`` / ``not_verified``); this
+    layer claims nothing beyond what it stored.
+    """
+    verbatim = _require(arguments, "verbatim")
+    occurred_at = _require(arguments, "occurredAt")
+    if not _CALENDAR_DAY.fullmatch(occurred_at):
+        raise ToolNotAllowed(
+            "argument 'occurredAt' must be a calendar day (YYYY-MM-DD)",
+            detail={"reason": "invalid_arguments", "argument": "occurredAt"},
+        )
+    duration = _optional_int(arguments, "durationMinutes")
+    parsed: dict[str, object] = {} if duration is None else {"durationMinutes": duration}
+    write = activity_service.record_external_learning(
+        raw_text=verbatim,
+        dedupe_key=_idempotency_key(context, "activity.record_external"),
+        db_path=context.db_path,
+        parsed=parsed,
+        occurred_on=occurred_at,
+    )
+    activity = write.activity
+    record = write.record
+    activity_id = str(activity["id"])
+    record_id = str(record["id"])
+    return ToolResult(
+        payload={"status": write.status, "activity": activity, "record": record},
+        resource_ids=(activity_id, record_id),
+        # An activity carries no revision counter: the record is identified by
+        # its id and dedupe key, so there is no number to report. Reporting one
+        # would be a fabricated revision (§7.1 rule 3).
+        revisions={},
+    )
+
+
 #: A write tool listed here is executable; anything absent from it stays a
 #: declaration that refuses with its dependency. The schema of every write tool
 #: is still owned by ``_WRITE_TOOLS`` below — this table adds no second copy.
 _WRITE_IMPLEMENTATIONS: Mapping[str, _WriteImplementation] = {
+    "activity.record_external": _WriteImplementation(handler=_activity_record_external),
     "artifact.create": _WriteImplementation(
         handler=_artifact_create, on_commit=_artifact_ready
     ),
+    "note.create": _WriteImplementation(handler=_note_create),
+    "note.patch": _WriteImplementation(handler=_note_patch),
 }
 
 
@@ -741,6 +948,7 @@ __all__ = [
     "ARTIFACT_SCHEMA_VERSION",
     "CommittedEvent",
     "CommittedEventBuilder",
+    "NOTE_PATCH_KEYS",
     "ToolCatalog",
     "ToolResourceNotFound",
     "ToolContext",

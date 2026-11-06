@@ -69,6 +69,10 @@ def test_read_tools_are_available_and_listed_with_schemas() -> None:
         # W2 wired the first write tool; its declaration is covered by
         # tests/test_agent_artifact_tool.py.
         "artifact.create",
+        # Contracts §7 batch; covered by tests/test_agent_note_activity_tools.py.
+        "note.create",
+        "note.patch",
+        "activity.record_external",
     }
     schemas = catalog.mcp_tool_schemas()
     assert {entry["name"] for entry in schemas} == {
@@ -82,11 +86,11 @@ def test_write_tools_are_declared_but_unavailable_with_their_dependency() -> Non
     catalog = build_default_catalog()
 
     for name, dependency in (
-        ("note.create", "W4-01"),
-        ("note.patch", "W4-01"),
+        # §7.4: links are derived from the body by one writer, so this stays a
+        # declaration even though the note tools around it are wired.
+        ("note.link", "W4-04"),
         ("goal.create", "W5-01"),
         ("plan.apply", "W5-03"),
-        ("activity.record_external", "W1-02"),
         ("review.record_attempt", "W6-02"),
     ):
         spec = catalog.get(name)
@@ -101,16 +105,19 @@ def test_write_tools_are_declared_but_unavailable_with_their_dependency() -> Non
 
 def test_calling_an_unavailable_write_tool_refuses_instead_of_faking_success() -> None:
     catalog = build_default_catalog()
-    spec = catalog.get("note.create")
+    spec = catalog.get("note.link")
     assert spec is not None and spec.handler is not None
 
     with pytest.raises(ToolNotAllowed) as excinfo:
-        spec.handler(ToolContext(db_path="unused"), {"title": "t", "body": "b"})
+        spec.handler(
+            ToolContext(db_path="unused"),
+            {"fromNoteId": "note-a", "toNoteId": "note-b"},
+        )
 
     assert excinfo.value.detail["reason"] == "dependency_not_ready"
-    assert excinfo.value.detail["dependsOn"] == "W4-01"
+    assert excinfo.value.detail["dependsOn"] == "W4-04"
     with pytest.raises(ToolNotAllowed):
-        catalog.require("note.create")
+        catalog.require("note.link")
 
 
 def test_document_list_tool_reads_real_rows(db_path: Path) -> None:

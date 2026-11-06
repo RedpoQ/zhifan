@@ -242,12 +242,16 @@ def test_proposing_an_unavailable_write_tool_is_refused() -> None:
     with pytest.raises(ToolNotAllowed) as excinfo:
         services.dispatcher.propose(
             run_id=record.id,
-            tool_name="note.create",
+            # ``note.link`` stays unavailable on purpose (contracts §7.4): links
+            # are derived from the note body by one writer, not registered here.
+            tool_name="note.link",
             command=WriteCommand(
-                command_id="c1", idempotency_key="k1", payload={"title": "t"}
+                command_id="c1",
+                idempotency_key="k1",
+                payload={"fromNoteId": "note-a", "toNoteId": "note-b"},
             ),
         )
-    assert excinfo.value.detail["dependsOn"] == "W4-01"
+    assert excinfo.value.detail["dependsOn"] == "W4-04"
 
 
 def test_tools_endpoint_reports_availability_honestly() -> None:
@@ -259,8 +263,9 @@ def test_tools_endpoint_reports_availability_honestly() -> None:
     assert response.status_code == 200
     tools = {tool["name"]: tool for tool in response.json()["tools"]}
     assert tools["document.list"]["available"] is True
-    assert tools["note.create"]["available"] is False
-    assert tools["note.create"]["dependsOn"] == "W4-01"
+    assert tools["note.create"]["available"] is True
+    assert tools["note.link"]["available"] is False
+    assert tools["note.link"]["dependsOn"] == "W4-04"
 
 
 def test_usage_is_unknown_when_the_provider_reported_nothing() -> None:
@@ -330,10 +335,12 @@ def test_dispatch_endpoint_refuses_without_confirmation() -> None:
         "/api/agent/actions/dispatch",
         json={
             "runId": record.id,
-            "toolName": "note.create",
+            # ``note.link`` stays unavailable on purpose (contracts §7.4), so it
+            # is the write tool that still proves this refusal path.
+            "toolName": "note.link",
             "commandId": "c1",
             "idempotencyKey": "k1",
-            "payload": {"title": "t", "body": "b"},
+            "payload": {"fromNoteId": "note-a", "toNoteId": "note-b"},
         },
     )
 

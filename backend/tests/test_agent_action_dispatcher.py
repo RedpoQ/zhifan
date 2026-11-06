@@ -172,13 +172,15 @@ def test_unavailable_write_tool_refuses_instead_of_pretending() -> None:
     command = harness.command()
 
     with pytest.raises(ToolNotAllowed) as excinfo:
+        # ``note.link`` is the write tool this batch deliberately leaves off
+        # (contracts §7.4: the body is the only writer of links).
         harness.dispatcher.dispatch(
-            run_id=harness.run_id, tool_name="note.create", command=command
+            run_id=harness.run_id, tool_name="note.link", command=command
         )
 
     assert excinfo.value.code == "MODEL_CAPABILITY_UNSUPPORTED"
     assert excinfo.value.detail["reason"] == "dependency_not_ready"
-    assert excinfo.value.detail["dependsOn"] == "W4-01"
+    assert excinfo.value.detail["dependsOn"] == "W4-04"
 
 
 def test_unknown_tool_is_refused() -> None:
