@@ -226,7 +226,7 @@ GET /api/artifacts/{artifactId}
   "schemaVersion": 1,
   "catalogVersion": 1,
   "raw": "…模型原文…",
-  "document": { "root": { } },
+  "document": { "…": "模型给的组件树；形状由 validateOpenUIDocument 决定，后端原样存储与返回" },
   "sources": [],
   "ephemeral": false,
   "revision": 1,
@@ -240,6 +240,7 @@ GET /api/artifacts/{artifactId}
 - 响应必须能被前端 `decodeOpenUIArtifact` 直接解码：`artifactId` / `revision` 存在且合法，
   `schemaVersion` 与 `catalogVersion` 由创建时写入，不能在后端悄悄改写。
 - 只读接口：GET 不打开可写连接（§6 读取路径不写库）。
+- 后端**不定义、不解构、不改写** `document` 的内部结构：它的合法性、白名单与降级由前端 `validateOpenUIDocument` / `decodeOpenUIArtifact` 负责。后端只保证字段原样往返。
 
 ### 6.3 Application 服务（W3 写）
 
