@@ -43,17 +43,19 @@ def _get_schema_path() -> Path:
     return Path(__file__).resolve().with_name("schema.sql")
 
 
-#: How long a connection waits for a competing writer before failing. Set once
-#: per connection, in the two factories below; repositories must not re-issue it
-#: (§3.10 of `docs/architecture/DESKTOP_V1_CONTRACTS.md`).
-BUSY_TIMEOUT_MS = 5000
+#: How long a connection waits for a competing writer before failing. Passed as
+#: ``sqlite3.connect``'s ``timeout`` argument, in the two factories below and
+#: nowhere else: repositories must not re-issue it (§3.10 of
+#: `docs/architecture/DESKTOP_V1_CONTRACTS.md`). It is deliberately not a PRAGMA:
+#: the read path is guarded by a test that authorises only
+#: SELECT/READ/FUNCTION/TRANSACTION, so a statement there is refused outright.
+BUSY_TIMEOUT_SECONDS = 5.0
 
 
 def get_connection(db_path: Path | None = None) -> sqlite3.Connection:
     target_path = Path(db_path) if db_path is not None else get_default_database_path()
-    connection = sqlite3.connect(target_path)
+    connection = sqlite3.connect(target_path, timeout=BUSY_TIMEOUT_SECONDS)
     connection.row_factory = sqlite3.Row
-    connection.execute(f"PRAGMA busy_timeout = {BUSY_TIMEOUT_MS};")
     connection.execute("PRAGMA foreign_keys = ON;")
     return connection
 
@@ -62,16 +64,19 @@ def get_readonly_connection(db_path: Path | str | None = None) -> sqlite3.Connec
     """Open read-only: reads must never create or migrate the database.
 
     A missing file is an error (``sqlite3.OperationalError``) instead of an
-    implicitly created empty database. ``busy_timeout`` is a connection setting
-    rather than a database write, so it is safe on a ``mode=ro`` connection and
-    keeps reads from failing immediately while another connection holds the
-    write lock; no other PRAGMA is issued here, because a ``mode=ro`` connection
-    rejects the ones that write.
+    implicitly created empty database. The busy timeout is a property of the
+    connection, so it arrives through the ``timeout`` argument and this function
+    issues no statement at all: a ``mode=ro`` connection must not even try the
+    PRAGMAs a writable connection is allowed, and the read path is checked by an
+    authorizer that denies everything except reads.
     """
     target_path = Path(db_path) if db_path is not None else get_default_database_path()
-    connection = sqlite3.connect(target_path.resolve().as_uri() + "?mode=ro", uri=True)
+    connection = sqlite3.connect(
+        target_path.resolve().as_uri() + "?mode=ro",
+        uri=True,
+        timeout=BUSY_TIMEOUT_SECONDS,
+    )
     connection.row_factory = sqlite3.Row
-    connection.execute(f"PRAGMA busy_timeout = {BUSY_TIMEOUT_MS};")
     return connection
 
 

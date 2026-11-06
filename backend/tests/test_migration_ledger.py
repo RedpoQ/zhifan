@@ -7,7 +7,8 @@ Contract: `docs/architecture/DESKTOP_V1_CONTRACTS.md` §3.8–§3.11.
   exactly once, and only while the value is NULL;
 * a recorded step that no longer matches its source, or a recorded version this
   build does not know, refuses startup instead of repairing anything;
-* ``busy_timeout`` is set in the two connection factories and adds no write.
+* the busy timeout arrives as the ``sqlite3.connect`` timeout argument, so the
+  read path issues no statement of its own and adds no write.
 
 These tests own the ledger itself. They are not a second copy of
 ``test_migrations_versioned.py`` (ordering/atomicity) or of the per-step
@@ -312,11 +313,11 @@ def test_a_step_without_a_readable_source_file_fails_closed(
 
 
 # ---------------------------------------------------------------------------
-# busy_timeout
+# Busy timeout
 # ---------------------------------------------------------------------------
 
 
-def test_the_contracted_busy_timeout_value_is_five_seconds(db_path: Path) -> None:
+def test_the_contracted_busy_timeout_is_five_seconds_on_both_connections(db_path: Path) -> None:
     database.init_database(db_path)
 
     with closing(database.get_connection(db_path)) as writable:
@@ -325,26 +326,63 @@ def test_the_contracted_busy_timeout_value_is_five_seconds(db_path: Path) -> Non
         assert readable.execute("PRAGMA busy_timeout;").fetchone()[0] == 5000
 
 
-def test_both_connections_issue_the_pragma_instead_of_inheriting_a_default(
+def test_the_busy_timeout_is_a_connect_argument_not_an_inherited_default(
     db_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """sqlite3.connect(timeout=5.0) already yields 5000; this proves the pragma."""
+    """``sqlite3.connect(timeout=5.0)`` is already the default; this proves ours."""
     database.init_database(db_path)
-    monkeypatch.setattr(database, "BUSY_TIMEOUT_MS", 1234)
+    monkeypatch.setattr(database, "BUSY_TIMEOUT_SECONDS", 2.5)
 
     with closing(database.get_connection(db_path)) as writable:
-        assert writable.execute("PRAGMA busy_timeout;").fetchone()[0] == 1234
+        assert writable.execute("PRAGMA busy_timeout;").fetchone()[0] == 2500
     with closing(database.get_readonly_connection(db_path)) as readable:
-        assert readable.execute("PRAGMA busy_timeout;").fetchone()[0] == 1234
+        assert readable.execute("PRAGMA busy_timeout;").fetchone()[0] == 2500
 
 
-def test_the_read_only_connection_pragmas_write_nothing(db_path: Path) -> None:
+def test_the_read_only_connection_issues_no_statement_of_its_own(
+    db_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The read path is guarded by an authorizer that only allows reads.
+
+    This is the shape ``tests/test_learning_loop_projection.py`` uses: opening the
+    read-only connection must survive it, which means the factory sends no PRAGMA
+    - not even the harmless-looking ``busy_timeout``.
+    """
+    database.init_database(db_path)
+    open_connection = sqlite3.connect
+    statements: list[str] = []
+
+    def guarded_connect(*args: object, **kwargs: object) -> sqlite3.Connection:
+        conn = open_connection(*args, **kwargs)  # type: ignore[arg-type]
+        allowed = {
+            sqlite3.SQLITE_SELECT,
+            sqlite3.SQLITE_READ,
+            sqlite3.SQLITE_FUNCTION,
+            sqlite3.SQLITE_TRANSACTION,
+        }
+        conn.set_authorizer(
+            lambda action, *_: sqlite3.SQLITE_OK if action in allowed else sqlite3.SQLITE_DENY
+        )
+        conn.set_trace_callback(statements.append)
+        return conn
+
+    with monkeypatch.context() as patch:
+        patch.setattr(sqlite3, "connect", guarded_connect)
+        with closing(database.get_readonly_connection(db_path)) as conn:
+            count = conn.execute("SELECT COUNT(*) FROM schema_migrations").fetchone()[0]
+
+    assert count == len(migrations.baseline_and_steps())
+    assert statements, "the probe query must be traced, or this test proves nothing"
+    assert [statement for statement in statements if "PRAGMA" in statement.upper()] == []
+    assert all(statement.lstrip().startswith(("SELECT", "BEGIN")) for statement in statements)
+
+
+def test_the_read_only_connection_writes_nothing(db_path: Path) -> None:
     database.init_database(db_path)
     before_bytes = db_path.read_bytes()
     before_stat = db_path.stat()
 
     with closing(database.get_readonly_connection(db_path)) as conn:
-        assert conn.execute("PRAGMA busy_timeout;").fetchone()[0] == 5000
         assert conn.execute("SELECT COUNT(*) FROM schema_migrations").fetchone()[0] == len(
             migrations.baseline_and_steps()
         )
