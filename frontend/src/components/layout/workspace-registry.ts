@@ -8,21 +8,24 @@
 
 import { createWorkspaceContentRegistry, type ViewRegistry } from '@/components/workspace-host/registry'
 import type { OpenUIHostOptions } from '@/components/workspace-host/openui'
+import { getArtifact } from '@/lib/clients/artifacts'
 
 /**
- * TODO(W2/W1): 还没有 artifact 读取接口（后端只有 `artifact_ready` 事件与
- * `review_sessions` 的 artifact 引用，没有内容接口）。这里必须明确失败，
- * 不能返回示例 artifact 冒充真实内容——`OpenUIView` 会把错误显示为可读的失败态。
+ * 交互内容的真实来源：`GET /api/artifacts/{artifactId}`（契约 §6.2）。
+ *
+ * 这里只把后端响应原样交给 `OpenUIView`——解码、白名单与降级都在
+ * `decodeOpenUIArtifact` 里，注册表不重复判定。读取失败（例如 404
+ * `RESOURCE_NOT_FOUND`）照原样抛出，`OpenUIView` 会显示可读的失败态，
+ * 不返回示例 artifact 冒充真实内容。
  */
-const resolveArtifact: OpenUIHostOptions['resolveArtifact'] = async (artifactId) => {
-  throw new Error(`交互内容接口尚未接入，暂时无法打开 ${artifactId}。`)
-}
+export const resolveArtifact: OpenUIHostOptions['resolveArtifact'] = async (artifactId) =>
+  getArtifact(artifactId)
 
 /**
- * TODO(W2/W1): OpenUI 提交需要走领域服务写 Attempt；对应 client 尚未提供，
- * 因此这里明确拒绝，避免把本地交互状态当成已保存的作答。
+ * Attempt 提交不在本切片：`onSubmit` 仍然明确拒绝，避免把本地交互状态当成已保存
+ * 的作答。写 Attempt 的领域服务与 client 就绪后再改成真实调用。
  */
-const onSubmit: OpenUIHostOptions['onSubmit'] = async () => {
+export const onSubmit: OpenUIHostOptions['onSubmit'] = async () => {
   throw new Error('交互内容提交接口尚未接入，本次作答没有保存。')
 }
 
