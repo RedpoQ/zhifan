@@ -77,6 +77,7 @@ def _load_registry() -> tuple[Migration, ...]:
     from .m0009_review_feedback import MIGRATION as review_feedback
     from .m0010_note_links import MIGRATION as note_links
     from .m0011_backups import MIGRATION as backups
+    from .m0012_artifacts import MIGRATION as artifacts
 
     return (
         activity_observation,
@@ -89,6 +90,7 @@ def _load_registry() -> tuple[Migration, ...]:
         review_feedback,
         note_links,
         backups,
+        artifacts,
     )
 
 
