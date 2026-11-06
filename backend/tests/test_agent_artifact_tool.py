@@ -332,8 +332,10 @@ def test_the_model_facing_declaration_is_honest() -> None:
     assert schema["properties"]["kind"]["default"] == "openui"
     assert schema["properties"]["ephemeral"]["default"] is False
 
-    # The other write tools are unchanged: still declared, still refusing.
-    for name in ("note.create", "note.patch", "goal.create", "plan.apply"):
+    # The write tools this slice did not wire are unchanged: still declared,
+    # still refusing. ``note.create`` / ``note.patch`` /
+    # ``activity.record_external`` moved out of this list with contracts §7.
+    for name in ("note.link", "goal.create", "plan.apply"):
         other = catalog.get(name)
         assert other is not None
         assert other.available is False

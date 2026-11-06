@@ -291,12 +291,14 @@ class ActionDispatcher:
                 detail={"reason": "tool_not_allowed", "tool": tool_name},
             )
         # The handler gets a context that knows which run it is writing for
-        # (contracts §6.4: the artifact row carries its ``run_id``). Only the run
-        # id differs, so every other tool sees exactly the context it saw before.
-        context = (
-            self._context
-            if self._context.run_id == run_id
-            else replace(self._context, run_id=run_id)
+        # (contracts §6.4: the artifact row carries its ``run_id``) and which
+        # dispatch it belongs to (contracts §7.1 rule 2: a domain service's
+        # dedupe key is always this command's key, never one minted downstream).
+        # Every other field is the one the composition handed over.
+        context = replace(
+            self._context,
+            run_id=run_id,
+            idempotency_key=command.idempotency_key,
         )
         result: ToolResult = handler(context, command.payload)
         if confirmed_id is not None:
