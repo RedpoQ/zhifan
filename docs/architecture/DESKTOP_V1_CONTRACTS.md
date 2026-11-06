@@ -172,3 +172,123 @@ API（W3 client，W1 落库）：
 | `deepseek-harness-sdk==0.2.1rc2`（含 `runtime-bin`） | Agent runtime | 2026-11-05 用户授权**隔离试验**；装在 worktree 内独立 venv，不进入仓库依赖与 lockfile，打包决策待实测 |
 
 任何安装都必须由 W0 一次性提交精确版本、用途、替代方案与打包影响。
+
+## 6. 教学 artifact（2026-11-06 增补，W0）
+
+`artifact.create` 工具、`artifact_ready` 事件和前端 OpenUI 渲染器都已经存在，缺的只是
+存储与读取。本节只补这一段，不改 §1 的 `ContentRef`：`lesson` / `openui` 两个成员保持原样。
+
+### 6.1 表结构（迁移 `0012_artifacts`，W1 写）
+
+```sql
+CREATE TABLE artifacts (
+    id              TEXT PRIMARY KEY,
+    kind            TEXT NOT NULL CHECK (kind IN ('openui','lesson')),
+    title           TEXT NOT NULL,
+    renderer_kind   TEXT NOT NULL,
+    schema_version  INTEGER NOT NULL,
+    catalog_version INTEGER NOT NULL,
+    raw             TEXT NOT NULL,
+    document_json   TEXT NOT NULL,
+    sources_json    TEXT NOT NULL DEFAULT '[]',
+    ephemeral       INTEGER NOT NULL DEFAULT 0 CHECK (ephemeral IN (0,1)),
+    revision        INTEGER NOT NULL DEFAULT 1 CHECK (revision >= 1),
+    run_id          TEXT,
+    created_at      TEXT NOT NULL,
+    updated_at      TEXT NOT NULL
+);
+CREATE INDEX idx_artifacts_run_id ON artifacts(run_id);
+```
+
+规则：
+
+- `id` 是领域稳定 ID，形如 `art_<32 hex>`；禁止文件路径、URL 或 paneId。
+- `document_json` 存组件树原样（不在这里做白名单校验），`raw` 存模型原文；校验与降级由前端
+  `decodeOpenUIArtifact` 负责，后端不伪装成「已验证」。
+- `revision` 从 1 开始。本切片**不提供 `update_artifact`**：一次创建写一次，之后只读。
+- `ephemeral=1` 是计划 §6.4 的临时教学标记，本切片只存标记，不实现清理策略。
+- 只有 SQLite 单库写入，不涉及 §6 的跨资源（库 + 文件）顺序规则。
+
+### 6.2 HTTP（W3 写，W0 注册路由）
+
+```
+GET /api/artifacts/{artifactId}
+```
+
+- 200：`ArtifactView`（camelCase）：
+
+```json
+{
+  "artifactId": "art_…",
+  "kind": "openui",
+  "title": "教我二分查找",
+  "rendererKind": "openui",
+  "schemaVersion": 1,
+  "catalogVersion": 1,
+  "raw": "…模型原文…",
+  "document": { "root": { } },
+  "sources": [],
+  "ephemeral": false,
+  "revision": 1,
+  "runId": "run_…",
+  "createdAt": "2026-11-06T01:00:00+00:00",
+  "updatedAt": "2026-11-06T01:00:00+00:00"
+}
+```
+
+- 404：`RESOURCE_NOT_FOUND`。
+- 响应必须能被前端 `decodeOpenUIArtifact` 直接解码：`artifactId` / `revision` 存在且合法，
+  `schemaVersion` 与 `catalogVersion` 由创建时写入，不能在后端悄悄改写。
+- 只读接口：GET 不打开可写连接（§6 读取路径不写库）。
+
+### 6.3 Application 服务（W3 写）
+
+`backend/app/services/artifact_service.py`
+
+- `create_artifact(*, kind, title, document, raw, sources, catalog_version, schema_version, run_id=None, ephemeral=False) -> ArtifactView`
+- `get_artifact(artifact_id) -> ArtifactView`，缺失抛 `RESOURCE_NOT_FOUND`。
+
+两者都只经 `artifact_repository.py` 访问 SQLite（API 层不写 SQL、不自持事务）。
+
+### 6.4 工具（W2 写）
+
+`artifact.create` 从「声明但不可用」改为真实处理，`input_schema` 不变：
+
+```json
+{ "title": "string", "blocks": "array<object>", "kind": "openui|lesson（可选，默认 openui）",
+  "sources": "ContentRef[]（可选）", "ephemeral": "boolean（可选）" }
+```
+
+- 仍走 `ActionDispatcher` 的既有顺序：run 活跃 → 工具可用 → 幂等键 → 授权 → revision → 执行。
+- 成功返回真实 `resourceIds=[artifactId]` 与 `revisions={artifactId: 1}`，不得返回「已完成」而没有 id。
+- `raw` 由 `JSON.stringify(blocks)` 生成；本切片没有独立原文通道，不得声称保存了模型原文之外的校验结果。
+- 失败沿用既有领域码，不新增错误码。
+
+### 6.5 事件（W2 写）
+
+`artifact_ready` 的 payload 固定为：
+
+```json
+{ "artifactId": "art_…", "kind": "openui", "rendererKind": "openui", "title": "…", "revision": 1 }
+```
+
+前端据此打开 `{ kind: 'openui', id: artifactId }` 的标签；打开内容仍然经 §6.2 读取。
+
+### 6.6 前端（W3 写，W0 加 facade 导出）
+
+- `frontend/src/lib/clients/artifacts.ts`：`getArtifact(artifactId): Promise<ArtifactView>`，经 `Transport` 发请求，不自己 fetch。
+- `frontend/src/components/layout/workspace-registry.ts`：`resolveArtifact` 改为调用 `getArtifact`；
+  `onSubmit` 本轮**仍然明确拒绝**（Attempt 提交不在本切片）。
+- `api.ts` 的再导出由 W0 加，W3 不直接改 `api.ts`。
+
+### 6.7 所有权（对 §4 表的增补）
+
+| 范围 | 唯一编辑者 |
+| --- | --- |
+| `backend/app/storage/migrations/0012_artifacts.py` | W1 |
+| `backend/app/storage/artifact_repository.py`、`backend/app/services/artifact_service.py`、`backend/app/api/artifacts.py` | W3 |
+| `backend/app/services/agent/**` 中 `artifact.create` 处理与 `artifact_ready` 事件 | W2 |
+| `frontend/src/lib/clients/artifacts.ts`、`frontend/src/components/layout/workspace-registry.ts` | W3 |
+| `backend/app/api/router.py`、`frontend/src/lib/api.ts` | W0 |
+
+合并顺序：W1（表）→ W3（领域与前端）→ W2（工具，依赖 `artifact_service` 的公开函数）。W2 可先按本节接口并行开发，合并前以 W3 的实际签名为准。
