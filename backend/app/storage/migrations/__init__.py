@@ -27,12 +27,20 @@ registered version that is missing from the ledger, in version order, so a step
 registered *after* a higher number has shipped still runs on the next start
 (late, not skipped). That is why a Work asks W1 for a number before writing DDL
 instead of picking one locally.
+
+A recorded step is immutable. The ledger row carries ``checksum`` — the sha256 of
+the bytes of the module file that defines the step, see ``Migration.checksum`` —
+and `database._verify_ledger` refuses to start when the code no longer matches
+the row. Editing an applied step (even a comment or a docstring) is therefore a
+breaking change, exactly like rewriting an applied DDL step would be.
 """
 from __future__ import annotations
 
+import hashlib
 import re
 import sys
 from dataclasses import dataclass
+from pathlib import Path
 from typing import Callable, Sequence
 
 import sqlite3
@@ -54,6 +62,82 @@ class MigrationFailed(RuntimeError):
 
 
 @dataclass(frozen=True, slots=True)
+class LedgerMismatch:
+    """One ledger row that this build cannot vouch for."""
+
+    version: str
+    recorded: str | None
+    current: str | None
+    detail: str
+
+
+class LedgerDrift(MigrationFailed):
+    """The ledger and the code disagree; startup is refused.
+
+    The runner refuses instead of repairing: a recorded step that no longer
+    matches its source, or a recorded version this build does not know, means the
+    database was written by different code. Replaying, rewriting the row, or
+    dropping the ledger would hide that. The message names every offending row so
+    the mismatch can be diagnosed without opening the file.
+    """
+
+    def __init__(self, mismatches: Sequence[LedgerMismatch]) -> None:
+        self.mismatches = tuple(mismatches)
+        first = self.mismatches[0]
+        listed = "; ".join(
+            f"{item.version}: {item.detail} "
+            f"(recorded {item.recorded or 'NULL'}, current {item.current or 'not registered'})"
+            for item in self.mismatches
+        )
+        super().__init__(
+            first.version,
+            "migration ledger does not match this build: "
+            f"{listed}; refusing to start",
+        )
+
+
+class MigrationSourceUnavailable(RuntimeError):
+    """A step's source file cannot be read, so its checksum is unknown."""
+
+
+def checksum_of(source: bytes) -> str:
+    """The ledger checksum of a source blob."""
+    return hashlib.sha256(source).hexdigest()
+
+
+def module_source_bytes(module_name: str) -> bytes:
+    """The bytes of the file that defines ``module_name``.
+
+    The checksum has to be stable across processes and machines, so it is taken
+    from the module file itself rather than from ``inspect.getsource``: the AST
+    view normalises line endings and depends on the loader being able to answer
+    (it cannot for modules imported by a frozen/zipimport loader, and its
+    ``OSError`` there is easy to mistake for "no source"). A build that hides
+    the file raises ``MigrationSourceUnavailable`` instead of inventing a value.
+    """
+    module = sys.modules.get(module_name)
+    if module is None:
+        raise MigrationSourceUnavailable(f"migration module {module_name} is not imported")
+    origin = getattr(module, "__file__", None)
+    if origin is None:
+        raise MigrationSourceUnavailable(
+            f"migration module {module_name} has no source file in this build; "
+            "the ledger checksum is the sha256 of the module file bytes"
+        )
+    try:
+        return Path(origin).read_bytes()
+    except OSError as exc:
+        raise MigrationSourceUnavailable(
+            f"cannot read migration source {origin}: {exc}"
+        ) from exc
+
+
+def source_checksum(module_name: str) -> str:
+    """The ledger checksum of the step defined in ``module_name``."""
+    return checksum_of(module_source_bytes(module_name))
+
+
+@dataclass(frozen=True, slots=True)
 class Migration:
     version: str
     name: str
@@ -62,6 +146,16 @@ class Migration:
     def __post_init__(self) -> None:
         if not _VERSION_RE.match(self.version):
             raise ValueError(f"migration version must look like 0002_snake_name: {self.version!r}")
+
+    @property
+    def checksum(self) -> str:
+        """sha256 of the module file bytes that define this step.
+
+        Recomputed on every read and never cached: the ledger check must compare
+        against the code that is on disk *now*, and a cache would keep answering
+        with the value from before a file changed.
+        """
+        return source_checksum(self.apply.__module__)
 
 
 def _load_registry() -> tuple[Migration, ...]:

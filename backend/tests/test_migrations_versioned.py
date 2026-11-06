@@ -162,7 +162,10 @@ def test_step_that_breaks_foreign_keys_is_rolled_back(
         conn.execute("CREATE TABLE step_table (id TEXT PRIMARY KEY)")
 
     damaged = Migration(version="0003_on_damaged_db", name="damaged", apply=_harmless)
-    monkeypatch.setattr(migrations, "registered", lambda: (damaged,))
+    # The registry stays complete: a ledger row that this build no longer knows
+    # is itself a refusal, and this test is about the foreign_key_check rollback.
+    real_registered = migrations.registered
+    monkeypatch.setattr(migrations, "registered", lambda: (*real_registered(), damaged))
 
     with pytest.raises(MigrationFailed) as raised:
         database.init_database(db_path)
