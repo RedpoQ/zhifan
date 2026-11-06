@@ -361,3 +361,42 @@ GET /api/artifacts/{artifactId}
 ### 7.6 所有权
 
 本批仍只由 W2 改 `backend/app/services/agent/**` 与其测试；本节由 W0 维护。
+
+## 8. agent 工具模块结构（2026-11-06 增补，W0）
+
+`backend/app/services/agent/tool_catalog.py` 已 961 行，装着类型定义、读工具、写工具声明、写实现与目录构建五类职责，
+且所有新工具只能往同一个文件里加。这既不可维护，也堵死了「允许工具组合」这条路——插件本质就是「一个模块提供一批工具规格」，
+而当前结构里没有「模块」这个东西。
+
+### 8.1 目标结构
+
+```
+backend/app/services/agent/tools/
+  __init__.py     # 只导出公共类型与 build_default_catalog
+  spec.py         # ToolGroup / ToolRisk / ToolSpec / ToolResult / ToolContext / CommittedEvent / 错误类（无 handler）
+  reads.py        # 只读工具
+  artifacts.py    # artifact.create 与其 on_commit
+  notes.py        # note.create / note.patch / note.link 的声明
+  goals.py        # goal.create / plan.propose / plan.apply 的声明
+  activity.py     # activity.record_external
+  review.py       # review 相关工具
+  catalog.py      # ToolCatalog 与 build_default_catalog()：只做汇总，不含任何 handler
+```
+
+### 8.2 扩展缝（插件的第一块基石）
+
+- 每个工具模块暴露一个统一的注册入口（形如 `register(catalog)` 或 `SPECS` 元组，二选一，全仓一致）。
+- `build_default_catalog()` 等价于 `build_catalog(DEFAULT_MODULES)`；`DEFAULT_MODULES` 是模块元组。
+- **新增一个工具 = 新增一个模块并加入 `DEFAULT_MODULES`**，不得在既有模块里继续堆。
+- 这一层只解决「工具从哪来」。插件的**加载、清单、权限隔离、可信度分级**不在本节范围内，
+  仍按 `docs/PRODUCT_EVOLUTION_PLAN.md` C02/C03「单独评估」。
+
+### 8.3 约束
+
+1. **行为不变**：注册顺序、工具的可用性语义（`depends_on` / `unavailable_reason` / `available`）、
+   错误码、事件（`artifact_ready` 的 payload 与发送时机）都不得改变。
+2. **不留兼容 shim**：删除 `backend/app/services/agent/tool_catalog.py`，所有引用改到新路径。
+   两个入口就是两个所有者。
+3. 既有测试**除 import 行外不得修改**；测试仍然全部通过是这次重构的验收标准。
+4. 单个模块超过约 250 行或承担两类以上职责时，必须再拆。
+5. 新增依赖不允许。
