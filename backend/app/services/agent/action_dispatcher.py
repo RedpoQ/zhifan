@@ -17,8 +17,8 @@ Steps 3-before-4 is deliberate: a replay must not require a fresh grant, and the
 conflict must be detected before anything is spent or written.
 
 What this module does not do: it does not open a database connection, does not
-write SQL, and does not call private helpers of a domain module. Handlers in
-``tool_catalog`` are the only executable edge.
+write SQL, and does not call private helpers of a domain module. Handlers declared
+in ``app.services.agent.tools`` are the only executable edge.
 """
 
 from __future__ import annotations
@@ -39,7 +39,7 @@ from app.services.agent.run_service import (
     RunNotActive,
     RunService,
 )
-from app.services.agent.tool_catalog import (
+from app.services.agent.tools import (
     ToolCatalog,
     ToolContext,
     ToolNotAllowed,

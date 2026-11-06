@@ -38,7 +38,7 @@ from app.services.agent.mcp_stdio import (
 from app.services.agent.fake_runtime import FakeRuntime
 from app.services.agent.memory_store import MemoryAgentStore
 from app.services.agent.run_service import RunService
-from app.services.agent.tool_catalog import (
+from app.services.agent.tools import (
     ToolCatalog,
     ToolContext,
     ToolGroup,
