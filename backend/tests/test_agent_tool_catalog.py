@@ -66,6 +66,9 @@ def test_read_tools_are_available_and_listed_with_schemas() -> None:
         "document.search",
         "review.queue",
         "review.task",
+        # W2 wired the first write tool; its declaration is covered by
+        # tests/test_agent_artifact_tool.py.
+        "artifact.create",
     }
     schemas = catalog.mcp_tool_schemas()
     assert {entry["name"] for entry in schemas} == {
@@ -84,7 +87,6 @@ def test_write_tools_are_declared_but_unavailable_with_their_dependency() -> Non
         ("goal.create", "W5-01"),
         ("plan.apply", "W5-03"),
         ("activity.record_external", "W1-02"),
-        ("artifact.create", "W3-06"),
         ("review.record_attempt", "W6-02"),
     ):
         spec = catalog.get(name)

@@ -6,22 +6,28 @@ Rules encoded here:
   it needs. The future MCP server and the run service both read this registry,
   so the model-facing tool list cannot drift from the executable one;
 * handlers only call public Application services (no SQL, no file paths, no
-  private helpers). Write handlers are *not* wired to a domain writer yet, so
-  they are registered as unavailable and refuse with an explicit error instead
-  of pretending to save;
+  private helpers). A write handler is wired only after its domain service
+  landed: ``artifact.create`` is the one wired write (contracts §6.4) and it
+  calls ``artifact_service``, while the rest are registered as unavailable and
+  refuse with an explicit error instead of pretending to save;
 * an unavailable tool stays visible with a stated reason, which is what lets the
-  UI say "笔记功能尚未就绪" rather than "已完成".
+  UI say "笔记功能尚未就绪" rather than "已完成";
+* a write that commits also declares the event it announces (contracts §6.5).
+  The declaration lives next to the handler so the event name and its payload
+  have one owner; the dispatcher is the only writer of events.
 """
 
 from __future__ import annotations
 
+import json
 from dataclasses import dataclass, field
 from enum import StrEnum
 from pathlib import Path
 from typing import Callable, Mapping, Sequence
 
-from app.services import document_query_service
+from app.services import artifact_service, document_query_service
 from app.services.agent.run_service import AgentError
+from app.services.agent.runtime_adapter import EventType
 
 
 class ToolGroup(StrEnum):
@@ -59,6 +65,10 @@ class ToolNotAllowed(AgentError):
 @dataclass(frozen=True, slots=True)
 class ToolContext:
     db_path: Path | str
+    #: The run a write belongs to, when there is one. A read tool ignores it; a
+    #: write tool stamps it on the row it creates. ``None`` is the honest value
+    #: outside a run (the MCP stdio path has no run), so it has to be optional.
+    run_id: str | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -75,7 +85,21 @@ class ToolResult:
     revisions: Mapping[str, int] = field(default_factory=dict)
 
 
+@dataclass(frozen=True, slots=True)
+class CommittedEvent:
+    """One event a write announces after its result is committed.
+
+    Declaration only: ``ActionDispatcher`` is the single writer, because the
+    event has to be skipped when a replay returns ``already_applied`` and only
+    the dispatcher knows which path ran.
+    """
+
+    event_type: str
+    payload: Mapping[str, object]
+
+
 ToolHandler = Callable[[ToolContext, Mapping[str, object]], ToolResult]
+CommittedEventBuilder = Callable[[ToolResult], tuple[CommittedEvent, ...]]
 
 
 @dataclass(frozen=True, slots=True)
@@ -89,6 +113,9 @@ class ToolSpec:
     requires_grant: bool = False
     depends_on: str | None = None
     unavailable_reason: str | None = None
+    #: What this tool announces once its write committed; ``None`` announces
+    #: nothing (every read tool, and every write tool without an event).
+    on_commit: CommittedEventBuilder | None = None
 
     @property
     def available(self) -> bool:
@@ -207,6 +234,145 @@ _READ_SCHEMA: Mapping[str, object] = {
     "type": "object",
     "additionalProperties": False,
     "properties": {},
+}
+
+
+# ---------------------------------------------------------------------------
+# The wired write (contracts §6.4 / §6.5)
+# ---------------------------------------------------------------------------
+
+#: The artifact envelope versions this slice writes (contracts §6.2). Exactly one
+#: value of each exists today, and the frontend decoder decides from these two
+#: numbers whether it can render the document — so they are stated once here
+#: instead of being repeated at each call site.
+ARTIFACT_SCHEMA_VERSION = 1
+ARTIFACT_CATALOG_VERSION = 1
+
+#: Used when the model omits ``kind``. The table also accepts ``lesson``; the
+#: renderer this slice ships is the OpenUI one, so that is the default.
+_DEFAULT_ARTIFACT_KIND = "openui"
+
+
+def _artifact_blocks(arguments: Mapping[str, object]) -> list[object]:
+    blocks = arguments.get("blocks")
+    if not isinstance(blocks, list) or any(
+        not isinstance(block, Mapping) for block in blocks
+    ):
+        raise ToolNotAllowed(
+            "argument 'blocks' must be an array of objects",
+            detail={"reason": "invalid_arguments", "argument": "blocks"},
+        )
+    return list(blocks)
+
+
+def _artifact_sources(arguments: Mapping[str, object]) -> list[object]:
+    sources = arguments.get("sources", [])
+    if not isinstance(sources, list):
+        raise ToolNotAllowed(
+            "argument 'sources' must be an array",
+            detail={"reason": "invalid_arguments", "argument": "sources"},
+        )
+    return list(sources)
+
+
+def _artifact_create(
+    context: ToolContext, arguments: Mapping[str, object]
+) -> ToolResult:
+    """Persist one teaching artifact and return the id the store assigned.
+
+    ``document`` is the model's ``blocks`` array untouched and ``raw`` is that
+    same array as JSON text (contracts §6.4). This layer does not decompose the
+    tree: validity, whitelisting and degradation belong to the frontend
+    ``decodeOpenUIArtifact``, and claiming otherwise would be a false "verified"
+    label on data nothing here checked.
+    """
+    title = _require(arguments, "title")
+    blocks = _artifact_blocks(arguments)
+    kind = arguments.get("kind", _DEFAULT_ARTIFACT_KIND)
+    if not isinstance(kind, str) or kind not in artifact_service.ARTIFACT_KINDS:
+        raise ToolNotAllowed(
+            "argument 'kind' must be one of "
+            + "/".join(artifact_service.ARTIFACT_KINDS),
+            detail={"reason": "invalid_arguments", "argument": "kind"},
+        )
+    sources = _artifact_sources(arguments)
+    ephemeral = arguments.get("ephemeral", False)
+    if not isinstance(ephemeral, bool):
+        raise ToolNotAllowed(
+            "argument 'ephemeral' must be a boolean",
+            detail={"reason": "invalid_arguments", "argument": "ephemeral"},
+        )
+    try:
+        view = artifact_service.create_artifact(
+            kind=kind,
+            title=title,
+            document=blocks,
+            raw=json.dumps(blocks, ensure_ascii=False),
+            sources=sources,
+            catalog_version=ARTIFACT_CATALOG_VERSION,
+            schema_version=ARTIFACT_SCHEMA_VERSION,
+            run_id=context.run_id,
+            ephemeral=ephemeral,
+            db_path=context.db_path,
+        )
+    except ValueError as exc:
+        # The service refuses a document that cannot be stored. That is still the
+        # model's argument being unusable, not a new domain failure: the frozen
+        # code set has no "bad payload" code, so the existing tool code is used.
+        raise ToolNotAllowed(
+            f"artifact.create rejected the arguments: {exc}",
+            detail={"reason": "invalid_arguments", "tool": "artifact.create"},
+        ) from exc
+
+    artifact_id = view["artifactId"]
+    revision = int(view["revision"])
+    return ToolResult(
+        payload={"artifact": view},
+        resource_ids=(artifact_id,),
+        revisions={artifact_id: revision},
+    )
+
+
+def _artifact_ready(result: ToolResult) -> tuple[CommittedEvent, ...]:
+    """The single event ``artifact.create`` announces (contracts §6.5).
+
+    Built from the stored view rather than from the arguments, so the id and the
+    revision in the event are the ones the client can read back over HTTP.
+    """
+    view = result.payload.get("artifact")
+    if not isinstance(view, Mapping) or not view.get("artifactId"):
+        # Unreachable through ``_artifact_create``; refusing loudly beats
+        # announcing an artifact the client cannot open.
+        raise RuntimeError("artifact.create returned no artifact view")
+    return (
+        CommittedEvent(
+            event_type=EventType.ARTIFACT_READY,
+            payload={
+                "artifactId": view["artifactId"],
+                "kind": view["kind"],
+                "rendererKind": view["rendererKind"],
+                "title": view["title"],
+                "revision": view["revision"],
+            },
+        ),
+    )
+
+
+@dataclass(frozen=True, slots=True)
+class _WriteImplementation:
+    """The wiring for a write tool whose domain service has landed."""
+
+    handler: ToolHandler
+    on_commit: CommittedEventBuilder | None = None
+
+
+#: A write tool listed here is executable; anything absent from it stays a
+#: declaration that refuses with its dependency. The schema of every write tool
+#: is still owned by ``_WRITE_TOOLS`` below — this table adds no second copy.
+_WRITE_IMPLEMENTATIONS: Mapping[str, _WriteImplementation] = {
+    "artifact.create": _WriteImplementation(
+        handler=_artifact_create, on_commit=_artifact_ready
+    ),
 }
 
 
@@ -346,6 +512,13 @@ _WRITE_TOOLS: tuple[tuple[str, ToolGroup, str, str, Mapping[str, object]], ...] 
             "properties": {
                 "title": {"type": "string"},
                 "blocks": {"type": "array", "items": {"type": "object"}},
+                "kind": {
+                    "type": "string",
+                    "enum": list(artifact_service.ARTIFACT_KINDS),
+                    "default": _DEFAULT_ARTIFACT_KIND,
+                },
+                "sources": {"type": "array", "items": {"type": "object"}},
+                "ephemeral": {"type": "boolean", "default": False},
             },
         },
     ),
@@ -528,6 +701,7 @@ def build_default_catalog() -> ToolCatalog:
     )
 
     for name, group, depends_on, description, schema in _WRITE_TOOLS:
+        implementation = _WRITE_IMPLEMENTATIONS.get(name)
         catalog.register(
             ToolSpec(
                 name=name,
@@ -537,14 +711,25 @@ def build_default_catalog() -> ToolCatalog:
                 else ToolRisk.WRITE,
                 description=description,
                 input_schema=schema,
-                handler=_unavailable(name, depends_on, "the agent write path is not wired yet"),
+                handler=(
+                    implementation.handler
+                    if implementation is not None
+                    else _unavailable(
+                        name, depends_on, "the agent write path is not wired yet"
+                    )
+                ),
                 requires_grant=not name.endswith(".propose"),
-                depends_on=depends_on,
-                # The domain service may already exist (note_service, activity_service);
-                # what is missing is this agent-side write path. Saying "W4 has not
-                # landed" after W4 landed would be a false statement to the model.
+                # ``dependsOn`` and ``unavailableReason`` both describe what is
+                # missing, so a wired tool reports neither: the model must not be
+                # told to wait for a slice that already landed.
+                depends_on=None if implementation is not None else depends_on,
                 unavailable_reason=(
-                    f"the agent write path is not wired yet (slice {depends_on})"
+                    None
+                    if implementation is not None
+                    else f"the agent write path is not wired yet (slice {depends_on})"
+                ),
+                on_commit=(
+                    implementation.on_commit if implementation is not None else None
                 ),
             )
         )
@@ -552,6 +737,10 @@ def build_default_catalog() -> ToolCatalog:
 
 
 __all__ = [
+    "ARTIFACT_CATALOG_VERSION",
+    "ARTIFACT_SCHEMA_VERSION",
+    "CommittedEvent",
+    "CommittedEventBuilder",
     "ToolCatalog",
     "ToolResourceNotFound",
     "ToolContext",

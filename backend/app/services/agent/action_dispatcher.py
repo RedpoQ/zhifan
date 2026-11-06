@@ -26,7 +26,7 @@ from __future__ import annotations
 import hashlib
 import json
 import logging
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime
 from typing import Callable, Mapping
 from uuid import uuid4
@@ -290,7 +290,15 @@ class ActionDispatcher:
                 f"tool '{tool_name}' has no handler",
                 detail={"reason": "tool_not_allowed", "tool": tool_name},
             )
-        result: ToolResult = handler(self._context, command.payload)
+        # The handler gets a context that knows which run it is writing for
+        # (contracts §6.4: the artifact row carries its ``run_id``). Only the run
+        # id differs, so every other tool sees exactly the context it saw before.
+        context = (
+            self._context
+            if self._context.run_id == run_id
+            else replace(self._context, run_id=run_id)
+        )
+        result: ToolResult = handler(context, command.payload)
         if confirmed_id is not None:
             updated = self._store.update_action(
                 confirmed_id,
@@ -318,6 +326,7 @@ class ActionDispatcher:
                     created_at=self._clock(),
                 )
             )
+        self._announce(spec, run_id, result)
         return WriteResult(
             status="applied",
             resource_ids=stored.resource_ids,
@@ -326,6 +335,32 @@ class ActionDispatcher:
         )
 
     # -- internals --------------------------------------------------------
+    def _announce(self, spec: ToolSpec, run_id: str, result: ToolResult) -> None:
+        """Append the events a committed write announces (contracts §6.5).
+
+        Only the newly-applied path calls this: a replay returns
+        ``already_applied`` and must not announce the artifact a second time,
+        and a refusal never reaches here at all.
+
+        The event goes through the store the dispatcher already holds rather
+        than a fresh ``RunEventWriter``: a second writer would own a second text
+        buffer, so ordering against buffered ``text_delta`` fragments would be a
+        promise this module cannot keep.
+
+        Order matters: the action row is written first. If the append fails, a
+        retry replays the recorded result and cannot re-execute the write, so the
+        worst case is an artifact without its event, never a second artifact.
+        """
+        if spec.on_commit is None:
+            return
+        for draft in spec.on_commit(result):
+            self._store.append_event(
+                run_id=run_id,
+                event_type=str(draft.event_type),
+                timestamp=self._clock(),
+                payload=dict(draft.payload),
+            )
+
     def _require_action(self, action_id: str) -> ActionRecord:
         record = self._store.get_action(action_id)
         if record is None:
