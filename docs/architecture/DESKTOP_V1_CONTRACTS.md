@@ -153,8 +153,10 @@ API（W3 client，W1 落库）：
 9. **启动时校验账本**：已应用且 checksum 非空的行，必须与注册表中该版本的当前校验和一致；注册表里找不到
    某个已应用版本，同样视为不一致。不一致时**拒绝启动**，错误要可诊断（列出 version、记录值、当前值），
    **不自动修复、不静默重放、不自动清账本**。回填是唯一允许的自动写入，且只发生在 `checksum IS NULL` 时。
-10. **`busy_timeout`**：可写连接统一设置 `PRAGMA busy_timeout = 5000`，只在一处设置（`get_connection`），
-    不散落到各 repository。读连接同样设置，但不得因此产生任何写入。本轮**仍不启用 WAL**（第 7 条不变）。
+10. **`busy_timeout`**：通过 `sqlite3.connect(..., timeout=5.0)` 的**连接参数**设置，不发送
+    `PRAGMA busy_timeout`。原因：读路径有测试用 authorizer 断言「只发 SELECT/READ/FUNCTION/TRANSACTION」，
+    任何 PRAGMA 都会被拒绝；而忙等是连接属性，用参数设置既生效又让读路径保持零 PRAGMA。
+    可写与只读连接都在构造处设置，不散落到各 repository。本轮**仍不启用 WAL**（第 7 条不变）。
 
 11. 本轮改动范围：`backend/app/storage/database.py`、`backend/app/storage/schema.sql`、
 `backend/app/storage/migrations/__init__.py` 与其测试。不新增错误码；启动失败沿用既有启动错误通道。
