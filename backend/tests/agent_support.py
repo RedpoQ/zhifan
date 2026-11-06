@@ -11,7 +11,7 @@ from app.services.agent.agent_store import AgentStore
 from app.services.agent.fake_runtime import ConfigurableRuntimeProvider, FakeRuntime
 from app.services.agent.memory_store import MemoryAgentStore
 from app.services.agent.run_service import RunLimits
-from app.services.agent.tool_catalog import ToolCatalog
+from app.services.agent.tools import ToolCatalog
 from app.services.agent.usage_service import (
     PriceEntry,
     ProviderProfile,

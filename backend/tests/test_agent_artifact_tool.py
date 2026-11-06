@@ -27,9 +27,7 @@ from app.services.agent.action_dispatcher import WriteCommand, fingerprint_of
 from app.services.agent.fake_runtime import FakeRuntime
 from app.services.agent.run_events import read_page
 from app.services.agent.runtime_adapter import EventType
-from app.services.agent.tool_catalog import (
-    ARTIFACT_CATALOG_VERSION,
-    ARTIFACT_SCHEMA_VERSION,
+from app.services.agent.tools import (
     ToolCatalog,
     ToolContext,
     ToolGroup,
@@ -38,6 +36,10 @@ from app.services.agent.tool_catalog import (
     ToolRisk,
     ToolSpec,
     build_default_catalog,
+)
+from app.services.agent.tools.artifacts import (
+    ARTIFACT_CATALOG_VERSION,
+    ARTIFACT_SCHEMA_VERSION,
 )
 from app.storage import init_database
 from tests.agent_support import default_profile, make_services

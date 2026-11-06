@@ -27,7 +27,7 @@ from app.services.agent.authorization import AuthorizationService
 from app.services.agent.conversation_service import ConversationService
 from app.services.agent.fake_runtime import ConfigurableRuntimeProvider
 from app.services.agent.run_service import AgentError, RunLimits, RunService
-from app.services.agent.tool_catalog import ToolCatalog, ToolContext, build_default_catalog
+from app.services.agent.tools import ToolCatalog, ToolContext, build_default_catalog
 from app.services.agent.usage_service import (
     PriceEntry,
     ProviderProfileRegistry,

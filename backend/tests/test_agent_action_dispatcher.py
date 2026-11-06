@@ -17,7 +17,7 @@ from app.services.agent.run_service import (
     RunNotActive,
     RunService,
 )
-from app.services.agent.tool_catalog import (
+from app.services.agent.tools import (
     ToolCatalog,
     ToolContext,
     ToolGroup,

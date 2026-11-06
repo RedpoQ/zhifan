@@ -7,7 +7,7 @@ from pathlib import Path
 
 import pytest
 
-from app.services.agent.tool_catalog import (
+from app.services.agent.tools import (
     ToolContext,
     ToolNotAllowed,
     build_default_catalog,

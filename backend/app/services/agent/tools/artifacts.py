@@ -1,0 +1,178 @@
+"""``artifact.create``: the wired write that produces a view, and its event.
+
+This module owns both halves of contracts §6.4 / §6.5: the handler that stores
+the artifact and returns the id the store assigned, and the ``artifact_ready``
+declaration that tells the client which artifact to open. They live together
+because the event payload is built from the stored view — one owner, no second
+copy of the field list.
+
+Rule encoded here: this layer does not decompose the component tree. Validity,
+whitelisting and degradation belong to the frontend ``decodeOpenUIArtifact``,
+and claiming otherwise would be a false "verified" label on data nothing here
+checked.
+"""
+
+from __future__ import annotations
+
+import json
+from typing import Mapping
+
+from app.services import artifact_service
+from app.services.agent.runtime_adapter import EventType
+from app.services.agent.tools.spec import (
+    CommittedEvent,
+    ToolContext,
+    ToolGroup,
+    ToolNotAllowed,
+    ToolResult,
+    ToolRisk,
+    ToolSpec,
+    require_argument,
+)
+
+#: The artifact envelope versions this slice writes (contracts §6.2). Exactly one
+#: value of each exists today, and the frontend decoder decides from these two
+#: numbers whether it can render the document — so they are stated once here
+#: instead of being repeated at each call site.
+ARTIFACT_SCHEMA_VERSION = 1
+ARTIFACT_CATALOG_VERSION = 1
+
+#: Used when the model omits ``kind``. The table also accepts ``lesson``; the
+#: renderer this slice ships is the OpenUI one, so that is the default.
+_DEFAULT_ARTIFACT_KIND = "openui"
+
+
+def _artifact_blocks(arguments: Mapping[str, object]) -> list[object]:
+    blocks = arguments.get("blocks")
+    if not isinstance(blocks, list) or any(
+        not isinstance(block, Mapping) for block in blocks
+    ):
+        raise ToolNotAllowed(
+            "argument 'blocks' must be an array of objects",
+            detail={"reason": "invalid_arguments", "argument": "blocks"},
+        )
+    return list(blocks)
+
+
+def _artifact_sources(arguments: Mapping[str, object]) -> list[object]:
+    sources = arguments.get("sources", [])
+    if not isinstance(sources, list):
+        raise ToolNotAllowed(
+            "argument 'sources' must be an array",
+            detail={"reason": "invalid_arguments", "argument": "sources"},
+        )
+    return list(sources)
+
+
+def _artifact_create(
+    context: ToolContext, arguments: Mapping[str, object]
+) -> ToolResult:
+    """Persist one teaching artifact and return the id the store assigned.
+
+    ``document`` is the model's ``blocks`` array untouched and ``raw`` is that
+    same array as JSON text (contracts §6.4).
+    """
+    title = require_argument(arguments, "title")
+    blocks = _artifact_blocks(arguments)
+    kind = arguments.get("kind", _DEFAULT_ARTIFACT_KIND)
+    if not isinstance(kind, str) or kind not in artifact_service.ARTIFACT_KINDS:
+        raise ToolNotAllowed(
+            "argument 'kind' must be one of "
+            + "/".join(artifact_service.ARTIFACT_KINDS),
+            detail={"reason": "invalid_arguments", "argument": "kind"},
+        )
+    sources = _artifact_sources(arguments)
+    ephemeral = arguments.get("ephemeral", False)
+    if not isinstance(ephemeral, bool):
+        raise ToolNotAllowed(
+            "argument 'ephemeral' must be a boolean",
+            detail={"reason": "invalid_arguments", "argument": "ephemeral"},
+        )
+    try:
+        view = artifact_service.create_artifact(
+            kind=kind,
+            title=title,
+            document=blocks,
+            raw=json.dumps(blocks, ensure_ascii=False),
+            sources=sources,
+            catalog_version=ARTIFACT_CATALOG_VERSION,
+            schema_version=ARTIFACT_SCHEMA_VERSION,
+            run_id=context.run_id,
+            ephemeral=ephemeral,
+            db_path=context.db_path,
+        )
+    except ValueError as exc:
+        # The service refuses a document that cannot be stored. That is still the
+        # model's argument being unusable, not a new domain failure: the frozen
+        # code set has no "bad payload" code, so the existing tool code is used.
+        raise ToolNotAllowed(
+            f"artifact.create rejected the arguments: {exc}",
+            detail={"reason": "invalid_arguments", "tool": "artifact.create"},
+        ) from exc
+
+    artifact_id = view["artifactId"]
+    revision = int(view["revision"])
+    return ToolResult(
+        payload={"artifact": view},
+        resource_ids=(artifact_id,),
+        revisions={artifact_id: revision},
+    )
+
+
+def _artifact_ready(result: ToolResult) -> tuple[CommittedEvent, ...]:
+    """The single event ``artifact.create`` announces (contracts §6.5).
+
+    Built from the stored view rather than from the arguments, so the id and the
+    revision in the event are the ones the client can read back over HTTP.
+    """
+    view = result.payload.get("artifact")
+    if not isinstance(view, Mapping) or not view.get("artifactId"):
+        # Unreachable through ``_artifact_create``; refusing loudly beats
+        # announcing an artifact the client cannot open.
+        raise RuntimeError("artifact.create returned no artifact view")
+    return (
+        CommittedEvent(
+            event_type=EventType.ARTIFACT_READY,
+            payload={
+                "artifactId": view["artifactId"],
+                "kind": view["kind"],
+                "rendererKind": view["rendererKind"],
+                "title": view["title"],
+                "revision": view["revision"],
+            },
+        ),
+    )
+
+
+SPECS: tuple[ToolSpec, ...] = (
+    ToolSpec(
+        name="artifact.create",
+        group=ToolGroup.ARTIFACT,
+        risk=ToolRisk.WRITE,
+        description="Create a teaching artifact opened in a new central view.",
+        input_schema={
+            "type": "object",
+            "additionalProperties": False,
+            "required": ["title", "blocks"],
+            "properties": {
+                "title": {"type": "string"},
+                "blocks": {"type": "array", "items": {"type": "object"}},
+                "kind": {
+                    "type": "string",
+                    "enum": list(artifact_service.ARTIFACT_KINDS),
+                    "default": _DEFAULT_ARTIFACT_KIND,
+                },
+                "sources": {"type": "array", "items": {"type": "object"}},
+                "ephemeral": {"type": "boolean", "default": False},
+            },
+        },
+        handler=_artifact_create,
+        requires_grant=True,
+        # The dependency slice already landed, so neither ``dependsOn`` nor
+        # ``unavailableReason`` is reported: the model must not be told to wait
+        # for a slice that is here.
+        on_commit=_artifact_ready,
+    ),
+)
+
+__all__ = ["ARTIFACT_CATALOG_VERSION", "ARTIFACT_SCHEMA_VERSION", "SPECS"]

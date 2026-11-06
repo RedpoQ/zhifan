@@ -10,7 +10,8 @@ Layering inside this package (no import cycles):
     run_service          the single owner of the run state machine
     authorization        authorizationRef issue/validate/consume
     action_dispatcher    fixed-order validation, then the domain service call
-    tool_catalog         the only tool definition registry
+    tools/               the tool layer: one module per tool domain, plus the
+                         catalog that only concatenates them (contracts §8)
     conversation_service conversation/message reads
     usage_service        ProviderProfile snapshot + call accounting
     wiring               composition root used by ``app/api/agent.py``

@@ -154,7 +154,7 @@ def test_cancel_is_a_business_action_not_a_request_abort() -> None:
 
 
 def _write_catalog() -> object:
-    from app.services.agent.tool_catalog import (
+    from app.services.agent.tools import (
         ToolCatalog,
         ToolContext,
         ToolGroup,
@@ -237,7 +237,7 @@ def test_proposing_an_unavailable_write_tool_is_refused() -> None:
     )
     services.runs.start_run(record.id, adapter=services.runtimes.get("fake"))
     from app.services.agent.action_dispatcher import WriteCommand
-    from app.services.agent.tool_catalog import ToolNotAllowed
+    from app.services.agent.tools import ToolNotAllowed
 
     with pytest.raises(ToolNotAllowed) as excinfo:
         services.dispatcher.propose(

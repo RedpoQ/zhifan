@@ -3,8 +3,8 @@
 Why hand-written instead of the official ``mcp`` package: the product must not
 grow a dependency (15 transitive packages) for four methods over newline-delimited
 JSON-RPC, and this server must stay inside the same process boundary that owns
-``tool_catalog``. The subset implemented here is exactly what an MCP client needs
-to list and call tools:
+the tool modules (``app.services.agent.tools``). The subset implemented here is
+exactly what an MCP client needs to list and call tools:
 
     initialize            → protocol version, capabilities, server info
     notifications/initialized → no response
@@ -49,7 +49,7 @@ from pathlib import Path
 from typing import IO, Any, Mapping
 
 from app.services.agent.run_service import AgentError
-from app.services.agent.tool_catalog import (
+from app.services.agent.tools import (
     ToolCatalog,
     ToolContext,
     ToolNotAllowed,
