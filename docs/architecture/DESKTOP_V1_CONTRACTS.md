@@ -145,6 +145,20 @@ API（W3 client，W1 落库）：
 6. 新表 DDL 归 W1 写；领域 repository 文件归对应领域 Work（见 §4），W1 只提供活动/观察/外部记录与共享原语。
 7. 本轮不启用 WAL，不改默认数据目录。
 
+8. **迁移账本加校验和**：`schema_migrations` 增加 `checksum TEXT`（可空）。新应用的迁移写入「迁移模块源码
+   字节的 sha256」。已应用但 `checksum IS NULL` 的历史行，在引入该列的这次启动中**一次性回填**当前源码的
+   校验和——此刻磁盘上的代码就是可信版本；不回填等于让既有安装永远得不到保护。
+   checksum 基于源码字节，因此修改一条已应用的迁移（哪怕只改注释）会导致启动失败，这是**有意为之**：
+   迁移一经应用即不可变。
+9. **启动时校验账本**：已应用且 checksum 非空的行，必须与注册表中该版本的当前校验和一致；注册表里找不到
+   某个已应用版本，同样视为不一致。不一致时**拒绝启动**，错误要可诊断（列出 version、记录值、当前值），
+   **不自动修复、不静默重放、不自动清账本**。回填是唯一允许的自动写入，且只发生在 `checksum IS NULL` 时。
+10. **`busy_timeout`**：可写连接统一设置 `PRAGMA busy_timeout = 5000`，只在一处设置（`get_connection`），
+    不散落到各 repository。读连接同样设置，但不得因此产生任何写入。本轮**仍不启用 WAL**（第 7 条不变）。
+
+11. 本轮改动范围：`backend/app/storage/database.py`、`backend/app/storage/schema.sql`、
+`backend/app/storage/migrations/__init__.py` 与其测试。不新增错误码；启动失败沿用既有启动错误通道。
+
 ## 4. 文件所有权（精确）
 
 | 范围 | 唯一编辑者 | 其他 Work 的方式 |
