@@ -1,14 +1,19 @@
-import { fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { MemoryRouter } from 'react-router-dom'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { AgentDock } from '@/components/layout/AgentDock'
+import { AgentToggle } from '@/components/layout/AgentToggle'
+import { TopNav } from '@/components/layout/TopNav'
 import * as agent from '@/lib/clients/agent'
 import type { RunView } from '@/lib/clients/agent'
 import * as desktopConfig from '@/lib/desktop-config-api'
+import { resetChromeLayout } from '@/lib/chrome/layout-preferences'
 
 // 用 importOriginal 保留真实导出（尤其 TERMINAL_RUN_STATES）：缺它时 tracker.start()
 // 会抛错并被 send() 的 catch 吞进错误态，测试就会在“看起来绿”的状态下掩盖真实缺陷（W-3）。
+vi.mock('@/lib/version', () => ({ APP_DISPLAY_VERSION: 'v-test' }))
+
 vi.mock('@/lib/clients/agent', async (importOriginal) => {
   const actual = await importOriginal<typeof import('@/lib/clients/agent')>()
   return {
@@ -51,7 +56,8 @@ function runView(runId: string, state: RunView['state'] = 'running'): RunView {
 const wait = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms))
 
 function renderDock() {
-  return render(<MemoryRouter><AgentDock /></MemoryRouter>)
+  // 恢复入口现在在内容顶栏右上角（`AgentToggle`），所以面板与顶栏一起渲染。
+  return render(<MemoryRouter><TopNav actions={<AgentToggle />} /><AgentDock /></MemoryRouter>)
 }
 
 function configureModel() {
@@ -85,6 +91,7 @@ function typeAndSend(text: string) {
 
 beforeEach(() => {
   vi.clearAllMocks()
+  resetChromeLayout()
   getConfigStatus.mockResolvedValue({
     configured: false,
     provider: null,
@@ -236,5 +243,44 @@ describe('AgentDock single active run', () => {
     expect(screen.queryByTestId('agent-run-active-notice')).not.toBeInTheDocument()
     fireEvent.change(screen.getByLabelText('给 Agent 的消息'), { target: { value: '第二个问题' } })
     expect(screen.getByRole('button', { name: '发送' })).toBeEnabled()
+  })
+})
+
+describe('AgentDock shell layout contract', () => {
+  it('keeps an unsent draft across close and reopen without starting a run', async () => {
+    configureModel()
+    renderDock()
+
+    fireEvent.change(await openComposer(), { target: { value: '未发送的草稿' } })
+    fireEvent.click(screen.getByRole('button', { name: '关闭 Agent' }))
+    // 关闭 = 面板内容卸载：不保留后台轮询，也没有发出去的 run。
+    expect(screen.queryByLabelText('给 Agent 的消息')).not.toBeInTheDocument()
+    expect(createRun).not.toHaveBeenCalled()
+
+    fireEvent.click(screen.getByRole('button', { name: '打开 Agent' }))
+    expect(await screen.findByLabelText('给 Agent 的消息')).toHaveValue('未发送的草稿')
+    expect(createRun).not.toHaveBeenCalled()
+  })
+
+  it('puts the close control at the right end of the panel title row', async () => {
+    configureModel()
+    renderDock()
+    await openComposer()
+
+    const panel = screen.getByRole('complementary', { name: 'Agent' })
+    const header = within(panel).getByTestId('agent-panel-header')
+    expect(within(header).getByText('Agent')).toBeInTheDocument()
+    const close = within(header).getByRole('button', { name: '关闭 Agent' })
+    expect(header.lastElementChild).toBe(close)
+  })
+
+  it('closes on Escape', async () => {
+    configureModel()
+    renderDock()
+    const textarea = await openComposer()
+
+    fireEvent.keyDown(textarea, { key: 'Escape' })
+    expect(screen.queryByLabelText('给 Agent 的消息')).not.toBeInTheDocument()
+    expect(screen.getByRole('button', { name: '打开 Agent' })).toHaveAttribute('aria-expanded', 'false')
   })
 })

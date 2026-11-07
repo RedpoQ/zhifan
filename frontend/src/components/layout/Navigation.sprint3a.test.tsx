@@ -42,10 +42,12 @@ function renderShell(initialPath = '/') {
   )
 }
 
-describe('Five-item navigation manifest', () => {
-  it('declares the five primary entries and settings as the only navigation owners', () => {
-    expect(PRIMARY_NAV.map((item) => item.label)).toEqual(['概览', '目标', '学习', '笔记', '复习'])
-    expect(PRIMARY_NAV.map((item) => item.to)).toEqual(['/', '/goals', '/learning', '/notes', '/review'])
+describe('Four-item navigation manifest', () => {
+  it('declares exactly the four frozen primary entries and settings as the only navigation owners', () => {
+    expect(PRIMARY_NAV.map((item) => item.label)).toEqual(['概览', '目标', '复习', '笔记'])
+    expect(PRIMARY_NAV.map((item) => item.to)).toEqual(['/', '/goals', '/review', '/notes'])
+    // 冻结 IA：不再有“学习/内容库/OpenUI”一级入口。
+    expect(PRIMARY_NAV.map((item) => item.id)).not.toContain('learning')
     expect(SETTINGS_NAV.label).toBe('设置')
     expect(SETTINGS_NAV.to).toBe('/settings')
     // Icon and label come from the same manifest entry.
@@ -55,7 +57,7 @@ describe('Five-item navigation manifest', () => {
   it('keeps route titles aligned with the new information architecture', () => {
     expect(pageTitleForPath('/')).toBe('概览')
     expect(pageTitleForPath('/goals')).toBe('目标')
-    expect(pageTitleForPath('/learning')).toBe('学习')
+    expect(pageTitleForPath('/learning')).toBe('工作区')
     expect(pageTitleForPath('/notes')).toBe('笔记')
     expect(pageTitleForPath('/review')).toBe('复习')
     expect(pageTitleForPath('/upload')).toBe('资料中心')
@@ -81,14 +83,15 @@ describe('Five-item navigation manifest', () => {
   })
 
   describe('Desktop expanded: Main navigation composition', () => {
-    it('renders exactly the five manifest entries, without document-context or legacy queue links', () => {
+    it('renders exactly the four manifest entries, without a "learning" entry, document context or legacy queue links', () => {
       renderShell('/')
       const nav = screen.getByRole('navigation', { name: '主导航' })
       const links = within(nav).getAllByRole('link')
 
-      expect(links).toHaveLength(5)
+      expect(links).toHaveLength(4)
       expect(within(nav).getByRole('link', { name: '概览' })).toHaveAttribute('href', '/')
-      expect(within(nav).getByRole('link', { name: '学习' })).toHaveAttribute('href', '/learning')
+      expect(within(nav).queryByRole('link', { name: '学习' })).not.toBeInTheDocument()
+      expect(nav.querySelector('a[href="/learning"]')).toBeNull()
 
       // 旧路由与旧复习队列不占用一级导航位置。
       expect(nav.querySelector('a[href^="/weakness"]')).toBeNull()
@@ -187,7 +190,7 @@ describe('Five-item navigation manifest', () => {
       expect(closeBtn).toHaveFocus()
 
       const mobileNav = within(dialog).getByRole('navigation', { name: '窄屏主导航' })
-      expect(within(mobileNav).getAllByRole('link')).toHaveLength(5)
+      expect(within(mobileNav).getAllByRole('link')).toHaveLength(4)
 
       const settingsLink = within(dialog).getByRole('link', { name: '设置' })
       expect(settingsLink).toHaveAttribute('href', '/settings')

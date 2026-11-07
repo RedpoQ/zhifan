@@ -65,9 +65,9 @@ function openNavigation() {
 
 describe('mobile navigation focus across route commits', () => {
   it.each([
-    ['/study/legacy-doc', '学习', '/learning', false, false],
+    ['/study/legacy-doc', '复习', '/review', false, false],
     ['/learning', '复习', '/study/legacy-doc', true, false],
-    ['/study/legacy-doc', '学习', '/learning', false, true],
+    ['/study/legacy-doc', '复习', '/review', false, true],
   ] as const)('restores focus after deferred navigation from %s via %s', async (from, label, to, redirects, desktopAtCommit) => {
     let complete!: () => void
     const pending = new Promise<void>((resolve) => { complete = resolve })
@@ -93,7 +93,7 @@ describe('mobile navigation focus across route commits', () => {
     const router = renderShell('/analysis/legacy-doc')
     const originalKey = router.state.location.key
     const { dialog } = openNavigation()
-    await act(async () => { fireEvent.click(within(dialog).getByRole('link', { name: '学习' })) })
+    await act(async () => { fireEvent.click(within(dialog).getByRole('link', { name: '复习' })) })
     expect(router.state.location.key).not.toBe(originalKey)
     expect(screen.getByRole('button', { name: '打开导航' })).toHaveFocus()
     const main = screen.getByRole('main')
@@ -105,8 +105,8 @@ describe('mobile navigation focus across route commits', () => {
   it('restores focus after an immediate transition out of the workbench', async () => {
     const router = renderShell('/study/legacy-doc')
     const { dialog } = openNavigation()
-    await act(async () => { fireEvent.click(within(dialog).getByRole('link', { name: '学习' })) })
-    expect(router.state.location.pathname).toBe('/learning')
+    await act(async () => { fireEvent.click(within(dialog).getByRole('link', { name: '复习' })) })
+    expect(router.state.location.pathname).toBe('/review')
     expect(screen.getByRole('button', { name: '打开导航' })).toHaveFocus()
   })
 
@@ -179,9 +179,9 @@ describe('mobile navigation focus across route commits', () => {
     const user = userEvent.setup()
     const router = renderShell('/study/legacy-doc')
     const { dialog } = openNavigation()
-    within(dialog).getByRole('link', { name: '学习' }).focus()
+    within(dialog).getByRole('link', { name: '复习' }).focus()
     await user.keyboard('{Enter}')
-    expect(router.state.location.pathname).toBe('/learning')
+    expect(router.state.location.pathname).toBe('/review')
     expect(dialog).not.toHaveAttribute('open')
     expect(screen.getByRole('button', { name: '打开导航' })).toHaveFocus()
   })

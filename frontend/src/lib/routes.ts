@@ -4,19 +4,19 @@
  * Route *registration* still lives in `src/routes/index.tsx`; this module
  * describes how existing paths are read: which ones carry the current document,
  * what each one is called, which navigation entry they activate, and what the
- * five primary navigation entries are (label + path + icon from one manifest).
+ * primary navigation entries are (label + path + icon from one manifest).
  *
- * 五导航（概览／目标／学习／笔记／复习）与设置都由 {@link PRIMARY_NAV} /
+ * 冻结的四入口（概览／目标／复习／笔记）与设置都由 {@link PRIMARY_NAV} /
  * {@link SETTINGS_NAV} 提供，Sidebar、MobileNavigation、TopNav 都从这里读，
- * 不在组件里各写一份名称或路径。
+ * 不在组件里各写一份名称或路径。**不新增**「学习」「内容库」「OpenUI」一级导航。
  *
- * 旧路由（`/analysis`、`/read`、`/reading`、`/recall`、`/history`、`/study`、
- * `/weakness`、`/upload`）继续可达；它们的激活归属写在对应导航项的
- * `legacyPrefixes` 里，所以“学习”“复习”两个分区仍然覆盖旧页面。
+ * 中央工作区 `/learning` 与旧路由（`/analysis`、`/read`、`/reading`、`/recall`、
+ * `/history`、`/study`、`/upload`）继续可达，但**不归属任何一级分区**：它们由
+ * `lib/chrome/nav-selection.ts` 的 sticky 规则点亮最后访问过的分区，而不是被
+ * 硬说成某个分区的子页。旧复习队列 `/weakness` 仍显式归属“复习”。
  */
 
 import {
-  BookOpenCheck,
   LayoutDashboard,
   NotebookPen,
   RotateCcw,
@@ -49,7 +49,7 @@ export const WORKSPACE_PATH = '/learning'
 /** 资料中心／资料导入入口（旧链接 `/upload` 继续可用）。 */
 export const UPLOAD_PATH = '/upload'
 
-export type PrimaryNavId = 'overview' | 'goals' | 'learning' | 'notes' | 'review'
+export type PrimaryNavId = 'overview' | 'goals' | 'review' | 'notes'
 export type NavId = PrimaryNavId | 'settings'
 
 export type NavItem = {
@@ -65,22 +65,20 @@ export type NavItem = {
   legacyPrefixes?: readonly string[]
 }
 
-/** 五个一级导航，顺序即显示顺序。 */
+/**
+ * 四个一级导航，顺序即显示顺序（概览、目标、复习、笔记）。
+ *
+ * `legacyPrefixes` 只写**明确归属**该分区的旧路由（旧复习队列属于“复习”）；
+ * 资料、阅读、回忆、兼容工作台等旧路由刻意留空，交给 sticky 规则。
+ */
 export const PRIMARY_NAV: readonly NavItem[] = [
   { id: 'overview', label: '概览', to: OVERVIEW_PATH, icon: LayoutDashboard },
   { id: 'goals', label: '目标', to: '/goals', icon: Target },
-  {
-    id: 'learning',
-    label: '学习',
-    to: WORKSPACE_PATH,
-    icon: BookOpenCheck,
-    legacyPrefixes: ['/upload', '/analysis', '/read', '/reading', '/recall', '/study', '/history'],
-  },
-  { id: 'notes', label: '笔记', to: '/notes', icon: NotebookPen },
   { id: 'review', label: '复习', to: '/review', icon: RotateCcw, legacyPrefixes: ['/weakness'] },
+  { id: 'notes', label: '笔记', to: '/notes', icon: NotebookPen },
 ]
 
-/** 设置是全局低频入口，固定在侧栏底部，不属于五个一级导航。 */
+/** 设置是全局低频入口，固定在侧栏底部，不属于一级导航。 */
 export const SETTINGS_NAV: NavItem = { id: 'settings', label: '设置', to: '/settings', icon: Settings }
 
 function matchesPrefix(pathname: string, prefix: string): boolean {
@@ -88,10 +86,23 @@ function matchesPrefix(pathname: string, prefix: string): boolean {
   return pathname === prefix || pathname.startsWith(`${prefix}/`)
 }
 
-/** 当前路径是否属于该导航项（含旧路由）。 */
+/** 当前路径是否属于该导航项（含显式归属的旧路由）。 */
 export function isNavItemActive(item: NavItem, pathname: string): boolean {
   if (matchesPrefix(pathname, item.to)) return true
   return (item.legacyPrefixes ?? []).some((prefix) => matchesPrefix(pathname, prefix))
+}
+
+/**
+ * 路径直接归属的一级分区；不归属任何分区时返回 `null`。
+ *
+ * `/learning`（中央工作区）与资料/阅读/回忆/兼容工作台等旧路由按设计返回
+ * `null`——它们的导航高亮由 sticky 规则决定，见 `lib/chrome/nav-selection.ts`。
+ */
+export function primaryNavIdForPath(pathname: string): PrimaryNavId | null {
+  for (const item of PRIMARY_NAV) {
+    if (isNavItemActive(item, pathname)) return item.id as PrimaryNavId
+  }
+  return null
 }
 
 /** 当前路径是否渲染中央工作区（只有 `/learning` 精确匹配）。 */
@@ -107,7 +118,7 @@ export function isOverviewPath(pathname: string): boolean {
 /** Prefix → page title, first match wins. */
 export const ROUTE_TITLES = [
   { prefix: '/goals', title: '目标' },
-  { prefix: '/learning', title: '学习' },
+  { prefix: '/learning', title: '工作区' },
   { prefix: '/upload', title: '资料中心' },
   { prefix: '/notes', title: '笔记' },
   { prefix: '/review', title: '复习' },

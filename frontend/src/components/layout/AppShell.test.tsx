@@ -1,23 +1,35 @@
-import { fireEvent, render, screen, within } from '@testing-library/react'
-import { MemoryRouter, Route, Routes } from 'react-router-dom'
+import { act, fireEvent, render, screen, within } from '@testing-library/react'
+import { createMemoryRouter, Link, MemoryRouter, Outlet, Route, RouterProvider, Routes } from 'react-router-dom'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { AppShell } from '@/components/layout/AppShell'
+import { resetChromeLayout } from '@/lib/chrome/layout-preferences'
+import { resetRememberedSection } from '@/lib/chrome/nav-selection'
 import { saveCurrentDocumentId, saveCurrentLearningUnit } from '@/lib/document-session'
 import { workspaceStore } from '@/lib/workspace/workspace-store'
 
 vi.mock('@/lib/version', () => ({ APP_DISPLAY_VERSION: 'v-test' }))
 
+function PageStub() {
+  return (
+    <>
+      <h1>页面正文</h1>
+      <header>工作台自有标题</header>
+      <footer className="fixed">工作台自有操作</footer>
+      <Link to="/learning">回到工作区</Link>
+    </>
+  )
+}
+
 function renderShell(path = '/') {
-  return render(<MemoryRouter initialEntries={[path]}><Routes><Route element={<AppShell />}><Route path="*" element={<><h1>页面正文</h1><header>工作台自有标题</header><footer className="fixed">工作台自有操作</footer></>} /></Route></Routes></MemoryRouter>)
+  return render(<MemoryRouter initialEntries={[path]}><Routes><Route element={<AppShell />}><Route path="*" element={<PageStub />} /></Route></Routes></MemoryRouter>)
 }
 
 const PRIMARY_LINKS = [
   ['概览', '/'],
   ['目标', '/goals'],
-  ['学习', '/learning'],
-  ['笔记', '/notes'],
   ['复习', '/review'],
+  ['笔记', '/notes'],
 ] as const
 
 function expectPrimaryNav(nav: HTMLElement) {
@@ -26,8 +38,11 @@ function expectPrimaryNav(nav: HTMLElement) {
   for (const [label, href] of PRIMARY_LINKS) {
     expect(links.getByRole('link', { name: label })).toHaveAttribute('href', href)
   }
-  // 设置是全局低频入口，固定底部，不属于五个一级导航。
+  // 设置是全局低频入口，固定底部，不属于一级导航。
   expect(links.queryByRole('link', { name: '设置' })).not.toBeInTheDocument()
+  // 冻结 IA：没有第五个“学习/内容库/OpenUI”入口。
+  expect(links.queryByRole('link', { name: '学习' })).not.toBeInTheDocument()
+  expect(nav.querySelector('a[href="/learning"]')).toBeNull()
 }
 
 function expectSettingsInFooter(sidebar: HTMLElement) {
@@ -39,6 +54,8 @@ function expectSettingsInFooter(sidebar: HTMLElement) {
 beforeEach(() => {
   localStorage.clear()
   workspaceStore.reset()
+  resetChromeLayout()
+  resetRememberedSection()
   Object.defineProperty(HTMLDialogElement.prototype, 'showModal', { configurable: true, value: function (this: HTMLDialogElement) {
     this.setAttribute('open', '')
     this.querySelector<HTMLButtonElement>('button')?.focus()
@@ -46,8 +63,8 @@ beforeEach(() => {
   Object.defineProperty(HTMLDialogElement.prototype, 'close', { configurable: true, value: function (this: HTMLDialogElement) { this.removeAttribute('open') } })
 })
 
-describe('AppShell five-item navigation', () => {
-  it('renders exactly the five primary entries from the manifest with settings in the bottom region', () => {
+describe('AppShell four-item navigation', () => {
+  it('renders exactly the four primary entries from the manifest with settings in the bottom region', () => {
     const { container } = renderShell('/')
     const desktop = screen.getByRole('navigation', { name: '主导航' })
     expectPrimaryNav(desktop)
@@ -61,16 +78,18 @@ describe('AppShell five-item navigation', () => {
 
     fireEvent.click(screen.getByRole('button', { name: '收起侧栏' }))
     expect(container.querySelector('.app-shell')).toHaveAttribute('data-sidebar', 'collapsed')
-    expect(container.querySelector('.app-shell')).toHaveStyle('--shell-sidebar-width: 5rem')
+    expect(container.querySelector('.app-shell')).toHaveStyle('--shell-sidebar-width: 4rem')
     const desktop = screen.getByRole('navigation', { name: '主导航' })
     expectPrimaryNav(desktop)
-    expect(within(desktop).getByRole('link', { name: '概览' })).toHaveAttribute('title', '概览')
+    for (const [label] of PRIMARY_LINKS) {
+      expect(within(desktop).getByRole('link', { name: label })).toHaveAttribute('title', label)
+    }
 
     fireEvent.click(screen.getByRole('button', { name: '展开侧栏' }))
     expect(container.querySelector('.app-shell')).toHaveAttribute('data-sidebar', 'expanded')
   })
 
-  it('mirrors the same five entries inside the native mobile dialog', () => {
+  it('mirrors the same four entries inside the native mobile dialog', () => {
     renderShell('/goals')
     fireEvent.click(screen.getByRole('button', { name: '打开导航' }))
     const dialog = screen.getByRole('dialog', { name: '导航' })
@@ -91,20 +110,22 @@ describe('AppShell five-item navigation', () => {
   it.each([
     ['/', '概览'],
     ['/goals', '目标'],
-    ['/learning', '学习'],
-    ['/notes', '笔记'],
     ['/review', '复习'],
+    ['/notes', '笔记'],
     ['/settings', '设置'],
-    // 旧路由继续点亮对应分区，而不是自成第六个导航。
-    ['/upload', '学习'],
-    ['/analysis/doc-1', '学习'],
-    ['/read/doc-1/unit-1', '学习'],
-    ['/reading/doc-1/unit-1', '学习'],
-    ['/recall/doc-1/unit-1', '学习'],
-    ['/study/doc-1', '学习'],
-    ['/history/doc-1/attempt-1', '学习'],
+    // 旧复习队列显式归属“复习”。
     ['/weakness', '复习'],
     ['/weakness/document/doc-1', '复习'],
+    // 中央工作区与资料/阅读/回忆/兼容工作台不归属任何一级分区：
+    // 冷启动没有 sticky 记忆时回落到“概览”，而不是被硬说成某个分区。
+    ['/learning', '概览'],
+    ['/upload', '概览'],
+    ['/analysis/doc-1', '概览'],
+    ['/read/doc-1/unit-1', '概览'],
+    ['/reading/doc-1/unit-1', '概览'],
+    ['/recall/doc-1/unit-1', '概览'],
+    ['/study/doc-1', '概览'],
+    ['/history/doc-1/attempt-1', '概览'],
   ])('marks %s as active under %s', (path, label) => {
     saveCurrentDocumentId('doc-1')
     const { container } = renderShell(path)
@@ -128,6 +149,9 @@ describe('AppShell five-item navigation', () => {
     expect(screen.getByText('工作台自有操作')).toBeInTheDocument()
     expect(screen.queryByRole('button', { name: '返回启动器' })).not.toBeInTheDocument()
     expect(screen.getByRole('button', { name: '打开导航' })).toBeInTheDocument()
+    // 兼容工作台没有内容顶栏，所以 Agent 入口留在右侧窄栏，而不是盖住页面自己的进度条。
+    expect(container.querySelector('.app-shell')).toHaveAttribute('data-agent', 'closed')
+    expect(screen.getByRole('button', { name: '打开 Agent' })).toBeInTheDocument()
   })
 
   it('keeps the legacy review queue reachable without a second first-level entry', () => {
@@ -136,6 +160,41 @@ describe('AppShell five-item navigation', () => {
     expect(nav.querySelector('a[href^="/weakness"]')).toBeNull()
     expect(screen.getByText('旧复习队列')).toBeInTheDocument()
     expect(within(nav).getByRole('link', { name: '复习' })).toHaveAttribute('aria-current', 'page')
+  })
+})
+
+describe('AppShell sticky navigation for paths outside the four sections', () => {
+  it('keeps highlighting the last visited primary section on workspace and legacy routes', async () => {
+    const router = createMemoryRouter([
+      {
+        element: <AppShell />,
+        children: [{ path: '/', element: <><Outlet /><Link to="/learning">回到工作区</Link></> }, { path: '*', element: <p>正文</p> }],
+      },
+    ], { initialEntries: ['/review'] })
+    render(<RouterProvider router={router} />)
+
+    const activeLabel = () => screen.getByRole('navigation', { name: '主导航' }).querySelector('a[aria-current="page"]')?.textContent
+    expect(activeLabel()).toBe('复习')
+
+    // 中央工作区不归属任何一级分区：高亮保持上一次真实访问的“复习”。
+    await act(async () => { await router.navigate('/learning') })
+    expect(activeLabel()).toBe('复习')
+
+    // 旧资料路由同理。
+    await act(async () => { await router.navigate('/analysis/doc-1') })
+    expect(activeLabel()).toBe('复习')
+
+    // 真正访问另一个一级分区后才改变 sticky 记忆。
+    await act(async () => { await router.navigate('/notes') })
+    expect(activeLabel()).toBe('笔记')
+
+    await act(async () => { await router.navigate('/upload') })
+    expect(activeLabel()).toBe('笔记')
+  })
+
+  it('falls back to the overview section on a cold start in the workspace', () => {
+    renderShell('/learning')
+    expect(within(screen.getByRole('navigation', { name: '主导航' })).getByRole('link', { name: '概览' })).toHaveAttribute('aria-current', 'page')
   })
 })
 
@@ -150,12 +209,13 @@ describe('AppShell workspace persistence', () => {
     workspaceStore.openTab({ kind: 'note', id: 'note_keep', revision: 3 })
     const tabId = workspaceStore.getSnapshot().layout.panes.pane_1!.tabs[0]!.tabId
 
+    // 一级导航里不再有“学习”入口，但 /learning 仍可达（测试页面里的链接等同于深链接/返回）。
     fireEvent.click(within(screen.getByRole('navigation', { name: '主导航' })).getByRole('link', { name: '笔记' }))
     expect(screen.getByTestId('workspace-shell')).toHaveAttribute('hidden')
     // Store state lives outside the route: pane + tab survive the navigation.
     expect(workspaceStore.getSnapshot().layout.panes.pane_1!.activeTabId).toBe(tabId)
 
-    fireEvent.click(within(screen.getByRole('navigation', { name: '主导航' })).getByRole('link', { name: '学习' }))
+    fireEvent.click(screen.getByRole('link', { name: '回到工作区' }))
     expect(screen.getByTestId('workspace-shell')).not.toHaveAttribute('hidden')
     const pane = workspaceStore.getSnapshot().layout.panes.pane_1!
     expect(pane.tabs.map((tab) => tab.tabId)).toContain(tabId)
