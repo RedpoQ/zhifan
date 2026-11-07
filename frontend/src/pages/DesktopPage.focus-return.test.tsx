@@ -92,8 +92,10 @@ describe('DesktopPage deep-link app mode and focus return (F-01)', () => {
   it('keeps AppShell mounted for deep link /study/:id -> /analysis/:id (control)', async () => {
     const { container } = renderDesktop('/study/doc-1')
     const shell = shellOf(container)!
-    await navigateViaDrawer('学习')
-    expect(screen.getByTestId('path')).toHaveTextContent('/learning')
+    // 四入口 IA 已冻结：“学习”不再是导航项，改用“复习”验证同一个不变量
+    // （抽屉导航后 AppShell 仍挂载、焦点回到“打开导航”）。
+    await navigateViaDrawer('复习')
+    expect(screen.getByTestId('path')).toHaveTextContent('/review')
     expect(shellOf(container)).toBe(shell)
     expect(document.activeElement).toBe(screen.getByRole('button', { name: '打开导航' }))
   })
