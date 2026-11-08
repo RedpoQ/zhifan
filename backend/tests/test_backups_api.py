@@ -10,6 +10,8 @@ to keep merges small), so these tests go through the real `app.main:app`.
 
 from __future__ import annotations
 
+import errno
+import shutil
 from pathlib import Path
 
 import pytest
@@ -124,3 +126,62 @@ def test_backup_of_a_missing_database_is_a_domain_error(
     assert response.status_code == 409
     assert response.json()["detail"]["code"] == "SOURCE_UNAVAILABLE"
     assert not db_path.exists()
+
+
+def test_an_unverified_snapshot_is_reported_as_unverified(
+    client: tuple[TestClient, Path, Path],
+) -> None:
+    """The API must not turn a snapshot with a missing original into `verified`."""
+    api, _db_path, data_root = client
+    (data_root / "documents" / "doc_1" / "source.pdf").unlink()
+
+    created = api.post("/api/backups")
+    assert created.status_code == 200, created.text
+    assert created.json()["consistent"] is False
+    snapshot_id = created.json()["snapshotId"]
+
+    inspected = api.get(f"/api/backups/{snapshot_id}")
+
+    assert inspected.status_code == 200, inspected.text
+    assert inspected.json()["verified"] is False
+    assert {"code": "BACKUP_MISSING_SOURCE", "path": "documents/doc_1/source.pdf"} in (
+        inspected.json()["problems"]
+    )
+
+
+def test_a_full_disk_is_reported_with_a_code(
+    client: tuple[TestClient, Path, Path], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A disk failure must not reach the client as a bare 500 without a code."""
+    api, _db_path, _data_root = client
+
+    def full(*args, **kwargs):
+        raise OSError(errno.ENOSPC, "No space left on device")
+
+    monkeypatch.setattr(shutil, "copy2", full)
+
+    response = api.post("/api/backups")
+
+    assert response.status_code == 507
+    assert response.json()["detail"]["code"] == "BACKUP_NO_SPACE"
+
+
+def test_a_full_disk_during_restore_is_reported_with_a_code(
+    client: tuple[TestClient, Path, Path], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    api, _db_path, data_root = client
+    snapshot_id = api.post("/api/backups").json()["snapshotId"]
+    source = data_root / "documents" / "doc_1" / "source.pdf"
+    source.write_bytes(b"v2")
+
+    def full(*args, **kwargs):
+        raise OSError(errno.ENOSPC, "No space left on device")
+
+    monkeypatch.setattr(shutil, "copy2", full)
+
+    response = api.post(f"/api/backups/{snapshot_id}/restore", json={"confirm": True})
+
+    assert response.status_code == 507
+    assert response.json()["detail"]["code"] == "BACKUP_NO_SPACE"
+    monkeypatch.undo()
+    assert source.read_bytes() == b"v2"

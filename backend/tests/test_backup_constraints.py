@@ -376,5 +376,16 @@ def test_restore_keeps_the_document_directory_set_equal_to_the_rows(goal_db: Pat
     manifest = json.loads(
         (Path(snapshot["artifactPath"]) / "manifest.json").read_text(encoding="utf-8")
     )
-    assert manifest["consistency"]["consistent"] is True
+    # The invariant this test is about: rows and directories agree, which is what
+    # lets a restore run at all. This fixture seeds document rows whose original
+    # file was never written, so the snapshot is honestly not `consistent` as a
+    # whole — that part is pinned in test_backup_service.py.
+    assert manifest["consistency"]["documentRowsMatchDirs"] is True
+    assert manifest["consistency"]["missingDocumentDirs"] == []
+    assert manifest["consistency"]["orphanDocumentDirs"] == []
+    assert manifest["consistency"]["consistent"] is False
+    assert manifest["consistency"]["missingSourceFiles"] == [
+        "documents/d1/notes.md",
+        "documents/d2/notes.md",
+    ]
     assert backup_service.FORMAT_VERSION == manifest["formatVersion"]
