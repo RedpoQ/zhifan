@@ -565,11 +565,11 @@ Design Freeze 的含义：
 
 `R1_BACKLOG.yaml` 的 R1-005 状态在集成验收完成前保持 BLOCKED，不在本条目中提前标 DONE。
 
-## 2026-11-08：`reconfirm_required` 由显式确认端点消解（新增 `POST /api/goals/{goalId}/completion-confirmation`）
+## 2026-11-08：`reconfirm_required` 由显式确认端点消解（新增 `POST /api/goals/{goal_id}/completion-confirmation`）
 
 决定：
 
-- 新增 additive 端点 `POST /api/goals/{goalId}/completion-confirmation`：目标处于 `completed` 时，把**当前最新 intent version** 追加为一条完成确认（`confirmation_no` 递增）。既有 `change_lifecycle` 的返回值语义与 `completed → completed = UNCHANGED` 分支不变；不改 lifecycle 枚举、不改 `ALLOWED_LIFECYCLE_TRANSITIONS`、不改 `m0013` 表结构。
+- 新增 additive 端点 `POST /api/goals/{goal_id}/completion-confirmation`：目标处于 `completed` 时，把**当前最新 intent version** 追加为一条完成确认（`confirmation_no` 递增）。既有 `change_lifecycle` 的返回值语义与 `completed → completed = UNCHANGED` 分支不变；不改 lifecycle 枚举、不改 `ALLOWED_LIFECYCLE_TRANSITIONS`、不改 `m0013` 表结构。
 - 确认绑定**整版 intent version**：任何产生新 intent version 的编辑（含只改名称/措辞）都会让派生状态回到 `reconfirm_required`，必须重新确认；不做名称豁免，也不引入"实质性变更"的语义分类。
 - `expectedIntentVersionNo` **必填**（缺失 → 422，不写行）；与事务内当前版本不符 → 409。服务端**不得**自行选版，不得把用户没看过的版本写成用户断言。
 - 判定优先级固定，身份判定先于前置校验：目标存在 → 状态为 `completed` → 「请求版本是否已有确认行」（是 → 200 `already_confirmed`，跳过后续校验）→ `expectedIntentVersionNo` → `expectedConfirmationNo`（若给出）→ 追加。这样响应丢失后的**原样重试**（携带已过期的 `expectedConfirmationNo`）不会被误报成 409。

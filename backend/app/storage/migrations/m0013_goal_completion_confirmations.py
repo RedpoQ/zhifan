@@ -35,8 +35,13 @@ So the completion assertion gets its own append-only table:
 
 The table changes nothing about lifecycle: ``completed`` still means "the user
 pressed complete", the status set is unchanged, and the ``completed -> archived``
-transition table is untouched. A confirmation is written only by the single
-existing transition point (``change_lifecycle``), inside its transaction.
+transition table is untouched. A confirmation is written by exactly two
+application-layer entry points, both inside their own ``BEGIN IMMEDIATE``
+transaction and both routed through ``app.services.goal_intent_service``:
+``change_lifecycle`` (the first confirmation, for the version current when the
+goal really becomes ``completed``) and ``confirm_completion`` (an explicit later
+assertion, ADR 2026-11-08). Neither rewrites history; the table itself stays
+append-only.
 """
 from __future__ import annotations
 

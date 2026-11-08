@@ -65,6 +65,15 @@ Missing environment, dependencies, or a version mismatch means `BLOCKED`.
 Validation must not silently install dependencies or switch to system/temporary
 Python; backend verification uses the canonical environment.
 
+A task worktree does not get its own `backend/.venv`. Symlinking it to the main
+checkout's venv is acceptable (the dependency set is identical, and installing
+per worktree is not allowed), but that venv has the main checkout
+editably installed: running `python <script.py>` or plain `pytest` from the wrong
+cwd can import `app` from the **main** checkout and silently validate the wrong
+tree. Run through `scripts/backend-python.sh` (it runs from `backend`) and, when
+in doubt, confirm `python -c "import app; print(app.__file__)"` points at the
+worktree you meant to test.
+
 For Windows-specific verification, use `backend/.venv/Scripts/python.exe` and
 report its executable/version against the same pin. Windows environment setup
 and execution require their own verification.
