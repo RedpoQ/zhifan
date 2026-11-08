@@ -18,15 +18,18 @@ import { useCallback, useEffect, useMemo, useState, useSyncExternalStore } from 
 import {
   LEGACY_REVIEW_STATUS_LABELS,
   REVIEW_COMPLETION_NOTICE,
-  type ReviewFeedback,
   type ReviewHint,
   type ReviewNextSuggestion,
   type ReviewPrompt,
   type ReviewResponse,
-  type ReviewSelfAssessment,
   type ReviewSession,
   type ReviewTeachingSegment,
 } from '@/lib/clients/review'
+import {
+  REVIEW_FEEDBACK_SOURCE_LABELS,
+  REVIEW_SELF_ASSESSMENT_LABELS,
+  suggestionReasonLabel,
+} from '@/lib/review/review-labels'
 
 import type { TabRendererProps } from '@/components/workspace-host/registry'
 
@@ -45,36 +48,6 @@ const STATE_LABELS: Record<ReviewSession['state'], string> = {
   active: '复习中',
   completed: '本次复习已完成',
   abandoned: '已放弃',
-}
-
-const SELF_ASSESSMENT_LABELS: Record<ReviewSelfAssessment, string> = {
-  understood: '记得（自报）',
-  partial: '部分记得（自报）',
-  unsure: '不确定（自报）',
-}
-
-const FEEDBACK_SOURCE_LABELS: Record<ReviewFeedback['sourceType'], string> = {
-  model_inference: '模型反馈',
-  user_report: '用户补充',
-}
-
-/** Explainable reason -> user-facing sentence. Unknown codes are shown as-is. */
-const SUGGESTION_REASON_LABELS: Record<string, string> = {
-  no_explicit_due_date: '还没有明确的检查时间（不会因此被排成最差）',
-  explicit_due_at: '已手动指定检查时间',
-  teaching_segment_closed: '转教学已经结束',
-  unanswered_prompt: '还有题目没有作答',
-  hint_was_used: '本次使用过提示',
-  self_reported_partial: '自评为「部分记得」',
-  self_reported_unsure: '自评为「不确定」',
-  session_state_prepared: '会话尚未开始',
-  session_state_active: '会话仍在进行',
-  session_state_completed: '会话已结束',
-  session_state_abandoned: '会话已放弃',
-}
-
-function suggestionReasonLabel(reason: string): string {
-  return SUGGESTION_REASON_LABELS[reason] ?? reason
 }
 
 function PromptList({
@@ -146,7 +119,7 @@ function PromptList({
                           自评：
                           {response.selfAssessment === null
                             ? '未自评'
-                            : SELF_ASSESSMENT_LABELS[response.selfAssessment]}
+                            : REVIEW_SELF_ASSESSMENT_LABELS[response.selfAssessment]}
                           {' · '}
                           来源：用户自报（不是自动判定）
                         </p>
@@ -161,7 +134,7 @@ function PromptList({
                               {response.feedbacks.map((feedback) => (
                                 <li key={feedback.id}>
                                   <span className="font-medium">
-                                    {FEEDBACK_SOURCE_LABELS[feedback.sourceType]}
+                                    {REVIEW_FEEDBACK_SOURCE_LABELS[feedback.sourceType]}
                                   </span>
                                   {feedback.verdict === null ? '' : `（结论：${feedback.verdict}）`}
                                   ：{feedback.body}
