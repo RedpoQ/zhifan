@@ -451,3 +451,87 @@ backend/app/services/agent/tools/
 
 仅由 W2 改 `backend/app/services/agent/tools/goals.py`（必要时 `spec.py` 的共享参数校验）与其测试。
 API、领域服务、前端、迁移均不改。
+
+## 10. 目标完成确认（2026-11-07 增补，C2-A2-M0013）
+
+本表存在的原因：`goal_lifecycle_events` 能回答"何时完成"，不能回答"当时生效的是哪一版完成条件"——
+它没有承载版本的列，单列 FK 挡不住跨目标引用，秒级时间戳在同一秒内"完成→改条件"时会并列，
+`note` 是自由文本且 append-only 不可更正。完整证明见
+[`GOAL_COMPLETION_CONFIRMATION_PROOF.md`](GOAL_COMPLETION_CONFIRMATION_PROOF.md)（结论 `PROOF_INSUFFICIENT`）。
+
+### 10.1 表结构（迁移 `0013_goal_completion_confirmations`）
+
+DDL（`backend/app/storage/migrations/m0013_goal_completion_confirmations.py`）：
+
+```sql
+CREATE TABLE IF NOT EXISTS goal_completion_confirmations (
+  id TEXT PRIMARY KEY NOT NULL,                 -- goal_confirmation_<32 hex>
+  goal_id TEXT NOT NULL,
+  confirmation_no INTEGER NOT NULL              -- 每目标 1..N，决定"最新"
+    CHECK(typeof(confirmation_no) = 'integer' AND confirmation_no > 0),
+  intent_version_id TEXT NOT NULL,              -- 确认时被视为"当前"的意图版本
+  confirmed_at TEXT NOT NULL,                   -- 用户按完成的挂钟时间，仅作记录
+  created_at TEXT NOT NULL,
+  UNIQUE(goal_id, confirmation_no),             -- 排序键
+  UNIQUE(goal_id, intent_version_id),           -- 同一版本的重复确认是冲突
+  FOREIGN KEY(intent_version_id, goal_id)
+    REFERENCES goal_intent_versions(id, goal_id)
+    ON DELETE RESTRICT ON UPDATE RESTRICT,
+  FOREIGN KEY(goal_id) REFERENCES goals(id)
+    ON DELETE RESTRICT ON UPDATE RESTRICT
+)
+```
+
+触发器：`goal_completion_confirmations_no_update` / `_no_delete`（append-only）、
+`goal_completion_confirmations_insert_guard`（id 不重复 + `confirmation_no` 必须是该目标的下一个号）。
+
+| 规则 | 由谁保证 |
+| --- | --- |
+| 版本必须存在且属于同一目标 | 复合 FK；父键是 `m0005` 已声明的 `UNIQUE(id, goal_id)` |
+| "最新确认" = `MAX(confirmation_no)` | 数字列 + 唯一约束；`confirmed_at` 不参与排序或比较 |
+| 历史不可改写 | 两个 append-only 触发器 |
+| 迁移不回填 | 步骤只 `CREATE ... IF NOT EXISTS`，不写任何行 |
+
+### 10.2 写入点
+
+唯一写入点是既有生命周期唯一入口 `goal_intent_service.change_lifecycle`：当 `target_status == 'completed'`
+且状态确实发生转换时，在**同一个** `BEGIN IMMEDIATE` 内用事务内 `current_intent_version` 的 id 写一行确认。
+重复完成（`completed → completed`）走既有 `UNCHANGED` 分支，不写第二行；之后 `update_goal` 追加意图版本
+不改写、不补写旧确认。目标没有任何 intent version（仅严格模型目标）时完成动作照常成功，写 0 行。
+
+`lifecycleStatus`、`LIFECYCLE_STATUSES`、`ALLOWED_LIFECYCLE_TRANSITIONS`、`event_kind` 枚举均未因本表改动。
+
+### 10.3 响应字段 `completionConfirmation`
+
+`GET /api/goals/{id}` 与 `GET /api/goals`（列表投影）各新增一个 additive 字段，既有字段不变：
+
+```json
+"completionConfirmation": {
+  "intentVersionId": "goal_intent_…",
+  "confirmedAt": "2026-11-07T00:00:00+00:00",
+  "status": "confirmed"
+}
+```
+
+`status` 只有三态，全部在读取时计算、不落库：
+
+| 值 | 条件 | 字段取值 |
+| --- | --- | --- |
+| `unknown` | 没有任何确认行：尚未完成，或 0013 之前完成的历史数据 | `intentVersionId` / `confirmedAt` 为 `null` |
+| `confirmed` | 最新确认的版本 == 当前最新 intent version | 均为确认行的值 |
+| `reconfirm_required` | 有确认行，但当前最新 intent version 已不是被确认的那一版 | 均为确认行的值 |
+
+**`unknown` 是承诺，不是待办**：历史 `completed` 目标不回填、不推断。当时的版本在现有结构里不可证明
+（见证明文档 §3），伪造一条用户断言又无法更正。
+
+**重新确认动作尚未提供 HTTP 端点（`PENDING_APPROVAL`）**：因此 `reconfirm_required` 目前是终态，只能被读取；
+把状态变回 `confirmed` 需要产品决定后的新接口（例如带 `expectedVersionNo` 前置条件的
+`POST /api/goals/{id}/completion-confirmation`）。表结构已支持该动作（`confirmation_no` 递增 +
+`UNIQUE(goal_id, intent_version_id)` 只挡同版本重复）。本批也**未**决定 `reconfirm_required` 是否阻断
+`completed → archived`，现状是不阻断。
+
+### 10.4 所有权
+
+存储原语在 `app/storage/goal_intent_repository.py`（`insert_completion_confirmation`、
+`next_confirmation_no`、`latest_completion_confirmation`）；决策与派生投影在
+`app/services/goal_intent_service.py`。API 层只透传既有 GET 的响应，未新增路由。

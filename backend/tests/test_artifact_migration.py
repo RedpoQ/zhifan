@@ -205,7 +205,9 @@ def test_upgrading_an_0011_installation_adds_the_table_and_the_ledger_row(
     assert ledger[0][0] == ARTIFACTS_STEP
     assert ledger[0][1], "the ledger row is stamped with an applied_at timestamp"
     assert "artifacts" in _tables(db_path)
-    assert _ledger(db_path)[-1] == ARTIFACTS_STEP
+    # Every registered step is applied, in order - not "0012 happens to be the
+    # newest step registered", which another migration would silently break.
+    assert _ledger(db_path) == list(migrations.baseline_and_steps())
 
 
 def test_repeated_init_neither_duplicates_nor_redates_the_step(db_path: Path) -> None:

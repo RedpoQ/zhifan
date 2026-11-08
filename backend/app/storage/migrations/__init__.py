@@ -172,6 +172,7 @@ def _load_registry() -> tuple[Migration, ...]:
     from .m0010_note_links import MIGRATION as note_links
     from .m0011_backups import MIGRATION as backups
     from .m0012_artifacts import MIGRATION as artifacts
+    from .m0013_goal_completion_confirmations import MIGRATION as goal_completion_confirmations
 
     return (
         activity_observation,
@@ -185,6 +186,7 @@ def _load_registry() -> tuple[Migration, ...]:
         note_links,
         backups,
         artifacts,
+        goal_completion_confirmations,
     )
 
 
