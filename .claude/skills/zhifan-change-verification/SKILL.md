@@ -10,19 +10,8 @@ description: Worker 完成修改、准备提交或交付前使用。按改动面
 
 ## 1. 判定改动面与风险
 
-按实际 diff 归类，按 `docs/TEST_GATE.md` 选最低验证；再按风险定审查动作：
-
-| 风险 | 典型改动 | 审查动作 |
-| --- | --- | --- |
-| 低 | 文案、纯移动、注释、类型标注 | 不派审查；门禁 + 相关测试 + 自己逐行读 diff |
-| 中 | 模块内功能、新只读接口、页面行为 | 默认不派；经验性验证 + 自检 |
-| 高 | 权限、数据一致性、事务、状态机、文件副作用、IPC、安全边界、迁移 | 必须派一次风险聚焦审查（优先 `architecture-auditor`） |
-
-不确定就按更高一级走。
-
-**治理元变更**（`docs/REVIEW_POLICY.md §6.1`）不受上表低风险行豁免：改变放行条件、风险分类、
-检查覆盖、豁免机制或权限边界的改动按高风险处理，必须派一次范围限定的独立审查。判定方法是能指出
-「改前怎么判、改后怎么判」的那一条治理行为；指不出来才算普通文档改动。
+按实际 diff 归类，按 `docs/TEST_GATE.md` 选最低验证。风险分级与「该不该派审查」只写在一处：
+`docs/REVIEW_POLICY.md §6`；治理元变更见同文件 §6.1（不受低风险豁免）。不确定就按更高一级走。
 
 ## 2. 实际驱动软件（默认证据）
 
@@ -51,19 +40,11 @@ description: Worker 完成修改、准备提交或交付前使用。按改动面
 
 ## 3. 机械检查
 
-```bash
-bash scripts/backend-python.sh -m pytest \
-  tests/test_architecture_gate_imports.py \
-  tests/test_architecture_gate_review_sql.py \
-  tests/test_architecture_gate_sqlite.py \
-  tests/test_architecture_gate_frontend.py
-bash scripts/backend-python.sh -m pytest            # 按风险决定是否全量
-(cd frontend && npm test && npm run lint && npm run build)
-(cd frontend/src-tauri && cargo test)
-```
+命令只写在一处：`docs/TEST_GATE.md`（按改动面选行）。执行时守三条约束：
 
-只用 `backend/.venv`；环境缺失报 `BLOCKED`，不换解释器、不装依赖。改到门禁规则或其基线时，
-按 `TEST_GATE.md` 额外跑全量。门禁语义与边界见 `docs/ARCHITECTURE_GATE.md`。
+- 只用 `backend/.venv`；环境缺失报 `BLOCKED`，不换解释器、不装依赖；
+- 改到门禁规则或其基线时，按 `TEST_GATE.md` 额外跑全量；
+- 门禁语义与边界见 `docs/ARCHITECTURE_GATE.md`。
 
 ## 4. 高风险改动的性质检查
 
