@@ -283,7 +283,7 @@ describe('AgentDock shell layout contract', () => {
 
     const panel = screen.getByRole('complementary', { name: 'Agent' })
     const header = within(panel).getByTestId('agent-panel-header')
-    expect(within(header).getByText('Agent')).toBeInTheDocument()
+    expect(within(header).getByText('知返 Agent')).toBeInTheDocument()
     const close = within(header).getByRole('button', { name: '关闭 Agent' })
     expect(header.lastElementChild).toBe(close)
   })

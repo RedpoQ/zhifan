@@ -4,7 +4,7 @@ import { RESIZE_STEP } from '@/lib/chrome/layout-preferences'
 import { cn } from '@/lib/utils'
 
 type PaneResizerProps = {
-  /** 可访问名称，例如“调整侧栏宽度”。 */
+  /** 可访问名称，例如“调整导航宽度”。 */
   label: string
   /** 当前宽度（px），同时是分隔线的 `aria-valuenow`。 */
   value: number
@@ -77,6 +77,7 @@ export function PaneResizer({ label, value, min, max, invert = false, onChange, 
       aria-valuetext={`${Math.round(value)} 像素`}
       tabIndex={0}
       data-testid="pane-resizer"
+      title={`拖动${label}；双击恢复默认；方向键微调`}
       onPointerDown={onPointerDown}
       onPointerMove={onPointerMove}
       onPointerUp={endDrag}
