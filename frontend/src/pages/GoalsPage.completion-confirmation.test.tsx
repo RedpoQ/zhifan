@@ -1,4 +1,4 @@
-import { fireEvent, render, screen, waitFor, within } from '@testing-library/react'
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { MemoryRouter, Route, Routes } from 'react-router-dom'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
@@ -456,6 +456,66 @@ describe('GoalsPage completion reconfirmation ⑥: 404 / 422 / network', () => {
 })
 
 describe('GoalsPage completion reconfirmation ⑦: single flight', () => {
+  it('sends exactly one request when the enabled button is clicked twice in one tick', async () => {
+    // 真正证明 ref 单飞：两次点击发生在同一批更新里，第二次看到的按钮仍是
+    // enabled（disabled 还没渲染出来），能挡住它的只有代码里的 in-flight 锁。
+    const gate = deferred<GoalDetail>()
+    getGoal.mockReturnValue(gate.promise)
+    confirmGoalCompletion.mockResolvedValue(written('applied'))
+
+    renderGoals()
+    const button = await screen.findByRole('button', { name: '重新确认' })
+    expect(button).toBeEnabled()
+
+    act(() => {
+      button.dispatchEvent(new MouseEvent('click', { bubbles: true }))
+      button.dispatchEvent(new MouseEvent('click', { bubbles: true }))
+    })
+
+    gate.resolve(detail())
+    await waitFor(() =>
+      expect(noticeOf('goal-1')).toHaveAttribute('data-completion-confirmation', 'confirmed'),
+    )
+    expect(getGoal).toHaveBeenCalledTimes(1)
+    expect(confirmGoalCompletion).toHaveBeenCalledTimes(1)
+  })
+
+  it('does not leave a clickable button that silently ignores clicks while a 409 refresh runs', async () => {
+    // F5：409 之后重读期间按钮不能"看起来可点、点了没反应"。
+    const list = deferred<{ goals: GoalSummary[]; total: number }>()
+    const reconfirmList = {
+      goals: [summary({ completionConfirmation: reconfirmRequired() })],
+      total: 1,
+    }
+    listGoals.mockReturnValueOnce(Promise.resolve(reconfirmList))
+    listGoals.mockReturnValueOnce(list.promise)
+    confirmGoalCompletion.mockRejectedValue(
+      new GoalApiError('完成条件已更新，请重新读取后再确认。', 'REVISION_CONFLICT', 409),
+    )
+
+    renderGoals()
+    await userEvent.setup().click(await screen.findByRole('button', { name: '重新确认' }))
+    await waitFor(() =>
+      expect(within(cardOf('goal-1')).getByRole('alert')).toHaveTextContent(
+        '完成条件已被更新，请刷新后重试。',
+      ),
+    )
+
+    // 重读还没回来：按钮处于进行中，点它不会再发请求。
+    const pendingButton = within(noticeOf('goal-1')).getByRole('button')
+    expect(pendingButton).toBeDisabled()
+    fireEvent.click(pendingButton)
+    expect(getGoal).toHaveBeenCalledTimes(1)
+
+    list.resolve(reconfirmList)
+    await waitFor(() => expect(within(noticeOf('goal-1')).getByRole('button')).toBeEnabled())
+    // 刷新结束后错误仍在，且从头到尾没有第二个确认请求。
+    expect(within(cardOf('goal-1')).getByRole('alert')).toHaveTextContent(
+      '完成条件已被更新，请刷新后重试。',
+    )
+    expect(confirmGoalCompletion).toHaveBeenCalledTimes(1)
+  })
+
   it('sends exactly one request even when the button is clicked again while pending', async () => {
     const user = userEvent.setup()
     const gate = deferred<GoalDetail>()

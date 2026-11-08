@@ -345,12 +345,12 @@ export function GoalsPage() {
         reason instanceof GoalApiError &&
         (reason.status === 409 || reason.code === 'REVISION_CONFLICT')
       ) {
-        setReconfirmState({
-          goalId,
-          pending: false,
-          error: '完成条件已被更新，请刷新后重试。',
-        })
+        const conflictError = '完成条件已被更新，请刷新后重试。'
+        // 保持 pending 直到重读结束：刷新期间按钮看起来可点、点了却被单飞锁静默
+        // 忽略，是最糟的一种「假可用」。错误文案先在重读期间就显示出来。
+        setReconfirmState({ goalId, pending: true, error: conflictError })
         await refreshAfterReconfirmConflict()
+        setReconfirmState({ goalId, pending: false, error: conflictError })
         return
       }
       setReconfirmState({ goalId, pending: false, error: reconfirmErrorMessage(reason) })
