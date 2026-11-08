@@ -1,4 +1,4 @@
-import { act, render, screen, waitFor, within } from '@testing-library/react'
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { MemoryRouter } from 'react-router-dom'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
@@ -261,8 +261,8 @@ describe('复习工作区：按题型作答', () => {
     expect(invalid).toHaveTextContent('先填空或勾选至少一项，再提交。')
     expect(recordReviewResponseMock).not.toHaveBeenCalled()
 
-    await user.type(screen.getByTestId('review-blank-1'), 'None')
-    await user.type(screen.getByTestId('review-blank-2'), 'list()')
+    fireEvent.change(screen.getByTestId('review-blank-1'), { target: { value: 'None' } })
+    fireEvent.change(screen.getByTestId('review-blank-2'), { target: { value: 'list()' } })
     await user.click(screen.getByTestId('review-check-A'))
     await user.click(screen.getByRole('button', { name: '检查填空并验证' }))
 
@@ -304,7 +304,9 @@ describe('复习工作区：按题型作答', () => {
     renderReview()
 
     await screen.findByTestId('review-answer-explain')
-    await user.type(screen.getByLabelText('用你自己的话说明'), '因为 def 是一条可执行语句。')
+    fireEvent.change(screen.getByLabelText('用你自己的话说明'), {
+      target: { value: '因为 def 是一条可执行语句。' },
+    })
     await user.selectOptions(screen.getByTestId('review-self-assessment'), 'partial')
     await user.click(screen.getByRole('button', { name: '确认概念理解并记入系统' }))
 
@@ -327,7 +329,9 @@ describe('复习工作区：按题型作答', () => {
     expect(notice).toHaveTextContent('后端没有代码执行接口')
     expect(screen.queryByRole('button', { name: '运行代码' })).not.toBeInTheDocument()
 
-    await user.type(screen.getByLabelText('代码与运行结论'), 'def safe(x=None): ...')
+    fireEvent.change(screen.getByLabelText('代码与运行结论'), {
+      target: { value: 'def safe(x=None): ...' },
+    })
     await user.click(screen.getByRole('button', { name: '检查答案并提交' }))
 
     await waitFor(() => expect(recordReviewResponseMock).toHaveBeenCalledTimes(1))
@@ -363,10 +367,17 @@ describe('复习工作区：提示、幂等与失败', () => {
 
   it('does not send a second response while the first submit is still in flight', async () => {
     renderReviewSinglePrompt()
-    recordReviewResponseMock.mockImplementation(() => new Promise(() => {}))
+    // 用可控的 deferred：测试结束前一定 resolve，避免把「永不完成」的写入留在事件循环里。
+    let settle: ((value: Awaited<ReturnType<typeof recordReviewResponse>>) => void) | null = null
+    recordReviewResponseMock.mockImplementation(
+      () =>
+        new Promise((resolve) => {
+          settle = resolve
+        }),
+    )
 
     const button = await screen.findByRole('button', { name: '检查填空并验证' })
-    await userEvent.setup().type(screen.getByTestId('review-blank-1'), 'None')
+    fireEvent.change(screen.getByTestId('review-blank-1'), { target: { value: 'None' } })
 
     // 同一次事件循环里的两次点击：DOM 的 disabled 还来不及生效，只能由 single-flight 守卫挡住。
     act(() => {
@@ -378,6 +389,13 @@ describe('复习工作区：提示、幂等与失败', () => {
     await waitFor(() =>
       expect(screen.getByRole('button', { name: '提交中…' })).toBeDisabled(),
     )
+
+    await act(async () => {
+      settle?.({ status: 'applied', response: makeResponse({ body: '填空1：None' }) })
+    })
+    expect(await screen.findByTestId('review-answer-notice')).toHaveTextContent(
+      '作答已记录到 review_responses',
+    )
   })
 
   it('shows a failed answer write instead of claiming success', async () => {
@@ -385,7 +403,7 @@ describe('复习工作区：提示、幂等与失败', () => {
     renderReviewSinglePrompt()
     recordReviewResponseMock.mockRejectedValue(new Error('网络中断'))
 
-    await user.type(await screen.findByTestId('review-blank-1'), 'None')
+    fireEvent.change(await screen.findByTestId('review-blank-1'), { target: { value: 'None' } })
     await user.click(screen.getByRole('button', { name: '检查填空并验证' }))
 
     const alert = await screen.findByTestId('review-answer-notice')
@@ -437,7 +455,9 @@ describe('复习工作区：反馈与下次复习', () => {
     expect(within(panel).getByText('还没有反馈记录。')).toBeInTheDocument()
 
     await user.selectOptions(within(panel).getByTestId('review-feedback-verdict'), 'partial')
-    await user.type(within(panel).getByLabelText('核对说明'), '第二个空写错了')
+    fireEvent.change(within(panel).getByLabelText('核对说明'), {
+      target: { value: '第二个空写错了' },
+    })
     await user.click(within(panel).getByRole('button', { name: '记录我的核对结论' }))
 
     await waitFor(() => expect(recordReviewFeedbackMock).toHaveBeenCalledTimes(1))
