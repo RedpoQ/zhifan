@@ -219,7 +219,13 @@ def test_concurrent_first_starts_on_an_old_ledger_add_the_column_once(db_path: P
 def test_a_tampered_checksum_refuses_startup_and_is_not_repaired(db_path: Path) -> None:
     database.init_database(db_path)
     target = "0012_artifacts"
-    current = migrations.registered()[-1].checksum
+    # The checksum of the tampered version, not "whatever the newest step is":
+    # registering another step must not turn this into a different assertion.
+    current = next(
+        migration.checksum
+        for migration in migrations.registered()
+        if migration.version == target
+    )
     tampered = "0" * 64
     _set_checksum(db_path, target, tampered)
 

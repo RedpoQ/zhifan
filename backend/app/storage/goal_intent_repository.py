@@ -2,7 +2,8 @@
 
 Ownership (DESKTOP_V1_CONTRACTS §4, plan §5.1/§5.2): this module owns the row-level
 writes and reads for ``goal_intent_versions``, ``goal_lifecycle_events``,
-``goal_capabilities``, ``goal_phases``, ``plan_revisions`` and ``plan_tasks``.
+``goal_completion_confirmations``, ``goal_capabilities``, ``goal_phases``,
+``plan_revisions`` and ``plan_tasks``.
 
 Like every other module in ``app/storage`` it receives an open connection and
 never commits, rolls back, or opens one of its own (G8), and it never imports
@@ -19,8 +20,8 @@ Two deliberate boundaries:
 
 Read helpers return the newest row ("current") instead of a mutable pointer
 column: current intent = highest ``version_no``, current lifecycle status = last
-event, current plan = highest ``revision_no``. History therefore cannot disagree
-with a cache.
+event, current plan = highest ``revision_no``, current completion confirmation =
+highest ``confirmation_no``. History therefore cannot disagree with a cache.
 """
 from __future__ import annotations
 
@@ -171,6 +172,69 @@ def list_lifecycle_events(conn: sqlite3.Connection, goal_id: str) -> list[sqlite
             (goal_id,),
         ).fetchall()
     )
+
+
+# ---------------------------------------------------------------------------
+# Completion confirmations
+# ---------------------------------------------------------------------------
+
+
+def insert_completion_confirmation(
+    conn: sqlite3.Connection,
+    *,
+    id: str,
+    goal_id: str,
+    confirmation_no: int,
+    intent_version_id: str,
+    confirmed_at: str,
+    created_at: str,
+) -> None:
+    """Append the assertion "this intent version was current when I finished".
+
+    ``confirmation_no`` is the ordering key; the database rejects a number that is
+    not the next one, a second confirmation of the same version, and any update or
+    delete afterwards.
+    """
+    conn.execute(
+        """
+        INSERT INTO goal_completion_confirmations (
+          id, goal_id, confirmation_no, intent_version_id, confirmed_at, created_at
+        ) VALUES (?, ?, ?, ?, ?, ?);
+        """,
+        (id, goal_id, confirmation_no, intent_version_id, confirmed_at, created_at),
+    )
+
+
+def next_confirmation_no(conn: sqlite3.Connection, goal_id: str) -> int:
+    row = conn.execute(
+        """
+        SELECT COALESCE(MAX(confirmation_no), 0) + 1
+        FROM goal_completion_confirmations
+        WHERE goal_id = ?;
+        """,
+        (goal_id,),
+    ).fetchone()
+    return int(row[0])
+
+
+def latest_completion_confirmation(
+    conn: sqlite3.Connection, goal_id: str
+) -> sqlite3.Row | None:
+    """The newest confirmation of a goal, ordered by number rather than by time.
+
+    ``confirmed_at`` is a record of when the user pressed complete; it is never
+    compared to decide which confirmation is current, because the clock only has
+    second-level precision and two confirmations can share a timestamp.
+    """
+    return conn.execute(
+        """
+        SELECT * FROM goal_completion_confirmations
+        WHERE goal_id = ?
+        ORDER BY confirmation_no DESC
+        LIMIT 1;
+        """,
+        (goal_id,),
+    ).fetchone()
 
 
 # ---------------------------------------------------------------------------

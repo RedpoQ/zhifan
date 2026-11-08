@@ -47,12 +47,14 @@ from app.storage.goal_intent_repository import (
     get_plan_revision,
     get_plan_task as _get_plan_task_row,
     insert_capability,
+    insert_completion_confirmation,
     insert_goal,
     insert_intent_version,
     insert_lifecycle_event,
     insert_phase,
     insert_plan_revision,
     insert_plan_task,
+    latest_completion_confirmation,
     latest_lifecycle_event,
     list_capabilities,
     list_goal_rows,
@@ -61,6 +63,7 @@ from app.storage.goal_intent_repository import (
     list_phases,
     list_plan_revisions,
     list_plan_tasks as _list_plan_tasks,
+    next_confirmation_no,
     next_intent_version_no,
     next_plan_revision_no,
     update_plan_task_details,
@@ -95,6 +98,19 @@ ALLOWED_LIFECYCLE_TRANSITIONS: Mapping[str, frozenset[str]] = {
     "completed": frozenset({"archived"}),
     "archived": frozenset(),
 }
+
+#: Derived states of the completion confirmation. They are computed at read time
+#: from the rows, never stored, and they never change ``lifecycleStatus``.
+#:
+#: * ``unknown``: no confirmation on record - a goal that is not completed yet, or
+#:   a goal completed before ``goal_completion_confirmations`` existed. History is
+#:   never backfilled, because which version was current then is not recoverable;
+#: * ``confirmed``: the newest confirmation names the current intent version;
+#: * ``reconfirm_required``: the criteria changed after the confirmation, so the
+#:   assertion now refers to an older version.
+COMPLETION_CONFIRMATION_UNKNOWN = "unknown"
+COMPLETION_CONFIRMATION_CONFIRMED = "confirmed"
+COMPLETION_CONFIRMATION_RECONFIRM_REQUIRED = "reconfirm_required"
 
 #: Legal task moves. ``done``/``cancelled`` are terminal: a finished task is a
 #: fact, and re-opening it would rewrite history instead of recording a new task.
@@ -397,6 +413,36 @@ def _strict_model_projection(conn: sqlite3.Connection, goal_id: str) -> dict[str
     }
 
 
+def _completion_confirmation(
+    conn: sqlite3.Connection, goal_id: str, *, current_intent: sqlite3.Row | None
+) -> dict[str, Any]:
+    """Which intent version the user confirmed at completion, derived per read.
+
+    Read-only: the missing confirmation of a legacy goal is reported as
+    ``unknown`` instead of being invented here (`ARCHITECTURE_CONTRACT` §6: read
+    paths do not write). Ordering comes from ``confirmation_no``, so the answer
+    does not depend on timestamp precision.
+    """
+    latest = latest_completion_confirmation(conn, goal_id)
+    if latest is None:
+        return {
+            "intentVersionId": None,
+            "confirmedAt": None,
+            "status": COMPLETION_CONFIRMATION_UNKNOWN,
+        }
+    confirmed_version_id = latest["intent_version_id"]
+    is_current = current_intent is not None and current_intent["id"] == confirmed_version_id
+    return {
+        "intentVersionId": confirmed_version_id,
+        "confirmedAt": latest["confirmed_at"],
+        "status": (
+            COMPLETION_CONFIRMATION_CONFIRMED
+            if is_current
+            else COMPLETION_CONFIRMATION_RECONFIRM_REQUIRED
+        ),
+    }
+
+
 def _goal_detail(conn: sqlite3.Connection, goal_id: str) -> dict[str, Any]:
     goal = _require_goal(conn, goal_id)
     intent = current_intent_version(conn, goal_id)
@@ -413,6 +459,9 @@ def _goal_detail(conn: sqlite3.Connection, goal_id: str) -> dict[str, Any]:
         "lifecycleEvents": [
             _lifecycle_event_dict(row) for row in list_lifecycle_events(conn, goal_id)
         ],
+        "completionConfirmation": _completion_confirmation(
+            conn, goal_id, current_intent=intent
+        ),
         "capabilities": [_capability_dict(row) for row in list_capabilities(conn, goal_id)],
         "phases": [_phase_dict(row) for row in list_phases(conn, goal_id)],
         "planRevisions": [
@@ -445,6 +494,9 @@ def _goal_summary(conn: sqlite3.Connection, goal_id: str) -> dict[str, Any]:
         "weeklyBudgetMinutes": None if intent is None else intent["weekly_budget_minutes"],
         "intentVersionNo": None if intent is None else intent["version_no"],
         "lifecycleStatus": _lifecycle_status(conn, goal_id) or "unspecified",
+        "completionConfirmation": _completion_confirmation(
+            conn, goal_id, current_intent=intent
+        ),
         "planRevisionNo": None if plan is None else plan["revision_no"],
     }
 
@@ -603,6 +655,31 @@ def update_goal(
     return {"status": APPLIED, "goal": detail}
 
 
+def _record_completion_confirmation(
+    conn: sqlite3.Connection, goal_id: str, *, timestamp: str
+) -> None:
+    """Append the confirmation of the version that is current right now.
+
+    Must be called from the only completion path, inside its transaction, so the
+    assertion and the ``completed`` event are one write. A strict-model-only goal
+    can have no intent version at all; there is then nothing to bind the
+    completion to, so no row is written and the derived state stays ``unknown``
+    instead of pointing at a version that does not exist.
+    """
+    intent = current_intent_version(conn, goal_id)
+    if intent is None:
+        return
+    insert_completion_confirmation(
+        conn,
+        id=f"goal_confirmation_{uuid.uuid4().hex}",
+        goal_id=goal_id,
+        confirmation_no=next_confirmation_no(conn, goal_id),
+        intent_version_id=intent["id"],
+        confirmed_at=timestamp,
+        created_at=timestamp,
+    )
+
+
 def change_lifecycle(
     goal_id: str,
     *,
@@ -667,6 +744,10 @@ def change_lifecycle(
                 occurred_at=timestamp,
                 created_at=timestamp,
             )
+            if target == "completed":
+                # Same transaction, same decision point: the goal is completed
+                # *and* the version it was completed against is recorded once.
+                _record_completion_confirmation(conn, goal_id, timestamp=timestamp)
         except sqlite3.IntegrityError as exc:
             raise _translate_integrity_error(exc) from exc
         detail = _goal_detail(conn, goal_id)
