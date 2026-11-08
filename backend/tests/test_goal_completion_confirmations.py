@@ -2,9 +2,9 @@
 
 The slice answers one question that the existing schema cannot: when a goal was
 marked ``completed``, which ``goal_intent_versions`` row was current at that
-moment? `.logs/a2-proof-01.md` shows the answer is not recoverable from
-timestamps, ``note`` text or the newest version number, so the assertion gets its
-own append-only table.
+moment? `docs/architecture/GOAL_COMPLETION_CONFIRMATION_PROOF.md` shows the answer
+is not recoverable from timestamps, ``note`` text or the newest version number, so
+the assertion gets its own append-only table.
 
 What these tests hold down:
 

@@ -1,6 +1,7 @@
 """0013: which intent version was current when the user marked a goal completed.
 
-Why a new table instead of a column (evidence in `.logs/a2-proof-01.md`):
+Why a new table instead of a column (proof, version-tracked:
+`docs/architecture/GOAL_COMPLETION_CONFIRMATION_PROOF.md`):
 
 * ``goal_lifecycle_events`` is an append-only event stream whose only foreign key
   is ``goal_id -> goals``. It has no column that could hold an intent version, and
