@@ -12,7 +12,7 @@
 
 ## 2. 后续切片顺序（产品验证建议，不自动开工）
 
-P0 编号已在 [PRD §6](PRD.md) 中重排：新 P0-01–06 是用户能力；旧 11-06 P0-01–10 的映射见 [PRD §13](PRD.md)。旧任务与已有实现不因重排而自动改名或视为废弃。
+P0 编号已在 [PRD §4](PRD.md) 中重排：新 P0-01–06 是用户能力；旧 11-06 P0-01–10 的映射见 [PRD §9](PRD.md)。旧任务与已有实现不因重排而自动改名或视为废弃。
 
 | 切片 | 最小用户价值 | 进入 / 退出条件 |
 | --- | --- | --- |
@@ -27,6 +27,20 @@ P0 编号已在 [PRD §6](PRD.md) 中重排：新 P0-01–06 是用户能力；�
 **分支/PR 治理前置**：#108 的 v2 领域对象不得在笔记、目标、复习上建立第二套事实源；#109 的决策需审查其未合并的状态；#105/#106 基于集成分支，不能在不核对依赖的情况下直接合到 main；#107 仅服务层备份恢复，不代表产品级恢复已完成。
 
 切片按已经存在的代码取最小增量；如调整 R1/R2 的实际顺序，应记录依赖和理由，不为重复实现而改写功能。旧 R1 批次与 Agent T01–T07 的任务编号仍归其原始报告所有，以上 R0–R4 为**产品验证路线**，不是替换历史任务编号。
+
+### 产品 Epic 与现有工作入口
+
+以下是**拟议产品能力**的追踪入口，不代表所有子任务已经裁定或授权实施。具体实现先查重、核对分支和源码，再由对应 Epic 拆出最小任务：
+
+| 领域 | 产品 Epic | 已有相关工作，避免重复开单 |
+| --- | --- | --- |
+| 跨工具学习连续性 / 笔记 | [#111](https://github.com/RedpoQ/zhifan-learning/issues/111) | [#83](https://github.com/RedpoQ/zhifan-learning/issues/83) C04/C05 |
+| 产品内学习与教学策略 | [#112](https://github.com/RedpoQ/zhifan-learning/issues/112) | #83 C06/C07/C08、[#82](https://github.com/RedpoQ/zhifan-learning/issues/82)、[#18](https://github.com/RedpoQ/zhifan-learning/issues/18)、[#75](https://github.com/RedpoQ/zhifan-learning/issues/75) |
+| 目标与行动追踪 | [#113](https://github.com/RedpoQ/zhifan-learning/issues/113) | 未合入 [PR #108](https://github.com/RedpoQ/zhifan-learning/pull/108)；核对已有 Goal/Objective |
+| 复习与再次验证 | [#114](https://github.com/RedpoQ/zhifan-learning/issues/114) | #83 C09、[#79](https://github.com/RedpoQ/zhifan-learning/issues/79)、未合入 [PR #109](https://github.com/RedpoQ/zhifan-learning/pull/109) |
+| 统一 Agent / 权限 | [#115](https://github.com/RedpoQ/zhifan-learning/issues/115) | [#81](https://github.com/RedpoQ/zhifan-learning/issues/81)、[#80](https://github.com/RedpoQ/zhifan-learning/issues/80)、未合入 PR #105/#106 |
+
+[#12](https://github.com/RedpoQ/zhifan-learning/issues/12) 与未合入 [PR #107](https://github.com/RedpoQ/zhifan-learning/pull/107) 负责备份/恢复；[#76](https://github.com/RedpoQ/zhifan-learning/issues/76) 负责 Windows 候选验收。二者是横切门槛/发布验证，不重复建产品 Epic。
 
 ## 3. 授权与未决语义
 
