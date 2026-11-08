@@ -270,6 +270,9 @@ describe('切换导航不丢未保存草稿、对象身份与编辑状态', () =
 
     renderShell('/learning')
     const textarea = await screen.findByDisplayValue<HTMLTextAreaElement>('笔记正文')
+    // 编辑器实例在 `ready` 后的 effect 里才挂上 input 监听。先冲掉挂起 effect，
+    // 否则高负载下输入事件可能早于监听注册（丢失的是测试的按键，不是产品行为）。
+    await act(async () => {})
     fireEvent.input(textarea, { target: { value: '未保存的草稿' } })
     await waitFor(() => expect(noteDraftStore.isDirty(NOTE_REF)).toBe(true))
 
