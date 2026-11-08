@@ -35,7 +35,7 @@ description: 由主代理完成实现与测试后，派只读 reviewer 子代理
 
 ## 交付与判读
 
-`reviewer` 只读（Read/Grep/Glob/Bash），每条意见带 `文件:行号` + 触发条件 + 级别。
+`reviewer` 只读（契约里不给写权限；旧的角色文件按 Read/Grep/Glob/Bash 声明），每条意见带 `文件:行号` + 触发条件 + 级别。
 
 **报告是输入，不是事实。** 逐条自己核验：阻断项要么能复现，要么能指出确定的反例；否则退回让它补证据，或者自己判定不成立。不要因为写着「阻断」就直接照改。
 
@@ -44,9 +44,13 @@ description: 由主代理完成实现与测试后，派只读 reviewer 子代理
 用 `hc run --bg --name review --cwd <repo> pi "<契约>"`（后台，报告以 `<hc from=…>` 回流），
 或 `herdr agent start`（需要边跑边看、侧边栏能见到它时用）。两者都不依赖 Claude Code 的
 `.claude/agents/` 注册表，也不需要查 magpie 的 `served` / `subagent_model`——那套机制已不在用。
-「配置写对 ≠ 实际跑对」这条仍然成立，但核对方式改成：派工后 `hc read` / `herdr agent read` 看它实际做了什么。
+「配置写对 ≠ 实际跑对」这条仍然成立，核对方式改成：派工后 `hc read` / `herdr agent read` 看它实际做了什么。
 
-审查者**只读**：不给写权限，不改文件、不提交、不推送。
+高风险与治理元变更：契约里要求按 `.claude/agents/architecture-auditor.md` 的角色与只读边界执行
+（对应 `docs/REVIEW_POLICY.md §6` 的「优先 architecture-auditor」）。
+
+审查者**只读**：契约写明不给写权限、不改文件、不提交、不推送，派工后看 `git status` 确认它没写。
+**看不到它真的在审（只有回声、空屏、报错或压根没起来）就停，报 `BLOCKED`——不许自己单干却宣称审查已完成。**
 
 ## 边界
 

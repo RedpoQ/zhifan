@@ -78,8 +78,8 @@ Claude Code / Codex 直接读上面 `.claude/skills/` 的路径。不要等它�
 **治理元变更**——改变放行条件、风险分类、检查覆盖、豁免机制或权限边界的改动——一律按高风险处理，
 不受「纯文档」豁免（`docs/REVIEW_POLICY.md §6.1`）。
 
-报告是输入不是事实，逐条核验后再改。派工方式、模型路由判定与已知坑见
-`.claude/skills/independent-review/SKILL.md` 与 `.claude/agents/reviewer.md`，此处不重复。
+报告是输入不是事实，逐条核验后再改。派工方式（`hc run --bg` / `herdr agent start`）、只读边界与已知坑见
+`.claude/skills/independent-review/SKILL.md`；高风险审查的角色边界见 `.claude/agents/architecture-auditor.md`，此处不重复。
 
 ## Stop and ask
 
