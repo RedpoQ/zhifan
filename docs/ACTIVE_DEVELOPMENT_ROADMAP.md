@@ -1,6 +1,6 @@
 # 当前开发路线与任务入口
 
-更新：2026-11-08（P0 产品范围修订提案）；当前产品仍是 Learning Agent 工作台，首期拟先验证跨工具学习连续性；旧 v0.2-alpha 发布推进已退出当前任务。
+更新：2026-11-08（目标产品范围对齐；功能尚待验证）；当前产品仍是 Learning Agent 工作台，首期拟先验证跨工具学习连续性；旧 v0.2-alpha 发布推进已退出当前任务。
 静态实现基线与未验证项见 [CURRENT_PRODUCT_SCOPE](CURRENT_PRODUCT_SCOPE.md)，行为范围见 [PRD](PRD.md)，UX 看 [UX_BASELINE](UX_BASELINE.md)。
 
 ## 1. 当前阶段
