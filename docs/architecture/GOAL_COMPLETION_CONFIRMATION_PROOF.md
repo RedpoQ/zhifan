@@ -1,12 +1,12 @@
 # 目标完成确认：为什么必须新增迁移 `m0013`
 
 > 状态：ACCEPTED（证据文档，非契约）。日期：2026-11-07。基线：`dd0b9be`。
-> 归属任务：C2-A2-M0013（`.logs/a2-m0013-report.md`）。
+> 归属任务：C2-A2-M0013（目标完成确认）。
 > 结论先行：**`PROOF_INSUFFICIENT`** —— 现有结构**不能**回答"目标在何时被确认完成，以及当时的完成条件属于
 > 哪一个 `goal_intent_versions` 版本"。
 >
-> 本文把该结论落进受版本跟踪的文档，替代无法交付的 `.logs/` 临时证据。表结构与写入语义的
-> 契约登记在 [`DESKTOP_V1_CONTRACTS.md` §10](DESKTOP_V1_CONTRACTS.md)。
+> 本文是**自包含**的：它内联了复现所需的全部实测值与查询，不依赖任何 git-ignored 文件即可被审阅、被引用。
+> 表结构与写入语义的契约登记在 [`DESKTOP_V1_CONTRACTS.md` §10](DESKTOP_V1_CONTRACTS.md)。
 
 ## 1. 问题与判定标准
 
@@ -157,4 +157,6 @@ append-only 历史表，风险最高，而既有 `completed` 行仍须 NULL —�
 - 未做产品决策：历史 `completed` 目标是否做窄回填（仅"只有一个意图版本且唯一 completed 事件"时可证明正确）、
   `reconfirm_required` 是否阻断 `archived`、重新确认的 API 形状。三者均标 `PENDING_APPROVAL`。
 - 未在生产库上统计历史 `completed` 目标的分布；未验证多进程并发首启时 0013 写入的竞争。
-- 数字来自 2026-11-07 的隔离临时库实测；命令与原始输出见 `.logs/a2-m0013-gates.txt`（git-ignored，属交付附件而非证据来源）。
+- 数字来自 2026-11-07 的隔离临时库实测（Python 3.12.14 / SQLite 3.53.1）。原始命令输出曾按项目规则留在
+git-ignored 的 `.logs/` 作交付附件，但本文的结论**不依赖**它：上文已逐条内联复述所需数字，
+任何读者按 §3 的场景即可在临时库中重建。
