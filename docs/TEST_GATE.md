@@ -30,11 +30,13 @@ Three constraints that have bitten this project before, worth checking before a 
 
 One run at a time: 8010, 5173 and 3199 are fixed ports, and a packaged `frontendDist` build is a different path from the `devUrl` one.
 
-Rust checks on Windows: the default `x86_64-pc-windows-gnu` toolchain fails to link this crate (`ld.exe: error: export ordinal too large`). Run the Rust gate with the installed MSVC toolchain instead:
+Rust checks on Windows: the default `x86_64-pc-windows-gnu` toolchain fails to link this crate (`ld.exe: error: export ordinal too large`). Run the Rust gate through the wrapper, which always selects the installed MSVC toolchain:
 
-```bash
-rustup run stable-x86_64-pc-windows-msvc cargo test
+```powershell
+.\scripts\cargo-windows-msvc.ps1 test
 ```
+
+Passing `rustup run stable-x86_64-pc-windows-msvc cargo ...` by hand is equivalent, but a bare `cargo` is not: it uses whatever `rustup default` points at. There is deliberately no `rust-toolchain.toml` pin — it would force the Windows host triple onto the Linux development machines, which build this crate natively.
 
 Verified on this repository: `24 passed; 0 failed; finished in 2.11s`. `cargo test` does not rebuild `target/debug/zhifan-desktop.exe`, so an existing acceptance binary stays valid across a test run.
 
