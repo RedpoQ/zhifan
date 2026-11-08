@@ -1,5 +1,7 @@
 # v0.2-alpha 发布准备与后续产品计划
 
+> **历史快照（2026-11-06 退出当前执行入口）。** 当前产品与任务见 [PRD](PRD.md)、[路线图](ACTIVE_DEVELOPMENT_ROADMAP.md) 和 [文档索引](README.md)。下文的“当前”“下一步”仅属于原日期，不能用来禁止学习 Agent、恢复旧 alpha 发布或覆盖现行审查规则。原始问题与证据继续保留。
+
 更新日期：2026-10-22。实现核对基线：`a827a59ad5f7c6e7d03cbe402d4bb71793d42606`。
 本文把本轮产品讨论整理为可评审计划；产品行为以 [PRD](PRD.md) 为准，
 实现与证据以 [Current Scope](CURRENT_PRODUCT_SCOPE.md) 为准，当前执行范围见

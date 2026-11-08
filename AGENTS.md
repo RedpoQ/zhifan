@@ -2,7 +2,7 @@
 
 ## Product
 
-知返 is a local-first personal active-learning workspace: 组织 → 理解 → 训练 → 复习. AI is an optional enhancement.
+知返 is a local-first learning Agent workspace: 组织 → 理解 → 训练 → 复习. Agent 与直接操作工作台共享内容；无 Key 保留本地基础能力。产品目标不等于当前实现，先读 `docs/README.md`。
 Do not expand into generic RAG chat, cloud collaboration, or an agent platform without an explicit product decision.
 
 本文件只做**入口与索引**：规则各自有唯一来源，不要在这里找细节。
@@ -23,7 +23,7 @@ Do not expand into generic RAG chat, cloud collaboration, or an agent platform w
 | 前端规范与视觉/交互设计（改前端前必读） | `docs/FRONTEND_SPEC.md`、`docs/DESIGN.md` |
 | Decisions | `docs/DECISIONS.md` |
 | Current phase and authorization | `docs/ACTIVE_DEVELOPMENT_ROADMAP.md` |
-| 任务队列、授权矩阵、停止条件 | `docs/architecture/R1_BACKLOG.yaml`、`docs/architecture/R1_EXECUTION_CHARTER.md` |
+| 当前切片、任务授权与旧 R1 证据边界 | `docs/ACTIVE_DEVELOPMENT_ROADMAP.md`；R1_BACKLOG/旧执行宪章只作历史，不覆盖当前 Git/测试/审查合同 |
 
 ## Layout
 
