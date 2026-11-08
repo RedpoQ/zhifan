@@ -28,6 +28,7 @@ the transaction boundaries.
 """
 from __future__ import annotations
 
+import logging
 import sqlite3
 import uuid
 from contextlib import closing
@@ -41,6 +42,7 @@ from app.storage.goal_intent_repository import (
     current_intent_version,
     current_plan_revision,
     find_adopted_revision,
+    find_completion_confirmation,
     get_capability,
     get_goal as _get_goal_row,
     get_phase,
@@ -70,9 +72,16 @@ from app.storage.goal_intent_repository import (
     update_plan_task_status,
 )
 
+logger = logging.getLogger(__name__)
+
 APPLIED = "applied"
 ALREADY_APPLIED = "already_applied"
 UNCHANGED = "unchanged"
+
+#: Response status of ``POST /goals/{id}/completion-confirmation`` when the user
+#: already confirmed exactly this intent version. Distinct from the derived
+#: ``completionConfirmation.status`` values: it reports what this request did.
+COMPLETION_CONFIRMATION_ALREADY_CONFIRMED = "already_confirmed"
 
 GOAL_KINDS = frozenset({"exam", "project", "open_learning"})
 LIFECYCLE_STATUSES = frozenset({"active", "paused", "completed", "archived"})
@@ -230,6 +239,34 @@ def _sort_order(value: object) -> int:
         return 0
     if isinstance(value, bool) or not isinstance(value, int):
         raise GoalError("INVALID_GOAL_INPUT", "排序值必须是整数。")
+    return value
+
+
+def _expected_intent_version_no(value: object) -> int:
+    """The version the user actually looked at (ADR 2026-11-08 §5).
+
+    Required on purpose: allowing it to be omitted would let the server pick a
+    version the user may never have seen and persist that as the user's own
+    assertion, which is append-only and therefore not undoable.
+    """
+    if isinstance(value, bool) or not isinstance(value, int) or value < 1:
+        raise GoalError(
+            "INVALID_COMPLETION_CONFIRMATION",
+            "确认完成条件必须指定用户已查看的意图版本号 expectedIntentVersionNo。",
+            422,
+        )
+    return value
+
+
+def _expected_confirmation_no(value: object) -> int | None:
+    if value is None:
+        return None
+    if isinstance(value, bool) or not isinstance(value, int) or value < 0:
+        raise GoalError(
+            "INVALID_COMPLETION_CONFIRMATION",
+            "expectedConfirmationNo 必须是非负整数。",
+            422,
+        )
     return value
 
 
@@ -440,6 +477,23 @@ def _completion_confirmation(
             if is_current
             else COMPLETION_CONFIRMATION_RECONFIRM_REQUIRED
         ),
+    }
+
+
+def _completion_confirmation_dict(row: sqlite3.Row) -> dict[str, Any]:
+    """The confirmation row as the write response reports it.
+
+    A row projection, not the derived ``completionConfirmation``: the caller
+    asked to append (or re-read) *this* confirmation, so the answer names the row
+    even when a newer confirmation exists.
+    """
+    return {
+        "id": row["id"],
+        "goalId": row["goal_id"],
+        "confirmationNo": row["confirmation_no"],
+        "intentVersionId": row["intent_version_id"],
+        "confirmedAt": row["confirmed_at"],
+        "createdAt": row["created_at"],
     }
 
 
@@ -868,6 +922,151 @@ def change_lifecycle(
         detail = _goal_detail(conn, goal_id)
         conn.commit()
     return {"status": APPLIED, "goal": detail}
+
+
+def _is_duplicate_version_confirmation(exc: sqlite3.IntegrityError) -> bool:
+    """True only for ``UNIQUE(goal_id, intent_version_id)``.
+
+    The other guards are not idempotency signals: the next-number trigger
+    (``UNIQUE(goal_id, confirmation_no)``), the composite foreign key, ``CHECK``
+    and the primary key all mean "concurrent writer, bad parameter or bad data",
+    so they stay failures instead of being reported as "already confirmed".
+    """
+    message = str(exc)
+    return (
+        "UNIQUE constraint failed" in message
+        and "goal_completion_confirmations.intent_version_id" in message
+    )
+
+
+def confirm_completion(
+    goal_id: str,
+    *,
+    db_path: Path | str,
+    expected_intent_version_no: object,
+    expected_confirmation_no: object = None,
+) -> dict[str, Any]:
+    """Append the assertion "this intent version is my completion criteria" (ADR 2026-11-08).
+
+    The second (and only other) write point of
+    ``goal_completion_confirmations``: ``change_lifecycle`` writes the first
+    confirmation when the status really becomes ``completed``; this endpoint
+    appends a confirmation the user asked for explicitly, so
+    ``reconfirm_required`` is not a dead end. It writes no lifecycle event and
+    never changes ``lifecycleStatus``.
+
+    Decisions, in this exact order and inside one ``BEGIN IMMEDIATE`` transaction
+    (ADR §4): existence (404) → ``completed`` (422) → has exactly this requested
+    version already been confirmed? (200 ``already_confirmed``, and then the
+    version/number preconditions are deliberately *not* checked, so a retried
+    request whose ``expectedConfirmationNo`` has already advanced stays a legal
+    replay) → requested version == current version (409) → ``expectedConfirmationNo``
+    == ``MAX(confirmation_no)`` (409) → append ``MAX + 1``.
+
+    A historical goal with zero confirmations (pre-0013, or simply never
+    confirmed) may be confirmed here for the first time: ``confirmation_no = 1``,
+    ``confirmed_at`` = now. That is a new assertion made now, not a backfilled
+    one, and the old completion timestamp is left where it is.
+    """
+    timestamp = _now()
+    with connection(Path(db_path)) as conn:
+        conn.execute("BEGIN IMMEDIATE")
+        # ADR §4 step 1 wins over parameter shape: a goal that does not exist is a
+        # 404 even when the request body is also malformed, so the caller cannot
+        # use 422-vs-404 to probe which goal ids exist.
+        _require_goal(conn, goal_id)
+        version_no = _expected_intent_version_no(expected_intent_version_no)
+        expected_no = _expected_confirmation_no(expected_confirmation_no)
+        if _lifecycle_status(conn, goal_id) != "completed":
+            raise GoalError(
+                "INVALID_LIFECYCLE_TRANSITION",
+                "只有已完成的目标可以确认完成条件。",
+                422,
+            )
+        current = current_intent_version(conn, goal_id)
+        requested = next(
+            (
+                row
+                for row in list_intent_versions(conn, goal_id)
+                if row["version_no"] == version_no
+            ),
+            None,
+        )
+        # Identity first: a replay must not be mistaken for a conflict, even when
+        # it still carries the confirmation number the first call consumed.
+        confirmed_before = (
+            None
+            if requested is None
+            else find_completion_confirmation(conn, goal_id, requested["id"])
+        )
+        if confirmed_before is not None:
+            detail = _goal_detail(conn, goal_id)
+            conn.commit()
+            return {
+                "status": COMPLETION_CONFIRMATION_ALREADY_CONFIRMED,
+                "confirmation": _completion_confirmation_dict(confirmed_before),
+                "goal": detail,
+            }
+        if current is None:
+            # A strict-model-only goal has no completion criteria to confirm and
+            # none is invented to make the request succeed.
+            raise GoalError(
+                "INVALID_LIFECYCLE_TRANSITION",
+                "该目标没有完成条件版本，无法确认完成条件。",
+                422,
+            )
+        if current["version_no"] != version_no:
+            raise GoalError(
+                "REVISION_CONFLICT", "完成条件已更新，请重新读取后再确认。", 409
+            )
+        if expected_no is not None:
+            latest = latest_completion_confirmation(conn, goal_id)
+            current_no = 0 if latest is None else latest["confirmation_no"]
+            if current_no != expected_no:
+                raise GoalError(
+                    "REVISION_CONFLICT", "确认记录已更新，请重新读取后再确认。", 409
+                )
+        try:
+            insert_completion_confirmation(
+                conn,
+                id=f"goal_confirmation_{uuid.uuid4().hex}",
+                goal_id=goal_id,
+                confirmation_no=next_confirmation_no(conn, goal_id),
+                intent_version_id=current["id"],
+                confirmed_at=timestamp,
+                created_at=timestamp,
+            )
+        except sqlite3.IntegrityError as exc:
+            # Whitelist, not a blanket catch: only "this version is already
+            # confirmed" may answer ``already_confirmed``, and only after the row
+            # is read back inside this same transaction while the goal still
+            # qualifies. Lock waits surface as ``OperationalError`` and are never
+            # reinterpreted here.
+            raced = (
+                find_completion_confirmation(conn, goal_id, current["id"])
+                if _is_duplicate_version_confirmation(exc)
+                else None
+            )
+            if raced is None or _lifecycle_status(conn, goal_id) != "completed":
+                logger.exception(
+                    "completion confirmation insert failed for goal %s", goal_id
+                )
+                raise
+            detail = _goal_detail(conn, goal_id)
+            conn.commit()
+            return {
+                "status": COMPLETION_CONFIRMATION_ALREADY_CONFIRMED,
+                "confirmation": _completion_confirmation_dict(raced),
+                "goal": detail,
+            }
+        written = find_completion_confirmation(conn, goal_id, current["id"])
+        detail = _goal_detail(conn, goal_id)
+        conn.commit()
+    return {
+        "status": APPLIED,
+        "confirmation": _completion_confirmation_dict(written),
+        "goal": detail,
+    }
 
 
 # ---------------------------------------------------------------------------

@@ -12,8 +12,10 @@ What these tests hold down:
   (composite foreign key), and history is never rewritten;
 * the newest confirmation is ``MAX(confirmation_no)``, never a timestamp order;
 * a legacy ``completed`` goal is reported as ``unknown`` and is **not** backfilled;
-* only ``change_lifecycle(target='completed')`` writes a row, inside its
-  transaction, using the version that is current at that moment;
+* two write points share one decision rule: ``change_lifecycle(target='completed')``
+  writes the first confirmation for the version that is current at that moment,
+  and ``confirm_completion`` appends an explicit later confirmation (ADR
+  2026-11-08); neither rewrites history;
 * reading a goal neither writes nor changes ``lifecycleStatus``, and the
   lifecycle vocabulary (``ALLOWED_LIFECYCLE_TRANSITIONS``, the ``event_kind``
   CHECK list) is untouched.
@@ -23,7 +25,9 @@ Every database here lives under ``tmp_path``; nothing touches ``data/``.
 from __future__ import annotations
 
 import sqlite3
+import threading
 from contextlib import closing
+from datetime import UTC, datetime
 from pathlib import Path
 
 import pytest
@@ -609,7 +613,7 @@ def test_reading_goals_never_writes_the_confirmation_table(db_path: Path) -> Non
             conn.execute(f"INSERT INTO {TABLE} (id) VALUES ('nope')")
 
 
-def test_the_api_detail_exposes_the_derived_field_without_a_new_endpoint(
+def test_the_api_detail_exposes_the_derived_field_without_writing(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     data_dir = tmp_path / "data"
@@ -706,3 +710,363 @@ def test_the_lifecycle_vocabulary_is_unchanged(db_path: Path) -> None:
         "event_kind IN ('created', 'resumed', 'paused', 'completed', 'archived')" in ddl
     ), "the event_kind enum still has exactly the five historical values"
     assert "archived" in ddl
+
+
+# ---------------------------------------------------------------------------
+# The explicit confirmation write point (ADR 2026-11-08, plan A)
+#
+# ``confirm_completion`` is the second writer: ``change_lifecycle`` records the
+# version at the moment of completion, this one appends the assertion the user
+# makes later, so ``reconfirm_required`` is resolvable. The decision order is
+# existence -> completed -> "this version already confirmed?" -> current version
+# -> confirmation number -> append, all inside one ``BEGIN IMMEDIATE``.
+# ---------------------------------------------------------------------------
+
+
+def _confirm(db_path: Path, goal_id: str, **kwargs) -> dict:
+    return goals.confirm_completion(goal_id, db_path=db_path, **kwargs)
+
+
+def _state(db_path: Path, goal_id: str) -> dict:
+    return goals.get_goal(goal_id, db_path=db_path)["completionConfirmation"]
+
+
+def test_an_unknown_goal_is_a_404_even_when_the_version_is_missing(
+    db_path: Path,
+) -> None:
+    """ADR §4 step 1 wins: a missing goal is 404, not a parameter 422.
+
+    Ordering that answers 422 first would let a caller tell "this goal id exists
+    but my body is wrong" from "this goal id does not exist" without ever
+    touching a real goal.
+    """
+    # ``None`` is what the HTTP layer sends for an omitted field; the service
+    # argument itself is required, so only the API can produce it.
+    for body in ({"expected_intent_version_no": None}, {"expected_intent_version_no": 0}):
+        with pytest.raises(goals.GoalError) as caught:
+            _confirm(db_path, "goal_absent", **body)
+        assert caught.value.code == "RESOURCE_NOT_FOUND", body
+        assert caught.value.status == 404, body
+    assert _confirmation_rows(db_path, "goal_absent") == []
+
+
+def test_confirming_the_current_version_after_an_edit_is_applied(db_path: Path) -> None:
+    """① applied appends MAX+1 and the derived state becomes ``confirmed``."""
+    created = _create(db_path)
+    goal_id = created["id"]
+    goals.change_lifecycle(goal_id, db_path=db_path, target_status="completed")
+    edited = goals.update_goal(
+        goal_id, db_path=db_path, completion_criteria="能独立讲清 20 个章节"
+    )
+    current = edited["goal"]["intent"]
+    assert _state(db_path, goal_id)["status"] == "reconfirm_required"
+
+    result = _confirm(
+        db_path,
+        goal_id,
+        expected_intent_version_no=current["versionNo"],
+        expected_confirmation_no=1,
+    )
+
+    assert result["status"] == goals.APPLIED
+    assert result["confirmation"]["confirmationNo"] == 2
+    assert result["confirmation"]["intentVersionId"] == current["id"]
+    assert result["confirmation"]["id"].startswith("goal_confirmation_")
+    rows = _confirmation_rows(db_path, goal_id)
+    assert [row["confirmation_no"] for row in rows] == [1, 2]
+    assert rows[1]["intent_version_id"] == current["id"]
+    assert rows[1]["confirmed_at"] == result["confirmation"]["confirmedAt"]
+    assert result["goal"]["completionConfirmation"] == {
+        "intentVersionId": current["id"],
+        "confirmedAt": result["confirmation"]["confirmedAt"],
+        "status": "confirmed",
+    }
+    # The confirmation moves no lifecycle state and appends no event.
+    assert result["goal"]["lifecycleStatus"] == "completed"
+    assert [
+        event["eventKind"] for event in result["goal"]["lifecycleEvents"]
+    ] == ["created", "completed"]
+    assert _state(db_path, goal_id)["status"] == "confirmed"
+
+
+def test_the_same_version_cannot_be_confirmed_twice_through_the_endpoint(
+    db_path: Path,
+) -> None:
+    """② an identical confirmation is ``already_confirmed``, never a second row."""
+    created = _create(db_path)
+    goal_id = created["id"]
+    completed = goals.change_lifecycle(
+        goal_id, db_path=db_path, target_status="completed"
+    )
+    version_no = created["intent"]["versionNo"]
+    first = {
+        **completed["goal"]["completionConfirmation"],
+        "confirmationNo": 1,
+    }
+    before = [tuple(row) for row in _confirmation_rows(db_path, goal_id)]
+
+    second = _confirm(db_path, goal_id, expected_intent_version_no=version_no)
+
+    assert second["status"] == goals.COMPLETION_CONFIRMATION_ALREADY_CONFIRMED
+    assert second["confirmation"]["confirmationNo"] == first["confirmationNo"]
+    assert second["confirmation"]["intentVersionId"] == first["intentVersionId"]
+    assert second["confirmation"]["confirmedAt"] == first["confirmedAt"]
+    assert [tuple(row) for row in _confirmation_rows(db_path, goal_id)] == before
+    assert second["goal"]["completionConfirmation"]["status"] == "confirmed"
+
+
+def test_an_identical_replay_returns_the_same_confirmation_row(db_path: Path) -> None:
+    """⑩ a byte-identical retry is idempotent even after the number advanced."""
+    created = _create(db_path)
+    goal_id = created["id"]
+    goals.change_lifecycle(goal_id, db_path=db_path, target_status="completed")
+    goals.update_goal(goal_id, db_path=db_path, completion_criteria="改过的条件")
+    version_no = _detail(db_path, goal_id)["intent"]["versionNo"]
+    body = {"expected_intent_version_no": version_no, "expected_confirmation_no": 1}
+    first = _confirm(db_path, goal_id, **body)
+    snapshot = [tuple(row) for row in _confirmation_rows(db_path, goal_id)]
+
+    replay = _confirm(db_path, goal_id, **body)
+
+    assert first["status"] == goals.APPLIED
+    assert replay["status"] == goals.COMPLETION_CONFIRMATION_ALREADY_CONFIRMED
+    assert replay["confirmation"] == first["confirmation"]
+    assert [tuple(row) for row in _confirmation_rows(db_path, goal_id)] == snapshot
+
+
+def test_a_superseded_intent_version_is_a_409_and_writes_nothing(db_path: Path) -> None:
+    """⑤ the version the client read is no longer current."""
+    created = _create(db_path)
+    goal_id = created["id"]
+    goals.change_lifecycle(goal_id, db_path=db_path, target_status="completed")
+    stale = goals.update_goal(
+        goal_id, db_path=db_path, completion_criteria="第一版条件"
+    )["goal"]["intent"]
+    assert _state(db_path, goal_id)["status"] == "reconfirm_required"
+    # Another caller moves on to version 3 after we read version 2.
+    goals.update_goal(goal_id, db_path=db_path, completion_criteria="第二版条件")
+    before = [tuple(row) for row in _confirmation_rows(db_path, goal_id)]
+
+    with pytest.raises(goals.GoalError) as raised:
+        _confirm(db_path, goal_id, expected_intent_version_no=stale["versionNo"])
+
+    assert raised.value.code == "REVISION_CONFLICT"
+    assert raised.value.status == 409
+    assert [tuple(row) for row in _confirmation_rows(db_path, goal_id)] == before
+    assert _state(db_path, goal_id)["status"] == "reconfirm_required"
+
+
+def test_a_stale_confirmation_number_is_a_409(db_path: Path) -> None:
+    """Step 5: a number that is not ``MAX(confirmation_no)`` blocks the append."""
+    created = _create(db_path)
+    goal_id = created["id"]
+    goals.change_lifecycle(goal_id, db_path=db_path, target_status="completed")
+    goals.update_goal(goal_id, db_path=db_path, completion_criteria="改过的条件")
+    version_no = _detail(db_path, goal_id)["intent"]["versionNo"]
+
+    with pytest.raises(goals.GoalError) as raised:
+        _confirm(
+            db_path,
+            goal_id,
+            expected_intent_version_no=version_no,
+            expected_confirmation_no=7,
+        )
+
+    assert raised.value.code == "REVISION_CONFLICT"
+    assert raised.value.status == 409
+    assert len(_confirmation_rows(db_path, goal_id)) == 1
+
+
+def test_confirming_a_goal_that_is_not_completed_is_refused(db_path: Path) -> None:
+    """④ confirmation only means something for a finished goal."""
+    created = _create(db_path)
+    goal_id = created["id"]
+    version_no = created["intent"]["versionNo"]
+    goals.change_lifecycle(goal_id, db_path=db_path, target_status="paused")
+
+    for status in ("paused", "archived"):
+        if status == "archived":
+            goals.change_lifecycle(goal_id, db_path=db_path, target_status=status)
+        with pytest.raises(goals.GoalError) as raised:
+            _confirm(db_path, goal_id, expected_intent_version_no=version_no)
+        assert raised.value.code == "INVALID_LIFECYCLE_TRANSITION"
+        assert raised.value.status == 422
+        assert _confirmation_rows(db_path, goal_id) == []
+
+    assert _state(db_path, goal_id)["status"] == "unknown"
+    assert _detail(db_path, goal_id)["lifecycleStatus"] == "archived"
+
+
+def test_a_goal_without_any_intent_version_cannot_be_confirmed(db_path: Path) -> None:
+    """⑪ a strict-model-only goal has nothing to confirm and nothing is invented."""
+    with closing(database.get_connection(db_path)) as conn:
+        insert_goal(conn, id="goal_strict_only", created_at=TS)
+        conn.commit()
+    goals.change_lifecycle("goal_strict_only", db_path=db_path, target_status="completed")
+
+    with pytest.raises(goals.GoalError) as raised:
+        _confirm(db_path, "goal_strict_only", expected_intent_version_no=1)
+
+    assert raised.value.code == "INVALID_LIFECYCLE_TRANSITION"
+    assert raised.value.status == 422
+    assert _confirmation_rows(db_path, "goal_strict_only") == []
+    with closing(database.get_connection(db_path)) as conn:
+        assert (
+            conn.execute(
+                "SELECT COUNT(*) FROM goal_intent_versions WHERE goal_id = ?;",
+                ("goal_strict_only",),
+            ).fetchone()[0]
+            == 0
+        ), "no intent version is created to make the request succeed"
+    assert _state(db_path, "goal_strict_only")["status"] == "unknown"
+
+
+def test_a_historical_completed_goal_is_not_backfilled_and_is_confirmed_once(
+    db_path: Path,
+) -> None:
+    """⑦ reads never backfill; the user's own first confirmation is a new fact."""
+    with closing(database.get_connection(db_path)) as conn:
+        conn.execute("BEGIN IMMEDIATE")
+        _seed_completed_goal(conn, "goal_legacy_unknown")
+        conn.commit()
+    history_before = _history_snapshot(db_path)
+    before_bytes = db_path.read_bytes()
+
+    for _ in range(2):
+        legacy = _detail(db_path, "goal_legacy_unknown")
+    assert legacy["completionConfirmation"]["status"] == "unknown"
+    assert _confirmation_rows(db_path, "goal_legacy_unknown") == []
+    assert db_path.read_bytes() == before_bytes, "a GET must not backfill the table"
+
+    version_no = legacy["intent"]["versionNo"]
+    result = _confirm(
+        db_path, "goal_legacy_unknown", expected_intent_version_no=version_no
+    )
+
+    assert result["status"] == goals.APPLIED
+    rows = _confirmation_rows(db_path, "goal_legacy_unknown")
+    assert len(rows) == 1
+    assert rows[0]["confirmation_no"] == 1
+    assert rows[0]["intent_version_id"] == legacy["intent"]["id"]
+    confirmed_at = rows[0]["confirmed_at"]
+    assert confirmed_at != TS, "the old completion time is never reused as an assertion"
+    age = abs((datetime.now(UTC) - datetime.fromisoformat(confirmed_at)).total_seconds())
+    assert age < 60, f"confirmed_at records this confirmation, not the old completion: {age}"
+    assert result["goal"]["lifecycleEvents"][-1]["occurredAt"] == TS, (
+        "the historical completion event keeps its own timestamp"
+    )
+    assert result["goal"]["completionConfirmation"] == {
+        "intentVersionId": legacy["intent"]["id"],
+        "confirmedAt": confirmed_at,
+        "status": "confirmed",
+    }
+    assert _history_snapshot(db_path) == history_before, (
+        "the explicit confirmation only appends a confirmation row"
+    )
+
+
+def test_two_concurrent_confirmations_of_one_version_write_exactly_one_row(
+    db_path: Path,
+) -> None:
+    """⑥ two racing requests: one ``applied``, one ``already_confirmed``."""
+    created = _create(db_path)
+    goal_id = created["id"]
+    goals.change_lifecycle(goal_id, db_path=db_path, target_status="completed")
+    goals.update_goal(goal_id, db_path=db_path, completion_criteria="改过的条件")
+    version_no = _detail(db_path, goal_id)["intent"]["versionNo"]
+
+    start = threading.Barrier(2)
+    results: dict[str, dict] = {}
+    failures: list[BaseException] = []
+
+    def worker(name: str) -> None:
+        try:
+            start.wait(timeout=10)
+            results[name] = _confirm(
+                db_path, goal_id, expected_intent_version_no=version_no
+            )
+        except BaseException as exc:  # noqa: BLE001 - reported as a test failure
+            failures.append(exc)
+
+    threads = [
+        threading.Thread(target=worker, args=(name,), name=name)
+        for name in ("first", "second")
+    ]
+    for thread in threads:
+        thread.start()
+    for thread in threads:
+        thread.join(timeout=30)
+
+    assert failures == [], f"neither request may fail: {failures}"
+    assert sorted(result["status"] for result in results.values()) == sorted(
+        [goals.APPLIED, goals.COMPLETION_CONFIRMATION_ALREADY_CONFIRMED]
+    ), "a 409 could also leave exactly one row, so the statuses are asserted"
+    rows = _confirmation_rows(db_path, goal_id)
+    assert [row["confirmation_no"] for row in rows] == [1, 2]
+    applied = next(r for r in results.values() if r["status"] == goals.APPLIED)
+    replayed = next(
+        r
+        for r in results.values()
+        if r["status"] == goals.COMPLETION_CONFIRMATION_ALREADY_CONFIRMED
+    )
+    assert replayed["confirmation"] == applied["confirmation"]
+    assert rows[1]["id"] == applied["confirmation"]["id"]
+
+
+def test_only_a_duplicate_version_conflict_may_answer_already_confirmed(
+    db_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The ``IntegrityError`` whitelist (ADR §4.6), with a goal that qualifies."""
+    created = _create(db_path)
+    goal_id = created["id"]
+    goals.change_lifecycle(goal_id, db_path=db_path, target_status="completed")
+    goals.update_goal(goal_id, db_path=db_path, completion_criteria="改过的条件")
+    version_no = _detail(db_path, goal_id)["intent"]["versionNo"]
+    before = len(_confirmation_rows(db_path, goal_id))
+
+    def fail(message: str):
+        def raiser(*_args, **_kwargs) -> None:
+            raise sqlite3.IntegrityError(message)
+
+        return raiser
+
+    # A conflicting number is a concurrent writer / parameter defect, not a replay.
+    monkeypatch.setattr(
+        goals,
+        "insert_completion_confirmation",
+        fail(
+            "UNIQUE constraint failed: goal_completion_confirmations.goal_id, "
+            "goal_completion_confirmations.confirmation_no"
+        ),
+    )
+    with pytest.raises(sqlite3.IntegrityError):
+        _confirm(db_path, goal_id, expected_intent_version_no=version_no)
+    assert len(_confirmation_rows(db_path, goal_id)) == before
+
+    # A duplicate-version conflict with no row to read back is still a failure.
+    monkeypatch.setattr(
+        goals,
+        "insert_completion_confirmation",
+        fail(
+            "UNIQUE constraint failed: goal_completion_confirmations.goal_id, "
+            "goal_completion_confirmations.intent_version_id"
+        ),
+    )
+    with pytest.raises(sqlite3.IntegrityError):
+        _confirm(db_path, goal_id, expected_intent_version_no=version_no)
+    assert len(_confirmation_rows(db_path, goal_id)) == before
+
+    # Only "the row is really there" turns the same conflict into a replay.
+    def insert_then_conflict(*args, **kwargs) -> None:
+        insert_completion_confirmation(*args, **kwargs)
+        raise sqlite3.IntegrityError(
+            "UNIQUE constraint failed: goal_completion_confirmations.goal_id, "
+            "goal_completion_confirmations.intent_version_id"
+        )
+
+    monkeypatch.setattr(goals, "insert_completion_confirmation", insert_then_conflict)
+    result = _confirm(db_path, goal_id, expected_intent_version_no=version_no)
+
+    assert result["status"] == goals.COMPLETION_CONFIRMATION_ALREADY_CONFIRMED
+    assert result["confirmation"]["confirmationNo"] == before + 1
+    assert len(_confirmation_rows(db_path, goal_id)) == before + 1

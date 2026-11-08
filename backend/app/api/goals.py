@@ -80,6 +80,19 @@ class LifecycleRequest(BaseModel):
     expectedStatus: LifecycleStatus | None = None
 
 
+class CompletionConfirmationRequest(BaseModel):
+    """Explicitly confirm the completion criteria the user has looked at.
+
+    ``expectedIntentVersionNo`` is required by the contract, but it is declared
+    optional here so a missing field answers with the frozen
+    ``INVALID_COMPLETION_CONFIRMATION`` code instead of FastAPI's own validation
+    shape; the service rejects it before any write.
+    """
+
+    expectedIntentVersionNo: int | None = None
+    expectedConfirmationNo: int | None = None
+
+
 class CapabilityRequest(BaseModel):
     name: str = Field(min_length=1, max_length=200)
     description: str | None = Field(default=None, max_length=2000)
@@ -305,6 +318,21 @@ def change_lifecycle(goal_id: str, body: LifecycleRequest):
         target_status=body.status,
         note=body.note,
         expected_status=body.expectedStatus,
+    )
+
+
+@router.post("/goals/{goal_id}/completion-confirmation")
+def confirm_completion(goal_id: str, body: CompletionConfirmationRequest):
+    """Append a confirmation of the current intent version (ADR 2026-11-08).
+
+    Additive: ``change_lifecycle`` keeps owning the transition, and its
+    ``completed → completed = UNCHANGED`` answer is unchanged.
+    """
+    return _call(
+        service.confirm_completion,
+        goal_id,
+        expected_intent_version_no=body.expectedIntentVersionNo,
+        expected_confirmation_no=body.expectedConfirmationNo,
     )
 
 
