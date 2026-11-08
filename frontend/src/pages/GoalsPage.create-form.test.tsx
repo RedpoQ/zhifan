@@ -357,6 +357,27 @@ describe('GoalsPage 新建目标表单的意图闭环（T1-GOALFORM-01）', () =
     expect(screen.getByLabelText('名称')).toHaveValue('写一个小工具')
   })
 
+  it('A9 creating 期间六个字段与两个按钮全禁用，敲字也改不了值', async () => {
+    const user = userEvent.setup()
+    // 永远不 settle：停在“写请求飞行中”这一帧。
+    createGoal.mockReturnValue(new Promise<GoalDetail>(() => {}))
+    renderGoals()
+
+    await user.type(screen.getByLabelText('名称'), '写一个小工具')
+    await user.click(saveButton())
+
+    await waitFor(() => expect(saveButton()).toBeDisabled())
+    for (const field of CREATE_FIELDS) {
+      expect(screen.getByLabelText(field.label)).toBeDisabled()
+    }
+    expect(screen.getByLabelText('目标类型')).toBeDisabled()
+    expect(cancelButton()).toBeDisabled()
+
+    // 飞行中改不了字符 → 不会因为“改了又改回”换掉 request id。
+    await user.type(screen.getByLabelText('名称'), '无法输入')
+    expect(screen.getByLabelText('名称')).toHaveValue('写一个小工具')
+  })
+
   it('A4b 改回原值也算改过：不复用被放弃的 id', async () => {
     const user = userEvent.setup()
     createGoal.mockRejectedValue(new Error('保存失败'))

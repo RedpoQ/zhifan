@@ -94,6 +94,9 @@ export function GoalsPage() {
   const [detailToken, setDetailToken] = useState(0)
   const [error, setError] = useState('')
   const [busy, setBusy] = useState(false)
+  // 只覆盖 create 这一个写请求：飞行中锁住新建表单本体（含输入框），
+  // 但不复用全局 busy——页面上其它分区的动作不应该连带锁住这张表单。
+  const [creating, setCreating] = useState(false)
 
   // 新建表单的一次「提交意图」= 一组未被修改的输入，配一个 request id。
   // id 只活在这个组件里：不进 store、不进 URL、不持久化。后端按 `goalId` 幂等，
@@ -235,6 +238,17 @@ export function GoalsPage() {
   }
 
   async function submitCreate() {
+    // 飞行中不允许编辑字段：改了字符会换掉 request id，响应丢失时就可能用新 id
+    // 再建一个同 payload 的对象（MINOR-1）。
+    setCreating(true)
+    try {
+      await submitCreateIntent()
+    } finally {
+      setCreating(false)
+    }
+  }
+
+  async function submitCreateIntent() {
     await run(async () => {
       let created: GoalDetail
       try {
@@ -363,17 +377,23 @@ export function GoalsPage() {
         <div className="grid gap-3 sm:grid-cols-2">
           <label className="space-y-1 text-sm">
             <span>名称</span>
-            <Input ref={nameInputRef} value={name} onChange={createField(setName)} />
+            <Input
+              ref={nameInputRef}
+              value={name}
+              disabled={creating}
+              onChange={createField(setName)}
+            />
           </label>
           <label className="space-y-1 text-sm">
             <span>简称（可选，等权展示）</span>
-            <Input value={shortName} onChange={createField(setShortName)} />
+            <Input value={shortName} disabled={creating} onChange={createField(setShortName)} />
           </label>
           <label className="space-y-1 text-sm">
             <span>目标类型</span>
             <select
               className="min-h-10 w-full rounded-md border border-[var(--border)] bg-[var(--panel-bg)] px-3 text-sm"
               value={goalKind}
+              disabled={creating}
               onChange={createField<HTMLSelectElement>((value) => setGoalKind(value as GoalKind))}
             >
               {Object.entries(GOAL_KIND_LABELS).map(([value, label]) => (
@@ -386,6 +406,7 @@ export function GoalsPage() {
             <Input
               value={deadline}
               placeholder="开放学习可以留空"
+              disabled={creating}
               onChange={createField(setDeadline)}
             />
           </label>
@@ -394,23 +415,32 @@ export function GoalsPage() {
             <Input
               value={weeklyBudget}
               inputMode="numeric"
+              disabled={creating}
               onChange={createField(setWeeklyBudget)}
             />
           </label>
           <label className="space-y-1 text-sm">
             <span>完成标准（可选）</span>
-            <Input value={completionCriteria} onChange={createField(setCompletionCriteria)} />
+            <Input
+              value={completionCriteria}
+              disabled={creating}
+              onChange={createField(setCompletionCriteria)}
+            />
           </label>
         </div>
         <div className="flex flex-wrap gap-2">
-          <Button type="button" disabled={busy || !name.trim()} onClick={() => void submitCreate()}>
+          <Button
+            type="button"
+            disabled={busy || creating || !name.trim()}
+            onClick={() => void submitCreate()}
+          >
             保存目标
           </Button>
           {/* 提交进行中禁用：既不重复提交，也不在写请求飞行时清空表单。 */}
           <Button
             type="button"
             variant="secondary"
-            disabled={busy || createFormPristine}
+            disabled={busy || creating || createFormPristine}
             onClick={cancelCreate}
           >
             取消
