@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState, type ChangeEvent } from 'react'
 import { Link, useNavigate, useParams } from 'react-router-dom'
 
 import { BudgetConflictPanel } from '@/components/goals/BudgetConflictPanel'
@@ -48,6 +48,9 @@ import { GOALS_PATH, goalDetailPath } from '@/lib/routes'
  * - finishing a plan task never marks the goal complete — the goal keeps its own
  *   lifecycle, and a goal without sealed versions says so instead of pretending.
  */
+/** 新建表单的默认类型（也是“初始状态”的一部分：取消后要回到它）。 */
+const DEFAULT_GOAL_KIND: GoalKind = 'open_learning'
+
 export function GoalsPage() {
   const { goalId: routeGoalId } = useParams<{ goalId: string }>()
   const navigate = useNavigate()
@@ -80,9 +83,15 @@ export function GoalsPage() {
   const [error, setError] = useState('')
   const [busy, setBusy] = useState(false)
 
+  // 新建表单的一次「提交意图」= 一组未被修改的输入，配一个 request id。
+  // id 只活在这个组件里：不进 store、不进 URL、不持久化。后端按 `goalId` 幂等，
+  // 所以失败后原样重试复用同一 id，任何字段改动 / 取消 / 成功都作废它。
+  const createRequestId = useRef(crypto.randomUUID())
+  const nameInputRef = useRef<HTMLInputElement>(null)
+
   const [name, setName] = useState('')
   const [shortName, setShortName] = useState('')
-  const [goalKind, setGoalKind] = useState<GoalKind>('open_learning')
+  const [goalKind, setGoalKind] = useState<GoalKind>(DEFAULT_GOAL_KIND)
   const [deadline, setDeadline] = useState('')
   const [weeklyBudget, setWeeklyBudget] = useState('')
   const [completionCriteria, setCompletionCriteria] = useState('')
@@ -168,18 +177,56 @@ export function GoalsPage() {
     }
   }
 
+  /** 上一个提交意图作废：下一次提交带新的 request id。 */
+  function renewCreateRequestId() {
+    createRequestId.current = crypto.randomUUID()
+  }
+
+  /**
+   * 新建表单的字段绑定：一次编辑就是一次新意图。
+   * 刻意不比较“改回了原值”——改过就算作废，避免复用已被放弃的 id。
+   */
+  function createField<T extends HTMLInputElement | HTMLSelectElement>(
+    apply: (value: string) => void,
+  ) {
+    return (event: ChangeEvent<T>) => {
+      apply(event.target.value)
+      // 任一字段被编辑 → 上一个提交意图作废（这里只决定 id，不参与渲染）。
+      createRequestId.current = crypto.randomUUID()
+    }
+  }
+
   function resetCreateForm() {
     setName('')
     setShortName('')
-    setGoalKind('open_learning')
+    setGoalKind(DEFAULT_GOAL_KIND)
     setDeadline('')
     setWeeklyBudget('')
     setCompletionCriteria('')
+    // 成功或取消之后，下一份新建表单必须是新意图（不复用刚用掉的 id）。
+    renewCreateRequestId()
+  }
+
+  const createFormPristine =
+    name === '' &&
+    shortName === '' &&
+    goalKind === DEFAULT_GOAL_KIND &&
+    deadline === '' &&
+    weeklyBudget === '' &&
+    completionCriteria === ''
+
+  /** 明确取消：表单回初始状态、清掉创建错误、焦点回到名称；不发出任何写请求。 */
+  function cancelCreate() {
+    resetCreateForm()
+    setError('')
+    nameInputRef.current?.focus()
   }
 
   async function submitCreate() {
     await run(async () => {
       const created = await createGoal({
+        // 同一意图的重试复用同一 id（幂等）；改动过字段的提交已是新意图。
+        goalId: createRequestId.current,
         name,
         goalKind,
         shortName: shortName.trim() ? shortName.trim() : null,
@@ -297,18 +344,18 @@ export function GoalsPage() {
         <div className="grid gap-3 sm:grid-cols-2">
           <label className="space-y-1 text-sm">
             <span>名称</span>
-            <Input value={name} onChange={(event) => setName(event.target.value)} />
+            <Input ref={nameInputRef} value={name} onChange={createField(setName)} />
           </label>
           <label className="space-y-1 text-sm">
             <span>简称（可选，等权展示）</span>
-            <Input value={shortName} onChange={(event) => setShortName(event.target.value)} />
+            <Input value={shortName} onChange={createField(setShortName)} />
           </label>
           <label className="space-y-1 text-sm">
             <span>目标类型</span>
             <select
               className="min-h-10 w-full rounded-md border border-[var(--border)] bg-[var(--panel-bg)] px-3 text-sm"
               value={goalKind}
-              onChange={(event) => setGoalKind(event.target.value as GoalKind)}
+              onChange={createField<HTMLSelectElement>((value) => setGoalKind(value as GoalKind))}
             >
               {Object.entries(GOAL_KIND_LABELS).map(([value, label]) => (
                 <option key={value} value={value}>{label}</option>
@@ -320,7 +367,7 @@ export function GoalsPage() {
             <Input
               value={deadline}
               placeholder="开放学习可以留空"
-              onChange={(event) => setDeadline(event.target.value)}
+              onChange={createField(setDeadline)}
             />
           </label>
           <label className="space-y-1 text-sm">
@@ -328,20 +375,28 @@ export function GoalsPage() {
             <Input
               value={weeklyBudget}
               inputMode="numeric"
-              onChange={(event) => setWeeklyBudget(event.target.value)}
+              onChange={createField(setWeeklyBudget)}
             />
           </label>
           <label className="space-y-1 text-sm">
             <span>完成标准（可选）</span>
-            <Input
-              value={completionCriteria}
-              onChange={(event) => setCompletionCriteria(event.target.value)}
-            />
+            <Input value={completionCriteria} onChange={createField(setCompletionCriteria)} />
           </label>
         </div>
-        <Button type="button" disabled={busy || !name.trim()} onClick={() => void submitCreate()}>
-          保存目标
-        </Button>
+        <div className="flex flex-wrap gap-2">
+          <Button type="button" disabled={busy || !name.trim()} onClick={() => void submitCreate()}>
+            保存目标
+          </Button>
+          {/* 提交进行中禁用：既不重复提交，也不在写请求飞行时清空表单。 */}
+          <Button
+            type="button"
+            variant="secondary"
+            disabled={busy || createFormPristine}
+            onClick={cancelCreate}
+          >
+            取消
+          </Button>
+        </div>
       </section>
 
       <section aria-labelledby="goal-list-heading" className="space-y-3">

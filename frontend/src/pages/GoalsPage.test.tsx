@@ -257,6 +257,7 @@ describe('GoalsPage', () => {
         deadline: null,
         weeklyBudgetMinutes: null,
         completionCriteria: null,
+        goalId: expect.any(String),
       }),
     )
     expect((await screen.findAllByText(/尚未建立严格能力模型/)).length).toBeGreaterThan(0)
