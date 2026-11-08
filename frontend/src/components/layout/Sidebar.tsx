@@ -3,7 +3,7 @@ import { Compass, PanelLeftClose, PanelLeftOpen } from 'lucide-react'
 import { Link, useLocation } from 'react-router-dom'
 
 import { Button } from '@/components/ui/button'
-import { useActiveNavId } from '@/lib/chrome/nav-selection'
+import { navTargetPath, useActiveNavId } from '@/lib/chrome/nav-selection'
 import { isNavItemActive, PRIMARY_NAV, SETTINGS_NAV } from '@/lib/routes'
 import { cn } from '@/lib/utils'
 import { APP_DISPLAY_VERSION } from '@/lib/version'
@@ -21,6 +21,11 @@ interface SidebarProps {
  * 每一项都来自 `lib/routes.ts` 的 manifest：名称、路径、图标同源，组件不再自己
  * 决定“这个分区叫什么”。高亮规则来自 `lib/chrome/nav-selection.ts`：直接归属
  * 某分区时用真实归属，中央工作区/旧路由用 sticky 最后访问分区。
+ *
+ * 点击同一入口有两种已冻结的去向（也归 `nav-selection.ts`）：已是当前选中分区
+ * 时回该模块首页/列表；从别的模块进入时优先恢复本会话里该模块最后停留的路径。
+ * 已经是模块首页时 `to` 等于当前路径，用 `replace` 导航，效果是无害空操作
+ * （不新增历史、不重建页面、不丢草稿）。
  *
  * 宽度由壳层通过 `--shell-sidebar-width` 提供（拖动改宽在 `AppShell` 里接线），
  * 可用宽度不足时先压缩栏位、不裁正文。
@@ -77,11 +82,13 @@ export function Sidebar({ collapsed = false, onToggle, onNavigate, mobile = fals
       >
         {PRIMARY_NAV.map((item) => {
           const active = activeNavId === item.id
+          const target = navTargetPath(item, activeNavId)
           const Icon = item.icon
           return (
             <Link
               key={item.id}
-              to={item.to}
+              to={target}
+              replace={target === pathname}
               onClick={onNavigate}
               aria-current={active ? 'page' : false}
               title={collapsed ? item.label : undefined}

@@ -65,13 +65,16 @@ export type NavItem = {
   legacyPrefixes?: readonly string[]
 }
 
+/** 一级导航项：`to` 是该模块的首页/列表（“回到模块首页”的目标）。 */
+export type PrimaryNavItem = NavItem & { id: PrimaryNavId }
+
 /**
  * 四个一级导航，顺序即显示顺序（概览、目标、复习、笔记）。
  *
  * `legacyPrefixes` 只写**明确归属**该分区的旧路由（旧复习队列属于“复习”）；
  * 资料、阅读、回忆、兼容工作台等旧路由刻意留空，交给 sticky 规则。
  */
-export const PRIMARY_NAV: readonly NavItem[] = [
+export const PRIMARY_NAV: readonly PrimaryNavItem[] = [
   { id: 'overview', label: '概览', to: OVERVIEW_PATH, icon: LayoutDashboard },
   { id: 'goals', label: '目标', to: '/goals', icon: Target },
   { id: 'review', label: '复习', to: '/review', icon: RotateCcw, legacyPrefixes: ['/weakness'] },
@@ -100,7 +103,7 @@ export function isNavItemActive(item: NavItem, pathname: string): boolean {
  */
 export function primaryNavIdForPath(pathname: string): PrimaryNavId | null {
   for (const item of PRIMARY_NAV) {
-    if (isNavItemActive(item, pathname)) return item.id as PrimaryNavId
+    if (isNavItemActive(item, pathname)) return item.id
   }
   return null
 }
