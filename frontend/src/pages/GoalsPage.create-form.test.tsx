@@ -98,6 +98,7 @@ function detail(overrides: Partial<GoalDetail> = {}): GoalDetail {
       capabilityModel: 'not_established',
       intentBinding: 'not_bound',
     },
+    completionConfirmation: { intentVersionId: null, confirmedAt: null, status: 'unknown' },
     ...overrides,
   }
 }
