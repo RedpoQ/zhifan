@@ -564,3 +564,35 @@ Design Freeze 的含义：
 替代方案：把所有旧任务迁移成新会话状态枚举——被否决，等于用展示层目标改写历史事实与既有验证合同。
 
 `R1_BACKLOG.yaml` 的 R1-005 状态在集成验收完成前保持 BLOCKED，不在本条目中提前标 DONE。
+
+## 2026-11-08：`reconfirm_required` 由显式确认端点消解（新增 `POST /api/goals/{goalId}/completion-confirmation`）
+
+决定：
+
+- 新增 additive 端点 `POST /api/goals/{goalId}/completion-confirmation`：目标处于 `completed` 时，把**当前最新 intent version** 追加为一条完成确认（`confirmation_no` 递增）。既有 `change_lifecycle` 的返回值语义与 `completed → completed = UNCHANGED` 分支不变；不改 lifecycle 枚举、不改 `ALLOWED_LIFECYCLE_TRANSITIONS`、不改 `m0013` 表结构。
+- 确认绑定**整版 intent version**：任何产生新 intent version 的编辑（含只改名称/措辞）都会让派生状态回到 `reconfirm_required`，必须重新确认；不做名称豁免，也不引入"实质性变更"的语义分类。
+- `expectedIntentVersionNo` **必填**（缺失 → 422，不写行）；与事务内当前版本不符 → 409。服务端**不得**自行选版，不得把用户没看过的版本写成用户断言。
+- 判定优先级固定，身份判定先于前置校验：目标存在 → 状态为 `completed` → 「请求版本是否已有确认行」（是 → 200 `already_confirmed`，跳过后续校验）→ `expectedIntentVersionNo` → `expectedConfirmationNo`（若给出）→ 追加。这样响应丢失后的**原样重试**（携带已过期的 `expectedConfirmationNo`）不会被误报成 409。
+- 幂等：同目标 + 同 intent version 重复请求不新增行，返回既有确认（确认 id / `confirmation_no` / `confirmed_at` 与首次一致）。正常路径靠同一 `BEGIN IMMEDIATE` 内的显式读取命中原有确认行；捕获唯一约束异常仅作兜底，且**只有** `UNIQUE(goal_id, intent_version_id)` 允许翻成 `already_confirmed`，`UNIQUE(goal_id, confirmation_no)`、复合 FK、`CHECK`、主键等失败一律保持失败并回滚（按 500 记录），锁等待超时不得伪装成「已经确认」。
+- `unknown`（含 0013 迁移之前完成、零确认行的历史目标）允许用户**显式首次确认**：写 `confirmation_no = 1`，绑定当前最新 intent version，`confirmed_at` 为**现在**（不冒充旧完成时间）。读取路径与迁移路径仍然永不写入确认行、不回填、不推断。没有任何 intent version 的严格模型目标不允许确认（422，不写行），也不得为让请求成功而新建 intent version。
+- `reconfirm_required` 不阻断 `completed → archived`，维持现状。
+- 实现与验证的完整契约（①–⑪ 的输入 → 操作 → 预期、允许/禁止改动范围）记录在仓外草案 ADR（`~/Projects/zhifan-ux-handoff-20261107/ADR-reconfirm-required.md`，不入库，仅作追溯）；本条目不把该文件写成前置依赖。**本条决定尚未实施代码**，实施需单独派工，并按 `docs/REVIEW_POLICY.md` §6 做一次风险聚焦独立审查。
+
+原因：
+
+- `reconfirm_required` 现在是终态：`completed` 只能转 `archived`，`completed → completed` 走 `UNCHANGED` 不写确认行，而派生状态按「最新确认版本 == 当前 intent version」计算；改过完成条件的已完成目标因此没有任何路径回到 `confirmed`，界面上只能显示「需重新确认」而无动作可做。
+- 选新端点而非复用 `change_lifecycle`：只增不改，既有端点承诺与所有既有调用方零影响；「状态转换」与「确认追加」两个决定点各自只有一个入口。
+- `expectedIntentVersionNo` 必填：确认行 append-only、写入后不可撤销，服务端不能替用户选中他没看过的版本。
+- 幂等先判身份：响应丢失属于正常网络事实，重试必须成功，否则用户会以为失败而重复操作。
+
+代价：
+
+- 改名或措辞修改也会要求重新确认，用户会觉得啰嗦；将来若要豁免，那是另一个决定，不在本条内。
+- 客户端每次确认都必须先读到当前 intent version 号，否则只能得到 422/409。
+- `reconfirm_required` 的目标仍可被归档，归档后历史冻结、不再有确认机会。
+- 确认写入从"一个入口"变成"两个入口"（状态转换时的首次确认 + 显式追加），因此必须同一次改动内同步 `docs/architecture/DESKTOP_V1_CONTRACTS.md` §10.2（「唯一写入点」→「两个写入点 + 职责边界」，并保留 `UNCHANGED` 分支原样）、§10.3（去掉 `PENDING_APPROVAL` 与「尚未提供端点」）、§10.4（所有权补新端点），三处不得只改其一。
+
+替代方案：
+
+- B：复用 `change_lifecycle`（`HANDOVER.md` §2 的最小修法，约 10 行、不加路由）——被否决：会把 `completed → completed` 从 `UNCHANGED` 改成有条件 `APPLIED`，破坏既有公共端点语义与依赖它的断言，并让「完成」这一个动作同时兼管「确认」。
+- C：保持终态、不做任何动作——被否决：风险最低但 `reconfirm_required` 永远是死路，三态中有一态成为只读陷阱。
