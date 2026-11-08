@@ -360,7 +360,6 @@ MVP 先验证产品假设，不承诺学习效果已经成立。每次试验须�
 
 实现事实见 [CURRENT_PRODUCT_SCOPE.md](CURRENT_PRODUCT_SCOPE.md)，任务顺序见 [ACTIVE_DEVELOPMENT_ROADMAP.md](ACTIVE_DEVELOPMENT_ROADMAP.md)。旧 Materials-first PRD 保存在 Git 历史，不再作为新产品范围。用户任务授权仍按现有 Git/审查/测试合同执行。
 
-
 ### 2026-11-08 学习连续性修订提案
 
 - 来自产品讨论与竞品研究的**待用户验证**假设：跨工具学习上下文的持续复用，是首期更可见的入口价值；长期依然由 Evidence-first 支撑学习决策。
