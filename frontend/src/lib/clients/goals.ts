@@ -125,6 +125,21 @@ export type PlanRevision = {
 
 export type GoalPlan = PlanRevision & { revisionNo: number; tasks: PlanTask[] }
 
+/**
+ * 完成确认的三态（`docs/architecture/DESKTOP_V1_CONTRACTS.md` §10.3）。
+ *
+ * 由后端在读取时计算，前端只如实展示：`unknown` 是**承诺**（历史或未完成
+ * 目标不回填、不推断），不是一个待办；`reconfirm_required` 目前没有对应的
+ * HTTP 端点，因此是只能被读取的终态。
+ */
+export type CompletionConfirmationStatus = 'unknown' | 'confirmed' | 'reconfirm_required'
+
+export type CompletionConfirmation = {
+  intentVersionId: string | null
+  confirmedAt: string | null
+  status: CompletionConfirmationStatus
+}
+
 export type GoalStrictModel = {
   goalVersionCount: number
   capabilityModel: 'not_established' | 'sealed_versions_present'
@@ -144,6 +159,7 @@ export type GoalDetail = {
   planRevisions: PlanRevision[]
   plan: GoalPlan | null
   strictModel: GoalStrictModel
+  completionConfirmation: CompletionConfirmation
 }
 
 export type GoalSummary = {
@@ -158,6 +174,7 @@ export type GoalSummary = {
   intentVersionNo: number | null
   lifecycleStatus: LifecycleStatus | 'unspecified'
   planRevisionNo: number | null
+  completionConfirmation: CompletionConfirmation
 }
 
 export type GoalList = { goals: GoalSummary[]; total: number }

@@ -92,6 +92,7 @@ function summary(overrides: Partial<GoalSummary> = {}): GoalSummary {
     intentVersionNo: 1,
     lifecycleStatus: 'active',
     planRevisionNo: null,
+    completionConfirmation: { intentVersionId: null, confirmedAt: null, status: 'unknown' },
     ...overrides,
   }
 }
@@ -139,6 +140,7 @@ function detail(overrides: Partial<GoalDetail> = {}): GoalDetail {
     intentVersions: [],
     lifecycleStatus: 'active',
     lifecycleEvents: [],
+    completionConfirmation: { intentVersionId: null, confirmedAt: null, status: 'unknown' },
     capabilities: [],
     phases: [],
     planRevisions: [],

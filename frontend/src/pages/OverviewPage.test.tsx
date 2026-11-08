@@ -55,6 +55,7 @@ describe('OverviewPage', () => {
         intentVersionNo: 1,
         lifecycleStatus: 'active',
         planRevisionNo: null,
+        completionConfirmation: { intentVersionId: null, confirmedAt: null, status: 'unknown' },
       }],
       total: 1,
     })
@@ -115,6 +116,7 @@ describe('OverviewPage', () => {
         intentVersionNo: 1,
         lifecycleStatus: 'active',
         planRevisionNo: null,
+        completionConfirmation: { intentVersionId: null, confirmedAt: null, status: 'unknown' },
       }],
       total: 1,
     })
