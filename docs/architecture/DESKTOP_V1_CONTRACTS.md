@@ -494,10 +494,17 @@ CREATE TABLE IF NOT EXISTS goal_completion_confirmations (
 
 ### 10.2 写入点
 
-唯一写入点是既有生命周期唯一入口 `goal_intent_service.change_lifecycle`：当 `target_status == 'completed'`
-且状态确实发生转换时，在**同一个** `BEGIN IMMEDIATE` 内用事务内 `current_intent_version` 的 id 写一行确认。
-重复完成（`completed → completed`）走既有 `UNCHANGED` 分支，不写第二行；之后 `update_goal` 追加意图版本
-不改写、不补写旧确认。目标没有任何 intent version（仅严格模型目标）时完成动作照常成功，写 0 行。
+**两个**写入点，职责边界固定（ADR 2026-11-08 方案 A）：
+
+| 写入点 | 负责 | 不负责 |
+| --- | --- | --- |
+| `goal_intent_service.change_lifecycle` | 状态**确实转换**为 `completed` 时的首次确认：在同一个 `BEGIN IMMEDIATE` 内用事务内 `current_intent_version` 的 id 写一行 | 重复完成（`completed → completed`）、事后确认 |
+| `goal_intent_service.confirm_completion`（`POST /api/goals/{goal_id}/completion-confirmation`） | 用户**显式追加**一次确认：绑定事务内当前最新 intent version，`confirmation_no = MAX + 1` | 任何状态转换；不写 lifecycle event |
+
+两者共享同一确认决策规则与同一存储原语（`insert_completion_confirmation` / `next_confirmation_no` /
+`latest_completion_confirmation` / `find_completion_confirmation`）。`change_lifecycle` 的 `UNCHANGED` 分支
+原样保留：重复完成不写第二行；之后 `update_goal` 追加意图版本不改写、不补写旧确认。目标没有任何
+intent version（仅严格模型目标）时完成动作照常成功、写 0 行，显式确认端点则返回 422 且**不**新建版本。
 
 `lifecycleStatus`、`LIFECYCLE_STATUSES`、`ALLOWED_LIFECYCLE_TRANSITIONS`、`event_kind` 枚举均未因本表改动。
 
@@ -524,14 +531,40 @@ CREATE TABLE IF NOT EXISTS goal_completion_confirmations (
 **`unknown` 是承诺，不是待办**：历史 `completed` 目标不回填、不推断。当时的版本在现有结构里不可证明
 （见证明文档 §3），伪造一条用户断言又无法更正。
 
-**重新确认动作尚未提供 HTTP 端点（`PENDING_APPROVAL`）**：因此 `reconfirm_required` 目前是终态，只能被读取；
-把状态变回 `confirmed` 需要产品决定后的新接口（例如带 `expectedVersionNo` 前置条件的
-`POST /api/goals/{id}/completion-confirmation`）。表结构已支持该动作（`confirmation_no` 递增 +
-`UNIQUE(goal_id, intent_version_id)` 只挡同版本重复）。本批也**未**决定 `reconfirm_required` 是否阻断
-`completed → archived`，现状是不阻断。
+**重新确认动作已提供 HTTP 端点**（ADR 2026-11-08 方案 A，已批准）：
+
+```
+POST /api/goals/{goal_id}/completion-confirmation
+body: { "expectedIntentVersionNo": int,      // 必填；缺失 → 422 INVALID_COMPLETION_CONFIRMATION，不写行
+        "expectedConfirmationNo": int }     // 可选；给了就在追加前校验当前 MAX(confirmation_no)
+→ 200 { "status": "applied" | "already_confirmed",
+        "confirmation": { id, goalId, confirmationNo, intentVersionId, confirmedAt, createdAt },
+        "goal": { …与 GET /api/goals/{id} 相同的 Detail } }
+```
+
+判定顺序在**一个** `BEGIN IMMEDIATE` 内固定，不得颠倒：目标存在（404）→ 生命周期为 `completed`（422）→
+请求的 `expectedIntentVersionNo` 是否**已有**确认行（有则 200 `already_confirmed` 并跳过后面两项前置校验，
+这是重放身份判定）→ 该版本 == 事务内当前最新 intent version（否则 409 `REVISION_CONFLICT`）→
+`expectedConfirmationNo`（若给出）== 当前 `MAX(confirmation_no)`（否则 409）→ 追加 `MAX + 1`。
+错误码复用既有：`RESOURCE_NOT_FOUND` 404 / `REVISION_CONFLICT` 409 /
+`INVALID_LIFECYCLE_TRANSITION` 422（非 `completed`，或无 intent version）/ `INVALID_COMPLETION_CONFIRMATION` 422。
+
+- 幂等：同目标 + 同 intent version 重复请求不新增行，返回首次那一行（`confirmationNo` / `confirmedAt` 一致）；
+  正常路径靠事务内显式读，不靠捕获唯一约束异常。响应丢失后的原样重试（含已过期的 `expectedConfirmationNo`）
+  仍是 200 `already_confirmed`。
+- `unknown`（零确认行，含 0013 之前完成的历史目标）**允许显式首次确认**：`confirmation_no = 1`、绑定当前
+  最新版本、`confirmed_at` = 现在。这是新发生的用户断言，不是回填，也不改写旧完成时间（旧时间仍在
+  lifecycle event 里）。读取与迁移路径仍然永不写确认行。
+- 无 intent version 的严格模型目标：422、不写行、不新建版本。
+- 只有 `UNIQUE(goal_id, intent_version_id)` 冲突且事务内重读到该行、目标仍合格时才允许翻 `already_confirmed`；
+  `UNIQUE(goal_id, confirmation_no)`、复合 FK、`CHECK`、主键失败一律回滚并按 500 报出并记录。
+- `reconfirm_required` **不阻断** `completed → archived`（维持现状，独立决定才可改变）。
 
 ### 10.4 所有权
 
 存储原语在 `app/storage/goal_intent_repository.py`（`insert_completion_confirmation`、
-`next_confirmation_no`、`latest_completion_confirmation`）；决策与派生投影在
-`app/services/goal_intent_service.py`。API 层只透传既有 GET 的响应，未新增路由。
+`next_confirmation_no`、`latest_completion_confirmation`、`find_completion_confirmation`——最后一个是
+"这一版是否已被确认"的身份查询，`latest_*` 只回答"哪一版最新"）；决策与派生投影在
+`app/services/goal_intent_service.py`（`change_lifecycle` 的首次确认与 `confirm_completion` 的显式追加）。
+API 层只做「校验入参 → 调用 Application → 映射错误码」：`app/api/goals.py` 新增
+`POST /api/goals/{goal_id}/completion-confirmation`，其余路由未变。前端按钮另批，未在本批。

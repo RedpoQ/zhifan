@@ -217,6 +217,26 @@ def next_confirmation_no(conn: sqlite3.Connection, goal_id: str) -> int:
     return int(row[0])
 
 
+def find_completion_confirmation(
+    conn: sqlite3.Connection, goal_id: str, intent_version_id: str
+) -> sqlite3.Row | None:
+    """The confirmation of one specific intent version, if the user ever gave one.
+
+    ``latest_completion_confirmation`` answers "which version is current", which
+    cannot answer "was *this* version confirmed before": a goal confirmed at v1
+    and again at v2 has two rows and only one of them is the newest. A retried
+    confirmation request needs that per-version identity lookup, so it is a read
+    here instead of a scan in the application layer (which must not hold SQL).
+    """
+    return conn.execute(
+        """
+        SELECT * FROM goal_completion_confirmations
+        WHERE goal_id = ? AND intent_version_id = ?;
+        """,
+        (goal_id, intent_version_id),
+    ).fetchone()
+
+
 def latest_completion_confirmation(
     conn: sqlite3.Connection, goal_id: str
 ) -> sqlite3.Row | None:
