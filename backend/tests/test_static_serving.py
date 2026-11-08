@@ -14,12 +14,12 @@ from app import main
 def static_site(tmp_path, monkeypatch):
     root = tmp_path / "dist"
     root.mkdir()
-    (root / "index.html").write_text("bundled SPA", encoding="utf-8")
-    (root / "favicon.svg").write_text("bundled icon", encoding="utf-8")
+    (root / "index.html").write_text("bundled SPA", encoding="utf-8", newline="\n")
+    (root / "favicon.svg").write_text("bundled icon", encoding="utf-8", newline="\n")
     assets = root / "assets"
     assets.mkdir()
-    (assets / "app.js").write_text("bundled script", encoding="utf-8")
-    (tmp_path / "outside.txt").write_text("PRIVATE_SENTINEL", encoding="utf-8")
+    (assets / "app.js").write_text("bundled script", encoding="utf-8", newline="\n")
+    (tmp_path / "outside.txt").write_text("PRIVATE_SENTINEL", encoding="utf-8", newline="\n")
 
     def create_client():
         application = FastAPI()

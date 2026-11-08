@@ -16,7 +16,7 @@ def _load_runtime_builder():
 
 def _write(path: Path, content: str = "") -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(content, encoding="utf-8")
+    path.write_text(content, encoding="utf-8", newline="\n")
 
 
 def test_build_portable_python_runtime_excludes_editable_metadata(tmp_path: Path) -> None:

@@ -113,7 +113,7 @@ class TestParseMarkdown:
         md_path = tmp_path / "sample.md"
         md_path.write_text(
             "# 标题\n\n这是正文内容。\n\n## 二级标题\n\n更多内容。",
-            encoding="utf-8",
+            encoding="utf-8", newline="\n",
         )
 
         parsed = parse_markdown(md_path)
@@ -135,7 +135,7 @@ class TestParseMarkdown:
             "![图片描述](image.png)\n"
             "> 引用内容\n"
             "`行内代码`\n",
-            encoding="utf-8",
+            encoding="utf-8", newline="\n",
         )
 
         parsed = parse_markdown(md_path)
@@ -154,7 +154,7 @@ class TestParseMarkdown:
         md_path = tmp_path / "中文.md"
         md_path.write_text(
             "# 中文标题\n\n这是一段中文内容，包含特殊字符：「引号」、——破折号、……省略号。",
-            encoding="utf-8",
+            encoding="utf-8", newline="\n",
         )
 
         parsed = parse_markdown(md_path)
@@ -165,7 +165,7 @@ class TestParseMarkdown:
 
     def test_handles_markdown_extension(self, tmp_path: Path) -> None:
         md_path = tmp_path / "file.markdown"
-        md_path.write_text("正文内容。", encoding="utf-8")
+        md_path.write_text("正文内容。", encoding="utf-8", newline="\n")
 
         parsed = parse_markdown(md_path)
 
@@ -178,7 +178,7 @@ class TestParseMarkdown:
 
     def test_raises_for_non_markdown_suffix(self, tmp_path: Path) -> None:
         txt_path = tmp_path / "notes.txt"
-        txt_path.write_text("not markdown", encoding="utf-8")
+        txt_path.write_text("not markdown", encoding="utf-8", newline="\n")
 
         with pytest.raises(ParseError, match="不是 Markdown"):
             parse_markdown(txt_path)
@@ -186,7 +186,7 @@ class TestParseMarkdown:
     def test_raises_for_empty_text(self, tmp_path: Path) -> None:
         md_path = tmp_path / "empty.md"
         # An image target is itself a textual fact; use a truly empty target.
-        md_path.write_text("![]()\n\n---\n", encoding="utf-8")
+        md_path.write_text("![]()\n\n---\n", encoding="utf-8", newline="\n")
 
         with pytest.raises(ParseError, match="没有可提取文本"):
             parse_markdown(md_path)
@@ -202,7 +202,7 @@ class TestParseMarkdown:
         md_path = tmp_path / "code.md"
         md_path.write_text(
             "前面的文本\n\n```python\nprint('hello')\n```\n\n后面的文本",
-            encoding="utf-8",
+            encoding="utf-8", newline="\n",
         )
 
         parsed = parse_markdown(md_path)
@@ -218,7 +218,7 @@ class TestParseMarkdown:
         md_path = tmp_path / "multiline.md"
         md_path.write_text(
             "标题\n\n```python\ndef foo():\n    return 42\n\nx = foo()\n```\n\n结尾",
-            encoding="utf-8",
+            encoding="utf-8", newline="\n",
         )
 
         parsed = parse_markdown(md_path)
@@ -400,7 +400,7 @@ class TestParsePptx:
 
     def test_raises_for_non_pptx_suffix(self, tmp_path: Path) -> None:
         txt_path = tmp_path / "file.txt"
-        txt_path.write_text("not a pptx", encoding="utf-8")
+        txt_path.write_text("not a pptx", encoding="utf-8", newline="\n")
 
         with pytest.raises(ParseError, match="不是 PPTX"):
             parse_pptx(txt_path)
@@ -461,7 +461,7 @@ class TestParseDocx:
 
     def test_raises_for_non_docx_suffix(self, tmp_path: Path) -> None:
         txt_path = tmp_path / "notes.txt"
-        txt_path.write_text("not a docx", encoding="utf-8")
+        txt_path.write_text("not a docx", encoding="utf-8", newline="\n")
 
         with pytest.raises(ParseError, match="不是 DOCX"):
             parse_docx(txt_path)

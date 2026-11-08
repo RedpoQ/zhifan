@@ -312,7 +312,7 @@ def test_settings_missing_disabled_and_no_key_independence(config, expected, tmp
     client = TestClient(app)
     doc, units = upload_and_units(client, fixed_input(tmp_path, 'docx'))
     if config:
-        ai.settings.CONFIG_FILE.write_text(json.dumps(config))
+        ai.settings.CONFIG_FILE.write_text(json.dumps(config), encoding="utf-8", newline="\n")
     response = client.post(f'/api/documents/{doc}/learning-units/{units[0].id}/ai-tasks')
     assert response.status_code == 422 and response.json()['detail']['code'] == expected
     assert not rows('questions')
@@ -323,7 +323,7 @@ def test_settings_missing_disabled_and_no_key_independence(config, expected, tmp
 def test_saved_settings_override_stale_environment_without_network(tmp_path, monkeypatch):
     monkeypatch.setenv('DEEPSEEK_API_KEY', 'stale-test-env')
     ai.settings.CONFIG_FILE.write_text(json.dumps({'llm': {'provider': 'mimo', 'enabled': True,
-        'api_key': 'synthetic-test-key', 'base_url': 'https://mock.invalid/v1', 'model': 'explicit-mock-model'}}))
+        'api_key': 'synthetic-test-key', 'base_url': 'https://mock.invalid/v1', 'model': 'explicit-mock-model'}}), encoding="utf-8", newline="\n")
     client, provider = ai._configured_client()
     assert provider == 'mimo' and client._model == 'explicit-mock-model'
     assert client._api_key == 'synthetic-test-key' and client._base_url == 'https://mock.invalid/v1'

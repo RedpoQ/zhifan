@@ -35,7 +35,7 @@ def db(tmp_path):
             document_dir = tmp_path / "data" / "documents" / document_id
             document_dir.mkdir(parents=True)
             (document_dir / "metadata.json").write_text(
-                json.dumps({"sourceFingerprint": "a" * 64}), encoding="utf-8",
+                json.dumps({"sourceFingerprint": "a" * 64}), encoding="utf-8", newline="\n",
             )
             conn.execute(
                 """INSERT INTO documents(id, title, file_name, file_path, status,
@@ -111,7 +111,7 @@ def test_new_database_tables_indexes_triggers_and_fk(db):
 def test_slice_0_database_upgrade_preserves_raw_history_and_is_idempotent(tmp_path):
     path = tmp_path / "legacy.sqlite3"
     # Reconstruct pre-1A/1B storage: no Objective tables or Question target.
-    old_schema = Path(database.__file__).with_name("schema.sql").read_text().split("-- Slice 1A:")[0]
+    old_schema = Path(database.__file__).with_name("schema.sql").read_text(encoding="utf-8").split("-- Slice 1A:")[0]
     old_schema = old_schema.replace(
         "  objective_version_id TEXT REFERENCES objective_versions(id) ON DELETE RESTRICT ON UPDATE RESTRICT,\n", "",
     )
@@ -196,7 +196,7 @@ def test_selected_chunk_subset_and_unknown_metadata_are_explicit(db):
         conn.execute("UPDATE learning_units SET source_refs_json = ? WHERE id = 'd1-u1'", (json.dumps(refs),))
         conn.execute("UPDATE documents SET file_name = ? WHERE id = 'd1'", (r"C:\private\notes.md",))
         document = conn.execute("SELECT file_path FROM documents WHERE id = 'd1'").fetchone()
-    Path(document[0]).with_name("metadata.json").write_text("{}", encoding="utf-8")
+    Path(document[0]).with_name("metadata.json").write_text("{}", encoding="utf-8", newline="\n")
     prepared = candidate()
     full = replace(prepared, sources=(replace(prepared.sources[0], chunk_ids=("d1-c1", "d1-c2")),))
     both = service.create_objective_version(full, db_path=db)

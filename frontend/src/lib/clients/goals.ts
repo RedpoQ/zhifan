@@ -1,0 +1,710 @@
+import { createApiError } from '@/lib/api-errors'
+import { getTransport, type TransportResponse } from '@/lib/transport'
+
+/**
+ * Goal and planning domain client.
+ *
+ * This is the only module that talks to `/api/goals/*`. It goes through the
+ * shared `getTransport()` (HTTP in the browser, IPC on the desktop), so pages and
+ * components never touch `fetch` or `invoke` (gate G9 / contract §9.2).
+ *
+ * Shape notes taken from the frozen contracts and plan §5.1/§5.2:
+ * - a goal is identified by a stable `id`; the editable fields live in the
+ *   newest `intent` version, and every intent is immutable history;
+ * - `lifecycleStatus` is derived from an append-only event stream;
+ * - a `proposal` plan changes nothing; accepting it creates a new accepted
+ *   revision whose tasks start as `todo`;
+ * - a task's `done` never means the goal is done, so the task response carries
+ *   the goal status it did *not* change.
+ */
+
+export type GoalKind = 'exam' | 'project' | 'open_learning'
+export type LifecycleStatus = 'active' | 'paused' | 'completed' | 'archived'
+export type TaskStatus = 'todo' | 'in_progress' | 'done' | 'skipped' | 'cancelled'
+export type PhaseStatus = 'planned' | 'active' | 'completed' | 'skipped'
+
+export const GOAL_KIND_LABELS: Record<GoalKind, string> = {
+  exam: '考试',
+  project: '作品',
+  open_learning: '开放学习',
+}
+
+export const LIFECYCLE_LABELS: Record<LifecycleStatus, string> = {
+  active: '进行中',
+  paused: '已暂停',
+  completed: '目标已完成',
+  archived: '已归档',
+}
+
+export const TASK_STATUS_LABELS: Record<TaskStatus, string> = {
+  todo: '待开始',
+  in_progress: '进行中',
+  done: '已完成',
+  skipped: '已跳过',
+  cancelled: '已取消',
+}
+
+export type GoalIntent = {
+  id: string
+  goalId: string
+  versionNo: number
+  name: string
+  shortName: string | null
+  description: string
+  goalKind: GoalKind
+  deadline: string | null
+  weeklyBudgetMinutes: number | null
+  completionCriteria: string | null
+  source: string
+  migrationVersion: string | null
+  createdAt: string
+}
+
+export type LifecycleEvent = {
+  id: string
+  eventKind: string
+  fromStatus: LifecycleStatus | null
+  toStatus: LifecycleStatus
+  note: string | null
+  occurredAt: string
+  createdAt: string
+}
+
+export type GoalCapability = {
+  id: string
+  goalId: string
+  name: string
+  description: string
+  sortOrder: number
+  createdAt: string
+  updatedAt: string
+}
+
+export type GoalPhase = {
+  id: string
+  goalId: string
+  name: string
+  description: string
+  status: PhaseStatus
+  sortOrder: number
+  startOn: string | null
+  endOn: string | null
+  createdAt: string
+  updatedAt: string
+}
+
+export type PlanTask = {
+  id: string
+  planRevisionId: string
+  goalId: string
+  phaseId: string | null
+  capabilityId: string | null
+  title: string
+  description: string
+  status: TaskStatus
+  sortOrder: number
+  dueOn: string | null
+  estimatedMinutes: number | null
+  completedAt: string | null
+  createdAt: string
+  updatedAt: string
+}
+
+export type PlanRevision = {
+  id: string
+  goalId: string
+  revisionNo: number | null
+  proposalRevisionId: string | null
+  title: string
+  summary: string
+  createdAt: string
+  acceptedAt: string | null
+  status: 'proposal' | 'accepted'
+  tasks?: PlanTask[]
+}
+
+export type GoalPlan = PlanRevision & { revisionNo: number; tasks: PlanTask[] }
+
+/**
+ * 完成确认的三态（`docs/architecture/DESKTOP_V1_CONTRACTS.md` §10.3）。
+ *
+ * 由后端在读取时计算，前端只如实展示：`unknown` 是**承诺**（历史或未完成
+ * 目标不回填、不推断），不是一个待办；`reconfirm_required` 目前没有对应的
+ * HTTP 端点，因此是只能被读取的终态。
+ */
+export type CompletionConfirmationStatus = 'unknown' | 'confirmed' | 'reconfirm_required'
+
+export type CompletionConfirmation = {
+  intentVersionId: string | null
+  confirmedAt: string | null
+  status: CompletionConfirmationStatus
+}
+
+export type GoalStrictModel = {
+  goalVersionCount: number
+  capabilityModel: 'not_established' | 'sealed_versions_present'
+  intentBinding: string
+}
+
+export type GoalDetail = {
+  id: string
+  createdAt: string
+  intentStatus: 'current' | 'missing'
+  intent: GoalIntent | null
+  intentVersions: GoalIntent[]
+  lifecycleStatus: LifecycleStatus | 'unspecified'
+  lifecycleEvents: LifecycleEvent[]
+  capabilities: GoalCapability[]
+  phases: GoalPhase[]
+  planRevisions: PlanRevision[]
+  plan: GoalPlan | null
+  strictModel: GoalStrictModel
+  completionConfirmation: CompletionConfirmation
+}
+
+export type GoalSummary = {
+  id: string
+  createdAt: string
+  intentStatus: 'current' | 'missing'
+  name: string | null
+  shortName: string | null
+  goalKind: GoalKind | null
+  deadline: string | null
+  weeklyBudgetMinutes: number | null
+  intentVersionNo: number | null
+  lifecycleStatus: LifecycleStatus | 'unspecified'
+  planRevisionNo: number | null
+  completionConfirmation: CompletionConfirmation
+}
+
+export type GoalList = { goals: GoalSummary[]; total: number }
+
+export type GoalWrite = { status: 'applied' | 'unchanged'; goal: GoalDetail }
+
+export type PlanTaskWrite = {
+  status: 'applied' | 'unchanged'
+  task: PlanTask
+  goal: {
+    id: string
+    lifecycleStatus: LifecycleStatus | 'unspecified'
+    statusChanged: false
+    capabilityConcluded: false
+  }
+}
+
+export type CreateGoalInput = {
+  name: string
+  goalKind: GoalKind
+  shortName?: string | null
+  description?: string | null
+  deadline?: string | null
+  weeklyBudgetMinutes?: number | null
+  completionCriteria?: string | null
+  // Optional client-chosen request identifier, forwarded as-is. Replaying the
+  // same id with the same input returns the existing goal instead of creating a
+  // second one; a different input under the same id is an IDEMPOTENCY_CONFLICT
+  // (HTTP 409). Omitted → the server generates the id, as before.
+  goalId?: string | null
+}
+
+export type UpdateIntentInput = {
+  name?: string | null
+  shortName?: string | null
+  description?: string | null
+  goalKind?: GoalKind | null
+  deadline?: string | null
+  weeklyBudgetMinutes?: number | null
+  completionCriteria?: string | null
+  expectedVersionNo?: number
+}
+
+export type PlanTaskInput = {
+  title: string
+  description?: string | null
+  phaseId?: string | null
+  capabilityId?: string | null
+  dueOn?: string | null
+  estimatedMinutes?: number | null
+  sortOrder?: number
+}
+
+const KNOWN_CODES = new Set([
+  'RESOURCE_NOT_FOUND',
+  'REVISION_CONFLICT',
+  'IDEMPOTENCY_CONFLICT',
+  'MIGRATION_REQUIRED',
+  'INVALID_GOAL_INPUT',
+  'INVALID_GOAL_KIND',
+  'INVALID_LIFECYCLE_TRANSITION',
+  'INVALID_PLAN_TASK',
+  'INVALID_PLAN_TRANSITION',
+  'INVALID_PHASE_STATUS',
+  'INVALID_BUDGET_INPUT',
+  'INVALID_EXTERNAL_RECORD',
+  'INVALID_DEDUPE_KEY',
+  'GOAL_ARCHIVED',
+])
+
+export class GoalApiError extends Error {
+  readonly code: string | null
+  readonly status: number
+
+  constructor(message: string, code: string | null, status: number) {
+    super(message)
+    this.name = 'GoalApiError'
+    this.code = code
+    this.status = status
+  }
+}
+
+function readError(response: TransportResponse): { code: string | null; message: string } {
+  let parsed: unknown
+  try {
+    parsed = JSON.parse(response.text)
+  } catch {
+    return { code: null, message: '请求失败，请稍后重试' }
+  }
+  const detail = (parsed as { detail?: unknown } | null)?.detail
+  const record = (detail && typeof detail === 'object' ? detail : null) as {
+    code?: unknown
+    message?: unknown
+  } | null
+  const rawCode = record?.code
+  const code = typeof rawCode === 'string' && KNOWN_CODES.has(rawCode) ? rawCode : null
+  const message =
+    typeof record?.message === 'string'
+      ? record.message
+      : typeof detail === 'string'
+        ? detail
+        : '请求失败，请稍后重试'
+  return { code, message }
+}
+
+async function request<T>(
+  method: 'GET' | 'POST',
+  path: string,
+  options: { query?: Record<string, string>; json?: unknown; signal?: AbortSignal } = {},
+): Promise<T> {
+  const response = await getTransport().send({
+    method,
+    path,
+    ...(options.query ? { query: options.query } : {}),
+    ...(options.json !== undefined ? { json: options.json } : {}),
+    ...(options.signal ? { signal: options.signal } : {}),
+  })
+
+  if (response.status < 200 || response.status >= 300) {
+    const { code, message } = readError(response)
+    throw new GoalApiError(createApiError(code ?? undefined, message).message, code, response.status)
+  }
+  if (!response.text) {
+    return undefined as T
+  }
+  return JSON.parse(response.text) as T
+}
+
+function goalPath(goalId: string): string {
+  return `/api/goals/${encodeURIComponent(goalId)}`
+}
+
+export function listGoals(
+  options: { lifecycleStatus?: LifecycleStatus; signal?: AbortSignal } = {},
+): Promise<GoalList> {
+  return request<GoalList>('GET', '/api/goals', {
+    ...(options.lifecycleStatus ? { query: { lifecycle: options.lifecycleStatus } } : {}),
+    ...(options.signal ? { signal: options.signal } : {}),
+  })
+}
+
+export function getGoal(goalId: string, signal?: AbortSignal): Promise<GoalDetail> {
+  return request<GoalDetail>('GET', goalPath(goalId), { signal })
+}
+
+export function createGoal(input: CreateGoalInput, signal?: AbortSignal): Promise<GoalDetail> {
+  return request<GoalDetail>('POST', '/api/goals', { json: input, signal })
+}
+
+export function updateGoalIntent(
+  goalId: string,
+  input: UpdateIntentInput,
+  signal?: AbortSignal,
+): Promise<GoalWrite> {
+  return request<GoalWrite>('POST', `${goalPath(goalId)}/intent`, { json: input, signal })
+}
+
+export function changeGoalLifecycle(
+  goalId: string,
+  input: { status: LifecycleStatus; note?: string | null; expectedStatus?: LifecycleStatus },
+  signal?: AbortSignal,
+): Promise<GoalWrite> {
+  return request<GoalWrite>('POST', `${goalPath(goalId)}/lifecycle`, {
+    json: input,
+    signal,
+  })
+}
+
+export function createGoalCapability(
+  goalId: string,
+  input: { name: string; description?: string | null; sortOrder?: number },
+  signal?: AbortSignal,
+): Promise<GoalCapability> {
+  return request<GoalCapability>('POST', `${goalPath(goalId)}/capabilities`, {
+    json: input,
+    signal,
+  })
+}
+
+export function createGoalPhase(
+  goalId: string,
+  input: {
+    name: string
+    description?: string | null
+    status?: PhaseStatus
+    sortOrder?: number
+    startOn?: string | null
+    endOn?: string | null
+  },
+  signal?: AbortSignal,
+): Promise<GoalPhase> {
+  return request<GoalPhase>('POST', `${goalPath(goalId)}/phases`, { json: input, signal })
+}
+
+export function proposePlan(
+  goalId: string,
+  input: { title: string; summary?: string | null; tasks?: PlanTaskInput[] },
+  signal?: AbortSignal,
+): Promise<{ status: 'applied'; proposal: PlanRevision; goal: GoalDetail }> {
+  return request('POST', `${goalPath(goalId)}/plans`, { json: input, signal })
+}
+
+export function acceptPlan(
+  goalId: string,
+  revisionId: string,
+  signal?: AbortSignal,
+): Promise<{ status: 'applied' | 'already_applied'; revision: PlanRevision; goal: GoalDetail }> {
+  return request('POST', `${goalPath(goalId)}/plans/${encodeURIComponent(revisionId)}/accept`, {
+    json: {},
+    signal,
+  })
+}
+
+export function listPlanTasks(
+  goalId: string,
+  revisionId: string,
+  signal?: AbortSignal,
+): Promise<{ planRevisionId: string; goalId: string; revisionNo: number | null; tasks: PlanTask[] }> {
+  return request('GET', `${goalPath(goalId)}/plans/${encodeURIComponent(revisionId)}/tasks`, {
+    signal,
+  })
+}
+
+export function updatePlanTask(
+  goalId: string,
+  taskId: string,
+  input: {
+    status?: TaskStatus
+    title?: string
+    description?: string | null
+    dueOn?: string | null
+    estimatedMinutes?: number | null
+    expectedStatus?: TaskStatus
+  },
+  signal?: AbortSignal,
+): Promise<PlanTaskWrite> {
+  return request<PlanTaskWrite>(
+    'POST',
+    `${goalPath(goalId)}/plan-tasks/${encodeURIComponent(taskId)}`,
+    { json: input, signal },
+  )
+}
+
+// ---------------------------------------------------------------------------
+// W5-06: self-reported learning outside the app (parse first, then one write)
+// ---------------------------------------------------------------------------
+
+export type ReportQuantity = {
+  value: number
+  unit: string
+  span: string
+}
+
+export type ExternalReportParse = {
+  parserVersion: string
+  occurredOn: string | null
+  occurredOnSource: string | null
+  durationMinutes: number | null
+  durationParts: { minutes: number; span: string }[]
+  topics: string[]
+  quantities: ReportQuantity[]
+  accuracyPercent: number | null
+  reportedPercentages: number[]
+  reportedScores: number[]
+  unparsedText: string | null
+  assumptions: string[]
+  ambiguities: string[]
+  sourceType: 'user_report'
+  verification: 'not_verified'
+  capabilityClaim: null
+}
+
+export type ExternalReportRecord = {
+  id: string
+  activityId: string | null
+  rawText: string
+  parsed: Record<string, unknown>
+  occurredOn: string | null
+  timezone: string | null
+  reportedAt: string
+  sourceType: 'user_report'
+  dedupeKey: string
+  createdAt: string
+  verification: 'not_verified'
+}
+
+export type ExternalReportWrite = {
+  status: 'applied' | 'already_applied'
+  parse: ExternalReportParse
+  activity: {
+    id: string
+    activityKind: string
+    goalIds: string[]
+    status: string
+    resources: { kind: string; id: string; revision: string | null }[]
+  }
+  record: ExternalReportRecord
+  verification: 'not_verified'
+  capabilityClaim: null
+}
+
+export type RecordExternalReportInput = {
+  rawText: string
+  dedupeKey: string
+  occurredOn?: string | null
+  timezone?: string | null
+  reportedAt?: string | null
+  activityId?: string | null
+  resourceRef?: { kind: string; id: string; revision?: string | null } | null
+  durationMinutes?: number | null
+  topics?: string[] | null
+  referenceDate?: string | null
+}
+
+export function parseExternalReport(
+  input: { rawText: string; referenceDate?: string | null },
+  signal?: AbortSignal,
+): Promise<ExternalReportParse> {
+  return request<ExternalReportParse>('POST', '/api/external-learning-reports/parse', {
+    json: input,
+    signal,
+  })
+}
+
+export function recordExternalReport(
+  input: RecordExternalReportInput,
+  signal?: AbortSignal,
+): Promise<ExternalReportWrite> {
+  return request<ExternalReportWrite>('POST', '/api/external-learning-reports', {
+    json: input,
+    signal,
+  })
+}
+
+// ---------------------------------------------------------------------------
+// W5-07: read-only progress projection (four independent components)
+// ---------------------------------------------------------------------------
+
+export type ActivityCompletion = {
+  kind: 'activity_completion'
+  activities: number
+  byStatus: Record<string, number>
+  byKind: Record<string, number>
+  activitiesWithDuration: number
+  recordedMinutes: number | null
+  observations: number
+  note: string
+  combinedWithOthers: false
+}
+
+export type TaskCompletion = {
+  kind: 'task_completion'
+  planRevisionNo: number | null
+  planRevisionId?: string
+  tasks: number
+  byStatus: Record<string, number>
+  tasksWithEstimate?: number
+  note: string
+  combinedWithOthers: false
+}
+
+export type SelfReportClaim = {
+  recordId: string
+  reportedAt: string
+  occurredOn: string | null
+  sourceType: 'user_report'
+  verification: 'not_verified'
+  accuracyPercent: number | null
+  reportedPercentages: number[]
+  durationMinutes: number | null
+  topics: string[]
+  parserVersion: string | null
+  masteryPercent: null
+}
+
+export type SelfReportProgress = {
+  kind: 'self_report'
+  records: number
+  recentClaims: SelfReportClaim[]
+  reportedPercentages: number[]
+  sourceType: 'user_report'
+  verification: 'not_verified'
+  note: string
+  combinedWithOthers: false
+}
+
+export type EvidenceObjectiveProfile = {
+  objectiveId?: string
+  objectiveVersionId: string
+  status: 'bounded_profile' | 'unavailable'
+  supported?: boolean
+  contested?: boolean
+  coverageStatus?: string
+  supportingCount?: number
+  counterCount?: number
+  limitations?: string[]
+  masteryPercent?: null
+}
+
+export type EvidenceConclusion = {
+  kind: 'evidence_conclusion'
+  status: 'not_established' | 'sealed_model_present'
+  goalVersionId?: string
+  goalVersionNo?: number
+  goalVersionCount?: number
+  objectiveProfiles: EvidenceObjectiveProfile[]
+  combinedPercentage: null
+  limitations: string[]
+  note: string
+  combinedWithOthers: false
+}
+
+export type GoalProgress = {
+  projectionVersion: string
+  readOnly: true
+  goal: {
+    id: string
+    intentStatus: 'current' | 'missing'
+    intentVersionNo: number | null
+    name: string | null
+    shortName: string | null
+    goalKind: GoalKind | null
+    deadline: string | null
+    weeklyBudgetMinutes: number | null
+    lifecycleStatus: LifecycleStatus | 'unspecified'
+    capabilityNames: string[]
+    phaseNames: string[]
+  }
+  progress: {
+    activityCompletion: ActivityCompletion
+    taskCompletion: TaskCompletion
+    selfReport: SelfReportProgress
+    evidenceConclusion: EvidenceConclusion
+  }
+  components: string[]
+  combinedPercentage: null
+  limitations: string[]
+}
+
+export type ProgressOverviewEntry = {
+  goalId: string
+  intentStatus: 'current' | 'missing'
+  name: string | null
+  shortName: string | null
+  goalKind: GoalKind | null
+  deadline: string | null
+  weeklyBudgetMinutes: number | null
+  lifecycleStatus: LifecycleStatus | 'unspecified'
+  activityCompletion: { kind: 'activity_completion'; activities: number }
+  taskCompletion: { kind: 'task_completion'; planRevisionNo: number | null; tasks: number; done: number }
+  selfReport: { kind: 'self_report'; records: number; verification: 'not_verified' }
+  evidenceConclusion: {
+    kind: 'evidence_conclusion'
+    status: 'not_established' | 'sealed_model_present'
+    sealedGoalVersionCount: number
+    combinedPercentage: null
+  }
+}
+
+export type ProgressOverview = {
+  projectionVersion: string
+  readOnly: true
+  goals: ProgressOverviewEntry[]
+  total: number
+  components: string[]
+  combinedPercentage: null
+  externalRecords: { total: number; linked: number; unlinked: number }
+  limitations: string[]
+}
+
+export type BudgetGoal = {
+  goalId: string
+  name: string | null
+  lifecycleStatus: LifecycleStatus | 'unspecified'
+  deadline: string | null
+  weeklyBudgetMinutes: number | null
+  intentVersionNo: number | null
+}
+
+export type BudgetConflict = {
+  code: 'weekly_budget_exceeds_available_time'
+  committedMinutes: number
+  availableMinutes: number
+  overageMinutes: number
+  detail: string
+  goalIds: string[]
+}
+
+export type BudgetSuggestion = {
+  code: string
+  goalId?: string
+  message: string
+  fromMinutes?: number
+  toMinutes?: number
+  reductionMinutes?: number
+  deadlineUnchanged?: string | null
+}
+
+export type BudgetConflictResult = {
+  projectionVersion: string
+  readOnly: true
+  status: 'conflict' | 'no_conflict' | 'unknown_available_time' | 'no_budgeted_goals'
+  goals: BudgetGoal[]
+  budgetedGoals: BudgetGoal[]
+  unbudgetedGoals: BudgetGoal[]
+  committedWeeklyMinutes: number
+  availableWeeklyMinutes: number | null
+  headroomMinutes?: number
+  deadlinesUnchanged: true
+  note: string
+  conflicts: BudgetConflict[]
+  suggestions: BudgetSuggestion[]
+}
+
+export function getGoalProgress(goalId: string, signal?: AbortSignal): Promise<GoalProgress> {
+  return request<GoalProgress>('GET', `${goalPath(goalId)}/progress`, { signal })
+}
+
+export function getGoalsProgress(signal?: AbortSignal): Promise<ProgressOverview> {
+  return request<ProgressOverview>('GET', '/api/goals/progress', { signal })
+}
+
+export function getBudgetConflicts(
+  availableWeeklyMinutes: number | null,
+  signal?: AbortSignal,
+): Promise<BudgetConflictResult> {
+  return request<BudgetConflictResult>('GET', '/api/goals/budget-conflicts', {
+    ...(availableWeeklyMinutes !== null
+      ? { query: { availableWeeklyMinutes: String(availableWeeklyMinutes) } }
+      : {}),
+    signal,
+  })
+}

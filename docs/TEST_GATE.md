@@ -69,6 +69,31 @@ For Windows-specific verification, use `backend/.venv/Scripts/python.exe` and
 report its executable/version against the same pin. Windows environment setup
 and execution require their own verification.
 
+Two platform facts this suite depends on, both enforced by the repository rather
+than by assertions:
+
+- `backend/tests/fixtures/**` is marked `-text` in the root `.gitattributes`.
+  The source-fidelity tests assert the exact fixture bytes and the hashes in
+  `SHA256.json`, so a checkout must not translate line endings. A checkout that
+  predates that rule keeps CRLF files until the path is re-checked-out:
+  `git rm -r --cached backend/tests/fixtures && git checkout HEAD -- backend/tests/fixtures`,
+  then confirm `git check-attr text -- backend/tests/fixtures/source-fidelity/SR-ZF-B02-MD-001/input.md`
+  reports `text: unset` and `git ls-files --eol backend/tests/fixtures` settles
+  on `w/lf`.
+- `backend/tests/test_agent_dsh_runtime.py` launches its fake runtime as
+  `<interpreter> fake_dsh_runtime.py`, not through a shebang launcher, because a
+  Windows `CreateProcess` cannot execute a script. No POSIX shell is involved,
+  so the same spawn/handshake/cancel assertions run on both platforms.
+
+Test code must not depend on the platform's default text encoding or newline
+sequence. The gate is also run on a Chinese Windows checkout, where the default
+encoding is cp936 and the default write newline is CRLF, so a test that writes
+Chinese source text or compares text/bytes must pass `encoding="utf-8"` and,
+wherever the written bytes are later read back, hashed or parsed as evidence,
+`newline="\n"`. Product code already opens user files and sidecars with an
+explicit `encoding="utf-8"`; nothing in `backend/app` reads a user file with the
+locale default.
+
 ## Frontend gate
 
 From `frontend`:

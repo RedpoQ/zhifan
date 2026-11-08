@@ -49,7 +49,7 @@ def test_corrupt_dpapi_ciphertext_fails_with_sanitized_error(tmp_path) -> None:
                 "ciphertext": "not-base64!!",
             }
         ),
-        encoding="utf-8",
+        encoding="utf-8", newline="\n",
     )
 
     with pytest.raises(SecretStoreError) as excinfo:
@@ -86,7 +86,7 @@ def test_file_backend_roundtrip_when_dpapi_unavailable(tmp_path, monkeypatch) ->
 )
 def test_malformed_or_unknown_store_is_rejected(tmp_path, payload) -> None:
     path = tmp_path / "secrets.json"
-    path.write_text(json.dumps(payload), encoding="utf-8")
+    path.write_text(json.dumps(payload), encoding="utf-8", newline="\n")
 
     with pytest.raises(SecretStoreError):
         secret_store.load_record(path)
@@ -125,7 +125,7 @@ def test_failed_write_keeps_previous_credential(tmp_path, monkeypatch) -> None:
 def test_stale_temp_file_is_removed_on_the_next_write(tmp_path) -> None:
     path = tmp_path / "secrets.json"
     stale = tmp_path / ".secrets.json.crash.tmp"
-    stale.write_text("leftover", encoding="utf-8")
+    stale.write_text("leftover", encoding="utf-8", newline="\n")
     # Only an old leftover is reclaimed: a fresh one may be an in-flight save.
     past = time.time() - (secret_store.STALE_TEMP_FILE_AGE_SECONDS + 60)
     os.utime(stale, (past, past))

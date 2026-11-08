@@ -142,7 +142,7 @@ def _src_tree(tmp_path: Path, files: dict[str, str]) -> Path:
     for relative, source in files.items():
         target = src_root / relative
         target.parent.mkdir(parents=True, exist_ok=True)
-        target.write_text(source, encoding="utf-8")
+        target.write_text(source, encoding="utf-8", newline="\n")
     return src_root
 
 

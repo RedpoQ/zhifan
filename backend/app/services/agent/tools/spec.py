@@ -1,0 +1,238 @@
+"""The tool contract: value types, error classes, and the shared shape checks.
+
+Nothing here is a tool. This module states what a tool *is* (``ToolSpec``), what
+a tool call receives (``ToolContext``) and returns (``ToolResult``), and what a
+committed write announces (``CommittedEvent``). The helpers at the bottom are
+the checks those modules share — stated once, so ``note.create`` and
+``document.read_unit`` cannot drift into two notions of "required".
+
+Rules encoded here:
+
+* one definition per tool: name, risk, JSON Schema, handler, and the dependency
+  it needs. The run service and the MCP server read the same specs, so the
+  model-facing tool list cannot drift from the executable one;
+* an unavailable tool stays visible with a stated reason, which is what lets the
+  UI say "笔记功能尚未就绪" rather than "已完成";
+* a write that commits declares the event it announces (contracts §6.5), next to
+  its handler: one owner for the event name and its payload, and the dispatcher
+  remains the only writer of events.
+"""
+
+from __future__ import annotations
+
+from dataclasses import dataclass, field
+from enum import StrEnum
+from pathlib import Path
+from typing import Callable, Mapping
+
+from app.services.agent.run_service import AgentError
+
+
+class ToolGroup(StrEnum):
+    QUERY = "query"
+    WORKSPACE = "workspace"
+    NOTE = "note"
+    GOAL = "goal"
+    ACTIVITY = "activity"
+    REVIEW = "review"
+    ARTIFACT = "artifact"
+
+
+class ToolRisk(StrEnum):
+    READ = "read"
+    PROPOSE = "propose"
+    WRITE = "write"
+
+
+class ToolResourceNotFound(AgentError):
+    """The requested domain object does not exist (frozen RESOURCE_NOT_FOUND)."""
+
+    code = "RESOURCE_NOT_FOUND"
+
+
+class ToolNotAllowed(AgentError):
+    """The tool is unknown, out of scope, or its dependency has not landed.
+
+    No new error code is invented: the frozen set has no "tool" code, and this
+    failure is exactly "the runtime cannot perform this capability".
+    """
+
+    code = "MODEL_CAPABILITY_UNSUPPORTED"
+
+
+@dataclass(frozen=True, slots=True)
+class ToolContext:
+    db_path: Path | str
+    #: The run a write belongs to, when there is one. A read tool ignores it; a
+    #: write tool stamps it on the row it creates. ``None`` is the honest value
+    #: outside a run (the MCP stdio path has no run), so it has to be optional.
+    run_id: str | None = None
+    #: The dispatch's ``command.idempotency_key``, which is the *only* source of
+    #: a write's dedupe key (contracts §7.1 rule 2). The handler passes this same
+    #: value to its domain service instead of minting a second key; ``None``
+    #: outside a dispatch, where no write can happen anyway.
+    idempotency_key: str | None = None
+
+
+@dataclass(frozen=True, slots=True)
+class ToolResult:
+    """What a successful tool call returns.
+
+    A write result must carry the real persisted ids and revisions; a read
+    result carries data and no ids. An empty ``resource_ids`` on a write is a
+    bug, not a style choice.
+    """
+
+    payload: Mapping[str, object] = field(default_factory=dict)
+    resource_ids: tuple[str, ...] = ()
+    revisions: Mapping[str, int] = field(default_factory=dict)
+
+
+@dataclass(frozen=True, slots=True)
+class CommittedEvent:
+    """One event a write announces after its result is committed.
+
+    Declaration only: ``ActionDispatcher`` is the single writer, because the
+    event has to be skipped when a replay returns ``already_applied`` and only
+    the dispatcher knows which path ran.
+    """
+
+    event_type: str
+    payload: Mapping[str, object]
+
+
+ToolHandler = Callable[[ToolContext, Mapping[str, object]], ToolResult]
+CommittedEventBuilder = Callable[[ToolResult], tuple[CommittedEvent, ...]]
+
+
+@dataclass(frozen=True, slots=True)
+class ToolSpec:
+    name: str
+    group: ToolGroup
+    risk: ToolRisk
+    description: str
+    input_schema: Mapping[str, object]
+    handler: ToolHandler | None
+    requires_grant: bool = False
+    depends_on: str | None = None
+    unavailable_reason: str | None = None
+    #: What this tool announces once its write committed; ``None`` announces
+    #: nothing (every read tool, and every write tool without an event).
+    on_commit: CommittedEventBuilder | None = None
+
+    @property
+    def available(self) -> bool:
+        return self.handler is not None and self.unavailable_reason is None
+
+    def public_view(self) -> dict[str, object]:
+        return {
+            "name": self.name,
+            "group": str(self.group),
+            "risk": str(self.risk),
+            "description": self.description,
+            "inputSchema": dict(self.input_schema),
+            "requiresGrant": self.requires_grant,
+            "available": self.available,
+            "unavailableReason": self.unavailable_reason,
+            "dependsOn": self.depends_on,
+        }
+
+
+# ---------------------------------------------------------------------------
+# Shared argument shape checks (no domain rules)
+# ---------------------------------------------------------------------------
+
+
+def require_argument(arguments: Mapping[str, object], key: str) -> str:
+    value = arguments.get(key)
+    if not isinstance(value, str) or not value.strip():
+        raise ToolNotAllowed(
+            f"argument '{key}' is required",
+            detail={"reason": "invalid_arguments", "argument": key},
+        )
+    return value
+
+
+def string_argument(arguments: Mapping[str, object], key: str) -> str:
+    """A required string argument whose emptiness the domain decides.
+
+    ``note.create`` refuses a blank title but accepts an empty body, and that
+    split belongs to the note service (contracts §7.1 rule 6): repeating it here
+    would fork the rule.
+    """
+    value = arguments.get(key)
+    if not isinstance(value, str):
+        raise ToolNotAllowed(
+            f"argument '{key}' is required",
+            detail={"reason": "invalid_arguments", "argument": key},
+        )
+    return value
+
+
+def optional_positive_int(arguments: Mapping[str, object], key: str) -> int | None:
+    value = arguments.get(key)
+    if value is None:
+        return None
+    if isinstance(value, bool) or not isinstance(value, int) or value <= 0:
+        raise ToolNotAllowed(
+            f"argument '{key}' must be a positive integer",
+            detail={"reason": "invalid_arguments", "argument": key},
+        )
+    return value
+
+
+def dispatch_key(context: ToolContext, tool: str) -> str:
+    """The dispatch's own key, never a second one (contracts §7.1 rule 2).
+
+    A write reached through ``ActionDispatcher`` always has a key. Without one
+    here the write would either create a duplicate on retry or need a locally
+    minted key, and both are worse than refusing: the capability is simply not
+    reachable on this path.
+    """
+    key = context.idempotency_key
+    if not key:
+        raise ToolNotAllowed(
+            f"{tool} needs the dispatch idempotency key",
+            detail={"reason": "dependency_not_ready", "tool": tool},
+        )
+    return key
+
+
+#: The one wording for a declared tool whose domain service has not landed. It
+#: is stated once because it is shown to the model and to the user ("笔记功能尚
+#: 未就绪" comes from here), so two spellings would be two answers to the same
+#: question.
+UNWIRED_REASON = "the agent write path is not wired yet"
+
+
+def unavailable_handler(name: str, depends_on: str, reason: str) -> ToolHandler:
+    """A refusing stub for a declared tool whose domain service has not landed.
+
+    It exists so the declaration is honest: the model-facing list includes the
+    tool, calling it raises with the missing slice named, and nothing ever
+    claims a save that did not happen.
+    """
+
+    def handler(context: ToolContext, arguments: Mapping[str, object]) -> ToolResult:
+        raise ToolNotAllowed(
+            f"{name} is not available yet: {reason}",
+            detail={"reason": "dependency_not_ready", "tool": name, "dependsOn": depends_on},
+        )
+
+    return handler
+
+
+def unwired(name: str, depends_on: str) -> Mapping[str, object]:
+    """The ``handler`` / ``depends_on`` / ``unavailable_reason`` of a stub.
+
+    Spread into the spec: ``ToolSpec(..., **unwired("note.link", "W4-04"))``.
+    Both fields describe the same missing slice, so a spec cannot end up naming
+    one slice in ``dependsOn`` and another in the reason.
+    """
+
+    return {
+        "handler": unavailable_handler(name, depends_on, UNWIRED_REASON),
+        "depends_on": depends_on,
+        "unavailable_reason": f"{UNWIRED_REASON} (slice {depends_on})",
+    }
+

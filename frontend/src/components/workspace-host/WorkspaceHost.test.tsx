@@ -1,0 +1,343 @@
+import { act, fireEvent, render, screen } from '@testing-library/react'
+import { describe, expect, it } from 'vitest'
+
+import { WorkspaceHost } from './WorkspaceHost'
+import { createOpenUIViewEntry } from './openui'
+import { createViewRegistry, type TabRendererProps, type ViewRegistry } from './registry'
+import type { ContentRef } from '@/lib/workspace/content-ref'
+import { createWorkspaceStore, viewStateKey } from '@/lib/workspace/workspace-store'
+import {
+  createAdapterIndex,
+  type AdapterIndex,
+  type ViewAdapter,
+  type ViewAdapterInit,
+} from '@/lib/workspace/view-adapter'
+
+const NOTE: ContentRef = { kind: 'note', id: 'note_1', revision: 1 }
+const DOC: ContentRef = { kind: 'document', id: 'doc_1' }
+
+type AdapterLog = {
+  loads: ContentRef[]
+  restores: unknown[]
+  releases: number
+}
+
+function NoteRenderer({ content }: TabRendererProps) {
+  return <p data-testid="note-renderer">{content.kind === 'note' ? content.id : content.kind}</p>
+}
+
+function DocumentRenderer({ content }: TabRendererProps) {
+  return <p data-testid="document-renderer">{content.kind === 'document' ? content.id : content.kind}</p>
+}
+
+function createAdapter(init: ViewAdapterInit, log: AdapterLog, state: { value: unknown }): ViewAdapter {
+  return {
+    rendererKey: `test:${init.paneId}:${init.tabId}`,
+    async load(ref) {
+      log.loads.push(ref)
+    },
+    readContext() {
+      return null
+    },
+    serializeState() {
+      return state.value
+    },
+    restoreState(value) {
+      log.restores.push(value)
+    },
+    isDirty() {
+      return false
+    },
+    release() {
+      log.releases += 1
+    },
+  }
+}
+
+function createRegistry(log: AdapterLog, state: { value: unknown } = { value: undefined }): ViewRegistry {
+  const registry = createViewRegistry()
+  registry.register('note', {
+    rendererKey: 'test:note',
+    renderer: NoteRenderer,
+    createAdapter: (init) => createAdapter(init, log, state),
+  })
+  registry.register('document', {
+    rendererKey: 'test:document',
+    renderer: DocumentRenderer,
+  })
+  return registry
+}
+
+function emptyLog(): AdapterLog {
+  return { loads: [], restores: [], releases: 0 }
+}
+
+function renderHost(
+  store: ReturnType<typeof createWorkspaceStore>,
+  registry: ViewRegistry,
+  adapterIndex: AdapterIndex = createAdapterIndex(),
+) {
+  return render(<WorkspaceHost store={store} registry={registry} adapterIndex={adapterIndex} />)
+}
+
+function dataTransfer() {
+  const data = new Map<string, string>()
+  return {
+    setData(type: string, value: string) {
+      data.set(type, value)
+    },
+    getData(type: string) {
+      return data.get(type) ?? ''
+    },
+    effectAllowed: 'uninitialized',
+  }
+}
+
+describe('分区渲染', () => {
+  it('未注册的内容类型显示占位而不是空白', () => {
+    const store = createWorkspaceStore()
+    store.openTab({ kind: 'review', id: 'review_1' })
+
+    renderHost(store, createViewRegistry())
+
+    expect(screen.getByTestId('workspace-missing-resource')).toHaveAttribute(
+      'data-reason',
+      'renderer-unregistered',
+    )
+  })
+
+  it('不可恢复的引用渲染恢复占位，布局保留', () => {
+    const store = createWorkspaceStore()
+    store.openTab({ kind: 'unresolved', reason: 'unknown-kind', rawKind: 'plan', raw: '{"kind":"plan"}' })
+
+    renderHost(store, createViewRegistry())
+
+    expect(screen.getByTestId('workspace-missing-resource')).toHaveAttribute(
+      'data-reason',
+      'unresolved-ref',
+    )
+    expect(screen.getByTestId('workspace-pane-pane_1')).toBeInTheDocument()
+  })
+
+  it('空分区给出提示而不是崩溃', () => {
+    const store = createWorkspaceStore()
+
+    renderHost(store, createViewRegistry())
+
+    expect(screen.getByText('空分区。拖入标签，或从导航打开内容。')).toBeInTheDocument()
+  })
+
+  it('点击标签切换活动内容', () => {
+    const store = createWorkspaceStore()
+    store.openTab(NOTE)
+    store.openTab(DOC)
+    const log = emptyLog()
+
+    renderHost(store, createRegistry(log))
+    expect(screen.getByTestId('document-renderer')).toBeInTheDocument()
+
+    fireEvent.click(screen.getByTestId('workspace-tab-tab_1'))
+
+    expect(screen.getByTestId('note-renderer')).toBeInTheDocument()
+    expect(screen.queryByTestId('document-renderer')).not.toBeInTheDocument()
+  })
+})
+
+describe('同一资源的两个视图', () => {
+  it('两个 pane 各自加载，滚动状态分别保存', () => {
+    const store = createWorkspaceStore()
+    store.openTab(NOTE)
+    const secondPane = store.split('pane_1', 'horizontal')
+    if (!secondPane) throw new Error('split failed')
+    store.openTab(NOTE, { paneId: secondPane })
+
+    const log = emptyLog()
+    const drafts = { value: { scrollTop: 12 } }
+    const { unmount } = renderHost(store, createRegistry(log, drafts))
+
+    expect(screen.getAllByTestId('note-renderer')).toHaveLength(2)
+    expect(log.loads).toHaveLength(2)
+
+    unmount()
+
+    expect(store.getViewState(viewStateKey('pane_1', 'tab_1'))).toEqual({ scrollTop: 12 })
+    expect(store.getViewState(viewStateKey(secondPane, 'tab_2'))).toEqual({ scrollTop: 12 })
+  })
+
+  it('已保存的视图状态在挂载时恢复', () => {
+    const store = createWorkspaceStore()
+    store.openTab(NOTE)
+    store.setViewState(viewStateKey('pane_1', 'tab_1'), { scrollTop: 480 })
+    const log = emptyLog()
+
+    renderHost(store, createRegistry(log))
+
+    expect(log.restores).toEqual([{ scrollTop: 480 }])
+  })
+})
+
+describe('生命周期', () => {
+  it('关闭标签释放 adapter，且不把已关闭视图的状态写回', () => {
+    const store = createWorkspaceStore()
+    store.openTab(NOTE)
+    const log = emptyLog()
+    const view = { value: { scrollTop: 77 } }
+
+    renderHost(store, createRegistry(log, view))
+    fireEvent.click(screen.getByTestId('workspace-tab-close-tab_1'))
+
+    expect(log.releases).toBe(1)
+    expect(store.getViewState(viewStateKey('pane_1', 'tab_1'))).toBeUndefined()
+  })
+
+  it('反复挂载/卸载不累积订阅，release 次数与视图数一致', () => {
+    const store = createWorkspaceStore()
+    store.openTab(NOTE)
+    const log = emptyLog()
+
+    for (let round = 0; round < 3; round += 1) {
+      const { unmount } = renderHost(store, createRegistry(log))
+      expect(store.subscriberCount()).toBeGreaterThan(0)
+      unmount()
+      expect(store.subscriberCount()).toBe(0)
+    }
+
+    expect(log.releases).toBe(3)
+  })
+
+  it('切换标签时释放旧 adapter 并加载新内容', () => {
+    const store = createWorkspaceStore()
+    store.openTab(NOTE)
+    store.openTab({ kind: 'note', id: 'note_2' })
+    const log = emptyLog()
+
+    renderHost(store, createRegistry(log))
+    expect(log.releases).toBe(0)
+    expect(log.loads).toHaveLength(1)
+
+    fireEvent.click(screen.getByTestId('workspace-tab-tab_1'))
+
+    expect(log.releases).toBe(1)
+    expect(log.loads).toHaveLength(2)
+    expect(log.loads.at(-1)).toEqual(NOTE)
+  })
+})
+
+describe('可测试交互', () => {
+  it('分隔条键盘调整比例', () => {
+    const store = createWorkspaceStore()
+    store.split('pane_1', 'horizontal')
+
+    renderHost(store, createViewRegistry())
+    const handle = screen.getByRole('separator')
+
+    fireEvent.keyDown(handle, { key: 'ArrowRight' })
+    const afterStep = store.getSnapshot().layout.root
+    expect(afterStep.kind === 'split' && afterStep.ratio).toBeCloseTo(0.55)
+
+    fireEvent.keyDown(handle, { key: 'End' })
+    const afterEnd = store.getSnapshot().layout.root
+    expect(afterEnd.kind === 'split' && afterEnd.ratio).toBe(0.9)
+  })
+
+  it('拖动标签把引用移到另一个分区（不复制内容）', () => {
+    const store = createWorkspaceStore()
+    store.openTab(NOTE)
+    const secondPane = store.split('pane_1', 'horizontal')
+    if (!secondPane) throw new Error('split failed')
+
+    renderHost(store, createRegistry(emptyLog()))
+    const transfer = dataTransfer()
+
+    fireEvent.dragStart(screen.getByTestId('workspace-tab-tab_1'), { dataTransfer: transfer })
+    fireEvent.drop(screen.getByTestId(`workspace-panel-${secondPane}`), { dataTransfer: transfer })
+
+    const state = store.getSnapshot()
+    expect(state.layout.panes.pane_1.tabs).toEqual([])
+    expect(state.layout.panes[secondPane].tabs.map((tab) => tab.tabId)).toEqual(['tab_1'])
+    expect(screen.getAllByTestId('note-renderer')).toHaveLength(1)
+  })
+})
+
+describe('订阅与通知', () => {
+  it('store 变化驱动重新渲染', () => {
+    const store = createWorkspaceStore()
+    renderHost(store, createRegistry(emptyLog()))
+
+    act(() => {
+      store.openTab(NOTE)
+    })
+
+    expect(screen.getByTestId('note-renderer')).toBeInTheDocument()
+  })
+})
+
+describe('adapter 暴露给宿主', () => {
+  it('挂载时按 viewKey 登记 adapter，卸载后清空索引', () => {
+    const store = createWorkspaceStore()
+    store.openTab(NOTE)
+    const adapterIndex = createAdapterIndex()
+
+    const { unmount } = renderHost(store, createRegistry(emptyLog()), adapterIndex)
+
+    expect(adapterIndex.get(viewStateKey('pane_1', 'tab_1'))?.rendererKey).toBe(
+      'test:pane_1:tab_1',
+    )
+    expect(adapterIndex.size()).toBe(1)
+
+    unmount()
+
+    expect(adapterIndex.size()).toBe(0)
+  })
+
+  it('切换标签后索引指向新视图的 adapter', () => {
+    const store = createWorkspaceStore()
+    store.openTab(NOTE)
+    store.openTab({ kind: 'note', id: 'note_2' })
+    const adapterIndex = createAdapterIndex()
+
+    renderHost(store, createRegistry(emptyLog()), adapterIndex)
+    expect(adapterIndex.get(viewStateKey('pane_1', 'tab_2'))?.rendererKey).toBe(
+      'test:pane_1:tab_2',
+    )
+
+    fireEvent.click(screen.getByTestId('workspace-tab-tab_1'))
+
+    expect(adapterIndex.get(viewStateKey('pane_1', 'tab_1'))?.rendererKey).toBe(
+      'test:pane_1:tab_1',
+    )
+    expect(adapterIndex.size()).toBe(1)
+  })
+})
+
+describe('openui 内容类型', () => {
+  it('按注册的入口渲染交互内容，卸载时清理 adapter 索引', async () => {
+    const store = createWorkspaceStore()
+    store.openTab({ kind: 'openui', id: 'art_1' })
+    const adapterIndex = createAdapterIndex()
+    const registry = createViewRegistry()
+    registry.register(
+      'openui',
+      createOpenUIViewEntry({
+        resolveArtifact: async () => ({
+          artifactId: 'art_1',
+          schemaVersion: 1,
+          catalogVersion: 1,
+          revision: 1,
+          document: {
+            components: [{ id: 'a1', component: 'markdown', props: { text: '生成的说明' } }],
+          },
+        }),
+      }),
+    )
+
+    const { unmount } = renderHost(store, registry, adapterIndex)
+
+    expect(await screen.findByText('生成的说明')).toBeInTheDocument()
+    expect(adapterIndex.get(viewStateKey('pane_1', 'tab_1'))?.rendererKey).toBe('openui')
+
+    unmount()
+
+    expect(adapterIndex.size()).toBe(0)
+  })
+})

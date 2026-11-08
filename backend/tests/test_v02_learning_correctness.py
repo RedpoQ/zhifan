@@ -23,7 +23,7 @@ def test_g02_derived_identifiers_and_conditions_are_complete():
 
 def test_g03_markdown_image_target_is_readable(tmp_path: Path):
     path = tmp_path / 'image.md'
-    path.write_text('# 文件定位\n\n请检查 ![训练图示](lesson_chart.png) 对应的文件。\n', encoding='utf-8')
+    path.write_text('# 文件定位\n\n请检查 ![训练图示](lesson_chart.png) 对应的文件。\n', encoding='utf-8', newline="\n")
     parsed = parse_markdown(path)
     assert 'lesson_chart.png' in parsed.pages[0].text
     assert any('lesson_chart.png' in block.text for block in parsed.blocks)

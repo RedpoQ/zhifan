@@ -36,11 +36,11 @@ def _parse(name):
     directory = FIXTURES / name
     path = next(directory.glob("input.*"))
     parser = parse_docx if path.suffix == ".docx" else parse_markdown
-    return path, parser(path), json.loads((directory / "expected.json").read_text())
+    return path, parser(path), json.loads((directory / "expected.json").read_text(encoding="utf-8"))
 
 
 def test_frozen_fixtures_are_byte_identical():
-    for path, expected in json.loads((FIXTURES / "SHA256.json").read_text()).items():
+    for path, expected in json.loads((FIXTURES / "SHA256.json").read_text(encoding="utf-8")).items():
         assert hashlib.sha256((FIXTURES / path).read_bytes()).hexdigest() == expected
 
 
@@ -135,7 +135,7 @@ def test_markdown_raw_newlines_code_symbols_and_setext(newline, tmp_path, isolat
 def test_atomic_oversize_and_no_cross_section_overlap(tmp_path):
     path = tmp_path / "long.md"
     code = "    " + "technical_identifier_" * 200 + "\n"
-    path.write_text("# A\n\n```\n" + code + "```\n\n# B\n\nother topic", encoding="utf-8")
+    path.write_text("# A\n\n```\n" + code + "```\n\n# B\n\nother topic", encoding="utf-8", newline="\n")
     parsed = parse_markdown(path)
     chunks = chunk_pages(parsed.pages, chunk_size=50, chunk_overlap=20, blocks=parsed.blocks)
     assert any(c.content == code and c.tokenCount > 50 for c in chunks)
@@ -180,7 +180,7 @@ def test_reprocess_changes_only_current_revision_not_frozen_history(suffix, tmp_
     path = tmp_path / ("history." + suffix)
     text = "主动回忆是指学习者在没有提示的情况下尝试提取知识。主动回忆帮助识别遗漏并强化记忆。"
     if suffix == "md":
-        path.write_text("# 主动回忆\n\n" + text, encoding="utf-8")
+        path.write_text("# 主动回忆\n\n" + text, encoding="utf-8", newline="\n")
     else:
         doc = Document()
         doc.add_heading("主动回忆", 1)
@@ -210,7 +210,7 @@ def test_reprocess_changes_only_current_revision_not_frozen_history(suffix, tmp_
     # Simulate a changed uploaded file, in isolated data only.
     source = Path(document["file_path"])
     if suffix == "md":
-        source.write_text("# 新主题\n\n新版本只讨论另外一个主题。", encoding="utf-8")
+        source.write_text("# 新主题\n\n新版本只讨论另外一个主题。", encoding="utf-8", newline="\n")
     else:
         doc = Document()
         doc.add_heading("新主题", 1)
@@ -283,7 +283,7 @@ def test_docx_preserves_blank_code_paragraphs_and_numbers(tmp_path):
 @pytest.mark.parametrize("corruption", ["lines", "bytes", "legacy", "shape"])
 def test_locator_metadata_corruption_and_missing_legacy_fails_closed(corruption, tmp_path, isolated):
     path = tmp_path / "duplicates.md"
-    path.write_text("# 标题\n\n重复内容\n\n重复内容\n", encoding="utf-8")
+    path.write_text("# 标题\n\n重复内容\n\n重复内容\n", encoding="utf-8", newline="\n")
     db = database.get_default_database_path()
     result = document_processor.process_document(path, db_path=db, data_dir=isolated)
     units = generate_learning_units_for_document(result.document_id, db_path=db)
@@ -292,13 +292,13 @@ def test_locator_metadata_corruption_and_missing_legacy_fails_closed(corruption,
     directory = isolated / "documents" / result.document_id
     assert get_chunk_sources(result.document_id, revision, chunk_id, db_path=db)["status"] == "RESOLVED"
     if corruption == "shape":
-        (directory / "metadata.json").write_text("[]")
+        (directory / "metadata.json").write_text("[]", encoding="utf-8", newline="\n")
     elif corruption == "legacy":
-        metadata = json.loads((directory / "metadata.json").read_text())
+        metadata = json.loads((directory / "metadata.json").read_text(encoding="utf-8"))
         metadata.pop("sourceEvidenceFile")
-        (directory / "metadata.json").write_text(json.dumps(metadata))
+        (directory / "metadata.json").write_text(json.dumps(metadata), encoding="utf-8", newline="\n")
     else:
-        rows = [json.loads(line) for line in (directory / "chunks.jsonl").read_text().splitlines()]
+        rows = [json.loads(line) for line in (directory / "chunks.jsonl").read_text(encoding="utf-8").splitlines()]
         duplicates = [s for s in rows[0]["sourceSegments"] if "重复内容" in s["quote"]]
         assert len(duplicates) == 2
         if corruption == "lines":
@@ -306,7 +306,7 @@ def test_locator_metadata_corruption_and_missing_legacy_fails_closed(corruption,
         else:
             # Identical text at another byte offset must not count as alignment.
             duplicates[0]["locator"]["byteRange"] = duplicates[1]["locator"]["byteRange"]
-        (directory / "chunks.jsonl").write_text("\n".join(json.dumps(row) for row in rows) + "\n")
+        (directory / "chunks.jsonl").write_text("\n".join(json.dumps(row) for row in rows) + "\n", encoding="utf-8", newline="\n")
     assert get_chunk_sources(result.document_id, revision, chunk_id, db_path=db)["status"] == "UNLOCATABLE"
 
 
@@ -348,7 +348,7 @@ def test_markdown_inline_facts_preserved_with_original_source(raw, display, tmp_
 @pytest.mark.parametrize("corruption", ["wrong_range", "wrong_content", "missing_hash", "wrong_quote", "unknown_relation"])
 def test_derived_display_consistency_rejects_corruption(corruption, tmp_path, isolated):
     path = tmp_path / "derived.md"
-    path.write_text("**alpha**\n\n**bravo**\n", encoding="utf-8")
+    path.write_text("**alpha**\n\n**bravo**\n", encoding="utf-8", newline="\n")
     db = database.get_default_database_path()
     result = document_processor.process_document(path, db_path=db, data_dir=isolated)
     unit = generate_learning_units_for_document(result.document_id, db_path=db)[0]
@@ -356,7 +356,7 @@ def test_derived_display_consistency_rejects_corruption(corruption, tmp_path, is
     revision = unit.content_revision_id
     assert get_chunk_sources(result.document_id, revision, chunk_id, db_path=db)["status"] == "RESOLVED"
     sidecar = isolated / "documents" / result.document_id / "chunks.jsonl"
-    rows = [json.loads(line) for line in sidecar.read_text().splitlines()]
+    rows = [json.loads(line) for line in sidecar.read_text(encoding="utf-8").splitlines()]
     row = next(row for row in rows if row["id"] == chunk_id)
     first, second = row["sourceSegments"]
     assert first["textRelation"] == second["textRelation"] == "derived_from_source_span"
@@ -376,7 +376,7 @@ def test_derived_display_consistency_rejects_corruption(corruption, tmp_path, is
         # Matching stored quote/hash is not sufficient: raw bytes must agree too.
         first["quote"] = "**wrong**\n"
         first["quoteSha256"] = hashlib.sha256(first["quote"].encode("utf-8")).hexdigest()
-    sidecar.write_text("\n".join(json.dumps(row) for row in rows) + "\n")
+    sidecar.write_text("\n".join(json.dumps(row) for row in rows) + "\n", encoding="utf-8", newline="\n")
     db_hash = hashlib.sha256(db.read_bytes()).hexdigest()
     sidecar_hash = hashlib.sha256(sidecar.read_bytes()).hexdigest()
     resolved = get_chunk_sources(result.document_id, revision, chunk_id, db_path=db)
@@ -388,9 +388,9 @@ def test_derived_display_consistency_rejects_corruption(corruption, tmp_path, is
 def test_source_changed_between_parse_and_publish_fails_closed(tmp_path, isolated):
     from app.services.document_ingestion import ingest_parsed_document
     path = tmp_path / "race.md"
-    path.write_text("# 原文\n\n原始事实", encoding="utf-8")
+    path.write_text("# 原文\n\n原始事实", encoding="utf-8", newline="\n")
     parsed = parse_markdown(path)
-    path.write_text("# 改写\n\n不同事实", encoding="utf-8")
+    path.write_text("# 改写\n\n不同事实", encoding="utf-8", newline="\n")
     with pytest.raises(ParseError, match="发生变化"):
         ingest_parsed_document(parsed, path, db_path=database.get_default_database_path(), data_dir=isolated)
     with database.get_connection(database.get_default_database_path()) as conn:

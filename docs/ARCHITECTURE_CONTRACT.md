@@ -40,6 +40,10 @@
 | 学习语义层 | 证据解释/聚合、确定性策略、决策轨迹、回路投影、Goal/Objective 版本 | 冻结快照的**读**语义；不写学习者状态 | `interpret_attempt`、`aggregate_evidence`、`evaluate_policy`、`read_learning_loop_projection`、`create_*_version` | `app/services/evidence_interpretation_service.py`、`evidence_aggregation_service.py`、`deterministic_policy_service.py`、`decision_trace_service.py`、`learning_loop_projection_service.py`、`goal_objective_service.py`、`retrieval_contract.py` |
 | 阅读与来源追溯 | 学习单元正文装配、来源可定位校验 | 无自有持久状态（只读） | `read_learning_unit`、`get_chunk_sources` | `app/services/document_reading.py`、`source_traceability.py` |
 | 桌面配置与凭据 | 配置读写、Provider 模型、密钥存储与迁移 | 配置文件与 secret store 内容；迁移只在启动期发生 | `load_config`、`save_config`、`migrate_legacy_credentials`、`secret_store.*` | `app/services/desktop_config_service.py`、`secret_store.py`、`private_files.py`、`llm_client.py` |
+| 活动与观察 | 学习活动、外部学习记录、观察事实的追加与只读查询 | `learning_activities` / `activity_resources` / `activity_goals` / `external_learning_records` / `learning_observations` | `start_activity`、`complete_activity`、`record_observation`、`record_external_learning`、`list_observations`、`list_legacy_observation_refs` | `app/services/activity_service.py`、`app/storage/activity_repository.py` |
+| Storage：迁移框架 | 版本账本与步骤执行；历史补丁保持原样 | `schema_migrations` | `init_database`、`registered()`、`Migration` | `app/storage/migrations/`、`app/storage/database.py` |
+| 新复习会话 | 多颗粒度复习会话、提示/回答记录、下次检查建议；不改写旧 ReviewTask | `review_sessions` / `review_schedules` | `create_session`、`record_hint`、`record_answer`、`complete_session`、`suggest_schedule` | `app/services/review_session_service.py`、`app/storage/review_session_repository.py` |
+| 旧复习只读投影 | weakness/recall 两形态的统一只读视图 | 无（只读） | `list_legacy_review_refs` | `app/services/legacy_review_adapter.py`、`app/storage/legacy_review_repository.py` |
 | Storage：连接与迁移 | 连接工厂、schema 初始化与升级 | 数据库文件生命周期；**唯一允许构造 `?mode=ro` 的地方**；`documents.current_content_revision_id` 的迁移回填 | `get_connection`、`get_readonly_connection`、`connection`、`readonly_connection`、`init_database` | `app/storage/database.py` |
 | Storage：SQL 原语 | 所有表的读写原语 | **`review_tasks` 的写 SQL 只在这里**（G3）；各表行级写入规则 | `insert_*`、`get_*`、`list_*`、`update_*`、`require_*` | `app/storage/repositories.py` |
 | Storage：历史与修订守卫 | revision 判定、冻结快照、观测上下文 | 「当前 revision 才能执行」与快照不可变规则 | `require_current_unit`、`require_current_question`、`ensure_instrument_snapshot`、`observation_context` | `app/storage/history.py` |
@@ -52,7 +56,8 @@
 
 | 模块 | 职责 | 拥有的状态 | 公共接口 | 路径 |
 | --- | --- | --- | --- | --- |
-| HTTP 客户端 | 唯一 `fetch` 出口、URL 拼装、错误码 → 文案 | 无 | `getReviewTasks`、`submitAnswer`、`getDocumentById` … | `src/lib/api.ts`（`api-types.ts`、`api-errors.ts`） |
+| 传输层 | 唯一 `fetch` 出口、HTTP／IPC 传输选择、URL 拼装、超时与取消 | 无 | `Transport`、`getTransport`、`API_BASE_URL` | `src/lib/transport.ts` |
+| API 客户端 | 业务函数、错误码 → 文案 | 无 | `getReviewTasks`、`submitAnswer`、`getDocumentById` … | `src/lib/api.ts`（`api-types.ts`、`api-errors.ts`） |
 | current-document 会话 | 会话记录的**唯一写入点**与订阅 | `localStorage['zhifan.current-document']` 内容与写事件 | `saveCurrentDocument`、`saveCurrentDocumentId`、`subscribeCurrentDocument`、`getCurrentDocumentFromStorage` | `src/lib/document-session.ts` |
 | 资料身份判定 | 唯一身份规则：URL > weakness/detail state > 会话 | 无（订阅会话写入） | `useCurrentDocumentId()`、`extractDocumentId()` | `src/lib/use-current-document-id.ts` |
 | Document 读取 | 当前资料的**唯一**读取者与 `ready`/`processing` 会话投影 | 读取结果、loading/error、轮询预算 | `useDocument()`、`toCurrentDocumentRecord()`、`syncDocumentSession()` | `src/lib/use-document.ts` |
@@ -70,8 +75,8 @@
 
 | 边界 | 归属 | 说明 | 路径 |
 | --- | --- | --- | --- |
-| 进程生命周期（启动/健康/停止/端口） | Tauri 壳 | 以 `python -m uvicorn app.main:app --host 127.0.0.1 --port <p>` 拉起后端并注入 `ZHIFAN_DESKTOP_MODE=1`；只做进程管理 | `frontend/src-tauri/src/lib.rs` |
-| 业务数据 | Python 后端 | 桌面端与浏览器端共用同一 HTTP API；前端不直接访问 SQLite | `backend/app/main.py`、`backend/app/api/router.py` |
+| 进程生命周期（启动/健康/停止）与 IPC 转发 | Tauri 壳 | 以 `python -u -m app.ipc_worker` 拉起后端并注入 `ZHIFAN_DESKTOP_MODE=1`，经 stdio NDJSON 转发请求；正式桌面不启动 uvicorn、不绑定业务端口；只做进程、请求关联、超时与取消 | `frontend/src-tauri/src/lib.rs` |
+| 业务数据 | Python 后端 | 桌面端与浏览器端共用同一 FastAPI 应用（桌面经 IPC stdio，浏览器经 HTTP）；前端不直接访问 SQLite | `backend/app/main.py`、`backend/app/api/router.py` |
 | 桌面配置与凭据 | 后端 `desktop_config` + `desktop_config_service`/`secret_store` | 前端经 `desktop-api.ts`；密钥只以掩码回传 | `backend/app/api/desktop_config.py` |
 | 启动期副作用 | 后端启动钩子 | `init_database` → `reconcile_all_review_tasks` → 桌面模式下的凭据迁移与配置应用 | `backend/app/main.py` |
 
@@ -85,6 +90,8 @@
   Application 层**不要求 Service 类**：一个模块级公开函数就够（例如
   `app/services/document_reading.py::read_learning_unit`）。不要为单个查询新建类、转发层或中间对象。
 - **services → models 的纯契约**。正例：`app/services/answer_service.py:25` 使用 `app/models/question_delivery.py`。
+- **services → services 的公开函数**。Application 之间可以协作：工具 handler 调用领域服务，只允许调用模块级公开函数；
+  禁止跨模块调用 `_` 前缀私有符号（G7 未实现，靠评审）。正例：Agent 工具目录调用 `document_reading.read_learning_unit`。
 - **storage → storage**。正例：`app/storage/repositories.py` 复用 `app/storage/history.py::require_current_question`。
 - **frontend pages/components → lib → api/desktop-api**。正例：`src/pages/WeaknessPage.tsx` 使用
   `src/lib/review-task-status.ts` 与 `src/lib/use-document.ts`。
@@ -182,9 +189,10 @@ Application / Storage。迁移这些站点时，**先抽出 Application 查询�
 
 ### 4.5 前端硬编码与取消能力
 
-- 后端端口 `8010` 硬编码：`src/lib/api.ts:35`、`src/lib/desktop-api.ts:7,227,233,239,246`（`checkBackendHealth` 默认值）。
-- 业务请求无取消：全仓唯一 `AbortController` 在 `src/lib/desktop-api.ts:104`，只用于超时；`src/lib/api.ts` 的请求没有
-  signal，页面切换无法中止在途请求（`useDocument`/`useStudySession` 用 `cancelled` 标志丢弃结果，不取消网络请求）。
+- 后端端口 `8010` 硬编码：`src/lib/transport.ts:31`（HTTP 传输默认基址）、`src/lib/desktop-api.ts:102,108,126`
+  （健康检查与状态默认值）。IPC 路径不使用该端口。
+- 取消能力停在传输层：`src/lib/transport.ts` 已支持 `AbortSignal` 与 `cancelIpc`，但 `useDocument`/`useStudySession`
+  仍用 `cancelled` 标志丢弃结果，没有把 signal 传到 Transport；页面切换仍不中止在途请求。
 
 ### 4.6 已复核、不构成架构缺陷
 
@@ -292,31 +300,31 @@ R1 之后的下一阶段是 Desktop IPC。本节只规定**新增实现必须守
 
 | # | 约束 | 现状锚点 | 检查方式 |
 | --- | --- | --- | --- |
-| 1 | React 不得直接依赖 Tauri `invoke` | 全仓唯一的 Tauri 动态导入在 `src/lib/desktop-api.ts:132`；`src/lib` 之外没有 `@tauri-apps/api` 导入 | G9（硬门禁） |
-| 2 | Transport 必须有清晰的公共接口 | `src/lib/api.ts` 是唯一 `fetch` 出口（`:60`）；业务模块只调用它导出的函数，不自己拼 URL | 评审 + §5 第 5 条 |
-| 3 | Rust 不得重实现 Python 业务逻辑 | `frontend/src-tauri/src/lib.rs` 只有 4 个 `#[tauri::command]`（进程生命周期与配置转发，`:962,967,972,977`），没有领域规则 | 评审 |
+| 1 | React 不得直接依赖 Tauri `invoke` | 全仓唯一的 Tauri 动态导入在 `src/lib/desktop-api.ts:63`；`src/lib` 之外没有 `@tauri-apps/api` 导入 | G9（硬门禁） |
+| 2 | Transport 必须有清晰的公共接口 | `src/lib/transport.ts` 是唯一 `fetch` 出口与 HTTP／IPC 选择点；业务模块只调用 `api.ts` 导出的函数，不自己拼 URL | 评审 + §5 第 5 条 |
+| 3 | Rust 不得重实现 Python 业务逻辑 | `frontend/src-tauri/src/lib.rs` 只有 6 个 `#[tauri::command]`（进程生命周期与 IPC 转发，`:1368-1403`：`start_backend`/`stop_backend`/`check_backend_health`/`get_backend_status`/`ipc_send`/`ipc_cancel`），没有领域规则 | 评审 |
 | 4 | Python core 不得依赖 transport | `app/services/**`、`app/storage/**` 不导入 `app/api/**`（G2），也不导入任何 IPC/HTTP 类型 | G2（硬门禁） |
-| 5 | HTTP dev adapter 与 IPC adapter 共存 | 浏览器走 `api.ts` → `127.0.0.1:<port>`；桌面端另有 `desktop-api.ts`，两者并存不是过渡态 | 评审 + 运行验证 |
+| 5 | HTTP dev adapter 与 IPC adapter 共存 | `src/lib/transport.ts` 按 `isTauri` 选择：浏览器走 HTTP `127.0.0.1:<port>`，桌面走 `desktop-api.ts` 的 IPC；两者并存不是过渡态 | 评审 + 运行验证 |
 | 6 | 权限、进程生命周期、错误、取消各有唯一 owner | 见 §9.3 | 评审 |
 
 ### 9.2 新增能力时的写法
 
 - **先定后端契约，再定传输**：在 `app/api/` 加 Pydantic 模型 + Application 函数，在 `src/lib/api.ts` 加一个导出函数。
   不要为 IPC 另写一套数据结构，也不要新增第二个 `fetch` / `invoke` 站点。
-- **传输选择只允许出现在一处**：HTTP 在 `api.ts::safeFetch`，桌面命令在 `desktop-api.ts::tauriInvoke`。
+- **传输选择只允许出现在一处**：HTTP 在 `transport.ts` 的 HTTP 实现，桌面命令在 `desktop-api.ts::invokeIpc`（底层是 `tauriInvoke`）。
   页面、hook、组件都不得出现 `invoke(`、`@tauri-apps/api`、`window.__TAURI__`（G9 挡前两者）。
 - **IPC adapter 落地时的最小形状**：一个与 `api.ts` 同签名的传输实现，由 `api.ts` 在启动时按 `isTauri` 选择；
   业务模块看到的仍然是 `api.ts` 导出的函数。**不要让页面或 hook 感知传输方式。**
-- **注意 `isTauri` 的求值时机**：`src/lib/desktop-api.ts:6` 在模块导入期求值，新增传输选择不要依赖
+- **注意 `isTauri` 的求值时机**：`src/lib/desktop-api.ts:12` 在模块导入期求值，新增传输选择不要依赖
   「运行时才注入的全局」——要么同样在导入期确定，要么显式传参，二者选一并在实现里写明。
-- **不再新增硬编码端口**：`8010` 目前硬编码在 `src/lib/api.ts:35` 与 `src/lib/desktop-api.ts:7,227,233,239,246`（§4.5）。
-  IPC 阶段应改为由 Tauri 壳注入端口，新代码不得再加第三处。
+- **不再新增硬编码端口**：`8010` 目前硬编码在 `src/lib/transport.ts:31` 与 `src/lib/desktop-api.ts:102,108,126`（§4.5）。
+  IPC 路径不使用端口；新代码不得再加第三处硬编码。
 
 ### 9.3 四个语义的 owner
 
 | 语义 | 唯一 owner | 规则 |
 | --- | --- | --- |
-| 权限（前端能调哪些能力） | Tauri 壳 | 命令白名单在 `src-tauri/src/lib.rs::invoke_handler`（`:1202`）与 `src-tauri/capabilities/default.json`。新增命令只能加在这两处，不得在前端用字符串拼命令名绕过白名单。 |
-| 进程生命周期（启动 / 健康 / 停止 / 端口） | Tauri 壳 | Python 后端不管理父进程，也不感知桌面模式之外的启动方式；后端只暴露 `/health`（§2.3）。 |
+| 权限（前端能调哪些能力） | Tauri 壳 | 命令白名单在 `src-tauri/src/lib.rs::invoke_handler`（`:1616`）与 `src-tauri/capabilities/default.json`。新增命令只能加在这两处，不得在前端用字符串拼命令名绕过白名单。 |
+| 进程生命周期（启动 / 健康 / 停止） | Tauri 壳 | Python 后端不管理父进程，也不感知桌面模式之外的启动方式；IPC 模式下 `check_backend_health` 只查子进程状态，不探测端口。 |
 | 错误语义 | 后端定义，前端只映射 | 领域错误码由 `app/api/` 产生，`src/lib/api-errors.ts` 负责 → 文案。**IPC adapter 必须透传同一错误码**，不得引入第二套错误分类；Rust 只搬运，不改写。 |
-| 取消 | 发起方持有 signal，传输层透传 | 现状没有业务取消（§4.5）。新增可取消操作时：hook 持有 `AbortSignal` → Transport 透传 → 后端在连接断开后不得留下半成品（与 §6 的事务规则一致）。**不得用超时冒充取消**，也不得只在前端丢弃结果。 |
+| 取消 | 发起方持有 signal，传输层透传 | 传输层已支持 `AbortSignal` 与 `cancelIpc`，页面尚未接管（§4.5）。新增可取消操作时：hook 持有 `AbortSignal` → Transport 透传 → 后端在连接断开后不得留下半成品（与 §6 的事务规则一致）。**不得用超时冒充取消**，也不得只在前端丢弃结果。 |

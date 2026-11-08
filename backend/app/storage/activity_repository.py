@@ -1,0 +1,311 @@
+"""Storage primitives for learning activities and observations.
+
+Ownership (docs/architecture/DESKTOP_V1_CONTRACTS.md §4): this module owns the
+row-level writes and reads for ``learning_activities``, ``activity_resources``,
+``activity_goals``, ``external_learning_records`` and ``learning_observations``.
+Like every other module in ``app/storage`` it receives an open connection and
+never commits, rolls back, or opens one of its own (G8), and it never imports
+``app.services`` (G1).
+
+Two deliberate boundaries:
+
+* These primitives do not decide business rules (idempotency replay, revision
+  conflicts, which activity an observation belongs to); that is
+  ``app/services/activity_service.py``.
+* Legacy facts are never copied here. ``list_legacy_attempt_refs`` only *reads*
+  ``answer_attempts`` so a projection can point at the original row.
+"""
+from __future__ import annotations
+
+import sqlite3
+from typing import Any
+
+
+def insert_activity(
+    conn: sqlite3.Connection,
+    *,
+    id: str,
+    activity_kind: str,
+    title: str | None,
+    status: str,
+    started_at: str,
+    ended_at: str | None,
+    duration_seconds: int | None,
+    timezone: str | None,
+    created_at: str,
+    updated_at: str,
+) -> None:
+    conn.execute(
+        """
+        INSERT INTO learning_activities (
+          id, activity_kind, title, status, started_at, ended_at,
+          duration_seconds, timezone, created_at, updated_at
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?);
+        """,
+        (
+            id, activity_kind, title, status, started_at, ended_at,
+            duration_seconds, timezone, created_at, updated_at,
+        ),
+    )
+
+
+def get_activity(conn: sqlite3.Connection, activity_id: str) -> sqlite3.Row | None:
+    return conn.execute(
+        "SELECT * FROM learning_activities WHERE id = ?", (activity_id,)
+    ).fetchone()
+
+
+def update_activity_completion(
+    conn: sqlite3.Connection,
+    *,
+    activity_id: str,
+    status: str,
+    ended_at: str,
+    duration_seconds: int | None,
+    updated_at: str,
+    expected_status: str,
+) -> int:
+    """Close an activity, refusing to move it out of ``expected_status``.
+
+    The precondition lives in the UPDATE's WHERE clause so a concurrent writer
+    cannot slip a different status transition in between read and write.
+    """
+    cursor = conn.execute(
+        """
+        UPDATE learning_activities
+        SET status = ?, ended_at = ?, duration_seconds = ?, updated_at = ?
+        WHERE id = ? AND status = ?;
+        """,
+        (status, ended_at, duration_seconds, updated_at, activity_id, expected_status),
+    )
+    return cursor.rowcount
+
+
+def list_activity_resources(conn: sqlite3.Connection, activity_id: str) -> list[sqlite3.Row]:
+    return list(
+        conn.execute(
+            """
+            SELECT * FROM activity_resources
+            WHERE activity_id = ?
+            ORDER BY resource_kind, resource_id;
+            """,
+            (activity_id,),
+        ).fetchall()
+    )
+
+
+def link_activity_resource(
+    conn: sqlite3.Connection,
+    *,
+    activity_id: str,
+    resource_kind: str,
+    resource_id: str,
+    resource_revision: str | None,
+    created_at: str,
+) -> None:
+    """Link a resource to an activity; repeating the call only fills a gap.
+
+    An observation inserted afterwards holds a composite foreign key on this
+    row, so linking must happen first in the same transaction.
+    """
+    conn.execute(
+        """
+        INSERT INTO activity_resources (
+          activity_id, resource_kind, resource_id, resource_revision, created_at
+        ) VALUES (?, ?, ?, ?, ?)
+        ON CONFLICT(activity_id, resource_kind, resource_id) DO UPDATE SET
+          resource_revision = COALESCE(activity_resources.resource_revision, excluded.resource_revision);
+        """,
+        (activity_id, resource_kind, resource_id, resource_revision, created_at),
+    )
+
+
+def link_activity_goal(
+    conn: sqlite3.Connection, *, activity_id: str, goal_id: str, created_at: str
+) -> None:
+    conn.execute(
+        """
+        INSERT INTO activity_goals (activity_id, goal_id, created_at)
+        VALUES (?, ?, ?)
+        ON CONFLICT(activity_id, goal_id) DO NOTHING;
+        """,
+        (activity_id, goal_id, created_at),
+    )
+
+
+def list_activity_goals(conn: sqlite3.Connection, activity_id: str) -> list[sqlite3.Row]:
+    return list(
+        conn.execute(
+            "SELECT * FROM activity_goals WHERE activity_id = ? ORDER BY goal_id;",
+            (activity_id,),
+        ).fetchall()
+    )
+
+
+def insert_external_learning_record(
+    conn: sqlite3.Connection,
+    *,
+    id: str,
+    activity_id: str | None,
+    raw_text: str,
+    parsed_json: str,
+    occurred_on: str | None,
+    timezone: str | None,
+    reported_at: str,
+    dedupe_key: str,
+    request_fingerprint: str,
+    created_at: str,
+) -> None:
+    conn.execute(
+        """
+        INSERT INTO external_learning_records (
+          id, activity_id, raw_text, parsed_json, occurred_on, timezone,
+          reported_at, dedupe_key, request_fingerprint, created_at
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?);
+        """,
+        (
+            id, activity_id, raw_text, parsed_json, occurred_on, timezone,
+            reported_at, dedupe_key, request_fingerprint, created_at,
+        ),
+    )
+
+
+def find_external_record_by_dedupe_key(
+    conn: sqlite3.Connection, dedupe_key: str
+) -> sqlite3.Row | None:
+    return conn.execute(
+        "SELECT * FROM external_learning_records WHERE dedupe_key = ?", (dedupe_key,)
+    ).fetchone()
+
+
+def insert_learning_observation(
+    conn: sqlite3.Connection,
+    *,
+    id: str,
+    activity_id: str,
+    resource_kind: str,
+    resource_id: str,
+    source_type: str,
+    method: str,
+    hint_used: bool,
+    occurred_at: str,
+    observed_revision: str | None,
+    body: str,
+    details_json: str,
+    dedupe_key: str,
+    request_fingerprint: str,
+    supersedes_id: str | None,
+    created_at: str,
+) -> None:
+    conn.execute(
+        """
+        INSERT INTO learning_observations (
+          id, activity_id, resource_kind, resource_id, source_type, method,
+          hint_used, occurred_at, observed_revision, body, details_json,
+          dedupe_key, request_fingerprint, supersedes_id, created_at
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?);
+        """,
+        (
+            id, activity_id, resource_kind, resource_id, source_type, method,
+            1 if hint_used else 0, occurred_at, observed_revision, body,
+            details_json, dedupe_key, request_fingerprint, supersedes_id, created_at,
+        ),
+    )
+
+
+def find_observation_by_dedupe_key(
+    conn: sqlite3.Connection, dedupe_key: str
+) -> sqlite3.Row | None:
+    return conn.execute(
+        "SELECT * FROM learning_observations WHERE dedupe_key = ?", (dedupe_key,)
+    ).fetchone()
+
+
+def get_observation(conn: sqlite3.Connection, observation_id: str) -> sqlite3.Row | None:
+    return conn.execute(
+        "SELECT * FROM learning_observations WHERE id = ?", (observation_id,)
+    ).fetchone()
+
+
+def list_activity_observations(
+    conn: sqlite3.Connection, activity_id: str
+) -> list[sqlite3.Row]:
+    """Newest first; rowid breaks timestamp ties by insertion order."""
+    return list(
+        conn.execute(
+            """
+            SELECT * FROM learning_observations
+            WHERE activity_id = ?
+            ORDER BY occurred_at DESC, rowid DESC;
+            """,
+            (activity_id,),
+        ).fetchall()
+    )
+
+
+def get_document_current_revision(conn: sqlite3.Connection, document_id: str) -> str | None:
+    """Current content revision, or ``None`` when the document does not exist."""
+    row = conn.execute(
+        "SELECT current_content_revision_id FROM documents WHERE id = ?", (document_id,)
+    ).fetchone()
+    return None if row is None else row["current_content_revision_id"]
+
+
+def get_learning_unit_revision(conn: sqlite3.Connection, unit_id: str) -> str | None:
+    """Content revision the unit was extracted from, or ``None`` when unknown."""
+    row = conn.execute(
+        "SELECT content_revision_id FROM learning_units WHERE id = ?", (unit_id,)
+    ).fetchone()
+    return None if row is None else row["content_revision_id"]
+
+
+def list_legacy_attempt_refs(
+    conn: sqlite3.Connection, *, document_id: str, limit: int = 100
+) -> list[dict[str, Any]]:
+    """Read-only adapter over legacy ``answer_attempts`` rows.
+
+    Returns references, not copies: the identity stays ``attemptId`` in
+    ``answer_attempts``. No row is created, updated or migrated here.
+    """
+    rows = conn.execute(
+        """
+        SELECT a.id AS attempt_id,
+               a.question_id AS question_id,
+               q.learning_unit_id AS learning_unit_id,
+               lu.content_revision_id AS content_revision_id,
+               a.result AS result,
+               a.created_at AS occurred_at,
+               (SELECT COUNT(*) FROM attempt_self_assessments s
+                 WHERE s.attempt_id = a.id) AS self_assessment_count,
+               (SELECT COUNT(*) FROM recall_submissions r
+                 WHERE r.attempt_id = a.id) AS recall_submission_count
+        FROM answer_attempts a
+        JOIN questions q ON q.id = a.question_id
+        JOIN learning_units lu ON lu.id = q.learning_unit_id
+        WHERE lu.document_id = ?
+        ORDER BY a.created_at DESC, a.rowid DESC
+        LIMIT ?;
+        """,
+        (document_id, limit),
+    ).fetchall()
+    return [
+        {
+            "observationRef": {
+                "kind": "legacy_attempt",
+                "attemptId": row["attempt_id"],
+                "questionId": row["question_id"],
+                "learningUnitId": row["learning_unit_id"],
+                "documentId": document_id,
+                "contentRevisionId": row["content_revision_id"],
+            },
+            "sourceType": "app_observed",
+            "occurredAt": row["occurred_at"],
+            "systemEvaluation": {
+                "result": row["result"],
+                "limitation": "legacy_text_match_is_not_competence",
+            },
+            "selfAssessmentCount": row["self_assessment_count"],
+            "recallSubmissionCount": row["recall_submission_count"],
+        }
+        for row in rows
+    ]

@@ -1,0 +1,1007 @@
+"""Review session domain: scope validation, lifecycle, records and follow-ups.
+
+Contract: plan §5.5 / A18 / A19, DESKTOP_V1_CONTRACTS §2, ADR
+``.logs/review-compat-adr.md`` §2.
+
+These tests assert behaviour, not getters:
+
+* a scope either matches its frozen shape or is refused with a code;
+* the lifecycle only moves along the allowed edges, guarded by ``revision``;
+* prompts, hints and responses are separate facts;
+* ``completed`` never becomes mastery, and the legacy tables are untouched.
+"""
+from __future__ import annotations
+
+import json
+from contextlib import closing
+from datetime import UTC, datetime
+from pathlib import Path
+
+import pytest
+from fastapi import FastAPI
+from fastapi.testclient import TestClient
+
+from app.api.review_sessions import router
+from app.services import activity_service, goal_intent_service, note_service
+from app.services import review_session_service
+from app.services.review_session_service import ReviewSessionError
+from app.storage import database, init_database, insert_document, insert_learning_unit
+from app.storage import migrations
+from app.storage.migrations import m0006_review_sessions, m0009_review_feedback
+from app.storage.migrations.m0006_review_sessions import TABLES
+from app.storage.migrations.m0009_review_feedback import TABLES as FEEDBACK_TABLES
+
+DOCUMENT_ID = "doc-1"
+UNIT_ID = "lu-1"
+CONTENT_REVISION = "revision-1"
+NOTE_ID = "note-1"
+
+
+def _seed(db_path: Path) -> None:
+    """Real rows for every scope kind: W4 notes, W1 sections, W5 goals."""
+    note_service.create_note(
+        db_path=db_path, note_id=NOTE_ID, title="复习笔记", body_markdown="正文"
+    )
+    timestamp = _now()
+    with closing(database.get_connection(db_path)) as conn:
+        insert_document(
+            conn,
+            id=DOCUMENT_ID,
+            title="测试资料",
+            file_name="a.pdf",
+            file_path="/a.pdf",
+            page_count=1,
+            status="ready",
+            created_at=timestamp,
+            updated_at=timestamp,
+        )
+        conn.execute(
+            "UPDATE documents SET current_content_revision_id = ? WHERE id = ?",
+            (CONTENT_REVISION, DOCUMENT_ID),
+        )
+        insert_learning_unit(
+            conn,
+            id=UNIT_ID,
+            document_id=DOCUMENT_ID,
+            title="学习单元",
+            summary="",
+            key_points_json="[]",
+            difficulties_json="[]",
+            source_refs_json="[]",
+            status="active",
+            created_at=timestamp,
+            updated_at=timestamp,
+            content_revision_id=CONTENT_REVISION,
+        )
+        conn.commit()
+    goal_intent_service.create_goal(
+        db_path=db_path, goal_id="goal-1", name="目标", goal_kind="exam"
+    )
+    goal_intent_service.create_capability(
+        "goal-1", db_path=db_path, name="能力维度"
+    )
+    goal_intent_service.create_phase("goal-1", db_path=db_path, name="阶段")
+
+
+@pytest.fixture()
+def db_path(tmp_path: Path) -> Path:
+    path = tmp_path / "review.sqlite3"
+    init_database(path)
+    _seed(path)
+    return path
+
+
+@pytest.fixture()
+def api(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> TestClient:
+    data_dir = tmp_path / "api-data"
+    path = data_dir / "index" / "zhifan.sqlite3"
+    monkeypatch.setattr(database, "get_default_data_dir", lambda: data_dir)
+    monkeypatch.setattr(database, "get_default_database_path", lambda: path)
+    init_database(path)
+    _seed(path)
+    app = FastAPI()
+    app.include_router(router, prefix="/api")
+    return TestClient(app)
+
+
+def _now() -> str:
+    return datetime.now(UTC).isoformat(timespec="seconds")
+
+
+def _create(db_path: Path, **kwargs) -> dict:
+    payload = {
+        "scope_kind": "note",
+        "scope": {"noteId": NOTE_ID},
+        "db_path": db_path,
+        "title": "复习笔记",
+    }
+    payload.update(kwargs)
+    return review_session_service.create_session(**payload)
+
+
+def _active(db_path: Path) -> dict:
+    created = _create(db_path)["session"]
+    return review_session_service.activate_session(
+        created["id"], db_path=db_path, expected_revision=created["revision"]
+    )
+
+
+def _legacy_row_counts(db_path: Path) -> dict[str, int]:
+    with closing(database.get_connection(db_path)) as conn:
+        return {
+            table: conn.execute(f"SELECT COUNT(*) FROM {table}").fetchone()[0]
+            for table in ("review_tasks", "weakness_items", "answer_attempts")
+        }
+
+
+# ---------------------------------------------------------------------------
+# Migration
+# ---------------------------------------------------------------------------
+
+
+def test_migration_adds_the_review_tables_and_is_rerunnable(db_path: Path) -> None:
+    with closing(database.get_connection(db_path)) as conn:
+        tables = {
+            row["name"]
+            for row in conn.execute("SELECT name FROM sqlite_master WHERE type = 'table'")
+        }
+        ledger_before = [
+            row["version"]
+            for row in conn.execute(
+                "SELECT version FROM schema_migrations ORDER BY version"
+            )
+        ]
+    assert set(TABLES) <= tables
+    # Derived from the registry, not a hand-copied list: any step another Work
+    # registers must appear here without editing this test.
+    assert set(migrations.created_tables()) <= tables
+    assert ledger_before == list(migrations.baseline_and_steps())
+    assert "0006_review_sessions" in ledger_before
+
+    # Running the same step again on an upgraded database must be a no-op, not
+    # a duplicate table or a re-dated ledger row.
+    with closing(database.get_connection(db_path)) as conn:
+        columns = {
+            row["name"]
+            for row in conn.execute("PRAGMA table_info(review_teaching_segments)")
+        }
+    assert "draft_ref" in columns
+    assert set(FEEDBACK_TABLES) <= tables
+
+    with closing(database.get_connection(db_path)) as conn:
+        conn.execute("BEGIN IMMEDIATE")
+        m0006_review_sessions.apply(conn)
+        m0009_review_feedback.apply(conn)
+        conn.commit()
+
+    init_database(db_path)
+
+    with closing(database.get_connection(db_path)) as conn:
+        ledger_after = [
+            row["version"]
+            for row in conn.execute(
+                "SELECT version FROM schema_migrations ORDER BY version"
+            )
+        ]
+    assert ledger_after == ledger_before
+
+
+# ---------------------------------------------------------------------------
+# Scope
+# ---------------------------------------------------------------------------
+
+
+def _capability_id(db_path: Path) -> str:
+    goal = goal_intent_service.get_goal("goal-1", db_path=db_path)
+    return goal["capabilities"][0]["id"]
+
+
+def _phase_id(db_path: Path) -> str:
+    goal = goal_intent_service.get_goal("goal-1", db_path=db_path)
+    return goal["phases"][0]["id"]
+
+
+def test_every_scope_kind_round_trips_against_real_rows(db_path: Path) -> None:
+    capability_id = _capability_id(db_path)
+    phase_id = _phase_id(db_path)
+    cases = [
+        ("concept", {"conceptId": "concept-1", "label": "二分查找", "goalId": "goal-1"}),
+        (
+            "note",
+            {"noteId": NOTE_ID, "noteRevision": 1, "title": "笔记"},
+        ),
+        (
+            "resource_section",
+            {
+                "documentId": DOCUMENT_ID,
+                "unitId": UNIT_ID,
+                "contentRevisionId": CONTENT_REVISION,
+            },
+        ),
+        ("capability", {"capabilityId": capability_id, "goalId": "goal-1"}),
+        ("phase", {"phaseId": phase_id, "goalId": "goal-1"}),
+    ]
+
+    for kind, scope in cases:
+        created = _create(db_path, scope_kind=kind, scope=scope)
+        stored = review_session_service.get_session(
+            created["session"]["id"], db_path=db_path
+        )
+        assert stored["scopeKind"] == kind
+        assert stored["scope"] == scope
+        assert stored["state"] == "prepared"
+        assert stored["revision"] == 1
+        assert stored["startedAt"] is None
+        assert stored["mastery"] is None
+
+
+def test_note_scope_freezes_the_current_revision_when_omitted(db_path: Path) -> None:
+    stored = review_session_service.get_session(
+        _create(db_path)["session"]["id"], db_path=db_path
+    )
+    assert stored["scope"] == {"noteId": NOTE_ID, "noteRevision": 1}
+
+
+def test_resource_section_scope_freezes_the_unit_revision(db_path: Path) -> None:
+    created = _create(
+        db_path,
+        scope_kind="resource_section",
+        scope={"documentId": DOCUMENT_ID, "unitId": UNIT_ID},
+    )
+    stored = review_session_service.get_session(
+        created["session"]["id"], db_path=db_path
+    )
+    assert stored["scope"]["contentRevisionId"] == CONTENT_REVISION
+
+
+def test_scope_rows_must_exist_and_belong_together(db_path: Path) -> None:
+    cases = [
+        ("note", {"noteId": "note-absent"}, "RESOURCE_NOT_FOUND", 404),
+        (
+            "resource_section",
+            {"documentId": DOCUMENT_ID, "unitId": "lu-absent"},
+            "RESOURCE_NOT_FOUND",
+            404,
+        ),
+        ("capability", {"capabilityId": "cap-absent"}, "RESOURCE_NOT_FOUND", 404),
+        ("phase", {"phaseId": "phase-absent"}, "RESOURCE_NOT_FOUND", 404),
+        ("concept", {"conceptId": "concept-1", "goalId": "goal-absent"}, "RESOURCE_NOT_FOUND", 404),
+    ]
+    for kind, scope, code, status in cases:
+        with pytest.raises(ReviewSessionError) as raised:
+            _create(db_path, scope_kind=kind, scope=scope)
+        assert (raised.value.code, raised.value.status) == (code, status)
+
+    # A capability id with a foreign goal id is a scope error, not "not found".
+    capability_id = _capability_id(db_path)
+    goal_intent_service.create_goal(
+        db_path=db_path, goal_id="goal-2", name="另一目标", goal_kind="exam"
+    )
+    with pytest.raises(ReviewSessionError) as foreign:
+        _create(
+            db_path,
+            scope_kind="capability",
+            scope={"capabilityId": capability_id, "goalId": "goal-2"},
+        )
+    assert foreign.value.code == "INVALID_REVIEW_SCOPE"
+
+    # A stale section revision is a conflict, so the caller re-reads instead of
+    # reviewing content the server no longer serves for that unit.
+    with pytest.raises(ReviewSessionError) as stale:
+        _create(
+            db_path,
+            scope_kind="resource_section",
+            scope={
+                "documentId": DOCUMENT_ID,
+                "unitId": UNIT_ID,
+                "contentRevisionId": "revision-old",
+            },
+        )
+    assert (stale.value.code, stale.value.status) == ("REVISION_CONFLICT", 409)
+
+    # A soft-deleted note is not reviewable.
+    note_service.soft_delete_note(NOTE_ID, db_path=db_path, expected_revision=1)
+    with pytest.raises(ReviewSessionError) as deleted:
+        _create(db_path, scope={"noteId": NOTE_ID})
+    assert deleted.value.code == "RESOURCE_NOT_FOUND"
+
+
+@pytest.mark.parametrize(
+    ("kind", "scope", "message"),
+    [
+        ("goal", {"goalId": "goal-1"}, "不支持的复习范围类型"),
+        ("note", {}, "复习范围缺少必填字段"),
+        ("note", {"noteId": "   "}, "复习范围缺少必填字段"),
+        ("note", {"noteId": NOTE_ID, "unknown": "x"}, "未知字段"),
+        ("concept", {"conceptId": "c-1", "label": {"nested": True}}, "必须是字符串或整数"),
+        ("resource_section", {"documentId": DOCUMENT_ID}, "复习范围缺少必填字段"),
+        ("phase", "phase-1", "复习范围必须是一个对象"),
+    ],
+)
+def test_invalid_scopes_are_refused_with_a_code(
+    db_path: Path, kind: str, scope: object, message: str
+) -> None:
+    with pytest.raises(ReviewSessionError) as raised:
+        _create(db_path, scope_kind=kind, scope=scope)
+
+    assert raised.value.code == "INVALID_REVIEW_SCOPE"
+    assert raised.value.status == 422
+    assert message in str(raised.value)
+    assert review_session_service.list_sessions(db_path=db_path) == []
+
+
+# ---------------------------------------------------------------------------
+# Lifecycle
+# ---------------------------------------------------------------------------
+
+
+def test_lifecycle_moves_only_along_allowed_edges(db_path: Path) -> None:
+    created = _create(db_path)["session"]
+    assert created["state"] == "prepared"
+
+    active = review_session_service.activate_session(
+        created["id"], db_path=db_path, expected_revision=1
+    )
+    assert active["state"] == "active"
+    assert active["revision"] == 2
+    assert active["startedAt"] is not None
+
+    with pytest.raises(ReviewSessionError) as raised:
+        review_session_service.activate_session(
+            created["id"], db_path=db_path, expected_revision=active["revision"]
+        )
+    assert raised.value.code == "INVALID_SESSION_TRANSITION"
+    assert raised.value.status == 409
+
+    completed = review_session_service.close_session(
+        created["id"], db_path=db_path, expected_revision=active["revision"]
+    )
+    assert completed["state"] == "completed"
+    assert completed["revision"] == 3
+    assert completed["endedAt"] is not None
+
+    for call in (
+        lambda: review_session_service.close_session(
+            created["id"], db_path=db_path, expected_revision=completed["revision"]
+        ),
+        lambda: review_session_service.activate_session(
+            created["id"], db_path=db_path, expected_revision=completed["revision"]
+        ),
+    ):
+        with pytest.raises(ReviewSessionError) as raised:
+            call()
+        assert raised.value.code == "INVALID_SESSION_TRANSITION"
+
+    # A stale revision is a conflict, and the stored revision stays where it was.
+    prepared = _create(db_path)["session"]
+    with pytest.raises(ReviewSessionError) as conflict:
+        review_session_service.activate_session(
+            prepared["id"], db_path=db_path, expected_revision=99
+        )
+    assert conflict.value.code == "REVISION_CONFLICT"
+    assert conflict.value.status == 409
+    assert review_session_service.get_session(prepared["id"], db_path=db_path)["state"] == "prepared"
+
+
+def test_unstarted_session_can_only_be_abandoned(db_path: Path) -> None:
+    created = _create(db_path)["session"]
+
+    with pytest.raises(ReviewSessionError) as raised:
+        review_session_service.close_session(
+            created["id"], db_path=db_path, expected_revision=1, state="completed"
+        )
+    assert raised.value.code == "INVALID_SESSION_TRANSITION"
+
+    abandoned = review_session_service.close_session(
+        created["id"], db_path=db_path, expected_revision=1, state="abandoned"
+    )
+    assert abandoned["state"] == "abandoned"
+    assert abandoned["startedAt"] is None
+    assert abandoned["endedAt"] is not None
+
+
+def test_missing_session_is_a_not_found_error(db_path: Path) -> None:
+    with pytest.raises(ReviewSessionError) as raised:
+        review_session_service.get_session("review-session-absent", db_path=db_path)
+    assert raised.value.code == "RESOURCE_NOT_FOUND"
+    assert raised.value.status == 404
+
+
+# ---------------------------------------------------------------------------
+# Prompts, hints, responses
+# ---------------------------------------------------------------------------
+
+
+def test_prompts_hints_and_responses_are_recorded_separately(db_path: Path) -> None:
+    session = _active(db_path)
+
+    prompt = review_session_service.record_prompt(
+        session["id"],
+        interaction="recall",
+        body="不看原文，说说二分查找的适用条件。",
+        origin="user",
+        db_path=db_path,
+    )["prompt"]
+    hint = review_session_service.record_hint(
+        session["id"],
+        body="先想数组是否有序。",
+        prompt_id=prompt["id"],
+        level=1,
+        db_path=db_path,
+    )["hint"]
+    response = review_session_service.record_response(
+        session["id"],
+        body="需要有序数组，并且要能随机访问。",
+        prompt_id=prompt["id"],
+        self_assessment="partial",
+        hint_used=True,
+        db_path=db_path,
+    )["response"]
+
+    stored = review_session_service.get_session(session["id"], db_path=db_path)
+    records = stored["records"]
+    assert [item["body"] for item in records["prompts"]] == [
+        "不看原文，说说二分查找的适用条件。"
+    ]
+    assert [item["body"] for item in records["hints"]] == ["先想数组是否有序。"]
+    assert [item["body"] for item in records["responses"]] == [
+        "需要有序数组，并且要能随机访问。"
+    ]
+    # A hint is its own fact: it never becomes part of the response text.
+    assert records["hints"][0]["body"] not in records["responses"][0]["body"]
+    assert hint["promptId"] == prompt["id"]
+    assert response["hintUsed"] is True
+    assert response["selfAssessment"] == "partial"
+    assert response["verification"] is None
+    assert response["capabilityConclusion"] is None
+
+
+def test_prompt_sequence_and_prompt_scoped_hints(db_path: Path) -> None:
+    session = _active(db_path)
+    first = review_session_service.record_prompt(
+        session["id"], interaction="explain", body="解释变量作用域。", origin="model", db_path=db_path
+    )["prompt"]
+    second = review_session_service.record_prompt(
+        session["id"], interaction="apply", body="给一个闭包例子。", origin="model", db_path=db_path
+    )["prompt"]
+    assert (first["sequence"], second["sequence"]) == (1, 2)
+
+    other = _active(db_path)
+    with pytest.raises(ReviewSessionError) as raised:
+        review_session_service.record_hint(
+            other["id"], body="提示", prompt_id=first["id"], db_path=db_path
+        )
+    assert raised.value.code == "INVALID_PROMPT_REF"
+
+
+def test_response_requires_an_active_session_and_valid_values(db_path: Path) -> None:
+    prepared = _create(db_path)["session"]
+    with pytest.raises(ReviewSessionError) as raised:
+        review_session_service.record_response(
+            prepared["id"], body="回答", db_path=db_path
+        )
+    assert raised.value.code == "INVALID_SESSION_TRANSITION"
+
+    active = _active(db_path)
+    with pytest.raises(ReviewSessionError) as bad_source:
+        review_session_service.record_response(
+            active["id"], body="回答", source_type="imported_artifact", db_path=db_path
+        )
+    assert bad_source.value.code == "INVALID_SOURCE_TYPE"
+
+    with pytest.raises(ReviewSessionError) as bad_assessment:
+        review_session_service.record_response(
+            active["id"], body="回答", self_assessment="mastered", db_path=db_path
+        )
+    assert bad_assessment.value.code == "INVALID_SELF_ASSESSMENT"
+
+
+def test_idempotent_records_return_the_original_row(db_path: Path) -> None:
+    session = _active(db_path)
+    payload = {
+        "interaction": "code",
+        "body": "写出一行 for 循环。",
+        "origin": "user",
+        "db_path": db_path,
+        "dedupe_key": "prompt-key-1",
+    }
+    first = review_session_service.record_prompt(session["id"], **payload)
+    replay = review_session_service.record_prompt(session["id"], **payload)
+    assert first["status"] == "applied"
+    assert replay["status"] == "already_applied"
+    assert replay["prompt"]["id"] == first["prompt"]["id"]
+
+    with pytest.raises(ReviewSessionError) as conflict:
+        review_session_service.record_prompt(
+            session["id"],
+            interaction="code",
+            body="换一段内容。",
+            origin="user",
+            db_path=db_path,
+            dedupe_key="prompt-key-1",
+        )
+    assert conflict.value.code == "IDEMPOTENCY_CONFLICT"
+
+    first_session = _create(db_path, idempotency_key="session-key-1")
+    replay_session = _create(db_path, idempotency_key="session-key-1")
+    assert first_session["status"] == "applied"
+    assert replay_session["status"] == "already_applied"
+    assert replay_session["session"]["id"] == first_session["session"]["id"]
+
+
+# ---------------------------------------------------------------------------
+# completed ≠ mastered, teaching segments keep the same session
+# ---------------------------------------------------------------------------
+
+
+def test_completed_session_is_not_mastery_and_touches_no_legacy_table(db_path: Path) -> None:
+    legacy_before = _legacy_row_counts(db_path)
+    activity = activity_service.start_activity(
+        activity_kind="review", db_path=db_path, title="复习活动"
+    )
+    created = _create(db_path, activity_id=activity["id"])["session"]
+    active = review_session_service.activate_session(
+        created["id"], db_path=db_path, expected_revision=created["revision"]
+    )
+    review_session_service.record_prompt(
+        active["id"], interaction="recall", body="复述要点。", origin="user", db_path=db_path
+    )
+    response = review_session_service.record_response(
+        active["id"], body="我记得要点。", self_assessment="understood", db_path=db_path
+    )["response"]
+
+    completed = review_session_service.close_session(
+        active["id"], db_path=db_path, expected_revision=active["revision"]
+    )
+
+    assert completed["state"] == "completed"
+    assert completed["mastery"] is None
+    assert completed["capabilityConclusion"] is None
+    assert completed["records"]["responses"][0]["id"] == response["id"]
+    assert completed["records"]["responses"][0]["verification"] is None
+    # Serialized payload must not contain any mastery claim a UI could render.
+    assert "mastered" not in json.dumps(completed)
+    assert _legacy_row_counts(db_path) == legacy_before
+
+    suggestion = review_session_service.suggest_next_check(completed["id"], db_path=db_path)
+    assert suggestion["mastery"] is None
+    assert suggestion["dueAt"] is None
+    assert "no_explicit_due_date" in suggestion["reasons"]
+
+
+def test_teaching_segment_keeps_session_activity_and_records(db_path: Path) -> None:
+    activity = activity_service.start_activity(
+        activity_kind="review", db_path=db_path, title="复习活动"
+    )
+    session = _active(db_path)
+    # Link the same activity by creating a second session that carries it; the
+    # teaching segment must not change the session's activity association.
+    with closing(database.get_connection(db_path)) as conn:
+        conn.execute(
+            "UPDATE review_sessions SET activity_id = ? WHERE id = ?",
+            (activity["id"], session["id"]),
+        )
+        conn.commit()
+
+    prompt = review_session_service.record_prompt(
+        session["id"], interaction="apply", body="写出递归基。", origin="user", db_path=db_path
+    )["prompt"]
+    response = review_session_service.record_response(
+        session["id"], body="n === 0 时返回 1。", prompt_id=prompt["id"], db_path=db_path
+    )["response"]
+
+    opened = review_session_service.open_teaching_segment(
+        session["id"],
+        reason="用户卡在递归基的直觉上。",
+        draft_ref="draft:review-session-1",
+        db_path=db_path,
+    )
+    assert opened["status"] == "applied"
+    assert opened["segment"]["draftRef"] == "draft:review-session-1"
+
+    inside = review_session_service.get_session(session["id"], db_path=db_path)
+    assert inside["activityId"] == activity["id"]
+    assert [item["id"] for item in inside["records"]["responses"]] == [response["id"]]
+    assert [item["id"] for item in inside["records"]["prompts"]] == [prompt["id"]]
+
+    closed = review_session_service.close_teaching_segment(
+        opened["segment"]["id"], db_path=db_path
+    )
+    assert closed["segment"]["state"] == "closed"
+    assert closed["segment"]["draftRef"] == "draft:review-session-1"
+    # The close response already points back at the same session/activity, so
+    # the client resumes the review instead of opening a new one.
+    assert closed["session"]["id"] == session["id"]
+    assert closed["session"]["activityId"] == activity["id"]
+    assert [item["id"] for item in closed["session"]["records"]["responses"]] == [
+        response["id"]
+    ]
+    after = review_session_service.get_session(session["id"], db_path=db_path)
+    assert after["state"] == "active"
+    assert after["activityId"] == activity["id"]
+    assert [item["id"] for item in after["records"]["responses"]] == [response["id"]]
+
+
+def test_only_one_teaching_segment_is_open_per_session(db_path: Path) -> None:
+    session = _active(db_path)
+    first = review_session_service.open_teaching_segment(
+        session["id"], reason="第一次", db_path=db_path
+    )
+    second = review_session_service.open_teaching_segment(
+        session["id"], reason="第二次", db_path=db_path
+    )
+    assert second["status"] == "already_open"
+    assert second["segment"]["id"] == first["segment"]["id"]
+
+
+# ---------------------------------------------------------------------------
+# Follow-up checks
+# ---------------------------------------------------------------------------
+
+
+def test_schedule_order_puts_unknown_due_dates_last(db_path: Path) -> None:
+    session = _active(db_path)
+    unknown = review_session_service.schedule_next_check(
+        session["id"], db_path=db_path
+    )["schedule"]
+    dated = review_session_service.schedule_next_check(
+        session["id"], db_path=db_path, due_at="2026-11-09T09:00:00+00:00"
+    )["schedule"]
+
+    listed = review_session_service.list_schedules(db_path=db_path)
+
+    assert [item["id"] for item in listed] == [dated["id"], unknown["id"]]
+    assert listed[-1]["dueAt"] is None
+    assert listed[-1]["reason"].split(",")[0] == "no_explicit_due_date"
+
+    deferred = review_session_service.update_schedule(
+        unknown["id"],
+        db_path=db_path,
+        state="deferred",
+        expected_revision=unknown["revision"],
+        due_at="2026-11-15T09:00:00+00:00",
+    )
+    assert deferred["state"] == "deferred"
+    assert deferred["dueAt"] == "2026-11-15T09:00:00+00:00"
+
+    with pytest.raises(ReviewSessionError) as raised:
+        review_session_service.update_schedule(
+            unknown["id"],
+            db_path=db_path,
+            state="scheduled",
+            expected_revision=99,
+        )
+    assert raised.value.code == "REVISION_CONFLICT"
+
+
+# ---------------------------------------------------------------------------
+# Thin API
+# ---------------------------------------------------------------------------
+
+
+def test_api_exposes_the_session_flow_and_maps_codes(api: TestClient) -> None:
+    created = api.post(
+        "/api/review-sessions",
+        json={"scopeKind": "note", "scope": {"noteId": NOTE_ID}, "title": "复习"},
+    )
+    assert created.status_code == 200, created.text
+    session = created.json()["session"]
+    assert session["state"] == "prepared"
+
+    activated = api.post(
+        f"/api/review-sessions/{session['id']}/activate",
+        json={"expectedRevision": session["revision"]},
+    )
+    assert activated.status_code == 200
+    active = activated.json()
+    assert active["state"] == "active"
+
+    prompt = api.post(
+        f"/api/review-sessions/{session['id']}/prompts",
+        json={"interaction": "recall", "body": "复述要点。"},
+    ).json()["prompt"]
+    hint = api.post(
+        f"/api/review-sessions/{session['id']}/hints",
+        json={"body": "提示一", "promptId": prompt["id"]},
+    )
+    assert hint.status_code == 200
+    response = api.post(
+        f"/api/review-sessions/{session['id']}/responses",
+        json={"body": "我的回答", "promptId": prompt["id"], "selfAssessment": "unsure"},
+    ).json()["response"]
+    assert response["verification"] is None
+    assert response["selfAssessmentSource"] == "user_report"
+
+    feedback = api.post(
+        f"/api/review-sessions/{session['id']}/responses/{response['id']}/feedback",
+        json={"body": "模型反馈", "verdict": "partial", "modelRef": "test-model"},
+    )
+    assert feedback.status_code == 200, feedback.text
+    assert feedback.json()["feedback"]["sourceType"] == "model_inference"
+    assert feedback.json()["feedback"]["mastery"] is None
+
+    teaching = api.post(
+        f"/api/review-sessions/{session['id']}/teaching-segments",
+        json={"reason": "需要补学", "draftRef": "draft:api"},
+    ).json()["segment"]
+    assert teaching["draftRef"] == "draft:api"
+    resumed = api.post(
+        f"/api/review-sessions/{session['id']}/teaching-segments/{teaching['id']}/close",
+        json={},
+    ).json()
+    assert resumed["session"]["id"] == session["id"]
+    assert resumed["session"]["records"]["responses"][0]["feedbacks"][0]["verdict"] == "partial"
+
+    closed = api.post(
+        f"/api/review-sessions/{session['id']}/close",
+        json={"expectedRevision": active["revision"]},
+    ).json()
+    assert closed["state"] == "completed"
+    assert closed["mastery"] is None
+
+    suggestion = api.get(f"/api/review-sessions/{session['id']}/next-suggestion")
+    assert suggestion.status_code == 200
+    assert suggestion.json()["dueAt"] is None
+
+    schedule = api.post(
+        f"/api/review-sessions/{session['id']}/schedules", json={}
+    ).json()["schedule"]
+    assert schedule["dueAt"] is None
+    deferred = api.post(
+        f"/api/review-schedules/{schedule['id']}/defer",
+        json={"expectedRevision": schedule["revision"], "dueAt": "2026-11-20T09:00:00+00:00"},
+    )
+    assert deferred.status_code == 200, deferred.text
+    assert deferred.json()["state"] == "deferred"
+    ignored = api.post(
+        f"/api/review-schedules/{schedule['id']}/ignore",
+        json={"expectedRevision": deferred.json()["revision"]},
+    )
+    assert ignored.status_code == 200
+    assert ignored.json()["state"] == "ignored"
+
+    invalid = api.post(
+        "/api/review-sessions",
+        json={"scopeKind": "concept", "scope": {"label": "缺 id"}},
+    )
+    assert invalid.status_code == 422
+    assert invalid.json()["detail"]["code"] == "INVALID_REVIEW_SCOPE"
+
+    missing = api.get("/api/review-sessions/review-session-absent")
+    assert missing.status_code == 404
+    assert missing.json()["detail"]["code"] == "RESOURCE_NOT_FOUND"
+
+
+def test_api_never_offers_a_write_endpoint_for_legacy_tasks(api: TestClient) -> None:
+    listed = api.get("/api/review/legacy-tasks")
+    assert listed.status_code == 200
+    assert listed.json()["readOnly"] is True
+    assert listed.json()["items"] == []
+
+    written = api.post("/api/review/legacy-tasks/review-task-1", json={"status": "validated"})
+    assert written.status_code in (404, 405)
+
+
+# ---------------------------------------------------------------------------
+# W6-04 hints are an observation condition, W6-05 feedback is separate
+# ---------------------------------------------------------------------------
+
+
+def test_hint_survives_a_later_correct_self_report(db_path: Path) -> None:
+    session = _active(db_path)
+    prompt = review_session_service.record_prompt(
+        session["id"], interaction="recall", body="复述要点。", origin="user", db_path=db_path
+    )["prompt"]
+    hint = review_session_service.record_hint(
+        session["id"], body="先想适用条件。", prompt_id=prompt["id"], level=1, db_path=db_path
+    )["hint"]
+    review_session_service.record_response(
+        session["id"],
+        body="答对了。",
+        prompt_id=prompt["id"],
+        self_assessment="understood",
+        hint_used=True,
+        db_path=db_path,
+    )
+
+    suggestion = review_session_service.suggest_next_check(session["id"], db_path=db_path)
+    completed = review_session_service.close_session(
+        session["id"], db_path=db_path, expected_revision=session["revision"]
+    )
+
+    assert suggestion["evidence"]["hintCount"] == 1
+    assert "hint_was_used" in suggestion["reasons"]
+    # A later correct self-report neither deletes nor hides the hint.
+    assert [item["id"] for item in completed["records"]["hints"]] == [hint["id"]]
+    assert completed["records"]["responses"][0]["hintUsed"] is True
+    assert completed["records"]["responses"][0]["selfAssessmentSource"] == "user_report"
+
+
+def test_model_feedback_is_stored_and_returned_apart_from_the_self_assessment(
+    db_path: Path,
+) -> None:
+    session = _active(db_path)
+    prompt = review_session_service.record_prompt(
+        session["id"], interaction="explain", body="解释闭包。", origin="user", db_path=db_path
+    )["prompt"]
+    response = review_session_service.record_response(
+        session["id"],
+        body="闭包是函数加环境。",
+        prompt_id=prompt["id"],
+        self_assessment="partial",
+        db_path=db_path,
+    )["response"]
+
+    model = review_session_service.record_feedback(
+        response["id"],
+        body="捕获的是变量本身，不是值。",
+        verdict="partial",
+        model_ref="test-model",
+        db_path=db_path,
+    )
+    assert model["status"] == "applied"
+    assert model["feedback"]["sourceType"] == "model_inference"
+    assert model["feedback"]["mastery"] is None
+
+    stored = review_session_service.get_session(session["id"], db_path=db_path)
+    saved = stored["records"]["responses"][0]
+    assert saved["body"] == "闭包是函数加环境。"
+    assert saved["selfAssessment"] == "partial"
+    assert saved["selfAssessmentSource"] == "user_report"
+    assert saved["verification"] is None
+    # The model statement is its own row, not folded into the self-assessment.
+    assert [item["id"] for item in saved["feedbacks"]] == [model["feedback"]["id"]]
+    assert saved["feedbacks"][0]["verdict"] == "partial"
+    assert saved["feedbacks"][0]["modelRef"] == "test-model"
+
+
+def test_feedback_is_attributed_idempotent_and_survives_completion(db_path: Path) -> None:
+    session = _active(db_path)
+    response = review_session_service.record_response(
+        session["id"], body="我的回答", db_path=db_path
+    )["response"]
+
+    user_note = review_session_service.record_feedback(
+        response["id"],
+        body="自己补一句：这里还不稳。",
+        source_type="user_report",
+        db_path=db_path,
+    )["feedback"]
+    assert user_note["sourceType"] == "user_report"
+    assert user_note["verdict"] is None
+
+    payload = {
+        "body": "迟到的模型反馈。",
+        "verdict": "unknown",
+        "db_path": db_path,
+        "dedupe_key": "feedback-key-1",
+    }
+    first = review_session_service.record_feedback(response["id"], **payload)
+    replay = review_session_service.record_feedback(response["id"], **payload)
+    assert first["status"] == "applied"
+    assert replay["status"] == "already_applied"
+    assert replay["feedback"]["id"] == first["feedback"]["id"]
+
+    with pytest.raises(ReviewSessionError) as conflict:
+        review_session_service.record_feedback(
+            response["id"], body="不同内容", db_path=db_path, dedupe_key="feedback-key-1"
+        )
+    assert conflict.value.code == "IDEMPOTENCY_CONFLICT"
+
+    review_session_service.close_session(
+        session["id"], db_path=db_path, expected_revision=session["revision"]
+    )
+    late = review_session_service.record_feedback(
+        response["id"], body="活动结束后才返回的反馈。", db_path=db_path
+    )
+    assert late["status"] == "applied"
+    stored = review_session_service.get_session(session["id"], db_path=db_path)
+    assert len(stored["records"]["responses"][0]["feedbacks"]) == 3
+    assert stored["records"]["responses"][0]["verification"] is None
+
+
+def test_invalid_feedback_values_are_refused(db_path: Path) -> None:
+    session = _active(db_path)
+    response = review_session_service.record_response(
+        session["id"], body="我的回答", db_path=db_path
+    )["response"]
+
+    with pytest.raises(ReviewSessionError) as bad_verdict:
+        review_session_service.record_feedback(
+            response["id"], body="反馈", verdict="mastered", db_path=db_path
+        )
+    assert bad_verdict.value.code == "INVALID_FEEDBACK_VERDICT"
+
+    with pytest.raises(ReviewSessionError) as bad_source:
+        review_session_service.record_feedback(
+            response["id"], body="反馈", source_type="app_observed", db_path=db_path
+        )
+    assert bad_source.value.code == "INVALID_FEEDBACK_SOURCE"
+
+    with pytest.raises(ReviewSessionError) as missing:
+        review_session_service.record_feedback(
+            "review-response-absent", body="反馈", db_path=db_path
+        )
+    assert (missing.value.code, missing.value.status) == ("RESOURCE_NOT_FOUND", 404)
+
+    # A mismatched session id must not let feedback cross sessions.
+    other = _active(db_path)
+    with pytest.raises(ReviewSessionError) as wrong_session:
+        review_session_service.record_feedback(
+            response["id"], body="反馈", session_id=other["id"], db_path=db_path
+        )
+    assert (wrong_session.value.code, wrong_session.value.status) == (
+        "RESOURCE_NOT_FOUND",
+        404,
+    )
+
+
+# ---------------------------------------------------------------------------
+# W6-07 manual scheduling
+# ---------------------------------------------------------------------------
+
+
+def test_schedule_can_be_deferred_and_ignored_without_a_mastery_claim(
+    db_path: Path,
+) -> None:
+    session = _active(db_path)
+    schedule = review_session_service.schedule_next_check(
+        session["id"], db_path=db_path
+    )["schedule"]
+    assert schedule["dueAt"] is None
+    assert schedule["reason"].split(",")[0] == "no_explicit_due_date"
+    assert schedule["mastery"] is None
+
+    deferred = review_session_service.defer_check(
+        schedule["id"],
+        db_path=db_path,
+        expected_revision=schedule["revision"],
+        due_at="2026-11-20T09:00:00+00:00",
+    )
+    assert deferred["state"] == "deferred"
+    assert deferred["dueAt"] == "2026-11-20T09:00:00+00:00"
+    assert deferred["reason"] == "user_deferred"
+
+    ignored = review_session_service.ignore_check(
+        schedule["id"], db_path=db_path, expected_revision=deferred["revision"]
+    )
+    assert ignored["state"] == "ignored"
+    assert ignored["reason"] == "user_ignored"
+
+    # Ignoring is reversible; a reviewed check is terminal and says nothing
+    # beyond "a review happened".
+    reopened = review_session_service.update_schedule(
+        schedule["id"],
+        db_path=db_path,
+        state="scheduled",
+        expected_revision=ignored["revision"],
+    )
+    reviewed = review_session_service.update_schedule(
+        schedule["id"],
+        db_path=db_path,
+        state="reviewed",
+        expected_revision=reopened["revision"],
+    )
+    assert reviewed["state"] == "reviewed"
+    with pytest.raises(ReviewSessionError) as terminal:
+        review_session_service.update_schedule(
+            schedule["id"],
+            db_path=db_path,
+            state="scheduled",
+            expected_revision=reviewed["revision"],
+        )
+    assert terminal.value.code == "INVALID_SCHEDULE_TRANSITION"
+    assert "mastery" in reviewed and reviewed["mastery"] is None
+
+
+def test_suggestion_with_an_explicit_date_is_still_manual(db_path: Path) -> None:
+    session = _active(db_path)
+    suggestion = review_session_service.suggest_next_check(
+        session["id"], db_path=db_path, due_at="2026-11-12T09:00:00+00:00"
+    )
+
+    assert suggestion["dueAt"] == "2026-11-12T09:00:00+00:00"
+    assert "explicit_due_at" in suggestion["reasons"]
+    assert "no_explicit_due_date" not in suggestion["reasons"]
+    assert suggestion["mastery"] is None
+    assert "rate" not in json.dumps(suggestion).lower()

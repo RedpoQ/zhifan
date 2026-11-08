@@ -1,0 +1,272 @@
+#!/usr/bin/env python3
+"""A stand-in DSH runtime for adapter tests.
+
+It speaks the same stdio protocol as ``dsh --profile sdk`` (newline-delimited
+JSON-RPC 2.0), accepts the same launch arguments and requires ``DSH_HOME``, so
+the adapter under test runs its real spawn/handshake/notification/kill paths
+without the SDK, a model or a credential.
+
+Behaviour is selected with ``FAKE_DSH_MODE``:
+
+``ok``                 two text deltas, a tool call/result pair, a usage event,
+                       ``turn/end`` completed, then ``session.status`` idle
+``message_only``      no deltas: only ``assistant/message`` (final-text path)
+``missing_credential`` ``turn/end`` with ``error.code = MISSING_CREDENTIAL``
+``auth401``           ``turn/end`` in the llm-pi-ai shape: code ``AUTH`` plus a
+                       ``"401: {…}"`` message and no structured status field
+``unreachable``       ``turn/end`` with a transport failure message and no code
+``model_unknown``     ``initialize`` answers with a JSON-RPC error, the way
+                       llm-pi-ai rejects a model that is not in its catalog
+``hang``              replies to the prompt then never goes idle (cancel test)
+``crash``             exits 1 right after the prompt acknowledgement
+``pollute``           writes a non-JSON line to stdout before answering
+``approval``          sends an ``approval/request`` server request mid-turn and
+                       records the client's answer in ``$FAKE_DSH_LOG``
+"""
+
+from __future__ import annotations
+
+import json
+import os
+import sys
+import time
+
+MODE = os.environ.get("FAKE_DSH_MODE", "ok")
+LOG = os.environ.get("FAKE_DSH_LOG")
+SESSION = "unset"  # adopted from the session/prompt the adapter sends
+
+
+def note(message: str) -> None:
+    if LOG:
+        with open(LOG, "a", encoding="utf-8", newline="\n") as handle:
+            handle.write(message + "\n")
+
+
+def write_frame(payload: dict) -> None:
+    sys.stdout.write(json.dumps(payload, ensure_ascii=False) + "\n")
+    sys.stdout.flush()
+
+
+def result(request_id, payload) -> None:
+    write_frame({"jsonrpc": "2.0", "id": request_id, "result": payload})
+
+
+def error(request_id, code, message) -> None:
+    write_frame(
+        {"jsonrpc": "2.0", "id": request_id, "error": {"code": code, "message": message}}
+    )
+
+
+def notify(method: str, params: dict) -> None:
+    write_frame({"jsonrpc": "2.0", "method": method, "params": params})
+
+
+def event(event_type: str, seq: int, data: dict) -> None:
+    notify(
+        "session.event",
+        {"sessionId": SESSION, "event": {"type": event_type, "seq": seq, "time": 1, "data": data}},
+    )
+
+
+def status(value: str) -> None:
+    notify("session.status", {"sessionId": SESSION, "status": value})
+
+
+def emit_turn(with_deltas: bool = True) -> None:
+    event("agent/inbox/spliced", 1, {"target": SESSION, "start": 0, "inserted": [{"id": "m-1"}]})
+    event("turn/start", 2, {"turn": 1})
+    event("step/start", 3, {"turn": 1, "step": 1})
+    event("system/message", 4, {"turn": 1, "step": 1, "message": {"role": "system", "content": []}})
+    event("user/message", 5, {"role": "user", "content": [{"type": "text", "text": "ping"}]})
+    event("request/header", 6, {"config": {"provider": "deepseek-official", "model": "fake"}})
+    event("request/context", 7, {"provider": "deepseek-official", "model": "fake"})
+    if with_deltas:
+        event(
+            "assistant/attempt",
+            8,
+            {
+                "turn": 1,
+                "step": 1,
+                "stream": [
+                    {"type": "chunk", "chunk": {"type": "text", "text": "二分"}},
+                    {"type": "chunk", "chunk": {"type": "text", "text": "查找"}},
+                ],
+            },
+        )
+    event(
+        "assistant/message",
+        9,
+        {
+            "turn": 1,
+            "message": {"role": "assistant", "content": [{"type": "text", "text": "二分查找"}]},
+        },
+    )
+    if MODE == "ok":
+        event("tool/call", 10, {"callId": "c-1", "name": "document_list", "args": {}})
+        event("tool/result", 11, {"callId": "c-1", "name": "document_list", "content": "{}"})
+        event("llm/usage", 12, {"prompt_tokens": 12, "completion_tokens": 3, "total_tokens": 15})
+    if MODE == "approval":
+        request_id = "srv-approval-1"
+        write_frame(
+            {
+                "jsonrpc": "2.0",
+                "id": request_id,
+                "method": "approval/request",
+                "params": {"sessionId": SESSION, "toolName": "document_list", "reason": "test"},
+            }
+        )
+        answer = json.loads(sys.stdin.readline() or "{}")
+        note("approval_answer=" + json.dumps(answer.get("result"), ensure_ascii=False))
+    if MODE == "auth401":
+        event(
+            "turn/end",
+            13,
+            {
+                "turn": 1,
+                "reason": {
+                    "kind": "error",
+                    "error": {
+                        "code": "AUTH",
+                        "message": (
+                            '401: {"code":null,"message":"the API key is not an '
+                            'enabled magpie gateway key","param":null,'
+                            '"type":"authentication_error"}'
+                        ),
+                    },
+                },
+            },
+        )
+    elif MODE == "unreachable":
+        event(
+            "turn/end",
+            13,
+            {
+                "turn": 1,
+                "reason": {
+                    "kind": "error",
+                    "error": {
+                        "message": "fetch failed: connect ECONNREFUSED 192.168.1.173:3425",
+                    },
+                },
+            },
+        )
+    elif MODE == "missing_credential":
+        event(
+            "turn/end",
+            13,
+            {
+                "turn": 1,
+                "reason": {
+                    "kind": "error",
+                    "error": {"code": "MISSING_CREDENTIAL", "message": "no API key"},
+                },
+            },
+        )
+    else:
+        event("turn/end", 13, {"turn": 1, "reason": {"kind": "completed"}})
+    event("step/end", 14, {"turn": 1, "step": 1})
+
+
+def main(argv: list[str]) -> int:
+    # The adapter speaks UTF-8 over the pipe and decodes with encoding="utf-8".
+    # Python's console streams use the locale encoding instead (cp1252, cp936,
+    # ...) and translate newlines, so pin both streams before any frame is
+    # written: otherwise the non-ASCII payload either raises on encode or
+    # arrives as mojibake on Windows.
+    for stream in (sys.stdin, sys.stdout):
+        stream.reconfigure(encoding="utf-8")
+    sys.stdout.reconfigure(newline="\n")
+    profile = None
+    patches: list[str] = []
+    index = 0
+    while index < len(argv):
+        arg = argv[index]
+        if arg == "--profile" and index + 1 < len(argv):
+            profile = argv[index + 1]
+            index += 2
+            continue
+        if arg == "--patch" and index + 1 < len(argv):
+            patches.append(argv[index + 1])
+            index += 2
+            continue
+        index += 1
+    home = os.environ.get("DSH_HOME", "")
+    note(f"launch profile={profile} patches={len(patches)} home={home}")
+    # One line per patch with the raw path. A list repr escapes Windows
+    # backslashes (and the home path is never repr-ed), so the launch line
+    # cannot be compared against a real path.
+    for patch in patches:
+        note(f"patch={patch}")
+    if not home:
+        sys.stderr.write("fake-dsh: DSH_HOME is required\n")
+        return 2
+    if profile != "sdk":
+        sys.stderr.write(f"fake-dsh: unsupported profile {profile!r}\n")
+        return 2
+    for patch in patches:
+        if not os.path.isfile(patch):
+            sys.stderr.write(f"fake-dsh: missing patch {patch}\n")
+            return 2
+
+    if MODE == "pollute":
+        sys.stdout.write("this line is not a JSON-RPC frame\n")
+        sys.stdout.flush()
+
+    for line in sys.stdin:
+        line = line.strip()
+        if not line:
+            continue
+        try:
+            message = json.loads(line)
+        except json.JSONDecodeError:
+            sys.stderr.write("fake-dsh: bad client frame\n")
+            continue
+        method = message.get("method")
+        request_id = message.get("id")
+        if method == "initialize":
+            if MODE == "model_unknown":
+                error(
+                    request_id,
+                    -32603,
+                    'pi-ai provider "magpie" has no configured model "opencode-go/nope"',
+                )
+                continue
+            result(
+                request_id,
+                {
+                    "serverInfo": {"name": "deepseek-harness-sdk-runtime", "version": "fake"},
+                    "protocolVersion": 1,
+                },
+            )
+            continue
+        if method == "session/prompt":
+            global SESSION
+            params = message.get("params") or {}
+            if isinstance(params.get("sessionId"), str):
+                SESSION = params["sessionId"]
+            if MODE == "crash":
+                result(request_id, {"messageId": "m-1"})
+                sys.stdout.flush()
+                sys.exit(1)
+            result(request_id, {"messageId": "m-1"})
+            status("running")
+            if MODE == "hang":
+                # Stay alive and never report idle: the test must cancel us.
+                while True:
+                    time.sleep(0.2)
+            emit_turn(with_deltas=MODE != "message_only")
+            status("idle")
+            continue
+        if method == "session/wait":
+            note("session_wait")
+            result(request_id, {})
+            continue
+        if method == "shutdown":
+            result(request_id, {})
+            return 0
+        error(request_id, -32601, f"unsupported method {method!r}")
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main(sys.argv[1:]))

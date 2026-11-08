@@ -5,7 +5,10 @@ import sqlite3
 import uuid
 from collections.abc import Iterator
 from contextlib import contextmanager
+from datetime import UTC, datetime
 from pathlib import Path
+
+from . import migrations
 
 
 def get_default_data_dir() -> Path:
@@ -25,7 +28,12 @@ def ensure_storage_dirs(data_dir: Path | None = None) -> Path:
     return storage_root
 
 
-def _infer_data_dir_from_db_path(db_path: Path) -> Path:
+def infer_data_dir_from_db_path(db_path: Path) -> Path:
+    """The data root that owns ``db_path`` (``<root>/index/zhifan.sqlite3``).
+
+    Public because backup/restore has to copy the sibling file resources from the
+    same root; it is a path rule, not a second source of truth for the layout.
+    """
     if db_path.parent.name == "index":
         return db_path.parent.parent
     return db_path.parent
@@ -35,9 +43,18 @@ def _get_schema_path() -> Path:
     return Path(__file__).resolve().with_name("schema.sql")
 
 
+#: How long a connection waits for a competing writer before failing. Passed as
+#: ``sqlite3.connect``'s ``timeout`` argument, in the two factories below and
+#: nowhere else: repositories must not re-issue it (§3.10 of
+#: `docs/architecture/DESKTOP_V1_CONTRACTS.md`). It is deliberately not a PRAGMA:
+#: the read path is guarded by a test that authorises only
+#: SELECT/READ/FUNCTION/TRANSACTION, so a statement there is refused outright.
+BUSY_TIMEOUT_SECONDS = 5.0
+
+
 def get_connection(db_path: Path | None = None) -> sqlite3.Connection:
     target_path = Path(db_path) if db_path is not None else get_default_database_path()
-    connection = sqlite3.connect(target_path)
+    connection = sqlite3.connect(target_path, timeout=BUSY_TIMEOUT_SECONDS)
     connection.row_factory = sqlite3.Row
     connection.execute("PRAGMA foreign_keys = ON;")
     return connection
@@ -47,11 +64,18 @@ def get_readonly_connection(db_path: Path | str | None = None) -> sqlite3.Connec
     """Open read-only: reads must never create or migrate the database.
 
     A missing file is an error (``sqlite3.OperationalError``) instead of an
-    implicitly created empty database. No write PRAGMA is issued here because a
-    ``mode=ro`` connection rejects them.
+    implicitly created empty database. The busy timeout is a property of the
+    connection, so it arrives through the ``timeout`` argument and this function
+    issues no statement at all: a ``mode=ro`` connection must not even try the
+    PRAGMAs a writable connection is allowed, and the read path is checked by an
+    authorizer that denies everything except reads.
     """
     target_path = Path(db_path) if db_path is not None else get_default_database_path()
-    connection = sqlite3.connect(target_path.resolve().as_uri() + "?mode=ro", uri=True)
+    connection = sqlite3.connect(
+        target_path.resolve().as_uri() + "?mode=ro",
+        uri=True,
+        timeout=BUSY_TIMEOUT_SECONDS,
+    )
     connection.row_factory = sqlite3.Row
     return connection
 
@@ -357,17 +381,222 @@ def _migrate_existing_database(connection: sqlite3.Connection) -> None:
         BEGIN SELECT RAISE(ABORT, 'objective-bound question is immutable'); END""")
 
 
+def _now_utc() -> str:
+    return datetime.now(UTC).isoformat(timespec="seconds")
+
+
+def _stamp_baseline_if_unversioned(connection: sqlite3.Connection) -> None:
+    """Record ``0001_baseline`` once, without replaying the historical patches.
+
+    By the time this runs, ``schema.sql`` and ``_migrate_existing_database`` have
+    already brought *any* database - brand new or legacy - to the baseline
+    structure. An empty ledger therefore means "everything up to the baseline is
+    in place", which is exactly what the baseline row records. Historical
+    patches stay where they are and are never replayed from the ledger.
+    """
+    connection.execute("BEGIN IMMEDIATE")
+    try:
+        count = int(connection.execute("SELECT COUNT(*) FROM schema_migrations").fetchone()[0])
+        if count == 0:
+            connection.execute(
+                "INSERT INTO schema_migrations(version, applied_at) VALUES (?, ?)",
+                (migrations.BASELINE_VERSION, _now_utc()),
+            )
+        connection.commit()
+    except BaseException:
+        connection.rollback()
+        raise
+
+
+def _applied_versions(connection: sqlite3.Connection) -> set[str]:
+    rows = connection.execute("SELECT version FROM schema_migrations").fetchall()
+    return {str(row[0]) for row in rows}
+
+
+def _expected_checksums(schema_source: bytes) -> dict[str, str]:
+    """version -> checksum this build expects every ledger row to carry.
+
+    Registered steps own their own module source. The baseline has no module: it
+    is the frozen `schema.sql` plus the historical idempotent patches, so its
+    checksum is the sha256 of the `schema.sql` bytes this start actually ran.
+    Hashing that file means appending DDL to it is a breaking change, which is
+    the point: post-baseline DDL belongs in a migration step.
+    """
+    expected = {migration.version: migration.checksum for migration in migrations.registered()}
+    expected[migrations.BASELINE_VERSION] = migrations.checksum_of(schema_source)
+    return expected
+
+
+def _ensure_ledger_checksum_column(connection: sqlite3.Connection) -> None:
+    """Databases stamped before checksums existed gain the column on first start.
+
+    The check-then-ALTER runs inside ``BEGIN IMMEDIATE`` so two processes opening
+    the same file for the first time serialise here: the loser re-reads the schema
+    after the winner committed instead of failing on a duplicate column.
+    """
+    connection.execute("BEGIN IMMEDIATE")
+    try:
+        _add_column_if_missing(
+            connection,
+            table_name="schema_migrations",
+            column_name="checksum",
+            column_sql="checksum TEXT",
+        )
+        connection.commit()
+    except BaseException:
+        connection.rollback()
+        raise
+
+
+def _backfill_ledger_checksums(
+    connection: sqlite3.Connection, expected: dict[str, str]
+) -> int:
+    """Fill ``checksum`` for rows that predate it. The only automatic write.
+
+    It is not a repair: a row is filled only while it is NULL, with the checksum
+    of the code that is on disk right now, and only when that version is still
+    registered. A version this build does not know is left NULL for
+    `_verify_ledger` to reject. Nothing is ever rewritten after the first fill,
+    so a later start on an up-to-date database performs no write at all.
+
+    Known limit: a row whose checksum was replaced with NULL by hand is
+    indistinguishable from a pre-checksum row and gets backfilled.
+    """
+    connection.execute("BEGIN IMMEDIATE")
+    try:
+        filled = 0
+        rows = connection.execute(
+            "SELECT version FROM schema_migrations WHERE checksum IS NULL ORDER BY version"
+        ).fetchall()
+        for row in rows:
+            version = str(row["version"])
+            current = expected.get(version)
+            if current is None:
+                continue
+            filled += connection.execute(
+                "UPDATE schema_migrations SET checksum = ? WHERE version = ? AND checksum IS NULL",
+                (current, version),
+            ).rowcount
+        connection.commit()
+        return filled
+    except BaseException:
+        connection.rollback()
+        raise
+
+
+def _verify_ledger(connection: sqlite3.Connection, expected: dict[str, str]) -> None:
+    """Refuse to migrate a database that was written by different code (§3.9).
+
+    Nothing is repaired here: a mismatch means the ledger and the code disagree,
+    and guessing which side is wrong is how a database silently loses migrations.
+    """
+    mismatches: list[migrations.LedgerMismatch] = []
+    rows = connection.execute(
+        "SELECT version, checksum FROM schema_migrations ORDER BY version"
+    ).fetchall()
+    for row in rows:
+        version = str(row["version"])
+        recorded = row["checksum"]
+        recorded_text = None if recorded is None else str(recorded)
+        current = expected.get(version)
+        if current is None:
+            mismatches.append(
+                migrations.LedgerMismatch(
+                    version=version,
+                    recorded=recorded_text,
+                    current=None,
+                    detail="applied version is not in this build's registry",
+                )
+            )
+        elif recorded_text is not None and recorded_text != current:
+            mismatches.append(
+                migrations.LedgerMismatch(
+                    version=version,
+                    recorded=recorded_text,
+                    current=current,
+                    detail="source changed after the step was applied",
+                )
+            )
+    if mismatches:
+        raise migrations.LedgerDrift(mismatches)
+
+
+def _run_migration_step(
+    connection: sqlite3.Connection, migration: migrations.Migration
+) -> None:
+    """Apply one step inside its own ``BEGIN IMMEDIATE`` and record it.
+
+    The step must not commit (``executescript`` does) - a step that ends the
+    transaction is treated as a failure rather than silently losing atomicity.
+    ``PRAGMA foreign_key_check`` runs before the ledger row is written, so a
+    step that breaks references is rolled back and never recorded as applied.
+    """
+    connection.execute("BEGIN IMMEDIATE")
+    try:
+        migration.apply(connection)
+        if not connection.in_transaction:
+            raise migrations.MigrationFailed(
+                migration.version, "step ended its transaction; do not commit inside a step"
+            )
+        violations = connection.execute("PRAGMA foreign_key_check").fetchall()
+        if violations:
+            tables = ", ".join(sorted({str(row[0]) for row in violations}))
+            raise migrations.MigrationFailed(
+                migration.version, f"foreign_key_check reported violations in: {tables}"
+            )
+        connection.execute(
+            "INSERT INTO schema_migrations(version, applied_at, checksum) VALUES (?, ?, ?)",
+            (migration.version, _now_utc(), migration.checksum),
+        )
+        connection.commit()
+    except migrations.MigrationFailed:
+        connection.rollback()
+        raise
+    except Exception as exc:  # noqa: BLE001 - re-raised as a migration failure
+        connection.rollback()
+        raise migrations.MigrationFailed(
+            migration.version, f"{type(exc).__name__}: {exc}", cause=exc
+        ) from exc
+
+
+def _apply_schema_migrations(
+    connection: sqlite3.Connection, schema_source: bytes | None = None
+) -> None:
+    """Stamp the baseline, check the ledger, then apply every missing step.
+
+    Order matters: the ledger is verified *before* any step runs, so a database
+    that was written by different code is refused instead of migrated halfway.
+    """
+    if connection.in_transaction:
+        raise RuntimeError("schema migrations require a connection without a pending transaction")
+    if schema_source is None:
+        schema_source = _get_schema_path().read_bytes()
+    expected = _expected_checksums(schema_source)
+    _ensure_ledger_checksum_column(connection)
+    _stamp_baseline_if_unversioned(connection)
+    _backfill_ledger_checksums(connection, expected)
+    _verify_ledger(connection, expected)
+    applied = _applied_versions(connection)
+    for migration in migrations.registered():
+        if migration.version in applied:
+            continue
+        _run_migration_step(connection, migration)
+
+
 def init_database(db_path: Path | None = None) -> Path:
     target_path = Path(db_path) if db_path is not None else get_default_database_path()
-    ensure_storage_dirs(_infer_data_dir_from_db_path(target_path))
+    ensure_storage_dirs(infer_data_dir_from_db_path(target_path))
     target_path.parent.mkdir(parents=True, exist_ok=True)
 
-    schema_sql = _get_schema_path().read_text(encoding="utf-8")
+    schema_source = _get_schema_path().read_bytes()
     connection = get_connection(target_path)
     try:
-        connection.executescript(schema_sql)
+        connection.executescript(schema_source.decode("utf-8"))
+        # 0001_baseline: the historical idempotent patches stay exactly as they
+        # are; the ledger is stamped after them and never replays them.
         _migrate_existing_database(connection)
         connection.commit()
+        _apply_schema_migrations(connection, schema_source)
     finally:
         connection.close()
 

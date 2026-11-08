@@ -435,7 +435,7 @@ def test_existing_config_load_and_same_target_save_preserve_key() -> None:
     desktop_config_service.CONFIG_DIR.mkdir()
     desktop_config_service.CONFIG_FILE.write_text(json.dumps({
         "llm": {"api_key": SECRET, "base_url": "https://a.example/v1/", "model": "deepseek-chat"},
-    }))
+    }), encoding="utf-8", newline="\n")
     loaded = desktop_config_service.load_config()
     assert loaded.llm.provider == "deepseek"
     assert loaded.llm.api_key == SECRET
@@ -670,7 +670,7 @@ def test_legacy_plaintext_config_is_migrated_idempotently() -> None:
             "model": "deepseek-chat",
         }
     }
-    desktop_config_service.CONFIG_FILE.write_text(json.dumps(legacy), encoding="utf-8")
+    desktop_config_service.CONFIG_FILE.write_text(json.dumps(legacy), encoding="utf-8", newline="\n")
 
     # Since R1-010 the read path never writes; migration is an explicit entry.
     desktop_config_service.migrate_legacy_credentials()
@@ -697,7 +697,7 @@ def test_migration_failure_preserves_legacy_plaintext(monkeypatch, caplog) -> No
             }
         }
     )
-    desktop_config_service.CONFIG_FILE.write_text(legacy_text, encoding="utf-8")
+    desktop_config_service.CONFIG_FILE.write_text(legacy_text, encoding="utf-8", newline="\n")
 
     def fail(*args, **kwargs):
         raise desktop_config_service.secret_store.SecretStoreError("store unavailable")
@@ -729,7 +729,7 @@ def test_interrupted_migration_recovers_and_rewrites_config() -> None:
                 }
             }
         ),
-        encoding="utf-8",
+        encoding="utf-8", newline="\n",
     )
 
     # Since R1-010 the read path never writes; migration is an explicit entry.
@@ -759,7 +759,7 @@ def test_plaintext_config_replaces_differing_stored_secret() -> None:
                 }
             }
         ),
-        encoding="utf-8",
+        encoding="utf-8", newline="\n",
     )
 
     # Since R1-010 the read path never writes; migration is an explicit entry.
@@ -779,11 +779,11 @@ def test_plaintext_config_replaces_differing_stored_secret() -> None:
 def test_corrupt_secret_is_unconfigured_and_log_has_no_credential(caplog) -> None:
     desktop_config_service.CONFIG_DIR.mkdir()
     desktop_config_service.CONFIG_FILE.write_text(
-        json.dumps({"llm": {"base_url": "https://a.example/v1"}}), encoding="utf-8"
+        json.dumps({"llm": {"base_url": "https://a.example/v1"}}), encoding="utf-8", newline="\n"
     )
     desktop_config_service._secret_file_path().write_text(
         '{"schemaVersion": 1, "backend": "unknown", "secret": "broken-value"}',
-        encoding="utf-8",
+        encoding="utf-8", newline="\n",
     )
 
     with caplog.at_level("WARNING"):
@@ -852,7 +852,7 @@ def test_credential_bound_to_another_target_is_not_used() -> None:
                 }
             }
         ),
-        encoding="utf-8",
+        encoding="utf-8", newline="\n",
     )
     desktop_config_service.secret_store.save_secret(
         desktop_config_service._secret_file_path(),
@@ -870,7 +870,7 @@ def test_unreadable_credential_is_not_deleted_by_ordinary_save() -> None:
     desktop_config_service.CONFIG_DIR.mkdir()
     desktop_config_service.CONFIG_FILE.write_text(
         json.dumps({"llm": {"provider": "deepseek", "base_url": "https://a.example/v1"}}),
-        encoding="utf-8",
+        encoding="utf-8", newline="\n",
     )
     secret_path = desktop_config_service._secret_file_path()
     secret_path.write_bytes(b"\xff\xfe-not-utf8")
@@ -886,7 +886,7 @@ def test_explicit_clear_removes_unreadable_credential() -> None:
     desktop_config_service.CONFIG_DIR.mkdir()
     desktop_config_service.CONFIG_FILE.write_text(
         json.dumps({"llm": {"provider": "deepseek", "base_url": "https://a.example/v1"}}),
-        encoding="utf-8",
+        encoding="utf-8", newline="\n",
     )
     secret_path = desktop_config_service._secret_file_path()
     secret_path.write_bytes(b"\xff\xfe-not-utf8")
@@ -901,7 +901,7 @@ def test_non_utf8_secret_does_not_break_config_load(caplog) -> None:
     desktop_config_service.CONFIG_DIR.mkdir()
     desktop_config_service.CONFIG_FILE.write_text(
         json.dumps({"llm": {"provider": "deepseek", "base_url": "https://a.example/v1"}}),
-        encoding="utf-8",
+        encoding="utf-8", newline="\n",
     )
     desktop_config_service._secret_file_path().write_bytes(b"\xff\xfe-not-utf8")
 
@@ -918,7 +918,7 @@ def test_windows_upgrades_plaintext_file_backend_to_dpapi(monkeypatch: pytest.Mo
     desktop_config_service.CONFIG_DIR.mkdir()
     desktop_config_service.CONFIG_FILE.write_text(
         json.dumps({"llm": {"provider": "deepseek", "base_url": "https://a.example/v1"}}),
-        encoding="utf-8",
+        encoding="utf-8", newline="\n",
     )
     secret_path = desktop_config_service._secret_file_path()
     with monkeypatch.context() as scoped:
@@ -982,7 +982,7 @@ def test_plaintext_migration_upgrades_matching_file_backend(
                 }
             }
         ),
-        encoding="utf-8",
+        encoding="utf-8", newline="\n",
     )
     secret_path = desktop_config_service._secret_file_path()
     with monkeypatch.context() as scoped:
@@ -1008,7 +1008,7 @@ def test_failed_replacement_keeps_unreadable_credential_file(
     desktop_config_service.CONFIG_DIR.mkdir()
     desktop_config_service.CONFIG_FILE.write_text(
         json.dumps({"llm": {"provider": "deepseek", "base_url": "https://a.example/v1"}}),
-        encoding="utf-8",
+        encoding="utf-8", newline="\n",
     )
     secret_path = desktop_config_service._secret_file_path()
     unreadable = b"\xff\xfe-still-recoverable"

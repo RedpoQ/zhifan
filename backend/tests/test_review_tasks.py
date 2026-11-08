@@ -62,7 +62,11 @@ def _seed_chain(db_path: Path, *, suffix: str = "1") -> tuple[str, str]:
     attempt_id = f"attempt-{suffix}"
     weakness_id = f"weakness-{suffix}"
 
-    with database.get_connection(db_path) as conn:
+    # closing() is load-bearing: `with conn:` only commits, and an unclosed
+    # connection keeps the database file handle open until the cyclic GC runs
+    # (Connection <-> statement cache). POSIX tolerates deleting an open file,
+    # Windows raises PermissionError, so the helper must not leak the handle.
+    with closing(database.get_connection(db_path)) as conn:
         insert_document(
             conn,
             id=document_id,
