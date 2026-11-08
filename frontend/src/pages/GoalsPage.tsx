@@ -14,6 +14,7 @@ import {
   TASK_STATUS_LABELS,
   acceptPlan,
   changeGoalLifecycle,
+  confirmGoalCompletion,
   createGoal,
   createGoalCapability,
   createGoalPhase,
@@ -97,6 +98,15 @@ export function GoalsPage() {
   // 只覆盖 create 这一个写请求：飞行中锁住新建表单本体（含输入框），
   // 但不复用全局 busy——页面上其它分区的动作不应该连带锁住这张表单。
   const [creating, setCreating] = useState(false)
+  // 重新确认：请求与状态所有权都在页面，卡片只负责展示与转交点击。
+  const [reconfirmState, setReconfirmState] = useState<{
+    goalId: string
+    pending: boolean
+    error: string | null
+  } | null>(null)
+  const [reconfirmSuccess, setReconfirmSuccess] = useState('')
+  // 单飞锁用 ref：按钮被点得比一次渲染还快时，state 仍是旧的。
+  const reconfirmInFlight = useRef(false)
 
   // 新建表单的一次「提交意图」= 一组未被修改的输入，配一个 request id。
   // id 只活在这个组件里：不进 store、不进 URL、不持久化。后端按 `goalId` 幂等，
@@ -276,7 +286,87 @@ export function GoalsPage() {
 
   function selectGoal(goalId: string) {
     setError('')
+    setReconfirmSuccess('')
     navigate(goalDetailPath(goalId))
+  }
+
+  /**
+   * 重新确认完成条件（`POST .../completion-confirmation`）。
+   *
+   * 先读 Detail 拿 `intent.versionNo`——列表投影不带可写版本号，版本号不能猜；
+   * 然后只把它作为 `expectedIntentVersionNo` 发出去。成功以响应里的 `goal` 为准，
+   * 失败（409 / 404 / 422 / 网络）一律不得显示成已确认。
+   */
+  async function reconfirmCompletion(goalId: string) {
+    // 单飞：飞行中再点（同一张或别的卡片）不会发出第二个请求。
+    if (reconfirmInFlight.current) return
+    reconfirmInFlight.current = true
+    setReconfirmSuccess('')
+    setReconfirmState({ goalId, pending: true, error: null })
+    try {
+      const fresh = await getGoal(goalId)
+      const versionNo = fresh.intent?.versionNo
+      if (versionNo === undefined) {
+        setReconfirmState({
+          goalId,
+          pending: false,
+          error: '该目标没有完成条件版本，无法确认完成条件。',
+        })
+        return
+      }
+      const written = await confirmGoalCompletion(goalId, {
+        expectedIntentVersionNo: versionNo,
+      })
+      // 只拿响应里的 goal 说话：它已经是写入后的事务内详情。
+      setGoals((current) =>
+        current.map((goal) =>
+          goal.id === goalId
+            ? {
+                ...goal,
+                lifecycleStatus: written.goal.lifecycleStatus,
+                intentVersionNo: written.goal.intent?.versionNo ?? goal.intentVersionNo,
+                completionConfirmation: written.goal.completionConfirmation,
+              }
+            : goal,
+        ),
+      )
+      setLoadedGoal((current) =>
+        current && current.goalId === goalId ? { ...current, detail: written.goal } : current,
+      )
+      setReconfirmState(null)
+      setReconfirmSuccess(
+        written.status === 'already_confirmed'
+          ? '完成条件此前已确认，无需重复确认。'
+          : '完成条件已重新确认。',
+      )
+    } catch (reason) {
+      // 409 = 读到的版本已经被更新的条件取代：如实说“已被更新”，并真的重读一遍。
+      if (
+        reason instanceof GoalApiError &&
+        (reason.status === 409 || reason.code === 'REVISION_CONFLICT')
+      ) {
+        const conflictError = '完成条件已被更新，请刷新后重试。'
+        // 保持 pending 直到重读结束：刷新期间按钮看起来可点、点了却被单飞锁静默
+        // 忽略，是最糟的一种「假可用」。错误文案先在重读期间就显示出来。
+        setReconfirmState({ goalId, pending: true, error: conflictError })
+        await refreshAfterReconfirmConflict()
+        setReconfirmState({ goalId, pending: false, error: conflictError })
+        return
+      }
+      setReconfirmState({ goalId, pending: false, error: reconfirmErrorMessage(reason) })
+    } finally {
+      reconfirmInFlight.current = false
+    }
+  }
+
+  /** 409 之后的数据刷新：刷新失败也不能把 409 说成成功或抹掉它的文案。 */
+  async function refreshAfterReconfirmConflict() {
+    try {
+      await loadGoals()
+    } catch {
+      setListStatus('error')
+    }
+    reloadDetail()
   }
 
   async function changeLifecycle(status: LifecycleStatus) {
@@ -371,6 +461,11 @@ export function GoalsPage() {
       </header>
 
       {error ? <p role="alert" className="text-[var(--destructive)]">{error}</p> : null}
+      {reconfirmSuccess ? (
+        <p role="status" className="text-sm text-[var(--primary)]">
+          {reconfirmSuccess}
+        </p>
+      ) : null}
 
       <section aria-labelledby="create-goal-heading" className="space-y-3 rounded-xl border p-4">
         <h2 id="create-goal-heading" className="text-lg font-semibold">新建目标</h2>
@@ -475,6 +570,11 @@ export function GoalsPage() {
               busy={busy}
               todayLocalDate={clock.todayLocalDate}
               onSelect={selectGoal}
+              onReconfirm={(goalId) => void reconfirmCompletion(goalId)}
+              reconfirmPending={reconfirmState?.goalId === goal.id && reconfirmState.pending}
+              reconfirmError={
+                reconfirmState?.goalId === goal.id ? reconfirmState.error : null
+              }
               onChangeLifecycle={(goalId, status) => {
                 if (goalId === selectedId) {
                   void changeLifecycle(status)
@@ -758,4 +858,21 @@ export function GoalsPage() {
 
 function messageOf(reason: unknown): string {
   return reason instanceof Error ? reason.message : '操作失败'
+}
+
+/**
+ * 重新确认的失败文案：409 / 404 用页面能解释的句子，422 原样转述后端文案，
+ * 其它（网络、5xx）说失败但不说成功。
+ */
+function reconfirmErrorMessage(reason: unknown): string {
+  if (reason instanceof GoalApiError) {
+    if (reason.status === 404 || reason.code === 'RESOURCE_NOT_FOUND') {
+      return '目标不存在，可能已被删除。'
+    }
+    // 422 的前提（不是 completed / 没有完成条件版本）只有后端说得准。
+    return reason.message
+  }
+  return reason instanceof Error && reason.message
+    ? `重新确认失败：${reason.message}`
+    : '重新确认失败，请稍后重试。'
 }

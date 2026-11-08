@@ -1,5 +1,6 @@
-import { render, screen } from '@testing-library/react'
-import { describe, expect, it } from 'vitest'
+import { render, screen, within } from '@testing-library/react'
+import userEvent from '@testing-library/user-event'
+import { describe, expect, it, vi } from 'vitest'
 
 import type { CompletionConfirmation } from '@/lib/clients/goals'
 import { readClock } from '@/lib/local-date'
@@ -14,9 +15,14 @@ function confirmation(overrides: Partial<CompletionConfirmation> = {}): Completi
 function renderNotice(
   overrides: Partial<CompletionConfirmation> = {},
   timeZone = 'Asia/Taipei',
+  props: Partial<Parameters<typeof CompletionConfirmationNotice>[0]> = {},
 ): HTMLElement {
   const { container } = render(
-    <CompletionConfirmationNotice confirmation={confirmation(overrides)} timeZone={timeZone} />,
+    <CompletionConfirmationNotice
+      confirmation={confirmation(overrides)}
+      timeZone={timeZone}
+      {...props}
+    />,
   )
   const notice = container.querySelector('[data-completion-confirmation]')
   if (!(notice instanceof HTMLElement)) throw new Error('notice not rendered')
@@ -60,13 +66,18 @@ describe('CompletionConfirmationNotice B1: confirmed', () => {
     expect(screen.queryByText(/确认日期 2026-11-07/)).not.toBeInTheDocument()
   })
 
-  it('renders no button and no mastery claim', () => {
-    const notice = renderNotice({
-      status: 'confirmed',
-      intentVersionId: 'intent-1',
-      confirmedAt: CONFIRMED_AT,
-    })
+  it('renders no button and no mastery claim, even when a handler is wired', () => {
+    const notice = renderNotice(
+      {
+        status: 'confirmed',
+        intentVersionId: 'intent-1',
+        confirmedAt: CONFIRMED_AT,
+      },
+      'Asia/Taipei',
+      { onReconfirm: () => {} },
+    )
 
+    // confirmed 不是动作态：即使页面给了动作回调，也不得长出按钮或禁用占位。
     expect(notice.querySelectorAll('button')).toHaveLength(0)
     expect(screen.queryByRole('button')).not.toBeInTheDocument()
     expect(screen.queryByText(/%|已掌握|掌握率/)).not.toBeInTheDocument()
@@ -74,20 +85,53 @@ describe('CompletionConfirmationNotice B1: confirmed', () => {
 })
 
 describe('CompletionConfirmationNotice B2: reconfirm_required', () => {
-  it('says the completion conditions changed and offers no action', () => {
-    const notice = renderNotice({
-      status: 'reconfirm_required',
-      intentVersionId: 'intent-1',
-      confirmedAt: CONFIRMED_AT,
-    })
+  const reconfirm: Partial<CompletionConfirmation> = {
+    status: 'reconfirm_required',
+    intentVersionId: 'intent-1',
+    confirmedAt: CONFIRMED_AT,
+  }
+
+  it('says the conditions changed and that they can be reconfirmed', () => {
+    const notice = renderNotice(reconfirm)
 
     expect(notice).toHaveAttribute('data-completion-confirmation', 'reconfirm_required')
     expect(screen.getByText('完成条件已变更，需重新确认')).toBeInTheDocument()
-    expect(screen.getByText(/重新确认操作尚未开放/)).toBeInTheDocument()
-    // 端点仍是 PENDING_APPROVAL：没有可点的确认/重试。
-    expect(screen.queryByRole('button')).not.toBeInTheDocument()
-    expect(screen.queryByText(/^重新确认$/)).not.toBeInTheDocument()
+    expect(screen.getByText(/可以重新确认/)).toBeInTheDocument()
+    // 端点上线后，“尚未开放”不再成立。
+    expect(screen.queryByText(/尚未开放/)).not.toBeInTheDocument()
+    // 纯展示模式（没有动作回调）：没有按钮，也没有禁用态占位。
+    expect(notice.querySelectorAll('button')).toHaveLength(0)
     // 不泄漏成“已确认”。
+    expect(screen.queryByText('完成条件已确认')).not.toBeInTheDocument()
+  })
+
+  it('offers exactly one reconfirm button and disables it while pending', async () => {
+    const user = userEvent.setup()
+    const onReconfirm = vi.fn()
+    const notice = renderNotice(reconfirm, 'Asia/Taipei', { onReconfirm })
+
+    const button = within(notice).getByRole('button', { name: '重新确认' })
+    expect(button).toBeEnabled()
+    await user.click(button)
+    expect(onReconfirm).toHaveBeenCalledTimes(1)
+
+    const pendingNotice = renderNotice(reconfirm, 'Asia/Taipei', { onReconfirm, pending: true })
+    const pendingButton = within(pendingNotice).getByRole('button', { name: /正在重新确认/ })
+    expect(pendingButton).toBeDisabled()
+    expect(within(pendingNotice).getAllByRole('button')).toHaveLength(1)
+  })
+
+  it('shows the failure reason without ever looking confirmed', () => {
+    const notice = renderNotice(reconfirm, 'Asia/Taipei', {
+      onReconfirm: () => {},
+      error: '完成条件已被更新，请刷新后重试。',
+    })
+
+    expect(within(notice).getByRole('alert')).toHaveTextContent(
+      '完成条件已被更新，请刷新后重试。',
+    )
+    expect(notice).toHaveAttribute('data-completion-confirmation', 'reconfirm_required')
+    expect(notice.querySelector('[data-confirmation-date]')).toBeNull()
     expect(screen.queryByText('完成条件已确认')).not.toBeInTheDocument()
   })
 })
@@ -116,8 +160,9 @@ describe('CompletionConfirmationNotice B3: unknown', () => {
     expect(screen.queryByText(/2026-11-07/)).not.toBeInTheDocument()
   })
 
-  it('renders no button', () => {
-    const notice = renderNotice({ status: 'unknown' })
+  it('renders no button, even when a handler is wired', () => {
+    const notice = renderNotice({ status: 'unknown' }, 'Asia/Taipei', { onReconfirm: () => {} })
+    // unknown 是承诺（不回填、不推断），不是待办：不得有按钮或禁用占位。
     expect(notice.querySelectorAll('button')).toHaveLength(0)
   })
 })

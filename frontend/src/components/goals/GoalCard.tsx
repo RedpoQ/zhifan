@@ -16,6 +16,15 @@ export type GoalCardProps = {
   onSelect?: (goalId: string) => void
   onChangeLifecycle?: (goalId: string, status: LifecycleStatus) => void
   /**
+   * 重新确认完成条件。页面拥有请求与状态；卡片只把它转交给确认区，省略时
+   * 不提供该动作。
+   */
+  onReconfirm?: (goalId: string) => void
+  /** 该卡片的重新确认是否进行中（进行中禁用按钮，不并发）。 */
+  reconfirmPending?: boolean
+  /** 该卡片最近一次重新确认的失败原因。 */
+  reconfirmError?: string | null
+  /**
    * 今天（设备时区的日历日，`YYYY-MM-DD`）。省略时现读时钟；页面传入同一个
    * 值，保证同一屏里所有卡片的“今天”一致。
    */
@@ -34,6 +43,9 @@ export function GoalCard({
   busy = false,
   onSelect,
   onChangeLifecycle,
+  onReconfirm,
+  reconfirmPending = false,
+  reconfirmError = null,
   todayLocalDate,
 }: GoalCardProps) {
   const lifecycle = goal.lifecycleStatus
@@ -89,8 +101,13 @@ export function GoalCard({
           <dd>{goal.planRevisionNo === null ? '尚无计划' : `第 ${goal.planRevisionNo} 版`}</dd>
         </div>
       </dl>
-      {/* 完成确认是读取时算出来的三态；卡片只如实展示，不提供确认动作。 */}
-      <CompletionConfirmationNotice confirmation={goal.completionConfirmation} />
+      {/* 完成确认是读取时算出来的三态；动作（如果有）由页面提供，卡片只转交。 */}
+      <CompletionConfirmationNotice
+        confirmation={goal.completionConfirmation}
+        onReconfirm={onReconfirm ? () => onReconfirm(goal.id) : undefined}
+        pending={reconfirmPending}
+        error={reconfirmError}
+      />
       {onChangeLifecycle && canChange ? (
         <div className="mt-3 flex flex-wrap gap-2">
           {NEXT_STATUSES.filter((status) => status !== lifecycle).map((status) => (
