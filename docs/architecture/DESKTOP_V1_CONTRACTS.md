@@ -567,4 +567,4 @@ body: { "expectedIntentVersionNo": int,      // 必填；缺失 → 422 INVALID_
 "这一版是否已被确认"的身份查询，`latest_*` 只回答"哪一版最新"）；决策与派生投影在
 `app/services/goal_intent_service.py`（`change_lifecycle` 的首次确认与 `confirm_completion` 的显式追加）。
 API 层只做「校验入参 → 调用 Application → 映射错误码」：`app/api/goals.py` 新增
-`POST /api/goals/{goal_id}/completion-confirmation`，其余路由未变。前端按钮另批，未在本批。
+`POST /api/goals/{goal_id}/completion-confirmation`，其余路由未变。前端「重新确认」按钮已随前端批次落地：`components/goals/CompletionConfirmationNotice.tsx` 只在 `reconfirm_required` 渲染动作（`unknown` / `confirmed` 无按钮也无禁用占位），请求与状态由 `pages/GoalsPage.tsx` 拥有——先读 Detail 取 `intent.versionNo`、再以 `expectedIntentVersionNo` 提交，409 保持 pending 并重读。

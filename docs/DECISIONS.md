@@ -576,11 +576,11 @@ Design Freeze 的含义：
 - 幂等：同目标 + 同 intent version 重复请求不新增行，返回既有确认（确认 id / `confirmation_no` / `confirmed_at` 与首次一致）。正常路径靠同一 `BEGIN IMMEDIATE` 内的显式读取命中原有确认行；捕获唯一约束异常仅作兜底，且**只有** `UNIQUE(goal_id, intent_version_id)` 允许翻成 `already_confirmed`，`UNIQUE(goal_id, confirmation_no)`、复合 FK、`CHECK`、主键等失败一律保持失败并回滚（按 500 记录），锁等待超时不得伪装成「已经确认」。
 - `unknown`（含 0013 迁移之前完成、零确认行的历史目标）允许用户**显式首次确认**：写 `confirmation_no = 1`，绑定当前最新 intent version，`confirmed_at` 为**现在**（不冒充旧完成时间）。读取路径与迁移路径仍然永不写入确认行、不回填、不推断。没有任何 intent version 的严格模型目标不允许确认（422，不写行），也不得为让请求成功而新建 intent version。
 - `reconfirm_required` 不阻断 `completed → archived`，维持现状。
-- 实现与验证的完整契约（①–⑪ 的输入 → 操作 → 预期、允许/禁止改动范围）记录在仓外草案 ADR（`~/Projects/zhifan-ux-handoff-20261107/ADR-reconfirm-required.md`，不入库，仅作追溯）；本条目不把该文件写成前置依赖。**本条决定尚未实施代码**，实施需单独派工，并按 `docs/REVIEW_POLICY.md` §6 做一次风险聚焦独立审查。
+- 实现与验证的完整契约（①–⑪ 的输入 → 操作 → 预期、允许/禁止改动范围）记录在仓外草案 ADR（`~/Projects/zhifan-ux-handoff-20261107/ADR-reconfirm-required.md`，不入库，仅作追溯）；本条目不把该文件写成前置依赖。**本条决定已实施**：后端 `8a0646d`（判定顺序、异常白名单、`unknown` 显式首次确认、只读原语）与 `6ff0ddb`（目标不存在时 404 优先于参数校验），前端 `95de8af` / `27b4667`（按钮只在 `reconfirm_required` 出现、409 保持 pending 并重读、同 tick 单飞）。已按 `docs/REVIEW_POLICY.md` §6 做过一次高风险跨模型独立审查：两个 BLOCKER（后端 404 顺序、前端单飞用例空转）均已修复并复核。
 
 原因：
 
-- `reconfirm_required` 现在是终态：`completed` 只能转 `archived`，`completed → completed` 走 `UNCHANGED` 不写确认行，而派生状态按「最新确认版本 == 当前 intent version」计算；改过完成条件的已完成目标因此没有任何路径回到 `confirmed`，界面上只能显示「需重新确认」而无动作可做。
+- 决策前 `reconfirm_required` 是终态：`completed` 只能转 `archived`，`completed → completed` 走 `UNCHANGED` 不写确认行，而派生状态按「最新确认版本 == 当前 intent version」计算；改过完成条件的已完成目标因此没有任何路径回到 `confirmed`，界面上只能显示「需重新确认」而无动作可做。
 - 选新端点而非复用 `change_lifecycle`：只增不改，既有端点承诺与所有既有调用方零影响；「状态转换」与「确认追加」两个决定点各自只有一个入口。
 - `expectedIntentVersionNo` 必填：确认行 append-only、写入后不可撤销，服务端不能替用户选中他没看过的版本。
 - 幂等先判身份：响应丢失属于正常网络事实，重试必须成功，否则用户会以为失败而重复操作。

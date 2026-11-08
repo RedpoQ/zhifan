@@ -129,8 +129,8 @@ export type GoalPlan = PlanRevision & { revisionNo: number; tasks: PlanTask[] }
  * 完成确认的三态（`docs/architecture/DESKTOP_V1_CONTRACTS.md` §10.3）。
  *
  * 由后端在读取时计算，前端只如实展示：`unknown` 是**承诺**（历史或未完成
- * 目标不回填、不推断），不是一个待办；`reconfirm_required` 目前没有对应的
- * HTTP 端点，因此是只能被读取的终态。
+ * 目标不回填、不推断），不是一个待办；`reconfirm_required` 可由用户显式重新确认
+ * （`POST /api/goals/{goal_id}/completion-confirmation`），确认后派生值回到 `confirmed`。
  */
 export type CompletionConfirmationStatus = 'unknown' | 'confirmed' | 'reconfirm_required'
 
