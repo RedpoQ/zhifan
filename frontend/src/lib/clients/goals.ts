@@ -183,6 +183,11 @@ export type CreateGoalInput = {
   deadline?: string | null
   weeklyBudgetMinutes?: number | null
   completionCriteria?: string | null
+  // Optional client-chosen request identifier, forwarded as-is. Replaying the
+  // same id with the same input returns the existing goal instead of creating a
+  // second one; a different input under the same id is an IDEMPOTENCY_CONFLICT
+  // (HTTP 409). Omitted → the server generates the id, as before.
+  goalId?: string | null
 }
 
 export type UpdateIntentInput = {

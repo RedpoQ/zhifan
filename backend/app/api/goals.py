@@ -44,6 +44,12 @@ class CreateGoalRequest(BaseModel):
     deadline: str | None = Field(default=None, max_length=10)
     weeklyBudgetMinutes: int | None = Field(default=None, ge=1)
     completionCriteria: str | None = Field(default=None, max_length=2000)
+    # Optional client-chosen request identifier. The service uses it as the goal
+    # identity: the same id with the same normalized intent is a replay and
+    # returns the existing goal; a different intent is an IDEMPOTENCY_CONFLICT.
+    # Omitted → the server generates the id, exactly as before this field
+    # existed. Nothing about the response shape depends on it.
+    goalId: str | None = Field(default=None, min_length=1, max_length=200)
 
 
 class UpdateIntentRequest(BaseModel):
@@ -193,6 +199,7 @@ def create_goal(body: CreateGoalRequest):
         deadline=body.deadline,
         weekly_budget_minutes=body.weeklyBudgetMinutes,
         completion_criteria=body.completionCriteria,
+        goal_id=body.goalId,
     )
 
 

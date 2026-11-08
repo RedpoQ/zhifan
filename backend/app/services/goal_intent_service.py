@@ -459,6 +459,73 @@ def _revision_with_tasks(conn: sqlite3.Connection, revision: sqlite3.Row) -> dic
 
 
 # ---------------------------------------------------------------------------
+# Create-request identity
+# ---------------------------------------------------------------------------
+
+#: The intent fields a create request fixes, in a fixed order. Order is explicit
+#: (not dict iteration order) and every element is a string, ``int`` or ``None``,
+#: so equal requests always produce an equal tuple — no float comparison, no
+#: ordering ambiguity.
+_CREATE_INTENT_FIELDS: tuple[str, ...] = (
+    "name",
+    "short_name",
+    "description",
+    "goal_kind",
+    "deadline",
+    "weekly_budget_minutes",
+    "completion_criteria",
+)
+
+
+def _create_fingerprint(
+    *,
+    name: str,
+    short_name: str | None,
+    description: str,
+    goal_kind: str,
+    deadline: str | None,
+    weekly_budget_minutes: int | None,
+    completion_criteria: str | None,
+) -> tuple[Any, ...]:
+    """Deterministic fingerprint of a create request's *normalized* intent.
+
+    Every value passed in is already normalized by the same helper that writes
+    the intent row (``_text`` / ``_optional_text`` / ``_description`` /
+    ``_goal_kind`` / ``_optional_date`` / ``_optional_budget``), so a request's
+    fingerprint is directly comparable with the fingerprint of the intent
+    version 1 row it created. Two requests count as "the same intent" only when
+    all seven normalized values are equal, position by position.
+    """
+    return (
+        name,
+        short_name,
+        description,
+        goal_kind,
+        deadline,
+        weekly_budget_minutes,
+        completion_criteria,
+    )
+
+
+def _creating_intent_fingerprint(
+    conn: sqlite3.Connection, goal_id: str
+) -> tuple[Any, ...] | None:
+    """Fingerprint of intent version 1 — the immutable record of the create.
+
+    Later edits append new versions and never rewrite version 1, so a replay of
+    the original create request still matches even after the user has edited the
+    goal. ``None`` means this goal was not created through this path (for
+    example the strict Slice-1A model owns the identity and there is no product
+    intent to compare), which the caller treats as a conflict.
+    """
+    for row in list_intent_versions(conn, goal_id):
+        # ``UNIQUE(goal_id, version_no)`` makes version 1 unique per goal.
+        if row["version_no"] == 1:
+            return tuple(row[field] for field in _CREATE_INTENT_FIELDS)
+    return None
+
+
+# ---------------------------------------------------------------------------
 # Goals: create / update / lifecycle
 # ---------------------------------------------------------------------------
 
@@ -480,6 +547,12 @@ def create_goal(
     No document, Objective, deadline, budget or task is required: a goal can be
     created before any material exists, and the open-learning kind never has to
     invent a deadline (plan §5.1, acceptance A13).
+
+    ``goal_id`` is the caller's *request identifier*: the same identifier with
+    the same normalized intent is a replay and returns the goal that already
+    exists (identical ``id`` and ``createdAt``), while the same identifier with
+    a different intent is an ``IDEMPOTENCY_CONFLICT``. Without a ``goal_id`` a
+    fresh identity is generated, exactly as before.
     """
     title = _text(name, message="目标名称不能为空。")
     kind = _goal_kind(goal_kind)
@@ -487,13 +560,39 @@ def create_goal(
     criteria = _optional_text(completion_criteria)
     due = _optional_date(deadline, message="截止日期必须是本地日历日 YYYY-MM-DD。")
     budget = _optional_budget(weekly_budget_minutes)
-    identifier = _text(goal_id, message="目标标识不能为空。") if goal_id else f"goal_{uuid.uuid4().hex}"
+    described = _description(description)
+    fingerprint = _create_fingerprint(
+        name=title,
+        short_name=alias,
+        description=described,
+        goal_kind=kind,
+        deadline=due,
+        weekly_budget_minutes=budget,
+        completion_criteria=criteria,
+    )
+    identifier = (
+        _text(goal_id, message="目标标识不能为空。")
+        if goal_id
+        else f"goal_{uuid.uuid4().hex}"
+    )
     timestamp = _now()
 
     with connection(Path(db_path)) as conn:
         conn.execute("BEGIN IMMEDIATE")
         if _get_goal_row(conn, identifier) is not None:
-            raise GoalError("IDEMPOTENCY_CONFLICT", "目标标识已存在。", 409)
+            # The identity check and the insert share one ``BEGIN IMMEDIATE``
+            # transaction, so two concurrent retries cannot both insert and a
+            # replay can never write a second row. No write happens on this
+            # branch: it either returns the existing goal or conflicts.
+            if _creating_intent_fingerprint(conn, identifier) != fingerprint:
+                raise GoalError(
+                    "IDEMPOTENCY_CONFLICT",
+                    "同一目标标识已存在，且创建意图不同。",
+                    409,
+                )
+            detail = _goal_detail(conn, identifier)
+            conn.commit()
+            return detail
         insert_goal(conn, id=identifier, created_at=timestamp)
         insert_intent_version(
             conn,
@@ -502,7 +601,7 @@ def create_goal(
             version_no=1,
             name=title,
             short_name=alias,
-            description=_description(description),
+            description=described,
             goal_kind=kind,
             deadline=due,
             weekly_budget_minutes=budget,
