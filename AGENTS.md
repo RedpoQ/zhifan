@@ -20,6 +20,7 @@ Do not expand into generic RAG chat, cloud collaboration, or an agent platform w
 | Learning semantics (Evidence / Interpretation / Verification / Policy) | `docs/LEARNING_MODEL_V1.md` |
 | Requirements and flows | `docs/PRD.md` |
 | Implemented scope and known gaps | `docs/CURRENT_PRODUCT_SCOPE.md` |
+| 前端规范与视觉/交互设计（改前端前必读） | `docs/FRONTEND_SPEC.md`、`docs/DESIGN.md` |
 | Decisions | `docs/DECISIONS.md` |
 | Current phase and authorization | `docs/ACTIVE_DEVELOPMENT_ROADMAP.md` |
 | 任务队列、授权矩阵、停止条件 | `docs/architecture/R1_BACKLOG.yaml`、`docs/architecture/R1_EXECUTION_CHARTER.md` |
@@ -37,8 +38,9 @@ Do not expand into generic RAG chat, cloud collaboration, or an agent platform w
 | 提交/交付前的自检与经验性验证 | `.claude/skills/zhifan-change-verification/SKILL.md` |
 | 高风险改动的独立审查（按需，不是默认） | `.claude/skills/independent-review/SKILL.md` |
 
-这些 Skill 是**仓库内的普通 Markdown**：任何 Agent（Claude Code / Pi / Codex）都直接用上面的路径读取并照做。
-不要假设某个工具会自动加载它们，也不要等它被「适配」成别的格式。
+这些 Skill 是**仓库内的普通 Markdown**，正文只在 `.claude/skills/` 一处维护。
+Pi 会自动发现 `.agents/skills/`（那里只有 name/description 加一句指向正文的指针）；
+Claude Code / Codex 直接读上面 `.claude/skills/` 的路径。不要等它被「适配」成别的格式。
 
 ## Invariants
 
@@ -54,17 +56,7 @@ Do not expand into generic RAG chat, cloud collaboration, or an agent platform w
 
 ## Validate
 
-按 `docs/TEST_GATE.md` 选行，最小机械检查：
-
-```bash
-bash scripts/backend-python.sh -m pytest \
-  tests/test_architecture_gate_imports.py \
-  tests/test_architecture_gate_review_sql.py \
-  tests/test_architecture_gate_sqlite.py \
-  tests/test_architecture_gate_frontend.py
-(cd frontend && npm test && npm run lint && npm run build)
-(cd frontend/src-tauri && cargo test)
-```
+按 `docs/TEST_GATE.md` 选行——**命令只写在那里**，这里不复制（避免两份漂移）。
 
 只用 `backend/.venv`（版本见 `backend/.python-version`）；不装、不升级依赖，环境不可用就报 `BLOCKED`。
 固定验收端口 8010/5173/3199 一次只跑一个；不要占用 18xxx 手动验收环境。
