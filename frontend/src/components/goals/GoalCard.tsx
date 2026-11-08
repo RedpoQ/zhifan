@@ -7,6 +7,7 @@ import {
   type LifecycleStatus,
 } from '@/lib/clients/goals'
 import { describeLocalDeadline, readClock } from '@/lib/local-date'
+import { CompletionConfirmationNotice } from './CompletionConfirmationNotice'
 
 export type GoalCardProps = {
   goal: GoalSummary
@@ -88,6 +89,8 @@ export function GoalCard({
           <dd>{goal.planRevisionNo === null ? '尚无计划' : `第 ${goal.planRevisionNo} 版`}</dd>
         </div>
       </dl>
+      {/* 完成确认是读取时算出来的三态；卡片只如实展示，不提供确认动作。 */}
+      <CompletionConfirmationNotice confirmation={goal.completionConfirmation} />
       {onChangeLifecycle && canChange ? (
         <div className="mt-3 flex flex-wrap gap-2">
           {NEXT_STATUSES.filter((status) => status !== lifecycle).map((status) => (
