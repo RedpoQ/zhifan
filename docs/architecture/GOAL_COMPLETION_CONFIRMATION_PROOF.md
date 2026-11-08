@@ -154,8 +154,11 @@ append-only 历史表，风险最高，而既有 `completed` 行仍须 NULL —�
 
 ## 6. 本文未覆盖（NOT RUN）
 
-- 未做产品决策：历史 `completed` 目标是否做窄回填（仅"只有一个意图版本且唯一 completed 事件"时可证明正确）、
-  `reconfirm_required` 是否阻断 `archived`、重新确认的 API 形状。三者均标 `PENDING_APPROVAL`。
+- 三项产品决策已于 2026-11-08 定下（见 [`DECISIONS.md`](../DECISIONS.md) 同日条目）：
+  历史 `completed` 目标**不回填、不推断**（`unknown` 只允许用户显式首次确认，`confirmed_at` 记为当时而非旧完成时间）；
+  `reconfirm_required` **不阻断** `completed → archived`；重新确认采用新增 additive 端点
+  `POST /api/goals/{goal_id}/completion-confirmation`，不复用 `change_lifecycle`。
+  本文写作时这三项标为 `PENDING_APPROVAL`，现已消解，正文其余结论不受影响。
 - 未在生产库上统计历史 `completed` 目标的分布；未验证多进程并发首启时 0013 写入的竞争。
 - 数字来自 2026-11-07 的隔离临时库实测（Python 3.12.14 / SQLite 3.53.1）。原始命令输出曾按项目规则留在
 git-ignored 的 `.logs/` 作交付附件，但本文的结论**不依赖**它：上文已逐条内联复述所需数字，
