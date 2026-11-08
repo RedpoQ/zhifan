@@ -79,6 +79,15 @@ def _ledger_ids(db_path: Path) -> list[str]:
         return [row[0] for row in conn.execute("SELECT id FROM backups ORDER BY id")]
 
 
+def _fingerprint_tree(root: Path) -> dict[str, str]:
+    """Every file under ``root`` and its hash — "the data root did not change"."""
+    return {
+        path.relative_to(root).as_posix(): service._sha256_file(path)
+        for path in sorted(root.rglob("*"))
+        if path.is_file()
+    }
+
+
 # ---------------------------------------------------------------------------
 # Migration
 # ---------------------------------------------------------------------------
@@ -729,6 +738,41 @@ def test_an_artifact_without_a_recorded_data_root_is_not_verified(
 
     assert inspected["verified"] is False
     assert {"code": "BACKUP_UNKNOWN_DATA_ROOT"} in inspected["problems"]
+
+
+def test_a_snapshot_with_foreign_key_violations_is_refused_and_changes_nothing(
+    install: tuple[Path, Path],
+) -> None:
+    """A database that disagrees with itself must not replace a working one.
+
+    The FK violation is reported by `inspect` (verified: false) *and* refused by
+    `restore`; the second half is the one that protects the installation. The
+    fingerprint comparison covers both stores, so a restore that swapped only
+    one of them would fail here too.
+    """
+    db_path, data_root = install
+    with sqlite3.connect(db_path) as conn:
+        conn.execute(
+            "INSERT INTO pages(id, document_id, page_number, text, created_at)"
+            " VALUES ('orphan-page', 'missing-doc', 1, 'text', 't')"
+        )
+        conn.commit()
+    (data_root / "documents" / "doc_1" / "source.pdf").write_bytes(b"live-after-backup")
+    summary = create_backup(db_path=db_path)
+    # Move the live installation on, so "untouched" is distinguishable from
+    # "restored from the snapshot".
+    (data_root / "documents" / "doc_1" / "source.pdf").write_bytes(b"live-now")
+    before = _fingerprint_tree(data_root)
+
+    with pytest.raises(BackupError) as raised:
+        restore_backup(summary["snapshotId"], confirm=True, db_path=db_path)
+
+    assert (raised.value.code, raised.value.status) == ("BACKUP_FOREIGN_KEYS", 422)
+    assert raised.value.details["violations"] == 1
+    assert raised.value.details["samples"][0][0] == "pages"
+    assert raised.value.details["sampleLimit"] == 20
+    assert _fingerprint_tree(data_root) == before, "nothing under the data root may change"
+    assert not [path for path in data_root.iterdir() if path.name.startswith(".restore")]
 
 
 # ---------------------------------------------------------------------------

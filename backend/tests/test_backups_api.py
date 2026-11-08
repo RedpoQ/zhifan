@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import errno
 import shutil
+import sqlite3
 from pathlib import Path
 
 import pytest
@@ -147,6 +148,30 @@ def test_an_unverified_snapshot_is_reported_as_unverified(
     assert {"code": "BACKUP_MISSING_SOURCE", "path": "documents/doc_1/source.pdf"} in (
         inspected.json()["problems"]
     )
+
+
+def test_a_snapshot_with_foreign_key_violations_is_refused(
+    client: tuple[TestClient, Path, Path],
+) -> None:
+    """The API refuses the restore and leaves the live files alone."""
+    api, db_path, data_root = client
+    with sqlite3.connect(db_path) as conn:
+        conn.execute(
+            "INSERT INTO pages(id, document_id, page_number, text, created_at)"
+            " VALUES ('orphan-page', 'missing-doc', 1, 'text', 't')"
+        )
+        conn.commit()
+    snapshot_id = api.post("/api/backups").json()["snapshotId"]
+    source = data_root / "documents" / "doc_1" / "source.pdf"
+    source.write_bytes(b"live-now")
+
+    response = api.post(f"/api/backups/{snapshot_id}/restore", json={"confirm": True})
+
+    assert response.status_code == 422, response.text
+    detail = response.json()["detail"]
+    assert detail["code"] == "BACKUP_FOREIGN_KEYS"
+    assert detail["details"]["violations"] == 1
+    assert source.read_bytes() == b"live-now"
 
 
 def test_a_full_disk_is_reported_with_a_code(

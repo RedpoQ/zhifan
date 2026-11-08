@@ -32,10 +32,19 @@ refused entry is named in the manifest (`rejectedLinks`) instead of disappearing
 Honesty rules: `consistent` and `verified` answer different questions.
 `consistent` describes the captured snapshot as a whole (row↔directory set,
 every document's original file present, every referenced path inside a captured
-directory). `documentRowsMatchDirs` is the narrower fact that decides whether a
-restore would spread a mismatch, and it is the only one that refuses a restore.
-`verified` is false whenever any problem was found, so a caller cannot mistake
-"the manifest hashes match" for "this snapshot is usable".
+directory). `verified` is false whenever any problem was found, so a caller
+cannot mistake "the manifest hashes match" for "this snapshot is usable".
+
+What refuses a restore, and what only warns: a restore is refused when the
+snapshot cannot be trusted as a whole — manifest or database hash mismatch,
+`integrity_check` not ok, `documentRowsMatchDirs` false (restoring would spread
+a row/directory mismatch), or a non-empty `PRAGMA foreign_key_check`
+(`BACKUP_FOREIGN_KEYS`: publishing a database that disagrees with itself would
+replace a working installation with a broken one). An incomplete snapshot — a
+document whose original file is missing, or a referenced path that no captured
+directory covers — is reported through `verified: false` and `problems` and can
+still be restored, because refusing it would lock a user out of the only backup
+they have.
 
 Disk failures are domain errors: `ENOSPC`/`EDQUOT` becomes `BACKUP_NO_SPACE`
 (HTTP 507) and any other filesystem `OSError` becomes `BACKUP_IO_ERROR`, so the
@@ -83,6 +92,8 @@ RESTORE_PREVIOUS_PREFIX = ".restore-previous-"
 ROLLBACK_NAME = "ROLLBACK.json"
 #: Filesystem errnos that mean "the destination is out of room", not "a bug".
 SPACE_ERRORS = frozenset({errno.ENOSPC, errno.EDQUOT})
+#: How many foreign-key rows a refusal quotes before truncating.
+FK_SAMPLE_LIMIT = 20
 
 _SNAPSHOT_ID = re.compile(r"^[A-Za-z0-9_-]{1,120}$")
 
@@ -374,6 +385,9 @@ def _database_facts(db_file: Path) -> dict[str, Any]:
     return {
         "integrity": integrity,
         "foreignKeyViolations": len(violations),
+        # A count says "something is wrong"; the samples say what, which is what
+        # a refusal has to show to be actionable. Truncated, never unbounded.
+        "foreignKeyViolationSamples": [list(row) for row in violations[:FK_SAMPLE_LIMIT]],
         "schemaVersions": versions,
     }
 
@@ -710,10 +724,10 @@ def _verify_artifact(artifact: Path) -> dict[str, Any]:
             details=consistency,
         )
 
-    # Everything below is a reason *not* to call this snapshot verified, but not
-    # a reason to refuse the restore: the rows and the directories still agree,
-    # so restoring cannot spread a mismatch — it can only carry a gap forward,
-    # and the caller is told about it.
+    # Everything below is a reason *not* to call this snapshot verified. Some of
+    # them are only reported (a missing original file, an uncovered path: the
+    # snapshot is incomplete but the rows still agree), and one is fatal to a
+    # restore (foreign-key violations, refused in `restore_backup`).
     problems: list[dict[str, Any]] = []
     rejected = {
         str(entry.get("path")) for entry in (manifest.get("rejectedLinks") or [])
@@ -840,6 +854,24 @@ def restore_backup(
         backup_root=backup_root,
     )
     verified = _verify_artifact(artifact)
+
+    # A snapshot whose database fails its own referential integrity is damaged,
+    # not merely incomplete: publishing it would replace a working installation
+    # with an internally broken one. Missing original files are different — they
+    # are reported (`verified: false`) and still restorable, because refusing them
+    # would lock a user out of the only backup they have.
+    violations = verified["databaseFacts"]["foreignKeyViolations"]
+    if violations:
+        raise BackupError(
+            "BACKUP_FOREIGN_KEYS",
+            "备份数据库存在外键引用违规，已拒绝恢复，当前数据未被改动。",
+            422,
+            details={
+                "violations": violations,
+                "samples": verified["databaseFacts"]["foreignKeyViolationSamples"],
+                "sampleLimit": FK_SAMPLE_LIMIT,
+            },
+        )
 
     pending = _pending_restore(data_root)
     if pending:
