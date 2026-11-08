@@ -23,8 +23,8 @@ const isTauri = typeof window !== 'undefined' && '__TAURI__' in window
 /**
  * 路由表。
  *
- * 新 IA：`/`（概览）、`/goals`、`/learning`（中央工作区）、`/notes`、`/review`、
- * `/settings`；资料导入在 `/upload`。
+ * 新 IA：`/`（概览）、`/goals`、`/goals/:goalId`（目标详情深链）、`/learning`
+ * （中央工作区）、`/notes`、`/review`、`/settings`；资料导入在 `/upload`。
  *
  * 旧链接全部保留可达（不 404）：
  * - `/upload` 仍是资料中心；
@@ -40,6 +40,8 @@ export function createAppRoutes(): RouteObject[] {
       children: [
         { index: true, element: <OverviewPage /> },
         { path: 'goals', element: <GoalsPage /> },
+        // 目标详情深链：身份只来自 URL 的 goalId（不是第五个导航项）。
+        { path: 'goals/:goalId', element: <GoalsPage /> },
         { path: 'learning', element: <LearningPage /> },
         { path: 'notes', element: <NotesPage /> },
         { path: 'review', element: <ReviewPage /> },

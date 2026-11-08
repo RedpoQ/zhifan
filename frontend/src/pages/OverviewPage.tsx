@@ -1,4 +1,4 @@
-import { useEffect, useState, type ReactNode } from 'react'
+import { useEffect, useMemo, useState, type ReactNode } from 'react'
 import { Link } from 'react-router-dom'
 
 import { Button } from '@/components/ui/button'
@@ -6,6 +6,7 @@ import { getDocuments } from '@/lib/api'
 import type { DocumentListItem, DocumentListResponse } from '@/lib/api-types'
 import { listGoals, LIFECYCLE_LABELS, type GoalList, type GoalSummary } from '@/lib/clients/goals'
 import { listReviewSessions, type ReviewSession } from '@/lib/clients/review'
+import { describeLocalDeadline, readClock } from '@/lib/local-date'
 import { UPLOAD_PATH, WORKSPACE_PATH } from '@/lib/routes'
 import { useCurrentDocumentId } from '@/lib/use-current-document-id'
 
@@ -95,6 +96,8 @@ function LoadError({ message, onRetry }: { message: string; onRetry: () => void 
 
 export function OverviewPage() {
   const currentDocumentId = useCurrentDocumentId()
+  // 截止信息只经 `lib/local-date` 计算；一次渲染一个“今天”，不轮询时钟。
+  const clock = useMemo(() => readClock(), [])
   const [reloadToken, setReloadToken] = useState(0)
   const [goals, setGoals] = useState<Loaded<GoalList>>({ status: 'loading' })
   const [documents, setDocuments] = useState<Loaded<DocumentListResponse>>({ status: 'loading' })
@@ -196,14 +199,20 @@ export function OverviewPage() {
               <div className="space-y-2">
                 <p>共 {goals.data.total} 个目标。</p>
                 <ul className="space-y-1">
-                  {goals.data.goals.slice(0, 4).map((goal: GoalSummary) => (
-                    <li key={goal.id} className="flex flex-wrap items-center gap-2">
-                      <span className="font-medium text-[var(--ink)]">{goal.shortName ?? goal.name ?? '未命名目标'}</span>
-                      <span className="text-xs">
-                        {goal.lifecycleStatus === 'unspecified' ? '状态未设置' : LIFECYCLE_LABELS[goal.lifecycleStatus]}
-                      </span>
-                    </li>
-                  ))}
+                  {goals.data.goals.slice(0, 4).map((goal: GoalSummary) => {
+                    const deadline = describeLocalDeadline(goal.deadline, clock.todayLocalDate)
+                    return (
+                      <li key={goal.id} className="flex flex-wrap items-center gap-2">
+                        <span className="font-medium text-[var(--ink)]">{goal.shortName ?? goal.name ?? '未命名目标'}</span>
+                        <span className="text-xs">
+                          {goal.lifecycleStatus === 'unspecified' ? '状态未设置' : LIFECYCLE_LABELS[goal.lifecycleStatus]}
+                        </span>
+                        <span className="text-xs" data-deadline-status={deadline.status}>
+                          {goal.deadline ? `截止 ${goal.deadline}（${deadline.label}）` : '截止 未设'}
+                        </span>
+                      </li>
+                    )
+                  })}
                 </ul>
                 <p className="text-xs">目标数量与状态来自目标服务；完成任务不等于达成目标。</p>
               </div>

@@ -11,6 +11,19 @@ vi.mock('@/lib/api', () => ({ getDocuments: vi.fn() }))
 vi.mock('@/lib/clients/goals', () => ({ listGoals: vi.fn(), LIFECYCLE_LABELS: { active: '进行中', paused: '暂停', completed: '已完成', archived: '归档' } }))
 vi.mock('@/lib/clients/review', () => ({ listReviewSessions: vi.fn() }))
 
+// 时钟可注入：截止文案不随真实日期漂移。
+vi.mock('@/lib/local-date', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('@/lib/local-date')>()
+  return {
+    ...actual,
+    readClock: () => ({
+      nowInstant: '2026-11-07T04:00:00.000Z',
+      deviceTimeZone: 'Asia/Taipei',
+      todayLocalDate: '2026-11-07',
+    }),
+  }
+})
+
 const getDocumentsMock = vi.mocked(getDocuments)
 const listGoalsMock = vi.mocked(listGoals)
 const listReviewSessionsMock = vi.mocked(listReviewSessions)
@@ -77,6 +90,8 @@ describe('OverviewPage', () => {
 
     expect(await screen.findByText('共 1 个目标。')).toBeInTheDocument()
     expect(screen.getByText('数据结构')).toBeInTheDocument()
+    // 没有截止日期就是一个明确的 not_set，不说成“还剩 0 天”。
+    expect(screen.getByText('截止 未设')).toHaveAttribute('data-deadline-status', 'not_set')
     expect(await screen.findByText(/共 1 份资料/)).toBeInTheDocument()
     const activity = await screen.findByTestId('overview-activity')
     expect(within(activity).getByRole('link', { name: '第一章' })).toHaveAttribute('href', '/analysis/doc_1')
@@ -84,6 +99,33 @@ describe('OverviewPage', () => {
     expect(within(activity).getByRole('link', { name: '指针与引用' })).toHaveAttribute('href', '/review')
     // 不把“任务完成/复习会话”包装成掌握度。
     expect(screen.queryByText(/已掌握|进度/)).not.toBeInTheDocument()
+  })
+
+  it('shows goal deadlines through the shared local-date entry', async () => {
+    listGoalsMock.mockResolvedValue({
+      goals: [{
+        id: 'goal_1',
+        createdAt: '2026-11-01T00:00:00Z',
+        intentStatus: 'current',
+        name: '通过数据结构考试',
+        shortName: '数据结构',
+        goalKind: 'exam',
+        deadline: '2026-11-30',
+        weeklyBudgetMinutes: null,
+        intentVersionNo: 1,
+        lifecycleStatus: 'active',
+        planRevisionNo: null,
+      }],
+      total: 1,
+    })
+
+    renderOverview()
+
+    // 固定时钟 2026-11-07 → 2026-11-30 是 23 个日历日。
+    expect(await screen.findByText('截止 2026-11-30（还剩 23 天）')).toHaveAttribute(
+      'data-deadline-status',
+      'remaining',
+    )
   })
 
   it('gives executable empty states for goals, documents and activity', async () => {

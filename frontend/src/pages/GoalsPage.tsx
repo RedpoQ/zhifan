@@ -1,4 +1,5 @@
-import { useCallback, useEffect, useState } from 'react'
+import { useCallback, useEffect, useMemo, useState } from 'react'
+import { Link, useNavigate, useParams } from 'react-router-dom'
 
 import { BudgetConflictPanel } from '@/components/goals/BudgetConflictPanel'
 import { ExternalLearningForm } from '@/components/goals/ExternalLearningForm'
@@ -30,22 +31,52 @@ import {
   type LifecycleStatus,
   type TaskStatus,
 } from '@/lib/clients/goals'
+import { describeLocalDeadline, readClock } from '@/lib/local-date'
+import { GOALS_PATH, goalDetailPath } from '@/lib/routes'
 
 /**
  * Minimal goals workspace.
  *
- * It is deliberately not mounted on a route yet (route registration belongs to
- * W0). Three product rules are visible here, not hidden in the layout:
+ * 一个分区、两个路径：`/goals` 是列表，`/goals/:goalId` 是详情深链（不是第五个
+ * 导航项）。**目标身份只来自 URL**：刷新同一个 URL 还是同一个对象；从列表进入
+ * 详情再返回，列表不被重新拉取或兜底重置——列表始终显示全部目标。
+ * 详情读不到就留在页面上报错并给出返回列表入口，绝不静默跳到别的目标。
+ *
+ * Three product rules are visible here, not hidden in the layout:
  * - a goal can be created with only a name and a kind;
  * - the short name is shown next to the full name with equal weight;
  * - finishing a plan task never marks the goal complete — the goal keeps its own
  *   lifecycle, and a goal without sealed versions says so instead of pretending.
  */
 export function GoalsPage() {
+  const { goalId: routeGoalId } = useParams<{ goalId: string }>()
+  const navigate = useNavigate()
+  // 选中的目标 = URL 里的 goalId；不用数组下标、不用名称。
+  const selectedId = routeGoalId ?? null
+  // 一次渲染一个“今天”，同一屏所有卡片共用（时钟不在这里轮询）。
+  const clock = useMemo(() => readClock(), [])
+
   const [goals, setGoals] = useState<GoalSummary[]>([])
-  const [selectedId, setSelectedId] = useState<string | null>(null)
-  const [detail, setDetail] = useState<GoalDetail | null>(null)
-  const [goalProgress, setGoalProgress] = useState<GoalProgress | null>(null)
+  const [listStatus, setListStatus] = useState<'loading' | 'ready' | 'error'>('loading')
+  // 最近看过的目标：返回列表后仍高亮来源卡片，不因“没选中”而满血重置。
+  const [lastViewedId, setLastViewedId] = useState<string | null>(null)
+  // 详情按“属于哪个 goalId”存：换 URL 或没读回来时它自然不成立，不需要在
+  // effect 里同步重置 state。
+  const [loadedGoal, setLoadedGoal] = useState<{
+    goalId: string
+    token: number
+    detail: GoalDetail
+  } | null>(null)
+  const [goalFailure, setGoalFailure] = useState<{
+    goalId: string
+    token: number
+    message: string
+  } | null>(null)
+  const [progressRecord, setProgressRecord] = useState<{
+    goalId: string
+    progress: GoalProgress
+  } | null>(null)
+  const [detailToken, setDetailToken] = useState(0)
   const [error, setError] = useState('')
   const [busy, setBusy] = useState(false)
 
@@ -66,31 +97,64 @@ export function GoalsPage() {
   const loadGoals = useCallback(async () => {
     const result = await listGoals()
     setGoals(result.goals)
+    setListStatus('ready')
     return result.goals
   }, [])
 
-  const openGoal = useCallback(async (goalId: string) => {
-    const loaded = await getGoal(goalId)
-    setSelectedId(goalId)
-    setDetail(loaded)
-    setGoalProgress(await getGoalProgress(goalId))
-    return loaded
-  }, [])
+  /** 详情重新读取（写操作之后）：不碰列表，不动 URL。 */
+  const reloadDetail = useCallback(() => setDetailToken((token) => token + 1), [])
 
+  // 列表只在挂载时读一次：在列表↔详情之间来回走不重拉、不重置滚动/选中。
   useEffect(() => {
     let cancelled = false
     void (async () => {
       try {
         const result = await listGoals()
-        if (!cancelled) setGoals(result.goals)
+        if (cancelled) return
+        setGoals(result.goals)
+        setListStatus('ready')
       } catch (reason) {
-        if (!cancelled) setError(messageOf(reason))
+        if (cancelled) return
+        setListStatus('error')
+        setError(messageOf(reason))
       }
     })()
     return () => {
       cancelled = true
     }
   }, [])
+
+  // 详情完全由 URL 驱动：换 goalId 就重读；没读回来之前不展示旧目标的详情。
+  useEffect(() => {
+    if (!routeGoalId) return
+    let cancelled = false
+    const token = detailToken
+
+    void (async () => {
+      try {
+        const loaded = await getGoal(routeGoalId)
+        if (cancelled) return
+        setLoadedGoal({ goalId: loaded.id, token, detail: loaded })
+        setGoalFailure(null)
+        setLastViewedId(loaded.id)
+        try {
+          const progress = await getGoalProgress(loaded.id)
+          if (!cancelled) setProgressRecord({ goalId: loaded.id, progress })
+        } catch (reason) {
+          // 进度只读投影读不到，不影响详情本体，也不假装没有进度。
+          if (!cancelled) setError(messageOf(reason))
+        }
+      } catch (reason) {
+        if (!cancelled) {
+          setGoalFailure({ goalId: routeGoalId, token, message: messageOf(reason) })
+        }
+      }
+    })()
+
+    return () => {
+      cancelled = true
+    }
+  }, [routeGoalId, detailToken])
 
   async function run(action: () => Promise<void>) {
     setBusy(true)
@@ -125,24 +189,22 @@ export function GoalsPage() {
       })
       resetCreateForm()
       await loadGoals()
-      setSelectedId(created.id)
-      setDetail(created)
-      setGoalProgress(await getGoalProgress(created.id))
+      // 成功后进入该目标的详情深链；身份来自 URL，不靠本地下标。
+      navigate(goalDetailPath(created.id))
     })
   }
 
-  async function selectGoal(goalId: string) {
-    await run(async () => {
-      await openGoal(goalId)
-    })
+  function selectGoal(goalId: string) {
+    setError('')
+    navigate(goalDetailPath(goalId))
   }
 
   async function changeLifecycle(status: LifecycleStatus) {
     if (!selectedId) return
     await run(async () => {
       await changeGoalLifecycle(selectedId, { status })
-      await openGoal(selectedId)
       await loadGoals()
+      reloadDetail()
     })
   }
 
@@ -151,7 +213,7 @@ export function GoalsPage() {
     await run(async () => {
       await createGoalCapability(selectedId, { name: capabilityName.trim() })
       setCapabilityName('')
-      await openGoal(selectedId)
+      reloadDetail()
     })
   }
 
@@ -160,7 +222,7 @@ export function GoalsPage() {
     await run(async () => {
       await createGoalPhase(selectedId, { name: phaseName.trim() })
       setPhaseName('')
-      await openGoal(selectedId)
+      reloadDetail()
     })
   }
 
@@ -175,7 +237,7 @@ export function GoalsPage() {
       await proposePlan(selectedId, { title: planTitle.trim(), tasks })
       setPlanTitle('')
       setPlanTasks('')
-      await openGoal(selectedId)
+      reloadDetail()
     })
   }
 
@@ -183,8 +245,8 @@ export function GoalsPage() {
     if (!selectedId) return
     await run(async () => {
       await acceptPlan(selectedId, revisionId)
-      await openGoal(selectedId)
       await loadGoals()
+      reloadDetail()
     })
   }
 
@@ -192,7 +254,7 @@ export function GoalsPage() {
     if (!selectedId) return
     await run(async () => {
       await updatePlanTask(selectedId, taskId, { status })
-      await openGoal(selectedId)
+      reloadDetail()
     })
   }
 
@@ -204,9 +266,21 @@ export function GoalsPage() {
     })
   }
 
+  // 从 URL 派生详情：URL 里的 goalId 与已加载记录不一致，就没有详情可展示
+  // （绝不把上一个目标的详情当成本目标的）。
+  const detail = selectedId && loadedGoal?.goalId === selectedId ? loadedGoal.detail : null
+  const goalProgress =
+    selectedId && progressRecord?.goalId === selectedId ? progressRecord.progress : null
+  const detailError =
+    selectedId && goalFailure?.goalId === selectedId && goalFailure.token === detailToken
+      ? goalFailure.message
+      : ''
+  const detailLoading = Boolean(selectedId) && !detail && !detailError
+
   const proposals = detail?.planRevisions.filter((revision) => revision.status === 'proposal') ?? []
   const goalStatus = detail?.lifecycleStatus
-
+  // 详情区域展示的截止信息也只经 `lib/local-date` 计算。
+  const selectedDeadline = describeLocalDeadline(detail?.intent?.deadline, clock.todayLocalDate)
   return (
     <main className="mx-auto min-w-0 max-w-5xl space-y-6 p-6 text-[var(--ink)] [overflow-wrap:anywhere]">
       <header className="space-y-1">
@@ -271,16 +345,32 @@ export function GoalsPage() {
       </section>
 
       <section aria-labelledby="goal-list-heading" className="space-y-3">
-        <h2 id="goal-list-heading" className="text-lg font-semibold">全部目标</h2>
-        {goals.length === 0 ? <p>还没有目标。</p> : null}
+        <div className="flex flex-wrap items-baseline justify-between gap-2">
+          <h2 id="goal-list-heading" className="text-lg font-semibold">全部目标</h2>
+          {selectedId ? (
+            <Link
+              to={GOALS_PATH}
+              className="text-sm font-medium text-[var(--primary)] underline-offset-4 hover:underline"
+            >
+              返回目标列表
+            </Link>
+          ) : null}
+        </div>
+        {listStatus === 'error' ? (
+          <p className="text-sm text-[var(--destructive)]">
+            目标列表读取失败；这不代表没有目标。
+          </p>
+        ) : null}
+        {listStatus === 'ready' && goals.length === 0 ? <p>还没有目标。</p> : null}
         <ul className="space-y-3">
           {goals.map((goal) => (
             <GoalCard
               key={goal.id}
               goal={goal}
-              selected={goal.id === selectedId}
+              selected={goal.id === (selectedId ?? lastViewedId)}
               busy={busy}
-              onSelect={(goalId) => void selectGoal(goalId)}
+              todayLocalDate={clock.todayLocalDate}
+              onSelect={selectGoal}
               onChangeLifecycle={(goalId, status) => {
                 if (goalId === selectedId) {
                   void changeLifecycle(status)
@@ -323,10 +413,28 @@ export function GoalsPage() {
         onSaved={() => {
           if (!selectedId) return
           void run(async () => {
-            await openGoal(selectedId)
+            reloadDetail()
           })
         }}
       />
+
+      {selectedId ? (
+        <section aria-label="目标详情读取状态" className="space-y-3">
+          {detailLoading ? <p role="status">正在读取目标…</p> : null}
+          {detailError ? (
+            <div role="alert" className="space-y-2 rounded-xl border p-4">
+              <h2 className="text-lg font-semibold">无法打开这个目标</h2>
+              <p className="text-sm text-[var(--destructive)]">{detailError}</p>
+              <p className="text-sm text-[var(--muted-ink)]">
+                目标 {selectedId} 暂时读不到；这里不会自动跳到另一个目标。
+              </p>
+              <Button asChild variant="secondary">
+                <Link to={GOALS_PATH}>返回目标列表</Link>
+              </Button>
+            </div>
+          ) : null}
+        </section>
+      ) : null}
 
       {detail ? (
         <section aria-labelledby="goal-detail-heading" className="space-y-4 rounded-xl border p-4">
@@ -345,6 +453,14 @@ export function GoalsPage() {
                 ? '状态未知'
                 : LIFECYCLE_LABELS[goalStatus]}
             </span>
+            {detail.intent?.deadline ? (
+              <span
+                className="text-sm text-[var(--muted-ink)]"
+                data-deadline-status={selectedDeadline.status}
+              >
+                截止 {detail.intent.deadline}（{selectedDeadline.label}）
+              </span>
+            ) : null}
           </div>
 
           {detail.strictModel.capabilityModel === 'not_established' ? (
@@ -358,7 +474,11 @@ export function GoalsPage() {
             <ol className="space-y-1 text-sm">
               {detail.intentVersions.map((intent) => (
                 <li key={intent.id}>
-                  v{intent.versionNo} · 截止 {intent.deadline ?? '未设'} · 周预算{' '}
+                  v{intent.versionNo} · 截止{' '}
+                  {intent.deadline
+                    ? `${intent.deadline}（${describeLocalDeadline(intent.deadline, clock.todayLocalDate).label}）`
+                    : '未设'}{' '}
+                  · 周预算{' '}
                   {intent.weeklyBudgetMinutes === null ? '未设' : `${intent.weeklyBudgetMinutes} 分钟`} ·
                   完成标准 {intent.completionCriteria ?? '未设'}
                 </li>

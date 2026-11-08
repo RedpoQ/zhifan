@@ -44,6 +44,16 @@ export const WEAKNESS_DETAIL_ROUTE = '/weakness/detail/'
 
 /** 概览页（F0）。旧首页 `/` 曾直接是资料中心，现在资料中心在 `/upload`。 */
 export const OVERVIEW_PATH = '/'
+/** 目标列表（一级入口「目标」）。 */
+export const GOALS_PATH = '/goals'
+/**
+ * 目标详情深链的注册形状：`/goals/:goalId`。
+ *
+ * 它**不是**第五个一级导航项：身份只来自 URL 里的 `goalId`，而导航高亮与
+ * 标题仍归「目标」——`primaryNavIdForPath('/goals/x')` 走 `to: '/goals'` 的
+ * 前缀匹配，`pageTitleForPath` 也命中 `ROUTE_TITLES` 里的 `/goals`。
+ */
+export const GOAL_DETAIL_PATH = '/goals/:goalId'
 /** 中央工作区：常驻在应用壳里，只有这个路径显示它。 */
 export const WORKSPACE_PATH = '/learning'
 /** 资料中心／资料导入入口（旧链接 `/upload` 继续可用）。 */
@@ -76,7 +86,7 @@ export type PrimaryNavItem = NavItem & { id: PrimaryNavId }
  */
 export const PRIMARY_NAV: readonly PrimaryNavItem[] = [
   { id: 'overview', label: '概览', to: OVERVIEW_PATH, icon: LayoutDashboard },
-  { id: 'goals', label: '目标', to: '/goals', icon: Target },
+  { id: 'goals', label: '目标', to: GOALS_PATH, icon: Target },
   { id: 'review', label: '复习', to: '/review', icon: RotateCcw, legacyPrefixes: ['/weakness'] },
   { id: 'notes', label: '笔记', to: '/notes', icon: NotebookPen },
 ]
@@ -111,6 +121,28 @@ export function primaryNavIdForPath(pathname: string): PrimaryNavId | null {
 /** 当前路径是否渲染中央工作区（只有 `/learning` 精确匹配）。 */
 export function isWorkspacePath(pathname: string): boolean {
   return pathname === WORKSPACE_PATH
+}
+
+/** 目标详情的路径：`/goals/<encoded id>`。列表与详情共用一个分区。 */
+export function goalDetailPath(goalId: string): string {
+  return `${GOALS_PATH}/${encodeURIComponent(goalId)}`
+}
+
+/**
+ * 从路径里读回目标 id；不是 `/goals/:goalId` 形状时返回 `null`。
+ *
+ * 目标身份只来自这里（URL），不来自列表下标或名称。
+ */
+export function goalIdFromPath(pathname: string): string | null {
+  if (!pathname.startsWith(`${GOALS_PATH}/`)) return null
+  const raw = pathname.slice(GOALS_PATH.length + 1)
+  // 只接受单段 id：`/goals/a/b` 不是详情路径。
+  if (!raw || raw.includes('/')) return null
+  try {
+    return decodeURIComponent(raw)
+  } catch {
+    return raw
+  }
 }
 
 /** 概览是 `/`；标题与侧栏激活都以它为准，而不是“路径为空”。 */
