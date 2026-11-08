@@ -4,10 +4,10 @@
 
 | 项 | 内容 |
 | --- | --- |
-| 版本 | Learning Agent PRD v1.2 · 产品范围收敛提案 |
+| 版本 | Learning Agent PRD v1.2 · 目标产品范围 |
 | 更新日期 | 2026-11-08 |
 | 基线 | `main@0414574adc4babdccb296a853a2e7f8dcff22775`；基于 GitHub 静态读取，不代表运行验收 |
-| 状态 | Draft PR #110；合并前不替代当前 main 正式版本 |
+| 状态 | 产品需求合同（功能尚待实现与用户验证）；变更来源 PR #110 |
 | 目的 | 定义用户问题、核心旅程、P0/P1 边界与可验证的产品行为；**不是开发任务清单或技术设计** |
 
 相关唯一来源：[Product Charter](PRODUCT_CHARTER.md) 管长期使命与边界；[Learning Model](LEARNING_MODEL_V1.md) 管 Goal/Objective/Evidence/Claim/Policy 语义；[UX Baseline](UX_BASELINE.md) 管目标交互；[Architecture Contract](ARCHITECTURE_CONTRACT.md) 管实现所有权与事务；[Current Scope](CURRENT_PRODUCT_SCOPE.md) 管已实现/已验证事实；[Roadmap](ACTIVE_DEVELOPMENT_ROADMAP.md) 管优先顺序与授权；[TEST_GATE](TEST_GATE.md) 管工程验收；[DECISIONS](DECISIONS.md) 管历史决策。Issue 负责 Epic、可执行任务和实验；PR 负责实际变更及其证据。
