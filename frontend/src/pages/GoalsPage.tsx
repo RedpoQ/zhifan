@@ -20,6 +20,7 @@ import {
   getBudgetConflicts,
   getGoal,
   getGoalProgress,
+  GoalApiError,
   listGoals,
   proposePlan,
   updatePlanTask,
@@ -50,6 +51,17 @@ import { GOALS_PATH, goalDetailPath } from '@/lib/routes'
  */
 /** 新建表单的默认类型（也是“初始状态”的一部分：取消后要回到它）。 */
 const DEFAULT_GOAL_KIND: GoalKind = 'open_learning'
+
+/**
+ * 409 的语义是“这个 request id 已经绑在别的输入上了”，原样重试必然再失败。
+ * 其余失败（网络、5xx、校验）都是真·瞬态，重试必须复用同一 id。
+ */
+function isIdempotencyConflict(reason: unknown): boolean {
+  return (
+    reason instanceof GoalApiError &&
+    (reason.code === 'IDEMPOTENCY_CONFLICT' || reason.status === 409)
+  )
+}
 
 export function GoalsPage() {
   const { goalId: routeGoalId } = useParams<{ goalId: string }>()
@@ -224,16 +236,23 @@ export function GoalsPage() {
 
   async function submitCreate() {
     await run(async () => {
-      const created = await createGoal({
-        // 同一意图的重试复用同一 id（幂等）；改动过字段的提交已是新意图。
-        goalId: createRequestId.current,
-        name,
-        goalKind,
-        shortName: shortName.trim() ? shortName.trim() : null,
-        deadline: deadline.trim() ? deadline.trim() : null,
-        weeklyBudgetMinutes: weeklyBudget.trim() ? Number(weeklyBudget) : null,
-        completionCriteria: completionCriteria.trim() ? completionCriteria.trim() : null,
-      })
+      let created: GoalDetail
+      try {
+        created = await createGoal({
+          // 同一意图的重试复用同一 id（幂等）；改动过字段的提交已是新意图。
+          goalId: createRequestId.current,
+          name,
+          goalKind,
+          shortName: shortName.trim() ? shortName.trim() : null,
+          deadline: deadline.trim() ? deadline.trim() : null,
+          weeklyBudgetMinutes: weeklyBudget.trim() ? Number(weeklyBudget) : null,
+          completionCriteria: completionCriteria.trim() ? completionCriteria.trim() : null,
+        })
+      } catch (reason) {
+        // 把表单锁死不算“幂等”：id 已被别的输入占用，就当场作废这个意图。
+        if (isIdempotencyConflict(reason)) renewCreateRequestId()
+        throw reason
+      }
       resetCreateForm()
       await loadGoals()
       // 成功后进入该目标的详情深链；身份来自 URL，不靠本地下标。

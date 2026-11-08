@@ -321,6 +321,27 @@ describe('GoalsPage 新建目标表单的意图闭环（T1-GOALFORM-01）', () =
     await waitFor(() => expect(saveButton()).toBeEnabled())
   })
 
+  it('A6b 409 之后意图作废：下次显式提交用新 id，输入保留、不导航', async () => {
+    const user = userEvent.setup()
+    createGoal.mockRejectedValue(
+      new client.GoalApiError('同一标识已存在。', 'IDEMPOTENCY_CONFLICT', 409),
+    )
+    renderGoals()
+
+    await user.type(screen.getByLabelText('名称'), '写一个小工具')
+    await user.click(saveButton())
+    expect(await screen.findByRole('alert')).toHaveTextContent('同一标识已存在。')
+
+    await user.click(saveButton())
+    await waitFor(() => expect(createGoal).toHaveBeenCalledTimes(2))
+
+    const [first, second] = sentRequestIds()
+    // id 已被别的输入占用：原样重试会永远 409，所以这一次必须是新 id。
+    expect(second).not.toBe(first)
+    expect(screen.getByLabelText('名称')).toHaveValue('写一个小工具')
+    expect(screen.getByTestId('location')).toHaveTextContent('/goals')
+  })
+
   it('A7 提交进行中「保存目标」与「取消」都禁用', async () => {
     const user = userEvent.setup()
     // 永远不 settle：停在“写请求飞行中”这一帧。
