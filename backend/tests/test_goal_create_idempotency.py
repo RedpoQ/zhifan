@@ -21,6 +21,7 @@ The decision lives in ``goal_intent_service.create_goal`` *inside* the same
 from __future__ import annotations
 
 import sqlite3
+from concurrent.futures import ThreadPoolExecutor
 from contextlib import closing
 from pathlib import Path
 
@@ -29,6 +30,7 @@ from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
 from app.api.goals import router
+from app.services import goal_intent_service as goals
 from app.storage import database
 
 GOAL_ID = "goal_client_harness_1"
@@ -72,6 +74,14 @@ def api(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> tuple[TestClient, Pa
     api_app = FastAPI()
     api_app.include_router(router, prefix="/api")
     return TestClient(api_app), db_path
+
+
+@pytest.fixture()
+def db_path(tmp_path: Path) -> Path:
+    """A real database for the concurrency cases (they call the service directly)."""
+    path = tmp_path / "index" / "zhifan.sqlite3"
+    database.init_database(path)
+    return path
 
 
 def _request(**overrides: object) -> dict:
@@ -321,3 +331,161 @@ def test_a_replay_after_an_intent_edit_returns_the_same_goal(
         )
         == 2
     )
+
+
+# ---------------------------------------------------------------------------
+# 6. The request id must be readable back (W1): charset is an allow-list
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    "identifier",
+    [
+        "a/b",  # would become a second path segment → GET 404
+        "goal?x=1",  # would be parsed as a query string → GET 404
+        "goal#frag",  # fragment is dropped by the client → GET 404
+        "goal ok",  # whitespace cannot round-trip through a URL path
+        "goal%2F",  # pre-encoded separator
+    ],
+)
+def test_an_identifier_that_cannot_be_read_back_is_rejected(
+    api: tuple[TestClient, Path], identifier: str
+) -> None:
+    """Contract 5 fails for these ids unless they are refused before the write.
+
+    Without the allow-list, ``POST`` returns 200 with ``id="a/b"`` while
+    ``GET /api/goals/a/b`` is a different route — a goal that exists but cannot
+    be read. 422 is the API layer's parameter validation, so nothing is written.
+    """
+    client, db_path = api
+
+    response = client.post("/api/goals", json=_request(goalId=identifier))
+
+    assert response.status_code == 422, response.text
+    assert _count(db_path, "SELECT COUNT(*) FROM goals") == 0
+    assert _count(db_path, "SELECT COUNT(*) FROM goal_intent_versions") == 0
+
+
+def test_a_non_ascii_identifier_round_trips(api: tuple[TestClient, Path]) -> None:
+    """Word characters (ASCII and CJK) plus ``_ . : -`` are legal identifiers."""
+    client, _db_path = api
+    identifier = "目标_1:sub.v-1"
+
+    created = _create(client, _request(goalId=identifier))
+    replay = _create(client, _request(goalId=identifier))
+
+    assert created["id"] == identifier
+    assert replay["id"] == identifier
+    assert replay["createdAt"] == created["createdAt"]
+
+    fetched = client.get(f"/api/goals/{identifier}")
+    assert fetched.status_code == 200
+    assert fetched.json() == created
+
+
+# ---------------------------------------------------------------------------
+# 7. Fingerprint normalization: description padding is not a conflict (W2)
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    ("first", "retry"),
+    [
+        ("练习真题", "  练习真题  "),
+        ("  练习真题  ", "练习真题"),
+        ("练习真题", "\t练习真题\n"),
+    ],
+)
+def test_description_padding_is_a_replay_not_a_conflict(
+    api: tuple[TestClient, Path], first: str, retry: str
+) -> None:
+    """Whitespace padding on ``description`` alone must not become a 409.
+
+    ``description`` is stored verbatim (the goal keeps the words the user first
+    sent), so the *comparison* strips it: the retry is the same intent.
+    """
+    client, db_path = api
+
+    created = _create(client, _request(description=first))
+    replay = _create(client, _request(description=retry))
+
+    assert replay["id"] == created["id"]
+    assert replay["createdAt"] == created["createdAt"]
+    assert replay["intent"]["versionNo"] == 1
+    # The stored value is the first one, untouched by the replay.
+    assert replay["intent"]["description"] == first
+    assert _count(db_path, "SELECT COUNT(*) FROM goals") == 1
+
+
+@pytest.mark.parametrize(
+    ("first", "retry"),
+    [
+        ("练习真题", "练习真题集"),
+        ("练习真题", "练习 真题"),
+    ],
+)
+def test_a_real_description_change_is_still_a_conflict(
+    api: tuple[TestClient, Path], first: str, retry: str
+) -> None:
+    """The strip must not swallow content: any real word difference conflicts."""
+    client, _db_path = api
+    _create(client, _request(description=first))
+
+    conflict = client.post("/api/goals", json=_request(description=retry))
+
+    assert conflict.status_code == 409
+    assert conflict.json()["detail"]["code"] == "IDEMPOTENCY_CONFLICT"
+
+
+# ---------------------------------------------------------------------------
+# 8. Concurrency: the check and the insert share one BEGIN IMMEDIATE (W3)
+# ---------------------------------------------------------------------------
+# Both cases fail if the existence check ever moves out of the write transaction
+# (or ``BEGIN IMMEDIATE`` is downgraded): the losing writer would either raise
+# ``sqlite3.IntegrityError`` or observe a second row.
+
+
+def _concurrent_create(db_path: Path, **intent):
+    try:
+        detail = goals.create_goal(db_path=db_path, **intent)
+    except goals.GoalError as exc:
+        return ("error", exc.code, exc.status)
+    return ("ok", detail["id"], detail["createdAt"])
+
+
+def test_concurrent_creates_with_one_intent_create_exactly_one_goal(
+    db_path: Path,
+) -> None:
+    intent = {"goal_id": "goal_race_1", "name": "两套听力", "goal_kind": "exam"}
+
+    with ThreadPoolExecutor(max_workers=4) as pool:
+        futures = [pool.submit(_concurrent_create, db_path, **intent) for _ in range(4)]
+        results = [future.result() for future in futures]
+
+    assert [result[0] for result in results] == ["ok"] * 4, results
+    assert len({(result[1], result[2]) for result in results}) == 1
+    assert _count(db_path, "SELECT COUNT(*) FROM goals") == 1
+    assert _count(db_path, "SELECT COUNT(*) FROM goal_intent_versions") == 1
+    assert _count(db_path, "SELECT COUNT(*) FROM goal_lifecycle_events") == 1
+
+
+def test_concurrent_creates_with_different_intents_leave_one_goal(
+    db_path: Path,
+) -> None:
+    intents = [
+        {"goal_id": "goal_race_2", "name": "两套听力", "goal_kind": "exam"},
+        {"goal_id": "goal_race_2", "name": "两套阅读", "goal_kind": "exam"},
+    ]
+
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        futures = [
+            pool.submit(_concurrent_create, db_path, **intent) for intent in intents
+        ]
+        results = [future.result() for future in futures]
+
+    outcomes = sorted(result[0] for result in results)
+    assert outcomes == ["error", "ok"], results
+    conflict = next(result for result in results if result[0] == "error")
+    assert (conflict[1], conflict[2]) == ("IDEMPOTENCY_CONFLICT", 409)
+    assert _count(db_path, "SELECT COUNT(*) FROM goals") == 1
+    assert _count(db_path, "SELECT COUNT(*) FROM goal_intent_versions") == 1

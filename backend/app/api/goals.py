@@ -49,7 +49,16 @@ class CreateGoalRequest(BaseModel):
     # returns the existing goal; a different intent is an IDEMPOTENCY_CONFLICT.
     # Omitted → the server generates the id, exactly as before this field
     # existed. Nothing about the response shape depends on it.
-    goalId: str | None = Field(default=None, min_length=1, max_length=200)
+    #
+    # The charset is an allow-list because this id is interpolated into
+    # ``GET /api/goals/{goal_id}``: a ``/`` or ``?`` would create a goal that can
+    # be written but never read back (contract 5). ``\w`` is Unicode-aware, so
+    # word characters — ASCII letters/digits, ``_``, and CJK — are accepted
+    # together with ``.``, ``:`` and ``-``; separators, whitespace and URL
+    # punctuation are rejected with 422 before any write happens.
+    goalId: str | None = Field(
+        default=None, min_length=1, max_length=200, pattern=r"^[\w.:-]+$"
+    )
 
 
 class UpdateIntentRequest(BaseModel):

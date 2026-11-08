@@ -462,20 +462,6 @@ def _revision_with_tasks(conn: sqlite3.Connection, revision: sqlite3.Row) -> dic
 # Create-request identity
 # ---------------------------------------------------------------------------
 
-#: The intent fields a create request fixes, in a fixed order. Order is explicit
-#: (not dict iteration order) and every element is a string, ``int`` or ``None``,
-#: so equal requests always produce an equal tuple — no float comparison, no
-#: ordering ambiguity.
-_CREATE_INTENT_FIELDS: tuple[str, ...] = (
-    "name",
-    "short_name",
-    "description",
-    "goal_kind",
-    "deadline",
-    "weekly_budget_minutes",
-    "completion_criteria",
-)
-
 
 def _create_fingerprint(
     *,
@@ -489,17 +475,27 @@ def _create_fingerprint(
 ) -> tuple[Any, ...]:
     """Deterministic fingerprint of a create request's *normalized* intent.
 
-    Every value passed in is already normalized by the same helper that writes
-    the intent row (``_text`` / ``_optional_text`` / ``_description`` /
-    ``_goal_kind`` / ``_optional_date`` / ``_optional_budget``), so a request's
-    fingerprint is directly comparable with the fingerprint of the intent
-    version 1 row it created. Two requests count as "the same intent" only when
-    all seven normalized values are equal, position by position.
+    Every value passed in is already normalized for comparison by the helpers the
+    write path uses (``_text`` / ``_optional_text`` / ``_goal_kind`` /
+    ``_optional_date`` / ``_optional_budget``), so a request's fingerprint is
+    directly comparable with the fingerprint of the intent version 1 row it
+    created. Two requests count as "the same intent" only when all seven
+    normalized values are equal, position by position.
+
+    ``description`` is the one field the write path stores verbatim
+    (``_description`` only turns ``None`` into ``""``), so it is stripped here to
+    keep the *comparison* whitespace-insensitive: a retry that re-sends the same
+    words with different padding is a replay, not a conflict. The stored value
+    itself is never rewritten — the goal keeps the words the user first sent.
+
+    The tuple order below is written out explicitly (not ``dict`` iteration
+    order) and every element is a ``str``, ``int`` or ``None``: no float
+    comparison, no ordering ambiguity.
     """
     return (
         name,
         short_name,
-        description,
+        description.strip(),
         goal_kind,
         deadline,
         weekly_budget_minutes,
@@ -521,7 +517,15 @@ def _creating_intent_fingerprint(
     for row in list_intent_versions(conn, goal_id):
         # ``UNIQUE(goal_id, version_no)`` makes version 1 unique per goal.
         if row["version_no"] == 1:
-            return tuple(row[field] for field in _CREATE_INTENT_FIELDS)
+            return _create_fingerprint(
+                name=row["name"],
+                short_name=row["short_name"],
+                description=row["description"],
+                goal_kind=row["goal_kind"],
+                deadline=row["deadline"],
+                weekly_budget_minutes=row["weekly_budget_minutes"],
+                completion_criteria=row["completion_criteria"],
+            )
     return None
 
 
@@ -593,6 +597,18 @@ def create_goal(
             detail = _goal_detail(conn, identifier)
             conn.commit()
             return detail
+        # No ``IntegrityError`` handling here on purpose: the existence check
+        # above and this insert share one ``BEGIN IMMEDIATE`` transaction, so the
+        # write lock has already serialized every competing create for this id
+        # and a primary-key collision is unreachable (``goals`` carries only the
+        # ``id`` PK; no other constraint is involved in this INSERT). If a
+        # refactor moves the check out of the transaction or weakens
+        # ``BEGIN IMMEDIATE`` to ``BEGIN``, the failure surfaces as an uncaught
+        # ``IntegrityError``/500 —
+        # ``test_concurrent_creates_with_one_intent_create_exactly_one_goal`` and
+        # ``test_concurrent_creates_with_different_intents_leave_one_goal`` in
+        # ``tests/test_goal_create_idempotency.py`` fail first, so the regression
+        # cannot pass silently.
         insert_goal(conn, id=identifier, created_at=timestamp)
         insert_intent_version(
             conn,
