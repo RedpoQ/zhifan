@@ -111,12 +111,12 @@ describe('goal detail deep link /goals/:goalId (C2-GOALDETAIL-01)', () => {
   })
 
   it('does not become a fifth navigation entry and still highlights 目标', () => {
-    expect(PRIMARY_NAV.map((item) => item.id)).toEqual(['overview', 'goals', 'review', 'notes'])
+    expect(PRIMARY_NAV.map((item) => item.id)).toEqual(['overview', 'notes', 'goals', 'review'])
     expect(PRIMARY_NAV.map((item) => item.to)).toEqual([
       '/',
+      '/notes',
       GOALS_PATH,
       '/review',
-      '/notes',
     ])
     expect(PRIMARY_NAV.map((item) => item.to)).not.toContain(GOAL_DETAIL_PATH)
     expect(SETTINGS_NAV.to).toBe('/settings')

@@ -79,16 +79,18 @@ export type NavItem = {
 export type PrimaryNavItem = NavItem & { id: PrimaryNavId }
 
 /**
- * 四个一级导航，顺序即显示顺序（概览、目标、复习、笔记）。
+ * 四个一级导航，顺序即显示顺序（概览、笔记、目标、复习），与
+ * `docs/UX_BASELINE.md` §「一级导航：四项」一致：先记录（笔记），再计划（目标），
+ * 最后回到复习。
  *
  * `legacyPrefixes` 只写**明确归属**该分区的旧路由（旧复习队列属于“复习”）；
  * 资料、阅读、回忆、兼容工作台等旧路由刻意留空，交给 sticky 规则。
  */
 export const PRIMARY_NAV: readonly PrimaryNavItem[] = [
   { id: 'overview', label: '概览', to: OVERVIEW_PATH, icon: LayoutDashboard },
+  { id: 'notes', label: '笔记', to: '/notes', icon: NotebookPen },
   { id: 'goals', label: '目标', to: GOALS_PATH, icon: Target },
   { id: 'review', label: '复习', to: '/review', icon: RotateCcw, legacyPrefixes: ['/weakness'] },
-  { id: 'notes', label: '笔记', to: '/notes', icon: NotebookPen },
 ]
 
 /** 设置是全局低频入口，固定在侧栏底部，不属于一级导航。 */
