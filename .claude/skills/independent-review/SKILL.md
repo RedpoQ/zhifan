@@ -39,36 +39,14 @@ description: 由主代理完成实现与测试后，派只读 reviewer 子代理
 
 **报告是输入，不是事实。** 逐条自己核验：阻断项要么能复现，要么能指出确定的反例；否则退回让它补证据，或者自己判定不成立。不要因为写着「阻断」就直接照改。
 
-## 关键坑：工作目录决定角色能否加载
+## 派工方式（当前工具链）
 
-`.claude/agents/` 是**项目级**配置，只有会话在该项目目录启动时才会加载。若会话启动在上级目录（例如 `D:\WorkSpace`），探针会报：
+用 `hc run --bg --name review --cwd <repo> pi "<契约>"`（后台，报告以 `<hc from=…>` 回流），
+或 `herdr agent start`（需要边跑边看、侧边栏能见到它时用）。两者都不依赖 Claude Code 的
+`.claude/agents/` 注册表，也不需要查 magpie 的 `served` / `subagent_model`——那套机制已不在用。
+「配置写对 ≠ 实际跑对」这条仍然成立，但核对方式改成：派工后 `hc read` / `herdr agent read` 看它实际做了什么。
 
-```
-Agent type 'reviewer' not found. Available agents: claude, claude-code-guide,
-Explore, general-purpose, Plan, statusline-setup
-```
-
-中途 `cd` 到项目目录**不会**刷新 agent 注册表。检查顺序：
-
-1. 先 `pwd` 确认启动目录就是项目根；
-2. 再派一个「只回复 OK」的探针；
-3. 探针失败就停，不要退回自己单干却宣称审查已完成。
-
-**在第二台机器上同样成立。** 项目级意味着这些文件必须真的**存在于那台机器的检出里**：omarchy 上的副本如果停在 `.claude/` 尚未提交的旧版本，角色一样加载不到。跨机器先确认两件事——检出已 `git pull` 到包含 `.claude/` 的提交，且会话根目录就是仓库根。
-
-## 验证模型路由（不要凭配置宣称生效）
-
-配置写对 ≠ 实际按该模型运行。判定方法：派工后查本地路由记录里那次调用的 `served` 字段。
-
-```bash
-tail -40 ~/.config/magpie/usage.jsonl | grep -oE '"req":"[^"]*"|"served":"[^"]*"'
-```
-
-- `served` 与期望模型一致才算生效；
-- **判据只能用 `served`，不要用 `req`**：子代理请求里的 `req` 记的是档位解析后的模型 id（如 `codex/gpt-6-luna`），不是角色文件里写的别名（`sonnet`），所以 `grep '"req":"sonnet"'` 永远是 0 条。主对话的 `req` 才是别名，两种流量语义不同；
-- 每条子代理记录都带一个纯字符串的 `"subagent":"<id>"`，那是子代理标识，不是改写标记——别拿它判断是否被覆盖；
-- 还要看 routing 里有没有改写对象：出现 `"subagent":{"asked":…,"to":…}` 说明请求被 `subagent_model` 这个全局设置覆盖了——`asked` 是角色文件声明的，`to` 才是实际用的。2026-10-31 就踩过：reviewer 声明 v4-pro，被改写成 v4.1-flash，跑了 24 次全都是 flash；
-- 清空 `subagent_model` 后该对象会消失，子代理按请求原样派发。
+审查者**只读**：不给写权限，不改文件、不提交、不推送。
 
 ## 边界
 
