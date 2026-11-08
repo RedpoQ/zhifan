@@ -140,6 +140,32 @@ export type CompletionConfirmation = {
   status: CompletionConfirmationStatus
 }
 
+/**
+ * 一次**显式追加**的确认行（`POST .../completion-confirmation` 的 `confirmation`）。
+ *
+ * 这是一行记录，不是派生态：`confirmationNo` 是该目标的第几次确认，
+ * `intentVersionId` 是被用户断言为「完成条件」的那一版。
+ */
+export type CompletionConfirmationRecord = {
+  id: string
+  goalId: string
+  confirmationNo: number
+  intentVersionId: string
+  confirmedAt: string
+  createdAt: string
+}
+
+/**
+ * `POST /api/goals/{goalId}/completion-confirmation` 的响应：两种状态都是**成功**，
+ * 区别只在这次请求是否真的写了新行（重放/同一版本重复确认返回 `already_confirmed`）。
+ * `goal` 是写入后的事务内详情，调用方要展示的结果以它为准。
+ */
+export type CompletionConfirmationWrite = {
+  status: 'applied' | 'already_confirmed'
+  confirmation: CompletionConfirmationRecord
+  goal: GoalDetail
+}
+
 export type GoalStrictModel = {
   goalVersionCount: number
   capabilityModel: 'not_established' | 'sealed_versions_present'
@@ -236,6 +262,7 @@ const KNOWN_CODES = new Set([
   'INVALID_GOAL_INPUT',
   'INVALID_GOAL_KIND',
   'INVALID_LIFECYCLE_TRANSITION',
+  'INVALID_COMPLETION_CONFIRMATION',
   'INVALID_PLAN_TASK',
   'INVALID_PLAN_TRANSITION',
   'INVALID_PHASE_STATUS',
@@ -341,6 +368,26 @@ export function changeGoalLifecycle(
     json: input,
     signal,
   })
+}
+
+/**
+ * 显式追加一次完成条件确认（ADR 2026-11-08 方案 A）。
+ *
+ * `expectedIntentVersionNo` 必须来自**刚读到的** `GoalDetail.intent.versionNo`：
+ * 它是「用户确认的是哪一版」的断言，猜一个值等于伪造那次确认。本函数不读版本，
+ * 也不提供默认值。`expectedConfirmationNo` 是可选的「我看到的确认序号」前置校验，
+ * 读取投影里没有这个字段，所以调用方按需显式传入。
+ */
+export function confirmGoalCompletion(
+  goalId: string,
+  input: { expectedIntentVersionNo: number; expectedConfirmationNo?: number },
+  signal?: AbortSignal,
+): Promise<CompletionConfirmationWrite> {
+  return request<CompletionConfirmationWrite>(
+    'POST',
+    `${goalPath(goalId)}/completion-confirmation`,
+    { json: input, signal },
+  )
 }
 
 export function createGoalCapability(

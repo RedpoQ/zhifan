@@ -24,6 +24,7 @@ vi.mock('@/lib/clients/goals', async (importOriginal) => {
     getGoal: vi.fn(),
     createGoal: vi.fn(),
     changeGoalLifecycle: vi.fn(),
+    confirmGoalCompletion: vi.fn(),
     createGoalCapability: vi.fn(),
     createGoalPhase: vi.fn(),
     proposePlan: vi.fn(),

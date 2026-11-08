@@ -119,7 +119,33 @@ describe('GoalCard completion confirmation (B4/B5/B7)', () => {
     expect(screen.getByText('目标已完成')).toBeInTheDocument()
   })
 
-  it('B4b shows the reconfirm-required state without offering the action', () => {
+  it('B4b shows the reconfirm-required state and offers the action when the page wires it', async () => {
+    const user = userEvent.setup()
+    const onReconfirm = vi.fn()
+    renderCard(
+      {
+        lifecycleStatus: 'completed',
+        completionConfirmation: {
+          intentVersionId: 'intent-1',
+          confirmedAt: CONFIRMED_AT,
+          status: 'reconfirm_required',
+        },
+      },
+      { onReconfirm },
+    )
+
+    expect(notice()).toHaveAttribute('data-completion-confirmation', 'reconfirm_required')
+    expect(screen.getByText('完成条件已变更，需重新确认')).toBeInTheDocument()
+    expect(screen.getByText(/可以重新确认/)).toBeInTheDocument()
+    expect(screen.queryByText(/尚未开放/)).not.toBeInTheDocument()
+
+    await user.click(screen.getByRole('button', { name: '重新确认' }))
+    // 卡片不自己发请求：只把 goalId 交回页面。
+    expect(onReconfirm).toHaveBeenCalledWith('goal-1')
+    expect(screen.getByText('写一个小工具')).toBeInTheDocument()
+  })
+
+  it('B4b2 shows the reconfirm-required state without any action when the page provides none', () => {
     renderCard({
       lifecycleStatus: 'completed',
       completionConfirmation: {
@@ -130,11 +156,9 @@ describe('GoalCard completion confirmation (B4/B5/B7)', () => {
     })
 
     expect(notice()).toHaveAttribute('data-completion-confirmation', 'reconfirm_required')
-    expect(screen.getByText('完成条件已变更，需重新确认')).toBeInTheDocument()
-    expect(screen.getByText(/重新确认操作尚未开放/)).toBeInTheDocument()
-    // 卡片里没有任何“确认/重新确认”按钮。
-    expect(screen.queryByRole('button', { name: /确认/ })).not.toBeInTheDocument()
-    expect(screen.getByText('写一个小工具')).toBeInTheDocument()
+    // 没有动作就不画按钮，也不留禁用占位。
+    expect(screen.queryByRole('button', { name: /重新确认/ })).not.toBeInTheDocument()
+    expect(notice().querySelectorAll('button')).toHaveLength(0)
   })
 
   it('B4c shows the unknown state with no date and no confirmation wording', () => {
