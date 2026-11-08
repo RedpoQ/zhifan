@@ -1,4 +1,10 @@
-"""Dispatch rules: five refusal branches, replay semantics, applied writes."""
+"""Dispatch rules: six refusal branches, replay semantics, applied writes.
+
+The sixth refusal branch is the one the dispatcher cannot decide: the handler
+raises after the domain service has been entered. What the dispatcher still
+owns is the bookkeeping around it - no applied row, the grant already spent -
+and that is what a retry meets.
+"""
 
 from __future__ import annotations
 
@@ -11,12 +17,14 @@ from app.services.agent.action_dispatcher import (
     WriteCommand,
     WriteTarget,
 )
+from app.services.agent.agent_store import AgentStoreError
 from app.services.agent.authorization import AuthorizationError
 from app.services.agent.run_service import (
     InvalidTransition,
     RunNotActive,
     RunService,
 )
+from app.services.agent.runtime_adapter import RunState
 from app.services.agent.tools import (
     ToolCatalog,
     ToolContext,
@@ -32,11 +40,19 @@ from tests.agent_support import CounterIds, MutableClock, default_profile
 TOOL = "test.write"
 
 
-def _catalog(calls: list[dict]) -> ToolCatalog:
+FAILURE_MESSAGE = "the domain service failed halfway"
+
+
+def _catalog(calls: list[dict], failure: list[str]) -> ToolCatalog:
     catalog = ToolCatalog()
 
     def handler(context: ToolContext, arguments: dict) -> ToolResult:
         calls.append(dict(arguments))
+        if failure:
+            # The domain service the handler wraps blew up after being entered.
+            # Whether anything was written is the domain's business, not the
+            # dispatcher's, so the exception travels untouched.
+            raise RuntimeError(failure[0])
         return ToolResult(
             payload={"saved": True},
             resource_ids=("note-1",),
@@ -58,13 +74,21 @@ def _catalog(calls: list[dict]) -> ToolCatalog:
 
 
 class Harness:
+    """A running run plus the real dispatcher over an in-memory store.
+
+    ``make_handler_fail()`` turns the registered handler into one that raises
+    after it has been called; ``make_handler_succeed()`` restores it, so a retry
+    can be observed on the same harness.
+    """
+
     def __init__(self, *, revision: int | None = 3, with_reader: bool = True) -> None:
         self.calls: list[dict] = []
+        self.failure: list[str] = []
         self.clock = MutableClock()
         self.store = __import__(
             "app.services.agent.memory_store", fromlist=["MemoryAgentStore"]
         ).MemoryAgentStore()
-        self.catalog = _catalog(self.calls)
+        self.catalog = _catalog(self.calls, self.failure)
         self.runs = RunService(self.store, clock=self.clock, id_factory=CounterIds("run"))
         self.authorizations = __import__(
             "app.services.agent.authorization", fromlist=["AuthorizationService"]
@@ -96,6 +120,13 @@ class Harness:
         )
         self.runs.start_run(record.id, adapter=runtime)
         return record.id
+
+    def make_handler_fail(self, message: str = FAILURE_MESSAGE) -> None:
+        self.failure.clear()
+        self.failure.append(message)
+
+    def make_handler_succeed(self) -> None:
+        self.failure.clear()
 
     def command(self, *, key: str = "key-1", payload: dict | None = None) -> WriteCommand:
         return WriteCommand(
@@ -369,3 +400,131 @@ def test_confirm_is_refused_after_the_run_finishes() -> None:
 
     with pytest.raises(RunNotActive):
         harness.dispatcher.confirm(proposal.id)
+
+
+# ---------------------------------------------------------------------------
+# Step 6: the handler itself fails
+# ---------------------------------------------------------------------------
+#
+# The five branches above are refusals the dispatcher decides itself, before a
+# domain service is entered. A handler that raises is the one path it cannot
+# decide: the domain service has already been called, and whether anything was
+# written is the domain's business.
+#
+# What it does still own is the bookkeeping, and these three tests pin it in the
+# order a retry meets it:
+#
+# * no ``applied`` row is written, but also nothing is rolled back;
+# * the one-shot grant was consumed in step 4, before the call in step 6, so the
+#   same grant cannot be spent again;
+# * once a grant is spent the user has no way to authorise the same command
+#   again - `confirm` only accepts a ``proposed`` row - so the run is stuck
+#   unless the control layer mints a grant, and when it does the write applies
+#   exactly once on the row that is already there.
+
+
+def test_a_failing_handler_records_nothing() -> None:
+    harness = Harness()
+    harness.make_handler_fail()
+    command = _with_grant(harness, harness.command())
+
+    with pytest.raises(RuntimeError, match="failed halfway"):
+        harness.dispatcher.dispatch(
+            run_id=harness.run_id, tool_name=TOOL, command=command
+        )
+
+    assert len(harness.calls) == 1
+    # Nothing claims the write happened, so a retry of the same key is not a
+    # replay of a result that does not exist.
+    assert harness.store.find_action(
+        run_id=harness.run_id, idempotency_key="key-1"
+    ) is None
+    # The run is left exactly as it was: the dispatcher does not write run
+    # state, and the failure is not announced as an event either. Visible
+    # consequence: a failed dispatch is invisible to anything watching the
+    # event stream - only the caller sees the exception.
+    assert harness.runs.get_run(harness.run_id).state == RunState.RUNNING
+    assert list(harness.store.events_for(harness.run_id)) == []
+
+
+def test_a_retry_with_the_spent_grant_is_refused() -> None:
+    harness = Harness()
+    harness.make_handler_fail()
+    command = _with_grant(harness, harness.command())
+
+    with pytest.raises(RuntimeError, match="failed halfway"):
+        harness.dispatcher.dispatch(
+            run_id=harness.run_id, tool_name=TOOL, command=command
+        )
+
+    harness.make_handler_succeed()
+    with pytest.raises(AuthorizationError) as excinfo:
+        harness.dispatcher.dispatch(
+            run_id=harness.run_id, tool_name=TOOL, command=command
+        )
+
+    # Step 4 consumed the grant before step 6 called the handler, so a failure
+    # does not give it back. The handler is not entered a second time.
+    assert excinfo.value.detail["reason"] == "consumed"
+    assert len(harness.calls) == 1
+
+
+def test_a_confirmed_action_that_failed_cannot_be_reconfirmed() -> None:
+    """The recovery path is not ``confirm`` again; there is no user-facing one.
+
+    `confirm` only accepts a ``proposed`` row, and a failed dispatch leaves the
+    row ``confirmed`` without rolling it back. Re-proposing the same command is
+    refused too, because the store keys actions on
+    ``(run_id, idempotency_key)``. So the only way to retry is a grant minted
+    outside the confirmation flow, and that retry reuses the confirmed row and
+    applies the write exactly once.
+
+    This pins existing behaviour, not a fix: if a recovery flow is added, this
+    test must fail and be rewritten deliberately.
+    """
+
+    from dataclasses import replace
+
+    harness = Harness()
+    harness.make_handler_fail()
+    command = harness.command()
+    proposal = harness.dispatcher.propose(
+        run_id=harness.run_id, tool_name=TOOL, command=command
+    )
+    confirmation = harness.dispatcher.confirm(proposal.id)
+    confirmed = replace(command, authorization_ref=str(confirmation["authorizationRef"]))
+
+    with pytest.raises(RuntimeError, match="failed halfway"):
+        harness.dispatcher.dispatch(
+            run_id=harness.run_id, tool_name=TOOL, command=confirmed
+        )
+
+    # Not rolled back, not applied: the row keeps saying "the user agreed".
+    stored = harness.dispatcher.get_action(proposal.id)
+    assert stored.status == "confirmed"
+    assert stored.resource_ids == ()
+    assert stored.revisions == {}
+
+    with pytest.raises(InvalidTransition) as excinfo:
+        harness.dispatcher.confirm(proposal.id)
+    assert excinfo.value.code == "STALE_CONTEXT"
+    assert excinfo.value.detail["reason"] == "not_proposed"
+
+    with pytest.raises(AgentStoreError, match="idempotency key already recorded"):
+        harness.dispatcher.propose(
+            run_id=harness.run_id, tool_name=TOOL, command=command
+        )
+
+    # A grant from the control layer - not from `confirm` - is the only retry
+    # path, and it applies once on the existing row.
+    harness.make_handler_succeed()
+    retry = replace(command, authorization_ref=harness.grant(command))
+    result = harness.dispatcher.dispatch(
+        run_id=harness.run_id, tool_name=TOOL, command=retry
+    )
+
+    assert result.status == "applied"
+    assert result.action_id == proposal.id
+    assert result.revisions == {"note-1": 4}
+    assert len(harness.calls) == 2
+    assert harness.dispatcher.get_action(proposal.id).status == "applied"
