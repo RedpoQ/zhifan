@@ -10,6 +10,16 @@ import { ReadingMapAliasPage } from '@/pages/ReadingMapAliasPage'
 import { ReviewPage } from '@/pages/ReviewPage'
 import { UploadPage } from '@/pages/UploadPage'
 import { createAppRoutes } from '@/routes/index'
+import {
+  GOALS_PATH,
+  GOAL_DETAIL_PATH,
+  PRIMARY_NAV,
+  SETTINGS_NAV,
+  goalDetailPath,
+  goalIdFromPath,
+  pageTitleForPath,
+  primaryNavIdForPath,
+} from '@/lib/routes'
 
 vi.mock('@/lib/version', () => ({
   APP_VERSION: 'v-test',
@@ -75,5 +85,44 @@ describe('legacy links stay reachable (no 404)', () => {
 
   it('keeps the catch-all fallback for genuinely unknown paths', () => {
     expect(lastMatch('/no-such-page').route.path).toBe('*')
+  })
+})
+
+describe('goal detail deep link /goals/:goalId (C2-GOALDETAIL-01)', () => {
+  it('registers the detail path as its own route, not the catch-all', () => {
+    expect(GOAL_DETAIL_PATH).toBe('/goals/:goalId')
+    expect(lastMatch('/goals/goal-1').route.path).toBe('goals/:goalId')
+    expect(elementTypeOf('/goals/goal-1')).toBe(GoalsPage)
+    // 列表自身仍然可达，仍是同一个页面。
+    expect(lastMatch('/goals').route.path).toBe('goals')
+    expect(elementTypeOf('/goals')).toBe(GoalsPage)
+  })
+
+  it('keeps the id in the URL as the only identity source', () => {
+    expect(goalDetailPath('goal-1')).toBe('/goals/goal-1')
+    expect(goalIdFromPath('/goals/goal-1')).toBe('goal-1')
+    // 需要转义的 id 能往返。
+    expect(goalIdFromPath(goalDetailPath('goal/with space'))).toBe('goal/with space')
+    // 不是详情形状的路径不冒充详情。
+    expect(goalIdFromPath('/goals')).toBeNull()
+    expect(goalIdFromPath('/goals/')).toBeNull()
+    expect(goalIdFromPath('/goals/a/b')).toBeNull()
+    expect(goalIdFromPath('/review/goal-1')).toBeNull()
+  })
+
+  it('does not become a fifth navigation entry and still highlights 目标', () => {
+    expect(PRIMARY_NAV.map((item) => item.id)).toEqual(['overview', 'goals', 'review', 'notes'])
+    expect(PRIMARY_NAV.map((item) => item.to)).toEqual([
+      '/',
+      GOALS_PATH,
+      '/review',
+      '/notes',
+    ])
+    expect(PRIMARY_NAV.map((item) => item.to)).not.toContain(GOAL_DETAIL_PATH)
+    expect(SETTINGS_NAV.to).toBe('/settings')
+
+    expect(primaryNavIdForPath('/goals')).toBe('goals')
+    expect(primaryNavIdForPath('/goals/goal-1')).toBe('goals')
+    expect(pageTitleForPath('/goals/goal-1')).toBe('目标')
   })
 })

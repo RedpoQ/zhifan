@@ -1,5 +1,6 @@
 import { render, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
+import { MemoryRouter, Route, Routes, useLocation } from 'react-router-dom'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 import type {
@@ -38,9 +39,39 @@ vi.mock('@/lib/clients/goals', async (importOriginal) => {
 
 import * as client from '@/lib/clients/goals'
 
+// 时钟可以注入：固定“今天”，否则截止文案会随真实日期漂移。
+const FIXED_CLOCK = vi.hoisted(() => ({
+  nowInstant: '2026-11-07T04:00:00.000Z',
+  deviceTimeZone: 'Asia/Taipei',
+  todayLocalDate: '2026-11-07',
+}))
+vi.mock('@/lib/local-date', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('@/lib/local-date')>()
+  return { ...actual, readClock: () => FIXED_CLOCK }
+})
+
+function LocationProbe() {
+  return <p data-testid="location">{useLocation().pathname}</p>
+}
+
+/** 真实路由形状：`/goals` 与 `/goals/:goalId` 是同一页面的两个路径。 */
+function renderGoals(initialEntry = '/goals') {
+  return render(
+    <MemoryRouter initialEntries={[initialEntry]}>
+      <LocationProbe />
+      <Routes>
+        <Route path="/goals" element={<GoalsPage />} />
+        <Route path="/goals/:goalId" element={<GoalsPage />} />
+      </Routes>
+    </MemoryRouter>,
+  )
+}
+
 const listGoals = vi.mocked(client.listGoals)
 const getGoal = vi.mocked(client.getGoal)
 const createGoal = vi.mocked(client.createGoal)
+const createGoalCapability = vi.mocked(client.createGoalCapability)
+const proposePlan = vi.mocked(client.proposePlan)
 const changeGoalLifecycle = vi.mocked(client.changeGoalLifecycle)
 const updatePlanTask = vi.mocked(client.updatePlanTask)
 const getGoalProgress = vi.mocked(client.getGoalProgress)
@@ -213,7 +244,7 @@ describe('GoalsPage', () => {
     createGoal.mockResolvedValue(created)
     getGoal.mockResolvedValue(created)
 
-    render(<GoalsPage />)
+    renderGoals()
 
     await user.type(screen.getByLabelText('名称'), '写一个小工具')
     await user.click(screen.getByRole('button', { name: '保存目标' }))
@@ -267,7 +298,7 @@ describe('GoalsPage', () => {
       },
     })
 
-    render(<GoalsPage />)
+    renderGoals()
 
     await user.click(await screen.findByRole('button', { name: '写一个小工具' }))
     await user.click(await screen.findByRole('button', { name: '完成' }))
@@ -292,7 +323,7 @@ describe('GoalsPage', () => {
       })
     changeGoalLifecycle.mockResolvedValue({ status: 'applied', goal: detail() })
 
-    render(<GoalsPage />)
+    renderGoals()
 
     await user.click(await screen.findByRole('button', { name: '暂停' }))
 
@@ -309,7 +340,7 @@ describe('GoalsPage progress and reporting (W5-06/W5-07)', () => {
     listGoals.mockResolvedValue({ goals: [summary()], total: 1 })
     getGoal.mockResolvedValue(detail())
 
-    render(<GoalsPage />)
+    renderGoals()
 
     await user.click(await screen.findByRole('button', { name: '写一个小工具' }))
 
@@ -376,7 +407,7 @@ describe('GoalsPage progress and reporting (W5-06/W5-07)', () => {
     }
     getBudgetConflicts.mockResolvedValue(conflict)
 
-    render(<GoalsPage />)
+    renderGoals()
 
     await user.type(screen.getByLabelText('每周可用时间（分钟）'), '120')
     await user.click(screen.getByRole('button', { name: '检查冲突' }))
@@ -436,7 +467,7 @@ describe('GoalsPage progress and reporting (W5-06/W5-07)', () => {
     }
     recordExternalReport.mockResolvedValue(write)
 
-    render(<GoalsPage />)
+    renderGoals()
 
     const raw = '昨天两套听力各约 65%，练了30分钟'
     await user.type(screen.getByLabelText('外部学习原话'), raw)
@@ -455,5 +486,164 @@ describe('GoalsPage progress and reporting (W5-06/W5-07)', () => {
     )
     expect(await screen.findByRole('status')).toHaveTextContent('user_report')
     expect(screen.getByRole('status')).toHaveTextContent('not_verified')
+  })
+})
+
+function detailNamed(id: string, name: string, shortName: string | null = null) {
+  const base = detail()
+  return detail({
+    id,
+    intent: { ...base.intent!, id: `intent-${id}`, goalId: id, name, shortName },
+    intentVersions: [{ ...base.intent!, id: `intent-${id}`, goalId: id, name, shortName }],
+  })
+}
+
+describe('GoalsPage goal detail deep link (C2-GOALDETAIL-01)', () => {
+  it('opens /goals/:goalId directly and shows the same goal after a reload', async () => {
+    listGoals.mockResolvedValue({
+      goals: [summary(), summary({ id: 'goal-2', name: '第二个目标', shortName: '第二' })],
+      total: 2,
+    })
+    getGoal.mockImplementation(async (goalId: string) =>
+      goalId === 'goal-2'
+        ? detailNamed('goal-2', '第二个目标', '第二')
+        : detailNamed('goal-1', '写一个小工具', '工具'),
+    )
+
+    const first = renderGoals('/goals/goal-2')
+
+    expect(await screen.findByRole('heading', { name: '第二个目标' })).toBeInTheDocument()
+    // 身份来自 URL：读的就是 URL 里那个 id，不是数组第一项。
+    expect(getGoal).toHaveBeenCalledWith('goal-2')
+    expect(screen.queryByRole('heading', { name: '写一个小工具' })).not.toBeInTheDocument()
+
+    // 刷新同一个 URL：还是同一个对象。
+    first.unmount()
+    renderGoals('/goals/goal-2')
+
+    expect(await screen.findByRole('heading', { name: '第二个目标' })).toBeInTheDocument()
+    expect(screen.getByTestId('location')).toHaveTextContent('/goals/goal-2')
+  })
+
+  it('shows the deadline through the shared local-date entry', async () => {
+    listGoals.mockResolvedValue({ goals: [summary({ deadline: '2026-11-30' })], total: 1 })
+    getGoal.mockResolvedValue(
+      detail({ intent: { ...detail().intent!, deadline: '2026-11-30' } }),
+    )
+
+    renderGoals('/goals/goal-1')
+
+    // 固定时钟 2026-11-07 → 2026-11-30 是 23 个日历日。
+    expect(await screen.findByText('截止 2026-11-30（还剩 23 天）')).toHaveAttribute(
+      'data-deadline-status',
+      'remaining',
+    )
+    expect(screen.getByText('2026-11-30（还剩 23 天）')).toHaveAttribute(
+      'data-deadline-status',
+      'remaining',
+    )
+  })
+
+  it('returns to the full list without refetching or resetting it', async () => {
+    const user = userEvent.setup()
+    listGoals.mockResolvedValue({
+      goals: [
+        summary(),
+        summary({ id: 'goal-2', name: '第二个目标', shortName: '第二' }),
+        summary({ id: 'goal-3', name: '第三个目标', shortName: '第三' }),
+      ],
+      total: 3,
+    })
+    getGoal.mockResolvedValue(detailNamed('goal-1', '写一个小工具', '工具'))
+
+    renderGoals()
+
+    await user.click(await screen.findByRole('button', { name: '写一个小工具' }))
+    expect(await screen.findByRole('heading', { name: '写一个小工具' })).toBeInTheDocument()
+    expect(screen.getByTestId('location')).toHaveTextContent('/goals/goal-1')
+    expect(listGoals).toHaveBeenCalledTimes(1)
+
+    await user.click(screen.getByRole('link', { name: '返回目标列表' }))
+
+    // 列表：全部目标都还在，没有兜底重置；来源卡片仍是当前项。
+    expect(screen.getByTestId('location')).toHaveTextContent('/goals')
+    expect(screen.getByRole('button', { name: '第二个目标' })).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: '第三个目标' })).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: '写一个小工具' })).toHaveAttribute(
+      'aria-current',
+      'true',
+    )
+    expect(screen.queryByRole('heading', { name: '写一个小工具' })).not.toBeInTheDocument()
+    // 列表没有被重新拉取（不会因此把滚动/选中打乱）。
+    expect(listGoals).toHaveBeenCalledTimes(1)
+  })
+
+  it('stays on the page and offers a way back when the goal cannot be read', async () => {
+    const user = userEvent.setup()
+    listGoals.mockResolvedValue({ goals: [summary()], total: 1 })
+    getGoal.mockRejectedValue(new Error('目标不存在'))
+
+    renderGoals('/goals/missing-goal')
+
+    expect(await screen.findByRole('alert')).toHaveTextContent('目标不存在')
+    expect(screen.getByRole('heading', { name: '无法打开这个目标' })).toBeInTheDocument()
+    expect(screen.getAllByRole('link', { name: '返回目标列表' })[0]).toHaveAttribute(
+      'href',
+      '/goals',
+    )
+    // 不静默跳到别的目标，也不把列表换成空成功态。
+    expect(screen.queryByRole('heading', { name: '写一个小工具' })).not.toBeInTheDocument()
+    expect(screen.queryByText('还没有目标。')).not.toBeInTheDocument()
+    expect(screen.getByRole('button', { name: '写一个小工具' })).toBeInTheDocument()
+
+    await user.click(screen.getAllByRole('link', { name: '返回目标列表' })[0])
+    expect(screen.getByTestId('location')).toHaveTextContent('/goals')
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument()
+  })
+
+  it('keeps the typed input when creating a goal fails', async () => {
+    const user = userEvent.setup()
+    createGoal.mockRejectedValue(new Error('保存失败'))
+
+    renderGoals()
+
+    await user.type(screen.getByLabelText('名称'), '写一个小工具')
+    await user.type(screen.getByLabelText('简称（可选，等权展示）'), '工具')
+    await user.type(screen.getByLabelText('截止日期（可选，YYYY-MM-DD）'), '2026-11-30')
+    await user.click(screen.getByRole('button', { name: '保存目标' }))
+
+    expect(await screen.findByRole('alert')).toHaveTextContent('保存失败')
+    expect(screen.getByLabelText('名称')).toHaveValue('写一个小工具')
+    expect(screen.getByLabelText('简称（可选，等权展示）')).toHaveValue('工具')
+    expect(screen.getByLabelText('截止日期（可选，YYYY-MM-DD）')).toHaveValue('2026-11-30')
+    // 失败不跳到详情，URL 保持列表。
+    expect(getGoal).not.toHaveBeenCalled()
+    expect(screen.getByTestId('location')).toHaveTextContent('/goals')
+  })
+
+  it('keeps the typed input when a detail edit fails', async () => {
+    const user = userEvent.setup()
+    listGoals.mockResolvedValue({ goals: [summary()], total: 1 })
+    getGoal.mockResolvedValue(detail())
+    createGoalCapability.mockRejectedValue(new Error('能力维度保存失败'))
+    proposePlan.mockRejectedValue(new Error('计划建议保存失败'))
+
+    renderGoals('/goals/goal-1')
+
+    await user.type(await screen.findByLabelText('能力维度名称'), '听力')
+    await user.click(screen.getByRole('button', { name: '添加能力维度' }))
+
+    expect(await screen.findByRole('alert')).toHaveTextContent('能力维度保存失败')
+    // 失败不清空输入，也不离开详情 URL。
+    expect(screen.getByLabelText('能力维度名称')).toHaveValue('听力')
+    expect(screen.getByTestId('location')).toHaveTextContent('/goals/goal-1')
+
+    await user.type(screen.getByLabelText('计划建议标题'), '近期计划')
+    await user.type(screen.getByLabelText('任务（每行一个）'), '拆分需求')
+    await user.click(screen.getByRole('button', { name: '保存计划建议' }))
+
+    expect(await screen.findByRole('alert')).toHaveTextContent('计划建议保存失败')
+    expect(screen.getByLabelText('计划建议标题')).toHaveValue('近期计划')
+    expect(screen.getByLabelText('任务（每行一个）')).toHaveValue('拆分需求')
   })
 })

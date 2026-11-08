@@ -6,6 +6,7 @@ import {
   type GoalSummary,
   type LifecycleStatus,
 } from '@/lib/clients/goals'
+import { describeLocalDeadline, readClock } from '@/lib/local-date'
 
 export type GoalCardProps = {
   goal: GoalSummary
@@ -13,6 +14,11 @@ export type GoalCardProps = {
   busy?: boolean
   onSelect?: (goalId: string) => void
   onChangeLifecycle?: (goalId: string, status: LifecycleStatus) => void
+  /**
+   * 今天（设备时区的日历日，`YYYY-MM-DD`）。省略时现读时钟；页面传入同一个
+   * 值，保证同一屏里所有卡片的“今天”一致。
+   */
+  todayLocalDate?: string
 }
 
 const NEXT_STATUSES: LifecycleStatus[] = ['paused', 'completed', 'archived']
@@ -27,9 +33,12 @@ export function GoalCard({
   busy = false,
   onSelect,
   onChangeLifecycle,
+  todayLocalDate,
 }: GoalCardProps) {
   const lifecycle = goal.lifecycleStatus
   const canChange = lifecycle !== 'archived' && lifecycle !== 'unspecified'
+  // 截止信息只经 `lib/local-date` 算：没有日期就是 not_set，不说“还剩 0 天”。
+  const deadline = describeLocalDeadline(goal.deadline, todayLocalDate ?? readClock().todayLocalDate)
 
   return (
     <li
@@ -40,6 +49,7 @@ export function GoalCard({
         <button
           type="button"
           className="text-left text-lg font-semibold text-[var(--ink)] underline-offset-4 hover:underline"
+          aria-current={selected ? 'true' : undefined}
           onClick={() => onSelect?.(goal.id)}
         >
           {goal.name ?? '尚未建立意图版本的目标'}
@@ -55,7 +65,11 @@ export function GoalCard({
       <dl className="mt-2 grid grid-cols-2 gap-x-4 gap-y-1 text-sm text-[var(--muted-ink)]">
         <div className="flex gap-1">
           <dt>截止</dt>
-          <dd>{goal.deadline ?? '未设（开放学习无需截止日期）'}</dd>
+          <dd data-deadline-status={deadline.status}>
+            {goal.deadline
+              ? `${goal.deadline}（${deadline.label}）`
+              : '未设（开放学习无需截止日期）'}
+          </dd>
         </div>
         <div className="flex gap-1">
           <dt>周预算</dt>
