@@ -44,6 +44,21 @@ class CreateGoalRequest(BaseModel):
     deadline: str | None = Field(default=None, max_length=10)
     weeklyBudgetMinutes: int | None = Field(default=None, ge=1)
     completionCriteria: str | None = Field(default=None, max_length=2000)
+    # Optional client-chosen request identifier. The service uses it as the goal
+    # identity: the same id with the same normalized intent is a replay and
+    # returns the existing goal; a different intent is an IDEMPOTENCY_CONFLICT.
+    # Omitted → the server generates the id, exactly as before this field
+    # existed. Nothing about the response shape depends on it.
+    #
+    # The charset is an allow-list because this id is interpolated into
+    # ``GET /api/goals/{goal_id}``: a ``/`` or ``?`` would create a goal that can
+    # be written but never read back (contract 5). ``\w`` is Unicode-aware, so
+    # word characters — ASCII letters/digits, ``_``, and CJK — are accepted
+    # together with ``.``, ``:`` and ``-``; separators, whitespace and URL
+    # punctuation are rejected with 422 before any write happens.
+    goalId: str | None = Field(
+        default=None, min_length=1, max_length=200, pattern=r"^[\w.:-]+$"
+    )
 
 
 class UpdateIntentRequest(BaseModel):
@@ -193,6 +208,7 @@ def create_goal(body: CreateGoalRequest):
         deadline=body.deadline,
         weekly_budget_minutes=body.weeklyBudgetMinutes,
         completion_criteria=body.completionCriteria,
+        goal_id=body.goalId,
     )
 
 
