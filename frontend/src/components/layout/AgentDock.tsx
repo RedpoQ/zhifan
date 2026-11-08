@@ -1,12 +1,13 @@
 import { useEffect, useRef, useState, type KeyboardEvent, type RefObject } from 'react'
 import { Send, Square, X } from 'lucide-react'
-import { Link } from 'react-router-dom'
+import { Link, useLocation } from 'react-router-dom'
 
 import { AgentToggle } from '@/components/layout/AgentToggle'
 import { PaneResizer } from '@/components/layout/PaneResizer'
 import { Button } from '@/components/ui/button'
 import { cancelRun, createRun, getRun, getRunEvents, TERMINAL_RUN_STATES } from '@/lib/clients/agent'
 import { AgentRunTracker, type RunTrackerSnapshot } from '@/lib/clients/agent-runs'
+import { pageTitleForPath } from '@/lib/routes'
 import { getConfigStatus } from '@/lib/desktop-config-api'
 import {
   AGENT_MAX_WIDTH,
@@ -269,6 +270,12 @@ type AgentDockProps = {
  */
 export function AgentDock({ rail = false, toggleRef }: AgentDockProps) {
   const { agentOpen, agentWidth } = useChromeLayout()
+  /**
+   * 当前页面上下文行（设计 A 的右栏形态）。页面名来自 `pageTitleForPath`，
+   * 不在这里另维护一份“路由→标题”映射；未配置模型时也显示，
+   * 因为它是位置提示，不是运行状态。
+   */
+  const pageLabel = pageTitleForPath(useLocation().pathname)
   /** 草稿在这里，而不是面板内部：关闭面板/切换模块都不丢输入。 */
   const [draft, setDraft] = useState('')
 
@@ -323,6 +330,9 @@ export function AgentDock({ rail = false, toggleRef }: AgentDockProps) {
                 <X aria-hidden="true" className="h-4 w-4" />
               </Button>
             </div>
+            <p className="shrink-0 border-b border-[var(--border)] px-3 py-2 text-xs text-[var(--secondary)]" data-testid="agent-context-page">
+              当前页面：{pageLabel}
+            </p>
             <AgentPanel draft={draft} onDraftChange={setDraft} />
           </>
         ) : null}

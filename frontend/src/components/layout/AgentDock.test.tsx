@@ -55,9 +55,9 @@ function runView(runId: string, state: RunView['state'] = 'running'): RunView {
 
 const wait = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms))
 
-function renderDock() {
+function renderDock(entry = '/') {
   // 恢复入口现在在内容顶栏右上角（`AgentToggle`），所以面板与顶栏一起渲染。
-  return render(<MemoryRouter><TopNav actions={<AgentToggle />} /><AgentDock /></MemoryRouter>)
+  return render(<MemoryRouter initialEntries={[entry]}><TopNav actions={<AgentToggle />} /><AgentDock /></MemoryRouter>)
 }
 
 function configureModel() {
@@ -88,6 +88,20 @@ function typeAndSend(text: string) {
   fireEvent.change(screen.getByLabelText('给 Agent 的消息'), { target: { value: text } })
   fireEvent.click(screen.getByRole('button', { name: '发送' }))
 }
+
+describe('Agent 面板的当前页面上下文', () => {
+  it('shows the page the user is on, using the shared route titles', () => {
+    renderDock('/notes')
+    fireEvent.click(screen.getByRole('button', { name: '打开 Agent' }))
+    expect(screen.getByTestId('agent-context-page')).toHaveTextContent('当前页面：笔记')
+  })
+
+  it('follows a route that has no first-level nav entry instead of guessing one', () => {
+    renderDock('/read/doc_1/unit_2')
+    fireEvent.click(screen.getByRole('button', { name: '打开 Agent' }))
+    expect(screen.getByTestId('agent-context-page')).toHaveTextContent('当前页面：阅读')
+  })
+})
 
 beforeEach(() => {
   vi.clearAllMocks()

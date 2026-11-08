@@ -84,7 +84,7 @@ export function PaneResizer({ label, value, min, max, invert = false, onChange, 
       onDoubleClick={onReset}
       onKeyDown={onKeyDown}
       className={cn(
-        'shell-resizer relative w-2 shrink-0 cursor-col-resize touch-none select-none',
+        'shell-resizer relative w-[7px] shrink-0 cursor-col-resize touch-none select-none',
         'before:absolute before:inset-y-0 before:left-1/2 before:w-px before:-translate-x-1/2 before:bg-[var(--border)]',
         'hover:bg-[var(--state-hover)] hover:before:bg-[var(--primary)] focus-visible:bg-[var(--state-hover)] focus-visible:before:bg-[var(--primary)]',
         className,

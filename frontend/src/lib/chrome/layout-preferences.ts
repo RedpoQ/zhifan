@@ -12,14 +12,14 @@
 import { useSyncExternalStore } from 'react'
 
 /** 侧栏展开后的宽度范围（px）。收起的图标栏另算，不在此范围。 */
-export const SIDEBAR_MIN_WIDTH = 160
-export const SIDEBAR_MAX_WIDTH = 360
-export const SIDEBAR_DEFAULT_WIDTH = 240
+export const SIDEBAR_MIN_WIDTH = 150
+export const SIDEBAR_MAX_WIDTH = 260
+export const SIDEBAR_DEFAULT_WIDTH = 172
 
 /** 右 Agent 面板宽度范围（px）。可用宽度不足时由布局压缩栏位，见 `AppShell`。 */
 export const AGENT_MIN_WIDTH = 260
-export const AGENT_MAX_WIDTH = 560
-export const AGENT_DEFAULT_WIDTH = 384
+export const AGENT_MAX_WIDTH = 480
+export const AGENT_DEFAULT_WIDTH = 320
 
 /** 方向键微调步长（px）。 */
 export const RESIZE_STEP = 16

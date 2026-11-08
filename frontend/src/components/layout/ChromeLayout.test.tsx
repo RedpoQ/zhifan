@@ -179,8 +179,8 @@ describe('Agent panel resize handle', () => {
 describe('Shell layout preferences persist separately from content state', () => {
   it('keeps width and open/collapsed preferences across a remount (refresh) and module switch', () => {
     const first = renderShell('/notes')
-    fireEvent.pointerDown(screen.getByRole('separator', { name: '调整侧栏宽度' }), { clientX: 240, button: 0, pointerId: 1 })
-    fireEvent.pointerMove(screen.getByRole('separator', { name: '调整侧栏宽度' }), { clientX: 300, pointerId: 1 })
+    fireEvent.pointerDown(screen.getByRole('separator', { name: '调整侧栏宽度' }), { clientX: SIDEBAR_DEFAULT_WIDTH, button: 0, pointerId: 1 })
+    fireEvent.pointerMove(screen.getByRole('separator', { name: '调整侧栏宽度' }), { clientX: SIDEBAR_DEFAULT_WIDTH + 60, pointerId: 1 })
     fireEvent.pointerUp(screen.getByRole('separator', { name: '调整侧栏宽度' }), { pointerId: 1 })
     fireEvent.click(screen.getByRole('button', { name: '打开 Agent' }))
     first.unmount()
@@ -189,9 +189,9 @@ describe('Shell layout preferences persist separately from content state', () =>
     // 切模块/刷新后是同一个面板、同一份宽度，而不是“目标里收起、笔记里又是一份”。
     expect(second.container.querySelector('.app-shell')).toHaveAttribute('data-agent', 'open')
     expect(second.container.querySelector('.app-shell')).toHaveAttribute('data-sidebar', 'expanded')
-    expect(screen.getByRole('separator', { name: '调整侧栏宽度' })).toHaveAttribute('aria-valuenow', '300')
+    expect(screen.getByRole('separator', { name: '调整侧栏宽度' })).toHaveAttribute('aria-valuenow', String(SIDEBAR_DEFAULT_WIDTH + 60))
     expect(screen.getByRole('complementary', { name: 'Agent' })).toBeInTheDocument()
-    expect(storedLayout()).toMatchObject({ sidebarWidth: 300, agentOpen: true })
+    expect(storedLayout()).toMatchObject({ sidebarWidth: SIDEBAR_DEFAULT_WIDTH + 60, agentOpen: true })
   })
 
   it('does not touch workspace content state when the layout changes', () => {
@@ -199,7 +199,7 @@ describe('Shell layout preferences persist separately from content state', () =>
     workspaceStore.openTab({ kind: 'note', id: 'note_keep', revision: 1 })
     const before = workspaceStore.getSnapshot()
 
-    fireEvent.pointerDown(screen.getByRole('separator', { name: '调整侧栏宽度' }), { clientX: 240, button: 0, pointerId: 1 })
+    fireEvent.pointerDown(screen.getByRole('separator', { name: '调整侧栏宽度' }), { clientX: SIDEBAR_DEFAULT_WIDTH, button: 0, pointerId: 1 })
     fireEvent.pointerMove(screen.getByRole('separator', { name: '调整侧栏宽度' }), { clientX: 280, pointerId: 1 })
     fireEvent.pointerUp(screen.getByRole('separator', { name: '调整侧栏宽度' }), { pointerId: 1 })
     fireEvent.click(screen.getByRole('button', { name: '打开 Agent' }))
