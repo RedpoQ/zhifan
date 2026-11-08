@@ -968,12 +968,15 @@ def confirm_completion(
     ``confirmed_at`` = now. That is a new assertion made now, not a backfilled
     one, and the old completion timestamp is left where it is.
     """
-    version_no = _expected_intent_version_no(expected_intent_version_no)
-    expected_no = _expected_confirmation_no(expected_confirmation_no)
     timestamp = _now()
     with connection(Path(db_path)) as conn:
         conn.execute("BEGIN IMMEDIATE")
+        # ADR §4 step 1 wins over parameter shape: a goal that does not exist is a
+        # 404 even when the request body is also malformed, so the caller cannot
+        # use 422-vs-404 to probe which goal ids exist.
         _require_goal(conn, goal_id)
+        version_no = _expected_intent_version_no(expected_intent_version_no)
+        expected_no = _expected_confirmation_no(expected_confirmation_no)
         if _lifecycle_status(conn, goal_id) != "completed":
             raise GoalError(
                 "INVALID_LIFECYCLE_TRANSITION",

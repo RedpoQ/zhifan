@@ -238,6 +238,17 @@ def test_an_unknown_goal_is_a_404(api: tuple[TestClient, Path]) -> None:
     assert _rows(db_path, "goal_absent") == []
 
 
+def test_an_unknown_goal_without_a_version_is_a_404(api: tuple[TestClient, Path]) -> None:
+    """ADR §4 step 1 wins over body validation: 404, never 422 for a missing goal."""
+    client, db_path = api
+
+    response = client.post("/api/goals/goal_absent/completion-confirmation", json={})
+
+    assert response.status_code == 404, response.text
+    assert response.json()["detail"]["code"] == "RESOURCE_NOT_FOUND"
+    assert _rows(db_path, "goal_absent") == []
+
+
 def test_completing_twice_stays_unchanged_and_writes_no_confirmation(
     api: tuple[TestClient, Path],
 ) -> None:

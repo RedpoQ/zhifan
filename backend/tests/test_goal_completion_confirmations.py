@@ -731,6 +731,25 @@ def _state(db_path: Path, goal_id: str) -> dict:
     return goals.get_goal(goal_id, db_path=db_path)["completionConfirmation"]
 
 
+def test_an_unknown_goal_is_a_404_even_when_the_version_is_missing(
+    db_path: Path,
+) -> None:
+    """ADR §4 step 1 wins: a missing goal is 404, not a parameter 422.
+
+    Ordering that answers 422 first would let a caller tell "this goal id exists
+    but my body is wrong" from "this goal id does not exist" without ever
+    touching a real goal.
+    """
+    # ``None`` is what the HTTP layer sends for an omitted field; the service
+    # argument itself is required, so only the API can produce it.
+    for body in ({"expected_intent_version_no": None}, {"expected_intent_version_no": 0}):
+        with pytest.raises(goals.GoalError) as caught:
+            _confirm(db_path, "goal_absent", **body)
+        assert caught.value.code == "RESOURCE_NOT_FOUND", body
+        assert caught.value.status == 404, body
+    assert _confirmation_rows(db_path, "goal_absent") == []
+
+
 def test_confirming_the_current_version_after_an_edit_is_applied(db_path: Path) -> None:
     """① applied appends MAX+1 and the derived state becomes ``confirmed``."""
     created = _create(db_path)
