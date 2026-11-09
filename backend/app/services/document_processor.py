@@ -1,7 +1,9 @@
 from __future__ import annotations
 
 import json
+import logging
 import shutil
+import sqlite3
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -18,6 +20,8 @@ from .document_ingestion import (
     replace_document_content,
 )
 from .document_parsers import ParseError, ParsedDocument, get_parser
+
+logger = logging.getLogger(__name__)
 
 
 @dataclass(slots=True)
@@ -44,6 +48,17 @@ class DocumentReprocessResult:
     learning_unit_titles: list[str] = field(default_factory=list)
     error_message: str | None = None
     error_code: str | None = None
+
+
+@dataclass(slots=True)
+class DocumentRecoverySummary:
+    """Counts for one startup pass over documents stuck at ``parsed``."""
+
+    scanned: int = 0
+    advanced: int = 0
+    skipped: int = 0
+    failed: int = 0
+    issues: list[str] = field(default_factory=list)
 
 
 def _to_path(value: Path | str) -> Path:
@@ -96,6 +111,116 @@ def _set_document_ready(
         except Exception:
             connection.rollback()
             raise
+
+
+def _parsed_document_evidence_issue(
+    *, row: sqlite3.Row, data_dir: Path
+) -> str | None:
+    """Describe why a ``parsed`` row cannot be published, or ``None``.
+
+    D1 scope is deliberately narrow: the content file named by
+    ``documents.file_path`` must exist and be readable, and the document's
+    ``metadata.json`` must parse and carry that document's id. The root
+    metadata.json stays at the initial version after a reprocess, so revision,
+    sidecar row counts and optional keys are NOT compared with the DB here.
+    """
+    document_id = str(row["id"])
+    file_path = Path(str(row["file_path"]))
+
+    if not file_path.is_file():
+        return f"content file is missing: {file_path}"
+    try:
+        file_path.read_bytes()
+    except OSError as exc:
+        return f"content file is unreadable: {exc}"
+
+    metadata_path = data_dir / "documents" / document_id / "metadata.json"
+    if not metadata_path.is_file():
+        return f"metadata.json is missing: {metadata_path}"
+    try:
+        metadata = json.loads(metadata_path.read_text(encoding="utf-8"))
+    except (OSError, UnicodeError, json.JSONDecodeError) as exc:
+        return f"metadata.json is unreadable or invalid JSON: {exc}"
+    if not isinstance(metadata, dict):
+        return "metadata.json is not a JSON object"
+    if metadata.get("documentId") != document_id:
+        return (
+            f"metadata.documentId {metadata.get('documentId')!r} "
+            f"does not match row id {document_id!r}"
+        )
+    return None
+
+
+def recover_parsed_documents(
+    *, db_path: Path | str, data_dir: Path | str
+) -> DocumentRecoverySummary:
+    """Advance ``parsed`` rows whose on-disk evidence is already complete.
+
+    Startup-only repair for the old two-connection finalization window: files
+    and metadata.json were written, but the separate UPDATE that flips
+    ``documents.status`` never committed. Must not be called from a read path.
+    This pass only reads the filesystem, writes only ``documents.status`` and
+    never deletes or rewrites any file or directory. A global failure (e.g. an
+    unreachable database) propagates; a failure on a single document is
+    recorded and does not stop the others.
+    """
+    resolved_db_path = _to_path(db_path)
+    resolved_data_dir = _to_path(data_dir)
+
+    # Outside the per-document guard on purpose: a database we cannot open is
+    # a global error and must surface to the caller, not be swallowed here.
+    with storage_connection(resolved_db_path) as connection:
+        rows = list(
+            connection.execute(
+                "SELECT id, file_path FROM documents "
+                "WHERE status = 'parsed' ORDER BY id;"
+            ).fetchall()
+        )
+
+    summary = DocumentRecoverySummary(scanned=len(rows))
+    for row in rows:
+        document_id = str(row["id"])
+        try:
+            issue = _parsed_document_evidence_issue(
+                row=row, data_dir=resolved_data_dir
+            )
+            if issue is not None:
+                summary.skipped += 1
+                message = (
+                    f"{document_id}: evidence incomplete ({issue}); left as 'parsed'"
+                )
+                summary.issues.append(message)
+                logger.warning("document startup recovery skipped %s", message)
+                continue
+
+            with storage_connection(resolved_db_path) as connection:
+                cursor = connection.execute(
+                    "UPDATE documents SET status = 'ready' "
+                    "WHERE id = ? AND status = 'parsed';",
+                    (document_id,),
+                )
+                advanced = cursor.rowcount
+            if advanced == 1:
+                summary.advanced += 1
+                logger.info(
+                    "document startup recovery advanced %s from parsed to ready",
+                    document_id,
+                )
+            else:
+                # Another writer already changed the row; that is not an error.
+                summary.skipped += 1
+                message = (
+                    f"{document_id}: CAS matched 0 rows; status already changed "
+                    "by another writer; no update performed"
+                )
+                summary.issues.append(message)
+                logger.info("document startup recovery %s", message)
+        except Exception as exc:  # noqa: BLE001 - one bad document must not block startup
+            summary.failed += 1
+            message = f"{document_id}: {type(exc).__name__}: {exc}"
+            summary.issues.append(message)
+            logger.warning("document startup recovery failed for %s", message)
+    return summary
 
 
 def _cleanup_ingested_document(*, db_path: Path, data_dir: Path, document_id: str) -> None:
