@@ -1348,7 +1348,8 @@ describe('Practice safe-read view', () => {
 
     expect(nextButton).toBeDisabled()
     expect(screen.getByText('Question A 旧题反馈')).toBeInTheDocument()
-    expect(screen.getByText('—')).toBeInTheDocument()
+    // U2: a pending next-question request keeps the last valid progress.
+    expect(screen.getByText('20%')).toBeInTheDocument()
     const staleAnswerInput = screen.queryByRole('textbox')
 
     await user.click(nextButton)
@@ -1959,8 +1960,9 @@ describe('Practice safe-read view', () => {
     await user.click(screen.getByRole('button', { name: '提交答案' }))
     await user.click(await screen.findByRole('button', { name: '下一题' }))
     await waitFor(() => expect(firstUnitNextCalls).toBe(2))
-    expect(screen.getByText('—')).toBeInTheDocument()
-    expect(screen.queryByText('20%')).not.toBeInTheDocument()
+    // U2: a pending next-question request keeps the last valid progress.
+    expect(screen.getByText('20%')).toBeInTheDocument()
+    expect(screen.queryByText('—')).not.toBeInTheDocument()
 
     await user.click(screen.getByRole('button', { name: '切换测试单元' }))
     expect(await screen.findByText('学习单元 02 · 后续概念第 2 题。')).toBeInTheDocument()
@@ -2079,7 +2081,7 @@ describe('Practice safe-read view', () => {
     },
   )
 
-  it('stops asserting a stale percentage when next-question progress becomes unavailable', async () => {
+  it('keeps the submitted question and progress when the next-question request fails', async () => {
     const user = userEvent.setup()
     const questions = practiceQuestions(5)
     vi.mocked(api.getQuestions).mockResolvedValue({
@@ -2096,6 +2098,13 @@ describe('Practice safe-read view', () => {
         total: questions.length,
       })
       .mockRejectedValueOnce(new Error('下一题进度读取失败'))
+      .mockResolvedValueOnce({
+        learningUnitId: unit.id,
+        question: questions[1],
+        selectionReason: 'unseen',
+        answeredCount: 1,
+        total: questions.length,
+      })
     vi.mocked(api.submitAnswer).mockResolvedValue({
       attemptId: 'attempt-progress-fallback',
       result: 'correct',
@@ -2116,17 +2125,20 @@ describe('Practice safe-read view', () => {
     expect(screen.getByText('20%')).toBeInTheDocument()
 
     await user.click(screen.getByRole('button', { name: '下一题' }))
+    expect(await screen.findByRole('alert')).toHaveTextContent('下一题进度读取失败')
+    // U2: a failed fetch leaves the submitted question, feedback and progress in place.
+    expect(screen.getByText('第 1 / 5 题')).toBeInTheDocument()
+    expect(screen.getByText('20%')).toBeInTheDocument()
+    expect(screen.queryByText('第 2 / 5 题')).not.toBeInTheDocument()
+    expect(screen.getByRole('button', { name: '重新作答' })).toBeInTheDocument()
+
+    await user.click(screen.getByRole('button', { name: '重试获取下一题' }))
     expect(await screen.findByText('第 2 / 5 题')).toBeInTheDocument()
-    expect(screen.getByText('—')).toBeInTheDocument()
-    expect(screen.queryByText('20%')).not.toBeInTheDocument()
-
-    const secondInput = await screen.findByRole('textbox')
-    await user.type(secondInput, '第二题答案')
-    await user.click(screen.getByRole('button', { name: '提交答案' }))
-
-    await waitFor(() => expect(api.submitAnswer).toHaveBeenCalledTimes(2))
-    expect(screen.getByText('—')).toBeInTheDocument()
-    expect(screen.queryByText('20%')).not.toBeInTheDocument()
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument()
+    expect(screen.getByText('20%')).toBeInTheDocument()
+    // The retry only re-fetched the next question; no second answer was submitted.
+    expect(api.submitAnswer).toHaveBeenCalledTimes(1)
+    expect(api.getNextPracticeQuestion).toHaveBeenCalledTimes(3)
   })
 
   it('uses independent text for evidence tracing and only renders feedback/source after submit', async () => {

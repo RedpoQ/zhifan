@@ -1,4 +1,4 @@
-import { render, screen, within } from '@testing-library/react'
+import { render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { MemoryRouter, Route, Routes } from 'react-router-dom'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
@@ -291,5 +291,120 @@ describe('StudyWorkbench copy truthfulness', () => {
     expect(screen.queryByText(/题型/)).not.toBeInTheDocument()
     expect(screen.queryByText('单选题')).not.toBeInTheDocument()
     expect(screen.queryByText('多选题')).not.toBeInTheDocument()
+  })
+})
+
+/**
+ * U2: after a submitted answer, a failed "next question" fetch must leave the
+ * whole visible session on screen and offer a retry that only re-fetches the
+ * next question. On the unfixed hook the failure advanced the question number,
+ * wiped the feedback and showed no error at all.
+ */
+describe('U2: next-question failure keeps the submitted session visible', () => {
+  function nextPracticeFor(index: number, answeredCount: number) {
+    return {
+      learningUnitId: 'lu-1',
+      question: persistedTypeQuestions(5)[index],
+      selectionReason: 'unseen' as const,
+      answeredCount,
+      total: 5,
+    }
+  }
+
+  beforeEach(() => {
+    vi.mocked(api.getNextPracticeQuestion).mockReset()
+    vi.mocked(api.submitAnswer).mockReset()
+    vi.mocked(api.getWeaknessDetail).mockReset()
+  })
+
+  it('R1 keeps the feedback, answer, weakness, progress and question on screen and shows a retryable error', async () => {
+    const user = userEvent.setup()
+    vi.mocked(api.submitAnswer).mockResolvedValue({
+      attemptId: 'attempt-1',
+      result: 'wrong',
+      missingPoints: ['关键点二'],
+      errorReason: '遗漏了适用条件',
+      weaknessItemId: 'weakness-1',
+      evaluation: {},
+      explanation: '本题的完整解析内容。',
+      sourceRefs: [{ page: 1, excerpt: '原文依据内容', chunkId: 'chunk-1' }],
+    })
+    vi.mocked(api.getWeaknessDetail).mockResolvedValue({
+      id: 'weakness-1',
+      documentId: 'doc-1',
+      learningUnitId: 'lu-1',
+      questionId: 'question-1',
+      attemptId: 'attempt-1',
+      concept: '核心概念',
+      missingPoint: '缺少核心定义',
+      errorReason: '没有说明定义',
+      sourceRefs: [{ page: 1, excerpt: '原文依据内容', chunkId: 'chunk-1' }],
+      reviewStatus: 'pending',
+    })
+    renderPracticeWorkbench()
+
+    await user.type(await screen.findByRole('textbox'), '我的回答')
+    await user.click(screen.getByRole('button', { name: '提交答案' }))
+    expect(await screen.findByText('解析：本题的完整解析内容。')).toBeInTheDocument()
+    expect(await screen.findByRole('button', { name: '查看已有复习队列' })).toBeInTheDocument()
+    expect(screen.getByText('20%')).toBeInTheDocument()
+    expect(screen.getByText('第 1 / 5 题')).toBeInTheDocument()
+
+    // The initial progress read has settled; make only the next-question fetch fail.
+    vi.mocked(api.getNextPracticeQuestion).mockRejectedValueOnce(new Error('网络中断'))
+    await user.click(screen.getByRole('button', { name: '下一题' }))
+
+    expect(await screen.findByRole('alert')).toHaveTextContent('网络中断')
+    expect(screen.getByText('第 1 / 5 题')).toBeInTheDocument()
+    expect(screen.getByText('20%')).toBeInTheDocument()
+    expect(screen.getByText('解析：本题的完整解析内容。')).toBeInTheDocument()
+    expect(screen.getByText('我的回答')).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: '查看已有复习队列' })).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: '重新作答' })).toBeInTheDocument()
+    expect(screen.queryByText('第 2 / 5 题')).not.toBeInTheDocument()
+    // Visible *and* retryable: both the banner action and the footer action work.
+    expect(screen.getByRole('button', { name: '重试获取下一题' })).toBeEnabled()
+    expect(screen.getByRole('button', { name: '下一题' })).toBeEnabled()
+  })
+
+  it('R2 retries only the next-question fetch, clears the error and switches question', async () => {
+    const user = userEvent.setup()
+    vi.mocked(api.submitAnswer).mockResolvedValue({
+      attemptId: 'attempt-1',
+      result: 'correct',
+      missingPoints: [],
+      errorReason: '',
+      weaknessItemId: null,
+      evaluation: {},
+      explanation: '第一题解析',
+      sourceRefs: [],
+    })
+    renderPracticeWorkbench()
+
+    await user.type(await screen.findByRole('textbox'), '第一题答案')
+    await user.click(screen.getByRole('button', { name: '提交答案' }))
+    expect(await screen.findByText('解析：第一题解析')).toBeInTheDocument()
+    const submitCalls = vi.mocked(api.submitAnswer).mock.calls.length
+    expect(submitCalls).toBe(1)
+
+    vi.mocked(api.getNextPracticeQuestion)
+      .mockRejectedValueOnce(new Error('网络中断'))
+      .mockResolvedValueOnce(nextPracticeFor(1, 1))
+
+    await user.click(screen.getByRole('button', { name: '下一题' }))
+    expect(await screen.findByRole('alert')).toHaveTextContent('网络中断')
+    expect(screen.getByText('第 1 / 5 题')).toBeInTheDocument()
+
+    await user.click(screen.getByRole('button', { name: '重试获取下一题' }))
+
+    expect(await screen.findByText('第 2 / 5 题')).toBeInTheDocument()
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument()
+    expect(screen.queryByText('网络中断')).not.toBeInTheDocument()
+    expect(screen.queryByText('解析：第一题解析')).not.toBeInTheDocument()
+    expect(screen.getByRole('textbox')).toBeInTheDocument()
+    // No duplicate submission; exactly one extra next-question fetch.
+    expect(vi.mocked(api.submitAnswer).mock.calls.length).toBe(submitCalls)
+    expect(vi.mocked(api.getNextPracticeQuestion).mock.calls.length).toBe(3)
+    await waitFor(() => expect(screen.getByText('20%')).toBeInTheDocument())
   })
 })
