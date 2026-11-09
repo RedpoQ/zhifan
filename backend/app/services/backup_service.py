@@ -15,30 +15,62 @@ then commit the database row, cleaning the published artifact on failure"):
   the ledger insert fails, the published directory is removed, so `backups`
   never names a directory that does not exist.
 * **restore**: verify the artifact (manifest, every file hash, `integrity_check`,
-  documents↔directories) → stage it next to the data root → rename the live
-  `documents/` aside, rename the staged one in, then commit the database by
-  copying the artifact database over the live file with SQLite's backup API →
-  run the startup migrations on it. Any failure in that window restores the
-  previous database and the previous `documents/` directory before re-raising, so
-  a failed restore leaves the installation exactly as it was.
+  documents↔directories) → stage it next to the data root → rename every live
+  file-resource directory aside, rename the staged ones in, then commit the
+  database by copying the artifact database over the live file with SQLite's
+  backup API → run the startup migrations on it. Any failure in that window puts
+  the previous database and the previous file-resource directories back before
+  re-raising, so a failed restore leaves the installation exactly as it was —
+  including the case where there was nothing there to begin with (that is what
+  `existedBefore` in `ROLLBACK.json` is for).
+
+Scope rules: the snapshot covers `FILE_RESOURCE_DIRS` only, and a symlink or
+Windows junction inside them is **refused rather than followed** — following one
+would copy a file that is not part of this data root into the backup. Every
+refused entry is named in the manifest (`rejectedLinks`) instead of disappearing.
+
+Honesty rules: `consistent` and `verified` answer different questions.
+`consistent` describes the captured snapshot as a whole (row↔directory set,
+every document's original file present, every referenced path inside a captured
+directory). `verified` is false whenever any problem was found, so a caller
+cannot mistake "the manifest hashes match" for "this snapshot is usable".
+
+What refuses a restore, and what only warns: a restore is refused when the
+snapshot cannot be trusted as a whole — manifest or database hash mismatch,
+`integrity_check` not ok, `documentRowsMatchDirs` false (restoring would spread
+a row/directory mismatch), or a non-empty `PRAGMA foreign_key_check`
+(`BACKUP_FOREIGN_KEYS`: publishing a database that disagrees with itself would
+replace a working installation with a broken one). An incomplete snapshot — a
+document whose original file is missing, or a referenced path that no captured
+directory covers — is reported through `verified: false` and `problems` and can
+still be restored, because refusing it would lock a user out of the only backup
+they have.
+
+Disk failures are domain errors: `ENOSPC`/`EDQUOT` becomes `BACKUP_NO_SPACE`
+(HTTP 507) and any other filesystem `OSError` becomes `BACKUP_IO_ERROR`, so the
+API never answers a bare 500 without a code.
 
 Boundaries: this module never rewrites domain rows (no attempt, revision, sealed
 version or document identity is touched); reads use read-only connections and
 never write, migrate or repair; nothing here runs on a GET path.
 
-Known limits, stated instead of papered over: a crash *between* the two renames
+Known limits, stated instead of papered over: a crash *between* the renames
 leaves a `.<ts>.restore-previous` directory behind. The next restore refuses to
 run until that directory is dealt with (`BACKUP_RESTORE_PENDING`) rather than
 guessing which half is current, and the directory's `ROLLBACK.json` names exactly
-what has to be put back.
+what has to be put back. Nothing here stops other writers from writing during a
+restore; the caller owns that, and a write committed inside the swap window is
+lost (a known, unfixed product gap).
 """
 from __future__ import annotations
 
+import errno
 import hashlib
 import json
 import os
 import re
 import shutil
+import stat
 import uuid
 from datetime import UTC, datetime
 from pathlib import Path
@@ -58,6 +90,10 @@ STAGING_PREFIX = "."
 RESTORE_STAGING_PREFIX = ".restore-staging-"
 RESTORE_PREVIOUS_PREFIX = ".restore-previous-"
 ROLLBACK_NAME = "ROLLBACK.json"
+#: Filesystem errnos that mean "the destination is out of room", not "a bug".
+SPACE_ERRORS = frozenset({errno.ENOSPC, errno.EDQUOT})
+#: How many foreign-key rows a refusal quotes before truncating.
+FK_SAMPLE_LIMIT = 20
 
 _SNAPSHOT_ID = re.compile(r"^[A-Za-z0-9_-]{1,120}$")
 
@@ -192,8 +228,11 @@ def _consistency_report(db_file: Path, data_root: Path) -> dict[str, Any]:
     dir_ids = set(_document_dirs(data_root))
     missing = sorted(db_ids - dir_ids)
     orphans = sorted(dir_ids - db_ids)
+    rows_match_dirs = not missing and not orphans
     return {
-        "consistent": not missing and not orphans,
+        # The narrow fact that decides whether a restore would spread a mismatch.
+        "documentRowsMatchDirs": rows_match_dirs,
+        "consistent": rows_match_dirs,
         "documents": len(ids),
         "missingDocumentDirs": missing,
         "orphanDocumentDirs": orphans,
@@ -212,6 +251,132 @@ def _is_inside(path: Path, root: Path) -> bool:
     return True
 
 
+def _relative_to(path: Path, root: Path) -> str | None:
+    """``path`` relative to ``root`` as a posix string, or None when outside it."""
+    try:
+        return path.resolve().relative_to(root.resolve()).as_posix()
+    except (OSError, ValueError):
+        return None
+
+
+def _is_link(path: Path) -> bool:
+    """Symlinks, and on Windows junctions, which ``is_symlink`` does not report.
+
+    A link inside the data root is not part of this installation's files: its
+    content lives somewhere else, so copying it would put a foreign file into the
+    backup and a restore would publish it into the data root.
+    """
+    try:
+        if path.is_symlink():
+            return True
+        attributes = path.stat(follow_symlinks=False).st_file_attributes
+    except (OSError, AttributeError):
+        return False
+    return bool(attributes & getattr(stat, "FILE_ATTRIBUTE_REPARSE_POINT", 0))
+
+
+def _copy_resource_tree(
+    source: Path,
+    target: Path,
+    rejected: list[dict[str, str]],
+    *,
+    root: Path,
+) -> None:
+    """Copy one resource directory, refusing links instead of following them.
+
+    ``os.walk(followlinks=False)`` never descends into a linked directory, but it
+    still lists it, so the walk is where a link is both detected and recorded. A
+    refused entry is named in the manifest rather than silently dropped: the
+    backup then says what it does not contain.
+    """
+    target.mkdir(parents=True, exist_ok=True)
+    for current, dirnames, filenames in os.walk(source, followlinks=False):
+        current_path = Path(current)
+        kept: list[str] = []
+        for name in sorted(dirnames):
+            candidate = current_path / name
+            if _is_link(candidate):
+                rejected.append(
+                    {
+                        "path": (candidate.relative_to(root)).as_posix(),
+                        "kind": "directory",
+                    }
+                )
+                continue
+            kept.append(name)
+        dirnames[:] = kept
+        for name in sorted(filenames):
+            candidate = current_path / name
+            if _is_link(candidate):
+                rejected.append(
+                    {"path": (candidate.relative_to(root)).as_posix(), "kind": "file"}
+                )
+                continue
+            destination = target / candidate.relative_to(source)
+            destination.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copy2(candidate, destination)
+
+
+def _document_sources(
+    db_file: Path,
+    *,
+    source_root: Path,
+    artifact_root: Path | None = None,
+) -> dict[str, Any]:
+    """Where each document's original file is, relative to the root it came from.
+
+    ``source_root`` is the data root the rows were written against (recorded in
+    the manifest as ``dataRoot``); ``artifact_root`` is where the files were
+    captured. Passing ``artifact_root`` answers "what does the snapshot actually
+    contain", omitting it answers "what does the live installation have" — the
+    two answers are compared to detect a file that changed between the database
+    snapshot and the copy.
+
+    Only paths under a captured resource directory count: a path outside them is
+    reported as ``uncovered`` rather than silently treated as present.
+    """
+    with readonly_connection(db_file) as conn:
+        rows = conn.execute("SELECT id, file_path FROM documents ORDER BY id;").fetchall()
+    present: dict[str, str] = {}
+    missing: list[str] = []
+    uncovered: list[str] = []
+    for _document_id, file_path in rows:
+        path = Path(str(file_path))
+        relative = _relative_to(path, source_root)
+        if relative is None:
+            continue
+        if relative.split("/")[0] not in FILE_RESOURCE_DIRS:
+            uncovered.append(relative)
+            continue
+        candidate = artifact_root / relative if artifact_root is not None else path
+        if candidate.is_file():
+            present[relative] = _sha256_file(candidate)
+        else:
+            missing.append(relative)
+    return {
+        "present": present,
+        "missing": sorted(missing),
+        "uncovered": sorted(uncovered),
+    }
+
+
+def _as_disk_error(exc: OSError, *, operation: str) -> BackupError:
+    """Turn a filesystem failure into a domain error that carries a code."""
+    if exc.errno in SPACE_ERRORS:
+        return BackupError(
+            "BACKUP_NO_SPACE",
+            "磁盘空间不足，操作已中止，未留下部分结果。",
+            507,
+            details={"operation": operation, "errno": exc.errno},
+        )
+    return BackupError(
+        "BACKUP_IO_ERROR",
+        "读写本地文件失败，操作已中止。",
+        500,
+        details={"operation": operation, "errno": exc.errno, "reason": str(exc)},
+    )
+
+
 def _database_facts(db_file: Path) -> dict[str, Any]:
     with readonly_connection(db_file) as conn:
         integrity = repo.integrity_check(conn)
@@ -220,6 +385,9 @@ def _database_facts(db_file: Path) -> dict[str, Any]:
     return {
         "integrity": integrity,
         "foreignKeyViolations": len(violations),
+        # A count says "something is wrong"; the samples say what, which is what
+        # a refusal has to show to be actionable. Truncated, never unbounded.
+        "foreignKeyViolationSamples": [list(row) for row in violations[:FK_SAMPLE_LIMIT]],
         "schemaVersions": versions,
     }
 
@@ -252,13 +420,20 @@ def create_backup(
     try:
         staging.mkdir(parents=False)
         (staging / DB_RELPATH.parent).mkdir()
+        # 0. Anchor the original files *before* the database snapshot. A file that
+        #    changes between these two reads is a torn cross-resource snapshot and
+        #    is refused in step 3 instead of being published as if it were one
+        #    instant.
+        anchor = _document_sources(database_file, source_root=data_root)
         # 1. A consistent database copy (SQLite online backup, never a file copy).
         repo.copy_database(database_file, staging / DB_RELPATH)
-        # 2. The file resources that the database rows reference.
+        # 2. The file resources that the database rows reference. Links are
+        #    refused and named, never followed.
+        rejected: list[dict[str, str]] = []
         for directory in FILE_RESOURCE_DIRS:
             source = data_root / directory
             if source.is_dir():
-                shutil.copytree(source, staging / directory)
+                _copy_resource_tree(source, staging / directory, rejected, root=data_root)
         # 3. Verify the staged copy and describe it before publishing.
         facts = _database_facts(staging / DB_RELPATH)
         if facts["integrity"] != "ok":
@@ -268,7 +443,53 @@ def create_backup(
                 500,
                 details={"integrity": facts["integrity"]},
             )
+        staged = _document_sources(
+            staging / DB_RELPATH, source_root=data_root, artifact_root=staging
+        )
+        rejected_paths = {entry["path"] for entry in rejected}
+        drifted = sorted(
+            path
+            for path, digest in anchor["present"].items()
+            if path in staged["present"]
+            and staged["present"][path] != digest
+            and path not in rejected_paths
+        )
+        if drifted:
+            # The database says one thing, the copied files say another: publishing
+            # this would be a snapshot of two different moments.
+            raise BackupError(
+                "BACKUP_DRIFT",
+                "备份期间原始资料发生变化，已放弃本次备份；请重试。",
+                409,
+                details={"changedFiles": drifted[:20], "changedFileCount": len(drifted)},
+            )
+        expected = set(anchor["present"]) | set(anchor["missing"])
+        missing_sources = sorted(
+            path
+            for path in expected
+            if path not in staged["present"] and path not in rejected_paths
+        )
         consistency = _consistency_report(staging / DB_RELPATH, staging)
+        consistency["missingSourceFiles"] = missing_sources
+        consistency["uncoveredDocumentPaths"] = anchor["uncovered"]
+        consistency["rejectedLinks"] = sorted(rejected_paths)
+        consistency["consistent"] = (
+            consistency["documentRowsMatchDirs"]
+            and not missing_sources
+            and not anchor["uncovered"]
+        )
+        problems: list[dict[str, Any]] = []
+        problems += [{"code": "BACKUP_MISSING_SOURCE", "path": p} for p in missing_sources]
+        problems += [
+            {"code": "BACKUP_UNCOVERED_PATH", "path": p} for p in anchor["uncovered"]
+        ]
+        if facts["foreignKeyViolations"]:
+            problems.append(
+                {
+                    "code": "BACKUP_FOREIGN_KEYS",
+                    "violations": facts["foreignKeyViolations"],
+                }
+            )
         files = _file_inventory(staging)
         database_sha256 = _sha256_file(staging / DB_RELPATH)
         database_bytes = (staging / DB_RELPATH).stat().st_size
@@ -276,6 +497,9 @@ def create_backup(
             "formatVersion": FORMAT_VERSION,
             "snapshotId": snapshot_id,
             "createdAt": created_at,
+            # The root the rows were written against; without it a restore cannot
+            # tell an artifact's file from a foreign one.
+            "dataRoot": str(data_root),
             "database": {
                 "path": DB_RELPATH.as_posix(),
                 "bytes": database_bytes,
@@ -286,12 +510,20 @@ def create_backup(
             "fileCount": len(files),
             "fileBytes": sum(entry["bytes"] for entry in files),
             "totalBytes": database_bytes + sum(entry["bytes"] for entry in files),
+            # What the snapshot claims about the original files it captured, so a
+            # later verification can detect a database/file mismatch on its own.
+            "sourceAnchor": anchor["present"],
+            "rejectedLinks": rejected,
             "consistency": consistency,
+            "problems": problems,
         }
         _write_json(staging / MANIFEST_NAME, manifest)
         manifest_bytes = (staging / MANIFEST_NAME).read_bytes()
         # 4. Atomic publish on the same filesystem.
         os.replace(staging, published)
+    except OSError as exc:
+        shutil.rmtree(staging, ignore_errors=True)
+        raise _as_disk_error(exc, operation="backup") from exc
     except BaseException:
         shutil.rmtree(staging, ignore_errors=True)
         raise
@@ -324,6 +556,9 @@ def create_backup(
         "totalBytes": manifest["totalBytes"],
         "consistent": consistency["consistent"],
         "schemaVersions": facts["schemaVersions"],
+        "rejectedLinks": rejected,
+        "missingSourceFiles": missing_sources,
+        "problems": problems,
     }
 
 
@@ -480,7 +715,7 @@ def _verify_artifact(artifact: Path) -> dict[str, Any]:
             details={"integrity": facts["integrity"]},
         )
     consistency = _consistency_report(database_file, artifact)
-    if not consistency["consistent"]:
+    if not consistency["documentRowsMatchDirs"]:
         # Restoring this would spread the mismatch into the live installation.
         raise BackupError(
             "BACKUP_INCONSISTENT",
@@ -488,12 +723,66 @@ def _verify_artifact(artifact: Path) -> dict[str, Any]:
             422,
             details=consistency,
         )
+
+    # Everything below is a reason *not* to call this snapshot verified. Some of
+    # them are only reported (a missing original file, an uncovered path: the
+    # snapshot is incomplete but the rows still agree), and one is fatal to a
+    # restore (foreign-key violations, refused in `restore_backup`).
+    problems: list[dict[str, Any]] = []
+    rejected = {
+        str(entry.get("path")) for entry in (manifest.get("rejectedLinks") or [])
+    }
+    source_root_value = manifest.get("dataRoot")
+    source_root = Path(source_root_value) if isinstance(source_root_value, str) else None
+    if source_root is not None:
+        sources = _document_sources(
+            database_file, source_root=source_root, artifact_root=artifact
+        )
+        missing_sources = [path for path in sources["missing"] if path not in rejected]
+        consistency["missingSourceFiles"] = missing_sources
+        consistency["uncoveredDocumentPaths"] = sources["uncovered"]
+        consistency["rejectedLinks"] = sorted(rejected)
+        # `consistent` describes the captured snapshot, so a document whose
+        # original file is not in it makes the snapshot inconsistent even though
+        # the row/directory sets still match.
+        consistency["consistent"] = (
+            consistency["documentRowsMatchDirs"]
+            and not missing_sources
+            and not sources["uncovered"]
+        )
+        problems += [
+            {"code": "BACKUP_MISSING_SOURCE", "path": path} for path in missing_sources
+        ]
+        problems += [
+            {"code": "BACKUP_UNCOVERED_PATH", "path": path}
+            for path in sources["uncovered"]
+        ]
+        # The anchor is the only fact that ties the database snapshot to the file
+        # contents; without it a file from another moment looks like a valid one.
+        anchor = manifest.get("sourceAnchor") or {}
+        if isinstance(anchor, dict):
+            for path, digest in sorted(anchor.items()):
+                if path in rejected:
+                    continue
+                candidate = artifact / str(path)
+                if candidate.is_file() and _sha256_file(candidate) != digest:
+                    problems.append({"code": "BACKUP_DRIFT", "path": str(path)})
+    else:
+        # An artifact written before the manifest recorded its data root cannot be
+        # checked against the rows' absolute paths; say so instead of claiming ok.
+        problems.append({"code": "BACKUP_UNKNOWN_DATA_ROOT"})
+    if facts["foreignKeyViolations"]:
+        problems.append(
+            {"code": "BACKUP_FOREIGN_KEYS", "violations": facts["foreignKeyViolations"]}
+        )
     return {
         "manifest": manifest,
         "manifestSha256": _sha256_bytes(manifest_path.read_bytes()),
         "databaseFacts": facts,
         "consistency": consistency,
         "fileCount": len(manifest.get("files") or []),
+        "verified": not problems,
+        "problems": problems,
     }
 
 
@@ -524,7 +813,9 @@ def inspect_backup(
         "consistent": verified["consistency"]["consistent"],
         "documents": verified["consistency"]["documents"],
         "schemaVersions": verified["databaseFacts"]["schemaVersions"],
-        "verified": True,
+        "verified": verified["verified"],
+        "problems": verified["problems"],
+        "rejectedLinks": list(manifest.get("rejectedLinks") or []),
     }
 
 
@@ -564,6 +855,24 @@ def restore_backup(
     )
     verified = _verify_artifact(artifact)
 
+    # A snapshot whose database fails its own referential integrity is damaged,
+    # not merely incomplete: publishing it would replace a working installation
+    # with an internally broken one. Missing original files are different — they
+    # are reported (`verified: false`) and still restorable, because refusing them
+    # would lock a user out of the only backup they have.
+    violations = verified["databaseFacts"]["foreignKeyViolations"]
+    if violations:
+        raise BackupError(
+            "BACKUP_FOREIGN_KEYS",
+            "备份数据库存在外键引用违规，已拒绝恢复，当前数据未被改动。",
+            422,
+            details={
+                "violations": violations,
+                "samples": verified["databaseFacts"]["foreignKeyViolationSamples"],
+                "sampleLimit": FK_SAMPLE_LIMIT,
+            },
+        )
+
     pending = _pending_restore(data_root)
     if pending:
         # A previous restore died between its two renames. Refuse to guess.
@@ -577,12 +886,22 @@ def restore_backup(
     stamp = datetime.now(UTC).strftime("%Y%m%dT%H%M%S")
     staging = data_root / f"{RESTORE_STAGING_PREFIX}{stamp}"
     previous = data_root / f"{RESTORE_PREVIOUS_PREFIX}{stamp}"
+    # What was actually here before this call. A failed restore has to put back
+    # exactly this, including "nothing": the previous version only restored what
+    # it found in `previous/`, so a restore into an empty root that failed still
+    # left a fresh database and a fresh documents/ behind while reporting that it
+    # had rolled back.
+    db_relpath = DB_RELPATH.as_posix()
+    existed_before: dict[str, bool] = {db_relpath: database_file.is_file()}
+    for directory in FILE_RESOURCE_DIRS:
+        existed_before[directory] = (data_root / directory).exists()
     try:
         # 1. Stage the artifact next to the data root (same filesystem).
         (staging / "index").mkdir(parents=True)
         shutil.copy2(artifact / DB_RELPATH, staging / DB_RELPATH)
-        if (artifact / "documents").is_dir():
-            shutil.copytree(artifact / "documents", staging / "documents")
+        for directory in FILE_RESOURCE_DIRS:
+            if (artifact / directory).is_dir():
+                shutil.copytree(artifact / directory, staging / directory)
         # 2. Keep a consistent copy of what is live now, plus what to put back.
         (previous / "index").mkdir(parents=True)
         if database_file.is_file():
@@ -593,28 +912,39 @@ def restore_backup(
                 "createdAt": _now(),
                 "restoredFrom": identifier,
                 "databasePath": str(database_file),
-                "documentsPath": str(data_root / "documents"),
+                "existedBefore": existed_before,
                 "previousDatabase": (previous / DB_RELPATH).as_posix(),
-                "previousDocuments": (previous / "documents").as_posix(),
+                "previousDirectories": {
+                    directory: (previous / directory).as_posix()
+                    for directory in FILE_RESOURCE_DIRS
+                    if existed_before[directory]
+                },
                 "instructions": (
-                    "Copy previousDatabase over databasePath and move previousDocuments "
-                    "back to documentsPath to undo the interrupted restore."
+                    "Copy previousDatabase over databasePath, move each "
+                    "previousDirectories entry back to its literal name, and remove "
+                    "any directory listed as false in existedBefore. That restores "
+                    "the state from before the interrupted restore."
                 ),
             },
         )
+    except OSError as exc:
+        shutil.rmtree(staging, ignore_errors=True)
+        shutil.rmtree(previous, ignore_errors=True)
+        raise _as_disk_error(exc, operation="restore") from exc
     except BaseException:
         shutil.rmtree(staging, ignore_errors=True)
         shutil.rmtree(previous, ignore_errors=True)
         raise
 
-    live_documents = data_root / "documents"
-    staged_documents = staging / "documents"
     try:
         # 3. Publish the files first: rename aside, rename in (both atomic).
-        if live_documents.exists():
-            os.replace(live_documents, previous / "documents")
-        if staged_documents.is_dir():
-            os.replace(staged_documents, live_documents)
+        for directory in FILE_RESOURCE_DIRS:
+            live = data_root / directory
+            staged = staging / directory
+            if live.exists():
+                os.replace(live, previous / directory)
+            if staged.is_dir():
+                os.replace(staged, live)
         # 4. Then commit the database, atomically for SQLite.
         if database_file.is_file():
             repo.copy_database(staging / DB_RELPATH, database_file)
@@ -627,22 +957,42 @@ def restore_backup(
             database_file=database_file,
             data_root=data_root,
             previous=previous,
+            existed_before=existed_before,
         )
         if problems:
+            residue = [
+                str(path)
+                for path, key in (
+                    (database_file, db_relpath),
+                    *((data_root / directory, directory) for directory in FILE_RESOURCE_DIRS),
+                )
+                if path.exists() and not existed_before.get(key, True)
+            ]
             raise BackupError(
                 "BACKUP_RESTORE_FAILED",
                 "恢复失败且自动回滚未完成，请按 ROLLBACK.json 手动恢复。",
                 500,
-                details={"problems": problems, "previousDir": str(previous)},
+                details={
+                    "problems": problems,
+                    "previousDir": str(previous),
+                    "residue": residue,
+                },
             ) from exc
         # The rollback succeeded: the pre-restore copy is no longer needed, and
         # leaving it would trip the pending-restore guard on the next attempt.
         shutil.rmtree(previous, ignore_errors=True)
+        if isinstance(exc, OSError) and exc.errno in SPACE_ERRORS:
+            raise BackupError(
+                "BACKUP_NO_SPACE",
+                "磁盘空间不足，恢复已中止并回滚到恢复前的状态。",
+                507,
+                details={"operation": "restore", "errno": exc.errno, "rolledBack": True},
+            ) from exc
         raise BackupError(
             "BACKUP_RESTORE_FAILED",
             "恢复失败，已回滚到恢复前的状态。",
             500,
-            details={"cause": f"{type(exc).__name__}: {exc}"},
+            details={"cause": f"{type(exc).__name__}: {exc}", "rolledBack": True},
         ) from exc
     finally:
         shutil.rmtree(staging, ignore_errors=True)
@@ -654,27 +1004,47 @@ def restore_backup(
         "documents": verified["consistency"]["documents"],
         "schemaVersions": verified["databaseFacts"]["schemaVersions"],
         "migratedTo": _database_facts(database_file)["schemaVersions"],
+        "verified": verified["verified"],
+        "problems": verified["problems"],
     }
 
 
-def _rollback(*, database_file: Path, data_root: Path, previous: Path) -> list[str]:
-    """Put the previous database and documents back; report what failed."""
+def _rollback(
+    *,
+    database_file: Path,
+    data_root: Path,
+    previous: Path,
+    existed_before: Mapping[str, bool],
+) -> list[str]:
+    """Put the previous state back, including "nothing was here"; report failures.
+
+    Restoring only what `previous/` holds is not enough: when the live database
+    or a resource directory did not exist before the attempt, the half-restored
+    one has to be removed, otherwise the installation is neither the old state
+    nor the new one.
+    """
     problems: list[str] = []
+    db_relpath = DB_RELPATH.as_posix()
     previous_db = previous / DB_RELPATH
-    if previous_db.is_file():
-        try:
+    try:
+        if previous_db.is_file():
             repo.copy_database(previous_db, database_file)
-        except Exception as exc:  # noqa: BLE001 - reported, not swallowed
-            problems.append(f"database rollback failed: {type(exc).__name__}: {exc}")
-    previous_documents = previous / "documents"
-    live_documents = data_root / "documents"
-    if previous_documents.is_dir():
+        elif not existed_before.get(db_relpath, True) and database_file.is_file():
+            database_file.unlink()
+    except Exception as exc:  # noqa: BLE001 - reported, not swallowed
+        problems.append(f"database rollback failed: {type(exc).__name__}: {exc}")
+    for directory in FILE_RESOURCE_DIRS:
+        previous_dir = previous / directory
+        live = data_root / directory
         try:
-            if live_documents.exists():
-                os.replace(live_documents, previous / "documents.failed")
-            os.replace(previous_documents, live_documents)
+            if previous_dir.is_dir():
+                if live.exists():
+                    os.replace(live, previous / f"{directory}.failed")
+                os.replace(previous_dir, live)
+            elif not existed_before.get(directory, True) and live.exists():
+                shutil.rmtree(live)
         except OSError as exc:
-            problems.append(f"documents rollback failed: {type(exc).__name__}: {exc}")
+            problems.append(f"{directory} rollback failed: {type(exc).__name__}: {exc}")
     return problems
 
 

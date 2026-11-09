@@ -11,7 +11,9 @@ that fails, and a migration step that raises).
 
 from __future__ import annotations
 
+import errno
 import json
+import os
 import shutil
 import sqlite3
 from concurrent.futures import ThreadPoolExecutor
@@ -75,6 +77,15 @@ def _document_ids(db_path: Path) -> list[str]:
 def _ledger_ids(db_path: Path) -> list[str]:
     with database.get_connection(db_path) as conn:
         return [row[0] for row in conn.execute("SELECT id FROM backups ORDER BY id")]
+
+
+def _fingerprint_tree(root: Path) -> dict[str, str]:
+    """Every file under ``root`` and its hash — "the data root did not change"."""
+    return {
+        path.relative_to(root).as_posix(): service._sha256_file(path)
+        for path in sorted(root.rglob("*"))
+        if path.is_file()
+    }
 
 
 # ---------------------------------------------------------------------------
@@ -520,3 +531,456 @@ def test_an_installation_stamped_at_0009_gains_note_links_then_the_backup_ledger
     # And the backup service works on that upgraded installation.
     summary = create_backup(db_path=db_path)
     assert summary["snapshotId"].startswith("backup_")
+
+
+# ---------------------------------------------------------------------------
+# P1 — restore puts back every file-resource directory, not just documents/
+# ---------------------------------------------------------------------------
+
+
+def _seed_legacy_export(data_root: Path, payload: bytes = b"q1") -> Path:
+    legacy = data_root / "wrong_questions" / "export.json"
+    legacy.parent.mkdir(parents=True, exist_ok=True)
+    legacy.write_bytes(payload)
+    return legacy
+
+
+def test_restore_puts_wrong_questions_back_into_a_new_root(tmp_path: Path) -> None:
+    """Byte-for-byte: a backup that holds wrong_questions/ must restore it too.
+
+    The old behaviour copied the directory into the artifact and then ignored it
+    on restore, so a restored installation was the snapshot for the database and
+    documents/ but whatever happened to be live for wrong_questions/.
+    """
+    source_root = tmp_path / "source" / "data"
+    source_db = source_root / "index" / "zhifan.sqlite3"
+    database.init_database(source_db)
+    _seed_document(source_root, source_db, "doc_1", payload=b"v1")
+    legacy = _seed_legacy_export(source_root, b'{"exported": "at backup time"}')
+    expected = legacy.read_bytes()
+    summary = create_backup(db_path=source_db)
+
+    # A different installation: no database, no documents/, no wrong_questions/.
+    target_root = tmp_path / "target" / "data"
+    artifacts = target_root / "backups"
+    artifacts.mkdir(parents=True)
+    (target_root / "index").mkdir(parents=True)
+    shutil.copytree(Path(summary["artifactPath"]), artifacts / summary["snapshotId"])
+    target_db = target_root / "index" / "zhifan.sqlite3"
+
+    restored = restore_backup(summary["snapshotId"], confirm=True, db_path=target_db)
+
+    assert restored["documents"] == 1
+    restored_export = target_root / "wrong_questions" / "export.json"
+    assert restored_export.is_file(), "the backup contains it, so the restore must publish it"
+    assert restored_export.read_bytes() == expected
+    assert (target_root / "documents" / "doc_1" / "source.pdf").read_bytes() == b"v1"
+
+
+def test_restore_replaces_wrong_questions_instead_of_leaving_the_live_one(
+    install: tuple[Path, Path],
+) -> None:
+    db_path, data_root = install
+    _seed_legacy_export(data_root, b"at-backup")
+    summary = create_backup(db_path=db_path)
+
+    _seed_legacy_export(data_root, b"after-backup")
+    restore_backup(summary["snapshotId"], confirm=True, db_path=db_path)
+
+    assert (data_root / "wrong_questions" / "export.json").read_bytes() == b"at-backup"
+
+
+def test_failed_restore_rolls_back_every_file_resource_directory(
+    install: tuple[Path, Path], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    db_path, data_root = install
+    legacy = _seed_legacy_export(data_root, b"before")
+    summary = create_backup(db_path=db_path)
+    legacy.write_bytes(b"after")
+
+    def _boom(conn):
+        raise RuntimeError("injected migration failure")
+
+    injected = migrations.Migration(version="0011_injected", name="injected", apply=_boom)
+    real_registered = migrations.registered
+    monkeypatch.setattr(migrations, "registered", lambda: (*real_registered(), injected))
+
+    with pytest.raises(BackupError) as raised:
+        restore_backup(summary["snapshotId"], confirm=True, db_path=db_path)
+
+    assert raised.value.code == "BACKUP_RESTORE_FAILED"
+    assert legacy.read_bytes() == b"after", "the pre-restore export must come back"
+    assert not [path for path in data_root.iterdir() if path.name.startswith(".restore")]
+
+
+# ---------------------------------------------------------------------------
+# P3 — verified/consistent must not paper over a gap
+# ---------------------------------------------------------------------------
+
+
+def test_a_missing_source_file_is_not_reported_as_verified(
+    install: tuple[Path, Path],
+) -> None:
+    db_path, data_root = install
+    (data_root / "documents" / "doc_1" / "source.pdf").unlink()
+
+    summary = create_backup(db_path=db_path)
+
+    assert summary["consistent"] is False
+    assert summary["missingSourceFiles"] == ["documents/doc_1/source.pdf"]
+    assert {"code": "BACKUP_MISSING_SOURCE", "path": "documents/doc_1/source.pdf"} in (
+        summary["problems"]
+    )
+    inspected = inspect_backup(summary["snapshotId"], db_path=db_path)
+    assert inspected["verified"] is False
+    assert inspected["consistent"] is False
+    assert {"code": "BACKUP_MISSING_SOURCE", "path": "documents/doc_1/source.pdf"} in (
+        inspected["problems"]
+    )
+
+    # The rows and directories still agree, so a restore is allowed — but it has
+    # to say what it is: not verified.
+    restored = restore_backup(summary["snapshotId"], confirm=True, db_path=db_path)
+    assert restored["verified"] is False
+    assert restored["problems"]
+
+
+def test_foreign_key_violations_are_not_reported_as_verified(
+    install: tuple[Path, Path],
+) -> None:
+    db_path, _data_root = install
+    with sqlite3.connect(db_path) as conn:
+        conn.execute(
+            "INSERT INTO pages(id, document_id, page_number, text, created_at)"
+            " VALUES ('orphan-page', 'missing-doc', 1, 'text', 't')"
+        )
+        conn.commit()
+
+    summary = create_backup(db_path=db_path)
+    manifest = json.loads(
+        (Path(summary["artifactPath"]) / "manifest.json").read_text(encoding="utf-8")
+    )
+    assert manifest["database"]["foreignKeyViolations"] == 1
+    assert {"code": "BACKUP_FOREIGN_KEYS", "violations": 1} in summary["problems"]
+
+    inspected = inspect_backup(summary["snapshotId"], db_path=db_path)
+    assert inspected["verified"] is False
+    assert any(problem["code"] == "BACKUP_FOREIGN_KEYS" for problem in inspected["problems"])
+
+
+def test_a_snapshot_taken_while_a_source_file_changes_is_refused(
+    install: tuple[Path, Path], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The database is copied first and the files second; a change in between is
+    a snapshot of two different moments, and publishing it silently is the bug."""
+    db_path, data_root = install
+    source = data_root / "documents" / "doc_1" / "source.pdf"
+    real_copy = backup_repo.copy_database
+
+    def copy_then_change(source_db, target_db):
+        real_copy(source_db, target_db)
+        if Path(source_db) == db_path:
+            source.write_bytes(b"v2-while-copying")
+
+    monkeypatch.setattr(backup_repo, "copy_database", copy_then_change)
+
+    with pytest.raises(BackupError) as raised:
+        create_backup(db_path=db_path)
+
+    assert raised.value.code == "BACKUP_DRIFT"
+    assert raised.value.status == 409
+    assert raised.value.details["changedFiles"] == ["documents/doc_1/source.pdf"]
+    assert list((data_root / "backups").iterdir()) == [], "nothing may be published"
+
+
+def test_an_artifact_whose_database_and_files_disagree_is_not_verified(
+    install: tuple[Path, Path],
+) -> None:
+    """A torn artifact that still passes its own hash checks must not be verified.
+
+    The manifest lists every file's sha256, so a later hand-edit that keeps the
+    hashes in sync is invisible to that check. The `sourceAnchor` recorded before
+    the database snapshot is what catches it.
+    """
+    db_path, _data_root = install
+    summary = create_backup(db_path=db_path)
+    artifact = Path(summary["artifactPath"])
+    manifest_path = artifact / "manifest.json"
+    manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+
+    target = "documents/doc_1/source.pdf"
+    payload = b"a-different-moment"
+    (artifact / target).write_bytes(payload)
+    for entry in manifest["files"]:
+        if entry["path"] == target:
+            entry["bytes"] = len(payload)
+            entry["sha256"] = service._sha256_bytes(payload)
+    manifest_path.write_text(json.dumps(manifest), encoding="utf-8")
+
+    inspected = inspect_backup(summary["snapshotId"], db_path=db_path)
+
+    assert inspected["verified"] is False
+    assert {"code": "BACKUP_DRIFT", "path": target} in inspected["problems"]
+
+
+def test_an_artifact_without_a_recorded_data_root_is_not_verified(
+    install: tuple[Path, Path],
+) -> None:
+    """Without `dataRoot` the rows' absolute paths cannot be checked at all."""
+    db_path, _data_root = install
+    summary = create_backup(db_path=db_path)
+    manifest_path = Path(summary["artifactPath"]) / "manifest.json"
+    manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+    manifest.pop("dataRoot")
+    manifest_path.write_text(json.dumps(manifest), encoding="utf-8")
+
+    inspected = inspect_backup(summary["snapshotId"], db_path=db_path)
+
+    assert inspected["verified"] is False
+    assert {"code": "BACKUP_UNKNOWN_DATA_ROOT"} in inspected["problems"]
+
+
+def test_a_snapshot_with_foreign_key_violations_is_refused_and_changes_nothing(
+    install: tuple[Path, Path],
+) -> None:
+    """A database that disagrees with itself must not replace a working one.
+
+    The FK violation is reported by `inspect` (verified: false) *and* refused by
+    `restore`; the second half is the one that protects the installation. The
+    fingerprint comparison covers both stores, so a restore that swapped only
+    one of them would fail here too.
+    """
+    db_path, data_root = install
+    with sqlite3.connect(db_path) as conn:
+        conn.execute(
+            "INSERT INTO pages(id, document_id, page_number, text, created_at)"
+            " VALUES ('orphan-page', 'missing-doc', 1, 'text', 't')"
+        )
+        conn.commit()
+    (data_root / "documents" / "doc_1" / "source.pdf").write_bytes(b"live-after-backup")
+    summary = create_backup(db_path=db_path)
+    # Move the live installation on, so "untouched" is distinguishable from
+    # "restored from the snapshot".
+    (data_root / "documents" / "doc_1" / "source.pdf").write_bytes(b"live-now")
+    before = _fingerprint_tree(data_root)
+
+    with pytest.raises(BackupError) as raised:
+        restore_backup(summary["snapshotId"], confirm=True, db_path=db_path)
+
+    assert (raised.value.code, raised.value.status) == ("BACKUP_FOREIGN_KEYS", 422)
+    assert raised.value.details["violations"] == 1
+    assert raised.value.details["samples"][0][0] == "pages"
+    assert raised.value.details["sampleLimit"] == 20
+    assert _fingerprint_tree(data_root) == before, "nothing under the data root may change"
+    assert not [path for path in data_root.iterdir() if path.name.startswith(".restore")]
+
+
+# ---------------------------------------------------------------------------
+# P4 — a failed restore into an empty root must not claim it rolled back
+# ---------------------------------------------------------------------------
+
+
+def test_a_failed_restore_into_a_fresh_root_leaves_nothing_behind(
+    install: tuple[Path, Path], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    db_path, data_root = install
+    summary = create_backup(db_path=db_path)
+    db_path.unlink()
+    shutil.rmtree(data_root / "documents")
+
+    def _boom(conn):
+        raise RuntimeError("injected startup failure")
+
+    monkeypatch.setattr(migrations, "registered", lambda: (
+        *migrations.registered(),
+        migrations.Migration(version="0011_injected", name="injected", apply=_boom),
+    ))
+
+    with pytest.raises(BackupError) as raised:
+        restore_backup(summary["snapshotId"], confirm=True, db_path=db_path)
+
+    assert raised.value.code == "BACKUP_RESTORE_FAILED"
+    assert raised.value.details["rolledBack"] is True
+    assert "problems" not in raised.value.details
+    assert not db_path.exists(), "there was no database before; a failed restore must not leave one"
+    assert not (data_root / "documents").exists(), (
+        "there were no documents before; a failed restore must not leave them"
+    )
+    assert not [path for path in data_root.iterdir() if path.name.startswith(".restore")]
+
+
+def test_a_failed_restore_that_cannot_clean_up_names_the_residue(
+    install: tuple[Path, Path], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    db_path, data_root = install
+    summary = create_backup(db_path=db_path)
+    db_path.unlink()
+    shutil.rmtree(data_root / "documents")
+    created_documents = data_root / "documents"
+
+    def _boom(conn):
+        raise RuntimeError("injected startup failure")
+
+    monkeypatch.setattr(migrations, "registered", lambda: (
+        *migrations.registered(),
+        migrations.Migration(version="0011_injected", name="injected", apply=_boom),
+    ))
+    real_rmtree = shutil.rmtree
+
+    def rmtree(path, *args, **kwargs):
+        if Path(path) == created_documents:
+            raise OSError(errno.EACCES, "injected lock")
+        return real_rmtree(path, *args, **kwargs)
+
+    monkeypatch.setattr(shutil, "rmtree", rmtree)
+
+    with pytest.raises(BackupError) as raised:
+        restore_backup(summary["snapshotId"], confirm=True, db_path=db_path)
+
+    assert raised.value.code == "BACKUP_RESTORE_FAILED"
+    assert "problems" in raised.value.details
+    assert raised.value.details["residue"] == [str(created_documents)]
+    assert created_documents.exists()
+
+
+# ---------------------------------------------------------------------------
+# P5 — a link inside the data root is refused, never followed
+# ---------------------------------------------------------------------------
+
+
+def _make_link(target: Path, link: Path) -> None:
+    try:
+        os.symlink(target, link, target_is_directory=target.is_dir())
+    except (OSError, NotImplementedError):  # pragma: no cover - platform dependent
+        pytest.skip("this host does not allow creating a symlink")
+
+
+def test_a_linked_file_is_refused_and_named_in_the_manifest(
+    install: tuple[Path, Path], tmp_path: Path
+) -> None:
+    db_path, data_root = install
+    outside = tmp_path / "outside-secret.txt"
+    outside.write_bytes(b"not-part-of-this-installation")
+    _make_link(outside, data_root / "documents" / "doc_1" / "external.txt")
+
+    summary = create_backup(db_path=db_path)
+
+    assert summary["rejectedLinks"] == [
+        {"path": "documents/doc_1/external.txt", "kind": "file"}
+    ]
+    artifact = Path(summary["artifactPath"])
+    assert not (artifact / "documents" / "doc_1" / "external.txt").exists(), (
+        "the file behind the link belongs to another directory and must not travel"
+    )
+    manifest = json.loads((artifact / "manifest.json").read_text(encoding="utf-8"))
+    assert manifest["rejectedLinks"] == summary["rejectedLinks"]
+    assert manifest["consistency"]["rejectedLinks"] == ["documents/doc_1/external.txt"]
+
+
+def test_a_linked_directory_is_refused_and_named_in_the_manifest(
+    install: tuple[Path, Path], tmp_path: Path
+) -> None:
+    db_path, data_root = install
+    outside_dir = tmp_path / "outside-dir"
+    outside_dir.mkdir()
+    (outside_dir / "payload.bin").write_bytes(b"outside")
+    _make_link(outside_dir, data_root / "documents" / "doc_1" / "linked")
+
+    summary = create_backup(db_path=db_path)
+
+    assert summary["rejectedLinks"] == [
+        {"path": "documents/doc_1/linked", "kind": "directory"}
+    ]
+    artifact = Path(summary["artifactPath"])
+    assert not (artifact / "documents" / "doc_1" / "linked").exists()
+    inspected = inspect_backup(summary["snapshotId"], db_path=db_path)
+    assert inspected["rejectedLinks"] == summary["rejectedLinks"]
+
+
+# ---------------------------------------------------------------------------
+# P8 — disk failures are domain errors, never a bare 500
+# ---------------------------------------------------------------------------
+
+
+def test_running_out_of_disk_during_backup_is_a_domain_error(
+    install: tuple[Path, Path], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    db_path, data_root = install
+
+    def full(*args, **kwargs):
+        raise OSError(errno.ENOSPC, "No space left on device")
+
+    monkeypatch.setattr(shutil, "copy2", full)
+
+    with pytest.raises(BackupError) as raised:
+        create_backup(db_path=db_path)
+
+    assert (raised.value.code, raised.value.status) == ("BACKUP_NO_SPACE", 507)
+    assert raised.value.details["operation"] == "backup"
+    assert list((data_root / "backups").iterdir()) == [], "no staging may survive"
+
+
+def test_running_out_of_disk_during_restore_is_a_domain_error(
+    install: tuple[Path, Path], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    db_path, data_root = install
+    summary = create_backup(db_path=db_path)
+    source = data_root / "documents" / "doc_1" / "source.pdf"
+    source.write_bytes(b"v2")
+
+    def full(*args, **kwargs):
+        raise OSError(errno.ENOSPC, "No space left on device")
+
+    monkeypatch.setattr(shutil, "copy2", full)
+
+    with pytest.raises(BackupError) as raised:
+        restore_backup(summary["snapshotId"], confirm=True, db_path=db_path)
+
+    assert (raised.value.code, raised.value.status) == ("BACKUP_NO_SPACE", 507)
+    monkeypatch.undo()
+    assert source.read_bytes() == b"v2", "the live installation is untouched"
+    assert not [path for path in data_root.iterdir() if path.name.startswith(".restore")]
+
+
+def test_running_out_of_disk_while_committing_the_database_rolls_back_and_reports(
+    install: tuple[Path, Path], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    db_path, data_root = install
+    summary = create_backup(db_path=db_path)
+    source = data_root / "documents" / "doc_1" / "source.pdf"
+    source.write_bytes(b"v2")
+    real_copy = backup_repo.copy_database
+
+    def full(source_db, target_db):
+        if Path(source_db).parent.parent.name.startswith(service.RESTORE_STAGING_PREFIX):
+            raise OSError(errno.ENOSPC, "No space left on device")
+        return real_copy(source_db, target_db)
+
+    monkeypatch.setattr(backup_repo, "copy_database", full)
+
+    with pytest.raises(BackupError) as raised:
+        restore_backup(summary["snapshotId"], confirm=True, db_path=db_path)
+
+    assert (raised.value.code, raised.value.status) == ("BACKUP_NO_SPACE", 507)
+    assert raised.value.details["rolledBack"] is True
+    monkeypatch.undo()
+    assert source.read_bytes() == b"v2"
+    assert _document_ids(db_path) == ["doc_1"]
+    assert not [path for path in data_root.iterdir() if path.name.startswith(".restore")]
+
+
+def test_a_non_space_io_error_is_also_a_domain_error(
+    install: tuple[Path, Path], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    db_path, data_root = install
+
+    def denied(*args, **kwargs):
+        raise OSError(errno.EACCES, "Permission denied")
+
+    monkeypatch.setattr(shutil, "copy2", denied)
+
+    with pytest.raises(BackupError) as raised:
+        create_backup(db_path=db_path)
+
+    assert (raised.value.code, raised.value.status) == ("BACKUP_IO_ERROR", 500)
+    assert list((data_root / "backups").iterdir()) == []
