@@ -44,8 +44,8 @@ function renderShell(initialPath = '/') {
 
 describe('Four-item navigation manifest', () => {
   it('declares exactly the four frozen primary entries and settings as the only navigation owners', () => {
-    expect(PRIMARY_NAV.map((item) => item.label)).toEqual(['概览', '目标', '复习', '笔记'])
-    expect(PRIMARY_NAV.map((item) => item.to)).toEqual(['/', '/goals', '/review', '/notes'])
+    expect(PRIMARY_NAV.map((item) => item.label)).toEqual(['概览', '笔记', '目标', '复习'])
+    expect(PRIMARY_NAV.map((item) => item.to)).toEqual(['/', '/notes', '/goals', '/review'])
     // 冻结 IA：不再有“学习/内容库/OpenUI”一级入口。
     expect(PRIMARY_NAV.map((item) => item.id)).not.toContain('learning')
     expect(SETTINGS_NAV.label).toBe('设置')

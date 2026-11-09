@@ -98,7 +98,7 @@ beforeEach(() => {
 describe('Sidebar resize handle', () => {
   it('exposes separator semantics with the current width and bounds', () => {
     renderShell('/')
-    const handle = screen.getByRole('separator', { name: '调整侧栏宽度' })
+    const handle = screen.getByRole('separator', { name: '调整导航宽度' })
 
     expect(handle).toHaveAttribute('aria-orientation', 'vertical')
     expect(handle).toHaveAttribute('aria-valuenow', String(SIDEBAR_DEFAULT_WIDTH))
@@ -109,7 +109,7 @@ describe('Sidebar resize handle', () => {
 
   it('changes the real width while dragging, keeps it after release and persists it', () => {
     const { container } = renderShell('/')
-    const handle = screen.getByRole('separator', { name: '调整侧栏宽度' })
+    const handle = screen.getByRole('separator', { name: '调整导航宽度' })
 
     fireEvent.pointerDown(handle, { clientX: SIDEBAR_DEFAULT_WIDTH, button: 0, pointerId: 1 })
     fireEvent.pointerMove(handle, { clientX: SIDEBAR_DEFAULT_WIDTH + 80, pointerId: 1 })
@@ -124,7 +124,7 @@ describe('Sidebar resize handle', () => {
 
   it('clamps to the min/max range instead of running past it', () => {
     renderShell('/')
-    const handle = screen.getByRole('separator', { name: '调整侧栏宽度' })
+    const handle = screen.getByRole('separator', { name: '调整导航宽度' })
 
     fireEvent.pointerDown(handle, { clientX: 200, button: 0, pointerId: 1 })
     fireEvent.pointerMove(handle, { clientX: -5000, pointerId: 1 })
@@ -137,7 +137,7 @@ describe('Sidebar resize handle', () => {
 
   it('restores the default width on double click and on Home', () => {
     renderShell('/')
-    const handle = screen.getByRole('separator', { name: '调整侧栏宽度' })
+    const handle = screen.getByRole('separator', { name: '调整导航宽度' })
 
     fireEvent.keyDown(handle, { key: 'ArrowRight' })
     expect(handle).toHaveAttribute('aria-valuenow', String(SIDEBAR_DEFAULT_WIDTH + RESIZE_STEP))
@@ -154,10 +154,10 @@ describe('Sidebar resize handle', () => {
 describe('Agent panel resize handle', () => {
   it('is only present while the panel is open and resizes it with inverted direction', () => {
     const { container } = renderShell('/')
-    expect(screen.queryByRole('separator', { name: '调整 Agent 面板宽度' })).not.toBeInTheDocument()
+    expect(screen.queryByRole('separator', { name: '调整 Agent 宽度' })).not.toBeInTheDocument()
 
     fireEvent.click(screen.getByRole('button', { name: '打开 Agent' }))
-    const handle = screen.getByRole('separator', { name: '调整 Agent 面板宽度' })
+    const handle = screen.getByRole('separator', { name: '调整 Agent 宽度' })
     expect(handle).toHaveAttribute('aria-valuenow', String(AGENT_DEFAULT_WIDTH))
     expect(handle).toHaveAttribute('aria-valuemin', String(AGENT_MIN_WIDTH))
     expect(handle).toHaveAttribute('aria-valuemax', String(AGENT_MAX_WIDTH))
@@ -179,9 +179,9 @@ describe('Agent panel resize handle', () => {
 describe('Shell layout preferences persist separately from content state', () => {
   it('keeps width and open/collapsed preferences across a remount (refresh) and module switch', () => {
     const first = renderShell('/notes')
-    fireEvent.pointerDown(screen.getByRole('separator', { name: '调整侧栏宽度' }), { clientX: 240, button: 0, pointerId: 1 })
-    fireEvent.pointerMove(screen.getByRole('separator', { name: '调整侧栏宽度' }), { clientX: 300, pointerId: 1 })
-    fireEvent.pointerUp(screen.getByRole('separator', { name: '调整侧栏宽度' }), { pointerId: 1 })
+    fireEvent.pointerDown(screen.getByRole('separator', { name: '调整导航宽度' }), { clientX: SIDEBAR_DEFAULT_WIDTH, button: 0, pointerId: 1 })
+    fireEvent.pointerMove(screen.getByRole('separator', { name: '调整导航宽度' }), { clientX: SIDEBAR_DEFAULT_WIDTH + 60, pointerId: 1 })
+    fireEvent.pointerUp(screen.getByRole('separator', { name: '调整导航宽度' }), { pointerId: 1 })
     fireEvent.click(screen.getByRole('button', { name: '打开 Agent' }))
     first.unmount()
 
@@ -189,9 +189,9 @@ describe('Shell layout preferences persist separately from content state', () =>
     // 切模块/刷新后是同一个面板、同一份宽度，而不是“目标里收起、笔记里又是一份”。
     expect(second.container.querySelector('.app-shell')).toHaveAttribute('data-agent', 'open')
     expect(second.container.querySelector('.app-shell')).toHaveAttribute('data-sidebar', 'expanded')
-    expect(screen.getByRole('separator', { name: '调整侧栏宽度' })).toHaveAttribute('aria-valuenow', '300')
+    expect(screen.getByRole('separator', { name: '调整导航宽度' })).toHaveAttribute('aria-valuenow', String(SIDEBAR_DEFAULT_WIDTH + 60))
     expect(screen.getByRole('complementary', { name: 'Agent' })).toBeInTheDocument()
-    expect(storedLayout()).toMatchObject({ sidebarWidth: 300, agentOpen: true })
+    expect(storedLayout()).toMatchObject({ sidebarWidth: SIDEBAR_DEFAULT_WIDTH + 60, agentOpen: true })
   })
 
   it('does not touch workspace content state when the layout changes', () => {
@@ -199,9 +199,9 @@ describe('Shell layout preferences persist separately from content state', () =>
     workspaceStore.openTab({ kind: 'note', id: 'note_keep', revision: 1 })
     const before = workspaceStore.getSnapshot()
 
-    fireEvent.pointerDown(screen.getByRole('separator', { name: '调整侧栏宽度' }), { clientX: 240, button: 0, pointerId: 1 })
-    fireEvent.pointerMove(screen.getByRole('separator', { name: '调整侧栏宽度' }), { clientX: 280, pointerId: 1 })
-    fireEvent.pointerUp(screen.getByRole('separator', { name: '调整侧栏宽度' }), { pointerId: 1 })
+    fireEvent.pointerDown(screen.getByRole('separator', { name: '调整导航宽度' }), { clientX: SIDEBAR_DEFAULT_WIDTH, button: 0, pointerId: 1 })
+    fireEvent.pointerMove(screen.getByRole('separator', { name: '调整导航宽度' }), { clientX: 280, pointerId: 1 })
+    fireEvent.pointerUp(screen.getByRole('separator', { name: '调整导航宽度' }), { pointerId: 1 })
     fireEvent.click(screen.getByRole('button', { name: '打开 Agent' }))
 
     const after = workspaceStore.getSnapshot()

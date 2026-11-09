@@ -1,12 +1,13 @@
 import { useEffect, useRef, useState, type KeyboardEvent, type RefObject } from 'react'
 import { Send, Square, X } from 'lucide-react'
-import { Link } from 'react-router-dom'
+import { Link, useLocation } from 'react-router-dom'
 
 import { AgentToggle } from '@/components/layout/AgentToggle'
 import { PaneResizer } from '@/components/layout/PaneResizer'
 import { Button } from '@/components/ui/button'
 import { cancelRun, createRun, getRun, getRunEvents, TERMINAL_RUN_STATES } from '@/lib/clients/agent'
 import { AgentRunTracker, type RunTrackerSnapshot } from '@/lib/clients/agent-runs'
+import { pageTitleForPath } from '@/lib/routes'
 import { getConfigStatus } from '@/lib/desktop-config-api'
 import {
   AGENT_MAX_WIDTH,
@@ -230,7 +231,7 @@ function AgentComposer({ draft, onDraftChange }: DraftProps) {
           value={draft}
           onChange={(event) => onDraftChange(event.target.value)}
           rows={3}
-          placeholder="例如：解释这段内容，或把要点整理成一篇笔记"
+          placeholder="向知返 Agent 提问…"
           className="w-full resize-none rounded-xl border border-[var(--border)] bg-[var(--panel-bg)] px-3 py-2 text-sm text-[var(--ink)]"
         />
         <div className="flex items-center gap-2">
@@ -240,6 +241,8 @@ function AgentComposer({ draft, onDraftChange }: DraftProps) {
           <Button type="button" variant="ghost" onClick={stop} disabled={!snapshot || isTerminal(snapshot)}>
             <Square aria-hidden="true" className="h-4 w-4" />停止
           </Button>
+          {/* 与设计 A 的底栏一致：草稿只在本次工作台会话内保留，不落盘、不跨会话。 */}
+          <span className="ml-auto text-xs text-[var(--secondary)]" data-testid="agent-session-note">仅本次工作台会话</span>
         </div>
         {runActive ? (
           <p role="status" data-testid="agent-run-active-notice" className="text-xs leading-5 text-[var(--secondary)]">
@@ -269,6 +272,12 @@ type AgentDockProps = {
  */
 export function AgentDock({ rail = false, toggleRef }: AgentDockProps) {
   const { agentOpen, agentWidth } = useChromeLayout()
+  /**
+   * 当前页面上下文行（设计 A 的右栏形态）。页面名来自 `pageTitleForPath`，
+   * 不在这里另维护一份“路由→标题”映射；未配置模型时也显示，
+   * 因为它是位置提示，不是运行状态。
+   */
+  const pageLabel = pageTitleForPath(useLocation().pathname)
   /** 草稿在这里，而不是面板内部：关闭面板/切换模块都不丢输入。 */
   const [draft, setDraft] = useState('')
 
@@ -286,7 +295,7 @@ export function AgentDock({ rail = false, toggleRef }: AgentDockProps) {
     <>
       {agentOpen ? (
         <PaneResizer
-          label="调整 Agent 面板宽度"
+          label="调整 Agent 宽度"
           invert
           value={agentWidth}
           min={AGENT_MIN_WIDTH}
@@ -318,11 +327,14 @@ export function AgentDock({ rail = false, toggleRef }: AgentDockProps) {
         {agentOpen ? (
           <>
             <div data-testid="agent-panel-header" className="flex h-9 shrink-0 items-center gap-2 border-b border-[var(--border)] px-2 md:px-3">
-              <p className="min-w-0 flex-1 truncate text-sm font-semibold text-[var(--ink)]">Agent</p>
+              <p className="min-w-0 flex-1 truncate text-sm font-semibold text-[var(--ink)]">知返 Agent</p>
               <Button variant="ghost" aria-label="关闭 Agent" title="关闭 Agent（Esc）" className="h-8 min-h-0 w-8 shrink-0 p-0" onClick={close}>
                 <X aria-hidden="true" className="h-4 w-4" />
               </Button>
             </div>
+            <p className="shrink-0 border-b border-[var(--border)] px-3 py-2 text-xs text-[var(--secondary)]" data-testid="agent-context-page">
+              当前页面：{pageLabel}
+            </p>
             <AgentPanel draft={draft} onDraftChange={setDraft} />
           </>
         ) : null}

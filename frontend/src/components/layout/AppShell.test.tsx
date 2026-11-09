@@ -27,9 +27,9 @@ function renderShell(path = '/') {
 
 const PRIMARY_LINKS = [
   ['概览', '/'],
+  ['笔记', '/notes'],
   ['目标', '/goals'],
   ['复习', '/review'],
-  ['笔记', '/notes'],
 ] as const
 
 function expectPrimaryNav(nav: HTMLElement) {

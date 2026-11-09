@@ -87,7 +87,7 @@ export function AppShell() {
       <Sidebar collapsed={collapsed} onToggle={toggleSidebar} />
       {collapsed ? null : (
         <PaneResizer
-          label="调整侧栏宽度"
+          label="调整导航宽度"
           value={layout.sidebarWidth}
           min={SIDEBAR_MIN_WIDTH}
           max={SIDEBAR_MAX_WIDTH}

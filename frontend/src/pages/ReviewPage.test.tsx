@@ -1,173 +1,294 @@
-import { render, screen, within } from '@testing-library/react'
+import { render, screen, waitFor, within } from '@testing-library/react'
+import userEvent from '@testing-library/user-event'
 import { MemoryRouter } from 'react-router-dom'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
-import { listLegacyReviewTasks, listReviewSessions } from '@/lib/clients/review'
+import {
+  getReviewSession,
+  listReviewSchedules,
+  listReviewSessions,
+  type ReviewPrompt,
+  type ReviewRecords,
+  type ReviewSchedule,
+  type ReviewSession,
+} from '@/lib/clients/review'
+import { getConfigStatus, type ConfigStatus } from '@/lib/desktop-config-api'
 import { ReviewPage } from './ReviewPage'
 
 vi.mock('@/lib/clients/review', async (importOriginal) => ({
   ...(await importOriginal<typeof import('@/lib/clients/review')>()),
   listReviewSessions: vi.fn(),
-  listLegacyReviewTasks: vi.fn(),
+  listReviewSchedules: vi.fn(),
+  getReviewSession: vi.fn(),
+  recordReviewHint: vi.fn(),
+  recordReviewResponse: vi.fn(),
+  recordReviewFeedback: vi.fn(),
+  scheduleReviewNextCheck: vi.fn(),
 }))
 
+vi.mock('@/lib/desktop-config-api', () => ({ getConfigStatus: vi.fn() }))
+
+// 时钟可注入：日期文案不随真实日期漂移。
+vi.mock('@/lib/local-date', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('@/lib/local-date')>()
+  return {
+    ...actual,
+    readClock: () => ({
+      nowInstant: '2026-11-07T04:00:00.000Z',
+      deviceTimeZone: 'Asia/Taipei',
+      todayLocalDate: '2026-11-07',
+    }),
+  }
+})
+
 const listReviewSessionsMock = vi.mocked(listReviewSessions)
-const listLegacyReviewTasksMock = vi.mocked(listLegacyReviewTasks)
+const listReviewSchedulesMock = vi.mocked(listReviewSchedules)
+const getReviewSessionMock = vi.mocked(getReviewSession)
+const getConfigStatusMock = vi.mocked(getConfigStatus)
+
+const CONFIGURED: ConfigStatus = {
+  configured: true,
+  provider: 'deepseek',
+  has_api_key: true,
+  base_url: null,
+  model: null,
+  llm_enabled: true,
+  state: 'configured',
+  last_test_message: null,
+}
+
+const UNCONFIGURED: ConfigStatus = {
+  ...CONFIGURED,
+  configured: false,
+  has_api_key: false,
+  llm_enabled: false,
+  state: 'unconfigured',
+}
+
+const PROMPT: ReviewPrompt = {
+  id: 'p1',
+  sessionId: 's1',
+  sequence: 1,
+  interaction: 'recall',
+  body: '补全哨兵模式：\ncontainer=___',
+  origin: 'model',
+  originRef: null,
+  createdAt: '2026-11-06T00:00:00Z',
+}
+
+function makeSession(
+  overrides: Partial<ReviewSession> = {},
+  records: Partial<ReviewRecords> = {},
+): ReviewSession {
+  return {
+    id: 's1',
+    scopeKind: 'resource_section',
+    scope: { documentId: 'doc_1', unitId: 'unit_1', title: '第一章 内存模型' },
+    state: 'active',
+    revision: 2,
+    activityId: null,
+    title: null,
+    createdAt: '2026-11-06T00:00:00Z',
+    updatedAt: '2026-11-06T00:00:00Z',
+    startedAt: '2026-11-06T00:00:00Z',
+    endedAt: null,
+    mastery: null,
+    capabilityConclusion: null,
+    records: {
+      prompts: [PROMPT],
+      hints: [],
+      responses: [],
+      teachingSegments: [],
+      ...records,
+    },
+    ...overrides,
+  }
+}
+
+function makeSchedule(overrides: Partial<ReviewSchedule> = {}): ReviewSchedule {
+  return {
+    id: 'sch1',
+    sessionId: 's1',
+    scopeKind: 'resource_section',
+    scope: { documentId: 'doc_1', unitId: 'unit_1', title: '第一章 内存模型' },
+    dueAt: '2026-11-10',
+    state: 'scheduled',
+    reason: 'explicit_due_at',
+    evidence: {},
+    revision: 1,
+    createdAt: '2026-11-07T00:00:00Z',
+    updatedAt: '2026-11-07T00:00:00Z',
+    mastery: null,
+    capabilityConclusion: null,
+    ...overrides,
+  }
+}
 
 function renderReview() {
   return render(<MemoryRouter><ReviewPage /></MemoryRouter>)
 }
 
-function session(id: string, state: string, title = `会话 ${id}`) {
-  return {
-    id,
-    scopeKind: 'note' as const,
-    scope: { kind: 'note', noteId: 'note_1' },
-    state,
-    revision: 1,
-    activityId: null,
-    title,
-    createdAt: '2026-11-01T00:00:00Z',
-    updatedAt: '2026-11-02T00:00:00Z',
-    startedAt: null,
-    endedAt: null,
-    mastery: null,
-    capabilityConclusion: null,
-  }
-}
-
-function legacyItem(reviewTaskId: string, legacyStatus: string, documentTitle = `资料 ${reviewTaskId}`) {
-  return {
-    source: 'legacy_weakness',
-    reviewTaskId,
-    legacyStatus,
-    documentTitle,
-    questionStem: null,
-    learningUnitTitle: null,
-    legacyShape: 'legacy_weakness',
-  }
-}
-
-const EMPTY_LEGACY = {
-  items: [],
-  counts: { legacy_weakness: 0, legacy_recall: 0 },
-  readOnly: true as const,
-  copiedState: false as const,
-  legacyStatuses: ['pending', 'in_progress', 'awaiting_validation', 'validated'] as never,
-  mastery: null,
-}
-
 beforeEach(() => {
   vi.clearAllMocks()
   listReviewSessionsMock.mockResolvedValue([])
-  listLegacyReviewTasksMock.mockResolvedValue(EMPTY_LEGACY)
+  listReviewSchedulesMock.mockResolvedValue([])
+  getConfigStatusMock.mockResolvedValue(CONFIGURED)
+  getReviewSessionMock.mockResolvedValue(makeSession())
 })
 
-describe('ReviewPage', () => {
-  it('offers learning and legacy-queue entries when there is nothing to review', async () => {
+describe('ReviewPage 空态与失败态', () => {
+  it('offers real entries instead of a sample question when nothing is due', async () => {
+    renderReview()
+
+    const empty = await screen.findByTestId('review-empty')
+    expect(within(empty).getByText('今天没有到期复习')).toBeInTheDocument()
+    expect(within(empty).getByRole('link', { name: '去资料页创建复习' })).toHaveAttribute(
+      'href',
+      '/upload',
+    )
+    expect(within(empty).getByRole('link', { name: '去学习' })).toHaveAttribute('href', '/learning')
+    // 旧队列只是一个入口链接，不再渲染它的记录。
+    expect(screen.getAllByRole('link', { name: '打开旧复习队列' })[0]).toHaveAttribute(
+      'href',
+      '/weakness',
+    )
+    // 没有题目就不显示题目，也不出现掌握结论。
+    expect(screen.queryByTestId('review-question')).not.toBeInTheDocument()
+    expect(screen.queryByText(/已掌握/)).not.toBeInTheDocument()
+    expect(screen.getByTestId('review-summary')).toHaveTextContent('可作答会话 0 个')
+  })
+
+  it('does not treat finished or abandoned sessions as today’s work', async () => {
+    listReviewSessionsMock.mockResolvedValue([
+      makeSession({ id: 's_done', state: 'completed' }),
+      makeSession({ id: 's_gone', state: 'abandoned' }),
+    ])
+
     renderReview()
 
     expect(await screen.findByTestId('review-empty')).toBeInTheDocument()
-    expect(screen.getByRole('link', { name: '去学习' })).toHaveAttribute('href', '/learning')
-    expect(screen.getAllByRole('link', { name: '打开旧复习队列' })[0]).toHaveAttribute('href', '/weakness')
-    // 结束一次复习 ≠ 掌握：页面不出现掌握结论。
-    expect(screen.queryByText(/已掌握/)).not.toBeInTheDocument()
-    expect(screen.queryByTestId('review-group-pending')).not.toBeInTheDocument()
+    expect(screen.queryByTestId('review-workspace')).not.toBeInTheDocument()
   })
 
-  it('reports each interface failure separately instead of an empty queue', async () => {
-    listReviewSessionsMock.mockRejectedValue(new Error('会话接口不可用'))
+  it('reports a failed session read as an error, not as an empty queue, and retries', async () => {
+    const user = userEvent.setup()
+    listReviewSessionsMock.mockRejectedValueOnce(new Error('会话接口不可用'))
+    listReviewSessionsMock.mockResolvedValue([])
+
     renderReview()
 
-    expect(await screen.findByText('读取复习会话失败：会话接口不可用')).toBeInTheDocument()
+    const alert = await screen.findByTestId('review-sessions-error')
+    expect(alert).toHaveAttribute('role', 'alert')
+    expect(within(alert).getByText('读取复习会话失败：会话接口不可用')).toBeInTheDocument()
     expect(screen.queryByTestId('review-empty')).not.toBeInTheDocument()
-    expect(await screen.findByText(/旧复习队列目前为空/)).toBeInTheDocument()
-    // 会话读取失败时不能把旧队列以外的内容画成 0。
-    expect(screen.queryByTestId('review-read-scope')).not.toBeInTheDocument()
+    expect(screen.getByTestId('review-summary')).toHaveTextContent('数量未知')
+
+    await user.click(within(alert).getByRole('button', { name: '重试' }))
+    expect(await screen.findByTestId('review-empty')).toBeInTheDocument()
+    expect(listReviewSessionsMock).toHaveBeenCalledTimes(2)
   })
 
-  it('按后端状态分组：待处理 / 待验证 / 历史记录，且旧队列与新会话分块呈现', async () => {
+  it('keeps the workspace usable when only the schedule read fails', async () => {
+    listReviewSessionsMock.mockResolvedValue([makeSession()])
+    listReviewSchedulesMock.mockRejectedValue(new Error('排期接口不可用'))
+
+    renderReview()
+
+    const alert = await screen.findByTestId('review-schedules-error')
+    expect(alert).toHaveAttribute('role', 'alert')
+    expect(within(alert).getByText('读取复习排期失败：排期接口不可用')).toBeInTheDocument()
+    expect(await screen.findByTestId('review-question')).toHaveTextContent('补全哨兵模式')
+    expect(screen.getByTestId('review-evidence-next')).toHaveTextContent(
+      '算法推荐下次复习：尚未安排',
+    )
+  })
+
+  it('surfaces a failed session detail read instead of showing an empty session', async () => {
+    listReviewSessionsMock.mockResolvedValue([makeSession()])
+    getReviewSessionMock.mockRejectedValue(new Error('会话详情不可用'))
+
+    renderReview()
+
+    const alert = await screen.findByTestId('review-detail-error')
+    expect(alert).toHaveAttribute('role', 'alert')
+    expect(within(alert).getByText('读取所选会话失败：会话详情不可用')).toBeInTheDocument()
+    expect(screen.queryByTestId('review-question')).not.toBeInTheDocument()
+  })
+
+  it('shows recorded upcoming checks in the empty state from real schedules', async () => {
+    listReviewSessionsMock.mockResolvedValue([makeSession({ id: 's_done', state: 'completed' })])
+    listReviewSchedulesMock.mockResolvedValue([makeSchedule({ sessionId: 's_done' })])
+
+    renderReview()
+
+    const upcoming = await screen.findByTestId('review-upcoming')
+    expect(within(upcoming).getByText('第一章 内存模型')).toBeInTheDocument()
+    expect(within(upcoming).getByText('2026-11-10（3 天后）')).toBeInTheDocument()
+  })
+})
+
+describe('ReviewPage 模型配置与会话选择', () => {
+  it('disables model actions with an explicit reason and keeps local work available', async () => {
+    getConfigStatusMock.mockResolvedValue(UNCONFIGURED)
+    listReviewSessionsMock.mockResolvedValue([makeSession()])
+
+    renderReview()
+
+    const notice = await screen.findByTestId('review-unconfigured')
+    expect(notice).toHaveAttribute('role', 'alert')
+    expect(within(notice).getByText('尚未配置模型：模型相关动作已禁用')).toBeInTheDocument()
+    // 需要模型生成的动作显式禁用并说明原因。
+    expect(await screen.findByRole('button', { name: '换一种考法' })).toBeDisabled()
+    // 本页的提示与作答不依赖模型，照常可用。
+    expect(await screen.findByRole('button', { name: '获取 Agent 提示' })).toBeEnabled()
+    expect(await screen.findByTestId('review-question')).toBeInTheDocument()
+  })
+
+  it('reports an unreadable model config without hiding the workspace', async () => {
+    getConfigStatusMock.mockRejectedValue(new Error('配置接口不可用'))
+    listReviewSessionsMock.mockResolvedValue([makeSession()])
+
+    renderReview()
+
+    const alert = await screen.findByTestId('review-config-error')
+    expect(alert).toHaveAttribute('role', 'alert')
+    expect(alert).toHaveTextContent('无法读取模型配置：配置接口不可用')
+    expect(await screen.findByTestId('review-question')).toBeInTheDocument()
+  })
+
+  it('lets the learner switch between the recorded sessions', async () => {
+    const user = userEvent.setup()
     listReviewSessionsMock.mockResolvedValue([
-      session('s_prepared', 'prepared', '准备中的会话'),
-      session('s_active', 'active', '进行中的会话'),
-      session('s_completed', 'completed', '已结束的会话'),
-      session('s_abandoned', 'abandoned', '已放弃的会话'),
-    ] as never)
-    listLegacyReviewTasksMock.mockResolvedValue({
-      ...EMPTY_LEGACY,
-      items: [
-        legacyItem('t_pending', 'pending', '旧任务-待开始'),
-        legacyItem('t_in_progress', 'in_progress', '旧任务-复习中'),
-        legacyItem('t_awaiting', 'awaiting_validation', '旧任务-待验证'),
-        legacyItem('t_validated', 'validated', '旧任务-已验证'),
-      ] as never,
-      counts: { legacy_weakness: 4, legacy_recall: 0 },
-    })
+      makeSession({ id: 's1' }),
+      makeSession({ id: 's2', scope: { documentId: 'doc_2', unitId: 'unit_2', title: '第二章 作用域' } }),
+    ])
+    getReviewSessionMock.mockImplementation((sessionId) =>
+      Promise.resolve(
+        sessionId === 's1'
+          ? makeSession({ id: 's1' })
+          : makeSession(
+              {
+                id: 's2',
+                scope: { documentId: 'doc_2', unitId: 'unit_2', title: '第二章 作用域' },
+              },
+              { prompts: [{ ...PROMPT, id: 'p2', sessionId: 's2', body: '第二章的题目' }] },
+            ),
+      ),
+    )
 
     renderReview()
 
-    const pending = await screen.findByTestId('review-group-pending')
-    expect(within(pending).getByTestId('review-group-pending-count')).toHaveTextContent('4 条')
-    expect(within(pending).getByText('准备中的会话')).toBeInTheDocument()
-    expect(within(pending).getByText('进行中的会话')).toBeInTheDocument()
-    expect(within(pending).getByText('旧任务-待开始')).toBeInTheDocument()
-    expect(within(pending).getByText('旧任务-复习中')).toBeInTheDocument()
-    expect(within(pending).queryByText('已结束的会话')).not.toBeInTheDocument()
+    const list = await screen.findByTestId('review-session-list')
+    expect(within(list).getByRole('button', { name: /第一章 内存模型/ })).toHaveAttribute(
+      'aria-pressed',
+      'true',
+    )
+    expect(await screen.findByTestId('review-question')).toHaveTextContent('补全哨兵模式')
 
-    const awaiting = screen.getByTestId('review-group-awaiting_validation')
-    expect(within(awaiting).getByTestId('review-group-awaiting_validation-count')).toHaveTextContent('1 条')
-    expect(within(awaiting).getByText('旧任务-待验证')).toBeInTheDocument()
-    expect(within(awaiting).getByText('没有处于该状态的复习会话。')).toBeInTheDocument()
-
-    const history = screen.getByTestId('review-group-history')
-    expect(within(history).getByTestId('review-group-history-count')).toHaveTextContent('3 条')
-    expect(within(history).getByText('已结束的会话')).toBeInTheDocument()
-    expect(within(history).getByText('已放弃的会话')).toBeInTheDocument()
-    expect(within(history).getByText('旧任务-已验证')).toBeInTheDocument()
-
-    // 旧队列与新会话在每组里各占一个子块，不合并成一个列表。
-    expect(within(pending).getByText(/复习会话 · 2 条/)).toBeInTheDocument()
-    expect(within(pending).getByText(/旧复习队列（兼容）· 2 条/)).toBeInTheDocument()
-
-    // 事实计数替换旧的“N 条待处理记录”标签。
-    expect(screen.queryByText(/旧队列中有/)).not.toBeInTheDocument()
-    const summary = screen.getByTestId('review-legacy-summary')
-    expect(summary).toHaveTextContent('待处理 2 条')
-    expect(summary).toHaveTextContent('待验证 1 条')
-    expect(summary).toHaveTextContent('历史记录 1 条')
-  })
-
-  it('不展示掌握率、记忆强度或完成百分比', async () => {
-    listReviewSessionsMock.mockResolvedValue([session('s_completed', 'completed')] as never)
-    renderReview()
-
-    const history = await screen.findByTestId('review-group-history')
-    expect(history).toHaveTextContent('只是活动记录，不代表已经掌握')
-    for (const pattern of [/%/, /掌握率/, /记忆强度/, /完成度/]) {
-      expect(screen.queryByText(pattern)).not.toBeInTheDocument()
-    }
-  })
-
-  it('无法识别的状态归入“状态未知”，不猜成待处理', async () => {
-    listReviewSessionsMock.mockResolvedValue([session('s_odd', 'paused_by_backend', '状态古怪的会话')] as never)
-    listLegacyReviewTasksMock.mockResolvedValue({
-      ...EMPTY_LEGACY,
-      items: [legacyItem('t_odd', 'some_new_status', '旧任务-未知状态')] as never,
-      counts: { legacy_weakness: 1, legacy_recall: 0 },
-    })
-
-    renderReview()
-
-    const unknown = await screen.findByTestId('review-group-unknown')
-    expect(within(unknown).getByText('状态古怪的会话')).toBeInTheDocument()
-    expect(within(unknown).getByText('旧任务-未知状态')).toBeInTheDocument()
-    // 原值照实显示，不翻译成已知状态。
-    expect(within(unknown).getByText(/paused_by_backend/)).toBeInTheDocument()
-    expect(within(unknown).getByText(/some_new_status/)).toBeInTheDocument()
-
-    expect(screen.getByTestId('review-group-pending')).toBeInTheDocument()
-    const pending = screen.getByTestId('review-group-pending')
-    expect(within(pending).queryByText('状态古怪的会话')).not.toBeInTheDocument()
-    expect(within(pending).queryByText('旧任务-未知状态')).not.toBeInTheDocument()
+    await user.click(within(list).getByRole('button', { name: /第二章 作用域/ }))
+    await waitFor(() =>
+      expect(screen.getByTestId('review-question')).toHaveTextContent('第二章的题目'),
+    )
+    expect(getReviewSessionMock).toHaveBeenCalledWith('s2')
   })
 })
