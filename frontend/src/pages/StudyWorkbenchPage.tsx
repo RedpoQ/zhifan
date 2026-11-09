@@ -140,7 +140,7 @@ function StudyWorkbenchContent() {
   const {
     unitsLoading, unitsError, currentUnits, activeUnit, resolvedActiveUnitId,
     showUnitList, toggleUnitList, closeUnitList, selectUnit: handleSelectUnit,
-    retryUnits, questionLoading, nextQuestionLoading, questionError, revisionError,
+    retryUnits, questionLoading, nextQuestionLoading, questionError, nextQuestionError, revisionError,
     setRevisionError, questionIndex, questionTotal, currentQuestion, isFinalQuestion,
     completedQuestionCount, retryQuestions, nextQuestion: handleNextQuestion,
     isNextQuestionInFlight, answerDraft, setAnswerDraft, canSubmitAnswer,
@@ -557,6 +557,27 @@ function StudyWorkbenchContent() {
             ) : null}
           </div>
         </div>
+
+        {nextQuestionError ? (
+          <div
+            role="alert"
+            className="mt-4 flex flex-wrap items-center justify-between gap-3 rounded-lg border border-[var(--error-border)] bg-[var(--error-bg)] px-5 py-4"
+          >
+            <p className="text-sm text-[var(--error-text)]">
+              获取下一题失败，请重试：{nextQuestionError}
+            </p>
+            <Button
+              type="button"
+              variant="secondary"
+              className="rounded-lg border-[#d4ddeb] hover:bg-[#e8e7f3]"
+              disabled={nextQuestionLoading}
+              onClick={() => void handleNextQuestion()}
+            >
+              <RefreshCcw className="mr-2 h-4 w-4" />
+              重试获取下一题
+            </Button>
+          </div>
+        ) : null}
 
         <div className="mt-8 grid grid-cols-1 items-start gap-8 lg:grid-cols-3">
           <div className="flex flex-col gap-6 lg:col-span-2">

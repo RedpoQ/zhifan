@@ -76,6 +76,7 @@ export type StudySession = {
   questionLoading: boolean
   nextQuestionLoading: boolean
   questionError: string | null
+  nextQuestionError: string | null
   revisionError: string | null
   setRevisionError: (message: string) => void
   questions: QuestionResponse[]
@@ -129,6 +130,7 @@ export function useStudySession({
   const [questionLoading, setQuestionLoading] = useState(false)
   const [nextQuestionLoading, setNextQuestionLoading] = useState(false)
   const [questionError, setQuestionError] = useState<string | null>(null)
+  const [nextQuestionError, setNextQuestionError] = useState<string | null>(null)
   const [revisionError, setRevisionError] = useState<string | null>(null)
   const [questionRetryCount, setQuestionRetryCount] = useState(0)
 
@@ -230,6 +232,7 @@ export function useStudySession({
       setSubmitLoading(false)
       setQuestionLoading(false)
       setQuestionError(null)
+      setNextQuestionError(null)
       setRevisionError(null)
       setQuestions([])
       setQuestionIndex(0)
@@ -411,6 +414,7 @@ export function useStudySession({
     setSubmitLoading(false)
     nextQuestionInFlightRef.current = false
     setNextQuestionLoading(false)
+    setNextQuestionError(null)
   }
 
   async function nextQuestion() {
@@ -421,9 +425,7 @@ export function useStudySession({
     nextRequestIdRef.current = nextRequestId
     submitRequestIdRef.current += 1
     setNextQuestionLoading(true)
-    setCompletedQuestionCount(null)
-    setPracticeSelectionReason(null)
-    setCurrentQuestionProgressCounted(false)
+    setNextQuestionError(null)
     try {
       const nextPractice = await getNextPracticeQuestion(requestedNextUnitId)
       if (
@@ -445,7 +447,11 @@ export function useStudySession({
         setRevisionError(error.message)
         return
       }
-      applyNextQuestionState(null, null, null)
+      // A failed fetch must not touch the active question, its index, the last
+      // valid progress or any submitted state. Only this attempt ends (finally
+      // clears the loading/in-flight flags); the error is surfaced so the
+      // learner can retry just the next-question request.
+      setNextQuestionError(error instanceof Error ? error.message : '获取下一题失败')
     } finally {
       if (nextRequestIdRef.current === nextRequestId && nextQuestionInFlightRef.current) {
         nextQuestionInFlightRef.current = false
@@ -458,6 +464,7 @@ export function useStudySession({
     if (nextQuestionInFlightRef.current || nextQuestionLoading) return
     submitRequestIdRef.current += 1
     setSubmitLoading(false)
+    setNextQuestionError(null)
     resetSubmissionState(submittedAnswer)
   }
 
@@ -480,6 +487,7 @@ export function useStudySession({
     questionLoading,
     nextQuestionLoading,
     questionError,
+    nextQuestionError,
     revisionError,
     setRevisionError,
     questions,
