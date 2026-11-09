@@ -401,3 +401,134 @@ def test_global_database_failure_is_not_swallowed(tmp_path: Path) -> None:
     db_path = tmp_path / "missing" / "index" / "zhifan.sqlite3"
     with pytest.raises(sqlite3.OperationalError):
         _recover(db_path, tmp_path / "data")
+
+
+# N1-N3: content readability is probed with a bounded read, not read_bytes() --
+
+
+def test_n1_large_content_file_is_probed_without_reading_whole_file(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """An 8 MB content file must be judged readable without reading it all."""
+    db_path, data_dir = _seed(tmp_path)
+    doc_id = "doc_n1_large"
+    document_dir = _insert_parsed_row(db_path, data_dir, doc_id=doc_id)
+    source_path = document_dir / "source.md"
+    large_size = 8 * 1024 * 1024
+    with source_path.open("wb") as handle:
+        handle.truncate(large_size)  # sparse but real 8 MB file
+    assert source_path.stat().st_size == large_size
+
+    from app.services import document_processor
+
+    with closing(get_connection(db_path)) as conn:
+        row = conn.execute(
+            "SELECT id, file_path FROM documents WHERE id = ?;", (doc_id,)
+        ).fetchone()
+
+    # Wrap Path.open so every read() result is counted in bytes. This also
+    # catches read_bytes(), which calls self.open(mode='rb') then read() it all.
+    total = {"bytes": 0}
+    per_path: dict[str, int] = {}
+    real_open = Path.open
+
+    class _CountingFile:
+        def __init__(self, inner, path: Path) -> None:
+            self._inner = inner
+            self._path = path
+
+        def read(self, *args, **kwargs):
+            data = self._inner.read(*args, **kwargs)
+            size = len(data)
+            total["bytes"] += size
+            key = str(self._path)
+            per_path[key] = per_path.get(key, 0) + size
+            return data
+
+        def __getattr__(self, name):
+            return getattr(self._inner, name)
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *exc_info):
+            return self._inner.__exit__(*exc_info)
+
+    def counting_open(self, mode="r", *args, **kwargs):
+        return _CountingFile(real_open(self, mode, *args, **kwargs), self)
+
+    monkeypatch.setattr(Path, "open", counting_open)
+
+    issue = document_processor._parsed_document_evidence_issue(
+        row=row, data_dir=data_dir
+    )
+
+    cumulative = total["bytes"]
+    content_bytes = per_path.get(str(source_path), 0)
+    print(
+        f"N1 cumulative bytes read: {cumulative} "
+        f"(content file: {content_bytes}; file size: {large_size})"
+    )
+    assert issue is None, "a readable content file must pass the evidence check"
+    assert content_bytes > 0, "the content file must actually be opened and read"
+    assert cumulative <= 8 * 1024, (
+        f"read {cumulative} bytes; readability probe must stay <= 8 KiB"
+    )
+    assert cumulative < large_size, "must not read the whole content file"
+
+
+def test_n2_missing_content_file_returns_missing_issue(tmp_path: Path) -> None:
+    db_path, data_dir = _seed(tmp_path)
+    doc_id = "doc_n2_missing"
+    document_dir = _insert_parsed_row(db_path, data_dir, doc_id=doc_id)
+    (document_dir / "source.md").unlink()
+
+    from app.services import document_processor
+
+    with closing(get_connection(db_path)) as conn:
+        row = conn.execute(
+            "SELECT id, file_path FROM documents WHERE id = ?;", (doc_id,)
+        ).fetchone()
+
+    issue = document_processor._parsed_document_evidence_issue(
+        row=row, data_dir=data_dir
+    )
+
+    assert issue is not None
+    assert "missing" in issue
+
+
+def test_n3_oserror_on_read_returns_unreadable_issue(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    db_path, data_dir = _seed(tmp_path)
+    doc_id = "doc_n3_unreadable"
+    document_dir = _insert_parsed_row(db_path, data_dir, doc_id=doc_id)
+    source_path = document_dir / "source.md"
+
+    from app.services import document_processor
+
+    with closing(get_connection(db_path)) as conn:
+        row = conn.execute(
+            "SELECT id, file_path FROM documents WHERE id = ?;", (doc_id,)
+        ).fetchone()
+    real_open = Path.open
+
+    def failing_open(self, mode="r", *args, **kwargs):
+        if self == source_path:
+            raise OSError("injected content read failure")
+        return real_open(self, mode, *args, **kwargs)
+
+    monkeypatch.setattr(Path, "open", failing_open)
+
+    issue = document_processor._parsed_document_evidence_issue(
+        row=row, data_dir=data_dir
+    )
+    assert issue is not None
+    assert "unreadable" in issue
+    assert "injected content read failure" in issue
+
+    summary = _recover(db_path, data_dir)  # must not crash startup
+    assert summary.failed == 0
+    assert summary.advanced == 0
+    assert _status(db_path, doc_id) == "parsed"

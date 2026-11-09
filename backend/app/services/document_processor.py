@@ -130,7 +130,10 @@ def _parsed_document_evidence_issue(
     if not file_path.is_file():
         return f"content file is missing: {file_path}"
     try:
-        file_path.read_bytes()
+        # Probe readability with one small chunk. read_bytes() would load every
+        # stuck document's whole content into memory during startup recovery.
+        with file_path.open("rb") as content_file:
+            content_file.read(4096)
     except OSError as exc:
         return f"content file is unreadable: {exc}"
 
