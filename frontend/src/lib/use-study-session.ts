@@ -38,7 +38,10 @@ import { saveCurrentLearningUnit } from '@/lib/document-session'
  * - request generations (`submitRequestIdRef`, `nextRequestIdRef`) plus the
  *   practice-context snapshot (`activePracticeContextRef`) decide whether an
  *   in-flight answer/next-question response may still write anything;
- * - `nextQuestionInFlightRef` serialises "next question" against submit/retry.
+ * - `nextQuestionInFlightRef` serialises "next question" against submit/retry;
+ * - `answerIdempotencyRef` binds one submission intent (question + action +
+ *   body) to one idempotency key, so a retry replays the backend attempt
+ *   instead of creating a second one. It is session-only, never persisted.
  */
 
 export type SelectionReason = NextPracticeQuestionResponse['selectionReason']
@@ -50,6 +53,39 @@ export function buildAnswerDisplay(answerDraft: string) {
 export function buildAnswerPayload(answerDraft: string): AnswerPayload | undefined {
   const text = answerDraft.trim()
   return text ? { text } : undefined
+}
+
+/**
+ * A fresh key for one answer-submission intent.
+ *
+ * Never persisted: the key lives in a ref for the mounted session only. A page
+ * reload or a new session starts with new intents, and a resurrected key could
+ * replay a response the learner never saw.
+ */
+function createAnswerIdempotencyKey(): string {
+  if (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') {
+    return crypto.randomUUID()
+  }
+  return `answer-${Date.now()}-${Math.random().toString(36).slice(2)}`
+}
+
+/**
+ * Identity of one submission intent: the question, the action and the exact
+ * body. Same fingerprint = the same retry and therefore the same key; editing
+ * the answer makes a new intent with a new key.
+ */
+function answerSubmissionFingerprint(
+  questionId: string,
+  action: 'answer' | 'skip',
+  answer: string,
+  payload: AnswerPayload | undefined,
+): string {
+  return JSON.stringify({
+    questionId,
+    action,
+    answer,
+    answerPayload: payload ?? null,
+  })
 }
 
 export type StudySessionOptions = {
@@ -113,6 +149,12 @@ export function useStudySession({
   const submitRequestIdRef = useRef(0)
   const nextRequestIdRef = useRef(0)
   const nextQuestionInFlightRef = useRef(false)
+  /**
+   * The idempotency key of the submission intent currently retryable. Kept on
+   * failure so a retry replays instead of duplicating the attempt; cleared on
+   * success, on a new question and on a new unit.
+   */
+  const answerIdempotencyRef = useRef<{ fingerprint: string; key: string } | null>(null)
 
   const [units, setUnits] = useState<LearningUnitResponse[]>([])
   const [unitsLoading, setUnitsLoading] = useState(true)
@@ -214,6 +256,7 @@ export function useStudySession({
       submitRequestIdRef.current += 1
       nextRequestIdRef.current += 1
       nextQuestionInFlightRef.current = false
+      answerIdempotencyRef.current = null
       setNextQuestionLoading(false)
     }
     saveCurrentLearningUnit(documentId, unitId)
@@ -224,6 +267,7 @@ export function useStudySession({
     submitRequestIdRef.current += 1
     nextRequestIdRef.current += 1
     nextQuestionInFlightRef.current = false
+    answerIdempotencyRef.current = null
 
     let cancelled = false
 
@@ -341,14 +385,33 @@ export function useStudySession({
     const normalizedAnswer = action === 'skip' ? '' : answerDisplay.trim()
     if (action !== 'skip' && !normalizedAnswer && !payload) return
 
+    // One intent = one key. The same question, action and body keep the key of
+    // the previous attempt (a retry replays); anything else gets a new one.
+    const submissionFingerprint = answerSubmissionFingerprint(
+      submittedQuestionId,
+      action === 'skip' ? 'skip' : 'answer',
+      normalizedAnswer,
+      payload,
+    )
+    const idempotencyKey =
+      answerIdempotencyRef.current?.fingerprint === submissionFingerprint
+        ? answerIdempotencyRef.current.key
+        : createAnswerIdempotencyKey()
+    answerIdempotencyRef.current = { fingerprint: submissionFingerprint, key: idempotencyKey }
+
     setSubmitLoading(true)
     setSubmitError(null)
     setWeaknessError(null)
 
     try {
       const result = action === 'skip'
-        ? await submitAnswerRequest(currentQuestion.id, '', undefined, 'skip')
-        : await submitAnswerRequest(currentQuestion.id, normalizedAnswer, payload)
+        ? await submitAnswerRequest(currentQuestion.id, '', undefined, 'skip', idempotencyKey)
+        : await submitAnswerRequest(currentQuestion.id, normalizedAnswer, payload, undefined, idempotencyKey)
+      // A committed submission ends the intent. Only drop our own key: after a
+      // unit/question switch a newer submission may already own the slot.
+      if (answerIdempotencyRef.current?.key === idempotencyKey) {
+        answerIdempotencyRef.current = null
+      }
       if (!isCurrentSubmitRequest()) return
       setSubmittedAnswer(normalizedAnswer)
       setSubmissionResult(result)
@@ -411,6 +474,7 @@ export function useStudySession({
     setPracticeSelectionReason(nextSelectionReason)
     setCurrentQuestionProgressCounted(false)
     resetSubmissionState()
+    answerIdempotencyRef.current = null
     setSubmitLoading(false)
     nextQuestionInFlightRef.current = false
     setNextQuestionLoading(false)

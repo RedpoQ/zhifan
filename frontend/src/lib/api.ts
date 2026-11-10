@@ -406,6 +406,12 @@ export async function submitAnswer(
   answer: string,
   answerPayload?: AnswerPayload,
   action?: 'skip',
+  /**
+   * Scopes this submission intent. A retried POST carrying the same key replays
+   * the attempt the backend already recorded instead of creating a second one
+   * (migration 0014). Optional because callers without a session still work.
+   */
+  idempotencyKey?: string,
 ): Promise<AnswerSubmitResponse> {
   const response = await getTransport().send({
     method: 'POST',
@@ -414,6 +420,7 @@ export async function submitAnswer(
       answer: answer.trim(),
       ...(answerPayload ? { answerPayload } : {}),
       ...(action ? { action } : {}),
+      ...(idempotencyKey ? { idempotencyKey } : {}),
     },
   })
 

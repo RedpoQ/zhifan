@@ -151,7 +151,9 @@ describe('a submit that is still in flight when the unit changes', () => {
     act(() => result.current.setAnswerDraft('甲单元的答案'))
     await act(async () => { void result.current.submitAnswer() })
     expect(result.current.submitLoading).toBe(true)
-    expect(api.submitAnswer).toHaveBeenCalledWith('qa-1', '甲单元的答案', { text: '甲单元的答案' })
+    expect(api.submitAnswer).toHaveBeenCalledWith(
+      'qa-1', '甲单元的答案', { text: '甲单元的答案' }, undefined, expect.any(String),
+    )
 
     act(() => result.current.selectUnit('unit-b'))
     await waitFor(() => expect(result.current.currentQuestion?.id).toBe('qb-1'))
@@ -543,5 +545,132 @@ describe('U2: existing behaviour that must not regress', () => {
     expect(result.current.practiceSelectionReason).toBe('empty')
     expect(result.current.submissionResult).toBeNull()
     expect(result.current.nextQuestionError).toBeNull()
+  })
+})
+
+/**
+ * C: answer-submission idempotency (backend side table, migration 0014).
+ *
+ * The key is bound to one submission intent: question + action + exact body.
+ * Retrying that intent reuses the key (the backend replays the recorded
+ * attempt); editing the answer, moving to another question/unit, or answering
+ * again after a success starts a new intent with a new key. Deliberately a new
+ * key rather than a reused one: reusing it would surface
+ * `IDEMPOTENCY_CONFLICT` to the learner for a change they just made on purpose.
+ */
+describe('C: answer submission sends one idempotency key per intent', () => {
+  function submissionKeys() {
+    return vi.mocked(api.submitAnswer).mock.calls.map((call) => call[4])
+  }
+
+  function storedLocalValues() {
+    const values: string[] = []
+    for (let index = 0; index < window.localStorage.length; index += 1) {
+      const key = window.localStorage.key(index)
+      values.push(key === null ? '' : window.localStorage.getItem(key) ?? '')
+    }
+    return values
+  }
+
+  async function mountedOnQuestionA1() {
+    const rendered = mountStudy()
+    await waitFor(() => expect(rendered.result.current.currentQuestion?.id).toBe('qa-1'))
+    return rendered.result
+  }
+
+  it('C1 reuses the key when the same submission is retried after a failure', async () => {
+    vi.mocked(api.submitAnswer)
+      .mockRejectedValueOnce(new Error('提交答案失败：网络中断'))
+      .mockResolvedValueOnce(answerResult('attempt-1'))
+    const result = await mountedOnQuestionA1()
+
+    act(() => result.current.setAnswerDraft('第一题答案'))
+    await act(async () => { await result.current.submitAnswer() })
+    expect(result.current.submitError).toBe('提交答案失败：网络中断')
+    expect(result.current.submissionResult).toBeNull()
+
+    await act(async () => { await result.current.submitAnswer() })
+    const keys = submissionKeys()
+    expect(keys).toHaveLength(2)
+    expect(typeof keys[0]).toBe('string')
+    expect(keys[0]).not.toBe('')
+    // Same intent, so both the key and the body are identical: the backend
+    // replays the first attempt instead of recording a second one.
+    expect(keys[1]).toBe(keys[0])
+    expect(vi.mocked(api.submitAnswer).mock.calls[1].slice(0, 4))
+      .toEqual(vi.mocked(api.submitAnswer).mock.calls[0].slice(0, 4))
+    expect(result.current.submissionResult?.attemptId).toBe('attempt-1')
+    // C4: the key is session-only, never persisted.
+    expect(storedLocalValues().some((value) => value.includes(String(keys[0])))).toBe(false)
+  })
+
+  it('C2 sends a new key after the answer is edited', async () => {
+    vi.mocked(api.submitAnswer)
+      .mockRejectedValueOnce(new Error('提交答案失败：网络中断'))
+      .mockResolvedValueOnce(answerResult('attempt-1'))
+    const result = await mountedOnQuestionA1()
+
+    act(() => result.current.setAnswerDraft('第一题答案'))
+    await act(async () => { await result.current.submitAnswer() })
+    expect(result.current.submitError).toBe('提交答案失败：网络中断')
+
+    act(() => result.current.setAnswerDraft('第一题答案（补充说明）'))
+    await act(async () => { await result.current.submitAnswer() })
+
+    const keys = submissionKeys()
+    expect(keys).toHaveLength(2)
+    expect(keys[1]).not.toBe(keys[0])
+    expect(vi.mocked(api.submitAnswer).mock.calls[1][1]).toBe('第一题答案（补充说明）')
+    expect(result.current.submitError).toBeNull()
+  })
+
+  it('C3 sends a new key after changing the question or the unit', async () => {
+    // Every submit fails, so the key of each intent stays retryable: only the
+    // question/unit change may make the next submission use a different key.
+    vi.mocked(api.submitAnswer).mockRejectedValue(new Error('提交答案失败：网络中断'))
+    const result = await mountedOnQuestionA1()
+
+    act(() => result.current.setAnswerDraft('同一个答案'))
+    await act(async () => { await result.current.submitAnswer() })
+    expect(result.current.submitError).toBe('提交答案失败：网络中断')
+
+    // Same text, different question: the intent is a different one.
+    vi.mocked(api.getNextPracticeQuestion)
+      .mockResolvedValueOnce(nextPractice('unit-a', questionA2, 1, 2))
+    await act(async () => { await result.current.nextQuestion() })
+    expect(result.current.currentQuestion?.id).toBe('qa-2')
+    act(() => result.current.setAnswerDraft('同一个答案'))
+    await act(async () => { await result.current.submitAnswer() })
+
+    // Same text, different unit.
+    vi.mocked(api.getNextPracticeQuestion)
+      .mockResolvedValueOnce(nextPractice('unit-b', questionB1, 1, 2))
+    act(() => result.current.selectUnit('unit-b'))
+    await waitFor(() => expect(result.current.currentQuestion?.id).toBe('qb-1'))
+    act(() => result.current.setAnswerDraft('同一个答案'))
+    await act(async () => { await result.current.submitAnswer() })
+
+    const keys = submissionKeys()
+    expect(keys).toHaveLength(3)
+    expect(new Set(keys).size).toBe(3)
+    expect(keys.every((key) => typeof key === 'string' && key !== '')).toBe(true)
+  })
+
+  it('C4 sends a new key when the same question is answered again after a success', async () => {
+    vi.mocked(api.submitAnswer)
+      .mockResolvedValueOnce(answerResult('attempt-1'))
+      .mockResolvedValueOnce(answerResult('attempt-2'))
+    const result = await mountedOnQuestionA1()
+
+    act(() => result.current.setAnswerDraft('第一题答案'))
+    await act(async () => { await result.current.submitAnswer() })
+    expect(result.current.submissionResult?.attemptId).toBe('attempt-1')
+
+    // A committed submission ends the intent; submitting again is a new one.
+    await act(async () => { await result.current.submitAnswer() })
+    const keys = submissionKeys()
+    expect(keys).toHaveLength(2)
+    expect(keys[1]).not.toBe(keys[0])
+    expect(result.current.submissionResult?.attemptId).toBe('attempt-2')
   })
 })
