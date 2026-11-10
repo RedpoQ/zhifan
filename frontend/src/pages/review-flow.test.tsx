@@ -1366,6 +1366,8 @@ describe('Practice safe-read view', () => {
       questions[0].id,
       'Question A 答案',
       { text: 'Question A 答案' },
+      undefined,
+      expect.any(String),
     )
 
     await act(async () => {
@@ -2198,6 +2200,8 @@ describe('Practice safe-read view', () => {
       'question-evidence-1',
       '主动回忆需要独立作答',
       { text: '主动回忆需要独立作答' },
+      undefined,
+      expect.any(String),
     ))
     expect(await screen.findByText('仅在提交后显示的解释')).toBeInTheDocument()
     expect(screen.getByText('本题依据')).toBeInTheDocument()
@@ -2217,7 +2221,7 @@ describe('Practice safe-read view', () => {
     })
     renderPracticeWorkbench()
     await user.click(await screen.findByRole('button', { name: '跳过本题' }))
-    expect(api.submitAnswer).toHaveBeenCalledWith(questions[0].id, '', undefined, 'skip')
+    expect(api.submitAnswer).toHaveBeenCalledWith(questions[0].id, '', undefined, 'skip', expect.any(String))
     expect(await screen.findByText('已记录跳过本题')).toBeInTheDocument()
     expect(screen.queryByText('已标记为未掌握')).not.toBeInTheDocument()
     expect(screen.queryByText('系统已将该知识点加入复习队列。')).not.toBeInTheDocument()
@@ -2236,7 +2240,9 @@ describe('Practice safe-read view', () => {
     renderPracticeWorkbench()
     await user.type(await screen.findByRole('textbox'), '我不会')
     await user.click(screen.getByRole('button', { name: '提交答案' }))
-    expect(api.submitAnswer).toHaveBeenCalledWith(questions[0].id, '我不会', { text: '我不会' })
+    expect(api.submitAnswer).toHaveBeenCalledWith(
+      questions[0].id, '我不会', { text: '我不会' }, undefined, expect.any(String),
+    )
     expect(await screen.findByText('结果：回答有误')).toBeInTheDocument()
     expect(screen.queryByText('已记录跳过本题')).not.toBeInTheDocument()
   })
