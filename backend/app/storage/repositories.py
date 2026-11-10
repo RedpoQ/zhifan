@@ -369,6 +369,56 @@ def list_answer_attempts(conn: sqlite3.Connection, question_id: str) -> list[sql
     return list(rows)
 
 
+def insert_answer_attempt_idempotency(
+    conn: sqlite3.Connection,
+    *,
+    question_id: str,
+    idempotency_key: str,
+    request_fingerprint: str,
+    attempt_id: str,
+    created_at: str,
+) -> None:
+    """Record which Attempt a client's idempotency key produced.
+
+    Written in the caller's transaction, next to ``insert_answer_attempt``: the
+    mapping and its Attempt are one fact, so a failure here must roll the
+    Attempt back rather than leave an unmapped row behind.
+    """
+    _reserve_write(conn)
+    conn.execute(
+        """
+        INSERT INTO answer_attempt_idempotency (
+          question_id, idempotency_key, request_fingerprint, attempt_id, created_at
+        ) VALUES (?, ?, ?, ?, ?);
+        """,
+        (question_id, idempotency_key, request_fingerprint, attempt_id, created_at),
+    )
+
+
+def get_answer_attempt_idempotency(
+    conn: sqlite3.Connection,
+    *,
+    question_id: str,
+    idempotency_key: str,
+) -> sqlite3.Row | None:
+    """The committed (fingerprint, Attempt) pair for a key, with the Attempt's facts.
+
+    Joined to ``answer_attempts`` so a replay can rebuild the original response
+    from stored facts instead of re-judging the submission.
+    """
+    return conn.execute(
+        """
+        SELECT m.attempt_id, m.request_fingerprint, m.created_at,
+               aa.user_answer, aa.result, aa.missing_points_json, aa.error_reason,
+               aa.evaluation_json, aa.observation_context_json
+        FROM answer_attempt_idempotency m
+        JOIN answer_attempts aa ON aa.id = m.attempt_id
+        WHERE m.question_id = ? AND m.idempotency_key = ?;
+        """,
+        (question_id, idempotency_key),
+    ).fetchone()
+
+
 def insert_weakness_item(
     conn: sqlite3.Connection,
     *,

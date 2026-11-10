@@ -173,6 +173,7 @@ def _load_registry() -> tuple[Migration, ...]:
     from .m0011_backups import MIGRATION as backups
     from .m0012_artifacts import MIGRATION as artifacts
     from .m0013_goal_completion_confirmations import MIGRATION as goal_completion_confirmations
+    from .m0014_answer_attempt_idempotency import MIGRATION as answer_attempt_idempotency
 
     return (
         activity_observation,
@@ -187,6 +188,7 @@ def _load_registry() -> tuple[Migration, ...]:
         backups,
         artifacts,
         goal_completion_confirmations,
+        answer_attempt_idempotency,
     )
 
 
