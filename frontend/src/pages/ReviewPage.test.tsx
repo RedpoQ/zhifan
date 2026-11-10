@@ -4,9 +4,12 @@ import { MemoryRouter } from 'react-router-dom'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 import {
+  activateReviewSession,
+  closeReviewSession,
   getReviewSession,
   listReviewSchedules,
   listReviewSessions,
+  ReviewApiError,
   type ReviewPrompt,
   type ReviewRecords,
   type ReviewSchedule,
@@ -20,6 +23,8 @@ vi.mock('@/lib/clients/review', async (importOriginal) => ({
   listReviewSessions: vi.fn(),
   listReviewSchedules: vi.fn(),
   getReviewSession: vi.fn(),
+  activateReviewSession: vi.fn(),
+  closeReviewSession: vi.fn(),
   recordReviewHint: vi.fn(),
   recordReviewResponse: vi.fn(),
   recordReviewFeedback: vi.fn(),
@@ -44,6 +49,8 @@ vi.mock('@/lib/local-date', async (importOriginal) => {
 const listReviewSessionsMock = vi.mocked(listReviewSessions)
 const listReviewSchedulesMock = vi.mocked(listReviewSchedules)
 const getReviewSessionMock = vi.mocked(getReviewSession)
+const activateReviewSessionMock = vi.mocked(activateReviewSession)
+const closeReviewSessionMock = vi.mocked(closeReviewSession)
 const getConfigStatusMock = vi.mocked(getConfigStatus)
 
 const CONFIGURED: ConfigStatus = {
@@ -142,11 +149,14 @@ describe('ReviewPage 空态与失败态', () => {
 
     const empty = await screen.findByTestId('review-empty')
     expect(within(empty).getByText('今天没有到期复习')).toBeInTheDocument()
-    expect(within(empty).getByRole('link', { name: '去资料页创建复习' })).toHaveAttribute(
+    // 产品合同变更：原先的「去资料页创建复习」是纯路由跳转，不写任何 review_session，
+    // 已删除；创建入口在学习单元的「为这个单元开始复习」上。这里只断言真实去处。
+    expect(within(empty).queryByRole('link', { name: '去资料页创建复习' })).not.toBeInTheDocument()
+    expect(within(empty).getByText(/为这个单元开始复习/)).toBeInTheDocument()
+    expect(within(empty).getByRole('link', { name: '去学习单元创建复习' })).toHaveAttribute(
       'href',
-      '/upload',
+      '/learning',
     )
-    expect(within(empty).getByRole('link', { name: '去学习' })).toHaveAttribute('href', '/learning')
     // 旧队列只是一个入口链接，不再渲染它的记录。
     expect(screen.getAllByRole('link', { name: '打开旧复习队列' })[0]).toHaveAttribute(
       'href',
@@ -155,7 +165,7 @@ describe('ReviewPage 空态与失败态', () => {
     // 没有题目就不显示题目，也不出现掌握结论。
     expect(screen.queryByTestId('review-question')).not.toBeInTheDocument()
     expect(screen.queryByText(/已掌握/)).not.toBeInTheDocument()
-    expect(screen.getByTestId('review-summary')).toHaveTextContent('可作答会话 0 个')
+    expect(screen.getByTestId('review-summary')).toHaveTextContent('待开始 0 个')
   })
 
   it('does not treat finished or abandoned sessions as today’s work', async () => {
@@ -290,5 +300,131 @@ describe('ReviewPage 模型配置与会话选择', () => {
       expect(screen.getByTestId('review-question')).toHaveTextContent('第二章的题目'),
     )
     expect(getReviewSessionMock).toHaveBeenCalledWith('s2')
+  })
+})
+
+describe('复习闭环：开始、结束与历史回读', () => {
+  const PREPARED = makeSession({ state: 'prepared', revision: 1, startedAt: null })
+
+  it('starts a prepared session through activate and trusts the response body', async () => {
+    const user = userEvent.setup()
+    listReviewSessionsMock.mockResolvedValue([PREPARED])
+    getReviewSessionMock.mockResolvedValue(PREPARED)
+    activateReviewSessionMock.mockResolvedValue(
+      makeSession({ state: 'active', revision: 2, startedAt: '2026-11-07T04:00:00Z' }),
+    )
+
+    renderReview()
+
+    const start = await screen.findByRole('button', { name: '开始这回复习' })
+    await user.click(start)
+
+    await waitFor(() => expect(activateReviewSessionMock).toHaveBeenCalledWith('s1', 1))
+    // 状态来自响应体：结束后出现「结束」控制，说明页面没有本地猜一个状态。
+    expect(await screen.findByRole('button', { name: '结束这次复习' })).toBeInTheDocument()
+    expect(screen.getByTestId('review-workspace')).toHaveAttribute('data-session-id', 's1')
+  })
+
+  it('does not pretend a prepared session can be answered', async () => {
+    listReviewSessionsMock.mockResolvedValue([PREPARED])
+    getReviewSessionMock.mockResolvedValue(PREPARED)
+
+    renderReview()
+
+    const notice = await screen.findByTestId('review-not-active')
+    expect(notice).toHaveTextContent('开始这回复习')
+    expect(await screen.findByRole('button', { name: '检查填空并验证' })).toBeDisabled()
+  })
+
+  it('shows a refused activation as an explicit error instead of a bare 409', async () => {
+    const user = userEvent.setup()
+    listReviewSessionsMock.mockResolvedValue([PREPARED])
+    getReviewSessionMock.mockResolvedValue(PREPARED)
+    activateReviewSessionMock.mockRejectedValue(
+      new ReviewApiError('复习会话状态已变化，请重新读取。', 'REVISION_CONFLICT', 409),
+    )
+
+    renderReview()
+
+    await user.click(await screen.findByRole('button', { name: '开始这回复习' }))
+    const alert = await screen.findByTestId('review-transition-error')
+    expect(alert).toHaveAttribute('role', 'alert')
+    expect(alert).toHaveTextContent('版本已过期')
+    expect(screen.queryByRole('button', { name: '结束这次复习' })).not.toBeInTheDocument()
+  })
+
+  it('closes an active session through close and says completion is not mastery', async () => {
+    const user = userEvent.setup()
+    listReviewSessionsMock.mockResolvedValue([makeSession()])
+    getReviewSessionMock.mockResolvedValue(makeSession())
+    closeReviewSessionMock.mockResolvedValue(
+      makeSession({ state: 'completed', revision: 3, endedAt: '2026-11-07T04:00:00Z' }),
+    )
+
+    renderReview()
+
+    await user.click(await screen.findByRole('button', { name: '结束这次复习' }))
+
+    await waitFor(() => expect(closeReviewSessionMock).toHaveBeenCalledWith('s1', 2, 'completed'))
+    const notice = await screen.findByTestId('review-close-notice')
+    expect(notice).toHaveTextContent('不代表已经掌握')
+    // 已结束的会话不再被画成待办。
+    expect(screen.queryByTestId('review-workspace')).not.toBeInTheDocument()
+    expect(await screen.findByTestId('review-history')).toBeInTheDocument()
+  })
+
+  it('reads a finished session back from the recorded rows, read-only', async () => {
+    const user = userEvent.setup()
+    const finished = makeSession({
+      id: 's_done',
+      state: 'completed',
+      revision: 3,
+      endedAt: '2026-11-07T03:00:00Z',
+    })
+    listReviewSessionsMock.mockResolvedValue([finished])
+    getReviewSessionMock.mockResolvedValue(
+      makeSession(
+        {
+          id: 's_done',
+          state: 'completed',
+          revision: 3,
+          endedAt: '2026-11-07T03:00:00Z',
+        },
+        {
+          responses: [
+            {
+              id: 'r1',
+              sessionId: 's_done',
+              promptId: 'p1',
+              body: 'container=top',
+              selfAssessment: 'partial',
+              selfAssessmentSource: 'user_report',
+              sourceType: 'user_report',
+              hintUsed: false,
+              occurredAt: '2026-11-07T02:00:00Z',
+              observationId: null,
+              createdAt: '2026-11-07T02:00:00Z',
+              feedbacks: [],
+              verification: null,
+              capabilityConclusion: null,
+            },
+          ],
+        },
+      ),
+    )
+
+    renderReview()
+
+    const history = await screen.findByTestId('review-history')
+    await user.click(within(history).getByRole('button', { name: /第一章 内存模型/ }))
+
+    await waitFor(() => expect(getReviewSessionMock).toHaveBeenCalledWith('s_done'))
+    const detail = await screen.findByTestId('review-history-detail')
+    expect(within(detail).getByText(/补全哨兵模式/)).toBeInTheDocument()
+    expect(within(detail).getByText(/container=top/)).toBeInTheDocument()
+    // 历史回读是只读的：没有作答按钮。
+    expect(
+      within(detail).queryByRole('button', { name: '检查填空并验证' }),
+    ).not.toBeInTheDocument()
   })
 })
