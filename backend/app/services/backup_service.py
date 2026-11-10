@@ -2,6 +2,9 @@
 
 Contract: `docs/ARCHITECTURE_CONTRACT.md` §6 and the implementation plan §5.6.
 
+The 0.1 `restore_backup` entry point is intentionally disabled; the implementation
+below remains in place but cannot be reached through this public service function.
+
 A Zhifan installation is *two* stores: `index/zhifan.sqlite3` and the sidecar files
 under `documents/<document_id>/` (plus the legacy `wrong_questions/` export
 directory). They share no transaction, so a backup is only meaningful if both
@@ -94,6 +97,13 @@ ROLLBACK_NAME = "ROLLBACK.json"
 SPACE_ERRORS = frozenset({errno.ENOSPC, errno.EDQUOT})
 #: How many foreign-key rows a refusal quotes before truncating.
 FK_SAMPLE_LIMIT = 20
+
+RESTORE_DISABLED_CODE = "BACKUP_RESTORE_DISABLED"
+RESTORE_DISABLED_STATUS = 501
+RESTORE_DISABLED_MESSAGE = (
+    "0.1 暂不提供备份恢复：并发写入互斥、跨数据根路径重写和 journal/启动恢复"
+    "尚未验证安全。现在仅支持创建、校验和列出备份。"
+)
 
 _SNAPSHOT_ID = re.compile(r"^[A-Za-z0-9_-]{1,120}$")
 
@@ -839,6 +849,12 @@ def restore_backup(
     backup_root: Path | str | None = None,
 ) -> dict[str, Any]:
     """Replace the live database and file resources with a verified snapshot."""
+    raise BackupError(
+        RESTORE_DISABLED_CODE,
+        RESTORE_DISABLED_MESSAGE,
+        RESTORE_DISABLED_STATUS,
+    )
+
     identifier = _require_snapshot_id(snapshot_id)
     if not confirm:
         raise BackupError(

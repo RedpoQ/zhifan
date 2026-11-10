@@ -97,6 +97,7 @@ def test_backup_replay_creates_a_new_snapshot_but_never_a_duplicate_row(
     assert len(ids) == len(set(ids))
 
 
+@pytest.mark.skip(reason="0.1 B2 disables restore; retained implementation tests await explicit re-enablement")
 def test_restoring_the_same_snapshot_twice_is_idempotent(tmp_path: Path) -> None:
     data_root = tmp_path / "data"
     db_path = data_root / "index" / "zhifan.sqlite3"
@@ -309,6 +310,7 @@ def _seed_history(db_path: Path) -> dict[str, str]:
     }
 
 
+@pytest.mark.skip(reason="0.1 B2 disables restore; retained implementation tests await explicit re-enablement")
 def test_restore_preserves_old_identities_and_sealed_versions(goal_db: Path) -> None:
     data_root = goal_db.parent.parent
     identities = _seed_history(goal_db)
@@ -361,6 +363,7 @@ def test_restore_preserves_old_identities_and_sealed_versions(goal_db: Path) -> 
     assert not (data_root / "documents" / "d3").exists()
 
 
+@pytest.mark.skip(reason="0.1 B2 disables restore; retained implementation tests await explicit re-enablement")
 def test_restore_keeps_the_document_directory_set_equal_to_the_rows(goal_db: Path) -> None:
     """The cross-resource invariant a backup/restore must not break."""
     _seed_history(goal_db)
