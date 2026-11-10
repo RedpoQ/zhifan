@@ -142,7 +142,7 @@ describe('Sidebar resize handle', () => {
   })
 
   it('changes the ratio while dragging by pointer delta / the span the ratio covers, keeps it after release and persists it', () => {
-    renderShell('/')
+    const { container } = renderShell('/')
     const handle = separator('调整导航宽度')
 
     fireEvent.pointerDown(handle, { clientX: 0, button: 0, pointerId: 1 })
@@ -156,6 +156,11 @@ describe('Sidebar resize handle', () => {
     expect(handle).toHaveAttribute(
       'aria-valuenow',
       String(Math.round((SIDEBAR_DEFAULT_RATIO + 200 / SIDEBAR_EXTENT) * 100)),
+    )
+
+    // 分隔线拖到多少比例，侧栏 leaf 的 flex-grow 就是多少（渲染层的接线还在）。
+    expect(container.querySelector('[data-shell-leaf="sidebar"]')).toHaveStyle(
+      `flex-grow: ${SIDEBAR_DEFAULT_RATIO + 200 / SIDEBAR_EXTENT}`,
     )
 
     fireEvent.pointerUp(handle, { clientX: 200, pointerId: 1 })
@@ -256,6 +261,10 @@ describe('Agent panel resize handle', () => {
     fireEvent.pointerDown(handle, { clientX: 800, button: 0, pointerId: 3 })
     fireEvent.pointerMove(handle, { clientX: 740, pointerId: 3 })
     expect(getChromeLayout().agentRatio).toBeCloseTo(AGENT_DEFAULT_RATIO - 60 / agentExtent, 6)
+    // 中央 leaf 的 flex-grow 就是这条比例，Agent 拿到剩下的份额。
+    expect(document.querySelector('[data-shell-leaf="agent"]')).toHaveStyle(
+      `flex-grow: ${(1 - (AGENT_DEFAULT_RATIO - 60 / agentExtent)) * (1 - SIDEBAR_DEFAULT_RATIO)}`,
+    )
     fireEvent.pointerUp(handle, { clientX: 740, pointerId: 3 })
 
     // 方向键方向翻过来：ArrowLeft 让 Agent 更宽。
