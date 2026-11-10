@@ -115,6 +115,27 @@ npm run lint
 npm run build
 ```
 
+### Node version
+
+The gate is verified green on **Node 24.21.0 and Node 26.13.0**; `.node-version`
+records the intended pin. Do not report "the whole suite is red" as a code
+defect before checking the interpreter: from Node ≥ 25 the built-in Web Storage
+global (`localStorage`) exists but is unusable unless `--localstorage-file` is
+passed, and it shadows the one jsdom installs. Every test then fails in
+`afterEach` with `Cannot read properties of undefined (reading 'clear')`.
+`src/test/setup.ts` installs an in-memory `localStorage` when jsdom's is
+missing, so this no longer depends on the Node version — keep that guard in
+place rather than pinning the interpreter alone.
+
+Two machine facts worth knowing before blaming the repo:
+
+- Omarchy's mise config (`/etc/mise/conf.d/omarchy-tools.toml`) sets
+  `locked_scopes = ["project", "global"]`, so a repository `.node-version` is
+  **ignored** on that machine; `mise exec node@24.21.0 -- npm test` is the
+  explicit escape hatch.
+- `NODE_OPTIONS=--no-experimental-webstorage` also neutralises the Node global
+  if you need a one-off run without touching the setup file.
+
 ## Rust / Tauri gate
 
 From `frontend/src-tauri`:
