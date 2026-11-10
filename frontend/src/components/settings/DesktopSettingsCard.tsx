@@ -300,7 +300,7 @@ export function DesktopSettingsCard({ onConfigSaved }: DesktopSettingsCardProps)
 
   if (loading) {
     return (
-      <div className="rounded-[28px] border border-[var(--border)] bg-white px-6 py-7 shadow-[0_18px_38px_rgba(17,24,39,0.05)]">
+      <div className="rounded-card border border-[var(--border)] bg-white px-6 py-6 shadow-panel">
         <div className="animate-pulse space-y-4">
           <div className="h-4 w-24 rounded bg-gray-200" />
           <div className="h-8 w-48 rounded bg-gray-200" />
@@ -311,7 +311,7 @@ export function DesktopSettingsCard({ onConfigSaved }: DesktopSettingsCardProps)
   }
 
   return (
-    <div className="rounded-[28px] border border-[var(--border)] bg-white px-6 py-7 shadow-[0_18px_38px_rgba(17,24,39,0.05)] sm:px-8">
+    <div className="rounded-card border border-[var(--border)] bg-white px-6 py-6 shadow-panel">
       <div className="flex items-center justify-between gap-4">
         <div>
           <p className="text-sm font-medium text-[var(--primary-dark)]">AI 配置</p>

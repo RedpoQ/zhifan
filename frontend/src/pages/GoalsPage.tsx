@@ -7,6 +7,7 @@ import { GoalCard } from '@/components/goals/GoalCard'
 import { ProgressPanel } from '@/components/goals/ProgressPanel'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
+import { PageHeader } from '@/components/ui/page-header'
 import { Input } from '@/components/ui/input'
 import {
   GOAL_KIND_LABELS,
@@ -453,12 +454,10 @@ export function GoalsPage() {
   const selectedDeadline = describeLocalDeadline(detail?.intent?.deadline, clock.todayLocalDate)
   return (
     <main className="mx-auto min-w-0 max-w-5xl space-y-6 p-6 text-[var(--ink)] [overflow-wrap:anywhere]">
-      <header className="space-y-1">
-        <h1 className="text-2xl font-bold">目标与计划</h1>
-        <p className="text-sm text-[var(--muted-ink)]">
-          目标可以没有资料、没有 Objective、没有任务。计划先作为建议保存，采纳后才成为当前版本。
-        </p>
-      </header>
+      <PageHeader
+        title="目标与计划"
+        description="目标可以没有资料、没有 Objective、没有任务。计划先作为建议保存，采纳后才成为当前版本。"
+      />
 
       {error ? <p role="alert" className="text-[var(--destructive)]">{error}</p> : null}
       {reconfirmSuccess ? (

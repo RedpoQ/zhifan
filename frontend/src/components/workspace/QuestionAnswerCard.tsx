@@ -60,7 +60,7 @@ export function QuestionAnswerCard({
   const canAsk = question.trim().length > 0 && askStatus !== 'asking'
 
   return (
-    <section className="rounded-[28px] border border-[var(--border)] bg-white p-6 shadow-[0_14px_32px_rgba(17,24,39,0.05)]">
+    <section className="rounded-card border border-[var(--border)] bg-white p-6 shadow-card">
       <div className="flex items-center gap-3">
         <div className="flex h-10 w-10 items-center justify-center rounded-2xl bg-[var(--surface-soft)] text-[var(--primary)]">
           <MessageSquare className="h-5 w-5" />

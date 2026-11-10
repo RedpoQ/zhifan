@@ -10,7 +10,7 @@ type QuizCardProps = {
 
 export function QuizCard({ quiz }: QuizCardProps) {
   return (
-    <section className="rounded-[32px] border border-[var(--border)] bg-white p-6 shadow-[0_16px_34px_rgba(17,24,39,0.05)] sm:p-8">
+    <section className="rounded-panel border border-[var(--border)] bg-white p-6 shadow-panel">
       <div className="flex flex-wrap items-start justify-between gap-4">
         <div>
           <p className="text-[2rem] font-semibold text-[var(--ink)]">{quiz.title}</p>
@@ -18,7 +18,7 @@ export function QuizCard({ quiz }: QuizCardProps) {
         </div>
       </div>
 
-      <div className="mt-8 rounded-[28px] border border-[var(--border)] bg-[var(--surface-soft)]/55 p-6">
+      <div className="mt-8 rounded-card border border-[var(--border)] bg-[var(--surface-soft)]/55 p-6">
         <div className="flex items-start justify-between gap-4">
           <p className="max-w-3xl text-[1.9rem] font-semibold leading-[1.45] text-[var(--ink)]">
             {quiz.question}
@@ -40,7 +40,7 @@ export function QuizCard({ quiz }: QuizCardProps) {
 
         <div className="mt-8 border-t border-[var(--border)] pt-6">
           <div className="flex justify-end">
-            <Button type="button" className="rounded-2xl px-8 py-3 text-base">
+            <Button type="button" className="px-6 py-3 text-base">
               提交答案
             </Button>
           </div>

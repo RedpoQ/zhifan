@@ -3,6 +3,7 @@ import { Link } from 'react-router-dom'
 import { WorkspaceHost } from '@/components/workspace-host/WorkspaceHost'
 import { appViewRegistry } from '@/components/layout/workspace-registry'
 import { Button } from '@/components/ui/button'
+import { EmptyState } from '@/components/ui/empty-state'
 import { OVERVIEW_PATH, UPLOAD_PATH } from '@/lib/routes'
 import { useCurrentDocumentId } from '@/lib/use-current-document-id'
 import { useWorkspaceState, workspaceStore } from '@/lib/workspace/workspace-store'
@@ -23,24 +24,25 @@ export function WorkspaceArea() {
   return (
     <div className="flex min-h-0 min-w-0 flex-1 flex-col gap-3 p-3">
       {openTabs === 0 ? (
-        <section aria-label="学习入口" className="rounded-2xl border border-[var(--border)] bg-[var(--panel-bg)] px-5 py-4">
-          <p className="text-sm font-semibold text-[var(--ink)]">工作区还空着</p>
-          <p className="mt-1 text-sm leading-6 text-[var(--secondary)]">
-            从资料、笔记或复习进入的内容会出现在这里；分屏、标签与草稿在切换导航后保留。
-          </p>
-          <div className="mt-3 flex flex-wrap gap-2">
-            {currentDocumentId ? (
-              <Button asChild>
-                <Link to={`/analysis/${encodeURIComponent(currentDocumentId)}`}>继续当前资料</Link>
+        <EmptyState
+          label="学习入口"
+          title="工作区还空着"
+          description="从资料、笔记或复习进入的内容会出现在这里；分屏、标签与草稿在切换导航后保留。"
+          actions={
+            <>
+              {currentDocumentId ? (
+                <Button asChild>
+                  <Link to={`/analysis/${encodeURIComponent(currentDocumentId)}`}>继续当前资料</Link>
+                </Button>
+              ) : null}
+              <Button asChild variant={currentDocumentId ? 'ghost' : 'default'}>
+                <Link to={UPLOAD_PATH}>导入资料</Link>
               </Button>
-            ) : null}
-            <Button asChild variant={currentDocumentId ? 'ghost' : 'default'}>
-              <Link to={UPLOAD_PATH}>导入资料</Link>
-            </Button>
-            <Button asChild variant="ghost"><Link to="/notes">打开笔记</Link></Button>
-            <Button asChild variant="ghost"><Link to={OVERVIEW_PATH}>返回概览</Link></Button>
-          </div>
-        </section>
+              <Button asChild variant="ghost"><Link to="/notes">打开笔记</Link></Button>
+              <Button asChild variant="ghost"><Link to={OVERVIEW_PATH}>返回概览</Link></Button>
+            </>
+          }
+        />
       ) : null}
       <WorkspaceHost registry={appViewRegistry} />
     </div>

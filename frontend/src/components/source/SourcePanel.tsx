@@ -37,7 +37,7 @@ export function SourcePanel({
   const relatedSource = sources[0]
 
   return (
-    <aside className="rounded-[28px] border border-[var(--border)] bg-white p-6 shadow-[0_14px_32px_rgba(17,24,39,0.05)] xl:sticky xl:top-24 xl:w-[22rem]">
+    <aside className="rounded-card border border-[var(--border)] bg-white p-6 shadow-card xl:sticky xl:top-24 xl:w-[22rem]">
       <div className="flex items-center justify-between border-b border-[var(--border)] pb-4">
         <p className="text-base font-semibold text-[var(--ink)]">{title}</p>
       </div>
@@ -51,7 +51,7 @@ export function SourcePanel({
           {showRelatedDocument && relatedSource ? (
             <div className="pt-3">
               <p className="mb-3 text-sm font-semibold text-[var(--secondary)]">关联文档</p>
-              <div className="rounded-[20px] border border-[var(--border)] bg-white p-4 shadow-[0_10px_24px_rgba(17,24,39,0.04)]">
+              <div className="rounded-card border border-[var(--border)] bg-white p-4 shadow-card">
                 <div className="flex items-start gap-3">
                   <div className="flex h-11 w-11 items-center justify-center rounded-2xl border border-[var(--border)] bg-[var(--surface-soft)] text-[var(--primary-dark)]">
                     <FileText className="h-5 w-5" />

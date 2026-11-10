@@ -67,7 +67,7 @@ export function LocalServiceDiagnostics() {
   const logs = status?.recent_logs ?? []
 
   return (
-    <section className="rounded-[28px] border border-[var(--border)] bg-white px-5 py-5 shadow-[0_14px_32px_rgba(17,24,39,0.04)]">
+    <section className="rounded-card border border-[var(--border)] bg-white px-5 py-5 shadow-card">
       <details>
         <summary className="cursor-pointer list-none text-sm font-medium text-[var(--primary-dark)]">
           本地服务与诊断

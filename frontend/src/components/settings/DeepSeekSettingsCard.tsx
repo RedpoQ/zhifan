@@ -25,7 +25,7 @@ function FieldLabel({ label, hint }: { label: string; hint?: string }) {
 
 function StaticField({ value, secret = false }: { value: string; secret?: boolean }) {
   return (
-    <div className="rounded-2xl border border-[var(--border)] bg-white px-4 py-3 text-[15px] text-[var(--ink)] shadow-[inset_0_1px_0_rgba(255,255,255,0.6)]">
+    <div className="rounded-2xl border border-[var(--border)] bg-white px-4 py-3 text-[15px] text-[var(--ink)]">
       {secret ? maskSecret(value) : value}
     </div>
   )
@@ -33,7 +33,7 @@ function StaticField({ value, secret = false }: { value: string; secret?: boolea
 
 export function DeepSeekSettingsCard({ settings }: DeepSeekSettingsCardProps) {
   return (
-    <section className="rounded-[28px] border border-[var(--border)] bg-white p-6 shadow-[0_16px_36px_rgba(17,24,39,0.05)] sm:p-8">
+    <section className="rounded-card border border-[var(--border)] bg-white p-6 shadow-panel">
       <div className="flex items-center gap-3">
         <div className="flex h-11 w-11 items-center justify-center rounded-2xl bg-[var(--surface-soft)] text-[var(--primary)]">
           <Cpu className="h-5 w-5" />

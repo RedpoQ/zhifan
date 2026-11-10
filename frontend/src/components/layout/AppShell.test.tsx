@@ -78,7 +78,8 @@ describe('AppShell four-item navigation', () => {
 
     fireEvent.click(screen.getByRole('button', { name: '收起侧栏' }))
     expect(container.querySelector('.app-shell')).toHaveAttribute('data-sidebar', 'collapsed')
-    expect(container.querySelector('.app-shell')).toHaveStyle('--shell-sidebar-width: 4rem')
+    // 折叠后侧栏就是图标栏宽度（split tree 比例 0，只能落在最小宽度上）。
+    expect(container.querySelector('.app-shell')).toHaveStyle('--shell-sidebar-width: 48px')
     const desktop = screen.getByRole('navigation', { name: '主导航' })
     expectPrimaryNav(desktop)
     for (const [label] of PRIMARY_LINKS) {

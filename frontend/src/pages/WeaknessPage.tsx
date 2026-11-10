@@ -294,7 +294,7 @@ function QueueMessage({
   children?: React.ReactNode
 }) {
   return (
-    <section className="rounded-2xl border border-gray-200 bg-white p-8 text-center">
+    <section className="rounded-card border border-[var(--border)] bg-white p-6 text-center">
       <FileQuestion className="mx-auto h-10 w-10 text-gray-400" />
       <h1 className="mt-4 text-lg font-semibold text-gray-900">{title}</h1>
       <p className="mt-2 text-sm text-gray-500">{description}</p>

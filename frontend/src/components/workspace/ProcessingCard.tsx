@@ -10,7 +10,7 @@ export function ProcessingCard({ document }: ProcessingCardProps) {
   const isReady = document.status === 'ready'
 
   return (
-    <section className="rounded-[32px] border border-[var(--border)] bg-white px-6 py-8 shadow-[0_18px_38px_rgba(17,24,39,0.05)] sm:px-8 sm:py-10">
+    <section className="rounded-panel border border-[var(--border)] bg-white px-6 py-6 shadow-panel">
       <div className="mx-auto flex max-w-3xl flex-col items-center text-center">
         <div className="flex h-28 w-28 items-center justify-center rounded-full border-[6px] border-[var(--border-green)] text-[var(--primary)]">
           <div className="flex h-20 w-20 items-center justify-center rounded-full border-2 border-[var(--primary)] bg-[var(--surface-soft)]">

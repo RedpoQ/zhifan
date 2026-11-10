@@ -87,7 +87,7 @@ function RecallSession({ documentId, unitId, questionId, reviewTaskId, ai }: { d
     </nav>
     <header className="space-y-3">
       <Badge variant="secondary">{isAi ? 'AI 辅助 · 自主核对' : '基础学习 · 无需 AI'}</Badge>
-      <h1 className="text-2xl font-bold sm:text-3xl">{isAi ? 'AI 学习任务' : '无 Key 主动回忆'}</h1>
+      <h1 className="text-3xl font-semibold">{isAi ? 'AI 学习任务' : '无 Key 主动回忆'}</h1>
       <p className="max-w-3xl text-sm leading-7 text-muted-foreground">{isAi
         ? '优先使用该单元已保存的 AI 任务；没有历史任务时，才使用已配置的 Provider / Model 发送资料生成新任务。参考答案用于自主核对，系统不自动评价开放回答。'
         : '无需配置 AI API Key，基础学习可用。本路径不调用远程模型，也不自动判断回答正确性。'}</p>

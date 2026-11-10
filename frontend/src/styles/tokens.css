@@ -1,0 +1,65 @@
+/**
+ * 设计 token 源：圆角 / 间距 / 字号 / 阴影。
+ *
+ * 只有这一个文件定义这些标度，页面与组件只用语义类名，不再写 `rounded-[28px]`
+ * 或 `shadow-[0_18px_38px_…]` 这类一次性数值。收敛依据是
+ * `~/Projects/zhifan-ux-handoff-20261107/UI_QUALITY_AUDIT.md` 的实测：
+ * 圆角曾有 12/16/24/28/32 五种、标题字号有两套、阴影有四档且最重 18×38。
+ *
+ * 圆角只有三层（外加圆形 `rounded-full`，那是形状而不是圆角档位）：
+ * - `rounded-control` 8px：可点控件 —— 按钮、输入框、导航项、状态标签；
+ * - `rounded-card` 12px：内容卡 —— 页面上大多数分区；
+ * - `rounded-panel` 16px：整页面板 —— 页头、侧栏面板、启动/失败面板。
+ *
+ * Tailwind 自带的 `rounded-sm/md/lg/xl/2xl/3xl` 也被对齐到同一套三层，
+ * 这样遗留类名不会偷偷引入第四种圆角。
+ *
+ * 间距保持 4px 网格（Tailwind 的 `--spacing` 默认值即 4px），卡片内边距只用
+ * 16 / 20 / 24px（`p-4` / `p-5` / `p-6`），没有 28–32px 的“特殊卡”。
+ *
+ * 字号只有 12 / 14 / 16 / 20 / 24 / 30，行高 1.4–1.6。
+ *
+ * 阴影只有两档，且都很轻：
+ * - `shadow-card`：内容卡一层，几乎只是把卡片从底色上抬起 1px；
+ * - `shadow-panel`：覆盖在内容之上的面板（Agent 抽屉）。
+ * 其余层级不用阴影，用 1px 边框与底色区分。
+ */
+
+@theme {
+  /* ---------- 圆角：3 档 ---------- */
+  --radius-control: 8px;
+  --radius-card: 12px;
+  --radius-panel: 16px;
+
+  /* 让 Tailwind 默认圆角阶梯收敛到同一套三层，而不是并存第四、第五档。 */
+  --radius-xs: 8px;
+  --radius-sm: 8px;
+  --radius-md: 8px;
+  --radius-lg: 12px;
+  --radius-xl: 12px;
+  --radius-2xl: 16px;
+  --radius-3xl: 16px;
+
+  /* ---------- 间距：4px 网格，卡片内边距只用 16/20/24 ---------- */
+  --spacing: 0.25rem;
+
+  /* ---------- 字号：12 / 14 / 16 / 20 / 24 / 30，行高 1.4–1.6 ---------- */
+  --text-xs: 12px;
+  --text-xs--line-height: 18px;
+  --text-sm: 14px;
+  --text-sm--line-height: 20px;
+  --text-base: 16px;
+  --text-base--line-height: 24px;
+  --text-xl: 20px;
+  --text-xl--line-height: 28px;
+  --text-2xl: 24px;
+  --text-2xl--line-height: 34px;
+  --text-3xl: 30px;
+  --text-3xl--line-height: 42px;
+
+  /* ---------- 阴影：2 档 ---------- */
+  --shadow-card: 0 1px 2px rgba(20, 27, 43, 0.05);
+  --shadow-panel: 0 2px 8px rgba(20, 27, 43, 0.06);
+  /* 遗留的 shadow-sm 落到同一档，避免出现第三档。 */
+  --shadow-sm: var(--shadow-card);
+}

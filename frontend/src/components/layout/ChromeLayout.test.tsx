@@ -4,18 +4,15 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { AppShell } from '@/components/layout/AppShell'
 import {
-  AGENT_DEFAULT_WIDTH,
-  AGENT_MAX_WIDTH,
-  AGENT_MIN_WIDTH,
+  AGENT_DEFAULT_RATIO,
   CHROME_LAYOUT_STORAGE_KEY,
   RESIZE_STEP,
-  SIDEBAR_DEFAULT_WIDTH,
-  SIDEBAR_MAX_WIDTH,
-  SIDEBAR_MIN_WIDTH,
+  SIDEBAR_DEFAULT_RATIO,
   getChromeLayout,
   resetChromeLayout,
   setAgentOpen,
 } from '@/lib/chrome/layout-preferences'
+import { mainRatioBounds, pxFromRatio, sidebarMaxRatio, sidebarMinRatio } from '@/lib/chrome/shell-layout'
 import { resetRememberedSection } from '@/lib/chrome/nav-selection'
 import { workspaceStore } from '@/lib/workspace/workspace-store'
 
@@ -53,6 +50,9 @@ class TestPointerEvent extends MouseEvent {
   }
 }
 
+/** 测试用的外壳宽度：与 `window.innerWidth` 一致，比例↔像素的换算由它确定。 */
+const SHELL_WIDTH = 1440
+
 function LocationProbe() {
   return <p data-testid="path">{useLocation().pathname}</p>
 }
@@ -74,12 +74,24 @@ function storedLayout() {
   return raw === null ? null : JSON.parse(raw)
 }
 
+function separator(name: string) {
+  return screen.getByRole('separator', { name })
+}
+
+function drag(handle: HTMLElement, fromX: number, toX: number, pointerId = 1) {
+  fireEvent.pointerDown(handle, { clientX: fromX, button: 0, pointerId })
+  fireEvent.pointerMove(handle, { clientX: toX, pointerId })
+  fireEvent.pointerUp(handle, { clientX: toX, pointerId })
+}
+
 beforeEach(() => {
   localStorage.clear()
   resetChromeLayout()
   resetRememberedSection()
   workspaceStore.reset()
   vi.stubGlobal('PointerEvent', TestPointerEvent)
+  // jsdom 没有真实布局：`clientWidth` 是 0，外壳宽度回落到窗口宽度。
+  Object.defineProperty(window, 'innerWidth', { configurable: true, value: SHELL_WIDTH, writable: true })
   Object.defineProperty(HTMLDialogElement.prototype, 'showModal', {
     configurable: true,
     value: function (this: HTMLDialogElement) {
@@ -96,102 +108,174 @@ beforeEach(() => {
 })
 
 describe('Sidebar resize handle', () => {
-  it('exposes separator semantics with the current width and bounds', () => {
+  it('exposes separator semantics with the current ratio and its min/max bounds', () => {
     renderShell('/')
-    const handle = screen.getByRole('separator', { name: '调整导航宽度' })
+    const handle = separator('调整导航宽度')
 
     expect(handle).toHaveAttribute('aria-orientation', 'vertical')
-    expect(handle).toHaveAttribute('aria-valuenow', String(SIDEBAR_DEFAULT_WIDTH))
-    expect(handle).toHaveAttribute('aria-valuemin', String(SIDEBAR_MIN_WIDTH))
-    expect(handle).toHaveAttribute('aria-valuemax', String(SIDEBAR_MAX_WIDTH))
+    expect(handle).toHaveAttribute('aria-valuenow', String(Math.round(SIDEBAR_DEFAULT_RATIO * 100)))
+    expect(handle).toHaveAttribute('aria-valuemin', String(Math.round(sidebarMinRatio(SHELL_WIDTH) * 100)))
+    expect(handle).toHaveAttribute('aria-valuemax', String(Math.round(sidebarMaxRatio(SHELL_WIDTH, false) * 100)))
     expect(handle).toHaveAttribute('tabindex', '0')
   })
 
-  it('changes the real width while dragging, keeps it after release and persists it', () => {
+  it('changes the ratio while dragging by pointer delta / shell width, keeps it after release and persists it', () => {
+    renderShell('/')
+    const handle = separator('调整导航宽度')
+
+    fireEvent.pointerDown(handle, { clientX: 0, button: 0, pointerId: 1 })
+    fireEvent.pointerMove(handle, { clientX: 200, pointerId: 1 })
+    // 拖动过程中就更新（不是释放后才更新）：比例 = 起点比例 + 位移 ÷ 外壳宽度。
+    expect(getChromeLayout().sidebarRatio).toBeCloseTo(SIDEBAR_DEFAULT_RATIO + 200 / SHELL_WIDTH, 6)
+    expect(handle).toHaveAttribute('aria-valuenow', String(Math.round((SIDEBAR_DEFAULT_RATIO + 200 / SHELL_WIDTH) * 100)))
+
+    fireEvent.pointerUp(handle, { clientX: 200, pointerId: 1 })
+    const stored = getChromeLayout().sidebarRatio
+    expect(stored).toBeCloseTo(SIDEBAR_DEFAULT_RATIO + 200 / SHELL_WIDTH, 6)
+    expect(storedLayout().sidebarRatio).toBeCloseTo(stored, 6)
+  })
+
+  it('has no 260px-style cap: dragging to 400px and to 45% of the shell both take effect', () => {
+    renderShell('/')
+    const handle = separator('调整导航宽度')
+
+    // 起点比例 = 默认宽度；把它拖到 400px（旧实现在 260px 就停住了）。
+    fireEvent.pointerDown(handle, { clientX: 0, button: 0, pointerId: 2 })
+    fireEvent.pointerMove(handle, { clientX: 400 - SIDEBAR_DEFAULT_RATIO * SHELL_WIDTH, pointerId: 2 })
+    expect(pxFromRatio(getChromeLayout().sidebarRatio, SHELL_WIDTH)).toBe(400)
+    expect(pxFromRatio(getChromeLayout().sidebarRatio, SHELL_WIDTH)).toBeGreaterThan(260)
+
+    // 继续拖到屏宽 45% 仍然生效（480px 上限已经不存在）。
+    fireEvent.pointerMove(handle, { clientX: 0.45 * SHELL_WIDTH - SIDEBAR_DEFAULT_RATIO * SHELL_WIDTH, pointerId: 2 })
+    expect(pxFromRatio(getChromeLayout().sidebarRatio, SHELL_WIDTH)).toBe(Math.round(0.45 * SHELL_WIDTH))
+    expect(pxFromRatio(getChromeLayout().sidebarRatio, SHELL_WIDTH)).toBeGreaterThan(480)
+
+    // 上界来自「给中央留 360px」，不再是一个 px 常量；窗口足够宽时会超过 480。
+    fireEvent.pointerMove(handle, { clientX: 5000, pointerId: 2 })
+    expect(getChromeLayout().sidebarRatio).toBeCloseTo(sidebarMaxRatio(SHELL_WIDTH, false), 6)
+    fireEvent.pointerUp(handle, { clientX: 5000, pointerId: 2 })
+  })
+
+  it('collapses to ratio 0 when dragged to the minimum and restores the previous ratio', () => {
     const { container } = renderShell('/')
-    const handle = screen.getByRole('separator', { name: '调整导航宽度' })
+    const handle = separator('调整导航宽度')
 
-    fireEvent.pointerDown(handle, { clientX: SIDEBAR_DEFAULT_WIDTH, button: 0, pointerId: 1 })
-    fireEvent.pointerMove(handle, { clientX: SIDEBAR_DEFAULT_WIDTH + 80, pointerId: 1 })
-    // 拖动过程中就更新（不是释放后才更新）。
-    expect(handle).toHaveAttribute('aria-valuenow', String(SIDEBAR_DEFAULT_WIDTH + 80))
-    expect(container.querySelector('.app-shell')).toHaveStyle(`--shell-sidebar-width: ${SIDEBAR_DEFAULT_WIDTH + 80}px`)
+    fireEvent.pointerDown(handle, { clientX: 200, button: 0, pointerId: 4 })
+    fireEvent.pointerMove(handle, { clientX: -5000, pointerId: 4 })
+    // 拖动中停在最小可读宽度，松手时才折叠：分隔线不会在拖动中途被卸载。
+    expect(getChromeLayout().sidebarRatio).toBeCloseTo(sidebarMinRatio(SHELL_WIDTH), 6)
+    expect(container.querySelector('.app-shell')).toHaveAttribute('data-sidebar', 'expanded')
 
-    fireEvent.pointerUp(handle, { pointerId: 1 })
-    expect(getChromeLayout().sidebarWidth).toBe(SIDEBAR_DEFAULT_WIDTH + 80)
-    expect(storedLayout().sidebarWidth).toBe(SIDEBAR_DEFAULT_WIDTH + 80)
+    fireEvent.pointerUp(handle, { clientX: -5000, pointerId: 4 })
+    expect(container.querySelector('.app-shell')).toHaveAttribute('data-sidebar', 'collapsed')
+    // 折叠 = 比例 0，但节点不销毁：分隔线仍然在，比例为 0。
+    expect(separator('调整导航宽度')).toHaveAttribute('aria-valuenow', '0')
+    // 用户上次的展开比例没有被折叠动作改写。
+    expect(getChromeLayout().sidebarRatio).toBeCloseTo(SIDEBAR_DEFAULT_RATIO, 6)
+    expect(storedLayout().sidebarRatio).toBeCloseTo(SIDEBAR_DEFAULT_RATIO, 6)
+
+    // 折叠状态下拖回来：从图标栏宽度起算，立刻展开。
+    const collapsedHandle = separator('调整导航宽度')
+    fireEvent.pointerDown(collapsedHandle, { clientX: 0, button: 0, pointerId: 5 })
+    fireEvent.pointerMove(collapsedHandle, { clientX: 200, pointerId: 5 })
+    expect(container.querySelector('.app-shell')).toHaveAttribute('data-sidebar', 'expanded')
+    expect(getChromeLayout().sidebarRatio).toBeCloseTo(sidebarMinRatio(SHELL_WIDTH) + 200 / SHELL_WIDTH, 6)
+    fireEvent.pointerUp(collapsedHandle, { clientX: 200, pointerId: 5 })
   })
 
-  it('clamps to the min/max range instead of running past it', () => {
+  it('restores the default ratio on double click and on Home, and steps with arrow keys', () => {
     renderShell('/')
-    const handle = screen.getByRole('separator', { name: '调整导航宽度' })
-
-    fireEvent.pointerDown(handle, { clientX: 200, button: 0, pointerId: 1 })
-    fireEvent.pointerMove(handle, { clientX: -5000, pointerId: 1 })
-    expect(handle).toHaveAttribute('aria-valuenow', String(SIDEBAR_MIN_WIDTH))
-
-    fireEvent.pointerMove(handle, { clientX: 5000, pointerId: 1 })
-    expect(handle).toHaveAttribute('aria-valuenow', String(SIDEBAR_MAX_WIDTH))
-    fireEvent.pointerUp(handle, { pointerId: 1 })
-  })
-
-  it('restores the default width on double click and on Home', () => {
-    renderShell('/')
-    const handle = screen.getByRole('separator', { name: '调整导航宽度' })
+    const handle = separator('调整导航宽度')
 
     fireEvent.keyDown(handle, { key: 'ArrowRight' })
-    expect(handle).toHaveAttribute('aria-valuenow', String(SIDEBAR_DEFAULT_WIDTH + RESIZE_STEP))
+    expect(getChromeLayout().sidebarRatio).toBeCloseTo(SIDEBAR_DEFAULT_RATIO + RESIZE_STEP, 6)
     fireEvent.doubleClick(handle)
-    expect(handle).toHaveAttribute('aria-valuenow', String(SIDEBAR_DEFAULT_WIDTH))
+    expect(getChromeLayout().sidebarRatio).toBeCloseTo(SIDEBAR_DEFAULT_RATIO, 6)
 
     fireEvent.keyDown(handle, { key: 'ArrowLeft' })
-    expect(handle).toHaveAttribute('aria-valuenow', String(SIDEBAR_DEFAULT_WIDTH - RESIZE_STEP))
+    expect(getChromeLayout().sidebarRatio).toBeCloseTo(SIDEBAR_DEFAULT_RATIO - RESIZE_STEP, 6)
     fireEvent.keyDown(handle, { key: 'Home' })
-    expect(handle).toHaveAttribute('aria-valuenow', String(SIDEBAR_DEFAULT_WIDTH))
+    expect(getChromeLayout().sidebarRatio).toBeCloseTo(SIDEBAR_DEFAULT_RATIO, 6)
   })
 })
 
 describe('Agent panel resize handle', () => {
-  it('is only present while the panel is open and resizes it with inverted direction', () => {
-    const { container } = renderShell('/')
+  it('is only present while the panel is open and resizes it with inverted arrow keys', () => {
+    renderShell('/')
     expect(screen.queryByRole('separator', { name: '调整 Agent 宽度' })).not.toBeInTheDocument()
 
     fireEvent.click(screen.getByRole('button', { name: '打开 Agent' }))
-    const handle = screen.getByRole('separator', { name: '调整 Agent 宽度' })
-    expect(handle).toHaveAttribute('aria-valuenow', String(AGENT_DEFAULT_WIDTH))
-    expect(handle).toHaveAttribute('aria-valuemin', String(AGENT_MIN_WIDTH))
-    expect(handle).toHaveAttribute('aria-valuemax', String(AGENT_MAX_WIDTH))
+    const handle = separator('调整 Agent 宽度')
+    const bounds = mainRatioBounds(SHELL_WIDTH, SIDEBAR_DEFAULT_RATIO, true)
+    expect(handle).toHaveAttribute('aria-valuenow', String(Math.round(AGENT_DEFAULT_RATIO * 100)))
+    expect(handle).toHaveAttribute('aria-valuemin', String(Math.round(bounds.min * 100)))
+    expect(handle).toHaveAttribute('aria-valuemax', String(Math.round(bounds.max * 100)))
 
-    // 右侧面板：指针向左 = 变宽。
+    // 右侧面板：指针向左 = Agent 变宽 = 中央比例变小（比例始终是左侧份额）。
     fireEvent.pointerDown(handle, { clientX: 800, button: 0, pointerId: 3 })
     fireEvent.pointerMove(handle, { clientX: 740, pointerId: 3 })
-    expect(handle).toHaveAttribute('aria-valuenow', String(AGENT_DEFAULT_WIDTH + 60))
-    expect(container.querySelector('.app-shell')).toHaveStyle(`--shell-agent-width: ${AGENT_DEFAULT_WIDTH + 60}px`)
-    fireEvent.pointerUp(handle, { pointerId: 3 })
+    expect(getChromeLayout().agentRatio).toBeCloseTo(AGENT_DEFAULT_RATIO - 60 / SHELL_WIDTH, 6)
+    fireEvent.pointerUp(handle, { clientX: 740, pointerId: 3 })
 
-    fireEvent.keyDown(handle, { key: 'ArrowRight' })
-    expect(handle).toHaveAttribute('aria-valuenow', String(AGENT_DEFAULT_WIDTH + 60 - RESIZE_STEP))
-    fireEvent.doubleClick(handle)
-    expect(handle).toHaveAttribute('aria-valuenow', String(AGENT_DEFAULT_WIDTH))
+    // 方向键方向翻过来：ArrowLeft 让 Agent 更宽。
+    fireEvent.keyDown(separator('调整 Agent 宽度'), { key: 'ArrowLeft' })
+    expect(getChromeLayout().agentRatio).toBeCloseTo(AGENT_DEFAULT_RATIO - 60 / SHELL_WIDTH - RESIZE_STEP, 6)
+    fireEvent.doubleClick(separator('调整 Agent 宽度'))
+    expect(getChromeLayout().agentRatio).toBeCloseTo(AGENT_DEFAULT_RATIO, 6)
+  })
+
+  it('has no 480px cap: the panel can be widened to 45% of the shell', () => {
+    renderShell('/')
+    fireEvent.click(screen.getByRole('button', { name: '打开 Agent' }))
+    const handle = separator('调整 Agent 宽度')
+    const second = SHELL_WIDTH * (1 - SIDEBAR_DEFAULT_RATIO)
+    const targetRatio = 1 - (0.45 * SHELL_WIDTH) / second
+
+    fireEvent.pointerDown(handle, { clientX: 800, button: 0, pointerId: 6 })
+    fireEvent.pointerMove(handle, { clientX: 800 - (AGENT_DEFAULT_RATIO - targetRatio) * SHELL_WIDTH, pointerId: 6 })
+    expect(getChromeLayout().agentRatio).toBeCloseTo(targetRatio, 6)
+    expect(Math.round((1 - getChromeLayout().agentRatio) * second)).toBe(Math.round(0.45 * SHELL_WIDTH))
+    expect(Math.round((1 - getChromeLayout().agentRatio) * second)).toBeGreaterThan(480)
+    fireEvent.pointerUp(handle, { clientX: 0, pointerId: 6 })
+  })
+
+  it('collapses the panel when dragged to the minimum agent width and reopens at the previous ratio', () => {
+    const { container } = renderShell('/')
+    fireEvent.click(screen.getByRole('button', { name: '打开 Agent' }))
+    const bounds = mainRatioBounds(SHELL_WIDTH, SIDEBAR_DEFAULT_RATIO, true)
+
+    const handle = separator('调整 Agent 宽度')
+    fireEvent.pointerDown(handle, { clientX: 400, button: 0, pointerId: 7 })
+    fireEvent.pointerMove(handle, { clientX: 5000, pointerId: 7 })
+    expect(getChromeLayout().agentRatio).toBeCloseTo(bounds.max, 6)
+    fireEvent.pointerUp(handle, { clientX: 5000, pointerId: 7 })
+
+    expect(container.querySelector('.app-shell')).toHaveAttribute('data-agent', 'closed')
+    expect(screen.queryByRole('separator', { name: '调整 Agent 宽度' })).not.toBeInTheDocument()
+    // 折叠不改写用户比例：重开回到上次的比例。
+    expect(getChromeLayout().agentRatio).toBeCloseTo(AGENT_DEFAULT_RATIO, 6)
+
+    fireEvent.click(screen.getByRole('button', { name: '打开 Agent' }))
+    expect(separator('调整 Agent 宽度')).toHaveAttribute('aria-valuenow', String(Math.round(AGENT_DEFAULT_RATIO * 100)))
   })
 })
 
 describe('Shell layout preferences persist separately from content state', () => {
-  it('keeps width and open/collapsed preferences across a remount (refresh) and module switch', () => {
+  it('keeps ratio and open/collapsed preferences across a remount (refresh) and module switch', () => {
     const first = renderShell('/notes')
-    fireEvent.pointerDown(screen.getByRole('separator', { name: '调整导航宽度' }), { clientX: SIDEBAR_DEFAULT_WIDTH, button: 0, pointerId: 1 })
-    fireEvent.pointerMove(screen.getByRole('separator', { name: '调整导航宽度' }), { clientX: SIDEBAR_DEFAULT_WIDTH + 60, pointerId: 1 })
-    fireEvent.pointerUp(screen.getByRole('separator', { name: '调整导航宽度' }), { pointerId: 1 })
+    drag(separator('调整导航宽度'), 0, 60)
+    const expected = SIDEBAR_DEFAULT_RATIO + 60 / SHELL_WIDTH
     fireEvent.click(screen.getByRole('button', { name: '打开 Agent' }))
     first.unmount()
 
     const second = renderShell('/goals')
-    // 切模块/刷新后是同一个面板、同一份宽度，而不是“目标里收起、笔记里又是一份”。
+    // 切模块/刷新后是同一个面板、同一份比例，而不是“目标里收起、笔记里又是一份”。
     expect(second.container.querySelector('.app-shell')).toHaveAttribute('data-agent', 'open')
     expect(second.container.querySelector('.app-shell')).toHaveAttribute('data-sidebar', 'expanded')
-    expect(screen.getByRole('separator', { name: '调整导航宽度' })).toHaveAttribute('aria-valuenow', String(SIDEBAR_DEFAULT_WIDTH + 60))
+    expect(separator('调整导航宽度')).toHaveAttribute('aria-valuenow', String(Math.round(expected * 100)))
     expect(screen.getByRole('complementary', { name: 'Agent' })).toBeInTheDocument()
-    expect(storedLayout()).toMatchObject({ sidebarWidth: SIDEBAR_DEFAULT_WIDTH + 60, agentOpen: true })
+    expect(storedLayout()).toMatchObject({ agentOpen: true })
+    expect(storedLayout().sidebarRatio).toBeCloseTo(expected, 6)
   })
 
   it('does not touch workspace content state when the layout changes', () => {
@@ -199,9 +283,7 @@ describe('Shell layout preferences persist separately from content state', () =>
     workspaceStore.openTab({ kind: 'note', id: 'note_keep', revision: 1 })
     const before = workspaceStore.getSnapshot()
 
-    fireEvent.pointerDown(screen.getByRole('separator', { name: '调整导航宽度' }), { clientX: SIDEBAR_DEFAULT_WIDTH, button: 0, pointerId: 1 })
-    fireEvent.pointerMove(screen.getByRole('separator', { name: '调整导航宽度' }), { clientX: 280, pointerId: 1 })
-    fireEvent.pointerUp(screen.getByRole('separator', { name: '调整导航宽度' }), { pointerId: 1 })
+    drag(separator('调整导航宽度'), 0, 120)
     fireEvent.click(screen.getByRole('button', { name: '打开 Agent' }))
 
     const after = workspaceStore.getSnapshot()
@@ -219,9 +301,9 @@ describe('Shell layout preferences persist separately from content state', () =>
 
     expect(localStorage.getItem(CHROME_LAYOUT_STORAGE_KEY)).toBeNull()
     expect(getChromeLayout()).toEqual({
-      sidebarWidth: SIDEBAR_DEFAULT_WIDTH,
+      sidebarRatio: SIDEBAR_DEFAULT_RATIO,
       sidebarCollapsed: false,
-      agentWidth: AGENT_DEFAULT_WIDTH,
+      agentRatio: AGENT_DEFAULT_RATIO,
       agentOpen: false,
     })
     expect(screen.getByRole('button', { name: '打开 Agent' })).toBeInTheDocument()

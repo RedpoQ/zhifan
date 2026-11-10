@@ -3,6 +3,7 @@ import { Link, useNavigate } from 'react-router-dom'
 
 import { NoteSearch } from '@/components/notes/NoteSearch'
 import { Button } from '@/components/ui/button'
+import { PageHeader } from '@/components/ui/page-header'
 import { listGoals, type GoalSummary } from '@/lib/clients/goals'
 import { createNote, listNotes, type NoteRecord, type NoteSearchHit } from '@/lib/clients/notes'
 import { WORKSPACE_PATH } from '@/lib/routes'
@@ -176,18 +177,16 @@ export function NotesPage() {
 
   return (
     <div className="space-y-5" data-testid="notes-page">
-      <section className="flex flex-wrap items-end justify-between gap-3">
-        <div>
-          <p className="text-sm font-medium text-[var(--primary-dark)]">笔记</p>
-          <h1 className="mt-2 text-[1.8rem] font-semibold text-[var(--ink)]">笔记</h1>
-          <p className="mt-2 max-w-3xl text-sm leading-7 text-[var(--secondary)]">
-            笔记的正文保存在本机数据库里。打开后会进入中央工作区，切换导航不会丢掉草稿。
-          </p>
-        </div>
-        <Button onClick={() => void createNewNote()} disabled={creating}>
-          {creating ? '正在新建…' : '新建笔记'}
-        </Button>
-      </section>
+      <PageHeader
+        section="笔记"
+        title="笔记"
+        description="笔记的正文保存在本机数据库里。打开后会进入中央工作区，切换导航不会丢掉草稿。"
+        actions={
+          <Button onClick={() => void createNewNote()} disabled={creating}>
+            {creating ? '正在新建…' : '新建笔记'}
+          </Button>
+        }
+      />
 
       {createError ? (
         <p role="alert" className="rounded-xl border border-[var(--border)] bg-white px-4 py-3 text-sm text-[var(--secondary)]">
@@ -195,14 +194,14 @@ export function NotesPage() {
         </p>
       ) : null}
 
-      <section className="rounded-[28px] border border-[var(--border)] bg-white shadow-[0_14px_32px_rgba(17,24,39,0.04)]">
+      <section className="rounded-card border border-[var(--border)] bg-white shadow-card">
         <NoteSearch onOpen={openHit} />
         <p className="px-4 pb-3 text-[11px] text-[var(--secondary)]">
           搜索在全部笔记的标题与正文里查找，不受下面的页签和目标筛选影响。
         </p>
       </section>
 
-      <section className="rounded-[28px] border border-[var(--border)] bg-white px-5 py-5 shadow-[0_14px_32px_rgba(17,24,39,0.04)]">
+      <section className="rounded-card border border-[var(--border)] bg-white px-5 py-5 shadow-card">
         <div className="flex flex-wrap items-center gap-2" role="group" aria-label="笔记列表页签">
           <Button
             variant={tab === 'all' ? 'default' : 'ghost'}

@@ -19,7 +19,7 @@ function Field({ label, value }: { label: string; value: string }) {
 
 export function DocumentSettingsCard({ settings }: DocumentSettingsCardProps) {
   return (
-    <section className="rounded-[28px] border border-[var(--border)] bg-white p-6 shadow-[0_14px_32px_rgba(17,24,39,0.04)] sm:p-8">
+    <section className="rounded-card border border-[var(--border)] bg-white p-6 shadow-card">
       <div className="flex items-center gap-3">
         <div className="flex h-11 w-11 items-center justify-center rounded-2xl bg-[var(--surface-soft)] text-[var(--primary)]">
           <FolderOpen className="h-5 w-5" />

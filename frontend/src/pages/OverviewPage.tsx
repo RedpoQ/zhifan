@@ -2,6 +2,7 @@ import { useEffect, useMemo, useState, type ReactNode } from 'react'
 import { Link } from 'react-router-dom'
 
 import { Button } from '@/components/ui/button'
+import { PageHeader } from '@/components/ui/page-header'
 import { getDocuments } from '@/lib/api'
 import type { DocumentListItem, DocumentListResponse } from '@/lib/api-types'
 import { listGoals, LIFECYCLE_LABELS, type GoalList, type GoalSummary } from '@/lib/clients/goals'
@@ -74,7 +75,7 @@ function byNewest(a: ActivityEntry, b: ActivityEntry): number {
 
 function Card({ title, action, children }: { title: string; action?: ReactNode; children: ReactNode }) {
   return (
-    <section className="rounded-[28px] border border-[var(--border)] bg-white px-5 py-5 shadow-[0_14px_32px_rgba(17,24,39,0.04)]">
+    <section className="rounded-card border border-[var(--border)] bg-white px-5 py-5 shadow-card">
       <div className="flex flex-wrap items-center justify-between gap-2">
         <h2 className="text-base font-semibold text-[var(--ink)]">{title}</h2>
         {action}
@@ -150,13 +151,11 @@ export function OverviewPage() {
 
   return (
     <div className="space-y-5" data-testid="overview-page">
-      <section>
-        <p className="text-sm font-medium text-[var(--primary-dark)]">概览</p>
-        <h1 className="mt-2 text-[1.8rem] font-semibold text-[var(--ink)]">今天从哪里继续</h1>
-        <p className="mt-2 max-w-3xl text-sm leading-7 text-[var(--secondary)]">
-          目标、资料与复习各自独立记录。这里的数字只说明当前有什么，不代表掌握程度或目标达成。
-        </p>
-      </section>
+      <PageHeader
+        section="概览"
+        title="今天从哪里继续"
+        description="目标、资料与复习各自独立记录。这里的数字只说明当前有什么，不代表掌握程度或目标达成。"
+      />
 
       <div className="grid gap-4 xl:grid-cols-2">
         <Card title="继续学习" action={<Link className="text-sm font-medium text-[var(--primary)]" to={WORKSPACE_PATH}>打开工作区</Link>}>

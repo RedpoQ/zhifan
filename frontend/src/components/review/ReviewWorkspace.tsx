@@ -388,7 +388,7 @@ export function ReviewWorkspace({ session, schedules }: Props) {
     return (
       <section
         data-testid="review-no-prompt"
-        className="space-y-2 rounded-[28px] border border-[var(--border)] bg-white px-5 py-5 text-sm text-[var(--secondary)] shadow-[0_14px_32px_rgba(17,24,39,0.04)]"
+        className="space-y-2 rounded-card border border-[var(--border)] bg-white px-5 py-5 text-sm text-[var(--secondary)] shadow-card"
       >
         <h2 className="text-base font-semibold text-[var(--ink)]">这个复习会话还没有题目</h2>
         <p>
@@ -406,7 +406,7 @@ export function ReviewWorkspace({ session, schedules }: Props) {
 
   return (
     <div className="space-y-4" data-testid="review-workspace" data-session-id={session.id}>
-      <section className="space-y-3 rounded-[28px] border border-[var(--border)] bg-white px-5 py-5 shadow-[0_14px_32px_rgba(17,24,39,0.04)]">
+      <section className="space-y-3 rounded-card border border-[var(--border)] bg-white px-5 py-5 shadow-card">
         <div className="flex flex-wrap items-start justify-between gap-3">
           <div className="flex flex-wrap items-center gap-2 text-xs">
             <span className="rounded-full bg-[var(--state-hover)] px-2 py-1 font-semibold text-[var(--ink)]">
@@ -538,7 +538,7 @@ export function ReviewWorkspace({ session, schedules }: Props) {
 
       {latestResponse ? (
         <section
-          className="space-y-3 rounded-[28px] border border-[var(--border)] bg-white px-5 py-5 shadow-[0_14px_32px_rgba(17,24,39,0.04)]"
+          className="space-y-3 rounded-card border border-[var(--border)] bg-white px-5 py-5 shadow-card"
           data-testid="review-feedback-panel"
         >
           <h3 className="text-base font-semibold text-[var(--ink)]">这条作答的反馈</h3>
@@ -623,7 +623,7 @@ export function ReviewWorkspace({ session, schedules }: Props) {
         todayLocalDate={clock.todayLocalDate}
       />
 
-      <section className="space-y-3 rounded-[28px] border border-[var(--border)] bg-white px-5 py-5 shadow-[0_14px_32px_rgba(17,24,39,0.04)]">
+      <section className="space-y-3 rounded-card border border-[var(--border)] bg-white px-5 py-5 shadow-card">
         <div className="flex flex-wrap items-center justify-between gap-3">
           <div className="flex flex-wrap items-center gap-2 text-xs text-[var(--secondary)]">
             <span>安排下次复习（写入 review-schedules）：</span>
@@ -666,7 +666,7 @@ export function ReviewWorkspace({ session, schedules }: Props) {
       </section>
 
       <details
-        className="rounded-[28px] border border-[var(--border)] bg-white px-5 py-4 shadow-[0_14px_32px_rgba(17,24,39,0.04)]"
+        className="rounded-card border border-[var(--border)] bg-white px-5 py-4 shadow-card"
         open={queueOpen}
         onToggle={(event) => setQueueOpen(event.currentTarget.open)}
       >

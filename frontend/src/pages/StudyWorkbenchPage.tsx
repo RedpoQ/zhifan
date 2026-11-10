@@ -283,7 +283,7 @@ function StudyWorkbenchContent() {
 
   if (reviewTaskId && (reviewTaskError || !reviewTask)) {
     return (
-      <div className="rounded-[28px] border border-[var(--error-border)] bg-[var(--error-bg)] p-6 text-center">
+      <div className="rounded-card border border-[var(--error-border)] bg-[var(--error-bg)] p-6 text-center">
         <p className="text-sm text-[var(--error-text)]">{reviewTaskError ?? '复习任务不存在'}</p>
         <Button asChild variant="secondary" className="mt-4 rounded-lg">
           <Link to={documentId ? `/weakness/document/${documentId}` : '/weakness'}>返回复习队列</Link>
@@ -294,7 +294,7 @@ function StudyWorkbenchContent() {
 
   if (revisionError) {
     return (
-      <div className="rounded-[28px] border border-[var(--error-border)] bg-[var(--error-bg)] p-6 text-center">
+      <div className="rounded-card border border-[var(--error-border)] bg-[var(--error-bg)] p-6 text-center">
         {submissionResult ? (
           <>
             <p className="text-base font-semibold text-[var(--ink)]">本次作答已保存</p>
@@ -314,7 +314,7 @@ function StudyWorkbenchContent() {
 
   if (!documentId) {
     return (
-      <div className="rounded-[28px] border border-[var(--border)] bg-white p-8 text-center">
+      <div className="rounded-card border border-[var(--border)] bg-white p-6 text-center">
         <p className="text-base font-semibold text-[var(--ink)]">缺少资料上下文</p>
         <p className="mt-2 text-sm leading-7 text-[var(--secondary)]">
           请先从资料中心上传资料，或从学习地图选择资料后再进入学习工作台。
@@ -328,7 +328,7 @@ function StudyWorkbenchContent() {
 
   if (docError || !currentDocument) {
     return (
-      <div className="rounded-[28px] border border-[var(--error-border)] bg-[var(--error-bg)] p-6 text-center">
+      <div className="rounded-card border border-[var(--error-border)] bg-[var(--error-bg)] p-6 text-center">
         <p className="text-sm text-[var(--error-text)]">{docError ?? '文档不存在'}</p>
         <Button asChild variant="secondary" className="mt-4 rounded-lg">
           <Link to="/upload">返回资料中心</Link>
@@ -348,7 +348,7 @@ function StudyWorkbenchContent() {
 
   if (unitsError) {
     return (
-      <div className="rounded-[28px] border border-[var(--error-border)] bg-[var(--error-bg)] p-6 text-center">
+      <div className="rounded-card border border-[var(--error-border)] bg-[var(--error-bg)] p-6 text-center">
         <p className="text-sm text-[var(--error-text)]">{unitsError}</p>
         <Button
           variant="secondary"
@@ -363,7 +363,7 @@ function StudyWorkbenchContent() {
 
   if (currentUnits.length === 0) {
     return (
-      <div className="rounded-[28px] border border-[var(--border)] bg-white p-8 text-center">
+      <div className="rounded-card border border-[var(--border)] bg-white p-6 text-center">
         <FileQuestion className="mx-auto h-10 w-10 text-[var(--secondary)]" />
         <p className="mt-4 text-base font-semibold text-[var(--ink)]">暂无学习单元</p>
         <p className="mt-2 text-sm leading-7 text-[var(--secondary)]">
@@ -385,7 +385,7 @@ function StudyWorkbenchContent() {
       && !currentUnits.some((unit) => unit.id === fallbackRequestedUnitId),
     )
     return (
-      <div className="rounded-[28px] border border-[var(--border)] bg-white p-8 text-center">
+      <div className="rounded-card border border-[var(--border)] bg-white p-6 text-center">
         <p className="text-base font-semibold text-[var(--ink)]">
           {requestedUnitIsHistorical ? '之前选择的学习单元已失效' : '尚未选择学习单元'}
         </p>
@@ -440,7 +440,7 @@ function StudyWorkbenchContent() {
         <div className="flex flex-wrap items-center justify-between gap-6">
           <div className="flex min-w-0 items-center gap-3">
             <FileText className="h-6 w-6 shrink-0 text-[#747686]" />
-            <h1 className="truncate text-[22px] font-bold leading-[30px] text-[#1a1b23]">
+            <h1 className="truncate text-xl font-semibold text-[#1a1b23]">
               {currentDocument.title}
             </h1>
             {getFileTypeLabel(currentDocument.fileName) ? (
@@ -895,7 +895,7 @@ function StudyWorkbenchContent() {
                 <div
                   key={`progress-${index}`}
                   className={[
-                    'h-1.5 min-w-0 max-w-8 flex-1 rounded-full shadow-[inset_0_0_0_1px_#faf8ff]',
+                    'h-1.5 min-w-0 max-w-8 flex-1 rounded-full',
                     normalizedCompletedQuestionCount !== null && index < normalizedCompletedQuestionCount
                       ? 'bg-[#0037b0]'
                       : 'bg-[#e2e1ed]',

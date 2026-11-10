@@ -12,13 +12,13 @@ export function ReviewSuggestionCard({
   relatedPoints,
 }: ReviewSuggestionCardProps) {
   return (
-    <section className="rounded-[28px] border border-[var(--border)] bg-white p-6 shadow-[0_14px_32px_rgba(17,24,39,0.05)]">
+    <section className="rounded-card border border-[var(--border)] bg-white p-6 shadow-card">
       <div className="flex items-center gap-3 text-[var(--error-text)]">
         <NotebookPen className="h-5 w-5" />
         <p className="text-lg font-semibold">复习建议</p>
       </div>
 
-      <div className="mt-5 rounded-[22px] border border-[var(--border)] bg-[var(--surface-soft)] px-5 py-5">
+      <div className="mt-5 rounded-card border border-[var(--border)] bg-[var(--surface-soft)] px-5 py-5">
         <p className="text-base leading-8 text-[var(--ink)]">{suggestion}</p>
       </div>
 
@@ -40,7 +40,7 @@ export function ReviewSuggestionCard({
       </div>
 
       <div className="mt-8 flex justify-center">
-        <Button type="button" className="gap-2 rounded-2xl px-8 py-3 text-base">
+        <Button type="button" className="gap-2 px-6 py-3 text-base">
           下一题
           <ArrowRight className="h-4 w-4" />
         </Button>

@@ -28,7 +28,7 @@ export function AdvancedRetrievalSettings({ retrieval }: AdvancedRetrievalSettin
   const [expanded, setExpanded] = useState(retrieval.advancedExpandedByDefault)
 
   return (
-    <section className="rounded-[28px] border border-[var(--border)] bg-white p-6 shadow-[0_14px_32px_rgba(17,24,39,0.04)] sm:p-8">
+    <section className="rounded-card border border-[var(--border)] bg-white p-6 shadow-card">
       <div className="flex flex-col gap-4 border-b border-[var(--border)] pb-5 sm:flex-row sm:items-start sm:justify-between">
         <div className="flex items-start gap-3">
           <div className="mt-0.5 flex h-11 w-11 items-center justify-center rounded-2xl bg-[var(--surface-soft)] text-[var(--muted)]">

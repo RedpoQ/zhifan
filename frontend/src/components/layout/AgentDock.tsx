@@ -3,20 +3,13 @@ import { Send, Square, X } from 'lucide-react'
 import { Link, useLocation } from 'react-router-dom'
 
 import { AgentToggle } from '@/components/layout/AgentToggle'
-import { PaneResizer } from '@/components/layout/PaneResizer'
 import { Button } from '@/components/ui/button'
 import { cancelRun, createRun, getRun, getRunEvents, TERMINAL_RUN_STATES } from '@/lib/clients/agent'
 import { AgentRunTracker, type RunTrackerSnapshot } from '@/lib/clients/agent-runs'
 import { pageTitleForPath } from '@/lib/routes'
 import { getConfigStatus } from '@/lib/desktop-config-api'
-import {
-  AGENT_MAX_WIDTH,
-  AGENT_MIN_WIDTH,
-  resetAgentWidth,
-  setAgentOpen,
-  setAgentWidth,
-  useChromeLayout,
-} from '@/lib/chrome/layout-preferences'
+import { setAgentOpen, useChromeLayout } from '@/lib/chrome/layout-preferences'
+import { SHELL_MIN_WIDTHS } from '@/lib/chrome/shell-layout'
 import { cn } from '@/lib/utils'
 
 /**
@@ -31,8 +24,10 @@ import { cn } from '@/lib/utils'
  *   面板关闭/卸载时停轮询、丢弃在途 `createRun` 的结果，不留无人跟踪的轮询。
  *
  * 布局（C1 外壳切片）：
- * - 开合与宽度是**外壳布局偏好**（`lib/chrome/layout-preferences.ts`），跨模块、
+ * - 开合与比例是**外壳布局偏好**（`lib/chrome/layout-preferences.ts`），跨模块、
  *   刷新后一致；关闭后中央内容顶栏右端保留同一入口（`AgentToggle`）；
+ * - 面板位置/宽度由壳层的 split tree 决定（`lib/chrome/shell-layout.ts`）：本组件
+ *   只拿 `grow` 份额，分隔线在 `AppShell` 里（它是树的一部分）；
  * - 输入草稿提到本组件，关闭/重开、切换模块都不丢；运行跟踪与配置读取仍随面板
  *   卸载而停止，所以“草稿保留”没有换来后台轮询。
  */
@@ -262,16 +257,18 @@ type AgentDockProps = {
   rail?: boolean
   /** 壳层持有的恢复入口引用：关闭时把焦点还给它。 */
   toggleRef?: RefObject<HTMLButtonElement | null>
+  /** 外壳 split tree 给 Agent 栏的比例份额（flex-grow）。关闭时是 0。 */
+  grow?: number
 }
 
 /**
- * 壳层右栏：一块可拖动改宽的面板 + 一个唯一开关。
+ * 壳层右栏：一块可拖动改比例的面板 + 一个唯一开关。
  *
  * 打开时关闭按钮在面板标题**右端**；关闭后中央内容顶栏右端保留恢复入口
- * （见 `AgentToggle`）。开合与宽度是外壳布局偏好，跨模块、刷新后一致。
+ * （见 `AgentToggle`）。开合与比例是外壳布局偏好，跨模块、刷新后一致。
  */
-export function AgentDock({ rail = false, toggleRef }: AgentDockProps) {
-  const { agentOpen, agentWidth } = useChromeLayout()
+export function AgentDock({ rail = false, toggleRef, grow = 1 }: AgentDockProps) {
+  const { agentOpen } = useChromeLayout()
   /**
    * 当前页面上下文行（设计 A 的右栏形态）。页面名来自 `pageTitleForPath`，
    * 不在这里另维护一份“路由→标题”映射；未配置模型时也显示，
@@ -293,18 +290,6 @@ export function AgentDock({ rail = false, toggleRef }: AgentDockProps) {
 
   return (
     <>
-      {agentOpen ? (
-        <PaneResizer
-          label="调整 Agent 宽度"
-          invert
-          value={agentWidth}
-          min={AGENT_MIN_WIDTH}
-          max={AGENT_MAX_WIDTH}
-          onChange={setAgentWidth}
-          onReset={resetAgentWidth}
-          className="sticky top-0 hidden h-dvh md:block"
-        />
-      ) : null}
       {rail && !agentOpen ? (
         <div className="flex w-11 shrink-0 flex-col items-center gap-2 border-l border-[var(--border)] bg-[var(--panel-bg)] py-2">
           <AgentToggle buttonRef={toggleRef} className="h-9 w-9 p-0" />
@@ -317,9 +302,9 @@ export function AgentDock({ rail = false, toggleRef }: AgentDockProps) {
         // 容器本身保留，`aria-controls` 的指向始终有效。
 
         onKeyDown={onKeyDown}
-        style={{ width: 'min(var(--shell-agent-width), calc(100vw - 3rem))', minWidth: '12rem' }}
+        style={{ flexGrow: grow, flexBasis: 0, minWidth: `${SHELL_MIN_WIDTHS.agent}px` }}
         className={cn(
-          'flex-col border-l border-[var(--border)] bg-[var(--panel-bg)] shadow-[0_18px_38px_rgba(17,24,39,0.12)]',
+          'flex-col border-l border-[var(--border)] bg-[var(--panel-bg)] shadow-panel',
           'max-md:fixed max-md:inset-y-0 max-md:right-0 max-md:z-40 md:sticky md:top-0 md:h-dvh',
           agentOpen ? 'flex' : 'hidden',
         )}

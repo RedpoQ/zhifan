@@ -45,7 +45,7 @@ function DiagnosticsPanel({ status, logs, detailsRef, open }: DiagnosticsPanelPr
     <details
       ref={detailsRef}
       open={open}
-      className="rounded-[28px] border border-[var(--border)] bg-white px-5 py-5 text-left shadow-[0_14px_32px_rgba(17,24,39,0.04)]"
+      className="rounded-card border border-[var(--border)] bg-white px-5 py-5 text-left shadow-card"
     >
       <summary className="cursor-pointer list-none text-sm font-medium text-[var(--primary-dark)]">
         高级诊断
@@ -294,10 +294,10 @@ export function AppStartupGate({ children }: AppStartupGateProps) {
 
       <main className="mx-auto max-w-4xl space-y-6 px-6 py-8">
         <section
-          className="rounded-[32px] border border-[var(--border)] bg-white px-6 py-7 shadow-[0_18px_38px_rgba(17,24,39,0.05)] sm:px-8"
+          className="rounded-panel border border-[var(--border)] bg-white px-6 py-6 shadow-panel"
         >
           <p className="text-sm font-medium text-[var(--primary-dark)]">知返桌面版</p>
-          <h2 className="mt-2 text-[1.8rem] font-semibold text-[var(--ink)]">{view.title}</h2>
+          <h2 className="mt-2 text-2xl font-semibold text-[var(--ink)]">{view.title}</h2>
           <p
             role="status"
             aria-live="polite"
