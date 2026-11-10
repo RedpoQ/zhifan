@@ -32,7 +32,7 @@ export function AnswerFeedbackCard({ review }: AnswerFeedbackCardProps) {
       <div className="mt-6 space-y-6">
         <div className="rounded-card border border-[var(--border)] bg-[var(--surface-soft)] px-5 py-5">
           <div className="flex items-start gap-4">
-            <span className="text-[2rem] font-semibold text-[var(--primary)]">Q.</span>
+            <span className="text-3xl font-semibold text-[var(--primary)]">Q.</span>
             <p className="text-2xl font-semibold leading-snug text-[var(--ink)]">
               {review.question}
             </p>

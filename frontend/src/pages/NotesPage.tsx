@@ -196,7 +196,7 @@ export function NotesPage() {
 
       <section className="rounded-card border border-[var(--border)] bg-white shadow-card">
         <NoteSearch onOpen={openHit} />
-        <p className="px-4 pb-3 text-[11px] text-[var(--secondary)]">
+        <p className="px-4 pb-3 text-xs text-[var(--secondary)]">
           搜索在全部笔记的标题与正文里查找，不受下面的页签和目标筛选影响。
         </p>
       </section>

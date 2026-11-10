@@ -99,12 +99,12 @@ export function NoteSearch({ onOpen, pageSize = DEFAULT_PAGE_SIZE, search = sear
           value={query}
           onChange={(event) => setQuery(event.target.value)}
           placeholder="输入标题或正文中的词"
-          className="min-w-0 flex-1 rounded-lg border border-[var(--border)] px-2 py-1 text-xs text-[var(--ink)]"
+          className="min-h-8 min-w-0 flex-1 rounded-lg border border-[var(--border)] px-2 text-xs text-[var(--ink)]"
         />
         <button
           type="submit"
           data-testid="note-search-submit"
-          className="rounded-lg bg-[var(--primary)] px-3 py-1 text-xs font-semibold text-white"
+          className="inline-flex min-h-8 items-center rounded-lg bg-[var(--primary)] px-3 text-xs font-semibold text-white"
         >
           搜索
         </button>
@@ -150,7 +150,7 @@ export function NoteSearch({ onOpen, pageSize = DEFAULT_PAGE_SIZE, search = sear
       ) : null}
 
       {ready && ready.mode === 'substring' ? (
-        <p data-testid="note-search-mode" className="text-[11px] text-[var(--secondary)]">
+        <p data-testid="note-search-mode" className="text-xs text-[var(--secondary)]">
           短查询使用子串匹配（全文索引需要至少三个字符）。
         </p>
       ) : null}
@@ -180,7 +180,7 @@ export function NoteSearch({ onOpen, pageSize = DEFAULT_PAGE_SIZE, search = sear
               </li>
             ))}
           </ol>
-          <div className="flex flex-wrap items-center gap-2 text-[11px] text-[var(--secondary)]">
+          <div className="flex flex-wrap items-center gap-2 text-xs text-[var(--secondary)]">
             <span data-testid="note-search-count">
               {pageStart}–{pageEnd} / {ready.total}
             </span>
@@ -189,7 +189,7 @@ export function NoteSearch({ onOpen, pageSize = DEFAULT_PAGE_SIZE, search = sear
               data-testid="note-search-prev"
               disabled={!hasPrev}
               onClick={() => void run(ready.query, Math.max(0, ready.offset - ready.limit))}
-              className="rounded-lg border border-[var(--border)] px-2 py-1 disabled:opacity-40"
+              className="inline-flex min-h-8 items-center rounded-lg border border-[var(--border)] px-2 disabled:opacity-40"
             >
               上一页
             </button>
@@ -198,7 +198,7 @@ export function NoteSearch({ onOpen, pageSize = DEFAULT_PAGE_SIZE, search = sear
               data-testid="note-search-next"
               disabled={!hasNext}
               onClick={() => void run(ready.query, ready.offset + ready.limit)}
-              className="rounded-lg border border-[var(--border)] px-2 py-1 disabled:opacity-40"
+              className="inline-flex min-h-8 items-center rounded-lg border border-[var(--border)] px-2 disabled:opacity-40"
             >
               下一页
             </button>

@@ -133,7 +133,7 @@ export function UploadPage() {
   return (
     <div className="mx-auto w-full max-w-6xl space-y-6 text-foreground">
       <header className="space-y-2">
-        <p className="text-xs font-medium uppercase tracking-widest text-muted-foreground">组织 → 理解 → 训练 → 复习</p>
+        <p className="text-xs font-medium text-muted-foreground">组织 → 理解 → 训练 → 复习</p>
         <h1 className="text-3xl font-semibold tracking-tight">资料中心</h1>
         <p className="text-sm leading-6 text-muted-foreground">从一份资料开始。选择学习单元后，可阅读完整正文，也可直接主动回忆；AI 学习任务为可选入口。</p>
       </header>

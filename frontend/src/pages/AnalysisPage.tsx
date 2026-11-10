@@ -1,7 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import {
   AlertTriangle,
-  ArrowRight,
   BookOpenText,
   FileText,
   Layers,
@@ -250,14 +249,14 @@ function KeyPointChips({
         <Badge
           key={`${keyPoint}-${keyPointIndex}`}
           variant="outline"
-          className={compact ? 'max-w-[10rem] truncate text-[11px] font-normal' : 'max-w-full whitespace-normal break-words font-normal'}
+          className={compact ? 'max-w-[10rem] truncate text-xs font-normal' : 'max-w-full whitespace-normal break-words font-normal'}
           title={normalizeKeyPointText(keyPoints?.[keyPointIndex] ?? keyPoint)}
         >
           {compact ? keyPoint : normalizeKeyPointText(keyPoints?.[keyPointIndex] ?? keyPoint)}
         </Badge>
       ))}
       {hiddenCount > 0 && (
-        <span className={compact ? 'text-[11px] text-slate-400' : 'text-xs text-slate-400'}>
+        <span className="text-xs text-slate-400">
           +{hiddenCount}
         </span>
       )}
@@ -489,7 +488,7 @@ export function AnalysisPage() {
           <div className="flex min-w-0 flex-col gap-3 lg:flex-row lg:items-start lg:justify-between">
             <div className="min-w-0">
               <Button asChild variant="ghost" className="mb-2 -ml-3"><Link to="/upload">返回资料中心</Link></Button>
-              <p className="text-xs font-medium tracking-widest text-muted-foreground">资料 / 学习单元</p>
+              <p className="text-xs font-medium text-muted-foreground">资料 / 学习单元</p>
               <h1 className="mt-2 break-words text-2xl font-semibold tracking-tight">{document.title}</h1>
               <p className="mt-2 break-all text-xs text-muted-foreground">{document.fileName}</p>
             </div>
@@ -730,10 +729,9 @@ function UnitActions({ unit, onOpen }: { unit: LearningUnitResponse; onOpen: () 
       <button
         type="button"
         onClick={onOpen}
-        className="inline-flex items-center gap-1 py-2 text-xs text-[var(--secondary)] hover:underline"
+        className="inline-flex items-center py-2 text-xs text-[var(--secondary)] hover:underline"
       >
         旧版训练
-        <ArrowRight className="h-3 w-3" />
       </button>
     </nav>
   )
@@ -866,7 +864,7 @@ function DetailPanel({  item,
               </h3>
               <div className="mt-2 flex flex-wrap items-center gap-2">
                 {item.activeWeaknessCount > 0 && (
-                  <span className="rounded-md border border-amber-200 bg-amber-50 px-2 py-0.5 text-[11px] font-semibold text-amber-700">
+                  <span className="rounded-md border border-amber-200 bg-amber-50 px-2 py-0.5 text-xs font-semibold text-amber-700">
                     有待复习点
                   </span>
                 )}

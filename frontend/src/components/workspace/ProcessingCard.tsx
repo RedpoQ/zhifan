@@ -18,7 +18,7 @@ export function ProcessingCard({ document }: ProcessingCardProps) {
           </div>
         </div>
 
-        <p className="mt-8 text-[2rem] font-semibold tracking-[0.02em] text-[var(--ink)]">
+        <p className="mt-8 text-3xl font-semibold text-[var(--ink)]">
           {isReady ? '文档已就绪' : '正在处理文档'}
         </p>
         <p className="mt-3 text-lg text-[var(--secondary)]">

@@ -36,7 +36,7 @@ export function AdvancedRetrievalSettings({ retrieval }: AdvancedRetrievalSettin
           </div>
           <div className="space-y-2">
             <div>
-              <h2 className="text-[1.15rem] font-semibold text-[var(--ink)]">高级设置：资料检索增强</h2>
+              <h2 className="text-lg font-semibold text-[var(--ink)]">高级设置：资料检索增强</h2>
               <p className="text-sm leading-7 text-[var(--muted)]">
                 资料较长、概念复杂或检索不准时，可开启语义检索。
                 <br />

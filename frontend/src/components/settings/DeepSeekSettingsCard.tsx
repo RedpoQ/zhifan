@@ -25,7 +25,7 @@ function FieldLabel({ label, hint }: { label: string; hint?: string }) {
 
 function StaticField({ value, secret = false }: { value: string; secret?: boolean }) {
   return (
-    <div className="rounded-2xl border border-[var(--border)] bg-white px-4 py-3 text-[15px] text-[var(--ink)]">
+    <div className="rounded-2xl border border-[var(--border)] bg-white px-4 py-3 text-sm text-[var(--ink)]">
       {secret ? maskSecret(value) : value}
     </div>
   )
@@ -39,7 +39,7 @@ export function DeepSeekSettingsCard({ settings }: DeepSeekSettingsCardProps) {
           <Cpu className="h-5 w-5" />
         </div>
         <div>
-          <h2 className="text-[1.15rem] font-semibold text-[var(--ink)]">DeepSeek API 配置</h2>
+          <h2 className="text-lg font-semibold text-[var(--ink)]">DeepSeek API 配置</h2>
           <p className="text-sm text-[var(--muted)]">配置本地问答与题目生成所需的基础模型参数。</p>
         </div>
       </div>

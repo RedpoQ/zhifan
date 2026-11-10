@@ -292,7 +292,7 @@ function NoteEditorSurface({ content, active, adapter }: NoteEditorSurfaceProps)
         </div>
       )}
 
-      <footer className="border-t border-[var(--border)] px-4 py-2 text-[11px] text-[var(--secondary)]">
+      <footer className="border-t border-[var(--border)] px-4 py-2 text-xs text-[var(--secondary)]">
         {TEMPORARY_EDITOR_NOTICE}
       </footer>
     </section>

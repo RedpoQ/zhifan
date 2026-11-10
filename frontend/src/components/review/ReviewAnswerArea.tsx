@@ -77,7 +77,7 @@ export function ReviewAnswerArea({ shape, draft, disabled, onChange }: Props) {
           spellCheck={false}
           onChange={(event) => onChange({ ...draft, text: event.target.value })}
           placeholder={'# 在这里粘贴你的实现与运行输出\n'}
-          className={`${FIELD_CLASS} font-mono text-[13px]`}
+          className={`${FIELD_CLASS} font-mono text-sm`}
         />
       </div>
     )

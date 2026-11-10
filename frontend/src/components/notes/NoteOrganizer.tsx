@@ -216,8 +216,8 @@ export function NoteOrganizer({ noteId, goals, onChanged }: NoteOrganizerProps) 
                 }}
                 className={
                   active
-                    ? 'rounded-full bg-[var(--primary)] px-2 py-0.5 text-[11px] font-semibold text-white'
-                    : 'rounded-full border border-[var(--border)] px-2 py-0.5 text-[11px]'
+                    ? 'rounded-full bg-[var(--primary)] px-2 py-0.5 text-xs font-semibold text-white'
+                    : 'rounded-full border border-[var(--border)] px-2 py-0.5 text-xs'
                 }
               >
                 {tag.name}
@@ -247,8 +247,8 @@ export function NoteOrganizer({ noteId, goals, onChanged }: NoteOrganizerProps) 
                 }}
                 className={
                   active
-                    ? 'rounded-full bg-[var(--accent)] px-2 py-0.5 text-[11px] font-semibold text-[var(--primary)]'
-                    : 'rounded-full border border-[var(--border)] px-2 py-0.5 text-[11px]'
+                    ? 'rounded-full bg-[var(--accent)] px-2 py-0.5 text-xs font-semibold text-[var(--primary)]'
+                    : 'rounded-full border border-[var(--border)] px-2 py-0.5 text-xs'
                 }
               >
                 {goal.title}
@@ -258,7 +258,7 @@ export function NoteOrganizer({ noteId, goals, onChanged }: NoteOrganizerProps) 
         </div>
       ) : null}
 
-      <p role="status" data-testid="note-organizer-status" data-state={save.status} className="text-[11px]">
+      <p role="status" data-testid="note-organizer-status" data-state={save.status} className="text-xs">
         {save.status === 'saving'
           ? '保存中…'
           : save.status === 'saved'
@@ -267,7 +267,7 @@ export function NoteOrganizer({ noteId, goals, onChanged }: NoteOrganizerProps) 
               ? `保存失败：${save.message}`
               : ''}
       </p>
-      <p className="text-[11px]">
+      <p className="text-xs">
         组织操作不会改动正文与 revision；「未整理」是查询视图，不是文件夹。
       </p>
     </section>

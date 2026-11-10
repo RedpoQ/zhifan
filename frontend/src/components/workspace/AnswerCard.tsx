@@ -19,7 +19,7 @@ export function AnswerCard({ answer }: AnswerCardProps) {
       </div>
 
       <div className="mt-6 space-y-6 text-[var(--ink)]">
-        <p className="text-[1.1rem] leading-9">{answer.answerLead}</p>
+        <p className="text-lg">{answer.answerLead}</p>
 
         <div className="rounded-card border border-[var(--border-green)] bg-[var(--success-bg)] px-5 py-5">
           <p className="text-lg leading-9 text-[var(--primary-dark)]">{answer.answerHighlight}</p>

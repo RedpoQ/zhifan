@@ -644,7 +644,7 @@ export function ReviewWorkspace({ session, schedules }: Props) {
             </Button>
             {nextPrompt ? (
               <Button onClick={() => selectPrompt(nextPrompt)}>
-                下一题：{String(nextPrompt.sequence).padStart(2, '0')} · {shortPromptTitle(nextPrompt)} →
+                下一题：{String(nextPrompt.sequence).padStart(2, '0')} · {shortPromptTitle(nextPrompt)}
               </Button>
             ) : (
               <Button disabled>没有下一题了</Button>

@@ -29,12 +29,14 @@ export function SettingsPage() {
           title="知返设置"
           description="外观、学习与模型、数据、本地服务和版本说明都集中在这里。没有配置模型时，资料、笔记与旧复习队列仍然可用。"
         >
+          {/* 页签高度显式写 `min-h-9`（36px，4px 网格）：之前由继承行高决定
+              （UX 审计记录 30px，本批次基线实测 36px），会随父级字号浮动。 */}
           <nav aria-label="设置分区" className="flex flex-wrap gap-2">
-            <a className="rounded-full border border-[var(--border)] px-3 py-1 text-[var(--secondary)] transition-colors hover:bg-[var(--state-hover)]" href="#settings-appearance">外观</a>
-            <a className="rounded-full border border-[var(--border)] px-3 py-1 text-[var(--secondary)] transition-colors hover:bg-[var(--state-hover)]" href="#settings-learning">学习</a>
-            <a className="rounded-full border border-[var(--border)] px-3 py-1 text-[var(--secondary)] transition-colors hover:bg-[var(--state-hover)]" href="#settings-data">数据与备份</a>
-            <a className="rounded-full border border-[var(--border)] px-3 py-1 text-[var(--secondary)] transition-colors hover:bg-[var(--state-hover)]" href="#settings-service">服务与诊断</a>
-            <a className="rounded-full border border-[var(--border)] px-3 py-1 text-[var(--secondary)] transition-colors hover:bg-[var(--state-hover)]" href="#settings-about">关于</a>
+            <a className="inline-flex min-h-9 items-center rounded-full border border-[var(--border)] px-3 text-sm text-[var(--secondary)] transition-colors hover:bg-[var(--state-hover)]" href="#settings-appearance">外观</a>
+            <a className="inline-flex min-h-9 items-center rounded-full border border-[var(--border)] px-3 text-sm text-[var(--secondary)] transition-colors hover:bg-[var(--state-hover)]" href="#settings-learning">学习</a>
+            <a className="inline-flex min-h-9 items-center rounded-full border border-[var(--border)] px-3 text-sm text-[var(--secondary)] transition-colors hover:bg-[var(--state-hover)]" href="#settings-data">数据与备份</a>
+            <a className="inline-flex min-h-9 items-center rounded-full border border-[var(--border)] px-3 text-sm text-[var(--secondary)] transition-colors hover:bg-[var(--state-hover)]" href="#settings-service">服务与诊断</a>
+            <a className="inline-flex min-h-9 items-center rounded-full border border-[var(--border)] px-3 text-sm text-[var(--secondary)] transition-colors hover:bg-[var(--state-hover)]" href="#settings-about">关于</a>
           </nav>
         </PageHeader>
       </section>

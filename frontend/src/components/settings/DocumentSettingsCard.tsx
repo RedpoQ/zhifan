@@ -25,7 +25,7 @@ export function DocumentSettingsCard({ settings }: DocumentSettingsCardProps) {
           <FolderOpen className="h-5 w-5" />
         </div>
         <div>
-          <h2 className="text-[1.15rem] font-semibold text-[var(--ink)]">文档设置</h2>
+          <h2 className="text-lg font-semibold text-[var(--ink)]">文档设置</h2>
           <p className="text-sm text-[var(--muted)]">管理本地文档和索引的静态存储位置展示。</p>
         </div>
       </div>

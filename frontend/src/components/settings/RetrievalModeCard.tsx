@@ -12,7 +12,7 @@ export function RetrievalModeCard({ mode }: RetrievalModeCardProps) {
           <Search className="h-5 w-5" />
         </div>
         <div>
-          <h2 className="text-[1.15rem] font-semibold text-[var(--ink)]">资料检索</h2>
+          <h2 className="text-lg font-semibold text-[var(--ink)]">资料检索</h2>
           <p className="text-sm text-[var(--muted)]">当前模式：{mode}</p>
         </div>
       </div>
