@@ -1,28 +1,23 @@
-"""Thin API for consistent backups: create, list, inspect, restore.
+"""Thin API for consistent backups: create, list, inspect, and reject restore.
 
 Contract: `docs/ARCHITECTURE_CONTRACT.md` §6. This layer only validates input,
 calls ``app/services/backup_service`` and maps error codes. It never imports
 ``app.storage`` (gate G10), never holds a transaction and never writes SQL; the
 database path comes from ``service.default_db_path()``.
 
-Restore is a POST and requires ``{"confirm": true}``: it replaces the live
-database and the file resources, so a mis-click or a retried request must not be
-able to do it silently. Reading (list/inspect) is side-effect free.
+Restore is explicitly refused at this user-visible boundary in 0.1. Backup
+creation, listing and inspection remain available and side-effect-free reads
+stay side-effect free.
 """
 from __future__ import annotations
 
 from typing import Any
 
 from fastapi import APIRouter, HTTPException
-from pydantic import BaseModel
 
 from app.services import backup_service as service
 
 router = APIRouter(tags=["backups"])
-
-
-class RestoreRequest(BaseModel):
-    confirm: bool = False
 
 
 def _call(fn, *args, **kwargs) -> Any:
@@ -51,5 +46,11 @@ def inspect_backup(snapshot_id: str):
 
 
 @router.post("/backups/{snapshot_id}/restore")
-def restore_backup(snapshot_id: str, body: RestoreRequest):
-    return _call(service.restore_backup, snapshot_id, confirm=body.confirm)
+def restore_backup(snapshot_id: str):
+    raise HTTPException(
+        status_code=service.RESTORE_DISABLED_STATUS,
+        detail={
+            "code": service.RESTORE_DISABLED_CODE,
+            "message": service.RESTORE_DISABLED_MESSAGE,
+        },
+    )

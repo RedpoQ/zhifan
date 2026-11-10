@@ -70,22 +70,24 @@ def test_create_list_and_inspect_through_the_api(
     assert inspected.json()["documents"] == 1
 
 
-def test_restore_requires_confirmation(client: tuple[TestClient, Path, Path]) -> None:
-    api, db_path, data_root = client
+def test_restore_is_disabled_with_or_without_confirmation(
+    client: tuple[TestClient, Path, Path],
+) -> None:
+    api, _db_path, data_root = client
     snapshot_id = api.post("/api/backups").json()["snapshotId"]
-    (data_root / "documents" / "doc_1" / "source.pdf").write_bytes(b"v2")
+    source = data_root / "documents" / "doc_1" / "source.pdf"
+    source.write_bytes(b"live-v2")
 
-    refused = api.post(f"/api/backups/{snapshot_id}/restore", json={"confirm": False})
-    assert refused.status_code == 422
-    assert refused.json()["detail"]["code"] == "INVALID_RESTORE_REQUEST"
-    assert (data_root / "documents" / "doc_1" / "source.pdf").read_bytes() == b"v2"
-
-    accepted = api.post(f"/api/backups/{snapshot_id}/restore", json={"confirm": True})
-    assert accepted.status_code == 200, accepted.text
-    assert accepted.json()["documents"] == 1
-    assert (data_root / "documents" / "doc_1" / "source.pdf").read_bytes() == b"v1"
-    with database.get_connection(db_path) as conn:
-        assert conn.execute("SELECT COUNT(*) FROM documents").fetchone()[0] == 1
+    for payload in ({"confirm": False}, {"confirm": True}):
+        response = api.post(f"/api/backups/{snapshot_id}/restore", json=payload)
+        assert response.status_code == 501, response.text
+        detail = response.json()["detail"]
+        assert detail["code"] == "BACKUP_RESTORE_DISABLED"
+        assert "并发写入" in detail["message"]
+        assert "跨数据根路径" in detail["message"]
+        assert "journal/启动恢复" in detail["message"]
+        assert "创建、校验和列出备份" in detail["message"]
+        assert source.read_bytes() == b"live-v2"
 
 
 def test_unknown_and_invalid_snapshot_ids_are_mapped(
@@ -167,10 +169,10 @@ def test_a_snapshot_with_foreign_key_violations_is_refused(
 
     response = api.post(f"/api/backups/{snapshot_id}/restore", json={"confirm": True})
 
-    assert response.status_code == 422, response.text
+    assert response.status_code == 501, response.text
     detail = response.json()["detail"]
-    assert detail["code"] == "BACKUP_FOREIGN_KEYS"
-    assert detail["details"]["violations"] == 1
+    assert detail["code"] == "BACKUP_RESTORE_DISABLED"
+    assert "未验证安全" in detail["message"]
     assert source.read_bytes() == b"live-now"
 
 
@@ -191,22 +193,25 @@ def test_a_full_disk_is_reported_with_a_code(
     assert response.json()["detail"]["code"] == "BACKUP_NO_SPACE"
 
 
-def test_a_full_disk_during_restore_is_reported_with_a_code(
+def test_restore_api_refuses_before_any_file_copy(
     client: tuple[TestClient, Path, Path], monkeypatch: pytest.MonkeyPatch
 ) -> None:
     api, _db_path, data_root = client
     snapshot_id = api.post("/api/backups").json()["snapshotId"]
     source = data_root / "documents" / "doc_1" / "source.pdf"
     source.write_bytes(b"v2")
+    calls = 0
 
     def full(*args, **kwargs):
+        nonlocal calls
+        calls += 1
         raise OSError(errno.ENOSPC, "No space left on device")
 
     monkeypatch.setattr(shutil, "copy2", full)
 
     response = api.post(f"/api/backups/{snapshot_id}/restore", json={"confirm": True})
 
-    assert response.status_code == 507
-    assert response.json()["detail"]["code"] == "BACKUP_NO_SPACE"
-    monkeypatch.undo()
+    assert response.status_code == 501
+    assert response.json()["detail"]["code"] == "BACKUP_RESTORE_DISABLED"
+    assert calls == 0
     assert source.read_bytes() == b"v2"
