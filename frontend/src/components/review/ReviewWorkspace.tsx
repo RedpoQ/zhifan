@@ -8,6 +8,9 @@
  *   后端恒为 `null`，这里也不替它们补一个结论。
  *
  * 写入语义：
+ * - **只有 `active` 会话接受作答**（后端 `record_response` 显式要求 `state == 'active'`）：
+ *   `prepared` 会话在界面上先说明「先开始这回复习」，提交按钮禁用；万一仍然被拒，
+ *   409 会翻成「先开始这回复习」这类可读说明，而不是把错误码丢给学习者；
  * - 三条写入（提示、作答、反馈）与排期都用**内容推导的幂等键**，重发得到
  *   `already_applied` 而不是新的一行；同时有 single-flight 守卫，提交中再点不会
  *   发第二次请求；
@@ -59,6 +62,7 @@ import {
   latestScheduleFor,
   MAX_HINT_LEVEL,
   responseDedupeKey,
+  reviewWriteFailure,
   scheduleDedupeKey,
   sourceRef,
 } from '@/lib/review/review-facts'
@@ -101,10 +105,6 @@ const SCHEDULE_CHOICES = [
 const SELF_ASSESSMENT_OPTIONS: ReviewSelfAssessment[] = ['understood', 'partial', 'unsure']
 
 const VERDICT_OPTIONS: ReviewFeedbackVerdict[] = ['correct', 'partial', 'wrong', 'unknown']
-
-function describeError(reason: unknown): string {
-  return reason instanceof Error && reason.message ? reason.message : '请求失败，请稍后重试'
-}
 
 function renderWriteNotice(state: WriteState, testId: string) {
   if (state.status === 'idle' || state.status === 'saving') return null
@@ -199,6 +199,8 @@ export function ReviewWorkspace({ session, schedules }: Props) {
   const answeredIds = useMemo(() => answeredPromptIds(responses), [responses])
   const source = sourceRef(session)
 
+  /** 只有 active 会话能作答；prepared 会话必须先 activate（后端硬前置）。 */
+  const canAnswer = session.state === 'active'
   const answerNotice = renderWriteNotice(answerWrite, 'review-answer-notice')
   const hintNotice = renderWriteNotice(hintWrite, 'review-hint-notice')
   const feedbackNotice = renderWriteNotice(feedbackWrite, 'review-feedback-notice')
@@ -217,6 +219,14 @@ export function ReviewWorkspace({ session, schedules }: Props) {
 
   async function submitAnswer() {
     if (!activePrompt || !shape || submitInFlight.current) return
+    if (session.state !== 'active') {
+      // 状态归后端所有：这里不乐观改状态，只解释为什么现在不能写。
+      setAnswerWrite({
+        status: 'invalid',
+        message: '这次复习还没有开始，或者已经结束：回到复习页点「开始这回复习」后再作答。',
+      })
+      return
+    }
     const composed = composeAnswer(shape, draft)
     if (!composed.ok) {
       setAnswerWrite({ status: 'invalid', message: composed.reason })
@@ -248,7 +258,7 @@ export function ReviewWorkspace({ session, schedules }: Props) {
         message: '作答已记录到 review_responses（来源：user_report）。',
       })
     } catch (reason) {
-      setAnswerWrite({ status: 'error', message: describeError(reason) })
+      setAnswerWrite({ status: 'error', message: reviewWriteFailure(reason) })
     } finally {
       submitInFlight.current = false
     }
@@ -284,7 +294,7 @@ export function ReviewWorkspace({ session, schedules }: Props) {
         message: `第 ${level} 层提示（${hintLevelLabel(level)}）已记录。`,
       })
     } catch (reason) {
-      setHintWrite({ status: 'error', message: describeError(reason) })
+      setHintWrite({ status: 'error', message: reviewWriteFailure(reason) })
     } finally {
       hintInFlight.current = false
     }
@@ -329,7 +339,7 @@ export function ReviewWorkspace({ session, schedules }: Props) {
         message: '已记录你的核对结论（来源：用户自报 user_report）。',
       })
     } catch (reason) {
-      setFeedbackWrite({ status: 'error', message: describeError(reason) })
+      setFeedbackWrite({ status: 'error', message: reviewWriteFailure(reason) })
     } finally {
       feedbackInFlight.current = false
     }
@@ -352,7 +362,7 @@ export function ReviewWorkspace({ session, schedules }: Props) {
         message: `下次复习日期已写入 review_schedules（${dueAt}）。`,
       })
     } catch (reason) {
-      setScheduleWrite({ status: 'error', message: describeError(reason) })
+      setScheduleWrite({ status: 'error', message: reviewWriteFailure(reason) })
     } finally {
       scheduleInFlight.current = false
     }
@@ -477,10 +487,21 @@ export function ReviewWorkspace({ session, schedules }: Props) {
         ) : null}
         {hintNotice}
 
+        {canAnswer ? null : (
+          <p
+            role="status"
+            data-testid="review-not-active"
+            className="rounded-xl border border-[var(--border)] bg-[var(--state-hover)] px-3 py-2 text-xs text-[var(--secondary)]"
+          >
+            这次复习还没开始（或已经结束），暂时不能作答。回到复习页点「开始这回复习」，
+            再回到这里提交答案。
+          </p>
+        )}
+
         <ReviewAnswerArea
           shape={shape}
           draft={draft}
-          disabled={answerWrite.status === 'saving'}
+          disabled={answerWrite.status === 'saving' || !canAnswer}
           onChange={setDraft}
         />
 
@@ -505,7 +526,10 @@ export function ReviewWorkspace({ session, schedules }: Props) {
             </select>
             <span>自报，不会变成判定</span>
           </label>
-          <Button onClick={() => void submitAnswer()} disabled={answerWrite.status === 'saving'}>
+          <Button
+            onClick={() => void submitAnswer()}
+            disabled={answerWrite.status === 'saving' || !canAnswer}
+          >
             {answerWrite.status === 'saving' ? '提交中…' : SUBMIT_LABELS[shape.kind]}
           </Button>
         </div>

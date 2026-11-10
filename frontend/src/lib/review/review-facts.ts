@@ -9,7 +9,7 @@
  *   不会在 append-only 的 `review_hints` / `review_responses` 里多出一行。
  */
 
-import type { ReviewPrompt, ReviewSchedule, ReviewSession } from '@/lib/clients/review'
+import { ReviewApiError, type ReviewPrompt, type ReviewSchedule, type ReviewSession } from '@/lib/clients/review'
 import { calendarDayDelta, isLocalDate } from '@/lib/local-date'
 
 import { REVIEW_SCOPE_KIND_LABELS } from './review-labels'
@@ -235,4 +235,57 @@ export function feedbackDedupeKey(input: {
 /** 排期的幂等键：同一会话、同一到期日只安排一次（换个日期是新排期）。 */
 export function scheduleDedupeKey(sessionId: string, dueAt: string): string {
   return `review-page-schedule:${stableKey([sessionId, dueAt])}`
+}
+
+/**
+ * 创建会话的幂等键：由资料、单元与本地日历日共同决定。
+ *
+ * 同一单元同一天重复点击只会拿到原来那个会话（`already_applied`），
+ * 不会在 append-only 的 `review_sessions` 里多出一条；换一天是新一次复习。
+ */
+export function sessionCreateIdempotencyKey(input: {
+  documentId: string
+  unitId: string
+  localDate: string
+}): string {
+  return `review-page-session:${stableKey([input.documentId, input.unitId, input.localDate])}`
+}
+
+/**
+ * 「为这个单元开始一次复习」的题目。
+ *
+ * 只复述复习范围的标题（这是后端已冻结的真实行），不夹带要点、原文或答案：
+ * 一次回忆题的价值在于学习者自己想起来，而不是题干已经把答案说完。
+ */
+export function unitReviewPromptBody(unitTitle: string): string {
+  const title = unitTitle.trim()
+  return `不看原文，回忆${title ? `「${title}」` : '这个学习单元'}讲了什么，写下你还记得的要点。`
+}
+
+/** 题目的幂等键：同一会话、同一题面只记录一次。 */
+export function promptDedupeKey(sessionId: string, body: string): string {
+  return `review-page-prompt:${stableKey([sessionId, body])}`
+}
+
+/**
+ * 写入失败的可读说明。
+ *
+ * 后端的 409 是精确的领域拒绝（状态不对、版本过期），但把 `INVALID_SESSION_TRANSITION`
+ * 原样丢给学习者等于「点了没反应 + 一条报错」。这里只翻译**已有的**错误码，
+ * 不新增状态判断，也不替后端猜一个会话状态。
+ */
+export function reviewWriteFailure(reason: unknown): string {
+  if (reason instanceof ReviewApiError) {
+    switch (reason.code) {
+      case 'INVALID_SESSION_TRANSITION':
+        return '这次复习还没有开始，或者已经结束，后端拒绝了这次写入。先点「开始这回复习」；会话已经结束时，请新建一次复习。'
+      case 'REVISION_CONFLICT':
+        return '复习会话刚在别处发生了变化，页面上的版本已过期。刷新页面后重试。'
+      case 'INVALID_PROMPT_REF':
+        return '这道题不属于当前复习会话，写入被拒绝。请回到复习页重新读取会话。'
+      default:
+        return reason.message || '请求失败，请稍后重试'
+    }
+  }
+  return reason instanceof Error && reason.message ? reason.message : '请求失败，请稍后重试'
 }

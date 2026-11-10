@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 
-import type { ReviewPrompt, ReviewSchedule, ReviewSession } from '@/lib/clients/review'
+import { ReviewApiError, type ReviewPrompt, type ReviewSchedule, type ReviewSession } from '@/lib/clients/review'
 
 import {
   addDaysLocalDate,
@@ -10,11 +10,15 @@ import {
   hintDedupeKey,
   hintLevelLabel,
   latestScheduleFor,
+  promptDedupeKey,
   responseDedupeKey,
+  reviewWriteFailure,
   scheduleDedupeKey,
   scopeLabel,
+  sessionCreateIdempotencyKey,
   sourceRef,
   stableKey,
+  unitReviewPromptBody,
 } from './review-facts'
 
 const SESSION_BASE: ReviewSession = {
@@ -201,5 +205,64 @@ describe('idempotency keys', () => {
 
     expect(scheduleDedupeKey('s1', '2026-11-10')).toBe(scheduleDedupeKey('s1', '2026-11-10'))
     expect(scheduleDedupeKey('s1', '2026-11-10')).not.toBe(scheduleDedupeKey('s1', '2026-11-13'))
+  })
+})
+
+describe('creating a unit review', () => {
+  it('keys creation by document, unit and local day so a double click is the same session', () => {
+    const key = sessionCreateIdempotencyKey({
+      documentId: 'doc_1',
+      unitId: 'unit_1',
+      localDate: '2026-11-10',
+    })
+    expect(key).toBe(
+      sessionCreateIdempotencyKey({
+        documentId: 'doc_1',
+        unitId: 'unit_1',
+        localDate: '2026-11-10',
+      }),
+    )
+    expect(key).toMatch(/^review-page-session:/)
+    expect(key).not.toBe(
+      sessionCreateIdempotencyKey({
+        documentId: 'doc_1',
+        unitId: 'unit_2',
+        localDate: '2026-11-10',
+      }),
+    )
+    expect(key).not.toBe(
+      sessionCreateIdempotencyKey({
+        documentId: 'doc_1',
+        unitId: 'unit_1',
+        localDate: '2026-11-11',
+      }),
+    )
+  })
+
+  it('asks the learner to recall the unit without leaking its key points', () => {
+    const body = unitReviewPromptBody('第一章 内存模型')
+    expect(body).toContain('第一章 内存模型')
+    expect(body).toContain('回忆')
+    // 题面只引用范围标题：不夹带原文或答案。
+    expect(body).not.toContain('要点一')
+
+    const promptKey = promptDedupeKey('s1', body)
+    expect(promptKey).toBe(promptDedupeKey('s1', body))
+    expect(promptKey).toMatch(/^review-page-prompt:/)
+    expect(promptKey).not.toBe(promptDedupeKey('s2', body))
+  })
+})
+
+describe('write failure copy', () => {
+  it('explains a refused transition instead of echoing a bare 409', () => {
+    const refused = new ReviewApiError('不能从 prepared 变为 completed。', 'INVALID_SESSION_TRANSITION', 409)
+    expect(reviewWriteFailure(refused)).toContain('开始这回复习')
+
+    const stale = new ReviewApiError('复习会话状态已变化，请重新读取。', 'REVISION_CONFLICT', 409)
+    expect(reviewWriteFailure(stale)).toContain('版本已过期')
+
+    const offline = new Error('网络不可用')
+    expect(reviewWriteFailure(offline)).toBe('网络不可用')
+    expect(reviewWriteFailure(null)).toContain('请求失败')
   })
 })

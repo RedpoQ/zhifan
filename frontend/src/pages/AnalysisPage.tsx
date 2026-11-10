@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import {
   AlertTriangle,
   ArrowRight,
@@ -9,7 +9,6 @@ import {
   Loader2,
 } from 'lucide-react'
 import { Link, useNavigate, useParams } from 'react-router-dom'
-
 import { Alert, AlertDescription } from '@/components/ui/alert'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
@@ -26,6 +25,14 @@ import {
   clearCurrentLearningUnit,
   saveCurrentLearningUnit,
 } from '@/lib/document-session'
+import { createReviewSession, recordReviewPrompt, type ReviewSession } from '@/lib/clients/review'
+import { readClock } from '@/lib/local-date'
+import {
+  promptDedupeKey,
+  reviewWriteFailure,
+  sessionCreateIdempotencyKey,
+  unitReviewPromptBody,
+} from '@/lib/review/review-facts'
 import { useCurrentDocumentId } from '@/lib/use-current-document-id'
 import { useDocument } from '@/lib/use-document'
 import {
@@ -46,6 +53,14 @@ type DisplayUnit = {
 }
 
 type WeaknessReadState = 'loading' | 'ready' | 'error'
+
+/**
+ * 「为这个单元开始复习」最多跟着已结束会话的链走几步。
+ *
+ * 正常情况只用一步（今天的会话不存在或还开着）；只有同一天连续结束多轮复习才会用更多步。
+ * 上限只是防御：它不允许无限循环，也不会静默创建一个绕开幂等键的会话。
+ */
+const MAX_REVIEW_ROUNDS_PER_CLICK = 20
 
 const GENERIC_TITLE_PATTERNS = [
   /^学习单元\s*\d+/i,
@@ -705,6 +720,7 @@ function UnitActions({ unit, onOpen }: { unit: LearningUnitResponse; onOpen: () 
       <Button asChild variant="secondary">
         <Link to={`/recall/${unit.documentId}/${unit.id}`}>直接主动回忆</Link>
       </Button>
+      <StartUnitReview unit={unit} />
       <Link
         className="py-2 text-[var(--primary)] hover:underline"
         to={`/recall/${unit.documentId}/${unit.id}?mode=ai`}
@@ -723,8 +739,104 @@ function UnitActions({ unit, onOpen }: { unit: LearningUnitResponse; onOpen: () 
   )
 }
 
-function DetailPanel({
-  item,
+/**
+ * 「为这个单元开始一次复习」：创建 `review_session` 并写入第一道回忆题。
+ *
+ * 只补调用点：scope 用 `resource_section` 指向真实行（documentId + unitId），
+ * 状态仍由 review_session_service 拥有；这里不猜状态、不碰旧 ReviewTask。
+ * 幂等键由「资料 + 单元 + 本地日历日」派生，重复点击拿到同一个会话。
+ */
+function StartUnitReview({ unit }: { unit: LearningUnitResponse }) {
+  const navigate = useNavigate()
+  const clock = useMemo(() => readClock(), [])
+  const [state, setState] = useState<
+    | { status: 'idle' }
+    | { status: 'saving' }
+    | { status: 'error'; message: string; sessionCreated: boolean }
+  >({ status: 'idle' })
+  const inFlight = useRef(false)
+
+  async function startReview() {
+    if (inFlight.current) return
+    inFlight.current = true
+    setState({ status: 'saving' })
+    const body = unitReviewPromptBody(unit.title)
+    const baseKey = sessionCreateIdempotencyKey({
+      documentId: unit.documentId,
+      unitId: unit.id,
+      localDate: clock.todayLocalDate,
+    })
+    let sessionCreated = false
+    try {
+      // 幂等键指向「这个单元今天这一轮」。重复点击拿到同一个会话；
+      // 若今天上一轮已经结束，就顺着已结束会话的链开下一轮，不覆盖旧记录。
+      let key = baseKey
+      let openSession: ReviewSession | null = null
+      for (let attempt = 0; attempt < MAX_REVIEW_ROUNDS_PER_CLICK; attempt += 1) {
+        const result = await createReviewSession({
+          scopeKind: 'resource_section',
+          scope: { documentId: unit.documentId, unitId: unit.id, title: unit.title },
+          idempotencyKey: key,
+        })
+        if (result.session.state === 'prepared' || result.session.state === 'active') {
+          openSession = result.session
+          break
+        }
+        key = `${baseKey}:after-${result.session.id}`
+      }
+      if (!openSession) {
+        throw new Error('这个单元今天的复习轮次太多，暂时无法再开一轮新的复习。')
+      }
+      sessionCreated = true
+      // 同一次交互里记录题目，否则工作区永远显示「这个复习会话还没有题目」。
+      await recordReviewPrompt(openSession.id, {
+        interaction: 'recall',
+        body,
+        origin: 'user',
+        dedupeKey: promptDedupeKey(openSession.id, body),
+      })
+      setState({ status: 'idle' })
+      navigate('/review')
+    } catch (reason) {
+      setState({
+        status: 'error',
+        message: sessionCreated
+          ? `复习会话已创建，但题目没有写入：${reviewWriteFailure(reason)}`
+          : reviewWriteFailure(reason),
+        sessionCreated,
+      })
+    } finally {
+      inFlight.current = false
+    }
+  }
+
+  return (
+    <span className="inline-flex flex-col items-start gap-1">
+      <Button
+        type="button"
+        variant="secondary"
+        onClick={() => void startReview()}
+        disabled={state.status === 'saving'}
+        title="创建一次新的复习会话，并写入一道回忆题"
+      >
+        {state.status === 'saving' ? '正在创建复习…' : '为这个单元开始复习'}
+      </Button>
+      {state.status === 'error' ? (
+        <span role="alert" className="max-w-xs text-xs text-[var(--error-text)]">
+          {state.message}
+          {state.sessionCreated ? (
+            <>
+              {' '}
+              <Link className="underline" to="/review">去复习页查看</Link>
+            </>
+          ) : null}
+        </span>
+      ) : null}
+    </span>
+  )
+}
+
+function DetailPanel({  item,
   index,
   weaknessState,
   weaknessItems,

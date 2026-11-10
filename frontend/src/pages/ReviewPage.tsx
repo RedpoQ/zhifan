@@ -1,19 +1,25 @@
-import { useEffect, useMemo, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import { Link } from 'react-router-dom'
 
 import { ReviewWorkspace } from '@/components/review/ReviewWorkspace'
 import { Button } from '@/components/ui/button'
 import {
+  activateReviewSession,
+  closeReviewSession,
   getReviewSession,
   listReviewSchedules,
   listReviewSessions,
+  REVIEW_COMPLETION_NOTICE,
   type ReviewSchedule,
   type ReviewSession,
 } from '@/lib/clients/review'
 import { getConfigStatus } from '@/lib/desktop-config-api'
 import { readClock } from '@/lib/local-date'
-import { dueDateLabel, scopeLabel } from '@/lib/review/review-facts'
-import { REVIEW_SESSION_STATE_LABELS } from '@/lib/review/review-labels'
+import { dueDateLabel, reviewWriteFailure, scopeLabel } from '@/lib/review/review-facts'
+import {
+  REVIEW_SELF_ASSESSMENT_LABELS,
+  REVIEW_SESSION_STATE_LABELS,
+} from '@/lib/review/review-labels'
 import { WORKSPACE_PATH } from '@/lib/routes'
 
 /**
@@ -22,10 +28,13 @@ import { WORKSPACE_PATH } from '@/lib/routes'
  *
  * 边界：
  * - **只用新会话形态**：不读写旧 `ReviewTask` 状态机；`/weakness` 只留一个入口链接。
- * - 会话只有 `prepared` / `active` 才接受提示与作答（后端 `_require_editable`），
- *   所以「可作答工作集」就是这两个状态；`completed` / `abandoned` 不会被画成待办。
- * - 没有可作答会话时是明确空态 + 真实入口，**不显示示例题目**：题目来自
- *   `review_prompts` 的真实记录，本页不自己造题。
+ * - 状态以响应体为准：本页只调用 `activate` / `close`，不自己推断「算不算开始」。
+ *   **只有 `active` 会话能作答**（后端 `record_response` 显式要求 `state == 'active'`）；
+ *   `prepared` 会话先点「开始这回复习」，否则提交会被 409 拒绝。
+ * - 没有待处理会话时是明确空态 + 真实去处，**不显示示例题目**：题目来自
+ *   `review_prompts` 的真实记录，创建入口在学习单元的「为这个单元开始复习」上。
+ * - 已结束的会话只在「已结束的复习」里只读回看（`getReviewSession` 返回 records），
+ *   不会被画回待办，也不显示掌握结论。
  * - 读不到会话 / 排期 / 模型配置时各自显式报错，不把「没读到」画成「0 条」。
  */
 
@@ -51,6 +60,12 @@ type Readiness =
   | { status: 'unconfigured' }
   | { status: 'error'; message: string }
 
+/** 开始 / 结束这次复习的写入状态：只呈现后端的结果，不在本地猜一个状态。 */
+type TransitionState =
+  | { status: 'idle' }
+  | { status: 'saving' }
+  | { status: 'error'; message: string }
+
 function describeError(reason: unknown): string {
   return reason instanceof Error && reason.message ? reason.message : '读取失败，请稍后重试'
 }
@@ -64,6 +79,13 @@ export function ReviewPage() {
   const [detailRecord, setDetailRecord] = useState<DetailRecord | null>(null)
   const [reloadToken, setReloadToken] = useState(0)
   const [detailToken, setDetailToken] = useState(0)
+  const [transition, setTransition] = useState<TransitionState>({ status: 'idle' })
+  const [closeNotice, setCloseNotice] = useState<string | null>(null)
+  const [historySelectedId, setHistorySelectedId] = useState<string | null>(null)
+  const [historyRecord, setHistoryRecord] = useState<DetailRecord | null>(null)
+  const [historyToken, setHistoryToken] = useState(0)
+  // single-flight：连点「开始」时只靠 `disabled` 会漏第二下。
+  const transitionInFlight = useRef(false)
 
   // 首屏状态就是 loading；重试由 {@link retry} 显式复位，effect 里只发请求。
   useEffect(() => {
@@ -99,7 +121,10 @@ export function ReviewPage() {
     }
   }, [reloadToken])
 
-  /** 可作答工作集：只有 prepared / active 接受写入，其它状态不是待办。 */
+  /**
+   * 待处理工作集：`prepared`（等「开始这回复习」）与 `active`（可作答）。
+   * 后端只有 `active` 接受作答，所以列表同时列出两种状态，由会话头部说明该做什么。
+   */
   const editable = useMemo(
     () =>
       sessions.status === 'ready'
@@ -111,7 +136,7 @@ export function ReviewPage() {
   )
 
   /**
-   * 选中的会话失效（被删/状态变化）时退回第一条可作答会话——在渲染期推导，
+   * 选中的会话失效（被删/状态变化）时退回第一条待处理会话——在渲染期推导，
    * 不用 effect 再写一次 state。
    */
   const selectedSessionId =
@@ -137,6 +162,25 @@ export function ReviewPage() {
     }
   }, [selectedSessionId, detailToken])
 
+  // 历史回读：已结束的会话也要能读到 prompts / responses，所以单独按需读取。
+  useEffect(() => {
+    if (!historySelectedId) return
+    let cancelled = false
+    const id = historySelectedId
+    getReviewSession(id)
+      .then((session) => {
+        if (!cancelled) setHistoryRecord({ sessionId: id, status: 'ready', data: session })
+      })
+      .catch((reason: unknown) => {
+        if (!cancelled) {
+          setHistoryRecord({ sessionId: id, status: 'error', message: describeError(reason) })
+        }
+      })
+    return () => {
+      cancelled = true
+    }
+  }, [historySelectedId, historyToken])
+
   const detail: Loaded<ReviewSession> =
     detailRecord && detailRecord.sessionId === selectedSessionId
       ? detailRecord.status === 'ready'
@@ -154,6 +198,57 @@ export function ReviewPage() {
   function retryDetail() {
     setDetailRecord(null)
     setDetailToken((token) => token + 1)
+  }
+
+  /** 会话写入成功后，列表与详情都用响应体覆盖，不从本地猜下一个状态。 */
+  function applySession(next: ReviewSession) {
+    setSessions((previous) =>
+      previous.status === 'ready'
+        ? {
+            status: 'ready',
+            data: previous.data.map((session) =>
+              session.id === next.id ? { ...next, records: next.records ?? session.records } : session,
+            ),
+          }
+        : previous,
+    )
+    setDetailRecord({ sessionId: next.id, status: 'ready', data: next })
+  }
+
+  async function startSession(session: ReviewSession) {
+    if (transitionInFlight.current) return
+    transitionInFlight.current = true
+    setTransition({ status: 'saving' })
+    setCloseNotice(null)
+    try {
+      const next = await activateReviewSession(session.id, session.revision)
+      applySession(next)
+      setTransition({ status: 'idle' })
+    } catch (reason) {
+      setTransition({ status: 'error', message: reviewWriteFailure(reason) })
+    } finally {
+      transitionInFlight.current = false
+    }
+  }
+
+  async function finishSession(session: ReviewSession, state: 'completed' | 'abandoned') {
+    if (transitionInFlight.current) return
+    transitionInFlight.current = true
+    setTransition({ status: 'saving' })
+    try {
+      const next = await closeReviewSession(session.id, session.revision, state)
+      applySession(next)
+      setTransition({ status: 'idle' })
+      setCloseNotice(
+        state === 'completed'
+          ? REVIEW_COMPLETION_NOTICE
+          : '这次复习已放弃；放弃只表示活动结束，不代表已经掌握。',
+      )
+    } catch (reason) {
+      setTransition({ status: 'error', message: reviewWriteFailure(reason) })
+    } finally {
+      transitionInFlight.current = false
+    }
   }
 
   const scheduleList = schedules.status === 'ready' ? schedules.data : []
@@ -175,6 +270,14 @@ export function ReviewPage() {
   }
 
   const nothingEditable = sessions.status === 'ready' && editable.length === 0
+  const finishedSessions =
+    sessions.status === 'ready'
+      ? sessions.data.filter(
+          (session) => session.state === 'completed' || session.state === 'abandoned',
+        )
+      : []
+  const historyDetail =
+    historyRecord && historyRecord.sessionId === historySelectedId ? historyRecord : null
 
   return (
     <div className="space-y-5" data-testid="review-page">
@@ -189,8 +292,8 @@ export function ReviewPage() {
           {sessions.status === 'loading'
             ? '正在读取复习会话…'
             : sessions.status === 'error'
-              ? '复习会话读取失败，可作答会话数量未知。'
-              : `可作答会话 ${editable.length} 个（状态为已准备 / 进行中；本次读取上限 ${READ_LIMIT} 条）。`}
+              ? '复习会话读取失败，会话数量未知。'
+              : `进行中 ${editable.filter((session) => session.state === 'active').length} 个 · 待开始 ${editable.filter((session) => session.state === 'prepared').length} 个（本次读取上限 ${READ_LIMIT} 条）。`}
         </p>
       </section>
 
@@ -251,7 +354,8 @@ export function ReviewPage() {
         >
           <h2 className="text-base font-semibold text-[var(--ink)]">今天没有到期复习</h2>
           <p>
-            没有处于「已准备 / 进行中」的复习会话。题目只来自后端已记录的会话，
+            没有待处理的复习会话。一次复习在学习单元的页面创建：打开资料的学习单元，
+            点「为这个单元开始复习」，就会建立会话并写入第一道回忆题。
             本页不会显示示例题，也不会替你把已结束的会话重新打开。
           </p>
 
@@ -280,8 +384,7 @@ export function ReviewPage() {
           ) : null}
 
           <div className="flex flex-wrap gap-2 pt-1">
-            <Button asChild><Link to="/upload">去资料页创建复习</Link></Button>
-            <Button asChild variant="ghost"><Link to={WORKSPACE_PATH}>去学习</Link></Button>
+            <Button asChild><Link to={WORKSPACE_PATH}>去学习单元创建复习</Link></Button>
             <Button asChild variant="ghost"><Link to="/weakness">打开旧复习队列</Link></Button>
             <Button asChild variant="ghost"><Link to="/notes">打开笔记</Link></Button>
           </div>
@@ -291,10 +394,10 @@ export function ReviewPage() {
       {editable.length > 0 ? (
         <section
           className="space-y-2 rounded-[28px] border border-[var(--border)] bg-white px-5 py-4 shadow-[0_14px_32px_rgba(17,24,39,0.04)]"
-          aria-label="可作答的复习会话"
+          aria-label="待处理的复习会话"
         >
           <h2 className="text-sm font-semibold text-[var(--ink)]">
-            可作答会话（{editable.length}）
+            复习会话（{editable.length}）
           </h2>
           <ul className="flex flex-wrap gap-2" data-testid="review-session-list">
             {editable.map((session) => {
@@ -324,6 +427,72 @@ export function ReviewPage() {
         </section>
       ) : null}
 
+      {closeNotice ? (
+        <p
+          role="status"
+          data-testid="review-close-notice"
+          className="rounded-xl border border-[var(--border)] bg-white px-4 py-3 text-sm text-[var(--ink)]"
+        >
+          {closeNotice}
+        </p>
+      ) : null}
+
+      {detail.status === 'ready' ? (
+        <section
+          className="flex flex-wrap items-start justify-between gap-3 rounded-[28px] border border-[var(--border)] bg-white px-5 py-4 shadow-[0_14px_32px_rgba(17,24,39,0.04)]"
+          data-testid="review-session-controls"
+        >
+          <div className="min-w-0 space-y-1">
+            <p className="text-sm font-semibold text-[var(--ink)]">
+              {scopeLabel(detail.data)} · {REVIEW_SESSION_STATE_LABELS[detail.data.state]}
+            </p>
+            <p className="text-xs text-[var(--secondary)]" data-testid="review-session-state">
+              {detail.data.state === 'prepared'
+                ? '这次复习还没开始：先点「开始这回复习」，之后才能作答。'
+                : detail.data.state === 'active'
+                  ? '进行中：作答只在活动进行时接受；结束只表示活动结束，不代表已经掌握。'
+                  : `会话已${detail.data.state === 'completed' ? '完成' : '放弃'}：只能在「已结束的复习」里只读回看。`}
+            </p>
+          </div>
+          <div className="flex flex-wrap gap-2">
+            {detail.data.state === 'prepared' ? (
+              <Button
+                onClick={() => void startSession(detail.data)}
+                disabled={transition.status === 'saving'}
+              >
+                {transition.status === 'saving' ? '开始中…' : '开始这回复习'}
+              </Button>
+            ) : null}
+            {detail.data.state === 'active' ? (
+              <>
+                <Button
+                  onClick={() => void finishSession(detail.data, 'completed')}
+                  disabled={transition.status === 'saving'}
+                >
+                  {transition.status === 'saving' ? '结束中…' : '结束这次复习'}
+                </Button>
+                <Button
+                  variant="ghost"
+                  onClick={() => void finishSession(detail.data, 'abandoned')}
+                  disabled={transition.status === 'saving'}
+                >
+                  放弃这次复习
+                </Button>
+              </>
+            ) : null}
+          </div>
+          {transition.status === 'error' ? (
+            <p
+              role="alert"
+              data-testid="review-transition-error"
+              className="w-full text-sm font-medium text-[var(--error-text)]"
+            >
+              {transition.message}
+            </p>
+          ) : null}
+        </section>
+      ) : null}
+
       {selectedSessionId === null ? null : detail.status === 'loading' ? (
         <p role="status" className="text-sm text-[var(--secondary)]" data-testid="review-detail-loading">
           正在读取所选会话的题目与记录…
@@ -345,6 +514,104 @@ export function ReviewPage() {
           schedules={scheduleList}
         />
       )}
+
+      {finishedSessions.length > 0 ? (
+        <section
+          className="space-y-3 rounded-[28px] border border-[var(--border)] bg-white px-5 py-4 text-sm text-[var(--secondary)] shadow-[0_14px_32px_rgba(17,24,39,0.04)]"
+          data-testid="review-history"
+        >
+          <h2 className="text-base font-semibold text-[var(--ink)]">
+            已结束的复习（{finishedSessions.length}）
+          </h2>
+          <p>
+            已结束的会话按当时的记录只读回看：题目、作答与自评原样展示，不重新打开，
+            也不构成掌握结论。
+          </p>
+          <ul className="flex flex-wrap gap-2">
+            {finishedSessions.map((session) => (
+              <li key={session.id}>
+                <button
+                  type="button"
+                  aria-pressed={session.id === historySelectedId}
+                  onClick={() => setHistorySelectedId(session.id)}
+                  className={`rounded-xl border px-3 py-2 text-left text-xs transition-colors ${
+                    session.id === historySelectedId
+                      ? 'border-[var(--primary)] bg-[var(--state-hover)] text-[var(--ink)]'
+                      : 'border-[var(--border)] text-[var(--secondary)] hover:bg-[var(--state-hover)]'
+                  }`}
+                >
+                  <span className="block font-medium text-[var(--ink)]">{scopeLabel(session)}</span>
+                  <span className="mt-0.5 block">
+                    {REVIEW_SESSION_STATE_LABELS[session.state]}
+                    {session.startedAt ? ` · 开始 ${session.startedAt}` : ' · 未开始'}
+                    {session.endedAt ? ` · 结束 ${session.endedAt}` : ''}
+                  </span>
+                </button>
+              </li>
+            ))}
+          </ul>
+
+          {historySelectedId === null ? null : historyDetail === null ? (
+            <p role="status" className="text-xs">正在读取这次复习的记录…</p>
+          ) : historyDetail.status === 'error' ? (
+            <div role="alert" data-testid="review-history-error" className="space-y-2">
+              <p className="font-medium text-[var(--error-text)]">
+                读取已结束会话失败：{historyDetail.message}
+              </p>
+              <Button
+                variant="secondary"
+                onClick={() => {
+                  setHistoryRecord(null)
+                  setHistoryToken((token) => token + 1)
+                }}
+              >
+                重试
+              </Button>
+            </div>
+          ) : (
+            <div
+              className="space-y-3 border-t border-[var(--border)] pt-3"
+              data-testid="review-history-detail"
+            >
+              <p className="text-xs">
+                题目 {(historyDetail.data.records?.prompts ?? []).length} 道 · 作答{' '}
+                {(historyDetail.data.records?.responses ?? []).length} 条 · 提示{' '}
+                {(historyDetail.data.records?.hints ?? []).length} 次
+              </p>
+              <ol className="space-y-3">
+                {(historyDetail.data.records?.prompts ?? []).map((prompt) => {
+                  const answers = (historyDetail.data.records?.responses ?? []).filter(
+                    (response) => response.promptId === prompt.id,
+                  )
+                  return (
+                    <li key={prompt.id} className="space-y-1">
+                      <p className="font-medium text-[var(--ink)]">
+                        第 {prompt.sequence} 题（{prompt.interaction}）
+                      </p>
+                      <p className="whitespace-pre-wrap text-[var(--ink)]">{prompt.body}</p>
+                      {answers.length === 0 ? (
+                        <p className="text-xs">这道题没有作答记录。</p>
+                      ) : (
+                        answers.map((answer) => (
+                          <p key={answer.id} className="text-[var(--ink)]">
+                            作答：{answer.body}
+                            {answer.selfAssessment
+                              ? `（自评：${REVIEW_SELF_ASSESSMENT_LABELS[answer.selfAssessment]}）`
+                              : ''}
+                          </p>
+                        ))
+                      )}
+                    </li>
+                  )
+                })}
+              </ol>
+              {(historyDetail.data.records?.prompts ?? []).length === 0 ? (
+                <p>这次会话没有题目记录。</p>
+              ) : null}
+            </div>
+          )}
+        </section>
+      ) : null}
 
       <section className="rounded-[28px] border border-[var(--border)] bg-white px-5 py-4 text-sm text-[var(--secondary)] shadow-[0_14px_32px_rgba(17,24,39,0.04)]">
         <h2 className="text-base font-semibold text-[var(--ink)]">旧复习队列（兼容）</h2>

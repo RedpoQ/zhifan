@@ -120,6 +120,8 @@ describe('Learning Map content truthfulness', () => {
       const recall = within(actions).getByRole('link', { name: '直接主动回忆' })
       const ai = within(actions).getByRole('link', { name: 'AI 学习任务（可选）' })
       const legacy = within(actions).getByRole('button', { name: '旧版训练' })
+      // 真实复习入口：创建 review_session 并写入第一道回忆题（不是路由假链接）。
+      const startReview = within(actions).getByRole('button', { name: '为这个单元开始复习' })
       expect(reading).toHaveAttribute('href', '/read/doc-1/lu-1')
       expect(reading).toHaveClass(buttonVariants({ variant: 'default' }))
       expect(reading).toHaveClass('bg-[var(--primary)]')
@@ -129,13 +131,21 @@ describe('Learning Map content truthfulness', () => {
       expect(ai).toHaveClass('hover:underline')
       expect(legacy).toHaveClass('text-xs', 'text-[var(--secondary)]', 'hover:underline')
       expect(legacy).toBeEnabled()
+      expect(startReview).toBeEnabled()
+      expect(startReview).not.toHaveClass('bg-[var(--primary)]')
       for (const secondary of [recall, ai, legacy]) {
         expect(secondary).not.toHaveClass('bg-[var(--primary)]')
       }
       for (const textAction of [ai, legacy]) {
         expect(textAction.className).not.toMatch(/(^|\s)(\S+:)?bg-\S+/)
       }
-      expect(Array.from(actions.children)).toEqual([reading, recall, ai, legacy])
+      expect(Array.from(actions.children)).toEqual([
+        reading,
+        recall,
+        startReview.parentElement,
+        ai,
+        legacy,
+      ])
       expect(actions).toHaveClass('flex-wrap')
     }
     const rowActions = groups.find((nav) => nav.closest('article'))!
