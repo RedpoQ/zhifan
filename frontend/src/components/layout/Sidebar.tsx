@@ -50,6 +50,7 @@ export function Sidebar({ collapsed = false, grow = 1, onToggle, onNavigate, mob
         mobile ? 'min-h-0 w-full flex-1' : 'sticky top-0 hidden h-dvh md:flex',
       )}
       style={mobile ? undefined : { flexGrow: grow, flexBasis: 0, minWidth: '48px' }}
+      data-shell-leaf="sidebar"
       aria-label="应用导航"
     >
       <div className={cn('flex shrink-0 items-center gap-1 px-2 md:h-9', collapsed ? 'justify-center' : 'justify-between')}>

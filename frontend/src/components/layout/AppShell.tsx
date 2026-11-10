@@ -27,6 +27,7 @@ import {
   clampToRange,
   mainRatioBounds,
   resolveShellWidth,
+  shellHandleGeometries,
   shellLeafShares,
   sidebarMaxRatio,
   sidebarMinRatio,
@@ -100,6 +101,12 @@ export function AppShell() {
   const agentBounds = mainRatioBounds(shellWidth, collapsed ? 0 : layout.sidebarRatio, true)
   // Agent 最窄时的中央比例：拖到它并松手 = 折叠（比例 → 1）。
   const agentCollapseRatio = Math.max(agentBounds.max, agentBounds.min)
+  // 两条分隔线各自的拖动跨度：第二层只覆盖侧栏右边那一段，不能拿整壳宽度除。
+  const geometries = shellHandleGeometries(
+    shellWidth,
+    { sidebar: layout.sidebarRatio, main: layout.agentRatio },
+    { sidebarCollapsed: collapsed, agentOpen: layout.agentOpen },
+  )
 
   // 折叠不改写用户比例：拖到最窄再松手时，把上一次“真的展开”的比例留着，
   // 这样展开/重开回到的是上次的比例，而不是贴边的最小值。
@@ -162,9 +169,7 @@ export function AppShell() {
         ratio={collapsed ? 0 : layout.sidebarRatio}
         min={sidebarMin}
         max={sidebarMax}
-        collapsed={collapsed}
-        restoreRatio={sidebarMin}
-        shellWidth={shellWidth}
+        geometry={geometries.sidebar}
         onChange={onSidebarRatioChange}
         onRelease={onSidebarRelease}
         onReset={resetSidebarRatio}
@@ -172,6 +177,7 @@ export function AppShell() {
       />
       <div
         className="flex min-w-0 flex-col"
+        data-shell-leaf="center"
         style={{ flexGrow: centerShare, flexBasis: 0, minWidth: 'min(22.5rem, 40vw)' }}
       >
         <TopNav
@@ -204,7 +210,7 @@ export function AppShell() {
           ratio={layout.agentRatio}
           min={agentBounds.min}
           max={agentCollapseRatio}
-          shellWidth={shellWidth}
+          geometry={geometries.agent}
           onChange={onAgentRatioChange}
           onRelease={onAgentRelease}
           onReset={resetAgentRatio}

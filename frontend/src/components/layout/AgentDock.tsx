@@ -297,6 +297,7 @@ export function AgentDock({ rail = false, toggleRef, grow = 1 }: AgentDockProps)
       ) : null}
       <aside
         id="agent-dock"
+        data-shell-leaf="agent"
         aria-label="Agent"
         // 关闭时面板内容（标题行 + 面板体）整体不挂载，display 由 `.hidden` 负责；
         // 容器本身保留，`aria-controls` 的指向始终有效。

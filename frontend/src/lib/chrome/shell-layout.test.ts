@@ -23,6 +23,7 @@ import {
   pxFromRatio,
   ratioDelta,
   resolveShellWidth,
+  shellHandleGeometries,
   shellLeafShares,
   sidebarMaxRatio,
   sidebarMinRatio,
@@ -142,11 +143,11 @@ describe('ratio bounds come from minimum widths, not px caps', () => {
   })
 })
 
-describe('pointer delta is converted through the shell width', () => {
-  it('turns a pixel delta into a ratio delta using the measured width', () => {
+describe('pointer delta is converted through the span the ratio covers', () => {
+  it('turns a pixel delta into a ratio delta using the given span', () => {
     expect(ratioDelta(144, 1440)).toBeCloseTo(0.1, 10)
     expect(pxFromRatio(ratioDelta(144, 1440), 1440)).toBe(144)
-    // 窗口宽度不同，同样的手势落在不同比例上——比例才是持久化的那个值。
+    // 跨度不同，同样的手势落在不同比例上——比例才是持久化的那个值。
     expect(ratioDelta(144, 2880)).toBeCloseTo(0.05, 10)
   })
 
@@ -155,6 +156,51 @@ describe('pointer delta is converted through the shell width', () => {
     expect(resolveShellWidth(null, null)).toBe(SHELL_REFERENCE_WIDTH)
     expect(resolveShellWidth(0, 1280)).toBe(1280)
     expect(resolveShellWidth(900, 1280)).toBe(900)
+  })
+})
+
+describe('resizer geometry: each handle spans its own split, not the whole shell', () => {
+  const ratios = { sidebar: 0.12, main: 0.75 }
+  const open = { sidebarCollapsed: false, agentOpen: true }
+  const closed = { sidebarCollapsed: false, agentOpen: false }
+
+  it('uses the whole usable width for the root split and excludes resizer widths', () => {
+    const geometry = shellHandleGeometries(1440, ratios, closed)
+    expect(geometry.sidebar.extent).toBe(1440 - SHELL_RESIZER_WIDTH)
+    expect(geometry.sidebar.first).toBeCloseTo((1440 - SHELL_RESIZER_WIDTH) * ratios.sidebar, 10)
+
+    // Agent 打开时多一条分隔线，两根共同的可用宽度都少 7px。
+    const withAgent = shellHandleGeometries(1440, ratios, open)
+    expect(withAgent.sidebar.extent).toBe(1440 - SHELL_RESIZER_WIDTH * 2)
+  })
+
+  it('spans only the center+agent layer for the agent handle', () => {
+    const geometry = shellHandleGeometries(1440, ratios, open)
+    const usable = 1440 - SHELL_RESIZER_WIDTH * 2
+    const secondLayer = usable * (1 - ratios.sidebar)
+    expect(geometry.agent.extent).toBeCloseTo(secondLayer - SHELL_RESIZER_WIDTH, 10)
+    expect(geometry.agent.first).toBeCloseTo(geometry.agent.extent * ratios.main, 10)
+    // 拿整壳宽度当跨度会少算这里的差值。
+    expect(geometry.agent.extent).toBeLessThan(1440 - SHELL_RESIZER_WIDTH * 2)
+  })
+
+  it('makes the divider track the pointer 1:1 in pixels', () => {
+    for (const visibility of [open, closed]) {
+      const geometry = shellHandleGeometries(1280, ratios, visibility)
+      for (const dx of [-137, -7, 0, 41, 260]) {
+        const start = geometry.agent.first / geometry.agent.extent
+        const next = start + ratioDelta(dx, geometry.agent.extent)
+        expect(next * geometry.agent.extent - geometry.agent.first).toBeCloseTo(dx, 6)
+      }
+    }
+  })
+
+  it('starts from the rendered rail width while collapsed, so dragging back reacts immediately', () => {
+    const geometry = shellHandleGeometries(1440, ratios, { sidebarCollapsed: true, agentOpen: false })
+    expect(geometry.sidebar.first).toBe(SHELL_MIN_WIDTHS.sidebar)
+    // 起点比例 = 48 ÷ 跨度，而不是存下的 0.12：拖动第一步就会改变宽度。
+    expect(geometry.sidebar.first / geometry.sidebar.extent).toBeLessThan(ratios.sidebar)
+    expect(geometry.sidebar.first / geometry.sidebar.extent).toBeCloseTo(sidebarMinRatio(1440 - SHELL_RESIZER_WIDTH), 10)
   })
 })
 

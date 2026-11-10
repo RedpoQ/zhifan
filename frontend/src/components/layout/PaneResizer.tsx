@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState, type KeyboardEvent, type PointerEvent as ReactPointerEvent } from 'react'
 
 import { RESIZE_STEP } from '@/lib/chrome/layout-preferences'
-import { clampToRange, ratioDelta } from '@/lib/chrome/shell-layout'
+import { clampToRange, ratioDelta, type DragGeometry } from '@/lib/chrome/shell-layout'
 import { cn } from '@/lib/utils'
 
 type PaneResizerProps = {
@@ -19,14 +19,11 @@ type PaneResizerProps = {
    */
   invert?: boolean
   /**
-   * 折叠状态：折叠后节点比例是 0（或 1），若直接按它起算，用户得先把指针拖出图标栏/
-   * 最小宽度才看得见变化。这里从 `restoreRatio` 起算，拖回来立刻有反馈。
+   * 拖动几何：这条比例覆盖的跨度（px）与起点实际宽度。由壳层用
+   * `shellHandleGeometries` 算出，折叠时 `first` 就是图标栏宽度，所以从折叠状态
+   * 拖回来会立即有反馈。
    */
-  collapsed?: boolean
-  /** 折叠状态下拖动时的起始比例。 */
-  restoreRatio?: number
-  /** 换算指针位移用的容器宽度（px），由壳层测量后传入。 */
-  shellWidth: number
+  geometry: DragGeometry
   onChange: (ratio: number) => void
   /** 指针松手：调用方在这里决定「拖到最小 = 折叠」。 */
   onRelease?: () => void
@@ -39,9 +36,9 @@ type PaneResizerProps = {
  * 左右栏之间的真实分隔线：指针拖动改比例、双击恢复默认、方向键微调。
  *
  * 拖拽用 pointerdown/move/up + 比例增量（`ratioDelta`），不做 px 累加：比例来自
- * 起点的比例加上「指针位移 ÷ 外壳宽度」，所以窗口换尺寸后拖拽手感仍然一致。
- * 折叠不在拖动过程中发生（那会卸载分隔线），而是松手时由调用方决定：拖到最小
- * 宽度松手 = 折叠，拖回来再松手 = 展开。
+ * 起点的比例加上「指针位移 ÷ 这条比例覆盖的跨度」，所以分隔线始终跟着指针，窗口换
+ * 尺寸后同样的手势也仍然落在同一比例上。折叠不在拖动过程中发生（那会卸载分隔线），
+ * 而是松手时由调用方决定：拖到最小宽度松手 = 折叠，拖回来再松手 = 展开。
  *
  * 只负责交互与可访问语义，比例存哪里由调用方决定（外壳用
  * `lib/chrome/layout-preferences.ts`，内容状态不受影响）。
@@ -52,9 +49,7 @@ export function PaneResizer({
   min = 0,
   max,
   invert = false,
-  collapsed = false,
-  restoreRatio,
-  shellWidth,
+  geometry,
   onChange,
   onRelease,
   onReset,
@@ -72,7 +67,7 @@ export function PaneResizer({
     function handleMove(event: globalThis.PointerEvent) {
       const start = drag.current
       if (!start) return
-      const next = start.startRatio + ratioDelta(event.clientX - start.startX, shellWidth)
+      const next = start.startRatio + ratioDelta(event.clientX - start.startX, geometry.extent)
       onChange(clampToRange(next, min, max))
     }
     function handleUp() {
@@ -90,14 +85,14 @@ export function PaneResizer({
       window.removeEventListener('pointerup', handleUp)
       window.removeEventListener('pointercancel', handleUp)
     }
-  }, [dragging, max, min, onChange, onRelease, shellWidth])
+  }, [dragging, geometry.extent, max, min, onChange, onRelease])
 
   function onPointerDown(event: ReactPointerEvent<HTMLDivElement>) {
     if (event.button !== 0) return
     event.preventDefault()
-    // 折叠时比例是 0，直接按它起算会让用户白拖一个图标栏的宽度，所以从
-    // `restoreRatio`（最小可读宽度）起算，拖回来立刻有反馈。
-    const startRatio = collapsed ? (restoreRatio ?? ratio) : ratio
+    // 起点用实际渲染宽度：折叠时它就是图标栏（48px），拖回来立刻有反馈；最小宽度
+    // 夹住某一栏时也从真实宽度起算，不会出现“先白拖一段才开始动”。
+    const startRatio = geometry.extent > 0 && geometry.first > 0 ? geometry.first / geometry.extent : ratio
     drag.current = { startX: event.clientX, startRatio }
     setDragging(true)
   }

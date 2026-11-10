@@ -186,11 +186,54 @@ export function mainRatioBounds(shellWidth: number, sidebarRatio: number, agentO
 }
 
 /**
- * 指针位移（px）换成比例位移。拖拽用比例累加（起点比例 + 位移 ÷ 外壳宽度），
+ * 指针位移（px）换成比例位移。拖拽用比例累加（起点比例 + 位移 ÷ 跨度），
  * 不做 px 累加，所以窗口换尺寸后同样的手势仍然落在同一比例上。
+ *
+ * `extent` 是**这条比例覆盖的像素跨度**（{@link shellHandleGeometries}），不是整壳宽度：
+ * 第二层（中央 | Agent）只覆盖侧栏右边那一段，拿整壳宽度去除会让分隔线跟不上指针。
  */
-export function ratioDelta(deltaX: number, shellWidth: number): number {
-  return deltaX / resolveShellWidth(shellWidth)
+export function ratioDelta(deltaX: number, extent: number): number {
+  return deltaX / resolveShellWidth(extent)
+}
+
+/** 分隔线拖动需要的几何：比例覆盖的总跨度，以及拖拽起点对应的像素宽度。 */
+export type DragGeometry = {
+  /** 这条比例覆盖的跨度（px）。拖动 x 像素 = 比例变化 x ÷ extent。 */
+  extent: number
+  /** 折叠/展开后第一栏当前的实际宽度（px）；起点比例 = first ÷ extent。 */
+  first: number
+}
+
+/**
+ * 两条分隔线各自的拖动几何。
+ *
+ * 外壳是扁平 flex 行（`flex-basis: 0` + flex-grow = leaf 份额），所以每栏宽度严格
+ * 等于「份额 × 可用跨度」。分隔线自身占 7px，且 Agent 关闭时不存在，可用跨度是
+ * `width - 可见分隔线 × 7`；第二层再减掉侧栏与它自己的分隔线。
+ *
+ * `first` 用**实际渲染出来的宽度**而不是存下的比例：侧栏折叠后存的比例仍是上次的
+ * 展开值，但实际宽度是 48px 图标栏；从实际宽度起算，拖回来才立刻有反馈。
+ */
+export function shellHandleGeometries(
+  shellWidth: number,
+  ratios: ShellRatios,
+  visibility: ShellVisibility,
+): { sidebar: DragGeometry; agent: DragGeometry } {
+  const width = resolveShellWidth(shellWidth)
+  const effective = effectiveShellRatios(ratios, visibility)
+  const visibleResizers = visibility.agentOpen ? 2 : 1
+  const usable = Math.max(width - SHELL_RESIZER_WIDTH * visibleResizers, SHELL_RESIZER_WIDTH)
+
+  const sidebarWidth = visibility.sidebarCollapsed
+    ? Math.max(SHELL_MIN_WIDTHS.sidebar, usable * effective.sidebar)
+    : usable * effective.sidebar
+  const secondLayer = Math.max(usable - sidebarWidth, 0)
+  const secondUsable = Math.max(secondLayer - (visibility.agentOpen ? SHELL_RESIZER_WIDTH : 0), 1)
+
+  return {
+    sidebar: { extent: usable, first: sidebarWidth },
+    agent: { extent: secondUsable, first: secondUsable * effective.main },
+  }
 }
 
 /** 比例对应的大致像素宽度（仅用于 a11y 文案与测试断言，布局本身用 flex-grow）。 */
