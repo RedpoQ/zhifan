@@ -95,7 +95,7 @@ export function QuestionAnswerCard({
       </div>
 
       {askStatus === 'error' && errorMessage && (
-        <div className="mt-5 rounded-2xl border border-[var(--error-border, #fca5a5)] bg-[var(--error-bg, #fef2f2)] px-5 py-4 text-sm text-[var(--error-text, #b91c1c)]">
+        <div className="mt-5 rounded-2xl border border-[var(--error-border)] bg-[var(--error-bg)] px-5 py-4 text-sm text-[var(--error-text)]">
           {errorMessage}
         </div>
       )}
