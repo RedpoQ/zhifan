@@ -12,11 +12,12 @@
  * （cleanup 最后执行），保证“先保存、后释放”。
  */
 
-import { useEffect, useState } from 'react'
+import { useCallback, useEffect, useState } from 'react'
 
 import { MissingResourceView } from './MissingResourceView'
 import { TabStrip } from './TabStrip'
 import { defaultViewRegistry, type ViewRegistry } from './registry'
+import { reportTabTitle } from './tab-titles'
 import { contentKindLabel, isUnresolvedContent } from '@/lib/workspace/content-ref'
 import type { Tab } from '@/lib/workspace/layout'
 import {
@@ -117,6 +118,14 @@ function TabContentView({ viewKey, paneId, tab, store, registry, adapterIndex }:
     entry?.createAdapter ? entry.createAdapter({ paneId, tabId: tab.tabId }) : null,
   )
   const [failure, setFailure] = useState<string | null>(null)
+  // 标题缓存按资源身份共享：同一笔记在两个 pane 打开时只有一个标题，
+  // 也不会因为保存后 revision 前进而丢掉。
+  const reportTitle = useCallback(
+    (title: string | null) => {
+      if (!isUnresolvedContent(content)) reportTabTitle(content, title)
+    },
+    [content],
+  )
 
   // 1. 让宿主能按 viewKey 找到当前 adapter（ContextEnvelope 的目标来源）。
   useEffect(() => {
@@ -172,5 +181,14 @@ function TabContentView({ viewKey, paneId, tab, store, registry, adapterIndex }:
   if (failure) return <MissingResourceView reason="load-failed" detail={failure} />
 
   const Renderer = entry.renderer
-  return <Renderer content={content} paneId={paneId} tabId={tab.tabId} active adapter={adapter} />
+  return (
+    <Renderer
+      content={content}
+      paneId={paneId}
+      tabId={tab.tabId}
+      active
+      adapter={adapter}
+      reportTitle={reportTitle}
+    />
+  )
 }

@@ -9,6 +9,7 @@ import {
 import {
   SHELL_AGENT_LEAF,
   SHELL_CENTER_LEAF,
+  SHELL_MAX_WIDTHS,
   SHELL_MIN_WIDTHS,
   SHELL_RATIO_LIMITS,
   SHELL_REFERENCE_WIDTH,
@@ -17,6 +18,7 @@ import {
   SHELL_SIDEBAR_LEAF,
   buildShellTree,
   clampMainRatio,
+  clampShellRatiosToWidth,
   clampSidebarRatio,
   effectiveShellRatios,
   mainRatioBounds,
@@ -27,6 +29,7 @@ import {
   shellLeafShares,
   sidebarMaxRatio,
   sidebarMinRatio,
+  type ShellRatios,
 } from '@/lib/chrome/shell-layout'
 
 /**
@@ -99,7 +102,7 @@ describe('shell leaf shares', () => {
   })
 })
 
-describe('ratio bounds come from minimum widths, not px caps', () => {
+describe('ratio bounds come from width intervals, not the old 260/480 px caps', () => {
   it('has no 260px sidebar cap: the upper bound is a readable-center bound in a ratio ceiling, not a px cap', () => {
     const width = SHELL_REFERENCE_WIDTH
     const max = sidebarMaxRatio(width, false)
@@ -112,12 +115,13 @@ describe('ratio bounds come from minimum widths, not px caps', () => {
   })
 
   it('turns a pixel allowance into a growing ratio as the shell shrinks', () => {
-    // 窄窗口下比例上界由“给中央留 360px”决定（比例随窗口变窄而变小，px 也随之变小），
-    // 宽窗口才触到比例安全界。两者都是比例造成的，不是写死的 px。
+    // 窄窗口下比例上界由“给中央留 360px”决定；换算按**可用宽**（已减分隔线），
+    // 所以侧栏恰好停在 usable - 360。宽窗口才触到 60% / 864px 的限。
     const narrow = sidebarMaxRatio(700, false)
     const wide = sidebarMaxRatio(1440, false)
+    const narrowUsable = 700 - SHELL_RESIZER_WIDTH
     expect(narrow).toBeLessThan(wide)
-    expect(pxFromRatio(narrow, 700)).toBe(700 - SHELL_MIN_WIDTHS.center - SHELL_RESIZER_WIDTH * 2)
+    expect(Math.round(narrow * narrowUsable)).toBe(narrowUsable - SHELL_MIN_WIDTHS.center)
     expect(pxFromRatio(wide, 1440)).toBeGreaterThan(pxFromRatio(narrow, 700))
   })
 
@@ -128,11 +132,13 @@ describe('ratio bounds come from minimum widths, not px caps', () => {
   it('uses 48px / 360px / 240px as the only width floors', () => {
     expect(pxFromRatio(sidebarMinRatio(1440), 1440)).toBe(SHELL_MIN_WIDTHS.sidebar)
     const bounds = mainRatioBounds(1440, SIDEBAR_DEFAULT_RATIO, true)
-    const second = 1440 * (1 - SIDEBAR_DEFAULT_RATIO)
+    // 第二层宽度 = 可用宽（整壳 - 两条分隔线）- 侧栏；px 区间按它换算。
+    const usable = 1440 - SHELL_RESIZER_WIDTH * 2
+    const second = usable - usable * SIDEBAR_DEFAULT_RATIO
     expect(Math.round(bounds.min * second)).toBe(SHELL_MIN_WIDTHS.center)
     expect(Math.round((1 - bounds.max) * second)).toBe(SHELL_MIN_WIDTHS.agent)
-    // 没有 480px 上限：390px 宽的面板也算合法比例。
-    expect(Math.round((1 - bounds.max) * second)).toBeLessThan(480)
+    // 没有旧的 480px 上限：960px 的 Agent 上限由“两个中央最小栏 + 它自己”推出。
+    expect(Math.round((1 - bounds.max) * second)).toBeLessThan(SHELL_MAX_WIDTHS.agent)
   })
 
   it('clamps stored ratios to a writable range so hand-edited storage cannot break layout', () => {
@@ -200,7 +206,7 @@ describe('resizer geometry: each handle spans its own split, not the whole shell
     expect(geometry.sidebar.first).toBe(SHELL_MIN_WIDTHS.sidebar)
     // 起点比例 = 48 ÷ 跨度，而不是存下的 0.12：拖动第一步就会改变宽度。
     expect(geometry.sidebar.first / geometry.sidebar.extent).toBeLessThan(ratios.sidebar)
-    expect(geometry.sidebar.first / geometry.sidebar.extent).toBeCloseTo(sidebarMinRatio(1440 - SHELL_RESIZER_WIDTH), 10)
+    expect(geometry.sidebar.first / geometry.sidebar.extent).toBeCloseTo(sidebarMinRatio(1440), 10)
   })
 })
 
@@ -237,5 +243,99 @@ describe('legacy px preferences migrate into ratios', () => {
     const migrated = sanitizeChromeLayout({ sidebarWidth: 200, agentWidth: 300 })
     expect(sanitizeChromeLayout(migrated)).toEqual(migrated)
     expect(migrated.agentRatio).toBeGreaterThan(AGENT_DEFAULT_RATIO)
+  })
+})
+
+/**
+ * 窄窗口夹取：比例必须始终落在「px 区间」里，而不只是受比例安全界约束。
+ *
+ * 这里用独立的像素换算（`usable = 整壳 - 可见分隔线`）复核结果，避免用被测函数
+ * 自己证明自己。
+ */
+describe('narrow-window clamp turns ratios into px intervals', () => {
+  const WIDTHS = [1024, 1200, 1440, 2000]
+  const visibility = (agentOpen: boolean) => ({ sidebarCollapsed: false, agentOpen })
+
+  function columns(ratios: ShellRatios, width: number, agentOpen: boolean) {
+    const usable = width - SHELL_RESIZER_WIDTH * (agentOpen ? 2 : 1)
+    const sidebar = usable * ratios.sidebar
+    const second = usable - sidebar
+    return {
+      sidebar,
+      center: agentOpen ? second * ratios.main : second,
+      agent: agentOpen ? second * (1 - ratios.main) : 0,
+    }
+  }
+
+  it('keeps center >= 360px and each side column inside its px interval at 1024/1200/1440/2000', () => {
+    // 两种对抗输入：侧栏过宽（挤中央）、侧栏过窄（把 Agent 顶到 px 上限）。
+    const inputs: ShellRatios[] = [
+      { sidebar: 0.9, main: 0.02 },
+      { sidebar: 0.02, main: 0.1 },
+    ]
+
+    for (const width of WIDTHS) {
+      for (const agentOpen of [false, true]) {
+        for (const input of inputs) {
+          const { ratios } = clampShellRatiosToWidth(input, width, visibility(agentOpen))
+          const px = columns(ratios, width, agentOpen)
+
+          expect(px.center).toBeGreaterThanOrEqual(SHELL_MIN_WIDTHS.center - 1e-6)
+          expect(px.sidebar).toBeGreaterThanOrEqual(SHELL_MIN_WIDTHS.sidebar - 1e-6)
+          expect(px.sidebar).toBeLessThanOrEqual(SHELL_MAX_WIDTHS.sidebar + 1e-6)
+          if (agentOpen) {
+            expect(px.agent).toBeGreaterThanOrEqual(SHELL_MIN_WIDTHS.agent - 1e-6)
+            expect(px.agent).toBeLessThanOrEqual(SHELL_MAX_WIDTHS.agent + 1e-6)
+          }
+        }
+      }
+    }
+  })
+
+  it('is idempotent: a second clamp is a no-op at every width', () => {
+    for (const width of WIDTHS) {
+      for (const agentOpen of [false, true]) {
+        const first = clampShellRatiosToWidth({ sidebar: 0.9, main: 0.02 }, width, visibility(agentOpen))
+        const second = clampShellRatiosToWidth(first.ratios, width, visibility(agentOpen))
+
+        expect(first.changed).toBe(true)
+        expect(second.changed).toBe(false)
+        expect(second.ratios).toEqual(first.ratios)
+      }
+    }
+  })
+
+  it('leaves the user-visible defaults untouched on wide windows (no write-back)', () => {
+    for (const width of WIDTHS) {
+      const closed = clampShellRatiosToWidth(
+        { sidebar: SIDEBAR_DEFAULT_RATIO, main: AGENT_DEFAULT_RATIO },
+        width,
+        visibility(false),
+      )
+      expect(closed.changed).toBe(false)
+      expect(closed.ratios).toEqual({ sidebar: SIDEBAR_DEFAULT_RATIO, main: AGENT_DEFAULT_RATIO })
+    }
+
+    // Agent 打开时，1024 宽下的默认 25% Agent 只有 ~222px（< 240），是唯一需要夹的宽度。
+    for (const width of [1200, 1440, 2000]) {
+      const open = clampShellRatiosToWidth(
+        { sidebar: SIDEBAR_DEFAULT_RATIO, main: AGENT_DEFAULT_RATIO },
+        width,
+        visibility(true),
+      )
+      expect(open.changed).toBe(false)
+      expect(open.ratios).toEqual({ sidebar: SIDEBAR_DEFAULT_RATIO, main: AGENT_DEFAULT_RATIO })
+    }
+  })
+
+  it('writes back at 1024 when the default agent share would drop below its 240px floor', () => {
+    const narrow = clampShellRatiosToWidth(
+      { sidebar: SIDEBAR_DEFAULT_RATIO, main: AGENT_DEFAULT_RATIO },
+      1024,
+      visibility(true),
+    )
+
+    expect(narrow.changed).toBe(true)
+    expect(columns(narrow.ratios, 1024, true).agent).toBeCloseTo(SHELL_MIN_WIDTHS.agent, 6)
   })
 })

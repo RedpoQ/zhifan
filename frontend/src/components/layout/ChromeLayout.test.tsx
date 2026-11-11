@@ -6,6 +6,7 @@ import { AppShell } from '@/components/layout/AppShell'
 import {
   AGENT_DEFAULT_RATIO,
   CHROME_LAYOUT_STORAGE_KEY,
+  DEFAULT_CHROME_LAYOUT,
   RESIZE_STEP,
   SIDEBAR_DEFAULT_RATIO,
   getChromeLayout,
@@ -528,5 +529,39 @@ describe('Agent entry, focus and draft', () => {
     renderShell('/notes')
     await act(async () => { setAgentOpen(true) })
     expect(screen.getByRole('complementary', { name: 'Agent' })).not.toHaveClass('hidden')
+  })
+})
+
+describe('window width changes re-clamp stored ratios', () => {
+  it('writes back only when the narrower window would squeeze a column below its floor', () => {
+    renderShell('/')
+    fireEvent.click(screen.getByRole('button', { name: '打开 Agent' }))
+    expect(getChromeLayout().agentRatio).toBeCloseTo(AGENT_DEFAULT_RATIO, 6)
+
+    act(() => {
+      Object.defineProperty(window, 'innerWidth', { configurable: true, value: 1024, writable: true })
+      window.dispatchEvent(new Event('resize'))
+    })
+
+    // 默认 25% 的 Agent 在 1024 宽下只有约 222px（< 240）：夹到下限并写回。
+    const bounds = mainRatioBounds(1024, SIDEBAR_DEFAULT_RATIO, true)
+    expect(getChromeLayout().agentRatio).toBeCloseTo(bounds.max, 6)
+    expect(storedLayout().agentRatio).toBeCloseTo(bounds.max, 6)
+    // 侧栏在 1024 下仍然合法，不需要被改写。
+    expect(getChromeLayout().sidebarRatio).toBeCloseTo(SIDEBAR_DEFAULT_RATIO, 6)
+  })
+
+  it('does not write to storage on a wide window where every ratio already fits', () => {
+    renderShell('/')
+    expect(storedLayout()).toBeNull()
+
+    act(() => {
+      Object.defineProperty(window, 'innerWidth', { configurable: true, value: 2000, writable: true })
+      window.dispatchEvent(new Event('resize'))
+    })
+
+    // 没有越界就没有写回：不是「每次渲染都写 localStorage」。
+    expect(storedLayout()).toBeNull()
+    expect(getChromeLayout()).toEqual(DEFAULT_CHROME_LAYOUT)
   })
 })

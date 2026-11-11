@@ -24,6 +24,7 @@ import {
   SHELL_CENTER_LEAF,
   SHELL_MIN_WIDTHS,
   SHELL_SIDEBAR_LEAF,
+  clampShellRatiosToWidth,
   clampToRange,
   mainRatioBounds,
   resolveShellWidth,
@@ -47,9 +48,10 @@ import { isWorkspacePath } from '@/lib/routes'
  *
  * 三栏进 split tree（2026-11-09 外壳切片）：外壳根节点是
  * `split(sidebar | split(center | agent))`（见 `lib/chrome/shell-layout.ts`），
- * 三个栏位都是 leaf，位置由**比例**决定（flex-grow，`flex-basis: 0`），宽度只受
- * 最小可读宽度约束（侧栏 48 / 中央 360 / Agent 240），没有 260/480 这类硬上限。
- * 折叠就是比例 → 0：节点不销毁，展开回到上次比例。窗口变宽变窄时三栏按比例跟随。
+ * 三个栏位都是 leaf，位置由**比例**决定（flex-grow，`flex-basis: 0`），宽度受
+ * px 区间约束（侧栏 48–864 / 中央 ≥360 / Agent 240–960）。窗口变宽变窄时三栏按
+ * 比例跟随，越界时由 `clampShellRatiosToWidth` 写回（`useEffect` 里，不在渲染中）。
+ * 折叠就是比例 → 0：节点不销毁，展开回到上次比例。
  *
  * 唯一的布局例外：兼容工作台 `/study` 自带一行全宽顶栏（含进度与提交操作），
  * 那里没有位置放顶栏恢复图标，所以 Agent 开关留在右侧窄栏；它仍是同一个面板、
@@ -96,6 +98,21 @@ export function AppShell() {
   // Full-width pages own their spacing; /study must not cancel Shell padding with negative margins.
   const isFullWidthPage = isStudy || showsWorkspace || pathname.startsWith('/analysis') || pathname.startsWith('/weakness')
   const collapsed = layout.sidebarCollapsed
+
+  // 窗口变窄不会自动改写比例，中央就会被压到最小宽度以下才横向溢出（审计 I5 / H3-H4）。
+  // 每次外壳宽度变化都过一遍纯函数；**只有越界才写回**，所以宽窗口下的默认比例
+  // 不会产生 localStorage 写入（避免每帧写盘）。折叠不改写用户比例，夹取按展开后
+  // 的第二层宽度计算，展开时不会再溢出。
+  useEffect(() => {
+    const clamped = clampShellRatiosToWidth(
+      { sidebar: layout.sidebarRatio, main: layout.agentRatio },
+      shellWidth,
+      { sidebarCollapsed: collapsed, agentOpen: layout.agentOpen },
+    )
+    if (!clamped.changed) return
+    if (clamped.ratios.sidebar !== layout.sidebarRatio) setSidebarRatio(clamped.ratios.sidebar)
+    if (layout.agentOpen && clamped.ratios.main !== layout.agentRatio) setAgentRatio(clamped.ratios.main)
+  }, [collapsed, layout.agentOpen, layout.agentRatio, layout.sidebarRatio, shellWidth])
 
   const shares = shellLeafShares(
     { sidebar: layout.sidebarRatio, main: layout.agentRatio },
@@ -271,12 +288,20 @@ function useShellWidth(ref: RefObject<HTMLDivElement | null>): number {
 
   useEffect(() => {
     const element = ref.current
-    if (!element || typeof ResizeObserver === 'undefined') return
-    const measured = () => setWidth(resolveShellWidth(element.clientWidth, window.innerWidth))
+    const measured = () => setWidth(resolveShellWidth(element?.clientWidth ?? null, window.innerWidth))
     measured()
-    const observer = new ResizeObserver(measured)
-    observer.observe(element)
-    return () => observer.disconnect()
+
+    // 外壳宽度会跟着窗口变，ResizeObserver 覆盖它；`resize` 监听保留给测不到
+    // clientWidth 的环境（jsdom / 首帧），两者都只喂同一个 measured()。
+    const observer =
+      element && typeof ResizeObserver !== 'undefined' ? new ResizeObserver(measured) : null
+    if (element && observer) observer.observe(element)
+    window.addEventListener('resize', measured)
+
+    return () => {
+      observer?.disconnect()
+      window.removeEventListener('resize', measured)
+    }
   }, [ref])
 
   return width
