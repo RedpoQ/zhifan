@@ -161,10 +161,11 @@ const DEFAULT_WINDOW_HEIGHT: u32 = 800;
 const MIN_WINDOW_WIDTH: u32 = 320;
 const MIN_WINDOW_HEIGHT: u32 = 240;
 const MAX_WINDOW_DIMENSION: u32 = 100_000;
-// How much of the window has to be visible on one monitor before its saved
-// position is trusted. A window whose top-left is barely on screen would be
-// impossible to grab, so it is treated like an off-screen position.
-const MIN_VISIBLE_AREA: i64 = 120 * 80;
+// The title bar/top strip must be reachable. Requiring only the window body to
+// overlap a monitor lets the taskbar (or the screen edge) cover the only way
+// to drag the window back.
+const TITLEBAR_STRIP_HEIGHT: i64 = 32;
+const MIN_VISIBLE_TITLEBAR_WIDTH: i64 = 120;
 const WINDOW_STATE_WRITE_DEBOUNCE: Duration = Duration::from_millis(400);
 
 // Serializes the temp-file + rename sequence between the debounce thread and
@@ -228,6 +229,41 @@ struct MonitorBounds {
     y: i32,
     width: u32,
     height: u32,
+    work_area_x: i32,
+    work_area_y: i32,
+    work_area_width: u32,
+    work_area_height: u32,
+}
+
+/// A testable view of the window flags plus the two geometry calls. Keeping
+/// this separate from `tauri::Window` lets the capture/record orchestration be
+/// unit-tested without a real window.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct WindowSnapshot {
+    outer_position: Option<(i32, i32)>,
+    inner_size: Option<(u32, u32)>,
+    maximized: bool,
+    minimized: bool,
+}
+
+impl WindowSnapshot {
+    fn normal_state(&self) -> Option<WindowState> {
+        if self.maximized || self.minimized {
+            return None;
+        }
+        let (x, y) = self.outer_position?;
+        let (width, height) = self.inner_size?;
+        if !valid_window_dimensions(width, height) {
+            return None;
+        }
+        Some(WindowState {
+            x: Some(x),
+            y: Some(y),
+            width,
+            height,
+            maximized: false,
+        })
+    }
 }
 
 fn window_state_path() -> Option<PathBuf> {
@@ -260,30 +296,37 @@ fn valid_window_dimensions(width: u32, height: u32) -> bool {
         && (MIN_WINDOW_HEIGHT..=MAX_WINDOW_DIMENSION).contains(&height)
 }
 
-fn overlap_area(window: &WindowState, monitor: &MonitorBounds) -> i64 {
-    let Some(x) = window.x else { return 0 };
-    let Some(y) = window.y else { return 0 };
-    let left = i64::from(x).max(i64::from(monitor.x));
-    let top = i64::from(y).max(i64::from(monitor.y));
-    let right = (i64::from(x) + i64::from(window.width))
-        .min(i64::from(monitor.x) + i64::from(monitor.width));
-    let bottom = (i64::from(y) + i64::from(window.height))
-        .min(i64::from(monitor.y) + i64::from(monitor.height));
-    if right <= left || bottom <= top {
-        return 0;
+/// The window's top strip must sit inside a monitor work area, and at least
+/// 120px of it must be horizontally visible there. This deliberately allows a
+/// window whose body hangs below/above the screen as long as its top strip can
+/// be grabbed; the taskbar (work area) can never cover the title bar.
+fn titlebar_is_visible_on_monitor(state: &WindowState, monitor: &MonitorBounds) -> bool {
+    let (Some(x), Some(y)) = (state.x, state.y) else {
+        return false;
+    };
+    let strip_top = i64::from(y);
+    let strip_bottom = strip_top + TITLEBAR_STRIP_HEIGHT;
+    let work_top = i64::from(monitor.work_area_y);
+    let work_bottom = work_top + i64::from(monitor.work_area_height);
+    if strip_top < work_top || strip_bottom > work_bottom {
+        return false;
     }
-    (right - left) * (bottom - top)
+
+    let left = i64::from(x).max(i64::from(monitor.work_area_x));
+    let right = (i64::from(x) + i64::from(state.width))
+        .min(i64::from(monitor.work_area_x) + i64::from(monitor.work_area_width));
+    right - left >= MIN_VISIBLE_TITLEBAR_WIDTH
 }
 
 fn window_is_visible_on_any_monitor(state: &WindowState, monitors: &[MonitorBounds]) -> bool {
     monitors
         .iter()
-        .any(|monitor| overlap_area(state, monitor) >= MIN_VISIBLE_AREA)
+        .any(|monitor| titlebar_is_visible_on_monitor(state, monitor))
 }
 
 /// Decide what to apply at startup. Missing state, invalid dimensions, a
-/// half-written position or a rectangle that is not visible on any current
-/// monitor all fall back to the shipped 1200x800 default.
+/// half-written position or a title bar that is not reachable inside any
+/// current monitor work area all fall back to the shipped 1200x800 default.
 fn resolve_window_state(
     saved: Option<WindowState>,
     monitors: &[MonitorBounds],
@@ -329,7 +372,52 @@ fn load_window_state(path: &Path) -> Option<WindowState> {
     parse_window_state(&text)
 }
 
-fn write_window_state(path: &Path, state: &WindowState) -> std::io::Result<()> {
+fn monitor_bounds(window: &tauri::Window) -> Vec<MonitorBounds> {
+    match window.available_monitors() {
+        Ok(monitors) => monitors
+            .iter()
+            .map(|monitor| {
+                let position = monitor.position();
+                let size = monitor.size();
+                let work_area = monitor.work_area();
+                MonitorBounds {
+                    x: position.x,
+                    y: position.y,
+                    width: size.width,
+                    height: size.height,
+                    work_area_x: work_area.position.x,
+                    work_area_y: work_area.position.y,
+                    work_area_width: work_area.size.width,
+                    work_area_height: work_area.size.height,
+                }
+            })
+            .collect(),
+        Err(err) => {
+            slog(&format!("window-state: available_monitors failed: {}", err));
+            Vec::new()
+        }
+    }
+}
+
+fn window_state_temp_path(state_path: &Path) -> Option<PathBuf> {
+    let parent = state_path.parent()?;
+    Some(parent.join(format!(
+        ".{}.{}.tmp",
+        WINDOW_STATE_FILE,
+        std::process::id()
+    )))
+}
+
+/// Best-effort startup cleanup of a temp file left by this same process id
+/// (e.g. a crash mid-write). Failure is silent; it is never required for the
+/// state file itself to be usable.
+fn cleanup_stale_window_state_temp(state_path: &Path) {
+    if let Some(temp) = window_state_temp_path(state_path) {
+        let _ = std::fs::remove_file(temp);
+    }
+}
+
+fn write_window_state_file(path: &Path, state: &WindowState) -> std::io::Result<()> {
     let Some(parent) = path.parent() else {
         return Err(std::io::Error::new(
             std::io::ErrorKind::InvalidInput,
@@ -338,12 +426,14 @@ fn write_window_state(path: &Path, state: &WindowState) -> std::io::Result<()> {
     };
     let json = serde_json::to_string(state)
         .map_err(|err| std::io::Error::new(std::io::ErrorKind::InvalidData, err))?;
+    let Some(temp) = window_state_temp_path(path) else {
+        return Err(std::io::Error::new(
+            std::io::ErrorKind::InvalidInput,
+            "window state path has no parent",
+        ));
+    };
 
-    let _guard = WINDOW_STATE_WRITE_LOCK
-        .lock()
-        .unwrap_or_else(|poisoned| poisoned.into_inner());
     std::fs::create_dir_all(parent)?;
-    let temp = parent.join(format!(".{}.{}.tmp", WINDOW_STATE_FILE, std::process::id()));
     std::fs::write(&temp, json.as_bytes())?;
     if let Err(err) = std::fs::rename(&temp, path) {
         let _ = std::fs::remove_file(&temp);
@@ -352,22 +442,30 @@ fn write_window_state(path: &Path, state: &WindowState) -> std::io::Result<()> {
     Ok(())
 }
 
-fn monitor_bounds(window: &tauri::Window) -> Vec<MonitorBounds> {
-    match window.available_monitors() {
-        Ok(monitors) => monitors
-            .iter()
-            .map(|monitor| MonitorBounds {
-                x: monitor.position().x,
-                y: monitor.position().y,
-                width: monitor.size().width,
-                height: monitor.size().height,
-            })
-            .collect(),
-        Err(err) => {
-            slog(&format!("window-state: available_monitors failed: {}", err));
-            Vec::new()
-        }
+/// Close-time write: always lands, even though the tracker is already marked
+/// closed. Serialized with the debounce writer so this is the last write.
+fn write_window_state_now(path: &Path, state: &WindowState) -> std::io::Result<()> {
+    let _guard = WINDOW_STATE_WRITE_LOCK
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    write_window_state_file(path, state)
+}
+
+/// Debounced write: the closed check is performed while holding the same lock
+/// as the close-time write, so a debounce that wins the race before close still
+/// lands first and a late one is dropped.
+fn write_window_state_if_open(
+    tracker: &WindowStateTracker,
+    path: &Path,
+    state: &WindowState,
+) -> std::io::Result<()> {
+    let _guard = WINDOW_STATE_WRITE_LOCK
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    if tracker.is_closed() {
+        return Ok(());
     }
+    write_window_state_file(path, state)
 }
 
 struct WindowStateTrackerInner {
@@ -409,15 +507,19 @@ impl WindowStateTracker {
         inner.last_normal = state;
     }
 
-    fn last_normal(&self) -> Option<WindowState> {
+    fn is_closed(&self) -> bool {
         self.inner
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner())
-            .last_normal
+            .closed
     }
 }
 
-fn record_window_geometry(tracker: &SharedWindowStateTracker, state: WindowState) {
+fn record_window_geometry_inner(
+    tracker: &SharedWindowStateTracker,
+    state: WindowState,
+    schedule_writer: bool,
+) {
     if state.maximized || !valid_window_dimensions(state.width, state.height) {
         return;
     }
@@ -435,7 +537,7 @@ fn record_window_geometry(tracker: &SharedWindowStateTracker, state: WindowState
     }
     inner.revision = inner.revision.wrapping_add(1);
     inner.pending = Some(state);
-    if inner.writing {
+    if inner.writing || !schedule_writer {
         return;
     }
     inner.writing = true;
@@ -446,110 +548,152 @@ fn record_window_geometry(tracker: &SharedWindowStateTracker, state: WindowState
     std::thread::spawn(move || debounce_write_window_state(tracker, revision));
 }
 
-fn debounce_write_window_state(tracker: SharedWindowStateTracker, mut revision: u64) {
-    loop {
-        std::thread::sleep(WINDOW_STATE_WRITE_DEBOUNCE);
+fn record_window_snapshot(
+    tracker: &SharedWindowStateTracker,
+    snapshot: WindowSnapshot,
+    schedule_writer: bool,
+) {
+    // Minimized windows report bare (often off-screen / zero) geometry after
+    // tao clears MAXIMIZED; recording it would overwrite the last normal state.
+    if snapshot.minimized || snapshot.maximized {
+        return;
+    }
+    let Some(state) = snapshot.normal_state() else {
+        return;
+    };
+    record_window_geometry_inner(tracker, state, schedule_writer);
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum DebounceStep {
+    /// The tracker is closed or has no work left; the writer thread can exit.
+    Stop,
+    /// A newer revision arrived while waiting; restart the debounce window.
+    Wait,
+    /// One state was written, but more arrived during the write.
+    Wrote,
+}
+
+/// One debounce cycle. State is snapshotted under the inner lock, then the
+/// write callback runs with no inner lock held. `writing` stays true across the
+/// callback so concurrent record events only update `pending` and never spawn a
+/// second writer.
+fn debounce_step<F>(
+    tracker: &WindowStateTracker,
+    seen_revision: &mut u64,
+    writer: &mut F,
+) -> DebounceStep
+where
+    F: FnMut(&Path, &WindowState) -> std::io::Result<()>,
+{
+    let work = {
         let mut inner = tracker
             .inner
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner());
         if inner.closed {
             inner.writing = false;
-            return;
+            return DebounceStep::Stop;
         }
-        if inner.revision != revision {
-            // Newer geometry arrived during the wait; restart the debounce
-            // window instead of writing an obsolete position.
-            revision = inner.revision;
-            drop(inner);
-            continue;
-        }
-
-        if let Some(state) = inner.pending.take() {
-            // Keep `writing` true and the tracker lock held until the write
-            // finishes: close-time persistence then always runs last, and a
-            // resize during the write cannot race a second writer in.
-            if let Some(path) = tracker.path.as_deref() {
-                if let Err(err) = write_window_state(path, &state) {
-                    slog(&format!("window-state: debounced write failed: {}", err));
+        if inner.revision != *seen_revision {
+            *seen_revision = inner.revision;
+            None
+        } else {
+            match inner.pending.take() {
+                Some(state) => Some(state),
+                None => {
+                    inner.writing = false;
+                    return DebounceStep::Stop;
                 }
             }
         }
-
-        if inner.closed || inner.pending.is_none() {
-            inner.writing = false;
-            return;
-        }
-        revision = inner.revision;
-        drop(inner);
-    }
-}
-
-fn record_window_event_geometry(tracker: &SharedWindowStateTracker, window: &tauri::Window) {
-    // A maximized window reports the screen size; keep the last normal
-    // (restored) geometry so unmaximizing after a restart still works.
-    if window.is_maximized().unwrap_or(false) {
-        return;
-    }
-    let position = match window.outer_position() {
-        Ok(position) => position,
-        Err(_) => return,
     };
-    let size = match window.inner_size() {
-        Ok(size) => size,
-        Err(_) => return,
-    };
-    record_window_geometry(
-        tracker,
-        WindowState {
-            x: Some(position.x),
-            y: Some(position.y),
-            width: size.width,
-            height: size.height,
-            maximized: false,
-        },
-    );
-}
 
-fn capture_window_state(window: &tauri::Window, tracker: &WindowStateTracker) -> Option<WindowState> {
-    let maximized = window.is_maximized().unwrap_or(false);
-    if !maximized {
-        if let (Ok(position), Ok(size)) = (window.outer_position(), window.inner_size()) {
-            if valid_window_dimensions(size.width, size.height) {
-                return Some(WindowState {
-                    x: Some(position.x),
-                    y: Some(position.y),
-                    width: size.width,
-                    height: size.height,
-                    maximized: false,
-                });
-            }
+    let Some(state) = work else {
+        return DebounceStep::Wait;
+    };
+    if let Some(path) = tracker.path.as_deref() {
+        if let Err(err) = writer(path, &state) {
+            slog(&format!("window-state: debounced write failed: {}", err));
         }
     }
 
-    if let Some(last_normal) = tracker.last_normal() {
+    let mut inner = tracker
+        .inner
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    if inner.closed || inner.pending.is_none() {
+        inner.writing = false;
+        DebounceStep::Stop
+    } else {
+        *seen_revision = inner.revision;
+        DebounceStep::Wrote
+    }
+}
+
+fn debounce_write_window_state(tracker: SharedWindowStateTracker, mut revision: u64) {
+    let writer_tracker = Arc::clone(&tracker);
+    loop {
+        std::thread::sleep(WINDOW_STATE_WRITE_DEBOUNCE);
+        let mut writer = |path: &Path, state: &WindowState| {
+            write_window_state_if_open(&writer_tracker, path, state)
+        };
+        match debounce_step(&tracker, &mut revision, &mut writer) {
+            DebounceStep::Stop => return,
+            DebounceStep::Wait | DebounceStep::Wrote => continue,
+        }
+    }
+}
+
+fn window_snapshot(window: &tauri::Window) -> WindowSnapshot {
+    WindowSnapshot {
+        outer_position: window.outer_position().ok().map(|position| (position.x, position.y)),
+        inner_size: window.inner_size().ok().map(|size| (size.width, size.height)),
+        maximized: window.is_maximized().unwrap_or(false),
+        minimized: window.is_minimized().unwrap_or(false),
+    }
+}
+
+fn record_window_event_geometry(
+    tracker: &SharedWindowStateTracker,
+    window: &tauri::Window,
+) {
+    record_window_snapshot(tracker, window_snapshot(window), true);
+}
+
+fn capture_window_state_from_snapshot(
+    snapshot: WindowSnapshot,
+    last_normal: Option<WindowState>,
+) -> Option<WindowState> {
+    if let Some(state) = snapshot.normal_state() {
+        return Some(state);
+    }
+
+    // Maximized: keep the last normal geometry and restore the flag.
+    // Minimized: tao has already cleared MAXIMIZED and reports unreliable
+    // geometry, so the last normal geometry is the only trustworthy state.
+    if let Some(last_normal) = last_normal {
         return Some(WindowState {
-            maximized,
+            maximized: snapshot.maximized,
             ..last_normal
         });
     }
-    if maximized {
+    if snapshot.maximized {
         return Some(WindowState::default_geometry(true));
     }
     None
 }
 
-fn persist_window_state_on_close(tracker: &WindowStateTracker, window: &tauri::Window) {
-    // Capture before taking the tracker lock: capture reads the last normal
-    // geometry through the same mutex.
-    let captured = capture_window_state(window, tracker);
+/// Capture and write in one close-time transaction: the snapshot is taken
+/// under the inner lock, the file write happens after releasing it.
+fn persist_window_state_snapshot(tracker: &WindowStateTracker, snapshot: WindowSnapshot) {
     let state = {
         let mut inner = tracker
             .inner
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner());
         inner.closed = true;
-        captured
+        capture_window_state_from_snapshot(snapshot, inner.last_normal)
             .or_else(|| inner.pending.take())
             .or(inner.last_normal)
     };
@@ -557,9 +701,13 @@ fn persist_window_state_on_close(tracker: &WindowStateTracker, window: &tauri::W
     let (Some(path), Some(state)) = (tracker.path.as_deref(), state) else {
         return;
     };
-    if let Err(err) = write_window_state(path, &state) {
+    if let Err(err) = write_window_state_now(path, &state) {
         slog(&format!("window-state: close-time write failed: {}", err));
     }
+}
+
+fn persist_window_state_on_close(tracker: &WindowStateTracker, window: &tauri::Window) {
+    persist_window_state_snapshot(tracker, window_snapshot(window));
 }
 
 fn restore_window_geometry(window: &tauri::Window, tracker: &WindowStateTracker) {
@@ -1948,7 +2096,11 @@ pub fn run() {
 
     slog("init: building tauri app");
     let state_for_events = backend_state.clone();
-    let window_tracker = Arc::new(WindowStateTracker::new(window_state_path()));
+    let window_state_path = window_state_path();
+    if let Some(path) = window_state_path.as_deref() {
+        cleanup_stale_window_state_temp(path);
+    }
+    let window_tracker = Arc::new(WindowStateTracker::new(window_state_path));
     let tracker_for_setup = Arc::clone(&window_tracker);
     let tracker_for_events = Arc::clone(&window_tracker);
 
