@@ -265,7 +265,11 @@ export function GoalsPage() {
 
   async function run(action: () => Promise<void>) {
     setBusy(true)
+    // 一次新的写入开始 = 上一条结果不再代表「最新」：错误与生命周期公告都清掉。
+    // 不能只清错误：先成功后失败时，旧的成功公告会挂在新的错误旁边，读者会把它
+    // 当成这次失败的结果（审查第 2 轮 I3，已用渲染测试证伪）。
     setError('')
+    setLifecycleNotice('')
     try {
       await action()
     } catch (reason) {
@@ -444,7 +448,6 @@ export function GoalsPage() {
 
   async function changeLifecycle(status: LifecycleStatus) {
     if (!selectedId) return
-    setLifecycleNotice('')
     await run(async () => {
       const written = await changeGoalLifecycle(selectedId, { status })
       await loadGoals()

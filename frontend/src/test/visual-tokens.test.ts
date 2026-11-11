@@ -38,14 +38,16 @@ function relative(file: string): string {
 
 /**
  * 注释里的类名不是样式，是说明文字（`surface.ts` 的文档就引用了旧的
- * `bg-white shadow-card` 组合来解释为什么改成 token）。抹掉注释内容但保留换行，
- * 这样报告里的行号仍然对得上原文件。
+ * `bg-white shadow-card` 组合来解释为什么改成 token）。抹掉注释内容但**保留行数**：
+ * 整行注释被替换成空行，而不是从数组里 filter 掉——否则后面的行号会整体上移，
+ * 报错指向的行就不是原文件的行（审查 Q4：`NoteView` 报 226 实 235、`WeaknessPage`
+ * 报 122 实 125）。块注释本来就只保留换行，同样不会缩短行数。
  */
 function stripComments(text: string): string {
   return text
     .replace(/\/\*[\s\S]*?\*\//g, (block) => block.replace(/[^\n]/g, ''))
     .split('\n')
-    .filter((line) => !/^\s*(\/\/|\*)/.test(line))
+    .map((line) => (/^\s*(\/\/|\*)/.test(line) ? '' : line))
     .join('\n')
 }
 
@@ -89,61 +91,74 @@ for (const violation of violations) {
 }
 
 /**
- * 允许清单：本批所有权之外的文件仍然用原始调色板。**只许收缩**——
- * 修完一个文件就删掉它那一行，否则「清单里登记了但已经没有违规」会在下面变红；
- * 想往清单里加文件，必须先在评审里说明理由（不是本批的范围扩张）。
+ * 允许清单：本批所有权之外的文件仍然用原始调色板。**逐文件登记精确的违规计数**，
+ * 不是只登记“这个文件还在清单里”。四条规则：
+ *
+ * - 在已登记文件里**新增**一处违规 → 实际计数 > 登记值 → 红（审查 Q1 的漏洞）；
+ * - **修掉**一处却没把登记值下调 → 实际计数 < 登记值 → 红（棘轮只降不升）；
+ * - 没登记的文件出现违规 → “no unlisted file bypasses” 红；
+ * - 删掉某个登记条目但文件仍违规 → 该文件的违规变成“未登记” → 红。
+ *
+ * 登记值总和 `ALLOWED_TOTAL` 由逐文件计数**求和得出**，不是另写一个总数上限：
+ * 只靠总数的话「删 A 加 B、净额不变」能蒙过去（审查 Q2），而逐文件精确匹配 +
+ * 总和相等两条一起成立时，任何挪用都要同时改两处可见的登记。
+ *
+ * 想往清单里加文件/上调计数，必须先在评审里说明理由（不是本批的范围扩张）。
  */
 const OUT_OF_SCOPE_WORKSPACE =
   '本批所有权之外（工作区 / 阅读 / 笔记 / 复习 / 来源业务组件），批次 5 不接管它们的样式'
 const OUT_OF_SCOPE_LEGACY = '兼容页与旧复习队列页面，视觉统一留给后续批次'
 
-const ALLOWED_GROUPS: Array<{ reason: string; files: string[] }> = [
+/** `files` 的值是**该文件当前的原始调色板违规处数**（精确值，不是上限）。 */
+const ALLOWED_GROUPS: Array<{ reason: string; files: Record<string, number> }> = [
   {
     reason: '复习状态色映射的唯一所有者；改它等于改业务语义，本批只做视觉 token',
-    files: ['lib/review-task-status.ts'],
+    files: { 'lib/review-task-status.ts': 12 },
   },
   {
     reason: OUT_OF_SCOPE_LEGACY,
-    files: [
-      'pages/AnalysisPage.tsx',
-      'pages/StudyWorkbenchPage.tsx',
-      'pages/WeaknessPage.tsx',
-    ],
+    files: {
+      'pages/AnalysisPage.tsx': 9,
+      'pages/StudyWorkbenchPage.tsx': 44,
+      'pages/WeaknessPage.tsx': 37,
+    },
   },
   {
     reason: OUT_OF_SCOPE_WORKSPACE,
-    files: [
-      'components/notes/NoteLinks.tsx',
-      'components/notes/NoteOrganizer.tsx',
-      'components/notes/NoteSearch.tsx',
-      'components/notes/NoteView.tsx',
-      'components/quiz/OptionCard.tsx',
-      'components/quiz/QuizCard.tsx',
-      'components/reading/ReadingBlocks.tsx',
-      'components/reading/ReadingNav.tsx',
-      'components/reading/ReadingSourcePanel.tsx',
-      'components/reading/ReadingUnlocatableAlert.tsx',
-      'components/review/ReviewAnswerArea.tsx',
-      'components/review/ReviewWorkspace.tsx',
-      'components/source/SourceCard.tsx',
-      'components/workspace-host/ContextComposer.tsx',
-      'components/workspace-host/ContextTargetPicker.tsx',
-      'components/workspace-host/PaneView.tsx',
-      'components/workspace-host/openui/renderers.tsx',
-      'components/workspace/DocumentStatusCard.tsx',
-      'components/workspace/QuestionAnswerCard.tsx',
-      'components/workspace/QuestionInput.tsx',
-    ],
+    files: {
+      'components/notes/NoteLinks.tsx': 4,
+      'components/notes/NoteOrganizer.tsx': 2,
+      'components/notes/NoteSearch.tsx': 1,
+      'components/notes/NoteView.tsx': 6,
+      'components/quiz/OptionCard.tsx': 3,
+      'components/quiz/QuizCard.tsx': 1,
+      'components/reading/ReadingBlocks.tsx': 1,
+      'components/reading/ReadingNav.tsx': 7,
+      'components/reading/ReadingSourcePanel.tsx': 3,
+      'components/reading/ReadingUnlocatableAlert.tsx': 1,
+      'components/review/ReviewAnswerArea.tsx': 3,
+      'components/review/ReviewWorkspace.tsx': 1,
+      'components/source/SourceCard.tsx': 1,
+      'components/workspace-host/ContextComposer.tsx': 1,
+      'components/workspace-host/ContextTargetPicker.tsx': 1,
+      'components/workspace-host/PaneView.tsx': 2,
+      'components/workspace-host/openui/renderers.tsx': 3,
+      'components/workspace/DocumentStatusCard.tsx': 2,
+      'components/workspace/QuestionAnswerCard.tsx': 2,
+      'components/workspace/QuestionInput.tsx': 1,
+    },
   },
 ]
 
-const ALLOWED = new Map<string, string>()
+const ALLOWED = new Map<string, { reason: string; count: number }>()
 for (const group of ALLOWED_GROUPS) {
-  for (const file of group.files) ALLOWED.set(file, group.reason)
+  for (const [file, count] of Object.entries(group.files)) {
+    ALLOWED.set(file, { reason: group.reason, count })
+  }
 }
 
-/** 只许收缩：新增条目属于范围扩张，需要评审。当前 24 条。 */
-const MAX_ALLOWED = 24
+/** 登记的违规总数 = 逐文件计数之和（不另立上限常量）。 */
+const ALLOWED_TOTAL = [...ALLOWED.values()].reduce((total, entry) => total + entry.count, 0)
 
 /**
  * 本批真正接管视觉的界面文件：这批文件里原始调色板必须为 0，不看允许清单。
@@ -278,19 +293,44 @@ describe('visual tokens', () => {
     expect(format(owned)).toEqual([])
   })
 
-  it('the allowlist only shrinks and never hides a clean file', () => {
-    const allowedFiles = [...ALLOWED.keys()]
-    expect(allowedFiles.length).toBeLessThanOrEqual(MAX_ALLOWED)
-    for (const file of allowedFiles) {
-      // 文件还在、理由不空、而且真的还有违规；否则这一行该删掉。
+  it('registers an exact palette-violation count per allowed file (ratchet, not a name list)', () => {
+    for (const [file, entry] of ALLOWED) {
+      const actual = violationsByFile.get(file)?.length ?? 0
+      // 实际 > 登记：文件里新增了原始调色板；
+      // 实际 < 登记：修掉了违规但没把登记值下调（棘轮只降不升）。
+      expect(
+        actual,
+        `${file} 登记 ${entry.count} 处，实际 ${actual} 处。` +
+          `新增或修复后都要把登记计数改成实际值（只许下调，上调需评审）：` +
+          `${format(violationsByFile.get(file) ?? []).join(' | ') || '（已无违规，请删掉这条并调低总数）'}`,
+      ).toBe(entry.count)
+      // 登记 0 处没有意义：那意味着这条豁免该删掉。
+      expect(entry.count, `${file} 登记了 0 处，应直接从允许清单删掉`).toBeGreaterThan(0)
+      // 文件还在、理由不空。
       expect(() => read(file)).not.toThrow()
-      expect(ALLOWED.get(file)?.length ?? 0).toBeGreaterThan(10)
-      expect(violationsByFile.has(file), `${file} 已经没有原始调色板，请从允许清单删掉`).toBe(true)
+      expect(entry.reason.length, `${file} 的豁免理由太短`).toBeGreaterThan(10)
     }
   })
 
-  it('no unlisted file bypasses the palette tokens', () => {
+  it('only allows the violations it registered, in total as well', () => {
+    // 总数由逐文件登记求和得出：删 A 加 B、净额不变也会在这里现形（逐文件那条先红）。
+    expect(violations.length).toBe(ALLOWED_TOTAL)
     const unlisted = violations.filter((item) => !ALLOWED.has(item.file))
     expect(format(unlisted)).toEqual([])
+  })
+
+  it('reports line numbers that exist in the original file', () => {
+    // 审查 Q4：`stripComments` 原来把注释行 filter 掉，行号整体上移（报 226 实 235）。
+    // 现在整行注释被换成空行，行数不变；这条断言把「行号可用」变成可回归的。
+    expect(stripComments('a\n// b\n * c\nd').split('\n')).toHaveLength(4)
+    for (const violation of violations) {
+      const rawLines = readFileSync(path.join(SRC_ROOT, violation.file), 'utf-8').split('\n')
+      const raw = rawLines[violation.line - 1]
+      expect(raw, `${violation.file}:${violation.line} 超出文件行数`).toBeDefined()
+      expect(
+        stripCustomPropertyCalls(raw),
+        `${violation.file}:${violation.line} 指向的行没有 ${violation.utility}`,
+      ).toContain(violation.utility)
+    }
   })
 })

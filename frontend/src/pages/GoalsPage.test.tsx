@@ -761,3 +761,34 @@ describe('GoalsPage information architecture', () => {
     )
   })
 })
+
+// ---------------------------------------------------------------------------
+// I3（审查第 2 轮提示）：目标列表页的生命周期写入公告与错误能否同屏。
+// 构造「先成功、后失败」的真实顺序：如果旧公告还挂着，读者会把上一次的成功
+// 当成本次失败的结果 —— 那就必须改成「只留最新的结果」。
+// ---------------------------------------------------------------------------
+describe('GoalsPage lifecycle feedback ordering', () => {
+  it('never shows a stale lifecycle success banner next to a newer write failure', async () => {
+    const user = userEvent.setup()
+    listGoals.mockResolvedValue({ goals: [summary()], total: 1 })
+    changeGoalLifecycle
+      .mockResolvedValueOnce({
+        status: 'applied',
+        goal: detail({ lifecycleStatus: 'completed' }),
+      })
+      .mockRejectedValueOnce(new Error('目标写入失败'))
+
+    renderGoals()
+
+    // 第一次生命周期写入成功：公告出现。
+    await user.click(await screen.findByRole('button', { name: '标记完成' }))
+    expect(await screen.findByTestId('goal-lifecycle-notice')).toHaveTextContent(
+      '目标状态已更新为「目标已完成」',
+    )
+
+    // 同一目标的下一次写入失败：屏幕上只能留最新的结果（错误）。
+    await user.click(screen.getByRole('button', { name: '暂停' }))
+    expect(await screen.findByText('目标写入失败')).toBeInTheDocument()
+    expect(screen.queryByTestId('goal-lifecycle-notice')).not.toBeInTheDocument()
+  })
+})
