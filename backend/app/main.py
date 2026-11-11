@@ -13,6 +13,7 @@ from app.services import desktop_config_service
 from app.storage.history import SupersededScopeError
 from app.storage.database import (
     get_default_database_path,
+    guard_missing_database_startup,
     infer_data_dir_from_db_path,
     init_database,
 )
@@ -58,11 +59,18 @@ async def superseded_scope_handler(request, exc: SupersededScopeError):
 app.include_router(api_router)
 
 
+def _initialize_startup_database(db_path: Path) -> Path:
+    """Keep desktop first-create from masking data in another known location."""
+    if os.environ.get("ZHIFAN_DESKTOP_MODE") == "1":
+        guard_missing_database_startup(db_path)
+    return init_database(db_path)
+
+
 def init_app_state() -> None:
     # ASGITransport does not run lifespan/startup hooks, so the IPC worker
     # calls this directly. HTTP and IPC must observe the same initialized state.
     db_path = get_default_database_path()
-    init_database(db_path)
+    _initialize_startup_database(db_path)
     # Facts written before ReviewTasks were created on the write path still own
     # an executable task. Repair is idempotent; failures must fail startup.
     from app.services.review_task_service import reconcile_all_review_tasks

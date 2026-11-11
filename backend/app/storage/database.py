@@ -1,12 +1,16 @@
 from __future__ import annotations
 
 import json
+import os
 import sqlite3
+import stat
 import uuid
 from collections.abc import Iterator
 from contextlib import contextmanager
 from datetime import UTC, datetime
 from pathlib import Path
+from queue import Empty, Queue
+from threading import Thread
 
 from . import migrations
 
@@ -37,6 +41,235 @@ def infer_data_dir_from_db_path(db_path: Path) -> Path:
     if db_path.parent.name == "index":
         return db_path.parent.parent
     return db_path.parent
+
+
+EMPTY_DATABASE_OVERRIDE_ENV = "ZHIFAN_ALLOW_EMPTY_DATA"
+EMPTY_DATABASE_SCAN_TIMEOUT_SECONDS = 1.5
+MAX_PACKAGE_PARENT_ENTRIES = 256
+MAX_SIBLING_PACKAGE_DIRS = 32
+MAX_DOCUMENT_ENTRIES = 32
+
+
+class EmptyDatabaseStartupError(RuntimeError):
+    """Startup refused to hide possible existing learning data behind a new DB."""
+
+
+def _normalized_absolute_path(path: Path) -> str:
+    return os.path.normcase(os.path.abspath(os.fspath(path)))
+
+
+def _known_data_root_candidates(current_data_root: Path) -> list[Path]:
+    """Return only bounded, discoverable legacy locations; never walk a drive.
+
+    Portable artifacts are named ``zhifan-*`` by
+    ``scripts/package_windows_portable.ps1``. An older extracted package can
+    therefore be found among the current package's immediate siblings. The two
+    APPDATA shapes are compatibility probes only; current code stores config in
+    ``~/.zhifan`` and does not use APPDATA as its learning-data root.
+    """
+    roots = [current_data_root]
+    appdata = os.environ.get("APPDATA")
+    if appdata:
+        appdata_zhifan = Path(appdata) / "zhifan"
+        roots.extend((appdata_zhifan, appdata_zhifan / "data"))
+
+    current_package = current_data_root.parent
+    package_parent = current_package.parent
+    current_package_key = _normalized_absolute_path(current_package)
+    try:
+        with os.scandir(package_parent) as entries:
+            inspected = 0
+            sibling_packages = 0
+            for entry in entries:
+                inspected += 1
+                if inspected > MAX_PACKAGE_PARENT_ENTRIES:
+                    raise EmptyDatabaseStartupError(
+                        f"cannot safely inspect package directory {package_parent}: "
+                        f"more than {MAX_PACKAGE_PARENT_ENTRIES} entries"
+                    )
+                if not entry.name.casefold().startswith("zhifan-"):
+                    continue
+                try:
+                    is_package_dir = entry.is_dir(follow_symlinks=False)
+                except OSError as exc:
+                    raise EmptyDatabaseStartupError(
+                        f"cannot inspect possible older package {entry.path}: {exc}"
+                    ) from exc
+                if not is_package_dir:
+                    continue
+                package_dir = Path(entry.path)
+                if _normalized_absolute_path(package_dir) == current_package_key:
+                    continue
+                sibling_packages += 1
+                if sibling_packages > MAX_SIBLING_PACKAGE_DIRS:
+                    raise EmptyDatabaseStartupError(
+                        f"cannot safely inspect package directory {package_parent}: "
+                        f"more than {MAX_SIBLING_PACKAGE_DIRS} older Zhifan package candidates"
+                    )
+                roots.append(package_dir / "data")
+    except FileNotFoundError:
+        # A not-yet-created parent cannot contain a sibling installation.
+        pass
+    except OSError as exc:
+        raise EmptyDatabaseStartupError(
+            f"cannot inspect possible older package directory {package_parent}: {exc}"
+        ) from exc
+
+    unique: list[Path] = []
+    seen: set[str] = set()
+    for root in roots:
+        key = _normalized_absolute_path(root)
+        if key not in seen:
+            seen.add(key)
+            unique.append(root)
+    return unique
+
+
+def _data_marker(data_root: Path) -> Path | None:
+    """Detect a database or a non-placeholder entry without recursive traversal."""
+    database_marker = data_root / "index" / "zhifan.sqlite3"
+    try:
+        os.lstat(database_marker)
+        return database_marker
+    except FileNotFoundError:
+        pass
+    except OSError as exc:
+        raise EmptyDatabaseStartupError(
+            f"cannot inspect possible database path {database_marker}: {exc}"
+        ) from exc
+
+    documents_dir = data_root / "documents"
+    try:
+        document_stat = os.lstat(documents_dir)
+    except FileNotFoundError:
+        return None
+    except OSError as exc:
+        raise EmptyDatabaseStartupError(
+            f"cannot inspect possible documents path {documents_dir}: {exc}"
+        ) from exc
+
+    # Do not follow a documents symlink: its target may be outside the bounded
+    # roots, so treat it as suspicious and require the user to decide explicitly.
+    is_windows_reparse_point = bool(
+        getattr(document_stat, "st_file_attributes", 0)
+        & getattr(stat, "FILE_ATTRIBUTE_REPARSE_POINT", 0)
+    )
+    if stat.S_ISLNK(document_stat.st_mode) or is_windows_reparse_point:
+        return documents_dir
+    if not stat.S_ISDIR(document_stat.st_mode):
+        return None
+
+    try:
+        with os.scandir(documents_dir) as entries:
+            inspected = 0
+            for entry in entries:
+                inspected += 1
+                if inspected > MAX_DOCUMENT_ENTRIES:
+                    raise EmptyDatabaseStartupError(
+                        f"cannot safely inspect documents directory {documents_dir}: "
+                        f"more than {MAX_DOCUMENT_ENTRIES} entries"
+                    )
+                if entry.name != ".gitkeep":
+                    return Path(entry.path)
+    except FileNotFoundError:
+        return None
+    except OSError as exc:
+        raise EmptyDatabaseStartupError(
+            f"cannot inspect possible document data in {documents_dir}: {exc}"
+        ) from exc
+    return None
+
+
+def _scan_legacy_data_roots(current_data_root: Path) -> list[tuple[Path, Path]]:
+    suspects: list[tuple[Path, Path]] = []
+    for data_root in _known_data_root_candidates(current_data_root):
+        marker = _data_marker(data_root)
+        if marker is not None:
+            suspects.append((data_root, marker))
+    return suspects
+
+
+def _scan_legacy_data_roots_with_timeout(
+    current_data_root: Path,
+) -> list[tuple[Path, Path]]:
+    result: Queue[tuple[bool, object]] = Queue(maxsize=1)
+
+    def scan() -> None:
+        try:
+            result.put((True, _scan_legacy_data_roots(current_data_root)))
+        except Exception as exc:  # noqa: BLE001 - pass bounded-scan failures to startup
+            result.put((False, exc))
+
+    worker = Thread(target=scan, name="zhifan-empty-database-scan", daemon=True)
+    worker.start()
+    worker.join(EMPTY_DATABASE_SCAN_TIMEOUT_SECONDS)
+    if worker.is_alive():
+        raise EmptyDatabaseStartupError(
+            "the bounded older-data scan exceeded "
+            f"{EMPTY_DATABASE_SCAN_TIMEOUT_SECONDS:g} seconds"
+        )
+
+    try:
+        succeeded, payload = result.get_nowait()
+    except Empty as exc:  # pragma: no cover - defensive against an unexpected worker exit
+        raise EmptyDatabaseStartupError("the bounded older-data scan returned no result") from exc
+    if not succeeded:
+        if isinstance(payload, EmptyDatabaseStartupError):
+            raise payload
+        raise EmptyDatabaseStartupError(f"the bounded older-data scan failed: {payload}")
+    return payload  # type: ignore[return-value]
+
+
+def _empty_database_override_help(current_data_root: Path) -> str:
+    package_dir = str(current_data_root.parent).replace("'", "''")
+    return (
+        f"If you intentionally want a fresh empty workspace, set {EMPTY_DATABASE_OVERRIDE_ENV}=1 "
+        "for this launch only. In PowerShell, run from the package directory: "
+        f"Set-Location -LiteralPath '{package_dir}'; "
+        f"$env:{EMPTY_DATABASE_OVERRIDE_ENV}='1'; .\\zhifan-desktop.exe; "
+        f"Remove-Item Env:{EMPTY_DATABASE_OVERRIDE_ENV} before the next launch."
+    )
+
+
+def guard_missing_database_startup(db_path: Path | None = None) -> None:
+    """Refuse a desktop first-create if known locations contain prior user data.
+
+    This is a guard only: it never copies data, changes the root, or alters the
+    existing schema migration path. Call it before ``init_database``.
+    """
+    target_path = Path(db_path) if db_path is not None else get_default_database_path()
+    if target_path.exists() or os.environ.get(EMPTY_DATABASE_OVERRIDE_ENV) == "1":
+        return
+
+    current_data_root = infer_data_dir_from_db_path(target_path)
+    try:
+        suspects = _scan_legacy_data_roots_with_timeout(current_data_root)
+    except EmptyDatabaseStartupError as exc:
+        raise EmptyDatabaseStartupError(
+            "Refusing to create a new empty Zhifan database because the current database is "
+            f"missing at {target_path}, and the bounded older-data scan could not complete: "
+            f"{exc}. No database was created. To preserve data, close Zhifan and inspect "
+            f"the current data folder {current_data_root} and the sibling package folders. "
+            "Copy the entire old data folder (including index and documents) into the current "
+            "data folder, then restart. This guard does not migrate data. "
+            f"{_empty_database_override_help(current_data_root)}"
+        ) from exc
+
+    if not suspects:
+        return
+
+    locations = "\n".join(
+        f"- possible old data root: {data_root} (evidence: {marker})"
+        for data_root, marker in suspects
+    )
+    raise EmptyDatabaseStartupError(
+        "Refusing to create a new empty Zhifan database because the current database is missing "
+        f"at {target_path}, but possible existing learning data was found:\n{locations}\n"
+        "To preserve it, close Zhifan, make a backup, and copy the entire data root from one "
+        f"of those paths into the current data folder {current_data_root}, preserving both "
+        "index and documents; do not copy only the SQLite file. Restart Zhifan afterwards. "
+        f"No automatic migration is performed. {_empty_database_override_help(current_data_root)}"
+    )
 
 
 def _get_schema_path() -> Path:
