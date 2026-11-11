@@ -25,7 +25,22 @@
  * 窗口变窄时先压缩侧栏/Agent，中央始终保留 360px。
  */
 
+import {
+  SEPARATOR_REFERENCE_EXTENT,
+  clampToRange,
+  ratioDelta,
+  type DragGeometry,
+} from '@/lib/chrome/separator-geometry'
 import type { LayoutNode } from '@/lib/workspace/layout'
+
+/**
+ * 拖动换算（`clampToRange` / `ratioDelta` / `DragGeometry`）现在归
+ * `lib/chrome/separator-geometry.ts`：那条换算同样服务内容分屏（`SplitContainer`），
+ * 不该只住在外壳模块里。这里保留同名导出，既有导入路径（`AppShell`、
+ * `shell-layout.test.ts`）不用跟着改。
+ */
+export { clampToRange, ratioDelta }
+export type { DragGeometry }
 
 /** 外壳三个 leaf 的 id：同时是 split tree 里的节点标识与渲染分派键。 */
 export const SHELL_SIDEBAR_LEAF = 'shell.sidebar'
@@ -46,9 +61,10 @@ export const SHELL_RESIZER_WIDTH = 7
 
 /**
  * 测不到真实宽度时的兜底（jsdom、首帧、隐私模式下 `clientWidth === 0`）。
- * 旧 px 设置换算成比例时也用这个参考宽度。
+ * 旧 px 设置换算成比例时也用这个参考宽度；数值本身与分隔线的兜底跨度共用一份
+ * （{@link SEPARATOR_REFERENCE_EXTENT}），不再各写一个 1440。
  */
-export const SHELL_REFERENCE_WIDTH = 1440
+export const SHELL_REFERENCE_WIDTH = SEPARATOR_REFERENCE_EXTENT
 
 /**
  * 比例的硬边界：拖动与持久化**共用**这一份，所以存下来的一定拖得出来，不会刷新后被改写。
@@ -91,11 +107,6 @@ export type ShellRatios = {
 export type ShellVisibility = {
   sidebarCollapsed: boolean
   agentOpen: boolean
-}
-
-export function clampToRange(value: number, min: number, max: number): number {
-  if (!Number.isFinite(value)) return min
-  return Math.min(Math.max(value, min), max)
 }
 
 export function clampSidebarRatio(ratio: number): number {
@@ -289,25 +300,6 @@ export function clampShellRatiosToWidth(
     ratios: { sidebar, main },
     changed: sidebar !== ratios.sidebar || main !== ratios.main,
   }
-}
-
-/**
- * 指针位移（px）换成比例位移。拖拽用比例累加（起点比例 + 位移 ÷ 跨度），
- * 不做 px 累加，所以窗口换尺寸后同样的手势仍然落在同一比例上。
- *
- * `extent` 是**这条比例覆盖的像素跨度**（{@link shellHandleGeometries}），不是整壳宽度：
- * 第二层（中央 | Agent）只覆盖侧栏右边那一段，拿整壳宽度去除会让分隔线跟不上指针。
- */
-export function ratioDelta(deltaX: number, extent: number): number {
-  return deltaX / resolveShellWidth(extent)
-}
-
-/** 分隔线拖动需要的几何：比例覆盖的总跨度，以及拖拽起点对应的像素宽度。 */
-export type DragGeometry = {
-  /** 这条比例覆盖的跨度（px）。拖动 x 像素 = 比例变化 x ÷ extent。 */
-  extent: number
-  /** 折叠/展开后第一栏当前的实际宽度（px）；起点比例 = first ÷ extent。 */
-  first: number
 }
 
 /**

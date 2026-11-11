@@ -1,6 +1,6 @@
 import { act, fireEvent, render, screen } from '@testing-library/react'
 import { useEffect } from 'react'
-import { beforeEach, describe, expect, it } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { WorkspaceHost } from './WorkspaceHost'
 import { createOpenUIViewEntry } from './openui'
@@ -20,6 +20,10 @@ const DOC: ContentRef = { kind: 'document', id: 'doc_1' }
 
 beforeEach(() => {
   resetTabTitles()
+})
+
+afterEach(() => {
+  vi.unstubAllGlobals()
 })
 
 type AdapterLog = {
@@ -252,6 +256,56 @@ describe('可测试交互', () => {
     fireEvent.keyDown(handle, { key: 'End' })
     const afterEnd = store.getSnapshot().layout.root
     expect(afterEnd.kind === 'split' && afterEnd.ratio).toBe(0.9)
+  })
+
+  it('分隔条指针拖动改比例，按下即聚焦，双击与 Enter 回中线', () => {
+    // jsdom 没有 PointerEvent：用 MouseEvent 承载 clientX，并保留 pointerId。
+    class TestPointerEvent extends MouseEvent {
+      pointerId: number
+      constructor(type: string, init: PointerEventInit = {}) {
+        super(type, init)
+        this.pointerId = init.pointerId ?? 1
+      }
+    }
+    vi.stubGlobal('PointerEvent', TestPointerEvent)
+
+    const store = createWorkspaceStore()
+    store.split('pane_1', 'horizontal')
+
+    renderHost(store, createViewRegistry())
+    const handle = screen.getByRole('separator')
+    // jsdom 没有布局：给分屏容器一个测量宽度。拖动跨度 = 父容器宽（不是整窗宽）。
+    Object.defineProperty(handle.parentElement as HTMLElement, 'clientWidth', {
+      configurable: true,
+      value: 400,
+    })
+
+    fireEvent.pointerDown(handle, { clientX: 100, button: 0, pointerId: 1 })
+    // 与外壳分隔线同一条路径：按下即聚焦，接着就能按方向键/End。
+    expect(document.activeElement).toBe(handle)
+
+    fireEvent.pointerMove(handle, { clientX: 200, pointerId: 1 })
+    const afterDrag = store.getSnapshot().layout.root
+    expect(afterDrag.kind === 'split' && afterDrag.ratio).toBeCloseTo(0.75, 6)
+
+    // 拖动中越界仍被夹到 [0.1, 0.9]，松手不再改比例。
+    fireEvent.pointerMove(handle, { clientX: 5000, pointerId: 1 })
+    const clamped = store.getSnapshot().layout.root
+    expect(clamped.kind === 'split' && clamped.ratio).toBe(0.9)
+    fireEvent.pointerUp(handle, { clientX: 5000, pointerId: 1 })
+    fireEvent.pointerMove(handle, { clientX: 300, pointerId: 1 })
+    const afterRelease = store.getSnapshot().layout.root
+    expect(afterRelease.kind === 'split' && afterRelease.ratio).toBe(0.9)
+
+    fireEvent.doubleClick(handle)
+    const afterDoubleClick = store.getSnapshot().layout.root
+    expect(afterDoubleClick.kind === 'split' && afterDoubleClick.ratio).toBe(0.5)
+
+    // Enter / Space 也回中线：先把比例推离中线，再按 Enter。
+    fireEvent.keyDown(handle, { key: 'End' })
+    fireEvent.keyDown(handle, { key: 'Enter' })
+    const afterEnter = store.getSnapshot().layout.root
+    expect(afterEnter.kind === 'split' && afterEnter.ratio).toBe(0.5)
   })
 
   it('拖动标签把引用移到另一个分区（不复制内容）', () => {

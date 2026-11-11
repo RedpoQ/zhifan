@@ -6,11 +6,9 @@
  *   比例写回 store（`setRatio` 内部 clamp 到 [0.1, 0.9]）。
  */
 
-import { useRef, type KeyboardEvent, type PointerEvent } from 'react'
-
 import { PaneView } from './PaneView'
 import type { ViewRegistry } from './registry'
-import { hitTargetGutter } from '@/lib/chrome/hit-target'
+import { SeparatorHandle } from '@/components/ui/separator-handle'
 import { MAX_SPLIT_RATIO, MIN_SPLIT_RATIO, type LayoutNode, type SplitAxis } from '@/lib/workspace/layout'
 import type { WorkspaceStore } from '@/lib/workspace/workspace-store'
 import type { AdapterIndex } from '@/lib/workspace/view-adapter'
@@ -92,130 +90,61 @@ interface SplitHandleProps {
 }
 
 /**
- * 内容分屏之间的分隔条（**与外壳的 `PaneResizer` 不是同一套实现，本批不合并**）。
+ * 内容分屏之间的分隔条。交互与可访问语义来自 `components/ui/SeparatorHandle`
+ * （与外壳的 `PaneResizer` 共用一份实现），这里只提供**内容分屏这一侧的刻度**：
  *
- * 为什么两套：
- * - 外壳分隔线调的是「左栏/右栏的比例偏好」，塌了就只是图标栏，比例存 localStorage；
- *   它要能被“拖到最小 = 折叠”，而且栏位最小宽度按 px 算（侧栏 48 / 中央 360）。
- * - 内容分隔条调的是 `workspaceStore` 里某个 split 节点的 ratio，纯内容状态；
- *   两端都被钳到 [0.1, 0.9]，任何一都没“折叠”这个状态（pane 不能消失）。
+ * - 比例归 `workspaceStore` 的某个 split 节点，纯内容状态；两端都钳到
+ *   [0.1, 0.9]，两段都不能消失，所以没有「折叠」这个状态；
+ * - `Home` 缩到最小、`End` 放到最大、`Enter`/双击回中线、方向键步长 0.05；
+ * - 拖动跨度在按下时量父容器（分屏容器）的 `clientWidth` / `clientHeight`，
+ *   起点比例就是当前比例。
  *
- * 键盘语义因此**故意不同**，两边都把差异写在自己的注释里：
+ * 这些语义与外壳分隔线**故意不同**（外壳是 `Home` 回默认 + `End` 折叠栏位，
+ * 步长 0.01，比例存 localStorage）。重构后差异全部落在 prop 上，不再各写一遍
+ * 指针/键盘/命中层实现：
  *
- * | 手势 | 外壳分隔线 `PaneResizer` | 内容分隔条 `SplitHandle` |
+ * | 手势 | 外壳 `PaneResizer` | 内容 `SplitHandle` |
  * | --- | --- | --- |
+ * | 拖动 | 比例增量，夹到 px 区间换算的 min/max | 比例增量，夹到 [0.1, 0.9] |
+ * | 双击 | 恢复默认比例 | 回到 50% |
  * | `Home` | 恢复默认比例 | 缩到最小比例 |
  * | `End` | 折叠/展开栏位 | 放到最大比例 |
  * | `Enter`/Space | 无 | 回到 50% |
- * | 双击 | 恢复默认比例 | 回到 50% |
+ * | 方向键步长 | 0.01 | 0.05 |
  * | 拖到最小松手 | 折叠栏位 | 无（只是停在最小比例） |
- *
- * 理由：外壳只有两个可折叠对象（侧栏、Agent），`Home` 回默认 + `End` 折叠是那个
- * 场景的操作语法；内容分屏是一次性摆弄，`Home`/`End` 沿用「两端」语义、`Enter`/双击
- * 回中线，用户不会因为这一条分隔条而意外托掉一个面板。
  */
 function SplitHandle({ axis, ratio, splitId, store }: SplitHandleProps) {
-  const handleRef = useRef<HTMLDivElement | null>(null)
-  const dragRef = useRef<{ start: number; size: number; ratio: number } | null>(null)
   const horizontal = axis === 'horizontal'
 
-  function onKeyDown(event: KeyboardEvent<HTMLDivElement>) {
-    const decreaseKey = horizontal ? 'ArrowLeft' : 'ArrowUp'
-    const increaseKey = horizontal ? 'ArrowRight' : 'ArrowDown'
-
-    if (event.key === decreaseKey) {
-      event.preventDefault()
-      store.setRatio(splitId, ratio - KEYBOARD_STEP)
-      return
-    }
-    if (event.key === increaseKey) {
-      event.preventDefault()
-      store.setRatio(splitId, ratio + KEYBOARD_STEP)
-      return
-    }
-    if (event.key === 'Home') {
-      event.preventDefault()
-      store.setRatio(splitId, MIN_SPLIT_RATIO)
-      return
-    }
-    if (event.key === 'End') {
-      event.preventDefault()
-      store.setRatio(splitId, MAX_SPLIT_RATIO)
-      return
-    }
-    if (event.key === 'Enter' || event.key === ' ') {
-      event.preventDefault()
-      store.setRatio(splitId, 0.5)
-    }
-  }
-
-  function onPointerDown(event: PointerEvent<HTMLDivElement>) {
-    const container = handleRef.current?.parentElement
-    if (!container) return
-    const size = horizontal ? container.clientWidth : container.clientHeight
-    if (!size) return
-    dragRef.current = {
-      start: horizontal ? event.clientX : event.clientY,
-      size,
-      ratio,
-    }
-    event.currentTarget.setPointerCapture?.(event.pointerId)
-  }
-
-  function onPointerMove(event: PointerEvent<HTMLDivElement>) {
-    const drag = dragRef.current
-    if (!drag) return
-    const current = horizontal ? event.clientX : event.clientY
-    store.setRatio(splitId, drag.ratio + (current - drag.start) / drag.size)
-  }
-
-  function endDrag(event: PointerEvent<HTMLDivElement>) {
-    if (!dragRef.current) return
-    dragRef.current = null
-    event.currentTarget.releasePointerCapture?.(event.pointerId)
-  }
-
-  const hitGutter = hitTargetGutter(SPLIT_HANDLE_VISUAL_WIDTH)
-
   return (
-    <div
-      ref={handleRef}
-      role="separator"
-      aria-orientation={horizontal ? 'vertical' : 'horizontal'}
-      aria-label="调整分区大小"
-      aria-valuenow={Math.round(ratio * 100)}
-      aria-valuemin={Math.round(MIN_SPLIT_RATIO * 100)}
-      aria-valuemax={Math.round(MAX_SPLIT_RATIO * 100)}
-      aria-keyshortcuts="ArrowLeft ArrowRight ArrowUp ArrowDown Home End Enter"
-      aria-description="方向键微调，Home 缩到最小，End 放到最大，Enter 或双击回到中线"
-      tabIndex={0}
-      data-testid={`workspace-split-handle-${splitId}`}
-      onKeyDown={onKeyDown}
+    <SeparatorHandle
+      label="调整分区大小"
+      orientation={horizontal ? 'vertical' : 'horizontal'}
+      ratio={ratio}
+      min={MIN_SPLIT_RATIO}
+      max={MAX_SPLIT_RATIO}
+      step={KEYBOARD_STEP}
+      // 跨度在按下时量：分屏容器是分隔条的父元素，它的宽/高才是这条比例覆盖的范围。
+      resolveDragGeometry={(element) => {
+        const container = element.parentElement
+        if (!container) return null
+        const extent = horizontal ? container.clientWidth : container.clientHeight
+        return extent ? { extent, startRatio: ratio } : null
+      }}
+      onChange={(next) => store.setRatio(splitId, next)}
       onDoubleClick={() => store.setRatio(splitId, 0.5)}
-      onPointerDown={onPointerDown}
-      onPointerMove={onPointerMove}
-      onPointerUp={endDrag}
-      onPointerCancel={endDrag}
+      onHome={() => store.setRatio(splitId, MIN_SPLIT_RATIO)}
+      onEnd={() => store.setRatio(splitId, MAX_SPLIT_RATIO)}
+      onEnter={() => store.setRatio(splitId, 0.5)}
+      visualWidth={SPLIT_HANDLE_VISUAL_WIDTH}
+      description="方向键微调，Home 缩到最小，End 放到最大，Enter 或双击回到中线"
+      testId={`workspace-split-handle-${splitId}`}
+      hitTestId={`workspace-split-hit-${splitId}`}
       className={
         horizontal
-          ? 'relative w-2 shrink-0 cursor-col-resize rounded-full bg-[var(--border)] hover:bg-[var(--primary)]/40'
-          : 'relative h-2 shrink-0 cursor-row-resize rounded-full bg-[var(--border)] hover:bg-[var(--primary)]/40'
+          ? 'w-2 rounded-full bg-[var(--border)] hover:bg-[var(--primary)]/40'
+          : 'h-2 rounded-full bg-[var(--border)] hover:bg-[var(--primary)]/40'
       }
-    >
-      {/*
-        命中区外扩：视觉仍是 w-2 / h-2 的 8px 圆角条，透明块把指针目标撑到
-        `POINTER_TARGET_MIN`（外扩量来自与外层分隔线同一份规则）。
-      */}
-      <span
-        aria-hidden="true"
-        data-testid={`workspace-split-hit-${splitId}`}
-        className="absolute"
-        style={
-          horizontal
-            ? { top: 0, bottom: 0, left: -hitGutter, right: -hitGutter }
-            : { left: 0, right: 0, top: -hitGutter, bottom: -hitGutter }
-        }
-      />
-    </div>
+    />
   )
 }
