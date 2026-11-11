@@ -59,8 +59,8 @@ export function PaneView({
       data-focused={focused ? 'true' : 'false'}
       className={
         focused
-          ? 'flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden rounded-2xl border border-[var(--primary)]/40 bg-white'
-          : 'flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden rounded-2xl border border-[var(--border)] bg-white'
+          ? 'flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden rounded-2xl border border-[var(--primary)]/40 bg-[var(--panel-bg)]'
+          : 'flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden rounded-2xl border border-[var(--border)] bg-[var(--panel-bg)]'
       }
       onPointerDown={() => store.focusPane(paneId)}
     >

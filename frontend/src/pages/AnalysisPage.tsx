@@ -256,7 +256,7 @@ function KeyPointChips({
         </Badge>
       ))}
       {hiddenCount > 0 && (
-        <span className="text-xs text-slate-400">
+        <span className="text-xs text-[var(--outline)]">
           +{hiddenCount}
         </span>
       )}
@@ -680,11 +680,11 @@ function PathUnitRow({
         </p>
         <div className="mt-3 flex min-w-0 flex-wrap items-center gap-x-3 gap-y-2 text-xs text-muted-foreground">
           <span className="inline-flex min-w-0 max-w-full items-center gap-1">
-            <FileText className="h-3.5 w-3.5 shrink-0 text-slate-300" />
+            <FileText className="h-3.5 w-3.5 shrink-0 text-[var(--outline-variant)]" />
             <span className="truncate">{item.sourceText}</span>
           </span>
           <span className="inline-flex shrink-0 items-center gap-1">
-            <Layers className="h-3.5 w-3.5 text-slate-300" />
+            <Layers className="h-3.5 w-3.5 text-[var(--outline-variant)]" />
             {effectiveKeyPoints(item.unit).length} 个要点
           </span>
           <KeyPointChips
@@ -693,7 +693,7 @@ function PathUnitRow({
             compact
           />
           {item.activeWeaknessCount > 0 && (
-            <span className="inline-flex shrink-0 items-center gap-1 text-amber-700">
+            <span className="inline-flex shrink-0 items-center gap-1 text-[var(--warning-text)]">
               <AlertTriangle className="h-3.5 w-3.5" />
               {item.activeWeaknessCount} 个待复习点
             </span>
@@ -859,7 +859,7 @@ function DetailPanel({  item,
             当前选中单元
           </div>
           <div className="mt-3 flex items-start gap-3">
-            <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-[var(--primary)] text-sm font-semibold text-white">
+            <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-[var(--primary)] text-sm font-semibold text-[var(--on-primary)]">
               {String(index + 1).padStart(2, '0')}
             </span>
             <div className="min-w-0 flex-1">
@@ -868,7 +868,7 @@ function DetailPanel({  item,
               </h3>
               <div className="mt-2 flex flex-wrap items-center gap-2">
                 {item.activeWeaknessCount > 0 && (
-                  <span className="rounded-md border border-amber-200 bg-amber-50 px-2 py-0.5 text-xs font-semibold text-amber-700">
+                  <span className="rounded-md border border-[var(--warning-border)] bg-[var(--warning-bg)] px-2 py-0.5 text-xs font-semibold text-[var(--warning-text)]">
                     有待复习点
                   </span>
                 )}
@@ -909,7 +909,7 @@ function DetailPanel({  item,
             </details>
           </section>
 
-          <section className="rounded-lg border border-[var(--border-soft)] bg-white p-3">
+          <section className="rounded-lg border border-[var(--border-soft)] bg-[var(--panel-bg)] p-3">
             <details>
               <summary className="cursor-pointer text-sm font-semibold text-[var(--on-surface)]">
                 易错点与原文片段

@@ -119,7 +119,7 @@ function renderWriteNotice(state: WriteState, testId: string) {
         isProblem
           ? 'text-sm font-medium text-[var(--error-text)]'
           : isSaved
-            ? 'text-sm text-emerald-700'
+            ? 'text-sm text-[var(--success-text)]'
             : 'text-sm text-[var(--secondary)]'
       }
     >

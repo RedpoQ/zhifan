@@ -11,7 +11,7 @@ export function OptionCard({ option, selected = false }: OptionCardProps) {
     <button
       type="button"
       className={cn(
-        'flex w-full items-start gap-4 rounded-card border bg-white px-4 py-4 text-left transition-colors',
+        'flex w-full items-start gap-4 rounded-card border bg-[var(--panel-bg)] px-4 py-4 text-left transition-colors',
         selected
           ? 'border-[var(--border-green)] bg-[var(--success-bg)]'
           : 'border-[var(--border)] hover:border-[var(--border-strong)] hover:bg-[var(--surface-soft)]/55',
@@ -21,8 +21,8 @@ export function OptionCard({ option, selected = false }: OptionCardProps) {
         className={cn(
           'mt-0.5 inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-full border text-sm font-semibold',
           selected
-            ? 'border-[var(--primary)] bg-white text-[var(--primary-dark)]'
-            : 'border-[var(--border-strong)] bg-white text-[var(--secondary)]',
+            ? 'border-[var(--primary)] bg-[var(--panel-bg)] text-[var(--primary-dark)]'
+            : 'border-[var(--border-strong)] bg-[var(--panel-bg)] text-[var(--secondary)]',
         )}
       >
         {option.key}

@@ -16,7 +16,7 @@ export function SourceCard({ index, source, locationLabel, hideOpen = false }: S
     <article className={`${SURFACE_BLOCK} p-5`}>
       <div className="flex items-start justify-between gap-3">
         <div className="flex items-center gap-3">
-          <span className="inline-flex h-8 min-w-8 items-center justify-center rounded-lg bg-[var(--primary)] px-2 text-sm font-semibold text-white">
+          <span className="inline-flex h-8 min-w-8 items-center justify-center rounded-lg bg-[var(--primary)] px-2 text-sm font-semibold text-[var(--on-primary)]">
             {index}
           </span>
           <p className="text-sm font-semibold text-[var(--ink)]">出处 {index}</p>

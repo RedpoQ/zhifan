@@ -98,7 +98,7 @@ function Block({
       data-testid={`openui-block-${node.id}`}
       data-component={node.component}
       aria-label={title ?? undefined}
-      className="rounded-2xl border border-[var(--border)] bg-white p-3"
+      className="rounded-2xl border border-[var(--border)] bg-[var(--panel-bg)] p-3"
     >
       {title ? <h3 className="mb-2 text-sm font-semibold text-[var(--ink)]">{title}</h3> : null}
       {children}
@@ -431,7 +431,7 @@ function ShortAnswerBlock({
           type="button"
           disabled={submitted || draft.trim().length === 0}
           onClick={() => handlers.submit(node.id, { kind: 'short-answer', text: draft })}
-          className="rounded-xl bg-[var(--primary)] px-3 py-1.5 text-sm font-medium text-white disabled:opacity-50"
+          className="rounded-xl bg-[var(--primary)] px-3 py-1.5 text-sm font-medium text-[var(--on-primary)] disabled:opacity-50"
         >
           {submitLabel}
         </button>
@@ -486,7 +486,7 @@ function ChoiceBlock({
             if (selected === undefined) return
             handlers.submit(node.id, { kind: 'choice', optionIndex: selected })
           }}
-          className="rounded-xl bg-[var(--primary)] px-3 py-1.5 text-sm font-medium text-white disabled:opacity-50"
+          className="rounded-xl bg-[var(--primary)] px-3 py-1.5 text-sm font-medium text-[var(--on-primary)] disabled:opacity-50"
         >
           {submitLabel}
         </button>

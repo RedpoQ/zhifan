@@ -27,8 +27,8 @@ export function ReadingSourcePanel({ reading }: ReadingSourcePanelProps) {
     <SourcePanel title="原文依据与逻辑位置">
       <div className="mt-5 min-w-0 space-y-4 break-words break-all [overflow-wrap:anywhere]">
         {reading.status === 'PAGE_SCOPE' ? (
-          <div className="min-w-0 rounded-xl border border-amber-200 bg-amber-50/70 p-4">
-            <p className="break-words break-all [overflow-wrap:anywhere] text-sm text-amber-900">
+          <div className="min-w-0 rounded-xl border border-[var(--warning-border)] bg-[var(--warning-bg)]/70 p-4">
+            <p className="break-words break-all [overflow-wrap:anywhere] text-sm text-[var(--warning-text)]">
               页级提取文本；不是精确字符引用，未验证原始字节定位。
             </p>
           </div>

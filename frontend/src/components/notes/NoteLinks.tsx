@@ -42,8 +42,8 @@ const STATUS_LABELS: Record<NoteLinkStatus, string> = {
 const STATUS_STYLES: Record<NoteLinkStatus, string> = {
   resolved: 'bg-[var(--accent)] text-[var(--primary)]',
   unresolved: 'bg-[var(--surface-soft)] text-[var(--secondary)]',
-  ambiguous: 'bg-amber-100 text-amber-900',
-  deleted: 'bg-rose-100 text-rose-900',
+  ambiguous: 'bg-[var(--warning-bg)] text-[var(--warning-text)]',
+  deleted: 'bg-[var(--error-bg)] text-[var(--error-text)]',
 }
 
 function messageOf(error: unknown): string {

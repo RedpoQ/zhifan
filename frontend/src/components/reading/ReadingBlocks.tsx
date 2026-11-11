@@ -14,7 +14,7 @@ export function ReadingBlocks({ reading, chunkId }: ReadingBlocksProps) {
     Boolean(chunkId) && !reading.blocks.some((b) => b.chunkIds.includes(chunkId as string))
 
   return (
-    <article className="min-w-0 space-y-5 rounded-2xl border border-[var(--border)] bg-white p-6 shadow-sm">
+    <article className="min-w-0 space-y-5 rounded-2xl border border-[var(--border)] bg-[var(--panel-bg)] p-6 shadow-sm">
       <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border/60 pb-3">
         <div className="flex items-center gap-2">
           <BookOpen className="h-4 w-4 text-primary" />

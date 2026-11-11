@@ -13,8 +13,8 @@ import { describe, expect, it } from 'vitest'
  *
  * 1. **原始调色板**（V2）：`bg-red-50` / `text-white` 这类 Tailwind 内建色板绕过
  *    `--error-bg` / `--on-primary` 等语义 token。改一处主题色时它们不跟着变，且
- *    语义（「这是错误」还是「这是品牌色」）在类名里丢掉了。本批修完所有权内的
- *    文件；剩下的登记在允许清单里，**只许收缩**。
+ *    语义（「这是错误」还是「这是品牌色」）在类名里丢掉了。它们现在**已经全仓
+ *    清零**，允许清单为空：新增一处原始调色板就是红，不再有“本批不管”的灰色地带。
  * 2. **对比度**（V7）：`--outline` 用于图标与禁用文字，必须过 WCAG AA 4.5:1。
  *    之前的 #747686 是 4.49 — 差 0.01 也是不过。
  * 3. **卡片标题层级**（V5）：概览 `text-base`、目标 `text-lg` 并存。标题层级只
@@ -91,8 +91,10 @@ for (const violation of violations) {
 }
 
 /**
- * 允许清单：本批所有权之外的文件仍然用原始调色板。**逐文件登记精确的违规计数**，
- * 不是只登记“这个文件还在清单里”。四条规则：
+ * 允许清单：**现在为空**。原始调色板已在全仓清零，任何新增一处都直接变红。
+ *
+ * 机制保留下来是为了「下次真的需要时只能显式登记」：登记不是名字清单，而是
+ * **逐文件精确计数**，四条规则与之前一致：
  *
  * - 在已登记文件里**新增**一处违规 → 实际计数 > 登记值 → 红（审查 Q1 的漏洞）；
  * - **修掉**一处却没把登记值下调 → 实际计数 < 登记值 → 红（棘轮只降不升）；
@@ -103,52 +105,12 @@ for (const violation of violations) {
  * 只靠总数的话「删 A 加 B、净额不变」能蒙过去（审查 Q2），而逐文件精确匹配 +
  * 总和相等两条一起成立时，任何挪用都要同时改两处可见的登记。
  *
- * 想往清单里加文件/上调计数，必须先在评审里说明理由（不是本批的范围扩张）。
+ * 想往清单里加文件/上调计数，必须先在评审里说明理由（不是本批的范围扩张）——
+ * 再加回来就是一个需要解释的决定，而不是无痛修补。
  */
-const OUT_OF_SCOPE_WORKSPACE =
-  '本批所有权之外（工作区 / 阅读 / 笔记 / 复习 / 来源业务组件），批次 5 不接管它们的样式'
-const OUT_OF_SCOPE_LEGACY = '兼容页与旧复习队列页面，视觉统一留给后续批次'
 
 /** `files` 的值是**该文件当前的原始调色板违规处数**（精确值，不是上限）。 */
-const ALLOWED_GROUPS: Array<{ reason: string; files: Record<string, number> }> = [
-  {
-    reason: '复习状态色映射的唯一所有者；改它等于改业务语义，本批只做视觉 token',
-    files: { 'lib/review-task-status.ts': 12 },
-  },
-  {
-    reason: OUT_OF_SCOPE_LEGACY,
-    files: {
-      'pages/AnalysisPage.tsx': 9,
-      'pages/StudyWorkbenchPage.tsx': 44,
-      'pages/WeaknessPage.tsx': 37,
-    },
-  },
-  {
-    reason: OUT_OF_SCOPE_WORKSPACE,
-    files: {
-      'components/notes/NoteLinks.tsx': 4,
-      'components/notes/NoteOrganizer.tsx': 2,
-      'components/notes/NoteSearch.tsx': 1,
-      'components/notes/NoteView.tsx': 6,
-      'components/quiz/OptionCard.tsx': 3,
-      'components/quiz/QuizCard.tsx': 1,
-      'components/reading/ReadingBlocks.tsx': 1,
-      'components/reading/ReadingNav.tsx': 7,
-      'components/reading/ReadingSourcePanel.tsx': 3,
-      'components/reading/ReadingUnlocatableAlert.tsx': 1,
-      'components/review/ReviewAnswerArea.tsx': 3,
-      'components/review/ReviewWorkspace.tsx': 1,
-      'components/source/SourceCard.tsx': 1,
-      'components/workspace-host/ContextComposer.tsx': 1,
-      'components/workspace-host/ContextTargetPicker.tsx': 1,
-      'components/workspace-host/PaneView.tsx': 2,
-      'components/workspace-host/openui/renderers.tsx': 3,
-      'components/workspace/DocumentStatusCard.tsx': 2,
-      'components/workspace/QuestionAnswerCard.tsx': 2,
-      'components/workspace/QuestionInput.tsx': 1,
-    },
-  },
-]
+const ALLOWED_GROUPS: Array<{ reason: string; files: Record<string, number> }> = []
 
 const ALLOWED = new Map<string, { reason: string; count: number }>()
 for (const group of ALLOWED_GROUPS) {
@@ -284,8 +246,13 @@ describe('visual tokens', () => {
   it('scans the files it claims to own (sanity check)', () => {
     const scanned = new Set(scannedFiles.map(relative))
     for (const file of OWNED_UI_FILES) expect(scanned.has(file)).toBe(true)
-    // 没有这条，下面的断言可能因为「一个文件都没扫到」而空跑通过。
-    expect(violations.length).toBeGreaterThan(0)
+    // 没有这几条，下面的断言可能因为「一个文件都没扫到」而空跑通过。
+    // 违规数现在是 0（清单已清空），所以「扫到了东西」改看被扫的文件数，
+    // 再用两个正样本 + 一个负样本把调色板正则本身钉住。
+    expect(scannedFiles.length).toBeGreaterThan(100)
+    expect('bg-red-50'.match(PALETTE_UTILITY)).not.toBeNull()
+    expect('text-white'.match(PALETTE_UTILITY)).not.toBeNull()
+    expect('text-sm rounded-2xl'.match(PALETTE_UTILITY)).toBeNull()
   })
 
   it('files this batch owns use semantic tokens, not the raw palette', () => {
@@ -317,6 +284,14 @@ describe('visual tokens', () => {
     expect(violations.length).toBe(ALLOWED_TOTAL)
     const unlisted = violations.filter((item) => !ALLOWED.has(item.file))
     expect(format(unlisted)).toEqual([])
+  })
+
+  it('the allow list is empty: every scanned file is on semantic tokens', () => {
+    // 棘轮已经归零。再加一条豁免必须同时改这一条 + 档案门禁说明，
+    // 让「把原始调色板加回来」永远是一个需要解释的决定，而不是随手写上去。
+    expect([...ALLOWED.keys()]).toEqual([])
+    expect(ALLOWED_TOTAL).toBe(0)
+    expect(format(violations)).toEqual([])
   })
 
   it('reports line numbers that exist in the original file', () => {

@@ -24,7 +24,7 @@ export function QuizCard({ quiz }: QuizCardProps) {
           <p className="max-w-3xl text-3xl font-semibold text-[var(--ink)]">
             {quiz.question}
           </p>
-          <span className="shrink-0 rounded-2xl border border-[var(--border)] bg-white px-4 py-2 text-sm text-[var(--secondary)]">
+          <span className="shrink-0 rounded-2xl border border-[var(--border)] bg-[var(--panel-bg)] px-4 py-2 text-sm text-[var(--secondary)]">
             {quiz.progressText}
           </span>
         </div>

@@ -67,7 +67,7 @@ export function DocumentStatusCard({ document }: DocumentStatusCardProps) {
               className={`${SURFACE_BLOCK} px-4 py-4`}
             >
               <div className="flex items-start justify-between gap-3">
-                <div className="flex h-11 w-11 items-center justify-center rounded-2xl bg-white text-[var(--primary-dark)] shadow-sm">
+                <div className="flex h-11 w-11 items-center justify-center rounded-2xl bg-[var(--panel-bg)] text-[var(--primary-dark)] shadow-sm">
                   <Icon className="h-5 w-5" />
                 </div>
                 <span
@@ -75,7 +75,7 @@ export function DocumentStatusCard({ document }: DocumentStatusCardProps) {
                     'rounded-full px-3 py-1 text-xs',
                     item.done
                       ? 'bg-[var(--success-bg)] text-[var(--primary-dark)]'
-                      : 'bg-white text-[var(--muted)]',
+                      : 'bg-[var(--panel-bg)] text-[var(--muted)]',
                   ].join(' ')}
                 >
                   {item.state}

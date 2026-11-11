@@ -85,7 +85,7 @@ export function QuestionAnswerCard({
         <div className="mt-3 flex justify-end">
           <button
             type="button"
-            className="inline-flex items-center gap-2 rounded-full bg-[var(--primary)] px-5 py-2.5 text-sm font-medium text-white transition-colors hover:bg-[var(--primary-dark)] disabled:cursor-not-allowed disabled:opacity-50"
+            className="inline-flex items-center gap-2 rounded-full bg-[var(--primary)] px-5 py-2.5 text-sm font-medium text-[var(--on-primary)] transition-colors hover:bg-[var(--primary-dark)] disabled:cursor-not-allowed disabled:opacity-50"
             disabled={!canAsk}
             onClick={() => void handleAsk()}
           >
@@ -124,7 +124,7 @@ export function QuestionAnswerCard({
                 {answerResult.citations.map((citation) => (
                   <li
                     key={citation.chunkId}
-                    className="rounded-2xl border border-[var(--border)] bg-white px-4 py-3"
+                    className="rounded-2xl border border-[var(--border)] bg-[var(--panel-bg)] px-4 py-3"
                   >
                     <p className="text-xs text-[var(--muted)]">
                       {formatSourceRef({ page: citation.pageNumber, chunkId: citation.chunkId })}

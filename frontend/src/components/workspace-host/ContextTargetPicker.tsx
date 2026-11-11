@@ -80,7 +80,7 @@ export function ContextTargetPicker({
                   {selection.viewKey}
                 </span>
                 {selection.isFocused ? (
-                  <span className="rounded-md bg-white px-1.5 py-0.5 text-xs text-[var(--secondary)]">
+                  <span className="rounded-md bg-[var(--panel-bg)] px-1.5 py-0.5 text-xs text-[var(--secondary)]">
                     当前分区
                   </span>
                 ) : null}

@@ -11,7 +11,7 @@ export function ReadingUnlocatableAlert({ documentId }: ReadingUnlocatableAlertP
   return (
     <div className="space-y-4">
       <Alert className="border-border bg-card">
-        <AlertTriangle className="h-5 w-5 text-amber-500" />
+        <AlertTriangle className="h-5 w-5 text-[var(--warning-text)]" />
         <AlertTitle className="text-base font-semibold">无法定位原文</AlertTitle>
         <AlertDescription className="mt-2 space-y-3">
           <p role="status" className="text-sm text-foreground">

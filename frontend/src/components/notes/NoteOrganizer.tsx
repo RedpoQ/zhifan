@@ -183,7 +183,7 @@ export function NoteOrganizer({ noteId, goals, onChanged }: NoteOrganizerProps) 
             const value = event.target.value
             void run(() => moveNoteToFolder(note.id, value === '' ? null : value))
           }}
-          className="rounded-lg border border-[var(--border)] bg-white px-2 py-1 text-xs text-[var(--ink)]"
+          className="rounded-lg border border-[var(--border)] bg-[var(--panel-bg)] px-2 py-1 text-xs text-[var(--ink)]"
         >
           <option value="">未整理（{unfiledCount}）</option>
           {folders.map((folder) => (
@@ -216,7 +216,7 @@ export function NoteOrganizer({ noteId, goals, onChanged }: NoteOrganizerProps) 
                 }}
                 className={
                   active
-                    ? 'rounded-full bg-[var(--primary)] px-2 py-0.5 text-xs font-semibold text-white'
+                    ? 'rounded-full bg-[var(--primary)] px-2 py-0.5 text-xs font-semibold text-[var(--on-primary)]'
                     : 'rounded-full border border-[var(--border)] px-2 py-0.5 text-xs'
                 }
               >
