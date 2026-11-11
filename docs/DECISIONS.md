@@ -628,3 +628,16 @@ Design Freeze 的含义：
 代价：只有会发键的客户端受保护；服务端不替客户端发明键（否则无法区分“重试”与“真的又答了一次”）。
 
 替代方案：给 `answer_attempts` 加 `idempotency_key` 列——被否决：要么违反 append-only 事实表语义，要么在既有表上做 `ALTER`，且单列 `UNIQUE` 无法表达按题作用域。
+
+## 2026-11-12：一级导航第一个标签定为「概览」
+
+决定：
+
+- 一级导航四项的显示文案是 **概览**、笔记、目标、复习；`frontend/src/lib/routes.ts` 的实现即为准。
+- `docs/PRD.md` §5 与 `docs/UX_BASELINE.md` 表格里遗留的「概况」改为「概览」，与 `UX_BASELINE` 正文和实现一致。
+
+原因：实现（`routes.ts` 的 `label: '概览'`）、`UX_BASELINE` 正文、以及所有既有前端测试都已经是「概览」，只有两处文档是孤例。为两处孤例反向修改实现与测试，收益为零而面更广。
+
+替代方案：把实现和测试统一改成「概况」（分支 `fix/nav-label-gaikuang-20261109`、worktree `zhifan-nav-copy-20261110` 上做过一版，套到当前 main 有 2 处冲突）——被否决：它把「跟随两份文档中的一份」当成默认，反而要改代码、测试与快照，且需重新对齐 `UX_BASELINE` 正文。该工作未合入，其补丁只作为历史留存，不要重新捡起来。
+
+边界：这条只决定**文案**。导航项的数量、顺序、路径与 active 判定（`lib/chrome/nav-selection.ts`）都不因此变化。
