@@ -3,6 +3,7 @@ import { BookOpen, CheckCircle2, FileQuestion, Info, Loader2, Play, RefreshCcw }
 import { Link, useNavigate, useParams } from 'react-router-dom'
 
 import { Button } from '@/components/ui/button'
+import { SURFACE_SECTION } from '@/components/ui/surface'
 import { getReviewTasks, startReviewTask } from '@/lib/api'
 import { saveCurrentLearningUnit } from '@/lib/document-session'
 import type { ReviewTaskResponse } from '@/lib/api-types'
@@ -294,7 +295,7 @@ function QueueMessage({
   children?: React.ReactNode
 }) {
   return (
-    <section className="rounded-card border border-[var(--border)] bg-white p-6 text-center">
+    <section className={`${SURFACE_SECTION} p-6 text-center`}>
       <FileQuestion className="mx-auto h-10 w-10 text-gray-400" />
       <h1 className="mt-4 text-lg font-semibold text-gray-900">{title}</h1>
       <p className="mt-2 text-sm text-gray-500">{description}</p>

@@ -2,6 +2,7 @@ import { PencilLine } from 'lucide-react'
 
 import { OptionCard } from '@/components/quiz/OptionCard'
 import { Button } from '@/components/ui/button'
+import { SURFACE_BLOCK, SURFACE_SECTION } from '@/components/ui/surface'
 import type { QuizResponse } from '@/lib/api-types'
 
 type QuizCardProps = {
@@ -10,7 +11,7 @@ type QuizCardProps = {
 
 export function QuizCard({ quiz }: QuizCardProps) {
   return (
-    <section className="rounded-panel border border-[var(--border)] bg-white p-6 shadow-panel">
+    <section className={`${SURFACE_SECTION} p-6`}>
       <div className="flex flex-wrap items-start justify-between gap-4">
         <div>
           <p className="text-3xl font-semibold text-[var(--ink)]">{quiz.title}</p>
@@ -18,7 +19,7 @@ export function QuizCard({ quiz }: QuizCardProps) {
         </div>
       </div>
 
-      <div className="mt-8 rounded-card border border-[var(--border)] bg-[var(--surface-soft)]/55 p-6">
+      <div className={`${SURFACE_BLOCK} mt-8 p-6`}>
         <div className="flex items-start justify-between gap-4">
           <p className="max-w-3xl text-3xl font-semibold text-[var(--ink)]">
             {quiz.question}

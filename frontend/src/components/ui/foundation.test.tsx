@@ -24,6 +24,21 @@ describe('shared shadcn foundation', () => {
     }
   })
 
+  it('renders the primary and secondary content surfaces as two distinct levels', () => {
+    render(<>
+      <Card aria-label="主层级分区" />
+      <Card aria-label="次层级块" surface="block" />
+    </>)
+    const section = screen.getByLabelText('主层级分区')
+    const block = screen.getByLabelText('次层级块')
+
+    expect(section).toHaveClass('rounded-panel', 'bg-card', 'shadow-card')
+    expect(section).not.toHaveClass('rounded-card')
+    expect(block).toHaveClass('rounded-card', 'bg-[var(--surface-soft)]')
+    expect(block).not.toHaveClass('rounded-panel')
+    expect(block).not.toHaveClass('shadow-card')
+  })
+
   it('keeps native input/textarea labels, raw whitespace, events and disabled state', () => {
     const inputRef = createRef<HTMLInputElement>()
     const textareaRef = createRef<HTMLTextAreaElement>()

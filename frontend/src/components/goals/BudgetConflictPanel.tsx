@@ -1,4 +1,5 @@
 import { Badge } from '@/components/ui/badge'
+import { SURFACE_SECTION } from '@/components/ui/surface'
 import type { BudgetConflictResult } from '@/lib/clients/goals'
 
 const STATUS_LABELS: Record<BudgetConflictResult['status'], string> = {
@@ -15,7 +16,7 @@ const STATUS_LABELS: Record<BudgetConflictResult['status'], string> = {
  */
 export function BudgetConflictPanel({ result }: { result: BudgetConflictResult }) {
   return (
-    <section aria-labelledby="budget-conflict-heading" className="space-y-2 rounded-xl border p-4">
+    <section aria-labelledby="budget-conflict-heading" className={`${SURFACE_SECTION} space-y-2 p-4`}>
       <div className="flex flex-wrap items-center gap-2">
         <h2 id="budget-conflict-heading" className="text-lg font-semibold">
           周预算与多目标冲突

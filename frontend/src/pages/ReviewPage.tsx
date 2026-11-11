@@ -4,6 +4,7 @@ import { Link } from 'react-router-dom'
 import { ReviewWorkspace } from '@/components/review/ReviewWorkspace'
 import { Button } from '@/components/ui/button'
 import { PageHeader } from '@/components/ui/page-header'
+import { SURFACE_BLOCK, SURFACE_SECTION } from '@/components/ui/surface'
 import {
   activateReviewSession,
   closeReviewSession,
@@ -283,7 +284,6 @@ export function ReviewPage() {
   return (
     <div className="space-y-5" data-testid="review-page">
       <PageHeader
-        section="复习"
         title="复习"
         description="复习会话记录的是这次活动里问过什么、提示用了几次、你怎么回答。作答、提示、反馈都会写入后端；结束一次复习只表示活动结束，不代表已经掌握。"
       >
@@ -299,7 +299,7 @@ export function ReviewPage() {
       {readiness.status === 'unconfigured' ? (
         <section
           role="alert"
-          className="space-y-2 rounded-card border border-[var(--border)] bg-white px-5 py-4 text-sm text-[var(--secondary)] shadow-card"
+          className={`${SURFACE_BLOCK} space-y-2 px-5 py-4 text-sm text-[var(--secondary)]`}
           data-testid="review-unconfigured"
         >
           <p className="font-semibold text-[var(--ink)]">尚未配置模型：模型相关动作已禁用</p>
@@ -325,7 +325,7 @@ export function ReviewPage() {
       {sessions.status === 'error' ? (
         <section
           role="alert"
-          className="space-y-2 rounded-card border border-[var(--border)] bg-white px-5 py-5 text-sm text-[var(--secondary)] shadow-card"
+          className={`${SURFACE_BLOCK} space-y-2 px-5 py-5 text-sm text-[var(--secondary)]`}
           data-testid="review-sessions-error"
         >
           <p className="font-medium text-[var(--error-text)]">读取复习会话失败：{sessions.message}</p>
@@ -337,7 +337,7 @@ export function ReviewPage() {
       {schedules.status === 'error' ? (
         <section
           role="alert"
-          className="space-y-2 rounded-card border border-[var(--border)] bg-white px-5 py-5 text-sm text-[var(--secondary)] shadow-card"
+          className={`${SURFACE_BLOCK} space-y-2 px-5 py-5 text-sm text-[var(--secondary)]`}
           data-testid="review-schedules-error"
         >
           <p className="font-medium text-[var(--error-text)]">读取复习排期失败：{schedules.message}</p>
@@ -348,7 +348,7 @@ export function ReviewPage() {
 
       {nothingEditable ? (
         <section
-          className="space-y-3 rounded-card border border-[var(--border)] bg-white px-5 py-5 text-sm text-[var(--secondary)] shadow-card"
+          className={`${SURFACE_SECTION} space-y-3 px-5 py-5 text-sm text-[var(--secondary)]`}
           data-testid="review-empty"
         >
           <h2 className="text-base font-semibold text-[var(--ink)]">今天没有到期复习</h2>
@@ -392,7 +392,7 @@ export function ReviewPage() {
 
       {editable.length > 0 ? (
         <section
-          className="space-y-2 rounded-card border border-[var(--border)] bg-white px-5 py-4 shadow-card"
+          className={`${SURFACE_SECTION} space-y-2 px-5 py-4`}
           aria-label="待处理的复习会话"
         >
           <h2 className="text-sm font-semibold text-[var(--ink)]">
@@ -438,7 +438,7 @@ export function ReviewPage() {
 
       {detail.status === 'ready' ? (
         <section
-          className="flex flex-wrap items-start justify-between gap-3 rounded-card border border-[var(--border)] bg-white px-5 py-4 shadow-card"
+          className={`${SURFACE_SECTION} flex flex-wrap items-start justify-between gap-3 px-5 py-4`}
           data-testid="review-session-controls"
         >
           <div className="min-w-0 space-y-1">
@@ -499,7 +499,7 @@ export function ReviewPage() {
       ) : detail.status === 'error' ? (
         <section
           role="alert"
-          className="space-y-2 rounded-card border border-[var(--border)] bg-white px-5 py-5 text-sm text-[var(--secondary)] shadow-card"
+          className={`${SURFACE_BLOCK} space-y-2 px-5 py-5 text-sm text-[var(--secondary)]`}
           data-testid="review-detail-error"
         >
           <p className="font-medium text-[var(--error-text)]">读取所选会话失败：{detail.message}</p>
@@ -516,7 +516,7 @@ export function ReviewPage() {
 
       {finishedSessions.length > 0 ? (
         <section
-          className="space-y-3 rounded-card border border-[var(--border)] bg-white px-5 py-4 text-sm text-[var(--secondary)] shadow-card"
+          className={`${SURFACE_BLOCK} space-y-3 px-5 py-4 text-sm text-[var(--secondary)]`}
           data-testid="review-history"
         >
           <h2 className="text-base font-semibold text-[var(--ink)]">
@@ -612,7 +612,7 @@ export function ReviewPage() {
         </section>
       ) : null}
 
-      <section className="rounded-card border border-[var(--border)] bg-white px-5 py-4 text-sm text-[var(--secondary)] shadow-card">
+      <section className={`${SURFACE_BLOCK} px-5 py-4 text-sm text-[var(--secondary)]`}>
         <h2 className="text-base font-semibold text-[var(--ink)]">旧复习队列（兼容）</h2>
         <p className="mt-2">
           旧队列仍由既有服务拥有状态（ReviewTask / Recall），本页不读取也不修改它，只保留入口。

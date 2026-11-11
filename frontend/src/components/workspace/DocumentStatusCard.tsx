@@ -1,5 +1,6 @@
 import { Database, FileStack, ScanSearch } from 'lucide-react'
 
+import { SURFACE_BLOCK, SURFACE_SECTION } from '@/components/ui/surface'
 import type { CurrentDocumentResponse } from '@/lib/api-types'
 
 type DocumentStatusCardProps = {
@@ -37,7 +38,7 @@ export function DocumentStatusCard({ document }: DocumentStatusCardProps) {
   const pipelineItems = getPipelineItems(isReady)
 
   return (
-    <section className="rounded-card border border-[var(--border)] bg-white p-6 shadow-card">
+    <section className={`${SURFACE_SECTION} p-6`}>
       <div className="flex flex-wrap items-start justify-between gap-4 border-b border-[var(--border)] pb-4">
         <div>
           <p className="text-lg font-semibold text-[var(--ink)]">当前文档处理摘要</p>
@@ -63,7 +64,7 @@ export function DocumentStatusCard({ document }: DocumentStatusCardProps) {
           return (
             <article
               key={item.title}
-              className="rounded-card border border-[var(--border)] bg-[var(--surface-soft)] px-4 py-4"
+              className={`${SURFACE_BLOCK} px-4 py-4`}
             >
               <div className="flex items-start justify-between gap-3">
                 <div className="flex h-11 w-11 items-center justify-center rounded-2xl bg-white text-[var(--primary-dark)] shadow-sm">

@@ -1,4 +1,5 @@
 import { Search } from 'lucide-react'
+import { SURFACE_BLOCK, SURFACE_SECTION } from '@/components/ui/surface'
 
 type RetrievalModeCardProps = {
   mode: string
@@ -6,7 +7,7 @@ type RetrievalModeCardProps = {
 
 export function RetrievalModeCard({ mode }: RetrievalModeCardProps) {
   return (
-    <section className="rounded-card border border-[var(--border)] bg-white p-6 shadow-card">
+    <section className={`${SURFACE_SECTION} p-6`}>
       <div className="flex items-center gap-3">
         <div className="flex h-11 w-11 items-center justify-center rounded-2xl bg-[var(--surface-soft)] text-[var(--primary)]">
           <Search className="h-5 w-5" />
@@ -17,7 +18,7 @@ export function RetrievalModeCard({ mode }: RetrievalModeCardProps) {
         </div>
       </div>
 
-      <div className="mt-6 rounded-2xl border border-[var(--border)] bg-[var(--surface-soft)] px-5 py-5">
+      <div className={`mt-6 ${SURFACE_BLOCK} px-5 py-5`}>
         <p className="text-sm leading-7 text-[var(--secondary)]">
           第一版默认使用本地关键词检索查找原文出处，无需额外配置。
         </p>

@@ -1,5 +1,6 @@
 import { CircleCheckBig, CircleX, HelpCircle } from 'lucide-react'
 
+import { SURFACE_BLOCK, SURFACE_SECTION } from '@/components/ui/surface'
 import type { QuizOption } from '@/lib/api-types'
 
 type WrongReviewData = {
@@ -23,14 +24,14 @@ export function AnswerFeedbackCard({ review }: AnswerFeedbackCardProps) {
   const correctAnswerText = getOptionText(review.options, review.correctAnswer)
 
   return (
-    <section className="rounded-panel border border-[var(--border)] bg-white p-6 shadow-panel">
+    <section className={`${SURFACE_SECTION} p-6`}>
       <div className="flex items-center gap-3 text-[var(--error-text)]">
         <CircleX className="h-6 w-6" />
         <p className="text-lg font-semibold">回答错误</p>
       </div>
 
       <div className="mt-6 space-y-6">
-        <div className="rounded-card border border-[var(--border)] bg-[var(--surface-soft)] px-5 py-5">
+        <div className={`${SURFACE_BLOCK} px-5 py-5`}>
           <div className="flex items-start gap-4">
             <span className="text-3xl font-semibold text-[var(--primary)]">Q.</span>
             <p className="text-2xl font-semibold leading-snug text-[var(--ink)]">

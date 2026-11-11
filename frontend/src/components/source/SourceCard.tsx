@@ -1,6 +1,7 @@
 import { ArrowUpRight } from 'lucide-react'
 
 import { Button } from '@/components/ui/button'
+import { SURFACE_BLOCK } from '@/components/ui/surface'
 import type { SourceResponse } from '@/lib/api-types'
 
 type SourceCardProps = {
@@ -12,7 +13,7 @@ type SourceCardProps = {
 
 export function SourceCard({ index, source, locationLabel, hideOpen = false }: SourceCardProps) {
   return (
-    <article className="rounded-card border border-[var(--border)] bg-white p-5 shadow-card">
+    <article className={`${SURFACE_BLOCK} p-5`}>
       <div className="flex items-start justify-between gap-3">
         <div className="flex items-center gap-3">
           <span className="inline-flex h-8 min-w-8 items-center justify-center rounded-lg bg-[var(--primary)] px-2 text-sm font-semibold text-white">

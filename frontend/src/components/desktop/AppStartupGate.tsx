@@ -7,6 +7,7 @@ import {
   type Ref,
 } from 'react'
 
+import { SURFACE_SECTION } from '@/components/ui/surface'
 import { getBackendStatus, startBackend, type BackendStatus } from '@/lib/desktop-api'
 import {
   POLL_INTERVAL_MS,
@@ -45,7 +46,7 @@ function DiagnosticsPanel({ status, logs, detailsRef, open }: DiagnosticsPanelPr
     <details
       ref={detailsRef}
       open={open}
-      className="rounded-card border border-[var(--border)] bg-white px-5 py-5 text-left shadow-card"
+      className={`${SURFACE_SECTION} px-5 py-5 text-left`}
     >
       <summary className="cursor-pointer list-none text-sm font-medium text-[var(--primary-dark)]">
         高级诊断
@@ -294,7 +295,7 @@ export function AppStartupGate({ children }: AppStartupGateProps) {
 
       <main className="mx-auto max-w-4xl space-y-6 px-6 py-8">
         <section
-          className="rounded-panel border border-[var(--border)] bg-white px-6 py-6 shadow-panel"
+          className={`${SURFACE_SECTION} px-6 py-6`}
         >
           <p className="text-sm font-medium text-[var(--primary-dark)]">知返桌面版</p>
           <h2 className="mt-2 text-2xl font-semibold text-[var(--ink)]">{view.title}</h2>

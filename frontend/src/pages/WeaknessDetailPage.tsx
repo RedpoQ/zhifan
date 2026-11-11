@@ -3,6 +3,7 @@ import { ArrowLeft, Loader2 } from 'lucide-react'
 import { Link, useParams } from 'react-router-dom'
 
 import { Button } from '@/components/ui/button'
+import { SURFACE_BLOCK, SURFACE_SECTION } from '@/components/ui/surface'
 import { saveCurrentDocumentId } from '@/lib/document-session'
 import { getReviewTasks, getWeaknessDetail } from '@/lib/api'
 import type { ReviewTaskResponse, ReviewTaskStatus, WeaknessItemResponse } from '@/lib/api-types'
@@ -90,7 +91,7 @@ export function WeaknessDetailPage() {
   if (error || !item) {
     return (
       <div className="space-y-6">
-        <section className="rounded-panel border border-[var(--border)] bg-white px-6 py-6 shadow-panel">
+        <section className={`${SURFACE_SECTION} px-6 py-6`}>
           <Button asChild variant="secondary" className="gap-2">
             <Link to="/weakness">
               <ArrowLeft className="h-4 w-4" />
@@ -117,7 +118,7 @@ export function WeaknessDetailPage() {
 
   return (
     <div className="space-y-6">
-      <section className="rounded-panel border border-[var(--border)] bg-white px-6 py-6 shadow-panel">
+      <section className={`${SURFACE_SECTION} px-6 py-6`}>
         <Button asChild variant="secondary" className="gap-2">
           <Link to={backTo}>
             <ArrowLeft className="h-4 w-4" />
@@ -135,14 +136,14 @@ export function WeaknessDetailPage() {
 
       <div className="grid gap-6 xl:grid-cols-[1.05fr_0.95fr]">
         <section className="space-y-6">
-          <article className="rounded-card border border-[var(--border)] bg-white p-6 shadow-card">
+          <article className={`${SURFACE_SECTION} p-6`}>
             <p className="text-base font-semibold text-[var(--ink)]">遗漏点</p>
             <p className="mt-4 rounded-card border border-[var(--error-border)] bg-[var(--error-bg)] px-5 py-5 text-sm leading-7 text-[var(--error-text)]">
               {item.missingPoint || '暂无遗漏点记录'}
             </p>
           </article>
 
-          <article className="rounded-card border border-[var(--border)] bg-white p-6 shadow-card">
+          <article className={`${SURFACE_SECTION} p-6`}>
             <p className="text-base font-semibold text-[var(--ink)]">错误原因</p>
             <p className="mt-4 text-sm leading-7 text-[var(--secondary)]">
               {item.errorReason || '暂无错误原因记录'}
@@ -151,7 +152,7 @@ export function WeaknessDetailPage() {
         </section>
 
         <section className="space-y-6">
-          <article className="rounded-card border border-[var(--border)] bg-white p-6 shadow-card">
+          <article className={`${SURFACE_SECTION} p-6`}>
             <p className="text-base font-semibold text-[var(--ink)]">复习任务状态</p>
             <div className="mt-4 rounded-card border border-[var(--border-green)] bg-[var(--success-bg)] px-4 py-4 text-sm leading-7 text-[var(--primary-dark)]">
               {taskStatusLabel}
@@ -162,13 +163,13 @@ export function WeaknessDetailPage() {
           </article>
 
           {item.sourceRefs.length > 0 && (
-            <article className="rounded-card border border-[var(--border)] bg-white p-6 shadow-card">
+            <article className={`${SURFACE_SECTION} p-6`}>
               <p className="text-base font-semibold text-[var(--ink)]">原文依据</p>
               <div className="mt-4 space-y-4">
                 {item.sourceRefs.map((source, index) => (
                   <div
                     key={`${source.page}-${index}`}
-                    className="rounded-card border border-[var(--border)] bg-[var(--surface-soft)] px-4 py-4"
+                    className={`${SURFACE_BLOCK} px-4 py-4`}
                   >
                     <p className="text-sm font-medium text-[var(--primary-dark)]">
                       第 {source.page} 页

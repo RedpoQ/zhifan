@@ -1,6 +1,7 @@
 import { ArrowRight, NotebookPen, Sparkles } from 'lucide-react'
 
 import { Button } from '@/components/ui/button'
+import { SURFACE_BLOCK, SURFACE_SECTION } from '@/components/ui/surface'
 
 type ReviewSuggestionCardProps = {
   suggestion: string
@@ -12,13 +13,13 @@ export function ReviewSuggestionCard({
   relatedPoints,
 }: ReviewSuggestionCardProps) {
   return (
-    <section className="rounded-card border border-[var(--border)] bg-white p-6 shadow-card">
+    <section className={`${SURFACE_SECTION} p-6`}>
       <div className="flex items-center gap-3 text-[var(--error-text)]">
         <NotebookPen className="h-5 w-5" />
         <p className="text-lg font-semibold">复习建议</p>
       </div>
 
-      <div className="mt-5 rounded-card border border-[var(--border)] bg-[var(--surface-soft)] px-5 py-5">
+      <div className={`${SURFACE_BLOCK} mt-5 px-5 py-5`}>
         <p className="text-base leading-8 text-[var(--ink)]">{suggestion}</p>
       </div>
 

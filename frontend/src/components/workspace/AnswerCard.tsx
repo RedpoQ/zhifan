@@ -2,6 +2,7 @@ import { Bot, Sparkles } from 'lucide-react'
 
 import { Button } from '@/components/ui/button'
 import { CitationMarker } from '@/components/source/CitationMarker'
+import { SURFACE_SECTION } from '@/components/ui/surface'
 import type { QAViewData } from '@/lib/api-types'
 
 type AnswerCardProps = {
@@ -10,7 +11,7 @@ type AnswerCardProps = {
 
 export function AnswerCard({ answer }: AnswerCardProps) {
   return (
-    <section className="rounded-panel border border-[var(--border)] bg-white p-6 shadow-panel">
+    <section className={`${SURFACE_SECTION} p-6`}>
       <div className="flex items-center gap-3 text-[var(--primary-dark)]">
         <div className="flex h-10 w-10 items-center justify-center rounded-2xl bg-[var(--surface-soft)]">
           <Bot className="h-5 w-5" />

@@ -637,10 +637,13 @@ function PathUnitRow({
 }) {
   return (
     <article>
-      <Card className={[
-        'grid min-w-0 grid-cols-[auto_minmax(0,1fr)] gap-3 p-4 transition-colors sm:p-5',
-        selected ? 'border-primary' : 'hover:border-primary/40',
-      ].join(' ')}>
+      <Card
+        surface="block"
+        className={[
+          'grid min-w-0 grid-cols-[auto_minmax(0,1fr)] gap-3 p-4 transition-colors sm:p-5',
+          selected ? 'border-primary' : 'hover:border-primary/40',
+        ].join(' ')}
+      >
       <button
         type="button"
         aria-label={`选择学习单元 ${index + 1}`}

@@ -1,6 +1,7 @@
 import { useState } from 'react'
 import { MessageSquare, Send } from 'lucide-react'
 
+import { SURFACE_BLOCK, SURFACE_SECTION } from '@/components/ui/surface'
 import { askDocumentQuestion } from '@/lib/api'
 import { formatSourceRef } from '@/lib/utils'
 import type { AnswerCitation, AskDocumentQuestionResponse } from '@/lib/api-types'
@@ -60,7 +61,7 @@ export function QuestionAnswerCard({
   const canAsk = question.trim().length > 0 && askStatus !== 'asking'
 
   return (
-    <section className="rounded-card border border-[var(--border)] bg-white p-6 shadow-card">
+    <section className={`${SURFACE_SECTION} p-6`}>
       <div className="flex items-center gap-3">
         <div className="flex h-10 w-10 items-center justify-center rounded-2xl bg-[var(--surface-soft)] text-[var(--primary)]">
           <MessageSquare className="h-5 w-5" />
@@ -102,7 +103,7 @@ export function QuestionAnswerCard({
 
       {askStatus === 'answered' && answerResult && (
         <div className="mt-6 space-y-5">
-          <div className="rounded-2xl border border-[var(--border)] bg-[var(--surface-soft)] px-5 py-4">
+          <div className={`${SURFACE_BLOCK} px-5 py-4`}>
             <p className="text-sm font-semibold text-[var(--ink)]">回答</p>
             <p className="mt-2 whitespace-pre-wrap text-sm leading-7 text-[var(--secondary)]">
               {answerResult.answer}

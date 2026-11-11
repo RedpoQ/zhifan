@@ -1,6 +1,7 @@
 import { DesktopSettingsCard } from '@/components/settings/DesktopSettingsCard'
 import { LocalServiceDiagnostics } from '@/components/settings/LocalServiceDiagnostics'
 import { PageHeader } from '@/components/ui/page-header'
+import { SURFACE_BLOCK, SURFACE_SECTION } from '@/components/ui/surface'
 import { APP_DISPLAY_VERSION } from '@/lib/version'
 
 const CURRENT_CAPABILITIES = [
@@ -23,9 +24,8 @@ const CURRENT_CAPABILITIES = [
 export function SettingsPage() {
   return (
     <div className="space-y-6" data-testid="settings-page">
-      <section className="rounded-panel border border-[var(--border)] bg-[var(--panel-bg)] px-6 py-6 shadow-panel">
+      <section className={`${SURFACE_SECTION} px-6 py-6`}>
         <PageHeader
-          section="设置"
           title="知返设置"
           description="外观、学习与模型、数据、本地服务和版本说明都集中在这里。没有配置模型时，资料、笔记与旧复习队列仍然可用。"
         >
@@ -41,7 +41,7 @@ export function SettingsPage() {
         </PageHeader>
       </section>
 
-      <section id="settings-appearance" className="rounded-card border border-[var(--border)] bg-white px-5 py-5 shadow-card">
+      <section id="settings-appearance" className={`${SURFACE_SECTION} px-5 py-5`}>
         <h2 className="text-base font-semibold text-[var(--ink)]">外观</h2>
         <p className="mt-3 text-sm leading-7 text-[var(--secondary)]">
           当前固定为浅色主题。主题切换与自定义配色尚未接入，因此这里不提供无效开关。
@@ -58,7 +58,7 @@ export function SettingsPage() {
         <DesktopSettingsCard />
       </section>
 
-      <section id="settings-data" className="rounded-card border border-[var(--border)] bg-white px-5 py-5 shadow-card">
+      <section id="settings-data" className={`${SURFACE_SECTION} px-5 py-5`}>
         <h2 className="text-base font-semibold text-[var(--ink)]">数据与备份</h2>
         <ul className="mt-3 space-y-2 text-sm leading-7 text-[var(--secondary)]">
           <li>资料、学习单元、作答、笔记、目标与复习记录都保存在本机，桌面版由本地服务持有数据库。</li>
@@ -72,7 +72,7 @@ export function SettingsPage() {
       </div>
 
       <section id="settings-about" className="grid gap-4 lg:grid-cols-3">
-        <article className="rounded-card border border-[var(--border)] bg-white px-5 py-5 shadow-card">
+        <article className={`${SURFACE_SECTION} px-5 py-5`}>
           <p className="text-sm font-medium text-[var(--primary-dark)]">当前版本</p>
           <h2 className="mt-3 text-xl font-semibold text-[var(--ink)]">
             {APP_DISPLAY_VERSION} 桌面版
@@ -85,13 +85,13 @@ export function SettingsPage() {
           </p>
         </article>
 
-        <article className="rounded-card border border-[var(--border)] bg-white px-5 py-5 shadow-card lg:col-span-2">
+        <article className={`${SURFACE_SECTION} px-5 py-5 lg:col-span-2`}>
           <p className="text-sm font-medium text-[var(--primary-dark)]">当前能力</p>
           <ul className="mt-4 grid gap-3 sm:grid-cols-2">
             {CURRENT_CAPABILITIES.map((item) => (
               <li
                 key={item}
-                className="rounded-card border border-[var(--border)] bg-[var(--surface-soft)] px-4 py-3 text-sm text-[var(--secondary)]"
+                className={`${SURFACE_BLOCK} px-4 py-3 text-sm text-[var(--secondary)]`}
               >
                 {item}
               </li>

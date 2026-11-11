@@ -1,5 +1,6 @@
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
+import { SURFACE_BLOCK } from '@/components/ui/surface'
 import {
   GOAL_KIND_LABELS,
   LIFECYCLE_LABELS,
@@ -55,7 +56,7 @@ export function GoalCard({
 
   return (
     <li
-      className={`rounded-xl border p-4 ${selected ? 'border-[var(--primary)]' : ''}`}
+      className={`${SURFACE_BLOCK} p-4 ${selected ? 'border-[var(--primary)]' : ''}`}
       data-goal-id={goal.id}
     >
       <div className="flex flex-wrap items-center gap-2">

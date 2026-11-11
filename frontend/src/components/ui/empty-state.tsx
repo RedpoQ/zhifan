@@ -1,5 +1,6 @@
 import type { ReactNode } from 'react'
 
+import { SURFACE_SECTION } from '@/components/ui/surface'
 import { cn } from '@/lib/utils'
 
 type EmptyStateProps = {
@@ -18,15 +19,16 @@ type EmptyStateProps = {
  * 空状态（单一所有者）。
  *
  * 空态是邀请行动的地方，不是装饰：标题说清当前状态，说明给一条可执行路径，
- * 操作区只放真正可用的入口。视觉上是次级层级——1px 边框 + 12px 圆角 + 无阴影，
- * 不用页头/面板那一层的重量。
+ * 操作区只放真正可用的入口。空态常常就是工作区里唯一的内容，所以用主层级的
+ * 面（见 `surface.ts`）：12px 工具条那样的轻面在页面底色上会看不出来。
  */
 export function EmptyState({ title, description, actions, label, className, 'data-testid': testId }: EmptyStateProps) {
   return (
     <section
       aria-label={label}
       className={cn(
-        'rounded-card border border-[var(--border)] bg-[var(--panel-bg)] px-5 py-4',
+        SURFACE_SECTION,
+        'px-5 py-4',
         className,
       )}
       data-testid={testId}

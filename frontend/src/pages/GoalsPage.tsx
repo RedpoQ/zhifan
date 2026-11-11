@@ -9,6 +9,7 @@ import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { PageHeader } from '@/components/ui/page-header'
 import { Input } from '@/components/ui/input'
+import { SURFACE_BLOCK, SURFACE_SECTION } from '@/components/ui/surface'
 import {
   GOAL_KIND_LABELS,
   LIFECYCLE_LABELS,
@@ -466,7 +467,7 @@ export function GoalsPage() {
         </p>
       ) : null}
 
-      <section aria-labelledby="create-goal-heading" className="space-y-3 rounded-xl border p-4">
+      <section aria-labelledby="create-goal-heading" className={`${SURFACE_SECTION} space-y-3 p-4`}>
         <h2 id="create-goal-heading" className="text-lg font-semibold">新建目标</h2>
         <div className="grid gap-3 sm:grid-cols-2">
           <label className="space-y-1 text-sm">
@@ -589,7 +590,7 @@ export function GoalsPage() {
         </ul>
       </section>
 
-      <section aria-labelledby="budget-check-heading" className="space-y-2 rounded-xl border p-4">
+      <section aria-labelledby="budget-check-heading" className={`${SURFACE_SECTION} space-y-2 p-4`}>
         <h2 id="budget-check-heading" className="text-lg font-semibold">
           多目标预算检查
         </h2>
@@ -625,7 +626,7 @@ export function GoalsPage() {
         <section aria-label="目标详情读取状态" className="space-y-3">
           {detailLoading ? <p role="status">正在读取目标…</p> : null}
           {detailError ? (
-            <div role="alert" className="space-y-2 rounded-xl border p-4">
+            <div role="alert" className={`${SURFACE_BLOCK} space-y-2 p-4`}>
               <h2 className="text-lg font-semibold">无法打开这个目标</h2>
               <p className="text-sm text-[var(--destructive)]">{detailError}</p>
               <p className="text-sm text-[var(--muted-ink)]">
@@ -640,7 +641,7 @@ export function GoalsPage() {
       ) : null}
 
       {detail ? (
-        <section aria-labelledby="goal-detail-heading" className="space-y-4 rounded-xl border p-4">
+        <section aria-labelledby="goal-detail-heading" className={`${SURFACE_SECTION} space-y-4 p-4`}>
           <div className="flex flex-wrap items-center gap-2">
             <h2 id="goal-detail-heading" className="text-lg font-semibold">
               {detail.intent?.name ?? '尚未建立意图版本的目标'}
@@ -758,7 +759,7 @@ export function GoalsPage() {
                 </p>
                 <ul className="space-y-2">
                   {detail.plan.tasks.map((task) => (
-                    <li key={task.id} className="rounded-lg border p-3">
+                    <li key={task.id} className={`${SURFACE_BLOCK} p-3`}>
                       <div className="flex flex-wrap items-center gap-2">
                         <span className="font-medium">{task.title}</span>
                         <span className="text-sm text-[var(--muted-ink)]">
@@ -806,7 +807,7 @@ export function GoalsPage() {
               <p className="text-sm text-[var(--muted-ink)]">尚无已采纳的计划。</p>
             )}
 
-            <div className="space-y-2 rounded-lg border p-3">
+            <div className={`${SURFACE_BLOCK} space-y-2 p-3`}>
               <label className="block space-y-1 text-sm">
                 <span>计划建议标题</span>
                 <Input value={planTitle} onChange={(event) => setPlanTitle(event.target.value)} />

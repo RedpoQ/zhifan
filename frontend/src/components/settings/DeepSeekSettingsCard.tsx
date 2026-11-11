@@ -1,5 +1,6 @@
 import { Cpu, KeyRound, Sparkles } from 'lucide-react'
 
+import { SURFACE_BLOCK, SURFACE_SECTION } from '@/components/ui/surface'
 import type { SettingsResponse } from '@/lib/api-types'
 
 type DeepSeekSettingsCardProps = {
@@ -25,7 +26,7 @@ function FieldLabel({ label, hint }: { label: string; hint?: string }) {
 
 function StaticField({ value, secret = false }: { value: string; secret?: boolean }) {
   return (
-    <div className="rounded-2xl border border-[var(--border)] bg-white px-4 py-3 text-sm text-[var(--ink)]">
+    <div className={`${SURFACE_BLOCK} px-4 py-3 text-sm text-[var(--ink)]`}>
       {secret ? maskSecret(value) : value}
     </div>
   )
@@ -33,7 +34,7 @@ function StaticField({ value, secret = false }: { value: string; secret?: boolea
 
 export function DeepSeekSettingsCard({ settings }: DeepSeekSettingsCardProps) {
   return (
-    <section className="rounded-card border border-[var(--border)] bg-white p-6 shadow-panel">
+    <section className={`${SURFACE_SECTION} p-6`}>
       <div className="flex items-center gap-3">
         <div className="flex h-11 w-11 items-center justify-center rounded-2xl bg-[var(--surface-soft)] text-[var(--primary)]">
           <Cpu className="h-5 w-5" />
@@ -66,7 +67,7 @@ export function DeepSeekSettingsCard({ settings }: DeepSeekSettingsCardProps) {
           </div>
         </div>
 
-        <div className="rounded-2xl border border-[var(--border)] bg-[var(--surface-soft)] px-4 py-4">
+        <div className={`${SURFACE_BLOCK} px-4 py-4`}>
           <div className="flex items-start justify-between gap-4">
             <div className="space-y-1">
               <div className="flex items-center gap-2 text-sm font-medium text-[var(--ink)]">

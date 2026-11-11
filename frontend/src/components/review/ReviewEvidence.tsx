@@ -6,6 +6,7 @@
  * 强度或「巩固中」这类算法结论（会话的 `mastery` 恒为 `null`）。
  */
 
+import { SURFACE_BLOCK } from '@/components/ui/surface'
 import type { ReviewHint, ReviewResponse, ReviewSchedule, ReviewSession } from '@/lib/clients/review'
 import type { QuestionShape } from '@/lib/review/question-shape'
 import { REVIEW_QUESTION_KIND_LABELS } from '@/lib/review/question-shape'
@@ -62,7 +63,7 @@ export function ReviewEvidence({
 
   return (
     <section
-      className="space-y-3 rounded-2xl border border-[var(--border)] bg-white px-4 py-4"
+      className={`space-y-3 ${SURFACE_BLOCK} px-4 py-4`}
       data-testid="review-evidence"
       aria-label="本次复习记录"
     >

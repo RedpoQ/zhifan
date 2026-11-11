@@ -1,6 +1,7 @@
 import { useState } from 'react'
 import { ChevronDown, ChevronUp, SlidersHorizontal } from 'lucide-react'
 
+import { SURFACE_BLOCK, SURFACE_SECTION } from '@/components/ui/surface'
 import type { SettingsResponse } from '@/lib/api-types'
 
 type AdvancedRetrievalSettingsProps = {
@@ -17,7 +18,7 @@ function maskSecret(secret: string) {
 
 function DetailRow({ label, value }: { label: string; value: string }) {
   return (
-    <div className="grid gap-2 rounded-2xl border border-[var(--border)] bg-white px-4 py-3 md:grid-cols-[180px_minmax(0,1fr)] md:items-center">
+    <div className={`${SURFACE_BLOCK} grid gap-2 px-4 py-3 md:grid-cols-[180px_minmax(0,1fr)] md:items-center`}>
       <span className="text-sm text-[var(--muted)]">{label}</span>
       <span className="text-sm text-[var(--ink)]">{value}</span>
     </div>
@@ -28,7 +29,7 @@ export function AdvancedRetrievalSettings({ retrieval }: AdvancedRetrievalSettin
   const [expanded, setExpanded] = useState(retrieval.advancedExpandedByDefault)
 
   return (
-    <section className="rounded-card border border-[var(--border)] bg-white p-6 shadow-card">
+    <section className={`${SURFACE_SECTION} p-6`}>
       <div className="flex flex-col gap-4 border-b border-[var(--border)] pb-5 sm:flex-row sm:items-start sm:justify-between">
         <div className="flex items-start gap-3">
           <div className="mt-0.5 flex h-11 w-11 items-center justify-center rounded-2xl bg-[var(--surface-soft)] text-[var(--muted)]">
@@ -62,7 +63,7 @@ export function AdvancedRetrievalSettings({ retrieval }: AdvancedRetrievalSettin
         <div className="mt-6 space-y-3">
           <DetailRow label="开启语义检索" value={retrieval.semanticRetrievalEnabled ? '开启' : '关闭'} />
           <DetailRow label="检索模型提供方" value={retrieval.provider} />
-          <div className="rounded-2xl border border-[var(--border)] bg-[var(--surface-soft)] px-4 py-4">
+          <div className={`${SURFACE_BLOCK} px-4 py-4`}>
             <p className="text-sm font-medium text-[var(--ink)]">可选提供方</p>
             <div className="mt-3 flex flex-wrap gap-2">
               {retrieval.providerOptions.map((option) => (
