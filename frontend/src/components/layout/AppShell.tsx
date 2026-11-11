@@ -34,6 +34,7 @@ import {
   sidebarMinRatio,
 } from '@/lib/chrome/shell-layout'
 import { isWorkspacePath } from '@/lib/routes'
+import { useWindowTitle } from '@/lib/window-title'
 
 /**
  * 统一应用壳：四入口导航 + 紧凑顶栏 + 中央工作区 + 右侧 Agent。
@@ -75,6 +76,8 @@ export function AppShell() {
 
   // 路由切换复位中央列（唯一滚动所有者）的位置；文档级滚动不存在，所以不碰 window。
   useRouteScrollReset(mainRef, pathname)
+  // 桌面壳的原生标题跟随页面；浏览器里是静默 no-op（见 lib/window-title.ts）。
+  useWindowTitle(pathname)
 
   function onNavigationClose(restoreFocus: () => void) {
     pendingNavigationFocus.current = restoreFocus

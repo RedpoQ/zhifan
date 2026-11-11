@@ -145,6 +145,457 @@ fn window_close_behavior(event: WindowLifecycleEvent) -> WindowCloseBehavior {
 }
 
 // ---------------------------------------------------------------------------
+// Window geometry persistence
+// ---------------------------------------------------------------------------
+//
+// The state file lives beside the existing desktop configuration
+// (``~/.zhifan/config.json`` owned by ``backend/app/services/desktop_config_service.py``),
+// so the desktop shell does not introduce a second data-location convention.
+// Reads are best effort and never create anything; writes happen only on a
+// debounced resize/move boundary or while closing the window.
+
+const WINDOW_STATE_DIR: &str = ".zhifan";
+const WINDOW_STATE_FILE: &str = "window-state.json";
+const DEFAULT_WINDOW_WIDTH: u32 = 1200;
+const DEFAULT_WINDOW_HEIGHT: u32 = 800;
+const MIN_WINDOW_WIDTH: u32 = 320;
+const MIN_WINDOW_HEIGHT: u32 = 240;
+const MAX_WINDOW_DIMENSION: u32 = 100_000;
+// How much of the window has to be visible on one monitor before its saved
+// position is trusted. A window whose top-left is barely on screen would be
+// impossible to grab, so it is treated like an off-screen position.
+const MIN_VISIBLE_AREA: i64 = 120 * 80;
+const WINDOW_STATE_WRITE_DEBOUNCE: Duration = Duration::from_millis(400);
+
+// Serializes the temp-file + rename sequence between the debounce thread and
+// the close path. Both may be alive briefly at the same time.
+static WINDOW_STATE_WRITE_LOCK: Mutex<()> = Mutex::new(());
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct WindowState {
+    #[serde(default)]
+    x: Option<i32>,
+    #[serde(default)]
+    y: Option<i32>,
+    width: u32,
+    height: u32,
+    #[serde(default)]
+    maximized: bool,
+}
+
+impl WindowState {
+    fn default_geometry(maximized: bool) -> Self {
+        Self {
+            x: None,
+            y: None,
+            width: DEFAULT_WINDOW_WIDTH,
+            height: DEFAULT_WINDOW_HEIGHT,
+            maximized,
+        }
+    }
+}
+
+/// Validated state handed to the window builder; ``from_saved`` is false when
+/// the persisted state was missing or rejected, in which case the window keeps
+/// the tauri.conf defaults instead of applying a stale physical size.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct RestoredWindowState {
+    x: Option<i32>,
+    y: Option<i32>,
+    width: u32,
+    height: u32,
+    maximized: bool,
+    from_saved: bool,
+}
+
+impl Default for RestoredWindowState {
+    fn default() -> Self {
+        Self {
+            x: None,
+            y: None,
+            width: DEFAULT_WINDOW_WIDTH,
+            height: DEFAULT_WINDOW_HEIGHT,
+            maximized: false,
+            from_saved: false,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct MonitorBounds {
+    x: i32,
+    y: i32,
+    width: u32,
+    height: u32,
+}
+
+fn window_state_path() -> Option<PathBuf> {
+    user_home_dir().map(|home| home.join(WINDOW_STATE_DIR).join(WINDOW_STATE_FILE))
+}
+
+#[cfg(target_os = "windows")]
+fn user_home_dir() -> Option<PathBuf> {
+    std::env::var_os("USERPROFILE")
+        .filter(|value| !value.is_empty())
+        .map(PathBuf::from)
+        .or_else(|| {
+            let drive = std::env::var_os("HOMEDRIVE")?;
+            let path = std::env::var_os("HOMEPATH")?;
+            let mut home = PathBuf::from(drive);
+            home.push(path);
+            Some(home)
+        })
+}
+
+#[cfg(not(target_os = "windows"))]
+fn user_home_dir() -> Option<PathBuf> {
+    std::env::var_os("HOME")
+        .filter(|value| !value.is_empty())
+        .map(PathBuf::from)
+}
+
+fn valid_window_dimensions(width: u32, height: u32) -> bool {
+    (MIN_WINDOW_WIDTH..=MAX_WINDOW_DIMENSION).contains(&width)
+        && (MIN_WINDOW_HEIGHT..=MAX_WINDOW_DIMENSION).contains(&height)
+}
+
+fn overlap_area(window: &WindowState, monitor: &MonitorBounds) -> i64 {
+    let Some(x) = window.x else { return 0 };
+    let Some(y) = window.y else { return 0 };
+    let left = i64::from(x).max(i64::from(monitor.x));
+    let top = i64::from(y).max(i64::from(monitor.y));
+    let right = (i64::from(x) + i64::from(window.width))
+        .min(i64::from(monitor.x) + i64::from(monitor.width));
+    let bottom = (i64::from(y) + i64::from(window.height))
+        .min(i64::from(monitor.y) + i64::from(monitor.height));
+    if right <= left || bottom <= top {
+        return 0;
+    }
+    (right - left) * (bottom - top)
+}
+
+fn window_is_visible_on_any_monitor(state: &WindowState, monitors: &[MonitorBounds]) -> bool {
+    monitors
+        .iter()
+        .any(|monitor| overlap_area(state, monitor) >= MIN_VISIBLE_AREA)
+}
+
+/// Decide what to apply at startup. Missing state, invalid dimensions, a
+/// half-written position or a rectangle that is not visible on any current
+/// monitor all fall back to the shipped 1200x800 default.
+fn resolve_window_state(
+    saved: Option<WindowState>,
+    monitors: &[MonitorBounds],
+) -> RestoredWindowState {
+    let Some(saved) = saved else {
+        return RestoredWindowState::default();
+    };
+    if !valid_window_dimensions(saved.width, saved.height) {
+        return RestoredWindowState::default();
+    }
+
+    // A maximized window with no normal geometry yet (saved before the first
+    // resize) is still usable: restore the saved/default size, then maximize.
+    // Any other state without a position is not trustworthy.
+    let has_position = saved.x.is_some() || saved.y.is_some();
+    if has_position {
+        if saved.x.is_none()
+            || saved.y.is_none()
+            || !window_is_visible_on_any_monitor(&saved, monitors)
+        {
+            return RestoredWindowState::default();
+        }
+    } else if !saved.maximized {
+        return RestoredWindowState::default();
+    }
+
+    RestoredWindowState {
+        x: saved.x,
+        y: saved.y,
+        width: saved.width,
+        height: saved.height,
+        maximized: saved.maximized,
+        from_saved: true,
+    }
+}
+
+fn parse_window_state(text: &str) -> Option<WindowState> {
+    serde_json::from_str(text).ok()
+}
+
+fn load_window_state(path: &Path) -> Option<WindowState> {
+    let text = std::fs::read_to_string(path).ok()?;
+    parse_window_state(&text)
+}
+
+fn write_window_state(path: &Path, state: &WindowState) -> std::io::Result<()> {
+    let Some(parent) = path.parent() else {
+        return Err(std::io::Error::new(
+            std::io::ErrorKind::InvalidInput,
+            "window state path has no parent",
+        ));
+    };
+    let json = serde_json::to_string(state)
+        .map_err(|err| std::io::Error::new(std::io::ErrorKind::InvalidData, err))?;
+
+    let _guard = WINDOW_STATE_WRITE_LOCK
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    std::fs::create_dir_all(parent)?;
+    let temp = parent.join(format!(".{}.{}.tmp", WINDOW_STATE_FILE, std::process::id()));
+    std::fs::write(&temp, json.as_bytes())?;
+    if let Err(err) = std::fs::rename(&temp, path) {
+        let _ = std::fs::remove_file(&temp);
+        return Err(err);
+    }
+    Ok(())
+}
+
+fn monitor_bounds(window: &tauri::Window) -> Vec<MonitorBounds> {
+    match window.available_monitors() {
+        Ok(monitors) => monitors
+            .iter()
+            .map(|monitor| MonitorBounds {
+                x: monitor.position().x,
+                y: monitor.position().y,
+                width: monitor.size().width,
+                height: monitor.size().height,
+            })
+            .collect(),
+        Err(err) => {
+            slog(&format!("window-state: available_monitors failed: {}", err));
+            Vec::new()
+        }
+    }
+}
+
+struct WindowStateTrackerInner {
+    revision: u64,
+    pending: Option<WindowState>,
+    last_normal: Option<WindowState>,
+    writing: bool,
+    closed: bool,
+}
+
+/// Owns the debounce state for window geometry. Geometry is recorded on every
+/// resize/move event, but only the last value of a burst is written to disk.
+struct WindowStateTracker {
+    path: Option<PathBuf>,
+    inner: Mutex<WindowStateTrackerInner>,
+}
+
+type SharedWindowStateTracker = Arc<WindowStateTracker>;
+
+impl WindowStateTracker {
+    fn new(path: Option<PathBuf>) -> Self {
+        Self {
+            path,
+            inner: Mutex::new(WindowStateTrackerInner {
+                revision: 0,
+                pending: None,
+                last_normal: None,
+                writing: false,
+                closed: false,
+            }),
+        }
+    }
+
+    fn set_last_normal(&self, state: Option<WindowState>) {
+        let mut inner = self
+            .inner
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        inner.last_normal = state;
+    }
+
+    fn last_normal(&self) -> Option<WindowState> {
+        self.inner
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .last_normal
+    }
+}
+
+fn record_window_geometry(tracker: &SharedWindowStateTracker, state: WindowState) {
+    if state.maximized || !valid_window_dimensions(state.width, state.height) {
+        return;
+    }
+
+    let mut inner = tracker
+        .inner
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    if inner.closed {
+        return;
+    }
+    inner.last_normal = Some(state);
+    if tracker.path.is_none() {
+        return;
+    }
+    inner.revision = inner.revision.wrapping_add(1);
+    inner.pending = Some(state);
+    if inner.writing {
+        return;
+    }
+    inner.writing = true;
+    let revision = inner.revision;
+    drop(inner);
+
+    let tracker = Arc::clone(tracker);
+    std::thread::spawn(move || debounce_write_window_state(tracker, revision));
+}
+
+fn debounce_write_window_state(tracker: SharedWindowStateTracker, mut revision: u64) {
+    loop {
+        std::thread::sleep(WINDOW_STATE_WRITE_DEBOUNCE);
+        let mut inner = tracker
+            .inner
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        if inner.closed {
+            inner.writing = false;
+            return;
+        }
+        if inner.revision != revision {
+            // Newer geometry arrived during the wait; restart the debounce
+            // window instead of writing an obsolete position.
+            revision = inner.revision;
+            drop(inner);
+            continue;
+        }
+
+        if let Some(state) = inner.pending.take() {
+            // Keep `writing` true and the tracker lock held until the write
+            // finishes: close-time persistence then always runs last, and a
+            // resize during the write cannot race a second writer in.
+            if let Some(path) = tracker.path.as_deref() {
+                if let Err(err) = write_window_state(path, &state) {
+                    slog(&format!("window-state: debounced write failed: {}", err));
+                }
+            }
+        }
+
+        if inner.closed || inner.pending.is_none() {
+            inner.writing = false;
+            return;
+        }
+        revision = inner.revision;
+        drop(inner);
+    }
+}
+
+fn record_window_event_geometry(tracker: &SharedWindowStateTracker, window: &tauri::Window) {
+    // A maximized window reports the screen size; keep the last normal
+    // (restored) geometry so unmaximizing after a restart still works.
+    if window.is_maximized().unwrap_or(false) {
+        return;
+    }
+    let position = match window.outer_position() {
+        Ok(position) => position,
+        Err(_) => return,
+    };
+    let size = match window.inner_size() {
+        Ok(size) => size,
+        Err(_) => return,
+    };
+    record_window_geometry(
+        tracker,
+        WindowState {
+            x: Some(position.x),
+            y: Some(position.y),
+            width: size.width,
+            height: size.height,
+            maximized: false,
+        },
+    );
+}
+
+fn capture_window_state(window: &tauri::Window, tracker: &WindowStateTracker) -> Option<WindowState> {
+    let maximized = window.is_maximized().unwrap_or(false);
+    if !maximized {
+        if let (Ok(position), Ok(size)) = (window.outer_position(), window.inner_size()) {
+            if valid_window_dimensions(size.width, size.height) {
+                return Some(WindowState {
+                    x: Some(position.x),
+                    y: Some(position.y),
+                    width: size.width,
+                    height: size.height,
+                    maximized: false,
+                });
+            }
+        }
+    }
+
+    if let Some(last_normal) = tracker.last_normal() {
+        return Some(WindowState {
+            maximized,
+            ..last_normal
+        });
+    }
+    if maximized {
+        return Some(WindowState::default_geometry(true));
+    }
+    None
+}
+
+fn persist_window_state_on_close(tracker: &WindowStateTracker, window: &tauri::Window) {
+    // Capture before taking the tracker lock: capture reads the last normal
+    // geometry through the same mutex.
+    let captured = capture_window_state(window, tracker);
+    let state = {
+        let mut inner = tracker
+            .inner
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        inner.closed = true;
+        captured
+            .or_else(|| inner.pending.take())
+            .or(inner.last_normal)
+    };
+
+    let (Some(path), Some(state)) = (tracker.path.as_deref(), state) else {
+        return;
+    };
+    if let Err(err) = write_window_state(path, &state) {
+        slog(&format!("window-state: close-time write failed: {}", err));
+    }
+}
+
+fn restore_window_geometry(window: &tauri::Window, tracker: &WindowStateTracker) {
+    let saved = tracker.path.as_deref().and_then(load_window_state);
+    let monitors = monitor_bounds(window);
+    let restored = resolve_window_state(saved, &monitors);
+
+    if restored.from_saved {
+        if let (Some(x), Some(y)) = (restored.x, restored.y) {
+            if let Err(err) = window.set_position(tauri::PhysicalPosition::new(x, y)) {
+                slog(&format!("window-state: restore position failed: {}", err));
+            }
+        }
+        if let Err(err) =
+            window.set_size(tauri::PhysicalSize::new(restored.width, restored.height))
+        {
+            slog(&format!("window-state: restore size failed: {}", err));
+        }
+        if restored.maximized {
+            if let Err(err) = window.maximize() {
+                slog(&format!("window-state: restore maximize failed: {}", err));
+            }
+        }
+        tracker.set_last_normal(Some(WindowState {
+            x: restored.x,
+            y: restored.y,
+            width: restored.width,
+            height: restored.height,
+            maximized: false,
+        }));
+    } else {
+        tracker.set_last_normal(None);
+    }
+}
+
+// ---------------------------------------------------------------------------
 // Path resolution
 // ---------------------------------------------------------------------------
 
@@ -1497,6 +1948,9 @@ pub fn run() {
 
     slog("init: building tauri app");
     let state_for_events = backend_state.clone();
+    let window_tracker = Arc::new(WindowStateTracker::new(window_state_path()));
+    let tracker_for_setup = Arc::clone(&window_tracker);
+    let tracker_for_events = Arc::clone(&window_tracker);
 
     tauri::Builder::default()
         .plugin(tauri_plugin_shell::init())
@@ -1544,7 +1998,13 @@ pub fn run() {
                 }
             };
 
-            // --- 3. Show and focus ---
+            // --- 3. Restore remembered geometry, then show and focus ---
+            // Restoring uses physical pixels, so it is only applied when the
+            // persisted state was validated against the current monitors;
+            // otherwise the window keeps the tauri.conf (logical) defaults.
+            let window_handle = main_window.as_ref().window();
+            restore_window_geometry(&window_handle, &tracker_for_setup);
+
             let show_result = main_window.show();
             slog(&format!("setup: main_window.show() = {:?}", show_result));
 
@@ -1577,12 +2037,19 @@ pub fn run() {
             Ok(())
         })
         .on_window_event(move |window, event| {
+            if matches!(
+                event,
+                tauri::WindowEvent::Resized(_) | tauri::WindowEvent::Moved(_)
+            ) {
+                record_window_event_geometry(&tracker_for_events, window);
+            }
             let lifecycle_event = match event {
                 tauri::WindowEvent::CloseRequested { .. } => {
                     slog(&format!(
                         "on_window_event: CloseRequested on '{}'",
                         window.label()
                     ));
+                    persist_window_state_on_close(&tracker_for_events, window);
                     WindowLifecycleEvent::CloseRequested
                 }
                 tauri::WindowEvent::Destroyed => {

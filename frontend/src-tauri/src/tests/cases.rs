@@ -577,3 +577,180 @@ fn validate_ipc_path_rejects_dot_segments_that_leave_the_api_namespace() {
     assert!(validate_ipc_path("/api/./documents").is_err());
     assert!(validate_ipc_path("/health").is_err());
 }
+
+// ---------------------------------------------------------------------------
+// Window geometry persistence
+// ---------------------------------------------------------------------------
+
+fn monitor(x: i32, y: i32, width: u32, height: u32) -> MonitorBounds {
+    MonitorBounds {
+        x,
+        y,
+        width,
+        height,
+    }
+}
+
+fn saved_window(
+    x: Option<i32>,
+    y: Option<i32>,
+    width: u32,
+    height: u32,
+    maximized: bool,
+) -> WindowState {
+    WindowState {
+        x,
+        y,
+        width,
+        height,
+        maximized,
+    }
+}
+
+#[test]
+fn window_state_falls_back_to_default_when_missing() {
+    assert_eq!(
+        resolve_window_state(None, &[monitor(0, 0, 1920, 1080)]),
+        RestoredWindowState::default()
+    );
+    assert_eq!(RestoredWindowState::default().width, 1200);
+    assert_eq!(RestoredWindowState::default().height, 800);
+    assert!(!RestoredWindowState::default().maximized);
+    assert!(!RestoredWindowState::default().from_saved);
+}
+
+#[test]
+fn window_state_falls_back_when_dimensions_are_impossible() {
+    let monitors = [monitor(0, 0, 1920, 1080)];
+
+    // A non-maximized state without a position is not a usable position.
+    assert_eq!(
+        resolve_window_state(
+            Some(saved_window(None, None, 1200, 800, false)),
+            &monitors,
+        ),
+        RestoredWindowState::default()
+    );
+
+    for (width, height) in [(0, 0), (10, 10), (319, 800), (1200, 239)] {
+        assert_eq!(
+            resolve_window_state(
+                Some(saved_window(Some(10), Some(10), width, height, false)),
+                &monitors,
+            ),
+            RestoredWindowState::default(),
+            "dimensions {width}x{height} must not be restored"
+        );
+    }
+}
+
+#[test]
+fn window_state_falls_back_when_position_is_outside_every_monitor() {
+    let monitors = [monitor(0, 0, 1920, 1080)];
+
+    // Entirely off-screen (the classic "changed monitor" case).
+    assert_eq!(
+        resolve_window_state(
+            Some(saved_window(Some(5000), Some(4000), 1200, 800, true)),
+            &monitors,
+        ),
+        RestoredWindowState::default()
+    );
+
+    // Only a 20x10 sliver visible: not enough to grab, so still off-screen.
+    assert_eq!(
+        resolve_window_state(
+            Some(saved_window(Some(1900), Some(1070), 1200, 800, false)),
+            &monitors,
+        ),
+        RestoredWindowState::default()
+    );
+
+    // No monitors at all is treated like an untrusted position.
+    assert_eq!(
+        resolve_window_state(
+            Some(saved_window(Some(100), Some(100), 1200, 800, false)),
+            &[],
+        ),
+        RestoredWindowState::default()
+    );
+
+    // Half a position is not a position.
+    assert_eq!(
+        resolve_window_state(
+            Some(saved_window(Some(100), None, 1200, 800, false)),
+            &monitors,
+        ),
+        RestoredWindowState::default()
+    );
+}
+
+#[test]
+fn window_state_restores_visible_geometry_and_maximized_flag() {
+    let monitors = [monitor(0, 0, 1920, 1080)];
+
+    assert_eq!(
+        resolve_window_state(
+            Some(saved_window(Some(100), Some(50), 1000, 700, true)),
+            &monitors,
+        ),
+        RestoredWindowState {
+            x: Some(100),
+            y: Some(50),
+            width: 1000,
+            height: 700,
+            maximized: true,
+            from_saved: true,
+        }
+    );
+
+    // Negative coordinates are valid when they still overlap a monitor
+    // (secondary display to the left of the primary one).
+    assert_eq!(
+        resolve_window_state(
+            Some(saved_window(Some(-800), Some(0), 1200, 800, false)),
+            &[monitor(-1920, 0, 1920, 1080), monitors[0]],
+        )
+        .from_saved,
+        true
+    );
+}
+
+#[test]
+fn window_state_roundtrips_through_json() {
+    let saved = saved_window(Some(-120), Some(48), 1440, 900, true);
+
+    let json = serde_json::to_string(&saved).unwrap();
+    assert_eq!(parse_window_state(&json), Some(saved));
+}
+
+#[test]
+fn window_state_corrupt_file_is_ignored_without_panic() {
+    for text in ["", "not json", "{", "null", "[]", "{\"width\":\"wide\"}"] {
+        assert_eq!(parse_window_state(text), None, "input: {text}");
+    }
+
+    // Reading a file that does not exist must degrade silently, not panic.
+    let missing = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("target")
+        .join(format!("missing-window-state-{}.json", std::process::id()));
+    assert_eq!(load_window_state(&missing), None);
+}
+
+#[test]
+fn window_state_file_roundtrips_and_ignores_corrupt_bytes() {
+    let dir = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("target")
+        .join("window-state-tests");
+    let path = dir.join(format!("state-{}.json", std::process::id()));
+    let saved = saved_window(Some(64), Some(32), 1280, 720, false);
+
+    write_window_state(&path, &saved).unwrap();
+    assert_eq!(load_window_state(&path), Some(saved));
+
+    // A truncated/hand-edited file degrades to the default, never panics.
+    std::fs::write(&path, "{ not valid json").unwrap();
+    assert_eq!(load_window_state(&path), None);
+
+    let _ = std::fs::remove_file(&path);
+}
