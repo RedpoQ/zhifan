@@ -65,6 +65,21 @@ export type RunView = {
   updatedAt: string
 }
 
+/**
+ * What this build can actually do, as three independent facts.
+ *
+ * `credential_configured` means "a key is stored"; it has never meant "a run
+ * can start". `runtime_ready` is the fact that matters for sending, and
+ * `reason` says which fact is blocking (`no_runtime` / `no_profile` /
+ * `no_credential`) so the panel can explain it in the user's own language.
+ */
+export type AgentCapability = {
+  runtime_ready: boolean
+  profile_ready: boolean
+  credential_configured: boolean
+  reason: 'no_runtime' | 'no_profile' | 'no_credential' | null
+}
+
 export type EventPage = {
   runId: string
   events: AgentEvent[]
@@ -258,6 +273,10 @@ async function request<T>(
     return undefined as T
   }
   return JSON.parse(response.text) as T
+}
+
+export function getAgentCapability(signal?: AbortSignal): Promise<AgentCapability> {
+  return request<AgentCapability>('GET', '/api/agent/capability', { signal })
 }
 
 export function createRun(input: CreateRunInput, signal?: AbortSignal): Promise<RunView> {

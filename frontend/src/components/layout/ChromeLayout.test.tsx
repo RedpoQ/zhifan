@@ -44,7 +44,20 @@ vi.mock('@/lib/desktop-config-api', async (importOriginal) => {
 
 vi.mock('@/lib/clients/agent', async (importOriginal) => {
   const actual = await importOriginal<typeof import('@/lib/clients/agent')>()
-  return { ...actual, createRun: vi.fn(), getRun: vi.fn(), getRunEvents: vi.fn(), cancelRun: vi.fn() }
+  return {
+    ...actual,
+    // 能力端点是就绪判据的第二份事实：runtime 已装配才可能渲染输入框。
+    getAgentCapability: vi.fn().mockResolvedValue({
+      runtime_ready: true,
+      profile_ready: true,
+      credential_configured: true,
+      reason: null,
+    }),
+    createRun: vi.fn(),
+    getRun: vi.fn(),
+    getRunEvents: vi.fn(),
+    cancelRun: vi.fn(),
+  }
 })
 
 // jsdom 没有 PointerEvent：用 MouseEvent 承载 clientX，并保留 pointerId。

@@ -4,10 +4,11 @@ import { Link, useLocation } from 'react-router-dom'
 
 import { AgentToggle } from '@/components/layout/AgentToggle'
 import { Button } from '@/components/ui/button'
-import { cancelRun, createRun, getRun, getRunEvents, TERMINAL_RUN_STATES } from '@/lib/clients/agent'
+import { cancelRun, createRun, getAgentCapability, getRun, getRunEvents, TERMINAL_RUN_STATES, AgentApiError } from '@/lib/clients/agent'
+import type { AgentCapability } from '@/lib/clients/agent'
 import { AgentRunTracker, type RunTrackerSnapshot } from '@/lib/clients/agent-runs'
 import { pageTitleForPath } from '@/lib/routes'
-import { getConfigStatus } from '@/lib/desktop-config-api'
+import { getConfigStatus, type ConfigStatus } from '@/lib/desktop-config-api'
 import { setAgentOpen, useChromeLayout } from '@/lib/chrome/layout-preferences'
 import { SHELL_MIN_WIDTHS } from '@/lib/chrome/shell-layout'
 import { cn } from '@/lib/utils'
@@ -17,8 +18,10 @@ import { cn } from '@/lib/utils'
  *
  * 边界（`DESKTOP_V1_CONTRACTS.md` §4：`components/agent/**` 归 W2）：
  * - 这里是**壳层的抽屉与就绪判定**，不是第二套 Agent 领域 UI；
- * - 未配置模型时不发任何 `/api/agent/*` 请求，只显示明确空状态与设置入口；
- * - 已配置时复用既有 client（`lib/clients/agent`）与 `AgentRunTracker` 轮询，
+ * - 就绪判定读两份只读事实：`/api/desktop/config/status`（有没有 Key）与
+ *   `/api/agent/capability`（runtime / profile / 凭证三元状态）。就绪不等于
+ *   “有 Key”：运行时未装配时只显示空状态与原因，不渲染可发送的输入框；
+ * - 就绪时复用既有 client（`lib/clients/agent`）与 `AgentRunTracker` 轮询，
  *   不在这里自建计时器或事件去重规则；
  * - 一次只跟踪一个 run：运行中不给第二次发送留出"静默丢 run"的路径；
  *   面板关闭/卸载时停轮询、丢弃在途 `createRun` 的结果，不留无人跟踪的轮询。
@@ -34,14 +37,67 @@ import { cn } from '@/lib/utils'
 
 const AGENT_RUN_SOURCE = { getRun, getRunEvents, cancelRun }
 
+/**
+ * 就绪是三件事，不是一件：
+ * - `no-runtime`：本次构建没有装配 Agent 运行时。与 Key、与模型都无关，
+ *   即使 Key 已配也发不出去，所以这里**不渲染输入框**；
+ * - `no-profile`：有运行时但没有模型路由（provider profile）；
+ * - `no-credential`：有运行时、有路由，但没有本地凭证；
+ * - `ready`：三者齐备，才出现可发送的输入。
+ *
+ * 旧判据只有“有没有 Key”（`ConfigStatus.configured`），它回答的是凭证问题，
+ * 却曾被当成“能不能跑”的答案（P0-F）。
+ */
 type Readiness =
   | { status: 'loading' }
-  | { status: 'unconfigured' }
-  | { status: 'configured' }
   | { status: 'error'; message: string }
+  | { status: 'no-runtime' }
+  | { status: 'no-profile' }
+  | { status: 'no-credential' }
+  | { status: 'ready' }
+
+/**
+ * 后端英文 message 不是用户文案。这里把可机读的 `reason` 翻成人能看懂、
+ * 且能据此行动的一句；返回 null 表示该 reason 未在此处理，交给调用方兑底。
+ */
+function describeModelNotConfigured(reason: string | null): string | null {
+  if (reason === 'no_runtime') {
+    return 'Agent 运行时未装配：这个版本还无法真正发起运行，配置 Key 不会改变这一点。'
+  }
+  if (reason === 'no_profile') {
+    return '还没有可用的模型路由（provider profile），服务端无法为这次运行选定模型。'
+  }
+  return null
+}
+
+function readinessFrom(config: ConfigStatus, capability: AgentCapability): Readiness {
+  // 顺序有意：运行时未装配优先。此时“配了 Key 就能用”是不成立的，
+  // 先报凭证问题会让用户去改一个改不好这件事的地方。
+  if (!capability.runtime_ready) return { status: 'no-runtime' }
+  if (!capability.profile_ready) return { status: 'no-profile' }
+  // 能力端点是凭证判据的来源；旧后端不带该字段时回落到 config/status 的同一判据。
+  const credentialConfigured = capability.credential_configured ?? config.configured
+  if (!credentialConfigured) return { status: 'no-credential' }
+  return { status: 'ready' }
+}
 
 function describeError(reason: unknown): string {
   return reason instanceof Error && reason.message ? reason.message : '请求失败，请稍后重试'
+}
+
+function describeRunError(reason: unknown): string {
+  if (reason instanceof AgentApiError) {
+    if (reason.code === 'MODEL_NOT_CONFIGURED') {
+      return (
+        describeModelNotConfigured(reason.reason)
+        ?? '模型尚未配置：服务端没有可用的运行时、模型路由或凭证。'
+      )
+    }
+    if (reason.code === 'SOURCE_UNAVAILABLE') {
+      return 'Agent 服务暂不可用（本地服务未就绪），这次请求没有开始。'
+    }
+  }
+  return describeError(reason)
 }
 
 function isTerminal(snapshot: RunTrackerSnapshot | null): boolean {
@@ -60,10 +116,12 @@ function AgentPanel({ draft, onDraftChange }: DraftProps) {
 
   useEffect(() => {
     let cancelled = false
-    getConfigStatus()
-      .then((config) => {
+    // 两份事实一起读：`config` 说“有没有 Key”，能力端点说“能不能跑”。
+    // 任何一份读不到都不假装就绪。
+    Promise.all([getConfigStatus(), getAgentCapability()])
+      .then(([config, capability]) => {
         if (cancelled) return
-        setReadiness(config.configured ? { status: 'configured' } : { status: 'unconfigured' })
+        setReadiness(readinessFrom(config, capability))
       })
       .catch((reason: unknown) => {
         if (cancelled) return
@@ -93,10 +151,34 @@ function AgentPanel({ draft, onDraftChange }: DraftProps) {
     )
   }
 
-  if (readiness.status === 'unconfigured') {
+  if (readiness.status === 'no-runtime') {
+    return (
+      <div className="space-y-2 px-4 py-6 text-sm text-[var(--secondary)]" data-testid="agent-runtime-unavailable">
+        <p className="font-semibold text-[var(--ink)]">Agent 运行时未装配</p>
+        <p data-testid="agent-readiness-state">运行时未装配</p>
+        <p>这个版本还没有装配可用的 Agent 运行时（runtime）。即使已经保存 API Key，发送也不会成功，所以这里不提供输入框。</p>
+        <p>本地笔记、资料、复习与旧复习队列不依赖 Agent 运行时，可以照常使用。</p>
+      </div>
+    )
+  }
+
+  if (readiness.status === 'no-profile') {
+    return (
+      <div className="space-y-2 px-4 py-6 text-sm text-[var(--secondary)]" data-testid="agent-profile-missing">
+        <p className="font-semibold text-[var(--ink)]">尚未配置模型路由</p>
+        <p data-testid="agent-readiness-state">模型路由未配置</p>
+        <p>Agent 运行时已就绪，但还没有可用的 provider profile，服务端无法为运行选定模型。</p>
+        <p>本地笔记、资料、复习与旧复习队列不依赖模型，可以照常使用。</p>
+        <Button asChild variant="secondary"><Link to="/settings">去设置查看模型配置</Link></Button>
+      </div>
+    )
+  }
+
+  if (readiness.status === 'no-credential') {
     return (
       <div className="space-y-2 px-4 py-6 text-sm text-[var(--secondary)]" data-testid="agent-unconfigured">
         <p className="font-semibold text-[var(--ink)]">尚未配置模型</p>
+        <p data-testid="agent-readiness-state">凭证未配置</p>
         <p>Agent 需要先配置可用的模型提供商与 API Key；在此之前不会发起任何模型请求。</p>
         <p>本地笔记、资料、复习与旧复习队列不依赖模型，可以照常使用。</p>
         <Button asChild variant="secondary"><Link to="/settings">去设置配置模型</Link></Button>
@@ -104,7 +186,17 @@ function AgentPanel({ draft, onDraftChange }: DraftProps) {
     )
   }
 
-  return <AgentComposer draft={draft} onDraftChange={onDraftChange} />
+  return (
+    <>
+      <p
+        data-testid="agent-readiness-state"
+        className="shrink-0 border-b border-[var(--border)] px-3 py-2 text-xs text-[var(--secondary)]"
+      >
+        可用
+      </p>
+      <AgentComposer draft={draft} onDraftChange={onDraftChange} />
+    </>
+  )
 }
 
 function AgentComposer({ draft, onDraftChange }: DraftProps) {
@@ -165,7 +257,7 @@ function AgentComposer({ draft, onDraftChange }: DraftProps) {
       if (!mountedRef.current) return
       // 关闭面板引起的中止不是用户可见的错误。
       if (reason instanceof DOMException && reason.name === 'AbortError') return
-      setError(describeError(reason))
+      setError(describeRunError(reason))
     } finally {
       createRunAbortRef.current = null
       if (mountedRef.current) setSending(false)
@@ -179,7 +271,7 @@ function AgentComposer({ draft, onDraftChange }: DraftProps) {
     // 否则服务端会留下没人跟踪的 running；取消结果回到快照后“发送”才会重新可用。
     tracker.stop()
     void tracker.cancel().catch((reason: unknown) => {
-      if (mountedRef.current) setError(describeError(reason))
+      if (mountedRef.current) setError(describeRunError(reason))
     })
   }
 

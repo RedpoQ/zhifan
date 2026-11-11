@@ -6,7 +6,8 @@ import { AgentDock } from '@/components/layout/AgentDock'
 import { AgentToggle } from '@/components/layout/AgentToggle'
 import { TopNav } from '@/components/layout/TopNav'
 import * as agent from '@/lib/clients/agent'
-import type { RunView } from '@/lib/clients/agent'
+import { AgentApiError } from '@/lib/clients/agent'
+import type { AgentCapability, RunView } from '@/lib/clients/agent'
 import * as desktopConfig from '@/lib/desktop-config-api'
 import { resetChromeLayout } from '@/lib/chrome/layout-preferences'
 
@@ -22,6 +23,7 @@ vi.mock('@/lib/clients/agent', async (importOriginal) => {
     getRun: vi.fn(),
     getRunEvents: vi.fn(),
     cancelRun: vi.fn(),
+    getAgentCapability: vi.fn(),
   }
 })
 
@@ -31,6 +33,7 @@ vi.mock('@/lib/desktop-config-api', async (importOriginal) => {
 })
 
 const getConfigStatus = vi.mocked(desktopConfig.getConfigStatus)
+const getAgentCapability = vi.mocked(agent.getAgentCapability)
 const createRun = vi.mocked(agent.createRun)
 const getRun = vi.mocked(agent.getRun)
 const getRunEvents = vi.mocked(agent.getRunEvents)
@@ -60,7 +63,22 @@ function renderDock(entry = '/') {
   return render(<MemoryRouter initialEntries={[entry]}><TopNav actions={<AgentToggle />} /><AgentDock /></MemoryRouter>)
 }
 
+/**
+ * 能力端点返回的三元事实。默认“全部就绪”，单个用例只覆盖它关心的那一位，
+ * 避免把“有 Key”当成“能跑”（P0-F 的整个问题就在这个等号上）。
+ */
+function capability(overrides: Partial<AgentCapability> = {}): AgentCapability {
+  return {
+    runtime_ready: true,
+    profile_ready: true,
+    credential_configured: true,
+    reason: null,
+    ...overrides,
+  }
+}
+
 function configureModel() {
+  getAgentCapability.mockResolvedValue(capability())
   getConfigStatus.mockResolvedValue({
     configured: true,
     provider: 'deepseek',
@@ -106,6 +124,9 @@ describe('Agent 面板的当前页面上下文', () => {
 beforeEach(() => {
   vi.clearAllMocks()
   resetChromeLayout()
+  getAgentCapability.mockResolvedValue(
+    capability({ credential_configured: false, reason: 'no_credential' }),
+  )
   getConfigStatus.mockResolvedValue({
     configured: false,
     provider: null,
@@ -296,5 +317,98 @@ describe('AgentDock shell layout contract', () => {
     fireEvent.keyDown(textarea, { key: 'Escape' })
     expect(screen.queryByLabelText('给 Agent 的消息')).not.toBeInTheDocument()
     expect(screen.getByRole('button', { name: '打开 Agent' })).toHaveAttribute('aria-expanded', 'false')
+  })
+})
+
+// ---------------------------------------------------------------------------
+// P0-F: 就绪判据不能只看“有没有 Key”。运行时未装配、凭证未配置、可用是三种
+// 不同状态，面板必须如实区分；Key 已配但 runtime 未装配时不允许发送。
+// ---------------------------------------------------------------------------
+
+describe('AgentDock 三态就绪', () => {
+  function configureKeyOnly() {
+    // 用户已存 Key（旧判据会在这里直接放行），但本次构建没有装配 runtime。
+    getAgentCapability.mockResolvedValue(
+      capability({ runtime_ready: false, reason: 'no_runtime' }),
+    )
+  }
+
+  it('runtime 未装配时即使有 Key 也不提供可发送的输入框', async () => {
+    configureKeyOnly()
+    renderDock()
+    fireEvent.click(screen.getByRole('button', { name: '打开 Agent' }))
+
+    const state = await screen.findByTestId('agent-runtime-unavailable')
+    expect(state).toBeInTheDocument()
+    expect(screen.getByTestId('agent-readiness-state')).toHaveTextContent('运行时未装配')
+    expect(screen.queryByLabelText('给 Agent 的消息')).not.toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: '发送' })).not.toBeInTheDocument()
+    expect(createRun).not.toHaveBeenCalled()
+  })
+
+  it('凭证未配置与运行时未装配是两种文案，不能混用', async () => {
+    getAgentCapability.mockResolvedValue(
+      capability({ credential_configured: false, reason: 'no_credential' }),
+    )
+    renderDock()
+    fireEvent.click(screen.getByRole('button', { name: '打开 Agent' }))
+
+    expect(await screen.findByTestId('agent-unconfigured')).toBeInTheDocument()
+    expect(screen.getByTestId('agent-readiness-state')).toHaveTextContent('凭证未配置')
+    expect(screen.queryByTestId('agent-runtime-unavailable')).not.toBeInTheDocument()
+    expect(screen.queryByLabelText('给 Agent 的消息')).not.toBeInTheDocument()
+  })
+
+  it('runtime 已装配且凭证已配置时才呈现可发送状态', async () => {
+    configureModel()
+    renderDock()
+    const textarea = await openComposer()
+
+    expect(screen.getByTestId('agent-readiness-state')).toHaveTextContent('可用')
+    fireEvent.change(textarea, { target: { value: '解释一下二分查找' } })
+    expect(screen.getByRole('button', { name: '发送' })).toBeEnabled()
+    expect(screen.queryByTestId('agent-runtime-unavailable')).not.toBeInTheDocument()
+  })
+
+  it('把后端英文的 “DSH integration is not authorized yet” 换成人能看懂的说明', async () => {
+    configureModel()
+    // 竞态：能力端点说“可用”，但真正创建 run 时后端仍然没有 runtime。
+    createRun.mockRejectedValue(
+      new AgentApiError(
+        'no agent runtime is configured; DSH integration is not authorized yet',
+        'MODEL_NOT_CONFIGURED',
+        503,
+        'no_runtime',
+      ),
+    )
+    renderDock()
+    await openComposer()
+
+    typeAndSend('解释一下二分查找')
+
+    const alert = await screen.findByRole('alert')
+    expect(alert).toHaveTextContent('运行时未装配')
+    expect(alert.textContent).not.toContain('DSH integration')
+    expect(alert.textContent).not.toContain('not authorized yet')
+  })
+
+  it('消费 reason=no_profile，而不是把服务端英文原样显示', async () => {
+    configureModel()
+    createRun.mockRejectedValue(
+      new AgentApiError(
+        'no provider profile is configured for agent runs',
+        'MODEL_NOT_CONFIGURED',
+        503,
+        'no_profile',
+      ),
+    )
+    renderDock()
+    await openComposer()
+
+    typeAndSend('解释一下二分查找')
+
+    const alert = await screen.findByRole('alert')
+    expect(alert).toHaveTextContent('模型路由')
+    expect(alert.textContent).not.toContain('provider profile is configured')
   })
 })
