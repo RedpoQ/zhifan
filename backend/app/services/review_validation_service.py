@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import hashlib
 import json
 import sqlite3
 from contextlib import closing
@@ -11,7 +10,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
-from app.services.answer_service import submit_answer_in_connection
+from app.services.answer_service import submit_answer_in_connection, submission_fingerprint
 from app.models.question_delivery import learner_delivery, learner_delivery_stem
 from app.models.question_types import normalize_question_type
 from app.storage.history import require_current_unit, is_current_unit, learner_observation
@@ -97,13 +96,8 @@ def _json(value: object, fallback: Any) -> Any:
 
 
 def _fingerprint(answer: str, answer_payload: dict[str, Any], action: str = "answer") -> str:
-    canonical = json.dumps(
-        {"answer": answer.strip(), "answerPayload": answer_payload, **({"action": action} if action != "answer" else {})},
-        ensure_ascii=False,
-        sort_keys=True,
-        separators=(",", ":"),
-    )
-    return hashlib.sha256(canonical.encode("utf-8")).hexdigest()
+    """This path's name for the one shared submission fingerprint rule."""
+    return submission_fingerprint(answer, answer_payload, action)
 
 
 def _submission_status(result: str, context: dict[str, Any]) -> str:

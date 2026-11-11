@@ -6,10 +6,14 @@ import json
 from typing import Any, Literal
 
 from fastapi import APIRouter, HTTPException
-from pydantic import BaseModel
+from pydantic import BaseModel, Field, field_validator
 
 from app.models.question_types import normalize_question_type
-from app.services.answer_service import InvalidObservationSubmission, submit_answer
+from app.services.answer_service import (
+    AnswerIdempotencyConflict,
+    InvalidObservationSubmission,
+    submit_answer,
+)
 from app.models.question_delivery import (
     LearnerTextContractError,
     learner_delivery,
@@ -284,6 +288,19 @@ class AnswerRequest(BaseModel):
     action: Literal["answer", "skip"] = "answer"
     answer: str | None = None
     answerPayload: dict[str, Any] | None = None
+    # Optional retry key. Absent means an older client: no dedupe, behaviour
+    # unchanged. Present means the client will reuse it for retries of the same
+    # submission, so the server can replay instead of writing a second Attempt.
+    idempotencyKey: str | None = Field(default=None, min_length=1, max_length=200)
+
+    @field_validator("idempotencyKey")
+    @classmethod
+    def _require_visible_key(cls, value: str | None) -> str | None:
+        # Reject a blank key instead of silently treating it as "no key": the
+        # client would believe retries are deduplicated when they are not.
+        if value is not None and not value.strip():
+            raise ValueError("幂等键不能只包含空白字符。")
+        return value
 
 
 class AnswerResponse(BaseModel):
@@ -311,9 +328,15 @@ def answer_question(question_id: str, body: AnswerRequest) -> AnswerResponse:
             db_path=db_path,
             answer_payload=answer_payload,
             action=body.action,
+            idempotency_key=body.idempotencyKey,
         )
     except InvalidObservationSubmission as exc:
         raise HTTPException(status_code=422, detail={"code": "INVALID_OBSERVATION_SUBMISSION", "message": str(exc)}) from exc
+    except AnswerIdempotencyConflict as exc:
+        raise HTTPException(
+            status_code=409,
+            detail={"code": "IDEMPOTENCY_CONFLICT", "message": str(exc)},
+        ) from exc
     except LearnerTextContractError as exc:
         raise HTTPException(
             status_code=409,

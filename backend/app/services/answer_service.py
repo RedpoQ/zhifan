@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import hashlib
 import json
 import re
 import uuid
@@ -15,9 +16,11 @@ from app.storage.history import require_answerable_question, is_self_checked_tas
 from app.storage import (
     connection,
     find_weakness_item_for_question,
+    get_answer_attempt_idempotency,
     get_learning_unit,
     get_question,
     insert_answer_attempt,
+    insert_answer_attempt_idempotency,
     insert_weakness_item,
     update_weakness_review_status,
     update_weakness_item,
@@ -46,10 +49,47 @@ class AnswerResult:
     weakness_item_id: str | None
     evaluation: dict[str, Any] = field(default_factory=dict)
     observation: dict[str, Any] = field(default_factory=dict)
+    # True when an idempotency key matched a committed submission and nothing was
+    # written. Callers use it to skip the side effects of a fresh submission.
+    replayed: bool = False
 
 
 class InvalidObservationSubmission(ValueError):
     pass
+
+
+class AnswerIdempotencyConflict(ValueError):
+    """One idempotency key was reused for a different submission."""
+
+
+def submission_fingerprint(
+    answer: str,
+    answer_payload: dict[str, Any],
+    action: str = "answer",
+) -> str:
+    """Canonical fingerprint of one answer submission.
+
+    Only the three client-supplied fields that decide what the Attempt means
+    participate: the answer text, the structured payload, and the action
+    (omitted when it is the default ``answer``). ``question_id`` is not included
+    because it is already the first half of the idempotency key's scope, and
+    server-derived values (timestamp, attempt id, question revision) are not
+    included because an identical retry recomputes them differently. Keys are
+    sorted and separators are fixed so the same request always hashes the same;
+    the review-validation path shares this function so both answer paths agree on
+    what "the same submission" means.
+    """
+    canonical = json.dumps(
+        {
+            "answer": answer.strip(),
+            "answerPayload": answer_payload,
+            **({"action": action} if action != "answer" else {}),
+        },
+        ensure_ascii=False,
+        sort_keys=True,
+        separators=(",", ":"),
+    )
+    return hashlib.sha256(canonical.encode("utf-8")).hexdigest()
 
 
 def _judge_answer(
@@ -188,6 +228,60 @@ def _judge_persisted_text_answer(
     )
 
 
+def _replay_answer_attempt(
+    conn: Any,
+    *,
+    question_id: str,
+    question_row: Any,
+    idempotency_key: str,
+    fingerprint: str,
+    sync_weakness: bool,
+) -> AnswerResult | None:
+    """The original result for an already-committed key, or ``None`` if unused.
+
+    Same key + same fingerprint rebuilds the response from the stored Attempt, so
+    the caller gets the first response back rather than a second Attempt. Same
+    key + different fingerprint is a conflict: one key names one submission.
+    """
+    existing = get_answer_attempt_idempotency(
+        conn,
+        question_id=question_id,
+        idempotency_key=idempotency_key,
+    )
+    if existing is None:
+        return None
+    if str(existing["request_fingerprint"]) != fingerprint:
+        raise AnswerIdempotencyConflict("同一幂等键不能用于不同的作答内容。")
+
+    context = _json_loads(existing["observation_context_json"], {})
+    result = str(existing["result"])
+    weakness_item_id = None
+    if sync_weakness and context.get("observationKind") == "performance" and result in {"wrong", "partial"}:
+        # The first submission either found or created the question's single
+        # weakness item; re-reading it reproduces that field without writing.
+        learning_unit_row = get_learning_unit(conn, question_row["learning_unit_id"])
+        existing_weakness = find_weakness_item_for_question(
+            conn,
+            document_id=learning_unit_row["document_id"] if learning_unit_row else "",
+            learning_unit_id=question_row["learning_unit_id"],
+            question_id=question_id,
+        )
+        weakness_item_id = existing_weakness["id"] if existing_weakness is not None else None
+
+    missing_points = _json_loads(existing["missing_points_json"], [])
+    evaluation = _json_loads(existing["evaluation_json"], {})
+    return AnswerResult(
+        attempt_id=str(existing["attempt_id"]),
+        result=result,
+        missing_points=[str(item) for item in missing_points],
+        error_reason=str(existing["error_reason"] or ""),
+        weakness_item_id=weakness_item_id,
+        evaluation=evaluation if isinstance(evaluation, dict) else {},
+        observation=learner_observation(context),
+        replayed=True,
+    )
+
+
 def submit_answer_in_connection(
     conn: Any,
     question_id: str,
@@ -199,6 +293,7 @@ def submit_answer_in_connection(
     sync_weakness: bool = True,
     action: str = "answer",
     provenance: str = "answer_api",
+    idempotency_key: str | None = None,
 ) -> AnswerResult | None:
     """Create an AnswerAttempt using an existing caller-owned transaction.
 
@@ -208,11 +303,34 @@ def submit_answer_in_connection(
 
     Review validation owns a specific WeaknessItem through its ReviewTask, so
     it disables the ordinary question-wide weakness synchronization.
+
+    ``idempotency_key`` is opt-in per caller: when given, the Attempt and the
+    key's mapping (``answer_attempt_idempotency``) are written here, in the
+    caller's transaction, and a repeat of the same key + fingerprint reads the
+    committed Attempt back instead of creating a second one. Callers that own
+    their own retry index (recall, review validation) pass no key and keep their
+    existing behaviour.
     """
     payload = answer_payload or {}
     question_row = get_question(conn, question_id)
     if question_row is None:
         return None
+    fingerprint = submission_fingerprint(user_answer, payload, action)
+    if idempotency_key is not None:
+        # Replay is a read of an already-committed fact: it runs before the
+        # answerability check so a retry still gets its original result after the
+        # unit was superseded, and it writes nothing (Evidence stays recomputed
+        # from answer_attempts by the learning-semantics services).
+        replayed = _replay_answer_attempt(
+            conn,
+            question_id=question_id,
+            question_row=question_row,
+            idempotency_key=idempotency_key,
+            fingerprint=fingerprint,
+            sync_weakness=sync_weakness,
+        )
+        if replayed is not None:
+            return replayed
     require_answerable_question(conn, question_id)
     learning_unit_row = get_learning_unit(conn, question_row["learning_unit_id"])
 
@@ -312,6 +430,18 @@ def submit_answer_in_connection(
         created_at=resolved_timestamp,
         observation_context_json=json.dumps(context, ensure_ascii=False),
     )
+    if idempotency_key is not None:
+        # Same transaction as the Attempt: if this insert fails (duplicate key,
+        # foreign key, guard trigger) the Attempt rolls back with it, so no
+        # orphan Attempt can exist without its retry mapping.
+        insert_answer_attempt_idempotency(
+            conn,
+            question_id=question_id,
+            idempotency_key=idempotency_key,
+            request_fingerprint=fingerprint,
+            attempt_id=resolved_attempt_id,
+            created_at=resolved_timestamp,
+        )
 
     weakness_item_id = None
     if sync_weakness and context["observationKind"] == "performance" and judgment.result in {"wrong", "partial"}:
@@ -379,6 +509,7 @@ def submit_answer(
     db_path: Path | str,
     answer_payload: dict[str, Any] | None = None,
     action: str = "answer",
+    idempotency_key: str | None = None,
 ) -> AnswerResult | None:
     """Submit an answer and atomically create/update weakness evidence."""
     resolved_db_path = Path(db_path)
@@ -395,10 +526,17 @@ def submit_answer(
                 user_answer,
                 answer_payload=answer_payload,
                 action=action,
+                idempotency_key=idempotency_key,
             )
             if result is None:
                 conn.rollback()
                 return None
+            if result.replayed:
+                # A retry of a committed submission: the first call already put
+                # this evidence into the review task. Re-syncing would rewrite
+                # Review-domain state from a stale retry.
+                conn.commit()
+                return result
             # ReviewTask V1 is one-to-one with the WeaknessItem and presents
             # that item's current reason/source refs, so new evidence must
             # reach the task inside this transaction. The decision to reopen a

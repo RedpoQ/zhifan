@@ -610,3 +610,21 @@ Design Freeze 的含义：
 
 - B：复用 `change_lifecycle`（`HANDOVER.md` §2 的最小修法，约 10 行、不加路由）——被否决：会把 `completed → completed` 从 `UNCHANGED` 改成有条件 `APPLIED`，破坏既有公共端点语义与依赖它的断言，并让「完成」这一个动作同时兼管「确认」。
 - C：保持终态、不做任何动作——被否决：风险最低但 `reconfirm_required` 永远是死路，三态中有一态成为只读陷阱。
+
+## 2026-11-09：普通答题引入可选幂等键（旁表 `answer_attempt_idempotency`，migration `0014`）
+
+决定：
+
+- `POST /api/questions/{question_id}/answer` 接受可选 `idempotencyKey`。不带键 = 旧客户端，行为与之前完全一致（每次新 Attempt、不写旁表）。
+- 键的作用域是 `(question_id, idempotency_key)`（复合主键），与 `recall_submissions`、`review_validation_attempts` 的既有作用域规则一致。理由：请求寻址的就是这道题；本产品没有用户身份（无 users 表、无鉴权），也没有落在答题路径上的持久会话（学习会话是前端状态），把这两个维度写进键只会得到常量或让跨重启重试失效。同一字符串键在不同题目下互不影响。
+- `attempt_id` 一对一：`REFERENCES answer_attempts(id) ON DELETE RESTRICT ON UPDATE RESTRICT` + `UNIQUE`。Attempt 是 append-only 学习者事实，任何“映射还在、Attempt 没了”或级联删除都是缺陷，因此显式 RESTRICT；插入触发器额外拒绝“映射指向别的题目的 Attempt”，映射本身禁止 UPDATE（不可变）。
+- 键与 fingerprint 由**客户端**生成并维护：一次提交内容（answer / answerPayload / action）对应一个键，重试复用同一个键；内容变了要换键。fingerprint = sha256 规范化 JSON，只含这三个客户端字段（`question_id` 已是键作用域的一半；时间戳、attempt id、题目 revision 属服务端派生，重试必然重算，不能参与）。
+- 同键同 fingerprint → 返回首次结果（从已提交 Attempt 重建响应，包含 `weaknessItemId`，body 与首次一致），不新建行；同键异 fingerprint → 409 `IDEMPOTENCY_CONFLICT`。重放是读语义：不重跑 `sync_review_task_evidence_in_connection`，也不改变 Evidence 的口径。
+- 事务：旁表行与 Attempt 在 `submit_answer` 的同一个 `BEGIN IMMEDIATE` 内写入（写点在 `submit_answer_in_connection`），任一失败整体回滚，不留孤儿 Attempt。Evidence / Interpretation 仍然只从 `answer_attempts` 只读重算，旁表不存结果，不是第二个事实源。
+- 不回填：0014 之前产生的 Attempt 没有键（当时没有客户端会发），伪造映射等于编造请求身份；它们保持无映射，读取与重算行为不变。
+
+原因：网络重试一次就会产生两条 Attempt，两条又各自被聚合进 supporting/counter evidence，重复计算学习者证据。
+
+代价：只有会发键的客户端受保护；服务端不替客户端发明键（否则无法区分“重试”与“真的又答了一次”）。
+
+替代方案：给 `answer_attempts` 加 `idempotency_key` 列——被否决：要么违反 append-only 事实表语义，要么在既有表上做 `ALTER`，且单列 `UNIQUE` 无法表达按题作用域。
