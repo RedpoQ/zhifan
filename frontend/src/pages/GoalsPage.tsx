@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState, type ChangeEvent } f
 import { Link, useNavigate, useParams } from 'react-router-dom'
 
 import { BudgetConflictPanel } from '@/components/goals/BudgetConflictPanel'
+import { CompletionConfirmationNotice } from '@/components/goals/CompletionConfirmationNotice'
 import { ExternalLearningForm } from '@/components/goals/ExternalLearningForm'
 import { GoalCard } from '@/components/goals/GoalCard'
 import { ProgressPanel } from '@/components/goals/ProgressPanel'
@@ -10,6 +11,7 @@ import { Button } from '@/components/ui/button'
 import { PageHeader } from '@/components/ui/page-header'
 import { Input } from '@/components/ui/input'
 import { SURFACE_BLOCK, SURFACE_SECTION } from '@/components/ui/surface'
+import { CARD_TITLE, SUBSECTION_TITLE } from '@/components/ui/typography'
 import {
   GOAL_KIND_LABELS,
   LIFECYCLE_LABELS,
@@ -32,6 +34,7 @@ import {
   type GoalKind,
   type GoalProgress,
   type GoalSummary,
+  type GoalWrite,
   type LifecycleStatus,
   type TaskStatus,
 } from '@/lib/clients/goals'
@@ -64,6 +67,72 @@ function isIdempotencyConflict(reason: unknown): boolean {
     reason instanceof GoalApiError &&
     (reason.code === 'IDEMPOTENCY_CONFLICT' || reason.status === 409)
   )
+}
+
+/** 生命周期文案只从 `LIFECYCLE_LABELS` 取；`unspecified` 没有标签，说“状态未知”。 */
+function lifecycleLabel(status: LifecycleStatus | 'unspecified'): string {
+  return status === 'unspecified' ? '状态未知' : LIFECYCLE_LABELS[status]
+}
+
+/**
+ * 可观察进度：只复述 `/progress` 投影里的真实计数（完成/总数、活动次数、自报
+ * 条数），**不合成百分比**——载荷里的 `combinedPercentage` 恒为 `null`，这里也
+ * 不从头算一个。投影读不到就说“还没读回来”，不画 0/0。
+ */
+function observableProgressLines(progress: GoalProgress | null): string[] {
+  if (!progress) return ['进度还没有读回来：这里不填 0，也不估一个数字。']
+  const { taskCompletion, activityCompletion, selfReport, evidenceConclusion } = progress.progress
+  const done = taskCompletion.byStatus.done ?? 0
+  return [
+    taskCompletion.planRevisionNo === null
+      ? '任务：尚无已采纳计划，完成数不适用'
+      : `任务：第 ${taskCompletion.planRevisionNo} 版计划，完成 ${done}/${taskCompletion.tasks}`,
+    `活动记录：${activityCompletion.activities} 次${
+      activityCompletion.recordedMinutes === null
+        ? '（时长未记录）'
+        : `，记录 ${activityCompletion.recordedMinutes} 分钟`
+    }`,
+    `自报记录：${selfReport.records} 条（未验证，不等于掌握）`,
+    evidenceConclusion.status === 'not_established'
+      ? '证据结论：尚未建立（不等于能力为零）'
+      : `证据结论：有 ${evidenceConclusion.objectiveProfiles.length} 个目标版本画像`,
+  ]
+}
+
+/**
+ * 下一步行动：只从目标自己的真实状态推导（生命周期、是否有意图版本、完成标准、
+ * 当前计划里的任务状态）。不提供这一版界面做不到的动作，也不把“完成了几个任务”
+ * 译成“完成度”。
+ */
+function nextActionLines(detail: GoalDetail): string[] {
+  const status = detail.lifecycleStatus
+  if (status === 'completed' || status === 'archived') {
+    return ['这个目标已经结束：记录只读保留，不需要新的行动。']
+  }
+  const lines: string[] = []
+  if (status === 'paused') lines.push('目标已暂停：需要继续时点列表里的「继续」。')
+  if (!detail.intent) {
+    lines.push('还没有意图版本：目标内容与完成条件都还没有建立。')
+  } else if (!detail.intent.completionCriteria?.trim()) {
+    lines.push('完成标准尚未填写：目标仍可推进，只是完成时没有可核对的条件。')
+  }
+  const tasks = detail.plan?.tasks ?? []
+  const inProgress = tasks.find((task) => task.status === 'in_progress')
+  const todo = tasks.find((task) => task.status === 'todo')
+  if (!detail.plan) {
+    lines.push('还没有已采纳的计划：在下方「当前计划」里保存一份建议并采纳。')
+  } else if (inProgress) {
+    lines.push(`继续进行中的任务：「${inProgress.title}」`)
+  } else if (todo) {
+    lines.push(`开始下一项待开始任务：「${todo.title}」`)
+  } else if (tasks.length > 0) {
+    lines.push('当前计划的每一项都已结束（完成/跳过/取消）：核对完成条件后再决定目标是否完成。')
+  }
+  // 计划里没有任何任务且完成标准已填：不造一个动作，也不留空白卡。
+  if (lines.length === 0) {
+    lines.push('当前没有等待你推进的动作：目标内容、完成标准与计划都已就绪。')
+  }
+  return lines
 }
 
 export function GoalsPage() {
@@ -107,6 +176,8 @@ export function GoalsPage() {
     error: string | null
   } | null>(null)
   const [reconfirmSuccess, setReconfirmSuccess] = useState('')
+  // 生命周期写入成功后的公告：状态变化要看得见（不只是卡片上一个词换了）。
+  const [lifecycleNotice, setLifecycleNotice] = useState('')
   // 单飞锁用 ref：按钮被点得比一次渲染还快时，state 仍是旧的。
   const reconfirmInFlight = useRef(false)
 
@@ -373,11 +444,18 @@ export function GoalsPage() {
 
   async function changeLifecycle(status: LifecycleStatus) {
     if (!selectedId) return
+    setLifecycleNotice('')
     await run(async () => {
-      await changeGoalLifecycle(selectedId, { status })
+      const written = await changeGoalLifecycle(selectedId, { status })
       await loadGoals()
       reloadDetail()
+      announceLifecycle(written)
     })
+  }
+
+  /** 公告用响应体里的目标状态，不用请求参数猜：`unchanged` 时两者可能不一致。 */
+  function announceLifecycle(written: GoalWrite) {
+    setLifecycleNotice(`目标状态已更新为「${lifecycleLabel(written.goal.lifecycleStatus)}」`)
   }
 
   async function addCapability() {
@@ -469,6 +547,15 @@ export function GoalsPage() {
       />
 
       {error ? <p role="alert" className="text-[var(--error-text)]">{error}</p> : null}
+      {lifecycleNotice ? (
+        <p
+          role="status"
+          data-testid="goal-lifecycle-notice"
+          className="text-sm font-medium text-[var(--primary)]"
+        >
+          {lifecycleNotice}
+        </p>
+      ) : null}
       {reconfirmSuccess ? (
         <p role="status" className="text-sm text-[var(--primary)]">
           {reconfirmSuccess}
@@ -476,7 +563,7 @@ export function GoalsPage() {
       ) : null}
 
       <section aria-labelledby="create-goal-heading" className={`${SURFACE_SECTION} space-y-3 p-4`}>
-        <h2 id="create-goal-heading" className="text-lg font-semibold">新建目标</h2>
+        <h2 id="create-goal-heading" className={CARD_TITLE}>新建目标</h2>
         <div className="grid gap-3 sm:grid-cols-2">
           <label className="space-y-1 text-sm">
             <span>名称</span>
@@ -554,7 +641,7 @@ export function GoalsPage() {
 
       <section aria-labelledby="goal-list-heading" className="space-y-3">
         <div className="flex flex-wrap items-baseline justify-between gap-2">
-          <h2 id="goal-list-heading" className="text-lg font-semibold">全部目标</h2>
+          <h2 id="goal-list-heading" className={CARD_TITLE}>全部目标</h2>
           {selectedId ? (
             <Link
               to={GOALS_PATH}
@@ -590,8 +677,9 @@ export function GoalsPage() {
                   return
                 }
                 void run(async () => {
-                  await changeGoalLifecycle(goalId, { status })
+                  const written = await changeGoalLifecycle(goalId, { status })
                   await loadGoals()
+                  announceLifecycle(written)
                 })
               }}
             />
@@ -599,44 +687,12 @@ export function GoalsPage() {
         </ul>
       </section>
 
-      <section aria-labelledby="budget-check-heading" className={`${SURFACE_SECTION} space-y-2 p-4`}>
-        <h2 id="budget-check-heading" className="text-lg font-semibold">
-          多目标预算检查
-        </h2>
-        <div className="flex flex-wrap items-end gap-2">
-          <label className="space-y-1 text-sm">
-            <span>每周可用时间（分钟，可留空）</span>
-            <Input
-              aria-label="每周可用时间（分钟）"
-              inputMode="numeric"
-              value={availableMinutes}
-              onChange={(event) => setAvailableMinutes(event.target.value)}
-            />
-          </label>
-          <Button type="button" variant="secondary" disabled={busy} onClick={() => void checkBudget()}>
-            检查冲突
-          </Button>
-        </div>
-        {budgetResult ? <BudgetConflictPanel result={budgetResult} /> : null}
-      </section>
-
-      {goalProgress && detail ? <ProgressPanel projection={goalProgress} /> : null}
-
-      <ExternalLearningForm
-        onSaved={() => {
-          if (!selectedId) return
-          void run(async () => {
-            reloadDetail()
-          })
-        }}
-      />
-
       {selectedId ? (
         <section aria-label="目标详情读取状态" className="space-y-3">
           {detailLoading ? <p role="status">正在读取目标…</p> : null}
           {detailError ? (
             <div role="alert" className={`${SURFACE_BLOCK} space-y-2 p-4`}>
-              <h2 className="text-lg font-semibold">无法打开这个目标</h2>
+              <h2 className={CARD_TITLE}>无法打开这个目标</h2>
               <p className="text-sm text-[var(--error-text)]">{detailError}</p>
               <p className="text-sm text-[var(--secondary)]">
                 目标 {selectedId} 暂时读不到；这里不会自动跳到另一个目标。
@@ -652,7 +708,7 @@ export function GoalsPage() {
       {detail ? (
         <section aria-labelledby="goal-detail-heading" className={`${SURFACE_SECTION} space-y-4 p-4`}>
           <div className="flex flex-wrap items-center gap-2">
-            <h2 id="goal-detail-heading" className="text-lg font-semibold">
+            <h2 id="goal-detail-heading" className={CARD_TITLE}>
               {detail.intent?.name ?? '尚未建立意图版本的目标'}
             </h2>
             {detail.intent?.shortName ? (
@@ -661,7 +717,11 @@ export function GoalsPage() {
             {detail.intent ? (
               <Badge variant="outline">{GOAL_KIND_LABELS[detail.intent.goalKind]}</Badge>
             ) : null}
-            <span className="text-sm text-[var(--secondary)]">
+            <span
+              className="text-sm text-[var(--secondary)]"
+              data-testid="goal-detail-status"
+              data-lifecycle-status={goalStatus ?? 'unspecified'}
+            >
               {goalStatus === 'unspecified' || !goalStatus
                 ? '状态未知'
                 : LIFECYCLE_LABELS[goalStatus]}
@@ -676,6 +736,68 @@ export function GoalsPage() {
             ) : null}
           </div>
 
+          {/*
+           * 目标所有者在这一屏要的四件事：目标内容、可观察进度、下一步行动、
+           * 完成条件（B1）。数字只用投影里的真实计数，完成后状态变化由页面上方的
+           * 公告与这里的生命周期说明同时表达。
+           */}
+          <div className="grid gap-3 md:grid-cols-2" data-testid="goal-detail-summary">
+            <div className={`${SURFACE_BLOCK} space-y-1 p-3 text-sm`}>
+              <h3 className={SUBSECTION_TITLE}>目标内容</h3>
+              <p>{detail.intent?.description?.trim() || '尚未填写描述。'}</p>
+              <p className="text-[var(--secondary)]">
+                类型 {detail.intent ? GOAL_KIND_LABELS[detail.intent.goalKind] : '尚未建立'} · 截止{' '}
+                {detail.intent?.deadline ?? '未设'} · 周预算{' '}
+                {detail.intent?.weeklyBudgetMinutes == null
+                  ? '未设'
+                  : `${detail.intent.weeklyBudgetMinutes} 分钟`}
+              </p>
+            </div>
+
+            <div
+              className={`${SURFACE_BLOCK} space-y-1 p-3 text-sm`}
+              data-testid="goal-completion-criteria"
+            >
+              <h3 className={SUBSECTION_TITLE}>完成条件</h3>
+              <p>
+                {detail.intent?.completionCriteria?.trim() || '尚未设置完成标准。'}
+              </p>
+              <CompletionConfirmationNotice
+                confirmation={detail.completionConfirmation}
+                onReconfirm={() => void reconfirmCompletion(detail.id)}
+                pending={reconfirmState?.goalId === detail.id && reconfirmState.pending}
+                error={reconfirmState?.goalId === detail.id ? reconfirmState.error : null}
+              />
+            </div>
+
+            <div
+              className={`${SURFACE_BLOCK} space-y-1 p-3 text-sm`}
+              data-testid="goal-progress-summary"
+            >
+              <h3 className={SUBSECTION_TITLE}>可观察进度</h3>
+              <ul className="space-y-0.5">
+                {observableProgressLines(goalProgress).map((line) => (
+                  <li key={line}>{line}</li>
+                ))}
+              </ul>
+              <p className="text-[var(--secondary)]">
+                只列真实计数：完成任务不等于达成目标，也不合成百分比。
+              </p>
+            </div>
+
+            <div
+              className={`${SURFACE_BLOCK} space-y-1 p-3 text-sm`}
+              data-testid="goal-next-actions"
+            >
+              <h3 className={SUBSECTION_TITLE}>下一步</h3>
+              <ul className="space-y-0.5">
+                {nextActionLines(detail).map((line) => (
+                  <li key={line}>{line}</li>
+                ))}
+              </ul>
+            </div>
+          </div>
+
           {detail.strictModel.capabilityModel === 'not_established' ? (
             <p className="text-sm text-[var(--secondary)]">
               尚未建立严格能力模型：当前没有密封的 Objective 版本，学习和计划仍可进行。
@@ -683,7 +805,7 @@ export function GoalsPage() {
           ) : null}
 
           <div className="space-y-1">
-            <h3 className="font-semibold">意图版本（不可变）</h3>
+            <h3 className={SUBSECTION_TITLE}>意图版本（不可变）</h3>
             <ol className="space-y-1 text-sm">
               {detail.intentVersions.map((intent) => (
                 <li key={intent.id}>
@@ -700,7 +822,7 @@ export function GoalsPage() {
           </div>
 
           <div className="space-y-1">
-            <h3 className="font-semibold">能力维度</h3>
+            <h3 className={SUBSECTION_TITLE}>能力维度</h3>
             {detail.capabilities.length === 0 ? (
               <p className="text-sm text-[var(--secondary)]">尚未定义能力维度。</p>
             ) : (
@@ -730,7 +852,7 @@ export function GoalsPage() {
           </div>
 
           <div className="space-y-1">
-            <h3 className="font-semibold">阶段</h3>
+            <h3 className={SUBSECTION_TITLE}>阶段</h3>
             {detail.phases.length === 0 ? (
               <p className="text-sm text-[var(--secondary)]">尚未划分阶段。</p>
             ) : (
@@ -760,7 +882,7 @@ export function GoalsPage() {
           </div>
 
           <div className="space-y-2">
-            <h3 className="font-semibold">当前计划</h3>
+            <h3 className={SUBSECTION_TITLE}>当前计划</h3>
             {detail.plan ? (
               <>
                 <p className="text-sm">
@@ -862,6 +984,40 @@ export function GoalsPage() {
           </div>
         </section>
       ) : null}
+
+      {/* 四类进度分开的完整面板放在目标之后：先看目标本身，再看投影细节。 */}
+      {goalProgress && detail ? <ProgressPanel projection={goalProgress} /> : null}
+
+      {/* 预算检查是跨目标的辅助工具，放在目标本身之后，不抢占首屏。 */}
+      <section aria-labelledby="budget-check-heading" className={`${SURFACE_SECTION} space-y-2 p-4`}>
+        <h2 id="budget-check-heading" className={CARD_TITLE}>
+          多目标预算检查
+        </h2>
+        <div className="flex flex-wrap items-end gap-2">
+          <label className="space-y-1 text-sm">
+            <span>每周可用时间（分钟，可留空）</span>
+            <Input
+              aria-label="每周可用时间（分钟）"
+              inputMode="numeric"
+              value={availableMinutes}
+              onChange={(event) => setAvailableMinutes(event.target.value)}
+            />
+          </label>
+          <Button type="button" variant="secondary" disabled={busy} onClick={() => void checkBudget()}>
+            检查冲突
+          </Button>
+        </div>
+        {budgetResult ? <BudgetConflictPanel result={budgetResult} /> : null}
+      </section>
+
+      <ExternalLearningForm
+        onSaved={() => {
+          if (!selectedId) return
+          void run(async () => {
+            reloadDetail()
+          })
+        }}
+      />
     </section>
   )
 }

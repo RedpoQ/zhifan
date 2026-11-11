@@ -102,7 +102,7 @@ export function LocalServiceDiagnostics() {
               void refresh()
             }}
             disabled={loading}
-            className="rounded-2xl border border-[var(--border)] px-4 py-2 text-xs font-medium text-[var(--ink)] transition-all hover:border-[var(--primary)] disabled:opacity-60"
+            className="rounded-control border border-[var(--border)] px-4 py-2 text-xs font-medium text-[var(--ink)] transition-colors hover:border-[var(--primary)] disabled:opacity-60"
           >
             {loading ? '正在刷新…' : '刷新状态'}
           </button>
@@ -110,7 +110,7 @@ export function LocalServiceDiagnostics() {
 
         <div>
           <p className="font-medium text-[var(--ink)]">最近日志</p>
-          <div className="mt-3 max-h-56 overflow-y-auto rounded-2xl bg-gray-50 p-4">
+          <div className="mt-3 max-h-56 overflow-y-auto rounded-card bg-[var(--surface-soft)] p-4">
             {logs.length > 0 ? (
               <div className="space-y-1 font-mono text-xs text-[var(--secondary)]">
                 {logs.slice(0, 50).map((log, index) => (

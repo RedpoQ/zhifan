@@ -213,3 +213,26 @@ describe('OverviewPage card weight', () => {
     expect(cardToneFor(loading)).toBe('primary')
   })
 })
+
+/**
+ * A3：1440×900 下「在学资料」「最近活动」两张空状态卡被网格拉成与「继续学习」同高，
+ * 内容只有一行却留大片空白。空状态卡应该按内容高度收敛——修法是让网格不拉伸子项，
+ * 不是给空状态卡塞占位内容或固定高度。
+ */
+describe('OverviewPage card heights', () => {
+  it('does not stretch empty-state cards to the tallest card in the row', async () => {
+    renderOverview()
+
+    const grid = await screen.findByTestId('overview-card-grid')
+    // 网格不再把子项拉齐到行高（`items-stretch` 是默认值，正是问题本身）。
+    expect(grid.className).toContain('items-start')
+    expect(grid.className).not.toContain('items-stretch')
+    // 也不允许用固定行高 / 占位凑齐：卡内没有 h-full 之类的等高声明。
+    const cards = Array.from(grid.querySelectorAll('section'))
+    expect(cards.length).toBeGreaterThanOrEqual(4)
+    for (const card of cards) {
+      expect(card.className).not.toContain('h-full')
+      expect(card.className).not.toMatch(/\bmin-h-\[/)
+    }
+  })
+})

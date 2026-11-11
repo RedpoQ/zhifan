@@ -106,7 +106,13 @@ export function PaneResizer({
 
   function onPointerDown(event: ReactPointerEvent<HTMLDivElement>) {
     if (event.button !== 0) return
+    // `preventDefault()` 挡住拖动时选中相邻文本，但它同时取消了浏览器「按下即聚焦」
+    // 的默认行为：鼠标用户点完分隔线，焦点仍在 body，接着按 End/方向键毫无反应
+    // （Windows 真机验收 §9 偏差 3：只能 Tab 6 次才到得了这条线）。
+    // 所以保留 preventDefault，并显式把焦点给自己——与 Tab 到达时完全同一条路径，
+    // 不改键盘语义、也不用 `tabIndex=-1` 绕开。
     event.preventDefault()
+    event.currentTarget.focus()
     // 起点用实际渲染宽度：折叠时它就是图标栏（48px），拖回来立刻有反馈；最小宽度
     // 夹住某一栏时也从真实宽度起算，不会出现“先白拖一段才开始动”。
     const startRatio = geometry.extent > 0 && geometry.first > 0 ? geometry.first / geometry.extent : ratio

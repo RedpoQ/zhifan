@@ -5,6 +5,7 @@ import { NoteSearch } from '@/components/notes/NoteSearch'
 import { Button } from '@/components/ui/button'
 import { PageHeader } from '@/components/ui/page-header'
 import { SURFACE_BLOCK, SURFACE_SECTION } from '@/components/ui/surface'
+import { CARD_TITLE } from '@/components/ui/typography'
 import { listGoals, type GoalSummary } from '@/lib/clients/goals'
 import { createNote, listNotes, type NoteRecord, type NoteSearchHit } from '@/lib/clients/notes'
 import { WORKSPACE_PATH } from '@/lib/routes'
@@ -165,11 +166,35 @@ export function NotesPage() {
     return [...filtered].sort(compareByUpdatedAtDesc)
   }, [notes, goalId, tab])
 
-  const openNoteIds = new Set(
-    Object.values(state.layout.panes).flatMap((pane) =>
-      pane.tabs.filter((tabItem) => tabItem.content.kind === 'note').map((tabItem) => ('id' in tabItem.content ? tabItem.content.id : '')),
-    ),
-  )
+  /**
+   * 工作区里已经打开的笔记（按标签去重）。
+   *
+   * 标签引用只带 `kind + id`，**id 不是给读者看的标题**（B3）：标题从本次读到的
+   * 笔记列表里回填；回填不到就说「标题尚未加载」，id 只留在 `title` 属性/`data-`
+   * 里供调试，不进主视线。不为了显示标题额外发请求，也不编一个名字。
+   */
+  const openNoteEntries = useMemo(() => {
+    const titleById = new Map<string, string>()
+    if (notes.status === 'ready') {
+      for (const item of notes.data.items) {
+        titleById.set(item.id, item.title || '未命名笔记')
+      }
+    }
+    const seen = new Set<string>()
+    const entries: { id: string; title: string }[] = []
+    for (const pane of Object.values(state.layout.panes)) {
+      for (const tabItem of pane.tabs) {
+        if (tabItem.content.kind !== 'note' || !('id' in tabItem.content)) continue
+        const id = tabItem.content.id
+        if (seen.has(id)) continue
+        seen.add(id)
+        entries.push({ id, title: titleById.get(id) ?? '标题尚未加载的笔记' })
+      }
+    }
+    return entries
+  }, [notes, state.layout.panes])
+
+  const openNoteIds = new Set(openNoteEntries.map((entry) => entry.id))
 
   const loadedCount = notes.status === 'ready' ? notes.data.items.length : 0
   const totalCount = notes.status === 'ready' ? notes.data.total : 0
@@ -190,7 +215,7 @@ export function NotesPage() {
       />
 
       {createError ? (
-        <p role="alert" className="rounded-xl border border-[var(--border)] bg-white px-4 py-3 text-sm text-[var(--secondary)]">
+        <p role="alert" className="rounded-card border border-[var(--border)] bg-[var(--panel-bg)] px-4 py-3 text-sm text-[var(--secondary)]">
           新建笔记失败：{createError}
         </p>
       ) : null}
@@ -202,8 +227,51 @@ export function NotesPage() {
         </p>
       </section>
 
+      {/* 工作区里已打开的内容：本页是导航，阅读/编辑区在中央工作区，两边的名字都得是标题。 */}
+      {openNoteEntries.length > 0 ? (
+        <section
+          className={`${SURFACE_BLOCK} space-y-2 px-4 py-4`}
+          data-testid="notes-open-tabs"
+          aria-label="工作区中已打开的笔记"
+        >
+          <div className="flex flex-wrap items-baseline justify-between gap-2">
+            <h2 className={CARD_TITLE}>工作区中已打开</h2>
+            <Link
+              to={WORKSPACE_PATH}
+              className="text-sm font-medium text-[var(--primary)] underline-offset-4 hover:underline"
+            >
+              回到工作区
+            </Link>
+          </div>
+          <ul className="flex flex-wrap gap-2 text-xs">
+            {openNoteEntries.map((entry) => (
+              <li
+                key={entry.id}
+                title={`笔记 · ${entry.id}`}
+                data-note-id={entry.id}
+                className="rounded-control border border-[var(--border)] px-2 py-1 text-[var(--ink)]"
+              >
+                {entry.title}
+              </li>
+            ))}
+          </ul>
+          <p className="text-xs text-[var(--secondary)]">
+            编辑区在中央工作区；本页只负责导航，不重复一份编辑器。
+          </p>
+        </section>
+      ) : null}
+
       <section className={`${SURFACE_SECTION} px-5 py-5`}>
-        <div className="flex flex-wrap items-center gap-2" role="group" aria-label="笔记列表页签">
+        <div className="flex flex-wrap items-baseline justify-between gap-2">
+          <h2 className={CARD_TITLE}>笔记列表</h2>
+          <p
+            data-testid="notes-navigation-note"
+            className="text-xs text-[var(--secondary)]"
+          >
+            选择一篇会在中央工作区打开，阅读与编辑都在那里。
+          </p>
+        </div>
+        <div className="mt-3 flex flex-wrap items-center gap-2" role="group" aria-label="笔记列表页签">
           <Button
             variant={tab === 'all' ? 'default' : 'ghost'}
             aria-pressed={tab === 'all'}
@@ -247,7 +315,7 @@ export function NotesPage() {
               data-testid="notes-goal-filter"
               value={goalId}
               onChange={(event) => setGoalId(event.target.value)}
-              className="rounded-lg border border-[var(--border)] bg-white px-2 py-1 text-xs text-[var(--ink)]"
+              className="rounded-control border border-[var(--border)] bg-[var(--panel-bg)] px-2 py-1 text-xs text-[var(--ink)]"
             >
               <option value="">全部目标</option>
               {goals.data.map((goal) => (
@@ -305,7 +373,13 @@ export function NotesPage() {
               {visibleNotes.map((note) => (
                 <li key={note.id} className="flex flex-wrap items-center justify-between gap-2 py-3">
                   <div className="min-w-0">
-                    <p className="truncate text-sm font-medium text-[var(--ink)]">{note.title || '未命名笔记'}</p>
+                    {/* 行标题是用户认得出的标题；内部 id 只放在 `title` 属性里。 */}
+                    <p
+                      className="truncate text-sm font-medium text-[var(--ink)]"
+                      title={`${note.title || '未命名笔记'} · ${note.id}`}
+                    >
+                      {note.title || '未命名笔记'}
+                    </p>
                     <p className="text-xs text-[var(--secondary)]">
                       {note.folderId ? '文件夹内' : '未整理'} · 修订 {note.revision}
                       {note.goalIds && note.goalIds.length > 0 ? ` · 关联 ${note.goalIds.length} 个目标` : ''}

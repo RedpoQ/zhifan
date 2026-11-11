@@ -63,7 +63,7 @@ function DiagnosticsPanel({ status, logs, detailsRef, open }: DiagnosticsPanelPr
 
         <div>
           <p className="font-medium text-[var(--ink)]">最近日志</p>
-          <div className="mt-3 max-h-56 overflow-y-auto rounded-2xl bg-gray-50 p-4">
+          <div className="mt-3 max-h-56 overflow-y-auto rounded-card bg-[var(--surface-soft)] p-4">
             {logs.length > 0 ? (
               <div className="space-y-1 font-mono text-xs text-[var(--secondary)]">
                 {logs.slice(0, 50).map((log, index) => (
@@ -235,7 +235,7 @@ export function AppStartupGate({ children }: AppStartupGateProps) {
         data-testid="desktop-startup-gate"
         className="flex min-h-screen flex-col items-center justify-center gap-6 bg-[var(--surface)] px-6 text-center"
       >
-        <div className="flex h-16 w-16 items-center justify-center rounded-full bg-[var(--primary)] text-2xl font-bold text-white">
+        <div className="flex h-16 w-16 items-center justify-center rounded-full bg-[var(--primary)] text-2xl font-bold text-[var(--on-primary)]">
           知
         </div>
 
@@ -265,7 +265,7 @@ export function AppStartupGate({ children }: AppStartupGateProps) {
             <button
               type="button"
               onClick={requestDiagnostics}
-              className="rounded-2xl border border-[var(--border)] px-5 py-2 text-sm font-medium text-[var(--ink)] transition-all hover:border-[var(--primary)]"
+              className="rounded-control border border-[var(--border)] px-5 py-2 text-sm font-medium text-[var(--ink)] transition-colors hover:border-[var(--primary)]"
             >
               查看诊断
             </button>
@@ -281,9 +281,9 @@ export function AppStartupGate({ children }: AppStartupGateProps) {
   // 启动失败：保持现有的卡片式恢复界面（原因、重试、诊断）。
   return (
     <div data-testid="desktop-startup-gate" className="min-h-screen bg-[var(--surface)]">
-      <header className="sticky top-0 z-10 border-b border-[var(--border)] bg-white/80 backdrop-blur-sm">
+      <header className="sticky top-0 z-10 border-b border-[var(--border)] bg-[var(--panel-bg)]/90 backdrop-blur-sm">
         <div className="mx-auto flex max-w-4xl items-center gap-3 px-6 py-4">
-          <div className="flex h-10 w-10 items-center justify-center rounded-2xl bg-[var(--primary)] text-lg font-bold text-white">
+          <div className="flex h-10 w-10 items-center justify-center rounded-card bg-[var(--primary)] text-lg font-bold text-[var(--on-primary)]">
             知
           </div>
           <div>
@@ -311,14 +311,14 @@ export function AppStartupGate({ children }: AppStartupGateProps) {
             <button
               type="button"
               onClick={handleRetry}
-              className="rounded-2xl bg-[var(--primary)] px-6 py-3 text-sm font-medium text-white transition-all hover:bg-[var(--primary-dark)]"
+              className="rounded-control bg-[var(--primary)] px-6 py-3 text-sm font-medium text-[var(--on-primary)] transition-colors hover:bg-[var(--primary-hover)]"
             >
               重试
             </button>
             <button
               type="button"
               onClick={revealDiagnostics}
-              className="rounded-2xl border border-[var(--border)] px-6 py-3 text-sm font-medium text-[var(--ink)] transition-all hover:border-[var(--primary)]"
+              className="rounded-control border border-[var(--border)] px-6 py-3 text-sm font-medium text-[var(--ink)] transition-colors hover:border-[var(--primary)]"
             >
               查看诊断
             </button>

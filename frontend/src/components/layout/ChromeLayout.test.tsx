@@ -155,6 +155,23 @@ describe('Sidebar resize handle', () => {
     expect(handle).toHaveAttribute('tabindex', '0')
   })
 
+  it('focuses the separator on pointer down so End works right after a click', () => {
+    // Windows 真机验收 §9 偏差 3：`preventDefault()` 挡住了文本选中，同时取消了
+    // 浏览器「按下即聚焦」的默认行为，于是鼠标点完分隔线再按 End/方向键毫无反应
+    // （键盘用户要 Tab 6 次才到得了它）。修法是保留 preventDefault、显式聚焦自己。
+    const { container } = renderShell('/')
+    const handle = separator('调整导航宽度')
+
+    fireEvent.pointerDown(handle, { clientX: 0, button: 0, pointerId: 9 })
+    expect(document.activeElement).toBe(handle)
+    fireEvent.pointerUp(handle, { clientX: 0, pointerId: 9 })
+
+    // 点一下就能直接折叠：与 Tab 到达后按 End 走同一条路径（不是绕开键盘语义）。
+    fireEvent.keyDown(document.activeElement as HTMLElement, { key: 'End' })
+    expect(container.querySelector('.app-shell')).toHaveAttribute('data-sidebar', 'collapsed')
+    expect(separator('调整导航宽度')).toHaveAttribute('aria-valuenow', '0')
+  })
+
   it('changes the ratio while dragging by pointer delta / the span the ratio covers, keeps it after release and persists it', () => {
     const { container } = renderShell('/')
     const handle = separator('调整导航宽度')

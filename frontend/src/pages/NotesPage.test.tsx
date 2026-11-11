@@ -1,4 +1,4 @@
-import { fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { MemoryRouter, useLocation } from 'react-router-dom'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
@@ -286,5 +286,48 @@ describe('NotesPage', () => {
     expect(screen.getByTestId('note-search-retry')).toBeInTheDocument()
     // 搜索失败不影响列表本身。
     expect(screen.getByTestId('notes-list')).toHaveTextContent('二分查找要点')
+  })
+})
+
+// ---------------------------------------------------------------------------
+// B3：笔记页信息架构。本页是导航，阅读/编辑区在工作区；两边的名字都必须是用户
+// 认得出的标题，内部 id 只允许出现在 title 属性这类非主视线位置。
+// ---------------------------------------------------------------------------
+describe('NotesPage navigation and titles', () => {
+  it('names the notes that are already open in the workspace instead of showing internal ids', async () => {
+    readyNotes([note({ id: 'note_1', title: '二分查找要点' })], 1)
+    workspaceStore.openTab({ kind: 'note', id: 'note_1', revision: 4 })
+    workspaceStore.openTab({ kind: 'note', id: 'note_not_loaded', revision: 1 })
+
+    renderNotes()
+
+    const open = await screen.findByTestId('notes-open-tabs')
+    expect(open).toHaveTextContent('二分查找要点')
+    // 标题还没加载到时说明「还没加载」，不把 id 摆到主视线里。
+    expect(open).toHaveTextContent('标题尚未加载')
+    expect(open.textContent ?? '').not.toContain('note_not_loaded')
+    // id 只放在 title 属性里（调试/悬停位置）。
+    expect(open.querySelector('[title*="note_not_loaded"]')).not.toBeNull()
+    expect(within(open).getByRole('link', { name: '回到工作区' })).toHaveAttribute(
+      'href',
+      '/learning',
+    )
+  })
+
+  it('separates navigation from the editor: the list is labelled and the row keeps a readable title', async () => {
+    readyNotes([note({ id: 'note_1', title: '二分查找要点' })], 1)
+
+    renderNotes()
+
+    // 列表区有标题 + 一句「编辑区在工作区」，不再是无标题的裸列表。
+    expect(await screen.findByRole('heading', { name: '笔记列表' })).toBeInTheDocument()
+    expect(screen.getByTestId('notes-navigation-note')).toHaveTextContent('工作区')
+
+    const list = await screen.findByTestId('notes-list')
+    const title = list.querySelector('p.truncate')
+    expect(title?.textContent).toBe('二分查找要点')
+    // 行的 id 只在 title 属性里，正文不显示。
+    expect(title?.getAttribute('title')).toContain('note_1')
+    expect(list.textContent ?? '').not.toContain('note_1')
   })
 })

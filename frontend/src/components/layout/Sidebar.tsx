@@ -121,11 +121,17 @@ export function Sidebar({ collapsed = false, grow = 1, onToggle, onNavigate, mob
           <SETTINGS_NAV.icon aria-hidden="true" className="h-5 w-5 shrink-0" />
           <span className={collapsed ? 'sr-only' : undefined}>{SETTINGS_NAV.label}</span>
         </Link>
-        <div className="pt-1 text-center text-xs leading-tight text-[var(--secondary)]">
+        {/* 版本号是低频信息，不允许折行（UX 审计 V6）：折叠时 48px 栏宽放不下
+            “v0.2-alpha.1 本地版”一行，`break-all` 会把它切成 2–3 段无意义的字。
+            折叠态只保留给读屏与悬停的完整文本，展开态单行截断。 */}
+        <div
+          className="pt-1 text-center text-xs leading-tight text-[var(--secondary)]"
+          title={`${APP_DISPLAY_VERSION} 本地版`}
+        >
           {collapsed ? (
-            <span className="break-all" title={`${APP_DISPLAY_VERSION} 本地版`}>{APP_DISPLAY_VERSION}</span>
+            <span className="sr-only">{`${APP_DISPLAY_VERSION} 本地版`}</span>
           ) : (
-            `${APP_DISPLAY_VERSION} 本地版`
+            <span className="block truncate">{`${APP_DISPLAY_VERSION} 本地版`}</span>
           )}
         </div>
       </footer>

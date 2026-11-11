@@ -4,6 +4,7 @@ import { MemoryRouter } from 'react-router-dom'
 import { describe, expect, it, vi } from 'vitest'
 
 import { TopNav } from '@/components/layout/TopNav'
+import { pageTitleForPath } from '@/lib/routes'
 import { APP_DISPLAY_VERSION } from '@/lib/version'
 
 vi.mock('@/lib/version', () => ({
@@ -18,38 +19,50 @@ function renderTopNav(pathname: string, actions?: ReactNode) {
   )
 }
 
-describe('TopNav truthfulness', () => {
-  it('shows route context without a fake search control', () => {
-    renderTopNav('/analysis/doc-1')
+/** 顶栏自身的文本：移动端抽屉里的侧栏副本不算顶栏内容。 */
+function barText(banner: HTMLElement) {
+  return Array.from(banner.children)
+    .filter((child) => !child.querySelector('dialog'))
+    .map((child) => child.textContent)
+    .join('')
+}
 
-    expect(within(screen.getByRole('banner')).getByText('学习地图', { selector: 'p.truncate' })).toBeInTheDocument()
-    expect(screen.queryByText('P1 本地版')).not.toBeInTheDocument()
-    expect(screen.queryByPlaceholderText('搜索当前资料')).not.toBeInTheDocument()
-    expect(screen.queryByRole('textbox')).not.toBeInTheDocument()
+describe('TopNav', () => {
+  it('does not repeat the page name that the content header already shows', () => {
+    // UX 审计 V4：页面名的唯一所有者是 `PageHeader` 的 h1。顶栏再写一遍
+    // `pageTitleForPath` 的结果，就是 `/review` 的字面重复与 `/goals` 的近义重复。
+    for (const pathname of ['/review', '/goals', '/notes', '/settings', '/analysis/doc-1']) {
+      const { unmount } = renderTopNav(pathname)
+      const banner = screen.getByRole('banner')
+      expect(barText(banner)).not.toContain(pageTitleForPath(pathname))
+      expect(banner.querySelector('[data-testid="shell-topbar-title"]')).toBeNull()
+      unmount()
+    }
   })
 
   it('keeps the version out of the top bar (it lives in the sidebar footer)', () => {
     renderTopNav('/settings')
 
-    const banner = screen.getByRole('banner')
-    // 顶栏自身那一行只有标题；版本号在侧栏底部，移动抽屉里的侧栏副本不算顶栏。
-    const barText = Array.from(banner.children)
-      .filter((child) => !child.querySelector('dialog'))
-      .map((child) => child.textContent)
-      .join('')
-    expect(barText).toBe('设置')
-    expect(barText).not.toContain(APP_DISPLAY_VERSION)
-    expect(barText).not.toContain('本地版')
-    expect(banner.querySelector(':scope > span')).toBeNull()
+    const contents = barText(screen.getByRole('banner'))
+    expect(contents).not.toContain(APP_DISPLAY_VERSION)
+    expect(contents).not.toContain('本地版')
   })
 
-  it('is a single compact layer: no extra toolbar, note or preview row above the content', () => {
+  it('still offers no fake search control', () => {
+    renderTopNav('/analysis/doc-1')
+
+    expect(screen.queryByPlaceholderText('搜索当前资料')).not.toBeInTheDocument()
+    expect(screen.queryByRole('textbox')).not.toBeInTheDocument()
+  })
+
+  it('is a single compact layer with the same height as before', () => {
     const { container } = renderTopNav('/notes')
 
     const banner = screen.getByRole('banner')
     expect(container.querySelectorAll('header')).toHaveLength(1)
     expect(banner.className).toContain('md:h-9')
-    expect(screen.getByTestId('shell-topbar-title')).toHaveTextContent(/^笔记$/)
+    // 中间只剩伸缩空间，用来把动作推到右端（高度与对齐不变）。
+    expect(banner.querySelector(':scope > div.flex-1')).not.toBeNull()
   })
 
   it('renders shell actions at the right end of the same row', () => {
@@ -63,21 +76,8 @@ describe('TopNav truthfulness', () => {
   it('no longer offers a launcher return action', () => {
     renderTopNav('/settings')
 
-    expect(within(screen.getByRole('banner')).getByText('设置', { selector: 'p.truncate' })).toBeInTheDocument()
     expect(screen.queryByRole('button', { name: '返回启动器' })).not.toBeInTheDocument()
     expect(within(screen.getByRole('banner')).queryByText(/启动器/)).not.toBeInTheDocument()
-  })
-
-  it.each([
-    ['/read/doc-1/unit-1', '阅读'],
-    ['/recall/doc-1/unit-1', '主动回忆'],
-    ['/history/doc-1/attempt-1', '本资料学习历史'],
-    ['/weakness/document/doc-1', '旧复习队列'],
-    // 中央工作区仍然有标题，但不是一级入口“学习”。
-    ['/learning', '工作区'],
-  ])('shows the current title for %s', (path, title) => {
-    renderTopNav(path)
-    expect(within(screen.getByRole('banner')).getByText(title, { selector: 'p.truncate' })).toBeInTheDocument()
   })
 
   it('stays hidden on the study workbench', () => {

@@ -5,6 +5,7 @@ import { LocalServiceDiagnostics } from '@/components/settings/LocalServiceDiagn
 import { Button } from '@/components/ui/button'
 import { PageHeader } from '@/components/ui/page-header'
 import { SURFACE_SECTION } from '@/components/ui/surface'
+import { CARD_TITLE, SUBSECTION_TITLE } from '@/components/ui/typography'
 import { resetChromeLayout } from '@/lib/chrome/layout-preferences'
 import { APP_DISPLAY_VERSION } from '@/lib/version'
 
@@ -62,13 +63,14 @@ export function SettingsPage() {
         title="知返设置"
         description="外观与工作区、学习与模型、数据、本地服务和版本说明都集中在这里。没有配置模型时，资料、笔记与旧复习队列仍然可用。"
       >
-        {/* 页签高度显式写 `min-h-9`（36px，4px 网格）：之前由继承行高决定
-            （UX 审计记录 30px，本批次基线实测 36px），会随父级字号浮动。 */}
+        {/* 页签落在控件层的同一个高度档位（`min-h-10` = 40px，与 `Button` 的
+            `min-h-10` 一致）。之前是 `min-h-9`（36px），比同屏按钮薄一档，
+            也和卡片内边距 20/24 混用时读起来更“飘”（UX 审计 V8）。 */}
         <nav aria-label="设置分区" className="flex flex-wrap gap-2">
           {SETTINGS_SECTIONS.map((section) => (
             <a
               key={section.id}
-              className="inline-flex min-h-9 items-center rounded-full border border-[var(--border)] px-3 text-sm text-[var(--secondary)] transition-colors hover:bg-[var(--state-hover)]"
+              className="inline-flex min-h-10 items-center rounded-full border border-[var(--border)] px-3 text-sm text-[var(--secondary)] transition-colors hover:bg-[var(--state-hover)]"
               href={`#${section.id}`}
             >
               {section.label}
@@ -78,13 +80,13 @@ export function SettingsPage() {
       </PageHeader>
 
       <section id="settings-appearance" className={SECTION}>
-        <h2 className="text-base font-semibold text-[var(--ink)]">外观与工作区</h2>
+        <h2 className={CARD_TITLE}>外观与工作区</h2>
         <p className="mt-3 text-sm leading-7 text-[var(--secondary)]">
           当前固定为浅色主题。主题切换与自定义配色尚未接入，因此这里不提供无效开关。
         </p>
 
         <div className="mt-4 border-t border-[var(--border)] pt-4">
-          <h3 className="text-sm font-medium text-[var(--ink)]">三栏布局</h3>
+          <h3 className={SUBSECTION_TITLE}>三栏布局</h3>
           <p className="mt-2 text-sm leading-7 text-[var(--secondary)]">
             侧栏与 Agent 面板的宽度比例、折叠与开合都记在本机，切换页面或重启后保持。
             拖到最窄会折叠，双击分隔线回到默认比例；忘记怎么调回来时，可以用下面的按钮一次恢复。
@@ -116,7 +118,7 @@ export function SettingsPage() {
         {/* 分区标题与前后分区同一种卡片，不再裸着排：模型配置卡自己带卡片，
             所以这里只是“标题卡 + 配置卡”两张同级卡，不是卡中卡。 */}
         <div className={`${SURFACE_SECTION} px-5 py-5`}>
-          <h2 className="text-base font-semibold text-[var(--ink)]">学习与模型</h2>
+          <h2 className={CARD_TITLE}>学习与模型</h2>
           <p className="mt-2 text-sm leading-7 text-[var(--secondary)]">
             配置模型提供商与连接测试。模型只影响 Agent 与生成类能力；资料解析、笔记、作答记录与复习不依赖它。
           </p>
@@ -125,7 +127,7 @@ export function SettingsPage() {
       </section>
 
       <section id="settings-data" className={SECTION}>
-        <h2 className="text-base font-semibold text-[var(--ink)]">数据与备份</h2>
+        <h2 className={CARD_TITLE}>数据与备份</h2>
         <ul className="mt-3 space-y-2 text-sm leading-7 text-[var(--secondary)]">
           <li>资料、学习单元、作答、笔记、目标与复习记录都保存在本机，桌面版由本地服务持有数据库。</li>
           <li>备份、恢复与导出尚未接入，因此这里没有“一键备份”按钮，避免误以为已经备份。</li>
@@ -135,7 +137,7 @@ export function SettingsPage() {
 
       {/* 只装一行折叠摘要的整卡会浪费层级：这里降级成普通分区。 */}
       <section id="settings-service" className="scroll-mt-24 space-y-2">
-        <h2 className="text-base font-semibold text-[var(--ink)]">服务与诊断</h2>
+        <h2 className={CARD_TITLE}>服务与诊断</h2>
         <p className="text-sm leading-7 text-[var(--secondary)]">
           本地服务的状态与最近日志来自桌面端，只读展示；进程生命周期由桌面端负责，这里不提供启停操作。
         </p>

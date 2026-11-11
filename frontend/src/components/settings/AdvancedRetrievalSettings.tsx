@@ -32,7 +32,7 @@ export function AdvancedRetrievalSettings({ retrieval }: AdvancedRetrievalSettin
     <section className={`${SURFACE_SECTION} p-6`}>
       <div className="flex flex-col gap-4 border-b border-[var(--border)] pb-5 sm:flex-row sm:items-start sm:justify-between">
         <div className="flex items-start gap-3">
-          <div className="mt-0.5 flex h-11 w-11 items-center justify-center rounded-2xl bg-[var(--surface-soft)] text-[var(--muted)]">
+          <div className="mt-0.5 flex h-11 w-11 items-center justify-center rounded-card bg-[var(--surface-soft)] text-[var(--muted)]">
             <SlidersHorizontal className="h-5 w-5" />
           </div>
           <div className="space-y-2">
@@ -52,7 +52,7 @@ export function AdvancedRetrievalSettings({ retrieval }: AdvancedRetrievalSettin
         <button
           type="button"
           onClick={() => setExpanded((value) => !value)}
-          className="inline-flex items-center gap-2 self-start rounded-full border border-[var(--border)] bg-[var(--surface-soft)] px-4 py-2 text-sm font-medium text-[var(--primary)] transition-colors hover:border-[var(--border-strong)] hover:bg-white"
+          className="inline-flex items-center gap-2 self-start rounded-full border border-[var(--border)] bg-[var(--surface-soft)] px-4 py-2 text-sm font-medium text-[var(--primary)] transition-colors hover:border-[var(--border-strong)] hover:bg-[var(--panel-bg)]"
         >
           <span>{expanded ? '收起设置' : '展开设置'}</span>
           {expanded ? <ChevronUp className="h-4 w-4" /> : <ChevronDown className="h-4 w-4" />}
@@ -72,7 +72,7 @@ export function AdvancedRetrievalSettings({ retrieval }: AdvancedRetrievalSettin
                   className={`rounded-full border px-3 py-1 text-sm ${
                     option.label === retrieval.provider
                       ? 'border-[var(--border-green)] bg-[var(--success-bg)] text-[var(--success-text)]'
-                      : 'border-[var(--border)] bg-white text-[var(--secondary)]'
+                      : 'border-[var(--border)] bg-[var(--panel-bg)] text-[var(--secondary)]'
                   }`}
                 >
                   {option.label}

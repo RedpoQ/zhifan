@@ -4,6 +4,7 @@ import { Link } from 'react-router-dom'
 import { Button } from '@/components/ui/button'
 import { PageHeader } from '@/components/ui/page-header'
 import { SURFACE_BLOCK, SURFACE_SECTION } from '@/components/ui/surface'
+import { CARD_TITLE } from '@/components/ui/typography'
 import { getDocuments } from '@/lib/api'
 import type { DocumentListItem, DocumentListResponse } from '@/lib/api-types'
 import { listGoals, LIFECYCLE_LABELS, type GoalList, type GoalSummary } from '@/lib/clients/goals'
@@ -26,6 +27,10 @@ import { useCurrentDocumentId } from '@/lib/use-current-document-id'
  * “当前资料”来自浏览器会话指针，服务端资料列表才是事实：指针在列表里找不到
  * 就清掉（`clearCurrentDocument`），界面回到“没有当前资料”，不渲染裸 id。
  * 一屏只有一个主按钮（`variant="primary"`），其余动作用 secondary / ghost。
+ *
+ * 卡片高度按内容收敛（网格 `items-start`）：网格默认把同一行拉成等高，而 1440×900
+ * 下「在学资料」「最近活动」这类空状态卡只有一行字，会被撑出大片空白。修法是让
+ * 卡片按自己的内容收高，不是给空状态卡塞占位内容或固定高。
  */
 
 type Loaded<T> =
@@ -94,7 +99,7 @@ function Card({
   return (
     <section className={`${tone === 'primary' ? SURFACE_SECTION : SURFACE_BLOCK} px-5 py-5`}>
       <div className="flex flex-wrap items-center justify-between gap-2">
-        <h2 className="text-base font-semibold text-[var(--ink)]">{title}</h2>
+        <h2 className={CARD_TITLE}>{title}</h2>
         {action}
       </div>
       <div className="mt-3 space-y-3 text-sm text-[var(--secondary)]">{children}</div>
@@ -180,7 +185,10 @@ export function OverviewPage() {
         description="目标、资料与复习各自独立记录。这里的数字只说明当前有什么，不代表掌握程度或目标达成。"
       />
 
-      <div className="grid gap-4 lg:grid-cols-2">
+      <div
+        className="grid items-start gap-4 lg:grid-cols-2"
+        data-testid="overview-card-grid"
+      >
         {/* 空状态卡降到次层级（UX 审计 F13）：空数据库时四张卡都是“还没有……”，
             不能跟页面主区同重；一旦有内容就回到主层级。判定只看已有数据，不改数据逻辑。 */}
         <Card

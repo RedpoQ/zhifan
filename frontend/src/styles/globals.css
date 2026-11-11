@@ -54,7 +54,7 @@
   --color-on-surface: #141b2b;
   --color-on-surface-variant: #444655;
   --color-secondary-container: #dce2f3;
-  --color-outline: #747686;
+  --color-outline: #6B6E7C;
   --color-outline-variant: #c4c5d7;
   --color-border-default: #D8E0EE;
   --color-border-soft: #E5EAF3;
@@ -128,7 +128,10 @@
     --on-surface: #141b2b;
     --on-surface-variant: #444655;
     --secondary-container: #dce2f3;
-    --outline: #747686;
+    /* 图标与禁用文字的描边色。原值 #747686 对白 4.49:1、对 --app-bg 4.22:1，
+       低于 WCAG AA 4.5 :1（`.logs/AUDIT_UX_20261112.md` V7）。#6B6E7C 对白
+       5.06:1、对 --app-bg 4.76:1，色相不变，只压深一档；其余配色不动。 */
+    --outline: #6B6E7C;
     --outline-variant: #c4c5d7;
     --border: #D8E0EE;
     --border-strong: #c4c5d7;

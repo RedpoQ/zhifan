@@ -159,7 +159,10 @@ describe('AppShell four-item navigation', () => {
     renderShell('/weakness/document/doc-url')
     const nav = screen.getByRole('navigation', { name: '主导航' })
     expect(nav.querySelector('a[href^="/weakness"]')).toBeNull()
-    expect(screen.getByText('旧复习队列')).toBeInTheDocument()
+    // 旧复习队列仍在（页面正文渲染出来了），但顶栏不再重复页面名（UX 审计 V4）：
+    // 页面名的唯一所有者是内容里的 `PageHeader`。
+    expect(screen.getByRole('heading', { level: 1, name: '页面正文' })).toBeInTheDocument()
+    expect(screen.queryByText('旧复习队列')).not.toBeInTheDocument()
     expect(within(nav).getByRole('link', { name: '复习' })).toHaveAttribute('aria-current', 'page')
   })
 })

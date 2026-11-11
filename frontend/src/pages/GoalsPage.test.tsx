@@ -1,4 +1,4 @@
-import { render, screen, waitFor } from '@testing-library/react'
+import { render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { MemoryRouter, Route, Routes, useLocation } from 'react-router-dom'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
@@ -662,5 +662,102 @@ describe('GoalsPage goal detail deep link (C2-GOALDETAIL-01)', () => {
     expect(await screen.findByRole('alert')).toHaveTextContent('计划建议保存失败')
     expect(screen.getByLabelText('计划建议标题')).toHaveValue('近期计划')
     expect(screen.getByLabelText('任务（每行一个）')).toHaveValue('拆分需求')
+  })
+})
+
+// ---------------------------------------------------------------------------
+// B1：目标页信息架构。目标内容 / 可观察进度（只许真实计数）/ 下一步行动 /
+// 完成条件必须在同一个视野里，完成后状态变化要看得见。
+// ---------------------------------------------------------------------------
+describe('GoalsPage information architecture', () => {
+  function acceptedPlan(tasks: PlanTask[]) {
+    return {
+      id: 'revision-1',
+      goalId: 'goal-1',
+      revisionNo: 1,
+      proposalRevisionId: null,
+      title: '近期计划',
+      summary: '',
+      createdAt: '2026-11-05T10:00:00+00:00',
+      acceptedAt: '2026-11-05T10:00:00+00:00',
+      status: 'accepted' as const,
+      tasks,
+    }
+  }
+
+  it('shows goal content, completion criteria, real counts and the next action together', async () => {
+    listGoals.mockResolvedValue({ goals: [summary()], total: 1 })
+    getGoal.mockResolvedValue(
+      detail({
+        intent: { ...detail().intent!, completionCriteria: '能独立手写二分查找' },
+        plan: acceptedPlan([
+          task({ id: 'task-1', title: '拆分需求', status: 'done' }),
+          task({ id: 'task-2', title: '写测试', status: 'todo' }),
+        ]),
+      }),
+    )
+
+    renderGoals('/goals/goal-1')
+
+    const summaryBlock = await screen.findByTestId('goal-detail-summary')
+    expect(within(summaryBlock).getByText('目标内容')).toBeInTheDocument()
+
+    // 完成条件：来自真实的 intent 字段，不是编的。
+    expect(screen.getByTestId('goal-completion-criteria')).toHaveTextContent('能独立手写二分查找')
+
+    // 可观察进度：只允许真实计数（完成 1/2），不允许虚构百分比。
+    const progressBlock = screen.getByTestId('goal-progress-summary')
+    expect(progressBlock).toHaveTextContent('完成 1/2')
+    expect(progressBlock.textContent ?? '').not.toContain('%')
+
+    // 下一步行动：来自真实的待办任务标题。
+    expect(screen.getByTestId('goal-next-actions')).toHaveTextContent('写测试')
+  })
+
+  it('says the completion criteria are not set instead of leaving a blank line', async () => {
+    listGoals.mockResolvedValue({ goals: [summary()], total: 1 })
+    getGoal.mockResolvedValue(detail())
+
+    renderGoals('/goals/goal-1')
+
+    expect(await screen.findByTestId('goal-completion-criteria')).toHaveTextContent(
+      '尚未设置完成标准',
+    )
+  })
+
+  it('does not turn a failed progress read into zeros', async () => {
+    listGoals.mockResolvedValue({ goals: [summary()], total: 1 })
+    getGoal.mockResolvedValue(detail())
+    getGoalProgress.mockRejectedValue(new Error('进度接口不可用'))
+
+    renderGoals('/goals/goal-1')
+
+    const progressBlock = await screen.findByTestId('goal-progress-summary')
+    expect(progressBlock).toHaveTextContent('还没有读回来')
+    expect(progressBlock.textContent ?? '').not.toContain('完成 0/')
+  })
+
+  it('makes a finished goal visible: status badge and a written notice after the change', async () => {
+    const user = userEvent.setup()
+    listGoals.mockResolvedValue({ goals: [summary()], total: 1 })
+    getGoal
+      .mockResolvedValueOnce(detail())
+      .mockResolvedValue(detail({ lifecycleStatus: 'completed' }))
+    changeGoalLifecycle.mockResolvedValue({
+      status: 'applied',
+      goal: detail({ lifecycleStatus: 'completed' }),
+    })
+
+    renderGoals('/goals/goal-1')
+
+    expect(await screen.findByTestId('goal-detail-status')).toHaveTextContent('进行中')
+    await user.click(await screen.findByRole('button', { name: '标记完成' }))
+
+    await waitFor(() =>
+      expect(screen.getByTestId('goal-detail-status')).toHaveTextContent('目标已完成'),
+    )
+    expect(screen.getByTestId('goal-lifecycle-notice')).toHaveTextContent(
+      '目标状态已更新为「目标已完成」',
+    )
   })
 })
