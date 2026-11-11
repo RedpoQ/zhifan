@@ -19,6 +19,7 @@ import {
   sidebarMaxRatio,
   sidebarMinRatio,
 } from '@/lib/chrome/shell-layout'
+import { HIT_TARGET_Z_INDEX, POINTER_TARGET_MIN } from '@/lib/chrome/hit-target'
 import { resetRememberedSection } from '@/lib/chrome/nav-selection'
 import { workspaceStore } from '@/lib/workspace/workspace-store'
 
@@ -250,6 +251,58 @@ describe('Sidebar resize handle', () => {
     fireEvent.keyDown(handle, { key: 'Home' })
     expect(getChromeLayout().sidebarRatio).toBeCloseTo(SIDEBAR_DEFAULT_RATIO, 6)
   })
+
+  it('collapses and expands with End, the same entry point as dragging to the minimum', () => {
+    const { container } = renderShell('/')
+    // 先把侧栏拖宽，这样“折叠不改写用户比例”有可观察的值。
+    drag(separator('调整导航宽度'), 0, 60)
+    const widened = getChromeLayout().sidebarRatio
+    expect(widened).toBeGreaterThan(SIDEBAR_DEFAULT_RATIO)
+
+    fireEvent.keyDown(separator('调整导航宽度'), { key: 'End' })
+    expect(container.querySelector('.app-shell')).toHaveAttribute('data-sidebar', 'collapsed')
+    // 与「拖到最小松手」同一语义：折叠不改写用户比例，展开回到上次的值。
+    expect(getChromeLayout().sidebarRatio).toBeCloseTo(widened, 6)
+
+    fireEvent.keyDown(separator('调整导航宽度'), { key: 'End' })
+    expect(container.querySelector('.app-shell')).toHaveAttribute('data-sidebar', 'expanded')
+    expect(getChromeLayout().sidebarRatio).toBeCloseTo(widened, 6)
+    // 展开/折叠的语义写进可访问描述，键盘用户不必猜 End 干什么。
+    expect(separator('调整导航宽度').getAttribute('aria-description')).toMatch(/End/)
+  })
+
+  it('keeps the 7px hairline visual but widens the pointer target to at least 12px', () => {
+    const { container } = renderShell('/')
+    const handle = separator('调整导航宽度')
+    expect(handle).toHaveClass('w-[7px]')
+
+    const hit = handle.querySelector('[data-testid="pane-resizer-hit"]') as HTMLElement | null
+    expect(hit).not.toBeNull()
+    expect(Number.parseFloat(hit!.style.width)).toBeGreaterThanOrEqual(POINTER_TARGET_MIN)
+    // 视觉宽度不改：命中区靠绝对定位的透明块外扩，不占布局。
+    expect(container.querySelector('.app-shell')).toHaveAttribute('data-sidebar', 'expanded')
+  })
+
+  it('draws the hit layer above the neighbouring pane on both separators', () => {
+    // 外壳右侧分隔线的命中块一定会压到 `AgentDock` 盒子里 2.5px，而面板是
+    // `md:sticky`（定位元素）：同 `z-index: auto` 时按 DOM 顺序绘制，面板会把那
+    // 2.5px 盖掉，声明 12px、实际只有 9.5px。所以两条分隔线的命中层都必须显式
+    // 带一个正层级；这里断言它真的落到了元素上（jsdom 算不了层叠，只能断言声明）。
+    renderShell('/')
+    fireEvent.click(screen.getByRole('button', { name: '打开 Agent' }))
+
+    for (const name of ['调整导航宽度', '调整 Agent 宽度']) {
+      const handle = separator(name)
+      const hit = handle.querySelector('[data-testid="pane-resizer-hit"]') as HTMLElement
+      expect(hit, name).not.toBeNull()
+      expect(Number(hit.style.zIndex), name).toBe(HIT_TARGET_Z_INDEX)
+      expect(Number(hit.style.zIndex), name).toBeGreaterThan(0)
+      // aria-description 声明的目标宽度就是实际渲染的宽度，且不小于下限。
+      const declared = handle.getAttribute('aria-description') ?? ''
+      expect(declared, name).toContain(`指针目标 ${POINTER_TARGET_MIN}px`)
+      expect(Number.parseFloat(hit.style.width), name).toBe(POINTER_TARGET_MIN)
+    }
+  })
 })
 
 describe('Agent panel resize handle', () => {
@@ -325,6 +378,24 @@ describe('Agent panel resize handle', () => {
 
     fireEvent.click(screen.getByRole('button', { name: '打开 Agent' }))
     expect(separator('调整 Agent 宽度')).toHaveAttribute('aria-valuenow', String(Math.round(AGENT_DEFAULT_RATIO * 100)))
+  })
+
+  it('closes the panel with End and reopens at the previous ratio', () => {
+    const { container } = renderShell('/')
+    fireEvent.click(screen.getByRole('button', { name: '打开 Agent' }))
+    const handle = separator('调整 Agent 宽度')
+    expect(handle.getAttribute('aria-description')).toMatch(/End/)
+
+    drag(handle, 800, 740)
+    const widened = getChromeLayout().agentRatio
+    expect(widened).toBeLessThan(AGENT_DEFAULT_RATIO)
+
+    fireEvent.keyDown(separator('调整 Agent 宽度'), { key: 'End' })
+    expect(container.querySelector('.app-shell')).toHaveAttribute('data-agent', 'closed')
+    expect(getChromeLayout().agentRatio).toBeCloseTo(widened, 6)
+
+    fireEvent.click(screen.getByRole('button', { name: '打开 Agent' }))
+    expect(separator('调整 Agent 宽度')).toHaveAttribute('aria-valuenow', String(Math.round(widened * 100)))
   })
 })
 

@@ -68,7 +68,7 @@ export function ReadingPage() {
   }, [reading, chunkId])
 
   return (
-    <main className="mx-auto max-w-6xl space-y-6 p-4 sm:p-6 text-[var(--ink)]">
+    <section className="mx-auto max-w-6xl space-y-6 p-4 sm:p-6 text-[var(--ink)]">
       <ReadingNav
         documentId={documentId}
         unitId={unitId}
@@ -91,6 +91,6 @@ export function ReadingPage() {
           <ReadingSourcePanel reading={reading} />
         </div>
       )}
-    </main>
+    </section>
   )
 }

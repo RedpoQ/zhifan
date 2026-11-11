@@ -9,6 +9,7 @@ import type { DocumentListItem, DocumentListResponse } from '@/lib/api-types'
 import { listGoals, LIFECYCLE_LABELS, type GoalList, type GoalSummary } from '@/lib/clients/goals'
 import { listReviewSessions, type ReviewSession } from '@/lib/clients/review'
 import { describeLocalDeadline, readClock } from '@/lib/local-date'
+import { clearCurrentDocument } from '@/lib/document-session'
 import { UPLOAD_PATH, WORKSPACE_PATH } from '@/lib/routes'
 import { useCurrentDocumentId } from '@/lib/use-current-document-id'
 
@@ -21,6 +22,10 @@ import { useCurrentDocumentId } from '@/lib/use-current-document-id'
  * - 最近活动（资料新增 + 复习会话，两类来源分别标注，不假装是完整活动流水）。
  *
  * 每张卡片独立加载与失败：任一接口失败就显示该卡片的错误态与重试，不用“空”掩盖错误。
+ *
+ * “当前资料”来自浏览器会话指针，服务端资料列表才是事实：指针在列表里找不到
+ * 就清掉（`clearCurrentDocument`），界面回到“没有当前资料”，不渲染裸 id。
+ * 一屏只有一个主按钮（`variant="primary"`），其余动作用 secondary / ghost。
  */
 
 type Loaded<T> =
@@ -155,11 +160,18 @@ export function OverviewPage() {
     setSessions({ status: 'loading' })
     setReloadToken((token) => token + 1)
   }
-  const currentDocument = currentDocumentId
-    ? documents.status === 'ready'
+  const currentDocument =
+    currentDocumentId && documents.status === 'ready'
       ? documents.data.documents.find((document) => document.id === currentDocumentId) ?? null
       : null
-    : null
+
+  // 校验时机 = 拿到服务端资料列表的那一刻（不额外发请求、不轮询）：
+  // 指针指向的资料已不在列表里，就清掉指针，界面回到无当前资料的空状态。
+  useEffect(() => {
+    if (!currentDocumentId || documents.status !== 'ready') return
+    if (documents.data.documents.some((document) => document.id === currentDocumentId)) return
+    clearCurrentDocument(currentDocumentId)
+  }, [currentDocumentId, documents])
 
   return (
     <div className="space-y-5" data-testid="overview-page">
@@ -168,42 +180,60 @@ export function OverviewPage() {
         description="目标、资料与复习各自独立记录。这里的数字只说明当前有什么，不代表掌握程度或目标达成。"
       />
 
-      <div className="grid gap-4 xl:grid-cols-2">
-        <Card title="继续学习" action={<Link className="text-sm font-medium text-[var(--primary)]" to={WORKSPACE_PATH}>打开工作区</Link>}>
-          {currentDocumentId ? (
+      <div className="grid gap-4 lg:grid-cols-2">
+        {/* 空状态卡降到次层级（UX 审计 F13）：空数据库时四张卡都是“还没有……”，
+            不能跟页面主区同重；一旦有内容就回到主层级。判定只看已有数据，不改数据逻辑。 */}
+        <Card
+          title="继续学习"
+          tone={currentDocument || currentDocumentId ? 'primary' : 'supporting'}
+          action={<Link className="text-sm font-medium text-[var(--primary)]" to={WORKSPACE_PATH}>打开工作区</Link>}
+        >
+          {currentDocument ? (
             <div className="space-y-2">
               <p>
                 当前资料：
                 <span className="font-medium text-[var(--ink)]">
-                  {currentDocument ? currentDocument.title || currentDocument.fileName : currentDocumentId}
+                  {currentDocument.title || currentDocument.fileName}
                 </span>
               </p>
               <div className="flex flex-wrap gap-2">
-                <Button asChild><Link to={`/analysis/${encodeURIComponent(currentDocumentId)}`}>学习地图</Link></Button>
-                <Button asChild variant="ghost"><Link to={`/study/${encodeURIComponent(currentDocumentId)}`}>学习工作台</Link></Button>
-                <Button asChild variant="ghost"><Link to={`/weakness/document/${encodeURIComponent(currentDocumentId)}`}>本资料复习队列</Link></Button>
+                <Button asChild variant="primary"><Link to={`/analysis/${encodeURIComponent(currentDocument.id)}`}>学习地图</Link></Button>
+                <Button asChild variant="ghost"><Link to={`/study/${encodeURIComponent(currentDocument.id)}`}>学习工作台</Link></Button>
+                <Button asChild variant="ghost"><Link to={`/weakness/document/${encodeURIComponent(currentDocument.id)}`}>本资料复习队列</Link></Button>
               </div>
             </div>
+          ) : currentDocumentId ? (
+            // 指针存在但资料列表还没回来 / 读取失败：既不猜它有，也不声称“没有当前资料”。
+            <p role="status">
+              {documents.status === 'loading'
+                ? '正在核对上次学的资料…'
+                : '资料列表读取失败，暂时无法确认上次学的资料。'}
+            </p>
           ) : (
             <div className="space-y-2" data-testid="overview-no-current-document">
               <p>还没有当前资料。导入一份资料，或直接在笔记里开始。</p>
               <div className="flex flex-wrap gap-2">
-                <Button asChild><Link to={UPLOAD_PATH}>导入资料</Link></Button>
+                <Button asChild variant="primary"><Link to={UPLOAD_PATH}>导入资料</Link></Button>
                 <Button asChild variant="ghost"><Link to="/notes">打开笔记</Link></Button>
-                <Button asChild variant="ghost"><Link to={WORKSPACE_PATH}>打开工作区</Link></Button>
               </div>
             </div>
           )}
         </Card>
 
-        <Card title="目标" action={<Link className="text-sm font-medium text-[var(--primary)]" to="/goals">目标页</Link>}>
+        <Card
+          title="目标"
+          // 只有“确实没有目标”才是空状态；读取中/读取失败不是空，不能降级。
+          tone={goals.status === 'ready' && goals.data.total === 0 ? 'supporting' : 'primary'}
+          action={<Link className="text-sm font-medium text-[var(--primary)]" to="/goals">目标页</Link>}
+        >
           {goals.status === 'loading' ? <p role="status">正在读取目标…</p> : null}
           {goals.status === 'error' ? <LoadError message={goals.message} onRetry={retry} /> : null}
           {goals.status === 'ready' ? (
             goals.data.total === 0 ? (
               <div className="space-y-2" data-testid="overview-no-goals">
                 <p>还没有目标。可以先用一句话写下一个学习目标。</p>
-                <Button asChild><Link to="/goals">新建目标</Link></Button>
+                {/* 次级动作：这一屏的主按钮是「导入资料」，目标不跟它抢。 */}
+                <Button asChild variant="secondary"><Link to="/goals">新建目标</Link></Button>
               </div>
             ) : (
               <div className="space-y-2">
@@ -236,11 +266,8 @@ export function OverviewPage() {
           {documents.status === 'ready' ? (
             documents.data.total === 0 ? (
               <div className="space-y-2" data-testid="overview-no-documents">
+                {/* 「导入资料」只在上面的「继续学习」出现一次；这里只说明事实。 */}
                 <p>还没有导入的资料。</p>
-                <div className="flex flex-wrap gap-2">
-                  <Button asChild><Link to={UPLOAD_PATH}>导入资料</Link></Button>
-                  <Button asChild variant="ghost"><Link to="/notes">打开笔记</Link></Button>
-                </div>
               </div>
             ) : (
               <div className="space-y-2">
@@ -285,10 +312,7 @@ export function OverviewPage() {
                 return (
                   <div className="space-y-2" data-testid="overview-no-activity">
                     <p>还没有资料或复习会话记录。开始一次学习后会出现在这里。</p>
-                    <div className="flex flex-wrap gap-2">
-                      <Button asChild><Link to={WORKSPACE_PATH}>去学习</Link></Button>
-                      <Button asChild variant="ghost"><Link to={UPLOAD_PATH}>导入资料</Link></Button>
-                    </div>
+                    <Button asChild variant="ghost"><Link to={WORKSPACE_PATH}>去学习</Link></Button>
                   </div>
                 )
               }

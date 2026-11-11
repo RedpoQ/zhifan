@@ -320,7 +320,7 @@ function StudyWorkbenchContent() {
         <p className="mt-2 text-sm leading-7 text-[var(--secondary)]">
           请先从资料中心上传资料，或从学习地图选择资料后再进入学习工作台。
         </p>
-        <Button asChild className="mt-5 rounded-lg bg-[var(--primary)] hover:bg-[var(--primary-hover)]">
+        <Button variant="primary" asChild className="mt-5 rounded-lg bg-[var(--primary)] hover:bg-[var(--primary-hover)]">
           <Link to="/upload">返回资料中心</Link>
         </Button>
       </div>
@@ -370,7 +370,7 @@ function StudyWorkbenchContent() {
         <p className="mt-2 text-sm leading-7 text-[var(--secondary)]">
           当前资料还没有可训练的学习单元，请先返回学习地图确认分析结果。
         </p>
-        <Button asChild className="mt-5 rounded-lg bg-[var(--primary)] hover:bg-[var(--primary-hover)]">
+        <Button variant="primary" asChild className="mt-5 rounded-lg bg-[var(--primary)] hover:bg-[var(--primary-hover)]">
           <Link to={`/analysis/${documentId}`}>返回学习地图</Link>
         </Button>
       </div>
@@ -395,7 +395,7 @@ function StudyWorkbenchContent() {
             ? '资料已重新解析，旧学习单元不能继续执行。请从当前学习地图选择一个学习单元。'
             : '请先从学习地图选择一个学习单元。'}
         </p>
-        <Button asChild className="mt-5 rounded-lg bg-[var(--primary)] hover:bg-[var(--primary-hover)]">
+        <Button variant="primary" asChild className="mt-5 rounded-lg bg-[var(--primary)] hover:bg-[var(--primary-hover)]">
           <Link to={`/analysis/${documentId}`}>返回学习地图</Link>
         </Button>
       </div>
@@ -485,7 +485,9 @@ function StudyWorkbenchContent() {
         </div>
       </header>
 
-      <main className="px-7 pb-24 pt-6">
+      {/* 外壳的 `main#main-content` 是唯一的 main landmark（UX 审计 F6）：
+          页面自己只能给 `section`，否则屏幕阅读器会看到两个“主内容”。 */}
+      <section className="px-7 pb-24 pt-6">
         <nav className="mb-4 flex flex-wrap gap-4 text-sm text-[var(--primary)]">
           {resolvedActiveUnitId && <><Link to={`/read/${documentId}/${resolvedActiveUnitId}`}>阅读完整正文</Link>
             <Link to={`/recall/${documentId}/${resolvedActiveUnitId}`}>无 Key 主动回忆与自主核对</Link><Link to={`/recall/${documentId}/${resolvedActiveUnitId}?mode=ai`}>AI 学习任务</Link></>}
@@ -729,6 +731,7 @@ function StudyWorkbenchContent() {
                         </div>
 
                         <Button
+                          variant="primary"
                           type="button"
                           className="rounded-lg bg-[var(--primary)] px-8 py-3 text-xs font-semibold text-white hover:bg-[var(--primary-hover)]"
                           disabled={!canSubmitAnswer || submitLoading || nextQuestionLoading}
@@ -832,6 +835,7 @@ function StudyWorkbenchContent() {
                           : '来源待补充'}
                       </div>
                       <Button
+                        variant="primary"
                         type="button"
                         className="w-full rounded-lg bg-[var(--primary-fixed)] py-2 text-[var(--on-primary-fixed)] hover:bg-[var(--brand-border)]"
                         disabled={nextQuestionLoading}
@@ -864,7 +868,7 @@ function StudyWorkbenchContent() {
             )}
           </div>
         </div>
-      </main>
+      </section>
 
       <footer className="fixed bottom-0 left-0 right-0 z-20 border-t border-[var(--border-strong)] bg-[var(--paper)] px-7 py-3 md:left-60">
         <div className="flex flex-wrap items-center justify-between gap-4">
@@ -919,6 +923,7 @@ function StudyWorkbenchContent() {
 
           {workbenchState === 'submitted_not_final' ? (
             <Button
+              variant="primary"
               type="button"
               className="rounded-lg bg-[var(--primary)] px-4 py-2 text-xs font-semibold text-white hover:bg-[var(--primary-hover)]"
               disabled={nextQuestionLoading}
@@ -938,6 +943,7 @@ function StudyWorkbenchContent() {
                 返回学习地图
               </Link>
               <Button
+                variant="primary"
                 type="button"
                 className="rounded-lg bg-[var(--primary)] px-4 py-2 text-xs font-semibold text-white hover:bg-[var(--primary-hover)]"
                 onClick={handleFinishRound}
@@ -991,7 +997,7 @@ function ReviewLearningUnitView({
       </header>
 
       <div className="grid gap-6 lg:grid-cols-[minmax(0,1fr)_320px]">
-        <main className="space-y-6">
+        <section className="space-y-6">
           <section className="rounded-2xl border border-[var(--border-soft)] bg-white p-6">
             <h2 className="text-lg font-semibold text-[var(--ink)]">单元摘要</h2>
             <p className="mt-3 text-sm leading-7 text-[var(--on-surface-variant)]">{unit.summary || '当前单元暂无摘要。'}</p>
@@ -1016,7 +1022,7 @@ function ReviewLearningUnitView({
               </ul>
             </section>
           ) : null}
-        </main>
+        </section>
 
         <aside className="space-y-6">
           <section className="rounded-2xl border border-[var(--border-soft)] bg-white p-5">
@@ -1052,7 +1058,7 @@ function ReviewLearningUnitView({
             {error ? <p role="alert" className="mt-4 text-sm text-red-700">{error}</p> : null}
 
             {task.status === 'in_progress' ? (
-              <Button type="button" className="mt-5 w-full" disabled={completing} onClick={onComplete}>
+              <Button variant="primary" type="button" className="mt-5 w-full" disabled={completing} onClick={onComplete}>
                 <CheckCircle2 className="mr-2 h-4 w-4" />
                 {completing ? '正在保存...' : '完成本次回看'}
               </Button>
@@ -1151,7 +1157,7 @@ function ReviewValidationView({ task }: { task: ReviewTaskResponse }) {
         />
 
         {submitError ? <p role="alert" className="mt-4 text-sm text-red-700">{submitError}</p> : null}
-        <Button type="button" className="mt-6 w-full" disabled={!canSubmit || submitting} onClick={() => void handleSubmit()}>
+        <Button variant="primary" type="button" className="mt-6 w-full" disabled={!canSubmit || submitting} onClick={() => void handleSubmit()}>
           {submitting ? '正在保存验证...' : '提交本轮验证'}
         </Button>
       </section>
@@ -1179,7 +1185,7 @@ function StaleValidationReplay({ task }: { task: ReviewTaskResponse }) {
       <p className="mt-3 text-sm leading-7 text-[var(--on-surface-variant)]">
         此幂等键属于较早的验证提交，历史结果不会覆盖当前任务。{currentState}
       </p>
-      <Button asChild className="mt-6">
+      <Button variant="primary" asChild className="mt-6">
         <Link to={`/weakness/document/${task.documentId}`}>返回复习队列</Link>
       </Button>
     </section>
@@ -1222,7 +1228,7 @@ function ValidationResultCard({
         missingPoints={result.missingPoints}
         sourceRefs={result.sourceRefs ?? []}
       />
-      <Button asChild className="mt-6">
+      <Button variant="primary" asChild className="mt-6">
         <Link to={`/weakness/document/${task.documentId}`}>返回复习队列</Link>
       </Button>
     </section>
@@ -1254,7 +1260,7 @@ function PersistedValidationResult({ task }: { task: ReviewTaskResponse }) {
       {task.validatedAt ? (
         <p className="mt-2 text-xs text-[var(--muted)]">验证时间：{new Date(task.validatedAt).toLocaleString('zh-CN')}</p>
       ) : null}
-      <Button asChild className="mt-6">
+      <Button variant="primary" asChild className="mt-6">
         <Link to={`/weakness/document/${task.documentId}`}>返回复习队列</Link>
       </Button>
     </section>

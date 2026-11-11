@@ -199,6 +199,60 @@ describe('AppShell sticky navigation for paths outside the four sections', () =>
   })
 })
 
+/**
+ * jsdom 不实现真实滚动：用可追踪的 `scrollTop` 顶掉原型上的 getter/setter，
+ * 这样断言的是「谁被复位」，而不是恒等于 0 的空判断。
+ */
+function trackScrollTop(element: HTMLElement) {
+  let value = 0
+  Object.defineProperty(element, 'scrollTop', {
+    configurable: true,
+    get: () => value,
+    set: (next: number) => {
+      value = next
+    },
+  })
+  return {
+    get: () => value,
+    set: (next: number) => {
+      element.scrollTop = next
+    },
+  }
+}
+
+describe('AppShell central scroll ownership', () => {
+  it('makes the central column the only page scroller and stops the shell from growing the document', () => {
+    const { container } = renderShell('/goals')
+    const main = container.querySelector('main#main-content') as HTMLElement
+    expect(main).not.toBeNull()
+    // 唯一滚动所有者：中央列自己滚动，而不是让整页文档滚动。
+    expect(main).toHaveClass('overflow-y-auto')
+    expect(main).toHaveClass('flex-1')
+    expect(main).toHaveClass('min-h-0')
+
+    const shell = container.querySelector('.app-shell') as HTMLElement
+    expect(shell.className).not.toMatch(/min-h-screen/)
+    expect(shell).toHaveClass('overflow-hidden')
+    // 页面与工作区不再自己撑 100dvh：高度由外壳的定长高度分配。
+    expect(container.innerHTML).not.toMatch(/100dvh/)
+  })
+
+  it('resets the central scroll position on route change and never touches the document scroll', () => {
+    const { container } = renderShell('/goals')
+    const main = container.querySelector('main#main-content') as HTMLElement
+    const scroll = trackScrollTop(main)
+    const documentScroll = vi.spyOn(window, 'scrollTo')
+    scroll.set(640)
+    expect(scroll.get()).toBe(640)
+
+    fireEvent.click(within(screen.getByRole('navigation', { name: '主导航' })).getByRole('link', { name: '概览' }))
+
+    expect(scroll.get()).toBe(0)
+    expect(documentScroll).not.toHaveBeenCalled()
+    documentScroll.mockRestore()
+  })
+})
+
 describe('AppShell workspace persistence', () => {
   it('keeps the workspace mounted but hidden outside /learning, and restores the same tab when returning', () => {
     const { container } = renderShell('/learning')

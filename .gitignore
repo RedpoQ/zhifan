@@ -16,6 +16,9 @@ build/
 __pycache__/
 *.pyc
 .venv/
+# 不带尾斜杠的一条：`.venv/` 只匹配目录，匹配不到 worktree 里指向仓库外的
+# `backend/.venv` 软链；不补这条，`git add -A` 会把一条绝对路径符号链接提交进去。
+.venv
 venv/
 .pytest_cache/
 

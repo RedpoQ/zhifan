@@ -31,7 +31,7 @@ export function WorkspaceArea() {
           actions={
             <>
               {currentDocumentId ? (
-                <Button asChild>
+                <Button asChild variant="primary">
                   <Link to={`/analysis/${encodeURIComponent(currentDocumentId)}`}>继续当前资料</Link>
                 </Button>
               ) : null}

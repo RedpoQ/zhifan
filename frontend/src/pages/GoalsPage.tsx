@@ -454,13 +454,21 @@ export function GoalsPage() {
   // 详情区域展示的截止信息也只经 `lib/local-date` 计算。
   const selectedDeadline = describeLocalDeadline(detail?.intent?.deadline, clock.todayLocalDate)
   return (
-    <main className="mx-auto min-w-0 max-w-5xl space-y-6 p-6 text-[var(--ink)] [overflow-wrap:anywhere]">
+    /*
+     * `section` 而不是 `main`：landmark 只有外壳那一个（`AppShell` 的 `#main-content`，
+     * 也是 skip-link 的落点），页面再开 `main` 会让屏幕阅读器看到两个「主内容」。
+     *
+     * 也不要自带页面内边距/宽度上限：外壳已经给了 `px-4 lg:px-6 xl:px-8`，
+     * 先前这里的 `mx-auto max-w-5xl p-6` 在 1200px 默认窗口下既没真正限宽（可用宽 <
+     * 1024），又叠出了第二层左右内边距，白丢 48px 内容宽。
+     */
+    <section className="min-w-0 space-y-6 text-[var(--ink)] [overflow-wrap:anywhere]">
       <PageHeader
         title="目标与计划"
         description="目标可以没有资料、没有 Objective、没有任务。计划先作为建议保存，采纳后才成为当前版本。"
       />
 
-      {error ? <p role="alert" className="text-[var(--destructive)]">{error}</p> : null}
+      {error ? <p role="alert" className="text-[var(--error-text)]">{error}</p> : null}
       {reconfirmSuccess ? (
         <p role="status" className="text-sm text-[var(--primary)]">
           {reconfirmSuccess}
@@ -525,6 +533,7 @@ export function GoalsPage() {
         </div>
         <div className="flex flex-wrap gap-2">
           <Button
+            variant="primary"
             type="button"
             disabled={busy || creating || !name.trim()}
             onClick={() => void submitCreate()}
@@ -556,7 +565,7 @@ export function GoalsPage() {
           ) : null}
         </div>
         {listStatus === 'error' ? (
-          <p className="text-sm text-[var(--destructive)]">
+          <p className="text-sm text-[var(--error-text)]">
             目标列表读取失败；这不代表没有目标。
           </p>
         ) : null}
@@ -628,8 +637,8 @@ export function GoalsPage() {
           {detailError ? (
             <div role="alert" className={`${SURFACE_BLOCK} space-y-2 p-4`}>
               <h2 className="text-lg font-semibold">无法打开这个目标</h2>
-              <p className="text-sm text-[var(--destructive)]">{detailError}</p>
-              <p className="text-sm text-[var(--muted-ink)]">
+              <p className="text-sm text-[var(--error-text)]">{detailError}</p>
+              <p className="text-sm text-[var(--secondary)]">
                 目标 {selectedId} 暂时读不到；这里不会自动跳到另一个目标。
               </p>
               <Button asChild variant="secondary">
@@ -652,14 +661,14 @@ export function GoalsPage() {
             {detail.intent ? (
               <Badge variant="outline">{GOAL_KIND_LABELS[detail.intent.goalKind]}</Badge>
             ) : null}
-            <span className="text-sm text-[var(--muted-ink)]">
+            <span className="text-sm text-[var(--secondary)]">
               {goalStatus === 'unspecified' || !goalStatus
                 ? '状态未知'
                 : LIFECYCLE_LABELS[goalStatus]}
             </span>
             {detail.intent?.deadline ? (
               <span
-                className="text-sm text-[var(--muted-ink)]"
+                className="text-sm text-[var(--secondary)]"
                 data-deadline-status={selectedDeadline.status}
               >
                 截止 {detail.intent.deadline}（{selectedDeadline.label}）
@@ -668,7 +677,7 @@ export function GoalsPage() {
           </div>
 
           {detail.strictModel.capabilityModel === 'not_established' ? (
-            <p className="text-sm text-[var(--muted-ink)]">
+            <p className="text-sm text-[var(--secondary)]">
               尚未建立严格能力模型：当前没有密封的 Objective 版本，学习和计划仍可进行。
             </p>
           ) : null}
@@ -693,7 +702,7 @@ export function GoalsPage() {
           <div className="space-y-1">
             <h3 className="font-semibold">能力维度</h3>
             {detail.capabilities.length === 0 ? (
-              <p className="text-sm text-[var(--muted-ink)]">尚未定义能力维度。</p>
+              <p className="text-sm text-[var(--secondary)]">尚未定义能力维度。</p>
             ) : (
               <ul className="flex flex-wrap gap-2">
                 {detail.capabilities.map((capability) => (
@@ -723,7 +732,7 @@ export function GoalsPage() {
           <div className="space-y-1">
             <h3 className="font-semibold">阶段</h3>
             {detail.phases.length === 0 ? (
-              <p className="text-sm text-[var(--muted-ink)]">尚未划分阶段。</p>
+              <p className="text-sm text-[var(--secondary)]">尚未划分阶段。</p>
             ) : (
               <ul className="space-y-1 text-sm">
                 {detail.phases.map((phase) => (
@@ -762,7 +771,7 @@ export function GoalsPage() {
                     <li key={task.id} className={`${SURFACE_BLOCK} p-3`}>
                       <div className="flex flex-wrap items-center gap-2">
                         <span className="font-medium">{task.title}</span>
-                        <span className="text-sm text-[var(--muted-ink)]">
+                        <span className="text-sm text-[var(--secondary)]">
                           {TASK_STATUS_LABELS[task.status]}
                         </span>
                       </div>
@@ -799,12 +808,12 @@ export function GoalsPage() {
                     </li>
                   ))}
                 </ul>
-                <p className="text-sm text-[var(--muted-ink)]">
+                <p className="text-sm text-[var(--secondary)]">
                   完成任务不会改变目标状态，也不构成能力结论。
                 </p>
               </>
             ) : (
-              <p className="text-sm text-[var(--muted-ink)]">尚无已采纳的计划。</p>
+              <p className="text-sm text-[var(--secondary)]">尚无已采纳的计划。</p>
             )}
 
             <div className={`${SURFACE_BLOCK} space-y-2 p-3`}>
@@ -838,6 +847,7 @@ export function GoalsPage() {
                     <li key={proposal.id} className="flex flex-wrap items-center gap-2">
                       <span>{proposal.title}</span>
                       <Button
+                        variant="primary"
                         type="button"
                         disabled={busy}
                         onClick={() => void adoptPlan(proposal.id)}
@@ -852,7 +862,7 @@ export function GoalsPage() {
           </div>
         </section>
       ) : null}
-    </main>
+    </section>
   )
 }
 

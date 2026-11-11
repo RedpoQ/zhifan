@@ -16,6 +16,10 @@ interface TopNavProps {
  * 只保留“当前内容是什么”和壳层动作。版本号、预览/验收工具、常驻说明条都不在
  * 这里：版本号在侧栏底部低频区（`Sidebar` 的 footer），开发工具不进产品界面。
  * 高度与左右窗格顶部对齐（`AgentDock` 标题行同为 36px）。
+ *
+ * 不靠 `sticky` 固定（`.logs/AUDIT_UX_20261112.md` F4）：中央列是唯一的滚动所有者，
+ * 顶栏是它上方的 `shrink-0` 兄弟节点，本来就不会被滚走。之前那个 `sticky` 是为了
+ * 抵消文档滚动，文档不再滚动后它是多余的第二套“固定”逻辑（叠 `z-index` 去抢层叠）。
  */
 export function TopNav({ onNavigationClose, actions }: TopNavProps) {
   const location = useLocation()
@@ -24,7 +28,7 @@ export function TopNav({ onNavigationClose, actions }: TopNavProps) {
   return (
     <header
       data-testid="shell-topbar"
-      className="sticky top-0 z-10 flex min-h-11 shrink-0 items-center gap-2 border-b border-[var(--border)] bg-[var(--panel-bg)] px-2 md:h-9 md:min-h-9 md:px-4"
+      className="flex min-h-11 shrink-0 items-center gap-2 border-b border-[var(--border)] bg-[var(--panel-bg)] px-2 md:h-9 md:min-h-9 md:px-4"
     >
       <MobileNavigation onNavigationClose={onNavigationClose} />
       <div className="min-w-0 flex-1">

@@ -241,6 +241,19 @@ beforeEach(() => {
 })
 
 describe('GoalsPage', () => {
+  it('does not stack its own page padding and width cap on top of the shell', async () => {
+    renderGoals()
+    await screen.findByRole('heading', { level: 1, name: '目标与计划' })
+
+    // 外壳已经提供 px-4 lg:px-6 xl:px-8；页面再写 p-6 + max-w-5xl 就是双内边距。
+    const heading = await screen.findByRole('heading', { level: 1, name: '目标与计划' })
+    const root = heading.closest('section')
+    expect(root).not.toBeNull()
+    expect(root).not.toHaveClass('p-6')
+    expect(root!.className).not.toMatch(/max-w-5xl/)
+    expect(root!.className).not.toMatch(/(^|\s)mx-auto(\s|$)/)
+  })
+
   it('creates an open-learning goal from the minimum fields only', async () => {
     const user = userEvent.setup()
     const created = detail()

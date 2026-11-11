@@ -459,7 +459,7 @@ export function AnalysisPage() {
       <EmptyState
         title="缺少资料上下文"
         description="请先从资料中心上传资料，或从最近资料进入学习地图。"
-        action={<Button asChild><Link to="/upload">返回资料中心</Link></Button>}
+        action={<Button variant="primary" asChild><Link to="/upload">返回资料中心</Link></Button>}
       />
     )
   }
@@ -541,7 +541,8 @@ export function AnalysisPage() {
         </Alert>
       )}
       {document.status === 'ready' && <div className="grid items-start gap-6 xl:grid-cols-[minmax(0,1fr)_340px]">
-        <main aria-labelledby="units-heading" className="min-w-0">
+        {/* 壳只留一个 `main` landmark（UX 审计 F6）：这里只是页面内的一块内容。 */}
+        <section aria-labelledby="units-heading" className="min-w-0">
           <div className="w-full min-w-0">
             <div className="mb-4 flex flex-col gap-2 sm:flex-row sm:items-end sm:justify-between">
               <div>
@@ -593,7 +594,7 @@ export function AnalysisPage() {
               </div>
             )}
           </div>
-        </main>
+        </section>
 
         {!loading && !error && !isReprocessing && selectedDisplayUnit && (
           <DetailPanel
@@ -716,7 +717,7 @@ function UnitActions({ unit, onOpen }: { unit: LearningUnitResponse; onOpen: () 
       className="flex flex-wrap items-center gap-3 text-sm"
       onClick={(event) => event.stopPropagation()}
     >
-      <Button asChild>
+      <Button variant="primary" asChild>
         <Link to={`/read/${unit.documentId}/${unit.id}`}>阅读完整正文</Link>
       </Button>
       <Button asChild variant="secondary">

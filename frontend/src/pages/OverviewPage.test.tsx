@@ -144,6 +144,17 @@ describe('OverviewPage', () => {
     expect(await screen.findByTestId('overview-no-current-document')).toBeInTheDocument()
   })
 
+  it('lays the four cards out in two columns at the 1200px default window, not only from xl', async () => {
+    const { container } = renderOverview()
+    await screen.findByTestId('overview-no-current-document')
+
+    const grid = container.querySelector('[data-testid="overview-page"] > div.grid') as HTMLElement | null
+    expect(grid).not.toBeNull()
+    // 产品默认窗口是 1200px（tauri.conf），落在 xl(1280) 下方：两列必须从 lg(1024) 起生效。
+    expect(grid).toHaveClass('lg:grid-cols-2')
+    expect(grid!.className).not.toMatch(/(^|\s)xl:grid-cols-2(\s|$)/)
+  })
+
   it('shows a per-card error state instead of pretending the list is empty', async () => {
     getDocumentsMock.mockRejectedValue(new Error('后端不可用'))
     listReviewSessionsMock.mockRejectedValue(new Error('会话接口不可用'))

@@ -201,6 +201,7 @@ export function WeaknessPage() {
                   </div>
 
                   <Button
+                    variant="primary"
                     type="button"
                     disabled={reviewTaskAction(task.status) === 'done' || startingId === task.id}
                     onClick={(event) => {

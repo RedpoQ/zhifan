@@ -2,6 +2,7 @@ import { act, renderHook, waitFor } from '@testing-library/react'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 import * as api from '@/lib/api'
+import { DocumentNotFoundError } from '@/lib/api-errors'
 import type { DocumentDetailResponse } from '@/lib/api-types'
 import { getCurrentDocumentFromStorage, saveCurrentDocument } from '@/lib/document-session'
 import { useDocument } from '@/lib/use-document'
@@ -356,5 +357,37 @@ describe('useDocument session projection for a failed read', () => {
       chunkCount: 2,
       status: 'ready',
     })
+  })
+})
+
+describe('useDocument clears a pointer whose document is gone', () => {
+  const staleRecord = {
+    id: 'doc-1',
+    title: '已删除的资料',
+    fileName: 'gone.md',
+    totalPages: 2,
+    parsedPages: 2,
+    chunkCount: 2,
+    status: 'ready' as const,
+  }
+
+  it('drops the current-document pointer after DOCUMENT_NOT_FOUND for that id', async () => {
+    saveCurrentDocument(staleRecord)
+    vi.mocked(api.getDocumentById).mockRejectedValue(new DocumentNotFoundError())
+
+    const { result } = renderHook(() => useDocument('doc-1'))
+
+    await waitFor(() => expect(result.current.error).toBe('文档不存在，请重新上传'))
+    expect(getCurrentDocumentFromStorage()).toBeNull()
+  })
+
+  it('leaves a pointer that belongs to another document alone', async () => {
+    saveCurrentDocument({ ...staleRecord, id: 'doc-other', title: '另一份资料' })
+    vi.mocked(api.getDocumentById).mockRejectedValue(new DocumentNotFoundError())
+
+    const { result } = renderHook(() => useDocument('doc-1'))
+
+    await waitFor(() => expect(result.current.error).toBe('文档不存在，请重新上传'))
+    expect(getCurrentDocumentFromStorage()).toMatchObject({ id: 'doc-other' })
   })
 })

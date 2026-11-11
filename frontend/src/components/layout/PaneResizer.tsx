@@ -1,7 +1,8 @@
 import { useEffect, useRef, useState, type KeyboardEvent, type PointerEvent as ReactPointerEvent } from 'react'
 
+import { HIT_TARGET_Z_INDEX, hitTargetGutter, hitTargetWidth } from '@/lib/chrome/hit-target'
 import { RESIZE_STEP } from '@/lib/chrome/layout-preferences'
-import { clampToRange, ratioDelta, type DragGeometry } from '@/lib/chrome/shell-layout'
+import { SHELL_RESIZER_WIDTH, clampToRange, ratioDelta, type DragGeometry } from '@/lib/chrome/shell-layout'
 import { cn } from '@/lib/utils'
 
 type PaneResizerProps = {
@@ -29,16 +30,31 @@ type PaneResizerProps = {
   onRelease?: () => void
   /** 双击 / Home 恢复默认比例。 */
   onReset: () => void
+  /**
+   * 键盘 `End`：折叠/展开切换。传进来的是**调用方那一个**折叠函数本身，而不是
+   * 在这里再判一次比例——「拖到最小松手」也调同一个函数，所以两条路径的手势
+   * 语义永远一致（折叠不改写用户比例，展开回到上次的值）。
+   */
+  onCollapseToggle?: () => void
   className?: string
 }
 
 /**
- * 左右栏之间的真实分隔线：指针拖动改比例、双击恢复默认、方向键微调。
+ * 左右栏之间的真实分隔线：指针拖动改比例、双击恢复默认、方向键微调、End 折叠。
  *
  * 拖拽用 pointerdown/move/up + 比例增量（`ratioDelta`），不做 px 累加：比例来自
  * 起点的比例加上「指针位移 ÷ 这条比例覆盖的跨度」，所以分隔线始终跟着指针，窗口换
  * 尺寸后同样的手势也仍然落在同一比例上。折叠不在拖动过程中发生（那会卸载分隔线），
  * 而是松手时由调用方决定：拖到最小宽度松手 = 折叠，拖回来再松手 = 展开。
+ *
+ * 键盘与指针同权：方向键步进、`Home` 恢复默认、`End` 折叠/展开（与松手时同一个
+ * 回调），所以不用鼠标也能拿到「折叠」这个状态，而不是只能拖到 48px 图标栏。
+ *
+ * 命中区比视觉宽：视觉是 7px 细线（`SHELL_RESIZER_WIDTH`），指针目标外扩到
+ * `POINTER_TARGET_MIN`（透明绝对定位块，不参与布局）。外扩出来的 2.5px 会落到相邻
+ * 栏位的盒子里（右侧分隔线的右半边就压在 `AgentDock` 上），而相邻面板是定位元素，
+ * 所以命中层带 `HIT_TARGET_Z_INDEX` 显式压住它——否则声明的宽度会被面板块盖掉一截
+ * （UX 审查 D2）。规则与层级见 `lib/chrome/hit-target.ts`。
  *
  * 只负责交互与可访问语义，比例存哪里由调用方决定（外壳用
  * `lib/chrome/layout-preferences.ts`，内容状态不受影响）。
@@ -53,6 +69,7 @@ export function PaneResizer({
   onChange,
   onRelease,
   onReset,
+  onCollapseToggle,
   className,
 }: PaneResizerProps) {
   const drag = useRef<{ startX: number; startRatio: number } | null>(null)
@@ -110,12 +127,20 @@ export function PaneResizer({
     } else if (event.key === 'Home') {
       event.preventDefault()
       onReset()
+    } else if (event.key === 'End') {
+      event.preventDefault()
+      onCollapseToggle?.()
     }
   }
 
   const percent = Math.round(ratio * 100)
   const minPercent = Math.round(min * 100)
   const maxPercent = Math.round(max * 100)
+  const hitWidth = hitTargetWidth(SHELL_RESIZER_WIDTH)
+  const hitGutter = hitTargetGutter(SHELL_RESIZER_WIDTH)
+  const description = onCollapseToggle
+    ? `方向键微调，Home 恢复默认比例，End 折叠或展开。指针目标 ${hitWidth}px（视觉 ${SHELL_RESIZER_WIDTH}px，左右各外扩 ${hitGutter}px）。`
+    : `方向键微调，Home 恢复默认比例。`
 
   return (
     <div
@@ -126,9 +151,15 @@ export function PaneResizer({
       aria-valuemin={minPercent}
       aria-valuemax={maxPercent}
       aria-valuetext={`${percent}%`}
+      aria-description={description}
+      aria-keyshortcuts={onCollapseToggle ? 'ArrowLeft ArrowRight Home End' : 'ArrowLeft ArrowRight Home'}
       tabIndex={0}
       data-testid="pane-resizer"
-      title={`拖动${label}；双击恢复默认；方向键微调`}
+      title={
+        onCollapseToggle
+          ? `拖动${label}；双击或 Home 恢复默认；方向键微调；End 折叠/展开`
+          : `拖动${label}；双击或 Home 恢复默认；方向键微调`
+      }
       onPointerDown={onPointerDown}
       onDoubleClick={onReset}
       onKeyDown={onKeyDown}
@@ -138,6 +169,21 @@ export function PaneResizer({
         'hover:bg-[var(--state-hover)] hover:before:bg-[var(--primary)] focus-visible:bg-[var(--state-hover)] focus-visible:before:bg-[var(--primary)]',
         className,
       )}
-    />
+    >
+      {/*
+        命中区：视觉宽度仍是 7px 细线，这里放一块透明绝对定位块左右外扩，
+        让指针目标达到 POINTER_TARGET_MIN。它不参与布局、不改变细线宽度；
+        指针事件冒泡到本元素，所以拖动逻辑只有一份。
+        层级不能省：右侧分隔线的命中块有 2.5px 落在 `AgentDock` 的盒子里，
+        而面板是 `md:sticky`（定位元素）；同 `z-index: auto` 时它按 DOM 顺序
+        画在命中层之上，实际只有 9.5px 可点（UX 审查 D2）。
+      */}
+      <span
+        aria-hidden="true"
+        data-testid="pane-resizer-hit"
+        className="absolute inset-y-0 left-1/2 -translate-x-1/2"
+        style={{ width: hitWidth, zIndex: HIT_TARGET_Z_INDEX }}
+      />
+    </div>
   )
 }

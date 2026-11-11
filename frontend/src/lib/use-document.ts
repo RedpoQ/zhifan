@@ -1,8 +1,9 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 
 import { getDocumentById } from '@/lib/api'
+import { isDocumentNotFoundError } from '@/lib/api-errors'
 import type { CurrentDocumentResponse, DocumentDetailResponse } from '@/lib/api-types'
-import { saveCurrentDocument } from '@/lib/document-session'
+import { clearCurrentDocument, saveCurrentDocument } from '@/lib/document-session'
 
 /**
  * The single reader and owner of a Document's read state.
@@ -38,6 +39,15 @@ export function toCurrentDocumentRecord(
 export function syncDocumentSession(document: DocumentDetailResponse): void {
   const record = toCurrentDocumentRecord(document)
   if (record) saveCurrentDocument(record)
+}
+
+/**
+ * 读失败时的会话投影：资料已经被服务端判为不存在（`DOCUMENT_NOT_FOUND`）时，
+ * 指针不能再指向它，否则概览的「继续学习」会深链到一个不存在的资料。
+ * 只清指向这个 id 的指针；失败是无声的，页面自己照常显示错误。
+ */
+function syncDocumentSessionFailure(documentId: string, error: unknown): void {
+  if (isDocumentNotFoundError(error)) clearCurrentDocument(documentId)
 }
 
 /**
@@ -142,6 +152,7 @@ export function useDocument(
         setSnapshot({ key, document, error: null })
       } catch (caught) {
         if (cancelled) return
+        syncDocumentSessionFailure(documentId as string, caught)
         setSnapshot({ key, document: null, error: messageOf(caught, fallbackErrorMessage) })
       }
     })()
@@ -176,6 +187,7 @@ export function useDocument(
         }
       } catch (caught) {
         if (cancelled) return
+        syncDocumentSessionFailure(documentId as string, caught)
         callbacks.current?.onError?.(messageOf(caught, '查询失败'))
         return
       }

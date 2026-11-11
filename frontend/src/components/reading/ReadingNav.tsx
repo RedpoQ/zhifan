@@ -84,7 +84,7 @@ export function ReadingNav({ documentId, unitId, reading }: ReadingNavProps) {
             </Button>
           )}
           {documentId && unitId && (
-            <Button asChild className="gap-1.5 font-medium shadow-sm">
+            <Button variant="primary" asChild className="gap-1.5 font-medium shadow-sm">
               <Link to={`/recall/${documentId}/${unitId}`}>
                 <BrainCircuit className="h-4 w-4" />
                 开始无 Key 主动回忆

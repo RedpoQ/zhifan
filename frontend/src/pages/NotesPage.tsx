@@ -182,7 +182,8 @@ export function NotesPage() {
         title="笔记"
         description="笔记的正文保存在本机数据库里。打开后会进入中央工作区，切换导航不会丢掉草稿。"
         actions={
-          <Button onClick={() => void createNewNote()} disabled={creating}>
+          /* 新建笔记的唯一主按钮：空状态不再复制一份同文案的主按钮（UX 审计 F9）。 */
+          <Button variant="primary" onClick={() => void createNewNote()} disabled={creating}>
             {creating ? '正在新建…' : '新建笔记'}
           </Button>
         }
@@ -269,11 +270,9 @@ export function NotesPage() {
 
           {notes.status === 'ready' && totalCount === 0 ? (
             <div className="space-y-2 text-sm text-[var(--secondary)]" data-testid="notes-empty">
-              <p>还没有笔记。新建一篇后可以在这里打开、继续编辑。</p>
-              <div className="flex flex-wrap gap-2">
-                <Button onClick={() => void createNewNote()} disabled={creating}>新建笔记</Button>
-                <Button asChild variant="ghost"><Link to={WORKSPACE_PATH}>去学习</Link></Button>
-              </div>
+              {/* 同一个动作只留页头那一个主按钮：这里只指明入口，不再重复按钮。 */}
+              <p>还没有笔记。用页面右上角的“新建笔记”创建第一篇，打开后会进入中央工作区。</p>
+              <Button asChild variant="ghost"><Link to={WORKSPACE_PATH}>去学习</Link></Button>
             </div>
           ) : null}
 

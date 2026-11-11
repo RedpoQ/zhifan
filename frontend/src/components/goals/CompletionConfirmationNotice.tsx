@@ -85,12 +85,12 @@ export function CompletionConfirmationNotice({
       <p>
         <span className="font-medium">{HEADINGS[status]}</span>
         {confirmedOn ? (
-          <span className="text-[var(--muted-ink)]" data-confirmation-date={confirmedOn}>
+          <span className="text-[var(--secondary)]" data-confirmation-date={confirmedOn}>
             {' '}
             · 确认日期 {confirmedOn}
           </span>
         ) : null}
-        {note ? <span className="block text-[var(--muted-ink)]">{note}</span> : null}
+        {note ? <span className="block text-[var(--secondary)]">{note}</span> : null}
       </p>
       {showReconfirm ? (
         <div className="mt-2 flex flex-wrap items-center gap-2">
@@ -98,14 +98,14 @@ export function CompletionConfirmationNotice({
             {pending ? '正在重新确认…' : '重新确认'}
           </Button>
           {pending ? (
-            <span className="text-[var(--muted-ink)]" role="status">
+            <span className="text-[var(--secondary)]" role="status">
               正在重新确认，请稍候。
             </span>
           ) : null}
         </div>
       ) : null}
       {status === 'reconfirm_required' && error ? (
-        <p role="alert" className="mt-1 text-[var(--destructive)]" data-reconfirm-error="">
+        <p role="alert" className="mt-1 text-[var(--error-text)]" data-reconfirm-error="">
           {error}
         </p>
       ) : null}

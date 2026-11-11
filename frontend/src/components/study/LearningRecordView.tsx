@@ -82,14 +82,14 @@ export function LearningRecordView({ initial }: { initial: LearningRecord }) {
       {Object.entries(SELF_ASSESSMENT_LABELS).map(([value, label]) => <label key={value} className="mr-4 inline-flex gap-2">
         <input type="radio" name={`self-${record.attemptId}`} value={value} checked={choice === value} onChange={() => setChoice(value as SelfAssessment)} />{label}
       </label>)}
-      <div><Button onClick={save} disabled={!choice || busy}>保存自主核对</Button></div>
+      <div><Button variant="primary" onClick={save} disabled={!choice || busy}>保存自主核对</Button></div>
     </fieldset>
     {record.selfAssessments.length > 0 && <section><h3>自主核对修订记录（保留每次事实）</h3><ol>
       {record.selfAssessments.map((check) => <li key={check.id}>{SELF_ASSESSMENT_LABELS[check.selfAssessment]} · {check.selfCheckedAt}</li>)}
     </ol></section>}
     {error && <p role="alert">{error}</p>}
     <div className="flex flex-wrap gap-4">
-      {['source_bound_recall_v1', 'grounded_ai_learning_v1'].includes(record.generationPath) && <Button onClick={review} disabled={busy}>{record.generationPath === 'grounded_ai_learning_v1' ? '再次复习 AI 任务' : '再次主动回忆'}</Button>}
+      {['source_bound_recall_v1', 'grounded_ai_learning_v1'].includes(record.generationPath) && <Button variant="primary" onClick={review} disabled={busy}>{record.generationPath === 'grounded_ai_learning_v1' ? '再次复习 AI 任务' : '再次主动回忆'}</Button>}
       <Link to={`/history/${record.documentId}`} className="text-[var(--primary)]">查看资料学习历史</Link>
       <Link to={`/analysis/${record.documentId}`} className="text-[var(--primary)]">继续学习 · 选择当前单元</Link>
     </div>

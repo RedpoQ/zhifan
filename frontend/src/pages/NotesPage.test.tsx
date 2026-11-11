@@ -69,6 +69,58 @@ beforeEach(() => {
   listGoalsMock.mockResolvedValue({ goals: [], total: 0 })
 })
 
+/** 「主按钮」= 实心 `--primary` 底的控件；secondary/ghost 都不算。 */
+function primaryControls(container: HTMLElement): Element[] {
+  return Array.from(container.querySelectorAll('button, a')).filter((element) =>
+    (element.getAttribute('class') ?? '').includes('bg-[var(--primary)]'),
+  )
+}
+
+// ---------------------------------------------------------------------------
+// F9：空状态不再复制页头的「新建笔记」。同一屏、同一动作只留一个主按钮。
+// ---------------------------------------------------------------------------
+describe('NotesPage action hierarchy', () => {
+  it('keeps exactly one "新建笔记" and one primary action on the empty screen', async () => {
+    const { container } = renderNotes()
+
+    expect(await screen.findByTestId('notes-empty')).toBeInTheDocument()
+    // 同文案、同动作的第二个按钮已删除：页头那份是唯一入口。
+    const newNote = screen.getAllByRole('button', { name: '新建笔记' })
+    expect(newNote).toHaveLength(1)
+    expect(newNote[0]!.closest('header')).not.toBeNull()
+
+    // 页面动作里只有一个实心主按钮。排除两类本来就不属于“页面动作”的控件：
+    // 页签是 `aria-pressed` 分段控件（视图状态），搜索提交是搜索框自己的提交键。
+    const actions = primaryControls(container).filter(
+      (element) =>
+        element.closest('[role="group"]') === null &&
+        element.closest('[data-testid="note-search"]') === null,
+    )
+    expect(actions).toHaveLength(1)
+    expect(actions[0]).toBe(newNote[0])
+
+    // 空状态本身只留次级动作，不再与页头抢主按钮。
+    const empty = screen.getByTestId('notes-empty')
+    expect(primaryControls(empty as HTMLElement)).toHaveLength(0)
+  })
+
+  it('keeps the creating state on the single remaining entry', async () => {
+    let resolveCreate!: (value: unknown) => void
+    createNoteMock.mockImplementation(
+      () => new Promise((resolve) => { resolveCreate = resolve }) as never,
+    )
+    renderNotes()
+
+    expect(await screen.findByTestId('notes-empty')).toBeInTheDocument()
+    const button = screen.getByRole('button', { name: '新建笔记' })
+    fireEvent.click(button)
+
+    expect(await screen.findByRole('button', { name: '正在新建…' })).toBeDisabled()
+    resolveCreate({ status: 'applied', resourceIds: ['note_2'], revisions: { note_2: 1 }, note: NOTE })
+    await waitFor(() => expect(screen.getByRole('button', { name: '新建笔记' })).toBeEnabled())
+  })
+})
+
 describe('NotesPage', () => {
   it('lists notes and opens them in the shared workspace instead of a page-local editor', async () => {
     readyNotes([NOTE], 1)
@@ -94,8 +146,8 @@ describe('NotesPage', () => {
 
     expect(await screen.findByTestId('notes-empty')).toBeInTheDocument()
     const buttons = screen.getAllByRole('button', { name: '新建笔记' })
-    expect(buttons).toHaveLength(2)
-    fireEvent.click(buttons[1]!)
+    expect(buttons).toHaveLength(1)
+    fireEvent.click(buttons[0]!)
 
     await waitFor(() => expect(createNoteMock).toHaveBeenCalledWith({ title: '未命名笔记' }))
     await waitFor(() => expect(screen.getByTestId('path')).toHaveTextContent('/learning'))

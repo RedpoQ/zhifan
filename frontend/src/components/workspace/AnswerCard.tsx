@@ -49,7 +49,7 @@ export function AnswerCard({ answer }: AnswerCardProps) {
           <Sparkles className="h-4 w-4 text-[var(--primary)]" />
           <span>当前结果来自本地 mock API。</span>
         </div>
-        <Button type="button" className="gap-2">
+        <Button variant="primary" type="button" className="gap-2">
           <Sparkles className="h-4 w-4" />
           生成一道单选题
         </Button>

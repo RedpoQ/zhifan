@@ -41,7 +41,7 @@ export function QuizCard({ quiz }: QuizCardProps) {
 
         <div className="mt-8 border-t border-[var(--border)] pt-6">
           <div className="flex justify-end">
-            <Button type="button" className="px-6 py-3 text-base">
+            <Button variant="primary" type="button" className="px-6 py-3 text-base">
               提交答案
             </Button>
           </div>

@@ -34,7 +34,7 @@ export function ProgressPanel({ projection }: { projection: GoalProgress }) {
               : `${activityCompletion.recordedMinutes} 分钟`}{' '}
             · 观察 {activityCompletion.observations} 条
           </p>
-          <p className="text-sm text-[var(--muted-ink)]">{activityCompletion.note}</p>
+          <p className="text-sm text-[var(--secondary)]">{activityCompletion.note}</p>
         </div>
 
         <div className={`${SURFACE_BLOCK} p-3`}>
@@ -58,7 +58,7 @@ export function ProgressPanel({ projection }: { projection: GoalProgress }) {
               </span>
             ) : null}
           </p>
-          <p className="text-sm text-[var(--muted-ink)]">{taskCompletion.note}</p>
+          <p className="text-sm text-[var(--secondary)]">{taskCompletion.note}</p>
         </div>
 
         <div className={`${SURFACE_BLOCK} p-3`}>
@@ -73,7 +73,7 @@ export function ProgressPanel({ projection }: { projection: GoalProgress }) {
             <Badge variant="outline">user_report</Badge>
             <Badge variant="outline">未验证</Badge>
           </div>
-          <p className="text-sm text-[var(--muted-ink)]">{selfReport.note}</p>
+          <p className="text-sm text-[var(--secondary)]">{selfReport.note}</p>
           {selfReport.recentClaims.length > 0 ? (
             <ul className="mt-2 space-y-1 text-sm">
               {selfReport.recentClaims.slice(0, 3).map((claim) => (
@@ -104,12 +104,12 @@ export function ProgressPanel({ projection }: { projection: GoalProgress }) {
               ))}
             </ul>
           )}
-          <p className="text-sm text-[var(--muted-ink)]">{evidenceConclusion.note}</p>
+          <p className="text-sm text-[var(--secondary)]">{evidenceConclusion.note}</p>
         </div>
       </div>
 
       {projection.goal.capabilityNames.length > 0 || projection.goal.phaseNames.length > 0 ? (
-        <p className="text-sm text-[var(--muted-ink)]">
+        <p className="text-sm text-[var(--secondary)]">
           能力维度：{projection.goal.capabilityNames.join('、') || '未定义'} · 阶段：
           {projection.goal.phaseNames.join('、') || '未划分'}
         </p>

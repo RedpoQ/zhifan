@@ -383,7 +383,7 @@ export function ReviewPage() {
           ) : null}
 
           <div className="flex flex-wrap gap-2 pt-1">
-            <Button asChild><Link to={WORKSPACE_PATH}>去学习单元创建复习</Link></Button>
+            <Button variant="primary" asChild><Link to={WORKSPACE_PATH}>去学习单元创建复习</Link></Button>
             <Button asChild variant="ghost"><Link to="/weakness">打开旧复习队列</Link></Button>
             <Button asChild variant="ghost"><Link to="/notes">打开笔记</Link></Button>
           </div>
@@ -456,6 +456,7 @@ export function ReviewPage() {
           <div className="flex flex-wrap gap-2">
             {detail.data.state === 'prepared' ? (
               <Button
+                variant="primary"
                 onClick={() => void startSession(detail.data)}
                 disabled={transition.status === 'saving'}
               >
@@ -465,6 +466,7 @@ export function ReviewPage() {
             {detail.data.state === 'active' ? (
               <>
                 <Button
+                  variant="primary"
                   onClick={() => void finishSession(detail.data, 'completed')}
                   disabled={transition.status === 'saving'}
                 >
