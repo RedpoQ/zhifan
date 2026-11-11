@@ -69,7 +69,7 @@
   --color-review-text: #C2410C;
   --color-warning-bg: #FEF3C7;
   --color-warning-border: #FDE68A;
-  --color-warning-text: #B45309;
+  --color-warning-text: #92400E;
   --color-error-bg: #ffdad6;
   --color-error-border: #f2b8a6;
   --color-error-text: #93000a;
@@ -151,7 +151,7 @@
     --review-text: #C2410C;
     --warning-bg: #FEF3C7;
     --warning-border: #FDE68A;
-    --warning-text: #B45309;
+    --warning-text: #92400E;
     --error-bg: #ffdad6;
     --error-border: #f2b8a6;
     --error-text: #93000a;
