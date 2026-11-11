@@ -248,12 +248,21 @@ def test_upgrading_an_0012_installation_adds_the_table_and_keeps_history(
         conn.commit()
     history_before = _history_snapshot(db_path)
 
-    # The next start with 0013 registered applies exactly that one step.
+    # The next start applies every step this build registers after 0012, in
+    # registry order: 0013 (and whatever later steps exist today, e.g. 0014).
+    # The expected tail comes from the registry, never from a literal version, so
+    # allocating the next migration number does not falsify this test.
     monkeypatch.setattr(migrations, "registered", real_registered)
     database.init_database(db_path)
 
     assert [version for version, _ in _ledger(db_path)].count(STEP) == 1
-    assert _ledger(db_path)[-1][0] == STEP
+    applied_after_0012 = [
+        version for version, _ in _ledger(db_path) if version > "0012_artifacts"
+    ]
+    registered_after_0012 = [
+        migration.version for migration in real_registered() if migration.version > "0012_artifacts"
+    ]
+    assert applied_after_0012 == registered_after_0012
     assert TABLE in _tables(db_path)
     with closing(database.get_connection(db_path)) as conn:
         assert conn.execute(f"SELECT COUNT(*) FROM {TABLE}").fetchone()[0] == 0, (
