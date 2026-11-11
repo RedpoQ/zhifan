@@ -469,3 +469,171 @@ def test_profiles_endpoint_exposes_configuration_without_credentials() -> None:
     serialized = json.dumps(body)
     assert "sk-" not in serialized
     assert "secret://magpie/gateway" not in serialized  # only a boolean is exposed
+
+
+# ---------------------------------------------------------------------------
+# P0-F: the three readiness facts are reported separately, and a 503 says which
+# one is missing. Today "no runtime is wired" and "no credential" are both
+# 503 MODEL_NOT_CONFIGURED with no machine-readable difference, so the UI can
+# only guess (and guesses "ready" as soon as a key exists).
+# ---------------------------------------------------------------------------
+
+
+def _isolate_desktop_config(tmp_path: Path, monkeypatch, *, api_key: str | None):
+    """Point the desktop config at a temp file so no real key is ever read."""
+
+    from app.services import desktop_config_service
+
+    config_file = tmp_path / "config.json"
+    if api_key is not None:
+        config_file.write_text(
+            json.dumps(
+                {
+                    "llm": {
+                        "provider": "deepseek",
+                        "api_key": api_key,
+                        "base_url": "https://api.example.invalid",
+                        "model": "fake-model",
+                        "enabled": True,
+                    },
+                    "backend_port": 8010,
+                }
+            ),
+            encoding="utf-8",
+        )
+    monkeypatch.setattr(desktop_config_service, "CONFIG_FILE", config_file)
+    return config_file
+
+
+FAKE_KEY = "sk-fake-for-tests-only"
+
+
+def test_capability_reports_all_three_facts_when_everything_is_wired(
+    tmp_path: Path, monkeypatch
+) -> None:
+    _isolate_desktop_config(tmp_path, monkeypatch, api_key=FAKE_KEY)
+    _wire(runtime=FakeRuntime(), profile=True)
+    client = _client()
+
+    body = client.get("/api/agent/capability").json()
+
+    assert body["runtime_ready"] is True
+    assert body["profile_ready"] is True
+    assert body["credential_configured"] is True
+    assert body["reason"] is None
+
+
+def test_capability_separates_missing_runtime_from_missing_credential(
+    tmp_path: Path, monkeypatch
+) -> None:
+    _isolate_desktop_config(tmp_path, monkeypatch, api_key=FAKE_KEY)
+    _wire(runtime=None, profile=True)
+    client = _client()
+
+    body = client.get("/api/agent/capability").json()
+
+    # The key exists, and the panel still must not offer to send.
+    assert body["credential_configured"] is True
+    assert body["runtime_ready"] is False
+    assert body["reason"] == "no_runtime"
+
+
+def test_capability_reports_missing_credential_while_runtime_is_wired(
+    tmp_path: Path, monkeypatch
+) -> None:
+    _isolate_desktop_config(tmp_path, monkeypatch, api_key=None)
+    _wire(runtime=FakeRuntime(), profile=True)
+    client = _client()
+
+    body = client.get("/api/agent/capability").json()
+
+    assert body["runtime_ready"] is True
+    assert body["profile_ready"] is True
+    assert body["credential_configured"] is False
+    assert body["reason"] == "no_credential"
+
+
+def test_capability_reports_missing_profile_while_runtime_and_key_exist(
+    tmp_path: Path, monkeypatch
+) -> None:
+    _isolate_desktop_config(tmp_path, monkeypatch, api_key=FAKE_KEY)
+    _wire(runtime=FakeRuntime(), profile=False)
+    client = _client()
+
+    body = client.get("/api/agent/capability").json()
+
+    assert body["runtime_ready"] is True
+    assert body["profile_ready"] is False
+    assert body["reason"] == "no_profile"
+
+
+def test_capability_is_read_only_and_never_creates_a_run(
+    tmp_path: Path, monkeypatch
+) -> None:
+    _isolate_desktop_config(tmp_path, monkeypatch, api_key=FAKE_KEY)
+    _services, store, _clock = _wire(runtime=FakeRuntime(), profile=True)
+    client = _client()
+
+    first = client.get("/api/agent/capability")
+    second = client.get("/api/agent/capability")
+
+    assert first.status_code == 200
+    assert second.status_code == 200
+    assert store.list_runs_in_states(frozenset({"queued", "running", "completed"})) == []
+
+
+def test_capability_reports_not_ready_when_nothing_is_wired(
+    tmp_path: Path, monkeypatch
+) -> None:
+    _isolate_desktop_config(tmp_path, monkeypatch, api_key=FAKE_KEY)
+    wiring.reset()
+    client = _client()
+
+    response = client.get("/api/agent/capability")
+
+    assert response.status_code == 200
+    body = response.json()
+    assert body["runtime_ready"] is False
+    assert body["profile_ready"] is False
+    assert body["reason"] == "no_runtime"
+
+
+def test_run_without_runtime_marks_the_missing_runtime_not_the_credential(
+    tmp_path: Path, monkeypatch
+) -> None:
+    _isolate_desktop_config(tmp_path, monkeypatch, api_key=FAKE_KEY)
+    _wire(runtime=None, profile=True)
+    client = _client()
+
+    response = client.post("/api/agent/runs", json={"input": "教我二分查找"})
+
+    assert response.status_code == 503
+    detail = _error(response)
+    # The frozen code table is unchanged; the body carries the distinction.
+    assert detail["code"] == "MODEL_NOT_CONFIGURED"
+    assert detail["reason"] == "no_runtime"
+
+
+def test_run_without_profile_marks_no_profile_not_a_runtime_gap(
+    tmp_path: Path, monkeypatch
+) -> None:
+    _isolate_desktop_config(tmp_path, monkeypatch, api_key=FAKE_KEY)
+    _wire(runtime=FakeRuntime(), profile=False)
+    client = _client()
+
+    response = client.post("/api/agent/runs", json={"input": "教我二分查找"})
+
+    assert response.status_code == 503
+    detail = _error(response)
+    assert detail["code"] == "MODEL_NOT_CONFIGURED"
+    assert detail["reason"] == "no_profile"
+
+
+def test_cancel_unknown_run_is_404_not_500() -> None:
+    _wire(runtime=FakeRuntime())
+    client = _client()
+
+    response = client.post("/api/agent/runs/run_missing/cancel", json={"reason": "user"})
+
+    assert response.status_code == 404
+    assert _error(response)["code"] == "RESOURCE_NOT_FOUND"

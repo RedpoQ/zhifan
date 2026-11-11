@@ -133,6 +133,38 @@ ReviewTask V1 只支持 `review_learning_unit`。状态只允许
 
 ---
 
+### `GET /api/agent/capability`（P0-F）
+
+用途：
+
+- 让 Agent 面板如实区分「runtime 未装配」/「凭证未配置」/「可用」；旧判据只看 `GET /api/desktop/config/status` 的 `configured`（等于“有没有存 Key”），
+  于是所有存了 Key 的用户都被显示成已就绪，而 `POST /api/agent/runs` 实际恒返回 `503 MODEL_NOT_CONFIGURED`。
+- 只读、无副作用：不创建 run / conversation / 任何行，不读取凭证，只回答“这个构建能做什么”。
+
+响应示例（本次构建的真实形态：有三个事实，运行时为空注册表）：
+
+```json
+{
+  "runtime_ready": false,
+  "profile_ready": false,
+  "credential_configured": true,
+  "reason": "no_runtime"
+}
+```
+
+字段语义（三者互相独立，不得合并成一个布尔）：
+
+- `runtime_ready`：进程内是否装配了 agent runtime（`services.runtimes` 非空）。为 `false` 时前端不渲染可发送的输入框。
+- `profile_ready`：是否存在 Provider profile（`services.profiles` 非空）。
+- `credential_configured`：是否存有凭证，与 `/api/desktop/config/status` 的 `configured` 同一判据。
+- `reason`：当前主导的阻塞事实，`no_runtime` / `no_profile` / `no_credential`，全部就绪时为 `null`。
+
+同一区分也出现在 `POST /api/agent/runs` 的 503 响应体里：`code` 仍是冻结码表内的
+`MODEL_NOT_CONFIGURED`（不新增错误码），但会带一个 `reason` 字段（`no_runtime` 或 `no_profile`），
+前端据此给出中文说明，而不是把后端英文 message 原样显示。
+
+---
+
 # API 契约 / v0.1-alpha mock API
 
 ## 1. 当前阶段

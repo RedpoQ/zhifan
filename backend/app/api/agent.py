@@ -19,6 +19,7 @@ from typing import Literal
 from fastapi import APIRouter, HTTPException, Query, Response
 from pydantic import BaseModel, Field
 
+from app.services import desktop_config_service as config_service
 from app.services.agent.action_dispatcher import (
     ActionDispatcher,
     WriteCommand,
@@ -37,7 +38,12 @@ from app.services.agent.usage_service import (
     MAX_CALL_PAGE,
     ProfileNotConfigured,
 )
-from app.services.agent.wiring import AgentServices, AgentUnavailable, get_services
+from app.services.agent.wiring import (
+    AgentServices,
+    AgentUnavailable,
+    get_services,
+    peek_services,
+)
 
 router = APIRouter(tags=["agent"])
 
@@ -59,6 +65,27 @@ _ERROR_STATUS: dict[str, int] = {
     "MIGRATION_REQUIRED": 503,
     "MIGRATION_FAILED": 503,
 }
+
+
+# Machine-readable ``reason`` codes attached to an existing frozen error code.
+# They never add a new code: the code table (``DESKTOP_V1_CONTRACTS.md`` §1.5) is
+# frozen, but two 503s that mean different things must still be distinguishable.
+REASON_NO_RUNTIME = "no_runtime"
+REASON_NO_PROFILE = "no_profile"
+REASON_NO_CREDENTIAL = "no_credential"
+
+
+class _RuntimeNotAssembled(RuntimeUnavailable):
+    """No runtime adapter exists in this process (nothing is wired).
+
+    Same frozen domain code as :class:`RuntimeUnavailable`
+    (``MODEL_NOT_CONFIGURED`` → 503), so the code table, the status and the
+    frontend ``ERROR_CODES`` set are unchanged. What is new is ``detail.reason``:
+    without it, "this build has no runtime" and "no credential is configured"
+    arrive at the UI as the same response.
+    """
+
+    detail = {"reason": REASON_NO_RUNTIME}
 
 
 def _http_error(exc: AgentError) -> HTTPException:
@@ -205,6 +232,22 @@ class ToolListResponse(BaseModel):
     tools: list[dict[str, object]]
 
 
+class AgentCapabilityResponse(BaseModel):
+    """What this build can actually do, as three independent facts.
+
+    They must never be collapsed into one boolean: "a key is stored" says
+    nothing about whether a runtime was assembled, and the UI that treated them
+    as equal showed "ready" to every user who had a key configured.
+    """
+
+    runtime_ready: bool
+    profile_ready: bool
+    credential_configured: bool
+    # Dominant blocking fact (``no_runtime`` / ``no_profile`` /
+    # ``no_credential``), or null when everything is in place.
+    reason: str | None = None
+
+
 class UsageResponse(BaseModel):
     summary: dict[str, object]
     calls: list[dict[str, object]]
@@ -229,7 +272,7 @@ def create_run(request: RunCreateRequest, response: Response) -> RunResponse:
     adapter = services.runtimes.get(request.runtimeKind)
     if adapter is None:
         raise _http_error(
-            RuntimeUnavailable(
+            _RuntimeNotAssembled(
                 "no agent runtime is configured; DSH integration is not authorized yet"
             )
         )
@@ -240,7 +283,7 @@ def create_run(request: RunCreateRequest, response: Response) -> RunResponse:
             raise _http_error(
                 ProfileNotConfigured(
                     "no provider profile is configured for agent runs",
-                    detail={"reason": "no_profile"},
+                    detail={"reason": REASON_NO_PROFILE},
                 )
             )
         profile_id = profiles[0].profile_id
@@ -383,6 +426,45 @@ def list_profiles() -> dict[str, object]:
 
     services = _services()
     return {"profiles": services.profiles.public_views()}
+
+
+@router.get("/agent/capability", response_model=AgentCapabilityResponse)
+def get_capability() -> AgentCapabilityResponse:
+    """Read-only readiness facts for the Agent panel.
+
+    Side-effect free: it creates no run, conversation or row, and it reads no
+    credential material — ``credential_configured`` is the same
+    "a key is stored" boolean ``GET /api/desktop/config/status`` already reports.
+    A process with no composition at all answers honestly (nothing is ready)
+    instead of failing, because an unreadable capability is exactly the state
+    the panel must not confuse with "ready".
+    """
+
+    services = peek_services()
+    runtime_ready = bool(services.runtimes.kinds()) if services is not None else False
+    if services is None:
+        profile_ready = False
+    else:
+        profile_ready = len(services.profiles.list()) > 0
+    credential_configured = config_service.build_config_status(
+        config_service.load_config()
+    ).configured
+
+    if not runtime_ready:
+        reason = REASON_NO_RUNTIME
+    elif not profile_ready:
+        reason = REASON_NO_PROFILE
+    elif not credential_configured:
+        reason = REASON_NO_CREDENTIAL
+    else:
+        reason = None
+
+    return AgentCapabilityResponse(
+        runtime_ready=runtime_ready,
+        profile_ready=profile_ready,
+        credential_configured=credential_configured,
+        reason=reason,
+    )
 
 
 @router.get("/agent/tools", response_model=ToolListResponse)
