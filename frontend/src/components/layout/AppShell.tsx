@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useRef, type CSSProperties } from 'react'
+import { useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type RefObject } from 'react'
 import { Outlet, useLocation } from 'react-router-dom'
 
 import { AgentDock } from '@/components/layout/AgentDock'
@@ -9,29 +9,47 @@ import { Sidebar } from '@/components/layout/Sidebar'
 import { TopNav } from '@/components/layout/TopNav'
 import { WorkspaceArea } from '@/components/layout/WorkspaceArea'
 import {
-  resetSidebarWidth,
-  setSidebarWidth,
+  getChromeLayout,
+  resetAgentRatio,
+  resetSidebarRatio,
+  setAgentOpen,
+  setAgentRatio,
+  setSidebarCollapsed,
+  setSidebarRatio,
   toggleSidebar,
   useChromeLayout,
-  SIDEBAR_MAX_WIDTH,
-  SIDEBAR_MIN_WIDTH,
 } from '@/lib/chrome/layout-preferences'
+import {
+  SHELL_AGENT_LEAF,
+  SHELL_CENTER_LEAF,
+  SHELL_MIN_WIDTHS,
+  SHELL_SIDEBAR_LEAF,
+  clampToRange,
+  mainRatioBounds,
+  resolveShellWidth,
+  shellHandleGeometries,
+  shellLeafShares,
+  sidebarMaxRatio,
+  sidebarMinRatio,
+} from '@/lib/chrome/shell-layout'
 import { isWorkspacePath } from '@/lib/routes'
 
 /**
  * 统一应用壳：四入口导航 + 紧凑顶栏 + 中央工作区 + 右侧 Agent。
  *
  * 三个常驻元素：
- * - `Sidebar`（可收成图标栏、可拖动改宽）与 `AgentDock` 共用一套外壳，模块切换
+ * - `Sidebar`（可收成图标栏、可拖动改比例）与 `AgentDock` 共用一套外壳，模块切换
  *   只替换中央内容，不重建两侧；
  * - `WorkspaceArea`（内含 `WorkspaceHost`）只挂载一次。不在 `/learning` 时整块
  *   隐藏而不是卸载，所以切导航后标签、分屏与草稿仍在 `workspaceStore` 里；
  * - Agent 面板关闭时不挂载面板内容，因此不会为了“预读状态”发请求；输入草稿在
  *   `AgentDock` 里，关闭/重开不丢。
  *
- * 布局偏好（左右栏宽度、开合）来自 `lib/chrome/layout-preferences.ts`，与内容
- * 状态分开存放。两个侧栏是 `flex-shrink:1` 的固定宽度项，中央列带最小可读宽度
- * （`min(24rem, 40vw)`）：窗口不够时先压缩栏位，不裁正文，也不产生外壳横向溢出。
+ * 三栏进 split tree（2026-11-09 外壳切片）：外壳根节点是
+ * `split(sidebar | split(center | agent))`（见 `lib/chrome/shell-layout.ts`），
+ * 三个栏位都是 leaf，位置由**比例**决定（flex-grow，`flex-basis: 0`），宽度只受
+ * 最小可读宽度约束（侧栏 48 / 中央 360 / Agent 240），没有 260/480 这类硬上限。
+ * 折叠就是比例 → 0：节点不销毁，展开回到上次比例。窗口变宽变窄时三栏按比例跟随。
  *
  * 唯一的布局例外：兼容工作台 `/study` 自带一行全宽顶栏（含进度与提交操作），
  * 那里没有位置放顶栏恢复图标，所以 Agent 开关留在右侧窄栏；它仍是同一个面板、
@@ -44,6 +62,8 @@ export function AppShell() {
   const pendingNavigationFocus = useRef<(() => void) | null>(null)
   const agentToggleRef = useRef<HTMLButtonElement>(null)
   const agentWasOpen = useRef(layout.agentOpen)
+  const shellRef = useRef<HTMLDivElement>(null)
+  const shellWidth = useShellWidth(shellRef)
 
   function onNavigationClose(restoreFocus: () => void) {
     pendingNavigationFocus.current = restoreFocus
@@ -68,35 +88,98 @@ export function AppShell() {
   const isFullWidthPage = isStudy || showsWorkspace || pathname.startsWith('/analysis') || pathname.startsWith('/weakness')
   const collapsed = layout.sidebarCollapsed
 
-  const sidebarWidth = collapsed ? '4rem' : `${layout.sidebarWidth}px`
+  const shares = shellLeafShares(
+    { sidebar: layout.sidebarRatio, main: layout.agentRatio },
+    { sidebarCollapsed: collapsed, agentOpen: layout.agentOpen },
+  )
+  const sidebarShare = shares[SHELL_SIDEBAR_LEAF] ?? 0
+  const centerShare = shares[SHELL_CENTER_LEAF] ?? 1
+  const agentShare = shares[SHELL_AGENT_LEAF] ?? 0
+
+  const sidebarMin = sidebarMinRatio(shellWidth)
+  const sidebarMax = sidebarMaxRatio(shellWidth, layout.agentOpen)
+  const agentBounds = mainRatioBounds(shellWidth, collapsed ? 0 : layout.sidebarRatio, true)
+  // Agent 最窄时的中央比例：拖到它并松手 = 折叠（比例 → 1）。
+  const agentCollapseRatio = Math.max(agentBounds.max, agentBounds.min)
+  // 两条分隔线各自的拖动跨度：第二层只覆盖侧栏右边那一段，不能拿整壳宽度除。
+  const geometries = shellHandleGeometries(
+    shellWidth,
+    { sidebar: layout.sidebarRatio, main: layout.agentRatio },
+    { sidebarCollapsed: collapsed, agentOpen: layout.agentOpen },
+  )
+
+  // 折叠不改写用户比例：拖到最窄再松手时，把上一次“真的展开”的比例留着，
+  // 这样展开/重开回到的是上次的比例，而不是贴边的最小值。
+  const lastSidebarRatio = useRef(layout.sidebarRatio)
+  const lastAgentRatio = useRef(layout.agentRatio)
+
+  /** 拖动中只改比例；拖到最窄仍然可以拖回来，松手时才决定是否折叠。 */
+  function onSidebarRatioChange(next: number) {
+    const clamped = clampToRange(next, sidebarMin, sidebarMax)
+    if (clamped > sidebarMin + 0.005) lastSidebarRatio.current = clamped
+    setSidebarCollapsed(false)
+    setSidebarRatio(clamped)
+  }
+
+  function onSidebarRelease() {
+    if (getChromeLayout().sidebarRatio > sidebarMin + 0.005) return
+    // 折叠 = 比例 → 0；展开时回到上次的比例。
+    setSidebarCollapsed(true)
+    setSidebarRatio(lastSidebarRatio.current)
+  }
+
+  /** 中央比例变大 = Agent 变窄；比例来自拖动，界线由三栏最小宽度决定。 */
+  function onAgentRatioChange(next: number) {
+    const clamped = clampToRange(next, agentBounds.min, agentCollapseRatio)
+    if (clamped < agentCollapseRatio - 0.005) lastAgentRatio.current = clamped
+    setAgentOpen(true)
+    setAgentRatio(clamped)
+  }
+
+  function onAgentRelease() {
+    if (getChromeLayout().agentRatio < agentCollapseRatio - 0.005) return
+    setAgentOpen(false)
+    setAgentRatio(lastAgentRatio.current)
+  }
+
   const shellStyle = {
-    '--shell-sidebar-width': sidebarWidth,
-    '--shell-agent-width': `${layout.agentWidth}px`,
+    // 兼容 /study 的固定底栏：比例按整壳宽度折算（分隔线 7px 未计入，误差 < 2px），
+    // 下界是图标栏本身，避免折叠或极窄窗口时底栏压到导航下面。
+    '--shell-sidebar-width': collapsed
+      ? `${SHELL_MIN_WIDTHS.sidebar}px`
+      : `max(${SHELL_MIN_WIDTHS.sidebar}px, calc(${layout.sidebarRatio} * 100%))`,
     '--shell-topbar-height': '2.25rem',
   } as CSSProperties
 
   return (
     <div
+      ref={shellRef}
       className="app-shell flex min-h-screen bg-[var(--app-bg)] text-[var(--on-surface)] antialiased"
       data-sidebar={collapsed ? 'collapsed' : 'expanded'}
       data-agent={layout.agentOpen ? 'open' : 'closed'}
       data-study={isStudy}
+      data-shell-split="horizontal"
       style={shellStyle}
     >
       <a href="#main-content" className="shell-skip-link">跳到主要内容</a>
-      <Sidebar collapsed={collapsed} onToggle={toggleSidebar} />
-      {collapsed ? null : (
-        <PaneResizer
-          label="调整导航宽度"
-          value={layout.sidebarWidth}
-          min={SIDEBAR_MIN_WIDTH}
-          max={SIDEBAR_MAX_WIDTH}
-          onChange={setSidebarWidth}
-          onReset={resetSidebarWidth}
-          className="sticky top-0 hidden h-dvh md:block"
-        />
-      )}
-      <div className="flex min-w-0 flex-1 flex-col" style={{ minWidth: 'min(24rem, 40vw)' }}>
+      <Sidebar collapsed={collapsed} grow={sidebarShare} onToggle={toggleSidebar} />
+      {/* 根分隔线常驻：折叠成图标栏后仍然可以把它拖回来（比例 0 → 恢复）。 */}
+      <PaneResizer
+        label="调整导航宽度"
+        ratio={collapsed ? 0 : layout.sidebarRatio}
+        min={sidebarMin}
+        max={sidebarMax}
+        geometry={geometries.sidebar}
+        onChange={onSidebarRatioChange}
+        onRelease={onSidebarRelease}
+        onReset={resetSidebarRatio}
+        className="sticky top-0 hidden h-dvh md:block"
+      />
+      <div
+        className="flex min-w-0 flex-col"
+        data-shell-leaf="center"
+        style={{ flexGrow: centerShare, flexBasis: 0, minWidth: 'min(22.5rem, 40vw)' }}
+      >
         <TopNav
           onNavigationClose={onNavigationClose}
           // 开关只有一个：关闭时在顶栏右端，打开时移到面板标题右端。
@@ -120,7 +203,41 @@ export function AppShell() {
           </div>
         </main>
       </div>
-      <AgentDock rail={isStudy} toggleRef={agentToggleRef} />
+      {layout.agentOpen ? (
+        <PaneResizer
+          label="调整 Agent 宽度"
+          invert
+          ratio={layout.agentRatio}
+          min={agentBounds.min}
+          max={agentCollapseRatio}
+          geometry={geometries.agent}
+          onChange={onAgentRatioChange}
+          onRelease={onAgentRelease}
+          onReset={resetAgentRatio}
+          className="sticky top-0 hidden h-dvh md:block"
+        />
+      ) : null}
+      <AgentDock grow={agentShare} rail={isStudy} toggleRef={agentToggleRef} />
     </div>
   )
+}
+
+/**
+ * 外壳的真实宽度（px）：比例 → 像素只有这一个入口。
+ * 首帧 / jsdom 没有真实布局时回落到窗口宽度，再回落到参考宽度。
+ */
+function useShellWidth(ref: RefObject<HTMLDivElement | null>): number {
+  const [width, setWidth] = useState(() => resolveShellWidth(null, typeof window === 'undefined' ? null : window.innerWidth))
+
+  useEffect(() => {
+    const element = ref.current
+    if (!element || typeof ResizeObserver === 'undefined') return
+    const measured = () => setWidth(resolveShellWidth(element.clientWidth, window.innerWidth))
+    measured()
+    const observer = new ResizeObserver(measured)
+    observer.observe(element)
+    return () => observer.disconnect()
+  }, [ref])
+
+  return width
 }

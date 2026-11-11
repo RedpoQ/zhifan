@@ -2,6 +2,7 @@ import { Bot, Sparkles } from 'lucide-react'
 
 import { Button } from '@/components/ui/button'
 import { CitationMarker } from '@/components/source/CitationMarker'
+import { SURFACE_SECTION } from '@/components/ui/surface'
 import type { QAViewData } from '@/lib/api-types'
 
 type AnswerCardProps = {
@@ -10,7 +11,7 @@ type AnswerCardProps = {
 
 export function AnswerCard({ answer }: AnswerCardProps) {
   return (
-    <section className="rounded-[32px] border border-[var(--border)] bg-white p-6 shadow-[0_16px_34px_rgba(17,24,39,0.05)] sm:p-8">
+    <section className={`${SURFACE_SECTION} p-6`}>
       <div className="flex items-center gap-3 text-[var(--primary-dark)]">
         <div className="flex h-10 w-10 items-center justify-center rounded-2xl bg-[var(--surface-soft)]">
           <Bot className="h-5 w-5" />
@@ -19,9 +20,9 @@ export function AnswerCard({ answer }: AnswerCardProps) {
       </div>
 
       <div className="mt-6 space-y-6 text-[var(--ink)]">
-        <p className="text-[1.1rem] leading-9">{answer.answerLead}</p>
+        <p className="text-lg">{answer.answerLead}</p>
 
-        <div className="rounded-[22px] border border-[var(--border-green)] bg-[var(--success-bg)] px-5 py-5">
+        <div className="rounded-card border border-[var(--border-green)] bg-[var(--success-bg)] px-5 py-5">
           <p className="text-lg leading-9 text-[var(--primary-dark)]">{answer.answerHighlight}</p>
           <div className="mt-3 flex flex-wrap gap-2">
             {answer.citations.map((citationId, index) => (

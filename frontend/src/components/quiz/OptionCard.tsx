@@ -11,7 +11,7 @@ export function OptionCard({ option, selected = false }: OptionCardProps) {
     <button
       type="button"
       className={cn(
-        'flex w-full items-start gap-4 rounded-[18px] border bg-white px-4 py-4 text-left transition-colors',
+        'flex w-full items-start gap-4 rounded-card border bg-white px-4 py-4 text-left transition-colors',
         selected
           ? 'border-[var(--border-green)] bg-[var(--success-bg)]'
           : 'border-[var(--border)] hover:border-[var(--border-strong)] hover:bg-[var(--surface-soft)]/55',

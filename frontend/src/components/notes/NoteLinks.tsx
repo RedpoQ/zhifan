@@ -148,18 +148,18 @@ export function NoteLinks({ noteId, onOpen }: NoteLinksProps) {
                   )}
                   <span
                     data-testid={`note-link-status-${link.label}`}
-                    className={`rounded-full px-2 py-0.5 text-[11px] ${STATUS_STYLES[link.status]}`}
+                    className={`rounded-full px-2 py-0.5 text-xs ${STATUS_STYLES[link.status]}`}
                   >
                     {STATUS_LABELS[link.status]}
                   </span>
                   {link.hint ? (
-                    <span data-testid={`note-link-hint-${link.label}`} className="text-[11px]">
+                    <span data-testid={`note-link-hint-${link.label}`} className="text-xs">
                       {link.hint}
                     </span>
                   ) : null}
                   {showsCandidates ? (
                     <span className="flex flex-wrap items-center gap-1">
-                      <span className="text-[11px]">
+                      <span className="text-xs">
                         {link.status === 'ambiguous' ? '候选：' : '现在的同名笔记：'}
                       </span>
                       {link.candidates.map((candidate) => (
@@ -168,7 +168,7 @@ export function NoteLinks({ noteId, onOpen }: NoteLinksProps) {
                           type="button"
                           data-testid={`note-link-candidate-${candidate.id}`}
                           onClick={() => onOpen?.(candidate.id)}
-                          className="rounded-lg border border-[var(--border)] px-2 py-0.5 text-[11px]"
+                          className="rounded-lg border border-[var(--border)] px-2 py-0.5 text-xs"
                         >
                           {candidate.title} · {candidate.id.slice(-4)}
                         </button>
@@ -198,14 +198,14 @@ export function NoteLinks({ noteId, onOpen }: NoteLinksProps) {
                 >
                   {backlink.sourceTitle}
                 </button>
-                <span className="ml-2 text-[11px]">（[[{backlink.label}]]）</span>
+                <span className="ml-2 text-xs">（[[{backlink.label}]]）</span>
               </li>
             ))}
           </ul>
         )}
       </div>
 
-      <p className="text-[11px]">
+      <p className="text-xs">
         链接在保存时解析为稳定目标 id；改名或移动文件夹不会断开。未解析与重名都不会自动创建或自动连接。
       </p>
     </section>

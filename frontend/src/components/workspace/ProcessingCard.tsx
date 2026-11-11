@@ -1,5 +1,6 @@
 import { FileText } from 'lucide-react'
 
+import { SURFACE_SECTION } from '@/components/ui/surface'
 import type { CurrentDocumentResponse } from '@/lib/api-types'
 
 type ProcessingCardProps = {
@@ -10,7 +11,7 @@ export function ProcessingCard({ document }: ProcessingCardProps) {
   const isReady = document.status === 'ready'
 
   return (
-    <section className="rounded-[32px] border border-[var(--border)] bg-white px-6 py-8 shadow-[0_18px_38px_rgba(17,24,39,0.05)] sm:px-8 sm:py-10">
+    <section className={`${SURFACE_SECTION} px-6 py-6`}>
       <div className="mx-auto flex max-w-3xl flex-col items-center text-center">
         <div className="flex h-28 w-28 items-center justify-center rounded-full border-[6px] border-[var(--border-green)] text-[var(--primary)]">
           <div className="flex h-20 w-20 items-center justify-center rounded-full border-2 border-[var(--primary)] bg-[var(--surface-soft)]">
@@ -18,7 +19,7 @@ export function ProcessingCard({ document }: ProcessingCardProps) {
           </div>
         </div>
 
-        <p className="mt-8 text-[2rem] font-semibold tracking-[0.02em] text-[var(--ink)]">
+        <p className="mt-8 text-3xl font-semibold text-[var(--ink)]">
           {isReady ? '文档已就绪' : '正在处理文档'}
         </p>
         <p className="mt-3 text-lg text-[var(--secondary)]">

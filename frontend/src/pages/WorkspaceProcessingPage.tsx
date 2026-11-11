@@ -6,6 +6,7 @@ import { DocumentStatusCard } from '@/components/workspace/DocumentStatusCard'
 import { ProcessingCard } from '@/components/workspace/ProcessingCard'
 import { QuestionAnswerCard } from '@/components/workspace/QuestionAnswerCard'
 import { UploadCard } from '@/components/workspace/UploadCard'
+import { SURFACE_SECTION } from '@/components/ui/surface'
 import type { AnswerCitation, UploadDocumentResponse } from '@/lib/api-types'
 
 type WorkspaceState = 'idle' | 'uploading' | 'processing' | 'ready'
@@ -86,7 +87,7 @@ export function WorkspaceProcessingPage() {
         />
 
         {workspaceState === 'idle' && (
-          <section className="rounded-[28px] border border-[var(--border)] bg-white p-6 shadow-[0_14px_32px_rgba(17,24,39,0.05)]">
+          <section className={`${SURFACE_SECTION} p-6`}>
             <p className="text-sm leading-7 text-[var(--secondary)]">
               尚未上传资料。上传一份文本型 PDF 后，系统会解析资料，并支持基于资料追问。
             </p>
@@ -94,7 +95,7 @@ export function WorkspaceProcessingPage() {
         )}
 
         {workspaceState === 'uploading' && (
-          <section className="rounded-[28px] border border-[var(--border)] bg-white p-6 shadow-[0_14px_32px_rgba(17,24,39,0.05)]">
+          <section className={`${SURFACE_SECTION} p-6`}>
             <p className="text-sm leading-7 text-[var(--secondary)]">
               正在上传并解析文档，请稍候...
             </p>

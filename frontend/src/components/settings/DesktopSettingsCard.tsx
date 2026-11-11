@@ -16,6 +16,7 @@ import {
   testConnection,
   updateDesktopConfig,
 } from '@/lib/desktop-api'
+import { SURFACE_BLOCK, SURFACE_SECTION } from '@/components/ui/surface'
 
 const STATUS_LABELS: Record<ConfigState, { text: string; color: string }> = {
   unconfigured: { text: '未配置', color: 'text-gray-500' },
@@ -300,7 +301,7 @@ export function DesktopSettingsCard({ onConfigSaved }: DesktopSettingsCardProps)
 
   if (loading) {
     return (
-      <div className="rounded-[28px] border border-[var(--border)] bg-white px-6 py-7 shadow-[0_18px_38px_rgba(17,24,39,0.05)]">
+      <div className={`${SURFACE_SECTION} px-6 py-6`}>
         <div className="animate-pulse space-y-4">
           <div className="h-4 w-24 rounded bg-gray-200" />
           <div className="h-8 w-48 rounded bg-gray-200" />
@@ -311,7 +312,7 @@ export function DesktopSettingsCard({ onConfigSaved }: DesktopSettingsCardProps)
   }
 
   return (
-    <div className="rounded-[28px] border border-[var(--border)] bg-white px-6 py-7 shadow-[0_18px_38px_rgba(17,24,39,0.05)] sm:px-8">
+    <div className={`${SURFACE_SECTION} px-6 py-6`}>
       <div className="flex items-center justify-between gap-4">
         <div>
           <p className="text-sm font-medium text-[var(--primary-dark)]">AI 配置</p>
@@ -356,7 +357,7 @@ export function DesktopSettingsCard({ onConfigSaved }: DesktopSettingsCardProps)
           </div>
         </div>
 
-        <div className="rounded-2xl bg-[var(--surface-soft)] px-4 py-4 text-sm text-[var(--secondary)]">
+        <div className={`${SURFACE_BLOCK} px-4 py-4 text-sm text-[var(--secondary)]`}>
           <p className="font-medium text-[var(--ink)]">{providerTitle(selectedProvider)} 推荐配置</p>
           <p className="mt-1">默认地址：{currentProvider?.default_base_url}</p>
           <p className="mt-1">推荐模型：{currentProvider?.default_model}</p>

@@ -1204,7 +1204,7 @@ describe('Practice safe-read view', () => {
       `已完成 ${expectedCompletedCount} / 5 题`,
     )
     expect(Array.from(segmentedProgress.children).filter((segment) => (
-      segment.classList.contains('bg-[#0037b0]')
+      segment.classList.contains('bg-[var(--primary)]')
     ))).toHaveLength(expectedCompletedCount)
   })
 
@@ -1225,7 +1225,7 @@ describe('Practice safe-read view', () => {
     const segmentedProgress = screen.getByRole('progressbar', { name: '本轮完成进度' })
     expect(segmentedProgress).not.toHaveAttribute('aria-valuenow')
     expect(Array.from(segmentedProgress.children).some((segment) => (
-      segment.classList.contains('bg-[#0037b0]')
+      segment.classList.contains('bg-[var(--primary)]')
     ))).toBe(false)
   })
 

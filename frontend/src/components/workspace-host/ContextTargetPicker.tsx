@@ -76,11 +76,11 @@ export function ContextTargetPicker({
                 }
               >
                 <span className="min-w-0 break-words">{selection.mention}</span>
-                <span className="font-mono text-[11px] text-[var(--secondary)]">
+                <span className="font-mono text-xs text-[var(--secondary)]">
                   {selection.viewKey}
                 </span>
                 {selection.isFocused ? (
-                  <span className="rounded-md bg-white px-1.5 py-0.5 text-[11px] text-[var(--secondary)]">
+                  <span className="rounded-md bg-white px-1.5 py-0.5 text-xs text-[var(--secondary)]">
                     当前分区
                   </span>
                 ) : null}

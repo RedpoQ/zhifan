@@ -1,20 +1,27 @@
 import * as React from "react"
 
+import { SURFACE_BLOCK, SURFACE_SECTION } from "@/components/ui/surface"
 import { cn } from "@/lib/utils"
 
-const Card = React.forwardRef<
-  HTMLDivElement,
-  React.HTMLAttributes<HTMLDivElement>
->(({ className, ...props }, ref) => (
-  <div
-    ref={ref}
-    className={cn(
-      "rounded-lg border border-border bg-card text-card-foreground shadow-sm",
-      className
-    )}
-    {...props}
-  />
-))
+/** 内容面的两级见 `./surface.ts`；这里是它在 Card 上的唯一出口。 */
+type CardProps = React.HTMLAttributes<HTMLDivElement> & {
+  /** `section`（默认）：页面分区；`block`：分区内部的次级块。 */
+  surface?: "section" | "block"
+}
+
+const Card = React.forwardRef<HTMLDivElement, CardProps>(
+  ({ className, surface = "section", ...props }, ref) => (
+    <div
+      ref={ref}
+      className={cn(
+        surface === "section" ? SURFACE_SECTION : SURFACE_BLOCK,
+        "text-card-foreground",
+        className
+      )}
+      {...props}
+    />
+  )
+)
 Card.displayName = "Card"
 
 const CardHeader = React.forwardRef<

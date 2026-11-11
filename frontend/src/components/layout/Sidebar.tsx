@@ -10,6 +10,8 @@ import { APP_DISPLAY_VERSION } from '@/lib/version'
 
 interface SidebarProps {
   collapsed?: boolean
+  /** 外壳 split tree 给侧栏的比例份额（flex-grow）。折叠时是 0。 */
+  grow?: number
   onToggle?: () => void
   onNavigate?: (event: MouseEvent<HTMLAnchorElement>) => void
   mobile?: boolean
@@ -27,15 +29,16 @@ interface SidebarProps {
  * 已经是模块首页时 `to` 等于当前路径，用 `replace` 导航，效果是无害空操作
  * （不新增历史、不重建页面、不丢草稿）。
  *
- * 宽度由壳层通过 `--shell-sidebar-width` 提供（拖动改宽在 `AppShell` 里接线），
- * 可用宽度不足时先压缩栏位、不裁正文。
+ * 宽度由壳层提供：`grow` 是 split tree 算出的比例份额，折叠时是 0，此时宽度落到
+ * 最小可读宽度（图标栏 48px）。没有 px 硬上限，可用宽度不足时先压缩栏位、不裁正文。
  */
-export function Sidebar({ collapsed = false, onToggle, onNavigate, mobile = false }: SidebarProps) {
+export function Sidebar({ collapsed = false, grow = 1, onToggle, onNavigate, mobile = false }: SidebarProps) {
   const { pathname } = useLocation()
   const activeNavId = useActiveNavId(pathname)
   const linkClass = (active: boolean) =>
     cn(
-      'shell-nav-link flex min-h-11 items-center gap-3 rounded-xl px-3 py-2.5 text-sm transition-colors md:min-h-10 md:py-2',
+      // 导航项：8px 圆角（控件层）、≥40px 可点高度、14px 正文。
+      'shell-nav-link flex min-h-10 items-center gap-3 rounded-control px-3 py-2 text-sm transition-colors',
       collapsed && 'justify-center px-0',
       active ? 'bg-[var(--accent)] font-semibold text-[var(--primary)]' : 'text-[var(--secondary)] hover:bg-[var(--state-hover)]',
     )
@@ -46,7 +49,8 @@ export function Sidebar({ collapsed = false, onToggle, onNavigate, mobile = fals
         'shell-sidebar flex flex-col overflow-y-auto border-r border-[var(--border)] bg-[var(--panel-bg)]',
         mobile ? 'min-h-0 w-full flex-1' : 'sticky top-0 hidden h-dvh md:flex',
       )}
-      style={mobile ? undefined : { width: 'var(--shell-sidebar-width)', minWidth: '4rem' }}
+      style={mobile ? undefined : { flexGrow: grow, flexBasis: 0, minWidth: '48px' }}
+      data-shell-leaf="sidebar"
       aria-label="应用导航"
     >
       <div className={cn('flex shrink-0 items-center gap-1 px-2 md:h-9', collapsed ? 'justify-center' : 'justify-between')}>
@@ -56,8 +60,8 @@ export function Sidebar({ collapsed = false, onToggle, onNavigate, mobile = fals
           <div className="flex min-w-0 items-center gap-2">
             <Compass aria-hidden="true" className="h-6 w-6 shrink-0 text-[var(--primary)]" />
             <div className="min-w-0">
-              <p className="truncate text-sm font-bold leading-tight">知返</p>
-              <p className="truncate text-[11px] leading-tight text-[var(--secondary)]" title="个人主动学习工作台">个人主动学习工作台</p>
+              <p className="truncate text-xs font-semibold leading-tight">知返</p>
+              <p className="truncate text-xs leading-tight text-[var(--secondary)]" title="个人主动学习工作台">个人主动学习工作台</p>
             </div>
           </div>
         )}
@@ -112,7 +116,7 @@ export function Sidebar({ collapsed = false, onToggle, onNavigate, mobile = fals
           <SETTINGS_NAV.icon aria-hidden="true" className="h-5 w-5 shrink-0" />
           <span className={collapsed ? 'sr-only' : undefined}>{SETTINGS_NAV.label}</span>
         </Link>
-        <div className="pt-1 text-center text-[11px] leading-tight text-[var(--secondary)]">
+        <div className="pt-1 text-center text-xs leading-tight text-[var(--secondary)]">
           {collapsed ? (
             <span className="break-all" title={`${APP_DISPLAY_VERSION} 本地版`}>{APP_DISPLAY_VERSION}</span>
           ) : (

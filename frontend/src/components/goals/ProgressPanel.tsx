@@ -1,4 +1,5 @@
 import { Badge } from '@/components/ui/badge'
+import { SURFACE_BLOCK, SURFACE_SECTION } from '@/components/ui/surface'
 import { TASK_STATUS_LABELS, type GoalProgress } from '@/lib/clients/goals'
 
 /**
@@ -14,7 +15,7 @@ export function ProgressPanel({ projection }: { projection: GoalProgress }) {
   const done = taskCompletion.byStatus.done ?? 0
 
   return (
-    <section aria-labelledby="goal-progress-heading" className="space-y-3 rounded-xl border p-4">
+    <section aria-labelledby="goal-progress-heading" className={`${SURFACE_SECTION} space-y-3 p-4`}>
       <div className="flex flex-wrap items-center gap-2">
         <h3 id="goal-progress-heading" className="font-semibold">
           学习进度（四类分开）
@@ -24,7 +25,7 @@ export function ProgressPanel({ projection }: { projection: GoalProgress }) {
       </div>
 
       <div className="grid gap-3 sm:grid-cols-2">
-        <div className="rounded-lg border p-3">
+        <div className={`${SURFACE_BLOCK} p-3`}>
           <h4 className="font-medium">活动完成</h4>
           <p className="text-sm">
             {activityCompletion.activities} 次活动 · 时长记录{' '}
@@ -36,7 +37,7 @@ export function ProgressPanel({ projection }: { projection: GoalProgress }) {
           <p className="text-sm text-[var(--muted-ink)]">{activityCompletion.note}</p>
         </div>
 
-        <div className="rounded-lg border p-3">
+        <div className={`${SURFACE_BLOCK} p-3`}>
           <h4 className="font-medium">任务完成</h4>
           <p className="text-sm">
             {taskCompletion.planRevisionNo === null
@@ -60,7 +61,7 @@ export function ProgressPanel({ projection }: { projection: GoalProgress }) {
           <p className="text-sm text-[var(--muted-ink)]">{taskCompletion.note}</p>
         </div>
 
-        <div className="rounded-lg border p-3">
+        <div className={`${SURFACE_BLOCK} p-3`}>
           <h4 className="font-medium">自报</h4>
           <p className="text-sm">
             {selfReport.records} 条自报
@@ -86,7 +87,7 @@ export function ProgressPanel({ projection }: { projection: GoalProgress }) {
           ) : null}
         </div>
 
-        <div className="rounded-lg border p-3">
+        <div className={`${SURFACE_BLOCK} p-3`}>
           <h4 className="font-medium">证据结论</h4>
           {evidenceConclusion.status === 'not_established' ? (
             <p className="text-sm">尚未建立严格能力模型（证据不足），不等同于能力为零。</p>

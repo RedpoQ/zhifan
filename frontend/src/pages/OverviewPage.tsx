@@ -2,6 +2,8 @@ import { useEffect, useMemo, useState, type ReactNode } from 'react'
 import { Link } from 'react-router-dom'
 
 import { Button } from '@/components/ui/button'
+import { PageHeader } from '@/components/ui/page-header'
+import { SURFACE_BLOCK, SURFACE_SECTION } from '@/components/ui/surface'
 import { getDocuments } from '@/lib/api'
 import type { DocumentListItem, DocumentListResponse } from '@/lib/api-types'
 import { listGoals, LIFECYCLE_LABELS, type GoalList, type GoalSummary } from '@/lib/clients/goals'
@@ -72,9 +74,20 @@ function byNewest(a: ActivityEntry, b: ActivityEntry): number {
   return b.at.localeCompare(a.at)
 }
 
-function Card({ title, action, children }: { title: string; action?: ReactNode; children: ReactNode }) {
+function Card({
+  title,
+  action,
+  children,
+  tone = 'primary',
+}: {
+  title: string
+  action?: ReactNode
+  children: ReactNode
+  /** 主层级放当前要看的事；次层级放补充汇总，不跟主层级抢。 */
+  tone?: 'primary' | 'supporting'
+}) {
   return (
-    <section className="rounded-[28px] border border-[var(--border)] bg-white px-5 py-5 shadow-[0_14px_32px_rgba(17,24,39,0.04)]">
+    <section className={`${tone === 'primary' ? SURFACE_SECTION : SURFACE_BLOCK} px-5 py-5`}>
       <div className="flex flex-wrap items-center justify-between gap-2">
         <h2 className="text-base font-semibold text-[var(--ink)]">{title}</h2>
         {action}
@@ -150,13 +163,10 @@ export function OverviewPage() {
 
   return (
     <div className="space-y-5" data-testid="overview-page">
-      <section>
-        <p className="text-sm font-medium text-[var(--primary-dark)]">概览</p>
-        <h1 className="mt-2 text-[1.8rem] font-semibold text-[var(--ink)]">今天从哪里继续</h1>
-        <p className="mt-2 max-w-3xl text-sm leading-7 text-[var(--secondary)]">
-          目标、资料与复习各自独立记录。这里的数字只说明当前有什么，不代表掌握程度或目标达成。
-        </p>
-      </section>
+      <PageHeader
+        title="今天从哪里继续"
+        description="目标、资料与复习各自独立记录。这里的数字只说明当前有什么，不代表掌握程度或目标达成。"
+      />
 
       <div className="grid gap-4 xl:grid-cols-2">
         <Card title="继续学习" action={<Link className="text-sm font-medium text-[var(--primary)]" to={WORKSPACE_PATH}>打开工作区</Link>}>
@@ -220,7 +230,7 @@ export function OverviewPage() {
           ) : null}
         </Card>
 
-        <Card title="在学资料" action={<Link className="text-sm font-medium text-[var(--primary)]" to={UPLOAD_PATH}>资料中心</Link>}>
+        <Card title="在学资料" tone="supporting" action={<Link className="text-sm font-medium text-[var(--primary)]" to={UPLOAD_PATH}>资料中心</Link>}>
           {documents.status === 'loading' ? <p role="status">正在读取资料…</p> : null}
           {documents.status === 'error' ? <LoadError message={documents.message} onRetry={retry} /> : null}
           {documents.status === 'ready' ? (
@@ -253,7 +263,7 @@ export function OverviewPage() {
           ) : null}
         </Card>
 
-        <Card title="最近活动">
+        <Card title="最近活动" tone="supporting">
           {sessions.status === 'loading' || documents.status === 'loading' ? <p role="status">正在读取最近记录…</p> : null}
           {(sessions.status === 'error' || documents.status === 'error') && (
             <div role="alert" className="space-y-2">

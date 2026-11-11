@@ -96,7 +96,7 @@ export function ReadingNav({ documentId, unitId, reading }: ReadingNavProps) {
 
       {/* Document & Unit Headers */}
       <div className="min-w-0 space-y-1">
-        <h1 className="break-words break-all [overflow-wrap:anywhere] text-2xl font-bold tracking-tight text-foreground">
+        <h1 className="break-words break-all [overflow-wrap:anywhere] text-2xl font-semibold tracking-tight text-foreground">
           {reading?.documentTitle ?? '资料阅读'}
         </h1>
         {reading && (

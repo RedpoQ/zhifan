@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 
+import { SURFACE_SECTION } from '@/components/ui/surface'
 import { getBackendStatus, type BackendStatus } from '@/lib/desktop-api'
 
 /**
@@ -67,7 +68,7 @@ export function LocalServiceDiagnostics() {
   const logs = status?.recent_logs ?? []
 
   return (
-    <section className="rounded-[28px] border border-[var(--border)] bg-white px-5 py-5 shadow-[0_14px_32px_rgba(17,24,39,0.04)]">
+    <section className={`${SURFACE_SECTION} px-5 py-5`}>
       <details>
         <summary className="cursor-pointer list-none text-sm font-medium text-[var(--primary-dark)]">
           本地服务与诊断

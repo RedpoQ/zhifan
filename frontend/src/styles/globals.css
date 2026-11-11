@@ -1,4 +1,7 @@
 @import "tailwindcss";
+@import "./tokens.css";
+
+/* 圆角 / 字号 / 阴影 / 间距标度只在 tokens.css 定义；这里只管配色与基础样式。 */
 
 /* Semantic aliases share the existing palette; legacy page tokens remain stable. */
 @theme inline {

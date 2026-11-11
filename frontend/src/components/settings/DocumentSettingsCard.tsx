@@ -1,5 +1,6 @@
 import { FolderOpen } from 'lucide-react'
 
+import { SURFACE_BLOCK, SURFACE_SECTION } from '@/components/ui/surface'
 import type { SettingsResponse } from '@/lib/api-types'
 
 type DocumentSettingsCardProps = {
@@ -10,7 +11,7 @@ function Field({ label, value }: { label: string; value: string }) {
   return (
     <div className="space-y-2">
       <p className="text-sm font-medium text-[var(--ink)]">{label}</p>
-      <div className="rounded-2xl border border-[var(--border)] bg-white px-4 py-3 text-sm text-[var(--secondary)]">
+      <div className={`${SURFACE_BLOCK} px-4 py-3 text-sm text-[var(--secondary)]`}>
         {value}
       </div>
     </div>
@@ -19,13 +20,13 @@ function Field({ label, value }: { label: string; value: string }) {
 
 export function DocumentSettingsCard({ settings }: DocumentSettingsCardProps) {
   return (
-    <section className="rounded-[28px] border border-[var(--border)] bg-white p-6 shadow-[0_14px_32px_rgba(17,24,39,0.04)] sm:p-8">
+    <section className={`${SURFACE_SECTION} p-6`}>
       <div className="flex items-center gap-3">
         <div className="flex h-11 w-11 items-center justify-center rounded-2xl bg-[var(--surface-soft)] text-[var(--primary)]">
           <FolderOpen className="h-5 w-5" />
         </div>
         <div>
-          <h2 className="text-[1.15rem] font-semibold text-[var(--ink)]">文档设置</h2>
+          <h2 className="text-lg font-semibold text-[var(--ink)]">文档设置</h2>
           <p className="text-sm text-[var(--muted)]">管理本地文档和索引的静态存储位置展示。</p>
         </div>
       </div>
@@ -33,7 +34,7 @@ export function DocumentSettingsCard({ settings }: DocumentSettingsCardProps) {
       <div className="mt-6 grid gap-5">
         <Field label="文档存储位置" value={settings.storagePath} />
         <Field label="本地索引存储位置" value={settings.localIndexPath} />
-        <div className="rounded-2xl border border-[var(--border)] bg-[var(--surface-soft)] px-4 py-4">
+        <div className={`${SURFACE_BLOCK} px-4 py-4`}>
           <div className="flex items-start justify-between gap-4">
             <div className="space-y-1">
               <p className="text-sm font-medium text-[var(--ink)]">自动提取元数据</p>

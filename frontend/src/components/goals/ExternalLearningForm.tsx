@@ -3,6 +3,7 @@ import { useRef, useState } from 'react'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
+import { SURFACE_SECTION } from '@/components/ui/surface'
 import {
   parseExternalReport,
   recordExternalReport,
@@ -69,7 +70,7 @@ export function ExternalLearningForm({
   }
 
   return (
-    <section aria-labelledby="external-learning-heading" className="space-y-2 rounded-xl border p-4">
+    <section aria-labelledby="external-learning-heading" className={`${SURFACE_SECTION} space-y-2 p-4`}>
       <div className="flex flex-wrap items-center gap-2">
         <h3 id="external-learning-heading" className="font-semibold">
           记录软件外学习

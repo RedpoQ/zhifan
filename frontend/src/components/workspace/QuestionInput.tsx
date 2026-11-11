@@ -1,4 +1,5 @@
 import { SendHorizonal } from 'lucide-react'
+import { SURFACE_BLOCK, SURFACE_SECTION } from '@/components/ui/surface'
 
 type QuestionInputProps = {
   placeholder?: string
@@ -8,8 +9,8 @@ export function QuestionInput({
   placeholder = '继续追问或输入新的问题...',
 }: QuestionInputProps) {
   return (
-    <section className="rounded-[28px] border border-[var(--border)] bg-white p-4 shadow-[0_14px_32px_rgba(17,24,39,0.05)]">
-      <div className="flex items-center gap-3 rounded-[22px] border border-[var(--border)] bg-[var(--surface-soft)] px-4 py-3">
+    <section className={`${SURFACE_SECTION} p-4`}>
+      <div className={`${SURFACE_BLOCK} flex items-center gap-3 px-4 py-3`}>
         <input
           readOnly
           value=""
