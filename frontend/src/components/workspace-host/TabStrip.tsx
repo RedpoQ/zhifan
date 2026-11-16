@@ -11,6 +11,10 @@ import type { DragEvent, KeyboardEvent } from 'react'
 import { contentKindLabel, isUnresolvedContent } from '@/lib/workspace/content-ref'
 import type { Pane, Tab } from '@/lib/workspace/layout'
 import type { WorkspaceStore } from '@/lib/workspace/workspace-store'
+import { tabTitleFor, useTabTitlesVersion } from './tab-titles'
+
+/** 笔记标题还没加载时的真实状态：不回退成 kind 名，更不用内部 id 顶替。 */
+export const NOTE_TITLE_PENDING = '标题尚未加载的笔记'
 
 export interface TabStripProps {
   paneId: string
@@ -20,6 +24,9 @@ export interface TabStripProps {
 }
 
 export function TabStrip({ paneId, pane, store, focused }: TabStripProps) {
+  // 订阅标题缓存：视图加载完成后报告标题，这里只负责重渲染。
+  useTabTitlesVersion()
+
   function onKeyDown(event: KeyboardEvent<HTMLElement>, index: number) {
     const tabs = pane.tabs
     const last = tabs.length - 1
@@ -77,10 +84,19 @@ export function TabStrip({ paneId, pane, store, focused }: TabStripProps) {
 
       {pane.tabs.map((tab, index) => {
         const active = tab.tabId === pane.activeTabId
-        const label = contentKindLabel(tab.content.kind)
+        const kindLabel = contentKindLabel(tab.content.kind)
+        const knownTitle = tabTitleFor(tab.content)
+        // 标题优先；笔记在尚未加载时写占位，其它 kind 尚未接标题前保持 kind 名。
+        const label = knownTitle ?? (tab.content.kind === 'note' ? NOTE_TITLE_PENDING : kindLabel)
+        // 内部 id 只进 title / data-*，不进可见文本与可读名字。
+        const resourceId = isUnresolvedContent(tab.content)
+          ? null
+          : tab.content.kind === 'reading'
+            ? tab.content.unitId
+            : tab.content.id
         const detail = isUnresolvedContent(tab.content)
           ? `${tab.content.reason}${tab.content.rawKind ? ` · ${tab.content.rawKind}` : ''}`
-          : tab.tabId
+          : `${kindLabel} · ${resourceId}`
 
         return (
           <div key={tab.tabId} className="flex items-center gap-0.5">
@@ -92,6 +108,8 @@ export function TabStrip({ paneId, pane, store, focused }: TabStripProps) {
               tabIndex={active ? 0 : -1}
               data-testid={`workspace-tab-${tab.tabId}`}
               data-content-kind={tab.content.kind}
+              data-content-id={resourceId ?? undefined}
+              data-title-state={knownTitle ? 'loaded' : 'pending'}
               title={`${label} · ${detail}`}
               draggable
               onDragStart={(event) => onDragStart(event, tab)}

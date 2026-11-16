@@ -159,7 +159,10 @@ describe('AppShell four-item navigation', () => {
     renderShell('/weakness/document/doc-url')
     const nav = screen.getByRole('navigation', { name: '主导航' })
     expect(nav.querySelector('a[href^="/weakness"]')).toBeNull()
-    expect(screen.getByText('旧复习队列')).toBeInTheDocument()
+    // 旧复习队列仍在（页面正文渲染出来了），但顶栏不再重复页面名（UX 审计 V4）：
+    // 页面名的唯一所有者是内容里的 `PageHeader`。
+    expect(screen.getByRole('heading', { level: 1, name: '页面正文' })).toBeInTheDocument()
+    expect(screen.queryByText('旧复习队列')).not.toBeInTheDocument()
     expect(within(nav).getByRole('link', { name: '复习' })).toHaveAttribute('aria-current', 'page')
   })
 })
@@ -196,6 +199,60 @@ describe('AppShell sticky navigation for paths outside the four sections', () =>
   it('falls back to the overview section on a cold start in the workspace', () => {
     renderShell('/learning')
     expect(within(screen.getByRole('navigation', { name: '主导航' })).getByRole('link', { name: '概览' })).toHaveAttribute('aria-current', 'page')
+  })
+})
+
+/**
+ * jsdom 不实现真实滚动：用可追踪的 `scrollTop` 顶掉原型上的 getter/setter，
+ * 这样断言的是「谁被复位」，而不是恒等于 0 的空判断。
+ */
+function trackScrollTop(element: HTMLElement) {
+  let value = 0
+  Object.defineProperty(element, 'scrollTop', {
+    configurable: true,
+    get: () => value,
+    set: (next: number) => {
+      value = next
+    },
+  })
+  return {
+    get: () => value,
+    set: (next: number) => {
+      element.scrollTop = next
+    },
+  }
+}
+
+describe('AppShell central scroll ownership', () => {
+  it('makes the central column the only page scroller and stops the shell from growing the document', () => {
+    const { container } = renderShell('/goals')
+    const main = container.querySelector('main#main-content') as HTMLElement
+    expect(main).not.toBeNull()
+    // 唯一滚动所有者：中央列自己滚动，而不是让整页文档滚动。
+    expect(main).toHaveClass('overflow-y-auto')
+    expect(main).toHaveClass('flex-1')
+    expect(main).toHaveClass('min-h-0')
+
+    const shell = container.querySelector('.app-shell') as HTMLElement
+    expect(shell.className).not.toMatch(/min-h-screen/)
+    expect(shell).toHaveClass('overflow-hidden')
+    // 页面与工作区不再自己撑 100dvh：高度由外壳的定长高度分配。
+    expect(container.innerHTML).not.toMatch(/100dvh/)
+  })
+
+  it('resets the central scroll position on route change and never touches the document scroll', () => {
+    const { container } = renderShell('/goals')
+    const main = container.querySelector('main#main-content') as HTMLElement
+    const scroll = trackScrollTop(main)
+    const documentScroll = vi.spyOn(window, 'scrollTo')
+    scroll.set(640)
+    expect(scroll.get()).toBe(640)
+
+    fireEvent.click(within(screen.getByRole('navigation', { name: '主导航' })).getByRole('link', { name: '概览' }))
+
+    expect(scroll.get()).toBe(0)
+    expect(documentScroll).not.toHaveBeenCalled()
+    documentScroll.mockRestore()
   })
 })
 

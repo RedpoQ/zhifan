@@ -54,7 +54,7 @@
   --color-on-surface: #141b2b;
   --color-on-surface-variant: #444655;
   --color-secondary-container: #dce2f3;
-  --color-outline: #747686;
+  --color-outline: #6B6E7C;
   --color-outline-variant: #c4c5d7;
   --color-border-default: #D8E0EE;
   --color-border-soft: #E5EAF3;
@@ -63,11 +63,13 @@
   --color-success-bg: #DCFCE7;
   --color-success-text: #166534;
   --color-info-bg: #DBEAFE;
+  --color-info-border: #BFDBFE;
   --color-info-text: #1D4ED8;
   --color-review-bg: #FFEDD5;
   --color-review-text: #C2410C;
   --color-warning-bg: #FEF3C7;
-  --color-warning-text: #B45309;
+  --color-warning-border: #FDE68A;
+  --color-warning-text: #92400E;
   --color-error-bg: #ffdad6;
   --color-error-border: #f2b8a6;
   --color-error-text: #93000a;
@@ -128,7 +130,10 @@
     --on-surface: #141b2b;
     --on-surface-variant: #444655;
     --secondary-container: #dce2f3;
-    --outline: #747686;
+    /* 图标与禁用文字的描边色。原值 #747686 对白 4.49:1、对 --app-bg 4.22:1，
+       低于 WCAG AA 4.5 :1（`.logs/AUDIT_UX_20261112.md` V7）。#6B6E7C 对白
+       5.06:1、对 --app-bg 4.76:1，色相不变，只压深一档；其余配色不动。 */
+    --outline: #6B6E7C;
     --outline-variant: #c4c5d7;
     --border: #D8E0EE;
     --border-strong: #c4c5d7;
@@ -137,11 +142,16 @@
     --success-bg: #DCFCE7;
     --success-text: #166534;
     --info-bg: #DBEAFE;
+    /* 状态色只有 success/error 带 border 档，warning/info 缺一档会让「警告块 / 提示块」
+       只能退回 Tailwind 的 `border-amber-200` / `border-blue-200`（视觉基准单点门禁 V2）。
+       取值就是原来那两处用的色板档，不引入新色相。 */
+    --info-border: #BFDBFE;
     --info-text: #1D4ED8;
     --review-bg: #FFEDD5;
     --review-text: #C2410C;
     --warning-bg: #FEF3C7;
-    --warning-text: #B45309;
+    --warning-border: #FDE68A;
+    --warning-text: #92400E;
     --error-bg: #ffdad6;
     --error-border: #f2b8a6;
     --error-text: #93000a;

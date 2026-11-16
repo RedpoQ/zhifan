@@ -1,4 +1,4 @@
-import { fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { MemoryRouter, useLocation } from 'react-router-dom'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
@@ -69,6 +69,58 @@ beforeEach(() => {
   listGoalsMock.mockResolvedValue({ goals: [], total: 0 })
 })
 
+/** 「主按钮」= 实心 `--primary` 底的控件；secondary/ghost 都不算。 */
+function primaryControls(container: HTMLElement): Element[] {
+  return Array.from(container.querySelectorAll('button, a')).filter((element) =>
+    (element.getAttribute('class') ?? '').includes('bg-[var(--primary)]'),
+  )
+}
+
+// ---------------------------------------------------------------------------
+// F9：空状态不再复制页头的「新建笔记」。同一屏、同一动作只留一个主按钮。
+// ---------------------------------------------------------------------------
+describe('NotesPage action hierarchy', () => {
+  it('keeps exactly one "新建笔记" and one primary action on the empty screen', async () => {
+    const { container } = renderNotes()
+
+    expect(await screen.findByTestId('notes-empty')).toBeInTheDocument()
+    // 同文案、同动作的第二个按钮已删除：页头那份是唯一入口。
+    const newNote = screen.getAllByRole('button', { name: '新建笔记' })
+    expect(newNote).toHaveLength(1)
+    expect(newNote[0]!.closest('header')).not.toBeNull()
+
+    // 页面动作里只有一个实心主按钮。排除两类本来就不属于“页面动作”的控件：
+    // 页签是 `aria-pressed` 分段控件（视图状态），搜索提交是搜索框自己的提交键。
+    const actions = primaryControls(container).filter(
+      (element) =>
+        element.closest('[role="group"]') === null &&
+        element.closest('[data-testid="note-search"]') === null,
+    )
+    expect(actions).toHaveLength(1)
+    expect(actions[0]).toBe(newNote[0])
+
+    // 空状态本身只留次级动作，不再与页头抢主按钮。
+    const empty = screen.getByTestId('notes-empty')
+    expect(primaryControls(empty as HTMLElement)).toHaveLength(0)
+  })
+
+  it('keeps the creating state on the single remaining entry', async () => {
+    let resolveCreate!: (value: unknown) => void
+    createNoteMock.mockImplementation(
+      () => new Promise((resolve) => { resolveCreate = resolve }) as never,
+    )
+    renderNotes()
+
+    expect(await screen.findByTestId('notes-empty')).toBeInTheDocument()
+    const button = screen.getByRole('button', { name: '新建笔记' })
+    fireEvent.click(button)
+
+    expect(await screen.findByRole('button', { name: '正在新建…' })).toBeDisabled()
+    resolveCreate({ status: 'applied', resourceIds: ['note_2'], revisions: { note_2: 1 }, note: NOTE })
+    await waitFor(() => expect(screen.getByRole('button', { name: '新建笔记' })).toBeEnabled())
+  })
+})
+
 describe('NotesPage', () => {
   it('lists notes and opens them in the shared workspace instead of a page-local editor', async () => {
     readyNotes([NOTE], 1)
@@ -94,8 +146,8 @@ describe('NotesPage', () => {
 
     expect(await screen.findByTestId('notes-empty')).toBeInTheDocument()
     const buttons = screen.getAllByRole('button', { name: '新建笔记' })
-    expect(buttons).toHaveLength(2)
-    fireEvent.click(buttons[1]!)
+    expect(buttons).toHaveLength(1)
+    fireEvent.click(buttons[0]!)
 
     await waitFor(() => expect(createNoteMock).toHaveBeenCalledWith({ title: '未命名笔记' }))
     await waitFor(() => expect(screen.getByTestId('path')).toHaveTextContent('/learning'))
@@ -234,5 +286,48 @@ describe('NotesPage', () => {
     expect(screen.getByTestId('note-search-retry')).toBeInTheDocument()
     // 搜索失败不影响列表本身。
     expect(screen.getByTestId('notes-list')).toHaveTextContent('二分查找要点')
+  })
+})
+
+// ---------------------------------------------------------------------------
+// B3：笔记页信息架构。本页是导航，阅读/编辑区在工作区；两边的名字都必须是用户
+// 认得出的标题，内部 id 只允许出现在 title 属性这类非主视线位置。
+// ---------------------------------------------------------------------------
+describe('NotesPage navigation and titles', () => {
+  it('names the notes that are already open in the workspace instead of showing internal ids', async () => {
+    readyNotes([note({ id: 'note_1', title: '二分查找要点' })], 1)
+    workspaceStore.openTab({ kind: 'note', id: 'note_1', revision: 4 })
+    workspaceStore.openTab({ kind: 'note', id: 'note_not_loaded', revision: 1 })
+
+    renderNotes()
+
+    const open = await screen.findByTestId('notes-open-tabs')
+    expect(open).toHaveTextContent('二分查找要点')
+    // 标题还没加载到时说明「还没加载」，不把 id 摆到主视线里。
+    expect(open).toHaveTextContent('标题尚未加载')
+    expect(open.textContent ?? '').not.toContain('note_not_loaded')
+    // id 只放在 title 属性里（调试/悬停位置）。
+    expect(open.querySelector('[title*="note_not_loaded"]')).not.toBeNull()
+    expect(within(open).getByRole('link', { name: '回到工作区' })).toHaveAttribute(
+      'href',
+      '/learning',
+    )
+  })
+
+  it('separates navigation from the editor: the list is labelled and the row keeps a readable title', async () => {
+    readyNotes([note({ id: 'note_1', title: '二分查找要点' })], 1)
+
+    renderNotes()
+
+    // 列表区有标题 + 一句「编辑区在工作区」，不再是无标题的裸列表。
+    expect(await screen.findByRole('heading', { name: '笔记列表' })).toBeInTheDocument()
+    expect(screen.getByTestId('notes-navigation-note')).toHaveTextContent('工作区')
+
+    const list = await screen.findByTestId('notes-list')
+    const title = list.querySelector('p.truncate')
+    expect(title?.textContent).toBe('二分查找要点')
+    // 行的 id 只在 title 属性里，正文不显示。
+    expect(title?.getAttribute('title')).toContain('note_1')
+    expect(list.textContent ?? '').not.toContain('note_1')
   })
 })

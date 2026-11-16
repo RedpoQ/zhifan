@@ -348,8 +348,11 @@ function renderLearningMap(
 }
 
 async function findLearningMapRow(title: string): Promise<HTMLElement> {
-  const main = await screen.findByRole('main')
-  const heading = await within(main).findByRole('heading', { name: title })
+  // 学习单元列表区块是 `section[aria-labelledby="units-heading"]`（页面不再自带
+  // `main`，壳才是唯一 landmark，UX 审计 F6）。按区块限定作用域，避免匹配到
+  // 右侧详情面板里的同标题点。
+  const units = await screen.findByRole('region', { name: '学习单元' })
+  const heading = await within(units).findByRole('heading', { name: title })
   const row = heading.closest('article')
   expect(row).not.toBeNull()
   return row as HTMLElement

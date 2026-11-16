@@ -43,6 +43,11 @@ export type TabRendererProps = {
    * 纯展示型 renderer 可以忽略它。
    */
   adapter: ViewAdapter | null
+  /**
+   * 标题就绪时报告给标签条（宿主写入 {@link reportTabTitle}）；`null` 表示已知没有
+   * 标题。不调用 = 还在加载，标签条显示「标题尚未加载的…」而不是 kind 名或内部 id。
+   */
+  reportTitle?: (title: string | null) => void
 }
 
 export type ViewRegistryEntry = {

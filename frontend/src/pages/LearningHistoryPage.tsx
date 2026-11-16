@@ -25,7 +25,7 @@ function History({ documentId, attemptId }: { documentId: string; attemptId?: st
     void load()
     return () => { cancelled = true }
   }, [documentId, attemptId])
-  return <main className="mx-auto min-w-0 max-w-5xl space-y-5 p-6 text-[var(--ink)] [overflow-wrap:anywhere]">
+  return <section className="mx-auto min-w-0 max-w-5xl space-y-5 p-6 text-[var(--ink)] [overflow-wrap:anywhere]">
     <nav className="flex flex-wrap gap-4 text-[var(--primary)]"><Link to={`/analysis/${documentId}`}>返回学习单元</Link><Link to={`/study/${documentId}`}>旧版训练（兼容入口）</Link>{attemptId && <Link to={`/history/${documentId}`}>全部资料记录</Link>}</nav>
     <h1 className="text-3xl font-semibold">资料学习历史</h1>
     <p>包含保留的旧 Revision；查看记录不创建作答或复习任务。</p>
@@ -38,7 +38,7 @@ function History({ documentId, attemptId }: { documentId: string; attemptId?: st
         <p>{item.selfAssessment ? SELF_ASSESSMENT_LABELS[item.selfAssessment] : '尚未自主核对'}</p>
       </li>)}</ol>
     </> : <p>正在读取历史…</p>}
-  </main>
+  </section>
 }
 
 export function LearningHistoryPage() {

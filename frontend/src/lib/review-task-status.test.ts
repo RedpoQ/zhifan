@@ -27,11 +27,25 @@ describe('review task status semantics', () => {
 
   it('styles every status', () => {
     expect(STATUSES.map((status) => REVIEW_TASK_STYLES[status])).toEqual([
-      'border-blue-200 bg-blue-50 text-blue-700',
-      'border-amber-200 bg-amber-50 text-amber-700',
-      'border-emerald-200 bg-emerald-50 text-emerald-700',
-      'border-teal-200 bg-teal-50 text-teal-700',
+      'border-[var(--info-border)] bg-[var(--info-bg)] text-[var(--info-text)]',
+      'border-[var(--warning-border)] bg-[var(--warning-bg)] text-[var(--warning-text)]',
+      'border-[var(--success-border)] bg-[var(--success-bg)] text-[var(--success-text)]',
+      'border-[var(--success-border)] bg-[var(--success-chip-bg)] text-[var(--success-text)]',
     ])
+  })
+
+  it('styles statuses with semantic tokens that stay distinct', () => {
+    const styles = STATUSES.map((status) => REVIEW_TASK_STYLES[status])
+    // 每个状态用同一套形状：边框 + 底色 + 文字都是 token，不写色值。
+    for (const style of styles) {
+      expect(style).toMatch(/border-\[var\(--[a-z-]+\)\]/)
+      expect(style).toMatch(/bg-\[var\(--[a-z-]+\)\]/)
+      expect(style).toMatch(/text-\[var\(--[a-z-]+\)\]/)
+      // 原始调色板（`border-emerald-200`）不得回到状态映射里。
+      expect(style).not.toMatch(/-\d{2,3}("|\s|$)/)
+    }
+    // 四个状态仍然可区分：底色各自不同（等待验证=success 绿底，已验证通过=success chip 青绿底）。
+    expect(new Set(styles).size).toBe(STATUSES.length)
   })
 
   it('labels the primary call to action per status', () => {

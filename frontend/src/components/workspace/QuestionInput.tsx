@@ -19,7 +19,7 @@ export function QuestionInput({
         />
         <button
           type="button"
-          className="flex h-11 w-11 items-center justify-center rounded-full border border-[var(--border-green)] bg-white text-[var(--primary)] shadow-sm"
+          className="flex h-11 w-11 items-center justify-center rounded-full border border-[var(--border-green)] bg-[var(--panel-bg)] text-[var(--primary)] shadow-sm"
           aria-label="提交问题"
         >
           <SendHorizonal className="h-5 w-5" />

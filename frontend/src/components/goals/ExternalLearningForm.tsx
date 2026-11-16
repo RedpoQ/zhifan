@@ -77,7 +77,7 @@ export function ExternalLearningForm({
         </h3>
         <Badge variant="outline">自报 · 未验证</Badge>
       </div>
-      <p className="text-sm text-[var(--muted-ink)]">
+      <p className="text-sm text-[var(--secondary)]">
         保留原话；日期、时长、主题由确定性规则解析，未知项保持为空。自报不会变成掌握率。
       </p>
 
@@ -115,7 +115,7 @@ export function ExternalLearningForm({
         <Button type="button" variant="secondary" disabled={busy || !rawText.trim()} onClick={() => void preview()}>
           解析预览
         </Button>
-        <Button type="button" disabled={busy || !rawText.trim()} onClick={() => void save()}>
+        <Button variant="primary" type="button" disabled={busy || !rawText.trim()} onClick={() => void save()}>
           保存记录
         </Button>
       </div>

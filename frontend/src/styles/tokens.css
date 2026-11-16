@@ -24,9 +24,12 @@
  * 16 / 20 / 24px（`p-4` / `p-5` / `p-6`），没有 28–32px 的“特殊卡”。
  *
  * 字号只有 12 / 14 / 16 / 18 / 20 / 24 / 30，行高 1.4–1.6。
- * 18px（`text-lg`）是卡片与分区标题的档位：全仓库四十多处 `text-lg` 一直在用
- * Tailwind 默认值，而默认值恰好也是 18/28，所以这里只把它写进同一份 token，
- * 不改渲染结果，只让「字号只在一处定义」这句话成立。
+ * 卡片标题固定 16px，并且只有 `--text-card-title` 一个名字（唯一出口是
+ * `components/ui/typography.ts` 的 `CARD_TITLE`）。此前概览卡用 `text-base`、
+ * 目标卡用 `text-lg`，同一屏里同级卡标题不一样大（`.logs/AUDIT_UX_20261112.md` V5）。
+ * 16px 是语义别名，不新增档位：控件层正文 14px、卡片标题 16px、页面标题 30px，
+ * 中间 18 / 20 留给真正的分节与小标题，免得卡片标题和页面标题只差一档。
+ * 18 / 20 / 24 仍按 Tailwind 默认值写在这里，让「字号只在一处定义」成立。
  *
  * 阴影只有两档，且都很轻：
  * - `shadow-card`：主层级页面分区一层，几乎只是把卡片从底色上抬起 1px；
@@ -61,6 +64,9 @@
   --text-base--line-height: 24px;
   --text-lg: 18px;
   --text-lg--line-height: 28px;
+  /* 卡片标题（语义别名，落在 16px 档）。唯一出口：`components/ui/typography.ts`。 */
+  --text-card-title: 16px;
+  --text-card-title--line-height: 24px;
   --text-xl: 20px;
   --text-xl--line-height: 28px;
   --text-2xl: 24px;

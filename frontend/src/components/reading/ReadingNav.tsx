@@ -22,13 +22,13 @@ export function ReadingNav({ documentId, unitId, reading }: ReadingNavProps) {
     switch (reading.status) {
       case 'RESOLVED':
         return (
-          <Badge variant="secondary" className="gap-1 font-medium text-emerald-700 bg-emerald-50 border-emerald-200">
+          <Badge variant="secondary" className="gap-1 font-medium text-[var(--success-text)] bg-[var(--success-bg)] border-[var(--success-border)]">
             来源已定位
           </Badge>
         )
       case 'PAGE_SCOPE':
         return (
-          <Badge variant="outline" className="gap-1 font-medium text-amber-700 bg-amber-50 border-amber-200">
+          <Badge variant="outline" className="gap-1 font-medium text-[var(--warning-text)] bg-[var(--warning-bg)] border-[var(--warning-border)]">
             页级范围提取
           </Badge>
         )
@@ -78,13 +78,13 @@ export function ReadingNav({ documentId, unitId, reading }: ReadingNavProps) {
           {documentId && unitId && (
             <Button variant="secondary" asChild className="gap-1.5">
               <Link to={`/recall/${documentId}/${unitId}?mode=ai`}>
-                <Sparkles className="h-4 w-4 text-purple-600" />
+                <Sparkles className="h-4 w-4 text-[var(--primary)]" />
                 AI 学习任务
               </Link>
             </Button>
           )}
           {documentId && unitId && (
-            <Button asChild className="gap-1.5 font-medium shadow-sm">
+            <Button variant="primary" asChild className="gap-1.5 font-medium shadow-sm">
               <Link to={`/recall/${documentId}/${unitId}`}>
                 <BrainCircuit className="h-4 w-4" />
                 开始无 Key 主动回忆

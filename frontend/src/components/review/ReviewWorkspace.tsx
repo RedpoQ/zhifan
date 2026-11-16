@@ -119,7 +119,7 @@ function renderWriteNotice(state: WriteState, testId: string) {
         isProblem
           ? 'text-sm font-medium text-[var(--error-text)]'
           : isSaved
-            ? 'text-sm text-emerald-700'
+            ? 'text-sm text-[var(--success-text)]'
             : 'text-sm text-[var(--secondary)]'
       }
     >
@@ -528,6 +528,7 @@ export function ReviewWorkspace({ session, schedules }: Props) {
             <span>自报，不会变成判定</span>
           </label>
           <Button
+            variant="primary"
             onClick={() => void submitAnswer()}
             disabled={answerWrite.status === 'saving' || !canAnswer}
           >
@@ -607,7 +608,7 @@ export function ReviewWorkspace({ session, schedules }: Props) {
                 className="w-full rounded-lg border border-[var(--border)] bg-[var(--panel-bg)] px-3 py-2 text-sm text-[var(--ink)]"
               />
             </label>
-            <Button type="submit" disabled={feedbackWrite.status === 'saving'}>
+            <Button variant="primary" type="submit" disabled={feedbackWrite.status === 'saving'}>
               {feedbackWrite.status === 'saving' ? '记录中…' : '记录我的核对结论'}
             </Button>
           </form>
@@ -644,11 +645,11 @@ export function ReviewWorkspace({ session, schedules }: Props) {
               <Link to="/notes">去笔记页沉淀核心解析</Link>
             </Button>
             {nextPrompt ? (
-              <Button onClick={() => selectPrompt(nextPrompt)}>
+              <Button variant="primary" onClick={() => selectPrompt(nextPrompt)}>
                 下一题：{String(nextPrompt.sequence).padStart(2, '0')} · {shortPromptTitle(nextPrompt)}
               </Button>
             ) : (
-              <Button disabled>没有下一题了</Button>
+              <Button variant="primary" disabled>没有下一题了</Button>
             )}
           </div>
         </div>

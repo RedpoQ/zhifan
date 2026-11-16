@@ -113,13 +113,14 @@ it('wraps unknown historical generation labels and history errors without concea
   const view = renderFlow('/history/doc')
   const label = await screen.findByText(`历史任务 · ${token}`)
   expect(label.textContent).toBe(`历史任务 · ${token}`)
-  expect(label.closest('main')).toHaveClass('min-w-0', '[overflow-wrap:anywhere]')
+  // 学习历史页在壳里是 `section`（landmark 只有外壳那一个 main），断行规则不变。
+  expect(label.closest('section')).toHaveClass('min-w-0', '[overflow-wrap:anywhere]')
   view.unmount()
   vi.mocked(api.getLearningHistory).mockRejectedValueOnce(new Error(token))
   renderFlow('/history/doc')
   const error = await screen.findByRole('alert')
   expect(error.textContent).toBe(token)
-  expect(error.closest('main')).toHaveClass('[overflow-wrap:anywhere]')
+  expect(error.closest('section')).toHaveClass('[overflow-wrap:anywhere]')
 })
 
 it('explicit skip is unknown, not an error; historical review reuses original task with a new submission', async () => {

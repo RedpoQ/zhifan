@@ -87,6 +87,18 @@ export function cancelIpc(id: string): Promise<void> {
   return invoke<void>('ipc_cancel', { id })
 }
 
+/**
+ * Set the native window title (desktop only).
+ *
+ * This stays in the Tauri transport module (architecture gate G9): the window
+ * API is imported dynamically and never resolved in a browser build.
+ */
+export async function setWindowTitle(title: string): Promise<void> {
+  if (!isTauri) return
+  const { getCurrentWindow } = await import('@tauri-apps/api/window' as string)
+  await getCurrentWindow().setTitle(title)
+}
+
 export async function startBackend(): Promise<string> {
   if (isTauri) {
     return invoke<string>('start_backend')

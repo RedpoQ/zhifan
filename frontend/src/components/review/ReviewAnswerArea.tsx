@@ -62,7 +62,7 @@ export function ReviewAnswerArea({ shape, draft, disabled, onChange }: Props) {
         <p
           role="note"
           data-testid="review-code-unsupported"
-          className="rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-xs leading-5 text-amber-900"
+          className="rounded-lg border border-[var(--warning-border)] bg-[var(--warning-bg)] px-3 py-2 text-xs leading-5 text-[var(--warning-text)]"
         >
           后端没有代码执行接口：本页不能运行代码，也不会替你判定运行结果。请在本机运行后，把代码与结论写进下方作答框。
         </p>

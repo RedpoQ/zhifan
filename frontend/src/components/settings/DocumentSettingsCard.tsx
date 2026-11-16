@@ -22,7 +22,7 @@ export function DocumentSettingsCard({ settings }: DocumentSettingsCardProps) {
   return (
     <section className={`${SURFACE_SECTION} p-6`}>
       <div className="flex items-center gap-3">
-        <div className="flex h-11 w-11 items-center justify-center rounded-2xl bg-[var(--surface-soft)] text-[var(--primary)]">
+        <div className="flex h-11 w-11 items-center justify-center rounded-card bg-[var(--surface-soft)] text-[var(--primary)]">
           <FolderOpen className="h-5 w-5" />
         </div>
         <div>
@@ -44,7 +44,7 @@ export function DocumentSettingsCard({ settings }: DocumentSettingsCardProps) {
               className={`inline-flex items-center rounded-full px-3 py-1 text-sm font-medium ${
                 settings.autoExtractMetadata
                   ? 'border border-[var(--success-border)] bg-[var(--success-bg)] text-[var(--success-text)]'
-                  : 'border border-[var(--border)] bg-white text-[var(--secondary)]'
+                  : 'border border-[var(--border)] bg-[var(--panel-bg)] text-[var(--secondary)]'
               }`}
             >
               {settings.autoExtractMetadata ? '开启' : '关闭'}

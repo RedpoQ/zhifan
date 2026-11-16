@@ -577,3 +577,526 @@ fn validate_ipc_path_rejects_dot_segments_that_leave_the_api_namespace() {
     assert!(validate_ipc_path("/api/./documents").is_err());
     assert!(validate_ipc_path("/health").is_err());
 }
+
+// ---------------------------------------------------------------------------
+// Window geometry persistence
+// ---------------------------------------------------------------------------
+
+fn monitor(x: i32, y: i32, width: u32, height: u32) -> MonitorBounds {
+    monitor_with_work_area(x, y, width, height, x, y, width, height)
+}
+
+fn monitor_with_work_area(
+    x: i32,
+    y: i32,
+    width: u32,
+    height: u32,
+    work_x: i32,
+    work_y: i32,
+    work_width: u32,
+    work_height: u32,
+) -> MonitorBounds {
+    MonitorBounds {
+        x,
+        y,
+        width,
+        height,
+        work_area_x: work_x,
+        work_area_y: work_y,
+        work_area_width: work_width,
+        work_area_height: work_height,
+    }
+}
+
+fn saved_window(
+    x: Option<i32>,
+    y: Option<i32>,
+    width: u32,
+    height: u32,
+    maximized: bool,
+) -> WindowState {
+    WindowState {
+        x,
+        y,
+        width,
+        height,
+        maximized,
+    }
+}
+
+fn shipped_default_state() -> RestoredWindowState {
+    RestoredWindowState {
+        x: None,
+        y: None,
+        width: 1200,
+        height: 800,
+        maximized: false,
+        from_saved: false,
+    }
+}
+
+fn normal_snapshot(x: i32, y: i32, width: u32, height: u32) -> WindowSnapshot {
+    WindowSnapshot {
+        outer_position: Some((x, y)),
+        inner_size: Some((width, height)),
+        maximized: false,
+        minimized: false,
+    }
+}
+
+fn test_state_path_in(directory: &str, name: &str) -> PathBuf {
+    let dir = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("target")
+        .join("window-state-tests")
+        .join(directory);
+    std::fs::create_dir_all(&dir).unwrap();
+    dir.join(format!("{}-{}.json", name, std::process::id()))
+}
+
+fn test_state_path(name: &str) -> PathBuf {
+    test_state_path_in("main", name)
+}
+
+#[test]
+fn window_state_falls_back_to_default_when_missing() {
+    assert_eq!(
+        resolve_window_state(None, &[monitor(0, 0, 1920, 1080)]),
+        RestoredWindowState {
+            x: None,
+            y: None,
+            width: 1200,
+            height: 800,
+            maximized: false,
+            from_saved: false,
+        }
+    );
+}
+
+#[test]
+fn window_state_falls_back_when_dimensions_are_impossible() {
+    let monitors = [monitor(0, 0, 1920, 1080)];
+
+    // A non-maximized state without a position is not a usable position.
+    assert_eq!(
+        resolve_window_state(Some(saved_window(None, None, 1200, 800, false)), &monitors),
+        shipped_default_state()
+    );
+
+    for (width, height) in [(0, 0), (10, 10), (319, 800), (1200, 239)] {
+        assert_eq!(
+            resolve_window_state(
+                Some(saved_window(Some(10), Some(10), width, height, false)),
+                &monitors,
+            ),
+            shipped_default_state(),
+            "dimensions {width}x{height} must not be restored"
+        );
+    }
+}
+
+#[test]
+fn window_state_falls_back_when_position_is_outside_every_monitor() {
+    let monitors = [monitor(0, 0, 1920, 1080)];
+
+    // Entirely off-screen (the classic "changed monitor" case).
+    assert_eq!(
+        resolve_window_state(
+            Some(saved_window(Some(5000), Some(4000), 1200, 800, true)),
+            &monitors,
+        ),
+        shipped_default_state()
+    );
+
+    // y=-700 / height 800 exposes only the bottom 100px: the title bar is
+    // above the screen, so this position is unusable.
+    assert_eq!(
+        resolve_window_state(
+            Some(saved_window(Some(100), Some(-700), 1200, 800, false)),
+            &monitors,
+        ),
+        shipped_default_state()
+    );
+
+    // At the right edge only a narrow sliver remains; not enough title bar.
+    assert_eq!(
+        resolve_window_state(
+            Some(saved_window(Some(1900), Some(50), 1200, 800, false)),
+            &monitors,
+        ),
+        shipped_default_state()
+    );
+
+    // No monitors at all is treated like an untrusted position.
+    assert_eq!(
+        resolve_window_state(
+            Some(saved_window(Some(100), Some(100), 1200, 800, false)),
+            &[],
+        ),
+        shipped_default_state()
+    );
+
+    // Half a position is not a position.
+    assert_eq!(
+        resolve_window_state(
+            Some(saved_window(Some(100), None, 1200, 800, false)),
+            &monitors,
+        ),
+        shipped_default_state()
+    );
+}
+
+#[test]
+fn window_state_validates_the_titlebar_against_the_work_area() {
+    // Top taskbar: the work area starts at y=40. A title bar at y=0 would sit
+    // under the taskbar, so the defaults win; y=40 is usable.
+    let top_taskbar = monitor_with_work_area(0, 0, 1920, 1080, 0, 40, 1920, 1040);
+    assert_eq!(
+        resolve_window_state(
+            Some(saved_window(Some(100), Some(0), 1200, 800, false)),
+            &[top_taskbar],
+        ),
+        shipped_default_state()
+    );
+    assert_eq!(
+        resolve_window_state(
+            Some(saved_window(Some(100), Some(40), 1200, 800, false)),
+            &[top_taskbar],
+        ),
+        RestoredWindowState {
+            x: Some(100),
+            y: Some(40),
+            width: 1200,
+            height: 800,
+            maximized: false,
+            from_saved: true,
+        }
+    );
+
+    // Bottom taskbar: the work area ends at y=1040. A title bar that starts
+    // there extends below the work area and is rejected.
+    let bottom_taskbar = monitor_with_work_area(0, 0, 1920, 1080, 0, 0, 1920, 1040);
+    assert_eq!(
+        resolve_window_state(
+            Some(saved_window(Some(100), Some(1040), 1200, 800, false)),
+            &[bottom_taskbar],
+        ),
+        shipped_default_state()
+    );
+    assert_eq!(
+        resolve_window_state(
+            Some(saved_window(Some(100), Some(1000), 1200, 800, false)),
+            &[bottom_taskbar],
+        ),
+        RestoredWindowState {
+            x: Some(100),
+            y: Some(1000),
+            width: 1200,
+            height: 800,
+            maximized: false,
+            from_saved: true,
+        }
+    );
+
+    // Work area narrower than the monitor (side dock): the title bar must
+    // still have at least 120px inside the work area horizontally.
+    let side_dock = monitor_with_work_area(0, 0, 1920, 1080, 100, 0, 1720, 1080);
+    assert_eq!(
+        resolve_window_state(
+            Some(saved_window(Some(-1200), Some(50), 1200, 800, false)),
+            &[side_dock],
+        ),
+        shipped_default_state()
+    );
+
+    // Only the top strip is on screen: the body hangs below the work area,
+    // but the title bar is still fully reachable, so this stays usable.
+    assert_eq!(
+        resolve_window_state(
+            Some(saved_window(Some(100), Some(1048), 1200, 800, false)),
+            &[top_taskbar],
+        ),
+        RestoredWindowState {
+            x: Some(100),
+            y: Some(1048),
+            width: 1200,
+            height: 800,
+            maximized: false,
+            from_saved: true,
+        }
+    );
+}
+
+#[test]
+fn window_state_restores_visible_geometry_and_maximized_flag() {
+    let monitors = [monitor(0, 0, 1920, 1080)];
+
+    assert_eq!(
+        resolve_window_state(
+            Some(saved_window(Some(100), Some(50), 1000, 700, true)),
+            &monitors,
+        ),
+        RestoredWindowState {
+            x: Some(100),
+            y: Some(50),
+            width: 1000,
+            height: 700,
+            maximized: true,
+            from_saved: true,
+        }
+    );
+
+    // Negative coordinates are valid when the title bar overlaps a monitor
+    // to the left of the primary one.
+    assert_eq!(
+        resolve_window_state(
+            Some(saved_window(Some(-800), Some(0), 1200, 800, false)),
+            &[monitor(-1920, 0, 1920, 1080), monitors[0]],
+        ),
+        RestoredWindowState {
+            x: Some(-800),
+            y: Some(0),
+            width: 1200,
+            height: 800,
+            maximized: false,
+            from_saved: true,
+        }
+    );
+}
+
+#[test]
+fn window_state_roundtrips_through_json() {
+    let saved = saved_window(Some(-120), Some(48), 1440, 900, true);
+
+    let json = serde_json::to_string(&saved).unwrap();
+    assert_eq!(parse_window_state(&json), Some(saved));
+}
+
+#[test]
+fn window_state_corrupt_file_is_ignored_without_panic() {
+    for text in ["", "not json", "{", "null", "[]", "{\"width\":\"wide\"}"] {
+        assert_eq!(parse_window_state(text), None, "input: {text}");
+    }
+
+    // Reading a file that does not exist must degrade silently, not panic.
+    let missing = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("target")
+        .join(format!("missing-window-state-{}.json", std::process::id()));
+    assert_eq!(load_window_state(&missing), None);
+}
+
+#[test]
+fn window_state_file_roundtrips_and_ignores_corrupt_bytes() {
+    let path = test_state_path("roundtrip");
+    let saved = saved_window(Some(64), Some(32), 1280, 720, false);
+
+    write_window_state_now(&path, &saved).unwrap();
+    assert_eq!(load_window_state(&path), Some(saved));
+
+    // A truncated/hand-edited file degrades to the default, never panics.
+    std::fs::write(&path, "{ not valid json").unwrap();
+    assert_eq!(load_window_state(&path), None);
+
+    let _ = std::fs::remove_file(&path);
+}
+
+#[test]
+fn window_state_cleans_up_stale_process_temp_file() {
+    // Its own directory: the temp name is process-wide, so cleaning it here
+    // must not race another test's in-flight write.
+    let path = test_state_path_in("cleanup", "stale-temp");
+    let temp = window_state_temp_path(&path).unwrap();
+    std::fs::write(&temp, "stale").unwrap();
+
+    cleanup_stale_window_state_temp(&path);
+
+    assert!(!temp.exists());
+    // Calling it again for an already-clean directory must stay silent.
+    cleanup_stale_window_state_temp(&path);
+    let _ = std::fs::remove_file(&path);
+}
+
+#[test]
+fn window_state_record_skips_minimized_snapshots() {
+    let tracker = Arc::new(WindowStateTracker::new(Some(PathBuf::from("unused-window-state.json"))));
+    let before = saved_window(Some(100), Some(50), 1000, 700, false);
+    tracker.set_last_normal(Some(before));
+
+    let mut minimized = normal_snapshot(-32000, -32000, 0, 0);
+    minimized.minimized = true;
+    record_window_snapshot(&tracker, minimized, false);
+
+    let inner = tracker.inner.lock().unwrap();
+    assert_eq!(inner.last_normal, Some(before));
+    assert_eq!(inner.pending, None);
+    assert_eq!(inner.revision, 0);
+    assert!(!inner.writing);
+}
+
+#[test]
+fn window_state_record_while_write_is_in_flight_does_not_spawn_a_second_writer() {
+    let tracker = Arc::new(WindowStateTracker::new(Some(PathBuf::from("unused-window-state.json"))));
+    {
+        let mut inner = tracker.inner.lock().unwrap();
+        inner.writing = true;
+    }
+    let next = saved_window(Some(120), Some(60), 1100, 720, false);
+
+    record_window_geometry_inner(&tracker, next, true);
+
+    let inner = tracker.inner.lock().unwrap();
+    assert!(inner.writing, "the in-flight writer must remain the only writer");
+    assert_eq!(inner.pending, Some(next));
+    assert_eq!(inner.last_normal, Some(next));
+    assert_eq!(inner.revision, 1);
+}
+
+#[test]
+fn window_state_debounce_merges_revisions_and_writes_only_the_latest() {
+    let tracker = Arc::new(WindowStateTracker::new(Some(PathBuf::from("unused-window-state.json"))));
+    let first = saved_window(Some(10), Some(10), 1000, 700, false);
+    let latest = saved_window(Some(200), Some(120), 1300, 780, false);
+    record_window_geometry_inner(&tracker, first, false);
+    record_window_geometry_inner(&tracker, latest, false);
+    let mut seen_revision = 1;
+    let written = std::cell::RefCell::new(Vec::new());
+    let mut writer = |_path: &Path, state: &WindowState| {
+        written.borrow_mut().push(*state);
+        Ok(())
+    };
+
+    assert_eq!(
+        debounce_step(&tracker, &mut seen_revision, &mut writer),
+        DebounceStep::Wait
+    );
+    assert!(written.borrow().is_empty());
+    assert_eq!(
+        debounce_step(&tracker, &mut seen_revision, &mut writer),
+        DebounceStep::Stop
+    );
+
+    assert_eq!(*written.borrow(), vec![latest]);
+}
+
+#[test]
+fn window_state_debounce_short_circuits_after_close() {
+    let tracker = Arc::new(WindowStateTracker::new(Some(PathBuf::from("unused-window-state.json"))));
+    record_window_geometry_inner(
+        &tracker,
+        saved_window(Some(10), Some(10), 1000, 700, false),
+        false,
+    );
+    tracker.inner.lock().unwrap().closed = true;
+    let mut seen_revision = 1;
+    let mut written = Vec::new();
+    let mut writer = |_path: &Path, state: &WindowState| {
+        written.push(*state);
+        Ok(())
+    };
+
+    assert_eq!(
+        debounce_step(&tracker, &mut seen_revision, &mut writer),
+        DebounceStep::Stop
+    );
+
+    assert!(written.is_empty());
+    assert!(!tracker.inner.lock().unwrap().writing);
+}
+
+#[test]
+fn window_state_close_wins_over_a_late_debounce_write() {
+    let path = test_state_path("last-writer-wins");
+    let tracker = Arc::new(WindowStateTracker::new(Some(path.clone())));
+    record_window_geometry_inner(
+        &tracker,
+        saved_window(Some(10), Some(10), 1000, 700, false),
+        false,
+    );
+    tracker.inner.lock().unwrap().writing = true;
+    let final_snapshot = normal_snapshot(5, 5, 900, 650);
+    let final_state = saved_window(Some(5), Some(5), 900, 650, false);
+    let mut seen_revision = 1;
+    let mut writer = |path: &Path, stale: &WindowState| {
+        // Simulate the user closing while this stale write is in flight: the
+        // close-time snapshot must land last and the stale write must be
+        // rejected once `closed` is set.
+        persist_window_state_snapshot(&tracker, final_snapshot);
+        write_window_state_if_open(&tracker, path, stale)
+    };
+
+    assert_eq!(
+        debounce_step(&tracker, &mut seen_revision, &mut writer),
+        DebounceStep::Stop
+    );
+
+    assert_eq!(load_window_state(&path), Some(final_state));
+    let _ = std::fs::remove_file(&path);
+}
+
+#[test]
+fn window_state_capture_handles_maximized_and_minimized_branches() {
+    let last_normal = saved_window(Some(100), Some(50), 1000, 700, false);
+
+    let mut maximized = normal_snapshot(0, 0, 1920, 1080);
+    maximized.maximized = true;
+    assert_eq!(
+        capture_window_state_from_snapshot(maximized, Some(last_normal)),
+        Some(saved_window(Some(100), Some(50), 1000, 700, true))
+    );
+
+    let mut minimized = normal_snapshot(-32000, -32000, 0, 0);
+    minimized.minimized = true;
+    assert_eq!(
+        capture_window_state_from_snapshot(minimized, Some(last_normal)),
+        Some(last_normal)
+    );
+    assert_eq!(
+        capture_window_state_from_snapshot(minimized, None),
+        None
+    );
+
+    // Fresh maximized window with no normal geometry: default shape + flag.
+    assert_eq!(
+        capture_window_state_from_snapshot(maximized, None),
+        Some(saved_window(None, None, 1200, 800, true))
+    );
+
+    // A normal snapshot is captured as-is.
+    assert_eq!(
+        capture_window_state_from_snapshot(normal_snapshot(12, 34, 1111, 777), Some(last_normal)),
+        Some(saved_window(Some(12), Some(34), 1111, 777, false))
+    );
+}
+
+#[test]
+fn window_state_close_while_minimized_writes_pre_minimize_geometry() {
+    let path = test_state_path("minimized-close");
+    let tracker = Arc::new(WindowStateTracker::new(Some(path.clone())));
+    let before = saved_window(Some(100), Some(50), 1000, 700, false);
+    tracker.set_last_normal(Some(before));
+    let mut minimized = normal_snapshot(-32000, -32000, 0, 0);
+    minimized.minimized = true;
+
+    persist_window_state_snapshot(&tracker, minimized);
+
+    assert_eq!(load_window_state(&path), Some(before));
+    assert!(tracker.is_closed());
+    let _ = std::fs::remove_file(&path);
+}
+
+#[test]
+fn window_state_close_while_maximized_keeps_pre_maximize_geometry_and_flag() {
+    let path = test_state_path("maximized-close");
+    let tracker = Arc::new(WindowStateTracker::new(Some(path.clone())));
+    let before = saved_window(Some(100), Some(50), 1000, 700, false);
+    tracker.set_last_normal(Some(before));
+    let mut maximized = normal_snapshot(0, 0, 1920, 1080);
+    maximized.maximized = true;
+
+    persist_window_state_snapshot(&tracker, maximized);
+
+    assert_eq!(
+        load_window_state(&path),
+        Some(saved_window(Some(100), Some(50), 1000, 700, true))
+    );
+    let _ = std::fs::remove_file(&path);
+}

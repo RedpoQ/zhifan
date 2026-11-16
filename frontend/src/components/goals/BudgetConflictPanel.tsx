@@ -53,7 +53,7 @@ export function BudgetConflictPanel({ result }: { result: BudgetConflictResult }
         </>
       ) : null}
 
-      <p className="text-sm text-[var(--muted-ink)]">
+      <p className="text-sm text-[var(--secondary)]">
         所有目标截止日期保持不变（{result.deadlinesUnchanged ? '未修改' : '异常'}）。
       </p>
     </section>

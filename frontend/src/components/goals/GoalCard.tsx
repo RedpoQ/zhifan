@@ -72,11 +72,11 @@ export function GoalCard({
         <Badge variant="outline">
           {goal.goalKind ? GOAL_KIND_LABELS[goal.goalKind] : '未知类型'}
         </Badge>
-        <span className="text-sm text-[var(--muted-ink)]">
+        <span className="text-sm text-[var(--secondary)]">
           {lifecycle === 'unspecified' ? '状态未知' : LIFECYCLE_LABELS[lifecycle]}
         </span>
       </div>
-      <dl className="mt-2 grid grid-cols-2 gap-x-4 gap-y-1 text-sm text-[var(--muted-ink)]">
+      <dl className="mt-2 grid grid-cols-2 gap-x-4 gap-y-1 text-sm text-[var(--secondary)]">
         <div className="flex gap-1">
           <dt>截止</dt>
           <dd data-deadline-status={deadline.status}>

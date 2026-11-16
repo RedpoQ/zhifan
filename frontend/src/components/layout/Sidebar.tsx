@@ -31,6 +31,11 @@ interface SidebarProps {
  *
  * 宽度由壳层提供：`grow` 是 split tree 算出的比例份额，折叠时是 0，此时宽度落到
  * 最小可读宽度（图标栏 48px）。没有 px 硬上限，可用宽度不足时先压缩栏位、不裁正文。
+ *
+ * 滚动只有**一层**（`.logs/AUDIT_UX_20261112.md` F4）：导航列表自己滚，面板本身
+ * 不滚。之前 `aside` 与 `nav` 各有一个 `overflow-y-auto`，鼠标落在侧栏时会先滚
+ * 列表再滚面板，与中央列由文档滚动造成的“两个滚动条”叠加。侧栏高度由外壳的定长
+ * 高度撑满（不再 `sticky h-dvh` 去躲文档滚动）。
  */
 export function Sidebar({ collapsed = false, grow = 1, onToggle, onNavigate, mobile = false }: SidebarProps) {
   const { pathname } = useLocation()
@@ -46,8 +51,8 @@ export function Sidebar({ collapsed = false, grow = 1, onToggle, onNavigate, mob
   return (
     <aside
       className={cn(
-        'shell-sidebar flex flex-col overflow-y-auto border-r border-[var(--border)] bg-[var(--panel-bg)]',
-        mobile ? 'min-h-0 w-full flex-1' : 'sticky top-0 hidden h-dvh md:flex',
+        'shell-sidebar flex flex-col border-r border-[var(--border)] bg-[var(--panel-bg)]',
+        mobile ? 'min-h-0 w-full flex-1' : 'hidden md:flex',
       )}
       style={mobile ? undefined : { flexGrow: grow, flexBasis: 0, minWidth: '48px' }}
       data-shell-leaf="sidebar"
@@ -82,7 +87,7 @@ export function Sidebar({ collapsed = false, grow = 1, onToggle, onNavigate, mob
       <nav
         id={mobile ? 'mobile-navigation' : 'desktop-navigation'}
         aria-label={mobile ? '窄屏主导航' : '主导航'}
-        className="flex min-h-14 flex-col gap-1 overflow-y-auto px-2 pb-3 pt-1"
+        className="flex min-h-14 flex-1 flex-col gap-1 overflow-y-auto px-2 pb-3 pt-1"
       >
         {PRIMARY_NAV.map((item) => {
           const active = activeNavId === item.id
@@ -116,11 +121,17 @@ export function Sidebar({ collapsed = false, grow = 1, onToggle, onNavigate, mob
           <SETTINGS_NAV.icon aria-hidden="true" className="h-5 w-5 shrink-0" />
           <span className={collapsed ? 'sr-only' : undefined}>{SETTINGS_NAV.label}</span>
         </Link>
-        <div className="pt-1 text-center text-xs leading-tight text-[var(--secondary)]">
+        {/* 版本号是低频信息，不允许折行（UX 审计 V6）：折叠时 48px 栏宽放不下
+            “v0.2-alpha.1 本地版”一行，`break-all` 会把它切成 2–3 段无意义的字。
+            折叠态只保留给读屏与悬停的完整文本，展开态单行截断。 */}
+        <div
+          className="pt-1 text-center text-xs leading-tight text-[var(--secondary)]"
+          title={`${APP_DISPLAY_VERSION} 本地版`}
+        >
           {collapsed ? (
-            <span className="break-all" title={`${APP_DISPLAY_VERSION} 本地版`}>{APP_DISPLAY_VERSION}</span>
+            <span className="sr-only">{`${APP_DISPLAY_VERSION} 本地版`}</span>
           ) : (
-            `${APP_DISPLAY_VERSION} 本地版`
+            <span className="block truncate">{`${APP_DISPLAY_VERSION} 本地版`}</span>
           )}
         </div>
       </footer>

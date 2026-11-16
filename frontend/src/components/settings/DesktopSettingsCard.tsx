@@ -18,12 +18,24 @@ import {
 } from '@/lib/desktop-api'
 import { SURFACE_BLOCK, SURFACE_SECTION } from '@/components/ui/surface'
 
+/**
+ * 状态色只引用语义 token（UX 审计 V2）：`text-gray-500` / `text-blue-600` 这类
+ * Tailwind 内建色板改主题时不跟着变，也丢掉了「这是错误 / 这是成功」的语义。
+ */
 const STATUS_LABELS: Record<ConfigState, { text: string; color: string }> = {
-  unconfigured: { text: '未配置', color: 'text-gray-500' },
-  configured: { text: '已配置', color: 'text-blue-600' },
-  connected: { text: '测试通过', color: 'text-green-600' },
-  failed: { text: '测试失败', color: 'text-red-600' },
+  unconfigured: { text: '未配置', color: 'text-[var(--secondary)]' },
+  configured: { text: '已配置', color: 'text-[var(--brand-blue)]' },
+  connected: { text: '测试通过', color: 'text-[var(--success-text)]' },
+  failed: { text: '测试失败', color: 'text-[var(--error-text)]' },
 }
+
+/**
+ * 行内代码（本文件唯一的 Markdown 反引号去向，UX 审计 V3）：设置页正文此前把
+ * `` `~/.zhifan/config.json` `` 原样渲染成反引号，读者看到的是 Markdown 语法而不是
+ * 路径。这里用真正的 `<code>`，样式只引用控件层圆角与既有底色/token。
+ */
+const INLINE_CODE =
+  'rounded-control bg-[var(--surface-soft)] px-1.5 py-0.5 font-mono text-sm text-[var(--ink)]'
 
 interface DesktopSettingsCardProps {
   onConfigSaved?: (status: ConfigStatus) => void
@@ -301,37 +313,41 @@ export function DesktopSettingsCard({ onConfigSaved }: DesktopSettingsCardProps)
 
   if (loading) {
     return (
-      <div className={`${SURFACE_SECTION} px-6 py-6`}>
+      <div className={`${SURFACE_SECTION} px-5 py-5`}>
         <div className="animate-pulse space-y-4">
-          <div className="h-4 w-24 rounded bg-gray-200" />
-          <div className="h-8 w-48 rounded bg-gray-200" />
-          <div className="h-32 rounded bg-gray-200" />
+          <div className="h-4 w-24 rounded bg-[var(--surface-container)]" />
+          <div className="h-8 w-48 rounded bg-[var(--surface-container)]" />
+          <div className="h-32 rounded bg-[var(--surface-container)]" />
         </div>
       </div>
     )
   }
 
   return (
-    <div className={`${SURFACE_SECTION} px-6 py-6`}>
+    <div className={`${SURFACE_SECTION} px-5 py-5`}>
       <div className="flex items-center justify-between gap-4">
-        <div>
+        {/* 左列可以收缩（`min-w-0`）：内容列被 Agent 面板挤到 ≈730px 时，该换行的是
+            说明文字，不是右上角的状态。 */}
+        <div className="min-w-0">
           <p className="text-sm font-medium text-[var(--primary-dark)]">AI 配置</p>
           <h2 className="mt-2 text-xl font-semibold text-[var(--ink)]">选择服务商并保存本机配置</h2>
           <p className="mt-2 text-sm leading-7 text-[var(--secondary)]">
-            当前仅支持 DeepSeek 与 MiMo 的 OpenAI-compatible 接口。配置保存在本机
-            `~/.zhifan/config.json`，不会写入仓库。
+            当前仅支持 DeepSeek 与 MiMo 的 OpenAI-compatible 接口。配置保存在本机{' '}
+            <code className={INLINE_CODE}>~/.zhifan/config.json</code>，不会写入仓库。
           </p>
           <p className="mt-2 text-sm leading-7 text-[var(--secondary)]">
             留空仅在提供商和请求地址未变化时保留原 Key。切换目标后请输入新 Key。
           </p>
         </div>
-        <span className={`rounded-full px-3 py-1 text-sm font-medium ${statusInfo.color} bg-gray-50`}>
+        {/* 状态徽标是「一眼可读的状态」：不参与 flex 收缩，也不折行。内容列窄时
+            缩的是左侧文案（它有 `min-w-0` 可以换行），徽标保持在单行可读。 */}
+        <span className={`shrink-0 whitespace-nowrap rounded-full px-3 py-1 text-sm font-medium ${statusInfo.color} bg-[var(--surface-soft)]`}>
           {statusInfo.text}
         </span>
       </div>
 
       {error && (
-        <div className="mt-4 rounded-2xl bg-red-50 px-4 py-3 text-sm text-red-600">
+        <div className="mt-4 rounded-card bg-[var(--error-bg)] px-4 py-3 text-sm text-[var(--error-text)]">
           {error}
         </div>
       )}
@@ -345,10 +361,10 @@ export function DesktopSettingsCard({ onConfigSaved }: DesktopSettingsCardProps)
                 key={provider.id}
                 type="button"
                 onClick={() => handleProviderChange(provider.id)}
-                className={`rounded-2xl border px-4 py-2.5 text-sm font-medium transition-all ${
+                className={`rounded-control border px-4 py-2.5 text-sm font-medium transition-colors ${
                   selectedProvider === provider.id
-                    ? 'border-[var(--primary)] bg-[var(--primary)] text-white'
-                    : 'border-[var(--border)] bg-white text-[var(--ink)] hover:border-[var(--primary)]'
+                    ? 'border-[var(--primary)] bg-[var(--primary)] text-[var(--on-primary)]'
+                    : 'border-[var(--border)] bg-[var(--panel-bg)] text-[var(--ink)] hover:border-[var(--primary)]'
                 }`}
               >
                 {provider.name}
@@ -387,7 +403,7 @@ export function DesktopSettingsCard({ onConfigSaved }: DesktopSettingsCardProps)
               disabled={clearApiKey}
               aria-label="API Key"
               placeholder={canRetainSavedKey ? '留空以保留原 Key' : '输入 API Key'}
-              className="w-full rounded-2xl border border-[var(--border)] px-4 py-2.5 pr-20 text-sm focus:border-[var(--primary)] focus:outline-none"
+              className="w-full rounded-control border border-[var(--border)] px-4 py-2.5 pr-20 text-sm focus:border-[var(--primary)] focus:outline-none"
             />
             <button
               type="button"
@@ -422,7 +438,7 @@ export function DesktopSettingsCard({ onConfigSaved }: DesktopSettingsCardProps)
               invalidateConnectionTest()
               setBaseUrl(event.target.value)
             }}
-            className="mt-2 w-full rounded-2xl border border-[var(--border)] px-4 py-2.5 text-sm focus:border-[var(--primary)] focus:outline-none"
+            className="mt-2 w-full rounded-control border border-[var(--border)] px-4 py-2.5 text-sm focus:border-[var(--primary)] focus:outline-none"
           />
         </div>
 
@@ -439,14 +455,14 @@ export function DesktopSettingsCard({ onConfigSaved }: DesktopSettingsCardProps)
                 type="button"
                 onClick={handleLoadModels}
                 disabled={loadingModels}
-                className="rounded-2xl border border-[var(--border)] px-4 py-2 text-sm font-medium text-[var(--ink)] transition-all hover:border-[var(--primary)] disabled:opacity-50"
+                className="rounded-control border border-[var(--border)] px-4 py-2 text-sm font-medium text-[var(--ink)] transition-colors hover:border-[var(--primary)] disabled:opacity-50"
               >
                 {loadingModels ? '获取中...' : '获取模型列表'}
               </button>
               <button
                 type="button"
                 onClick={handleApplyRecommendedModel}
-                className="rounded-2xl border border-[var(--border)] px-4 py-2 text-sm font-medium text-[var(--ink)] transition-all hover:border-[var(--primary)]"
+                className="rounded-control border border-[var(--border)] px-4 py-2 text-sm font-medium text-[var(--ink)] transition-colors hover:border-[var(--primary)]"
               >
                 一键设置推荐模型
               </button>
@@ -460,7 +476,7 @@ export function DesktopSettingsCard({ onConfigSaved }: DesktopSettingsCardProps)
                 modelEditGeneration.current += 1
                 setModel(event.target.value)
               }}
-              className="mt-2 w-full rounded-2xl border border-[var(--border)] px-4 py-2.5 text-sm focus:border-[var(--primary)] focus:outline-none"
+              className="mt-2 w-full rounded-control border border-[var(--border)] px-4 py-2.5 text-sm focus:border-[var(--primary)] focus:outline-none"
             >
               {availableModels.map((item) => (
                 <option key={item} value={item}>
@@ -477,14 +493,16 @@ export function DesktopSettingsCard({ onConfigSaved }: DesktopSettingsCardProps)
                 setModel(event.target.value)
               }}
               placeholder="输入模型名称"
-              className="mt-2 w-full rounded-2xl border border-[var(--border)] px-4 py-2.5 text-sm focus:border-[var(--primary)] focus:outline-none"
+              className="mt-2 w-full rounded-control border border-[var(--border)] px-4 py-2.5 text-sm focus:border-[var(--primary)] focus:outline-none"
             />
           )}
 
           {modelResult && (
             <div
-              className={`mt-3 rounded-2xl px-4 py-3 text-sm ${
-                modelResult.success ? 'bg-green-50 text-green-700' : 'bg-amber-50 text-amber-700'
+              className={`mt-3 rounded-card px-4 py-3 text-sm ${
+                modelResult.success
+                  ? 'bg-[var(--success-bg)] text-[var(--success-text)]'
+                  : 'bg-[var(--warning-bg)] text-[var(--warning-text)]'
               }`}
             >
               {modelResult.message}
@@ -497,7 +515,7 @@ export function DesktopSettingsCard({ onConfigSaved }: DesktopSettingsCardProps)
             type="button"
             onClick={handleSave}
             disabled={saving}
-            className="rounded-2xl bg-[var(--primary)] px-5 py-2.5 text-sm font-medium text-white transition-all hover:bg-[var(--primary-dark)] disabled:opacity-50"
+            className="rounded-control bg-[var(--primary)] px-5 py-2.5 text-sm font-medium text-[var(--on-primary)] transition-colors hover:bg-[var(--primary-hover)] disabled:opacity-50"
           >
             {saving ? '保存中...' : '保存配置'}
           </button>
@@ -505,7 +523,7 @@ export function DesktopSettingsCard({ onConfigSaved }: DesktopSettingsCardProps)
             type="button"
             onClick={handleTest}
             disabled={saving || testing || !hasFormKey}
-            className="rounded-2xl border border-[var(--border)] px-5 py-2.5 text-sm font-medium text-[var(--ink)] transition-all hover:border-[var(--primary)] disabled:opacity-50"
+            className="rounded-control border border-[var(--border)] px-5 py-2.5 text-sm font-medium text-[var(--ink)] transition-colors hover:border-[var(--primary)] disabled:opacity-50"
           >
             {testing ? '测试中...' : '测试连接'}
           </button>
@@ -513,8 +531,10 @@ export function DesktopSettingsCard({ onConfigSaved }: DesktopSettingsCardProps)
 
         {testResult && (
           <div
-            className={`rounded-2xl px-4 py-3 text-sm ${
-              testResult.success ? 'bg-green-50 text-green-700' : 'bg-red-50 text-red-700'
+            className={`rounded-card px-4 py-3 text-sm ${
+              testResult.success
+                ? 'bg-[var(--success-bg)] text-[var(--success-text)]'
+                : 'bg-[var(--error-bg)] text-[var(--error-text)]'
             }`}
           >
             {testResult.message}

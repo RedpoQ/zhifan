@@ -122,7 +122,7 @@ export function WeaknessPage() {
 
   if (loading) {
     return (
-      <div className="flex h-64 items-center justify-center text-sm text-gray-500">
+      <div className="flex h-64 items-center justify-center text-sm text-[var(--secondary)]">
         <Loader2 className="mr-3 h-5 w-5 animate-spin" />
         正在从本地数据库恢复复习任务...
       </div>
@@ -145,10 +145,10 @@ export function WeaknessPage() {
       <header className="flex flex-wrap items-start justify-between gap-4">
         <div>
           <p className="text-sm font-medium text-[var(--primary)]">复习队列</p>
-          <h1 className="mt-1 text-2xl font-semibold text-gray-900">
+          <h1 className="mt-1 text-2xl font-semibold text-[var(--on-surface)]">
             {document?.title ?? '当前资料'} · 可执行复习任务
           </h1>
-          <p className="mt-2 text-sm text-gray-500">
+          <p className="mt-2 text-sm text-[var(--secondary)]">
             回看动作完成后只会进入等待再次验证，不会直接标记为已掌握。
           </p>
         </div>
@@ -158,7 +158,7 @@ export function WeaknessPage() {
       </header>
 
       {actionError ? (
-        <div role="alert" className="rounded-xl border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-700">
+        <div role="alert" className="rounded-xl border border-[var(--error-border)] bg-[var(--error-bg)] px-4 py-3 text-sm text-[var(--error-text)]">
           {actionError}
         </div>
       ) : null}
@@ -174,8 +174,8 @@ export function WeaknessPage() {
             {tasks.map((task) => (
               <article
                 key={task.id}
-                className={`rounded-2xl border bg-white p-5 shadow-sm ${
-                  selectedTask?.id === task.id ? 'border-blue-500 ring-1 ring-blue-100' : 'border-gray-200'
+                className={`rounded-2xl border bg-[var(--panel-bg)] p-5 shadow-sm ${
+                  selectedTask?.id === task.id ? 'border-[var(--primary)] ring-1 ring-[var(--primary-fixed)]' : 'border-[var(--border)]'
                 }`}
                 onClick={() => setSelectedId(task.id)}
               >
@@ -185,22 +185,23 @@ export function WeaknessPage() {
                       <span className={`rounded-full border px-2.5 py-1 text-xs font-semibold ${REVIEW_TASK_STYLES[task.status]}`}>
                         {REVIEW_TASK_LABELS[task.status]}
                       </span>
-                      <span className="rounded-full border border-gray-200 bg-gray-50 px-2.5 py-1 text-xs text-gray-600">
+                      <span className="rounded-full border border-[var(--border)] bg-[var(--surface-container-low)] px-2.5 py-1 text-xs text-[var(--secondary)]">
                         动作：回看学习单元
                       </span>
                     </div>
-                    <h2 className="mt-3 text-lg font-semibold text-gray-900">
+                    <h2 className="mt-3 text-lg font-semibold text-[var(--on-surface)]">
                       {task.concept || task.questionStem || '需要回看的内容'}
                     </h2>
-                    <p className="mt-2 text-sm text-gray-600">
+                    <p className="mt-2 text-sm text-[var(--on-surface-variant)]">
                       为什么复习：{task.missingPoint || task.errorReason || '本题存在未掌握记录'}
                     </p>
-                    <p className="mt-2 text-sm text-gray-500">
+                    <p className="mt-2 text-sm text-[var(--secondary)]">
                       关联学习单元：{formatLearningUnitTitle(task.learningUnitTitle)}
                     </p>
                   </div>
 
                   <Button
+                    variant="primary"
                     type="button"
                     disabled={reviewTaskAction(task.status) === 'done' || startingId === task.id}
                     onClick={(event) => {
@@ -214,14 +215,14 @@ export function WeaknessPage() {
                 </div>
 
                 {task.status === 'awaiting_validation' ? (
-                  <div className="mt-4 flex items-center gap-2 rounded-xl border border-emerald-200 bg-emerald-50 px-4 py-3 text-sm text-emerald-700">
+                  <div className="mt-4 flex items-center gap-2 rounded-xl border border-[var(--success-border)] bg-[var(--success-bg)] px-4 py-3 text-sm text-[var(--success-text)]">
                     <CheckCircle2 className="h-4 w-4" />
                     需要重新回答相关问题，以确认本轮复习效果
                   </div>
                 ) : null}
 
                 {task.status === 'validated' ? (
-                  <div className="mt-4 rounded-xl border border-teal-200 bg-teal-50 px-4 py-3 text-sm text-teal-700">
+                  <div className="mt-4 rounded-xl border border-[var(--success-border)] bg-[var(--success-chip-bg)] px-4 py-3 text-sm text-[var(--success-text)]">
                     <p className="font-medium">本轮验证通过</p>
                     <p className="mt-1">验证时间：{task.validatedAt ? new Date(task.validatedAt).toLocaleString('zh-CN') : '已记录'}</p>
                     <p className="mt-1 text-xs">仅代表本轮验证结果，不等于永久掌握。</p>
@@ -229,7 +230,7 @@ export function WeaknessPage() {
                 ) : null}
 
                 {task.status === 'pending' && task.validationResult && task.validationResult !== 'correct' ? (
-                  <div className="mt-4 rounded-xl border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-700">
+                  <div className="mt-4 rounded-xl border border-[var(--warning-border)] bg-[var(--warning-bg)] px-4 py-3 text-sm text-[var(--warning-text)]">
                     <p>上轮验证未通过，仍需复习；可重新开始下一轮回看。</p>
                     <p className="mt-1 text-xs">
                       已记录 {task.validationCount} 次验证
@@ -239,7 +240,7 @@ export function WeaknessPage() {
                 ) : null}
 
                 {task.status === 'pending' && task.validationResult === 'correct' ? (
-                  <div className="mt-4 rounded-xl border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-700">
+                  <div className="mt-4 rounded-xl border border-[var(--warning-border)] bg-[var(--warning-bg)] px-4 py-3 text-sm text-[var(--warning-text)]">
                     <p>最近一轮验证曾通过，但此后出现新的错误；当前仍需复习。</p>
                     <p className="mt-1 text-xs">
                       已记录 {task.validationCount} 次验证
@@ -252,8 +253,8 @@ export function WeaknessPage() {
           </section>
 
           {selectedTask ? (
-            <aside className="h-fit rounded-2xl border border-gray-200 bg-white p-5 shadow-sm">
-              <h2 className="font-semibold text-gray-900">任务详情</h2>
+            <aside className="h-fit rounded-2xl border border-[var(--border)] bg-[var(--panel-bg)] p-5 shadow-sm">
+              <h2 className="font-semibold text-[var(--on-surface)]">任务详情</h2>
               <dl className="mt-4 space-y-4 text-sm">
                 <Detail label="复习什么" value={selectedTask.concept || selectedTask.questionStem} />
                 <Detail label="为什么复习" value={selectedTask.errorReason || selectedTask.missingPoint} />
@@ -263,7 +264,7 @@ export function WeaknessPage() {
                 <Detail label="原文位置" value={formatSourceRefs(selectedTask.sourceRefs)} />
               </dl>
               <Link
-                className="mt-5 inline-flex text-sm font-medium text-blue-700 hover:underline"
+                className="mt-5 inline-flex text-sm font-medium text-[var(--primary)] hover:underline"
                 to={`/weakness/detail/${selectedTask.weaknessItemId}`}
               >
                 查看未掌握点详情
@@ -279,8 +280,8 @@ export function WeaknessPage() {
 function Detail({ label, value }: { label: string; value: string }) {
   return (
     <div>
-      <dt className="text-xs font-medium text-gray-400">{label}</dt>
-      <dd className="mt-1 leading-6 text-gray-700">{value || '暂无记录'}</dd>
+      <dt className="text-xs font-medium text-[var(--outline)]">{label}</dt>
+      <dd className="mt-1 leading-6 text-[var(--on-surface-variant)]">{value || '暂无记录'}</dd>
     </div>
   )
 }
@@ -296,9 +297,9 @@ function QueueMessage({
 }) {
   return (
     <section className={`${SURFACE_SECTION} p-6 text-center`}>
-      <FileQuestion className="mx-auto h-10 w-10 text-gray-400" />
-      <h1 className="mt-4 text-lg font-semibold text-gray-900">{title}</h1>
-      <p className="mt-2 text-sm text-gray-500">{description}</p>
+      <FileQuestion className="mx-auto h-10 w-10 text-[var(--outline)]" />
+      <h1 className="mt-4 text-lg font-semibold text-[var(--on-surface)]">{title}</h1>
+      <p className="mt-2 text-sm text-[var(--secondary)]">{description}</p>
       {children ? <div className="mt-5">{children}</div> : null}
       {!children ? (
         <div className="mt-5 flex justify-center">

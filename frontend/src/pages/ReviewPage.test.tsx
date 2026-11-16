@@ -428,3 +428,56 @@ describe('复习闭环：开始、结束与历史回读', () => {
     ).not.toBeInTheDocument()
   })
 })
+
+// ---------------------------------------------------------------------------
+// B2：复习页信息架构。队列与操作入口、操作后的反馈、完成后的状态变化都要看得见，
+// 且不得伪造队列或学习成绩。
+// ---------------------------------------------------------------------------
+describe('ReviewPage queue feedback', () => {
+  it('says what changed after finishing: the session leaves the queue for history', async () => {
+    const user = userEvent.setup()
+    listReviewSessionsMock.mockResolvedValue([makeSession()])
+    getReviewSessionMock.mockResolvedValue(makeSession())
+    closeReviewSessionMock.mockResolvedValue(
+      makeSession({ state: 'completed', revision: 3, endedAt: '2026-11-07T04:00:00Z' }),
+    )
+
+    renderReview()
+
+    await user.click(await screen.findByRole('button', { name: '结束这次复习' }))
+
+    const notice = await screen.findByTestId('review-close-notice')
+    expect(notice).toHaveTextContent('已移到下方「已结束的复习」')
+    expect(notice).toHaveTextContent('队列里已经没有待处理的会话')
+
+    // 状态变化可观察：待处理清零、已结束 1 个、空队列提示与历史段同时出现。
+    await waitFor(() =>
+      expect(screen.getByTestId('review-summary')).toHaveTextContent('已结束 1 个'),
+    )
+    expect(screen.getByTestId('review-summary')).toHaveTextContent('待开始 0 个')
+    expect(await screen.findByTestId('review-empty')).toBeInTheDocument()
+    expect(screen.getByTestId('review-history')).toHaveTextContent('已结束的复习（1）')
+  })
+
+  it('names the queue and where its actions live instead of leaving the chips unexplained', async () => {
+    listReviewSessionsMock.mockResolvedValue([makeSession()])
+    getReviewSessionMock.mockResolvedValue(makeSession())
+
+    renderReview()
+
+    const queue = await screen.findByTestId('review-session-list')
+    const section = queue.closest('section')
+    expect(section).not.toBeNull()
+    // 队列区有自己的标题与「操作在下方」的指引，不靠猜。
+    expect(within(section as HTMLElement).getByRole('heading', { name: /复习会话（1）/ })).toBeInTheDocument()
+    expect(within(section as HTMLElement).getByTestId('review-queue-guidance')).toHaveTextContent(
+      '当前会话操作',
+    )
+    // 操作区也有标题，键盘/读屏用户能找到它。
+    expect(
+      await screen.findByRole('heading', { name: '当前会话操作' }),
+    ).toBeInTheDocument()
+    // 不伪造成绩：页面上没有凭空出现的掌握结论。
+    expect(screen.queryByText(/已掌握/)).not.toBeInTheDocument()
+  })
+})

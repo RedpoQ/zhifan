@@ -81,8 +81,21 @@ async function hostView(
   return adapter
 }
 
-function renderNote(adapter: ViewAdapter | null, active = true) {
-  return render(<NoteView content={REF} paneId="pane_1" tabId="tab_1" active={active} adapter={adapter} />)
+function renderNote(
+  adapter: ViewAdapter | null,
+  active = true,
+  reportTitle?: (title: string | null) => void,
+) {
+  return render(
+    <NoteView
+      content={REF}
+      paneId="pane_1"
+      tabId="tab_1"
+      active={active}
+      adapter={adapter}
+      reportTitle={reportTitle}
+    />,
+  )
 }
 
 beforeEach(() => {
@@ -105,6 +118,15 @@ describe('读取', () => {
     expect(screen.getByTestId('note-meta')).toHaveTextContent('revision 1')
     expect(screen.getByTestId('note-save')).toBeDisabled()
     expect(screen.getByTestId('note-view')).toHaveAttribute('data-adapter', 'note')
+  })
+
+  it('把加载到的标题报告给标签条（标题是标签条唯一该显示的名字）', async () => {
+    stubApi({ get: () => ({ body: notePayload() }) })
+    const reportTitle = vi.fn()
+    renderNote(await hostView(), true, reportTitle)
+
+    await screen.findByTestId('note-editor')
+    await waitFor(() => expect(reportTitle).toHaveBeenCalledWith('二分查找笔记'))
   })
 
   it('把服务端 revision 登记到宿主 adapter 的上下文里', async () => {

@@ -81,7 +81,7 @@ function viewOf(snapshot: LoadSnapshot | null, key: string): LoadView {
   }
 }
 
-export function NoteView({ content, active = true, adapter }: TabRendererProps) {
+export function NoteView({ content, active = true, adapter, reportTitle }: TabRendererProps) {
   if (content.kind !== 'note') {
     // 注册表按 kind 分发，走到这里说明接线错了：显式说明，不假装是空笔记。
     return (
@@ -90,7 +90,9 @@ export function NoteView({ content, active = true, adapter }: TabRendererProps) 
       </p>
     )
   }
-  return <NoteEditorSurface content={content} active={active} adapter={adapter} />
+  return (
+    <NoteEditorSurface content={content} active={active} adapter={adapter} reportTitle={reportTitle} />
+  )
 }
 
 type NoteEditorSurfaceProps = {
@@ -98,9 +100,11 @@ type NoteEditorSurfaceProps = {
   active: boolean
   /** 宿主提供的 ViewAdapter；只有笔记 adapter 才能接管编辑器与 revision。 */
   adapter: TabRendererProps['adapter']
+  /** 标题就绪后报告给标签条（`TabStrip` 显示标题而不是 kind 名）。 */
+  reportTitle?: TabRendererProps['reportTitle']
 }
 
-function NoteEditorSurface({ content, active, adapter }: NoteEditorSurfaceProps) {
+function NoteEditorSurface({ content, active, adapter, reportTitle }: NoteEditorSurfaceProps) {
   const noteAdapter: NoteViewAdapter | null = isNoteViewAdapter(adapter) ? adapter : null
   const textareaRef = useRef<HTMLTextAreaElement | null>(null)
   const editorRef = useRef<EditorAdapter | null>(null)
@@ -110,6 +114,12 @@ function NoteEditorSurface({ content, active, adapter }: NoteEditorSurfaceProps)
 
   const requestKey = `${content.id}|${reloadToken}`
   const view = useMemo(() => viewOf(snapshot, requestKey), [snapshot, requestKey])
+
+  // 标题是标签条唯一该显示的名字：加载成功就登记；加载失败不假装有标题
+  // （标签条保留「标题尚未加载的笔记」这个真实状态）。
+  useEffect(() => {
+    if (view.status === 'ready') reportTitle?.(view.note.title)
+  }, [reportTitle, view])
 
   // 共享草稿：同一笔记在另一个 pane 输入时这里也会更新（A06）。
   const draft = useSyncExternalStore(
@@ -232,7 +242,7 @@ function NoteEditorSurface({ content, active, adapter }: NoteEditorSurfaceProps)
       data-active={active ? 'true' : 'false'}
       data-adapter={noteAdapter ? 'note' : 'missing'}
       aria-busy={view.status === 'loading' || save.status === 'saving'}
-      className="flex h-full min-h-0 flex-col bg-white"
+      className="flex h-full min-h-0 flex-col bg-[var(--panel-bg)]"
     >
       <header className="flex flex-wrap items-start justify-between gap-3 border-b border-[var(--border)] px-4 py-3">
         <div className="min-w-0">
@@ -251,7 +261,7 @@ function NoteEditorSurface({ content, active, adapter }: NoteEditorSurfaceProps)
             data-testid="note-save"
             onClick={() => void saveDraft()}
             disabled={!ready || !dirty || save.status === 'saving' || save.status === 'conflict'}
-            className="rounded-xl bg-[var(--primary)] px-3 py-1.5 text-xs font-semibold text-white disabled:cursor-not-allowed disabled:opacity-40"
+            className="rounded-xl bg-[var(--primary)] px-3 py-1.5 text-xs font-semibold text-[var(--on-primary)] disabled:cursor-not-allowed disabled:opacity-40"
           >
             {save.status === 'saving' ? '保存中…' : '保存'}
           </button>
@@ -332,7 +342,7 @@ function StatusLine({ load, save, dirty, onRetry, onDiscard }: StatusLineProps) 
       <div
         role="alert"
         data-testid="note-conflict"
-        className="flex flex-wrap items-center gap-3 border-b border-amber-300 bg-amber-50 px-4 py-2 text-xs text-amber-900"
+        className="flex flex-wrap items-center gap-3 border-b border-[var(--warning-border)] bg-[var(--warning-bg)] px-4 py-2 text-xs text-[var(--warning-text)]"
       >
         <span>
           这份笔记已在别处更新
@@ -343,7 +353,7 @@ function StatusLine({ load, save, dirty, onRetry, onDiscard }: StatusLineProps) 
           type="button"
           data-testid="note-discard"
           onClick={onDiscard}
-          className="rounded-lg border border-amber-400 px-2 py-1 font-semibold"
+          className="rounded-lg border border-[var(--warning-border)] px-2 py-1 font-semibold"
         >
           放弃本地草稿
         </button>

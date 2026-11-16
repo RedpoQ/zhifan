@@ -16,14 +16,15 @@ import {
   setAgentRatio,
   setSidebarCollapsed,
   setSidebarRatio,
-  toggleSidebar,
   useChromeLayout,
 } from '@/lib/chrome/layout-preferences'
+import { useRouteScrollReset } from '@/lib/chrome/scroll-reset'
 import {
   SHELL_AGENT_LEAF,
   SHELL_CENTER_LEAF,
   SHELL_MIN_WIDTHS,
   SHELL_SIDEBAR_LEAF,
+  clampShellRatiosToWidth,
   clampToRange,
   mainRatioBounds,
   resolveShellWidth,
@@ -33,6 +34,7 @@ import {
   sidebarMinRatio,
 } from '@/lib/chrome/shell-layout'
 import { isWorkspacePath } from '@/lib/routes'
+import { useWindowTitle } from '@/lib/window-title'
 
 /**
  * 统一应用壳：四入口导航 + 紧凑顶栏 + 中央工作区 + 右侧 Agent。
@@ -47,13 +49,19 @@ import { isWorkspacePath } from '@/lib/routes'
  *
  * 三栏进 split tree（2026-11-09 外壳切片）：外壳根节点是
  * `split(sidebar | split(center | agent))`（见 `lib/chrome/shell-layout.ts`），
- * 三个栏位都是 leaf，位置由**比例**决定（flex-grow，`flex-basis: 0`），宽度只受
- * 最小可读宽度约束（侧栏 48 / 中央 360 / Agent 240），没有 260/480 这类硬上限。
- * 折叠就是比例 → 0：节点不销毁，展开回到上次比例。窗口变宽变窄时三栏按比例跟随。
+ * 三个栏位都是 leaf，位置由**比例**决定（flex-grow，`flex-basis: 0`），宽度受
+ * px 区间约束（侧栏 48–864 / 中央 ≥360 / Agent 240–960）。窗口变宽变窄时三栏按
+ * 比例跟随，越界时由 `clampShellRatiosToWidth` 写回（`useEffect` 里，不在渲染中）。
+ * 折叠就是比例 → 0：节点不销毁，展开回到上次比例。
  *
  * 唯一的布局例外：兼容工作台 `/study` 自带一行全宽顶栏（含进度与提交操作），
  * 那里没有位置放顶栏恢复图标，所以 Agent 开关留在右侧窄栏；它仍是同一个面板、
  * 同一份偏好，只是入口位置不同。
+ *
+ * 滚动所有权（`.logs/AUDIT_UX_20261112.md` F4）只有一个：中央列
+ * `main#main-content`。外壳高度固定（`h-dvh` + `overflow-hidden`），文档不滚动，
+ * 左右两侧栏也不随内容滚；页面自己不写 `100dvh` 高度、不开整页 `overflow`。
+ * 路由切换只复位中央列的 `scrollTop`（`lib/chrome/scroll-reset.ts`），不碰 `window`。
  */
 export function AppShell() {
   const location = useLocation()
@@ -63,7 +71,13 @@ export function AppShell() {
   const agentToggleRef = useRef<HTMLButtonElement>(null)
   const agentWasOpen = useRef(layout.agentOpen)
   const shellRef = useRef<HTMLDivElement>(null)
+  const mainRef = useRef<HTMLElement>(null)
   const shellWidth = useShellWidth(shellRef)
+
+  // 路由切换复位中央列（唯一滚动所有者）的位置；文档级滚动不存在，所以不碰 window。
+  useRouteScrollReset(mainRef, pathname)
+  // 桌面壳的原生标题跟随页面；浏览器里是静默 no-op（见 lib/window-title.ts）。
+  useWindowTitle(pathname)
 
   function onNavigationClose(restoreFocus: () => void) {
     pendingNavigationFocus.current = restoreFocus
@@ -87,6 +101,21 @@ export function AppShell() {
   // Full-width pages own their spacing; /study must not cancel Shell padding with negative margins.
   const isFullWidthPage = isStudy || showsWorkspace || pathname.startsWith('/analysis') || pathname.startsWith('/weakness')
   const collapsed = layout.sidebarCollapsed
+
+  // 窗口变窄不会自动改写比例，中央就会被压到最小宽度以下才横向溢出（审计 I5 / H3-H4）。
+  // 每次外壳宽度变化都过一遍纯函数；**只有越界才写回**，所以宽窗口下的默认比例
+  // 不会产生 localStorage 写入（避免每帧写盘）。折叠不改写用户比例，夹取按展开后
+  // 的第二层宽度计算，展开时不会再溢出。
+  useEffect(() => {
+    const clamped = clampShellRatiosToWidth(
+      { sidebar: layout.sidebarRatio, main: layout.agentRatio },
+      shellWidth,
+      { sidebarCollapsed: collapsed, agentOpen: layout.agentOpen },
+    )
+    if (!clamped.changed) return
+    if (clamped.ratios.sidebar !== layout.sidebarRatio) setSidebarRatio(clamped.ratios.sidebar)
+    if (layout.agentOpen && clamped.ratios.main !== layout.agentRatio) setAgentRatio(clamped.ratios.main)
+  }, [collapsed, layout.agentOpen, layout.agentRatio, layout.sidebarRatio, shellWidth])
 
   const shares = shellLeafShares(
     { sidebar: layout.sidebarRatio, main: layout.agentRatio },
@@ -121,11 +150,26 @@ export function AppShell() {
     setSidebarRatio(clamped)
   }
 
-  function onSidebarRelease() {
-    if (getChromeLayout().sidebarRatio > sidebarMin + 0.005) return
-    // 折叠 = 比例 → 0；展开时回到上次的比例。
+  /**
+   * 折叠/展开的**唯一入口**：指针拖到最小松手、键盘 `End`、侧栏上的收起/展开
+   * 按钮都走这里。折叠不改写用户比例（展开时回到上次的值），所以“拖到最小再
+   * 松手”和“按 End”看到的不是两套状态机。
+   */
+  function toggleSidebarCollapsed() {
+    const current = getChromeLayout()
+    if (current.sidebarCollapsed) {
+      setSidebarCollapsed(false)
+      return
+    }
+    if (current.sidebarRatio > sidebarMin + 0.005) lastSidebarRatio.current = current.sidebarRatio
+    // 折叠 = 比例 → 0；存下的比例回到上次真的展开时的值。
     setSidebarCollapsed(true)
     setSidebarRatio(lastSidebarRatio.current)
+  }
+
+  function onSidebarRelease() {
+    if (getChromeLayout().sidebarRatio > sidebarMin + 0.005) return
+    toggleSidebarCollapsed()
   }
 
   /** 中央比例变大 = Agent 变窄；比例来自拖动，界线由三栏最小宽度决定。 */
@@ -136,10 +180,19 @@ export function AppShell() {
     setAgentRatio(clamped)
   }
 
-  function onAgentRelease() {
-    if (getChromeLayout().agentRatio < agentCollapseRatio - 0.005) return
+  /**
+   * Agent 面板的折叠入口：拖到最小松手与键盘 `End` 共用。面板关闭时分隔线不
+   * 存在，所以这里只有「折叠」一个方向；展开由 `AgentToggle` 负责。
+   */
+  function collapseAgent() {
+    if (!getChromeLayout().agentOpen) return
     setAgentOpen(false)
     setAgentRatio(lastAgentRatio.current)
+  }
+
+  function onAgentRelease() {
+    if (getChromeLayout().agentRatio < agentCollapseRatio - 0.005) return
+    collapseAgent()
   }
 
   const shellStyle = {
@@ -148,13 +201,12 @@ export function AppShell() {
     '--shell-sidebar-width': collapsed
       ? `${SHELL_MIN_WIDTHS.sidebar}px`
       : `max(${SHELL_MIN_WIDTHS.sidebar}px, calc(${layout.sidebarRatio} * 100%))`,
-    '--shell-topbar-height': '2.25rem',
   } as CSSProperties
 
   return (
     <div
       ref={shellRef}
-      className="app-shell flex min-h-screen bg-[var(--app-bg)] text-[var(--on-surface)] antialiased"
+      className="app-shell flex h-dvh overflow-hidden bg-[var(--app-bg)] text-[var(--on-surface)] antialiased"
       data-sidebar={collapsed ? 'collapsed' : 'expanded'}
       data-agent={layout.agentOpen ? 'open' : 'closed'}
       data-study={isStudy}
@@ -162,7 +214,7 @@ export function AppShell() {
       style={shellStyle}
     >
       <a href="#main-content" className="shell-skip-link">跳到主要内容</a>
-      <Sidebar collapsed={collapsed} grow={sidebarShare} onToggle={toggleSidebar} />
+      <Sidebar collapsed={collapsed} grow={sidebarShare} onToggle={toggleSidebarCollapsed} />
       {/* 根分隔线常驻：折叠成图标栏后仍然可以把它拖回来（比例 0 → 恢复）。 */}
       <PaneResizer
         label="调整导航宽度"
@@ -173,7 +225,8 @@ export function AppShell() {
         onChange={onSidebarRatioChange}
         onRelease={onSidebarRelease}
         onReset={resetSidebarRatio}
-        className="sticky top-0 hidden h-dvh md:block"
+        onCollapseToggle={toggleSidebarCollapsed}
+        className="hidden md:block"
       />
       <div
         className="flex min-w-0 flex-col"
@@ -191,12 +244,18 @@ export function AppShell() {
             <span className="flex-1 text-sm font-semibold">兼容工作台</span>
           </div>
         )}
-        <main id="main-content" tabIndex={-1} className="flex min-h-0 min-w-0 flex-col">
+        <main
+          id="main-content"
+          ref={mainRef}
+          tabIndex={-1}
+          /* 唯一滚动所有者：`flex-1` 吃掉顶栏之外的高度，`overflow-y-auto` 只在这里滚。 */
+          className="flex min-h-0 min-w-0 flex-1 flex-col overflow-y-auto"
+        >
           {isFullWidthPage ? <Outlet /> : <div className="w-full px-4 pb-8 pt-4 lg:px-6 xl:px-8"><Outlet /></div>}
           {/* `hidden` 属性只负责语义；display 由类决定，避免 display:flex 覆盖 UA 的 [hidden] 规则。 */}
           <div
             hidden={!showsWorkspace}
-            className={showsWorkspace ? 'flex min-h-[calc(100dvh-var(--shell-topbar-height))] min-w-0 flex-1 flex-col' : 'hidden'}
+            className={showsWorkspace ? 'flex min-h-0 min-w-0 flex-1 flex-col' : 'hidden'}
             data-testid="workspace-shell"
           >
             <WorkspaceArea />
@@ -214,7 +273,8 @@ export function AppShell() {
           onChange={onAgentRatioChange}
           onRelease={onAgentRelease}
           onReset={resetAgentRatio}
-          className="sticky top-0 hidden h-dvh md:block"
+          onCollapseToggle={collapseAgent}
+          className="hidden md:block"
         />
       ) : null}
       <AgentDock grow={agentShare} rail={isStudy} toggleRef={agentToggleRef} />
@@ -231,12 +291,20 @@ function useShellWidth(ref: RefObject<HTMLDivElement | null>): number {
 
   useEffect(() => {
     const element = ref.current
-    if (!element || typeof ResizeObserver === 'undefined') return
-    const measured = () => setWidth(resolveShellWidth(element.clientWidth, window.innerWidth))
+    const measured = () => setWidth(resolveShellWidth(element?.clientWidth ?? null, window.innerWidth))
     measured()
-    const observer = new ResizeObserver(measured)
-    observer.observe(element)
-    return () => observer.disconnect()
+
+    // 外壳宽度会跟着窗口变，ResizeObserver 覆盖它；`resize` 监听保留给测不到
+    // clientWidth 的环境（jsdom / 首帧），两者都只喂同一个 measured()。
+    const observer =
+      element && typeof ResizeObserver !== 'undefined' ? new ResizeObserver(measured) : null
+    if (element && observer) observer.observe(element)
+    window.addEventListener('resize', measured)
+
+    return () => {
+      observer?.disconnect()
+      window.removeEventListener('resize', measured)
+    }
   }, [ref])
 
   return width

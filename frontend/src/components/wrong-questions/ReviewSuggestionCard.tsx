@@ -41,7 +41,7 @@ export function ReviewSuggestionCard({
       </div>
 
       <div className="mt-8 flex justify-center">
-        <Button type="button" className="gap-2 px-6 py-3 text-base">
+        <Button variant="primary" type="button" className="gap-2 px-6 py-3 text-base">
           下一题
           <ArrowRight className="h-4 w-4" />
         </Button>

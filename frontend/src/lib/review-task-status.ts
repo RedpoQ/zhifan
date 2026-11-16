@@ -14,12 +14,20 @@ export const REVIEW_TASK_LABELS: Record<ReviewTaskStatus, string> = {
   validated: '本轮验证通过',
 }
 
-/** Badge classes for a status badge (`rounded-full border px-…` shell). */
+/**
+ * Badge classes for a status badge (`rounded-full border px-…` shell).
+ *
+ * 只引用语义 token：四个状态仍然可区分——待开始=信息蓝、复习中=警告橙、
+ * 等待再次验证=成功绿底、本轮验证通过=成功 chip 底（原来的 emerald 与 teal 两档
+ * 分别对应 `--success-bg` 与 `--success-chip-bg`，色相与主次都不变）。
+ */
 export const REVIEW_TASK_STYLES: Record<ReviewTaskStatus, string> = {
-  pending: 'border-blue-200 bg-blue-50 text-blue-700',
-  in_progress: 'border-amber-200 bg-amber-50 text-amber-700',
-  awaiting_validation: 'border-emerald-200 bg-emerald-50 text-emerald-700',
-  validated: 'border-teal-200 bg-teal-50 text-teal-700',
+  pending: 'border-[var(--info-border)] bg-[var(--info-bg)] text-[var(--info-text)]',
+  in_progress: 'border-[var(--warning-border)] bg-[var(--warning-bg)] text-[var(--warning-text)]',
+  awaiting_validation:
+    'border-[var(--success-border)] bg-[var(--success-bg)] text-[var(--success-text)]',
+  validated:
+    'border-[var(--success-border)] bg-[var(--success-chip-bg)] text-[var(--success-text)]',
 }
 
 /** Copy of the queue card's primary button. */

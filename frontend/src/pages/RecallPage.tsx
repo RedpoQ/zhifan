@@ -80,7 +80,7 @@ function RecallSession({ documentId, unitId, questionId, reviewTaskId, ai }: { d
 
   const isAi = question ? question.generationPath === 'grounded_ai_learning_v1' : ai
   const remainingTasks = tasks.filter(task => !completedQuestions.includes(task.questionId))
-  return <main className="mx-auto max-w-5xl space-y-6 p-4 text-[var(--ink)] sm:p-6">
+  return <section className="mx-auto max-w-5xl space-y-6 p-4 text-[var(--ink)] sm:p-6">
     <nav className="flex flex-wrap gap-2" aria-label="任务导航">
       <Button asChild variant="ghost"><Link to={`/read/${documentId}/${unitId}`}>返回阅读</Link></Button>
       <Button asChild variant="ghost"><Link to={`/history/${documentId}`}>资料学习历史</Link></Button>
@@ -117,8 +117,8 @@ function RecallSession({ documentId, unitId, questionId, reviewTaskId, ai }: { d
                 <p id="recall-answer-help" className="text-sm leading-6 text-muted-foreground">保存成功后才显示冻结参考。曾阅读原文不代表已验证闭卷或独立作答。草稿仅保留在本页，切换任务或刷新不会恢复。</p>
                 <Separator />
                 <div className="flex flex-wrap gap-3">
-                  {submitted ? <Button type="submit" disabled={busy}>{busy ? '正在确认保存…' : '重试原提交'}</Button>
-                    : <><Button type="submit" disabled={busy || !answer.trim()}>提交回答</Button><Button type="button" variant="secondary" onClick={() => void submit('skip')} disabled={busy}>明确跳过</Button></>}
+                  {submitted ? <Button variant="primary" type="submit" disabled={busy}>{busy ? '正在确认保存…' : '重试原提交'}</Button>
+                    : <><Button variant="primary" type="submit" disabled={busy || !answer.trim()}>提交回答</Button><Button type="button" variant="secondary" onClick={() => void submit('skip')} disabled={busy}>明确跳过</Button></>}
                 </div>
                 {busy && <p role="status" className="text-sm text-muted-foreground">正在保存{submitted?.action === 'skip' ? '跳过记录' : '原始回答'}，参考尚未显示…</p>}
               </form>
@@ -132,9 +132,9 @@ function RecallSession({ documentId, unitId, questionId, reviewTaskId, ai }: { d
             <Card><CardHeader><h2 className="font-semibold">核对方式</h2></CardHeader><CardContent className="space-y-3 text-sm leading-6 text-muted-foreground"><p>先保存原始回答，再对照冻结参考自主核对。</p><p>系统不自动评价回答；自主核对是主观记录，不表示掌握。</p><p>明确跳过仅记录未作答，不表示错误。</p></CardContent></Card>
           </aside>
         </div>
-          : !questionId && <Card><CardHeader><h2 className="text-lg font-semibold">{isAi ? '获取来源绑定任务' : '从刚读过的内容开始'}</h2><CardDescription className="leading-6">{isAi ? '点击后优先复用该单元已保存的 AI 任务；没有历史任务时才请求模型。请求失败时，仍可切换到基础主动回忆。' : '先尝试复述，再查看保留的原文。无需 Key，也不进行关键词评分。'}</CardDescription></CardHeader><CardContent className="space-y-4"><Button onClick={() => void start()} disabled={busy}>{busy ? (isAi ? '正在获取 AI 任务…' : '正在建立任务…') : isAi ? '获取 AI 学习任务' : '开始主动回忆'}</Button>{busy && <p role="status" className="text-sm text-muted-foreground">{isAi ? '正在获取任务：检查历史任务，必要时请求模型并校验来源。' : '正在建立来源绑定任务…'}</p>}</CardContent></Card>}
+          : !questionId && <Card><CardHeader><h2 className="text-lg font-semibold">{isAi ? '获取来源绑定任务' : '从刚读过的内容开始'}</h2><CardDescription className="leading-6">{isAi ? '点击后优先复用该单元已保存的 AI 任务；没有历史任务时才请求模型。请求失败时，仍可切换到基础主动回忆。' : '先尝试复述，再查看保留的原文。无需 Key，也不进行关键词评分。'}</CardDescription></CardHeader><CardContent className="space-y-4"><Button variant="primary" onClick={() => void start()} disabled={busy}>{busy ? (isAi ? '正在获取 AI 任务…' : '正在建立任务…') : isAi ? '获取 AI 学习任务' : '开始主动回忆'}</Button>{busy && <p role="status" className="text-sm text-muted-foreground">{isAi ? '正在获取任务：检查历史任务，必要时请求模型并校验来源。' : '正在建立来源绑定任务…'}</p>}</CardContent></Card>}
     {record && remainingTasks.length > 0 && <Card><CardHeader><h2 className="font-semibold">其他已保存任务</h2><CardDescription>每个任务独立提交，切换后不会预先显示参考。</CardDescription></CardHeader><CardContent className="flex flex-wrap gap-3">{remainingTasks.map(task => <Button key={task.questionId} variant="secondary" onClick={() => selectTask(task)}>继续任务 {tasks.indexOf(task) + 1}</Button>)}</CardContent></Card>}
-  </main>
+  </section>
 }
 
 export function RecallPage() {

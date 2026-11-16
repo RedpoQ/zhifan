@@ -77,6 +77,33 @@ export function saveCurrentDocumentId(documentId: string) {
   notifyCurrentDocumentChanged()
 }
 
+/**
+ * 清除「当前资料」指针：会话回到「没有当前资料」。
+ *
+ * 这是原 {@link saveCurrentDocumentId} 的对称操作，指针的写入与删除都只在这个
+ * 模块里发生。传 `documentId` 时只在指针确实是它时才清：某个页面读到别的资料
+ * 的 `DOCUMENT_NOT_FOUND`，不应该顺手清掉另一份资料的会话。
+ *
+ * 不传参数 = “不管指针是谁，清掉”（显式重来）。目前只有
+ * `document-session.subscription.test.tsx` 使用它固定语义，生产调用点都传 id；
+ * 保留它是因为传 id 的版本表达不了“清任意指针”，删掉会让需要这个语义的调用方
+ * 自己去 `localStorage.removeItem`，把指针所有权拆出本模块（违反单一所有者）。
+ *
+ * 清除是无声的：不弹提示、不改路由。清除的触发点由读入口决定（概览拿资料列表
+ * 校验、`use-document` 在 `DOCUMENT_NOT_FOUND` 时调用），这里只管状态。
+ */
+export function clearCurrentDocument(documentId?: string) {
+  if (!canUseStorage()) return
+
+  if (documentId !== undefined) {
+    const current = getCurrentDocumentFromStorage()
+    if (!current || current.id !== documentId) return
+  }
+
+  window.localStorage.removeItem(STORAGE_KEY)
+  notifyCurrentDocumentChanged()
+}
+
 export function getCurrentDocumentFromStorage() {
   if (!canUseStorage()) return null
 

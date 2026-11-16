@@ -1,9 +1,11 @@
 import { act, fireEvent, render, screen } from '@testing-library/react'
-import { describe, expect, it } from 'vitest'
+import { useEffect } from 'react'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { WorkspaceHost } from './WorkspaceHost'
 import { createOpenUIViewEntry } from './openui'
 import { createViewRegistry, type TabRendererProps, type ViewRegistry } from './registry'
+import { reportTabTitle, resetTabTitles } from './tab-titles'
 import type { ContentRef } from '@/lib/workspace/content-ref'
 import { createWorkspaceStore, viewStateKey } from '@/lib/workspace/workspace-store'
 import {
@@ -16,6 +18,14 @@ import {
 const NOTE: ContentRef = { kind: 'note', id: 'note_1', revision: 1 }
 const DOC: ContentRef = { kind: 'document', id: 'doc_1' }
 
+beforeEach(() => {
+  resetTabTitles()
+})
+
+afterEach(() => {
+  vi.unstubAllGlobals()
+})
+
 type AdapterLog = {
   loads: ContentRef[]
   restores: unknown[]
@@ -24,6 +34,14 @@ type AdapterLog = {
 
 function NoteRenderer({ content }: TabRendererProps) {
   return <p data-testid="note-renderer">{content.kind === 'note' ? content.id : content.kind}</p>
+}
+
+/** 验证宿主把标题报告回调交给渲染器：渲染器报告后标签条要显示标题。 */
+function TitleReportingRenderer({ reportTitle }: TabRendererProps) {
+  useEffect(() => {
+    reportTitle?.('二分查找笔记')
+  }, [reportTitle])
+  return <p data-testid="title-reporting-renderer">正文</p>
 }
 
 function DocumentRenderer({ content }: TabRendererProps) {
@@ -240,6 +258,56 @@ describe('可测试交互', () => {
     expect(afterEnd.kind === 'split' && afterEnd.ratio).toBe(0.9)
   })
 
+  it('分隔条指针拖动改比例，按下即聚焦，双击与 Enter 回中线', () => {
+    // jsdom 没有 PointerEvent：用 MouseEvent 承载 clientX，并保留 pointerId。
+    class TestPointerEvent extends MouseEvent {
+      pointerId: number
+      constructor(type: string, init: PointerEventInit = {}) {
+        super(type, init)
+        this.pointerId = init.pointerId ?? 1
+      }
+    }
+    vi.stubGlobal('PointerEvent', TestPointerEvent)
+
+    const store = createWorkspaceStore()
+    store.split('pane_1', 'horizontal')
+
+    renderHost(store, createViewRegistry())
+    const handle = screen.getByRole('separator')
+    // jsdom 没有布局：给分屏容器一个测量宽度。拖动跨度 = 父容器宽（不是整窗宽）。
+    Object.defineProperty(handle.parentElement as HTMLElement, 'clientWidth', {
+      configurable: true,
+      value: 400,
+    })
+
+    fireEvent.pointerDown(handle, { clientX: 100, button: 0, pointerId: 1 })
+    // 与外壳分隔线同一条路径：按下即聚焦，接着就能按方向键/End。
+    expect(document.activeElement).toBe(handle)
+
+    fireEvent.pointerMove(handle, { clientX: 200, pointerId: 1 })
+    const afterDrag = store.getSnapshot().layout.root
+    expect(afterDrag.kind === 'split' && afterDrag.ratio).toBeCloseTo(0.75, 6)
+
+    // 拖动中越界仍被夹到 [0.1, 0.9]，松手不再改比例。
+    fireEvent.pointerMove(handle, { clientX: 5000, pointerId: 1 })
+    const clamped = store.getSnapshot().layout.root
+    expect(clamped.kind === 'split' && clamped.ratio).toBe(0.9)
+    fireEvent.pointerUp(handle, { clientX: 5000, pointerId: 1 })
+    fireEvent.pointerMove(handle, { clientX: 300, pointerId: 1 })
+    const afterRelease = store.getSnapshot().layout.root
+    expect(afterRelease.kind === 'split' && afterRelease.ratio).toBe(0.9)
+
+    fireEvent.doubleClick(handle)
+    const afterDoubleClick = store.getSnapshot().layout.root
+    expect(afterDoubleClick.kind === 'split' && afterDoubleClick.ratio).toBe(0.5)
+
+    // Enter / Space 也回中线：先把比例推离中线，再按 Enter。
+    fireEvent.keyDown(handle, { key: 'End' })
+    fireEvent.keyDown(handle, { key: 'Enter' })
+    const afterEnter = store.getSnapshot().layout.root
+    expect(afterEnter.kind === 'split' && afterEnter.ratio).toBe(0.5)
+  })
+
   it('拖动标签把引用移到另一个分区（不复制内容）', () => {
     const store = createWorkspaceStore()
     store.openTab(NOTE)
@@ -339,5 +407,53 @@ describe('openui 内容类型', () => {
     unmount()
 
     expect(adapterIndex.size()).toBe(0)
+  })
+})
+
+describe('标签条显示标题而不是 kind 名', () => {
+  it('标题未加载时显示占位，内部 id 只放在 title/data-* 上', () => {
+    const store = createWorkspaceStore()
+    store.openTab(NOTE)
+    renderHost(store, createRegistry(emptyLog()))
+
+    const tab = screen.getByTestId('workspace-tab-tab_1')
+    expect(tab).toHaveTextContent('标题尚未加载的笔记')
+    expect(tab.textContent).not.toContain('note_1')
+    expect(tab).toHaveAttribute('data-content-id', 'note_1')
+    expect(tab).toHaveAttribute('data-title-state', 'pending')
+    // id 允许出现在调试属性里，但不能进屏幕可读名字。
+    expect(tab.getAttribute('title')).toContain('note_1')
+    expect(screen.getByTestId('workspace-tab-close-tab_1').getAttribute('aria-label')).toBe(
+      '关闭 标题尚未加载的笔记',
+    )
+  })
+
+  it('标题已加载时直接显示标题（并同步到关闭按钮的可读名字）', () => {
+    const store = createWorkspaceStore()
+    store.openTab(NOTE)
+    reportTabTitle(NOTE, '二分查找笔记')
+    renderHost(store, createRegistry(emptyLog()))
+
+    const tab = screen.getByTestId('workspace-tab-tab_1')
+    expect(tab).toHaveTextContent('二分查找笔记')
+    expect(tab).toHaveAttribute('data-title-state', 'loaded')
+    expect(screen.getByTestId('workspace-tab-close-tab_1').getAttribute('aria-label')).toBe(
+      '关闭 二分查找笔记',
+    )
+  })
+
+  it('渲染器报告标题后标签条跟着更新，不需要重新挂载内容', () => {
+    const store = createWorkspaceStore()
+    store.openTab(NOTE)
+    const registry = createViewRegistry()
+    registry.register('note', {
+      rendererKey: 'test:title-reporting',
+      renderer: TitleReportingRenderer,
+    })
+
+    renderHost(store, registry)
+
+    expect(screen.getByTestId('title-reporting-renderer')).toBeInTheDocument()
+    expect(screen.getByTestId('workspace-tab-tab_1')).toHaveTextContent('二分查找笔记')
   })
 })

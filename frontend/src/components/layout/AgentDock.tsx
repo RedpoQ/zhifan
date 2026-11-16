@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type KeyboardEvent, type RefObject } from 'react'
+import { useEffect, useRef, useState, type KeyboardEvent, type ReactNode, type RefObject } from 'react'
 import { Send, Square, X } from 'lucide-react'
 import { Link, useLocation } from 'react-router-dom'
 
@@ -57,12 +57,57 @@ type Readiness =
   | { status: 'ready' }
 
 /**
+ * `no_runtime` 只有一句用户能读懂的说明，空状态与运行失败提示引用同一句
+ * （UX 审计 F8：之前面板与错误提示各写了一份“运行时未装配”）。
+ * 这句话里不出现 `runtime` / `API Key` / 装配：它们描述的是我们的实现，不是
+ * 用户能改变的事实。
+ */
+const RUNTIME_UNAVAILABLE_REASON =
+  '这个版本还没有接入 Agent 对话；本地笔记、资料与复习不受影响。'
+
+/**
+ * 未就绪/错误状态共用的容器：面板高度由外壳决定，内容超出时只在这里滚，
+ * 不会把标题行挤出可视区或顶到 `h-dvh` 之外（F8）。
+ * `stateLabel` 省略时，标题本身就是状态句（`no-runtime` 用一个状态 + 一句原因）。
+ */
+function AgentStateArea({
+  testId,
+  title,
+  stateLabel,
+  role,
+  children,
+}: {
+  testId: string
+  title: string
+  stateLabel?: string
+  role?: 'alert'
+  children?: ReactNode
+}) {
+  return (
+    <div
+      role={role}
+      data-testid={testId}
+      className="flex min-h-0 flex-1 flex-col gap-2 overflow-y-auto px-4 py-6 text-sm text-[var(--secondary)]"
+    >
+      <p
+        className="font-semibold text-[var(--ink)]"
+        data-testid={stateLabel ? undefined : 'agent-readiness-state'}
+      >
+        {title}
+      </p>
+      {stateLabel ? <p data-testid="agent-readiness-state">{stateLabel}</p> : null}
+      {children}
+    </div>
+  )
+}
+
+/**
  * 后端英文 message 不是用户文案。这里把可机读的 `reason` 翻成人能看懂、
  * 且能据此行动的一句；返回 null 表示该 reason 未在此处理，交给调用方兑底。
  */
 function describeModelNotConfigured(reason: string | null): string | null {
   if (reason === 'no_runtime') {
-    return 'Agent 运行时未装配：这个版本还无法真正发起运行，配置 Key 不会改变这一点。'
+    return `这次请求没有开始：${RUNTIME_UNAVAILABLE_REASON}`
   }
   if (reason === 'no_profile') {
     return '还没有可用的模型路由（provider profile），服务端无法为这次运行选定模型。'
@@ -134,7 +179,7 @@ function AgentPanel({ draft, onDraftChange }: DraftProps) {
 
   if (readiness.status === 'loading') {
     return (
-      <p role="status" className="px-4 py-6 text-sm text-[var(--secondary)]">
+      <p role="status" className="min-h-0 flex-1 overflow-y-auto px-4 py-6 text-sm text-[var(--secondary)]">
         正在读取模型配置…
       </p>
     )
@@ -142,47 +187,39 @@ function AgentPanel({ draft, onDraftChange }: DraftProps) {
 
   if (readiness.status === 'error') {
     return (
-      <div role="alert" className="space-y-2 px-4 py-6 text-sm text-[var(--secondary)]">
-        <p className="font-semibold text-[var(--ink)]">无法读取模型配置</p>
+      <AgentStateArea testId="agent-config-error" title="无法读取模型配置" role="alert">
         <p>{readiness.message}</p>
         <p>本地笔记、资料与复习不依赖模型，仍可正常使用。</p>
         <Button asChild variant="secondary"><Link to="/settings">打开设置</Link></Button>
-      </div>
+      </AgentStateArea>
     )
   }
 
   if (readiness.status === 'no-runtime') {
     return (
-      <div className="space-y-2 px-4 py-6 text-sm text-[var(--secondary)]" data-testid="agent-runtime-unavailable">
-        <p className="font-semibold text-[var(--ink)]">Agent 运行时未装配</p>
-        <p data-testid="agent-readiness-state">运行时未装配</p>
-        <p>这个版本还没有装配可用的 Agent 运行时（runtime）。即使已经保存 API Key，发送也不会成功，所以这里不提供输入框。</p>
-        <p>本地笔记、资料、复习与旧复习队列不依赖 Agent 运行时，可以照常使用。</p>
-      </div>
+      <AgentStateArea testId="agent-runtime-unavailable" title="Agent 暂不可用">
+        <p>{RUNTIME_UNAVAILABLE_REASON}</p>
+      </AgentStateArea>
     )
   }
 
   if (readiness.status === 'no-profile') {
     return (
-      <div className="space-y-2 px-4 py-6 text-sm text-[var(--secondary)]" data-testid="agent-profile-missing">
-        <p className="font-semibold text-[var(--ink)]">尚未配置模型路由</p>
-        <p data-testid="agent-readiness-state">模型路由未配置</p>
+      <AgentStateArea testId="agent-profile-missing" title="尚未配置模型路由" stateLabel="模型路由未配置">
         <p>Agent 运行时已就绪，但还没有可用的 provider profile，服务端无法为运行选定模型。</p>
         <p>本地笔记、资料、复习与旧复习队列不依赖模型，可以照常使用。</p>
         <Button asChild variant="secondary"><Link to="/settings">去设置查看模型配置</Link></Button>
-      </div>
+      </AgentStateArea>
     )
   }
 
   if (readiness.status === 'no-credential') {
     return (
-      <div className="space-y-2 px-4 py-6 text-sm text-[var(--secondary)]" data-testid="agent-unconfigured">
-        <p className="font-semibold text-[var(--ink)]">尚未配置模型</p>
-        <p data-testid="agent-readiness-state">凭证未配置</p>
+      <AgentStateArea testId="agent-unconfigured" title="尚未配置模型" stateLabel="凭证未配置">
         <p>Agent 需要先配置可用的模型提供商与 API Key；在此之前不会发起任何模型请求。</p>
         <p>本地笔记、资料、复习与旧复习队列不依赖模型，可以照常使用。</p>
         <Button asChild variant="secondary"><Link to="/settings">去设置配置模型</Link></Button>
-      </div>
+      </AgentStateArea>
     )
   }
 
@@ -322,7 +359,7 @@ function AgentComposer({ draft, onDraftChange }: DraftProps) {
           className="w-full resize-none rounded-xl border border-[var(--border)] bg-[var(--panel-bg)] px-3 py-2 text-sm text-[var(--ink)]"
         />
         <div className="flex items-center gap-2">
-          <Button type="submit" disabled={sending || runActive || !draft.trim()}>
+          <Button variant="primary" type="submit" disabled={sending || runActive || !draft.trim()}>
             <Send aria-hidden="true" className="h-4 w-4" />{sending ? '发送中…' : '发送'}
           </Button>
           <Button type="button" variant="ghost" onClick={stop} disabled={!snapshot || isTerminal(snapshot)}>
@@ -397,7 +434,7 @@ export function AgentDock({ rail = false, toggleRef, grow = 1 }: AgentDockProps)
         onKeyDown={onKeyDown}
         style={{ flexGrow: grow, flexBasis: 0, minWidth: `${SHELL_MIN_WIDTHS.agent}px` }}
         className={cn(
-          'flex-col border-l border-[var(--border)] bg-[var(--panel-bg)] shadow-panel',
+          'flex-col overflow-hidden border-l border-[var(--border)] bg-[var(--panel-bg)] shadow-panel',
           'max-md:fixed max-md:inset-y-0 max-md:right-0 max-md:z-40 md:sticky md:top-0 md:h-dvh',
           agentOpen ? 'flex' : 'hidden',
         )}

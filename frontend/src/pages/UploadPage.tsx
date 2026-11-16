@@ -39,7 +39,7 @@ function locationCount(item: DocumentListItem) {
 function MaterialActions({ documentId }: { documentId: string }) {
   return (
     <div className="flex flex-wrap gap-2">
-      <Button asChild>
+      <Button variant="primary" asChild>
         <Link to={`/analysis/${documentId}`} onClick={() => saveCurrentDocumentId(documentId)}>
           <BookOpen className="h-4 w-4" aria-hidden="true" />打开学习单元
         </Link>
@@ -138,7 +138,8 @@ export function UploadPage() {
         <p className="text-sm leading-6 text-muted-foreground">从一份资料开始。选择学习单元后，可阅读完整正文，也可直接主动回忆；AI 学习任务为可选入口。</p>
       </header>
       <div className="grid items-start gap-6 lg:grid-cols-[minmax(0,1fr)_280px]">
-        <main className="min-w-0 space-y-6">
+        {/* 壳只留一个 `main` landmark（UX 审计 F6）：这里是页面内的一块内容。 */}
+        <section className="min-w-0 space-y-6">
           <UploadCard
             onUploadStart={({ fileName }) => { setPollMessage(''); setUploadState({ phase: 'uploading', fileName }) }}
             onUploadSuccess={handleUploadSuccess}
@@ -195,7 +196,7 @@ export function UploadPage() {
               ))}
             </div>
           </section>
-        </main>
+        </section>
         <aside className="space-y-4">
           <Card>
             <CardHeader><h2 className="font-semibold">导入之后</h2><CardDescription>资料解析不等于学会，也不会自动生成 AI 任务。</CardDescription></CardHeader>

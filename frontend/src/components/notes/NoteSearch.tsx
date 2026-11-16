@@ -104,7 +104,7 @@ export function NoteSearch({ onOpen, pageSize = DEFAULT_PAGE_SIZE, search = sear
         <button
           type="submit"
           data-testid="note-search-submit"
-          className="inline-flex min-h-8 items-center rounded-lg bg-[var(--primary)] px-3 text-xs font-semibold text-white"
+          className="inline-flex min-h-8 items-center rounded-lg bg-[var(--primary)] px-3 text-xs font-semibold text-[var(--on-primary)]"
         >
           搜索
         </button>

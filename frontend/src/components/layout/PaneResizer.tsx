@@ -1,7 +1,8 @@
-import { useEffect, useRef, useState, type KeyboardEvent, type PointerEvent as ReactPointerEvent } from 'react'
-
+import { SeparatorHandle } from '@/components/ui/separator-handle'
+import { hitTargetGutter, hitTargetWidth } from '@/lib/chrome/hit-target'
 import { RESIZE_STEP } from '@/lib/chrome/layout-preferences'
-import { clampToRange, ratioDelta, type DragGeometry } from '@/lib/chrome/shell-layout'
+import { dragStartRatio } from '@/lib/chrome/separator-geometry'
+import { SHELL_RESIZER_WIDTH, type DragGeometry } from '@/lib/chrome/shell-layout'
 import { cn } from '@/lib/utils'
 
 type PaneResizerProps = {
@@ -14,8 +15,13 @@ type PaneResizerProps = {
   /** 拖动时允许的比例上界（由最小宽度算出）。 */
   max: number
   /**
-   * 这块分隔线的右侧是「右栏」：指针方向不变（比例始终是左侧份额），只把方向键
-   * 的语义翻过来——ArrowLeft 让右栏变宽，ArrowRight 让它变窄。
+   * @deprecated 无行为作用。
+   *
+   * 曾经以为它要把方向键语义翻过来（「右侧是右栏，所以 ArrowLeft 让右栏变宽」），
+   * 但方向键本来就是「左/上 = 比例变小」，而比例始终是左侧份额——翻与不翻算出来
+   * 是同一个数，这段分支从来没有改变过行为。现在方向键语义由
+   * `components/ui/SeparatorHandle` 统一决定，这里保留 prop 只为不改 `AppShell`
+   * 的调用点（删除它属于下一个切片）。
    */
   invert?: boolean
   /**
@@ -29,111 +35,81 @@ type PaneResizerProps = {
   onRelease?: () => void
   /** 双击 / Home 恢复默认比例。 */
   onReset: () => void
+  /**
+   * 键盘 `End`：折叠/展开切换。传进来的是**调用方那一个**折叠函数本身，而不是
+   * 在这里再判一次比例——「拖到最小松手」也调同一个函数，所以两条路径的手势
+   * 语义永远一致（折叠不改写用户比例，展开回到上次的值）。
+   */
+  onCollapseToggle?: () => void
   className?: string
 }
 
 /**
- * 左右栏之间的真实分隔线：指针拖动改比例、双击恢复默认、方向键微调。
+ * 左右栏之间的真实分隔线：指针拖动改比例、双击恢复默认、方向键微调、End 折叠。
  *
- * 拖拽用 pointerdown/move/up + 比例增量（`ratioDelta`），不做 px 累加：比例来自
- * 起点的比例加上「指针位移 ÷ 这条比例覆盖的跨度」，所以分隔线始终跟着指针，窗口换
- * 尺寸后同样的手势也仍然落在同一比例上。折叠不在拖动过程中发生（那会卸载分隔线），
- * 而是松手时由调用方决定：拖到最小宽度松手 = 折叠，拖回来再松手 = 展开。
+ * 交互本身已经收进 `components/ui/SeparatorHandle`（与内容分屏的 `SplitHandle`
+ * 共用一份），这里只提供**外壳这一侧的刻度与语义**：
  *
- * 只负责交互与可访问语义，比例存哪里由调用方决定（外壳用
- * `lib/chrome/layout-preferences.ts`，内容状态不受影响）。
+ * - 比例：`lib/chrome/layout-preferences.ts` 拥有，本组件不存任何状态；
+ * - 拖动跨度：`shellHandleGeometries` 算出的 `geometry`，起点比例用「第一栏实际
+ *   宽度 ÷ 跨度」（折叠时就是 48px 图标栏），所以拖回来立刻有反馈；
+ * - 步长 `RESIZE_STEP`、区间 `[min, max]`（px 区间换算）、`Home` = 恢复默认、
+ *   `End` = 折叠/展开（与「拖到最小松手」同一个回调）——都是 prop 传下去的，
+ *   不写进原语里，因为内容分屏的这套语义不同。
+ *
+ * 命中区比视觉宽：视觉是 7px 细线（`SHELL_RESIZER_WIDTH`），指针目标外扩到
+ * `POINTER_TARGET_MIN`（透明绝对定位块，不参与布局）。外扩出来的 2.5px 会落到相邻
+ * 栏位的盒子里（右侧分隔线的右半边就压在 `AgentDock` 上），而相邻面板是定位元素，
+ * 所以命中层带 `HIT_TARGET_Z_INDEX` 显式压住它——否则声明的宽度会被面板块盖掉一截
+ * （UX 审查 D2）。规则与层级见 `lib/chrome/hit-target.ts`。
  */
 export function PaneResizer({
   label,
   ratio,
   min = 0,
   max,
-  invert = false,
   geometry,
   onChange,
   onRelease,
   onReset,
+  onCollapseToggle,
   className,
 }: PaneResizerProps) {
-  const drag = useRef<{ startX: number; startRatio: number } | null>(null)
-  // 拖动期间才有 window 监听：`dragging` 只是开关，起点放在 ref 里，避免每次
-  // pointermove 都触发一次“因为整份 props 变了”的重订阅。
-  const [dragging, setDragging] = useState(false)
-
-  // 手势 → 比例：指针事件挂在 window 上而不是元素自己身上，拖动中组件可能被重渲染
-  // 或换位，用 window 监听就不依赖 pointer capture 是否还落在这个节点上。
-  useEffect(() => {
-    if (!dragging) return
-    function handleMove(event: globalThis.PointerEvent) {
-      const start = drag.current
-      if (!start) return
-      const next = start.startRatio + ratioDelta(event.clientX - start.startX, geometry.extent)
-      onChange(clampToRange(next, min, max))
-    }
-    function handleUp() {
-      if (!drag.current) return
-      drag.current = null
-      setDragging(false)
-      // 由调用方决定「拖到最小 = 折叠」；它可能因此卸载本组件，所以放在最后。
-      onRelease?.()
-    }
-    window.addEventListener('pointermove', handleMove)
-    window.addEventListener('pointerup', handleUp)
-    window.addEventListener('pointercancel', handleUp)
-    return () => {
-      window.removeEventListener('pointermove', handleMove)
-      window.removeEventListener('pointerup', handleUp)
-      window.removeEventListener('pointercancel', handleUp)
-    }
-  }, [dragging, geometry.extent, max, min, onChange, onRelease])
-
-  function onPointerDown(event: ReactPointerEvent<HTMLDivElement>) {
-    if (event.button !== 0) return
-    event.preventDefault()
-    // 起点用实际渲染宽度：折叠时它就是图标栏（48px），拖回来立刻有反馈；最小宽度
-    // 夹住某一栏时也从真实宽度起算，不会出现“先白拖一段才开始动”。
-    const startRatio = geometry.extent > 0 && geometry.first > 0 ? geometry.first / geometry.extent : ratio
-    drag.current = { startX: event.clientX, startRatio }
-    setDragging(true)
-  }
-
-  function onKeyDown(event: KeyboardEvent<HTMLDivElement>) {
-    const grow = invert ? 'ArrowLeft' : 'ArrowRight'
-    const shrink = invert ? 'ArrowRight' : 'ArrowLeft'
-    const step = invert ? -RESIZE_STEP : RESIZE_STEP
-    if (event.key === grow) {
-      event.preventDefault()
-      onChange(clampToRange(ratio + step, min, max))
-    } else if (event.key === shrink) {
-      event.preventDefault()
-      onChange(clampToRange(ratio - step, min, max))
-    } else if (event.key === 'Home') {
-      event.preventDefault()
-      onReset()
-    }
-  }
-
-  const percent = Math.round(ratio * 100)
-  const minPercent = Math.round(min * 100)
-  const maxPercent = Math.round(max * 100)
+  const hitWidth = hitTargetWidth(SHELL_RESIZER_WIDTH)
+  const hitGutter = hitTargetGutter(SHELL_RESIZER_WIDTH)
+  const description = onCollapseToggle
+    ? `方向键微调，Home 恢复默认比例，End 折叠或展开。指针目标 ${hitWidth}px（视觉 ${SHELL_RESIZER_WIDTH}px，左右各外扩 ${hitGutter}px）。`
+    : `方向键微调，Home 恢复默认比例。`
 
   return (
-    <div
-      role="separator"
-      aria-orientation="vertical"
-      aria-label={label}
-      aria-valuenow={percent}
-      aria-valuemin={minPercent}
-      aria-valuemax={maxPercent}
-      aria-valuetext={`${percent}%`}
-      tabIndex={0}
-      data-testid="pane-resizer"
-      title={`拖动${label}；双击恢复默认；方向键微调`}
-      onPointerDown={onPointerDown}
+    <SeparatorHandle
+      label={label}
+      orientation="vertical"
+      ratio={ratio}
+      min={min}
+      max={max}
+      step={RESIZE_STEP}
+      resolveDragGeometry={() => ({
+        extent: geometry.extent,
+        startRatio: dragStartRatio(geometry, ratio),
+      })}
+      onChange={onChange}
+      onRelease={onRelease}
       onDoubleClick={onReset}
-      onKeyDown={onKeyDown}
+      onHome={onReset}
+      onEnd={onCollapseToggle}
+      visualWidth={SHELL_RESIZER_WIDTH}
+      description={description}
+      announcePercent
+      title={
+        onCollapseToggle
+          ? `拖动${label}；双击或 Home 恢复默认；方向键微调；End 折叠/展开`
+          : `拖动${label}；双击或 Home 恢复默认；方向键微调`
+      }
+      testId="pane-resizer"
+      hitTestId="pane-resizer-hit"
       className={cn(
-        'shell-resizer relative w-[7px] shrink-0 cursor-col-resize touch-none select-none',
+        'shell-resizer w-[7px]',
         'before:absolute before:inset-y-0 before:left-1/2 before:w-px before:-translate-x-1/2 before:bg-[var(--border)]',
         'hover:bg-[var(--state-hover)] hover:before:bg-[var(--primary)] focus-visible:bg-[var(--state-hover)] focus-visible:before:bg-[var(--primary)]',
         className,

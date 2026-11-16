@@ -5,6 +5,7 @@ import { ReviewWorkspace } from '@/components/review/ReviewWorkspace'
 import { Button } from '@/components/ui/button'
 import { PageHeader } from '@/components/ui/page-header'
 import { SURFACE_BLOCK, SURFACE_SECTION } from '@/components/ui/surface'
+import { CARD_TITLE } from '@/components/ui/typography'
 import {
   activateReviewSession,
   closeReviewSession,
@@ -239,12 +240,28 @@ export function ReviewPage() {
     setTransition({ status: 'saving' })
     try {
       const next = await closeReviewSession(session.id, session.revision, state)
+      // 队列剩余在写入前用当前列表算：结束的这条还在里面，减掉它才是写入后的队列。
+      const remaining =
+        sessions.status === 'ready'
+          ? sessions.data.filter(
+              (item) =>
+                item.id !== session.id &&
+                (item.state === 'prepared' || item.state === 'active'),
+            ).length
+          : null
       applySession(next)
       setTransition({ status: 'idle' })
+      const moved = '这次会话已移到下方「已结束的复习」。'
+      const remainingText =
+        remaining === null
+          ? ''
+          : remaining > 0
+            ? `队列里还有 ${remaining} 个待处理。`
+            : '队列里已经没有待处理的会话。'
       setCloseNotice(
         state === 'completed'
-          ? REVIEW_COMPLETION_NOTICE
-          : '这次复习已放弃；放弃只表示活动结束，不代表已经掌握。',
+          ? `${REVIEW_COMPLETION_NOTICE}${moved}${remainingText}`
+          : `这次复习已放弃；放弃只表示活动结束，不代表已经掌握。${moved}${remainingText}`,
       )
     } catch (reason) {
       setTransition({ status: 'error', message: reviewWriteFailure(reason) })
@@ -292,7 +309,11 @@ export function ReviewPage() {
             ? '正在读取复习会话…'
             : sessions.status === 'error'
               ? '复习会话读取失败，会话数量未知。'
-              : `进行中 ${editable.filter((session) => session.state === 'active').length} 个 · 待开始 ${editable.filter((session) => session.state === 'prepared').length} 个（本次读取上限 ${READ_LIMIT} 条）。`}
+              : `进行中 ${editable.filter((session) => session.state === 'active').length} 个 · 待开始 ${editable.filter((session) => session.state === 'prepared').length} 个 · 已结束 ${
+                  sessions.data.filter(
+                    (session) => session.state === 'completed' || session.state === 'abandoned',
+                  ).length
+                } 个（本次读取上限 ${READ_LIMIT} 条）。`}
         </p>
       </PageHeader>
 
@@ -351,7 +372,7 @@ export function ReviewPage() {
           className={`${SURFACE_SECTION} space-y-3 px-5 py-5 text-sm text-[var(--secondary)]`}
           data-testid="review-empty"
         >
-          <h2 className="text-base font-semibold text-[var(--ink)]">今天没有到期复习</h2>
+          <h2 className={CARD_TITLE}>今天没有到期复习</h2>
           <p>
             没有待处理的复习会话。一次复习在学习单元的页面创建：打开资料的学习单元，
             点「为这个单元开始复习」，就会建立会话并写入第一道回忆题。
@@ -383,7 +404,7 @@ export function ReviewPage() {
           ) : null}
 
           <div className="flex flex-wrap gap-2 pt-1">
-            <Button asChild><Link to={WORKSPACE_PATH}>去学习单元创建复习</Link></Button>
+            <Button variant="primary" asChild><Link to={WORKSPACE_PATH}>去学习单元创建复习</Link></Button>
             <Button asChild variant="ghost"><Link to="/weakness">打开旧复习队列</Link></Button>
             <Button asChild variant="ghost"><Link to="/notes">打开笔记</Link></Button>
           </div>
@@ -394,10 +415,19 @@ export function ReviewPage() {
         <section
           className={`${SURFACE_SECTION} space-y-2 px-5 py-4`}
           aria-label="待处理的复习会话"
+          aria-describedby="review-queue-guidance"
         >
-          <h2 className="text-sm font-semibold text-[var(--ink)]">
-            复习会话（{editable.length}）
-          </h2>
+          <h2 className={CARD_TITLE}>复习会话（{editable.length}）</h2>
+          {/* 队列与操作入口分开两处：这条指引说明「选中之后去哪儿按」，不复制操作本身。 */}
+          <p
+            id="review-queue-guidance"
+            data-testid="review-queue-guidance"
+            className="text-xs text-[var(--secondary)]"
+          >
+            待处理队列只含未开始（待开始）与进行中的会话。选中一次会话后，在下方
+            「当前会话操作」里开始或结束它；作答区在同一屏更下方。这里只显示真实会话，
+            没有示例题，也没有成绩。
+          </p>
           <ul className="flex flex-wrap gap-2" data-testid="review-session-list">
             {editable.map((session) => {
               const schedule = scheduleFor(session.id)
@@ -407,7 +437,7 @@ export function ReviewPage() {
                     type="button"
                     aria-pressed={session.id === selectedSessionId}
                     onClick={() => setSelectedId(session.id)}
-                    className={`rounded-xl border px-3 py-2 text-left text-xs transition-colors ${
+                    className={`rounded-control border px-3 py-2 text-left text-xs transition-colors ${
                       session.id === selectedSessionId
                         ? 'border-[var(--primary)] bg-[var(--state-hover)] text-[var(--ink)]'
                         : 'border-[var(--border)] text-[var(--secondary)] hover:bg-[var(--state-hover)]'
@@ -430,7 +460,7 @@ export function ReviewPage() {
         <p
           role="status"
           data-testid="review-close-notice"
-          className="rounded-xl border border-[var(--border)] bg-white px-4 py-3 text-sm text-[var(--ink)]"
+          className="rounded-card border border-[var(--border)] bg-[var(--panel-bg)] px-4 py-3 text-sm text-[var(--ink)]"
         >
           {closeNotice}
         </p>
@@ -440,8 +470,12 @@ export function ReviewPage() {
         <section
           className={`${SURFACE_SECTION} flex flex-wrap items-start justify-between gap-3 px-5 py-4`}
           data-testid="review-session-controls"
+          aria-labelledby="review-session-controls-heading"
         >
           <div className="min-w-0 space-y-1">
+            <h2 id="review-session-controls-heading" className={CARD_TITLE}>
+              当前会话操作
+            </h2>
             <p className="text-sm font-semibold text-[var(--ink)]">
               {scopeLabel(detail.data)} · {REVIEW_SESSION_STATE_LABELS[detail.data.state]}
             </p>
@@ -456,6 +490,7 @@ export function ReviewPage() {
           <div className="flex flex-wrap gap-2">
             {detail.data.state === 'prepared' ? (
               <Button
+                variant="primary"
                 onClick={() => void startSession(detail.data)}
                 disabled={transition.status === 'saving'}
               >
@@ -465,6 +500,7 @@ export function ReviewPage() {
             {detail.data.state === 'active' ? (
               <>
                 <Button
+                  variant="primary"
                   onClick={() => void finishSession(detail.data, 'completed')}
                   disabled={transition.status === 'saving'}
                 >
@@ -519,7 +555,7 @@ export function ReviewPage() {
           className={`${SURFACE_BLOCK} space-y-3 px-5 py-4 text-sm text-[var(--secondary)]`}
           data-testid="review-history"
         >
-          <h2 className="text-base font-semibold text-[var(--ink)]">
+          <h2 className={CARD_TITLE}>
             已结束的复习（{finishedSessions.length}）
           </h2>
           <p>
@@ -533,7 +569,7 @@ export function ReviewPage() {
                   type="button"
                   aria-pressed={session.id === historySelectedId}
                   onClick={() => setHistorySelectedId(session.id)}
-                  className={`rounded-xl border px-3 py-2 text-left text-xs transition-colors ${
+                  className={`rounded-control border px-3 py-2 text-left text-xs transition-colors ${
                     session.id === historySelectedId
                       ? 'border-[var(--primary)] bg-[var(--state-hover)] text-[var(--ink)]'
                       : 'border-[var(--border)] text-[var(--secondary)] hover:bg-[var(--state-hover)]'
@@ -613,7 +649,7 @@ export function ReviewPage() {
       ) : null}
 
       <section className={`${SURFACE_BLOCK} px-5 py-4 text-sm text-[var(--secondary)]`}>
-        <h2 className="text-base font-semibold text-[var(--ink)]">旧复习队列（兼容）</h2>
+        <h2 className={CARD_TITLE}>旧复习队列（兼容）</h2>
         <p className="mt-2">
           旧队列仍由既有服务拥有状态（ReviewTask / Recall），本页不读取也不修改它，只保留入口。
         </p>

@@ -256,7 +256,7 @@ function KeyPointChips({
         </Badge>
       ))}
       {hiddenCount > 0 && (
-        <span className="text-xs text-slate-400">
+        <span className="text-xs text-[var(--outline)]">
           +{hiddenCount}
         </span>
       )}
@@ -459,7 +459,7 @@ export function AnalysisPage() {
       <EmptyState
         title="缺少资料上下文"
         description="请先从资料中心上传资料，或从最近资料进入学习地图。"
-        action={<Button asChild><Link to="/upload">返回资料中心</Link></Button>}
+        action={<Button variant="primary" asChild><Link to="/upload">返回资料中心</Link></Button>}
       />
     )
   }
@@ -541,7 +541,8 @@ export function AnalysisPage() {
         </Alert>
       )}
       {document.status === 'ready' && <div className="grid items-start gap-6 xl:grid-cols-[minmax(0,1fr)_340px]">
-        <main aria-labelledby="units-heading" className="min-w-0">
+        {/* 壳只留一个 `main` landmark（UX 审计 F6）：这里只是页面内的一块内容。 */}
+        <section aria-labelledby="units-heading" className="min-w-0">
           <div className="w-full min-w-0">
             <div className="mb-4 flex flex-col gap-2 sm:flex-row sm:items-end sm:justify-between">
               <div>
@@ -593,7 +594,7 @@ export function AnalysisPage() {
               </div>
             )}
           </div>
-        </main>
+        </section>
 
         {!loading && !error && !isReprocessing && selectedDisplayUnit && (
           <DetailPanel
@@ -679,11 +680,11 @@ function PathUnitRow({
         </p>
         <div className="mt-3 flex min-w-0 flex-wrap items-center gap-x-3 gap-y-2 text-xs text-muted-foreground">
           <span className="inline-flex min-w-0 max-w-full items-center gap-1">
-            <FileText className="h-3.5 w-3.5 shrink-0 text-slate-300" />
+            <FileText className="h-3.5 w-3.5 shrink-0 text-[var(--outline-variant)]" />
             <span className="truncate">{item.sourceText}</span>
           </span>
           <span className="inline-flex shrink-0 items-center gap-1">
-            <Layers className="h-3.5 w-3.5 text-slate-300" />
+            <Layers className="h-3.5 w-3.5 text-[var(--outline-variant)]" />
             {effectiveKeyPoints(item.unit).length} 个要点
           </span>
           <KeyPointChips
@@ -692,7 +693,7 @@ function PathUnitRow({
             compact
           />
           {item.activeWeaknessCount > 0 && (
-            <span className="inline-flex shrink-0 items-center gap-1 text-amber-700">
+            <span className="inline-flex shrink-0 items-center gap-1 text-[var(--warning-text)]">
               <AlertTriangle className="h-3.5 w-3.5" />
               {item.activeWeaknessCount} 个待复习点
             </span>
@@ -716,7 +717,7 @@ function UnitActions({ unit, onOpen }: { unit: LearningUnitResponse; onOpen: () 
       className="flex flex-wrap items-center gap-3 text-sm"
       onClick={(event) => event.stopPropagation()}
     >
-      <Button asChild>
+      <Button variant="primary" asChild>
         <Link to={`/read/${unit.documentId}/${unit.id}`}>阅读完整正文</Link>
       </Button>
       <Button asChild variant="secondary">
@@ -858,7 +859,7 @@ function DetailPanel({  item,
             当前选中单元
           </div>
           <div className="mt-3 flex items-start gap-3">
-            <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-[var(--primary)] text-sm font-semibold text-white">
+            <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-[var(--primary)] text-sm font-semibold text-[var(--on-primary)]">
               {String(index + 1).padStart(2, '0')}
             </span>
             <div className="min-w-0 flex-1">
@@ -867,7 +868,7 @@ function DetailPanel({  item,
               </h3>
               <div className="mt-2 flex flex-wrap items-center gap-2">
                 {item.activeWeaknessCount > 0 && (
-                  <span className="rounded-md border border-amber-200 bg-amber-50 px-2 py-0.5 text-xs font-semibold text-amber-700">
+                  <span className="rounded-md border border-[var(--warning-border)] bg-[var(--warning-bg)] px-2 py-0.5 text-xs font-semibold text-[var(--warning-text)]">
                     有待复习点
                   </span>
                 )}
@@ -908,7 +909,7 @@ function DetailPanel({  item,
             </details>
           </section>
 
-          <section className="rounded-lg border border-[var(--border-soft)] bg-white p-3">
+          <section className="rounded-lg border border-[var(--border-soft)] bg-[var(--panel-bg)] p-3">
             <details>
               <summary className="cursor-pointer text-sm font-semibold text-[var(--on-surface)]">
                 易错点与原文片段

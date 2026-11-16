@@ -502,3 +502,26 @@ describe('DesktopSettingsCard credential intent', () => {
     expect(screen.getByRole('button', { name: '测试连接' })).toBeEnabled()
   })
 })
+
+// ---------------------------------------------------------------------------
+// A2：内容列窄时（Agent 面板打开、1200×800，内容列 ≈730px）状态徽标被压瘪折行。
+// 徽标是「一眼可读的状态」，不能被左侧长文案挤成两行再裁掉；让左列可收缩、
+// 徽标不参与收缩也不换行。
+// ---------------------------------------------------------------------------
+describe('DesktopSettingsCard status badge layout', () => {
+  it('keeps the status badge on one line and out of the flex shrink', async () => {
+    mockPersistedConfig(savedConfig, 'configured')
+    render(<DesktopSettingsCard />)
+
+    const badge = (await screen.findByText('已配置')).closest('span')
+    expect(badge).not.toBeNull()
+    // 不收缩（shrink-0）+ 不折行（whitespace-nowrap）：窄列下缩的是文案，不是状态。
+    expect(badge).toHaveClass('shrink-0')
+    expect(badge).toHaveClass('whitespace-nowrap')
+
+    // 与徽标同行的左列必须允许收缩（min-w-0），否则 flex 只会去压徽标。
+    const row = badge!.parentElement
+    expect(row).not.toBeNull()
+    expect(row!.firstElementChild).toHaveClass('min-w-0')
+  })
+})

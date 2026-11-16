@@ -340,10 +340,39 @@ describe('AgentDock 三态就绪', () => {
 
     const state = await screen.findByTestId('agent-runtime-unavailable')
     expect(state).toBeInTheDocument()
-    expect(screen.getByTestId('agent-readiness-state')).toHaveTextContent('运行时未装配')
+    expect(screen.getByTestId('agent-readiness-state')).toHaveTextContent('Agent 暂不可用')
     expect(screen.queryByLabelText('给 Agent 的消息')).not.toBeInTheDocument()
     expect(screen.queryByRole('button', { name: '发送' })).not.toBeInTheDocument()
     expect(createRun).not.toHaveBeenCalled()
+  })
+
+  // F8：未装配时不给四行技术文案、不给做不到的按钮、内容区自己滚。
+  it('只说一句状态和一句原因，不出现实现词，也不摆出做不到的动作', async () => {
+    configureKeyOnly()
+    renderDock()
+    fireEvent.click(screen.getByRole('button', { name: '打开 Agent' }))
+
+    const panel = await screen.findByTestId('agent-runtime-unavailable')
+    // 一句状态 + 一句原因就是两个段落；第二份同义文案（“运行时未装配”）已删除。
+    expect(panel.querySelectorAll('p')).toHaveLength(2)
+    expect(panel.textContent).toContain('Agent 暂不可用')
+    expect(panel.textContent).not.toMatch(/runtime/i)
+    expect(panel.textContent).not.toMatch(/API Key/)
+    expect(panel.textContent).not.toMatch(/运行时|装配/)
+    // no-runtime 没有可完成的配置流程：不放“去设置”这类假动作。
+    expect(within(panel).queryAllByRole('button')).toHaveLength(0)
+    expect(within(panel).queryAllByRole('link')).toHaveLength(0)
+    expect(screen.queryByLabelText('给 Agent 的消息')).not.toBeInTheDocument()
+  })
+
+  it('把未就绪内容放进自己的滚动区，窗口矮时不溢出面板', async () => {
+    configureKeyOnly()
+    renderDock()
+    fireEvent.click(screen.getByRole('button', { name: '打开 Agent' }))
+
+    const panel = await screen.findByTestId('agent-runtime-unavailable')
+    expect(panel).toHaveClass('overflow-y-auto')
+    expect(panel).toHaveClass('min-h-0')
   })
 
   it('凭证未配置与运行时未装配是两种文案，不能混用', async () => {
@@ -387,9 +416,11 @@ describe('AgentDock 三态就绪', () => {
     typeAndSend('解释一下二分查找')
 
     const alert = await screen.findByRole('alert')
-    expect(alert).toHaveTextContent('运行时未装配')
+    expect(alert).toHaveTextContent('这次请求没有开始')
     expect(alert.textContent).not.toContain('DSH integration')
     expect(alert.textContent).not.toContain('not authorized yet')
+    // 与空状态同一份用户文案：不再出现 runtime / 装配 这类实现词。
+    expect(alert.textContent).not.toMatch(/runtime|装配/)
   })
 
   it('消费 reason=no_profile，而不是把服务端英文原样显示', async () => {

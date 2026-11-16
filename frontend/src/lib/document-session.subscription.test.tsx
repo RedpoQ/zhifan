@@ -4,6 +4,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 import type { CurrentDocumentResponse } from './api-types'
 import {
+  clearCurrentDocument,
   getCurrentDocumentFromStorage,
   saveCurrentDocument,
   saveCurrentDocumentId,
@@ -85,6 +86,49 @@ describe('saveCurrentDocumentId keeps the session record honest', () => {
       chunkCount: 0,
       status: 'processing',
     })
+  })
+})
+
+describe('clearCurrentDocument only clears what it was pointed at', () => {
+  it('clears a matching pointer and notifies subscribers', () => {
+    saveCurrentDocument(documentA)
+    const listener = vi.fn()
+    const unsubscribe = subscribeCurrentDocument(listener)
+
+    clearCurrentDocument('doc-A')
+
+    expect(getCurrentDocumentFromStorage()).toBeNull()
+    expect(listener).toHaveBeenCalledTimes(1)
+    unsubscribe()
+  })
+
+  it('does not clear another document pointer when the id does not match', () => {
+    saveCurrentDocument(documentA)
+    const listener = vi.fn()
+    const unsubscribe = subscribeCurrentDocument(listener)
+
+    // 读到另一份资料的 DOCUMENT_NOT_FOUND 不能顺手清掉当前的会话。
+    clearCurrentDocument('doc-B')
+
+    expect(getCurrentDocumentFromStorage()?.id).toBe('doc-A')
+    expect(listener).not.toHaveBeenCalled()
+    unsubscribe()
+  })
+
+  it('the no-argument form is the explicit "start over": it drops any pointer', () => {
+    saveCurrentDocument(documentA)
+
+    clearCurrentDocument()
+
+    expect(getCurrentDocumentFromStorage()).toBeNull()
+    // 固定住的第二个语义：无参分支不做身份判断，也不会因为“本来就没指针”
+    // 而静默跳过（仍通知一次；store 快照未变，React 侧不会重渲染）。
+    const listener = vi.fn()
+    const unsubscribe = subscribeCurrentDocument(listener)
+    clearCurrentDocument()
+    expect(listener).toHaveBeenCalledTimes(1)
+    expect(getCurrentDocumentFromStorage()).toBeNull()
+    unsubscribe()
   })
 })
 

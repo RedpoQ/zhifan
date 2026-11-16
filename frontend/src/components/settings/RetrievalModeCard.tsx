@@ -9,7 +9,7 @@ export function RetrievalModeCard({ mode }: RetrievalModeCardProps) {
   return (
     <section className={`${SURFACE_SECTION} p-6`}>
       <div className="flex items-center gap-3">
-        <div className="flex h-11 w-11 items-center justify-center rounded-2xl bg-[var(--surface-soft)] text-[var(--primary)]">
+        <div className="flex h-11 w-11 items-center justify-center rounded-card bg-[var(--surface-soft)] text-[var(--primary)]">
           <Search className="h-5 w-5" />
         </div>
         <div>
