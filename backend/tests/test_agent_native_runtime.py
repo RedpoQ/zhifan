@@ -491,3 +491,48 @@ def test_native_runtime_uses_slider_title_only_when_label_is_missing(
     props = document[0]["props"]
     assert props["label"] == "旧标题"
     assert "title" not in props
+
+
+def test_session_header_is_sent_only_to_gateways_that_route_per_session() -> None:
+    """OpenCode Go answers 400 without ``x-opencode-session``.
+
+    The failure only appears at the first real turn (``PROVIDER_UNAVAILABLE`` /
+    ``HTTP 400 ... missing x-opencode-session``), so the header rule is pinned
+    here rather than discovered again from a user report.
+    """
+
+    from app.services.agent.native_runtime import request_headers
+
+    opencode = request_headers(
+        base_url="https://opencode.ai/inference/go/openai/v1",
+        secret=SECRET,
+        conversation_id="conversation-abc",
+    )
+    assert opencode["x-opencode-session"] == "conversation-abc"
+
+    # The same conversation keeps the same value across turns; a different
+    # conversation must not share it, or prompt caching would cross threads.
+    other = request_headers(
+        base_url="https://opencode.ai/inference/go/openai/v1",
+        secret=SECRET,
+        conversation_id="conversation-def",
+    )
+    assert other["x-opencode-session"] != opencode["x-opencode-session"]
+
+    # Unknown x-opencode-* headers must not leak to unrelated gateways.
+    plain = request_headers(
+        base_url=BASE_URL,
+        secret=SECRET,
+        conversation_id="conversation-abc",
+    )
+    assert "x-opencode-session" not in plain
+
+
+def test_request_identifies_the_client_and_omits_empty_authorization() -> None:
+    from app.services.agent.native_runtime import request_headers
+
+    headers = request_headers(base_url=BASE_URL, secret=None, conversation_id=None)
+    assert headers["User-Agent"].startswith("zhifan-desktop/")
+    assert "python-httpx" not in headers["User-Agent"].lower()
+    assert "Authorization" not in headers
+    assert "x-opencode-session" not in headers

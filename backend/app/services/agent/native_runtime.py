@@ -38,6 +38,55 @@ from app.services.agent.tools import (
 
 logger = logging.getLogger(__name__)
 
+#: Gateway hosts that route/cache per session and require an explicit session id.
+#: OpenCode Go answers ``400 ... missing x-opencode-session`` without it, and the
+#: error only shows up as a provider failure at the first real turn.
+_SESSION_HEADER_HOSTS = ("opencode.ai",)
+
+
+def product_user_agent() -> str:
+    """Identify this client, never a bare SDK/library name.
+
+    OpenCode Go's terms ask clients to identify themselves so traffic can be
+    told apart from generic SDK abuse; a default ``python-httpx/x.y`` string is
+    exactly what they ask clients not to send.
+    """
+
+    try:
+        from app.version import get_version
+
+        version = get_version()["version"]
+    except Exception:  # noqa: BLE001 - a missing manifest must not block a run
+        version = "unknown"
+    return f"zhifan-desktop/{version}"
+
+
+def request_headers(
+    *,
+    base_url: str,
+    secret: str | None,
+    conversation_id: str | None,
+) -> dict[str, str]:
+    """Headers for one chat-completions call.
+
+    The session header is scoped to hosts that document it: sending an unknown
+    ``x-opencode-*`` header to an unrelated gateway is noise a strict proxy can
+    reject, so it is not added globally.
+    """
+
+    headers: dict[str, str] = {
+        "Content-Type": "application/json",
+        "User-Agent": product_user_agent(),
+    }
+    if secret:
+        headers["Authorization"] = f"Bearer {secret}"
+    host = httpx.URL(base_url).host or ""
+    if conversation_id and any(
+        host == allowed or host.endswith(f".{allowed}") for allowed in _SESSION_HEADER_HOSTS
+    ):
+        headers["x-opencode-session"] = conversation_id
+    return headers
+
 MAX_TOOL_ROUNDS = 4
 _ARTIFACT_ENVELOPE_KEYS = frozenset({"id", "component", "props"})
 
@@ -341,9 +390,11 @@ class NativeOpenAIRuntime:
         redactions: tuple[str, ...],
     ) -> None:
         url = f"{request.config.base_url.rstrip('/')}/chat/completions"
-        headers: dict[str, str] = {"Content-Type": "application/json"}
-        if secret:
-            headers["Authorization"] = f"Bearer {secret}"
+        headers = request_headers(
+            base_url=request.config.base_url,
+            secret=secret,
+            conversation_id=request.conversation_id,
+        )
 
         messages: list[dict[str, object]] = [
             {"role": "system", "content": build_system_prompt(request)},

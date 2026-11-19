@@ -367,6 +367,7 @@ class RunService:
             conversation=tuple(conversation),
             tool_names=tuple(sorted(policy.allowed_tools)) if policy is not None else (),
             context=dict(record.context),
+            conversation_id=record.conversation_id,
         )
         try:
             handle = adapter.start(request, callbacks)

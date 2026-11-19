@@ -235,6 +235,10 @@ class RuntimeStartRequest:
     conversation: tuple[Mapping[str, object], ...] = ()
     tool_names: tuple[str, ...] = ()
     context: Mapping[str, object] = field(default_factory=dict)
+    #: Stable per-conversation id. Gateways that route or cache per session
+    #: (OpenCode Go requires ``x-opencode-session``) need the same value for
+    #: every turn of one conversation, so it can never be the per-run id.
+    conversation_id: str | None = None
 
 
 class RuntimeCallbacks(Protocol):

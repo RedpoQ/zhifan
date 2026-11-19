@@ -34,6 +34,9 @@ export function ThreadExplainPane({
 }: ThreadExplainPaneProps) {
   const iframeRef = useRef<HTMLIFrameElement | null>(null)
   const [showSource, setShowSource] = useState(false)
+  // 没有绑定学习单元时后端会拒（422「该线程没有绑定学习单元」）；
+  // 按钮先禁用并给出绑定入口，不让用户先撞一次错再回头找原因。
+  const canGenerate = sourceState.status !== 'none'
   const [explainer, setExplainer] = useState<UnitExplainerResponse | null>(null)
   const [loading, setLoading] = useState(true)
   const [generating, setGenerating] = useState(false)
@@ -192,18 +195,34 @@ export function ThreadExplainPane({
           <p className="text-sm leading-relaxed text-[var(--secondary)]">
             点击下方按钮，按当前章节生成结构化精讲（必要时自动附带可交互演示）。
           </p>
-          <div className="flex flex-wrap gap-2">
+          <div className="flex flex-wrap items-center gap-2">
             <Button
               type="button"
               variant="primary"
               className="h-9 min-h-0 shrink-0 whitespace-nowrap px-3.5 text-xs"
-              disabled={generating}
+              disabled={generating || !canGenerate}
               onClick={() => void handleGenerate()}
             >
               <Sparkles className="h-3.5 w-3.5" aria-hidden="true" />
               {generating ? '正在生成讲解…' : '生成本节讲解'}
             </Button>
+            {!canGenerate && (
+              <Button
+                type="button"
+                variant="secondary"
+                className="h-9 min-h-0 shrink-0 whitespace-nowrap px-3.5 text-xs"
+                onClick={() => setShowSource(true)}
+              >
+                去绑定资料
+              </Button>
+            )}
           </div>
+          {!canGenerate && (
+            <p className="text-xs leading-relaxed text-[var(--secondary)]" data-testid="explainer-needs-source">
+              生成讲解需要先绑定学习单元（资料里的章节）。这条线程目前没有绑定资料，
+              仍可直接与教练推演、对照草稿。
+            </p>
+          )}
         </div>
       ) : (
         <article className="space-y-4">
