@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type KeyboardEvent, type ReactNode, type RefObject } from 'react'
+import { useCallback, useEffect, useRef, useState, type KeyboardEvent, type ReactNode, type RefObject } from 'react'
 import { Send, Square, X } from 'lucide-react'
 import { Link, useLocation, useNavigate } from 'react-router-dom'
 
@@ -18,6 +18,7 @@ import {
   type AgentNoteDraft,
 } from '@/lib/agent/session-store'
 import { getLearningUnits } from '@/lib/api'
+import { ProviderSwitchHint } from '@/components/model/ProviderSwitchHint'
 import { listGoals } from '@/lib/clients/goals'
 import { currentShellRouteFamily } from '@/lib/chrome/shell-route'
 import { WORKSPACE_PATH, pageTitleForPath } from '@/lib/routes'
@@ -149,15 +150,17 @@ function isTerminal(snapshot: RunTrackerSnapshot | null): boolean {
 
 function AgentPanel() {
   const [readiness, setReadiness] = useState<Readiness>({ status: 'loading' })
+  const [capability, setCapability] = useState<AgentCapability | null>(null)
 
-  useEffect(() => {
+  const load = useCallback(() => {
     let cancelled = false
     // 两份事实一起读：`config` 说“有没有 Key”，能力端点说“能不能跑”。
     // 任何一份读不到都不假装就绪。
     Promise.all([getConfigStatus(), getAgentCapability()])
-      .then(([config, capability]) => {
+      .then(([config, next]) => {
         if (cancelled) return
-        setReadiness(readinessFrom(config, capability))
+        setCapability(next)
+        setReadiness(readinessFrom(config, next))
       })
       .catch((reason: unknown) => {
         if (cancelled) return
@@ -167,6 +170,8 @@ function AgentPanel() {
       cancelled = true
     }
   }, [])
+
+  useEffect(() => load(), [load])
 
   if (readiness.status === 'loading') {
     return (
@@ -221,6 +226,9 @@ function AgentPanel() {
     return (
       <AgentStateArea testId="agent-unconfigured" title={guidance.title} stateLabel={guidance.stateLabel} state="no-credential">
         <ModelGuidance reason="no_credential" heading={false} />
+        {/* 点名「是谁缺凭据」：用户刚给另一个服务商填完密钥时，泛指的文案会被
+            读成「刚填的那条没生效」。有可切换目标时就地给出那一步。 */}
+        <ProviderSwitchHint capability={capability} onSwitched={() => load()} />
       </AgentStateArea>
     )
   }

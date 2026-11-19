@@ -18,6 +18,7 @@ import {
   type VendorGroup,
   type VendorPreset,
 } from './vendor-presets'
+import { suggestProviderSwitch } from '@/lib/provider-selection'
 
 type ProvidersState =
   | { status: 'loading' }
@@ -315,6 +316,12 @@ export function AgentProviderSettings({ className, onChanged }: AgentProviderSet
   const activeInList = list.some((provider) => provider.providerId === activeProviderId)
   const resolvedActiveProviderId = activeInList ? activeProviderId : null
   const capSummary = capability.status === 'ready' ? capabilitySummary(capability.capability) : null
+  // 默认服务商缺凭据、但另一个已经能用时，把「切换」直接放在这里。
+  // 用户刚给新服务商填完密钥、却没有改默认，就是这条提示要拦的情况。
+  const switchSuggestion =
+    capability.status === 'ready'
+      ? suggestProviderSwitch(capability.capability, list)
+      : null
 
   return (
     <section
@@ -322,6 +329,25 @@ export function AgentProviderSettings({ className, onChanged }: AgentProviderSet
       data-testid="agent-provider-settings"
       className={className}
     >
+      {switchSuggestion ? (
+        <div
+          role="status"
+          data-testid="agent-switch-suggestion"
+          className="mb-3 flex flex-wrap items-center justify-between gap-2 rounded-card bg-[var(--warning-bg)] px-4 py-3 text-sm text-[var(--warning-text)]"
+        >
+          <span>
+            当前默认服务商是「{switchSuggestion.activeName}」，它没有可用密钥；
+            「{switchSuggestion.candidate.name}」已经配置好了。
+          </span>
+          <Button
+            type="button"
+            variant="secondary"
+            onClick={() => void handleSetActive(switchSuggestion.candidate.providerId)}
+          >
+            设为默认并启用
+          </Button>
+        </div>
+      ) : null}
       {/* 顶部诚实状态条 */}
       <div
         data-testid="agent-runtime-row"
