@@ -22,6 +22,7 @@
  * `expectedRevision` 是“上一次成功保存的 revision”，首次保存用 `0`。
  */
 
+import { AGENT_ERROR_CODES } from '@/lib/api-errors'
 import { getTransport, type TransportResponse } from '@/lib/transport'
 
 export type WorkspaceSnapshotResponse = {
@@ -69,22 +70,6 @@ export class WorkspaceApiError extends Error {
   }
 }
 
-const ERROR_CODES = new Set([
-  'RESOURCE_NOT_FOUND',
-  'SOURCE_UNAVAILABLE',
-  'REVISION_CONFLICT',
-  'STALE_CONTEXT',
-  'AUTHORIZATION_REQUIRED',
-  'MODEL_NOT_CONFIGURED',
-  'PROVIDER_UNAVAILABLE',
-  'MODEL_CAPABILITY_UNSUPPORTED',
-  'IDEMPOTENCY_CONFLICT',
-  'RUN_INTERRUPTED',
-  'RUN_CANCELLED',
-  'MIGRATION_REQUIRED',
-  'MIGRATION_FAILED',
-])
-
 type ErrorEnvelope = {
   detail?: string | { code?: unknown; message?: unknown; details?: { currentRevision?: unknown } }
   code?: unknown
@@ -107,13 +92,13 @@ function readError(response: TransportResponse): WorkspaceApiError {
       message = detail
     } else if (detail) {
       const rawCode = detail.code
-      code = typeof rawCode === 'string' && ERROR_CODES.has(rawCode) ? rawCode : null
+      code = typeof rawCode === 'string' && AGENT_ERROR_CODES.has(rawCode) ? rawCode : null
       if (typeof detail.message === 'string') message = detail.message
       const revision = detail.details?.currentRevision
       if (typeof revision === 'number' && Number.isInteger(revision)) currentRevision = revision
     } else {
       const rawCode = body?.code
-      code = typeof rawCode === 'string' && ERROR_CODES.has(rawCode) ? rawCode : null
+      code = typeof rawCode === 'string' && AGENT_ERROR_CODES.has(rawCode) ? rawCode : null
       if (typeof body?.message === 'string') message = body.message
     }
   } catch {

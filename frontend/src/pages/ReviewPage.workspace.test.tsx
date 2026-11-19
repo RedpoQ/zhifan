@@ -81,7 +81,7 @@ function makeResponse(overrides: Partial<ReviewResponse> = {}): ReviewResponse {
     promptId: 'p1',
     body: '回答',
     selfAssessment: null,
-    selfAssessmentSource: 'user_report',
+    selfAssessmentSource: null,
     sourceType: 'user_report',
     hintUsed: false,
     occurredAt: '2026-11-07T00:00:00Z',
@@ -314,7 +314,11 @@ describe('复习工作区：按题型作答', () => {
     const payload = recordReviewResponseMock.mock.calls[0][1]
     expect(payload.body).toBe('因为 def 是一条可执行语句。')
     expect(payload.selfAssessment).toBe('partial')
-    expect(screen.getByTestId('review-evidence-state')).toHaveTextContent('自评：部分记得（自报）')
+    expect(screen.getByTestId('review-evidence-state')).toHaveTextContent(
+      '我的自评（用户自报）：部分记得',
+    )
+    expect(screen.getByTestId('review-evidence-state')).toHaveTextContent('自评是用户自报，不是判定')
+    expect(screen.getByTestId('review-evidence-state')).not.toHaveTextContent('不是用户自报')
   })
 
   it('says code execution is unsupported instead of pretending the page can run code', async () => {
@@ -348,7 +352,10 @@ describe('复习工作区：提示、幂等与失败', () => {
 
     renderReview()
 
-    await user.click(await screen.findByRole('button', { name: '获取 Agent 提示' }))
+    const hintButton = await screen.findByRole('button', { name: '生成提示（本机）' })
+    // 提示由本机按会话事实生成：这个按钮的文案不得把来源说成 Agent / 模型 / AI。
+    expect(hintButton).not.toHaveAccessibleName(/Agent|模型|AI/)
+    await user.click(hintButton)
     await waitFor(() => expect(recordReviewHintMock).toHaveBeenCalledTimes(1))
     const first = recordReviewHintMock.mock.calls[0][1]
     expect(first.level).toBe(1)
@@ -358,7 +365,7 @@ describe('复习工作区：提示、幂等与失败', () => {
     expect(first.body).not.toContain('__defaults__')
     expect(await screen.findByTestId('review-hint-count')).toHaveTextContent('已用提示 1 次')
 
-    await user.click(screen.getByRole('button', { name: '获取 Agent 提示' }))
+    await user.click(screen.getByRole('button', { name: '生成提示（本机）' }))
     await waitFor(() => expect(recordReviewHintMock).toHaveBeenCalledTimes(2))
     expect(recordReviewHintMock.mock.calls[1][1].level).toBe(2)
     expect(await screen.findByTestId('review-hint-count')).toHaveTextContent('已用提示 2 次')
@@ -423,7 +430,7 @@ describe('复习工作区：提示、幂等与失败', () => {
 
     renderReview()
 
-    await user.click(await screen.findByRole('button', { name: '获取 Agent 提示' }))
+    await user.click(await screen.findByRole('button', { name: '生成提示（本机）' }))
 
     const alert = await screen.findByTestId('review-hint-notice')
     expect(alert).toHaveAttribute('role', 'alert')
@@ -452,7 +459,7 @@ describe('复习工作区：反馈与下次复习', () => {
     renderReview()
 
     const panel = await screen.findByTestId('review-feedback-panel')
-    expect(within(panel).getByText('还没有反馈记录。')).toBeInTheDocument()
+    expect(panel).toHaveTextContent('还没有反馈记录。')
 
     await user.selectOptions(within(panel).getByTestId('review-feedback-verdict'), 'partial')
     fireEvent.change(within(panel).getByLabelText('核对说明'), {
@@ -496,7 +503,7 @@ describe('复习工作区：反馈与下次复习', () => {
     expect(screen.queryByText(/已掌握|掌握率/)).not.toBeInTheDocument()
   })
 
-  it('writes the chosen interval and shows the backend-provided date as the recommendation', async () => {
+  it('writes the chosen interval and reports the scheduled date as the date the learner chose', async () => {
     const user = userEvent.setup()
     const session = makeSession([makePrompt('explain', '解释默认参数的生命周期')])
     getReviewSessionMock.mockResolvedValue(session)
@@ -504,9 +511,10 @@ describe('复习工作区：反馈与下次复习', () => {
 
     renderReview()
 
-    expect(await screen.findByTestId('review-evidence-next')).toHaveTextContent(
-      '算法推荐下次复习：尚未安排',
-    )
+    const first = await screen.findByTestId('review-evidence-next')
+    expect(first).toHaveTextContent('还没安排下次复习')
+    // 后端 `_suggestion()` 只回显调用方传入的 `due_at`，不推算日期；界面也不许暗示有算法排期。
+    expect(first).not.toHaveTextContent(/算法|推荐/)
     await user.click(screen.getByRole('button', { name: '3 天后' }))
 
     await waitFor(() => expect(scheduleReviewNextCheckMock).toHaveBeenCalledTimes(1))
@@ -514,7 +522,8 @@ describe('复习工作区：反馈与下次复习', () => {
     expect(payload?.dueAt).toBe('2026-11-10')
     expect(payload?.dedupeKey).toMatch(/^review-page-schedule:/)
     const next = await screen.findByTestId('review-evidence-next')
-    expect(next).toHaveTextContent('算法推荐下次复习：2026-11-10（3 天后）')
+    expect(next).toHaveTextContent('下次复习：2026-11-10（3 天后）')
+    expect(next).not.toHaveTextContent(/算法|推荐/)
     expect(screen.getByTestId('review-schedule-basis')).toHaveTextContent('已手动指定检查时间')
   })
 
@@ -543,9 +552,9 @@ describe('复习工作区：反馈与下次复习', () => {
 
     renderReview()
 
-    expect(await screen.findByTestId('review-evidence-next')).toHaveTextContent(
-      '算法推荐下次复习：2026-11-08（明天）',
-    )
+    const loaded = await screen.findByTestId('review-evidence-next')
+    expect(loaded).toHaveTextContent('下次复习：2026-11-08（明天）')
+    expect(loaded).not.toHaveTextContent(/算法|推荐/)
 
     scheduleReviewNextCheckMock.mockRejectedValue(new Error('排期写入失败'))
     await user.click(screen.getByRole('button', { name: '7 天后' }))
@@ -567,5 +576,68 @@ describe('复习工作区：反馈与下次复习', () => {
       '这个复习会话还没有题目',
     )
     expect(screen.queryByTestId('review-question')).not.toBeInTheDocument()
+  })
+})
+
+describe('复习参考：来源原文，取不到就明说', () => {
+  it('stays closed while recalling, then shows only the source it really has', async () => {
+    const user = userEvent.setup()
+    const session = makeSession([makePrompt('explain', '解释默认参数的生命周期')])
+    getReviewSessionMock.mockResolvedValue(session)
+    listReviewSessionsMock.mockResolvedValue([session])
+
+    renderReview()
+
+    await screen.findByTestId('review-answer-explain')
+    // 提交之前没有参考入口：先独立回忆。
+    expect(screen.queryByTestId('review-reference')).not.toBeInTheDocument()
+
+    fireEvent.change(screen.getByLabelText('用你自己的话说明'), {
+      target: { value: '因为 def 是一条可执行语句。' },
+    })
+    await user.click(screen.getByRole('button', { name: '确认概念理解并记入系统' }))
+
+    const reference = await screen.findByTestId('review-reference')
+    // 默认折叠：只出现入口，不出现内容。
+    expect(within(reference).queryByTestId('review-reference-body')).not.toBeInTheDocument()
+
+    await user.click(within(reference).getByRole('button', { name: '看参考' }))
+    const body = await within(reference).findByTestId('review-reference-body')
+    // 题目表没有原文/摘要字段（m0006 只有 body/origin/origin_ref），所以这里只能说实话。
+    expect(body).toHaveTextContent('当前没有可核对的原文：这条复习题没有关联原文片段')
+    expect(body).toHaveTextContent('第一章 内存模型')
+    expect(within(body).getByRole('link', { name: '回到原文' })).toHaveAttribute(
+      'href',
+      '/read/doc_1/unit_1',
+    )
+    expect(body).toHaveTextContent('这不是系统答案')
+    expect(screen.queryByText(/标准答案/)).not.toBeInTheDocument()
+    // 没有原文时不许用题干、摘要或模型生成内容顶替。
+    expect(within(body).queryByTestId('review-reference-quote')).not.toBeInTheDocument()
+    expect(body).not.toHaveTextContent('解释默认参数的生命周期')
+  })
+
+  it('says the scope has no readable source instead of inventing a passage', async () => {
+    const user = userEvent.setup()
+    const base = makeSession([makePrompt('explain', '闭包捕获的是变量还是值？')], {
+      responses: [makeResponse({ body: '捕获变量。', promptId: 'p1' })],
+    })
+    const session: ReviewSession = {
+      ...base,
+      scopeKind: 'concept',
+      scope: { conceptId: 'concept_closure', label: '闭包' },
+    }
+    getReviewSessionMock.mockResolvedValue(session)
+    listReviewSessionsMock.mockResolvedValue([session])
+
+    renderReview()
+
+    const reference = await screen.findByTestId('review-reference')
+    await user.click(within(reference).getByRole('button', { name: '看参考' }))
+    const body = await within(reference).findByTestId('review-reference-body')
+    expect(body).toHaveTextContent('当前没有可核对的原文')
+    expect(body).toHaveTextContent('这个范围没有可回看的阅读位置')
+    expect(within(body).queryByRole('link', { name: '回到原文' })).not.toBeInTheDocument()
+    expect(within(body).queryByTestId('review-reference-quote')).not.toBeInTheDocument()
   })
 })

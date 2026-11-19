@@ -13,9 +13,15 @@ import {
 } from './document-session'
 import { extractDocumentId, useCurrentDocumentId } from './use-current-document-id'
 
+// The resolved id is data, not interface copy: expose it as an attribute so these
+// assertions keep holding when the surrounding UI wording changes.
 function DocumentContextDisplay() {
   const documentId = useCurrentDocumentId()
-  return <div data-testid="current-document-id">{documentId ?? 'none'}</div>
+  return (
+    <div data-testid="current-document-id" data-document-id={documentId ?? 'none'}>
+      {documentId ?? 'none'}
+    </div>
+  )
 }
 
 function renderWithRoute(initialPath: string | { pathname: string; state?: unknown }) {
@@ -50,8 +56,8 @@ describe('Sprint 3A Document Context & Source/Route Relationships', () => {
     ])('resolves URL document ID %s over stale session storage', (path, expectedId) => {
       renderWithRoute(path)
       const el = screen.getByTestId('current-document-id')
-      expect(el).toHaveTextContent(expectedId)
-      expect(el).not.toHaveTextContent('stale-doc-A')
+      expect(el).toHaveAttribute('data-document-id', expectedId)
+      expect(el).not.toHaveAttribute('data-document-id', 'stale-doc-A')
     })
 
     it('resolves document ID from weakness detail router state over session storage', () => {
@@ -60,8 +66,8 @@ describe('Sprint 3A Document Context & Source/Route Relationships', () => {
         state: { documentId: 'synthetic-doc-B' },
       })
       const el = screen.getByTestId('current-document-id')
-      expect(el).toHaveTextContent('synthetic-doc-B')
-      expect(el).not.toHaveTextContent('stale-doc-A')
+      expect(el).toHaveAttribute('data-document-id', 'synthetic-doc-B')
+      expect(el).not.toHaveAttribute('data-document-id', 'stale-doc-A')
     })
 
     it('falls back to session storage when weakness detail state lacks documentId', () => {
@@ -70,7 +76,7 @@ describe('Sprint 3A Document Context & Source/Route Relationships', () => {
         state: { somethingElse: 'value' },
       })
       const el = screen.getByTestId('current-document-id')
-      expect(el).toHaveTextContent('stale-doc-A')
+      expect(el).toHaveAttribute('data-document-id', 'stale-doc-A')
     })
   })
 
@@ -107,19 +113,19 @@ describe('Sprint 3A Document Context & Source/Route Relationships', () => {
   describe('Session storage fallback semantics', () => {
     it('falls back to session storage when on non-document routes', () => {
       renderWithRoute('/')
-      expect(screen.getByTestId('current-document-id')).toHaveTextContent('stale-doc-A')
+      expect(screen.getByTestId('current-document-id')).toHaveAttribute('data-document-id', 'stale-doc-A')
     })
 
     it('returns null when on non-document routes and session storage is empty', () => {
       localStorage.clear()
       renderWithRoute('/')
-      expect(screen.getByTestId('current-document-id')).toHaveTextContent('none')
+      expect(screen.getByTestId('current-document-id')).toHaveAttribute('data-document-id', 'none')
     })
 
     it('returns null when storage contains corrupted JSON or invalid data', () => {
       localStorage.setItem('zhifan.current-document', '{ corrupted json ...')
       renderWithRoute('/')
-      expect(screen.getByTestId('current-document-id')).toHaveTextContent('none')
+      expect(screen.getByTestId('current-document-id')).toHaveAttribute('data-document-id', 'none')
     })
   })
 

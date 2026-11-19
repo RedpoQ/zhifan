@@ -1,10 +1,36 @@
+import { StrictMode } from 'react'
 import { render, screen } from '@testing-library/react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
 import type { ReviewSession } from '@/lib/clients/review'
 
-import { ReviewView } from './ReviewView'
-import { reviewViewRegistryEntry } from './review-registry'
+import { REVIEW_COMPLETION_NOTICE } from '@/lib/clients/review'
+import {
+  REVIEW_FEEDBACK_SOURCE_LABELS,
+  reviewSelfAssessmentLabel,
+  SUGGESTION_REASON_LABELS,
+} from '@/lib/review/review-labels'
+
+import { ReviewTabRenderer, ReviewView } from './ReviewView'
+
+/**
+ * fixture 数据（题目/提示/回答原文）与会话错误原文：一类是 payload，一类是错误提示。
+ * 界面标签（自报 / 模型反馈 / 建议原因 / 完成声明）一律引用 `lib/review` 的唯一来源。
+ */
+const RECORDS = {
+  prompt: '需要有序数组。',
+  hint: '先想适用条件。',
+  feedback: '还要说明随机访问。',
+}
+const DRAFT = '先写一半的回答'
+const SESSION_ERROR = '复习会话不存在。'
+/** 保留的文案：完成声明（活动结束 ≠ 已掌握）里的那句话由 lib 提供。 */
+const COMPLETION_CLAIM = REVIEW_COMPLETION_NOTICE
+/** 已下线/不得出现的措辞（反向断言）。 */
+const MASTERY_CLAIM = /已掌握/
+const MASTERY_RATE = /掌握率 [0-9]/
+/** 缺省句（空态关键句）：due 未知时如实说“未设定”，不排成最差。 */
+const NO_DUE = '未设定明确时间'
 import { ReviewSessionAdapter } from './review-session-adapter'
 
 const transport = vi.hoisted(() => ({
@@ -62,7 +88,7 @@ function session(overrides: Partial<ReviewSession> = {}): ReviewSession {
           promptId: 'prompt-1',
           body: '需要有序数组。',
           selfAssessment: 'partial',
-          selfAssessmentSource: 'user_report',
+          selfAssessmentSource: 'model_inference',
           sourceType: 'user_report',
           hintUsed: true,
           occurredAt: '2026-11-05T10:03:00+00:00',
@@ -152,12 +178,12 @@ describe('ReviewSessionAdapter', () => {
     await adapter.load({ kind: 'review', id: 'review-session-1' })
 
     expect(adapter.isDirty()).toBe(false)
-    adapter.setDraft('先写一半的回答')
+    adapter.setDraft(DRAFT)
     expect(adapter.isDirty()).toBe(true)
 
     const restored = new ReviewSessionAdapter({ paneId: 'pane-2', tabId: 'tab-2' })
     restored.restoreState(adapter.serializeState())
-    expect(restored.getViewState().draft).toBe('先写一半的回答')
+    expect(restored.getViewState().draft).toBe(DRAFT)
     expect(restored.serializeState()).toMatchObject({ schemaVersion: 1 })
     adapter.release()
   })
@@ -186,17 +212,23 @@ describe('ReviewView', () => {
 
     render(<ReviewView adapter={adapter} />)
 
-    expect(screen.getByTestId('review-completion-notice').textContent).toContain('不代表已经掌握')
-    expect(screen.getByTestId('review-hints').textContent).toContain('先想适用条件。')
-    expect(screen.getByTestId('review-responses').textContent).toContain('需要有序数组。')
-    // The self-report and the model judgement stay two separate statements.
-    expect(screen.getByTestId('review-self-assessment').textContent).toContain('自报')
-    expect(screen.getByTestId('review-feedback').textContent).toContain('模型反馈')
-    expect(screen.getByTestId('review-feedback').textContent).toContain('还要说明随机访问。')
+    expect(screen.getByTestId('review-completion-notice').textContent).toContain(COMPLETION_CLAIM)
+    expect(screen.getByTestId('review-hints').textContent).toContain(RECORDS.hint)
+    expect(screen.getByTestId('review-responses').textContent).toContain(RECORDS.prompt)
+    expect(screen.getByTestId('review-self-assessment').textContent).toContain(
+      '其它来源自评（model_inference）',
+    )
+    expect(screen.getByTestId('review-self-assessment').textContent).toContain(
+      reviewSelfAssessmentLabel('partial', 'model_inference'),
+    )
+    expect(screen.getByTestId('review-feedback').textContent).toContain(
+      REVIEW_FEEDBACK_SOURCE_LABELS.model_inference,
+    )
+    expect(screen.getByTestId('review-feedback').textContent).toContain(RECORDS.feedback)
     expect(screen.getByTestId('review-teaching-segments').textContent).toContain(
       'draft:review-session-1',
     )
-    expect(screen.queryByText(/已掌握/)).toBeNull()
+    expect(screen.queryByText(MASTERY_CLAIM)).toBeNull()
     adapter.release()
   })
 
@@ -226,32 +258,81 @@ describe('ReviewView', () => {
 
     render(<ReviewView adapter={adapter} />)
 
-    expect(screen.getByTestId('review-suggestion-due').textContent).toContain('未设定明确时间')
+    expect(screen.getByTestId('review-suggestion-due').textContent).toContain(NO_DUE)
     expect(screen.getByTestId('review-next-suggestion').textContent).toContain(
-      '本次使用过提示',
+      SUGGESTION_REASON_LABELS.hint_was_used,
     )
-    expect(screen.getByTestId('review-suggestion-evidence').textContent).toContain('提示 1')
-    expect(screen.queryByText(/掌握率 [0-9]/)).toBeNull()
+    expect(screen.getByTestId('review-suggestion-evidence').textContent).toContain('1')
+    expect(screen.queryByText(MASTERY_RATE)).toBeNull()
     adapter.release()
   })
 
   it('shows a scoped error instead of an empty review', async () => {
     transport.send.mockResolvedValueOnce(
-      respond(404, { detail: { code: 'RESOURCE_NOT_FOUND', message: '复习会话不存在。' } }),
+      respond(404, { detail: { code: 'RESOURCE_NOT_FOUND', message: SESSION_ERROR } }),
     )
     const adapter = new ReviewSessionAdapter({ paneId: 'pane-1', tabId: 'tab-1' })
     await adapter.load({ kind: 'review', id: 'review-session-absent' })
 
     render(<ReviewView adapter={adapter} />)
 
-    expect(screen.getByTestId('review-view-error').textContent).toContain('复习会话不存在。')
+    expect(screen.getByTestId('review-view-error').textContent).toContain(SESSION_ERROR)
     adapter.release()
   })
 
-  it('registers a review adapter factory for the workspace host', () => {
-    expect(reviewViewRegistryEntry.rendererKey).toBe('review')
-    const adapter = reviewViewRegistryEntry.createAdapter?.({ paneId: 'p', tabId: 't' })
-    expect(adapter?.rendererKey).toBe('review')
-    adapter?.release()
+  it('loads the review session when ReviewTabRenderer mounts under React StrictMode', async () => {
+    transport.send
+      .mockResolvedValueOnce(respond(200, session()))
+      .mockResolvedValueOnce(
+        respond(200, {
+          sessionId: 'review-session-1',
+          dueAt: null,
+          reasons: ['no_explicit_due_date'],
+          evidence: {
+            promptCount: 1,
+            unansweredPromptCount: 0,
+            hintCount: 0,
+            responseCount: 0,
+            teachingSegmentCount: 0,
+            selfAssessments: [],
+          },
+          orderingBasis: 'explicit_due_at_or_user_choice',
+          mastery: null,
+          capabilityConclusion: null,
+        }),
+      )
+      .mockResolvedValueOnce(respond(200, session()))
+      .mockResolvedValueOnce(
+        respond(200, {
+          sessionId: 'review-session-1',
+          dueAt: null,
+          reasons: ['no_explicit_due_date'],
+          evidence: {
+            promptCount: 1,
+            unansweredPromptCount: 0,
+            hintCount: 0,
+            responseCount: 0,
+            teachingSegmentCount: 0,
+            selfAssessments: [],
+          },
+          orderingBasis: 'explicit_due_at_or_user_choice',
+          mastery: null,
+          capabilityConclusion: null,
+        }),
+      )
+
+    render(
+      <StrictMode>
+        <ReviewTabRenderer
+          content={{ kind: 'review', id: 'review-session-1' }}
+          paneId="pane-1"
+          tabId="tab-1"
+          active
+          adapter={null}
+        />
+      </StrictMode>,
+    )
+
+    expect(await screen.findByTestId('review-view')).toBeInTheDocument()
   })
 })

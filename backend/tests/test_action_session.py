@@ -12,7 +12,8 @@ import pytest
 
 from app.services import action_session_service as sessions
 from app.services import decision_trace_service as traces
-from app.services import review_task_service, review_validation_service
+from tests.legacy_review_fixtures import snapshot, seed_task, seed_validation
+from app.services import answer_service, review_task_service, review_validation_service
 from app.services.answer_service import InvalidObservationSubmission, submit_answer
 from app.services.deterministic_policy_service import evaluate_policy
 from app.services.evidence_aggregation_service import read_claim_profile
@@ -420,17 +421,26 @@ def test_retrieval_completion_wires_review_evidence_in_the_same_transaction(
         return original(conn, **kwargs)
 
     monkeypatch.setattr(review_task_service, "sync_review_task_evidence_in_connection", record)
+    # 会话写入继续在自身事务内保存 Attempt，退役 Review 同步入口不应再调用。
+    evidence_calls = []
+    original_insert = answer_service.insert_answer_attempt
+
+    def record_attempt(conn, **kwargs):
+        evidence_calls.append({"in_transaction": conn.in_transaction, **kwargs})
+        return original_insert(conn, **kwargs)
+
+    monkeypatch.setattr(answer_service, "insert_answer_attempt", record_attempt)
     result = submit(db, session, q["answer"])
 
     assert result["state"] == "completed"
-    assert len(calls) == 1
-    call = calls[0]
-    # The Review entry runs inside the session's own version-set transaction.
-    assert call["in_transaction"] is True
-    assert call["attempt_id"] == result["answerResult"].attempt_id
-    assert call["observed_result"] == result["answerResult"].result
-    assert call["weakness_item_id"] == result["answerResult"].weakness_item_id
-    assert call["weakness_item_id"] is None
+    assert calls == []
+    assert len(evidence_calls) == 1
+    assert evidence_calls[0]["in_transaction"] is True
+    assert evidence_calls[0]["id"] == result["answerResult"].attempt_id
+    assert evidence_calls[0]["result"] == result["answerResult"].result
+    assert result["answerResult"].weakness_item_id is None
+    assert rows(db, "weakness_items") == []
+    assert rows(db, "review_tasks") == []
 
 
 # ---------------------------------------------------------------------------
@@ -471,9 +481,8 @@ def _seed_judgment_question(path, *, question_id: str = "question-scored-review"
 
 
 def _validated_task(path, task_id: str) -> dict:
-    """Take one task to ``validated`` through the public E2 contract."""
-    assert review_task_service.start_review_task(task_id, db_path=path) is not None
-    assert review_task_service.complete_review_task_action(task_id, db_path=path) is not None
+    """显式种下冻结前验证，公开 E2 入口只验证历史重放。"""
+    seed_validation(path, task_id, key="action-session-validated")
     submitted = review_validation_service.submit_review_validation(
         task_id,
         answer="正确",
@@ -483,6 +492,7 @@ def _validated_task(path, task_id: str) -> dict:
     )
     assert submitted is not None
     assert submitted.task_status == "validated"
+    assert submitted.replayed is True
     return rows(path, "review_tasks")[0]
 
 
@@ -519,7 +529,10 @@ def test_probe_execution_does_not_reopen_or_create_tasks(db, make_basis):
     assert created is not None and created.result == "wrong"
     assert created.weakness_item_id is not None
 
-    task_id = rows(db, "review_tasks")[0]["id"]
+    # 新失败不建任务；测试已有历史行时必须显式 seed。
+    assert rows(db, "review_tasks") == []
+    with closing(database.get_connection(db)) as conn, conn:
+        task_id = seed_task(conn, created.weakness_item_id)
     validated_row = _validated_task(db, task_id)
     assert validated_row["status"] == "validated"
 
@@ -534,32 +547,35 @@ def test_probe_execution_does_not_reopen_or_create_tasks(db, make_basis):
 
 
 def test_scored_failure_creates_then_reopens_the_same_review_task(db):
-    """The scored write path owns the same Review entry the session calls."""
+    """评分失败继续写证据，但不会创建或重开退役任务。"""
     question_id = _seed_judgment_question(db)
 
     first = submit_answer(question_id, "错误", db_path=db)
     assert first is not None and first.result == "wrong"
     tasks = rows(db, "review_tasks")
-    assert len(tasks) == 1
-    assert tasks[0]["weakness_item_id"] == first.weakness_item_id
-    assert tasks[0]["source_attempt_id"] == first.attempt_id
-    assert tasks[0]["status"] == "pending"
-
-    validated_row = _validated_task(db, tasks[0]["id"])
+    # 新证据不再建立任务，显式旧任务也不再随新失败重新打开。
+    assert tasks == []
+    assert [row["id"] for row in rows(db, "answer_attempts")] == [first.attempt_id]
+    assert [row["attempt_id"] for row in rows(db, "weakness_items")] == [first.attempt_id]
+    with closing(database.get_connection(db)) as conn, conn:
+        task_id = seed_task(conn, first.weakness_item_id)
+    validated_row = _validated_task(db, task_id)
 
     # A correct answer must not touch a validated task.
     correct = submit_answer(question_id, "正确", db_path=db)
     assert correct is not None and correct.result == "correct"
     assert rows(db, "review_tasks")[0] == validated_row
 
-    # A new real failure reopens the same long-lived task and keeps history.
+    # 新的真实失败只更新薄弱证据，历史任务和验证记录保持冻结。
     second = submit_answer(question_id, "错误", db_path=db)
     assert second is not None and second.result == "wrong"
     reopened = rows(db, "review_tasks")
     assert len(reopened) == 1
     assert reopened[0]["id"] == validated_row["id"]
-    assert reopened[0]["status"] == "pending"
-    assert reopened[0]["source_attempt_id"] == second.attempt_id
+    assert reopened[0] == validated_row
+    assert reopened[0]["status"] == "validated"
+    assert reopened[0]["source_attempt_id"] == first.attempt_id
+    assert [row["attempt_id"] for row in rows(db, "weakness_items")] == [second.attempt_id]
     assert reopened[0]["validation_attempt_id"] == validated_row["validation_attempt_id"]
     assert reopened[0]["validation_count"] == validated_row["validation_count"]
     assert reopened[0]["validated_at"] == validated_row["validated_at"]
@@ -567,24 +583,23 @@ def test_scored_failure_creates_then_reopens_the_same_review_task(db):
 
 def test_scored_write_rollback_keeps_attempt_weakness_and_task_consistent(db, monkeypatch):
     question_id = _seed_judgment_question(db)
-    original = review_task_service.sync_review_task_evidence_in_connection
-    written: list[str] = []
+    # 原来的 Review 同步已退出写路径，在保留的 Weakness 写入后注入失败验证回滚。
+    original = answer_service.insert_weakness_item
+    written = []
 
-    def sync_then_fail(conn, **kwargs):
-        output = original(conn, **kwargs)
-        written.append(output.task_id or "")
-        raise RuntimeError("injected after the review write")
+    def insert_then_fail(conn, **kwargs):
+        original(conn, **kwargs)
+        written.append(dict(conn.execute("SELECT * FROM weakness_items WHERE id=?", (kwargs["id"],)).fetchone()))
+        raise RuntimeError("injected after weakness write")
 
-    monkeypatch.setattr(
-        review_task_service, "sync_review_task_evidence_in_connection", sync_then_fail
-    )
+    monkeypatch.setattr(answer_service, "insert_weakness_item", insert_then_fail)
 
-    with pytest.raises(RuntimeError, match="injected after the review write"):
+    with pytest.raises(RuntimeError, match="injected after weakness write"):
         submit_answer(question_id, "错误", db_path=db)
 
-    # The task really was created before the failure...
-    assert written and written[0]
-    # ...and the whole answer rolled back with it.
+    assert len(written) == 1
+    assert written[0]["question_id"] == question_id
+    assert written[0]["review_status"] == "pending"
     assert rows(db, "answer_attempts") == []
     assert rows(db, "weakness_items") == []
     assert rows(db, "review_tasks") == []
@@ -597,8 +612,8 @@ def test_scored_write_rollback_keeps_attempt_weakness_and_task_consistent(db, mo
     tasks = rows(db, "review_tasks")
     assert [a["id"] for a in attempts] == [retry.attempt_id]
     assert [w["attempt_id"] for w in weaknesses] == [retry.attempt_id]
-    assert [t["source_attempt_id"] for t in tasks] == [retry.attempt_id]
-    assert tasks[0]["weakness_item_id"] == weaknesses[0]["id"]
+    assert tasks == []
+    assert retry.weakness_item_id == weaknesses[0]["id"]
 
 
 def test_probe_submission_rollback_leaves_no_attempt_weakness_or_task(db, make_basis, monkeypatch):

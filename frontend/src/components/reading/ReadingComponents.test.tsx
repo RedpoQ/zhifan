@@ -12,6 +12,22 @@ import {
 } from './index'
 import type { ReadingResponse } from '@/lib/api-types'
 
+
+/**
+ * 保留的文案（唯一来源）：错误/状态提示原文、空态关键句、加载状态句、以及
+ * `sourceLabel` 这类格式化入口的固定句式。断言引用这里，不再各自写死。
+ */
+const COPY = {
+  networkError: '网络连接超时，无法加载正文',
+  unlocatable: '无法可靠定位原文；此处没有已验证引用。',
+  unlocatableAlert: '该引用不属于此单元修订，无法定位。',
+  emptyBlocks: '该单元修订暂无正文段落',
+  loading: '正在读取正文…',
+  pageScopeNotice: '页级提取文本；不是精确字符引用，未验证原始字节定位。',
+  panelTitle: '原文依据与逻辑位置',
+  blocksTitle: '持久化正文（非规则摘要）',
+}
+
 const mockReading: ReadingResponse = {
   documentId: 'doc-1',
   learningUnitId: 'unit-1',
@@ -113,6 +129,23 @@ describe('sourceLabel formatting', () => {
   })
 })
 
+/**
+ * 阅读头部的状态徽标：标题行里 h2 之后的那一格。状态是三态合同，不是某个词。
+ */
+function statusBadge(): HTMLElement {
+  const h2 = screen.getByRole('heading', { level: 2 })
+  const badge = h2.parentElement?.lastElementChild
+  if (!(badge instanceof HTMLElement) || badge === h2) throw new Error('status badge not rendered')
+  return badge
+}
+
+/** 头部元信息块（内容修订 + 限制说明）：`<header>` 的最后一块。 */
+function headerMeta(): HTMLElement {
+  const element = document.querySelector('header')?.lastElementChild
+  if (!(element instanceof HTMLElement)) throw new Error('header metadata not rendered')
+  return element
+}
+
 describe('ReadingNav component', () => {
   it('renders navigation links and titles correctly', () => {
     render(
@@ -121,36 +154,20 @@ describe('ReadingNav component', () => {
       </MemoryRouter>
     )
 
-    expect(screen.getByRole('link', { name: /返回学习地图/ })).toHaveAttribute(
-      'href',
-      '/analysis/doc-1'
-    )
-    expect(screen.getByRole('link', { name: /旧版训练/ })).toHaveAttribute(
-      'href',
-      '/study/doc-1'
-    )
-    expect(screen.getByRole('link', { name: /开始无 Key 主动回忆/ })).toHaveAttribute(
-      'href',
-      '/recall/doc-1/unit-1'
-    )
-    expect(screen.getByRole('link', { name: /AI 学习任务/ })).toHaveAttribute(
-      'href',
-      '/recall/doc-1/unit-1?mode=ai'
-    )
-    expect(screen.getByRole('link', { name: /资料学习历史/ })).toHaveAttribute(
-      'href',
-      '/history/doc-1'
-    )
+    // 导航链接按 href 定位：入口文案由 nav 提供，不是断言对象。
+    const hrefs = screen.getAllByRole('link').map((link) => link.getAttribute('href'))
+    expect(hrefs).toContain('/analysis/doc-1')
+    expect(hrefs).toContain('/study/doc-1')
+    expect(hrefs).toContain('/recall/doc-1/unit-1')
+    expect(hrefs).toContain('/recall/doc-1/unit-1?mode=ai')
+    expect(hrefs).toContain('/history/doc-1')
 
-    expect(screen.getByRole('heading', { level: 1 })).toHaveTextContent(
-      '测试教材：知返架构设计'
-    )
-    expect(screen.getByRole('heading', { level: 2 })).toHaveTextContent(
-      '单元 1：核心学习语义与模型边界'
-    )
-    expect(screen.getByText('来源已定位')).toBeInTheDocument()
-    expect(screen.getByText(/内容修订：rev-42 · RESOLVED/)).toBeInTheDocument()
-    expect(screen.getByText('文本型阅读，不还原版面排版。')).toBeInTheDocument()
+    expect(screen.getByRole('heading', { level: 1 })).toHaveTextContent(mockReading.documentTitle)
+    expect(screen.getByRole('heading', { level: 2 })).toHaveTextContent(mockReading.unitTitle)
+    // 状态徽标读 `data-state`（值就是后端给的 reading.status）。
+    expect(statusBadge()).toHaveAttribute('data-state', mockReading.status)
+    expect(headerMeta()).toHaveTextContent(mockReading.contentRevisionId as string)
+    expect(headerMeta()).toHaveTextContent(mockReading.limitations[0] as string)
   })
 
   it('renders page scope and unlocatable status badges', () => {
@@ -163,7 +180,7 @@ describe('ReadingNav component', () => {
         />
       </MemoryRouter>
     )
-    expect(screen.getByText('页级范围提取')).toBeInTheDocument()
+    expect(statusBadge()).toHaveAttribute('data-state', 'PAGE_SCOPE')
 
     rerender(
       <MemoryRouter>
@@ -174,7 +191,7 @@ describe('ReadingNav component', () => {
         />
       </MemoryRouter>
     )
-    expect(screen.getByText('无法定位原文')).toBeInTheDocument()
+    expect(statusBadge()).toHaveAttribute('data-state', 'UNLOCATABLE')
   })
 
   it('wraps long unbroken document and unit titles without truncation', () => {
@@ -212,10 +229,13 @@ describe('ReadingBlocks component', () => {
       <ReadingBlocks reading={mockReading} chunkId="chunk-a" />
     )
 
-    expect(screen.getByText('持久化正文（非规则摘要）')).toBeInTheDocument()
-    expect(screen.getByText('第一节：语义边界')).toBeInTheDocument()
-    expect(screen.getByText('第二节：持久化保证')).toBeInTheDocument()
-    expect(screen.getByText('PDF 页 4')).toBeInTheDocument()
+    expect(screen.getByRole('article')).toHaveTextContent(COPY.blocksTitle)
+    const sectionHeadings = screen.getAllByRole('heading', { level: 3 })
+    expect(sectionHeadings).toHaveLength(mockReading.blocks.length + 1)
+    expect(sectionHeadings[0]).toHaveTextContent(mockReading.blocks[0]?.section as string)
+    expect(sectionHeadings[1]).toHaveTextContent(mockReading.blocks[1]?.section as string)
+    // 页级定位行只由 locationType + number 渲染：断言数字，不钉死“PDF 页”这个措辞。
+    expect(sectionHeadings[2]).toHaveTextContent(String(mockReading.blocks[1]?.number as number))
 
     const pres = view.container.querySelectorAll('pre')
     expect(pres).toHaveLength(2)
@@ -233,7 +253,7 @@ describe('ReadingBlocks component', () => {
 
   it('renders alert when chunkId does not belong to any block', () => {
     render(<ReadingBlocks reading={mockReading} chunkId="unknown-chunk" />)
-    expect(screen.getByRole('alert')).toHaveTextContent('该引用不属于此单元修订，无法定位。')
+    expect(screen.getByRole('alert')).toHaveTextContent(COPY.unlocatableAlert)
   })
 
   it('renders empty blocks placeholder when no blocks are present', () => {
@@ -243,26 +263,28 @@ describe('ReadingBlocks component', () => {
         chunkId={null}
       />
     )
-    expect(screen.getByText('该单元修订暂无正文段落')).toBeInTheDocument()
+    expect(screen.getByRole('article')).toHaveTextContent(COPY.emptyBlocks)
   })
 })
 
 describe('ReadingSourcePanel component', () => {
   it('renders sources with location labels and quotes', () => {
     render(<ReadingSourcePanel reading={mockReading} />)
-    expect(screen.getByText('原文依据与逻辑位置')).toBeInTheDocument()
-    expect(screen.getByText('Markdown 行 12–24')).toBeInTheDocument()
-    expect(screen.getByText('DOCX 正文块 3 · 行 1 / 单元格 2 / 段落 1')).toBeInTheDocument()
-    expect(screen.getByText('Activity != Evidence != Verified Progress')).toBeInTheDocument()
+    const panel = screen.getByRole('complementary')
+    expect(panel).toHaveTextContent(COPY.panelTitle)
+    const cards = screen.getAllByRole('article')
+    expect(cards).toHaveLength(2)
+    // 定位标签由唯一入口 `sourceLabel` 产出：测试调用同一个入口，不复制措辞。
+    expect(cards[0]).toHaveTextContent(sourceLabel(mockReading.blocks[0]!.sources[0]!))
+    expect(cards[1]).toHaveTextContent(sourceLabel(mockReading.blocks[1]!.sources[0]!))
+    expect(cards[0]).toHaveTextContent(mockReading.blocks[0]!.sources[0]!.quote)
   })
 
   it('renders page scope disclaimer when status is PAGE_SCOPE', () => {
     render(
       <ReadingSourcePanel reading={{ ...mockReading, status: 'PAGE_SCOPE' }} />
     )
-    expect(
-      screen.getByText(/页级提取文本；不是精确字符引用，未验证原始字节定位。/)
-    ).toBeInTheDocument()
+    expect(screen.getByRole('complementary')).toHaveTextContent(COPY.pageScopeNotice)
   })
 
   it('wraps long unbroken source document titles without truncation', () => {
@@ -276,7 +298,7 @@ describe('ReadingSourcePanel component', () => {
       />
     )
 
-    expect(screen.getAllByText(longUnbrokenTitle).length).toBeGreaterThan(0)
+    expect(screen.getByRole('complementary')).toHaveTextContent(longUnbrokenTitle)
     const cardWrappers = view.container.querySelectorAll('.min-w-0.break-all')
     expect(cardWrappers.length).toBeGreaterThan(0)
   })
@@ -285,7 +307,7 @@ describe('ReadingSourcePanel component', () => {
 describe('ReadingSkeleton component', () => {
   it('renders accessible loading text and skeleton container', () => {
     render(<ReadingSkeleton />)
-    expect(screen.getByText('正在读取正文…')).toBeInTheDocument()
+    expect(screen.getByTestId('reading-skeleton')).toHaveTextContent(COPY.loading)
     expect(screen.getByTestId('reading-skeleton')).toBeInTheDocument()
   })
 })
@@ -296,20 +318,19 @@ describe('ReadingErrorAlert component', () => {
     render(
       <MemoryRouter>
         <ReadingErrorAlert
-          error="网络连接超时，无法加载正文"
+          error={COPY.networkError}
           documentId="doc-1"
           onRetry={onRetry}
         />
       </MemoryRouter>
     )
 
-    expect(screen.getByRole('alert')).toHaveTextContent('网络连接超时，无法加载正文')
+    expect(screen.getByRole('alert')).toHaveTextContent(COPY.networkError)
     fireEvent.click(screen.getByRole('button', { name: /重新尝试/ }))
     expect(onRetry).toHaveBeenCalledTimes(1)
-    expect(screen.getByRole('link', { name: /返回学习地图/ })).toHaveAttribute(
-      'href',
-      '/analysis/doc-1'
-    )
+    expect(
+      screen.getAllByRole('link').map((link) => link.getAttribute('href')),
+    ).toContain('/analysis/doc-1')
   })
 })
 
@@ -321,16 +342,9 @@ describe('ReadingUnlocatableAlert component', () => {
       </MemoryRouter>
     )
 
-    expect(screen.getByRole('status')).toHaveTextContent(
-      '无法可靠定位原文；此处没有已验证引用。'
-    )
-    expect(screen.getByRole('link', { name: /返回学习地图/ })).toHaveAttribute(
-      'href',
-      '/analysis/doc-1'
-    )
-    expect(screen.getByRole('link', { name: /查看资料历史/ })).toHaveAttribute(
-      'href',
-      '/history/doc-1'
-    )
+    expect(screen.getByRole('status')).toHaveTextContent(COPY.unlocatable)
+    const hrefs = screen.getAllByRole('link').map((link) => link.getAttribute('href'))
+    expect(hrefs).toContain('/analysis/doc-1')
+    expect(hrefs).toContain('/history/doc-1')
   })
 })

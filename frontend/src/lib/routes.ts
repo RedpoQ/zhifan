@@ -13,15 +13,14 @@
  * 中央工作区 `/learning` 与旧路由（`/analysis`、`/read`、`/reading`、`/recall`、
  * `/history`、`/study`、`/upload`）继续可达，但**不归属任何一级分区**：它们由
  * `lib/chrome/nav-selection.ts` 的 sticky 规则点亮最后访问过的分区，而不是被
- * 硬说成某个分区的子页。旧复习队列 `/weakness` 仍显式归属“复习”。
+ * 硬说成某个分区的子页。弱点 `/weakness` 仍显式归属“复习”。
  */
 
 import {
-  LayoutDashboard,
+  FolderUp,
   NotebookPen,
-  RotateCcw,
+  Plus,
   Settings,
-  Target,
   type LucideIcon,
 } from 'lucide-react'
 
@@ -42,25 +41,27 @@ export const DOCUMENT_ID_ROUTE_PREFIXES = [
 /** Carries the document id in router state instead of the path. */
 export const WEAKNESS_DETAIL_ROUTE = '/weakness/detail/'
 
-/** 概览页（F0）。旧首页 `/` 曾直接是资料中心，现在资料中心在 `/upload`。 */
-export const OVERVIEW_PATH = '/'
-/** 目标列表（一级入口「目标」）。 */
+/** 概览页（保留兼容访问路径 `/overview`）。 */
+export const OVERVIEW_PATH = '/overview'
+/** 目标列表（兼容路由）。 */
 export const GOALS_PATH = '/goals'
 /**
  * 目标详情深链的注册形状：`/goals/:goalId`。
- *
- * 它**不是**第五个一级导航项：身份只来自 URL 里的 `goalId`，而导航高亮与
- * 标题仍归「目标」——`primaryNavIdForPath('/goals/x')` 走 `to: '/goals'` 的
- * 前缀匹配，`pageTitleForPath` 也命中 `ROUTE_TITLES` 里的 `/goals`。
  */
 export const GOAL_DETAIL_PATH = '/goals/:goalId'
-/** 中央工作区：常驻在应用壳里，只有这个路径显示它。 */
+/** 中央工作区（兼容路由）。 */
 export const WORKSPACE_PATH = '/learning'
-/** 资料中心／资料导入入口（旧链接 `/upload` 继续可用）。 */
+/** 资料中心／资料导入入口。 */
 export const UPLOAD_PATH = '/upload'
+/** 学习线程主入口 `/`（同时兼容 `/threads`）与工作台详情路径。 */
+export const THREADS_PATH = '/threads'
 
-export type PrimaryNavId = 'overview' | 'goals' | 'review' | 'notes'
-export type NavId = PrimaryNavId | 'settings'
+export function studyThreadPath(threadId: string): string {
+  return `${THREADS_PATH}/${encodeURIComponent(threadId)}`
+}
+
+export type PrimaryNavId = 'threads'
+export type NavId = PrimaryNavId | 'upload' | 'notes' | 'settings'
 
 export type NavItem = {
   id: NavId
@@ -70,30 +71,28 @@ export type NavItem = {
   icon: LucideIcon
   /**
    * 同一分区的旧路由前缀：进入这些路径时该导航仍算当前分区。
-   * `to` 本身始终参与匹配，不需要重复写在这里。
    */
   legacyPrefixes?: readonly string[]
 }
 
-/** 一级导航项：`to` 是该模块的首页/列表（“回到模块首页”的目标）。 */
+/** 一级导航项：`to` 是学习线程首页。 */
 export type PrimaryNavItem = NavItem & { id: PrimaryNavId }
 
 /**
- * 四个一级导航，顺序即显示顺序（概览、笔记、目标、复习），与
- * `docs/UX_BASELINE.md` §「一级导航：四项」一致：先记录（笔记），再计划（目标），
- * 最后回到复习。
- *
- * `legacyPrefixes` 只写**明确归属**该分区的旧路由（旧复习队列属于“复习”）；
- * 资料、阅读、回忆、兼容工作台等旧路由刻意留空，交给 sticky 规则。
+ * 极简主入口：打开即「开始新学习 / 正在做的事」。
+ * 旧入口（概览、目标、复习）退居路由兼容，不再占据侧栏一级空间。
  */
 export const PRIMARY_NAV: readonly PrimaryNavItem[] = [
-  { id: 'overview', label: '概览', to: OVERVIEW_PATH, icon: LayoutDashboard },
-  { id: 'notes', label: '笔记', to: '/notes', icon: NotebookPen },
-  { id: 'goals', label: '目标', to: GOALS_PATH, icon: Target },
-  { id: 'review', label: '复习', to: '/review', icon: RotateCcw, legacyPrefixes: ['/weakness'] },
+  { id: 'threads', label: '开始新学习', to: '/', icon: Plus, legacyPrefixes: ['/threads'] },
 ]
 
-/** 设置是全局低频入口，固定在侧栏底部，不属于一级导航。 */
+/** 底部低频工具入口（资料与历史笔记）。 */
+export const UTILITY_NAV: readonly NavItem[] = [
+  { id: 'upload', label: '资料库', to: UPLOAD_PATH, icon: FolderUp },
+  { id: 'notes', label: '历史笔记', to: '/notes', icon: NotebookPen },
+]
+
+/** 设置是全局低频入口，固定在侧栏底部。 */
 export const SETTINGS_NAV: NavItem = { id: 'settings', label: '设置', to: '/settings', icon: Settings }
 
 function matchesPrefix(pathname: string, prefix: string): boolean {
@@ -147,13 +146,15 @@ export function goalIdFromPath(pathname: string): string | null {
   }
 }
 
-/** 概览是 `/`；标题与侧栏激活都以它为准，而不是“路径为空”。 */
+/** 学习线程首页 `/` 或旧 `/overview` 的判定。 */
 export function isOverviewPath(pathname: string): boolean {
   return pathname === OVERVIEW_PATH
 }
 
 /** Prefix → page title, first match wins. */
 export const ROUTE_TITLES = [
+  { prefix: '/threads', title: '正在做的事' },
+  { prefix: '/overview', title: '概览' },
   { prefix: '/goals', title: '目标' },
   { prefix: '/learning', title: '工作区' },
   { prefix: '/upload', title: '资料中心' },
@@ -164,12 +165,12 @@ export const ROUTE_TITLES = [
   { prefix: '/read/', title: '阅读' },
   { prefix: '/recall/', title: '主动回忆' },
   { prefix: '/history/', title: '本资料学习历史' },
-  { prefix: '/weakness', title: '旧复习队列' },
+  { prefix: '/weakness', title: '弱点' },
   { prefix: '/settings', title: '设置' },
 ] as const
 
 export function isHomePath(pathname: string): boolean {
-  return pathname === OVERVIEW_PATH
+  return pathname === '/' || pathname === THREADS_PATH
 }
 
 /** The study workbench renders its own header, so the top bar is hidden there. */
@@ -178,6 +179,7 @@ export function hidesTopNav(pathname: string): boolean {
 }
 
 export function pageTitleForPath(pathname: string): string {
+  if (pathname === '/') return '正在做的事'
   if (isOverviewPath(pathname)) return '概览'
   for (const route of ROUTE_TITLES) {
     if (pathname.startsWith(route.prefix)) return route.title
@@ -200,4 +202,59 @@ export function isDocumentHistoryPath(pathname: string): boolean {
 
 export function isSettingsPath(pathname: string): boolean {
   return pathname.startsWith('/settings')
+}
+
+/**
+ * 设置页的分类清单（S1 起：分类导航的唯一所有者）。
+ *
+ * 职责边界与 `PRIMARY_NAV` 一致：**名称、顺序、路径只在这里写一份**，
+ * `SettingsNav`（左竖导航）与 `SettingsPage`（分区可见性）都读它，组件不再
+ * 各自维护一份“设置里有哪些页”。
+ *
+ * `id` 是**内部 ID，且是对外深链的一部分**（`/settings?tab=settings-learning`、
+ * `/settings#settings-learning`），所以只改 `label`、永不改 `id`：
+ * - `settings-learning` 的显示名是「AI 与模型」；
+ * - `settings-service` 的显示名是「运行与诊断」。
+ * `AgentDock` 的「去设置」入口、旧书签与既有测试都依赖这些字符串不变。
+ */
+export const SETTINGS_SECTIONS = [
+  { id: 'settings-appearance', label: '通用' },
+  { id: 'settings-learning', label: 'AI 与模型' },
+  { id: 'settings-data', label: '数据与备份' },
+  { id: 'settings-service', label: '运行与诊断' },
+  { id: 'settings-about', label: '关于' },
+] as const
+
+export type SettingsSectionId = (typeof SETTINGS_SECTIONS)[number]['id']
+
+/** 没有 `?tab=` / `#id`（或都不是已知分类）时的落脚点：不猜。 */
+export const DEFAULT_SETTINGS_SECTION: SettingsSectionId = 'settings-appearance'
+
+export function isSettingsSectionId(value: string | null | undefined): value is SettingsSectionId {
+  return SETTINGS_SECTIONS.some((section) => section.id === value)
+}
+
+/**
+ * 分类的规范链接（导航唯一写入口）。
+ *
+ * 用查询参数而不是子路径：`/settings/ai` 这类子路径会与 `?tab=` 形成两套状态，
+ * 而 `?tab=` 已经被 `AgentDock` 的「去设置」和旧深链占用。
+ */
+export function settingsSectionHref(id: SettingsSectionId): string {
+  return `/settings?tab=${id}`
+}
+
+/**
+ * 从 URL 读活动分类：`?tab=` 优先，`#id` 是深链兜底，都不是就回默认。
+ *
+ * 两种写法共用同一个判定，所以深链、导航高亮与分区可见性不会算出不同结论。
+ */
+export function resolveSettingsSection(
+  search: { get(name: string): string | null },
+  hash: string,
+): SettingsSectionId {
+  const fromQuery = search.get('tab')
+  if (isSettingsSectionId(fromQuery)) return fromQuery
+  const fromHash = hash.startsWith('#') ? hash.slice(1) : hash
+  return isSettingsSectionId(fromHash) ? fromHash : DEFAULT_SETTINGS_SECTION
 }

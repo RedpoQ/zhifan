@@ -31,6 +31,9 @@
 
 ## 2026-06-06：规则法先落地，LLM 后接入
 
+> 已部分取代：其中**关于 Question 生成**的部分已被「2026-11：模型是硬要求」取代（规则题已删除）。
+> LearningUnit 结构生成与 AnswerAttempt 判定的规则法仍然有效。
+
 决定：
 
 - 先用规则法生成 LearningUnit
@@ -641,3 +644,215 @@ Design Freeze 的含义：
 替代方案：把实现和测试统一改成「概况」（分支 `fix/nav-label-gaikuang-20261109`、worktree `zhifan-nav-copy-20261110` 上做过一版，套到当前 main 有 2 处冲突）——被否决：它把「跟随两份文档中的一份」当成默认，反而要改代码、测试与快照，且需重新对齐 `UX_BASELINE` 正文。该工作未合入，其补丁只作为历史留存，不要重新捡起来。
 
 边界：这条只决定**文案**。导航项的数量、顺序、路径与 active 判定（`lib/chrome/nav-selection.ts`）都不因此变化。
+
+## 2026-11-13：弱点复习队列停用（R1-005 方案 D 阶段 1）
+
+决定：
+
+- 弱点不再生成 `review_tasks` 行。答错仍然写 Attempt 与 WeaknessItem——那是产品保留的证据——但不再派生出可执行的复习任务。
+- `sync_review_task_evidence_in_connection` 保留为显式空操作（返回 `reason="legacy_weakness_retired"`），让两个调用点把「队列已退役」写在原来写入的位置，而不是悄悄少一步。
+- `ensure_review_task_for_weakness_in_connection`、`get_or_create_review_task`、`reconcile_review_tasks_for_document`、`reconcile_all_review_tasks` 全部改为只读；`reconcile` 恒返回 `created=0`，且不再于启动期调用。
+- 历史 `legacy_weakness` 行（`weakness_item_id IS NOT NULL`）的 start / complete / validate 一律拒绝，API 返回 409 `LEGACY_WEAKNESS_READ_ONLY`。同一幂等键加同一载荷的验证重放仍返回已记录结果，异载荷仍冲突。
+- `legacy_recall`（`weakness_item_id IS NULL`）完全不受影响，继续由 `recall_service` 拥有。
+- `/weakness` 从「复习队列」改为「弱点」列表：读 `weakness-items`，卡片只提供「回看对应单元」，跳转不带 `reviewTaskId`。带 `reviewTaskId` 的旧深链接显示为历史只读视图。
+
+与 2026-11-05 条目的关系：那条保留了双形态兼容，本条让其中一形态**停止生长**。这不是推翻，是收窄——`legacy_weakness` 从「可读写」变成「只读历史」，`legacy_recall` 不变。
+
+原因：弱点队列是从 WeaknessItem 派生的待办外壳，`weakness_items` 自身已有 `review_status` / `review_count` / `last_reviewed_at`，并已有独立的 `GET /api/documents/{id}/weakness-items`。两套队列并存会让「本轮验证通过」与「本次复习活动完成」反复混淆，而后者不等于掌握是 `LEARNING_MODEL_V1` 的底线。
+
+替代方案：按 ADR 的方案 B 拆表并保留双向兼容（`docs/decisions/R1-005-review-task-shape.md` 的推荐）——被产品否决：既然弱点队列本身是可以消失的一层，就不必为它设计长期共存契约。方案 A（一表兼容）与方案 C（迁移合并）都要求重新解释已落库的 `validated`，代价更高。
+
+失效边界：本决定只停止**弱点侧**的队列。`review_sessions`、`review_schedules`、`recall_service` 与 `legacy_review_adapter` 的只读投影都不变。历史 `validated` / `validation_result` / `validated_at` 原样保留，不迁移、不回填。
+
+`R1_BACKLOG.yaml` 的 R1-005 状态在观察期结束前保持 IN_PROGRESS；`validated` 的长期展示方式属于阶段 3，需要另一次产品决定。
+
+## 2026-11-13：Agent Provider 配置统一（ADR 方案 A / A2 两阶段，已接受）
+
+决定：`agent_providers` 是 Provider 配置的唯一事实源；`agent_settings`（迁移 `0016`，单行 `id='agent'`）
+存 `active_provider_id` 与一次性迁移标记。旧 `~/.zhifan/config.json` 的 `llm` 段降级为**迁移源 + 回滚备份**，
+任何请求路径不再写它。完整论证见
+[`decisions/ADR-provider-config-source-of-truth.md`](decisions/ADR-provider-config-source-of-truth.md)（状态：ACCEPTED）。
+
+第一阶段（已完成，本次）：
+
+- `GET /api/agent/capability` 的 `credential_configured` 改由 provider 侧判定（当前可解析 provider 的
+  凭据引用存在且文件可读），并新增 `activeProviderId` / `selectionReady`；`reason` 增加
+  `no_active_provider`，顺序 `no_runtime` → `no_profile` → `no_active_provider` → `no_credential`。
+- `POST /api/agent/runs` 不传 `profileId` 时按「active → 唯一候选 → 明确拒绝」选择，不再取 `profiles[0]`；
+  显式 `profileId` 只覆盖单次 run，不改变 active。`PUT /api/agent/active-provider` 是唯一写入口。
+- 启动期（仅 desktop 分支）把旧 `llm` 一次性迁移成一条 provider，凭据复制到
+  `agent-providers/<id>.json` 并重绑 target；幂等靠 `legacy_desktop_llm_migrated_at`，
+  用户删光 provider 后重启**不会**复活旧 Key；旧文件不删不改。
+- `/api/desktop/config*`：`llm` 读为投影；涉及 `llm` 的写返回 `409 llm_config_moved`；
+  仅 `backend_port` 的写保留且逐字节保留 `llm` 段；兼容探针不持久化、默认目标为当前 provider。
+
+第二阶段（未做，债务）：题目生成 / AI 回忆 / 资料问答仍经 `apply_saved_config_to_env()` 读旧 `llm`。
+在此之前设置页必须分别标注「Agent 使用」与「其他 AI 功能仍使用旧设置」；旧写路径
+（`save_config` / `update_llm_config` / `begin_connection_test` / `save_test_result`）已无请求路径可达，
+随旧链在第二阶段删除。
+
+原因：两条链各自定义「已配置」与「用哪个 provider」，用户看到两句互相矛盾的话；
+多 provider 并存时实际路由由 id 字典序决定，不可解释也不可选。统一后 capability、run 路由与设置页
+共用同一行事实。
+
+替代方案：双源 OR（保留旧链为第二事实源）——被否决，OR 无法回答「哪把 Key 会被发送」；
+以 desktop 配置为主、provider 表作投影——被否决，投影会破坏多 provider 与价格/用量归属。
+
+## 2026-11-14：删除无消费者的 ReviewTask 队列文案所有权声明
+
+决定：
+
+- 删除 `frontend/src/lib/review-task-status.ts` 及其测试。删的是**一条过时的所有权声明**，不是把所有者迁移到别处：模块里的 `REVIEW_TASK_LABELS`、`REVIEW_TASK_STYLES`、`reviewTaskCta`、`reviewTaskAction` 在仓库内没有任何消费者。
+- `docs/ARCHITECTURE_CONTRACT.md` 中把它登记为「队列状态文案」唯一所有者的表格行、§4.3 正例、§5 复用规则一并移除；§8 第 3 条改为「目前没有统一所有者」。
+- `ReviewTaskStatus` 类型继续留在 `src/lib/api-types.ts`，API 仍然返回它。
+
+原因：
+
+- 判断依据是零消费者 + 没有队列卡片 UI：`rg REVIEW_TASK_LABELS|REVIEW_TASK_STYLES|reviewTaskCta|reviewTaskAction frontend/src` 只命中该模块自身与它的测试；可达性分析里它只有测试能到达。这个「所有者」今天没有实体，没有第二个实现可供指认。
+- 继续保留会让后来者以为队列文案存在单一真源，而实际渲染在 `WeaknessDetailPage` 与 `StudyWorkbenchPage` 各自内联，反而更容易新增副本。
+
+失效边界：本决定只删除前端展示副本，不触碰 ReviewTask 状态机（仍在 `app/services/review_task_service.py`）、E2 验证转换与资料身份判定。若将来需要统一的队列卡片，应按当时真实 UI 重新指定所有者，而不是恢复本模块。
+
+## 2026-11：模型是硬要求（删除规则机械题 + 收拢「没有可用模型」的引导）
+
+决定：出题只来自模型。删除 `question_service` 的本地规则题生成（`_build_rule_based_questions`、
+`fallback_rule_only`）；「没有可用模型」只保留一个所有者（`services/model_access.py`，原因词表归
+`services/agent/settings_service.py`）与一个码值 `MODEL_NOT_CONFIGURED` + `reason`；无模型时明确失败且
+不写库，模型候选全不合格仍是 `422 CANDIDATES_REJECTED`。前端文案与入口只有一处
+（`src/lib/model-guidance.ts`），在出题失败、`?mode=ai`、Agent 面板三处复用（资料问答 API 目前没有界面入口，等有界面再接）。完整论证见
+[`decisions/ADR-model-is-required.md`](decisions/ADR-model-is-required.md)（状态：ACCEPTED）。
+
+取代「2026-06-06：规则法先落地，LLM 后接入」中关于 Question 的那一半；LearningUnit 结构生成与
+AnswerAttempt 判定的规则法不变，基础主动回忆（无 Key 合法能力）不变。
+
+顺带完成 `ADR-provider-config-source-of-truth` 第二阶段的一小步：题目生成 / AI 任务 / 资料问答
+改为从「当前选中的 provider」取端点与凭据（复用 `desktop_llm_projection.probe_target()`）；
+仅当数据库里**完全没有 provider** 时才回落到环境变量客户端（迁移前安装 / 开发与 CI）。
+存在 provider 却不可用时如实报 `no_profile` / `no_active_provider` / `no_credential`，
+不会静默改用环境变量里的 Key。旧 `config.json` 的 `llm` 段不再是这些功能的读取源。
+
+原因：旧规则题是假题——题干要求「用自己的话说明」，交互却是选项且标准答案就是概念词本身，
+学习者点中即「答对」。它同样是配置缺失的伪装：设置页什么都没配也能拿到一批题。
+四处不同的「没有模型」说法还让人去做修不好问题的那一步。
+
+## 2026-11-14：Agent run 工具策略快照
+
+决定：每个 run 在创建时冻结工具允许集；Dispatcher 是实际执行判定边界。HTTP 目前传入全 catalog 名称，缺省内部选择表示全部可用工具；DSH 当前不消费 `RuntimeStartRequest.tool_names`，该字段不是运行时门禁。策略拒绝使用 `tool_not_allowed` 错误码；该码不在冻结的桌面契约码表内，其 HTTP 400 映射由本批新增。
+
+恢复时，启动对账将旧活动 run 收敛为 `interrupted` 并给出 `RUN_INTERRUPTED` 原因；快照随终态释放，不落库。完整语义与限制见 [`ADR-agent-tool-policy-snapshot.md`](decisions/ADR-agent-tool-policy-snapshot.md)。
+
+原因：策略必须在运行开始时可解释且对同一 run 保持冻结，同时不能接管工具定义、授权或领域写入的所有权。当前无 HTTP 工具选择控件，也没有 DSH 对请求工具名的消费点；本决定明确记录这些实现边界。
+
+失效边界：真实 DSH 执行仍由 `ActionDispatcher` 做策略二次判定；`RuntimeStartRequest.tool_names` 仅提供描述性列表。新增持久化或前端工具选择能力需另行决策。
+
+## 2026-11-15：移除 MCP stdio 入口（含 trial launcher）
+
+决定：删除 `backend/app/services/agent/mcp_stdio.py`（手写 JSON-RPC stdio 服务）、
+`backend/scripts/trial_mcp_server.py`（trial launcher）与 `backend/tests/test_agent_mcp_stdio.py`；
+`ToolCatalog.mcp_tool_schemas()` 一并移除（唯一用途是 MCP `tools/list` 序列化），
+`backend/scripts/trial_dsh_real_run.py` 不再声明 `mcp-zhifan` 客户端。
+
+原因：产品口径两次写明工作台 MCP 未接，这个入口只服务一次已归档的 trial，留着它等于要求每个新只读工具
+在第二种传输下再证一遍同一套拒绝规则。
+
+依据：本次审计确认产品代码零调用（`rg` 命中仅自身 docstring、trial launcher、测试）、无迁移、无 HTTP 路由、
+`app/main.py` 与 `app/ipc_worker.py` 都不 spawn 它、前端与 Tauri 零引用；文档侧 `CURRENT_PRODUCT_SCOPE.md`、
+`ACTIVE_DEVELOPMENT_ROADMAP.md`、`reference/REFERENCE_TODO.md` #7 与 `architecture/DESKTOP_V1_CONTRACTS.md`
+已同步为「已移除」。
+
+失效边界：重新引入 MCP 需要先做产品决定（是否随发布打包 DSH 运行时），并按
+`docs/reference/REFERENCE_TODO.md` #7 的「先产品决定、再单 server 受限预热」重做；原 683 行测试固定的
+「写工具在第二种传输下不可达」论证不会自动回来。历史 trial 取证
+（`docs/reports/DSH_TRIAL_2026-11-13.md`）保留原文，只标注该入口已移除。
+
+## 2026-11-15：工作区布局快照接线
+
+决定：`AppShell` 实例化一次工作区持久化控制器（`frontend/src/components/layout/AppShell.tsx:168,491-510`）：
+挂载时按服务端 revision 加载一次快照，结构变化去抖 800 ms 后带 `expectedRevision` 保存，冲突时保留本地布局并把
+「保留本地布局 / 采用服务端布局」交给用户，保存失败可重试，`unavailable` 静默降级为纯本地
+（`frontend/src/lib/workspace/workspace-persistence.ts:24,104-140,190-310`）；冲突与失败只在
+`WorkspaceSyncStatus` 一处可见（`frontend/src/components/workspace-host/WorkspaceSyncStatus.tsx:41-90`）。
+
+原因：W0 已决定快照存 SQLite 且 `SnapshotPort` 是远端唯一出口，但编排此前没有消费者，用户的布局在重启后无法恢复；
+接线仍把全部编排留在 `lib/workspace/**`，壳只负责实例化，避免出现第二套保存/冲突规则。
+
+依据：`docs/architecture/DESKTOP_V1_CONTRACTS.md` §2.1（快照只存布局，冲突返回 `REVISION_CONFLICT` 409）。
+
+失效边界：本决定只接前端编排，不改快照格式、后端 workspace API 或布局参数的既有语义；`localStorage` 所有权不变
+（仍只归 `document-session.ts`）。
+
+## 2026-11-15：备份入口只开放创建 / 列出 / 查看，恢复仍禁用
+
+决定：设置页「数据与备份」接 `POST /api/backups`、`GET /api/backups`、`GET /api/backups/{id}`（创建、列出、逐项核对）；
+`POST /api/backups/{id}/restore` 不接 UI，后端在用户可见边界恒返回 501 `BACKUP_RESTORE_DISABLED`
+（`frontend/src/components/settings/BackupsCard.tsx:18-30,254-256`、`frontend/src/pages/SettingsPage.tsx:110`、
+`backend/app/api/backups.py:48-56`、`backend/app/services/backup_service.py:101-108,844-856`）。
+
+原因：恢复的并发写入互斥、跨数据根路径重写与 journal/启动恢复尚未验证安全（A06），提供一个必然失败的按钮
+只会把未验证的破坏性操作暴露给用户。
+
+依据：`docs/API_CONTRACT.md` 新增的 `/api/backups` 小节。
+
+失效边界：A06 收口后恢复入口需单独切片接入；本决定不改备份格式、校验规则或账本语义。
+
+## 2026-11-15：题目反馈口径改为「判分器未匹配到的参考要点」，persona 增补
+
+决定：未跳过且结果不是 `unknown` 时，缺失点块标题改为「判分器未匹配到的参考要点」，边界说明放进 `title`，
+不再用「你遗漏了」（`frontend/src/pages/StudyWorkbenchPage.tsx:803-827`）；`PRODUCT_PERSONA` 规则 4 增列
+「笔记、弱点清单、复习排期」为看不到的资料，规则 5 增「先回应用户当前的问题」
+（`backend/app/services/agent/prompt.py:31-37`），所有权与交付路径不变（仍是后端唯一的 system prompt，
+经 `runtime_assembly.persona_patch_text()` 写入 DSH `system-prompt.personaPrefix`，
+`backend/app/services/agent/runtime_assembly.py:102-121`）。
+
+原因：旧标题把「判分器在参考答案里没匹配到」说成学习者的缺陷，而 persona 没写明它看不到哪些资料，
+模型容易假设或索取路径。
+
+依据：persona 的所有权与交付路径见 `docs/decisions/ADR-agent-learning-loop-continuity.md` §1.4。
+
+失效边界：只改展示文案与 persona 文本，不改判分器规则、API 形状、错误码或弱点清单写入。
+
+## 2026-11-18：生成式 HTML 走受限桌面命令在默认浏览器打开，不存独立 artifact
+
+决定：桌面端把前端模板确定性生成的单页 HTML 交给系统默认浏览器查看，走 app 自定义命令
+`open_generated_html_preview(app, html)`（`frontend/src-tauri/src/lib.rs`），渲染进程只提供 HTML 文本，
+没有 path / URL / 文件名字段；壳写入 `app_cache_dir()/explainer-preview/zhifan-explainer-<sha256前32hex>.html`
+（内容定址、≤4 MiB、只保留最近 8 个、只删自己的命名模式），在 `canonicalize` 二次校验目标后调用
+`tauri-plugin-shell` 的 **Rust 侧** `open`（`frontend/src-tauri/src/explainer_artifact.rs`）。
+文档必须先通过静态白名单结构校验（标签 / 属性 / 样式 / 实体四层，`frontend/src-tauri/src/explainer_html.rs`），
+否则 fail closed。前端统一入口是 `src/lib/desktop-api.ts::openGeneratedHtmlPreview` 与交付面适配
+`src/lib/explainer-export.ts::exportExplainerHtml`（浏览器构建退化为本地下载）。
+生成的 HTML **不**入库、不写数据根、不作为持久事实：缓存文件是投影，删了可重建。
+
+原因：①把「打开任意路径 / 任意 URL / 通用 shell」暴露给 WebView 是持久化执行面，而这里只需要打开自己刚写的那一个文件；
+②关键词黑名单（禁 `<script>` 等）不是边界——内联事件、远程 `<img>/<link>`、`<meta refresh>`、`<form>`、CSS `url()`/`@import`
+都能绕过，且产物会被用户真实浏览器以 `file://` 渲染，桌面 WebView 的 CSP 管不到；③存独立 HTML artifact 会引入
+与笔记 revision 脱钩的过期快照，以及新的目录布局、配额、备份/恢复与迁移所有权，收益不抵成本。
+
+依据：`docs/EXPLAINER_HTML_EXPORT.md`（边界、方案对比、artifact 权衡、联调点与实机验证步骤）；
+capabilities 仍只有 `core:window:allow-set-title`，生产 CSP 未改（`frontend/src/test/tauri-csp.test.ts` 等式门禁）；
+跨语言契约由 `frontend/src/test/explainer-preview-contract.test.ts` 固定（参数面、无 `Command::new`/URL 拼接、上限一致、
+白名单不含危险标签与属性）。
+
+失效边界：需要「发给外部/长期归档」的导出产物时，必须另做显式导出（用户选择位置、命名、可能的脱敏），
+走 §6 跨资源写入与备份合同，不能拿预览缓存目录顶替；需要打开用户文件或外链时，另开独立的最小权限切片，
+不把通用 open 借给预览。模板若新增标签/属性（如 `<a>`、内联 `style`），必须同一改动内更新白名单表与负向单测。
+
+## 2026-11-18（补充）：桌面预览文档由壳注入固定 CSP meta
+
+决定：写盘的预览文档在 `<head>` 第一个子元素位置插入壳生成的
+`<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; form-action 'none'; base-uri 'none'" />`
+（`frontend/src-tauri/src/explainer_artifact.rs` 的 `PREVIEW_CSP` / `with_preview_csp`，内容定址文件名取**注入后**的字节）。
+渲染进程无法自带策略（白名单属性表里没有 `http-equiv`，出现即拒绝），主 WebView 的 `tauri.conf.json` CSP 不变。
+静态结构白名单继续保留并新增 `image-set(`、`src:` 禁用词。
+
+原因：产物是被**用户真实浏览器**以 `file://` 打开的，桌面 WebView 的 CSP 管不到它；而结构校验只能让形状变小——
+CSS 仍有不写 `url(` 的资源引用（`image-set("https://…" 1x)`、`@font-face{src:…}`），关键词枚举永远慢一步。
+`default-src 'none'` 一次关掉 img/font/connect/script/frame/object 的回退，是唯一与具体语法无关的边界。
+
+依据：`docs/EXPLAINER_HTML_EXPORT.md` §3 第 5 层与 §6.2。真实浏览器实测（Windows Chrome headless 加载落盘文件）：
+`<link>`、`<script src>`、`<img>`、iframe 与 `image-set("https://…" 1x)` 全部报 `violates … blocked`，内联 `<script>`
+未执行；单测 `stored_document_starts_with_the_shell_csp_meta` 固定落盘字节里的策略与位置；
+`frontend/src/test/explainer-preview-contract.test.ts` 固定 directive 集合、注入点与「主 WebView CSP 未被污染」。
+
+失效边界：模板若要加载任何外部资源（图片/字体/脚本），必须先改这条策略并重新做实测，不得只改白名单；
+本策略只作用于生成式预览文档，不改变应用壳、后端或用户文件的 CSP 边界。

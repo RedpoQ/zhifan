@@ -28,6 +28,7 @@ import {
   GoalApiError,
   listGoals,
   proposePlan,
+  updateGoalIntent,
   updatePlanTask,
   type BudgetConflictResult,
   type GoalDetail,
@@ -135,6 +136,19 @@ function nextActionLines(detail: GoalDetail): string[] {
   return lines
 }
 
+/**
+ * 完成条件的写入前置与冲突文案（单一所有者：初次保存与冲突重试共用）。
+ *
+ * 空条件不发送：只有追加版本的接口，没有清空/回滚，也不让重新确认失去对象。
+ */
+const CRITERIA_EMPTY_ERROR = '完成条件不能留空：这里只能追加新版本，不能把条件清空。'
+const CRITERIA_CONFLICT_ERROR =
+  '完成条件已在别处更新：你的草稿保留在输入框里。可以读取最新版本，或保留你的修改重试（重试前会重新读取版本）。'
+
+function criteriaDraftProblem(draft: string): string | null {
+  return draft.trim() ? null : CRITERIA_EMPTY_ERROR
+}
+
 export function GoalsPage() {
   const { goalId: routeGoalId } = useParams<{ goalId: string }>()
   const navigate = useNavigate()
@@ -176,6 +190,17 @@ export function GoalsPage() {
     error: string | null
   } | null>(null)
   const [reconfirmSuccess, setReconfirmSuccess] = useState('')
+  // 完成条件就地编辑（设计 B §8.2）：草稿、写入状态与公告都归页面所有，
+  // 按钮/输入框只是受控展示。`goalId` 跟着状态走，换目标时不会串台。
+  const [criteriaEditor, setCriteriaEditor] = useState<{ goalId: string; draft: string } | null>(null)
+  const [criteriaState, setCriteriaState] = useState<{
+    goalId: string
+    pending: boolean
+    error: string | null
+    conflict: boolean
+  } | null>(null)
+  const [criteriaNotice, setCriteriaNotice] = useState<{ goalId: string; text: string } | null>(null)
+  const criteriaInFlight = useRef(false)
   // 生命周期写入成功后的公告：状态变化要看得见（不只是卡片上一个词换了）。
   const [lifecycleNotice, setLifecycleNotice] = useState('')
   // 单飞锁用 ref：按钮被点得比一次渲染还快时，state 仍是旧的。
@@ -368,6 +393,35 @@ export function GoalsPage() {
   }
 
   /**
+   * 写响应里的 `goal` 是事务内详情：列表投影与详情卡都以它为准，不拿请求参数
+   * 拼一个「应该是什么样」。重新确认与完成条件编辑共用这一个入口。
+   */
+  function applyWrittenGoal(goal: GoalDetail) {
+    setGoals((current) =>
+      current.map((item) =>
+        item.id === goal.id
+          ? {
+              ...item,
+              intentStatus: goal.intentStatus,
+              name: goal.intent?.name ?? item.name,
+              shortName: goal.intent?.shortName ?? item.shortName,
+              goalKind: goal.intent?.goalKind ?? item.goalKind,
+              deadline: goal.intent?.deadline ?? item.deadline,
+              weeklyBudgetMinutes:
+                goal.intent?.weeklyBudgetMinutes ?? item.weeklyBudgetMinutes,
+              intentVersionNo: goal.intent?.versionNo ?? item.intentVersionNo,
+              lifecycleStatus: goal.lifecycleStatus,
+              completionConfirmation: goal.completionConfirmation,
+            }
+          : item,
+      ),
+    )
+    setLoadedGoal((current) =>
+      current && current.goalId === goal.id ? { ...current, detail: goal } : current,
+    )
+  }
+
+  /**
    * 重新确认完成条件（`POST .../completion-confirmation`）。
    *
    * 先读 Detail 拿 `intent.versionNo`——列表投影不带可写版本号，版本号不能猜；
@@ -395,21 +449,7 @@ export function GoalsPage() {
         expectedIntentVersionNo: versionNo,
       })
       // 只拿响应里的 goal 说话：它已经是写入后的事务内详情。
-      setGoals((current) =>
-        current.map((goal) =>
-          goal.id === goalId
-            ? {
-                ...goal,
-                lifecycleStatus: written.goal.lifecycleStatus,
-                intentVersionNo: written.goal.intent?.versionNo ?? goal.intentVersionNo,
-                completionConfirmation: written.goal.completionConfirmation,
-              }
-            : goal,
-        ),
-      )
-      setLoadedGoal((current) =>
-        current && current.goalId === goalId ? { ...current, detail: written.goal } : current,
-      )
+      applyWrittenGoal(written.goal)
       setReconfirmState(null)
       setReconfirmSuccess(
         written.status === 'already_confirmed'
@@ -444,6 +484,152 @@ export function GoalsPage() {
       setListStatus('error')
     }
     reloadDetail()
+  }
+
+  /**
+   * 完成条件就地编辑（设计 B §8.2 / `POST /api/goals/{id}/intent`）。
+   *
+   * 写只发 `completionCriteria` + 刚读到的 `expectedVersionNo`：后端按版本追加新的
+   * 意图版本（`goal_intent_service.update_goal`），完成确认因而派生为
+   * `reconfirm_required`——这一点必须在同一次交互里说出来。
+   * 409 不自动重试：保留草稿，两个选择都由用户显式点。
+   */
+  function beginCriteriaEdit(goal: GoalDetail) {
+    setCriteriaEditor({ goalId: goal.id, draft: goal.intent?.completionCriteria ?? '' })
+    setCriteriaState(null)
+    setCriteriaNotice(null)
+  }
+
+  function cancelCriteriaEdit() {
+    setCriteriaEditor(null)
+    setCriteriaState(null)
+  }
+
+  /** 真正写一次：成功/冲突/失败的处理只写在这里，两个入口（初次保存、重试）共用。 */
+  async function submitCriteriaChange(goalId: string, draft: string, versionNo: number) {
+    try {
+      const written = await updateGoalIntent(goalId, {
+        completionCriteria: draft.trim(),
+        expectedVersionNo: versionNo,
+      })
+      applyWrittenGoal(written.goal)
+      setCriteriaEditor(null)
+      setCriteriaState(null)
+      const savedVersion = written.goal.intent?.versionNo ?? versionNo + 1
+      setCriteriaNotice({
+        goalId,
+        text:
+          written.status === 'unchanged'
+            ? '完成条件没有变化，没有追加新的意图版本。'
+            : `完成条件已保存为意图 v${savedVersion} 版；之前那次确认因此失效，需要重新确认。`,
+      })
+    } catch (reason) {
+      if (
+        reason instanceof GoalApiError &&
+        (reason.status === 409 || reason.code === 'REVISION_CONFLICT')
+      ) {
+        setCriteriaState({ goalId, pending: false, error: CRITERIA_CONFLICT_ERROR, conflict: true })
+        return
+      }
+      setCriteriaState({
+        goalId,
+        pending: false,
+        error: `完成条件保存失败：${messageOf(reason)}`,
+        conflict: false,
+      })
+    } finally {
+      criteriaInFlight.current = false
+    }
+  }
+
+  async function saveCompletionCriteria(goal: GoalDetail) {
+    if (criteriaInFlight.current) return
+    const editor = criteriaEditor?.goalId === goal.id ? criteriaEditor : null
+    const versionNo = goal.intent?.versionNo
+    if (!editor || versionNo === undefined) {
+      setCriteriaState({
+        goalId: goal.id,
+        pending: false,
+        error: '这个目标还没有意图版本，无法保存完成条件。',
+        conflict: false,
+      })
+      return
+    }
+    const problem = criteriaDraftProblem(editor.draft)
+    if (problem) {
+      setCriteriaState({ goalId: goal.id, pending: false, error: problem, conflict: false })
+      return
+    }
+    criteriaInFlight.current = true
+    setCriteriaNotice(null)
+    setCriteriaState({ goalId: goal.id, pending: true, error: null, conflict: false })
+    await submitCriteriaChange(goal.id, editor.draft, versionNo)
+  }
+
+  /** 409 分支①：真的重读详情，把输入框换成最新条件（不写库）。 */
+  async function readLatestCriteria(goalId: string) {
+    if (criteriaInFlight.current) return
+    criteriaInFlight.current = true
+    setCriteriaState({ goalId, pending: true, error: null, conflict: false })
+    try {
+      const fresh = await getGoal(goalId)
+      applyWrittenGoal(fresh)
+      setCriteriaEditor({ goalId, draft: fresh.intent?.completionCriteria ?? '' })
+      setCriteriaState(null)
+      setCriteriaNotice({
+        goalId,
+        text: `已读取最新版本：意图 v${fresh.intent?.versionNo ?? '未知'}；输入框已换成最新完成条件。`,
+      })
+    } catch (reason) {
+      setCriteriaState({
+        goalId,
+        pending: false,
+        error: `读取最新版本失败：${messageOf(reason)}`,
+        conflict: true,
+      })
+    } finally {
+      criteriaInFlight.current = false
+    }
+  }
+
+  /** 409 分支②：先重读拿最新版本号，再用同一份草稿重试（用户显式点击，不自动重试）。 */
+  async function retryCriteriaChange(goalId: string) {
+    if (criteriaInFlight.current) return
+    const editor = criteriaEditor?.goalId === goalId ? criteriaEditor : null
+    if (!editor) return
+    const problem = criteriaDraftProblem(editor.draft)
+    if (problem) {
+      setCriteriaState({ goalId, pending: false, error: problem, conflict: true })
+      return
+    }
+    criteriaInFlight.current = true
+    setCriteriaState({ goalId, pending: true, error: null, conflict: false })
+    let fresh: GoalDetail
+    try {
+      fresh = await getGoal(goalId)
+    } catch (reason) {
+      criteriaInFlight.current = false
+      setCriteriaState({
+        goalId,
+        pending: false,
+        error: `重试前读取最新版本失败：${messageOf(reason)}`,
+        conflict: true,
+      })
+      return
+    }
+    applyWrittenGoal(fresh)
+    const versionNo = fresh.intent?.versionNo
+    if (versionNo === undefined) {
+      criteriaInFlight.current = false
+      setCriteriaState({
+        goalId,
+        pending: false,
+        error: '这个目标还没有意图版本，无法保存完成条件。',
+        conflict: true,
+      })
+      return
+    }
+    await submitCriteriaChange(goalId, editor.draft, versionNo)
   }
 
   async function changeLifecycle(status: LifecycleStatus) {
@@ -530,6 +716,14 @@ export function GoalsPage() {
       : ''
   const detailLoading = Boolean(selectedId) && !detail && !detailError
 
+  // 完成条件编辑态只对当前详情生效：换目标时旧草稿/旧公告不会跟过来。
+  const openCriteriaEditor =
+    detail && criteriaEditor?.goalId === detail.id ? criteriaEditor : null
+  const criteriaWriteState =
+    detail && criteriaState?.goalId === detail.id ? criteriaState : null
+  const criteriaSuccess =
+    detail && criteriaNotice?.goalId === detail.id ? criteriaNotice.text : ''
+
   const proposals = detail?.planRevisions.filter((revision) => revision.status === 'proposal') ?? []
   const goalStatus = detail?.lifecycleStatus
   // 详情区域展示的截止信息也只经 `lib/local-date` 计算。
@@ -543,7 +737,12 @@ export function GoalsPage() {
      * 先前这里的 `mx-auto max-w-5xl p-6` 在 1200px 默认窗口下既没真正限宽（可用宽 <
      * 1024），又叠出了第二层左右内边距，白丢 48px 内容宽。
      */
-    <section className="min-w-0 space-y-6 text-[var(--ink)] [overflow-wrap:anywhere]">
+    <section
+      className="min-w-0 space-y-6 text-[var(--ink)] [overflow-wrap:anywhere]"
+      data-goals-page-status="ready"
+      data-goal-detail-status={detail ? 'ready' : detailError ? 'error' : detailLoading ? 'loading' : 'none'}
+      data-goal-lifecycle-status={goalStatus ?? 'unspecified'}
+    >
       <PageHeader
         title="目标与计划"
         description="目标可以没有资料、没有 Objective、没有任务。计划先作为建议保存，采纳后才成为当前版本。"
@@ -659,8 +858,10 @@ export function GoalsPage() {
             目标列表读取失败；这不代表没有目标。
           </p>
         ) : null}
-        {listStatus === 'ready' && goals.length === 0 ? <p>还没有目标。</p> : null}
-        <ul className="space-y-3">
+        {listStatus === 'ready' && goals.length === 0 ? (
+          <p data-goals-status="empty">还没有目标。</p>
+        ) : null}
+        <ul className="space-y-3" data-goals-status={listStatus === 'ready' ? (goals.length ? 'ready' : 'empty') : listStatus}>
           {goals.map((goal) => (
             <GoalCard
               key={goal.id}
@@ -691,11 +892,15 @@ export function GoalsPage() {
       </section>
 
       {selectedId ? (
-        <section aria-label="目标详情读取状态" className="space-y-3">
+        <section
+          aria-label="目标详情读取状态"
+          className="space-y-3"
+          data-goal-detail-read-status={detailError ? 'error' : detailLoading ? 'loading' : 'ready'}
+        >
           {detailLoading ? <p role="status">正在读取目标…</p> : null}
           {detailError ? (
             <div role="alert" className={`${SURFACE_BLOCK} space-y-2 p-4`}>
-              <h2 className={CARD_TITLE}>无法打开这个目标</h2>
+              <h2 className={CARD_TITLE} data-goal-detail-error-status="detail_unreadable">无法打开这个目标</h2>
               <p className="text-sm text-[var(--error-text)]">{detailError}</p>
               <p className="text-sm text-[var(--secondary)]">
                 目标 {selectedId} 暂时读不到；这里不会自动跳到另一个目标。
@@ -760,22 +965,152 @@ export function GoalsPage() {
             <div
               className={`${SURFACE_BLOCK} space-y-1 p-3 text-sm`}
               data-testid="goal-completion-criteria"
+              data-criteria-status={detail.intent?.completionCriteria?.trim() ? 'set' : 'unset'}
+              data-criteria-editor={openCriteriaEditor ? 'open' : 'closed'}
+              data-criteria-intent-version={detail.intent?.versionNo ?? 'unknown'}
+              data-criteria-write-status={
+                criteriaWriteState
+                  ? criteriaWriteState.error
+                    ? 'error'
+                    : criteriaWriteState.pending
+                      ? 'pending'
+                      : criteriaWriteState.conflict
+                        ? 'conflict'
+                        : 'idle'
+                  : 'idle'
+              }
             >
-              <h3 className={SUBSECTION_TITLE}>完成条件</h3>
-              <p>
-                {detail.intent?.completionCriteria?.trim() || '尚未设置完成标准。'}
-              </p>
+              <div className="flex flex-wrap items-start justify-between gap-2">
+                <h3 className={SUBSECTION_TITLE}>完成条件</h3>
+                {!openCriteriaEditor && detail.intent ? (
+                  <Button
+                    type="button"
+                    variant="ghost"
+                    onClick={() => beginCriteriaEdit(detail)}
+                  >
+                    编辑
+                  </Button>
+                ) : null}
+              </div>
+              {openCriteriaEditor ? (
+                <form
+                  className="space-y-2"
+                  onSubmit={(event) => {
+                    event.preventDefault()
+                    void saveCompletionCriteria(detail)
+                  }}
+                >
+                  <label className="block space-y-1 text-xs text-[var(--secondary)]">
+                    <span>完成条件</span>
+                    <textarea
+                      data-testid="goal-completion-criteria-input"
+                      rows={3}
+                      value={openCriteriaEditor.draft}
+                      disabled={criteriaWriteState?.pending ?? false}
+                      onChange={(event) =>
+                        setCriteriaEditor({ goalId: detail.id, draft: event.target.value })
+                      }
+                      className="w-full rounded-lg border border-[var(--border)] bg-[var(--panel-bg)] px-3 py-2 text-sm text-[var(--ink)]"
+                    />
+                  </label>
+                  <p className="text-xs leading-5 text-[var(--secondary)]">
+                    写清楚三件事：范围（哪些内容）/ 可观察行为（能做什么）/ 谁判定（你自己核对）。
+                    反例「掌握某某」不可核对，写进去只会得到一条永远无法确认的条件。
+                  </p>
+                  <p className="text-xs leading-5 text-[var(--secondary)]">
+                    保存会追加一个新的意图版本（当前 v{detail.intent?.versionNo ?? '未知'}）；
+                    之前的确认会因此失效，需要重新确认。
+                  </p>
+                  <div className="flex flex-wrap gap-2">
+                    {/* 409 之后只剩两个显式选择：旧版本号重发只会再 409 一次。 */}
+                    {criteriaWriteState?.conflict ? null : (
+                      <Button
+                        variant="primary"
+                        type="submit"
+                        disabled={criteriaWriteState?.pending ?? false}
+                      >
+                        保存（追加新版本）
+                      </Button>
+                    )}
+                    <Button
+                      type="button"
+                      variant="secondary"
+                      disabled={criteriaWriteState?.pending ?? false}
+                      onClick={cancelCriteriaEdit}
+                    >
+                      取消
+                    </Button>
+                    {criteriaWriteState?.conflict ? (
+                      <>
+                        <Button
+                          type="button"
+                          variant="secondary"
+                          disabled={criteriaWriteState.pending}
+                          onClick={() => void readLatestCriteria(detail.id)}
+                        >
+                          读取最新版本
+                        </Button>
+                        <Button
+                          type="button"
+                          variant="secondary"
+                          disabled={criteriaWriteState.pending}
+                          onClick={() => void retryCriteriaChange(detail.id)}
+                        >
+                          保留我的修改重试
+                        </Button>
+                      </>
+                    ) : null}
+                  </div>
+                  {criteriaWriteState?.pending ? (
+                    <p role="status" className="text-xs text-[var(--secondary)]">
+                      正在保存，请稍候。
+                    </p>
+                  ) : null}
+                  {criteriaWriteState?.error ? (
+                    <p
+                      role="alert"
+                      data-testid="goal-completion-criteria-error"
+                      className="text-sm text-[var(--error-text)]"
+                    >
+                      {criteriaWriteState.error}
+                    </p>
+                  ) : null}
+                </form>
+              ) : (
+                <p>
+                  {detail.intent?.completionCriteria?.trim() || '尚未设置完成标准。'}
+                </p>
+              )}
               <CompletionConfirmationNotice
                 confirmation={detail.completionConfirmation}
                 onReconfirm={() => void reconfirmCompletion(detail.id)}
                 pending={reconfirmState?.goalId === detail.id && reconfirmState.pending}
                 error={reconfirmState?.goalId === detail.id ? reconfirmState.error : null}
               />
+              {criteriaSuccess ? (
+                <p
+                  role="status"
+                  aria-live="polite"
+                  data-testid="goal-completion-criteria-notice"
+                  data-criteria-notice-status="appended"
+                  className="text-sm font-medium text-[var(--primary)]"
+                >
+                  {criteriaSuccess}
+                </p>
+              ) : null}
             </div>
 
             <div
               className={`${SURFACE_BLOCK} space-y-1 p-3 text-sm`}
               data-testid="goal-progress-summary"
+              data-progress-status={goalProgress ? 'ready' : detailError ? 'error' : 'loading'}
+              data-progress-task-completion={
+                goalProgress
+                  ? goalProgress.progress.taskCompletion.planRevisionNo === null
+                    ? 'no_plan'
+                    : `${goalProgress.progress.taskCompletion.byStatus.done ?? 0}/${goalProgress.progress.taskCompletion.tasks}`
+                  : 'unknown'
+              }
             >
               <h3 className={SUBSECTION_TITLE}>可观察进度</h3>
               <ul className="space-y-0.5">
@@ -884,7 +1219,7 @@ export function GoalsPage() {
             </div>
           </div>
 
-          <div className="space-y-2">
+          <div className="space-y-2" data-plan-status={detail.plan ? 'present' : 'empty'}>
             <h3 className={SUBSECTION_TITLE}>当前计划</h3>
             {detail.plan ? (
               <>
@@ -893,7 +1228,7 @@ export function GoalsPage() {
                 </p>
                 <ul className="space-y-2">
                   {detail.plan.tasks.map((task) => (
-                    <li key={task.id} className={`${SURFACE_BLOCK} p-3`}>
+                    <li key={task.id} className={`${SURFACE_BLOCK} p-3`} data-task-status={task.status}>
                       <div className="flex flex-wrap items-center gap-2">
                         <span className="font-medium">{task.title}</span>
                         <span className="text-sm text-[var(--secondary)]">

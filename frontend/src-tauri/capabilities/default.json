@@ -4,9 +4,6 @@
   "description": "Capability for the main window",
   "windows": ["main"],
   "permissions": [
-    "core:default",
-    "core:window:allow-set-title",
-    "shell:allow-open",
-    "process:default"
+    "core:window:allow-set-title"
   ]
 }

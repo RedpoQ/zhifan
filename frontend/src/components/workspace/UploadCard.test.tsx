@@ -13,6 +13,20 @@ function setup() {
   render(<UploadCard {...callbacks} />)
   return { ...callbacks, input: screen.getByLabelText('上传资料文件') as HTMLInputElement }
 }
+/**
+ * 上传按钮是页面里唯一的动作按钮：状态读 `data-state`（值就是 `status`），
+ * 不读按钮文案。保留的文案只有错误提示原文与“不伪造进度”的说明句。
+ */
+function uploadButton(): HTMLElement {
+  return screen.getByRole('button')
+}
+const COPY = {
+  uploadFailed: '上传未完成',
+  singleFileOnly: '每次仅支持上传一个文件',
+  noFakeProgress: '暂无可验证的进度百分比',
+  networkError: '服务不可达',
+}
+
 it('offers one native keyboard-operable picker without nested interactive roles', async () => {
   const { input } = setup()
   const picker = vi.spyOn(input, 'click')
@@ -27,7 +41,7 @@ it('offers one native keyboard-operable picker without nested interactive roles'
 it.each(['slides.ppt', 'document.doc', 'archive.zip'])('rejects unsupported %s before making a request', async (name) => {
   const { input, onUploadError } = setup()
   fireEvent.change(input, { target: { files: [new File(['text'], name)] } })
-  expect(screen.getByRole('alert')).toHaveTextContent('上传未完成')
+  expect(screen.getByRole('alert')).toHaveTextContent(COPY.uploadFailed)
   expect(onUploadError).toHaveBeenCalledOnce()
   expect(uploadDocument).not.toHaveBeenCalled()
 })
@@ -48,9 +62,9 @@ it('rejects excessive size before upload', () => {
 })
 it('rejects multi-file drop instead of silently discarding extra files', () => {
   setup()
-  const dropZone = screen.getByRole('button', { name: '选择文件' }).parentElement!
+  const dropZone = uploadButton().parentElement!
   fireEvent.drop(dropZone, { dataTransfer: { files: [new File(['a'], 'a.md'), new File(['b'], 'b.md')] } })
-  expect(screen.getByRole('alert')).toHaveTextContent('每次仅支持上传一个文件')
+  expect(screen.getByRole('alert')).toHaveTextContent(COPY.singleFileOnly)
   expect(uploadDocument).not.toHaveBeenCalled()
 })
 it('locks concurrent uploads, reports actual response, and permits choosing the same file again', async () => {
@@ -62,8 +76,9 @@ it('locks concurrent uploads, reports actual response, and permits choosing the 
   fireEvent.change(input, { target: { files: [file] } })
   expect(uploadDocument).toHaveBeenCalledTimes(1)
   expect(onUploadStart).toHaveBeenCalledWith({ fileName: 'study.md' })
-  expect(screen.getByRole('button', { name: '上传中' })).toBeDisabled()
-  expect(screen.getByRole('status')).toHaveTextContent('暂无可验证的进度百分比')
+  expect(uploadButton()).toHaveAttribute('data-state', 'uploading')
+  expect(uploadButton()).toBeDisabled()
+  expect(screen.getByRole('status')).toHaveTextContent(COPY.noFakeProgress)
   const result = { documentId: 'doc-1', title: '合成资料', fileName: 'study.md', pageCount: 1, chunkCount: 1, status: 'processing' } as UploadDocumentResponse
   await act(async () => { resolve(result) })
   expect(onUploadSuccess).toHaveBeenCalledWith(result)
@@ -72,11 +87,15 @@ it('locks concurrent uploads, reports actual response, and permits choosing the 
   expect(uploadDocument).toHaveBeenCalledTimes(2)
 })
 it('reports network failure without claiming parsed success and unlocks retry', async () => {
-  vi.mocked(uploadDocument).mockRejectedValue(new Error('服务不可达'))
+  vi.mocked(uploadDocument).mockRejectedValue(new Error(COPY.networkError))
   const { input, onUploadError } = setup()
   fireEvent.change(input, { target: { files: [new File(['text'], 'study.md')] } })
-  await waitFor(() => expect(onUploadError).toHaveBeenCalledWith({ fileName: 'study.md', message: '服务不可达' }))
-  expect(screen.getByRole('alert')).toHaveTextContent('服务不可达')
-  expect(screen.getByRole('button', { name: '选择文件' })).toBeEnabled()
-  expect(screen.queryByText('已解析')).not.toBeInTheDocument()
+  await waitFor(() =>
+    expect(onUploadError).toHaveBeenCalledWith({ fileName: 'study.md', message: COPY.networkError }),
+  )
+  expect(screen.getByRole('alert')).toHaveTextContent(COPY.networkError)
+  // 失败后按钮重新可用（可以再选同一个文件），但状态如实是 failed。
+  expect(uploadButton()).toHaveAttribute('data-state', 'failed')
+  expect(uploadButton()).toBeEnabled()
+  expect(uploadButton()).not.toHaveAttribute('data-state', 'success')
 })

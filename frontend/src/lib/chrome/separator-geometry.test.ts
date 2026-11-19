@@ -9,7 +9,7 @@ import {
   resolveSeparatorExtent,
   stepRatio,
 } from '@/lib/chrome/separator-geometry'
-import { SHELL_MIN_WIDTHS, SHELL_REFERENCE_WIDTH, ratioDelta as shellRatioDelta } from '@/lib/chrome/shell-layout'
+import { SHELL_MIN_WIDTHS, SHELL_REFERENCE_WIDTH } from '@/lib/chrome/shell-layout'
 
 /**
  * 分隔线换算只有一份（`.logs/AUDIT_UX_20261112.md` F11）。
@@ -28,9 +28,8 @@ describe('分隔线换算：指针位移 → 比例', () => {
     expect(resolveSeparatorExtent(-5)).toBe(SEPARATOR_REFERENCE_EXTENT)
   })
 
-  it('与 shell-layout 的同名导出是同一份实现', () => {
+  it('外壳与内容分屏共用同一份参考跨度', () => {
     expect(SHELL_REFERENCE_WIDTH).toBe(SEPARATOR_REFERENCE_EXTENT)
-    expect(shellRatioDelta).toBe(ratioDelta)
   })
 
   it('起点比例来自第一栏实际宽度，折叠时就是图标栏', () => {

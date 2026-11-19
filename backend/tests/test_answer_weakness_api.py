@@ -5,6 +5,8 @@ from __future__ import annotations
 from pathlib import Path
 
 import pytest
+
+from tests.model_support import JudgmentStubModel, use_stub_model
 from fastapi.testclient import TestClient
 
 from app.main import app
@@ -18,6 +20,12 @@ from app.services.question_service import (
 )
 from app.storage import database, init_database, insert_chunks, insert_document, insert_question
 from app.storage.repositories import list_questions
+
+@pytest.fixture(autouse=True)
+def _stub_model(monkeypatch: pytest.MonkeyPatch) -> None:
+    """These tests are about persistence/answer flow, not model availability."""
+    use_stub_model(monkeypatch, JudgmentStubModel())
+
 
 client = TestClient(app)
 

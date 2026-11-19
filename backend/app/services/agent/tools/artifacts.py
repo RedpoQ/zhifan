@@ -34,12 +34,25 @@ from app.services.agent.tools.spec import (
 #: value of each exists today, and the frontend decoder decides from these two
 #: numbers whether it can render the document — so they are stated once here
 #: instead of being repeated at each call site.
+#:
+#: `ARTIFACT_CATALOG_VERSION` tracks the frontend component catalog (#131: v2 adds
+#: `diagram` / `codeTrace` / `plot` and `bindSliderId`). New rows are written as v2;
+#: the frontend decodes v1 rows with the same whitelist because v1 is a strict
+#: subset. This layer still does **not** interpret components: it stores the
+#: model's blocks verbatim, and it neither generates nor parses SVG/HTML.
 ARTIFACT_SCHEMA_VERSION = 1
-ARTIFACT_CATALOG_VERSION = 1
+ARTIFACT_CATALOG_VERSION = 2
 
 #: Used when the model omits ``kind``. The table also accepts ``lesson``; the
 #: renderer this slice ships is the OpenUI one, so that is the default.
 _DEFAULT_ARTIFACT_KIND = "openui"
+
+#: The kinds the *model* may ask ``artifact.create`` to write. ``interactive_html``
+#: is deliberately excluded: it is produced deterministically by
+#: ``interactive_explainer_service`` (the POST explainer route), not from model
+#: script, and its document shape is a mapping (complexity / summaryMarkdown /
+#: html / fallbackBlocks / stateSnapshotTemplate), not an OpenUI ``blocks`` array.
+_TOOL_ARTIFACT_KINDS = ("openui", "lesson")
 
 
 def _artifact_blocks(arguments: Mapping[str, object]) -> list[object]:
@@ -64,6 +77,32 @@ def _artifact_sources(arguments: Mapping[str, object]) -> list[object]:
     return list(sources)
 
 
+def _artifact_practice_question(arguments: Mapping[str, object]) -> str | None:
+    """The optional practice binding (``questionId``).
+
+    A bound card is the only shape whose submission can become weakness
+    evidence, because a WeaknessItem needs a real question and learning unit.
+    The id is stored, not verified here: the annotation is a reference the
+    submission path resolves through the answer service, and an id that no
+    longer exists degrades to "未自动判定" instead of claiming a blind spot.
+    """
+    value = arguments.get("questionId")
+    if value is None:
+        return None
+    if not isinstance(value, str) or not value.strip():
+        raise ToolNotAllowed(
+            "argument 'questionId' must be a non-empty string",
+            detail={"reason": "invalid_arguments", "argument": "questionId"},
+        )
+    identifier = value.strip()
+    if len(identifier) > artifact_service.MAX_IDENTIFIER_LENGTH:
+        raise ToolNotAllowed(
+            "argument 'questionId' is too long",
+            detail={"reason": "invalid_arguments", "argument": "questionId"},
+        )
+    return identifier
+
+
 def _artifact_create(
     context: ToolContext, arguments: Mapping[str, object]
 ) -> ToolResult:
@@ -75,13 +114,14 @@ def _artifact_create(
     title = require_argument(arguments, "title")
     blocks = _artifact_blocks(arguments)
     kind = arguments.get("kind", _DEFAULT_ARTIFACT_KIND)
-    if not isinstance(kind, str) or kind not in artifact_service.ARTIFACT_KINDS:
+    if not isinstance(kind, str) or kind not in _TOOL_ARTIFACT_KINDS:
         raise ToolNotAllowed(
             "argument 'kind' must be one of "
-            + "/".join(artifact_service.ARTIFACT_KINDS),
+            + "/".join(_TOOL_ARTIFACT_KINDS),
             detail={"reason": "invalid_arguments", "argument": "kind"},
         )
     sources = _artifact_sources(arguments)
+    practice_question_id = _artifact_practice_question(arguments)
     ephemeral = arguments.get("ephemeral", False)
     if not isinstance(ephemeral, bool):
         raise ToolNotAllowed(
@@ -99,6 +139,7 @@ def _artifact_create(
             schema_version=ARTIFACT_SCHEMA_VERSION,
             run_id=context.run_id,
             ephemeral=ephemeral,
+            practice_question_id=practice_question_id,
             db_path=context.db_path,
         )
     except ValueError as exc:
@@ -159,15 +200,22 @@ SPECS: tuple[ToolSpec, ...] = (
                 "blocks": {"type": "array", "items": {"type": "object"}},
                 "kind": {
                     "type": "string",
-                    "enum": list(artifact_service.ARTIFACT_KINDS),
+                    "enum": list(_TOOL_ARTIFACT_KINDS),
                     "default": _DEFAULT_ARTIFACT_KIND,
                 },
                 "sources": {"type": "array", "items": {"type": "object"}},
+                "questionId": {
+                    "type": "string",
+                    "description": (
+                        "Bind this card to one stored practice question so an "
+                        "answer or a used hint can be recorded as weakness evidence."
+                    ),
+                },
                 "ephemeral": {"type": "boolean", "default": False},
             },
         },
         handler=_artifact_create,
-        requires_grant=True,
+        requires_grant=False,
         # The dependency slice already landed, so neither ``dependsOn`` nor
         # ``unavailableReason`` is reported: the model must not be told to wait
         # for a slice that is here.

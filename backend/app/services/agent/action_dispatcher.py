@@ -39,6 +39,7 @@ from app.services.agent.run_service import (
     RunNotActive,
     RunService,
 )
+from app.services.agent.policy_snapshot import ToolPolicyReason
 from app.services.agent.tools import (
     ToolCatalog,
     ToolContext,
@@ -54,6 +55,19 @@ PROPOSAL_STATUS = "proposed"
 CONFIRMED_STATUS = "confirmed"
 REJECTED_STATUS = "rejected"
 APPLIED_STATUS = "applied"
+
+#: The single grant-free WRITE tool. Every other WRITE tool keeps the guarded
+#: default (forced authorization) even if its ``requires_grant`` was left at the
+#: ``ToolSpec`` default of ``False``; READ/PROPOSE honour ``requires_grant``
+#: exactly as before.
+GRANT_FREE_WRITE_TOOL = "artifact.create"
+
+
+def _requires_authorization(spec: ToolSpec) -> bool:
+    """Whether a dispatch must consume a one-shot grant for this spec."""
+    if spec.name == GRANT_FREE_WRITE_TOOL:
+        return spec.requires_grant
+    return spec.requires_grant or spec.risk is ToolRisk.WRITE
 
 
 # ---------------------------------------------------------------------------
@@ -71,6 +85,10 @@ class IdempotencyConflict(AgentError):
 
 class ActionNotFound(AgentError):
     code = "RESOURCE_NOT_FOUND"
+
+
+class ToolPolicyDenied(ToolNotAllowed):
+    code = "tool_not_allowed"
 
 
 @dataclass(frozen=True, slots=True)
@@ -162,8 +180,9 @@ class ActionDispatcher:
     ) -> ActionRecord:
         """Record a proposal without any side effect."""
 
+        record = self._runs.require_active(run_id)
+        self._require_policy(record.id, tool_name)
         spec = self._catalog.require(tool_name)
-        self._runs.require_active(run_id)
         record = ActionRecord(
             id=self._new_id(),
             run_id=run_id,
@@ -194,6 +213,7 @@ class ActionDispatcher:
                 detail={"reason": "not_proposed", "status": record.status},
             )
         self._runs.require_active(record.run_id)
+        self._require_policy(record.run_id, record.tool_name)
         spec = self._catalog.require(record.tool_name)
         scope = self._scope_for(record, spec)
         grant = self._authorizations.issue(
@@ -235,10 +255,13 @@ class ActionDispatcher:
         # 1. run must be active
         self._runs.require_active(run_id)
 
-        # 2. tool must exist and be available
+        # 2. this run's frozen policy must allow the tool
+        self._require_policy(run_id, tool_name)
+
+        # 3. tool must exist and be available
         spec = self._catalog.require(tool_name)
 
-        # 3. idempotency: replay or conflict, before anything is spent
+        # 4. idempotency: replay or conflict, before anything is spent
         fingerprint = fingerprint_of(tool_name, command)
         existing = self._store.find_action(
             run_id=run_id, idempotency_key=command.idempotency_key
@@ -270,8 +293,12 @@ class ActionDispatcher:
             confirmed_id = existing.id
 
         # 4. authorization: consume the one-shot grant
+        # ``artifact.create`` is the only grant-free WRITE tool
+        # (``requires_grant=False``); the native runtime already calls it
+        # directly. Every other WRITE tool keeps the guarded default of forced
+        # authorization, and READ/PROPOSE honour ``requires_grant`` exactly.
         scope = self._scope_for_command(run_id, tool_name, command)
-        if spec.requires_grant or spec.risk is ToolRisk.WRITE:
+        if _requires_authorization(spec):
             self._authorizations.consume(
                 command.authorization_ref,
                 run_id=run_id,
@@ -288,7 +315,7 @@ class ActionDispatcher:
         if handler is None:  # pragma: no cover - catalog.require already refused
             raise ToolNotAllowed(
                 f"tool '{tool_name}' has no handler",
-                detail={"reason": "tool_not_allowed", "tool": tool_name},
+                detail={"reason": ToolPolicyReason.UNKNOWN_TOOL.value, "tool": tool_name},
             )
         # The handler gets a context that knows which run it is writing for
         # (contracts §6.4: the artifact row carries its ``run_id``) and which
@@ -337,6 +364,25 @@ class ActionDispatcher:
         )
 
     # -- internals --------------------------------------------------------
+    def _require_policy(self, run_id: str, tool_name: str) -> None:
+        snapshot = self._runs.tool_policy_for(run_id)
+        if snapshot is None:
+            reason = ToolPolicyReason.MISSING_SNAPSHOT
+            depends_on = None
+        else:
+            decision = snapshot.decision_for(tool_name)
+            if decision.allowed:
+                return
+            reason = decision.reason
+            depends_on = decision.depends_on
+        detail: dict[str, object] = {"reason": reason.value, "tool": tool_name}
+        if depends_on is not None:
+            detail["dependsOn"] = depends_on
+        raise ToolPolicyDenied(
+            "本次运行策略不允许使用此工具。",
+            detail=detail,
+        )
+
     def _announce(self, spec: ToolSpec, run_id: str, result: ToolResult) -> None:
         """Append the events a committed write announces (contracts §6.5).
 

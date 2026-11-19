@@ -9,6 +9,18 @@ import { afterEach, expect, it, vi } from 'vitest'
 
 import { NoteSearch } from './NoteSearch'
 
+/** 查询词与命中标题是数据（进 URL、进结果行），不是界面文案。 */
+const QUERY = '区间减半'
+const SHORT_QUERY = '区间'
+const MISSING_QUERY = '完全不存在的词'
+const HIT_TITLE = '二分查找'
+
+/** 保留的文案（唯一来源）：模式提示、空态关键句、错误原文。 */
+const COPY = {
+  minChars: '至少三个字符',
+  migrationRequired: '数据库尚未初始化',
+}
+
 type Call = { url: URL; method: string }
 
 type Reply = { status?: number; body: unknown }
@@ -56,17 +68,17 @@ it('提交查询后按 FTS 结果渲染标题与片段', async () => {
   render(<NoteSearch />)
 
   expect(screen.getByTestId('note-search-idle')).toBeInTheDocument()
-  fireEvent.change(screen.getByTestId('note-search-input'), { target: { value: '区间减半' } })
+  fireEvent.change(screen.getByTestId('note-search-input'), { target: { value: QUERY } })
   fireEvent.click(screen.getByTestId('note-search-submit'))
 
   const results = await screen.findByTestId('note-search-results')
-  expect(results).toHaveTextContent('二分查找')
-  expect(results).toHaveTextContent('区间减半')
+  expect(results).toHaveTextContent(HIT_TITLE)
+  expect(results).toHaveTextContent(QUERY)
   expect(screen.getByTestId('note-search-count')).toHaveTextContent('1–2 / 2')
 
   const call = calls[0]
   expect(call.url.pathname).toBe('/api/notes/search')
-  expect(call.url.searchParams.get('q')).toBe('区间减半')
+  expect(call.url.searchParams.get('q')).toBe(QUERY)
   expect(call.url.searchParams.get('limit')).toBe('10')
   expect(call.url.searchParams.get('offset')).toBe('0')
   // FTS 结果不显示短查询提示。
@@ -79,20 +91,20 @@ it('短查询明确显示子串匹配模式', async () => {
   }))
   render(<NoteSearch />)
 
-  fireEvent.change(screen.getByTestId('note-search-input'), { target: { value: '区间' } })
+  fireEvent.change(screen.getByTestId('note-search-input'), { target: { value: SHORT_QUERY } })
   fireEvent.click(screen.getByTestId('note-search-submit'))
 
-  expect(await screen.findByTestId('note-search-mode')).toHaveTextContent('至少三个字符')
+  expect(await screen.findByTestId('note-search-mode')).toHaveTextContent(COPY.minChars)
 })
 
 it('没有匹配是空状态，不是错误', async () => {
   stubApi(() => ({ body: { items: [], total: 0, limit: 10, offset: 0, mode: 'fts' } }))
   render(<NoteSearch />)
 
-  fireEvent.change(screen.getByTestId('note-search-input'), { target: { value: '完全不存在的词' } })
+  fireEvent.change(screen.getByTestId('note-search-input'), { target: { value: MISSING_QUERY } })
   fireEvent.click(screen.getByTestId('note-search-submit'))
 
-  expect(await screen.findByTestId('note-search-empty')).toHaveTextContent('没有匹配「完全不存在的词」的笔记')
+  expect(await screen.findByTestId('note-search-empty')).toHaveTextContent(MISSING_QUERY)
   expect(screen.queryByTestId('note-search-error')).toBeNull()
   expect(screen.queryByTestId('note-search-results')).toBeNull()
 })
@@ -112,7 +124,7 @@ it('请求失败显示错误与重试，不伪装成空结果', async () => {
   fireEvent.click(screen.getByTestId('note-search-submit'))
 
   const error = await screen.findByTestId('note-search-error')
-  expect(error).toHaveTextContent('数据库尚未初始化')
+  expect(error).toHaveTextContent(COPY.migrationRequired)
   expect(screen.queryByTestId('note-search-empty')).toBeNull()
 
   fireEvent.click(screen.getByTestId('note-search-retry'))
@@ -134,7 +146,7 @@ it('分页按钮按 offset 前进后退，并保留查询词', async () => {
   })
   render(<NoteSearch pageSize={1} />)
 
-  fireEvent.change(screen.getByTestId('note-search-input'), { target: { value: '区间' } })
+  fireEvent.change(screen.getByTestId('note-search-input'), { target: { value: SHORT_QUERY } })
   fireEvent.click(screen.getByTestId('note-search-submit'))
   await screen.findByTestId('note-search-results')
 
@@ -144,7 +156,7 @@ it('分页按钮按 offset 前进后退，并保留查询词', async () => {
   fireEvent.click(screen.getByTestId('note-search-next'))
   await waitFor(() => expect(screen.getByTestId('note-search-count')).toHaveTextContent('2–2 / 3'))
   expect(calls.at(-1)?.url.searchParams.get('offset')).toBe('1')
-  expect(calls.at(-1)?.url.searchParams.get('q')).toBe('区间')
+  expect(calls.at(-1)?.url.searchParams.get('q')).toBe(SHORT_QUERY)
 
   fireEvent.click(screen.getByTestId('note-search-prev'))
   await waitFor(() => expect(screen.getByTestId('note-search-count')).toHaveTextContent('1–1 / 3'))

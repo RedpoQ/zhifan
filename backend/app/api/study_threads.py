@@ -1,0 +1,319 @@
+"""Thin API for study threads (G10: validation → service → error mapping).
+
+No route here imports ``app.storage``, holds a transaction or writes SQL. Reads
+are pure; every write carries an ``idempotencyKey``. Nested state shapes follow
+the handoff contract: ``artifactNoteState`` and ``sourceState`` are objects with
+``status`` plus the current object, and a free-text challenge reports
+``formalJudgement`` instead of inventing a score.
+"""
+from __future__ import annotations
+
+from typing import Any
+
+from fastapi import APIRouter, HTTPException, Query, Response
+from pydantic import BaseModel, Field
+
+from app.services import study_thread_service as service
+
+router = APIRouter(tags=["study-threads"])
+
+MAX_ID = service.MAX_ID_LENGTH
+MAX_TITLE = service.MAX_TITLE_LENGTH
+MAX_PROBLEM = service.MAX_PROBLEM_LENGTH
+MAX_QUOTE = service.MAX_QUOTE_LENGTH
+MAX_EVIDENCE = service.MAX_EVIDENCE_LENGTH
+MAX_SUMMARY = service.MAX_SUMMARY_LENGTH
+MAX_PROMPT = service.MAX_PROMPT_LENGTH
+MAX_ANSWER = service.MAX_ANSWER_LENGTH
+MAX_APPEND = service.MAX_NOTE_APPEND_LENGTH
+
+
+class CreateThreadRequest(BaseModel):
+    idempotencyKey: str = Field(min_length=1, max_length=MAX_ID)
+    problemStatement: str = Field(min_length=1, max_length=MAX_PROBLEM)
+    title: str | None = Field(default=None, max_length=MAX_TITLE)
+    sourceRef: dict[str, Any] | None = None
+    noteId: str | None = Field(default=None, max_length=MAX_ID)
+
+
+class UpdateThreadRequest(BaseModel):
+    idempotencyKey: str = Field(min_length=1, max_length=MAX_ID)
+    expectedThreadRevision: int = Field(ge=1)
+    title: str | None = Field(default=None, max_length=MAX_TITLE)
+    problemStatement: str | None = Field(default=None, max_length=MAX_PROBLEM)
+    sourceRef: dict[str, Any] | None = None
+    noteId: str | None = Field(default=None, max_length=MAX_ID)
+    checkpointSummary: str | None = Field(default=None, max_length=MAX_SUMMARY)
+    nextAction: str | None = Field(default=None, max_length=MAX_SUMMARY)
+
+
+class CheckpointNoteRequest(BaseModel):
+    confirmed: bool
+    expectedRevision: int = Field(ge=1)
+    appendMarkdown: str = Field(min_length=1, max_length=MAX_APPEND)
+
+
+class AppendCheckpointRequest(BaseModel):
+    idempotencyKey: str = Field(min_length=1, max_length=MAX_ID)
+    expectedThreadRevision: int = Field(ge=1)
+    entryKind: str = Field(min_length=1, max_length=80)
+    learnerQuote: str | None = Field(default=None, max_length=MAX_QUOTE)
+    sourceRef: dict[str, Any] | None = None
+    evidenceQuote: str | None = Field(default=None, max_length=MAX_EVIDENCE)
+    checkpointSummary: str | None = Field(default=None, max_length=MAX_SUMMARY)
+    nextAction: str | None = Field(default=None, max_length=MAX_SUMMARY)
+    note: CheckpointNoteRequest | None = None
+
+
+class StartChallengeRequest(BaseModel):
+    idempotencyKey: str = Field(min_length=1, max_length=MAX_ID)
+    expectedThreadRevision: int = Field(ge=1)
+    mode: str = Field(default="manual", min_length=1, max_length=40)
+    promptBody: str | None = Field(default=None, max_length=MAX_PROMPT)
+    targetSource: dict[str, Any] | None = None
+    focusHint: str | None = Field(default=None, max_length=MAX_SUMMARY)
+    # Only the id of an existing question this thread may bind. The option set and
+    # the standard stay on the server; a client that sends anything else (correct
+    # keys, a verdict, an option list) gets it ignored by this model.
+    practiceQuestionId: str | None = Field(default=None, max_length=MAX_ID)
+
+
+class SubmitChallengeRequest(BaseModel):
+    idempotencyKey: str = Field(min_length=1, max_length=MAX_ID)
+    answerText: str | None = Field(default=None, max_length=MAX_ANSWER)
+    noteRevision: int | None = Field(default=None, ge=1)
+    # Keys of the stored question's declared options. The server re-checks them
+    # against the frozen binding; an index or client text is never a selection.
+    selectedOptionKeys: list[str] | None = Field(default=None, max_length=64)
+
+
+class GeneratePracticePackRequest(BaseModel):
+    # Optional focus hint for the model.
+    focusHint: str | None = Field(default=None, max_length=MAX_SUMMARY)
+    # ``regenerate=true`` asks for a new pack version; it requires a client
+    # idempotency key so a retry replays the committed pack instead of paying for
+    # a second generation or writing a second set of questions. The legacy empty
+    # body stays cache-or-generate by content.
+    regenerate: bool = False
+    idempotencyKey: str | None = Field(default=None, max_length=MAX_ID)
+
+
+class SubmitPracticePackItemRequest(BaseModel):
+    idempotencyKey: str = Field(min_length=1, max_length=MAX_ID)
+    # Exactly one option key of this pack item (true_false / single_choice).
+    selectedKey: str | None = Field(default=None, max_length=MAX_ID)
+    hintUsed: bool = False
+
+
+def _call(fn, *args, **kwargs) -> Any:
+    try:
+        return fn(*args, db_path=service.default_db_path(), **kwargs)
+    except service.StudyThreadError as exc:
+        detail: dict[str, Any] = {"code": exc.code, "message": str(exc)}
+        if exc.details:
+            detail["details"] = exc.details
+        raise HTTPException(status_code=exc.status, detail=detail) from exc
+
+
+@router.get("/study-threads")
+def list_study_threads(
+    limit: int = Query(default=service.DEFAULT_LIST_LIMIT, ge=1),
+    cursor: str | None = Query(default=None, max_length=2000),
+):
+    return _call(service.list_threads, limit=limit, cursor=cursor)
+
+
+@router.post("/study-threads")
+def create_study_thread(body: CreateThreadRequest, response: Response):
+    result = _call(
+        service.create_thread,
+        problem_statement=body.problemStatement,
+        idempotency_key=body.idempotencyKey,
+        title=body.title,
+        source=body.sourceRef,
+        note_id=body.noteId,
+    )
+    # Creation is a new resource; a replayed receipt is just a read of it.
+    response.status_code = 201 if result["status"] == service.APPLIED else 200
+    return result
+
+
+@router.get("/study-threads/{thread_id}")
+def get_study_thread(
+    thread_id: str,
+    checkpoint_limit: int = Query(
+        default=service.DEFAULT_CHECKPOINT_LIMIT, ge=1, le=service.MAX_CHECKPOINT_LIMIT
+    ),
+):
+    return _call(
+        service.get_thread_bundle,
+        thread_id,
+        checkpoint_limit=checkpoint_limit,
+    )
+
+
+@router.patch("/study-threads/{thread_id}")
+def update_study_thread(thread_id: str, body: UpdateThreadRequest):
+    provided = body.model_fields_set
+    kwargs: dict[str, Any] = {}
+    if "title" in provided:
+        kwargs["title"] = body.title
+    if "problemStatement" in provided:
+        kwargs["problem_statement"] = body.problemStatement
+    if "sourceRef" in provided:
+        kwargs["source"] = body.sourceRef
+    if "noteId" in provided:
+        kwargs["note_id"] = body.noteId
+    if "checkpointSummary" in provided:
+        kwargs["checkpoint_summary"] = body.checkpointSummary
+    if "nextAction" in provided:
+        kwargs["next_action"] = body.nextAction
+    return _call(
+        service.update_thread,
+        thread_id,
+        idempotency_key=body.idempotencyKey,
+        expected_thread_revision=body.expectedThreadRevision,
+        **kwargs,
+    )
+
+
+@router.post("/study-threads/{thread_id}/checkpoints")
+def append_study_thread_checkpoint(thread_id: str, body: AppendCheckpointRequest):
+    provided = body.model_fields_set
+    kwargs: dict[str, Any] = {}
+    if "sourceRef" in provided:
+        kwargs["source"] = body.sourceRef
+    if "checkpointSummary" in provided:
+        kwargs["checkpoint_summary"] = body.checkpointSummary
+    if "nextAction" in provided:
+        kwargs["next_action"] = body.nextAction
+    note = None
+    if body.note is not None:
+        note = {
+            "confirmed": body.note.confirmed,
+            "expectedRevision": body.note.expectedRevision,
+            "appendMarkdown": body.note.appendMarkdown,
+        }
+    return _call(
+        service.append_checkpoint,
+        thread_id,
+        idempotency_key=body.idempotencyKey,
+        expected_thread_revision=body.expectedThreadRevision,
+        entry_kind=body.entryKind,
+        learner_quote=body.learnerQuote,
+        evidence_quote=body.evidenceQuote,
+        note=note,
+        **kwargs,
+    )
+
+
+@router.post("/study-threads/{thread_id}/challenges")
+def start_study_thread_challenge(thread_id: str, body: StartChallengeRequest):
+    kwargs: dict[str, Any] = {}
+    if "targetSource" in body.model_fields_set:
+        kwargs["target_source"] = body.targetSource
+    # Only forward the binding when the client named one; a model/manual prompt
+    # stays a prompt with no formal standard.
+    if body.practiceQuestionId is not None:
+        kwargs["practice_question_id"] = body.practiceQuestionId
+    return _call(
+        service.start_challenge,
+        thread_id,
+        idempotency_key=body.idempotencyKey,
+        expected_thread_revision=body.expectedThreadRevision,
+        mode=body.mode,
+        prompt_body=body.promptBody,
+        focus_hint=body.focusHint,
+        **kwargs,
+    )
+
+
+@router.get("/study-threads/{thread_id}/practice-questions")
+def list_study_thread_practice_questions(thread_id: str):
+    """Stored standards this thread may bind (pure read, options only)."""
+    return _call(service.list_practice_questions, thread_id)
+
+
+@router.get("/study-threads/{thread_id}/challenges/{prompt_id}")
+def get_study_thread_challenge_submission(thread_id: str, prompt_id: str):
+    """Read back one saved answer snapshot (pure read, no model call).
+
+    Same shape the submit receipt returned, so the workspace UI, an OpenUI card
+    and the exported HTML can all read one snapshot instead of guessing from
+    checkpoints. A missing answer is a 404, never an empty invention.
+    """
+    return _call(service.get_challenge_submission, thread_id, prompt_id)
+
+
+@router.post("/study-threads/{thread_id}/challenges/{prompt_id}/submit")
+def submit_study_thread_challenge(
+    thread_id: str, prompt_id: str, body: SubmitChallengeRequest
+):
+    return _call(
+        service.submit_challenge,
+        thread_id,
+        prompt_id,
+        idempotency_key=body.idempotencyKey,
+        answer_text=body.answerText,
+        note_revision=body.noteRevision,
+        selected_option_keys=body.selectedOptionKeys,
+    )
+
+
+@router.post("/study-threads/{thread_id}/challenges/{prompt_id}/feedback")
+def request_study_thread_feedback(thread_id: str, prompt_id: str):
+    """Optional model commentary on an already saved answer.
+
+    The answer is saved before this call; a model failure here never removes it
+    and a retry is deduped by response id.
+    """
+    return _call(service.record_challenge_feedback, thread_id, prompt_id)
+
+
+@router.post("/study-threads/{thread_id}/practice-pack")
+def generate_study_thread_practice_pack(
+    thread_id: str, body: GeneratePracticePackRequest
+):
+    """Read the active pack or generate one, optionally as a new version.
+
+    Legacy ``{}`` (and any ``regenerate=false``) is content-addressed
+    cache-or-generate: a committed pack replays with zero model calls, and an
+    ordinary note edit does not invalidate it. ``regenerate=true`` appends a new
+    active version under the caller's ``idempotencyKey``; the previous pack's
+    questions and Attempt/FSRS history stay untouched, and a failed generation
+    leaves the previous pack active. ``GET`` and pack submission read the same
+    active version.
+    """
+    return _call(
+        service.generate_structured_practice_pack,
+        thread_id,
+        focus_hint=body.focusHint,
+        regenerate=body.regenerate,
+        idempotency_key=body.idempotencyKey,
+    )
+
+
+@router.get("/study-threads/{thread_id}/practice-pack")
+def get_study_thread_practice_pack(thread_id: str):
+    """Pure read of the committed pack; never generates, writes or calls a model."""
+    return _call(service.get_practice_pack, thread_id)
+
+
+@router.post("/study-threads/{thread_id}/practice-pack/items/{item_id}/submit")
+def submit_study_thread_practice_pack_item(
+    thread_id: str, item_id: str, body: SubmitPracticePackItemRequest
+):
+    """Judge one pack item from its persisted options, zero model call.
+
+    A wrong answer or ``hintUsed`` writes the Attempt + weakness in one
+    transaction, then the learning observation and the FSRS review schedule
+    through their owners.
+    """
+    return _call(
+        service.submit_practice_pack_item,
+        thread_id,
+        item_id,
+        idempotency_key=body.idempotencyKey,
+        selected_key=body.selectedKey,
+        hint_used=body.hintUsed,
+    )

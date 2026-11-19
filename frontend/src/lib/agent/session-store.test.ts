@@ -1,0 +1,1049 @@
+import { beforeEach, describe, expect, it, vi } from 'vitest'
+
+import {
+  AGENT_SESSION_STORAGE_KEY,
+  createAgentSessionStore,
+  isFinishedMessage,
+  messageStateLabel,
+} from '@/lib/agent/session-store'
+import * as agent from '@/lib/clients/agent'
+import { AgentApiError } from '@/lib/clients/agent'
+import type { MessagePage, MessageView, RunView } from '@/lib/clients/agent'
+import * as notes from '@/lib/clients/notes'
+import { NotesApiError } from '@/lib/clients/notes'
+import { findOpenContentTab } from '@/lib/workspace/open-content'
+
+vi.mock('@/lib/clients/agent', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('@/lib/clients/agent')>()
+  return {
+    ...actual,
+    createRun: vi.fn(),
+    getRun: vi.fn(),
+    getRunEvents: vi.fn(),
+    cancelRun: vi.fn(),
+    listMessages: vi.fn(),
+    listConversationArtifacts: vi.fn(),
+    getLearningContext: vi.fn(),
+  }
+})
+
+vi.mock('@/lib/clients/notes', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('@/lib/clients/notes')>()
+  return {
+    ...actual,
+    createNote: vi.fn(),
+    getNote: vi.fn(),
+    setNoteGoals: vi.fn(),
+  }
+})
+
+const createRun = vi.mocked(agent.createRun)
+const cancelRun = vi.mocked(agent.cancelRun)
+const getRun = vi.mocked(agent.getRun)
+const getRunEvents = vi.mocked(agent.getRunEvents)
+const listMessages = vi.mocked(agent.listMessages)
+const listConversationArtifacts = vi.mocked(agent.listConversationArtifacts)
+const getLearningContext = vi.mocked(agent.getLearningContext)
+const createNote = vi.mocked(notes.createNote)
+const getNote = vi.mocked(notes.getNote)
+const setNoteGoals = vi.mocked(notes.setNoteGoals)
+
+const STAMP = {
+  goalId: 'goal_1',
+  goalIntentVersionNo: 1,
+  documentId: 'doc_1',
+  learningUnitId: 'unit_1',
+  contentRevisionId: 'rev_1',
+  materialFingerprint: 'mat-hash',
+  contextFingerprint: 'ctx-hash',
+}
+
+function runView(overrides: Partial<RunView> = {}): RunView {
+  return {
+    runId: 'run_1',
+    conversationId: 'conv_1',
+    state: 'completed',
+    runtimeKind: 'dsh',
+    finishReason: 'completed',
+    errorCode: null,
+    errorMessage: null,
+    httpStatus: null,
+    providerCode: null,
+    lastSeq: 3,
+    createdAt: '2026-11-14T00:00:00Z',
+    updatedAt: '2026-11-14T00:00:01Z',
+    historyMessages: 2,
+    historyOmitted: 0,
+    historyHasOlder: false,
+    historyTruncated: false,
+    ...overrides,
+  }
+}
+
+function message(overrides: Partial<MessageView> = {}): MessageView {
+  return {
+    id: 'msg_1',
+    conversationId: 'conv_1',
+    seq: 1,
+    role: 'assistant',
+    content: '二分查找每次把区间折半。',
+    refs: [
+      {
+        kind: 'agent_run',
+        runId: 'run_1',
+        state: 'completed',
+        goalId: 'goal_1',
+        goalName: '学会二分查找',
+        documentId: 'doc_1',
+        learningUnitId: 'unit_1',
+        contentRevisionId: 'rev_1',
+        documentTitle: '算法资料',
+        unitTitle: '二分查找',
+      },
+    ],
+    createdAt: '2026-11-14T00:00:01Z',
+    ...overrides,
+  }
+}
+
+const page = (messages: MessageView[], hasMore = false, nextCursor = 0) => ({
+  conversationId: 'conv_1',
+  messages,
+  nextCursor,
+  hasMore,
+})
+
+beforeEach(() => {
+  vi.clearAllMocks()
+  localStorage.clear()
+  listConversationArtifacts.mockResolvedValue([])
+  getRunEvents.mockResolvedValue({
+    runId: 'run_1',
+    events: [],
+    nextCursor: 0,
+    hasMore: false,
+  })
+  getRun.mockResolvedValue(runView())
+})
+
+describe('会话恢复', () => {
+  it('reopens the remembered conversation from durable messages after a refresh', async () => {
+    localStorage.setItem(
+      AGENT_SESSION_STORAGE_KEY,
+      JSON.stringify({ conversationId: 'conv_1', runId: 'run_1' }),
+    )
+    listMessages.mockResolvedValue(page([message()]))
+    const store = createAgentSessionStore()
+
+    await store.recover()
+
+    expect(listMessages).toHaveBeenCalledWith('conv_1', { cursor: 0, limit: 200 })
+    const state = store.getSnapshot()
+    expect(state.conversationId).toBe('conv_1')
+    expect(state.messages).toHaveLength(1)
+    expect(state.messages[0].content).toContain('折半')
+  })
+
+  it('shows the real terminal state of a run interrupted by a backend restart', async () => {
+    localStorage.setItem(
+      AGENT_SESSION_STORAGE_KEY,
+      JSON.stringify({ conversationId: 'conv_1', runId: 'run_1' }),
+    )
+    listMessages.mockResolvedValue(page([message({ refs: [] })]))
+    getRun.mockResolvedValue(
+      runView({
+        state: 'interrupted',
+        errorCode: 'RUN_INTERRUPTED',
+        errorMessage: 'the application restarted while this run was active',
+      }),
+    )
+    const store = createAgentSessionStore()
+
+    await store.recover()
+
+    const state = store.getSnapshot()
+    expect(state.run?.state).toBe('interrupted')
+    expect(state.run?.run?.errorCode).toBe('RUN_INTERRUPTED')
+    expect(state.error).toBeNull()
+  })
+
+  it('re-adopts a run that is still active instead of showing it as finished', async () => {
+    localStorage.setItem(
+      AGENT_SESSION_STORAGE_KEY,
+      JSON.stringify({ conversationId: 'conv_1', runId: 'run_1' }),
+    )
+    listMessages.mockResolvedValue(page([message({ refs: [] })]))
+    getRun.mockResolvedValue(runView({ state: 'running', finishReason: null }))
+    getRunEvents.mockResolvedValue({
+      runId: 'run_1',
+      events: [
+        {
+          runId: 'run_1',
+          seq: 1,
+          type: 'text_delta',
+          timestamp: '2026-11-14T00:00:01Z',
+          payload: { text: '正在回答' },
+        },
+      ],
+      nextCursor: 1,
+      hasMore: false,
+    })
+    const store = createAgentSessionStore()
+
+    await store.recover()
+
+    const state = store.getSnapshot()
+    expect(state.run?.state).toBe('running')
+    // The tracker polls as soon as it is adopted: wait for the first page.
+    await vi.waitFor(() =>
+      expect(store.getSnapshot().run?.events.map((event) => event.type)).toContain('text_delta'),
+    )
+    // A second send is refused while that run is still active.
+    expect(await store.send('另一个问题')).toBe(false)
+    expect(createRun).not.toHaveBeenCalled()
+    store.detach('panel-closed')
+  })
+
+  it('keeps an in-flight send attached when the panel detaches after a crash', async () => {
+    listMessages.mockResolvedValue(page([]))
+    let requestSignal: AbortSignal | undefined
+    createRun.mockImplementation((_input, signal) => {
+      requestSignal = signal
+      return new Promise(() => undefined)
+    })
+    const store = createAgentSessionStore()
+
+    const sending = store.send('继续解释')
+    expect(store.getSnapshot().sending).toBe(true)
+
+    store.detach('crash')
+
+    expect(requestSignal?.aborted).toBe(false)
+    expect(store.getSnapshot().sending).toBe(true)
+    expect(store.getSnapshot().run).toBeNull()
+    void sending
+  })
+
+  it('refetches the conversation when the panel is reopened after a close', async () => {
+    // The run finished on the server while the panel was closed: reopening must
+    // show that reply without a full page reload or a second billed send.
+    localStorage.setItem(
+      AGENT_SESSION_STORAGE_KEY,
+      JSON.stringify({ conversationId: 'conv_1', runId: 'run_1' }),
+    )
+    listMessages.mockResolvedValue(page([message({ refs: [] })]))
+    const store = createAgentSessionStore()
+    await store.recover()
+    expect(store.getSnapshot().messages).toHaveLength(1)
+
+    store.detach('panel-closed')
+    expect(store.getSnapshot().run).toBeNull()
+    const callsBeforeReopen = listMessages.mock.calls.length
+
+    listMessages.mockResolvedValue(page([message({ refs: [] }), message({ id: 'msg_2' })]))
+    await store.recover()
+
+    expect(store.getSnapshot().messages).toHaveLength(2)
+    expect(listMessages.mock.calls.length).toBeGreaterThan(callsBeforeReopen)
+  })
+
+  it('resolves a blocked stale context through an explicit confirmation', async () => {
+    listMessages.mockResolvedValue(page([]))
+    getLearningContext.mockResolvedValue({ goal: null, material: null, stamp: STAMP })
+    createRun.mockRejectedValue(new AgentApiError('stale', 'STALE_CONTEXT', 409, null))
+    const store = createAgentSessionStore()
+    await store.setContext({ goalId: 'goal_1', documentId: null, learningUnitId: null })
+    expect(await store.send('解释一下')).toBe(false)
+    expect(store.getSnapshot().context.stale).toBe(true)
+
+    await store.confirmContext()
+
+    expect(store.getSnapshot().context.stale).toBe(false)
+    createRun.mockResolvedValue(runView({ state: 'running', finishReason: null }))
+    expect(await store.send('确认后发送')).toBe(true)
+  })
+
+  it('re-adopts a run that is still active after the panel was closed', async () => {
+    // A hung runtime keeps the run active; reopening the panel must give the user
+    // the "stop" control instead of a dead end.
+    localStorage.setItem(
+      AGENT_SESSION_STORAGE_KEY,
+      JSON.stringify({ conversationId: 'conv_1', runId: 'run_1' }),
+    )
+    listMessages.mockResolvedValue(page([message({ refs: [] })]))
+    getRun.mockResolvedValue(runView({ state: 'running', finishReason: null }))
+    const store = createAgentSessionStore()
+    await store.recover()
+    expect(store.getSnapshot().run?.state).toBe('running')
+
+    store.detach('panel-closed')
+    expect(store.getSnapshot().run).toBeNull()
+
+    await store.recover()
+
+    expect(store.getSnapshot().run?.state).toBe('running')
+    store.detach('panel-closed')
+  })
+
+  it('never adopts a remembered run that belongs to another conversation', async () => {
+    // Local session memory is UI memory, not a fact source: a run id that does not
+    // belong to the remembered conversation must not be tracked (or stopped) here.
+    localStorage.setItem(
+      AGENT_SESSION_STORAGE_KEY,
+      JSON.stringify({ conversationId: 'conv_1', runId: 'run_foreign' }),
+    )
+    listMessages.mockResolvedValue(page([message({ refs: [] })]))
+    getRun.mockResolvedValue(
+      runView({ runId: 'run_foreign', conversationId: 'conv_other', state: 'running' }),
+    )
+    const store = createAgentSessionStore()
+
+    await store.recover()
+
+    expect(store.getSnapshot().messages).toHaveLength(1)
+    expect(store.getSnapshot().run).toBeNull()
+    const memory = JSON.parse(localStorage.getItem(AGENT_SESSION_STORAGE_KEY) as string)
+    expect(memory.runId).toBeNull()
+  })
+
+  it('names the blocking run on CONVERSATION_BUSY and can stop it', async () => {
+    listMessages.mockResolvedValue(page([]))
+    createRun.mockRejectedValue(
+      new AgentApiError('busy', 'CONVERSATION_BUSY', 409, null, 'run_blocking'),
+    )
+    cancelRun.mockResolvedValue(runView({ runId: 'run_blocking', state: 'cancelled' }))
+    const store = createAgentSessionStore()
+
+    expect(await store.send('再来一条')).toBe(false)
+    const state = store.getSnapshot()
+    expect(state.blockedRunId).toBe('run_blocking')
+    expect(state.error).toContain('先停止它')
+    expect(state.error).toContain('新对话')
+
+    expect(await store.stopBlockedRun()).toBe(true)
+    expect(cancelRun).toHaveBeenCalledWith('run_blocking', 'user')
+    expect(store.getSnapshot().blockedRunId).toBeNull()
+    expect(store.getSnapshot().error).toBeNull()
+  })
+
+  it('treats a vanished remembered conversation as gone, not as empty', async () => {
+    localStorage.setItem(AGENT_SESSION_STORAGE_KEY, JSON.stringify({ conversationId: 'conv_1' }))
+    listMessages.mockRejectedValue(
+      new AgentApiError('not found', 'RESOURCE_NOT_FOUND', 404, null),
+    )
+    const store = createAgentSessionStore()
+
+    await store.recover()
+
+    expect(store.getSnapshot().transcriptError).toContain('找不到了')
+  })
+})
+
+describe('发送与上下文绑定', () => {
+  it('restores the selected ids after a refresh and previews them again', async () => {
+    localStorage.setItem(
+      AGENT_SESSION_STORAGE_KEY,
+      JSON.stringify({
+        conversationId: 'conv_1',
+        runId: null,
+        selection: { goalId: 'goal_1', documentId: 'doc_1', learningUnitId: 'unit_1' },
+      }),
+    )
+    listMessages.mockResolvedValue(page([message()]))
+    getLearningContext.mockResolvedValue({ goal: null, material: null, stamp: STAMP })
+    const store = createAgentSessionStore()
+
+    await store.recover()
+
+    expect(getLearningContext).toHaveBeenCalledWith(
+      { goalId: 'goal_1', documentId: 'doc_1', learningUnitId: 'unit_1' },
+      expect.anything(),
+    )
+    const state = store.getSnapshot()
+    expect(state.context.selection).toEqual({
+      goalId: 'goal_1',
+      documentId: 'doc_1',
+      learningUnitId: 'unit_1',
+    })
+    expect(state.context.preview?.stamp).toEqual(STAMP)
+    // The stamp is re-derived, never replayed from storage.
+    expect(localStorage.getItem(AGENT_SESSION_STORAGE_KEY)).not.toContain('contextFingerprint')
+  })
+
+  it('sends the conversation id and the previewed stamp, never free text', async () => {
+    localStorage.setItem(AGENT_SESSION_STORAGE_KEY, JSON.stringify({ conversationId: 'conv_1' }))
+    listMessages.mockResolvedValue(page([]))
+    getLearningContext.mockResolvedValue({
+      goal: {
+        id: 'goal_1',
+        name: '学会二分查找',
+        intentVersionNo: 1,
+        goalKind: 'open_learning',
+        shortName: null,
+        deadline: null,
+        lifecycleStatus: 'active',
+        description: null,
+        descriptionTruncated: false,
+      },
+      material: null,
+      stamp: STAMP,
+    })
+    createRun.mockResolvedValue(runView({ state: 'running', finishReason: null }))
+    const store = createAgentSessionStore()
+    await store.recover()
+    await store.setContext({ goalId: 'goal_1', documentId: null, learningUnitId: null })
+
+    const accepted = await store.send('解释一下')
+
+    expect(accepted).toBe(true)
+    expect(createRun).toHaveBeenCalledTimes(1)
+    const input = createRun.mock.calls[0]![0]
+    expect(input.conversationId).toBe('conv_1')
+    expect(input.context).toEqual(STAMP)
+    expect(JSON.stringify(input.context)).not.toContain('解释一下')
+  })
+
+  it('refuses to send a context the user has not previewed', async () => {
+    listMessages.mockResolvedValue(page([]))
+    getLearningContext.mockRejectedValue(
+      new AgentApiError('gone', 'RESOURCE_NOT_FOUND', 404, null),
+    )
+    const store = createAgentSessionStore()
+    await store.setContext({ goalId: 'goal_1', documentId: null, learningUnitId: null })
+
+    expect(store.getSnapshot().context.error).toBeTruthy()
+    const accepted = await store.send('解释一下')
+    expect(accepted).toBe(false)
+    expect(createRun).not.toHaveBeenCalled()
+  })
+
+  it('re-previews after 409 STALE_CONTEXT and keeps the send blocked until confirmed', async () => {
+    listMessages.mockResolvedValue(page([]))
+    getLearningContext.mockResolvedValue({ goal: null, material: null, stamp: STAMP })
+    createRun.mockRejectedValue(
+      new AgentApiError('stale', 'STALE_CONTEXT', 409, null),
+    )
+    const store = createAgentSessionStore()
+    await store.setContext({ goalId: 'goal_1', documentId: null, learningUnitId: null })
+    expect(store.getSnapshot().context.stale).toBe(false)
+
+    expect(await store.send('解释一下')).toBe(false)
+
+    const state = store.getSnapshot()
+    expect(state.context.stale).toBe(true)
+    // The refreshed preview is shown again; the panel says the context changed.
+    expect(state.context.preview?.stamp).toEqual(STAMP)
+    expect(getLearningContext).toHaveBeenCalledTimes(2)
+    expect(await store.send('再试一次')).toBe(false)
+    expect(createRun).toHaveBeenCalledTimes(1)
+  })
+
+  it('starts a new conversation without carrying the old id or history', async () => {
+    localStorage.setItem(AGENT_SESSION_STORAGE_KEY, JSON.stringify({ conversationId: 'conv_1' }))
+    listMessages.mockResolvedValue(page([message()]))
+    const store = createAgentSessionStore()
+    await store.recover()
+
+    store.newConversation()
+
+    const state = store.getSnapshot()
+    expect(state.conversationId).toBeNull()
+    expect(state.messages).toEqual([])
+    expect(localStorage.getItem(AGENT_SESSION_STORAGE_KEY)).toBeNull()
+
+    createRun.mockResolvedValue(runView({ conversationId: 'conv_2', state: 'running', finishReason: null }))
+    await store.send('新对话的第一问')
+    expect(createRun.mock.calls[0]![0].conversationId).toBeUndefined()
+  })
+})
+
+describe('保存笔记', () => {
+  const reply = message()
+
+  it('creates the note with a deterministic id and links the frozen goal', async () => {
+    createNote.mockResolvedValue({
+      status: 'applied',
+      resourceIds: ['note-from-run-run_1'],
+      revisions: { 'note-from-run-run_1': 1 },
+      note: {
+        id: 'note-from-run-run_1',
+        title: '学习笔记',
+        bodyMarkdown: 'x',
+        revision: 1,
+        createdAt: '2026-11-14T00:00:00Z',
+        updatedAt: '2026-11-14T00:00:00Z',
+        deletedAt: null,
+        folderId: null,
+        goalIds: [],
+      },
+    })
+    setNoteGoals.mockResolvedValue({
+      id: 'note-from-run-run_1',
+      title: '学习笔记',
+      bodyMarkdown: 'x',
+      revision: 1,
+      createdAt: '2026-11-14T00:00:00Z',
+      updatedAt: '2026-11-14T00:00:00Z',
+      deletedAt: null,
+      folderId: null,
+      goalIds: ['goal_1'],
+    })
+    const store = createAgentSessionStore()
+
+    store.openNoteDraft(reply)
+    expect(store.getSnapshot().note?.goalId).toBe('goal_1')
+    expect(store.getSnapshot().note?.body).toContain('学习单元「二分查找」')
+    expect(store.getSnapshot().note?.body).toContain('资料ID doc_1')
+    expect(store.getSnapshot().note?.body).toContain('对话运行 run_1')
+
+    await store.saveNote()
+
+    expect(createNote.mock.calls[0]![0].noteId).toBe('note-from-run-run_1')
+    expect(createNote.mock.calls[0]![0].idempotencyKey).toBe('note-from-run-run_1')
+    expect(setNoteGoals).toHaveBeenCalledWith('note-from-run-run_1', ['goal_1'])
+    expect(store.getSnapshot().note?.savedNoteId).toBe('note-from-run-run_1')
+    expect(store.getSnapshot().note?.linkPending).toBe(false)
+  })
+
+  it('retries only the goal link when the note was saved but the link failed', async () => {
+    createNote.mockResolvedValue({
+      status: 'applied',
+      resourceIds: ['note-from-run-run_1'],
+      revisions: { 'note-from-run-run_1': 1 },
+      note: {
+        id: 'note-from-run-run_1',
+        title: '学习笔记',
+        bodyMarkdown: 'x',
+        revision: 1,
+        createdAt: '2026-11-14T00:00:00Z',
+        updatedAt: '2026-11-14T00:00:00Z',
+        deletedAt: null,
+        folderId: null,
+        goalIds: [],
+      },
+    })
+    setNoteGoals.mockRejectedValueOnce(new Error('网络中断'))
+    const store = createAgentSessionStore()
+    store.openNoteDraft(reply)
+
+    await store.saveNote()
+    expect(store.getSnapshot().note?.linkPending).toBe(true)
+    expect(store.getSnapshot().note?.savedNoteId).toBe('note-from-run-run_1')
+    expect(store.getSnapshot().note?.error).toContain('关联学习目标失败')
+
+    setNoteGoals.mockResolvedValue({
+      id: 'note-from-run-run_1',
+      title: '学习笔记',
+      bodyMarkdown: 'x',
+      revision: 1,
+      createdAt: '2026-11-14T00:00:00Z',
+      updatedAt: '2026-11-14T00:00:00Z',
+      deletedAt: null,
+      folderId: null,
+      goalIds: ['goal_other', 'goal_1'],
+    })
+    // The note already carries another goal: the retry must keep it.
+    getNote.mockResolvedValue({
+      id: 'note-from-run-run_1',
+      title: '学习笔记',
+      bodyMarkdown: 'x',
+      revision: 1,
+      createdAt: '2026-11-14T00:00:00Z',
+      updatedAt: '2026-11-14T00:00:00Z',
+      deletedAt: null,
+      folderId: null,
+      goalIds: ['goal_other'],
+    })
+    await store.saveNote()
+
+    expect(createNote).toHaveBeenCalledTimes(1)
+    expect(setNoteGoals).toHaveBeenCalledTimes(2)
+    expect(setNoteGoals.mock.calls[1]).toEqual(['note-from-run-run_1', ['goal_other', 'goal_1']])
+    expect(store.getSnapshot().note?.linkPending).toBe(false)
+  })
+
+  it('keeps the note goals when a retried save is replayed as already_applied', async () => {
+    // The response of the first save was lost; the same noteId+key+body is sent
+    // again and the note owner replays it. The note already carries another goal.
+    createNote.mockResolvedValue({
+      status: 'already_applied',
+      resourceIds: ['note-from-run-run_1'],
+      revisions: { 'note-from-run-run_1': 1 },
+      note: {
+        id: 'note-from-run-run_1',
+        title: '学习笔记',
+        bodyMarkdown: 'x',
+        revision: 1,
+        createdAt: '2026-11-14T00:00:00Z',
+        updatedAt: '2026-11-14T00:00:00Z',
+        deletedAt: null,
+        folderId: null,
+        goalIds: ['goal_other'],
+      },
+    })
+    getNote.mockResolvedValue({
+      id: 'note-from-run-run_1',
+      title: '学习笔记',
+      bodyMarkdown: 'x',
+      revision: 1,
+      createdAt: '2026-11-14T00:00:00Z',
+      updatedAt: '2026-11-14T00:00:00Z',
+      deletedAt: null,
+      folderId: null,
+      goalIds: ['goal_other'],
+    })
+    setNoteGoals.mockResolvedValue({
+      id: 'note-from-run-run_1',
+      title: '学习笔记',
+      bodyMarkdown: 'x',
+      revision: 1,
+      createdAt: '2026-11-14T00:00:00Z',
+      updatedAt: '2026-11-14T00:00:00Z',
+      deletedAt: null,
+      folderId: null,
+      goalIds: ['goal_other', 'goal_1'],
+    })
+    const store = createAgentSessionStore()
+    store.openNoteDraft(reply)
+
+    await store.saveNote()
+
+    expect(setNoteGoals).toHaveBeenCalledWith('note-from-run-run_1', ['goal_other', 'goal_1'])
+  })
+
+  it('tells the user an edited version was not saved on an idempotency conflict', async () => {
+    createNote.mockRejectedValue(
+      new NotesApiError('IDEMPOTENCY_CONFLICT', 'conflict', 409, undefined),
+    )
+    getNote.mockResolvedValue({
+      id: 'note-from-run-run_1',
+      title: '用户改过的标题',
+      bodyMarkdown: '用户改过的正文',
+      revision: 3,
+      createdAt: '2026-11-14T00:00:00Z',
+      updatedAt: '2026-11-14T00:00:00Z',
+      deletedAt: null,
+      folderId: null,
+      goalIds: [],
+    })
+    const store = createAgentSessionStore()
+    store.openNoteDraft(reply)
+    store.updateNoteDraft({ title: '我编辑过的标题' })
+
+    await store.saveNote()
+
+    const note = store.getSnapshot().note
+    expect(note).not.toBeNull()
+    // The edited text is kept, and the user is told it was NOT saved.
+    expect(note?.title).toBe('我编辑过的标题')
+    expect(note?.error).toContain('没有保存')
+    // The existing note is still openable, but it is not presented as this save.
+    expect(note?.savedNoteId).toBe('note-from-run-run_1')
+  })
+
+  it('never overwrites an existing note and keeps its other goals on conflict', async () => {
+    createNote.mockRejectedValue(
+      new NotesApiError('IDEMPOTENCY_CONFLICT', 'conflict', 409, undefined),
+    )
+    getNote.mockResolvedValue({
+      id: 'note-from-run-run_1',
+      title: '用户改过的标题',
+      bodyMarkdown: '用户改过的正文',
+      revision: 3,
+      createdAt: '2026-11-14T00:00:00Z',
+      updatedAt: '2026-11-14T00:00:00Z',
+      deletedAt: null,
+      folderId: null,
+      goalIds: ['goal_other'],
+    })
+    setNoteGoals.mockResolvedValue({
+      id: 'note-from-run-run_1',
+      title: '用户改过的标题',
+      bodyMarkdown: '用户改过的正文',
+      revision: 3,
+      createdAt: '2026-11-14T00:00:00Z',
+      updatedAt: '2026-11-14T00:00:00Z',
+      deletedAt: null,
+      folderId: null,
+      goalIds: ['goal_other', 'goal_1'],
+    })
+    const store = createAgentSessionStore()
+    store.openNoteDraft(reply)
+
+    await store.saveNote()
+
+    expect(getNote).toHaveBeenCalledWith('note-from-run-run_1')
+    // The union keeps the note's other goals; the confirmed one is added.
+    expect(setNoteGoals).toHaveBeenCalledWith('note-from-run-run_1', [
+      'goal_other',
+      'goal_1',
+    ])
+    const note = store.getSnapshot().note
+    expect(note?.savedNoteId).toBe('note-from-run-run_1')
+    expect(note?.savedRevision).toBe(3)
+  })
+})
+
+describe('消息状态', () => {
+  it('labels unfinished replies and never treats an unknown state as completed', () => {
+    const cancelled = message({
+      refs: [{ kind: 'agent_run', runId: 'run_1', state: 'cancelled' }],
+    })
+    expect(isFinishedMessage(cancelled)).toBe(false)
+    expect(messageStateLabel(cancelled)).toContain('已取消')
+
+    const unknown = message({ refs: [] })
+    expect(isFinishedMessage(unknown)).toBe(false)
+    expect(messageStateLabel(unknown)).toBe('完成状态未知')
+
+    expect(isFinishedMessage(message())).toBe(true)
+    expect(messageStateLabel(message())).toBeNull()
+  })
+})
+
+describe('先诊后教闭环 (Diagnostic Tutor Loop)', () => {
+  it('setTeachingMode 更新快照并在 createRun 时传递所选教学模式', async () => {
+    listMessages.mockResolvedValue(page([]))
+    createRun.mockResolvedValue(runView({ state: 'running', finishReason: null }))
+    const store = createAgentSessionStore()
+
+    expect(store.getSnapshot().teachingMode).toBe('guided')
+    store.setTeachingMode('direct_answer')
+    expect(store.getSnapshot().teachingMode).toBe('direct_answer')
+
+    const accepted = await store.send('请直接帮我拆解这个概念')
+    expect(accepted).toBe(true)
+    expect(createRun.mock.calls[0]![0].teachingMode).toBe('direct_answer')
+    store.detach('panel-closed')
+  })
+
+  it('收到 artifact_ready 事件时自动在中央工作区打开对应的 openui 标签页', async () => {
+    listMessages.mockResolvedValue(page([]))
+    createRun.mockResolvedValue(runView({ state: 'running', finishReason: null }))
+    getRunEvents.mockResolvedValue({
+      runId: 'run_1',
+      events: [
+        {
+          runId: 'run_1',
+          seq: 1,
+          type: 'artifact_ready',
+          timestamp: '2026-11-16T00:00:00Z',
+          payload: { artifactId: 'art_diag_1', kind: 'openui', title: '诊断卡片', revision: 1 },
+        },
+      ],
+      nextCursor: 1,
+      hasMore: false,
+    })
+    const store = createAgentSessionStore()
+
+    expect(await store.send('出题考我')).toBe(true)
+    await vi.waitFor(() => {
+      expect(findOpenContentTab({ kind: 'openui', id: 'art_diag_1' })).not.toBeNull()
+    })
+    store.detach('panel-closed')
+  })
+
+  it('notifyPracticeSubmission 携带作答与提示使用情况发起诊断追问', async () => {
+    listMessages.mockResolvedValue(page([]))
+    createRun.mockResolvedValue(runView({ state: 'running', finishReason: null }))
+    const store = createAgentSessionStore()
+
+    const accepted = await store.notifyPracticeSubmission({
+      artifactId: 'art_diag_1',
+      revision: 1,
+      componentId: 'q1',
+      answer: { kind: 'short-answer', text: '指针先移动右边界再收敛' },
+      submittedAt: '2026-11-16T00:01:00Z',
+      hintUsed: true,
+    })
+
+    expect(accepted).toBe(true)
+    expect(createRun).toHaveBeenCalledTimes(1)
+    expect(createRun.mock.calls[0]![0].input).toContain('查看了提示')
+    expect(createRun.mock.calls[0]![0].input).toContain('指针先移动右边界再收敛')
+    store.detach('panel-closed')
+  })
+})
+
+
+function deferred<T>() {
+  let resolve!: (value: T) => void
+  let reject!: (reason?: unknown) => void
+  const promise = new Promise<T>((res, rej) => {
+    resolve = res
+    reject = rej
+  })
+  return { promise, resolve, reject }
+}
+
+function artifactRef(artifactId: string) {
+  return {
+    artifactId,
+    kind: 'artifact',
+    artifactKind: 'openui',
+    rendererKind: 'openui',
+    title: `卡片 ${artifactId}`,
+    revision: 1,
+  }
+}
+
+function rememberConversation(conversationId: string) {
+  localStorage.setItem(
+    AGENT_SESSION_STORAGE_KEY,
+    JSON.stringify({
+      conversationId,
+      runId: null,
+      selection: { goalId: null, documentId: null, learningUnitId: null },
+    }),
+  )
+}
+
+describe('会话卡片恢复（刷新 / 切线程 / 竞态）', () => {
+  it('刷新时合并消息 refs 与 run_events 窄投影，兼容旧消息形状并去重', async () => {
+    rememberConversation('conv_A')
+    listMessages.mockResolvedValue(
+      page([
+        message({
+          id: 'm_new',
+          conversationId: 'conv_A',
+          refs: [{ kind: 'artifact', artifactId: 'art_new' }],
+        }),
+        message({
+          id: 'm_old_shape',
+          conversationId: 'conv_A',
+          refs: [{ kind: 'openui', id: 'art_old_shape' }],
+        }),
+        // 迁移前的消息可能完全没有 refs，必须照常渲染、不报错。
+        message({ id: 'm_plain', conversationId: 'conv_A', refs: [] }),
+      ]),
+    )
+    listConversationArtifacts.mockResolvedValue([
+      artifactRef('art_new'),
+      artifactRef('art_projected'),
+    ])
+    const store = createAgentSessionStore()
+
+    await store.recover()
+
+    expect(listConversationArtifacts).toHaveBeenCalledWith('conv_A')
+    expect(store.getSnapshot().artifactIds).toEqual([
+      'art_new',
+      'art_old_shape',
+      'art_projected',
+    ])
+    store.detach('panel-closed')
+  })
+
+  it('旧卡片的 run 早于消息分页窗口时仍能从 run_events 窄投影恢复', async () => {
+    rememberConversation('conv_A')
+    // 最近一页消息里没有卡片：旧卡的恢复不能依赖 transcript 翻页深度。
+    listMessages.mockResolvedValue(
+      page([message({ conversationId: 'conv_A', refs: [] })]),
+    )
+    listConversationArtifacts.mockResolvedValue([artifactRef('art_ancient')])
+    const store = createAgentSessionStore()
+
+    await store.recover()
+
+    expect(store.getSnapshot().artifactIds).toEqual(['art_ancient'])
+    store.detach('panel-closed')
+  })
+
+  it('两个会话只恢复各自的卡片；新对话不会继承上一个会话的卡片', async () => {
+    rememberConversation('conv_A')
+    listMessages.mockResolvedValue(
+      page([
+        message({
+          conversationId: 'conv_A',
+          refs: [{ kind: 'artifact', artifactId: 'art_A' }],
+        }),
+      ]),
+    )
+    listConversationArtifacts.mockResolvedValue([artifactRef('art_A')])
+    const store = createAgentSessionStore()
+
+    await store.recover()
+    expect(store.getSnapshot().artifactIds).toEqual(['art_A'])
+
+    store.newConversation()
+    expect(store.getSnapshot().artifactIds).toEqual([])
+
+    rememberConversation('conv_B')
+    listMessages.mockResolvedValue(
+      page([
+        message({
+          conversationId: 'conv_B',
+          refs: [{ kind: 'artifact', artifactId: 'art_B' }],
+        }),
+      ]),
+    )
+    listConversationArtifacts.mockResolvedValue([artifactRef('art_B')])
+    await store.recover()
+
+    expect(listConversationArtifacts).toHaveBeenLastCalledWith('conv_B')
+    expect(store.getSnapshot().artifactIds).toEqual(['art_B'])
+    store.detach('panel-closed')
+  })
+
+  it('切换会话后才返回的旧恢复结果不会注入卡片（竞态）', async () => {
+    rememberConversation('conv_A')
+    const pendingMessages = deferred<MessagePage>()
+    listMessages.mockReturnValue(pendingMessages.promise)
+    listConversationArtifacts.mockResolvedValue([artifactRef('art_A')])
+    const store = createAgentSessionStore()
+
+    const recovering = store.recover()
+    await vi.waitFor(() => expect(listMessages).toHaveBeenCalled())
+    store.newConversation()
+    pendingMessages.resolve(
+      page([
+        message({
+          conversationId: 'conv_A',
+          refs: [{ kind: 'artifact', artifactId: 'art_A' }],
+        }),
+      ]),
+    )
+
+    await recovering
+    expect(store.getSnapshot().artifactIds).toEqual([])
+  })
+
+  it('实时 artifact_ready 与之后的历史恢复去重，不重复记同一张卡', async () => {
+    listMessages.mockResolvedValue(page([]))
+    listConversationArtifacts.mockResolvedValue([])
+    createRun.mockResolvedValue(runView({ state: 'running', finishReason: null }))
+    getRunEvents.mockResolvedValue({
+      runId: 'run_1',
+      events: [
+        {
+          runId: 'run_1',
+          seq: 1,
+          type: 'artifact_ready',
+          timestamp: '2026-11-16T00:00:00Z',
+          payload: { artifactId: 'art_live', kind: 'openui', title: '诊断卡片', revision: 1 },
+        },
+      ],
+      nextCursor: 1,
+      hasMore: false,
+    })
+    const store = createAgentSessionStore()
+
+    expect(await store.send('出题考我')).toBe(true)
+    await vi.waitFor(() => {
+      expect(store.getSnapshot().artifactIds).toEqual(['art_live'])
+    })
+
+    // 模拟重开面板后的历史刷新：同一张卡同时出现在消息 refs 和窄投影里。
+    store.detach('panel-closed')
+    listMessages.mockResolvedValue(
+      page([
+        message({
+          conversationId: 'conv_1',
+          refs: [{ kind: 'artifact', artifactId: 'art_live' }],
+        }),
+      ]),
+    )
+    listConversationArtifacts.mockResolvedValue([artifactRef('art_live')])
+    await store.recover()
+
+    expect(store.getSnapshot().artifactIds).toEqual(['art_live'])
+    expect(findOpenContentTab({ kind: 'openui', id: 'art_live' })).not.toBeNull()
+    store.detach('panel-closed')
+  })
+})
+
+describe('线程绑定：旧库历史卡片与未读图解（#130 × #133 接线）', () => {
+  it('bindStudyThread 从 /artifacts 窄投影恢复旧库卡片，并与消息 refs 去重', async () => {
+    listMessages.mockResolvedValue(
+      page([
+        message({
+          conversationId: 'conv_thread',
+          refs: [{ kind: 'artifact', artifactId: 'art_from_message' }],
+        }),
+      ]),
+    )
+    listConversationArtifacts.mockResolvedValue([
+      artifactRef('art_from_message'),
+      artifactRef('art_ancient'),
+    ])
+    const store = createAgentSessionStore()
+
+    await store.bindStudyThread({ studyThreadId: 'th_1', conversationId: 'conv_thread' })
+
+    expect(listConversationArtifacts).toHaveBeenCalledWith('conv_thread')
+    // 消息 refs 先到、窄投影补旧库；同一张卡只出现一次。
+    expect(store.getSnapshot().artifactIds).toEqual(['art_from_message', 'art_ancient'])
+    expect(store.getSnapshot().context.selection.studyThreadId).toBe('th_1')
+    store.detach('panel-closed')
+  })
+
+  it('线程内 artifact_ready 不抢中央焦点，只记 pendingArtifactIds；查看后清零', async () => {
+    listMessages.mockResolvedValue(page([]))
+    createRun.mockResolvedValue(runView({ state: 'running', finishReason: null }))
+    getRunEvents.mockResolvedValue({
+      runId: 'run_1',
+      events: [
+        {
+          runId: 'run_1',
+          seq: 1,
+          type: 'artifact_ready',
+          timestamp: '2026-11-18T00:00:00Z',
+          payload: { artifactId: 'art_thread_only', kind: 'openui', title: '图解', revision: 1 },
+        },
+      ],
+      nextCursor: 1,
+      hasMore: false,
+    })
+    const store = createAgentSessionStore()
+    await store.bindStudyThread({ studyThreadId: 'th_1', conversationId: null })
+
+    expect(await store.send('给我一张对照图')).toBe(true)
+    await vi.waitFor(() => {
+      expect(store.getSnapshot().artifactIds).toContain('art_thread_only')
+    })
+    // 非抢焦：线程内绝不自动 openContent。
+    expect(findOpenContentTab({ kind: 'openui', id: 'art_thread_only' })).toBeNull()
+    expect(store.getSnapshot().pendingArtifactIds).toEqual(['art_thread_only'])
+
+    store.markArtifactsViewed()
+    expect(store.getSnapshot().pendingArtifactIds).toEqual([])
+    // 已读不清卡片本身：右栏仍能回看。
+    expect(store.getSnapshot().artifactIds).toContain('art_thread_only')
+    store.detach('panel-closed')
+  })
+
+  it('两次 bind 交错时，先发起的那次结果不落地（generation 守卫）', async () => {
+    // 用持有对象而不是 `let fn: Fn | null`：TS 不会跟踪闭包内的赋值，
+    // 直接写 `fn?.(...)` 会被收窄成 `never`（tsc 报 TS2349）。
+    const deferred: { resolve?: (value: MessagePage) => void } = {}
+    listMessages.mockImplementationOnce(
+      () =>
+        new Promise<MessagePage>((resolve) => {
+          deferred.resolve = resolve
+        }),
+    )
+    listConversationArtifacts.mockResolvedValue([artifactRef('art_slow')])
+    const store = createAgentSessionStore()
+
+    const first = store.bindStudyThread({ studyThreadId: 'th_old', conversationId: 'conv_old' })
+
+    listMessages.mockResolvedValue(
+      page([
+        message({
+          conversationId: 'conv_new',
+          refs: [{ kind: 'artifact', artifactId: 'art_new_thread' }],
+        }),
+      ]),
+    )
+    listConversationArtifacts.mockResolvedValue([artifactRef('art_new_thread')])
+    await store.bindStudyThread({ studyThreadId: 'th_new', conversationId: 'conv_new' })
+
+    deferred.resolve?.(page([]))
+    await first
+
+    expect(store.getSnapshot().context.selection.studyThreadId).toBe('th_new')
+    expect(store.getSnapshot().conversationId).toBe('conv_new')
+    expect(store.getSnapshot().artifactIds).toEqual(['art_new_thread'])
+    store.detach('panel-closed')
+  })
+})

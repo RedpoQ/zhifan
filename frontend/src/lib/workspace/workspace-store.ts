@@ -240,7 +240,13 @@ export function createWorkspaceStore(options: WorkspaceStoreOptions = {}): Works
       const viewStates = Object.fromEntries(
         Object.entries(state.viewStates).filter(([key]) => !key.startsWith(`${paneId}::`)),
       )
-      commit({ workspaceId: state.workspaceId, layout, focusedPaneId: state.focusedPaneId, viewStates })
+      // 关掉的正是焦点分区时必须把焦点交给仍在树里的分区：留下的 `focusedPaneId`
+      // 指向一个不存在的 pane 会让后面的打开落到空处（`openTab` 靠它选 pane）。
+      const paneIds = listPaneIds(layout)
+      const focusedPaneId = paneIds.includes(state.focusedPaneId)
+        ? state.focusedPaneId
+        : (paneIds[0] ?? state.focusedPaneId)
+      commit({ workspaceId: state.workspaceId, layout, focusedPaneId, viewStates })
     },
 
     setRatio(splitId, ratio) {

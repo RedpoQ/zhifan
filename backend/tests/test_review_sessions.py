@@ -12,7 +12,11 @@ These tests assert behaviour, not getters:
 """
 from __future__ import annotations
 
+import hashlib
 import json
+import shutil
+import subprocess
+import sys
 from contextlib import closing
 from datetime import UTC, datetime
 from pathlib import Path
@@ -27,6 +31,7 @@ from app.services import review_session_service
 from app.services.review_session_service import ReviewSessionError
 from app.storage import database, init_database, insert_document, insert_learning_unit
 from app.storage import migrations
+from app.storage.review_session_repository import insert_response
 from app.storage.migrations import m0006_review_sessions, m0009_review_feedback
 from app.storage.migrations.m0006_review_sessions import TABLES
 from app.storage.migrations.m0009_review_feedback import TABLES as FEEDBACK_TABLES
@@ -456,6 +461,99 @@ def test_prompts_hints_and_responses_are_recorded_separately(db_path: Path) -> N
     assert response["capabilityConclusion"] is None
 
 
+def test_response_self_assessment_requires_user_report_and_keeps_source_rules(db_path: Path) -> None:
+    active = _active(db_path)
+    with pytest.raises(ReviewSessionError) as conflict:
+        review_session_service.record_response(
+            active["id"], body="推断内容", self_assessment="partial",
+            source_type="model_inference", db_path=db_path,
+        )
+    assert conflict.value.code == "INVALID_SELF_ASSESSMENT_SOURCE"
+    with closing(database.get_readonly_connection(db_path)) as conn:
+        assert conn.execute(
+            "SELECT COUNT(*) FROM review_session_responses"
+        ).fetchone()[0] == 0
+
+    self_report = review_session_service.record_response(
+        active["id"], body="我的自评", self_assessment="partial",
+        source_type="user_report", db_path=db_path,
+    )["response"]
+    inferred_answer = review_session_service.record_response(
+        active["id"], body="不带自评的模型来源回答",
+        source_type="model_inference", db_path=db_path,
+    )["response"]
+    assert self_report["selfAssessmentSource"] == "user_report"
+    assert inferred_answer["selfAssessment"] is None
+    assert inferred_answer["selfAssessmentSource"] is None
+
+
+def test_response_source_projection_reads_the_stored_source_type(db_path: Path) -> None:
+    active = _active(db_path)
+    with closing(database.get_connection(db_path)) as conn:
+        insert_response(
+            conn,
+            id="response-partial-model",
+            session_id=active["id"],
+            prompt_id=None,
+            body="历史记录",
+            self_assessment="partial",
+            source_type="model_inference",
+            hint_used=0,
+            occurred_at=_now(),
+            observation_id=None,
+            dedupe_key="partial-model",
+            request_fingerprint="f" * 64,
+            created_at=_now(),
+        )
+        conn.commit()
+    response = review_session_service.get_session(active["id"], db_path=db_path)[
+        "records"
+    ]["responses"][0]
+    assert response["selfAssessmentSource"] == "model_inference"
+    suggestion = review_session_service.suggest_next_check(active["id"], db_path=db_path)
+    assert "self_reported_partial" not in suggestion["reasons"]
+    assert "partial" not in suggestion["evidence"]["selfAssessments"]
+    with closing(database.get_readonly_connection(db_path)) as conn:
+        stored = conn.execute(
+            "SELECT self_assessment, source_type FROM review_session_responses WHERE id = ?",
+            ("response-partial-model",),
+        ).fetchone()
+    assert tuple(stored) == ("partial", "model_inference")
+
+
+def test_historical_response_retry_returns_original_without_new_write(db_path: Path) -> None:
+    session = _active(db_path)
+    payload = {
+        "sessionId": session["id"], "promptId": None, "body": "历史回答",
+        "selfAssessment": "partial", "sourceType": "model_inference",
+        "hintUsed": False, "occurredAt": None, "observationId": None,
+    }
+    canonical = json.dumps(payload, ensure_ascii=False, sort_keys=True, separators=(",", ":"))
+    with closing(database.get_connection(db_path)) as conn:
+        insert_response(
+            conn, id="historic-replay", session_id=session["id"], prompt_id=None,
+            body="历史回答", self_assessment="partial", source_type="model_inference",
+            hint_used=0, occurred_at=_now(), observation_id=None, dedupe_key="historic-key",
+            request_fingerprint=hashlib.sha256(canonical.encode("utf-8")).hexdigest(),
+            created_at=_now(),
+        )
+        conn.commit()
+    replay = review_session_service.record_response(
+        session["id"], body="历史回答", self_assessment="partial", source_type="model_inference",
+        dedupe_key="historic-key", db_path=db_path,
+    )
+    assert replay["status"] == "already_applied"
+    assert replay["response"]["selfAssessmentSource"] == "model_inference"
+    with pytest.raises(ReviewSessionError) as conflict:
+        review_session_service.record_response(
+            session["id"], body="变更回答", self_assessment="partial", source_type="model_inference",
+            dedupe_key="historic-key", db_path=db_path,
+        )
+    assert conflict.value.code == "IDEMPOTENCY_CONFLICT"
+    with closing(database.get_readonly_connection(db_path)) as conn:
+        assert conn.execute("SELECT COUNT(*) FROM review_session_responses").fetchone()[0] == 1
+
+
 def test_prompt_sequence_and_prompt_scoped_hints(db_path: Path) -> None:
     session = _active(db_path)
     first = review_session_service.record_prompt(
@@ -639,6 +737,149 @@ def test_only_one_teaching_segment_is_open_per_session(db_path: Path) -> None:
 # ---------------------------------------------------------------------------
 
 
+def test_historical_schedule_retry_preserves_original_after_source_fix(
+    db_path: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    active = _active(db_path)
+    with closing(database.get_connection(db_path)) as conn:
+        insert_response(
+            conn, id="historical-inferred", session_id=active["id"], prompt_id=None,
+            body="历史推断", self_assessment="partial", source_type="model_inference",
+            hint_used=0, occurred_at=_now(), observation_id=None, dedupe_key="historic-response",
+            request_fingerprint="f" * 64, created_at=_now(),
+        )
+        conn.commit()
+    current_suggestion = review_session_service._suggestion
+
+    def legacy_suggestion(session, conn, due_at):
+        result = current_suggestion(session, conn, due_at)
+        result["reasons"].insert(1, "self_reported_partial")
+        result["evidence"]["selfAssessments"] = ["partial"]
+        return result
+
+    with monkeypatch.context() as legacy:
+        legacy.setattr(review_session_service, "_suggestion", legacy_suggestion)
+        first = review_session_service.schedule_next_check(
+            active["id"], db_path=db_path, dedupe_key="historical-schedule"
+        )
+    replay = review_session_service.schedule_next_check(
+        active["id"], db_path=db_path, dedupe_key="historical-schedule"
+    )
+    assert replay["status"] == "already_applied"
+    assert replay["schedule"]["id"] == first["schedule"]["id"]
+    assert replay["schedule"]["reason"] == first["schedule"]["reason"]
+    assert "self_reported_partial" not in replay["suggestion"]["reasons"]
+    with pytest.raises(ReviewSessionError) as conflict:
+        review_session_service.schedule_next_check(
+            active["id"], db_path=db_path, dedupe_key="historical-schedule",
+            due_at="2026-11-16T12:00:00+00:00",
+        )
+    assert conflict.value.code == "IDEMPOTENCY_CONFLICT"
+    other = _active(db_path)
+    with pytest.raises(ReviewSessionError) as other_conflict:
+        review_session_service.schedule_next_check(
+            other["id"], db_path=db_path, dedupe_key="historical-schedule",
+        )
+    assert other_conflict.value.code == "IDEMPOTENCY_CONFLICT"
+    review_session_service.record_response(
+        active["id"], db_path=db_path, body="新用户自评", self_assessment="understood",
+        source_type="user_report",
+    )
+    with pytest.raises(ReviewSessionError) as evidence_conflict:
+        review_session_service.schedule_next_check(
+            active["id"], db_path=db_path, dedupe_key="historical-schedule",
+        )
+    assert evidence_conflict.value.code == "IDEMPOTENCY_CONFLICT"
+    with closing(database.get_readonly_connection(db_path)) as conn:
+        assert conn.execute("SELECT COUNT(*) FROM review_schedules").fetchone()[0] == 1
+
+
+def test_same_tier_user_report_with_same_dedupe_key_returns_409_and_keeps_one_schedule(
+    db_path: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    active = _active(db_path)
+    with closing(database.get_connection(db_path)) as conn:
+        insert_response(
+            conn, id="historical-inferred-same-tier", session_id=active["id"], prompt_id=None,
+            body="历史推断", self_assessment="partial", source_type="model_inference",
+            hint_used=0, occurred_at=_now(), observation_id=None, dedupe_key="historic-resp-same-tier",
+            request_fingerprint="f" * 64, created_at=_now(),
+        )
+        conn.commit()
+    current_suggestion = review_session_service._suggestion
+
+    def legacy_suggestion(session, conn, due_at):
+        result = current_suggestion(session, conn, due_at)
+        result["reasons"].insert(1, "self_reported_partial")
+        result["evidence"]["selfAssessments"] = ["partial"]
+        return result
+
+    with monkeypatch.context() as legacy:
+        legacy.setattr(review_session_service, "_suggestion", legacy_suggestion)
+        first = review_session_service.schedule_next_check(
+            active["id"], db_path=db_path, dedupe_key="same-tier-schedule"
+        )
+
+    # Adding a real user_report at the same "partial" tier keeps the reasons list
+    # identical, so fingerprint alone collides; evidence change must still 409.
+    review_session_service.record_response(
+        active["id"], db_path=db_path, body="补充真实自评",
+        self_assessment="partial", source_type="user_report",
+    )
+    with pytest.raises(ReviewSessionError) as conflict:
+        review_session_service.schedule_next_check(
+            active["id"], db_path=db_path, dedupe_key="same-tier-schedule"
+        )
+    assert (conflict.value.code, conflict.value.status) == ("IDEMPOTENCY_CONFLICT", 409)
+
+    with closing(database.get_readonly_connection(db_path)) as conn:
+        rows = conn.execute("SELECT id, reason, evidence_json FROM review_schedules").fetchall()
+        assert len(rows) == 1
+        assert rows[0]["id"] == first["schedule"]["id"]
+        assert rows[0]["reason"] == first["schedule"]["reason"]
+        assert json.loads(rows[0]["evidence_json"]) == first["schedule"]["evidence"]
+
+
+def test_historical_schedule_exact_replay_remains_already_applied_and_readonly(
+    db_path: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    active = _active(db_path)
+    with closing(database.get_connection(db_path)) as conn:
+        insert_response(
+            conn, id="historical-inferred-replay", session_id=active["id"], prompt_id=None,
+            body="历史推断", self_assessment="unsure", source_type="model_inference",
+            hint_used=0, occurred_at=_now(), observation_id=None, dedupe_key="historic-resp-replay",
+            request_fingerprint="e" * 64, created_at=_now(),
+        )
+        conn.commit()
+    current_suggestion = review_session_service._suggestion
+
+    def legacy_suggestion(session, conn, due_at):
+        result = current_suggestion(session, conn, due_at)
+        result["reasons"].insert(1, "self_reported_unsure")
+        result["evidence"]["selfAssessments"] = ["unsure"]
+        return result
+
+    with monkeypatch.context() as legacy:
+        legacy.setattr(review_session_service, "_suggestion", legacy_suggestion)
+        first = review_session_service.schedule_next_check(
+            active["id"], db_path=db_path, dedupe_key="exact-replay-schedule"
+        )
+
+    replay = review_session_service.schedule_next_check(
+        active["id"], db_path=db_path, dedupe_key="exact-replay-schedule"
+    )
+    assert replay["status"] == "already_applied"
+    assert replay["schedule"]["id"] == first["schedule"]["id"]
+    assert replay["schedule"]["reason"] == first["schedule"]["reason"]
+    assert replay["schedule"]["evidence"] == first["schedule"]["evidence"]
+    assert "self_reported_unsure" not in replay["suggestion"]["reasons"]
+    with closing(database.get_readonly_connection(db_path)) as conn:
+        row = conn.execute("SELECT reason, evidence_json FROM review_schedules WHERE id = ?", (first["schedule"]["id"],)).fetchone()
+        assert row["reason"] == first["schedule"]["reason"]
+        assert json.loads(row["evidence_json"]) == first["schedule"]["evidence"]
+
+
 def test_schedule_order_puts_unknown_due_dates_last(db_path: Path) -> None:
     session = _active(db_path)
     unknown = review_session_service.schedule_next_check(
@@ -711,6 +952,21 @@ def test_api_exposes_the_session_flow_and_maps_codes(api: TestClient) -> None:
     ).json()["response"]
     assert response["verification"] is None
     assert response["selfAssessmentSource"] == "user_report"
+    fetched = api.get(f"/api/review-sessions/{session['id']}")
+    assert fetched.status_code == 200
+    saved = fetched.json()["records"]["responses"][0]
+    assert saved["selfAssessmentSource"] == response["sourceType"]
+
+    rejected = api.post(
+        f"/api/review-sessions/{session['id']}/responses",
+        json={
+            "body": "错误地把推断作为自评",
+            "selfAssessment": "partial",
+            "sourceType": "model_inference",
+        },
+    )
+    assert rejected.status_code == 422
+    assert rejected.json()["detail"]["code"] == "INVALID_SELF_ASSESSMENT_SOURCE"
 
     feedback = api.post(
         f"/api/review-sessions/{session['id']}/responses/{response['id']}/feedback",
@@ -770,6 +1026,51 @@ def test_api_exposes_the_session_flow_and_maps_codes(api: TestClient) -> None:
     missing = api.get("/api/review-sessions/review-session-absent")
     assert missing.status_code == 404
     assert missing.json()["detail"]["code"] == "RESOURCE_NOT_FOUND"
+
+
+def test_audit_self_assessment_sources_is_read_only_and_reports_conflicts(db_path: Path, tmp_path: Path) -> None:
+    script = Path(__file__).parents[1] / "scripts" / "audit_self_assessment_sources.py"
+    clean_db = tmp_path / "audit-clean.sqlite3"
+    conflict_db = tmp_path / "audit-conflict.sqlite3"
+    shutil.copy2(db_path, clean_db)
+    shutil.copy2(db_path, conflict_db)
+
+    def run(path: Path) -> tuple[subprocess.CompletedProcess[str], str]:
+        before = hashlib.sha256(path.read_bytes()).hexdigest()
+        result = subprocess.run(
+            [sys.executable, str(script), "--db", str(path)],
+            cwd=Path(__file__).parents[1],
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        after = hashlib.sha256(path.read_bytes()).hexdigest()
+        assert after == before
+        return result, after
+
+    clean, _ = run(clean_db)
+    assert clean.returncode == 0, clean.stdout + clean.stderr
+    assert "总数: 0; 有自评: 0" in clean.stdout
+
+    with closing(database.get_connection(conflict_db)) as conn:
+        conn.execute("PRAGMA foreign_keys = OFF")
+        conn.execute(
+            """INSERT INTO review_session_responses (
+                 id, session_id, prompt_id, body, self_assessment, source_type,
+                 hint_used, occurred_at, observation_id, dedupe_key,
+                 request_fingerprint, created_at
+               ) VALUES (?, ?, NULL, ?, ?, ?, 0, ?, NULL, ?, ?, ?)""",
+            (
+                "historical-secret-id-abcdef12", "orphan-session", "private body",
+                "partial", "model_inference", _now(), "audit-key", "f" * 64, _now(),
+            ),
+        )
+        conn.commit()
+    conflict, _ = run(conflict_db)
+    assert conflict.returncode == 2, conflict.stdout + conflict.stderr
+    assert "自评来源冲突: 1" in conflict.stdout
+    assert "abcdef12" in conflict.stdout
+    assert "private body" not in conflict.stdout
 
 
 def test_api_never_offers_a_write_endpoint_for_legacy_tasks(api: TestClient) -> None:

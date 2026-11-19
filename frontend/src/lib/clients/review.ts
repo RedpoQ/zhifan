@@ -92,8 +92,8 @@ export type ReviewResponse = {
   promptId: string | null
   body: string
   selfAssessment: ReviewSelfAssessment | null
-  /** A self-assessment is always the learner's own report, never a verdict. */
-  selfAssessmentSource: 'user_report' | null
+  /** Source actually stored alongside the assessment; null when there is no assessment. */
+  selfAssessmentSource: ReviewSourceType | null
   sourceType: ReviewSourceType
   hintUsed: boolean
   occurredAt: string
@@ -272,6 +272,7 @@ const ERROR_CODES = new Set([
   'INVALID_HINT',
   'INVALID_RESPONSE',
   'INVALID_SELF_ASSESSMENT',
+  'INVALID_SELF_ASSESSMENT_SOURCE',
   'INVALID_SOURCE_TYPE',
   'INVALID_TEACHING_SEGMENT',
   'INVALID_FEEDBACK',

@@ -8,25 +8,28 @@ import { saveCurrentDocumentId } from '@/lib/document-session'
 import { getReviewTasks, getWeaknessDetail } from '@/lib/api'
 import type { ReviewTaskResponse, ReviewTaskStatus, WeaknessItemResponse } from '@/lib/api-types'
 
-// Copy for the review-task panel. Kept page-local: it is prose written for this
-// detail view, not the queue's short status label.
+// Copy for the historical review-task panel. Kept page-local: it is prose
+// written for this detail view, not the queue's short status label.
+//
+// R1-005 phase 1 froze the weakness queue: these labels describe what the row
+// *was*, never an action a learner can still take.
 const TASK_STATUS_LABELS: Record<ReviewTaskStatus, string> = {
-  pending: '待开始回看关联学习单元',
-  in_progress: '正在回看关联学习单元',
-  awaiting_validation: '复习动作已完成，等待再次验证',
-  validated: '本轮验证通过（不等于永久掌握）',
+  pending: '历史记录：曾待回看',
+  in_progress: '历史记录：曾处于回看中',
+  awaiting_validation: '历史记录：曾等待再次验证',
+  validated: '历史记录：本轮验证曾通过（不等于永久掌握）',
 }
 
 const TASK_STATUS_EXPLANATIONS: Record<ReviewTaskStatus, string> = {
-  pending: '开始并完成回看后，系统会引导你重新回答关联问题进行验证。',
-  in_progress: '完成当前回看后，系统会引导你重新回答关联问题进行验证。',
-  awaiting_validation: '复习动作已经完成，下一步是重新回答关联问题以完成本轮验证。',
-  validated: '本轮验证已经通过；这不等于永久掌握，但当前不再处于“尚未验证”状态。',
+  pending: '这条历史任务已停止推进，不会再引导你重新验证。',
+  in_progress: '这条历史任务已停止推进，不会再引导你重新验证。',
+  awaiting_validation: '这条历史任务停在等待验证，已停止推进。',
+  validated: '这条历史任务的验证结果原样保留，但不代表掌握。',
 }
 
-// The item can exist without any review task yet.
-const NO_TASK_STATUS_LABEL = '薄弱点仍待验证'
-const NO_TASK_STATUS_EXPLANATION = '尚未找到可用的复习任务，因此当前薄弱点尚未进入验证流程。'
+// Most weaknesses never had a task; that is now the normal shape, not a gap.
+const NO_TASK_STATUS_LABEL = '没有历史复习任务'
+const NO_TASK_STATUS_EXPLANATION = '弱点不再排队生成回看任务，因此没有历史任务是正常状态。'
 
 export function WeaknessDetailPage() {
   const params = useParams()
@@ -79,7 +82,7 @@ export function WeaknessDetailPage() {
 
   if (loading) {
     return (
-      <div className="flex h-64 items-center justify-center">
+      <div className="flex h-64 items-center justify-center" data-weakness-detail-status="loading">
         <Loader2 className="h-6 w-6 animate-spin text-[var(--primary)]" />
         <span className="ml-3 text-sm text-[var(--secondary)]">
           正在加载复习详情...
@@ -90,12 +93,12 @@ export function WeaknessDetailPage() {
 
   if (error || !item) {
     return (
-      <div className="space-y-6">
+      <div className="space-y-6" data-weakness-detail-status="error">
         <section className={`${SURFACE_SECTION} px-6 py-6`}>
           <Button asChild variant="secondary" className="gap-2">
             <Link to="/weakness">
               <ArrowLeft className="h-4 w-4" />
-              返回复习队列
+              返回弱点
             </Link>
           </Button>
           <p className="mt-5 text-sm text-[var(--error-text)]">
@@ -117,15 +120,15 @@ export function WeaknessDetailPage() {
     : NO_TASK_STATUS_EXPLANATION
 
   return (
-    <div className="space-y-6">
+    <div className="space-y-6" data-weakness-detail-status="ready">
       <section className={`${SURFACE_SECTION} px-6 py-6`}>
         <Button asChild variant="secondary" className="gap-2">
           <Link to={backTo}>
             <ArrowLeft className="h-4 w-4" />
-            返回复习队列
+            返回弱点
           </Link>
         </Button>
-        <p className="mt-5 text-sm font-medium text-[var(--primary-dark)]">复习详情</p>
+        <p className="mt-5 text-sm font-medium text-[var(--primary-dark)]">弱点详情</p>
         <h1 className="mt-2 text-3xl font-semibold text-[var(--ink)]">
           {item.concept || '未掌握内容'}
         </h1>
@@ -138,14 +141,20 @@ export function WeaknessDetailPage() {
         <section className="space-y-6">
           <article className={`${SURFACE_SECTION} p-6`}>
             <p className="text-base font-semibold text-[var(--ink)]">遗漏点</p>
-            <p className="mt-4 rounded-card border border-[var(--error-border)] bg-[var(--error-bg)] px-5 py-5 text-sm leading-7 text-[var(--error-text)]">
+            <p
+              className="mt-4 rounded-card border border-[var(--error-border)] bg-[var(--error-bg)] px-5 py-5 text-sm leading-7 text-[var(--error-text)]"
+              data-weakness-missing-point-status={item.missingPoint ? 'present' : 'empty'}
+            >
               {item.missingPoint || '暂无遗漏点记录'}
             </p>
           </article>
 
           <article className={`${SURFACE_SECTION} p-6`}>
             <p className="text-base font-semibold text-[var(--ink)]">错误原因</p>
-            <p className="mt-4 text-sm leading-7 text-[var(--secondary)]">
+            <p
+              className="mt-4 text-sm leading-7 text-[var(--secondary)]"
+              data-weakness-error-reason-status={item.errorReason ? 'present' : 'empty'}
+            >
               {item.errorReason || '暂无错误原因记录'}
             </p>
           </article>
@@ -153,11 +162,18 @@ export function WeaknessDetailPage() {
 
         <section className="space-y-6">
           <article className={`${SURFACE_SECTION} p-6`}>
-            <p className="text-base font-semibold text-[var(--ink)]">复习任务状态</p>
-            <div className="mt-4 rounded-card border border-[var(--border-green)] bg-[var(--success-bg)] px-4 py-4 text-sm leading-7 text-[var(--primary-dark)]">
+            <p className="text-base font-semibold text-[var(--ink)]">历史复习任务（已停止推进）</p>
+            <div
+              className="mt-4 rounded-card border border-[var(--border-green)] bg-[var(--success-bg)] px-4 py-4 text-sm leading-7 text-[var(--primary-dark)]"
+              data-task-status={reviewTask?.status ?? 'none'}
+              aria-live="polite"
+            >
               {taskStatusLabel}
             </div>
-            <p className="mt-3 text-xs leading-6 text-[var(--secondary)]">
+            <p
+              className="mt-3 text-xs leading-6 text-[var(--secondary)]"
+              data-task-status-explanation={reviewTask?.status ?? 'none'}
+            >
               {taskStatusExplanation}
             </p>
           </article>

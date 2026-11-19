@@ -1,22 +1,26 @@
-"""Question generation service for schema-backed practice questions."""
+"""Question generation service for schema-backed practice questions.
+
+The batch is produced by a model or not at all. There is no local generator: a
+question whose stem says "explain this in your own words" while its interaction
+is a single-choice whose correct option *is* the concept word is a fake question
+- the learner can score a hit without recalling anything, and a product that
+reports it as practice is lying. "Which model, and why none" belongs to
+:mod:`app.services.model_access`; the successful candidates and their evidence
+checks stay here.
+"""
 
 from __future__ import annotations
 
 import json
 import re
-import secrets
 import sqlite3
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
-from app.services.llm_client import (
-    LLMClient,
-    LLMConfigurationError,
-    NotConfiguredLLMClient,
-    create_llm_client_from_env,
-)
+from app.services import model_access
+from app.services.llm_client import LLMClient
 from app.services.question_llm_service import (
     LLMContextChunk,
     LLMQuestionCandidate,
@@ -69,15 +73,6 @@ _DANGLING_PRONOUN_PATTERNS = [
     r'^这(?:种|些)(?:方法|方式|理论|观点|概念)?',
 ]
 
-# 句子特征 - 表明文本是完整句子而非概念名
-_SENTENCE_INDICATORS = [
-    r'[，,].*(?:因此|所以|从而|然后|但是|但|然而|而且|并且|且|或|或者)',
-    r'[。！？!?]$',
-    r'^(?:如果|当|因为|由于|虽然|尽管|即使)',
-    r'(?:要求|认为|指出|说明|表示|可以|能够|需要|应该|必须)(?:学习者|用户|我们|人们|大家)',
-]
-
-
 def _has_dangling_pronoun(text: str) -> bool:
     """检测文本是否以悬空代词开头。"""
     if not text:
@@ -87,173 +82,6 @@ def _has_dangling_pronoun(text: str) -> bool:
         if re.match(pattern, text):
             return True
     return False
-
-
-def _is_good_concept_candidate(text: str) -> bool:
-    """判断文本是否是好的概念名候选。"""
-    if not text:
-        return False
-    text = text.strip()
-
-    # 以悬空代词开头 - 不好
-    if _has_dangling_pronoun(text):
-        return False
-
-    # 太长（超过 24 个中文字符）且包含句子特征 - 不好
-    if len(text) > 24:
-        for indicator in _SENTENCE_INDICATORS:
-            if re.search(indicator, text):
-                return False
-
-    # 包含明显的句子结构 - 不好
-    if re.search(r'[。！？]$', text):
-        return False
-
-    # 包含动词+宾语结构（像完整句子）- 不好
-    # 例如：内在认知负荷来自知识元素的相互依赖关系，学习单元 01要求学习者...
-    if re.search(r'(?:来自|源于|基于|通过|利用|使用|需要|要求|可以|能够|应该|必须)', text):
-        # 如果前面有2+个非标点字符，说明是完整句子
-        if re.match(r'^[^，。]{2,}(?:来自|源于|基于|通过|利用|使用|需要|要求|可以|能够|应该|必须)', text):
-            return False
-
-    return True
-
-
-def _extract_noun_phrase(text: str) -> str | None:
-    """尝试从文本中提取名词短语作为概念名。"""
-    if not text:
-        return None
-
-    # 尝试匹配「XXX」或 "XXX"
-    match = re.search(r'[「""]([^」""]+)[」""]', text)
-    if match:
-        concept = match.group(1).strip()
-        if _is_good_concept_candidate(concept):
-            return concept
-
-    # 尝试匹配 "XXX是/指/属于" 格式
-    match = re.match(r'^([^，。]{2,20})(?:是|指|属于|称为|来源于|来自)', text)
-    if match:
-        concept = match.group(1).strip()
-        if _is_good_concept_candidate(concept):
-            return concept
-
-    # 尝试匹配 "XXX可以/能够/需要/应该/必须" 格式
-    match = re.match(r'^([^，。]{2,20})(?:可以|能够|需要|应该|必须)', text)
-    if match:
-        concept = match.group(1).strip()
-        if _is_good_concept_candidate(concept):
-            return concept
-
-    return None
-
-
-def _extract_clean_concept(primary: str, unit_title: str) -> str:
-    """从 primary 和 unit_title 中提取干净的概念名。
-
-    优先级：
-    1. primary 本身是好概念 -> 直接使用
-    2. primary 中包含名词短语 -> 提取
-    3. unit_title 是好概念 -> 使用
-    4. 从 unit_title 中提取 -> 使用
-    5. 返回 unit_title（最后 fallback）
-    """
-    if not primary:
-        return unit_title
-
-    primary = primary.strip()
-
-    # primary 本身是好概念
-    if _is_good_concept_candidate(primary):
-        return primary
-
-    # 尝试从 primary 中提取名词短语
-    noun_phrase = _extract_noun_phrase(primary)
-    if noun_phrase:
-        return noun_phrase
-
-    # unit_title 是好概念
-    if _is_good_concept_candidate(unit_title):
-        return unit_title
-
-    # 尝试从 unit_title 中提取
-    noun_phrase = _extract_noun_phrase(unit_title)
-    if noun_phrase:
-        return noun_phrase
-
-    # 最后 fallback
-    return unit_title
-
-
-def _is_valid_claim(text: str) -> bool:
-    """判断文本是否是有效的结论陈述（比概念名宽松，但不能悬空开头，不能是太长的句子）。"""
-    if not text:
-        return False
-    text = text.strip()
-
-    # 以悬空代词开头 - 无效
-    if _has_dangling_pronoun(text):
-        return False
-
-    # 包含动词+宾语结构且是完整句子 - 无效（太长的句子不适合做结论引用）
-    # 检查模式：主语 + 动词 + 学习者/用户/我们
-    if re.search(r'(?:要求|认为|指出|说明|表示)(?:学习者|用户|我们|人们|大家)', text):
-        return False
-
-    return True
-
-
-def _rule_judgment_proposition(primary: str) -> str | None:
-    """Keep only a complete source-derived proposition; never invent a fallback."""
-
-    proposition = primary.strip().rstrip("。.!！")
-    if not proposition or _has_dangling_pronoun(proposition):
-        return None
-    prompt = f"命题：{proposition}。请只输入“正确”或“错误”。"
-    return proposition if judgment_proposition(prompt) is not None else None
-
-
-def _build_clean_claim(primary: str, concept: str) -> str | None:
-    """构建干净的结论陈述。
-
-    要求：
-    1. 不能以悬空代词开头
-    2. 必须包含明确主语
-    3. 如果 primary 代词悬空，结合 concept 改写
-    4. 改写后的 claim 不能是太长的完整句子（超过 50 字符且包含多个从句）
-    """
-    if not primary:
-        return None
-
-    primary = primary.strip()
-
-    # 如果 primary 不是悬空开头，检查是否是合理的 claim
-    if not _has_dangling_pronoun(primary):
-        # 对于非悬空开头的文本，如果是太长的句子，截取关键部分
-        if len(primary) > 50:
-            # 尝试在句号、逗号处截断
-            for sep in ["。", "，"]:
-                idx = primary.find(sep)
-                if 10 < idx < 50:
-                    return primary[:idx]
-        return primary
-
-    # 尝试将悬空代词替换为 concept
-    if concept:
-        # 替换开头的代词
-        claim = primary
-        for pattern in _DANGLING_PRONOUN_PATTERNS:
-            claim = re.sub(pattern, concept, claim, count=1)
-            if claim != primary:
-                break
-
-        # 确保替换后不重复且有效
-        if claim != primary and not claim.startswith(concept + concept):
-            if _is_valid_claim(claim):
-                return claim
-
-    # 无法安全改写
-    return None
 
 
 @dataclass(slots=True)
@@ -336,56 +164,8 @@ class QuestionGenerationResult:
     llm_status: str | None = None
 
 
-def _rephrase_as_question(key_point: str, unit_title: str = "") -> str:
-    """将核心要点改写为回忆题题干。"""
-    # 提取干净的概念名
-    concept = _extract_clean_concept(key_point, unit_title or key_point)
-
-    match = re.match(r"^(.{2,20})(是|指|属于|称为|来源于|来自)", key_point)
-    if match:
-        subject = match.group(1).strip()
-        if _is_good_concept_candidate(subject):
-            return f"请用自己的话说明「{subject}」的定义或主要特点。"
-
-    match = re.match(r"^(.{2,30})(可以|能够|需要|应该|必须)", key_point)
-    if match:
-        subject = match.group(1).strip()
-        if _is_good_concept_candidate(subject):
-            return f"请用自己的话说明「{subject}」应该如何理解。"
-
-    # 使用提取的干净概念
-    if concept and concept != key_point:
-        return f"请用自己的话说明「{concept}」的核心思想、定义或主要特点。"
-
-    # 尝试截取
-    short = key_point[:30].strip()
-    if len(key_point) > 30:
-        for sep in ["。", "，", "、", "；"]:
-            idx = short.find(sep)
-            if idx > 5:
-                short = short[:idx]
-                break
-
-    # 最后检查截取结果
-    if _is_good_concept_candidate(short):
-        return f"请用自己的话说明「{short}」的含义。"
-
-    # 使用 unit_title 作为 fallback
-    if unit_title:
-        return f"请用自己的话说明「{unit_title}」的核心思想或主要特点。"
-
-    return f"请用自己的话说明「{short}」的含义。"
-
-
 def _build_explanation(key_point: str, unit_title: str) -> str:
     return f"标准要点：{key_point}\n来源：{unit_title}"
-
-
-def create_question_llm_client() -> LLMClient:
-    try:
-        return create_llm_client_from_env().client
-    except LLMConfigurationError:
-        return NotConfiguredLLMClient()
 
 
 def _canonical_chunk_excerpt(content: str) -> str:
@@ -528,37 +308,6 @@ def _default_evaluation(*, rubric: str, difficulty_level: str, source_refs: list
         "difficultyLevel": difficulty_level,
         "expectedEvidenceChunkIds": [str(ref.get("chunkId")) for ref in source_refs if ref.get("chunkId")],
     }
-
-
-def _shuffled_choice_options(
-    option_specs: list[tuple[str, bool]],
-    *,
-    randomizer: Any | None = None,
-) -> tuple[list[dict[str, str]], list[str], list[str]]:
-    """Assign visible keys only after a cryptographically random shuffle."""
-    shuffled = list(option_specs)
-    (randomizer or secrets.SystemRandom()).shuffle(shuffled)
-    options = [
-        {"key": chr(65 + index), "text": text}
-        for index, (text, _) in enumerate(shuffled)
-    ]
-    correct_answers = [
-        option["key"]
-        for option, (_, is_correct) in zip(options, shuffled, strict=True)
-        if is_correct
-    ]
-    distractors = [
-        option["key"]
-        for option, (_, is_correct) in zip(options, shuffled, strict=True)
-        if not is_correct
-    ]
-    return options, correct_answers, distractors
-
-
-def _shuffled_judgment_options(*, randomizer: Any | None = None) -> list[dict[str, str]]:
-    options = [{"key": "true", "text": "正确"}, {"key": "false", "text": "错误"}]
-    (randomizer or secrets.SystemRandom()).shuffle(options)
-    return options
 
 
 def _text_question(
@@ -919,7 +668,9 @@ def _try_generate_questions_with_llm(
     context_chunks = _build_llm_context_chunks(
         evidence_scope=evidence_scope,
     )
-    client = llm_client if llm_client is not None else create_question_llm_client()
+    # ``model_access`` owns "is there a model at all": without one this raises
+    # before a single candidate is built, instead of producing an approximation.
+    client = llm_client if llm_client is not None else model_access.require_client()[0]
     result = generate_question_candidates_with_llm(
         learning_unit_id=learning_unit_id,
         learning_unit_title=unit_row["title"],
@@ -931,12 +682,10 @@ def _try_generate_questions_with_llm(
         llm_client=client,
         max_questions=max_questions,
     )
-    if isinstance(client, NotConfiguredLLMClient):
-        return QuestionGenerationResult([], "fallback_not_configured", result.status)
     if result.status != "generated":
-        return QuestionGenerationResult([], _fallback_strategy_from_llm_status(result.status), result.status)
+        return QuestionGenerationResult([], _llm_failure_strategy(result.status), result.status)
     if not result.candidates:
-        return QuestionGenerationResult([], "fallback_empty_candidates", result.status)
+        return QuestionGenerationResult([], "llm_empty_candidates", result.status)
 
     questions = _build_generated_questions_from_llm_candidates(
         learning_unit_id=learning_unit_id,
@@ -951,188 +700,17 @@ def _try_generate_questions_with_llm(
     )
 
 
-def _fallback_strategy_from_llm_status(status: str | None) -> str:
+def _llm_failure_strategy(status: str | None) -> str:
+    """Name why the model path produced nothing; never invent a substitute."""
+
     if status == "no_context":
-        return "fallback_no_context"
-    if status == "llm_failed":
-        return "fallback_llm_failed"
+        return "llm_no_context"
     if status == "parse_failed":
-        return "fallback_parse_failed"
-    return "fallback_rule_only"
+        return "llm_parse_failed"
+    return "llm_failed"
 
 
-def _fallback_point(key_points: list[str], index: int, fallback: str) -> str:
-    if index < len(key_points) and key_points[index].strip():
-        return key_points[index].strip()
-    return fallback
-
-
-def _build_rule_based_questions(
-    *,
-    learning_unit_id: str,
-    key_points: list[str],
-    unit_title: str,
-    source_refs: list[dict],
-    max_questions: int,
-) -> list[GeneratedQuestion]:
-    primary = _fallback_point(key_points, 0, unit_title)
-    secondary = _fallback_point(key_points, 1, f"{unit_title} 的关键区别")
-    transfer = _fallback_point(key_points, 2, f"{unit_title} 可迁移到新场景中使用")
-    first_ref = source_refs[0] if source_refs else {}
-    evidence_chunk_id = str(first_ref.get("chunkId") or "source-1")
-    evidence_excerpt = str(first_ref.get("excerpt") or primary)
-    evidence_page = first_ref.get("page")
-
-    # 提取干净的概念名
-    concept = _extract_clean_concept(primary, unit_title)
-
-    # 构建干净的结论（用于 evidence_tracing）
-    clean_claim = _build_clean_claim(primary, concept)
-
-    single_options, single_correct_answers, single_distractors = _shuffled_choice_options(
-        [
-            (concept, True),
-            ("仅按材料出现顺序整理信息", False),
-            ("把相关术语都视为同一个概念", False),
-            ("不考虑概念适用的具体条件", False),
-        ]
-    )
-    multiple_options, multiple_correct_answers, multiple_distractors = _shuffled_choice_options(
-        [
-            (concept, True),
-            (secondary, True),
-            ("概念之间不需要比较其使用条件", False),
-            ("理解概念时可以忽略材料中的限定", False),
-        ]
-    )
-
-    questions = []
-
-    # 判断题只使用资料中已有的完整命题；名词短语、标题、残句和
-    # 虚构 fallback 均不生成 judgment。
-    judgment_claim = _rule_judgment_proposition(primary)
-    if judgment_claim is not None:
-        questions.append(GeneratedQuestion(
-            id=f"{learning_unit_id}-q-0001",
-            learning_unit_id=learning_unit_id,
-            type="judgment",
-            interaction_mode="text",
-            stem=f"命题：{judgment_claim}。请只输入“正确”或“错误”。",
-            answer="正确",
-            explanation=_build_explanation(judgment_claim, unit_title),
-            source_refs=source_refs,
-            options=[],
-            correct_answers=["正确"],
-            distractors=["错误"],
-            evaluation=_default_evaluation(
-                rubric="判断题干中的命题是否符合原文。",
-                difficulty_level="L1",
-                source_refs=source_refs,
-            ),
-            difficulty="L1",
-        ))
-
-    # 单选题 - 使用 unit_title 构建题干
-    questions.append(GeneratedQuestion(
-        id=f"{learning_unit_id}-q-0002",
-        learning_unit_id=learning_unit_id,
-        type="single_choice",
-        interaction_mode="single_choice",
-        stem=f"请用自己的话说明「{unit_title}」中「{concept}」的含义、作用或成立条件。",
-        answer=concept,
-        explanation=_build_explanation(concept, unit_title),
-        source_refs=source_refs,
-        options=single_options,
-        correct_answers=single_correct_answers,
-        distractors=single_distractors,
-        evaluation=_default_evaluation(
-            rubric="从相近表述中识别正确概念。",
-            difficulty_level="L2",
-            source_refs=source_refs,
-        ),
-        difficulty="L2",
-    ))
-
-    # 多选题 - 使用 unit_title 构建题干
-    questions.append(GeneratedQuestion(
-        id=f"{learning_unit_id}-q-0003",
-        learning_unit_id=learning_unit_id,
-        type="multiple_choice",
-        interaction_mode="multiple_choice",
-        stem=f"请用自己的话说明「{unit_title}」中「{concept}」与「{secondary}」的关键关系或特点。",
-        answer=f"{concept}；{secondary}",
-        explanation=_build_explanation(f"{concept}；{secondary}", unit_title),
-        source_refs=source_refs,
-        options=multiple_options,
-        correct_answers=multiple_correct_answers,
-        distractors=multiple_distractors,
-        evaluation=_default_evaluation(
-            rubric="同时识别多个正确特征，排除相近干扰项。",
-            difficulty_level="L2",
-            source_refs=source_refs,
-        ),
-        difficulty="L2",
-    ))
-
-    # 概念理解题 - 使用 _rephrase_as_question 并传入 unit_title
-    questions.append(_text_question(
-        id=f"{learning_unit_id}-q-0004",
-        learning_unit_id=learning_unit_id,
-        question_type="understanding",
-        stem=_rephrase_as_question(primary, unit_title),
-        answer=concept,
-        explanation=_build_explanation(concept, unit_title),
-        source_refs=source_refs,
-        rubric="用自己的话解释概念，并覆盖标准要点。",
-        difficulty_level="L3",
-    ))
-
-    # 应用迁移题 - 使用 unit_title 构建题干
-    questions.append(_text_question(
-        id=f"{learning_unit_id}-q-0005",
-        learning_unit_id=learning_unit_id,
-        question_type="application",
-        stem=f"如果你在一个新的学习场景中遇到相似材料，应该如何应用「{unit_title}」里的方法？",
-        answer=transfer,
-        explanation=_build_explanation(transfer, unit_title),
-        source_refs=source_refs,
-        rubric="把概念迁移到新场景，说明使用方式和限制。",
-        difficulty_level="L4",
-    ))
-
-    # 依据追溯题 - 只有当 clean_claim 有效时才生成
-    if clean_claim and _is_valid_claim(clean_claim):
-        questions.append(GeneratedQuestion(
-            id=f"{learning_unit_id}-q-0006",
-            learning_unit_id=learning_unit_id,
-            type="evidence_tracing",
-            interaction_mode="evidence_tracing",
-            stem=f"请用自己的话说明「{unit_title}」中「{concept}」相关结论的资料依据。",
-            answer="A",
-            explanation=f"依据片段：{evidence_excerpt}",
-            source_refs=source_refs,
-            options=[
-                {"key": "A", "text": evidence_excerpt, "chunkId": evidence_chunk_id, "page": evidence_page},
-                {"key": "B", "text": "这是相近但不能直接支持结论的干扰依据", "chunkId": "distractor-1", "page": None},
-            ],
-            correct_answers=["A"],
-            distractors=["B"],
-            evaluation=_default_evaluation(
-                rubric="能从原文片段中追溯支持结论的依据。",
-                difficulty_level="L3",
-                source_refs=source_refs,
-            ),
-            difficulty="L3",
-        ))
-
-    return [
-        question
-        for question in questions
-        if _is_learner_deliverable_question(question)
-    ][:max_questions]
-
-
-def _generate_questions_for_learning_unit_result(
+def generate_questions_for_learning_unit_result(
     learning_unit_id: str,
     *,
     db_path: Path | str,
@@ -1146,7 +724,7 @@ def _generate_questions_for_learning_unit_result(
         conn.execute("BEGIN;")
         unit_row = require_current_unit(conn, learning_unit_id)
         if unit_row is None:
-            return QuestionGenerationResult([], "fallback_rule_only")
+            return QuestionGenerationResult([], "unit_not_found")
         key_points_json = unit_row["key_points_json"]
         key_points = json.loads(key_points_json) if key_points_json else []
         difficulties_json = unit_row["difficulties_json"]
@@ -1183,29 +761,14 @@ def _generate_questions_for_learning_unit_result(
             llm_client=llm_client,
             max_questions=max_questions,
         )
-        if llm_generated.questions:
-            return tagged(llm_generated)
-
-        # A configured LLM response containing only invalid candidates is a
-        # contract failure.  Do not hide it with rule questions that appear to
-        # be a successful LLM generation.
-        if llm_generated.strategy == "llm_rejected":
-            return tagged(llm_generated)
-
-        if not key_points:
-            return QuestionGenerationResult([], llm_generated.strategy, llm_generated.llm_status)
-
-        return tagged(QuestionGenerationResult(
-            questions=_build_rule_based_questions(
-                learning_unit_id=learning_unit_id,
-                key_points=key_points,
-                unit_title=unit_row["title"],
-                source_refs=source_refs,
-                max_questions=max_questions,
-            ),
-            strategy=llm_generated.strategy,
-            llm_status=llm_generated.llm_status,
-        ))
+        # An empty result means "the model produced no admissible question"
+        # (every candidate rejected the evidence/contract checks, or the call
+        # itself produced nothing); the caller decides how to report it. There is
+        # deliberately no local question generator to fall back to: a themed
+        # approximation would let the learner "answer correctly" without having
+        # recalled anything from the material, and it would hide that no model was
+        # configured at all.
+        return tagged(llm_generated)
     finally:
         conn.close()
 
@@ -1217,7 +780,7 @@ def generate_questions_for_learning_unit(
     max_questions: int = DEFAULT_MAX_QUESTIONS,
     llm_client: LLMClient | None = None,
 ) -> list[GeneratedQuestion]:
-    return _generate_questions_for_learning_unit_result(
+    return generate_questions_for_learning_unit_result(
         learning_unit_id,
         db_path=db_path,
         max_questions=max_questions,

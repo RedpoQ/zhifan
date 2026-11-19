@@ -6,7 +6,7 @@
  * （ARCHITECTURE_CONTRACT §5）。所以映射搬到本文件，ReviewView 与工作区都从这里读。
  *
  * 所有文案只描述**已记录的事实**：`completed` 不是「已掌握」，`model_inference`
- * 不是「正确答案」，`selfAssessment` 永远是学习者自报。
+ * 不是「正确答案」；历史自评来源以响应保存的 sourceType 展示。
  */
 
 import type {
@@ -15,6 +15,7 @@ import type {
   ReviewScopeKind,
   ReviewSelfAssessment,
   ReviewSessionState,
+  ReviewSourceType,
 } from '@/lib/clients/review'
 
 export const REVIEW_SESSION_STATE_LABELS: Record<ReviewSessionState, string> = {
@@ -28,6 +29,22 @@ export const REVIEW_SELF_ASSESSMENT_LABELS: Record<ReviewSelfAssessment, string>
   understood: '记得（自报）',
   partial: '部分记得（自报）',
   unsure: '不确定（自报）',
+}
+
+export const REVIEW_SELF_ASSESSMENT_TEXT: Record<ReviewSelfAssessment, string> = {
+  understood: '记得',
+  partial: '部分记得',
+  unsure: '不确定',
+}
+
+export function reviewSelfAssessmentLabel(
+  assessment: ReviewSelfAssessment,
+  source: ReviewSourceType,
+): string {
+  const value = REVIEW_SELF_ASSESSMENT_TEXT[assessment]
+  return source === 'user_report'
+    ? `我的自评（用户自报）：${value}`
+    : `其它来源自评（${source}）：${value}`
 }
 
 export const REVIEW_FEEDBACK_SOURCE_LABELS: Record<ReviewFeedbackSource, string> = {
@@ -78,12 +95,16 @@ export function suggestionReasonLabel(reason: string): string {
   return SUGGESTION_REASON_LABELS[reason] ?? reason
 }
 
-/** `review_schedules.reason` 是逗号连接的代码串；逐项翻译，未知项原样保留。 */
+/** Old persisted schedules did not preserve the assessment's source. */
 export function describeScheduleReason(reason: string): string {
   return reason
     .split(',')
     .map((part) => part.trim())
     .filter((part) => part.length > 0)
-    .map(suggestionReasonLabel)
+    .map((part) => {
+      if (part === 'self_reported_partial') return '记录为「部分记得」（来源未核验）'
+      if (part === 'self_reported_unsure') return '记录为「不确定」（来源未核验）'
+      return suggestionReasonLabel(part)
+    })
     .join('；')
 }

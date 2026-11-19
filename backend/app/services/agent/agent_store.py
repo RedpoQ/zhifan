@@ -53,6 +53,21 @@ class MessageSeqConflict(AgentStoreError):
     """Two writers produced the same message seq for one conversation."""
 
 
+class ConversationBusy(AgentStoreError):
+    """The conversation already has a run in an active state.
+
+    Raised by :meth:`AgentStore.insert_run_exclusive` from inside the same
+    transaction as the insert, so two concurrent sends cannot both pass a check
+    that ran before the write. ``run_id`` names the run that blocks the new one:
+    the client needs it to offer "stop that run" instead of a dead end, because a
+    hung runtime keeps the run active until someone cancels it.
+    """
+
+    def __init__(self, message: str, *, run_id: str | None = None) -> None:
+        super().__init__(message)
+        self.run_id = run_id
+
+
 # ---------------------------------------------------------------------------
 # Records
 # ---------------------------------------------------------------------------
@@ -179,8 +194,30 @@ class AgentStore(Protocol):
         self, conversation_id: str, *, after_seq: int = 0, limit: int = 50
     ) -> Sequence[MessageRecord]: ...
 
+    def list_recent_messages(
+        self, conversation_id: str, *, limit: int = 50
+    ) -> Sequence[MessageRecord]:
+        """The newest ``limit`` messages, oldest first.
+
+        A separate operation from :meth:`list_messages` because prompt history
+        needs the *tail* of a conversation: paging forwards would read the whole
+        log to find it, which makes a long conversation cost more than a short
+        one. The store reads at most ``limit`` rows either direction.
+        """
+        ...
+
     # -- runs ------------------------------------------------------------
     def insert_run(self, record: RunRecord) -> RunRecord: ...
+
+    def insert_run_exclusive(self, record: RunRecord) -> RunRecord:
+        """Insert a run unless its conversation already has an active one.
+
+        One conversation has at most one run in ``queued``/``running``/
+        ``awaiting_confirmation``. This is the same operation as :meth:`insert_run`
+        plus that rule, evaluated atomically with the insert; callers that are not
+        a new user turn (tests, fixtures) may keep using ``insert_run``.
+        """
+        ...
 
     def get_run(self, run_id: str) -> RunRecord | None: ...
 
@@ -194,6 +231,33 @@ class AgentStore(Protocol):
         fields: Mapping[str, object] | None = None,
     ) -> RunRecord | None:
         """Compare-and-set the state; ``None`` means the run moved on already."""
+        ...
+
+    def settle_run(
+        self,
+        run_id: str,
+        *,
+        allowed_from: frozenset[str],
+        to_state: str,
+        now: datetime,
+        fields: Mapping[str, object] | None,
+        message: "MessageRecord | None" = None,
+    ) -> tuple["RunRecord | None", "MessageRecord | None"]:
+        """Terminal compare-and-set that **commits the assistant message with it**.
+
+        This is one operation, not two, because a run that reached ``completed``
+        but whose answer was never written is a lie the UI cannot detect: the
+        next refresh would show the question with no reply, and no later step
+        would ever write it (the terminal CAS has already been won). The
+        transcript therefore commits in the same transaction as the state:
+
+        * the CAS loses → nothing is written, ``(None, None)``;
+        * the CAS wins → the message (when there is one) gets the next per
+          conversation ``seq`` in that same transaction;
+        * the message insert fails → the whole transaction rolls back, so the run
+          is still active and the caller can retry deliberately (never a run
+          marked finished with its answer silently missing).
+        """
         ...
 
     def list_runs_in_states(self, states: frozenset[str]) -> Sequence[RunRecord]: ...
@@ -213,6 +277,18 @@ class AgentStore(Protocol):
     ) -> Sequence[StoredEvent]: ...
 
     def count_events(self, run_id: str) -> int: ...
+
+    def list_artifact_event_payloads(
+        self, conversation_id: str
+    ) -> Sequence[Mapping[str, object]]:
+        """``artifact_ready`` payloads from every run of one conversation.
+
+        A narrow read for restoring cards after a refresh (including a database
+        written before assistant-message refs carried artifact ids). It must not
+        read the conversation transcript; callers combine it with the message
+        refs they already have.
+        """
+        ...
 
     # -- authorizations ---------------------------------------------------
     def put_grant(self, record: GrantRecord) -> GrantRecord: ...
@@ -240,3 +316,9 @@ class AgentStore(Protocol):
     def record_provider_call(self, record: ProviderCallRecord) -> ProviderCallRecord: ...
 
     def list_provider_calls(self, run_id: str) -> Sequence[ProviderCallRecord]: ...
+
+    def list_provider_calls_between(
+        self, *, since: datetime, until: datetime
+    ) -> Sequence[ProviderCallRecord]:
+        """Every call started in ``[since, until)``, oldest first (aggregation)."""
+        ...

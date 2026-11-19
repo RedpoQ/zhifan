@@ -356,6 +356,15 @@ def insert_answer_attempt(
     )
 
 
+def get_answer_attempt(conn: sqlite3.Connection, attempt_id: str) -> sqlite3.Row | None:
+    """One Attempt row (read-only), used to project the recorded answer facts."""
+
+    return conn.execute(
+        "SELECT * FROM answer_attempts WHERE id = ?;",
+        (attempt_id,),
+    ).fetchone()
+
+
 def list_answer_attempts(conn: sqlite3.Connection, question_id: str) -> list[sqlite3.Row]:
     """Newest first; append-only rowid breaks timestamp ties by insertion order."""
     rows = conn.execute(
@@ -434,7 +443,16 @@ def insert_weakness_item(
     review_status: str,
     created_at: str,
     updated_at: str,
+    evidence_type: str | None = None,
 ) -> None:
+    """Insert the question's one weakness row.
+
+    ``evidence_type`` records which class the row is evidence *of*
+    (``failed_criterion`` / ``hint_dependency``, closed by the 0019 CHECK).
+    ``None`` is kept for callers that predate the column, exactly like the rows
+    that were written before it: readers fall back to the historical sentence
+    rule instead of being told a class the writer did not state.
+    """
     _reserve_write(conn)
     require_current_unit(conn, learning_unit_id)
     require_current_question(conn, question_id)
@@ -444,12 +462,12 @@ def insert_weakness_item(
           id, document_id, learning_unit_id, question_id, attempt_id,
           concept, missing_point, error_reason, source_refs_json,
           review_status, review_count, last_reviewed_at,
-          created_at, updated_at
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, NULL, ?, ?);
+          created_at, updated_at, evidence_type
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, NULL, ?, ?, ?);
         """,
         (id, document_id, learning_unit_id, question_id, attempt_id,
          concept, missing_point, error_reason, source_refs_json,
-         review_status, created_at, updated_at),
+         review_status, created_at, updated_at, evidence_type),
     )
 
 
@@ -482,7 +500,15 @@ def update_weakness_item(
     error_reason: str,
     source_refs_json: str,
     updated_at: str,
+    evidence_type: str | None = None,
 ) -> None:
+    """Rewrite a weakness row's statement (and the class that statement is).
+
+    ``evidence_type`` follows the texts it is written with: the class describes
+    the statement now stored, so a writer that replaces the statement also
+    states its class. A caller that only moves ``review_status`` uses
+    :func:`update_weakness_review_status` and leaves both untouched.
+    """
     _require_projection_current(conn, "weakness_items", id)
     conn.execute(
         """
@@ -491,10 +517,11 @@ def update_weakness_item(
             missing_point = ?,
             error_reason = ?,
             source_refs_json = ?,
-            updated_at = ?
+            updated_at = ?,
+            evidence_type = ?
         WHERE id = ?;
         """,
-        (attempt_id, missing_point, error_reason, source_refs_json, updated_at, id),
+        (attempt_id, missing_point, error_reason, source_refs_json, updated_at, evidence_type, id),
     )
 
 

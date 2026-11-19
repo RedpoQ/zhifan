@@ -12,9 +12,16 @@ import { OpenUIBlock } from './renderers'
 import { isOpenUIAdapter, type OpenUIAdapter, type OpenUISnapshot } from './openui-adapter'
 import { MissingResourceView } from '../MissingResourceView'
 import type { TabRendererProps } from '../registry'
+import { Button } from '@/components/ui/button'
 import { contentKindLabel, type ContentRef } from '@/lib/workspace/content-ref'
 import { defaultResourceName } from '@/lib/workspace/context-envelope'
+import { openContent } from '@/lib/workspace/open-content'
 import type { OpenUIAnswer } from '@/lib/workspace/openui/actions'
+import { practiceChoiceForNode } from '@/lib/workspace/openui/practice'
+import type {
+  OpenUIPracticeFeedback,
+  OpenUIReviewFollowup,
+} from '@/lib/workspace/openui/feedback'
 
 export function OpenUIView(props: TabRendererProps) {
   if (!isOpenUIAdapter(props.adapter)) {
@@ -51,6 +58,7 @@ function OpenUIContent({ adapter }: { adapter: OpenUIAdapter }) {
   const { artifact, interactive } = snapshot
   // 降级（未知组件/忽略属性）与丢弃（属性非法）都要说明，否则用户只会看到“少了一块”。
   const notable = snapshot.diagnostics
+  const submitFeedback = snapshot.submitFeedback
 
   function submit(componentId: string, answer: OpenUIAnswer) {
     runtime.dispatch({ type: 'submit-answer', componentId, answer })
@@ -79,20 +87,26 @@ function OpenUIContent({ adapter }: { adapter: OpenUIAdapter }) {
         ) : null}
 
         {artifact.document.nodes.map((node) => (
-          <OpenUIBlock
-            key={node.id}
-            node={node}
-            state={interactive}
-            handlers={{
-              local: (action) => runtime.dispatch(action),
-              submit,
-            }}
-          />
+          <div key={node.id} className="space-y-2">
+            <OpenUIBlock
+              node={node}
+              state={interactive}
+              documentNodes={artifact.document.nodes}
+              practice={practiceChoiceForNode(artifact.document.nodes, artifact.practiceChoice, node)}
+              handlers={{
+                local: (action) => runtime.dispatch(action),
+                submit,
+              }}
+            />
+            {submitFeedback?.componentId === node.id ? (
+              <PracticeFeedbackPanel feedback={submitFeedback.feedback} />
+            ) : null}
+          </div>
         ))}
 
         {notable.length > 0 ? (
           <details className="rounded-xl border border-dashed border-[var(--border)] p-2 text-xs text-[var(--secondary)]">
-            <summary className="cursor-pointer">{notable.length} 处内容已降级或忽略</summary>
+            <summary className="-my-1.5 inline-flex min-h-6 cursor-pointer items-center py-1.5">{notable.length} 处内容已降级或忽略</summary>
             <ul className="mt-1 list-disc space-y-1 pl-4">
               {notable.map((diagnostic, index) => (
                 <li key={index}>{diagnostic.message}</li>
@@ -103,6 +117,187 @@ function OpenUIContent({ adapter }: { adapter: OpenUIAdapter }) {
       </div>
     </div>
   )
+}
+
+function feedbackTone(feedback: OpenUIPracticeFeedback): { panel: string; headline: string } {
+  const { judgement, blindSpot } = feedback
+  if (blindSpot?.kind === 'wrong_answer') {
+    return {
+      panel: 'border-[var(--error-border)] bg-[var(--error-bg)]',
+      headline: 'text-[var(--error-text)]',
+    }
+  }
+  if (blindSpot?.kind === 'hint_dependency') {
+    return {
+      panel: 'border-[var(--warning-border)] bg-[var(--warning-bg)]',
+      headline: 'text-[var(--warning-text)]',
+    }
+  }
+  if (judgement.source === 'app_judged' && judgement.result === 'correct') {
+    return {
+      panel: 'border-[var(--success-border)] bg-[var(--success-bg)]',
+      headline: 'text-[var(--success-text)]',
+    }
+  }
+  return {
+    panel: 'border-[var(--border)] bg-[var(--surface-soft)]',
+    headline: 'text-[var(--ink)]',
+  }
+}
+
+function PracticeFeedbackPanel({ feedback }: { feedback: OpenUIPracticeFeedback }) {
+  const { judgement, blindSpot, review, notes } = feedback
+  const headline = feedbackHeadline(feedback)
+  const tone = feedbackTone(feedback)
+  const detail =
+    blindSpot?.missingPoint ||
+    judgement.errorReason ||
+    (judgement.missingPoints.length > 0 ? judgement.missingPoints[0] : '')
+
+  return (
+    <section
+      data-testid="openui-practice-feedback"
+      aria-live="polite"
+      className={`space-y-1.5 rounded-card border p-3 text-sm transition-colors ${tone.panel}`}
+    >
+      <p className={`font-semibold ${tone.headline}`} data-testid="openui-feedback-headline">
+        {headline}
+      </p>
+      <p className="text-xs text-[var(--secondary)]" data-testid="openui-feedback-verdict">
+        {verdictLabel(judgement)}
+      </p>
+      {detail ? (
+        <p className="text-[var(--secondary)]" data-testid="openui-feedback-detail">
+          {detail}
+        </p>
+      ) : null}
+      {notes.length > 0 ? (
+        <ul className="space-y-1 text-xs text-[var(--secondary)]" data-testid="openui-feedback-notes">
+          {notes.map((note, index) => (
+            <li key={index}>{noteLabel(note)}</li>
+          ))}
+        </ul>
+      ) : null}
+      {review ? <ReviewEntryButton review={review} /> : null}
+    </section>
+  )
+}
+
+/**
+ * 复习入口：打开已存在的复习会话（`review` 内容类型），不在本视图里新建标签状态。
+ * 没有 `sessionId` 时后端反馈为空，这里也就不会出现一个死链接。
+ */
+function ReviewEntryButton({ review }: { review: OpenUIReviewFollowup }) {
+  const dueText = review.dueAt ? `（下次 ${review.dueAt}）` : '（未指定日期）'
+  return (
+    <div className="flex flex-wrap items-center gap-2">
+      <Button
+        type="button"
+        variant="secondary"
+        className="h-7 min-h-0 px-2 text-xs"
+        data-testid="openui-open-review"
+        onClick={() => {
+          openContent({ kind: 'review', id: review.sessionId })
+        }}
+      >
+        去复习这条盲区{dueText}
+      </Button>
+      {review.reasons.length > 0 ? (
+        <span className="text-xs text-[var(--secondary)]" data-testid="openui-review-reasons">
+          {review.reasons.map((reason) => reasonLabel(reason)).join(' · ')}
+        </span>
+      ) : null}
+    </div>
+  )
+}
+
+function feedbackHeadline(feedback: OpenUIPracticeFeedback): string {
+  const { judgement, blindSpot } = feedback
+  if (blindSpot?.kind === 'wrong_answer') {
+    return blindSpot.recorded ? '答错了，已记入盲区' : '答错了，但未写入盲区'
+  }
+  if (blindSpot?.kind === 'hint_dependency') {
+    return blindSpot.recorded
+      ? '作答前用了提示，已记为待复习要点'
+      : '作答前用了提示，暂无可记录的盲区'
+  }
+  if (blindSpot?.kind === 'diagnosis_pending') {
+    return '已记录本次作答，尚未自动判定'
+  }
+  if (judgement.source === 'app_judged' && judgement.result === 'correct') {
+    return '答对了'
+  }
+  return '已记录本次作答'
+}
+
+function verdictLabel(judgement: OpenUIPracticeFeedback['judgement']): string {
+  if (judgement.source !== 'app_judged') {
+    return '判定依据：无（未自动判定对错）'
+  }
+  const mapped =
+    judgement.result === 'correct'
+      ? '正确'
+      : judgement.result === 'partial'
+        ? '部分正确'
+        : judgement.result === 'wrong'
+          ? '错误'
+          : '无法判定'
+  return `判定依据：后端判定 · ${mapped}`
+}
+
+/** 后端说的是「没发生什么」，这里只照实转述，不扩写成产品承诺。 */
+function noteLabel(note: string): string {
+  if (note === 'artifact_not_bound_to_question') {
+    return '这张卡没有绑定练习题，本次只记录作答，未判定对错。'
+  }
+  if (note === 'choice_answer_not_judged') {
+    return '选择题只按卡片绑定到题目的选项 key 判定；没有可验证的选项时未自动判定。'
+  }
+  if (note === 'choice_selection_not_verified') {
+    return '这次提交没有带可验证的选项 key（只提交了序号或文字），因此未自动判定。'
+  }
+  if (note === 'judgement_unavailable:practice_binding_does_not_match_question') {
+    return '这道题的选项和卡片绑定时不一致，因此未自动判定；请重新生成练习卡。'
+  }
+  if (note === 'judgement_unavailable:question_has_no_closed_option_set') {
+    return '这道题没有闭合选项集合，不能按选项判定对错。'
+  }
+  if (note === 'answer_has_no_judgeable_text') {
+    return '这次提交没有可比较的文字（只有选项序号），因此未自动判定。'
+  }
+  if (note === 'criterion_could_not_evaluate_submission') {
+    return '这道题的判定合同无法评价这次作答（既不是对，也不是错）。'
+  }
+  if (note === 'hint_evidence_recorded_without_judgement') {
+    return '这次只提交了选项序号，没有可比较的文字，所以未判定对错；提示使用已作为独立证据记录。'
+  }
+  if (note === 'hint_preserved_existing_failure_evidence') {
+    return '这道题已有更早的错因记录，本次只补充“用过提示”并重新排入复习，原记录保持不变。'
+  }
+  if (note.startsWith('judgement_unavailable:')) {
+    return '题目当前不可判定（例如已过期或缺少文字判定合同）。'
+  }
+  if (note.startsWith('review_followup_unavailable:')) {
+    return '复习排期未建立。'
+  }
+  return note
+}
+
+function reasonLabel(reason: string): string {
+  switch (reason) {
+    case 'no_explicit_due_date':
+      return '未指定复习日期'
+    case 'explicit_due_at':
+      return '已指定复习日期'
+    case 'hint_was_used':
+      return '作答前用过提示'
+    case 'unanswered_prompt':
+      return '有未作答的提示'
+    case 'teaching_segment_closed':
+      return '讲解环节已结束'
+    default:
+      return reason.startsWith('session_state_') ? `复习会话状态：${reason.slice(14)}` : reason
+  }
 }
 
 function IncompatibleContent({

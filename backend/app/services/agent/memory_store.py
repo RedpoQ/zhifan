@@ -17,6 +17,7 @@ from typing import Iterable, Mapping, Sequence
 from app.services.agent.agent_store import (
     ActionRecord,
     AgentStoreError,
+    ConversationBusy,
     ConversationRecord,
     DuplicateTerminalEvent,
     GrantRecord,
@@ -27,6 +28,7 @@ from app.services.agent.agent_store import (
     StoredEvent,
 )
 from app.services.agent.runtime_adapter import (
+    ACTIVE_RUN_STATES,
     RUN_STATE_ORDER,
     TERMINAL_RUN_STATES,
     EventType,
@@ -80,9 +82,38 @@ class MemoryAgentStore:
             rows = self._messages.get(conversation_id, [])
             return [row for row in rows if row.seq > after_seq][:limit]
 
+    def list_recent_messages(
+        self, conversation_id: str, *, limit: int = 50
+    ) -> Sequence[MessageRecord]:
+        with self._lock:
+            rows = self._messages.get(conversation_id, [])
+            return list(rows[-limit:]) if limit > 0 else []
+
     # -- runs ------------------------------------------------------------
     def insert_run(self, record: RunRecord) -> RunRecord:
         with self._lock:
+            if record.id in self._runs:
+                raise AgentStoreError(f"run {record.id} already exists")
+            self._runs[record.id] = record
+            self._events.setdefault(record.id, [])
+            return record
+
+    def insert_run_exclusive(self, record: RunRecord) -> RunRecord:
+        with self._lock:
+            blocking = next(
+                (
+                    run
+                    for run in self._runs.values()
+                    if run.conversation_id == record.conversation_id
+                    and run.state in ACTIVE_RUN_STATES
+                ),
+                None,
+            )
+            if blocking is not None:
+                raise ConversationBusy(
+                    f"conversation {record.conversation_id} already has an active run",
+                    run_id=blocking.id,
+                )
             if record.id in self._runs:
                 raise AgentStoreError(f"run {record.id} already exists")
             self._runs[record.id] = record
@@ -103,19 +134,69 @@ class MemoryAgentStore:
         fields: Mapping[str, object] | None = None,
     ) -> RunRecord | None:
         with self._lock:
-            current = self._runs.get(run_id)
-            if current is None or current.state not in allowed_from:
-                return None
-            if to_state not in RUN_STATE_ORDER[RunState(current.state)]:
-                # The table is the contract; a store must not allow a jump the
-                # state machine forbids even if a caller asks for it.
-                return None
-            changes: dict[str, object] = dict(fields or {})
-            changes["state"] = to_state
-            changes["updated_at"] = now
-            updated = replace(current, **changes)
-            self._runs[run_id] = updated
+            updated, _ = self._settle_locked(
+                run_id,
+                allowed_from=allowed_from,
+                to_state=to_state,
+                now=now,
+                fields=fields,
+                message=None,
+            )
             return updated
+
+    def settle_run(
+        self,
+        run_id: str,
+        *,
+        allowed_from: frozenset[str],
+        to_state: str,
+        now: datetime,
+        fields: Mapping[str, object] | None,
+        message: MessageRecord | None = None,
+    ) -> tuple[RunRecord | None, MessageRecord | None]:
+        with self._lock:
+            updated, stored = self._settle_locked(
+                run_id,
+                allowed_from=allowed_from,
+                to_state=to_state,
+                now=now,
+                fields=fields,
+                message=message,
+            )
+            return updated, stored
+
+    def _settle_locked(
+        self,
+        run_id: str,
+        *,
+        allowed_from: frozenset[str],
+        to_state: str,
+        now: datetime,
+        fields: Mapping[str, object] | None,
+        message: MessageRecord | None,
+    ) -> tuple[RunRecord | None, MessageRecord | None]:
+        current = self._runs.get(run_id)
+        if current is None or current.state not in allowed_from:
+            return None, None
+        if to_state not in RUN_STATE_ORDER[RunState(current.state)]:
+            # The table is the contract; a store must not allow a jump the
+            # state machine forbids even if a caller asks for it.
+            return None, None
+        stored_message: MessageRecord | None = None
+        if message is not None:
+            if message.conversation_id not in self._conversations:
+                raise AgentStoreError(
+                    f"unknown conversation {message.conversation_id}"
+                )
+            rows = self._messages.setdefault(message.conversation_id, [])
+            stored_message = replace(message, seq=len(rows) + 1)
+            rows.append(stored_message)
+        changes: dict[str, object] = dict(fields or {})
+        changes["state"] = to_state
+        changes["updated_at"] = now
+        updated = replace(current, **changes)
+        self._runs[run_id] = updated
+        return updated, stored_message
 
     def list_runs_in_states(self, states: frozenset[str]) -> Sequence[RunRecord]:
         with self._lock:
@@ -164,6 +245,22 @@ class MemoryAgentStore:
     def count_events(self, run_id: str) -> int:
         with self._lock:
             return len(self._events.get(run_id, []))
+
+    def list_artifact_event_payloads(
+        self, conversation_id: str
+    ) -> Sequence[Mapping[str, object]]:
+        with self._lock:
+            runs = sorted(
+                (run for run in self._runs.values() if run.conversation_id == conversation_id),
+                key=lambda run: (run.created_at, run.id),
+            )
+            payloads: list[Mapping[str, object]] = []
+            for run in runs:
+                for event in self._events.get(run.id, []):
+                    if event.type != EventType.ARTIFACT_READY.value:
+                        continue
+                    payloads.append(dict(event.payload))
+            return payloads
 
     # -- authorizations ---------------------------------------------------
     def put_grant(self, record: GrantRecord) -> GrantRecord:
@@ -229,6 +326,18 @@ class MemoryAgentStore:
     def list_provider_calls(self, run_id: str) -> Sequence[ProviderCallRecord]:
         with self._lock:
             return list(self._provider_calls.get(run_id, ()))
+
+    def list_provider_calls_between(
+        self, *, since: datetime, until: datetime
+    ) -> Sequence[ProviderCallRecord]:
+        with self._lock:
+            calls = [
+                call
+                for calls in self._provider_calls.values()
+                for call in calls
+                if since <= call.started_at < until
+            ]
+        return sorted(calls, key=lambda call: (call.started_at, call.id))
 
     # -- test helpers ------------------------------------------------------
     def events_for(self, run_id: str) -> Iterable[StoredEvent]:

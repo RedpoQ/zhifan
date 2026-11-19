@@ -1,0 +1,305 @@
+"""``model_access`` is the one judgement of "is there a model, and why not".
+
+These tests pin the resolution order, not the wording of an endpoint:
+
+* the persisted provider configuration is the source (the model the settings
+  screen shows is the model that answers);
+* the legacy environment client is only consulted when *no* provider exists, so
+  a provider that cannot send is never silently replaced by an environment key;
+* the reason values come from the shared vocabulary in
+  ``app.services.agent.settings_service``;
+* reading availability writes nothing.
+"""
+
+from __future__ import annotations
+
+from pathlib import Path
+
+import pytest
+from fastapi import FastAPI
+from fastapi.testclient import TestClient
+
+from app.api import agent as agent_api
+from app.services import model_access
+from app.services.agent import settings_service, wiring
+from app.services.agent.provider_service import ProviderDraft, ProviderModel
+from app.services.agent.run_credential_delivery import KEYLESS_AUTH_PLACEHOLDER
+from app.services.agent.wiring import build_services
+from app.services.agent_store_sqlite import build_store
+from app.services.llm_client import DeepSeekClient
+from app.storage import database
+from tests.agent_support import MutableClock
+
+MODEL = "deepseek-chat"
+SECRET_VALUE = "sk-test-only-not-a-real-key"
+
+
+@pytest.fixture(autouse=True)
+def _reset_wiring():
+    wiring.reset()
+    yield
+    wiring.reset()
+
+
+@pytest.fixture()
+def db_path(tmp_path: Path) -> Path:
+    path = tmp_path / "index" / "zhifan.sqlite3"
+    database.init_database(path)
+    return path
+
+
+@pytest.fixture(autouse=True)
+def _no_environment(monkeypatch: pytest.MonkeyPatch) -> None:
+    for name in (
+        "DEEPSEEK_API_KEY",
+        "ZHIFAN_LLM_API_KEY",
+        "ZHIFAN_LLM_ENABLED",
+        "ZHIFAN_LLM_BASE_URL",
+        "ZHIFAN_LLM_MODEL",
+    ):
+        monkeypatch.delenv(name, raising=False)
+
+
+def _wire(db_path: Path, tmp_path: Path):
+    services = build_services(
+        store=build_store(db_path),
+        db_path=db_path,
+        clock=MutableClock(),
+    )
+    services.providers._secret_dir = tmp_path / "secrets"
+    wiring.configure(services)
+    return services
+
+
+def _add_provider(tmp_path: Path, db_path: Path, **overrides: object) -> None:
+    _wire(db_path, tmp_path)
+    app = FastAPI()
+    app.include_router(agent_api.router, prefix="/api")
+    body: dict[str, object] = {
+        "name": "magpie",
+        "kind": "api_key",
+        "protocol": "openai-compatible",
+        "baseUrl": "https://mock.invalid/v1",
+        "models": [{"id": MODEL}],
+    }
+    body.update(overrides)
+    created = TestClient(app).post("/api/agent/providers", json=body)
+    assert created.status_code == 201, created.text
+
+
+def test_no_provider_and_no_environment_is_no_profile(tmp_path: Path, db_path: Path) -> None:
+    _wire(db_path, tmp_path)
+
+    access = model_access.resolve()
+
+    assert access.ready is False
+    assert access.client is None
+    assert access.reason == settings_service.REASON_NO_PROFILE
+    assert access.message == model_access.UNAVAILABLE_MESSAGE
+
+
+def test_a_provider_with_a_readable_credential_is_the_client(
+    tmp_path: Path, db_path: Path
+) -> None:
+    _add_provider(tmp_path, db_path, apiKey=SECRET_VALUE)
+
+    access = model_access.resolve()
+
+    assert access.ready is True
+    assert access.provenance == "magpie"
+    assert isinstance(access.client, DeepSeekClient)
+    assert access.client._base_url == "https://mock.invalid/v1"
+    assert access.client._model == MODEL
+    assert access.client._api_key == SECRET_VALUE
+    assert access.reason is None
+
+
+def test_a_keyless_provider_is_usable_with_the_same_placeholder_a_run_sends(
+    tmp_path: Path, db_path: Path
+) -> None:
+    """A local gateway needs no key: do not lock it out, and do not ask for one.
+
+    The Agent capability already treats ``credential_ref IS NULL`` as ready and the
+    run path sends ``KEYLESS_AUTH_PLACEHOLDER``; these features send the same
+    value, so "no key stored" is a configuration rather than a gap.
+    """
+
+    # Explicitly declared keyless (migration 0023). An unknown HTTPS endpoint is
+    # no longer assumed keyless: a false "ready" would be a fake green light.
+    _add_provider(tmp_path, db_path, authMode="local_no_key")
+
+    access = model_access.resolve()
+
+    assert access.ready is True
+    assert access.provenance == "magpie"
+    assert access.reason is None
+    assert isinstance(access.client, DeepSeekClient)
+    assert access.client._api_key == KEYLESS_AUTH_PLACEHOLDER
+    assert access.client._base_url == "https://mock.invalid/v1"
+
+
+def test_a_required_but_unreadable_credential_is_no_credential(
+    tmp_path: Path, db_path: Path
+) -> None:
+    """A stored reference whose file is gone is a real gap the user has to fill."""
+
+    _add_provider(tmp_path, db_path, apiKey=SECRET_VALUE)
+    services = wiring.peek_services()
+    assert services is not None
+    secret_dir = services.providers._secret_dir
+    assert secret_dir is not None
+    stored = list(secret_dir.iterdir())
+    assert stored
+    for path in stored:
+        path.unlink()
+
+    access = model_access.resolve()
+
+    assert access.ready is False
+    assert access.reason == settings_service.REASON_NO_CREDENTIAL
+
+
+def test_a_persisted_provider_wins_over_a_stale_registry(
+    tmp_path: Path, db_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The source is the provider table, not the composition's registry snapshot.
+
+    A process can hold a registry built when the database had no provider (startup
+    order, ``sync_registry()`` failure, or a second instance sharing the file). If
+    the fallback asked that cache instead of the rows, this process would quietly
+    send an environment key the user never selected.
+    """
+
+    first = _wire(db_path, tmp_path)
+    assert first.profiles.list() == ()
+
+    other = build_services(
+        store=build_store(db_path), db_path=db_path, clock=MutableClock()
+    )
+    other.providers._secret_dir = tmp_path / "secrets"
+    other.providers.create(
+        ProviderDraft(
+            id="magpie",
+            name="magpie",
+            kind="api_key",
+            protocol="openai-compatible",
+            base_url="https://mock.invalid/v1",
+            models=(ProviderModel(id=MODEL, name=MODEL),),
+            current_model_id=MODEL,
+            auth_mode="local_no_key",
+        )
+    )
+
+    monkeypatch.setenv("DEEPSEEK_API_KEY", "sk-env-only")
+    monkeypatch.setenv("DEEPSEEK_BASE_URL", "https://env.invalid/v1")
+    monkeypatch.setenv("DEEPSEEK_MODEL", "env-model")
+
+    # The configured composition still sees the startup snapshot: nothing in it.
+    assert wiring.peek_services() is first
+    assert first.profiles.list() == ()
+
+    access = model_access.resolve()
+
+    assert access.provenance != "env"
+    assert access.provenance == "magpie"
+    assert access.client is not None
+    assert access.client._base_url == "https://mock.invalid/v1"
+    assert access.client._api_key == KEYLESS_AUTH_PLACEHOLDER
+
+
+def test_two_providers_without_a_selection_is_no_active_provider(
+    tmp_path: Path, db_path: Path
+) -> None:
+    _wire(db_path, tmp_path)
+    app = FastAPI()
+    app.include_router(agent_api.router, prefix="/api")
+    client = TestClient(app)
+    for name in ("alpha", "beta"):
+        created = client.post(
+            "/api/agent/providers",
+            json={
+                "name": name,
+                "kind": "api_key",
+                "protocol": "openai-compatible",
+                "baseUrl": f"https://{name}.invalid/v1",
+                "models": [{"id": MODEL}],
+                "apiKey": SECRET_VALUE,
+            },
+        )
+        assert created.status_code == 201, created.text
+    # The first provider is auto-selected; clear it to reach "two, none chosen".
+    services = wiring.peek_services()
+    assert services is not None
+    services.settings.set_active(None)
+
+    access = model_access.resolve()
+
+    assert access.ready is False
+    assert access.reason == settings_service.REASON_NO_ACTIVE_PROVIDER
+
+
+def test_environment_is_only_the_legacy_fallback_when_no_provider_exists(
+    tmp_path: Path, db_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _wire(db_path, tmp_path)
+    monkeypatch.setenv("DEEPSEEK_API_KEY", "sk-env-only")
+    monkeypatch.setenv("DEEPSEEK_BASE_URL", "https://env.invalid/v1")
+    monkeypatch.setenv("DEEPSEEK_MODEL", "env-model")
+
+    legacy = model_access.resolve()
+    assert legacy.ready is True
+    assert legacy.provenance == "env"
+    assert legacy.client is not None and legacy.client._api_key == "sk-env-only"
+
+    # Once a provider row exists it is the source: the environment key is never
+    # sent in its place, not even by a keyless provider (which sends the fixed
+    # placeholder a run sends rather than "no credential at all").
+    _add_provider(tmp_path, db_path, authMode="local_no_key")
+    provider_side = model_access.resolve()
+    assert provider_side.provenance == "magpie"
+    assert provider_side.client is not None
+    assert provider_side.client._api_key == KEYLESS_AUTH_PLACEHOLDER
+    assert provider_side.client._api_key != "sk-env-only"
+
+
+def test_the_remote_model_switch_wins_over_every_source(
+    tmp_path: Path, db_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _add_provider(tmp_path, db_path, apiKey=SECRET_VALUE)
+    monkeypatch.setenv("ZHIFAN_LLM_ENABLED", "0")
+
+    access = model_access.resolve()
+
+    assert access.ready is False
+    assert access.reason == model_access.REASON_AI_DISABLED
+    assert access.message == model_access.DISABLED_MESSAGE
+
+
+def test_require_client_raises_the_one_error_shape(tmp_path: Path, db_path: Path) -> None:
+    _wire(db_path, tmp_path)
+
+    with pytest.raises(model_access.ModelUnavailable) as failure:
+        model_access.require_client()
+
+    body = failure.value.body()
+    assert body == {
+        "code": "MODEL_NOT_CONFIGURED",
+        "reason": settings_service.REASON_NO_PROFILE,
+        "message": model_access.UNAVAILABLE_MESSAGE,
+        "settingsPath": "/settings?tab=settings-learning",
+    }
+
+
+def test_resolving_writes_nothing(tmp_path: Path, db_path: Path) -> None:
+    _add_provider(tmp_path, db_path, apiKey=SECRET_VALUE)
+
+    def snapshot() -> dict[str, int]:
+        with database.get_connection(db_path) as conn:
+            return {
+                table: conn.execute(f"SELECT COUNT(*) FROM {table}").fetchone()[0]
+                for table in ("agent_providers", "agent_settings", "questions")
+            }
+
+    before = snapshot()
+    model_access.resolve()
+    assert snapshot() == before

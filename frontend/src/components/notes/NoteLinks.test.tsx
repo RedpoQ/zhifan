@@ -30,18 +30,43 @@ function stubApi(links: Reply, backlinks: Reply): Call[] {
   return calls
 }
 
+/**
+ * 链接标签是测试数据（`link.label`/`targetTitle` 都来自后端 payload），
+ * 用 ASCII 标识，测试专用的 testid 就不会掺进中文。
+ */
+const TARGET_LABEL = 'target'
+const DUP_LABEL = 'dup'
+const FUTURE_LABEL = 'future'
+const GONE_LABEL = 'gone'
+const RENAMED_LABEL = 'old-title'
+
+/** 后端给的 hint 文本（数据）：作为唯一来源用在 payload 与断言里。 */
+const HINT_AMBIGUOUS = '有多篇同名笔记，链接未自动选择；请写明完整标题，或先查看候选。'
+const HINT_UNRESOLVED = '还没有同名笔记；保存不会自动创建，链接保持未解析。'
+const HINT_FUTURE = `保存时没有同名笔记；现在有 1 篇「${FUTURE_LABEL}」，重新保存这篇笔记后链接会指向它。`
+const HINT_FUTURE_REDUCED = `保存时有多篇同名笔记（2 篇）；现在只剩 1 篇「${DUP_LABEL}」，重新保存这篇笔记后会解析到它。`
+const HINT_DELETED = '目标笔记已删除，链接已断。'
+const HINT_RENAMED = '目标已改名为「新标题」，链接仍然有效。'
+
 function link(overrides: Record<string, unknown> = {}) {
   return {
-    label: '目标笔记',
+    label: TARGET_LABEL,
     status: 'resolved',
     targetNoteId: 'note-target',
-    targetTitle: '目标笔记',
+    targetTitle: TARGET_LABEL,
     targetRevision: 3,
     sourceRevision: 2,
     candidates: [],
     hint: '',
     ...overrides,
   }
+}
+
+/** 保留的文案（唯一来源）：两个空态关键句与迁移未完成的错误原文。 */
+const COPY = {
+  emptyLinks: '还没有 [[链接]]',
+  emptyBacklinks: '还没有笔记链接到这里',
+  migrationRequired: '数据库尚未初始化',
 }
 
 const EMPTY_BACKLINKS = { items: [], total: 0 }
@@ -72,10 +97,11 @@ it('读取出链与反链，并允许打开已解析的目标', async () => {
   render(<NoteLinks noteId={NOTE_ID} onOpen={(id, revision) => opened.push(`${id}@${revision}`)} />)
 
   const list = await screen.findByTestId('note-links-list')
-  expect(list).toHaveTextContent('目标笔记')
-  expect(screen.getByTestId('note-link-status-目标笔记')).toHaveTextContent('已解析')
+  expect(list).toHaveTextContent(TARGET_LABEL)
+  // 状态是 `data-status`（后端契约里的枚举），不是徽标文案。
+  expect(screen.getByTestId(`note-link-${TARGET_LABEL}`)).toHaveAttribute('data-status', 'resolved')
 
-  fireEvent.click(screen.getByTestId('note-link-open-目标笔记'))
+  fireEvent.click(screen.getByTestId(`note-link-open-${TARGET_LABEL}`))
   expect(opened).toEqual(['note-target@3'])
 
   fireEvent.click(await screen.findByTestId('note-backlink-note-a'))
@@ -93,15 +119,15 @@ it('重名只给候选，不提供“连到第一条”的动作', async () => {
       body: {
         items: [
           link({
-            label: '同名',
+            label: DUP_LABEL,
             status: 'ambiguous',
             targetNoteId: null,
             targetTitle: null,
             targetRevision: null,
-            hint: '有多篇同名笔记，链接未自动选择；请写明完整标题，或先查看候选。',
+            hint: HINT_AMBIGUOUS,
             candidates: [
-              { id: 'note-dup-1', title: '同名' },
-              { id: 'note-dup-2', title: '同名' },
+              { id: 'note-dup-1', title: DUP_LABEL },
+              { id: 'note-dup-2', title: DUP_LABEL },
             ],
           }),
         ],
@@ -114,10 +140,10 @@ it('重名只给候选，不提供“连到第一条”的动作', async () => {
   const opened: string[] = []
   render(<NoteLinks noteId={NOTE_ID} onOpen={(id) => opened.push(id)} />)
 
-  expect(await screen.findByTestId('note-link-status-同名')).toHaveTextContent('名称重复')
-  expect(screen.getByTestId('note-link-hint-同名')).toHaveTextContent('未自动选择')
+  expect(await screen.findByTestId(`note-link-${DUP_LABEL}`)).toHaveAttribute('data-status', 'ambiguous')
+  expect(screen.getByTestId(`note-link-hint-${DUP_LABEL}`)).toHaveTextContent(HINT_AMBIGUOUS)
   // 没有“打开目标”的入口：没有目标。
-  expect(screen.queryByTestId('note-link-open-同名')).toBeNull()
+  expect(screen.queryByTestId(`note-link-open-${DUP_LABEL}`)).toBeNull()
 
   fireEvent.click(screen.getByTestId('note-link-candidate-note-dup-2'))
   expect(opened).toEqual(['note-dup-2'])
@@ -129,12 +155,12 @@ it('未解析链接只显示提示，不可跳转', async () => {
       body: {
         items: [
           link({
-            label: '还没写',
+            label: FUTURE_LABEL,
             status: 'unresolved',
             targetNoteId: null,
             targetTitle: null,
             targetRevision: null,
-            hint: '还没有同名笔记；保存不会自动创建，链接保持未解析。',
+            hint: HINT_UNRESOLVED,
           }),
         ],
         total: 1,
@@ -146,9 +172,9 @@ it('未解析链接只显示提示，不可跳转', async () => {
   const opened: string[] = []
   render(<NoteLinks noteId={NOTE_ID} onOpen={(id) => opened.push(id)} />)
 
-  expect(await screen.findByTestId('note-link-status-还没写')).toHaveTextContent('未解析')
-  expect(screen.getByTestId('note-link-hint-还没写')).toHaveTextContent('不会自动创建')
-  expect(screen.queryByTestId('note-link-open-还没写')).toBeNull()
+  expect(await screen.findByTestId(`note-link-${FUTURE_LABEL}`)).toHaveAttribute('data-status', 'unresolved')
+  expect(screen.getByTestId(`note-link-hint-${FUTURE_LABEL}`)).toHaveTextContent(HINT_UNRESOLVED)
+  expect(screen.queryByTestId(`note-link-open-${FUTURE_LABEL}`)).toBeNull()
   expect(opened).toEqual([])
 })
 
@@ -158,13 +184,13 @@ it('未解析链接在目标后来出现时列出“现在的同名笔记”，�
       body: {
         items: [
           link({
-            label: '以后才建的',
+            label: FUTURE_LABEL,
             status: 'unresolved',
             targetNoteId: null,
             targetTitle: null,
             targetRevision: null,
-            hint: '保存时没有同名笔记；现在有 1 篇「以后才建的」，重新保存这篇笔记后链接会指向它。',
-            candidates: [{ id: 'note-later', title: '以后才建的' }],
+            hint: HINT_FUTURE,
+            candidates: [{ id: 'note-later', title: FUTURE_LABEL }],
           }),
         ],
         total: 1,
@@ -176,14 +202,13 @@ it('未解析链接在目标后来出现时列出“现在的同名笔记”，�
   const opened: string[] = []
   render(<NoteLinks noteId={NOTE_ID} onOpen={(id) => opened.push(id)} />)
 
-  expect(await screen.findByTestId('note-link-status-以后才建的')).toHaveTextContent('未解析')
-  const hint = screen.getByTestId('note-link-hint-以后才建的')
-  // 保存时的事实与当前事实分开陈述，不再断言“还没有同名笔记”。
-  expect(hint).toHaveTextContent('保存时没有同名笔记')
-  expect(hint).toHaveTextContent('现在有 1 篇')
-  expect(hint).not.toHaveTextContent('还没有同名笔记')
+  expect(await screen.findByTestId(`note-link-${FUTURE_LABEL}`)).toHaveAttribute('data-status', 'unresolved')
+  const hint = screen.getByTestId(`note-link-hint-${FUTURE_LABEL}`)
+  // 保存时的事实与当前事实都在同一条 hint 里；旧的“还没有同名笔记”版本不得出现。
+  expect(hint).toHaveTextContent(HINT_FUTURE)
+  expect(hint).not.toHaveTextContent(HINT_UNRESOLVED)
   // 仍然没有“目标”可点：状态冻结在保存时。
-  expect(screen.queryByTestId('note-link-open-以后才建的')).toBeNull()
+  expect(screen.queryByTestId(`note-link-open-${FUTURE_LABEL}`)).toBeNull()
   // 但可以打开“现在的同名笔记”看一眼。
   fireEvent.click(screen.getByTestId('note-link-candidate-note-later'))
   expect(opened).toEqual(['note-later'])
@@ -195,13 +220,13 @@ it('重名候选减少时提示与候选数量一致', async () => {
       body: {
         items: [
           link({
-            label: '同名',
+            label: DUP_LABEL,
             status: 'ambiguous',
             targetNoteId: null,
             targetTitle: null,
             targetRevision: null,
-            hint: '保存时有多篇同名笔记（2 篇）；现在只剩 1 篇「同名」，重新保存这篇笔记后会解析到它。',
-            candidates: [{ id: 'note-only-left', title: '同名' }],
+            hint: HINT_FUTURE_REDUCED,
+            candidates: [{ id: 'note-only-left', title: DUP_LABEL }],
           }),
         ],
         total: 1,
@@ -212,10 +237,10 @@ it('重名候选减少时提示与候选数量一致', async () => {
   )
   render(<NoteLinks noteId={NOTE_ID} />)
 
-  const hint = await screen.findByTestId('note-link-hint-同名')
-  expect(hint).toHaveTextContent('保存时有多篇同名笔记（2 篇）')
-  expect(hint).toHaveTextContent('现在只剩 1 篇')
-  expect(hint).not.toHaveTextContent('请写明完整标题，或先查看候选')
+  const hint = await screen.findByTestId(`note-link-hint-${DUP_LABEL}`)
+  expect(hint).toHaveTextContent(HINT_FUTURE_REDUCED)
+  // 候选已经不是“多篇”了，重名态那条 hint 不得混进来。
+  expect(hint).not.toHaveTextContent(HINT_AMBIGUOUS)
   expect(screen.getAllByTestId(/note-link-candidate-/)).toHaveLength(1)
 })
 
@@ -225,11 +250,11 @@ it('目标已删除时显示断链提示，且不提供跳转', async () => {
       body: {
         items: [
           link({
-            label: '要删的',
+            label: GONE_LABEL,
             status: 'deleted',
             targetNoteId: 'note-gone',
-            targetTitle: '要删的',
-            hint: '目标笔记已删除，链接已断。',
+            targetTitle: GONE_LABEL,
+            hint: HINT_DELETED,
           }),
         ],
         total: 1,
@@ -241,10 +266,10 @@ it('目标已删除时显示断链提示，且不提供跳转', async () => {
   const opened: string[] = []
   render(<NoteLinks noteId={NOTE_ID} onOpen={(id) => opened.push(id)} />)
 
-  expect(await screen.findByTestId('note-link-status-要删的')).toHaveTextContent('目标已删除')
-  expect(screen.getByTestId('note-link-hint-要删的')).toHaveTextContent('链接已断')
+  expect(await screen.findByTestId(`note-link-${GONE_LABEL}`)).toHaveAttribute('data-status', 'deleted')
+  expect(screen.getByTestId(`note-link-hint-${GONE_LABEL}`)).toHaveTextContent(HINT_DELETED)
   // 断链保留目标 id 用于诊断，但不把用户送进一篇已删除笔记。
-  expect(screen.queryByTestId('note-link-open-要删的')).toBeNull()
+  expect(screen.queryByTestId(`note-link-open-${GONE_LABEL}`)).toBeNull()
   expect(opened).toEqual([])
 })
 
@@ -254,10 +279,10 @@ it('改名后的链接仍然可打开，并给出改名提示', async () => {
       body: {
         items: [
           link({
-            label: '旧标题',
-            targetTitle: '新标题',
+            label: RENAMED_LABEL,
+            targetTitle: 'new-title',
             targetRevision: 7,
-            hint: '目标已改名为「新标题」，链接仍然有效。',
+            hint: HINT_RENAMED,
           }),
         ],
         total: 1,
@@ -269,8 +294,8 @@ it('改名后的链接仍然可打开，并给出改名提示', async () => {
   const opened: string[] = []
   render(<NoteLinks noteId={NOTE_ID} onOpen={(id, revision) => opened.push(`${id}@${revision}`)} />)
 
-  expect(await screen.findByTestId('note-link-hint-旧标题')).toHaveTextContent('已改名')
-  fireEvent.click(screen.getByTestId('note-link-open-旧标题'))
+  expect(await screen.findByTestId(`note-link-hint-${RENAMED_LABEL}`)).toHaveTextContent(HINT_RENAMED)
+  fireEvent.click(screen.getByTestId(`note-link-open-${RENAMED_LABEL}`))
   expect(opened).toEqual(['note-target@7'])
 })
 
@@ -281,8 +306,8 @@ it('没有链接时给出两个空状态，而不是空白', async () => {
   )
   render(<NoteLinks noteId={NOTE_ID} />)
 
-  expect(await screen.findByTestId('note-links-empty')).toHaveTextContent('还没有 [[链接]]')
-  expect(screen.getByTestId('note-backlinks-empty')).toHaveTextContent('还没有笔记链接到这里')
+  expect(await screen.findByTestId('note-links-empty')).toHaveTextContent(COPY.emptyLinks)
+  expect(screen.getByTestId('note-backlinks-empty')).toHaveTextContent(COPY.emptyBacklinks)
 })
 
 it('读取失败给出错误与重试，不伪装成“没有链接”', async () => {
@@ -306,9 +331,9 @@ it('读取失败给出错误与重试，不伪装成“没有链接”', async (
   render(<NoteLinks noteId={NOTE_ID} />)
 
   const error = await screen.findByTestId('note-links-error')
-  expect(error).toHaveTextContent('数据库尚未初始化')
+  expect(error).toHaveTextContent(COPY.migrationRequired)
   expect(screen.queryByTestId('note-links-empty')).toBeNull()
 
-  fireEvent.click(screen.getByText('重试'))
+  fireEvent.click(error.querySelector('button') as HTMLElement)
   await waitFor(async () => expect(await screen.findByTestId('note-links-list')).toBeInTheDocument())
 })

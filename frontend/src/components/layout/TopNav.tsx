@@ -8,6 +8,11 @@ interface TopNavProps {
   onNavigationClose?: (restoreFocus: () => void) => void
   /** 顶栏右端的壳层动作（Agent 恢复入口）。中央内容自己的操作留在内容里。 */
   actions?: ReactNode
+  /**
+   * 中央内容槽：当前是工作区的内容标签条（单分区时由 `AppShell` 传入）。
+   * 没有它时中间仍然是纯伸缩空间——顶栏不自己决定画什么。
+   */
+  tabs?: ReactNode
 }
 
 /**
@@ -26,19 +31,29 @@ interface TopNavProps {
  * 顶栏是它上方的 `shrink-0` 兄弟节点，本来就不会被滚走。之前那个 `sticky` 是为了
  * 抵消文档滚动，文档不再滚动后它是多余的第二套“固定”逻辑（叠 `z-index` 去抢层叠）。
  */
-export function TopNav({ onNavigationClose, actions }: TopNavProps) {
+export function TopNav({ onNavigationClose, actions, tabs }: TopNavProps) {
   const location = useLocation()
   if (hidesTopNav(location.pathname)) return null
 
   return (
     <header
       data-testid="shell-topbar"
-      className="flex min-h-11 shrink-0 items-center gap-2 border-b border-[var(--border)] bg-[var(--panel-bg)] px-2 md:h-9 md:min-h-9 md:px-4"
+      data-tauri-drag-region
+      className="flex min-h-11 shrink-0 items-center gap-2 border-b border-[var(--border)] bg-[var(--panel-bg)]/90 px-3 backdrop-blur-sm md:h-9 md:min-h-9 md:px-4"
     >
       <MobileNavigation onNavigationClose={onNavigationClose} />
-      {/* 只有伸缩空间，没有页面名：标题在内容里的 PageHeader。 */}
-      <div className="min-w-0 flex-1" />
-      {actions ? <div className="flex shrink-0 items-center gap-1">{actions}</div> : null}
+      {/*
+        中央只有两层可能：内容标签条（有），或纯伸缩空间（没有）。
+        两者都不写页名：标题在内容里的 PageHeader；顶栏也不抢第二行高度。
+      */}
+      <div
+        data-tauri-drag-region={tabs ? undefined : true}
+        className={tabs ? 'flex min-w-0 flex-1 items-center' : 'min-w-0 flex-1'}
+        data-testid={tabs ? 'shell-topbar-tabs' : undefined}
+      >
+        {tabs ?? null}
+      </div>
+      {actions ? <div className="flex shrink-0 items-center gap-1.5">{actions}</div> : null}
     </header>
   )
 }

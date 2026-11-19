@@ -21,6 +21,67 @@ client = TestClient(app)
 SECRET = "sk-test-secret-should-not-leak"
 
 
+def _wire_agent(tmp_path: Path) -> None:
+    """Compose the agent services so the desktop probes have a real provider.
+
+    The probes answer their default target from the unified provider
+    configuration; without this a probe correctly refuses to read the retired
+    ``llm`` section, which is what the "unconfigured" tests pin.
+    """
+
+    from app.services.agent import wiring
+    from app.services.agent.fake_runtime import ConfigurableRuntimeProvider
+    from app.services.agent.memory_store import MemoryAgentStore
+    from app.services.agent.wiring import build_services
+    from app.storage import database
+    from tests.agent_support import MutableClock
+
+    db_path = tmp_path / "agent-index" / "zhifan.sqlite3"
+    database.init_database(db_path)
+    services = build_services(
+        store=MemoryAgentStore(),
+        db_path=db_path,
+        clock=MutableClock(),
+        runtimes=ConfigurableRuntimeProvider(),
+    )
+    services.providers._secret_dir = tmp_path / "agent-secrets"
+    wiring.configure(services)
+    created = client.post(
+        "/api/agent/providers",
+        json={
+            "name": "deepseek",
+            "kind": "api_key",
+            "protocol": "openai-compatible",
+            "baseUrl": "https://a.example/v1",
+            "models": [{"id": "deepseek-chat"}],
+            "currentModelId": "deepseek-chat",
+            "apiKey": SECRET,
+        },
+    )
+    assert created.status_code == 201, created.text
+
+
+def _save_llm(llm: dict) -> None:
+    """Persist an ``llm`` configuration through the legacy writer (service level).
+
+    Since the provider-config unification no request path may write the retired
+    ``llm`` section: ``PUT /api/desktop/config`` answers ``409 llm_config_moved``.
+    These tests still cover the writer itself - the startup migration path and
+    its credential-rollback rules - so they call the service directly instead of
+    pretending the HTTP contract allows it.
+    """
+
+    desktop_config_service.save_config(
+        desktop_config_service.DesktopConfigRequest(llm=llm)
+    )
+
+
+def _update_llm(**fields: object) -> None:
+    """Service-level equivalent of the retired ``PUT /api/desktop/config/llm``."""
+
+    desktop_config_service.update_llm_config(**fields)  # type: ignore[arg-type]
+
+
 class _AsyncResponse:
     def __init__(self, status_code: int, payload: dict | None = None, text: str = "") -> None:
         self.status_code = status_code
@@ -70,11 +131,25 @@ class _FailingModelsClient:
 
 
 @pytest.fixture(autouse=True)
+def reset_agent_wiring():
+    """No provider composition leaks between tests in this module."""
+
+    from app.services.agent import wiring
+
+    wiring.reset()
+    yield
+    wiring.reset()
+
+
+@pytest.fixture(autouse=True)
 def isolate_desktop_config(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     config_dir = tmp_path / ".zhifan"
     config_file = config_dir / "config.json"
     monkeypatch.setattr(desktop_config_service, "CONFIG_DIR", config_dir)
     monkeypatch.setattr(desktop_config_service, "CONFIG_FILE", config_file)
+    # A provider service built here would otherwise reach into the real
+    # ~/.zhifan for its credential directory (L4).
+    monkeypatch.setattr(Path, "home", classmethod(lambda cls: tmp_path))
 
     for env_name in (
         "DEEPSEEK_API_KEY",
@@ -97,8 +172,8 @@ def test_list_providers_returns_supported_desktop_defaults() -> None:
             "id": "deepseek",
             "name": "DeepSeek",
             "default_base_url": "https://api.deepseek.com/v1",
-            "default_model": "deepseek-chat",
-            "models": ["deepseek-chat", "deepseek-reasoner"],
+            "default_model": "deepseek-v4-flash",
+            "models": ["deepseek-v4-flash", "deepseek-v4-pro"],
             "models_source": "builtin",
             "api_format": "openai-compatible",
             "auth_header": "Authorization: Bearer",
@@ -118,135 +193,140 @@ def test_list_providers_returns_supported_desktop_defaults() -> None:
     ]
 
 
-def test_get_config_response_is_masked_after_save() -> None:
-    save_response = client.put(
-        "/api/desktop/config",
-        json={
-            "llm": {
-                "provider": "mimo",
-                "api_key": SECRET,
-                "base_url": "https://api.xiaomimimo.com/v1",
-                "model": "mimo-v2.5-pro",
-                "enabled": True,
-            },
-            "backend_port": 8010,
-        },
-    )
+@pytest.mark.parametrize("legacy_model", ["deepseek-chat", "deepseek-reasoner"])
+def test_legacy_model_is_preserved_without_rewriting_config(legacy_model: str) -> None:
+    path = desktop_config_service.CONFIG_FILE
+    path.parent.mkdir(parents=True)
+    original = json.dumps({"llm": {"provider": "deepseek", "model": legacy_model}})
+    path.write_text(original, encoding="utf-8")
 
-    assert save_response.status_code == 200
-    assert SECRET not in save_response.text
-    assert "api_key" not in save_response.json()["llm"]
+    loaded = desktop_config_service.load_config()
+
+    assert loaded.llm.model == legacy_model
+    assert path.read_text(encoding="utf-8") == original
+
+
+def test_fresh_deepseek_config_and_offline_catalog_use_current_defaults() -> None:
+    config = desktop_config_service.load_config()
+    public = desktop_config_service.build_public_config(config)
+    fallback = asyncio.run(desktop_config_service.fetch_models(config.llm))
+
+    assert public.llm.model == "deepseek-v4-flash"
+    assert fallback.source == "builtin"
+    assert fallback.models == ["deepseek-v4-flash", "deepseek-v4-pro"]
+
+
+def test_get_config_response_never_carries_the_stored_secret() -> None:
+    # The legacy writer still stores the key; the read endpoint must not echo it,
+    # and it no longer reports the legacy store as "configured" either.
+    _save_llm(
+        {
+            "provider": "mimo",
+            "api_key": SECRET,
+            "base_url": "https://api.xiaomimimo.com/v1",
+            "model": "mimo-v2.5-pro",
+            "enabled": True,
+        }
+    )
 
     response = client.get("/api/desktop/config")
 
     assert response.status_code == 200
     assert SECRET not in response.text
-    assert response.json() == {
-        "llm": {
+    assert "api_key" not in response.json()["llm"]
+    body = response.json()["llm"]
+    # Projected from the unified provider configuration (none configured here).
+    assert body["has_api_key"] is False
+    assert body["masked_api_key"] is None
+    # The secret is stored but excluded from the ordinary configuration file.
+    assert SECRET not in desktop_config_service.CONFIG_FILE.read_text(encoding="utf-8")
+
+
+def test_the_saved_config_still_feeds_the_non_agent_llm_environment() -> None:
+    """A2 phase 1 keeps the legacy env hand-off for 题目生成/资料问答.
+
+    That chain is switched to the provider route in phase 2; until then the
+    startup entry (``apply_saved_config_to_env``) is how it learns the model, and
+    the value must never appear in a response.
+    """
+
+    _save_llm(
+        {
             "provider": "mimo",
+            "api_key": SECRET,
             "base_url": "https://api.xiaomimimo.com/v1",
             "model": "mimo-v2.5-pro",
             "enabled": True,
-            "has_api_key": True,
-            "masked_api_key": "••••••••",
-            "last_test_success": None,
-            "last_test_message": None,
-        },
-        "backend_port": 8010,
-    }
-
-
-def test_save_config_updates_runtime_env_vars_without_leaking_api_key() -> None:
-    response = client.put(
-        "/api/desktop/config",
-        json={
-            "llm": {
-                "provider": "mimo",
-                "api_key": SECRET,
-                "base_url": "https://api.xiaomimimo.com/v1",
-                "model": "mimo-v2.5-pro",
-                "enabled": True,
-            },
-            "backend_port": 8010,
-        },
+        }
     )
 
-    assert response.status_code == 200
-    assert SECRET not in response.text
-    assert '"api_key"' not in json.dumps(response.json(), ensure_ascii=False)
     assert desktop_config_service.os.environ["ZHIFAN_LLM_API_KEY"] == SECRET
     assert desktop_config_service.os.environ["ZHIFAN_LLM_BASE_URL"] == "https://api.xiaomimimo.com/v1"
     assert desktop_config_service.os.environ["ZHIFAN_LLM_MODEL"] == "mimo-v2.5-pro"
     assert desktop_config_service.os.environ["ZHIFAN_LLM_ENABLED"] == "1"
+    response = client.get("/api/desktop/config")
+    assert SECRET not in response.text
+    assert '"api_key"' not in json.dumps(response.json(), ensure_ascii=False)
 
 
 def test_compatibility_update_drops_old_key_when_target_changes() -> None:
-    initial_response = client.put(
-        "/api/desktop/config",
-        json={
-            "llm": {
-                "provider": "deepseek",
-                "api_key": SECRET,
-                "base_url": "https://api.deepseek.com/v1",
-                "model": "deepseek-chat",
-                "enabled": True,
-            },
-            "backend_port": 8010,
-        },
-    )
-    assert initial_response.status_code == 200
-
-    response = client.put(
-        "/api/desktop/config/llm?provider=mimo&api_key=&base_url=https://api.xiaomimimo.com/v1&model=mimo-v2.5&enabled=true"
+    _save_llm(
+        {
+            "provider": "deepseek",
+            "api_key": SECRET,
+            "base_url": "https://api.deepseek.com/v1",
+            "model": "deepseek-chat",
+            "enabled": True,
+        }
     )
 
-    assert response.status_code == 200
-    assert SECRET not in response.text
-    assert '"api_key"' not in json.dumps(response.json(), ensure_ascii=False)
-    assert response.json()["llm"] == {
-        "provider": "mimo",
-        "base_url": "https://api.xiaomimimo.com/v1",
-        "model": "mimo-v2.5",
-        "enabled": True,
-        "has_api_key": False,
-        "masked_api_key": None,
-        "last_test_success": None,
-        "last_test_message": None,
-    }
+    # The compatibility write path is closed over HTTP; the service-level
+    # equivalent keeps the target-binding rule the startup migration relies on.
+    _update_llm(
+        provider="mimo",
+        api_key="",
+        base_url="https://api.xiaomimimo.com/v1",
+        model="mimo-v2.5",
+        enabled=True,
+    )
+
+    saved = desktop_config_service.load_config().llm
+    assert saved.provider == "mimo"
+    assert saved.model == "mimo-v2.5"
+    assert saved.enabled is True
+    assert saved.api_key == ""
     assert "ZHIFAN_LLM_API_KEY" not in os.environ
-
     config_file_text = desktop_config_service.CONFIG_FILE.read_text(encoding="utf-8")
     assert SECRET not in config_file_text
 
 
 def test_config_status_only_exposes_has_api_key() -> None:
-    save_response = client.put(
-        "/api/desktop/config",
-        json={
-            "llm": {
-                "provider": "deepseek",
-                "api_key": SECRET,
-                "base_url": "https://api.deepseek.com/v1",
-                "model": "deepseek-chat",
-                "enabled": True,
-            },
-            "backend_port": 8010,
-        },
+    _save_llm(
+        {
+            "provider": "deepseek",
+            "api_key": SECRET,
+            "base_url": "https://api.deepseek.com/v1",
+            "model": "deepseek-chat",
+            "enabled": True,
+        }
     )
-    assert save_response.status_code == 200
 
     response = client.get("/api/desktop/config/status")
 
     assert response.status_code == 200
     assert SECRET not in response.text
     assert '"api_key"' not in json.dumps(response.json(), ensure_ascii=False)
-    assert response.json()["has_api_key"] is True
+    # Intentional semantic change: ``has_api_key`` now answers "the provider the
+    # Agent would use has a readable credential", and there is no such provider.
+    assert response.json()["has_api_key"] is False
 
 
-def test_test_connection_uses_request_body_and_persists_connected_state(
-    monkeypatch: pytest.MonkeyPatch,
+def test_test_connection_uses_the_request_body_without_persisting_it(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
+    _wire_agent(tmp_path)
     monkeypatch.setattr("app.services.desktop_config_service.httpx.AsyncClient", _OkModelsClient)
+    before = _file_digest()
 
     response = client.post(
         "/api/desktop/config/test-connection",
@@ -261,17 +341,25 @@ def test_test_connection_uses_request_body_and_persists_connected_state(
 
     assert response.status_code == 200
     assert response.json()["success"] is True
-    assert response.json()["applied"] is True
+    # No equivalent column: the unified model does not persist a probe result, so
+    # claiming it was applied would be false and writing it would revive the
+    # retired section on a request path.
+    assert response.json()["applied"] is False
     assert SECRET not in response.text
-
+    assert _file_digest() == before
+    # The read endpoint reports the projected configuration (the provider), not
+    # this probe's result.
     status_response = client.get("/api/desktop/config/status")
     assert status_response.status_code == 200
-    assert status_response.json()["state"] == "connected"
+    assert status_response.json()["state"] == "configured"
+    assert status_response.json()["provider"] == "deepseek"
 
 
 def test_fetch_models_falls_back_to_builtin_models_when_remote_request_fails(
-    monkeypatch: pytest.MonkeyPatch,
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
+    # The probe now needs a configured provider (the default target is unified).
+    _wire_agent(tmp_path)
     monkeypatch.setattr("app.services.desktop_config_service.httpx.AsyncClient", _FailingModelsClient)
 
     response = client.post(
@@ -297,8 +385,9 @@ def test_fetch_models_falls_back_to_builtin_models_when_remote_request_fails(
 
 
 def test_test_connection_failure_response_does_not_leak_api_key(
-    monkeypatch: pytest.MonkeyPatch,
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
+    _wire_agent(tmp_path)
     monkeypatch.setattr("app.services.desktop_config_service.httpx.AsyncClient", _FailingModelsClient)
 
     response = client.post(
@@ -315,12 +404,26 @@ def test_test_connection_failure_response_does_not_leak_api_key(
     assert response.status_code == 200
     assert response.json() == {
         "success": False,
-        "applied": True,
+        "applied": False,
         "message": "无法获取远端模型列表，已显示内置推荐模型",
         "provider": "mimo",
         "model": "mimo-v2.5-pro",
     }
     assert SECRET not in response.text
+
+
+def _file_digest() -> list[str | None]:
+    """sha256 of both legacy stores; ``None`` when a file does not exist."""
+
+    import hashlib
+
+    digest: list[str | None] = []
+    for path in (
+        desktop_config_service.CONFIG_FILE,
+        desktop_config_service._secret_file_path(),
+    ):
+        digest.append(hashlib.sha256(path.read_bytes()).hexdigest() if path.exists() else None)
+    return digest
 
 
 def _seed_saved_key() -> dict:
@@ -331,7 +434,7 @@ def _seed_saved_key() -> dict:
         "model": "deepseek-chat",
         "enabled": True,
     }
-    assert client.put("/api/desktop/config", json={"llm": llm}).status_code == 200
+    _save_llm(llm)
     return {key: value for key, value in llm.items() if key != "api_key"}
 
 
@@ -352,9 +455,16 @@ def _seed_saved_key() -> dict:
     ({"api_key": None}, ""),
 ])
 def test_saved_key_is_bound_to_normalized_target(changes: dict, expected_key: str) -> None:
+    """A stored key is only reused for the exact target it was saved for.
+
+    This rule still governs the startup migration and the compatibility probe,
+    so it is exercised through the service writer rather than the retired HTTP
+    write path (which now answers ``llm_config_moved``; see
+    ``test_desktop_config_llm_moved.py``).
+    """
+
     request = _seed_saved_key() | changes
-    response = client.put("/api/desktop/config", json={"llm": request})
-    assert response.status_code == 200
+    _save_llm(request)
     assert desktop_config_service.load_config().llm.api_key == expected_key
     config_file_text = desktop_config_service.CONFIG_FILE.read_text(encoding="utf-8")
     assert json.loads(config_file_text)["llm"]["api_key"] == ""
@@ -362,11 +472,6 @@ def test_saved_key_is_bound_to_normalized_target(changes: dict, expected_key: st
     assert desktop_config_service._secret_file_path().exists() is bool(expected_key)
     for name in ("DEEPSEEK_API_KEY", "ZHIFAN_LLM_API_KEY"):
         assert os.environ.get(name, "") == expected_key
-    assert response.json()["llm"]["has_api_key"] is bool(expected_key)
-    assert "api_key" not in response.json()["llm"]
-    assert SECRET not in response.text
-    assert "replacement-key" not in response.text
-    assert "new-target-key" not in response.text
 
 
 @pytest.mark.parametrize("query", [
@@ -377,9 +482,17 @@ def test_saved_key_is_bound_to_normalized_target(changes: dict, expected_key: st
     "base_url=https://b.example/v1",
 ])
 def test_compatibility_updates_use_same_target_binding(query: str) -> None:
+    """The service-level ``update_llm_config`` keeps the compatibility rule.
+
+    ``PUT /api/desktop/config/llm`` is refused over HTTP now; the same resolution
+    still runs for the compatibility probe and the startup migration.
+    """
+
+    from urllib.parse import parse_qs
+
     _seed_saved_key()
-    response = client.put(f"/api/desktop/config/llm?{query}")
-    assert response.status_code == 200
+    fields = {key: values[0] for key, values in parse_qs(query).items()}
+    _update_llm(**fields)
     changed = query in ("provider=mimo", "base_url=https://b.example/v1")
     assert desktop_config_service.load_config().llm.api_key == ("" if changed else SECRET)
 
@@ -394,9 +507,31 @@ def test_compatibility_updates_use_same_target_binding(query: str) -> None:
     ({"api_key": None}, ""),
 ])
 def test_outgoing_requests_use_resolved_key_only(
-    endpoint: str, changes: dict, expected_key: str, monkeypatch: pytest.MonkeyPatch,
+    endpoint: str,
+    changes: dict,
+    expected_key: str,
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
 ) -> None:
-    request = _seed_saved_key() | changes
+    """An outbound request carries the *resolved* key, never the stored one blindly.
+
+    The probes now default to the active provider (not the retired ``llm``
+    section), so the provider is the seeded target; the request body still decides
+    which key is resolved for it. A cleared key sends **no** request at all, and no
+    probe writes either legacy store.
+    """
+
+    _wire_agent(tmp_path)
+    # Both chains seeded with the same target: the probe must use the provider's
+    # copy, and the legacy writer's retention rule is asserted further down.
+    _seed_saved_key()
+    legacy_before = _file_digest()
+    request = {
+        "provider": "deepseek",
+        "base_url": "https://a.example/v1",
+        "model": "deepseek-chat",
+        "enabled": True,
+    } | changes
     sent: list[httpx.Request] = []
 
     def handle(outgoing: httpx.Request) -> httpx.Response:
@@ -407,28 +542,32 @@ def test_outgoing_requests_use_resolved_key_only(
 
     transport = httpx.MockTransport(handle)
     async_client = httpx.AsyncClient
-    sync_client = httpx.Client
-    monkeypatch.setattr(httpx, "AsyncClient", lambda **kwargs: async_client(transport=transport, **kwargs))
-    monkeypatch.setattr(httpx, "Client", lambda **kwargs: sync_client(transport=transport, **kwargs))
+    monkeypatch.setattr(
+        "app.services.desktop_config_service.httpx.AsyncClient",
+        lambda **kwargs: async_client(transport=transport, **kwargs),
+    )
 
     response = client.post(f"/api/desktop{endpoint}", json=request)
     assert response.status_code == 200
     assert response.json()["success"] is bool(expected_key)
-    if endpoint == "/models/fetch":
-        # Fetching does not mutate the stored target; exercise the normal client
-        # after saving the same request through the configuration API.
-        assert desktop_config_service.load_config().llm.api_key == SECRET
-        assert client.put("/api/desktop/config", json={"llm": request}).status_code == 200
-    availability = create_llm_client_from_env()
     if expected_key:
-        assert availability.client.answer_with_context(question="test", context="test") == "ok"
-        assert len(sent) == 2
-        assert all(outgoing.headers["Authorization"] == f"Bearer {expected_key}" for outgoing in sent)
-        assert all(str(outgoing.url).startswith(request["base_url"] + "/") for outgoing in sent)
+        assert len(sent) == 1
+        assert sent[0].headers["Authorization"] == f"Bearer {expected_key}"
+        assert str(sent[0].url).startswith(request["base_url"] + "/")
     else:
+        # Nothing is sent without a resolved key (restored from the original test).
         assert sent == []
-        assert availability.configured is False
+
+    # Neither probe writes the retired llm stores.
+    assert _file_digest() == legacy_before
+
+    # The resolution rule is still the legacy writer's rule (phase-1 env hand-off).
+    _save_llm(request)
     assert desktop_config_service.load_config().llm.api_key == expected_key
+    for name in ("DEEPSEEK_API_KEY", "ZHIFAN_LLM_API_KEY"):
+        assert os.environ.get(name, "") == expected_key
+    availability = create_llm_client_from_env()
+    assert availability.configured is bool(expected_key)
 
 
 def test_existing_config_load_and_same_target_save_preserve_key() -> None:
@@ -440,19 +579,17 @@ def test_existing_config_load_and_same_target_save_preserve_key() -> None:
     assert loaded.llm.provider == "deepseek"
     assert loaded.llm.api_key == SECRET
     assert loaded.llm.base_url == "https://a.example/v1"
-    response = client.put("/api/desktop/config", json={"llm": {
+    _save_llm({
         "provider": "deepseek", "base_url": "https://a.example/v1", "model": "deepseek-reasoner",
-    }})
-    assert response.status_code == 200
+    })
     assert desktop_config_service.load_config().llm.api_key == SECRET
-    assert SECRET not in response.text
+    assert SECRET not in desktop_config_service.CONFIG_FILE.read_text(encoding="utf-8")
 
 
 def test_model_only_body_retains_nondefault_provider_target() -> None:
     request = _seed_saved_key() | {"provider": "mimo", "api_key": SECRET}
-    assert client.put("/api/desktop/config", json={"llm": request}).status_code == 200
-    response = client.put("/api/desktop/config", json={"llm": {"model": "mimo-v2.5"}})
-    assert response.status_code == 200
+    _save_llm(request)
+    _save_llm({"model": "mimo-v2.5"})
     saved = desktop_config_service.load_config().llm
     assert saved.provider == "mimo"
     assert saved.base_url == "https://a.example/v1"
@@ -462,30 +599,37 @@ def test_model_only_body_retains_nondefault_provider_target() -> None:
 
 def test_provider_change_with_omitted_url_uses_new_default_without_old_key() -> None:
     _seed_saved_key()
-    response = client.put("/api/desktop/config", json={"llm": {"provider": "mimo"}})
-    assert response.status_code == 200
+    _save_llm({"provider": "mimo"})
     saved = desktop_config_service.load_config().llm
     assert saved.base_url == "https://api.xiaomimimo.com/v1"
     assert saved.api_key == ""
 
 
-@pytest.mark.parametrize("remote_success", [True, False], ids=["success", "failure"])
-@pytest.mark.parametrize(("changes", "expected_key", "result_applies"), [
-    pytest.param({}, SECRET, True, id="unchanged"),
-    pytest.param({"api_key": None}, "", False, id="clear"),
-    pytest.param({"provider": "mimo"}, "", False, id="provider-change"),
-    pytest.param({"base_url": "https://b.example/v1"}, "", False, id="url-change"),
-    pytest.param({"base_url": "https://b.example/v1", "api_key": "target-b-key"}, "target-b-key", False, id="new-target-key"),
-    pytest.param({"api_key": "replacement-key"}, "replacement-key", False, id="same-target-new-key"),
-    pytest.param({"model": "deepseek-reasoner"}, SECRET, True, id="model-only"),
-    pytest.param({"enabled": False}, SECRET, True, id="disabled"),
-    pytest.param({"base_url": " https://a.example/v1/// "}, SECRET, True, id="normalized-url"),
+@pytest.mark.parametrize(("changes", "expected_key"), [
+    pytest.param({}, SECRET, id="unchanged"),
+    pytest.param({"api_key": None}, "", id="clear"),
+    pytest.param({"provider": "mimo"}, "", id="provider-change"),
+    pytest.param({"base_url": "https://b.example/v1"}, "", id="url-change"),
+    pytest.param({"base_url": "https://b.example/v1", "api_key": "target-b-key"}, "target-b-key", id="new-target-key"),
+    pytest.param({"api_key": "replacement-key"}, "replacement-key", id="same-target-new-key"),
+    pytest.param({"model": "deepseek-reasoner"}, SECRET, id="model-only"),
+    pytest.param({"enabled": False}, SECRET, id="disabled"),
+    pytest.param({"base_url": " https://a.example/v1/// "}, SECRET, id="normalized-url"),
 ])
+@pytest.mark.parametrize("remote_success", [True, False], ids=["success", "failure"])
 def test_connection_result_preserves_config_saved_during_network_wait(
-    changes: dict, expected_key: str, result_applies: bool, remote_success: bool,
-    monkeypatch: pytest.MonkeyPatch,
+    changes: dict, expected_key: str, remote_success: bool,
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path,
 ) -> None:
+    """A probe result cannot overwrite configuration written while it waits.
+
+    Since the unification the probe does not write at all, which is the strongest
+    form of this guarantee: whatever the user saves during the network wait is
+    still exactly what is stored afterwards.
+    """
+
     original = _seed_saved_key()
+    _wire_agent(tmp_path)
     async_client = httpx.AsyncClient
 
     async def scenario() -> None:
@@ -496,7 +640,7 @@ def test_connection_result_preserves_config_saved_during_network_wait(
             assert str(outgoing.url) == "https://a.example/v1/models"
             assert outgoing.headers["Authorization"] == f"Bearer {SECRET}"
             # The connection check authenticates GET /models; it does not test
-            # inference or the selected model, so a model-only edit still applies.
+            # inference or the selected model.
             assert outgoing.content == b""
             request_started.set()
             await release_request.wait()
@@ -509,16 +653,16 @@ def test_connection_result_preserves_config_saved_during_network_wait(
             pending = asyncio.create_task(api.post("/api/desktop/config/test-connection", json=original))
             try:
                 await asyncio.wait_for(request_started.wait(), timeout=5)
-                saved = await api.put("/api/desktop/config", json={
-                    "llm": original | changes,
-                    "backend_port": 8020,
-                })
-                assert saved.status_code == 200
-                expected = saved.json()
+                # The user saves through the writer while the probe is in flight
+                # (a request may not write the retired section any more, so the
+                # writer is called directly).
+                _save_llm(original | changes)
+                desktop_config_service.save_backend_port(8020)
                 expected_file = json.loads(
                     desktop_config_service.CONFIG_FILE.read_text(encoding="utf-8")
                 )
                 assert expected_file["llm"]["api_key"] == ""
+                assert expected_file["backend_port"] == 8020
                 assert desktop_config_service.load_config().llm.api_key == expected_key
                 for name in ("DEEPSEEK_API_KEY", "ZHIFAN_LLM_API_KEY"):
                     assert os.environ.get(name, "") == expected_key
@@ -529,20 +673,21 @@ def test_connection_result_preserves_config_saved_during_network_wait(
 
             assert completed.status_code == 200
             assert completed.json()["success"] is remote_success
-            assert completed.json()["applied"] is result_applies
+            # Nothing is applied: the unified model has no "last test result" and
+            # a request path must not write the retired section.
+            assert completed.json()["applied"] is False
             assert SECRET not in completed.text
-            if result_applies:
-                message = "连接成功" if remote_success else "无法获取远端模型列表，已显示内置推荐模型"
-                expected["llm"]["last_test_success"] = remote_success
-                expected["llm"]["last_test_message"] = message
-                expected_file["llm"]["last_test_success"] = remote_success
-                expected_file["llm"]["last_test_message"] = message
-            actual = await api.get("/api/desktop/config")
-            assert actual.json() == expected
+            # The concurrent save survives byte for byte.
             assert json.loads(
                 desktop_config_service.CONFIG_FILE.read_text(encoding="utf-8")
             ) == expected_file
             assert {name: os.environ.get(name) for name in desktop_config_service._ENV_VAR_NAMES} == expected_env
+            actual = await api.get("/api/desktop/config")
+            # The read projects the unified provider, which has a readable
+            # credential; the value itself never appears.
+            assert actual.json()["llm"]["has_api_key"] is True
+            assert actual.json()["llm"]["masked_api_key"] == "••••••••"
+            assert actual.json()["backend_port"] == 8020
             assert SECRET not in actual.text
             assert "replacement-key" not in actual.text
             assert "target-b-key" not in actual.text
@@ -550,7 +695,9 @@ def test_connection_result_preserves_config_saved_during_network_wait(
             # credential must stay absent and cannot configure a later client.
             desktop_config_service.apply_saved_config_to_env()
             availability = create_llm_client_from_env()
-            assert availability.configured is bool(expected_key and expected["llm"]["enabled"])
+            assert availability.configured is bool(
+                expected_key and expected_file["llm"]["enabled"]
+            )
             for name in ("DEEPSEEK_API_KEY", "ZHIFAN_LLM_API_KEY"):
                 assert os.environ.get(name, "") == expected_key
             if os.name == "posix":
@@ -561,9 +708,18 @@ def test_connection_result_preserves_config_saved_during_network_wait(
 
 @pytest.mark.parametrize("with_body", [False, True], ids=["saved-config", "request-body"])
 def test_older_connection_result_cannot_overwrite_newer_test(
-    with_body: bool, monkeypatch: pytest.MonkeyPatch,
+    with_body: bool, monkeypatch: pytest.MonkeyPatch, tmp_path: Path,
 ) -> None:
+    """Overlapping probes cannot clobber each other or the stored configuration.
+
+    Both results report ``applied=false``: with the unified configuration a probe
+    is a stateless observation, so the "older completion loses" rule is reduced to
+    "nothing is written at all".
+    """
+
     request = _seed_saved_key()
+    _wire_agent(tmp_path)
+    before = _file_digest()
     async_client = httpx.AsyncClient
 
     async def scenario() -> None:
@@ -596,20 +752,13 @@ def test_older_connection_result_cannot_overwrite_newer_test(
                 newer = await asyncio.wait_for(pending[1], timeout=5)
                 assert newer.status_code == 200
                 assert newer.json()["success"] is False
-                assert newer.json()["applied"] is True
-                newer_file = desktop_config_service.CONFIG_FILE.read_text(encoding="utf-8")
-                newer_status = (await api.get("/api/desktop/config/status")).json()
-                assert newer_status["state"] == "failed"
+                assert newer.json()["applied"] is False
                 release[0].set()
                 older = await asyncio.wait_for(pending[0], timeout=5)
                 assert older.status_code == 200
                 assert older.json()["success"] is True
                 assert older.json()["applied"] is False
-                assert (
-                    desktop_config_service.CONFIG_FILE.read_text(encoding="utf-8")
-                    == newer_file
-                )
-                assert (await api.get("/api/desktop/config/status")).json() == newer_status
+                assert _file_digest() == before
                 assert desktop_config_service.load_config().llm.api_key == SECRET
             finally:
                 for event in release:
@@ -797,9 +946,8 @@ def test_corrupt_secret_is_unconfigured_and_log_has_no_credential(caplog) -> Non
 def test_clearing_key_removes_protected_secret_and_keeps_service() -> None:
     _seed_saved_key()
 
-    response = client.put("/api/desktop/config", json={"llm": {"api_key": None}})
+    _save_llm({"api_key": None})
 
-    assert response.status_code == 200
     assert desktop_config_service.load_config().llm.api_key == ""
     assert not desktop_config_service._secret_file_path().exists()
     assert "ZHIFAN_LLM_API_KEY" not in os.environ
@@ -817,16 +965,13 @@ def test_config_write_failure_rolls_back_credential() -> None:
     desktop_config_service._write_config_file = fail_write
     try:
         with pytest.raises(OSError):
-            client.put(
-                "/api/desktop/config",
-                json={
-                    "llm": {
-                        "provider": "mimo",
-                        "api_key": "replacement-key",
-                        "base_url": "https://b.example/v1",
-                        "model": "mimo-v2.5",
-                    }
-                },
+            _save_llm(
+                {
+                    "provider": "mimo",
+                    "api_key": "replacement-key",
+                    "base_url": "https://b.example/v1",
+                    "model": "mimo-v2.5",
+                }
             )
     finally:
         desktop_config_service._write_config_file = original_write
@@ -875,9 +1020,8 @@ def test_unreadable_credential_is_not_deleted_by_ordinary_save() -> None:
     secret_path = desktop_config_service._secret_file_path()
     secret_path.write_bytes(b"\xff\xfe-not-utf8")
 
-    response = client.put("/api/desktop/config", json={"llm": {"model": "deepseek-reasoner"}})
+    _save_llm({"model": "deepseek-reasoner"})
 
-    assert response.status_code == 200
     assert secret_path.exists()
     assert desktop_config_service.load_config().llm.api_key == ""
 
@@ -891,9 +1035,8 @@ def test_explicit_clear_removes_unreadable_credential() -> None:
     secret_path = desktop_config_service._secret_file_path()
     secret_path.write_bytes(b"\xff\xfe-not-utf8")
 
-    response = client.put("/api/desktop/config", json={"llm": {"api_key": None}})
+    _save_llm({"api_key": None})
 
-    assert response.status_code == 200
     assert not secret_path.exists()
 
 
@@ -952,16 +1095,13 @@ def test_secret_verification_failure_rolls_back(monkeypatch: pytest.MonkeyPatch)
     monkeypatch.setattr(desktop_config_service.secret_store, "save_secret", flaky)
 
     with pytest.raises(desktop_config_service.secret_store.SecretStoreError):
-        client.put(
-            "/api/desktop/config",
-            json={
-                "llm": {
-                    "provider": "deepseek",
-                    "api_key": "replacement-key",
-                    "base_url": "https://a.example/v1",
-                    "model": "deepseek-chat",
-                }
-            },
+        _save_llm(
+            {
+                "provider": "deepseek",
+                "api_key": "replacement-key",
+                "base_url": "https://a.example/v1",
+                "model": "deepseek-chat",
+            }
         )
 
     assert desktop_config_service.load_config().llm.api_key == SECRET
@@ -1022,16 +1162,13 @@ def test_failed_replacement_keeps_unreadable_credential_file(
     )
 
     with pytest.raises(desktop_config_service.secret_store.SecretStoreError):
-        client.put(
-            "/api/desktop/config",
-            json={
-                "llm": {
-                    "provider": "deepseek",
-                    "api_key": "new-key",
-                    "base_url": "https://a.example/v1",
-                    "model": "deepseek-chat",
-                }
-            },
+        _save_llm(
+            {
+                "provider": "deepseek",
+                "api_key": "new-key",
+                "base_url": "https://a.example/v1",
+                "model": "deepseek-chat",
+            }
         )
 
     assert secret_path.read_bytes() == unreadable
@@ -1043,16 +1180,13 @@ def test_unavailable_snapshot_refuses_to_replace_credential(
     monkeypatch.setattr(desktop_config_service, "_snapshot_secret_file", lambda: None)
 
     with pytest.raises(desktop_config_service.secret_store.SecretStoreError):
-        client.put(
-            "/api/desktop/config",
-            json={
-                "llm": {
-                    "provider": "deepseek",
-                    "api_key": "replacement-key",
-                    "base_url": "https://a.example/v1",
-                    "model": "deepseek-chat",
-                }
-            },
+        _save_llm(
+            {
+                "provider": "deepseek",
+                "api_key": "replacement-key",
+                "base_url": "https://a.example/v1",
+                "model": "deepseek-chat",
+            }
         )
 
     assert desktop_config_service.load_config().llm.api_key == SECRET

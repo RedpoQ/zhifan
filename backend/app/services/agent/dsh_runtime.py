@@ -36,11 +36,13 @@ called, so a late ``on_finished`` is impossible and nothing claims a rollback.
 
 from __future__ import annotations
 
+import hashlib
 import json
 import logging
 import os
 import queue
 import re
+import shutil
 import signal
 import subprocess
 import threading
@@ -50,6 +52,8 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any, Callable, Mapping, Sequence
 
+from app.services.agent.prompt import build_prompt
+from app.services.agent.run_service import RunInterrupted
 from app.services.agent.runtime_adapter import (
     PROVIDER_ERROR_TO_DOMAIN,
     EventType,
@@ -61,6 +65,8 @@ from app.services.agent.runtime_adapter import (
     RuntimeEventDraft,
     RuntimeOutcome,
     ProviderErrorKind,
+    RunPreparation,
+    RunPreparationSource,
     RuntimeStartError,
     RuntimeStartRequest,
     RuntimeUnavailable,
@@ -80,7 +86,6 @@ _CANCELLED = object()
 # other DSH event (turn/step/system/request/title bookkeeping) is deliberately
 # dropped: the event stream in the UI is the six contract types, not DSH's log.
 TEXT_CHUNK_TYPES = frozenset({"text", "delta", "text_delta", "content"})
-USAGE_EVENT_HINTS = ("usage", "token")
 ARTIFACT_EVENT_PREFIX = "artifact/"
 
 
@@ -129,6 +134,14 @@ class DshRuntimeConfig:
     profile: str = DEFAULT_PROFILE
     patches: tuple[Path, ...] = ()
     env: Mapping[str, str] = field(default_factory=dict)
+    #: Per-run launch preparation (credential delivery). ``None`` means "launch
+    #: with the static ``patches``/``env`` only" - the mode the adapter's own
+    #: tests use, and the mode a future non-credential runtime would use.
+    run_preparation: RunPreparationSource | None = None
+    #: When False (the production default), the run's DSH home is removed when
+    #: the run settles: it holds session transcripts, not product data. Set True
+    #: only for a debugging session that needs to inspect the home afterwards.
+    keep_home: bool = False
     initialize_timeout_seconds: float = 30.0
     request_timeout_seconds: float = 30.0
     shutdown_timeout_seconds: float = 2.0
@@ -139,6 +152,48 @@ class DshRuntimeConfig:
         root = Path(self.home_root)
         if not root.is_absolute():
             raise ValueError("home_root must be an absolute path")
+        if self.run_preparation is not None and not self.patches:
+            # A credential-delivering runtime is a production runtime. Without a
+            # static patch nothing replaces DSH's default tool roster (shell,
+            # filesystem, web), which would bypass ActionDispatcher entirely.
+            # This is the hard precondition behind the empty-patches guard in
+            # ``_validated_patches``: that guard can only check the patches it is
+            # given, so the requirement is enforced here.
+            raise ValueError(
+                "a run-preparation runtime requires at least one static patch "
+                "(the tool-roster convergence layer)"
+            )
+
+
+# ---------------------------------------------------------------------------
+# Diagnostic redaction
+# ---------------------------------------------------------------------------
+
+#: An env var whose *name* looks like a credential is redacted from diagnostics
+#: even outside the per-run preparation (trial/config injections).
+_CREDENTIAL_ENV_NAME = re.compile(
+    r"(KEY|TOKEN|SECRET|PASSWORD|CREDENTIAL|AUTH)", re.IGNORECASE
+)
+REDACTION_PLACEHOLDER = "***"
+
+
+def _redact_exception(exc: BaseException, redactions: Sequence[str]) -> str:
+    return redact_text(f"{type(exc).__name__}: {exc}", redactions)
+
+
+def redact_text(text: str, redactions: Sequence[str]) -> str:
+    """Replace every known credential value in ``text`` with ``***``.
+
+    Truncation is not redaction: a runtime or provider may echo a key in a
+    stderr tail, an error body or a JSON-RPC message, and that string must never
+    reach a run row, an event, an HTTP response or a log line. Longer values are
+    replaced first so a value that contains another one is not half-redacted.
+    """
+
+    result = text
+    for value in sorted({v for v in redactions if v}, key=len, reverse=True):
+        result = result.replace(value, REDACTION_PLACEHOLDER)
+    return result
 
 
 # ---------------------------------------------------------------------------
@@ -149,8 +204,16 @@ class DshRuntimeConfig:
 class _RuntimeProcess:
     """One spawned runtime: framing, correlation, diagnostics."""
 
-    def __init__(self, args: Sequence[str], *, env: Mapping[str, str], cwd: Path | None) -> None:
+    def __init__(
+        self,
+        args: Sequence[str],
+        *,
+        env: Mapping[str, str],
+        cwd: Path | None,
+        redactions: Sequence[str] = (),
+    ) -> None:
         self.args = tuple(args)
+        self._redactions = tuple(value for value in redactions if value)
         self.proc = subprocess.Popen(
             list(args),
             stdin=subprocess.PIPE,
@@ -181,6 +244,9 @@ class _RuntimeProcess:
         self._stderr_reader.start()
 
     # -- state -----------------------------------------------------------
+    def _redact(self, text: str) -> str:
+        return redact_text(text, self._redactions)
+
     @property
     def pid(self) -> int | None:
         return self.proc.pid
@@ -208,7 +274,9 @@ class _RuntimeProcess:
         violations = len(self.stdout_violations)
         if violations:
             parts.append(f"stdout_violations={violations}")
-        return "; ".join(parts)
+        # Every consumer of diagnostics (error messages, logs, run rows) gets the
+        # redacted form, so a credential echoed to stderr cannot leak.
+        return redact_text("; ".join(parts), self._redactions)
 
     # -- requests --------------------------------------------------------
     def request(
@@ -288,7 +356,7 @@ class _RuntimeProcess:
             try:
                 self.request("shutdown", None, timeout_seconds=timeout_seconds)
             except DshError as exc:
-                logger.debug("dsh shutdown request failed: %s", exc)
+                logger.debug("dsh shutdown request failed: %s", self._redact(str(exc)))
         self.terminate(timeout_seconds=timeout_seconds)
 
     # -- internals -------------------------------------------------------
@@ -339,7 +407,10 @@ class _RuntimeProcess:
                     # treat it as data: a stray print means a broken deployment.
                     with self._lock:
                         self._stdout_violations.append(line[:200])
-                    logger.warning("dsh runtime polluted stdout: %s", line[:200])
+                    logger.warning(
+                        "dsh runtime polluted stdout: %s",
+                        self._redact(line[:200]),
+                    )
                     continue
                 if not isinstance(message, dict):
                     with self._lock:
@@ -348,6 +419,10 @@ class _RuntimeProcess:
                     continue
                 self._handle_message(message)
         finally:
+            # The process is gone; give the stderr reader a moment to drain so a
+            # diagnostic built right after EOF contains its tail (which is then
+            # redacted before any consumer sees it).
+            self._stderr_reader.join(timeout=0.5)
             self._closed.set()
             self._fail_all()
 
@@ -379,7 +454,7 @@ class _RuntimeProcess:
                 waiter.put(
                     DshRpcError(
                         error.get("code") if isinstance(error.get("code"), int) else None,
-                        str(error.get("message") or "JSON-RPC error"),
+                        self._redact(str(error.get("message") or "JSON-RPC error")),
                         error.get("data"),
                     )
                 )
@@ -445,12 +520,96 @@ def _text_of(chunk: Mapping[str, Any]) -> str | None:
     return None
 
 
-def map_session_event(event: Mapping[str, Any]) -> tuple[RuntimeEventDraft, ...]:
+def _token_count(value: object) -> int | None:
+    if isinstance(value, bool) or not isinstance(value, int) or value < 0:
+        return None
+    return value
+
+
+def usage_totals(usage: Mapping[str, Any]) -> dict[str, int]:
+    """``TokenUsage`` (dsh-session contract) → the three canonical measurements.
+
+    Contract shape: ``{inputTokens, outputTokens, totalTokens?, cacheReadTokens?,
+    cacheWriteTokens?, reasoningTokens?}``.
+
+    * ``prompt`` = inputTokens + cacheReadTokens + cacheWriteTokens: a cached
+      token was still part of the prompt the provider processed. Note that the
+      *price* of cached tokens is usually much lower — that discount is not
+      modelled here, so a cost estimate built on this number can be slightly
+      high. It never silently reports a smaller prompt than the provider saw.
+    * ``completion`` = outputTokens (reasoningTokens are part of what the
+      provider charged for, and providers that report them separately still
+      include them in ``outputTokens`` on this gateway).
+    * ``total`` = totalTokens when reported, otherwise prompt + completion.
+
+    A metric with no measured component is left out rather than reported as 0,
+    so the accounting layer keeps its "unknown is not zero" rule.
+    """
+
+    def count(name: str) -> int | None:
+        return _token_count(usage.get(name))
+
+    prompt_parts = [
+        value
+        for value in (
+            count("inputTokens"),
+            count("cacheReadTokens"),
+            count("cacheWriteTokens"),
+        )
+        if value is not None
+    ]
+    prompt = sum(prompt_parts) if prompt_parts else None
+    completion = count("outputTokens")
+    total = count("totalTokens")
+    if total is None and prompt is not None and completion is not None:
+        total = prompt + completion
+    measured: dict[str, int] = {}
+    if prompt is not None:
+        measured["prompt_tokens"] = prompt
+    if completion is not None:
+        measured["completion_tokens"] = completion
+    if total is not None:
+        measured["total_tokens"] = total
+    return measured
+
+
+def tool_result_text(content: object) -> object:
+    """Recover the model-facing text of one tool result message.
+
+    A live DSH answers a tool call with a first-class tool-role message whose
+    ``content`` is a block list; the text blocks are what the model saw, so they
+    are joined exactly as DSH's own projection does (``resultText``). Content
+    that carries no text block (an image, a rejected call) keeps its structure
+    instead of collapsing into ``null``, so an auditor can still see it.
+    """
+
+    if isinstance(content, str):
+        return content
+    if not isinstance(content, list):
+        return content
+    parts: list[str] = []
+    for block in content:
+        if isinstance(block, dict) and block.get("type") == "text":
+            text = block.get("text")
+            if isinstance(text, str):
+                parts.append(text)
+    if parts or not content:
+        return "".join(parts)
+    return content
+
+
+def map_session_event(
+    event: Mapping[str, Any],
+    tool_names: Mapping[str, str] | None = None,
+) -> tuple[RuntimeEventDraft, ...]:
     """Map one DSH session event to zero or more frozen AgentEvent types.
 
     Only the six contract event types leave this function. DSH's bookkeeping
     events (turn/step/system/request/title/inbox) are intentionally dropped: they
     are a runtime log, not a user-facing event stream.
+
+    ``tool_names`` carries the run's ``callId -> tool name`` facts, because DSH's
+    ``tool/result`` message identifies the call but never repeats its name.
     """
 
     event_type = event.get("type")
@@ -476,6 +635,27 @@ def map_session_event(event: Mapping[str, Any]) -> tuple[RuntimeEventDraft, ...]
                     drafts.append(RuntimeEventDraft(type=EventType.TEXT_DELTA, payload={"text": text}))
         return tuple(drafts)
 
+    if event_type == "assistant/message":
+        # The one place a real session reports usage: the committed assistant
+        # message carries ``usage: TokenUsage`` next to its content. There is no
+        # separate usage event — an adapter that waits for one waits forever —
+        # and the ``usage`` chunk inside ``assistant/attempt``'s stream repeats
+        # the same numbers, so accounting here keeps one row per settled step.
+        if event.get("surfaceOp") not in (None, "append"):
+            # A rewrite supersedes an earlier message; the replacement carries
+            # the numbers that count (same rule as ``tool/result``).
+            return ()
+        if payload.get("interrupted") is True:
+            # The step never settled, so its numbers are not a complete
+            # measurement of it. The settled message that follows reports them.
+            return ()
+        usage = payload.get("usage")
+        if isinstance(usage, dict):
+            measured = usage_totals(usage)
+            if measured:
+                return (RuntimeEventDraft(type=EventType.USAGE, payload=measured),)
+        return ()
+
     if event_type == "tool/call":
         return (
             RuntimeEventDraft(
@@ -489,22 +669,42 @@ def map_session_event(event: Mapping[str, Any]) -> tuple[RuntimeEventDraft, ...]
         )
 
     if event_type == "tool/result":
+        # Live DSH shape (dsh-session): ``data.message`` is a tool-role message
+        # carrying ``toolCallId``/``content``/``isError``; there is no top-level
+        # ``callId``/``name``/``result``. A rewritten result (``surfaceOp`` other
+        # than ``append``) supersedes an earlier one rather than adding a new
+        # answer, which is how DSH's own projection treats it.
+        if event.get("surfaceOp") not in (None, "append"):
+            return ()
+        message = payload.get("message")
+        owner = message if isinstance(message, dict) else payload
+        call_id = (
+            owner.get("toolCallId")
+            or payload.get("toolCallId")
+            or owner.get("callId")
+            or payload.get("callId")
+        )
+        tool = (
+            owner.get("name") or payload.get("name") or payload.get("tool") or payload.get("toolName")
+        )
+        if tool is None and tool_names and call_id is not None:
+            tool = tool_names.get(str(call_id))
+        is_error = owner.get("isError")
+        if is_error is None:
+            is_error = payload.get("isError")
         return (
             RuntimeEventDraft(
                 type=EventType.TOOL_RESULT,
                 payload={
-                    "callId": payload.get("callId") or payload.get("id"),
-                    "tool": payload.get("name") or payload.get("tool") or payload.get("toolName"),
-                    "ok": not bool(payload.get("isError")) and not bool(payload.get("error")),
-                    "result": payload.get("result") or payload.get("content"),
+                    "callId": call_id,
+                    "tool": tool,
+                    "ok": not bool(is_error) and not bool(payload.get("error")),
+                    "result": tool_result_text(owner.get("content")),
                 },
             ),
         )
 
     lowered = event_type.lower()
-    if any(hint in lowered for hint in USAGE_EVENT_HINTS):
-        return (RuntimeEventDraft(type=EventType.USAGE, payload=dict(payload)),)
-
     if lowered.startswith(ARTIFACT_EVENT_PREFIX):
         return (RuntimeEventDraft(type=EventType.ARTIFACT_READY, payload=dict(payload)),)
 
@@ -733,6 +933,8 @@ FINISH_REASON_MAP: Mapping[str, FinishReason] = {
 # ---------------------------------------------------------------------------
 
 
+
+
 class DshRuntime:
     """``RuntimeAdapter`` that launches one DSH subprocess per run."""
 
@@ -740,6 +942,22 @@ class DshRuntime:
 
     def __init__(self, config: DshRuntimeConfig, *, clock: Callable[[], datetime] | None = None) -> None:
         self._config = config
+        # Freeze static profile patch contents by slot position (keyed off the
+        # raw un-resolved path) at adapter construction. Per-run provider
+        # patches are separate and intentionally generated later.
+        records: list[tuple[Path, Path, bytes | None]] = []
+        for patch in config.patches:
+            raw_path = Path(patch).expanduser()
+            resolved_path = raw_path.resolve()
+            if raw_path.is_symlink():
+                digest = None
+            else:
+                try:
+                    digest = hashlib.sha256(raw_path.read_bytes()).digest()
+                except OSError:
+                    digest = None
+            records.append((raw_path, resolved_path, digest))
+        self._static_patch_records: tuple[tuple[Path, Path, bytes | None], ...] = tuple(records)
         self._clock = clock or (lambda: datetime.now(UTC))
         self._lock = threading.Lock()
         self._sessions: dict[str, _Session] = {}
@@ -752,75 +970,160 @@ class DshRuntime:
         # Validate everything that can fail *before* creating state: a missing
         # convergence patch must not leave a half-prepared home behind.
         launch_args = self._resolve_launch_args()
-        patches = self._validated_patches()
-        home = self._home_for(request.run_id)
-        home.mkdir(parents=True, exist_ok=True)
-
-        env = {
-            "DSH_HOME": str(home),
-            "DSH_TELEMETRY_DISABLED": "1",
-            **dict(self._config.env),
-        }
-        # Namespaced by our run id so a DSH home reused across runs can never
-        # mix two sessions up.
-        session_id = f"zhifan-{request.run_id}"
-        args = (*launch_args, "--profile", self._config.profile)
-        for patch in patches:
-            args = (*args, "--patch", str(patch))
-
+        # The per-run preparation resolves the provider credential and writes
+        # this run's private patch. It raises before touching disk when the run
+        # cannot be configured (no credential / stale credential target).
+        preparation = self._prepare(request)
+        home: Path | None = None
+        process: _RuntimeProcess | None = None
         try:
-            process = _RuntimeProcess(args, env=env, cwd=home)
-        except OSError as exc:
-            raise RuntimeStartError(f"could not start the DSH runtime: {exc}") from exc
+            patches = self._validated_patches(
+                () if preparation is None else preparation.patches
+            )
+            home = self._home_for(request.run_id)
+            # The home holds session transcripts (user input / model output), so
+            # it is private from creation and removed when the run settles.
+            home.mkdir(mode=0o700, parents=True, exist_ok=True)
+            os.chmod(home, 0o700)
 
+            env = {
+                "DSH_HOME": str(home),
+                "DSH_TELEMETRY_DISABLED": "1",
+                **dict(self._config.env),
+            }
+            provider_route = request.config.provider or DEFAULT_PROVIDER_ROUTE
+            if preparation is not None:
+                # Child-process environment only: never os.environ. The value
+                # is the credential; the preparation's name is unique per run.
+                env.update(preparation.env)
+                if preparation.provider_route:
+                    provider_route = preparation.provider_route
+            # Namespaced by our run id so a DSH home reused across runs can never
+            # mix two sessions up.
+            session_id = f"zhifan-{request.run_id}"
+            args = (*launch_args, "--profile", self._config.profile)
+            for patch in patches:
+                args = (*args, "--patch", str(patch))
+
+            redactions = self._redactions(preparation, env)
+            try:
+                process = _RuntimeProcess(
+                    args, env=env, cwd=home, redactions=redactions
+                )
+            except OSError as exc:
+                raise RuntimeStartError(
+                    f"could not start the DSH runtime: {_redact_exception(exc, redactions)}"
+                ) from exc
+
+            try:
+                process.request(
+                    "initialize",
+                    {
+                        "cwd": str(home),
+                        "provider": provider_route,
+                        "model": request.config.model_id,
+                        **(
+                            {"maxTokens": request.config.max_output_tokens}
+                            if request.config.max_output_tokens
+                            else {}
+                        ),
+                    },
+                    timeout_seconds=self._config.initialize_timeout_seconds,
+                )
+                process.request(
+                    "session/prompt",
+                    {
+                        "sessionId": session_id,
+                        "contentBlocks": [
+                            {
+                                "type": "text",
+                                # The current question appears exactly once: it is
+                                # the final section, and the history sections come
+                                # from messages written *before* this run.
+                                "text": build_prompt(request),
+                            }
+                        ],
+                    },
+                    timeout_seconds=self._config.request_timeout_seconds,
+                )
+            except DshError as exc:
+                process.terminate(timeout_seconds=self._config.cancel_timeout_seconds)
+                message = redact_text(str(exc), redactions)
+                failure = classify_provider_error(
+                    message=message, http_status=extract_http_status(message)
+                )
+                raise RuntimeStartError(
+                    message,
+                    code=failure.domain_code,
+                    http_status=failure.http_status,
+                    provider_code=failure.provider_code,
+                ) from exc
+
+            session = _Session(
+                run_id=request.run_id,
+                session_id=session_id,
+                process=process,
+                callbacks=callbacks,
+                config=request.config,
+                runtime=self._config,
+                clock=self._clock,
+                preparation=preparation,
+                home=home,
+                redactions=redactions,
+            )
+            with self._lock:
+                self._sessions[request.run_id] = session
+            session.start()
+            return RunHandle(
+                run_id=request.run_id, kind=self.kind, native_id=str(process.pid)
+            )
+        except BaseException:
+            # Any failure after the artifacts exist leaves no credential copy
+            # behind; the exception itself is what the run records.
+            if process is not None and process.proc.poll() is None:
+                try:
+                    process.terminate(
+                        timeout_seconds=self._config.cancel_timeout_seconds
+                    )
+                except BaseException:  # noqa: BLE001 - best effort on a failure path
+                    pass
+            if preparation is not None:
+                preparation.cleanup()
+            if home is not None and not self._config.keep_home:
+                shutil.rmtree(home, ignore_errors=True)
+            raise
+
+    def _redactions(
+        self, preparation: RunPreparation | None, env: Mapping[str, str]
+    ) -> tuple[str, ...]:
+        """Every value that must never reach a log line, event or response.
+
+        The per-run preparation reports its credential; static config ``env``
+        can also carry a credential in experiment mode, so a credential-looking
+        name contributes its value too.
+        """
+
+        values: list[str] = []
+        if preparation is not None:
+            values.extend(preparation.redactions)
+        for name, value in env.items():
+            if value and _CREDENTIAL_ENV_NAME.search(name):
+                values.append(value)
+        return tuple(dict.fromkeys(values))
+
+    def _prepare(self, request: RuntimeStartRequest) -> RunPreparation | None:
+        source = self._config.run_preparation
+        if source is None:
+            return None
         try:
-            process.request(
-                "initialize",
-                {
-                    "cwd": str(home),
-                    "provider": request.config.provider or DEFAULT_PROVIDER_ROUTE,
-                    "model": request.config.model_id,
-                    **(
-                        {"maxTokens": request.config.max_output_tokens}
-                        if request.config.max_output_tokens
-                        else {}
-                    ),
-                },
-                timeout_seconds=self._config.initialize_timeout_seconds,
-            )
-            process.request(
-                "session/prompt",
-                {
-                    "sessionId": session_id,
-                    "contentBlocks": [{"type": "text", "text": request.user_input}],
-                },
-                timeout_seconds=self._config.request_timeout_seconds,
-            )
-        except DshError as exc:
-            process.terminate(timeout_seconds=self._config.cancel_timeout_seconds)
-            failure = classify_provider_error(
-                message=str(exc), http_status=extract_http_status(str(exc))
-            )
+            return source.prepare(request.config, run_id=request.run_id)
+        except RuntimeStartError:
+            raise
+        except Exception as exc:  # noqa: BLE001 - a local config failure, not a 500
             raise RuntimeStartError(
-                str(exc),
-                code=failure.domain_code,
-                http_status=failure.http_status,
-                provider_code=failure.provider_code,
+                "the run's runtime configuration could not be prepared",
+                code="MODEL_NOT_CONFIGURED",
             ) from exc
-
-        session = _Session(
-            run_id=request.run_id,
-            session_id=session_id,
-            process=process,
-            callbacks=callbacks,
-            config=request.config,
-            runtime=self._config,
-            clock=self._clock,
-        )
-        with self._lock:
-            self._sessions[request.run_id] = session
-        session.start()
-        return RunHandle(run_id=request.run_id, kind=self.kind, native_id=str(process.pid))
 
     def cancel(self, handle: RunHandle, *, reason: str) -> None:
         session = self._take(handle.run_id)
@@ -867,14 +1170,39 @@ class DshRuntime:
             raise RuntimeStartError("refusing a DSH home outside home_root")
         return home
 
-    def _validated_patches(self) -> tuple[Path, ...]:
+    def _validated_patches(self, extra: tuple[Path, ...] = ()) -> tuple[Path, ...]:
         resolved: list[Path] = []
-        for patch in self._config.patches:
-            path = Path(patch).expanduser().resolve()
+        if len(self._config.patches) != len(self._static_patch_records):
+            raise RuntimeStartError("DSH profile patch inventory changed after assembly")
+        for patch, (expected_raw, expected_resolved, expected_hash) in zip(
+            self._config.patches, self._static_patch_records, strict=True
+        ):
+            raw_path = Path(patch).expanduser()
+            if raw_path != expected_raw:
+                raise RuntimeStartError("DSH profile patch slot changed after assembly")
+            if raw_path.is_symlink():
+                raise RuntimeStartError(f"DSH profile patch cannot be a symlink: {raw_path}")
+            path = raw_path.resolve()
             if not path.is_file():
                 # A missing convergence patch would silently restore the default
                 # tool roster (shell, filesystem). Fail instead of running an
                 # unexpectedly powerful runtime.
+                raise RuntimeStartError(f"DSH profile patch does not exist: {path}")
+            if path != expected_resolved:
+                raise RuntimeStartError("DSH profile patch target changed after assembly")
+            try:
+                current_hash = hashlib.sha256(raw_path.read_bytes()).digest()
+            except OSError:
+                raise RuntimeStartError("DSH profile patch cannot be read") from None
+            if expected_hash is None or current_hash != expected_hash:
+                raise RuntimeStartError("DSH profile patch changed after assembly")
+            resolved.append(path)
+        for patch in extra:
+            raw_path = Path(patch).expanduser()
+            if raw_path.is_symlink():
+                raise RuntimeStartError(f"DSH profile patch cannot be a symlink: {raw_path}")
+            path = raw_path.resolve()
+            if not path.is_file():
                 raise RuntimeStartError(f"DSH profile patch does not exist: {path}")
             resolved.append(path)
         return tuple(resolved)
@@ -905,6 +1233,9 @@ class _Session:
         config: RuntimeConfigSnapshot,
         runtime: DshRuntimeConfig,
         clock: Callable[[], datetime],
+        preparation: RunPreparation | None = None,
+        home: Path | None = None,
+        redactions: Sequence[str] = (),
     ) -> None:
         self.run_id = run_id
         self.session_id = session_id
@@ -913,8 +1244,14 @@ class _Session:
         self.config = config
         self.runtime_config = runtime
         self.clock = clock
+        self.preparation = preparation
+        self.home = home
+        self._redactions = tuple(value for value in redactions if value)
         self._cancelled = threading.Event()
         self._finished = threading.Event()
+        # ``callId -> tool name`` for this run: DSH names the tool when it is
+        # called and identifies it only by id when it answers.
+        self._tool_names: dict[str, str] = {}
         self._worker = threading.Thread(target=self._pump, name=f"dsh-run-{run_id}", daemon=True)
 
     @property
@@ -929,11 +1266,38 @@ class _Session:
         self._cancelled.set()
         self.process.terminate(timeout_seconds=self.runtime_config.cancel_timeout_seconds)
         self._finished.set()
+        self._cleanup_preparation()
+        self._cleanup_home()
 
     def close(self, *, timeout_seconds: float) -> None:
         self.process.shutdown(timeout_seconds=timeout_seconds)
         self._finished.set()
         self._worker.join(timeout=timeout_seconds)
+        self._cleanup_preparation()
+        self._cleanup_home()
+
+    def _redact(self, text: str) -> str:
+        return redact_text(text, self._redactions)
+
+    def _cleanup_preparation(self) -> None:
+        if self.preparation is not None:
+            self.preparation.cleanup()
+
+    def _cleanup_home(self) -> None:
+        """Remove this run's DSH home once its process is stopped.
+
+        The home holds session transcripts (user input and model output), so the
+        retention policy is "run end", not "keep forever". A crashed process
+        leaves one behind; the composition root sweeps those older than a day.
+        """
+
+        if self.home is None or self.runtime_config.keep_home:
+            return
+        if self.process.proc.poll() is None:
+            # The runtime is still alive; deleting its home under it would be a
+            # read/write against a vanishing directory.
+            return
+        shutil.rmtree(self.home, ignore_errors=True)
 
     # -- worker ----------------------------------------------------------
     def _pump(self) -> None:
@@ -949,7 +1313,7 @@ class _Session:
                     self._finish(
                         RuntimeOutcome(
                             finish_reason=FinishReason.INTERRUPTED,
-                            error_code="RUN_INTERRUPTED",
+                            error_code=RunInterrupted.code,
                             error_message="the DSH run exceeded its time budget",
                         )
                     )
@@ -985,9 +1349,14 @@ class _Session:
                     event = params.get("event")
                     if not isinstance(event, dict):
                         continue
-                    for draft in map_session_event(event):
+                    for draft in map_session_event(event, self._tool_names):
                         if draft.type is EventType.TEXT_DELTA:
                             emitted_text = True
+                        elif draft.type is EventType.TOOL_PROPOSED:
+                            call_id = draft.payload.get("callId")
+                            tool = draft.payload.get("tool")
+                            if isinstance(call_id, str) and isinstance(tool, str) and tool:
+                                self._tool_names[call_id] = tool
                         self.callbacks.on_event(draft)
                     text = assistant_text(event)
                     if text is not None:
@@ -1005,12 +1374,18 @@ class _Session:
                     continue
                 # Unknown notifications are ignored on purpose.
         except BaseException as exc:  # noqa: BLE001 - the run must always settle
-            logger.exception("dsh run %s failed in its worker", self.run_id)
+            # Log the redacted message, not the traceback: ``str(exc)`` may carry
+            # a provider/runtime echo of the credential.
+            logger.error(
+                "dsh run %s failed in its worker: %s",
+                self.run_id,
+                self._redact(_redact_exception(exc, self._redactions)),
+            )
             self._finish(
                 RuntimeOutcome(
                     finish_reason=FinishReason.ERROR,
                     error_code="PROVIDER_UNAVAILABLE",
-                    error_message=f"{type(exc).__name__}: {exc}",
+                    error_message=_redact_exception(exc, self._redactions),
                 )
             )
             return
@@ -1023,7 +1398,11 @@ class _Session:
                 timeout_seconds=self.runtime_config.request_timeout_seconds,
             )
         except DshError as exc:
-            logger.debug("session/wait after idle failed for %s: %s", self.run_id, exc)
+            logger.debug(
+                "session/wait after idle failed for %s: %s",
+                self.run_id,
+                redact_text(str(exc), self._redactions),
+            )
 
         if self._cancelled.is_set():
             return
@@ -1042,6 +1421,10 @@ class _Session:
             # The adapter reported a failure: classify it once, here, so the
             # run's error code, provider code and HTTP status stay consistent.
             failure_kwargs = turn.failure().outcome_kwargs()
+            if isinstance(failure_kwargs.get("error_message"), str):
+                failure_kwargs["error_message"] = redact_text(
+                    failure_kwargs["error_message"], self._redactions
+                )
         self._finish(
             RuntimeOutcome(
                 finish_reason=mapped,
@@ -1056,10 +1439,26 @@ class _Session:
             # outcome here would race that commit with a contradictory one.
             return
         self._finished.set()
+        # Stop the runtime before deleting its home. DSH reads ``--patch`` files
+        # only during boot (nothing re-reads them mid-session), so the per-run
+        # patch - the only file that names the credential variable - can go at
+        # the same time.
+        try:
+            self.process.shutdown(
+                timeout_seconds=self.runtime_config.shutdown_timeout_seconds
+            )
+        except BaseException:  # noqa: BLE001 - stopping is best effort
+            pass
+        self._cleanup_preparation()
+        self._cleanup_home()
         try:
             self.callbacks.on_finished(outcome)
         except BaseException:  # noqa: BLE001 - a callback failure must not leak
-            logger.exception("on_finished failed for dsh run %s", self.run_id)
+            logger.error(
+                "on_finished failed for dsh run %s: %s",
+                self.run_id,
+                self._redact("callback raised"),
+            )
 
 
 __all__ = [

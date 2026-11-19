@@ -5,11 +5,16 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { AgentDock } from '@/components/layout/AgentDock'
 import { AgentToggle } from '@/components/layout/AgentToggle'
 import { TopNav } from '@/components/layout/TopNav'
+import { AGENT_SESSION_STORAGE_KEY, agentSession } from '@/lib/agent/session-store'
 import * as agent from '@/lib/clients/agent'
+import { modelGuidance } from '@/lib/model-guidance'
 import { AgentApiError } from '@/lib/clients/agent'
 import type { AgentCapability, RunView } from '@/lib/clients/agent'
 import * as desktopConfig from '@/lib/desktop-config-api'
 import { resetChromeLayout } from '@/lib/chrome/layout-preferences'
+import { resetShellRouteFamily } from '@/lib/chrome/shell-route'
+import { pageTitleForPath } from '@/lib/routes'
+import { findOpenContentTab } from '@/lib/workspace/open-content'
 
 // 用 importOriginal 保留真实导出（尤其 TERMINAL_RUN_STATES）：缺它时 tracker.start()
 // 会抛错并被 send() 的 catch 吞进错误态，测试就会在“看起来绿”的状态下掩盖真实缺陷（W-3）。
@@ -23,6 +28,8 @@ vi.mock('@/lib/clients/agent', async (importOriginal) => {
     getRun: vi.fn(),
     getRunEvents: vi.fn(),
     cancelRun: vi.fn(),
+    listMessages: vi.fn(),
+    listConversationArtifacts: vi.fn().mockResolvedValue([]),
     getAgentCapability: vi.fn(),
   }
 })
@@ -38,6 +45,8 @@ const createRun = vi.mocked(agent.createRun)
 const getRun = vi.mocked(agent.getRun)
 const getRunEvents = vi.mocked(agent.getRunEvents)
 const cancelRun = vi.mocked(agent.cancelRun)
+const listMessages = vi.mocked(agent.listMessages)
+const listConversationArtifacts = vi.mocked(agent.listConversationArtifacts)
 
 function runView(runId: string, state: RunView['state'] = 'running'): RunView {
   return {
@@ -67,6 +76,19 @@ function renderDock(entry = '/') {
  * 能力端点返回的三元事实。默认“全部就绪”，单个用例只覆盖它关心的那一位，
  * 避免把“有 Key”当成“能跑”（P0-F 的整个问题就在这个等号上）。
  */
+/**
+ * 保留的文案（唯一来源）：错误提示原文、路由标题（IＡ 的单一所有者在 lib/routes）、
+ * 以及“不得出现实现词”的反向断言。
+ */
+const COPY = {
+  requestNotStarted: '这次请求没有开始',
+  // 文案所有者是 lib/model-guidance.ts：这里断言的是「用了同一份 reason 文案」，
+  // 不是某一版措辞。
+  modelGuidance: (reason: string) => modelGuidance(reason),
+}
+const IPC_ERROR = 'ipc-down'
+const IMPLEMENTATION_WORDS = /运行时|装配/
+
 function capability(overrides: Partial<AgentCapability> = {}): AgentCapability {
   return {
     runtime_ready: true,
@@ -97,33 +119,66 @@ function mockRunningRun(runId = 'run_1') {
   getRunEvents.mockResolvedValue({ runId, events: [], nextCursor: 0, hasMore: false })
 }
 
+/**
+ * Agent 的恢复入口 / 关闭按钮 / 输入框 / 发送键：全部按结构定位
+ * （`aria-controls`、面板标题行、panel 里唯一的 textbox、form 的 submit 键）。
+ */
+function agentTrigger(): HTMLButtonElement {
+  const button = document.querySelector<HTMLButtonElement>('button[aria-controls="agent-dock"]')
+  if (!button) throw new Error('agent trigger not rendered')
+  return button
+}
+
+function agentCloseButton(): HTMLElement {
+  const button = document.querySelector('[data-testid="agent-panel-header"] button')
+  if (!(button instanceof HTMLElement)) throw new Error('agent close button not rendered')
+  return button
+}
+
+function agentInput(): HTMLElement {
+  return screen.getByRole('textbox')
+}
+
+function sendButton(): HTMLElement {
+  const button = document.querySelector('[data-testid="agent-panel-header"]')?.ownerDocument.querySelector('form button[type="submit"]')
+  if (!(button instanceof HTMLElement)) throw new Error('send button not rendered')
+  return button
+}
+
+/** 测试自带的草稿/问题内容（数据，不是界面文案）。 */
+const DRAFT = '未发送的草稿'
+const QUESTION = '解释一下二分查找'
+
 async function openComposer() {
-  fireEvent.click(screen.getByRole('button', { name: '打开 Agent' }))
-  return screen.findByLabelText('给 Agent 的消息')
+  fireEvent.click(agentTrigger())
+  return screen.findByRole('textbox')
 }
 
 function typeAndSend(text: string) {
-  fireEvent.change(screen.getByLabelText('给 Agent 的消息'), { target: { value: text } })
-  fireEvent.click(screen.getByRole('button', { name: '发送' }))
+  fireEvent.change(agentInput(), { target: { value: text } })
+  fireEvent.click(sendButton())
 }
 
 describe('Agent 面板的当前页面上下文', () => {
   it('shows the page the user is on, using the shared route titles', () => {
     renderDock('/notes')
-    fireEvent.click(screen.getByRole('button', { name: '打开 Agent' }))
-    expect(screen.getByTestId('agent-context-page')).toHaveTextContent('当前页面：笔记')
+    fireEvent.click(agentTrigger())
+    expect(screen.getByTestId('agent-context-page')).toHaveTextContent(pageTitleForPath('/notes'))
   })
 
   it('follows a route that has no first-level nav entry instead of guessing one', () => {
     renderDock('/read/doc_1/unit_2')
-    fireEvent.click(screen.getByRole('button', { name: '打开 Agent' }))
-    expect(screen.getByTestId('agent-context-page')).toHaveTextContent('当前页面：阅读')
+    fireEvent.click(agentTrigger())
+    expect(screen.getByTestId('agent-context-page')).toHaveTextContent(pageTitleForPath('/read/doc_1/unit_2'))
   })
 })
 
 beforeEach(() => {
   vi.clearAllMocks()
   resetChromeLayout()
+  // 会话（草稿 / 当前 run）现在归模块级 store：不重置会跨用例串味。
+  agentSession.reset()
+  resetShellRouteFamily()
   getAgentCapability.mockResolvedValue(
     capability({ credential_configured: false, reason: 'no_credential' }),
   )
@@ -142,7 +197,7 @@ beforeEach(() => {
 describe('AgentDock readiness', () => {
   it('stays closed by default and does not read configuration while closed', () => {
     renderDock()
-    expect(screen.getByRole('button', { name: '打开 Agent' })).toHaveAttribute('aria-expanded', 'false')
+    expect(agentTrigger()).toHaveAttribute('aria-expanded', 'false')
     // 面板容器始终存在（aria-controls 目标），但关闭时 display:none 且不挂载内容。
     const panel = screen.getByRole('complementary', { name: 'Agent', hidden: true })
     expect(panel).toHaveClass('hidden')
@@ -152,11 +207,11 @@ describe('AgentDock readiness', () => {
 
   it('shows an explicit empty state without any model request when no model is configured', async () => {
     renderDock()
-    fireEvent.click(screen.getByRole('button', { name: '打开 Agent' }))
+    fireEvent.click(agentTrigger())
 
     expect(await screen.findByTestId('agent-unconfigured')).toBeInTheDocument()
-    expect(screen.getByText('尚未配置模型')).toBeInTheDocument()
-    expect(screen.getByRole('link', { name: '去设置配置模型' })).toHaveAttribute('href', '/settings')
+    expect(screen.getByTestId('agent-unconfigured')).toHaveAttribute('data-state', 'no-credential')
+    expect(screen.getByTestId('agent-unconfigured').querySelector('a[href="/settings?tab=settings-learning"]')).not.toBeNull()
     expect(getConfigStatus).toHaveBeenCalledTimes(1)
     expect(createRun).not.toHaveBeenCalled()
     expect(getRun).not.toHaveBeenCalled()
@@ -164,12 +219,12 @@ describe('AgentDock readiness', () => {
   })
 
   it('separates an unreadable configuration from an unconfigured model', async () => {
-    getConfigStatus.mockRejectedValueOnce(new Error('本地服务不可用'))
+    getConfigStatus.mockRejectedValueOnce(new Error(IPC_ERROR))
     renderDock()
-    fireEvent.click(screen.getByRole('button', { name: '打开 Agent' }))
+    fireEvent.click(agentTrigger())
 
-    expect(await screen.findByRole('alert')).toHaveTextContent('本地服务不可用')
-    expect(screen.getByText('无法读取模型配置')).toBeInTheDocument()
+    expect(await screen.findByRole('alert')).toHaveTextContent(IPC_ERROR)
+    expect(screen.getByTestId('agent-config-error')).toHaveAttribute('data-state', 'error')
     expect(screen.queryByTestId('agent-unconfigured')).not.toBeInTheDocument()
     expect(createRun).not.toHaveBeenCalled()
   })
@@ -186,11 +241,11 @@ describe('AgentDock run lifecycle', () => {
 
     await waitFor(() => expect(getRun).toHaveBeenCalled())
     expect(screen.queryByRole('alert')).not.toBeInTheDocument()
-    expect(screen.getByTestId('agent-run-state')).toHaveTextContent('运行状态：running')
+    expect(screen.getByTestId('agent-run-state')).toHaveAttribute('data-state', 'running')
     expect(getRunEvents).toHaveBeenCalledWith('run_1', 0, { limit: 100 })
   })
 
-  it('stops polling after unmount and does not start a run for a discarded in-flight createRun', async () => {
+  it('preserves an in-flight createRun when the open panel unmounts after a render crash', async () => {
     configureModel()
     let resolveCreate!: (run: RunView) => void
     createRun.mockImplementation(() => new Promise<RunView>((resolve) => { resolveCreate = resolve }))
@@ -202,18 +257,19 @@ describe('AgentDock run lifecycle', () => {
     const signal = createRun.mock.calls[0]![1]
     expect(signal).toBeInstanceOf(AbortSignal)
 
+    const detach = vi.spyOn(agentSession, 'detach')
     unmount()
 
-    // 关闭抽屉/卸载：在途 createRun 被中止，即使它随后 resolve 也不得创建 tracker。
-    expect(signal!.aborted).toBe(true)
+    expect(detach).toHaveBeenCalledWith('crash')
+    expect(signal!.aborted).toBe(false)
     resolveCreate(runView('run_1'))
-    await wait(150)
-    expect(getRun).not.toHaveBeenCalled()
-    expect(getRunEvents).not.toHaveBeenCalled()
+    await waitFor(() => expect(getRun).toHaveBeenCalled())
+    expect(getRunEvents).toHaveBeenCalled()
     expect(cancelRun).not.toHaveBeenCalled()
+    detach.mockRestore()
   })
 
-  it('stops polling for a started run after unmount', async () => {
+  it('stops polling after the user closes the panel with a started run', async () => {
     configureModel()
     mockRunningRun()
     const { unmount } = renderDock()
@@ -225,8 +281,9 @@ describe('AgentDock run lifecycle', () => {
     const runCalls = getRun.mock.calls.length
     const eventCalls = getRunEvents.mock.calls.length
 
+    fireEvent.click(screen.getByRole('button', { name: '关闭 Agent' }))
     unmount()
-    // 轮询间隔 500ms：等过一整轮，卸载后不应再有任何请求。
+    // 轮询间隔 500ms：等过一整轮，用户关闭后不应再有任何请求。
     await wait(650)
     expect(getRun.mock.calls.length).toBe(runCalls)
     expect(getRunEvents.mock.calls.length).toBe(eventCalls)
@@ -244,13 +301,13 @@ describe('AgentDock single active run', () => {
     await waitFor(() => expect(getRun).toHaveBeenCalled())
 
     // 运行中：给出明确提示并禁用发送，不静默丢弃前一个 run。
-    expect(screen.getByTestId('agent-run-active-notice')).toHaveTextContent('上一个运行仍在进行中')
-    fireEvent.change(screen.getByLabelText('给 Agent 的消息'), { target: { value: '第二个问题' } })
-    const submit = screen.getByRole('button', { name: '发送' })
+    expect(screen.getByTestId('agent-run-active-notice')).toBeInTheDocument()
+    fireEvent.change(agentInput(), { target: { value: QUESTION } })
+    const submit = sendButton()
     expect(submit).toBeDisabled()
 
     // 绕过 disabled 的程序化提交同样被挡住。
-    fireEvent.submit(screen.getByLabelText('给 Agent 的消息').closest('form')!)
+    fireEvent.submit(agentInput().closest('form')!)
     await wait(50)
 
     expect(createRun).toHaveBeenCalledTimes(1)
@@ -273,11 +330,11 @@ describe('AgentDock single active run', () => {
     fireEvent.click(screen.getByRole('button', { name: '停止' }))
 
     await waitFor(() => expect(cancelRun).toHaveBeenCalledWith('run_1', 'user'))
-    await waitFor(() => expect(screen.getByTestId('agent-run-state')).toHaveTextContent('运行状态：cancelled'))
+    await waitFor(() => expect(screen.getByTestId('agent-run-state')).toHaveAttribute('data-state', 'cancelled'))
     // 取消结果回到快照后，用户可以继续发送，不需要刷新抽屉。
     expect(screen.queryByTestId('agent-run-active-notice')).not.toBeInTheDocument()
-    fireEvent.change(screen.getByLabelText('给 Agent 的消息'), { target: { value: '第二个问题' } })
-    expect(screen.getByRole('button', { name: '发送' })).toBeEnabled()
+    fireEvent.change(agentInput(), { target: { value: QUESTION } })
+    expect(sendButton()).toBeEnabled()
   })
 })
 
@@ -286,14 +343,14 @@ describe('AgentDock shell layout contract', () => {
     configureModel()
     renderDock()
 
-    fireEvent.change(await openComposer(), { target: { value: '未发送的草稿' } })
-    fireEvent.click(screen.getByRole('button', { name: '关闭 Agent' }))
+    fireEvent.change(await openComposer(), { target: { value: DRAFT } })
+    fireEvent.click(agentCloseButton())
     // 关闭 = 面板内容卸载：不保留后台轮询，也没有发出去的 run。
-    expect(screen.queryByLabelText('给 Agent 的消息')).not.toBeInTheDocument()
+    expect(screen.queryByRole('textbox')).not.toBeInTheDocument()
     expect(createRun).not.toHaveBeenCalled()
 
-    fireEvent.click(screen.getByRole('button', { name: '打开 Agent' }))
-    expect(await screen.findByLabelText('给 Agent 的消息')).toHaveValue('未发送的草稿')
+    fireEvent.click(agentTrigger())
+    expect(await screen.findByRole('textbox')).toHaveValue(DRAFT)
     expect(createRun).not.toHaveBeenCalled()
   })
 
@@ -304,7 +361,7 @@ describe('AgentDock shell layout contract', () => {
 
     const panel = screen.getByRole('complementary', { name: 'Agent' })
     const header = within(panel).getByTestId('agent-panel-header')
-    expect(within(header).getByText('知返 Agent')).toBeInTheDocument()
+    expect(header.querySelector('p')).not.toBeNull()
     const close = within(header).getByRole('button', { name: '关闭 Agent' })
     expect(header.lastElementChild).toBe(close)
   })
@@ -315,8 +372,8 @@ describe('AgentDock shell layout contract', () => {
     const textarea = await openComposer()
 
     fireEvent.keyDown(textarea, { key: 'Escape' })
-    expect(screen.queryByLabelText('给 Agent 的消息')).not.toBeInTheDocument()
-    expect(screen.getByRole('button', { name: '打开 Agent' })).toHaveAttribute('aria-expanded', 'false')
+    expect(screen.queryByRole('textbox')).not.toBeInTheDocument()
+    expect(agentTrigger()).toHaveAttribute('aria-expanded', 'false')
   })
 })
 
@@ -336,13 +393,13 @@ describe('AgentDock 三态就绪', () => {
   it('runtime 未装配时即使有 Key 也不提供可发送的输入框', async () => {
     configureKeyOnly()
     renderDock()
-    fireEvent.click(screen.getByRole('button', { name: '打开 Agent' }))
+    fireEvent.click(agentTrigger())
 
     const state = await screen.findByTestId('agent-runtime-unavailable')
     expect(state).toBeInTheDocument()
-    expect(screen.getByTestId('agent-readiness-state')).toHaveTextContent('Agent 暂不可用')
-    expect(screen.queryByLabelText('给 Agent 的消息')).not.toBeInTheDocument()
-    expect(screen.queryByRole('button', { name: '发送' })).not.toBeInTheDocument()
+    expect(screen.getByTestId('agent-runtime-unavailable')).toHaveAttribute('data-state', 'no-runtime')
+    expect(screen.queryByRole('textbox')).not.toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: /submit/i })).not.toBeInTheDocument()
     expect(createRun).not.toHaveBeenCalled()
   })
 
@@ -350,25 +407,25 @@ describe('AgentDock 三态就绪', () => {
   it('只说一句状态和一句原因，不出现实现词，也不摆出做不到的动作', async () => {
     configureKeyOnly()
     renderDock()
-    fireEvent.click(screen.getByRole('button', { name: '打开 Agent' }))
+    fireEvent.click(agentTrigger())
 
     const panel = await screen.findByTestId('agent-runtime-unavailable')
     // 一句状态 + 一句原因就是两个段落；第二份同义文案（“运行时未装配”）已删除。
     expect(panel.querySelectorAll('p')).toHaveLength(2)
-    expect(panel.textContent).toContain('Agent 暂不可用')
+    expect(panel).toHaveAttribute('data-state', 'no-runtime')
     expect(panel.textContent).not.toMatch(/runtime/i)
     expect(panel.textContent).not.toMatch(/API Key/)
-    expect(panel.textContent).not.toMatch(/运行时|装配/)
+    expect(panel.textContent).not.toMatch(IMPLEMENTATION_WORDS)
     // no-runtime 没有可完成的配置流程：不放“去设置”这类假动作。
     expect(within(panel).queryAllByRole('button')).toHaveLength(0)
     expect(within(panel).queryAllByRole('link')).toHaveLength(0)
-    expect(screen.queryByLabelText('给 Agent 的消息')).not.toBeInTheDocument()
+    expect(screen.queryByRole('textbox')).not.toBeInTheDocument()
   })
 
   it('把未就绪内容放进自己的滚动区，窗口矮时不溢出面板', async () => {
     configureKeyOnly()
     renderDock()
-    fireEvent.click(screen.getByRole('button', { name: '打开 Agent' }))
+    fireEvent.click(agentTrigger())
 
     const panel = await screen.findByTestId('agent-runtime-unavailable')
     expect(panel).toHaveClass('overflow-y-auto')
@@ -380,12 +437,52 @@ describe('AgentDock 三态就绪', () => {
       capability({ credential_configured: false, reason: 'no_credential' }),
     )
     renderDock()
-    fireEvent.click(screen.getByRole('button', { name: '打开 Agent' }))
+    fireEvent.click(agentTrigger())
 
     expect(await screen.findByTestId('agent-unconfigured')).toBeInTheDocument()
-    expect(screen.getByTestId('agent-readiness-state')).toHaveTextContent('凭证未配置')
+    expect(screen.getByTestId('agent-unconfigured')).toHaveAttribute('data-state', 'no-credential')
     expect(screen.queryByTestId('agent-runtime-unavailable')).not.toBeInTheDocument()
-    expect(screen.queryByLabelText('给 Agent 的消息')).not.toBeInTheDocument()
+    expect(screen.queryByRole('textbox')).not.toBeInTheDocument()
+  })
+
+  // B1：多 provider 且没有 active 时后端拒跑（MODEL_NOT_CONFIGURED +
+  // reason=no_active_provider）。旧前端从 credential_configured=false 反推成
+  // 「去配置 Key」，用户照做也不会好，因为该字段在未选择时恒为 false。
+  it('「未选择提供商」给出选择入口，而不是让用户去配置 Key', async () => {
+    getAgentCapability.mockResolvedValue(
+      capability({
+        credential_configured: false,
+        reason: 'no_active_provider',
+        activeProviderId: null,
+        selectionReady: false,
+      }),
+    )
+    renderDock()
+    fireEvent.click(agentTrigger())
+
+    const state = await screen.findByTestId('agent-no-active-provider')
+    expect(state).toHaveAttribute('data-state', 'no-active-provider')
+    expect(state).toHaveTextContent('还没有选择 Agent 使用的提供商')
+    expect(state.querySelector('a[href="/settings?tab=settings-learning"]')).not.toBeNull()
+    expect(within(state).getByRole('link', { name: '去设置选择' })).toBeInTheDocument()
+    // 这不是凭证问题：不能回落到「尚未配置模型 / 凭证未配置」。
+    expect(screen.queryByTestId('agent-unconfigured')).not.toBeInTheDocument()
+    expect(state.textContent).not.toMatch(/API Key|凭证未配置/)
+    expect(screen.queryByRole('textbox')).not.toBeInTheDocument()
+    expect(createRun).not.toHaveBeenCalled()
+  })
+
+  it('把 no_active_provider 的运行拒绝翻成“先选择提供商”，不说去配置 Key', async () => {
+    configureModel()
+    createRun.mockRejectedValue(
+      new AgentApiError('model not configured', 'MODEL_NOT_CONFIGURED', 503, 'no_active_provider'),
+    )
+    renderDock()
+    await openComposer()
+    typeAndSend(QUESTION)
+
+    expect(await screen.findByRole('alert')).toHaveTextContent('还没有选择 Agent 使用的提供商')
+    expect(screen.getByRole('alert').textContent).not.toMatch(/API Key/)
   })
 
   it('runtime 已装配且凭证已配置时才呈现可发送状态', async () => {
@@ -393,9 +490,9 @@ describe('AgentDock 三态就绪', () => {
     renderDock()
     const textarea = await openComposer()
 
-    expect(screen.getByTestId('agent-readiness-state')).toHaveTextContent('可用')
-    fireEvent.change(textarea, { target: { value: '解释一下二分查找' } })
-    expect(screen.getByRole('button', { name: '发送' })).toBeEnabled()
+    expect(screen.getByTestId('agent-readiness-state')).toHaveAttribute('data-state', 'ready')
+    fireEvent.change(textarea, { target: { value: QUESTION } })
+    expect(sendButton()).toBeEnabled()
     expect(screen.queryByTestId('agent-runtime-unavailable')).not.toBeInTheDocument()
   })
 
@@ -413,14 +510,14 @@ describe('AgentDock 三态就绪', () => {
     renderDock()
     await openComposer()
 
-    typeAndSend('解释一下二分查找')
+    typeAndSend(QUESTION)
 
     const alert = await screen.findByRole('alert')
-    expect(alert).toHaveTextContent('这次请求没有开始')
+    expect(alert).toHaveTextContent(COPY.requestNotStarted)
     expect(alert.textContent).not.toContain('DSH integration')
     expect(alert.textContent).not.toContain('not authorized yet')
     // 与空状态同一份用户文案：不再出现 runtime / 装配 这类实现词。
-    expect(alert.textContent).not.toMatch(/runtime|装配/)
+    expect(alert.textContent).not.toMatch(IMPLEMENTATION_WORDS)
   })
 
   it('消费 reason=no_profile，而不是把服务端英文原样显示', async () => {
@@ -436,10 +533,95 @@ describe('AgentDock 三态就绪', () => {
     renderDock()
     await openComposer()
 
-    typeAndSend('解释一下二分查找')
+    typeAndSend(QUESTION)
 
     const alert = await screen.findByRole('alert')
-    expect(alert).toHaveTextContent('模型路由')
+    expect(alert).toHaveTextContent(COPY.modelGuidance('no_profile').title)
+    expect(alert).toHaveTextContent(COPY.modelGuidance('no_profile').detail)
     expect(alert.textContent).not.toContain('provider profile is configured')
+  })
+
+  it('支持切换教学模式并在产出 artifact_ready 后显示工作区打开按钮', async () => {
+    configureModel()
+    createRun.mockResolvedValue(runView('run_1', 'running'))
+    getRun.mockResolvedValue(runView('run_1', 'completed'))
+    getRunEvents.mockResolvedValue({
+      runId: 'run_1',
+      events: [
+        {
+          runId: 'run_1',
+          seq: 1,
+          type: 'artifact_ready',
+          timestamp: '2026-11-16T00:00:00Z',
+          payload: { artifactId: 'art_ui_1', kind: 'openui', title: '诊断测验', revision: 1 },
+        },
+      ],
+      nextCursor: 1,
+      hasMore: false,
+    })
+    renderDock()
+    await openComposer()
+
+    expect(screen.getByTestId('agent-teaching-mode')).toBeInTheDocument()
+    // 教学模式按钮挂在「就绪状态」异步分支下面：读配置/能力的 promise 落地会让面板
+    // 重新提交一次（StrictMode 下还会双挂载），刚取到的按钮节点可能在这一帧被替换，
+    // 一次性 fireEvent 会落在已脱离的节点上而丢失点击（表现就是 aria-pressed 仍 false）。
+    // 所以按「最终状态」断言并在 waitFor 里重新取节点点，坏掉时仍然会超时失败。
+    await waitFor(() => {
+      const modeButton = screen.getByTestId('agent-mode-independent_practice')
+      if (modeButton.getAttribute('aria-pressed') !== 'true') {
+        fireEvent.click(modeButton)
+      }
+      expect(screen.getByTestId('agent-mode-independent_practice')).toHaveAttribute(
+        'aria-pressed',
+        'true',
+      )
+    })
+
+    typeAndSend(QUESTION)
+
+    await waitFor(() => expect(createRun).toHaveBeenCalledTimes(1))
+    expect(createRun.mock.calls[0]![0].teachingMode).toBe('independent_practice')
+    expect(await screen.findByTestId('agent-open-artifact')).toBeInTheDocument()
+  })
+
+  it('刷新后从会话历史恢复本会话卡片，并可从面板打开工作区', async () => {
+    configureModel()
+    localStorage.setItem(
+      AGENT_SESSION_STORAGE_KEY,
+      JSON.stringify({
+        conversationId: 'conv_hist',
+        runId: null,
+        selection: { goalId: null, documentId: null, learningUnitId: null },
+      }),
+    )
+    listMessages.mockResolvedValue({
+      conversationId: 'conv_hist',
+      messages: [
+        {
+          id: 'msg_hist',
+          conversationId: 'conv_hist',
+          seq: 1,
+          role: 'assistant',
+          content: '已生成诊断卡片。',
+          refs: [{ kind: 'artifact', artifactId: 'art_restored' }],
+          createdAt: null,
+        },
+      ],
+      nextCursor: 1,
+      hasMore: false,
+    })
+    listConversationArtifacts.mockResolvedValue([
+      { artifactId: 'art_restored', kind: 'artifact' },
+    ])
+    renderDock()
+    await openComposer()
+
+    const button = await screen.findByTestId('agent-open-artifact')
+    fireEvent.click(button)
+
+    await waitFor(() => {
+      expect(findOpenContentTab({ kind: 'openui', id: 'art_restored' })).not.toBeNull()
+    })
   })
 })

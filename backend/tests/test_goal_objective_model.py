@@ -10,12 +10,13 @@ from pathlib import Path
 from threading import Event
 
 import pytest
+
+from tests.model_support import JudgmentStubModel, use_stub_model
 from fastapi.testclient import TestClient
 
 from app.main import app
 from app.services import document_ingestion, document_processor, question_service
 from app.services import goal_objective_service as service
-from app.services.llm_client import NotConfiguredLLMClient
 from app.storage import database
 from app.storage import goal_objective_repository as repository
 from app.storage.history import SupersededScopeError
@@ -444,7 +445,7 @@ def live(tmp_path, monkeypatch):
     path = root / "index" / "test.sqlite3"
     monkeypatch.setattr(database, "get_default_data_dir", lambda: root)
     monkeypatch.setattr(database, "get_default_database_path", lambda: path)
-    monkeypatch.setattr(question_service, "create_question_llm_client", lambda: NotConfiguredLLMClient())
+    use_stub_model(monkeypatch, JudgmentStubModel())
     client = TestClient(app)
     uploaded = client.post("/api/documents/upload", files={"file": (
         "retrieval.md", "# 主动回忆\n\n主动回忆是指学习者在没有提示的情况下尝试提取知识。主动回忆帮助识别遗漏并强化记忆。".encode(),
@@ -476,7 +477,11 @@ def test_real_reprocess_preserves_grounding_membership_and_unbound_evidence(live
     assert answered.status_code == 200
     assert answered.json()["weaknessItemId"]
     tasks = client.get(f"/api/documents/{doc}/review-tasks").json()["tasks"]
-    assert tasks
+    # 新失败只保留 Attempt/Weakness，不再产生退役任务；重处理必须保留这些证据。
+    assert tasks == []
+    with closing(database.get_connection(path)) as conn:
+        assert conn.execute("SELECT COUNT(*) FROM answer_attempts WHERE question_id=?", (question,)).fetchone()[0] == 1
+        assert conn.execute("SELECT attempt_id FROM weakness_items WHERE id=?", (answered.json()["weaknessItemId"],)).fetchone()[0] == answered.json()["attemptId"]
     ov = service.create_objective_version(prepared, db_path=path)
     gv = goal(path, ov, document_ids=[doc])
     before = service.read_objective_version(db_path=path, version_id=ov["id"])

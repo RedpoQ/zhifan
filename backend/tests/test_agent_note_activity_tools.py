@@ -94,6 +94,7 @@ class Harness:
             user_input="记一条笔记",
             runtime_kind=runtime.kind,
             config=default_profile().snapshot(),
+            selected_tools=self.services.catalog.names(),
         )
         self.runs.start_run(record.id, adapter=runtime)
         self.run_id = record.id
@@ -489,9 +490,6 @@ def test_note_link_stays_unavailable() -> None:
             ToolContext(db_path="unused", idempotency_key="idem-1"),
             {"fromNoteId": "note-a", "toNoteId": "note-b"},
         )
-
-    # And it is not advertised to an MCP client.
-    assert "note_link" not in {entry["name"] for entry in catalog.mcp_tool_schemas()}
 
 
 @pytest.mark.parametrize(

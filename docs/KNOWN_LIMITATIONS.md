@@ -23,7 +23,9 @@
 - LLM 题目生成通过 OpenAI-compatible provider 接入
 - DeepSeek / MiMo 是当前公开测试配置目标
 - MiMo 当前按 OpenAI-compatible 接入，不宣称 Anthropic Messages 支持
-- 无 API Key 或模型调用失败时会回退规则法
+- 没有可用模型（未配置 / 未选中 / 无凭据）时**不生成任何题目**：出题、AI 任务与资料问答返回统一的
+  `MODEL_NOT_CONFIGURED` 引导（只见一处文案），不会回退成本地规则题（见
+  `docs/decisions/ADR-model-is-required.md`）；阅读、笔记、资料解析与基础主动回忆不受影响
 - 当前不保证题目质量稳定，也不保证适配所有 OpenAI-compatible provider
 
 ## 学习调度

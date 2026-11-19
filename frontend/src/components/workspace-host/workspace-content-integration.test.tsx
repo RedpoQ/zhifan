@@ -137,6 +137,16 @@ afterEach(() => {
   noteDraftStore.clear({ kind: 'note', id: 'note_2', revision: 1 })
 })
 
+/**
+ * 四块内容与笔记草稿都来自 fixture 数据（`READING` / `NOTE` / `REVIEW` / `OPENUI_ARTIFACT`），
+ * 断言直接引用同一份数据，不再复制字符串。
+ */
+const BLOCK_TEXT = READING.blocks[0]!.text
+const NOTE_BODY = NOTE.bodyMarkdown
+const REVIEW_PROMPT = REVIEW.records!.prompts[0]!.body
+const OPENUI_TEXT = OPENUI_ARTIFACT.document.components[0]!.props.text
+const SHARED_DRAFT = '共享的草稿'
+
 function mountHost(store: WorkspaceStore, adapterIndex: AdapterIndex = createAdapterIndex()) {
   const registry = createWorkspaceContentRegistry({
     openui: { resolveArtifact: async () => OPENUI_ARTIFACT },
@@ -167,10 +177,39 @@ function fourContentWorkspace() {
 }
 
 async function expectFourContentsRendered() {
-  expect(await screen.findByText('阅读正文段落')).toBeInTheDocument()
-  expect(await screen.findByDisplayValue('笔记正文')).toBeInTheDocument()
-  expect(await screen.findByText(/复述要点。/)).toBeInTheDocument()
-  expect(await screen.findByText('生成的说明')).toBeInTheDocument()
+  // 四块内容各自用自己的视图根（`reading-view` / 编辑器 / `review-view` / `openui-block-*`）定位。
+  await waitFor(() => expect(screen.getByTestId('reading-view')).toHaveTextContent(BLOCK_TEXT))
+  expect(await screen.findByDisplayValue(NOTE_BODY)).toBeInTheDocument()
+  await waitFor(() => expect(screen.getByTestId('review-view')).toHaveTextContent(REVIEW_PROMPT))
+  await waitFor(() => expect(screen.getByTestId('openui-block-a1')).toHaveTextContent(OPENUI_TEXT))
+}
+
+/**
+ * 等笔记编辑器真正可以输入（两个 pane 版本）。
+ *
+ * `findByDisplayValue` / `getAllByDisplayValue` 只保证 DOM 已提交：编辑器实例与
+ * 共享草稿的监听是在 `NoteView` 的 `useEffect` 里挂上的，effect 可能还没跑。这时
+ * `fireEvent.input` 打进去的字不会被写进草稿，而同一批 effect 稍后又会用服务端正文
+ * 把 DOM 值覆盖回去——于是「两个 pane 共享草稿」永远等不到（实测轮次里两个 pane
+ * 同时缺监听，最后一次等待看到的是 0 个「共享的草稿」）。
+ *
+ * 就绪标记由 `NoteView` 在订阅成功后写入、卸载时删除（见 `NoteView.tsx`），
+ * 标记存在 ⟺ 监听在场，所以这里等的是事实，不是时间。
+ */
+async function liveNoteEditors(): Promise<HTMLTextAreaElement[]> {
+  await waitFor(() => {
+    const editors = screen.getAllByTestId('note-editor')
+    expect(editors).toHaveLength(2)
+    for (const editor of editors) expect(editor).toHaveAttribute('data-editor-ready', 'true')
+  })
+  return screen.getAllByTestId('note-editor') as HTMLTextAreaElement[]
+}
+
+/** 只开了一个笔记 pane 时（四种内容同开、快照往返）等这一个编辑器就绪。 */
+async function liveNoteEditor(): Promise<HTMLTextAreaElement> {
+  const editor = (await screen.findByTestId('note-editor')) as HTMLTextAreaElement
+  await waitFor(() => expect(editor).toHaveAttribute('data-editor-ready', 'true'))
+  return editor
 }
 
 describe('七类内容注册', () => {
@@ -242,14 +281,17 @@ describe('同一笔记的两个 pane', () => {
     const { store, secondPane } = twoPaneNoteWorkspace()
     const { adapterIndex } = mountHost(store)
 
-    await waitFor(() => expect(screen.getAllByDisplayValue<HTMLTextAreaElement>('笔记正文')).toHaveLength(2))
-    const textareas = screen.getAllByDisplayValue<HTMLTextAreaElement>('笔记正文')
+    // 两个编辑器都挂上草稿监听之后才能输入（否则字会打在还没有监听的 textarea 上）。
+    const textareas = await liveNoteEditors()
+    expect(screen.getAllByDisplayValue<HTMLTextAreaElement>(NOTE_BODY)).toHaveLength(2)
 
     // 编辑器监听的是原生 input 事件（正文所有权在编辑器，不在 React 受控值）。
-    fireEvent.input(textareas[0], { target: { value: '共享的草稿' } })
+    fireEvent.input(textareas[0], { target: { value: SHARED_DRAFT } })
 
     // 另一个 pane 不重新加载也能看到同一份草稿（A06）。
-    await waitFor(() => expect(screen.getAllByDisplayValue<HTMLTextAreaElement>('共享的草稿')).toHaveLength(2))
+    await waitFor(() =>
+      expect(screen.getAllByDisplayValue<HTMLTextAreaElement>(SHARED_DRAFT)).toHaveLength(2),
+    )
 
     expect(adapterIndex.get(viewStateKey('pane_1', 'tab_1'))).not.toBe(
       adapterIndex.get(viewStateKey(secondPane, 'tab_2')),
@@ -260,8 +302,9 @@ describe('同一笔记的两个 pane', () => {
     const { store, secondPane } = twoPaneNoteWorkspace()
     const { adapterIndex, unmount } = mountHost(store)
 
-    await waitFor(() => expect(screen.getAllByDisplayValue<HTMLTextAreaElement>('笔记正文')).toHaveLength(2))
-    const textareas = screen.getAllByDisplayValue<HTMLTextAreaElement>('笔记正文')
+    // 选区/滚动是在编辑器实例里读的：实例还没挂上时 unmount 只会写回 null。
+    const textareas = await liveNoteEditors()
+    expect(screen.getAllByDisplayValue<HTMLTextAreaElement>(NOTE_BODY)).toHaveLength(2)
     textareas[0].setSelectionRange(1, 3)
     textareas[0].scrollTop = 24
 
@@ -289,7 +332,8 @@ describe('快照往返恢复', () => {
     await expectFourContentsRendered()
 
     // 笔记视图的选区/滚动属于可恢复状态：卸载时写回（标签仍然存在）。
-    const textarea = screen.getByDisplayValue<HTMLTextAreaElement>('笔记正文')
+    const textarea = await liveNoteEditor()
+    expect(textarea).toHaveValue(NOTE_BODY)
     textarea.setSelectionRange(2, 4)
     textarea.scrollTop = 40
 
@@ -316,7 +360,8 @@ describe('快照往返恢复', () => {
     mountHost(restoredStore)
     await expectFourContentsRendered()
 
-    const restoredTextarea = screen.getByDisplayValue<HTMLTextAreaElement>('笔记正文')
+    const restoredTextarea = await liveNoteEditor()
+    expect(restoredTextarea).toHaveValue(NOTE_BODY)
     await waitFor(() => expect(restoredTextarea.selectionStart).toBe(2))
     expect(restoredTextarea.selectionEnd).toBe(4)
     expect(restoredTextarea.scrollTop).toBe(40)

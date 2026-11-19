@@ -27,6 +27,8 @@ export interface SplitContainerProps {
   registry: ViewRegistry
   focusedPaneId: string
   adapterIndex: AdapterIndex
+  /** 标签条已上移到顶栏时，逐层传给叶子分区（见 `PaneViewProps.hoistTabs`）。 */
+  hoistTabs?: boolean
 }
 
 export function SplitContainer({
@@ -35,6 +37,7 @@ export function SplitContainer({
   registry,
   focusedPaneId,
   adapterIndex,
+  hoistTabs = false,
 }: SplitContainerProps) {
   if (node.kind === 'pane') {
     return (
@@ -44,6 +47,7 @@ export function SplitContainer({
         registry={registry}
         focused={node.paneId === focusedPaneId}
         adapterIndex={adapterIndex}
+        hoistTabs={hoistTabs}
       />
     )
   }
@@ -66,6 +70,7 @@ export function SplitContainer({
           registry={registry}
           focusedPaneId={focusedPaneId}
           adapterIndex={adapterIndex}
+          hoistTabs={hoistTabs}
         />
       </div>
       <SplitHandle axis={node.axis} ratio={node.ratio} splitId={node.splitId} store={store} />
@@ -76,6 +81,7 @@ export function SplitContainer({
           registry={registry}
           focusedPaneId={focusedPaneId}
           adapterIndex={adapterIndex}
+          hoistTabs={hoistTabs}
         />
       </div>
     </div>

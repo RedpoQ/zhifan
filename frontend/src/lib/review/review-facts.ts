@@ -74,6 +74,14 @@ export function sourceRef(session: ReviewSession): ReviewSource {
   return { text: scopeLabel(session), href: null }
 }
 
+/**
+ * 复习范围记录的内容修订号（只有资料段落范围可能带）。没有就返回 `null`：
+ * 界面不拿当前正文的修订去冒充「你当时读的那一版」。
+ */
+export function scopeContentRevision(session: ReviewSession): string | null {
+  return readString(scopeRecord(session), 'contentRevisionId')
+}
+
 export const MAX_HINT_LEVEL = 3
 
 export const HINT_LEVEL_LABELS: Record<number, string> = {
@@ -159,14 +167,73 @@ export function addDaysLocalDate(todayLocalDate: string, days: number): string {
 }
 
 /**
- * 会话最近一条排期：后端按「有明确日期优先、升序」返回，取第一条即可。
- * 没有排期时返回 `null`，界面说「尚未安排」。
+ * 一个会话「下次复习」该展示哪一条排期。
+ *
+ * 后端排期是 append-only 的：每次写入插一条新行（新 id、`revision` 恒为 1），
+ * 读取按 `(due_at IS NULL), due_at, created_at DESC, id` 升序返回，所以**同一会话多
+ * 行时第一条是最早到期那行**，不是最新写入那行。这里只用「哪一天该复习」这个事实
+ * 来选，不用写入先后（行的 `revision` 不参与）：
+ *
+ * 1. 只看 `state = scheduled` 的行（`reviewed` / `deferred` / `ignored` 不再算
+ *    下次复习）；一条 `scheduled` 都没有时才退回全部行。
+ * 2. 有日期且**未过期（今天或更晚）**的，取**最早**那一条——那才是下一次要复习
+ *    的日期；同一天有多条时取更后写入的。
+ * 3. 全部都已过期（都逾期），取**最近到期**那一条（逾期最少的那条）。
+ * 4. 一条都解析不出日期时，取读取顺序里的第一条（后端保证无日期的排在最后）。
+ *
+ * 不传 `todayLocalDate` 时只按读取顺序取第一条（纯列表查询用）；界面要展示
+ * 「下次复习」的日期时必须传今天，否则规则 3 无法区分。
  */
 export function latestScheduleFor(
   schedules: ReviewSchedule[],
   sessionId: string,
+  todayLocalDate?: string,
 ): ReviewSchedule | null {
-  return schedules.find((schedule) => schedule.sessionId === sessionId) ?? null
+  const rows = schedules.filter((schedule) => schedule.sessionId === sessionId)
+  if (rows.length === 0) return null
+
+  const scheduled = rows.filter((schedule) => schedule.state === 'scheduled')
+  const pool = scheduled.length > 0 ? scheduled : rows
+  if (pool.length === 1) return pool[0]
+  if (!todayLocalDate) return pool[0]
+
+  const dated = pool.flatMap((schedule) => {
+    const label = dueDateLabel(schedule.dueAt, todayLocalDate)
+    return label ? [{ schedule, date: label.date }] : []
+  })
+  if (dated.length === 0) return pool[0]
+
+  const upcoming = dated.filter(
+    (entry) => calendarDayDelta(todayLocalDate, entry.date) >= 0,
+  )
+  const candidates = upcoming.length > 0 ? upcoming : dated
+  // 未过期 → 最近的那天（升序）；都已过期 → 最近到期的那天（降序）。
+  const direction = upcoming.length > 0 ? 1 : -1
+  const sorted = [...candidates].sort(
+    (a, b) =>
+      direction * a.date.localeCompare(b.date) ||
+      (scheduleWrittenAt(b.schedule) ?? 0) - (scheduleWrittenAt(a.schedule) ?? 0),
+  )
+  return sorted[0].schedule
+}
+
+/**
+ * 一行排期的「写入时刻」毫秒数 —— 判断两行谁写得更晚的唯一依据。
+ *
+ * 后端写排期时 `created_at` 与 `updated_at` 都是
+ * `datetime.now(UTC).isoformat(timespec="seconds")`（`review_session_service.py`
+ * 的 `_now()`）：新写入的行两者相等且严格晚于此前所有行；原地 `UPDATE`
+ * （`update_schedule_state`）只推进 `updated_at`。所以先看 `updatedAt`、再看
+ * `createdAt`；行 `revision` 与写入先后无关（append-only 的 `INSERT` 恒为 1），
+ * 不参与比较。解析不出时间时返回 `null`，由调用方保守处理。
+ */
+export function scheduleWrittenAt(schedule: ReviewSchedule): number | null {
+  for (const raw of [schedule.updatedAt, schedule.createdAt]) {
+    if (!raw) continue
+    const parsed = Date.parse(raw)
+    if (Number.isFinite(parsed)) return parsed
+  }
+  return null
 }
 
 const FNV_OFFSET_BASIS = 0xcbf29ce484222325n

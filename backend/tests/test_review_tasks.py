@@ -9,9 +9,11 @@ from pathlib import Path
 import pytest
 from fastapi.testclient import TestClient
 
+from tests.legacy_review_fixtures import snapshot, seed_task
 from app.main import app
 from app.services import review_task_service
 from app.services.review_task_service import (
+    LegacyWeaknessReviewTaskReadOnlyError,
     ReopenDecision,
     ReviewTaskTransitionError,
     complete_review_task_action,
@@ -134,9 +136,21 @@ def _seed_chain(db_path: Path, *, suffix: str = "1") -> tuple[str, str]:
     return document_id, weakness_id
 
 
+def _historical_task(weakness_id, *, db_path, status="pending"):
+    # 历史任务通过种子创建，业务 get_or_create 现在只读。
+    with database.get_connection(db_path) as conn:
+        seed_task(conn, weakness_id, status=status)
+        conn.commit()
+    return get_or_create_review_task(weakness_id, db_path=db_path)
+
+
 def test_get_or_create_is_unique_and_traceable(db: Path) -> None:
     document_id, weakness_id = _seed_chain(db)
 
+    before = snapshot(db)
+    assert get_or_create_review_task(weakness_id, db_path=db) is None
+    assert snapshot(db) == before
+    _historical_task(weakness_id, db_path=db)
     first = get_or_create_review_task(weakness_id, db_path=db)
     second = get_or_create_review_task(weakness_id, db_path=db)
 
@@ -153,38 +167,20 @@ def test_get_or_create_is_unique_and_traceable(db: Path) -> None:
 
 
 def test_list_is_a_pure_read_and_reconcile_fills_missing_tasks_once(db: Path) -> None:
+    # weakness 队列退役：保留历史读，禁止自动补建或推进。
     document_id, weakness_id = _seed_chain(db)
     before = db.read_bytes()
-
-    # A directly seeded WeaknessItem (legacy fact) has no task yet: GET must not
-    # invent one, and must not touch the database at all.
+    for _ in range(2):
+        assert list_review_tasks_for_document(document_id, db_path=db) == []
+        for dry_run in (True, False):
+            result = reconcile_review_tasks_for_document(document_id, db_path=db, dry_run=dry_run)
+            assert result.dry_run is dry_run
+            assert result.scanned == 1
+            assert result.created == 0
+            assert result.candidates == (weakness_id,)
+            assert result.skipped == ()
+            assert db.read_bytes() == before
     assert list_review_tasks_for_document(document_id, db_path=db) == []
-    assert list_review_tasks_for_document(document_id, db_path=db) == []
-    assert db.read_bytes() == before
-
-    dry = reconcile_review_tasks_for_document(document_id, db_path=db, dry_run=True)
-    assert dry.dry_run is True
-    assert dry.scanned == 1
-    assert dry.created == 0
-    assert dry.candidates == (weakness_id,)
-    assert db.read_bytes() == before
-
-    repaired = reconcile_review_tasks_for_document(document_id, db_path=db)
-    assert repaired.created == 1
-    assert repaired.candidates == ()
-    assert repaired.skipped == ()
-
-    again = reconcile_review_tasks_for_document(document_id, db_path=db)
-    assert again.created == 0
-    assert again.scanned == 1
-
-    listed = list_review_tasks_for_document(document_id, db_path=db)
-    assert len(listed) == 1
-    assert listed[0].weakness_item_id == weakness_id
-    detail = get_review_task_by_id(listed[0].id, db_path=db)
-    assert detail is not None
-    assert detail.learning_unit_title.endswith("核心概念")
-    assert detail.question_stem == "命题：核心概念需要结合适用条件理解。请只输入“正确”或“错误”。"
 
 
 def test_list_endpoint_is_read_only_and_reconcile_backfills() -> None:
@@ -205,11 +201,13 @@ def test_list_endpoint_is_read_only_and_reconcile_backfills() -> None:
     assert db_path.read_bytes() == before
 
     repaired = reconcile_review_tasks_for_document(document_id, db_path=db_path)
-    assert repaired.created == 1
+    assert repaired.created == 0
 
     listed = client.get(f"/api/documents/{document_id}/review-tasks")
-    assert listed.json()["total"] == 1
-    assert listed.json()["tasks"][0]["weaknessItemId"] == weakness_id
+    assert listed.json()["total"] == 0
+    assert listed.json()["tasks"] == []
+    assert repaired.candidates == (weakness_id,)
+    assert db_path.read_bytes() == before
 
 
 def test_startup_reconcile_backfills_historical_tasks_once() -> None:
@@ -218,14 +216,14 @@ def test_startup_reconcile_backfills_historical_tasks_once() -> None:
 
     with TestClient(app) as warmed:
         listed = warmed.get(f"/api/documents/{document_id}/review-tasks").json()
-    assert listed["total"] == 1
-    assert listed["tasks"][0]["weaknessItemId"] == weakness_id
+    assert listed["total"] == 0
+    assert listed["tasks"] == []
 
     # Idempotent: a second startup must not add or rewrite anything.
     with TestClient(app):
         pass
     with closing(database.get_connection(db_path)) as conn:
-        assert conn.execute("SELECT COUNT(*) FROM review_tasks").fetchone()[0] == 1
+        assert conn.execute("SELECT COUNT(*) FROM review_tasks").fetchone()[0] == 0
 
 
 def _seed_revision_mix(db_path: Path, *, suffix: str) -> tuple[str, list[str], str]:
@@ -390,14 +388,15 @@ def test_reconcile_reports_candidates_and_skips_superseded_weaknesses(db: Path) 
 
     repaired = reconcile_review_tasks_for_document(document_id, db_path=db)
 
-    assert repaired.created == 2
-    assert repaired.candidates == ()
+    assert repaired.created == 0
+    assert set(repaired.candidates) == set(current)
     assert [skip.weakness_item_id for skip in repaired.skipped] == [stale]
     with database.get_connection(db) as conn:
         created_for = {
             row[0] for row in conn.execute("SELECT weakness_item_id FROM review_tasks")
         }
-    assert created_for == set(current)
+    assert created_for == set()
+    assert db.read_bytes() == before
 
     again = reconcile_review_tasks_for_document(document_id, db_path=db)
     assert again.created == 0
@@ -407,35 +406,35 @@ def test_reconcile_reports_candidates_and_skips_superseded_weaknesses(db: Path) 
 def test_reconcile_rolls_back_every_insert_when_a_later_one_fails(
     db: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """A failure on any insert rolls back the tasks already inserted."""
+    # weakness 队列退役：保留历史读，禁止自动补建或推进。
     document_id, current, _ = _seed_revision_mix(db, suffix="rollback")
     assert len(current) == 2
-    original = review_task_service._insert_for_weakness
-    calls = 0
-
-    def insert_then_fail(conn: sqlite3.Connection, weakness: sqlite3.Row) -> None:
-        nonlocal calls
-        calls += 1
-        if calls == 1:
-            original(conn, weakness)
-            return
-        raise sqlite3.IntegrityError("injected second insert failure")
-
-    monkeypatch.setattr(review_task_service, "_insert_for_weakness", insert_then_fail)
-
-    with pytest.raises(sqlite3.IntegrityError, match="injected second insert failure"):
-        reconcile_review_tasks_for_document(document_id, db_path=db)
-
-    assert calls == 2
-    with database.get_connection(db) as conn:
-        assert conn.execute("SELECT COUNT(*) FROM review_tasks").fetchone()[0] == 0
+    before = snapshot(db)
+    # 退役扫描不写入；显式种子的第二次真实插入失败，仍要回滚第一次。
+    with pytest.raises(sqlite3.IntegrityError, match="UNIQUE"):
+        with database.get_connection(db) as conn:
+            try:
+                conn.execute("BEGIN IMMEDIATE")
+                seed_task(conn, current[0], task_id="collision")
+                seed_task(conn, current[1], task_id="collision")
+                conn.commit()
+            except Exception:
+                conn.rollback()
+                raise
+    assert snapshot(db) == before
+    result = reconcile_review_tasks_for_document(document_id, db_path=db)
+    assert result.created == 0
+    assert set(result.candidates) == set(current)
+    assert snapshot(db) == before
 
 
 def test_reconcile_never_rewrites_an_existing_task(db: Path) -> None:
     document_id, weakness_id = _seed_chain(db, suffix="preserve")
-    task = get_or_create_review_task(weakness_id, db_path=db)
+    task = _historical_task(weakness_id, db_path=db)
     assert task is not None
-    start_review_task(task.id, db_path=db)
+    with database.get_connection(db) as conn:
+        conn.execute("UPDATE review_tasks SET status='in_progress', started_at='2026-07-21T09:00:00+00:00' WHERE id=?", (task.id,))
+        conn.commit()
     before = get_review_task_by_id(task.id, db_path=db)
     assert before is not None
 
@@ -459,13 +458,14 @@ def test_reconcile_concurrent_runs_create_one_task_per_weakness(db: Path) -> Non
         ]
         results = [future.result(timeout=10) for future in futures]
 
-    assert sum(result.created for result in results) == 1
+    assert sum(result.created for result in results) == 0
+    assert all(result.candidates == (weakness_id,) for result in results)
     assert all(not result.skipped for result in results)
     with database.get_connection(db) as conn:
         rows = conn.execute(
             "SELECT weakness_item_id, COUNT(*) FROM review_tasks GROUP BY weakness_item_id"
         ).fetchall()
-    assert [(row[0], row[1]) for row in rows] == [(weakness_id, 1)]
+    assert [(row[0], row[1]) for row in rows] == []
 
 
 def test_readonly_connection_refuses_to_create_a_missing_database(tmp_path: Path) -> None:
@@ -501,18 +501,19 @@ def test_reconcile_all_covers_every_document_with_weaknesses(db: Path) -> None:
     assert len(dry.candidates) == 2
 
     repaired = reconcile_all_review_tasks(db_path=db)
-    assert repaired.created == 2
+    assert repaired.created == 0
     assert repaired.documents == 2
 
     again = reconcile_all_review_tasks(db_path=db)
     assert again.created == 0
-    assert list_review_tasks_for_document(first_document, db_path=db)
-    assert list_review_tasks_for_document(second_document, db_path=db)
+    assert list_review_tasks_for_document(first_document, db_path=db) == []
+    assert list_review_tasks_for_document(second_document, db_path=db) == []
+    assert set(repaired.candidates) == set(dry.candidates) == set(again.candidates)
 
 
 def test_list_places_awaiting_validation_before_validated(db: Path) -> None:
     document_id, first_weakness_id = _seed_chain(db)
-    first_task = get_or_create_review_task(first_weakness_id, db_path=db)
+    first_task = _historical_task(first_weakness_id, db_path=db)
     assert first_task is not None
 
     with database.get_connection(db) as conn:
@@ -556,7 +557,7 @@ def test_list_places_awaiting_validation_before_validated(db: Path) -> None:
         )
         conn.commit()
 
-    awaiting_task = get_or_create_review_task("weakness-awaiting", db_path=db)
+    awaiting_task = _historical_task("weakness-awaiting", db_path=db)
     assert awaiting_task is not None
     with database.get_connection(db) as conn:
         conn.execute(
@@ -582,63 +583,57 @@ def test_list_places_awaiting_validation_before_validated(db: Path) -> None:
 
 
 def test_state_machine_and_idempotent_repeats(db: Path) -> None:
+    # weakness 队列退役：保留历史读，禁止自动补建或推进。
     _, weakness_id = _seed_chain(db)
-    task = get_or_create_review_task(weakness_id, db_path=db)
+    task = _historical_task(weakness_id, db_path=db)
     assert task is not None
-
-    started = start_review_task(task.id, db_path=db)
-    started_again = start_review_task(task.id, db_path=db)
-    assert started is not None
-    assert started_again is not None
-    assert started.status == "in_progress"
-    assert started.started_at is not None
-    assert started_again.started_at == started.started_at
-
-    completed = complete_review_task_action(task.id, db_path=db)
-    completed_again = complete_review_task_action(task.id, db_path=db)
-    assert completed is not None
-    assert completed_again is not None
-    assert completed.status == "awaiting_validation"
-    assert completed.action_completed_at is not None
-    assert completed_again.action_completed_at == completed.action_completed_at
-
-    persisted = get_review_task_by_id(task.id, db_path=db)
-    assert persisted is not None
-    assert persisted.status == "awaiting_validation"
+    for status in ['pending', 'in_progress', 'awaiting_validation']:
+        with database.get_connection(db) as conn:
+            conn.execute("UPDATE review_tasks SET status=? WHERE id=?", (status, task.id))
+            conn.commit()
+        before = snapshot(db)
+        for operation in (start_review_task, complete_review_task_action):
+            for _ in range(2):
+                with pytest.raises(LegacyWeaknessReviewTaskReadOnlyError):
+                    operation(task.id, db_path=db)
+                assert snapshot(db) == before
+        assert get_review_task_by_id(task.id, db_path=db).status == status
 
 
 def test_cannot_complete_before_start_or_restart_completed_task(db: Path) -> None:
+    # weakness 队列退役：保留历史读，禁止自动补建或推进。
     _, weakness_id = _seed_chain(db)
-    task = get_or_create_review_task(weakness_id, db_path=db)
+    task = _historical_task(weakness_id, db_path=db)
     assert task is not None
-
-    with pytest.raises(ReviewTaskTransitionError):
-        complete_review_task_action(task.id, db_path=db)
-
-    start_review_task(task.id, db_path=db)
-    complete_review_task_action(task.id, db_path=db)
-
-    with pytest.raises(ReviewTaskTransitionError):
-        start_review_task(task.id, db_path=db)
+    for status in ['pending', 'awaiting_validation']:
+        with database.get_connection(db) as conn:
+            conn.execute("UPDATE review_tasks SET status=? WHERE id=?", (status, task.id))
+            conn.commit()
+        before = snapshot(db)
+        for operation in (start_review_task, complete_review_task_action):
+            for _ in range(2):
+                with pytest.raises(LegacyWeaknessReviewTaskReadOnlyError):
+                    operation(task.id, db_path=db)
+                assert snapshot(db) == before
+        assert get_review_task_by_id(task.id, db_path=db).status == status
 
 
 def test_cannot_complete_a_task_after_validation(db: Path) -> None:
-    _, weakness_id = _seed_chain(db, suffix="validated-complete")
-    task = get_or_create_review_task(weakness_id, db_path=db)
+    # weakness 队列退役：保留历史读，禁止自动补建或推进。
+    _, weakness_id = _seed_chain(db)
+    task = _historical_task(weakness_id, db_path=db)
     assert task is not None
-
-    with database.get_connection(db) as conn:
-        conn.execute(
-            "UPDATE review_tasks SET status = 'validated' WHERE id = ?;",
-            (task.id,),
-        )
-        conn.commit()
-
-    with pytest.raises(ReviewTaskTransitionError) as exc_info:
-        complete_review_task_action(task.id, db_path=db)
-
-    assert exc_info.value.current_status == "validated"
-    assert exc_info.value.action == "complete"
+    for status in ['validated']:
+        with database.get_connection(db) as conn:
+            conn.execute("UPDATE review_tasks SET status=? WHERE id=?", (status, task.id))
+            conn.commit()
+        before = snapshot(db)
+        for operation in (start_review_task, complete_review_task_action):
+            for _ in range(2):
+                with pytest.raises(LegacyWeaknessReviewTaskReadOnlyError):
+                    operation(task.id, db_path=db)
+                assert snapshot(db) == before
+        assert get_review_task_by_id(task.id, db_path=db).status == status
 
 
 def test_missing_objects_return_none(db: Path) -> None:
@@ -649,53 +644,31 @@ def test_missing_objects_return_none(db: Path) -> None:
 
 
 def test_review_task_api_full_flow_without_api_key(monkeypatch: pytest.MonkeyPatch) -> None:
+    # weakness 队列退役：保留历史读，禁止自动补建或推进。
     monkeypatch.delenv("ZHIFAN_LLM_API_KEY", raising=False)
-    document_id, weakness_id = _seed_chain(
-        database.get_default_database_path(), suffix="api"
-    )
-    # Directly seeded legacy facts are repaired explicitly, not by GET.
-    assert get_or_create_review_task(weakness_id, db_path=database.get_default_database_path())
-
-    list_response = client.get(f"/api/documents/{document_id}/review-tasks")
-    assert list_response.status_code == 200
-    assert list_response.json()["total"] == 1
-    task = list_response.json()["tasks"][0]
-    assert task["status"] == "pending"
-    assert task["learningUnitId"] == "lu-api"
-    assert task["sourceAttemptId"] == "attempt-api"
-
-    detail_response = client.get(f"/api/review-tasks/{task['id']}")
-    assert detail_response.status_code == 200
-    assert detail_response.json()["id"] == task["id"]
-
-    invalid_complete = client.post(f"/api/review-tasks/{task['id']}/complete")
-    assert invalid_complete.status_code == 409
-    assert invalid_complete.json()["detail"]["code"] == "INVALID_REVIEW_TASK_TRANSITION"
-
-    started = client.post(f"/api/review-tasks/{task['id']}/start")
-    assert started.status_code == 200
-    assert started.json()["status"] == "in_progress"
-    assert client.post(f"/api/review-tasks/{task['id']}/start").status_code == 200
-
-    refreshed = client.get(f"/api/documents/{document_id}/review-tasks")
-    assert refreshed.json()["tasks"][0]["status"] == "in_progress"
-
-    completed = client.post(f"/api/review-tasks/{task['id']}/complete")
-    assert completed.status_code == 200
-    assert completed.json()["status"] == "awaiting_validation"
-    assert client.post(f"/api/review-tasks/{task['id']}/complete").status_code == 200
-
-    invalid_restart = client.post(f"/api/review-tasks/{task['id']}/start")
-    assert invalid_restart.status_code == 409
-    assert invalid_restart.json()["detail"] == {
-        "code": "INVALID_REVIEW_TASK_TRANSITION",
-        "message": "当前复习任务状态不允许执行此操作。",
-        "currentStatus": "awaiting_validation",
-    }
-
-    final_read = client.get(f"/api/review-tasks/{task['id']}")
-    assert final_read.json()["status"] == "awaiting_validation"
-    assert "master" not in str(final_read.json()).lower()
+    db_path = database.get_default_database_path()
+    document_id, weakness_id = _seed_chain(db_path, suffix="api")
+    task = _historical_task(weakness_id, db_path=db_path)
+    before = snapshot(db_path)
+    listed = client.get(f"/api/documents/{document_id}/review-tasks")
+    assert listed.status_code == 200
+    assert listed.json()["total"] == 1
+    body = listed.json()["tasks"][0]
+    assert body["id"] == task.id
+    assert body["status"] == "pending"
+    assert body["learningUnitId"] == "lu-api"
+    assert body["sourceAttemptId"] == "attempt-api"
+    for action in ("complete", "start", "start", "complete"):
+        response = client.post(f"/api/review-tasks/{task.id}/{action}")
+        assert response.status_code == 409
+        assert response.json()["detail"]["code"] == "LEGACY_WEAKNESS_READ_ONLY"
+        assert snapshot(db_path) == before
+    final = client.get(f"/api/review-tasks/{task.id}")
+    assert final.status_code == 200
+    assert final.json()["status"] == "pending"
+    assert final.json()["id"] == task.id
+    assert "master" not in str(final.json()).lower()
+    assert snapshot(db_path) == before
 
 
 def test_repeated_wrong_answer_keeps_task_on_latest_weakness_evidence() -> None:
@@ -703,7 +676,7 @@ def test_repeated_wrong_answer_keeps_task_on_latest_weakness_evidence() -> None:
         database.get_default_database_path(),
         suffix="latest-evidence",
     )
-    assert get_or_create_review_task(
+    assert _historical_task(
         weakness_id, db_path=database.get_default_database_path()
     )
     task = client.get(f"/api/documents/{document_id}/review-tasks").json()["tasks"][0]
@@ -718,8 +691,13 @@ def test_repeated_wrong_answer_keeps_task_on_latest_weakness_evidence() -> None:
 
     refreshed = client.get(f"/api/review-tasks/{task['id']}")
     assert refreshed.status_code == 200
-    assert refreshed.json()["sourceAttemptId"] == answered.json()["attemptId"]
-    assert refreshed.json()["sourceAttemptId"] != "attempt-latest-evidence"
+    assert refreshed.json()["sourceAttemptId"] == "attempt-latest-evidence"
+    assert refreshed.json()["sourceAttemptId"] != answered.json()["attemptId"]
+    with database.get_connection(database.get_default_database_path()) as conn:
+        weakness = conn.execute("SELECT attempt_id FROM weakness_items WHERE id=?", (weakness_id,)).fetchone()
+        assert weakness["attempt_id"] == answered.json()["attemptId"]
+        assert conn.execute("SELECT COUNT(*) FROM answer_attempts").fetchone()[0] == 2
+        assert conn.execute("SELECT COUNT(*) FROM review_tasks").fetchone()[0] == 1
 
 
 def test_review_task_api_not_found_errors() -> None:

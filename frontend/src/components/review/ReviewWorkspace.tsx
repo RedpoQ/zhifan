@@ -14,6 +14,8 @@
  * - 三条写入（提示、作答、反馈）与排期都用**内容推导的幂等键**，重发得到
  *   `already_applied` 而不是新的一行；同时有 single-flight 守卫，提交中再点不会
  *   发第二次请求；
+ * - 排期写入成功后只发布一次（`lib/review/schedule-events.ts`），本组件不自留
+ *   一份 `schedule`：同屏所有展示排期的地方从同一个事实渲染。
  * - 失败一律显式呈现（`role="alert"`），不把失败的写入显示成成功；
  * - 代码实践没有「运行代码」：后端不执行代码，界面上写明这一点。
  */
@@ -67,6 +69,7 @@ import {
   scheduleDedupeKey,
   sourceRef,
 } from '@/lib/review/review-facts'
+import { publishReviewSchedule } from '@/lib/review/schedule-events'
 import {
   REVIEW_FEEDBACK_SOURCE_KEYS,
   REVIEW_FEEDBACK_SOURCE_LABELS,
@@ -78,6 +81,7 @@ import {
 
 import { ReviewAnswerArea } from './ReviewAnswerArea'
 import { ReviewEvidence } from './ReviewEvidence'
+import { ReviewReference } from './ReviewReference'
 
 type WriteState =
   | { status: 'idle' }
@@ -168,7 +172,6 @@ export function ReviewWorkspace({ session, schedules }: Props) {
   const [feedbackVerdict, setFeedbackVerdict] = useState<ReviewFeedbackVerdict>('unknown')
   const [feedbackBody, setFeedbackBody] = useState('')
 
-  const [scheduled, setScheduled] = useState<ReviewSchedule | null>(null)
   const [suggestion, setSuggestion] = useState<ReviewNextSuggestion | null>(null)
   const [queueOpen, setQueueOpen] = useState(false)
 
@@ -189,11 +192,13 @@ export function ReviewWorkspace({ session, schedules }: Props) {
     ? hints.filter((hint) => hint.promptId === activePrompt.id || hint.promptId === null)
     : []
 
-  const propsSchedule = useMemo(
-    () => latestScheduleFor(schedules, session.id),
-    [schedules, session.id],
+  // 排期没有本地副本：写入成功后由 `publishReviewSchedule` 交给唯一真相源，
+  // 展示值始终来自页面合并后的 `schedules`（见 lib/review/schedule-events.ts）。
+  // 同一会话多行时选哪一条由 `latestScheduleFor` 一份规则决定。
+  const schedule = useMemo(
+    () => latestScheduleFor(schedules, session.id, clock.todayLocalDate),
+    [schedules, session.id, clock.todayLocalDate],
   )
-  const schedule = scheduled ?? propsSchedule
   const nextPrompt = activePrompt
     ? nextOpenPrompt(prompts, responses, new Set(skipped), activePrompt.id)
     : null
@@ -356,7 +361,8 @@ export function ReviewWorkspace({ session, schedules }: Props) {
         dueAt,
         dedupeKey: scheduleDedupeKey(session.id, dueAt),
       })
-      setScheduled(result.schedule)
+      // 只有后端确认写入后才发布：失败 / 409 的路径不会走到这里。
+      publishReviewSchedule(result.schedule)
       setSuggestion(result.suggestion)
       setScheduleWrite({
         status: 'saved',
@@ -398,7 +404,7 @@ export function ReviewWorkspace({ session, schedules }: Props) {
         </p>
         <p>会话：{session.title ?? session.scopeKind} · 状态 {REVIEW_SESSION_STATE_LABELS[session.state]}</p>
         <div className="flex flex-wrap gap-2 pt-1">
-          <Button asChild variant="ghost"><Link to="/weakness">打开旧复习队列</Link></Button>
+          <Button asChild variant="ghost"><Link to="/weakness">查看弱点</Link></Button>
           <Button asChild variant="ghost"><Link to="/notes">打开笔记</Link></Button>
         </div>
       </section>
@@ -434,7 +440,7 @@ export function ReviewWorkspace({ session, schedules }: Props) {
               disabled={hintWrite.status === 'saving'}
               title={`分级引导只由会话事实生成，不改写题目（最多 ${MAX_HINT_LEVEL} 层）`}
             >
-              获取 Agent 提示
+              生成提示（本机）
             </Button>
             <Button
               variant="ghost"
@@ -537,6 +543,14 @@ export function ReviewWorkspace({ session, schedules }: Props) {
         </div>
         {answerNotice}
       </section>
+
+      {/*
+       * 阶段 ②：提交后才出现参考入口，默认折叠（`ReviewReference` 自己持有展开状态）。
+       * 这是前端流程约定，后端并未阻止先去看原文，所以文案里不冒充强制顺序。
+       */}
+      {latestResponse ? (
+        <ReviewReference key={activePrompt.id} session={session} prompt={activePrompt} />
+      ) : null}
 
       {latestResponse ? (
         <section
@@ -659,7 +673,7 @@ export function ReviewWorkspace({ session, schedules }: Props) {
         {scheduleNotice}
         {suggestion ? (
           <p className="text-xs leading-5 text-[var(--secondary)]" data-testid="review-schedule-basis">
-            算法依据：
+            后端给出的依据（事实码）：
             {suggestion.reasons.length > 0
               ? suggestion.reasons.map(suggestionReasonLabel).join('；')
               : '后端没有给出原因'}
@@ -672,7 +686,7 @@ export function ReviewWorkspace({ session, schedules }: Props) {
         open={queueOpen}
         onToggle={(event) => setQueueOpen(event.currentTarget.open)}
       >
-        <summary className="cursor-pointer text-sm font-semibold text-[var(--ink)]">
+        <summary className="-my-1.5 inline-flex min-h-6 cursor-pointer items-center py-1.5 text-sm font-semibold text-[var(--ink)]">
           查看全部清单 ({prompts.length})
         </summary>
         <ol className="mt-2 space-y-1 text-sm text-[var(--secondary)]" data-testid="review-prompt-queue">

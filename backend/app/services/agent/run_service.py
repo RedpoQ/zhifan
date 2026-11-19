@@ -23,10 +23,20 @@ from __future__ import annotations
 import logging
 from dataclasses import dataclass
 from datetime import UTC, datetime
-from typing import Callable, Mapping, Protocol, Sequence
+from typing import TYPE_CHECKING, Callable, Mapping, Protocol, Sequence
 from uuid import uuid4
 
-from app.services.agent.agent_store import AgentStore, RunRecord
+from app.services.agent.agent_store import (
+    AgentStore,
+    ConversationBusy as StoreConversationBusy,
+    MessageRecord,
+    RunRecord,
+)
+from app.services.agent.policy_snapshot import (
+    ToolPolicyReason,
+    ToolPolicySnapshot,
+    create_tool_policy_snapshot,
+)
 from app.services.agent.run_events import RunEventWriter
 from app.services.agent.runtime_adapter import (
     ACTIVE_RUN_STATES,
@@ -48,6 +58,9 @@ from app.services.agent.runtime_adapter import (
 
 logger = logging.getLogger(__name__)
 
+if TYPE_CHECKING:
+    from app.services.agent.tools.catalog import ToolCatalog
+
 
 # ---------------------------------------------------------------------------
 # Errors (each carries a frozen error code from contracts §1.5)
@@ -66,14 +79,58 @@ class RunNotFound(AgentError):
     code = "RESOURCE_NOT_FOUND"
 
 
+class ConversationBusy(AgentError):
+    """This conversation already has an active run.
+
+    Two answers in flight for one conversation would interleave their message
+    ``seq`` (``user A, user B, assistant B, assistant A``), and the next prompt
+    attaches each answer to the wrong question. The refusal is a store-level
+    compare-and-set: it is the run owner's rule, not a UI guard.
+    """
+
+    code = "CONVERSATION_BUSY"
+
+
 class RunNotActive(AgentError):
     """The run finished, so no further work is allowed."""
 
     code = "RUN_CANCELLED"
 
 
-class RunBudgetExceeded(AgentError):
+class RunInterrupted(RunNotActive):
+    """The run ended because the application restarted, not because anyone cancelled it.
+
+    Reporting ``RUN_CANCELLED`` here would tell the user (and any log reader) that
+    they stopped the run themselves. The run state is ``interrupted``; the code has
+    to say the same thing. It subclasses :class:`RunNotActive` so every existing
+    ``except RunNotActive`` site keeps catching it.
+    """
+
     code = "RUN_INTERRUPTED"
+
+
+def _inactive_run_error(record: RunRecord) -> AgentError:
+    """Pick the code that matches how the run actually ended.
+
+    One owner for the mapping: ``interrupted`` is not a cancellation. Everything
+    else that can no longer accept work (completed / failed / cancelled) keeps
+    ``RUN_CANCELLED`` so existing clients do not change behaviour.
+    """
+    detail = {"state": record.state}
+    if record.state == RunState.INTERRUPTED:
+        return RunInterrupted(f"run {record.id} was interrupted", detail=detail)
+    return RunNotActive(f"run {record.id} is {record.state}", detail=detail)
+
+
+TRANSCRIPT_PERSIST_FAILED = "TRANSCRIPT_PERSIST_FAILED"
+#: A provider turn that produced no text at all. ``completed`` would claim an
+#: answer that does not exist, so the run ends ``failed`` and the user can resend.
+EMPTY_RESPONSE = "EMPTY_RESPONSE"
+
+
+class RunBudgetExceeded(AgentError):
+    # Same wire code as any other interrupted run: one literal owner.
+    code = RunInterrupted.code
 
 
 class InvalidTransition(AgentError):
@@ -96,8 +153,31 @@ class UsageRecorder(Protocol):
         events: Sequence[object],
         started_at: datetime | None,
         ended_at: datetime | None,
-        status: str,
+        run_state: str,
     ) -> object: ...
+
+
+class MessageRecorder(Protocol):
+    """Builds the assistant message for a run that just settled.
+
+    It **returns** a record instead of writing one: the message is committed by
+    ``AgentStore.settle_run`` in the same transaction as the terminal state, so a
+    ``completed`` run can never be missing its answer. The conversation owner
+    still decides what an assistant message looks like.
+    """
+
+    def build_from_run(
+        self,
+        *,
+        run_id: str,
+        conversation_id: str,
+        run_state: str,
+        finish_reason: str | None = None,
+        events: Sequence[object] = (),
+        final_response: str = "",
+        context: Mapping[str, object] | None = None,
+        clock: Callable[[], datetime] | None = None,
+    ) -> MessageRecord | None: ...
 
 
 # ---------------------------------------------------------------------------
@@ -127,12 +207,17 @@ class RunService:
         id_factory: Callable[[], str] | None = None,
         limits: RunLimits | None = None,
         usage_recorder: UsageRecorder | None = None,
+        message_recorder: MessageRecorder | None = None,
+        tool_catalog: ToolCatalog | None = None,
     ) -> None:
         self._store = store
         self._clock = clock or (lambda: datetime.now(UTC))
         self._new_id = id_factory or (lambda: f"run_{uuid4().hex}")
         self._limits = limits or RunLimits()
         self._usage = usage_recorder
+        self._messages = message_recorder
+        self._tool_catalog = tool_catalog
+        self._tool_policies: dict[str, ToolPolicySnapshot] = {}
         self._writer = RunEventWriter(store, clock=self._clock)
         # Process-local: a restart loses handles, which is exactly why the
         # reconcile step exists.
@@ -154,10 +239,7 @@ class RunService:
     def require_active(self, run_id: str) -> RunRecord:
         record = self.get_run(run_id)
         if record.state not in ACTIVE_RUN_STATES:
-            raise RunNotActive(
-                f"run {run_id} is {record.state}",
-                detail={"state": record.state},
-            )
+            raise _inactive_run_error(record)
         return record
 
     # -- lifecycle --------------------------------------------------------
@@ -170,30 +252,79 @@ class RunService:
         config: RuntimeConfigSnapshot | None,
         context: Mapping[str, object] | None = None,
         run_id: str | None = None,
+        selected_tools: Sequence[str] | None = None,
+        policy_source: str = "run_creation",
     ) -> RunRecord:
+        """Create a run and freeze its tool policy before inserting it.
+
+        ``selected_tools=None`` means all catalog tools currently available;
+        an explicitly empty sequence means the run has no allowed tools.
+        """
+
         now = self._clock()
         identifier = run_id or self._new_id()
+        run_config = dict(config.public_view()) if config is not None else {}
+        if config is not None:
+            self._snapshots[identifier] = config
+        if self._tool_catalog is not None:
+            policy = create_tool_policy_snapshot(
+                self._tool_catalog,
+                selected_tools=(
+                    tuple(selected_tools)
+                    if selected_tools is not None
+                    else self._tool_catalog.names()
+                ),
+                source=policy_source,
+            )
+            self._tool_policies[identifier] = policy
+            run_config["toolPolicy"] = {
+                "source": policy.source,
+                "decisions": [
+                    {
+                        "tool": decision.tool_name,
+                        "allowed": decision.allowed,
+                        "reason": str(decision.reason),
+                        "depends_on": decision.depends_on,
+                    }
+                    for decision in policy.decisions
+                ],
+            }
         record = RunRecord(
             id=identifier,
             conversation_id=conversation_id,
             state=RunState.QUEUED,
             runtime_kind=runtime_kind,
-            config=config.public_view() if config is not None else {},
+            config=run_config,
             user_input=user_input,
             created_at=now,
             updated_at=now,
             context=dict(context or {}),
         )
-        if config is not None:
-            self._snapshots[identifier] = config
-        return self._store.insert_run(record)
+        try:
+            return self._store.insert_run_exclusive(record)
+        except StoreConversationBusy as exc:
+            self._snapshots.pop(identifier, None)
+            self._tool_policies.pop(identifier, None)
+            raise ConversationBusy(
+                "this conversation already has an active run",
+                detail={
+                    "conversationId": conversation_id,
+                    # The client offers "stop that run": a hung runtime keeps the
+                    # run active until a cancel arrives, so a bare 409 is a dead end.
+                    "runId": getattr(exc, "run_id", None),
+                },
+            ) from exc
+
+    def tool_policy_for(self, run_id: str) -> ToolPolicySnapshot | None:
+        """Return this process's immutable policy snapshot for the run, if any."""
+
+        return self._tool_policies.get(run_id)
 
     def start_run(
         self,
         run_id: str,
         *,
         adapter: RuntimeAdapter | None,
-        tool_names: Sequence[str] = (),
         conversation: Sequence[Mapping[str, object]] = (),
     ) -> RunRecord:
         """Move ``queued`` to ``running`` and hand the run to the runtime.
@@ -228,13 +359,15 @@ class RunService:
 
         self._adapters[run_id] = adapter
         callbacks = _RunCallbacks(self, run_id, adapter)
+        policy = self._tool_policies.get(run_id)
         request = RuntimeStartRequest(
             run_id=run_id,
             config=snapshot,
             user_input=record.user_input,
             conversation=tuple(conversation),
-            tool_names=tuple(tool_names),
+            tool_names=tuple(sorted(policy.allowed_tools)) if policy is not None else (),
             context=dict(record.context),
+            conversation_id=record.conversation_id,
         )
         try:
             handle = adapter.start(request, callbacks)
@@ -311,7 +444,7 @@ class RunService:
                     run_id,
                     RunState.INTERRUPTED,
                     finish_reason=FinishReason.INTERRUPTED,
-                    error_code="RUN_INTERRUPTED",
+                    error_code=RunInterrupted.code,
                     error_message=f"the application is shutting down ({reason})",
                     payload={"reason": reason},
                 )
@@ -342,7 +475,7 @@ class RunService:
                     record.id,
                     RunState.INTERRUPTED,
                     finish_reason=FinishReason.INTERRUPTED,
-                    error_code="RUN_INTERRUPTED",
+                    error_code=RunInterrupted.code,
                     error_message="the application restarted while this run was active",
                     payload={"reason": "restart"},
                 )
@@ -355,9 +488,7 @@ class RunService:
     def assert_within_budget(self, run_id: str) -> None:
         record = self.get_run(run_id)
         if record.state in TERMINAL_RUN_STATES:
-            raise RunNotActive(
-                f"run {run_id} is {record.state}", detail={"state": record.state}
-            )
+            raise _inactive_run_error(record)
         started = record.started_at or record.created_at
         elapsed = (self._clock() - started).total_seconds()
         if elapsed > self._limits.max_duration_seconds:
@@ -404,18 +535,87 @@ class RunService:
         except Exception:  # noqa: BLE001 - a lost race must not block the commit
             logger.debug("dropping buffered text for run %s", run_id)
         now = self._clock()
-        updated = self._store.transition_run(
-            run_id,
-            allowed_from=ACTIVE_RUN_STATES,
-            to_state=state,
-            now=now,
-            fields={
-                "finished_at": now,
-                "finish_reason": str(finish_reason),
-                "error_code": error_code,
-                "error_message": error_message,
-            },
+        # The transcript is committed **with** the terminal state, never after it:
+        # a run that reached ``completed`` with no stored answer cannot be
+        # repaired later, because the terminal CAS has already been won.
+        events = self._events_for_settlement(run_id)
+        message = self._build_assistant_message(
+            run_id=run_id,
+            state=state,
+            finish_reason=str(finish_reason),
+            events=events,
+            payload=payload,
         )
+        fields = {
+            "finished_at": now,
+            "finish_reason": str(finish_reason),
+            "error_code": error_code,
+            "error_message": error_message,
+        }
+        if state == RunState.COMPLETED and self._messages is not None and message is None:
+            # A completed run must carry its answer. When the provider streamed
+            # nothing there is no message to commit, so the honest terminal state
+            # is ``failed`` with an explicit code (the user can resend); the old
+            # shape left ``completed`` with no reply and nothing to repair it.
+            state = RunState.FAILED
+            fields = {
+                "finished_at": now,
+                "finish_reason": str(FinishReason.ERROR),
+                "error_code": EMPTY_RESPONSE,
+                "error_message": (
+                    "模型这次没有返回任何内容，所以这次运行没有完成。可以直接重新发送这一问。"
+                ),
+            }
+            payload = {**dict(payload or {}), "errorCode": EMPTY_RESPONSE}
+        try:
+            updated, _stored = self._store.settle_run(
+                run_id,
+                allowed_from=ACTIVE_RUN_STATES,
+                to_state=state,
+                now=now,
+                fields=fields,
+                message=message,
+            )
+        except Exception:  # noqa: BLE001 - the run must still converge
+            # The transcript could not be committed with the state. A ``completed``
+            # run whose answer is missing is the one outcome we must never produce,
+            # so the fallback settles *a different, honest* state: for a would-be
+            # completion the run fails with TRANSCRIPT_PERSIST_FAILED (visible in
+            # the UI), for cancelled/interrupted the user-visible state is kept but
+            # no answer is claimed. Neither path is silent: both log the failure.
+            logger.exception(
+                "failed to commit run %s with its transcript; settling without it",
+                run_id,
+            )
+            if state == RunState.COMPLETED:
+                fallback_state = RunState.FAILED
+                fallback_fields = {
+                    "finished_at": now,
+                    "finish_reason": str(FinishReason.ERROR),
+                    "error_code": TRANSCRIPT_PERSIST_FAILED,
+                    "error_message": (
+                        "这次回复没有完整保存到对话记录里，因此不会被标记为已完成。"
+                        "运行记录与已收到的文字仍保留；可以重新发送这一次提问。"
+                    ),
+                }
+            else:
+                fallback_state = state
+                fallback_fields = fields
+            updated, _stored = self._store.settle_run(
+                run_id,
+                allowed_from=ACTIVE_RUN_STATES,
+                to_state=fallback_state,
+                now=now,
+                fields=fallback_fields,
+                message=None,
+            )
+            if updated is not None:
+                state = fallback_state
+                fields = fallback_fields
+                payload = {
+                    **dict(payload or {}),
+                    "errorCode": TRANSCRIPT_PERSIST_FAILED,
+                }
         if updated is None:
             # Another terminal transition won. Keep its result untouched.
             return self.get_run(run_id)
@@ -426,25 +626,89 @@ class RunService:
         except Exception:  # noqa: BLE001 - the state is already the commit point
             logger.warning("failed to append the terminal event for run %s", run_id)
         self._snapshots.pop(run_id, None)
-        self._record_usage(updated, snapshot)
+        self._tool_policies.pop(run_id, None)
+        self._record_usage(updated, snapshot, events=events)
         return updated
 
+    def _events_for_settlement(self, run_id: str) -> Sequence[object]:
+        """The run's committed events, read once for both settle-time hooks."""
+
+        if self._usage is None and self._messages is None:
+            return ()
+        try:
+            return tuple(self._store.list_events(run_id, after_seq=0, limit=10_000))
+        except Exception:  # noqa: BLE001 - a lost read must not block the commit
+            logger.exception("failed to read events for settled run %s", run_id)
+            return ()
+
+    def _build_assistant_message(
+        self,
+        *,
+        run_id: str,
+        state: RunState,
+        finish_reason: str,
+        events: Sequence[object],
+        payload: Mapping[str, object] | None,
+    ) -> MessageRecord | None:
+        """Build the assistant message the store will commit with the state.
+
+        Called before the transition, so it cannot know whether this attempt wins;
+        a losing attempt simply discards the record (nothing was written). A
+        build failure is logged and the run still settles - without a transcript,
+        which is the truthful outcome when the text cannot be assembled.
+        """
+
+        if self._messages is None:
+            return None
+        record = self.get_run(run_id)
+        final_response = ""
+        if isinstance(payload, Mapping):
+            value = payload.get("finalResponse")
+            if isinstance(value, str):
+                final_response = value
+        try:
+            return self._messages.build_from_run(
+                run_id=run_id,
+                conversation_id=record.conversation_id,
+                run_state=str(state),
+                finish_reason=finish_reason,
+                events=events,
+                final_response=final_response,
+                # The frozen learning context, so the message can say which goal
+                # and material it was generated against.
+                context=record.context,
+                clock=self._clock,
+            )
+        except Exception:  # noqa: BLE001 - the state must still settle
+            logger.exception("failed to build the transcript for run %s", run_id)
+            return None
+
     def _record_usage(
-        self, record: RunRecord, snapshot: RuntimeConfigSnapshot | None
+        self,
+        record: RunRecord,
+        snapshot: RuntimeConfigSnapshot | None,
+        *,
+        events: Sequence[object] | None = None,
     ) -> None:
-        """Account for the run once it settled. Never raises into the caller."""
+        """Account for the run once it settled. Never raises into the caller.
+
+        ``run_state`` is passed as the run state, not as a call status: the
+        translation into ``provider_calls.status`` is owned by the usage
+        service, which owns that column.
+        """
 
         if self._usage is None:
             return
         try:
-            events = self._store.list_events(record.id, after_seq=0, limit=10_000)
+            if events is None:
+                events = self._store.list_events(record.id, after_seq=0, limit=10_000)
             self._usage.record_from_run(
                 run_id=record.id,
                 config=snapshot,
                 events=events,
                 started_at=record.started_at or record.created_at,
                 ended_at=record.finished_at or self._clock(),
-                status=str(record.state),
+                run_state=str(record.state),
             )
         except Exception:  # noqa: BLE001 - accounting must not break the state machine
             logger.exception("usage accounting failed for run %s", record.id)
@@ -518,10 +782,12 @@ def legal_targets(state: RunState) -> frozenset[RunState]:
 __all__ = [
     "AgentError",
     "InvalidTransition",
+    "MessageRecorder",
     "RunBudgetExceeded",
     "RunLimits",
     "RunNotActive",
     "RunNotFound",
     "RunService",
+    "UsageRecorder",
     "legal_targets",
 ]

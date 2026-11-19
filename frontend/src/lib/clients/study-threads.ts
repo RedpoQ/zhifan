@@ -1,0 +1,614 @@
+/**
+ * Study Threads HTTP/IPC client (`/api/study-threads`).
+ *
+ * All calls go through `getTransport()` (architecture gate G9).
+ * Wire shapes match `backend/app/api/study_threads.py`,
+ * `backend/app/services/study_thread_service.py`, and the IPC fixture
+ * `docs/architecture/study-thread-bundle.example.json`.
+ */
+import type { NoteRecord } from '@/lib/clients/notes'
+import type { ReviewFeedback, ReviewResponse } from '@/lib/clients/review'
+import { getTransport, type TransportRequest, type TransportResponse } from '@/lib/transport'
+
+export type StudyThreadSourceRef = {
+  documentId: string
+  learningUnitId: string
+  chunkId?: string | null
+  contentRevisionId?: string | null
+}
+
+export type StudyThreadScheduleProjection = {
+  scheduleId: string
+  dueAt: string | null
+  state: string
+}
+
+export type StudyThread = {
+  id: string
+  title: string | null
+  problemStatement: string
+  checkpointSummary: string | null
+  nextAction: string | null
+  revision: number
+  sourceRef: StudyThreadSourceRef | null
+  noteId: string | null
+  conversationId: string | null
+  reviewSessionId: string | null
+  createdAt: string
+  updatedAt: string
+}
+
+export type StudyThreadSummary = StudyThread & {
+  schedule: StudyThreadScheduleProjection | null
+}
+
+export type StudyThreadListResponse = {
+  threads: StudyThreadSummary[]
+  nextCursor: string | null
+}
+
+export type ArtifactNoteState =
+  | { status: 'ready'; note: NoteRecord }
+  | { status: 'missing'; note: null }
+  | { status: 'deleted'; note: NoteRecord }
+
+export type SourceStateStatus = 'none' | 'ready' | 'missing' | 'unlocatable'
+
+export type SourceState = {
+  status: SourceStateStatus
+  source: StudyThreadSourceRef | null
+  detail: string | null
+}
+
+export type CheckpointEntryKind =
+  | 'learning_record'
+  | 'open_question'
+  | 'correction'
+  | 'next_action'
+  | 'challenge_result'
+
+export type StudyThreadCheckpoint = {
+  id: string
+  threadId: string
+  sequence: number
+  entryKind: CheckpointEntryKind | string
+  learnerQuote: string | null
+  source: StudyThreadSourceRef | null
+  evidenceQuote: string | null
+  checkpointSummary: string | null
+  nextAction: string | null
+  noteId: string | null
+  noteRevision: number | null
+  reviewSessionId: string | null
+  promptId: string | null
+  responseId: string | null
+  createdAt: string
+}
+
+export type ChallengeMode = 'manual' | 'model' | 'new_condition'
+
+/** The frozen pre-answer option set of a bound practice question (no answer). */
+export type ChallengePracticeChoice = {
+  interactionMode: string
+  options: Array<{ key: string; text: string }>
+}
+
+export type StudyThreadChallenge = {
+  id: string
+  threadId: string
+  reviewSessionId: string
+  promptId: string
+  promptBody: string | null
+  interaction: string | null
+  origin: string | null
+  mode: ChallengeMode | string
+  state: 'active' | 'submitted' | string
+  targetSource: StudyThreadSourceRef | null
+  /** The stored question this challenge was bound to, or null for free text. */
+  practiceQuestionId?: string | null
+  /** Options frozen when the challenge started; null when not a choice question. */
+  practiceChoice?: ChallengePracticeChoice | null
+  createdAt: string
+  updatedAt: string
+}
+
+/**
+ * One saved answer as the backend stores it (submit receipt, GET
+ * `.../challenges/{promptId}`, and `bundle.latestSubmission` share this shape).
+ *
+ * It is a `ChallengeSubmission` plus the题面 and the answer's own identity, so a
+ * reload, an OpenUI card and the exported HTML can all read *one* snapshot
+ * instead of re-deriving the answer from checkpoints.
+ */
+export type StudyThreadSavedSubmission = ChallengeSubmission & {
+  challengeId: string
+  promptBody: string | null
+  interaction: string | null
+  challengeState: string
+  answerText: string
+  responseId: string
+  submittedAt: string
+  /** Commentary attached to *this* saved answer only. */
+  feedbacks: ReviewFeedback[]
+}
+
+export type StudyThreadBundle = {
+  thread: StudyThread
+  artifactNoteState: ArtifactNoteState
+  sourceState: SourceState
+  checkpoints: StudyThreadCheckpoint[]
+  activeChallenge: StudyThreadChallenge | null
+  /** Newest saved answer; `null` until a challenge is submitted. */
+  latestSubmission: StudyThreadSavedSubmission | null
+  schedule: StudyThreadScheduleProjection | null
+}
+
+export type WriteReceiptStatus = 'applied' | 'already_applied'
+
+export type FormalJudgement = {
+  result: 'unknown' | string
+  source: 'not_judged' | string
+  /** `no_frozen_rubric` for a free-text answer; a judged answer may have no reason. */
+  reason: string | null
+  capabilityStatus: string
+  /** The single Attempt the answer owner wrote with this verdict. */
+  attemptId?: string | null
+  weaknessItemId?: string | null
+  weaknessEvidence?: string | null
+  missingPoints?: string[]
+  errorReason?: string
+}
+
+export type ChallengeSubmissionHint = {
+  id: string
+  body: string
+  level: number | null
+  revealedAt: string
+}
+
+export type ChallengeSubmission = {
+  threadId: string
+  reviewSessionId: string
+  promptId: string
+  response: ReviewResponse
+  hintUsed: boolean
+  hints: ChallengeSubmissionHint[]
+  formalJudgement: FormalJudgement
+  /**
+   * 这道题冻结的选项集（只有选项，没有正确答案）。自由文本题为 null。
+   * 与 `selectedOptionKeys` 一起，让页面事实、OpenUI 卡片与 HTML 导出读同一份快照。
+   */
+  practiceChoice?: ChallengePracticeChoice | null
+  /** 本次作答记录的选项 key（不是下标）；自由文本题为 null。 */
+  selectedOptionKeys?: string[] | null
+}
+
+export type CreateStudyThreadInput = {
+  idempotencyKey: string
+  problemStatement: string
+  title?: string | null
+  sourceRef?: StudyThreadSourceRef | null
+  noteId?: string | null
+}
+
+export type CreateStudyThreadResult = {
+  status: WriteReceiptStatus
+  bundle: StudyThreadBundle
+}
+
+export type UpdateStudyThreadInput = {
+  idempotencyKey: string
+  expectedThreadRevision: number
+  title?: string | null
+  problemStatement?: string | null
+  sourceRef?: StudyThreadSourceRef | null
+  noteId?: string | null
+  checkpointSummary?: string | null
+  nextAction?: string | null
+}
+
+export type UpdateStudyThreadResult = {
+  status: WriteReceiptStatus
+  thread: StudyThread
+}
+
+export type AppendCheckpointNoteInput = {
+  confirmed: true
+  expectedRevision: number
+  appendMarkdown: string
+}
+
+export type AppendCheckpointInput = {
+  idempotencyKey: string
+  expectedThreadRevision: number
+  entryKind: CheckpointEntryKind
+  learnerQuote?: string | null
+  sourceRef?: StudyThreadSourceRef | null
+  evidenceQuote?: string | null
+  checkpointSummary?: string | null
+  nextAction?: string | null
+  note?: AppendCheckpointNoteInput | null
+}
+
+export type AppendCheckpointResult = {
+  status: WriteReceiptStatus
+  checkpoint: StudyThreadCheckpoint
+  thread: StudyThread
+  note: NoteRecord | null
+}
+
+export type StartChallengeInput = {
+  idempotencyKey: string
+  expectedThreadRevision: number
+  mode?: ChallengeMode
+  promptBody?: string | null
+  targetSource?: StudyThreadSourceRef | null
+  focusHint?: string | null
+  /** An existing question this thread may bind; the server derives the standard. */
+  practiceQuestionId?: string | null
+}
+
+export type StartChallengeResult = {
+  status: WriteReceiptStatus
+  challenge: StudyThreadChallenge
+  thread: StudyThread
+}
+
+export type SubmitChallengeInput = {
+  idempotencyKey: string
+  answerText?: string | null
+  noteRevision?: number | null
+  /** Declared option keys of a bound choice question; never an index. */
+  selectedOptionKeys?: string[] | null
+}
+
+/** One stored standard a thread may bind, as the server exposes it. */
+export type ThreadPracticeQuestion = {
+  questionId: string
+  stem: string
+  questionType: string
+  interactionMode: string
+  options: Array<{ key: string; text: string }>
+  judgeable: boolean
+  reason: string | null
+}
+
+export type ThreadPracticeQuestionsResponse = {
+  threadId: string
+  learningUnitId: string | null
+  sourceStatus: string
+  reason: string | null
+  detail?: string | null
+  questions: ThreadPracticeQuestion[]
+}
+
+export type SubmitChallengeResult = {
+  status: WriteReceiptStatus
+  submission: ChallengeSubmission
+  checkpoint: StudyThreadCheckpoint
+  thread: StudyThread
+}
+
+export type RequestFeedbackResult = {
+  status: WriteReceiptStatus
+  feedback: ReviewFeedback
+}
+
+export class StudyThreadApiError extends Error {
+  readonly code: string | null
+  readonly status: number
+  readonly details: Record<string, unknown> | undefined
+
+  constructor(
+    message: string,
+    code: string | null,
+    status: number,
+    details?: Record<string, unknown>,
+  ) {
+    super(message)
+    this.name = 'StudyThreadApiError'
+    this.code = code
+    this.status = status
+    this.details = details
+  }
+}
+
+export function isStudyThreadCode(
+  error: unknown,
+  code: string,
+): error is StudyThreadApiError {
+  return error instanceof StudyThreadApiError && error.code === code
+}
+
+export function nextIdempotencyKey(prefix = 'study-thread'): string {
+  if (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') {
+    return `${prefix}-${crypto.randomUUID()}`
+  }
+  return `${prefix}-${Date.now()}-${Math.random().toString(16).slice(2, 10)}`
+}
+
+function parseError(response: TransportResponse): StudyThreadApiError {
+  let code: string | null = null
+  let message = '学习线程请求失败，请稍后重试'
+  let details: Record<string, unknown> | undefined
+
+  try {
+    const parsed = JSON.parse(response.text) as { detail?: unknown; message?: unknown } | null
+    const detail = parsed?.detail
+    if (detail && typeof detail === 'object') {
+      const record = detail as Record<string, unknown>
+      if (typeof record.code === 'string') code = record.code
+      if (typeof record.message === 'string' && record.message) message = record.message
+      if (record.details && typeof record.details === 'object') {
+        details = record.details as Record<string, unknown>
+      }
+    } else if (typeof detail === 'string' && detail) {
+      message = detail
+    } else if (typeof parsed?.message === 'string' && parsed.message) {
+      message = parsed.message
+    }
+  } catch {
+    // Keep generic fallback message on non-JSON responses.
+  }
+
+  return new StudyThreadApiError(message, code, response.status, details)
+}
+
+async function request<T>(req: TransportRequest): Promise<T> {
+  const response = await getTransport().send(req)
+  if (response.status < 200 || response.status >= 300) {
+    throw parseError(response)
+  }
+  if (!response.text) {
+    return undefined as T
+  }
+  return JSON.parse(response.text) as T
+}
+
+export function listStudyThreads(
+  options: { limit?: number; cursor?: string | null; signal?: AbortSignal } = {},
+): Promise<StudyThreadListResponse> {
+  const query: Record<string, string> = {}
+  if (options.limit !== undefined) query.limit = String(options.limit)
+  if (options.cursor) query.cursor = options.cursor
+  return request<StudyThreadListResponse>({
+    method: 'GET',
+    path: '/api/study-threads',
+    ...(Object.keys(query).length ? { query } : {}),
+    signal: options.signal,
+  })
+}
+
+export function createStudyThread(
+  input: CreateStudyThreadInput,
+  signal?: AbortSignal,
+): Promise<CreateStudyThreadResult> {
+  return request<CreateStudyThreadResult>({
+    method: 'POST',
+    path: '/api/study-threads',
+    json: input,
+    signal,
+  })
+}
+
+export function getStudyThreadBundle(
+  threadId: string,
+  options: { checkpointLimit?: number; signal?: AbortSignal } = {},
+): Promise<StudyThreadBundle> {
+  const query: Record<string, string> = {}
+  if (options.checkpointLimit !== undefined) {
+    query.checkpoint_limit = String(options.checkpointLimit)
+  }
+  return request<StudyThreadBundle>({
+    method: 'GET',
+    path: `/api/study-threads/${encodeURIComponent(threadId)}`,
+    ...(Object.keys(query).length ? { query } : {}),
+    signal: options.signal,
+  })
+}
+
+export function updateStudyThread(
+  threadId: string,
+  input: UpdateStudyThreadInput,
+  signal?: AbortSignal,
+): Promise<UpdateStudyThreadResult> {
+  return request<UpdateStudyThreadResult>({
+    method: 'PATCH',
+    path: `/api/study-threads/${encodeURIComponent(threadId)}`,
+    json: input,
+    signal,
+  })
+}
+
+export function appendThreadCheckpoint(
+  threadId: string,
+  input: AppendCheckpointInput,
+  signal?: AbortSignal,
+): Promise<AppendCheckpointResult> {
+  return request<AppendCheckpointResult>({
+    method: 'POST',
+    path: `/api/study-threads/${encodeURIComponent(threadId)}/checkpoints`,
+    json: input,
+    signal,
+  })
+}
+
+export function startThreadChallenge(
+  threadId: string,
+  input: StartChallengeInput,
+  signal?: AbortSignal,
+): Promise<StartChallengeResult> {
+  return request<StartChallengeResult>({
+    method: 'POST',
+    path: `/api/study-threads/${encodeURIComponent(threadId)}/challenges`,
+    json: input,
+    signal,
+  })
+}
+
+export function listThreadPracticeQuestions(
+  threadId: string,
+  signal?: AbortSignal,
+): Promise<ThreadPracticeQuestionsResponse> {
+  return request<ThreadPracticeQuestionsResponse>({
+    method: 'GET',
+    path: `/api/study-threads/${encodeURIComponent(threadId)}/practice-questions`,
+    signal,
+  })
+}
+
+export function submitThreadChallenge(
+  threadId: string,
+  promptId: string,
+  input: SubmitChallengeInput,
+  signal?: AbortSignal,
+): Promise<SubmitChallengeResult> {
+  return request<SubmitChallengeResult>({
+    method: 'POST',
+    path: `/api/study-threads/${encodeURIComponent(threadId)}/challenges/${encodeURIComponent(promptId)}/submit`,
+    json: input,
+    signal,
+  })
+}
+
+export function getThreadChallengeSubmission(
+  threadId: string,
+  promptId: string,
+  signal?: AbortSignal,
+): Promise<StudyThreadSavedSubmission> {
+  return request<StudyThreadSavedSubmission>({
+    method: 'GET',
+    path: `/api/study-threads/${encodeURIComponent(threadId)}/challenges/${encodeURIComponent(promptId)}`,
+    signal,
+  })
+}
+
+export type PracticePackItemKind = 'true_false' | 'single_choice'
+
+export interface PracticePackOption {
+  key: string
+  label: string
+  isCorrect?: boolean
+  explanation?: string
+}
+
+export interface PracticePackItem {
+  itemId: string
+  questionId: string
+  cardId?: string
+  kind: PracticePackItemKind
+  prompt: string
+  options: PracticePackOption[]
+  noteTakeaway?: string | null
+}
+
+export interface PracticePack {
+  packId?: string
+  hint?: string | null
+  items: PracticePackItem[]
+}
+
+export interface PracticePackResponse {
+  threadId: string
+  unitId: string | null
+  status: 'ready' | 'missing' | string
+  pack: PracticePack | null
+  reason?: string
+}
+
+export interface SubmitPracticePackItemInput {
+  idempotencyKey: string
+  selectedKey?: string | null
+  hintUsed?: boolean
+}
+
+export interface SubmitPracticePackItemResult {
+  status: 'applied' | 'already_applied' | string
+  itemId: string
+  questionId: string
+  unitId: string
+  cardId: string
+  result: 'correct' | 'wrong' | string
+  selectedKey: string
+  selectedLabel: string
+  correctKey: string
+  correctLabel: string
+  correctExplanation: string
+  hintUsed: boolean
+  weaknessItemId?: string | null
+  weaknessEvidence?: unknown
+  observationId?: string | null
+  noteTakeaway?: string | null
+  wrongOrHint: boolean
+  review?: {
+    cardId: string
+    dueAt?: string | null
+    state?: string | null
+    scheduled: boolean
+  } | null
+}
+
+export function getPracticePack(
+  threadId: string,
+  signal?: AbortSignal,
+): Promise<PracticePackResponse> {
+  return request<PracticePackResponse>({
+    method: 'GET',
+    path: `/api/study-threads/${encodeURIComponent(threadId)}/practice-pack`,
+    signal,
+  })
+}
+
+export function generatePracticePack(
+  threadId: string,
+  input: { focusHint?: string } = {},
+  signal?: AbortSignal,
+): Promise<PracticePackResponse> {
+  return request<PracticePackResponse>({
+    method: 'POST',
+    path: `/api/study-threads/${encodeURIComponent(threadId)}/practice-pack`,
+    json: input,
+    signal,
+  })
+}
+
+export function submitPracticePackItem(
+  threadId: string,
+  itemId: string,
+  input: SubmitPracticePackItemInput,
+  signal?: AbortSignal,
+): Promise<SubmitPracticePackItemResult> {
+  return request<SubmitPracticePackItemResult>({
+    method: 'POST',
+    path: `/api/study-threads/${encodeURIComponent(threadId)}/practice-pack/items/${encodeURIComponent(itemId)}/submit`,
+    json: input,
+    signal,
+  })
+}
+
+export function requestThreadChallengeFeedback(
+  threadId: string,
+  promptId: string,
+  signal?: AbortSignal,
+): Promise<RequestFeedbackResult> {
+  return request<RequestFeedbackResult>({
+    method: 'POST',
+    path: `/api/study-threads/${encodeURIComponent(threadId)}/challenges/${encodeURIComponent(promptId)}/feedback`,
+    signal,
+  })
+}
+
+const threadChangeListeners = new Set<() => void>()
+
+export function subscribeStudyThreadsChanged(listener: () => void): () => void {
+  threadChangeListeners.add(listener)
+  return () => {
+    threadChangeListeners.delete(listener)
+  }
+}
+
+export function notifyStudyThreadsChanged(): void {
+  for (const listener of threadChangeListeners) {
+    listener()
+  }
+}

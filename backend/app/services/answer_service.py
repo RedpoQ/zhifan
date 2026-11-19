@@ -9,7 +9,7 @@ import uuid
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from pathlib import Path
-from typing import Any
+from typing import Any, NamedTuple
 
 from app.storage.history import require_answerable_question, is_self_checked_task, ensure_instrument_snapshot, observation_context, learner_observation
 
@@ -29,7 +29,34 @@ from app.models.question_delivery import (
     is_self_contained_text_judgment,
     require_learner_text_contract,
 )
+from app.models.choice_criterion import (
+    CRITERION_IDENTITY,
+    CRITERION_VERSION,
+    ChoiceCriterion,
+    ChoiceInstrument,
+    choice_criterion,
+    choice_instrument,
+    judge_choice_selection,
+)
 from app.services.retrieval_contract import DELIVERY_FACTS
+
+#: How a *hint dependency* weakness reads in the weakness list.
+#:
+#: A hint was used before the answer, so the point could not be recalled
+#: independently. That is a fact about the submission, and these strings say
+#: exactly that - never "answered wrong". The Attempt keeps whatever the
+#: criterion actually produced (correct / partial / wrong / unknown), and the
+#: review status of the weakness is ``pending`` so it is queued as something to
+#: look at again.
+HINT_DEPENDENCY_MISSING_POINT = "作答前依赖提示，未独立回忆该要点。"
+HINT_DEPENDENCY_ERROR_REASON = "本次作答前查看了提示（hint_used）。"
+
+#: The closed set of weakness evidence classes (``weakness_items.evidence_type``,
+#: migration 0019). The column states the class once at write time; ``NULL`` (a
+#: row written before the column existed) is classified by the historical
+#: sentence rule in :func:`_evidence_of` instead of being guessed at write time.
+EVIDENCE_FAILED_CRITERION = "failed_criterion"
+EVIDENCE_HINT_DEPENDENCY = "hint_dependency"
 
 
 @dataclass(slots=True)
@@ -52,10 +79,70 @@ class AnswerResult:
     # True when an idempotency key matched a committed submission and nothing was
     # written. Callers use it to skip the side effects of a fresh submission.
     replayed: bool = False
+    # Which weakness evidence class this submission produced, if any:
+    # ``failed_criterion`` (the criterion said wrong/partial) or
+    # ``hint_dependency`` (a hint was used, and that is what was recorded).
+    # ``None`` means no weakness row belongs to this submission.
+    weakness_evidence: str | None = None
+
+
+class HintDependencyWrite(NamedTuple):
+    """What the hint-dependency writer actually did with the question's row."""
+
+    weakness_item_id: str
+    #: ``hint_dependency`` when this call wrote/refreshed the hint row, or
+    #: ``preserved_failed_criterion`` when an existing failure weakness was left
+    #: untouched (its evidence stays the stronger, original statement).
+    evidence: str
+
+
+@dataclass(frozen=True, slots=True)
+class ChoiceSelection:
+    """Option keys a learner picked, as resolved from one stored practice card.
+
+    The caller (``artifact_service``, which owns the stored card) has already
+    checked that the submission refers to the current artifact revision and that
+    the keys name options of the card's stored binding. This entry does **not**
+    take that on faith either: it re-derives the criterion from the Question row
+    and refuses when the binding no longer describes the question.
+
+    There is deliberately no ``selected_indices`` field. An index means "the n-th
+    option this client rendered", which the server cannot check; only the
+    question's own option keys can be compared with the criterion.
+    """
+
+    selected_keys: tuple[str, ...]
+    binding: ChoiceInstrument
+    artifact_id: str
+    revision: int
+    component_id: str
+
+
+class ResolvedChoice(NamedTuple):
+    """A judged key selection plus the answer text it stands for."""
+
+    judgment: JudgmentResult
+    stored_answer: str
+    criterion: ChoiceCriterion
 
 
 class InvalidObservationSubmission(ValueError):
     pass
+
+
+class ChoiceEvidenceRefused(ValueError):
+    """A key selection cannot be judged against this question; nothing is written.
+
+    ``code`` is a stable reason the caller reports instead of inventing a verdict
+    (for example ``practice_binding_does_not_match_question``). Refusing is not a
+    failure of the request: the observation of the submission is already
+    committed, and a hint used with a refused selection is recorded as its own
+    evidence class by :func:`record_hint_only_evidence`.
+    """
+
+    def __init__(self, code: str) -> None:
+        self.code = code
+        super().__init__(code)
 
 
 class AnswerIdempotencyConflict(ValueError):
@@ -66,6 +153,7 @@ def submission_fingerprint(
     answer: str,
     answer_payload: dict[str, Any],
     action: str = "answer",
+    hint_used: bool = False,
 ) -> str:
     """Canonical fingerprint of one answer submission.
 
@@ -84,6 +172,10 @@ def submission_fingerprint(
             "answer": answer.strip(),
             "answerPayload": answer_payload,
             **({"action": action} if action != "answer" else {}),
+            # Omitted when False so every fingerprint committed before hint
+            # evidence existed stays byte-identical on replay; a submission that
+            # used a hint is a different submission, not a retry.
+            **({"hintUsed": True} if hint_used else {}),
         },
         ensure_ascii=False,
         sort_keys=True,
@@ -228,6 +320,63 @@ def _judge_persisted_text_answer(
     )
 
 
+def _resolve_choice_selection(
+    question_row: Any, selection: ChoiceSelection
+) -> ResolvedChoice:
+    """Judge a verified key selection against the question's closed option set.
+
+    Three different failures stay different:
+
+    * a question without a closed option set (a text question, a recall task) is
+      refused with ``question_has_no_closed_option_set``;
+    * a stored card binding that no longer describes the question (the persisted
+      options changed, or the metadata was hand-written) is refused with
+      ``practice_binding_does_not_match_question`` - a stale instrument cannot
+      produce a verdict about the current one;
+    * a selection that is empty, repeated, or names a key the question does not
+      declare is a malformed submission, not a learner's wrong answer.
+    """
+
+    if is_self_checked_task(question_row):
+        raise ChoiceEvidenceRefused("question_has_no_closed_option_set")
+    criterion = choice_criterion(question_row)
+    if criterion is None:
+        raise ChoiceEvidenceRefused("question_has_no_closed_option_set")
+    if choice_instrument(question_row) != selection.binding:
+        raise ChoiceEvidenceRefused("practice_binding_does_not_match_question")
+
+    keys = tuple(str(key).strip() for key in selection.selected_keys)
+    if not keys or any(not key for key in keys):
+        raise InvalidObservationSubmission("选项 key 不能为空。")
+    if len(set(keys)) != len(keys):
+        raise InvalidObservationSubmission("选项 key 不能重复。")
+    if not set(keys) <= criterion.instrument.keys:
+        raise InvalidObservationSubmission("选项 key 不属于这道题声明的选项。")
+    if criterion.instrument.allows_multiple:
+        if not keys:
+            raise InvalidObservationSubmission("多选至少需要一个选项。")
+    elif len(keys) != 1:
+        raise InvalidObservationSubmission("单选、判断与依据题只能选择一个选项。")
+
+    verdict = judge_choice_selection(criterion, keys)
+    selected = frozenset(keys)
+    # The stored answer text is derived in the question's own option order, not
+    # in the order the client listed its picks.
+    stored_answer = "\n".join(
+        option.text for option in criterion.instrument.options if option.key in selected
+    )
+    return ResolvedChoice(
+        judgment=JudgmentResult(
+            result=verdict.result,
+            missing_points=list(verdict.missing_points),
+            error_reason=verdict.error_reason,
+            evaluation=dict(verdict.evaluation),
+        ),
+        stored_answer=stored_answer,
+        criterion=criterion,
+    )
+
+
 def _replay_answer_attempt(
     conn: Any,
     *,
@@ -236,6 +385,7 @@ def _replay_answer_attempt(
     idempotency_key: str,
     fingerprint: str,
     sync_weakness: bool,
+    hint_used: bool = False,
 ) -> AnswerResult | None:
     """The original result for an already-committed key, or ``None`` if unused.
 
@@ -256,17 +406,26 @@ def _replay_answer_attempt(
     context = _json_loads(existing["observation_context_json"], {})
     result = str(existing["result"])
     weakness_item_id = None
+    weakness_evidence = None
+    learning_unit_row = get_learning_unit(conn, question_row["learning_unit_id"])
+    existing_weakness = find_weakness_item_for_question(
+        conn,
+        document_id=learning_unit_row["document_id"] if learning_unit_row else "",
+        learning_unit_id=question_row["learning_unit_id"],
+        question_id=question_id,
+    )
     if sync_weakness and context.get("observationKind") == "performance" and result in {"wrong", "partial"}:
         # The first submission either found or created the question's single
         # weakness item; re-reading it reproduces that field without writing.
-        learning_unit_row = get_learning_unit(conn, question_row["learning_unit_id"])
-        existing_weakness = find_weakness_item_for_question(
-            conn,
-            document_id=learning_unit_row["document_id"] if learning_unit_row else "",
-            learning_unit_id=question_row["learning_unit_id"],
-            question_id=question_id,
-        )
-        weakness_item_id = existing_weakness["id"] if existing_weakness is not None else None
+        if existing_weakness is not None:
+            weakness_item_id = str(existing_weakness["id"])
+            weakness_evidence = _evidence_of(existing_weakness)
+
+    if sync_weakness and hint_used and weakness_item_id is None and existing_weakness is not None:
+        # The first submission recorded hint evidence in the same transaction as
+        # this Attempt; reading it back keeps a retry a pure read.
+        weakness_item_id = str(existing_weakness["id"])
+        weakness_evidence = _evidence_of(existing_weakness)
 
     missing_points = _json_loads(existing["missing_points_json"], [])
     evaluation = _json_loads(existing["evaluation_json"], {})
@@ -279,7 +438,27 @@ def _replay_answer_attempt(
         evaluation=evaluation if isinstance(evaluation, dict) else {},
         observation=learner_observation(context),
         replayed=True,
+        weakness_evidence=weakness_evidence,
     )
+
+
+def _delivered_instrument(*, contract: Any, resolved_choice: ResolvedChoice | None) -> dict[str, Any]:
+    """What this submission's instrument showed, stated without correctness.
+
+    A typed text answer is delivered as text with no options. A verified card
+    selection was delivered as that card's option set, so the option texts are
+    named here; they carry no correctness marking, exactly like the card itself.
+    """
+    if resolved_choice is None:
+        return {"stem": contract.stem, "mode": contract.interaction_mode, "visibleOptions": []}
+    instrument = resolved_choice.criterion.instrument
+    return {
+        "stem": contract.stem,
+        "mode": instrument.interaction_mode,
+        "visibleOptions": [
+            {"key": option.key, "text": option.text} for option in instrument.options
+        ],
+    }
 
 
 def submit_answer_in_connection(
@@ -294,6 +473,8 @@ def submit_answer_in_connection(
     action: str = "answer",
     provenance: str = "answer_api",
     idempotency_key: str | None = None,
+    hint_used: bool = False,
+    choice_selection: ChoiceSelection | None = None,
 ) -> AnswerResult | None:
     """Create an AnswerAttempt using an existing caller-owned transaction.
 
@@ -310,12 +491,27 @@ def submit_answer_in_connection(
     committed Attempt back instead of creating a second one. Callers that own
     their own retry index (recall, review validation) pass no key and keep their
     existing behaviour.
+
+    ``hint_used`` states that the learner looked at a hint before answering.
+    When this submission did not already produce a failure weakness, that fact
+    becomes its own WeaknessItem (see
+    :func:`record_hint_dependency_weakness_in_connection`). The Attempt's
+    performance result is untouched: reading a hint is not an answer failure.
+
+    ``choice_selection`` is the closed-option path: the caller resolved the keys a
+    learner picked from one stored practice card, and this entry judges them
+    against the question's own option set (see :func:`_resolve_choice_selection`).
+    It is a separate argument on purpose - client text and bare option indices
+    never become the criterion, and the answer payload's ``text``/``optionIndex``
+    fields keep being historical data only.
     """
     payload = answer_payload or {}
     question_row = get_question(conn, question_id)
     if question_row is None:
         return None
-    fingerprint = submission_fingerprint(user_answer, payload, action)
+    # ``hint_used`` participates: a hint-assisted submission is different
+    # evidence from an independent one, so it must not replay as the same key.
+    fingerprint = submission_fingerprint(user_answer, payload, action, hint_used)
     if idempotency_key is not None:
         # Replay is a read of an already-committed fact: it runs before the
         # answerability check so a retry still gets its original result after the
@@ -328,6 +524,7 @@ def submit_answer_in_connection(
             idempotency_key=idempotency_key,
             fingerprint=fingerprint,
             sync_weakness=sync_weakness,
+            hint_used=hint_used,
         )
         if replayed is not None:
             return replayed
@@ -337,13 +534,21 @@ def submit_answer_in_connection(
     interaction_mode = str(question_row["interaction_mode"] or "text")
     contract = require_learner_text_contract(question_row)
     recall = is_self_checked_task(question_row)
-    open_answer = (
-        recall
-        or not is_self_contained_text_judgment(question_row)
-        or contract.standard_answer != str(question_row['answer']).strip()
-    )
-    normalized_user_answer = (payload.get('text', user_answer) if recall
-                              else _payload_to_user_answer(payload, user_answer))
+    resolved_choice: ResolvedChoice | None = None
+    if choice_selection is not None:
+        if action != "answer":
+            raise InvalidObservationSubmission("选择作答只支持 answer 动作。")
+        resolved_choice = _resolve_choice_selection(question_row, choice_selection)
+        normalized_user_answer = resolved_choice.stored_answer
+        open_answer = False
+    else:
+        open_answer = (
+            recall
+            or not is_self_contained_text_judgment(question_row)
+            or contract.standard_answer != str(question_row['answer']).strip()
+        )
+        normalized_user_answer = (payload.get('text', user_answer) if recall
+                                  else _payload_to_user_answer(payload, user_answer))
     if not isinstance(normalized_user_answer, str):
         raise InvalidObservationSubmission('回答必须是文本。')
     if action not in {"answer", "skip"}:
@@ -352,11 +557,16 @@ def submit_answer_in_connection(
         raise InvalidObservationSubmission("答案不能为空；跳过请使用明确的跳过动作。")
     if action == "skip" and (user_answer.strip() or payload):
         raise InvalidObservationSubmission("跳过动作不能同时提交答案。")
-    judgment = JudgmentResult("unknown", [], "") if action == "skip" else _judge_persisted_text_answer(
-        user_answer=normalized_user_answer,
-        answer_payload=payload,
-        question_row=question_row,
-    )
+    if action == "skip":
+        judgment = JudgmentResult("unknown", [], "")
+    elif resolved_choice is not None:
+        judgment = resolved_choice.judgment
+    else:
+        judgment = _judge_persisted_text_answer(
+            user_answer=normalized_user_answer,
+            answer_payload=payload,
+            question_row=question_row,
+        )
 
     resolved_timestamp = timestamp or datetime.now(UTC).isoformat(timespec="seconds")
     resolved_attempt_id = attempt_id or f"attempt-{uuid.uuid4().hex[:12]}"
@@ -377,7 +587,10 @@ def submit_answer_in_connection(
         for row in prior_contexts
     )
     context = observation_context(snapshot, legacy=False, familiar=familiar)
-    context["deliveredInstrument"] = {"stem": contract.stem, "mode": contract.interaction_mode, "visibleOptions": []}
+    context["deliveredInstrument"] = _delivered_instrument(
+        contract=contract,
+        resolved_choice=resolved_choice,
+    )
     # These facts describe this server's instrument delivery only. Other app
     # surfaces, prior feedback, and external assistance remain unobserved.
     snapshot_criterion = snapshot.get("evaluationCriterion")
@@ -385,9 +598,35 @@ def submit_answer_in_connection(
     if isinstance(task, dict) and task.get("prompt") == contract.stem:
         context["appDeliveryFacts"] = dict(DELIVERY_FACTS)
     context["rawSubmission"] = {"answer": user_answer, "answerPayload": payload, "action": action}
-    context["evaluationCriterion"] = {"identity": "text_contract_match", "rubric": evaluation.get("rubric"),
-                                     "standardTextAnswerUsed": contract.standard_answer,
-                                     "limitations": ["deterministic_text_match_only"]}
+    if resolved_choice is not None:
+        # The selection is recorded as its own fact: which keys this card's verified
+        # option set received. No correct key is stored here.
+        context["choiceSelection"] = {
+            "criterion": CRITERION_IDENTITY,
+            "criterionVersion": CRITERION_VERSION,
+            "artifactId": choice_selection.artifact_id,
+            "revision": choice_selection.revision,
+            "componentId": choice_selection.component_id,
+            "selectedOptionKeys": list(choice_selection.selected_keys),
+            "selectedOptionTexts": normalized_user_answer.splitlines(),
+        }
+        context["evaluationCriterion"] = {
+            "identity": CRITERION_IDENTITY,
+            "version": CRITERION_VERSION,
+            "limitations": ["closed_option_set_only", "selection_is_a_client_claim"],
+        }
+        context["scorer"] = {"identity": CRITERION_IDENTITY, "version": CRITERION_VERSION}
+        # The text-criterion limitations do not describe this observation: no text
+        # similarity was compared, and the selection set is a closed option set.
+        context["limitations"] = [
+            "closed_option_set_only",
+            "selection_is_a_client_claim",
+            "no_independence_measurement",
+        ]
+    else:
+        context["evaluationCriterion"] = {"identity": "text_contract_match", "rubric": evaluation.get("rubric"),
+                                          "standardTextAnswerUsed": contract.standard_answer,
+                                          "limitations": ["deterministic_text_match_only"]}
     context["provenance"] = provenance
     context["scorerRan"] = action == "answer"
     context["performanceResult"] = judgment.result if judgment.result != "unknown" else None
@@ -472,6 +711,7 @@ def submit_answer_in_connection(
                 review_status="pending",
                 created_at=resolved_timestamp,
                 updated_at=resolved_timestamp,
+                evidence_type=EVIDENCE_FAILED_CRITERION,
             )
         elif existing_weakness is not None:
             weakness_item_id = existing_weakness["id"]
@@ -483,6 +723,7 @@ def submit_answer_in_connection(
                 error_reason=judgment.error_reason,
                 source_refs_json=source_refs_json,
                 updated_at=resolved_timestamp,
+                evidence_type=EVIDENCE_FAILED_CRITERION,
             )
             update_weakness_review_status(
                 conn,
@@ -490,6 +731,22 @@ def submit_answer_in_connection(
                 review_status="pending",
                 updated_at=resolved_timestamp,
             )
+
+    # Hint dependency is its own weakness evidence class, recorded only when this
+    # submission did not already produce a failure weakness (a real "wrong" is
+    # the stronger, already-recorded statement). It never rewrites the Attempt's
+    # performance result: using a hint is not an answer failure.
+    weakness_evidence = EVIDENCE_FAILED_CRITERION if weakness_item_id is not None else None
+    if sync_weakness and hint_used and weakness_item_id is None:
+        hint_write = record_hint_dependency_weakness_in_connection(
+            conn,
+            question_id=question_id,
+            attempt_id=resolved_attempt_id,
+            timestamp=resolved_timestamp,
+        )
+        if hint_write is not None:
+            weakness_item_id = hint_write.weakness_item_id
+            weakness_evidence = hint_write.evidence
 
     return AnswerResult(
         attempt_id=resolved_attempt_id,
@@ -499,6 +756,272 @@ def submit_answer_in_connection(
         weakness_item_id=weakness_item_id,
         evaluation=evaluation,
         observation=learner_observation(context),
+        weakness_evidence=weakness_evidence,
+    )
+
+
+def _evidence_of(weakness_row: Any) -> str:
+    """Which class an existing weakness row belongs to (read-only classification).
+
+    The stored ``evidence_type`` wins when it is set. Rows written before
+    migration 0019 keep ``NULL`` and are classified by the historical sentence
+    rule, which is exactly what every reader did before the column existed: the
+    fallback reads history instead of rewriting it.
+    """
+    recorded = _weakness_column(weakness_row, "evidence_type")
+    if recorded in {EVIDENCE_FAILED_CRITERION, EVIDENCE_HINT_DEPENDENCY}:
+        return str(recorded)
+    if str(weakness_row["missing_point"] or "") == HINT_DEPENDENCY_MISSING_POINT:
+        return EVIDENCE_HINT_DEPENDENCY
+    return EVIDENCE_FAILED_CRITERION
+
+
+def _weakness_column(weakness_row: Any, column: str) -> Any:
+    """Read an optional column from a row that may predate it."""
+    try:
+        return weakness_row[column]
+    except (IndexError, KeyError):
+        return None
+
+
+def record_hint_dependency_weakness_in_connection(
+    conn: Any,
+    *,
+    question_id: str,
+    attempt_id: str,
+    timestamp: str,
+) -> HintDependencyWrite | None:
+    """Record "this point needed a hint" as a WeaknessItem, in the caller's txn.
+
+    This is the *third* weakness evidence class next to "a criterion failed"
+    (:func:`submit_answer_in_connection`) and "a validation moved review_status"
+    (:mod:`review_validation_service`), so it lives here - in the same module and
+    transaction as the Attempt it describes - instead of in a second writer.
+
+    What it deliberately does not do:
+
+    * it never writes or rewrites an Attempt; the Attempt's ``result`` stays the
+      honest performance fact (including ``correct``);
+    * it never claims a missing point the criterion did not measure: the texts
+      name the *hint dependency* only;
+    * **it never overwrites existing failure evidence.** A question has one
+      WeaknessItem row, and when that row's ``missing_point`` / ``error_reason``
+      came from a real failed criterion, those texts and their ``attempt_id`` are
+      left exactly as they were - the older failure is the stronger statement and
+      history is not rewritten. In that case only ``review_status`` is moved back
+      to ``pending`` (it is queued to look at again) and the returned
+      :class:`HintDependencyWrite` says ``evidence="preserved_failed_criterion"``;
+    * it is idempotent per question: its own hint row is refreshed to point at the
+      newest Attempt, so a retried submission cannot create a second row.
+    """
+    question_row = get_question(conn, question_id)
+    if question_row is None:
+        return None
+    learning_unit_id = str(question_row["learning_unit_id"])
+    learning_unit_row = get_learning_unit(conn, learning_unit_id)
+    document_id = learning_unit_row["document_id"] if learning_unit_row else ""
+    source_refs_json = str(question_row["source_refs_json"] or "[]")
+
+    existing = find_weakness_item_for_question(
+        conn,
+        document_id=document_id,
+        learning_unit_id=learning_unit_id,
+        question_id=question_id,
+    )
+    if existing is not None:
+        weakness_item_id = str(existing["id"])
+        # The stored class (or, for a pre-0019 row, the historical sentence) decides
+        # whether this row already carries a failure statement.
+        keeps_failure_evidence = _evidence_of(existing) != EVIDENCE_HINT_DEPENDENCY
+        if not keeps_failure_evidence:
+            # Our own hint row: refresh it to the newest Attempt.
+            update_weakness_item(
+                conn,
+                id=weakness_item_id,
+                attempt_id=attempt_id,
+                missing_point=HINT_DEPENDENCY_MISSING_POINT,
+                error_reason=HINT_DEPENDENCY_ERROR_REASON,
+                source_refs_json=source_refs_json,
+                updated_at=timestamp,
+                evidence_type=EVIDENCE_HINT_DEPENDENCY,
+            )
+        update_weakness_review_status(
+            conn,
+            weakness_item_id=weakness_item_id,
+            review_status="pending",
+            updated_at=timestamp,
+        )
+        return HintDependencyWrite(
+            weakness_item_id=weakness_item_id,
+            evidence="preserved_failed_criterion" if keeps_failure_evidence else EVIDENCE_HINT_DEPENDENCY,
+        )
+
+    weakness_item_id = f"weakness-{uuid.uuid4().hex[:12]}"
+    insert_weakness_item(
+        conn,
+        id=weakness_item_id,
+        document_id=document_id,
+        learning_unit_id=learning_unit_id,
+        question_id=question_id,
+        attempt_id=attempt_id,
+        concept=str(question_row["stem"])[:100],
+        missing_point=HINT_DEPENDENCY_MISSING_POINT,
+        error_reason=HINT_DEPENDENCY_ERROR_REASON,
+        source_refs_json=source_refs_json,
+        review_status="pending",
+        created_at=timestamp,
+        updated_at=timestamp,
+        evidence_type=EVIDENCE_HINT_DEPENDENCY,
+    )
+    return HintDependencyWrite(weakness_item_id=weakness_item_id, evidence=EVIDENCE_HINT_DEPENDENCY)
+
+
+#: Names the provenance of an Attempt whose only purpose is hint evidence.
+HINT_ONLY_PROVENANCE = "hint_evidence_only"
+
+
+def record_hint_only_evidence(
+    question_id: str,
+    user_answer: str = "",
+    *,
+    db_path: Path | str,
+    idempotency_key: str | None = None,
+    source: str = "openui",
+) -> AnswerResult | None:
+    """Record "a hint was used on this question" without judging anything.
+
+    Some interactive submissions carry no comparable text at all - a choice card
+    that only sent an option index, for example. Judging such a submission by
+    mapping the index back to a stored answer would fabricate a verdict, and
+    skipping the row entirely would drop a fact the learner produced (they used a
+    hint). So this entry writes the Attempt that the hint evidence refers to,
+    with the honest verdict for "nothing measured":
+
+    * ``result='unknown'``, empty missing points / error reason / evaluation;
+    * ``observationKind='unknown'``, ``criterionApplicable=False``,
+      ``scorerRan=False``, limitation ``hint_evidence_only`` - the record says
+      itself that no criterion ran;
+    * the weak point is then written by
+      :func:`record_hint_dependency_weakness_in_connection`, in the same
+      transaction, exactly as the judged path does.
+
+    It is idempotent on ``idempotency_key``: a retry returns the committed
+    Attempt and the same weakness row and writes nothing.
+    """
+    resolved_db_path = Path(db_path)
+    timestamp = datetime.now(UTC).isoformat(timespec="seconds")
+    # Hint evidence is not an answer, so its fingerprint is not an answer's:
+    # hint usage and summary participate, the judged-answer fields do not.
+    fingerprint = submission_fingerprint(
+        user_answer,
+        {"source": source, "evidence": HINT_ONLY_PROVENANCE},
+        action=HINT_ONLY_PROVENANCE,
+        hint_used=True,
+    )
+
+    with connection(resolved_db_path) as conn:
+        try:
+            conn.execute("BEGIN IMMEDIATE;")
+            question_row = get_question(conn, question_id)
+            if question_row is None:
+                conn.rollback()
+                return None
+            if idempotency_key is not None:
+                prior = get_answer_attempt_idempotency(
+                    conn,
+                    question_id=question_id,
+                    idempotency_key=idempotency_key,
+                )
+                if prior is not None:
+                    if str(prior["request_fingerprint"]) != fingerprint:
+                        raise AnswerIdempotencyConflict("同一幂等键不能用于不同的作答内容。")
+                    learning_unit_row = get_learning_unit(conn, str(question_row["learning_unit_id"]))
+                    weakness = find_weakness_item_for_question(
+                        conn,
+                        document_id=learning_unit_row["document_id"] if learning_unit_row else "",
+                        learning_unit_id=str(question_row["learning_unit_id"]),
+                        question_id=question_id,
+                    )
+                    context = _json_loads(prior["observation_context_json"], {})
+                    conn.rollback()
+                    return AnswerResult(
+                        attempt_id=str(prior["attempt_id"]),
+                        result=str(prior["result"]),
+                        missing_points=[],
+                        error_reason="",
+                        weakness_item_id=str(weakness["id"]) if weakness is not None else None,
+                        observation=learner_observation(context),
+                        replayed=True,
+                        weakness_evidence=_evidence_of(weakness) if weakness is not None else None,
+                    )
+
+            require_answerable_question(conn, question_id)
+            snapshot = ensure_instrument_snapshot(conn, question_row)
+            context = observation_context(snapshot, legacy=False, familiar=False)
+            # Nothing was measured, and the record says so instead of borrowing a
+            # verdict from a different path.
+            context.update(
+                {
+                    "observationKind": "unknown",
+                    "scorer": {"identity": None, "version": None},
+                    "evaluationCriterion": "not_applicable",
+                    "limitations": [
+                        "hint_evidence_only",
+                        "criterion_not_evaluated_for_this_submission",
+                        "no_independence_measurement",
+                    ],
+                    "criterionApplicable": False,
+                    "scorerRan": False,
+                    "performanceResult": None,
+                    "provenance": f"{source}_hint_evidence_only",
+                }
+            )
+            attempt_id = f"attempt-{uuid.uuid4().hex[:12]}"
+            insert_answer_attempt(
+                conn,
+                id=attempt_id,
+                question_id=question_id,
+                interaction_mode=str(question_row["interaction_mode"] or "text"),
+                user_answer=user_answer,
+                answer_payload_json=json.dumps(
+                    {"source": source, "evidence": HINT_ONLY_PROVENANCE}, ensure_ascii=False
+                ),
+                result="unknown",
+                missing_points_json="[]",
+                error_reason="",
+                evaluation_json="{}",
+                source_refs_json=str(question_row["source_refs_json"] or "[]"),
+                created_at=timestamp,
+                observation_context_json=json.dumps(context, ensure_ascii=False),
+            )
+            if idempotency_key is not None:
+                insert_answer_attempt_idempotency(
+                    conn,
+                    question_id=question_id,
+                    idempotency_key=idempotency_key,
+                    request_fingerprint=fingerprint,
+                    attempt_id=attempt_id,
+                    created_at=timestamp,
+                )
+            hint_write = record_hint_dependency_weakness_in_connection(
+                conn,
+                question_id=question_id,
+                attempt_id=attempt_id,
+                timestamp=timestamp,
+            )
+            conn.commit()
+        except Exception:
+            conn.rollback()
+            raise
+
+    return AnswerResult(
+        attempt_id=attempt_id,
+        result="unknown",
+        missing_points=[],
+        error_reason="",
+        weakness_item_id=hint_write.weakness_item_id if hint_write is not None else None,
+        observation=learner_observation(context),
+        weakness_evidence=hint_write.evidence if hint_write is not None else None,
     )
 
 
@@ -510,6 +1033,8 @@ def submit_answer(
     answer_payload: dict[str, Any] | None = None,
     action: str = "answer",
     idempotency_key: str | None = None,
+    hint_used: bool = False,
+    choice_selection: ChoiceSelection | None = None,
 ) -> AnswerResult | None:
     """Submit an answer and atomically create/update weakness evidence."""
     resolved_db_path = Path(db_path)
@@ -527,28 +1052,17 @@ def submit_answer(
                 answer_payload=answer_payload,
                 action=action,
                 idempotency_key=idempotency_key,
+                hint_used=hint_used,
+                choice_selection=choice_selection,
             )
             if result is None:
                 conn.rollback()
                 return None
-            if result.replayed:
-                # A retry of a committed submission: the first call already put
-                # this evidence into the review task. Re-syncing would rewrite
-                # Review-domain state from a stale retry.
-                conn.commit()
-                return result
-            # ReviewTask V1 is one-to-one with the WeaknessItem and presents
-            # that item's current reason/source refs, so new evidence must
-            # reach the task inside this transaction. The decision to reopen a
-            # previously validated task belongs to the Review domain.
-            from app.services import review_task_service
-
-            review_task_service.sync_review_task_evidence_in_connection(
-                conn,
-                weakness_item_id=result.weakness_item_id,
-                attempt_id=result.attempt_id,
-                observed_result=result.result,
-            )
+            # R1-005 phase 1 retired the WeaknessItem-backed review task: an
+            # answer still writes the Attempt and the WeaknessItem, but the
+            # weakness queue no longer materializes, advances, or reopens a
+            # review task. Nothing Review-domain is left to sync here, so a
+            # replayed submission and a fresh one commit the same way.
             conn.commit()
             return result
         except Exception:

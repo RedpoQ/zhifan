@@ -1,0 +1,105 @@
+{
+  "thread": {
+    "id": "thread-dc690bdda0044b4ab4e0c9cb0ada34e3",
+    "title": "周五实验报告汇报",
+    "problemStatement": "向同事说明图表结果及其证据边界",
+    "checkpointSummary": "已修正因果表述",
+    "nextAction": "换图 3 独立解释",
+    "revision": 3,
+    "sourceRef": null,
+    "noteId": "note-5c19747c0201496082482b17937b806a",
+    "conversationId": "conversation-9b445780b0374f639c082018923a681f",
+    "reviewSessionId": "review-session-abaae2eca4d74097999db022804b8b9a",
+    "createdAt": "2026-11-18T03:37:49+00:00",
+    "updatedAt": "2026-11-18T03:37:49+00:00"
+  },
+  "artifactNoteState": {
+    "status": "ready",
+    "note": {
+      "id": "note-5c19747c0201496082482b17937b806a",
+      "title": "周五实验报告汇报",
+      "bodyMarkdown": "图 2 显示 A 与 B 相关。单凭此图无法得出因果结论。",
+      "revision": 2,
+      "createdAt": "2026-11-18T03:37:49+00:00",
+      "updatedAt": "2026-11-18T03:37:49+00:00",
+      "deletedAt": null,
+      "folderId": null
+    }
+  },
+  "sourceState": {
+    "status": "none",
+    "source": null,
+    "detail": null
+  },
+  "checkpoints": [
+    {
+      "id": "thread-checkpoint-0a3e35ce57d74e3ea3375d7454d350ca",
+      "threadId": "thread-dc690bdda0044b4ab4e0c9cb0ada34e3",
+      "sequence": 1,
+      "entryKind": "correction",
+      "learnerQuote": "A 导致 B。",
+      "source": null,
+      "evidenceQuote": "报告记录的是观察结果。",
+      "checkpointSummary": "已修正因果表述",
+      "nextAction": "换图 3 独立解释",
+      "noteId": "note-5c19747c0201496082482b17937b806a",
+      "noteRevision": 2,
+      "reviewSessionId": null,
+      "promptId": null,
+      "responseId": null,
+      "createdAt": "2026-11-18T03:37:49+00:00"
+    }
+  ],
+  "activeChallenge": {
+    "id": "thread-challenge-edfe55957c9c4c1294859cad632a92ce",
+    "threadId": "thread-dc690bdda0044b4ab4e0c9cb0ada34e3",
+    "reviewSessionId": "review-session-abaae2eca4d74097999db022804b8b9a",
+    "promptId": "review-prompt-ce9f49db6c284ec1897d76b14310fe68",
+    "promptBody": "图 3 显示两个变量随时间同向变化。你会怎样向同事说明这张图的证据边界？",
+    "interaction": "text",
+    "origin": "user",
+    "mode": "manual",
+    "state": "active",
+    "targetSource": null,
+    "createdAt": "2026-11-18T03:37:49+00:00",
+    "updatedAt": "2026-11-18T03:37:49+00:00"
+  },
+  "latestSubmission": {
+    "threadId": "thread-dc690bdda0044b4ab4e0c9cb0ada34e3",
+    "challengeId": "thread-challenge-7b1c0d2e",
+    "reviewSessionId": "review-session-abaae2eca4d74097999db022804b8b9a",
+    "promptId": "review-prompt-24c5e9aa",
+    "promptBody": "两台主机 192.168.1.20 和 192.168.2.50 都使用 /24 掩码。它们在同一子网吗？请写出各自的网络地址。",
+    "interaction": "text",
+    "challengeState": "submitted",
+    "submittedAt": "2026-11-18T05:00:30+00:00",
+    "response": {
+      "id": "review-response-3f2a4c1d",
+      "sessionId": "review-session-abaae2eca4d74097999db022804b8b9a",
+      "promptId": "review-prompt-24c5e9aa",
+      "body": "不在同一子网：分别是 192.168.1.0 和 192.168.2.0。",
+      "selfAssessment": null,
+      "selfAssessmentSource": null,
+      "sourceType": "user_report",
+      "hintUsed": false,
+      "occurredAt": "2026-11-18T05:00:30+00:00",
+      "observationId": null,
+      "createdAt": "2026-11-18T05:00:30+00:00",
+      "feedbacks": [],
+      "verification": null,
+      "capabilityConclusion": null
+    },
+    "answerText": "不在同一子网：分别是 192.168.1.0 和 192.168.2.0。",
+    "responseId": "review-response-3f2a4c1d",
+    "hintUsed": false,
+    "hints": [],
+    "formalJudgement": {
+      "result": "unknown",
+      "source": "not_judged",
+      "reason": "no_frozen_rubric",
+      "capabilityStatus": "unverified"
+    },
+    "feedbacks": []
+  },
+  "schedule": null
+}

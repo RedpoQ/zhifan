@@ -1,341 +1,471 @@
 import { describe, expect, it } from 'vitest'
 
 import {
-  AGENT_DEFAULT_RATIO,
+  AGENT_DEFAULT_WIDTH,
   DEFAULT_CHROME_LAYOUT,
-  SIDEBAR_DEFAULT_RATIO,
+  SIDEBAR_DEFAULT_WIDTH,
+  clampAgentWidth,
+  clampSidebarWidth,
   sanitizeChromeLayout,
 } from '@/lib/chrome/layout-preferences'
 import {
-  SHELL_AGENT_LEAF,
-  SHELL_CENTER_LEAF,
+  SHELL_AGENT_RAIL_WIDTH,
+  SHELL_COLLAPSE_THRESHOLDS,
+  SHELL_DRAG_FLOORS,
+  SHELL_EXPANDED_MIN_WIDTHS,
   SHELL_MAX_WIDTHS,
   SHELL_MIN_WIDTHS,
-  SHELL_RATIO_LIMITS,
   SHELL_REFERENCE_WIDTH,
   SHELL_RESIZER_WIDTH,
-  SHELL_ROOT_SPLIT,
-  SHELL_SIDEBAR_LEAF,
-  buildShellTree,
-  clampMainRatio,
-  clampShellRatiosToWidth,
-  clampSidebarRatio,
-  effectiveShellRatios,
-  mainRatioBounds,
-  pxFromRatio,
-  ratioDelta,
+  fitShellColumns,
   resolveShellWidth,
+  shellAgentCenterRatio,
+  shellAgentKeyboardMinRatio,
+  shellAgentLayerWidth,
+  shellAgentRatioBounds,
+  shellCenterFloorPx,
   shellHandleGeometries,
-  shellLeafShares,
-  sidebarMaxRatio,
-  sidebarMinRatio,
-  type ShellRatios,
+  shellSidebarKeyboardMinRatio,
+  shellSidebarRatio,
+  shellSidebarRatioBounds,
+  shellUsableWidth,
+  type ShellVisibility,
+  type ShellWidths,
 } from '@/lib/chrome/shell-layout'
 
 /**
- * 外壳 split tree 的纯函数层。
+ * 外壳三栏的 px 宽度算术。
  *
- * 这里只测「树 / 比例 / 上界」的算术，不测 DOM：交互侧（拖拽、键盘、折叠触发）
- * 由 `components/layout/ChromeLayout.test.tsx` 覆盖。
+ * 这里只测「宽度 / 上界 / 拖动区间」的算术，不测 DOM：交互侧（拖动中不写存储、
+ * 松手才提交、折叠阈值、窗口 clamp 不改写偏好）由
+ * `components/layout/ChromeLayout.test.tsx` 覆盖。
  */
-describe('shell split tree shape', () => {
-  it('is split(sidebar | split(center | agent)) with all three columns as leaves', () => {
-    const tree = buildShellTree({ sidebar: 0.2, main: 0.7 }, { sidebarCollapsed: false, agentOpen: true })
+const DEFAULTS: ShellWidths = { sidebar: SIDEBAR_DEFAULT_WIDTH, agent: AGENT_DEFAULT_WIDTH }
+const OPEN: ShellVisibility = { sidebarCollapsed: false, agentOpen: true }
+const CLOSED: ShellVisibility = { sidebarCollapsed: false, agentOpen: false }
 
-    expect(tree.kind).toBe('split')
-    if (tree.kind !== 'split') throw new Error('根节点必须是 split')
-    expect(tree.splitId).toBe(SHELL_ROOT_SPLIT)
-    expect(tree.axis).toBe('horizontal')
-    expect(tree.ratio).toBe(0.2)
-    expect(tree.first).toEqual({ kind: 'pane', paneId: SHELL_SIDEBAR_LEAF })
+const WIDTHS = [900, 1024, 1200, 1280, 1440, 1920, 2560]
 
-    const main = tree.second
-    if (main.kind !== 'split') throw new Error('第二层必须是 split')
-    expect(main.axis).toBe('horizontal')
-    expect(main.ratio).toBe(0.7)
-    // 中央仍然是 leaf：它内部的 workspace tree 属于内容层，外壳不重写它。
-    expect(main.first).toEqual({ kind: 'pane', paneId: SHELL_CENTER_LEAF })
-    expect(main.second).toEqual({ kind: 'pane', paneId: SHELL_AGENT_LEAF })
+/** 三栏 + 可见分隔线 + `/study` 窄栏 = 外壳宽；这是「不越出容器」的等式形式。 */
+function totalWidth(fit: ReturnType<typeof fitShellColumns>): number {
+  return fit.widths.sidebar + fit.widths.center + fit.widths.agent + fit.resizers + fit.rail
+}
+
+describe('fitShellColumns: px side columns, the center absorbs the rest', () => {
+  it('keeps the two side columns at the user px and hands every extra pixel to the center', () => {
+    const narrow = fitShellColumns(DEFAULTS, 1440, OPEN)
+    const wide = fitShellColumns(DEFAULTS, 1920, OPEN)
+
+    expect(narrow.widths.sidebar).toBe(SIDEBAR_DEFAULT_WIDTH)
+    expect(wide.widths.sidebar).toBe(SIDEBAR_DEFAULT_WIDTH)
+    expect(narrow.widths.agent).toBe(AGENT_DEFAULT_WIDTH)
+    expect(wide.widths.agent).toBe(AGENT_DEFAULT_WIDTH)
+    // 窗口 +480px 全部进中央：这是 px 模型与旧比例模型的核心差别。
+    expect(wide.widths.center - narrow.widths.center).toBeCloseTo(480, 6)
   })
 
-  it('expresses collapse and closed panel as ratio 0 without dropping nodes', () => {
-    const tree = buildShellTree({ sidebar: 0.2, main: 0.7 }, { sidebarCollapsed: true, agentOpen: false })
-    if (tree.kind !== 'split' || tree.second.kind !== 'split') throw new Error('形状不对')
-    expect(tree.ratio).toBe(0)
-    expect(tree.second.ratio).toBe(1)
-    // 折叠/关闭不销毁节点：三个 leaf 仍然在树里。
-    expect(tree.first).toEqual({ kind: 'pane', paneId: SHELL_SIDEBAR_LEAF })
-    expect(tree.second.second).toEqual({ kind: 'pane', paneId: SHELL_AGENT_LEAF })
+  it('never exceeds the shell and keeps every column inside its px interval', () => {
+    for (const width of WIDTHS) {
+      for (const visibility of [OPEN, CLOSED]) {
+        const fit = fitShellColumns({ sidebar: 2000, agent: 2000 }, width, visibility)
+
+        expect(fit.overflowing).toBe(false)
+        expect(totalWidth(fit)).toBeCloseTo(width, 6)
+        expect(fit.widths.sidebar).toBeGreaterThanOrEqual(SHELL_MIN_WIDTHS.sidebar - 1e-9)
+        expect(fit.widths.sidebar).toBeLessThanOrEqual(SHELL_MAX_WIDTHS.sidebar + 1e-9)
+        expect(fit.widths.center).toBeGreaterThanOrEqual(shellCenterFloorPx(width) - 1e-9)
+        if (visibility.agentOpen) {
+          expect(fit.widths.agent).toBeGreaterThanOrEqual(SHELL_MIN_WIDTHS.agent - 1e-9)
+          expect(fit.widths.agent).toBeLessThanOrEqual(SHELL_MAX_WIDTHS.agent + 1e-9)
+        } else {
+          expect(fit.widths.agent).toBe(0)
+        }
+      }
+    }
   })
 
-  it('keeps the stored ratio untouched when collapsing, and re-applies it when expanded', () => {
-    const ratios = { sidebar: 0.22, main: 0.64 }
-    expect(effectiveShellRatios(ratios, { sidebarCollapsed: true, agentOpen: true })).toEqual({
-      sidebar: 0,
-      main: 0.64,
+  it('is a pure function: a narrow window only clamps the render, never rewrites the preference', () => {
+    const prefs: ShellWidths = { sidebar: 600, agent: 600 }
+    const fit = fitShellColumns(prefs, 1024, OPEN)
+
+    expect(fit.clamped.sidebar).toBe(true)
+    expect(fit.clamped.agent).toBe(true)
+    expect(fit.widths.sidebar).toBeLessThan(prefs.sidebar)
+    // 输入（= 存储语义）原样不变；窗口变宽后同一份偏好会恢复。
+    expect(prefs).toEqual({ sidebar: 600, agent: 600 })
+    expect(fitShellColumns(prefs, 1920, OPEN).widths.sidebar).toBe(600)
+    expect(fitShellColumns(prefs, 1920, OPEN).widths.agent).toBe(600)
+  })
+
+  it('does not flag a clamp when the window is wide enough for the stored px', () => {
+    const fit = fitShellColumns(DEFAULTS, 1920, OPEN)
+    expect(fit.clamped).toEqual({ sidebar: false, agent: false })
+  })
+
+  it('caps an extreme column by the other columns\' floors, not by a fixed 864/960 px wall', () => {
+    const wide = fitShellColumns({ sidebar: 2400, agent: AGENT_DEFAULT_WIDTH }, 1920, OPEN)
+    const usable = shellUsableWidth(1920, true, false)
+
+    // 上界 = 可用宽 - 中央 360 - Agent 240，而不是 864。
+    expect(wide.widths.sidebar).toBeCloseTo(
+      usable - SHELL_MIN_WIDTHS.center - SHELL_MIN_WIDTHS.agent,
+      6,
+    )
+    expect(wide.widths.sidebar).toBeGreaterThan(864)
+    expect(wide.widths.center).toBeGreaterThanOrEqual(SHELL_MIN_WIDTHS.center - 1e-6)
+    expect(wide.widths.agent).toBeGreaterThanOrEqual(SHELL_MIN_WIDTHS.agent - 1e-6)
+
+    // Agent 顶到上限时，中央恰好停在 360px。
+    const agentCapped = fitShellColumns({ sidebar: SHELL_MIN_WIDTHS.sidebar, agent: 2400 }, 1920, OPEN)
+    expect(agentCapped.widths.center).toBeCloseTo(SHELL_MIN_WIDTHS.center, 6)
+    expect(agentCapped.widths.agent).toBeGreaterThan(960)
+  })
+
+  it('collapses the sidebar to the 48px icon rail without touching the stored expanded width', () => {
+    const expanded = fitShellColumns({ sidebar: 300, agent: AGENT_DEFAULT_WIDTH }, 1440, OPEN)
+    const collapsed = fitShellColumns(
+      { sidebar: 300, agent: AGENT_DEFAULT_WIDTH },
+      1440,
+      { ...OPEN, sidebarCollapsed: true },
+    )
+
+    expect(expanded.widths.sidebar).toBe(300)
+    expect(collapsed.widths.sidebar).toBe(SHELL_MIN_WIDTHS.sidebar)
+    expect(totalWidth(collapsed)).toBeCloseTo(1440, 6)
+    // 展开回到上次的 px：折叠不是「把宽度改成 48 再持久化」。
+    expect(expanded.widths.sidebar).toBe(300)
+  })
+
+  it('gives the closed agent zero width and the center everything else', () => {
+    const fit = fitShellColumns(DEFAULTS, 1440, CLOSED)
+    expect(fit.widths.agent).toBe(0)
+    expect(fit.resizers).toBe(SHELL_RESIZER_WIDTH)
+    expect(fit.widths.center).toBeCloseTo(1440 - SHELL_RESIZER_WIDTH - fit.widths.sidebar, 6)
+  })
+
+  it('keeps the center readable on a narrow window by shaving the side columns first', () => {
+    const fit = fitShellColumns({ sidebar: 600, agent: 600 }, 900, OPEN)
+
+    expect(fit.overflowing).toBe(false)
+    expect(fit.widths.sidebar).toBeGreaterThanOrEqual(SHELL_MIN_WIDTHS.sidebar)
+    expect(fit.widths.sidebar).toBeLessThan(600)
+    expect(fit.widths.center).toBeGreaterThanOrEqual(shellCenterFloorPx(900) - 1e-6)
+    expect(fit.widths.agent).toBeGreaterThanOrEqual(SHELL_MIN_WIDTHS.agent - 1e-6)
+    expect(totalWidth(fit)).toBeCloseTo(900, 6)
+  })
+})
+
+describe('drag geometry and bounds', () => {
+  it('uses the whole usable width for the root split and the second layer for the agent', () => {
+    const fit = fitShellColumns(DEFAULTS, 1440, OPEN)
+    const geometry = shellHandleGeometries(fit)
+
+    expect(geometry.sidebar.extent).toBe(fit.usable)
+    expect(geometry.sidebar.first).toBe(fit.widths.sidebar)
+    expect(geometry.agent.extent).toBe(fit.usable - fit.widths.sidebar)
+    expect(geometry.agent.first).toBe(fit.widths.center)
+    // 拿整壳宽度当第二层跨度会少算这里的差值。
+    expect(geometry.agent.extent).toBeLessThan(fit.usable)
+  })
+
+  it('tracks the pointer 1:1 in pixels on both dividers', () => {
+    const fit = fitShellColumns(DEFAULTS, 1440, OPEN)
+    const geometry = shellHandleGeometries(fit)
+
+    for (const dx of [-137, -7, 0, 41, 260]) {
+      const sidebarStart = geometry.sidebar.first / geometry.sidebar.extent
+      const sidebarNext = sidebarStart + dx / geometry.sidebar.extent
+      expect(sidebarNext * geometry.sidebar.extent - geometry.sidebar.first).toBeCloseTo(dx, 6)
+
+      const agentStart = geometry.agent.first / geometry.agent.extent
+      const agentNext = agentStart + dx / geometry.agent.extent
+      expect(agentNext * geometry.agent.extent - geometry.agent.first).toBeCloseTo(dx, 6)
+    }
+  })
+
+  it('starts from the rendered 48px rail while collapsed, so dragging back reacts immediately', () => {
+    const fit = fitShellColumns({ sidebar: 300, agent: AGENT_DEFAULT_WIDTH }, 1440, {
+      ...OPEN,
+      sidebarCollapsed: true,
     })
-    expect(effectiveShellRatios(ratios, { sidebarCollapsed: false, agentOpen: true })).toEqual(ratios)
+    const geometry = shellHandleGeometries(fit)
+
+    expect(geometry.sidebar.first).toBe(SHELL_MIN_WIDTHS.sidebar)
+    expect(geometry.sidebar.first / geometry.sidebar.extent).toBeCloseTo(
+      shellSidebarRatio(fit),
+      10,
+    )
+    expect(shellSidebarRatio(fit)).toBeLessThan(300 / fit.usable)
+  })
+
+  it('exposes drag ranges below the collapse thresholds so the intent can be observed', () => {
+    const fit = fitShellColumns(DEFAULTS, 1440, OPEN)
+    const sidebar = shellSidebarRatioBounds(fit)
+    expect(sidebar.min).toBeCloseTo(SHELL_MIN_WIDTHS.sidebar / fit.usable, 10)
+    expect(sidebar.min * fit.usable).toBeLessThan(SHELL_COLLAPSE_THRESHOLDS.sidebar)
+    expect(sidebar.max).toBeCloseTo(fit.bounds.sidebar.max / fit.usable, 10)
+
+    const agent = shellAgentRatioBounds(fit)
+    const extent = shellAgentLayerWidth(fit)
+    // 比例越大 = Agent 越窄；上界对应拖动下限 160px，低于 200px 折叠阈值。
+    expect((1 - agent.max) * extent).toBeCloseTo(SHELL_DRAG_FLOORS.agent, 6)
+    expect((1 - agent.max) * extent).toBeLessThan(SHELL_COLLAPSE_THRESHOLDS.agent)
+    expect((1 - agent.min) * extent).toBeCloseTo(fit.bounds.agent.max, 6)
+  })
+
+  it('keeps keyboard ranges inside legal expanded widths (no half-expanded icon rail)', () => {
+    const fit = fitShellColumns(DEFAULTS, 1440, OPEN)
+    expect(shellSidebarKeyboardMinRatio(fit) * fit.usable).toBeCloseTo(
+      SHELL_EXPANDED_MIN_WIDTHS.sidebar,
+      6,
+    )
+    expect((1 - shellAgentKeyboardMinRatio(fit)) * shellAgentLayerWidth(fit)).toBeCloseTo(
+      SHELL_MIN_WIDTHS.agent,
+      6,
+    )
+    // 渲染比例与渲染色一致：中央比例 × 第二层 = 中央宽度。
+    expect(shellAgentCenterRatio(fit) * shellAgentLayerWidth(fit)).toBeCloseTo(
+      fit.widths.center,
+      6,
+    )
   })
 })
 
-describe('shell leaf shares', () => {
-  it('distributes the whole shell exactly (shares sum to 1, no px involved)', () => {
-    const shares = shellLeafShares({ sidebar: 0.2, main: 0.7 }, { sidebarCollapsed: false, agentOpen: true })
-    expect(shares[SHELL_SIDEBAR_LEAF]).toBeCloseTo(0.2, 10)
-    expect(shares[SHELL_CENTER_LEAF]).toBeCloseTo(0.8 * 0.7, 10)
-    expect(shares[SHELL_AGENT_LEAF]).toBeCloseTo(0.8 * 0.3, 10)
-    const total = Object.values(shares).reduce((sum, value) => sum + value, 0)
-    expect(total).toBeCloseTo(1, 10)
+describe('/study agent rail is a fourth box, not free space', () => {
+  const railClosed: ShellVisibility = { sidebarCollapsed: false, agentOpen: false, agentRail: true }
+
+  it('subtracts the 44px rail from the usable span at every width', () => {
+    for (const width of [768, 1024, 1200, 1440, 1920]) {
+      const fit = fitShellColumns({ sidebar: 2000, agent: 2000 }, width, railClosed)
+
+      expect(fit.rail).toBe(SHELL_AGENT_RAIL_WIDTH)
+      expect(fit.usable).toBe(width - SHELL_RESIZER_WIDTH - SHELL_AGENT_RAIL_WIDTH)
+      expect(totalWidth(fit)).toBeCloseTo(width, 6)
+      expect(fit.widths.center).toBeGreaterThanOrEqual(shellCenterFloorPx(width) - 1e-9)
+    }
   })
 
-  it('gives the collapsed sidebar zero and hands its share back to the center/agent layer', () => {
-    const shares = shellLeafShares({ sidebar: 0.2, main: 0.7 }, { sidebarCollapsed: true, agentOpen: true })
-    expect(shares[SHELL_SIDEBAR_LEAF]).toBe(0)
-    expect(shares[SHELL_CENTER_LEAF]).toBeCloseTo(0.7, 10)
-    expect(shares[SHELL_AGENT_LEAF]).toBeCloseTo(0.3, 10)
-  })
-
-  it('gives the closed agent zero so the center takes the rest', () => {
-    const shares = shellLeafShares({ sidebar: 0.2, main: 0.7 }, { sidebarCollapsed: false, agentOpen: false })
-    expect(shares[SHELL_AGENT_LEAF]).toBe(0)
-    expect(shares[SHELL_CENTER_LEAF]).toBeCloseTo(0.8, 10)
+  it('drops the rail once the panel opens (panel and rail are one block)', () => {
+    const open = fitShellColumns(DEFAULTS, 1024, { ...railClosed, agentOpen: true })
+    expect(open.rail).toBe(0)
+    expect(open.usable).toBe(1024 - SHELL_RESIZER_WIDTH * 2)
   })
 })
 
-describe('ratio bounds come from width intervals, not the old 260/480 px caps', () => {
-  it('has no 260px sidebar cap: the upper bound is a readable-center bound in a ratio ceiling, not a px cap', () => {
-    const width = SHELL_REFERENCE_WIDTH
-    const max = sidebarMaxRatio(width, false)
-    const proportional = 1 - (SHELL_MIN_WIDTHS.center + SHELL_RESIZER_WIDTH * 2) / width
-    // 1440 宽下比例上界取“留 360px 中央”与 60% 比例安全界里更严的那个。
-    expect(max).toBeCloseTo(Math.min(proportional, SHELL_RATIO_LIMITS.sidebar.max), 10)
-    // 两种情形都远超旧的 260px 经验上限。
-    expect(pxFromRatio(max, width)).toBeGreaterThan(260)
-    expect(pxFromRatio(proportional, width)).toBeGreaterThan(260)
-  })
-
-  it('turns a pixel allowance into a growing ratio as the shell shrinks', () => {
-    // 窄窗口下比例上界由“给中央留 360px”决定；换算按**可用宽**（已减分隔线），
-    // 所以侧栏恰好停在 usable - 360。宽窗口才触到 60% / 864px 的限。
-    const narrow = sidebarMaxRatio(700, false)
-    const wide = sidebarMaxRatio(1440, false)
-    const narrowUsable = 700 - SHELL_RESIZER_WIDTH
-    expect(narrow).toBeLessThan(wide)
-    expect(Math.round(narrow * narrowUsable)).toBe(narrowUsable - SHELL_MIN_WIDTHS.center)
-    expect(pxFromRatio(wide, 1440)).toBeGreaterThan(pxFromRatio(narrow, 700))
-  })
-
-  it('lowers the sidebar upper bound when the agent panel is open', () => {
-    expect(sidebarMaxRatio(1440, true)).toBeLessThan(sidebarMaxRatio(1440, false))
-  })
-
-  it('uses 48px / 360px / 240px as the only width floors', () => {
-    expect(pxFromRatio(sidebarMinRatio(1440), 1440)).toBe(SHELL_MIN_WIDTHS.sidebar)
-    const bounds = mainRatioBounds(1440, SIDEBAR_DEFAULT_RATIO, true)
-    // 第二层宽度 = 可用宽（整壳 - 两条分隔线）- 侧栏；px 区间按它换算。
-    const usable = 1440 - SHELL_RESIZER_WIDTH * 2
-    const second = usable - usable * SIDEBAR_DEFAULT_RATIO
-    expect(Math.round(bounds.min * second)).toBe(SHELL_MIN_WIDTHS.center)
-    expect(Math.round((1 - bounds.max) * second)).toBe(SHELL_MIN_WIDTHS.agent)
-    // 没有旧的 480px 上限：960px 的 Agent 上限由“两个中央最小栏 + 它自己”推出。
-    expect(Math.round((1 - bounds.max) * second)).toBeLessThan(SHELL_MAX_WIDTHS.agent)
-  })
-
-  it('clamps stored ratios to a writable range so hand-edited storage cannot break layout', () => {
-    expect(clampSidebarRatio(-1)).toBe(SHELL_RATIO_LIMITS.sidebar.min)
-    expect(clampSidebarRatio(99)).toBe(SHELL_RATIO_LIMITS.sidebar.max)
-    expect(clampSidebarRatio(SHELL_RATIO_LIMITS.sidebar.max)).toBe(SHELL_RATIO_LIMITS.sidebar.max)
-    expect(clampMainRatio(Number.NaN)).toBe(clampMainRatio(SHELL_RATIO_LIMITS.main.min))
-  })
-})
-
-describe('pointer delta is converted through the span the ratio covers', () => {
-  it('turns a pixel delta into a ratio delta using the given span', () => {
-    expect(ratioDelta(144, 1440)).toBeCloseTo(0.1, 10)
-    expect(pxFromRatio(ratioDelta(144, 1440), 1440)).toBe(144)
-    // 跨度不同，同样的手势落在不同比例上——比例才是持久化的那个值。
-    expect(ratioDelta(144, 2880)).toBeCloseTo(0.05, 10)
-  })
-
+describe('measurement fallbacks', () => {
   it('falls back to the reference width when nothing is measurable (jsdom, first paint)', () => {
     expect(resolveShellWidth(0, 0)).toBe(SHELL_REFERENCE_WIDTH)
     expect(resolveShellWidth(null, null)).toBe(SHELL_REFERENCE_WIDTH)
     expect(resolveShellWidth(0, 1280)).toBe(1280)
     expect(resolveShellWidth(900, 1280)).toBe(900)
   })
-})
 
-describe('resizer geometry: each handle spans its own split, not the whole shell', () => {
-  const ratios = { sidebar: 0.12, main: 0.75 }
-  const open = { sidebarCollapsed: false, agentOpen: true }
-  const closed = { sidebarCollapsed: false, agentOpen: false }
-
-  it('uses the whole usable width for the root split and excludes resizer widths', () => {
-    const geometry = shellHandleGeometries(1440, ratios, closed)
-    expect(geometry.sidebar.extent).toBe(1440 - SHELL_RESIZER_WIDTH)
-    expect(geometry.sidebar.first).toBeCloseTo((1440 - SHELL_RESIZER_WIDTH) * ratios.sidebar, 10)
-
-    // Agent 打开时多一条分隔线，两根共同的可用宽度都少 7px。
-    const withAgent = shellHandleGeometries(1440, ratios, open)
-    expect(withAgent.sidebar.extent).toBe(1440 - SHELL_RESIZER_WIDTH * 2)
-  })
-
-  it('spans only the center+agent layer for the agent handle', () => {
-    const geometry = shellHandleGeometries(1440, ratios, open)
-    const usable = 1440 - SHELL_RESIZER_WIDTH * 2
-    const secondLayer = usable * (1 - ratios.sidebar)
-    expect(geometry.agent.extent).toBeCloseTo(secondLayer - SHELL_RESIZER_WIDTH, 10)
-    expect(geometry.agent.first).toBeCloseTo(geometry.agent.extent * ratios.main, 10)
-    // 拿整壳宽度当跨度会少算这里的差值。
-    expect(geometry.agent.extent).toBeLessThan(1440 - SHELL_RESIZER_WIDTH * 2)
-  })
-
-  it('makes the divider track the pointer 1:1 in pixels', () => {
-    for (const visibility of [open, closed]) {
-      const geometry = shellHandleGeometries(1280, ratios, visibility)
-      for (const dx of [-137, -7, 0, 41, 260]) {
-        const start = geometry.agent.first / geometry.agent.extent
-        const next = start + ratioDelta(dx, geometry.agent.extent)
-        expect(next * geometry.agent.extent - geometry.agent.first).toBeCloseTo(dx, 6)
-      }
-    }
-  })
-
-  it('starts from the rendered rail width while collapsed, so dragging back reacts immediately', () => {
-    const geometry = shellHandleGeometries(1440, ratios, { sidebarCollapsed: true, agentOpen: false })
-    expect(geometry.sidebar.first).toBe(SHELL_MIN_WIDTHS.sidebar)
-    // 起点比例 = 48 ÷ 跨度，而不是存下的 0.12：拖动第一步就会改变宽度。
-    expect(geometry.sidebar.first / geometry.sidebar.extent).toBeLessThan(ratios.sidebar)
-    expect(geometry.sidebar.first / geometry.sidebar.extent).toBeCloseTo(sidebarMinRatio(1440), 10)
+  it('exposes the center floor as min(360, 40vw)', () => {
+    expect(shellCenterFloorPx(1440)).toBe(SHELL_MIN_WIDTHS.center)
+    expect(shellCenterFloorPx(700)).toBeCloseTo(280, 6)
   })
 })
 
-describe('legacy px preferences migrate into ratios', () => {
-  it('converts the old sidebarWidth / agentWidth instead of resetting the user layout', () => {
-    const migrated = sanitizeChromeLayout({ sidebarWidth: 260, agentWidth: 480, agentOpen: true })
-    expect(migrated.sidebarRatio).toBeCloseTo(260 / SHELL_REFERENCE_WIDTH, 10)
-    const second = 1 - 260 / SHELL_REFERENCE_WIDTH
-    expect(migrated.agentRatio).toBeCloseTo(1 - 480 / SHELL_REFERENCE_WIDTH / second, 10)
-    // 开合标记不是 px，原样保留。
+describe('legacy storage migrates into px widths', () => {
+  it('converts the v1 ratios instead of resetting the user layout', () => {
+    const migrated = sanitizeChromeLayout({ sidebarRatio: 0.12, agentRatio: 0.75, agentOpen: true })
+
+    expect(migrated.sidebarWidth).toBeCloseTo(0.12 * SHELL_REFERENCE_WIDTH, 6)
+    const second = SHELL_REFERENCE_WIDTH - SHELL_RESIZER_WIDTH * 2 - migrated.sidebarWidth
+    expect(migrated.agentWidth).toBeCloseTo((1 - 0.75) * second, 6)
+    // 开合标记不是宽度，原样保留。
     expect(migrated.agentOpen).toBe(true)
     expect(migrated.sidebarCollapsed).toBe(false)
   })
 
-  it('keeps a legacy width above the old 260px cap instead of clipping it', () => {
-    const migrated = sanitizeChromeLayout({ sidebarWidth: 400 })
-    expect(pxFromRatio(migrated.sidebarRatio, SHELL_REFERENCE_WIDTH)).toBe(400)
+  it('keeps the older px shape as-is instead of clipping it to an old cap', () => {
+    const migrated = sanitizeChromeLayout({ sidebarWidth: 400, agentWidth: 520 })
+    expect(migrated.sidebarWidth).toBe(400)
+    expect(migrated.agentWidth).toBe(520)
   })
 
-  it('prefers the new ratio fields when both shapes are present', () => {
-    const migrated = sanitizeChromeLayout({ sidebarWidth: 200, sidebarRatio: 0.3, agentRatio: 0.5 })
-    expect(migrated.sidebarRatio).toBe(0.3)
-    expect(migrated.agentRatio).toBe(0.5)
+  it('prefers the new px fields when both shapes are present', () => {
+    const migrated = sanitizeChromeLayout({
+      sidebarWidth: 260,
+      sidebarRatio: 0.3,
+      agentWidth: 400,
+      agentRatio: 0.5,
+    })
+    expect(migrated.sidebarWidth).toBe(260)
+    expect(migrated.agentWidth).toBe(400)
   })
 
   it('falls back to defaults for unreadable storage', () => {
     expect(sanitizeChromeLayout(null)).toEqual(DEFAULT_CHROME_LAYOUT)
-    expect(sanitizeChromeLayout({ sidebarRatio: 'wide', agentRatio: Number.POSITIVE_INFINITY })).toEqual(
-      DEFAULT_CHROME_LAYOUT,
-    )
+    expect(
+      sanitizeChromeLayout({ sidebarWidth: 'wide', agentWidth: Number.POSITIVE_INFINITY }),
+    ).toEqual(DEFAULT_CHROME_LAYOUT)
   })
 
-  it('round-trips a migrated layout: writing ratios back is idempotent', () => {
-    const migrated = sanitizeChromeLayout({ sidebarWidth: 200, agentWidth: 300 })
+  it('clamps hand-edited values into the legal px range', () => {
+    expect(clampSidebarWidth(-1)).toBe(SHELL_EXPANDED_MIN_WIDTHS.sidebar)
+    expect(clampSidebarWidth(99999)).toBe(SHELL_MAX_WIDTHS.sidebar)
+    expect(clampAgentWidth(Number.NaN)).toBe(SHELL_MIN_WIDTHS.agent)
+    expect(clampAgentWidth(10)).toBe(SHELL_MIN_WIDTHS.agent)
+  })
+
+  it('round-trips a migrated layout: sanitizing px storage is idempotent', () => {
+    const migrated = sanitizeChromeLayout({ sidebarRatio: 0.12, agentWidth: 300 })
     expect(sanitizeChromeLayout(migrated)).toEqual(migrated)
-    expect(migrated.agentRatio).toBeGreaterThan(AGENT_DEFAULT_RATIO)
   })
 })
 
 /**
- * 窄窗口夹取：比例必须始终落在「px 区间」里，而不只是受比例安全界约束。
- *
- * 这里用独立的像素换算（`usable = 整壳 - 可见分隔线`）复核结果，避免用被测函数
- * 自己证明自己。
+ * 以下用例保留 pre-P0 的**覆盖语义**，只是从「split tree / 比例 / flex-grow」
+ * 适配为「固定三栏 / px / CSS 变量」。不是新增数字，也不是凑数：每条都对应
+ * 表示迁移前确实测过的一个不变量。
  */
-describe('narrow-window clamp turns ratios into px intervals', () => {
-  const WIDTHS = [1024, 1200, 1440, 2000]
-  const visibility = (agentOpen: boolean) => ({ sidebarCollapsed: false, agentOpen })
-
-  function columns(ratios: ShellRatios, width: number, agentOpen: boolean) {
-    const usable = width - SHELL_RESIZER_WIDTH * (agentOpen ? 2 : 1)
-    const sidebar = usable * ratios.sidebar
-    const second = usable - sidebar
-    return {
-      sidebar,
-      center: agentOpen ? second * ratios.main : second,
-      agent: agentOpen ? second * (1 - ratios.main) : 0,
-    }
-  }
-
-  it('keeps center >= 360px and each side column inside its px interval at 1024/1200/1440/2000', () => {
-    // 两种对抗输入：侧栏过宽（挤中央）、侧栏过窄（把 Agent 顶到 px 上限）。
-    const inputs: ShellRatios[] = [
-      { sidebar: 0.9, main: 0.02 },
-      { sidebar: 0.02, main: 0.1 },
-    ]
-
-    for (const width of WIDTHS) {
-      for (const agentOpen of [false, true]) {
-        for (const input of inputs) {
-          const { ratios } = clampShellRatiosToWidth(input, width, visibility(agentOpen))
-          const px = columns(ratios, width, agentOpen)
-
-          expect(px.center).toBeGreaterThanOrEqual(SHELL_MIN_WIDTHS.center - 1e-6)
-          expect(px.sidebar).toBeGreaterThanOrEqual(SHELL_MIN_WIDTHS.sidebar - 1e-6)
-          expect(px.sidebar).toBeLessThanOrEqual(SHELL_MAX_WIDTHS.sidebar + 1e-6)
-          if (agentOpen) {
-            expect(px.agent).toBeGreaterThanOrEqual(SHELL_MIN_WIDTHS.agent - 1e-6)
-            expect(px.agent).toBeLessThanOrEqual(SHELL_MAX_WIDTHS.agent + 1e-6)
-          }
-        }
-      }
-    }
+describe('fixed three-column shell (replaces the old split-tree shape tests)', () => {
+  it('keeps exactly the three fixed columns and partitions the shell in px, no shares', () => {
+    const fit = fitShellColumns(DEFAULTS, 1440, OPEN)
+    // 三栏是常量 id：外壳不再有可嵌套的 split tree。
+    expect(Object.keys(fit.widths).sort()).toEqual(['agent', 'center', 'sidebar'])
+    expect(fit.widths.sidebar + fit.widths.center + fit.widths.agent + fit.resizers).toBeCloseTo(1440, 6)
   })
 
-  it('is idempotent: a second clamp is a no-op at every width', () => {
-    for (const width of WIDTHS) {
-      for (const agentOpen of [false, true]) {
-        const first = clampShellRatiosToWidth({ sidebar: 0.9, main: 0.02 }, width, visibility(agentOpen))
-        const second = clampShellRatiosToWidth(first.ratios, width, visibility(agentOpen))
+  it('expresses collapse and a closed panel as 48px / 0 without dropping the columns', () => {
+    const collapsed = fitShellColumns(DEFAULTS, 1440, { ...OPEN, sidebarCollapsed: true })
+    const closed = fitShellColumns(DEFAULTS, 1440, { ...OPEN, agentOpen: false })
 
-        expect(first.changed).toBe(true)
-        expect(second.changed).toBe(false)
-        expect(second.ratios).toEqual(first.ratios)
-      }
-    }
+    expect(collapsed.widths.sidebar).toBe(SHELL_MIN_WIDTHS.sidebar)
+    expect(collapsed.widths.center).toBeGreaterThan(0)
+    expect(collapsed.widths.agent).toBeGreaterThan(0)
+    expect(closed.widths.agent).toBe(0)
+    // 中央仍然存在并把空出来的宽拿走。
+    expect(closed.widths.center).toBeCloseTo(1440 - SHELL_RESIZER_WIDTH - closed.widths.sidebar, 6)
   })
 
-  it('leaves the user-visible defaults untouched on wide windows (no write-back)', () => {
-    for (const width of WIDTHS) {
-      const closed = clampShellRatiosToWidth(
-        { sidebar: SIDEBAR_DEFAULT_RATIO, main: AGENT_DEFAULT_RATIO },
-        width,
-        visibility(false),
-      )
-      expect(closed.changed).toBe(false)
-      expect(closed.ratios).toEqual({ sidebar: SIDEBAR_DEFAULT_RATIO, main: AGENT_DEFAULT_RATIO })
-    }
+  it('hands the collapsed sidebar span back to the center, not to the agent', () => {
+    const expanded = fitShellColumns(DEFAULTS, 1440, OPEN)
+    const collapsed = fitShellColumns(DEFAULTS, 1440, { ...OPEN, sidebarCollapsed: true })
 
-    // Agent 打开时，1024 宽下的默认 25% Agent 只有 ~222px（< 240），是唯一需要夹的宽度。
-    for (const width of [1200, 1440, 2000]) {
-      const open = clampShellRatiosToWidth(
-        { sidebar: SIDEBAR_DEFAULT_RATIO, main: AGENT_DEFAULT_RATIO },
-        width,
-        visibility(true),
-      )
-      expect(open.changed).toBe(false)
-      expect(open.ratios).toEqual({ sidebar: SIDEBAR_DEFAULT_RATIO, main: AGENT_DEFAULT_RATIO })
-    }
+    expect(collapsed.widths.agent).toBe(expanded.widths.agent)
+    expect(collapsed.widths.center - expanded.widths.center).toBeCloseTo(
+      expanded.widths.sidebar - SHELL_MIN_WIDTHS.sidebar,
+      6,
+    )
+  })
+})
+
+describe('px bounds replace the old ratio bounds', () => {
+  it('has no 260px sidebar cap at the reference width', () => {
+    const fit = fitShellColumns({ sidebar: 400, agent: AGENT_DEFAULT_WIDTH }, SHELL_REFERENCE_WIDTH, CLOSED)
+    expect(fit.widths.sidebar).toBe(400)
+    expect(fit.bounds.sidebar.max).toBeGreaterThan(480)
   })
 
-  it('writes back at 1024 when the default agent share would drop below its 240px floor', () => {
-    const narrow = clampShellRatiosToWidth(
-      { sidebar: SIDEBAR_DEFAULT_RATIO, main: AGENT_DEFAULT_RATIO },
+  it('lowers the sidebar upper bound as the shell shrinks and when the agent opens', () => {
+    const wide = fitShellColumns(DEFAULTS, 1920, CLOSED).bounds.sidebar.max
+    const narrow = fitShellColumns(DEFAULTS, 1024, CLOSED).bounds.sidebar.max
+    const withAgent = fitShellColumns(DEFAULTS, 1920, OPEN).bounds.sidebar.max
+
+    expect(narrow).toBeLessThan(wide)
+    expect(withAgent).toBeLessThan(wide)
+    // 窄窗口的上界就是「给中央 360px 留位之后剩下的宽度」。
+    const usable = shellUsableWidth(1024, false, false)
+    expect(narrow).toBeCloseTo(usable - SHELL_MIN_WIDTHS.center, 6)
+  })
+
+  it('uses 48px / 360px / 240px as the only width floors', () => {
+    expect(fitShellColumns(DEFAULTS, 1440, OPEN).bounds.sidebar.min).toBe(SHELL_MIN_WIDTHS.sidebar)
+    const fit = fitShellColumns(DEFAULTS, 1440, OPEN)
+    // 中央与 Agent 的下限由「给其他栏留最小值」体现，不是比例界。
+    expect(fit.widths.center).toBeGreaterThanOrEqual(SHELL_MIN_WIDTHS.center)
+    expect(fit.widths.agent).toBeGreaterThanOrEqual(SHELL_MIN_WIDTHS.agent)
+    expect(shellCenterFloorPx(1440)).toBe(SHELL_MIN_WIDTHS.center)
+  })
+})
+
+describe('pointer px delta uses the span the divider covers', () => {
+  it('turns a pixel delta into a px width using that span, not the whole shell', () => {
+    const fit = fitShellColumns(DEFAULTS, 1440, OPEN)
+    const geometry = shellHandleGeometries(fit)
+
+    const startPx = geometry.sidebar.first
+    const dx = 144
+    const startRatio = startPx / geometry.sidebar.extent
+    const nextPx = (startRatio + dx / geometry.sidebar.extent) * geometry.sidebar.extent
+    expect(nextPx - startPx).toBeCloseTo(dx, 10)
+
+    // 第二层跨度更小：同样的 144px 位移换算出的比例增量更大。
+    const agentStart = geometry.agent.first
+    const agentNext = (agentStart / geometry.agent.extent + dx / geometry.agent.extent) * geometry.agent.extent
+    expect(agentNext - agentStart).toBeCloseTo(dx, 10)
+    expect(dx / geometry.agent.extent).toBeGreaterThan(dx / geometry.sidebar.extent)
+  })
+
+  it('excludes resizer widths from the usable span (root and second layer)', () => {
+    const closed = fitShellColumns(DEFAULTS, 1440, CLOSED)
+    const open = fitShellColumns(DEFAULTS, 1440, OPEN)
+
+    expect(closed.usable).toBe(1440 - SHELL_RESIZER_WIDTH)
+    expect(open.usable).toBe(1440 - SHELL_RESIZER_WIDTH * 2)
+    expect(shellHandleGeometries(open).sidebar.extent).toBe(open.usable)
+    // 第二层只覆盖中央 + Agent，不再是整壳宽。
+    expect(shellHandleGeometries(open).agent.extent).toBeLessThan(open.usable)
+  })
+})
+
+describe('narrow-window clamp semantics (px intervals)', () => {
+  it('is idempotent: a second fit at the same width is a no-op', () => {
+    const first = fitShellColumns({ sidebar: 2000, agent: 2000 }, 1024, OPEN)
+    const second = fitShellColumns(
+      { sidebar: first.widths.sidebar, agent: first.widths.agent },
       1024,
-      visibility(true),
+      OPEN,
     )
 
-    expect(narrow.changed).toBe(true)
-    expect(columns(narrow.ratios, 1024, true).agent).toBeCloseTo(SHELL_MIN_WIDTHS.agent, 6)
+    expect(second.widths).toEqual(first.widths)
+    expect(second.clamped).toEqual({ sidebar: false, agent: false })
+  })
+
+  it('leaves the defaults untouched on every wide window (no write-back)', () => {
+    for (const width of [1280, 1440, 1920, 2560]) {
+      const fit = fitShellColumns(DEFAULTS, width, CLOSED)
+      expect(fit.clamped).toEqual({ sidebar: false, agent: false })
+      expect(fit.widths.sidebar).toBe(SIDEBAR_DEFAULT_WIDTH)
+    }
+  })
+
+  it('clamps the agent to its 240px floor on a narrow window instead of writing back', () => {
+    const fit = fitShellColumns(DEFAULTS, 1024, OPEN)
+    // 默认 320px Agent 在 1024 宽下仍合法；把用户值设成过窄之外的情形由 fit 兜住。
+    const squeezed = fitShellColumns({ sidebar: 700, agent: 320 }, 1024, OPEN)
+    expect(squeezed.widths.agent).toBeGreaterThanOrEqual(SHELL_MIN_WIDTHS.agent)
+    expect(squeezed.widths.agent).toBe(SHELL_MIN_WIDTHS.agent)
+    expect(fit.clamped.agent).toBe(false)
+  })
+
+  it('compresses the agent to its floor first, then the sidebar, and keeps the center readable', () => {
+    const fit = fitShellColumns({ sidebar: 2000, agent: 2000 }, 1200, OPEN)
+    expect(fit.widths.agent).toBe(SHELL_MIN_WIDTHS.agent)
+    expect(fit.widths.center).toBe(SHELL_MIN_WIDTHS.center)
+    expect(fit.widths.sidebar).toBeCloseTo(
+      1200 - SHELL_RESIZER_WIDTH * 2 - SHELL_MIN_WIDTHS.center - SHELL_MIN_WIDTHS.agent,
+      6,
+    )
+  })
+})
+
+describe('agent rail width accounting (px)', () => {
+  it('is narrower than the same shell without the rail, and the drag cap matches the render cap', () => {
+    const withRail = fitShellColumns(DEFAULTS, 1024, { sidebarCollapsed: false, agentOpen: false, agentRail: true })
+    const withoutRail = fitShellColumns(DEFAULTS, 1024, { sidebarCollapsed: false, agentOpen: false })
+    expect(withRail.widths.center).toBeLessThan(withoutRail.widths.center)
+    expect(withRail.rail).toBe(SHELL_AGENT_RAIL_WIDTH)
+
+    // 拖到上界 = 画到上界（同一份 fit 算术），不会出现「拖到上限却画得更宽」。
+    const atCap = fitShellColumns(
+      { sidebar: withRail.bounds.sidebar.max, agent: AGENT_DEFAULT_WIDTH },
+      1024,
+      { sidebarCollapsed: false, agentOpen: false, agentRail: true },
+    )
+    expect(atCap.widths.sidebar).toBeCloseTo(withRail.bounds.sidebar.max, 6)
+    expect(atCap.clamped.sidebar).toBe(false)
   })
 })

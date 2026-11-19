@@ -1,14 +1,16 @@
-import { fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { getLearningUnitReading } from '@/lib/api'
+import { askDocument } from '@/lib/clients/documents'
 import type { ReadingResponse } from '@/lib/api-types'
 import type { ContentRef } from '@/lib/workspace/content-ref'
 import { ReadingView } from './ReadingView'
 import { createReadingAdapter } from './reading-adapter'
 import { createReadingViewEntry } from './index'
 
-vi.mock('@/lib/api', () => ({ getLearningUnitReading: vi.fn() }))
+vi.mock('@/lib/api', () => ({ getLearningUnitReading: vi.fn(), getLearningUnits: vi.fn() }))
+vi.mock('@/lib/clients/documents', () => ({ askDocument: vi.fn() }))
 
 const READING: ReadingResponse = {
   documentId: 'doc_1',
@@ -36,6 +38,11 @@ const READING: ReadingResponse = {
   ],
 }
 
+/** fixture 数据：正文块、来源行、mock 的读取错误。 */
+const BLOCK_TEXT = READING.blocks[0]!.text
+const UNIT_LINE = `${READING.unitTitle} · 修订 ${READING.contentRevisionId}`
+const BACKEND_ERROR = '后端不可用'
+
 const CONTENT: ContentRef = { kind: 'reading', documentId: 'doc_1', unitId: 'unit_1' }
 const INIT = { paneId: 'pane_1', tabId: 'tab_1' }
 
@@ -56,9 +63,13 @@ describe('阅读视图', () => {
     await adapter.load(CONTENT)
 
     expect(getLearningUnitReading).toHaveBeenCalledWith('doc_1', 'unit_1')
-    // 正文块与“原文片段”两处都会出现这段文字。
-    expect(await screen.findAllByText('第一段正文')).toHaveLength(2)
-    expect(screen.getByTestId('reading-meta')).toHaveTextContent('第一单元 · 修订 rev_a')
+    // 正文块与“原文片段”两处都会出现这段文字：用两块的根元素分别断言。
+    const view = await screen.findByTestId('reading-view')
+    await waitFor(() => expect(within(view).getAllByRole('article')).toHaveLength(2))
+    const [blocksArticle, sourceArticle] = within(view).getAllByRole('article')
+    expect(blocksArticle.querySelector('pre')).toHaveTextContent(BLOCK_TEXT)
+    expect(sourceArticle).toHaveTextContent(BLOCK_TEXT)
+    expect(screen.getByTestId('reading-meta')).toHaveTextContent(UNIT_LINE)
   })
 
   it('没有 adapter 时给出恢复占位而不是崩溃', () => {
@@ -76,7 +87,7 @@ describe('阅读视图', () => {
 
     await adapter.load(CONTENT)
 
-    expect(await screen.findByText('后端不可用')).toBeInTheDocument()
+    expect(await screen.findByRole('alert')).toHaveTextContent(BACKEND_ERROR)
   })
 
   it('只接受 reading 引用', async () => {
@@ -85,6 +96,31 @@ describe('阅读视图', () => {
 
     expect(adapter.readingModel.getSnapshot().status).toBe('error')
     expect(adapter.readContext()).toBeNull()
+  })
+})
+
+describe('资料问答接线', () => {
+  it('问答区在阅读视图里，引用点回原文走既有的 chunkId 定位', async () => {
+    vi.mocked(askDocument).mockReset()
+    vi.mocked(askDocument).mockResolvedValue({
+      documentId: 'doc_1',
+      question: '讲了什么',
+      answer: '讲了三步训练流程。',
+      citations: [{ pageNumber: 3, chunkId: 'chunk_1', quote: '第一段正文' }],
+      status: 'answered',
+      errorMessage: null,
+    })
+    const adapter = createReadingAdapter(INIT)
+    renderReading(adapter)
+    await adapter.load(CONTENT)
+
+    fireEvent.change(screen.getByLabelText('问这份资料'), { target: { value: '讲了什么' } })
+    fireEvent.click(screen.getByRole('button', { name: '提问' }))
+
+    const list = await screen.findByRole('list', { name: '来源引用' })
+    fireEvent.click(within(list).getByRole('button', { name: '第 3 页' }))
+
+    expect(adapter.readingModel.getSnapshot().chunkId).toBe('chunk_1')
   })
 })
 
@@ -114,14 +150,12 @@ describe('引用跳转与滚动', () => {
     renderReading(adapter)
     await adapter.load(CONTENT)
 
-    const jump = await screen.findByRole('button', { name: '定位引用 chunk_1' })
+    // 引用跳转按钮：`aria-pressed` 是它的结构身份（文案由 chunkId 拼出）。
+    const jump = await screen.findByRole('button', { pressed: false })
     fireEvent.click(jump)
 
     expect(adapter.readingModel.getSnapshot().chunkId).toBe('chunk_1')
-    expect(screen.getByRole('button', { name: '定位引用 chunk_1' })).toHaveAttribute(
-      'aria-pressed',
-      'true',
-    )
+    expect(screen.getByRole('button', { pressed: true })).toHaveAttribute('aria-pressed', 'true')
 
     fireEvent.click(screen.getByRole('button', { name: '取消定位' }))
     expect(adapter.readingModel.getSnapshot().chunkId).toBeNull()

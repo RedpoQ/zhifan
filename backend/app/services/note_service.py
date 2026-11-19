@@ -69,6 +69,7 @@ from app.storage.note_repository import (
     get_note_folder,
     get_note_tag,
     get_note_view,
+    get_note_revision as _get_note_revision_row,
     insert_note,
     insert_note_folder,
     insert_note_link,
@@ -330,6 +331,138 @@ def _replay(
 
 
 # ---------------------------------------------------------------------------
+# Composable in-transaction entry points
+#
+# A cross-owner command (study threads) has to create a note / append a revision
+# as *part of its own* SQLite transaction. These helpers run on a caller-owned
+# connection and never begin, commit or roll back. Idempotency and revision
+# expectations stay with the caller's command receipt, so the note revision is
+# written with no key: retrying the command never reaches this helper because
+# the receipt is checked first. The public ``create_note`` / ``update_note``
+# keep owning their own transaction.
+# ---------------------------------------------------------------------------
+
+
+def get_note_in_tx(conn: sqlite3.Connection, note_id: str) -> dict[str, Any] | None:
+    """Read one live-or-deleted note inside a caller-owned transaction."""
+    row = get_note_view(conn, _require_id(note_id))
+    return None if row is None else _note_dict(row)
+
+
+def get_note_revision_in_tx(
+    conn: sqlite3.Connection, note_id: str, revision: int
+) -> dict[str, Any] | None:
+    """Read a historical revision (the quote a checkpoint was written against)."""
+    row = _get_note_revision_row(conn, _require_id(note_id), _require_revision(revision))
+    if row is None:
+        return None
+    return {
+        "noteId": row["note_id"],
+        "revision": int(row["revision"]),
+        "title": row["title"],
+        "bodyMarkdown": row["body_markdown"],
+        "createdAt": row["created_at"],
+    }
+
+
+def create_note_in_tx(
+    conn: sqlite3.Connection,
+    *,
+    title: str,
+    body_markdown: str = "",
+    note_id: str | None = None,
+    timestamp: str | None = None,
+    idempotency_key: str | None = None,
+    request_fingerprint: str | None = None,
+) -> dict[str, Any]:
+    """Create note revision 1 inside the caller's transaction (no commit)."""
+    clean_title = _require_title(title)
+    body = _require_body(body_markdown)
+    identifier = _require_id(note_id) if note_id is not None else f"note-{uuid.uuid4().hex}"
+    created_at = timestamp or _now()
+    if get_note_view(conn, identifier) is not None:
+        raise NoteError(
+            "IDEMPOTENCY_CONFLICT",
+            "笔记标识已存在，请改用新的笔记标识。",
+            409,
+            details={"noteId": identifier},
+        )
+    insert_note(conn, id=identifier, created_at=created_at, updated_at=created_at)
+    insert_note_revision(
+        conn,
+        note_id=identifier,
+        revision=1,
+        title=clean_title,
+        body_markdown=body,
+        idempotency_key=idempotency_key,
+        request_fingerprint=request_fingerprint,
+        created_at=created_at,
+    )
+    _sync_note_links(
+        conn, note_id=identifier, revision=1, body_markdown=body, created_at=created_at
+    )
+    return _write_result(APPLIED, _note_dict(get_note_view(conn, identifier)))
+
+
+def update_note_in_tx(
+    conn: sqlite3.Connection,
+    note_id: str,
+    *,
+    expected_revision: int,
+    title: str | None = None,
+    body_markdown: str | None = None,
+    timestamp: str | None = None,
+    idempotency_key: str | None = None,
+    request_fingerprint: str | None = None,
+) -> dict[str, Any]:
+    """Append a note revision inside the caller's transaction (no commit)."""
+    identifier = _require_id(note_id)
+    expected = _require_revision(expected_revision)
+    if title is None and body_markdown is None:
+        raise NoteError("INVALID_NOTE_INPUT", "更新必须包含标题或正文。")
+    new_title = None if title is None else _require_title(title)
+    new_body = None if body_markdown is None else _require_body(body_markdown)
+    updated_at = timestamp or _now()
+    current = get_note_view(conn, identifier)
+    if current is None:
+        raise NoteError("RESOURCE_NOT_FOUND", "笔记不存在。", 404)
+    if current["deleted_at"] is not None:
+        raise NoteError("RESOURCE_NOT_FOUND", "笔记已删除，无法编辑。", 404)
+    if int(current["current_revision"]) != expected:
+        raise _conflict(identifier, int(current["current_revision"]))
+    next_revision = expected + 1
+    stored_title = new_title if new_title is not None else current["title"]
+    stored_body = new_body if new_body is not None else current["body_markdown"]
+    insert_note_revision(
+        conn,
+        note_id=identifier,
+        revision=next_revision,
+        title=stored_title,
+        body_markdown=stored_body,
+        idempotency_key=idempotency_key,
+        request_fingerprint=request_fingerprint,
+        created_at=updated_at,
+    )
+    moved = advance_current_revision(
+        conn,
+        note_id=identifier,
+        expected_revision=expected,
+        next_revision=next_revision,
+        updated_at=updated_at,
+    )
+    if moved != 1:
+        raise _conflict(identifier, expected)
+    _sync_note_links(
+        conn,
+        note_id=identifier,
+        revision=next_revision,
+        body_markdown=stored_body,
+        created_at=updated_at,
+    )
+    return _write_result(APPLIED, _note_dict(get_note_view(conn, identifier)))
+
+
+# ---------------------------------------------------------------------------
 # Writes
 # ---------------------------------------------------------------------------
 
@@ -366,38 +499,19 @@ def create_note(
         replayed = _replay(conn, key, fingerprint)
         if replayed is not None:
             return replayed
-        target = get_note_view(conn, identifier)
-        if target is not None:
-            raise NoteError(
-                "IDEMPOTENCY_CONFLICT",
-                "笔记标识已存在，请改用新的笔记标识。",
-                409,
-                details={"noteId": identifier},
-            )
-        insert_note(
-            conn, id=identifier, created_at=timestamp, updated_at=timestamp
-        )
-        insert_note_revision(
+        # One mutation path: the public entry and the composable entry both run
+        # the same insert/link sequence; only the transaction owner differs.
+        result = create_note_in_tx(
             conn,
-            note_id=identifier,
-            revision=1,
             title=clean_title,
             body_markdown=body,
+            note_id=identifier,
+            timestamp=timestamp,
             idempotency_key=key,
             request_fingerprint=None if key is None else fingerprint,
-            created_at=timestamp,
         )
-        _sync_note_links(
-            conn,
-            note_id=identifier,
-            revision=1,
-            body_markdown=body,
-            created_at=timestamp,
-        )
-        note = _note_dict(get_note_view(conn, identifier))
         conn.commit()
-    return _write_result(APPLIED, note)
-
+    return result
 
 def update_note(
     note_id: str,
@@ -432,28 +546,16 @@ def update_note(
         replayed = _replay(conn, key, fingerprint)
         if replayed is not None:
             return replayed
-
-        current = get_note_view(conn, identifier)
-        if current is None:
-            raise NoteError("RESOURCE_NOT_FOUND", "笔记不存在。", 404)
-        if current["deleted_at"] is not None:
-            raise NoteError("RESOURCE_NOT_FOUND", "笔记已删除，无法编辑。", 404)
-        if int(current["current_revision"]) != expected:
-            raise _conflict(identifier, int(current["current_revision"]))
-
-        next_revision = expected + 1
         try:
-            insert_note_revision(
+            result = update_note_in_tx(
                 conn,
-                note_id=identifier,
-                revision=next_revision,
-                title=new_title if new_title is not None else current["title"],
-                body_markdown=(
-                    new_body if new_body is not None else current["body_markdown"]
-                ),
+                identifier,
+                expected_revision=expected,
+                title=new_title,
+                body_markdown=new_body,
+                timestamp=timestamp,
                 idempotency_key=key,
                 request_fingerprint=fingerprint,
-                created_at=timestamp,
             )
         except sqlite3.IntegrityError as exc:
             # Losing a race on either the revision slot or the idempotency key.
@@ -462,34 +564,13 @@ def update_note(
             replayed_after_race = _replay(conn, key, fingerprint)
             if replayed_after_race is not None:
                 return replayed_after_race
-            raise _conflict(identifier, int(current["current_revision"])) from exc
-
-        moved = advance_current_revision(
-            conn,
-            note_id=identifier,
-            expected_revision=expected,
-            next_revision=next_revision,
-            updated_at=timestamp,
-        )
-        if moved != 1:
-            raise _conflict(identifier, expected)
-
-        # The link set is derived from the revision that was just written, in the
-        # same transaction: a rollback takes the links with it, and a conflict
-        # leaves the previous set untouched.
-        _sync_note_links(
-            conn,
-            note_id=identifier,
-            revision=next_revision,
-            body_markdown=(
-                new_body if new_body is not None else current["body_markdown"]
-            ),
-            created_at=timestamp,
-        )
-        note = _note_dict(get_note_view(conn, identifier))
+            current = get_note_view(conn, identifier)
+            raise _conflict(
+                identifier,
+                int(current["current_revision"]) if current is not None else expected,
+            ) from exc
         conn.commit()
-    return _write_result(APPLIED, note)
-
+    return result
 
 def soft_delete_note(
     note_id: str,

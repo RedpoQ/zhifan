@@ -81,7 +81,8 @@ def _api_database(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
 
 
 def _seed_task(*, suffix: str = "detail", status: str = "pending") -> str:
-    """Persist one executable task and advance it to ``status`` via the public API."""
+    """显式种下冻结前的历史任务，读取测试不经过已禁止的写入口。"""
+    from tests.legacy_review_fixtures import seed_task
     db_path = database.get_default_database_path()
     timestamp = datetime.now(UTC).isoformat(timespec="seconds")
     document_id = f"doc-{suffix}"
@@ -157,12 +158,14 @@ def _seed_task(*, suffix: str = "detail", status: str = "pending") -> str:
         )
         conn.commit()
 
+    # weakness 任务已退役，历史状态只能由 fixture 显式构造。
+    with database.connection(db_path) as conn:
+        task_id = seed_task(conn, weakness_id, status=status)
+        conn.commit()
     task = get_or_create_review_task(weakness_id, db_path=db_path)
     assert task is not None
-    if status in {"in_progress", "awaiting_validation"}:
-        assert start_review_task(task.id, db_path=db_path) is not None
-    if status == "awaiting_validation":
-        assert complete_review_task_action(task.id, db_path=db_path) is not None
+    assert task.id == task_id
+    assert task.status == status
     return task.id
 
 

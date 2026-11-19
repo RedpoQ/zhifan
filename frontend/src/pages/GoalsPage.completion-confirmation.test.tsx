@@ -349,10 +349,9 @@ describe('GoalsPage completion reconfirmation ③: applied', () => {
       expect(noticeOf('goal-1')).toHaveAttribute('data-completion-confirmation', 'confirmed'),
     )
     const expectedDate = readClock(new Date(CONFIRMED_AT)).todayLocalDate
-    expect(within(noticeOf('goal-1')).getByText(new RegExp(`确认日期 ${expectedDate}`))).toHaveAttribute(
-      'data-confirmation-date',
-      expectedDate,
-    )
+    const confirmedOn = noticeOf('goal-1').querySelector('[data-confirmation-date]')
+    expect(confirmedOn).toHaveAttribute('data-confirmation-date', expectedDate)
+    expect(confirmedOn).toHaveTextContent(`确认日期 ${expectedDate}`)
     expect(screen.getByRole('status')).toHaveTextContent('完成条件已重新确认。')
     // 按钮随状态消失，不留在已确认的卡片上。
     expect(within(noticeOf('goal-1')).queryAllByRole('button')).toHaveLength(0)

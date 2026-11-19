@@ -4,7 +4,9 @@
  * 计划 §8.1 要求的字段都在这里：
  * - `rendererKind`：由哪个渲染器解释（当前只有 `openui`）；
  * - `schemaVersion`：**artifact 外层**结构版本；
- * - `catalogVersion`：组件目录版本（组件增删或属性规则变化时递增）；
+ * - `catalogVersion`：组件目录版本（组件增删或属性规则变化时递增）。v2 新增组件/属性，
+ *   但 **v1 文档仍是合法子集**：`SUPPORTED_CATALOG_VERSIONS` 里的版本都按同一份白名单
+ *   校验与渲染；新写入的 artifact 一律是 v2。
  * - `raw`：模型原始生成内容，原样保留，用于不兼容时降级展示与追查；
  * - `document`：校验后的可执行描述（只含白名单组件与规范化属性）；
  * - `sources`：真实来源引用；没有来源就是空数组，不伪造；
@@ -20,7 +22,8 @@ import {
   isUnresolvedContent,
   type ContentRef,
 } from '../content-ref'
-import { OPENUI_CATALOG_VERSION } from './catalog'
+import { SUPPORTED_CATALOG_VERSIONS } from './catalog'
+import { decodePracticeChoice, practiceBindingIssue, type OpenUIPracticeChoice } from './practice'
 import {
   validateOpenUIDocument,
   type OpenUIDiagnostic,
@@ -44,6 +47,11 @@ export type OpenUIArtifact = {
   /** 临时教学：可恢复，但允许用户清理（计划 §6.4）。 */
   ephemeral: boolean
   title: string | null
+  /**
+   * 后端验证过的选项绑定（迁移 0019）。存在时，练习卡的选项文本与提交的 key
+   * 都以它为准，文档里的同名属性不参与判定；不含任何答案信息。
+   */
+  practiceChoice: OpenUIPracticeChoice | null
 }
 
 export type OpenUIIncompatibleReason = 'schema-version' | 'catalog-version'
@@ -103,11 +111,11 @@ export function decodeOpenUIArtifact(input: unknown): OpenUIArtifactDecodeResult
   }
 
   const catalogVersion = input.catalogVersion
-  if (catalogVersion !== OPENUI_CATALOG_VERSION) {
+  if (typeof catalogVersion !== 'number' || !SUPPORTED_CATALOG_VERSIONS.includes(catalogVersion)) {
     return {
       status: 'incompatible',
       reason: 'catalog-version',
-      message: `该交互内容使用 catalogVersion ${describeVersion(catalogVersion)}，当前组件目录是 ${OPENUI_CATALOG_VERSION}。`,
+      message: `该交互内容使用 catalogVersion ${describeVersion(catalogVersion)}，当前支持的版本是 ${SUPPORTED_CATALOG_VERSIONS.join(' / ')}。`,
       raw,
       title,
       artifactId,
@@ -122,6 +130,7 @@ export function decodeOpenUIArtifact(input: unknown): OpenUIArtifactDecodeResult
   }
 
   const sources = readSources(input.sources, diagnostics)
+  const practiceChoice = readPracticeChoice(input.practiceChoice, validation.document, diagnostics)
 
   return {
     status: 'ok',
@@ -130,15 +139,36 @@ export function decodeOpenUIArtifact(input: unknown): OpenUIArtifactDecodeResult
       artifactId,
       rendererKind: 'openui',
       schemaVersion: OPENUI_ARTIFACT_SCHEMA_VERSION,
-      catalogVersion: OPENUI_CATALOG_VERSION,
+      catalogVersion,
       raw,
       document: validation.document,
       sources,
       revision,
       ephemeral: input.ephemeral === true,
       title,
+      practiceChoice,
     },
   }
+}
+
+function readPracticeChoice(
+  value: unknown,
+  document: OpenUIDocument,
+  diagnostics: OpenUIDiagnostic[],
+): OpenUIPracticeChoice | null {
+  if (value === undefined || value === null) return null
+  const practice = decodePracticeChoice(value)
+  if (!practice) {
+    diagnostics.push({
+      level: 'warning',
+      code: 'invalid-prop',
+      message: '练习选项绑定无效，已忽略；本次作答不会自动判定。',
+    })
+    return null
+  }
+  const issue = practiceBindingIssue(document.nodes, practice)
+  if (issue) diagnostics.push({ level: 'warning', code: 'invalid-prop', message: issue })
+  return practice
 }
 
 // ---------------------------------------------------------------------------

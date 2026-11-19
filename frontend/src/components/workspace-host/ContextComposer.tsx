@@ -122,7 +122,15 @@ export function ContextComposer({
         >
           {status.kind === 'sending' ? '正在发送…' : '发送'}
         </button>
-        <p role="status" aria-live="polite" data-testid="context-status" className="min-w-0 text-xs text-[var(--secondary)]">
+        <p
+          role="status"
+          aria-live="polite"
+          data-testid="context-status"
+          data-state={
+            status.kind === 'applied' ? (status.relocated ? 'applied-relocated' : 'applied') : status.kind
+          }
+          className="min-w-0 text-xs text-[var(--secondary)]"
+        >
           {statusText(status)}
         </p>
       </div>

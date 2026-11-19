@@ -389,14 +389,21 @@ def test_real_review_replay_and_reprocess_keep_exact_historical_interpretation(l
     question_service.save_questions([q], db_path=path)
     seeded = seed_historical_performance(q.id, "无关的错误答案", db_path=path)
     assert seeded.weakness_item_id
-    review_task_service.get_or_create_review_task(seeded.weakness_item_id, db_path=path)
+    # 历史解释必须由冻结前事实提供；新验证提交不能写入未知证据。
+    from tests.legacy_review_fixtures import seed_task, seed_unknown_validation, snapshot
+    with closing(database.get_connection(path)) as conn, conn:
+        seed_task(conn, seeded.weakness_item_id, status="awaiting_validation")
     tasks = client.get(f"/api/documents/{doc}/review-tasks").json()["tasks"]
     task = tasks[0]["id"]
-    assert client.post(f"/api/review-tasks/{task}/start").status_code == 200
-    assert client.post(f"/api/review-tasks/{task}/complete").status_code == 200
     delivery = client.get(f"/api/review-tasks/{task}/validation-question")
     assert delivery.status_code == 200 and delivery.json()["stem"] == q.stem
     body = {"answer": q.answer, "idempotencyKey": "slice-2a-review"}
+    frozen = snapshot(path)
+    rejected = client.post(f"/api/review-tasks/{task}/validate", json=body)
+    assert rejected.status_code == 409
+    assert rejected.json()["detail"]["code"] == "LEGACY_WEAKNESS_READ_ONLY"
+    assert snapshot(path) == frozen
+    seed_unknown_validation(path, task, answer=q.answer, key=body["idempotencyKey"])
     result = client.post(f"/api/review-tasks/{task}/validate", json=body)
     assert result.status_code == 200
     before = read_evidence_ledger(db_path=path)

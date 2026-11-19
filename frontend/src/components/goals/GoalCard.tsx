@@ -58,6 +58,7 @@ export function GoalCard({
     <li
       className={`${SURFACE_BLOCK} p-4 ${selected ? 'border-[var(--primary)]' : ''}`}
       data-goal-id={goal.id}
+      data-lifecycle-status={lifecycle}
     >
       <div className="flex flex-wrap items-center gap-2">
         <button

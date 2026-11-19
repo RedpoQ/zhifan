@@ -2,9 +2,9 @@
  * ReviewView 骨架（W6-02）。
  *
  * 形状来自 W3 的 `lib/workspace/view-adapter.ts`（契约 §1.6）与 W0 的内容注册表。
- * 本文件只导出渲染器；adapter 在 `review-session-adapter.ts`，注册表条目在
- * `review-registry.ts`，由 W0/W3 调用
- * `registry.register('review', reviewViewRegistryEntry)` 挂载（不挂路由）。
+ * 本文件只导出渲染器；adapter 在 `review-session-adapter.ts`，注册表条目内联在
+ * `components/workspace-host/registry.ts`（`renderer: ReviewTabContent` +
+ * `new ReviewSessionAdapter`），不挂路由。
  *
  * 本骨架刻意只读：
  * - 它展示真实会话的 scope、生命周期、题目、提示与回答，且提示与回答分栏呈现；
@@ -27,11 +27,16 @@ import {
 } from '@/lib/clients/review'
 import {
   REVIEW_FEEDBACK_SOURCE_LABELS,
-  REVIEW_SELF_ASSESSMENT_LABELS,
+  reviewSelfAssessmentLabel,
   suggestionReasonLabel,
 } from '@/lib/review/review-labels'
+import { sourceRef } from '@/lib/review/review-facts'
 
 import type { TabRendererProps } from '@/components/workspace-host/registry'
+import { NextStepBar } from '@/components/workspace-host/NextStepBar'
+import { SourceBar } from '@/components/workspace-host/SourceBar'
+import { openContent } from '@/lib/workspace/open-content'
+import { teachingArtifactSteps, teachingArtifactTarget } from '@/lib/workspace/next-step'
 
 import { ReviewSessionAdapter } from './review-session-adapter'
 
@@ -41,6 +46,16 @@ function scopeSummary(session: ReviewSession): string {
     .filter(([, value]) => value !== null && value !== undefined)
     .map(([key, value]) => `${key}=${String(value)}`)
   return parts.length > 0 ? parts.join(' · ') : '（范围字段缺失）'
+}
+
+/**
+ * 来源条缺链接时的真实原因：只有「资料段落」范围才可能带单元定位；
+ * 带单元素引但缺单元，与整个范围都没有阅读位置是两件不同的事。
+ */
+function reviewSourceReason(session: ReviewSession): string {
+  return session.scopeKind === 'resource_section'
+    ? '只有文档级定位，没有单元定位'
+    : '这个复习范围没有可回看的阅读位置（只有资料段落范围才有）'
 }
 
 const STATE_LABELS: Record<ReviewSession['state'], string> = {
@@ -116,12 +131,17 @@ function PromptList({
                       <li key={response.id}>
                         <p>{response.body}</p>
                         <p className="text-muted-foreground" data-testid="review-self-assessment">
-                          自评：
                           {response.selfAssessment === null
                             ? '未自评'
-                            : REVIEW_SELF_ASSESSMENT_LABELS[response.selfAssessment]}
-                          {' · '}
-                          来源：用户自报（不是自动判定）
+                            : reviewSelfAssessmentLabel(
+                                response.selfAssessment,
+                                response.selfAssessmentSource ?? response.sourceType,
+                              )}
+                          {response.selfAssessment === null
+                            ? ''
+                            : (response.selfAssessmentSource ?? response.sourceType) === 'user_report'
+                              ? ' · 用户自报（不是自动判定）'
+                              : ' · 来源记录（不是用户自报）'}
                         </p>
                         <div data-testid="review-feedback" className="mt-1 space-y-1">
                           <p className="text-muted-foreground">
@@ -166,13 +186,21 @@ function TeachingSegmentList({ segments }: { segments: ReviewTeachingSegment[] }
     <section data-testid="review-teaching-segments" className="space-y-1 text-xs">
       <h2 className="text-sm font-medium">转教学记录</h2>
       <ul className="space-y-1">
-        {segments.map((segment) => (
-          <li key={segment.id}>
-            {segment.state === 'open' ? '进行中' : '已结束'}：{segment.reason}
-            {segment.artifactKind ? `（${segment.artifactKind}:${segment.artifactId}）` : ''}
-            {segment.draftRef === null ? '' : ` · 草稿引用：${segment.draftRef}`}
-          </li>
-        ))}
+        {segments.map((segment) => {
+          const target = teachingArtifactTarget(segment)
+          return (
+            <li key={segment.id}>
+              {segment.state === 'open' ? '进行中' : '已结束'}：{segment.reason}
+              {segment.artifactKind
+                ? `（${segment.artifactKind}:${segment.artifactId}）`
+                : ''}
+              {target?.status === 'unsupported' ? (
+                <span className="text-muted-foreground"> · {target.reason}</span>
+              ) : null}
+              {segment.draftRef === null ? '' : ` · 草稿引用：${segment.draftRef}`}
+            </li>
+          )
+        })}
       </ul>
       <p className="text-muted-foreground">
         教学结束后回到同一会话与同一活动；作答草稿仍由本视图按草稿引用恢复。
@@ -272,9 +300,18 @@ export function ReviewView({ adapter }: { adapter: ReviewSessionAdapter }) {
     <div className="space-y-4 p-4" data-testid="review-view" data-state={session.state}>
       <header className="space-y-1">
         <h1 className="text-base font-semibold">{session.title ?? '复习会话'}</h1>
-        <p className="text-xs text-muted-foreground" data-testid="review-scope">
-          范围：{session.scopeKind}（{scopeSummary(session)}）
-        </p>
+        <SourceBar
+          label="复习来源"
+          segments={[
+            {
+              key: 'scope',
+              text: `范围：${session.scopeKind}（${scopeSummary(session)}）`,
+              testId: 'review-scope',
+            },
+          ]}
+          to={sourceRef(session).href}
+          notLinkableReason={reviewSourceReason(session)}
+        />
         <p className="text-xs" data-testid="review-state">
           状态：{STATE_LABELS[session.state]} · revision {session.revision}
           {session.activityId ? ` · 活动 ${session.activityId}` : ''}
@@ -314,6 +351,13 @@ export function ReviewView({ adapter }: { adapter: ReviewSessionAdapter }) {
         旧资料的 weakness／recall 复习仍由原服务处理，状态不变；本视图不复制旧任务状态。
         旧状态文案：{Object.values(LEGACY_REVIEW_STATUS_LABELS).join(' / ')}
       </p>
+
+      {/* 只把「已有 artifactId 的转教学片段」接到已注册的 openui / note 渲染器。 */}
+      <NextStepBar
+        steps={teachingArtifactSteps(records.teachingSegments)}
+        onOpen={(step) => openContent(step.content)}
+        label="这段复习里能直接打开的内容"
+      />
     </div>
   )
 }

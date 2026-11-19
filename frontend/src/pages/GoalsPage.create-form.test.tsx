@@ -176,6 +176,22 @@ const CREATE_FIELDS = [
   { label: '完成标准（可选）', value: '' },
 ] as const
 
+/**
+ * 本文件一律用「无定时器」的 userEvent。
+ *
+ * `userEvent.setup()` 默认 `delay: 0`：每次 pointer/keydown/keyup 之间都排一个
+ * `setTimeout`。A1 要往五个输入框敲 26 个字符再选一次类型，累计上百次定时器往返，
+ * 实测它因此成为全量里第三慢的用例（单文件 1.4s、全量 3.0s、CPU 争用 >4s），而
+ * vitest 的默认 `testTimeout` 是 5000ms —— 这条用例在没有一条异步断言的情况下，
+ * 唯一的非确定输入就是「这些定时器排完需要多久」。
+ *
+ * `delay: null` 只是不再在事件之间排队等时间：事件仍逐个派发，act 仍逐个提交，
+ * 断言与产品行为一个字都没改。
+ */
+function setupUser() {
+  return userEvent.setup({ delay: null })
+}
+
 const saveButton = () => screen.getByRole('button', { name: '保存目标' })
 const cancelButton = () => screen.getByRole('button', { name: '取消' })
 
@@ -199,7 +215,7 @@ beforeEach(() => {
 
 describe('GoalsPage 新建目标表单的意图闭环（T1-GOALFORM-01）', () => {
   it('A1 取消回到初始状态且不创建任何对象', async () => {
-    const user = userEvent.setup()
+    const user = setupUser()
     renderGoals()
 
     // 初始状态下「取消」不可点（没有可取消的东西）。
@@ -220,10 +236,13 @@ describe('GoalsPage 新建目标表单的意图闭环（T1-GOALFORM-01）', () =
     expect(screen.getByTestId('location')).toHaveTextContent('/goals')
     // 取消后焦点回到「名称」，可以直接重填。
     expect(screen.getByLabelText('名称')).toHaveFocus()
-  })
+    // 显式预算：本用例一条异步断言都没有，唯一的非确定输入是「跑完要多久」。
+    // 默认 testTimeout 5000ms 在 CPU 争用时实测会被触到（全量里这条是全库第三慢）。
+    // 不写死一个隐形的 5s：真出问题应该表现为断言失败，而不是到点超时。
+  }, 20000)
 
   it('A2 保存失败保留全部输入、显示错误、按钮恢复、不导航', async () => {
-    const user = userEvent.setup()
+    const user = setupUser()
     createGoal.mockRejectedValue(new Error('保存失败'))
     renderGoals()
 
@@ -244,7 +263,7 @@ describe('GoalsPage 新建目标表单的意图闭环（T1-GOALFORM-01）', () =
   })
 
   it('A3 不改任何字段重试时复用同一个 request id', async () => {
-    const user = userEvent.setup()
+    const user = setupUser()
     createGoal.mockRejectedValue(new Error('保存失败'))
     renderGoals()
 
@@ -261,7 +280,7 @@ describe('GoalsPage 新建目标表单的意图闭环（T1-GOALFORM-01）', () =
   })
 
   it('A4 改了字段就是新意图，用新的 request id', async () => {
-    const user = userEvent.setup()
+    const user = setupUser()
     createGoal.mockRejectedValue(new Error('保存失败'))
     renderGoals()
 
@@ -279,7 +298,7 @@ describe('GoalsPage 新建目标表单的意图闭环（T1-GOALFORM-01）', () =
   })
 
   it('A5 成功后表单清空、进详情，下次提交是新 request id', async () => {
-    const user = userEvent.setup()
+    const user = setupUser()
     const created = detail()
     createGoal.mockResolvedValue(created)
     getGoal.mockResolvedValue(created)
@@ -306,7 +325,7 @@ describe('GoalsPage 新建目标表单的意图闭环（T1-GOALFORM-01）', () =
   })
 
   it('A6 409 冲突：错误可见、输入保留、不导航、不自动重试', async () => {
-    const user = userEvent.setup()
+    const user = setupUser()
     createGoal.mockRejectedValue(
       new client.GoalApiError('同一标识已存在。', 'IDEMPOTENCY_CONFLICT', 409),
     )
@@ -324,7 +343,7 @@ describe('GoalsPage 新建目标表单的意图闭环（T1-GOALFORM-01）', () =
   })
 
   it('A6b 409 之后意图作废：下次显式提交用新 id，输入保留、不导航', async () => {
-    const user = userEvent.setup()
+    const user = setupUser()
     createGoal.mockRejectedValue(
       new client.GoalApiError('同一标识已存在。', 'IDEMPOTENCY_CONFLICT', 409),
     )
@@ -345,7 +364,7 @@ describe('GoalsPage 新建目标表单的意图闭环（T1-GOALFORM-01）', () =
   })
 
   it('A7 提交进行中「保存目标」与「取消」都禁用', async () => {
-    const user = userEvent.setup()
+    const user = setupUser()
     // 永远不 settle：停在“写请求飞行中”这一帧。
     createGoal.mockReturnValue(new Promise<GoalDetail>(() => {}))
     renderGoals()
@@ -360,7 +379,7 @@ describe('GoalsPage 新建目标表单的意图闭环（T1-GOALFORM-01）', () =
   })
 
   it('A9 creating 期间六个字段与两个按钮全禁用，敲字也改不了值', async () => {
-    const user = userEvent.setup()
+    const user = setupUser()
     // 永远不 settle：停在“写请求飞行中”这一帧。
     createGoal.mockReturnValue(new Promise<GoalDetail>(() => {}))
     renderGoals()
@@ -381,7 +400,7 @@ describe('GoalsPage 新建目标表单的意图闭环（T1-GOALFORM-01）', () =
   })
 
   it('A4b 改回原值也算改过：不复用被放弃的 id', async () => {
-    const user = userEvent.setup()
+    const user = setupUser()
     createGoal.mockRejectedValue(new Error('保存失败'))
     renderGoals()
 

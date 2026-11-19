@@ -23,14 +23,31 @@ import {
   restoreOpenUIState,
   type OpenUIInteractiveState,
 } from '@/lib/workspace/openui/state'
+import {
+  decodePracticeFeedback,
+  type OpenUIPracticeFeedback,
+} from '@/lib/workspace/openui/feedback'
 import type { OpenUIDiagnostic } from '@/lib/workspace/openui/validate'
 
 export type OpenUIHostOptions = {
   /** 取得 artifact 的原始输入（不可信）。宿主负责鉴权与来源。 */
   resolveArtifact: (artifactId: string) => Promise<unknown>
-  /** 提交回调：由宿主交给领域服务；不在这里写 Attempt。 */
-  onSubmit?: (submission: OpenUISubmission) => void | Promise<void>
+  /**
+   * 提交回调：由宿主交给领域服务；不在这里写 Attempt。
+   *
+   * 可以返回本次提交的后端反馈（判定 / 盲区 / 复习跟进），由视图展示；
+   * 返回 `void` 仍然是合法实现（例如只写观察、不返回回执）。
+   */
+  onSubmit?: (
+    submission: OpenUISubmission,
+  ) => void | OpenUIPracticeFeedback | Promise<void | OpenUIPracticeFeedback>
   now?: () => string
+}
+
+/** 一次提交的反馈，连同它属于哪个组件。 */
+export type OpenUISubmitFeedback = {
+  componentId: string
+  feedback: OpenUIPracticeFeedback
 }
 
 export type OpenUISnapshot =
@@ -42,6 +59,7 @@ export type OpenUISnapshot =
       interactive: OpenUIInteractiveState
       diagnostics: OpenUIDiagnostic[]
       submitError: string | null
+      submitFeedback: OpenUISubmitFeedback | null
     }
   /** 版本不认识：保留原始文本，只读降级。 */
   | { status: 'incompatible'; message: string; raw: string; title: string | null }
@@ -119,6 +137,16 @@ export function createOpenUIAdapter(
       // 提交失败不回滚提交记录：避免用户重复点击产生第二次领域写入。
       void Promise.resolve()
         .then(() => onSubmit(submission))
+        .then((received) => {
+          const feedback = decodePracticeFeedback(received)
+          if (!feedback) return
+          if (snapshot.status !== 'ready') return
+          snapshot = {
+            ...snapshot,
+            submitFeedback: { componentId: submission.componentId, feedback },
+          }
+          emit()
+        })
         .catch((reason: unknown) => {
           const message =
             reason instanceof Error && reason.message ? reason.message : '提交失败，请稍后重试'
@@ -198,6 +226,7 @@ export function createOpenUIAdapter(
         interactive: restored.interactive,
         diagnostics: [...decoded.diagnostics, ...restored.diagnostics],
         submitError: null,
+        submitFeedback: null,
       }
       emit()
     },

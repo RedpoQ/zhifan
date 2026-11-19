@@ -10,8 +10,7 @@ from typing import Any, Literal
 from fastapi import APIRouter, Form, HTTPException, UploadFile
 from pydantic import BaseModel, Field
 
-from app.services import document_processor, get_parser
-from app.services.llm_client import DeepSeekClient, LLMConfigurationError
+from app.services import document_processor, get_parser, model_access
 from app.services.question_answering import ask_document_question
 from app.storage import connection, database, readonly_connection
 from app.storage.repositories import get_document
@@ -316,14 +315,10 @@ async def ask_document(
             detail={"code": "DOCUMENT_NOT_READY", "message": "文档尚未就绪。"},
         )
 
-    # 创建 DeepSeek client
-    try:
-        llm_client = DeepSeekClient.from_env()
-    except LLMConfigurationError as exc:
-        raise HTTPException(
-            status_code=503,
-            detail={"code": "LLM_NOT_CONFIGURED", "message": str(exc)},
-        )
+    # The client comes from the one owner of "is there a model"; without one it
+    # raises ``ModelUnavailable`` and the app-level handler answers 503 with the
+    # same code/reason/message as question generation and grounded AI tasks.
+    llm_client, _provenance = model_access.require_client()
 
     # 调用问答 service
     result = ask_document_question(

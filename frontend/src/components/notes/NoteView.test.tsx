@@ -27,6 +27,10 @@ type Reply = { status?: number; body: unknown }
 type Routes = {
   get?: () => Reply
   put?: (call: Call) => Reply
+  /** 组织面板（`NoteOrganizer`）挂载后立刻会读的三份数据；默认给空集合。 */
+  folders?: () => Reply
+  tags?: () => Reply
+  goals?: () => Reply
 }
 
 function stubApi(routes: Routes): Call[] {
@@ -34,12 +38,22 @@ function stubApi(routes: Routes): Call[] {
   const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
     const method = (init?.method ?? 'GET').toUpperCase()
     const url = String(input)
+    const path = new URL(url).pathname
     const body = init?.body ? (JSON.parse(String(init.body)) as unknown) : undefined
     calls.push({ method, url, body })
 
     let reply: Reply | undefined
-    if (method === 'GET') reply = routes.get?.()
-    if (method === 'PUT') reply = routes.put?.({ method, url, body })
+    if (path.endsWith('/api/notes/folders')) {
+      reply = routes.folders?.() ?? { body: { items: [], unfiledCount: 0 } }
+    } else if (path.endsWith('/api/notes/tags')) {
+      reply = routes.tags?.() ?? { body: { items: [] } }
+    } else if (path.endsWith('/api/goals')) {
+      reply = routes.goals?.() ?? { body: { goals: [], total: 0 } }
+    } else if (method === 'GET') {
+      reply = routes.get?.()
+    } else if (method === 'PUT') {
+      reply = routes.put?.({ method, url, body })
+    }
     if (!reply) reply = { status: 500, body: { detail: { code: 'UNEXPECTED', message: '未预期的请求' } } }
 
     return new Response(JSON.stringify(reply.body), {
@@ -49,6 +63,25 @@ function stubApi(routes: Routes): Call[] {
   })
   vi.stubGlobal('fetch', fetchMock)
   return calls
+}
+
+
+/**
+ * 保留的文案 / 数据：
+ * - 错误提示原文（笔记不存在）与加载状态句属于「用户可见的固定句式」；
+ * - 其余是测试自己的草稿与正文（数据，不是界面文案）。
+ * 状态断言一律读 `data-state`（`NoteView` 已按 view/save 状态挂上），不读状态句。
+ */
+const COPY = {
+  missing: '笔记不存在或已删除',
+  loading: '正在读取…',
+}
+const DRAFT = {
+  edited: '改过的正文',
+  mine: '我的草稿',
+  local: '本地草稿',
+  inPane: '在一个 pane 里输入',
+  editable: '本地可编辑',
 }
 
 const NOTE = {
@@ -98,6 +131,31 @@ function renderNote(
   )
 }
 
+/**
+ * 等编辑器真正可以输入。
+ *
+ * `findByTestId('note-editor')` 只保证 DOM 已提交：正文的 `onChange` 监听是在
+ * `NoteView` 的 `useEffect` 里挂上的，effect 可能还没跑（实测约 1/40 的
+ * `fireEvent.input` 会因此打进还没有监听的 textarea，草稿不 dirty，按钮 disabled，
+ * 后面等元素就一直等不到）。就绪标记由组件在挂载监听后写上、卸载时移除，
+ * 所以这里等的是「监听已挂上」这个事实，不是等时间过去。
+ */
+async function liveEditor(): Promise<HTMLTextAreaElement> {
+  const editor = (await screen.findByTestId('note-editor')) as HTMLTextAreaElement
+  await waitFor(() => expect(editor).toHaveAttribute('data-editor-ready', 'true'))
+  return editor
+}
+
+/** 多个 pane 时，每个编辑器都要等到监听挂上，再往里输入。 */
+async function liveEditors(): Promise<HTMLTextAreaElement[]> {
+  await waitFor(() => {
+    const editors = screen.getAllByTestId('note-editor')
+    expect(editors).toHaveLength(2)
+    for (const editor of editors) expect(editor).toHaveAttribute('data-editor-ready', 'true')
+  })
+  return screen.getAllByTestId('note-editor') as HTMLTextAreaElement[]
+}
+
 beforeEach(() => {
   noteDraftStore.clear(REF)
 })
@@ -111,9 +169,9 @@ describe('读取', () => {
     stubApi({ get: () => ({ body: notePayload() }) })
     renderNote(await hostView())
 
-    expect(screen.getByText('正在读取…')).toBeInTheDocument()
-    const editor = (await screen.findByTestId('note-editor')) as HTMLTextAreaElement
-    expect(screen.getByTestId('note-title')).toHaveTextContent('二分查找笔记')
+    expect(screen.getByTestId('note-meta')).toHaveTextContent(COPY.loading)
+    const editor = await liveEditor()
+    expect(screen.getByTestId('note-title')).toHaveTextContent(NOTE.title)
     expect(editor.value).toBe(NOTE.bodyMarkdown)
     expect(screen.getByTestId('note-meta')).toHaveTextContent('revision 1')
     expect(screen.getByTestId('note-save')).toBeDisabled()
@@ -125,8 +183,8 @@ describe('读取', () => {
     const reportTitle = vi.fn()
     renderNote(await hostView(), true, reportTitle)
 
-    await screen.findByTestId('note-editor')
-    await waitFor(() => expect(reportTitle).toHaveBeenCalledWith('二分查找笔记'))
+    await liveEditor()
+    await waitFor(() => expect(reportTitle).toHaveBeenCalledWith(NOTE.title))
   })
 
   it('把服务端 revision 登记到宿主 adapter 的上下文里', async () => {
@@ -134,7 +192,7 @@ describe('读取', () => {
     const adapter = await hostView()
     renderNote(adapter)
 
-    await screen.findByTestId('note-editor')
+    await liveEditor()
     await waitFor(() => expect(adapter.readContext()?.expectedRevision).toBe(7))
     expect(adapter.readContext()).toMatchObject({
       paneId: 'pane_1',
@@ -157,11 +215,11 @@ describe('读取', () => {
     renderNote(await hostView())
 
     const alert = await screen.findByTestId('note-load-error')
-    expect(alert).toHaveTextContent('笔记不存在或已删除')
+    expect(alert).toHaveTextContent(COPY.missing)
     expect(screen.queryByTestId('note-editor')).not.toBeInTheDocument()
 
-    fireEvent.click(screen.getByText('重试'))
-    expect(await screen.findByTestId('note-editor')).toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: '重试' }))
+    expect(await liveEditor()).toBeInTheDocument()
   })
 })
 
@@ -184,20 +242,20 @@ describe('编辑与保存', () => {
     const adapter = await hostView()
     renderNote(adapter)
 
-    const editor = (await screen.findByTestId('note-editor')) as HTMLTextAreaElement
-    fireEvent.input(editor, { target: { value: '改过的正文' } })
+    const editor = await liveEditor()
+    fireEvent.input(editor, { target: { value: DRAFT.edited } })
 
-    // 编辑器在 effect 里挂上监听：断言要等草稿真的写入（否则是时序碰运气）。
-    await waitFor(() => expect(screen.getByTestId('note-status')).toHaveTextContent('有未保存的修改'))
+    // 编辑器在 effect 里挂上监听（`liveEditor` 已等到）：断言要等草稿真的写入。
+    await waitFor(() => expect(screen.getByTestId('note-status')).toHaveAttribute('data-state', 'dirty'))
     expect(noteDraftStore.isDirty(REF)).toBe(true)
     expect(adapter.isDirty()).toBe(true)
 
     fireEvent.click(screen.getByTestId('note-save'))
 
-    await waitFor(() => expect(screen.getByTestId('note-status')).toHaveTextContent('已保存为 revision 2'))
+    await waitFor(() => expect(screen.getByTestId('note-status')).toHaveAttribute('data-state', 'saved'))
     const put = calls.find((call) => call.method === 'PUT')
     expect(put?.url).toBe('http://127.0.0.1:8010/api/notes/note-1')
-    expect(put?.body).toMatchObject({ expectedRevision: 1, bodyMarkdown: '改过的正文' })
+    expect(put?.body).toMatchObject({ expectedRevision: 1, bodyMarkdown: DRAFT.edited })
     expect(typeof (put?.body as { idempotencyKey: string }).idempotencyKey).toBe('string')
     expect((put?.body as { idempotencyKey: string }).idempotencyKey.length).toBeGreaterThan(0)
     expect(screen.getByTestId('note-meta')).toHaveTextContent('revision 2')
@@ -238,14 +296,15 @@ describe('编辑与保存', () => {
     const adapter = await hostView()
     renderNote(adapter)
 
-    const editor = (await screen.findByTestId('note-editor')) as HTMLTextAreaElement
-    fireEvent.input(editor, { target: { value: '我的草稿' } })
+    const editor = await liveEditor()
+    fireEvent.input(editor, { target: { value: DRAFT.mine } })
     latest = 5
     fireEvent.click(screen.getByTestId('note-save'))
 
     const conflict = await screen.findByTestId('note-conflict')
-    expect(conflict).toHaveTextContent('服务端 revision 5')
-    expect((screen.getByTestId('note-editor') as HTMLTextAreaElement).value).toBe('我的草稿')
+    // 冲突提示里的服务端 revision 是数据：断言数字本身。
+    expect(conflict).toHaveTextContent('5')
+    expect((screen.getByTestId('note-editor') as HTMLTextAreaElement).value).toBe(DRAFT.mine)
     // 冲突不触发自动重写：只发了一次 PUT。
     expect(calls.filter((call) => call.method === 'PUT')).toHaveLength(1)
     // 冲突后保存按钮不可用：必须先读取最新版本或放弃草稿。
@@ -254,14 +313,14 @@ describe('编辑与保存', () => {
     fireEvent.click(screen.getByTestId('note-reload'))
     await waitFor(() => expect(screen.getByTestId('note-meta')).toHaveTextContent('revision 5'))
     // 重新读取后草稿仍在，没有被服务端文本静默覆盖。
-    expect((screen.getByTestId('note-editor') as HTMLTextAreaElement).value).toBe('我的草稿')
+    expect((screen.getByTestId('note-editor') as HTMLTextAreaElement).value).toBe(DRAFT.mine)
     expect(adapter.readContext()?.expectedRevision).toBe(5)
 
     fireEvent.click(screen.getByTestId('note-save'))
-    await waitFor(() => expect(screen.getByTestId('note-status')).toHaveTextContent('已保存为 revision 6'))
+    await waitFor(() => expect(screen.getByTestId('note-status')).toHaveAttribute('data-state', 'saved'))
     const puts = calls.filter((call) => call.method === 'PUT')
     expect(puts).toHaveLength(2)
-    expect(puts[1]?.body).toMatchObject({ expectedRevision: 5, bodyMarkdown: '我的草稿' })
+    expect(puts[1]?.body).toMatchObject({ expectedRevision: 5, bodyMarkdown: DRAFT.mine })
   })
 
   it('放弃本地草稿回到服务端正文', async () => {
@@ -271,8 +330,8 @@ describe('编辑与保存', () => {
     })
     renderNote(await hostView())
 
-    const editor = (await screen.findByTestId('note-editor')) as HTMLTextAreaElement
-    fireEvent.input(editor, { target: { value: '本地草稿' } })
+    const editor = await liveEditor()
+    fireEvent.input(editor, { target: { value: DRAFT.local } })
     fireEvent.click(screen.getByTestId('note-save'))
     await screen.findByTestId('note-conflict')
 
@@ -292,14 +351,13 @@ describe('共享草稿与视图状态', () => {
     renderNote(first)
     renderNote(second)
 
-    await waitFor(() => expect(screen.getAllByTestId('note-editor')).toHaveLength(2))
-    const editors = screen.getAllByTestId('note-editor') as HTMLTextAreaElement[]
+    const editors = await liveEditors()
 
-    fireEvent.input(editors[0], { target: { value: '在一个 pane 里输入' } })
+    fireEvent.input(editors[0], { target: { value: DRAFT.inPane } })
 
-    await waitFor(() => expect(editors[1].value).toBe('在一个 pane 里输入'))
+    await waitFor(() => expect(editors[1].value).toBe(DRAFT.inPane))
     // 两个 view 各自有编辑器实例与 adapter，但草稿是同一份。
-    expect(noteDraftStore.getText(REF)).toBe('在一个 pane 里输入')
+    expect(noteDraftStore.getText(REF)).toBe(DRAFT.inPane)
     expect(first.isDirty()).toBe(true)
     expect(second.isDirty()).toBe(true)
   })
@@ -309,7 +367,7 @@ describe('共享草稿与视图状态', () => {
     const adapter = await hostView(undefined, { selectionStart: 3, selectionEnd: 7, scrollTop: 12 })
     renderNote(adapter)
 
-    const editor = (await screen.findByTestId('note-editor')) as HTMLTextAreaElement
+    const editor = await liveEditor()
     await waitFor(() => expect(editor.selectionStart).toBe(3))
     expect(editor.selectionEnd).toBe(7)
     expect(editor.scrollTop).toBe(12)
@@ -320,7 +378,7 @@ describe('共享草稿与视图状态', () => {
     const adapter = await hostView()
     const { unmount } = renderNote(adapter)
 
-    const editor = (await screen.findByTestId('note-editor')) as HTMLTextAreaElement
+    const editor = await liveEditor()
     editor.setSelectionRange(2, 5)
     editor.scrollTop = 9
     unmount()
@@ -334,7 +392,7 @@ describe('共享草稿与视图状态', () => {
     const adapter = await hostView()
     renderNote(adapter)
 
-    const editor = (await screen.findByTestId('note-editor')) as HTMLTextAreaElement
+    const editor = await liveEditor()
     editor.setSelectionRange(4, 6)
     editor.scrollTop = 3
 
@@ -349,10 +407,10 @@ describe('共享草稿与视图状态', () => {
     stubApi({ get: () => ({ body: notePayload() }) })
     renderNote(null)
 
-    const editor = (await screen.findByTestId('note-editor')) as HTMLTextAreaElement
+    const editor = await liveEditor()
     expect(screen.getByTestId('note-view')).toHaveAttribute('data-adapter', 'missing')
-    fireEvent.input(editor, { target: { value: '本地可编辑' } })
-    await waitFor(() => expect(screen.getByTestId('note-status')).toHaveTextContent('有未保存的修改'))
+    fireEvent.input(editor, { target: { value: DRAFT.editable } })
+    await waitFor(() => expect(screen.getByTestId('note-status')).toHaveAttribute('data-state', 'dirty'))
   })
 
   it('传入非笔记的 ViewAdapter（mock）不崩溃，也不接管编辑器', async () => {
@@ -375,7 +433,7 @@ describe('共享草稿与视图状态', () => {
 
     renderNote(mock)
 
-    await screen.findByTestId('note-editor')
+    await liveEditor()
     expect(screen.getByTestId('note-view')).toHaveAttribute('data-adapter', 'missing')
     // 渲染器不会把自己的编辑器塞给一个不是笔记 adapter 的实现。
     expect(mock.serializeState()).toEqual({ from: 'mock' })
@@ -409,6 +467,6 @@ describe('注册项', () => {
       adapter,
     }
     render(<Renderer {...props} />)
-    expect(await screen.findByTestId('note-editor')).toBeInTheDocument()
+    expect(await liveEditor()).toBeInTheDocument()
   })
 })

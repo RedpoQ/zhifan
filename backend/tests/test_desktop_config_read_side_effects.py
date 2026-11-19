@@ -96,11 +96,14 @@ def test_get_config_and_status_do_not_write_anything(isolated_desktop_config: Pa
     providers = client.get("/api/desktop/providers")
 
     assert response.status_code == 200, response.text
-    # The read still sees the credential, so the upgrade path stays usable.
-    assert response.json()["llm"]["has_api_key"] is True
-    assert response.json()["llm"]["masked_api_key"] == "••••••••"
+    # Intentional semantic change (provider-config unification): the read answers
+    # ``llm`` from the unified provider configuration, so a key that only exists in
+    # the legacy file no longer makes it say "configured". The migration entry
+    # below still sees the plaintext key, which is what keeps the upgrade usable.
+    assert response.json()["llm"]["has_api_key"] is False
+    assert response.json()["llm"]["masked_api_key"] is None
     assert SECRET not in response.text
-    assert status.json()["has_api_key"] is True
+    assert status.json()["has_api_key"] is False
     assert providers.status_code == 200
 
     # Bytes and mtimes unchanged; the secret store was never created.
@@ -128,7 +131,9 @@ def test_get_config_does_not_rewrite_a_migrated_configuration(
 
     response = client.get("/api/desktop/config")
 
-    assert response.json()["llm"]["has_api_key"] is True
+    # Projected from the provider configuration (none here), not from the file:
+    # the read must not resurrect the retired store as a second fact source.
+    assert response.json()["llm"]["has_api_key"] is False
     assert _snapshot(_tracked_paths()) == before
 
 
@@ -156,7 +161,8 @@ def test_explicit_migration_writes_secret_and_blanks_the_config(
     assert json.loads(text)["llm"]["api_key"] == ""
     # The observable state matches the old read-time migration.
     assert desktop_config_service.load_config().llm.api_key == SECRET
-    assert client.get("/api/desktop/config").json()["llm"]["has_api_key"] is True
+    # The legacy store still answers ``load_config``; the read endpoint does not.
+    assert client.get("/api/desktop/config").json()["llm"]["has_api_key"] is False
 
 
 # ---------------------------------------------------------------------------
@@ -202,7 +208,8 @@ def test_migration_failure_is_logged_and_reads_keep_working(
     assert desktop_config_service.CONFIG_FILE.read_text(encoding="utf-8") == legacy_text
     assert not desktop_config_service._secret_file_path().exists()
     assert desktop_config_service.load_config().llm.api_key == SECRET
-    assert client.get("/api/desktop/config").json()["llm"]["has_api_key"] is True
+    # The legacy store still answers ``load_config``; the read endpoint does not.
+    assert client.get("/api/desktop/config").json()["llm"]["has_api_key"] is False
 
 
 def test_migration_swallows_an_unexpected_failure(

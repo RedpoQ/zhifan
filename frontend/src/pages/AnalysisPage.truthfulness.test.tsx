@@ -8,6 +8,11 @@ import * as api from '@/lib/api'
 import type { DocumentDetailResponse, LearningUnitResponse } from '@/lib/api-types'
 import { AnalysisPage } from '@/pages/AnalysisPage'
 
+/** 学习地图上的 `role="status"` 文案：加载中、重新解析回执共用这个角色。 */
+function statusTexts(): string[] {
+  return screen.queryAllByRole('status').map((node) => node.textContent ?? '')
+}
+
 vi.mock('@/lib/api', () => ({
   generateLearningUnits: vi.fn(),
   getDocumentById: vi.fn(),
@@ -38,6 +43,36 @@ function learningUnit(overrides: Partial<LearningUnitResponse> = {}): LearningUn
     status: 'active',
     ...overrides,
   }
+}
+
+// 断言用的常量：产品文案与 fixture 数据各一处来源，断言里不再重复写死。
+const sentinelKeyPoint = '暂无核心要点'
+/** 单元标题行里的同级元素：行文章的 keypoint 计数由页面状态派生。 */
+function countsLine(): Element | null {
+  return globalThis.document.querySelector('[data-unit-counts-status]')
+}
+function unitRow(): Element | null {
+  return globalThis.document.querySelector('article[data-unit-id]')
+}
+function detailPanel(): Element | null {
+  return globalThis.document.querySelector('[data-unit-detail-status="ready"]')
+}
+
+const detailPreviewNote = '规则整理'
+const titleOnly = '只用于标题的内容'
+const summaryOnly = '只用于摘要的内容'
+const heuristicSentence = '仅来自 difficulties 的启发式句子'
+const heuristicShown = '仅显示在补充提示中的启发式句子'
+const trimmedKeyPoint = '保留 的短要点'
+const traceableFallback = '来自原文且可追溯的摘要回退内容'
+const heuristicNotSummary = '启发式困难候选句子足够长但不是正式摘要'
+const secondKeyPoint = '第二个持久化要点'
+
+/** 头部「待复习点」度量块：`data-weakness-pending-count` 由页面已有状态派生。 */
+function pendingMetric(): HTMLElement {
+  const metric = globalThis.document.querySelector<HTMLElement>('[data-weakness-pending-count]')
+  expect(metric).not.toBeNull()
+  return metric as HTMLElement
 }
 
 function NavigationTarget() {
@@ -105,8 +140,9 @@ describe('Learning Map content truthfulness', () => {
     expect(confirm).toHaveBeenCalledWith(expect.stringContaining('保留为历史记录'))
     expect(confirm).toHaveBeenCalledWith(expect.stringContaining('旧版训练入口不能继续执行'))
     expect(api.reprocessDocument).toHaveBeenCalledWith(documentFixture.id)
-    expect(await screen.findByText(/当前内容已重新解析并重建/)).toBeInTheDocument()
-    expect(screen.getByText(/历史作答和复习记录已保留/)).toBeInTheDocument()
+    const receipt = await screen.findByRole('status')
+    expect(receipt).toHaveTextContent(/当前内容已重新解析并重建/)
+    expect(receipt).toHaveTextContent(/历史作答和复习记录已保留/)
     expect(window.localStorage.getItem('zhifan.current-learning-unit')).toBeNull()
     confirm.mockRestore()
   })
@@ -157,8 +193,13 @@ describe('Learning Map content truthfulness', () => {
     expect(panel).toHaveAccessibleName('所选学习单元详情')
     expect(panel).not.toHaveClass('hidden')
     expect(panel.className).not.toMatch(/(^|\s)\S*:hidden(\s|$)/)
-    expect(screen.getAllByText(/规则整理/).length).toBeGreaterThan(0)
-    expect(screen.getByRole('link', { name: '资料学习历史' })).toHaveAttribute('href', '/history/doc-1')
+    expect(globalThis.document.querySelector('[data-unit-detail-status="ready"]')).toHaveTextContent(
+      detailPreviewNote,
+    )
+    expect(globalThis.document.querySelector('a[href="/history/doc-1"]')).toHaveAttribute(
+      'href',
+      '/history/doc-1',
+    )
   })
 
   describe.each(['row', 'detail'])('%s learning actions', (surface) => {
@@ -187,23 +228,36 @@ describe('Learning Map content truthfulness', () => {
 
   it.each(['processing', 'failed', 'unexpected'])('shows actual document status %s rather than parsed success', async (status) => {
     renderLearningMap(learningUnit(), false, status)
-    expect(await screen.findByText(status === 'processing' ? '解析中' : status === 'failed' ? '解析失败' : '状态未知（unexpected）')).toBeInTheDocument()
-    expect(screen.queryByText('已解析')).not.toBeInTheDocument()
+    await waitFor(() =>
+      expect(globalThis.document.querySelector('[data-document-status]')).toHaveAttribute(
+        'data-document-status',
+        status,
+      ),
+    )
+    expect(globalThis.document.querySelector('[data-document-status]')).toHaveAttribute(
+      'data-document-status',
+      status,
+    )
+    expect(globalThis.document.querySelector('[data-document-status="ready"]')).toBeNull()
     expect(api.getLearningUnits).not.toHaveBeenCalled()
     expect(api.generateLearningUnits).not.toHaveBeenCalled()
-    expect(screen.queryByRole('link', { name: '阅读完整正文' })).not.toBeInTheDocument()
-    expect(screen.getByRole('link', { name: '资料学习历史' })).toHaveAttribute('href', '/history/doc-1')
+    expect(globalThis.document.querySelector('a[href="/read/doc-1/lu-1"]')).toBeNull()
+    expect(globalThis.document.querySelector('a[href="/history/doc-1"]')).toHaveAttribute(
+      'href',
+      '/history/doc-1',
+    )
   })
 
   it('keeps unavailable weakness data unknown instead of showing zero or an empty state', async () => {
     renderLearningMap(learningUnit(), true)
 
-    expect(await screen.findAllByText('待复习数据暂不可用')).not.toHaveLength(0)
-    const weaknessMetric = screen.getByText('待复习点').parentElement
-    expect(weaknessMetric).not.toBeNull()
-    expect(within(weaknessMetric as HTMLElement).getByText('—')).toBeInTheDocument()
-    expect(screen.queryByText('0 个待复习点')).not.toBeInTheDocument()
-    expect(screen.queryByText('暂无易错点记录')).not.toBeInTheDocument()
+    await waitFor(() =>
+      expect(globalThis.document.querySelector('[data-mistakes-status="error"]')).not.toBeNull(),
+    )
+    expect(pendingMetric()).toHaveAttribute('data-weakness-pending-count', 'unknown')
+    expect(pendingMetric()).toHaveAttribute('data-weakness-status', 'error')
+    expect(pendingMetric()).toHaveAttribute('data-weakness-pending-count', 'unknown')
+    expect(globalThis.document.querySelector('[data-mistakes-status="empty"]')).toBeNull()
   })
 
   it('shows explicit empty states for successful empty persisted content', async () => {
@@ -214,20 +268,24 @@ describe('Learning Map content truthfulness', () => {
       difficulties: [],
     }))
 
-    expect(await screen.findByText('1 个学习单元 · 0 个核心要点')).toBeInTheDocument()
-    expect(screen.getByText('0 个要点')).toBeInTheDocument()
-    expect(screen.getByText('暂无补充提示')).toBeInTheDocument()
-    expect(screen.getByText('暂无易错点记录')).toBeInTheDocument()
+    await waitFor(() =>
+      expect(globalThis.document.querySelector('[data-unit-counts-status]')).toHaveAttribute(
+        'data-unit-counts-status',
+        'ready',
+      ),
+    )
+    expect(globalThis.document.querySelector('[data-unit-counts-status]')).toHaveAttribute('data-unit-count', '1')
+    expect(globalThis.document.querySelector('[data-unit-counts-status]')).toHaveAttribute('data-keypoint-count', '0')
+    expect(globalThis.document.querySelector('[data-supplement-status]')).toHaveAttribute('data-supplement-status', 'empty')
+    expect(globalThis.document.querySelector('[data-mistakes-status]')).toHaveAttribute('data-mistakes-status', 'empty')
+    expect(pendingMetric()).toHaveAttribute('data-weakness-pending-count', '0')
 
-    const weaknessMetric = screen.getByText('待复习点').parentElement
-    expect(weaknessMetric).not.toBeNull()
-    expect(within(weaknessMetric as HTMLElement).getByText('0')).toBeInTheDocument()
-
-    const keyPointSection = screen.getByRole('heading', { name: '核心要点' }).closest('section')
-    expect(keyPointSection).not.toBeNull()
-    expect(within(keyPointSection as HTMLElement).getByText('暂无核心要点')).toBeInTheDocument()
-    expect(within(keyPointSection as HTMLElement).queryByText('只用于标题的内容')).not.toBeInTheDocument()
-    expect(within(keyPointSection as HTMLElement).queryByText('只用于摘要的内容')).not.toBeInTheDocument()
+    const detailKeyPoints = globalThis.document.querySelector(
+      '[data-unit-detail-status="ready"] [data-keypoint-status]',
+    )
+    expect(detailKeyPoints).toHaveAttribute('data-keypoint-status', 'empty')
+    expect(detailKeyPoints).not.toHaveTextContent(titleOnly)
+    expect(detailKeyPoints).not.toHaveTextContent(summaryOnly)
   })
 
   it('treats the persisted empty key-point sentinel as no key-point data', async () => {
@@ -241,30 +299,29 @@ describe('Learning Map content truthfulness', () => {
       sourceRefs: [{ page: 1, excerpt: sourceFallback, chunkId: 'chunk-1' }],
     }))
 
-    expect(await screen.findByText('1 个学习单元 · 0 个核心要点')).toBeInTheDocument()
-    expect(screen.getByText('0 个要点')).toBeInTheDocument()
-    expect(screen.queryByTitle('暂无核心要点')).not.toBeInTheDocument()
+    await waitFor(() => expect(countsLine()).toHaveAttribute('data-keypoint-count', '0'))
+    expect(countsLine()).toHaveAttribute('data-keypoint-count', '0')
+    expect(globalThis.document.querySelector(`[title="${sentinelKeyPoint}"]`)).toBeNull()
 
-    const rowHeading = (await screen.findAllByRole('heading', { name: sourceFallback }))
-      .find((heading) => heading.closest('article'))
-    expect(rowHeading).toBeDefined()
-    const row = rowHeading?.closest('article')
-    expect(row).not.toBeNull()
-    expect(within(row as HTMLElement).getAllByText(sourceFallback).length).toBeGreaterThan(0)
-    expect(within(row as HTMLElement).queryByText('暂无核心要点')).not.toBeInTheDocument()
+    await waitFor(() => expect(unitRow()).toHaveAttribute('data-keypoint-status', 'empty'))
+    expect(unitRow()).toHaveAttribute('data-keypoint-count', '0')
+    expect(unitRow()).toHaveTextContent(sourceFallback)
+    expect(unitRow()).not.toHaveTextContent(sentinelKeyPoint)
 
-    const keyPointSection = screen.getByRole('heading', { name: '核心要点' }).closest('section')
-    expect(keyPointSection).not.toBeNull()
-    expect(within(keyPointSection as HTMLElement).getByText('暂无核心要点')).toBeInTheDocument()
+    const detailKeyPoints = detailPanel()!.querySelector('[data-keypoint-status]')
+    expect(detailKeyPoints).toHaveAttribute('data-keypoint-status', 'empty')
+    expect(detailKeyPoints).toHaveTextContent(sentinelKeyPoint)
+    expect(detailKeyPoints).not.toHaveTextContent(heuristicSentence)
+
+    expect(detailPanel()!.querySelector('[data-supplement-status]')).toHaveAttribute(
+      'data-supplement-status',
+      'present',
+    )
+    expect(detailPanel()!.querySelector('[data-supplement-status]')).toHaveTextContent(heuristicSentence)
+    // 反向断言：不得出现「核心概念 / 重难点摘要 / 暂无重难点记录」这些旧口径。
     expect(
-      within(keyPointSection as HTMLElement).queryByText('仅来自 difficulties 的启发式句子'),
+      screen.queryByText(/核心概念|重难点摘要|暂无重难点记录|个核心概念|个概念$/),
     ).not.toBeInTheDocument()
-
-    expect(screen.getByText('补充提示')).toBeInTheDocument()
-    expect(screen.getByText(/仅来自 difficulties 的启发式句子/)).toBeInTheDocument()
-    expect(screen.queryByText('核心概念')).not.toBeInTheDocument()
-    expect(screen.queryByText('重难点摘要')).not.toBeInTheDocument()
-    expect(screen.queryByText('暂无重难点记录')).not.toBeInTheDocument()
   })
 
   it('renders persisted key points and heuristic difficulties under truthful labels', async () => {
@@ -277,29 +334,27 @@ describe('Learning Map content truthfulness', () => {
       difficulties: ['仅显示在补充提示中的启发式句子'],
     }))
 
-    expect(await screen.findByText('1 个学习单元 · 3 个核心要点')).toBeInTheDocument()
-    expect(screen.getByText('3 个要点')).toBeInTheDocument()
-    expect(screen.getAllByText('保留 的短要点').length).toBeGreaterThan(0)
-    expect(screen.getAllByText('第二个持久化要点').length).toBeGreaterThan(0)
-    expect(screen.getByTitle(longKeyPoint)).toBeInTheDocument()
-    expect(screen.getByText(longKeyPoint)).toBeInTheDocument()
+    await waitFor(() => expect(countsLine()).toHaveAttribute('data-keypoint-count', '3'))
+    expect(countsLine()).toHaveAttribute('data-keypoint-count', '3')
+    expect(unitRow()).toHaveAttribute('data-keypoint-count', '3')
+    expect(unitRow()).toHaveTextContent(trimmedKeyPoint)
+    expect(unitRow()).toHaveTextContent(secondKeyPoint)
+    expect(globalThis.document.querySelector(`[title="${longKeyPoint}"]`)).not.toBeNull()
+    expect(detailPanel()!.querySelector('[data-keypoint-status]')).toHaveTextContent(longKeyPoint)
 
-    const keyPointSection = screen.getByRole('heading', { name: '核心要点' }).closest('section')
-    expect(keyPointSection).not.toBeNull()
+    const detailKeyPoints = detailPanel()!.querySelector('[data-keypoint-status]')
+    expect(detailKeyPoints).not.toHaveTextContent(heuristicShown)
+
+    expect(detailPanel()!.querySelector('[data-supplement-status]')).toHaveAttribute(
+      'data-supplement-status',
+      'present',
+    )
+    expect(detailPanel()!.querySelector('[data-supplement-status]')).toHaveTextContent(heuristicShown)
+
+    // 反向断言：不得出现旧口径「核心概念 / 个核心概念 / 个概念 / 重难点摘要」。
     expect(
-      within(keyPointSection as HTMLElement).queryByText('仅显示在补充提示中的启发式句子'),
+      screen.queryByText(/核心概念|个核心概念|个概念$|重难点摘要/),
     ).not.toBeInTheDocument()
-
-    const supplementDetails = screen.getByText('补充提示').closest('details')
-    expect(supplementDetails).not.toBeNull()
-    expect(
-      within(supplementDetails as HTMLElement).getByText('· 仅显示在补充提示中的启发式句子'),
-    ).toBeInTheDocument()
-
-    expect(screen.queryByText('核心概念')).not.toBeInTheDocument()
-    expect(screen.queryByText(/个核心概念/)).not.toBeInTheDocument()
-    expect(screen.queryByText(/个概念$/)).not.toBeInTheDocument()
-    expect(screen.queryByText('重难点摘要')).not.toBeInTheDocument()
   })
 
   it('does not promote a heuristic difficulty to the learning-unit summary', async () => {
@@ -315,37 +370,34 @@ describe('Learning Map content truthfulness', () => {
       }],
     }))
 
-    const rowHeading = (await screen.findAllByRole('heading', { name: '数据结构基础' }))
-      .find((heading) => heading.closest('article'))
-    expect(rowHeading).toBeDefined()
-    const row = rowHeading?.closest('article')
-    expect(row).not.toBeNull()
-    expect(
-      within(row as HTMLElement).getByText('来自原文且可追溯的摘要回退内容'),
-    ).toBeInTheDocument()
-    expect(
-      within(row as HTMLElement).queryByText('启发式困难候选句子足够长但不是正式摘要'),
-    ).not.toBeInTheDocument()
+    await waitFor(() => expect(unitRow()).not.toBeNull())
+    expect(unitRow()).toHaveTextContent(traceableFallback)
+    expect(unitRow()).not.toHaveTextContent(heuristicNotSummary)
   })
 
   it('does not turn pending unit counts into zero or display actionable stale details', async () => {
     renderLearningMap(learningUnit())
     vi.mocked(api.getLearningUnits).mockReturnValue(new Promise(() => {}))
-    expect(await screen.findByText('正在加载学习单元...')).toBeInTheDocument()
-    expect(screen.getByText('单元与要点数量尚未确认')).toBeInTheDocument()
-    expect(screen.queryByText('0 个学习单元 · 0 个核心要点')).not.toBeInTheDocument()
-    expect(screen.queryByRole('navigation', { name: '单元学习方式' })).not.toBeInTheDocument()
+    await waitFor(() => expect(statusTexts()).toContainEqual(expect.stringContaining('正在加载学习单元')))
+    await waitFor(() =>
+      expect(countsLine()).toHaveAttribute('data-unit-counts-status', 'pending'),
+    )
+    expect(countsLine()).toHaveAttribute('data-unit-counts-status', 'pending')
+    expect(countsLine()).not.toHaveAttribute('data-unit-counts-status', 'ready')
+    expect(globalThis.document.querySelector('[data-unit-actions-status]')).toBeNull()
   })
 
   it('does not generate when unit loading fails and recovers on explicit retry', async () => {
     renderLearningMap(learningUnit())
     vi.mocked(api.getLearningUnits).mockRejectedValueOnce(new Error('单元网络失败')).mockResolvedValueOnce({ documentId: 'doc-1', units: [learningUnit()], total: 1 })
-    expect(await screen.findByText('单元网络失败')).toBeInTheDocument()
+    expect(await screen.findByRole('alert')).toHaveTextContent('单元网络失败')
     expect(api.generateLearningUnits).not.toHaveBeenCalled()
-    expect(screen.queryByRole('navigation', { name: '单元学习方式' })).not.toBeInTheDocument()
-    expect(screen.getByText('单元与要点数量尚未确认')).toBeInTheDocument()
+    expect(globalThis.document.querySelector('[data-unit-actions-status]')).toBeNull()
+    expect(countsLine()).toHaveAttribute('data-unit-counts-status', 'pending')
     await userEvent.click(screen.getByRole('button', { name: '重试' }))
-    expect(await screen.findAllByRole('navigation', { name: '单元学习方式' })).toHaveLength(2)
+    await waitFor(() =>
+      expect(globalThis.document.querySelectorAll('[data-unit-actions-status]')).toHaveLength(2),
+    )
   })
 
   it('distinguishes creating rules from loading and acknowledges a confirmed empty result', async () => {
@@ -353,12 +405,17 @@ describe('Learning Map content truthfulness', () => {
     renderLearningMap(learningUnit())
     vi.mocked(api.getLearningUnits).mockResolvedValue({ documentId: 'doc-1', units: [], total: 0 })
     vi.mocked(api.generateLearningUnits).mockReturnValue(new Promise((done) => { finish = done }))
-    expect(await screen.findByText('正在创建并保存规则学习单元…')).toBeInTheDocument()
-    expect(screen.queryByText('暂无学习单元')).not.toBeInTheDocument()
-    expect(screen.queryByText('0 个学习单元 · 0 个核心要点')).not.toBeInTheDocument()
+    await waitFor(() =>
+      expect(statusTexts()).toContainEqual(expect.stringContaining('正在创建并保存规则学习单元')),
+    )
+    expect(globalThis.document.querySelector('[data-unit-list-status="empty"]')).toBeNull()
+    expect(countsLine()).not.toHaveAttribute('data-unit-counts-status', 'ready')
     await act(async () => { finish({ documentId: 'doc-1', units: [], generated: 0 }) })
-    expect(screen.getByText('暂无学习单元')).toBeInTheDocument()
-    expect(screen.getByText('0 个学习单元 · 0 个核心要点')).toBeInTheDocument()
+    await waitFor(() =>
+      expect(globalThis.document.querySelector('[data-unit-list-status="empty"]')).not.toBeNull(),
+    )
+    expect(countsLine()).toHaveAttribute('data-unit-count', '0')
+    expect(countsLine()).toHaveAttribute('data-keypoint-count', '0')
     expect(api.generateLearningUnits).toHaveBeenCalledExactlyOnceWith('doc-1')
   })
 
@@ -366,7 +423,7 @@ describe('Learning Map content truthfulness', () => {
     renderLearningMap(learningUnit())
     vi.mocked(api.getLearningUnits).mockResolvedValue({ documentId: 'doc-1', units: [], total: 0 })
     vi.mocked(api.generateLearningUnits).mockRejectedValue(new Error('无法创建单元'))
-    expect(await screen.findByText('无法创建单元')).toBeInTheDocument()
+    expect(await screen.findByRole('alert')).toHaveTextContent('无法创建单元')
     expect(screen.queryByText('暂无学习单元')).not.toBeInTheDocument()
     expect(screen.queryByRole('navigation', { name: '单元学习方式' })).not.toBeInTheDocument()
   })
@@ -378,7 +435,7 @@ describe('Learning Map content truthfulness', () => {
     renderLearningMap(learningUnit())
     await screen.findAllByRole('navigation', { name: '单元学习方式' })
     await userEvent.click(screen.getByRole('button', { name: '重新解析资料' }))
-    expect(await screen.findByText('重建失败')).toBeInTheDocument()
+    expect(await screen.findByRole('alert')).toHaveTextContent('重建失败')
     expect(screen.queryByText(/当前内容已重新解析并重建/)).not.toBeInTheDocument()
     expect(JSON.parse(localStorage.getItem('zhifan.current-learning-unit')!).unitId).toBe('lu-1')
     expect(screen.getAllByRole('link', { name: '阅读完整正文' })[0]).toHaveAttribute('href', '/read/doc-1/lu-1')

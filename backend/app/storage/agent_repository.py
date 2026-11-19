@@ -103,6 +103,30 @@ def list_messages(
     return _dicts(rows)
 
 
+def list_recent_messages(
+    conn: sqlite3.Connection,
+    conversation_id: str,
+    *,
+    limit: int = 50,
+) -> list[dict[str, Any]]:
+    """The newest ``limit`` messages, returned oldest-first.
+
+    Reading a conversation backwards is what bounds prompt history without
+    scanning the whole log: the SQL reads at most ``limit`` rows, so a long
+    conversation costs the same as a short one.
+    """
+    rows = conn.execute(
+        """
+        SELECT * FROM messages
+        WHERE conversation_id = ?
+        ORDER BY seq DESC
+        LIMIT ?;
+        """,
+        (conversation_id, limit),
+    ).fetchall()
+    return list(reversed(_dicts(rows)))
+
+
 # ---------------------------------------------------------------------------
 # Runs
 # ---------------------------------------------------------------------------
@@ -177,6 +201,29 @@ def cas_run_state(
     if cursor.rowcount != 1:
         return None
     return get_run(conn, run_id)
+
+
+def list_runs_in_states_for_conversation(
+    conn: sqlite3.Connection,
+    conversation_id: str,
+    *,
+    states: tuple[str, ...],
+) -> list[dict[str, Any]]:
+    """Runs of one conversation in the given states (at most ``len(states)`` rows
+    in practice; the caller decides what an active run means)."""
+
+    if not states:
+        return []
+    placeholders = ", ".join("?" for _ in states)
+    rows = conn.execute(
+        f"""
+        SELECT * FROM agent_runs
+        WHERE conversation_id = ? AND state IN ({placeholders})
+        ORDER BY created_at ASC;
+        """,
+        (conversation_id, *states),
+    ).fetchall()
+    return _dicts(rows)
 
 
 def list_runs_in_states(
@@ -263,6 +310,30 @@ def count_run_events(conn: sqlite3.Connection, run_id: str) -> int:
         "SELECT COUNT(*) FROM run_events WHERE run_id = ?;", (run_id,)
     ).fetchone()
     return int(row[0])
+
+
+def list_artifact_ready_payload_json(
+    conn: sqlite3.Connection, conversation_id: str
+) -> list[str]:
+    """Narrow projection: ``artifact_ready`` payloads owned by one conversation.
+
+    Reads only the events the restore path needs (never the transcript), and
+    joins through ``agent_runs.conversation_id`` so a conversation can only see
+    cards produced by its own runs. Ordered oldest run/event first, which is the
+    order the live client saw them.
+    """
+
+    rows = conn.execute(
+        """
+        SELECT e.payload_json AS payload_json
+        FROM run_events e
+        JOIN agent_runs r ON r.id = e.run_id
+        WHERE r.conversation_id = ? AND e.type = 'artifact_ready'
+        ORDER BY r.created_at ASC, r.id ASC, e.seq ASC;
+        """,
+        (conversation_id,),
+    ).fetchall()
+    return [str(row[0]) for row in rows]
 
 
 # ---------------------------------------------------------------------------
@@ -429,3 +500,254 @@ def list_provider_calls(conn: sqlite3.Connection, run_id: str) -> list[dict[str,
         "SELECT * FROM provider_calls WHERE run_id = ? ORDER BY started_at, id;", (run_id,)
     ).fetchall()
     return _dicts(rows)
+
+
+def list_provider_calls_between(
+    conn: sqlite3.Connection, *, since: str, until: str
+) -> list[dict[str, Any]]:
+    """Every call that started inside ``[since, until)``, oldest first.
+
+    Aggregation stays in the usage service: the honesty rules ("unknown is not
+    zero", "a partial sum is not a total") must not exist twice, once in SQL and
+    once in Python. This primitive only bounds the row set by an index-friendly
+    range on ``started_at``.
+    """
+
+    rows = conn.execute(
+        "SELECT * FROM provider_calls WHERE started_at >= ? AND started_at < ? "
+        "ORDER BY started_at, id;",
+        (since, until),
+    ).fetchall()
+    return _dicts(rows)
+
+
+# ---------------------------------------------------------------------------
+# Provider configuration and prices
+# ---------------------------------------------------------------------------
+
+
+def insert_agent_provider(
+    conn: sqlite3.Connection,
+    *,
+    id: str,
+    name: str,
+    kind: str,
+    protocol: str,
+    base_url: str,
+    credential_ref: str | None,
+    models_json: str,
+    current_model_id: str | None,
+    created_at: str,
+    updated_at: str,
+    auth_mode: str | None = None,
+) -> None:
+    conn.execute(
+        """
+        INSERT INTO agent_providers (
+          id, name, kind, protocol, base_url, credential_ref, models_json,
+          current_model_id, created_at, updated_at, auth_mode
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?);
+        """,
+        (
+            id, name, kind, protocol, base_url, credential_ref, models_json,
+            current_model_id, created_at, updated_at, auth_mode,
+        ),
+    )
+
+
+def update_agent_provider(
+    conn: sqlite3.Connection,
+    *,
+    id: str,
+    name: str,
+    kind: str,
+    protocol: str,
+    base_url: str,
+    credential_ref: str | None,
+    models_json: str,
+    current_model_id: str | None,
+    updated_at: str,
+    auth_mode: str | None = None,
+) -> int:
+    """Update one provider row; the caller has already confirmed it exists."""
+
+    cursor = conn.execute(
+        """
+        UPDATE agent_providers
+        SET name = ?, kind = ?, protocol = ?, base_url = ?, credential_ref = ?,
+            models_json = ?, current_model_id = ?, updated_at = ?, auth_mode = ?
+        WHERE id = ?;
+        """,
+        (
+            name, kind, protocol, base_url, credential_ref, models_json,
+            current_model_id, updated_at, auth_mode, id,
+        ),
+    )
+    return cursor.rowcount
+
+
+def delete_agent_provider(conn: sqlite3.Connection, provider_id: str) -> int:
+    """Delete one provider; its prices go with it (``ON DELETE CASCADE``)."""
+
+    cursor = conn.execute("DELETE FROM agent_providers WHERE id = ?;", (provider_id,))
+    return cursor.rowcount
+
+
+def get_agent_provider(conn: sqlite3.Connection, provider_id: str) -> dict[str, Any] | None:
+    row = conn.execute(
+        "SELECT * FROM agent_providers WHERE id = ?;", (provider_id,)
+    ).fetchone()
+    return None if row is None else dict(row)
+
+
+def list_agent_providers(conn: sqlite3.Connection) -> list[dict[str, Any]]:
+    rows = conn.execute(
+        "SELECT * FROM agent_providers ORDER BY created_at, id;"
+    ).fetchall()
+    return _dicts(rows)
+
+
+def upsert_agent_model_price(
+    conn: sqlite3.Connection,
+    *,
+    provider_id: str,
+    model_id: str,
+    input_per_mtok: float,
+    output_per_mtok: float,
+    currency: str,
+    price_version: str,
+    updated_at: str,
+) -> None:
+    """One price per ``(provider, model)``; saving again replaces it."""
+
+    conn.execute(
+        """
+        INSERT INTO agent_model_prices (
+          provider_id, model_id, input_per_mtok, output_per_mtok, currency,
+          price_version, updated_at
+        ) VALUES (?, ?, ?, ?, ?, ?, ?)
+        ON CONFLICT(provider_id, model_id) DO UPDATE SET
+          input_per_mtok = excluded.input_per_mtok,
+          output_per_mtok = excluded.output_per_mtok,
+          currency = excluded.currency,
+          price_version = excluded.price_version,
+          updated_at = excluded.updated_at;
+        """,
+        (
+            provider_id, model_id, input_per_mtok, output_per_mtok, currency,
+            price_version, updated_at,
+        ),
+    )
+
+
+def delete_agent_model_price(
+    conn: sqlite3.Connection, *, provider_id: str, model_id: str
+) -> int:
+    cursor = conn.execute(
+        "DELETE FROM agent_model_prices WHERE provider_id = ? AND model_id = ?;",
+        (provider_id, model_id),
+    )
+    return cursor.rowcount
+
+
+def get_agent_model_price(
+    conn: sqlite3.Connection, *, provider_id: str, model_id: str
+) -> dict[str, Any] | None:
+    row = conn.execute(
+        "SELECT * FROM agent_model_prices WHERE provider_id = ? AND model_id = ?;",
+        (provider_id, model_id),
+    ).fetchone()
+    return None if row is None else dict(row)
+
+
+def list_agent_model_prices(
+    conn: sqlite3.Connection, provider_id: str
+) -> list[dict[str, Any]]:
+    rows = conn.execute(
+        "SELECT * FROM agent_model_prices WHERE provider_id = ? ORDER BY model_id;",
+        (provider_id,),
+    ).fetchall()
+    return _dicts(rows)
+
+
+# ---------------------------------------------------------------------------
+# Agent settings (migration 0016)
+# ---------------------------------------------------------------------------
+#
+# The single row is created lazily: a read path opens this table read-only and
+# must keep working when nothing was ever written (invariant 4), so every write
+# helper below ensures the row itself. All three facts live in one row on
+# purpose — one write statement can never leave the selection and the migration
+# mark disagreeing about which provider row they describe.
+
+AGENT_SETTINGS_ID = "agent"
+
+
+def get_agent_settings(conn: sqlite3.Connection) -> dict[str, Any] | None:
+    row = conn.execute(
+        "SELECT * FROM agent_settings WHERE id = ?;", (AGENT_SETTINGS_ID,)
+    ).fetchone()
+    return None if row is None else dict(row)
+
+
+def ensure_agent_settings(conn: sqlite3.Connection, *, updated_at: str) -> None:
+    """Create the single row if it does not exist yet; never touches an existing one."""
+
+    conn.execute(
+        """
+        INSERT INTO agent_settings (id, active_provider_id, legacy_desktop_llm_migrated_at, updated_at)
+        VALUES (?, NULL, NULL, ?)
+        ON CONFLICT(id) DO NOTHING;
+        """,
+        (AGENT_SETTINGS_ID, updated_at),
+    )
+
+
+def set_active_provider(
+    conn: sqlite3.Connection, *, provider_id: str | None, updated_at: str
+) -> None:
+    """Write the selection; ``None`` clears it (``PUT /agent/active-provider``)."""
+
+    ensure_agent_settings(conn, updated_at=updated_at)
+    conn.execute(
+        "UPDATE agent_settings SET active_provider_id = ?, updated_at = ? WHERE id = ?;",
+        (provider_id, updated_at, AGENT_SETTINGS_ID),
+    )
+
+
+def set_active_provider_if_unset(
+    conn: sqlite3.Connection, *, provider_id: str, updated_at: str
+) -> bool:
+    """Make ``provider_id`` active only when nothing is selected.
+
+    This is what "the first provider is usable without a second request" means,
+    and it is deliberately a conditional UPDATE: a concurrent second create can
+    never steal a selection the user already sees.
+    """
+
+    ensure_agent_settings(conn, updated_at=updated_at)
+    cursor = conn.execute(
+        """
+        UPDATE agent_settings
+        SET active_provider_id = ?, updated_at = ?
+        WHERE id = ? AND active_provider_id IS NULL;
+        """,
+        (provider_id, updated_at, AGENT_SETTINGS_ID),
+    )
+    return cursor.rowcount == 1
+
+
+def mark_legacy_desktop_llm_migrated(conn: sqlite3.Connection, *, at: str) -> None:
+    """Record that the legacy ``llm`` section has been imported (idempotence mark)."""
+
+    ensure_agent_settings(conn, updated_at=at)
+    conn.execute(
+        "UPDATE agent_settings SET legacy_desktop_llm_migrated_at = ?, updated_at = ? "
+        "WHERE id = ?;",
+        (at, at, AGENT_SETTINGS_ID),
+    )
+
+
+def count_agent_providers(conn: sqlite3.Connection) -> int:
+    row = conn.execute("SELECT COUNT(*) FROM agent_providers;").fetchone()
+    return int(row[0])

@@ -7,6 +7,7 @@ from fastapi import APIRouter, HTTPException
 from pydantic import BaseModel, Field
 
 from app.services.review_task_service import (
+    LegacyWeaknessReviewTaskReadOnlyError,
     ReviewTask,
     ReviewTaskTransitionError,
     complete_review_task_action,
@@ -146,6 +147,22 @@ def _transition_error(exc: ReviewTaskTransitionError) -> HTTPException:
     )
 
 
+def _legacy_read_only_error(exc: LegacyWeaknessReviewTaskReadOnlyError) -> HTTPException:
+    """R1-005 phase 1: the weakness queue is history, not a workflow.
+
+    409 (not 404) on purpose: the row still exists and its history is still
+    readable, so the client should show "已停止推进" beside it rather than
+    pretend the task vanished.
+    """
+    return HTTPException(
+        status_code=409,
+        detail={
+            "code": exc.code,
+            "message": "历史弱点任务已只读，请返回弱点。",
+        },
+    )
+
+
 def _validation_transition_error(
     exc: ReviewValidationTransitionError,
 ) -> HTTPException:
@@ -278,6 +295,8 @@ def start_review(review_task_id: str) -> ReviewTaskResponse:
         )
     except ReviewTaskTransitionError as exc:
         raise _transition_error(exc) from exc
+    except LegacyWeaknessReviewTaskReadOnlyError as exc:
+        raise _legacy_read_only_error(exc) from exc
     if task is None:
         raise _not_found()
     return _response(task)
@@ -292,6 +311,8 @@ def complete_review(review_task_id: str) -> ReviewTaskResponse:
         )
     except ReviewTaskTransitionError as exc:
         raise _transition_error(exc) from exc
+    except LegacyWeaknessReviewTaskReadOnlyError as exc:
+        raise _legacy_read_only_error(exc) from exc
     if task is None:
         raise _not_found()
     return _response(task)
@@ -340,6 +361,8 @@ def validate_review(
         )
     except InvalidObservationSubmission as exc:
         raise HTTPException(status_code=422, detail={"code": "INVALID_OBSERVATION_SUBMISSION", "message": str(exc)}) from exc
+    except LegacyWeaknessReviewTaskReadOnlyError as exc:
+        raise _legacy_read_only_error(exc) from exc
     except ReviewValidationTransitionError as exc:
         raise _validation_transition_error(exc) from exc
     except ReviewValidationAssociationError as exc:

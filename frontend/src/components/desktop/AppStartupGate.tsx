@@ -48,7 +48,7 @@ function DiagnosticsPanel({ status, logs, detailsRef, open }: DiagnosticsPanelPr
       open={open}
       className={`${SURFACE_SECTION} px-5 py-5 text-left`}
     >
-      <summary className="cursor-pointer list-none text-sm font-medium text-[var(--primary-dark)]">
+      <summary className="-my-1.5 inline-flex min-h-6 cursor-pointer items-center py-1.5 list-none text-sm font-medium text-[var(--primary-dark)]">
         高级诊断
       </summary>
       <div className="mt-4 space-y-4 text-sm text-[var(--secondary)]">
@@ -75,7 +75,7 @@ function DiagnosticsPanel({ status, logs, detailsRef, open }: DiagnosticsPanelPr
             )}
           </div>
           <p className="mt-3 text-xs leading-6 text-[var(--secondary)]">
-            启动过程日志同时写入桌面程序所在目录的 desktop-startup.log。
+            以上是内存里的最近运行日志（不写盘、不上传），可能包含本机路径。启动流程还会把固定事件代码写入应用日志目录，有界轮转；路径与清除入口在 设置 → 本地服务状态与日志 里。
           </p>
         </div>
       </div>
@@ -233,6 +233,7 @@ export function AppStartupGate({ children }: AppStartupGateProps) {
     return (
       <div
         data-testid="desktop-startup-gate"
+        data-state={view.phase}
         className="flex min-h-screen flex-col items-center justify-center gap-6 bg-[var(--surface)] px-6 text-center"
       >
         <div className="flex h-16 w-16 items-center justify-center rounded-full bg-[var(--primary)] text-2xl font-bold text-[var(--on-primary)]">
@@ -280,7 +281,12 @@ export function AppStartupGate({ children }: AppStartupGateProps) {
 
   // 启动失败：保持现有的卡片式恢复界面（原因、重试、诊断）。
   return (
-    <div data-testid="desktop-startup-gate" className="min-h-screen bg-[var(--surface)]">
+    <div
+      data-testid="desktop-startup-gate"
+      data-state={view.phase}
+      data-reason={view.reason}
+      className="min-h-screen bg-[var(--surface)]"
+    >
       <header className="sticky top-0 z-10 border-b border-[var(--border)] bg-[var(--panel-bg)]/90 backdrop-blur-sm">
         <div className="mx-auto flex max-w-4xl items-center gap-3 px-6 py-4">
           <div className="flex h-10 w-10 items-center justify-center rounded-card bg-[var(--primary)] text-lg font-bold text-[var(--on-primary)]">

@@ -33,16 +33,21 @@
 | --- | --- | --- | --- | --- |
 | API 边界 | HTTP 契约、请求/响应模型、错误码 → 状态码、端点选连接 | 不拥有业务状态；拥有 API 形状（多写入口复核见 §4.6.1） | `api_router` | `app/api/`（7 个域模块 + `routes/mock.py` + `router.py`） |
 | 文档摄取与解析 | 上传解析、chunk、sidecar 发布、重处理 | `documents`/`pages`/`chunks` 的写入**经由** storage 原语；sidecar 文件布局。**`documents` 多写入口**（复核见 §4.6.1） | `process_document`、`reprocess_document`、`ingest_parsed_document`、`replace_document_content` | `app/services/document_processor.py`、`document_ingestion.py`、`document_parsers.py`、`text_chunker.py`、`pdf_parser.py` |
-| 题目与作答 | 生成/保存题目、作答写 Attempt、产生 Weakness | 「失败作答产生 WeaknessItem」规则；`answer_attempt_idempotency`（幂等键 → 已提交 Attempt 的重试索引，由 `submit_answer_in_connection` 在同一事务写入，不是事实源）；**`weakness_items` 多写入口**（复核见 §4.6.1） | `submit_answer`、`submit_answer_in_connection`、`save_questions*`、`generate_*` | `app/services/answer_service.py`、`question_service.py`、`question_llm_service.py`、`instrument_objective_service.py` |
-| Review 域 | ReviewTask 创建/重开**决策**、启动 reconcile | `review_tasks` 的状态语义与创建时机；**`review_tasks` 多写入口**（复核见 §4.6.1） | `sync_review_task_evidence_in_connection`、`reconcile_decision`、`reconcile_*_review_tasks` | `app/services/review_task_service.py` |
+| 题目与作答 | 生成/保存题目、作答写 Attempt、产生 Weakness | 「失败作答产生 WeaknessItem」与「作答前使用提示（hint dependency）产生 WeaknessItem」两条规则（同一模块、同一事务，都不改写 Attempt 的表现结果）；`answer_attempt_idempotency`（幂等键 → 已提交 Attempt 的重试索引，由 `submit_answer_in_connection` 在同一事务写入，不是事实源）；**`weakness_items` 多写入口**（复核见 §4.6.1） | `submit_answer`、`submit_answer_in_connection`、`save_questions*`、`generate_*` | `app/services/answer_service.py`、`question_service.py`、`question_llm_service.py`、`instrument_objective_service.py` |
+| Review 域 | 历史 ReviewTask 的只读兼容（2026-11-13 起弱点侧停止生长） | `review_tasks` 的状态语义；**弱点侧不再创建行**，`legacy_weakness` 只读（409 `LEGACY_WEAKNESS_READ_ONLY`），`legacy_recall` 仍可写；复核见 §4.6.1 | `sync_review_task_evidence_in_connection`（空操作）、`reconcile_decision`、`reconcile_*_review_tasks`（只读，`created=0`） | `app/services/review_task_service.py` |
 | E2 验证 | 验证题交付与提交、验证历史 | `review_validation_attempts` 与任务验证列的转换；也更新 `weakness_items` 与 `review_tasks` | `get_review_validation_question`、`submit_review_validation` | `app/services/review_validation_service.py` |
 | 无 Key 回忆 | 来源绑定回忆、自检与历史只读、回忆型任务 | `recall_submissions`、`attempt_self_assessments`；回忆型 `review_tasks`（`weakness_item_id IS NULL`） | `get_recall`、`submit_recall`、`save_self_check`、`start_review`、`list_history`、`get_attempt` | `app/services/recall_service.py` |
 | 学习语义层 | 证据解释/聚合、确定性策略、决策轨迹、回路投影、Goal/Objective 版本 | 冻结快照的**读**语义；不写学习者状态 | `interpret_attempt`、`aggregate_evidence`、`evaluate_policy`、`read_learning_loop_projection`、`create_*_version` | `app/services/evidence_interpretation_service.py`、`evidence_aggregation_service.py`、`deterministic_policy_service.py`、`decision_trace_service.py`、`learning_loop_projection_service.py`、`goal_objective_service.py`、`retrieval_contract.py` |
 | 阅读与来源追溯 | 学习单元正文装配、来源可定位校验 | 无自有持久状态（只读） | `read_learning_unit`、`get_chunk_sources` | `app/services/document_reading.py`、`source_traceability.py` |
-| 桌面配置与凭据 | 配置读写、Provider 模型、密钥存储与迁移 | 配置文件与 secret store 内容；迁移只在启动期发生 | `load_config`、`save_config`、`migrate_legacy_credentials`、`secret_store.*` | `app/services/desktop_config_service.py`、`secret_store.py`、`private_files.py`、`llm_client.py` |
+| 桌面配置与凭据 | 配置读写、密钥存储与迁移。**Provider 配置不在本模块**：2026-11-13 的 ADR（`docs/DECISIONS.md`「Agent Provider 配置统一」）之后 `agent_providers` 是唯一事实源，归 `app/services/agent/provider_service.py`；本模块的 `llm` 段只剩迁移源与回滚备份 | 配置文件与 secret store 内容；迁移只在启动期发生 | `load_config`、`save_config`、`migrate_legacy_credentials`、`secret_store.*` | `app/services/desktop_config_service.py`、`secret_store.py`、`private_files.py`、`llm_client.py` |
 | 活动与观察 | 学习活动、外部学习记录、观察事实的追加与只读查询 | `learning_activities` / `activity_resources` / `activity_goals` / `external_learning_records` / `learning_observations` | `start_activity`、`complete_activity`、`record_observation`、`record_external_learning`、`list_observations`、`list_legacy_observation_refs` | `app/services/activity_service.py`、`app/storage/activity_repository.py` |
+| 模型可用性 | 判断当前是否可调用模型、选择实际客户端并解释不可用原因；keyless provider 按可用处理 | 无持久状态；拥有统一模型可用性判定及 `MODEL_NOT_CONFIGURED` 的 `reason` / `settingsPath` 响应形状 | `resolve`、`require_client`、`client_if_available` | `app/services/model_access.py` |
+| Agent 工具策略快照 | 按 run 的显式工具选择与目录可用性生成不可变的只读允许/拒绝判定；这是判定 owner，不是授权 owner，授权与执行仍归 `ActionDispatcher` | 无持久状态；拥有 `ToolPolicySnapshot` 与每工具 `ToolPolicyDecision` 的只读判定结果，不拥有授权或写入状态 | `create_tool_policy_snapshot`、`ToolPolicySnapshot.decision_for` | `app/services/agent/policy_snapshot.py` |
+| Agent 域 | run 状态机与唯一终态提交、对话消息日志、事件流、动作确认与授权、Provider 配置与选择、用量记账、运行时装配与 DSH 适配、学习上下文解析与提示词渲染 | `agent_runs`/`run_events`/`conversations`/`messages`/`agent_actions`/`agent_authorizations`/`provider_calls`/`agent_providers`/`agent_settings`；**run 终态与 assistant 消息在同一事务提交**（`AgentStore.settle_run`，`docs/decisions/ADR-agent-learning-loop-continuity.md`） | `RunService`、`ConversationService`（含 `history_for_prompt`/`ConversationRunRecorder`）、`ActionDispatcher`、`ProviderConfigService`、`UsageService`、`register_persisted_runtime`、`resolve_learning_context`、`render_prompt` | `app/services/agent/`、`app/services/agent_store_sqlite.py`、`app/storage/agent_repository.py` |
+
 | Storage：迁移框架 | 版本账本与步骤执行；历史补丁保持原样 | `schema_migrations` | `init_database`、`registered()`、`Migration` | `app/storage/migrations/`、`app/storage/database.py` |
 | 新复习会话 | 多颗粒度复习会话、提示/回答记录、下次检查建议；不改写旧 ReviewTask。产品入口：学习地图单元「为这个单元开始复习」（create + record_prompt）、`/review`（activate / close / 已结束只读回读） | `review_sessions` / `review_schedules` | `create_session`、`record_prompt`、`record_hint`、`record_response`、`record_feedback`、`activate_session`、`close_session`、`suggest_next_check`、`schedule_next_check`、`update_schedule` | `app/services/review_session_service.py`、`app/storage/review_session_repository.py` |
+| FSRS 卡片 | 独立稳定 ID 的 FSRS-7 卡片与四级训练评分历史；评分状态与历史在一个事务内更新；不拥有既有复习排期 | `fsrs_cards` / `fsrs_review_history` | `create_card`、`record_rating`、`get_card`、`list_reviews` | `app/services/fsrs_card_service.py`、`app/storage/fsrs_repository.py` |
 | 旧复习只读投影 | weakness/recall 两形态的统一只读视图 | 无（只读） | `list_legacy_review_refs` | `app/services/legacy_review_adapter.py`、`app/storage/legacy_review_repository.py` |
 | Storage：连接与迁移 | 连接工厂、schema 初始化与升级 | 数据库文件生命周期；**唯一允许构造 `?mode=ro` 的地方**；`documents.current_content_revision_id` 的迁移回填 | `get_connection`、`get_readonly_connection`、`connection`、`readonly_connection`、`init_database` | `app/storage/database.py` |
 | Storage：SQL 原语 | 所有表的读写原语 | **`review_tasks` 的写 SQL 只在这里**（G3）；各表行级写入规则 | `insert_*`、`get_*`、`list_*`、`update_*`、`require_*` | `app/storage/repositories.py` |
@@ -62,8 +67,12 @@
 | Document 读取 | 当前资料的**唯一**读取者与 `ready`/`processing` 会话投影 | 读取结果、loading/error、轮询预算 | `useDocument()`、`toCurrentDocumentRecord()`、`syncDocumentSession()` | `src/lib/use-document.ts` |
 | 答题会话 | 单元/题目加载与选择、草稿、提交、请求代次守卫、E2 幂等键 | 上述会话状态；`submitRequestIdRef`/`nextRequestIdRef`/`nextQuestionInFlightRef`、`idempotencyRequest` | `useStudySession()`、`useReviewValidationSession()` | `src/lib/use-study-session.ts` |
 | 路由形状 | 承载资料的路由前缀、路由→标题、导航激活 | 无 | `DOCUMENT_ID_ROUTE_PREFIXES`、`pageTitleForPath`、`isLearningMapPath` … | `src/lib/routes.ts` |
-| 队列状态文案 | 队列卡片的标签/徽章/按钮文案与动作 | ReviewTask 状态的**队列展示语义**（不是状态机） | `REVIEW_TASK_LABELS`、`reviewTaskCta`、`reviewTaskAction` | `src/lib/review-task-status.ts` |
 | 桌面 API | 桌面配置 + 后端进程生命周期（唯一 `invoke` 出口） | 无 | `getDesktopConfig`、`startBackend`、`getBackendStatus`、`checkBackendHealth` | `src/lib/desktop-api.ts` |
+| Agent 会话 | 草稿、对话消息投影、当前 run 的本地跟踪与在途 `createRun` 的**唯一所有者**；`AgentDock` 只是订阅者（面板因导航卸载时状态不丢） | 输入草稿、`AgentRunTracker`、AbortController、run/对话错误文案；`localStorage['zhifan.agent-session']` 的会话记忆（只有 `conversationId` + 最近 `runId`，不是事实源，消息只在 SQLite `messages`）；学习上下文选择与预览；保存笔记草稿；「关闭面板 = 停止本地跟踪」（W-1）也在这里判定 | `agentSession`（`getSnapshot`/`subscribe`/`getDraft`/`setDraft`/`send`/`stop`/`recover`/`newConversation`/`setContext`/`openNoteDraft`/`saveNote`/`detach`）、`isFinishedMessage`、`messageStateLabel`、`AGENT_SESSION_STORAGE_KEY`、`RUNTIME_UNAVAILABLE_REASON`、`NO_ACTIVE_PROVIDER_REASON` | `src/lib/agent/session-store.ts` |
+| 外壳布局族 | 当前渲染的是工作台族还是设置族（决定导航卸载时 Agent 是否继续跟踪），以及「返回工作台」的目标路径 | 本会话的族与最后工作台路径（不落盘） | `noteShellRouteFamily`、`currentShellRouteFamily`、`lastWorkspaceLocation` | `src/lib/chrome/shell-route.ts` |
+| 设置分类 | 设置页的活动分类读数：`?tab=` 主入口 + `#hash` 深链兜底（分类清单与解析函数归「路由形状」） | 无 | `useActiveSettingsSection()` | `src/lib/chrome/use-settings-section.ts` |
+| Agent 状态派生（S4，**未实现**） | 五个状态的唯一定义与派生：配置已保存 / 连接测试成功 / Runtime 可用 / Agent 可执行 / 工具可用；两处展示（「AI 与模型」摘要、「运行与诊断」明细）必须共用同一函数 | 无（纯派生） | 待定：`deriveAgentStatus(input)`、`deriveReadiness(config, capability)` | `src/lib/agent-status.ts`（S4 新建） |
+| Agent 运行事实投影（S4，**未实现**） | 本会话最近一次 run 的只读投影（`runId`/`state`/开始时间），供设置页摘要读；**不接管 tracker** | 最近一次 run 的只读快照（内存，不落盘） | 待定：`readRunFacts()`/`subscribeRunFacts()` | `src/lib/agent/run-facts.ts`（S4 新建） |
 | 页面 | 组合布局与页面局部视图状态；不持有资料读取状态 | 部分页面仍有状态文案副本（§8.3） | 各页面组件 | `src/pages/`（15 个页面） |
 | 组件 | 纯展示与交互回调 | 无业务状态 | props | `src/components/`（`layout`/`study`/`reading`/`settings`/`ui`/…） |
 
@@ -77,7 +86,8 @@
 | 进程生命周期与 IPC | Tauri 壳 | 正式 Desktop 以 `python -u -m app.ipc_worker` 拉起 Python worker 并注入 `ZHIFAN_DESKTOP_MODE=1`，经 stdio NDJSON 通信；不启动业务 uvicorn，不绑定业务端口 | `frontend/src-tauri/src/lib.rs` |
 | 业务数据 | Python 后端 | 浏览器 HTTP 与 worker ASGITransport 共用 FastAPI/API/Application 语义；前端不直接访问 SQLite | `backend/app/ipc_worker.py`、`backend/app/main.py`、`backend/app/api/router.py` |
 | 桌面配置与凭据 | 后端 `desktop_config` + `desktop_config_service`/`secret_store` | 前端经 `desktop-config-api.ts` 与统一 client/Transport；`desktop-api.ts` 保留兼容重导出，密钥只以掩码回传 | `backend/app/api/desktop_config.py` |
-| 启动期副作用 | 后端启动钩子 | `init_database` → `reconcile_all_review_tasks` → 桌面模式下的凭据迁移与配置应用 | `backend/app/main.py` |
+| 生成式 HTML 预览（默认浏览器） | Tauri 壳 | 渲染进程**只传 HTML 文本**，没有 path/URL/文件名；壳决定缓存位置（`app_cache_dir()/explainer-preview`）与内容定址文件名，文档先过静态白名单结构校验，`canonicalize` 二次校验后才调壳侧 `open`；不新增 capability、不改 CSP、不存 artifact | `frontend/src-tauri/src/explainer_artifact.rs`、`explainer_html.rs`（命令在 `lib.rs`；前端入口 `src/lib/desktop-api.ts`、`src/lib/explainer-export.ts`；边界见 `docs/EXPLAINER_HTML_EXPORT.md`） |
+| 启动期副作用 | 后端启动钩子 | `init_database` → 桌面模式下的凭据迁移与配置应用。**不再 reconcile review tasks**：读路径不得写库（见 §6） | `backend/app/main.py` |
 
 ## 3. 依赖方向
 
@@ -93,7 +103,7 @@
   禁止跨模块调用 `_` 前缀私有符号（G7 未实现，靠评审）。正例：Agent 工具目录调用 `document_reading.read_learning_unit`。
 - **storage → storage**。正例：`app/storage/repositories.py` 复用 `app/storage/history.py::require_current_question`。
 - **frontend pages/components → lib → api/desktop-api**。正例：`src/pages/WeaknessPage.tsx` 使用
-  `src/lib/review-task-status.ts` 与 `src/lib/use-document.ts`。
+  `src/lib/use-document.ts`。
 
 非法（G1/G2/G3 硬约束）：
 
@@ -211,7 +221,7 @@ Application / Storage。迁移这些站点时，**先抽出 Application 查询�
 | 实体 | 结论 | 依据 |
 | --- | --- | --- |
 | `review_tasks` | 合规 | 写入点（`app/services/review_task_service.py:165,287,508,536`、`review_validation_service.py:290`、`recall_service.py:220,260`）全部经 `app/storage/repositories.py` 原语（G3 强制）；每处对应各自的领域事件（reconcile 决策 / 动作 start·complete / E2 验证结论 / 回忆完成）。转换的前置条件**有三种写法并存**，不是都有 `expected_status` 参数：① `update_review_task_validation`（`repositories.py:788-824`）显式收 `expected_status`；② `update_review_task_started` / `update_review_task_completed`（`:625-656`）把前置状态写死在 SQL `WHERE ... AND status = ?` 里；③ `update_recall_review_task_completed`（`:659-685`）只按 `id` 更新，靠调用方在同一写事务内先读并校验 `in_progress`（`recall_service.py:199-205`）。状态**决策**也不只有一个位置：reconcile 决策在 `review_task_service::reconcile_decision`，start/complete 的转换判断在同模块的对应动作里，E2 转换在 `review_validation_service::submit_review_validation`。 |
-| `weakness_items` | 合规 | 写入口分属「作答失败产生 weakness」（`answer_service.py:331,348,357`）与「验证结论更新 review_status」（`review_validation_service.py:265,302`）两个领域事件，各自经原语、各自在自己的事务内。 |
+| `weakness_items` | 合规 | 写入口分属「作答失败产生 weakness」与「作答前使用提示产生 hint dependency weakness」（同在 `answer_service.py` 的 `submit_answer_in_connection` / `record_hint_dependency_weakness_in_connection`），以及「验证结论更新 review_status」（`review_validation_service.py:265,302`）三个领域事件，各自经原语、各自在自己的事务内。 |
 | `documents` | 合规 | `document_ingestion.py:432`（元数据）、`:505`（`current_content_revision_id`）、`document_processor.py:89`（`status`）各写不同列；`storage/database.py:276` 的迁移只在 `current_content_revision_id IS NULL` 时回填，属于升级边界，不与运行期写入竞争。 |
 
 **结论**：多写入口本身不是整改理由。真正的风险是「不变量被绕开」——将来若某处绕过状态前置条件直接改 `status`，
@@ -231,8 +241,8 @@ Application / Storage。迁移这些站点时，**先抽出 Application 查询�
 1. **先找所有者，再动手**。按 §2 定位归属；同一职责已有所有者时改所有者，不另起一份。
 2. **不复制业务状态机**。ReviewTask 的 reconcile 决策只在
    `app/services/review_task_service.py::reconcile_decision`，动作 start/complete 的转换只在同模块的对应动作里；
-   E2 转换只在 `app/services/review_validation_service.py::submit_review_validation`；队列文案只在
-   `src/lib/review-task-status.ts`；资料身份规则只在 `src/lib/use-current-document-id.ts`。
+   E2 转换只在 `app/services/review_validation_service.py::submit_review_validation`；资料身份规则只在
+   `src/lib/use-current-document-id.ts`。
    （写入口与前置条件的完整清单见 §4.6.1，别按「只有一个决策点」去简化。）
 3. **不因形似而抽象**。`useDocument`（单资料读取）与 `useStudySession`（答题会话）职责不同，保持独立；
    `UploadPage` 的上传相位机形状相近但语义不同，仍留在页面内。抽象前提是有第二个真实调用方。
@@ -245,8 +255,8 @@ Application / Storage。迁移这些站点时，**先抽出 Application 查询�
   UI 会话记忆，由 `src/lib/document-session.ts` 独占，`src/lib/use-document.ts` 是它唯一的业务投影者。
 - **写事务的合法形态**：调用方用 `app/storage/database.py::connection()`（commit/rollback/close 由它负责）；或由拥有
   整个工作单元的服务显式 `BEGIN IMMEDIATE`（`app/services/review_task_service.py`、`recall_service.py`、
-  `review_validation_service.py`、`document_ingestion.py`、`question_service.py`、`learning_unit_service.py`）。
-  API 层自持事务是债务（§4.2），不是合法形态。
+  `review_validation_service.py`、`document_ingestion.py`、`question_service.py`、`learning_unit_service.py`、
+  `fsrs_card_service.py`）。API 层自持事务是债务（§4.2），不是合法形态。
 - **失败即回滚**：服务 `except` 后 `rollback()` 再原样抛出（`app/services/review_task_service.py:347,429,499`）。
   读接口不写库：`app/api/**` 的 26 个 GET handler 无一个打开可写连接；全仓只有 `app/storage/database.py` 构造
   `?mode=ro`，任何只读读取都经同一实现。
@@ -277,8 +287,10 @@ Application / Storage。迁移这些站点时，**先抽出 Application 查询�
 1. **ReviewTask 双形状语义**（`R1-005` BLOCKED）：一表承载历史复习任务与新学习任务，合并/兼容方案未定。
 2. **failed 资料是否接管 current-document 会话**（`R1-014` BLOCKED）：现状是读取 failed 资料不写会话
    （`src/lib/use-document.ts::toCurrentDocumentRecord` 对非 ready/processing 返回 `null`），是当前行为而非已批准合同。
-3. **ReviewTask 展示语义仍有多份页面副本**：`src/lib/review-task-status.ts` 只拥有队列卡片；`src/pages/WeaknessDetailPage.tsx`
+3. **ReviewTask 展示语义没有统一所有者**：`src/pages/WeaknessDetailPage.tsx`
    与 `src/pages/StudyWorkbenchPage.tsx` 各有自己的「等待再次验证 / 本轮验证通过」文案表，没有门禁能发现新增的第三份。
+   原先登记的 `src/lib/review-task-status.ts` 因零消费者已删除（见 [`DECISIONS.md`](DECISIONS.md) 2026-11-14 条），
+   那条所有权声明随之失效，不是把所有者搬到了别处。
 4. **API 层的裸 SQL 与自持事务**（§4.2）没有静态规则覆盖：G10 只挡「新增 `app.storage` 导入」，已经在
    §4.1 基线里的 6 个模块再写裸 SQL、再开可写事务，门禁看不见。
 5. **跨模块私有符号引用**（§4.4）：G7 未实现，`_` 前缀符号被跨模块调用不会被门禁发现。

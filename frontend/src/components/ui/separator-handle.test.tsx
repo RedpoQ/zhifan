@@ -3,6 +3,12 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { SeparatorHandle, type SeparatorHandleProps } from '@/components/ui/separator-handle'
 import { HIT_TARGET_Z_INDEX, POINTER_TARGET_MIN } from '@/lib/chrome/hit-target'
+/**
+ * 分隔线的无障碍名与键盘说明由调用方/prop 提供，这里是测试数据。
+ * 语义断言（role / aria-value*）不依赖它们。
+ */
+const LABEL = '调整导航宽度'
+const KEYBOARD_HINT = '方向键微调。'
 
 /**
  * 分隔线原语的单测（`.logs/AUDIT_UX_20261112.md` F11）。
@@ -111,6 +117,66 @@ describe('指针拖动', () => {
     fireEvent.pointerDown(handle, { clientX: 100, button: 0, pointerId: 1 })
     fireEvent.pointerCancel(handle, { clientX: 100, pointerId: 1 })
     expect(spies.onRelease).toHaveBeenCalledTimes(1)
+  })
+
+  it('提供 onDragPreview 时拖动只走预览，键盘才走 onChange（外壳拖动不写持久状态）', () => {
+    const spies = handleSpy()
+    const onDragPreview = vi.fn()
+    const { handle } = renderHandle({ onDragPreview }, spies)
+
+    fireEvent.pointerDown(handle, { clientX: 100, button: 0, pointerId: 1 })
+    fireEvent.pointerMove(handle, { clientX: 200, pointerId: 1 })
+    fireEvent.pointerMove(handle, { clientX: 260, pointerId: 1 })
+    expect(onDragPreview).toHaveBeenLastCalledWith(0.9)
+    expect(spies.onChange).not.toHaveBeenCalled()
+
+    fireEvent.pointerUp(handle, { clientX: 260, pointerId: 1 })
+    expect(spies.onRelease).toHaveBeenCalledTimes(1)
+    expect(spies.onChange).not.toHaveBeenCalled()
+
+    // 键盘调整不经过预览，直接提交。
+    fireEvent.keyDown(handle, { key: 'ArrowLeft' })
+    expect(spies.onChange).toHaveBeenLastCalledWith(0.45)
+    expect(onDragPreview).toHaveBeenCalledTimes(2)
+  })
+
+  it('提供 onCancel 时 pointercancel 走取消而不是提交，便不再拖动的后续移动', () => {
+    const spies = handleSpy()
+    const onCancel = vi.fn()
+    const onDragPreview = vi.fn()
+    const { handle } = renderHandle({ onCancel, onDragPreview }, spies)
+
+    fireEvent.pointerDown(handle, { clientX: 100, button: 0, pointerId: 1 })
+    fireEvent.pointerMove(handle, { clientX: 200, pointerId: 1 })
+    fireEvent.pointerCancel(handle, { clientX: 200, pointerId: 1 })
+    expect(onCancel).toHaveBeenCalledTimes(1)
+    expect(spies.onRelease).not.toHaveBeenCalled()
+
+    fireEvent.pointerMove(handle, { clientX: 300, pointerId: 1 })
+    expect(onDragPreview).toHaveBeenCalledTimes(1)
+  })
+
+  it('键盘区间可以比拖动区间更窄（外壳：拖动可折叠，键盘不许停半展开）', () => {
+    const spies = handleSpy()
+    const { handle } = renderHandle(
+      { ratio: 0.3, min: 0.03, max: 0.9, keyboardMin: 0.2, keyboardMax: 0.8, step: 0.1 },
+      spies,
+    )
+
+    fireEvent.keyDown(handle, { key: 'ArrowRight' })
+    expect(spies.onChange).toHaveBeenLastCalledWith(0.4)
+    // 原语不持有 ratio：第二次按键仍以 prop 的 0.3 起算，步长 -0.1 = 0.2（keyboardMin）。
+    fireEvent.keyDown(handle, { key: 'ArrowLeft' })
+    expect(spies.onChange).toHaveBeenLastCalledWith(0.2)
+
+    // 夹到 keyboardMin / keyboardMax，而不是拖动区间。
+    const low = renderHandle({ ratio: 0.2, min: 0.03, max: 0.9, keyboardMin: 0.2, step: 0.1 }, spies)
+    fireEvent.keyDown(low.handle, { key: 'ArrowLeft' })
+    expect(spies.onChange).toHaveBeenLastCalledWith(0.2)
+
+    const high = renderHandle({ ratio: 0.8, min: 0.03, max: 0.9, keyboardMax: 0.8, step: 0.1 }, spies)
+    fireEvent.keyDown(high.handle, { key: 'ArrowRight' })
+    expect(spies.onChange).toHaveBeenLastCalledWith(0.8)
   })
 
   it('只响应主键，且调用方说跨度测不到时不开始拖动', () => {
@@ -226,15 +292,15 @@ describe('键盘映射', () => {
 
 describe('可访问语义与命中区', () => {
   it('声明 separator 语义、当前比例与调用方给的区间', () => {
-    const { handle } = renderHandle({ label: '调整导航宽度', ratio: 0.43, min: 0.1, max: 0.62 })
+    const { handle } = renderHandle({ label: LABEL, ratio: 0.43, min: 0.1, max: 0.62 })
     expect(handle).toHaveAttribute('role', 'separator')
     expect(handle).toHaveAttribute('aria-orientation', 'vertical')
-    expect(handle).toHaveAttribute('aria-label', '调整导航宽度')
+    expect(handle).toHaveAttribute('aria-label', LABEL)
     expect(handle).toHaveAttribute('aria-valuenow', '43')
     expect(handle).toHaveAttribute('aria-valuemin', '10')
     expect(handle).toHaveAttribute('aria-valuemax', '62')
     expect(handle).toHaveAttribute('tabindex', '0')
-    expect(handle).toHaveAttribute('aria-description', '方向键微调。')
+    expect(handle).toHaveAttribute('aria-description', KEYBOARD_HINT)
   })
 
   it('aria-valuetext 只在调用方要求时出现', () => {

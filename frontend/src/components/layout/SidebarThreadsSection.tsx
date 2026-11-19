@@ -1,0 +1,392 @@
+import { useCallback, useEffect, useMemo, useState } from 'react'
+import { NavLink, useLocation, useNavigate } from 'react-router-dom'
+import { ChevronDown, ChevronRight, GitMerge, Trash2 } from 'lucide-react'
+
+import {
+  getDocuments,
+  getLearningUnits,
+  hideLearningUnit,
+  mergeLearningUnits,
+} from '@/lib/api'
+import type { DocumentListResponse, LearningUnitResponse } from '@/lib/api-types'
+import {
+  createStudyThread,
+  listStudyThreads,
+  nextIdempotencyKey,
+  notifyStudyThreadsChanged,
+  subscribeStudyThreadsChanged,
+  type StudyThreadSummary,
+} from '@/lib/clients/study-threads'
+import { studyThreadPath } from '@/lib/routes'
+
+export type SidebarThreadsSectionProps = {
+  collapsed: boolean
+  onNavigate?: () => void
+  refreshNonce?: number
+}
+
+type ChapterFilter = 'all' | 'due'
+
+type DocumentNodeItem = DocumentListResponse['documents'][number]
+
+interface CourseNode {
+  document: DocumentNodeItem
+  units: LearningUnitResponse[]
+}
+
+function isDueThread(thread: StudyThreadSummary | undefined): boolean {
+  if (!thread?.schedule?.dueAt) return false
+  const ts = Date.parse(thread.schedule.dueAt)
+  return !Number.isNaN(ts) && ts <= Date.now()
+}
+
+function isDueUnit(unit: LearningUnitResponse, linkedThread: StudyThreadSummary | undefined): boolean {
+  if ((unit.dueCount ?? 0) > 0) return true
+  if (unit.nextDueAt) {
+    const ts = Date.parse(unit.nextDueAt)
+    if (!Number.isNaN(ts) && ts <= Date.now()) return true
+  }
+  return isDueThread(linkedThread)
+}
+
+export function SidebarThreadsSection({
+  collapsed,
+  onNavigate,
+  refreshNonce = 0,
+}: SidebarThreadsSectionProps) {
+  const navigate = useNavigate()
+  const location = useLocation()
+  const [filter, setFilter] = useState<ChapterFilter>('all')
+  const [courses, setCourses] = useState<CourseNode[]>([])
+  const [threads, setThreads] = useState<StudyThreadSummary[]>([])
+  const [expandedDocs, setExpandedDocs] = useState<Record<string, boolean>>({})
+  const [openingUnitId, setOpeningUnitId] = useState<string | null>(null)
+  const [busyUnitId, setBusyUnitId] = useState<string | null>(null)
+  const [loaded, setLoaded] = useState(false)
+
+  const refresh = useCallback(async (cancelledRef?: { cancelled: boolean }) => {
+    try {
+      const [docsRes, threadsRes] = await Promise.all([
+        getDocuments().catch(() => ({ documents: [] as DocumentNodeItem[], total: 0 })),
+        listStudyThreads({ limit: 40 }).catch(() => ({ threads: [] as StudyThreadSummary[], nextCursor: null })),
+      ])
+      if (cancelledRef?.cancelled) return
+
+      const docs = docsRes.documents.slice(0, 12)
+      const unitResults = await Promise.all(
+        docs.map(async (doc) => {
+          try {
+            const lu = await getLearningUnits(doc.id)
+            return {
+              document: doc,
+              units: lu.units.filter((u) => u.status !== 'hidden' && u.status !== 'merged'),
+            }
+          } catch {
+            return { document: doc, units: [] as LearningUnitResponse[] }
+          }
+        }),
+      )
+      if (cancelledRef?.cancelled) return
+
+      setCourses(unitResults)
+      setThreads(threadsRes.threads)
+      setExpandedDocs((prev) => {
+        const next = { ...prev }
+        for (const c of unitResults) {
+          if (next[c.document.id] === undefined) next[c.document.id] = true
+        }
+        return next
+      })
+      setLoaded(true)
+    } catch {
+      if (!cancelledRef?.cancelled) setLoaded(true)
+    }
+  }, [])
+
+  useEffect(() => {
+    const ref = { cancelled: false }
+    const timer = window.setTimeout(() => {
+      void refresh(ref)
+    }, 0)
+    const unsubscribe = subscribeStudyThreadsChanged(() => {
+      void refresh(ref)
+    })
+    return () => {
+      window.clearTimeout(timer)
+      ref.cancelled = true
+      unsubscribe()
+    }
+  }, [refresh, refreshNonce])
+
+  const threadByUnitId = useMemo(() => {
+    const map = new Map<string, StudyThreadSummary>()
+    for (const thread of threads) {
+      if (thread.sourceRef?.learningUnitId) {
+        map.set(thread.sourceRef.learningUnitId, thread)
+      }
+    }
+    return map
+  }, [threads])
+
+  const standaloneThreads = useMemo(() => {
+    const mappedUnitIds = new Set<string>()
+    for (const c of courses) {
+      for (const u of c.units) mappedUnitIds.add(u.id)
+    }
+    return threads.filter((t) => !t.sourceRef?.learningUnitId || !mappedUnitIds.has(t.sourceRef.learningUnitId))
+  }, [courses, threads])
+
+  if (collapsed) return null
+
+  const hasAnyItem = courses.some((c) => c.units.length > 0) || standaloneThreads.length > 0
+
+  async function handleOpenChapter(doc: DocumentNodeItem, unit: LearningUnitResponse) {
+    const existing = threadByUnitId.get(unit.id)
+    if (existing) {
+      navigate(studyThreadPath(existing.id))
+      onNavigate?.()
+      return
+    }
+    if (openingUnitId) return
+    setOpeningUnitId(unit.id)
+    try {
+      const created = await createStudyThread({
+        idempotencyKey: nextIdempotencyKey('open-unit'),
+        title: unit.title,
+        problemStatement: unit.summary || unit.title,
+        sourceRef: {
+          documentId: doc.id,
+          learningUnitId: unit.id,
+        },
+      })
+      notifyStudyThreadsChanged()
+      navigate(studyThreadPath(created.bundle.thread.id))
+      onNavigate?.()
+    } finally {
+      setOpeningUnitId(null)
+    }
+  }
+
+  async function handleHideUnit(event: React.MouseEvent, unitId: string) {
+    event.stopPropagation()
+    if (busyUnitId) return
+    setBusyUnitId(unitId)
+    try {
+      await hideLearningUnit(unitId)
+      setCourses((prev) =>
+        prev.map((c) => ({
+          ...c,
+          units: c.units.filter((u) => u.id !== unitId),
+        })),
+      )
+    } finally {
+      setBusyUnitId(null)
+    }
+  }
+
+  async function handleMergeUnit(
+    event: React.MouseEvent,
+    targetUnitId: string,
+    sourceUnitId: string,
+  ) {
+    event.stopPropagation()
+    if (busyUnitId) return
+    setBusyUnitId(sourceUnitId)
+    try {
+      const res = await mergeLearningUnits(targetUnitId, sourceUnitId)
+      setCourses((prev) =>
+        prev.map((c) => ({
+          ...c,
+          units: c.units
+            .filter((u) => u.id !== sourceUnitId)
+            .map((u) => (u.id === targetUnitId ? res.target : u)),
+        })),
+      )
+    } finally {
+      setBusyUnitId(null)
+    }
+  }
+
+  const visibleCourses = courses
+    .map((course) => {
+      const units =
+        filter === 'due'
+          ? course.units.filter((u) => isDueUnit(u, threadByUnitId.get(u.id)))
+          : course.units
+      return { ...course, units }
+    })
+    .filter((course) => course.units.length > 0)
+
+  const visibleStandalone =
+    filter === 'due' ? standaloneThreads.filter((t) => isDueThread(t)) : standaloneThreads
+
+  return (
+    <section
+      aria-label="课程与章节"
+      className="mt-2 border-t border-[var(--border-soft)] pt-2"
+    >
+      <div className="mb-2 flex items-center gap-1 rounded-control bg-[var(--surface-soft)] p-0.5" role="tablist" aria-label="章节筛选">
+        <button
+          type="button"
+          role="tab"
+          aria-selected={filter === 'all'}
+          onClick={() => setFilter('all')}
+          className={`flex-1 rounded-control px-2 py-1 text-xs font-medium whitespace-nowrap transition-colors ${
+            filter === 'all'
+              ? 'bg-[var(--panel-bg)] text-[var(--ink)] shadow-card'
+              : 'text-[var(--secondary)] hover:text-[var(--ink)]'
+          }`}
+        >
+          全部章节
+        </button>
+        <button
+          type="button"
+          role="tab"
+          aria-selected={filter === 'due'}
+          onClick={() => setFilter('due')}
+          className={`flex-1 rounded-control px-2 py-1 text-xs font-medium whitespace-nowrap transition-colors ${
+            filter === 'due'
+              ? 'bg-[var(--panel-bg)] text-[var(--ink)] shadow-card'
+              : 'text-[var(--secondary)] hover:text-[var(--ink)]'
+          }`}
+        >
+          待复查
+        </button>
+      </div>
+
+      <div className="space-y-1.5">
+        {visibleCourses.map((course) => {
+          const isExpanded = expandedDocs[course.document.id] ?? true
+          return (
+            <div key={course.document.id}>
+              <button
+                type="button"
+                aria-expanded={isExpanded}
+                onClick={() =>
+                  setExpandedDocs((prev) => ({
+                    ...prev,
+                    [course.document.id]: !isExpanded,
+                  }))
+                }
+                className="flex min-h-7 w-full items-center gap-1.5 rounded-control px-1.5 py-0.5 text-left text-xs font-semibold text-[var(--ink)] hover:bg-[var(--state-hover)]"
+              >
+                {isExpanded ? (
+                  <ChevronDown className="h-3.5 w-3.5 shrink-0 text-[var(--secondary)]" aria-hidden="true" />
+                ) : (
+                  <ChevronRight className="h-3.5 w-3.5 shrink-0 text-[var(--secondary)]" aria-hidden="true" />
+                )}
+                <span className="truncate">{course.document.title || course.document.fileName}</span>
+              </button>
+
+              {isExpanded && (
+                <ul className="ml-3 border-l border-[var(--border)] pl-2 space-y-0.5 mt-0.5">
+                  {course.units.map((unit, idx) => {
+                    const linked = threadByUnitId.get(unit.id)
+                    const active = linked ? location.pathname === studyThreadPath(linked.id) : false
+                    const due = isDueUnit(unit, linked)
+                    const prevUnit = idx > 0 ? course.units[idx - 1] : null
+                    return (
+                      <li key={unit.id} className="group flex min-h-7 items-center gap-1">
+                        <button
+                          type="button"
+                          disabled={openingUnitId === unit.id}
+                          onClick={() => void handleOpenChapter(course.document, unit)}
+                          className={`flex min-h-7 min-w-0 flex-1 items-center gap-1.5 rounded-control px-1.5 py-0.5 text-left text-xs transition-colors ${
+                            active
+                              ? 'bg-[var(--surface-container)] font-semibold text-[var(--primary-dark)]'
+                              : 'text-[var(--on-surface-variant)] hover:bg-[var(--state-hover)] hover:text-[var(--ink)]'
+                          }`}
+                        >
+                          {due && (
+                            <span
+                              aria-label="待复查"
+                              className="h-1.5 w-1.5 shrink-0 rounded-full bg-[var(--warning-text)]"
+                            />
+                          )}
+                          <span className="truncate">{unit.title}</span>
+                        </button>
+                        <div className="hidden shrink-0 items-center gap-0.5 group-hover:flex group-focus-within:flex">
+                          {prevUnit && (
+                            <button
+                              type="button"
+                              title="合并到上一章"
+                              aria-label={`合并 ${unit.title} 到上一章`}
+                              disabled={busyUnitId === unit.id}
+                              onClick={(e) => void handleMergeUnit(e, prevUnit.id, unit.id)}
+                              className="rounded-control p-1 text-[var(--secondary)] hover:bg-[var(--state-hover)] hover:text-[var(--ink)]"
+                            >
+                              <GitMerge className="h-3 w-3" aria-hidden="true" />
+                            </button>
+                          )}
+                          <button
+                            type="button"
+                            title="移除章节"
+                            aria-label={`移除章节 ${unit.title}`}
+                            disabled={busyUnitId === unit.id}
+                            onClick={(e) => void handleHideUnit(e, unit.id)}
+                            className="rounded-control p-1 text-[var(--secondary)] hover:bg-[var(--error-bg)] hover:text-[var(--error-text)]"
+                          >
+                            <Trash2 className="h-3 w-3" aria-hidden="true" />
+                          </button>
+                        </div>
+                      </li>
+                    )
+                  })}
+                </ul>
+              )}
+            </div>
+          )
+        })}
+
+        {visibleStandalone.length > 0 && (
+          <div className="pt-1">
+            <p className="px-1.5 py-0.5 text-xs font-semibold text-[var(--secondary)]">
+              自由提问与片段
+            </p>
+            <ul className="ml-3 border-l border-[var(--border)] pl-2 space-y-0.5 mt-0.5">
+              {visibleStandalone.map((thread) => {
+                const label = (thread.title && thread.title.trim()) || thread.problemStatement
+                const due = isDueThread(thread)
+                return (
+                  <li key={thread.id}>
+                    <NavLink
+                      to={studyThreadPath(thread.id)}
+                      onClick={onNavigate}
+                      className={({ isActive }) =>
+                        `flex min-h-7 items-center gap-1.5 rounded-control px-1.5 py-0.5 text-xs transition-colors ${
+                          isActive
+                            ? 'bg-[var(--surface-container)] font-semibold text-[var(--primary-dark)]'
+                            : 'text-[var(--on-surface-variant)] hover:bg-[var(--state-hover)] hover:text-[var(--ink)]'
+                        }`
+                      }
+                    >
+                      {due && (
+                        <span
+                          aria-label="待复查"
+                          className="h-1.5 w-1.5 shrink-0 rounded-full bg-[var(--warning-text)]"
+                        />
+                      )}
+                      <span className="truncate">{label}</span>
+                    </NavLink>
+                  </li>
+                )
+              })}
+            </ul>
+          </div>
+        )}
+
+        {loaded && !hasAnyItem && (
+          <p className="px-2 py-3 text-xs leading-relaxed text-[var(--secondary)]">
+            暂无章节，点击上方「导入 / 新建」开始学习。
+          </p>
+        )}
+
+        {hasAnyItem && visibleCourses.length === 0 && visibleStandalone.length === 0 && filter === 'due' && (
+          <p className="px-2 py-2 text-xs text-[var(--secondary)]">
+            暂无到期需要复查的章节
+          </p>
+        )}
+      </div>
+    </section>
+  )
+}

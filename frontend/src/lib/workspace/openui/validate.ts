@@ -10,12 +10,14 @@
 
 import { isStableId } from '../content-ref'
 import {
+  OPENUI_BIND_SLIDER_PROP,
   OPENUI_CATALOG,
   OPENUI_MAX_COMPONENTS,
   OPENUI_RESULT_STATUSES,
   catalogSpec,
   isCatalogComponent,
   type OpenUIComponentName,
+  type OpenUIRecordFieldSpec,
   type OpenUIPropSpec,
   type OpenUIResultStatus,
 } from './catalog'
@@ -25,6 +27,7 @@ export type OpenUIDiagnosticCode =
   | 'invalid-node'
   | 'missing-prop'
   | 'invalid-prop'
+  | 'invalid-bind'
   | 'unknown-component'
   | 'too-many-components'
   | 'duplicate-id'
@@ -40,12 +43,15 @@ export type OpenUIDiagnostic = {
   componentId?: string
 }
 
+export type OpenUIRecordValue = Record<string, string | number>
+
 export type OpenUIPropValue =
   | string
   | number
   | string[]
   | { label?: string; left: string; right: string }[]
   | { label: string; value: number }[]
+  | OpenUIRecordValue[]
 
 export type OpenUINormalizedNode = {
   id: string
@@ -69,11 +75,17 @@ export type OpenUIValidationResult =
 
 export function validateOpenUIDocument(input: unknown): OpenUIValidationResult {
   const diagnostics: OpenUIDiagnostic[] = []
-
-  if (!isRecord(input)) return fail(diagnostics, '交互内容不是对象，无法显示。')
-
-  const rawNodes = input.components
-  if (!Array.isArray(rawNodes)) return fail(diagnostics, '交互内容缺少 components 数组。')
+  const rawNodes: unknown = Array.isArray(input)
+    ? input
+    : isRecord(input)
+      ? input.components
+      : null
+  if (!Array.isArray(rawNodes)) {
+    return fail(
+      diagnostics,
+      isRecord(input) ? '交互内容缺少 components 数组。' : '交互内容不是对象，无法显示。',
+    )
+  }
   if (rawNodes.length === 0) return fail(diagnostics, '交互内容没有组件。')
 
   let candidates = rawNodes
@@ -125,12 +137,20 @@ export function validateOpenUIDocument(input: unknown): OpenUIValidationResult {
       return
     }
 
-    const props = validateProps(catalogSpec(requested), raw.props, id, diagnostics)
+    const rawProps =
+      raw.props !== undefined
+        ? raw.props
+        : Object.fromEntries(
+            Object.entries(raw).filter(([key]) => key !== 'id' && key !== 'component'),
+          )
+    const props = validateProps(catalogSpec(requested), rawProps, id, diagnostics)
     if (!props) return
     nodes.push({ id, component: requested, props })
   })
 
   if (nodes.length === 0) return fail(diagnostics, '交互内容没有可显示的组件。')
+
+  resolveSliderBindings(nodes, diagnostics)
 
   return { ok: true, document: { nodes }, diagnostics }
 }
@@ -221,7 +241,18 @@ function validateProps(
     return null
   }
 
-  return props
+  const refined = refineProps(spec.name, props, componentId, diagnostics)
+  if (!refined.ok) {
+    diagnostics.push({
+      level: 'error',
+      code: 'invalid-prop',
+      message: `组件「${spec.label}」没有可用数据：${refined.message}`,
+      componentId,
+    })
+    return null
+  }
+
+  return refined.props
 }
 
 function parseProp(spec: OpenUIPropSpec, value: unknown): ParsedProp {
@@ -314,6 +345,31 @@ function parseProp(spec: OpenUIPropSpec, value: unknown): ParsedProp {
       return { ok: true, value: examples }
     }
 
+    case 'enum': {
+      if (typeof value !== 'string' || !spec.values.includes(value)) {
+        return { ok: false, message: `必须是 ${spec.values.join(' / ')} 之一。` }
+      }
+      return { ok: true, value }
+    }
+
+    case 'records': {
+      if (!Array.isArray(value)) return { ok: false, message: '必须是对象数组。' }
+      if (value.length < spec.minItems || value.length > spec.maxItems) {
+        return {
+          ok: false,
+          message: `记录数量必须在 ${spec.minItems} 与 ${spec.maxItems} 之间。`,
+        }
+      }
+      const out: OpenUIRecordValue[] = []
+      for (const entry of value) {
+        if (!isRecord(entry)) return { ok: false, message: '每条记录都必须是对象。' }
+        const parsed = parseRecord(spec.fields, entry)
+        if (!parsed.ok) return parsed
+        out.push(parsed.value)
+      }
+      return { ok: true, value: out }
+    }
+
     case 'status': {
       if (typeof value !== 'string' || !(OPENUI_RESULT_STATUSES as readonly string[]).includes(value)) {
         return { ok: false, message: `必须是 ${OPENUI_RESULT_STATUSES.join(' / ')} 之一。` }
@@ -360,7 +416,243 @@ function checkCrossField(name: OpenUIComponentName, props: Record<string, OpenUI
     }
   }
 
+  if (name === 'plot') {
+    const xMin = numberValue(props.xMin)
+    const xMax = numberValue(props.xMax)
+    const yMin = numberValue(props.yMin)
+    const yMax = numberValue(props.yMax)
+    if (xMin === null || xMax === null || yMin === null || yMax === null) return null
+    if (!(xMax > xMin)) return 'xMax 必须大于 xMin。'
+    if (!(yMax > yMin)) return 'yMax 必须大于 yMin。'
+  }
+
+  if (name === 'diagram') {
+    const nodes = recordList(props.nodes)
+    const seen = new Set<string>()
+    for (const node of nodes) {
+      const id = nodeValue(node, 'id')
+      if (typeof id !== 'string') continue
+      if (seen.has(id)) return '节点 id 不能重复。'
+      seen.add(id)
+    }
+  }
+
   return null
+}
+
+// ---------------------------------------------------------------------------
+// 记录数组、文档级清洗与联动
+// ---------------------------------------------------------------------------
+
+function parseRecord(
+  fields: Record<string, OpenUIRecordFieldSpec>,
+  entry: Record<string, unknown>,
+): { ok: true; value: OpenUIRecordValue } | { ok: false; message: string } {
+  const value: OpenUIRecordValue = {}
+  for (const [key, field] of Object.entries(fields)) {
+    const raw = entry[key]
+    if (raw === undefined) {
+      if (field.required) return { ok: false, message: `每条记录都需要「${key}」。` }
+      continue
+    }
+    if (field.kind === 'text') {
+      if (typeof raw !== 'string') return { ok: false, message: `「${key}」必须是文本。` }
+      if (field.required && raw.trim().length === 0) {
+        return { ok: false, message: `「${key}」不能为空。` }
+      }
+      if (raw.length > field.maxLength) {
+        return { ok: false, message: `「${key}」超过长度上限 ${field.maxLength}。` }
+      }
+      value[key] = raw
+      continue
+    }
+    if (typeof raw !== 'number' || !Number.isFinite(raw)) {
+      return { ok: false, message: `「${key}」必须是有限数字。` }
+    }
+    if (field.integer && !Number.isInteger(raw)) {
+      return { ok: false, message: `「${key}」必须是整数。` }
+    }
+    if (raw < field.min || raw > field.max) {
+      return { ok: false, message: `「${key}」必须在 ${field.min} 与 ${field.max} 之间。` }
+    }
+    value[key] = raw
+  }
+  return { ok: true, value }
+}
+
+type RefineResult =
+  | { ok: true; props: Record<string, OpenUIPropValue> }
+  | { ok: false; message: string }
+
+/**
+ * 文档内局部清洗：单条记录可以被丢弃（带告警），整块只在**全部**记录都无效时丢弃。
+ * 这样模型写错一个行号不会让整张结构图消失。
+ */
+function refineProps(
+  name: OpenUIComponentName,
+  props: Record<string, OpenUIPropValue>,
+  componentId: string,
+  diagnostics: OpenUIDiagnostic[],
+): RefineResult {
+  if (name === 'diagram') {
+    const nodes = recordList(props.nodes)
+    const ids = new Set(
+      nodes.flatMap((node) => {
+        const id = nodeValue(node, 'id')
+        return typeof id === 'string' ? [id] : []
+      }),
+    )
+    const keptEdges = recordList(props.edges).filter((edge) => {
+      const from = nodeValue(edge, 'from')
+      const to = nodeValue(edge, 'to')
+      const known = typeof from === 'string' && typeof to === 'string' && ids.has(from) && ids.has(to)
+      if (!known) {
+        diagnostics.push({
+          level: 'warning',
+          code: 'invalid-prop',
+          message: '结构图里有一条边指向不存在的节点，已丢弃该边。',
+          componentId,
+        })
+      }
+      return known
+    })
+    return { ok: true, props: { ...props, edges: keptEdges } }
+  }
+
+  if (name === 'codeTrace') {
+    const code = typeof props.code === 'string' ? props.code : ''
+    const lineCount = code.split(/\r?\n/).length
+    const keptSteps = recordList(props.steps).filter((step) => {
+      const line = nodeValue(step, 'line')
+      const inside = typeof line === 'number' && line <= lineCount
+      if (!inside) {
+        diagnostics.push({
+          level: 'warning',
+          code: 'invalid-prop',
+          message: `代码轨迹里有一步的行号超出代码的 ${lineCount} 行，已丢弃该步。`,
+          componentId,
+        })
+      }
+      return inside
+    })
+    if (keptSteps.length === 0) {
+      return { ok: false, message: '所有步骤的行号都超出代码范围。' }
+    }
+    return { ok: true, props: { ...props, steps: keptSteps } }
+  }
+
+  if (name === 'plot') {
+    const xMin = numberValue(props.xMin)
+    const xMax = numberValue(props.xMax)
+    const yMin = numberValue(props.yMin)
+    const yMax = numberValue(props.yMax)
+    const keptPoints = recordList(props.points).filter((point) => {
+      const x = nodeValue(point, 'x')
+      const y = nodeValue(point, 'y')
+      const inside =
+        xMin !== null && xMax !== null && yMin !== null && yMax !== null &&
+        typeof x === 'number' && typeof y === 'number' &&
+        x >= xMin && x <= xMax && y >= yMin && y <= yMax
+      if (!inside) {
+        diagnostics.push({
+          level: 'warning',
+          code: 'invalid-prop',
+          message: '曲线里有数据点落在坐标范围之外，已丢弃该点。',
+          componentId,
+        })
+      }
+      return inside
+    })
+    if (keptPoints.length === 0) {
+      return { ok: false, message: '所有数据点都落在坐标范围之外。' }
+    }
+    return { ok: true, props: { ...props, points: keptPoints } }
+  }
+
+  return { ok: true, props }
+}
+
+/**
+ * `bindSliderId` 是**跨组件引用**，只能等整份文档的节点都规范化后解析：
+ * slider 可能排在引用它的组件之后。引用无效时删除该属性并告警，渲染层
+ * 永远不会面对一个悬空引用。
+ */
+function resolveSliderBindings(nodes: OpenUIDocumentNode[], diagnostics: OpenUIDiagnostic[]): void {
+  const byId = new Map<string, OpenUINormalizedNode>()
+  for (const node of nodes) {
+    if (node.component !== 'unsupported') byId.set(node.id, node)
+  }
+
+  for (const node of nodes) {
+    if (node.component !== 'codeTrace' && node.component !== 'plot') continue
+    const bind = node.props[OPENUI_BIND_SLIDER_PROP]
+    if (typeof bind !== 'string') continue
+
+    const target = byId.get(bind)
+    if (!target || target.component !== 'slider') {
+      diagnostics.push({
+        level: 'warning',
+        code: 'invalid-bind',
+        message: `组件「${node.component}」联动的「${clip(bind)}」不是同一张卡片里的参数滑杆，已取消联动。`,
+        componentId: node.id,
+      })
+      delete node.props[OPENUI_BIND_SLIDER_PROP]
+      continue
+    }
+
+    const min = numberValue(target.props.min)
+    const max = numberValue(target.props.max)
+    if (min === null || max === null) {
+      diagnostics.push({
+        level: 'warning',
+        code: 'invalid-bind',
+        message: `组件「${node.component}」联动的参数滑杆没有可用范围，已取消联动。`,
+        componentId: node.id,
+      })
+      delete node.props[OPENUI_BIND_SLIDER_PROP]
+      continue
+    }
+
+    if (node.component === 'plot') {
+      const xMin = numberValue(node.props.xMin)
+      const xMax = numberValue(node.props.xMax)
+      if (xMin !== null && xMax !== null && (min > xMax || max < xMin)) {
+        diagnostics.push({
+          level: 'warning',
+          code: 'invalid-bind',
+          message: '曲线联动的参数范围与横轴没有交集：标记会贴在横轴边缘，拖动不会移动它。',
+          componentId: node.id,
+        })
+      }
+      continue
+    }
+
+    const stepCount = recordList(node.props.steps).length
+    if (min > stepCount - 1 || max < 0) {
+      diagnostics.push({
+        level: 'warning',
+        code: 'invalid-bind',
+        message: `代码轨迹联动的参数范围与 ${stepCount} 个步骤不对应：联动值会被夹到有效步骤内。`,
+        componentId: node.id,
+      })
+    }
+  }
+}
+
+function numberValue(value: OpenUIPropValue | undefined): number | null {
+  return typeof value === 'number' && Number.isFinite(value) ? value : null
+}
+
+function recordList(value: OpenUIPropValue | undefined): OpenUIRecordValue[] {
+  if (!Array.isArray(value)) return []
+  return value.filter((item): item is OpenUIRecordValue => {
+    if (typeof item !== 'object' || item === null) return false
+    return Object.values(item).every((entry) => typeof entry === 'string' || typeof entry === 'number')
+  })
+}
+
+function nodeValue(record: OpenUIRecordValue, key: string): string | number | undefined {
+  return record[key]
 }
 
 // ---------------------------------------------------------------------------

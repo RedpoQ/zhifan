@@ -1,0 +1,509 @@
+"""Startup assembly of the real Agent runtime (adapter-layer composition).
+
+Why this module exists: the run API, the run service and the frozen runtime
+contract must not know that DSH exists. Before this module the only place a real
+:class:`DshRuntime` was ever constructed was a trial script, so production
+started with an **empty** runtime registry and every run answered
+``MODEL_NOT_CONFIGURED`` / ``no_runtime``.
+
+The composition is deliberately conservative:
+
+* assembly never blocks startup - the caller wraps it and a failed assembly
+  leaves the registry empty, which the capability endpoint already reports as
+  ``no_runtime`` instead of pretending the Agent is ready;
+* a **static convergence patch is required**. It disables DSH's built-in model-
+  facing tools and its workspace-instruction loader. The workspace MCP server is
+  **not** connected in this phase: the Agent has no DSH tool surface to the
+  provider. This proves that the configured tool surface is empty; it does not
+  prove OS-level sandboxing. DSH still uses ``sandbox/mode=workspace-write`` and
+  ``approval=ask`` under the observed defaults;
+* the runtime's ``home_root`` and the per-run credential artifacts live under the
+  application data directory (``<data>/agent-runtime/...``), never ``~/.dsh``;
+  both are ``0700`` and per-run homes are removed when a run settles;
+* assembly pins and probes the DSH release before registering it; unknown versions
+  or tool configurations leave the registry empty instead of trying a fallback;
+
+Version compatibility is pinned to DSH 0.2.1-rc.5, the release used for the
+2026-11-15 product security acceptance recorded in the active task. The version,
+module roster and composed tool configuration are checked at assembly.
+"""
+
+from __future__ import annotations
+
+import logging
+import os
+import re
+import subprocess
+import tempfile
+import time
+from pathlib import Path
+
+from app.services.agent.dsh_runtime import (
+    DEFAULT_PROFILE,
+    DshRuntime,
+    DshRuntimeConfig,
+)
+from app.services.agent.native_runtime import NativeOpenAIRuntime
+from app.services.agent.prompt import PRODUCT_PERSONA
+from app.services.agent.run_credential_delivery import (
+    RUN_CONFIG_DIRNAME,
+    STALE_RUN_SECONDS,
+    PerRunRuntimeEnvironment,
+    sweep_stale_directories,
+    write_private_text,
+)
+
+logger = logging.getLogger(__name__)
+
+DSH_BIN_ENV = "ZHIFAN_DSH_BIN"
+EXPECTED_DSH_VERSION = "0.2.1-rc.5"
+#: Pinned from the DSH 0.2.1-rc.5 runtime used for the product security
+#: acceptance (2026-11-15); any binary change requires re-running that review.
+DSH_PROBE_TIMEOUT_SECONDS = 3.0
+# IDs captured from the pinned rc.5 sdk profile. Reject additions, removals and
+# unexpected composition changes until the new profile has been reviewed.
+EXPECTED_SDK_MODULE_IDS = frozenset((
+    "tool-plugin-manager", "plugin-manager", "timer", "hmr", "llm",
+    "deepseek-llm-api-extensions", "session", "session-log-deepseek", "typert",
+    "typert-loader", "typert-gateway", "remote-access", "session-title",
+    "session-title-llm", "user-questions", "agent", "plugin-package-inventory-deepseek",
+    "agent-default-model", "jobs", "llm-retry", "config-editor", "settings",
+    "authorization", "deepseek-account", "credentials", "llm-pi-ai",
+    "session-persistence-jsonl", "attachment-local", "session-query-sqlite",
+    "working-directory", "tool-working-directory", "session-projection", "storage",
+    "storage-json", "storage-domain", "session-projection-cache", "otel",
+    "session-telemetry-otel", "subprocess", "sandbox", "sandbox-policy",
+    "bash-sandbox", "pwsh-sandbox", "approval", "permission", "shell-env",
+    "tool-bash", "tool-pwsh", "tool-jobs", "fs-observation-policy", "tool-fs",
+    "tool-fs-search", "agent-instructions", "skill", "skill-filesystem", "tool-skill",
+    "commands", "command-feedback", "goal", "goal-round-driver", "command-goal",
+    "plan-mode", "token-meter", "compaction-basic", "command-compact", "subagent",
+    "subagent-spawn-in-process", "subagent-fork-in-process", "tool-subagent-control",
+    "tool-subagent-list-agents", "tool-subagent", "tool-subagent-fork", "ptc-runtime",
+    "workflow-ptc", "tool-workflow", "timeout-policy", "spill-local", "spill-policy",
+    "session-checkpoint-policy", "tool-result-pruner", "image-offload", "tool-todo",
+    "tool-goal", "repeat-tool-reminder", "web", "web-search-deepseek",
+    "web-deepseek-api", "web-fetch-http", "tool-web", "mcp-resources", "tools",
+    "system-prompt", "agent-loop", "fs-sandbox", "llm-deepseek",
+    "llm-deepseek-account", "sdk-app-startup", "sdk-jsonrpc-server",
+    "workspace-dependencies", "skill-office",
+))
+RUNTIME_DIRNAME = "agent-runtime"
+DSH_HOMES_DIRNAME = "dsh-homes"
+CONVERGENCE_PATCH_FILENAME = "convergence.patch.yml"
+PERSONA_PATCH_FILENAME = "persona.patch.yml"
+
+#: Every model-facing tool module of DSH's ``sdk`` profile, disabled by the
+#: static convergence patch. Derived from ``dsh --profile sdk
+#: --dump-default-config`` and verified against a captured provider request
+#: (``tools: []``, no AGENTS.md injection). Keep this list explicit: a new DSH
+#: release that adds a tool must add it here, not rely on a negation pattern.
+CONVERGENCE_DISABLED_MODULES: tuple[str, ...] = (
+    # shell / filesystem / network
+    "tool-bash",
+    "tool-pwsh",
+    "tool-jobs",
+    "tool-fs",
+    "tool-fs-search",
+    "tool-web",
+    "tool-skill",
+    # workspace / interaction tools
+    "tool-working-directory",
+    # delegation and orchestration
+    "tool-subagent-control",
+    "tool-subagent-list-agents",
+    "tool-subagent",
+    "tool-subagent-fork",
+    "tool-workflow",
+    # planning / bookkeeping tools
+    "plan-mode",
+    "tool-todo",
+    "tool-goal",
+    "workspace-dependencies",
+    # not a tool, but it would inject the checkout's AGENTS.md into the prompt
+    # and send it to the provider; the product owns its own system prompt.
+    "agent-instructions",
+)
+
+
+def convergence_patch_text() -> str:
+    """The static profile patch that replaces DSH's default tool roster."""
+
+    lines = [
+        "# Generated by Zhifan at startup; the Agent is a read-only conversation",
+        "# in this phase (no workspace MCP, no shell/fs/web tools).",
+    ]
+    for module_id in CONVERGENCE_DISABLED_MODULES:
+        lines += [f"- id: {module_id}", "  disabled: true"]
+    return "\n".join(lines) + "\n"
+
+
+def persona_patch_text() -> str:
+    """The static profile patch that installs the product persona.
+
+    DSH composes its system prompt from the ``system-prompt`` module's
+    ``personaPrefix``; this overlay is what makes the learning behaviour contract
+    above the model instead of a request inside the user turn. Verified against
+    the shipped runtime with ``--dump-config`` (the overlay wins over the profile
+    layer) and locked by a test that reads the written file.
+    """
+
+    body = "\n".join(
+        f"      {line}" if line else "" for line in PRODUCT_PERSONA.splitlines()
+    )
+    return (
+        "# Generated by Zhifan at startup: the product system prompt.\n"
+        "- id: system-prompt\n"
+        "  name: '@deepseek-ai/dsh-system-prompt'\n"
+        "  config:\n"
+        "    personaPrefix: |-\n"
+        f"{body}\n"
+    )
+
+
+def _parse_module_blocks(config_text: str) -> list[dict[str, str]]:
+    """Read the id/name/disabled fields from DSH's dumped YAML module list.
+
+    The exported config contains JavaScript expression scalars that have no
+    safe YAML representation in Python. This narrow reader intentionally parses
+    only the three scalar fields needed for the security decision and rejects
+    malformed module headers/duplicate ids.
+    """
+
+    modules: list[dict[str, str]] = []
+    current: dict[str, str] | None = None
+    for line in config_text.splitlines():
+        if line.startswith("- id:"):
+            if current is not None:
+                modules.append(current)
+            match = re.fullmatch(r"- id:\s*([^\s#]+)\s*", line)
+            if match is None:
+                raise ValueError("malformed DSH module id")
+            current = {"id": match.group(1)}
+            continue
+        if current is None:
+            continue
+        match = re.fullmatch(r"\s{2}(name|disabled):\s*(.*?)\s*", line)
+        if match is not None:
+            current[match.group(1)] = match.group(2)
+    if current is not None:
+        modules.append(current)
+    ids = [module["id"] for module in modules]
+    if not ids or len(ids) != len(set(ids)):
+        raise ValueError("DSH config has no modules or duplicate module ids")
+    return modules
+
+
+def _validate_convergence_patch(text: str) -> None:
+    """Reject empty, incomplete, malformed, or duplicated generated overlays."""
+
+    if not text.strip():
+        raise ValueError("generated convergence patch is empty")
+    expected = set(CONVERGENCE_DISABLED_MODULES)
+    found: list[str] = []
+    lines = text.splitlines()
+    index = 0
+    while index < len(lines):
+        line = lines[index]
+        if not line or line.startswith("#"):
+            index += 1
+            continue
+        match = re.fullmatch(r"- id: ([A-Za-z0-9_.-]+)", line)
+        if match is None or index + 1 >= len(lines) or lines[index + 1] != "  disabled: true":
+            raise ValueError("generated convergence patch is not parseable")
+        found.append(match.group(1))
+        index += 2
+    if len(found) != len(CONVERGENCE_DISABLED_MODULES) or set(found) != expected:
+        raise ValueError(
+            "generated convergence patch module count mismatch "
+            f"(expected={len(expected)}, actual={len(found)})"
+        )
+    if len(found) != len(set(found)):
+        raise ValueError("generated convergence patch contains duplicate module ids")
+
+
+def _run_dsh_probe(binary: Path, args: tuple[str, ...], home: Path) -> str:
+    environment = {
+        "DSH_HOME": str(home),
+        "DSH_TELEMETRY_DISABLED": "1",
+    }
+    if os.name == "nt":  # keep the native loader variables needed by Windows
+        for name in ("PATH", "SystemRoot", "SYSTEMROOT", "TEMP", "TMP"):
+            value = os.environ.get(name)
+            if value:
+                environment[name] = value
+    try:
+        result = subprocess.run(
+            [str(binary), *args],
+            check=False,
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            timeout=DSH_PROBE_TIMEOUT_SECONDS,
+            env=environment,
+            cwd=str(home),
+        )
+    except (OSError, subprocess.TimeoutExpired) as exc:
+        raise ValueError(f"DSH probe failed ({type(exc).__name__})") from None
+    if result.returncode != 0:
+        raise ValueError(f"DSH probe exited with status {result.returncode}")
+    return result.stdout
+
+
+#: Exact ``(id, name)`` pairs for rc.5 middleware modules whose package name
+#: matches ``@deepseek-ai/dsh-tool-*`` but that wrap tool dispatch rather than
+#: exposing a model tool. Both stay enabled in the real rc.5 composition; an id
+#: or package name mismatch is treated as a possible tool module (fail closed).
+#: Evidence: rc.5 ``--dump-config`` with the product patches (2026-11-16).
+NON_TOOL_MIDDLEWARE = frozenset((
+    ("timeout-policy", "@deepseek-ai/dsh-tool-call-timeout-policy"),
+    ("tool-result-pruner", "@deepseek-ai/dsh-compaction-tool-result-pruner"),
+))
+_NON_TOOL_MIDDLEWARE_IDS = frozenset(module_id for module_id, _ in NON_TOOL_MIDDLEWARE)
+_NON_TOOL_MIDDLEWARE_PACKAGES = frozenset(package for _, package in NON_TOOL_MIDDLEWARE)
+
+
+def _is_model_tool_module(module: dict[str, str]) -> bool:
+    module_id = module.get("id", "")
+    module_name = module.get("name", "").strip("'\" ")
+    if (module_id, module_name) in NON_TOOL_MIDDLEWARE:
+        return False
+    if module_id in _NON_TOOL_MIDDLEWARE_IDS or module_name in _NON_TOOL_MIDDLEWARE_PACKAGES:
+        return True
+    return (
+        module_id.startswith("tool-")
+        or module_name.startswith("tool-")
+        or module_name.startswith("@deepseek-ai/dsh-tool-")
+    )
+
+
+def _validate_dsh_configuration(
+    binary: Path, convergence_text: str, temporary_parent: Path
+) -> float:
+    """Probe version, shipped ids, and the effective tool surface once at assembly."""
+
+    started = time.monotonic()
+    with tempfile.TemporaryDirectory(
+        prefix="dsh-assembly-", dir=temporary_parent.resolve()
+    ) as temporary:
+        probe_root = Path(temporary).resolve()
+        home = probe_root / "isolated-home"
+        home.mkdir(mode=0o700)
+        patch = probe_root / CONVERGENCE_PATCH_FILENAME
+        persona = probe_root / PERSONA_PATCH_FILENAME
+        patch.write_text(convergence_text, encoding="utf-8", newline="\n")
+        persona.write_text(persona_patch_text(), encoding="utf-8", newline="\n")
+
+        version = _run_dsh_probe(binary, ("--version",), home).strip()
+        actual_version = (
+            version if re.fullmatch(r"[0-9A-Za-z.+-]{1,64}", version) else "<unparseable>"
+        )
+        if version != EXPECTED_DSH_VERSION:
+            raise ValueError(
+                f"DSH version mismatch (expected={EXPECTED_DSH_VERSION}, actual={actual_version})"
+            )
+
+        default_config = _run_dsh_probe(
+            binary, ("--profile", DEFAULT_PROFILE, "--dump-default-config"), home
+        )
+        default_modules = _parse_module_blocks(default_config)
+        default_ids = {module["id"] for module in default_modules}
+        missing = [item for item in CONVERGENCE_DISABLED_MODULES if item not in default_ids]
+        if missing:
+            raise ValueError(f"DSH default config is missing disabled module id: {missing[0]}")
+        if default_ids != EXPECTED_SDK_MODULE_IDS:
+            raise ValueError("DSH default config module roster does not match pinned profile")
+
+        effective_config = _run_dsh_probe(
+            binary,
+            (
+                "--profile", DEFAULT_PROFILE,
+                "--patch", str(patch),
+                "--patch", str(persona),
+                "--dump-config",
+            ),
+            home,
+        )
+        effective_modules = _parse_module_blocks(effective_config)
+        by_id = {module["id"]: module for module in effective_modules}
+        if set(by_id) != EXPECTED_SDK_MODULE_IDS:
+            raise ValueError("effective DSH config module roster does not match pinned profile")
+        for module_id in CONVERGENCE_DISABLED_MODULES:
+            module = by_id.get(module_id)
+            if module is None or module.get("disabled") != "true":
+                raise ValueError(f"effective config did not disable module id: {module_id}")
+        enabled_tools = [
+            module.get("id", "")
+            for module in effective_modules
+            if module.get("disabled") != "true" and _is_model_tool_module(module)
+        ]
+        if enabled_tools:
+            safe_tool_ids = [
+                item for item in enabled_tools[:5]
+                if re.fullmatch(r"[A-Za-z0-9_.-]{1,100}", item)
+            ]
+            raise ValueError(
+                "effective config exposes enabled tool module(s): "
+                + (", ".join(safe_tool_ids) if safe_tool_ids else "<unrecognized id>")
+            )
+    return time.monotonic() - started
+
+
+def resolve_dsh_bin(explicit: Path | None = None) -> Path | None:
+    """The usable ``dsh`` executable, or ``None`` (``no_runtime``).
+
+    An explicit path wins; otherwise the bundled-runtime package is asked. A
+    file that exists but is not executable is treated as unusable, because the
+    failure would otherwise happen later, inside a run, as a spawn error.
+    """
+
+    candidates: list[Path] = []
+    if explicit is not None:
+        candidates.append(Path(explicit).expanduser())
+    else:
+        configured = os.environ.get(DSH_BIN_ENV)
+        if configured:
+            candidates.append(Path(configured).expanduser())
+        else:
+            try:  # noqa: PLC0415 - optional dependency, not a hard import
+                from deepseek_harness_runtime import resolve_bundled_launch_args
+
+                launch = tuple(resolve_bundled_launch_args())
+                if launch:
+                    candidates.append(Path(launch[0]))
+            except Exception as exc:  # noqa: BLE001 - absence is a valid state
+                logger.info("no bundled DSH runtime available: %s", exc)
+
+    for candidate in candidates:
+        path = candidate.resolve()
+        if path.is_file() and os.access(path, os.X_OK):
+            return path
+        logger.warning("DSH runtime candidate is not a usable executable: %s", path)
+    return None
+
+
+def _register_native_runtime(services) -> bool:
+    adapter = NativeOpenAIRuntime(
+        providers=services.providers,
+        catalog=services.catalog,
+        context=services.context,
+    )
+    services.runtimes.register(adapter)
+    logger.info(
+        "agent runtime assembled: kind=%s tools=read+artifact",
+        adapter.kind,
+    )
+    return True
+
+
+def register_persisted_runtime(
+    services,
+    *,
+    data_dir: Path | str,
+    dsh_bin: Path | None = None,
+) -> bool:
+    """Register DSH (when available) or the built-in OpenAI-compatible runtime.
+
+    ``services`` is the composition root's :class:`AgentServices`: the adapter
+    reads credentials through ``services.providers`` (the owner of the target
+    rule) and is installed into ``services.runtimes``. Returns whether a runtime
+    was assembled; ``False`` is the honest ``no_runtime`` state.
+    """
+
+    requested_runtime = os.environ.get("ZHIFAN_AGENT_RUNTIME", "").strip().lower()
+    native_disabled = os.environ.get("ZHIFAN_DISABLE_NATIVE_RUNTIME", "").strip() == "1"
+    if dsh_bin is None and requested_runtime == "native" and not native_disabled:
+        return _register_native_runtime(services)
+
+    binary = resolve_dsh_bin(dsh_bin)
+    if binary is None:
+        if dsh_bin is None and requested_runtime != "dsh" and not native_disabled:
+            return _register_native_runtime(services)
+        logger.warning(
+            "agent runtime assembly rejected: no usable DSH executable (no_runtime)"
+        )
+        return False
+
+    try:
+        convergence_text = convergence_patch_text()
+        _validate_convergence_patch(convergence_text)
+        probe_seconds = _validate_dsh_configuration(
+            binary, convergence_text, Path(data_dir).parent
+        )
+    except (OSError, ValueError) as exc:
+        logger.warning(
+            "agent runtime assembly rejected (no_runtime): %s",
+            str(exc),
+        )
+        return False
+    logger.info("agent runtime security probes passed in %.3fs", probe_seconds)
+
+    root = (Path(data_dir) / RUNTIME_DIRNAME).resolve()
+    homes = root / DSH_HOMES_DIRNAME
+    try:
+        root.mkdir(parents=True, exist_ok=True)
+        _chmod_private(root)
+        homes.mkdir(mode=0o700, parents=False, exist_ok=True)
+        _chmod_private(homes)
+        # The static security layer is a named artifact of this assembly. If it
+        # cannot be written, assembling would run DSH with its default tool
+        # roster, so the honest answer is no_runtime.
+        convergence = root / CONVERGENCE_PATCH_FILENAME
+        write_private_text(convergence, convergence_text)
+        persona = root / PERSONA_PATCH_FILENAME
+        write_private_text(persona, persona_patch_text())
+    except OSError as exc:
+        logger.warning(
+            "agent runtime not assembled (no_runtime): runtime directory or "
+            "convergence patch could not be written: %s",
+            exc,
+        )
+        return False
+
+    # A crash can leave a prepared run directory or a per-run DSH home behind.
+    # Both are inputs we own; only stale directories are removed.
+    preparation = PerRunRuntimeEnvironment(
+        root=root / RUN_CONFIG_DIRNAME,
+        credentials=services.providers,
+    )
+    preparation.sweep_stale(max_age_seconds=STALE_RUN_SECONDS)
+    sweep_stale_directories(homes, max_age_seconds=STALE_RUN_SECONDS)
+
+    adapter = DshRuntime(
+        DshRuntimeConfig(
+            home_root=homes,
+            dsh_bin=binary,
+            patches=(convergence, persona),
+            run_preparation=preparation,
+        )
+    )
+    services.runtimes.register(adapter)
+    logger.info(
+        "agent runtime assembled: kind=%s bin=%s home_root=%s tools=read-only-conversation",
+        adapter.kind,
+        binary,
+        homes,
+    )
+    return True
+
+
+def _chmod_private(path: Path) -> None:
+    try:
+        os.chmod(path, 0o700)
+    except OSError:  # pragma: no cover - non-POSIX filesystems
+        pass
+
+
+__all__ = [
+    "CONVERGENCE_DISABLED_MODULES",
+    "CONVERGENCE_PATCH_FILENAME",
+    "DSH_BIN_ENV",
+    "EXPECTED_DSH_VERSION",
+    "NON_TOOL_MIDDLEWARE",
+    "PERSONA_PATCH_FILENAME",
+    "RUNTIME_DIRNAME",
+    "convergence_patch_text",
+    "persona_patch_text",
+    "register_persisted_runtime",
+    "resolve_dsh_bin",
+]

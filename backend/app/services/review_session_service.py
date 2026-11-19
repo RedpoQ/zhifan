@@ -353,9 +353,7 @@ def _response_dict(
         "promptId": row["prompt_id"],
         "body": row["body"],
         "selfAssessment": row["self_assessment"],
-        # The assessment is always the learner's own report. It never becomes an
-        # observed correctness fact; a model judgement is a separate row below.
-        "selfAssessmentSource": None if row["self_assessment"] is None else "user_report",
+        "selfAssessmentSource": None if row["self_assessment"] is None else row["source_type"],
         "sourceType": row["source_type"],
         "hintUsed": bool(row["hint_used"]),
         "occurredAt": row["occurred_at"],
@@ -474,6 +472,285 @@ def _require_prompt_in_session(
 
 
 # ---------------------------------------------------------------------------
+# Composable in-transaction entry points
+#
+# A study-thread command owns one SQLite transaction that may also append a
+# review prompt / hint / response. These helpers run on the caller's connection
+# and never begin, commit or roll back. They reuse the same validation and
+# insert primitives as the public functions; the caller's command receipt is
+# the idempotency boundary, so a retried command never reaches them twice.
+# ---------------------------------------------------------------------------
+
+
+def get_session_in_tx(
+    conn: sqlite3.Connection, session_id: str, *, include_records: bool = True
+) -> dict[str, Any]:
+    row = _get_session_row(conn, session_id)
+    if row is None:
+        raise ReviewSessionError("RESOURCE_NOT_FOUND", "复习会话不存在。", 404)
+    return _session_dict(conn, row, include_records=include_records)
+
+
+def create_session_in_tx(
+    conn: sqlite3.Connection,
+    *,
+    scope_kind: str,
+    scope: Mapping[str, Any],
+    activity_id: str | None = None,
+    title: str | None = None,
+    session_id: str | None = None,
+    timestamp: str | None = None,
+    idempotency_key: str | None = None,
+    request_fingerprint: str | None = None,
+) -> dict[str, Any]:
+    """Create a ``prepared`` session inside the caller's transaction."""
+    normalized = validate_scope(scope_kind, scope)
+    created_at = timestamp or _now()
+    identifier = session_id or f"review-session-{uuid.uuid4().hex}"
+    if _get_session_row(conn, identifier) is not None:
+        raise ReviewSessionError("IDEMPOTENCY_CONFLICT", "复习会话标识已存在。", 409)
+    if activity_id is not None and get_activity(conn, activity_id) is None:
+        raise ReviewSessionError("RESOURCE_NOT_FOUND", "活动不存在。", 404)
+    verified = _verified_scope(conn, scope_kind, normalized)
+    insert_session(
+        conn,
+        id=identifier,
+        scope_kind=scope_kind,
+        scope_json=_scope_json(verified),
+        state="prepared",
+        revision=1,
+        activity_id=activity_id,
+        title=None
+        if title is None
+        else _require_text(title, code="INVALID_TITLE", message="标题不能为空。"),
+        idempotency_key=idempotency_key,
+        request_fingerprint=request_fingerprint,
+        created_at=created_at,
+        updated_at=created_at,
+        started_at=None,
+        ended_at=None,
+    )
+    return _session_dict(conn, _require_session(conn, identifier), include_records=True)
+
+
+def activate_session_in_tx(
+    conn: sqlite3.Connection,
+    session_id: str,
+    *,
+    expected_revision: int,
+    timestamp: str | None = None,
+) -> dict[str, Any]:
+    """``prepared`` → ``active`` inside the caller's transaction."""
+    row = _require_session(conn, session_id)
+    if row["state"] != "prepared":
+        raise ReviewSessionError(
+            "INVALID_SESSION_TRANSITION",
+            f"不能从 {row['state']} 开始复习。",
+            409,
+        )
+    now = timestamp or _now()
+    updated = transition_session(
+        conn,
+        session_id=session_id,
+        from_state="prepared",
+        to_state="active",
+        expected_revision=int(expected_revision),
+        updated_at=now,
+        started_at=now,
+        ended_at=None,
+    )
+    if updated != 1:
+        raise ReviewSessionError(
+            "REVISION_CONFLICT", "复习会话状态已变化，请重新读取。", 409
+        )
+    return _session_dict(conn, _require_session(conn, session_id), include_records=True)
+
+
+def record_prompt_in_tx(
+    conn: sqlite3.Connection,
+    session_id: str,
+    *,
+    interaction: str,
+    body: str,
+    origin: str,
+    origin_ref: str | None = None,
+    dedupe_key: str | None = None,
+    prompt_id: str | None = None,
+    timestamp: str | None = None,
+) -> dict[str, Any]:
+    """Record a prompt inside the caller's transaction."""
+    interaction_value = _require_member(
+        interaction,
+        PROMPT_INTERACTIONS,
+        code="INVALID_PROMPT",
+        message="不支持的作答方式。",
+    )
+    origin_value = _require_member(
+        origin, PROMPT_ORIGINS, code="INVALID_PROMPT", message="不支持的题目来源。"
+    )
+    body_value = _require_text(body, code="INVALID_PROMPT", message="题目内容不能为空。")
+    key = dedupe_key or f"prompt-{uuid.uuid4().hex}"
+    fingerprint = _fingerprint(
+        {
+            "sessionId": session_id,
+            "interaction": interaction_value,
+            "body": body_value,
+            "origin": origin_value,
+            "originRef": origin_ref,
+        }
+    )
+    _require_editable(_require_session(conn, session_id), "新增题目")
+    insert_prompt(
+        conn,
+        id=prompt_id or f"review-prompt-{uuid.uuid4().hex}",
+        session_id=session_id,
+        sequence=next_prompt_sequence(conn, session_id),
+        interaction=interaction_value,
+        body=body_value,
+        origin=origin_value,
+        origin_ref=None
+        if origin_ref is None
+        else _require_text(origin_ref, code="INVALID_PROMPT", message="来源标识不能为空。"),
+        dedupe_key=key,
+        request_fingerprint=fingerprint,
+        created_at=timestamp or _now(),
+    )
+    return _prompt_dict(find_prompt_by_dedupe_key(conn, key))
+
+
+def record_hint_in_tx(
+    conn: sqlite3.Connection,
+    session_id: str,
+    *,
+    body: str,
+    prompt_id: str | None = None,
+    level: int | None = None,
+    revealed_at: str | None = None,
+    dedupe_key: str | None = None,
+    timestamp: str | None = None,
+) -> dict[str, Any]:
+    """Record a revealed hint inside the caller's transaction."""
+    body_value = _require_text(body, code="INVALID_HINT", message="提示内容不能为空。")
+    if level is not None and (
+        isinstance(level, bool) or not isinstance(level, int) or level < 1
+    ):
+        raise ReviewSessionError("INVALID_HINT", "提示层级必须是正整数。")
+    key = dedupe_key or f"hint-{uuid.uuid4().hex}"
+    fingerprint = _fingerprint(
+        {
+            "sessionId": session_id,
+            "promptId": prompt_id,
+            "level": level,
+            "body": body_value,
+            "revealedAt": revealed_at,
+        }
+    )
+    _require_editable(_require_session(conn, session_id), "新增提示")
+    _require_prompt_in_session(conn, session_id, prompt_id)
+    insert_hint(
+        conn,
+        id=f"review-hint-{uuid.uuid4().hex}",
+        session_id=session_id,
+        prompt_id=prompt_id,
+        level=level,
+        body=body_value,
+        revealed_at=revealed_at or timestamp or _now(),
+        dedupe_key=key,
+        request_fingerprint=fingerprint,
+        created_at=timestamp or _now(),
+    )
+    return _hint_dict(find_hint_by_dedupe_key(conn, key))
+
+
+def hints_for_prompt_in_tx(
+    conn: sqlite3.Connection, session_id: str, prompt_id: str | None
+) -> list[dict[str, Any]]:
+    """Hints already recorded for this prompt *before* the answer is submitted."""
+    return [
+        _hint_dict(row)
+        for row in list_hints(conn, session_id)
+        if row["prompt_id"] == prompt_id
+    ]
+
+
+def record_response_in_tx(
+    conn: sqlite3.Connection,
+    session_id: str,
+    *,
+    body: str,
+    prompt_id: str | None = None,
+    self_assessment: str | None = None,
+    source_type: str = "user_report",
+    hint_used: bool = False,
+    occurred_at: str | None = None,
+    observation_id: str | None = None,
+    dedupe_key: str | None = None,
+    response_id: str | None = None,
+    timestamp: str | None = None,
+) -> dict[str, Any]:
+    """Record an answer inside the caller's transaction."""
+    body_value = _require_text(body, code="INVALID_RESPONSE", message="回答内容不能为空。")
+    source_value = _require_member(
+        source_type,
+        RESPONSE_SOURCE_TYPES,
+        code="INVALID_SOURCE_TYPE",
+        message="不支持的来源类型。",
+    )
+    assessment = None
+    if self_assessment is not None:
+        assessment = _require_member(
+            self_assessment,
+            SELF_ASSESSMENTS,
+            code="INVALID_SELF_ASSESSMENT",
+            message="不支持的自评档位。",
+        )
+    key = dedupe_key or f"response-{uuid.uuid4().hex}"
+    fingerprint = _fingerprint(
+        {
+            "sessionId": session_id,
+            "promptId": prompt_id,
+            "body": body_value,
+            "selfAssessment": assessment,
+            "sourceType": source_value,
+            "hintUsed": bool(hint_used),
+            "occurredAt": occurred_at,
+            "observationId": observation_id,
+        }
+    )
+    row = _require_session(conn, session_id)
+    if row["state"] != "active":
+        raise ReviewSessionError(
+            "INVALID_SESSION_TRANSITION",
+            "只有进行中的复习会话可以记录回答。",
+            409,
+        )
+    _require_prompt_in_session(conn, session_id, prompt_id)
+    if assessment is not None and source_value != "user_report":
+        raise ReviewSessionError(
+            "INVALID_SELF_ASSESSMENT_SOURCE",
+            "自评只能使用用户自报来源。",
+        )
+    if observation_id is not None and get_observation(conn, observation_id) is None:
+        raise ReviewSessionError("RESOURCE_NOT_FOUND", "观察记录不存在。", 404)
+    insert_response(
+        conn,
+        id=response_id or f"review-response-{uuid.uuid4().hex}",
+        session_id=session_id,
+        prompt_id=prompt_id,
+        body=body_value,
+        self_assessment=assessment,
+        source_type=source_value,
+        hint_used=1 if hint_used else 0,
+        occurred_at=occurred_at or timestamp or _now(),
+        observation_id=observation_id,
+        dedupe_key=key,
+        request_fingerprint=fingerprint,
+        created_at=timestamp or _now(),
+    )
+    return _response_dict(find_response_by_dedupe_key(conn, key))
+
+
+# ---------------------------------------------------------------------------
 # Sessions
 # ---------------------------------------------------------------------------
 
@@ -520,35 +797,19 @@ def create_session(
                 payload = _session_dict(conn, prior, include_records=True)
                 conn.rollback()
                 return {"status": ALREADY_APPLIED, "session": payload}
-        if _get_session_row(conn, identifier) is not None:
-            raise ReviewSessionError("IDEMPOTENCY_CONFLICT", "复习会话标识已存在。", 409)
-        if activity_id is not None and get_activity(conn, activity_id) is None:
-            raise ReviewSessionError("RESOURCE_NOT_FOUND", "活动不存在。", 404)
-        verified = _verified_scope(conn, scope_kind, normalized)
-        insert_session(
+        payload = create_session_in_tx(
             conn,
-            id=identifier,
             scope_kind=scope_kind,
-            scope_json=_scope_json(verified),
-            state="prepared",
-            revision=1,
+            scope=normalized,
             activity_id=activity_id,
-            title=None if title is None else _require_text(
-                title, code="INVALID_TITLE", message="标题不能为空。"
-            ),
+            title=title,
+            session_id=identifier,
+            timestamp=created_at,
             idempotency_key=key,
             request_fingerprint=fingerprint,
-            created_at=created_at,
-            updated_at=created_at,
-            started_at=None,
-            ended_at=None,
-        )
-        payload = _session_dict(
-            conn, _require_session(conn, identifier), include_records=True
         )
         conn.commit()
     return {"status": APPLIED, "session": payload}
-
 
 def get_session(
     session_id: str, *, db_path: Path | str, include_records: bool = True
@@ -585,34 +846,11 @@ def activate_session(
     """``prepared`` → ``active``. Parsing the scope is not a transition."""
     with connection(Path(db_path)) as conn:
         conn.execute("BEGIN IMMEDIATE")
-        row = _require_session(conn, session_id)
-        if row["state"] != "prepared":
-            raise ReviewSessionError(
-                "INVALID_SESSION_TRANSITION",
-                f"不能从 {row['state']} 开始复习。",
-                409,
-            )
-        now = _now()
-        updated = transition_session(
-            conn,
-            session_id=session_id,
-            from_state="prepared",
-            to_state="active",
-            expected_revision=int(expected_revision),
-            updated_at=now,
-            started_at=now,
-            ended_at=None,
-        )
-        if updated != 1:
-            raise ReviewSessionError(
-                "REVISION_CONFLICT", "复习会话状态已变化，请重新读取。", 409
-            )
-        payload = _session_dict(
-            conn, _require_session(conn, session_id), include_records=True
+        payload = activate_session_in_tx(
+            conn, session_id, expected_revision=expected_revision
         )
         conn.commit()
     return payload
-
 
 def close_session(
     session_id: str,
@@ -711,25 +949,18 @@ def record_prompt(
             payload = _prompt_dict(prior)
             conn.rollback()
             return {"status": ALREADY_APPLIED, "prompt": payload}
-        insert_prompt(
+        payload = record_prompt_in_tx(
             conn,
-            id=prompt_id or f"review-prompt-{uuid.uuid4().hex}",
-            session_id=session_id,
-            sequence=next_prompt_sequence(conn, session_id),
+            session_id,
             interaction=interaction_value,
             body=body_value,
             origin=origin_value,
-            origin_ref=None if origin_ref is None else _require_text(
-                origin_ref, code="INVALID_PROMPT", message="来源标识不能为空。"
-            ),
+            origin_ref=origin_ref,
             dedupe_key=key,
-            request_fingerprint=payload_fingerprint,
-            created_at=_now(),
+            prompt_id=prompt_id,
         )
-        payload = _prompt_dict(find_prompt_by_dedupe_key(conn, key))
         conn.commit()
     return {"status": APPLIED, "prompt": payload}
-
 
 def record_hint(
     session_id: str,
@@ -776,22 +1007,17 @@ def record_hint(
             payload = _hint_dict(prior)
             conn.rollback()
             return {"status": ALREADY_APPLIED, "hint": payload}
-        insert_hint(
+        payload = record_hint_in_tx(
             conn,
-            id=f"review-hint-{uuid.uuid4().hex}",
-            session_id=session_id,
+            session_id,
+            body=body_value,
             prompt_id=prompt_id,
             level=level,
-            body=body_value,
-            revealed_at=revealed_at or _now(),
+            revealed_at=revealed_at,
             dedupe_key=key,
-            request_fingerprint=payload_fingerprint,
-            created_at=_now(),
         )
-        payload = _hint_dict(find_hint_by_dedupe_key(conn, key))
         conn.commit()
     return {"status": APPLIED, "hint": payload}
-
 
 def record_response(
     session_id: str,
@@ -859,27 +1085,29 @@ def record_response(
             payload = _response_dict(prior)
             conn.rollback()
             return {"status": ALREADY_APPLIED, "response": payload}
+        # Old responses can be replayed without rewriting history, but new model
+        # judgments belong in record_feedback rather than learner self-reports.
+        if assessment is not None and source_value != "user_report":
+            raise ReviewSessionError(
+                "INVALID_SELF_ASSESSMENT_SOURCE",
+                "自评只能使用用户自报来源。",
+            )
         if observation_id is not None and get_observation(conn, observation_id) is None:
             raise ReviewSessionError("RESOURCE_NOT_FOUND", "观察记录不存在。", 404)
-        insert_response(
+        payload = record_response_in_tx(
             conn,
-            id=f"review-response-{uuid.uuid4().hex}",
-            session_id=session_id,
-            prompt_id=prompt_id,
+            session_id,
             body=body_value,
+            prompt_id=prompt_id,
             self_assessment=assessment,
             source_type=source_value,
-            hint_used=1 if hint_used else 0,
-            occurred_at=occurred_at or _now(),
+            hint_used=hint_used,
+            occurred_at=occurred_at,
             observation_id=observation_id,
             dedupe_key=key,
-            request_fingerprint=payload_fingerprint,
-            created_at=_now(),
         )
-        payload = _response_dict(find_response_by_dedupe_key(conn, key))
         conn.commit()
     return {"status": APPLIED, "response": payload}
-
 
 def record_feedback(
     response_id: str,
@@ -895,11 +1123,12 @@ def record_feedback(
 ) -> dict[str, Any]:
     """Attach attributed feedback to one response, as its own fact.
 
-    A self-assessment stays on ``response.selfAssessment`` and is always a
-    ``user_report``. A model (or explicit user) judgement is stored here with
-    its own ``sourceType`` and an optional ``verdict``. Keeping them apart is
-    what lets the UI show "我的自评" and "自动判定（模型）" as two statements
-    instead of one blended score.
+    A newly recorded self-assessment stays on ``response.selfAssessment`` and
+    ``record_response`` requires its source to be ``user_report``. Historical
+    rows retain their stored source. A model (or explicit user) judgement is
+    stored here with its own ``sourceType`` and an optional ``verdict``.
+    Keeping them apart is what lets the UI show "我的自评" and
+    "自动判定（模型）" as two statements instead of one blended score.
 
     Feedback may arrive after the session ended (a model reply can be slower
     than the activity); the row is still attributed to the response that
@@ -1122,7 +1351,12 @@ def _suggestion(session: sqlite3.Row, conn: sqlite3.Connection, due_at: str | No
     segments = list_teaching_segments(conn, session["id"])
     answered_prompts = {row["prompt_id"] for row in responses if row["prompt_id"]}
     unanswered = [row["id"] for row in prompts if row["id"] not in answered_prompts]
-    assessments = [row["self_assessment"] for row in responses if row["self_assessment"]]
+    # Historical responses may contain inferred assessments. Only an actual
+    # user report can contribute to self-reported reasons or evidence.
+    assessments = [
+        row["self_assessment"] for row in responses
+        if row["self_assessment"] and row["source_type"] == "user_report"
+    ]
     reasons: list[str] = []
     if due_at is None:
         reasons.append("no_explicit_due_date")
@@ -1191,7 +1425,47 @@ def schedule_next_check(
             {"sessionId": session_id, "dueAt": due_at, "reasons": suggestion["reasons"]}
         )
         if prior is not None:
+            try:
+                previous_evidence = json.loads(prior["evidence_json"])
+            except (ValueError, TypeError):
+                previous_evidence = None
             if prior["request_fingerprint"] != fingerprint:
+                # Older suggestions could classify a model-inferred assessment
+                # as a self-report. Preserve an exact retry only when removing
+                # that erroneous reason is the sole change; keep the original
+                # schedule and its frozen evidence untouched.
+                previous_reasons = prior["reason"].split(",")
+                current_reasons = suggestion["reasons"]
+                removed = [reason for reason in previous_reasons if reason not in current_reasons]
+                legacy_reason = removed[0] if len(removed) == 1 else None
+                legacy_assessment = {
+                    "self_reported_partial": "partial",
+                    "self_reported_unsure": "unsure",
+                }.get(legacy_reason)
+                historical_responses = list_responses(conn, session_id)
+                if isinstance(previous_evidence, dict) and legacy_assessment is not None:
+                    previous_assessments = previous_evidence.get("selfAssessments")
+                    if isinstance(previous_assessments, list):
+                        previous_evidence["selfAssessments"] = [
+                            value for value in previous_assessments if value != legacy_assessment
+                        ]
+                is_legacy_retry = (
+                    legacy_assessment is not None
+                    and previous_evidence == suggestion["evidence"]
+                    and [reason for reason in previous_reasons if reason != legacy_reason] == current_reasons
+                    and any(
+                        row["self_assessment"] == legacy_assessment and row["source_type"] != "user_report"
+                        for row in historical_responses
+                    )
+                    and prior["request_fingerprint"] == _fingerprint({
+                        "sessionId": session_id, "dueAt": due_at, "reasons": previous_reasons,
+                    })
+                )
+                if not is_legacy_retry:
+                    raise ReviewSessionError(
+                        "IDEMPOTENCY_CONFLICT", "同一记录标识不能写入不同的检查建议。", 409
+                    )
+            elif previous_evidence != suggestion["evidence"]:
                 raise ReviewSessionError(
                     "IDEMPOTENCY_CONFLICT", "同一记录标识不能写入不同的检查建议。", 409
                 )

@@ -99,7 +99,9 @@ def test_get_config_and_status_keep_the_stale_temp_file() -> None:
     status_response = client.get("/api/desktop/config/status")
 
     assert config_response.status_code == 200, config_response.text
-    assert config_response.json()["llm"]["has_api_key"] is True
+    # Projected from the provider configuration, not from the legacy file, so the
+    # migrated key no longer makes this read say "configured" (intentional).
+    assert config_response.json()["llm"]["has_api_key"] is False
     assert status_response.status_code == 200, status_response.text
     # The leftover and the credential are untouched: reads do not delete.
     assert leftover.exists()
@@ -180,16 +182,31 @@ def test_delete_secret_removes_the_stale_temp_file() -> None:
 
 
 def test_saving_the_desktop_config_removes_the_stale_temp_file() -> None:
-    """The real write path (PUT /api/desktop/config) cleans up as well."""
+    """The legacy writer still cleans up, and the API no longer reaches it.
+
+    ``PUT /api/desktop/config`` refuses an ``llm`` body (``llm_config_moved``),
+    so the write-path cleanup is exercised through the service that the legacy
+    startup migration still uses. Keeping the assertion at both levels documents
+    which one exists: a request may not write the retired section at all.
+    """
     _write_migrated_config()
     leftover = _stale_temp_file(_long_stale())
 
-    response = client.put(
+    refused = client.put(
         "/api/desktop/config",
         json={"llm": {"provider": "deepseek", "api_key": "sk-put-secret"}},
     )
+    assert refused.status_code == 409
+    assert refused.json()["detail"]["code"] == "llm_config_moved"
 
-    assert response.status_code == 200, response.text
+    desktop_config_service.save_config(
+        desktop_config_service.DesktopConfigRequest(
+            llm=desktop_config_service.LLMProviderConfigRequest(
+                provider="deepseek", api_key="sk-put-secret"
+            )
+        )
+    )
+
     assert not leftover.exists()
     assert secret_store.load_secret(_secret_path()) == "sk-put-secret"
 

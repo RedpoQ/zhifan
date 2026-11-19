@@ -4,6 +4,8 @@ import json
 from pathlib import Path
 
 import pytest
+
+from tests.model_support import use_stub_model
 from docx import Document
 from docx.enum.style import WD_STYLE_TYPE
 from docx.oxml import OxmlElement
@@ -14,7 +16,6 @@ from app.main import app
 from app.services import document_processor, question_service
 from app.services.document_parsers import ParseError, parse_docx, parse_markdown
 from app.services.learning_unit_service import generate_learning_units_for_document
-from app.services.llm_client import NotConfiguredLLMClient
 from app.services.source_traceability import get_chunk_sources
 from app.services.text_chunker import chunk_pages
 from app.storage import database
@@ -28,7 +29,7 @@ def isolated(tmp_path, monkeypatch):
     root = tmp_path / "data"
     monkeypatch.setattr(database, "get_default_data_dir", lambda: root)
     monkeypatch.setattr(database, "get_default_database_path", lambda: root / "index" / "zhifan.sqlite3")
-    monkeypatch.setattr(question_service, "create_question_llm_client", lambda: NotConfiguredLLMClient())
+    use_stub_model(monkeypatch)
     return root
 
 

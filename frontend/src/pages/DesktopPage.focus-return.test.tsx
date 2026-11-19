@@ -10,6 +10,7 @@ vi.mock('@/components/desktop/AppStartupGate', () => ({
   AppStartupGate: ({ children }: { children: ReactNode }) => <>{children}</>,
 }))
 vi.mock('@/pages/StudyWorkbenchPage', () => ({ StudyWorkbenchPage: () => <h1>工作台</h1> }))
+vi.mock('@/pages/StudyThreadsEntryPage', () => ({ StudyThreadsEntryPage: () => <h1>正在做的事 · 学习线程</h1> }))
 vi.mock('@/pages/OverviewPage', () => ({ OverviewPage: () => <h1>概览页</h1> }))
 vi.mock('@/pages/NotesPage', () => ({ NotesPage: () => <h1>笔记页</h1> }))
 vi.mock('@/pages/ReviewPage', () => ({ ReviewPage: () => <h1>复习页</h1> }))
@@ -69,7 +70,7 @@ describe('DesktopPage deep-link app mode and focus return (F-01)', () => {
     const shell = shellOf(container)!
     expect(shell).toBeTruthy()
 
-    await navigateViaDrawer('概览')
+    await navigateViaDrawer('开始新学习')
 
     expect(screen.getByTestId('path')).toHaveTextContent(/^\/$/)
     expect(shell.isConnected).toBe(true)
@@ -78,7 +79,7 @@ describe('DesktopPage deep-link app mode and focus return (F-01)', () => {
 
   it('leaves focus on a connected, meaningful element after deep link /study/:id -> /', async () => {
     const { container } = renderDesktop('/study/doc-1')
-    await navigateViaDrawer('概览')
+    await navigateViaDrawer('开始新学习')
     await waitFor(() => expect(shellOf(container)).toBeTruthy())
 
     const active = document.activeElement as HTMLElement
@@ -89,15 +90,15 @@ describe('DesktopPage deep-link app mode and focus return (F-01)', () => {
     expect(active.closest('dialog:not([open])')).toBeNull()
   })
 
-  it('keeps AppShell mounted for deep link /study/:id -> /analysis/:id (control)', async () => {
+  it('keeps AppShell mounted for deep link /study/:id -> /settings (control)', async () => {
     const { container } = renderDesktop('/study/doc-1')
     const shell = shellOf(container)!
-    // 四入口 IA 已冻结：“学习”不再是导航项，改用“复习”验证同一个不变量
-    // （抽屉导航后 AppShell 仍挂载、焦点回到“打开导航”）。
-    await navigateViaDrawer('复习')
-    expect(screen.getByTestId('path')).toHaveTextContent('/review')
+    // 抽屉导航后 AppShell 仍挂载；设置是学习布局之外的另一种壳内布局，
+    // 中央列被换掉，外壳根节点始终是同一个，焦点交给设置的主内容。
+    await navigateViaDrawer('设置')
+    expect(screen.getByTestId('path')).toHaveTextContent('/settings')
     expect(shellOf(container)).toBe(shell)
-    expect(document.activeElement).toBe(screen.getByRole('button', { name: '打开导航' }))
+    expect(screen.getByRole('main')).toHaveFocus()
   })
 
   it('keeps AppShell mounted for normal entry (workspace -> settings -> /)', async () => {
@@ -107,7 +108,11 @@ describe('DesktopPage deep-link app mode and focus return (F-01)', () => {
     fireEvent.click(desktopSettingsLink())
     await settle()
     expect(screen.getByTestId('path')).toHaveTextContent('/settings')
-    fireEvent.click(within(screen.getByRole('navigation', { name: '主导航' })).getByRole('link', { name: '概览' }))
+    // S1：设置页不挂学习侧栏，所以“回工作台”走设置导航里的那个入口
+    // （目标是本会话最后停留的工作台路径 `/`），外壳根节点始终是同一个。
+    await act(async () => {
+      fireEvent.click(screen.getByTestId('settings-back-to-workspace'))
+    })
     await settle()
     expect(screen.getByTestId('path')).toHaveTextContent(/^\/$/)
     expect(shellOf(container)).toBe(shell)
@@ -119,7 +124,7 @@ describe('DesktopPage deep-link app mode and focus return (F-01)', () => {
     renderDesktop('/analysis/doc-1')
     fireEvent.click(screen.getByRole('button', { name: '打开导航' }))
     const dialog = screen.getByRole('dialog', { name: '导航' })
-    const link = within(dialog).getByRole('link', { name: '复习' })
+    const link = within(dialog).getByRole('link', { name: '开始新学习' })
     document.addEventListener('click', (event) => event.preventDefault(), { once: true })
     fireEvent.click(link, { ctrlKey: true })
     expect(dialog).toHaveAttribute('open')
@@ -131,6 +136,12 @@ describe('DesktopPage deep-link app mode and focus return (F-01)', () => {
       fireEvent.click(desktopSettingsLink())
     })
     expect(screen.getByTestId('path')).toHaveTextContent('/settings')
-    expect(main).toHaveFocus()
+    // S1：进入设置会换掉中央列（学习布局 -> 设置布局），旧 `main` 已经不是文档的一部分。
+    // 不变量仍然是“没有给无关导航留下待恢复的焦点”：焦点既不回到抽屉触发器，
+    // 也不挂在已脱离文档的旧节点上，而是交给设置布局的那个 `main`。
+    expect(main.isConnected).toBe(false)
+    expect(screen.getByRole('main')).toHaveFocus()
+    // 设置页连应用导航抽屉都不渲染（它属于学习布局），所以不存在“焦点回到抽屉”这条路径。
+    expect(screen.queryByRole('button', { name: '打开导航' })).toBeNull()
   })
 })

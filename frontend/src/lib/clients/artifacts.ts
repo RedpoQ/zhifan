@@ -19,8 +19,39 @@
 import { createApiError } from '@/lib/api-errors'
 import { getTransport, type TransportResponse } from '@/lib/transport'
 import type { ContentRef } from '@/lib/workspace/content-ref'
+import type { OpenUISubmission } from '@/lib/workspace/openui/actions'
 
-export type ArtifactKind = 'openui' | 'lesson'
+export type ArtifactKind = 'openui' | 'lesson' | 'interactive_html'
+
+export interface UnitExplainerDocument {
+  kind: 'interactive_html'
+  complexity: 'interactive' | 'static_card'
+  title: string
+  summaryMarkdown: string
+  html: string
+  fallbackBlocks: Array<{ kind: string; text: string }>
+  provenance: string
+}
+
+export interface UnitExplainerResponse {
+  status: 'generated' | 'reused' | 'cached' | string
+  complexity: 'interactive' | 'static_card'
+  provenance: string
+  artifact: Omit<ArtifactView, 'document'> & {
+    document: UnitExplainerDocument
+  }
+}
+
+export interface ArtifactSubmissionResult {
+  status: 'applied' | 'already_applied'
+  observation: Record<string, unknown>
+  activityId: string
+  /**
+   * 本次提交的后端反馈（判定 / 盲区 / 复习跟进）。字段是原样透传的不可信输入，
+   * 由 `decodePracticeFeedback` 解码；这里不重复校验，也不建第二套判定。
+   */
+  feedback?: unknown
+}
 
 /**
  * 契约 §6.2 的响应形状（camelCase）。
@@ -34,6 +65,16 @@ export type ArtifactView = {
   title: string
   /** 由哪个渲染器解释；本切片 `kind` 与它一一对应。 */
   rendererKind: string
+  /**
+   * 这张卡绑定的练习题（可选）。绑定时本次作答/提示使用才能成为盲区证据；
+   * 未绑定时后端只记观察与复习跟进，不伪造弱点。
+   */
+  practiceQuestionId?: string | null
+  /**
+   * 后端验证过的选项绑定（迁移 0019）：`{interactionMode, options:[{key,text}]}`，
+   * 不含任何答案信息。这里原样透传（不可信输入），由 `decodePracticeChoice` 校验。
+   */
+  practiceChoice?: unknown
   /** artifact 外层结构版本，创建时写入，读取时原样返回。 */
   schemaVersion: number
   /** 组件目录版本，同上。 */
@@ -87,7 +128,72 @@ export async function getArtifact(
   })
 
   if (response.status < 200 || response.status >= 300) throw readError(response)
-  return parseArtifact(response)
+  return parseJsonResponse<ArtifactView>(response, '交互内容')
+}
+
+export async function submitArtifactAnswer(
+  submission: OpenUISubmission,
+  signal?: AbortSignal,
+): Promise<ArtifactSubmissionResult> {
+  const response = await getTransport().send({
+    method: 'POST',
+    path: `${artifactPath(submission.artifactId)}/submissions`,
+    json: {
+      revision: submission.revision,
+      componentId: submission.componentId,
+      answer: submission.answer,
+      hintUsed: Boolean(submission.hintUsed),
+      submittedAt: submission.submittedAt,
+    },
+    ...(signal ? { signal } : {}),
+  })
+
+  if (response.status < 200 || response.status >= 300) throw readError(response)
+  return parseJsonResponse<ArtifactSubmissionResult>(response, '提交')
+}
+
+export async function getUnitExplanation(
+  params: { learningUnitId?: string; studyThreadId?: string },
+  signal?: AbortSignal,
+): Promise<UnitExplainerResponse> {
+  const query: Record<string, string> = {}
+  if (params.learningUnitId) query.learningUnitId = params.learningUnitId
+  if (params.studyThreadId) query.studyThreadId = params.studyThreadId
+
+  const response = await getTransport().send({
+    method: 'GET',
+    path: '/api/artifacts/explainers',
+    query,
+    ...(signal ? { signal } : {}),
+  })
+
+  if (response.status < 200 || response.status >= 300) throw readError(response)
+  return parseJsonResponse<UnitExplainerResponse>(response, '读取章节讲解')
+}
+
+export async function generateUnitExplanation(
+  input: {
+    learningUnitId?: string
+    studyThreadId?: string
+    forceInteractive?: boolean
+    regenerate?: boolean
+  },
+  signal?: AbortSignal,
+): Promise<UnitExplainerResponse> {
+  const response = await getTransport().send({
+    method: 'POST',
+    path: '/api/artifacts/explainers',
+    json: {
+      ...(input.learningUnitId ? { learningUnitId: input.learningUnitId } : {}),
+      ...(input.studyThreadId ? { studyThreadId: input.studyThreadId } : {}),
+      forceInteractive: Boolean(input.forceInteractive),
+      regenerate: Boolean(input.regenerate),
+    },
+    ...(signal ? { signal } : {}),
+  })
+
+  if (response.status < 200 || response.status >= 300) throw readError(response)
+  return parseJsonResponse<UnitExplainerResponse>(response, '生成章节讲解')
 }
 
 function readError(response: TransportResponse): ArtifactApiError {
@@ -115,13 +221,13 @@ function readError(response: TransportResponse): ArtifactApiError {
   return new ArtifactApiError(code, createApiError(code ?? undefined, text).message, response.status)
 }
 
-function parseArtifact(response: TransportResponse): ArtifactView {
+function parseJsonResponse<T>(response: TransportResponse, label: string): T {
   if (!response.text) {
-    throw new ArtifactApiError(null, '交互内容响应为空。', response.status)
+    throw new ArtifactApiError(null, `${label}响应为空。`, response.status)
   }
   try {
-    return JSON.parse(response.text) as ArtifactView
+    return JSON.parse(response.text) as T
   } catch {
-    throw new ArtifactApiError(null, '交互内容响应不是合法 JSON。', response.status)
+    throw new ArtifactApiError(null, `${label}响应不是合法 JSON。`, response.status)
   }
 }

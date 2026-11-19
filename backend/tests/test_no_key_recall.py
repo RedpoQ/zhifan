@@ -6,6 +6,8 @@ from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 import pytest
+
+from app.services import model_access
 from fastapi.testclient import TestClient
 
 from app.main import app
@@ -30,7 +32,7 @@ def isolated(tmp_path, monkeypatch):
     monkeypatch.delenv('ZHIFAN_LLM_API_KEY', raising=False)
     def forbidden(*args, **kwargs):
         raise AssertionError('No-key recall must not call model generation or text scoring')
-    monkeypatch.setattr(question_service, 'create_question_llm_client', forbidden)
+    monkeypatch.setattr(model_access, 'require_client', forbidden)
     monkeypatch.setattr(answer_service, '_judge_answer', forbidden)
     return root
 
@@ -292,9 +294,13 @@ def test_existing_database_upgrade_preserves_legacy_review_history(tmp_path, mon
     task_id, question_id, _, original = _seed_awaiting_task(suffix='old')
     db = database.get_default_database_path()
     from app.services.review_validation_service import submit_review_validation
+    # 升级保留测试显式种下冻结前 skip，API 仅重放已提交结果。
+    from tests.legacy_review_fixtures import seed_unknown_validation
+    seed_unknown_validation(db, task_id, answer='', key='old-skip', action='skip')
     historical_review = submit_review_validation(task_id, answer='', answer_payload={}, action='skip',
                                                 idempotency_key='old-skip', db_path=db)
     assert historical_review.result == 'unknown'
+    assert historical_review.replayed is True
     validation_before = rows('review_validation_attempts')
     with database.get_connection(db) as conn:
         conn.execute('PRAGMA foreign_keys = OFF')

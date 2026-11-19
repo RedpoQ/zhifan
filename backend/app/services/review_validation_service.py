@@ -11,6 +11,7 @@ from pathlib import Path
 from typing import Any
 
 from app.services.answer_service import submit_answer_in_connection, submission_fingerprint
+from app.services.review_task_service import LegacyWeaknessReviewTaskReadOnlyError
 from app.models.question_delivery import learner_delivery, learner_delivery_stem
 from app.models.question_types import normalize_question_type
 from app.storage.history import require_current_unit, is_current_unit, learner_observation
@@ -234,6 +235,14 @@ def submit_review_validation(
                     historical=historical,
                     observation=learner_observation(context),
                 )
+
+            # R1-005 phase 1: a WeaknessItem-backed task is history now. The
+            # same-key replay above still returns the recorded result verbatim;
+            # a new submission must not write an Attempt, a validation row, or
+            # a task status change. Recall-shaped tasks never reach here
+            # (_load_association rejects a missing WeaknessItem first).
+            if task["weakness_item_id"] is not None:
+                raise LegacyWeaknessReviewTaskReadOnlyError(review_task_id=review_task_id)
 
             require_current_unit(conn, str(task["learning_unit_id"]))
             status = str(task["status"])

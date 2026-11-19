@@ -1,0 +1,17 @@
+{
+  "version": "eval-baseline-v1",
+  "last_modified_reason": "Initial fixed synthetic evaluation set for the offline generation pipeline and deterministic answer grader comparison.",
+  "datasets": {
+    "generation": {
+      "file": "generation.jsonl",
+      "sample_count": 30,
+      "purpose": "Measure expected-concept mention coverage in generated question text; offline arm validates the harness only."
+    },
+    "grading": {
+      "file": "grading.jsonl",
+      "sample_count": 24,
+      "purpose": "Compare hand-labelled expected verdicts with the existing deterministic product answer grader."
+    }
+  },
+  "data_policy": "Synthetic educational material and answers; no user data or credentials."
+}

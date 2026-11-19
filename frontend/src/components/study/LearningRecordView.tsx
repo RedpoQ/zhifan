@@ -45,8 +45,14 @@ export function LearningRecordView({ initial }: { initial: LearningRecord }) {
     finally { setBusy(false) }
   }
 
-  return <section className="min-w-0 space-y-5 [overflow-wrap:anywhere]">
-    <p role="status">{record.selfAssessment ? '自主核对已保存' : '已提交，等待自主核对'}{record.activity === 'skip' ? ' · 已跳过（不表示错误）' : ''}</p>
+  return <section
+    className="min-w-0 space-y-5 [overflow-wrap:anywhere]"
+    data-record-status={record.selfAssessment ? 'self_checked' : 'awaiting_self_check'}
+    data-record-activity={record.activity}
+    data-record-evaluation-status={record.systemEvaluation.result}
+    data-record-generation-status={record.generationPath}
+  >
+    <p role="status" aria-live="polite" data-record-status-announcement="present">{record.selfAssessment ? '自主核对已保存' : '已提交，等待自主核对'}{record.activity === 'skip' ? ' · 已跳过（不表示错误）' : ''}</p>
     <p>{record.generationPath === 'grounded_ai_learning_v1' ? 'AI 生成 · 历史任务' : record.generationPath === 'source_bound_recall_v1' ? '基础回忆 · 历史任务' : `历史任务 · ${record.generationPath}`}</p>
     {record.generationProvenance?.modelId && <p className="break-all text-sm">当时生成：{record.generationProvenance.provider} · {record.generationProvenance.modelId} · {record.generationProvenance.baseUrl} · {record.generationProvenance.generatedAt} · {record.generationProvenance.generationTaskId}</p>}
     <h2 className="text-xl font-semibold">原任务</h2><p>{record.stem}</p>
@@ -55,41 +61,41 @@ export function LearningRecordView({ initial }: { initial: LearningRecord }) {
     {record.sourceAttemptId && <Link to={`/history/${record.documentId}/${record.sourceAttemptId}`} className="text-[var(--primary)]">查看此次复习的原记录</Link>}
     <h2 className="text-xl font-semibold">原始回答</h2>
     <pre className="whitespace-pre-wrap rounded-xl border p-4 font-mono">{record.rawAnswer || (record.activity === 'skip' ? '已明确跳过，无回答' : '原始回答为空')}</pre>
-    <p>{labels[record.systemEvaluation.result] ?? `当时评价：${record.systemEvaluation.result}`}</p>
+    <p data-evaluation-status={record.systemEvaluation.result}>{labels[record.systemEvaluation.result] ?? `当时评价：${record.systemEvaluation.result}`}</p>
     <p className="text-sm text-[var(--secondary)]">系统评价与用户自主核对独立保存；自评不表示掌握或系统认证。</p>
     {record.systemEvaluation.scorer?.identity && <p>当时评价方法：{record.systemEvaluation.scorer.identity} {record.systemEvaluation.scorer.version}</p>}
     {record.systemEvaluation.limitations.map((text) => <p key={text} className="text-sm">评价限制：{text}</p>)}
-    {record.generationPath === 'grounded_ai_learning_v1' && <section className="space-y-2"><h2 className="text-xl font-semibold">冻结参考答案</h2><pre className="whitespace-pre-wrap">{record.frozenReference}</pre>{record.explanation && <p>解释：{record.explanation}</p>}<p>结构与来源定位校验不等于参考答案语义已获证明；请对照原文自主核对。</p>{record.referenceSourceRefs.map((ref, index) => <p key={index}>引用原文：{ref.excerpt} · Chunk：{ref.chunkId} · 位置号：{ref.page}</p>)}</section>}
+    {record.generationPath === 'grounded_ai_learning_v1' && <section className="space-y-2"><h2 className="text-xl font-semibold">冻结参考答案</h2><pre className="whitespace-pre-wrap">{record.frozenReference}</pre>{record.explanation && <p data-record-explanation-status="present">解释：{record.explanation}</p>}<p>结构与来源定位校验不等于参考答案语义已获证明；请对照原文自主核对。</p>{record.referenceSourceRefs.map((ref, index) => <p key={index}>引用原文：{ref.excerpt} · Chunk：{ref.chunkId} · 位置号：{ref.page}</p>)}</section>}
     <h2 className="text-xl font-semibold">冻结参考内容与来源</h2>
-    {reference ? <>
-      <p className="min-w-0 [overflow-wrap:anywhere]">{reference.documentTitle} · {reference.unitTitle} · {reference.status}</p>
+    {reference ? <div data-reference-status="present">
+      <p className="min-w-0 [overflow-wrap:anywhere]" data-reference-identity-status="present">{reference.documentTitle} · {reference.unitTitle} · {reference.status}</p>
       {reference.limitations.map((text) => <p key={text} className="text-sm">{text}</p>)}
-      {reference.status === 'PAGE_SCOPE' && <p>页/幻灯片范围，不是精确字符引用。</p>}
+      {reference.status === 'PAGE_SCOPE' && <p data-reference-precision-status="page_scope">页/幻灯片范围，不是精确字符引用。</p>}
       {reference.blocks.map((block) => <section key={block.id} className="space-y-2 rounded-xl border p-4">
-        <h3>{block.locationType === 'slide' ? `幻灯片 ${block.number}` : block.locationType === 'page' ? `PDF 页 ${block.number}` : '逻辑原文位置'}</h3>
+        <h3 data-block-location-status={`${block.locationType}:${block.number ?? ''}`}>{block.locationType === 'slide' ? `幻灯片 ${block.number}` : block.locationType === 'page' ? `PDF 页 ${block.number}` : '逻辑原文位置'}</h3>
         <pre className="whitespace-pre-wrap break-words font-mono text-sm" style={{ tabSize: 4 }}>{block.text}</pre>
         {block.sources.map((source, index) => <SourceCard key={index} index={index + 1} hideOpen locationLabel={sourceLabel(source)} source={{ id: `${block.id}-${index}`, page: 0, documentTitle: reference.documentTitle, excerpt: source.quote }} />)}
       </section>)}
-    </> : <>
-      <p>历史记录 / 来源信息不完整，无法定位完整原文。未使用当前资料补齐。</p>
+    </div> : <>
+      <p data-reference-status="missing">历史记录 / 来源信息不完整，无法定位完整原文。未使用当前资料补齐。</p>
       {record.frozenReference && <pre className="whitespace-pre-wrap">{record.frozenReference}</pre>}
       {record.referenceSourceRefs.map((ref, index) => <p key={index}>当时来源声明：{ref.chunkId} · 位置号 {ref.page} · {ref.excerpt}（精度未确认）</p>)}
     </>}
     <Link to={`/read/${record.documentId}/${record.learningUnitId}`} className="text-[var(--primary)]">定位该 Revision 原文（来源缺失时不替换版本）</Link>
     {record.limitations.map((text) => <p key={text} className="text-sm text-[var(--secondary)]">{text}</p>)}
-    <fieldset disabled={busy} className="space-y-3">
+    <fieldset disabled={busy} className="space-y-3" data-self-check-status={choice ? 'chosen' : 'unchosen'}>
       <legend className="font-semibold">自主核对（主观记录，非系统评分）</legend>
       {Object.entries(SELF_ASSESSMENT_LABELS).map(([value, label]) => <label key={value} className="mr-4 inline-flex gap-2">
         <input type="radio" name={`self-${record.attemptId}`} value={value} checked={choice === value} onChange={() => setChoice(value as SelfAssessment)} />{label}
       </label>)}
-      <div><Button variant="primary" onClick={save} disabled={!choice || busy}>保存自主核对</Button></div>
+      <div><Button variant="primary" data-self-check-save-status={!choice || busy ? 'disabled' : 'idle'} onClick={save} disabled={!choice || busy}>保存自主核对</Button></div>
     </fieldset>
     {record.selfAssessments.length > 0 && <section><h3>自主核对修订记录（保留每次事实）</h3><ol>
       {record.selfAssessments.map((check) => <li key={check.id}>{SELF_ASSESSMENT_LABELS[check.selfAssessment]} · {check.selfCheckedAt}</li>)}
     </ol></section>}
     {error && <p role="alert">{error}</p>}
     <div className="flex flex-wrap gap-4">
-      {['source_bound_recall_v1', 'grounded_ai_learning_v1'].includes(record.generationPath) && <Button variant="primary" onClick={review} disabled={busy}>{record.generationPath === 'grounded_ai_learning_v1' ? '再次复习 AI 任务' : '再次主动回忆'}</Button>}
+      {['source_bound_recall_v1', 'grounded_ai_learning_v1'].includes(record.generationPath) && <Button variant="primary" data-record-review-again-status={busy ? 'busy' : 'idle'} onClick={review} disabled={busy}>{record.generationPath === 'grounded_ai_learning_v1' ? '再次复习 AI 任务' : '再次主动回忆'}</Button>}
       <Link to={`/history/${record.documentId}`} className="text-[var(--primary)]">查看资料学习历史</Link>
       <Link to={`/analysis/${record.documentId}`} className="text-[var(--primary)]">继续学习 · 选择当前单元</Link>
     </div>

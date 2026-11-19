@@ -1,4 +1,5 @@
-import { useEffect, useMemo, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
+import { FileText, NotebookPen, Plus } from 'lucide-react'
 import { Link, useNavigate } from 'react-router-dom'
 
 import { NoteSearch } from '@/components/notes/NoteSearch'
@@ -7,9 +8,16 @@ import { PageHeader } from '@/components/ui/page-header'
 import { SURFACE_BLOCK, SURFACE_SECTION } from '@/components/ui/surface'
 import { CARD_TITLE } from '@/components/ui/typography'
 import { listGoals, type GoalSummary } from '@/lib/clients/goals'
-import { createNote, listNotes, type NoteRecord, type NoteSearchHit } from '@/lib/clients/notes'
+import {
+  createNote,
+  deleteNote,
+  listNotes,
+  NotesApiError,
+  type NoteRecord,
+  type NoteSearchHit,
+} from '@/lib/clients/notes'
 import { WORKSPACE_PATH } from '@/lib/routes'
-import type { ContentRef } from '@/lib/workspace/content-ref'
+import { openContent } from '@/lib/workspace/open-content'
 import { useWorkspaceState, workspaceStore } from '@/lib/workspace/workspace-store'
 
 /**
@@ -28,6 +36,15 @@ import { useWorkspaceState, workspaceStore } from '@/lib/workspace/workspace-sto
  * 目标筛选只读既有的 `NoteRecord.goalIds`（后端 `_with_relations` 附带的关联），
  * 不新建关系表、不做目标分类体系。筛选为空时说明是「该目标暂无笔记」，而不是
  * 「一篇笔记都没有」。
+ *
+ * 删除（W4-01）走既有的软删接口 `DELETE /api/notes/{id}`：
+ * - 行内两步确认，第一次点击只把按钮换成「确认删除/取消」，请求要第二次点击才发；
+ * - 请求**带 `expectedRevision`**（正文写入的冲突口径同样适用于删除），`applied` 与
+ *   `already_applied` 都算成功（软删可重复调用，幂等），不显示“删除失败”；
+ * - 只有服务端确认后才把该行移出本次列表，然后走**同一个** `listNotes` effect
+ *   重新对账，不新增状态层、不做乐观移除；
+ * - 失败时行保留，行内给出可读原因与「重试」；焦点在确认、取消、删除完成三种情况下
+ *   都落回可预期位置（确认按钮 / 该行的删除按钮 / 列表）。
  */
 
 type Loaded<T> =
@@ -39,6 +56,18 @@ type Loaded<T> =
 type NoteList = { items: NoteRecord[]; total: number }
 
 type NotesTab = 'all' | 'recent'
+
+/** 行内删除的两步确认状态：同一时刻只有一行在确认/删除/失败重试。 */
+type DeleteState =
+  | { status: 'confirming'; noteId: string }
+  | { status: 'deleting'; noteId: string }
+  | { status: 'failed'; noteId: string; message: string }
+
+/** 渲染后要把焦点放回哪里：确认按钮 / 该行的删除按钮 / 列表本身。 */
+type FocusRequest =
+  | { target: 'confirm' }
+  | { target: 'row'; noteId: string }
+  | { target: 'list' }
 
 /** 列表分页大小：不新增后端参数，沿用原页面的 50 条。 */
 const LIST_LIMIT = 50
@@ -59,21 +88,7 @@ function compareByUpdatedAtDesc(a: NoteRecord, b: NoteRecord): number {
   return a.id < b.id ? -1 : 1
 }
 
-/** 已经打开的同类内容只切焦点，不重复开标签。 */
-function openContent(content: ContentRef) {
-  const state = workspaceStore.getSnapshot()
-  for (const pane of Object.values(state.layout.panes)) {
-    const existing = pane.tabs.find((tab) => {
-      if (tab.content.kind !== content.kind) return false
-      return 'id' in tab.content && 'id' in content && tab.content.id === content.id
-    })
-    if (existing) {
-      workspaceStore.focusTab(pane.paneId, existing.tabId)
-      return
-    }
-  }
-  workspaceStore.openTab(content)
-}
+/** 已经打开的同类内容只切焦点，不重复开标签（实现已提升到 `lib/workspace/open-content`）。 */
 
 export function NotesPage() {
   const navigate = useNavigate()
@@ -86,6 +101,12 @@ export function NotesPage() {
   const [createError, setCreateError] = useState<string | null>(null)
   const [reloadToken, setReloadToken] = useState(0)
   const [goalsReloadToken, setGoalsReloadToken] = useState(0)
+  const [deleteState, setDeleteState] = useState<DeleteState | null>(null)
+  const listRef = useRef<HTMLUListElement | null>(null)
+  const confirmButtonRef = useRef<HTMLButtonElement | null>(null)
+  const rowDeleteRefs = useRef(new Map<string, HTMLButtonElement>())
+  /** 焦点请求只在提交后的那次渲染里兑现一次：不在 effect 里 setState。 */
+  const focusRequestRef = useRef<FocusRequest | null>(null)
 
   // 首屏状态就是 loading；重试时由 {@link reload} 显式复位，effect 里只发请求。
   useEffect(() => {
@@ -125,6 +146,59 @@ export function NotesPage() {
   function reloadGoals() {
     setGoals({ status: 'loading' })
     setGoalsReloadToken((token) => token + 1)
+  }
+
+  /** 提交/取消后把焦点放回可预期位置；被点掉的按钮已经不在了，不能留在 body 上。 */
+  useEffect(() => {
+    const request = focusRequestRef.current
+    if (!request) return
+    focusRequestRef.current = null
+    if (request.target === 'list') listRef.current?.focus()
+    else if (request.target === 'confirm') confirmButtonRef.current?.focus()
+    else rowDeleteRefs.current.get(request.noteId)?.focus()
+  })
+
+  /** 第一步：只换按钮，不发请求（“不能一点就删”）。 */
+  function startDelete(noteId: string) {
+    focusRequestRef.current = { target: 'confirm' }
+    setDeleteState({ status: 'confirming', noteId })
+  }
+
+  function cancelDelete(noteId: string) {
+    focusRequestRef.current = { target: 'row', noteId }
+    setDeleteState(null)
+  }
+
+  /**
+   * 第二步：带 `expectedRevision` 落到既有软删接口。
+   *
+   * `already_applied` 是同一结果的重放（笔记此前已软删），按成功处理；只有 reject
+   * 才算失败，失败不动列表，因此不存在“乐观移除后再复活”。
+   */
+  async function removeNote(note: NoteRecord) {
+    if (deleteState?.status === 'deleting') return
+    setDeleteState({ status: 'deleting', noteId: note.id })
+    try {
+      await deleteNote(note.id, { expectedRevision: note.revision })
+      setDeleteState(null)
+      setNotes((current) =>
+        current.status === 'ready'
+          ? {
+              status: 'ready',
+              data: {
+                items: current.data.items.filter((item) => item.id !== note.id),
+                total: Math.max(0, current.data.total - 1),
+              },
+            }
+          : current,
+      )
+      // 删掉的是本地这一页：再走同一个 effect 与后端对账，不新增第二套取数路径。
+      setReloadToken((token) => token + 1)
+      focusRequestRef.current = { target: 'list' }
+    } catch (reason) {
+      const code = reason instanceof NotesApiError && reason.code ? `（${reason.code}）` : ''
+      setDeleteState({ status: 'failed', noteId: note.id, message: `${describeError(reason)}${code}` })
+    }
   }
 
   async function createNewNote() {
@@ -202,24 +276,27 @@ export function NotesPage() {
   const partiallyLoaded = totalCount > loadedCount
 
   return (
-    <div className="space-y-5" data-testid="notes-page">
+    <div className="space-y-6" data-testid="notes-page">
       <PageHeader
         title="笔记"
         description="笔记的正文保存在本机数据库里。打开后会进入中央工作区，切换导航不会丢掉草稿。"
         actions={
           /* 新建笔记的唯一主按钮：空状态不再复制一份同文案的主按钮（UX 审计 F9）。 */
           <Button variant="primary" onClick={() => void createNewNote()} disabled={creating}>
+            <Plus aria-hidden="true" className="h-4 w-4" />
             {creating ? '正在新建…' : '新建笔记'}
           </Button>
         }
       />
 
       {createError ? (
-        <p role="alert" className="rounded-card border border-[var(--border)] bg-[var(--panel-bg)] px-4 py-3 text-sm text-[var(--secondary)]">
+        <p role="alert" className="rounded-card border border-[var(--error-border)] bg-[var(--error-bg)]/45 px-4 py-3 text-sm text-[var(--error-text)]">
           新建笔记失败：{createError}
         </p>
       ) : null}
 
+      <div className="grid items-start gap-6 lg:grid-cols-[minmax(0,1.55fr)_300px]">
+        <div className="min-w-0 space-y-5">
       <section className={SURFACE_BLOCK}>
         <NoteSearch onOpen={openHit} />
         <p className="px-4 pb-3 text-xs text-[var(--secondary)]">
@@ -227,41 +304,7 @@ export function NotesPage() {
         </p>
       </section>
 
-      {/* 工作区里已打开的内容：本页是导航，阅读/编辑区在中央工作区，两边的名字都得是标题。 */}
-      {openNoteEntries.length > 0 ? (
-        <section
-          className={`${SURFACE_BLOCK} space-y-2 px-4 py-4`}
-          data-testid="notes-open-tabs"
-          aria-label="工作区中已打开的笔记"
-        >
-          <div className="flex flex-wrap items-baseline justify-between gap-2">
-            <h2 className={CARD_TITLE}>工作区中已打开</h2>
-            <Link
-              to={WORKSPACE_PATH}
-              className="text-sm font-medium text-[var(--primary)] underline-offset-4 hover:underline"
-            >
-              回到工作区
-            </Link>
-          </div>
-          <ul className="flex flex-wrap gap-2 text-xs">
-            {openNoteEntries.map((entry) => (
-              <li
-                key={entry.id}
-                title={`笔记 · ${entry.id}`}
-                data-note-id={entry.id}
-                className="rounded-control border border-[var(--border)] px-2 py-1 text-[var(--ink)]"
-              >
-                {entry.title}
-              </li>
-            ))}
-          </ul>
-          <p className="text-xs text-[var(--secondary)]">
-            编辑区在中央工作区；本页只负责导航，不重复一份编辑器。
-          </p>
-        </section>
-      ) : null}
-
-      <section className={`${SURFACE_SECTION} px-5 py-5`}>
+      <section className={`${SURFACE_SECTION} px-6 py-5`}>
         <div className="flex flex-wrap items-baseline justify-between gap-2">
           <h2 className={CARD_TITLE}>笔记列表</h2>
           <p
@@ -291,7 +334,13 @@ export function NotesPage() {
         </div>
 
         {notes.status === 'ready' ? (
-          <p className="mt-3 text-xs text-[var(--secondary)]" data-testid="notes-order-note">
+          <p
+            className="mt-3 text-xs text-[var(--secondary)]"
+            data-testid="notes-order-note"
+            data-notes-order-status={tab === 'all' ? 'api_order' : 'recent_first'}
+            data-notes-count={visibleNotes.length}
+            data-notes-window-status={partiallyLoaded ? 'partial' : 'full'}
+          >
             {tab === 'all'
               ? `共 ${visibleNotes.length} 篇 · 接口返回顺序`
               : `共 ${visibleNotes.length} 篇 · 按更新时间从新到旧`}
@@ -337,10 +386,15 @@ export function NotesPage() {
           ) : null}
 
           {notes.status === 'ready' && totalCount === 0 ? (
-            <div className="space-y-2 text-sm text-[var(--secondary)]" data-testid="notes-empty">
-              {/* 同一个动作只留页头那一个主按钮：这里只指明入口，不再重复按钮。 */}
-              <p>还没有笔记。用页面右上角的“新建笔记”创建第一篇，打开后会进入中央工作区。</p>
-              <Button asChild variant="ghost"><Link to={WORKSPACE_PATH}>去学习</Link></Button>
+            <div className="flex items-start gap-4 rounded-card border border-[var(--border-soft)] bg-[var(--surface)] p-5 text-sm text-[var(--secondary)]" data-testid="notes-empty">
+              <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-control border border-[var(--brand-border)] bg-[var(--accent)] text-[var(--primary)]">
+                <NotebookPen aria-hidden="true" className="h-5 w-5" />
+              </span>
+              <div className="space-y-2.5">
+                {/* 同一个动作只留页头那一个主按钮：这里只指明入口，不再重复按钮。 */}
+                <p className="leading-relaxed">还没有笔记。用页面右上角的“新建笔记”创建第一篇，打开后会进入中央工作区。</p>
+                <Button asChild variant="secondary"><Link to={WORKSPACE_PATH}>去学习</Link></Button>
+              </div>
             </div>
           ) : null}
 
@@ -369,30 +423,141 @@ export function NotesPage() {
           ) : null}
 
           {notes.status === 'ready' && visibleNotes.length > 0 ? (
-            <ul className="divide-y divide-[var(--border)]" data-testid="notes-list">
-              {visibleNotes.map((note) => (
-                <li key={note.id} className="flex flex-wrap items-center justify-between gap-2 py-3">
-                  <div className="min-w-0">
-                    {/* 行标题是用户认得出的标题；内部 id 只放在 `title` 属性里。 */}
-                    <p
-                      className="truncate text-sm font-medium text-[var(--ink)]"
-                      title={`${note.title || '未命名笔记'} · ${note.id}`}
-                    >
-                      {note.title || '未命名笔记'}
-                    </p>
-                    <p className="text-xs text-[var(--secondary)]">
-                      {note.folderId ? '文件夹内' : '未整理'} · 修订 {note.revision}
-                      {note.goalIds && note.goalIds.length > 0 ? ` · 关联 ${note.goalIds.length} 个目标` : ''}
-                      {openNoteIds.has(note.id) ? ' · 已在工作区打开' : ''}
-                    </p>
-                  </div>
-                  <Button variant="ghost" onClick={() => openNote(note)}>打开</Button>
-                </li>
-              ))}
+            <ul
+              ref={listRef}
+              tabIndex={-1}
+              aria-label="笔记列表"
+              className="divide-y divide-[var(--border)] rounded-control focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--ring)]"
+              data-testid="notes-list"
+            >
+              {visibleNotes.map((note) => {
+                const pending = deleteState?.noteId === note.id ? deleteState : null
+                const title = note.title || '未命名笔记'
+                return (
+                  <li key={note.id} className="flex flex-wrap items-center justify-between gap-2 py-3">
+                    <div className="min-w-0">
+                      {/* 行标题是用户认得出的标题；内部 id 只放在 `title` 属性里。 */}
+                      <p
+                        className="truncate text-sm font-medium text-[var(--ink)]"
+                        title={`${title} · ${note.id}`}
+                      >
+                        {title}
+                      </p>
+                      <p className="text-xs text-[var(--secondary)]">
+                        {note.folderId ? '文件夹内' : '未整理'} · 修订 {note.revision}
+                        {note.goalIds && note.goalIds.length > 0 ? ` · 关联 ${note.goalIds.length} 个目标` : ''}
+                        {openNoteIds.has(note.id) ? ' · 已在工作区打开' : ''}
+                      </p>
+                    </div>
+                    <div className="flex flex-wrap items-center gap-1">
+                      <Button variant="ghost" onClick={() => openNote(note)}>打开</Button>
+                      {pending ? (
+                        <>
+                          <Button
+                            ref={confirmButtonRef}
+                            variant="secondary"
+                            className="text-[var(--error-text)]"
+                            data-testid={`notes-delete-confirm-${note.id}`}
+                            title="从列表移除；正文与历史版本仍保存在本机"
+                            disabled={pending.status === 'deleting'}
+                            onClick={() => void removeNote(note)}
+                          >
+                            {pending.status === 'deleting'
+                              ? '删除中…'
+                              : pending.status === 'failed'
+                                ? '重试'
+                                : '确认删除'}
+                          </Button>
+                          <Button
+                            variant="ghost"
+                            data-testid={`notes-delete-cancel-${note.id}`}
+                            disabled={pending.status === 'deleting'}
+                            onClick={() => cancelDelete(note.id)}
+                          >
+                            取消
+                          </Button>
+                        </>
+                      ) : (
+                        <Button
+                          variant="ghost"
+                          data-testid={`notes-delete-${note.id}`}
+                          ref={(element) => {
+                            if (element) rowDeleteRefs.current.set(note.id, element)
+                            else rowDeleteRefs.current.delete(note.id)
+                          }}
+                          aria-label={`删除「${title}」`}
+                          onClick={() => startDelete(note.id)}
+                        >
+                          删除
+                        </Button>
+                      )}
+                    </div>
+                    {pending?.status === 'failed' ? (
+                      <p
+                        role="alert"
+                        data-testid={`notes-delete-error-${note.id}`}
+                        className="w-full text-xs text-[var(--error-text)]"
+                      >
+                        删除失败：{pending.message}
+                      </p>
+                    ) : null}
+                  </li>
+                )
+              })}
             </ul>
           ) : null}
         </div>
       </section>
+        </div>
+        <aside className="space-y-4">
+          {/* 工作区里已打开的内容：移动到右侧辅助栏，保持主区聚焦。 */}
+          {openNoteEntries.length > 0 ? (
+            <section
+              className={`${SURFACE_BLOCK} space-y-2.5 p-5`}
+              data-testid="notes-open-tabs"
+              aria-label="工作区中已打开的笔记"
+            >
+              <div className="flex flex-wrap items-baseline justify-between gap-2">
+                <h2 className={CARD_TITLE}>工作区中已打开</h2>
+                <Link
+                  to={WORKSPACE_PATH}
+                  className="text-xs font-medium text-[var(--primary)] underline-offset-4 hover:underline"
+                >
+                  回到工作区
+                </Link>
+              </div>
+              <ul className="flex flex-wrap gap-2 text-xs">
+                {openNoteEntries.map((entry) => (
+                  <li
+                    key={entry.id}
+                    title={`笔记 · ${entry.id}`}
+                    data-note-id={entry.id}
+                    className="rounded-control border border-[var(--border)] bg-[var(--panel-bg)] px-2.5 py-1 text-[var(--ink)]"
+                  >
+                    {entry.title}
+                  </li>
+                ))}
+              </ul>
+              <p className="text-xs leading-relaxed text-[var(--secondary)]">
+                编辑区在中央工作区；本页只负责导航，不重复一份编辑器。
+              </p>
+            </section>
+          ) : null}
+
+          <section className={`${SURFACE_BLOCK} space-y-3 p-5 text-xs text-[var(--secondary)]`}>
+            <div className="flex items-center gap-2">
+              <FileText aria-hidden="true" className="h-4 w-4 text-[var(--primary)]" />
+              <h2 className={CARD_TITLE}>笔记与工作区</h2>
+            </div>
+            <p className="leading-relaxed">
+              打开任意笔记后，会在中央多标签工作区中展示；你可以与资料原文、学习单元分屏对照阅读。
+            </p>
+            <p className="leading-relaxed">
+              所有内容实时保存在本机数据库，切换导航不会丢失未保存的编辑草稿。
+            </p>
+          </section>
+        </aside>
+      </div>
     </div>
   )
 }

@@ -3,20 +3,33 @@ import { MemoryRouter, useLocation } from 'react-router-dom'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { listGoals } from '@/lib/clients/goals'
-import { createNote, listNotes, searchNotes } from '@/lib/clients/notes'
+import {
+  createNote,
+  deleteNote,
+  listNotes,
+  NotesApiError,
+  searchNotes,
+} from '@/lib/clients/notes'
 import { workspaceStore } from '@/lib/workspace/workspace-store'
 import { NotesPage } from './NotesPage'
 
-vi.mock('@/lib/clients/notes', () => ({
-  listNotes: vi.fn(),
-  createNote: vi.fn(),
-  searchNotes: vi.fn(),
-}))
+vi.mock('@/lib/clients/notes', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('@/lib/clients/notes')>()
+  // 保留真实的 `NotesApiError`：错误的 `code` 映射是产品行为，不是测试细节。
+  return {
+    ...actual,
+    listNotes: vi.fn(),
+    createNote: vi.fn(),
+    searchNotes: vi.fn(),
+    deleteNote: vi.fn(),
+  }
+})
 vi.mock('@/lib/clients/goals', () => ({ listGoals: vi.fn() }))
 
 const listNotesMock = vi.mocked(listNotes)
 const createNoteMock = vi.mocked(createNote)
 const searchNotesMock = vi.mocked(searchNotes)
+const deleteNoteMock = vi.mocked(deleteNote)
 const listGoalsMock = vi.mocked(listGoals)
 
 function LocationProbe() {
@@ -329,5 +342,125 @@ describe('NotesPage navigation and titles', () => {
     // 行的 id 只在 title 属性里，正文不显示。
     expect(title?.getAttribute('title')).toContain('note_1')
     expect(list.textContent ?? '').not.toContain('note_1')
+  })
+})
+
+// ---------------------------------------------------------------------------
+// W4-01：列表行内删除。两步确认 → 带 `expectedRevision` 走既有软删接口 →
+// 服务端确认后才把行移出列表，再走同一条 `listNotes` 刷新路径。
+// ---------------------------------------------------------------------------
+function noteWrite(status: 'applied' | 'already_applied', item: TestNote = NOTE) {
+  return {
+    status,
+    resourceIds: [item.id],
+    revisions: { [item.id]: item.revision },
+    note: item,
+  }
+}
+
+describe('NotesPage 行内删除', () => {
+  it('每行都有删除入口，第一次点击只进入确认，不发请求', async () => {
+    readyNotes([NOTE], 1)
+    renderNotes()
+
+    fireEvent.click(await screen.findByTestId('notes-delete-note_1'))
+
+    // 「不能一点就删」：确认前一个请求都不发，行也还在。
+    expect(deleteNoteMock).not.toHaveBeenCalled()
+    expect(screen.getByTestId('notes-delete-confirm-note_1')).toHaveTextContent('确认删除')
+    expect(screen.getByTestId('notes-delete-cancel-note_1')).toBeInTheDocument()
+    expect(screen.getByTestId('notes-list')).toHaveTextContent('二分查找要点')
+  })
+
+  it('确认后带 expectedRevision 走既有软删接口，行消失并走同一条列表刷新路径', async () => {
+    readyNotes(
+      [note({ id: 'note_1', title: '二分查找要点', revision: 4 }), note({ id: 'note_2', title: '区间减半', revision: 2 })],
+      2,
+    )
+    deleteNoteMock.mockResolvedValue(noteWrite('applied', note({ id: 'note_1', revision: 4 })))
+    renderNotes()
+
+    fireEvent.click(await screen.findByTestId('notes-delete-note_1'))
+    // 刷新时后端已经只剩另一篇：这是同一条 `listNotes` 路径读到的事实。
+    readyNotes([note({ id: 'note_2', title: '区间减半', revision: 2 })], 1)
+    fireEvent.click(screen.getByTestId('notes-delete-confirm-note_1'))
+
+    await waitFor(() => expect(deleteNoteMock).toHaveBeenCalledWith('note_1', { expectedRevision: 4 }))
+    // 删除后重新取数走的就是首屏那个 effect（同一个 `listNotes`），没有第二套状态层。
+    await waitFor(() => expect(listNotesMock).toHaveBeenCalledTimes(2))
+    await waitFor(() => expect(screen.getByTestId('notes-list')).not.toHaveTextContent('二分查找要点'))
+    expect(screen.getByTestId('notes-list')).toHaveTextContent('区间减半')
+  })
+
+  it('already_applied 是同一结果的重放，按成功处理且不显示删除失败', async () => {
+    readyNotes([note({ id: 'note_1', title: '二分查找要点' }), note({ id: 'note_2', title: '区间减半' })], 2)
+    deleteNoteMock.mockResolvedValue(noteWrite('already_applied'))
+    renderNotes()
+
+    fireEvent.click(await screen.findByTestId('notes-delete-note_1'))
+    fireEvent.click(screen.getByTestId('notes-delete-confirm-note_1'))
+
+    await waitFor(() => expect(screen.getByTestId('notes-list')).not.toHaveTextContent('二分查找要点'))
+    expect(screen.queryByTestId('notes-delete-error-note_1')).toBeNull()
+    expect(screen.queryByText(/删除失败/)).toBeNull()
+  })
+
+  it('删除失败时行保留，给出可读原因与重试；重试成功后才移除', async () => {
+    readyNotes([note({ id: 'note_1', title: '二分查找要点' }), note({ id: 'note_2', title: '区间减半' })], 2)
+    deleteNoteMock.mockRejectedValueOnce(
+      new NotesApiError('REVISION_CONFLICT', '笔记已在别处更新，请保留本地草稿并重新读取。', 409, {
+        noteId: 'note_1',
+        currentRevision: 5,
+      }),
+    )
+    renderNotes()
+
+    fireEvent.click(await screen.findByTestId('notes-delete-note_1'))
+    fireEvent.click(screen.getByTestId('notes-delete-confirm-note_1'))
+
+    const alert = await screen.findByTestId('notes-delete-error-note_1')
+    expect(alert).toHaveTextContent('删除失败')
+    // 冻结错误码一起给出：用户看到的不是一句无从下手的“失败了”。
+    expect(alert).toHaveTextContent('REVISION_CONFLICT')
+    // 失败不做乐观移除：行还在，列表也没有重取。
+    expect(screen.getByTestId('notes-list')).toHaveTextContent('二分查找要点')
+    expect(deleteNoteMock).toHaveBeenCalledTimes(1)
+    expect(listNotesMock).toHaveBeenCalledTimes(1)
+
+    // 同一位置变成「重试」，不必重新回到两步确认。
+    expect(screen.getByTestId('notes-delete-confirm-note_1')).toHaveTextContent('重试')
+    deleteNoteMock.mockResolvedValue(noteWrite('applied'))
+    fireEvent.click(screen.getByTestId('notes-delete-confirm-note_1'))
+
+    await waitFor(() => expect(deleteNoteMock).toHaveBeenCalledTimes(2))
+    await waitFor(() => expect(screen.getByTestId('notes-list')).not.toHaveTextContent('二分查找要点'))
+    expect(screen.queryByTestId('notes-delete-error-note_1')).toBeNull()
+  })
+
+  it('确认与取消都能用键盘完成，焦点落在可预期位置', async () => {
+    readyNotes([note({ id: 'note_1', title: '二分查找要点' }), note({ id: 'note_2', title: '区间减半' })], 2)
+    deleteNoteMock.mockResolvedValue(noteWrite('applied'))
+    renderNotes()
+
+    const entry = await screen.findByTestId('notes-delete-note_1')
+    entry.focus()
+    expect(entry).toHaveFocus()
+
+    // 键盘激活入口（浏览器的 Enter/空格最终也是 click）。
+    fireEvent.click(entry)
+    const confirm = screen.getByTestId('notes-delete-confirm-note_1')
+    await waitFor(() => expect(confirm).toHaveFocus())
+
+    // 取消把焦点送回该行的删除入口，而不是掉到 body 上。
+    fireEvent.click(screen.getByTestId('notes-delete-cancel-note_1'))
+    await waitFor(() => expect(screen.getByTestId('notes-delete-note_1')).toHaveFocus())
+    expect(deleteNoteMock).not.toHaveBeenCalled()
+
+    // 确认删除后被点的按钮已经不存在：焦点回到列表（可预期的落点）。
+    readyNotes([note({ id: 'note_2', title: '区间减半' })], 1)
+    fireEvent.click(screen.getByTestId('notes-delete-note_1'))
+    fireEvent.click(await screen.findByTestId('notes-delete-confirm-note_1'))
+    await waitFor(() => expect(screen.getByTestId('notes-list')).toHaveFocus())
+    expect(screen.getByTestId('notes-list')).not.toHaveTextContent('二分查找要点')
   })
 })

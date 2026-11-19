@@ -7,8 +7,8 @@ declare, so an addition is a new module plus one entry in ``DEFAULT_MODULES``,
 never another branch inside a growing builder.
 
 Module registration order is the order tools are registered, which is why
-``DEFAULT_MODULES`` is a tuple rather than a set: the MCP ``tools/list`` order
-and the run's tool list stay stable across edits.
+``DEFAULT_MODULES`` is a tuple rather than a set: the run's tool list stays
+stable across edits.
 """
 
 from __future__ import annotations
@@ -17,6 +17,7 @@ from types import ModuleType
 from typing import Sequence
 
 from app.services.agent.tools import activity, artifacts, goals, notes, reads, review
+from app.services.agent.policy_snapshot import ToolPolicyReason
 from app.services.agent.tools.spec import ToolNotAllowed, ToolSpec
 
 #: Every module the default catalog is built from (contracts §8.2). Adding a
@@ -57,31 +58,18 @@ class ToolCatalog:
         if spec is None:
             raise ToolNotAllowed(
                 f"tool '{name}' is not registered",
-                detail={"reason": "tool_not_allowed", "tool": name},
+                detail={"reason": ToolPolicyReason.UNKNOWN_TOOL.value, "tool": name},
             )
-        if spec.unavailable_reason is not None or spec.handler is None:
+        if not spec.available:
             raise ToolNotAllowed(
                 f"tool '{name}' is not available yet",
                 detail={
-                    "reason": "dependency_not_ready",
+                    "reason": ToolPolicyReason.UNAVAILABLE.value,
                     "tool": name,
                     "dependsOn": spec.depends_on,
                 },
             )
         return spec
-
-    def mcp_tool_schemas(self) -> list[dict[str, object]]:
-        """Available tools as MCP ``tools/list`` entries (read-only subset today)."""
-
-        return [
-            {
-                "name": spec.name.replace(".", "_"),
-                "description": spec.description,
-                "inputSchema": dict(spec.input_schema),
-            }
-            for spec in self.all()
-            if spec.available
-        ]
 
 
 def build_catalog(modules: Sequence[ModuleType]) -> ToolCatalog:

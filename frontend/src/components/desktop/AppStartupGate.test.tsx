@@ -1,4 +1,4 @@
-import { act, fireEvent, render, screen } from '@testing-library/react'
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import * as desktopApi from '@/lib/desktop-api'
@@ -53,6 +53,45 @@ async function flush() {
   })
 }
 
+/**
+ * 启动门的三个阶段用结构判定，不靠文案：每个阶段都有自己的 `data-testid` /
+ * 元素形状（splash 的 status 区、诊断的 details、失败卡片的 h1）。
+ */
+function gate(): HTMLElement {
+  return screen.getByTestId('desktop-startup-gate')
+}
+
+/** 启动/慢启动闪屏的状态区；只有闪屏阶段才有它。 */
+function splashStatus(): HTMLElement | null {
+  return screen.queryByTestId('startup-status')
+}
+
+/** 诊断面板（`<details>`）；两个阶段里只有当它被挂载时才存在。 */
+function diagnostics(): HTMLElement | null {
+  const element = document.querySelector('details')
+  return element instanceof HTMLElement ? element : null
+}
+
+/**
+ * 启动门里的动作按钮：恢复卡片是 [重试, 查看诊断]，慢启动闪屏只有 [查看诊断]，
+ * 其余阶段没有按钮。按角色 + 顺序取，不靠按钮文案。
+ */
+function gateButtons(): HTMLElement[] {
+  return within(gate()).queryAllByRole('button')
+}
+
+function retryButton(): HTMLElement {
+  const [first] = gateButtons()
+  if (!first) throw new Error('retry button not rendered')
+  return first
+}
+
+function diagnosticsButton(): HTMLElement {
+  const last = gateButtons().at(-1)
+  if (!last) throw new Error('diagnostics button not rendered')
+  return last
+}
+
 beforeEach(() => {
   getBackendStatus.mockResolvedValue(backendStatus())
   startBackend.mockResolvedValue('started')
@@ -83,7 +122,7 @@ describe('AppStartupGate', () => {
     renderGate()
 
     expect(await screen.findByTestId('workspace')).toBeInTheDocument()
-    expect(screen.queryByText('正在打开知返…')).not.toBeInTheDocument()
+    expect(splashStatus()).not.toBeInTheDocument()
     expect(startBackend).not.toHaveBeenCalled()
   })
 
@@ -101,12 +140,15 @@ describe('AppStartupGate', () => {
 
     renderGate()
 
-    expect(await screen.findByText('无法读取本地服务状态')).toBeInTheDocument()
+    const recovery = await screen.findByTestId('desktop-startup-gate')
+    // 阶段与失败分类由 `deriveStartupView` 派生，测试读结构而不是读文案。
+    expect(recovery).toHaveAttribute('data-state', 'error')
+    expect(recovery).toHaveAttribute('data-reason', 'backend-unavailable')
     // The recovery screen keeps the existing desktop card, retry and diagnostics.
-    expect(screen.getByText('知返桌面版')).toBeInTheDocument()
+    expect(recovery.querySelector('details')).not.toBeNull()
     expect(screen.queryByTestId('workspace')).not.toBeInTheDocument()
-    expect(screen.getByRole('button', { name: '重试' })).toBeInTheDocument()
-    expect(screen.getByRole('button', { name: '查看诊断' })).toBeInTheDocument()
+    expect(retryButton()).toBeInTheDocument()
+    expect(diagnosticsButton()).toBeInTheDocument()
   })
 
   it('starts with a lightweight full-screen splash, not a card page with diagnostics', async () => {
@@ -119,12 +161,12 @@ describe('AppStartupGate', () => {
     await flush()
 
     expect(screen.getByTestId('desktop-startup-gate')).toBeInTheDocument()
-    expect(screen.getByText('正在打开知返…')).toBeInTheDocument()
+    expect(splashStatus()).not.toBeNull()
     expect(screen.getByTestId('startup-indicator')).toBeInTheDocument()
     expect(screen.getByTestId('startup-status')).toHaveAttribute('aria-busy', 'true')
-    expect(screen.queryByText('知返桌面版')).not.toBeInTheDocument()
-    expect(screen.queryByText('高级诊断')).not.toBeInTheDocument()
-    expect(screen.queryByRole('button', { name: '查看诊断' })).not.toBeInTheDocument()
+    expect(screen.queryByRole('heading', { level: 1 })).not.toBeInTheDocument()
+    expect(diagnostics()).toBeNull()
+    expect(gateButtons()).toHaveLength(0)
     expect(screen.queryByTestId('workspace')).not.toBeInTheDocument()
   })
 
@@ -142,7 +184,7 @@ describe('AppStartupGate', () => {
 
     renderGate()
 
-    expect(await screen.findByText(/端口被其他程序占用/)).toBeInTheDocument()
+    await waitFor(() => expect(gate()).toHaveAttribute('data-reason', 'port-conflict'))
     expect(screen.queryByTestId('workspace')).not.toBeInTheDocument()
   })
 
@@ -154,7 +196,7 @@ describe('AppStartupGate', () => {
 
     renderGate()
     await flush()
-    expect(screen.getByText('正在打开知返…')).toBeInTheDocument()
+    expect(splashStatus()).not.toBeNull()
 
     await act(async () => {
       await vi.advanceTimersByTimeAsync(SLOW_THRESHOLD_MS + 4000)
@@ -189,25 +231,26 @@ describe('AppStartupGate', () => {
 
     renderGate()
     await flush()
-    expect(screen.queryByText('仍在准备本地服务')).not.toBeInTheDocument()
-    expect(screen.queryByRole('button', { name: '查看诊断' })).not.toBeInTheDocument()
+    expect(gateButtons()).toHaveLength(0)
 
     await act(async () => {
       await vi.advanceTimersByTimeAsync(SLOW_THRESHOLD_MS)
     })
 
     // Still the same lightweight splash: one extra line and the diagnostics entry.
-    expect(screen.getByText('正在打开知返…')).toBeInTheDocument()
+    expect(splashStatus()).not.toBeNull()
     expect(screen.getByTestId('startup-indicator')).toBeInTheDocument()
-    expect(screen.getByText('仍在准备本地服务')).toBeInTheDocument()
-    expect(screen.getByRole('button', { name: '查看诊断' })).toBeInTheDocument()
-    expect(screen.queryByText('高级诊断')).not.toBeInTheDocument()
-    expect(screen.queryByText('知返桌面版')).not.toBeInTheDocument()
+    // 慢启动只多一条提示和一个诊断入口：按钮从 0 变 1，阶段仍是 initializing。
+    expect(gateButtons()).toHaveLength(1)
+    expect(gate()).toHaveAttribute('data-state', 'initializing')
+    expect(diagnosticsButton()).toBeInTheDocument()
+    expect(diagnostics()).toBeNull()
+    expect(screen.queryByRole('heading', { level: 1 })).not.toBeInTheDocument()
 
-    fireEvent.click(screen.getByRole('button', { name: '查看诊断' }))
+    fireEvent.click(diagnosticsButton())
 
-    expect(screen.getByText('高级诊断')).toBeInTheDocument()
-    expect(screen.getByText('状态：starting')).toBeInTheDocument()
+    expect(diagnostics()).not.toBeNull()
+    expect(diagnostics()).toHaveTextContent('starting')
     expect(screen.queryByTestId('workspace')).not.toBeInTheDocument()
   })
 
@@ -224,8 +267,9 @@ describe('AppStartupGate', () => {
       await vi.advanceTimersByTimeAsync(START_TIMEOUT_MS)
     })
 
-    expect(screen.getByText(/本地服务启动时间超过预期/)).toBeInTheDocument()
-    expect(screen.getByRole('button', { name: '重试' })).toBeInTheDocument()
+    expect(gate()).toHaveAttribute('data-state', 'error')
+    expect(gate()).toHaveAttribute('data-reason', 'backend-unavailable')
+    expect(retryButton()).toBeInTheDocument()
     expect(startBackend).not.toHaveBeenCalled()
 
     await act(async () => {
@@ -242,7 +286,12 @@ describe('AppStartupGate', () => {
       .mockResolvedValue(backendStatus())
 
     renderGate()
-    fireEvent.click(await screen.findByRole('button', { name: '重试' }))
+    // 同 diagnostics 那处：等按钮真的渲染出来再点，不要只等容器出现。
+    const retryEntry = (await within(await screen.findByTestId('desktop-startup-gate')).findAllByRole(
+      'button',
+    ))[0]
+    if (!retryEntry) throw new Error('retry button not rendered')
+    fireEvent.click(retryEntry)
 
     expect(await screen.findByTestId('workspace')).toBeInTheDocument()
     expect(startBackend).toHaveBeenCalledTimes(1)
@@ -260,7 +309,7 @@ describe('AppStartupGate', () => {
     )
 
     renderGate()
-    const retry = await screen.findByRole('button', { name: '重试' })
+    const retry = await screen.findByTestId('desktop-startup-gate').then(() => retryButton())
     fireEvent.click(retry)
     fireEvent.click(retry)
     await flush()
@@ -284,11 +333,21 @@ describe('AppStartupGate', () => {
     )
 
     renderGate()
-    fireEvent.click(await screen.findByRole('button', { name: '查看诊断' }))
+    // 必须先等到「按钮真的渲染出来」再点击。原来的写法只 `findByTestId` 等容器出现，
+    // 随即同步取按钮；全量并行跑时 React 慢一拍就取不到按钮而抛错
+    // （单跑 5/5 绿、全量稳定红，就是这种竞态）。
+    const buttons = await within(await screen.findByTestId('desktop-startup-gate')).findAllByRole(
+      'button',
+    )
+    const diagnosticsEntry = buttons.at(-1)
+    if (!diagnosticsEntry) throw new Error('diagnostics button not rendered')
+    fireEvent.click(diagnosticsEntry)
 
-    expect(screen.getByText('状态：error')).toBeInTheDocument()
-    expect(screen.getByText('[auto-start] failed to spawn backend')).toBeInTheDocument()
-    expect(screen.getByText(/desktop-startup\.log/)).toBeInTheDocument()
+    expect(diagnostics()).toHaveTextContent('error')
+    expect(diagnostics()).toHaveTextContent('[auto-start] failed to spawn backend')
+    // 持久日志已移出可执行文件目录：诊断面板指向应用日志目录，不写本机绝对路径。
+    expect(diagnostics()).toHaveTextContent(/应用日志目录/)
+    expect(diagnostics()).not.toHaveTextContent(/desktop-startup\.log/)
   })
 
   it('stops polling and clears the slow/timeout timers once the workspace is ready', async () => {
@@ -306,8 +365,8 @@ describe('AppStartupGate', () => {
     expect(getBackendStatus.mock.calls.length).toBe(callsWhenReady)
     expect(screen.getByTestId('workspace')).toBeInTheDocument()
     // The cleared timers must not push a late slow hint or timeout error over the app.
-    expect(screen.queryByText('仍在准备本地服务')).not.toBeInTheDocument()
-    expect(screen.queryByText(/启动失败/)).not.toBeInTheDocument()
+    expect(screen.queryByTestId('desktop-startup-gate')).not.toBeInTheDocument()
+    expect(screen.queryByRole('status')).not.toBeInTheDocument()
   })
 
   it('clears polling timers on unmount', async () => {

@@ -23,6 +23,8 @@ from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 import pytest
+
+from tests.model_support import JudgmentStubModel, use_stub_model
 from fastapi.testclient import TestClient
 
 from app.api import questions as questions_api
@@ -30,6 +32,12 @@ from app.main import app
 from app.services.answer_service import AnswerIdempotencyConflict, submit_answer
 from app.storage import database, init_database
 from app.storage.migrations import m0014_answer_attempt_idempotency as m0014
+
+@pytest.fixture(autouse=True)
+def _stub_model(monkeypatch: pytest.MonkeyPatch) -> None:
+    """These tests are about persistence/answer flow, not model availability."""
+    use_stub_model(monkeypatch, JudgmentStubModel())
+
 
 client = TestClient(app)
 
@@ -428,13 +436,30 @@ def test_d6_upgrade_of_existing_database_keeps_history_unmapped(tmp_path: Path) 
     assert STEP not in _ledger(db_path)
 
     document_id, _, question_id = _seed_question(db_path=db_path, document_id="doc-p0d-legacy")
-    legacy = submit_answer(question_id, REPRO_ANSWER, db_path=db_path)
-    assert legacy is not None and legacy.replayed is False
+    # The historical Attempt is written the way a build *without* this step wrote
+    # it - the fact row directly, with no retry key, and before any later column
+    # (0019's evidence_type) existed in this file.
+    from app.storage.repositories import insert_answer_attempt
+
+    legacy_attempt_id = "attempt-legacy-d6"
+    with database.get_connection(db_path) as conn:
+        insert_answer_attempt(
+            conn,
+            id=legacy_attempt_id,
+            question_id=question_id,
+            user_answer=REPRO_ANSWER,
+            result="correct",
+            missing_points_json="[]",
+            error_reason="",
+            source_refs_json="[]",
+            created_at="2026-01-01T00:00:00+00:00",
+        )
+        conn.commit()
     assert _attempt_count(question_id, db_path=db_path) == 1
     with database.get_connection(db_path) as conn:
         legacy_row = dict(
             conn.execute(
-                "SELECT * FROM answer_attempts WHERE id = ?;", (legacy.attempt_id,)
+                "SELECT * FROM answer_attempts WHERE id = ?;", (legacy_attempt_id,)
             ).fetchone()
         )
 
@@ -449,7 +474,7 @@ def test_d6_upgrade_of_existing_database_keeps_history_unmapped(tmp_path: Path) 
     assert _attempt_count(question_id, db_path=db_path) == 1
     with database.get_connection(db_path) as conn:
         assert dict(
-            conn.execute("SELECT * FROM answer_attempts WHERE id = ?;", (legacy.attempt_id,)).fetchone()
+            conn.execute("SELECT * FROM answer_attempts WHERE id = ?;", (legacy_attempt_id,)).fetchone()
         ) == legacy_row
 
     # A keyed submission on the upgraded database works and maps only itself.

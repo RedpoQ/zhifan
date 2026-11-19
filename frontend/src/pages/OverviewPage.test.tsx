@@ -3,13 +3,20 @@ import { MemoryRouter } from 'react-router-dom'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { getDocuments } from '@/lib/api'
-import { listGoals } from '@/lib/clients/goals'
-import { listReviewSessions } from '@/lib/clients/review'
+import { getGoal, listGoals } from '@/lib/clients/goals'
+import { listReviewSchedules, listReviewSessions } from '@/lib/clients/review'
 import { OverviewPage } from './OverviewPage'
 
 vi.mock('@/lib/api', () => ({ getDocuments: vi.fn() }))
-vi.mock('@/lib/clients/goals', () => ({ listGoals: vi.fn(), LIFECYCLE_LABELS: { active: '进行中', paused: '暂停', completed: '已完成', archived: '归档' } }))
-vi.mock('@/lib/clients/review', () => ({ listReviewSessions: vi.fn() }))
+vi.mock('@/lib/clients/goals', () => ({
+  listGoals: vi.fn(),
+  getGoal: vi.fn(),
+  LIFECYCLE_LABELS: { active: '进行中', paused: '暂停', completed: '已完成', archived: '归档' },
+}))
+vi.mock('@/lib/clients/review', () => ({
+  listReviewSessions: vi.fn(),
+  listReviewSchedules: vi.fn(),
+}))
 
 // 时钟可注入：截止文案不随真实日期漂移。
 vi.mock('@/lib/local-date', async (importOriginal) => {
@@ -26,7 +33,9 @@ vi.mock('@/lib/local-date', async (importOriginal) => {
 
 const getDocumentsMock = vi.mocked(getDocuments)
 const listGoalsMock = vi.mocked(listGoals)
+const getGoalMock = vi.mocked(getGoal)
 const listReviewSessionsMock = vi.mocked(listReviewSessions)
+const listReviewSchedulesMock = vi.mocked(listReviewSchedules)
 
 function renderOverview() {
   return render(<MemoryRouter><OverviewPage /></MemoryRouter>)
@@ -36,8 +45,11 @@ beforeEach(() => {
   vi.clearAllMocks()
   localStorage.clear()
   listGoalsMock.mockResolvedValue({ goals: [], total: 0 })
+  // 本文件的用例都不读计划项：没有已采纳计划的目标不会触发这次读取。
+  getGoalMock.mockRejectedValue(new Error('测试未提供目标详情'))
   getDocumentsMock.mockResolvedValue({ documents: [], total: 0 })
   listReviewSessionsMock.mockResolvedValue([])
+  listReviewSchedulesMock.mockResolvedValue([])
 })
 
 describe('OverviewPage', () => {
@@ -89,14 +101,18 @@ describe('OverviewPage', () => {
 
     renderOverview()
 
-    expect(await screen.findByText('共 1 个目标。')).toBeInTheDocument()
-    expect(screen.getByText('数据结构')).toBeInTheDocument()
+    expect(await screen.findByTestId('overview-fact-goals')).toHaveTextContent('共 1 个目标。')
     // 没有截止日期就是一个明确的 not_set，不说成“还剩 0 天”。
-    expect(screen.getByText('截止 未设')).toHaveAttribute('data-deadline-status', 'not_set')
-    expect(await screen.findByText(/共 1 份资料/)).toBeInTheDocument()
+    const goalRow = await within(screen.getByTestId('overview-fact-goals')).findByRole('listitem')
+    expect(goalRow).toHaveTextContent('数据结构')
+    expect(goalRow.querySelector('[data-deadline-status]')).toHaveAttribute(
+      'data-deadline-status',
+      'not_set',
+    )
+    expect(await screen.findByTestId('overview-fact-scene')).toHaveTextContent(/共 1 份资料/)
     const activity = await screen.findByTestId('overview-activity')
     expect(within(activity).getByRole('link', { name: '第一章' })).toHaveAttribute('href', '/analysis/doc_1')
-    expect(within(activity).getByText('复习会话')).toBeInTheDocument()
+    expect(within(activity).getAllByRole('listitem').some((item) => item.textContent?.includes('复习会话'))).toBe(true)
     expect(within(activity).getByRole('link', { name: '指针与引用' })).toHaveAttribute('href', '/review')
     // 不把“任务完成/复习会话”包装成掌握度。
     expect(screen.queryByText(/已掌握|进度/)).not.toBeInTheDocument()
@@ -124,10 +140,10 @@ describe('OverviewPage', () => {
     renderOverview()
 
     // 固定时钟 2026-11-07 → 2026-11-30 是 23 个日历日。
-    expect(await screen.findByText('截止 2026-11-30（还剩 23 天）')).toHaveAttribute(
-      'data-deadline-status',
-      'remaining',
-    )
+    const goalRow = await within(screen.getByTestId('overview-fact-goals')).findByRole('listitem')
+    const deadline = goalRow.querySelector('[data-deadline-status]')
+    expect(deadline).toHaveAttribute('data-deadline-status', 'remaining')
+    expect(deadline).toHaveTextContent('截止 2026-11-30（还剩 23 天）')
   })
 
   it('gives executable empty states for goals, documents and activity', async () => {
@@ -161,9 +177,12 @@ describe('OverviewPage', () => {
 
     renderOverview()
 
-    expect(await screen.findByText('读取失败：后端不可用')).toBeInTheDocument()
-    expect(screen.getByText('资料读取失败：后端不可用')).toBeInTheDocument()
-    expect(screen.getByText('复习会话读取失败：会话接口不可用')).toBeInTheDocument()
+    expect(await within(screen.getByTestId('overview-fact-scene')).findByRole('alert')).toHaveTextContent(
+      '读取失败：后端不可用',
+    )
+    const activityAlert = within(screen.getByTestId('overview-fact-activity')).getByRole('alert')
+    expect(activityAlert).toHaveTextContent('资料读取失败：后端不可用')
+    expect(activityAlert).toHaveTextContent('复习会话读取失败：会话接口不可用')
     expect(screen.queryByTestId('overview-no-documents')).not.toBeInTheDocument()
     expect(screen.queryByTestId('overview-no-activity')).not.toBeInTheDocument()
     expect(screen.getAllByRole('button', { name: '重试' }).length).toBeGreaterThan(0)

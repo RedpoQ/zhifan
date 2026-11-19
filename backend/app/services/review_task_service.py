@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import json
 import sqlite3
-import uuid
 from contextlib import closing
 from dataclasses import dataclass
 from datetime import UTC, datetime
@@ -21,13 +20,9 @@ from app.storage.repositories import (
 from app.storage import (
     connection,
     find_review_task_for_weakness,
-    get_connection,
     get_readonly_connection,
     get_latest_review_validation_feedback,
     get_review_task,
-    get_weakness_item,
-    insert_review_task,
-    sync_review_task_source_attempt,
     update_review_task_completed,
     update_review_task_started,
 )
@@ -46,6 +41,30 @@ class ReviewTaskTransitionError(ValueError):
         self.current_status = current_status
         self.action = action
         super().__init__(f"cannot {action} review task from {current_status}")
+
+
+class LegacyWeaknessReviewTaskReadOnlyError(ValueError):
+    """R1-005 phase 1: WeaknessItem-backed review tasks are frozen.
+
+    Historical rows and their validation columns stay readable forever, but no
+    new write may move them: the weakness queue is retired, so a client still
+    holding an old link gets a stable, explainable refusal instead of a
+    half-applied transition.
+    """
+
+    code = "LEGACY_WEAKNESS_READ_ONLY"
+
+    def __init__(self, *, review_task_id: str) -> None:
+        self.review_task_id = review_task_id
+        super().__init__(
+            "legacy weakness review tasks are read-only; use the weakness list instead"
+        )
+
+
+def _assert_weakness_task_writable(row: sqlite3.Row, *, review_task_id: str) -> None:
+    """Refuse writes to the retired shape, keeping the recall shape working."""
+    if row["weakness_item_id"] is not None:
+        raise LegacyWeaknessReviewTaskReadOnlyError(review_task_id=review_task_id)
 
 
 @dataclass(frozen=True, slots=True)
@@ -127,13 +146,16 @@ def sync_review_task_evidence_in_connection(
     attempt_id: str,
     observed_result: str,
 ) -> ReopenOutcome:
-    """Record one Attempt as a review task's current evidence.
+    """Report that new evidence arrived, without touching the retired shape.
 
-    This is the Review domain's only in-transaction state transition for new
-    evidence, and it is also where a failure observation creates the task. The
-    caller owns the transaction: this function never begins, commits, or rolls
-    back, and it lets exceptions propagate so the caller's rollback covers the
-    whole write.
+    R1-005 phase 1 retired the WeaknessItem-backed review task: a failure
+    observation still creates the Attempt and the WeaknessItem (the caller's
+    transaction owns those), but it no longer creates, advances, or reopens a
+    review task. Historical rows keep every column they already had.
+
+    The call is kept as an explicit no-op instead of being deleted so the two
+    callers state "the weakness queue is retired" at the point where they used
+    to write, rather than silently dropping a step.
     """
     if not conn.in_transaction:
         raise RuntimeError(
@@ -147,33 +169,12 @@ def sync_review_task_evidence_in_connection(
             next_status=None,
             reason="no_task",
         )
-
-    existing = find_review_task_for_weakness(conn, weakness_item_id)
-    task = ensure_review_task_for_weakness_in_connection(conn, weakness_item_id)
-    if task is None:
-        return ReopenOutcome(
-            applied=False,
-            task_id=None,
-            previous_status=None,
-            next_status=None,
-            reason="no_task",
-        )
-    created = existing is None
-
-    previous_status = str(task["status"])
-    decision = reconcile_decision(previous_status, observed_result)
-    rows = sync_review_task_source_attempt(
-        conn,
-        review_task_id=str(task["id"]),
-        source_attempt_id=attempt_id,
-        next_status=decision.next_status,
-    )
     return ReopenOutcome(
-        applied=rows == 1,
-        task_id=str(task["id"]),
-        previous_status=None if created else previous_status,
-        next_status=decision.next_status,
-        reason="created" if created else decision.reason,
+        applied=False,
+        task_id=None,
+        previous_status=None,
+        next_status=None,
+        reason="legacy_weakness_retired",
     )
 
 
@@ -283,54 +284,22 @@ def _to_review_task(
     )
 
 
-def _insert_for_weakness(conn: sqlite3.Connection, weakness: sqlite3.Row) -> None:
-    insert_review_task(
-        conn,
-        id=f"review-task-{uuid.uuid4().hex[:12]}",
-        weakness_item_id=str(weakness["id"]),
-        document_id=str(weakness["document_id"]),
-        learning_unit_id=str(weakness["learning_unit_id"]),
-        question_id=str(weakness["question_id"]),
-        source_attempt_id=str(weakness["attempt_id"]),
-        action_type=REVIEW_LEARNING_UNIT,
-        status=PENDING,
-        created_at=_now(),
-    )
-
-
 def ensure_review_task_for_weakness_in_connection(
     conn: sqlite3.Connection,
     weakness_item_id: str,
 ) -> sqlite3.Row | None:
-    """Return the task for a WeaknessItem, creating it once if missing.
+    """Return the existing task for a WeaknessItem. Never creates one.
 
-    Runs inside the caller's transaction so a failure observation and its task
-    commit or roll back together. The UNIQUE(weakness_item_id) constraint is
-    the final guard when two connections race.
+    R1-005 phase 1 retired the weakness queue, so the name is kept only for its
+    remaining read semantics: callers that used to rely on "ensure" now get
+    ``None`` when the weakness never had a task (the normal case for new data)
+    and the untouched historical row when it did.
     """
     if not conn.in_transaction:
         raise RuntimeError(
             "ensure_review_task_for_weakness_in_connection requires a caller-owned transaction"
         )
-    weakness = get_weakness_item(conn, weakness_item_id)
-    if weakness is None:
-        return None
-    require_current_unit(conn, str(weakness["learning_unit_id"]))
-    row = find_review_task_for_weakness(conn, weakness_item_id)
-    if row is None:
-        try:
-            _insert_for_weakness(conn, weakness)
-        except sqlite3.IntegrityError:
-            # Only a lost UNIQUE(weakness_item_id) race is benign, and only if
-            # the winner's row is visible here. Otherwise the failure is real
-            # (id collision, missing foreign key, ...) and must abort the
-            # caller's transaction rather than look like "no task".
-            row = find_review_task_for_weakness(conn, weakness_item_id)
-            if row is None:
-                raise
-        else:
-            row = find_review_task_for_weakness(conn, weakness_item_id)
-    return row
+    return find_review_task_for_weakness(conn, weakness_item_id)
 
 
 def get_or_create_review_task(
@@ -338,15 +307,14 @@ def get_or_create_review_task(
     *,
     db_path: Path | str,
 ) -> ReviewTask | None:
-    with closing(get_connection(Path(db_path))) as conn:
-        try:
-            conn.execute("BEGIN IMMEDIATE;")
-            row = ensure_review_task_for_weakness_in_connection(conn, weakness_item_id)
-            conn.commit()
-        except Exception:
-            conn.rollback()
-            raise
+    """Read the historical task for a WeaknessItem; the "create" half is gone.
 
+    Kept as a read-only lookup because other modules still ask "is there a task
+    for this weakness?". It opens a read-only connection: a read must not write.
+    """
+    with closing(get_readonly_connection(db_path)) as conn:
+        conn.execute("BEGIN;")
+        row = find_review_task_for_weakness(conn, weakness_item_id)
     return _to_review_task(row) if row is not None else None
 
 
@@ -375,64 +343,33 @@ def reconcile_review_tasks_for_document(
     db_path: Path | str,
     dry_run: bool = False,
 ) -> ReconcileResult:
-    """Idempotently give current WeaknessItems the review task they own.
+    """Report which WeaknessItems lack a task, without ever creating one.
 
-    Repair path for facts written before tasks were created on the write path.
-    It only creates what is missing: it never rewrites an existing task and
-    never materializes a task for a superseded revision.
+    R1-005 phase 1 froze task creation, so this repair scan is now a read-only
+    report: both the dry run and the normal run return ``created=0`` and only
+    list missing candidates. Kept as a stable entry point so startup and
+    operators get an explicit "nothing was created" answer instead of an
+    ImportError.
     """
-    if dry_run:
-        with closing(get_readonly_connection(db_path)) as conn:
-            conn.execute("BEGIN;")
-            weaknesses = list_weakness_items(conn, document_id)
-            candidates: list[str] = []
-            skipped: list[ReconcileSkip] = []
-            for weakness in weaknesses:
-                weakness_id = str(weakness["id"])
-                if find_review_task_for_weakness(conn, weakness_id) is not None:
-                    continue
-                if not _is_current_weakness(conn, weakness):
-                    skipped.append(ReconcileSkip(weakness_id, "superseded_scope"))
-                    continue
-                candidates.append(weakness_id)
-        return ReconcileResult(
-            scanned=len(weaknesses),
-            created=0,
-            skipped=tuple(skipped),
-            candidates=tuple(candidates),
-            dry_run=True,
-            documents=1,
-        )
-
-    scanned = 0
-    created = 0
-    skipped = []
-    with closing(get_connection(Path(db_path))) as conn:
-        try:
-            conn.execute("BEGIN IMMEDIATE;")
-            for weakness in list_weakness_items(conn, document_id):
-                scanned += 1
-                weakness_id = str(weakness["id"])
-                if find_review_task_for_weakness(conn, weakness_id) is not None:
-                    continue
-                try:
-                    row = ensure_review_task_for_weakness_in_connection(conn, weakness_id)
-                except SupersededScopeError:
-                    skipped.append(ReconcileSkip(weakness_id, "superseded_scope"))
-                    continue
-                if row is None:
-                    skipped.append(ReconcileSkip(weakness_id, "weakness_missing"))
-                    continue
-                created += 1
-            conn.commit()
-        except Exception:
-            conn.rollback()
-            raise
+    with closing(get_readonly_connection(db_path)) as conn:
+        conn.execute("BEGIN;")
+        weaknesses = list_weakness_items(conn, document_id)
+        candidates: list[str] = []
+        skipped: list[ReconcileSkip] = []
+        for weakness in weaknesses:
+            weakness_id = str(weakness["id"])
+            if find_review_task_for_weakness(conn, weakness_id) is not None:
+                continue
+            if not _is_current_weakness(conn, weakness):
+                skipped.append(ReconcileSkip(weakness_id, "superseded_scope"))
+                continue
+            candidates.append(weakness_id)
     return ReconcileResult(
-        scanned=scanned,
-        created=created,
+        scanned=len(weaknesses),
+        created=0,
         skipped=tuple(skipped),
-        dry_run=False,
+        candidates=tuple(candidates),
+        dry_run=dry_run,
         documents=1,
     )
 
@@ -442,14 +379,10 @@ def reconcile_all_review_tasks(
     db_path: Path | str,
     dry_run: bool = False,
 ) -> ReconcileResult:
-    """Repair scan across every document that owns WeaknessItems."""
-    if dry_run:
-        with closing(get_readonly_connection(db_path)) as conn:
-            conn.execute("BEGIN;")
-            document_ids = list_document_ids_with_weakness_items(conn)
-    else:
-        with closing(get_connection(Path(db_path))) as conn:
-            document_ids = list_document_ids_with_weakness_items(conn)
+    """Read-only repair scan across every document that owns WeaknessItems."""
+    with closing(get_readonly_connection(db_path)) as conn:
+        conn.execute("BEGIN;")
+        document_ids = list_document_ids_with_weakness_items(conn)
 
     total = ReconcileResult(dry_run=dry_run)
     for document_id in document_ids:
@@ -499,6 +432,12 @@ def start_review_task(
             conn.rollback()
             return None
 
+        try:
+            _assert_weakness_task_writable(row, review_task_id=review_task_id)
+        except LegacyWeaknessReviewTaskReadOnlyError:
+            conn.rollback()
+            raise
+
         require_current_unit(conn, str(row["learning_unit_id"]))
         status = str(row["status"])
         if status not in (PENDING, IN_PROGRESS):
@@ -526,6 +465,12 @@ def complete_review_task_action(
         if row is None:
             conn.rollback()
             return None
+
+        try:
+            _assert_weakness_task_writable(row, review_task_id=review_task_id)
+        except LegacyWeaknessReviewTaskReadOnlyError:
+            conn.rollback()
+            raise
 
         require_current_unit(conn, str(row["learning_unit_id"]))
         status = str(row["status"])

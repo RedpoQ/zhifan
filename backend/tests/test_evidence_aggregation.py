@@ -190,7 +190,10 @@ def test_unrepresentable_frozen_contract_has_unknown_coverage(event, change):
 def test_goal_deadline_review_and_weakness_state_do_not_change_profile(db, event):
     ov = event["objective"]
     submitted = seed_historical_performance(event["question"]["id"], "无关答案", db_path=db)
-    review_task_service.get_or_create_review_task(submitted.weakness_item_id, db_path=db)
+    # 画像隔离测试显式构造旧任务，退役只读查询不负责补建。
+    from tests.legacy_review_fixtures import seed_task
+    with closing(database.get_connection(db)) as conn, conn:
+        seed_task(conn, submitted.weakness_item_id)
     before = profile(db, ov)
     first = goal(db, ov)
     objectives.create_goal_version(db_path=db, outcome_text="长期学习", mode="mastery", deadline=None,
@@ -280,11 +283,18 @@ def test_real_review_replay_and_reprocess_preserve_historical_profile(live):
     question_service.save_questions([q], db_path=path)
     seeded = seed_historical_performance(q.id, "无关答案", db_path=path)
     assert seeded.weakness_item_id
-    review_task_service.get_or_create_review_task(seeded.weakness_item_id, db_path=path)
+    # 历史重放以冻结前任务和 unknown 验证行作为输入，保留画像精确比较。
+    from tests.legacy_review_fixtures import seed_task, seed_unknown_validation, snapshot
+    with closing(database.get_connection(path)) as conn, conn:
+        seed_task(conn, seeded.weakness_item_id, status="awaiting_validation")
     task = client.get(f"/api/documents/{doc}/review-tasks").json()["tasks"][0]["id"]
-    assert client.post(f"/api/review-tasks/{task}/start").status_code == 200
-    assert client.post(f"/api/review-tasks/{task}/complete").status_code == 200
     body = {"answer": q.answer, "idempotencyKey": "slice-2b-review"}
+    frozen = snapshot(path)
+    rejected = client.post(f"/api/review-tasks/{task}/validate", json=body)
+    assert rejected.status_code == 409
+    assert rejected.json()["detail"]["code"] == "LEGACY_WEAKNESS_READ_ONLY"
+    assert snapshot(path) == frozen
+    seed_unknown_validation(path, task, answer=q.answer, key=body["idempotencyKey"])
     submitted = client.post(f"/api/review-tasks/{task}/validate", json=body)
     assert submitted.status_code == 200
     before = profile(path, ov)

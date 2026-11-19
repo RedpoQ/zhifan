@@ -35,7 +35,7 @@ export interface IpcFilePayload {
 }
 
 export interface IpcRequestPayload {
-  method: 'GET' | 'POST' | 'PUT' | 'DELETE'
+  method: 'GET' | 'POST' | 'PUT' | 'PATCH' | 'DELETE'
   path: string
   query?: Record<string, string>
   json?: unknown
@@ -127,6 +127,163 @@ export async function getBackendStatus(): Promise<BackendStatus> {
     last_exit_code: null,
     command: null,
     cwd: null,
+  }
+}
+
+/**
+ * One persisted diagnostic file. `name` is a bare file name, never a path.
+ */
+export interface DiagnosticLogFile {
+  name: string
+  bytes: number
+}
+
+/**
+ * Read-only view of the bounded desktop diagnostic log lifecycle.
+ *
+ * `directory` is Tauri's application log directory (an absolute local path), so
+ * it is support data: show it locally, do not upload it.
+ */
+export interface DiagnosticLogInfo {
+  directory: string
+  file_name: string
+  max_file_bytes: number
+  max_rotated_files: number
+  max_total_bytes: number
+  files: DiagnosticLogFile[]
+  total_bytes: number
+}
+
+/**
+ * Read where the persisted diagnostic log lives and how much is retained.
+ *
+ * Returns `null` outside desktop mode: a browser build has no application log
+ * directory and must not guess one.
+ */
+export async function getDiagnosticLogInfo(): Promise<DiagnosticLogInfo | null> {
+  if (!isTauri) return null
+  return invoke<DiagnosticLogInfo>('get_diagnostic_log_info')
+}
+
+/**
+ * Delete the persisted diagnostic log files (desktop only).
+ *
+ * Returns the number of removed files. Only this app's own log files are
+ * touched; anything else in the log directory is left alone.
+ */
+export async function clearDiagnosticLogs(): Promise<number> {
+  if (!isTauri) {
+    throw new Error('清除诊断日志仅在桌面模式下可用')
+  }
+  return invoke<number>('clear_diagnostic_logs')
+}
+
+/**
+ * One generated HTML preview that the desktop shell wrote and handed to the OS.
+ *
+ * `fileName` is the shell's own content-addressed name inside the application
+ * cache. The absolute path stays in Rust: the page has no use for it, and not
+ * sending it keeps local paths out of the UI.
+ */
+export interface GeneratedHtmlPreview {
+  fileName: string
+  bytes: number
+}
+
+/**
+ * Stable failure codes for {@link openGeneratedHtmlPreview}.
+ *
+ * The four `EXPLAINER_*` codes come from `explainer_artifact::ArtifactError` in
+ * `src-tauri/src/explainer_artifact.rs`; `DESKTOP_UNAVAILABLE` is produced here
+ * when the build has no Tauri shell at all (browser/dev mode).
+ */
+export type GeneratedHtmlPreviewErrorCode =
+  | 'EXPLAINER_HTML_EMPTY'
+  | 'EXPLAINER_HTML_TOO_LARGE'
+  | 'EXPLAINER_HTML_NOT_GENERATED'
+  | 'EXPLAINER_PREVIEW_UNAVAILABLE'
+  | 'DESKTOP_UNAVAILABLE'
+
+const PREVIEW_ERROR_CODES: readonly GeneratedHtmlPreviewErrorCode[] = [
+  'EXPLAINER_HTML_EMPTY',
+  'EXPLAINER_HTML_TOO_LARGE',
+  'EXPLAINER_HTML_NOT_GENERATED',
+  'EXPLAINER_PREVIEW_UNAVAILABLE',
+  'DESKTOP_UNAVAILABLE',
+]
+
+/** Bounded failure raised by {@link openGeneratedHtmlPreview}. */
+export class GeneratedHtmlPreviewFailure extends Error {
+  readonly code: GeneratedHtmlPreviewErrorCode
+
+  constructor(code: GeneratedHtmlPreviewErrorCode, message: string) {
+    super(message)
+    this.name = 'GeneratedHtmlPreviewFailure'
+    this.code = code
+  }
+}
+
+/**
+ * Byte cap mirrored from `explainer_artifact::MAX_ARTIFACT_BYTES` in the Rust
+ * shell (4 MiB). Rust remains the authority; this constant only lets a caller
+ * skip a pointless round trip for an obviously oversized document.
+ */
+export const MAX_GENERATED_HTML_BYTES = 4 * 1024 * 1024
+
+/**
+ * Whether this build can hand a generated HTML document to the OS browser.
+ * `false` in a browser build, which has no shell and no application cache.
+ */
+export function canOpenGeneratedHtmlPreview(): boolean {
+  return isTauri
+}
+
+function isPreviewErrorCode(value: unknown): value is GeneratedHtmlPreviewErrorCode {
+  return (
+    typeof value === 'string' &&
+    PREVIEW_ERROR_CODES.includes(value as GeneratedHtmlPreviewErrorCode)
+  )
+}
+
+function toPreviewFailure(error: unknown): GeneratedHtmlPreviewFailure {
+  // The command rejects with its serialized `{ code, message }` payload; the
+  // message is already bounded and path-free on the Rust side.
+  if (typeof error === 'object' && error !== null) {
+    const payload = error as { code?: unknown; message?: unknown }
+    if (isPreviewErrorCode(payload.code) && typeof payload.message === 'string') {
+      return new GeneratedHtmlPreviewFailure(payload.code, payload.message)
+    }
+  }
+  return new GeneratedHtmlPreviewFailure(
+    'EXPLAINER_PREVIEW_UNAVAILABLE',
+    '无法在默认浏览器中打开图解预览。',
+  )
+}
+
+/**
+ * Write one generated HTML document to the app cache and open it in the system
+ * default browser.
+ *
+ * The renderer sends the HTML **text only**: there is no path, URL or file name
+ * argument, so this can never be used as a generic opener. The shell picks the
+ * location (`app_cache_dir()/explainer-preview`), derives the file name from the
+ * content digest, bounds the file (4 MiB) and retention (8 previews), refuses
+ * active-content markers, and re-validates the path before the OS hand-off.
+ *
+ * Callers that also work in a browser build must go through
+ * `lib/explainer-export.ts` instead of branching on `isTauri` themselves.
+ */
+export async function openGeneratedHtmlPreview(html: string): Promise<GeneratedHtmlPreview> {
+  if (!isTauri) {
+    throw new GeneratedHtmlPreviewFailure(
+      'DESKTOP_UNAVAILABLE',
+      '仅桌面模式可在默认浏览器中打开图解预览。',
+    )
+  }
+  try {
+    return await invoke<GeneratedHtmlPreview>('open_generated_html_preview', { html })
+  } catch (error) {
+    throw toPreviewFailure(error)
   }
 }
 

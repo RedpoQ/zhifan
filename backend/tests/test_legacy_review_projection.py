@@ -123,8 +123,14 @@ def _seed_weakness_task(db_path: Path) -> tuple[str, str]:
         )
         conn.commit()
 
+    # 投影需要真实历史行；get_or_create 已只读，不再负责创建种子。
+    from tests.legacy_review_fixtures import seed_task
+    with closing(database.get_connection(db_path)) as conn:
+        task_id = seed_task(conn, "weakness-1")
+        conn.commit()
     task = get_or_create_review_task("weakness-1", db_path=db_path)
     assert task is not None
+    assert task.id == task_id
 
     # The recall shape has no WeaknessItem: insert it through the same storage
     # primitive the recall service uses.

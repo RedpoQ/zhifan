@@ -1,6 +1,27 @@
 """基于规则法的最小 LearningUnit 生成服务。
 
 从 chunks 聚合生成 learning_units，不依赖 LLM。
+
+除生成与落盘外，本模块还拥有「章节在工作台里怎么出现」的两个最小写入口
+（产品需求：章节软隐藏 / 相邻章节合并）：
+
+* :func:`hide_learning_unit` 只把 ``status`` 改成 ``hidden``。行、``source_refs``、
+  关联题目与笔记一律不动，所以隐藏可追溯、可回读（``include_hidden=True``）；
+* :func:`merge_learning_units` 把 ``source`` 章节合并进同文档的**上一相邻**章节：
+  原子合并 ``source_refs`` / 摘要 / 要点，然后把 source 标为 ``merged``（同样留在表里）。
+  只要 source 已经绑定了任何学习工作数据（题目、作答、弱点、复习任务、目标绑定、
+  复习会话、学习线程、FSRS 卡片），合并就被拒绝——那些数据的归属不由本模块决定，
+  不能在这里被悄悄改嫁。
+
+两个写入口都用 ``BEGIN IMMEDIATE`` 把「校验 → 写入」放在同一事务里，异常回滚。
+
+读侧只有一件事需要外部答案：章节「今天要复习什么」。FSRS 卡片归
+``app.services.study_thread_service``（``due_review_batch``），所以本模块
+（:func:`due_reviews_for_units`）只做一次批量代理，投影里恒带
+``dueReviewCount`` / ``dueItems`` / ``nextDueAt`` 三个字段（无卡时 ``0/[]/None``）。
+列表读、合并响应共用这一份批量投影：合并响应在**同一写事务内**读目标章节的
+排期，避免响应描述与已提交状态错序。生成响应不读排期，仍带默认值，
+使列表、生成、合并三个响应用同一形状。
 """
 
 from __future__ import annotations
@@ -8,17 +29,99 @@ from __future__ import annotations
 import json
 import re
 import sqlite3
+from contextlib import contextmanager
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
+from typing import Any, Iterable, Iterator, Mapping
 
+from app.services import study_thread_service
 from app.storage import (
     # Aliased: save_learning_units takes a parameter named `connection`, which
     # would shadow the manager and make the `with` expression call None.
     connection as storage_connection,
+    get_learning_unit,
     insert_learning_unit,
     list_chunks,
 )
+from app.storage.history import SupersededScopeError, require_current_unit
+from app.storage.repositories import list_current_learning_units
+
+#: ``status`` values this module owns. A unit is listed in the navigation tree only
+#: while it is ``active``; ``hidden`` and ``merged`` rows stay in the table (and stay
+#: readable with ``include_hidden=True``) so the chapter, its source refs and its
+#: questions remain traceable.
+UNIT_STATUS_ACTIVE = "active"
+UNIT_STATUS_HIDDEN = "hidden"
+UNIT_STATUS_MERGED = "merged"
+HIDDEN_UNIT_STATUSES = frozenset({UNIT_STATUS_HIDDEN, UNIT_STATUS_MERGED})
+
+MAX_ID_LENGTH = 200
+#: The due-review shape every chapter carries, whether or not it has cards. The
+#: defaults are the honest "nothing due": ``0`` cards, an empty list, and no next
+#: date (never a fabricated timestamp).
+EMPTY_DUE_REVIEWS: Mapping[str, Any] = {
+    "dueReviewCount": 0,
+    "dueItems": [],
+    "nextDueAt": None,
+}
+#: Merged text bounds. A merge keeps the target's title and concatenates the two
+#: bodies; the bounds are stated so a merge cannot silently create an unbounded
+#: summary the UI cannot render.
+MAX_MERGED_SUMMARY_CHARS = 600
+MAX_MERGED_KEY_POINTS = 6
+MAX_MERGED_DIFFICULTIES = 4
+MERGE_SUMMARY_SEPARATOR = "\n\n（并入上一章节：{title}）\n"
+MERGE_TRUNCATION_MARK = "…（合并后摘要已截断）"
+
+
+class LearningUnitError(ValueError):
+    """Domain error carrying a frozen contract code and an HTTP status."""
+
+    def __init__(
+        self,
+        code: str,
+        message: str,
+        status: int = 422,
+        *,
+        details: Mapping[str, Any] | None = None,
+    ) -> None:
+        self.code = code
+        self.status = status
+        self.details = dict(details or {})
+        super().__init__(message)
+
+
+def _now() -> str:
+    return datetime.now(UTC).isoformat(timespec="seconds")
+
+
+def _require_id(value: object, what: str = "learning unit") -> str:
+    text = str(value or "").strip()
+    if not text or len(text) > MAX_ID_LENGTH:
+        raise LearningUnitError(
+            "INVALID_LEARNING_UNIT_INPUT", f"{what} 标识不合法。", 422
+        )
+    return text
+
+
+@contextmanager
+def _writable(db_path: Path | str) -> Iterator[sqlite3.Connection]:
+    try:
+        with storage_connection(Path(db_path)) as conn:
+            yield conn
+    except LearningUnitError:
+        raise
+    except SupersededScopeError as exc:
+        raise LearningUnitError(
+            "SUPERSEDED_SCOPE",
+            "资料已重新解析，旧学习章节不能继续修改，请返回当前资料。",
+            409,
+        ) from exc
+    except sqlite3.Error as exc:
+        raise LearningUnitError(
+            "STORAGE_UNAVAILABLE", "学习章节暂时不可用（数据库不可写）。", 503
+        ) from exc
 
 
 @dataclass(slots=True)
@@ -411,3 +514,493 @@ def save_learning_units(
         except Exception:
             conn.rollback()
             raise
+
+
+# ---------------------------------------------------------------------------
+# Chapter visibility: soft hide and adjacent merge
+# ---------------------------------------------------------------------------
+
+
+def project_learning_units(
+    rows: list[sqlite3.Row],
+    *,
+    document_id: str,
+    include_hidden: bool = False,
+    due_reviews: Mapping[str, Mapping[str, Any]] | None = None,
+) -> dict[str, Any]:
+    """The navigation tree of one document, projected from already-read rows.
+
+    Pure: the caller keeps its own read (the legacy GET entry stays frozen), this
+    function owns only the product rule "which chapters the tree shows". Hidden
+    and merged chapters are excluded by default - that is what "hidden" means for
+    navigation - and stay listable with ``include_hidden=True`` so the data
+    remains traceable. The excluded count is always reported, so "this document
+    has 3 chapters" cannot quietly become "the other 2 were deleted".
+
+    ``due_reviews`` is the batched projection from :func:`due_reviews_for_units`
+    (keyed by unit id). When it is absent - the generate response - every chapter
+    still carries ``0/[]/None``, so one ``LearningUnitItem`` shape serves all
+    three endpoints.
+    """
+
+    identifier = _require_id(document_id, "documentId")
+    units = [_unit_projection(row) for row in rows]
+    if due_reviews:
+        for unit in units:
+            _apply_due_reviews(unit, due_reviews.get(unit["id"]))
+    visible = [unit for unit in units if unit["status"] not in HIDDEN_UNIT_STATUSES]
+    hidden = [unit for unit in units if unit["status"] in HIDDEN_UNIT_STATUSES]
+    listed = units if include_hidden else visible
+    return {
+        "documentId": identifier,
+        "units": listed,
+        "total": len(listed),
+        "visibleTotal": len(visible),
+        "hiddenCount": len(hidden),
+        "includeHidden": bool(include_hidden),
+    }
+
+
+def due_reviews_for_units(
+    conn: sqlite3.Connection,
+    unit_ids: Iterable[str],
+    *,
+    now: str | None = None,
+) -> dict[str, dict[str, Any]]:
+    """One batched due-review read for the chapters a list is about to show.
+
+    FSRS cards belong to ``study_thread_service``; this is only the seam the
+    learning-unit list calls, with the connection it already opened for its
+    read-only snapshot (one query per page, no second connection, no N+1).
+    Units without due cards come back as ``0/[]/None``.
+    """
+
+    requested = [str(unit_id) for unit_id in unit_ids if unit_id]
+    if not requested:
+        return {}
+    return study_thread_service.due_review_batch(conn, requested, now=now)
+
+
+def _apply_due_reviews(
+    unit: dict[str, Any], payload: Mapping[str, Any] | None
+) -> None:
+    """Overlay the owner's due-review facts on one chapter (never interprets)."""
+
+    if payload is None:
+        return
+    unit["dueReviewCount"] = int(payload.get("dueReviewCount") or 0)
+    unit["dueItems"] = [dict(item) for item in payload.get("dueItems") or []]
+    unit["nextDueAt"] = payload.get("nextDueAt")
+
+
+def visible_learning_units(rows: list[sqlite3.Row]) -> list[sqlite3.Row]:
+    """The chapters a reader can see, in the owner's order (``active`` only)."""
+
+    return [
+        row for row in rows if str(row["status"] or UNIT_STATUS_ACTIVE) == UNIT_STATUS_ACTIVE
+    ]
+
+
+def hide_learning_unit(unit_id: str, *, db_path: Path | str) -> dict[str, Any]:
+    """Soft-hide one chapter: status only, no row and no reference is removed.
+
+    Idempotent: hiding an already hidden/merged chapter reports the current state
+    with ``changed=False`` instead of writing a second time. A chapter that
+    belongs to a superseded revision is refused (``SUPERSEDED_SCOPE``) - the
+    current revision owns which chapters exist.
+    """
+
+    identifier = _require_id(unit_id, "unitId")
+    timestamp = _now()
+    with _writable(db_path) as conn:
+        conn.execute("BEGIN IMMEDIATE")
+        try:
+            unit = require_current_unit(conn, identifier)
+            if unit is None:
+                raise LearningUnitError(
+                    "LEARNING_UNIT_NOT_FOUND",
+                    "学习章节不存在。",
+                    404,
+                    details={"unitId": identifier},
+                )
+            document_id = str(unit["document_id"])
+            status = str(unit["status"] or UNIT_STATUS_ACTIVE)
+            if status in HIDDEN_UNIT_STATUSES:
+                conn.commit()
+                return {
+                    "unitId": identifier,
+                    "documentId": document_id,
+                    "status": status,
+                    "changed": False,
+                    "hiddenAt": None,
+                }
+            conn.execute(
+                "UPDATE learning_units SET status = ?, updated_at = ? WHERE id = ?;",
+                (UNIT_STATUS_HIDDEN, timestamp, identifier),
+            )
+            conn.commit()
+        except Exception:
+            conn.rollback()
+            raise
+    return {
+        "unitId": identifier,
+        "documentId": document_id,
+        "status": UNIT_STATUS_HIDDEN,
+        "changed": True,
+        "hiddenAt": timestamp,
+    }
+
+
+def merge_learning_units(
+    target_unit_id: str,
+    source_unit_id: str,
+    *,
+    db_path: Path | str,
+) -> dict[str, Any]:
+    """Merge ``source`` into the previous adjacent chapter ``target`` (one transaction).
+
+    Rules, all checked before any write:
+
+    * same document, not the same chapter;
+    * ``source`` is the **immediately following visible** chapter of ``target``:
+      adjacency is decided on the navigation tree (hidden/merged chapters are not
+      chapters the user sees), so merging across a gap the reader can see is
+      refused while a hidden chapter in between does not invent one;
+    * both chapters are currently visible (``active``);
+    * ``source`` owns no learning work data (questions, attempts, weaknesses,
+      review tasks, objective bindings, review sessions, study threads, FSRS
+      cards). Those rows are owned by other modules and must not be re-parented
+      here, so the merge is refused with the counts instead of silently
+      orphaning them.
+
+    The write keeps the target's title and identity, unions ``sourceRefs``, key
+    points and difficulties, appends the source summary, and marks ``source`` as
+    ``merged`` (a hidden status) so the row, its refs and its questions stay
+    traceable. Everything commits together or not at all.
+    """
+
+    target_id = _require_id(target_unit_id, "targetUnitId")
+    source_id = _require_id(source_unit_id, "sourceUnitId")
+    if target_id == source_id:
+        raise LearningUnitError(
+            "MERGE_SAME_UNIT",
+            "不能把章节合并到它自己。",
+            422,
+            details={"unitId": target_id},
+        )
+    timestamp = _now()
+    with _writable(db_path) as conn:
+        conn.execute("BEGIN IMMEDIATE")
+        try:
+            target = require_current_unit(conn, target_id)
+            source = require_current_unit(conn, source_id)
+            for row, field, identifier in (
+                (target, "targetUnitId", target_id),
+                (source, "sourceUnitId", source_id),
+            ):
+                if row is None:
+                    raise LearningUnitError(
+                        "LEARNING_UNIT_NOT_FOUND",
+                        "学习章节不存在。",
+                        404,
+                        details={field: identifier},
+                    )
+            document_id = str(target["document_id"])
+            if document_id != str(source["document_id"]):
+                raise LearningUnitError(
+                    "MERGE_DOCUMENT_MISMATCH",
+                    "只能合并同一份资料里的相邻章节。",
+                    409,
+                    details={
+                        "targetDocumentId": document_id,
+                        "sourceDocumentId": str(source["document_id"]),
+                    },
+                )
+            for row, label in ((target, "target"), (source, "source")):
+                status = str(row["status"] or UNIT_STATUS_ACTIVE)
+                if status != UNIT_STATUS_ACTIVE:
+                    raise LearningUnitError(
+                        "LEARNING_UNIT_NOT_ACTIVE",
+                        "只有可见章节可以合并。",
+                        409,
+                        details={f"{label}Status": status},
+                    )
+            order = [
+                str(row["id"])
+                for row in visible_learning_units(
+                    list_current_learning_units(conn, document_id)
+                )
+            ]
+            if target_id not in order or source_id not in order:
+                raise LearningUnitError(
+                    "MERGE_NOT_ADJACENT",
+                    "只能合并当前版本里相邻的两个章节。",
+                    409,
+                    details={"targetUnitId": target_id, "sourceUnitId": source_id},
+                )
+            target_index, source_index = order.index(target_id), order.index(source_id)
+            if source_index != target_index + 1:
+                raise LearningUnitError(
+                    "MERGE_NOT_ADJACENT",
+                    "只能把章节合并到它的上一相邻章节。",
+                    409,
+                    details={
+                        "targetUnitId": target_id,
+                        "sourceUnitId": source_id,
+                        "targetIndex": target_index,
+                        "sourceIndex": source_index,
+                    },
+                )
+            bound = _bound_learning_data(conn, source_id)
+            if any(bound.values()):
+                raise LearningUnitError(
+                    "MERGE_SOURCE_HAS_LEARNING_DATA",
+                    "该章节已经有学习记录，不能合并进其他章节。",
+                    409,
+                    details={"sourceUnitId": source_id, "boundData": bound},
+                )
+            merged = _merged_unit_fields(target, source)
+            conn.execute(
+                """
+                UPDATE learning_units
+                SET summary = ?, key_points_json = ?, difficulties_json = ?,
+                    source_refs_json = ?, updated_at = ?
+                WHERE id = ?;
+                """,
+                (
+                    merged["summary"],
+                    json.dumps(merged["keyPoints"], ensure_ascii=False),
+                    json.dumps(merged["difficulties"], ensure_ascii=False),
+                    json.dumps(merged["sourceRefs"], ensure_ascii=False),
+                    timestamp,
+                    target_id,
+                ),
+            )
+            conn.execute(
+                "UPDATE learning_units SET status = ?, updated_at = ? WHERE id = ?;",
+                (UNIT_STATUS_MERGED, timestamp, source_id),
+            )
+            updated = get_learning_unit(conn, target_id)
+            # Same batched read the chapter list uses, read inside this write
+            # transaction so the response describes exactly what is committed
+            # below (no second connection, no reordering window).
+            target_due = due_reviews_for_units(conn, [target_id])
+            conn.commit()
+        except Exception:
+            conn.rollback()
+            raise
+    if updated is None:  # pragma: no cover - the row was just written
+        raise LearningUnitError(
+            "LEARNING_UNIT_NOT_FOUND",
+            "学习章节不存在。",
+            404,
+            details={"targetUnitId": target_id},
+        )
+    target_projection = _unit_projection(updated)
+    _apply_due_reviews(target_projection, target_due.get(target_id))
+    return {
+        "targetUnitId": target_id,
+        "sourceUnitId": source_id,
+        "documentId": document_id,
+        "targetStatus": UNIT_STATUS_ACTIVE,
+        "sourceStatus": UNIT_STATUS_MERGED,
+        "mergedAt": timestamp,
+        "mergedSourceRefs": merged["mergedSourceRefs"],
+        "summaryTruncated": merged["summaryTruncated"],
+        "target": target_projection,
+    }
+
+
+#: Tables that hold learning work bound to one chapter. A merge may not re-parent
+#: them (their owners decide those transitions), so a non-empty count refuses it.
+#: JSON columns are matched with ``json_extract`` on the exact field the owner
+#: writes - a substring match would let one unit id "match" another one that
+#: happens to contain it, and it would miss a scope whose spacing differs.
+_BOUND_DATA_QUERIES: tuple[tuple[str, str, str], ...] = (
+    ("questions", "questions", "SELECT COUNT(*) FROM questions WHERE learning_unit_id = ?;"),
+    (
+        "answerAttempts",
+        "answer_attempts",
+        "SELECT COUNT(*) FROM answer_attempts a JOIN questions q ON q.id = a.question_id"
+        " WHERE q.learning_unit_id = ?;",
+    ),
+    (
+        "weaknessItems",
+        "weakness_items",
+        "SELECT COUNT(*) FROM weakness_items WHERE learning_unit_id = ?;",
+    ),
+    (
+        "reviewTasks",
+        "review_tasks",
+        "SELECT COUNT(*) FROM review_tasks WHERE learning_unit_id = ?;",
+    ),
+    (
+        "objectiveBindings",
+        "objective_learning_unit_bindings",
+        "SELECT COUNT(*) FROM objective_learning_unit_bindings WHERE learning_unit_id = ?;",
+    ),
+    (
+        "reviewSessions",
+        "review_sessions",
+        "SELECT COUNT(*) FROM review_sessions"
+        " WHERE json_extract(scope_json, '$.unitId') = ?;",
+    ),
+    (
+        "studyThreads",
+        "study_threads",
+        "SELECT COUNT(*) FROM study_threads"
+        " WHERE deleted_at IS NULL"
+        " AND json_extract(source_json, '$.learningUnitId') = ?;",
+    ),
+    (
+        "fsrsCards",
+        "fsrs_cards",
+        "SELECT COUNT(*) FROM fsrs_cards WHERE learning_unit_id = ?;",
+    ),
+)
+
+
+def _bound_learning_data(conn: sqlite3.Connection, unit_id: str) -> dict[str, int]:
+    """Counts of learning work already bound to one chapter (read-only)."""
+
+    counts: dict[str, int] = {}
+    for name, table, query in _BOUND_DATA_QUERIES:
+        if not _table_exists(conn, table):
+            # A database without that table cannot hold bound work for the unit.
+            counts[name] = 0
+            continue
+        counts[name] = int(conn.execute(query, (unit_id,)).fetchone()[0])
+    return counts
+
+
+def _table_exists(conn: sqlite3.Connection, table: str) -> bool:
+    row = conn.execute(
+        "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = ?;", (table,)
+    ).fetchone()
+    return row is not None
+
+
+def _merged_unit_fields(
+    target: sqlite3.Row, source: sqlite3.Row
+) -> dict[str, Any]:
+    """The surviving chapter's merged text and refs (bounded, deduplicated)."""
+
+    target_summary = str(target["summary"] or "").strip()
+    source_summary = str(source["summary"] or "").strip()
+    separator = MERGE_SUMMARY_SEPARATOR.format(title=str(source["title"] or "").strip())
+    if not source_summary:
+        summary = target_summary
+    elif not target_summary:
+        summary = source_summary
+    else:
+        summary = f"{target_summary}{separator}{source_summary}"
+    truncated = len(summary) > MAX_MERGED_SUMMARY_CHARS
+    if truncated:
+        summary = summary[:MAX_MERGED_SUMMARY_CHARS] + MERGE_TRUNCATION_MARK
+    target_refs = _source_refs(target["source_refs_json"])
+    source_refs = _source_refs(source["source_refs_json"])
+    merged_refs = _unique_source_refs(target_refs + source_refs)
+    return {
+        "summary": summary,
+        "summaryTruncated": truncated,
+        "keyPoints": _unique_texts(
+            _text_list(target["key_points_json"]) + _text_list(source["key_points_json"]),
+            MAX_MERGED_KEY_POINTS,
+        ),
+        "difficulties": _unique_texts(
+            _text_list(target["difficulties_json"])
+            + _text_list(source["difficulties_json"]),
+            MAX_MERGED_DIFFICULTIES,
+        ),
+        "sourceRefs": merged_refs,
+        # How many refs the source contributed beyond the target's own: the caller
+        # can report "3 条来源已并入" without recomputing the union.
+        "mergedSourceRefs": len(merged_refs) - len(target_refs),
+    }
+
+
+def _unique_source_refs(refs: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    seen: set[tuple[object, object, object]] = set()
+    unique: list[dict[str, Any]] = []
+    for ref in refs:
+        key = (ref.get("chunkId"), ref.get("page"), ref.get("excerpt"))
+        if key in seen:
+            continue
+        seen.add(key)
+        unique.append(ref)
+    return unique
+
+
+def _unique_texts(items: list[str], limit: int) -> list[str]:
+    seen: set[str] = set()
+    unique: list[str] = []
+    for item in items:
+        text = item.strip()
+        if not text or text in seen:
+            continue
+        seen.add(text)
+        unique.append(text)
+        if len(unique) >= limit:
+            break
+    return unique
+
+
+def _unit_projection(row: sqlite3.Row) -> dict[str, Any]:
+    """One chapter as the API/UI reads it (no row object leaves this module)."""
+
+    return {
+        "id": str(row["id"]),
+        "documentId": str(row["document_id"]),
+        "title": str(row["title"]),
+        "summary": str(row["summary"] or ""),
+        "keyPoints": _text_list(row["key_points_json"]),
+        "difficulties": _text_list(row["difficulties_json"]),
+        "sourceRefs": _source_refs(row["source_refs_json"]),
+        "status": str(row["status"] or UNIT_STATUS_ACTIVE),
+        "contentRevisionId": (
+            None if row["content_revision_id"] is None else str(row["content_revision_id"])
+        ),
+        "createdAt": str(row["created_at"]),
+        "updatedAt": str(row["updated_at"]),
+        # Due-review facts are filled by ``project_learning_units`` / the merge
+        # owner; the defaults here are what a generate response (no due read)
+        # honestly says.
+        "dueReviewCount": EMPTY_DUE_REVIEWS["dueReviewCount"],
+        "dueItems": [],
+        "nextDueAt": EMPTY_DUE_REVIEWS["nextDueAt"],
+    }
+
+
+def _decode_json(raw: object) -> object:
+    if not isinstance(raw, str) or not raw.strip():
+        return None
+    try:
+        return json.loads(raw)
+    except ValueError:
+        return None
+
+
+def _text_list(raw: object) -> list[str]:
+    value = _decode_json(raw)
+    if not isinstance(value, list):
+        return []
+    return [item for item in value if isinstance(item, str) and item.strip()]
+
+
+def _source_refs(raw: object) -> list[dict[str, Any]]:
+    value = _decode_json(raw)
+    if not isinstance(value, list):
+        return []
+    refs: list[dict[str, Any]] = []
+    for item in value:
+        if not isinstance(item, Mapping):
+            continue
+        page = item.get("page")
+        refs.append(
+            {
+                "page": page if isinstance(page, int) and not isinstance(page, bool) else 0,
+                "excerpt": str(item.get("excerpt") or ""),
+                "chunkId": str(item.get("chunkId") or ""),
+            }
+        )
+    return refs

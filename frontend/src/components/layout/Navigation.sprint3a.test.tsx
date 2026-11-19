@@ -30,6 +30,21 @@ beforeEach(() => {
   })
 })
 
+/**
+ * 冻结的 IA 标签与 `pageTitleForPath` 的输出属于 `lib/routes` 的数据合同
+ * （不是某个组件的文案）：期望值在这里各写一次。
+ */
+const IA_LABELS = ['开始新学习'] as const
+const IA_SETTINGS_LABEL = '设置'
+const TITLES = {
+  home: '正在做的事',
+  overview: '概览',
+  workspace: '工作区',
+  materials: '资料中心',
+  map: '学习地图',
+  legacyQueue: '弱点',
+} as const
+
 function renderShell(initialPath = '/') {
   return render(
     <MemoryRouter initialEntries={[initialPath]}>
@@ -42,27 +57,25 @@ function renderShell(initialPath = '/') {
   )
 }
 
-describe('Four-item navigation manifest', () => {
-  it('declares exactly the four frozen primary entries and settings as the only navigation owners', () => {
-    expect(PRIMARY_NAV.map((item) => item.label)).toEqual(['概览', '笔记', '目标', '复习'])
-    expect(PRIMARY_NAV.map((item) => item.to)).toEqual(['/', '/notes', '/goals', '/review'])
-    // 冻结 IA：不再有“学习/内容库/OpenUI”一级入口。
+describe('Simplified study-thread navigation manifest', () => {
+  it('declares only the primary study-thread trigger in PRIMARY_NAV and settings in footer', () => {
+    expect(PRIMARY_NAV.map((item) => item.label)).toEqual(IA_LABELS)
+    expect(PRIMARY_NAV.map((item) => item.to)).toEqual(['/'])
     expect(PRIMARY_NAV.map((item) => item.id)).not.toContain('learning')
-    expect(SETTINGS_NAV.label).toBe('设置')
+    expect(SETTINGS_NAV.label).toBe(IA_SETTINGS_LABEL)
     expect(SETTINGS_NAV.to).toBe('/settings')
-    // Icon and label come from the same manifest entry.
     for (const item of PRIMARY_NAV) expect(item.icon).toBeTruthy()
   })
 
   it('keeps route titles aligned with the new information architecture', () => {
-    expect(pageTitleForPath('/')).toBe('概览')
-    expect(pageTitleForPath('/goals')).toBe('目标')
-    expect(pageTitleForPath('/learning')).toBe('工作区')
+    expect(pageTitleForPath('/')).toBe(TITLES.home)
+    expect(pageTitleForPath('/threads/t-1')).toBe(TITLES.home)
+    expect(pageTitleForPath('/overview')).toBe(TITLES.overview)
+    expect(pageTitleForPath('/learning')).toBe(TITLES.workspace)
     expect(pageTitleForPath('/notes')).toBe('笔记')
-    expect(pageTitleForPath('/review')).toBe('复习')
-    expect(pageTitleForPath('/upload')).toBe('资料中心')
-    expect(pageTitleForPath('/analysis/doc-1')).toBe('学习地图')
-    expect(pageTitleForPath('/weakness/document/doc-1')).toBe('旧复习队列')
+    expect(pageTitleForPath('/upload')).toBe(TITLES.materials)
+    expect(pageTitleForPath('/analysis/doc-1')).toBe(TITLES.map)
+    expect(pageTitleForPath('/weakness/document/doc-1')).toBe(TITLES.legacyQueue)
   })
 
   describe('Desktop expanded: Brand row and toggle composition', () => {
@@ -83,27 +96,28 @@ describe('Four-item navigation manifest', () => {
   })
 
   describe('Desktop expanded: Main navigation composition', () => {
-    it('renders exactly the four manifest entries, without a "learning" entry, document context or legacy queue links', () => {
+    it('renders the focused study-thread entry in nav, keeping legacy routes and settings out of primary nav', () => {
       renderShell('/')
-      const nav = screen.getByRole('navigation', { name: '主导航' })
+      // 主（桌面）导航：外壳侧栏里的那个 nav；按结构定位，不靠 aria-label 措辞。
+      const nav = document.querySelector('aside.shell-sidebar nav') as HTMLElement
       const links = within(nav).getAllByRole('link')
 
-      expect(links).toHaveLength(4)
-      expect(within(nav).getByRole('link', { name: '概览' })).toHaveAttribute('href', '/')
-      expect(within(nav).queryByRole('link', { name: '学习' })).not.toBeInTheDocument()
+      expect(links).toHaveLength(1)
+      expect(nav.querySelector('a[href="/"]')).not.toBeNull()
       expect(nav.querySelector('a[href="/learning"]')).toBeNull()
 
       // 旧路由与旧复习队列不占用一级导航位置。
       expect(nav.querySelector('a[href^="/weakness"]')).toBeNull()
       expect(nav.querySelector('a[href^="/analysis"]')).toBeNull()
-      expect(within(nav).queryByRole('link', { name: '设置' })).not.toBeInTheDocument()
+      expect(nav.querySelector('a[href="/settings"]')).toBeNull()
     })
   })
 
   describe('Settings separate bottom region', () => {
     it('separates Settings into a bottom region outside main navigation with APP_DISPLAY_VERSION', () => {
       const { container } = renderShell('/')
-      const nav = screen.getByRole('navigation', { name: '主导航' })
+      // 主（桌面）导航：外壳侧栏里的那个 nav；按结构定位，不靠 aria-label 措辞。
+      const nav = document.querySelector('aside.shell-sidebar nav') as HTMLElement
       const sidebar = container.querySelector('aside.shell-sidebar') as HTMLElement
 
       const settingsLink = within(sidebar).getByRole('link', { name: '设置' })
@@ -126,14 +140,15 @@ describe('Four-item navigation manifest', () => {
       const expandBtn = screen.getByRole('button', { name: '展开侧栏' })
       expect(expandBtn).toHaveAttribute('aria-expanded', 'false')
 
-      const nav = screen.getByRole('navigation', { name: '主导航' })
+      // 主（桌面）导航：外壳侧栏里的那个 nav；按结构定位，不靠 aria-label 措辞。
+      const nav = document.querySelector('aside.shell-sidebar nav') as HTMLElement
       for (const item of PRIMARY_NAV) {
         expect(within(nav).getByRole('link', { name: item.label })).toHaveAttribute('title', item.label)
       }
 
       const sidebar = container.querySelector('aside.shell-sidebar') as HTMLElement
-      const settingsLink = within(sidebar).getByRole('link', { name: '设置' })
-      expect(settingsLink).toHaveAttribute('title', '设置')
+      const settingsLink = within(sidebar).getByRole('link', { name: IA_SETTINGS_LABEL })
+      expect(settingsLink).toHaveAttribute('title', IA_SETTINGS_LABEL)
       expect(nav.contains(settingsLink)).toBe(false)
 
       fireEvent.click(expandBtn)
@@ -168,11 +183,10 @@ describe('Four-item navigation manifest', () => {
       const sidebar = container.querySelector('aside.shell-sidebar') as HTMLElement
       expect(sidebar.querySelector('a[href^="/weakness"]')).toBeNull()
 
-      fireEvent.click(screen.getByRole('button', { name: '打开导航' }))
-      const mobileNav = screen.getByRole('navigation', { name: '窄屏主导航' })
+      fireEvent.click(document.querySelector('button[aria-controls="navigation-dialog"]') as HTMLElement)
+      const mobileNav = screen.getByRole('dialog').querySelector('nav') as HTMLElement
       expect(mobileNav.querySelector('a[href^="/weakness"]')).toBeNull()
-      // 旧复习队列仍然点亮“复习”分区。
-      expect(within(mobileNav).getByRole('link', { name: '复习' })).toHaveAttribute('aria-current', 'page')
+      expect(mobileNav.querySelector('a[href="/"]')).toHaveAttribute('aria-current', 'page')
     })
   })
 
@@ -190,7 +204,7 @@ describe('Four-item navigation manifest', () => {
       expect(closeBtn).toHaveFocus()
 
       const mobileNav = within(dialog).getByRole('navigation', { name: '窄屏主导航' })
-      expect(within(mobileNav).getAllByRole('link')).toHaveLength(4)
+      expect(within(mobileNav).getAllByRole('link')).toHaveLength(1)
 
       const settingsLink = within(dialog).getByRole('link', { name: '设置' })
       expect(settingsLink).toHaveAttribute('href', '/settings')
@@ -207,7 +221,7 @@ describe('Four-item navigation manifest', () => {
       expect(trigger).toHaveFocus()
 
       fireEvent.click(trigger)
-      fireEvent.click(within(dialog).getByRole('link', { name: '概览' }))
+      fireEvent.click(within(dialog).getByRole('link', { name: '开始新学习' }))
       expect(dialog).not.toHaveAttribute('open')
     })
   })

@@ -5,6 +5,9 @@
  * - `workspaceId` 由后端生成，客户端不猜：`workspaceId === null` 时**不发请求**，
  *   直接返回 `unavailable`，由上层显示“工作区尚未初始化”；
  * - GET 404 → `absent`（首次使用，不是错误）；
+ * - GET 200 但 `payload = null` **且没有** `resetRequired` → 也是 `absent`：这是后端
+ *   `_bootstrap` 的「库里还没有快照」响应（`revision = 0`）。它不是坏快照，不能当
+ *   `reset-required` 处理，否则每次新装的第一次启动都会把用户刚打开的布局清掉；
  * - GET 返回 `resetRequired` → `reset-required`（上层只重置布局）；
  * - PUT 409 `REVISION_CONFLICT` → `conflict` + 服务端当前 revision；
  * - `payload` 里不写 `workspaceId`（服务端从路径取），读取时再补回去供本地 codec 校验。
@@ -70,6 +73,10 @@ export function createServerSnapshotPort(options: ServerSnapshotPortOptions): Sn
         const snapshot = await client.getSnapshot(workspaceId)
         if (snapshot.resetRequired) {
           return { status: 'reset-required', reason: WORKSPACE_RESET_MESSAGE }
+        }
+        if (snapshot.payload === null || snapshot.payload === undefined) {
+          // 后端 bootstrap：工作区行还没建立。"没有快照"不是"坏快照"。
+          return { status: 'absent' }
         }
         return {
           status: 'loaded',

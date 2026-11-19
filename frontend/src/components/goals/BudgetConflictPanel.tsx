@@ -16,7 +16,17 @@ const STATUS_LABELS: Record<BudgetConflictResult['status'], string> = {
  */
 export function BudgetConflictPanel({ result }: { result: BudgetConflictResult }) {
   return (
-    <section aria-labelledby="budget-conflict-heading" className={`${SURFACE_SECTION} space-y-2 p-4`}>
+    <section
+      aria-labelledby="budget-conflict-heading"
+      className={`${SURFACE_SECTION} space-y-2 p-4`}
+      data-budget-status={result.status}
+      data-budget-committed={result.committedWeeklyMinutes}
+      data-budget-available={result.availableWeeklyMinutes ?? 'unknown'}
+      data-budget-headroom={result.headroomMinutes ?? 'unknown'}
+      data-budget-deadlines-unchanged={String(result.deadlinesUnchanged)}
+      data-budget-conflicts={result.conflicts.length}
+      data-budget-suggestions={result.suggestions.length}
+    >
       <div className="flex flex-wrap items-center gap-2">
         <h2 id="budget-conflict-heading" className="text-lg font-semibold">
           周预算与多目标冲突
@@ -37,7 +47,7 @@ export function BudgetConflictPanel({ result }: { result: BudgetConflictResult }
       </p>
 
       {result.conflicts.map((conflict) => (
-        <p key={conflict.code} role="status" className="text-sm">
+        <p key={conflict.code} role="status" aria-live="polite" className="text-sm" data-budget-conflict-code={conflict.code}>
           {conflict.detail}
         </p>
       ))}
@@ -47,7 +57,14 @@ export function BudgetConflictPanel({ result }: { result: BudgetConflictResult }
           <h3 className="font-medium">可调整建议（不会自动修改）</h3>
           <ul className="list-disc space-y-1 pl-5 text-sm">
             {result.suggestions.map((suggestion, index) => (
-              <li key={`${suggestion.code}-${suggestion.goalId ?? index}`}>{suggestion.message}</li>
+              <li
+                key={`${suggestion.code}-${suggestion.goalId ?? index}`}
+                data-budget-suggestion-code={suggestion.code}
+                data-budget-suggestion-from={suggestion.fromMinutes ?? 'unknown'}
+                data-budget-suggestion-to={suggestion.toMinutes ?? 'unknown'}
+              >
+                {suggestion.message}
+              </li>
             ))}
           </ul>
         </>

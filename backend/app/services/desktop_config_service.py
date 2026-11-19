@@ -52,8 +52,8 @@ PROVIDER_CATALOG: dict[ProviderId, ProviderInfo] = {
         id="deepseek",
         name="DeepSeek",
         default_base_url="https://api.deepseek.com/v1",
-        default_model="deepseek-chat",
-        models=["deepseek-chat", "deepseek-reasoner"],
+        default_model="deepseek-v4-flash",
+        models=["deepseek-v4-flash", "deepseek-v4-pro"],
     ),
     "mimo": ProviderInfo(
         id="mimo",
@@ -99,6 +99,8 @@ def _normalize_provider(provider: str) -> ProviderId:
 def _normalize_llm_config(config: LLMProviderConfig) -> LLMProviderConfig:
     provider = _normalize_provider(config.provider)
     defaults = PROVIDER_CATALOG[provider]
+    # Preserve explicitly saved model IDs, including legacy identifiers and
+    # custom endpoints. Changing an existing choice requires an explicit edit.
     return LLMProviderConfig(
         provider=provider,
         api_key=config.api_key.strip(),
@@ -488,6 +490,144 @@ def save_config(config: DesktopConfig | DesktopConfigRequest, *, preserve_test_s
             _delete_secret_if_readable(force=explicit_clear)
         logger.info("Desktop config saved to %s", CONFIG_FILE)
         return normalized
+
+
+class DesktopConfigUnreadable(RuntimeError):
+    """The configuration file exists but cannot be safely rewritten.
+
+    Raised instead of replacing it: the file may still hold the migration source
+    and the only configuration a rolled-back binary can read, so a broken parse
+    must never be "fixed" by writing a smaller document over it.
+    """
+
+
+def _top_level_member_span(text: str, key: str) -> tuple[int, int] | None:
+    """The ``(start, end)`` span of the value of top-level ``key`` in valid JSON.
+
+    Used to change exactly one value and leave every other byte alone (a
+    load/dump round trip would rewrite indentation, key order and unknown keys).
+    Raises ``ValueError`` when the text is not a well-formed object; the caller
+    refuses in that case.
+    """
+
+    decoder = json.JSONDecoder()
+    length = len(text)
+    index = 0
+    while index < length and text[index].isspace():
+        index += 1
+    if index >= length or text[index] != "{":
+        raise ValueError("the configuration root is not an object")
+    index += 1
+    while True:
+        while index < length and text[index].isspace():
+            index += 1
+        if index >= length:
+            raise ValueError("the configuration object is truncated")
+        if text[index] == "}":
+            return None
+        if text[index] != '"':
+            raise ValueError("a configuration member name is malformed")
+        name, index = json.decoder.scanstring(text, index + 1)
+        while index < length and text[index].isspace():
+            index += 1
+        if index >= length or text[index] != ":":
+            raise ValueError("a configuration member is malformed")
+        index += 1
+        while index < length and text[index].isspace():
+            index += 1
+        start = index
+        _value, index = decoder.raw_decode(text, index)
+        if name == key:
+            return start, index
+        while index < length and text[index].isspace():
+            index += 1
+        if index < length and text[index] == ",":
+            index += 1
+            continue
+        if index < length and text[index] == "}":
+            return None
+        raise ValueError("a configuration member separator is malformed")
+
+
+def _with_top_level_integer(text: str, key: str, value: int) -> str:
+    """Return ``text`` with top-level integer ``key`` set to ``value``.
+
+    Only that value changes: the ``llm`` section, unknown keys, indentation and
+    the file's own formatting survive byte for byte.
+    """
+
+    span = _top_level_member_span(text, key)
+    if span is not None:
+        start, end = span
+        return f"{text[:start]}{value}{text[end:]}"
+    closing = text.rstrip()
+    if not closing.endswith("}"):
+        raise ValueError("the configuration object is truncated")
+    offset = len(closing) - 1
+    head = text[:offset].rstrip()
+    separator = "" if head.endswith("{") else ","
+    trailing = text[offset:]
+    return f"{head}{separator}\n  {json.dumps(key)}: {value}\n{trailing}"
+
+
+def save_backend_port(backend_port: int) -> DesktopConfig:
+    """Write the non-``llm`` desktop setting without rewriting the ``llm`` section.
+
+    ``PUT /api/desktop/config`` still accepts a body that carries no ``llm`` field
+    (a port change); everything else is refused by the API because the ``llm``
+    section is a migration source now.
+
+    The file is treated as someone else's document: read it, change the one value,
+    write it back atomically. Everything else — the ``llm`` object, unknown keys,
+    formatting — keeps its exact bytes. A file that exists but cannot be parsed is
+    **refused** (``DesktopConfigUnreadable``) rather than replaced, because it may
+    be the only copy of the configuration a rolled-back binary can still read.
+    """
+
+    with _CONFIG_LOCK:
+        original: str | None = None
+        if CONFIG_FILE.exists():
+            try:
+                original = CONFIG_FILE.read_text(encoding="utf-8")
+            except (OSError, UnicodeDecodeError) as exc:
+                raise DesktopConfigUnreadable(
+                    "the desktop configuration file cannot be read"
+                ) from exc
+            try:
+                parsed = json.loads(original)
+            except ValueError as exc:
+                raise DesktopConfigUnreadable(
+                    "the desktop configuration file is not valid JSON"
+                ) from exc
+            if not isinstance(parsed, dict):
+                raise DesktopConfigUnreadable(
+                    "the desktop configuration file is not a JSON object"
+                )
+            try:
+                updated = _with_top_level_integer(original, "backend_port", backend_port)
+            except ValueError as exc:
+                raise DesktopConfigUnreadable(
+                    "the desktop configuration file cannot be updated in place"
+                ) from exc
+            # Verification guard: whatever the surgical edit produced must parse to
+            # exactly the old document plus the new value. A scanner mistake then
+            # refuses instead of corrupting the file.
+            try:
+                verified = json.loads(updated) == {**parsed, "backend_port": backend_port}
+            except ValueError:
+                verified = False
+            if not verified:
+                raise DesktopConfigUnreadable(
+                    "the desktop configuration file cannot be updated in place"
+                )
+        else:
+            updated = json.dumps({"backend_port": backend_port}, indent=2) + "\n"
+
+        if original != updated:
+            _ensure_config_dir()
+            write_private_text(CONFIG_FILE, updated)
+            logger.info("Desktop backend port saved to %s", CONFIG_FILE)
+        return load_config()
 
 
 def update_llm_config(
