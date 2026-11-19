@@ -47,6 +47,10 @@ VIEW_FIELDS = {
     "ephemeral",
     "revision",
     "runId",
+    # 0018: the optional practice binding is part of the stored envelope now.
+    "practiceQuestionId",
+    # 0019: the verified option binding of a practice card (never the answer).
+    "practiceChoice",
     "createdAt",
     "updatedAt",
 }

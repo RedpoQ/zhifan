@@ -80,7 +80,7 @@ export class ReviewSessionAdapter implements ViewAdapter {
   private snapshot: ReviewViewSnapshot = IDLE
   private state: ReviewViewState = initialState()
   private ref: ContentRef | null = null
-  private released = false
+  private requestId = 0
 
   constructor(init: ViewAdapterInit) {
     this.init = init
@@ -99,18 +99,16 @@ export class ReviewSessionAdapter implements ViewAdapter {
 
   private setSnapshot(next: ReviewViewSnapshot): void {
     this.snapshot = next
-    if (this.released) return
     for (const listener of this.listeners) listener()
   }
 
   private setState(next: Partial<ReviewViewState>): void {
     this.state = { ...this.state, ...next }
-    if (this.released) return
     for (const listener of this.listeners) listener()
   }
 
   async load(ref: ContentRef): Promise<void> {
-    if (this.released) return
+    const token = ++this.requestId
     if (ref.kind !== 'review') {
       this.setSnapshot({
         status: 'error',
@@ -129,9 +127,9 @@ export class ReviewSessionAdapter implements ViewAdapter {
       getReviewSession(ref.id),
       getReviewNextSuggestion(ref.id),
     ])
-    // The tab may have closed while the requests were in flight: never write a
-    // late response into a released adapter.
-    if (this.released) return
+    // The tab may have closed or switched while the requests were in flight:
+    // never write a stale response into the adapter.
+    if (token !== this.requestId) return
     if (sessionResult.status === 'rejected') {
       this.setSnapshot({
         status: 'error',
@@ -194,8 +192,9 @@ export class ReviewSessionAdapter implements ViewAdapter {
   }
 
   release(): void {
-    this.released = true
-    this.listeners.clear()
+    // Invalidate in-flight loads instead of permanently poisoning the adapter,
+    // so React StrictMode's simulated unmount/remount can still load.
+    this.requestId += 1
   }
 }
 

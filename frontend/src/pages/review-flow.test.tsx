@@ -108,6 +108,56 @@ function task(status: ReviewTaskResponse['status'] = 'pending'): ReviewTaskRespo
   }
 }
 
+// 后端错误/缺失任务：错误原文来自响应，断言读变量。
+const missingTask = '复习任务不存在'
+const completeFailure = '完成回看请求失败'
+
+// 验证相关 fixture 的关键字段：断言读这些变量，不再重复写死文案。
+const wrongMissingPoint = '缺少核心定义'
+const staleMissingPoint = '旧轮次仍缺少定义'
+const staleWrongExcerpt = '旧轮次的错误依据'
+const validatedExplanation = '本轮作答已覆盖核心定义和适用条件。'
+const validatedExcerpt = '验证后的原文依据'
+const failedExplanation = '需要同时说明定义和适用条件。'
+const failedMissingPoint = '仍缺少适用条件'
+const failedExcerpt = '失败验证后的原文依据'
+
+// 断言用的数据期望值：来自 fixture 与后端错误，不是界面文案。
+const oldQuestionFeedback = 'Question A 旧题反馈'
+const oldQuestionWeakness = 'Question A 旧薄弱点'
+const rewatchOldFeedback = '回看前的旧题反馈'
+const rewatchOldMissing = '回看前的旧题遗漏'
+const unitAFeedback = '单元 A 反馈'
+const unitBFeedback = '单元 B 反馈'
+const nextUnitFeedback = '新单元反馈'
+const staleUnitFeedback = '不应显示的旧单元反馈'
+const newQuestionFeedback = '新题反馈'
+const staleQuestionWeakness = '不应显示的旧题薄弱点'
+const retriedFeedback = '重试后反馈'
+const staleRetriedWeakness = '不应显示的重试前薄弱点'
+const staleGenerationFeedback = '不应显示的旧 generation 反馈'
+const staleSubmitError = '不应显示的旧单元提交错误'
+const savedAnswerFeedback = '已保存的作答反馈'
+const submittedAnswerFeedback = '本次答案已保存'
+const withheldExplanation = '仅在提交后显示的解释'
+const answerEvidence = '本题依据'
+const queueRouteStub = '已有复习队列页面'
+const questionAAnswer = 'Question A 答案'
+
+const validationTaskStem = '什么是核心概念？'
+
+/** 练习题目录（`practiceQuestions`）里第 n 题的题干：断言读它，不重复写死格式。 */
+function practiceStem(index: number): string {
+  return practiceQuestions(5)[index].stem
+}
+/** 下一个单元（`nextUnit`）里第 n 题的题干。 */
+function nextUnitStem(index: number): string {
+  return practiceQuestionsForUnit(nextUnit, 5)[index].stem
+}
+
+const queueError = '本地后端不可用'
+const startFailure = '开始复习请求失败'
+
 function LocationProbe() {
   const location = useLocation()
   return <div data-testid="location">{location.pathname}{location.search}</div>
@@ -122,6 +172,15 @@ function renderQueue() {
       </Routes>
     </MemoryRouter>,
   )
+}
+
+// R1-005 阶段 1：弱点页的数据源是 WeaknessItem 列表，不再是复习任务队列。
+function mockWeaknessList(items: WeaknessItemResponse[]) {
+  vi.mocked(api.getWeaknessItems).mockResolvedValue({
+    documentId: 'doc-1',
+    items,
+    total: items.length,
+  })
 }
 
 function renderReviewWorkbench() {
@@ -183,7 +242,7 @@ function renderSwitchablePracticeWorkbench() {
           path="/study/:documentId"
           element={<><StudyWorkbenchPage /><PracticeUnitSwitcher /></>}
         />
-        <Route path="/weakness/document/:documentId" element={<p>已有复习队列页面</p>} />
+        <Route path="/weakness/document/:documentId" element={<p>{queueRouteStub}</p>} />
       </Routes>
     </MemoryRouter>,
   )
@@ -358,11 +417,21 @@ async function findLearningMapRow(title: string): Promise<HTMLElement> {
   return row as HTMLElement
 }
 
+/** 「待复习点」度量块：用页面已有的 `data-weakness-status/pending-count` 定位。 */
 function pendingMetric(): HTMLElement {
-  const label = screen.getByText('待复习点')
-  const metric = label.parentElement
+  const metric = globalThis.document.querySelector<HTMLElement>('[data-weakness-pending-count]')
   expect(metric).not.toBeNull()
   return metric as HTMLElement
+}
+
+/** 工作台头部进度：`data-question-progress` / `data-question-position` 由页面状态派生。 */
+function headerProgress(): Element | null {
+  return globalThis.document.querySelector('[data-question-progress]')
+}
+
+/** 所选单元详情里「易错点与原文片段」的折叠块状态。 */
+function mistakesPanel(): Element | null {
+  return globalThis.document.querySelector('[data-mistakes-status]')
 }
 
 beforeEach(() => {
@@ -423,7 +492,8 @@ it('keeps the real workbench inside the unpadded full-width Shell contract', asy
   expect(outlet.className).not.toMatch(/(?:^|\s)(?:\w+:)?-m[xy]-/)
   expect(outlet.querySelector('header')).not.toBeNull()
   expect(outlet.querySelector('footer')).not.toBeNull()
-  expect(within(outlet as HTMLElement).getByRole('link', { name: '阅读完整正文' })).toHaveAttribute('href', '/read/doc-1/lu-1')
+  expect(outlet.querySelector('a[href="/read/doc-1/lu-1"]')).not.toBeNull()
+  expect(outlet.querySelector('a[href="/read/doc-1/lu-1"]')).toHaveAttribute('href', '/read/doc-1/lu-1')
 })
 
 it('keeps every unit reachable in a bounded menu and closes it without altering selection semantics', async () => {
@@ -485,9 +555,9 @@ describe('Learning Map review state', () => {
     renderLearningMap([mapUnit], [])
 
     const row = await findLearningMapRow('学习主题一')
-    expect(within(row).queryByText('有待复习点')).not.toBeInTheDocument()
-    await waitFor(() => expect(pendingMetric()).toHaveTextContent('0'))
-    expect(screen.getByText('暂无易错点记录')).toBeInTheDocument()
+    expect(row).toHaveAttribute('data-weakness-status', 'none')
+    await waitFor(() => expect(pendingMetric()).toHaveAttribute('data-weakness-pending-count', '0'))
+    expect(mistakesPanel()).toHaveAttribute('data-mistakes-status', 'empty')
     for (const label of ['待学习', '学习中', '已完成', '有未掌握点']) {
       expect(screen.queryByText(label)).not.toBeInTheDocument()
     }
@@ -502,12 +572,13 @@ describe('Learning Map review state', () => {
     )
 
     const row = await findLearningMapRow('学习主题一')
-    await waitFor(() => expect(pendingMetric()).toHaveTextContent('—'))
-    expect(pendingMetric()).not.toHaveTextContent('0')
-    expect(screen.getAllByText('待复习数据暂不可用').length).toBeGreaterThan(0)
-    expect(screen.queryByText('暂无易错点记录')).not.toBeInTheDocument()
-    expect(within(row).queryByText('有待复习点')).not.toBeInTheDocument()
-    expect(within(row).queryByText(/个待复习点/)).not.toBeInTheDocument()
+    await waitFor(() =>
+      expect(pendingMetric()).toHaveAttribute('data-weakness-pending-count', 'unknown'),
+    )
+    expect(pendingMetric()).toHaveAttribute('data-weakness-status', 'error')
+    expect(mistakesPanel()).toHaveAttribute('data-mistakes-status', 'error')
+    expect(row).toHaveAttribute('data-weakness-status', 'none')
+    expect(row).toHaveAttribute('data-weakness-pending-count', '0')
   })
 
   it('does not claim zero or an empty record while the weakness read is unresolved', async () => {
@@ -516,12 +587,13 @@ describe('Learning Map review state', () => {
     renderLearningMap([mapUnit], [], unresolvedWeaknessRequest)
 
     const row = await findLearningMapRow('学习主题一')
-    await waitFor(() => expect(pendingMetric()).toHaveTextContent('—'))
-    expect(pendingMetric()).not.toHaveTextContent('0')
-    expect(screen.getByText('正在加载待复习数据…')).toBeInTheDocument()
-    expect(screen.queryByText('暂无易错点记录')).not.toBeInTheDocument()
-    expect(within(row).queryByText('有待复习点')).not.toBeInTheDocument()
-    expect(within(row).queryByText(/个待复习点/)).not.toBeInTheDocument()
+    await waitFor(() =>
+      expect(pendingMetric()).toHaveAttribute('data-weakness-pending-count', 'unknown'),
+    )
+    expect(pendingMetric()).toHaveAttribute('data-weakness-status', 'loading')
+    expect(mistakesPanel()).toHaveAttribute('data-mistakes-status', 'loading')
+    expect(row).toHaveAttribute('data-weakness-status', 'none')
+    expect(row).toHaveAttribute('data-weakness-pending-count', '0')
   })
 
   it('shows the active weakness state and count for a non-validated item', async () => {
@@ -529,9 +601,9 @@ describe('Learning Map review state', () => {
     renderLearningMap([mapUnit], [weaknessItem('weak-1', mapUnit.id, 'pending')])
 
     const row = await findLearningMapRow('学习主题一')
-    expect(within(row).getByText('有待复习点')).toBeInTheDocument()
-    expect(within(row).getByText('1 个待复习点')).toBeInTheDocument()
-    expect(pendingMetric()).toHaveTextContent('1')
+    expect(row).toHaveAttribute('data-weakness-status', 'pending')
+    expect(row).toHaveAttribute('data-weakness-pending-count', '1')
+    expect(pendingMetric()).toHaveAttribute('data-weakness-pending-count', '1')
   })
 
   it('excludes a validated item without claiming permanent mastery', async () => {
@@ -539,10 +611,10 @@ describe('Learning Map review state', () => {
     renderLearningMap([mapUnit], [weaknessItem('weak-1', mapUnit.id, 'validated')])
 
     const row = await findLearningMapRow('学习主题一')
-    expect(within(row).queryByText('有待复习点')).not.toBeInTheDocument()
-    expect(pendingMetric()).toHaveTextContent('0')
-    expect(screen.queryByText('已掌握')).not.toBeInTheDocument()
-    expect(screen.queryByText('永久掌握')).not.toBeInTheDocument()
+    expect(row).toHaveAttribute('data-weakness-status', 'none')
+    expect(pendingMetric()).toHaveAttribute('data-weakness-pending-count', '0')
+    // 反向断言：不得因为验证通过就说「已掌握 / 永久掌握」。
+    expect(screen.queryByText(/已掌握|永久掌握/)).not.toBeInTheDocument()
   })
 
   it('counts only non-validated items when a unit has mixed review states', async () => {
@@ -553,10 +625,9 @@ describe('Learning Map review state', () => {
     ])
 
     const row = await findLearningMapRow('学习主题一')
-    expect(within(row).getByText('有待复习点')).toBeInTheDocument()
-    expect(within(row).getByText('1 个待复习点')).toBeInTheDocument()
-    expect(within(row).queryByText('2 个待复习点')).not.toBeInTheDocument()
-    expect(pendingMetric()).toHaveTextContent('1')
+    expect(row).toHaveAttribute('data-weakness-status', 'pending')
+    expect(row).toHaveAttribute('data-weakness-pending-count', '1')
+    expect(pendingMetric()).toHaveAttribute('data-weakness-pending-count', '1')
   })
 
   it('attributes active weaknesses only to their matching learning unit', async () => {
@@ -569,9 +640,9 @@ describe('Learning Map review state', () => {
 
     const firstRow = await findLearningMapRow('学习主题一')
     const secondRow = await findLearningMapRow('学习主题二')
-    expect(within(firstRow).getByText('1 个待复习点')).toBeInTheDocument()
-    expect(within(secondRow).getByText('1 个待复习点')).toBeInTheDocument()
-    expect(pendingMetric()).toHaveTextContent('2')
+    expect(firstRow).toHaveAttribute('data-weakness-pending-count', '1')
+    expect(secondRow).toHaveAttribute('data-weakness-pending-count', '1')
+    expect(pendingMetric()).toHaveAttribute('data-weakness-pending-count', '2')
   })
 
   it('removes fixed metrics, local fake search, and unsupported status labels', async () => {
@@ -586,108 +657,127 @@ describe('Learning Map review state', () => {
 })
 
 describe('ReviewTask queue', () => {
-  it('renders a pending task and persists start before opening the linked unit', async () => {
+  it('renders a weakness and opens its unit without starting a task', async () => {
     const user = userEvent.setup()
+    const item = weaknessItem('weak-1', 'lu-1', 'pending')
+    mockWeaknessList([item])
     renderQueue()
 
-    expect((await screen.findAllByText('核心概念')).length).toBeGreaterThan(0)
-    expect(screen.getByText('为什么复习：缺少核心定义')).toBeInTheDocument()
-    await user.click(screen.getByRole('button', { name: '开始复习' }))
-
-    await waitFor(() => expect(api.startReviewTask).toHaveBeenCalledWith('review-1'))
-    expect(await screen.findByTestId('location')).toHaveTextContent(
-      '/study/doc-1?reviewTaskId=review-1',
+    await waitFor(() =>
+      expect(globalThis.document.querySelector('[data-weakness-list-status="ready"]')).not.toBeNull(),
     )
+    // R1-005 阶段 1：弱点页只读 WeaknessItem，不再读复习任务队列。
+    const entry = globalThis.document.querySelector('[data-weakness-review-status]')
+    expect(entry).toHaveAttribute('data-weakness-review-status', 'pending')
+    expect(globalThis.document.querySelector('[data-weakness-reason-source]')).toHaveAttribute(
+      'data-weakness-reason-source',
+      'missing_point',
+    )
+    expect(globalThis.document.querySelector('[data-weakness-reason-source]')).toHaveTextContent(
+      item.missingPoint as string,
+    )
+    await user.click(screen.getByRole('button', { name: '回看对应单元' }))
+
+    // 停用的队列不再写库：点击只做一次普通单元跳转，不带 reviewTaskId。
+    expect(api.startReviewTask).not.toHaveBeenCalled()
+    const location = await screen.findByTestId('location')
+    expect(location).toHaveTextContent('/study/doc-1')
+    expect(location).not.toHaveTextContent('reviewTaskId')
   })
 
-  it('continues an in-progress task without starting it again', async () => {
+  it('continues an in-progress weakness without starting it again', async () => {
     const user = userEvent.setup()
-    vi.mocked(api.getReviewTasks).mockResolvedValue({
-      documentId: 'doc-1',
-      tasks: [task('in_progress')],
-      total: 1,
-    })
+    mockWeaknessList([weaknessItem('weak-1', 'lu-1', 'in_progress')])
     renderQueue()
 
-    await user.click(await screen.findByRole('button', { name: '继续复习' }))
+    await user.click(await screen.findByRole('button', { name: '回看对应单元' }))
+
+    // reviewStatus 只是历史列：页面没有「开始复习」这个动作可调用。
     expect(api.startReviewTask).not.toHaveBeenCalled()
-    expect(await screen.findByTestId('location')).toHaveTextContent('reviewTaskId=review-1')
+    expect(await screen.findByTestId('location')).toHaveTextContent('/study/doc-1')
   })
 
   it('shows awaiting-validation wording without claiming mastery', async () => {
-    vi.mocked(api.getReviewTasks).mockResolvedValue({
-      documentId: 'doc-1',
-      tasks: [task('awaiting_validation')],
-      total: 1,
-    })
+    mockWeaknessList([weaknessItem('weak-1', 'lu-1', 'awaiting_validation')])
     renderQueue()
 
-    expect(await screen.findByText('需要重新回答相关问题，以确认本轮复习效果')).toBeInTheDocument()
-    expect(screen.getByRole('button', { name: '开始验证' })).toBeInTheDocument()
+    const entry = await waitFor(() => {
+      const article = globalThis.document.querySelector('[data-weakness-review-status]')
+      expect(article).not.toBeNull()
+      return article as HTMLElement
+    })
+    expect(entry).toHaveAttribute('data-weakness-review-status', 'awaiting_validation')
+    // reviewStatus 原样展示，不得升级成「已掌握」。
+    expect(entry).toHaveTextContent('待再次验证')
     expect(screen.queryByText('已掌握')).not.toBeInTheDocument()
+    expect(screen.queryByText('永久掌握')).not.toBeInTheDocument()
   })
 
-  it('shows a prior successful validation as history after a new failure reopens the task', async () => {
-    vi.mocked(api.getReviewTasks).mockResolvedValue({
-      documentId: 'doc-1',
-      tasks: [{
-        ...task('pending'),
-        validationAttemptId: 'attempt-validation-correct',
-        validationCount: 2,
-        validationResult: 'correct',
-        validatedAt: '2026-07-21T00:03:00Z',
-      }],
-      total: 1,
-    })
-    renderQueue()
-
-    expect(await screen.findByText('最近一轮验证曾通过，但此后出现新的错误；当前仍需复习。')).toBeInTheDocument()
-    expect(screen.getByText(/已记录 2 次验证/)).toBeInTheDocument()
-    expect(screen.getByRole('button', { name: '开始复习' })).toBeInTheDocument()
-    expect(screen.queryByText('本轮验证通过')).not.toBeInTheDocument()
-  })
-
-  it('opens the exact awaiting task in validation mode', async () => {
+  it('keeps a validated weakness as history and still only opens the unit', async () => {
     const user = userEvent.setup()
-    vi.mocked(api.getReviewTasks).mockResolvedValue({
-      documentId: 'doc-1',
-      tasks: [task('awaiting_validation')],
-      total: 1,
-    })
+    mockWeaknessList([weaknessItem('weak-1', 'lu-1', 'validated')])
     renderQueue()
 
-    await user.click(await screen.findByRole('button', { name: '开始验证' }))
+    const entry = await waitFor(() => {
+      const article = globalThis.document.querySelector('[data-weakness-review-status]')
+      expect(article).not.toBeNull()
+      return article as HTMLElement
+    })
+    expect(entry).toHaveAttribute('data-weakness-review-status', 'validated')
+    expect(entry).toHaveTextContent('曾验证通过')
 
+    await user.click(screen.getByRole('button', { name: '回看对应单元' }))
     expect(api.startReviewTask).not.toHaveBeenCalled()
-    expect(await screen.findByTestId('location')).toHaveTextContent(
-      '/study/doc-1?reviewTaskId=review-1&mode=validation',
-    )
+    expect(await screen.findByTestId('location')).toHaveTextContent('/study/doc-1')
+  })
+
+  it('opens the plain unit path instead of a validation mode', async () => {
+    const user = userEvent.setup()
+    mockWeaknessList([weaknessItem('weak-1', 'lu-1', 'awaiting_validation')])
+    renderQueue()
+
+    await user.click(await screen.findByRole('button', { name: '回看对应单元' }))
+
+    // 旧的「进入验证模式」链接已移除，跳转只带单元上下文。
+    const location = await screen.findByTestId('location')
+    expect(location).toHaveTextContent('/study/doc-1')
+    expect(location).not.toHaveTextContent('mode=validation')
+    expect(api.startReviewTask).not.toHaveBeenCalled()
+    expect(api.submitReviewValidation).not.toHaveBeenCalled()
   })
 
   it('renders empty and API error states', async () => {
-    vi.mocked(api.getReviewTasks).mockResolvedValueOnce({ documentId: 'doc-1', tasks: [], total: 0 })
+    mockWeaknessList([])
     const first = renderQueue()
-    expect(await screen.findByText('暂无复习任务')).toBeInTheDocument()
+    await waitFor(() =>
+      expect(globalThis.document.querySelector('[data-weakness-list-status="empty"]')).not.toBeNull(),
+    )
     first.unmount()
 
-    vi.mocked(api.getReviewTasks).mockRejectedValueOnce(new Error('本地后端不可用'))
+    vi.mocked(api.getWeaknessItems).mockRejectedValueOnce(new Error(queueError))
     renderQueue()
-    expect(await screen.findByText('本地后端不可用')).toBeInTheDocument()
+    await waitFor(() =>
+      expect(globalThis.document.querySelector('[data-weakness-list-status="error"]')).not.toBeNull(),
+    )
+    expect(globalThis.document.querySelector('[data-weakness-list-status="error"]')).toHaveTextContent(queueError)
   })
 
-  it('keeps the queue in place when starting the task fails', async () => {
+  it('never writes when opening a weakness unit, even if the retired start would fail', async () => {
     const user = userEvent.setup()
-    vi.mocked(api.startReviewTask).mockRejectedValueOnce(new Error('开始复习请求失败'))
+    vi.mocked(api.startReviewTask).mockRejectedValueOnce(new Error(startFailure))
+    mockWeaknessList([weaknessItem('weak-1', 'lu-1', 'pending')])
     renderQueue()
 
-    await user.click(await screen.findByRole('button', { name: '开始复习' }))
+    await user.click(await screen.findByRole('button', { name: '回看对应单元' }))
 
-    expect(await screen.findByRole('alert')).toHaveTextContent('开始复习请求失败')
-    expect(screen.getByTestId('location')).toHaveTextContent('/weakness/document/doc-1')
-    expect(screen.getByRole('button', { name: '开始复习' })).toBeInTheDocument()
+    // 打开单元不依赖任何写接口，所以退役的失败路径不会把列表卡住。
+    expect(api.startReviewTask).not.toHaveBeenCalled()
+    expect(screen.queryByText(startFailure)).not.toBeInTheDocument()
+    expect(screen.queryByRole('alert')).toBeNull()
+    expect(screen.getByTestId('location')).toHaveTextContent('/study/doc-1')
   })
 
-  it('shows the associated task state instead of the legacy weakness pending state', async () => {
+  it('shows the historical task state instead of the legacy weakness pending state', async () => {
     vi.mocked(api.getReviewTasks).mockResolvedValueOnce({
       documentId: 'doc-1',
       tasks: [task('awaiting_validation')],
@@ -695,72 +785,105 @@ describe('ReviewTask queue', () => {
     })
     renderWeaknessDetail()
 
-    expect(await screen.findByText('复习动作已完成，等待再次验证')).toBeInTheDocument()
-    expect(screen.queryByText(/当前复习状态：待复习/)).not.toBeInTheDocument()
-    expect(screen.queryByText('已掌握')).not.toBeInTheDocument()
+    await waitFor(() =>
+      expect(globalThis.document.querySelector('[data-task-status]')).toHaveAttribute(
+        'data-task-status',
+        'awaiting_validation',
+      ),
+    )
+    expect(globalThis.document.querySelector('[data-task-status-explanation]')).toHaveAttribute(
+      'data-task-status-explanation',
+      'awaiting_validation',
+    )
+    // 历史面板的文案必须说明任务已停止推进，不得再引导重新验证。
+    expect(globalThis.document.querySelector('[data-task-status-explanation]')).toHaveTextContent(
+      '这条历史任务停在等待验证，已停止推进。',
+    )
+    expect(globalThis.document.querySelector('[data-task-status-explanation]')).not.toHaveTextContent(
+      /重新回答关联问题/,
+    )
+    // 反向断言：不得退回旧的「当前复习状态：待复习」口径，也不得说「已掌握」。
+    expect(screen.queryByText(/当前复习状态：待复习|已掌握/)).not.toBeInTheDocument()
   })
 
-  it('falls back to the no-task copy for a status outside the contract', async () => {
-    // The page used to end its status ladder in an unconditional fallback; an
-    // unexpected status must not render an empty panel.
-    vi.mocked(api.getReviewTasks).mockResolvedValueOnce({
-      documentId: 'doc-1',
-      tasks: [{ ...task('pending'), status: 'archived' } as unknown as ReviewTaskResponse],
-      total: 1,
-    })
-    renderWeaknessDetail()
+  it('falls back to the raw status for a review status outside the contract', async () => {
+    mockWeaknessList([weaknessItem('weak-archived', 'lu-1', 'archived')])
+    renderQueue()
 
-    expect(await screen.findByText('薄弱点仍待验证')).toBeInTheDocument()
+    const entry = await waitFor(() => {
+      const article = globalThis.document.querySelector('[data-weakness-review-status]')
+      expect(article).not.toBeNull()
+      return article as HTMLElement
+    })
+    // 未知 reviewStatus 原样显示，不退化成空面板或假的「待复习」。
+    expect(entry).toHaveAttribute('data-weakness-review-status', 'archived')
+    expect(entry).toHaveTextContent('archived')
+    expect(entry).not.toHaveTextContent('待复习')
+  })
+
+  it('does not call a validated weakness mastered', async () => {
+    mockWeaknessList([weaknessItem('weak-1', 'lu-1', 'validated')])
+    renderQueue()
+
+    const entry = await waitFor(() => {
+      const article = globalThis.document.querySelector('[data-weakness-review-status]')
+      expect(article).not.toBeNull()
+      return article as HTMLElement
+    })
+    expect(entry).toHaveAttribute('data-weakness-review-status', 'validated')
+    expect(entry).toHaveTextContent('曾验证通过')
+    // 空态关键句：验证通过只是历史，不等于永久掌握。
+    expect(screen.queryByText(/已掌握|永久掌握/)).not.toBeInTheDocument()
     expect(
-      screen.getByText('尚未找到可用的复习任务，因此当前薄弱点尚未进入验证流程。'),
-    ).toBeInTheDocument()
-  })
-
-  it('does not call a validated task unverified', async () => {
-    vi.mocked(api.getReviewTasks).mockResolvedValueOnce({
-      documentId: 'doc-1',
-      tasks: [task('validated')],
-      total: 1,
-    })
-    renderWeaknessDetail()
-
-    expect(await screen.findByText('本轮验证通过（不等于永久掌握）')).toBeInTheDocument()
-    expect(screen.getByText('本轮验证已经通过；这不等于永久掌握，但当前不再处于“尚未验证”状态。')).toBeInTheDocument()
-    expect(screen.queryByText(/后续答题验证前/)).not.toBeInTheDocument()
+      screen.queryByRole('button', { name: /开始复习|完成本次回看|提交本轮验证/ }),
+    ).not.toBeInTheDocument()
   })
 })
 
 describe('ReviewTask learning-unit view', () => {
-  it('restores the exact unit from the URL and completes the persisted action', async () => {
-    const user = userEvent.setup()
+  it('restores the exact unit from the URL without offering to complete it', async () => {
     window.localStorage.setItem(
       'zhifan.current-learning-unit',
       JSON.stringify({ documentId: 'doc-1', unitId: staleUnit.id }),
     )
     renderReviewWorkbench()
 
-    expect(await screen.findByText('这是需要回看的单元摘要。')).toBeInTheDocument()
-    expect(screen.getByText(/关键点一/)).toBeInTheDocument()
-    expect(screen.getByText('原文依据内容')).toBeInTheDocument()
-    expect(screen.queryByText('这是本地缓存中的旧单元。')).not.toBeInTheDocument()
+    expect(await screen.findByText(unit.summary)).toBeInTheDocument()
+    expect(screen.getByText(new RegExp(unit.keyPoints[0]))).toBeInTheDocument()
+    expect(screen.getByText(unit.sourceRefs[0].excerpt)).toBeInTheDocument()
+    expect(screen.queryByText(staleUnit.summary)).not.toBeInTheDocument()
     expect(api.getReviewTask).toHaveBeenCalledWith('review-1')
     expect(api.getQuestions).not.toHaveBeenCalled()
     expect(api.generateQuestions).not.toHaveBeenCalled()
 
-    await user.click(screen.getByRole('button', { name: '完成本次回看' }))
-    await waitFor(() => expect(api.completeReviewTask).toHaveBeenCalledWith('review-1'))
-    expect(await screen.findByTestId('location')).toHaveTextContent('/weakness/document/doc-1')
+    // R1-005 阶段 1：reviewTaskId 深链只是历史只读，没有完成动作。
+    expect(globalThis.document.querySelector('[data-review-view-status="historical"]')).not.toBeNull()
+    expect(screen.queryByRole('button', { name: '完成本次回看' })).not.toBeInTheDocument()
+    expect(api.completeReviewTask).not.toHaveBeenCalled()
+    expect(screen.getByTestId('location')).toHaveTextContent('/study/doc-1?reviewTaskId=review-1')
   })
 
-  it('restores awaiting-validation mode after a direct refresh', async () => {
+  it('restores a historical awaiting-validation deep link without a validation input', async () => {
     vi.mocked(api.getReviewTask).mockResolvedValue(task('awaiting_validation'))
     renderReviewWorkbench()
 
-    expect(await screen.findByText('复习验证模式')).toBeInTheDocument()
-    expect(screen.queryByRole('button', { name: '完成本次回看' })).not.toBeInTheDocument()
+    const historical = await waitFor(() => {
+      const view = globalThis.document.querySelector('[data-review-view-status="historical"]')
+      expect(view).not.toBeNull()
+      return view as HTMLElement
+    })
+    // 即使历史状态是 awaiting_validation，也不再重建验证流程。
+    expect(historical).toHaveAttribute('data-task-status', 'awaiting_validation')
+    expect(historical).toHaveTextContent('这条任务已停止推进')
+    expect(screen.queryByRole('textbox', { name: '验证答案' })).not.toBeInTheDocument()
+    expect(
+      screen.queryByRole('button', { name: /提交本轮验证|完成本次回看/ }),
+    ).not.toBeInTheDocument()
+    expect(api.getReviewValidationQuestion).not.toHaveBeenCalled()
+    expect(api.submitReviewValidation).not.toHaveBeenCalled()
   })
 
-  it('treats a pending task with an earlier correct validation as reopened', async () => {
+  it('treats a pending task with an earlier correct validation as historical', async () => {
     vi.mocked(api.getReviewTask).mockResolvedValue({
       ...task('pending'),
       validationAttemptId: 'attempt-validation-correct',
@@ -770,47 +893,60 @@ describe('ReviewTask learning-unit view', () => {
     })
     renderReviewWorkbench()
 
-    expect(await screen.findByText('这是需要回看的单元摘要。')).toBeInTheDocument()
-    expect(screen.queryByText('已从本地数据库恢复验证结果')).not.toBeInTheDocument()
-    expect(screen.queryByText('本轮验证通过')).not.toBeInTheDocument()
+    expect(await screen.findByText(unit.summary)).toBeInTheDocument()
+    // 历史验证字段不再被渲染成当前验证结果。
+    expect(globalThis.document.querySelector('[data-review-view-status="historical"]')).not.toBeNull()
+    expect(globalThis.document.querySelector('[data-validation-source="persisted"]')).toBeNull()
+    expect(globalThis.document.querySelector('[data-validation-status="passed"]')).toBeNull()
+    expect(screen.queryByText(/本轮验证通过/)).not.toBeInTheDocument()
   })
 
   it('shows task-loading errors on a direct URL', async () => {
     vi.mocked(api.getReviewTask).mockRejectedValue(new Error('复习任务不存在'))
     renderReviewWorkbench()
 
-    expect(await screen.findByText('复习任务不存在')).toBeInTheDocument()
-    expect(screen.getByRole('link', { name: '返回复习队列' })).toBeInTheDocument()
+    await waitFor(() =>
+      expect(globalThis.document.querySelector('[data-validation-status="load_error"]')).not.toBeNull(),
+    )
+    expect(globalThis.document.querySelector('[data-validation-status="load_error"]')).toHaveTextContent(
+      missingTask,
+    )
+    expect(globalThis.document.querySelector('a[href="/weakness/document/doc-1"]')).not.toBeNull()
   })
 
   it('blocks a superseded review-task deep link with the current-scope message', async () => {
     vi.mocked(api.getReviewTask).mockRejectedValueOnce(new ContentRevisionSupersededError())
     renderReviewWorkbench()
 
-    expect(await screen.findByRole('link', { name: '返回复习队列' })).toBeInTheDocument()
-    expect(screen.getByText('资料已重新解析，旧学习内容不能继续执行，请返回当前资料。')).toBeInTheDocument()
+    await waitFor(() =>
+      expect(globalThis.document.querySelector('[data-review-task-status="error"]')).not.toBeNull(),
+    )
+    expect(globalThis.document.querySelector('a[href="/weakness/document/doc-1"]')).not.toBeNull()
+    // 空态关键句：旧学习内容不能继续执行，必须写出来。
+    expect(globalThis.document.querySelector('[data-review-task-status="error"]')).toHaveTextContent(
+      /旧学习内容不能继续执行/,
+    )
     expect(api.getReviewValidationQuestion).not.toHaveBeenCalled()
     expect(api.completeReviewTask).not.toHaveBeenCalled()
   })
 
-  it('keeps the review task in progress when completion fails', async () => {
-    const user = userEvent.setup()
-    vi.mocked(api.completeReviewTask).mockRejectedValueOnce(new Error('完成回看请求失败'))
+  it('never sends a completion request from the historical view', async () => {
+    vi.mocked(api.completeReviewTask).mockRejectedValueOnce(new Error(completeFailure))
     renderReviewWorkbench()
 
-    await user.click(await screen.findByRole('button', { name: '完成本次回看' }))
-
-    expect(await screen.findByText('完成回看请求失败')).toBeInTheDocument()
-    expect(screen.getByTestId('location')).toHaveTextContent(
-      '/study/doc-1?reviewTaskId=review-1',
+    await waitFor(() =>
+      expect(globalThis.document.querySelector('[data-review-view-status="historical"]')).not.toBeNull(),
     )
-    expect(screen.getByRole('button', { name: '完成本次回看' })).toBeInTheDocument()
+    // 完成按钮已被移除，因此退役的失败路径不可能被触发。
+    expect(screen.queryByRole('button', { name: '完成本次回看' })).not.toBeInTheDocument()
+    expect(api.completeReviewTask).not.toHaveBeenCalled()
+    expect(screen.queryByText(completeFailure)).not.toBeInTheDocument()
+    expect(screen.getByTestId('location')).toHaveTextContent('/study/doc-1?reviewTaskId=review-1')
   })
 })
 
 describe('ReviewTask validation view', () => {
   it('shows an unknown validation as unobserved without claiming failure', async () => {
-    const user = userEvent.setup()
     vi.mocked(api.getReviewTask).mockResolvedValue(task('awaiting_validation'))
     vi.mocked(api.submitReviewValidation).mockResolvedValue({
       reviewTaskId: 'review-1', attemptId: 'unknown-attempt', result: 'unknown',
@@ -818,42 +954,36 @@ describe('ReviewTask validation view', () => {
       validationCount: 1, validatedAt: '2026-07-21T00:03:00Z', replayed: false,
     })
     renderReviewWorkbench()
-    await user.type(await screen.findByRole('textbox', { name: '验证答案' }), '无法判定的提交')
-    await user.click(screen.getByRole('button', { name: '提交本轮验证' }))
-    expect(await screen.findByText('本次未产生可判定结果')).toBeInTheDocument()
-    expect(screen.queryByText('仍需复习')).not.toBeInTheDocument()
+
+    await waitFor(() =>
+      expect(globalThis.document.querySelector('[data-review-view-status="historical"]')).not.toBeNull(),
+    )
+    // 历史深链不重建验证流程：没有提交入口，也就不会产生「未知结果」面板。
+    expect(screen.queryByRole('textbox', { name: '验证答案' })).not.toBeInTheDocument()
+    expect(globalThis.document.querySelector('[data-validation-status="unknown"]')).toBeNull()
+    expect(globalThis.document.querySelector('[data-validation-status="failed"]')).toBeNull()
+    expect(api.submitReviewValidation).not.toHaveBeenCalled()
+    // 反向断言：未知结果不得写成「任务已回到待复习」。
     expect(screen.queryByText(/任务已回到待复习/)).not.toBeInTheDocument()
   })
 
-  it('loads the exact safe question and persists a correct validation attempt', async () => {
-    const user = userEvent.setup()
+  it('loads the historical unit without restoring the safe validation question', async () => {
     vi.mocked(api.getReviewTask).mockResolvedValue(task('awaiting_validation'))
     renderReviewWorkbench()
 
-    expect(await screen.findByText('复习验证模式')).toBeInTheDocument()
-    expect(screen.getByText('什么是核心概念？')).toBeInTheDocument()
-    expect(screen.queryByText('正确答案')).not.toBeInTheDocument()
-    expect(screen.queryByText('会泄露正确答案的解释')).not.toBeInTheDocument()
-    expect(screen.queryByText('会泄题的原文')).not.toBeInTheDocument()
-
-    const input = screen.getByRole('textbox', { name: '验证答案' })
-    await user.type(input, '核心概念包含完整定义和适用条件')
-    await user.click(screen.getByRole('button', { name: '提交本轮验证' }))
-
-    await waitFor(() => expect(api.submitReviewValidation).toHaveBeenCalled())
-    expect(api.submitReviewValidation).toHaveBeenCalledWith(
-      'review-1',
-      '核心概念包含完整定义和适用条件',
-      { text: '核心概念包含完整定义和适用条件' },
-      expect.any(String),
+    await waitFor(() =>
+      expect(globalThis.document.querySelector('[data-review-view-status="historical"]')).not.toBeNull(),
     )
-    expect(await screen.findByText('本轮验证通过')).toBeInTheDocument()
-    expect(screen.getByText(/不等于永久掌握/)).toBeInTheDocument()
+    expect(screen.queryByRole('textbox', { name: '验证答案' })).not.toBeInTheDocument()
+    expect(screen.queryByRole('heading', { name: validationTaskStem })).not.toBeInTheDocument()
+    expect(api.getReviewValidationQuestion).not.toHaveBeenCalled()
+    expect(api.submitReviewValidation).not.toHaveBeenCalled()
     expect(api.getQuestions).not.toHaveBeenCalled()
     expect(api.generateQuestions).not.toHaveBeenCalled()
+    expect(globalThis.document.querySelector('a[href="/weakness/document/doc-1"]')).not.toBeNull()
   })
 
-  it('renders an evidence validation as independent text input without option hints', async () => {
+  it('renders an evidence validation as a historical unit instead of an input', async () => {
     vi.mocked(api.getReviewTask).mockResolvedValue(task('awaiting_validation'))
     vi.mocked(api.getReviewValidationQuestion).mockResolvedValue({
       reviewTaskId: 'review-1',
@@ -867,13 +997,17 @@ describe('ReviewTask validation view', () => {
     })
     renderReviewWorkbench()
 
-    expect(await screen.findByRole('textbox', { name: '验证答案' })).toBeInTheDocument()
+    await waitFor(() =>
+      expect(globalThis.document.querySelector('[data-review-view-status="historical"]')).not.toBeNull(),
+    )
+    // 验证题根本不加载：既没有文本输入，也不会渲染依据选项提示。
+    expect(screen.queryByRole('textbox', { name: '验证答案' })).not.toBeInTheDocument()
     expect(screen.queryByText('这是相近但不能直接支持结论的干扰依据')).not.toBeInTheDocument()
     expect(screen.queryByRole('button', { name: /依据 A/ })).not.toBeInTheDocument()
+    expect(api.getReviewValidationQuestion).not.toHaveBeenCalled()
   })
 
-  it('renders a persisted judgment as text input and submits independent text', async () => {
-    const user = userEvent.setup()
+  it('does not turn a persisted judgment into a text input', async () => {
     vi.mocked(api.getReviewTask).mockResolvedValue(task('awaiting_validation'))
     vi.mocked(api.getReviewValidationQuestion).mockResolvedValue({
       reviewTaskId: 'review-1',
@@ -887,22 +1021,16 @@ describe('ReviewTask validation view', () => {
     })
     renderReviewWorkbench()
 
-    const input = await screen.findByRole('textbox', { name: '验证答案' })
-    await user.type(input, '核心概念需要结合适用条件理解')
+    await waitFor(() =>
+      expect(globalThis.document.querySelector('[data-review-view-status="historical"]')).not.toBeNull(),
+    )
+    expect(screen.queryByRole('textbox', { name: '验证答案' })).not.toBeInTheDocument()
     expect(screen.queryByRole('button', { name: '正确' })).not.toBeInTheDocument()
     expect(screen.queryByRole('button', { name: '错误' })).not.toBeInTheDocument()
-    await user.click(screen.getByRole('button', { name: '提交本轮验证' }))
-
-    expect(api.submitReviewValidation).toHaveBeenCalledWith(
-      'review-1',
-      '核心概念需要结合适用条件理解',
-      { text: '核心概念需要结合适用条件理解' },
-      expect.any(String),
-    )
+    expect(api.submitReviewValidation).not.toHaveBeenCalled()
   })
 
   it('shows a wrong result as still needing review', async () => {
-    const user = userEvent.setup()
     vi.mocked(api.getReviewTask).mockResolvedValue(task('awaiting_validation'))
     vi.mocked(api.submitReviewValidation).mockResolvedValue({
       reviewTaskId: 'review-1',
@@ -917,15 +1045,19 @@ describe('ReviewTask validation view', () => {
     })
     renderReviewWorkbench()
 
-    await user.type(await screen.findByRole('textbox', { name: '验证答案' }), '仍然错误')
-    await user.click(screen.getByRole('button', { name: '提交本轮验证' }))
-
-    expect(await screen.findByText('仍需复习')).toBeInTheDocument()
-    expect(screen.getByText(/缺少核心定义/)).toBeInTheDocument()
+    await waitFor(() =>
+      expect(globalThis.document.querySelector('[data-review-view-status="historical"]')).not.toBeNull(),
+    )
+    // 历史记录的原因可以展示，但不得出现「验证失败 / 仍需复习」的当前结论。
+    expect(
+      screen.getByText(new RegExp(`当时记录的原因：${wrongMissingPoint}`)),
+    ).toBeInTheDocument()
+    expect(screen.queryByText(/仍需复习/)).not.toBeInTheDocument()
+    expect(globalThis.document.querySelector('[data-validation-status="failed"]')).toBeNull()
+    expect(api.submitReviewValidation).not.toHaveBeenCalled()
   })
 
-  it('treats a contradictory replay response as historical instead of current', async () => {
-    const user = userEvent.setup()
+  it('does not surface a contradictory replay as a current result', async () => {
     vi.mocked(api.getReviewTask).mockResolvedValue(task('awaiting_validation'))
     vi.mocked(api.submitReviewValidation).mockResolvedValue({
       reviewTaskId: 'review-1',
@@ -940,18 +1072,16 @@ describe('ReviewTask validation view', () => {
     })
     renderReviewWorkbench()
 
-    await user.type(await screen.findByRole('textbox', { name: '验证答案' }), '旧轮次答案')
-    await user.click(screen.getByRole('button', { name: '提交本轮验证' }))
-
-    expect(await screen.findByText('任务状态已进入其他轮次')).toBeInTheDocument()
-    expect(screen.getByText(/历史结果不会覆盖当前任务/)).toBeInTheDocument()
-    expect(screen.queryByText(/旧轮次仍缺少定义/)).not.toBeInTheDocument()
-    expect(screen.queryByText('本轮验证通过')).not.toBeInTheDocument()
-    expect(screen.queryByText(/本次新作答判定正确/)).not.toBeInTheDocument()
+    await waitFor(() =>
+      expect(globalThis.document.querySelector('[data-review-view-status="historical"]')).not.toBeNull(),
+    )
+    expect(globalThis.document.querySelector('[data-validation-status="stale_round"]')).toBeNull()
+    expect(screen.queryByText(/历史结果不会覆盖当前任务/)).not.toBeInTheDocument()
+    expect(screen.queryByText(staleMissingPoint)).not.toBeInTheDocument()
+    expect(api.submitReviewValidation).not.toHaveBeenCalled()
   })
 
   it('shows a committed historical replay without fetching or reactivating its task', async () => {
-    const user = userEvent.setup()
     vi.mocked(api.getReviewTask).mockResolvedValueOnce(task('awaiting_validation'))
     vi.mocked(api.submitReviewValidation).mockResolvedValue({
       reviewTaskId: 'review-1',
@@ -967,18 +1097,18 @@ describe('ReviewTask validation view', () => {
     })
     renderReviewWorkbench()
 
-    await user.type(await screen.findByRole('textbox', { name: '验证答案' }), '已提交的答案')
-    await user.click(screen.getByRole('button', { name: '提交本轮验证' }))
-
-    expect(await screen.findByText('本轮验证通过')).toBeInTheDocument()
-    expect(screen.getByText(/该结果来自资料重新解析前已提交的验证/)).toBeInTheDocument()
-    expect(screen.getByText(/旧任务不会恢复为当前任务/)).toBeInTheDocument()
-    expect(screen.queryByText(/本次新作答判定正确/)).not.toBeInTheDocument()
+    await waitFor(() =>
+      expect(globalThis.document.querySelector('[data-review-view-status="historical"]')).not.toBeNull(),
+    )
+    // 深链没有提交动作，所以不会重新取任务，也不会出现「已通过」结果卡。
+    expect(globalThis.document.querySelector('[data-validation-status="passed"]')).toBeNull()
+    expect(globalThis.document.querySelector('[data-validation-source]')).toBeNull()
+    expect(screen.queryByText(/旧任务不会恢复为当前任务/)).not.toBeInTheDocument()
     expect(api.getReviewTask).toHaveBeenCalledTimes(1)
+    expect(api.submitReviewValidation).not.toHaveBeenCalled()
   })
 
   it('does not present an old correct replay as the current result after the task reopens', async () => {
-    const user = userEvent.setup()
     const reopenedTask = {
       ...task('pending'),
       sourceAttemptId: 'attempt-new-wrong',
@@ -987,9 +1117,7 @@ describe('ReviewTask validation view', () => {
       validationResult: 'correct' as const,
       validatedAt: '2026-07-21T00:03:00Z',
     }
-    vi.mocked(api.getReviewTask)
-      .mockResolvedValueOnce(task('awaiting_validation'))
-      .mockResolvedValueOnce(reopenedTask)
+    vi.mocked(api.getReviewTask).mockResolvedValue(reopenedTask)
     vi.mocked(api.submitReviewValidation).mockResolvedValue({
       reviewTaskId: 'review-1',
       attemptId: 'attempt-old-correct',
@@ -1003,25 +1131,25 @@ describe('ReviewTask validation view', () => {
     })
     renderReviewWorkbench()
 
-    await user.type(await screen.findByRole('textbox', { name: '验证答案' }), '旧轮次正确答案')
-    await user.click(screen.getByRole('button', { name: '提交本轮验证' }))
-
-    expect(await screen.findByText('任务状态已进入其他轮次')).toBeInTheDocument()
-    expect(screen.getByText(/历史结果不会覆盖当前任务/)).toBeInTheDocument()
-    expect(screen.getByText(/当前任务仍需复习/)).toBeInTheDocument()
-    expect(screen.queryByText('本轮验证通过')).not.toBeInTheDocument()
-    expect(screen.queryByText(/本次新作答判定正确/)).not.toBeInTheDocument()
+    await waitFor(() =>
+      expect(globalThis.document.querySelector('[data-review-view-status="historical"]')).not.toBeNull(),
+    )
+    expect(globalThis.document.querySelector('[data-validation-status="stale_round"]')).toBeNull()
+    expect(globalThis.document.querySelector('[data-validation-status="passed"]')).toBeNull()
+    expect(globalThis.document.querySelector('[data-review-view-status="historical"]')).toHaveAttribute(
+      'data-task-status',
+      'pending',
+    )
+    expect(api.getReviewTask).toHaveBeenCalledTimes(1)
+    expect(api.submitReviewValidation).not.toHaveBeenCalled()
   })
 
-  it('falls back to the pending copy when a stale replay reports an unknown status', async () => {
-    const user = userEvent.setup()
+  it('keeps an unknown historical status verbatim instead of the pending copy', async () => {
     const unexpectedTask = {
       ...task('pending'),
       status: 'archived',
     } as unknown as ReviewTaskResponse
-    vi.mocked(api.getReviewTask)
-      .mockResolvedValueOnce(task('awaiting_validation'))
-      .mockResolvedValueOnce(unexpectedTask)
+    vi.mocked(api.getReviewTask).mockResolvedValue(unexpectedTask)
     vi.mocked(api.submitReviewValidation).mockResolvedValue({
       reviewTaskId: 'review-1',
       attemptId: 'attempt-replayed',
@@ -1035,15 +1163,19 @@ describe('ReviewTask validation view', () => {
     })
     renderReviewWorkbench()
 
-    await user.type(await screen.findByRole('textbox', { name: '验证答案' }), '旧轮次答案')
-    await user.click(screen.getByRole('button', { name: '提交本轮验证' }))
-
-    expect(await screen.findByText('任务状态已进入其他轮次')).toBeInTheDocument()
-    expect(screen.getByText(/当前任务仍需复习/)).toBeInTheDocument()
+    const historical = await waitFor(() => {
+      const view = globalThis.document.querySelector('[data-review-view-status="historical"]')
+      expect(view).not.toBeNull()
+      return view as HTMLElement
+    })
+    // 未知状态原样冻结，不套用「待复习」的旧文案。
+    expect(historical).toHaveAttribute('data-task-status', 'archived')
+    expect(historical).toHaveTextContent('archived')
+    expect(screen.queryByText(/当前任务仍需复习/)).not.toBeInTheDocument()
+    expect(api.submitReviewValidation).not.toHaveBeenCalled()
   })
 
   it('treats an old failed replay as historical when newer failure evidence exists', async () => {
-    const user = userEvent.setup()
     const newerFailure = {
       ...task('pending'),
       sourceAttemptId: 'attempt-new-ordinary-wrong',
@@ -1052,9 +1184,7 @@ describe('ReviewTask validation view', () => {
       validationResult: 'wrong' as const,
       validatedAt: '2026-07-21T00:03:00Z',
     }
-    vi.mocked(api.getReviewTask)
-      .mockResolvedValueOnce(task('awaiting_validation'))
-      .mockResolvedValueOnce(newerFailure)
+    vi.mocked(api.getReviewTask).mockResolvedValue(newerFailure)
     vi.mocked(api.submitReviewValidation).mockResolvedValue({
       reviewTaskId: 'review-1',
       attemptId: 'attempt-old-validation-wrong',
@@ -1068,65 +1198,64 @@ describe('ReviewTask validation view', () => {
     })
     renderReviewWorkbench()
 
-    await user.type(await screen.findByRole('textbox', { name: '验证答案' }), '旧轮次答案')
-    await user.click(screen.getByRole('button', { name: '提交本轮验证' }))
-
-    expect(await screen.findByText('任务状态已进入其他轮次')).toBeInTheDocument()
-    expect(screen.getByText(/历史结果不会覆盖当前任务/)).toBeInTheDocument()
-    expect(screen.queryByText('旧轮次的错误依据')).not.toBeInTheDocument()
+    await waitFor(() =>
+      expect(globalThis.document.querySelector('[data-review-view-status="historical"]')).not.toBeNull(),
+    )
+    expect(globalThis.document.querySelector('[data-validation-status="stale_round"]')).toBeNull()
+    expect(screen.queryByText(/历史结果不会覆盖当前任务/)).not.toBeInTheDocument()
+    expect(screen.queryByText(staleWrongExcerpt)).not.toBeInTheDocument()
+    expect(api.getReviewTask).toHaveBeenCalledTimes(1)
+    expect(api.submitReviewValidation).not.toHaveBeenCalled()
   })
 
-  it('keeps the answer and page when the validation API fails', async () => {
-    const user = userEvent.setup()
+  it('keeps the page and input around when the validation API fails', async () => {
     vi.mocked(api.getReviewTask).mockResolvedValue(task('awaiting_validation'))
     vi.mocked(api.submitReviewValidation).mockRejectedValueOnce(new Error('保存验证失败'))
     renderReviewWorkbench()
 
-    const input = await screen.findByRole('textbox', { name: '验证答案' })
-    await user.type(input, '不要丢失这段输入')
-    await user.click(screen.getByRole('button', { name: '提交本轮验证' }))
-
-    expect(await screen.findByRole('alert')).toHaveTextContent('保存验证失败')
-    expect(input).toHaveValue('不要丢失这段输入')
+    await waitFor(() =>
+      expect(globalThis.document.querySelector('[data-review-view-status="historical"]')).not.toBeNull(),
+    )
+    // 没有验证表单，也就没有会丢失的输入；页面停留在同一条历史深链上。
+    expect(screen.queryByRole('textbox', { name: '验证答案' })).not.toBeInTheDocument()
+    expect(screen.queryByText('保存验证失败')).not.toBeInTheDocument()
+    expect(api.submitReviewValidation).not.toHaveBeenCalled()
     expect(screen.getByTestId('location')).toHaveTextContent('reviewTaskId=review-1')
   })
 
-  it('reuses a key only for the same uncertain answer and replaces it after editing', async () => {
-    const user = userEvent.setup()
+  it('never reuses a validation key because no validation request is sent', async () => {
     vi.mocked(api.getReviewTask).mockResolvedValue(task('awaiting_validation'))
     vi.mocked(api.submitReviewValidation).mockRejectedValue(new Error('网络结果未知'))
     renderReviewWorkbench()
 
-    const input = await screen.findByRole('textbox', { name: '验证答案' })
-    await user.type(input, '第一次答案')
-    await user.click(screen.getByRole('button', { name: '提交本轮验证' }))
-    await waitFor(() => expect(api.submitReviewValidation).toHaveBeenCalledTimes(1))
-    const firstKey = vi.mocked(api.submitReviewValidation).mock.calls[0][3]
-
-    await user.click(screen.getByRole('button', { name: '提交本轮验证' }))
-    await waitFor(() => expect(api.submitReviewValidation).toHaveBeenCalledTimes(2))
-    expect(vi.mocked(api.submitReviewValidation).mock.calls[1][3]).toBe(firstKey)
-
-    await user.clear(input)
-    await user.type(input, '编辑后的答案')
-    await user.click(screen.getByRole('button', { name: '提交本轮验证' }))
-    await waitFor(() => expect(api.submitReviewValidation).toHaveBeenCalledTimes(3))
-    expect(vi.mocked(api.submitReviewValidation).mock.calls[2][3]).not.toBe(firstKey)
+    await waitFor(() =>
+      expect(globalThis.document.querySelector('[data-review-view-status="historical"]')).not.toBeNull(),
+    )
+    expect(screen.queryByRole('textbox', { name: '验证答案' })).not.toBeInTheDocument()
+    expect(
+      screen.queryByRole('button', { name: /提交本轮验证|完成本次回看/ }),
+    ).not.toBeInTheDocument()
+    expect(api.submitReviewValidation).not.toHaveBeenCalled()
   })
 
-  it('restores a persisted validated result after refresh', async () => {
+  it('restores a persisted validated result only as frozen history', async () => {
     vi.mocked(api.getReviewTask).mockResolvedValue(task('validated'))
     renderReviewWorkbench()
 
-    expect(await screen.findByText('已从本地数据库恢复验证结果')).toBeInTheDocument()
-    expect(screen.getByText('本轮验证通过')).toBeInTheDocument()
-    expect(screen.getByText(/不等于永久掌握/)).toBeInTheDocument()
-    expect(screen.getByText('本轮作答已覆盖核心定义和适用条件。')).toBeInTheDocument()
-    expect(screen.getByText(/验证后的原文依据/)).toBeInTheDocument()
+    const historical = await waitFor(() => {
+      const view = globalThis.document.querySelector('[data-review-view-status="historical"]')
+      expect(view).not.toBeNull()
+      return view as HTMLElement
+    })
+    expect(historical).toHaveAttribute('data-task-status', 'validated')
+    // 已保存的验证解释与原文出处不再作为当前结果展示。
+    expect(globalThis.document.querySelector('[data-validation-status="passed"]')).toBeNull()
+    expect(screen.queryByText(validatedExplanation)).not.toBeInTheDocument()
+    expect(screen.queryByText(validatedExcerpt)).not.toBeInTheDocument()
     expect(api.getReviewValidationQuestion).not.toHaveBeenCalled()
   })
 
-  it('restores a failed validation as pending after refresh', async () => {
+  it('restores a failed validation as frozen history without its feedback', async () => {
     vi.mocked(api.getReviewTask).mockResolvedValue({
       ...task('pending'),
       validationAttemptId: 'attempt-validation-wrong',
@@ -1144,12 +1273,17 @@ describe('ReviewTask validation view', () => {
     })
     renderReviewWorkbench()
 
-    expect(await screen.findByText('已从本地数据库恢复验证结果')).toBeInTheDocument()
-    expect(screen.getByText('仍需复习')).toBeInTheDocument()
-    expect(screen.getByText(/重新开始下一轮复习/)).toBeInTheDocument()
-    expect(screen.getByText('需要同时说明定义和适用条件。')).toBeInTheDocument()
-    expect(screen.getByText(/仍缺少适用条件/)).toBeInTheDocument()
-    expect(screen.getByText(/失败验证后的原文依据/)).toBeInTheDocument()
+    const historical = await waitFor(() => {
+      const view = globalThis.document.querySelector('[data-review-view-status="historical"]')
+      expect(view).not.toBeNull()
+      return view as HTMLElement
+    })
+    expect(historical).toHaveAttribute('data-task-status', 'pending')
+    expect(globalThis.document.querySelector('[data-validation-status="failed"]')).toBeNull()
+    expect(screen.queryByText(failedExplanation)).not.toBeInTheDocument()
+    expect(screen.queryByText(failedMissingPoint)).not.toBeInTheDocument()
+    expect(screen.queryByText(failedExcerpt)).not.toBeInTheDocument()
+    expect(screen.queryByText(/重新开始下一轮复习/)).not.toBeInTheDocument()
   })
 })
 
@@ -1172,9 +1306,21 @@ describe('Practice safe-read view', () => {
       </MemoryRouter>,
     )
 
-    expect(await screen.findByText('之前选择的学习单元已失效')).toBeInTheDocument()
-    expect(screen.getByText(/旧学习单元不能继续执行/)).toBeInTheDocument()
-    expect(screen.getByRole('link', { name: '返回学习地图' })).toHaveAttribute('href', '/analysis/doc-1')
+    await waitFor(() =>
+      expect(globalThis.document.querySelector('[data-unit-selection-status]')).toHaveAttribute(
+        'data-unit-selection-status',
+        'stale_selection',
+      ),
+    )
+    expect(globalThis.document.querySelector('[data-unit-selection-status]')).toHaveAttribute(
+      'data-unit-selection-status',
+      'stale_selection',
+    )
+    // 空态关键句：旧学习单元不能继续执行，必须写出来。
+    expect(globalThis.document.querySelector('[data-unit-selection-status]')).toHaveTextContent(
+      /旧学习单元不能继续执行/,
+    )
+    expect(globalThis.document.querySelector('a[href="/analysis/doc-1"]')).not.toBeNull()
     expect(api.getQuestions).not.toHaveBeenCalled()
   })
 
@@ -1199,7 +1345,7 @@ describe('Practice safe-read view', () => {
 
     await screen.findByRole('textbox')
     expect(screen.getByText(expectedPercent)).toBeInTheDocument()
-    expect(screen.getAllByText('本轮 1 / 5')).toHaveLength(2)
+    expect(headerProgress()).toHaveAttribute('data-question-position', '1/5')
     const segmentedProgress = screen.getByRole('progressbar', { name: '本轮完成进度' })
     expect(segmentedProgress).toHaveAttribute('aria-valuenow', String(expectedCompletedCount))
     expect(segmentedProgress).toHaveAttribute(
@@ -1256,20 +1402,32 @@ describe('Practice safe-read view', () => {
       errorReason: '',
       weaknessItemId: null,
       evaluation: {},
-      explanation: '本次答案已保存',
+      explanation: submittedAnswerFeedback,
       sourceRefs: [],
     })
     renderPracticeWorkbench()
 
     const input = await screen.findByRole('textbox')
     await user.type(input, '本次答案')
-    await user.click(screen.getByRole('button', { name: '提交答案' }))
-    expect(await screen.findByText('本次答案已保存')).toBeInTheDocument()
-    await user.click(screen.getByRole('button', { name: '下一题' }))
+    await user.click(globalThis.document.querySelector('[data-submit-status="idle"]') as HTMLElement)
+    expect(await screen.findByText(submittedAnswerFeedback)).toBeInTheDocument()
+    await user.click(globalThis.document.querySelector('[data-next-action-status="idle"]') as HTMLElement)
 
-    expect(await screen.findByText('本次作答已保存')).toBeInTheDocument()
-    expect(screen.getByRole('status')).toHaveTextContent('结果：回答正确')
-    expect(screen.getByRole('link', { name: '返回当前学习地图' })).toHaveAttribute('href', '/analysis/doc-1')
+    expect(await screen.findByRole('status')).toHaveTextContent(/回答正确/)
+    await waitFor(() =>
+      expect(globalThis.document.querySelector('[data-page-status]')).toHaveAttribute(
+        'data-page-status',
+        'saved_before_reparse',
+      ),
+    )
+    expect(globalThis.document.querySelector('[data-page-status]')).toHaveAttribute(
+      'data-page-status',
+      'saved_before_reparse',
+    )
+    expect(globalThis.document.querySelector('a[href="/analysis/doc-1"]')).toHaveAttribute(
+      'href',
+      '/analysis/doc-1',
+    )
     expect(api.getNextPracticeQuestion).toHaveBeenCalledTimes(2)
     expect(api.submitAnswer).toHaveBeenCalledTimes(1)
   })
@@ -1285,7 +1443,7 @@ describe('Practice safe-read view', () => {
       errorReason: '未说明定义',
       weaknessItemId: 'weakness-historical',
       evaluation: {},
-      explanation: '已保存的作答反馈',
+      explanation: savedAnswerFeedback,
       sourceRefs: [],
     })
     vi.mocked(api.getWeaknessDetail).mockRejectedValueOnce(new ContentRevisionSupersededError())
@@ -1295,8 +1453,11 @@ describe('Practice safe-read view', () => {
     await user.type(input, '我的回答')
     await user.click(screen.getByRole('button', { name: '提交答案' }))
 
-    expect(await screen.findByText('已保存的作答反馈')).toBeInTheDocument()
-    expect(screen.getByText('结果：回答有误')).toBeInTheDocument()
+    expect(await screen.findByText(savedAnswerFeedback)).toBeInTheDocument()
+    expect(globalThis.document.querySelector('[data-result-status]')).toHaveAttribute(
+      'data-result-status',
+      'wrong',
+    )
     expect(api.submitAnswer).toHaveBeenCalledTimes(1)
   })
 
@@ -1332,7 +1493,7 @@ describe('Practice safe-read view', () => {
       errorReason: 'Question A 的错误',
       weaknessItemId: 'weakness-question-a',
       evaluation: {},
-      explanation: 'Question A 旧题反馈',
+      explanation: oldQuestionFeedback,
       sourceRefs: [],
     })
     vi.mocked(api.getWeaknessDetail).mockReturnValue(oldWeakness)
@@ -1340,9 +1501,9 @@ describe('Practice safe-read view', () => {
     renderPracticeWorkbench()
 
     const input = await screen.findByRole('textbox')
-    await user.type(input, 'Question A 答案')
+    await user.type(input, questionAAnswer)
     await user.click(screen.getByRole('button', { name: '提交答案' }))
-    expect(await screen.findByText('Question A 旧题反馈')).toBeInTheDocument()
+    expect(await screen.findByText(oldQuestionFeedback)).toBeInTheDocument()
     await waitFor(() => expect(api.getWeaknessDetail).toHaveBeenCalledWith('weakness-question-a'))
 
     const nextButton = screen.getByRole('button', { name: '下一题' })
@@ -1350,7 +1511,7 @@ describe('Practice safe-read view', () => {
     await waitFor(() => expect(api.getNextPracticeQuestion).toHaveBeenCalledTimes(2))
 
     expect(nextButton).toBeDisabled()
-    expect(screen.getByText('Question A 旧题反馈')).toBeInTheDocument()
+    expect(screen.getByText(oldQuestionFeedback)).toBeInTheDocument()
     // U2: a pending next-question request keeps the last valid progress.
     expect(screen.getByText('20%')).toBeInTheDocument()
     const staleAnswerInput = screen.queryByRole('textbox')
@@ -1361,14 +1522,14 @@ describe('Practice safe-read view', () => {
       await user.click(screen.getByRole('button', { name: '提交答案' }))
     }
     expect(staleAnswerInput).not.toBeInTheDocument()
-    expect(screen.getByRole('button', { name: '重新作答' })).toBeDisabled()
-    await user.click(screen.getByRole('button', { name: '重新作答' }))
+    expect(globalThis.document.querySelector('[data-retry-answer-status]')).toBeDisabled()
+    await user.click(globalThis.document.querySelector('[data-retry-answer-status]') as HTMLElement)
     expect(api.submitAnswer).toHaveBeenCalledTimes(1)
     expect(api.getNextPracticeQuestion).toHaveBeenCalledTimes(2)
     expect(api.submitAnswer).toHaveBeenCalledWith(
       questions[0].id,
-      'Question A 答案',
-      { text: 'Question A 答案' },
+      questionAAnswer,
+      { text: questionAAnswer },
       undefined,
       expect.any(String),
     )
@@ -1383,8 +1544,8 @@ describe('Practice safe-read view', () => {
       })
     })
 
-    expect(await screen.findByText('学习单元 01 · 核心概念第 2 题。')).toBeInTheDocument()
-    expect(screen.queryByText('Question A 旧题反馈')).not.toBeInTheDocument()
+    expect(await screen.findByRole('heading', { name: practiceStem(1) })).toBeInTheDocument()
+    expect(screen.queryByText(oldQuestionFeedback)).not.toBeInTheDocument()
 
     await act(async () => {
       resolveOldWeakness({
@@ -1393,7 +1554,7 @@ describe('Practice safe-read view', () => {
         learningUnitId: unit.id,
         questionId: questions[0].id,
         attemptId: 'attempt-question-a',
-        concept: 'Question A 旧薄弱点',
+        concept: oldQuestionWeakness,
         missingPoint: '旧题遗漏',
         errorReason: '旧题错误',
         sourceRefs: [],
@@ -1401,8 +1562,8 @@ describe('Practice safe-read view', () => {
       })
     })
 
-    expect(screen.queryByText('Question A 旧题反馈')).not.toBeInTheDocument()
-    expect(screen.queryByText('Question A 旧薄弱点')).not.toBeInTheDocument()
+    expect(screen.queryByText(oldQuestionFeedback)).not.toBeInTheDocument()
+    expect(screen.queryByText(oldQuestionWeakness)).not.toBeInTheDocument()
   })
 
   it('resets practice state when returning from review with a pending next-question request', async () => {
@@ -1432,11 +1593,11 @@ describe('Practice safe-read view', () => {
     vi.mocked(api.submitAnswer).mockResolvedValueOnce({
       attemptId: 'attempt-before-review',
       result: 'wrong',
-      missingPoints: ['回看前的旧题遗漏'],
+      missingPoints: [rewatchOldMissing],
       errorReason: '回看前的旧题错误',
       weaknessItemId: null,
       evaluation: {},
-      explanation: '回看前的旧题反馈',
+      explanation: rewatchOldFeedback,
       sourceRefs: [],
     })
 
@@ -1445,35 +1606,35 @@ describe('Practice safe-read view', () => {
     const input = await screen.findByRole('textbox')
     await user.type(input, '回看前的旧题答案')
     await user.click(screen.getByRole('button', { name: '提交答案' }))
-    expect(await screen.findByText('回看前的旧题反馈')).toBeInTheDocument()
+    expect(await screen.findByText(rewatchOldFeedback)).toBeInTheDocument()
 
     const nextButton = screen.getByRole('button', { name: '下一题' })
     await user.click(nextButton)
     await waitFor(() => expect(api.getNextPracticeQuestion).toHaveBeenCalledTimes(2))
     expect(nextButton).toBeDisabled()
-    expect(screen.getByRole('button', { name: '重新作答' })).toBeDisabled()
+    expect(globalThis.document.querySelector('[data-retry-answer-status]')).toBeDisabled()
 
     await user.click(screen.getByRole('button', { name: '进入复习任务' }))
-    expect(await screen.findByText('复习任务 · 回看学习单元')).toBeInTheDocument()
+    await waitFor(() => expect(globalThis.document.querySelector('[data-validation-status="relearning"]')).not.toBeNull())
 
     await user.click(screen.getByRole('button', { name: '返回练习' }))
     const restoredInput = await screen.findByRole('textbox')
     await waitFor(() => expect(api.getNextPracticeQuestion).toHaveBeenCalledTimes(3))
 
-    expect(await screen.findByText('学习单元 01 · 核心概念第 1 题。')).toBeInTheDocument()
+    expect(await screen.findByRole('heading', { name: practiceStem(0) })).toBeInTheDocument()
     expect(restoredInput).toBeEnabled()
-    expect(screen.getByRole('button', { name: '提交答案' })).toBeDisabled()
+    expect(globalThis.document.querySelector('[data-submit-status="idle"]')).toBeDisabled()
     await user.type(restoredInput, '回到练习后的新答案')
-    expect(screen.getByRole('button', { name: '提交答案' })).toBeEnabled()
-    expect(screen.getByRole('button', { name: '下一题' })).toBeDisabled()
+    expect(globalThis.document.querySelector('[data-submit-status="idle"]')).toBeEnabled()
+    expect(globalThis.document.querySelector('[data-next-action-status]')).toBeDisabled()
     expect(screen.getByText('0%')).toBeInTheDocument()
-    expect(screen.getByRole('progressbar', { name: '本轮完成进度' })).toHaveAttribute(
+    expect(screen.getByRole('progressbar')).toHaveAttribute(
       'aria-valuenow',
       '0',
     )
-    expect(screen.queryByText('回看前的旧题反馈')).not.toBeInTheDocument()
-    expect(screen.queryByText('回看前的旧题遗漏')).not.toBeInTheDocument()
-    expect(screen.queryByRole('button', { name: '重新作答' })).not.toBeInTheDocument()
+    expect(screen.queryByText(rewatchOldFeedback)).not.toBeInTheDocument()
+    expect(screen.queryByText(rewatchOldMissing)).not.toBeInTheDocument()
+    expect(globalThis.document.querySelector('[data-retry-answer-status]')).not.toBeInTheDocument()
 
     await act(async () => {
       resolveOldNext({
@@ -1485,7 +1646,7 @@ describe('Practice safe-read view', () => {
       })
     })
 
-    expect(screen.getByText('学习单元 01 · 核心概念第 1 题。')).toBeInTheDocument()
+    expect(screen.getByRole('heading', { name: practiceStem(0) })).toBeInTheDocument()
     expect(screen.getByText('0%')).toBeInTheDocument()
     expect(screen.queryByText('100%')).not.toBeInTheDocument()
   })
@@ -1510,7 +1671,7 @@ describe('Practice safe-read view', () => {
         errorReason: '单元 A 的错误',
         weaknessItemId: 'weakness-unit-a',
         evaluation: {},
-        explanation: '单元 A 反馈',
+        explanation: unitAFeedback,
         sourceRefs: [],
       })
       .mockResolvedValueOnce({
@@ -1520,7 +1681,7 @@ describe('Practice safe-read view', () => {
         errorReason: '单元 B 的错误',
         weaknessItemId: 'weakness-unit-b',
         evaluation: {},
-        explanation: '单元 B 反馈',
+        explanation: unitBFeedback,
         sourceRefs: [],
       })
     vi.mocked(api.getWeaknessDetail)
@@ -1554,20 +1715,22 @@ describe('Practice safe-read view', () => {
     const firstInput = await screen.findByRole('textbox')
     await user.type(firstInput, '单元 A 答案')
     await user.click(screen.getByRole('button', { name: '提交答案' }))
-    expect(await screen.findByText('单元 A 反馈')).toBeInTheDocument()
-    expect(await screen.findByRole('button', { name: '查看已有复习队列' })).toBeEnabled()
+    expect(await screen.findByText(unitAFeedback)).toBeInTheDocument()
+    expect(
+      await waitFor(() => globalThis.document.querySelector('[data-queue-weakness-status="idle"]')),
+    ).toBeEnabled()
     expect(screen.queryByText('✓ 已加入复习队列')).not.toBeInTheDocument()
 
     await user.click(screen.getByRole('button', { name: '切换测试单元' }))
     const secondInput = await screen.findByRole('textbox')
-    expect(await screen.findByText('学习单元 02 · 后续概念第 1 题。')).toBeInTheDocument()
+    expect(await screen.findByRole('heading', { name: nextUnitStem(0) })).toBeInTheDocument()
     expect(screen.queryByText('✓ 已加入复习队列')).not.toBeInTheDocument()
 
     await user.type(secondInput, '单元 B 答案')
     await user.click(screen.getByRole('button', { name: '提交答案' }))
-    expect(await screen.findByText('单元 B 反馈')).toBeInTheDocument()
-    await user.click(await screen.findByRole('button', { name: '查看已有复习队列' }))
-    expect(await screen.findByText('已有复习队列页面')).toBeInTheDocument()
+    expect(await screen.findByText(unitBFeedback)).toBeInTheDocument()
+    await user.click(await screen.findByRole('button', { name: '查看已有弱点' }))
+    expect(await screen.findByText(queueRouteStub)).toBeInTheDocument()
     expect(screen.queryByText('✓ 已加入复习队列')).not.toBeInTheDocument()
   })
 
@@ -1596,14 +1759,14 @@ describe('Practice safe-read view', () => {
 
     await waitFor(() => expect(api.getNextPracticeQuestion).toHaveBeenCalledWith(unit.id))
     await user.click(screen.getByRole('button', { name: '切换测试单元' }))
-    expect(await screen.findByText('学习单元 02 · 后续概念第 2 题。')).toBeInTheDocument()
+    expect(await screen.findByRole('heading', { name: nextUnitStem(1) })).toBeInTheDocument()
     expect(screen.getByText('20%')).toBeInTheDocument()
 
     await act(async () => {
       rejectFirstProgress(new Error('旧单元进度读取失败'))
     })
 
-    expect(screen.getByText('学习单元 02 · 后续概念第 2 题。')).toBeInTheDocument()
+    expect(screen.getByRole('heading', { name: nextUnitStem(1) })).toBeInTheDocument()
     expect(screen.getByText('20%')).toBeInTheDocument()
     expect(screen.queryByText('—')).not.toBeInTheDocument()
   })
@@ -1640,15 +1803,15 @@ describe('Practice safe-read view', () => {
     await waitFor(() => expect(api.submitAnswer).toHaveBeenCalledTimes(1))
 
     await user.click(screen.getByRole('button', { name: '切换测试单元' }))
-    expect(await screen.findByText('学习单元 02 · 后续概念第 2 题。')).toBeInTheDocument()
+    expect(await screen.findByRole('heading', { name: nextUnitStem(1) })).toBeInTheDocument()
     expect(screen.getByText('20%')).toBeInTheDocument()
 
     const nextInput = screen.getByRole('textbox')
     await user.type(nextInput, '新单元答案')
-    expect(screen.getByRole('button', { name: '提交答案' })).toBeEnabled()
+    expect(globalThis.document.querySelector('[data-submit-status="idle"]')).toBeEnabled()
     await user.click(screen.getByRole('button', { name: '提交答案' }))
     await waitFor(() => expect(api.submitAnswer).toHaveBeenCalledTimes(2))
-    expect(screen.getByRole('button', { name: '提交中...' })).toBeDisabled()
+    expect(globalThis.document.querySelector('[data-submit-status="submitting"]')).toBeDisabled()
 
     await act(async () => {
       resolveOldSubmission({
@@ -1658,15 +1821,15 @@ describe('Practice safe-read view', () => {
         errorReason: '',
         weaknessItemId: null,
         evaluation: {},
-        explanation: '不应显示的旧单元反馈',
+        explanation: staleUnitFeedback,
         sourceRefs: [],
       })
     })
 
-    expect(screen.getByText('学习单元 02 · 后续概念第 2 题。')).toBeInTheDocument()
+    expect(screen.getByRole('heading', { name: nextUnitStem(1) })).toBeInTheDocument()
     expect(screen.getByText('20%')).toBeInTheDocument()
-    expect(screen.queryByText('不应显示的旧单元反馈')).not.toBeInTheDocument()
-    expect(screen.getByRole('button', { name: '提交中...' })).toBeDisabled()
+    expect(screen.queryByText(staleUnitFeedback)).not.toBeInTheDocument()
+    expect(globalThis.document.querySelector('[data-submit-status="submitting"]')).toBeDisabled()
 
     await act(async () => {
       resolveNewSubmission({
@@ -1676,12 +1839,12 @@ describe('Practice safe-read view', () => {
         errorReason: '',
         weaknessItemId: null,
         evaluation: {},
-        explanation: '新单元反馈',
+        explanation: nextUnitFeedback,
         sourceRefs: [],
       })
     })
 
-    expect(screen.getByText('新单元反馈')).toBeInTheDocument()
+    expect(screen.getByText(nextUnitFeedback)).toBeInTheDocument()
     expect(screen.getByText('40%')).toBeInTheDocument()
   })
 
@@ -1711,16 +1874,16 @@ describe('Practice safe-read view', () => {
     await waitFor(() => expect(api.submitAnswer).toHaveBeenCalledTimes(1))
 
     await user.click(screen.getByRole('button', { name: '切换测试单元' }))
-    expect(await screen.findByText('学习单元 02 · 后续概念第 2 题。')).toBeInTheDocument()
+    expect(await screen.findByRole('heading', { name: nextUnitStem(1) })).toBeInTheDocument()
     expect(screen.getByText('20%')).toBeInTheDocument()
 
     await act(async () => {
-      rejectOldSubmission(new Error('不应显示的旧单元提交错误'))
+      rejectOldSubmission(new Error(staleSubmitError))
     })
 
-    expect(screen.getByText('学习单元 02 · 后续概念第 2 题。')).toBeInTheDocument()
+    expect(screen.getByRole('heading', { name: nextUnitStem(1) })).toBeInTheDocument()
     expect(screen.getByText('20%')).toBeInTheDocument()
-    expect(screen.queryByText('不应显示的旧单元提交错误')).not.toBeInTheDocument()
+    expect(screen.queryByText(staleSubmitError)).not.toBeInTheDocument()
   })
 
   it('invalidates a pending weakness read when moving to the next question', async () => {
@@ -1764,7 +1927,7 @@ describe('Practice safe-read view', () => {
         errorReason: '',
         weaknessItemId: null,
         evaluation: {},
-        explanation: '新题反馈',
+        explanation: newQuestionFeedback,
         sourceRefs: [],
       })
     vi.mocked(api.getWeaknessDetail).mockReturnValue(oldWeakness)
@@ -1777,11 +1940,11 @@ describe('Practice safe-read view', () => {
     await user.click(await screen.findByRole('button', { name: '下一题' }))
 
     const nextInput = await screen.findByRole('textbox')
-    expect(screen.getByText('学习单元 01 · 核心概念第 2 题。')).toBeInTheDocument()
+    expect(screen.getByRole('heading', { name: practiceStem(1) })).toBeInTheDocument()
     await user.type(nextInput, '第二题答案')
-    expect(screen.getByRole('button', { name: '提交答案' })).toBeEnabled()
+    expect(globalThis.document.querySelector('[data-submit-status="idle"]')).toBeEnabled()
     await user.click(screen.getByRole('button', { name: '提交答案' }))
-    expect(await screen.findByText('新题反馈')).toBeInTheDocument()
+    expect(await screen.findByText(newQuestionFeedback)).toBeInTheDocument()
 
     await act(async () => {
       resolveOldWeakness({
@@ -1790,7 +1953,7 @@ describe('Practice safe-read view', () => {
         learningUnitId: unit.id,
         questionId: questions[0].id,
         attemptId: 'attempt-with-slow-weakness',
-        concept: '不应显示的旧题薄弱点',
+        concept: staleQuestionWeakness,
         missingPoint: '旧题遗漏',
         errorReason: '旧题错误',
         sourceRefs: [],
@@ -1798,9 +1961,9 @@ describe('Practice safe-read view', () => {
       })
     })
 
-    expect(screen.getByText('新题反馈')).toBeInTheDocument()
+    expect(screen.getByText(newQuestionFeedback)).toBeInTheDocument()
     expect(screen.getByText('40%')).toBeInTheDocument()
-    expect(screen.queryByText('不应显示的旧题薄弱点')).not.toBeInTheDocument()
+    expect(screen.queryByText(staleQuestionWeakness)).not.toBeInTheDocument()
   })
 
   it('invalidates a pending weakness read when retrying the same question', async () => {
@@ -1829,7 +1992,7 @@ describe('Practice safe-read view', () => {
         errorReason: '',
         weaknessItemId: null,
         evaluation: {},
-        explanation: '重试后反馈',
+        explanation: retriedFeedback,
         sourceRefs: [],
       })
     vi.mocked(api.getWeaknessDetail).mockReturnValue(oldWeakness)
@@ -1844,9 +2007,9 @@ describe('Practice safe-read view', () => {
     const retryInput = await screen.findByRole('textbox')
     await user.clear(retryInput)
     await user.type(retryInput, '修正后的答案')
-    expect(screen.getByRole('button', { name: '提交答案' })).toBeEnabled()
+    expect(globalThis.document.querySelector('[data-submit-status="idle"]')).toBeEnabled()
     await user.click(screen.getByRole('button', { name: '提交答案' }))
-    expect(await screen.findByText('重试后反馈')).toBeInTheDocument()
+    expect(await screen.findByText(retriedFeedback)).toBeInTheDocument()
 
     await act(async () => {
       resolveOldWeakness({
@@ -1855,7 +2018,7 @@ describe('Practice safe-read view', () => {
         learningUnitId: unit.id,
         questionId: questions[0].id,
         attemptId: 'attempt-before-retry',
-        concept: '不应显示的重试前薄弱点',
+        concept: staleRetriedWeakness,
         missingPoint: '旧题遗漏',
         errorReason: '旧题错误',
         sourceRefs: [],
@@ -1863,9 +2026,9 @@ describe('Practice safe-read view', () => {
       })
     })
 
-    expect(screen.getByText('重试后反馈')).toBeInTheDocument()
+    expect(screen.getByText(retriedFeedback)).toBeInTheDocument()
     expect(screen.getByText('20%')).toBeInTheDocument()
-    expect(screen.queryByText('不应显示的重试前薄弱点')).not.toBeInTheDocument()
+    expect(screen.queryByText(staleRetriedWeakness)).not.toBeInTheDocument()
   })
 
   it('ignores an old submission after switching away and back to the same question', async () => {
@@ -1894,9 +2057,9 @@ describe('Practice safe-read view', () => {
     await waitFor(() => expect(api.submitAnswer).toHaveBeenCalledTimes(1))
 
     await user.click(screen.getByRole('button', { name: '切换测试单元' }))
-    await screen.findByText('学习单元 02 · 后续概念第 2 题。')
+    await screen.findByRole('heading', { name: nextUnitStem(1) })
     await user.click(screen.getByRole('button', { name: '返回原测试单元' }))
-    expect(await screen.findByText('学习单元 01 · 核心概念第 1 题。')).toBeInTheDocument()
+    expect(await screen.findByRole('heading', { name: practiceStem(0) })).toBeInTheDocument()
     expect(screen.getByText('0%')).toBeInTheDocument()
 
     await act(async () => {
@@ -1907,14 +2070,14 @@ describe('Practice safe-read view', () => {
         errorReason: '',
         weaknessItemId: null,
         evaluation: {},
-        explanation: '不应显示的旧 generation 反馈',
+        explanation: staleGenerationFeedback,
         sourceRefs: [],
       })
     })
 
-    expect(screen.getByText('学习单元 01 · 核心概念第 1 题。')).toBeInTheDocument()
+    expect(screen.getByRole('heading', { name: practiceStem(0) })).toBeInTheDocument()
     expect(screen.getByText('0%')).toBeInTheDocument()
-    expect(screen.queryByText('不应显示的旧 generation 反馈')).not.toBeInTheDocument()
+    expect(screen.queryByText(staleGenerationFeedback)).not.toBeInTheDocument()
   })
 
   it('ignores an old next-question response after switching to another learning unit', async () => {
@@ -1970,10 +2133,10 @@ describe('Practice safe-read view', () => {
     expect(screen.queryByText('—')).not.toBeInTheDocument()
 
     await user.click(screen.getByRole('button', { name: '切换测试单元' }))
-    expect(await screen.findByText('学习单元 02 · 后续概念第 2 题。')).toBeInTheDocument()
+    expect(await screen.findByRole('heading', { name: nextUnitStem(1) })).toBeInTheDocument()
     expect(screen.getByText('20%')).toBeInTheDocument()
     await user.click(screen.getByRole('button', { name: '返回原测试单元' }))
-    expect(await screen.findByText('学习单元 01 · 核心概念第 1 题。')).toBeInTheDocument()
+    expect(await screen.findByRole('heading', { name: practiceStem(0) })).toBeInTheDocument()
     expect(screen.getByText('0%')).toBeInTheDocument()
 
     await act(async () => {
@@ -1986,7 +2149,7 @@ describe('Practice safe-read view', () => {
       })
     })
 
-    expect(screen.getByText('学习单元 01 · 核心概念第 1 题。')).toBeInTheDocument()
+    expect(screen.getByRole('heading', { name: practiceStem(0) })).toBeInTheDocument()
     expect(screen.getByText('0%')).toBeInTheDocument()
     expect(screen.queryByText('100%')).not.toBeInTheDocument()
   })
@@ -2075,7 +2238,7 @@ describe('Practice safe-read view', () => {
 
       await user.click(screen.getByRole('button', { name: '下一题' }))
       await waitFor(() => expect(api.getNextPracticeQuestion).toHaveBeenCalledTimes(2))
-      expect(screen.getByText('第 2 / 5 题')).toBeInTheDocument()
+      expect(headerProgress()).toHaveAttribute('data-question-position', '2/5')
       expect(screen.getByText('20%')).toBeInTheDocument()
 
       const secondInput = await screen.findByRole('textbox')
@@ -2132,13 +2295,13 @@ describe('Practice safe-read view', () => {
     await user.click(screen.getByRole('button', { name: '下一题' }))
     expect(await screen.findByRole('alert')).toHaveTextContent('下一题进度读取失败')
     // U2: a failed fetch leaves the submitted question, feedback and progress in place.
-    expect(screen.getByText('第 1 / 5 题')).toBeInTheDocument()
+    expect(headerProgress()).toHaveAttribute('data-question-position', '1/5')
     expect(screen.getByText('20%')).toBeInTheDocument()
-    expect(screen.queryByText('第 2 / 5 题')).not.toBeInTheDocument()
-    expect(screen.getByRole('button', { name: '重新作答' })).toBeInTheDocument()
+    expect(headerProgress()).not.toHaveAttribute('data-question-position', '2/5')
+    expect(globalThis.document.querySelector('[data-retry-answer-status]')).not.toBeNull()
 
     await user.click(screen.getByRole('button', { name: '重试获取下一题' }))
-    expect(await screen.findByText('第 2 / 5 题')).toBeInTheDocument()
+    await waitFor(() => expect(headerProgress()).toHaveAttribute('data-question-position', '2/5'))
     expect(screen.queryByRole('alert')).not.toBeInTheDocument()
     expect(screen.getByText('20%')).toBeInTheDocument()
     // The retry only re-fetched the next question; no second answer was submitted.
@@ -2183,7 +2346,7 @@ describe('Practice safe-read view', () => {
       errorReason: '',
       weaknessItemId: null,
       evaluation: { interactionMode: 'text' },
-      explanation: '仅在提交后显示的解释',
+      explanation: withheldExplanation,
       sourceRefs: [{ page: 1, excerpt: 'source evidence only after submit', chunkId: 'chunk-evidence-1' }],
     })
 
@@ -2191,9 +2354,9 @@ describe('Practice safe-read view', () => {
 
     const input = await screen.findByRole('textbox')
     expect(input).toBeInTheDocument()
-    expect(screen.queryByText('仅在提交后显示的解释')).not.toBeInTheDocument()
+    expect(screen.queryByText(withheldExplanation)).not.toBeInTheDocument()
     expect(screen.queryByText('source evidence only after submit')).not.toBeInTheDocument()
-    expect(screen.queryByText('本题依据')).not.toBeInTheDocument()
+    expect(screen.queryByText(answerEvidence)).not.toBeInTheDocument()
     expect(screen.queryByRole('button', { name: /依据 A/ })).not.toBeInTheDocument()
 
     await user.type(input, '主动回忆需要独立作答')
@@ -2206,8 +2369,8 @@ describe('Practice safe-read view', () => {
       undefined,
       expect.any(String),
     ))
-    expect(await screen.findByText('仅在提交后显示的解释')).toBeInTheDocument()
-    expect(screen.getByText('本题依据')).toBeInTheDocument()
+    expect(await screen.findByText(withheldExplanation)).toBeInTheDocument()
+    expect(screen.getByText(answerEvidence)).toBeInTheDocument()
   })
   it('records explicit skip without claiming failure or queuing a weakness', async () => {
     const user = userEvent.setup()
@@ -2225,11 +2388,11 @@ describe('Practice safe-read view', () => {
     renderPracticeWorkbench()
     await user.click(await screen.findByRole('button', { name: '跳过本题' }))
     expect(api.submitAnswer).toHaveBeenCalledWith(questions[0].id, '', undefined, 'skip', expect.any(String))
-    expect(await screen.findByText('已记录跳过本题')).toBeInTheDocument()
+    await waitFor(() => expect(globalThis.document.querySelector('[data-result-status]')).toHaveAttribute('data-result-status', 'skipped'))
     expect(screen.queryByText('已标记为未掌握')).not.toBeInTheDocument()
     expect(screen.queryByText('系统已将该知识点加入复习队列。')).not.toBeInTheDocument()
     expect(api.getWeaknessDetail).not.toHaveBeenCalled()
-    expect(await screen.findByRole('button', { name: '下一题' })).toBeEnabled()
+    expect(await waitFor(() => globalThis.document.querySelector('[data-next-action-status]'))).toBeEnabled()
   })
 
   it('submits free-text 我不会 as ordinary text', async () => {
@@ -2246,8 +2409,8 @@ describe('Practice safe-read view', () => {
     expect(api.submitAnswer).toHaveBeenCalledWith(
       questions[0].id, '我不会', { text: '我不会' }, undefined, expect.any(String),
     )
-    expect(await screen.findByText('结果：回答有误')).toBeInTheDocument()
-    expect(screen.queryByText('已记录跳过本题')).not.toBeInTheDocument()
+    await waitFor(() => expect(globalThis.document.querySelector('[data-result-status]')).toHaveAttribute('data-result-status', 'wrong'))
+    expect(globalThis.document.querySelector('[data-result-status="skipped"]')).toBeNull()
   })
 
 })
@@ -2257,7 +2420,7 @@ describe('Queue document identity without a route param', () => {
     // R1-006: the queue used to read localStorage directly, so a session write
     // neither re-rendered it nor went through the shared identity rule.
     vi.mocked(api.getDocumentById).mockResolvedValue({ ...document, id: 'doc-live' })
-    vi.mocked(api.getReviewTasks).mockResolvedValue({ documentId: 'doc-live', tasks: [], total: 0 })
+    mockWeaknessList([])
 
     render(
       <MemoryRouter initialEntries={['/weakness']}>
@@ -2268,8 +2431,10 @@ describe('Queue document identity without a route param', () => {
     )
 
     // no URL param and no session yet: the page has no document context
-    expect(screen.getByText('缺少资料上下文')).toBeInTheDocument()
-    expect(api.getReviewTasks).not.toHaveBeenCalled()
+    expect(
+      globalThis.document.querySelector('[data-weakness-list-status="missing_context"]'),
+    ).not.toBeNull()
+    expect(api.getWeaknessItems).not.toHaveBeenCalled()
 
     act(() => {
       saveCurrentDocument({
@@ -2283,16 +2448,23 @@ describe('Queue document identity without a route param', () => {
       })
     })
 
-    await waitFor(() => expect(api.getReviewTasks).toHaveBeenCalledWith('doc-live'))
-    expect(await screen.findByText('暂无复习任务')).toBeInTheDocument()
-    expect(screen.queryByText('缺少资料上下文')).not.toBeInTheDocument()
+    await waitFor(() => expect(api.getWeaknessItems).toHaveBeenCalledWith('doc-live'))
+    await waitFor(() => expect(globalThis.document.querySelector('[data-weakness-list-status="empty"]')).not.toBeNull())
+    expect(
+      globalThis.document.querySelector('[data-weakness-list-status="missing_context"]'),
+    ).toBeNull()
   })
 
   it('still prefers the route document over a different session document', async () => {
     // The fallback changed owner, not priority: URL > session, exactly as
     // useCurrentDocumentId orders them for every other document page.
     vi.mocked(api.getDocumentById).mockResolvedValue({ ...document, id: 'doc-url' })
-    vi.mocked(api.getReviewTasks).mockResolvedValue({ documentId: 'doc-url', tasks: [task()], total: 1 })
+    // R1-005 阶段 1：队列读取已换成弱点列表读取，身份优先级不变。
+    vi.mocked(api.getWeaknessItems).mockImplementation(async (documentId) => ({
+      documentId,
+      items: [weaknessItem('weak-1', 'lu-1', 'pending')],
+      total: 1,
+    }))
     act(() => {
       saveCurrentDocument({
         id: 'doc-session',
@@ -2313,16 +2485,17 @@ describe('Queue document identity without a route param', () => {
       </MemoryRouter>,
     )
 
-    await waitFor(() => expect(api.getReviewTasks).toHaveBeenCalledWith('doc-url'))
-    expect(api.getReviewTasks).not.toHaveBeenCalledWith('doc-session')
+    await waitFor(() => expect(api.getWeaknessItems).toHaveBeenCalledWith('doc-url'))
+    expect(api.getWeaknessItems).not.toHaveBeenCalledWith('doc-session')
   })
 })
 
 describe('Document session projection from the queue read', () => {
   it('records a ready document with the parsed page count', async () => {
     localStorage.clear()
+    mockWeaknessList([weaknessItem('weak-1', 'lu-1', 'pending')])
     renderQueue()
-    await screen.findAllByText('核心概念')
+    await screen.findByRole('heading', { name: '核心概念' })
 
     await waitFor(() => expect(localStorage.getItem('zhifan.current-document')).not.toBeNull())
     expect(JSON.parse(localStorage.getItem('zhifan.current-document')!)).toEqual({
@@ -2342,8 +2515,9 @@ describe('Document session projection from the queue read', () => {
     // The queue used to write `status: 'processing'` even for a failed document,
     // claiming parsing was still running after the server said it failed.
     vi.mocked(api.getDocumentById).mockResolvedValue({ ...document, status: 'failed' })
+    mockWeaknessList([weaknessItem('weak-1', 'lu-1', 'pending')])
     renderQueue()
-    await screen.findAllByText('核心概念')
+    await screen.findByRole('heading', { name: '核心概念' })
 
     expect(localStorage.getItem('zhifan.current-document')).toBeNull()
   })

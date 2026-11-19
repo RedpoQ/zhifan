@@ -45,6 +45,7 @@ from typing import Any, Mapping, Sequence
 from app.services.agent.agent_store import (
     ActionRecord,
     AgentStoreError,
+    ConversationBusy,
     ConversationRecord,
     DuplicateTerminalEvent,
     GrantRecord,
@@ -56,6 +57,7 @@ from app.services.agent.agent_store import (
     StoredEvent,
 )
 from app.services.agent.runtime_adapter import (
+    ACTIVE_RUN_STATES,
     RUN_STATE_ORDER,
     TERMINAL_RUN_STATES,
     EventType,
@@ -196,6 +198,29 @@ def _provider_call(row: Mapping[str, Any]) -> ProviderCallRecord:
     )
 
 
+def create_conversation_in_tx(
+    conn: sqlite3.Connection,
+    *,
+    conversation_id: str,
+    title: str,
+    created_at: str,
+    updated_at: str,
+) -> None:
+    """Create a conversation on a caller-owned connection (no begin/commit).
+
+    A study-thread create command binds thread + artifact note + conversation in
+    one SQLite transaction. This is the composable entry the thread service uses;
+    the public store method keeps owning its own ``BEGIN IMMEDIATE``.
+    """
+    repo.insert_conversation(
+        conn,
+        id=conversation_id,
+        title=title,
+        created_at=created_at,
+        updated_at=updated_at,
+    )
+
+
 class SqliteAgentStore:
     """Durable :class:`AgentStore`; one ``BEGIN IMMEDIATE`` per write."""
 
@@ -238,29 +263,13 @@ class SqliteAgentStore:
     def append_message(self, record: MessageRecord) -> MessageRecord:
         with self._write() as conn:
             conn.execute("BEGIN IMMEDIATE")
-            if repo.get_conversation(conn, record.conversation_id) is None:
-                raise AgentStoreError(f"unknown conversation {record.conversation_id}")
-            seq = repo.next_message_seq(conn, record.conversation_id)
-            created_at = _text(record.created_at) or _text(datetime.now(UTC))
             try:
-                repo.insert_message(
-                    conn,
-                    id=record.id,
-                    conversation_id=record.conversation_id,
-                    seq=seq,
-                    role=record.role,
-                    content=record.content,
-                    refs_json=_dump([dict(ref) for ref in record.refs]),
-                    created_at=created_at,  # type: ignore[arg-type]
-                )
-            except sqlite3.IntegrityError as exc:
-                if "messages.conversation_id, messages.seq" in str(exc):
-                    raise MessageSeqConflict(
-                        f"conversation {record.conversation_id} seq {seq} already used"
-                    ) from exc
-                raise AgentStoreError(str(exc)) from exc
+                stored = self._insert_message(conn, record)
+            except BaseException:
+                conn.rollback()
+                raise
             conn.commit()
-        return replace(record, seq=seq, created_at=_time(created_at))
+        return stored
 
     def list_messages(
         self, conversation_id: str, *, after_seq: int = 0, limit: int = 50
@@ -268,6 +277,15 @@ class SqliteAgentStore:
         with self._read() as conn:
             rows = repo.list_messages(
                 conn, conversation_id, after_seq=after_seq, limit=limit
+            )
+        return [_message(row) for row in rows]
+
+    def list_recent_messages(
+        self, conversation_id: str, *, limit: int = 50
+    ) -> Sequence[MessageRecord]:
+        with self._read() as conn:
+            rows = repo.list_recent_messages(
+                conn, conversation_id, limit=max(0, int(limit))
             )
         return [_message(row) for row in rows]
 
@@ -306,6 +324,57 @@ class SqliteAgentStore:
             conn.commit()
         return record
 
+    def insert_run_exclusive(self, record: RunRecord) -> RunRecord:
+        """Insert a run, refusing when the conversation already has an active one.
+
+        The check and the insert share one ``BEGIN IMMEDIATE`` transaction, so two
+        concurrent sends cannot both observe "no active run" and then both insert.
+        """
+
+        with self._write() as conn:
+            conn.execute("BEGIN IMMEDIATE")
+            active = repo.list_runs_in_states_for_conversation(
+                conn, record.conversation_id, states=tuple(sorted(ACTIVE_RUN_STATES))
+            )
+            if active:
+                conn.rollback()
+                raise ConversationBusy(
+                    f"conversation {record.conversation_id} already has an active run",
+                    run_id=str(active[0]["id"]),
+                )
+            try:
+                repo.insert_run(
+                    conn,
+                    id=record.id,
+                    conversation_id=record.conversation_id,
+                    state=str(record.state),
+                    runtime_kind=record.runtime_kind,
+                    config_json=_dump(dict(record.config)),
+                    user_input=record.user_input,
+                    context_json=_dump(dict(record.context)),
+                    created_at=_text(record.created_at),  # type: ignore[arg-type]
+                    updated_at=_text(record.updated_at),  # type: ignore[arg-type]
+                    started_at=_text(record.started_at),
+                    finished_at=_text(record.finished_at),
+                    finish_reason=None
+                    if record.finish_reason is None
+                    else str(record.finish_reason),
+                    error_code=record.error_code,
+                    error_message=record.error_message,
+                    last_seq=record.last_seq,
+                )
+            except sqlite3.IntegrityError as exc:
+                message = str(exc)
+                if "FOREIGN KEY" in message:
+                    conn.rollback()
+                    raise AgentStoreError(
+                        f"unknown conversation {record.conversation_id}"
+                    ) from exc
+                conn.rollback()
+                raise AgentStoreError(f"run {record.id} already exists") from exc
+            conn.commit()
+        return record
+
     def get_run(self, run_id: str) -> RunRecord | None:
         with self._read() as conn:
             row = repo.get_run(conn, run_id)
@@ -320,23 +389,50 @@ class SqliteAgentStore:
         now: datetime,
         fields: Mapping[str, object] | None = None,
     ) -> RunRecord | None:
+        updated, _message = self.settle_run(
+            run_id,
+            allowed_from=allowed_from,
+            to_state=to_state,
+            now=now,
+            fields=fields,
+            message=None,
+        )
+        return updated
+
+    def settle_run(
+        self,
+        run_id: str,
+        *,
+        allowed_from: frozenset[str],
+        to_state: str,
+        now: datetime,
+        fields: Mapping[str, object] | None,
+        message: MessageRecord | None = None,
+    ) -> tuple[RunRecord | None, MessageRecord | None]:
+        """Terminal CAS + assistant message, in one ``BEGIN IMMEDIATE``.
+
+        The transcript is part of the commit, not a best-effort follow-up: a run
+        marked ``completed`` without its answer would be unrecoverable, because no
+        later step may win the terminal CAS again. A failing message insert rolls
+        the whole transaction back, leaving the run active for a deliberate retry.
+        """
         with self._write() as conn:
             conn.execute("BEGIN IMMEDIATE")
             row = repo.get_run(conn, run_id)
             if row is None or row["state"] not in allowed_from:
                 conn.commit()
-                return None
+                return None, None
             try:
                 current = RunState(row["state"])
                 target = RunState(str(to_state))
             except ValueError:
                 conn.commit()
-                return None
+                return None, None
             if target not in RUN_STATE_ORDER[current]:
                 # The transition table is the contract; refuse an illegal jump
                 # even when the caller asked for it.
                 conn.commit()
-                return None
+                return None, None
             assignments: dict[str, object] = {}
             for key, value in (fields or {}).items():
                 assignments[key] = _text(value) if isinstance(value, datetime) else value
@@ -348,8 +444,46 @@ class SqliteAgentStore:
                 now=_text(now),  # type: ignore[arg-type]
                 assignments=assignments,
             )
+            if updated is None:
+                conn.commit()
+                return None, None
+            stored_message: MessageRecord | None = None
+            try:
+                if message is not None:
+                    stored_message = self._insert_message(conn, message)
+            except BaseException:
+                # Nothing of this settlement becomes visible.
+                conn.rollback()
+                raise
             conn.commit()
-        return None if updated is None else _run(updated)
+        return _run(updated), stored_message
+
+    def _insert_message(
+        self, conn: sqlite3.Connection, record: MessageRecord
+    ) -> MessageRecord:
+        """Insert one message with the next per-conversation ``seq``."""
+        if repo.get_conversation(conn, record.conversation_id) is None:
+            raise AgentStoreError(f"unknown conversation {record.conversation_id}")
+        seq = repo.next_message_seq(conn, record.conversation_id)
+        created_at = _text(record.created_at) or _text(datetime.now(UTC))
+        try:
+            repo.insert_message(
+                conn,
+                id=record.id,
+                conversation_id=record.conversation_id,
+                seq=seq,
+                role=record.role,
+                content=record.content,
+                refs_json=_dump([dict(ref) for ref in record.refs]),
+                created_at=created_at,  # type: ignore[arg-type]
+            )
+        except sqlite3.IntegrityError as exc:
+            if "messages.conversation_id, messages.seq" in str(exc):
+                raise MessageSeqConflict(
+                    f"conversation {record.conversation_id} seq {seq} already used"
+                ) from exc
+            raise AgentStoreError(str(exc)) from exc
+        return replace(record, seq=seq, created_at=_time(created_at))
 
     def list_runs_in_states(self, states: frozenset[str]) -> Sequence[RunRecord]:
         with self._read() as conn:
@@ -415,6 +549,23 @@ class SqliteAgentStore:
     def count_events(self, run_id: str) -> int:
         with self._read() as conn:
             return repo.count_run_events(conn, run_id)
+
+    def list_artifact_event_payloads(
+        self, conversation_id: str
+    ) -> Sequence[Mapping[str, object]]:
+        with self._read() as conn:
+            rows = repo.list_artifact_ready_payload_json(conn, conversation_id)
+        payloads: list[Mapping[str, object]] = []
+        for text in rows:
+            try:
+                payload = _load(text, {})
+            except (TypeError, ValueError):
+                # A corrupt historical payload is not a reason to hide the
+                # conversation's other cards.
+                continue
+            if isinstance(payload, Mapping):
+                payloads.append(dict(payload))
+        return payloads
 
     # -- authorizations ----------------------------------------------------
     def put_grant(self, record: GrantRecord) -> GrantRecord:
@@ -547,6 +698,17 @@ class SqliteAgentStore:
     def list_provider_calls(self, run_id: str) -> Sequence[ProviderCallRecord]:
         with self._read() as conn:
             rows = repo.list_provider_calls(conn, run_id)
+        return [_provider_call(row) for row in rows]
+
+    def list_provider_calls_between(
+        self, *, since: datetime, until: datetime
+    ) -> Sequence[ProviderCallRecord]:
+        with self._read() as conn:
+            rows = repo.list_provider_calls_between(
+                conn,
+                since=_text(since),  # type: ignore[arg-type]
+                until=_text(until),  # type: ignore[arg-type]
+            )
         return [_provider_call(row) for row in rows]
 
 

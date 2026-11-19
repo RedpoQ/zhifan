@@ -172,7 +172,14 @@ export function UploadCard({ onUploadStart, onUploadSuccess, onUploadError }: Up
           <p className="mt-2 max-w-lg text-sm leading-6 text-muted-foreground">
             拖拽文件到这里，或选择本地文件。支持 PDF / Markdown / PPTX / DOCX，单个文件不超过 10MB。
           </p>
-          <Button variant="primary" type="button" onClick={openPicker} disabled={status === 'uploading'} className="mt-5">
+          <Button
+            variant="primary"
+            type="button"
+            data-state={status}
+            onClick={openPicker}
+            disabled={status === 'uploading'}
+            className="mt-5"
+          >
             {status === 'uploading' ? <Loader2 className="h-4 w-4 motion-safe:animate-spin" /> : <Plus className="h-4 w-4" />}
             {status === 'uploading' ? '上传中' : '选择文件'}
           </Button>

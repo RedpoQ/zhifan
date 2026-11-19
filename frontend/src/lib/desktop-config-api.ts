@@ -7,6 +7,14 @@
 
 import { getTransport } from './transport'
 
+/**
+ * Legacy built-in provider catalog ids. Since the provider unification this is
+ * only the *write/catalog* enum (`ProviderInfo.id`, `ConnectionTestResult`,
+ * `LLMProviderConfig.provider`); the projected read surface below reports the
+ * user-chosen provider id as a plain string, exactly like the backend's
+ * `MaskedLLMProviderConfig.provider` / `ConfigStatus.provider` (which were
+ * widened by the projection commit). Do not narrow those back to this union.
+ */
 export type ProviderId = 'deepseek' | 'mimo'
 export type ConfigState = 'unconfigured' | 'configured' | 'connected' | 'failed'
 
@@ -23,7 +31,8 @@ export interface LLMProviderConfig {
 
 export interface DesktopConfig {
   llm: {
-    provider: ProviderId
+    /** Projected from the selected Agent provider: any user-chosen id. */
+    provider: string
     base_url: string
     model: string
     enabled: boolean
@@ -42,7 +51,8 @@ export interface DesktopConfigUpdateRequest {
 
 export interface ConfigStatus {
   configured: boolean
-  provider: ProviderId | null
+  /** Projected provider id (user-chosen, not limited to the built-in catalog). */
+  provider: string | null
   has_api_key: boolean
   base_url: string | null
   model: string | null

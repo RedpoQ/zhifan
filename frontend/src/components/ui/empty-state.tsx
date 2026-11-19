@@ -13,6 +13,7 @@ type EmptyStateProps = {
   label?: string
   className?: string
   'data-testid'?: string
+  'data-page-status'?: string
 }
 
 /**
@@ -22,7 +23,15 @@ type EmptyStateProps = {
  * 操作区只放真正可用的入口。空态常常就是工作区里唯一的内容，所以用主层级的
  * 面（见 `surface.ts`）：12px 工具条那样的轻面在页面底色上会看不出来。
  */
-export function EmptyState({ title, description, actions, label, className, 'data-testid': testId }: EmptyStateProps) {
+export function EmptyState({
+  title,
+  description,
+  actions,
+  label,
+  className,
+  'data-testid': testId,
+  'data-page-status': pageStatus,
+}: EmptyStateProps) {
   return (
     <section
       aria-label={label}
@@ -32,6 +41,7 @@ export function EmptyState({ title, description, actions, label, className, 'dat
         className,
       )}
       data-testid={testId}
+      data-page-status={pageStatus}
     >
       <p className="text-base font-semibold text-[var(--ink)]">{title}</p>
       {description ? <p className="mt-1 text-sm text-[var(--secondary)]">{description}</p> : null}

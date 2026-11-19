@@ -38,6 +38,12 @@ export interface PaneViewProps {
   registry?: ViewRegistry
   focused?: boolean
   adapterIndex?: AdapterIndex
+  /**
+   * 标签条已经上移到外壳顶栏（`lib/chrome/topbar-tabs.ts` 的唯一判定，由挂载方
+   * 算一次传下来）。为真时分区里**不再画第二条标签条**，但面板、`aria-controls`
+   * 目标与视图生命周期都不变。独立挂载的宿主（没有顶栏）保持默认 false。
+   */
+  hoistTabs?: boolean
 }
 
 export function PaneView({
@@ -46,6 +52,7 @@ export function PaneView({
   registry = defaultViewRegistry,
   focused = false,
   adapterIndex = workspaceAdapterIndex,
+  hoistTabs = false,
 }: PaneViewProps) {
   const state = useWorkspaceState(store)
   const pane = state.layout.panes[paneId] ?? null
@@ -65,7 +72,9 @@ export function PaneView({
       }
       onPointerDown={() => store.focusPane(paneId)}
     >
-      {pane ? <TabStrip paneId={paneId} pane={pane} store={store} focused={focused} /> : null}
+      {pane && !hoistTabs ? (
+        <TabStrip paneId={paneId} pane={pane} store={store} focused={focused} />
+      ) : null}
       <div
         id={`${paneId}-panel`}
         role="tabpanel"

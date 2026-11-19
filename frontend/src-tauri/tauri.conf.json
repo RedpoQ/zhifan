@@ -17,13 +17,17 @@
         "title": "知返",
         "width": 1200,
         "height": 800,
+        "minWidth": 760,
+        "minHeight": 560,
+        "backgroundColor": "#F7F5F0FF",
         "resizable": true,
         "fullscreen": false,
-        "visible": true
+        "visible": false
       }
     ],
     "security": {
-      "csp": null
+      "csp": "default-src 'self'; script-src 'self' 'sha256-PiJM20CHfeo24gHUch9dAeMJn0G3hFc2Kq5R6IsBA38='; style-src 'self' 'sha256-GueEnlDUp/GS1B7tDO2Hi+AZr3og0VKC0HaVfZkFrUA='; img-src 'self' data:; font-src 'self'; connect-src ipc: http://ipc.localhost; object-src 'none'; base-uri 'self'; form-action 'self'; frame-ancestors 'none'",
+      "devCsp": "default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; font-src 'self'; connect-src 'self' ipc: http://ipc.localhost ws://localhost:5173; object-src 'none'; base-uri 'self'; form-action 'self'; frame-ancestors 'none'"
     }
   },
   "bundle": {

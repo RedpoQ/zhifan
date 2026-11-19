@@ -10,6 +10,7 @@ from starlette.staticfiles import StaticFiles
 from app.api.router import api_router
 from app.models.schemas import HealthResponse
 from app.services import desktop_config_service
+from app.services.model_access import ModelUnavailable
 from app.storage.history import SupersededScopeError
 from app.storage.database import (
     get_default_database_path,
@@ -56,6 +57,17 @@ async def superseded_scope_handler(request, exc: SupersededScopeError):
     }})
 
 
+@app.exception_handler(ModelUnavailable)
+async def model_unavailable_handler(request, exc: ModelUnavailable):
+    """One shape for every "no model" answer: code + reason + message + entry.
+
+    Living here (and not in each endpoint) is what keeps question generation,
+    grounded AI tasks and document Q&A from drifting into three bodies; the
+    service supplies the facts, this handler supplies the transport.
+    """
+    return JSONResponse(status_code=503, content={"detail": exc.body()})
+
+
 app.include_router(api_router)
 
 
@@ -71,17 +83,10 @@ def init_app_state() -> None:
     # calls this directly. HTTP and IPC must observe the same initialized state.
     db_path = get_default_database_path()
     _initialize_startup_database(db_path)
-    # Facts written before ReviewTasks were created on the write path still own
-    # an executable task. Repair is idempotent; failures must fail startup.
-    from app.services.review_task_service import reconcile_all_review_tasks
-
-    repaired = reconcile_all_review_tasks(db_path=db_path)
-    if repaired.created:
-        logger.info(
-            "reconciled %s review task(s) across %s document(s)",
-            repaired.created,
-            repaired.documents,
-        )
+    # R1-005 phase 1: startup no longer reconciles review tasks. The weakness
+    # queue is retired, so there is nothing to repair into existence — and a
+    # read path must not write tasks even as a side effect of booting.
+    #
     # Startup-only repair for the two-connection finalization crash window: a
     # document can sit at status='parsed' although its source file and
     # metadata.json are already complete. Recovery writes only documents.status
@@ -110,17 +115,35 @@ def init_app_state() -> None:
     # registry stays empty on purpose: a run fails with MODEL_NOT_CONFIGURED
     # until a real runtime is connected, instead of pretending FakeRuntime is
     # a provider. Startup is never blocked by this.
+    services = None
     try:
         from app.services.agent.wiring import build_services, configure
         from app.services.agent_store_sqlite import build_store
 
         services = build_services(store=build_store(db_path), db_path=db_path)
-        configure(services)
         converged = services.runs.reconcile_after_restart()
+        configure(services)
         if converged:
             logger.info("converged %s interrupted agent run(s)", len(converged))
     except Exception as exc:  # noqa: BLE001 - startup must not be blocked
         logger.warning("Agent service initialization failed at startup: %s", exc)
+        services = None
+
+    # Append-only runtime assembly hook: the composition above is built with an
+    # empty runtime registry on purpose, so nothing above this line changes if
+    # assembly fails. A successful assembly makes the DSH adapter (the only
+    # concrete runtime) reachable through the existing RuntimeAdapter contract;
+    # the capability endpoint still reports ``no_runtime`` when it fails.
+    if services is not None:
+        try:
+            from app.services.agent.runtime_assembly import register_persisted_runtime
+
+            register_persisted_runtime(
+                services,
+                data_dir=infer_data_dir_from_db_path(db_path),
+            )
+        except Exception as exc:  # noqa: BLE001 - startup must not be blocked
+            logger.warning("Agent runtime assembly failed at startup: %s", exc)
 
     if os.environ.get("ZHIFAN_DESKTOP_MODE") == "1":
         # The legacy-credential migration used to run inside the config read
@@ -136,6 +159,26 @@ def init_app_state() -> None:
             desktop_config_service.migrate_legacy_credentials()
         except Exception as exc:  # noqa: BLE001 - startup must not be blocked
             logger.warning("Desktop credential migration failed at startup: %s", exc)
+        # The old llm section is a *migration source* from here on: one provider
+        # row (and one copy of its credential) is created the first time, then the
+        # agent_settings mark keeps every later start from importing it again - and
+        # from resurrecting a provider the user deleted on purpose. Runs after the
+        # credential migration above so it can read secrets.json, and never from a
+        # request path (a GET must not write - invariant 4).
+        try:
+            from app.services.agent.legacy_provider_migration import (
+                migrate_legacy_desktop_llm,
+            )
+            from app.services.agent.wiring import peek_services
+
+            wired = peek_services()
+            outcome = migrate_legacy_desktop_llm(
+                db_path=db_path,
+                providers=wired.providers if wired is not None else None,
+            )
+            logger.info("legacy desktop llm migration: %s", outcome.status)
+        except Exception as exc:  # noqa: BLE001 - startup must not be blocked
+            logger.warning("Legacy provider migration failed at startup: %s", exc)
         desktop_config_service.apply_saved_config_to_env()
 
 

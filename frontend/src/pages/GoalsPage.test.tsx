@@ -56,6 +56,19 @@ function LocationProbe() {
 }
 
 /** 真实路由形状：`/goals` 与 `/goals/:goalId` 是同一页面的两个路径。 */
+// 断言用的 fixture 名：目标名字来自测试自己的 summary()，不重复写死。
+// `GoalSummary.name` 允许为 null；这里断言的是 fixture 里那个具体的名字。
+const goalName = summary().name as string
+const secondGoalName = '第二个目标'
+const thirdGoalName = '第三个目标'
+
+/** 进度面板：`data-progress-status` 由页面已有状态派生。 */
+function progressPanel(): HTMLElement {
+  const panel = globalThis.document.querySelector<HTMLElement>('[data-progress-combined]')
+  expect(panel).not.toBeNull()
+  return panel as HTMLElement
+}
+
 function renderGoals(initialEntry = '/goals') {
   return render(
     <MemoryRouter initialEntries={[initialEntry]}>
@@ -276,8 +289,17 @@ describe('GoalsPage', () => {
         goalId: expect.any(String),
       }),
     )
-    expect((await screen.findAllByText(/尚未建立严格能力模型/)).length).toBeGreaterThan(0)
-    expect(screen.getByRole('heading', { name: '写一个小工具' })).toBeInTheDocument()
+    await waitFor(() =>
+      expect(globalThis.document.querySelector('[data-evidence-status]')).toHaveAttribute(
+        'data-evidence-status',
+        'not_established',
+      ),
+    )
+    expect(globalThis.document.querySelector('[data-evidence-status]')).toHaveAttribute(
+      'data-evidence-status',
+      'not_established',
+    )
+    expect(screen.getByRole('heading', { name: goalName })).toBeInTheDocument()
   })
 
   it('marks a task done without claiming the goal is complete', async () => {
@@ -317,17 +339,21 @@ describe('GoalsPage', () => {
 
     renderGoals()
 
-    await user.click(await screen.findByRole('button', { name: '写一个小工具' }))
+    await user.click(await screen.findByRole('button', { name: goalName }))
     await user.click(await screen.findByRole('button', { name: '完成' }))
 
     await waitFor(() =>
       expect(updatePlanTask).toHaveBeenCalledWith('goal-1', 'task-1', { status: 'done' }),
     )
     // The task says 已完成; the goal still says 进行中 and never says 目标已完成.
-    await waitFor(() => expect(screen.getByText('已完成')).toBeInTheDocument())
-    expect(screen.getAllByText('进行中').length).toBeGreaterThan(0)
-    expect(screen.queryByText('目标已完成')).not.toBeInTheDocument()
-    expect(screen.getByText(/完成任务不会改变目标状态/)).toBeInTheDocument()
+    const planSection = (await screen.findByRole('heading', { name: '当前计划' })).closest('section')
+    await waitFor(() => expect(planSection).toHaveTextContent(/已完成/))
+    expect(document.querySelector('[data-goal-id="goal-1"]')).toHaveTextContent('进行中')
+    expect(globalThis.document.querySelector('[data-goal-lifecycle-status]')).toHaveAttribute(
+      'data-goal-lifecycle-status',
+      'active',
+    )
+    expect(planSection).toHaveTextContent(/完成任务不会改变目标状态/)
   })
 
   it('pauses and resumes through explicit lifecycle actions', async () => {
@@ -347,7 +373,9 @@ describe('GoalsPage', () => {
     await waitFor(() =>
       expect(changeGoalLifecycle).toHaveBeenCalledWith('goal-1', { status: 'paused' }),
     )
-    expect(await screen.findByText('已暂停')).toBeInTheDocument()
+    await waitFor(() =>
+      expect(document.querySelector('[data-goal-id="goal-1"]')).toHaveTextContent('已暂停'),
+    )
   })
 })
 
@@ -359,22 +387,23 @@ describe('GoalsPage progress and reporting (W5-06/W5-07)', () => {
 
     renderGoals()
 
-    await user.click(await screen.findByRole('button', { name: '写一个小工具' }))
+    await user.click(await screen.findByRole('button', { name: goalName }))
 
-    expect(await screen.findByText('学习进度（四类分开）')).toBeInTheDocument()
-    expect(screen.getByText('不合并成百分比')).toBeInTheDocument()
-    expect(screen.getByRole('heading', { name: '活动完成' })).toBeInTheDocument()
-    expect(screen.getByRole('heading', { name: '任务完成' })).toBeInTheDocument()
-    expect(screen.getByRole('heading', { name: '自报' })).toBeInTheDocument()
-    expect(screen.getByRole('heading', { name: '证据结论' })).toBeInTheDocument()
-    expect(screen.getByText('user_report')).toBeInTheDocument()
-    expect(screen.getByText('未验证')).toBeInTheDocument()
-    expect(screen.getByText(/自报百分比 65%/)).toBeInTheDocument()
-    expect(screen.getAllByText(/尚未建立严格能力模型/).length).toBeGreaterThan(0)
-    // No total and no percentage-of-progress is rendered anywhere.
+    // 进度面板的状态与四类分区都由页面已有状态派生，断言不再依赖面板文案。
+    await waitFor(() => expect(progressPanel()).toHaveAttribute('data-progress-status', 'ready'))
+    const panel = progressPanel()
+    expect(panel).toHaveAttribute('data-progress-combined', 'none')
+    for (const section of ['activity', 'task', 'self_report', 'evidence']) {
+      expect(panel.querySelector(`[data-progress-section="${section}"]`)).not.toBeNull()
+    }
+    expect(panel).toHaveAttribute('data-self-report-source', 'user_report')
+    expect(panel).toHaveAttribute('data-self-report-verification', 'not_verified')
+    expect(panel).toHaveAttribute('data-self-report-percentages', '65')
+    expect(panel).toHaveAttribute('data-evidence-status', 'not_established')
+    // 反向断言：不得出现总进度或百分比进度。
     expect(screen.queryByText(/总进度/)).not.toBeInTheDocument()
     expect(screen.queryByText(/进度\s*\d+\s*%/)).not.toBeInTheDocument()
-    expect(screen.getAllByText(/不计算掌握率|不合并为全局掌握率/).length).toBeGreaterThan(0)
+    expect(panel.querySelectorAll('[data-progress-section]')).toHaveLength(4)
   })
 
   it('reports budget conflicts with numbers and leaves deadlines alone', async () => {
@@ -430,9 +459,10 @@ describe('GoalsPage progress and reporting (W5-06/W5-07)', () => {
     await user.click(screen.getByRole('button', { name: '检查冲突' }))
 
     await waitFor(() => expect(getBudgetConflicts).toHaveBeenCalledWith(120))
-    expect(await screen.findByText(/多出 30 分钟/)).toBeInTheDocument()
-    expect(screen.getByText(/减到 72 分钟/)).toBeInTheDocument()
-    expect(screen.getByText(/截止日期保持不变/)).toBeInTheDocument()
+    const budgetPanel = await screen.findByRole('region', { name: '周预算与多目标冲突' })
+    expect(budgetPanel).toHaveTextContent(/多出 30 分钟/)
+    expect(budgetPanel).toHaveTextContent(/减到 72 分钟/)
+    expect(budgetPanel).toHaveTextContent(/截止日期保持不变/)
   })
 
   it('previews a deterministic parse and saves the learner words as a self report', async () => {
@@ -491,8 +521,13 @@ describe('GoalsPage progress and reporting (W5-06/W5-07)', () => {
     await user.click(screen.getByRole('button', { name: '解析预览' }))
 
     await waitFor(() => expect(parseExternalReport).toHaveBeenCalledWith({ rawText: raw }))
-    expect(await screen.findByText('65%')).toBeInTheDocument()
-    expect(screen.getByText('30 分钟')).toBeInTheDocument()
+    // 解析预览是 aria-label="解析结果" 的 dl：按区域读属性化后的数据。
+    await waitFor(() =>
+      expect(globalThis.document.querySelector('[data-parse-table-status]')).not.toBeNull(),
+    )
+    const parsedPreview = globalThis.document.querySelector('[data-parse-table-status]')
+    expect(parsedPreview).toHaveTextContent('65%')
+    expect(parsedPreview).toHaveTextContent('30 分钟')
 
     await user.click(screen.getByRole('button', { name: '保存记录' }))
 
@@ -529,16 +564,16 @@ describe('GoalsPage goal detail deep link (C2-GOALDETAIL-01)', () => {
 
     const first = renderGoals('/goals/goal-2')
 
-    expect(await screen.findByRole('heading', { name: '第二个目标' })).toBeInTheDocument()
+    expect(await screen.findByRole('heading', { name: secondGoalName })).toBeInTheDocument()
     // 身份来自 URL：读的就是 URL 里那个 id，不是数组第一项。
     expect(getGoal).toHaveBeenCalledWith('goal-2')
-    expect(screen.queryByRole('heading', { name: '写一个小工具' })).not.toBeInTheDocument()
+    expect(screen.queryByRole('heading', { name: goalName })).not.toBeInTheDocument()
 
     // 刷新同一个 URL：还是同一个对象。
     first.unmount()
     renderGoals('/goals/goal-2')
 
-    expect(await screen.findByRole('heading', { name: '第二个目标' })).toBeInTheDocument()
+    expect(await screen.findByRole('heading', { name: secondGoalName })).toBeInTheDocument()
     expect(screen.getByTestId('location')).toHaveTextContent('/goals/goal-2')
   })
 
@@ -551,14 +586,18 @@ describe('GoalsPage goal detail deep link (C2-GOALDETAIL-01)', () => {
     renderGoals('/goals/goal-1')
 
     // 固定时钟 2026-11-07 → 2026-11-30 是 23 个日历日。
-    expect(await screen.findByText('截止 2026-11-30（还剩 23 天）')).toHaveAttribute(
+    const detailPanel = await screen.findByRole('region', { name: goalName })
+    const detailDeadline = detailPanel.querySelector('[data-deadline-status]')
+    expect(detailDeadline).toHaveAttribute('data-deadline-status', 'remaining')
+    expect(detailDeadline).toHaveTextContent('截止 2026-11-30（还剩 23 天）')
+
+    const listRow = document.querySelector('[data-goal-id="goal-1"]')
+    expect(listRow).not.toBeNull()
+    expect(listRow!.querySelector('[data-deadline-status]')).toHaveAttribute(
       'data-deadline-status',
       'remaining',
     )
-    expect(screen.getByText('2026-11-30（还剩 23 天）')).toHaveAttribute(
-      'data-deadline-status',
-      'remaining',
-    )
+    expect(listRow).toHaveTextContent('2026-11-30（还剩 23 天）')
   })
 
   it('returns to the full list without refetching or resetting it', async () => {
@@ -575,8 +614,8 @@ describe('GoalsPage goal detail deep link (C2-GOALDETAIL-01)', () => {
 
     renderGoals()
 
-    await user.click(await screen.findByRole('button', { name: '写一个小工具' }))
-    expect(await screen.findByRole('heading', { name: '写一个小工具' })).toBeInTheDocument()
+    await user.click(await screen.findByRole('button', { name: goalName }))
+    expect(await screen.findByRole('heading', { name: goalName })).toBeInTheDocument()
     expect(screen.getByTestId('location')).toHaveTextContent('/goals/goal-1')
     expect(listGoals).toHaveBeenCalledTimes(1)
 
@@ -584,13 +623,13 @@ describe('GoalsPage goal detail deep link (C2-GOALDETAIL-01)', () => {
 
     // 列表：全部目标都还在，没有兜底重置；来源卡片仍是当前项。
     expect(screen.getByTestId('location')).toHaveTextContent('/goals')
-    expect(screen.getByRole('button', { name: '第二个目标' })).toBeInTheDocument()
-    expect(screen.getByRole('button', { name: '第三个目标' })).toBeInTheDocument()
-    expect(screen.getByRole('button', { name: '写一个小工具' })).toHaveAttribute(
+    expect(screen.getByRole('button', { name: secondGoalName })).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: thirdGoalName })).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: goalName })).toHaveAttribute(
       'aria-current',
       'true',
     )
-    expect(screen.queryByRole('heading', { name: '写一个小工具' })).not.toBeInTheDocument()
+    expect(screen.queryByRole('heading', { name: goalName })).not.toBeInTheDocument()
     // 列表没有被重新拉取（不会因此把滚动/选中打乱）。
     expect(listGoals).toHaveBeenCalledTimes(1)
   })
@@ -603,15 +642,18 @@ describe('GoalsPage goal detail deep link (C2-GOALDETAIL-01)', () => {
     renderGoals('/goals/missing-goal')
 
     expect(await screen.findByRole('alert')).toHaveTextContent('目标不存在')
-    expect(screen.getByRole('heading', { name: '无法打开这个目标' })).toBeInTheDocument()
-    expect(screen.getAllByRole('link', { name: '返回目标列表' })[0]).toHaveAttribute(
+    expect(globalThis.document.querySelector('[data-goal-detail-error-status]')).toHaveAttribute(
+      'data-goal-detail-error-status',
+      'detail_unreadable',
+    )
+    expect(globalThis.document.querySelectorAll('a[href="/goals"]')[0]).toHaveAttribute(
       'href',
       '/goals',
     )
     // 不静默跳到别的目标，也不把列表换成空成功态。
-    expect(screen.queryByRole('heading', { name: '写一个小工具' })).not.toBeInTheDocument()
-    expect(screen.queryByText('还没有目标。')).not.toBeInTheDocument()
-    expect(screen.getByRole('button', { name: '写一个小工具' })).toBeInTheDocument()
+    expect(screen.queryByRole('heading', { name: goalName })).not.toBeInTheDocument()
+    expect(globalThis.document.querySelector('[data-goals-status="empty"]')).toBeNull()
+    expect(screen.getByRole('button', { name: goalName })).toBeInTheDocument()
 
     await user.click(screen.getAllByRole('link', { name: '返回目标列表' })[0])
     expect(screen.getByTestId('location')).toHaveTextContent('/goals')
@@ -700,7 +742,7 @@ describe('GoalsPage information architecture', () => {
     renderGoals('/goals/goal-1')
 
     const summaryBlock = await screen.findByTestId('goal-detail-summary')
-    expect(within(summaryBlock).getByText('目标内容')).toBeInTheDocument()
+    expect(within(summaryBlock).getByRole('heading', { name: '目标内容' })).toBeInTheDocument()
 
     // 完成条件：来自真实的 intent 字段，不是编的。
     expect(screen.getByTestId('goal-completion-criteria')).toHaveTextContent('能独立手写二分查找')
@@ -788,7 +830,7 @@ describe('GoalsPage lifecycle feedback ordering', () => {
 
     // 同一目标的下一次写入失败：屏幕上只能留最新的结果（错误）。
     await user.click(screen.getByRole('button', { name: '暂停' }))
-    expect(await screen.findByText('目标写入失败')).toBeInTheDocument()
+    expect(await screen.findByRole('alert')).toHaveTextContent('目标写入失败')
     expect(screen.queryByTestId('goal-lifecycle-notice')).not.toBeInTheDocument()
   })
 })

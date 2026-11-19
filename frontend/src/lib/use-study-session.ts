@@ -12,7 +12,7 @@ import {
   submitAnswer as submitAnswerRequest,
   submitReviewValidation,
 } from '@/lib/api'
-import { isContentRevisionSupersededError } from '@/lib/api-errors'
+import { isContentRevisionSupersededError, isModelNotConfiguredError } from '@/lib/api-errors'
 import type {
   AnswerPayload,
   AnswerSubmitResponse,
@@ -112,6 +112,8 @@ export type StudySession = {
   questionLoading: boolean
   nextQuestionLoading: boolean
   questionError: string | null
+  /** 「没有可用模型」的 reason（其余失败为 null）：页面据此显示同一份引导。 */
+  questionModelReason: string | null
   nextQuestionError: string | null
   revisionError: string | null
   setRevisionError: (message: string) => void
@@ -172,6 +174,7 @@ export function useStudySession({
   const [questionLoading, setQuestionLoading] = useState(false)
   const [nextQuestionLoading, setNextQuestionLoading] = useState(false)
   const [questionError, setQuestionError] = useState<string | null>(null)
+  const [questionModelReason, setQuestionModelReason] = useState<string | null>(null)
   const [nextQuestionError, setNextQuestionError] = useState<string | null>(null)
   const [revisionError, setRevisionError] = useState<string | null>(null)
   const [questionRetryCount, setQuestionRetryCount] = useState(0)
@@ -278,6 +281,7 @@ export function useStudySession({
       setQuestionError(null)
       setNextQuestionError(null)
       setRevisionError(null)
+      setQuestionModelReason(null)
       setQuestions([])
       setQuestionIndex(0)
       setCompletedQuestionCount(null)
@@ -327,8 +331,11 @@ export function useStudySession({
           if (isContentRevisionSupersededError(error)) {
             setRevisionError(error.message)
             setQuestionError(null)
+            setQuestionModelReason(null)
           } else {
             setQuestionError(error instanceof Error ? error.message : '加载检查题失败')
+            // 没有模型不是「加载失败」：页面显示配置引导，而不是错误警报。
+            setQuestionModelReason(isModelNotConfiguredError(error) ? error.reason : null)
           }
           setQuestions([])
         }
@@ -551,6 +558,7 @@ export function useStudySession({
     questionLoading,
     nextQuestionLoading,
     questionError,
+    questionModelReason,
     nextQuestionError,
     revisionError,
     setRevisionError,

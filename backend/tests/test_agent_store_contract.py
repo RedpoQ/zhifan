@@ -405,3 +405,43 @@ def test_provider_calls_keep_unknown_usage_unknown(store) -> None:
     assert recorded.usage_source == "unknown"
     assert recorded.total_tokens is None
     assert store.list_provider_calls("run-missing") == []
+
+
+def test_provider_calls_in_a_window_are_ordered_and_half_open(store) -> None:
+    _conversation(store)
+    _run(store)
+
+    def call(call_id: str, started_at: datetime) -> None:
+        store.record_provider_call(
+            ProviderCallRecord(
+                id=call_id,
+                run_id="run-1",
+                provider_profile_id="profile-1",
+                provider="deepseek-official",
+                model_id="deepseek-v4-flash",
+                started_at=started_at,
+                ended_at=started_at,
+                status="ok",
+                prompt_tokens=1,
+                completion_tokens=1,
+                total_tokens=2,
+                usage_source="provider",
+                cost_estimate=None,
+                cost_currency=None,
+                price_version=None,
+            )
+        )
+
+    call("call-early", NOW - timedelta(days=2))
+    call("call-inside", NOW)
+    call("call-late", NOW + timedelta(days=2))
+
+    # ``[since, until)``: the upper bound is exclusive, so a window that ends at
+    # a call's own timestamp does not include it.
+    inside = store.list_provider_calls_between(since=NOW, until=NOW + timedelta(seconds=1))
+    assert [record.id for record in inside] == ["call-inside"]
+
+    everything = store.list_provider_calls_between(
+        since=NOW - timedelta(days=3), until=NOW + timedelta(days=3)
+    )
+    assert [record.id for record in everything] == ["call-early", "call-inside", "call-late"]

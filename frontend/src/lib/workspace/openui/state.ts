@@ -13,6 +13,7 @@
  */
 
 import type { OpenUIArtifact } from './artifact'
+import { practiceChoiceForNode, type OpenUIPracticeChoice } from './practice'
 import { findDocumentNode, type OpenUIDocumentNode } from './validate'
 import type {
   OpenUIAnswer,
@@ -28,7 +29,8 @@ export type OpenUIInteractiveState = {
   sliderValues: Record<string, number>
   selectedExamples: Record<string, number>
   drafts: Record<string, string>
-  selections: Record<string, number>
+  /** 选项选择：渲染下标数组（单选也只有一个元素）。 */
+  selections: Record<string, number[]>
   submissions: Record<string, OpenUIAnswer>
 }
 
@@ -132,7 +134,7 @@ export function applyOpenUIInteraction(
     return submitAnswer(state, interaction.componentId, interaction.answer, node, artifact, now)
   }
 
-  const next = applyLocalAction(state, interaction, node)
+  const next = applyLocalAction(state, interaction, node, artifact)
   if (!next) return { state, submitted: null, ignored: true }
   return { state: next, submitted: null, ignored: false }
 }
@@ -145,6 +147,7 @@ function applyLocalAction(
   state: OpenUIInteractiveState,
   action: OpenUILocalAction,
   node: OpenUIDocumentNode,
+  artifact: OpenUIArtifact,
 ): OpenUIInteractiveState | null {
   const id = action.componentId
 
@@ -184,9 +187,17 @@ function applyLocalAction(
 
     case 'select-option': {
       if (node.component !== 'choice') return null
-      const options = textListProp(node, 'options')
-      if (action.optionIndex < 0 || action.optionIndex >= options.length) return null
-      return { ...state, selections: { ...state.selections, [id]: action.optionIndex } }
+      const practice = practiceChoiceForNode(artifact.document.nodes, artifact.practiceChoice, node)
+      const count = choiceOptionCount(node, practice)
+      if (action.optionIndex < 0 || action.optionIndex >= count) return null
+      const current = state.selections[id] ?? []
+      // 多选两端切换、单选覆盖：都由题目题型（绑定）决定，不能由客户端选。
+      const next = practice?.multiple
+        ? current.includes(action.optionIndex)
+          ? current.filter((index) => index !== action.optionIndex)
+          : [...current, action.optionIndex].sort((left, right) => left - right)
+        : [action.optionIndex]
+      return { ...state, selections: { ...state.selections, [id]: next } }
     }
   }
 }
@@ -208,8 +219,10 @@ function submitAnswer(
     return { state, submitted: null, ignored: true }
   }
 
-  const normalized = normalizeAnswer(answer, node)
+  const normalized = normalizeAnswer(answer, node, artifact)
   if (!normalized) return { state, submitted: null, ignored: true }
+
+  const hintUsed = Object.keys(state.hintsOpen).length > 0
 
   return {
     state: { ...state, submissions: { ...state.submissions, [componentId]: normalized } },
@@ -219,17 +232,36 @@ function submitAnswer(
       componentId,
       answer: normalized,
       submittedAt: now(),
+      ...(hintUsed ? { hintUsed: true } : {}),
     },
     ignored: false,
   }
 }
 
-function normalizeAnswer(answer: OpenUIAnswer, node: OpenUIDocumentNode): OpenUIAnswer | null {
+function normalizeAnswer(
+  answer: OpenUIAnswer,
+  node: OpenUIDocumentNode,
+  artifact: OpenUIArtifact,
+): OpenUIAnswer | null {
   if (node.component === 'choice') {
     if (answer.kind !== 'choice') return null
-    const options = textListProp(node, 'options')
-    if (answer.optionIndex < 0 || answer.optionIndex >= options.length) return null
-    return { kind: 'choice', optionIndex: answer.optionIndex }
+    const practice = practiceChoiceForNode(artifact.document.nodes, artifact.practiceChoice, node)
+    const count = choiceOptionCount(node, practice)
+    const raw = answer.optionIndices
+    if (!Array.isArray(raw) || raw.length === 0) return null
+    if (raw.some((index) => !Number.isInteger(index) || index < 0 || index >= count)) return null
+    const indices = [...new Set(raw)].sort((left, right) => left - right)
+    if (indices.length !== raw.length) return null
+    if (practice && !practice.multiple && indices.length !== 1) return null
+    // key 只从**当前 artifact 的绑定**里取，不从调用方传入，也不从文本推导。
+    // 下标与 key 的对应靠渲染顺序：渲染的就是绑定的 options。
+    const keys = practice ? indices.map((index) => practice.options[index].key) : []
+    if (practice && keys.length === 0) return null
+    return {
+      kind: 'choice',
+      optionIndices: indices,
+      ...(practice ? { selectedOptionKeys: keys } : {}),
+    }
   }
 
   if (node.component === 'shortAnswer') {
@@ -301,16 +333,22 @@ function readDrafts(value: unknown, artifact: OpenUIArtifact): Record<string, st
   return out
 }
 
-function readSelections(value: unknown, artifact: OpenUIArtifact): Record<string, number> {
-  const out: Record<string, number> = {}
+function readSelections(value: unknown, artifact: OpenUIArtifact): Record<string, number[]> {
+  const out: Record<string, number[]> = {}
   if (!isRecord(value)) return out
   for (const node of artifact.document.nodes) {
     if (node.component !== 'choice') continue
+    const practice = practiceChoiceForNode(artifact.document.nodes, artifact.practiceChoice, node)
+    const count = choiceOptionCount(node, practice)
     const entry = value[node.id]
-    const options = textListProp(node, 'options')
-    if (typeof entry !== 'number' || !Number.isInteger(entry)) continue
-    if (entry < 0 || entry >= options.length) continue
-    out[node.id] = entry
+    // 旧快照只存一个数字；读到数组和读到数字都要能恢复。
+    const raw = typeof entry === 'number' ? [entry] : entry
+    if (!Array.isArray(raw) || raw.length === 0) continue
+    if (raw.some((index) => typeof index !== 'number' || !Number.isInteger(index))) continue
+    if (raw.some((index) => index < 0 || index >= count)) continue
+    const indices = [...new Set(raw)].sort((left, right) => left - right)
+    if (!practice?.multiple && indices.length !== 1) continue
+    out[node.id] = indices
   }
   return out
 }
@@ -320,30 +358,92 @@ function readSubmissions(value: unknown, artifact: OpenUIArtifact): Record<strin
   if (!isRecord(value)) return out
   for (const node of artifact.document.nodes) {
     if (node.component !== 'shortAnswer' && node.component !== 'choice') continue
-    const normalized = decodeAnswer(value[node.id], node)
+    const normalized = decodeAnswer(value[node.id], node, artifact)
     if (normalized) out[node.id] = normalized
   }
   return out
 }
 
-function decodeAnswer(value: unknown, node: OpenUIDocumentNode): OpenUIAnswer | null {
+function decodeAnswer(
+  value: unknown,
+  node: OpenUIDocumentNode,
+  artifact: OpenUIArtifact,
+): OpenUIAnswer | null {
   if (!isRecord(value)) return null
   if (value.kind === 'choice') {
-    const optionIndex = value.optionIndex
-    if (typeof optionIndex !== 'number') return null
-    return normalizeAnswer({ kind: 'choice', optionIndex }, node)
+    // `optionIndex` 是旧快照/旧客户端形状，读成一个元素的选择。
+    const optionIndices = value.optionIndices ?? value.optionIndex
+    const list = typeof optionIndices === 'number' ? [optionIndices] : optionIndices
+    if (!Array.isArray(list)) return null
+    return normalizeAnswer({ kind: 'choice', optionIndices: list as number[] }, node, artifact)
   }
   if (value.kind === 'short-answer') {
     const text = value.text
     if (typeof text !== 'string') return null
-    return normalizeAnswer({ kind: 'short-answer', text }, node)
+    return normalizeAnswer({ kind: 'short-answer', text }, node, artifact)
   }
   return null
+}
+
+/** 选项数量：有绑定时以绑定为准（文档里的 options 不参与）。 */
+function choiceOptionCount(node: OpenUIDocumentNode, practice: OpenUIPracticeChoice | null): number {
+  if (practice) return practice.options.length
+  return textListProp(node, 'options').length
+}
+
+// ---------------------------------------------------------------------------
+// 联动值（bindSliderId）
+// ---------------------------------------------------------------------------
+
+/** 一张卡片里某个 `slider` 的当前值：状态里没有时回落到 `value`，再回落到 `min`。 */
+export type OpenUIBoundSlider = {
+  sliderId: string
+  label: string | null
+  /** 已夹到 slider 的 [min, max] 内；渲染层不再自己猜范围。 */
+  value: number
+  min: number
+  max: number
+}
+
+/**
+ * 读取 `bindSliderId` 指向的 slider 当前值。
+ *
+ * 纯函数，零请求：遍历、拖动、切示例都只改本地状态。引用无效、目标不是 slider、
+ * 或目标没有数值范围时返回 `null`——渲染层据此退化为“未联动”，不抛错。
+ */
+export function boundSliderReading(
+  node: OpenUIDocumentNode,
+  state: OpenUIInteractiveState,
+  nodes: OpenUIDocumentNode[],
+): OpenUIBoundSlider | null {
+  if (node.component === 'unsupported') return null
+  const bind = node.props.bindSliderId
+  if (typeof bind !== 'string') return null
+
+  const target = nodes.find((candidate) => candidate.id === bind)
+  if (!target || target.component !== 'slider') return null
+
+  const range = sliderRange(target)
+  if (!range) return null
+
+  const stored = state.sliderValues[target.id]
+  const fallback = numberProp(target, 'value') ?? range.min
+  const raw = typeof stored === 'number' && Number.isFinite(stored) ? stored : fallback
+  const value = clamp(raw, range.min, range.max)
+  const label = typeof target.props.label === 'string' ? target.props.label : null
+
+  return { sliderId: target.id, label, value, min: range.min, max: range.max }
 }
 
 // ---------------------------------------------------------------------------
 // 组件属性读取（已由校验层规范化，这里只做防御式读取）
 // ---------------------------------------------------------------------------
+
+function numberProp(node: OpenUIDocumentNode, key: string): number | null {
+  if (node.component === 'unsupported') return null
+  const value = node.props[key]
+  return typeof value === 'number' && Number.isFinite(value) ? value : null
+}
 
 function sliderRange(node: OpenUIDocumentNode): { min: number; max: number } | null {
   if (node.component !== 'slider') return null

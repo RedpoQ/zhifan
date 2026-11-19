@@ -47,7 +47,9 @@ function renderShell(path: string, loader?: () => Promise<null | Response>) {
     element: <AppShell />,
     children: [
       { path: '/study/:documentId', element: <h1>工作台</h1> },
+      { path: '/', element: <h1>首页</h1>, loader },
       { path: '/learning', element: <h1>工作区</h1>, loader: path.startsWith('/learning') ? undefined : loader },
+      { path: '/notes', element: <h1>历史笔记正文</h1>, loader },
       { path: '/review', element: <h1>复习正文</h1>, loader },
       { path: '/analysis/:documentId', element: <h1>学习地图正文</h1>, loader },
       { path: '/history/:documentId', element: <h1>历史正文</h1>, loader },
@@ -57,17 +59,29 @@ function renderShell(path: string, loader?: () => Promise<null | Response>) {
   return router
 }
 
-function openNavigation() {
-  const trigger = screen.getByRole('button', { name: '打开导航' })
-  fireEvent.click(trigger)
-  return { trigger, dialog: screen.getByRole('dialog', { name: '导航' }) }
+/** 导航抽屉的触发器：按 `aria-controls` 定位，不靠它的无障碍名。 */
+function navTrigger(): HTMLButtonElement {
+  const button = document.querySelector<HTMLButtonElement>('button[aria-controls="navigation-dialog"]')
+  if (!button) throw new Error('navigation trigger not rendered')
+  return button
 }
 
+function openNavigation() {
+  const trigger = navTrigger()
+  fireEvent.click(trigger)
+  return { trigger, dialog: screen.getByRole('dialog') }
+}
+
+/**
+ *  Drawer 里的代表性链接用现有导航：b0cfd3e7 删掉侧栏的「资料库/历史笔记」两个工具入口后，
+ *  抽屉只剩一级入口「开始新学习」（`/`）、底部「设置」与章节链接。这些用例考的是
+ *  抽屉链接的焦点与取消语义，与跳到哪条路由无关。
+ */
 describe('mobile navigation focus across route commits', () => {
   it.each([
-    ['/study/legacy-doc', '复习', '/review', false, false],
-    ['/learning', '复习', '/study/legacy-doc', true, false],
-    ['/study/legacy-doc', '复习', '/review', false, true],
+    ['/study/legacy-doc', '开始新学习', '/', false, false],
+    ['/learning', '开始新学习', '/study/legacy-doc', true, false],
+    ['/study/legacy-doc', '开始新学习', '/', false, true],
   ] as const)('restores focus after deferred navigation from %s via %s', async (from, label, to, redirects, desktopAtCommit) => {
     let complete!: () => void
     const pending = new Promise<void>((resolve) => { complete = resolve })
@@ -86,16 +100,16 @@ describe('mobile navigation focus across route commits', () => {
     await act(async () => { complete() })
     expect(router.state.location.pathname).toBe(to)
     expect(trigger.isConnected).toBe(false)
-    expect(desktopAtCommit ? screen.getByRole('main') : screen.getByRole('button', { name: '打开导航' })).toHaveFocus()
+    expect(desktopAtCommit ? screen.getByRole('main') : navTrigger()).toHaveFocus()
   })
 
   it('consumes same-destination navigation without stealing later programmatic route focus', async () => {
     const router = renderShell('/analysis/legacy-doc')
     const originalKey = router.state.location.key
     const { dialog } = openNavigation()
-    await act(async () => { fireEvent.click(within(dialog).getByRole('link', { name: '复习' })) })
+    await act(async () => { fireEvent.click(dialog.querySelector('a[href="/"]') as HTMLElement) })
     expect(router.state.location.key).not.toBe(originalKey)
-    expect(screen.getByRole('button', { name: '打开导航' })).toHaveFocus()
+    expect(navTrigger()).toHaveFocus()
     const main = screen.getByRole('main')
     main.focus()
     await act(async () => { await router.navigate('/history/legacy-doc') })
@@ -105,9 +119,9 @@ describe('mobile navigation focus across route commits', () => {
   it('restores focus after an immediate transition out of the workbench', async () => {
     const router = renderShell('/study/legacy-doc')
     const { dialog } = openNavigation()
-    await act(async () => { fireEvent.click(within(dialog).getByRole('link', { name: '复习' })) })
-    expect(router.state.location.pathname).toBe('/review')
-    expect(screen.getByRole('button', { name: '打开导航' })).toHaveFocus()
+    await act(async () => { fireEvent.click(dialog.querySelector('a[href="/"]') as HTMLElement) })
+    expect(router.state.location.pathname).toBe('/')
+    expect(navTrigger()).toHaveFocus()
   })
 
   it.each(['button', 'cancel', 'backdrop'])('restores the existing trigger on %s dismissal', (method) => {
@@ -135,7 +149,7 @@ describe('mobile navigation focus across route commits', () => {
     expect(screen.getByRole('main')).toHaveFocus()
   })
 
-  describe.each(['复习', '设置'])('%s native link behavior', (label) => {
+  describe.each(['开始新学习', '设置'])('%s native link behavior', (label) => {
     it.each([
       ['Control-click', { ctrlKey: true }, false],
       ['Meta-click', { metaKey: true }, false],
@@ -179,10 +193,10 @@ describe('mobile navigation focus across route commits', () => {
     const user = userEvent.setup()
     const router = renderShell('/study/legacy-doc')
     const { dialog } = openNavigation()
-    within(dialog).getByRole('link', { name: '复习' }).focus()
+    ;(dialog.querySelector('a[href="/"]') as HTMLElement).focus()
     await user.keyboard('{Enter}')
-    expect(router.state.location.pathname).toBe('/review')
+    expect(router.state.location.pathname).toBe('/')
     expect(dialog).not.toHaveAttribute('open')
-    expect(screen.getByRole('button', { name: '打开导航' })).toHaveFocus()
+    expect(navTrigger()).toHaveFocus()
   })
 })

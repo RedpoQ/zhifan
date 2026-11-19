@@ -2,11 +2,33 @@ import { fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { describe, expect, it, vi } from 'vitest'
 
 import { OpenUIView } from './OpenUIView'
-import { createOpenUIAdapter } from './openui-adapter'
+import { createOpenUIAdapter, type OpenUIHostOptions } from './openui-adapter'
 import { OPENUI_ARTIFACT_SCHEMA_VERSION } from '@/lib/workspace/openui/artifact'
 import { OPENUI_CATALOG_VERSION } from '@/lib/workspace/openui/catalog'
 import type { OpenUISubmission } from '@/lib/workspace/openui/actions'
 import type { ContentRef } from '@/lib/workspace/content-ref'
+
+const openContent = vi.hoisted(() => vi.fn())
+vi.mock('@/lib/workspace/open-content', () => ({ openContent }))
+
+
+/**
+ * artifact 的内容与无障碍名都是**测试数据**（`artifactInput()` 生成的 payload），
+ * 断言引用同一份常量；状态断言读 `data-state`，草稿值与错误信息也用常量。
+ */
+const ART = {
+  mdText: '先看正文\n- 第一点',
+  mdTextUpdated: '正文还在',
+  step: '取中点',
+  sliderLabel: '数组长度',
+  hintSummary: '想不出来？',
+  hintBody: '先看中间元素',
+  shortPrompt: '解释二分查找',
+  choicePrompt: '下一步做什么',
+  submitError: '网络中断',
+}
+const TYPED_UNCHANGED = '每次比较中点'
+const TYPED_ANSWER = '每次取中点比较'
 
 const CONTENT: ContentRef = { kind: 'openui', id: 'art_1' }
 const INIT = { paneId: 'pane_1', tabId: 'tab_1' }
@@ -22,8 +44,8 @@ function artifactInput(overrides: Record<string, unknown> = {}) {
     title: '二分查找入门',
     document: {
       components: [
-        { id: 'intro', component: 'markdown', props: { text: '先看正文\n- 第一点' } },
-        { id: 'steps', component: 'steps', props: { title: '三步', steps: ['取中点', '比较', '缩小区间'] } },
+        { id: 'intro', component: 'markdown', props: { text: ART.mdText } },
+        { id: 'steps', component: 'steps', props: { title: '三步', steps: [ART.step, '比较', '缩小区间'] } },
         {
           id: 'compare',
           component: 'comparison',
@@ -32,11 +54,11 @@ function artifactInput(overrides: Record<string, unknown> = {}) {
         {
           id: 'slider',
           component: 'slider',
-          props: { label: '数组长度', min: 0, max: 10, step: 1, examples: [{ label: '中点', value: 5 }] },
+          props: { label: ART.sliderLabel, min: 0, max: 10, step: 1, examples: [{ label: '中点', value: 5 }] },
         },
-        { id: 'hint', component: 'hint', props: { summary: '想不出来？', body: '先看中间元素' } },
-        { id: 'short', component: 'shortAnswer', props: { prompt: '解释二分查找', maxLength: 100 } },
-        { id: 'choice', component: 'choice', props: { prompt: '下一步做什么', options: ['比较中点', '重排数组'] } },
+        { id: 'hint', component: 'hint', props: { summary: ART.hintSummary, body: ART.hintBody } },
+        { id: 'short', component: 'shortAnswer', props: { prompt: ART.shortPrompt, maxLength: 100 } },
+        { id: 'choice', component: 'choice', props: { prompt: ART.choicePrompt, options: ['比较中点', '重排数组'] } },
         { id: 'result', component: 'result', props: { status: 'partial', title: '部分正确' } },
       ],
     },
@@ -77,15 +99,16 @@ describe('渲染 catalog 组件', () => {
 
     expect(screen.getByTestId('openui-view')).toBeInTheDocument()
     expect(screen.getByTestId('openui-block-intro')).toHaveAttribute('data-component', 'markdown')
-    expect(screen.getByText('先看正文')).toBeInTheDocument()
-    expect(screen.getByText('取中点')).toBeInTheDocument()
-    expect(screen.getByText('O(log n)')).toBeInTheDocument()
-    expect(screen.getByRole('slider', { name: '数组长度' })).toBeInTheDocument()
-    expect(screen.getByRole('button', { name: '想不出来？' })).toBeInTheDocument()
-    expect(screen.getByRole('textbox', { name: '解释二分查找' })).toBeInTheDocument()
-    expect(screen.getByRole('radiogroup', { name: '下一步做什么' })).toBeInTheDocument()
-    expect(screen.getByTestId('openui-result-status')).toHaveTextContent('部分正确')
-    expect(screen.getByTestId('openui-meta')).toHaveTextContent('修订 3')
+    expect(screen.getByTestId('openui-block-intro')).toHaveTextContent(ART.mdText.split('\n')[0] as string)
+    expect(screen.getByTestId('openui-block-steps')).toHaveTextContent(ART.step)
+    expect(screen.getByTestId('openui-block-compare')).toHaveTextContent('O(log n)')
+    // 交互控件的无障碍名来自 artifact 数据，直接用数据本身断言。
+    expect(screen.getByRole('slider', { name: ART.sliderLabel })).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: ART.hintSummary })).toBeInTheDocument()
+    expect(screen.getByRole('textbox', { name: ART.shortPrompt })).toBeInTheDocument()
+    expect(screen.getByRole('group', { name: ART.choicePrompt })).toBeInTheDocument()
+    expect(screen.getByTestId('openui-result-status')).toHaveAttribute('data-state', 'partial')
+    expect(screen.getByTestId('openui-meta')).toHaveTextContent('3')
   })
 
   it('白名单外组件降级为可读占位，其余内容照常渲染', async () => {
@@ -93,7 +116,7 @@ describe('渲染 catalog 组件', () => {
       artifactInput({
         document: {
           components: [
-            { id: 'intro', component: 'markdown', props: { text: '正文还在' } },
+            { id: 'intro', component: 'markdown', props: { text: ART.mdTextUpdated } },
             { id: 'weird', component: 'spreadsheet', props: { cells: [] } },
           ],
         },
@@ -101,7 +124,7 @@ describe('渲染 catalog 组件', () => {
     )
 
     expect(screen.getByTestId('openui-unsupported')).toHaveTextContent('spreadsheet')
-    expect(screen.getByText('正文还在')).toBeInTheDocument()
+    expect(screen.getByTestId('openui-block-intro')).toHaveTextContent(ART.mdTextUpdated)
   })
 
   it('未知版本只显示原始文本，不出现交互控件', async () => {
@@ -119,14 +142,14 @@ describe('本地交互零请求', () => {
     const fetchSpy = vi.spyOn(globalThis, 'fetch')
     const { adapter, onSubmit } = await mountReady()
 
-    fireEvent.click(screen.getByRole('button', { name: '想不出来？' }))
-    expect(screen.getByText('先看中间元素')).toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: ART.hintSummary }))
+    expect(screen.getByTestId('openui-block-hint')).toHaveTextContent(ART.hintBody)
 
-    fireEvent.change(screen.getByRole('slider', { name: '数组长度' }), { target: { value: '7' } })
+    fireEvent.change(screen.getByRole('slider', { name: ART.sliderLabel }), { target: { value: '7' } })
     fireEvent.click(screen.getByRole('button', { name: '中点' }))
 
-    fireEvent.change(screen.getByRole('textbox', { name: '解释二分查找' }), {
-      target: { value: '每次比较中点' },
+    fireEvent.change(screen.getByRole('textbox', { name: ART.shortPrompt }), {
+      target: { value: TYPED_UNCHANGED },
     })
     fireEvent.click(screen.getByRole('radio', { name: '比较中点' }))
 
@@ -136,8 +159,8 @@ describe('本地交互零请求', () => {
     expect(snapshot.interactive.hintsOpen.hint).toBe(true)
     expect(snapshot.interactive.sliderValues.slider).toBe(5)
     expect(snapshot.interactive.selectedExamples.slider).toBe(0)
-    expect(snapshot.interactive.drafts.short).toBe('每次比较中点')
-    expect(snapshot.interactive.selections.choice).toBe(0)
+    expect(snapshot.interactive.drafts.short).toBe(TYPED_UNCHANGED)
+    expect(snapshot.interactive.selections.choice).toEqual([0])
 
     expect(fetchSpy).not.toHaveBeenCalled()
     expect(onSubmit).not.toHaveBeenCalled()
@@ -160,8 +183,8 @@ describe('提交', () => {
   it('短答提交只回调一次，重复点击不再触发', async () => {
     const { adapter, onSubmit } = await mountReady()
 
-    fireEvent.change(screen.getByRole('textbox', { name: '解释二分查找' }), {
-      target: { value: '每次取中点比较' },
+    fireEvent.change(screen.getByRole('textbox', { name: ART.shortPrompt }), {
+      target: { value: TYPED_ANSWER },
     })
     const submit = screen.getByRole('button', { name: '提交回答' })
     fireEvent.click(submit)
@@ -172,7 +195,7 @@ describe('提交', () => {
       artifactId: 'art_1',
       revision: 3,
       componentId: 'short',
-      answer: { kind: 'short-answer', text: '每次取中点比较' },
+      answer: { kind: 'short-answer', text: TYPED_ANSWER },
     })
     expect(screen.getByTestId('openui-submitted')).toBeInTheDocument()
 
@@ -190,11 +213,14 @@ describe('提交', () => {
     fireEvent.click(submit)
 
     await waitFor(() => expect(onSubmit).toHaveBeenCalledTimes(1))
-    expect(onSubmit.mock.calls[0][0].answer).toEqual({ kind: 'choice', optionIndex: 0 })
+    expect(onSubmit.mock.calls[0][0].answer).toEqual({
+      kind: 'choice',
+      optionIndices: [0],
+    })
   })
 
   it('提交失败给出提示，但不回滚记录（避免重复写入）', async () => {
-    const onSubmit = vi.fn(() => Promise.reject(new Error('网络中断')))
+    const onSubmit = vi.fn(() => Promise.reject(new Error(ART.submitError)))
     const adapter = createOpenUIAdapter(INIT, {
       resolveArtifact: async () => artifactInput(),
       onSubmit,
@@ -207,10 +233,344 @@ describe('提交', () => {
     fireEvent.click(screen.getByRole('radio', { name: '比较中点' }))
     fireEvent.click(screen.getByRole('button', { name: '提交选择' }))
 
-    expect(await screen.findByText('网络中断')).toBeInTheDocument()
+    expect(await screen.findByRole('alert')).toHaveTextContent(ART.submitError)
     const snapshot = adapter.openui.getSnapshot()
     if (snapshot.status !== 'ready') throw new Error('expected ready')
-    expect(snapshot.interactive.submissions.choice).toEqual({ kind: 'choice', optionIndex: 0 })
+    expect(snapshot.interactive.submissions.choice).toEqual({
+      kind: 'choice',
+      optionIndices: [0],
+    })
+  })
+})
+
+describe('绑定到题目的多选练习卡', () => {
+  const PRACTICE = {
+    interactionMode: 'multiple_choice',
+    options: [
+      { key: 'A', text: '原文里的第一项' },
+      { key: 'B', text: '原文里的第二项' },
+      { key: 'C', text: '原文没有的第三项' },
+    ],
+  }
+
+  function boundInput() {
+    return artifactInput({
+      practiceQuestionId: 'question-001',
+      // 文档里写的是别的选项文本：渲染与判定都以**后端验证过的绑定**为准。
+      document: {
+        components: [
+          { id: 'choice', component: 'choice', props: { prompt: ART.choicePrompt, options: ['甲', '乙'] } },
+        ],
+      },
+      practiceChoice: PRACTICE,
+    })
+  }
+
+  it('渲染绑定里的选项，多选是原生复选框并给出可见提示', async () => {
+    await mountReady(boundInput())
+
+    const group = screen.getByRole('group', { name: ART.choicePrompt })
+    expect(group).toBeInTheDocument()
+    const boxes = screen.getAllByRole('checkbox')
+    expect(boxes).toHaveLength(3)
+    expect(boxes.map((box) => (box.closest('label')?.textContent ?? '').trim())).toEqual([
+      '原文里的第一项',
+      '原文里的第二项',
+      '原文没有的第三项',
+    ])
+    // 文档里的选项不会显示：绑定才是这份练习卡的选项集合。
+    expect(screen.queryByText('甲')).toBeNull()
+    expect(screen.getByText(/多选题：可以选中多项/)).toBeInTheDocument()
+  })
+
+  it('可多选、可取消，提交一次并带上题目 option key', async () => {
+    const { adapter, onSubmit } = await mountReady(boundInput())
+
+    const boxes = screen.getAllByRole('checkbox')
+    fireEvent.click(boxes[0] as HTMLElement)
+    fireEvent.click(boxes[2] as HTMLElement)
+    const snapshot = adapter.openui.getSnapshot()
+    if (snapshot.status !== 'ready') throw new Error('expected ready')
+    expect(snapshot.interactive.selections.choice).toEqual([0, 2])
+
+    fireEvent.click(boxes[2] as HTMLElement)
+    fireEvent.click(boxes[2] as HTMLElement)
+    fireEvent.click(screen.getByRole('button', { name: '提交选择' }))
+    fireEvent.click(screen.getByRole('button', { name: '提交选择' }))
+
+    await waitFor(() => expect(onSubmit).toHaveBeenCalledTimes(1))
+    expect(onSubmit.mock.calls[0][0].answer).toEqual({
+      kind: 'choice',
+      optionIndices: [0, 2],
+      selectedOptionKeys: ['A', 'C'],
+    })
+  })
+
+  it('复选框可用键盘聚焦，且提交前必须至少选中一项', async () => {
+    await mountReady(boundInput())
+
+    const submit = screen.getByRole('button', { name: '提交选择' })
+    expect(submit).toBeDisabled()
+
+    const first = screen.getAllByRole('checkbox')[0] as HTMLInputElement
+    first.focus()
+    expect(first).toHaveFocus()
+    expect(first.type).toBe('checkbox')
+
+    fireEvent.click(first)
+    expect(screen.getByRole('button', { name: '提交选择' })).toBeEnabled()
+  })
+
+  it('绑定存在但文档有多个选项组件时给出降级说明，且不提交 key', async () => {
+    const { adapter, onSubmit } = await mountReady(
+      artifactInput({
+        practiceQuestionId: 'question-001',
+        document: {
+          components: [
+            { id: 'choice', component: 'choice', props: { prompt: ART.choicePrompt, options: ['甲', '乙'] } },
+            { id: 'choice2', component: 'choice', props: { prompt: '第二组', options: ['丙', '丁'] } },
+          ],
+        },
+        practiceChoice: PRACTICE,
+      }),
+    )
+
+    expect(screen.getByText(/处内容已降级或忽略/)).toBeInTheDocument()
+    expect(screen.getByText(/多个选项组件/)).toBeInTheDocument()
+    fireEvent.click(screen.getAllByRole('radio')[0] as HTMLElement)
+    fireEvent.click(screen.getAllByRole('button', { name: '提交选择' })[0] as HTMLElement)
+
+    await waitFor(() => expect(onSubmit).toHaveBeenCalledTimes(1))
+    expect(onSubmit.mock.calls[0][0].answer).toEqual({ kind: 'choice', optionIndices: [0] })
+    const snapshot = adapter.openui.getSnapshot()
+    expect(snapshot.status).toBe('ready')
+  })
+})
+
+describe('Catalog v2 图形与联动', () => {
+  function v2ArtifactInput(overrides: Record<string, unknown> = {}) {
+    return artifactInput({
+      document: {
+        components: [
+          {
+            id: 'n',
+            component: 'slider',
+            props: { label: '步数', min: 0, max: 2, step: 1, value: 0 },
+          },
+          {
+            id: 'graph',
+            component: 'diagram',
+            props: {
+              title: '执行流程',
+              layout: 'flow',
+              nodes: [
+                { id: 'a', label: '准备' },
+                { id: 'b', label: '执行' },
+              ],
+              edges: [{ from: 'a', to: 'b', label: '然后' }],
+            },
+          },
+          {
+            id: 'trace',
+            component: 'codeTrace',
+            props: {
+              title: '逐行轨迹',
+              code: 'x = 1\ny = 2\nz = 3',
+              steps: [
+                { line: 1, note: '赋初值' },
+                { line: 2, note: '第二步' },
+                { line: 3, note: '收尾' },
+              ],
+              bindSliderId: 'n',
+            },
+          },
+          {
+            id: 'curve',
+            component: 'plot',
+            props: {
+              title: '结果曲线',
+              xMin: 0,
+              xMax: 10,
+              yMin: 0,
+              yMax: 100,
+              points: [
+                { x: 1, y: 10 },
+                { x: 9, y: 90 },
+              ],
+              bindSliderId: 'n',
+            },
+          },
+        ],
+      },
+      ...overrides,
+    })
+  }
+
+  it('结构图/代码轨迹/曲线都渲染，且都是 SVG + 文本', async () => {
+    await mountReady(v2ArtifactInput())
+
+    expect(screen.getByTestId('openui-block-graph')).toHaveAttribute('data-component', 'diagram')
+    expect(screen.getByTestId('openui-diagram').tagName.toLowerCase()).toBe('svg')
+    expect(screen.getByTestId('openui-block-graph')).toHaveTextContent('准备')
+    expect(screen.getByTestId('openui-codetrace-code')).toHaveTextContent('x = 1')
+    expect(screen.getByTestId('openui-codetrace-step-2')).toHaveTextContent('收尾')
+    expect(screen.getByTestId('openui-plot').tagName.toLowerCase()).toBe('svg')
+    // 模型给的任何标记都不会被当成 HTML：只有文本节点。
+    expect(document.querySelector('script')).toBeNull()
+  })
+
+  it('拖动 slider 同时改变轨迹当前步骤与曲线标记（零请求）', async () => {
+    const fetchSpy = vi.spyOn(globalThis, 'fetch')
+    const { adapter, onSubmit } = await mountReady(v2ArtifactInput())
+
+    const firstActive = screen.getByTestId('openui-codetrace-active-trace')
+    expect(firstActive).toHaveAttribute('data-line', '1')
+    const before = Number(screen.getByTestId('openui-plot-marker-curve').getAttribute('x1'))
+
+    fireEvent.change(screen.getByRole('slider', { name: '步数' }), { target: { value: '2' } })
+
+    expect(screen.getByTestId('openui-codetrace-active-trace')).toHaveAttribute('data-line', '3')
+    const after = Number(screen.getByTestId('openui-plot-marker-curve').getAttribute('x1'))
+    expect(after).toBeGreaterThan(before)
+    expect(after).toBeLessThanOrEqual(360)
+
+    const snapshot = adapter.openui.getSnapshot()
+    if (snapshot.status !== 'ready') throw new Error('expected ready')
+    expect(snapshot.interactive.sliderValues.n).toBe(2)
+    expect(fetchSpy).not.toHaveBeenCalled()
+    expect(onSubmit).not.toHaveBeenCalled()
+    fetchSpy.mockRestore()
+  })
+
+  it('v1 旧卡片（catalogVersion 1）仍按同一套白名单渲染', async () => {
+    await mountReady(artifactInput({ catalogVersion: 1 }))
+
+    expect(screen.getByTestId('openui-view')).toBeInTheDocument()
+    expect(screen.getByRole('slider', { name: ART.sliderLabel })).toBeInTheDocument()
+    expect(screen.getByTestId('openui-meta')).toHaveTextContent('catalog v1')
+  })
+})
+
+describe('本次作答的反馈', () => {
+  async function submitWith(feedback: unknown) {
+    const onSubmit = vi.fn(() => Promise.resolve(feedback))
+    const adapter = createOpenUIAdapter(INIT, {
+      resolveArtifact: async () => artifactInput(),
+      // 这里故意回传畸形值：反馈解码属于适配器，不能被测试的类型标注替代。
+      onSubmit: onSubmit as unknown as OpenUIHostOptions['onSubmit'],
+    })
+    render(
+      <OpenUIView content={CONTENT} paneId={INIT.paneId} tabId={INIT.tabId} active adapter={adapter} />,
+    )
+    await adapter.load(CONTENT)
+    fireEvent.click(screen.getByRole('radio', { name: '比较中点' }))
+    fireEvent.click(screen.getByRole('button', { name: '提交选择' }))
+    return { adapter, onSubmit }
+  }
+
+  it('答错时显示盲区与复习入口，入口打开同一条复习会话', async () => {
+    openContent.mockClear()
+    await submitWith({
+      judgement: { result: 'wrong', source: 'app_judged', missingPoint: '', errorReason: '未覆盖要点' },
+      blindSpot: {
+        kind: 'wrong_answer',
+        recorded: true,
+        weaknessItemId: 'weakness-1',
+        missingPoint: '缺少对「边界条件」的说明',
+        errorReason: '未覆盖要点',
+      },
+      review: {
+        sessionId: 'review-session-1',
+        scheduleId: 'schedule-1',
+        dueAt: null,
+        state: 'scheduled',
+        reasons: ['no_explicit_due_date'],
+        scopeKind: 'concept',
+      },
+      notes: [],
+    })
+
+    const panel = await screen.findByTestId('openui-practice-feedback')
+    expect(panel).toHaveTextContent('答错了，已记入盲区')
+    expect(screen.getByTestId('openui-feedback-verdict')).toHaveTextContent('后端判定 · 错误')
+    expect(screen.getByTestId('openui-feedback-detail')).toHaveTextContent('缺少对「边界条件」的说明')
+    expect(screen.getByTestId('openui-review-reasons')).toHaveTextContent('未指定复习日期')
+
+    fireEvent.click(screen.getByTestId('openui-open-review'))
+    expect(openContent).toHaveBeenCalledWith({ kind: 'review', id: 'review-session-1' })
+  })
+
+  it('未绑定题目时不谎称已判定，也不给复习入口', async () => {
+    await submitWith({
+      judgement: { result: 'unknown', source: 'not_judged', reason: 'artifact_not_bound_to_question' },
+      blindSpot: { kind: 'diagnosis_pending', recorded: false },
+      review: null,
+      notes: ['artifact_not_bound_to_question'],
+    })
+
+    const panel = await screen.findByTestId('openui-practice-feedback')
+    expect(panel).toHaveTextContent('已记录本次作答，尚未自动判定')
+    expect(screen.getByTestId('openui-feedback-verdict')).toHaveTextContent('未自动判定对错')
+    expect(screen.getByTestId('openui-feedback-notes')).toHaveTextContent('未判定对错')
+    expect(screen.queryByTestId('openui-open-review')).not.toBeInTheDocument()
+  })
+
+  it('用了提示且答对时只说提示依赖，不说答错', async () => {
+    await submitWith({
+      judgement: { result: 'correct', source: 'app_judged' },
+      blindSpot: {
+        kind: 'hint_dependency',
+        recorded: true,
+        weaknessItemId: 'weakness-2',
+        missingPoint: '作答前依赖提示，未独立回忆该要点。',
+      },
+      review: { sessionId: 'review-session-2', dueAt: null, reasons: [], scopeKind: 'concept' },
+      notes: [],
+    })
+
+    const panel = await screen.findByTestId('openui-practice-feedback')
+    expect(panel).toHaveTextContent('作答前用了提示，已记为待复习要点')
+    expect(screen.getByTestId('openui-feedback-verdict')).toHaveTextContent('后端判定 · 正确')
+    expect(panel).not.toHaveTextContent('答错')
+  })
+
+  it('仅有选项序号时说明未判定，并转述“提示已作为独立证据记录”', async () => {
+    await submitWith({
+      judgement: { result: 'unknown', source: 'not_judged', reason: 'hint_evidence_only' },
+      blindSpot: { kind: 'hint_dependency', recorded: true, weaknessItemId: 'weakness-3' },
+      review: { sessionId: 'review-session-3', dueAt: null, reasons: [], scopeKind: 'concept' },
+      notes: ['hint_evidence_recorded_without_judgement'],
+    })
+
+    const panel = await screen.findByTestId('openui-practice-feedback')
+    expect(panel).toHaveTextContent('作答前用了提示，已记为待复习要点')
+    expect(screen.getByTestId('openui-feedback-verdict')).toHaveTextContent('未自动判定对错')
+    expect(screen.getByTestId('openui-feedback-notes')).toHaveTextContent(
+      '提示使用已作为独立证据记录',
+    )
+  })
+
+  it('保留更早的错因记录时明确说明，不引用本次的提示文案', async () => {
+    await submitWith({
+      judgement: { result: 'correct', source: 'app_judged' },
+      blindSpot: { kind: 'hint_dependency', recorded: true, weaknessItemId: 'weakness-4' },
+      review: { sessionId: 'review-session-4', dueAt: null, reasons: [], scopeKind: 'concept' },
+      notes: ['hint_preserved_existing_failure_evidence'],
+    })
+
+    const panel = await screen.findByTestId('openui-practice-feedback')
+    expect(panel).toHaveTextContent('作答前用了提示，已记为待复习要点')
+    expect(screen.getByTestId('openui-feedback-notes')).toHaveTextContent(
+      '原记录保持不变',
+    )
+    expect(screen.queryByTestId('openui-feedback-detail')).not.toBeInTheDocument()
+  })
+
+  it('畸形回执不产出反馈块，也不影响已提交的内容', async () => {
+    await submitWith({ judgement: 'not-an-object' })
+
+    await waitFor(() => expect(screen.getByTestId('openui-submitted')).toBeInTheDocument())
+    expect(screen.queryByTestId('openui-practice-feedback')).not.toBeInTheDocument()
   })
 })
 
@@ -224,7 +584,7 @@ describe('状态恢复与失效', () => {
 
     await harness.adapter.load(CONTENT)
 
-    expect(await screen.findByText('先看中间元素')).toBeInTheDocument()
+    expect(await screen.findByTestId('openui-block-hint')).toHaveTextContent(ART.hintBody)
   })
 
   it('revision 变化时旧状态失效', async () => {
@@ -236,8 +596,8 @@ describe('状态恢复与失效', () => {
 
     await harness.adapter.load(CONTENT)
 
-    expect(screen.queryByText('先看中间元素')).not.toBeInTheDocument()
-    expect(screen.getByRole('button', { name: '想不出来？' })).toHaveAttribute(
+    expect(screen.getByTestId('openui-block-hint')).not.toHaveTextContent(ART.hintBody)
+    expect(screen.getByRole('button', { name: ART.hintSummary })).toHaveAttribute(
       'aria-expanded',
       'false',
     )

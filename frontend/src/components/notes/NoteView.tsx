@@ -13,12 +13,19 @@
  *   便于诊断接线错误——不假装已经接好。
  *
  * 其它边界：
- * - 数据只经 `lib/clients/notes.ts`（再经 `getTransport()`），组件不直接 `fetch`；
+ * - 数据只经 `lib/clients/notes.ts` 与 `lib/clients/review.ts`（再经 `getTransport()`），
+ *   组件不直接 `fetch`；
  * - 正文草稿归 W3 的 `ResourceDraftStore`（按资源身份共享，两个 pane 打开同一笔记
  *   共用一份草稿），每个 pane 的选区/滚动归自己的编辑器实例；
  * - 保存必须带 `expectedRevision`。冲突时**保留本地草稿**、显示服务端 revision，
  *   由用户决定「读取最新版本」或「放弃草稿」；绝不静默覆盖、绝不自动重试写入；
- * - 删除、重命名、目录/标签/链接不在此切片（C 波次）。标题在本视图只读显示。
+ * - 组织（文件夹/标签/目标）由 `components/notes/NoteOrganizer.tsx` 负责，本视图
+ *   只给它一个位置和 `noteId`：面板按 `noteId` 自取数据，组织操作**不带**
+ *   `expectedRevision`，也不改正文与 revision。删除入口在笔记列表页（行内两步
+ *   确认），不在本视图；标题在本视图仍只读显示。
+ * - 底部下一步条只从**已加载事实**派生这一条笔记的复习状态（
+ *   `lib/workspace/next-step.ts` 的 `noteReviewSteps`）：没会话、有进行中、其它；
+ *   会话列表没加载到或加载失败时整条不渲染，不显示 0、不猜。
  *
  * 加载/保存/冲突状态都显式呈现（计划 §10）：加载失败与「没有笔记」不是同一种空。
  * 读取沿用 `lib/use-document.ts` 的形状：请求键 + 快照，`loading` 由渲染期派生，
@@ -28,6 +35,9 @@
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
 
 import type { TabRendererProps } from '@/components/workspace-host/registry'
+import { NoteOrganizer } from '@/components/notes/NoteOrganizer'
+import { NextStepBar } from '@/components/workspace-host/NextStepBar'
+import { SourceBar } from '@/components/workspace-host/SourceBar'
 import {
   NotesApiError,
   createIdempotencyKey,
@@ -35,6 +45,7 @@ import {
   updateNote,
   type NoteRecord,
 } from '@/lib/clients/notes'
+import { listReviewSessions, type ReviewSession } from '@/lib/clients/review'
 import {
   createTextareaEditorAdapter,
   isNoteViewAdapter,
@@ -44,6 +55,19 @@ import {
   type NoteViewAdapter,
 } from '@/lib/notes/editor-adapter'
 import type { NoteContentRef } from '@/lib/workspace/content-ref'
+import { openContent } from '@/lib/workspace/open-content'
+import { noteReviewSteps } from '@/lib/workspace/next-step'
+
+/** 本笔记的复习会话：还没加载到、加载失败都是 `null`（不显示 0、不猜）。 */
+type ReviewLoad = { noteId: string; sessions: ReviewSession[] | null }
+
+/**
+ * 读复习会话时请求的 `limit`（接口上限 200）。
+ *
+ * 它同时是「窗口是否可能被截断」的判据：响应条数达到这个值就不能断言「没有会话」——
+ * 见 `noteReviewSteps` 的 `truncated`。
+ */
+const REVIEW_SESSION_LIMIT = 200
 
 type LoadError = { message: string; code: string | undefined }
 
@@ -111,6 +135,19 @@ function NoteEditorSurface({ content, active, adapter, reportTitle }: NoteEditor
   const [reloadToken, setReloadToken] = useState(0)
   const [snapshot, setSnapshot] = useState<LoadSnapshot | null>(null)
   const [save, setSave] = useState<SaveState>({ status: 'idle' })
+  /**
+   * 笔记的复习会话。
+   *
+   * 事实来源是既有读接口 `GET /api/review-sessions?scopeKind=note`（
+   * `api/review_sessions.py`）；它只支持按 `scopeKind` 过滤，所以按笔记身份挑
+   * 会话这一步留在客户端，并且**只按响应里已有的 `scopeKind`/`scope` 判断**，
+   * 不新增后端、不猜。
+   *
+   * 接口没有 `noteId` 参数，只能看到最近的 `limit` 条笔记会话；这里取接口允许的
+   * 上限 200（{@link REVIEW_SESSION_LIMIT}）。加载失败或响应形状不对一律记 `null`，
+   * 下一步条据此整条不渲染。
+   */
+  const [reviewLoad, setReviewLoad] = useState<ReviewLoad | null>(null)
 
   const requestKey = `${content.id}|${reloadToken}`
   const view = useMemo(() => viewOf(snapshot, requestKey), [snapshot, requestKey])
@@ -150,6 +187,29 @@ function NoteEditorSurface({ content, active, adapter, reportTitle }: NoteEditor
     }
   }, [content.id, noteAdapter, requestKey])
 
+  // 复习会话按笔记 ID 读取一次；失败记 null（不派生、不显示 0）。
+  // 不在 effect 里同步 setState：先靠 `noteId` 对齐，避免切笔记时用到上一条的列表。
+  useEffect(() => {
+    let cancelled = false
+    void (async () => {
+      try {
+        const sessions = await listReviewSessions({
+          scopeKind: 'note',
+          limit: REVIEW_SESSION_LIMIT,
+        })
+        // 传输层拿到坏形状时（例如没有 `sessions`）不当空列表用。
+        if (!cancelled) {
+          setReviewLoad({ noteId: content.id, sessions: Array.isArray(sessions) ? sessions : null })
+        }
+      } catch {
+        if (!cancelled) setReviewLoad({ noteId: content.id, sessions: null })
+      }
+    })()
+    return () => {
+      cancelled = true
+    }
+  }, [content.id])
+
   // 编辑器实例按视图挂载：选区/滚动是 view state，正文是资源状态。
   const ready = view.status === 'ready'
   useEffect(() => {
@@ -170,7 +230,12 @@ function NoteEditorSurface({ content, active, adapter, reportTitle }: NoteEditor
     const unsubscribe = editor.onChange((text) => {
       noteDraftStore.set(content, text)
     })
+    // 测试可见的就绪标记：监听已挂上，此刻起的 `input` 才会进入共享草稿。
+    // 只用来说明挂载时序（`findByTestId` 只保证 DOM 已提交，不保证 effect 已跑），
+    // 不参与任何产品逻辑，也不改变编辑器行为。
+    element.dataset.editorReady = 'true'
     return () => {
+      delete element.dataset.editorReady
       unsubscribe()
       // 先 detach（缓存最新选区/滚动）再销毁：宿主的 serializeState() 可能在
       // 本组件 cleanup 之后才调用。
@@ -192,6 +257,15 @@ function NoteEditorSurface({ content, active, adapter, reportTitle }: NoteEditor
 
   const dirty = draft?.dirty ?? false
   const currentText = draft?.text ?? loadedBody
+
+  // 下一步条只在这条笔记真的读到时派生：笔记不存在/加载失败时不谈它的复习。
+  // 窗口满员时 `truncated`，派生规则据此不再断言「没有会话」（宁可说不知道）。
+  const reviewSessions = reviewLoad && reviewLoad.noteId === content.id ? reviewLoad.sessions : null
+  const truncated = (reviewSessions?.length ?? 0) >= REVIEW_SESSION_LIMIT
+  const nextSteps =
+    view.status === 'ready'
+      ? noteReviewSteps({ noteId: content.id, sessions: reviewSessions, truncated })
+      : []
 
   const saveDraft = useCallback(async () => {
     if (view.status !== 'ready') return
@@ -249,11 +323,11 @@ function NoteEditorSurface({ content, active, adapter, reportTitle }: NoteEditor
           <p className="truncate text-base font-semibold text-[var(--ink)]" data-testid="note-title">
             {view.status === 'ready' ? view.note.title : '笔记'}
           </p>
-          <p className="mt-1 text-xs text-[var(--secondary)]" data-testid="note-meta">
-            {view.status === 'ready'
-              ? `revision ${view.note.revision} · 保存于 ${view.note.updatedAt}`
-              : '正在读取…'}
-          </p>
+          {view.status === 'ready' ? null : (
+            <p className="mt-1 text-xs text-[var(--secondary)]" data-testid="note-meta">
+              正在读取…
+            </p>
+          )}
         </div>
         <div className="flex items-center gap-2">
           <button
@@ -276,6 +350,27 @@ function NoteEditorSurface({ content, active, adapter, reportTitle }: NoteEditor
           </button>
         </div>
       </header>
+
+      {view.status === 'ready' ? (
+        <SourceBar
+          label="笔记来源"
+          notLinkableReason="笔记没有关联资料（领域模型里笔记没有资料外键），没有可回看的阅读位置"
+          segments={[
+            { key: 'source', text: '这篇笔记没有关联资料（当前不支持）' },
+            {
+              key: 'revision',
+              text: `revision ${view.note.revision} · 保存于 ${view.note.updatedAt}`,
+              testId: 'note-meta',
+            },
+          ]}
+        />
+      ) : null}
+
+      {view.status === 'ready' ? (
+        // 组织面板自己按 `noteId` 取数（文件夹/标签/目标），宿主只提供位置；
+        // 笔记没读到时不出面板：组织一篇不存在的笔记没有意义。
+        <NoteOrganizer noteId={view.note.id} />
+      ) : null}
 
       <StatusLine
         load={view}
@@ -301,6 +396,8 @@ function NoteEditorSurface({ content, active, adapter, reportTitle }: NoteEditor
           </p>
         </div>
       )}
+
+      <NextStepBar steps={nextSteps} onOpen={(step) => openContent(step.content)} />
 
       <footer className="border-t border-[var(--border)] px-4 py-2 text-xs text-[var(--secondary)]">
         {TEMPORARY_EDITOR_NOTICE}

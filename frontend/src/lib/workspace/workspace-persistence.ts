@@ -23,6 +23,9 @@ import type { WorkspaceState, WorkspaceStore } from './workspace-store'
 
 export const DEFAULT_SAVE_DEBOUNCE_MS = 800
 
+/** `dispose()` 之后所有入口的统一回包文案（不再触碰 store / 端口）。 */
+const DISPOSED_MESSAGE = '工作区持久化已释放。'
+
 export type WorkspacePersistenceStatus =
   | { status: 'idle' }
   | { status: 'loading' }
@@ -82,6 +85,9 @@ export function createWorkspacePersistence(
   let disposed = false
 
   function setStatus(next: WorkspacePersistenceStatus) {
+    // 释放后状态不再属于任何界面：晚到的回包（保存/冲突决策）响起 setStatus 时
+    // 保持 no-op，避免卸载后还有人写成「已保存 / 失败」这种没人能消费的状态。
+    if (disposed) return
     status = next
     for (const listener of [...listeners]) listener()
   }
@@ -185,10 +191,13 @@ export function createWorkspacePersistence(
     },
 
     async start(): Promise<WorkspaceStartReport> {
-      if (disposed) return { status: 'unavailable', message: '工作区持久化已释放。' }
+      if (disposed) return { status: 'unavailable', message: DISPOSED_MESSAGE }
 
       setStatus({ status: 'loading' })
       const loaded = await loadWorkspaceSnapshot(port)
+      // 加载期间被释放（壳卸载、StrictMode 的第二次挂载）：这次回包不能再动 store。
+      // 释放的语义是「之后不再有任何写入」，而 `restoreState` / `reset` 会直接改布局。
+      if (disposed) return { status: 'unavailable', message: DISPOSED_MESSAGE }
       ready = true
 
       if (loaded.status === 'loaded') {
@@ -254,6 +263,9 @@ export function createWorkspacePersistence(
       if (remoteRevision === null) {
         // 冲突响应没带 currentRevision：读一次远端确认，再覆盖。
         const loaded = await loadWorkspaceSnapshot(port)
+        // 与 start() 同一条规则：确认回包可能在壳卸载之后才到，这次回包不能再写
+        // store / 状态，也不能把待保存布局发出去。
+        if (disposed) return
         if (loaded.status === 'loaded' || loaded.status === 'invalid') {
           lastSavedRevision = loaded.revision
         } else {
@@ -275,6 +287,8 @@ export function createWorkspacePersistence(
 
     async useRemote() {
       const loaded = await loadWorkspaceSnapshot(port)
+      // 回包晚于 dispose()：既不能用远端布局覆盖共享 store，也不能触发保存。
+      if (disposed) return null
 
       if (loaded.status === 'loaded') {
         lastSavedRevision = loaded.revision

@@ -45,13 +45,14 @@ describe('TopNav', () => {
 
     const contents = barText(screen.getByRole('banner'))
     expect(contents).not.toContain(APP_DISPLAY_VERSION)
-    expect(contents).not.toContain('本地版')
+    // 顶栏里没有任何说明性文字（版本、平台标识、页面名都不在这里）。
+    expect(contents).toBe('')
   })
 
   it('still offers no fake search control', () => {
     renderTopNav('/analysis/doc-1')
 
-    expect(screen.queryByPlaceholderText('搜索当前资料')).not.toBeInTheDocument()
+    expect(screen.queryByRole('searchbox')).not.toBeInTheDocument()
     expect(screen.queryByRole('textbox')).not.toBeInTheDocument()
   })
 
@@ -66,18 +67,21 @@ describe('TopNav', () => {
   })
 
   it('renders shell actions at the right end of the same row', () => {
-    renderTopNav('/notes', <button type="button">壳层动作</button>)
+    renderTopNav('/notes', <button type="button">shell-action</button>)
 
     const banner = screen.getByRole('banner')
-    const action = within(banner).getByRole('button', { name: '壳层动作' })
+    const action = within(banner).getByRole('button', { name: 'shell-action' })
     expect(banner.lastElementChild).toContainElement(action)
   })
 
   it('no longer offers a launcher return action', () => {
     renderTopNav('/settings')
 
-    expect(screen.queryByRole('button', { name: '返回启动器' })).not.toBeInTheDocument()
-    expect(within(screen.getByRole('banner')).queryByText(/启动器/)).not.toBeInTheDocument()
+    // 顶栏只剩导航触发器一个按钮，且没有任何文字 → 旧启动器入口没有位置回来。
+    const banner = screen.getByRole('banner')
+    expect(within(banner).queryAllByRole('button')).toHaveLength(1)
+    // 顶栏自身没有任何文本（启动器入口、版本、说明都不在这里）。
+    expect(barText(banner)).toBe('')
   })
 
   it('stays hidden on the study workbench', () => {

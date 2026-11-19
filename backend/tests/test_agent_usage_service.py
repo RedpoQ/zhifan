@@ -168,14 +168,15 @@ def test_record_from_run_sums_measured_values_and_keeps_the_model() -> None:
         events=events,
         started_at=START,
         ended_at=START + timedelta(milliseconds=1500),
-        status="completed",
+        run_state="completed",
     )
 
     assert record.provider == "magpie"
     assert record.model_id == "opencode-go/deepseek-v4.1-flash"
     assert (record.prompt_tokens, record.completion_tokens, record.total_tokens) == (14, 3, 17)
     assert record.usage_source == "provider"
-    assert record.status == "completed"
+    # The row's status is the provider-call outcome, not the run state.
+    assert record.status == "ok"
     assert record.ended_at - record.started_at == timedelta(milliseconds=1500)
     # No price entry was configured, so no cost is invented.
     assert record.cost_estimate is None
@@ -192,7 +193,7 @@ def test_missing_usage_stays_unknown() -> None:
         ],
         started_at=START,
         ended_at=START,
-        status="completed",
+        run_state="completed",
     )
 
     assert record.usage_source == "unknown"
@@ -214,7 +215,7 @@ def test_a_metric_missing_from_one_report_is_not_partially_summed() -> None:
         events=events,
         started_at=START,
         ended_at=START,
-        status="completed",
+        run_state="completed",
     )
 
     # prompt/completion were not reported by the second call: unknown, not 10/2.
@@ -233,7 +234,7 @@ def test_no_configuration_means_unknown_provider_not_a_guess() -> None:
         events=[usage_event({"total_tokens": 3})],
         started_at=START,
         ended_at=START,
-        status="interrupted",
+        run_state="interrupted",
     )
     assert record.provider == "unknown"
     assert record.model_id == "unknown"
@@ -255,7 +256,7 @@ def _seed_calls(store: MemoryAgentStore, count: int) -> None:
             model_id="opencode-go/deepseek-v4.1-flash",
             started_at=START + timedelta(seconds=index),
             ended_at=START + timedelta(seconds=index, milliseconds=250),
-            status="completed",
+            status="ok",
             prompt_tokens=None if index == 2 else 5,
             completion_tokens=None if index == 2 else 3,
             total_tokens=None if index == 2 else 8,
@@ -346,7 +347,7 @@ def test_summary_without_any_measurement_is_unknown() -> None:
             model_id="opencode-go/deepseek-v4.1-flash",
             started_at=START,
             ended_at=START,
-            status="failed",
+            status="error",
             prompt_tokens=None,
             completion_tokens=None,
             total_tokens=None,
@@ -361,3 +362,232 @@ def test_summary_without_any_measurement_is_unknown() -> None:
     assert summary["usageSource"] == "unknown"
     assert summary["promptTokens"] is None
     assert summary["cost"] is None
+
+
+# ---------------------------------------------------------------------------
+# Aggregation by day / by model
+# ---------------------------------------------------------------------------
+
+
+def _call(
+    call_id: str,
+    *,
+    started_at: datetime,
+    prompt: int | None,
+    completion: int | None,
+    total: int | None,
+    cost: float | None = None,
+    currency: str | None = None,
+    model_id: str = "opencode-go/deepseek-v4.1-flash",
+    provider_id: str = "magpie-trial",
+) -> ProviderCallRecord:
+    return ProviderCallRecord(
+        id=call_id,
+        run_id="run-1",
+        provider_profile_id=provider_id,
+        provider="magpie",
+        model_id=model_id,
+        started_at=started_at,
+        ended_at=started_at,
+        status="ok",
+        prompt_tokens=prompt,
+        completion_tokens=completion,
+        total_tokens=total,
+        usage_source="unknown" if prompt is None else "provider",
+        cost_estimate=cost,
+        cost_currency=currency,
+        price_version="v1" if cost is not None else None,
+    )
+
+
+def test_the_daily_report_groups_in_utc_and_keeps_unknown_separate() -> None:
+    store = MemoryAgentStore()
+    store.record_provider_call(
+        _call("a", started_at=START.replace(day=5), prompt=100, completion=10, total=110)
+    )
+    store.record_provider_call(
+        _call("b", started_at=START.replace(day=5, hour=23), prompt=None, completion=None, total=None)
+    )
+    store.record_provider_call(
+        _call(
+            "c",
+            started_at=START.replace(day=6),
+            prompt=200,
+            completion=20,
+            total=220,
+            cost=0.001,
+            currency="USD",
+        )
+    )
+    service = UsageService(store)
+
+    report = service.report(since=START.replace(day=1), until=START.replace(day=10))
+
+    assert report["groupBy"] == "day"
+    by_day = {bucket["day"]: bucket for bucket in report["buckets"]}
+    assert set(by_day) == {"2026-11-05", "2026-11-06"}
+
+    mixed = by_day["2026-11-05"]
+    # One call was never measured, so the day's totals are unknown — not 100/10.
+    assert (mixed["calls"], mixed["measuredCalls"], mixed["unknownCalls"]) == (2, 1, 1)
+    assert mixed["promptTokens"] is None
+    assert mixed["totalTokens"] is None
+    assert mixed["partial"] is True
+    # No price on the measured call: cost unknown, and the counts say why.
+    assert mixed["cost"] is None
+    assert (mixed["pricedCalls"], mixed["unpricedCalls"]) == (0, 1)
+
+    priced = by_day["2026-11-06"]
+    assert priced["totalTokens"] == 220
+    assert priced["cost"] == 0.001
+    assert priced["costCurrency"] == "USD"
+    assert priced["costSource"] == "estimated"
+    # The envelope totals the whole window on the same rules.
+    assert report["totals"]["calls"] == 3
+    assert report["totals"]["totalTokens"] is None
+
+
+def test_a_real_zero_cost_is_not_confused_with_an_unpriced_call() -> None:
+    store = MemoryAgentStore()
+    store.record_provider_call(
+        _call(
+            "free",
+            started_at=START,
+            prompt=10,
+            completion=5,
+            total=15,
+            cost=0.0,
+            currency="USD",
+        )
+    )
+    service = UsageService(store)
+
+    report = service.report(since=START.replace(day=1), until=START.replace(day=10))
+
+    (bucket,) = report["buckets"]
+    assert bucket["pricedCalls"] == 1
+    assert bucket["unpricedCalls"] == 0
+    assert bucket["cost"] == 0.0
+    assert bucket["costSource"] == "estimated"
+
+
+def test_the_model_report_groups_by_provider_and_model() -> None:
+    store = MemoryAgentStore()
+    store.record_provider_call(
+        _call("a", started_at=START, prompt=10, completion=1, total=11)
+    )
+    store.record_provider_call(
+        _call(
+            "b",
+            started_at=START,
+            prompt=20,
+            completion=2,
+            total=22,
+            model_id="opencode-go/kimi-k3",
+        )
+    )
+    store.record_provider_call(
+        _call(
+            "c",
+            started_at=START,
+            prompt=30,
+            completion=3,
+            total=33,
+            provider_id="other-provider",
+        )
+    )
+    service = UsageService(store)
+
+    report = service.report(
+        since=START.replace(day=1), until=START.replace(day=10), group_by="model"
+    )
+
+    keys = {
+        (bucket["providerProfileId"], bucket["modelId"]) for bucket in report["buckets"]
+    }
+    assert keys == {
+        ("magpie-trial", "opencode-go/deepseek-v4.1-flash"),
+        ("magpie-trial", "opencode-go/kimi-k3"),
+        ("other-provider", "opencode-go/deepseek-v4.1-flash"),
+    }
+    assert report["totals"]["calls"] == 3
+
+
+def test_the_report_window_is_exclusive_at_the_end_and_validated() -> None:
+    store = MemoryAgentStore()
+    store.record_provider_call(
+        _call("a", started_at=START, prompt=1, completion=1, total=2)
+    )
+    service = UsageService(store)
+
+    assert service.report(since=START, until=START)["buckets"] == []
+    assert len(service.report(since=START, until=START + timedelta(days=1))["buckets"]) == 1
+    with pytest.raises(ValueError):
+        service.report(since=START, until=START, group_by="hour")
+
+
+def test_costs_in_different_currencies_are_not_added_together() -> None:
+    """1 USD + 1 CNY is not 2 of anything, so no single amount is reported."""
+
+    store = MemoryAgentStore()
+    store.record_provider_call(
+        _call("usd", started_at=START, prompt=10, completion=5, total=15, cost=0.01, currency="USD")
+    )
+    store.record_provider_call(
+        _call("cny", started_at=START, prompt=20, completion=5, total=25, cost=0.20, currency="CNY")
+    )
+    service = UsageService(store)
+
+    report = service.report(since=START.replace(day=1), until=START.replace(day=10))
+
+    (bucket,) = report["buckets"]
+    assert bucket["measuredCalls"] == 2
+    assert bucket["pricedCalls"] == 2
+    assert bucket["unpricedCalls"] == 0
+    # Tokens are still real; only the amount is withheld.
+    assert bucket["totalTokens"] == 40
+    assert bucket["cost"] is None
+    assert bucket["costCurrency"] is None
+    assert bucket["costSource"] is None
+    assert bucket["priceVersion"] is None
+    assert bucket["mixedCurrency"] is True
+
+    # The same rule applies to the per-run summary the details view reads.
+    summary = service.summary("run-1")
+    assert summary["cost"] is None
+    assert summary["mixedCurrency"] is True
+
+
+def test_a_single_currency_still_reports_the_amount() -> None:
+    store = MemoryAgentStore()
+    store.record_provider_call(
+        _call("a", started_at=START, prompt=10, completion=5, total=15, cost=0.01, currency="USD")
+    )
+    store.record_provider_call(
+        _call("b", started_at=START, prompt=20, completion=5, total=25, cost=0.02, currency="USD")
+    )
+
+    report = UsageService(store).report(since=START.replace(day=1), until=START.replace(day=10))
+
+    (bucket,) = report["buckets"]
+    assert bucket["mixedCurrency"] is False
+    assert bucket["cost"] == pytest.approx(0.03)
+    assert bucket["costCurrency"] == "USD"
+    assert bucket["costSource"] == "estimated"
+
+
+def test_one_unpriced_call_keeps_the_amount_unknown_even_in_one_currency() -> None:
+    store = MemoryAgentStore()
+    store.record_provider_call(
+        _call("priced", started_at=START, prompt=10, completion=5, total=15, cost=0.01, currency="USD")
+    )
+    store.record_provider_call(
+        _call("unpriced", started_at=START, prompt=20, completion=5, total=25)
+    )
+
+    report = UsageService(store).report(since=START.replace(day=1), until=START.replace(day=10))
+
+    (bucket,) = report["buckets"]
+    assert bucket["mixedCurrency"] is False
+    assert bucket["cost"] is None
+    assert (bucket["pricedCalls"], bucket["unpricedCalls"]) == (1, 1)

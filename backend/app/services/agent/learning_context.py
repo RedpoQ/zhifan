@@ -1,0 +1,1329 @@
+"""The explicit learning context one Agent run may carry.
+
+What this module owns:
+
+* **which** learning context a run has, and how it is resolved. The client sends
+  stable ids only (goal id, document id, learning unit id). It never sends text:
+  the material is read here, through the owner of reading
+  (``app.services.document_reading.read_learning_unit``) and the owner of goals
+  (``app.services.goal_intent_service``), so a client cannot inject a
+  "material" the user did not select.
+* **the preview/send binding**. The preview a user sees and the text a run sends
+  must be the same bytes. Every context therefore carries a stamp
+  (``goalIntentVersionNo``, ``contentRevisionId``, ``materialFingerprint`` =
+  SHA-256 of the excerpt); sending a context whose stamp no longer matches what
+  is on disk is refused with ``STALE_CONTEXT`` and an explicit "look again"
+  message instead of silently sending newer content.
+* **one exception, and only one**: a thread-bound selection (``studyThreadId``)
+  names a thread whose own content is server-managed - the thread owner
+  auto-saves the artifact note and advances the thread revision on every
+  recorded checkpoint. A stamp whose ``threadRevision``/``noteRevision`` moved
+  *forward* is therefore adopted (the run sends the newest note) instead of
+  being refused; a backwards, non-integer or identity-changing stamp is still
+  ``STALE_CONTEXT``/``REVISION_CONFLICT``. See :func:`require_same_context`.
+* **how much** is sent. The excerpt bound is a stated character budget, not an
+  invented token window: this adapter has no measured context limit for the
+  routed model. The material excerpt keeps its head; the study-thread artifact
+  note keeps its head **and** its tail (a draft's conclusion lives at its end)
+  and names the omitted character count in the middle. ``truncated`` says so, and
+  the prompt repeats it.
+* **the study thread** (Study Thread V1). When a run selects ``studyThreadId``
+  the thread owner's bundle is read **once**, read-only, through
+  ``app.services.agent.study_thread_source``; the projection carries the
+  thread's own task fields, the currently bound artifact note (one revision) and
+  the most recent bounded learning-history entries. The thread's binding is also the run's
+  scope: a stamped selection that names a different document, unit or note is
+  refused *before* any write, and a changed note revision, checkpoint set or
+  thread revision is ``STALE_CONTEXT``.
+
+Not owned here: no library traversal, no file paths, no "recent documents", no
+cross-conversation context, and no thread write of any kind (the thread command
+service owns checkpoints, revisions and the conversation binding). A run with no
+ids has no learning context, which is a supported state (learning without a goal
+or material).
+"""
+
+from __future__ import annotations
+
+import hashlib
+import json
+import sqlite3
+from contextlib import closing, contextmanager
+from dataclasses import dataclass
+from datetime import UTC, datetime
+from pathlib import Path
+from typing import Iterator, Mapping
+
+from app.services import (
+    document_reading,
+    goal_intent_service,
+    goal_progress_service,
+    note_service,
+    review_session_service,
+)
+from app.services.agent import prompt as prompt_builder
+from app.services.agent import study_thread_source
+from app.services.agent.run_service import AgentError
+from app.storage import get_readonly_connection
+from app.storage import repositories as storage_repositories
+
+#: Honest character budget for the material excerpt. Not derived from any
+#: provider's context window: the routed model's limit is not known to this
+#: adapter, so the product states its own bound and tells the user it truncated.
+MAX_MATERIAL_CHARS = 1_200
+MAX_GOAL_DESCRIPTION_CHARS = 800
+MAX_SNAPSHOT_GOAL_CHARS = 1_000
+MAX_SNAPSHOT_JUDGMENT_CHARS = 1_000
+MAX_SNAPSHOT_NOTES_CHARS = 2_000
+MAX_SNAPSHOT_REVIEW_CHARS = 1_200
+MAX_SNAPSHOT_WEAKNESS_CHARS = 1_200
+MAX_SNAPSHOT_ITEMS = 5
+#: Study thread budgets. The artifact body is one Markdown note: 2 400 characters is
+#: enough to critique a spoken-report draft and small enough to keep the prompt
+#: honest; the checkpoint window is a count, not a time window, because the
+#: thread owner orders entries already. Over the note budget the excerpt keeps the
+#: first 800 and the last 1 600 characters - a draft's conclusion lives at its end,
+#: so cutting only the tail would lose the argument - and states the exact number
+#: of characters the model cannot see.
+MAX_THREAD_PROBLEM_CHARS = 600
+MAX_THREAD_NOTE_CHARS = 2_400
+THREAD_NOTE_HEAD_CHARS = 800
+THREAD_NOTE_TAIL_CHARS = 1_600
+MAX_THREAD_QUOTE_CHARS = 240
+MAX_THREAD_CHECKPOINTS = 4
+#: The thread's binding may be absent or unusable; the states are the owner's
+#: vocabulary (bundle ``artifactNoteState`` / ``sourceState``) plus ``none``.
+THREAD_NOTE_STATES = frozenset({"ready", "missing", "deleted"})
+THREAD_SOURCE_STATES = frozenset({"none", "ready", "missing", "unlocatable"})
+#: Rows read from an owner whose query has no scope parameter. A read that fills
+#: the window is a lower bound, never "complete" (that is what ``countComplete``
+#: and ``windowFull`` report).
+SNAPSHOT_READ_WINDOW = 200
+#: Explicit "this fact is not provided" state. It is never rendered as 0 or empty.
+NOT_PROVIDED = "not_provided"
+DUE_NOT_PROVIDED_REASON = "owned_by_overview_local_calendar"
+#: Reading statuses whose text may be sent. ``PAGE_SCOPE`` is page/slide level.
+MATERIAL_STATUSES = frozenset({"RESOLVED", "PAGE_SCOPE"})
+MATERIAL_TRUNCATION_MARK = "…（节选到此为止）"
+GOAL_DESCRIPTION_TRUNCATION_MARK = "…（目标说明已截断）"
+#: The middle of a truncated artifact note: ``{omitted}`` is the exact character
+#: count the model cannot see, so "there is more" is never a vague claim.
+THREAD_NOTE_TRUNCATION_MARK = "\n\n…（此处省略 {omitted} 字，作品开头与结尾已保留）…\n\n"
+THREAD_QUOTE_TRUNCATION_MARK = "…（已截断）"
+THREAD_PROBLEM_TRUNCATION_MARK = "…（题目已截断）"
+
+
+class ContextUnavailable(AgentError):
+    """The selected context cannot be resolved (missing, unreadable or stale)."""
+
+    code = "STALE_CONTEXT"
+
+
+class ContextScopeMismatch(AgentError):
+    """The stamped selection is not the selected thread's binding (409).
+
+    Not staleness: looking again cannot fix it. The caller sent ids that belong
+    to a different thread (or to none), so the honest answer is a conflict that
+    names the mismatch and lets the client refetch the thread it is on. It is
+    raised during resolution, i.e. **before** a conversation, run or message is
+    written.
+    """
+
+    code = "REVISION_CONFLICT"
+
+
+class ContextNotFound(AgentError):
+    code = "RESOURCE_NOT_FOUND"
+
+
+class ContextSourceUnavailable(AgentError):
+    """A domain reader behind the snapshot failed (503, never a bare 500)."""
+
+    code = "SOURCE_UNAVAILABLE"
+
+
+@dataclass(frozen=True, slots=True)
+class GoalContext:
+    """The goal a run was explicitly given, frozen at its intent version."""
+
+    id: str
+    name: str
+    intent_version_no: int
+    goal_kind: str | None = None
+    short_name: str | None = None
+    deadline: str | None = None
+    lifecycle_status: str | None = None
+    description: str | None = None
+    description_truncated: bool = False
+
+    def to_wire(self) -> dict[str, object]:
+        return {
+            "id": self.id,
+            "name": self.name,
+            "intentVersionNo": self.intent_version_no,
+            "goalKind": self.goal_kind,
+            "shortName": self.short_name,
+            "deadline": self.deadline,
+            "lifecycleStatus": self.lifecycle_status,
+            "description": self.description,
+            "descriptionTruncated": self.description_truncated,
+        }
+
+
+@dataclass(frozen=True, slots=True)
+class MaterialContext:
+    """One explicitly selected learning unit, frozen at its content revision."""
+
+    document_id: str
+    learning_unit_id: str
+    content_revision_id: str | None
+    document_title: str
+    unit_title: str
+    excerpt: str
+    char_count: int
+    truncated: bool
+    unit_status: str
+    fingerprint: str = ""
+    limitations: tuple[str, ...] = ()
+
+    def to_wire(self) -> dict[str, object]:
+        return {
+            "documentId": self.document_id,
+            "learningUnitId": self.learning_unit_id,
+            "contentRevisionId": self.content_revision_id,
+            "documentTitle": self.document_title,
+            "unitTitle": self.unit_title,
+            "excerpt": self.excerpt,
+            "charCount": self.char_count,
+            "truncated": self.truncated,
+            "unitStatus": self.unit_status,
+            "fingerprint": self.fingerprint,
+            "limitChars": MAX_MATERIAL_CHARS,
+            "limitations": list(self.limitations),
+        }
+
+
+@dataclass(frozen=True, slots=True)
+class ThreadNote:
+    """The artifact note the thread is currently bound to, at one revision.
+
+    ``state`` is the thread owner's ``artifactNoteState`` reconciled with the
+    note owner's own read: ``ready`` carries the bounded excerpt, ``missing`` and
+    ``deleted`` carry the pointer only (the learning history is still readable,
+    exactly what the recovery path needs).
+    """
+
+    note_id: str
+    state: str
+    revision: int | None
+    title: str | None
+    excerpt: str | None
+    truncated: bool
+    fingerprint: str | None
+    #: How the note budget was applied: the kept head and tail windows and the exact
+    #: number of characters in between that the model does not receive. An
+    #: untruncated note is entirely "head" (``tail_chars == omitted_chars == 0``),
+    #: so "omitted 0" is a real "nothing was cut".
+    head_chars: int = 0
+    tail_chars: int = 0
+    omitted_chars: int = 0
+
+    def to_wire(self) -> dict[str, object]:
+        return {
+            "noteId": self.note_id,
+            "state": self.state,
+            "revision": self.revision,
+            "title": self.title,
+            "excerpt": self.excerpt,
+            "truncated": self.truncated,
+            "fingerprint": self.fingerprint,
+            "limitChars": MAX_THREAD_NOTE_CHARS,
+            "headChars": self.head_chars,
+            "tailChars": self.tail_chars,
+            "omittedChars": self.omitted_chars,
+        }
+
+
+@dataclass(frozen=True, slots=True)
+class ThreadCheckpoint:
+    """One user-confirmed learning经过 entry, as it will be sent.
+
+    A record, never a mastery judgement: the prompt repeats that these are the
+    user's own words. Quotes are bounded here so the preview shows exactly the
+    characters the model receives.
+    """
+
+    id: str
+    sequence: int | None
+    entry_kind: str
+    learner_quote: str
+    evidence_quote: str | None
+    checkpoint_summary: str | None
+    next_action: str | None
+    source: dict[str, object] | None
+    created_at: str | None
+
+    def to_wire(self) -> dict[str, object]:
+        return {
+            "id": self.id,
+            "sequence": self.sequence,
+            "entryKind": self.entry_kind,
+            "learnerQuote": self.learner_quote,
+            "evidenceQuote": self.evidence_quote,
+            "checkpointSummary": self.checkpoint_summary,
+            "nextAction": self.next_action,
+            "source": None if self.source is None else dict(self.source),
+            "createdAt": self.created_at,
+        }
+
+
+@dataclass(frozen=True, slots=True)
+class ThreadContext:
+    """The study thread a run continues: task, bound artifact, recent history, scope.
+
+    Everything here is projected from the thread owner's read-only bundle; no
+    field is decided by this module. ``source_state``/``note_state`` are carried
+    verbatim so a missing or deleted object is visible as such instead of looking
+    like "nothing was recorded".
+    """
+
+    id: str
+    revision: int
+    updated_at: str | None
+    conversation_id: str | None
+    title: str | None
+    problem_statement: str | None
+    checkpoint_summary: str | None
+    next_action: str | None
+    source_state: str
+    source: dict[str, object] | None
+    note_id: str | None
+    note_state: str
+    note: ThreadNote | None
+    checkpoints: tuple[ThreadCheckpoint, ...]
+    omitted_checkpoints: int
+
+    def to_wire(self) -> dict[str, object]:
+        return {
+            "id": self.id,
+            "revision": self.revision,
+            "updatedAt": self.updated_at,
+            "conversationId": self.conversation_id,
+            "title": self.title,
+            "problemStatement": self.problem_statement,
+            "checkpointSummary": self.checkpoint_summary,
+            "nextAction": self.next_action,
+            "sourceState": self.source_state,
+            "source": None if self.source is None else dict(self.source),
+            "noteId": self.note_id,
+            "noteState": self.note_state,
+            "note": None if self.note is None else self.note.to_wire(),
+            "checkpoints": [entry.to_wire() for entry in self.checkpoints],
+            "omittedCheckpoints": self.omitted_checkpoints,
+            "checkpointLimit": MAX_THREAD_CHECKPOINTS,
+        }
+
+
+@dataclass(frozen=True, slots=True)
+class LearningContext:
+    """What one run may send about the user's goal, material and learning state."""
+
+    goal: GoalContext | None = None
+    material: MaterialContext | None = None
+    thread: ThreadContext | None = None
+    learning_state: dict[str, object] | None = None
+    snapshot_at: str | None = None
+
+    def __bool__(self) -> bool:
+        return self.goal is not None or self.material is not None or self.thread is not None
+
+    def to_wire(self) -> dict[str, object]:
+        return {
+            "goal": None if self.goal is None else self.goal.to_wire(),
+            "material": None if self.material is None else self.material.to_wire(),
+            "thread": None if self.thread is None else self.thread.to_wire(),
+            "learningState": self.learning_state,
+            "stamp": {**self.stamp(), "snapshotAt": self.snapshot_at},
+        }
+
+    def stamp(self) -> dict[str, object]:
+        """The identity a client must echo back for the send to be accepted.
+
+        ``contextFingerprint`` is the authoritative field: it is the SHA-256 of the
+        complete context text **as sent**, including the goal, material and
+        bounded learning-state snapshot. The individual ids and versions are
+        carried next to it for an actionable error ("which field went stale").
+        """
+
+        return {
+            "goalId": None if self.goal is None else self.goal.id,
+            "goalIntentVersionNo": (
+                None if self.goal is None else self.goal.intent_version_no
+            ),
+            "documentId": None if self.material is None else self.material.document_id,
+            "learningUnitId": (
+                None if self.material is None else self.material.learning_unit_id
+            ),
+            "contentRevisionId": (
+                None if self.material is None else self.material.content_revision_id
+            ),
+            "materialFingerprint": (
+                None if self.material is None else self.material.fingerprint
+            ),
+            # The study thread's own identity: which thread the run continues,
+            # which revision of it was previewed, and which artifact revision the
+            # bounded excerpt came from. ``noteFingerprint`` is the digest of the
+            # excerpt **as sent**, so "the note was retitled" or "a checkpoint was
+            # appended" cannot sneak past a preview that showed something else.
+            "studyThreadId": None if self.thread is None else self.thread.id,
+            "threadRevision": None if self.thread is None else self.thread.revision,
+            "noteId": None if self.thread is None else self.thread.note_id,
+            "noteRevision": (
+                None
+                if self.thread is None or self.thread.note is None
+                else self.thread.note.revision
+            ),
+            "noteFingerprint": (
+                None
+                if self.thread is None or self.thread.note is None
+                else self.thread.note.fingerprint
+            ),
+            "contextFingerprint": prompt_builder.context_fingerprint(self._model_view()),
+            "snapshotAt": self.snapshot_at,
+        }
+
+    def _model_view(self) -> dict[str, object]:
+        """The goal/material/thread mappings exactly as they are sent to the model."""
+
+        return {
+            "goal": None if self.goal is None else self.goal.to_wire(),
+            "material": None if self.material is None else self.material.to_wire(),
+            "thread": None if self.thread is None else self.thread.to_wire(),
+            "learningState": self.learning_state,
+        }
+
+
+def fingerprint(text: str) -> str:
+    """Stable digest of exactly the bytes a preview showed."""
+
+    return hashlib.sha256(text.encode("utf-8")).hexdigest()
+
+
+def resolve_learning_context(
+    *,
+    db_path: Path | str,
+    goal_id: str | None = None,
+    document_id: str | None = None,
+    learning_unit_id: str | None = None,
+    study_thread_id: str | None = None,
+    note_id: str | None = None,
+    snapshot_at: str | None = None,
+) -> LearningContext:
+    """Resolve the context from stable ids only (nothing else is accepted).
+
+    Every domain read failure leaves as an :class:`AgentError` (404/409/503):
+    a storage or domain exception must never reach the API as a bare 500.
+
+    When ``study_thread_id`` is given the thread's own binding wins: the bundle is
+    read read-only, a stamped ``documentId``/``learningUnitId``/``noteId`` that
+    contradicts it is a :class:`ContextScopeMismatch` (409, before any write), and
+    the bound note + recent checkpoints are projected into the context.
+    """
+
+    with _typed_read_errors():
+        thread = (
+            None
+            if study_thread_id is None
+            else _resolve_thread(study_thread_id, db_path=db_path)
+        )
+        document_id, learning_unit_id = _thread_scope(
+            thread,
+            document_id=document_id,
+            learning_unit_id=learning_unit_id,
+            note_id=note_id,
+        )
+        goal = None if goal_id is None else _resolve_goal(goal_id, db_path=db_path)
+        material = None
+        if (
+            document_id is not None
+            and learning_unit_id is not None
+            and (thread is None or thread.source_state == "ready")
+        ):
+            material = _resolve_material(document_id, learning_unit_id, db_path=db_path)
+        as_of = snapshot_at or datetime.now(UTC).isoformat(timespec="seconds")
+        learning_state = (
+            _resolve_learning_state(
+                db_path=db_path, goal=goal, material=material, as_of=as_of
+            )
+            if goal is not None or material is not None or thread is not None
+            else None
+        )
+    return LearningContext(
+        goal=goal,
+        material=material,
+        thread=thread,
+        learning_state=learning_state,
+        snapshot_at=as_of if learning_state is not None else None,
+    )
+
+
+def _resolve_thread(thread_id: str, *, db_path: Path | str) -> ThreadContext:
+    """Project the thread owner's read-only bundle into what a run may send.
+
+    One read, no write. Field by field:
+
+    * task fields come from ``bundle['thread']`` verbatim (bounded only where a
+      user could paste a whole document into a problem statement);
+    * the artifact is read from the **note** owner at its current revision, so
+      the excerpt is the latest artifact revision and the stamp's
+      ``noteRevision`` is the one that text came from; a deleted or missing note
+      keeps the pointer and drops the text (recovery must still work);
+    * checkpoints are ordered here (newest first, stable by id) and cut to
+      ``MAX_THREAD_CHECKPOINTS``, with the omitted count reported honestly - the
+      bundle's own order is the owner's business, the window is ours.
+    """
+
+    bundle = study_thread_source.read_bundle(thread_id, db_path=db_path)
+    raw_thread = _as_mapping(bundle.get("thread")) or {}
+    # The owner nests both binding states as ``{status, <object>}``; the object may
+    # be absent when the binding is broken, which is why the status is read
+    # separately from the payload.
+    source_status, source_payload = _binding_state(bundle.get("sourceState"))
+    source = _as_mapping(source_payload) or _as_mapping(raw_thread.get("sourceRef"))
+    bounded_source = _thread_source(source)
+    source_state = _thread_source_state(source_status, bounded_source)
+    note_status, note_payload = _binding_state(bundle.get("artifactNoteState"))
+    raw_note = _as_mapping(note_payload)
+    note_pointer = _text(raw_thread.get("noteId")) or (
+        None if raw_note is None else _text(raw_note.get("id"))
+    )
+    note = (
+        None
+        if note_pointer is None
+        else _resolve_thread_note(
+            note_pointer,
+            db_path=db_path,
+            hint_state=note_status,
+        )
+    )
+    note_state = (
+        "none"
+        if note_pointer is None
+        else (note.state if note is not None else _note_state_hint(note_status))
+    )
+    checkpoints, omitted = _thread_checkpoints(bundle.get("checkpoints"))
+    problem_statement = _text(raw_thread.get("problemStatement"))
+    if (
+        problem_statement is not None
+        and len(problem_statement) > MAX_THREAD_PROBLEM_CHARS
+    ):
+        problem_statement = (
+            problem_statement[:MAX_THREAD_PROBLEM_CHARS]
+            + THREAD_PROBLEM_TRUNCATION_MARK
+        )
+    revision = raw_thread.get("revision")
+    return ThreadContext(
+        id=str(raw_thread.get("id") or thread_id),
+        revision=_int_or_none(revision) or 0,
+        updated_at=_text(raw_thread.get("updatedAt")),
+        conversation_id=_text(raw_thread.get("conversationId")),
+        title=_text(raw_thread.get("title")),
+        problem_statement=problem_statement,
+        checkpoint_summary=_text(raw_thread.get("checkpointSummary")),
+        next_action=_text(raw_thread.get("nextAction")),
+        source_state=source_state,
+        source=bounded_source,
+        note_id=note_pointer,
+        note_state=note_state,
+        note=note,
+        checkpoints=checkpoints,
+        omitted_checkpoints=omitted,
+    )
+
+
+def _thread_scope(
+    thread: ThreadContext | None,
+    *,
+    document_id: str | None,
+    learning_unit_id: str | None,
+    note_id: str | None,
+) -> tuple[str | None, str | None]:
+    """Refuse a selection that is not this thread's binding (409, pre-write).
+
+    The rule is one sentence: *a run on a thread reads that thread's task, and a
+    client may not point it at a different document, unit or note*. When the
+    caller names none, the thread's own binding is adopted - that is what makes
+    the conversation server-managed (the client needs no local selection state).
+    """
+
+    if thread is None:
+        return document_id, learning_unit_id
+    bound = thread.source or {}
+    mismatched: list[str] = []
+    if document_id is not None and document_id != bound.get("documentId"):
+        mismatched.append("documentId")
+    if learning_unit_id is not None and learning_unit_id != bound.get("learningUnitId"):
+        mismatched.append("learningUnitId")
+    if note_id is not None and note_id != thread.note_id:
+        mismatched.append("noteId")
+    if mismatched:
+        raise ContextScopeMismatch(
+            "选择的学习材料不属于当前学习线程，本次请求没有发送。请重新读取该线程后再发送。",
+            detail={
+                "mismatchedFields": mismatched,
+                "studyThreadId": thread.id,
+                "threadRevision": thread.revision,
+                "boundSource": None if thread.source is None else dict(thread.source),
+            },
+        )
+    if document_id is None and bound.get("documentId") and bound.get("learningUnitId"):
+        return str(bound["documentId"]), str(bound["learningUnitId"])
+    return document_id, learning_unit_id
+
+
+def _resolve_thread_note(
+    note_id: str, *, db_path: Path | str, hint_state: str | None
+) -> ThreadNote:
+    """Read the bound artifact from the note owner at its current revision."""
+
+    row: dict[str, object] | None = None
+    try:
+        # The note owner, not the bundle, answers for the artifact text: the
+        # excerpt must be the note's *current* revision, and ``include_deleted``
+        # keeps a deleted note nameable (the thread still points at it; the user
+        # needs to know why the text is gone).
+        row = note_service.get_note(note_id, db_path=db_path, include_deleted=True)
+    except note_service.NoteError as exc:
+        if getattr(exc, "code", None) != "RESOURCE_NOT_FOUND":
+            raise
+    if row is None:
+        return ThreadNote(
+            note_id=note_id,
+            state="deleted" if hint_state == "deleted" else "missing",
+            revision=None,
+            title=None,
+            excerpt=None,
+            truncated=False,
+            fingerprint=None,
+        )
+    revision = row.get("revision")
+    title = _text(row.get("title"))
+    if row.get("deletedAt") is not None:
+        return ThreadNote(
+            note_id=note_id,
+            state="deleted",
+            revision=revision if isinstance(revision, int) else None,
+            title=title,
+            excerpt=None,
+            truncated=False,
+            fingerprint=None,
+        )
+    body = str(row.get("bodyMarkdown") or "").strip()
+    excerpt, truncated, omitted = _bounded_note_excerpt(body)
+    # An untruncated note is entirely "head": the fields describe the applied
+    # window, and "omitted 0" is a real "nothing was cut".
+    kept_head = THREAD_NOTE_HEAD_CHARS if truncated else len(body)
+    kept_tail = THREAD_NOTE_TAIL_CHARS if truncated else 0
+    return ThreadNote(
+        note_id=note_id,
+        state="ready",
+        revision=revision if isinstance(revision, int) else None,
+        title=title,
+        excerpt=excerpt or None,
+        truncated=truncated,
+        fingerprint=fingerprint(excerpt) if excerpt else None,
+        head_chars=kept_head,
+        tail_chars=kept_tail,
+        omitted_chars=omitted,
+    )
+
+
+def _bounded_note_excerpt(body: str) -> tuple[str, bool, int]:
+    """Head + an exact omission notice + tail, so a draft's ending is not lost.
+
+    The returned text is what the prompt prints **verbatim**: no later stage may
+    re-truncate the note excerpt (the whole point of stating the budget here).
+    """
+
+    if len(body) <= MAX_THREAD_NOTE_CHARS:
+        return body, False, 0
+    head = body[:THREAD_NOTE_HEAD_CHARS]
+    tail = body[-THREAD_NOTE_TAIL_CHARS:]
+    omitted = len(body) - len(head) - len(tail)
+    return (
+        head + THREAD_NOTE_TRUNCATION_MARK.format(omitted=omitted) + tail,
+        True,
+        omitted,
+    )
+
+
+def _thread_checkpoints(raw: object) -> tuple[tuple[ThreadCheckpoint, ...], int]:
+    """Newest-first, bounded learning-history window with an honest omit count."""
+
+    entries = (
+        [entry for entry in raw if isinstance(entry, Mapping)]
+        if isinstance(raw, (list, tuple))
+        else []
+    )
+    ordered = sorted(
+        entries,
+        key=lambda entry: (
+            str(entry.get("createdAt") or ""),
+            str(entry.get("id") or ""),
+        ),
+        reverse=True,
+    )
+    selected = ordered[:MAX_THREAD_CHECKPOINTS]
+    built: list[ThreadCheckpoint] = []
+    for entry in selected:
+        built.append(
+            ThreadCheckpoint(
+                id=str(entry.get("id") or ""),
+                sequence=_int_or_none(entry.get("sequence")),
+                entry_kind=_text(entry.get("entryKind")) or "unspecified",
+                learner_quote=_bounded_quote(entry.get("learnerQuote")) or "",
+                evidence_quote=_bounded_quote(entry.get("evidenceQuote")),
+                checkpoint_summary=_bounded_quote(entry.get("checkpointSummary")),
+                next_action=_bounded_quote(entry.get("nextAction")),
+                source=_thread_source(_as_mapping(entry.get("source"))),
+                created_at=_text(entry.get("createdAt")),
+            )
+        )
+    return tuple(built), max(len(ordered) - len(built), 0)
+
+
+def _int_or_none(value: object) -> int | None:
+    if isinstance(value, int) and not isinstance(value, bool):
+        return value
+    return None
+
+
+def _bounded_quote(value: object) -> str | None:
+    text = _text(value)
+    if text is None:
+        return None
+    if len(text) > MAX_THREAD_QUOTE_CHARS:
+        return text[:MAX_THREAD_QUOTE_CHARS] + THREAD_QUOTE_TRUNCATION_MARK
+    return text
+
+
+def _thread_source(source: Mapping[str, object] | None) -> dict[str, object] | None:
+    """The versioned bindings a source ref may carry (nothing else is copied)."""
+
+    if not source:
+        return None
+    kept = {
+        key: _text(source.get(key))
+        for key in ("documentId", "learningUnitId", "chunkId", "contentRevisionId")
+        if _text(source.get(key)) is not None
+    }
+    return kept or None
+
+
+def _binding_state(value: object) -> tuple[str | None, object]:
+    """Read one ``{status, <object>}`` binding state, tolerating a bare status."""
+
+    if isinstance(value, Mapping):
+        status = _text(value.get("status"))
+        payload = next(
+            (value[key] for key in ("note", "source") if key in value), None
+        )
+        return status, payload
+    return _text(value), None
+
+
+def _thread_source_state(value: object, source: Mapping[str, object] | None) -> str:
+    state = _text(value)
+    if state in THREAD_SOURCE_STATES:
+        return state
+    # An unknown label is never upgraded to "ready": what is unsure about the
+    # location must not be sent as if it were exact text.
+    return "none" if source is None else "unlocatable"
+
+
+def _note_state_hint(state: str | None) -> str:
+    return state if state in THREAD_NOTE_STATES else "missing"
+
+
+def _as_mapping(value: object) -> Mapping[str, object] | None:
+    return value if isinstance(value, Mapping) else None
+
+
+def _text(value: object) -> str | None:
+    if not isinstance(value, str):
+        return None
+    stripped = value.strip()
+    return stripped or None
+
+
+@contextmanager
+def _typed_read_errors() -> Iterator[None]:
+    """Map the readers' own exceptions onto the Agent API's typed errors."""
+
+    try:
+        yield
+    except study_thread_source.ThreadNotFound as exc:
+        # One error vocabulary for this module: the seam speaks its own codes so
+        # it can be tested alone, the context speaks one.
+        raise ContextNotFound(str(exc)) from exc
+    except study_thread_source.ThreadUnavailable as exc:
+        raise ContextSourceUnavailable(str(exc), detail=dict(exc.detail)) from exc
+    except AgentError:
+        raise
+    except (
+        goal_intent_service.GoalError,
+        note_service.NoteError,
+        review_session_service.ReviewSessionError,
+    ) as exc:
+        code = getattr(exc, "code", None)
+        if code == "RESOURCE_NOT_FOUND":
+            raise ContextNotFound(str(exc)) from exc
+        raise ContextSourceUnavailable(
+            "读取学习状态失败，本次请求没有发送。", detail={"reason": str(code or "domain_error")}
+        ) from exc
+    except sqlite3.Error as exc:
+        raise ContextSourceUnavailable(
+            "读取学习状态失败（数据库不可用），本次请求没有发送。",
+            detail={"reason": "storage_unavailable"},
+        ) from exc
+
+
+def _resolve_learning_state(
+    *,
+    db_path: Path | str,
+    goal: GoalContext | None,
+    material: MaterialContext | None,
+    as_of: str,
+) -> dict[str, object]:
+    """Build a bounded, read-only projection from the existing domain readers.
+
+    Ownership notes (docs/ARCHITECTURE_CONTRACT.md §5): this function **projects**
+    facts and never decides them. Weaknesses come from the live owner
+    (``weakness_items`` via ``list_current_weakness_items``); whether a review is
+    *due* is decided by the Overview's local-calendar rule, which has no backend
+    owner, so it is explicitly ``not_provided`` here and no date is compared.
+    """
+    now = as_of
+    goal_detail = goal_intent_service.get_goal(goal.id, db_path=db_path) if goal else None
+    progress = goal_progress_service.read_goal_progress(goal.id, db_path=db_path) if goal else None
+    intent = goal_detail.get("intent") if isinstance(goal_detail, Mapping) else None
+    criteria = intent.get("completionCriteria") if isinstance(intent, Mapping) else None
+    if not isinstance(criteria, str) or not criteria.strip():
+        criteria = None
+    progress_facts = progress.get("progress", {}) if isinstance(progress, Mapping) else {}
+    plan_facts = progress_facts.get("taskCompletion", {}) if isinstance(progress_facts, Mapping) else {}
+    report_facts = progress_facts.get("selfReport", {}) if isinstance(progress_facts, Mapping) else {}
+    judgment_facts = progress_facts.get("evidenceConclusion", {}) if isinstance(progress_facts, Mapping) else {}
+    if isinstance(report_facts, Mapping):
+        report_facts = {
+            **report_facts,
+            "source": "goal_progress_service.read_goal_progress (sourceType=user_report)",
+            "timestamp": now,
+        }
+    goal_timestamp = str(intent.get("updatedAt") or now) if isinstance(intent, Mapping) else now
+    user_reported_facts: dict[str, object] = {
+        "source": "goal_intent_service.get_goal",
+        "timestamp": goal_timestamp,
+        "completionCriteria": criteria,
+        "planTaskProgress": plan_facts,
+        "selfReport": report_facts,
+    } if goal is not None else {}
+    system_judged_facts: dict[str, object] = {
+        "source": "goal_progress_service.read_goal_progress",
+        "timestamp": now,
+        "evidenceConclusion": judgment_facts,
+    } if goal is not None else {}
+    observed: dict[str, object] = {
+        "source": "goal_progress_service.read_goal_progress; review_session_service; note_service; storage.repositories.list_current_weakness_items",
+        "timestamp": now,
+    }
+    if goal is not None:
+        observed["activityCompletion"] = (
+            progress_facts.get("activityCompletion")
+            if isinstance(progress_facts, Mapping)
+            else None
+        )
+
+    sessions = review_session_service.list_sessions(
+        db_path=db_path, limit=SNAPSHOT_READ_WINDOW
+    )
+    relevant_sessions = []
+    for row in sessions:
+        scope = row.get("scope") or {}
+        matches_goal = goal is not None and scope.get("goalId") == goal.id
+        matches_unit = material is not None and scope.get("documentId") == material.document_id and scope.get("unitId") == material.learning_unit_id
+        if matches_goal or matches_unit:
+            relevant_sessions.append(row)
+    session_ids = {str(row["id"]) for row in relevant_sessions}
+    responses = []
+    for row in relevant_sessions:
+        detail = review_session_service.get_session(str(row["id"]), db_path=db_path)
+        responses.extend(detail.get("records", {}).get("responses", []))
+    responses.sort(key=lambda row: (str(row.get("occurredAt") or ""), str(row.get("id") or "")), reverse=True)
+    latest_assessment = next((row for row in responses if row.get("selfAssessment") in {"understood", "partial", "unsure"}), None)
+    raw_schedules = review_session_service.list_schedules(
+        db_path=db_path, limit=SNAPSHOT_READ_WINDOW
+    )
+    schedules = [row for row in raw_schedules if str(row.get("sessionId")) in session_ids]
+    # The owner returns schedules ascending by due time, unknown dates last. The
+    # earliest scheduled one is therefore the first ``scheduled`` row: selected
+    # by state and passed through verbatim, with no date comparison here.
+    next_schedule = next(
+        (
+            row
+            for row in schedules
+            if row.get("state") == "scheduled" and isinstance(row.get("dueAt"), str)
+        ),
+        None,
+    )
+    window_full = (
+        len(raw_schedules) >= SNAPSHOT_READ_WINDOW
+        or len(sessions) >= SNAPSHOT_READ_WINDOW
+    )
+    next_scheduled: object
+    if next_schedule is not None:
+        next_scheduled = {
+            "value": next_schedule["dueAt"],
+            "timestamp": next_schedule.get("updatedAt") or next_schedule.get("createdAt"),
+            "source": "review_session_service.list_schedules",
+        }
+    elif window_full:
+        # The read window is full: a later page may hold the earliest schedule.
+        next_scheduled = {"state": NOT_PROVIDED, "reason": "schedule_window_full"}
+    else:
+        next_scheduled = None
+    review = {
+        "source": "review_session_service.list_schedules/get_session",
+        "timestamp": now,
+        # Due-ness is owned by the Overview (local calendar day, ``scheduled``
+        # only). The backend has no such projection, so it is not guessed here.
+        "due": {"state": NOT_PROVIDED, "reason": DUE_NOT_PROVIDED_REASON},
+        "windowFull": window_full,
+        "lastSelfAssessment": None if latest_assessment is None else {
+            "value": latest_assessment["selfAssessment"],
+            "timestamp": latest_assessment.get("occurredAt"),
+            "source": "review_session_service.get_session",
+        },
+        "nextScheduledAt": next_scheduled,
+        "schedules": _bounded_records([
+            {**row, "source": "review_session_service.list_schedules", "timestamp": row.get("updatedAt") or row.get("createdAt")}
+            for row in schedules
+        ], MAX_SNAPSHOT_REVIEW_CHARS - 400, "复习排期"),
+    }
+    observed["review"] = review
+
+    notes_result = note_service.list_notes(db_path=db_path, limit=SNAPSHOT_READ_WINDOW)
+    notes: list[dict[str, object]] = []
+    linked_note_ids = {
+        str((row.get("scope") or {}).get("noteId"))
+        for row in relevant_sessions if row.get("scopeKind") == "note"
+    }
+    for row in notes_result["items"]:
+        by_goal = goal is not None and goal.id in row.get("goalIds", [])
+        by_review = str(row["id"]) in linked_note_ids
+        if not (by_goal or by_review):
+            continue
+        body = str(row.get("bodyMarkdown") or "")
+        summary = next((line.strip(" #\\t") for line in body.splitlines() if line.strip()), "")[:180]
+        notes.append({"title": row["title"], "summary": summary, "association": "goal" if by_goal else "review_scope", "source": "note_service.list_notes", "timestamp": row.get("updatedAt")})
+    notes.sort(key=lambda row: (str(row.get("timestamp") or ""), str(row["title"])), reverse=True)
+    observed["relatedNotes"] = {
+        "source": "note_service.list_notes",
+        "timestamp": now,
+        "sourceLimitReached": notes_result["total"] > len(notes_result["items"]),
+        **_bounded_records(notes, MAX_SNAPSHOT_NOTES_CHARS - 250, "笔记"),
+    }
+
+    scorer_results: list[dict[str, object]] = []
+    if material is None:
+        # Weaknesses are scoped to one learning unit. Without a selected unit the
+        # fact is not provided, which is different from "0 weaknesses".
+        observed["weaknesses"] = {
+            "source": WEAKNESS_SOURCE,
+            "timestamp": now,
+            "state": NOT_PROVIDED,
+            "reason": "requires_selected_learning_unit",
+        }
+    else:
+        weakness = _read_unit_weaknesses(db_path=db_path, material=material)
+        scorer_results = weakness.scorer_results
+        observed["weaknesses"] = {
+            "source": WEAKNESS_SOURCE,
+            "timestamp": now,
+            "scope": "selected learning unit",
+            "count": weakness.count,
+            "countComplete": weakness.complete,
+            **_bounded_records(
+                weakness.items,
+                MAX_SNAPSHOT_WEAKNESS_CHARS - 350,
+                "弱点摘要",
+                max_items=3,
+            ),
+        }
+    if scorer_results:
+        system_judged_facts["scorerResults"] = _bounded_records(
+            scorer_results,
+            MAX_SNAPSHOT_JUDGMENT_CHARS - 300,
+            "判分结果",
+        )
+    user_reported = _bounded_mapping(
+        user_reported_facts, MAX_SNAPSHOT_GOAL_CHARS, "目标事实"
+    )
+    system_judged = _bounded_mapping(
+        system_judged_facts, MAX_SNAPSHOT_JUDGMENT_CHARS, "判分事实"
+    )
+    return {"user_reported": user_reported, "system_judged": system_judged, "observed": observed}
+
+
+WEAKNESS_SOURCE = "storage.repositories.list_current_weakness_items"
+
+
+@dataclass(frozen=True, slots=True)
+class _UnitWeaknesses:
+    count: int
+    complete: bool
+    items: list[dict[str, object]]
+    scorer_results: list[dict[str, object]]
+
+
+def _read_unit_weaknesses(
+    *, db_path: Path | str, material: MaterialContext
+) -> _UnitWeaknesses:
+    """Weaknesses of one unit from the live owner (read-only, current revision).
+
+    ``list_current_weakness_items`` is document-scoped, newest first, without a
+    limit. The window is applied here: when it is full, ``count`` is a lower
+    bound and ``complete`` is false. ``unknown`` never becomes a weakness - the
+    writer (``answer_service``) only records ``wrong``/``partial``.
+    """
+
+    with closing(get_readonly_connection(db_path)) as conn:
+        rows = storage_repositories.list_current_weakness_items(
+            conn, material.document_id
+        )
+        window = rows[:SNAPSHOT_READ_WINDOW]
+        matching = [
+            row for row in window if row["learning_unit_id"] == material.learning_unit_id
+        ]
+        items: list[dict[str, object]] = []
+        scorer_results: list[dict[str, object]] = []
+        for row in matching:
+            summary = row["missing_point"] or row["concept"] or row["error_reason"] or ""
+            items.append(
+                {
+                    "summary": str(summary).strip()[:180],
+                    "timestamp": row["created_at"],
+                    "source": WEAKNESS_SOURCE,
+                }
+            )
+        for row in matching[:3]:
+            for attempt in storage_repositories.list_answer_attempts(
+                conn, row["question_id"]
+            ):
+                if attempt["id"] == row["attempt_id"]:
+                    scorer_results.append(
+                        {
+                            "result": attempt["result"],
+                            "timestamp": attempt["created_at"],
+                            "source": "storage.repositories.list_answer_attempts",
+                        }
+                    )
+                    break
+    return _UnitWeaknesses(
+        count=len(matching),
+        complete=len(rows) < SNAPSHOT_READ_WINDOW,
+        items=items,
+        scorer_results=scorer_results,
+    )
+
+
+def _bounded_mapping(
+    facts: dict[str, object], limit: int, label: str
+) -> dict[str, object]:
+    """Bound one fact group, preserving provenance and an honest omission count."""
+    metadata = {key: facts[key] for key in ("source", "timestamp") if key in facts}
+    visible = dict(facts)
+    omitted = 0
+    remaining = [key for key in facts if key not in metadata]
+    while True:
+        candidate: dict[str, object] = {
+            **visible,
+            "limitChars": limit,
+            "chars": len(json.dumps(visible, ensure_ascii=False, sort_keys=True)),
+            "omitted": omitted,
+        }
+        if omitted:
+            candidate["truncation"] = f"{label}已截断，还有 {omitted} 条未显示"
+        encoded_size = len(json.dumps(candidate, ensure_ascii=False, sort_keys=True))
+        if encoded_size <= limit or not remaining:
+            candidate["chars"] = encoded_size
+            return candidate
+        visible.pop(remaining.pop(), None)
+        omitted += 1
+
+
+def _bounded_records(
+    items: list[dict[str, object]], limit: int, label: str, *, max_items: int = MAX_SNAPSHOT_ITEMS
+) -> dict[str, object]:
+    visible: list[dict[str, object]] = []
+    used = 0
+    for item in items:
+        size = len(json.dumps(item, ensure_ascii=False, sort_keys=True))
+        if len(visible) >= max_items or used + size > limit:
+            break
+        visible.append(item)
+        used += size
+    omitted = len(items) - len(visible)
+    result: dict[str, object] = {
+        "items": visible,
+        "limitChars": limit,
+        "chars": used,
+        # ``omitted`` is always a number: 0 is a real "nothing was cut", and a
+        # missing value is never read as 0. ``truncation`` exists only when cut.
+        "omitted": omitted,
+    }
+    if omitted:
+        result["truncation"] = f"{label}已截断，还有 {omitted} 条未显示"
+    return result
+
+
+#: Stamp fields that must match exactly: they name *which* goal, material, note
+#: or thread is sent, and no drift may silently change that identity.
+_STRICT_STAMP_FIELDS = (
+    "snapshotAt",
+    "studyThreadId",
+    "noteId",
+    "goalId",
+    "goalIntentVersionNo",
+    "documentId",
+    "learningUnitId",
+    "contentRevisionId",
+    "materialFingerprint",
+)
+#: The thread's own mutable content: the thread owner auto-saves the artifact
+#: note and bumps the thread revision on every checkpoint. Forward-only advances
+#: of these two are adopted; see :func:`_adopted_thread_drift`.
+_THREAD_REVISION_FIELDS = ("threadRevision", "noteRevision")
+#: Digests derived from that mutable content. They move with the revisions above,
+#: so they cannot be checked strictly without refusing every auto-save.
+_THREAD_DERIVED_FIELDS = ("noteFingerprint", "contextFingerprint")
+
+
+def require_same_context(
+    expected: Mapping[str, object], actual: LearningContext
+) -> None:
+    """Refuse to send content the user did not preview - except thread drift.
+
+    ``expected`` is the stamp echoed by the client. Field-by-field comparison,
+    never a subset check: a missing field is a different context.
+
+    A thread-bound selection is the one place where the preview cannot stay
+    byte-identical to the send: the artifact note is auto-saved while the user
+    reads the preview, and the thread revision advances whenever a checkpoint is
+    recorded. Refusing that would make "continue this thread" fail on every
+    normal edit, so a **forward-only** advance of ``threadRevision``/
+    ``noteRevision`` is adopted and the run sends the newest note. Everything
+    else stays strict: a backwards or non-integer revision (a stamp that claims a
+    revision the owner never wrote) and every identity field - including a note
+    that moved to another note id - are still refused.
+    """
+
+    current = actual.stamp()
+    stale = [
+        field for field in _STRICT_STAMP_FIELDS if expected.get(field) != current[field]
+    ]
+    drifted = [
+        field
+        for field in _THREAD_DERIVED_FIELDS
+        if expected.get(field) != current[field]
+    ]
+    # Revisions are compared by type as well: ``True == 1`` in Python, and a
+    # boolean is not a revision the owner ever wrote.
+    drifted.extend(
+        field
+        for field in _THREAD_REVISION_FIELDS
+        if not _same_revision(expected.get(field), current[field])
+    )
+    if drifted and not stale and _adopted_thread_drift(expected, current):
+        # The preview showed the thread, not one frozen note revision: the note
+        # owner's latest revision is what the user is writing into right now.
+        return
+    stale.extend(drifted)
+    if stale:
+        raise ContextUnavailable(
+            "选择的学习目标或材料已经变化，本次请求没有发送。请重新查看将要发送的内容再发送。",
+            detail={"staleFields": stale},
+        )
+
+
+def _adopted_thread_drift(
+    expected: Mapping[str, object], current: Mapping[str, object]
+) -> bool:
+    """True when the only difference is the thread's own forward revision drift.
+
+    ``False`` for a context with no thread, a different thread, or a revision
+    pair that is not "same or one step forward": those are not drift, they are a
+    different selection or an invalid version, and the caller must look again.
+    """
+
+    if current.get("studyThreadId") is None:
+        return False
+    if expected.get("studyThreadId") != current.get("studyThreadId"):
+        return False
+    advanced = False
+    for field in _THREAD_REVISION_FIELDS:
+        verdict = _forward_advance(expected.get(field), current.get(field))
+        if verdict is None:
+            return False
+        advanced = advanced or verdict
+    return advanced
+
+
+def _forward_advance(expected: object, current: object) -> bool | None:
+    """``True`` advanced, ``False`` unchanged, ``None`` not a valid forward pair."""
+
+    if expected is None and current is None:
+        return False
+    if not isinstance(expected, int) or isinstance(expected, bool):
+        return None
+    if not isinstance(current, int) or isinstance(current, bool):
+        return None
+    if expected < 0 or current < expected:
+        return None
+    return current > expected
+
+
+def _same_revision(expected: object, current: object) -> bool:
+    """Exact revision equality: only two real ``int`` values can match.
+
+    ``None`` equals only ``None``. A ``bool`` is not an ``int`` here, and neither
+    is a same-valued ``float``: ``1.0 == 1`` and ``True == 1`` in Python, but the
+    owner never wrote ``1.0``, so a stamp carrying it is an invalid version - not
+    drift - and must be refused rather than adopted.
+    """
+
+    if expected is None or current is None:
+        return expected is None and current is None
+    if isinstance(expected, bool) or not isinstance(expected, int):
+        return False
+    if isinstance(current, bool) or not isinstance(current, int):
+        return False
+    return expected == current
+
+
+def _resolve_goal(goal_id: str, *, db_path: Path | str) -> GoalContext:
+    try:
+        detail = goal_intent_service.get_goal(goal_id, db_path=db_path)
+    except goal_intent_service.GoalError as exc:
+        if exc.code == "RESOURCE_NOT_FOUND":
+            raise ContextNotFound("选择的学习目标不存在。") from exc
+        raise ContextUnavailable(str(exc), detail={"reason": exc.code}) from exc
+    intent = detail.get("intent")
+    if not isinstance(intent, Mapping):
+        raise ContextUnavailable(
+            "选择的学习目标还没有意图版本，无法作为学习目标发送。"
+        )
+    description = intent.get("description")
+    truncated = False
+    if isinstance(description, str) and description.strip():
+        bounded = description.strip()
+        if len(bounded) > MAX_GOAL_DESCRIPTION_CHARS:
+            bounded = bounded[:MAX_GOAL_DESCRIPTION_CHARS] + GOAL_DESCRIPTION_TRUNCATION_MARK
+            truncated = True
+        description = bounded
+    else:
+        description = None
+    version_no = intent.get("versionNo")
+    return GoalContext(
+        id=str(detail["id"]),
+        name=str(intent.get("name") or ""),
+        intent_version_no=int(version_no) if isinstance(version_no, int) else 0,
+        goal_kind=_optional_str(intent.get("goalKind")),
+        short_name=_optional_str(intent.get("shortName")),
+        deadline=_optional_str(intent.get("deadline")),
+        lifecycle_status=_optional_str(detail.get("lifecycleStatus")),
+        description=description,
+        description_truncated=truncated,
+    )
+
+
+def _resolve_material(
+    document_id: str, learning_unit_id: str, *, db_path: Path | str
+) -> MaterialContext:
+    try:
+        reading = document_reading.read_learning_unit(
+            document_id, learning_unit_id, db_path=db_path
+        )
+    except LookupError as exc:
+        raise ContextNotFound("选择的学习单元或资料不存在。") from exc
+    status = str(reading.get("status") or "UNLOCATABLE")
+    blocks = reading.get("blocks") or []
+    text = "\n\n".join(
+        str(block.get("text") or "")
+        for block in blocks
+        if isinstance(block, Mapping)
+    ).strip()
+    # ``RESOLVED`` is exact character location; ``PAGE_SCOPE`` (PDF/PPTX) is the
+    # page/slide the unit covers, which the reader already annotates with its
+    # limitations. Both are usable material - the limitation travels into the
+    # prompt and the preview instead of silently blocking the main document
+    # formats. ``UNLOCATABLE`` has no trustworthy text and is refused.
+    if status not in MATERIAL_STATUSES or not text:
+        raise ContextUnavailable(
+            "选择的学习单元正文暂时无法定位，本次请求没有发送。请改用其他单元或先重新解析资料。",
+            detail={"status": status},
+        )
+    excerpt = text[:MAX_MATERIAL_CHARS]
+    truncated = len(text) > MAX_MATERIAL_CHARS
+    if truncated:
+        excerpt = excerpt + MATERIAL_TRUNCATION_MARK
+    limitations = tuple(
+        str(item) for item in (reading.get("limitations") or []) if isinstance(item, str)
+    )
+    return MaterialContext(
+        document_id=str(reading.get("documentId") or document_id),
+        learning_unit_id=str(reading.get("learningUnitId") or learning_unit_id),
+        content_revision_id=_optional_str(reading.get("contentRevisionId")),
+        document_title=str(reading.get("documentTitle") or ""),
+        unit_title=str(reading.get("unitTitle") or ""),
+        excerpt=excerpt,
+        char_count=len(excerpt),
+        truncated=truncated,
+        unit_status=status,
+        fingerprint=fingerprint(excerpt),
+        limitations=limitations,
+    )
+
+
+def _optional_str(value: object) -> str | None:
+    return value if isinstance(value, str) and value else None
+
+
+__all__ = [
+    "GOAL_DESCRIPTION_TRUNCATION_MARK",
+    "MATERIAL_STATUSES",
+    "MATERIAL_TRUNCATION_MARK",
+    "MAX_GOAL_DESCRIPTION_CHARS",
+    "MAX_MATERIAL_CHARS",
+    "MAX_THREAD_CHECKPOINTS",
+    "MAX_THREAD_NOTE_CHARS",
+    "MAX_THREAD_PROBLEM_CHARS",
+    "MAX_THREAD_QUOTE_CHARS",
+    "THREAD_NOTE_HEAD_CHARS",
+    "THREAD_NOTE_TAIL_CHARS",
+    "THREAD_NOTE_STATES",
+    "THREAD_SOURCE_STATES",
+    "ContextNotFound",
+    "ContextScopeMismatch",
+    "ContextSourceUnavailable",
+    "ContextUnavailable",
+    "GoalContext",
+    "LearningContext",
+    "MaterialContext",
+    "ThreadCheckpoint",
+    "ThreadContext",
+    "ThreadNote",
+    "fingerprint",
+    "require_same_context",
+    "resolve_learning_context",
+]

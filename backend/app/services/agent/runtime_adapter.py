@@ -20,6 +20,7 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 from datetime import datetime
 from enum import StrEnum
+from pathlib import Path
 from typing import Mapping, Protocol
 
 
@@ -192,6 +193,10 @@ class RuntimeConfigSnapshot:
     capabilities: frozenset[str] = frozenset()
     max_output_tokens: int | None = None
     timeout_seconds: int = 600
+    #: The provider's wire protocol (``openai-compatible`` / ``dsh-adapter``).
+    #: Defaulted so a snapshot built before this field existed keeps working; the
+    #: adapter maps it explicitly and rejects values it cannot route.
+    protocol: str = "openai-compatible"
 
     def public_view(self) -> dict[str, object]:
         """Configuration that is safe to return to the UI (no credential ref)."""
@@ -201,6 +206,7 @@ class RuntimeConfigSnapshot:
             "provider": self.provider,
             "modelId": self.model_id,
             "baseUrl": self.base_url,
+            "protocol": self.protocol,
             "capabilities": sorted(self.capabilities),
             "maxOutputTokens": self.max_output_tokens,
             "timeoutSeconds": self.timeout_seconds,
@@ -267,6 +273,38 @@ class RuntimeAdapter(Protocol):
         ...
 
     def is_alive(self, handle: RunHandle) -> bool: ...
+
+
+class RunPreparation(Protocol):
+    """Everything one launch needs beyond the frozen configuration snapshot.
+
+    ``env`` may carry a credential **value**. It is handed to the child process
+    only (``env=``), never written to ``os.environ``, never logged, and never
+    stored. ``patches`` are absolute paths that exist only for this run, and
+    ``cleanup`` removes them; it is idempotent and safe after exit.
+    """
+
+    patches: tuple[Path, ...]
+    env: Mapping[str, str]
+    provider_route: str | None
+    #: Values that must never appear in a log line, error message, event or
+    #: response (this run's credential). The runtime replaces them with ``***``.
+    redactions: tuple[str, ...]
+
+    def cleanup(self) -> None: ...
+
+
+class RunPreparationSource(Protocol):
+    """Builds a :class:`RunPreparation` from the snapshot for exactly one run.
+
+    Implementations raise :class:`RuntimeStartError` (``MODEL_NOT_CONFIGURED``)
+    when the run cannot be configured - for example a provider with no stored
+    credential - and must not create artifacts in that case.
+    """
+
+    def prepare(
+        self, config: RuntimeConfigSnapshot, *, run_id: str
+    ) -> RunPreparation: ...
 
 
 class RuntimeUnavailable(RuntimeError):

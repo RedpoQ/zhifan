@@ -45,9 +45,15 @@ class DesktopConfig(BaseModel):
 
 
 class MaskedLLMProviderConfig(BaseModel):
-    """Safe desktop LLM configuration returned to the UI."""
+    """Safe desktop LLM configuration returned to the UI.
 
-    provider: ProviderId = Field(default="deepseek")
+    ``provider`` is a plain string because this view is now a *projection* of the
+    Agent provider configuration: provider ids are user-chosen (``magpie``,
+    ``deepseek``...), not the two-value legacy enum. The catalog endpoints keep
+    ``ProviderId``; only the projected read surface widens.
+    """
+
+    provider: str = Field(default="deepseek")
     base_url: str = Field(default="", description="OpenAI-compatible base URL")
     model: str = Field(default="", description="Selected model name")
     enabled: bool = Field(default=False)
@@ -68,7 +74,7 @@ class ConfigStatus(BaseModel):
     """Safe configuration status for launcher and settings UI."""
 
     configured: bool
-    provider: ProviderId | None = None
+    provider: str | None = None
     has_api_key: bool = False
     base_url: str | None = None
     model: str | None = None

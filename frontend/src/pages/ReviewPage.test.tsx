@@ -148,17 +148,17 @@ describe('ReviewPage 空态与失败态', () => {
     renderReview()
 
     const empty = await screen.findByTestId('review-empty')
-    expect(within(empty).getByText('今天没有到期复习')).toBeInTheDocument()
+    expect(within(empty).getByTestId('review-empty-title')).toHaveTextContent('今天没有到期复习')
     // 产品合同变更：原先的「去资料页创建复习」是纯路由跳转，不写任何 review_session，
     // 已删除；创建入口在学习单元的「为这个单元开始复习」上。这里只断言真实去处。
     expect(within(empty).queryByRole('link', { name: '去资料页创建复习' })).not.toBeInTheDocument()
-    expect(within(empty).getByText(/为这个单元开始复习/)).toBeInTheDocument()
+    expect(empty).toHaveTextContent(/为这个单元开始复习/)
     expect(within(empty).getByRole('link', { name: '去学习单元创建复习' })).toHaveAttribute(
       'href',
       '/learning',
     )
-    // 旧队列只是一个入口链接，不再渲染它的记录。
-    expect(screen.getAllByRole('link', { name: '打开旧复习队列' })[0]).toHaveAttribute(
+    // 弱点页只是一个入口链接，不再渲染队列记录。
+    expect(screen.getAllByRole('link', { name: '查看弱点' })[0]).toHaveAttribute(
       'href',
       '/weakness',
     )
@@ -189,7 +189,7 @@ describe('ReviewPage 空态与失败态', () => {
 
     const alert = await screen.findByTestId('review-sessions-error')
     expect(alert).toHaveAttribute('role', 'alert')
-    expect(within(alert).getByText('读取复习会话失败：会话接口不可用')).toBeInTheDocument()
+    expect(alert).toHaveTextContent('读取复习会话失败：会话接口不可用')
     expect(screen.queryByTestId('review-empty')).not.toBeInTheDocument()
     expect(screen.getByTestId('review-summary')).toHaveTextContent('数量未知')
 
@@ -206,10 +206,10 @@ describe('ReviewPage 空态与失败态', () => {
 
     const alert = await screen.findByTestId('review-schedules-error')
     expect(alert).toHaveAttribute('role', 'alert')
-    expect(within(alert).getByText('读取复习排期失败：排期接口不可用')).toBeInTheDocument()
+    expect(alert).toHaveTextContent('读取复习排期失败：排期接口不可用')
     expect(await screen.findByTestId('review-question')).toHaveTextContent('补全哨兵模式')
     expect(screen.getByTestId('review-evidence-next')).toHaveTextContent(
-      '算法推荐下次复习：尚未安排',
+      '还没安排下次复习',
     )
   })
 
@@ -221,7 +221,7 @@ describe('ReviewPage 空态与失败态', () => {
 
     const alert = await screen.findByTestId('review-detail-error')
     expect(alert).toHaveAttribute('role', 'alert')
-    expect(within(alert).getByText('读取所选会话失败：会话详情不可用')).toBeInTheDocument()
+    expect(alert).toHaveTextContent('读取所选会话失败：会话详情不可用')
     expect(screen.queryByTestId('review-question')).not.toBeInTheDocument()
   })
 
@@ -232,12 +232,33 @@ describe('ReviewPage 空态与失败态', () => {
     renderReview()
 
     const upcoming = await screen.findByTestId('review-upcoming')
-    expect(within(upcoming).getByText('第一章 内存模型')).toBeInTheDocument()
-    expect(within(upcoming).getByText('2026-11-10（3 天后）')).toBeInTheDocument()
+    // 已记录的排期行是列表项：书名与日期都是同一行的数据。
+    expect(within(upcoming).getByRole('listitem')).toHaveTextContent('第一章 内存模型')
+    expect(within(upcoming).getByRole('listitem')).toHaveTextContent('2026-11-10（3 天后）')
   })
 })
 
 describe('ReviewPage 模型配置与会话选择', () => {
+  // M4：`getConfigStatus().configured` 不是第二条事实源。
+  // `/api/desktop/config/status` 的 llm 段已由 provider 侧投影
+  // （backend/app/services/desktop_llm_projection.py：对当前选中的 provider 做
+  // selection + credential_readable），与 `/api/agent/capability` 的
+  // credential_configured 同一语义。本用例钉住前端只把这个投影值当作就绪事实：
+  // 它说可用时模型动作就开放，不另拼第二份判断。
+  it('uses the provider-projected configured flag as the only readiness fact', async () => {
+    getConfigStatusMock.mockResolvedValue(CONFIGURED)
+    listReviewSessionsMock.mockResolvedValue([makeSession()])
+
+    renderReview()
+
+    // 投影说可用：不出现「尚未配置模型」的提示，本地动作可用。
+    await screen.findByTestId('review-question')
+    expect(screen.queryByTestId('review-unconfigured')).not.toBeInTheDocument()
+    expect(await screen.findByRole('button', { name: '生成提示（本机）' })).toBeEnabled()
+    // 只读一次投影值；页面不持有自己的“已配置”推断。
+    expect(getConfigStatusMock).toHaveBeenCalledTimes(1)
+  })
+
   it('disables model actions with an explicit reason and keeps local work available', async () => {
     getConfigStatusMock.mockResolvedValue(UNCONFIGURED)
     listReviewSessionsMock.mockResolvedValue([makeSession()])
@@ -246,11 +267,11 @@ describe('ReviewPage 模型配置与会话选择', () => {
 
     const notice = await screen.findByTestId('review-unconfigured')
     expect(notice).toHaveAttribute('role', 'alert')
-    expect(within(notice).getByText('尚未配置模型：模型相关动作已禁用')).toBeInTheDocument()
+    expect(notice).toHaveTextContent('尚未配置模型：模型相关动作已禁用')
     // 需要模型生成的动作显式禁用并说明原因。
     expect(await screen.findByRole('button', { name: '换一种考法' })).toBeDisabled()
     // 本页的提示与作答不依赖模型，照常可用。
-    expect(await screen.findByRole('button', { name: '获取 Agent 提示' })).toBeEnabled()
+    expect(await screen.findByRole('button', { name: '生成提示（本机）' })).toBeEnabled()
     expect(await screen.findByTestId('review-question')).toBeInTheDocument()
   })
 
@@ -398,8 +419,8 @@ describe('复习闭环：开始、结束与历史回读', () => {
               promptId: 'p1',
               body: 'container=top',
               selfAssessment: 'partial',
-              selfAssessmentSource: 'user_report',
-              sourceType: 'user_report',
+              selfAssessmentSource: 'model_inference',
+              sourceType: 'model_inference',
               hintUsed: false,
               occurredAt: '2026-11-07T02:00:00Z',
               observationId: null,
@@ -420,8 +441,10 @@ describe('复习闭环：开始、结束与历史回读', () => {
 
     await waitFor(() => expect(getReviewSessionMock).toHaveBeenCalledWith('s_done'))
     const detail = await screen.findByTestId('review-history-detail')
-    expect(within(detail).getByText(/补全哨兵模式/)).toBeInTheDocument()
-    expect(within(detail).getByText(/container=top/)).toBeInTheDocument()
+    expect(detail).toHaveTextContent(/补全哨兵模式/)
+    expect(detail).toHaveTextContent(/container=top/)
+    expect(detail).toHaveTextContent('其它来源自评（model_inference）：部分记得')
+    expect(detail).not.toHaveTextContent('部分记得（自报）')
     // 历史回读是只读的：没有作答按钮。
     expect(
       within(detail).queryByRole('button', { name: '检查填空并验证' }),

@@ -111,6 +111,14 @@ function dataTransfer() {
   }
 }
 
+/** 保留的文案：空分区提示（空态关键句）。其余是标题/内容等数据。 */
+const COPY = { emptyPane: '空分区。拖入标签，或从导航打开内容。' }
+const PENDING_TITLE = '标题尚未加载的笔记'
+const LOADED_TITLE = '二分查找笔记'
+const OPENUI_TEXT = '生成的说明'
+/** 关闭按钮的可读名字前缀（无障碍名由标题拼出）。 */
+const CLOSE_PREFIX = '关闭'
+
 describe('分区渲染', () => {
   it('未注册的内容类型显示占位而不是空白', () => {
     const store = createWorkspaceStore()
@@ -142,7 +150,8 @@ describe('分区渲染', () => {
 
     renderHost(store, createViewRegistry())
 
-    expect(screen.getByText('空分区。拖入标签，或从导航打开内容。')).toBeInTheDocument()
+    // 空态关键句挂在分区锚点上，而不是一个文本节点。
+    expect(screen.getByTestId('workspace-pane-pane_1')).toHaveTextContent(COPY.emptyPane)
   })
 
   it('点击标签切换活动内容', () => {
@@ -401,7 +410,7 @@ describe('openui 内容类型', () => {
 
     const { unmount } = renderHost(store, registry, adapterIndex)
 
-    expect(await screen.findByText('生成的说明')).toBeInTheDocument()
+    expect(await screen.findByTestId('openui-block-a1')).toHaveTextContent(OPENUI_TEXT)
     expect(adapterIndex.get(viewStateKey('pane_1', 'tab_1'))?.rendererKey).toBe('openui')
 
     unmount()
@@ -417,28 +426,29 @@ describe('标签条显示标题而不是 kind 名', () => {
     renderHost(store, createRegistry(emptyLog()))
 
     const tab = screen.getByTestId('workspace-tab-tab_1')
-    expect(tab).toHaveTextContent('标题尚未加载的笔记')
+    expect(tab).toHaveTextContent(PENDING_TITLE)
     expect(tab.textContent).not.toContain('note_1')
     expect(tab).toHaveAttribute('data-content-id', 'note_1')
     expect(tab).toHaveAttribute('data-title-state', 'pending')
     // id 允许出现在调试属性里，但不能进屏幕可读名字。
     expect(tab.getAttribute('title')).toContain('note_1')
+    // 关闭按钮的可读名字由标签标题拼出（无障碍名），测试同样拼。
     expect(screen.getByTestId('workspace-tab-close-tab_1').getAttribute('aria-label')).toBe(
-      '关闭 标题尚未加载的笔记',
+      `${CLOSE_PREFIX} ${PENDING_TITLE}`,
     )
   })
 
   it('标题已加载时直接显示标题（并同步到关闭按钮的可读名字）', () => {
     const store = createWorkspaceStore()
     store.openTab(NOTE)
-    reportTabTitle(NOTE, '二分查找笔记')
+    reportTabTitle(NOTE, LOADED_TITLE)
     renderHost(store, createRegistry(emptyLog()))
 
     const tab = screen.getByTestId('workspace-tab-tab_1')
-    expect(tab).toHaveTextContent('二分查找笔记')
+    expect(tab).toHaveTextContent(LOADED_TITLE)
     expect(tab).toHaveAttribute('data-title-state', 'loaded')
     expect(screen.getByTestId('workspace-tab-close-tab_1').getAttribute('aria-label')).toBe(
-      '关闭 二分查找笔记',
+      `${CLOSE_PREFIX} ${LOADED_TITLE}`,
     )
   })
 
@@ -454,6 +464,6 @@ describe('标签条显示标题而不是 kind 名', () => {
     renderHost(store, registry)
 
     expect(screen.getByTestId('title-reporting-renderer')).toBeInTheDocument()
-    expect(screen.getByTestId('workspace-tab-tab_1')).toHaveTextContent('二分查找笔记')
+    expect(screen.getByTestId('workspace-tab-tab_1')).toHaveTextContent(LOADED_TITLE)
   })
 })

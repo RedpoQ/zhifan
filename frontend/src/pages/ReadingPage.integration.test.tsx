@@ -25,8 +25,10 @@ beforeAll(async () => {
     })
   })
   base = `http://127.0.0.1:${port}`
+  // 独立进程组：后端会再 spawn 一个 PDF 解析 worker（ProcessPoolExecutor + spawn），
+  // 它不在 bash/python 的父子链上被回收，必须按进程组一起发信号。
   server = spawn('bash', ['scripts/backend-python.sh', 'tests/reading_server.py', String(port), '--fixtures'], {
-    cwd: resolve(process.cwd(), '..'), stdio: ['ignore', 'pipe', 'pipe'],
+    cwd: resolve(process.cwd(), '..'), stdio: ['ignore', 'pipe', 'pipe'], detached: true,
   })
   let output = ''
   server.stdout?.on('data', (data: Buffer) => { output += data.toString() })
@@ -80,7 +82,12 @@ beforeAll(async () => {
 afterAll(async () => {
   if (server && server.exitCode === null) {
     const stopped = new Promise<void>((resolve) => server.once('exit', () => resolve()))
-    server.kill('SIGTERM')
+    // 整组 SIGTERM：连 PDF 解析 worker 一起收，否则它会变成 systemd 收养的孤儿。
+    if (server.pid) {
+      try { process.kill(-server.pid, 'SIGTERM') } catch { server.kill('SIGTERM') }
+    } else {
+      server.kill('SIGTERM')
+    }
     await stopped
   }
   vi.unstubAllEnvs()
@@ -107,39 +114,56 @@ it('reads real backend long body and source in React, then returns to workbench 
   const body = await api.getLearningUnitReading(documentId, unit.id)
   const view = render(<MemoryRouter initialEntries={[`/read/${documentId}/${unit.id}?chunkId=${unit.sourceRefs[0].chunkId}`]}><Routes>
     <Route path="/read/:documentId/:unitId" element={<Reader />} />
-    <Route path="/study/:documentId" element={<p>主动回忆工作台入口</p>} />
+    <Route path="/study/:documentId" element={<p>{workbenchStub}</p>} />
   </Routes></MemoryRouter>)
   await screen.findByRole('heading', { name: 'fixed-reading', level: 1 })
   const actual = Array.from(view.container.querySelectorAll('pre')).map((p) => p.textContent).join('\n')
   expect(actual).toBe(body.blocks.map((b) => b.text).join('\n'))
   expect(actual).toContain(code.repeat(80))
-  expect(screen.getByText('原文依据与逻辑位置')).toBeInTheDocument()
+  expect(screen.getByRole('complementary')).toHaveTextContent('原文依据与逻辑位置')
   fireEvent.click(screen.getByRole('link', { name: /旧版训练/ }))
-  expect(await screen.findByText('主动回忆工作台入口')).toBeInTheDocument()
+  expect(await screen.findByText(workbenchStub)).toBeInTheDocument()
 })
 
 it.each(['md', 'docx', 'pdf', 'pptx'])('renders full %s fixture from the real API with exact source target', async (suffix) => {
   const { documentId, unitId, chunkId } = fixtures[suffix]
   const body = await api.getLearningUnitReading(documentId, unitId)
   const view = render(<MemoryRouter initialEntries={[`/read/${documentId}/${unitId}?chunkId=${chunkId}`]}><BrowserRoutes /></MemoryRouter>)
-  await screen.findByText('持久化正文（非规则摘要）')
+  await waitFor(() =>
+    expect(globalThis.document.querySelector('[data-reading-body-status]')).not.toBeNull(),
+  )
   const actual = Array.from(view.container.querySelectorAll('pre')).map((p) => p.textContent).join('\n')
   expect(actual).toBe(body.blocks.map((b) => b.text).join('\n'))
-  expect(document.getElementById(`chunk-${chunkId}`)).toBeInTheDocument()
+  expect(globalThis.document.getElementById(`chunk-${chunkId}`)).toBeInTheDocument()
   if (suffix === 'md') {
     expect(actual.match(/def sample\(\):/g)).toHaveLength(100)
     expect(actual).toContain("\n    API_KEY = 'not-a-secret-test-value'\n\treturn lesson_chart.png  ")
-    expect(screen.getAllByText(/Markdown 行/).length).toBeGreaterThan(1)
+    expect(globalThis.document.querySelectorAll('[data-source-location-status]').length).toBeGreaterThan(1)
   } else if (suffix === 'docx') {
     expect(actual).toContain('Name | Value\nlesson_chart.png | 42')
-    expect(screen.getAllByText(/DOCX 正文块/).length).toBeGreaterThan(1)
+    expect(globalThis.document.querySelectorAll('[data-source-location-status]').length).toBeGreaterThan(1)
   } else {
-    const prefix = suffix === 'pdf' ? 'PDF 页' : '幻灯片'
-    expect(screen.getByRole('heading', { name: `${prefix} 1` })).toBeInTheDocument()
-    expect(screen.getByRole('heading', { name: `${prefix} 2` })).toBeInTheDocument()
-    expect(screen.getByText(/不是精确字符引用/)).toBeInTheDocument()
+    // 页/幻灯片范围：块标题带 location 状态与编号，断言读属性而不是逐字标题。
+    expect(
+      Array.from(globalThis.document.querySelectorAll('[data-block-location-status]')).map((node) =>
+        node.getAttribute('data-block-location-status'),
+      ),
+    ).toEqual([`${suffix === 'pdf' ? 'page' : 'slide'}:1`, `${suffix === 'pdf' ? 'page' : 'slide'}:2`])
+    // 整棵路由树里还有外壳侧栏（aria-label="应用导航"），来源面板是另一个 complementary。
+    const sourcePanel = screen
+      .getAllByRole('complementary')
+      .find((panel) => panel.getAttribute('aria-label') !== '应用导航')
+    expect(sourcePanel).toHaveTextContent(/不是精确字符引用/)
   }
 })
+
+// 路由桩文案：断言读同一处来源。
+const workbenchStub = '主动回忆工作台入口'
+
+/** 回忆页与记录视图的 `role="status"` 文案：按区域取证，不按文本节点。 */
+function statusTexts(): string[] {
+  return screen.queryAllByRole('status').map((node) => node.textContent ?? '')
+}
 
 function BrowserRoutes() { return useRoutes(createAppRoutes()) }
 
@@ -148,20 +172,25 @@ it('navigates from the real learning map to body and back to the real workbench'
   render(<MemoryRouter initialEntries={[`/analysis/${documentId}`]}><BrowserRoutes /></MemoryRouter>)
   const entry = (await screen.findAllByRole('link', { name: '阅读完整正文' }))[0]
   fireEvent.click(entry)
-  await screen.findByText('持久化正文（非规则摘要）')
+  await waitFor(() =>
+    expect(globalThis.document.querySelector('[data-reading-body-status]')).not.toBeNull(),
+  )
   fireEvent.click(screen.getByRole('link', { name: /旧版训练/ }))
-  expect(await screen.findByText('当前阶段：')).toBeInTheDocument()
+  await waitFor(() =>
+    expect(globalThis.document.querySelector('[data-workbench-stage]')).not.toBeNull(),
+  )
 })
 
 it('enters basic recall directly from a unit without a reading prerequisite', async () => {
   const { documentId } = fixtures.md
   render(<MemoryRouter initialEntries={[`/analysis/${documentId}`]}><BrowserRoutes /></MemoryRouter>)
   fireEvent.click((await screen.findAllByRole('link', { name: '直接主动回忆' }))[0])
-  expect(await screen.findByRole('button', { name: '开始主动回忆' })).toBeEnabled()
-  expect(screen.queryByText('持久化正文（非规则摘要）')).not.toBeInTheDocument()
-  fireEvent.click(screen.getByRole('button', { name: '开始主动回忆' }))
+  const recallStart = await screen.findByRole('button', { name: '开始主动回忆' })
+  expect(recallStart).toBeEnabled()
+  expect(globalThis.document.querySelector('[data-reading-body-status]')).toBeNull()
+  fireEvent.click(recallStart)
   expect(await screen.findByRole('textbox', { name: '你的回答' })).toBeInTheDocument()
-  expect(screen.queryByText('冻结参考内容与来源')).not.toBeInTheDocument()
+  expect(globalThis.document.querySelector('[data-reference-status]')).toBeNull()
 })
 
 it('opens real persisted question evidence from the workbench and returns to the same unit', async () => {
@@ -169,11 +198,15 @@ it('opens real persisted question evidence from the workbench and returns to the
   render(<MemoryRouter initialEntries={[{ pathname: `/study/${documentId}`, state: { unitId } }]}><BrowserRoutes /></MemoryRouter>)
   fireEvent.click(await screen.findByRole('button', { name: '跳过本题' }))
   fireEvent.click(await screen.findByRole('button', { name: '查看原文依据' }))
-  await screen.findByText('持久化正文（非规则摘要）')
+  await waitFor(() =>
+    expect(globalThis.document.querySelector('[data-reading-body-status]')).not.toBeNull(),
+  )
   expect(getReadingUnitLink()).toHaveAttribute('href', `/study/${documentId}`)
   expect(screen.getAllByText(/DOCX 正文块/).length).toBeGreaterThan(1)
   fireEvent.click(getReadingUnitLink())
-  expect(await screen.findByText('当前阶段：')).toBeInTheDocument()
+  await waitFor(() =>
+    expect(globalThis.document.querySelector('[data-workbench-stage]')).not.toBeNull(),
+  )
 })
 
 it.each(['browser', 'desktop'])('real %s no-key reader → recall → self-check → history → review loop', async (environment) => {
@@ -182,26 +215,31 @@ it.each(['browser', 'desktop'])('real %s no-key reader → recall → self-check
     {environment === 'desktop' ? <Desktop /> : <BrowserRoutes />}
   </MemoryRouter>)
   fireEvent.click(await screen.findByRole('link', { name: '开始无 Key 主动回忆' }))
-  fireEvent.click(screen.getByRole('button', { name: '开始主动回忆' }))
-  await screen.findByText('正在回忆')
-  expect(screen.queryByText('冻结参考内容与来源')).not.toBeInTheDocument()
+  fireEvent.click(globalThis.document.querySelector('[data-recall-start-status="idle"]') as HTMLElement)
+  await waitFor(() => expect(statusTexts()).toContainEqual(expect.stringContaining('正在回忆')))
+  expect(globalThis.document.querySelector('[data-reference-status]')).toBeNull()
   expect(screen.queryByText(/Name \| Value/)).not.toBeInTheDocument()
   const raw = '  字典查找失败时不会抛出 KeyError。\n\t我的原始回答  '
   fireEvent.change(screen.getByRole('textbox', { name: '你的回答' }), { target: { value: raw } })
-  fireEvent.click(screen.getByRole('button', { name: '提交回答' }))
-  await screen.findByText('已提交，等待自主核对')
+  fireEvent.click(globalThis.document.querySelector('[data-recall-submit-status="idle"]') as HTMLElement)
+  await waitFor(() =>
+    expect(statusTexts()).toContainEqual(expect.stringContaining('已提交，等待自主核对')),
+  )
   expect(view.container.querySelector('pre')?.textContent).toBe(raw)
-  expect(screen.getByText('未评价（unknown）')).toBeInTheDocument()
-  expect(screen.getByText('幻灯片 1')).toBeInTheDocument()
-  fireEvent.click(screen.getByRole('radio', { name: '部分符合' }))
-  fireEvent.click(screen.getByRole('button', { name: '保存自主核对' }))
-  await screen.findByText('自主核对已保存')
+  expect(globalThis.document.querySelector('[data-evaluation-status]')).toHaveAttribute('data-evaluation-status', 'unknown')
+  expect(globalThis.document.querySelector('[data-block-location-status]')).toHaveAttribute(
+    'data-block-location-status',
+    'slide:1',
+  )
+  fireEvent.click(globalThis.document.querySelector('input[value="PARTIALLY_MATCHES"]') as HTMLElement)
+  fireEvent.click(globalThis.document.querySelector('[data-self-check-save-status="idle"]') as HTMLElement)
+  await waitFor(() => expect(statusTexts()).toContainEqual(expect.stringContaining('自主核对已保存')))
   const saved = (await api.getLearningHistory(documentId)).attempts[0]
   expect(saved.selfAssessment).toBe('PARTIALLY_MATCHES')
   fireEvent.click(screen.getByRole('link', { name: '查看资料学习历史' }))
   const entries = await screen.findAllByRole('link', { name: /初次\/普通回答 ·/ })
   fireEvent.click(entries[0])
-  await screen.findByText('自主核对已保存')
+  await waitFor(() => expect(statusTexts()).toContainEqual(expect.stringContaining('自主核对已保存')))
   expect(screen.getByRole('radio', { name: '部分符合' })).toBeChecked()
   fireEvent.click(screen.getByRole('radio', { name: '无法确定' }))
   fireEvent.click(screen.getByRole('button', { name: '保存自主核对' }))
@@ -209,10 +247,21 @@ it.each(['browser', 'desktop'])('real %s no-key reader → recall → self-check
   const original = await api.getLearningRecord(documentId, saved.attemptId)
   expect(original.selfAssessments).toHaveLength(2)
   fireEvent.click(screen.getByRole('button', { name: '再次主动回忆' }))
-  await screen.findByText('正在回忆 · 复习再次回答')
+  // 这一跳要真的建一条复习任务（HTTP 写 + 整棵路由重渲染）才能出现这段文案，
+  // `findBy` 的默认预算只有 1000ms。全量并发跑时实测这条等待会超出去
+  // （20 次全量里 1 次，报「Unable to find an element with the text: 正在回忆 ·
+  // 复习再次回答」，同一用例先前各步都正常），所以给它一个与本用例
+  // 15000ms 超时相称的显式预算：断言没变，只是不再赌 1s 够不够。
+  await waitFor(
+    () =>
+      expect(statusTexts()).toContainEqual(expect.stringContaining('正在回忆 · 复习再次回答')),
+    { timeout: 5000 },
+  )
   expect(screen.queryByText('冻结参考内容与来源')).not.toBeInTheDocument()
   fireEvent.click(screen.getByRole('button', { name: '明确跳过' }))
-  await screen.findByText(/已跳过（不表示错误）/)
+  await waitFor(() =>
+    expect(globalThis.document.querySelector('[data-record-activity="skip"]')).not.toBeNull(),
+  )
   const again = (await api.getLearningHistory(documentId)).attempts[0]
   expect(again.attemptId).not.toBe(saved.attemptId)
   expect(again.reviewTaskId).toBeTruthy()
@@ -230,5 +279,5 @@ it.each(['browser', 'desktop'])('reader reachable through real %s route tree wit
     {environment === 'desktop' ? <Desktop /> : <BrowserRoutes />}
   </MemoryRouter>)
   await screen.findByRole('heading', { name: 'fixed-reading', level: 1 })
-  expect(screen.getByText('持久化正文（非规则摘要）')).toBeInTheDocument()
+  expect(globalThis.document.querySelector('[data-reading-body-status]')).not.toBeNull()
 })

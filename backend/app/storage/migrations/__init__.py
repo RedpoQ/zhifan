@@ -174,6 +174,19 @@ def _load_registry() -> tuple[Migration, ...]:
     from .m0012_artifacts import MIGRATION as artifacts
     from .m0013_goal_completion_confirmations import MIGRATION as goal_completion_confirmations
     from .m0014_answer_attempt_idempotency import MIGRATION as answer_attempt_idempotency
+    from .m0015_agent_providers import MIGRATION as agent_providers
+    from .m0016_agent_settings import MIGRATION as agent_settings
+    from .m0017_fsrs_cards import MIGRATION as fsrs_cards
+    from .m0018_artifact_practice_question import MIGRATION as artifact_practice_question
+    from .m0019_choice_evidence import MIGRATION as choice_evidence
+    from .m0020_study_threads import MIGRATION as study_threads
+    from .m0021_study_thread_challenge_sequence import (
+        MIGRATION as study_thread_challenge_sequence,
+    )
+    from .m0022_study_thread_bound_challenge import (
+        MIGRATION as study_thread_bound_challenge,
+    )
+    from .m0023_agent_provider_auth_mode import MIGRATION as agent_provider_auth_mode
 
     return (
         activity_observation,
@@ -189,6 +202,15 @@ def _load_registry() -> tuple[Migration, ...]:
         artifacts,
         goal_completion_confirmations,
         answer_attempt_idempotency,
+        agent_providers,
+        agent_settings,
+        fsrs_cards,
+        artifact_practice_question,
+        choice_evidence,
+        study_threads,
+        study_thread_challenge_sequence,
+        study_thread_bound_challenge,
+        agent_provider_auth_mode,
     )
 
 

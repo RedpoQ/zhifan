@@ -61,14 +61,29 @@ export type SeparatorHandleProps = {
   min: number
   /** 拖动与方向键的上界。 */
   max: number
+  /**
+   * 方向键的下界；省略 = `min`。外壳允许把侧栏拖到折叠阈值以下（48px 图标轨），
+   * 但键盘不应该停在「展开态但只有图标」的半合法宽度上，所以两套下界分开。
+   */
+  keyboardMin?: number
+  /** 方向键的上界；省略 = `max`。 */
+  keyboardMax?: number
   /** 方向键每步的比例增量（外壳 0.01、内容分屏 0.05，不统一）。 */
   step: number
   /** 指针按下时采样拖动几何；返回 `null` 表示本次按下不开始拖动。 */
   resolveDragGeometry: (element: HTMLDivElement) => SeparatorDragStart | null
   /** 拖动与方向键产生的新比例。夹取已经做过，调用方直接落到自己的状态里。 */
   onChange: (ratio: number) => void
-  /** 指针松手（`pointerup` / `pointercancel`）：调用方在这里决定「拖到最小 = 折叠」。 */
+  /**
+   * 拖动中的预览；提供它时指针移动**不再**调用 `onChange`。外壳用它直接改
+   * CSS 变量（拖动期间不写 React 持久状态），键盘仍然走 `onChange`（提交）。
+   * 内容分屏不传，保持「拖动即写 store」的既有语义。
+   */
+  onDragPreview?: (ratio: number) => void
+  /** 指针松手（`pointerup`）：调用方在这里决定「拖到最小 = 折叠」。 */
   onRelease?: () => void
+  /** 指针取消（`pointercancel`）；省略时退化为 `onRelease`。 */
+  onCancel?: () => void
   /** 双击。外壳恢复默认比例，内容分屏回到 50%。 */
   onDoubleClick?: () => void
   /** `Home`；不传则该键不响应，也不出现在 `aria-keyshortcuts` 里。 */
@@ -95,10 +110,14 @@ export function SeparatorHandle({
   ratio,
   min,
   max,
+  keyboardMin,
+  keyboardMax,
   step,
   resolveDragGeometry,
   onChange,
+  onDragPreview,
   onRelease,
+  onCancel,
   onDoubleClick,
   onHome,
   onEnd,
@@ -123,24 +142,34 @@ export function SeparatorHandle({
       const start = drag.current
       if (!start) return
       const pointer = vertical ? event.clientX : event.clientY
-      onChange(dragRatio(start.startRatio, pointer - start.startPointer, start.extent, min, max))
+      const next = dragRatio(start.startRatio, pointer - start.startPointer, start.extent, min, max)
+      if (onDragPreview) onDragPreview(next)
+      else onChange(next)
     }
-    function handleUp() {
+    function finish() {
       if (!drag.current) return
       drag.current = null
       setDragging(false)
+    }
+    function handleUp() {
+      finish()
       // 由调用方决定「拖到最小 = 折叠」；它可能因此卸载本组件，所以放在最后。
       onRelease?.()
     }
+    function handleCancel() {
+      finish()
+      // 取消 = 丢弃这次拖动的预览，不提交；调用方负责把 CSS 变量复位。
+      ;(onCancel ?? onRelease)?.()
+    }
     window.addEventListener('pointermove', handleMove)
     window.addEventListener('pointerup', handleUp)
-    window.addEventListener('pointercancel', handleUp)
+    window.addEventListener('pointercancel', handleCancel)
     return () => {
       window.removeEventListener('pointermove', handleMove)
       window.removeEventListener('pointerup', handleUp)
-      window.removeEventListener('pointercancel', handleUp)
+      window.removeEventListener('pointercancel', handleCancel)
     }
-  }, [dragging, max, min, onChange, onRelease, vertical])
+  }, [dragging, max, min, onChange, onDragPreview, onRelease, onCancel, vertical])
 
   function onPointerDown(event: ReactPointerEvent<HTMLDivElement>) {
     if (event.button !== 0) return
@@ -160,16 +189,18 @@ export function SeparatorHandle({
   function onKeyDown(event: KeyboardEvent<HTMLDivElement>) {
     // 方向键只响应与本条分隔线同轴的那一对：竖线是左右，横线是上下。
     // 左/上 = 比例变小（左侧/上方那一栏变窄），右/下 = 比例变大。
+    const keyMin = keyboardMin ?? min
+    const keyMax = keyboardMax ?? max
     const shrinkKey = vertical ? 'ArrowLeft' : 'ArrowUp'
     const growKey = vertical ? 'ArrowRight' : 'ArrowDown'
     if (event.key === shrinkKey) {
       event.preventDefault()
-      onChange(stepRatio(ratio, -1, step, min, max))
+      onChange(stepRatio(ratio, -1, step, keyMin, keyMax))
       return
     }
     if (event.key === growKey) {
       event.preventDefault()
-      onChange(stepRatio(ratio, 1, step, min, max))
+      onChange(stepRatio(ratio, 1, step, keyMin, keyMax))
       return
     }
     if (event.key === 'Home' && onHome) {

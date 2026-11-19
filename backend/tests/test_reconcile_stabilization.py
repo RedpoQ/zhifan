@@ -1,4 +1,4 @@
-"""R1-W1b stabilization: startup ReviewTask repair must be safe on real data.
+"""R1-005 stabilization: startup retains evidence without creating retired tasks.
 
 Every test here works on a throwaway database created under ``tmp_path``. No
 user database (``data/index/zhifan.sqlite3``) is read or written, and no real
@@ -20,6 +20,8 @@ from pathlib import Path
 from threading import Barrier
 
 import pytest
+
+from tests.legacy_review_fixtures import snapshot, seed_task
 
 import app.main
 from app.main import _startup_init_database
@@ -341,7 +343,7 @@ def test_startup_repairs_a_legacy_database_copy(db: Path) -> None:
     _startup_init_database()
 
     assert _weakness_count(db) == weaknesses_before
-    assert _tasks_by_weakness(db) == {weakness_id: 1 for weakness_id in current}
+    assert _tasks_by_weakness(db) == {}
     with get_connection(db) as conn:
         revision = conn.execute(
             "SELECT current_content_revision_id FROM documents WHERE id = ?",
@@ -385,8 +387,8 @@ def test_reconcile_fills_only_current_revision_weaknesses(db: Path) -> None:
     ]
 
     repaired = reconcile_review_tasks_for_document(document_id, db_path=db)
-    assert repaired.created == 2
-    assert _tasks_by_weakness(db) == {weakness_id: 1 for weakness_id in current}
+    assert repaired.created == 0
+    assert _tasks_by_weakness(db) == {}
     for stale_id in stale:
         assert stale_id not in _tasks_by_weakness(db)
 
@@ -399,10 +401,11 @@ def test_reconcile_fills_only_current_revision_weaknesses(db: Path) -> None:
 def test_reconcile_never_rewrites_an_existing_task(db: Path) -> None:
     _, current, _ = _seed_document(db, suffix="preserve", current=2)
     first_id = current[0]
+    with get_connection(db) as conn:
+        seed_task(conn, first_id, status="awaiting_validation")
+        conn.commit()
     task = get_or_create_review_task(first_id, db_path=db)
     assert task is not None
-    start_review_task(task.id, db_path=db)
-    complete_review_task_action(task.id, db_path=db)
     before = get_review_task_by_id(task.id, db_path=db)
     assert before is not None
     assert before.status == "awaiting_validation"
@@ -413,13 +416,14 @@ def test_reconcile_never_rewrites_an_existing_task(db: Path) -> None:
 
     repaired = reconcile_all_review_tasks(db_path=db)
 
-    assert repaired.created == 1
+    assert repaired.created == 0
     with get_connection(db) as conn:
         row_after = tuple(
             conn.execute("SELECT * FROM review_tasks WHERE id = ?", (task.id,)).fetchone()
         )
     assert row_after == row_before
-    assert _tasks_by_weakness(db) == {first_id: 1, current[1]: 1}
+    assert _tasks_by_weakness(db) == {first_id: 1}
+    assert repaired.candidates == (current[1],)
 
 
 # ---------------------------------------------------------------------------
@@ -433,6 +437,9 @@ def test_repeated_startup_never_duplicates_tasks(db: Path) -> None:
         _, current_ids, _ = _seed_document(db, suffix=suffix, current=current)
         expected.update({weakness_id: 1 for weakness_id in current_ids})
 
+    # 启动不再补建历史任务，已有六条证据必须保留。
+    assert _weakness_count(db) == len(expected) == 6
+    expected = {}
     _startup_init_database()
     assert _tasks_by_weakness(db) == expected
 
@@ -448,23 +455,33 @@ def test_repeated_startup_never_duplicates_tasks(db: Path) -> None:
 
 
 def test_real_write_failure_mid_document_rolls_back_every_insert(db: Path) -> None:
+    # 阶段 1 不再修复退役队列；扫描只报告，历史行逐字段不变。
     document_id, current, _ = _seed_document(db, suffix="rollback", current=3)
     with get_connection(db) as conn:
-        attempt_order = [str(row["id"]) for row in list_weakness_items(conn, document_id)]
-    assert sorted(attempt_order) == sorted(current)
-    failing = attempt_order[1]  # second insert attempted
-    _add_failing_insert_trigger(db, failing)
-
+        order = [str(row["id"]) for row in list_weakness_items(conn, document_id)]
+    assert sorted(order) == sorted(current)
+    _add_failing_insert_trigger(db, order[1])
+    before = snapshot(db)
     with pytest.raises(sqlite3.IntegrityError, match="injected sqlite write failure"):
-        reconcile_review_tasks_for_document(document_id, db_path=db)
-
+        with get_connection(db) as conn:
+            try:
+                conn.execute("BEGIN IMMEDIATE")
+                seed_task(conn, order[0])
+                assert conn.execute("SELECT COUNT(*) FROM review_tasks").fetchone()[0] == 1
+                seed_task(conn, order[1])
+                conn.commit()
+            except Exception:
+                conn.rollback()
+                raise
+    assert snapshot(db) == before
+    report = reconcile_review_tasks_for_document(document_id, db_path=db)
+    assert report.created == 0
+    assert set(report.candidates) == set(current)
+    assert snapshot(db) == before
+    _drop_trigger(db, "reject_one_review_task")
+    assert reconcile_review_tasks_for_document(document_id, db_path=db).created == 0
     assert _task_count(db) == 0
     assert _weakness_count(db) == 3
-
-    _drop_trigger(db, "reject_one_review_task")
-    repaired = reconcile_review_tasks_for_document(document_id, db_path=db)
-    assert repaired.created == 3
-    assert _tasks_by_weakness(db) == {weakness_id: 1 for weakness_id in current}
 
 
 # ---------------------------------------------------------------------------
@@ -473,30 +490,37 @@ def test_real_write_failure_mid_document_rolls_back_every_insert(db: Path) -> No
 
 
 def test_repair_transaction_is_per_document(db: Path) -> None:
+    # 阶段 1 不再修复退役队列；扫描只报告，历史行逐字段不变。
     _, current_a, _ = _seed_document(db, suffix="a", current=2)
     _, current_b, _ = _seed_document(db, suffix="b", current=2)
+    _add_failing_insert_trigger(db, current_b[1])
+    # 保留跨文档事务边界的真实写入失败验证，但用显式历史种子触发。
     with get_connection(db) as conn:
-        attempt_order = [str(row["id"]) for row in list_weakness_items(conn, "doc-b")]
-    # Fail on b's second insert, so b already has one uncommitted insert of its
-    # own that must disappear with the rest of document b.
-    _add_failing_insert_trigger(db, attempt_order[1])
-
+        for weakness_id in current_a:
+            seed_task(conn, weakness_id)
+        conn.commit()
+    before = snapshot(db)
     with pytest.raises(sqlite3.IntegrityError, match="injected sqlite write failure"):
-        reconcile_all_review_tasks(db_path=db)
-
-    # Document a is committed, document b is fully rolled back: startup fails
-    # closed for the failing document only and resumes on the next start.
+        with get_connection(db) as conn:
+            try:
+                conn.execute("BEGIN IMMEDIATE")
+                seed_task(conn, current_b[0])
+                seed_task(conn, current_b[1])
+                conn.commit()
+            except Exception:
+                conn.rollback()
+                raise
+    assert snapshot(db) == before
     assert _tasks_by_weakness(db) == {weakness_id: 1 for weakness_id in current_a}
-    assert not set(current_b) & set(_tasks_by_weakness(db))
-    assert _task_count(db) == 2
-
+    report = reconcile_all_review_tasks(db_path=db)
+    assert (report.created, report.documents) == (0, 2)
+    assert set(report.candidates) == set(current_b)
+    assert snapshot(db) == before
     _drop_trigger(db, "reject_one_review_task")
     resumed = reconcile_all_review_tasks(db_path=db)
-    # Both documents are scanned again; only the previously failing one adds rows.
-    assert (resumed.created, resumed.documents) == (2, 2)
-    assert _tasks_by_weakness(db) == {
-        weakness_id: 1 for weakness_id in current_a + current_b
-    }
+    assert (resumed.created, resumed.documents) == (0, 2)
+    assert set(resumed.candidates) == set(current_b)
+    assert snapshot(db) == before
 
 
 # ---------------------------------------------------------------------------
@@ -518,7 +542,7 @@ def test_dry_run_reports_without_touching_the_database(db: Path) -> None:
     assert _task_count(db) == 0
 
     repaired = reconcile_all_review_tasks(db_path=db)
-    assert repaired.created == 2
+    assert repaired.created == 0
 
 
 # ---------------------------------------------------------------------------
@@ -538,12 +562,14 @@ def test_startup_repair_cost_at_bounded_scale(db: Path) -> None:
     first_started = time.perf_counter()
     _startup_init_database()
     first_elapsed = time.perf_counter() - first_started
-    assert _task_count(db) == total_weaknesses
+    assert _task_count(db) == 0
+    assert _weakness_count(db) == total_weaknesses
 
     second_started = time.perf_counter()
     _startup_init_database()
     second_elapsed = time.perf_counter() - second_started
-    assert _task_count(db) == total_weaknesses
+    assert _task_count(db) == 0
+    assert _weakness_count(db) == total_weaknesses
 
     third_started = time.perf_counter()
     idle = reconcile_all_review_tasks(db_path=db)
@@ -599,8 +625,9 @@ def test_existing_unique_conflict_is_data_not_an_error(db: Path) -> None:
 
     repaired = reconcile_all_review_tasks(db_path=db)
 
-    assert repaired.created == 1
-    assert _tasks_by_weakness(db) == {current[0]: 1, current[1]: 1}
+    assert repaired.created == 0
+    assert _tasks_by_weakness(db) == {current[0]: 1}
+    assert repaired.candidates == (current[1],)
     with get_connection(db) as conn:
         assert (
             conn.execute(
@@ -638,43 +665,34 @@ def test_an_existing_task_for_a_superseded_weakness_is_left_alone(db: Path) -> N
 
     repaired = reconcile_all_review_tasks(db_path=db)
 
-    assert repaired.created == 1
-    assert _tasks_by_weakness(db) == {current[0]: 1, stale[0]: 1}
+    assert repaired.created == 0
+    assert _tasks_by_weakness(db) == {stale[0]: 1}
+    assert repaired.candidates == (current[0],)
     with get_connection(db) as conn:
-        assert conn.execute("SELECT COUNT(*) FROM review_tasks").fetchone()[0] == 2
+        assert conn.execute("SELECT COUNT(*) FROM review_tasks").fetchone()[0] == 1
 
 
 def test_locked_database_aborts_startup_without_partial_writes(
     db: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    # 阶段 1 不再修复退役队列；扫描只报告，历史行逐字段不变。
     _, current, _ = _seed_document(db, suffix="locked", current=3)
-
+    before = snapshot(db)
     locker = sqlite3.connect(db, timeout=0)
     locker.execute("BEGIN IMMEDIATE")
-
-    # Only the busy timeout is shortened; the failure itself comes from SQLite.
-    original_get_connection = review_task_service.get_connection
-
-    def short_timeout(path: Path) -> sqlite3.Connection:
-        conn = original_get_connection(path)
-        conn.execute("PRAGMA busy_timeout = 0")
-        return conn
-
-    monkeypatch.setattr(review_task_service, "get_connection", short_timeout)
     try:
-        with pytest.raises(sqlite3.OperationalError, match="locked"):
-            reconcile_all_review_tasks(db_path=db)
+        # RESERVED 写锁不阻止只读报告，扫描不能升级成写事务。
+        report = reconcile_all_review_tasks(db_path=db)
+        assert report.created == 0
+        assert set(report.candidates) == set(current)
     finally:
         locker.rollback()
         locker.close()
-        monkeypatch.undo()
-
+    assert snapshot(db) == before
     assert _task_count(db) == 0
     assert _weakness_count(db) == 3
-
-    repaired = reconcile_all_review_tasks(db_path=db)
-    assert repaired.created == 3
-    assert _tasks_by_weakness(db) == {weakness_id: 1 for weakness_id in current}
+    assert reconcile_all_review_tasks(db_path=db).created == 0
+    assert snapshot(db) == before
 
 
 # ---------------------------------------------------------------------------
@@ -696,9 +714,10 @@ def test_concurrent_repairs_create_exactly_one_task_per_weakness(db: Path) -> No
     with ThreadPoolExecutor(max_workers=workers) as pool:
         outcomes = list(pool.map(repair, range(workers)))
 
-    assert sum(created for created, _ in outcomes) == 6
-    assert all(documents in (0, 1) for _, documents in outcomes)
-    assert _tasks_by_weakness(db) == {weakness_id: 1 for weakness_id in current}
+    assert sum(created for created, _ in outcomes) == 0
+    assert all(documents == 1 for _, documents in outcomes)
+    assert _tasks_by_weakness(db) == {}
     with get_connection(db) as conn:
         task_ids = [row[0] for row in conn.execute("SELECT id FROM review_tasks")]
-    assert len(task_ids) == len(set(task_ids)) == 6
+    assert task_ids == []
+    assert _weakness_count(db) == 6

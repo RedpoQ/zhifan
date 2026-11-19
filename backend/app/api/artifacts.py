@@ -10,9 +10,21 @@ This layer only validates the path parameter, calls
 database path comes from ``service.default_db_path()``, and the read itself goes
 through the service's read-only connection, so a GET cannot write (§6.2).
 
-There is no POST/PUT here: this slice creates artifacts through the
-``artifact.create`` tool handler (W2), not through HTTP, and there is no update
-path at all.
+BA-2 adds the on-demand chapter-explainer routes here (the only HTTP write for
+this package):
+
+* ``POST /api/artifacts/explainers`` — generate-or-get one chapter explanation;
+  the explicit write route, 0 tokens, cache hit is free;
+* ``GET /api/artifacts/explainers`` — the read-only cache read; never writes.
+
+Both explainer routes return the same HTTP DTO envelope,
+``{status, complexity, provenance, artifact}``, built by the service. The
+generic ``GET /api/artifacts/{artifactId}`` below still returns the bare
+``ArtifactView`` (the OpenUI decoder contract) and the stored document is never
+rewritten by a read.
+
+The ``artifact.create`` tool handler (W2) remains the producer for
+``openui`` / ``lesson`` artifacts; there is no generic HTTP create/update path.
 
 Router registration is owned by W0 (``app/api/router.py``); until that lands the
 router is not reachable through ``app.main:app``. Tests mount it directly.
@@ -21,11 +33,28 @@ from __future__ import annotations
 
 from typing import Any
 
-from fastapi import APIRouter, HTTPException
+from fastapi import APIRouter, HTTPException, Query
+from pydantic import BaseModel, Field
 
 from app.services import artifact_service as service
+from app.services import interactive_explainer_service as explainer
 
 router = APIRouter(tags=["artifacts"])
+
+
+class ArtifactSubmissionRequest(BaseModel):
+    revision: int = Field(ge=1)
+    componentId: str = Field(min_length=1, max_length=200)
+    answer: dict[str, Any]
+    hintUsed: bool = False
+    submittedAt: str | None = Field(default=None, max_length=64)
+
+
+class ExplainerGenerateRequest(BaseModel):
+    learningUnitId: str | None = Field(default=None, max_length=200)
+    studyThreadId: str | None = Field(default=None, max_length=200)
+    forceInteractive: bool = False
+    regenerate: bool = False
 
 
 def _call(fn, *args, **kwargs) -> Any:
@@ -40,6 +69,55 @@ def _call(fn, *args, **kwargs) -> Any:
         ) from exc
 
 
+def _require_exactly_one(learning_unit_id: str | None, study_thread_id: str | None) -> None:
+    if (learning_unit_id is None) == (study_thread_id is None):
+        raise HTTPException(
+            status_code=422,
+            detail={
+                "code": "INVALID_EXPLAINER_INPUT",
+                "message": "必须且只能提供 learningUnitId 或 studyThreadId。",
+            },
+        )
+
+
+@router.post("/artifacts/explainers")
+def generate_unit_explainer(body: ExplainerGenerateRequest):
+    _require_exactly_one(body.learningUnitId, body.studyThreadId)
+    return _call(
+        explainer.get_or_generate_unit_explanation,
+        learning_unit_id=body.learningUnitId,
+        study_thread_id=body.studyThreadId,
+        force_interactive=body.forceInteractive,
+        regenerate=body.regenerate,
+    )
+
+
+@router.get("/artifacts/explainers")
+def read_unit_explainer(
+    learningUnitId: str | None = Query(default=None, max_length=200),
+    studyThreadId: str | None = Query(default=None, max_length=200),
+):
+    _require_exactly_one(learningUnitId, studyThreadId)
+    return _call(
+        explainer.get_unit_explanation,
+        learning_unit_id=learningUnitId,
+        study_thread_id=studyThreadId,
+    )
+
+
 @router.get("/artifacts/{artifact_id}")
 def get_artifact(artifact_id: str):
     return _call(service.get_artifact, artifact_id)
+
+
+@router.post("/artifacts/{artifact_id}/submissions")
+def submit_artifact_answer(artifact_id: str, body: ArtifactSubmissionRequest):
+    return _call(
+        service.submit_artifact_answer,
+        artifact_id=artifact_id,
+        expected_revision=body.revision,
+        component_id=body.componentId,
+        answer=body.answer,
+        hint_used=body.hintUsed,
+        submitted_at=body.submittedAt,
+    )

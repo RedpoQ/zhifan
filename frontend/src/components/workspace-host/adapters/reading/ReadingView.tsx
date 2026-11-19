@@ -6,15 +6,33 @@
  *
  * 不使用 `ReadingErrorAlert` / `ReadingUnlocatableAlert`：那两个组件内含
  * `react-router` 的 `<Link>`，而工作区视图可能在没有路由的宿主里渲染。
+ *
+ * 同理，来源条在这里**不给 router 链接**（`SourceBar` 的 `to`）：阅读标签已经在
+ * 这次的阅读位置上，指向自身的「回到原文」是冗余动作，而且会让工作区出现第一个
+ * 把 App 从 `/learning` 导到独立页的出口（`lib/workspace/open-content.ts`：对象一律
+ * 以标签打开）。要切对象用上下文行右侧的步骤，它开 / 切标签，不改路由。
+ *
+ * 横条精简（方案 A）：正文之上只有**一行 32px 的上下文**（资料名 › 单元 · 修订 +
+ * 可选下一步），长句子折进默认折叠的 `ⓘ`；底部满宽条与阅读视图自己的标题行都不
+ * 再渲染。所以这里的 DOM 顺序是：上下文行 →（可选的引用跳转行）→ 资料问答区 → 正文。
+ *
+ * 资料问答（`ReadingQaPanel`）只是**一次一问**的入口：它不新建路由、不改
+ * `registry`，也不是原文渲染器；回答的来源引用点回这里既有的引用跳转锚点。
  */
 
-import { useEffect, useRef, useSyncExternalStore } from 'react'
+import { useEffect, useRef, useState, useSyncExternalStore } from 'react'
 
 import { ReadingBlocks, ReadingSkeleton, ReadingSourcePanel } from '@/components/reading'
+import { ReadingContextRow } from './ReadingContextRow'
+import { ReadingQaPanel } from './ReadingQaPanel'
+import type { SourceSegment } from '../../SourceBar'
 import { MissingResourceView } from '../../MissingResourceView'
 import type { TabRendererProps } from '../../registry'
 import { isReadingAdapter, type ReadingAdapter } from './reading-adapter'
-import type { ReadingResponse } from '@/lib/api-types'
+import { getLearningUnits } from '@/lib/api'
+import type { LearningUnitResponse, ReadingResponse } from '@/lib/api-types'
+import { openContent } from '@/lib/workspace/open-content'
+import { readingSiblingSteps } from '@/lib/workspace/next-step'
 
 export function ReadingView(props: TabRendererProps) {
   if (!isReadingAdapter(props.adapter)) {
@@ -28,6 +46,18 @@ function ReadingContent({ adapter }: { adapter: ReadingAdapter }) {
   const snapshot = useSyncExternalStore(model.subscribe, model.getSnapshot, model.getSnapshot)
   const scrollRef = useRef<HTMLDivElement | null>(null)
   const restoredRef = useRef(false)
+  /**
+   * 兄弟单元只用于「上一个 / 下一个单元」。
+   *
+   * 事实来源是既有读接口 `GET /api/documents/{id}/learning-units`（学习地图用的同一个），
+   * 不新增后端、不排序：直接沿用响应顺序。读取失败或还没回来就是 `null`，
+   * 上下文行右侧据此**整块不渲染**。
+   */
+  const [siblingLoad, setSiblingLoad] = useState<{
+    documentId: string
+    units: LearningUnitResponse[] | null
+  } | null>(null)
+  const documentId = snapshot.reading?.documentId ?? null
 
   // 滚动恢复：正文真正渲染之后再设一次（否则容器高度为 0，位置会被清掉）。
   useEffect(() => {
@@ -48,43 +78,75 @@ function ReadingContent({ adapter }: { adapter: ReadingAdapter }) {
     anchor?.scrollIntoView?.({ block: 'start' })
   }, [snapshot.chunkId, snapshot.status])
 
+  // 兄弟单元按资料 ID 读取一次；失败记 null（不派生、不占位）。
+  // 不在 effect 里同步 setState：先靠 `documentId` 对齐，避免切资料时用到上一份的单元。
+  useEffect(() => {
+    if (!documentId) return
+    let cancelled = false
+    void (async () => {
+      try {
+        const response = await getLearningUnits(documentId)
+        if (!cancelled) setSiblingLoad({ documentId, units: response.units })
+      } catch {
+        if (!cancelled) setSiblingLoad({ documentId, units: null })
+      }
+    })()
+    return () => {
+      cancelled = true
+    }
+  }, [documentId])
+
   const reading = snapshot.reading
   const targets = reading ? chunkTargets(reading) : []
+  // 问答引用只能点到正文里真实存在的锚点：能定位的集合与正文来自同一份数据。
+  const locatableChunkIds = reading ? chunkIdSet(reading) : EMPTY_CHUNK_IDS
+  const nextSteps = readingSiblingSteps({
+    learningUnitId: reading?.learningUnitId ?? null,
+    units: siblingLoad && siblingLoad.documentId === documentId ? siblingLoad.units : null,
+  })
 
   return (
     <div className="flex h-full min-h-0 flex-col" data-testid="reading-view">
-      <header className="flex flex-wrap items-center justify-between gap-2 border-b border-[var(--border)] px-3 py-2">
-        <div className="min-w-0">
-          <p className="truncate text-sm font-semibold text-[var(--ink)]">
-            {reading ? reading.documentTitle : '阅读'}
-          </p>
-          <p className="truncate text-xs text-[var(--secondary)]" data-testid="reading-meta">
-            {reading
-              ? `${reading.unitTitle} · 修订 ${reading.contentRevisionId ?? '未知'}`
-              : '提取正文（不是原件）'}
-          </p>
-        </div>
-        {targets.length > 0 ? (
-          <nav aria-label="引用跳转" className="flex max-w-full flex-wrap gap-1">
-            {targets.map((target) => (
-              <button
-                key={target.chunkId}
-                type="button"
-                aria-label={`定位引用 ${target.chunkId}`}
-                aria-pressed={snapshot.chunkId === target.chunkId}
-                onClick={() => model.setChunkId(target.chunkId)}
-                className={
-                  snapshot.chunkId === target.chunkId
-                    ? 'rounded-lg bg-[var(--accent)] px-2 py-1 text-xs font-semibold text-[var(--primary)]'
-                    : 'rounded-lg px-2 py-1 text-xs text-[var(--secondary)] hover:bg-[var(--state-hover)]'
-                }
-              >
-                {target.label}
-              </button>
-            ))}
-          </nav>
-        ) : null}
-      </header>
+      {reading ? (
+        <ReadingContextRow
+          segments={sourceSegments(reading)}
+          status={sourceStatus(reading)}
+          label="阅读来源"
+          notLinkableReason="已经在这次的阅读位置（右侧就是正文与来源面板），来源条不承担导航"
+          steps={nextSteps}
+          onOpen={(step) => openContent(step.content)}
+        />
+      ) : null}
+      {targets.length > 0 ? (
+        <nav aria-label="引用跳转" className="flex max-w-full flex-wrap gap-1 border-b border-[var(--border)] px-3 py-1">
+          {targets.map((target) => (
+            <button
+              key={target.chunkId}
+              type="button"
+              aria-label={`定位引用 ${target.chunkId}`}
+              aria-pressed={snapshot.chunkId === target.chunkId}
+              onClick={() => model.setChunkId(target.chunkId)}
+              className={
+                snapshot.chunkId === target.chunkId
+                  ? 'rounded-lg bg-[var(--accent)] px-2 py-1 text-xs font-semibold text-[var(--primary)]'
+                  : 'rounded-lg px-2 py-1 text-xs text-[var(--secondary)] hover:bg-[var(--state-hover)]'
+              }
+            >
+              {target.label}
+            </button>
+          ))}
+        </nav>
+      ) : null}
+
+      {/* 资料问答：入口在这里（阅读视图），一次一问；`documentId` 变了就整体重置。 */}
+      {reading ? (
+        <ReadingQaPanel
+          key={reading.documentId}
+          documentId={reading.documentId}
+          onLocate={(chunkId) => model.setChunkId(chunkId)}
+          locatableChunkIds={locatableChunkIds}
+        />
+      ) : null}
 
       <div
         ref={scrollRef}
@@ -96,6 +158,27 @@ function ReadingContent({ adapter }: { adapter: ReadingAdapter }) {
       </div>
     </div>
   )
+}
+
+/** 来源条只放真实字段：资料标题、单元 + 修订（`reading-meta` 钩子保持原样）。 */
+function sourceSegments(reading: ReadingResponse): SourceSegment[] {
+  return [
+    { key: 'document', text: reading.documentTitle },
+    {
+      key: 'unit',
+      text: `${reading.unitTitle} · 修订 ${reading.contentRevisionId ?? '未知'}`,
+      testId: 'reading-meta',
+    },
+  ]
+}
+
+/** 状态位只陈述 `ReadingResponse` 里已有的状态字段，不推断定位质量。 */
+function sourceStatus(reading: ReadingResponse): string | null {
+  const parts: string[] = []
+  if (reading.status === 'UNLOCATABLE') parts.push('无法定位原文')
+  else if (reading.status === 'PAGE_SCOPE') parts.push('按页定位')
+  if (reading.limitations.length > 0) parts.push(`有 ${reading.limitations.length} 条限制说明`)
+  return parts.length > 0 ? parts.join(' · ') : null
 }
 
 function body(
@@ -139,6 +222,17 @@ function body(
       <ReadingSourcePanel reading={snapshot.reading} />
     </div>
   )
+}
+
+const EMPTY_CHUNK_IDS: ReadonlySet<string> = new Set<string>()
+
+/** 当前正文里存在锚点的全部 chunk（引用列表据此决定能不能点）。 */
+function chunkIdSet(reading: ReadingResponse): ReadonlySet<string> {
+  const ids = new Set<string>()
+  for (const block of reading.blocks) {
+    for (const chunkId of block.chunkIds) ids.add(chunkId)
+  }
+  return ids
 }
 
 /** 跳转按钮：每个块的第一批 chunk，标签取页号/幻灯片号或小节名。 */

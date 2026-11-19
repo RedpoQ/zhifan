@@ -9,8 +9,13 @@ import pytest
 from app.services.agent.fake_runtime import FakeRuntime, text, tool_result
 from app.services.agent.memory_store import MemoryAgentStore
 from app.services.agent.run_service import (
+    AgentError,
+    ConversationBusy,
+    InvalidTransition,
     RunBudgetExceeded,
+    RunInterrupted,
     RunLimits,
+    RunNotFound,
     RunNotActive,
     RunService,
 )
@@ -30,8 +35,9 @@ ALL_STATES = tuple(RUN_STATE_ORDER)
 
 
 def _start(services, runtime, *, input_text: str = "解释二分查找"):
+    conversation = services.conversations.create(title="state machine")
     record = services.runs.create_run(
-        conversation_id="conv-1",
+        conversation_id=conversation.id,
         user_input=input_text,
         runtime_kind=runtime.kind,
         config=default_profile().snapshot(),
@@ -106,7 +112,10 @@ def test_second_finish_callback_cannot_commit_twice() -> None:
     runtime = DoubleFinisher()
     services, store, _clock = make_services(profile=default_profile())
     record = services.runs.create_run(
-        conversation_id="conv-1",
+        # A run always belongs to a real conversation: the transcript commits with
+        # the terminal state, so the conversation must exist (the store enforces
+        # the foreign key rather than writing an orphan message).
+        conversation_id=services.conversations.create(title="state machine").id,
         user_input="x",
         runtime_kind=runtime.kind,
         config=default_profile().snapshot(),
@@ -163,7 +172,10 @@ def test_cancel_before_start_never_launches_the_runtime() -> None:
     runtime = FakeRuntime()
     services, _store, _clock = make_services(runtime=runtime, profile=default_profile())
     record = services.runs.create_run(
-        conversation_id="conv-1",
+        # A run always belongs to a real conversation: the transcript commits with
+        # the terminal state, so the conversation must exist (the store enforces
+        # the foreign key rather than writing an orphan message).
+        conversation_id=services.conversations.create(title="state machine").id,
         user_input="x",
         runtime_kind=runtime.kind,
         config=default_profile().snapshot(),
@@ -199,10 +211,23 @@ def test_restart_converges_active_runs_to_interrupted_and_is_idempotent() -> Non
     assert [e.type for e in store.events_for(record.id)].count(EventType.TERMINAL) == 1
 
 
+def test_every_run_error_code_is_in_the_frozen_transport_table() -> None:
+    # RunService's exception classes are the only writers of an error code; a typo
+    # in the one literal owner would surface to clients as an unrecognised code.
+    from app.api.agent import _ERROR_STATUS
+
+    for error in (AgentError, RunNotFound, ConversationBusy, RunNotActive,
+                  RunInterrupted, RunBudgetExceeded, InvalidTransition):
+        assert error.code in _ERROR_STATUS
+
+
 def test_start_without_runtime_reports_model_not_configured() -> None:
     services, _store, _clock = make_services(profile=default_profile())
     record = services.runs.create_run(
-        conversation_id="conv-1",
+        # A run always belongs to a real conversation: the transcript commits with
+        # the terminal state, so the conversation must exist (the store enforces
+        # the foreign key rather than writing an orphan message).
+        conversation_id=services.conversations.create(title="state machine").id,
         user_input="x",
         runtime_kind="fake",
         config=default_profile().snapshot(),
@@ -245,7 +270,10 @@ def test_wall_clock_budget_interrupts_the_run() -> None:
         limits=RunLimits(max_duration_seconds=10),
     )
     record = services.runs.create_run(
-        conversation_id="conv-1",
+        # A run always belongs to a real conversation: the transcript commits with
+        # the terminal state, so the conversation must exist (the store enforces
+        # the foreign key rather than writing an orphan message).
+        conversation_id=services.conversations.create(title="state machine").id,
         user_input="x",
         runtime_kind=runtime.kind,
         config=default_profile().snapshot(),
@@ -370,7 +398,8 @@ def test_usage_is_recorded_once_from_the_run_events() -> None:
     assert call.provider == "deepseek-official"
     assert (call.prompt_tokens, call.completion_tokens, call.total_tokens) == (9, 4, 13)
     assert call.usage_source == "provider"
-    assert call.status == str(RunState.COMPLETED)
+    # ``provider_calls.status`` is the call outcome: a completed run is "ok".
+    assert call.status == "ok"
 
     summary = services.usage.summary(record.id)
     assert summary["usageSource"] == "provider"
@@ -398,6 +427,6 @@ def test_cancelled_run_is_accounted_without_inventing_tokens() -> None:
 
     calls = store.list_provider_calls(record.id)
     assert len(calls) == 1
-    assert calls[0].status == str(RunState.CANCELLED)
+    assert calls[0].status == "cancelled"
     assert calls[0].usage_source == "unknown"
     assert calls[0].total_tokens is None

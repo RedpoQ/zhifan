@@ -1,0 +1,900 @@
+"""BA-2: interactive chapter explainer — generation, cache, safety and persistence.
+
+Two layers are exercised here:
+
+* the *model seam*: first generation and explicit regenerate call the model;
+  cache hits make no call; ``force_interactive`` upgrades a static cache; a model
+  failure with an existing cache keeps the old row; no model + no cache degrades
+  to a deterministic ``static_card`` marked ``deterministic_fallback``;
+* the *defence logic* of :func:`validate_interactive_html`: external resources,
+  network/cookie/parent-overreach script, and unsafe CSS are refused, while the
+  frozen trusted template output is accepted. Acceptance crafts only *defence*
+  cases (reject obvious dangerous input), never evasion payloads.
+"""
+
+from __future__ import annotations
+
+import json
+from pathlib import Path
+
+import pytest
+
+from app.services import artifact_service
+from app.services import interactive_explainer_service as explainer
+from app.services import model_access
+from app.storage import database, init_database
+
+DOC_ID = "doc-explainer"
+UNIT_ID = "doc-explainer-rev1-lu-0001"
+UNIT_TITLE = "二分查找的边界"
+UNIT_SUMMARY = "在有序数组里反复取中点并缩小范围。"
+UNIT_KEY_POINTS = ["取中点比较", "边界随比较结果变化", "范围每次减半"]
+UNIT_SOURCE_REFS = [{"page": 3, "excerpt": "比较中点后缩小到左半或右半", "chunkId": "chunk-1"}]
+
+INTERACTIVE_RESPONSE = {
+    "title": "二分查找的边界",
+    "summaryMarkdown": "## 二分查找的边界\n\n取中点比较，按结果缩小范围 [原文 p.3]。",
+    "complexity": "interactive",
+    "steps": [
+        {"label": "取中点", "text": "计算区间中点。", "page": 3},
+        {"label": "比较", "text": "目标与中点比较。", "page": 3},
+        {"label": "缩小", "text": "区间减半。", "page": 3},
+    ],
+}
+
+STATIC_RESPONSE = {
+    "title": "术语定义",
+    "summaryMarkdown": "## 术语定义\n\n这是一个概念 [原文 p.2]。",
+    "complexity": "static_card",
+    "steps": [
+        {"label": "定义", "text": "术语的含义。", "page": 2},
+    ],
+}
+
+#: The 0f4a22e4 frozen script (canonical snapshot message only). Kept verbatim so
+#: the legacy-cache projection is tested against the real shipped bytes.
+OLD_EXECUTABLE_SCRIPT = """(function () {
+  "use strict";
+  var node = document.getElementById("explainer-data");
+  if (!node) { return; }
+  var data = JSON.parse(node.textContent);
+  var slider = document.getElementById("step");
+  var stepLabel = document.getElementById("step-label");
+  var panelTitle = document.getElementById("panel-title");
+  var panelText = document.getElementById("panel-text");
+  var panelPage = document.getElementById("panel-page");
+
+  function render() {
+    var index = Number(slider.value) - 1;
+    var step = data.steps[index];
+    stepLabel.textContent = (index + 1) + " / " + data.steps.length;
+    panelTitle.textContent = step.label;
+    panelText.textContent = step.text;
+    panelPage.textContent = step.page === null ? "" : "原文 p." + step.page;
+  }
+
+  slider.addEventListener("input", render);
+
+  document.getElementById("title").textContent = data.title;
+  document.getElementById("summary").textContent = data.summary;
+
+  function fill(template, values) {
+    return template.replace(/\\{(\\w+)\\}/g, function (match, key) {
+      return Object.prototype.hasOwnProperty.call(values, key) ? String(values[key]) : "";
+    });
+  }
+
+  function reportHeight() {
+    window.parent.postMessage(
+      { type: "zhifan:explainer-height", height: document.body.scrollHeight },
+      "*"
+    );
+  }
+
+  document.getElementById("snapshot").addEventListener("click", function () {
+    var index = Number(slider.value) - 1;
+    var step = data.steps[index];
+    var markdown = fill(data.snapshotTemplate, {
+      title: data.title,
+      step: index + 1,
+      total: data.steps.length,
+      label: step.label,
+      text: step.text
+    });
+    window.parent.postMessage(
+      {
+        type: "zhifan:explainer-snapshot",
+        snapshot: {
+          step: index + 1,
+          total: data.steps.length,
+          label: step.label,
+          text: step.text,
+          page: step.page,
+          markdown: markdown
+        }
+      },
+      "*"
+    );
+  });
+
+  window.addEventListener("load", reportHeight);
+  window.addEventListener("resize", reportHeight);
+  render();
+  reportHeight();
+})();
+"""
+
+OLD_EXECUTABLE_SCRIPT_SHA256 = "c0de6c81e7944498621bdc8c0fe258c289dff05e5308100b62991742f0da949a"
+
+
+@pytest.fixture()
+def db_path(tmp_path: Path) -> Path:
+    path = tmp_path / "data" / "index" / "zhifan.sqlite3"
+    init_database(path)
+    _insert_unit(path)
+    return path
+
+
+def _insert_unit(path: Path) -> None:
+    with database.connection(path) as conn:
+        conn.execute(
+            "INSERT INTO documents (id, title, file_name, file_path, page_count,"
+            " status, created_at, updated_at, current_content_revision_id)"
+            " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            (DOC_ID, "资料", "资料.md", "/tmp/资料.md", 5, "ready", "t", "t", "rev1"),
+        )
+        conn.execute(
+            "INSERT INTO learning_units (id, document_id, title, summary,"
+            " key_points_json, difficulties_json, source_refs_json,"
+            " content_revision_id, status, created_at, updated_at)"
+            " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            (
+                UNIT_ID,
+                DOC_ID,
+                UNIT_TITLE,
+                UNIT_SUMMARY,
+                json.dumps(UNIT_KEY_POINTS, ensure_ascii=False),
+                json.dumps(["边界容易写错"], ensure_ascii=False),
+                json.dumps(UNIT_SOURCE_REFS, ensure_ascii=False),
+                "rev1",
+                "active",
+                "t",
+                "t",
+            ),
+        )
+
+
+class FakeModel:
+    def __init__(self, responses: list[dict]) -> None:
+        self.responses = list(responses)
+        self.calls: list[tuple[str, str]] = []
+
+    def answer_with_context(self, *, question: str, context: str) -> str:
+        self.calls.append((question, context))
+        response = self.responses.pop(0) if self.responses else self.responses[-1]
+        return json.dumps(response, ensure_ascii=False)
+
+
+def _stub_model(monkeypatch: pytest.MonkeyPatch, responses: list[dict]) -> FakeModel:
+    model = FakeModel(responses)
+    monkeypatch.setattr(model_access, "require_client", lambda: (model, "fake"))
+    monkeypatch.setattr(
+        model_access,
+        "resolve",
+        lambda: model_access.ModelAccess(ready=True, client=model, provenance="fake"),
+    )
+    return model
+
+
+def _refuse_model(monkeypatch: pytest.MonkeyPatch) -> None:
+    def _raise() -> None:
+        raise model_access.ModelUnavailable("no_profile")
+
+    monkeypatch.setattr(model_access, "require_client", _raise)
+
+
+# ---------------------------------------------------------------------------
+# Generation + cache semantics
+# ---------------------------------------------------------------------------
+
+
+def test_first_generation_calls_model_and_persists_interactive(
+    db_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    model = _stub_model(monkeypatch, [INTERACTIVE_RESPONSE])
+
+    result = explainer.get_or_generate_unit_explanation(
+        learning_unit_id=UNIT_ID, db_path=db_path
+    )
+
+    assert result["status"] == "generated"
+    assert result["complexity"] == "interactive"
+    assert result["provenance"] == "model"
+    assert len(model.calls) == 1
+
+    view = result["artifact"]
+    assert view["kind"] == "interactive_html"
+    assert view["rendererKind"] == "interactive_html"
+    assert view["revision"] == 1
+    document = view["document"]
+    assert set(document) >= {
+        "title",
+        "kind",
+        "complexity",
+        "summaryMarkdown",
+        "html",
+        "fallbackBlocks",
+        "stateSnapshotTemplate",
+        "provenance",
+    }
+    assert document["title"] == INTERACTIVE_RESPONSE["title"]
+    assert document["kind"] == "interactive_html"
+    assert document["complexity"] == "interactive"
+    assert "二分查找的边界" in document["summaryMarkdown"]
+    assert "[原文 p.3]" in document["summaryMarkdown"]
+    explainer.validate_interactive_html(document["html"])
+
+
+def test_repeated_request_is_a_cache_hit_without_model_call(
+    db_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    model = _stub_model(monkeypatch, [INTERACTIVE_RESPONSE])
+    first = explainer.get_or_generate_unit_explanation(
+        learning_unit_id=UNIT_ID, db_path=db_path
+    )
+
+    second = explainer.get_or_generate_unit_explanation(
+        learning_unit_id=UNIT_ID, db_path=db_path
+    )
+
+    assert second["status"] == "cache_hit"
+    assert second["artifact"]["artifactId"] == first["artifact"]["artifactId"]
+    assert len(model.calls) == 1
+
+
+def test_force_interactive_upgrades_a_static_cache(
+    db_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    model = _stub_model(monkeypatch, [STATIC_RESPONSE, STATIC_RESPONSE])
+
+    first = explainer.get_or_generate_unit_explanation(
+        learning_unit_id=UNIT_ID, db_path=db_path
+    )
+    assert first["status"] == "generated"
+    assert first["complexity"] == "static_card"
+
+    forced = explainer.get_or_generate_unit_explanation(
+        learning_unit_id=UNIT_ID, force_interactive=True, db_path=db_path
+    )
+    assert forced["status"] == "regenerated"
+    assert forced["complexity"] == "interactive"
+    # A force upgrade is the *same* single cache record, refreshed in place.
+    assert forced["artifact"]["artifactId"] == first["artifact"]["artifactId"]
+    assert forced["artifact"]["revision"] == 1
+    assert len(model.calls) == 2
+
+    replay = explainer.get_or_generate_unit_explanation(
+        learning_unit_id=UNIT_ID, force_interactive=True, db_path=db_path
+    )
+    assert replay["status"] == "cache_hit"
+    assert replay["complexity"] == "interactive"
+    assert len(model.calls) == 2
+
+
+def test_interactive_regenerate_to_static_keeps_one_record_for_get(
+    db_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """interactive → regenerate(static) → GET must read the single record."""
+    model = _stub_model(monkeypatch, [INTERACTIVE_RESPONSE, STATIC_RESPONSE])
+
+    first = explainer.get_or_generate_unit_explanation(
+        learning_unit_id=UNIT_ID, db_path=db_path
+    )
+    artifact_id = first["artifact"]["artifactId"]
+    assert first["complexity"] == "interactive"
+
+    downgraded = explainer.get_or_generate_unit_explanation(
+        learning_unit_id=UNIT_ID, regenerate=True, db_path=db_path
+    )
+    assert downgraded["status"] == "regenerated"
+    assert downgraded["complexity"] == "static_card"
+    assert downgraded["artifact"]["artifactId"] == artifact_id
+
+    read_back = explainer.get_unit_explanation(learning_unit_id=UNIT_ID, db_path=db_path)
+    assert read_back["status"] == "cache_hit"
+    assert read_back["artifact"]["artifactId"] == artifact_id
+    assert read_back["artifact"]["document"]["complexity"] == "static_card"
+    # Only one explainer row exists; no stale interactive sibling can be read.
+    with database.readonly_connection(db_path) as conn:
+        rows = conn.execute(
+            "SELECT COUNT(*) FROM artifacts WHERE renderer_kind = 'interactive_html'"
+        ).fetchone()
+    assert rows[0] == 1
+    assert len(model.calls) == 2
+
+
+def test_static_to_force_upgrade_is_the_same_record(
+    db_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _stub_model(monkeypatch, [STATIC_RESPONSE, STATIC_RESPONSE])
+
+    first = explainer.get_or_generate_unit_explanation(
+        learning_unit_id=UNIT_ID, db_path=db_path
+    )
+    artifact_id = first["artifact"]["artifactId"]
+    assert first["complexity"] == "static_card"
+
+    forced = explainer.get_or_generate_unit_explanation(
+        learning_unit_id=UNIT_ID, force_interactive=True, db_path=db_path
+    )
+    assert forced["artifact"]["artifactId"] == artifact_id
+    assert forced["complexity"] == "interactive"
+
+    read_back = explainer.get_unit_explanation(learning_unit_id=UNIT_ID, db_path=db_path)
+    assert read_back["artifact"]["artifactId"] == artifact_id
+    assert read_back["artifact"]["document"]["complexity"] == "interactive"
+
+
+def test_regenerate_updates_in_place_preserving_identity_and_revision(
+    db_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    model = _stub_model(monkeypatch, [STATIC_RESPONSE, STATIC_RESPONSE])
+
+    first = explainer.get_or_generate_unit_explanation(
+        learning_unit_id=UNIT_ID, db_path=db_path
+    )
+    artifact_id = first["artifact"]["artifactId"]
+    assert first["artifact"]["revision"] == 1
+    assert first["artifact"]["document"]["complexity"] == "static_card"
+
+    regenerated = explainer.get_or_generate_unit_explanation(
+        learning_unit_id=UNIT_ID, regenerate=True, db_path=db_path
+    )
+
+    assert regenerated["status"] == "regenerated"
+    assert regenerated["artifact"]["artifactId"] == artifact_id
+    assert regenerated["artifact"]["revision"] == 1
+    assert regenerated["artifact"]["updatedAt"] >= first["artifact"]["updatedAt"]
+    assert len(model.calls) == 2
+
+    read_back = artifact_service.get_artifact(artifact_id, db_path=db_path)
+    assert read_back["kind"] == "interactive_html"
+    assert read_back["rendererKind"] == "interactive_html"
+    assert read_back["document"]["complexity"] == "static_card"
+
+
+def test_model_failure_with_existing_cache_keeps_old_row(
+    db_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    model = _stub_model(monkeypatch, [INTERACTIVE_RESPONSE])
+    first = explainer.get_or_generate_unit_explanation(
+        learning_unit_id=UNIT_ID, db_path=db_path
+    )
+    artifact_id = first["artifact"]["artifactId"]
+    before = first["artifact"]["document"]["summaryMarkdown"]
+
+    def _raise(*args, **kwargs):  # pragma: no cover - refusal path
+        raise model_access.ModelUnavailable("no_profile")
+
+    monkeypatch.setattr(model_access, "require_client", _raise)
+
+    with pytest.raises(model_access.ModelUnavailable):
+        explainer.get_or_generate_unit_explanation(
+            learning_unit_id=UNIT_ID, regenerate=True, db_path=db_path
+        )
+
+    read_back = artifact_service.get_artifact(artifact_id, db_path=db_path)
+    assert read_back["document"]["summaryMarkdown"] == before
+
+
+def test_no_model_degrades_to_deterministic_static_fallback(
+    db_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _refuse_model(monkeypatch)
+
+    result = explainer.get_or_generate_unit_explanation(
+        learning_unit_id=UNIT_ID, db_path=db_path
+    )
+
+    assert result["status"] == "generated"
+    assert result["complexity"] == "static_card"
+    assert result["provenance"] == "deterministic_fallback"
+    document = result["artifact"]["document"]
+    assert document["title"] == UNIT_TITLE
+    assert document["kind"] == "interactive_html"
+    assert document["html"] == ""
+    assert document["fallbackBlocks"], "a static fallback must carry OpenUI blocks"
+    assert all(
+        isinstance(block["kind"], str) and isinstance(block["text"], str)
+        for block in document["fallbackBlocks"]
+    )
+    steps_blocks = [
+        block for block in document["fallbackBlocks"] if block["kind"] == "steps"
+    ]
+    assert steps_blocks, "the static fallback must expose its steps as text"
+    assert steps_blocks[0]["steps"] == UNIT_KEY_POINTS
+    assert steps_blocks[0]["text"] == "\n".join(UNIT_KEY_POINTS)
+    assert document["summaryMarkdown"]
+
+
+def test_get_unit_explanation_is_read_only(
+    db_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    model = _stub_model(monkeypatch, [INTERACTIVE_RESPONSE])
+    explainer.get_or_generate_unit_explanation(learning_unit_id=UNIT_ID, db_path=db_path)
+    before = db_path.read_bytes()
+
+    cached = explainer.get_unit_explanation(learning_unit_id=UNIT_ID, db_path=db_path)
+
+    assert len(model.calls) == 1, "the GET path must not call the model"
+    assert cached["status"] == "cache_hit"
+    assert cached["artifact"]["artifactId"]
+    assert cached["artifact"]["document"]["complexity"] == "interactive"
+    assert db_path.read_bytes() == before
+
+
+def test_get_envelope_fills_a_legacy_record_without_writing(
+    db_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """An older cached row (no title/kind, OpenUI v2 blocks) still opens."""
+    _refuse_model(monkeypatch)  # any model call would raise, proving 0 requests
+    artifact_id = explainer._cache_artifact_id(
+        {"id": UNIT_ID, "content_revision_id": "rev1"}
+    )
+    legacy_document = {
+        "complexity": "static_card",
+        "summaryMarkdown": "## 旧版讲解\n\n旧版摘要 [原文 p.3]。",
+        "html": "",
+        "fallbackBlocks": [
+            {"id": "el_summary", "component": "markdown", "props": {"text": "旧版摘要"}},
+            {
+                "id": "el_steps",
+                "component": "steps",
+                "props": {"title": "要点", "steps": ["一", "二"]},
+            },
+        ],
+        "stateSnapshotTemplate": explainer.SNAPSHOT_TEMPLATE,
+        "provenance": "model",
+    }
+    artifact_service.create_artifact(
+        kind="interactive_html",
+        title="老记录讲解",
+        document=legacy_document,
+        raw=legacy_document["summaryMarkdown"],
+        sources=[],
+        catalog_version=explainer.EXPLAINER_CATALOG_VERSION,
+        schema_version=explainer.EXPLAINER_SCHEMA_VERSION,
+        artifact_id=artifact_id,
+        db_path=db_path,
+    )
+    before = db_path.read_bytes()
+
+    envelope = explainer.get_unit_explanation(learning_unit_id=UNIT_ID, db_path=db_path)
+
+    assert db_path.read_bytes() == before, "the GET DTO must not write"
+    assert set(envelope) == {"status", "complexity", "provenance", "artifact"}
+    assert envelope["status"] == "cache_hit"
+    assert envelope["complexity"] == "static_card"
+    assert envelope["provenance"] == "model"
+    document = envelope["artifact"]["document"]
+    assert document["title"] == "老记录讲解"
+    assert document["kind"] == "interactive_html"
+    assert document["summaryMarkdown"] == legacy_document["summaryMarkdown"]
+    blocks = document["fallbackBlocks"]
+    assert [block["kind"] for block in blocks] == ["markdown", "steps"]
+    assert [block["text"] for block in blocks] == ["旧版摘要", "一\n二"]
+    assert blocks[1]["steps"] == ["一", "二"]
+    # Additive only: the stored OpenUI v2 fields survive in the DTO...
+    assert blocks[0]["component"] == "markdown"
+    assert blocks[0]["props"]["text"] == "旧版摘要"
+
+    # ...and the row itself is still stored exactly as before (no title/kind).
+    stored = artifact_service.get_artifact(artifact_id, db_path=db_path)["document"]
+    assert "title" not in stored and "kind" not in stored
+    assert stored["fallbackBlocks"] == legacy_document["fallbackBlocks"]
+
+
+def test_get_unit_explanation_missing_is_frozen_not_found(db_path: Path) -> None:
+    with pytest.raises(explainer.ExplainerError) as excinfo:
+        explainer.get_unit_explanation(learning_unit_id=UNIT_ID, db_path=db_path)
+
+    assert excinfo.value.code == "RESOURCE_NOT_FOUND"
+    assert excinfo.value.status == 404
+
+
+def test_real_api_router_serves_explainer_post_and_get(
+    db_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Smoke the real ``app.api.router`` (temp DB, mock model, no startup)."""
+    from fastapi import FastAPI
+    from fastapi.testclient import TestClient
+
+    from app.api.router import api_router
+    from app.storage import database as storage_database
+
+    monkeypatch.setattr(storage_database, "get_default_data_dir", lambda: db_path.parent.parent)
+    monkeypatch.setattr(storage_database, "get_default_database_path", lambda: db_path)
+    _stub_model(monkeypatch, [INTERACTIVE_RESPONSE])
+
+    app = FastAPI()
+    app.include_router(api_router)
+    client = TestClient(app)
+
+    created = client.post("/api/artifacts/explainers", json={"learningUnitId": UNIT_ID})
+    assert created.status_code == 200, created.text
+    body = created.json()
+    assert body["status"] == "generated"
+    assert body["artifact"]["rendererKind"] == "interactive_html"
+
+    read = client.get(
+        "/api/artifacts/explainers", params={"learningUnitId": UNIT_ID}
+    )
+    assert read.status_code == 200, read.text
+    read_body = read.json()
+    assert set(read_body) == {"status", "complexity", "provenance", "artifact"}
+    assert read_body["artifact"]["artifactId"] == body["artifact"]["artifactId"]
+    assert read_body["artifact"]["document"]["title"]
+    assert read_body["artifact"]["document"]["kind"] == "interactive_html"
+
+    replay = client.post("/api/artifacts/explainers", json={"learningUnitId": UNIT_ID})
+    assert replay.status_code == 200
+    assert replay.json()["status"] == "cache_hit"
+
+    both = client.post(
+        "/api/artifacts/explainers",
+        json={"learningUnitId": UNIT_ID, "studyThreadId": "thread-1"},
+    )
+    assert both.status_code == 422
+
+    missing = client.get(
+        "/api/artifacts/explainers", params={"learningUnitId": "missing-unit"}
+    )
+    assert missing.status_code == 404
+    assert missing.json()["detail"]["code"] == "RESOURCE_NOT_FOUND"
+
+
+# ---------------------------------------------------------------------------
+# Static validation: defence logic only
+# ---------------------------------------------------------------------------
+
+
+def test_concurrent_first_requests_share_one_model_call_and_one_row(
+    db_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Two simultaneous first POSTs must not double-call the model or 500."""
+    import threading
+    from concurrent.futures import ThreadPoolExecutor
+
+    model = _stub_model(monkeypatch, [INTERACTIVE_RESPONSE])
+    barrier = threading.Barrier(2)
+
+    def worker() -> dict:
+        barrier.wait()
+        return explainer.get_or_generate_unit_explanation(
+            learning_unit_id=UNIT_ID, db_path=db_path
+        )
+
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        futures = [pool.submit(worker), pool.submit(worker)]
+        results = [future.result() for future in futures]
+
+    assert len(model.calls) == 1
+    assert {result["artifact"]["artifactId"] for result in results} == {
+        results[0]["artifact"]["artifactId"]
+    }
+    assert {result["status"] for result in results} <= {"generated", "cache_hit"}
+    with database.readonly_connection(db_path) as conn:
+        count = conn.execute(
+            "SELECT COUNT(*) FROM artifacts WHERE renderer_kind = 'interactive_html'"
+        ).fetchone()[0]
+    assert count == 1
+
+
+def test_store_explainer_recovers_from_a_cross_process_unique_race(
+    db_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A losing INSERT re-reads the winner instead of surfacing a 500."""
+    import sqlite3
+
+    _stub_model(monkeypatch, [INTERACTIVE_RESPONSE])
+    original = artifact_service.create_artifact
+
+    def racing_create(**kwargs):
+        original(**kwargs)  # simulate the other process winning the same id
+        raise sqlite3.IntegrityError("UNIQUE constraint failed: artifacts.id")
+
+    monkeypatch.setattr(artifact_service, "create_artifact", racing_create)
+
+    result = explainer.get_or_generate_unit_explanation(
+        learning_unit_id=UNIT_ID, db_path=db_path
+    )
+
+    assert result["status"] == "cache_hit"
+    assert result["artifact"]["artifactId"]
+    with database.readonly_connection(db_path) as conn:
+        count = conn.execute(
+            "SELECT COUNT(*) FROM artifacts WHERE renderer_kind = 'interactive_html'"
+        ).fetchone()[0]
+    assert count == 1
+
+
+def _legacy_interactive_html() -> str:
+    """A 0f4a22e4 cached iframe: same template, old frozen script bytes."""
+    html = _trusted_html()
+    assert explainer._EXECUTABLE_SCRIPT in html
+    return html.replace(explainer._EXECUTABLE_SCRIPT, OLD_EXECUTABLE_SCRIPT)
+
+
+def test_get_projects_a_known_legacy_script_without_writing(
+    db_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A 0f4a22e4 cache gets the new snapshot channel with 0 model/0 writes."""
+    import hashlib
+
+    assert hashlib.sha256(OLD_EXECUTABLE_SCRIPT.encode()).hexdigest() == (
+        OLD_EXECUTABLE_SCRIPT_SHA256
+    )
+    _refuse_model(monkeypatch)  # any model call would raise, proving 0 requests
+    artifact_id = explainer._cache_artifact_id(
+        {"id": UNIT_ID, "content_revision_id": "rev1"}
+    )
+    legacy_html = _legacy_interactive_html()
+    legacy_document = {
+        "complexity": "interactive",
+        "summaryMarkdown": "## 旧版交互讲解\n\n带步骤的旧缓存 [原文 p.3]。",
+        "html": legacy_html,
+        "fallbackBlocks": [
+            {"id": "el_summary", "component": "markdown", "props": {"text": "旧版摘要"}},
+        ],
+        "stateSnapshotTemplate": explainer.SNAPSHOT_TEMPLATE,
+        "provenance": "model",
+    }
+    artifact_service.create_artifact(
+        kind="interactive_html",
+        title="旧版交互讲解",
+        document=legacy_document,
+        raw=legacy_document["summaryMarkdown"],
+        sources=[],
+        catalog_version=explainer.EXPLAINER_CATALOG_VERSION,
+        schema_version=explainer.EXPLAINER_SCHEMA_VERSION,
+        artifact_id=artifact_id,
+        db_path=db_path,
+    )
+    before = db_path.read_bytes()
+
+    envelope = explainer.get_unit_explanation(learning_unit_id=UNIT_ID, db_path=db_path)
+
+    assert db_path.read_bytes() == before, "projection must not write the row"
+    projected = envelope["artifact"]["document"]["html"]
+    assert projected != legacy_html
+    assert explainer._EXECUTABLE_SCRIPT in projected
+    assert OLD_EXECUTABLE_SCRIPT not in projected
+    assert explainer.PARENT_SNAPSHOT_MESSAGE_TYPE in projected
+    explainer.validate_interactive_html(projected)
+
+    stored = artifact_service.get_artifact(artifact_id, db_path=db_path)["document"]
+    assert stored["html"] == legacy_html
+
+
+def test_unknown_interactive_html_degrades_to_static() -> None:
+    """An unverifiable script is never served; the summary stays readable."""
+    unknown_html = _trusted_html().replace(
+        explainer._EXECUTABLE_SCRIPT,
+        "(function(){window.parent.postMessage({type:'zhifan:explainer-snapshot'},'*');})();",
+    )
+    document = explainer._wire_document(
+        {
+            "title": "未知脚本",
+            "document": {
+                "complexity": "interactive",
+                "summaryMarkdown": "## 未知脚本\n\n静态摘要。",
+                "html": unknown_html,
+                "fallbackBlocks": [],
+                "provenance": "model",
+            },
+        }
+    )
+    assert document["html"] == ""
+    assert document["summaryMarkdown"] == "## 未知脚本\n\n静态摘要。"
+
+
+def _trusted_html() -> str:
+    return explainer._render_interactive_html(
+        title="二分查找",
+        summary="取中点比较",
+        steps=[
+            {"label": "取中点", "text": "计算中点。", "page": 3},
+            {"label": "缩小", "text": "区间减半。", "page": 3},
+        ],
+        snapshot_template=explainer.SNAPSHOT_TEMPLATE,
+    )
+
+
+def test_validate_interactive_html_accepts_the_trusted_template() -> None:
+    explainer.validate_interactive_html(_trusted_html())
+
+
+def test_frozen_script_exposes_the_additive_parent_snapshot_channel() -> None:
+    """The current parent listener gets a real snapshot, never an async reply."""
+    explainer.validate_interactive_html(_trusted_html())
+    script = explainer._EXECUTABLE_SCRIPT
+    assert explainer.PARENT_SNAPSHOT_MESSAGE_TYPE in script
+    assert "summary: markdown" in script
+    # No request listener: a parent that already appended synchronously must not
+    # receive a second append from an old-style request.
+    assert "request-snapshot" not in script
+    assert "addEventListener(\"message\"" not in script
+    assert "addEventListener('message'" not in script
+
+
+def test_validate_interactive_html_rejects_external_resources() -> None:
+    cases = [
+        "<img src=\"https://evil.example/x.png\">",
+        "<link rel=\"stylesheet\" href=\"https://evil.example/x.css\">",
+        "<iframe src=\"https://evil.example\"></iframe>",
+        "<form action=\"https://evil.example/submit\"></form>",
+        "<a href=\"https://evil.example\">x</a>",
+        "<script src=\"https://evil.example/x.js\"></script>",
+        "<object data=\"https://evil.example\"></object>",
+        "<embed src=\"https://evil.example\"></embed>",
+    ]
+    for payload in cases:
+        html = _trusted_html().replace("</body>", payload + "</body>")
+        with pytest.raises(ValueError):
+            explainer.validate_interactive_html(html)
+
+
+def test_validate_interactive_html_rejects_a_non_frozen_script() -> None:
+    html = _trusted_html()
+    tampered = html.replace(explainer._EXECUTABLE_SCRIPT, "window.top.postMessage('x', '*');")
+    with pytest.raises(ValueError, match="固定可信脚本"):
+        explainer.validate_interactive_html(tampered)
+
+
+def test_validate_interactive_html_rejects_unsafe_css() -> None:
+    for payload in (
+        "@import url(https://evil.example/x.css);",
+        "background: url(https://evil.example/x.png);",
+    ):
+        html = _trusted_html().replace(
+            "--v2-bg:#f6f4ef;", f"{payload}--v2-bg:#f6f4ef;"
+        )
+        with pytest.raises(ValueError, match="固定可信样式"):
+            explainer.validate_interactive_html(html)
+
+
+def test_validate_interactive_html_rejects_any_non_template_style() -> None:
+    """The style block is byte-frozen, not merely keyword-filtered."""
+    html = _trusted_html().replace(
+        "button:hover{border-color:var(--v2-accent);color:var(--v2-accent)}",
+        "button:hover{border-color:var(--v2-accent);color:var(--v2-accent)}"
+        "body{background:red}",
+    )
+    with pytest.raises(ValueError, match="固定可信样式"):
+        explainer.validate_interactive_html(html)
+
+
+def test_generated_html_carries_a_deny_by_default_csp() -> None:
+    html = _trusted_html()
+    assert 'http-equiv="Content-Security-Policy"' in html
+    assert "default-src 'none'" in html
+    assert "connect-src 'none'" in html
+    assert "img-src 'none'" in html
+    explainer.validate_interactive_html(html)
+
+
+def test_tauri_production_csp_allows_exactly_these_inline_blocks() -> None:
+    """桌面 CSP 的哈希必须等于这份模板的字节：否则真机 iframe 空白。
+
+    iframe 的 HTML 是后端**运行时**给的，不在前端打包产物里，所以 Tauri 打包期
+    推算不出它的 ``'sha256-…'``（Tauri 只对打包 asset 追加哈希）。这一对值只能由
+    人写进 ``frontend/src-tauri/tauri.conf.json``，改动 ``_EXECUTABLE_SCRIPT`` /
+    ``_trusted_style()`` 时必须同步重算，否则桌面端会被自己的 CSP 拦住（本测试就是
+    那条同步线）。另一侧 ``frontend/src/test/tauri-csp.test.ts`` 只允许这对值。
+    """
+    import base64
+    import hashlib
+    import json
+
+    config = json.loads(
+        (Path(__file__).resolve().parents[2] / "frontend" / "src-tauri" / "tauri.conf.json")
+        .read_text(encoding="utf-8")
+    )
+    policy = config["app"]["security"]["csp"]
+    directives = {
+        name: sources
+        for raw in policy.split(";")
+        for name, *sources in [raw.split()]
+    }
+
+    def b64(text: str) -> str:
+        digest = hashlib.sha256(text.encode("utf-8")).digest()
+        return f"'sha256-{base64.b64encode(digest).decode()}'"
+
+    assert directives["script-src"] == ["'self'", b64(explainer._EXECUTABLE_SCRIPT)]
+    assert directives["style-src"] == ["'self'", b64(explainer._trusted_style())]
+
+    hashes = [
+        source
+        for sources in directives.values()
+        for source in sources
+        if source.startswith("'sha256-")
+    ]
+    assert len(hashes) == 2, hashes
+
+
+def test_validate_interactive_html_requires_the_trusted_csp_meta() -> None:
+    """A missing CSP meta is refused (the style/script freeze alone is not enough)."""
+    html = _trusted_html().replace(
+        f'<meta http-equiv="Content-Security-Policy" content="{explainer._CONTENT_SECURITY_POLICY}">\n',
+        "",
+    )
+    with pytest.raises(ValueError, match="缺少 Content-Security-Policy meta"):
+        explainer.validate_interactive_html(html)
+
+
+def test_validate_interactive_html_rejects_a_weakened_csp_meta() -> None:
+    html = _trusted_html().replace(
+        f'content="{explainer._CONTENT_SECURITY_POLICY}"',
+        'content="default-src *"',
+    )
+    with pytest.raises(ValueError, match="与可信策略不一致"):
+        explainer.validate_interactive_html(html)
+
+
+def test_validate_interactive_html_rejects_duplicate_csp_metas() -> None:
+    csp_meta = (
+        f'<meta http-equiv="Content-Security-Policy" '
+        f'content="{explainer._CONTENT_SECURITY_POLICY}">'
+    )
+    html = _trusted_html().replace(csp_meta, csp_meta + csp_meta, 1)
+    with pytest.raises(ValueError, match="只能出现一次"):
+        explainer.validate_interactive_html(html)
+
+
+def test_validate_interactive_html_requires_csp_before_style_and_scripts() -> None:
+    csp_meta = (
+        f'<meta http-equiv="Content-Security-Policy" '
+        f'content="{explainer._CONTENT_SECURITY_POLICY}">\n'
+    )
+    html = _trusted_html().replace(csp_meta, "", 1).replace(
+        "</head>", csp_meta + "</head>", 1
+    )
+    with pytest.raises(ValueError, match="必须位于 style/script 之前"):
+        explainer.validate_interactive_html(html)
+
+
+def test_validate_interactive_html_rejects_duplicate_csp_attributes() -> None:
+    csp_meta = (
+        f'<meta http-equiv="Content-Security-Policy" '
+        f'content="{explainer._CONTENT_SECURITY_POLICY}">'
+    )
+    duplicated = (
+        f'<meta http-equiv="Content-Security-Policy" '
+        f'http-equiv="Content-Security-Policy" '
+        f'content="{explainer._CONTENT_SECURITY_POLICY}">'
+    )
+    html = _trusted_html().replace(csp_meta, duplicated, 1)
+    with pytest.raises(ValueError, match="重复属性"):
+        explainer.validate_interactive_html(html)
+
+
+def test_validate_interactive_html_rejects_non_csp_http_equiv() -> None:
+    html = _trusted_html().replace(
+        "</head>",
+        '<meta http-equiv="refresh" content="0;url=https://evil.example"></head>',
+        1,
+    )
+    with pytest.raises(ValueError, match="http-equiv 只允许"):
+        explainer.validate_interactive_html(html)
+
+
+def test_validate_interactive_html_rejects_non_json_data_node() -> None:
+    html = _trusted_html()
+    tampered = html.replace(
+        "explainer-data\">",
+        "explainer-data\">not-json",
+        1,
+    )
+    with pytest.raises(ValueError, match="合法 JSON"):
+        explainer.validate_interactive_html(tampered)

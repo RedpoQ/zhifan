@@ -38,8 +38,8 @@ from .question_llm_service import (
 from app.models.question_types import normalize_question_type, question_type_label
 from .question_service import (
     GeneratedQuestion,
-    create_question_llm_client,
     generate_questions_for_learning_unit,
+    generate_questions_for_learning_unit_result,
     save_questions,
 )
 from .text_chunker import TextChunk, chunk_pages
@@ -72,10 +72,10 @@ __all__ = [
     "TextChunk",
     "ask_document_question",
     "chunk_pages",
-    "create_question_llm_client",
     "generate_learning_units_for_document",
     "generate_question_candidates_with_llm",
     "generate_questions_for_learning_unit",
+    "generate_questions_for_learning_unit_result",
     "get_parser",
     "ingest_parsed_document",
     "normalize_question_type",

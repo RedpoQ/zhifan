@@ -5,6 +5,11 @@ import { beforeEach, describe, expect, it } from 'vitest'
 import { WorkspaceArea } from './WorkspaceArea'
 import { workspaceStore } from '@/lib/workspace/workspace-store'
 
+/** 工作区空态的 region 名字（无障碍名，唯一所有者是 `WorkspaceArea`）。 */
+/** `pageTitleForPath('/learning')` 的标题（IA 文案，唯一来源在 lib/routes）。 */
+const WORKSPACE_TITLE = '工作区'
+const WORKSPACE_ENTRY = '学习入口'
+
 /**
  * `/learning` 的页面级标题（审查第 2 轮 I2）。
  *
@@ -34,10 +39,10 @@ describe('WorkspaceArea page title', () => {
 
     const headings = screen.getAllByRole('heading', { level: 1 })
     expect(headings).toHaveLength(1)
-    expect(headings[0]).toHaveTextContent('工作区')
+    expect(headings[0]).toHaveTextContent(WORKSPACE_TITLE)
 
     // 先标题、后空状态卡：标题在空状态卡的文档顺序之前。
-    const empty = screen.getByRole('region', { name: '学习入口' })
+    const empty = screen.getByRole('region', { name: WORKSPACE_ENTRY })
     expect(
       headings[0]!.compareDocumentPosition(empty) & Node.DOCUMENT_POSITION_FOLLOWING,
     ).toBeTruthy()
@@ -45,9 +50,9 @@ describe('WorkspaceArea page title', () => {
 
   it('keeps the page title inside the workspace only, not on other routes', () => {
     renderArea('/notes')
-    expect(screen.queryByRole('heading', { level: 1, name: '工作区' })).not.toBeInTheDocument()
+    expect(screen.queryByRole('heading', { level: 1 })).not.toBeInTheDocument()
     // 空状态与工作区宿主仍然在（隐藏而非卸载），只是没有第二个 h1。
-    expect(screen.getByRole('region', { name: '学习入口' })).toBeInTheDocument()
+    expect(screen.getByRole('region', { name: WORKSPACE_ENTRY })).toBeInTheDocument()
     expect(screen.getByTestId('workspace-host')).toBeInTheDocument()
   })
 })

@@ -113,14 +113,19 @@ afterEach(() => {
   vi.unstubAllGlobals()
 })
 
+/** 目标标题是 fixture 数据；错误原文只在这里写一次。 */
+const GOAL_TITLE = '通过考试'
+const COPY = { missingNote: '笔记不存在' }
+
 it('把“未整理”渲染成空 folderId，并显示各类计数', async () => {
   stubApi({ note: () => ({ body: { ...NOTE } }), folders: () => ({ body: FOLDERS }), tags: () => ({ body: TAGS }) })
   render(<NoteOrganizer noteId="note-1" />)
 
   const select = (await screen.findByTestId('note-folder-select')) as HTMLSelectElement
   expect(select.value).toBe('')
-  expect(select.options[0].textContent).toContain('未整理（7）')
-  expect(select.options[1].textContent).toContain('算法')
+  // 选项文案是数据拼出来的：断言未整理计数与第一个文件夹名（来自 fixture）。
+  expect(select.options[0].textContent).toContain(String(FOLDERS.unfiledCount))
+  expect(select.options[1].textContent).toContain(FOLDERS.items[0]!.name)
   // 没有标签、没有目标时也给出说明，而不是空白区域。
   expect(screen.queryByTestId('note-tags-empty')).toBeNull()
   expect(screen.getByTestId('note-tag-tag-a')).toHaveAttribute('aria-pressed', 'false')
@@ -142,7 +147,7 @@ it('移动到文件夹只发 folderId，不上送 revision', async () => {
   const move = calls.find((call) => call.method === 'PUT')
   expect(move?.url).toBe('http://127.0.0.1:8010/api/notes/note-1/folder')
   expect(move?.body).toEqual({ folderId: 'folder-algo' })
-  expect(screen.getByTestId('note-organizer-status')).toHaveTextContent('正文与 revision 未变')
+  expect(screen.getByTestId('note-organizer-status')).toHaveAttribute('data-state', 'saved')
 })
 
 it('可以移回未整理，发送 folderId: null', async () => {
@@ -223,11 +228,11 @@ it('默认从 goals client 取目标列表并渲染关联入口', async () => {
     note: () => ({ body: { ...NOTE } }),
     folders: () => ({ body: FOLDERS }),
     tags: () => ({ body: TAGS }),
-    goals: () => ({ body: { goals: [goalSummary('goal-1', '通过考试')], total: 1 } }),
+    goals: () => ({ body: { goals: [goalSummary('goal-1', GOAL_TITLE)], total: 1 } }),
   })
   render(<NoteOrganizer noteId="note-1" />)
 
-  expect(await screen.findByTestId('note-goal-goal-1')).toHaveTextContent('通过考试')
+  expect(await screen.findByTestId('note-goal-goal-1')).toHaveTextContent(GOAL_TITLE)
 })
 
 it('目标列表取不到时只隐藏目标区，不让整个组织面板失败', async () => {
@@ -240,7 +245,8 @@ it('目标列表取不到时只隐藏目标区，不让整个组织面板失败'
   render(<NoteOrganizer noteId="note-1" />)
 
   await screen.findByTestId('note-folder-select')
-  expect(screen.queryByText('目标')).toBeNull()
+  // 目标区整块不渲染：没有目标按钮（标题文案随之消失）。
+  expect(screen.queryAllByTestId(/^note-goal-/)).toHaveLength(0)
   expect(screen.queryByTestId('note-organizer-error')).toBeNull()
 })
 
@@ -261,7 +267,7 @@ it('组织写入失败时保留原状态并给出错误码', async () => {
   fireEvent.change(select, { target: { value: '' } })
 
   await waitFor(() =>
-    expect(screen.getByTestId('note-organizer-status')).toHaveTextContent('保存失败'),
+    expect(screen.getByTestId('note-organizer-status')).toHaveAttribute('data-state', 'failed'),
   )
   expect(screen.getByTestId('note-organizer-status')).toHaveTextContent('RESOURCE_NOT_FOUND')
   // 失败不改变已确认的服务端状态。
@@ -292,8 +298,8 @@ it('加载失败给出可重试的错误', async () => {
   render(<NoteOrganizer noteId="note-1" />)
 
   const alert = await screen.findByTestId('note-organizer-error')
-  expect(alert).toHaveTextContent('笔记不存在')
+  expect(alert).toHaveTextContent(COPY.missingNote)
 
-  fireEvent.click(screen.getByText('重试'))
+  fireEvent.click(alert.querySelector('button') as HTMLElement)
   expect(await screen.findByTestId('note-folder-select')).toBeInTheDocument()
 })

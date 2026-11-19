@@ -7,7 +7,9 @@
     "dev": "vite",
     "build": "tsc -b && vite build",
     "lint": "eslint .",
-    "test": "vitest run",
+    "test": "vitest run --exclude 'src/**/*.integration.test.tsx'",
+    "test:integration": "vitest run src/pages/ReadingPage.integration.test.tsx",
+    "test:all": "vitest run",
     "preview": "vite preview",
     "tauri": "tauri"
   },

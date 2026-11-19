@@ -11,10 +11,11 @@ import { ReviewPage } from '@/pages/ReviewPage'
 import { UploadPage } from '@/pages/UploadPage'
 import { createAppRoutes } from '@/routes/index'
 import {
-  GOALS_PATH,
   GOAL_DETAIL_PATH,
+  OVERVIEW_PATH,
   PRIMARY_NAV,
   SETTINGS_NAV,
+  UTILITY_NAV,
   goalDetailPath,
   goalIdFromPath,
   pageTitleForPath,
@@ -39,9 +40,9 @@ function elementTypeOf(path: string) {
   return (element as ReactElement).type
 }
 
-describe('five-item navigation routes', () => {
+describe('navigation routes', () => {
   it.each([
-    ['/', OverviewPage],
+    [OVERVIEW_PATH, OverviewPage],
     ['/goals', GoalsPage],
     ['/learning', LearningPage],
     ['/notes', NotesPage],
@@ -110,19 +111,17 @@ describe('goal detail deep link /goals/:goalId (C2-GOALDETAIL-01)', () => {
     expect(goalIdFromPath('/review/goal-1')).toBeNull()
   })
 
-  it('does not become a fifth navigation entry and still highlights 目标', () => {
-    expect(PRIMARY_NAV.map((item) => item.id)).toEqual(['overview', 'notes', 'goals', 'review'])
-    expect(PRIMARY_NAV.map((item) => item.to)).toEqual([
-      '/',
-      '/notes',
-      GOALS_PATH,
-      '/review',
-    ])
+  it('keeps the minimal study-thread primary nav while preserving deep links', () => {
+    expect(PRIMARY_NAV.map((item) => item.id)).toEqual(['threads'])
+    expect(PRIMARY_NAV.map((item) => item.to)).toEqual(['/'])
+    expect(UTILITY_NAV.map((item) => item.to)).toEqual(['/upload', '/notes'])
     expect(PRIMARY_NAV.map((item) => item.to)).not.toContain(GOAL_DETAIL_PATH)
     expect(SETTINGS_NAV.to).toBe('/settings')
 
-    expect(primaryNavIdForPath('/goals')).toBe('goals')
-    expect(primaryNavIdForPath('/goals/goal-1')).toBe('goals')
+    expect(primaryNavIdForPath('/')).toBe('threads')
+    expect(primaryNavIdForPath('/threads/t-1')).toBe('threads')
+    expect(primaryNavIdForPath('/goals/goal-1')).toBeNull()
+    expect(pageTitleForPath('/')).toBe('正在做的事')
     expect(pageTitleForPath('/goals/goal-1')).toBe('目标')
   })
 })

@@ -1,24 +1,30 @@
-import { render, screen, waitFor } from '@testing-library/react'
+import { render, screen, waitFor, within } from '@testing-library/react'
 import { MemoryRouter } from 'react-router-dom'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { getDocuments } from '@/lib/api'
 import type { DocumentListItem } from '@/lib/api-types'
-import { listGoals } from '@/lib/clients/goals'
-import { listReviewSessions } from '@/lib/clients/review'
+import { getGoal, listGoals } from '@/lib/clients/goals'
+import { listReviewSchedules, listReviewSessions } from '@/lib/clients/review'
 import { getCurrentDocumentFromStorage, saveCurrentDocumentId } from '@/lib/document-session'
 import { OverviewPage } from './OverviewPage'
 
 vi.mock('@/lib/api', () => ({ getDocuments: vi.fn() }))
 vi.mock('@/lib/clients/goals', () => ({
   listGoals: vi.fn(),
+  getGoal: vi.fn(),
   LIFECYCLE_LABELS: { active: '进行中', paused: '暂停', completed: '已完成', archived: '归档' },
 }))
-vi.mock('@/lib/clients/review', () => ({ listReviewSessions: vi.fn() }))
+vi.mock('@/lib/clients/review', () => ({
+  listReviewSessions: vi.fn(),
+  listReviewSchedules: vi.fn(),
+}))
 
 const getDocumentsMock = vi.mocked(getDocuments)
 const listGoalsMock = vi.mocked(listGoals)
+const getGoalMock = vi.mocked(getGoal)
 const listReviewSessionsMock = vi.mocked(listReviewSessions)
+const listReviewSchedulesMock = vi.mocked(listReviewSchedules)
 
 function documentItem(id: string, title: string): DocumentListItem {
   return {
@@ -57,8 +63,11 @@ beforeEach(() => {
   vi.clearAllMocks()
   window.localStorage.clear()
   listGoalsMock.mockResolvedValue({ goals: [], total: 0 })
+  // 本文件的用例都不读计划项：没有已采纳计划的目标不会触发这次读取。
+  getGoalMock.mockRejectedValue(new Error('测试未提供目标详情'))
   getDocumentsMock.mockResolvedValue({ documents: [], total: 0 })
   listReviewSessionsMock.mockResolvedValue([])
+  listReviewSchedulesMock.mockResolvedValue([])
 })
 
 describe('OverviewPage current-document pointer', () => {
@@ -97,7 +106,11 @@ describe('OverviewPage current-document pointer', () => {
     const { container } = renderOverview()
 
     // 读不到列表就无法校验：既不说“没有当前资料”，也不把裸 id 当作标题。
-    await waitFor(() => expect(screen.getByText(/资料读取失败/)).toBeInTheDocument())
+    await waitFor(() =>
+      expect(within(screen.getByTestId('overview-fact-activity')).getByRole('alert')).toHaveTextContent(
+        /资料读取失败/,
+      ),
+    )
     expect(screen.queryByTestId('overview-no-current-document')).not.toBeInTheDocument()
     expect(container.textContent).not.toContain('doc_1')
     expect(getCurrentDocumentFromStorage()?.id).toBe('doc_1')

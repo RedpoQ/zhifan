@@ -7,11 +7,11 @@ import time
 import uuid
 from urllib.parse import urlsplit, urlunsplit
 
-from app.services import desktop_config_service as settings
+from app.services import model_access
 from app.services import question_service as questions
 from app.services.document_reading import read_learning_unit
-from app.services.llm_client import (DeepSeekClient, LLMConfigurationError, LLMRequestError,
-                                    LLMResponseError, LLMClientError, create_llm_client_from_env)
+from app.services.llm_client import (LLMRequestError,
+                                    LLMResponseError, LLMClientError)
 from app.services.question_llm_service import LLMQuestionCandidate, _parse_candidates
 from app.services.recall_service import RecallError, delivery, readonly, _now
 from app.storage import connection
@@ -22,27 +22,14 @@ PROMPT_VERSION = 'grounded_open_tasks_v1'
 
 
 def _configured_client():
-    # Saved UI configuration takes precedence, even when disabled or keyless.
-    if settings.CONFIG_FILE.exists():
-        config = settings.load_config().llm
-        if not config.enabled:
-            raise RecallError('AI_DISABLED', '用户已关闭 AI；基础主动回忆仍可使用。', 422)
-        if not config.api_key:
-            raise RecallError('API_KEY_MISSING', '缺少 API Key，请在设置中配置。', 422)
-        if not config.base_url or not config.model:
-            raise RecallError('PROVIDER_NOT_CONFIGURED', 'Provider / Model 未配置。', 422)
-        client = DeepSeekClient(api_key=config.api_key, base_url=config.base_url, model=config.model,
-                                max_tokens=2400, stream=False)
-        return client, config.provider
-    try:
-        availability = create_llm_client_from_env()
-    except LLMConfigurationError as exc:
-        raise RecallError('PROVIDER_NOT_CONFIGURED', '模型运行配置无效。', 422) from exc
-    if availability.status == 'disabled':
-        raise RecallError('AI_DISABLED', '用户已关闭 AI；基础主动回忆仍可使用。', 422)
-    if not availability.configured:
-        raise RecallError('API_KEY_MISSING', '缺少 API Key，请在设置中配置。', 422)
-    return availability.client, 'openai-compatible-env'
+    """The client and its provenance; raises ``ModelUnavailable`` when there is none.
+
+    One owner answers "which model, and why none" (:mod:`app.services.
+    model_access`), so this path cannot report a different reason -- or a
+    different sentence -- than question generation and document Q&A.
+    """
+
+    return model_access.require_client()
 
 
 def _safe_url(url):

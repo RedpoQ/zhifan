@@ -8,8 +8,11 @@ without the SDK, a model or a credential.
 
 Behaviour is selected with ``FAKE_DSH_MODE``:
 
-``ok``                 two text deltas, a tool call/result pair, a usage event,
+``ok``                 two text deltas, a tool call/result pair, provider usage
+                       on ``assistant/message.usage`` (the live shape),
                        ``turn/end`` completed, then ``session.status`` idle
+``tool_error``        same turn, but the tool result message carries
+                       ``isError = true`` (the live failure shape)
 ``message_only``      no deltas: only ``assistant/message`` (final-text path)
 ``missing_credential`` ``turn/end`` with ``error.code = MISSING_CREDENTIAL``
 ``auth401``           ``turn/end`` in the llm-pi-ai shape: code ``AUTH`` plus a
@@ -93,18 +96,51 @@ def emit_turn(with_deltas: bool = True) -> None:
                 ],
             },
         )
-    event(
-        "assistant/message",
-        9,
-        {
-            "turn": 1,
-            "message": {"role": "assistant", "content": [{"type": "text", "text": "二分查找"}]},
-        },
-    )
-    if MODE == "ok":
-        event("tool/call", 10, {"callId": "c-1", "name": "document_list", "args": {}})
-        event("tool/result", 11, {"callId": "c-1", "name": "document_list", "content": "{}"})
-        event("llm/usage", 12, {"prompt_tokens": 12, "completion_tokens": 3, "total_tokens": 15})
+    message_payload: dict[str, object] = {
+        "turn": 1,
+        "message": {"role": "assistant", "content": [{"type": "text", "text": "二分查找"}]},
+    }
+    if MODE in {"ok", "tool_error"}:
+        # Live DSH shape: a real session reports the step's provider usage on the
+        # committed assistant message, spelled ``inputTokens``/``outputTokens``/
+        # ``totalTokens``. The fake used to emit a separate ``llm/usage`` event
+        # with snake_case keys, which let the adapter and the accounting read a
+        # shape no provider ever sends.
+        message_payload["usage"] = {
+            "inputTokens": 10,
+            "outputTokens": 3,
+            "totalTokens": 15,
+            # A cached prompt token is still part of the prompt; accounting adds
+            # it, so this fixture's prompt comes out as 12.
+            "cacheReadTokens": 2,
+        }
+    event("assistant/message", 9, message_payload)
+    if MODE in {"ok", "tool_error"}:
+        # Live DSH shapes (dsh-session): the call carries ``callId``/``name``/
+        # ``arguments``; the answer is a first-class tool-role message whose call
+        # id, failure flag and model-facing text live inside ``message`` — there
+        # is no top-level ``callId``/``name``/``result``.
+        event(
+            "tool/call",
+            10,
+            {"turn": 1, "step": 1, "callId": "c-1", "name": "document_list", "arguments": "{}"},
+        )
+        event(
+            "tool/result",
+            11,
+            {
+                "turn": 1,
+                "step": 1,
+                "message": {
+                    "id": "m-tool-1",
+                    "role": "tool",
+                    "source": {"kind": "tool", "callId": "c-1"},
+                    "toolCallId": "c-1",
+                    "content": [{"type": "text", "text": '{"documents": [], "total": 0}'}],
+                    "isError": MODE == "tool_error",
+                },
+            },
+        )
     if MODE == "approval":
         request_id = "srv-approval-1"
         write_frame(

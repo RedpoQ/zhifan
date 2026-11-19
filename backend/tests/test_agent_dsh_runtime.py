@@ -1,6 +1,6 @@
 """DSH adapter: spawn, handshake, event mapping, cancellation, pollution.
 
-Everything runs against ``tests/fixtures/fake_dsh_runtime.py``, a stand-in that
+Everything runs against ``tests/fixtures/stub_dsh.py``, a stand-in that
 speaks the same stdio protocol and accepts the same launch arguments. The real
 SDK, a real model and a real credential are never involved.
 """
@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import json
 import os
+import signal
 import sys
 import time
 import types
@@ -24,10 +25,12 @@ from app.services.agent.dsh_runtime import (
     assistant_text,
     map_session_event,
     turn_finish_reason,
+    usage_totals,
 )
 from app.services.agent.runtime_adapter import (
     EventType,
     FinishReason,
+    RunState,
     RuntimeCallbacks,
     RuntimeConfigSnapshot,
     RuntimeEventDraft,
@@ -36,8 +39,10 @@ from app.services.agent.runtime_adapter import (
     RuntimeStartRequest,
     RuntimeUnavailable,
 )
+from tests.agent_support import make_services
 
-FIXTURE = Path(__file__).parent / "fixtures" / "fake_dsh_runtime.py"
+FIXTURE = Path(__file__).parent / "fixtures" / "stub_dsh.py"
+
 
 
 # ---------------------------------------------------------------------------
@@ -107,6 +112,9 @@ def make_runtime(
     patches: tuple[Path, ...] = (),
     env: dict[str, str] | None = None,
     home_root: Path | None = None,
+    keep_home: bool = False,
+    initialize_timeout_seconds: float = 5.0,
+    cancel_timeout_seconds: float = 1.0,
 ) -> tuple[DshRuntime, Path]:
     environment = {"FAKE_DSH_MODE": mode}
     if os.name == "nt":
@@ -123,10 +131,11 @@ def make_runtime(
         dsh_bin=None,
         patches=patches,
         env=environment,
-        initialize_timeout_seconds=5.0,
+        keep_home=keep_home,
+        initialize_timeout_seconds=initialize_timeout_seconds,
         request_timeout_seconds=2.0,
         shutdown_timeout_seconds=0.5,
-        cancel_timeout_seconds=1.0,
+        cancel_timeout_seconds=cancel_timeout_seconds,
         run_timeout_seconds=20.0,
     )
     return DshRuntime(config), tmp_path / "homes"
@@ -175,6 +184,11 @@ def test_completed_run_maps_events_and_finishes_once(tmp_path: Path) -> None:
     assert EventType.TOOL_PROPOSED in kinds
     assert EventType.TOOL_RESULT in kinds
     assert EventType.USAGE in kinds
+    # The live fixture reports usage on the committed assistant message, and the
+    # measurement must survive the mapping with its own key spelling.
+    usage = next(d for d in recorder.events if d.type is EventType.USAGE)
+    # prompt = inputTokens (10) + cacheReadTokens (2); total as reported.
+    assert usage.payload == {"prompt_tokens": 12, "completion_tokens": 3, "total_tokens": 15}
     texts = [draft.payload["text"] for draft in recorder.events if draft.type is EventType.TEXT_DELTA]
     assert "".join(texts) == "二分查找"
 
@@ -183,6 +197,10 @@ def test_completed_run_maps_events_and_finishes_once(tmp_path: Path) -> None:
     assert proposed.payload["callId"] == "c-1"
     completed = next(d for d in recorder.events if d.type is EventType.TOOL_RESULT)
     assert completed.payload["ok"] is True
+    # The fixture answers in the live shape, so every identity field must survive.
+    assert completed.payload["callId"] == "c-1"
+    assert completed.payload["tool"] == "document_list"
+    assert completed.payload["result"] == '{"documents": [], "total": 0}'
 
     # Launch shape and isolation: explicit home under home_root, --profile sdk.
     lines = log.read_text(encoding="utf-8").splitlines()
@@ -195,6 +213,21 @@ def test_completed_run_maps_events_and_finishes_once(tmp_path: Path) -> None:
 
     runtime.close(handle, timeout_seconds=2.0)
     assert not runtime.is_alive(handle)
+
+
+def test_failed_tool_result_surfaces_the_live_error_flag(tmp_path: Path) -> None:
+    runtime, _homes = make_runtime(tmp_path, mode="tool_error")
+    recorder, handle = start(runtime)
+
+    outcome = recorder.wait()
+
+    assert outcome.finish_reason is FinishReason.COMPLETED
+    result = next(d for d in recorder.events if d.type is EventType.TOOL_RESULT)
+    assert result.payload["ok"] is False
+    assert result.payload["callId"] == "c-1"
+    assert result.payload["tool"] == "document_list"
+    assert result.payload["result"] is not None
+    runtime.close(handle, timeout_seconds=2.0)
 
 
 def test_message_without_deltas_still_surfaces_the_answer(tmp_path: Path) -> None:
@@ -260,6 +293,21 @@ def test_missing_credential_maps_to_model_not_configured(tmp_path: Path) -> None
     runtime.close(handle, timeout_seconds=2.0)
 
 
+def _capture_runtime_process(monkeypatch: pytest.MonkeyPatch):
+    import app.services.agent.dsh_runtime as runtime_module
+
+    original = runtime_module._RuntimeProcess
+    instances = []
+
+    def capture(*args, **kwargs):
+        process = original(*args, **kwargs)
+        instances.append(process)
+        return process
+
+    monkeypatch.setattr(runtime_module, "_RuntimeProcess", capture)
+    return instances
+
+
 def test_runtime_crash_before_idle_is_reported_not_hung(tmp_path: Path) -> None:
     runtime, _homes = make_runtime(tmp_path, mode="crash")
     recorder, handle = start(runtime)
@@ -298,6 +346,39 @@ def test_missing_profile_patch_fails_before_spawning(tmp_path: Path) -> None:
 
     assert "patch does not exist" in str(excinfo.value)
     # Nothing ran: no home was created and no event was produced.
+    assert not (homes / "run-1").exists()
+    assert recorder.events == []
+
+
+def test_changed_profile_patch_fails_before_spawning(tmp_path: Path) -> None:
+    patch = tmp_path / "convergence.yml"
+    patch.write_text("- id: tool-fs\n  disabled: true\n", encoding="utf-8")
+    runtime, homes = make_runtime(tmp_path, mode="ok", patches=(patch,))
+    patch.write_text("", encoding="utf-8")
+    recorder = Recorder()
+
+    with pytest.raises(RuntimeStartError, match="profile patch changed"):
+        runtime.start(
+            RuntimeStartRequest(run_id="run-1", config=snapshot(), user_input="ping"), recorder
+        )
+    assert not (homes / "run-1").exists()
+    assert recorder.events == []
+
+
+def test_symlinked_profile_patch_after_assembly_fails_before_spawning(tmp_path: Path) -> None:
+    patch = tmp_path / "convergence.yml"
+    patch.write_text("- id: tool-fs\n  disabled: true\n", encoding="utf-8")
+    replacement = tmp_path / "replacement.yml"
+    replacement.write_text("- id: tool-fs\n  disabled: false\n", encoding="utf-8")
+    runtime, homes = make_runtime(tmp_path, mode="ok", patches=(patch,))
+    patch.unlink()
+    patch.symlink_to(replacement)
+    recorder = Recorder()
+
+    with pytest.raises(RuntimeStartError, match="symlink|changed|patch"):
+        runtime.start(
+            RuntimeStartRequest(run_id="run-1", config=snapshot(), user_input="ping"), recorder
+        )
     assert not (homes / "run-1").exists()
     assert recorder.events == []
 
@@ -370,6 +451,109 @@ def test_close_after_cancel_reaps_the_process(tmp_path: Path) -> None:
     assert not runtime.is_alive(handle)
 
 
+def test_cancel_forces_term_then_kill_and_reaps_process(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    processes = _capture_runtime_process(monkeypatch)
+    runtime, _homes = make_runtime(
+        tmp_path,
+        mode="hang",
+        env={"STUB_DSH_MODE": "hang-ignore-term"},
+        cancel_timeout_seconds=0.15,
+    )
+    services, store, _clock = make_services()
+    conversation = services.conversations.create(title="DSH cancellation")
+    record = services.runs.create_run(
+        conversation_id=conversation.id,
+        user_input="ping",
+        runtime_kind=runtime.kind,
+        config=snapshot(),
+    )
+    started = services.runs.start_run(record.id, adapter=runtime)
+    assert started.state is RunState.RUNNING
+    assert runtime._sessions[record.id].is_alive  # noqa: SLF001
+    process = processes[0]
+    signalled: list[int] = []
+    original_signal = process._signal_group
+    original_close_stdin = process._close_stdin
+
+    def assert_cancelled_before_stdin_close() -> None:
+        assert services.runs.get_run(record.id).state is RunState.CANCELLED
+        original_close_stdin()
+
+    def record_signal(signum: int) -> None:
+        signalled.append(signum)
+        original_signal(signum)
+
+    monkeypatch.setattr(process, "_close_stdin", assert_cancelled_before_stdin_close)
+    monkeypatch.setattr(process, "_signal_group", record_signal)
+    before = time.monotonic()
+    cancelled = services.runs.cancel(record.id, reason="user")
+    elapsed = time.monotonic() - before
+
+    assert signalled == [signal.SIGTERM, signal.SIGKILL]
+    assert elapsed < 3.0
+    assert cancelled.state is RunState.CANCELLED
+    assert process.proc.poll() is not None
+    assert services.runs.get_run(record.id).state is RunState.CANCELLED
+    assert len([event for event in store.events_for(record.id) if event.type == EventType.TERMINAL]) == 1
+
+
+def test_short_initialize_timeout_reaps_child(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    processes = _capture_runtime_process(monkeypatch)
+    runtime, homes = make_runtime(
+        tmp_path,
+        env={"STUB_DSH_MODE": "hang-init"},
+        initialize_timeout_seconds=0.3,
+        cancel_timeout_seconds=0.2,
+    )
+
+    with pytest.raises(RuntimeStartError):
+        start(runtime)
+
+    assert len(processes) == 1
+    assert processes[0].proc.poll() is not None
+    assert not (homes / "run-1").exists()
+
+
+def test_immediate_exit_with_code_one_has_no_zombie(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    processes = _capture_runtime_process(monkeypatch)
+    runtime, _homes = make_runtime(tmp_path, env={"STUB_DSH_MODE": "exit-one"})
+
+    with pytest.raises(RuntimeStartError):
+        start(runtime)
+
+    assert len(processes) == 1
+    assert processes[0].proc.poll() is not None
+
+
+def test_stdout_garbage_is_reported_and_process_is_reaped(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    processes = _capture_runtime_process(monkeypatch)
+    runtime, _homes = make_runtime(tmp_path, env={"STUB_DSH_MODE": "garbage"})
+    recorder, handle = start(runtime)
+    recorder.wait()
+    runtime.close(handle, timeout_seconds=1.0)
+
+    assert runtime.stdout_violations("run-1")
+    assert processes[0].proc.poll() is not None
+
+
+def test_initialize_error_and_garbage_output_reap_child(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    processes = _capture_runtime_process(monkeypatch)
+    runtime, _homes = make_runtime(tmp_path, env={"STUB_DSH_MODE": "init-error"})
+
+    with pytest.raises(RuntimeStartError, match="init failed"):
+        start(runtime)
+
+    assert len(processes) == 1
+    assert processes[0].stdout_violations
+    assert processes[0].proc.poll() is not None
+
+
 def test_transport_closed_after_cancel(tmp_path: Path) -> None:
     runtime, _homes = make_runtime(tmp_path, mode="hang")
     _recorder, handle = start(runtime)
@@ -402,13 +586,29 @@ def test_map_session_event_covers_the_contract_types() -> None:
     assert proposed[0].type is EventType.TOOL_PROPOSED
     assert proposed[0].payload["tool"] == "document_list"
 
-    result = map_session_event({"type": "tool/result", "data": {"callId": "c1", "isError": True}})
+    result = map_session_event(
+        {
+            "type": "tool/result",
+            "data": {
+                "turn": 1,
+                "message": {
+                    "role": "tool",
+                    "toolCallId": "c1",
+                    "content": [{"type": "text", "text": "{}"}],
+                    "isError": True,
+                },
+            },
+        }
+    )
     assert result[0].type is EventType.TOOL_RESULT
+    assert result[0].payload["callId"] == "c1"
+    assert result[0].payload["result"] == "{}"
     assert result[0].payload["ok"] is False
 
-    usage = map_session_event({"type": "llm/usage", "data": {"total_tokens": 5}})
-    assert usage[0].type is EventType.USAGE
-
+    # Usage has exactly one source in a real session: the committed assistant
+    # message. An ``llm/usage``-style event does not exist in the contract, so it
+    # must not be invented into a measurement.
+    assert map_session_event({"type": "llm/usage", "data": {"total_tokens": 5}}) == ()
     artifact = map_session_event({"type": "artifact/ready", "data": {"id": "a1"}})
     assert artifact[0].type is EventType.ARTIFACT_READY
 
@@ -417,6 +617,147 @@ def test_map_session_event_covers_the_contract_types() -> None:
     assert map_session_event({"type": "system/message", "data": {}}) == ()
     assert map_session_event({"type": "agent/inbox/spliced", "data": {}}) == ()
     assert map_session_event({"data": {}}) == ()
+
+
+def test_tool_result_reads_the_live_dsh_message_shape() -> None:
+    """The live answer is a tool-role message, not top-level callId/name/result.
+
+    This is the shape a real dsh run sends (dsh-session's ``tool/result``
+    projection): reading ``callId``/``name``/``result`` off ``data`` yields
+    ``null`` for all three and a bogus ``ok = true``.
+    """
+
+    event = {
+        "type": "tool/result",
+        "seq": 11,
+        "data": {
+            "turn": 1,
+            "step": 1,
+            "message": {
+                "id": "m-tool-1",
+                "role": "tool",
+                "source": {"kind": "tool", "callId": "call-1"},
+                "toolCallId": "call-1",
+                "content": [
+                    {"type": "text", "text": '{"tool": "document.list", '},
+                    {"type": "text", "text": '"total": 2}'},
+                ],
+                "isError": False,
+            },
+        },
+    }
+
+    (draft,) = map_session_event(event)
+    assert draft.type is EventType.TOOL_RESULT
+    assert draft.payload["callId"] == "call-1"
+    # The name is never repeated in the answer; it comes from the matching call.
+    assert draft.payload["tool"] is None
+    assert draft.payload["result"] == '{"tool": "document.list", "total": 2}'
+    assert draft.payload["ok"] is True
+
+    (named,) = map_session_event(event, {"call-1": "mcp__zhifan__document_list"})
+    assert named.payload["tool"] == "mcp__zhifan__document_list"
+
+    failed = {
+        "type": "tool/result",
+        "data": {
+            "message": {
+                "role": "tool",
+                "toolCallId": "call-1",
+                "content": [{"type": "text", "text": "boom"}],
+                "isError": True,
+            }
+        },
+    }
+    (failure,) = map_session_event(failed, {"call-1": "document_list"})
+    assert failure.payload["ok"] is False
+    assert failure.payload["result"] == "boom"
+
+    # A rewritten result supersedes the earlier one instead of adding a new answer.
+    assert map_session_event({**event, "surfaceOp": "replace"}) == ()
+
+
+def test_assistant_message_reports_usage_in_the_live_shape() -> None:
+    """A live session reports usage on ``assistant/message``, not as its own event.
+
+    Contract shape (dsh-session SessionEventMap): ``data.usage: TokenUsage`` =
+    ``{inputTokens, outputTokens, totalTokens?, cacheReadTokens?,
+    cacheWriteTokens?, reasoningTokens?}``. The cached tokens are part of the
+    prompt the provider processed, so they are added to ``prompt_tokens``; the
+    price of a cached token is lower, which the estimate does not model.
+    """
+
+    event = {
+        "type": "assistant/message",
+        "data": {
+            "turn": 1,
+            "step": 1,
+            "message": {"role": "assistant", "content": [{"type": "text", "text": "答"}]},
+            "usage": {
+                "inputTokens": 254,
+                "outputTokens": 66,
+                "totalTokens": 5952,
+                "cacheReadTokens": 5632,
+                "reasoningTokens": 0,
+            },
+            "stream": [
+                {"type": "chunk", "chunk": {"type": "usage", "usage": {"inputTokens": 254}}}
+            ],
+        },
+    }
+
+    (draft,) = map_session_event(event)
+    assert draft.type is EventType.USAGE
+    assert draft.payload == {
+        "prompt_tokens": 254 + 5632,
+        "completion_tokens": 66,
+        "total_tokens": 5952,
+    }
+
+    # The text of the same event is read by ``assistant_text``, not here.
+    assert assistant_text(event) == "答"
+
+
+def test_usage_totals_follow_the_contract_fields() -> None:
+    # ``totalTokens`` is optional: without it the total is the sum of the parts.
+    assert usage_totals({"inputTokens": 10, "outputTokens": 5}) == {
+        "prompt_tokens": 10,
+        "completion_tokens": 5,
+        "total_tokens": 15,
+    }
+    # Both cache counters widen the prompt.
+    assert usage_totals(
+        {"inputTokens": 10, "cacheReadTokens": 100, "cacheWriteTokens": 7, "outputTokens": 1}
+    ) == {"prompt_tokens": 117, "completion_tokens": 1, "total_tokens": 118}
+    # A metric nobody measured stays absent instead of becoming a zero.
+    assert usage_totals({"outputTokens": 3}) == {"completion_tokens": 3}
+    assert usage_totals({}) == {}
+    # Non-integers and negatives are not measurements.
+    assert usage_totals({"inputTokens": -1, "outputTokens": "3"}) == {}
+
+
+def test_an_interrupted_or_rewritten_message_does_not_report_usage() -> None:
+    base = {
+        "type": "assistant/message",
+        "data": {
+            "turn": 1,
+            "step": 1,
+            "message": {"role": "assistant", "content": []},
+            "usage": {"inputTokens": 10, "outputTokens": 5, "totalTokens": 15},
+        },
+    }
+    assert map_session_event(base)[0].type is EventType.USAGE
+
+    interrupted = {
+        "type": "assistant/message",
+        "data": {**base["data"], "interrupted": True},
+    }
+    # The step never settled: its numbers are not a complete measurement of it.
+    assert map_session_event(interrupted) == ()
+
+    # A rewrite supersedes the earlier message and carries the numbers that count.
+    assert map_session_event({**base, "surfaceOp": "replace"}) == ()
+    assert map_session_event({**base, "surfaceOp": "append"})[0].type is EventType.USAGE
 
 
 def test_assistant_text_and_turn_reason_helpers() -> None:
@@ -469,7 +810,9 @@ def test_home_root_must_be_absolute() -> None:
 
 
 def test_home_is_inside_home_root_and_isolated(tmp_path: Path) -> None:
-    runtime, homes = make_runtime(tmp_path, mode="ok")
+    # ``keep_home`` only for this assertion: production removes the home when the
+    # run settles (covered by tests/test_agent_runtime_assembly.py).
+    runtime, homes = make_runtime(tmp_path, mode="ok", keep_home=True)
     recorder, handle = start(runtime, run_id="run/../escape")
     recorder.wait()
 

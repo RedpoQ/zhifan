@@ -19,12 +19,18 @@ export interface WorkspaceHostProps {
    * 所以挂载方把它同时传给两者；默认用模块级索引。
    */
   adapterIndex?: AdapterIndex
+  /**
+   * 标签条已经在挂载方的顶栏里（单分区时的外壳顶栏）。为真时各分区不再重复画
+   * 自己那一条；这个值由挂载方用 `lib/chrome/topbar-tabs.ts` 判定后传入。
+   */
+  hoistTabs?: boolean
 }
 
 export function WorkspaceHost({
   store = workspaceStore,
   registry = defaultViewRegistry,
   adapterIndex = workspaceAdapterIndex,
+  hoistTabs = false,
 }: WorkspaceHostProps) {
   const state = useWorkspaceState(store)
 
@@ -41,6 +47,7 @@ export function WorkspaceHost({
         registry={registry}
         focusedPaneId={state.focusedPaneId}
         adapterIndex={adapterIndex}
+        hoistTabs={hoistTabs}
       />
     </section>
   )

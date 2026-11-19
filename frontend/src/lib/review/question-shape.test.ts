@@ -40,7 +40,7 @@ const RESPONSE_BASE: ReviewResponse = {
   promptId: 'p1',
   body: '回答',
   selfAssessment: null,
-  selfAssessmentSource: 'user_report',
+  selfAssessmentSource: null,
   sourceType: 'user_report',
   hintUsed: false,
   occurredAt: '2026-11-07T00:00:00Z',

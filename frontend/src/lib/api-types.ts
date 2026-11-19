@@ -18,107 +18,6 @@ export type SourceResponse = {
   excerpt: string
 }
 
-export type QaMockResponse = {
-  question: string
-  answer: string
-  citationIds: string[]
-}
-
-export type QuizOption = {
-  key: 'A' | 'B' | 'C' | 'D'
-  text: string
-}
-
-export type QuizResponse = {
-  id: string
-  title: string
-  description: string
-  progressText: string
-  question: string
-  options: QuizOption[]
-  selectedOption?: QuizOption['key']
-  correctAnswer: QuizOption['key']
-  sourceIds: string[]
-}
-
-export type WrongQuestionListItemResponse = {
-  id: string
-  question: string
-  userAnswer: QuizOption['key']
-  correctAnswer: QuizOption['key']
-}
-
-export type WrongQuestionDetailResponse = {
-  id: string
-  question: string
-  options: QuizOption[]
-  userAnswer: QuizOption['key']
-  correctAnswer: QuizOption['key']
-  explanation: string
-  reviewSuggestion: string
-  relatedPoints: string[]
-  sourceIds: string[]
-}
-
-export type RetrievalProviderOption = {
-  id: string
-  label: string
-}
-
-export type SettingsResponse = {
-  deepseek: {
-    apiBaseUrl: string
-    apiKey: string
-    defaultModel: string
-    highQualityModel: string
-    thinkingMode: boolean
-  }
-  retrieval: {
-    currentMode: string
-    advancedRetrieval: {
-      advancedExpandedByDefault: boolean
-      semanticRetrievalEnabled: boolean
-      provider: string
-      providerOptions: RetrievalProviderOption[]
-      apiBaseUrl: string
-      apiKey: string
-      modelName: string
-      topK: number
-      chunkSize: number
-      chunkOverlap: number
-    }
-  }
-  documentSettings: {
-    storagePath: string
-    localIndexPath: string
-    autoExtractMetadata: boolean
-  }
-}
-
-export type QAViewData = {
-  question: string
-  answerTitle: string
-  answerLead: string
-  answerHighlight: string
-  answerDetails: string[]
-  citations: string[]
-}
-
-export type AnswerCitation = {
-  pageNumber: number
-  chunkId: string
-  quote: string
-}
-
-export type AskDocumentQuestionResponse = {
-  documentId: string
-  question: string
-  answer: string
-  citations: AnswerCitation[]
-  status: 'answered' | 'no_context'
-  errorMessage: string | null
-}
-
 export type DocumentListItem = {
   id: string
   title: string
@@ -258,18 +157,44 @@ export type LearningUnitResponse = {
   difficulties: string[]
   sourceRefs: LearningUnitSourceRef[]
   status: string
+  dueCount?: number
+  nextDueAt?: string | null
 }
 
 export type LearningUnitListResponse = {
   documentId: string
   units: LearningUnitResponse[]
   total: number
+  hiddenCount?: number
+  visibleTotal?: number
+  includeHidden?: boolean
 }
 
 export type GenerateLearningUnitsResponse = {
   documentId: string
   generated: number
   units: LearningUnitResponse[]
+  hiddenCount?: number
+}
+
+export type HideLearningUnitResponse = {
+  unitId: string
+  documentId: string
+  status: string
+  changed: boolean
+  hiddenAt?: string | null
+}
+
+export type MergeLearningUnitsResponse = {
+  targetUnitId: string
+  sourceUnitId: string
+  documentId: string
+  targetStatus: string
+  sourceStatus: string
+  mergedAt: string
+  mergedSourceRefs: number
+  summaryTruncated: boolean
+  target: LearningUnitResponse
 }
 
 export type ReprocessDocumentResponse = {
@@ -465,4 +390,192 @@ export type ReviewValidationResponse = {
   validatedAt: string | null
   replayed: boolean
   historical?: boolean
+}
+
+/* ------------------------------------------------------------------ *
+ * Agent providers, prices and usage (frozen backend contract).
+ *
+ * The wire shapes are owned by `backend/app/api/agent.py` +
+ * `services/agent/provider_service.py`; the settings screen only reads
+ * them. No type here can carry a credential value: the backend answers a
+ * mask (`credentialMasked`) or `null`, never the key or its reference.
+ * ------------------------------------------------------------------ */
+
+export type AgentProviderKind = 'api_key' | 'subscription'
+export type AgentProviderProtocol = 'openai-compatible' | 'dsh-adapter'
+export type AgentProviderAuthMode = 'api_key' | 'local_no_key' | 'custom'
+export type AgentProviderAuthStatus =
+  | 'ready'
+  | 'ready_keyless_local'
+  | 'missing_credential'
+  | 'credential_unreadable'
+  | 'disabled'
+
+export type AgentProviderModel = {
+  id: string
+  name?: string
+  maxTokens?: number | null
+}
+
+export type AgentProvider = {
+  providerId: string
+  name: string
+  kind: AgentProviderKind
+  protocol: AgentProviderProtocol
+  baseUrl: string
+  models: AgentProviderModel[]
+  currentModelId: string | null
+  /** A mask such as `••••••••`, or `null` when no credential is stored. */
+  credentialMasked: string | null
+  credentialConfigured: boolean
+  authMode?: AgentProviderAuthMode
+  authStatus?: AgentProviderAuthStatus
+  credentialReadable?: boolean
+  authentication_ready?: boolean
+  createdAt: string
+  updatedAt: string
+}
+
+export type AgentProviderListResponse = {
+  providers: AgentProvider[]
+  /**
+   * The provider a run without `profileId` would use, straight from
+   * `GET /agent/providers`. `null` means the user has not chosen yet; the list
+   * order is never a selection, so this is the only stored-selection fact the
+   * settings screen reads.
+   */
+  activeProviderId?: string | null
+}
+
+/** `PUT /agent/active-provider` response — the single selection write entry. */
+export type AgentActiveProviderResponse = {
+  activeProviderId: string | null
+}
+
+/**
+ * `apiKey` is the value the user just typed; omitting it keeps the stored
+ * credential, `clearCredential: true` removes it. The settings form must never
+ * read a key back or cache one — there is no response field for it.
+ */
+export type AgentProviderRequest = {
+  name: string
+  kind: AgentProviderKind
+  protocol: AgentProviderProtocol
+  baseUrl: string
+  models: AgentProviderModel[]
+  currentModelId?: string | null
+  authMode?: AgentProviderAuthMode
+  apiKey?: string
+  clearCredential?: boolean
+}
+
+export type AgentProviderConnectionTest = {
+  reachable: boolean
+  httpStatus: number | null
+  latencyMs: number | null
+  modelIds: string[]
+  /** Backend-authored explanation; may describe an auth refusal. */
+  message: string
+  authMode?: AgentProviderAuthMode | null
+  authStatus?: AgentProviderAuthStatus | null
+  credentialConfigured?: boolean
+  credentialReadable?: boolean
+  authentication_ready?: boolean
+}
+
+export type AgentProviderPrice = {
+  providerId: string
+  modelId: string
+  inputPerMtok: number
+  outputPerMtok: number
+  currency: string
+  priceVersion: string
+  updatedAt: string
+}
+
+export type AgentProviderPriceListResponse = {
+  providerId: string
+  prices: AgentProviderPrice[]
+}
+
+export type AgentProviderPriceRequest = {
+  modelId: string
+  inputPerMtok: number
+  outputPerMtok: number
+  currency: string
+  priceVersion: string
+}
+
+/**
+ * One aggregation bucket. `unknown`/partial measurements and unpriced calls
+ * stay distinguishable: `promptTokens`/`completionTokens`/`totalTokens` and
+ * `cost` are `null` when they cannot be stated — never 0.
+ */
+export type AgentUsageTotals = {
+  calls: number
+  measuredCalls: number
+  unknownCalls: number
+  partialCalls: number
+  partial: boolean
+  usageSource: 'provider' | 'unknown'
+  promptTokens: number | null
+  completionTokens: number | null
+  totalTokens: number | null
+  pricedCalls: number
+  unpricedCalls: number
+  cost: number | null
+  costCurrency: string | null
+  priceVersion: string | null
+  costSource: 'estimated' | null
+}
+
+export type AgentUsageDayBucket = AgentUsageTotals & { day: string }
+
+export type AgentUsageModelBucket = AgentUsageTotals & {
+  providerProfileId: string
+  provider: string
+  modelId: string
+}
+
+export type AgentUsageReport<Bucket> = {
+  groupBy: 'day' | 'model'
+  from: string
+  to: string
+  buckets: Bucket[]
+  totals: AgentUsageTotals
+}
+
+export type AgentUsageDailyReport = AgentUsageReport<AgentUsageDayBucket>
+export type AgentUsageByModelReport = AgentUsageReport<AgentUsageModelBucket>
+
+/**
+ * Why a run cannot start. `reason` names the dominant blocker in backend order:
+ * `no_runtime` → `no_profile` → `no_active_provider` → `no_credential`.
+ *
+ * `no_active_provider` is not a credential problem: with two or more providers
+ * and no stored choice the Agent refuses to guess, and `credential_configured`
+ * is false because there is no selected provider to have a credential. The UI
+ * must offer "choose a provider", never "configure a key".
+ */
+export type AgentCapabilityReason =
+  | 'no_runtime'
+  | 'no_profile'
+  | 'no_active_provider'
+  | 'no_credential'
+
+/** Three independent readiness facts; `reason` names the dominant blocker. */
+export type AgentCapability = {
+  runtime_ready: boolean
+  profile_ready: boolean
+  credential_configured: boolean
+  reason: AgentCapabilityReason | null
+  /** The stored choice (`null` when the user has not chosen). */
+  activeProviderId?: string | null
+  /** Whether a run could be routed at all (single-candidate fallback included). */
+  selectionReady?: boolean
+  authMode?: AgentProviderAuthMode
+  authStatus?: AgentProviderAuthStatus
+  credentialConfigured?: boolean
+  credentialReadable?: boolean
+  authentication_ready?: boolean
 }

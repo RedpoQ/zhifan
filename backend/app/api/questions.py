@@ -20,7 +20,7 @@ from app.models.question_delivery import (
     learner_delivery_stem,
 )
 from app.services.question_service import (
-    generate_questions_for_learning_unit,
+    generate_questions_for_learning_unit_result,
     save_questions,
 )
 from app.storage import connection, database, readonly_connection
@@ -171,21 +171,35 @@ def generate_questions(learning_unit_id: str) -> GenerateQuestionsResponse:
                 questions=questions,
             )
 
-    generated = generate_questions_for_learning_unit(
+    generated = generate_questions_for_learning_unit_result(
         learning_unit_id,
         db_path=db_path,
     )
 
-    if not generated:
+    if not generated.questions:
+        # An empty batch is never filled locally. Two failures look the same from
+        # here (nothing to save) but mean different things to the learner: the
+        # model answered and every candidate failed the evidence/contract checks
+        # (``llm_rejected``), or the call itself did not produce a usable batch.
+        # "No model configured" never reaches this point: it raises
+        # ``ModelUnavailable`` and is answered by the one handler.
+        if generated.strategy == "llm_rejected":
+            raise HTTPException(
+                status_code=422,
+                detail={
+                    "code": "CANDIDATES_REJECTED",
+                    "message": "模型返回的题目全部未通过结构与来源校验；未保存任何题目。",
+                },
+            )
         raise HTTPException(
-            status_code=422,
+            status_code=502,
             detail={
-                "code": "NO_KEY_POINTS",
-                "message": "学习单元没有核心要点，无法生成检查题。",
+                "code": "LLM_FAILED",
+                "message": "模型这次没有返回可用的题目；未保存任何题目，可以重试。",
             },
         )
 
-    save_questions(generated, db_path=db_path)
+    save_questions(generated.questions, db_path=db_path)
 
     with connection(db_path) as conn:
         conn.execute("BEGIN;")

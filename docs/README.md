@@ -11,13 +11,19 @@
 | 主线实际实现了什么、哪些没验收 | [CURRENT_PRODUCT_SCOPE.md](CURRENT_PRODUCT_SCOPE.md) |
 | 当前阶段、任务顺序与授权边界 | [ACTIVE_DEVELOPMENT_ROADMAP.md](ACTIVE_DEVELOPMENT_ROADMAP.md) |
 | 目标界面与尚未决定的 UX | [UX_BASELINE.md](UX_BASELINE.md) |
+| 竞品机制研究与可复用模式（**输入，不是规格**） | [ux/COMPETITOR_UX_RESEARCH.md](ux/COMPETITOR_UX_RESEARCH.md) / [ux/UX_PATTERN_MATRIX.md](ux/UX_PATTERN_MATRIX.md) |
 | Evidence、Interpretation、Claim、Policy 的语义 | [LEARNING_MODEL_V1.md](LEARNING_MODEL_V1.md) |
 | 所有权、事务、依赖方向 | [ARCHITECTURE_CONTRACT.md](ARCHITECTURE_CONTRACT.md) |
 | HTTP / 正式 Desktop IPC | [API_CONTRACT.md](API_CONTRACT.md) / [DESKTOP_IPC_PROTOCOL.md](DESKTOP_IPC_PROTOCOL.md)；接口清单仍须核对源码 |
 | 改动需要跑哪些检查 | [TEST_GATE.md](TEST_GATE.md) |
+| 桌面诊断日志在哪、怎么清、能不能分享 | [DIAGNOSTIC_LOGS.md](DIAGNOSTIC_LOGS.md) |
 | 审查与阻断条件 | [REVIEW_POLICY.md](REVIEW_POLICY.md) |
 | 分支、PR、合并与历史保护 | [GIT_WORKFLOW.md](GIT_WORKFLOW.md) |
 | 历史决定与本次状态整理 | [DECISIONS.md](DECISIONS.md) / [MAINLINE_ALIGNMENT_2026-11-06.md](reports/MAINLINE_ALIGNMENT_2026-11-06.md) |
+| 六场景用户任务、信息架构、对象关系、状态矩阵（附 `文件:行号` 实现证据） | [ux/USER_TASK_MAP.md](ux/USER_TASK_MAP.md)、[ux/INFORMATION_ARCHITECTURE.md](ux/INFORMATION_ARCHITECTURE.md)、[ux/OBJECT_MODEL.md](ux/OBJECT_MODEL.md)、[ux/STATE_MATRIX.md](ux/STATE_MATRIX.md) |
+
+`docs/ux/` 是**静态阅读重建的提案与证据**（竞品研究、模式矩阵、用户任务、信息架构、对象关系、状态矩阵，以及两份设计取向与取舍）：它们记录当前代码事实和缺口，
+不覆盖上表的产品、语义与架构合同。有冲突时以上表为准。
 
 这张表是职责索引，不新增放行标准。用户对本任务的明确指令按 AGENTS 和 Git 工作流处理；历史任务授权不能套用于新任务。
 

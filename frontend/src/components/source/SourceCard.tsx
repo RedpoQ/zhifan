@@ -21,7 +21,9 @@ export function SourceCard({ index, source, locationLabel, hideOpen = false }: S
           </span>
           <p className="text-sm font-semibold text-[var(--ink)]">出处 {index}</p>
         </div>
-        <p className="text-sm text-[var(--secondary)]">{locationLabel ?? `第 ${source.page} 页`}</p>
+        <p className="text-sm text-[var(--secondary)]" data-source-location-status="present">
+          {locationLabel ?? `第 ${source.page} 页`}
+        </p>
       </div>
 
       <div className="mt-4 space-y-3">

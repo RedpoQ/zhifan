@@ -3,6 +3,7 @@ import { describe, expect, it, vi } from 'vitest'
 
 import { ContextComposer } from './ContextComposer'
 import { ContextTargetPicker } from './ContextTargetPicker'
+import { contentKindLabel } from '@/lib/workspace/content-ref'
 import { listViewSelections, type ContextEnvelope } from '@/lib/workspace/context-envelope'
 import { createWorkspaceStore } from '@/lib/workspace/workspace-store'
 import { createAdapterIndex, type ViewAdapter } from '@/lib/workspace/view-adapter'
@@ -41,6 +42,22 @@ function noteWorkspace() {
   return store
 }
 
+/**
+ * 状态断言读 `data-state`（`ComposerStatus.kind` 的映射），不读状态句；
+ * 保留的只有错误原文与“已在新标签打开”这类结果句（常量唯一来源）。
+ */
+const STATUS = {
+  applied: 'applied',
+  appliedRelocated: 'applied-relocated',
+  stale: 'stale',
+}
+const COPY = {
+  openedInNewTab: '已在新标签打开',
+  backendError: '后端不可用',
+}
+/** 提及标签由 `contentKindLabel` + 资源 id 拼出（数据），测试同样拼。 */
+const MENTION = `@${contentKindLabel('note')} · note_1`
+
 describe('@分区选择器', () => {
   it('同时显示人类可读名与稳定 ID', () => {
     const store = noteWorkspace()
@@ -57,7 +74,7 @@ describe('@分区选择器', () => {
     )
 
     const option = screen.getByRole('option')
-    expect(option).toHaveTextContent('@笔记 · note_1')
+    expect(option).toHaveTextContent(MENTION)
     expect(option).toHaveAttribute('data-view-key', 'pane_1::tab_1')
     expect(option).toHaveTextContent('pane_1::tab_1')
     expect(option).toHaveAttribute('aria-selected', 'true')
@@ -100,7 +117,7 @@ describe('发送与冻结', () => {
       />,
     )
 
-    expect(screen.getByTestId('context-mention')).toHaveTextContent('@笔记 · note_1')
+    expect(screen.getByTestId('context-mention')).toHaveTextContent(MENTION)
 
     fireEvent.click(screen.getByRole('button', { name: '发送' }))
     await waitFor(() => expect(dispatch).toHaveBeenCalledTimes(1))
@@ -116,7 +133,7 @@ describe('发送与冻结', () => {
     })
 
     await waitFor(() =>
-      expect(screen.getByTestId('context-status')).toHaveTextContent('结果已写回原分区。'),
+      expect(screen.getByTestId('context-status')).toHaveAttribute('data-state', STATUS.applied),
     )
     // 有效目标不创建新标签、不移动任何东西。
     expect(store.getSnapshot().layout.panes.pane_1.tabs).toHaveLength(1)
@@ -171,7 +188,7 @@ describe('发送与冻结', () => {
     fireEvent.click(screen.getByRole('button', { name: '发送' }))
 
     await waitFor(() =>
-      expect(screen.getByTestId('context-status')).toHaveTextContent('后端不可用'),
+      expect(screen.getByTestId('context-status')).toHaveTextContent(COPY.backendError),
     )
     expect(store.getSnapshot().layout.panes.pane_1.tabs).toHaveLength(1)
   })
@@ -211,18 +228,18 @@ describe('响应返回时目标失效', () => {
     })
 
     await waitFor(() =>
-      expect(screen.getByTestId('context-status')).toHaveTextContent('结果没有写入任何分区'),
+      expect(screen.getByTestId('context-status')).toHaveAttribute('data-state', STATUS.stale),
     )
     // 没有自动打开任何东西。
     expect(store.getSnapshot().layout.panes.pane_1.tabs).toEqual([])
-    expect(screen.getByTestId('context-openable')).toHaveTextContent('笔记 · note_1')
+    expect(screen.getByTestId('context-openable')).toHaveTextContent(MENTION.replace('@', ''))
 
     fireEvent.click(screen.getByTestId('context-open-result'))
 
     const tabs = store.getSnapshot().layout.panes.pane_1.tabs
     expect(tabs).toHaveLength(1)
     expect(tabs[0].content).toEqual(NOTE)
-    expect(screen.getByTestId('context-open-result')).toHaveTextContent('已在新标签打开')
+    expect(screen.getByTestId('context-open-result')).toHaveTextContent(COPY.openedInNewTab)
   })
 
   it('标签被移到别的分区时仍写回同一个标签', async () => {
@@ -252,8 +269,9 @@ describe('响应返回时目标失效', () => {
     })
 
     await waitFor(() =>
-      expect(screen.getByTestId('context-status')).toHaveTextContent(
-        '原标签被移动到别的分区，结果已写回同一个标签。',
+      expect(screen.getByTestId('context-status')).toHaveAttribute(
+        'data-state',
+        STATUS.appliedRelocated,
       ),
     )
     expect(store.getSnapshot().layout.panes[secondPane].tabs.map((tab) => tab.tabId)).toEqual(['tab_1'])

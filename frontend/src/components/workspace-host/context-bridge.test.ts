@@ -6,6 +6,8 @@ import type { ContentRef } from '@/lib/workspace/content-ref'
 import type { ContextEnvelope } from '@/lib/workspace/context-envelope'
 import { createWorkspaceStore, viewStateKey } from '@/lib/workspace/workspace-store'
 import { createAdapterIndex } from '@/lib/workspace/view-adapter'
+/** 外部 transport 的错误文本是数据（不是界面文案）。 */
+const BACKEND_ERROR = '后端不可用'
 
 const NOTE: ContentRef = { kind: 'note', id: 'note_1', revision: 2 }
 
@@ -118,14 +120,14 @@ describe('ContextEnvelope 由宿主从 adapter 组成', () => {
       adapterIndex,
       conversationId: 'conv_1',
       dispatch: async () => {
-        throw new Error('后端不可用')
+        throw new Error(BACKEND_ERROR)
       },
     })
 
     const before = store.getSnapshot().layout
     const outcome = await bridge.sendForView({ paneId: 'pane_1', tabId: 'tab_1', resource: NOTE })
 
-    expect(outcome).toEqual({ status: 'failed', message: '后端不可用' })
+    expect(outcome).toEqual({ status: 'failed', message: BACKEND_ERROR })
     expect(store.getSnapshot().layout).toBe(before)
   })
 })

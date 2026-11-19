@@ -5,7 +5,6 @@ from app.api.documents import router as documents_router
 from app.api.learning_units import router as learning_units_router
 from app.api.questions import router as questions_router
 from app.api.weakness import router as weakness_router
-from app.api.routes.mock import router as mock_router
 from app.api.review_tasks import router as review_tasks_router
 from app.api.recall import router as recall_router
 from app.api.activities import router as activities_router
@@ -16,9 +15,9 @@ from app.api.review_sessions import router as review_sessions_router
 from app.api.workspaces import router as workspaces_router
 from app.api.backups import router as backups_router
 from app.api.artifacts import router as artifacts_router
+from app.api.study_threads import router as study_threads_router
 
 api_router = APIRouter(prefix="/api")
-api_router.include_router(mock_router)
 api_router.include_router(documents_router)
 api_router.include_router(learning_units_router)
 api_router.include_router(questions_router)
@@ -34,3 +33,4 @@ api_router.include_router(review_sessions_router)
 api_router.include_router(workspaces_router)
 api_router.include_router(backups_router)
 api_router.include_router(artifacts_router)
+api_router.include_router(study_threads_router)

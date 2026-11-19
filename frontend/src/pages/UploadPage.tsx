@@ -131,7 +131,14 @@ export function UploadPage() {
   const showActiveDocument = activeDocument && !documents.some((item) => item.id === activeDocument.id && item.status === activeDocument.status)
 
   return (
-    <div className="mx-auto w-full max-w-6xl space-y-6 text-foreground">
+    <div
+      className="mx-auto w-full max-w-6xl space-y-6 text-foreground"
+      data-upload-status={uploadState.phase}
+      data-upload-issue-status={uploadState.phase === 'issue' ? (uploadState.label === '上传结果未知' ? 'unknown' : 'error') : 'none'}
+      data-materials-status={isLoadingDocuments ? 'loading' : documentsError ? 'error' : documents.length === 0 ? 'empty' : 'ready'}
+      data-material-count={documents.length}
+      data-poll-status={pollMessage ? (pollMessage.includes('已停止自动查询') ? 'exhausted' : 'unconfirmed') : 'none'}
+    >
       <header className="space-y-2">
         <p className="text-xs font-medium text-muted-foreground">组织 → 理解 → 训练 → 复习</p>
         <h1 className="text-3xl font-semibold tracking-tight">资料中心</h1>
@@ -154,7 +161,7 @@ export function UploadPage() {
           )}
           {showActiveDocument && (
             <Card>
-              <CardHeader>
+              <CardHeader data-upload-result-status="confirmed">
                 <p className="text-xs text-muted-foreground">本次上传 · 后端已返回</p>
                 <h2 className="break-words text-base font-semibold">{activeDocument.title}</h2>
                 <Badge variant="outline" className="w-fit">{statusLabel(activeDocument.status)}</Badge>
@@ -164,12 +171,21 @@ export function UploadPage() {
               </CardContent>
             </Card>
           )}
-          {pollMessage && <Alert role="status"><AlertDescription>{pollMessage}</AlertDescription></Alert>}
+          {pollMessage && (
+            <Alert role="status" aria-live="polite" data-poll-alert-status="present">
+              <AlertDescription>{pollMessage}</AlertDescription>
+            </Alert>
+          )}
           <section aria-labelledby="materials-heading" className="space-y-4">
             <div className="flex flex-wrap items-center justify-between gap-3">
               <div>
                 <h2 id="materials-heading" className="text-xl font-semibold">已保存的资料</h2>
-                <p className="mt-1 text-xs text-muted-foreground">{isLoadingDocuments ? '正在确认资料列表…' : documentsError ? '资料数量暂不可用' : `共 ${documents.length} 份资料`}</p>
+                <p
+                  className="mt-1 text-xs text-muted-foreground"
+                  data-material-count-status={isLoadingDocuments ? 'loading' : documentsError ? 'unavailable' : 'ready'}
+                >
+                  {isLoadingDocuments ? '正在确认资料列表…' : documentsError ? '资料数量暂不可用' : `共 ${documents.length} 份资料`}
+                </p>
               </div>
               <Button variant="secondary" onClick={refresh} disabled={isLoadingDocuments}>
                 <RefreshCcw className="h-4 w-4" aria-hidden="true" />刷新资料
@@ -183,7 +199,15 @@ export function UploadPage() {
             <div className="space-y-3" aria-busy={isLoadingDocuments}>
               {documents.map((item) => (
                 <Card key={item.id}>
-                  <CardContent className="flex flex-col gap-4 p-5 xl:flex-row xl:items-center xl:justify-between">
+                  <CardContent
+                    className="flex flex-col gap-4 p-5 xl:flex-row xl:items-center xl:justify-between"
+                    data-material-status={item.status}
+                    data-material-id={item.id}
+                    data-material-location-status={item.pageCount > 0 ? 'present' : 'empty'}
+                    data-material-format={item.fileName.split('.').pop()?.toLowerCase() ?? 'unknown'}
+                    data-material-pages={item.pageCount}
+                    data-material-created-status={item.createdAt ? 'present' : 'empty'}
+                  >
                     <div className="min-w-0 space-y-2">
                       <div className="flex flex-wrap items-center gap-2"><h3 className="min-w-0 break-words font-semibold">{item.title}</h3><Badge variant={item.status === 'failed' ? 'destructive' : item.status === 'ready' ? 'secondary' : 'outline'}>{statusLabel(item.status)}</Badge></div>
                       <p className="break-all text-xs text-muted-foreground">{item.fileName}</p>

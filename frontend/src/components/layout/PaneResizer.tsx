@@ -15,6 +15,13 @@ type PaneResizerProps = {
   /** 拖动时允许的比例上界（由最小宽度算出）。 */
   max: number
   /**
+   * 方向键的比例下界；省略 = `min`。外壳把侧栏拖到 48px 图标轨是合法意图，
+   * 但键盘停在 48–160px 的「半展开」没有意义，所以两套下界分开。
+   */
+  keyboardMin?: number
+  /** 方向键的比例上界；省略 = `max`。 */
+  keyboardMax?: number
+  /**
    * @deprecated 无行为作用。
    *
    * 曾经以为它要把方向键语义翻过来（「右侧是右栏，所以 ArrowLeft 让右栏变宽」），
@@ -30,9 +37,14 @@ type PaneResizerProps = {
    * 拖回来会立即有反馈。
    */
   geometry: DragGeometry
+  /** 指针拖动中的预览（不提交）。外壳用它直接改 CSS 变量。 */
+  onDragPreview?: (ratio: number) => void
+  /** 键盘调整（直接提交）。 */
   onChange: (ratio: number) => void
   /** 指针松手：调用方在这里决定「拖到最小 = 折叠」。 */
   onRelease?: () => void
+  /** 指针取消：丢弃这次拖动的预览，不提交。 */
+  onCancel?: () => void
   /** 双击 / Home 恢复默认比例。 */
   onReset: () => void
   /**
@@ -68,9 +80,13 @@ export function PaneResizer({
   ratio,
   min = 0,
   max,
+  keyboardMin,
+  keyboardMax,
   geometry,
+  onDragPreview,
   onChange,
   onRelease,
+  onCancel,
   onReset,
   onCollapseToggle,
   className,
@@ -88,13 +104,17 @@ export function PaneResizer({
       ratio={ratio}
       min={min}
       max={max}
+      keyboardMin={keyboardMin}
+      keyboardMax={keyboardMax}
       step={RESIZE_STEP}
       resolveDragGeometry={() => ({
         extent: geometry.extent,
         startRatio: dragStartRatio(geometry, ratio),
       })}
       onChange={onChange}
+      onDragPreview={onDragPreview}
       onRelease={onRelease}
+      onCancel={onCancel}
       onDoubleClick={onReset}
       onHome={onReset}
       onEnd={onCollapseToggle}

@@ -69,6 +69,18 @@ def test_legacy_open_api_and_review_abstain_without_mutating_history(kind, mode,
         body = {'action': 'skip', 'idempotencyKey': 'legacy-new'}
     url = f'/api/review-tasks/{task}/validate' if review else f'/api/questions/{question}/answer'
     response = client.post(url, json=body)
+    if review:
+        # R1-005 phase 1: a WeaknessItem-backed task is history. The validation
+        # endpoint still exists for the recall shape, but this task's write is
+        # refused, and the refusal must leave every stored row untouched.
+        assert response.status_code == 409
+        assert response.json()['detail']['code'] == 'LEGACY_WEAKNESS_READ_ONLY'
+        assert _row('review_tasks', task) == saved_task
+        assert _row('questions', question) == saved_question
+        assert _row('answer_attempts', original) == saved_original
+        assert _row('weakness_items', weakness) == saved_weakness
+        assert _row('documents', 'doc-legacy-open') == saved_document
+        return
     assert response.status_code == (422 if case == 'empty' else 200)
     if case != 'empty':
         result = response.json()
@@ -84,14 +96,8 @@ def test_legacy_open_api_and_review_abstain_without_mutating_history(kind, mode,
         context = json.loads(attempt['observation_context_json'])
         assert context['rawSubmission']['answer'] == body.get('answer', '')
         assert context['rawSubmission']['answerPayload'] == body.get('answerPayload', {})
-        if review:
-            assert result['taskStatus'] == 'awaiting_validation'
-            replay = client.post(url, json=body).json()
-            assert replay['replayed'] and replay['attemptId'] == result['attemptId']
-            assert _row('review_tasks', task)['validation_count'] == 1
-        else:
-            assert result['weaknessItemId'] is None
-            assert _row('review_tasks', task) == saved_task
+        assert result['weaknessItemId'] is None
+        assert _row('review_tasks', task) == saved_task
     else:
         assert _row('review_tasks', task) == saved_task
     assert _row('questions', question) == saved_question  # includes immutable Snapshot/revision
@@ -113,12 +119,19 @@ def test_existing_closed_binary_contract_is_preserved(review, answer, expected):
     old = _row('answer_attempts', original)
     snapshot = _row('questions', question)
     url = f'/api/review-tasks/{task}/validate' if review else f'/api/questions/{question}/answer'
-    result = client.post(url, json={'answer': answer, 'idempotencyKey': 'closed-new'}).json()
+    response = client.post(url, json={'answer': answer, 'idempotencyKey': 'closed-new'})
+    if review:
+        # R1-005 phase 1: the frozen task refuses the write before any Attempt,
+        # WeaknessItem or task column changes.
+        assert response.status_code == 409
+        assert response.json()['detail']['code'] == 'LEGACY_WEAKNESS_READ_ONLY'
+        assert _row('questions', question) == snapshot
+        assert _row('answer_attempts', original) == old
+        return
+    result = response.json()
     assert result['result'] == expected
     assert result['observation']['observationKind'] == 'performance'
     assert result['observation']['criterionApplicable'] is True
     assert result['observation']['scorerRan'] is True
-    if review:
-        assert result['taskStatus'] == ('validated' if expected == 'correct' else 'pending')
     assert _row('questions', question) == snapshot
     assert _row('answer_attempts', original) == old

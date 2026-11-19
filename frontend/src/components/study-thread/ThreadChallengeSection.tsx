@@ -1,0 +1,664 @@
+import { useEffect, useState, type Dispatch, type SetStateAction } from 'react'
+import { Calendar, CheckCircle2, HelpCircle, Lightbulb, RefreshCw } from 'lucide-react'
+
+import { Button } from '@/components/ui/button'
+import { SURFACE_BLOCK } from '@/components/ui/surface'
+import { ChallengeFactsView } from './ChallengeFactsView'
+import { CARD_TITLE } from '@/components/ui/typography'
+import {
+  getReviewSession,
+  recordReviewHint,
+  scheduleReviewNextCheck,
+  type ReviewHint,
+} from '@/lib/clients/review'
+import {
+  isStudyThreadCode,
+  listThreadPracticeQuestions,
+  nextIdempotencyKey,
+  requestThreadChallengeFeedback,
+  startThreadChallenge,
+  submitThreadChallenge,
+  type StudyThread,
+  type StudyThreadChallenge,
+  type StudyThreadScheduleProjection,
+  type ThreadPracticeQuestion,
+} from '@/lib/clients/study-threads'
+import { captureChallengeSnapshot, isModelFeedback, matchesChallenge, type ChallengeSnapshot } from '@/lib/study-thread/challenge-snapshot'
+
+type ThreadChallengeSectionProps = {
+  thread: StudyThread
+  activeChallenge: StudyThreadChallenge | null
+  schedule: StudyThreadScheduleProjection | null
+  isPrimaryFocus?: boolean
+  onFlushDraftSave: () => Promise<number | null>
+  onRefreshBundle: () => Promise<void>
+  snapshot: ChallengeSnapshot | null
+  setSnapshot: Dispatch<SetStateAction<ChallengeSnapshot | null>>
+  onOpenExplainer: (responseId: string) => void
+  externalTriggerError?: string | null
+}
+
+function addDaysIso(days: number): string {
+  const target = new Date(Date.now() + days * 24 * 60 * 60 * 1000)
+  return target.toISOString()
+}
+
+function formatDueDate(iso: string | null): string {
+  if (!iso) return '未排期'
+  const date = new Date(iso)
+  if (Number.isNaN(date.getTime())) return iso
+  return `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}-${String(
+    date.getDate(),
+  ).padStart(2, '0')}`
+}
+
+export function ThreadChallengeSection({
+  thread,
+  activeChallenge,
+  schedule,
+  isPrimaryFocus = false,
+  onFlushDraftSave,
+  onRefreshBundle,
+  snapshot,
+  setSnapshot,
+  onOpenExplainer,
+  externalTriggerError = null,
+}: ThreadChallengeSectionProps) {
+  const [starting, setStarting] = useState(false)
+  const [manualModeOpen, setManualModeOpen] = useState(false)
+  const [manualPrompt, setManualPrompt] = useState('')
+  const [startError, setStartError] = useState<string | null>(null)
+
+  const [boundPickerOpen, setBoundPickerOpen] = useState(false)
+  const [practiceCandidates, setPracticeCandidates] = useState<ThreadPracticeQuestion[] | null>(null)
+  const [practiceLoading, setPracticeLoading] = useState(false)
+  const [practiceError, setPracticeError] = useState<string | null>(null)
+
+  const [hintsState, setHintsState] = useState<{ promptId: string | null; items: ReviewHint[] }>({
+    promptId: null,
+    items: [],
+  })
+  const [hintLoading, setHintLoading] = useState(false)
+  const [hintError, setHintError] = useState<string | null>(null)
+
+  const [answerDraft, setAnswerDraft] = useState({ promptId: null as string | null, text: '' })
+  const [selectedOptions, setSelectedOptions] = useState({
+    promptId: null as string | null,
+    keys: [] as string[],
+  })
+  const [submitting, setSubmitting] = useState(false)
+  const [submitError, setSubmitError] = useState<string | null>(null)
+
+  const submission = snapshot?.submission
+  const feedback = snapshot?.feedback
+  const [feedbackLoading, setFeedbackLoading] = useState(false)
+  const [feedbackError, setFeedbackError] = useState<string | null>(null)
+
+  const [scheduling, setScheduling] = useState(false)
+  const [scheduleError, setScheduleError] = useState<string | null>(null)
+
+  const openChallenge = activeChallenge?.state === 'active' &&
+    !(submission && matchesChallenge(submission, activeChallenge)) ? activeChallenge : null
+  const activeReviewSessionId = openChallenge?.reviewSessionId ?? null
+  const activePromptId = openChallenge?.promptId ?? null
+  const answerText = answerDraft.promptId === activePromptId ? answerDraft.text : ''
+  const practiceChoice = openChallenge?.practiceChoice ?? null
+  const selectedKeys =
+    practiceChoice && selectedOptions.promptId === activePromptId ? selectedOptions.keys : []
+  const requiresSelection = Boolean(practiceChoice)
+  const canSubmitAnswer = requiresSelection
+    ? selectedKeys.length > 0
+    : Boolean(answerText.trim())
+  const hints = activePromptId && hintsState.promptId === activePromptId ? hintsState.items : []
+  const displayedStartError = startError ?? externalTriggerError
+  const showManualForm = manualModeOpen || Boolean(externalTriggerError)
+
+  useEffect(() => {
+    if (!activeReviewSessionId || !activePromptId) {
+      return
+    }
+    let cancelled = false
+    getReviewSession(activeReviewSessionId)
+      .then((session) => {
+        if (cancelled || !session.records) return
+        const promptHints = session.records.hints.filter(
+          (item) => item.promptId === activePromptId,
+        )
+        setHintsState({ promptId: activePromptId, items: promptHints })
+      })
+      .catch(() => {
+        // Session read failure leaves hints empty; explicit hint click still writes.
+      })
+    return () => {
+      cancelled = true
+    }
+  }, [activeReviewSessionId, activePromptId])
+
+  async function handleStart(mode: 'model' | 'new_condition' | 'manual') {
+    if (starting) return
+    if (mode === 'manual' && !manualPrompt.trim()) {
+      setManualModeOpen(true)
+      return
+    }
+    setStarting(true)
+    setStartError(null)
+    try {
+      await onFlushDraftSave()
+      await startThreadChallenge(thread.id, {
+        idempotencyKey: nextIdempotencyKey('challenge'),
+        expectedThreadRevision: thread.revision,
+        mode,
+        ...(mode === 'manual' ? { promptBody: manualPrompt.trim() } : {}),
+      })
+      setManualPrompt('')
+      setManualModeOpen(false)
+      setAnswerDraft({ promptId: null, text: '' })
+      setSelectedOptions({ promptId: null, keys: [] })
+      setSubmitError(null)
+      setHintError(null)
+      setFeedbackError(null)
+      setSnapshot(null)
+      await onRefreshBundle()
+    } catch (reason: unknown) {
+      const msg = reason instanceof Error ? reason.message : '出题失败，可直接手动输入题目继续。'
+      setStartError(msg)
+      if (isStudyThreadCode(reason, 'MODEL_NOT_CONFIGURED') || isStudyThreadCode(reason, 'MODEL_GENERATION_FAILED')) {
+        setManualModeOpen(true)
+      }
+    } finally {
+      setStarting(false)
+    }
+  }
+
+  async function handleToggleBoundPicker() {
+    if (boundPickerOpen) {
+      setBoundPickerOpen(false)
+      return
+    }
+    setBoundPickerOpen(true)
+    if (practiceCandidates !== null || practiceLoading) return
+    setPracticeLoading(true)
+    setPracticeError(null)
+    try {
+      const response = await listThreadPracticeQuestions(thread.id)
+      setPracticeCandidates(response.questions)
+      if (response.questions.length === 0) {
+        setPracticeError(
+          response.reason === 'thread_has_no_source_unit'
+            ? '线程还没有绑定资料单元，暂时没有可绑定的标准题。'
+            : '本单元暂时没有可绑定的标准题，可继续手动或让 AI 出题。',
+        )
+      }
+    } catch (reason: unknown) {
+      setPracticeError(reason instanceof Error ? reason.message : '读取标准题失败，请重试')
+    } finally {
+      setPracticeLoading(false)
+    }
+  }
+
+  async function handleStartBound(questionId: string) {
+    if (starting) return
+    setStarting(true)
+    setStartError(null)
+    try {
+      await onFlushDraftSave()
+      // Only the question id travels. The server derives the frozen option set
+      // and judges the keys; the client never sends a standard or a verdict.
+      await startThreadChallenge(thread.id, {
+        idempotencyKey: nextIdempotencyKey('bound-challenge'),
+        expectedThreadRevision: thread.revision,
+        mode: 'manual',
+        practiceQuestionId: questionId,
+      })
+      setBoundPickerOpen(false)
+      setPracticeCandidates(null)
+      setAnswerDraft({ promptId: null, text: '' })
+      setSelectedOptions({ promptId: null, keys: [] })
+      setSubmitError(null)
+      setHintError(null)
+      setFeedbackError(null)
+      setSnapshot(null)
+      await onRefreshBundle()
+    } catch (reason: unknown) {
+      setStartError(reason instanceof Error ? reason.message : '绑定标准题失败，请重试')
+    } finally {
+      setStarting(false)
+    }
+  }
+
+  function handleToggleOption(key: string) {
+    if (!practiceChoice || !activePromptId) return
+    setSelectedOptions((prev) => {
+      const base = prev.promptId === activePromptId ? prev.keys : []
+      if (practiceChoice.interactionMode !== 'multiple_choice') {
+        return { promptId: activePromptId, keys: [key] }
+      }
+      return {
+        promptId: activePromptId,
+        keys: base.includes(key) ? base.filter((item) => item !== key) : [...base, key],
+      }
+    })
+  }
+
+  async function handleRevealHint() {
+    if (!openChallenge || hintLoading || submitting) return
+    const activeChallenge = openChallenge
+    setHintLoading(true)
+    setHintError(null)
+    const hintBody = thread.checkpointSummary
+      ? `回忆上一个检查点「${thread.checkpointSummary}」，再检验当前题干里的关键限制条件。`
+      : '先写出“成立前提 + 反例边界”，不要只给结论。'
+    try {
+      const res = await recordReviewHint(activeChallenge.reviewSessionId, {
+        promptId: activeChallenge.promptId,
+        body: hintBody,
+        level: hints.length + 1,
+        dedupeKey: `thread-hint-${activeChallenge.promptId}-${hints.length + 1}`,
+      })
+      setHintsState((prev) => {
+        const base = prev.promptId === activeChallenge.promptId ? prev.items : []
+        const next = base.some((h) => h.id === res.hint.id) ? base : [...base, res.hint]
+        return { promptId: activeChallenge.promptId, items: next }
+      })
+    } catch (reason: unknown) {
+      setHintError(reason instanceof Error ? reason.message : '记录提示失败，请重试')
+    } finally {
+      setHintLoading(false)
+    }
+  }
+
+  async function handleSubmit() {
+    if (!openChallenge || !canSubmitAnswer || submitting || hintLoading) return
+    const { promptId } = openChallenge
+    setSubmitting(true)
+    setSubmitError(null)
+    try {
+      const committedRevision = await onFlushDraftSave()
+      const res = await submitThreadChallenge(thread.id, promptId, {
+        idempotencyKey: nextIdempotencyKey('submit-challenge'),
+        ...(requiresSelection
+          ? { selectedOptionKeys: selectedKeys }
+          : { answerText: answerText.trim() }),
+        ...(committedRevision ? { noteRevision: committedRevision } : {}),
+      })
+      const saved = captureChallengeSnapshot(openChallenge, res.submission)
+      if (!saved || saved.submission.threadId !== thread.id) {
+        throw new Error('作答回执与本题不匹配，请重新读取后确认。')
+      }
+      setSelectedOptions({ promptId: null, keys: [] })
+      setFeedbackError(null)
+      setSnapshot(saved)
+      await onRefreshBundle()
+    } catch (reason: unknown) {
+      setSubmitError(reason instanceof Error ? reason.message : '提交作答失败，请重试')
+    } finally {
+      setSubmitting(false)
+    }
+  }
+
+  async function handleRequestFeedback() {
+    if (!submission || feedbackLoading) return
+    setFeedbackLoading(true)
+    setFeedbackError(null)
+    try {
+      const res = await requestThreadChallengeFeedback(submission.threadId, submission.promptId)
+      if (!isModelFeedback(submission, res.feedback)) {
+        throw new Error('收到的模型点评与本次作答不匹配，可重试。')
+      }
+      setSnapshot((current) => current?.submission === submission
+        ? { ...current, feedback: res.feedback }
+        : current)
+    } catch (reason: unknown) {
+      setFeedbackError(
+        reason instanceof Error ? reason.message : '模型点评失败，已保存的作答不受影响，可稍后重试。',
+      )
+    } finally {
+      setFeedbackLoading(false)
+    }
+  }
+
+  async function handleSchedule(days: number) {
+    const sessionId = submission?.reviewSessionId ?? activeChallenge?.reviewSessionId ?? thread.reviewSessionId
+    if (!sessionId || scheduling) return
+    setScheduling(true)
+    setScheduleError(null)
+    try {
+      await scheduleReviewNextCheck(sessionId, {
+        dueAt: addDaysIso(days),
+        dedupeKey: nextIdempotencyKey('thread-schedule'),
+      })
+      await onRefreshBundle()
+    } catch (reason: unknown) {
+      setScheduleError(reason instanceof Error ? reason.message : '设置复查日期失败')
+    } finally {
+      setScheduling(false)
+    }
+  }
+
+  return (
+    <section className={`${SURFACE_BLOCK} space-y-3 p-4`} aria-label="独立检验与复查">
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <div className="flex items-center gap-2">
+          <HelpCircle className="h-4 w-4 text-[var(--primary)]" />
+          <h2 className={CARD_TITLE}>独立检验 / 复查演练</h2>
+        </div>
+        <div className="flex items-center gap-2 text-xs text-[var(--secondary)]">
+          <Calendar className="h-3.5 w-3.5" />
+          <span>复查排期：{formatDueDate(schedule?.dueAt ?? null)}</span>
+        </div>
+      </div>
+
+      {displayedStartError && (
+        <p role="alert" className="rounded-control border border-[var(--error-border)] bg-[var(--error-bg)] px-3 py-2 text-xs text-[var(--error-text)]">
+          {displayedStartError}
+        </p>
+      )}
+
+      {!openChallenge && (
+        <div className="space-y-3">
+          <p className="text-xs leading-relaxed text-[var(--secondary)]">
+            打开线程不会自动出题；准备好脱离提示重新试讲或换个情境检验时，点击下方开始演练。
+          </p>
+          <div className="flex flex-wrap gap-2">
+            <Button
+              type="button"
+              variant="secondary"
+              disabled={starting}
+              onClick={() => {
+                void handleStart('model')
+              }}
+            >
+              {starting ? '生成题面中…' : 'AI 出题检验'}
+            </Button>
+            <Button
+              type="button"
+              variant="secondary"
+              disabled={starting}
+              onClick={() => {
+                void handleStart('new_condition')
+              }}
+            >
+              换新情境出题
+            </Button>
+            <Button
+              type="button"
+              variant="ghost"
+              disabled={starting}
+              onClick={() => setManualModeOpen((prev) => !prev)}
+            >
+              手动出题继续
+            </Button>
+            {thread.sourceRef?.learningUnitId && (
+              <Button
+                type="button"
+                variant="secondary"
+                disabled={starting || practiceLoading}
+                aria-expanded={boundPickerOpen}
+                onClick={() => {
+                  void handleToggleBoundPicker()
+                }}
+              >
+                {practiceLoading ? '读取标准题…' : '用本单元标准题检验'}
+              </Button>
+            )}
+          </div>
+
+          {boundPickerOpen && (
+            <div className="space-y-2 rounded-control border border-[var(--brand-border)] bg-[var(--panel-bg)] p-3">
+              <p className="text-xs text-[var(--secondary)]">
+                只使用本线程绑定单元里已保存的题目。选项与判定标准由服务端冻结；模型出题不会产生正式判定。
+              </p>
+              {practiceError && (
+                <p role="alert" className="text-xs text-[var(--error-text)]">
+                  {practiceError}
+                </p>
+              )}
+              {practiceCandidates && practiceCandidates.length > 0 && (
+                <ul className="space-y-1.5">
+                  {practiceCandidates.map((candidate) => (
+                    <li
+                      key={candidate.questionId}
+                      className="flex flex-wrap items-start justify-between gap-2 rounded-control border border-[var(--border)] bg-[var(--paper)] p-2.5"
+                    >
+                      <div className="min-w-0 flex-1 space-y-0.5">
+                        <p className="text-sm text-[var(--ink)]">{candidate.stem}</p>
+                        <p className="text-xs text-[var(--muted)]">
+                          {candidate.interactionMode === 'multiple_choice'
+                            ? '多选'
+                            : candidate.interactionMode === 'text'
+                              ? '文本作答'
+                              : '单选'}
+                          {candidate.judgeable
+                            ? ' · 有冻结标准'
+                            : ' · 缺少可用标准（只会记录，不自动判定）'}
+                        </p>
+                      </div>
+                      <Button
+                        type="button"
+                        variant="secondary"
+                        disabled={starting}
+                        onClick={() => {
+                          void handleStartBound(candidate.questionId)
+                        }}
+                      >
+                        用这道题
+                      </Button>
+                    </li>
+                  ))}
+                </ul>
+              )}
+            </div>
+          )}
+
+          {showManualForm && (
+            <div className="space-y-2 rounded-control border border-[var(--border)] bg-[var(--panel-bg)] p-3">
+              <label htmlFor="manual-challenge-prompt" className="block text-xs font-medium text-[var(--secondary)]">
+                手动题面（无模型时同样可保存演练记录）
+              </label>
+              <textarea
+                id="manual-challenge-prompt"
+                rows={2}
+                value={manualPrompt}
+                onChange={(event) => setManualPrompt(event.target.value)}
+                placeholder="例如：只看这张图时，你能说的边界是什么？不能推出什么？"
+                className="w-full rounded-control border border-[var(--field-border)] bg-[var(--paper)] p-2 text-sm text-[var(--ink)]"
+              />
+              <Button
+                type="button"
+                variant="secondary"
+                disabled={starting || !manualPrompt.trim()}
+                onClick={() => {
+                  void handleStart('manual')
+                }}
+              >
+                启动手动演练题
+              </Button>
+            </div>
+          )}
+        </div>
+      )}
+
+      {openChallenge && (
+        <div className="space-y-3 rounded-control border border-[var(--brand-border)] bg-[var(--panel-bg)] p-3.5">
+          <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-[var(--muted)]">
+            <span>
+              演练方式：
+              {openChallenge.practiceQuestionId
+                ? '本单元标准题'
+                : openChallenge.mode === 'new_condition'
+                  ? '迁移新情境'
+                  : openChallenge.mode === 'model'
+                    ? '模型出题'
+                    : '手动题面'}
+            </span>
+            <span>{hints.length > 0 ? `已记录提示（${hints.length}）` : '尚未使用提示'}</span>
+          </div>
+
+          <p className="text-sm font-medium leading-relaxed text-[var(--ink)]">
+            {openChallenge.promptBody}
+          </p>
+
+          <div className="space-y-2">
+            <div className="flex flex-wrap items-center gap-2">
+              <Button
+                type="button"
+                variant="ghost"
+                disabled={hintLoading || submitting}
+                onClick={() => {
+                  void handleRevealHint()
+                }}
+              >
+                <Lightbulb className="mr-1 h-3.5 w-3.5" />
+                {hintLoading ? '记录提示…' : hints.length > 0 ? '再看一条提示' : '查看提示（会记入记录）'}
+              </Button>
+            </div>
+            {hintError && (
+              <p role="alert" className="text-xs text-[var(--error-text)]">
+                {hintError}
+              </p>
+            )}
+            {hints.length > 0 && (
+              <ul className="space-y-1 rounded-control border border-[var(--warning-border)] bg-[var(--warning-bg)] p-2.5 text-xs text-[var(--warning-text)]">
+                {hints.map((hint) => (
+                  <li key={hint.id}>
+                    提示 {hint.level ?? 1}：{hint.body}
+                  </li>
+                ))}
+              </ul>
+            )}
+          </div>
+
+          <div className="space-y-2">
+            {practiceChoice ? (
+              <fieldset className="space-y-2">
+                <legend className="block text-xs font-medium text-[var(--secondary)]">
+                  选择你的答案
+                  {practiceChoice.interactionMode === 'multiple_choice' ? '（可多选）' : '（单选）'}
+                </legend>
+                <div className="space-y-1.5" role="group" aria-label="冻结选项">
+                  {practiceChoice.options.map((option) => {
+                    const checked = selectedKeys.includes(option.key)
+                    return (
+                      <label
+                        key={option.key}
+                        className="flex cursor-pointer items-start gap-2 rounded-control border border-[var(--border)] bg-[var(--paper)] p-2.5 text-sm text-[var(--ink)]"
+                      >
+                        <input
+                          type={practiceChoice.interactionMode === 'multiple_choice' ? 'checkbox' : 'radio'}
+                          name={`challenge-option-${openChallenge.promptId}`}
+                          checked={checked}
+                          disabled={submitting || hintLoading}
+                          onChange={() => handleToggleOption(option.key)}
+                          className="mt-0.5"
+                        />
+                        <span>
+                          <span className="font-medium">{option.key}.</span> {option.text}
+                        </span>
+                      </label>
+                    )
+                  })}
+                </div>
+                <p className="text-xs text-[var(--muted)]">
+                  只提交选项 key；选项集与正确标准由服务端保存，不会随题下发答案。
+                </p>
+              </fieldset>
+            ) : (
+              <>
+                <label htmlFor="challenge-answer-input" className="block text-xs font-medium text-[var(--secondary)]">
+                  独立作答
+                </label>
+                <textarea
+                  id="challenge-answer-input"
+                  rows={3}
+                  value={answerText}
+                  onChange={(event) => setAnswerDraft({ promptId: activePromptId, text: event.target.value })}
+                  placeholder="脱离刚才的讲解，用你自己的话作答…"
+                  className="w-full rounded-control border border-[var(--field-border)] bg-[var(--paper)] p-2.5 text-sm text-[var(--ink)]"
+                />
+              </>
+            )}
+            {submitError && (
+              <p role="alert" className="text-xs text-[var(--error-text)]">
+                {submitError}
+              </p>
+            )}
+            <div className="flex justify-end">
+              <Button
+                type="button"
+                variant={isPrimaryFocus ? 'primary' : 'default'}
+                disabled={submitting || hintLoading || !canSubmitAnswer}
+                onClick={() => {
+                  void handleSubmit()
+                }}
+              >
+                {submitting ? '保存作答中…' : '保存本次作答'}
+              </Button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {snapshot && (
+        <div className="space-y-3 rounded-control border border-[var(--border)] bg-[var(--panel-bg)] p-3.5 text-sm">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="flex items-center gap-1.5 font-medium text-[var(--ink)]" role="status">
+              <CheckCircle2 className="h-4 w-4 text-[var(--success-text)]" />
+              <span>作答已保存</span>
+            </div>
+            <Button type="button" variant="secondary" onClick={() => onOpenExplainer(snapshot.submission.response.id)}>
+              在中央查看校验图解
+            </Button>
+          </div>
+          <ChallengeFactsView snapshot={snapshot} />
+          {!feedback && (
+            <Button
+              type="button"
+              variant="secondary"
+              disabled={feedbackLoading}
+              onClick={() => void handleRequestFeedback()}
+            >
+              <RefreshCw className="mr-1 h-3 w-3" />
+              {feedbackLoading ? '请求点评中…' : feedbackError ? '重试模型点评' : '生成 AI 点评'}
+            </Button>
+          )}
+          {feedbackError && (
+            <p role="alert" className="text-xs text-[var(--error-text)]">{feedbackError}</p>
+          )}
+        </div>
+      )}
+
+      {(thread.reviewSessionId || submission || activeChallenge) && (
+        <div className="flex flex-wrap items-center justify-between gap-2 border-t border-[var(--border-soft)] pt-2 text-xs text-[var(--secondary)]">
+          <span>复查计划（通过 Review API）：</span>
+          <div className="flex flex-wrap gap-1.5">
+            <Button
+              type="button"
+              variant="ghost"
+              disabled={scheduling}
+              onClick={() => {
+                void handleSchedule(1)
+              }}
+            >
+              明天复查
+            </Button>
+            <Button
+              type="button"
+              variant="ghost"
+              disabled={scheduling}
+              onClick={() => {
+                void handleSchedule(3)
+              }}
+            >
+              3 天后复查
+            </Button>
+          </div>
+          {scheduleError && (
+            <p role="alert" className="w-full text-xs text-[var(--error-text)]">
+              {scheduleError}
+            </p>
+          )}
+        </div>
+      )}
+    </section>
+  )
+}

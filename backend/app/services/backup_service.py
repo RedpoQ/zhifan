@@ -4,6 +4,8 @@ Contract: `docs/ARCHITECTURE_CONTRACT.md` §6 and the implementation plan §5.6.
 
 The 0.1 `restore_backup` entry point is intentionally disabled; the implementation
 below remains in place but cannot be reached through this public service function.
+Its verified file/database round-trip is exercised only by the sandbox CLI at
+`backend/scripts/verify_backup_restore.py`; the product restore entry point remains disabled.
 
 A Zhifan installation is *two* stores: `index/zhifan.sqlite3` and the sidecar files
 under `documents/<document_id>/` (plus the legacy `wrong_questions/` export
@@ -74,6 +76,7 @@ import os
 import re
 import shutil
 import stat
+import tempfile
 import uuid
 from datetime import UTC, datetime
 from pathlib import Path
@@ -148,6 +151,31 @@ def _resolve(db_path: Path | str | None) -> tuple[Path, Path]:
 
 def _backup_root(data_root: Path, backup_root: Path | str | None) -> Path:
     return Path(backup_root) if backup_root is not None else data_root / BACKUPS_DIRNAME
+
+
+def _sandbox_path_is_allowed(path: Path | str) -> bool:
+    candidate = Path(path)
+    if not candidate.is_absolute() or ".." in candidate.parts:
+        return False
+    resolved = candidate.resolve()
+    temporary_root = Path(tempfile.gettempdir()).resolve()
+    evidence_root = Path(__file__).resolve().parents[3] / ".logs" / "backup-verify"
+    allowed_roots = (temporary_root, evidence_root.resolve())
+    return any(resolved != root and resolved.is_relative_to(root) for root in allowed_roots)
+
+
+def _require_sandbox_restore_paths(
+    *, db_path: Path | str | None, backup_root: Path | str | None
+) -> None:
+    database_file, data_root = _resolve(db_path)
+    source_root = _backup_root(data_root, backup_root)
+    if not _sandbox_path_is_allowed(database_file) or not _sandbox_path_is_allowed(source_root):
+        raise BackupError(
+            "BACKUP_RESTORE_REFUSED",
+            "沙箱恢复只允许在系统临时目录或备份验证沙箱内执行。",
+            403,
+            details={"databasePath": str(database_file), "backupRoot": str(source_root)},
+        )
 
 
 def _now() -> str:
@@ -704,12 +732,17 @@ def _verify_artifact(artifact: Path) -> dict[str, Any]:
         raise BackupError("BACKUP_INVALID", "备份数据库校验失败。", 422)
 
     mismatches: list[str] = []
+    listed_paths: set[str] = set()
     for entry in manifest.get("files") or []:
-        path = artifact / str(entry.get("path"))
+        relative = str(entry.get("path") or "")
+        path = artifact / relative
+        listed_paths.add(relative)
         if not path.is_file():
-            mismatches.append(f"missing:{entry.get('path')}")
+            mismatches.append(f"missing:{relative}")
         elif _sha256_file(path) != entry.get("sha256"):
-            mismatches.append(f"changed:{entry.get('path')}")
+            mismatches.append(f"changed:{relative}")
+    actual_paths = {entry["path"] for entry in _file_inventory(artifact)}
+    mismatches.extend(f"unlisted:{path}" for path in sorted(actual_paths - listed_paths))
     if mismatches:
         raise BackupError(
             "BACKUP_INVALID",
@@ -848,13 +881,27 @@ def restore_backup(
     db_path: Path | str | None = None,
     backup_root: Path | str | None = None,
 ) -> dict[str, Any]:
-    """Replace the live database and file resources with a verified snapshot."""
+    """Public restore entry point; unavailable in 0.1."""
     raise BackupError(
         RESTORE_DISABLED_CODE,
         RESTORE_DISABLED_MESSAGE,
         RESTORE_DISABLED_STATUS,
     )
 
+
+def _restore_backup_for_sandbox(
+    snapshot_id: str,
+    *,
+    confirm: bool = False,
+    db_path: Path | str | None = None,
+    backup_root: Path | str | None = None,
+) -> dict[str, Any]:
+    """Restore only when both roots are confirmed disposable sandboxes.
+
+    This service-layer check is authoritative; the CLI repeats it as an
+    additional preflight before making its destination directory.
+    """
+    _require_sandbox_restore_paths(db_path=db_path, backup_root=backup_root)
     identifier = _require_snapshot_id(snapshot_id)
     if not confirm:
         raise BackupError(
@@ -965,6 +1012,7 @@ def restore_backup(
         if database_file.is_file():
             repo.copy_database(staging / DB_RELPATH, database_file)
         else:
+            database_file.parent.mkdir(parents=True, exist_ok=True)
             os.replace(staging / DB_RELPATH, database_file)
         # 5. Migrate the restored database forward (startup-time work, not a GET).
         storage_database.init_database(database_file)
@@ -997,6 +1045,11 @@ def restore_backup(
         # The rollback succeeded: the pre-restore copy is no longer needed, and
         # leaving it would trip the pending-restore guard on the next attempt.
         shutil.rmtree(previous, ignore_errors=True)
+        if not existed_before.get(db_relpath, True) and not database_file.exists():
+            try:
+                database_file.parent.rmdir()
+            except OSError:
+                pass
         if isinstance(exc, OSError) and exc.errno in SPACE_ERRORS:
             raise BackupError(
                 "BACKUP_NO_SPACE",

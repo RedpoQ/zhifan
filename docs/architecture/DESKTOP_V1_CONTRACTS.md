@@ -87,7 +87,7 @@ export type AgentEvent = {
 
 ### 1.5 领域错误码
 
-`RESOURCE_NOT_FOUND`、`SOURCE_UNAVAILABLE`、`REVISION_CONFLICT`、`STALE_CONTEXT`、`AUTHORIZATION_REQUIRED`、`AUTH_INVALID`、`MODEL_NOT_CONFIGURED`、`PROVIDER_UNAVAILABLE`、`MODEL_CAPABILITY_UNSUPPORTED`、`IDEMPOTENCY_CONFLICT`、`RUN_INTERRUPTED`、`RUN_CANCELLED`、`MIGRATION_REQUIRED`、`MIGRATION_FAILED`。
+`RESOURCE_NOT_FOUND`、`SOURCE_UNAVAILABLE`、`REVISION_CONFLICT`、`STALE_CONTEXT`、`AUTHORIZATION_REQUIRED`、`AUTH_INVALID`、`MODEL_NOT_CONFIGURED`、`PROVIDER_UNAVAILABLE`、`MODEL_CAPABILITY_UNSUPPORTED`、`IDEMPOTENCY_CONFLICT`、`RUN_INTERRUPTED`、`RUN_CANCELLED`、`MIGRATION_REQUIRED`、`MIGRATION_FAILED`、`TRANSCRIPT_PERSIST_FAILED`（run 终态与助手消息同事务提交失败：run 记 `failed`，不冒充 `completed`）、`CONVERSATION_BUSY`（同一对话已有活动 run）、`EMPTY_RESPONSE`（provider 没有返回任何文本：run 记 `failed`，不冒充 `completed`）。
 
 后端产生，`src/lib/api-errors.ts` 映射文案，IPC 透传同一 code；Rust 不改写错误分类。
 
@@ -310,6 +310,53 @@ GET /api/artifacts/{artifactId}
 
 合并顺序：W1（表）→ W3（领域与前端）→ W2（工具，依赖 `artifact_service` 的公开函数）。W2 可先按本节接口并行开发，合并前以 W3 的实际签名为准。
 
+### 6.8 交互练习的判定与复习跟进（2026-11-16 增补，Worker-1）
+
+`POST /api/artifacts/{artifactId}/submissions` 除了写 `learning_observations`
+（`app_observed`），还返回本次反馈 `feedback`，并只经既有入口写入下游事实：
+
+- **绑定**：`artifacts.practice_question_id`（迁移 `0018`，可空）。`artifact.create`
+  接受可选 `questionId`；未绑定的卡片仍然合法，只是不能声明任何一道题上的盲区。
+- **选项绑定**：`artifacts.practice_choice_json`（迁移 `0019`，可空）。卡片的选项集合
+  由 `artifact_service` 在创建时从 Question 行推导并写入，形状只有
+  `{"interactionMode", "options": [{"key", "text"}]}`，**不含任何答案信息**；前端
+  `decodePracticeChoice` 校验后按它渲染选项。后端不解构 `document_json`（§6.2），
+  因此“这个 key 对应卡片上的第几项”由渲染层保证：绑定存在时，渲染的就是绑定里的
+  选项，文档里同名组件的 `options` 不参与判定。没有可用闭合选项集合的题目
+  （文字题、缺行、畸形旧行）存 `NULL`，卡片仍合法，只是没有可验证的选项集合。
+- **判定**：`answer_service.submit_answer`。不在这里复判，分两种提交形状：
+  - `short-answer` 使用回答文本，按题目文字判定合同打分；
+  - `choice` 只使用**题目 option key**（`answer.selectedOptionKeys`）。`answer.text`
+    里的自由文本不是选项集合的成员，`optionIndex/optionIndices` 又依赖服务端没渲染过的
+    顺序，两者都**不作为判定依据**（只作为观察记录）。answer service 用 Question 行
+    重新推导闭合选项集合（`app/models/choice_criterion.py`），并按 key 集合比较：
+    完全相等为 `correct`，漏选或多选都是 `wrong`（失败证据），不产生“部分正确”。
+  - 拒绝而不猜：卡片绑定与题目当前选项不一致 → `unknown` +
+    `practice_binding_does_not_match_question`；没有绑定却提交 key、key 不属于绑定、
+    单选提交多个 key → 显式 `INVALID_OBSERVATION`（422）。题目没有文字判定合同时结果
+    是 `unknown`，`unknown` 不产生弱点。
+  - **已知边界**：后端不解析组件树，因此无法验证“这张卡确实渲染了这些 key”；能验证的是
+    key 属于绑定题目选项、数量符合题型、绑定与题目当前选项一致。练习卡若含 0 个或多个
+    `choice` 组件，前端给出降级说明且不提交 key（服务端因此不判定）。
+- **弱点**：失败判定（`wrong`/`partial`）经既有性能弱点路径写入，`weakness_items.evidence_type`
+  （迁移 `0019`，可空）在写入时明确记下这条弱点是 `failed_criterion` 还是
+  `hint_dependency`；在此之前的行保持 `NULL`，读取方按历史语句规则兼容，不做回填。
+  `hintUsed=true`
+  且未产生失败弱点时，由 `answer_service.record_hint_dependency_weakness_in_connection`
+  写独立的「提示依赖」弱点（不改写 Attempt 的表现结果）。该题**已有失败弱点**时，
+  原 `missing_point` / `error_reason` / `attempt_id` 一律保留，只把 `review_status`
+  置回 `pending`，返回 `evidence="preserved_failed_criterion"`。没有可比较文字的提交
+  （只带 optionIndex）走 `answer_service.record_hint_only_evidence`：写一条
+  `result="unknown"`、`criterionApplicable=false` 的 Attempt 作为提示证据的引用，
+  绝不伪造判定。`review_tasks` 不写入。
+- **复习排期**：`review_session_service` 的 `review_sessions` + `review_schedules`
+  （`scope_kind=concept`，`conceptId` 为 `practice:<questionId>` 或 `openui:<artifactId>`）。
+  `due_at` 恒为 `null`（未指定日期），不引入 FSRS。
+- **幂等**：观察去重键、作答幂等键、复习会话幂等键与响应/排期去重键都由
+  `artifact + revision + component` 推导；重试返回同一条观察、同一个 Attempt、同一个弱点、
+  同一个复习会话与同一条排期。复习域拒绝或并发插入冲突不使提交失败——观察已提交，
+  拒绝原因写进 `feedback.notes`，重试可恢复。
+
 ## 7. 剩余写工具：第一批（2026-11-06 增补，W0）
 
 范围只到 `note.create`、`note.patch`、`note.link`、`activity.record_external`。
@@ -318,7 +365,7 @@ GET /api/artifacts/{artifactId}
 ### 7.1 通用规则
 
 1. 写工具只能由 `tool_catalog._WRITE_IMPLEMENTATIONS` 接通，经 `ActionDispatcher` 既有顺序执行；
-   MCP stdio 路径一律拒绝（`mcp_stdio.is_write_tool`）。
+   MCP stdio 路径一律拒绝（`mcp_stdio.is_write_tool`；该路径已于 2026-11-15 移除，见 `docs/DECISIONS.md`，规则对任何新传输仍适用）。
 2. **幂等键只有一个来源**：`command.idempotency_key`。领域层已有 `idempotency_key` / `dedupe_key`
    参数时，用同一个值传下去，不要在工具层另造键。
 3. 成功必须返回领域写入后的**真实 id 与 revision**；「已完成但没有 id」是缺陷，不是风格问题。

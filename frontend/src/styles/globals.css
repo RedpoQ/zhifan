@@ -17,49 +17,49 @@
   --color-accent: var(--accent);
   --color-accent-foreground: var(--foreground);
   --color-ring: var(--ring);
-  --color-input: var(--border);
+  --color-input: var(--field-border);
 }
 
 @theme {
   /* Legacy tokens (kept for other pages) */
-  --color-paper: #faf8ff;
-  --color-surface-soft: #f3f6fb;
-  --color-primary-dark: #0039b5;
-  --color-ink: #141b2b;
-  --color-muted: #6b7280;
-  --color-border-green: #dce1ff;
-  --color-track: #e2e1ed;
-  --color-success-border: #99f6e4;
-  --color-success-chip-bg: #ccfbf1;
-  --color-error-chip-bg: #ffede9;
-  --color-citation-bg: #f3f2fe;
-  --color-citation-text: #0037b0;
-  --color-question-bg: #f3f2fe;
-  --color-wash: rgba(250, 248, 255, 0.92);
+  --color-paper: #FBF9F5;
+  --color-surface-soft: #F2EFE8;
+  --color-primary-dark: #16396E;
+  --color-ink: #1C1B18;
+  --color-muted: #636058;
+  --color-border-green: #DCE6F7;
+  --color-track: #E5E2D8;
+  --color-success-border: #99F6E4;
+  --color-success-chip-bg: #CCFBF1;
+  --color-error-chip-bg: #FFEDE9;
+  --color-citation-bg: #EFF4FB;
+  --color-citation-text: #1A4380;
+  --color-question-bg: #F3F1EA;
+  --color-wash: rgba(251, 249, 245, 0.92);
 
-  /* P1 Design System — from code.html / DESIGN.md */
-  --color-app-bg: #F6F8FC;
+  /* Learner Sanctuary + Desktop Design System */
+  --color-app-bg: #F7F5F0;
   --color-panel-bg: #FFFFFF;
-  --color-surface: #f9f9ff;
-  --color-surface-container: #e9edff;
-  --color-surface-container-low: #f1f3ff;
-  --color-surface-container-high: #e1e8fd;
-  --color-surface-container-highest: #dce2f7;
-  --color-primary: #002899;
-  --color-on-primary: #ffffff;
-  --color-primary-fixed: #dde1ff;
-  --color-on-primary-fixed: #001256;
-  --color-on-primary-fixed-variant: #0034bf;
-  --color-secondary: #585e6c;
-  --color-on-surface: #141b2b;
-  --color-on-surface-variant: #444655;
-  --color-secondary-container: #dce2f3;
-  --color-outline: #6B6E7C;
-  --color-outline-variant: #c4c5d7;
-  --color-border-default: #D8E0EE;
-  --color-border-soft: #E5EAF3;
-  --color-border: #D8E0EE;
-  --color-border-strong: #c4c5d7;
+  --color-surface: #FAF8F4;
+  --color-surface-container: #E9EFF8;
+  --color-surface-container-low: #F1F4FA;
+  --color-surface-container-high: #DEE7F5;
+  --color-surface-container-highest: #D4DFF2;
+  --color-primary: #1F4B8F;
+  --color-on-primary: #FFFFFF;
+  --color-primary-fixed: #DCE6F7;
+  --color-on-primary-fixed: #0F274D;
+  --color-on-primary-fixed-variant: #183B72;
+  --color-secondary: #59564E;
+  --color-on-surface: #1C1B18;
+  --color-on-surface-variant: #46443E;
+  --color-secondary-container: #E6ECF7;
+  --color-outline: #66625A;
+  --color-outline-variant: #C7C2B6;
+  --color-border-default: #E3DFD6;
+  --color-border-soft: #EDEAE2;
+  --color-border: #E3DFD6;
+  --color-border-strong: #CBC6BA;
   --color-success-bg: #DCFCE7;
   --color-success-text: #166534;
   --color-info-bg: #DBEAFE;
@@ -70,19 +70,19 @@
   --color-warning-bg: #FEF3C7;
   --color-warning-border: #FDE68A;
   --color-warning-text: #92400E;
-  --color-error-bg: #ffdad6;
-  --color-error-border: #f2b8a6;
-  --color-error-text: #93000a;
+  --color-error-bg: #FFDAD6;
+  --color-error-border: #F2B8A6;
+  --color-error-text: #93000A;
   --color-path-line: #CBD5E1;
-  --color-surface-tint: #2c50da;
-  --color-inverse-surface: #293040;
-  --color-inverse-on-surface: #edf0ff;
+  --color-surface-tint: #2C5599;
+  --color-inverse-surface: #262521;
+  --color-inverse-on-surface: #F7F5F0;
 
-  /* Review Queue P1 tokens */
-  --color-brand-blue: #0F3CC9;
-  --color-brand-blue-hover: #0B2FA3;
-  --color-brand-blue-soft: #E8EEFF;
-  --color-brand-border: #C9D6FF;
+  /* Review Queue tokens */
+  --color-brand-blue: #24549E;
+  --color-brand-blue-hover: #1B417C;
+  --color-brand-blue-soft: #EBF1FA;
+  --color-brand-border: #C7D8F0;
 }
 
 @layer base {
@@ -94,57 +94,52 @@
     --muted-foreground: var(--secondary);
     --accent: var(--secondary-container);
     --ring: var(--primary);
-    --primary-hover: #0034bf;
-    --state-hover: var(--surface-container-low);
-    --state-pressed: var(--surface-container-high);
+    --primary-hover: #183B72;
+    --state-hover: #EFECE4;
+    --state-pressed: #E5E1D6;
     /* Legacy vars (kept for other pages) */
-    --paper: #faf8ff;
-    --surface-soft: #f3f6fb;
-    --primary-dark: #0039b5;
-    --ink: #141b2b;
-    --secondary: #585e6c;
-    --muted: #6b7280;
-    --border-green: #dce1ff;
-    --track: #e2e1ed;
-    --success-border: #99f6e4;
-    --success-chip-bg: #ccfbf1;
-    --error-chip-bg: #ffede9;
-    --citation-bg: #f3f2fe;
-    --citation-text: #0037b0;
-    --question-bg: #f3f2fe;
-    --wash: rgba(250, 248, 255, 0.92);
+    --paper: #FBF9F5;
+    --surface-soft: #F2EFE8;
+    --primary-dark: #16396E;
+    --ink: #1C1B18;
+    --secondary: #59564E;
+    --muted: #636058;
+    --border-green: #DCE6F7;
+    --track: #E5E2D8;
+    --success-border: #99F6E4;
+    --success-chip-bg: #CCFBF1;
+    --error-chip-bg: #FFEDE9;
+    --citation-bg: #EFF4FB;
+    --citation-text: #1A4380;
+    --question-bg: #F3F1EA;
+    --wash: rgba(251, 249, 245, 0.92);
 
-    /* P1 Design System vars */
-    --app-bg: #F6F8FC;
+    /* Learner Sanctuary + Desktop Design System vars */
+    --app-bg: #F7F5F0;
     --panel-bg: #FFFFFF;
-    --surface: #f9f9ff;
-    --surface-container: #e9edff;
-    --surface-container-low: #f1f3ff;
-    --surface-container-high: #e1e8fd;
-    --surface-container-highest: #dce2f7;
-    --primary: #002899;
-    --on-primary: #ffffff;
-    --primary-fixed: #dde1ff;
-    --on-primary-fixed: #001256;
-    --on-primary-fixed-variant: #0034bf;
-    --on-surface: #141b2b;
-    --on-surface-variant: #444655;
-    --secondary-container: #dce2f3;
-    /* 图标与禁用文字的描边色。原值 #747686 对白 4.49:1、对 --app-bg 4.22:1，
-       低于 WCAG AA 4.5 :1（`.logs/AUDIT_UX_20261112.md` V7）。#6B6E7C 对白
-       5.06:1、对 --app-bg 4.76:1，色相不变，只压深一档；其余配色不动。 */
-    --outline: #6B6E7C;
-    --outline-variant: #c4c5d7;
-    --border: #D8E0EE;
-    --border-strong: #c4c5d7;
-    --border-default: #D8E0EE;
-    --border-soft: #E5EAF3;
+    --surface: #FAF8F4;
+    --surface-container: #E9EFF8;
+    --surface-container-low: #F1F4FA;
+    --surface-container-high: #DEE7F5;
+    --surface-container-highest: #D4DFF2;
+    --primary: #1F4B8F;
+    --on-primary: #FFFFFF;
+    --primary-fixed: #DCE6F7;
+    --on-primary-fixed: #0F274D;
+    --on-primary-fixed-variant: #183B72;
+    --on-surface: #1C1B18;
+    --on-surface-variant: #46443E;
+    --secondary-container: #E6ECF7;
+    --outline: #66625A;
+    --outline-variant: #C7C2B6;
+    --border: #E3DFD6;
+    --border-strong: #CBC6BA;
+    --border-default: #E3DFD6;
+    --border-soft: #EDEAE2;
+    --field-border: #7F7A70;
     --success-bg: #DCFCE7;
     --success-text: #166534;
     --info-bg: #DBEAFE;
-    /* 状态色只有 success/error 带 border 档，warning/info 缺一档会让「警告块 / 提示块」
-       只能退回 Tailwind 的 `border-amber-200` / `border-blue-200`（视觉基准单点门禁 V2）。
-       取值就是原来那两处用的色板档，不引入新色相。 */
     --info-border: #BFDBFE;
     --info-text: #1D4ED8;
     --review-bg: #FFEDD5;
@@ -152,23 +147,27 @@
     --warning-bg: #FEF3C7;
     --warning-border: #FDE68A;
     --warning-text: #92400E;
-    --error-bg: #ffdad6;
-    --error-border: #f2b8a6;
-    --error-text: #93000a;
+    --error-bg: #FFDAD6;
+    --error-border: #F2B8A6;
+    --error-text: #93000A;
     --path-line: #CBD5E1;
-    --surface-tint: #2c50da;
-    --inverse-surface: #293040;
-    --inverse-on-surface: #edf0ff;
+    --surface-tint: #2C5599;
+    --inverse-surface: #262521;
+    --inverse-on-surface: #F7F5F0;
 
-    /* Review Queue P1 tokens */
-    --brand-blue: #0F3CC9;
-    --brand-blue-hover: #0B2FA3;
-    --brand-blue-soft: #E8EEFF;
-    --brand-border: #C9D6FF;
+    /* Review Queue tokens */
+    --brand-blue: #24549E;
+    --brand-blue-hover: #1B417C;
+    --brand-blue-soft: #EBF1FA;
+    --brand-border: #C7D8F0;
+
+    /* Desktop motion & ergonomics */
+    --ease-desktop: cubic-bezier(0.22, 1, 0.36, 1);
   }
 
   html {
     background: var(--app-bg);
+    overscroll-behavior: none;
   }
 
   * {
@@ -181,10 +180,13 @@
     background: var(--app-bg);
     color: var(--on-surface);
     font-family:
-      "PingFang SC", "Microsoft YaHei", "Noto Sans CJK SC", "Segoe UI", system-ui,
-      sans-serif;
-    line-height: 1.6;
+      "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", "Noto Sans CJK SC",
+      -apple-system, BlinkMacSystemFont, "Segoe UI", system-ui, sans-serif;
+    line-height: 1.65;
     letter-spacing: 0.01em;
+    -webkit-font-smoothing: antialiased;
+    -moz-osx-font-smoothing: grayscale;
+    overscroll-behavior: none;
   }
 
   #root {
@@ -198,7 +200,7 @@
 
   :where(a, button, input, textarea, select, summary, [tabindex]):focus-visible {
     outline: 2px solid var(--ring);
-    outline-offset: 3px;
+    outline-offset: 2px;
   }
 
   :where(button, input, textarea, select):disabled {
@@ -211,6 +213,42 @@
   select {
     font: inherit;
   }
+
+  kbd {
+    font-variant-numeric: tabular-nums;
+    user-select: none;
+  }
+}
+
+/* Desktop-native chrome discipline: UI chrome is non-selectable while study content stays selectable */
+.shell-sidebar,
+[data-testid="shell-topbar"],
+[role="tablist"],
+[role="separator"] {
+  user-select: none;
+}
+
+/* Slim overlay-style desktop scrollbars */
+::-webkit-scrollbar {
+  width: 7px;
+  height: 7px;
+}
+
+::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+::-webkit-scrollbar-thumb {
+  background: rgba(28, 27, 24, 0.16);
+  border-radius: 9999px;
+  border: 2px solid transparent;
+  background-clip: padding-box;
+}
+
+::-webkit-scrollbar-thumb:hover {
+  background: rgba(28, 27, 24, 0.3);
+  border: 2px solid transparent;
+  background-clip: padding-box;
 }
 
 .shell-navigation-dialog {
@@ -245,6 +283,18 @@
 
 .shell-skip-link:focus {
   transform: translateY(0);
+}
+
+/* 设置布局（S1）：窄屏是一条顶部分类带 + 下方内容，宽屏才是左导航 + 内容。
+   这个方向只属于设置模式——工作台永远是横向三栏，所以用 data-settings 收窄影响面。 */
+.app-shell[data-settings="true"] {
+  flex-direction: column;
+}
+
+@media (min-width: 768px) {
+  .app-shell[data-settings="true"] {
+    flex-direction: row;
+  }
 }
 
 /* The compatibility workbench owns its header/footer. Match its fixed footer

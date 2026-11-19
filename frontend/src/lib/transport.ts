@@ -8,7 +8,7 @@ import {
 } from './desktop-api'
 
 export type TransportRequest = {
-  method: 'GET' | 'POST' | 'PUT' | 'DELETE'
+  method: 'GET' | 'POST' | 'PUT' | 'PATCH' | 'DELETE'
   path: string
   query?: Record<string, string>
   json?: unknown

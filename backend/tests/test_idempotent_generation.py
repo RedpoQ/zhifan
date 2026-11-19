@@ -7,6 +7,8 @@ from pathlib import Path
 
 import pytest
 
+from tests.model_support import JudgmentStubModel, use_stub_model
+
 from app.services.learning_unit_service import (
     generate_learning_units_for_document,
     save_learning_units,
@@ -23,6 +25,12 @@ from app.storage.repositories import (
     list_answer_attempts,
     list_weakness_items,
 )
+
+
+@pytest.fixture(autouse=True)
+def _stub_model(monkeypatch: pytest.MonkeyPatch) -> None:
+    """These tests are about persistence/answer flow, not model availability."""
+    use_stub_model(monkeypatch, JudgmentStubModel())
 
 
 @pytest.fixture()

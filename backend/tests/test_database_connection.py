@@ -16,6 +16,8 @@ from typing import Iterator
 
 import pytest
 
+from tests.model_support import use_stub_model
+
 from app.services import (
     ai_learning_service,
     document_ingestion,
@@ -36,6 +38,12 @@ from app.storage import (
     insert_question,
     insert_weakness_item,
 )
+
+
+@pytest.fixture(autouse=True)
+def _stub_model(monkeypatch: pytest.MonkeyPatch) -> None:
+    """These tests are about persistence/answer flow, not model availability."""
+    use_stub_model(monkeypatch)
 
 
 @pytest.fixture()
@@ -447,6 +455,11 @@ def _seed_pending_review_task(db_path: Path) -> str:
         )
         conn.commit()
 
+    # 连接生命周期测试需要已有历史任务，不能依赖退役后的自动补建。
+    from tests.legacy_review_fixtures import seed_task
+    with database.get_connection(db_path) as conn:
+        seed_task(conn, "weakness-conn")
+        conn.commit()
     task = review_task_service.get_or_create_review_task("weakness-conn", db_path=db_path)
     assert task is not None
     return task.id
@@ -471,15 +484,14 @@ def test_review_task_start_commits_and_closes(
     task_id = _seed_pending_review_task(db_path)
     captured = _spy_on_connection(monkeypatch, review_task_service)
 
-    task = review_task_service.start_review_task(task_id, db_path=db_path)
+    # start 对历史任务拒绝，也必须释放事务和连接，逐字段保持业务行。
+    from tests.legacy_review_fixtures import snapshot
+    before = snapshot(db_path)
+    with pytest.raises(review_task_service.LegacyWeaknessReviewTaskReadOnlyError):
+        review_task_service.start_review_task(task_id, db_path=db_path)
 
-    assert task is not None
-    assert task.status == "in_progress"
-    assert task.started_at is not None
-    # BEGIN IMMEDIATE + conn.commit() inside the block is visible to a new reader.
-    status, started_at = _task_state(db_path, task_id)
-    assert status == "in_progress"
-    assert started_at is not None
+    assert _task_state(db_path, task_id) == ("pending", None)
+    assert snapshot(db_path) == before
     assert len(captured) == 1
     assert _is_closed(captured[0])
 
@@ -495,18 +507,20 @@ def test_review_task_start_rolls_back_when_the_body_fails(
 
     def fail_after_the_update(conn, review_task_id):
         calls["count"] += 1
-        if calls["count"] > 1:
-            raise RuntimeError("injected post-write failure")
-        return real_get_review_task(conn, review_task_id)
+        # 状态更新路径已冻结；在事务内的加载点注入真实写入后异常，仍验证完整回滚。
+        assert conn.in_transaction is True
+        conn.execute("UPDATE review_tasks SET status='in_progress', started_at='injected' WHERE id=?", (review_task_id,))
+        assert real_get_review_task(conn, review_task_id)["status"] == "in_progress"
+        raise RuntimeError("injected post-write failure")
 
-    # The UPDATE already ran; the second read is where the failure lands.
+    # 加载点的真实写入必须随异常回滚，不能泄漏连接或部分状态。
     monkeypatch.setattr(review_task_service, "get_review_task", fail_after_the_update)
 
     with pytest.raises(RuntimeError) as caught:
         review_task_service.start_review_task(task_id, db_path=db_path)
 
     assert str(caught.value) == "injected post-write failure"
-    assert calls["count"] == 2
+    assert calls["count"] == 1
     # The whole BEGIN IMMEDIATE transaction rolled back and the connection closed.
     assert _task_state(db_path, task_id) == ("pending", None)
     assert captured
@@ -632,9 +646,6 @@ def test_ai_learning_generation_rolls_back_when_the_write_fails(
         database,
         "get_default_database_path",
         lambda: data_root / "index" / "zhifan.sqlite3",
-    )
-    monkeypatch.setattr(
-        ai_learning_service.settings, "CONFIG_FILE", tmp_path / "config.json"
     )
     for name in (
         "DEEPSEEK_API_KEY",

@@ -174,6 +174,101 @@ def test_documents_missing_route_and_business_error(worker: WorkerProcess) -> No
     assert detail["code"] == "UNSUPPORTED_FILE_TYPE"
 
 
+def test_study_thread_creation_and_resume_across_ipc_restart(tmp_path: Path) -> None:
+    home = tmp_path / "home"
+    data = tmp_path / "data"
+    home.mkdir()
+    data.mkdir()
+
+    def call(worker: WorkerProcess, method: str, path: str, *, status=200, body=None) -> dict:
+        request = {"op": "call", "id": path, "method": method, "path": path}
+        if body is not None:
+            request["json"] = body
+        worker.send(request)
+        frame = worker.read()
+        assert frame["status"] == status, frame
+        return json.loads(frame["body"])
+
+    first = WorkerProcess(home, data)
+    try:
+        read_ready(first)
+        created = call(first, "POST", "/api/study-threads", status=201, body={
+            "idempotencyKey": "ipc-report-thread",
+            "problemStatement": "向同事讲清实验报告的结论",
+        })["bundle"]
+        thread_path = f"/api/study-threads/{created['thread']['id']}"
+        assert created["artifactNoteState"]["status"] == "ready"
+        assert created["sourceState"]["status"] == "none"
+        assert created["thread"]["conversationId"]
+        note = created["artifactNoteState"]["note"]
+        call(first, "POST", f"{thread_path}/checkpoints", body={
+            "idempotencyKey": "ipc-report-checkpoint",
+            "expectedThreadRevision": created["thread"]["revision"],
+            "entryKind": "correction",
+            "learnerQuote": "观察到相关性",
+            "nextAction": "换一张图再解释",
+            "note": {
+                "confirmed": True,
+                "appendMarkdown": "先说明相关性，再讲证据的边界。",
+                "expectedRevision": note["revision"],
+            },
+        })
+        saved = call(first, "GET", thread_path)
+    finally:
+        first.close()
+
+    restarted = WorkerProcess(home, data)
+    try:
+        read_ready(restarted)
+        resumed = call(restarted, "GET", thread_path)
+        assert resumed == saved
+        assert resumed["artifactNoteState"]["note"]["revision"] == note["revision"] + 1
+        assert "相关性" in resumed["artifactNoteState"]["note"]["bodyMarkdown"]
+        assert resumed["thread"]["nextAction"] == "换一张图再解释"
+        challenge = call(restarted, "POST", f"{thread_path}/challenges", body={
+            "idempotencyKey": "ipc-report-challenge",
+            "expectedThreadRevision": resumed["thread"]["revision"],
+            "mode": "manual",
+            "promptBody": "图 3 能支持什么结论？",
+        })["challenge"]
+        submit_path = f"{thread_path}/challenges/{challenge['promptId']}/submit"
+        submission = {"idempotencyKey": "ipc-report-answer", "answerText": "图中只观察到相关性。"}
+        answer = call(restarted, "POST", submit_path, body=submission)["submission"]
+        replay = call(restarted, "POST", submit_path, body=submission)
+        assert replay["status"] == "already_applied"
+        assert replay["submission"] == answer
+        assert answer["formalJudgement"]["source"] == "not_judged"
+        recovered = call(restarted, "GET", thread_path)
+        assert recovered["activeChallenge"] is None
+        # The saved answer is one snapshot: the same facts the submit receipt
+        # returned are readable through IPC after a restart, and by prompt id.
+        assert recovered["latestSubmission"] == answer
+        read_back = call(
+            restarted,
+            "GET",
+            f"{thread_path}/challenges/{challenge['promptId']}",
+        )
+        assert read_back["answerText"] == answer["answerText"]
+        assert read_back["responseId"] == answer["responseId"]
+        assert read_back["formalJudgement"] == answer["formalJudgement"]
+        # PATCH is the revision-guarded thread update; the IPC worker must carry
+        # it (the browser transport is not the only way in).
+        patched = call(restarted, "PATCH", thread_path, body={
+            "idempotencyKey": "ipc-report-patch",
+            "expectedThreadRevision": recovered["thread"]["revision"],
+            "nextAction": "明天用 /26 迁移题再练一次",
+        })
+        assert patched["thread"]["nextAction"] == "明天用 /26 迁移题再练一次"
+        conflict = call(restarted, "PATCH", thread_path, status=409, body={
+            "idempotencyKey": "ipc-report-patch-stale",
+            "expectedThreadRevision": recovered["thread"]["revision"],
+            "nextAction": "用旧版本再改一次",
+        })
+        assert conflict["detail"]["code"] == "REVISION_CONFLICT"
+    finally:
+        restarted.close()
+
+
 def test_multipart_upload_reaches_the_real_endpoint(worker: WorkerProcess) -> None:
     content = b"# Heading\n\nA short note for the IPC upload test.\n"
     worker.send(
@@ -311,3 +406,90 @@ def test_shutdown_exits_zero_and_stdout_stays_protocol_only(tmp_path: Path) -> N
             assert frame["op"] in {"ready", "result", "error"}, frame
     finally:
         process.close()
+
+
+def _seed_desktop_conversation(data_dir: Path) -> tuple[str, str]:
+    """Write the SQLite file the worker will open (before it starts)."""
+
+    from datetime import UTC, datetime
+
+    from app.services.agent.agent_store import RunRecord
+    from app.services.agent.conversation_service import ConversationService
+    from app.services.agent_store_sqlite import build_store
+    from app.storage import database
+
+    db_path = data_dir / "index" / "zhifan.sqlite3"
+    database.init_database(db_path)
+    store = build_store(db_path)
+    conversations = ConversationService(store)
+    now = datetime.now(UTC)
+    conversation = conversations.create(title="桌面历史")
+    conversations.append(conversation.id, role="user", content="请出卡片")
+    # New shape: artifact id lives on the assistant message refs.
+    conversations.append(
+        conversation.id,
+        role="assistant",
+        content="已为你生成卡片。",
+        refs=[{"kind": "artifact", "artifactId": "art_ipc_new"}],
+    )
+    # Old shape: only run_events knows about this card.
+    store.insert_run(
+        RunRecord(
+            id="run_ipc_old",
+            conversation_id=conversation.id,
+            state="running",
+            runtime_kind="native",
+            config={},
+            user_input="旧卡片",
+            created_at=now,
+            updated_at=now,
+        )
+    )
+    store.append_event(
+        run_id="run_ipc_old",
+        event_type="artifact_ready",
+        timestamp=now,
+        payload={"artifactId": "art_ipc_old", "kind": "openui", "rendererKind": "openui"},
+    )
+    return conversation.id
+
+
+def test_conversation_history_returns_artifact_ids_over_desktop_ipc(tmp_path: Path) -> None:
+    home = tmp_path / "home"
+    data = tmp_path / "data"
+    home.mkdir()
+    data.mkdir()
+    conversation_id = _seed_desktop_conversation(data)
+
+    worker = WorkerProcess(home, data)
+    try:
+        read_ready(worker)
+        worker.send(
+            {
+                "op": "call",
+                "id": "messages",
+                "method": "GET",
+                "path": f"/api/conversations/{conversation_id}/messages",
+            }
+        )
+        worker.send(
+            {
+                "op": "call",
+                "id": "artifacts",
+                "method": "GET",
+                "path": f"/api/conversations/{conversation_id}/artifacts",
+            }
+        )
+        frames = worker.read_many(2)
+        messages = json.loads(frames["messages"]["body"])["messages"]
+        refs = [
+            ref
+            for row in messages
+            for ref in row["refs"]
+            if isinstance(ref, dict) and ref.get("artifactId") == "art_ipc_new"
+        ]
+        assert len(refs) == 1, "desktop IPC must preserve the message's own artifact ref"
+        artifacts = json.loads(frames["artifacts"]["body"])["artifacts"]
+        assert [item["artifactId"] for item in artifacts] == ["art_ipc_old"]
+    finally:
+        worker.close()

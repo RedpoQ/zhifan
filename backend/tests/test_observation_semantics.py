@@ -3,6 +3,7 @@ import json
 
 import pytest
 
+from tests.legacy_review_fixtures import snapshot, seed_validation
 from app.services import answer_service
 from app.storage import database, init_database, list_answer_attempts
 from app.storage.history import upgrade_observation_context, learner_observation
@@ -86,8 +87,13 @@ def test_blank_rejected_without_scorer_or_attempt(answer, review, monkeypatch):
     before = _row('weakness_items', weakness)
     monkeypatch.setattr(answer_service, '_judge_persisted_text_answer', lambda **kwargs: pytest.fail('scorer ran'))
     path = f'/api/review-tasks/{task}/validate' if review else f'/api/questions/{question}/answer'
+    # 冻结检查先于评分；普通空白仍为 422，历史 weakness 验证为 409。
+    frozen = snapshot(database.get_default_database_path())
     response = client.post(path, json={'answer': answer, 'idempotencyKey': 'blank-key-001'})
-    assert response.status_code == 422
+    assert response.status_code == (409 if review else 422)
+    if review:
+        assert response.json()['detail']['code'] == 'LEGACY_WEAKNESS_READ_ONLY'
+    assert snapshot(database.get_default_database_path()) == frozen
     assert _row('weakness_items', weakness) == before
     with database.get_connection(database.get_default_database_path()) as conn:
         assert conn.execute('SELECT COUNT(*) FROM answer_attempts').fetchone()[0] == 1
@@ -100,6 +106,19 @@ def test_skip_is_persisted_without_scorer_or_weakness_mutation(review, monkeypat
     monkeypatch.setattr(answer_service, '_judge_persisted_text_answer', lambda **kwargs: pytest.fail('scorer ran'))
     path = f'/api/review-tasks/{task}/validate' if review else f'/api/questions/{question}/answer'
     body = {'action': 'skip', 'idempotencyKey': 'skip-key-001'}
+    # 新 skip 验证也拒绝；幂等重放只读取显式种下的历史 skip。
+    frozen = snapshot(database.get_default_database_path())
+    if review:
+        rejected = client.post(path, json=body)
+        assert rejected.status_code == 409
+        assert rejected.json()['detail']['code'] == 'LEGACY_WEAKNESS_READ_ONLY'
+        assert snapshot(database.get_default_database_path()) == frozen
+        context = {'formatVersion': 2, 'provenance': 'review_validation_api',
+                   'observationKind': 'skip', 'scorerRan': False, 'criterionApplicable': False,
+                   'performanceResult': None, 'rawSubmission': {'action': 'skip'},
+                   'evaluationCriterion': 'not_applicable'}
+        seed_validation(database.get_default_database_path(), task, answer='', key=body['idempotencyKey'], result='unknown', action='skip', context=context)
+        frozen = snapshot(database.get_default_database_path())
     response = client.post(path, json=body)
     assert response.status_code == 200
     result = response.json()
@@ -122,6 +141,7 @@ def test_skip_is_persisted_without_scorer_or_weakness_mutation(review, monkeypat
         assert replay['taskStatus'] == 'awaiting_validation'
         assert client.post(path, json={**body, 'action': 'answer', 'answer': '回答'}).status_code == 409
         assert _row('review_tasks', task)['validation_count'] == 1
+        assert snapshot(database.get_default_database_path()) == frozen
 
 
 @pytest.mark.parametrize('answer', ['我不会', '不知道', 'idk', '不确定'])
@@ -150,6 +170,14 @@ def test_unknown_does_not_overwrite_failure_and_replays():
     before = _row('weakness_items', weakness)
     body = {'answer': 'nonempty', 'idempotencyKey': 'unknown-key-001'}
     path = f'/api/review-tasks/{task}/validate'
+    # 新的未知验证不再写证据；冻结前 unknown 仍可同键重放。
+    frozen = snapshot(database.get_default_database_path())
+    rejected = client.post(path, json=body)
+    assert rejected.status_code == 409
+    assert rejected.json()['detail']['code'] == 'LEGACY_WEAKNESS_READ_ONLY'
+    assert snapshot(database.get_default_database_path()) == frozen
+    seed_validation(database.get_default_database_path(), task, answer=body['answer'], key=body['idempotencyKey'], result='unknown', context={'formatVersion': 2, 'provenance': 'review_validation_api', 'observationKind': 'unknown', 'scorerRan': False, 'criterionApplicable': False, 'performanceResult': None})
+    frozen = snapshot(database.get_default_database_path())
     response = client.post(path, json=body).json()
     assert response['observation']['observationKind'] == 'unknown'
     assert response['observation']['scorerRan'] is False
@@ -162,6 +190,7 @@ def test_unknown_does_not_overwrite_failure_and_replays():
     assert replay['replayed'] and replay['attemptId'] == response['attemptId']
     assert replay['observation'] == response['observation']
     assert replay['taskStatus'] == 'awaiting_validation'
+    assert snapshot(database.get_default_database_path()) == frozen
 
 
 @pytest.mark.parametrize('kind', ['unknown', 'answer_submission'])
@@ -209,7 +238,10 @@ def test_skip_then_performance_and_old_replay_preserves_current_task():
     task, _, weakness, _ = _seed_awaiting_task(suffix='skip-then-answer')
     route = f'/api/review-tasks/{task}/validate'
     skip_body = {'action': 'skip', 'idempotencyKey': 'skip-before-performance'}
+    # 跨轮次只读重放以两条冻结前事实为前提，不能再通过验证 API 写入。
+    seed_validation(database.get_default_database_path(), task, answer='', key=skip_body['idempotencyKey'], result='unknown', action='skip', context={'formatVersion': 2, 'provenance': 'review_validation_api', 'observationKind': 'skip'})
     skipped = client.post(route, json=skip_body).json()
+    seed_validation(database.get_default_database_path(), task, key='performance-after-skip')
     performance = client.post(route, json={
         'answer': '正确', 'idempotencyKey': 'performance-after-skip',
     }).json()

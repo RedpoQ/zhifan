@@ -1,5 +1,5 @@
 /**
- * 八个 catalog 组件的渲染实现。
+ * 十一个 catalog 组件（v1 八个 + v2 `diagram` / `codeTrace` / `plot`）的渲染实现。
  *
  * 安全约定（A30）：
  * - 所有属性都作为 React 文本节点渲染：没有 `dangerouslySetInnerHTML`，不解析
@@ -15,7 +15,9 @@ import type { ReactNode } from 'react'
 
 import type { OpenUIAnswer, OpenUILocalAction } from '@/lib/workspace/openui/actions'
 import type { OpenUIResultStatus } from '@/lib/workspace/openui/catalog'
-import type { OpenUIInteractiveState } from '@/lib/workspace/openui/state'
+import type { OpenUIPracticeChoice } from '@/lib/workspace/openui/practice'
+import { boundSliderReading, type OpenUIInteractiveState } from '@/lib/workspace/openui/state'
+import { activeTraceStep, layoutDiagram, plotGeometry } from '@/lib/workspace/openui/visuals'
 import type { OpenUIDocumentNode, OpenUINormalizedNode } from '@/lib/workspace/openui/validate'
 
 export type OpenUIBlockHandlers = {
@@ -26,6 +28,13 @@ export type OpenUIBlockHandlers = {
 export interface OpenUIBlockProps {
   node: OpenUIDocumentNode
   state: OpenUIInteractiveState
+  /**
+   * 该组件适用的已验证选项绑定（未绑定/不适用时是 `null`）。有绑定时，选项文本
+   * 来自绑定而不是文档属性，提交也以题目 key 为准。
+   */
+  practice?: OpenUIPracticeChoice | null
+  /** 整份文档的节点：`bindSliderId` 要在这个范围内解析。 */
+  documentNodes: OpenUIDocumentNode[]
   handlers: OpenUIBlockHandlers
 }
 
@@ -106,7 +115,7 @@ function Block({
   )
 }
 
-export function OpenUIBlock({ node, state, handlers }: OpenUIBlockProps) {
+export function OpenUIBlock({ node, state, practice, handlers, documentNodes }: OpenUIBlockProps) {
   if (node.component === 'unsupported') {
     return (
       <Block node={node} title="暂不支持的组件">
@@ -134,9 +143,15 @@ export function OpenUIBlock({ node, state, handlers }: OpenUIBlockProps) {
     case 'shortAnswer':
       return <ShortAnswerBlock node={node} state={state} handlers={handlers} />
     case 'choice':
-      return <ChoiceBlock node={node} state={state} handlers={handlers} />
+      return <ChoiceBlock node={node} state={state} practice={practice ?? null} handlers={handlers} />
     case 'result':
       return <ResultBlock node={node} />
+    case 'diagram':
+      return <DiagramBlock node={node} />
+    case 'codeTrace':
+      return <CodeTraceBlock node={node} state={state} documentNodes={documentNodes} />
+    case 'plot':
+      return <PlotBlock node={node} state={state} documentNodes={documentNodes} />
   }
 }
 
@@ -270,7 +285,7 @@ function ResultBlock({ node }: { node: OpenUINormalizedNode }) {
   return (
     <Block node={node} title={title ?? '结果反馈'}>
       {status ? (
-        <p className="text-sm font-semibold text-[var(--ink)]" data-testid="openui-result-status">
+        <p className="text-sm font-semibold text-[var(--ink)]" data-testid="openui-result-status" data-state={status}>
           {labels[status]}
         </p>
       ) : null}
@@ -281,6 +296,307 @@ function ResultBlock({ node }: { node: OpenUINormalizedNode }) {
       ) : null}
       <p className="mt-2 text-xs text-[var(--secondary)]">
         这里只是反馈展示，不构成本轮掌握证据。
+      </p>
+    </Block>
+  )
+}
+
+// ---------------------------------------------------------------------------
+// v2 图形（后端不生成、不解析 SVG；这里只把结构化数据画出来）
+// ---------------------------------------------------------------------------
+
+type OpenUIRecord = Record<string, string | number>
+
+function recordsProp(node: OpenUINormalizedNode, key: string): OpenUIRecord[] {
+  const entries = node.props[key]
+  if (!Array.isArray(entries)) return []
+  return entries.flatMap((entry) => {
+    if (typeof entry !== 'object' || entry === null) return []
+    const record = entry as OpenUIRecord
+    const wellFormed = Object.values(record).every(
+      (value) => typeof value === 'string' || typeof value === 'number',
+    )
+    return wellFormed ? [record] : []
+  })
+}
+
+function recordText(record: OpenUIRecord, key: string): string | null {
+  const value = record[key]
+  return typeof value === 'string' && value.trim().length > 0 ? value.trim() : null
+}
+
+function recordNumber(record: OpenUIRecord, key: string): number | null {
+  const value = record[key]
+  return typeof value === 'number' && Number.isFinite(value) ? value : null
+}
+
+function clipLabel(value: string, max: number): string {
+  const trimmed = value.trim()
+  return trimmed.length > max ? `${trimmed.slice(0, Math.max(max - 1, 1))}…` : trimmed
+}
+
+function formatNumber(value: number): string {
+  if (Number.isInteger(value)) return String(value)
+  return String(Math.round(value * 100) / 100)
+}
+
+function DiagramBlock({ node }: { node: OpenUINormalizedNode }) {
+  const title = textProp(node, 'title') ?? '结构图'
+  const inputs = recordsProp(node, 'nodes').flatMap((record) => {
+    const id = recordText(record, 'id')
+    const label = recordText(record, 'label')
+    if (!id || !label) return []
+    const group = recordText(record, 'group')
+    return [{ id, label, ...(group ? { group } : {}) }]
+  })
+  const edgeInputs = recordsProp(node, 'edges').flatMap((record) => {
+    const from = recordText(record, 'from')
+    const to = recordText(record, 'to')
+    if (!from || !to) return []
+    const label = recordText(record, 'label')
+    return [{ from, to, ...(label ? { label } : {}) }]
+  })
+  const layout = layoutDiagram(inputs, edgeInputs)
+  const markerId = `${node.id}-diagram-arrow`
+
+  return (
+    <Block node={node} title={title}>
+      <svg
+        role="img"
+        aria-label={title}
+        viewBox={`0 0 ${layout.width} ${layout.height}`}
+        className="mx-auto block h-auto w-full max-w-[26rem]"
+        data-testid="openui-diagram"
+      >
+        <defs>
+          <marker
+            id={markerId}
+            viewBox="0 0 8 8"
+            refX="7"
+            refY="4"
+            markerWidth="6"
+            markerHeight="6"
+            orient="auto-start-reverse"
+          >
+            <path d="M 0 0 L 8 4 L 0 8 z" fill="var(--secondary)" />
+          </marker>
+        </defs>
+        {layout.edges.map((edge, index) => (
+          <path
+            key={`edge-${index}`}
+            d={edge.path}
+            fill="none"
+            stroke="var(--secondary)"
+            strokeWidth={1.2}
+            markerEnd={`url(#${markerId})`}
+          />
+        ))}
+        {layout.edges.map((edge, index) =>
+          edge.label ? (
+            <text
+              key={`edge-label-${index}`}
+              x={edge.labelAt.x}
+              y={edge.labelAt.y}
+              textAnchor="middle"
+              dominantBaseline="middle"
+              fontSize={9}
+              fill="var(--secondary)"
+            >
+              {clipLabel(edge.label, 12)}
+            </text>
+          ) : null,
+        )}
+        {layout.boxes.map((box) => (
+          <g key={box.id}>
+            <rect
+              x={box.x}
+              y={box.y}
+              width={box.width}
+              height={box.height}
+              rx={8}
+              fill="var(--surface-soft)"
+              stroke="var(--border)"
+            />
+            <text
+              x={box.x + box.width / 2}
+              y={box.y + box.height / 2}
+              textAnchor="middle"
+              dominantBaseline="middle"
+              fontSize={11}
+              fill="var(--ink)"
+            >
+              {clipLabel(box.label, 12)}
+            </text>
+          </g>
+        ))}
+      </svg>
+      <p className="mt-1 text-xs text-[var(--secondary)]">
+        {inputs.length} 个节点 · {edgeInputs.length} 条边；图形由结构化数据绘制。
+      </p>
+    </Block>
+  )
+}
+
+function CodeTraceBlock({
+  node,
+  state,
+  documentNodes,
+}: {
+  node: OpenUINormalizedNode
+  state: OpenUIInteractiveState
+  documentNodes: OpenUIDocumentNode[]
+}) {
+  const title = textProp(node, 'title') ?? '代码轨迹'
+  const language = textProp(node, 'language')
+  const code = textProp(node, 'code') ?? ''
+  const steps = recordsProp(node, 'steps').flatMap((record) => {
+    const line = recordNumber(record, 'line')
+    const note = recordText(record, 'note')
+    if (line === null || !note) return []
+    return [{ line, note }]
+  })
+  const bound = boundSliderReading(node, state, documentNodes)
+  const activeIndex = bound ? activeTraceStep(bound.value, steps.length) : null
+  const activeLine = activeIndex !== null ? steps[activeIndex]?.line ?? null : null
+  const lines = code.split(/\r?\n/)
+
+  return (
+    <Block node={node} title={title}>
+      <div className="overflow-auto rounded-xl border border-[var(--border)] bg-[var(--surface-soft)] p-2">
+        <pre className="font-mono text-xs leading-6 text-[var(--ink)]" data-testid="openui-codetrace-code">
+          {lines.map((line, index) => {
+            const lineNumber = index + 1
+            const active = activeLine === lineNumber
+            return (
+              <div
+                key={lineNumber}
+                data-testid={active ? `openui-codetrace-active-${node.id}` : undefined}
+                data-line={lineNumber}
+                className={active ? 'rounded bg-[var(--warning-bg)]' : undefined}
+              >
+                <span className="mr-2 inline-block w-6 select-none text-right text-[var(--secondary)]">
+                  {lineNumber}
+                </span>
+                <span>{line.length > 0 ? line : ' '}</span>
+              </div>
+            )
+          })}
+        </pre>
+      </div>
+      <ol className="mt-2 list-decimal space-y-1 pl-5 text-sm leading-7 text-[var(--ink)]">
+        {steps.map((step, index) => (
+          <li
+            key={`${step.line}-${index}`}
+            className={index === activeIndex ? 'font-medium' : undefined}
+            data-testid={`openui-codetrace-step-${index}`}
+          >
+            第 {step.line} 行：{step.note}
+          </li>
+        ))}
+      </ol>
+      <p className="mt-1 text-xs text-[var(--secondary)]">
+        {language ? `${language} · ` : ''}
+        {bound
+          ? `联动「${bound.label ?? '参数'}」= ${formatNumber(bound.value)} → 第 ${(activeIndex ?? 0) + 1} 步（范围 ${formatNumber(bound.min)}–${formatNumber(bound.max)}）`
+          : '未联动参数滑杆：按上面顺序阅读每一步。'}
+      </p>
+    </Block>
+  )
+}
+
+function PlotBlock({
+  node,
+  state,
+  documentNodes,
+}: {
+  node: OpenUINormalizedNode
+  state: OpenUIInteractiveState
+  documentNodes: OpenUIDocumentNode[]
+}) {
+  const title = textProp(node, 'title') ?? '曲线'
+  const xLabel = textProp(node, 'xLabel')
+  const yLabel = textProp(node, 'yLabel')
+  const seriesLabel = textProp(node, 'seriesLabel')
+  const xMin = numberProp(node, 'xMin') ?? 0
+  const xMax = numberProp(node, 'xMax') ?? 1
+  const yMin = numberProp(node, 'yMin') ?? 0
+  const yMax = numberProp(node, 'yMax') ?? 1
+  const points = recordsProp(node, 'points').flatMap((record) => {
+    const x = recordNumber(record, 'x')
+    const y = recordNumber(record, 'y')
+    return x === null || y === null ? [] : [{ x, y }]
+  })
+  const bound = boundSliderReading(node, state, documentNodes)
+  const geometry = plotGeometry({ xMin, xMax, yMin, yMax, points, markerValue: bound?.value ?? null })
+  const axisY = geometry.axes[1].y1
+
+  return (
+    <Block node={node} title={title}>
+      <svg
+        role="img"
+        aria-label={title}
+        viewBox={`0 0 ${geometry.width} ${geometry.height}`}
+        className="mx-auto block h-auto w-full max-w-[26rem]"
+        data-testid="openui-plot"
+      >
+        {geometry.axes.map((axis, index) => (
+          <line
+            key={index}
+            x1={axis.x1}
+            y1={axis.y1}
+            x2={axis.x2}
+            y2={axis.y2}
+            stroke="var(--secondary)"
+            strokeWidth={1}
+          />
+        ))}
+        {geometry.path ? (
+          <path d={geometry.path} fill="none" stroke="var(--primary)" strokeWidth={1.6} strokeLinejoin="round" />
+        ) : null}
+        {geometry.marks.map((mark, index) => (
+          <circle key={index} cx={mark.x} cy={mark.y} r={2} fill="var(--primary)" />
+        ))}
+        {geometry.markerX !== null ? (
+          <line
+            data-testid={`openui-plot-marker-${node.id}`}
+            x1={geometry.markerX}
+            y1={geometry.axes[0].y1}
+            x2={geometry.markerX}
+            y2={axisY}
+            stroke="var(--secondary)"
+            strokeWidth={1}
+            strokeDasharray="4 4"
+          />
+        ) : null}
+        <text x={geometry.axes[0].x1} y={axisY + 14} fontSize={9} fill="var(--secondary)" textAnchor="middle">
+          {formatNumber(xMin)}
+        </text>
+        <text x={geometry.width - 14} y={axisY + 14} fontSize={9} fill="var(--secondary)" textAnchor="middle">
+          {formatNumber(xMax)}
+        </text>
+        <text x={geometry.axes[0].x1 - 6} y={geometry.axes[0].y1 + 4} fontSize={9} fill="var(--secondary)" textAnchor="end">
+          {formatNumber(yMax)}
+        </text>
+        <text x={geometry.axes[0].x1 - 6} y={axisY + 4} fontSize={9} fill="var(--secondary)" textAnchor="end">
+          {formatNumber(yMin)}
+        </text>
+        {xLabel ? (
+          <text x={geometry.width / 2} y={geometry.height - 4} fontSize={9} fill="var(--secondary)" textAnchor="middle">
+            {clipLabel(xLabel, 24)}
+          </text>
+        ) : null}
+        {yLabel ? (
+          <text x={10} y={geometry.height / 2} fontSize={9} fill="var(--secondary)" textAnchor="middle">
+            {clipLabel(yLabel, 16)}
+          </text>
+        ) : null}
+      </svg>
+      <p className="mt-1 text-xs text-[var(--secondary)]">
+        {seriesLabel ? `${seriesLabel} · ` : ''}
+        {points.length} 个数据点（x {formatNumber(xMin)}–{formatNumber(xMax)}，y {formatNumber(yMin)}–{formatNumber(yMax)}）
+        {bound
+          ? `；联动「${bound.label ?? '参数'}」= ${formatNumber(bound.value)}`
+          : ''}
       </p>
     </Block>
   )
@@ -447,46 +763,56 @@ function ShortAnswerBlock({
 function ChoiceBlock({
   node,
   state,
+  practice,
   handlers,
 }: {
   node: OpenUINormalizedNode
   state: OpenUIInteractiveState
+  practice: OpenUIPracticeChoice | null
   handlers: OpenUIBlockHandlers
 }) {
   const prompt = textProp(node, 'prompt') ?? '选择作答'
   const hint = textProp(node, 'hint')
   const submitLabel = textProp(node, 'submitLabel') ?? '提交选择'
-  const options = listProp(node, 'options')
-  const selected = state.selections[node.id]
+  // 有绑定时选项来自题目（后端验证过的绑定），文档里的同名属性不参与。
+  const options = practice ? practice.options.map((option) => option.text) : listProp(node, 'options')
+  const multiple = practice?.multiple ?? false
+  const selected = state.selections[node.id] ?? []
   const submitted = Boolean(state.submissions[node.id])
   const groupName = `${node.id}-choice`
+  const helpId = `${node.id}-choice-help`
 
   return (
     <Block node={node} title={prompt}>
-      <div role="radiogroup" aria-label={prompt} className="space-y-1">
+      <fieldset className="space-y-1" disabled={submitted}>
+        <legend className="sr-only">{prompt}</legend>
         {options.map((option, index) => (
-          <label key={index} className="flex items-center gap-2 text-sm text-[var(--ink)]">
+          <label key={index} className="flex items-start gap-2 text-sm text-[var(--ink)]">
             <input
-              type="radio"
-              name={groupName}
-              checked={selected === index}
-              disabled={submitted}
+              type={multiple ? 'checkbox' : 'radio'}
+              name={multiple ? undefined : groupName}
+              className="mt-0.5"
+              checked={selected.includes(index)}
+              aria-describedby={helpId}
               onChange={() => handlers.local({ type: 'select-option', componentId: node.id, optionIndex: index })}
             />
             <span className="break-words">{option}</span>
           </label>
         ))}
-      </div>
-      {hint ? <p className="mt-1 text-xs text-[var(--secondary)]">{hint}</p> : null}
+      </fieldset>
+      <p id={helpId} className="mt-1 text-xs text-[var(--secondary)]">
+        {multiple ? '多选题：可以选中多项，提交前可随时取消。' : '单选题：只能选中一项。'}
+        {hint ? ` ${hint}` : ''}
+      </p>
       <div className="mt-2 flex items-center gap-2">
         <button
           type="button"
-          disabled={submitted || selected === undefined}
+          disabled={submitted || selected.length === 0}
           onClick={() => {
-            if (selected === undefined) return
-            handlers.submit(node.id, { kind: 'choice', optionIndex: selected })
+            if (selected.length === 0) return
+            handlers.submit(node.id, { kind: 'choice', optionIndices: [...selected] })
           }}
-          className="rounded-xl bg-[var(--primary)] px-3 py-1.5 text-sm font-medium text-[var(--on-primary)] disabled:opacity-50"
+          className="rounded-xl bg-[var(--primary)] px-3 py-1.5 text-sm font-medium text-[var(--on-primary)] focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--primary)] disabled:opacity-50"
         >
           {submitLabel}
         </button>

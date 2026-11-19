@@ -1,0 +1,548 @@
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { FileUp, Plus, Search } from 'lucide-react'
+
+import { Button } from '@/components/ui/button'
+import { SURFACE_BLOCK, SURFACE_SECTION } from '@/components/ui/surface'
+import { SUBSECTION_TITLE } from '@/components/ui/typography'
+import { getAgentCapability, listAgentProviders, setAgentActiveProvider } from '@/lib/api'
+import type { AgentCapability, AgentProvider, AgentProviderListResponse } from '@/lib/api-types'
+import { ProviderDetailForm } from './ProviderDetailForm'
+import { ProviderImportDialog } from './ProviderImportDialog'
+import { ProviderPriceEditor } from './ProviderPriceEditor'
+import { ProviderUsagePanel } from './ProviderUsagePanel'
+import {
+  VENDOR_GROUP_ORDER,
+  VENDOR_PRESETS,
+  matchVendorPreset,
+  resolveProviderAuthStatus,
+  type VendorGroup,
+  type VendorPreset,
+} from './vendor-presets'
+
+type ProvidersState =
+  | { status: 'loading' }
+  | { status: 'ready'; providers: AgentProvider[] }
+  | { status: 'error'; message: string }
+
+type CapabilityState =
+  | { status: 'loading' }
+  | { status: 'ready'; capability: AgentCapability }
+  | { status: 'error'; message: string }
+
+type DialogState = { kind: 'import' } | null
+
+interface CatalogEntry {
+  key: string
+  group: VendorGroup
+  name: string
+  preset: VendorPreset | null
+  provider: AgentProvider | null
+  ready: boolean
+  tone: 'ok' | 'warn' | 'muted'
+}
+
+interface AgentProviderSettingsProps {
+  className?: string
+  onChanged?: () => void
+}
+
+function describeError(reason: unknown): string {
+  return reason instanceof Error ? reason.message : '读取 Provider 失败，请稍后重试'
+}
+
+function capabilitySummary(capability: AgentCapability): {
+  label: string
+  detail: string
+  tone: 'ok' | 'pending'
+} {
+  if (!capability.runtime_ready) {
+    return {
+      label: '运行时未装配',
+      detail: '配置可保存，需装配 Agent 运行时后才可对话。',
+      tone: 'pending',
+    }
+  }
+  if (capability.reason === 'no_profile') {
+    return {
+      label: '未配置模型服务商',
+      detail: '从下方选择服务商填写密钥（或选用本地免密模型）即可启用 AI 教练。',
+      tone: 'pending',
+    }
+  }
+  if (capability.reason === 'no_active_provider') {
+    return {
+      label: '未指定默认服务商',
+      detail: '已有可用配置，请在右侧点击「设为默认」。',
+      tone: 'pending',
+    }
+  }
+  if (capability.authStatus === 'credential_unreadable' || capability.credentialReadable === false) {
+    return {
+      label: '密钥不可读',
+      detail: '当前默认服务商的本机密钥不可读，请在下方重新填写并保存。',
+      tone: 'pending',
+    }
+  }
+  const ready =
+    capability.authentication_ready ??
+    (capability.profile_ready && capability.credential_configured && capability.reason === null)
+  if (!ready || capability.reason === 'no_credential') {
+    return {
+      label: '未填写密钥',
+      detail: '未配置密钥时，资料阅读、笔记撰写与手动复查不受限制；填写密钥后可开启 AI 教练。',
+      tone: 'pending',
+    }
+  }
+  if (capability.authStatus === 'ready_keyless_local') {
+    return {
+      label: '本地免密就绪',
+      detail: '当前默认使用本地免密模型，AI 教练已就绪。',
+      tone: 'ok',
+    }
+  }
+  return {
+    label: 'AI 教练已就绪',
+    detail: '运行时、服务商与密钥均已就绪。',
+    tone: 'ok',
+  }
+}
+
+export function AgentProviderSettings({ className, onChanged }: AgentProviderSettingsProps) {
+  const [providers, setProviders] = useState<ProvidersState>({ status: 'loading' })
+  const [capability, setCapability] = useState<CapabilityState>({ status: 'loading' })
+  const [activeProviderId, setActiveProviderId] = useState<string | null>(null)
+  const [selectedKey, setSelectedKey] = useState<string>('preset:deepseek')
+  const [creatingCustom, setCreatingCustom] = useState(false)
+  const [vendorQuery, setVendorQuery] = useState('')
+  const [dialog, setDialog] = useState<DialogState>(null)
+  const requestToken = useRef(0)
+  const capabilityToken = useRef(0)
+  const mounted = useRef(true)
+
+  useEffect(() => {
+    mounted.current = true
+    return () => {
+      mounted.current = false
+    }
+  }, [])
+
+  const applyProviders = useCallback((response: AgentProviderListResponse) => {
+    setProviders({ status: 'ready', providers: response.providers })
+    setActiveProviderId(response.activeProviderId ?? null)
+    if (response.activeProviderId) {
+      const activeRow = response.providers.find((p) => p.providerId === response.activeProviderId)
+      if (activeRow) {
+        const preset = matchVendorPreset(activeRow)
+        setSelectedKey(preset ? `preset:${preset.id}` : `provider:${activeRow.providerId}`)
+        return
+      }
+    }
+    if (response.providers.length > 0) {
+      const first = response.providers[0]
+      const preset = matchVendorPreset(first)
+      setSelectedKey(preset ? `preset:${preset.id}` : `provider:${first.providerId}`)
+    }
+  }, [])
+
+  const loadProviders = useCallback(async () => {
+    const token = ++requestToken.current
+    try {
+      const response = await listAgentProviders()
+      if (token === requestToken.current) {
+        applyProviders(response)
+      }
+    } catch (reason) {
+      if (token === requestToken.current) {
+        setProviders({ status: 'error', message: describeError(reason) })
+      }
+    }
+  }, [applyProviders])
+
+  const loadCapability = useCallback(async () => {
+    const token = ++capabilityToken.current
+    try {
+      const result = await getAgentCapability()
+      if (!mounted.current || token !== capabilityToken.current) return
+      setCapability({ status: 'ready', capability: result })
+      if (result.activeProviderId !== undefined) {
+        setActiveProviderId(result.activeProviderId ?? null)
+      }
+    } catch (reason) {
+      if (!mounted.current || token !== capabilityToken.current) return
+      setCapability((current) =>
+        current.status === 'loading'
+          ? { status: 'error', message: describeError(reason) }
+          : current,
+      )
+    }
+  }, [])
+
+  useEffect(() => {
+    const token = ++requestToken.current
+    let cancelled = false
+    listAgentProviders()
+      .then((response) => {
+        if (!cancelled && token === requestToken.current) {
+          applyProviders(response)
+        }
+      })
+      .catch((reason: unknown) => {
+        if (!cancelled && token === requestToken.current) {
+          setProviders({ status: 'error', message: describeError(reason) })
+        }
+      })
+    return () => {
+      cancelled = true
+    }
+  }, [applyProviders])
+
+  useEffect(() => {
+    void loadCapability()
+  }, [loadCapability])
+
+  function applySaved(provider: AgentProvider) {
+    setProviders((current) => {
+      if (current.status !== 'ready') return current
+      const exists = current.providers.some((item) => item.providerId === provider.providerId)
+      return {
+        status: 'ready',
+        providers: exists
+          ? current.providers.map((item) => (item.providerId === provider.providerId ? provider : item))
+          : [...current.providers, provider],
+      }
+    })
+    setCreatingCustom(false)
+    const preset = matchVendorPreset(provider)
+    setSelectedKey(preset ? `preset:${preset.id}` : `provider:${provider.providerId}`)
+    onChanged?.()
+    void loadCapability()
+  }
+
+  function applyDeleted(providerId: string) {
+    setProviders((current) => {
+      if (current.status !== 'ready') return current
+      return {
+        status: 'ready',
+        providers: current.providers.filter((item) => item.providerId !== providerId),
+      }
+    })
+    setCreatingCustom(false)
+    onChanged?.()
+    void loadCapability()
+  }
+
+  function applyImported(created: AgentProvider[]) {
+    if (created.length === 0) return
+    setProviders((current) => {
+      if (current.status !== 'ready') return current
+      const known = new Set(current.providers.map((item) => item.providerId))
+      return {
+        status: 'ready',
+        providers: [...current.providers, ...created.filter((item) => !known.has(item.providerId))],
+      }
+    })
+    setCreatingCustom(false)
+    const preset = matchVendorPreset(created[0])
+    setSelectedKey(preset ? `preset:${preset.id}` : `provider:${created[0].providerId}`)
+    onChanged?.()
+    void loadCapability()
+  }
+
+  async function handleSetActive(providerId: string) {
+    try {
+      const res = await setAgentActiveProvider(providerId)
+      setActiveProviderId(res.activeProviderId)
+      onChanged?.()
+      void loadCapability()
+    } catch {
+      // 保留当前选中态，由后续刷新的 capability 体现真实状态
+    }
+  }
+
+  const list = useMemo(
+    () => (providers.status === 'ready' ? providers.providers : []),
+    [providers],
+  )
+
+  const catalogEntries = useMemo<CatalogEntry[]>(() => {
+    const matchedProviderIds = new Set<string>()
+    const presetEntries: CatalogEntry[] = VENDOR_PRESETS.map((preset) => {
+      const matched =
+        list.find((p) => matchVendorPreset(p)?.id === preset.id) ?? null
+      if (matched) matchedProviderIds.add(matched.providerId)
+      const auth = matched ? resolveProviderAuthStatus(matched) : null
+      return {
+        key: `preset:${preset.id}`,
+        group: preset.group,
+        name: matched?.name ?? preset.name,
+        preset,
+        provider: matched,
+        ready: auth ? auth.ready : false,
+        tone: auth ? auth.tone : 'muted',
+      }
+    })
+
+    const customEntries: CatalogEntry[] = list
+      .filter((p) => !matchedProviderIds.has(p.providerId))
+      .map((p) => {
+        const auth = resolveProviderAuthStatus(p)
+        return {
+          key: `provider:${p.providerId}`,
+          group: '自定义',
+          name: p.name,
+          preset: null,
+          provider: p,
+          ready: auth.ready,
+          tone: auth.tone,
+        }
+      })
+
+    return [...presetEntries, ...customEntries]
+  }, [list])
+
+  const filteredCatalog = useMemo(() => {
+    const q = vendorQuery.trim().toLowerCase()
+    if (!q) return catalogEntries
+    return catalogEntries.filter(
+      (item) =>
+        item.name.toLowerCase().includes(q) ||
+        item.group.toLowerCase().includes(q),
+    )
+  }, [catalogEntries, vendorQuery])
+
+  const selectedEntry =
+    catalogEntries.find((item) => item.key === selectedKey) ?? catalogEntries[0] ?? null
+  const activeInList = list.some((provider) => provider.providerId === activeProviderId)
+  const resolvedActiveProviderId = activeInList ? activeProviderId : null
+  const capSummary = capability.status === 'ready' ? capabilitySummary(capability.capability) : null
+
+  return (
+    <section
+      aria-labelledby="agent-provider-heading"
+      data-testid="agent-provider-settings"
+      className={className}
+    >
+      {/* 顶部诚实状态条 */}
+      <div
+        data-testid="agent-runtime-row"
+        className={`${SURFACE_BLOCK} flex flex-wrap items-center justify-between gap-2 px-4 py-3 text-sm`}
+      >
+        <div className="space-y-0.5">
+          <div className="flex flex-wrap items-center gap-2">
+            <h3 id="agent-provider-heading" className={SUBSECTION_TITLE}>
+              Provider 状态与目录
+            </h3>
+            {capSummary ? (
+              <span
+                className="rounded-control px-2 py-0.5 text-xs font-medium"
+                style={{
+                  background: capSummary.tone === 'ok' ? 'var(--success-bg)' : 'var(--warning-bg)',
+                  color: capSummary.tone === 'ok' ? 'var(--success-text)' : 'var(--warning-text)',
+                }}
+              >
+                {capSummary.label}
+              </span>
+            ) : null}
+          </div>
+          <p className="text-xs text-[var(--secondary)]">
+            {capability.status === 'loading'
+              ? '正在读取运行状态…'
+              : capability.status === 'error'
+                ? `无法读取运行状态：${capability.message}`
+                : capSummary!.detail}
+          </p>
+        </div>
+
+        <div className="flex shrink-0 items-center gap-1.5">
+          <Button
+            type="button"
+            variant="ghost"
+            className="h-8 min-h-0 px-2.5 text-xs"
+            onClick={() => setDialog({ kind: 'import' })}
+          >
+            <FileUp className="h-3.5 w-3.5" aria-hidden="true" />
+            导入 models.json
+          </Button>
+        </div>
+      </div>
+
+      {providers.status === 'loading' ? (
+        <p className="mt-4 text-sm text-[var(--secondary)]">正在读取模型服务商列表…</p>
+      ) : providers.status === 'error' ? (
+        <div className="mt-4 space-y-2">
+          <p role="alert" className="rounded-card bg-[var(--error-bg)] px-4 py-3 text-sm text-[var(--error-text)]">
+            {providers.message}
+          </p>
+          <Button type="button" variant="secondary" onClick={() => void loadProviders()}>
+            重试
+          </Button>
+        </div>
+      ) : (
+        /* P1 主从双栏（大屏左分组目录 + 右单卡；<1024px 自动折叠为顶部分组下拉选择，防止三栏挤压） */
+        <div className="mt-4 flex flex-col gap-4 lg:flex-row lg:items-start">
+          {/* 窄屏折叠下拉选择器 */}
+          <div className={`${SURFACE_SECTION} flex flex-wrap items-center gap-2 p-3 lg:hidden`}>
+            <label className="flex min-w-0 flex-1 items-center gap-2 text-xs font-medium">
+              <span className="shrink-0 text-[var(--secondary)]">选择服务商</span>
+              <select
+                aria-label="选择模型服务商"
+                value={creatingCustom ? '__custom__' : (selectedEntry?.key ?? '')}
+                onChange={(event) => {
+                  const val = event.target.value
+                  if (val === '__custom__') {
+                    setCreatingCustom(true)
+                  } else {
+                    setCreatingCustom(false)
+                    setSelectedKey(val)
+                  }
+                }}
+                className="min-h-9 min-w-0 flex-1 rounded-control border border-[var(--field-border)] bg-[var(--panel-bg)] px-2.5 text-xs text-[var(--ink)]"
+              >
+                {VENDOR_GROUP_ORDER.map((grp) => {
+                  const items = catalogEntries.filter((item) => item.group === grp)
+                  if (items.length === 0) return null
+                  return (
+                    <optgroup key={grp} label={grp}>
+                      {items.map((item) => (
+                        <option key={item.key} value={item.key}>
+                          {item.name}
+                          {item.provider?.providerId === resolvedActiveProviderId ? ' (默认)' : ''}
+                        </option>
+                      ))}
+                    </optgroup>
+                  )
+                })}
+                <option value="__custom__">+ 自定义服务商</option>
+              </select>
+            </label>
+          </div>
+
+          {/* 桌面宽屏分组厂商目录 */}
+          <aside className={`${SURFACE_SECTION} hidden w-56 shrink-0 flex-col overflow-hidden lg:flex`}>
+            <div className="border-b border-[var(--border-soft)] p-2.5">
+              <div className="flex items-center gap-1.5 rounded-control border border-[var(--field-border)] bg-[var(--panel-bg)] px-2 py-1.5">
+                <Search className="h-3.5 w-3.5 shrink-0 text-[var(--outline)]" aria-hidden="true" />
+                <input
+                  value={vendorQuery}
+                  onChange={(event) => setVendorQuery(event.target.value)}
+                  placeholder="搜索服务商"
+                  aria-label="搜索服务商"
+                  className="w-full bg-transparent text-xs text-[var(--ink)] outline-none"
+                />
+              </div>
+            </div>
+
+            <div className="max-h-96 space-y-3 overflow-y-auto p-2">
+              {VENDOR_GROUP_ORDER.map((grp) => {
+                const items = filteredCatalog.filter((item) => item.group === grp)
+                if (items.length === 0) return null
+                return (
+                  <div key={grp} className="space-y-0.5">
+                    <p className="px-2 py-0.5 text-xs font-medium text-[var(--outline)]">{grp}</p>
+                    {items.map((item) => {
+                      const active = !creatingCustom && selectedEntry?.key === item.key
+                      const isDefault =
+                        item.provider !== null && item.provider.providerId === resolvedActiveProviderId
+                      const dotColor =
+                        item.tone === 'ok'
+                          ? 'var(--success-text)'
+                          : item.tone === 'warn'
+                            ? 'var(--warning-text)'
+                            : 'var(--outline-variant)'
+                      return (
+                        <button
+                          key={item.key}
+                          type="button"
+                          onClick={() => {
+                            setCreatingCustom(false)
+                            setSelectedKey(item.key)
+                          }}
+                          className="flex w-full items-center justify-between gap-1.5 rounded-control px-2.5 py-1.5 text-left text-xs transition-colors hover:bg-[var(--state-hover)]"
+                          style={{
+                            background: active ? 'var(--secondary-container)' : 'transparent',
+                            color: active ? 'var(--primary)' : 'var(--ink)',
+                            fontWeight: active ? 600 : 400,
+                          }}
+                        >
+                          <span className="min-w-0 truncate">
+                            {item.name}
+                            {isDefault ? ' · 默认' : ''}
+                          </span>
+                          <span
+                            className="h-2 w-2 shrink-0 rounded-full"
+                            style={{ background: dotColor }}
+                            aria-hidden="true"
+                          />
+                        </button>
+                      )
+                    })}
+                  </div>
+                )
+              })}
+            </div>
+
+            <div className="border-t border-[var(--border-soft)] p-2">
+              <button
+                type="button"
+                onClick={() => setCreatingCustom(true)}
+                className="flex w-full items-center gap-1.5 rounded-control px-2.5 py-1.5 text-xs font-medium text-[var(--primary)] hover:bg-[var(--state-hover)]"
+              >
+                <Plus className="h-3.5 w-3.5" aria-hidden="true" />
+                自定义服务商
+              </button>
+            </div>
+          </aside>
+
+          {/* 右侧单张服务商配置卡 */}
+          <div className={`${SURFACE_SECTION} min-w-0 flex-1 p-5`}>
+            {creatingCustom ? (
+              <ProviderDetailForm
+                key="new-custom"
+                provider={null}
+                preset={null}
+                onSaved={applySaved}
+                onDeleted={applyDeleted}
+                onCancelNew={() => setCreatingCustom(false)}
+              />
+            ) : selectedEntry ? (
+              <ProviderDetailForm
+                key={selectedEntry.provider?.providerId ?? selectedEntry.key}
+                provider={selectedEntry.provider}
+                preset={selectedEntry.preset}
+                isActiveProvider={
+                  selectedEntry.provider !== null &&
+                  selectedEntry.provider.providerId === resolvedActiveProviderId
+                }
+                onSetActive={(id) => void handleSetActive(id)}
+                onSaved={applySaved}
+                onDeleted={applyDeleted}
+              />
+            ) : null}
+          </div>
+        </div>
+      )}
+
+      {/* 低频折叠：计费与用量 */}
+      <details className={`${SURFACE_BLOCK} mt-4 px-5 py-3.5`}>
+        <summary className={`cursor-pointer ${SUBSECTION_TITLE}`}>计费</summary>
+        <div className="mt-3 border-t border-[var(--border-soft)] pt-3">
+          <ProviderPriceEditor
+            key={selectedEntry?.provider?.providerId ?? 'none'}
+            provider={selectedEntry?.provider ?? undefined}
+          />
+        </div>
+      </details>
+
+      <details className={`${SURFACE_BLOCK} mt-3 px-5 py-3.5`}>
+        <summary className={`cursor-pointer ${SUBSECTION_TITLE}`}>用量</summary>
+        <div className="mt-3 border-t border-[var(--border-soft)] pt-3">
+          <ProviderUsagePanel />
+        </div>
+      </details>
+
+      {dialog?.kind === 'import' ? (
+        <ProviderImportDialog onCancel={() => setDialog(null)} onImported={applyImported} />
+      ) : null}
+    </section>
+  )
+}

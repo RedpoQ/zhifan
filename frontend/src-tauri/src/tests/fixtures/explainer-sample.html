@@ -1,0 +1,70 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>断点 &amp; 纠偏 · 单页可视化学习图解</title>
+  <style>
+    :root {
+      color-scheme: light;
+      --app-bg: #F7F5F0;
+      --primary: #1F4B8F;
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      padding: 32px 20px 56px;
+      background: var(--app-bg);
+      font-family: system-ui, -apple-system, "Segoe UI", "PingFang SC", sans-serif;
+      line-height: 1.65;
+    }
+    main { max-width: 880px; margin: 0 auto; display: grid; gap: 20px; }
+    header, .card { background: #FFFFFF; border-radius: 12px; }
+    .compare-row { display: grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); }
+    .compare-row:last-child { margin-bottom: 0; }
+    .compare-cell > p { margin: 0; }
+    .tag { display: inline-block; font-size: 11px; }
+  </style>
+</head>
+<body>
+  <main>
+    <header>
+      <h1>用 &lt;script&gt; 讲清 &#39;缓存失效&#39;</h1>
+      <p>我把「缓存命中」和「写后读」当成一回事了。</p>
+      <div class="meta">
+        <span class="pill">断点：读写顺序</span>
+        <span class="pill">下一步：补一次失效实验</span>
+      </div>
+    </header>
+
+    <section class="card">
+      <h2>1. 认知路径总览</h2>
+      <div class="flow">
+        <span class="node">卡点问题</span>
+        <span>→</span>
+        <span class="node">正反对照纠偏（2 条）</span>
+      </div>
+    </section>
+
+    <section class="card">
+      <h2>2. 关键纠偏对比（原话 vs 依据）</h2>
+      <div class="compare-row">
+        <div class="compare-cell">
+          <span class="tag">#1 原话 / 断点</span>
+          <p>写后立刻读应该是最新的<br />因为它刚写过。</p>
+        </div>
+        <div class="compare-cell accent">
+          <span class="tag">依据 / 结论修正</span>
+          <p>写操作只更新 store，读缓存要等失效。</p>
+        </div>
+      </div>
+    </section>
+
+    <section class="card">
+      <h2>3. 当前作品草稿</h2>
+      <p class="warn">当前作品草稿状态：missing（历史经过仍完整保留）。</p>
+      <p class="muted">作品草稿当前为空。</p>
+    </section>
+  </main>
+</body>
+</html>

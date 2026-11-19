@@ -26,6 +26,7 @@ from pathlib import Path
 from typing import Callable, Mapping
 
 from app.services.agent.run_service import AgentError
+from app.services.agent.policy_snapshot import ToolPolicyReason
 
 
 class ToolGroup(StrEnum):
@@ -193,7 +194,7 @@ def dispatch_key(context: ToolContext, tool: str) -> str:
     if not key:
         raise ToolNotAllowed(
             f"{tool} needs the dispatch idempotency key",
-            detail={"reason": "dependency_not_ready", "tool": tool},
+            detail={"reason": ToolPolicyReason.UNAVAILABLE.value, "tool": tool},
         )
     return key
 
@@ -216,7 +217,11 @@ def unavailable_handler(name: str, depends_on: str, reason: str) -> ToolHandler:
     def handler(context: ToolContext, arguments: Mapping[str, object]) -> ToolResult:
         raise ToolNotAllowed(
             f"{name} is not available yet: {reason}",
-            detail={"reason": "dependency_not_ready", "tool": name, "dependsOn": depends_on},
+            detail={
+                "reason": ToolPolicyReason.UNAVAILABLE.value,
+                "tool": name,
+                "dependsOn": depends_on,
+            },
         )
 
     return handler

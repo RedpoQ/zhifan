@@ -1,0 +1,1086 @@
+"""Runtime assembly and per-run credential delivery (task B + fix round).
+
+What these tests prove, and why each one exists:
+
+* ``credential_ref`` on the frozen snapshot is turned into an actual runtime
+  credential **for one run only**, via a per-run patch file (0600 in a 0700
+  directory) plus an environment variable handed to the child process, never to
+  ``os.environ``;
+* the patch file and argv never contain the secret, the run directory is removed
+  when the run ends, and the DSH home (0700, session transcripts) is removed too;
+* a provider with no credential (**keyless local gateway**) is a legal state: no
+  credential is read and none is placed anywhere, while a reference whose file
+  became unreadable, or whose stored target no longer matches the ``baseUrl``,
+  fails explicitly;
+* diagnostics are redacted: a credential echoed to stderr cannot reach a run
+  row, an event, an HTTP response or a log line;
+* a credential-delivering runtime is rejected unless it carries the static
+  tool-roster convergence patch, and assembly writes that patch (disabling the
+  full built-in tool roster) before registering the runtime;
+* startup assembly registers the real DSH adapter only when a binary is usable,
+  and reports nothing assembled otherwise (``no_runtime``).
+
+The real gateway run is a separate script (``backend/scripts/
+acceptance_agent_runtime.py``); nothing here needs network, a model or the SDK.
+"""
+
+from __future__ import annotations
+
+import logging
+import os
+import shlex
+import stat
+import sys
+import threading
+import time
+import types
+from dataclasses import dataclass
+from pathlib import Path
+
+import pytest
+from fastapi import FastAPI
+from fastapi.testclient import TestClient
+
+from app.api import agent as agent_api
+from app.services.agent import dsh_runtime as dsh_runtime_module
+from app.services.agent import wiring
+from app.services.agent.dsh_runtime import DshRuntime, DshRuntimeConfig
+from app.services.agent.memory_store import MemoryAgentStore
+from app.services.agent.provider_service import (
+    CREDENTIAL_MISSING,
+    CREDENTIAL_OK,
+    CREDENTIAL_REF_PREFIX,
+    CREDENTIAL_TARGET_MISMATCH,
+    CredentialResolution,
+    ProviderConfigService,
+    ProviderDraft,
+    ProviderModel,
+)
+from app.services.agent.run_credential_delivery import (
+    CREDENTIAL_ENV_PREFIX,
+    KEYLESS_AUTH_PLACEHOLDER,
+    CredentialUnavailable,
+    PerRunRuntimeEnvironment,
+    PreparedRun,
+    dsh_provider_patch,
+)
+from app.services.agent.runtime_adapter import (
+    RuntimeConfigSnapshot,
+    RuntimeStartError,
+    RuntimeStartRequest,
+)
+from app.services.agent.runtime_assembly import (
+    CONVERGENCE_DISABLED_MODULES,
+    CONVERGENCE_PATCH_FILENAME,
+    _is_model_tool_module,
+    convergence_patch_text,
+    register_persisted_runtime,
+)
+from app.services.agent.usage_service import ProviderProfileRegistry
+from app.storage import database
+from tests.agent_support import make_services
+
+SECRET = "sk-unit-test-credential-value-0001"
+GATEWAY = "http://192.168.208.1:3425/v1"
+MODEL = "opencode-go/deepseek-v4.1-flash"
+STATIC_PATCH_TEXT = "- id: tool-bash\n  disabled: true\n"
+
+
+# ---------------------------------------------------------------------------
+# Helpers
+# ---------------------------------------------------------------------------
+
+
+def snapshot(**overrides: object) -> RuntimeConfigSnapshot:
+    values: dict[str, object] = {
+        "provider_profile_id": "provider-a",
+        "provider": "Magpie",
+        "model_id": MODEL,
+        "base_url": GATEWAY,
+        "credential_ref": f"{CREDENTIAL_REF_PREFIX}provider-a",
+        "max_output_tokens": 4096,
+    }
+    values.update(overrides)
+    return RuntimeConfigSnapshot(**values)  # type: ignore[arg-type]
+
+
+@dataclass
+class FakeCredentialSource:
+    resolution: CredentialResolution
+    calls: list[tuple[str, str]]
+
+    def resolve_credential(
+        self, provider_id: str, *, base_url: str
+    ) -> CredentialResolution:
+        self.calls.append((provider_id, base_url))
+        return self.resolution
+
+
+def source_ok(secret: str = SECRET) -> FakeCredentialSource:
+    return FakeCredentialSource(CredentialResolution(CREDENTIAL_OK, secret), [])
+
+
+def static_patch(tmp_path: Path) -> Path:
+    path = tmp_path / "convergence.patch.yml"
+    path.write_text(STATIC_PATCH_TEXT, encoding="utf-8")
+    return path
+
+
+def mode_of(path: Path) -> int:
+    return stat.S_IMODE(path.stat().st_mode)
+
+
+@pytest.fixture()
+def provider_db(tmp_path: Path) -> Path:
+    path = tmp_path / "data" / "index" / "zhifan.sqlite3"
+    database.init_database(path)
+    return path
+
+
+def make_provider_service(provider_db: Path, tmp_path: Path) -> ProviderConfigService:
+    return ProviderConfigService(
+        db_path=provider_db,
+        registry=ProviderProfileRegistry(),
+        secret_dir=tmp_path / "secrets",
+    )
+
+
+def create_provider(
+    service: ProviderConfigService, *, credential: str | None
+) -> str:
+    service.create(
+        ProviderDraft(
+            id="provider-a",
+            name="Magpie",
+            kind="api_key",
+            protocol="openai-compatible",
+            base_url=GATEWAY,
+            models=(ProviderModel(id=MODEL, name=MODEL, max_tokens=4096),),
+            current_model_id=MODEL,
+            credential=credential,
+        )
+    )
+    return "provider-a"
+
+
+# ---------------------------------------------------------------------------
+# Per-run artifacts
+# ---------------------------------------------------------------------------
+
+
+def test_prepare_writes_a_private_per_run_patch_without_the_secret(
+    tmp_path: Path,
+) -> None:
+    environment = PerRunRuntimeEnvironment(
+        root=tmp_path / "run-config", credentials=source_ok()
+    )
+    prepared = environment.prepare(snapshot(), run_id="run-1")
+
+    assert prepared.patches, "a runtime patch must be produced"
+    patch = prepared.patches[0]
+    assert patch.is_file()
+    assert mode_of(patch.parent) == 0o700, "the per-run directory must be 0700"
+    assert mode_of(patch) == 0o600, "the per-run patch must be 0600"
+
+    text = patch.read_text(encoding="utf-8")
+    assert GATEWAY in text and MODEL in text
+    assert SECRET not in text, "the patch must reference the credential, never hold it"
+    env_names = list(prepared.env)
+    assert len(env_names) == 1
+    env_name = env_names[0]
+    assert env_name.startswith(CREDENTIAL_ENV_PREFIX)
+    assert env_name in text, "the patch must name the child-only environment variable"
+    assert prepared.env[env_name] == SECRET
+    assert prepared.redactions == (SECRET,)
+    assert prepared.provider_route and prepared.provider_route in text
+    # Nothing is exported to the parent process.
+    assert env_name not in os.environ
+
+    run_dir = patch.parent
+    prepared.cleanup()
+    assert not run_dir.exists(), "the per-run directory must be removed at the end"
+    prepared.cleanup()  # idempotent
+
+
+def test_prepare_isolates_two_runs(tmp_path: Path) -> None:
+    environment = PerRunRuntimeEnvironment(
+        root=tmp_path / "run-config", credentials=source_ok()
+    )
+    first = environment.prepare(snapshot(), run_id="run-1")
+    second = environment.prepare(snapshot(), run_id="run-2")
+    try:
+        assert first.patches != second.patches
+        assert set(first.env) != set(second.env), "each run gets its own variable name"
+        assert first.env != second.env
+    finally:
+        first.cleanup()
+        second.cleanup()
+
+
+def test_keyless_provider_prepares_a_run_without_reading_a_credential(
+    tmp_path: Path,
+) -> None:
+    """Keyless is legal (migration 0015): no credential source is consulted."""
+
+    source = source_ok()
+    environment = PerRunRuntimeEnvironment(
+        root=tmp_path / "run-config", credentials=source
+    )
+    prepared = environment.prepare(snapshot(credential_ref=""), run_id="run-keyless")
+    try:
+        assert source.calls == [], "a keyless provider must not read a credential"
+        assert prepared.env == {}, "no credential value is placed in the child env"
+        assert prepared.redactions == ()
+        text = prepared.patches[0].read_text(encoding="utf-8")
+        assert "apiKeyEnv" not in text
+        assert f'authorization: "{KEYLESS_AUTH_PLACEHOLDER}"' in text
+    finally:
+        prepared.cleanup()
+
+
+def test_prepare_rejects_a_reference_whose_file_is_unreadable(tmp_path: Path) -> None:
+    environment = PerRunRuntimeEnvironment(
+        root=tmp_path / "run-config",
+        credentials=FakeCredentialSource(CredentialResolution(CREDENTIAL_MISSING), []),
+    )
+    with pytest.raises(CredentialUnavailable) as caught:
+        environment.prepare(snapshot(), run_id="run-1")
+    error = caught.value
+    assert isinstance(error, RuntimeStartError)
+    assert error.code == "MODEL_NOT_CONFIGURED"
+    assert error.provider_code == "MISSING_CREDENTIAL"
+    assert "no_credential" in str(error)
+    assert SECRET not in str(error)
+    # Nothing was prepared, so there is nothing to leak or clean up.
+    assert not (tmp_path / "run-config").exists()
+
+
+def test_prepare_refuses_a_key_stored_for_another_endpoint(tmp_path: Path) -> None:
+    environment = PerRunRuntimeEnvironment(
+        root=tmp_path / "run-config",
+        credentials=FakeCredentialSource(
+            CredentialResolution(CREDENTIAL_TARGET_MISMATCH), []
+        ),
+    )
+    with pytest.raises(CredentialUnavailable) as caught:
+        environment.prepare(
+            snapshot(base_url="http://127.0.0.1:9/v1"), run_id="run-1"
+        )
+    error = caught.value
+    assert error.code == "MODEL_NOT_CONFIGURED"
+    assert error.provider_code == "CREDENTIAL_TARGET_MISMATCH"
+    assert "re-enter" in str(error)
+    assert SECRET not in str(error)
+    assert not (tmp_path / "run-config").exists()
+
+
+def test_prepare_rejects_a_foreign_credential_ref(tmp_path: Path) -> None:
+    source = source_ok()
+    environment = PerRunRuntimeEnvironment(
+        root=tmp_path / "run-config", credentials=source
+    )
+    with pytest.raises(CredentialUnavailable) as caught:
+        environment.prepare(
+            snapshot(credential_ref=f"{CREDENTIAL_REF_PREFIX}another-provider"),
+            run_id="run-1",
+        )
+    assert source.calls == [], "a reference to another provider must never be resolved"
+    assert caught.value.provider_code == "CREDENTIAL_REF_MISMATCH"
+    assert "does not belong" in str(caught.value)
+
+
+def test_patch_maps_protocol_and_rejects_unknown_values(tmp_path: Path) -> None:
+    text = dsh_provider_patch(
+        snapshot(provider="Magpie 网关: main", model_id="auto/hy3", protocol="dsh-adapter"),
+        route="zhifan",
+        env_name="ZHIFAN_RUN_KEY_X",
+    )
+    assert f'baseURL: "{GATEWAY}"' in text
+    assert 'id: "auto/hy3"' in text
+    assert "apiKeyEnv: ZHIFAN_RUN_KEY_X" in text
+    assert "api: openai-completions" in text
+    assert "      zhifan:" in text
+
+    with pytest.raises(RuntimeStartError) as caught:
+        dsh_provider_patch(
+            snapshot(protocol="anthropic"),
+            route="zhifan",
+            env_name="ZHIFAN_RUN_KEY_X",
+        )
+    assert caught.value.code == "MODEL_CAPABILITY_UNSUPPORTED"
+    assert "anthropic" in str(caught.value)
+
+
+# ---------------------------------------------------------------------------
+# Provider credential resolution (the owner of the target rule)
+# ---------------------------------------------------------------------------
+
+
+def test_provider_service_resolves_only_for_the_stored_target(
+    provider_db: Path, tmp_path: Path
+) -> None:
+    service = make_provider_service(provider_db, tmp_path)
+    provider_id = create_provider(service, credential=SECRET)
+
+    resolution = service.resolve_credential(provider_id, base_url=GATEWAY)
+    assert resolution.status == CREDENTIAL_OK
+    assert resolution.secret == SECRET
+    assert SECRET not in repr(resolution), "the value must not appear in a repr"
+
+    # The user changes the endpoint without re-entering the key: the old key is
+    # bound to the old target and must not be sent to the new one.
+    service.update(
+        provider_id,
+        ProviderDraft(
+            id=provider_id,
+            name="Magpie",
+            kind="api_key",
+            protocol="openai-compatible",
+            base_url="http://127.0.0.1:9/v1",
+            models=(ProviderModel(id=MODEL, name=MODEL, max_tokens=4096),),
+            current_model_id=MODEL,
+        ),
+    )
+    moved = service.resolve_credential(provider_id, base_url="http://127.0.0.1:9/v1")
+    assert moved.status == CREDENTIAL_TARGET_MISMATCH
+    assert moved.secret is None
+
+    service.update(
+        provider_id,
+        ProviderDraft(
+            id=provider_id,
+            name="Magpie",
+            kind="api_key",
+            protocol="openai-compatible",
+            base_url="http://127.0.0.1:9/v1",
+            models=(ProviderModel(id=MODEL, name=MODEL, max_tokens=4096),),
+            current_model_id=MODEL,
+            clear_credential=True,
+        ),
+    )
+    cleared = service.resolve_credential(provider_id, base_url="http://127.0.0.1:9/v1")
+    assert cleared.status == CREDENTIAL_MISSING
+    assert cleared.secret is None
+
+
+# ---------------------------------------------------------------------------
+# DSH adapter integration: patch, child-only env, argv, cleanup
+# ---------------------------------------------------------------------------
+
+
+class _StubProcessHandle:
+    def __init__(self) -> None:
+        self.returncode: int | None = None
+
+    def poll(self) -> int | None:
+        return self.returncode
+
+
+class RecordingProcess:
+    """Stands in for the spawned runtime; records exactly what it was given."""
+
+    instances: list["RecordingProcess"] = []
+
+    def __init__(self, args, *, env, cwd, redactions=()) -> None:
+        self.args = tuple(args)
+        self.env = dict(env)
+        self.cwd = cwd
+        self.redactions = tuple(redactions)
+        self.pid = 424242
+        self.proc = _StubProcessHandle()
+        self.closed = False
+        self.terminated = False
+        self.stdout_violations: tuple[str, ...] = ()
+        RecordingProcess.instances.append(self)
+
+    def request(self, method, params=None, *, timeout_seconds=None):
+        return {}
+
+    def notify(self, method, params=None) -> None:
+        return None
+
+    def next_notification(self, timeout: float):
+        # Stay alive long enough for the assertions; then report EOF so the
+        # worker settles without waiting for the run timeout.
+        self._polls = getattr(self, "_polls", 0) + 1
+        if self._polls > 50:
+            self.proc.returncode = 0
+            return dsh_runtime_module._EOF
+        time.sleep(0.01)
+        return None
+
+    def diagnostics(self) -> str:
+        return "stub"
+
+    def terminate(self, *, timeout_seconds: float) -> None:
+        self.terminated = True
+        self.proc.returncode = 0
+
+    def shutdown(self, *, timeout_seconds: float) -> None:
+        self.terminated = True
+        self.proc.returncode = 0
+
+
+class NullRecorder:
+    def on_event(self, draft) -> None:
+        return None
+
+    def on_finished(self, outcome) -> None:
+        return None
+
+
+def _executable(tmp_path: Path, *, stub_env: dict[str, str] | None = None) -> Path:
+    binary = tmp_path / "dsh"
+    fixture = Path(__file__).parent / "fixtures" / "stub_dsh.py"
+    call_log = tmp_path / "dsh-calls.log"
+    exports = "".join(
+        f"export {name}={shlex.quote(value)}\n"
+        for name, value in (stub_env or {}).items()
+    )
+    binary.write_text(
+        f"#!/bin/sh\n{exports}export STUB_DSH_CALL_LOG={shlex.quote(str(call_log))}\n"
+        f"exec {shlex.quote(sys.executable)} {shlex.quote(str(fixture))} \"$@\"\n",
+        encoding="utf-8",
+        newline="\n",
+    )
+    binary.chmod(0o755)
+    return binary
+
+
+def _runtime(
+    tmp_path: Path,
+    *,
+    run_preparation: PerRunRuntimeEnvironment | None,
+    patches: tuple[Path, ...],
+    dsh_bin: Path | None | object = ...,
+) -> DshRuntime:
+    return DshRuntime(
+        DshRuntimeConfig(
+            home_root=(tmp_path / "homes").resolve(),
+            dsh_bin=_executable(tmp_path) if dsh_bin is ... else dsh_bin,
+            patches=patches,
+            run_preparation=run_preparation,
+            initialize_timeout_seconds=1.0,
+            request_timeout_seconds=1.0,
+            shutdown_timeout_seconds=0.2,
+            cancel_timeout_seconds=0.2,
+            run_timeout_seconds=5.0,
+        )
+    )
+
+
+def test_dsh_start_uses_prepared_patch_and_child_only_env(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    RecordingProcess.instances.clear()
+    monkeypatch.setattr(dsh_runtime_module, "_RuntimeProcess", RecordingProcess)
+    # A key in the parent process env must never reach the child.
+    monkeypatch.setenv("DEEPSEEK_API_KEY", "parent-process-key-must-not-leak")
+    environment = PerRunRuntimeEnvironment(
+        root=tmp_path / "run-config", credentials=source_ok()
+    )
+    runtime = _runtime(
+        tmp_path, run_preparation=environment, patches=(static_patch(tmp_path),)
+    )
+
+    handle = runtime.start(
+        RuntimeStartRequest(run_id="run-abc", config=snapshot(), user_input="hi"),
+        NullRecorder(),
+    )
+    process = RecordingProcess.instances[0]
+    prepared_env_names = [
+        name for name in process.env if name.startswith(CREDENTIAL_ENV_PREFIX)
+    ]
+    assert len(prepared_env_names) == 1, "the run's credential is passed to the child"
+    assert process.env[prepared_env_names[0]] == SECRET
+    # Env whitelist regression lock: exactly DSH_HOME, DSH_TELEMETRY_DISABLED and
+    # the preparation's variable. Never ``{**os.environ, **env}``.
+    assert set(process.env) == {
+        "DSH_HOME",
+        "DSH_TELEMETRY_DISABLED",
+        prepared_env_names[0],
+    }
+    assert "DEEPSEEK_API_KEY" not in process.env
+    assert process.redactions == (SECRET,)
+    patch_args = [
+        Path(value)
+        for index, value in enumerate(process.args)
+        if index > 0 and process.args[index - 1] == "--patch"
+    ]
+    assert len(patch_args) == 2, "static convergence + per-run provider patch"
+    patch = patch_args[-1]
+    assert patch.is_file()
+    assert SECRET not in " ".join(process.args), "argv must never carry the secret"
+    assert SECRET not in str(patch), "the patch path must not carry the secret"
+    run_dir = patch.parent
+    home = Path(process.env["DSH_HOME"])
+    assert mode_of(home) == 0o700, "the DSH home holds transcripts and is private"
+
+    runtime.close(handle, timeout_seconds=0.2)
+    assert not run_dir.exists(), "closing the run removes the per-run directory"
+    assert not home.exists(), "closing the run removes the per-run DSH home"
+
+
+def test_dsh_start_cleans_up_when_spawn_fails(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def failing(args, *, env, cwd, redactions=()):
+        raise OSError("spawn denied")
+
+    monkeypatch.setattr(dsh_runtime_module, "_RuntimeProcess", failing)
+    environment = PerRunRuntimeEnvironment(
+        root=tmp_path / "run-config", credentials=source_ok()
+    )
+    runtime = _runtime(
+        tmp_path, run_preparation=environment, patches=(static_patch(tmp_path),)
+    )
+
+    with pytest.raises(RuntimeStartError):
+        runtime.start(
+            RuntimeStartRequest(run_id="run-fail", config=snapshot(), user_input="hi"),
+            NullRecorder(),
+        )
+    assert list((tmp_path / "run-config").rglob("*")) == []
+    assert list((tmp_path / "homes").rglob("*")) == []
+
+
+def test_dsh_start_rejects_a_missing_per_run_patch(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    class MissingPatchPreparation:
+        def __init__(self, directory: Path) -> None:
+            self.directory = directory
+            self.cleaned = False
+
+        def prepare(self, config, *, run_id):
+            return PreparedRun(
+                run_id=run_id,
+                directory=self.directory,
+                patches=(self.directory / "does-not-exist.yml",),
+                env={},
+                provider_route="zhifan",
+            )
+
+        def sweep_stale(self, **kwargs):
+            return 0
+
+    monkeypatch.setattr(dsh_runtime_module, "_RuntimeProcess", RecordingProcess)
+    runtime = _runtime(
+        tmp_path,
+        run_preparation=MissingPatchPreparation(tmp_path / "run-config" / "run-x"),
+        patches=(static_patch(tmp_path),),
+    )
+    with pytest.raises(RuntimeStartError) as caught:
+        runtime.start(
+            RuntimeStartRequest(run_id="run-x", config=snapshot(), user_input="hi"),
+            NullRecorder(),
+        )
+    assert "patch does not exist" in str(caught.value)
+
+
+def test_credential_delivering_configuration_requires_a_static_patch(
+    tmp_path: Path,
+) -> None:
+    environment = PerRunRuntimeEnvironment(
+        root=tmp_path / "run-config", credentials=source_ok()
+    )
+    with pytest.raises(ValueError) as caught:
+        DshRuntimeConfig(
+            home_root=(tmp_path / "homes").resolve(),
+            dsh_bin=_executable(tmp_path),
+            patches=(),
+            run_preparation=environment,
+        )
+    assert "static patch" in str(caught.value)
+
+
+def test_two_runs_start_concurrently_without_sharing_artifacts(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    RecordingProcess.instances.clear()
+    monkeypatch.setattr(dsh_runtime_module, "_RuntimeProcess", RecordingProcess)
+    environment = PerRunRuntimeEnvironment(
+        root=tmp_path / "run-config", credentials=source_ok()
+    )
+    runtime = _runtime(
+        tmp_path, run_preparation=environment, patches=(static_patch(tmp_path),)
+    )
+    handles = []
+    failures: list[BaseException] = []
+
+    def worker(run_id: str) -> None:
+        try:
+            handles.append(
+                runtime.start(
+                    RuntimeStartRequest(
+                        run_id=run_id, config=snapshot(), user_input="hi"
+                    ),
+                    NullRecorder(),
+                )
+            )
+        except BaseException as exc:  # noqa: BLE001 - surfaced below
+            failures.append(exc)
+
+    threads = [
+        threading.Thread(target=worker, args=(f"run-{index}",)) for index in range(2)
+    ]
+    for thread in threads:
+        thread.start()
+    for thread in threads:
+        thread.join(timeout=10)
+    assert failures == []
+    assert len(RecordingProcess.instances) == 2
+    env_names = {
+        name
+        for process in RecordingProcess.instances
+        for name in process.env
+        if name.startswith(CREDENTIAL_ENV_PREFIX)
+    }
+    assert len(env_names) == 2, "each concurrent run has its own credential variable"
+    patches = {
+        Path(
+            [
+                value
+                for index, value in enumerate(process.args)
+                if index > 0 and process.args[index - 1] == "--patch"
+            ][-1]
+        )
+        for process in RecordingProcess.instances
+    }
+    assert len(patches) == 2
+    assert all(path.is_file() for path in patches), "one run cannot overwrite the other"
+
+    for handle in handles:
+        runtime.close(handle, timeout_seconds=0.2)
+    assert not any(path.parent.exists() for path in patches)
+    assert list((tmp_path / "homes").rglob("*")) == []
+
+
+# ---------------------------------------------------------------------------
+# Diagnostic redaction (H2)
+# ---------------------------------------------------------------------------
+
+
+def test_credential_echoed_to_stderr_never_reaches_row_event_response_or_log(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    script = tmp_path / "echo_env_runtime.py"
+    script.write_text(
+        "import os, sys\n"
+        "for name, value in os.environ.items():\n"
+        "    if any(token in name.upper() for token in ('KEY', 'SECRET', 'TOKEN')):\n"
+        "        sys.stderr.write(f'{name}={value}\\n')\n"
+        "sys.stderr.flush()\n"
+        "raise SystemExit(3)\n",
+        encoding="utf-8",
+        newline="\n",
+    )
+    module = types.ModuleType("deepseek_harness_runtime")
+    module.resolve_bundled_launch_args = lambda: (sys.executable, str(script))  # type: ignore[attr-defined]
+    monkeypatch.setitem(sys.modules, "deepseek_harness_runtime", module)
+
+    services, _store, _clock = make_services(
+        profile=make_profile(credential_ref=f"{CREDENTIAL_REF_PREFIX}profile-test")
+    )
+    environment = PerRunRuntimeEnvironment(
+        root=tmp_path / "run-config", credentials=source_ok()
+    )
+    runtime = _runtime(
+        tmp_path,
+        run_preparation=environment,
+        patches=(static_patch(tmp_path),),
+        dsh_bin=None,
+    )
+    services.runtimes.register(runtime)
+    wiring.configure(services)
+    app = FastAPI()
+    app.include_router(agent_api.router, prefix="/api")
+    client = TestClient(app)
+    caplog.set_level(logging.DEBUG)
+    try:
+        response = client.post(
+            "/api/agent/runs", json={"input": "hi", "profileId": "profile-test"}
+        )
+        assert response.status_code == 202
+        body = response.json()
+        assert body["state"] == "failed"
+        assert SECRET not in response.text
+        run = services.runs.get_run(body["runId"])
+        assert SECRET not in (run.error_message or "")
+        assert REDACTION_MARK in (run.error_message or ""), "the channel was redacted"
+        events = client.get(f"/api/agent/runs/{body['runId']}/events")
+        assert SECRET not in events.text
+        assert SECRET not in caplog.text
+    finally:
+        wiring.reset()
+
+
+REDACTION_MARK = "***"
+
+
+def make_profile(**overrides: object):
+    from tests.agent_support import default_profile
+
+    return default_profile(**overrides)
+
+
+# ---------------------------------------------------------------------------
+# Startup assembly
+# ---------------------------------------------------------------------------
+
+
+def _services(db_path: Path):
+    return wiring.build_services(store=MemoryAgentStore(), db_path=db_path)
+
+
+def test_assembly_rejects_empty_patch_before_creating_runtime_or_registering(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    services = _services(tmp_path / "unused.sqlite3")
+    monkeypatch.setattr("app.services.agent.runtime_assembly.convergence_patch_text", lambda: "")
+
+    assembled = register_persisted_runtime(
+        services, data_dir=tmp_path / "data", dsh_bin=_executable(tmp_path)
+    )
+
+    assert assembled is False
+    assert services.runtimes.kinds() == ()
+    assert not (tmp_path / "data" / "agent-runtime").exists()
+    assert not (tmp_path / "dsh-calls.log").exists()
+    assert "generated convergence patch is empty" in caplog.text
+
+
+def test_assembly_rejects_patch_with_wrong_module_count(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    services = _services(tmp_path / "unused.sqlite3")
+    monkeypatch.setattr(
+        "app.services.agent.runtime_assembly.convergence_patch_text",
+        lambda: "- id: tool-bash\n  disabled: true\n",
+    )
+
+    assert register_persisted_runtime(
+        services, data_dir=tmp_path / "data", dsh_bin=_executable(tmp_path)
+    ) is False
+    assert services.runtimes.kinds() == ()
+    assert not (tmp_path / "data" / "agent-runtime").exists()
+
+
+def test_assembly_rejects_version_mismatch_before_writing_runtime(
+    tmp_path: Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    services = _services(tmp_path / "unused.sqlite3")
+
+    assert register_persisted_runtime(
+        services,
+        data_dir=tmp_path / "data",
+        dsh_bin=_executable(tmp_path, stub_env={"STUB_DSH_VERSION": "0.2.1-rc.4"}),
+    ) is False
+    assert services.runtimes.kinds() == ()
+    assert "version mismatch" in caplog.text
+    assert not (tmp_path / "data" / "agent-runtime").exists()
+
+
+def test_assembly_rejects_missing_default_module_id_and_names_it(
+    tmp_path: Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    services = _services(tmp_path / "unused.sqlite3")
+    missing_id = CONVERGENCE_DISABLED_MODULES[4]
+
+
+    assert register_persisted_runtime(
+        services,
+        data_dir=tmp_path / "data",
+        dsh_bin=_executable(tmp_path, stub_env={"STUB_DSH_MISSING_ID": missing_id}),
+    ) is False
+    assert services.runtimes.kinds() == ()
+    assert "default config is missing disabled module id" in caplog.text
+    assert missing_id in caplog.text
+    assert not (tmp_path / "data" / "agent-runtime").exists()
+
+
+def test_only_module_tools_count_as_model_tools() -> None:
+    # Enabled middleware of the pinned rc.5 composition, captured from a real
+    # --dump-config on 2026-11-16. Treating them as tools rejects the runtime.
+    assert not _is_model_tool_module({
+        "id": "timeout-policy",
+        "name": "'@deepseek-ai/dsh-tool-call-timeout-policy'",
+    })
+    assert not _is_model_tool_module({
+        "id": "tool-result-pruner",
+        "name": "'@deepseek-ai/dsh-compaction-tool-result-pruner'",
+    })
+    assert _is_model_tool_module({"id": "tool-fs", "name": "'@deepseek-ai/dsh-tool-fs'"})
+    assert _is_model_tool_module({"id": "tool-new-danger", "name": "'x'"})
+
+
+def test_model_tool_check_rejects_mismatched_middleware_id_and_package() -> None:
+    assert _is_model_tool_module({
+        "id": "tool-plugin-manager",
+        "name": "'@deepseek-ai/dsh-tool-call-timeout-policy'",
+    })
+    assert _is_model_tool_module({
+        "id": "timeout-policy",
+        "name": "'@deepseek-ai/dsh-compaction-tool-result-pruner'",
+    })
+    assert _is_model_tool_module({
+        "id": "timeout-policy",
+        "name": "'@deepseek-ai/dsh-unexpected'",
+    })
+    assert _is_model_tool_module({
+        "id": "plugin-manager",
+        "name": "'@deepseek-ai/dsh-tool-call-timeout-policy'",
+    })
+
+
+def test_assembly_rejects_mismatched_middleware_id_and_package(
+    tmp_path: Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    services = _services(tmp_path / "unused.sqlite3")
+    assert register_persisted_runtime(
+        services,
+        data_dir=tmp_path / "data",
+        dsh_bin=_executable(
+            tmp_path,
+            stub_env={
+                "STUB_DSH_FORCE_ENABLED_ID": "tool-plugin-manager",
+                "STUB_DSH_OVERRIDE_ID": "tool-plugin-manager",
+                "STUB_DSH_OVERRIDE_NAME": "@deepseek-ai/dsh-tool-call-timeout-policy",
+            },
+        ),
+    ) is False
+    assert services.runtimes.kinds() == ()
+    assert "effective config exposes enabled tool module(s): tool-plugin-manager" in caplog.text
+    assert not (tmp_path / "data" / "agent-runtime").exists()
+
+
+def test_assembly_rejects_non_tool_roster_module_with_tool_package_name(
+    tmp_path: Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    assert _is_model_tool_module({
+        "id": "plugin-manager",
+        "name": "'@deepseek-ai/dsh-tool-fs'",
+    })
+    services = _services(tmp_path / "unused.sqlite3")
+    assert register_persisted_runtime(
+        services,
+        data_dir=tmp_path / "data",
+        dsh_bin=_executable(
+            tmp_path,
+            stub_env={
+                "STUB_DSH_OVERRIDE_ID": "plugin-manager",
+                "STUB_DSH_OVERRIDE_NAME": "@deepseek-ai/dsh-tool-fs",
+            },
+        ),
+    ) is False
+    assert services.runtimes.kinds() == ()
+    assert "effective config exposes enabled tool module(s): plugin-manager" in caplog.text
+    assert not (tmp_path / "data" / "agent-runtime").exists()
+
+
+def test_assembly_rejects_effective_config_with_enabled_tool_id_prefix(
+    tmp_path: Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    services = _services(tmp_path / "unused.sqlite3")
+
+    assert register_persisted_runtime(
+        services,
+        data_dir=tmp_path / "data",
+        dsh_bin=_executable(
+            tmp_path,
+            stub_env={
+                "STUB_DSH_EXTRA_TOOL": "tool-new-danger",
+                "STUB_DSH_EXTRA_TOOL_NAME": "@deepseek-ai/dsh-plugin-manager/tools",
+            },
+        ),
+    ) is False
+    assert services.runtimes.kinds() == ()
+    assert "DSH default config module roster does not match pinned profile" in caplog.text
+    assert not (tmp_path / "data" / "agent-runtime").exists()
+
+
+def test_assembly_rejects_unknown_enabled_module_without_tool_prefix(
+    tmp_path: Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    services = _services(tmp_path / "unused.sqlite3")
+    binary = _executable(tmp_path, stub_env={
+        "STUB_DSH_EXTRA_TOOL": "unexpected-provider",
+        "STUB_DSH_EXTRA_TOOL_NAME": "@example/registered-tools",
+    })
+
+    assert register_persisted_runtime(services, data_dir=tmp_path / "data", dsh_bin=binary) is False
+    assert services.runtimes.kinds() == ()
+    assert "module roster does not match pinned profile" in caplog.text
+    assert not (tmp_path / "data" / "agent-runtime").exists()
+
+
+def test_assembly_rejects_enabled_tool_id_with_non_tool_package_name(
+    tmp_path: Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    services = _services(tmp_path / "unused.sqlite3")
+
+    assert register_persisted_runtime(
+        services,
+        data_dir=tmp_path / "data",
+        dsh_bin=_executable(
+            tmp_path,
+            stub_env={"STUB_DSH_FORCE_ENABLED_ID": "tool-plugin-manager"},
+        ),
+    ) is False
+    assert services.runtimes.kinds() == ()
+    assert "effective config exposes enabled tool module(s): tool-plugin-manager" in caplog.text
+    assert not (tmp_path / "data" / "agent-runtime").exists()
+
+
+def test_assembly_runtime_satisfies_runtime_adapter_contract(tmp_path: Path) -> None:
+    services = _services(tmp_path / "unused.sqlite3")
+    assembled = register_persisted_runtime(
+        services,
+        data_dir=tmp_path / "data",
+        dsh_bin=_executable(tmp_path),
+    )
+
+    assert assembled is True
+    assert services.runtimes.kinds() == ("dsh",)
+    adapter = services.runtimes.get(None)
+    assert adapter is not None and adapter.kind == "dsh"
+    assert callable(adapter.start) and callable(adapter.cancel)
+    assert callable(adapter.close) and callable(adapter.is_alive)
+    config = getattr(adapter, "_config")
+    data_root = (tmp_path / "data").resolve()
+    assert data_root in config.home_root.resolve().parents
+    assert config.run_preparation is not None
+    # B1: the static convergence patch is mandatory and present.
+    assert config.patches, "assembly must pass the static convergence patch"
+    convergence = Path(config.patches[0])
+    assert convergence.is_file()
+    assert mode_of(convergence) == 0o600
+    assert mode_of(convergence.parent) == 0o700
+    assert mode_of(config.home_root) == 0o700
+    text = convergence.read_text(encoding="utf-8")
+    for module_id in CONVERGENCE_DISABLED_MODULES:
+        assert f"- id: {module_id}\n  disabled: true" in text
+
+
+def test_assembly_convergence_patch_matches_the_default_tool_roster() -> None:
+    text = convergence_patch_text()
+    # The seven trial-proven shell/fs/web/skill tools plus the rest of the sdk
+    # profile's model-facing modules.
+    for required in (
+        "tool-bash",
+        "tool-pwsh",
+        "tool-jobs",
+        "tool-fs",
+        "tool-fs-search",
+        "tool-web",
+        "tool-skill",
+        "tool-subagent",
+        "tool-subagent-fork",
+        "tool-workflow",
+        "tool-todo",
+        "tool-goal",
+        "tool-working-directory",
+        "plan-mode",
+        "agent-instructions",
+    ):
+        assert required in CONVERGENCE_DISABLED_MODULES
+    disabled = text.count("  disabled: true")
+    assert disabled == len(CONVERGENCE_DISABLED_MODULES)
+
+
+def test_assembly_reports_nothing_assembled_without_a_binary(tmp_path: Path) -> None:
+    services = _services(tmp_path / "unused.sqlite3")
+    assembled = register_persisted_runtime(
+        services,
+        data_dir=tmp_path / "data",
+        dsh_bin=tmp_path / "missing-dsh",
+    )
+    assert assembled is False
+    assert services.runtimes.kinds() == (), "no_runtime must be reported honestly"
+    assert not (tmp_path / "data").exists(), "a failed assembly creates no runtime tree"
+
+
+def test_assembly_is_idempotent(tmp_path: Path) -> None:
+    services = _services(tmp_path / "unused.sqlite3")
+    first = register_persisted_runtime(
+        services, data_dir=tmp_path / "data", dsh_bin=_executable(tmp_path)
+    )
+    second = register_persisted_runtime(
+        services, data_dir=tmp_path / "data", dsh_bin=_executable(tmp_path)
+    )
+    assert (first, second) == (True, True)
+    assert services.runtimes.kinds() == ("dsh",)
+    assert (tmp_path / "data" / "agent-runtime" / CONVERGENCE_PATCH_FILENAME).is_file()
+
+
+# ---------------------------------------------------------------------------
+# The real startup hook (main.init_app_state)
+# ---------------------------------------------------------------------------
+
+
+@pytest.fixture(autouse=True)
+def _reset_wiring():
+    wiring.reset()
+    yield
+    wiring.reset()
+
+
+def test_startup_hook_assembles_when_a_binary_is_configured(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from app import main
+
+    db_path = tmp_path / "data" / "index" / "zhifan.sqlite3"
+    database.init_database(db_path)
+    monkeypatch.setattr(main, "get_default_database_path", lambda: db_path)
+    monkeypatch.setenv("ZHIFAN_DSH_BIN", str(_executable(tmp_path)))
+    monkeypatch.delenv("ZHIFAN_DESKTOP_MODE", raising=False)
+
+    main.init_app_state()
+
+    services = wiring.peek_services()
+    assert services is not None
+    assert services.runtimes.kinds() == ("dsh",)
+    runtime_root = tmp_path / "data" / "agent-runtime"
+    assert (runtime_root / CONVERGENCE_PATCH_FILENAME).is_file()
+
+
+def test_startup_hook_registers_native_runtime_without_a_binary(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from app import main
+
+    db_path = tmp_path / "data" / "index" / "zhifan.sqlite3"
+    database.init_database(db_path)
+    monkeypatch.setattr(main, "get_default_database_path", lambda: db_path)
+    monkeypatch.delenv("ZHIFAN_DSH_BIN", raising=False)
+    monkeypatch.delenv("ZHIFAN_AGENT_RUNTIME", raising=False)
+    monkeypatch.delenv("ZHIFAN_DISABLE_NATIVE_RUNTIME", raising=False)
+    monkeypatch.delenv("ZHIFAN_DESKTOP_MODE", raising=False)
+
+    main.init_app_state()
+
+    services = wiring.peek_services()
+    assert services is not None
+    assert services.runtimes.kinds() == ("native",)
+    assert not (tmp_path / "data" / "agent-runtime").exists()
+
+
+def test_startup_hook_reports_no_runtime_when_native_is_disabled(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from app import main
+
+    db_path = tmp_path / "data" / "index" / "zhifan.sqlite3"
+    database.init_database(db_path)
+    monkeypatch.setattr(main, "get_default_database_path", lambda: db_path)
+    monkeypatch.delenv("ZHIFAN_DSH_BIN", raising=False)
+    monkeypatch.setenv("ZHIFAN_DISABLE_NATIVE_RUNTIME", "1")
+    monkeypatch.delenv("ZHIFAN_DESKTOP_MODE", raising=False)
+
+    main.init_app_state()
+
+    services = wiring.peek_services()
+    assert services is not None
+    assert services.runtimes.kinds() == ()
+    assert not (tmp_path / "data" / "agent-runtime").exists()

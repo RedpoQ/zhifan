@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import json
-
 from pathlib import Path
 
 import pytest
@@ -11,10 +10,14 @@ from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
 from app.api import agent as agent_api
+from app.services import goal_intent_service
+from app.services.agent import prompt as agent_prompt
 from app.services.agent import wiring
 from app.services.agent.fake_runtime import FakeRuntime, text, tool_result
 from app.services.agent.memory_store import MemoryAgentStore
 from app.services.agent.runtime_adapter import FinishReason, RuntimeOutcome
+from app.storage import database
+from app.storage.database import init_database
 from tests.agent_support import CounterIds, MutableClock, default_profile, make_services
 
 
@@ -43,6 +46,52 @@ def _wire(*, runtime: FakeRuntime | None = None, profile=True, **kwargs):
 
 def _error(response) -> dict:
     return response.json()["detail"]
+
+
+def test_learning_context_preview_payload_is_echoed_by_run(tmp_path: Path) -> None:
+    db_path = tmp_path / "learning.sqlite3"
+    init_database(db_path)
+    goal_intent_service.create_goal(
+        db_path=db_path,
+        goal_id="goal-preview-api",
+        name="预览一致性",
+        goal_kind="open_learning",
+        completion_criteria="能解释状态",
+    )
+    runtime = FakeRuntime()
+    _wire(runtime=runtime, db_path=db_path)
+    client = _client()
+
+    preview_response = client.get(
+        "/api/agent/learning-context", params={"goalId": "goal-preview-api"}
+    )
+    assert preview_response.status_code == 200
+    preview = preview_response.json()
+    assert preview["learningState"]["user_reported"]["completionCriteria"] == "能解释状态"
+    assert preview["stamp"]["snapshotAt"]
+
+    run_response = client.post(
+        "/api/agent/runs",
+        json={
+            "input": "检查学习状态",
+            "runtimeKind": "fake",
+            "context": {"goalId": "goal-preview-api", **preview["stamp"]},
+        },
+    )
+    assert run_response.status_code == 202
+    # "实际发送": the run reads back the context it stored, not a fresh resolve.
+    sent = run_response.json()["learningContext"]
+    assert sent["learningState"] == preview["learningState"]
+    assert sent["stamp"] == preview["stamp"]
+    reread = client.get(f"/api/agent/runs/{run_response.json()['runId']}").json()
+    assert reread["learningContext"] == sent
+    run_context = runtime.start_requests[0].context["learningContext"]
+    assert sent == run_context
+    assert run_context["learningState"] == preview["learningState"]
+    assert run_context["stamp"] == preview["stamp"]
+    assert agent_prompt.render_context_sections(run_context) == agent_prompt.render_context_sections(
+        {"goal": preview["goal"], "material": preview["material"], "learningState": preview["learningState"]}
+    )
 
 
 def test_unwired_composition_reports_source_unavailable() -> None:
@@ -99,6 +148,14 @@ def test_create_run_returns_202_and_a_paged_event_stream() -> None:
     run = client.get(f"/api/agent/runs/{body['runId']}")
     assert run.status_code == 200
     assert run.json()["finishReason"] == "completed"
+    policy = run.json()["toolPolicy"]
+    assert policy["source"] == "run_creation"
+    assert any(
+        decision["tool"] == "document.list"
+        and decision["allowed"] is True
+        and decision["reason"] == "allowed"
+        for decision in policy["decisions"]
+    )
 
     page = client.get(f"/api/agent/runs/{body['runId']}/events", params={"after": 0})
     assert page.status_code == 200
@@ -190,6 +247,7 @@ def test_confirm_issues_a_grant_and_reject_closes_the_proposal() -> None:
         user_input="写笔记",
         runtime_kind="fake",
         config=default_profile().snapshot(),
+        selected_tools=("test.write",),
     )
     services.runs.start_run(record.id, adapter=services.runtimes.get("fake"))
     from app.services.agent.action_dispatcher import WriteCommand
@@ -234,6 +292,7 @@ def test_proposing_an_unavailable_write_tool_is_refused() -> None:
         user_input="写笔记",
         runtime_kind="fake",
         config=default_profile().snapshot(),
+        selected_tools=("note.link",),
     )
     services.runs.start_run(record.id, adapter=services.runtimes.get("fake"))
     from app.services.agent.action_dispatcher import WriteCommand
@@ -251,6 +310,7 @@ def test_proposing_an_unavailable_write_tool_is_refused() -> None:
                 payload={"fromNoteId": "note-a", "toNoteId": "note-b"},
             ),
         )
+    assert excinfo.value.code == "tool_not_allowed"
     assert excinfo.value.detail["dependsOn"] == "W4-04"
 
 
@@ -345,7 +405,10 @@ def test_dispatch_endpoint_refuses_without_confirmation() -> None:
     )
 
     assert response.status_code == 400
-    assert _error(response)["code"] == "MODEL_CAPABILITY_UNSUPPORTED"
+    assert _error(response)["code"] == "tool_not_allowed"
+    assert _error(response)["reason"] == "dependency_not_ready"
+    assert _error(response)["dependsOn"] == "W4-04"
+    assert _error(response)["message"] == "本次运行策略不允许使用此工具。"
 
 
 # ---------------------------------------------------------------------------
@@ -508,11 +571,43 @@ def _isolate_desktop_config(tmp_path: Path, monkeypatch, *, api_key: str | None)
 FAKE_KEY = "sk-fake-for-tests-only"
 
 
+def _wire_persisted(tmp_path: Path, monkeypatch, *, runtime: FakeRuntime | None):
+    """Compose against a real provider row: the credential fact needs one.
+
+    The capability endpoint answers ``credential_configured`` from the provider a
+    run would use, so an injected registry profile with no stored provider is
+    honestly *not* configured. This helper creates the row through the API.
+    """
+
+    _isolate_desktop_config(tmp_path, monkeypatch, api_key=None)
+    # The provider service resolves its credential directory from ``Path.home``;
+    # keep the fake key out of the developer's real profile (review L4).
+    monkeypatch.setattr(Path, "home", classmethod(lambda cls: tmp_path))
+    database.init_database(tmp_path / "index" / "zhifan.sqlite3")
+    services, store, clock = _wire(
+        runtime=runtime, profile=False, db_path=tmp_path / "index" / "zhifan.sqlite3"
+    )
+    services.providers._secret_dir = tmp_path / "agent-secrets"
+    created = _client().post(
+        "/api/agent/providers",
+        json={
+            "name": "alpha",
+            "kind": "api_key",
+            "protocol": "openai-compatible",
+            "baseUrl": "https://alpha.example.invalid/v1",
+            "models": [{"id": "fake-model"}],
+            "currentModelId": "fake-model",
+            "apiKey": FAKE_KEY,
+        },
+    )
+    assert created.status_code == 201, created.text
+    return services, store, clock
+
+
 def test_capability_reports_all_three_facts_when_everything_is_wired(
     tmp_path: Path, monkeypatch
 ) -> None:
-    _isolate_desktop_config(tmp_path, monkeypatch, api_key=FAKE_KEY)
-    _wire(runtime=FakeRuntime(), profile=True)
+    _wire_persisted(tmp_path, monkeypatch, runtime=FakeRuntime())
     client = _client()
 
     body = client.get("/api/agent/capability").json()
@@ -521,18 +616,19 @@ def test_capability_reports_all_three_facts_when_everything_is_wired(
     assert body["profile_ready"] is True
     assert body["credential_configured"] is True
     assert body["reason"] is None
+    assert body["activeProviderId"] == "alpha"
+    assert body["selectionReady"] is True
 
 
 def test_capability_separates_missing_runtime_from_missing_credential(
     tmp_path: Path, monkeypatch
 ) -> None:
-    _isolate_desktop_config(tmp_path, monkeypatch, api_key=FAKE_KEY)
-    _wire(runtime=None, profile=True)
+    _wire_persisted(tmp_path, monkeypatch, runtime=None)
     client = _client()
 
     body = client.get("/api/agent/capability").json()
 
-    # The key exists, and the panel still must not offer to send.
+    # The provider has a readable key, and the panel still must not offer to send.
     assert body["credential_configured"] is True
     assert body["runtime_ready"] is False
     assert body["reason"] == "no_runtime"

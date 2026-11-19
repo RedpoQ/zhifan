@@ -11,11 +11,19 @@ vi.mock('@/components/desktop/AppStartupGate', () => ({
   AppStartupGate: ({ children }: { children: ReactNode }) => <>{children}</>,
 }))
 
+vi.mock('@/pages/StudyThreadsEntryPage', () => ({
+  StudyThreadsEntryPage: () => (
+    <div>
+      <h1>正在做的事 · 学习线程</h1>
+      <p data-testid="threads-entry-hint">开始新学习</p>
+    </div>
+  ),
+}))
 vi.mock('@/pages/OverviewPage', () => ({
   OverviewPage: () => (
     <div>
       <h1>概览</h1>
-      <p>继续学习</p>
+      <p data-testid="overview-continue-hint">继续学习</p>
     </div>
   ),
 }))
@@ -41,27 +49,27 @@ beforeEach(() => {
 })
 
 describe('DesktopPage', () => {
-  it('opens straight into the workspace without a launcher screen', () => {
+  it('opens straight into the workspace without a launcher screen', async () => {
     renderDesktop('/')
 
-    expect(screen.getByRole('heading', { name: '概览' })).toBeInTheDocument()
-    expect(screen.getByText('继续学习')).toBeInTheDocument()
+    expect(await screen.findByRole('heading', { name: '正在做的事 · 学习线程' })).toBeInTheDocument()
+    expect(screen.getByTestId('threads-entry-hint')).toBeInTheDocument()
     expect(screen.queryByText('准备知返')).not.toBeInTheDocument()
     expect(screen.queryByText(/启动台/)).not.toBeInTheDocument()
     expect(screen.queryByText(/学习训练系统/)).not.toBeInTheDocument()
   })
 
-  it('keeps /settings reachable inside the app shell', () => {
+  it('keeps /settings reachable inside the app shell', async () => {
     renderDesktop('/settings')
 
-    expect(screen.getByRole('heading', { name: '设置页' })).toBeInTheDocument()
+    expect(await screen.findByRole('heading', { name: '设置页' })).toBeInTheDocument()
     expect(screen.queryByText('准备知返')).not.toBeInTheDocument()
   })
 
-  it('renders a deep link directly instead of falling back to a launcher', () => {
+  it('renders a deep link directly instead of falling back to a launcher', async () => {
     renderDesktop('/study/doc-1')
 
-    expect(screen.getByRole('heading', { name: '兼容工作台' })).toBeInTheDocument()
+    expect(await screen.findByRole('heading', { name: '兼容工作台' })).toBeInTheDocument()
     expect(screen.queryByText('准备知返')).not.toBeInTheDocument()
   })
 })

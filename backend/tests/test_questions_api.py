@@ -10,7 +10,8 @@ from fastapi.testclient import TestClient
 
 from app.main import app
 from app.services.question_llm_service import QuestionLLMResult
-from app.services import question_service
+from app.services import model_access, question_service
+from tests.model_support import JudgmentStubModel, unrestrict_model, use_stub_model
 from app.storage import database, init_database, insert_chunks, insert_document
 from app.storage.repositories import insert_question, list_questions
 
@@ -25,6 +26,17 @@ LEARNER_QUESTION_FIELDS = {
     "options",
     "difficulty",
 }
+
+
+@pytest.fixture(autouse=True)
+def _stub_model(monkeypatch: pytest.MonkeyPatch) -> None:
+    """These tests are about the API shape, not about model availability.
+
+    The judgment-first stub keeps the delivery assertions below unchanged; the
+    tests that *are* about a missing model re-patch the same entry themselves.
+    """
+
+    use_stub_model(monkeypatch, JudgmentStubModel())
 
 
 @pytest.fixture(autouse=True)
@@ -158,7 +170,7 @@ def test_all_practice_question_reads_use_the_learner_safe_whitelist() -> None:
         assert f'"{forbidden}"' not in serialized
 
 
-def test_rule_judgment_delivery_is_answerable_by_visible_text_only() -> None:
+def test_judgment_delivery_is_answerable_by_visible_text_only() -> None:
     unit_id = _seed_with_units("doc-q-rule-judgment")
     generated = client.post(f"/api/learning-units/{unit_id}/generate-questions")
 
@@ -373,7 +385,9 @@ def test_generate_questions_uses_llm_candidates_when_available(monkeypatch: pyte
             )
 
     client_stub = FakeGeneratedClient()
-    monkeypatch.setattr(question_service, "create_question_llm_client", lambda: client_stub)
+    monkeypatch.setattr(
+        model_access, "require_client", lambda: (client_stub, "stub")
+    )
 
     response = client.post(f"/api/learning-units/{unit_id}/generate-questions")
 
@@ -419,13 +433,14 @@ def test_generate_questions_rejects_invalid_llm_evidence_before_persistence(
             )
 
     monkeypatch.setattr(
-        question_service,
-        "create_question_llm_client",
-        lambda: InvalidEvidenceClient(),
+        model_access,
+        "require_client",
+        lambda: (InvalidEvidenceClient(), "stub"),
     )
 
     response = client.post(f"/api/learning-units/{unit_id}/generate-questions")
     assert response.status_code == 422
+    assert response.json()["detail"]["code"] == "CANDIDATES_REJECTED"
 
     stored = client.get(f"/api/learning-units/{unit_id}/questions")
     assert stored.status_code == 200
@@ -464,19 +479,20 @@ def test_generate_questions_rejects_opaque_answer_without_persisting(
             )
 
     monkeypatch.setattr(
-        question_service,
-        "create_question_llm_client",
-        lambda: OpaqueAnswerClient(),
+        model_access,
+        "require_client",
+        lambda: (OpaqueAnswerClient(), "stub"),
     )
 
     response = client.post(f"/api/learning-units/{unit_id}/generate-questions")
 
     assert response.status_code == 422
-    assert response.json()["detail"]["code"] == "NO_KEY_POINTS"
+    assert response.json()["detail"]["code"] == "CANDIDATES_REJECTED"
     with database.get_connection(database.get_default_database_path()) as conn:
         assert list_questions(conn, unit_id) == []
 
     answer_text = "概念 A 是一种特定的理论框架。"
+    use_stub_model(monkeypatch)  # a model that answers well this time
     valid_response = client.post(
         f"/api/learning-units/{unit_id}/generate-questions"
     )
@@ -496,11 +512,11 @@ def test_generate_questions_rejects_opaque_answer_without_persisting(
         QuestionLLMResult(candidates=[], status="generated", error_message=None),
     ],
 )
-def test_generate_questions_api_falls_back_to_rule_when_llm_not_usable(
+def test_generate_questions_api_reports_llm_failure_without_writing(
     monkeypatch: pytest.MonkeyPatch,
     llm_result: object,
 ) -> None:
-    unit_id = _seed_with_units("doc-q-llm-fallback")
+    unit_id = _seed_with_units("doc-q-llm-failure")
 
     monkeypatch.setattr(
         question_service,
@@ -510,45 +526,60 @@ def test_generate_questions_api_falls_back_to_rule_when_llm_not_usable(
 
     response = client.post(f"/api/learning-units/{unit_id}/generate-questions")
 
-    assert response.status_code == 200
-    body = response.json()
-    assert body["generated"] >= 1
-    assert body["questions"][0]["type"] == "judgment"
+    assert response.status_code == 502
+    assert response.json()["detail"]["code"] == "LLM_FAILED"
+    with database.get_connection(database.get_default_database_path()) as conn:
+        assert list_questions(conn, unit_id) == []
 
 
-def test_generate_questions_api_falls_back_to_rule_when_llm_not_configured(
+def test_generate_questions_without_model_answers_guidance_and_writes_nothing(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
+    """No model: explicit failure + the actionable entry, and the table is unchanged."""
+
     unit_id = _seed_with_units("doc-q-llm-not-configured")
-    monkeypatch.setattr(
-        question_service,
-        "create_question_llm_client",
-        lambda: question_service.NotConfiguredLLMClient(),
-    )
+
+    def _unavailable():
+        raise model_access.ModelUnavailable("no_profile")
+
+    monkeypatch.setattr(model_access, "require_client", _unavailable)
+
+    with database.get_connection(database.get_default_database_path()) as conn:
+        assert list_questions(conn, unit_id) == []
 
     response = client.post(f"/api/learning-units/{unit_id}/generate-questions")
 
-    assert response.status_code == 200
-    body = response.json()
-    assert body["generated"] >= 1
-    assert body["questions"][0]["type"] == "judgment"
+    assert response.status_code == 503
+    detail = response.json()["detail"]
+    assert detail == {
+        "code": "MODEL_NOT_CONFIGURED",
+        "reason": "no_profile",
+        "message": model_access.UNAVAILABLE_MESSAGE,
+        "settingsPath": "/settings?tab=settings-learning",
+    }
+    with database.get_connection(database.get_default_database_path()) as conn:
+        assert list_questions(conn, unit_id) == []
 
 
-def test_generate_questions_api_falls_back_when_llm_disabled_by_env(
+def test_generate_questions_api_reports_the_remote_model_switch(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
+    """`ZHIFAN_LLM_ENABLED=0` is a switch, not a missing key: say so."""
+
     unit_id = _seed_with_units("doc-q-llm-disabled")
+    unrestrict_model(monkeypatch)
     monkeypatch.setenv("ZHIFAN_LLM_ENABLED", "false")
     monkeypatch.setenv("DEEPSEEK_API_KEY", "sk-test")
 
     response = client.post(f"/api/learning-units/{unit_id}/generate-questions")
 
-    assert response.status_code == 200
-    body = response.json()
-    assert body["generated"] >= 1
-    assert body["questions"][0]["type"] == "judgment"
-    assert "strategy" not in body
-    assert "llmStatus" not in body
+    assert response.status_code == 503
+    detail = response.json()["detail"]
+    assert detail["code"] == "MODEL_NOT_CONFIGURED"
+    assert detail["reason"] == "ai_disabled"
+    assert detail["message"] == model_access.DISABLED_MESSAGE
+    with database.get_connection(database.get_default_database_path()) as conn:
+        assert list_questions(conn, unit_id) == []
 
 
 def _insert_legacy_question(unit_id: str, question_type: str, question_id: str) -> None:

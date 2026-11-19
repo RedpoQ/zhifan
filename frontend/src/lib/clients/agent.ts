@@ -1,4 +1,5 @@
-import { createApiError } from '@/lib/api-errors'
+import { AGENT_ERROR_CODES, createApiError } from '@/lib/api-errors'
+import type { AgentCapability } from '@/lib/api-types'
 import { getTransport, type TransportResponse } from '@/lib/transport'
 
 /**
@@ -60,25 +61,51 @@ export type RunView = {
   /** Provider-level detail from the terminal event, e.g. 401 from the gateway. */
   httpStatus: number | null
   providerCode: string | null
+  /** Frozen per-tool decisions recorded with the run at creation time. */
+  toolPolicy?: {
+    source: string
+    decisions: {
+      tool: string
+      allowed: boolean
+      reason: string
+      depends_on: string | null
+    }[]
+  } | null
   lastSeq: number
   createdAt: string
   updatedAt: string
+  /**
+   * How much of the conversation this run actually sent (null for an older
+   * server or a run read back before the field existed). The panel must say
+   * "only the last N turns were sent" rather than let the model silently see
+   * less than the user does.
+   */
+  historyMessages?: number | null
+  historyOmitted?: number | null
+  historyHasOlder?: boolean | null
+  historyTruncated?: boolean | null
+  /**
+   * The learning context this run actually sent, read back from the run's own
+   * stored context (never re-resolved). Null/absent when the run carried no
+   * goal or material, or the server predates the field. The panel labels it
+   * "实际发送" and names this run.
+   */
+  learningContext?: LearningContextPreview | null
 }
 
 /**
  * What this build can actually do, as three independent facts.
  *
- * `credential_configured` means "a key is stored"; it has never meant "a run
- * can start". `runtime_ready` is the fact that matters for sending, and
- * `reason` says which fact is blocking (`no_runtime` / `no_profile` /
- * `no_credential`) so the panel can explain it in the user's own language.
+ * `credential_configured` means "the selected provider has a readable key"; it
+ * has never meant "a run can start". `runtime_ready` is the fact that matters
+ * for sending, and `reason` says which fact is blocking (`no_runtime` /
+ * `no_profile` / `no_active_provider` / `no_credential`) so the panel can
+ * explain it in the user's own language.
+ *
+ * The type is owned by `lib/api-types.ts`; this client re-exports it instead of
+ * keeping a second copy that can drift from the wire contract.
  */
-export type AgentCapability = {
-  runtime_ready: boolean
-  profile_ready: boolean
-  credential_configured: boolean
-  reason: 'no_runtime' | 'no_profile' | 'no_credential' | null
-}
+export type { AgentCapability }
 
 export type EventPage = {
   runId: string
@@ -102,6 +129,21 @@ export type MessagePage = {
   messages: MessageView[]
   nextCursor: number
   hasMore: boolean
+}
+
+/** One card owned by a conversation, recovered from its runs' events. */
+export type ConversationArtifactRef = {
+  artifactId: string
+  kind?: string
+  artifactKind?: string | null
+  rendererKind?: string | null
+  title?: string | null
+  revision?: number | null
+}
+
+export type ConversationArtifacts = {
+  conversationId: string
+  artifacts: ConversationArtifactRef[]
 }
 
 export type ToolView = {
@@ -177,45 +219,142 @@ export type ConfirmResult = {
   scope: Record<string, unknown>
 }
 
+export type TeachingMode = 'guided' | 'direct_answer' | 'independent_practice'
+
 export type CreateRunInput = {
   input: string
   conversationId?: string
   profileId?: string
   runtimeKind?: string
+  teachingMode?: TeachingMode
+  /** Stable ids + the preview stamp only — never text. */
   context?: Record<string, unknown>
   idempotencyKey?: string
 }
 
-const ERROR_CODES = new Set([
-  'RESOURCE_NOT_FOUND',
-  'SOURCE_UNAVAILABLE',
-  'REVISION_CONFLICT',
-  'STALE_CONTEXT',
-  'AUTHORIZATION_REQUIRED',
-  // A credential was sent and refused by the gateway (401/403). Distinct from
-  // MODEL_NOT_CONFIGURED (nothing configured) and PROVIDER_UNAVAILABLE (down).
-  'AUTH_INVALID',
-  'MODEL_NOT_CONFIGURED',
-  'PROVIDER_UNAVAILABLE',
-  'MODEL_CAPABILITY_UNSUPPORTED',
-  'IDEMPOTENCY_CONFLICT',
-  'RUN_INTERRUPTED',
-  'RUN_CANCELLED',
-  'MIGRATION_REQUIRED',
-  'MIGRATION_FAILED',
-])
+/**
+ * The learning context a run may carry, as the server resolved it.
+ *
+ * `stamp` is what makes "previewed one text, sent another" impossible: the run
+ * echoes it back and the server refuses (`409 STALE_CONTEXT`) when the goal or
+ * material changed in between.
+ */
+export type LearningContextSelection = {
+  goalId?: string | null
+  documentId?: string | null
+  learningUnitId?: string | null
+  studyThreadId?: string | null
+  noteId?: string | null
+}
+
+export type LearningThreadNoteView = {
+  noteId: string
+  state: string
+  revision: number | null
+  title: string | null
+  excerpt: string | null
+  truncated: boolean
+  fingerprint: string | null
+  limitChars: number
+}
+
+export type LearningThreadCheckpointView = {
+  id: string
+  sequence: number | null
+  entryKind: string
+  learnerQuote: string
+  evidenceQuote: string | null
+  checkpointSummary: string | null
+  nextAction: string | null
+  source: Record<string, unknown> | null
+  createdAt: string | null
+}
+
+export type LearningThreadContextView = {
+  id: string
+  revision: number
+  updatedAt: string | null
+  conversationId: string | null
+  title: string | null
+  problemStatement: string | null
+  checkpointSummary: string | null
+  nextAction: string | null
+  sourceState: string
+  source: Record<string, unknown> | null
+  noteId: string | null
+  noteState: string
+  note: LearningThreadNoteView | null
+  checkpoints: LearningThreadCheckpointView[]
+  omittedCheckpoints: number
+  checkpointLimit: number
+}
+
+export type LearningGoalView = {
+  id: string
+  name: string
+  intentVersionNo: number
+  goalKind: string | null
+  shortName: string | null
+  deadline: string | null
+  lifecycleStatus: string | null
+  description: string | null
+  descriptionTruncated: boolean
+}
+
+export type LearningMaterialView = {
+  documentId: string
+  learningUnitId: string
+  contentRevisionId: string | null
+  documentTitle: string
+  unitTitle: string
+  excerpt: string
+  charCount: number
+  truncated: boolean
+  unitStatus: string
+  fingerprint: string
+  limitChars: number
+  limitations: string[]
+}
+
+export type LearningContextPreview = {
+  goal: LearningGoalView | null
+  material: LearningMaterialView | null
+  thread?: LearningThreadContextView | null
+  /**
+   * The bounded learning-state snapshot exactly as the prompt carries it. Every
+   * field is shown in the panel; facts the server marks unavailable are
+   * `null`, `{ state: 'not_provided', reason }` or `omitted > 0` and are never
+   * displayed as 0.
+   */
+  learningState?: Record<string, unknown> | null
+  /** Includes `snapshotAt`: required when sending (missing → 422, stale → 409). */
+  stamp: Record<string, string | number | null>
+}
 
 export class AgentApiError extends Error {
   readonly code: string | null
   readonly status: number
   readonly reason: string | null
+  /**
+   * For `CONVERSATION_BUSY`: the run that is still active. The panel needs it to
+   * offer "stop that run", because a hung runtime keeps the run active until a
+   * cancel arrives; a bare 409 would be a dead end.
+   */
+  readonly runId: string | null
 
-  constructor(message: string, code: string | null, status: number, reason: string | null) {
+  constructor(
+    message: string,
+    code: string | null,
+    status: number,
+    reason: string | null,
+    runId: string | null = null,
+  ) {
     super(message)
     this.name = 'AgentApiError'
     this.code = code
     this.status = status
     this.reason = reason
+    this.runId = runId
   }
 }
 
@@ -223,27 +362,34 @@ type ErrorDetail = {
   code?: unknown
   message?: unknown
   reason?: unknown
+  runId?: unknown
 }
 
-function readError(response: TransportResponse): { code: string | null; reason: string | null; message: string } {
+function readError(response: TransportResponse): {
+  code: string | null
+  reason: string | null
+  message: string
+  runId: string | null
+} {
   let parsed: unknown
   try {
     parsed = JSON.parse(response.text)
   } catch {
-    return { code: null, reason: null, message: '请求失败，请稍后重试' }
+    return { code: null, reason: null, message: '请求失败，请稍后重试', runId: null }
   }
   const detail = (parsed as { detail?: unknown } | null)?.detail
   const record = (detail && typeof detail === 'object' ? detail : null) as ErrorDetail | null
   const rawCode = record?.code
-  const code = typeof rawCode === 'string' && ERROR_CODES.has(rawCode) ? rawCode : null
+  const code = typeof rawCode === 'string' && AGENT_ERROR_CODES.has(rawCode) ? rawCode : null
   const reason = typeof record?.reason === 'string' ? record.reason : null
+  const runId = typeof record?.runId === 'string' && record.runId ? record.runId : null
   const message =
     typeof record?.message === 'string'
       ? record.message
       : typeof detail === 'string'
         ? detail
         : '请求失败，请稍后重试'
-  return { code, reason, message }
+  return { code, reason, message, runId }
 }
 
 async function request<T>(
@@ -261,12 +407,13 @@ async function request<T>(
   })
 
   if (response.status < 200 || response.status >= 300) {
-    const { code, reason, message } = readError(response)
+    const { code, reason, message, runId } = readError(response)
     throw new AgentApiError(
       createApiError(code ?? undefined, message).message,
       code,
       response.status,
       reason,
+      runId,
     )
   }
   if (!response.text) {
@@ -280,7 +427,11 @@ export function getAgentCapability(signal?: AbortSignal): Promise<AgentCapabilit
 }
 
 export function createRun(input: CreateRunInput, signal?: AbortSignal): Promise<RunView> {
-  return request<RunView>('POST', '/api/agent/runs', { json: input, signal })
+  const payload: CreateRunInput = {
+    ...input,
+    ...(input.teachingMode ? { teachingMode: input.teachingMode } : {}),
+  }
+  return request<RunView>('POST', '/api/agent/runs', { json: payload, signal })
 }
 
 export function getRun(runId: string, signal?: AbortSignal): Promise<RunView> {
@@ -371,4 +522,46 @@ export function listMessages(
     `/api/conversations/${encodeURIComponent(conversationId)}/messages`,
     { ...(Object.keys(query).length ? { query } : {}), signal: options.signal },
   )
+}
+
+/**
+ * A conversation's own cards from its runs' `artifact_ready` events.
+ *
+ * The narrow restore path: unlike paging every message, this still finds a card
+ * from an older run (including a database written before messages carried
+ * artifact refs), and it can never return another conversation's card.
+ */
+export function listConversationArtifacts(
+  conversationId: string,
+  signal?: AbortSignal,
+): Promise<ConversationArtifactRef[]> {
+  return request<ConversationArtifacts>(
+    'GET',
+    `/api/conversations/${encodeURIComponent(conversationId)}/artifacts`,
+    { signal },
+  ).then((body) => body.artifacts ?? [])
+}
+
+/**
+ * Read-only preview of exactly what a run with this selection would send.
+ *
+ * Same Application function as `POST /agent/runs`, so the excerpt shown here is
+ * the excerpt the model receives. Pairing it with `stamp` is what lets the panel
+ * refuse to send newer content the user never looked at.
+ */
+export function getLearningContext(
+  selection: LearningContextSelection,
+  signal?: AbortSignal,
+): Promise<LearningContextPreview> {
+  const query: Record<string, string> = {}
+  if (selection.goalId) query.goalId = selection.goalId
+  if (selection.documentId && selection.learningUnitId) {
+    query.documentId = selection.documentId
+    query.learningUnitId = selection.learningUnitId
+  }
+  if (selection.studyThreadId) query.studyThreadId = selection.studyThreadId
+  return request<LearningContextPreview>('GET', '/api/agent/learning-context', {
+    ...(Object.keys(query).length ? { query } : {}),
+    signal,
+  })
 }

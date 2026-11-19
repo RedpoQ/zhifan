@@ -45,9 +45,14 @@ describe('revision-scoped reader', () => {
     expect(pre.textContent).toBe(text)
     expect(pre.className).toContain('whitespace-pre-wrap')
     expect(view.container.querySelector('script')).toBeNull()
-    expect(screen.getByText('Markdown 行 10–19')).toBeInTheDocument()
+    // 出处标签由定位数据算出（行号区间），拿来源面板这个语义区域承载，不逐个文本节点去查。
+    expect(screen.getByRole('complementary')).toHaveTextContent('Markdown 行 10–19')
     expect(screen.queryByText('第 0 页')).not.toBeInTheDocument()
-    expect(screen.getByText(/old-revision/)).toBeInTheDocument()
+    const readingHeader = screen
+      .getByRole('navigation', { name: '阅读上下文导航' })
+      .closest('header')
+    expect(readingHeader).not.toBeNull()
+    expect(readingHeader).toHaveTextContent(/old-revision/)
     expect(document.getElementById('chunk-old-chunk')).toHaveClass('scroll-mt-24')
     await waitFor(() => expect(Element.prototype.scrollIntoView).toHaveBeenCalledWith({ block: 'start' }))
     expect(getLearningUnitReading).toHaveBeenCalledWith('doc', 'old-unit')
@@ -65,8 +70,9 @@ describe('revision-scoped reader', () => {
   it.each(['page', 'slide'] as const)('labels %s scope honestly rather than logical/verified source', async (locationType) => {
     vi.mocked(getLearningUnitReading).mockResolvedValue({ ...fixture, status: 'PAGE_SCOPE', blocks: [{ ...fixture.blocks[0], locationType, number: 3, sources: [] }] })
     renderReader()
-    await screen.findByText(locationType === 'page' ? 'PDF 页 3' : '幻灯片 3')
-    expect(screen.getByText(/不是精确字符引用/)).toBeInTheDocument()
+    await screen.findByRole('heading', { name: locationType === 'page' ? 'PDF 页 3' : '幻灯片 3' })
+    // 保留原文：这是「不得把页级范围说成精确引用」的诚实性要求本身。
+    expect(screen.getByRole('complementary')).toHaveTextContent(/不是精确字符引用/)
   })
 
   it('reports unrelated chunk targets and request failures', async () => {
@@ -113,8 +119,9 @@ describe('revision-scoped reader', () => {
     )
 
     renderReader()
-    expect(screen.getByText('正在读取正文…')).toBeInTheDocument()
-    expect(screen.getByTestId('reading-skeleton')).toBeInTheDocument()
+    const skeleton = screen.getByTestId('reading-skeleton')
+    expect(skeleton).toBeInTheDocument()
+    expect(skeleton).toHaveTextContent(/正在读取正文/)
 
     resolvePromise(fixture)
     await screen.findByRole('heading', { name: 'Reading document', level: 1 })

@@ -23,12 +23,29 @@ if __name__ == "__main__":
         if "--fixtures" in sys.argv:
             # Reuse the exact deterministic four-format API fixtures, not any
             # developer/user learning database or configured provider.
+            from app.services import model_access
             from fastapi.testclient import TestClient
+            from model_support import StubModel
             from test_document_reading import fixed_input, upload_and_units
 
+            client = TestClient(main.app)
             fixtures = {}
             for suffix in ("md", "docx", "pdf", "pptx"):
-                document_id, units = upload_and_units(TestClient(main.app), fixed_input(root, suffix))
+                document_id, units = upload_and_units(client, fixed_input(root, suffix))
+                if suffix == "docx":
+                    pristine_require = model_access.require_client
+                    pristine_resolve = model_access.resolve
+                    stub = StubModel()
+                    model_access.require_client = lambda: (stub, "stub")
+                    model_access.resolve = lambda: model_access.ModelAccess(
+                        ready=True, client=stub, provenance="stub"
+                    )
+                    try:
+                        gen = client.post(f"/api/learning-units/{units[0].id}/generate-questions")
+                        assert gen.status_code == 200, gen.text
+                    finally:
+                        model_access.require_client = pristine_require
+                        model_access.resolve = pristine_resolve
                 fixtures[suffix] = {"documentId": document_id, "unitId": units[0].id,
                                     "chunkId": units[0].source_refs[0].chunkId}
             print("READING_FIXTURES=" + json.dumps(fixtures), flush=True)

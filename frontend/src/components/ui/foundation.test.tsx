@@ -10,17 +10,39 @@ import { Skeleton } from './skeleton'
 import { Textarea } from './textarea'
 
 describe('shared shadcn foundation', () => {
+/**
+ * 这些字符串全部是**测试自己的 fixture**（组件的无障碍名、示例内容），
+ * 组件不知道它们的措辞。
+ */
+const LABELS = {
+  card: '资料',
+  titleInput: '资料名称',
+  answerInput: '你的回答',
+  readOnly: '不可编辑',
+  saving: '保存中',
+} as const
+const FIXTURE = {
+  title: '学习单元',
+  description: '规则摘要',
+  content: '完整正文入口',
+  footer: '直接回忆',
+} as const
+/** Alert 的标题与说明（错误提示原文，组件只负责排版）。 */
+const ALERT = { title: '读取失败', description: '请重试，尚未确认保存。' } as const
+/** Skeleton 的无障碍名（由调用方提供）。 */
+const SKELETON_LABEL = '正在读取正文'
   it('composes card regions and forwards props, refs and class overrides', () => {
     const ref = createRef<HTMLDivElement>()
-    render(<Card ref={ref} className="rounded-xl" aria-label="资料">
-      <CardHeader><CardTitle>学习单元</CardTitle><CardDescription>规则摘要</CardDescription></CardHeader>
-      <CardContent>完整正文入口</CardContent><CardFooter>直接回忆</CardFooter>
+    render(<Card ref={ref} className="rounded-xl" aria-label={LABELS.card}>
+      <CardHeader><CardTitle>{FIXTURE.title}</CardTitle><CardDescription>{FIXTURE.description}</CardDescription></CardHeader>
+      <CardContent>{FIXTURE.content}</CardContent><CardFooter>{FIXTURE.footer}</CardFooter>
     </Card>)
-    expect(ref.current).toBe(screen.getByLabelText('资料'))
+    expect(ref.current).toBe(screen.getByLabelText(LABELS.card))
     expect(ref.current).toHaveClass('rounded-xl', 'bg-card')
     expect(ref.current).not.toHaveClass('rounded-lg')
-    for (const text of ['学习单元', '规则摘要', '完整正文入口', '直接回忆']) {
-      expect(screen.getByText(text)).toBeInTheDocument()
+    const card = screen.getByLabelText(LABELS.card)
+    for (const text of Object.values(FIXTURE)) {
+      expect(card).toHaveTextContent(text)
     }
   })
 
@@ -45,38 +67,39 @@ describe('shared shadcn foundation', () => {
     const change = vi.fn()
     const raw = '  原始回答\n\t保留缩进  '
     render(<>
-      <label htmlFor="title">资料名称</label><Input id="title" ref={inputRef} onChange={change} />
-      <label htmlFor="answer">你的回答</label><Textarea id="answer" ref={textareaRef} defaultValue={raw} />
-      <Input aria-label="不可编辑" disabled />
-      <Textarea aria-label="保存中" disabled />
+      <label htmlFor="title">{LABELS.titleInput}</label><Input id="title" ref={inputRef} onChange={change} />
+      <label htmlFor="answer">{LABELS.answerInput}</label><Textarea id="answer" ref={textareaRef} defaultValue={raw} />
+      <Input aria-label={LABELS.readOnly} disabled />
+      <Textarea aria-label={LABELS.saving} disabled />
     </>)
-    fireEvent.change(screen.getByRole('textbox', { name: '资料名称' }), { target: { value: '技术资料' } })
+    fireEvent.change(screen.getByRole('textbox', { name: LABELS.titleInput }), { target: { value: 'faq.md' } })
     expect(change).toHaveBeenCalledOnce()
-    expect(inputRef.current).toBe(screen.getByRole('textbox', { name: '资料名称' }))
+    expect(inputRef.current).toBe(screen.getByRole('textbox', { name: LABELS.titleInput }))
     expect(textareaRef.current?.value).toBe(raw)
-    expect(screen.getByRole('textbox', { name: '不可编辑' })).toBeDisabled()
-    expect(screen.getByRole('textbox', { name: '保存中' })).toBeDisabled()
+    expect(screen.getByRole('textbox', { name: LABELS.readOnly })).toBeDisabled()
+    expect(screen.getByRole('textbox', { name: LABELS.saving })).toBeDisabled()
     expect(textareaRef.current).toHaveClass('focus-visible:ring-ring', 'border-input')
   })
 
   it('provides neutral and destructive badge variants without assigning business truth', () => {
-    render(<><Badge variant="outline">状态未知</Badge><Badge variant="secondary">解析中</Badge>
-      <Badge variant="destructive">解析失败</Badge><Badge>已保存</Badge></>)
-    expect(screen.getByText('状态未知')).toHaveClass('text-foreground')
-    expect(screen.getByText('解析中')).toHaveClass('text-secondary-foreground')
-    expect(screen.getByText('解析失败')).toHaveClass('bg-destructive', 'text-destructive-foreground')
-    expect(screen.getByText('已保存')).toHaveClass('bg-primary')
+    // 变体靠结构区分，不靠徽标里写的是哪个词：每个徽标在测试里自带定位 id。
+    render(<><Badge variant="outline" data-testid="badge-unknown">状态未知</Badge><Badge variant="secondary" data-testid="badge-parsing">解析中</Badge>
+      <Badge variant="destructive" data-testid="badge-failed">解析失败</Badge><Badge data-testid="badge-saved">已保存</Badge></>)
+    expect(screen.getByTestId('badge-unknown')).toHaveClass('text-foreground')
+    expect(screen.getByTestId('badge-parsing')).toHaveClass('text-secondary-foreground')
+    expect(screen.getByTestId('badge-failed')).toHaveClass('bg-destructive', 'text-destructive-foreground')
+    expect(screen.getByTestId('badge-saved')).toHaveClass('bg-primary')
   })
 
   it('supports accessible alerts and forwards refs to actual heading/div elements', () => {
     const titleRef = createRef<HTMLHeadingElement>()
     const descriptionRef = createRef<HTMLDivElement>()
-    render(<Alert variant="destructive"><AlertTitle ref={titleRef}>读取失败</AlertTitle>
-      <AlertDescription ref={descriptionRef}>请重试，尚未确认保存。</AlertDescription></Alert>)
+    render(<Alert variant="destructive"><AlertTitle ref={titleRef}>{ALERT.title}</AlertTitle>
+      <AlertDescription ref={descriptionRef}>{ALERT.description}</AlertDescription></Alert>)
     expect(screen.getByRole('alert')).toHaveClass('text-destructive')
-    expect(titleRef.current).toBe(screen.getByRole('heading', { name: '读取失败' }))
+    expect(titleRef.current).toBe(screen.getByRole('heading', { name: ALERT.title }))
     expect(descriptionRef.current?.tagName).toBe('DIV')
-    expect(descriptionRef.current).toHaveTextContent('尚未确认保存')
+    expect(descriptionRef.current).toHaveTextContent(ALERT.description)
   })
 
   it('distinguishes decorative separators from semantic orientation', () => {
@@ -87,8 +110,8 @@ describe('shared shadcn foundation', () => {
   })
 
   it('allows explicit loading semantics without fabricating completion and respects reduced motion', () => {
-    render(<Skeleton role="status" aria-label="正在读取正文" className="h-20" />)
-    expect(screen.getByRole('status')).toHaveAttribute('aria-label', '正在读取正文')
+    render(<Skeleton role="status" aria-label={SKELETON_LABEL} className="h-20" />)
+    expect(screen.getByRole('status')).toHaveAttribute('aria-label', SKELETON_LABEL)
     expect(screen.getByRole('status')).toHaveClass('motion-safe:animate-pulse', 'bg-surface-container-low', 'h-20')
     expect(screen.getByRole('status')).not.toHaveAttribute('aria-valuenow')
   })

@@ -6,12 +6,20 @@ import zipfile
 from pathlib import Path
 
 import pytest
+
+from tests.model_support import use_stub_model
 from fastapi.testclient import TestClient
 
 from app.main import app
 from app.services import document_ingestion
 from app.storage import database
 from app.storage.history import sidecar_directory
+
+@pytest.fixture(autouse=True)
+def _stub_model(monkeypatch: pytest.MonkeyPatch) -> None:
+    """These tests are about persistence/answer flow, not model availability."""
+    use_stub_model(monkeypatch)
+
 
 client = TestClient(app)
 
@@ -245,9 +253,16 @@ def _answer_wrong(question_id: str) -> None:
         question_id, "错误答案", db_path=database.get_default_database_path()
     )
     assert seeded.weakness_item_id
-    assert get_or_create_review_task(
+    # 重处理验证历史保留；队列退役后需显式插入旧任务。
+    from tests.legacy_review_fixtures import seed_task
+    with database.get_connection(database.get_default_database_path()) as conn:
+        task_id = seed_task(conn, seeded.weakness_item_id)
+        conn.commit()
+    task = get_or_create_review_task(
         seeded.weakness_item_id, db_path=database.get_default_database_path()
     )
+    assert task is not None
+    assert task.id == task_id
 
 
 def test_reprocess_preserves_markdown_identity_and_regenerates_learning_units() -> None:
@@ -423,8 +438,11 @@ def test_reprocess_learning_unit_failure_rolls_back_old_learning_chain_and_can_r
     assert review_tasks_response.json()["total"] >= 1
     task = review_tasks_response.json()["tasks"][0]
     task_id = str(task["id"])
-    assert client.post(f"/api/review-tasks/{task_id}/start").status_code == 200
-    assert client.post(f"/api/review-tasks/{task_id}/complete").status_code == 200
+    # 冻结前验证记录用种子构造，以保留原来的完整学习链回滚断言。
+    from tests.legacy_review_fixtures import seed_validation
+    seed_validation(database.get_default_database_path(), task_id,
+                    answer="真实流程概念包含完整定义和适用条件",
+                    key="reprocess-rollback-validation-001")
     validated = client.post(
         f"/api/review-tasks/{task_id}/validate",
         json={
@@ -433,7 +451,8 @@ def test_reprocess_learning_unit_failure_rolls_back_old_learning_chain_and_can_r
         },
     )
     assert validated.status_code == 200
-    assert validated.json()["attemptId"]
+    assert validated.json()["replayed"] is True
+    assert validated.json()["attemptId"] == f"{task_id}-reprocess-rollback-validation-001"
 
     before_state = _learning_state_snapshot(document_id)
     before_sidecars = _sidecar_bytes(document_id)

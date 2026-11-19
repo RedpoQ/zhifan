@@ -48,7 +48,6 @@ def isolated(tmp_path, monkeypatch):
     root = tmp_path / 'data'
     monkeypatch.setattr(database, 'get_default_data_dir', lambda: root)
     monkeypatch.setattr(database, 'get_default_database_path', lambda: root / 'index' / 'zhifan.sqlite3')
-    monkeypatch.setattr(ai.settings, 'CONFIG_FILE', tmp_path / 'config.json')
     for name in ('DEEPSEEK_API_KEY', 'ZHIFAN_LLM_API_KEY', 'ZHIFAN_LLM_ENABLED', 'ZHIFAN_DESKTOP_MODE'):
         monkeypatch.delenv(name, raising=False)
     return root
@@ -305,28 +304,27 @@ def test_sibling_chunk_is_rejected_and_never_in_context(tmp_path, monkeypatch):
     assert sibling['id'] not in model.calls[0][1] and 'Different topic.' not in model.calls[0][1]
 
 
-@pytest.mark.parametrize('config,expected', [(None, 'API_KEY_MISSING'),
-    ({'llm': {'enabled': False}}, 'AI_DISABLED'),
-    ({'llm': {'enabled': True}}, 'API_KEY_MISSING')])
-def test_settings_missing_disabled_and_no_key_independence(config, expected, tmp_path, monkeypatch):
+def test_missing_model_is_one_explicit_refusal_and_writes_nothing(tmp_path, monkeypatch):
+    """No model: one 503 body (code + reason + message + entry), no questions, basic recall intact."""
+
     client = TestClient(app)
     doc, units = upload_and_units(client, fixed_input(tmp_path, 'docx'))
-    if config:
-        ai.settings.CONFIG_FILE.write_text(json.dumps(config), encoding="utf-8", newline="\n")
-    response = client.post(f'/api/documents/{doc}/learning-units/{units[0].id}/ai-tasks')
-    assert response.status_code == 422 and response.json()['detail']['code'] == expected
+    url = f'/api/documents/{doc}/learning-units/{units[0].id}/ai-tasks'
+
+    response = client.post(url)
+
+    assert response.status_code == 503
+    detail = response.json()['detail']
+    assert detail['code'] == 'MODEL_NOT_CONFIGURED'
+    assert detail['reason'] == 'no_profile'
+    assert detail['settingsPath'] == '/settings?tab=settings-learning'
+    assert '设置' in detail['message']
     assert not rows('questions')
     basic = client.post(f'/api/documents/{doc}/learning-units/{units[0].id}/recall')
     assert basic.status_code == 200 and basic.json()['generationPath'] == 'source_bound_recall_v1'
 
 
-def test_saved_settings_override_stale_environment_without_network(tmp_path, monkeypatch):
-    monkeypatch.setenv('DEEPSEEK_API_KEY', 'stale-test-env')
-    ai.settings.CONFIG_FILE.write_text(json.dumps({'llm': {'provider': 'mimo', 'enabled': True,
-        'api_key': 'synthetic-test-key', 'base_url': 'https://mock.invalid/v1', 'model': 'explicit-mock-model'}}), encoding="utf-8", newline="\n")
-    client, provider = ai._configured_client()
-    assert provider == 'mimo' and client._model == 'explicit-mock-model'
-    assert client._api_key == 'synthetic-test-key' and client._base_url == 'https://mock.invalid/v1'
+def test_provenance_url_drops_userinfo_query_and_fragment():
     assert ai._safe_url('https://user:secret@mock.invalid/v1?key=secret#secret') == 'https://mock.invalid/v1'
 
 

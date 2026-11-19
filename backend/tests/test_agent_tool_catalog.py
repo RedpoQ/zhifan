@@ -55,7 +55,7 @@ def db_path(tmp_path: Path) -> Path:
     return path
 
 
-def test_read_tools_are_available_and_listed_with_schemas() -> None:
+def test_read_tools_are_available() -> None:
     catalog = build_default_catalog()
 
     available = {spec.name for spec in catalog.all() if spec.available}
@@ -74,12 +74,6 @@ def test_read_tools_are_available_and_listed_with_schemas() -> None:
         "note.patch",
         "activity.record_external",
     }
-    schemas = catalog.mcp_tool_schemas()
-    assert {entry["name"] for entry in schemas} == {
-        name.replace(".", "_") for name in available
-    }
-    for entry in schemas:
-        assert entry["inputSchema"]["type"] == "object"
 
 
 def test_write_tools_are_declared_but_unavailable_with_their_dependency() -> None:
@@ -118,6 +112,20 @@ def test_calling_an_unavailable_write_tool_refuses_instead_of_faking_success() -
     assert excinfo.value.detail["dependsOn"] == "W4-04"
     with pytest.raises(ToolNotAllowed):
         catalog.require("note.link")
+
+
+def test_require_agrees_with_the_available_predicate_for_every_spec() -> None:
+    # ``ToolSpec.available`` is the one definition of "callable". ``catalog.require``
+    # must not re-derive it: a spec the snapshot calls unavailable must be refused,
+    # and a spec it calls available must be returned.
+    catalog = build_default_catalog()
+
+    for spec in catalog.all():
+        if spec.available:
+            assert catalog.require(spec.name) is spec
+        else:
+            with pytest.raises(ToolNotAllowed):
+                catalog.require(spec.name)
 
 
 def test_document_list_tool_reads_real_rows(db_path: Path) -> None:

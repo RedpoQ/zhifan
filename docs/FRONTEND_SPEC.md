@@ -289,7 +289,7 @@ StudyWorkbenchPage 只负责当前学习单元的训练，不是资料 dashboard
 - 你的回答
 - 结果：正确 / 部分正确 / 错误
 - 系统反馈
-- 你遗漏了
+- 判分器未匹配到的参考要点
 - 建议复习
 - 本题依据（page / chunkId / excerpt）
 - 新增未掌握点

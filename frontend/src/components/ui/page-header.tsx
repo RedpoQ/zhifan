@@ -25,12 +25,12 @@ type PageHeaderProps = {
  */
 export function PageHeader({ title, description, actions, children, className }: PageHeaderProps) {
   return (
-    <header className={cn('space-y-2', className)}>
+    <header className={cn('space-y-2 pb-1', className)}>
       <div className="flex flex-wrap items-end justify-between gap-3">
-        <h1 className="text-3xl font-semibold text-[var(--ink)]">{title}</h1>
+        <h1 className="text-3xl font-semibold tracking-tight text-balance text-[var(--ink)]">{title}</h1>
         {actions ? <div className="flex flex-wrap items-center gap-2">{actions}</div> : null}
       </div>
-      {description ? <p className="max-w-3xl text-sm text-[var(--secondary)]">{description}</p> : null}
+      {description ? <p className="max-w-3xl text-sm leading-relaxed text-[var(--secondary)]">{description}</p> : null}
       {children}
     </header>
   )

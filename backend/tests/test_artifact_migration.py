@@ -36,6 +36,11 @@ CONTRACTED_COLUMNS = {
     "ephemeral",
     "revision",
     "run_id",
+    # 0018 adds the optional practice binding: a card that exercises one stored
+    # question is the only shape whose submission can become weakness evidence.
+    "practice_question_id",
+    # 0019 adds the verified option binding a choice submission is checked against.
+    "practice_choice_json",
     "created_at",
     "updated_at",
 }

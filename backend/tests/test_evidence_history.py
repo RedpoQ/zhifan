@@ -10,12 +10,14 @@ from pathlib import Path
 from threading import Barrier, Event
 
 import pytest
+
+from tests.model_support import JudgmentStubModel, MultiTypeStubModel, use_stub_model
 from fastapi.testclient import TestClient
 
+from tests.legacy_review_fixtures import snapshot, seed_task, seed_validation
 from app.main import app
 from app.services import answer_service, document_ingestion, document_processor
 from app.services import question_service, review_task_service, review_validation_service
-from app.services.llm_client import NotConfiguredLLMClient
 from app.storage import database
 from app.storage.history import SupersededScopeError, sidecar_directory
 from app.storage.repositories import get_question, get_learning_unit, list_answer_attempts
@@ -28,7 +30,7 @@ def paths(tmp_path, monkeypatch):
     root = tmp_path / "data"
     monkeypatch.setattr(database, "get_default_data_dir", lambda: root)
     monkeypatch.setattr(database, "get_default_database_path", lambda: root / "index" / "zhifan.sqlite3")
-    monkeypatch.setattr(question_service, "create_question_llm_client", lambda: NotConfiguredLLMClient())
+    use_stub_model(monkeypatch, JudgmentStubModel())
 
 
 def seed(*, task_status=None):
@@ -45,11 +47,10 @@ def seed(*, task_status=None):
     if task_status:
         result = client.post(f"/api/questions/{q}/answer", json={"answer": "完全错误的无关回答"})
         assert result.status_code == 200 and result.json()["weaknessItemId"]
-        task = client.get(f"/api/documents/{doc}/review-tasks").json()["tasks"][0]["id"]
-        if task_status in ("in_progress", "awaiting_validation"):
-            assert client.post(f"/api/review-tasks/{task}/start").status_code == 200
-        if task_status == "awaiting_validation":
-            assert client.post(f"/api/review-tasks/{task}/complete").status_code == 200
+        # 退役后显式种下历史任务，不能借 start/complete 构造历史状态。
+        with database.get_connection(database.get_default_database_path()) as conn:
+            task = seed_task(conn, result.json()["weaknessItemId"], status=task_status)
+            conn.commit()
     return doc, lu, q, task
 
 
@@ -82,6 +83,8 @@ def test_repeated_reprocess_retains_chain_and_committed_replay():
     doc, lu, q, task = seed(task_status="awaiting_validation")
     row, _ = facts(q)
     body = {"answer": row["answer"], "idempotencyKey": "history-replay-001"}
+    # 预先提交的历史验证允许同键重放，新验证写入已被冻结。
+    seed_validation(database.get_default_database_path(), task, answer=body["answer"], key=body["idempotencyKey"])
     submitted = client.post(f"/api/review-tasks/{task}/validate", json=body)
     assert submitted.status_code == 200 and submitted.json()["result"] == "correct"
     original_question, original_attempts = facts(q)
@@ -160,6 +163,7 @@ def test_safe_delivery_whitelist_excludes_snapshot():
 
 
 def test_stale_generation_rejects_whole_batch_after_llm_wait(monkeypatch):
+    use_stub_model(monkeypatch, MultiTypeStubModel())
     doc, lu, q, _ = seed()
     entered, release = Event(), Event()
     original = question_service._try_generate_questions_with_llm
@@ -182,7 +186,7 @@ def test_stale_generation_rejects_whole_batch_after_llm_wait(monkeypatch):
         with pytest.raises(SupersededScopeError):
             future.result(timeout=5)
     with database.get_connection(database.get_default_database_path()) as conn:
-        assert conn.execute("SELECT COUNT(*) FROM questions WHERE learning_unit_id = ?", (lu,)).fetchone()[0] == 6
+        assert conn.execute("SELECT COUNT(*) FROM questions WHERE learning_unit_id = ?", (lu,)).fetchone()[0] == 7
 
 
 def test_two_reprocesses_expected_revision_compare_and_swap(monkeypatch):
@@ -253,16 +257,21 @@ def test_writer_order_serializes_execution_with_reprocess(monkeypatch, action, s
             assert second_started.wait(5)
         finally:
             release.set()
-        committed = first.result(timeout=10)
         if reprocess_first:
-            with pytest.raises(SupersededScopeError):
+            assert first.result(timeout=10).error_message is None
+            expected_error = SupersededScopeError if action == "answer" else review_task_service.LegacyWeaknessReviewTaskReadOnlyError
+            with pytest.raises(expected_error):
                 other.result(timeout=10)
+        elif action == "answer":
+            assert first.result(timeout=10) is not None
+            assert other.result(timeout=10).error_message is None
         else:
-            assert committed is not None
+            with pytest.raises(review_task_service.LegacyWeaknessReviewTaskReadOnlyError):
+                first.result(timeout=10)
             assert other.result(timeout=10).error_message is None
     assert revision(doc) != old_revision
     _, attempts = facts(q)
-    increment = int(not reprocess_first and action in ("answer", "validate"))
+    increment = int(not reprocess_first and action == "answer")
     assert len(attempts) == len(before_attempts) + increment
     if reprocess_first:
         assert facts(q) == (before_question, before_attempts)
@@ -273,18 +282,12 @@ def test_writer_order_serializes_execution_with_reprocess(monkeypatch, action, s
             if task:
                 assert dict(conn.execute("SELECT * FROM review_tasks WHERE id = ?", (task,)).fetchone()) == before_task
         elif task:
-            expected = {"start": "in_progress", "complete": "awaiting_validation", "validate": "pending"}[action]
-            assert conn.execute("SELECT status FROM review_tasks WHERE id = ?", (task,)).fetchone()[0] == expected
+            assert dict(conn.execute("SELECT * FROM review_tasks WHERE id = ?", (task,)).fetchone()) == before_task
+            assert conn.execute("SELECT COUNT(*) FROM weakness_items").fetchone()[0] == before_weakness_count
 
 
 def test_backfill_does_not_create_historical_task():
-    """Split spec: the write event owns task creation, reconcile excludes stale facts.
-
-    Old spec: answering never created a task and the list read backfilled one, so
-    a superseded WeaknessItem proved nothing could be created. Now the failure
-    write creates its own task, and the repair scan must still refuse to create
-    anything for a WeaknessItem whose revision has been superseded.
-    """
+    """新失败只保留证据；reconcile 报告过期范围且不补建退役任务。"""
     doc, _, q, _ = seed()
     response = client.post("/api/questions/" + q + "/answer", json={"answer": "无关的错误"})
     weakness = response.json()["weaknessItemId"]
@@ -292,28 +295,28 @@ def test_backfill_does_not_create_historical_task():
     db_path = database.get_default_database_path()
     with database.get_connection(db_path) as conn:
         created = [dict(row) for row in conn.execute("SELECT * FROM review_tasks")]
-    assert len(created) == 1
-    assert created[0]["weakness_item_id"] == weakness
-    assert created[0]["source_attempt_id"] == response.json()["attemptId"]
+    assert created == []
+    with database.get_connection(db_path) as conn:
+        assert conn.execute("SELECT attempt_id FROM weakness_items WHERE id=?", (weakness,)).fetchone()[0] == response.json()["attemptId"]
+    assert len(facts(q)[1]) == 1
 
     assert reprocess(doc).error_message is None
 
     # The row still exists, but it belongs to the superseded revision.
     assert client.get("/api/documents/" + doc + "/review-tasks").json()["total"] == 0
-    with pytest.raises(SupersededScopeError):
-        review_task_service.get_or_create_review_task(weakness, db_path=db_path)
+    # 没有历史任务时，退役只读查询精确返回 None，也不能补建过期任务。
+    assert review_task_service.get_or_create_review_task(weakness, db_path=db_path) is None
 
     document_scope = review_task_service.reconcile_review_tasks_for_document(doc, db_path=db_path)
-    # The write event already owns this task, so the repair scan has nothing to
-    # do: it neither creates a duplicate nor rewrites the existing row.
+    # 没有历史任务的过期证据应明确报告 superseded_scope。
     assert document_scope.created == 0
-    assert document_scope.skipped == ()
+    assert [(skip.weakness_item_id, skip.reason) for skip in document_scope.skipped] == [(weakness, "superseded_scope")]
     everything = review_task_service.reconcile_all_review_tasks(db_path=db_path)
     assert everything.created == 0
-    assert everything.skipped == ()
+    assert [(skip.weakness_item_id, skip.reason) for skip in everything.skipped] == [(weakness, "superseded_scope")]
 
     with database.get_connection(db_path) as conn:
-        assert conn.execute("SELECT COUNT(*) FROM review_tasks").fetchone()[0] == 1
+        assert conn.execute("SELECT COUNT(*) FROM review_tasks").fetchone()[0] == 0
     assert client.get("/api/documents/" + doc + "/review-tasks").json()["total"] == 0
 
 
@@ -355,6 +358,7 @@ def test_snapshot_failure_keeps_revision_sidecars_and_old_content(monkeypatch):
 
 def test_legacy_upgrade_stable_and_honest_about_unknowns():
     doc, lu, q, task = seed(task_status="awaiting_validation")
+    seed_validation(database.get_default_database_path(), task, answer="我不会", key="legacy-key-001", result="wrong")
     response = client.post(f"/api/review-tasks/{task}/validate", json={"answer": "我不会", "idempotencyKey": "legacy-key-001"})
     assert response.status_code == 200
     path = database.get_default_database_path()
@@ -412,6 +416,7 @@ def test_skip_validation_historical_replay_and_stale_write_gate():
     doc, _, question, task = seed(task_status="awaiting_validation")
     body = {"action": "skip", "idempotencyKey": "skip-history-key-001"}
     route = f"/api/review-tasks/{task}/validate"
+    seed_validation(database.get_default_database_path(), task, answer="", key=body["idempotencyKey"], result="unknown", action="skip", context={"formatVersion": 2, "provenance": "review_validation_api", "observationKind": "skip"})
     submitted = client.post(route, json=body)
     assert submitted.status_code == 200
     assert submitted.json()["taskStatus"] == "awaiting_validation"

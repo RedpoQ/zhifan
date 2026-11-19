@@ -1,0 +1,150 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>子网划分：/24 与 /22 对照，再迁移到 /26 · 单页可视化学习图解</title>
+  <style>
+    :root {
+      color-scheme: light;
+      --app-bg: #F7F5F0;
+      --paper: #FBF9F5;
+      --panel-bg: #FFFFFF;
+      --ink: #1C1B18;
+      --secondary: #59564E;
+      --primary: #1F4B8F;
+      --brand-blue-soft: #EBF1FA;
+      --border: #E3DFD6;
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      padding: 32px 20px 56px;
+      background: var(--app-bg);
+      color: var(--ink);
+      font-family: system-ui, -apple-system, "Segoe UI", "PingFang SC", sans-serif;
+      line-height: 1.65;
+    }
+    main { max-width: 880px; margin: 0 auto; display: grid; gap: 20px; }
+    header, .card {
+      background: var(--panel-bg);
+      border: 1px solid var(--border);
+      border-radius: 12px;
+      padding: 20px 24px;
+    }
+    header { background: var(--paper); }
+    h1 { margin: 0 0 8px; font-size: 24px; line-height: 1.3; }
+    h2 { margin: 0 0 12px; font-size: 16px; color: var(--primary); }
+    p { margin: 0 0 10px; }
+    p:last-child { margin-bottom: 0; }
+    .meta { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 12px; font-size: 12px; color: var(--secondary); }
+    .pill { background: var(--brand-blue-soft); color: var(--primary); padding: 3px 10px; border-radius: 999px; font-weight: 600; }
+    .flow { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; font-size: 13px; color: var(--secondary); margin: 4px 0; }
+    .node { border: 1px solid var(--border); background: var(--paper); padding: 6px 12px; border-radius: 8px; color: var(--ink); font-weight: 500; }
+    .compare-row { display: grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); gap: 12px; margin-bottom: 12px; }
+    .compare-row:last-child { margin-bottom: 0; }
+    .compare-cell { border: 1px solid var(--border); background: var(--paper); border-radius: 10px; padding: 12px 14px; }
+    .compare-cell.accent { background: var(--brand-blue-soft); border-color: #C7D8F0; }
+    .tag { display: inline-block; font-size: 11px; font-weight: 600; color: var(--primary); margin-bottom: 6px; }
+    .muted { color: var(--secondary); font-size: 13px; }
+    .warn { color: #92400E; background: #FEF3C7; padding: 10px 12px; border-radius: 8px; font-size: 13px; }
+    .prompt { background: var(--paper); padding: 10px 12px; border-radius: 8px; border-left: 3px solid var(--primary); margin-bottom: 12px; }
+    .options { margin-bottom: 12px; }
+    .options ul { list-style: none; margin: 6px 0 0; padding: 0; display: grid; gap: 6px; font-size: 13px; }
+    .options li { border: 1px solid var(--border); border-radius: 8px; padding: 6px 10px; color: var(--secondary); }
+    .options li.picked { border-color: var(--primary); background: var(--brand-blue-soft); color: var(--ink); font-weight: 600; }
+    .options .mark { display: inline-block; width: 1.1em; color: var(--primary); }
+    .solution { border: 1px solid var(--border); background: var(--paper); border-radius: 8px; padding: 10px 12px; }
+    .solution summary { cursor: pointer; font-weight: 600; color: var(--primary); }
+    .solution p { margin-top: 8px; }
+  </style>
+</head>
+<body>
+  <main>
+    <header>
+      <h1>子网划分：/24 与 /22 对照，再迁移到 /26</h1>
+      <p>讲清 192.168.1.20 与 192.168.2.50 在 /24 下不同网，以及 /22 为什么会并到同一网段</p>
+      <div class="meta">
+        <span class="pill">断点：已能说出网络地址 = IP 与掩码按位与</span>
+        <span class="pill">下一步：用 /26 独立判断 192.168.1.62 与 192.168.1.65</span>
+        <span class="pill">复查排期：2026-11-21</span>
+      </div>
+    </header>
+
+    <section class="card">
+      <h2>1. 认知路径总览</h2>
+      <div class="flow">
+        <span class="node">卡点问题</span>
+        <span>→</span>
+        <span class="node">正反对照纠偏（2 条）</span>
+        <span>→</span>
+        <span class="node">作品草稿（rev.3）</span>
+        <span>→</span>
+        <span class="node">独立验证</span>
+      </div>
+    </section>
+
+    <section class="card">
+      <h2>2. 关键纠偏对比（原话 vs 依据）</h2>
+
+          <div class="compare-row">
+            <div class="compare-cell">
+              <span class="tag">#1 原话 / 断点</span>
+              <p>/24 下这两个 IP 在同一网段。</p>
+            </div>
+            <div class="compare-cell accent">
+              <span class="tag">依据 / 结论修正</span>
+              <p>按位与要逐字节算：192.168.1.20 与 255.255.255.0 得到 192.168.1.0；192.168.2.50 得到 192.168.2.0。</p>
+            </div>
+          </div>
+          <div class="compare-row">
+            <div class="compare-cell">
+              <span class="tag">#2 原话 / 断点</span>
+              <p>那 /22 就是把前 22 位当网络位。</p>
+            </div>
+            <div class="compare-cell accent">
+              <span class="tag">依据 / 结论修正</span>
+              <p>192.168.0.0/22 覆盖 192.168.0.0–192.168.3.255，所以两个 IP 同网。</p>
+            </div>
+          </div>
+    </section>
+
+    <section class="card">
+      <h2>3. 当前作品草稿</h2>
+      <p>/24：192.168.1.20 的网络地址是 192.168.1.0，192.168.2.50 的是 192.168.2.0，两者不同网。</p><p>/22：掩码 255.255.252.0，两个 IP 都落在 192.168.0.0/22，于是同网。</p><p>注意边界：a &lt; b &amp; c &gt; d，&quot;引号&quot; 与 &#39;单引号&#39; 都要原样显示。</p>
+    </section>
+
+
+      <section class="card">
+        <h2>4. 独立检验与诚实复盘</h2>
+        <p class="prompt"><strong>检验题面：</strong>换成 /26，192.168.1.62 和 192.168.1.65 的网络地址各是什么？它们在同一子网吗？（题干里故意放 &lt;script&gt;alert(1)&lt;/script&gt; 与 a &amp; b）</p>
+        <div class="compare-row">
+                <div class="compare-cell">
+                  <span class="tag">你的作答（作答前查看过提示）</span>
+                  <div class="options">
+          <span class="tag">本题选项 · 单选题（✓ 为本次选择）</span>
+          <ul>
+            <li><span class="mark">○</span> <span class="key">A.</span> 62 → 192.168.1.0，65 → 192.168.1.0，同网</li><li class="picked"><span class="mark">✓</span> <span class="key">B.</span> 62 → 192.168.1.0，65 → 192.168.1.64，不同网</li><li><span class="mark">○</span> <span class="key">C.</span> 62 → 192.168.1.64，65 → 192.168.1.0，不同网</li><li><span class="mark">○</span> <span class="key">D.</span> 仅凭 /26 无法判断，需要 /24 掩码</li>
+          </ul>
+        </div>
+                  <p>/26 的块大小是 64：62 落在 0–63，网络地址 192.168.1.0；65 落在 64–127，网络地址 192.168.1.64。两者不同网。</p>
+                </div>
+                <div class="compare-cell accent">
+                  <span class="tag">正式判定 vs 模型点评</span>
+                  <p><strong>正式判定：</strong>未判定（无冻结评分标准 · unverified）</p>
+                  <p><strong>模型点评：</strong>两个网络地址算对了；漏掉的是「块边界从哪开始」这一句前提（推测错因，待确认）。</p>
+                </div>
+              </div>
+      </section>
+
+      <section class="card">
+        <h2>5. 迁移题与参考解（已提交后可展开）</h2>
+        <p class="prompt"><strong>迁移题面：</strong>换成 /26，192.168.1.62 和 192.168.1.65 的网络地址各是什么？它们在同一子网吗？</p>
+        <details class="solution">
+          <summary>展开迁移题参考解（建议先自己算完再对照）</summary>
+          <p>/26 的最后一段以 64 为块大小。62 落在 0–63，网络地址是 192.168.1.0；65 落在 64–127，网络地址是 192.168.1.64。因此两者不在同一子网。</p>
+        </details>
+      </section>
+  </main>
+</body>
+</html>

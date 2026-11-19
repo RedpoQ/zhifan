@@ -1,0 +1,298 @@
+import { useState } from 'react'
+import { fireEvent, render, screen, waitFor, within } from '@testing-library/react'
+import { beforeEach, describe, expect, it, vi } from 'vitest'
+
+import {
+  listThreadPracticeQuestions,
+  requestThreadChallengeFeedback,
+  startThreadChallenge,
+  submitThreadChallenge,
+  type StudyThread,
+  type StudyThreadChallenge,
+  type StudyThreadSavedSubmission,
+  type SubmitChallengeResult,
+  type ThreadPracticeQuestionsResponse,
+} from '@/lib/clients/study-threads'
+import {
+  getReviewSession,
+  recordReviewHint,
+  scheduleReviewNextCheck,
+} from '@/lib/clients/review'
+import {
+  snapshotFromSaved,
+  type ChallengeSnapshot,
+} from '@/lib/study-thread/challenge-snapshot'
+import { ThreadChallengeSection } from './ThreadChallengeSection'
+
+vi.mock('@/lib/clients/study-threads', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('@/lib/clients/study-threads')>()
+  return {
+    ...actual,
+    listThreadPracticeQuestions: vi.fn(),
+    startThreadChallenge: vi.fn(),
+    submitThreadChallenge: vi.fn(),
+    requestThreadChallengeFeedback: vi.fn(),
+  }
+})
+
+vi.mock('@/lib/clients/review', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('@/lib/clients/review')>()
+  return {
+    ...actual,
+    getReviewSession: vi.fn(),
+    recordReviewHint: vi.fn(),
+    scheduleReviewNextCheck: vi.fn(),
+  }
+})
+
+const listCandidatesMock = vi.mocked(listThreadPracticeQuestions)
+const startChallengeMock = vi.mocked(startThreadChallenge)
+const submitChallengeMock = vi.mocked(submitThreadChallenge)
+const feedbackMock = vi.mocked(requestThreadChallengeFeedback)
+const getReviewSessionMock = vi.mocked(getReviewSession)
+const recordHintMock = vi.mocked(recordReviewHint)
+const scheduleNextMock = vi.mocked(scheduleReviewNextCheck)
+
+const THREAD: StudyThread = {
+  id: 'thread-subnet',
+  title: '子网掩码',
+  problemStatement: '讲清 /24 与 /22 的同网判断',
+  checkpointSummary: null,
+  nextAction: null,
+  revision: 2,
+  sourceRef: { documentId: 'doc-subnet', learningUnitId: 'unit-subnet' },
+  noteId: null,
+  conversationId: null,
+  reviewSessionId: 'session-subnet',
+  createdAt: '2026-11-18T05:00:00Z',
+  updatedAt: '2026-11-18T05:00:00Z',
+}
+
+const BOUND_CHALLENGE: StudyThreadChallenge = {
+  id: 'challenge-24',
+  threadId: THREAD.id,
+  reviewSessionId: 'session-subnet',
+  promptId: 'prompt-24',
+  promptBody: '两台主机 192.168.1.20 与 192.168.2.50 都使用 /24 掩码，各自的网络地址是？',
+  interaction: 'text',
+  origin: 'user',
+  mode: 'manual',
+  state: 'active',
+  targetSource: null,
+  practiceQuestionId: 'question-24',
+  practiceChoice: {
+    interactionMode: 'multiple_choice',
+    options: [
+      { key: 'A', text: '192.168.1.0' },
+      { key: 'B', text: '192.168.1.32' },
+      { key: 'C', text: '192.168.2.0' },
+      { key: 'D', text: '192.168.0.0' },
+    ],
+  },
+  createdAt: '2026-11-18T05:00:10Z',
+  updatedAt: '2026-11-18T05:00:10Z',
+}
+
+function boundSubmission(): SubmitChallengeResult {
+  const response = {
+    id: 'response-24',
+    sessionId: BOUND_CHALLENGE.reviewSessionId,
+    promptId: BOUND_CHALLENGE.promptId,
+    body: '192.168.1.0\n192.168.2.0',
+    selfAssessment: null,
+    selfAssessmentSource: null,
+    sourceType: 'user_report' as const,
+    hintUsed: false,
+    occurredAt: '2026-11-18T05:01:00Z',
+    observationId: null,
+    createdAt: '2026-11-18T05:01:00Z',
+    feedbacks: [],
+    verification: null,
+    capabilityConclusion: null,
+  }
+  return {
+    status: 'applied',
+    submission: {
+      threadId: THREAD.id,
+      reviewSessionId: BOUND_CHALLENGE.reviewSessionId,
+      promptId: BOUND_CHALLENGE.promptId,
+      response,
+      hintUsed: false,
+      hints: [],
+      formalJudgement: {
+        result: 'correct',
+        source: 'app_judged',
+        reason: null,
+        capabilityStatus: 'verified',
+        attemptId: 'attempt-24',
+        weaknessItemId: null,
+        missingPoints: [],
+        errorReason: '',
+      },
+    },
+    checkpoint: {
+      id: 'cp-24',
+      threadId: THREAD.id,
+      sequence: 1,
+      entryKind: 'challenge_result',
+      learnerQuote: response.body,
+      source: null,
+      evidenceQuote: null,
+      checkpointSummary: null,
+      nextAction: null,
+      noteId: null,
+      noteRevision: null,
+      reviewSessionId: BOUND_CHALLENGE.reviewSessionId,
+      promptId: BOUND_CHALLENGE.promptId,
+      responseId: response.id,
+      createdAt: response.createdAt,
+    },
+    thread: { ...THREAD, revision: 3 },
+  }
+}
+
+function savedBoundSubmission(): StudyThreadSavedSubmission {
+  const result = boundSubmission()
+  return {
+    ...result.submission,
+    challengeId: BOUND_CHALLENGE.id,
+    promptBody: BOUND_CHALLENGE.promptBody,
+    interaction: 'text',
+    challengeState: 'submitted',
+    answerText: result.submission.response.body,
+    responseId: result.submission.response.id,
+    submittedAt: result.submission.response.occurredAt,
+    feedbacks: [],
+  }
+}
+
+function Harness({ initialSnapshot = null }: { initialSnapshot?: ChallengeSnapshot | null }) {
+  const [snapshot, setSnapshot] = useState<ChallengeSnapshot | null>(initialSnapshot)
+  return (
+    <ThreadChallengeSection
+      thread={THREAD}
+      activeChallenge={initialSnapshot ? null : BOUND_CHALLENGE}
+      schedule={null}
+      onFlushDraftSave={async () => null}
+      onRefreshBundle={async () => {}}
+      snapshot={snapshot}
+      setSnapshot={setSnapshot}
+      onOpenExplainer={() => {}}
+    />
+  )
+}
+
+beforeEach(() => {
+  vi.clearAllMocks()
+  getReviewSessionMock.mockResolvedValue({
+    session: {} as never,
+    records: { prompts: [], hints: [], responses: [], feedbacks: [] },
+  } as never)
+  recordHintMock.mockResolvedValue({ status: 'applied', hint: {} } as never)
+  scheduleNextMock.mockResolvedValue({ schedule: {}, suggestion: {} } as never)
+})
+
+describe('ThreadChallengeSection bound practice question', () => {
+  it('submits frozen option keys (never text) and shows the app verdict from the shared snapshot', async () => {
+    submitChallengeMock.mockResolvedValue(boundSubmission())
+    feedbackMock.mockRejectedValue(new Error('模型网关暂时超时'))
+
+    render(<Harness />)
+    expect(await screen.findByText(/本单元标准题/)).toBeInTheDocument()
+    // The options come from the server-side frozen binding, no correct key shown.
+    const group = screen.getByRole('group', { name: '冻结选项' })
+    expect(within(group).getAllByRole('checkbox')).toHaveLength(4)
+    expect(screen.queryByLabelText('独立作答')).not.toBeInTheDocument()
+
+    fireEvent.click(within(group).getByRole('checkbox', { name: /A\./ }))
+    fireEvent.click(within(group).getByRole('checkbox', { name: /C\./ }))
+    fireEvent.click(screen.getByRole('button', { name: '保存本次作答' }))
+
+    await waitFor(() => {
+      expect(submitChallengeMock).toHaveBeenCalledWith(
+        THREAD.id,
+        BOUND_CHALLENGE.promptId,
+        expect.objectContaining({ selectedOptionKeys: ['A', 'C'] }),
+      )
+    })
+    const payload = submitChallengeMock.mock.calls[0][2]
+    expect(payload.answerText).toBeUndefined()
+    expect(JSON.stringify(payload)).not.toContain('correct')
+
+    // The same saved snapshot the reload / explainer / HTML read.
+    expect(await screen.findByText('作答已保存')).toBeInTheDocument()
+    expect(screen.getByText('这道题独立通过')).toBeInTheDocument()
+    expect(screen.getAllByText(/192\.168\.1\.0/).length).toBeGreaterThan(0)
+
+    // A failing model commentary never removes the answer or its formal verdict.
+    fireEvent.click(screen.getByRole('button', { name: '生成 AI 点评' }))
+    expect(await screen.findByText(/模型网关暂时超时/)).toBeInTheDocument()
+    expect(screen.getByText('这道题独立通过')).toBeInTheDocument()
+    expect(screen.getAllByText(/192\.168\.2\.0/).length).toBeGreaterThan(0)
+  })
+
+  it('restores the persisted app_judged answer after a reload', async () => {
+    const snapshot = snapshotFromSaved(savedBoundSubmission())
+    expect(snapshot).not.toBeNull()
+    render(<Harness initialSnapshot={snapshot} />)
+    expect(await screen.findByText('作答已保存')).toBeInTheDocument()
+    expect(screen.getByText('这道题独立通过')).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: '保存本次作答' })).not.toBeInTheDocument()
+  })
+
+  it('starts a bound challenge from the unit question list by id only', async () => {
+    const candidates: ThreadPracticeQuestionsResponse = {
+      threadId: THREAD.id,
+      learningUnitId: 'unit-subnet',
+      sourceStatus: 'ready',
+      reason: null,
+      questions: [
+        {
+          questionId: 'question-24',
+          stem: '两台主机的网络地址分别是？',
+          questionType: 'multiple_choice',
+          interactionMode: 'multiple_choice',
+          options: [{ key: 'A', text: '192.168.1.0' }],
+          judgeable: true,
+          reason: null,
+        },
+      ],
+    }
+    listCandidatesMock.mockResolvedValue(candidates)
+    startChallengeMock.mockResolvedValue({
+      status: 'applied',
+      challenge: BOUND_CHALLENGE,
+      thread: THREAD,
+    })
+
+    render(
+      <ThreadChallengeSection
+        thread={THREAD}
+        activeChallenge={null}
+        schedule={null}
+        onFlushDraftSave={async () => null}
+        onRefreshBundle={async () => {}}
+        snapshot={null}
+        setSnapshot={() => {}}
+        onOpenExplainer={() => {}}
+      />,
+    )
+
+    fireEvent.click(screen.getByRole('button', { name: '用本单元标准题检验' }))
+    expect(await screen.findByText('两台主机的网络地址分别是？')).toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: '用这道题' }))
+
+    await waitFor(() => {
+      expect(startChallengeMock).toHaveBeenCalledWith(
+        THREAD.id,
+        expect.objectContaining({
+          mode: 'manual',
+          practiceQuestionId: 'question-24',
+        }),
+      )
+    })
+    const payload = startChallengeMock.mock.calls[0][1]
+    expect(payload.promptBody).toBeUndefined()
+    expect(JSON.stringify(payload)).not.toContain('correct')
+  })
+})

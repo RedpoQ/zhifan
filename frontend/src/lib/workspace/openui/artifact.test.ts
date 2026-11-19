@@ -61,11 +61,21 @@ describe('artifact 解码', () => {
     expect(result.revision).toBe(3)
   })
 
+  it('v1 旧数据继续解码，并保留它自己的目录版本', () => {
+    const result = decodeOpenUIArtifact(artifactInput({ catalogVersion: 1 }))
+    expect(result.status).toBe('ok')
+    if (result.status !== 'ok') throw new Error(result.status)
+    expect(result.artifact.catalogVersion).toBe(1)
+    expect(result.artifact.document.nodes.map((node) => node.id)).toEqual(['a1'])
+  })
+
   it('未知 catalogVersion 同样降级', () => {
-    const result = decodeOpenUIArtifact(artifactInput({ catalogVersion: OPENUI_CATALOG_VERSION + 1 }))
+    const result = decodeOpenUIArtifact(artifactInput({ catalogVersion: 99 }))
     expect(result.status).toBe('incompatible')
     if (result.status !== 'incompatible') throw new Error(result.status)
     expect(result.reason).toBe('catalog-version')
+    // 提示里列出的是“支持的版本”，不是“当前版本”。
+    expect(result.message).toContain('1 / 2')
   })
 
   it('文档非法时返回可读错误', () => {

@@ -1,5 +1,9 @@
+mod diagnostics;
+mod explainer_artifact;
+mod explainer_html;
+
+use diagnostics::DiagEvent;
 use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
-use std::fs::OpenOptions;
 use std::io::{BufRead, BufReader, Read, Write as IoWrite};
 use std::path::{Path, PathBuf};
 use std::process::{Child, ChildStdin, ChildStdout, Command, ExitStatus, Stdio};
@@ -20,36 +24,18 @@ const IPC_MAX_FRAME_BYTES: usize = 32 * 1024 * 1024;
 const IPC_STOP_TIMEOUT: Duration = Duration::from_secs(5);
 
 // ---------------------------------------------------------------------------
-// File-based startup log (writes beside the exe, no console needed)
+// Bootstrap diagnostics
 // ---------------------------------------------------------------------------
+//
+// Persisted diagnostics live in `diagnostics.rs`: an application log directory
+// resolved by Tauri (`app_log_dir()`), a bounded rotate/retain lifecycle, and a
+// static event allow-list so no raw error text, path or credential can reach
+// disk. Detailed, human-readable diagnostics stay in the in-memory `logs` ring
+// shown by the settings/debug UI and are never persisted.
 
-fn log_file_path() -> PathBuf {
-    std::env::current_exe()
-        .ok()
-        .and_then(|p| p.parent().map(|d| d.join("desktop-startup.log")))
-        .unwrap_or_else(|| PathBuf::from("desktop-startup.log"))
-}
-
-fn slog(msg: &str) {
-    let ts = chrono_stamp();
-    let line = format!("[{}] {}\n", ts, msg);
-    let _ = OpenOptions::new()
-        .create(true)
-        .append(true)
-        .open(log_file_path())
-        .and_then(|mut f| f.write_all(line.as_bytes()));
-}
-
-fn chrono_stamp() -> String {
-    use std::time::SystemTime;
-    let d = SystemTime::now()
-        .duration_since(SystemTime::UNIX_EPOCH)
-        .unwrap_or_default();
-    let secs = d.as_secs();
-    let h = (secs / 3600) % 24;
-    let m = (secs / 60) % 60;
-    let s = secs % 60;
-    format!("{:02}:{:02}:{:02}.{:03}", h, m, s, d.subsec_millis())
+/// Persist one static diagnostic event (no dynamic strings by construction).
+fn diag(event: DiagEvent) {
+    diagnostics::log(event);
 }
 
 // ---------------------------------------------------------------------------
@@ -156,11 +142,33 @@ fn window_close_behavior(event: WindowLifecycleEvent) -> WindowCloseBehavior {
 
 const WINDOW_STATE_DIR: &str = ".zhifan";
 const WINDOW_STATE_FILE: &str = "window-state.json";
+/// Version tag written into `window-state.json`.
+///
+/// `>= 2` marks a **mixed** record: `x`/`y` are device pixels (they identify the
+/// monitor unambiguously), `width`/`height` are logical pixels (so the same
+/// apparent size survives a DPI change). Files written before this tag existed
+/// hold device pixels in all four fields and are still read back as such, so an
+/// existing installation restores exactly as before.
+const WINDOW_STATE_VERSION: u32 = 2;
+/// Shipped logical window size; must stay in sync with `tauri.conf.json`
+/// `app.windows[0].width/height` (pinned by `shipped_window_config_matches_*`).
 const DEFAULT_WINDOW_WIDTH: u32 = 1200;
 const DEFAULT_WINDOW_HEIGHT: u32 = 800;
-const MIN_WINDOW_WIDTH: u32 = 320;
-const MIN_WINDOW_HEIGHT: u32 = 240;
+/// Shipped logical minimum window size; must stay in sync with the window
+/// config `minWidth`/`minHeight`, so a restore can never ask for a window the
+/// OS itself refuses to create.
+const MIN_WINDOW_WIDTH: u32 = 760;
+const MIN_WINDOW_HEIGHT: u32 = 560;
 const MAX_WINDOW_DIMENSION: u32 = 100_000;
+/// Window background painted before the webview's first frame. Mirrors the
+/// frontend page background token (`frontend/src/styles/globals.css`:
+/// `--color-app-bg: #F7F5F0`) and the config `backgroundColor`, so a cold start
+/// shows the warm paper surface instead of a white flash.
+const WINDOW_BACKGROUND_COLOR: (u8, u8, u8, u8) = (0xF7, 0xF5, 0xF0, 0xFF);
+/// Sanity bounds for a scale factor reported by the OS; anything outside is
+/// treated as a broken reading and clamped rather than trusted.
+const MIN_SCALE_FACTOR: f64 = 0.25;
+const MAX_SCALE_FACTOR: f64 = 8.0;
 // The title bar/top strip must be reachable. Requiring only the window body to
 // overlap a monitor lets the taskbar (or the screen edge) cover the only way
 // to drag the window back.
@@ -172,6 +180,15 @@ const WINDOW_STATE_WRITE_DEBOUNCE: Duration = Duration::from_millis(400);
 // the close path. Both may be alive briefly at the same time.
 static WINDOW_STATE_WRITE_LOCK: Mutex<()> = Mutex::new(());
 
+/// Window geometry as remembered by the shell.
+///
+/// `x`/`y` are the **device pixels** of the outer position: global logical
+/// coordinates are ambiguous on a mixed-DPI desktop (a 150 % monitor's logical
+/// range overlaps its 100 % neighbour), so the physical position is what picks
+/// the monitor again at startup.
+///
+/// `width`/`height` are the **logical** inner (client) size, so the window comes
+/// back at the same apparent size on a display with a different scale factor.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct WindowState {
@@ -197,9 +214,8 @@ impl WindowState {
     }
 }
 
-/// Validated state handed to the window builder; ``from_saved`` is false when
-/// the persisted state was missing or rejected, in which case the window keeps
-/// the tauri.conf defaults instead of applying a stale physical size.
+/// ``from_saved`` is false when the persisted state was missing or rejected; the
+/// caller then relocates the shipped/saved geometry instead of applying it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 struct RestoredWindowState {
     x: Option<i32>,
@@ -235,9 +251,84 @@ struct MonitorBounds {
     work_area_height: u32,
 }
 
+/// One monitor as reported by the OS: device-pixel bounds plus the scale factor
+/// used to convert the logical size in the state file into its pixels.
+#[derive(Debug, Clone, Copy, PartialEq)]
+struct MonitorGeometry {
+    bounds: MonitorBounds,
+    scale_factor: f64,
+}
+
+/// Unit of the persisted **size** fields; the position is always device pixels
+/// (see [`WindowState`]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum GeometryUnits {
+    /// Logical (DPI-independent) client size: the current on-disk format.
+    Logical,
+    /// Raw device pixels: files written before `WINDOW_STATE_VERSION`.
+    Physical,
+}
+
+/// A persisted geometry together with the unit its size is in.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct SavedWindowGeometry {
+    state: WindowState,
+    units: GeometryUnits,
+}
+
+/// Usable rectangle of a monitor (device pixels).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct WorkArea {
+    x: i32,
+    y: i32,
+    width: u32,
+    height: u32,
+}
+
+/// Geometry that can be applied to a window (device pixels).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct PhysicalGeometry {
+    x: i32,
+    y: i32,
+    width: u32,
+    height: u32,
+}
+
+/// How a restore plan was derived. Pinned by the regression tests below; every
+/// outcome ends with a visible window.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum RestoreOutcome {
+    /// The saved position is still usable on an attached monitor.
+    Saved,
+    /// Saved data existed but its position was not usable (monitor unplugged,
+    /// work area/size changed); the kept size is re-placed on a live monitor.
+    Relocated,
+    /// No usable saved data (missing, corrupt or unreachable); the shipped
+    /// geometry is applied.
+    ShippedDefault,
+}
+
+/// What `restore_window_geometry` applies before the window is shown.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct RestorePlan {
+    /// Geometry to apply in device pixels; `None` keeps the config geometry
+    /// (only when the platform reports no usable monitor at all).
+    physical: Option<PhysicalGeometry>,
+    /// The same geometry as a state record (device-pixel position, logical
+    /// size), kept as the "last normal" state so a close while minimized or
+    /// maximized writes back what is on screen.
+    logical: Option<WindowState>,
+    maximized: bool,
+    outcome: RestoreOutcome,
+}
+
 /// A testable view of the window flags plus the two geometry calls. Keeping
 /// this separate from `tauri::Window` lets the capture/record orchestration be
 /// unit-tested without a real window.
+///
+/// `outer_position` is **device pixels** as reported by the OS (it selects the
+/// monitor at restore time), `inner_size` is converted to **logical** pixels by
+/// `window_snapshot` so the recorded size is DPI independent.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 struct WindowSnapshot {
     outer_position: Option<(i32, i32)>,
@@ -291,9 +382,18 @@ fn user_home_dir() -> Option<PathBuf> {
         .map(PathBuf::from)
 }
 
+/// Structural validity of a *recorded* size: never below the shipped minimum,
+/// never implausible. Sizes are logical pixels (`WindowSnapshot`).
 fn valid_window_dimensions(width: u32, height: u32) -> bool {
     (MIN_WINDOW_WIDTH..=MAX_WINDOW_DIMENSION).contains(&width)
         && (MIN_WINDOW_HEIGHT..=MAX_WINDOW_DIMENSION).contains(&height)
+}
+
+/// Structural sanity of a *persisted* size. Deliberately looser than
+/// [`valid_window_dimensions`]: a file with an undersized or oversized value is
+/// clamped into the minimum size / work area instead of being thrown away.
+fn plausible_saved_dimensions(width: u32, height: u32) -> bool {
+    (1..=MAX_WINDOW_DIMENSION).contains(&width) && (1..=MAX_WINDOW_DIMENSION).contains(&height)
 }
 
 /// The window's top strip must sit inside a monitor work area, and at least
@@ -324,9 +424,15 @@ fn window_is_visible_on_any_monitor(state: &WindowState, monitors: &[MonitorBoun
         .any(|monitor| titlebar_is_visible_on_monitor(state, monitor))
 }
 
-/// Decide what to apply at startup. Missing state, invalid dimensions, a
-/// half-written position or a title bar that is not reachable inside any
-/// current monitor work area all fall back to the shipped 1200x800 default.
+/// Decide whether a saved geometry is still usable at startup. Missing state,
+/// invalid dimensions, a half-written position or a title bar that is not
+/// reachable inside any supplied work area are all rejected
+/// (``from_saved == false``).
+///
+/// The arithmetic is unit-agnostic: the caller passes the saved geometry and
+/// every monitor converted into **one consistent space** (logical for current
+/// files, device pixels for legacy ones). Accepted numbers are returned
+/// unchanged in that same space.
 fn resolve_window_state(
     saved: Option<WindowState>,
     monitors: &[MonitorBounds],
@@ -363,16 +469,90 @@ fn resolve_window_state(
     }
 }
 
-fn parse_window_state(text: &str) -> Option<WindowState> {
+/// On-disk shape of `window-state.json`.
+///
+/// `version` is the compatibility switch: current files carry
+/// [`WINDOW_STATE_VERSION`] and hold logical pixels, older files have no tag and
+/// hold raw device pixels (see [`GeometryUnits`]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct WindowStateFile {
+    #[serde(default)]
+    version: u32,
+    #[serde(default)]
+    x: Option<i32>,
+    #[serde(default)]
+    y: Option<i32>,
+    width: u32,
+    height: u32,
+    #[serde(default)]
+    maximized: bool,
+}
+
+impl WindowStateFile {
+    fn from_state(state: &WindowState) -> Self {
+        Self {
+            version: WINDOW_STATE_VERSION,
+            x: state.x,
+            y: state.y,
+            width: state.width,
+            height: state.height,
+            maximized: state.maximized,
+        }
+    }
+
+    fn state(&self) -> WindowState {
+        WindowState {
+            x: self.x,
+            y: self.y,
+            width: self.width,
+            height: self.height,
+            maximized: self.maximized,
+        }
+    }
+
+    fn units(&self) -> GeometryUnits {
+        if self.version >= WINDOW_STATE_VERSION {
+            GeometryUnits::Logical
+        } else {
+            GeometryUnits::Physical
+        }
+    }
+}
+
+fn parse_window_state_file(text: &str) -> Option<WindowStateFile> {
     serde_json::from_str(text).ok()
 }
 
-fn load_window_state(path: &Path) -> Option<WindowState> {
-    let text = std::fs::read_to_string(path).ok()?;
-    parse_window_state(&text)
+/// Parse a state file into plain geometry. Only the state-file regression
+/// tests need the unit-less view; production reads units through
+/// [`load_saved_window_geometry`].
+#[cfg(test)]
+fn parse_window_state(text: &str) -> Option<WindowState> {
+    parse_window_state_file(text).map(|file| file.state())
 }
 
-fn monitor_bounds(window: &tauri::Window) -> Vec<MonitorBounds> {
+fn load_window_state_file(path: &Path) -> Option<WindowStateFile> {
+    let text = std::fs::read_to_string(path).ok()?;
+    parse_window_state_file(&text)
+}
+
+/// Legacy unit-less read used by the state-file regression tests.
+#[cfg(test)]
+fn load_window_state(path: &Path) -> Option<WindowState> {
+    load_window_state_file(path).map(|file| file.state())
+}
+
+/// Read the persisted geometry together with the unit it was written in.
+fn load_saved_window_geometry(path: &Path) -> Option<SavedWindowGeometry> {
+    let file = load_window_state_file(path)?;
+    Some(SavedWindowGeometry {
+        state: file.state(),
+        units: file.units(),
+    })
+}
+
+fn monitor_geometries(window: &tauri::Window) -> Vec<MonitorGeometry> {
     match window.available_monitors() {
         Ok(monitors) => monitors
             .iter()
@@ -380,23 +560,45 @@ fn monitor_bounds(window: &tauri::Window) -> Vec<MonitorBounds> {
                 let position = monitor.position();
                 let size = monitor.size();
                 let work_area = monitor.work_area();
-                MonitorBounds {
-                    x: position.x,
-                    y: position.y,
-                    width: size.width,
-                    height: size.height,
-                    work_area_x: work_area.position.x,
-                    work_area_y: work_area.position.y,
-                    work_area_width: work_area.size.width,
-                    work_area_height: work_area.size.height,
+                MonitorGeometry {
+                    bounds: MonitorBounds {
+                        x: position.x,
+                        y: position.y,
+                        width: size.width,
+                        height: size.height,
+                        work_area_x: work_area.position.x,
+                        work_area_y: work_area.position.y,
+                        work_area_width: work_area.size.width,
+                        work_area_height: work_area.size.height,
+                    },
+                    scale_factor: sane_scale_factor(monitor.scale_factor()),
                 }
             })
             .collect(),
-        Err(err) => {
-            slog(&format!("window-state: available_monitors failed: {}", err));
+        Err(_) => {
+            diag(DiagEvent::WindowStateMonitorsFailed);
             Vec::new()
         }
     }
+}
+
+/// Index of the platform primary monitor inside `monitors`; the first entry is
+/// the fallback when the platform does not identify one.
+fn primary_monitor_index(window: &tauri::Window, monitors: &[MonitorGeometry]) -> usize {
+    let Ok(Some(primary)) = window.primary_monitor() else {
+        return 0;
+    };
+    let position = primary.position();
+    let size = primary.size();
+    monitors
+        .iter()
+        .position(|monitor| {
+            monitor.bounds.x == position.x
+                && monitor.bounds.y == position.y
+                && monitor.bounds.width == size.width
+                && monitor.bounds.height == size.height
+        })
+        .unwrap_or(0)
 }
 
 fn window_state_temp_path(state_path: &Path) -> Option<PathBuf> {
@@ -424,7 +626,7 @@ fn write_window_state_file(path: &Path, state: &WindowState) -> std::io::Result<
             "window state path has no parent",
         ));
     };
-    let json = serde_json::to_string(state)
+    let json = serde_json::to_string(&WindowStateFile::from_state(state))
         .map_err(|err| std::io::Error::new(std::io::ErrorKind::InvalidData, err))?;
     let Some(temp) = window_state_temp_path(path) else {
         return Err(std::io::Error::new(
@@ -613,8 +815,8 @@ where
         return DebounceStep::Wait;
     };
     if let Some(path) = tracker.path.as_deref() {
-        if let Err(err) = writer(path, &state) {
-            slog(&format!("window-state: debounced write failed: {}", err));
+        if writer(path, &state).is_err() {
+            diag(DiagEvent::WindowStatePersistFailed);
         }
     }
 
@@ -646,9 +848,22 @@ fn debounce_write_window_state(tracker: SharedWindowStateTracker, mut revision: 
 }
 
 fn window_snapshot(window: &tauri::Window) -> WindowSnapshot {
+    // Position stays in device pixels (the only unambiguous way to name a
+    // monitor on a mixed-DPI desktop, see `WindowState`); the client size is
+    // recorded in logical pixels so the same apparent size survives a DPI
+    // change.
+    let scale_factor = sane_scale_factor(window.scale_factor().unwrap_or(1.0));
     WindowSnapshot {
-        outer_position: window.outer_position().ok().map(|position| (position.x, position.y)),
-        inner_size: window.inner_size().ok().map(|size| (size.width, size.height)),
+        outer_position: window
+            .outer_position()
+            .ok()
+            .map(|position| (position.x, position.y)),
+        inner_size: window.inner_size().ok().map(|size| {
+            (
+                to_logical_size(size.width, scale_factor),
+                to_logical_size(size.height, scale_factor),
+            )
+        }),
         maximized: window.is_maximized().unwrap_or(false),
         minimized: window.is_minimized().unwrap_or(false),
     }
@@ -701,8 +916,8 @@ fn persist_window_state_snapshot(tracker: &WindowStateTracker, snapshot: WindowS
     let (Some(path), Some(state)) = (tracker.path.as_deref(), state) else {
         return;
     };
-    if let Err(err) = write_window_state_now(path, &state) {
-        slog(&format!("window-state: close-time write failed: {}", err));
+    if write_window_state_now(path, &state).is_err() {
+        diag(DiagEvent::WindowStatePersistFailed);
     }
 }
 
@@ -710,36 +925,400 @@ fn persist_window_state_on_close(tracker: &WindowStateTracker, window: &tauri::W
     persist_window_state_snapshot(tracker, window_snapshot(window));
 }
 
-fn restore_window_geometry(window: &tauri::Window, tracker: &WindowStateTracker) {
-    let saved = tracker.path.as_deref().and_then(load_window_state);
-    let monitors = monitor_bounds(window);
-    let restored = resolve_window_state(saved, &monitors);
+// ---------------------------------------------------------------------------
+// DPI-aware geometry resolution
+// ---------------------------------------------------------------------------
+//
+// Three facts shape a restore:
+//
+// * `window-state.json` records the outer position in device pixels (the only
+//   unambiguous way to name a monitor on a mixed-DPI desktop) and the client
+//   size in logical pixels (so the same apparent size survives a DPI change);
+// * the window API applies device pixels and every monitor may run at a
+//   different scale factor, so the size is converted with the scale of the
+//   monitor that actually holds the window;
+// * the API positions the *outer* frame but sizes the *client* area, so the
+//   non-client frame (title bar + borders) has to be reserved inside the target
+//   work area. Without that, a work-area-sized window hangs off-screen by
+//   exactly the title bar height.
+//
+// A legacy file (no version tag, written by the previous release) holds device
+// pixels in all four fields and keeps its recorded size.
 
-    if restored.from_saved {
-        if let (Some(x), Some(y)) = (restored.x, restored.y) {
-            if let Err(err) = window.set_position(tauri::PhysicalPosition::new(x, y)) {
-                slog(&format!("window-state: restore position failed: {}", err));
-            }
-        }
-        if let Err(err) =
-            window.set_size(tauri::PhysicalSize::new(restored.width, restored.height))
-        {
-            slog(&format!("window-state: restore size failed: {}", err));
-        }
-        if restored.maximized {
-            if let Err(err) = window.maximize() {
-                slog(&format!("window-state: restore maximize failed: {}", err));
-            }
-        }
-        tracker.set_last_normal(Some(WindowState {
-            x: restored.x,
-            y: restored.y,
-            width: restored.width,
-            height: restored.height,
-            maximized: false,
-        }));
+fn sane_scale_factor(scale_factor: f64) -> f64 {
+    if !scale_factor.is_finite() || scale_factor <= 0.0 {
+        1.0
     } else {
-        tracker.set_last_normal(None);
+        scale_factor.clamp(MIN_SCALE_FACTOR, MAX_SCALE_FACTOR)
+    }
+}
+
+fn to_logical(value: i32, scale_factor: f64) -> i32 {
+    (f64::from(value) / sane_scale_factor(scale_factor)).round() as i32
+}
+
+fn to_logical_size(value: u32, scale_factor: f64) -> u32 {
+    ((f64::from(value) / sane_scale_factor(scale_factor)).round().max(1.0)) as u32
+}
+
+fn to_physical_size(value: u32, scale_factor: f64) -> u32 {
+    ((f64::from(value) * sane_scale_factor(scale_factor)).round().max(1.0)) as u32
+}
+
+/// Scale a non-client delta; unlike the size helpers this keeps an exact `0`
+/// (a platform without a measurable frame must reserve nothing).
+fn to_physical_delta(value: u32, scale_factor: f64) -> u32 {
+    (f64::from(value) * sane_scale_factor(scale_factor)).round() as u32
+}
+
+fn to_logical_delta(value: u32, scale_factor: f64) -> u32 {
+    (f64::from(value) / sane_scale_factor(scale_factor)).round() as u32
+}
+
+/// The saved geometry in one monitor's local, logical coordinates: the origin is
+/// the monitor's top-left corner.
+///
+/// Used for the usability decision only, and deliberately monitor-local: on a
+/// mixed-DPI desktop the global logical range of a 150 % monitor overlaps its
+/// 100 % neighbour, so no global logical position is ever constructed.
+fn geometry_in_monitor_local_space(
+    state: &WindowState,
+    units: GeometryUnits,
+    monitor: &MonitorGeometry,
+) -> WindowState {
+    let scale_factor = monitor.scale_factor;
+    let bounds = monitor.bounds;
+    let width = match units {
+        GeometryUnits::Logical => state.width,
+        GeometryUnits::Physical => to_logical_size(state.width, scale_factor),
+    };
+    let height = match units {
+        GeometryUnits::Logical => state.height,
+        GeometryUnits::Physical => to_logical_size(state.height, scale_factor),
+    };
+    WindowState {
+        x: state
+            .x
+            .map(|x| to_logical(x.saturating_sub(bounds.x), scale_factor)),
+        y: state
+            .y
+            .map(|y| to_logical(y.saturating_sub(bounds.y), scale_factor)),
+        width,
+        height,
+        maximized: state.maximized,
+    }
+}
+
+/// The saved geometry in the device pixels of one monitor: what gets applied.
+fn geometry_in_monitor_devices(
+    state: &WindowState,
+    units: GeometryUnits,
+    monitor: &MonitorGeometry,
+) -> PhysicalGeometry {
+    let (width, height) = match units {
+        GeometryUnits::Logical => (
+            to_physical_size(state.width, monitor.scale_factor),
+            to_physical_size(state.height, monitor.scale_factor),
+        ),
+        GeometryUnits::Physical => (state.width, state.height),
+    };
+    PhysicalGeometry {
+        x: state.x.unwrap_or(monitor.bounds.work_area_x),
+        y: state.y.unwrap_or(monitor.bounds.work_area_y),
+        width,
+        height,
+    }
+}
+
+/// Work area of a monitor in device pixels; platforms that report an empty work
+/// area fall back to the monitor rect, and a fully degenerate monitor yields
+/// `None` so nothing is guessed from it.
+fn effective_work_area(monitor: &MonitorGeometry) -> Option<WorkArea> {
+    let bounds = monitor.bounds;
+    let area = if bounds.work_area_width > 0 && bounds.work_area_height > 0 {
+        WorkArea {
+            x: bounds.work_area_x,
+            y: bounds.work_area_y,
+            width: bounds.work_area_width,
+            height: bounds.work_area_height,
+        }
+    } else if bounds.width > 0 && bounds.height > 0 {
+        WorkArea {
+            x: bounds.x,
+            y: bounds.y,
+            width: bounds.width,
+            height: bounds.height,
+        }
+    } else {
+        return None;
+    };
+    Some(area)
+}
+
+/// The monitor's usability rectangle in the same local, logical space as
+/// [`geometry_in_monitor_local_space`].
+fn monitor_decision_bounds(monitor: &MonitorGeometry) -> Option<MonitorBounds> {
+    let area = effective_work_area(monitor)?;
+    let bounds = monitor.bounds;
+    let scale_factor = monitor.scale_factor;
+    Some(MonitorBounds {
+        x: 0,
+        y: 0,
+        width: to_logical_size(bounds.width, scale_factor),
+        height: to_logical_size(bounds.height, scale_factor),
+        work_area_x: to_logical(area.x.saturating_sub(bounds.x), scale_factor),
+        work_area_y: to_logical(area.y.saturating_sub(bounds.y), scale_factor),
+        work_area_width: to_logical_size(area.width, scale_factor),
+        work_area_height: to_logical_size(area.height, scale_factor),
+    })
+}
+
+/// True when `monitor` is the screen that still holds the saved title bar.
+///
+/// Two passes, because position and size deserve different judgement:
+///
+/// 1. strict — the size is usable as recorded on this monitor, judged by the
+///    same contract as [`resolve_window_state`] (minimum size and reachable
+///    title bar) in this monitor's logical pixels;
+/// 2. lenient — the size is below the current minimum (a legacy device-pixel
+///    record from a high-DPI screen, or an old small window) but the title bar
+///    is still reachable here. Applying the logical minimum to device pixels
+///    would wrongly relocate such a window to the primary monitor; the plan
+///    clamps the size anyway, so the position is what matters.
+fn monitor_hosts_saved(
+    state: &WindowState,
+    units: GeometryUnits,
+    monitor: &MonitorGeometry,
+) -> bool {
+    let Some(bounds) = monitor_decision_bounds(monitor) else {
+        return false;
+    };
+    let local = geometry_in_monitor_local_space(state, units, monitor);
+    if resolve_window_state(Some(local), std::slice::from_ref(&bounds)).from_saved {
+        return true;
+    }
+    titlebar_is_visible_on_monitor(&local, &bounds)
+}
+
+/// Non-client frame (title bar + borders) in logical pixels.
+///
+/// Measured from the window that was just created from the config, so the
+/// work-area clamp can reserve it at the target DPI.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+struct WindowDecoration {
+    width: u32,
+    height: u32,
+}
+
+/// Measure the frame of an existing window in logical pixels.
+///
+/// `outer_size` is the frame, `inner_size` the client area. Platforms with
+/// client-side decorations report the same rect, and a hidden window may not
+/// report sizes at all; in both cases nothing is reserved instead of guessing.
+fn measure_window_decoration(window: &tauri::Window) -> WindowDecoration {
+    let scale_factor = sane_scale_factor(window.scale_factor().unwrap_or(1.0));
+    let (Ok(outer), Ok(inner)) = (window.outer_size(), window.inner_size()) else {
+        return WindowDecoration::default();
+    };
+    if outer.width <= inner.width || outer.height <= inner.height {
+        return WindowDecoration::default();
+    }
+    WindowDecoration {
+        width: to_logical_delta(outer.width - inner.width, scale_factor),
+        height: to_logical_delta(outer.height - inner.height, scale_factor),
+    }
+}
+
+/// Fit the client size into what the frame leaves of the work area, then place
+/// the *outer* box inside that work area.
+///
+/// `keep_position` keeps the saved outer position (clamped); otherwise the
+/// window is centred, which is what a relocated or first-start window wants.
+fn place_in_work_area(
+    requested: PhysicalGeometry,
+    scale_factor: f64,
+    decoration: WindowDecoration,
+    area: &WorkArea,
+    keep_position: bool,
+) -> PhysicalGeometry {
+    let frame_width = to_physical_delta(decoration.width, scale_factor);
+    let frame_height = to_physical_delta(decoration.height, scale_factor);
+    // The client area may only use what the frame leaves behind.
+    let usable_width = area.width.saturating_sub(frame_width).max(1);
+    let usable_height = area.height.saturating_sub(frame_height).max(1);
+    let min_width = to_physical_size(MIN_WINDOW_WIDTH, scale_factor).min(usable_width);
+    let min_height = to_physical_size(MIN_WINDOW_HEIGHT, scale_factor).min(usable_height);
+    // `.max(min)` before `.min(usable)` keeps the minimum on screens that are
+    // smaller than it: the window then fills the usable area instead of spilling
+    // off the work area.
+    let width = requested.width.max(min_width).min(usable_width);
+    let height = requested.height.max(min_height).min(usable_height);
+
+    let outer_width = i64::from(width) + i64::from(frame_width);
+    let outer_height = i64::from(height) + i64::from(frame_height);
+    let area_right = i64::from(area.x) + i64::from(area.width);
+    let area_bottom = i64::from(area.y) + i64::from(area.height);
+    let max_x = (area_right - outer_width).max(i64::from(area.x));
+    let max_y = (area_bottom - outer_height).max(i64::from(area.y));
+    let (x, y) = if keep_position {
+        (
+            i64::from(requested.x).clamp(i64::from(area.x), max_x),
+            i64::from(requested.y).clamp(i64::from(area.y), max_y),
+        )
+    } else {
+        (
+            i64::from(area.x) + (i64::from(area.width) - outer_width).max(0) / 2,
+            i64::from(area.y) + (i64::from(area.height) - outer_height).max(0) / 2,
+        )
+    };
+
+    PhysicalGeometry {
+        x: x as i32,
+        y: y as i32,
+        width,
+        height,
+    }
+}
+
+/// Decide the geometry to apply before the window is shown.
+///
+/// * usable saved position → restore it on the monitor that still holds the
+///   title bar, size converted to that monitor's DPI and clamped into its work
+///   area;
+/// * saved data whose position is unusable (monitor unplugged, work area
+///   shrank, DPI changed) → keep the saved size, clamp it and re-centre it on a
+///   live monitor instead of throwing the size away;
+/// * missing/corrupt state → the shipped size, clamped and centred, so a first
+///   start on a small screen never asks for a window bigger than the desktop.
+///
+/// `physical: None` only happens when the platform reports no usable monitor at
+/// all; the caller then keeps the config geometry and still shows the window.
+fn plan_window_restore(
+    saved: Option<SavedWindowGeometry>,
+    monitors: &[MonitorGeometry],
+    fallback_index: usize,
+    decoration: WindowDecoration,
+) -> RestorePlan {
+    let saved = saved.filter(|saved| {
+        plausible_saved_dimensions(saved.state.width, saved.state.height)
+    });
+    let maximized = saved.map(|saved| saved.state.maximized).unwrap_or(false);
+
+    if monitors.is_empty() {
+        return RestorePlan {
+            physical: None,
+            logical: None,
+            maximized,
+            outcome: RestoreOutcome::ShippedDefault,
+        };
+    }
+
+    let fallback_index = fallback_index.min(monitors.len() - 1);
+    let units = saved
+        .map(|saved| saved.units)
+        .unwrap_or(GeometryUnits::Logical);
+    let state = saved.map(|saved| saved.state);
+
+    // The physical position picks the monitor: every candidate is tested in its
+    // own pixels, so a mixed-DPI desktop never maps two screens onto one
+    // logical coordinate range.
+    let matched_index = state.and_then(|state| {
+        if state.x.is_none() || state.y.is_none() {
+            return None;
+        }
+        monitors
+            .iter()
+            .position(|monitor| monitor_hosts_saved(&state, units, monitor))
+    });
+    let keeps_position = matched_index.is_some();
+    let target_index = matched_index.unwrap_or(fallback_index);
+
+    let monitor = monitors[target_index];
+    let Some(area) = effective_work_area(&monitor) else {
+        return RestorePlan {
+            physical: None,
+            logical: None,
+            maximized,
+            outcome: RestoreOutcome::ShippedDefault,
+        };
+    };
+
+    let chosen = state.unwrap_or_else(|| WindowState::default_geometry(false));
+    let requested = geometry_in_monitor_devices(&chosen, units, &monitor);
+    let placed = place_in_work_area(
+        requested,
+        monitor.scale_factor,
+        decoration,
+        &area,
+        keeps_position,
+    );
+
+    let outcome = if keeps_position {
+        RestoreOutcome::Saved
+    } else if state.is_some() {
+        RestoreOutcome::Relocated
+    } else {
+        RestoreOutcome::ShippedDefault
+    };
+
+    RestorePlan {
+        physical: Some(placed),
+        logical: Some(WindowState {
+            // Position stays in device pixels; the size is remembered logical
+            // so the next DPI change re-scales only the size.
+            x: Some(placed.x),
+            y: Some(placed.y),
+            width: to_logical_size(placed.width, monitor.scale_factor),
+            height: to_logical_size(placed.height, monitor.scale_factor),
+            maximized: false,
+        }),
+        maximized,
+        outcome,
+    }
+}
+
+/// Apply the persisted geometry while the window is still hidden. Best effort:
+/// every failure is a diagnostic event, never an early return, and the caller
+/// always shows the window afterwards.
+fn restore_window_geometry(window: &tauri::Window, tracker: &WindowStateTracker) {
+    let saved = tracker
+        .path
+        .as_deref()
+        .and_then(load_saved_window_geometry);
+    let monitors = monitor_geometries(window);
+    let fallback_index = primary_monitor_index(window, &monitors);
+    // Measured before the geometry is applied, so the frame of the config-sized
+    // window describes this DPI's title bar.
+    let decoration = measure_window_decoration(window);
+    let plan = plan_window_restore(saved, &monitors, fallback_index, decoration);
+
+    match plan.physical {
+        Some(geometry) => {
+            if window
+                .set_size(tauri::PhysicalSize::new(geometry.width, geometry.height))
+                .is_err()
+            {
+                diag(DiagEvent::WindowStateRestoreFailed {
+                    step: diagnostics::WindowStateStep::Size,
+                });
+            }
+            if window
+                .set_position(tauri::PhysicalPosition::new(geometry.x, geometry.y))
+                .is_err()
+            {
+                diag(DiagEvent::WindowStateRestoreFailed {
+                    step: diagnostics::WindowStateStep::Position,
+                });
+            }
+            tracker.set_last_normal(plan.logical);
+        }
+        None => tracker.set_last_normal(None),
+    }
+
+    if plan.maximized && window.maximize().is_err() {
+        diag(DiagEvent::WindowStateRestoreFailed {
+            step: diagnostics::WindowStateStep::Maximize,
+        });
     }
 }
 
@@ -2061,14 +2640,146 @@ fn get_backend_status(
 }
 
 // ---------------------------------------------------------------------------
+// Diagnostic log commands (read location / clear history)
+// ---------------------------------------------------------------------------
+
+/// Read-only view of the on-disk diagnostic log lifecycle.
+#[derive(serde::Serialize)]
+struct DiagnosticLogInfo {
+    /// Tauri-resolved application log directory (never the executable dir).
+    directory: String,
+    file_name: String,
+    max_file_bytes: u64,
+    max_rotated_files: usize,
+    max_total_bytes: u64,
+    files: Vec<diagnostics::LogFile>,
+    total_bytes: u64,
+}
+
+fn diagnostic_log_dir(app: &tauri::AppHandle) -> Result<PathBuf, String> {
+    app.path()
+        .app_log_dir()
+        .map_err(|_| "无法解析应用日志目录".to_string())
+}
+
+#[tauri::command]
+fn get_diagnostic_log_info(app: tauri::AppHandle) -> Result<DiagnosticLogInfo, String> {
+    let directory = diagnostic_log_dir(&app)?;
+    let inventory = diagnostics::inventory(&directory);
+    Ok(DiagnosticLogInfo {
+        directory: directory.display().to_string(),
+        file_name: diagnostics::LOG_FILE_NAME.to_string(),
+        max_file_bytes: diagnostics::MAX_LOG_FILE_BYTES,
+        max_rotated_files: diagnostics::MAX_ROTATED_FILES,
+        max_total_bytes: diagnostics::MAX_TOTAL_LOG_BYTES,
+        files: inventory.files,
+        total_bytes: inventory.total_bytes,
+    })
+}
+
+/// Remove this app's diagnostic log files; unrelated files are left alone.
+#[tauri::command]
+fn clear_diagnostic_logs(app: tauri::AppHandle) -> Result<u32, String> {
+    let directory = diagnostic_log_dir(&app)?;
+    diagnostics::clear(&directory)
+        .map(|removed| removed as u32)
+        .map_err(|_| "清除诊断日志失败".to_string())
+}
+
+// ---------------------------------------------------------------------------
+// Generated HTML preview command (open the default browser)
+// ---------------------------------------------------------------------------
+//
+// The renderer sends **only the HTML text**. There is no path, URL or file name
+// parameter, so this command cannot be turned into a generic opener: the target
+// is always a content-addressed file the shell itself just wrote into the app
+// cache. Size bounds, the static allow-list and target re-validation live in
+// `explainer_artifact` / `explainer_html`; the capability set stays untouched
+// (see `docs/EXPLAINER_HTML_EXPORT.md`).
+
+/// What the renderer learns after a successful open. No absolute path: the
+/// page has no use for it, and not sending it keeps local paths out of the UI.
+#[derive(serde::Serialize)]
+struct GeneratedHtmlPreview {
+    file_name: String,
+    bytes: usize,
+}
+
+/// Structured, bounded failure for the renderer (stable code + safe message).
+#[derive(serde::Serialize)]
+struct GeneratedHtmlPreviewError {
+    code: &'static str,
+    message: String,
+}
+
+impl From<explainer_artifact::ArtifactError> for GeneratedHtmlPreviewError {
+    fn from(error: explainer_artifact::ArtifactError) -> Self {
+        Self {
+            code: error.code(),
+            message: error.message(),
+        }
+    }
+}
+
+impl GeneratedHtmlPreviewError {
+    fn unavailable() -> Self {
+        explainer_artifact::ArtifactError::Unavailable.into()
+    }
+}
+
+fn explainer_preview_dir(app: &tauri::AppHandle) -> Result<PathBuf, GeneratedHtmlPreviewError> {
+    app.path()
+        .app_cache_dir()
+        .map(|dir| dir.join(explainer_artifact::ARTIFACT_DIR_NAME))
+        .map_err(|_| GeneratedHtmlPreviewError::unavailable())
+}
+
+/// Ask the OS to open one already-validated local file with its default handler.
+///
+/// This is the shell plugin's Rust-side `open` (the same `open` crate the plugin
+/// ships): it takes a path, never a URL string built from renderer input, and
+/// spawns detached so no browser process handle is retained.
+#[allow(deprecated)]
+fn open_in_default_browser(
+    app: &tauri::AppHandle,
+    path: &Path,
+) -> Result<(), GeneratedHtmlPreviewError> {
+    use tauri_plugin_shell::ShellExt;
+
+    let target = path
+        .to_str()
+        .ok_or_else(GeneratedHtmlPreviewError::unavailable)?;
+    app.shell()
+        .open(target.to_string(), None)
+        .map_err(|_| GeneratedHtmlPreviewError::unavailable())
+}
+
+/// Write the renderer's generated explainer HTML to the app cache and open it in
+/// the system default browser.
+#[tauri::command]
+async fn open_generated_html_preview(
+    app: tauri::AppHandle,
+    html: String,
+) -> Result<GeneratedHtmlPreview, GeneratedHtmlPreviewError> {
+    let dir = explainer_preview_dir(&app)?;
+    let written = explainer_artifact::write_preview(&dir, &html)?;
+    explainer_artifact::ensure_open_target(&dir, &written.path)?;
+    open_in_default_browser(&app, &written.path)?;
+    Ok(GeneratedHtmlPreview {
+        file_name: written.file_name,
+        bytes: written.bytes,
+    })
+}
+
+// ---------------------------------------------------------------------------
 // Entry point
 // ---------------------------------------------------------------------------
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
-    slog("=== process start ===");
+    diag(DiagEvent::ProcessStart);
 
-    slog("init: creating backend state");
+    diag(DiagEvent::StateInit);
     let backend_state = Arc::new(Mutex::new(BackendState {
         lifecycle: Arc::new(Mutex::new(())),
         child: None,
@@ -2087,14 +2798,14 @@ pub fn run() {
 
     #[cfg(target_os = "windows")]
     {
-        slog("init: creating Windows Job Object");
+        diag(DiagEvent::WindowsJobInit);
         let job = create_kill_on_close_job(&backend_state);
         if let Ok(mut locked) = backend_state.lock() {
             locked.job = RawHandle(job);
         }
     }
 
-    slog("init: building tauri app");
+    diag(DiagEvent::AppBuild);
     let state_for_events = backend_state.clone();
     let window_state_path = window_state_path();
     if let Some(path) = window_state_path.as_deref() {
@@ -2109,38 +2820,65 @@ pub fn run() {
         .plugin(tauri_plugin_process::init())
         .manage(backend_state.clone())
         .setup(move |app| {
-            slog("setup: entered");
+            // Bind the diagnostic sink to Tauri's application log directory as
+            // early as possible; events before this point are flushed here.
+            match app.path().app_log_dir() {
+                Ok(dir) => diagnostics::init(dir),
+                Err(_) => {
+                    // Fail closed: without a platform log directory nothing is
+                    // persisted and nothing is guessed.
+                }
+            }
+            diag(DiagEvent::SetupEntered);
 
-            // --- 1. List all window labels from config ---
-            let labels: Vec<String> = app.webview_windows().keys().cloned().collect();
-            slog(&format!("setup: webview_windows() labels = {:?}", labels));
+            // --- 1. Count the window labels from config ---
+            diag(DiagEvent::SetupWindowCount {
+                count: app.webview_windows().len(),
+            });
 
             // --- 2. Get or create the main window ---
             let main_window = match app.get_webview_window("main") {
                 Some(win) => {
-                    slog("setup: get_webview_window('main') = Some");
+                    diag(DiagEvent::SetupWindowReused);
                     win
                 }
                 None => {
-                    slog("setup: get_webview_window('main') = None, creating manually");
                     let win = tauri::WebviewWindowBuilder::new(
                         app,
                         "main",
                         tauri::WebviewUrl::App("index.html".into()),
                     )
                     .title("知返")
-                    .inner_size(1200.0, 800.0)
+                    .inner_size(
+                        f64::from(DEFAULT_WINDOW_WIDTH),
+                        f64::from(DEFAULT_WINDOW_HEIGHT),
+                    )
+                    .min_inner_size(
+                        f64::from(MIN_WINDOW_WIDTH),
+                        f64::from(MIN_WINDOW_HEIGHT),
+                    )
+                    .background_color(tauri::window::Color(
+                        WINDOW_BACKGROUND_COLOR.0,
+                        WINDOW_BACKGROUND_COLOR.1,
+                        WINDOW_BACKGROUND_COLOR.2,
+                        WINDOW_BACKGROUND_COLOR.3,
+                    ))
                     .resizable(true)
-                    .visible(true)
+                    // Same contract as the config-declared window
+                    // (`visible: false`): hidden until the restored geometry is
+                    // applied, so the default geometry is never painted.
+                    .visible(false)
                     .build();
                     match win {
                         Ok(w) => {
-                            slog("setup: manual window build succeeded");
+                            diag(DiagEvent::SetupWindowCreated);
                             w
                         }
                         Err(e) => {
+                            // Only the static event is persisted; the error text
+                            // stays in the returned/stdout diagnostic path.
+                            diag(DiagEvent::SetupWindowCreateFailed);
                             let msg = format!("setup: FATAL - window build failed: {}", e);
-                            slog(&msg);
                             return Err(Box::new(std::io::Error::new(
                                 std::io::ErrorKind::Other,
                                 msg,
@@ -2151,41 +2889,62 @@ pub fn run() {
             };
 
             // --- 3. Restore remembered geometry, then show and focus ---
-            // Restoring uses physical pixels, so it is only applied when the
-            // persisted state was validated against the current monitors;
-            // otherwise the window keeps the tauri.conf (logical) defaults.
+            // The window is hidden at this point (config `visible: false`, or
+            // the fallback builder above), so the restored geometry is applied
+            // before the first frame is painted instead of after it.
+            //
+            // The restore is best effort by construction, but a panic there must
+            // not leave a running process with no visible window, so it is
+            // guarded: `show()` below runs for the restored, relocated, default
+            // and corrupt-file outcomes alike.
             let window_handle = main_window.as_ref().window();
-            restore_window_geometry(&window_handle, &tracker_for_setup);
+            let restore_state = backend_state.clone();
+            let restore = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                restore_window_geometry(&window_handle, &tracker_for_setup);
+            }));
+            if restore.is_err() {
+                push_log(
+                    &restore_state,
+                    "[window] geometry restore panicked; falling back to config geometry",
+                );
+            }
 
             let show_result = main_window.show();
-            slog(&format!("setup: main_window.show() = {:?}", show_result));
+            diag(DiagEvent::SetupWindowShown {
+                ok: show_result.is_ok(),
+            });
+            if show_result.is_err() {
+                // Retry once: a window that silently stayed hidden would leave
+                // the app running with no UI at all.
+                let retry = main_window.show();
+                diag(DiagEvent::SetupWindowShown { ok: retry.is_ok() });
+            }
 
             let focus_result = main_window.set_focus();
-            slog(&format!(
-                "setup: main_window.set_focus() = {:?}",
-                focus_result
-            ));
+            diag(DiagEvent::SetupWindowFocused {
+                ok: focus_result.is_ok(),
+            });
 
             // --- 4. Start backend in background thread (non-blocking) ---
             let bg_state = backend_state.clone();
             std::thread::spawn(move || {
-                slog("bg-thread: starting backend");
+                diag(DiagEvent::BackendAutostartBegin);
                 // The local backend also serves the basic learning flow and the
                 // desktop configuration endpoints.  API-key availability is an
                 // optional AI capability, not a prerequisite for starting it.
                 match start_backend_internal(&bg_state) {
                     Ok(msg) => {
-                        slog(&format!("bg-thread: backend started: {}", msg));
+                        diag(DiagEvent::BackendAutostartFinished { ok: true });
                         push_log(&bg_state, format!("[auto-start] {}", msg));
                     }
                     Err(err) => {
-                        slog(&format!("bg-thread: backend start failed: {}", err));
+                        diag(DiagEvent::BackendAutostartFinished { ok: false });
                         push_log(&bg_state, format!("[auto-start] {}", err));
                     }
                 }
             });
 
-            slog("setup: Ok(())");
+            diag(DiagEvent::SetupCompleted);
             Ok(())
         })
         .on_window_event(move |window, event| {
@@ -2197,18 +2956,12 @@ pub fn run() {
             }
             let lifecycle_event = match event {
                 tauri::WindowEvent::CloseRequested { .. } => {
-                    slog(&format!(
-                        "on_window_event: CloseRequested on '{}'",
-                        window.label()
-                    ));
+                    diag(DiagEvent::WindowCloseRequested);
                     persist_window_state_on_close(&tracker_for_events, window);
                     WindowLifecycleEvent::CloseRequested
                 }
                 tauri::WindowEvent::Destroyed => {
-                    slog(&format!(
-                        "on_window_event: Destroyed on '{}'",
-                        window.label()
-                    ));
+                    diag(DiagEvent::WindowDestroyed);
                     WindowLifecycleEvent::Destroyed
                 }
                 _ => WindowLifecycleEvent::Other,
@@ -2220,7 +2973,7 @@ pub fn run() {
                         &state_for_events,
                         "main window close requested; exiting app",
                     );
-                    slog("on_window_event: calling app.exit(0)");
+                    diag(DiagEvent::AppExitRequested);
                     window.app_handle().exit(0);
                 }
                 WindowCloseBehavior::CleanupBackendOnly => {
@@ -2237,13 +2990,16 @@ pub fn run() {
             stop_backend,
             check_backend_health,
             get_backend_status,
+            get_diagnostic_log_info,
+            clear_diagnostic_logs,
+            open_generated_html_preview,
             ipc_send,
             ipc_cancel
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");
 
-    slog("=== run() returned (process exiting) ===");
+    diag(DiagEvent::ProcessExit);
 }
 
 // ---------------------------------------------------------------------------
@@ -2322,4 +3078,608 @@ mod tests {
     }
 
     mod cases;
+    mod explainer_html_guard;
+    mod generated_html_preview;
+    mod log_lifecycle;
+    mod real_template_fixture;
+}
+
+// ---------------------------------------------------------------------------
+// DPI-aware window geometry regression tests
+// ---------------------------------------------------------------------------
+//
+// They live in `lib.rs` because this package may only touch `src/lib.rs` and
+// `tauri.conf.json`; everything here is pure (no window handle, no monitor).
+
+#[cfg(test)]
+mod window_geometry {
+    use super::*;
+
+    fn monitor(x: i32, y: i32, width: u32, height: u32, scale_factor: f64) -> MonitorGeometry {
+        monitor_with_work_area(x, y, width, height, x, y, width, height, scale_factor)
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn monitor_with_work_area(
+        x: i32,
+        y: i32,
+        width: u32,
+        height: u32,
+        work_x: i32,
+        work_y: i32,
+        work_width: u32,
+        work_height: u32,
+        scale_factor: f64,
+    ) -> MonitorGeometry {
+        MonitorGeometry {
+            bounds: MonitorBounds {
+                x,
+                y,
+                width,
+                height,
+                work_area_x: work_x,
+                work_area_y: work_y,
+                work_area_width: work_width,
+                work_area_height: work_height,
+            },
+            scale_factor,
+        }
+    }
+
+    /// A current-format record: device-pixel position, logical client size.
+    fn saved(
+        x: Option<i32>,
+        y: Option<i32>,
+        width: u32,
+        height: u32,
+        maximized: bool,
+    ) -> SavedWindowGeometry {
+        SavedWindowGeometry {
+            state: WindowState {
+                x,
+                y,
+                width,
+                height,
+                maximized,
+            },
+            units: GeometryUnits::Logical,
+        }
+    }
+
+    /// A file written before `WINDOW_STATE_VERSION`: device pixels everywhere.
+    fn legacy(
+        x: Option<i32>,
+        y: Option<i32>,
+        width: u32,
+        height: u32,
+        maximized: bool,
+    ) -> SavedWindowGeometry {
+        SavedWindowGeometry {
+            units: GeometryUnits::Physical,
+            ..saved(x, y, width, height, maximized)
+        }
+    }
+
+    fn plan_for(saved: Option<SavedWindowGeometry>, monitors: &[MonitorGeometry]) -> RestorePlan {
+        plan_window_restore(saved, monitors, 0, WindowDecoration::default())
+    }
+
+    fn plan_with_frame(
+        saved: Option<SavedWindowGeometry>,
+        monitors: &[MonitorGeometry],
+        decoration: WindowDecoration,
+    ) -> RestorePlan {
+        plan_window_restore(saved, monitors, 0, decoration)
+    }
+
+    fn geometry(plan: &RestorePlan) -> PhysicalGeometry {
+        plan.physical.expect("a usable monitor must yield geometry")
+    }
+
+    fn work_area_of(monitor: &MonitorGeometry) -> WorkArea {
+        effective_work_area(monitor).expect("monitor must have a work area")
+    }
+
+    fn assert_inside(geometry: PhysicalGeometry, area: &WorkArea) {
+        let right = i64::from(geometry.x) + i64::from(geometry.width);
+        let bottom = i64::from(geometry.y) + i64::from(geometry.height);
+        assert!(
+            geometry.x >= area.x
+                && geometry.y >= area.y
+                && geometry.width > 0
+                && geometry.height > 0
+                && right <= i64::from(area.x) + i64::from(area.width)
+                && bottom <= i64::from(area.y) + i64::from(area.height),
+            "geometry {geometry:?} must fit inside work area {area:?}"
+        );
+    }
+
+    fn test_state_path(name: &str) -> PathBuf {
+        let dir = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("target")
+            .join("window-state-tests")
+            .join("dpi");
+        std::fs::create_dir_all(&dir).unwrap();
+        dir.join(format!("{}-{}.json", name, std::process::id()))
+    }
+
+    #[test]
+    fn logical_size_follows_the_current_scale_factor() {
+        // Same DPI: the record comes back as recorded.
+        let plan = plan_for(
+            Some(saved(Some(100), Some(50), 1000, 700, false)),
+            &[monitor(0, 0, 1920, 1080, 1.0)],
+        );
+        assert_eq!(plan.outcome, RestoreOutcome::Saved);
+        assert_eq!(
+            geometry(&plan),
+            PhysicalGeometry { x: 100, y: 50, width: 1000, height: 700 }
+        );
+        assert!(!plan.maximized);
+        assert_eq!(
+            plan.logical,
+            Some(WindowState {
+                x: Some(100),
+                y: Some(50),
+                width: 1000,
+                height: 700,
+                maximized: false,
+            })
+        );
+
+        // Recorded at 100 %, now 200 %: same apparent size, twice the pixels.
+        let plan = plan_for(
+            Some(saved(Some(100), Some(50), 1000, 700, false)),
+            &[monitor(0, 0, 3840, 2160, 2.0)],
+        );
+        assert_eq!(
+            geometry(&plan),
+            PhysicalGeometry { x: 100, y: 50, width: 2000, height: 1400 }
+        );
+        assert_eq!(
+            plan.logical.map(|state| (state.width, state.height)),
+            Some((1000, 700)),
+            "the logical size must round-trip"
+        );
+    }
+
+    #[test]
+    fn mixed_dpi_desktop_picks_the_monitor_from_the_physical_position() {
+        // Left screen 100 %, right screen 150 %. Their *logical* ranges overlap,
+        // so only the physical position identifies the target screen.
+        let monitors = [
+            monitor(-1920, 0, 1920, 1080, 1.0),
+            monitor(0, 0, 3800, 2160, 1.5),
+        ];
+
+        // On the right screen: 1000x700 logical becomes 1500x1050 device pixels.
+        let plan = plan_for(
+            Some(saved(Some(2000), Some(100), 1000, 700, false)),
+            &monitors,
+        );
+        assert_eq!(plan.outcome, RestoreOutcome::Saved);
+        let placed = geometry(&plan);
+        assert!(placed.x >= 0, "must stay on the right-hand monitor");
+        assert_eq!((placed.width, placed.height), (1500, 1050));
+        assert_inside(placed, &work_area_of(&monitors[1]));
+
+        // On the left screen the size is not rescaled.
+        let plan = plan_for(
+            Some(saved(Some(-1200), Some(100), 1000, 700, false)),
+            &monitors,
+        );
+        assert_eq!(plan.outcome, RestoreOutcome::Saved);
+        assert_eq!(
+            geometry(&plan),
+            PhysicalGeometry { x: -1200, y: 100, width: 1000, height: 700 }
+        );
+    }
+
+    #[test]
+    fn legacy_file_keeps_its_pixel_size() {
+        // No version tag: every field is device pixels, so a 150 % monitor must
+        // not scale the recorded size again.
+        let plan = plan_for(
+            Some(legacy(Some(200), Some(100), 1200, 900, false)),
+            &[monitor(0, 0, 2560, 1440, 1.5)],
+        );
+        assert_eq!(plan.outcome, RestoreOutcome::Saved);
+        assert_eq!(
+            geometry(&plan),
+            PhysicalGeometry { x: 200, y: 100, width: 1200, height: 900 }
+        );
+    }
+
+    #[test]
+    fn geometry_is_clamped_into_the_work_area_and_the_minimum_size() {
+        // Oversized, and its title bar sat under a 32px top taskbar.
+        let with_taskbar = monitor_with_work_area(0, 0, 1920, 1080, 0, 32, 1920, 1048, 1.0);
+        let plan = plan_for(Some(saved(Some(0), Some(0), 4000, 3000, false)), &[with_taskbar]);
+        assert_eq!(plan.outcome, RestoreOutcome::Relocated);
+        assert_eq!(
+            geometry(&plan),
+            PhysicalGeometry { x: 0, y: 32, width: 1920, height: 1048 }
+        );
+        assert_inside(geometry(&plan), &work_area_of(&with_taskbar));
+
+        // Below the shipped minimum: the position is still the right one, so
+        // it is kept and only the size is clamped up.
+        let plan = plan_for(
+            Some(saved(Some(10), Some(10), 200, 100, false)),
+            &[monitor(0, 0, 1920, 1080, 1.0)],
+        );
+        assert_eq!(plan.outcome, RestoreOutcome::Saved);
+        assert_eq!(
+            geometry(&plan),
+            PhysicalGeometry {
+                x: 10,
+                y: 10,
+                width: MIN_WINDOW_WIDTH,
+                height: MIN_WINDOW_HEIGHT,
+            }
+        );
+
+        // A screen smaller than the minimum: the window fills the work area.
+        let tiny = monitor(0, 0, 640, 480, 1.0);
+        let plan = plan_for(Some(saved(Some(0), Some(0), 1200, 800, false)), &[tiny]);
+        let placed = geometry(&plan);
+        assert_eq!((placed.width, placed.height), (640, 480));
+        assert_inside(placed, &work_area_of(&tiny));
+
+        // The minimum is logical too: 760x560 at 150 % is 1140x840 pixels.
+        let plan = plan_for(
+            Some(saved(Some(0), Some(0), 1, 1, false)),
+            &[monitor(0, 0, 1920, 1080, 1.5)],
+        );
+        assert_eq!((geometry(&plan).width, geometry(&plan).height), (1140, 840));
+
+        // Platforms that report an empty work area fall back to the monitor
+        // rect instead of declaring every saved position unusable.
+        let no_work_area = MonitorGeometry {
+            bounds: MonitorBounds {
+                x: 0,
+                y: 0,
+                width: 1920,
+                height: 1080,
+                work_area_x: 0,
+                work_area_y: 0,
+                work_area_width: 0,
+                work_area_height: 0,
+            },
+            scale_factor: 1.0,
+        };
+        let plan = plan_for(Some(saved(Some(100), Some(50), 1000, 700, false)), &[no_work_area]);
+        assert_eq!(plan.outcome, RestoreOutcome::Saved);
+        assert_eq!(
+            geometry(&plan),
+            PhysicalGeometry { x: 100, y: 50, width: 1000, height: 700 }
+        );
+    }
+
+    #[test]
+    fn unplugged_monitor_relocates_and_bad_dimensions_fall_back() {
+        // Recorded on a second monitor to the right that is now gone: the size
+        // survives, the position is re-centred on the live screen.
+        let single = [monitor(0, 0, 1920, 1080, 1.0)];
+        let plan = plan_for(Some(saved(Some(2400), Some(100), 1200, 800, false)), &single);
+        assert_eq!(plan.outcome, RestoreOutcome::Relocated);
+        assert_eq!(
+            geometry(&plan),
+            PhysicalGeometry {
+                x: (1920 - 1200) / 2,
+                y: (1080 - 800) / 2,
+                width: 1200,
+                height: 800,
+            }
+        );
+        assert_inside(geometry(&plan), &work_area_of(&single[0]));
+
+        // The relocation targets the requested fallback (primary) monitor.
+        let monitors = [
+            monitor(-1920, 0, 1920, 1080, 1.0),
+            monitor(0, 0, 1920, 1080, 1.0),
+        ];
+        let plan = plan_window_restore(
+            Some(saved(Some(9000), Some(9000), 1000, 700, false)),
+            &monitors,
+            1,
+            WindowDecoration::default(),
+        );
+        assert_eq!(plan.outcome, RestoreOutcome::Relocated);
+        assert_inside(geometry(&plan), &work_area_of(&monitors[1]));
+
+        // Missing or implausible sizes are treated like a missing file.
+        for (width, height) in [(0, 0), (0, 700), (1000, 0)] {
+            let plan = plan_for(Some(saved(Some(100), Some(50), width, height, false)), &single);
+            assert_eq!(plan.outcome, RestoreOutcome::ShippedDefault);
+            assert_eq!(geometry(&plan).width, DEFAULT_WINDOW_WIDTH);
+        }
+
+        // No usable monitor at all: keep the config geometry, keep the flag.
+        let plan = plan_for(Some(saved(Some(100), Some(50), 1000, 700, true)), &[]);
+        assert_eq!(plan.physical, None);
+        assert_eq!(plan.logical, None);
+        assert!(plan.maximized);
+    }
+
+    #[test]
+    fn non_client_frame_is_reserved_inside_the_work_area() {
+        // 10x40 logical title bar/borders: the client area may only take the
+        // work area minus the frame, otherwise the frame hangs off-screen by
+        // exactly the title bar height.
+        let frame = WindowDecoration {
+            width: 10,
+            height: 40,
+        };
+        let monitors = [monitor(0, 0, 1920, 1080, 1.0)];
+        let plan = plan_with_frame(
+            Some(saved(Some(0), Some(0), 5000, 3000, false)),
+            &monitors,
+            frame,
+        );
+        let placed = geometry(&plan);
+        assert_eq!((placed.width, placed.height), (1910, 1040));
+        assert_eq!((placed.x, placed.y), (0, 0));
+        assert!(
+            placed.x + placed.width as i32 + frame.width as i32 <= 1920
+                && placed.y + placed.height as i32 + frame.height as i32 <= 1080
+        );
+
+        // The frame is logical too: at 150 % it reserves 15x60 device pixels.
+        let monitors = [monitor(0, 0, 3840, 2160, 1.5)];
+        let plan = plan_with_frame(
+            Some(saved(Some(0), Some(0), 5000, 3000, false)),
+            &monitors,
+            frame,
+        );
+        let placed = geometry(&plan);
+        assert_eq!((placed.width, placed.height), (3840 - 15, 2160 - 60));
+
+        // Centring accounts for the frame as well.
+        let monitors = [monitor(0, 0, 1920, 1080, 1.0)];
+        let plan = plan_with_frame(None, &monitors, frame);
+        let placed = geometry(&plan);
+        let outer_width = i64::from(placed.width) + i64::from(frame.width);
+        let outer_height = i64::from(placed.height) + i64::from(frame.height);
+        assert_eq!(placed.x, ((1920 - outer_width) / 2) as i32);
+        assert_eq!(placed.y, ((1080 - outer_height) / 2) as i32);
+    }
+
+    #[test]
+    fn device_pixel_records_are_not_judged_by_the_logical_minimum() {
+        // A legacy file from a 150 % screen: 1000x700 *device* pixels is a
+        // 667x467 logical window, i.e. below today's 760x560 logical minimum.
+        // Applying that logical floor to device pixels would reject the
+        // position and relocate a window that is still on its own screen.
+        let monitors = [
+            monitor(0, 0, 1920, 1080, 1.0),
+            monitor(1920, 0, 2880, 1620, 1.5),
+        ];
+        let plan = plan_for(
+            Some(legacy(Some(2100), Some(100), 1000, 700, false)),
+            &monitors,
+        );
+        assert_eq!(plan.outcome, RestoreOutcome::Saved);
+        let placed = geometry(&plan);
+        assert!(placed.x >= 1920, "must stay on the secondary screen");
+        // The position is kept; only the size is clamped up to that screen's
+        // 760x560 *logical* minimum (1140x840 device pixels at 150 %).
+        assert_eq!((placed.width, placed.height), (1140, 840));
+        assert_inside(placed, &work_area_of(&monitors[1]));
+    }
+
+    #[test]
+    fn missing_state_centres_the_shipped_size_inside_the_work_area() {
+        // First start on 1366x768 with a 24px top taskbar: the shipped 1200x800
+        // is taller than the work area and must be clamped.
+        let monitors = [monitor_with_work_area(
+            0, 0, 1366, 768, 0, 24, 1366, 744, 1.0,
+        )];
+        let plan = plan_for(None, &monitors);
+        assert_eq!(plan.outcome, RestoreOutcome::ShippedDefault);
+        assert_eq!(
+            geometry(&plan),
+            PhysicalGeometry {
+                x: (1366 - 1200) / 2,
+                y: 24,
+                width: 1200,
+                height: 744,
+            }
+        );
+    }
+
+    #[test]
+    fn maximized_flag_survives_every_outcome() {
+        let monitors = [monitor(0, 0, 1920, 1080, 1.0)];
+
+        // Still on screen.
+        let plan = plan_for(Some(saved(Some(100), Some(50), 1000, 700, true)), &monitors);
+        assert_eq!(plan.outcome, RestoreOutcome::Saved);
+        assert!(plan.maximized);
+        assert_eq!(plan.logical.map(|state| state.maximized), Some(false));
+
+        // Its monitor is gone.
+        let plan = plan_for(
+            Some(saved(Some(9000), Some(9000), 1000, 700, true)),
+            &monitors,
+        );
+        assert_eq!(plan.outcome, RestoreOutcome::Relocated);
+        assert!(plan.maximized);
+
+        // Saved before the window was ever resized: no normal position yet.
+        let plan = plan_for(Some(saved(None, None, 1000, 700, true)), &monitors);
+        assert_eq!(plan.outcome, RestoreOutcome::Relocated);
+        assert!(plan.maximized);
+        assert_eq!(
+            geometry(&plan),
+            PhysicalGeometry {
+                x: (1920 - 1000) / 2,
+                y: (1080 - 700) / 2,
+                width: 1000,
+                height: 700,
+            }
+        );
+    }
+
+    #[test]
+    fn scale_factor_and_size_conversions_are_sanitized() {
+        for broken in [0.0, -1.0, f64::NAN, f64::INFINITY, f64::NEG_INFINITY] {
+            assert_eq!(sane_scale_factor(broken), 1.0, "input {broken}");
+        }
+        assert_eq!(sane_scale_factor(0.01), MIN_SCALE_FACTOR);
+        assert_eq!(sane_scale_factor(100.0), MAX_SCALE_FACTOR);
+
+        for scale_factor in [1.0, 1.25, 1.5, 2.0, 3.0] {
+            for size in [MIN_WINDOW_WIDTH, MIN_WINDOW_HEIGHT, 1000, 1200, 1600] {
+                let physical = to_physical_size(size, scale_factor);
+                assert!(physical >= 1);
+                assert_eq!(
+                    to_logical_size(physical, scale_factor),
+                    size,
+                    "{size} logical at {scale_factor}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn plan_never_leaves_every_work_area() {
+        let monitors = [
+            monitor_with_work_area(-1920, 0, 1920, 1080, -1920, 0, 1920, 1040, 1.0),
+            monitor_with_work_area(0, 0, 2560, 1440, 0, 0, 2560, 1400, 1.5),
+        ];
+        let clips = [
+            None,
+            Some(saved(Some(0), Some(0), 100, 100, false)),
+            Some(saved(Some(5000), Some(5000), 4000, 3000, false)),
+            Some(saved(Some(-1900), Some(20), 1200, 800, false)),
+            Some(saved(Some(-1900), Some(20), 1200, 800, true)),
+            Some(saved(None, None, 1200, 800, false)),
+            Some(legacy(Some(100), Some(100), 400, 300, false)),
+            Some(legacy(Some(-1920), Some(0), 9000, 9000, false)),
+        ];
+
+        let frame = WindowDecoration {
+            width: 10,
+            height: 40,
+        };
+        for saved_state in clips {
+            for fallback_index in 0..monitors.len() {
+                let plan =
+                    plan_window_restore(saved_state, &monitors, fallback_index, frame);
+                let placed = geometry(&plan);
+                // The *outer* box (client size plus frame) must stay inside.
+                let fits_some_monitor = monitors.iter().any(|monitor| {
+                    let area = work_area_of(monitor);
+                    let frame_width = to_physical_delta(frame.width, monitor.scale_factor);
+                    let frame_height = to_physical_delta(frame.height, monitor.scale_factor);
+                    placed.x >= area.x
+                        && placed.y >= area.y
+                        && i64::from(placed.x) + i64::from(placed.width) + i64::from(frame_width)
+                            <= i64::from(area.x) + i64::from(area.width)
+                        && i64::from(placed.y) + i64::from(placed.height) + i64::from(frame_height)
+                            <= i64::from(area.y) + i64::from(area.height)
+                });
+                assert!(
+                    fits_some_monitor,
+                    "plan {plan:?} for {saved_state:?} left every work area"
+                );
+                assert!(plan.logical.is_some());
+            }
+        }
+    }
+
+    #[test]
+    fn state_file_versions_are_read_back_correctly() {
+        // Current format: tagged and read back as logical (position physical).
+        let path = test_state_path("current-format");
+        let state = WindowState {
+            x: Some(-120),
+            y: Some(48),
+            width: 1280,
+            height: 720,
+            maximized: false,
+        };
+        write_window_state_now(&path, &state).unwrap();
+        let raw = std::fs::read_to_string(&path).unwrap();
+        let json: serde_json::Value = serde_json::from_str(&raw).unwrap();
+        assert_eq!(
+            json.get("version").and_then(serde_json::Value::as_u64),
+            Some(u64::from(WINDOW_STATE_VERSION))
+        );
+        let loaded = load_saved_window_geometry(&path).unwrap();
+        assert_eq!(loaded.units, GeometryUnits::Logical);
+        assert_eq!(loaded.state, state);
+        let _ = std::fs::remove_file(&path);
+
+        // Previous release: no tag, device pixels everywhere.
+        let path = test_state_path("legacy-format");
+        std::fs::write(
+            &path,
+            r#"{"x":2000,"y":100,"width":1500,"height":1050,"maximized":true}"#,
+        )
+        .unwrap();
+        let loaded = load_saved_window_geometry(&path).unwrap();
+        assert_eq!(loaded.units, GeometryUnits::Physical);
+        assert_eq!(
+            loaded.state,
+            WindowState {
+                x: Some(2000),
+                y: Some(100),
+                width: 1500,
+                height: 1050,
+                maximized: true,
+            }
+        );
+
+        // Corrupt or absent: no saved geometry, never a panic.
+        std::fs::write(&path, "{ not json").unwrap();
+        assert_eq!(load_saved_window_geometry(&path), None);
+        let _ = std::fs::remove_file(&path);
+        assert_eq!(load_saved_window_geometry(&path), None);
+    }
+
+    #[test]
+    fn shipped_window_config_matches_the_restore_contract() {
+        let raw = include_str!("../tauri.conf.json");
+        let config: serde_json::Value = serde_json::from_str(raw).unwrap();
+        let window = &config["app"]["windows"][0];
+
+        assert_eq!(window["label"].as_str(), Some("main"));
+        assert_eq!(
+            window["width"].as_f64(),
+            Some(f64::from(DEFAULT_WINDOW_WIDTH))
+        );
+        assert_eq!(
+            window["height"].as_f64(),
+            Some(f64::from(DEFAULT_WINDOW_HEIGHT))
+        );
+        assert_eq!(
+            window["minWidth"].as_f64(),
+            Some(f64::from(MIN_WINDOW_WIDTH)),
+            "the OS minimum must match the restore minimum"
+        );
+        assert_eq!(
+            window["minHeight"].as_f64(),
+            Some(f64::from(MIN_WINDOW_HEIGHT))
+        );
+        assert_eq!(
+            window["visible"].as_bool(),
+            Some(false),
+            "the main window must start hidden so the restored geometry is never painted"
+        );
+        assert_eq!(window["resizable"].as_bool(), Some(true));
+        assert_eq!(window["fullscreen"].as_bool(), Some(false));
+
+        let background: tauri::window::Color = window["backgroundColor"]
+            .as_str()
+            .expect("the window background color must be set")
+            .parse()
+            .expect("the window background color must be a hex color");
+        assert_eq!(
+            (background.0, background.1, background.2, background.3),
+            WINDOW_BACKGROUND_COLOR,
+            "the frame color must match the frontend --app-bg surface"
+        );
+    }
 }

@@ -66,6 +66,16 @@ function renderLearningMap(initialPath: string) {
 
 const documentA = documentFixture('doc-a')
 const documentB = documentFixture('doc-b')
+/** 学习单元行与它的选择按钮：`data-unit-id` / `aria-pressed` 由页面状态派生。 */
+function unitRows(): Element[] {
+  return Array.from(globalThis.document.querySelectorAll('article[data-unit-id]'))
+}
+function unitSelectButtons(): HTMLElement[] {
+  return Array.from(
+    globalThis.document.querySelectorAll<HTMLElement>('[data-unit-select-status]'),
+  )
+}
+
 const unitA = unit('doc-a', 'unit-a-1', '细胞膜')
 const unitB1 = unit('doc-b', 'unit-b-1', '分子结构')
 const unitB2 = unit('doc-b', 'unit-b-2', '化学键')
@@ -98,17 +108,19 @@ describe('switching the document identity', () => {
     })
 
     renderLearningMap('/analysis/doc-a')
-    expect((await screen.findAllByText('细胞膜')).length).toBeGreaterThan(0)
-    expect(screen.getByRole('button', { name: '选择学习单元 1' })).toHaveAttribute('aria-pressed', 'true')
+    await waitFor(() => expect(unitRows()).toHaveLength(1))
+    expect(unitRows()[0]).toHaveAttribute('data-unit-id', unitA.id)
+    expect(unitSelectButtons()[0]).toHaveAttribute('aria-pressed', 'true')
 
     await userEvent.click(screen.getByRole('button', { name: '切换到 /analysis/doc-b' }))
 
     await waitFor(() => expect(domWhenLoadingB).toHaveLength(1))
     expect(domWhenLoadingB[0]).toContain('资料 doc-b')
-    expect(domWhenLoadingB[0]).not.toContain('细胞膜')
+    expect(domWhenLoadingB[0]).not.toContain(unitA.title)
 
-    expect((await screen.findAllByText('分子结构')).length).toBeGreaterThan(0)
-    expect(screen.queryAllByText('细胞膜')).toHaveLength(0)
+    await waitFor(() => expect(unitRows()[0]).toHaveAttribute('data-unit-id', unitB1.id))
+    expect(unitRows()).toHaveLength(1)
+    expect(unitRows().map((row) => row.getAttribute('data-unit-id'))).not.toContain(unitA.id)
   })
 
   it('only ever selects a unit that belongs to the new document', async () => {
@@ -121,18 +133,21 @@ describe('switching the document identity', () => {
     )
 
     renderLearningMap('/analysis/doc-a')
-    expect((await screen.findAllByText('细胞膜')).length).toBeGreaterThan(0)
+    await waitFor(() => expect(unitRows()).toHaveLength(1))
 
     await userEvent.click(screen.getByRole('button', { name: '切换到 /analysis/doc-b' }))
 
-    expect((await screen.findAllByText('分子结构')).length).toBeGreaterThan(0)
-    expect(screen.queryAllByText('细胞膜')).toHaveLength(0)
+    await waitFor(() => expect(unitRows()).toHaveLength(2))
+    expect(unitRows().map((row) => row.getAttribute('data-unit-id'))).toEqual([
+      unitB1.id,
+      unitB2.id,
+    ])
     // The new document's own first unit is selected, never the stale A unit.
-    expect(screen.getByRole('button', { name: '选择学习单元 1' })).toHaveAttribute('aria-pressed', 'true')
-    expect(screen.getByRole('button', { name: '选择学习单元 2' })).toHaveAttribute('aria-pressed', 'false')
+    expect(unitSelectButtons()[0]).toHaveAttribute('aria-pressed', 'true')
+    expect(unitSelectButtons()[1]).toHaveAttribute('aria-pressed', 'false')
 
-    await userEvent.click(screen.getByRole('button', { name: '选择学习单元 2' }))
-    expect(screen.getByRole('button', { name: '选择学习单元 2' })).toHaveAttribute('aria-pressed', 'true')
-    expect(screen.getByRole('button', { name: '选择学习单元 1' })).toHaveAttribute('aria-pressed', 'false')
+    await userEvent.click(unitSelectButtons()[1])
+    expect(unitSelectButtons()[1]).toHaveAttribute('aria-pressed', 'true')
+    expect(unitSelectButtons()[0]).toHaveAttribute('aria-pressed', 'false')
   })
 })

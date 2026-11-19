@@ -1,3 +1,41 @@
+import { modelGuidance, type ModelUnavailableReason } from '@/lib/model-guidance'
+
+/**
+ * The backend's frozen error-code table (`backend/app/api/agent.py::_ERROR_STATUS`).
+ *
+ * This is a projection of one table, so it lives in one place: every client that
+ * parses an error body filters unknown codes through this set, and none of them
+ * keeps its own copy. Adding a backend code is a deliberate edit here (and a red
+ * test in `api-errors.test.ts` reminds you), not a silent drift between clients.
+ */
+export const AGENT_ERROR_CODES: ReadonlySet<string> = new Set([
+  'RESOURCE_NOT_FOUND',
+  'SOURCE_UNAVAILABLE',
+  'REVISION_CONFLICT',
+  'STALE_CONTEXT',
+  'AUTHORIZATION_REQUIRED',
+  // A credential was sent and refused by the gateway (401/403). Distinct from
+  // MODEL_NOT_CONFIGURED (nothing configured) and PROVIDER_UNAVAILABLE (down).
+  'AUTH_INVALID',
+  'MODEL_NOT_CONFIGURED',
+  'PROVIDER_UNAVAILABLE',
+  'MODEL_CAPABILITY_UNSUPPORTED',
+  // The tool is known but this run's policy snapshot does not allow it.
+  'tool_not_allowed',
+  'IDEMPOTENCY_CONFLICT',
+  'RUN_INTERRUPTED',
+  'RUN_CANCELLED',
+  'MIGRATION_REQUIRED',
+  'MIGRATION_FAILED',
+  // The run ended but its reply could not be saved to the conversation; the run
+  // is failed, never completed, so this must not read as "the answer is fine".
+  'TRANSCRIPT_PERSIST_FAILED',
+  // One conversation has at most one active run.
+  'CONVERSATION_BUSY',
+  // The provider returned no text at all: failed, not completed.
+  'EMPTY_RESPONSE',
+])
+
 export const CONTENT_REVISION_SUPERSEDED_CODE = 'CONTENT_REVISION_SUPERSEDED'
 export const CONTENT_REVISION_SUPERSEDED_MESSAGE =
   '资料已重新解析，旧学习内容不能继续执行，请返回当前资料。'
@@ -42,12 +80,65 @@ export function isDocumentNotFoundError(
     )
 }
 
-export function createApiError(code: string | undefined, message: string): Error {
+/**
+ * 「没有可用模型」的唯一码值。
+ *
+ * `reason` 才是可执行的那一半：同一个码对应「没配置」「没选择」「没凭据」等
+ * 不同动作，文案在 `lib/model-guidance.ts`。新代码只产生这一个码。
+ */
+export const MODEL_NOT_CONFIGURED_CODE = 'MODEL_NOT_CONFIGURED'
+
+/**
+ * 旧码值 → 同一件事。保留它们只为不炸掉旧客户端/旧缓存响应；**只在这里映射**，
+ * 任何新代码都不得再产生这些码值。
+ */
+const LEGACY_MODEL_CODES: Record<string, ModelUnavailableReason> = {
+  AI_DISABLED: 'ai_disabled',
+  API_KEY_MISSING: 'no_credential',
+  PROVIDER_NOT_CONFIGURED: 'no_profile',
+  LLM_NOT_CONFIGURED: 'no_profile',
+}
+
+export class ModelNotConfiguredError extends Error {
+  readonly code = MODEL_NOT_CONFIGURED_CODE
+  readonly reason: ModelUnavailableReason
+
+  constructor(reason: unknown, message?: string) {
+    const guidance = modelGuidance(reason)
+    super(message || guidance.detail)
+    this.name = 'ModelNotConfiguredError'
+    this.reason = guidance.reason
+  }
+}
+
+export function isModelNotConfiguredError(
+  error: unknown,
+): error is ModelNotConfiguredError {
+  return error instanceof ModelNotConfiguredError
+    || (
+      typeof error === 'object'
+      && error !== null
+      && 'code' in error
+      && error.code === MODEL_NOT_CONFIGURED_CODE
+    )
+}
+
+export function createApiError(
+  code: string | undefined,
+  message: string,
+  reason?: string,
+): Error {
   if (code === CONTENT_REVISION_SUPERSEDED_CODE) {
     return new ContentRevisionSupersededError()
   }
   if (code === DOCUMENT_NOT_FOUND_CODE) {
     return new DocumentNotFoundError(message)
+  }
+  if (code === MODEL_NOT_CONFIGURED_CODE) {
+    return new ModelNotConfiguredError(reason, message)
+  }
+  if (code !== undefined && code in LEGACY_MODEL_CODES) {
+    return new ModelNotConfiguredError(reason ?? LEGACY_MODEL_CODES[code], message)
   }
   return new Error(message)
 }

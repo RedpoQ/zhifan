@@ -244,6 +244,183 @@ def _require_activity(conn: sqlite3.Connection, activity_id: str) -> sqlite3.Row
 
 
 # ---------------------------------------------------------------------------
+# In-connection entry points (BA-3)
+#
+# The public write functions below keep owning connection + transaction and
+# delegate to these; a caller that already owns one SQLite transaction (a study
+# thread command) can reuse the *same* validation and write primitives so its
+# observation, answer/weakness and schedule commit atomically.
+# ---------------------------------------------------------------------------
+
+
+def get_activity_in_tx(
+    conn: sqlite3.Connection, activity_id: str
+) -> dict[str, Any] | None:
+    """Read one activity on the caller's connection (no transaction here)."""
+    row = _get_activity_row(conn, activity_id)
+    if row is None:
+        return None
+    return _activity_dict(conn, row)
+
+
+def start_activity_in_connection(
+    conn: sqlite3.Connection,
+    *,
+    activity_kind: str,
+    title: str | None = None,
+    status: str = "active",
+    started_at: str | None = None,
+    timezone: str | None = None,
+    resources: Iterable[Mapping[str, Any]] = (),
+    goal_ids: Iterable[str] = (),
+    activity_id: str | None = None,
+    timestamp: str | None = None,
+) -> dict[str, Any]:
+    """Validate and insert one activity on the caller's connection."""
+    kind = _require_member(
+        activity_kind, ACTIVITY_KINDS, code="INVALID_ACTIVITY_KIND", message="不支持的活动类型。"
+    )
+    lifecycle = _require_member(
+        status, ACTIVITY_STATUSES, code="INVALID_ACTIVITY_STATUS", message="不支持的活动状态。"
+    )
+    normalized = [ref for ref in (_normalize_resource(resource) for resource in resources) if ref]
+    resolved_timestamp = timestamp or _now()
+    instant = started_at or resolved_timestamp
+    identifier = activity_id or f"activity-{uuid.uuid4().hex}"
+    if _get_activity_row(conn, identifier) is not None:
+        raise ActivityError("IDEMPOTENCY_CONFLICT", "活动标识已存在。", 409)
+    insert_activity(
+        conn,
+        id=identifier,
+        activity_kind=kind,
+        title=None if title is None or not str(title).strip() else str(title).strip(),
+        status=lifecycle,
+        started_at=instant,
+        ended_at=None,
+        duration_seconds=None,
+        timezone=timezone,
+        created_at=resolved_timestamp,
+        updated_at=resolved_timestamp,
+    )
+    for resource in normalized:
+        link_activity_resource(
+            conn,
+            activity_id=identifier,
+            resource_kind=resource["kind"],
+            resource_id=resource["id"],
+            resource_revision=resource["revision"],
+            created_at=resolved_timestamp,
+        )
+    for goal_id in goal_ids:
+        goal = _require_text(goal_id, code="INVALID_GOAL_REF", message="目标标识不能为空。")
+        try:
+            link_activity_goal(
+                conn, activity_id=identifier, goal_id=goal, created_at=resolved_timestamp
+            )
+        except sqlite3.IntegrityError as exc:
+            raise ActivityError("RESOURCE_NOT_FOUND", "目标不存在。", 404) from exc
+    return _activity_dict(conn, _get_activity_row(conn, identifier))
+
+
+def record_observation_in_connection(
+    conn: sqlite3.Connection,
+    *,
+    activity_id: str,
+    resource: Mapping[str, Any],
+    source_type: str,
+    method: str,
+    dedupe_key: str,
+    occurred_at: str | None = None,
+    observed_revision: str | None = None,
+    hint_used: bool = False,
+    body: str = "",
+    details: Mapping[str, Any] | None = None,
+    supersedes_id: str | None = None,
+    expected_revision: str | None = None,
+    observation_id: str | None = None,
+    timestamp: str | None = None,
+) -> ObservationWrite:
+    """Validate and append one observation on the caller's connection.
+
+    Replays on ``dedupe_key`` return the original row; the caller's transaction
+    is never begun, committed or rolled back here.
+    """
+    key = _require_text(dedupe_key, code="INVALID_DEDUPE_KEY", message="去重键不能为空。")
+    source = _require_member(
+        source_type, SOURCE_TYPES, code="INVALID_SOURCE_TYPE", message="不支持的观察来源。"
+    )
+    how = _require_text(method, code="INVALID_OBSERVATION_METHOD", message="观察方法不能为空。")
+    normalized = _normalize_resource(resource)
+    if normalized is None:
+        raise ActivityError("INVALID_RESOURCE_REF", "观察必须引用一个资源。")
+    detail_payload = dict(details or {})
+    fingerprint = _fingerprint(
+        {
+            "activityId": activity_id,
+            "resource": normalized,
+            "sourceType": source,
+            "method": how,
+            "occurredAt": occurred_at,
+            "observedRevision": observed_revision,
+            "hintUsed": bool(hint_used),
+            "body": body,
+            "details": detail_payload,
+            "supersedesId": supersedes_id,
+            "expectedRevision": expected_revision,
+        }
+    )
+    resolved_timestamp = timestamp or _now()
+    prior = find_observation_by_dedupe_key(conn, key)
+    if prior is not None:
+        if prior["request_fingerprint"] != fingerprint:
+            raise ActivityError(
+                "IDEMPOTENCY_CONFLICT", "同一去重键不能提交不同的观察内容。", 409
+            )
+        return ObservationWrite(_observation_dict(prior), ALREADY_APPLIED)
+
+    _require_activity(conn, activity_id)
+    _require_expected_revision(conn, normalized, expected_revision)
+    if supersedes_id is not None:
+        previous = _get_observation_row(conn, str(supersedes_id))
+        if previous is None:
+            raise ActivityError("RESOURCE_NOT_FOUND", "被修正的观察不存在。", 404)
+
+    link_activity_resource(
+        conn,
+        activity_id=activity_id,
+        resource_kind=normalized["kind"],
+        resource_id=normalized["id"],
+        resource_revision=observed_revision or normalized["revision"],
+        created_at=resolved_timestamp,
+    )
+    identifier = observation_id or f"observation-{uuid.uuid4().hex}"
+    try:
+        insert_learning_observation(
+            conn,
+            id=identifier,
+            activity_id=activity_id,
+            resource_kind=normalized["kind"],
+            resource_id=normalized["id"],
+            source_type=source,
+            method=how,
+            hint_used=bool(hint_used),
+            occurred_at=occurred_at or resolved_timestamp,
+            observed_revision=None if observed_revision is None else str(observed_revision),
+            body=str(body or ""),
+            details_json=json.dumps(detail_payload, ensure_ascii=False, sort_keys=True),
+            dedupe_key=key,
+            request_fingerprint=fingerprint,
+            supersedes_id=None if supersedes_id is None else str(supersedes_id),
+            created_at=resolved_timestamp,
+        )
+    except sqlite3.IntegrityError as exc:
+        raise _translate_integrity_error(exc) from exc
+    return ObservationWrite(
+        _observation_dict(_get_observation_row(conn, identifier)), APPLIED
+    )
+
+
+# ---------------------------------------------------------------------------
 # Writes
 # ---------------------------------------------------------------------------
 
@@ -261,54 +438,26 @@ def start_activity(
     activity_id: str | None = None,
 ) -> dict[str, Any]:
     """Record that an activity happened. No capability claim is stored."""
-    kind = _require_member(
-        activity_kind, ACTIVITY_KINDS, code="INVALID_ACTIVITY_KIND", message="不支持的活动类型。"
-    )
-    lifecycle = _require_member(
-        status, ACTIVITY_STATUSES, code="INVALID_ACTIVITY_STATUS", message="不支持的活动状态。"
-    )
-    normalized = [ref for ref in (_normalize_resource(resource) for resource in resources) if ref]
-    instant = started_at or _now()
-    identifier = activity_id or f"activity-{uuid.uuid4().hex}"
     timestamp = _now()
-
     with connection(Path(db_path)) as conn:
-        conn.execute("BEGIN IMMEDIATE")
-        if _get_activity_row(conn, identifier) is not None:
-            raise ActivityError("IDEMPOTENCY_CONFLICT", "活动标识已存在。", 409)
-        insert_activity(
-            conn,
-            id=identifier,
-            activity_kind=kind,
-            title=None if title is None or not str(title).strip() else str(title).strip(),
-            status=lifecycle,
-            started_at=instant,
-            ended_at=None,
-            duration_seconds=None,
-            timezone=timezone,
-            created_at=timestamp,
-            updated_at=timestamp,
-        )
-        for resource in normalized:
-            link_activity_resource(
+        try:
+            conn.execute("BEGIN IMMEDIATE")
+            activity = start_activity_in_connection(
                 conn,
-                activity_id=identifier,
-                resource_kind=resource["kind"],
-                resource_id=resource["id"],
-                resource_revision=resource["revision"],
-                created_at=timestamp,
+                activity_kind=activity_kind,
+                title=title,
+                status=status,
+                started_at=started_at,
+                timezone=timezone,
+                resources=resources,
+                goal_ids=goal_ids,
+                activity_id=activity_id,
+                timestamp=timestamp,
             )
-        for goal_id in goal_ids:
-            goal = _require_text(goal_id, code="INVALID_GOAL_REF", message="目标标识不能为空。")
-            try:
-                link_activity_goal(
-                    conn, activity_id=identifier, goal_id=goal, created_at=timestamp
-                )
-            except sqlite3.IntegrityError as exc:
-                raise ActivityError("RESOURCE_NOT_FOUND", "目标不存在。", 404) from exc
-        row = _get_activity_row(conn, identifier)
-        activity = _activity_dict(conn, row)
-        conn.commit()
+            conn.commit()
+        except Exception:
+            conn.rollback()
+            raise
     return activity
 
 
@@ -366,87 +515,32 @@ def record_observation(
     observation_id: str | None = None,
 ) -> ObservationWrite:
     """Append one observation; replays on ``dedupe_key`` return the original row."""
-    key = _require_text(dedupe_key, code="INVALID_DEDUPE_KEY", message="去重键不能为空。")
-    source = _require_member(
-        source_type, SOURCE_TYPES, code="INVALID_SOURCE_TYPE", message="不支持的观察来源。"
-    )
-    how = _require_text(method, code="INVALID_OBSERVATION_METHOD", message="观察方法不能为空。")
-    normalized = _normalize_resource(resource)
-    if normalized is None:
-        raise ActivityError("INVALID_RESOURCE_REF", "观察必须引用一个资源。")
-    detail_payload = dict(details or {})
-
-    # The fingerprint covers what the caller actually sent, so a retry with the
-    # same key and the same payload replays, while a changed payload conflicts.
-    fingerprint = _fingerprint(
-        {
-            "activityId": activity_id,
-            "resource": normalized,
-            "sourceType": source,
-            "method": how,
-            "occurredAt": occurred_at,
-            "observedRevision": observed_revision,
-            "hintUsed": bool(hint_used),
-            "body": body,
-            "details": detail_payload,
-            "supersedesId": supersedes_id,
-            "expectedRevision": expected_revision,
-        }
-    )
     timestamp = _now()
-
     with connection(Path(db_path)) as conn:
-        conn.execute("BEGIN IMMEDIATE")
-        prior = find_observation_by_dedupe_key(conn, key)
-        if prior is not None:
-            if prior["request_fingerprint"] != fingerprint:
-                raise ActivityError(
-                    "IDEMPOTENCY_CONFLICT", "同一去重键不能提交不同的观察内容。", 409
-                )
-            replay = ObservationWrite(_observation_dict(prior), ALREADY_APPLIED)
-            conn.commit()
-            return replay
-
-        _require_activity(conn, activity_id)
-        _require_expected_revision(conn, normalized, expected_revision)
-        if supersedes_id is not None:
-            previous = _get_observation_row(conn, str(supersedes_id))
-            if previous is None:
-                raise ActivityError("RESOURCE_NOT_FOUND", "被修正的观察不存在。", 404)
-
-        link_activity_resource(
-            conn,
-            activity_id=activity_id,
-            resource_kind=normalized["kind"],
-            resource_id=normalized["id"],
-            resource_revision=observed_revision or normalized["revision"],
-            created_at=timestamp,
-        )
-        identifier = observation_id or f"observation-{uuid.uuid4().hex}"
         try:
-            insert_learning_observation(
+            conn.execute("BEGIN IMMEDIATE")
+            write = record_observation_in_connection(
                 conn,
-                id=identifier,
                 activity_id=activity_id,
-                resource_kind=normalized["kind"],
-                resource_id=normalized["id"],
-                source_type=source,
-                method=how,
-                hint_used=bool(hint_used),
-                occurred_at=occurred_at or timestamp,
-                observed_revision=None if observed_revision is None else str(observed_revision),
-                body=str(body or ""),
-                details_json=json.dumps(detail_payload, ensure_ascii=False, sort_keys=True),
-                dedupe_key=key,
-                request_fingerprint=fingerprint,
-                supersedes_id=None if supersedes_id is None else str(supersedes_id),
-                created_at=timestamp,
+                resource=resource,
+                source_type=source_type,
+                method=method,
+                dedupe_key=dedupe_key,
+                occurred_at=occurred_at,
+                observed_revision=observed_revision,
+                hint_used=hint_used,
+                body=body,
+                details=details,
+                supersedes_id=supersedes_id,
+                expected_revision=expected_revision,
+                observation_id=observation_id,
+                timestamp=timestamp,
             )
-        except sqlite3.IntegrityError as exc:
-            raise _translate_integrity_error(exc) from exc
-        observation = _observation_dict(_get_observation_row(conn, identifier))
-        conn.commit()
-    return ObservationWrite(observation, APPLIED)
+            conn.commit()
+        except Exception:
+            conn.rollback()
+            raise
+    return write
 
 
 def record_external_learning(

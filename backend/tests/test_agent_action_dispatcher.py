@@ -81,15 +81,28 @@ class Harness:
     can be observed on the same harness.
     """
 
-    def __init__(self, *, revision: int | None = 3, with_reader: bool = True) -> None:
+    def __init__(
+        self,
+        *,
+        revision: int | None = 3,
+        with_reader: bool = True,
+        catalog: ToolCatalog | None = None,
+        selected_tools: tuple[str, ...] | None = None,
+    ) -> None:
         self.calls: list[dict] = []
         self.failure: list[str] = []
         self.clock = MutableClock()
         self.store = __import__(
             "app.services.agent.memory_store", fromlist=["MemoryAgentStore"]
         ).MemoryAgentStore()
-        self.catalog = _catalog(self.calls, self.failure)
-        self.runs = RunService(self.store, clock=self.clock, id_factory=CounterIds("run"))
+        self.catalog = catalog or _catalog(self.calls, self.failure)
+        self.selected_tools = selected_tools if selected_tools is not None else (TOOL,)
+        self.runs = RunService(
+            self.store,
+            clock=self.clock,
+            id_factory=CounterIds("run"),
+            tool_catalog=self.catalog,
+        )
         self.authorizations = __import__(
             "app.services.agent.authorization", fromlist=["AuthorizationService"]
         ).AuthorizationService(self.store, clock=self.clock)
@@ -117,6 +130,7 @@ class Harness:
             user_input="写一个笔记",
             runtime_kind=runtime.kind,
             config=default_profile().snapshot(),
+            selected_tools=self.selected_tools,
         )
         self.runs.start_run(record.id, adapter=runtime)
         return record.id
@@ -179,9 +193,12 @@ def test_interrupted_run_refuses_writes() -> None:
     command = _with_grant(harness, harness.command())
     harness.runs.reconcile_after_restart()
 
-    with pytest.raises(RunNotActive):
+    with pytest.raises(RunNotActive) as excinfo:
         harness.dispatcher.dispatch(run_id=harness.run_id, tool_name=TOOL, command=command)
     assert harness.calls == []
+    # A run stopped by an application restart was not cancelled by the user.
+    assert excinfo.value.code == "RUN_INTERRUPTED"
+    assert excinfo.value.detail["state"] == "interrupted"
 
 
 # ---------------------------------------------------------------------------
@@ -190,26 +207,17 @@ def test_interrupted_run_refuses_writes() -> None:
 
 
 def test_unavailable_write_tool_refuses_instead_of_pretending() -> None:
-    harness = Harness()
-    harness.catalog = build_default_catalog()
-    harness.dispatcher = ActionDispatcher(
-        store=harness.store,
-        runs=harness.runs,
-        authorizations=harness.authorizations,
-        catalog=harness.catalog,
-        context=ToolContext(db_path="unused.sqlite3"),
-        clock=harness.clock,
+    harness = Harness(
+        catalog=build_default_catalog(), selected_tools=("note.link",)
     )
     command = harness.command()
 
     with pytest.raises(ToolNotAllowed) as excinfo:
-        # ``note.link`` is the write tool this batch deliberately leaves off
-        # (contracts §7.4: the body is the only writer of links).
         harness.dispatcher.dispatch(
             run_id=harness.run_id, tool_name="note.link", command=command
         )
 
-    assert excinfo.value.code == "MODEL_CAPABILITY_UNSUPPORTED"
+    assert excinfo.value.code == "tool_not_allowed"
     assert excinfo.value.detail["reason"] == "dependency_not_ready"
     assert excinfo.value.detail["dependsOn"] == "W4-04"
 
@@ -220,7 +228,9 @@ def test_unknown_tool_is_refused() -> None:
         harness.dispatcher.dispatch(
             run_id=harness.run_id, tool_name="shell.exec", command=harness.command()
         )
-    assert excinfo.value.detail["reason"] == "tool_not_allowed"
+    assert excinfo.value.code == "tool_not_allowed"
+    assert excinfo.value.detail["reason"] == "unknown_tool"
+    assert excinfo.value.code != excinfo.value.detail["reason"]
 
 
 # ---------------------------------------------------------------------------

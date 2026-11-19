@@ -126,8 +126,10 @@ const ALLOWED_TOTAL = [...ALLOWED.values()].reduce((total, entry) => total + ent
  * 本批真正接管视觉的界面文件：这批文件里原始调色板必须为 0，不看允许清单。
  */
 const OWNED_UI_FILES = [
-  'components/settings/DesktopSettingsCard.tsx',
   'components/settings/LocalServiceDiagnostics.tsx',
+  // S1 新增的设置布局：新文件进来就是 0 违规，属于收紧而不是放宽。
+  'components/settings/layout/SettingsLayout.tsx',
+  'components/settings/layout/SettingsNav.tsx',
   'components/desktop/AppStartupGate.tsx',
   'pages/OverviewPage.tsx',
   'pages/GoalsPage.tsx',
@@ -232,7 +234,7 @@ describe('visual tokens', () => {
   it('the control layer does not use the panel radius', () => {
     // V1：这些文件里的按钮、输入框、chip 已经全部落到 --radius-control，
     // 只有面板/图形块用 --radius-card。`rounded-2xl` 回来就是回退。
-    for (const file of [...OWNED_UI_FILES, 'components/settings/AdvancedRetrievalSettings.tsx']) {
+    for (const file of OWNED_UI_FILES) {
       const source = stripComments(read(file))
       expect(source, `${file} 用 rounded-2xl 回到了面板圆角`).not.toMatch(/rounded-2xl/)
     }

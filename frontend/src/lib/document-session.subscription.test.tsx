@@ -28,9 +28,15 @@ function storedSession() {
   return JSON.parse(window.localStorage.getItem(STORAGE_KEY) ?? 'null')
 }
 
+// The resolved id is data, not interface copy: expose it as an attribute so these
+// assertions keep holding when the surrounding UI wording changes.
 function ContextProbe() {
   const documentId = useCurrentDocumentId()
-  return <p data-testid="context">{documentId ?? 'none'}</p>
+  return (
+    <p data-testid="context" data-document-id={documentId ?? 'none'}>
+      {documentId ?? 'none'}
+    </p>
+  )
 }
 
 function renderProbe(path: string | { pathname: string; state?: unknown } = '/') {
@@ -150,23 +156,23 @@ describe('current-document notification', () => {
 
   it('re-renders useCurrentDocumentId consumers after a write', () => {
     renderProbe('/')
-    expect(screen.getByTestId('context')).toHaveTextContent('none')
+    expect(screen.getByTestId('context')).toHaveAttribute('data-document-id', 'none')
 
     act(() => {
       saveCurrentDocumentId('doc-live')
     })
-    expect(screen.getByTestId('context')).toHaveTextContent('doc-live')
+    expect(screen.getByTestId('context')).toHaveAttribute('data-document-id', 'doc-live')
 
     act(() => {
       saveCurrentDocument(documentA)
     })
-    expect(screen.getByTestId('context')).toHaveTextContent('doc-A')
+    expect(screen.getByTestId('context')).toHaveAttribute('data-document-id', 'doc-A')
 
     act(() => {
       saveCurrentDocumentId('doc-replaced')
     })
     // The id moved on; the stored title must not have followed it.
-    expect(screen.getByTestId('context')).toHaveTextContent('doc-replaced')
+    expect(screen.getByTestId('context')).toHaveAttribute('data-document-id', 'doc-replaced')
     expect(storedSession().title).toBe('')
   })
 })
@@ -179,8 +185,8 @@ describe('route identity still wins over the session', () => {
 
     renderProbe('/analysis/route-doc')
 
-    expect(screen.getByTestId('context')).toHaveTextContent('route-doc')
-    expect(screen.getByTestId('context')).not.toHaveTextContent('stored-doc')
+    expect(screen.getByTestId('context')).toHaveAttribute('data-document-id', 'route-doc')
+    expect(screen.getByTestId('context')).not.toHaveAttribute('data-document-id', 'stored-doc')
   })
 
   it('updates a consumer on a non-document route without changing route priority', () => {
@@ -188,6 +194,6 @@ describe('route identity still wins over the session', () => {
     act(() => {
       saveCurrentDocumentId('doc-from-write')
     })
-    expect(screen.getByTestId('context')).toHaveTextContent('doc-from-write')
+    expect(screen.getByTestId('context')).toHaveAttribute('data-document-id', 'doc-from-write')
   })
 })

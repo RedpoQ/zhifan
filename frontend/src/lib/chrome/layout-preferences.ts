@@ -1,33 +1,39 @@
 /**
  * 外壳布局偏好（纯 UI 层）。
  *
- * 这里只拥有「用户把外壳摆成什么样」：左栏与右 Agent 面板的**比例**与开合。
+ * 这里只拥有「用户把外壳摆成什么样」：左栏与右 Agent 面板的**宽度（px）**与开合。
  * 它**不**读后端、不碰 `lib/workspace/**`、不保存任何内容状态（标签、草稿、
  * 滚动位置）。因此可以整体重置，也可以在刷新后恢复，而不会影响业务数据。
  *
  * 存储位置是 `localStorage` 的独立命名空间（{@link CHROME_LAYOUT_STORAGE_KEY}），
  * 与内容状态分开存放；隐私模式或配额不足时退化为本次会话内的偏好，不抛错。
  *
- * 宽度语义（2026-11-09 外壳切片）：存的是 **0–1 的比例**，不是像素。像素只在
- * 渲染时由 flex-grow + 最小宽度算出，所以窗口改变大小时三栏按比例跟随，也不再
- * 有 260/480 这类硬上限。比例与折叠的换算在 `lib/chrome/shell-layout.ts`。
+ * 宽度语义（2026-11-13 布局 P0）：存的是 **px**，不是比例。侧栏是工具面板，
+ * 宽度由内容决定，跟窗口大小无关；窗口变宽时多出来的宽度归中央工作区
+ * （机制对齐 Obsidian 的 sidedock，见 `lib/chrome/shell-layout.ts`）。
+ * 拖动期间**不写这里**：`AppShell` 直接改 CSS 变量，松手才提交一次。
  *
- * 迁移：同一个命名空间里可能还留着旧的 `sidebarWidth` / `agentWidth`（px）。
- * 读到它们时按 {@link SHELL_REFERENCE_WIDTH} 换算成比例继续使用，不清空用户设置。
+ * 迁移分两层，都是**安全**的：
+ * - 这一段之前的 v1 存储是比例（`sidebarRatio` / `agentRatio`），按
+ *   {@link SHELL_REFERENCE_WIDTH} 换算成 px 继续用；
+ * - 更早的 py 版存储是 px（`sidebarWidth` / `agentWidth`），语义与现在相同，直接用；
+ * - 坏数据（字符串、NaN、越界）回退默认值或夹到合法区间，不影响启动。
  */
 
 import { useSyncExternalStore } from 'react'
 
 import {
+  SHELL_EXPANDED_MIN_WIDTHS,
+  SHELL_MAX_WIDTHS,
+  SHELL_MIN_WIDTHS,
   SHELL_REFERENCE_WIDTH,
-  clampMainRatio,
-  clampSidebarRatio,
+  SHELL_RESIZER_WIDTH,
 } from '@/lib/chrome/shell-layout'
 
-/** 侧栏比例（R1）默认值：约等于 1440 宽下的 172px。 */
-export const SIDEBAR_DEFAULT_RATIO = 0.12
-/** 中央在「中央 + Agent」一层里占的比例默认值：约等于 1440 宽下的 320px Agent。 */
-export const AGENT_DEFAULT_RATIO = 0.75
+/** 侧栏展开宽度默认值（px）：够放下「知返 / 个人主动学习工作台」与四个入口。 */
+export const SIDEBAR_DEFAULT_WIDTH = 220
+/** Agent 面板默认宽度（px）：与旧 1440 宽下 0.75 比例（约 320px）一致。 */
+export const AGENT_DEFAULT_WIDTH = 320
 
 /** 方向键微调步长（比例，约等于 1440 宽下的 14px）。 */
 export const RESIZE_STEP = 0.01
@@ -35,63 +41,82 @@ export const RESIZE_STEP = 0.01
 export const CHROME_LAYOUT_STORAGE_KEY = 'zhifan.chrome.layout:v1'
 
 export type ChromeLayout = {
-  /** R1：左栏占整个外壳的比例（0–1）。折叠时不改这个值，展开时回到它。 */
-  sidebarRatio: number
-  /** 左栏是否收成图标栏（= 比例 0）。 */
+  /** 左栏展开时的宽度（px）。折叠时不改这个值，展开时回到它。 */
+  sidebarWidth: number
+  /** 左栏是否收成 48px 图标轨（入口、图标、顺序、路由都保留）。 */
   sidebarCollapsed: boolean
-  /** R2：中央在「中央 + Agent」一层里的比例（0–1）；Agent 关闭时不改它。 */
-  agentRatio: number
+  /** Agent 面板展开时的宽度（px）；关闭时不改它。 */
+  agentWidth: number
   /** Agent 面板是否打开；跨模块与刷新保持一致。 */
   agentOpen: boolean
 }
 
 export const DEFAULT_CHROME_LAYOUT: ChromeLayout = {
-  sidebarRatio: SIDEBAR_DEFAULT_RATIO,
+  sidebarWidth: SIDEBAR_DEFAULT_WIDTH,
   sidebarCollapsed: false,
-  agentRatio: AGENT_DEFAULT_RATIO,
+  agentWidth: AGENT_DEFAULT_WIDTH,
   agentOpen: false,
 }
 
-function readRatio(value: unknown, clamp: (input: number) => number): number | null {
-  return typeof value === 'number' && Number.isFinite(value) ? clamp(value) : null
+export function clampSidebarWidth(width: number): number {
+  return clampWidth(width, SHELL_EXPANDED_MIN_WIDTHS.sidebar, SHELL_MAX_WIDTHS.sidebar)
+}
+
+export function clampAgentWidth(width: number): number {
+  return clampWidth(width, SHELL_MIN_WIDTHS.agent, SHELL_MAX_WIDTHS.agent)
+}
+
+function clampWidth(value: number, min: number, max: number): number {
+  if (!Number.isFinite(value)) return min
+  return Math.min(Math.max(value, min), max)
+}
+
+function readWidth(value: unknown): number | null {
+  return typeof value === 'number' && Number.isFinite(value) ? value : null
+}
+
+/** 旧比例 → px。`ratio` 是占整壳（已扣分隔线）的比例，按参考宽换算。 */
+function widthFromSidebarRatio(ratio: number | null): number | null {
+  return ratio === null ? null : clampSidebarWidth(ratio * SHELL_REFERENCE_WIDTH)
 }
 
 /**
- * 旧版本的 px 偏好 → 比例。旧 `agentWidth` 是「中央 + Agent」这一层里的绝对
- * 宽度，所以先折算成整壳比例，再换算成第二层的比例。
+ * 旧 Agent 比例 → px。旧比例是「中央在第二层里的份额」，所以先按参考宽算出
+ * 第二层跨度（整壳 - 两条分隔线 - 侧栏），再取它的另一半。
  */
-function legacyRatios(source: Record<string, unknown>): { sidebarRatio?: number; agentRatio?: number } {
-  const out: { sidebarRatio?: number; agentRatio?: number } = {}
-  const sidebarWidth = readRatio(source.sidebarWidth, (value) => value)
-  if (sidebarWidth !== null) {
-    out.sidebarRatio = clampSidebarRatio(sidebarWidth / SHELL_REFERENCE_WIDTH)
-  }
-  const agentWidth = readRatio(source.agentWidth, (value) => value)
-  if (agentWidth !== null) {
-    const second = 1 - (out.sidebarRatio ?? SIDEBAR_DEFAULT_RATIO)
-    if (second > 0) {
-      const agentShareOfShell = agentWidth / SHELL_REFERENCE_WIDTH
-      out.agentRatio = clampMainRatio(1 - agentShareOfShell / second)
-    }
-  }
-  return out
+function widthFromAgentRatio(ratio: number | null, sidebarWidth: number): number | null {
+  if (ratio === null) return null
+  const second = SHELL_REFERENCE_WIDTH - SHELL_RESIZER_WIDTH * 2 - sidebarWidth
+  if (!(second > 0)) return null
+  return clampAgentWidth((1 - ratio) * second)
 }
 
 /**
  * 把存下来的 JSON 收敛成完整偏好：缺字段用默认值，越界值按范围收敛，
- * 手改出来的坏值不影响启动。旧 px 字段（`sidebarWidth` / `agentWidth`）
- * 换算成比例后继续用，不认识的新字段忽略。
+ * 手改出来的坏值不影响启动。优先级：新 px 字段 > v1 比例字段 > 默认值；
+ * 不认识的字段忽略。
  */
 export function sanitizeChromeLayout(raw: unknown): ChromeLayout {
   const source = typeof raw === 'object' && raw !== null ? (raw as Record<string, unknown>) : {}
-  const legacy = legacyRatios(source)
-  const sidebarRatio =
-    readRatio(source.sidebarRatio, clampSidebarRatio) ?? legacy.sidebarRatio ?? SIDEBAR_DEFAULT_RATIO
-  const agentRatio = readRatio(source.agentRatio, clampMainRatio) ?? legacy.agentRatio ?? AGENT_DEFAULT_RATIO
+
+  const sidebarPx = readWidth(source.sidebarWidth)
+  const sidebarRatio = readWidth(source.sidebarRatio)
+  const sidebarWidth =
+    (sidebarPx === null ? null : clampSidebarWidth(sidebarPx)) ??
+    widthFromSidebarRatio(sidebarRatio === null ? null : sidebarRatio) ??
+    SIDEBAR_DEFAULT_WIDTH
+
+  const agentPx = readWidth(source.agentWidth)
+  const agentRatio = readWidth(source.agentRatio)
+  const agentWidth =
+    (agentPx === null ? null : clampAgentWidth(agentPx)) ??
+    widthFromAgentRatio(agentRatio === null ? null : agentRatio, sidebarWidth) ??
+    AGENT_DEFAULT_WIDTH
+
   return {
-    sidebarRatio,
+    sidebarWidth,
     sidebarCollapsed: source.sidebarCollapsed === true,
-    agentRatio,
+    agentWidth,
     agentOpen: source.agentOpen === true,
   }
 }
@@ -139,9 +164,9 @@ function update(patch: Partial<ChromeLayout>) {
   const current = getChromeLayout()
   const next = { ...current, ...patch }
   if (
-    next.sidebarRatio === current.sidebarRatio &&
+    next.sidebarWidth === current.sidebarWidth &&
     next.sidebarCollapsed === current.sidebarCollapsed &&
-    next.agentRatio === current.agentRatio &&
+    next.agentWidth === current.agentWidth &&
     next.agentOpen === current.agentOpen
   ) {
     return
@@ -151,28 +176,24 @@ function update(patch: Partial<ChromeLayout>) {
   emit()
 }
 
-export function setSidebarRatio(ratio: number) {
-  update({ sidebarRatio: clampSidebarRatio(ratio) })
+export function setSidebarWidth(width: number) {
+  update({ sidebarWidth: clampSidebarWidth(width) })
 }
 
-export function resetSidebarRatio() {
-  update({ sidebarRatio: SIDEBAR_DEFAULT_RATIO, sidebarCollapsed: false })
+export function resetSidebarWidth() {
+  update({ sidebarWidth: SIDEBAR_DEFAULT_WIDTH, sidebarCollapsed: false })
 }
 
 export function setSidebarCollapsed(collapsed: boolean) {
   update({ sidebarCollapsed: collapsed })
 }
 
-export function toggleSidebar() {
-  update({ sidebarCollapsed: !getChromeLayout().sidebarCollapsed })
+export function setAgentWidth(width: number) {
+  update({ agentWidth: clampAgentWidth(width) })
 }
 
-export function setAgentRatio(ratio: number) {
-  update({ agentRatio: clampMainRatio(ratio) })
-}
-
-export function resetAgentRatio() {
-  update({ agentRatio: AGENT_DEFAULT_RATIO, agentOpen: true })
+export function resetAgentWidth() {
+  update({ agentWidth: AGENT_DEFAULT_WIDTH, agentOpen: true })
 }
 
 export function setAgentOpen(open: boolean) {

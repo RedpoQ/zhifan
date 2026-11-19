@@ -14,6 +14,7 @@ import {
   responseDedupeKey,
   reviewWriteFailure,
   scheduleDedupeKey,
+  scopeContentRevision,
   scopeLabel,
   sessionCreateIdempotencyKey,
   sourceRef,
@@ -95,6 +96,22 @@ describe('scope and source copy', () => {
       href: null,
     })
   })
+
+  it('reports the recorded content revision, or nothing when the scope has none', () => {
+    expect(scopeContentRevision(makeSession())).toBeNull()
+    expect(
+      scopeContentRevision(
+        makeSession({
+          scope: {
+            documentId: 'doc_1',
+            unitId: 'unit_9',
+            title: '第一章 内存模型',
+            contentRevisionId: 'rev_7',
+          },
+        }),
+      ),
+    ).toBe('rev_7')
+  })
 })
 
 describe('hint bodies', () => {
@@ -155,6 +172,52 @@ describe('due dates', () => {
     const schedules = [makeSchedule({ id: 'other', sessionId: 's2' }), makeSchedule()]
     expect(latestScheduleFor(schedules, 's1')?.id).toBe('sch1')
     expect(latestScheduleFor(schedules, 's3')).toBeNull()
+  })
+
+  it('picks the next upcoming due date when one session has several rows', () => {
+    // 后端 append-only：同一会话每次写入都插一行，`revision` 恒为 1，读取按 due_at 升序。
+    // 「下次复习」= 未过期（今天或更晚）里最早的那条，与写入先后、行 revision 无关。
+    const schedules = [
+      makeSchedule({ id: 'overdue', dueAt: '2026-11-05', revision: 1 }),
+      makeSchedule({ id: 'next', dueAt: '2026-11-08', revision: 1 }),
+      makeSchedule({ id: 'later', dueAt: '2026-11-20', revision: 1 }),
+    ]
+    expect(latestScheduleFor(schedules, 's1', '2026-11-07')?.id).toBe('next')
+    // 今天到期算未过期。
+    expect(
+      latestScheduleFor(
+        [makeSchedule({ id: 'today', dueAt: '2026-11-07' }), makeSchedule({ id: 'later', dueAt: '2026-11-20' })],
+        's1',
+        '2026-11-07',
+      )?.id,
+    ).toBe('today')
+  })
+
+  it('falls back to the most recently due row when every row is overdue', () => {
+    const schedules = [
+      makeSchedule({ id: 'early', dueAt: '2026-11-01', revision: 1 }),
+      makeSchedule({ id: 'latest', dueAt: '2026-11-05', revision: 1 }),
+      makeSchedule({ id: 'undated', dueAt: null, revision: 1 }),
+    ]
+    expect(latestScheduleFor(schedules, 's1', '2026-11-07')?.id).toBe('latest')
+  })
+
+  it('ignores rows that are no longer scheduled, and falls back to any dated row', () => {
+    // 被作废 / 已复习的行不再算「下次复习」。
+    const schedules = [
+      makeSchedule({ id: 'reviewed', dueAt: '2026-11-08', state: 'reviewed' }),
+      makeSchedule({ id: 'ignored', dueAt: '2026-11-09', state: 'ignored' }),
+      makeSchedule({ id: 'scheduled', dueAt: '2026-11-20', state: 'scheduled' }),
+    ]
+    expect(latestScheduleFor(schedules, 's1', '2026-11-07')?.id).toBe('scheduled')
+    // 全都没有日期：取读取顺序的第一条（后端把无日期的排在最后）。
+    expect(
+      latestScheduleFor(
+        [makeSchedule({ id: 'undated-1', dueAt: null }), makeSchedule({ id: 'undated-2', dueAt: null })],
+        's1',
+        '2026-11-07',
+      )?.id,
+    ).toBe('undated-1')
   })
 })
 

@@ -25,7 +25,8 @@ PROTOCOL_VERSION = 1
 MAX_FRAME_BYTES = 32 * 1024 * 1024
 MAX_UPLOAD_BYTES = 24 * 1024 * 1024
 CANCELLED_STATUS = 499
-ALLOWED_METHODS = frozenset({"GET", "POST", "PUT", "DELETE"})
+#: PATCH carries the Study Thread update command (revision-guarded edits).
+ALLOWED_METHODS = frozenset({"GET", "POST", "PUT", "PATCH", "DELETE"})
 
 # The health probe is an internal lifecycle signal, not a business call, and
 # /health is deliberately outside the /api namespace. Everything the frontend

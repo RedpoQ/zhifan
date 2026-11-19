@@ -20,6 +20,9 @@ from __future__ import annotations
 import sqlite3
 from typing import Any
 
+#: ``0019``: the verified option binding of a card that practices one question.
+CHOICE_COLUMN = "practice_choice_json"
+
 _COLUMNS = (
     "id",
     "kind",
@@ -33,6 +36,8 @@ _COLUMNS = (
     "ephemeral",
     "revision",
     "run_id",
+    "practice_question_id",
+    f"{CHOICE_COLUMN}",
     "created_at",
     "updated_at",
 )
@@ -55,6 +60,8 @@ def insert_artifact(
     run_id: str | None,
     created_at: str,
     updated_at: str,
+    practice_question_id: str | None = None,
+    practice_choice_json: str | None = None,
 ) -> None:
     """Insert one artifact row. The caller owns the transaction."""
     conn.execute(
@@ -62,8 +69,8 @@ def insert_artifact(
         INSERT INTO artifacts
           (id, kind, title, renderer_kind, schema_version, catalog_version,
            raw, document_json, sources_json, ephemeral, revision, run_id,
-           created_at, updated_at)
-        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?);
+           practice_question_id, practice_choice_json, created_at, updated_at)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?);
         """,
         (
             artifact_id,
@@ -78,6 +85,8 @@ def insert_artifact(
             1 if ephemeral else 0,
             revision,
             run_id,
+            practice_question_id,
+            practice_choice_json,
             created_at,
             updated_at,
         ),

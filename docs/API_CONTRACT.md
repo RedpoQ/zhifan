@@ -1,12 +1,10 @@
 # API 契约 / v0.1-alpha
 
-> **文档状态：部分历史契约，非当前完整 API Source of Truth。** 本文件保留早期 mock API 记录和有限的后续接口说明，尚未完整同步当前真实上传、资料、LearningUnit、Question、AnswerAttempt 与 WeaknessItem API。不得独立以本文件作为当前接口实现依据。
+> **文档状态：部分历史契约，非当前完整 API Source of Truth。** 本文件保留有限的后续接口说明，尚未完整同步当前真实上传、资料、LearningUnit、Question、AnswerAttempt 与 WeaknessItem API。不得独立以本文件作为当前接口实现依据。
 >
 > 当前产品范围见 [`CURRENT_PRODUCT_SCOPE.md`](CURRENT_PRODUCT_SCOPE.md)。当前 API 行为应以 FastAPI 路由和请求/响应模型（[`backend/app/main.py`](../backend/app/main.py)、[`backend/app/api/router.py`](../backend/app/api/router.py)）、相关 service / repository 实现及 API 测试（[`backend/tests`](../backend/tests)）为事实来源。完整 API 契约重建是文档债务，不属于四项 Near-Term 产品需求。
 
 ## 0. 当前说明
-
-本文件前半部分仍保留早期 mock API 记录，供历史对照。
 
 当前 `main-merge` 已新增两个真实诊断/修复接口：
 
@@ -46,7 +44,7 @@ ReviewTask V1 只支持 `review_learning_unit`。状态只允许
 
 所有答题前的 Question 读取（列表、生成结果、下一题与 E2 验证题）都使用 learner-safe 表示：只包含身份/所属单元、题型、固定的 `interactionMode: text`、题干、空 `options` 和难度。不得返回 `answer`、`correctAnswers`、`distractors`、`explanation`、`evaluation`、`sourceRefs` 或可据此推导正确项的内容。`POST /api/questions/{questionId}/answer` 创建 Attempt 成功后才返回 `explanation` 与 `sourceRefs`，供反馈阶段显示。
 
-持久化的 `Question.type`、`interaction_mode` 与 `options` 保持历史兼容，但不等于当前可向学习者交付的交互。所有答题前读取、普通作答与 E2 验证都共用最小 Learner Text Contract：可见题干必须是同一持久化 Question 中完整、自包含且不依赖隐藏选项的原始题干，标准文本答案也必须能在同一 Question 内被证明。当前规则生成器没有结构化选项的放行路径；可交付题统一为 `interactionMode: text` 和空 `options`。新规则 judgment 必须使用完整、明确、资料支持且可判断真假的命题，并要求精确输入 `正确` 或 `错误`；名词短语、标题、残句和虚构 fallback 不生成 judgment。历史、损坏或依赖隐藏选项而无法证明契约的题目不会降级或改写为 LearningUnit 通用题干，而是以 `409 QUESTION_TEXT_CONTRACT_UNAVAILABLE` fail closed；不得创建 AnswerAttempt 或更新 ReviewTask。普通训练与 E2 都忽略 `selectedEvidenceKeys`、`selectedOptionKeys`、`selectedChunkIds`、`judgment` 及其他非文本 payload；服务端只判定独立文本，且 option key、evidence key、ChunkId 或 boolean 不得成为正确答案。空文本同样进入共享判定器并记录为 `unknown`。
+持久化的 `Question.type`、`interaction_mode` 与 `options` 保持历史兼容，但不等于当前可向学习者交付的交互。所有答题前读取、普通作答与 E2 验证都共用最小 Learner Text Contract：可见题干必须是同一持久化 Question 中完整、自包含且不依赖隐藏选项的原始题干，标准文本答案也必须能在同一 Question 内被证明。**题目只来自模型**：本地规则生成器已按「模型是硬要求」删除（[ADR](decisions/ADR-model-is-required.md)），没有可用模型时 `POST /api/learning-units/{id}/generate-questions` 明确失败而不是造题；交付题统一为 `interactionMode: text` 和空 `options`。模型给出的 judgment 必须使用完整、明确、资料支持且可判断真假的命题，并要求精确输入 `正确` 或 `错误`；名词短语、标题、残句一律在候选校验阶段被拒。历史、损坏或依赖隐藏选项而无法证明契约的题目不会降级或改写为 LearningUnit 通用题干，而是以 `409 QUESTION_TEXT_CONTRACT_UNAVAILABLE` fail closed；不得创建 AnswerAttempt 或更新 ReviewTask。普通训练与 E2 都忽略 `selectedEvidenceKeys`、`selectedOptionKeys`、`selectedChunkIds`、`judgment` 及其他非文本 payload；服务端只判定独立文本，且 option key、evidence key、ChunkId 或 boolean 不得成为正确答案。空文本同样进入共享判定器并记录为 `unknown`。
 
 验证题接口只允许 `awaiting_validation`，且只返回精确关联 Question 的 learner-safe 题干、题型、交互模式、选项和难度；不返回 `answer`、`correctAnswers`、`explanation`、`evaluation`、`sourceRefs` 或其他提交前泄题字段。提交接口创建新的 AnswerAttempt，并在同一 SQLite 事务中写入验证历史、更新 WeaknessItem 复习状态和 ReviewTask：正确进入 `validated`，其他结果回到 `pending`。`validated` 只表示本轮验证通过。
 
@@ -133,210 +131,209 @@ ReviewTask V1 只支持 `review_learning_unit`。状态只允许
 
 ---
 
-### `GET /api/agent/capability`（P0-F）
+### `GET /api/agent/capability`（P0-F，A2 第一阶段已改判据）
 
 用途：
 
-- 让 Agent 面板如实区分「runtime 未装配」/「凭证未配置」/「可用」；旧判据只看 `GET /api/desktop/config/status` 的 `configured`（等于“有没有存 Key”），
-  于是所有存了 Key 的用户都被显示成已就绪，而 `POST /api/agent/runs` 实际恒返回 `503 MODEL_NOT_CONFIGURED`。
-- 只读、无副作用：不创建 run / conversation / 任何行，不读取凭证，只回答“这个构建能做什么”。
+- 让 Agent 面板如实区分「runtime 未装配」/「没有 provider」/「没有选中 provider」/「凭证未配置」/「可用」。
+- 只读、无副作用：不创建 run / conversation / provider / settings 行，不返回凭证值，只回答“这个构建现在能用哪个 provider 发请求”。
 
-响应示例（本次构建的真实形态：有三个事实，运行时为空注册表）：
+**判据（自 A2 第一阶段起）：Provider 配置是唯一事实源。** `credential_configured` 不再是
+`/api/desktop/config/status.configured`（那等于“旧链有没有存 Key”），而是
+「一次不带 `profileId` 的 run 会使用的那个 provider，其 `credential_ref` 存在且凭据文件可读」。
+旧 `config.json` 的 `llm` 段不再参与这个判断。
+
+响应示例（运行时未装配、但已迁移出 provider 的形态）：
 
 ```json
 {
   "runtime_ready": false,
-  "profile_ready": false,
+  "profile_ready": true,
   "credential_configured": true,
-  "reason": "no_runtime"
+  "reason": "no_runtime",
+  "activeProviderId": "deepseek",
+  "selectionReady": true
 }
 ```
 
-字段语义（三者互相独立，不得合并成一个布尔）：
+字段语义（三个旧字段互相独立，不得合并成一个布尔；两个新字段向后兼容）：
 
 - `runtime_ready`：进程内是否装配了 agent runtime（`services.runtimes` 非空）。为 `false` 时前端不渲染可发送的输入框。
-- `profile_ready`：是否存在 Provider profile（`services.profiles` 非空）。
-- `credential_configured`：是否存有凭证，与 `/api/desktop/config/status` 的 `configured` 同一判据。
-- `reason`：当前主导的阻塞事实，`no_runtime` / `no_profile` / `no_credential`，全部就绪时为 `null`。
+- `profile_ready`：runtime 的候选 provider 视图是否非空（生产环境中即 `agent_providers` 的非空投影）。
+- `credential_configured`：**当前可解析 provider 能认证**——其凭据引用存在且文件可读，
+  **或**该 provider 没有凭据要求（`credential_ref IS NULL`，本地网关，keyless）。
+  引用非空但文件缺失/不可读仍为 `false`；没有可解析 provider 时恒为 `false`。
+  这与 `GET /agent/providers` 每行的 `credentialConfigured`（「存了凭据吗」）是两个问题：
+  keyless 行后者为 `false`，但该 provider 可用（ADR §4.4）。
+- `reason`：当前主导的阻塞事实，顺序固定为
+  `no_runtime` → `no_profile` → `no_active_provider` → `no_credential`，全部就绪时为 `null`。
+  `no_active_provider` 表示“有多个 provider 但没有选中”，与 `no_credential` 是两件事：
+  前者要用户选 provider，后者才要用户填 Key。
+- `activeProviderId`：`agent_settings.active_provider_id` 的存储值（用户没选过时为 `null`）。
+- `selectionReady`：是否存在可路由的选中项（active 命中候选中，或候选恰好只有一个）。
+  为 `false` 时不要提示“填 Key”，应提示“选择当前提供商”。
 
 同一区分也出现在 `POST /api/agent/runs` 的 503 响应体里：`code` 仍是冻结码表内的
-`MODEL_NOT_CONFIGURED`（不新增错误码），但会带一个 `reason` 字段（`no_runtime` 或 `no_profile`），
-前端据此给出中文说明，而不是把后端英文 message 原样显示。
+`MODEL_NOT_CONFIGURED`（不新增错误码），但会带一个 `reason` 字段
+（`no_runtime` / `no_profile` / `no_active_provider`），前端据此给出中文说明，
+而不是把后端英文 message 原样显示。
 
 ---
 
-# API 契约 / v0.1-alpha mock API
+### 「没有可用模型」的统一错误体（所有 AI 调用方）
 
-## 1. 当前阶段
-
-当前只做 mock API。
-
-所有接口返回静态 JSON，用于替代前端本地 mock 文件，便于下一阶段切换到 FastAPI mock API。
-
-## 2. 接口列表
-
-- `GET /health`
-- `GET /api/documents/current`
-- `GET /api/sources/mock`
-- `GET /api/qa/mock`
-- `GET /api/quiz/mock`
-- `GET /api/wrong-questions/mock`
-- `GET /api/wrong-questions/{wrong_question_id}`
-- `GET /api/settings/mock`
-
-## 3. 返回字段
-
-### `GET /health`
+出题（`POST /api/learning-units/{learningUnitId}/generate-questions`）、AI 学习任务
+（`POST /api/documents/{documentId}/learning-units/{learningUnitId}/ai-tasks`）与资料问答
+（`POST /api/documents/{documentId}/ask`）在**没有可用模型**时返回同一个体，由
+`app/services/model_access.py` 产出、`app/main.py` 的异常处理器统一发出：
 
 ```json
 {
-  "status": "ok",
-  "service": "zhifan-backend",
-  "version": "0.1-alpha"
-}
-```
-
-### `GET /api/documents/current`
-
-```json
-{
-  "id": "doc-001",
-  "title": "深度学习导论.pdf",
-  "totalPages": 64,
-  "parsedPages": 12,
-  "chunkCount": 48,
-  "status": "processing"
-}
-```
-
-### `GET /api/sources/mock`
-
-```json
-[
-  {
-    "id": "source-001",
-    "documentTitle": "深度学习入门：基于 Python 的理论与实现.pdf",
-    "page": 87,
-    "section": "第四章 神经网络的学习",
-    "excerpt": "神经网络的学习中的“指标”称为损失函数（loss function）。这个损失函数可以使用任意函数，但一般用均方误差和交叉熵误差等。"
+  "detail": {
+    "code": "MODEL_NOT_CONFIGURED",
+    "reason": "no_profile",
+    "message": "还没有可用的模型：请到设置的「AI 与模型」添加并选中一个可用的提供商，再回到这里重试。",
+    "settingsPath": "/settings?tab=settings-learning"
   }
-]
-```
-
-### `GET /api/qa/mock`
-
-```json
-{
-  "question": "请基于《深度学习入门：基于 Python 的理论与实现》第四章的内容，解释一下什么是损失函数，并举例说明。",
-  "answer": "在神经网络的学习中，损失函数是衡量当前模型输出与监督数据之间偏差程度的指标，用来判断网络表现是否还需要继续优化。",
-  "citationIds": ["source-001", "source-002"]
 }
 ```
 
-### `GET /api/quiz/mock`
+- 状态码 503，`code` 是冻结码表内的 `MODEL_NOT_CONFIGURED`（不新增错误码），响应 `detail` 含 `reason`、`message`、`settingsPath`。
+- Agent capability/run 的 provider 原因词表由 `app/services/agent/settings_service.py::REASONS` 定义：`no_runtime` / `no_profile` / `no_active_provider` / `no_credential`；模型功能调用 `model_access.py` 不需要 Agent runtime，返回其中适用的 provider 原因。`model_access.py` 另外为 `ZHIFAN_LLM_ENABLED=0` 返回 `ai_disabled`。因此全局响应可能出现五种 `reason`，具体值取决于调用入口。
+- keyless provider 可用（`credential_ref IS NULL`，本地网关）：这些功能发送与 Agent run 路径相同的
+  固定非密占位符（`run_credential_delivery.KEYLESS_AUTH_PLACEHOLDER`），不会被判成 `no_credential`。
+  只有「引用存在但文件缺失/不可读」才是 `no_credential`（文案指向「为这个提供商填写凭据」）。
+- 模型来源：设置页配置的 provider 行（`agent_providers` + 选中项 + 可读凭据）。判据读**数据库**，
+  不读进程内 registry 快照：进程的缓存陈旧时也不改变凭据来源。只有**一条 provider 行都没有**时才
+  回落到环境变量客户端（迁移前安装 / 开发与 CI）；存在 provider 但不能发送时如实报
+  `no_active_provider` / `no_credential`，不会静默改用环境变量里的 Key。
+- **keyless provider 可用**（`credential_ref IS NULL`，本地网关）：这些功能发送与 Agent run 路径相同的
+  固定非密占位符（`run_credential_delivery.KEYLESS_AUTH_PLACEHOLDER`），不会被判成 `no_credential`。
+  只有「引用存在但文件缺失/不可读」才是 `no_credential`（文案指向「为这个提供商填写凭据」）。
+- 单选中的既有规则同样适用：只有一个 provider 且未显式选择时用它；多个且未选中是
+  `no_active_provider`（不按 id 顺序猜）。
+- 旧码值 `AI_DISABLED` / `API_KEY_MISSING` / `PROVIDER_NOT_CONFIGURED` /
+  `LLM_NOT_CONFIGURED` 不再产生；前端只在 `src/lib/api-errors.ts` 一处把它们映射到同一个
+  可识别错误。`NO_KEY_POINTS` 已随规则生成器删除。
+- 模型可用但结果为空时不再有本地兜底：
+  - 模型返回的候选全部未通过结构与来源校验 → `422 CANDIDATES_REJECTED`，不写库；
+  - 调用失败 / 无上下文 / 解析失败 → `502 LLM_FAILED`，不写库。
+- 失败不写库：失败时数据库中该单元的题目数不变（不存在半批题目）。
+
+### Agent 错误状态码补充
+
+`backend/app/api/agent.py::_ERROR_STATUS` 将 `RUN_INTERRUPTED` 映射为 HTTP 409。工具策略拒绝由 `ActionDispatcher` 的 `ToolPolicyDenied` 使用错误码 `tool_not_allowed`，映射为 HTTP 400；该码值保持不变。其 `reason` 来自 `ToolPolicyReason`，表示策略原因：未知工具为 `unknown_tool`，未选中为 `tool_not_selected`，依赖未就绪为 `dependency_not_ready`，缺少策略快照为 `tool_policy_missing`。工具目录拒绝使用 `MODEL_CAPABILITY_UNSUPPORTED`（可带 `reason: unknown_tool` 或 `dependency_not_ready`），同样映射为 HTTP 400（`backend/app/services/agent/action_dispatcher.py::ToolPolicyDenied`、`backend/app/services/agent/tools/spec.py::ToolNotAllowed`）。错误码与策略原因属于不同词表。工具策略拒绝 reason 不写入持久事件；历史记录无需迁移。
+
+### `POST /api/agent/runs` 的 provider 选择（A2 第一阶段）
+
+请求体 `profileId` 可选。选择规则只有一处（`app/services/agent/settings_service.py`）：
+
+1. 显式 `profileId`：覆盖本次 run，**不改变** active；
+2. 未传：使用 `agent_settings.active_provider_id`；
+3. 未传且 active 为空：候选恰好一个时回退到它（明确规则）；
+4. 未传、候选多于一个且 active 为空：**拒绝**，返回 503 `MODEL_NOT_CONFIGURED` +
+   `reason: "no_active_provider"`，且不创建 run / conversation、不启动 runtime。
+
+**不得**按 id 字典序或首行兜底（旧实现取 `profiles[0]`）。
+
+### `PUT /api/agent/active-provider`
+
+- 请求体：`{"providerId": "<id>"}`；响应：`{"activeProviderId": "<id>"}`。
+- 这是“当前使用哪个 provider”的**唯一写入口**。`PUT` 在写事务内校验 provider 存在
+  （未知 id → 404 `RESOURCE_NOT_FOUND`，且不写入任何行）。
+- 删除 provider 时由外键 `ON DELETE SET NULL` 清空选中，不额外写；
+  创建第一个 provider 时同一事务内把它设为 active（条件 UPDATE，不会抢占已有选择）。
+- `GET /api/agent/providers` 的响应新增 `activeProviderId`，设置页据此标记当前项，
+  不要从列表顺序推断。
+
+---
+
+### `/api/desktop/config*`（A2 第一阶段：兼容入口，`llm` 段只作迁移源）
+
+`~/.zhifan/config.json` 的 `llm` 段不再被任何请求路径写入，也不再是“已配置”的判据。它只作为
+一次性迁移来源与回滚备份保留，**不删不改**（启动期既有的明文 Key 迁移除外）。
+
+- `GET /api/desktop/config`：`llm` 段由统一 provider 配置**投影**（active provider 的
+  `provider` / `base_url` / `model` / 凭据可读性）。没有可解析 provider 时回落到
+  `provider: "deepseek"` + 空 `base_url` / `model` + `enabled: false` + `has_api_key: false`。
+  `last_test_success` / `last_test_message` 恒为 `null`（统一模型不持久化探测结果）。
+  `provider` 字段是字符串（provider id 由用户决定，不再限 `deepseek|mimo`）。
+- `GET /api/desktop/config/status`：`configured` / `has_api_key` 同上（Provider 侧判据）。
+  `state` 只返回 `configured` / `unconfigured`；`connected` / `failed` 不再产生。
+- `PUT /api/desktop/config`：请求体带 `llm` 字段（哪怕 `{}`）→ **409**，`detail.code =
+  "llm_config_moved"`，`detail.movedTo = "/api/agent/providers"`。仅带 `backend_port`
+  时仍可用：只改该值，`llm` 段与未知键保持**逐字节不变**；文件存在但无法解析时
+  **拒绝**（409，`detail.code = "desktop_config_unreadable"`），绝不覆盖原文件。
+- `PUT /api/desktop/config/llm`：同样 409 `llm_config_moved`（不再写旧存储）。
+- `POST /api/desktop/config/test-connection`、`POST /api/desktop/models/fetch`：
+  不写任何存储（响应里 `applied` 恒为 `false`）；默认目标改为统一配置里的当前 provider，
+  没有可用 provider 时明确返回“尚未配置 Provider”（`success: false`），**不回退**旧 `llm`。
+  统一后的探针是 `POST /api/agent/providers/{id}/test`。
+
+---
+
+### `/api/backups`（创建 / 列出 / 查看；恢复恒 501）
+
+用途：
+
+- `POST /api/backups`：创建一致性备份。请求体为空；先 staging、校验后再原子命名，最后才写账本行，失败会清理已命名产物。
+- `GET /api/backups`：只读列出磁盘上的备份，并标注账本状态（`inLedger`）与目录是否还在（`artifactPresent`）；不修复、不补记录。
+- `GET /api/backups/{snapshotId}`：只读逐项核对一个备份（清单、每个文件哈希、`integrity_check`、行 ↔ 目录一致性）。
+- `POST /api/backups/{snapshotId}/restore`：**恒返回 501 `BACKUP_RESTORE_DISABLED`**，不读也不写任何数据，不校验 `snapshotId` 就先拒绝。
+
+创建成功响应（示例）：
 
 ```json
 {
-  "id": "quiz-001",
-  "title": "当前测验：认知负荷理论",
-  "description": "测试你对多媒体学习原则的理解。",
-  "progressText": "第 1 / 5 题",
-  "question": "根据斯威勒的认知负荷理论，以下哪种负荷是由学习材料本身的固有复杂性引起的，且在不改变学习目标的情况下无法直接降低？",
-  "options": [
-    { "key": "A", "text": "外在认知负荷" },
-    { "key": "B", "text": "内在认知负荷" },
-    { "key": "C", "text": "相关认知负荷" },
-    { "key": "D", "text": "交互认知负荷" }
-  ],
-  "selectedOption": "B",
-  "correctAnswer": "B",
-  "sourceIds": ["source-quiz-001"]
+  "snapshotId": "backup_20261115T101500_ab12cd34",
+  "createdAt": "2026-11-15T10:15:00+00:00",
+  "artifactPath": "<数据根>/backups/backup_20261115T101500_ab12cd34",
+  "fileCount": 12,
+  "totalBytes": 5242880,
+  "consistent": true,
+  "schemaVersions": ["0001_baseline", "0011_backups"],
+  "rejectedLinks": [],
+  "missingSourceFiles": [],
+  "problems": []
 }
 ```
 
-### `GET /api/wrong-questions/mock`
-
-```json
-[
-  {
-    "id": "wrong-001",
-    "question": "在设计系统架构时，微服务相比单体应用的主要优势是什么？",
-    "userAnswer": "A",
-    "correctAnswer": "B"
-  }
-]
-```
-
-### `GET /api/wrong-questions/{wrong_question_id}`
+列出成功响应（示例）：
 
 ```json
 {
-  "id": "wrong-001",
-  "question": "在设计系统架构时，微服务相比单体应用的主要优势是什么？",
-  "options": [
-    { "key": "A", "text": "降低了系统的整体复杂度，使得部署和维护更加简单直接。" },
-    { "key": "B", "text": "提高了系统的可扩展性和独立部署能力，便于按模块独立演进。" },
-    { "key": "C", "text": "消除了服务间通信的网络延迟问题。" },
-    { "key": "D", "text": "强制所有服务使用相同的编程语言和技术栈。" }
-  ],
-  "userAnswer": "A",
-  "correctAnswer": "B",
-  "explanation": "微服务架构并不能降低整体复杂度，相反，它往往会引入分布式系统的复杂性。",
-  "reviewSuggestion": "你似乎将微服务的“业务解耦”与“系统复杂度降低”混淆。建议复习单体架构与微服务的对比图表。",
-  "relatedPoints": ["CAP 定理", "服务发现", "独立部署"],
-  "sourceIds": ["source-review-001"]
-}
-```
-
-### `GET /api/settings/mock`
-
-```json
-{
-  "deepseek": {
-    "apiBaseUrl": "https://api.deepseek.com",
-    "apiKey": "",
-    "defaultModel": "deepseek-v4-flash",
-    "highQualityModel": "deepseek-v4-pro",
-    "thinkingMode": false
-  },
-  "retrieval": {
-    "currentMode": "本地关键词检索",
-    "advancedRetrieval": {
-      "advancedExpandedByDefault": false,
-      "semanticRetrievalEnabled": false,
-      "provider": "阿里云百炼 text-embedding-v4",
-      "providerOptions": [
-        { "id": "bailian", "label": "阿里云百炼 text-embedding-v4" },
-        { "id": "doubao", "label": "火山方舟 Doubao-embedding" },
-        { "id": "bge-m3", "label": "本地 BGE-M3" }
-      ],
-      "apiBaseUrl": "https://dashscope.aliyuncs.com/compatible-mode/v1",
-      "apiKey": "",
-      "modelName": "text-embedding-v4",
-      "topK": 6,
-      "chunkSize": 800,
-      "chunkOverlap": 120
+  "backupRoot": "<数据根>/backups",
+  "databasePresent": true,
+  "backups": [
+    {
+      "snapshotId": "backup_20261115T101500_ab12cd34",
+      "createdAt": "2026-11-15T10:15:00+00:00",
+      "formatVersion": 1,
+      "fileCount": 12,
+      "totalBytes": 5242880,
+      "artifactPath": "<数据根>/backups/backup_20261115T101500_ab12cd34",
+      "artifactPresent": true,
+      "inLedger": true
     }
-  },
-  "documentSettings": {
-    "storagePath": "~/Documents/zhifan/documents",
-    "localIndexPath": "~/Documents/zhifan/indexes",
-    "autoExtractMetadata": true
+  ]
+}
+```
+
+查看成功响应额外带 `verified`、`documents`、`schemaVersions`、`problems`、`rejectedLinks`；`verified` 只有在清单、全部哈希与一致性检查都通过时才为 `true`，核对失败不会改写备份本身。
+
+失败响应（`detail` 形如 `{"code": ..., "message": ..., "details": ...}`）：
+
+- 创建：`409 SOURCE_UNAVAILABLE`（数据库不存在）、`409 BACKUP_DRIFT`（备份期间原文件变化）、`500 BACKUP_FAILED`、`500 BACKUP_IO_ERROR`、`507 BACKUP_NO_SPACE`
+- 查看：`422 INVALID_BACKUP_ID`、`404 BACKUP_NOT_FOUND`、`422 BACKUP_INVALID`、`422 BACKUP_UNSUPPORTED`、`422 BACKUP_INCONSISTENT`
+- 恢复（任何 id）：`501 BACKUP_RESTORE_DISABLED`
+
+```json
+{
+  "detail": {
+    "code": "BACKUP_RESTORE_DISABLED",
+    "message": "0.1 暂不提供备份恢复：并发写入互斥、跨数据根路径重写和 journal/启动恢复尚未验证安全。现在仅支持创建、校验和列出备份。"
   }
 }
 ```
 
-## 4. 当前不做
-
-- 不解析真实 PDF
-- 不调用 DeepSeek
-- 不做 SQLite
-- 不做真实检索
-- 不保存真实错题
-- 不保存真实 API Key
-
-## 5. 下一阶段
-
-下一阶段是：
-
-前端从本地 mock 文件切换到 FastAPI mock API。
+实现见 [backups API](../backend/app/api/backups.py) 与 [backup_service](../backend/app/services/backup_service.py)。

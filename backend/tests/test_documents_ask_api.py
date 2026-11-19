@@ -1,6 +1,6 @@
 """POST /api/documents/{document_id}/ask 测试。
 
-使用 monkeypatch 替换 DeepSeekClient.from_env() 和 ask_document_question()，
+使用 monkeypatch 替换 model_access.require_client() 和 ask_document_question()，
 不真实调用 DeepSeek，不读取真实环境变量，不写入真实 data/。
 """
 
@@ -17,7 +17,7 @@ from fastapi.testclient import TestClient
 
 from app.api import documents
 from app.main import app
-from app.services.llm_client import LLMConfigurationError
+from app.services import model_access
 from app.services.question_answering import Citation, DocumentAnswer
 from app.storage import connection as storage_connection, database, init_database
 
@@ -131,12 +131,16 @@ def _llm_failed_result(
 
 
 def _patch_env(monkeypatch: pytest.MonkeyPatch) -> None:
-    """替换 from_env 使其不读取真实环境变量。"""
+    """替换模型可用性判据，使其不读取真实配置或环境变量。"""
     monkeypatch.setattr(
-        documents.DeepSeekClient,
-        "from_env",
-        lambda: SimpleNamespace(),
+        model_access,
+        "require_client",
+        lambda: (SimpleNamespace(), "stub"),
     )
+
+
+def _raise_unavailable():
+    raise model_access.ModelUnavailable("no_profile")
 
 
 def _patch_document(
@@ -332,18 +336,20 @@ def test_document_not_ready_returns_409(monkeypatch: pytest.MonkeyPatch) -> None
 
 
 # ---------------------------------------------------------------------------
-# DeepSeekClient.from_env 抛 LLMConfigurationError → 503
+# 没有可用模型 → 503，响应体与其它两个 AI 端点完全相同
 # ---------------------------------------------------------------------------
 
 
 def test_llm_not_configured_returns_503(monkeypatch: pytest.MonkeyPatch) -> None:
-    _patch_document(monkeypatch, _ready_doc())
+    """One body for "no model": the same code/reason/message/entry as every other caller.
 
-    monkeypatch.setattr(
-        documents.DeepSeekClient,
-        "from_env",
-        lambda: (_ for _ in ()).throw(LLMConfigurationError("DEEPSEEK_API_KEY 缺失。")),
-    )
+    ``monkeypatch.setattr`` is the only mutation: a plain module attribute
+    assignment before it would be recorded as the "old" value and leak into every
+    later test in the same process.
+    """
+
+    _patch_document(monkeypatch, _ready_doc())
+    monkeypatch.setattr(model_access, "require_client", _raise_unavailable)
 
     response = client.post(
         "/api/documents/doc_001/ask",
@@ -351,20 +357,19 @@ def test_llm_not_configured_returns_503(monkeypatch: pytest.MonkeyPatch) -> None
     )
 
     assert response.status_code == 503
-    body = response.json()
-    assert body["detail"]["code"] == "LLM_NOT_CONFIGURED"
+    assert response.json()["detail"] == {
+        "code": "MODEL_NOT_CONFIGURED",
+        "reason": "no_profile",
+        "message": model_access.UNAVAILABLE_MESSAGE,
+        "settingsPath": "/settings?tab=settings-learning",
+    }
 
 
 def test_llm_not_configured_does_not_call_service(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     _patch_document(monkeypatch, _ready_doc())
-
-    monkeypatch.setattr(
-        documents.DeepSeekClient,
-        "from_env",
-        lambda: (_ for _ in ()).throw(LLMConfigurationError("DEEPSEEK_API_KEY 缺失。")),
-    )
+    monkeypatch.setattr(model_access, "require_client", _raise_unavailable)
 
     def _unexpected_call(**kwargs: Any) -> DocumentAnswer:
         raise AssertionError("LLM 未配置时不应继续调用 ask_document_question")

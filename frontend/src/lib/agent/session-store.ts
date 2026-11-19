@@ -1,0 +1,1211 @@
+/**
+ * Agent 会话（草稿 / 对话 / 当前 run / 在途 createRun / 保存笔记）的唯一所有者。
+ *
+ * 为什么它不在组件里：`AgentDock` 只在工作台布局里挂载，进入设置页会被**卸载**
+ * （S1 R2 的硬要求：不是 CSS 隐藏）。若草稿与 run 跟踪仍留在组件内，卸载就等于
+ * 用户失去这次调用。所以所有权上提到这里，`AgentDock` 只是订阅者 + 渲染者。
+ *
+ * | 状态 | 所有者 | 面板卸载时 | 刷新后 |
+ * | --- | --- | --- | --- |
+ * | 输入草稿 | 本 store 的草稿单元 | 保留 | **不保留**（既有契约：仅本次工作台会话） |
+ * | 当前 run 的轮询 | `AgentRunTracker` | 导航卸载继续，关闭面板停止（W-1） | 恢复：活动 run 继续跟踪，终态 run 显示真实终态 |
+ * | 在途 `POST /agent/runs` | AbortController | 导航不中止，关闭面板中止（W-1） | 无从恢复，显示实际终态 |
+ * | 对话（conversationId + 消息） | **SQLite `messages` 表** | 不变 | 经 `GET /conversations/{id}/messages` 恢复 |
+ *
+ * 会话记忆（`localStorage['zhifan.agent-session']`）只存「上次在看哪个对话/哪个
+ * run」两个标识：它不是事实源，清掉只会丢"上次停在哪"，不会丢消息。事实只在
+ * 服务端。显式「新对话」清掉记忆并换新的 conversationId，因此历史隔离。
+ */
+
+import {
+  AgentApiError,
+  TERMINAL_RUN_STATES,
+  cancelRun,
+  createRun,
+  getLearningContext,
+  getRun,
+  getRunEvents,
+  listConversationArtifacts,
+  listMessages,
+} from '@/lib/clients/agent'
+import type { LearningContextPreview, RunView, TeachingMode } from '@/lib/clients/agent'
+import { modelGuidance } from '@/lib/model-guidance'
+import { AgentRunTracker, type RunTrackerSnapshot } from '@/lib/clients/agent-runs'
+import {
+  NotesApiError,
+  createNote,
+  getNote,
+  setNoteGoals,
+} from '@/lib/clients/notes'
+import type { OpenUISubmission } from '@/lib/workspace/openui/actions'
+import { openContent } from '@/lib/workspace/open-content'
+
+/** 本次构建没有接入 Agent 对话时唯一的一句话（空状态与运行错误共用，文案归 model-guidance）。 */
+export const RUNTIME_UNAVAILABLE_REASON = modelGuidance('no_runtime').detail
+
+/** 「未选择提供商」的唯一文案：说“去选择”，不说“去配置 Key”。 */
+export const NO_ACTIVE_PROVIDER_REASON = modelGuidance('no_active_provider').title
+
+/** 会话记忆键：只有两个标识，不含任何对话内容。 */
+export const AGENT_SESSION_STORAGE_KEY = 'zhifan.agent-session'
+
+/** 恢复时一次最多读多少条消息（单页上限 200，超出靠"更早"分页读）。 */
+const RESTORE_PAGE_SIZE = 200
+/**
+ * 对话记录本身只恢复最近几页；卡片不依赖这个深度——`GET /conversations/:id/artifacts`
+ * 从 run_events 做窄投影，能找回任意早的卡片，避免每次刷新读几千条消息。
+ */
+const RESTORE_MAX_PAGES = 5
+
+const AGENT_RUN_SOURCE = { getRun, getRunEvents, cancelRun }
+
+/** 对话里的一条消息（服务端事实的只读投影）。 */
+export type AgentMessage = {
+  id: string
+  seq: number
+  role: string
+  content: string
+  refs: Record<string, unknown>[]
+  createdAt: string | null
+}
+
+/** 用户显式选中的学习上下文（只有标识：目标、当前资料的学习单元）。 */
+export type AgentContextSelection = {
+  goalId: string | null
+  documentId: string | null
+  learningUnitId: string | null
+  studyThreadId?: string | null
+}
+
+export const EMPTY_CONTEXT_SELECTION: AgentContextSelection = {
+  goalId: null,
+  documentId: null,
+  learningUnitId: null,
+}
+
+export type AgentContextState = {
+  selection: AgentContextSelection
+  preview: LearningContextPreview | null
+  loading: boolean
+  /** 预览失败（目标/单元被删、正文不可定位）或"预览已过期"的说明。 */
+  error: string | null
+  /** 最近一次发送因上下文变化被拒（409 STALE_CONTEXT），需要用户重看。 */
+  stale: boolean
+}
+
+export type AgentNoteDraft = {
+  runId: string
+  /** 稳定的笔记标识：重放不会产生第二条笔记。 */
+  noteId: string
+  title: string
+  body: string
+  goalId: string | null
+  saving: boolean
+  /** 已保存（或本来就存在）的笔记标识：非空时按钮变成"打开笔记"。 */
+  savedNoteId: string | null
+  /** 已保存笔记的 revision：中央工作区按 (id, revision) 打开。 */
+  savedRevision: number | null
+  error: string | null
+  /** true = 笔记已写入，只有目标关联失败；重试只补关联。 */
+  linkPending: boolean
+}
+
+/** 被订阅的运行状态（不含草稿，理由见文件头）。 */
+export type AgentSessionSnapshot = {
+  /** 在途 `POST /agent/runs`。 */
+  sending: boolean
+  /** 当前 run 的最近一次快照；没有 run（或已按 W-1 丢弃）时为 `null`。 */
+  run: RunTrackerSnapshot | null
+  /** 用户可见的运行错误（已翻译成中文）；中止引起的错误不显示。 */
+  error: string | null
+  /** 当前对话标识（服务端创建，本地只做记忆）。 */
+  conversationId: string | null
+  /** 正在从服务端恢复对话。 */
+  restoring: boolean
+  /** 对话消息（服务端事实的投影；刷新后据此重绘）。 */
+  messages: AgentMessage[]
+  /** 恢复/读取失败时的说明（不是"没有对话"）。 */
+  transcriptError: string | null
+  /** 用户显式选择的学习上下文 + 预览（= 实际发送内容）。 */
+  context: AgentContextState
+  /** 保存笔记的草稿（预览/编辑/确认后的目标）。 */
+  note: AgentNoteDraft | null
+  /** CONVERSATION_BUSY 时仍活动的 run：面板据此提供"停止那次运行"。 */
+  blockedRunId: string | null
+  /** 教学模式：先诊后教 / 直接拆解 / 直接考我。 */
+  teachingMode: TeachingMode
+  /**
+   * 本对话中由实时 `artifact_ready`、历史消息 refs 或
+   * `GET /api/conversations/:id/artifacts` 窄投影恢复的 OpenUI 卡片标识
+   * （按出现顺序、已去重）。只属于当前 conversation，换对话即清空。
+   */
+  artifactIds: string[]
+  /** 线程模式下异步产出但用户尚未在中央查看的 OpenUI 卡片标识（用于非抢焦提醒）。 */
+  pendingArtifactIds: string[]
+}
+
+/**
+ * 面板为什么被卸载。只有 `'panel-closed'` 走 W-1（停止跟踪 + 丢弃在途结果）；
+ * `'navigation'` 是外层切到设置页，`'crash'` 是面板仍打开时渲染失败，二者都保留跟踪。
+ */
+export type AgentDetachReason = 'panel-closed' | 'navigation' | 'crash'
+
+export type AgentSessionStore = {
+  getSnapshot(): AgentSessionSnapshot
+  subscribe(listener: () => void): () => void
+  /** 草稿的持久单元：跨面板卸载/重挂载保留，但不参与订阅通知。 */
+  getDraft(): string
+  setDraft(text: string): void
+  /**
+   * 用给定文本发一条 run。**只有它接受的那一次返回 `true`**（调用方据此清空输入框）。
+   * 选择的学习上下文以最近一次成功预览的 stamp 一起发送。
+   */
+  send(text: string): Promise<boolean>
+  /** 用户点“停止”：先停本地轮询，再显式取消服务端 run（两步都不省）。 */
+  stop(): Promise<void>
+  /** 从服务端恢复上次的对话与 run（应用启动/面板重新挂载时调用，幂等）。 */
+  recover(): Promise<void>
+  /** 显式「新对话」：换一条 conversationId，历史隔离。 */
+  newConversation(): void
+  /** 改变教学模式（先诊后教 / 直接拆解 / 直接考我）。 */
+  setTeachingMode(mode: TeachingMode): void
+  /** 提交 OpenUI 作答后触发 Agent 诊断解剖反馈。 */
+  notifyPracticeSubmission(submission: OpenUISubmission): Promise<boolean>
+  /** 用户改变学习上下文选择：重新预览（同一份解析函数，所见即所发）。 */
+  setContext(selection: AgentContextSelection): Promise<void>
+  /** 绑定到指定学习线程及其专属对话与上下文预览。 */
+  bindStudyThread(params: {
+    studyThreadId: string
+    conversationId: string | null
+    forceRefresh?: boolean
+  }): Promise<void>
+  /** 注册发送前置同步钩子（例如在发送前串行保存草稿并刷新线程 stamp）。 */
+  setBeforeSendHook(hook: (() => Promise<void>) | null): () => void
+  /** 标记线程内的异步 OpenUI 图解通知已读。 */
+  markArtifactsViewed(): void
+  /** 409 STALE_CONTEXT 后由用户显式确认：重取预览并解除发送阻止。 */
+  confirmContext(): Promise<void>
+  /**
+   * 409 CONVERSATION_BUSY 的出路：取消阻塞的那条 run（它的 id 来自 409 响应）。
+   * 没有这个动作时，卡住的 run 会让用户只能换对话，而旧对话一直不可用。
+   */
+  stopBlockedRun(): Promise<boolean>
+  /** 保存笔记：先建笔记（幂等 noteId），再关联目标（集合语义）。 */
+  openNoteDraft(message: AgentMessage): void
+  updateNoteDraft(patch: { title?: string; body?: string }): void
+  saveNote(): Promise<void>
+  closeNoteDraft(): void
+  /**
+   * 面板卸载时调用；关闭由 `reason` 决定是否停止跟踪。
+   *
+   * - `'panel-closed'` 停止本地跟踪；不取消服务端 run（取消必须由用户明确点“停止”）；
+   * - `'navigation'` 与 `'crash'` 保留跟踪，分别用于设置导航与仍打开的面板渲染失败。
+   */
+  detach(reason: AgentDetachReason): void
+  /** 测试用：丢弃全部会话状态（不请求服务端）。 */
+  reset(): void
+}
+
+const EMPTY_CONTEXT: AgentContextState = {
+  selection: EMPTY_CONTEXT_SELECTION,
+  preview: null,
+  loading: false,
+  error: null,
+  stale: false,
+}
+
+function emptySnapshot(): AgentSessionSnapshot {
+  return {
+    sending: false,
+    run: null,
+    error: null,
+    conversationId: null,
+    restoring: false,
+    messages: [],
+    transcriptError: null,
+    context: EMPTY_CONTEXT,
+    note: null,
+    blockedRunId: null,
+    teachingMode: 'guided',
+    artifactIds: [],
+    pendingArtifactIds: [],
+  }
+}
+
+/**
+ * 服务端英文 message 不是用户文案；把可机读的 reason 翻成能据此行动的一句。
+ * 文案所有者是 `lib/model-guidance.ts`（和面板/工作台同一份），这里只加「这次
+ * 请求没有开始」这个语境。
+ */
+function describeModelNotConfigured(reason: string | null): string | null {
+  const guidance = modelGuidance(reason)
+  if (guidance.reason === 'unknown') return null
+  return `这次请求没有开始：${guidance.title}。${guidance.detail}`
+}
+
+function describeRunError(reason: unknown): string {
+  if (reason instanceof AgentApiError) {
+    if (reason.code === 'MODEL_NOT_CONFIGURED') {
+      return (
+        describeModelNotConfigured(reason.reason)
+        ?? '模型尚未配置：服务端没有可用的运行时、模型路由或凭证。'
+      )
+    }
+    if (reason.code === 'SOURCE_UNAVAILABLE') {
+      return 'Agent 服务暂不可用（本地服务未就绪），这次请求没有开始。'
+    }
+    if (reason.code === 'STALE_CONTEXT') {
+      return '选择的学习目标或材料已经变化，这次请求没有发送。已重新载入将要发送的内容，请确认后再发送。'
+    }
+    if (reason.code === 'TRANSCRIPT_PERSIST_FAILED') {
+      return '这次回复没有完整保存到对话记录，运行已标记为失败；可以重新发送这一问。'
+    }
+    if (reason.code === 'CONVERSATION_BUSY') {
+      return '这次对话还有一条回复在生成：先停止它，或点「新对话」再问。'
+    }
+    if (reason.code === 'EMPTY_RESPONSE') {
+      return '模型这次没有返回任何内容，这次运行没有完成；可以直接重新发送这一问。'
+    }
+  }
+  return reason instanceof Error && reason.message ? reason.message : '请求失败，请稍后重试'
+}
+
+function isAbort(reason: unknown): boolean {
+  return reason instanceof DOMException && reason.name === 'AbortError'
+}
+
+type SessionMemory = {
+  conversationId: string | null
+  runId: string | null
+  /** Identifiers only: the preview text and its stamp are never persisted. */
+  selection: AgentContextSelection
+}
+
+function readSessionMemory(): SessionMemory {
+  const empty: SessionMemory = {
+    conversationId: null,
+    runId: null,
+    selection: EMPTY_CONTEXT_SELECTION,
+  }
+  try {
+    const raw = globalThis.localStorage?.getItem(AGENT_SESSION_STORAGE_KEY)
+    if (!raw) return empty
+    const parsed: unknown = JSON.parse(raw)
+    const record = (parsed && typeof parsed === 'object' ? parsed : {}) as Record<string, unknown>
+    const nested = (record.selection && typeof record.selection === 'object'
+      ? record.selection
+      : {}) as Record<string, unknown>
+    const id = (value: unknown): string | null =>
+      typeof value === 'string' && value ? value : null
+    return {
+      conversationId: id(record.conversationId),
+      runId: id(record.runId),
+      selection: {
+        goalId: id(nested.goalId),
+        documentId: id(nested.documentId),
+        learningUnitId: id(nested.learningUnitId),
+        ...(id(nested.studyThreadId) ? { studyThreadId: id(nested.studyThreadId) } : {}),
+      },
+    }
+  } catch {
+    return empty
+  }
+}
+
+/** Drop a remembered run id without touching the conversation or selection. */
+function forgetRun(conversationId: string, selection: AgentContextSelection): void {
+  writeSessionMemory({ conversationId, runId: null, selection })
+}
+
+function writeSessionMemory(memory: SessionMemory): void {
+  try {
+    if (!memory.conversationId) {
+      globalThis.localStorage?.removeItem(AGENT_SESSION_STORAGE_KEY)
+      return
+    }
+    globalThis.localStorage?.setItem(
+      AGENT_SESSION_STORAGE_KEY,
+      JSON.stringify({
+        conversationId: memory.conversationId,
+        runId: memory.runId,
+        selection: memory.selection,
+      }),
+    )
+  } catch {
+    // Storage can be unavailable (private mode); the session still works, it just
+    // cannot be resumed after a refresh.
+  }
+}
+
+function messageState(refs: Record<string, unknown>[]): string | null {
+  for (const ref of refs) {
+    if (ref?.kind === 'agent_run' && typeof ref.state === 'string') return ref.state
+  }
+  return null
+}
+
+/**
+ * A transcript message is "unfinished" unless a completed run produced it.
+ * `null` (no run ref) is treated as unknown, never as completed.
+ */
+export function isFinishedMessage(message: AgentMessage): boolean {
+  return message.role === 'user' || messageState(message.refs) === 'completed'
+}
+
+export function messageStateLabel(message: AgentMessage): string | null {
+  if (message.role !== 'assistant') return null
+  const state = messageState(message.refs)
+  if (state === 'completed') return null
+  if (state === 'cancelled') return '没有完成（已取消）'
+  if (state === 'interrupted') return '没有完成（运行中断）'
+  if (state === 'failed') return '没有完成（生成失败）'
+  return '完成状态未知'
+}
+
+/** 一条消息里可能出现的卡片引用种类（兼容旧消息形状）。 */
+const ARTIFACT_REF_KINDS = new Set(['artifact', 'openui'])
+
+function artifactIdFromRef(ref: Record<string, unknown>): string | null {
+  if (typeof ref.artifactId === 'string' && ref.artifactId.trim()) {
+    return ref.artifactId.trim()
+  }
+  // 迁移前/其他写入路径可能写成 { kind: 'openui', id: 'art_x' }。
+  if (
+    typeof ref.kind === 'string' &&
+    ARTIFACT_REF_KINDS.has(ref.kind) &&
+    typeof ref.id === 'string' &&
+    ref.id.trim()
+  ) {
+    return ref.id.trim()
+  }
+  return null
+}
+
+/** 从服务端消息恢复当前对话的卡片标识；旧消息没有 ref / 没有卡片时返回空数组。 */
+function extractArtifactIdsFromMessages(messages: readonly AgentMessage[]): string[] {
+  const ids: string[] = []
+  const seen = new Set<string>()
+  for (const message of messages) {
+    for (const ref of message.refs) {
+      if (!ref || typeof ref !== 'object') continue
+      const id = artifactIdFromRef(ref)
+      if (id && !seen.has(id)) {
+        seen.add(id)
+        ids.push(id)
+      }
+    }
+  }
+  return ids
+}
+
+/** 顺序保留的去重合并：实时事件先到、历史恢复后到时不会产生第二条。 */
+function mergeArtifactIds(existing: readonly string[], incoming: readonly string[]): string[] {
+  const merged = [...existing]
+  const seen = new Set(existing)
+  for (const id of incoming) {
+    if (seen.has(id)) continue
+    seen.add(id)
+    merged.push(id)
+  }
+  return merged
+}
+
+function noteIdForRun(runId: string): string {
+  // Deterministic: the note owner replays this id instead of creating a second
+  // note when a save is retried or the response was lost.
+  return `note-from-run-${runId}`
+}
+
+function defaultNoteTitle(message: AgentMessage, goalName: string | null, unitTitle: string | null): string {
+  const topic = goalName || unitTitle || 'Agent 对话'
+  const firstLine = message.content.trim().split('\n')[0] ?? ''
+  const hint = firstLine.length > 24 ? `${firstLine.slice(0, 24)}…` : firstLine
+  return hint ? `学习笔记：${topic} · ${hint}` : `学习笔记：${topic}`
+}
+
+function defaultNoteBody(message: AgentMessage): { body: string; goalId: string | null } {
+  const ref = message.refs.find((item) => item?.kind === 'agent_run') ?? {}
+  const goalId = typeof ref.goalId === 'string' ? ref.goalId : null
+  const goalName = typeof ref.goalName === 'string' ? ref.goalName : null
+  const documentTitle = typeof ref.documentTitle === 'string' ? ref.documentTitle : null
+  const unitTitle = typeof ref.unitTitle === 'string' ? ref.unitTitle : null
+  const revision = typeof ref.contentRevisionId === 'string' ? ref.contentRevisionId : null
+  const runId = typeof ref.runId === 'string' ? ref.runId : null
+  const documentId = typeof ref.documentId === 'string' ? ref.documentId : null
+  const unitId = typeof ref.learningUnitId === 'string' ? ref.learningUnitId : null
+  const source: string[] = []
+  if (unitTitle) source.push(`学习单元「${unitTitle}」`)
+  if (documentTitle) source.push(`资料「${documentTitle}」`)
+  // Readable titles plus the stable ids/version: the note stays traceable even if
+  // a title is later renamed.
+  if (unitId) source.push(`学习单元ID ${unitId}`)
+  if (documentId) source.push(`资料ID ${documentId}`)
+  if (revision) source.push(`内容修订 ${revision}`)
+  if (runId) source.push(`对话运行 ${runId}`)
+  const footer: string[] = ['---']
+  if (source.length) footer.push(`来源：${source.join(' · ')}`)
+  if (goalName) footer.push(`学习目标：${goalName}`)
+  footer.push('由 Agent 对话生成；保存前我已确认内容。')
+  return { body: `${message.content.trim()}\n\n${footer.join('\n')}\n`, goalId }
+}
+
+function isNotesCode(reason: unknown, code: string): boolean {
+  return reason instanceof NotesApiError && reason.code === code
+}
+
+export function createAgentSessionStore(): AgentSessionStore {
+  const listeners = new Set<() => void>()
+  let state: AgentSessionSnapshot = emptySnapshot()
+  let draft = ''
+  let beforeSendHook: (() => Promise<void>) | null = null
+  let tracker: AgentRunTracker | null = null
+  let unsubscribeTracker: (() => void) | null = null
+  let inFlight: AbortController | null = null
+  let previewAbort: AbortController | null = null
+  /**
+   * 丢弃代次：`detach('panel-closed')` 与 `reset()` 会 +1，之后任何在途
+   * `createRun` 的结果都不得生效（W-1：关闭面板不留下没有 owner 的 tracker）。
+   */
+  let generation = 0
+  /** 恢复只能发生一次（StrictMode 双执行不会产生两条 tracker / 两次列表）。 */
+  let recovery: Promise<void> | null = null
+
+  function emit(): void {
+    for (const listener of listeners) listener()
+  }
+
+  function patch(partial: Partial<AgentSessionSnapshot>): void {
+    state = { ...state, ...partial }
+    emit()
+  }
+
+  function remember(selection: AgentContextSelection = state.context.selection): void {
+    writeSessionMemory({
+      conversationId: state.conversationId,
+      runId: state.run?.runId ?? null,
+      selection,
+    })
+  }
+
+  function stopTracker(): void {
+    tracker?.stop()
+    unsubscribeTracker?.()
+    unsubscribeTracker = null
+    tracker = null
+  }
+
+  function discard(): void {
+    // W-1：停轮询、中止在途 createRun、丢弃结果，并且不留下"看起来还在跑"的快照。
+    generation += 1
+    inFlight?.abort()
+    inFlight = null
+    stopTracker()
+    patch({ sending: false, run: null })
+  }
+
+  function runActive(): boolean {
+    return state.run !== null && !TERMINAL_RUN_STATES.has(state.run.state)
+  }
+
+  async function adoptRun(run: RunView, ticket: number): Promise<void> {
+    stopTracker()
+    const openedArtifacts = new Set<string>()
+    const next = new AgentRunTracker(AGENT_RUN_SOURCE, run.runId, run)
+    tracker = next
+    unsubscribeTracker = next.subscribe((snapshot) => {
+      if (ticket !== generation) return
+      const newlyReady: string[] = []
+      for (const event of snapshot.events) {
+        if (event.type !== 'artifact_ready') continue
+        const artifactId = event.payload?.artifactId
+        if (typeof artifactId !== 'string' || !artifactId.trim()) continue
+        const id = artifactId.trim()
+        if (openedArtifacts.has(id)) continue
+        openedArtifacts.add(id)
+        // 线程模式下绝不异步抢焦：只记录通知入口，由用户主动点击去中央查看。
+        if (!state.context.selection.studyThreadId) {
+          openContent({ kind: 'openui', id })
+        }
+        if (!state.artifactIds.includes(id) && !newlyReady.includes(id)) {
+          newlyReady.push(id)
+        }
+      }
+      const inThread = Boolean(state.context.selection.studyThreadId)
+      patch({
+        run: snapshot,
+        ...(newlyReady.length > 0
+          ? {
+              artifactIds: [...state.artifactIds, ...newlyReady],
+              ...(inThread
+                ? { pendingArtifactIds: mergeArtifactIds(state.pendingArtifactIds, newlyReady) }
+                : {}),
+            }
+          : {}),
+      })
+      if (TERMINAL_RUN_STATES.has(snapshot.state)) {
+        remember()
+        void refreshTranscript()
+      }
+    })
+    next.start()
+  }
+
+  async function readConversationArtifactIds(conversationId: string): Promise<string[]> {
+    try {
+      const refs = await listConversationArtifacts(conversationId)
+      const ids: string[] = []
+      const seen = new Set<string>()
+      for (const ref of refs) {
+        const id = typeof ref.artifactId === 'string' ? ref.artifactId.trim() : ''
+        if (id && !seen.has(id)) {
+          seen.add(id)
+          ids.push(id)
+        }
+      }
+      return ids
+    } catch {
+      // 窄投影是增强路径：它失败不能挡住消息本身和已有的 refs。
+      return []
+    }
+  }
+
+  async function readAllMessages(conversationId: string): Promise<AgentMessage[]> {
+    const collected: AgentMessage[] = []
+    let cursor = 0
+    for (let page = 0; page < RESTORE_MAX_PAGES; page += 1) {
+      const response = await listMessages(conversationId, { cursor, limit: RESTORE_PAGE_SIZE })
+      collected.push(...response.messages)
+      if (!response.hasMore) return collected
+      // 游标不前进意味着服务端返回了同一页；再翻就是死循环。
+      if (response.nextCursor <= cursor) return collected
+      cursor = response.nextCursor
+    }
+    return collected
+  }
+
+  async function refreshTranscript(): Promise<void> {
+    const conversationId = state.conversationId
+    if (!conversationId) return
+    try {
+      const [messages, projected] = await Promise.all([
+        readAllMessages(conversationId),
+        readConversationArtifactIds(conversationId),
+      ])
+      if (state.conversationId !== conversationId) return
+      patch({
+        messages,
+        transcriptError: null,
+        // 三条来源合一：本次会话已知、消息自带 refs、旧库 run_events 窄投影。
+        artifactIds: mergeArtifactIds(
+          state.artifactIds,
+          mergeArtifactIds(extractArtifactIdsFromMessages(messages), projected),
+        ),
+      })
+    } catch (reason) {
+      patch({
+        transcriptError:
+          reason instanceof AgentApiError && reason.code === 'RESOURCE_NOT_FOUND'
+            ? '这个对话在本地服务里找不到了；可以点“新对话”重新开始。'
+            : describeRunError(reason),
+      })
+    }
+  }
+
+  async function runPreview(selection: AgentContextSelection): Promise<void> {
+    previewAbort?.abort()
+    const controller = new AbortController()
+    previewAbort = controller
+    const hasSelection = Boolean(
+      selection.goalId ||
+        (selection.documentId && selection.learningUnitId) ||
+        selection.studyThreadId,
+    )
+    if (!hasSelection) {
+      patch({
+        context: { selection, preview: null, loading: false, error: null, stale: false },
+      })
+      return
+    }
+    patch({ context: { ...state.context, selection, loading: true, error: null } })
+    // The identifiers are remembered across a refresh; the preview is re-derived
+    // on recover, so the text a user confirms is always the current text.
+    remember(selection)
+    try {
+      const preview = await getLearningContext(
+        {
+          goalId: selection.goalId,
+          documentId: selection.documentId,
+          learningUnitId: selection.learningUnitId,
+          ...(selection.studyThreadId ? { studyThreadId: selection.studyThreadId } : {}),
+        },
+        controller.signal,
+      )
+      if (controller.signal.aborted) return
+      patch({
+        context: { selection, preview, loading: false, error: null, stale: false },
+      })
+    } catch (reason) {
+      if (isAbort(reason)) return
+      patch({
+        context: {
+          selection,
+          preview: null,
+          loading: false,
+          error: describeRunError(reason),
+          stale: false,
+        },
+      })
+    } finally {
+      if (previewAbort === controller) previewAbort = null
+    }
+  }
+
+  function contextPayload(): Record<string, unknown> | undefined {
+    const { selection, preview } = state.context
+    if (!preview) return undefined
+    const payload: Record<string, unknown> = {}
+    if (selection.goalId) payload.goalId = selection.goalId
+    if (selection.documentId && selection.learningUnitId) {
+      payload.documentId = selection.documentId
+      payload.learningUnitId = selection.learningUnitId
+    }
+    if (selection.studyThreadId) payload.studyThreadId = selection.studyThreadId
+    for (const [key, value] of Object.entries(preview.stamp ?? {})) {
+      if (value !== null && value !== undefined) payload[key] = value
+    }
+    return payload
+  }
+
+  async function sendRun(text: string): Promise<boolean> {
+    const input = text.trim()
+    // 运行中不创建第二条 run：按钮已禁用，这里再挡一次程序化提交。
+    if (!input || state.sending || runActive()) return false
+    if (beforeSendHook) {
+      await beforeSendHook()
+      if (state.sending || runActive()) return false
+    }
+    // 有选择但预览还没成功（或已过期）：不发“用户没看过的内容”。
+    const { selection, preview } = state.context
+    const wantsContext = Boolean(
+      selection.goalId ||
+        (selection.documentId && selection.learningUnitId) ||
+        selection.studyThreadId,
+    )
+    if (state.context.stale) return false
+    if (wantsContext && !preview) return false
+
+    const ticket = generation
+    const context = contextPayload()
+    const controller = new AbortController()
+    inFlight = controller
+    patch({ sending: true, error: null })
+
+    try {
+      const run = await createRun(
+        {
+          input,
+          teachingMode: state.teachingMode,
+          ...(state.conversationId ? { conversationId: state.conversationId } : {}),
+          ...(context ? { context } : {}),
+        },
+        controller.signal,
+      )
+      // 面板已关闭（或整仓重置）：结果一律丢弃，不创建 tracker（W-1）。
+      if (ticket !== generation) return false
+      patch({ conversationId: run.conversationId, blockedRunId: null })
+      remember()
+      await adoptRun(run, ticket)
+      // The user message is durable on the server; refresh so the transcript
+      // shows it without a local echo that could drift from the stored rows.
+      await refreshTranscript()
+      return true
+    } catch (reason) {
+      if (ticket !== generation) return false
+      // 关闭面板引起的中止不是用户可见的错误。
+      if (isAbort(reason)) return false
+      if (reason instanceof AgentApiError && reason.code === 'CONVERSATION_BUSY') {
+        patch({
+          blockedRunId: reason.runId,
+          error: describeRunError(reason),
+        })
+        await refreshTranscript()
+        return false
+      }
+      if (reason instanceof AgentApiError && reason.code === 'STALE_CONTEXT') {
+        patch({
+          context: { ...state.context, stale: true, error: describeRunError(reason) },
+        })
+        // Re-resolve so the panel shows the *new* text the user must confirm.
+        await runPreview(state.context.selection)
+        patch({ context: { ...state.context, stale: true } })
+        return false
+      }
+      patch({ error: describeRunError(reason) })
+      return false
+    } finally {
+      if (inFlight === controller) inFlight = null
+      if (ticket === generation) patch({ sending: false })
+    }
+  }
+
+  return {
+    getSnapshot() {
+      return state
+    },
+
+    subscribe(listener) {
+      listeners.add(listener)
+      return () => {
+        listeners.delete(listener)
+      }
+    },
+
+    getDraft() {
+      return draft
+    },
+
+    setDraft(text) {
+      draft = text
+    },
+
+    setTeachingMode(mode) {
+      // 值没变也要 emit：订阅方是「订阅 → setState 镜像」，若上一次写入落在它的
+      // render 与订阅之间（撕裂），面板会停在旧值；用户再点一次必须能把订阅者
+      // 修回当前快照，而不是被同名 early-return 吞掉（表现为按钮点了没反应）。
+      patch({ teachingMode: mode })
+    },
+
+    async send(text) {
+      return sendRun(text)
+    },
+
+    async notifyPracticeSubmission(submission) {
+      if (state.sending || runActive()) return false
+      const answerSummary =
+        submission.answer.kind === 'short-answer'
+          ? submission.answer.text
+          : `选项 ${submission.answer.optionIndices.map((index) => `#${index + 1}`).join('、')}`
+      const hintSummary = submission.hintUsed ? '（作答前查看了提示）' : '（未使用提示）'
+      const feedbackPrompt = `我已完成练习卡（组件 ${submission.componentId}）的作答${hintSummary}，我的回答是：${answerSummary}。请结合我的回答进行诊断解剖，指出盲区或确认掌握情况，并给出下一步建议。`
+      return sendRun(feedbackPrompt)
+    },
+
+    async stop() {
+      const current = tracker
+      if (!current) return
+      // 先停本地轮询，再用 cancel() 显式取消服务端 run：两步都不省略。
+      current.stop()
+      try {
+        await current.cancel()
+      } catch (reason) {
+        patch({ error: describeRunError(reason) })
+      }
+      await refreshTranscript()
+    },
+
+    async recover() {
+      // A live run keeps its tracker and events: nothing to recover.
+      if (state.run) return
+      if (state.conversationId) {
+        // Reopened after the panel was closed (or a remount): the server may have
+        // finished the run meanwhile. The transcript is the authoritative answer,
+        // so refetch it instead of leaving the panel with neither run nor reply.
+        await refreshTranscript()
+        // If the remembered run is still active (a hung runtime keeps it active),
+        // adopt it so the user's "stop" is reachable instead of a silent dead end.
+        const remembered = readSessionMemory()
+        if (remembered.runId && state.run === null) {
+          try {
+            const run = await getRun(remembered.runId)
+            if (state.conversationId !== remembered.conversationId) return
+            if (run.conversationId !== remembered.conversationId) {
+              // Local session memory is not a fact source: a run that belongs to
+              // another conversation must never be tracked (or stopped) here.
+              forgetRun(remembered.conversationId, remembered.selection)
+              return
+            }
+            if (!TERMINAL_RUN_STATES.has(run.state)) {
+              await adoptRun(run, generation)
+            }
+          } catch {
+            // The run is gone: the transcript above is the whole truth.
+          }
+        }
+        return
+      }
+      if (recovery) return recovery
+      const ticket = generation
+      recovery = (async () => {
+        const memory = readSessionMemory()
+        if (!memory.conversationId) return
+        patch({ restoring: true })
+        // Load into locals first: a "new conversation" during the restore must be
+        // able to abandon it (the generation guard below), which is only true if
+        // nothing is written to the snapshot before that check.
+        let loaded: AgentMessage[] | null = null
+        let projected: string[] = []
+        let gone = false
+        let error: string | null = null
+        try {
+          const [loadedMessages, projectedIds] = await Promise.all([
+            readAllMessages(memory.conversationId),
+            readConversationArtifactIds(memory.conversationId),
+          ])
+          loaded = loadedMessages
+          projected = projectedIds
+        } catch (reason) {
+          if (reason instanceof AgentApiError && reason.code === 'RESOURCE_NOT_FOUND') {
+            gone = true
+          } else {
+            error = describeRunError(reason)
+          }
+        }
+        if (ticket !== generation) return
+        if (gone) {
+          patch({
+            restoring: false,
+            transcriptError: '这个对话在本地服务里找不到了；可以点“新对话”重新开始。',
+          })
+          return
+        }
+        patch({
+          conversationId: memory.conversationId,
+          messages: loaded ?? [],
+          transcriptError: error,
+          restoring: false,
+          // 只从这次 conversation 自己的消息/run 事件恢复卡片；旧消息没有 refs 也不报错。
+          // `projected` 来自 GET /conversations/:id/artifacts，覆盖旧库与更早历史。
+          artifactIds: mergeArtifactIds(
+            state.artifactIds,
+            mergeArtifactIds(extractArtifactIdsFromMessages(loaded ?? []), projected),
+          ),
+        })
+        // The user's goal/material selection is restored as identifiers and
+        // previewed again (never replayed from a stored stamp), so a changed or
+        // deleted selection surfaces as a visible preview error instead of a
+        // silent "no material" turn.
+        if (memory.selection.goalId || memory.selection.learningUnitId || memory.selection.studyThreadId) {
+          await runPreview(memory.selection)
+          if (ticket !== generation) return
+        }
+        if (!memory.runId || error) return
+        try {
+          const run = await getRun(memory.runId)
+          if (ticket !== generation) return
+          if (state.conversationId !== memory.conversationId) return
+          if (run.conversationId !== memory.conversationId) {
+            // The remembered run belongs to another conversation: drop the id and
+            // keep the refetched transcript as the only truth.
+            forgetRun(memory.conversationId, memory.selection)
+            return
+          }
+          await adoptRun(run, ticket)
+          // A terminal run has nothing to poll: show its real state (including an
+          // interrupted one from a backend restart) and the transcript that
+          // belongs to it.
+          if (TERMINAL_RUN_STATES.has(run.state)) await refreshTranscript()
+        } catch (reason) {
+          // The remembered run is gone: say so instead of pretending it finished.
+          if (reason instanceof AgentApiError && reason.code === 'RESOURCE_NOT_FOUND') {
+            patch({ run: null })
+            remember()
+            return
+          }
+          patch({ error: describeRunError(reason) })
+        }
+      })()
+      try {
+        await recovery
+      } finally {
+        recovery = null
+      }
+    },
+
+    newConversation() {
+      generation += 1
+      inFlight?.abort()
+      inFlight = null
+      stopTracker()
+      previewAbort?.abort()
+      previewAbort = null
+      patch({
+        ...emptySnapshot(),
+        // 教学模式与上下文预览跨新对话保留。
+        teachingMode: state.teachingMode,
+        context: { ...state.context, stale: false },
+      })
+      writeSessionMemory({ conversationId: null, runId: null, selection: state.context.selection })
+    },
+
+    async setContext(selection) {
+      await runPreview(selection)
+    },
+
+    async bindStudyThread({ studyThreadId, conversationId, forceRefresh = false }) {
+      const sameThread = state.context.selection.studyThreadId === studyThreadId
+      const sameConversation = (state.conversationId ?? null) === (conversationId ?? null)
+      if (sameThread && sameConversation && !forceRefresh && state.context.preview) {
+        return
+      }
+      generation += 1
+      const ticket = generation
+      inFlight?.abort()
+      inFlight = null
+      stopTracker()
+      previewAbort?.abort()
+      previewAbort = null
+
+      const nextSelection: AgentContextSelection = {
+        goalId: null,
+        documentId: null,
+        learningUnitId: null,
+        studyThreadId,
+      }
+      patch({
+        ...emptySnapshot(),
+        teachingMode: state.teachingMode,
+        conversationId,
+        restoring: Boolean(conversationId),
+        context: { ...EMPTY_CONTEXT, selection: nextSelection },
+      })
+      writeSessionMemory({
+        conversationId,
+        runId: null,
+        selection: nextSelection,
+      })
+
+      if (conversationId) {
+        try {
+          // 消息与卡片窄投影并行读：旧库的 assistant 消息没有 refs，卡片仍要能恢复。
+          const [messages, projected] = await Promise.all([
+            readAllMessages(conversationId),
+            readConversationArtifactIds(conversationId),
+          ])
+          if (ticket !== generation) return
+          if (state.conversationId !== conversationId) return
+          patch({
+            messages,
+            transcriptError: null,
+            restoring: false,
+            artifactIds: mergeArtifactIds(
+              state.artifactIds,
+              mergeArtifactIds(extractArtifactIdsFromMessages(messages), projected),
+            ),
+          })
+        } catch (reason) {
+          if (ticket !== generation) return
+          patch({
+            restoring: false,
+            transcriptError:
+              reason instanceof AgentApiError && reason.code === 'RESOURCE_NOT_FOUND'
+                ? '这个线程绑定的对话记录在本地服务里不存在，请重新创建或刷新线程。'
+                : describeRunError(reason),
+          })
+        }
+      }
+
+      if (ticket !== generation) return
+      await runPreview(nextSelection)
+    },
+
+    setBeforeSendHook(hook) {
+      beforeSendHook = hook
+      return () => {
+        if (beforeSendHook === hook) beforeSendHook = null
+      }
+    },
+
+    markArtifactsViewed() {
+      if (state.pendingArtifactIds.length === 0) return
+      patch({ pendingArtifactIds: [] })
+    },
+
+    async confirmContext() {
+      const { selection } = state.context
+      await runPreview(selection)
+      if (state.context.preview) {
+        patch({ context: { ...state.context, stale: false, error: null } })
+      }
+    },
+
+    async stopBlockedRun() {
+      const runId = state.blockedRunId
+      if (!runId) return false
+      try {
+        await cancelRun(runId, 'user')
+      } catch (reason) {
+        patch({ error: describeRunError(reason) })
+        return false
+      }
+      patch({ blockedRunId: null, error: null })
+      await refreshTranscript()
+      return true
+    },
+
+    openNoteDraft(message) {
+      const { body, goalId } = defaultNoteBody(message)
+      const ref = message.refs.find((item) => item?.kind === 'agent_run') ?? {}
+      const goalName = typeof ref.goalName === 'string' ? ref.goalName : null
+      const unitTitle = typeof ref.unitTitle === 'string' ? ref.unitTitle : null
+      const runId = typeof ref.runId === 'string' ? ref.runId : message.id
+      patch({
+        note: {
+          runId,
+          noteId: noteIdForRun(runId),
+          title: defaultNoteTitle(message, goalName, unitTitle),
+          body,
+          goalId,
+          saving: false,
+          savedNoteId: null,
+          savedRevision: null,
+          error: null,
+          linkPending: false,
+        },
+      })
+    },
+
+    updateNoteDraft(patchValue) {
+      if (!state.note) return
+      patch({
+        note: {
+          ...state.note,
+          ...(patchValue.title !== undefined ? { title: patchValue.title } : {}),
+          ...(patchValue.body !== undefined ? { body: patchValue.body } : {}),
+        },
+      })
+    },
+
+    async saveNote() {
+      const note = state.note
+      if (!note || note.saving) return
+      const commit = { ...note, saving: true, error: null }
+      patch({ note: commit })
+      try {
+        let noteId = commit.savedNoteId
+        let revision = commit.savedRevision
+        let existingGoals: string[] = []
+        // Set only when the payload differs from what is already stored: the save
+        // must be reported as *not* applied, with the editor left open.
+        let conflictMessage: string | null = null
+        if (!noteId) {
+          try {
+            const created = await createNote({
+              title: commit.title.trim() || '学习笔记',
+              bodyMarkdown: commit.body,
+              noteId: commit.noteId,
+              idempotencyKey: commit.noteId,
+            })
+            noteId = created.note.id
+            revision = created.note.revision
+            if (created.status === 'already_applied') {
+              // A replay of an earlier save whose response was lost: the note and
+              // its goals already exist. Read them so linking cannot drop others.
+              try {
+                const stored = await getNote(noteId)
+                existingGoals = stored.goalIds ?? []
+                revision = stored.revision
+              } catch {
+                // Unreadable now: keep going with what create returned.
+              }
+            }
+          } catch (reason) {
+            if (!isNotesCode(reason, 'IDEMPOTENCY_CONFLICT')) throw reason
+            // The id is taken (an earlier save whose response was lost, or the
+            // body was edited after a successful save). Verify what is actually
+            // stored instead of assuming; never overwrite the existing note.
+            let existing
+            try {
+              existing = await getNote(commit.noteId)
+            } catch {
+              throw reason
+            }
+            // Read what is actually stored: this save must not overwrite it.
+            noteId = existing.id
+            revision = existing.revision
+            existingGoals = existing.goalIds ?? []
+            conflictMessage =
+              '这次修改没有保存：这篇笔记已经存在且内容不同。已保存的版本可以打开；'
+              + '如果想保留当前修改，请改回原标题/正文后重试，或复制内容到一篇新笔记。'
+          }
+        } else {
+          // A retried save (the note is already written, only the goal link is
+          // pending): read the goals that are actually linked now, so adding this
+          // one does not drop the note's other goals.
+          try {
+            const stored = await getNote(noteId)
+            existingGoals = stored.goalIds ?? []
+            revision = stored.revision
+          } catch {
+            // The note cannot be read: keep going with the link the user
+            // confirmed, and let the set operation speak for itself.
+          }
+        }
+        const savedId = noteId as string
+        if (commit.goalId && !existingGoals.includes(commit.goalId)) {
+          // A set operation over the goals that are already linked: adding the
+          // one goal this save confirmed must not drop the note's other goals.
+          try {
+            await setNoteGoals(savedId, [...existingGoals, commit.goalId])
+          } catch (reason) {
+            patch({
+              note: {
+                ...commit,
+                saving: false,
+                savedNoteId: savedId,
+                savedRevision: revision,
+                linkPending: true,
+                error: `笔记已保存，但关联学习目标失败：${
+                  reason instanceof Error ? reason.message : '请求失败'
+                }。可以重试关联，不会重复创建笔记。`,
+              },
+            })
+            return
+          }
+        }
+        patch({
+          note: {
+            ...commit,
+            saving: false,
+            savedNoteId: savedId,
+            savedRevision: revision,
+            linkPending: false,
+            error: conflictMessage,
+          },
+        })
+      } catch (reason) {
+        patch({
+          note: {
+            ...commit,
+            saving: false,
+            error: reason instanceof Error && reason.message ? reason.message : '保存笔记失败，请重试',
+          },
+        })
+      }
+    },
+
+    closeNoteDraft() {
+      patch({ note: null })
+    },
+
+    detach(reason) {
+      if (reason === 'navigation' || reason === 'crash') {
+        // 外层导航或渲染失败都不等于用户关闭；run 与在途 createRun 继续由本 store 跟踪。
+        return
+      }
+      discard()
+    },
+
+    reset() {
+      discard()
+      draft = ''
+      recovery = null
+      previewAbort?.abort()
+      previewAbort = null
+      patch({ ...emptySnapshot(), error: null })
+      writeSessionMemory({ conversationId: null, runId: null, selection: EMPTY_CONTEXT_SELECTION })
+    },
+  }
+}
+
+/** 应用内的唯一实例：挂在模块上，所以跨路由、跨面板卸载都不丢。 */
+export const agentSession: AgentSessionStore = createAgentSessionStore()

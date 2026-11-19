@@ -6,12 +6,33 @@ import { CONTENT_KINDS } from '@/lib/workspace/content-ref'
 
 vi.mock('@/lib/clients/artifacts', async (importOriginal) => {
   const actual = await importOriginal<typeof import('@/lib/clients/artifacts')>()
-  return { ...actual, getArtifact: vi.fn() }
+  return { ...actual, getArtifact: vi.fn(), submitArtifactAnswer: vi.fn() }
 })
 
-import { ArtifactApiError, getArtifact, type ArtifactView } from '@/lib/clients/artifacts'
+vi.mock('@/lib/agent/session-store', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('@/lib/agent/session-store')>()
+  return {
+    ...actual,
+    agentSession: {
+      ...actual.agentSession,
+      notifyPracticeSubmission: vi.fn().mockResolvedValue(true),
+    },
+  }
+})
+
+import { agentSession } from '@/lib/agent/session-store'
+import {
+  ArtifactApiError,
+  getArtifact,
+  submitArtifactAnswer,
+  type ArtifactView,
+} from '@/lib/clients/artifacts'
 
 import { appViewRegistry, onSubmit, resolveArtifact } from './workspace-registry'
+/** 保留的文案（唯一来源）：缺失资源标题；其余是 fixture 数据。 */
+const MISSING_TITLE = '交互内容不存在'
+const VIEW_TITLE = '教我二分查找'
+const BLOCK_TEXT = '先看正文'
 
 const ARTIFACT_ID = 'art_0123456789abcdef0123456789abcdef'
 
@@ -40,6 +61,9 @@ const VIEW: ArtifactView = {
 
 beforeEach(() => {
   vi.mocked(getArtifact).mockReset()
+  vi.mocked(submitArtifactAnswer).mockReset()
+  vi.mocked(agentSession.notifyPracticeSubmission).mockReset()
+  vi.mocked(agentSession.notifyPracticeSubmission).mockResolvedValue(true)
 })
 
 /**
@@ -50,7 +74,7 @@ beforeEach(() => {
 describe('appViewRegistry', () => {
   it('registers every ContentRef kind before the workspace host mounts', () => {
     for (const kind of CONTENT_KINDS) {
-      expect(appViewRegistry.get(kind), `${kind} 应当已登记`).not.toBeNull()
+      expect(appViewRegistry.get(kind), `${kind} should be registered`).not.toBeNull()
     }
   })
 
@@ -82,7 +106,7 @@ describe('appViewRegistry', () => {
     const snapshot = (adapter as unknown as { openui: { getSnapshot(): { status: string; message?: string } } })
       .openui.getSnapshot()
     expect(snapshot.status).toBe('error')
-    expect(snapshot.message).toContain('交互内容不存在')
+    expect(snapshot.message).toContain(MISSING_TITLE)
   })
 })
 
@@ -96,7 +120,7 @@ describe('resolveArtifact', () => {
     expect(decoded.status).toBe('ok')
     if (decoded.status !== 'ok') return
     expect(decoded.artifact.artifactId).toBe(ARTIFACT_ID)
-    expect(decoded.artifact.title).toBe('教我二分查找')
+    expect(decoded.artifact.title).toBe(VIEW_TITLE)
     expect(decoded.artifact.revision).toBe(1)
     expect(decoded.artifact.sources).toEqual([{ kind: 'document', id: 'doc_1' }])
     // 解码后的文档是规范化结果（`nodes`），不是原样的组件树；这正是"走真实解码器"的意义。
@@ -104,7 +128,7 @@ describe('resolveArtifact', () => {
     expect(decoded.artifact.document.nodes[0]).toMatchObject({
       id: 'intro',
       component: 'markdown',
-      props: { text: '先看正文' },
+      props: { text: BLOCK_TEXT },
     })
   })
 
@@ -140,7 +164,56 @@ const SUBMISSION = {
 }
 
 describe('onSubmit', () => {
-  it('仍然明确拒绝：Attempt 提交不在本切片', async () => {
-    await expect(onSubmit?.(SUBMISSION)).rejects.toThrow('交互内容提交接口尚未接入')
+  it('调用 submitArtifactAnswer 持久化作答，并触发 agentSession 诊断反馈', async () => {
+    vi.mocked(submitArtifactAnswer).mockResolvedValueOnce({
+      status: 'applied',
+      observation: { id: 'obs_1' },
+      activityId: `activity-openui-${ARTIFACT_ID}-r1`,
+    })
+
+    await expect(onSubmit?.(SUBMISSION)).resolves.toBeUndefined()
+
+    expect(submitArtifactAnswer).toHaveBeenCalledWith(SUBMISSION)
+    expect(agentSession.notifyPracticeSubmission).toHaveBeenCalledWith(SUBMISSION)
+  })
+
+  it('把后端反馈解码后交给视图，解码不了就不交', async () => {
+    vi.mocked(submitArtifactAnswer).mockResolvedValueOnce({
+      status: 'applied',
+      observation: { id: 'obs_1' },
+      activityId: `activity-openui-${ARTIFACT_ID}-r1`,
+      feedback: {
+        judgement: { result: 'wrong', source: 'app_judged', errorReason: '未覆盖要点' },
+        blindSpot: { kind: 'wrong_answer', recorded: true, weaknessItemId: 'weakness-1' },
+        review: { sessionId: 'review-session-1', dueAt: null, reasons: [], scopeKind: 'concept' },
+        notes: [],
+      },
+    })
+
+    const feedback = await onSubmit?.(SUBMISSION)
+
+    expect(feedback).toMatchObject({
+      judgement: { result: 'wrong', source: 'app_judged' },
+      blindSpot: { kind: 'wrong_answer', recorded: true },
+      review: { sessionId: 'review-session-1' },
+    })
+
+    vi.mocked(submitArtifactAnswer).mockResolvedValueOnce({
+      status: 'applied',
+      observation: { id: 'obs_2' },
+      activityId: `activity-openui-${ARTIFACT_ID}-r1`,
+      feedback: { judgement: 'not-an-object' },
+    })
+
+    await expect(onSubmit?.(SUBMISSION)).resolves.toBeUndefined()
+  })
+
+  it('submitArtifactAnswer 失败时原样抛出错误，不触发诊断反馈', async () => {
+    const failure = new ArtifactApiError('REVISION_CONFLICT', '交互内容版本已变化。', 409)
+    vi.mocked(submitArtifactAnswer).mockRejectedValueOnce(failure)
+
+    await expect(onSubmit?.(SUBMISSION)).rejects.toBe(failure)
+
+    expect(agentSession.notifyPracticeSubmission).not.toHaveBeenCalled()
   })
 })

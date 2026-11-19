@@ -70,7 +70,16 @@ export function ExternalLearningForm({
   }
 
   return (
-    <section aria-labelledby="external-learning-heading" className={`${SURFACE_SECTION} space-y-2 p-4`}>
+    <section
+      aria-labelledby="external-learning-heading"
+      className={`${SURFACE_SECTION} space-y-2 p-4`}
+      data-parse-status={parse ? 'present' : busy ? 'pending' : 'none'}
+      data-parse-accuracy={parse ? (parse.accuracyPercent === null ? 'unknown' : String(parse.accuracyPercent)) : 'none'}
+      data-parse-duration={parse ? (parse.durationMinutes === null ? 'unknown' : String(parse.durationMinutes)) : 'none'}
+      data-parse-source={parse ? parse.sourceType : 'none'}
+      data-parse-verification={parse ? parse.verification : 'none'}
+      data-report-status={saved ? saved.status : error ? 'error' : 'none'}
+    >
       <div className="flex flex-wrap items-center gap-2">
         <h3 id="external-learning-heading" className="font-semibold">
           记录软件外学习
@@ -123,7 +132,7 @@ export function ExternalLearningForm({
       {error ? <p role="alert">{error}</p> : null}
 
       {parse ? (
-        <dl className="space-y-1 text-sm" aria-label="解析结果">
+        <dl className="space-y-1 text-sm" aria-label="解析结果" data-parse-table-status="present">
           <div className="flex gap-1">
             <dt>日期</dt>
             <dd>{parse.occurredOn ?? '未识别'}</dd>

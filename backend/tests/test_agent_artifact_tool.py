@@ -24,6 +24,7 @@ import pytest
 
 from app.services import artifact_service
 from app.services.agent.action_dispatcher import WriteCommand, fingerprint_of
+from app.services.agent.authorization import AuthorizationError
 from app.services.agent.fake_runtime import FakeRuntime
 from app.services.agent.run_events import read_page
 from app.services.agent.runtime_adapter import EventType
@@ -93,6 +94,7 @@ class Harness:
             user_input=TITLE,
             runtime_kind=runtime.kind,
             config=default_profile().snapshot(),
+            selected_tools=(self.tool,),
         )
         self.runs.start_run(record.id, adapter=runtime)
         self.run_id = record.id
@@ -163,7 +165,7 @@ def test_create_returns_the_stored_id_and_revision(db_path: Path) -> None:
     assert view["kind"] == "openui"
     assert view["rendererKind"] == "openui"
     assert view["schemaVersion"] == ARTIFACT_SCHEMA_VERSION == 1
-    assert view["catalogVersion"] == ARTIFACT_CATALOG_VERSION == 1
+    assert view["catalogVersion"] == ARTIFACT_CATALOG_VERSION == 2
     assert view["sources"] == []
     assert view["ephemeral"] is False
     assert view["revision"] == 1
@@ -194,6 +196,61 @@ def test_optional_arguments_are_honoured(db_path: Path) -> None:
     assert view["sources"] == sources
     assert view["ephemeral"] is True
     assert view["document"] == BLOCKS
+
+
+# ---------------------------------------------------------------------------
+# Grant-free write (BA-2) + the guarded default for every other WRITE tool
+# ---------------------------------------------------------------------------
+
+
+def test_artifact_create_is_grant_free(db_path: Path) -> None:
+    harness = Harness(db_path)
+
+    # No ``authorization_ref`` at all: the dispatch must still apply.
+    result = harness.dispatch(harness.command())
+
+    assert result.status == "applied"
+    assert len(result.resource_ids) == 1
+    view = artifact_service.get_artifact(result.resource_ids[0], db_path=db_path)
+    assert view["kind"] == "openui"
+    assert view["runId"] == harness.run_id
+
+
+def test_a_default_write_tool_still_requires_a_grant(db_path: Path) -> None:
+    """The guarded default: only ``artifact.create`` is grant-free.
+
+    A WRITE tool that leaves ``requires_grant`` at the ``ToolSpec`` default of
+    ``False`` must still be refused without a grant, so forgetting the flag can
+    never silently open a future WRITE tool.
+    """
+    calls: list[dict] = []
+
+    def handler(context: ToolContext, arguments: dict) -> ToolResult:
+        calls.append(dict(arguments))
+        return ToolResult(
+            payload={"saved": True},
+            resource_ids=("note-1",),
+            revisions={"note-1": 1},
+        )
+
+    catalog = ToolCatalog()
+    catalog.register(
+        ToolSpec(
+            name="test.write",
+            group=ToolGroup.NOTE,
+            risk=ToolRisk.WRITE,
+            description="test-only write with the default requires_grant",
+            input_schema={"type": "object", "additionalProperties": True},
+            handler=handler,
+        )
+    )
+    harness = Harness(db_path, catalog=catalog, tool="test.write")
+
+    with pytest.raises(AuthorizationError) as excinfo:
+        harness.dispatch(harness.command())
+
+    assert excinfo.value.detail["reason"] == "missing"
+    assert calls == []
 
 
 # ---------------------------------------------------------------------------
@@ -316,7 +373,7 @@ def test_the_model_facing_declaration_is_honest() -> None:
     assert spec.unavailable_reason is None
     # Neither field still describes a gap: the dependency landed with this tool.
     assert spec.depends_on is None
-    assert spec.requires_grant is True
+    assert spec.requires_grant is False
     assert spec.public_view()["available"] is True
 
     schema = spec.input_schema
@@ -330,9 +387,13 @@ def test_the_model_facing_declaration_is_honest() -> None:
         "kind",
         "sources",
         "ephemeral",
+        "questionId",
     }
     assert schema["properties"]["kind"]["default"] == "openui"
     assert schema["properties"]["ephemeral"]["default"] is False
+    # The practice binding is optional: a diagnostic card that no stored question
+    # owns stays legal, it just cannot become weakness evidence.
+    assert schema["properties"]["questionId"]["type"] == "string"
 
     # The write tools this slice did not wire are unchanged: still declared,
     # still refusing. ``note.create`` / ``note.patch`` /

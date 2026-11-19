@@ -30,9 +30,9 @@ IMPLEMENTED 表示源码存在；INTEGRATED 表示正式调用链静态接通；
 | Goal/Objective/Evidence/Policy/Action Session | 内部服务与技术合同存在 | 不等于统一学习 Agent、多目标计划或完整产品入口已交付 |
 | Transport 与 IPC | 已合入 main；不是“下一阶段才迁移” | 新能力仍须验证两种传输与失败路径；代码存在不等于当前包已验收 |
 | 凭据隔离 | DPAPI/独立 secret store 已存在 | 不等于完整安全评估，不能改回普通配置或日志 |
-| 首页与导航 | 浏览器根路由仍是 UploadPage；Desktop 经 DesktopPage 进入；资料/阅读/回忆/历史/旧训练/复习/设置路由保留 | 概览/目标/学习/独立笔记/复习的新导航与工作区不是当前路由事实 |
+| 首页与导航 | 浏览器根路由已指向 OverviewPage（`/` 的 index 路由）；Desktop 经 DesktopPage 进入；资料/阅读/回忆/历史/旧训练/复习/设置路由保留 | 一级导航是概览/目标/复习/笔记；`/learning` 与 `/analysis`、`/study`、`/upload` 等旧路由仍可达，但不归属任何一级分区 |
 | 启动界面 | 主线仍保留启动面板及诊断控制 | 用户已决定移除独立启动台，必要诊断移设置；文档整理不代表 UI 已改 |
-| 统一 Agent、无资料教学、OpenUI、独立笔记 | PRD/UX 的目标与待验证范围 | 本轮未核对到完整正式用户闭环，不能宣传已完成 |
+| 统一 Agent、无资料教学、OpenUI | PRD/UX 的目标与待验证范围 | 本轮未核对到完整正式用户闭环，不能宣传已完成 |
 | 模型配置 | 已有配置、连接测试及 OpenAI-compatible 适配 | 多配置、所有网关、订阅额度统计和教学质量须各自验证 |
 
 依据：[实际路由](../frontend/src/routes/index.tsx)、[API 注册](../backend/app/api/router.py)、[前端业务入口](../frontend/src/lib/api.ts)及对应服务。API endpoint 存在不等于产品 UI 已接入。
@@ -49,7 +49,7 @@ IMPLEMENTED 表示源码存在；INTEGRATED 表示正式调用链静态接通；
 
 | 项目 | 状态与处置 |
 | --- | --- |
-| R1-005 ReviewTask 双形状 | 保留原 BLOCKED 语义；新复习入口不能用假资料/空字段悄悄统一 |
+| R1-005 ReviewTask 双形状 | 阶段 1 已实施（2026-11-13，`bb152348`）：弱点侧停止生成任务、历史 `legacy_weakness` 只读、`legacy_recall` 不变；进入观察期。`validated` 的长期展示方式留待阶段 3 产品决定 |
 | R1-014 failed 资料是否接管会话 | 保留原 BLOCKED；布局设计或市场建议不能替代产品决定 |
 | 一致性备份、历史规模与解析风险 | 旧报告是问题来源，实施前对当前候选复现和界定影响 |
 | 旧 HTTP 启动/身份修复候选 | 与已落地主线 IPC 重新比较，不能整条合入过时启动逻辑 |
@@ -79,17 +79,48 @@ revision sidecar 构成存储。Windows Desktop 是主要交付形态，当前�
 | --- | --- | --- |
 | 资料导入与 LU | PDF/DOCX/Markdown/PPTX 解析、Chunk 和单元生成已存在；Markdown 文字目标地址保留，LU 要点分句已保护标识符内句点并保留所选句子 | 资料页 → 学习地图；不是全格式/复杂版面保真保证 |
 | 完整有效正文阅读 | reading API 与 ReadingPage 已接通；DOCX/Markdown 使用逻辑来源，PDF/PPTX 保留 PAGE_SCOPE 边界 | 正文页；页级内容可能含相邻单元，不宣称精确字符定位 |
-| 无 Key 回忆 | 来源绑定任务、原始回答或 skip、提交后冻结参考已接入 | 正式 recall 页面；不调用远程模型，不自动语义评分 |
-| AI 学习任务 | 显式生成 API、单元资料上下文、结构/来源/revision gate、生成身份保存、已存在任务复用 | 与基础回忆分开；新生成与历史复用明确区分；引用合法不证明答案正确 |
+| 无 Key 回忆 | 来源绑定任务、原始回答或 skip、提交后冻结参考已接入；不依赖模型配置 | 正式 recall 页面；不调用远程模型，不自动语义评分；**出题需要模型，基础回忆不需要** |
+| AI 学习任务 | 显式生成 API、单元资料上下文、结构/来源/revision gate、生成身份保存、已存在任务复用；需要已配置并**选中**的模型 Provider | 与基础回忆分开；新生成与历史复用明确区分；引用合法不证明答案正确；没有可用模型时返回统一的 `MODEL_NOT_CONFIGURED` 引导，不写库 |
+| 检查题（出题） | 只来自模型：`POST /learning-units/{id}/generate-questions` 走 LLM 候选 + 结构与来源校验；本地规则题生成已删除（[ADR](decisions/ADR-model-is-required.md)） | 学习工作台；没有可用模型时明确失败并给出「设置 → AI 与模型」入口，**不**生成规则机械题；已生成题目照常读取与作答 |
 | 自主核对 | 四枚举自评及追加修订保存；不覆盖原始回答或旧事实 | 回忆反馈 / 学习记录；自评不形成能力结论 |
 | 资料历史 | 资料内历史列表、详情、冻结来源与历史评价入口已存在 | 所有 Attempt 的资料内查询；当前未分页，逐条读取详情存在规模成本 |
 | 手动再次复习 | 从已保存记录启动原任务复习，新建回答并保留原身份 | 历史入口；可在重处理后使用合格冻结任务；不是完整自动调度 |
 | 新复习会话 | `review_sessions` 的创建、出题、开始、作答、结束与历史回读已接通前端；创建在资料的学习单元上，`/review` 负责开始/结束并只读回看已结束会话；不改写旧 `ReviewTask` | 学习地图单元「为这个单元开始复习」→ `/review`；作答只在 `active`，`prepared` 会先被要求开始；完成不等于掌握 |
+| 独立笔记 | 笔记导航页列表（全部 / 最近编辑 / 搜索 / 目标筛选）与新建；正文编辑保存带 `expectedRevision`，冲突时保留本地草稿；详情页挂文件夹 / 标签 / 目标组织面板（组织操作不改正文 revision）；列表行内两步删除走软删接口，`applied` 与 `already_applied` 都算成功（可重复调用）；笔记可在工作区按内容引用打开 | 笔记与资料之间没有外键，不能回看原文；删除是软删；未做导出或协作 |
 | 旧工作台兼容 | 旧路由和记录保留；当前开放文本回答无可靠评分条件时 unknown，仅符合适用合同的完整二值判断题保留规则评价 | 不可沿用旧审查结论认定所有开放题仍按关键词评分；历史评价不重算 |
 | revision / 快照 | 重处理更新当前 Pages/Chunks 并保留历史 LU、Question、Attempt、Review 与冻结快照；自评记录独立保存 | 保留关系仍须候选迁移/重处理回归验证 |
 | 主导航 | Materials、Learning Map、资料内 Learning History；Settings 在底部，旧复习路由保留 | 近期导航/窄屏修复已合并；不等于完整业务验收 |
 | 启动 | 无 Key 自动启动/进入能力已存在；Launcher 仍展示服务与 AI 状态及控制 | PRD P0-10 的简化体验待实施，不能当作已有界面 |
 | 模型配置 | Provider、模型、Key、本机配置、连接测试和脱敏响应 | 配置成功/连接成功不等于题目质量验收 |
+
+**模型可用性与本地能力**：无可用模型时，出题、AI 学习任务和资料问答统一返回 HTTP 503
+`MODEL_NOT_CONFIGURED`，响应含 `reason` 与 `settingsPath`；本地 keyless provider 可用，不要求填写 Key
+（`backend/app/services/model_access.py:63-80,102-129,132-162`）。设置原因词表由
+`backend/app/services/agent/settings_service.py:65-76` 定义；功能开关关闭时另返回 `ai_disabled`
+（`model_access.py:135-138`）。
+
+**离线评测**：`backend/evals/` 提供 runner、确定性 scorer 与统计模块，可分别运行固定数据集并比较两个 run
+（`backend/evals/README.md:3-10,20-30`）。离线 arm 无需模型；模型 arm 仅 generation 可用，必须显式传
+`--arm model`，grading 不调用模型（`README.md:10,14-16`）。
+
+**Agent run 快照**：每个 run 在进程内保存其配置快照，run 结束后释放；启动恢复会将仍活跃的 run 收敛为
+`interrupted`（`backend/app/services/agent/run_service.py:257-263,413-434,479-480,571-579`）。
+当前代码证实的是运行配置快照；工具策略快照不在此处宣称已实现。
+
+**题目反馈口径**：未跳过且判定结果不是 `unknown` 时，反馈区展示「判分器未匹配到的参考要点」；
+边界说明（只表示参考答案的要点没有被匹配到）在 `title` 里，不再写成对学习者的缺陷断言
+（`frontend/src/pages/StudyWorkbenchPage.tsx:803-827`）。
+
+**Agent persona**：产品行为合同只在后端一份 `PRODUCT_PERSONA`（`backend/app/services/agent/prompt.py:31-37`），
+由 `runtime_assembly.persona_patch_text()` 写成 DSH 的 `system-prompt.personaPrefix`
+（`backend/app/services/agent/runtime_assembly.py:102-121`）；规则 4 只允许使用本次提供的有限只读学习状态快照，
+快照之外的资料库、笔记等内容不可访问；规则 5 要求先回应用户当前问题。
+
+**工作区布局快照（已接线）**：`AppShell` 只实例化一次持久化控制器（`frontend/src/components/layout/AppShell.tsx:168,491-510`），
+编排全部归 `frontend/src/lib/workspace/workspace-persistence.ts`：挂载时读一次服务端快照（坏快照只重置布局）、
+结构变化去抖 800 ms 后保存、`unavailable` 静默降级为纯本地（`:24,110-121,190-250`）；冲突时保留本地布局、
+由「保留本地布局 / 采用服务端布局」二选一，保存失败可重试（`:255-315`；
+`frontend/src/components/workspace-host/WorkspaceSyncStatus.tsx:41-90`）。
 
 依据：[解析](../backend/app/services/document_parsers.py)、
 [单元](../backend/app/services/learning_unit_service.py)、
@@ -112,7 +143,6 @@ revision sidecar 构成存储。Windows Desktop 是主要交付形态，当前�
 | Decision / Policy | immutable basis/trace、stale fingerprint gate；确定性 BUILD/DIAGNOSE、DEFER/STOP；排序为工程 heuristic | 无用户 Policy 集成；未实现完整 VERIFY/MAINTAIN 或个性化模式/截止期策略 |
 | Learning Loop Projection / Action Session | 薄只读投影；trace+append-only event 原子执行 retrieval_probe 或 grounded review，支持完成/放弃 | 无公共 API/UI；阅读完成只记录活动，不产生 competence Evidence；无自动下一步/BUILD→probe |
 | 资料自由问答 | 已注册 `/api/documents/{document_id}/ask`，FTS5 + LLM、有来源 | 未接入当前正式路由；界面属 P1，不是 RAG Chat 主路径 |
-| Mock 路由 | 固定示例返回仍注册；`/api/documents/current` 是 mock | 不作为正式资料/学习能力或真实数据库事实 |
 
 依据：[实际 API 注册](../backend/app/api/router.py)、[正式前端路由](../frontend/src/routes/index.tsx)、[启动门](../frontend/src/components/desktop/AppStartupGate.tsx)、[前端 API](../frontend/src/lib/api.ts)、[Goal/Objective](../backend/app/services/goal_objective_service.py)、[Evidence](../backend/app/services/evidence_interpretation_service.py)、[聚合](../backend/app/services/evidence_aggregation_service.py)、[Policy](../backend/app/services/deterministic_policy_service.py)、[Session](../backend/app/services/action_session_service.py)。内部服务的技术合同保留在相应既有文档，不能因此列为用户已交付。
 
@@ -139,7 +169,7 @@ revision sidecar 构成存储。Windows Desktop 是主要交付形态，当前�
 | 静态资源路径未校验目录归属 | [main.py](../backend/app/main.py) 中 SPA fallback 直接拼接路径；请求级风险尚未复现 | A03 |
 | 主线服务健康探测只判断成功状态 | [Tauri](../frontend/src-tauri/src/lib.rs)；PR #69 已有未合并身份校验候选，版本仅作诊断，Windows 验收待收口 | A04 / Issue #11，复用现有候选 |
 | 上传同步解析阻塞异步处理；全量读取后限制大小 | [documents.py](../backend/app/api/documents.py)；未进行慢资料耗时测量 | A05 |
-| 0.1 备份恢复显式禁用 | `POST /api/backups/{snapshot_id}/restore` 与 service 入口以 `BACKUP_RESTORE_DISABLED` 拒绝；并发写入互斥、跨数据根路径重写及 journal/启动恢复尚未验证安全。创建、校验和列出备份仍可用；当前前端没有恢复按钮。 | A06（恢复安全待独立修复与验收） |
+| 0.1 备份恢复显式禁用 | `POST /api/backups/{snapshot_id}/restore` 与 service 入口以 `BACKUP_RESTORE_DISABLED` 拒绝；并发写入互斥、跨数据根路径重写及 journal/启动恢复尚未验证安全。设置页已接创建、列出与逐项核对（`frontend/src/components/settings/BackupsCard.tsx:18-30,254-256`），但没有恢复控件。 | A06（恢复安全待独立修复与验收） |
 | 历史列表规模成本 | [list_history](../backend/app/services/recall_service.py) 全量列表逐项读取详情；未做性能测试 | B01 |
 | 启动台已移除；启动失败重试与诊断入口在启动门与设置页 | [AppStartupGate](../frontend/src/components/desktop/AppStartupGate.tsx)、[诊断](../frontend/src/components/settings/LocalServiceDiagnostics.tsx)；Windows 候选验收仍未收口 | A10（已落地，待验收） |
 | 完整真实 AI 与 Windows 候选证据待收口 | 第 3 节的部分通过不能补齐 PRD 全部条件 | A08/A09 |
@@ -153,9 +183,17 @@ PDF/PPTX 的页级定位、复杂版面、提取顺序等已知边界仍须准�
 清理或验证用户其他机器上的工作区。不能把旧的“24+1 文件”当作当前环境事实。
 主线已选择性发展相关能力，不整体移植旧候选；未来要采用旧实验时重新冻结身份并比较。
 
-DSH Agent、交互式理解、断点续学、困惑标记、对比辨析、渐进提示、错例修复及日期复习
-均为后续候选，不声明已有产品集成。完整 Goal/Policy、Formal Verification、同步、
-全面 OCR、高级算法和 4B2 继续延期。既有多个资料独立保存不等于跨资料知识融合。
+DSH Agent 已由启动期装配接入（`docs/decisions/ADR-agent-runtime-assembly.md`），当前
+范围是**带学习上下文的多轮只读对话**（`docs/decisions/ADR-agent-learning-loop-continuity.md`）：
+同一 `conversationId` 的有界历史进入真实 DSH prompt，assistant 回复与 run 终态同事务写入
+`messages`，刷新/重启可继续；用户可显式选择可选目标与当前学习单元的节选，预览即发送；
+`completed` 回复可由用户确认保存为笔记并关联冻结的目标。仍然没有工作台工具（MCP
+`mcp-zhifan` 入口已于 2026-11-15 移除，见 `docs/DECISIONS.md`）、没有内置 shell/fs/web 工具，写操作仍只走 `ActionDispatcher`；
+笔记页暂不展示笔记↔目标关联。是否随发布打包 DSH 运行时（`ZHIFAN_DSH_BIN` /
+`deepseek-harness-runtime-bin`）尚未决定，默认构建因此仍是 `no_runtime`。
+交互式理解、断点续学、困惑标记、对比辨析、渐进提示、错例修复及日期复习仍为后续候选，
+不声明已有产品集成。完整 Goal/Policy、Formal Verification、同步、全面 OCR、高级算法
+和 4B2 继续延期。既有多个资料独立保存不等于跨资料知识融合。
 
 README 的公开可下载版本仍是 `v0.1-alpha`；源码维护候选已提升为 `v0.2-alpha.1`
 （SemVer `0.2.0-alpha.1`，待重新构建）。本轮未核验公开资产，不把版本提升当作

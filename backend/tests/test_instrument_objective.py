@@ -289,14 +289,22 @@ def test_real_bound_review_exact_version_replay_and_reprocess_retention(live):
     from tests.historical_performance import seed_historical_performance
     seeded = seed_historical_performance(q.id, "完全错误的无关回答", db_path=path)
     assert seeded.weakness_item_id
-    assert get_or_create_review_task(seeded.weakness_item_id, db_path=path)
+    # 版本溯源需要冻结前历史任务，使用显式种子保留原始 Instrument。
+    from tests.legacy_review_fixtures import seed_task, seed_unknown_validation, snapshot
+    with closing(database.get_connection(path)) as conn, conn:
+        task_id = seed_task(conn, seeded.weakness_item_id, status="awaiting_validation")
+    assert get_or_create_review_task(seeded.weakness_item_id, db_path=path).id == task_id
     tasks = client.get(f"/api/documents/{doc}/review-tasks").json()["tasks"]
     task = tasks[0]["id"]
-    assert client.post(f"/api/review-tasks/{task}/start").status_code == 200
-    assert client.post(f"/api/review-tasks/{task}/complete").status_code == 200
     delivery = client.get(f"/api/review-tasks/{task}/validation-question")
     assert delivery.status_code == 200 and delivery.json()["questionId"] == q.id
     body = {"answer": q.answer, "idempotencyKey": "bound-review"}
+    frozen = snapshot(path)
+    rejected = client.post(f"/api/review-tasks/{task}/validate", json=body)
+    assert rejected.status_code == 409
+    assert rejected.json()["detail"]["code"] == "LEGACY_WEAKNESS_READ_ONLY"
+    assert snapshot(path) == frozen
+    seed_unknown_validation(path, task, answer=q.answer, key=body["idempotencyKey"])
     validated = client.post(f"/api/review-tasks/{task}/validate", json=body)
     assert validated.status_code == 200 and validated.json()["result"] == "unknown"
     assert validated.json()['taskStatus'] == 'awaiting_validation'

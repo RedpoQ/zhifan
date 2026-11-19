@@ -1,5 +1,16 @@
 import type {
   ActiveReviewTaskStatus,
+  AgentActiveProviderResponse,
+  AgentCapability,
+  AgentProvider,
+  AgentProviderConnectionTest,
+  AgentProviderListResponse,
+  AgentProviderPrice,
+  AgentProviderPriceListResponse,
+  AgentProviderPriceRequest,
+  AgentProviderRequest,
+  AgentUsageByModelReport,
+  AgentUsageDailyReport,
   ReadingResponse,
   RecallQuestion,
   LearningRecord,
@@ -7,19 +18,15 @@ import type {
   SelfAssessment,
   AnswerPayload,
   AnswerSubmitResponse,
-  AskDocumentQuestionResponse,
   DocumentDetailResponse,
   DocumentListResponse,
   GenerateLearningUnitsResponse,
   GenerateQuestionsResponse,
+  HideLearningUnitResponse,
   LearningUnitListResponse,
+  MergeLearningUnitsResponse,
   NextPracticeQuestionResponse,
   QuestionListResponse,
-  QAViewData,
-  QaMockResponse,
-  QuizResponse,
-  SettingsResponse,
-  SourceResponse,
   ReprocessDocumentResponse,
   ReviewTaskListResponse,
   ReviewTaskResponse,
@@ -27,8 +34,6 @@ import type {
   ReviewValidationResponse,
   UploadDocumentResponse,
   WeaknessItemListResponse,
-  WrongQuestionDetailResponse,
-  WrongQuestionListItemResponse,
 } from '@/lib/api-types'
 import { createApiError } from '@/lib/api-errors'
 import { getTransport, type TransportResponse } from '@/lib/transport'
@@ -44,7 +49,7 @@ function parseJson<T>(response: TransportResponse): T {
 }
 
 type ErrorBody = {
-  detail?: string | { code?: string; message?: string }
+  detail?: string | { code?: string; message?: string; reason?: string; settingsPath?: string }
   code?: string
   message?: string
 }
@@ -52,15 +57,17 @@ type ErrorBody = {
 function readErrorCode(response: TransportResponse): {
   code: string | undefined
   message: string | undefined
+  reason: string | undefined
 } {
   try {
     const errorBody = JSON.parse(response.text) as ErrorBody | null
     const detail = errorBody?.detail
     if (typeof detail === 'string') {
-      return { code: undefined, message: detail }
+      return { code: undefined, message: detail, reason: undefined }
     }
     return {
       code: detail?.code ?? errorBody?.code,
+      reason: typeof detail?.reason === 'string' ? detail.reason : undefined,
       message:
         typeof detail?.message === 'string'
           ? detail.message
@@ -69,7 +76,7 @@ function readErrorCode(response: TransportResponse): {
             : undefined,
     }
   } catch {
-    return { code: undefined, message: undefined }
+    return { code: undefined, message: undefined, reason: undefined }
   }
 }
 
@@ -78,7 +85,7 @@ async function fetchJson<T>(path: string, fallbackMessage = '请求失败，请�
 
   if (!isSuccess(response.status)) {
     const errorInfo = readErrorCode(response)
-    throw createApiError(errorInfo.code, errorInfo.message ?? fallbackMessage)
+    throw createApiError(errorInfo.code, errorInfo.message ?? fallbackMessage, errorInfo.reason)
   }
 
   return parseJson<T>(response)
@@ -92,7 +99,7 @@ async function postRecall<T>(path: string, body: object = {}): Promise<T> {
   const response = await getTransport().send({ method: 'POST', path, json: body })
   if (!isSuccess(response.status)) {
     const info = readErrorCode(response)
-    throw createApiError(info.code, info.message ?? '学习记录操作失败')
+    throw createApiError(info.code, info.message ?? '学习记录操作失败', info.reason)
   }
   return parseJson<T>(response)
 }
@@ -150,30 +157,6 @@ export async function getDocumentById(
   return parseJson<DocumentDetailResponse>(response)
 }
 
-export function getSources() {
-  return fetchJson<SourceResponse[]>('/api/sources/mock')
-}
-
-export function getMockQA() {
-  return fetchJson<QaMockResponse>('/api/qa/mock')
-}
-
-export function getMockQuiz() {
-  return fetchJson<QuizResponse>('/api/quiz/mock')
-}
-
-export function getWrongQuestions() {
-  return fetchJson<WrongQuestionListItemResponse[]>('/api/wrong-questions/mock')
-}
-
-export function getWrongQuestion(id: string) {
-  return fetchJson<WrongQuestionDetailResponse>(`/api/wrong-questions/${id}`)
-}
-
-export function getSettings() {
-  return fetchJson<SettingsResponse>('/api/settings/mock')
-}
-
 const UPLOAD_ERROR_MESSAGES: Record<string, string> = {
   UNSUPPORTED_FILE_TYPE: '支持的格式：PDF / Markdown / PPTX / DOCX',
   FILE_TOO_LARGE: '文件过大，当前最大支持 10MB',
@@ -205,51 +188,6 @@ export async function uploadDocument(
 
   return parseJson<UploadDocumentResponse>(response)
 }
-
-const ASK_ERROR_MESSAGES: Record<string, string> = {
-  INVALID_QUESTION: '请输入问题',
-  DOCUMENT_NOT_FOUND: '文档不存在，请重新上传',
-  DOCUMENT_NOT_READY: '文档还未完成解析，请稍后再试',
-  LLM_NOT_CONFIGURED: '后端还没有配置 DeepSeek API Key，暂时无法生成回答',
-  LLM_FAILED: '回答生成失败，请稍后重试',
-}
-
-export async function askDocumentQuestion(
-  documentId: string,
-  question: string,
-  topK = 5,
-): Promise<AskDocumentQuestionResponse> {
-  const response = await getTransport().send({
-    method: 'POST',
-    path: `/api/documents/${documentId}/ask`,
-    json: { question: question.trim(), topK },
-  })
-
-  if (!isSuccess(response.status)) {
-    const errorInfo = readErrorCode(response)
-    const message =
-      ASK_ERROR_MESSAGES[errorInfo.code ?? ''] ??
-      errorInfo.message ??
-      '问答请求失败，请稍后重试'
-    throw createApiError(errorInfo.code, message)
-  }
-
-  return parseJson<AskDocumentQuestionResponse>(response)
-}
-
-export function mapQaToViewData(qa: QaMockResponse): QAViewData {
-  return {
-    question: qa.question,
-    answerTitle: '知返 AI 解析',
-    answerLead: qa.answer,
-    answerHighlight: qa.answer,
-    answerDetails: [
-      '当前为 FastAPI mock API 联调数据，用于验证问答、出处和题目生成入口的前端链路。',
-    ],
-    citations: qa.citationIds,
-  }
-}
-
 
 // ---------------------------------------------------------------------------
 // Learning Units API
@@ -303,6 +241,48 @@ export async function generateLearningUnits(
   return parseJson<GenerateLearningUnitsResponse>(response)
 }
 
+export async function hideLearningUnit(
+  unitId: string,
+): Promise<HideLearningUnitResponse> {
+  const response = await getTransport().send({
+    method: 'POST',
+    path: `/api/learning-units/${encodeURIComponent(unitId)}/hide`,
+  })
+
+  if (!isSuccess(response.status)) {
+    const errorInfo = readErrorCode(response)
+    const message =
+      LU_ERROR_MESSAGES[errorInfo.code ?? ''] ??
+      errorInfo.message ??
+      '移除章节失败'
+    throw createApiError(errorInfo.code, message)
+  }
+
+  return parseJson<HideLearningUnitResponse>(response)
+}
+
+export async function mergeLearningUnits(
+  targetUnitId: string,
+  sourceUnitId: string,
+): Promise<MergeLearningUnitsResponse> {
+  const response = await getTransport().send({
+    method: 'POST',
+    path: '/api/learning-units/merge',
+    json: { targetUnitId, sourceUnitId },
+  })
+
+  if (!isSuccess(response.status)) {
+    const errorInfo = readErrorCode(response)
+    const message =
+      LU_ERROR_MESSAGES[errorInfo.code ?? ''] ??
+      errorInfo.message ??
+      '合并章节失败'
+    throw createApiError(errorInfo.code, message)
+  }
+
+  return parseJson<MergeLearningUnitsResponse>(response)
+}
+
 export async function reprocessDocument(
   documentId: string,
 ): Promise<ReprocessDocumentResponse> {
@@ -329,7 +309,6 @@ export async function reprocessDocument(
 
 const Q_ERROR_MESSAGES: Record<string, string> = {
   LEARNING_UNIT_NOT_FOUND: '学习单元不存在',
-  NO_KEY_POINTS: '学习单元没有核心要点，无法生成检查题',
 }
 
 export async function getQuestions(
@@ -346,7 +325,7 @@ export async function getQuestions(
       Q_ERROR_MESSAGES[errorInfo.code ?? ''] ??
       errorInfo.message ??
       '获取检查题失败'
-    throw createApiError(errorInfo.code, message)
+    throw createApiError(errorInfo.code, message, errorInfo.reason)
   }
 
   return parseJson<QuestionListResponse>(response)
@@ -366,7 +345,7 @@ export async function generateQuestions(
       Q_ERROR_MESSAGES[errorInfo.code ?? ''] ??
       errorInfo.message ??
       '生成检查题失败'
-    throw createApiError(errorInfo.code, message)
+    throw createApiError(errorInfo.code, message, errorInfo.reason)
   }
 
   return parseJson<GenerateQuestionsResponse>(response)
@@ -462,11 +441,15 @@ export async function getWeaknessItems(
 
 const REVIEW_TASK_ERROR_MESSAGES: Record<string, string> = {
   DOCUMENT_NOT_FOUND: '文档不存在，请重新上传',
-  REVIEW_TASK_NOT_FOUND: '复习任务不存在，请返回队列刷新',
-  INVALID_REVIEW_TASK_TRANSITION: '当前任务状态已变化，请返回复习队列刷新',
-  INVALID_REVIEW_TASK_VALIDATION_STATE: '当前任务状态已变化，请返回复习队列刷新',
-  REVIEW_TASK_ASSOCIATION_BROKEN: '关联的原始题目已损坏，请返回复习队列重新处理',
+  REVIEW_TASK_NOT_FOUND: '复习任务不存在，请返回弱点刷新',
+  INVALID_REVIEW_TASK_TRANSITION: '当前任务状态已变化，请返回弱点刷新',
+  INVALID_REVIEW_TASK_VALIDATION_STATE: '当前任务状态已变化，请返回弱点刷新',
+  REVIEW_TASK_ASSOCIATION_BROKEN: '关联的原始题目已损坏，请返回弱点重新处理',
   IDEMPOTENCY_KEY_REUSED: '本次验证请求与已提交内容不一致，请刷新后重试',
+  // R1-005 phase 1: the weakness queue is history. The backend answers 409 so
+  // the row keeps its meaning; the client explains the freeze instead of
+  // pretending the task vanished.
+  LEGACY_WEAKNESS_READ_ONLY: '历史弱点任务已只读，请返回弱点',
 }
 
 export async function getReviewTasks(
@@ -603,4 +586,159 @@ export async function getWeaknessDetail(
 
 export function createAiTasks(documentId: string, unitId: string) {
   return postRecall<{ status: 'generated' | 'reused'; questions: RecallQuestion[]; rejectedCount?: number }>(`/api/documents/${encodeURIComponent(documentId)}/learning-units/${encodeURIComponent(unitId)}/ai-tasks`)
+}
+
+// ---------------------------------------------------------------------------
+// Agent Provider API
+// ---------------------------------------------------------------------------
+
+/**
+ * Wire codes come from `backend/app/api/agent.py` `_ERROR_STATUS`; the copy is
+ * mapped here (not in the component) so one code has one sentence everywhere,
+ * same as the upload/review mappings above.
+ *
+ * A stored provider is configuration, not readiness: `SOURCE_UNAVAILABLE` on a
+ * *configuration* endpoint does not happen, but a 503 from `.../test` or the
+ * capability endpoint is not a save failure — the settings screen keeps the
+ * form usable and says the runtime is missing.
+ */
+const AGENT_PROVIDER_ERROR_MESSAGES: Record<string, string> = {
+  RESOURCE_NOT_FOUND: '这个 Provider 已不存在，请刷新列表',
+  REVISION_CONFLICT: '同名 Provider 已存在，请换一个名称',
+  MODEL_CAPABILITY_UNSUPPORTED: 'Provider 配置不合法，请检查名称、地址与模型',
+  MODEL_NOT_CONFIGURED: '还没有可用的 Agent 运行时',
+  SOURCE_UNAVAILABLE: '本地服务缺少 Agent 运行时',
+  VALIDATION_FAILED: '输入不完整或格式不正确',
+  AUTH_INVALID: 'Provider 拒绝了这组凭据，请检查 API Key',
+  PROVIDER_UNAVAILABLE: '连不上 Provider，请检查网络与地址',
+}
+
+/**
+ * Keeps the frozen domain `code` on the thrown error. Two callers need it: the
+ * edit form only shows a sentence, while the models.json import must classify
+ * each provider as created / already exists / invalid without matching copy.
+ */
+export class AgentProviderRequestError extends Error {
+  readonly code: string | undefined
+
+  constructor(code: string | undefined, message: string) {
+    super(message)
+    this.name = 'AgentProviderRequestError'
+    this.code = code
+  }
+}
+
+async function agentProviderRequest<T>(
+  method: 'GET' | 'POST' | 'PUT' | 'DELETE',
+  path: string,
+  options: { json?: object; query?: Record<string, string> } = {},
+): Promise<T> {
+  const response = await getTransport().send({
+    method,
+    path,
+    ...(options.json !== undefined ? { json: options.json } : {}),
+    ...(options.query !== undefined ? { query: options.query } : {}),
+  })
+
+  if (!isSuccess(response.status)) {
+    const info = readErrorCode(response)
+    throw new AgentProviderRequestError(
+      info.code,
+      AGENT_PROVIDER_ERROR_MESSAGES[info.code ?? ''] ?? info.message ?? 'Provider 配置请求失败',
+    )
+  }
+
+  if (response.status === 204 || response.text.trim() === '') {
+    return undefined as T
+  }
+
+  return parseJson<T>(response)
+}
+
+function providerPath(providerId: string) {
+  return `/api/agent/providers/${encodeURIComponent(providerId)}`
+}
+
+export function listAgentProviders(): Promise<AgentProviderListResponse> {
+  return agentProviderRequest<AgentProviderListResponse>('GET', '/api/agent/providers')
+}
+
+/**
+ * The one entry that changes which provider a run without `profileId` uses.
+ *
+ * There is deliberately no `isActive` field on a provider: the stored choice is
+ * a single fact (`agent_settings.active_provider_id`) reported by the list,
+ * capability and this response. Creation only claims it when it is unset and
+ * deletion clears it through the foreign key, so the settings screen must not
+ * invent a second selection by ordering the list.
+ */
+export function setAgentActiveProvider(
+  providerId: string,
+): Promise<AgentActiveProviderResponse> {
+  return agentProviderRequest<AgentActiveProviderResponse>('PUT', '/api/agent/active-provider', {
+    json: { providerId },
+  })
+}
+
+export function createAgentProvider(request: AgentProviderRequest): Promise<AgentProvider> {
+  return agentProviderRequest<AgentProvider>('POST', '/api/agent/providers', { json: request })
+}
+
+export function updateAgentProvider(
+  providerId: string,
+  request: AgentProviderRequest,
+): Promise<AgentProvider> {
+  return agentProviderRequest<AgentProvider>('PUT', providerPath(providerId), { json: request })
+}
+
+export function deleteAgentProvider(providerId: string): Promise<void> {
+  return agentProviderRequest<void>('DELETE', providerPath(providerId))
+}
+
+export function testAgentProvider(providerId: string): Promise<AgentProviderConnectionTest> {
+  // A real probe against the provider; it writes nothing. The timeout is longer
+  // than the default because the backend dials an external endpoint.
+  return agentProviderRequest<AgentProviderConnectionTest>(
+    'POST',
+    `${providerPath(providerId)}/test`,
+  )
+}
+
+export function listAgentProviderPrices(
+  providerId: string,
+): Promise<AgentProviderPriceListResponse> {
+  return agentProviderRequest<AgentProviderPriceListResponse>(
+    'GET',
+    `${providerPath(providerId)}/prices`,
+  )
+}
+
+export function setAgentProviderPrice(
+  providerId: string,
+  request: AgentProviderPriceRequest,
+): Promise<AgentProviderPrice> {
+  return agentProviderRequest<AgentProviderPrice>(
+    'PUT',
+    `${providerPath(providerId)}/prices`,
+    { json: request },
+  )
+}
+
+export function deleteAgentProviderPrice(providerId: string, modelId: string): Promise<void> {
+  // `modelId` travels as a query parameter because a model id may contain `/`.
+  return agentProviderRequest<void>('DELETE', `${providerPath(providerId)}/prices`, {
+    query: { modelId },
+  })
+}
+
+export function getAgentUsageDaily(): Promise<AgentUsageDailyReport> {
+  return agentProviderRequest<AgentUsageDailyReport>('GET', '/api/agent/usage/daily')
+}
+
+export function getAgentUsageByModel(): Promise<AgentUsageByModelReport> {
+  return agentProviderRequest<AgentUsageByModelReport>('GET', '/api/agent/usage/by-model')
+}
+
+export function getAgentCapability(): Promise<AgentCapability> {
+  return agentProviderRequest<AgentCapability>('GET', '/api/agent/capability')
 }

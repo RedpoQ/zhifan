@@ -22,19 +22,19 @@ export function ReadingNav({ documentId, unitId, reading }: ReadingNavProps) {
     switch (reading.status) {
       case 'RESOLVED':
         return (
-          <Badge variant="secondary" className="gap-1 font-medium text-[var(--success-text)] bg-[var(--success-bg)] border-[var(--success-border)]">
+          <Badge variant="secondary" data-state="RESOLVED" className="gap-1 font-medium text-[var(--success-text)] bg-[var(--success-bg)] border-[var(--success-border)]">
             来源已定位
           </Badge>
         )
       case 'PAGE_SCOPE':
         return (
-          <Badge variant="outline" className="gap-1 font-medium text-[var(--warning-text)] bg-[var(--warning-bg)] border-[var(--warning-border)]">
+          <Badge variant="outline" data-state="PAGE_SCOPE" className="gap-1 font-medium text-[var(--warning-text)] bg-[var(--warning-bg)] border-[var(--warning-border)]">
             页级范围提取
           </Badge>
         )
       case 'UNLOCATABLE':
         return (
-          <Badge variant="destructive" className="gap-1 font-medium">
+          <Badge variant="destructive" data-state="UNLOCATABLE" className="gap-1 font-medium">
             无法定位原文
           </Badge>
         )

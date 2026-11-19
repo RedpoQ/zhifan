@@ -10,49 +10,76 @@ What this module owns:
   creation and echoed unchanged afterwards; a read never rewrites them, because
   the frontend decoder decides from those two numbers whether it can render the
   document at all (§6.2);
-* the ``revision``. It starts at 1 and this slice has **no** ``update_artifact``:
-  one creation writes one row, and every later access is a read. Returning a
-  revision the store did not produce would invite a client to send an
-  ``expectedRevision`` that can never match.
+* the ``revision``. It starts at 1 and the only update is
+  :func:`update_artifact`, which refreshes an ``interactive_html`` explainer
+  cache row in place (document/raw/title/updated_at) without bumping
+  ``revision``: explainers have no submission CAS. ``openui`` / ``lesson`` stay
+  write-once — one creation writes one row, and every later access is a read.
 
 What it does **not** own: the component tree. ``document`` is opaque here — it is
 stored verbatim and read back byte-identical; validity, whitelisting and
 degradation belong to the frontend ``decodeOpenUIArtifact`` /
-``validateOpenUIDocument`` (§6.1). Also not owned: the tool that produces
+``validateOpenUIDocument`` (§6.1), and the interactive-html safety checks belong
+to ``interactive_explainer_service``. Also not owned: the tool that produces
 artifacts (W2) and the cleanup policy for ``ephemeral`` rows.
 
-All SQL lives in ``app/storage/artifact_repository.py``; the API layer only
-validates input and maps error codes, so it never imports ``app.storage``
-(gate G10) and asks :func:`default_db_path` instead.
+All SQL lives in ``app/storage/artifact_repository.py`` except the one
+``UPDATE`` in :func:`update_artifact`; the API layer only validates input and
+maps error codes, so it never imports ``app.storage`` (gate G10) and asks
+:func:`default_db_path` instead.
 """
 from __future__ import annotations
 
 import json
+import re
 import uuid
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any, Mapping, Sequence, TypedDict
 
-from app.services.activity_service import ActivityError
+from app.models.choice_criterion import (
+    ChoiceInstrument,
+    choice_criterion,
+    instrument_from_metadata,
+    instrument_metadata,
+)
+from app.services import activity_service
+from app.services import artifact_followup_service
 from app.storage import database as storage_database
 from app.storage.artifact_repository import get_artifact as _get_artifact_row
 from app.storage.artifact_repository import insert_artifact
 from app.storage.database import connection, readonly_connection
+from app.storage.repositories import get_question
 
 #: The domain error class this module raises, reused rather than redefined: a
 #: teaching artifact is produced inside a learning activity, and the only frozen
 #: code this slice can report is ``RESOURCE_NOT_FOUND`` (§1.5). Adding an
 #: ``ArtifactError`` class here would be a second implementation of the same
 #: thing, so the alias only names what the API layer catches.
-ArtifactError = ActivityError
+ArtifactError = activity_service.ActivityError
 
-#: Mirrors the ``CHECK`` on ``artifacts.kind``. ``lesson`` is the plan's second
-#: teaching shape; ``openui`` is the only one this slice renders.
-ARTIFACT_KINDS = ("openui", "lesson")
+#: Domain kinds the service accepts. ``interactive_html`` is persisted with the
+#: existing ``lesson`` kind (``artifacts.kind`` has ``CHECK (openui, lesson)``)
+#: plus a ``renderer_kind`` of ``interactive_html``; the read projection maps it
+#: back. The ``artifact.create`` tool keeps its own narrower scope (openui/lesson).
+ARTIFACT_KINDS = ("openui", "lesson", "interactive_html")
 
-#: The renderer that interprets a ``kind``. One kind, one renderer — the column
-#: exists so a future kind can point at a different renderer without a migration.
-RENDERER_KINDS: Mapping[str, str] = {"openui": "openui", "lesson": "lesson"}
+#: The renderer that interprets a ``kind``. ``interactive_html`` is its own
+#: renderer: a self-contained HTML/CSS/Vanilla JS explainer, not an OpenUI tree.
+RENDERER_KINDS: Mapping[str, str] = {
+    "openui": "openui",
+    "lesson": "lesson",
+    "interactive_html": "interactive_html",
+}
+
+#: What a domain ``kind`` is persisted as. ``interactive_html`` reuses ``lesson``
+#: because the ``kind`` column is a closed set; ``renderer_kind`` carries the
+#: distinction and therefore survives a restart read-back.
+STORED_KINDS: Mapping[str, str] = {
+    "openui": "openui",
+    "lesson": "lesson",
+    "interactive_html": "lesson",
+}
 
 #: An artifact is created at revision 1; later slices may add an update path.
 FIRST_REVISION = 1
@@ -76,6 +103,10 @@ class ArtifactView(TypedDict):
     ephemeral: bool
     revision: int
     runId: str | None
+    practiceQuestionId: str | None
+    #: 0019: the verified option binding a submission may name, or ``None``.
+    #: Options + interaction mode only - never the correct key set.
+    practiceChoice: dict[str, Any] | None
     createdAt: str
     updatedAt: str
 
@@ -101,6 +132,8 @@ def create_artifact(
     schema_version: int,
     run_id: str | None = None,
     ephemeral: bool = False,
+    practice_question_id: str | None = None,
+    artifact_id: str | None = None,
     db_path: Path | str,
 ) -> ArtifactView:
     """Persist one artifact and return the row as it was stored.
@@ -118,15 +151,23 @@ def create_artifact(
     catalog = _require_version(catalog_version, field="catalogVersion")
     ephemeral_flag = _require_flag(ephemeral)
     artifact_run_id = _optional_text(run_id)
+    practice_binding = _optional_text(practice_question_id)
 
-    artifact_id = f"art_{uuid.uuid4().hex}"
+    identifier = (
+        _require_artifact_id(artifact_id)
+        if artifact_id is not None
+        else f"art_{uuid.uuid4().hex}"
+    )
     timestamp = _now()
 
     with connection(Path(db_path)) as conn:
+        # The option binding is derived from the stored Question, never from the
+        # request: a card cannot declare an option set the question does not have.
+        practice_choice_json = _practice_choice_metadata(conn, practice_binding)
         insert_artifact(
             conn,
-            artifact_id=artifact_id,
-            kind=artifact_kind,
+            artifact_id=identifier,
+            kind=STORED_KINDS[artifact_kind],
             title=artifact_title,
             renderer_kind=RENDERER_KINDS[artifact_kind],
             schema_version=schema,
@@ -139,11 +180,61 @@ def create_artifact(
             run_id=artifact_run_id,
             created_at=timestamp,
             updated_at=timestamp,
+            practice_question_id=practice_binding,
+            practice_choice_json=practice_choice_json,
         )
-        row = _get_artifact_row(conn, artifact_id)
+        row = _get_artifact_row(conn, identifier)
 
     if row is None:  # pragma: no cover - the insert above either worked or raised
         raise RuntimeError("artifact row was not readable after insert")
+    return _view(row)
+
+
+def update_artifact(
+    *,
+    artifact_id: str,
+    title: str | None,
+    document: Any,
+    raw: str,
+    db_path: Path | str,
+) -> ArtifactView:
+    """Refresh an existing interactive-html explainer cache row in place.
+
+    This is the only update path this slice has, and it exists for
+    ``interactive_explainer_service``: a cache entry keeps its domain-stable id
+    while its declarative content is refreshed. It writes only ``title`` /
+    ``document_json`` / ``raw`` / ``updated_at``; ``revision`` stays ``1`` because
+    explainers have no submission CAS, and ``schema_version`` /
+    ``catalog_version`` are creation-time facts. Only ``interactive_html`` rows
+    may be refreshed: ``openui`` / ``lesson`` stay write-once (§6.1).
+    """
+    identifier = _readable_identifier(artifact_id)
+    document_json = _serialize_document(document)
+    artifact_raw = _require_raw(raw)
+    artifact_title = _require_title(title) if title is not None else None
+    timestamp = _now()
+
+    with connection(Path(db_path)) as conn:
+        existing = _get_artifact_row(conn, identifier or "")
+        if existing is None:
+            raise ArtifactError("RESOURCE_NOT_FOUND", "交互内容不存在。", 404)
+        if existing["renderer_kind"] != "interactive_html":
+            raise ValueError("update_artifact 只能刷新 interactive_html 缓存。")
+        conn.execute(
+            """
+            UPDATE artifacts
+               SET title = COALESCE(?, title),
+                   document_json = ?,
+                   raw = ?,
+                   updated_at = ?
+             WHERE id = ?;
+            """,
+            (artifact_title, document_json, artifact_raw, timestamp, identifier),
+        )
+        row = _get_artifact_row(conn, identifier)
+
+    if row is None:  # pragma: no cover - the update above either worked or raised
+        raise RuntimeError("artifact row was not readable after update")
     return _view(row)
 
 
@@ -158,17 +249,141 @@ def get_artifact(artifact_id: str, *, db_path: Path | str) -> ArtifactView:
     return _view(row)
 
 
+def submit_artifact_answer(
+    *,
+    artifact_id: str,
+    expected_revision: int,
+    component_id: str,
+    answer: Mapping[str, Any],
+    hint_used: bool = False,
+    submitted_at: str | None = None,
+    db_path: Path | str,
+) -> dict[str, Any]:
+    """Persist one learner submission on an OpenUI artifact as an ``app_observed`` row."""
+
+    artifact = get_artifact(artifact_id, db_path=db_path)
+    if expected_revision != artifact["revision"]:
+        raise ArtifactError("REVISION_CONFLICT", "交互内容版本已变化。", 409)
+
+    clean_component = (component_id or "").strip()
+    if not clean_component:
+        raise ArtifactError("INVALID_OBSERVATION", "组件标识不能为空。", 422)
+
+    answer_kind = answer.get("kind") if isinstance(answer, Mapping) else None
+    selected_keys: tuple[str, ...] | None = None
+    if answer_kind == "short-answer":
+        raw_answer = answer.get("text")
+        if not isinstance(raw_answer, str) or not raw_answer.strip():
+            raise ArtifactError("INVALID_OBSERVATION", "回答内容不能为空。", 422)
+        body_text = raw_answer.strip()
+    elif answer_kind == "choice":
+        # A choice submission can only name options of the binding this card was
+        # created with. Its free-text field is *not* a selection: an arbitrary
+        # string cannot become part of a closed set, so it is neither judged nor
+        # kept as the observation's body. The body states what this server
+        # resolved instead (option texts for named keys, ``选项 #n`` otherwise).
+        selected_keys = _selected_option_keys(answer, artifact=artifact)
+        selected_indices = _selected_option_indices(answer)
+        if selected_keys is None and selected_indices is None:
+            raise ArtifactError(
+                "INVALID_OBSERVATION", "选择作答需要提供选项 key 或选项下标。", 422
+            )
+        body_text = _choice_body_text(
+            artifact=artifact,
+            selected_keys=selected_keys,
+            selected_indices=selected_indices,
+        )
+    else:
+        raise ArtifactError("INVALID_OBSERVATION", "不支持的回答类型。", 422)
+
+    activity_id = f"activity-openui-{artifact_id}-r{expected_revision}"
+    resource = {
+        "kind": "openui",
+        "id": artifact_id,
+        "revision": str(expected_revision),
+    }
+    try:
+        activity = activity_service.get_activity(activity_id, db_path=db_path)
+    except activity_service.ActivityError as exc:
+        if exc.code != "RESOURCE_NOT_FOUND":
+            raise
+        try:
+            activity = activity_service.start_activity(
+                activity_kind="teaching",
+                title=artifact["title"],
+                resources=[resource],
+                activity_id=activity_id,
+                db_path=db_path,
+            )
+        except activity_service.ActivityError as race_exc:
+            if race_exc.code != "IDEMPOTENCY_CONFLICT":
+                raise
+            activity = activity_service.get_activity(activity_id, db_path=db_path)
+
+    write = activity_service.record_observation(
+        activity_id=activity["id"],
+        resource=resource,
+        source_type="app_observed",
+        method="openui_submission",
+        dedupe_key=f"openui:{artifact_id}:{expected_revision}:{clean_component}",
+        occurred_at=submitted_at,
+        observed_revision=str(expected_revision),
+        hint_used=bool(hint_used),
+        body=body_text,
+        details={
+            "componentId": clean_component,
+            # A choice answer's free text is a client claim, not a fact: the
+            # resolved body above is what this server stands behind.
+            "answer": {
+                key: value
+                for key, value in dict(answer).items()
+                if not (answer_kind == "choice" and key == "text")
+            },
+        },
+        db_path=db_path,
+    )
+
+    # The observation above is the fact that must survive; the follow-up below
+    # only calls the existing owners (answer service for the verdict and the
+    # weakness row, review-session service for the schedule). It never writes
+    # their state directly and never fails the submission: a refusal is reported
+    # in ``feedback.notes`` so the client can say what did not happen.
+    feedback = artifact_followup_service.record_practice_followup(
+        artifact=artifact,
+        component_id=clean_component,
+        answer_kind=str(answer_kind),
+        answer_text=body_text,
+        selected_option_keys=selected_keys,
+        hint_used=bool(hint_used),
+        observation_id=str(write.observation.get("id") or ""),
+        revision=int(expected_revision),
+        db_path=db_path,
+    )
+    return {
+        "status": write.status,
+        "observation": write.observation,
+        "activityId": activity["id"],
+        "feedback": feedback,
+    }
+
+
 # ---------------------------------------------------------------------------
 # Stored row -> wire view
 # ---------------------------------------------------------------------------
 
 
 def _view(row: Mapping[str, Any]) -> ArtifactView:
+    stored_choice = row.get("practice_choice_json")
+    stored_kind = row["kind"]
+    renderer_kind = row["renderer_kind"]
+    # ``interactive_html`` is persisted as ``lesson`` + its own renderer; the
+    # wire view speaks the domain kind, not the storage workaround.
+    view_kind = "interactive_html" if renderer_kind == "interactive_html" else stored_kind
     return ArtifactView(
         artifactId=row["id"],
-        kind=row["kind"],
+        kind=view_kind,
         title=row["title"],
-        rendererKind=row["renderer_kind"],
+        rendererKind=renderer_kind,
         schemaVersion=int(row["schema_version"]),
         catalogVersion=int(row["catalog_version"]),
         raw=row["raw"],
@@ -177,9 +392,137 @@ def _view(row: Mapping[str, Any]) -> ArtifactView:
         ephemeral=bool(row["ephemeral"]),
         revision=int(row["revision"]),
         runId=row["run_id"],
+        practiceQuestionId=row["practice_question_id"],
+        practiceChoice=_stored_choice_metadata(stored_choice),
         createdAt=row["created_at"],
         updatedAt=row["updated_at"],
     )
+
+
+def _stored_choice_metadata(value: object) -> dict[str, Any] | None:
+    """The stored binding as read back, or ``None`` when it is not usable.
+
+    The column is written by this service only, but a read never trusts shape: a
+    row that does not parse is reported as "no verified option set" instead of
+    being handed to a client or a criterion as if it were an instrument.
+    """
+    if not isinstance(value, str) or not value:
+        return None
+    try:
+        parsed = json.loads(value)
+    except (TypeError, ValueError):
+        return None
+    instrument = instrument_from_metadata(parsed)
+    if instrument is None:
+        return None
+    return instrument_metadata(instrument)
+
+
+def _practice_choice_metadata(conn: Any, question_id: str | None) -> str | None:
+    """Derive the verified option binding of a bound card from its question.
+
+    Only the question's declared options and interaction mode are stored - never
+    the correct keys. Only a question with a *usable criterion* gets a binding (a
+    readable option list whose answer set can be judged); a text question, a
+    missing question or a malformed legacy row stores ``None``. The card stays a
+    valid card, it just has no verified option set to judge selections against.
+    """
+    if not question_id:
+        return None
+    question_row = get_question(conn, question_id)
+    if question_row is None:
+        return None
+    criterion = choice_criterion(question_row)
+    if criterion is None:
+        return None
+    return json.dumps(instrument_metadata(criterion.instrument), ensure_ascii=False)
+
+
+def _practice_choice_instrument(artifact: Mapping[str, Any]) -> ChoiceInstrument | None:
+    return instrument_from_metadata(artifact.get("practiceChoice"))
+
+
+def _selected_option_keys(
+    answer: Mapping[str, Any], *, artifact: Mapping[str, Any]
+) -> tuple[str, ...] | None:
+    """The selected option keys, or ``None`` when the submission names none.
+
+    Keys are only meaningful against the card's stored binding, so a submission
+    that names keys on a card without one is refused: the server has no option set
+    to check them against, and accepting them would let the client define the
+    criterion.
+    """
+    raw = answer.get("selectedOptionKeys")
+    if raw is None:
+        return None
+    if not isinstance(raw, list) or not raw:
+        raise ArtifactError("INVALID_OBSERVATION", "选项 key 必须是非空数组。", 422)
+    if any(not isinstance(item, str) or not item.strip() for item in raw):
+        raise ArtifactError("INVALID_OBSERVATION", "选项 key 必须是非空字符串。", 422)
+    keys = tuple(item.strip() for item in raw)
+    if len(set(keys)) != len(keys):
+        raise ArtifactError("INVALID_OBSERVATION", "选项 key 不能重复。", 422)
+    instrument = _practice_choice_instrument(artifact)
+    if instrument is None:
+        raise ArtifactError(
+            "INVALID_OBSERVATION", "这张卡片没有可验证的选项绑定，不能按选项 key 判定。", 422
+        )
+    if not set(keys) <= instrument.keys:
+        raise ArtifactError(
+            "INVALID_OBSERVATION", "选项 key 不属于这张卡片绑定的题目选项。", 422
+        )
+    if instrument.allows_multiple:
+        if not keys:
+            raise ArtifactError("INVALID_OBSERVATION", "多选至少需要一个选项。", 422)
+    elif len(keys) != 1:
+        raise ArtifactError(
+            "INVALID_OBSERVATION", "这道题只允许选择一个选项。", 422
+        )
+    return keys
+
+
+def _selected_option_indices(answer: Mapping[str, Any]) -> tuple[int, ...] | None:
+    """Selected indices, kept as display/record data only.
+
+    ``optionIndex`` is the pre-multi-select shape and is read as a one-element
+    selection so a legacy client keeps working. Indices are never resolved to
+    question keys: the server did not render this list, so the mapping would be a
+    guess (``choice_criterion`` explains why only keys can be judged).
+    """
+    raw = answer.get("optionIndices")
+    if raw is None:
+        single = answer.get("optionIndex")
+        if single is None:
+            return None
+        raw = [single]
+    if not isinstance(raw, list) or not raw:
+        raise ArtifactError("INVALID_OBSERVATION", "选项下标必须是非空数组。", 422)
+    indices: list[int] = []
+    for item in raw:
+        if isinstance(item, bool) or not isinstance(item, int) or item < 0:
+            raise ArtifactError("INVALID_OBSERVATION", "选项下标无效。", 422)
+        indices.append(item)
+    if len(set(indices)) != len(indices):
+        raise ArtifactError("INVALID_OBSERVATION", "选项下标不能重复。", 422)
+    return tuple(indices)
+
+
+def _choice_body_text(
+    *,
+    artifact: Mapping[str, Any],
+    selected_keys: tuple[str, ...] | None,
+    selected_indices: tuple[int, ...] | None,
+) -> str:
+    """What the observation states the learner picked, resolved server-side."""
+    instrument = _practice_choice_instrument(artifact)
+    if selected_keys is not None and instrument is not None:
+        selected = set(selected_keys)
+        return "\n".join(
+            option.text for option in instrument.options if option.key in selected
+        )
+    if selected_indices is not None:
+        return "、".join(f"选项 #{index + 1}" for index in selected_indices)
+    return ""
 
 
 # ---------------------------------------------------------------------------
@@ -190,6 +533,16 @@ def _view(row: Mapping[str, Any]) -> ArtifactView:
 def _require_kind(value: object) -> str:
     if not isinstance(value, str) or value not in ARTIFACT_KINDS:
         raise ValueError(f"kind 必须是 {'/'.join(ARTIFACT_KINDS)} 之一，收到 {value!r}。")
+    return value
+
+
+_ARTIFACT_ID_PATTERN = re.compile(r"^art_[0-9a-f]{32}$")
+
+
+def _require_artifact_id(value: object) -> str:
+    """A caller-supplied id must be the domain id shape (``art_<32 hex>``)."""
+    if not isinstance(value, str) or not _ARTIFACT_ID_PATTERN.fullmatch(value):
+        raise ValueError(f"artifact_id 必须是 art_<32 位十六进制>，收到 {value!r}。")
     return value
 
 

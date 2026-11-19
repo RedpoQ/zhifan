@@ -481,18 +481,24 @@ answer = client.answer_with_context(question="什么是机器学习？", context
 - `409` `DOCUMENT_NOT_READY`：文档尚未就绪（status 不是 ready）
 - `422` `INVALID_QUESTION`：问题为空
 - `422`：topK 超出 1～10 范围
-- `502` `LLM_FAILED`：LLM 调用失败
-- `503` `LLM_NOT_CONFIGURED`：DEEPSEEK_API_KEY 未配置
+- `502` `LLM_FAILED`：模型调用失败
+- `503` `MODEL_NOT_CONFIGURED`：没有可用模型（`detail` 带 `reason` / `message` / `settingsPath`，
+  与出题、AI 学习任务同一个响应体；见 `docs/API_CONTRACT.md`）
 
 说明：
 
-- 该接口会读取 `DEEPSEEK_API_KEY` 环境变量
-- `DEEPSEEK_TIMEOUT_SECONDS` / `DEEPSEEK_MAX_TOKENS` / `DEEPSEEK_TEMPERATURE` 解析失败或取值越界时，接口返回 `503 LLM_NOT_CONFIGURED`
+- 模型来自设置页配置的 provider（当前选中 + 可读凭据）。只有数据库里**完全没有** provider 时
+  才回落到环境变量客户端（迁移前安装 / 开发与 CI），此时读 `DEEPSEEK_API_KEY` /
+  `ZHIFAN_LLM_API_KEY`（以及可选的 `DEEPSEEK_BASE_URL` / `DEEPSEEK_MODEL`）
+- 环境变量解析失败（如 `DEEPSEEK_TIMEOUT_SECONDS` 非法）不再有自己的码值：该路径视为无可用模型，
+  与其它情况一样返回 `503 MODEL_NOT_CONFIGURED`（`reason` 说明是「没配置」还是「没凭据」）
+- 旧码值 `LLM_NOT_CONFIGURED` 不再产生（前端只在 `src/lib/api-errors.ts` 一处做兼容映射）
 - 需要文档存在且 status 为 `ready`
 - API 响应不暴露 `contextChunks`
 - `502 LLM_FAILED` 的对外文案固定为 `failed to generate answer`，不透传内部异常细节
 - 测试不真实调用 DeepSeek
-- 当前仍未做前端接入
+- 前端入口：`src/components/workspace/QuestionAnswerCard.tsx`（挂载在
+  `src/pages/WorkspaceProcessingPage.tsx`）；没有可用模型时复用 `ModelGuidance` 引导，不显示错误框
 
 ## mock API 访问说明
 

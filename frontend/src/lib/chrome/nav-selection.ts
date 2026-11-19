@@ -33,7 +33,7 @@ import {
 } from '@/lib/routes'
 
 /** 冷启动（没有任何记忆）时的回落分区。 */
-export const DEFAULT_PRIMARY_NAV_ID: PrimaryNavId = 'overview'
+export const DEFAULT_PRIMARY_NAV_ID: PrimaryNavId = 'threads'
 
 type NavMemory = {
   /** 本会话最后真实访问过的一级分区（sticky 高亮的依据）。 */

@@ -7,6 +7,8 @@ from pathlib import Path
 
 import pytest
 
+from tests.model_support import JudgmentStubModel, use_stub_model
+
 from app.services.answer_service import _judge_answer, submit_answer
 from app.services.learning_unit_service import (
     generate_learning_units_for_document,
@@ -18,6 +20,12 @@ from app.services.question_service import (
 )
 from app.storage import database, init_database, insert_chunks, insert_document, insert_question
 from app.storage.repositories import list_answer_attempts, list_questions, list_weakness_items
+
+
+@pytest.fixture(autouse=True)
+def _stub_model(monkeypatch: pytest.MonkeyPatch) -> None:
+    """These tests are about persistence/answer flow, not model availability."""
+    use_stub_model(monkeypatch, JudgmentStubModel())
 
 
 @pytest.fixture()
@@ -200,3 +208,284 @@ def test_submit_answer_wrong_for_different_questions_creates_multiple_weakness_i
 def test_submit_answer_nonexistent(db: Path) -> None:
     result = submit_answer("nonexistent", "答案", db_path=db)
     assert result is None
+
+
+# ---------------------------------------------------------------------------
+# Hint dependency: its own weakness evidence class, never a failed criterion
+# ---------------------------------------------------------------------------
+
+
+def test_hint_used_records_a_hint_dependency_weakness_without_claiming_failure(
+    db: Path,
+) -> None:
+    from app.services.answer_service import (
+        HINT_DEPENDENCY_ERROR_REASON,
+        HINT_DEPENDENCY_MISSING_POINT,
+    )
+
+    q_id = _seed_full(db)
+    with database.get_connection(db) as conn:
+        from app.storage.repositories import get_question
+
+        standard = get_question(conn, q_id)["answer"]
+
+    result = submit_answer(q_id, standard, hint_used=True, db_path=db)
+    assert result is not None
+    # Reading a hint is not an answer failure: the Attempt keeps the verdict.
+    assert result.result == "correct"
+    assert result.weakness_item_id is not None
+
+    with database.get_connection(db) as conn:
+        from app.storage.repositories import get_weakness_item
+
+        weakness = get_weakness_item(conn, result.weakness_item_id)
+        attempts = list_answer_attempts(conn, q_id)
+
+    assert attempts[0]["result"] == "correct"
+    assert weakness["missing_point"] == HINT_DEPENDENCY_MISSING_POINT
+    assert weakness["error_reason"] == HINT_DEPENDENCY_ERROR_REASON
+    assert weakness["review_status"] == "pending"
+    assert weakness["attempt_id"] == result.attempt_id
+
+
+def test_hint_dependency_replay_returns_the_same_weakness_without_a_new_attempt(
+    db: Path,
+) -> None:
+    q_id = _seed_full(db)
+    with database.get_connection(db) as conn:
+        from app.storage.repositories import get_question
+
+        standard = get_question(conn, q_id)["answer"]
+
+    first = submit_answer(
+        q_id, standard, hint_used=True, idempotency_key="openui:art_x:r1:q1", db_path=db
+    )
+    second = submit_answer(
+        q_id, standard, hint_used=True, idempotency_key="openui:art_x:r1:q1", db_path=db
+    )
+
+    assert first is not None
+    assert second is not None
+    assert second.replayed is True
+    assert second.weakness_item_id == first.weakness_item_id
+
+    with database.get_connection(db) as conn:
+        attempts = list_answer_attempts(conn, q_id)
+        weakness_items = list_weakness_items(conn, "doc-001")
+
+    assert len(attempts) == 1
+    assert len(weakness_items) == 1
+
+
+def test_a_failed_criterion_keeps_its_own_weakness_when_a_hint_was_used(db: Path) -> None:
+    from app.services.answer_service import HINT_DEPENDENCY_MISSING_POINT
+
+    q_id = _seed_full(db)
+    result = submit_answer(q_id, "完全不相关的回答", hint_used=True, db_path=db)
+
+    assert result is not None
+    assert result.result == "wrong"
+    with database.get_connection(db) as conn:
+        weakness_items = list_weakness_items(conn, "doc-001")
+
+    assert len(weakness_items) == 1
+    assert weakness_items[0]["missing_point"] != HINT_DEPENDENCY_MISSING_POINT
+
+
+def test_hint_dependency_never_overwrites_an_existing_failure_weakness(db: Path) -> None:
+    from app.services.answer_service import HINT_DEPENDENCY_MISSING_POINT
+    from app.storage.repositories import get_question, get_weakness_item
+
+    q_id = _seed_full(db)
+    with database.get_connection(db) as conn:
+        standard = get_question(conn, q_id)["answer"]
+
+    failed = submit_answer(q_id, "完全不相关的回答", db_path=db)
+    assert failed is not None and failed.weakness_item_id is not None
+    with database.get_connection(db) as conn:
+        before = get_weakness_item(conn, failed.weakness_item_id)
+
+    with_hint = submit_answer(q_id, standard, hint_used=True, db_path=db)
+    assert with_hint is not None
+    assert with_hint.result == "correct"
+    # The older failure is the stronger statement: its evidence is preserved.
+    assert with_hint.weakness_item_id == failed.weakness_item_id
+    assert with_hint.weakness_evidence == "preserved_failed_criterion"
+
+    with database.get_connection(db) as conn:
+        after = get_weakness_item(conn, failed.weakness_item_id)
+
+    assert after["missing_point"] == before["missing_point"]
+    assert after["error_reason"] == before["error_reason"]
+    assert after["attempt_id"] == before["attempt_id"]
+    assert after["missing_point"] != HINT_DEPENDENCY_MISSING_POINT
+    # It is queued to look at again, but its text is not rewritten.
+    assert after["review_status"] == "pending"
+
+
+def test_the_same_key_with_a_different_hint_flag_is_a_conflict(db: Path) -> None:
+    from app.services.answer_service import AnswerIdempotencyConflict
+
+    q_id = _seed_full(db)
+    submit_answer(q_id, "同一个回答", idempotency_key="key-1", db_path=db)
+
+    with pytest.raises(AnswerIdempotencyConflict):
+        submit_answer(q_id, "同一个回答", hint_used=True, idempotency_key="key-1", db_path=db)
+
+
+def test_hint_only_evidence_writes_an_explicitly_unmeasured_attempt(db: Path) -> None:
+    import json as _json
+
+    from app.services.answer_service import (
+        HINT_DEPENDENCY_MISSING_POINT,
+        record_hint_only_evidence,
+    )
+
+    q_id = _seed_full(db)
+    result = record_hint_only_evidence(
+        q_id, "choice:1", idempotency_key="openui-hint:art_x:r1:q1", db_path=db
+    )
+
+    assert result is not None
+    # No verdict is invented: nothing was measured, and the record says so.
+    assert result.result == "unknown"
+    assert result.weakness_item_id is not None
+    assert result.weakness_evidence == "hint_dependency"
+
+    with database.get_connection(db) as conn:
+        attempts = list_answer_attempts(conn, q_id)
+        weakness_items = list_weakness_items(conn, "doc-001")
+
+    assert len(attempts) == 1
+    assert attempts[0]["result"] == "unknown"
+    assert attempts[0]["missing_points_json"] == "[]"
+    context = _json.loads(attempts[0]["observation_context_json"])
+    assert context["observationKind"] == "unknown"
+    assert context["criterionApplicable"] is False
+    assert context["scorerRan"] is False
+    assert "hint_evidence_only" in context["limitations"]
+    assert len(weakness_items) == 1
+    assert weakness_items[0]["missing_point"] == HINT_DEPENDENCY_MISSING_POINT
+
+
+def test_hint_only_evidence_replays_without_a_second_attempt(db: Path) -> None:
+    from app.services.answer_service import record_hint_only_evidence
+
+    q_id = _seed_full(db)
+    first = record_hint_only_evidence(
+        q_id, "choice:1", idempotency_key="openui-hint:art_x:r1:q1", db_path=db
+    )
+    second = record_hint_only_evidence(
+        q_id, "choice:1", idempotency_key="openui-hint:art_x:r1:q1", db_path=db
+    )
+
+    assert first is not None
+    assert second is not None
+    assert second.replayed is True
+    assert second.attempt_id == first.attempt_id
+    assert second.weakness_item_id == first.weakness_item_id
+
+    with database.get_connection(db) as conn:
+        assert len(list_answer_attempts(conn, q_id)) == 1
+        assert len(list_weakness_items(conn, "doc-001")) == 1
+
+
+# ---------------------------------------------------------------------------
+# Which class each weakness row is evidence of (``weakness_items.evidence_type``)
+# ---------------------------------------------------------------------------
+
+
+def test_a_failed_criterion_row_states_that_it_is_one(db: Path) -> None:
+    q_id = _seed_full(db)
+
+    result = submit_answer(q_id, "完全不相关的回答", db_path=db)
+
+    assert result is not None and result.weakness_item_id is not None
+    with database.get_connection(db) as conn:
+        row = conn.execute(
+            "SELECT evidence_type FROM weakness_items WHERE id = ?;", (result.weakness_item_id,)
+        ).fetchone()
+    assert row["evidence_type"] == "failed_criterion"
+
+
+def test_a_hint_dependency_row_states_that_it_is_one(db: Path) -> None:
+    from app.storage.repositories import get_question
+
+    q_id = _seed_full(db)
+    with database.get_connection(db) as conn:
+        standard = get_question(conn, q_id)["answer"]
+
+    result = submit_answer(q_id, standard, hint_used=True, db_path=db)
+
+    assert result is not None and result.weakness_item_id is not None
+    with database.get_connection(db) as conn:
+        row = conn.execute(
+            "SELECT evidence_type FROM weakness_items WHERE id = ?;", (result.weakness_item_id,)
+        ).fetchone()
+    assert row["evidence_type"] == "hint_dependency"
+
+
+def test_a_preserved_failure_keeps_its_own_class(db: Path) -> None:
+    from app.storage.repositories import get_question
+
+    q_id = _seed_full(db)
+    with database.get_connection(db) as conn:
+        standard = get_question(conn, q_id)["answer"]
+
+    failed = submit_answer(q_id, "完全不相关的回答", db_path=db)
+    assert failed is not None and failed.weakness_item_id is not None
+    hinted = submit_answer(q_id, standard, hint_used=True, db_path=db)
+
+    assert hinted is not None
+    assert hinted.weakness_evidence == "preserved_failed_criterion"
+    with database.get_connection(db) as conn:
+        row = conn.execute(
+            "SELECT evidence_type, missing_point FROM weakness_items WHERE id = ?;",
+            (failed.weakness_item_id,),
+        ).fetchone()
+    assert row["evidence_type"] == "failed_criterion"
+    assert row["missing_point"] != "作答前依赖提示，未独立回忆该要点。"
+
+
+def test_a_legacy_row_without_a_class_is_read_by_its_statement(db: Path) -> None:
+    """Pre-0019 rows keep ``NULL``; readers classify them by the old sentence rule."""
+    from app.services.answer_service import (
+        HINT_DEPENDENCY_ERROR_REASON,
+        HINT_DEPENDENCY_MISSING_POINT,
+        _evidence_of,
+    )
+
+    assert _evidence_of({"missing_point": HINT_DEPENDENCY_MISSING_POINT}) == "hint_dependency"
+    assert _evidence_of({"missing_point": "别的缺失点"}) == "failed_criterion"
+    assert _evidence_of({"missing_point": HINT_DEPENDENCY_MISSING_POINT, "evidence_type": None}) == (
+        "hint_dependency"
+    )
+    assert _evidence_of({"missing_point": "别的缺失点", "evidence_type": "hint_dependency"}) == (
+        "hint_dependency"
+    )
+
+    # A legacy hint row is recognised without a column, and the next refresh
+    # states its class. Nothing is backfilled before that.
+    q_id = _seed_full(db)
+    from app.storage.repositories import get_question
+
+    with database.get_connection(db) as conn:
+        standard = get_question(conn, q_id)["answer"]
+
+    first = submit_answer(q_id, standard, hint_used=True, db_path=db)
+    assert first is not None and first.weakness_item_id is not None
+    with database.get_connection(db) as conn:
+        conn.execute("UPDATE weakness_items SET evidence_type = NULL")
+        conn.commit()
+
+    second = submit_answer(q_id, standard, hint_used=True, db_path=db)
+    assert second is not None
+    assert second.weakness_evidence == "hint_dependency"
+    with database.get_connection(db) as conn:
+        row = conn.execute(
+            "SELECT evidence_type, missing_point, error_reason FROM weakness_items WHERE id = ?;",
+            (first.weakness_item_id,),
+        ).fetchone()
+    assert row["missing_point"] == HINT_DEPENDENCY_MISSING_POINT
+    assert row["error_reason"] == HINT_DEPENDENCY_ERROR_REASON
+    assert row["evidence_type"] == "hint_dependency"

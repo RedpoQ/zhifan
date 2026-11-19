@@ -32,6 +32,7 @@ Both answer and review-validation APIs accept additive `action`, default `answer
 | Explicit `action: skip` | skip | no | null | no creation or update |
 | Empty / whitespace effective text | rejected (422) | no | absent | no creation or update |
 | Free text such as “我不会” | same as other text | yes | depends on actual criterion | wrong / partial only |
+| Correct answer that used a hint (`hintUsed=true`) | performance | yes | unchanged (correct / partial / wrong / unknown) | **hint dependency** only |
 | Nonblank text, scorer cannot judge | unknown | yes | null | no creation or update |
 | Insufficient historical provenance | unknown | unknown, or recorded execution fact | null | no new projection |
 | Structured self-report | reserved kind; no current input route | no current route | null | no current route |
@@ -45,6 +46,25 @@ stored skip metadata. There is no new self-report UX or review skip button.
 Skip and unknown records have empty evaluation, missing points, and error reason.
 They do not create or refresh a WeaknessItem or reopen its ReviewTask. An existing
 WeaknessItem remains a remediation projection of its original evidence.
+
+A used hint is its own weakness evidence class, not a performance result: an
+interactive card that reports `hintUsed=true` writes a WeaknessItem whose
+`missing_point` says the point was not recalled independently, while the
+Attempt's `result` keeps whatever the criterion produced (including `correct`).
+A failed criterion is the stronger statement and is **never overwritten** by the
+hint class: when the question already has a failure WeaknessItem, its
+`missing_point` / `error_reason` / `attempt_id` stay exactly as they were and only
+`review_status` returns to `pending`. Nothing in this path maps an option key
+back to a stored answer.
+
+A submission with no comparable text (a choice card that sent only an option
+index) cannot be judged, and still must not drop a used hint. The answer service
+records it through `record_hint_only_evidence`, which writes an Attempt with
+`result="unknown"` and an explicit `limitations=["hint_evidence_only", ...]`,
+`criterionApplicable=false`, `scorerRan=false` - the record states that nothing
+was measured - plus the hint-dependency WeaknessItem. `hint_used` participates in
+the submission fingerprint, so a hint-assisted submission never replays as the
+same submission as an independent one.
 
 Review submissions retain transactional Attempt/history writes and content-bound
 idempotency. New skip/unknown submissions record a submission count and timestamp,

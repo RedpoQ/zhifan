@@ -1,0 +1,89 @@
+import type { AgentProviderConnectionTest, AgentUsageTotals } from '@/lib/api-types'
+
+/**
+ * Token 与金额格式化的唯一出口（本区块内）。
+ *
+ * 两条规则写在类型里也写在文案里：
+ * - `null` 是「不知道」，不是 0。后端在「没有测量」时给 `null`，在「测量到 0」
+ *   时给 `0`；这里把两者显示成不同的字，任何调用点都不许自己补 0。
+ * - 费用不带币种就不显示数字。币种不同不合并（后端已经因为多币种给 `null`）。
+ */
+
+const tokenFormatter = new Intl.NumberFormat('zh-CN')
+
+const amountFormatter = new Intl.NumberFormat('zh-CN', {
+  minimumFractionDigits: 2,
+  maximumFractionDigits: 6,
+})
+
+/** `null` → 「未测量」；真实 0 → 「0」。 */
+export function formatTokens(value: number | null): string {
+  if (value === null) return '未测量'
+  return tokenFormatter.format(value)
+}
+
+/** 金额本身：低于可显示精度时明说「<0.000001」，不四舍五入成 0.00。 */
+export function formatAmount(value: number): string {
+  const text = amountFormatter.format(value)
+  if (value > 0 && /^0?\.0+$/.test(text)) return '<0.000001'
+  return text
+}
+
+type CostFacts = Pick<
+  AgentUsageTotals,
+  'cost' | 'costCurrency' | 'calls' | 'measuredCalls' | 'unpricedCalls'
+>
+
+/**
+ * 费用一句话。三种「不是 0」的状态必须分开：
+ * 没有调用 / 有调用但没测量 / 有测量但没配价格。
+ */
+export function formatCost(facts: CostFacts): string {
+  if (facts.calls === 0) return '暂无调用'
+  if (facts.cost !== null && facts.costCurrency) {
+    return `${facts.costCurrency} ${formatAmount(facts.cost)}`
+  }
+  if (facts.cost !== null) return formatAmount(facts.cost)
+  if (facts.unpricedCalls > 0) return '未配置价格'
+  return '未测量'
+}
+
+/** 覆盖度一行：让「部分未测量」不会被当成完整的合计。 */
+export function formatCoverage(facts: Pick<AgentUsageTotals, 'calls' | 'measuredCalls' | 'unknownCalls' | 'partialCalls'>): string {
+  if (facts.calls === 0) return '暂无调用'
+  const parts = [`${facts.calls} 次调用`, `${facts.measuredCalls} 次已测量`]
+  if (facts.unknownCalls > 0) parts.push(`${facts.unknownCalls} 次未测量`)
+  if (facts.partialCalls > 0) parts.push(`${facts.partialCalls} 次字段不全`)
+  return parts.join(' · ')
+}
+
+/** 每百万 token 的单价（价格编辑器与列表共用一种写法）。 */
+export function formatPricePerMtok(value: number, currency: string): string {
+  return `${currency} ${formatAmount(value)} / 百万 token`
+}
+
+/**
+ * 「测试连接」的一句话结论。三件事必须分得开：
+ *
+ * - 没探测到（`httpStatus` 为 null 且不可达）= 网络不通；
+ * - 探测到但被拒绝（401/403）= 鉴权失败，不是网络问题；
+ * - 可达 = 正常，附带 HTTP 状态、耗时与模型数。
+ *
+ * 结果只用于这一次显示，不写库（后端 `.../test` 本身也不写）。
+ */
+export function describeConnectionTest(test: AgentProviderConnectionTest): string {
+  if (test.reachable) {
+    const parts = ['可达']
+    if (test.httpStatus !== null) parts.push(`HTTP ${test.httpStatus}`)
+    if (test.latencyMs !== null) parts.push(`${test.latencyMs}ms`)
+    parts.push(`返回 ${test.modelIds.length} 个模型`)
+    return parts.join(' · ')
+  }
+  if (test.httpStatus === 401 || test.httpStatus === 403) {
+    return `鉴权失败（HTTP ${test.httpStatus}）`
+  }
+  if (test.httpStatus === null) {
+    return '网络不通：没有拿到 HTTP 响应'
+  }
+  return `Provider 返回 HTTP ${test.httpStatus}`
+}
