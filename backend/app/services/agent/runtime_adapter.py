@@ -21,7 +21,10 @@ from dataclasses import dataclass, field
 from datetime import datetime
 from enum import StrEnum
 from pathlib import Path
-from typing import Mapping, Protocol
+from typing import TYPE_CHECKING, Mapping, Protocol
+
+if TYPE_CHECKING:
+    from app.services.agent.policy_snapshot import ToolPolicySnapshot
 
 
 # ---------------------------------------------------------------------------
@@ -239,6 +242,7 @@ class RuntimeStartRequest:
     #: (OpenCode Go requires ``x-opencode-session``) need the same value for
     #: every turn of one conversation, so it can never be the per-run id.
     conversation_id: str | None = None
+    tool_policy: ToolPolicySnapshot | None = None
 
 
 class RuntimeCallbacks(Protocol):

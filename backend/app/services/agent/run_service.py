@@ -59,6 +59,7 @@ from app.services.agent.runtime_adapter import (
 logger = logging.getLogger(__name__)
 
 if TYPE_CHECKING:
+    from app.services.agent.learning_context import MaterialContext
     from app.services.agent.tools.catalog import ToolCatalog
 
 
@@ -254,11 +255,12 @@ class RunService:
         run_id: str | None = None,
         selected_tools: Sequence[str] | None = None,
         policy_source: str = "run_creation",
+        authorized_material: MaterialContext | None = None,
     ) -> RunRecord:
-        """Create a run and freeze its tool policy before inserting it.
+        """Freeze tool selection and any server-confirmed material before insert.
 
-        ``selected_tools=None`` means all catalog tools currently available;
-        an explicitly empty sequence means the run has no allowed tools.
+        ``selected_tools=None`` considers all catalog tools; an empty sequence
+        considers none. Material in the prompt context does not grant tool access.
         """
 
         now = self._clock()
@@ -275,6 +277,8 @@ class RunService:
                     else self._tool_catalog.names()
                 ),
                 source=policy_source,
+                runtime_kind=runtime_kind,
+                authorized_material=authorized_material,
             )
             self._tool_policies[identifier] = policy
             run_config["toolPolicy"] = {
@@ -368,6 +372,7 @@ class RunService:
             tool_names=tuple(sorted(policy.allowed_tools)) if policy is not None else (),
             context=dict(record.context),
             conversation_id=record.conversation_id,
+            tool_policy=policy,
         )
         try:
             handle = adapter.start(request, callbacks)

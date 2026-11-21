@@ -11,6 +11,7 @@ from __future__ import annotations
 from typing import Mapping
 
 from app.services import document_query_service
+from app.services.agent.policy_snapshot import UNIT_READ_TOOL
 from app.services.agent.tools.spec import (
     ToolContext,
     ToolGroup,
@@ -35,6 +36,8 @@ def _document_list(context: ToolContext, arguments: Mapping[str, object]) -> Too
 
 
 def _document_read_unit(context: ToolContext, arguments: Mapping[str, object]) -> ToolResult:
+    if context.authorized_material is not None:
+        return ToolResult(payload={"unit": context.authorized_material.to_wire()})
     unit = document_query_service.read_unit(
         require_argument(arguments, "documentId"),
         require_argument(arguments, "unitId"),
@@ -109,10 +112,10 @@ SPECS: tuple[ToolSpec, ...] = (
         handler=_document_list,
     ),
     ToolSpec(
-        name="document.read_unit",
+        name=UNIT_READ_TOOL,
         group=ToolGroup.QUERY,
         risk=ToolRisk.READ,
-        description="Read one learning unit body with its source blocks.",
+        description="Read one learning unit. In Native, return its approved excerpt.",
         input_schema={
             "type": "object",
             "additionalProperties": False,

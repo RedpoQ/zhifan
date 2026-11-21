@@ -39,7 +39,7 @@ from app.services.agent.run_service import (
     RunNotActive,
     RunService,
 )
-from app.services.agent.policy_snapshot import ToolPolicyReason
+from app.services.agent.policy_snapshot import ToolPolicyReason, ToolPolicySnapshot
 from app.services.agent.tools import (
     ToolCatalog,
     ToolContext,
@@ -255,8 +255,8 @@ class ActionDispatcher:
         # 1. run must be active
         self._runs.require_active(run_id)
 
-        # 2. this run's frozen policy must allow the tool
-        self._require_policy(run_id, tool_name)
+        # 2. this run's frozen policy must allow the tool and its inputs
+        policy = self._require_policy(run_id, tool_name, arguments=command.payload)
 
         # 3. tool must exist and be available
         spec = self._catalog.require(tool_name)
@@ -326,6 +326,7 @@ class ActionDispatcher:
             self._context,
             run_id=run_id,
             idempotency_key=command.idempotency_key,
+            authorized_material=policy.authorized_material,
         )
         result: ToolResult = handler(context, command.payload)
         if confirmed_id is not None:
@@ -364,15 +365,21 @@ class ActionDispatcher:
         )
 
     # -- internals --------------------------------------------------------
-    def _require_policy(self, run_id: str, tool_name: str) -> None:
+    def _require_policy(
+        self,
+        run_id: str,
+        tool_name: str,
+        *,
+        arguments: Mapping[str, object] | None = None,
+    ) -> ToolPolicySnapshot:
         snapshot = self._runs.tool_policy_for(run_id)
         if snapshot is None:
             reason = ToolPolicyReason.MISSING_SNAPSHOT
             depends_on = None
         else:
-            decision = snapshot.decision_for(tool_name)
+            decision = snapshot.decision_for(tool_name, arguments=arguments)
             if decision.allowed:
-                return
+                return snapshot
             reason = decision.reason
             depends_on = decision.depends_on
         detail: dict[str, object] = {"reason": reason.value, "tool": tool_name}

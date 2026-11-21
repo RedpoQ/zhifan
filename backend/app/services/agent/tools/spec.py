@@ -23,10 +23,13 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 from enum import StrEnum
 from pathlib import Path
-from typing import Callable, Mapping
+from typing import TYPE_CHECKING, Callable, Mapping
 
 from app.services.agent.run_service import AgentError
 from app.services.agent.policy_snapshot import ToolPolicyReason
+
+if TYPE_CHECKING:
+    from app.services.agent.learning_context import MaterialContext
 
 
 class ToolGroup(StrEnum):
@@ -73,6 +76,9 @@ class ToolContext:
     #: value to its domain service instead of minting a second key; ``None``
     #: outside a dispatch, where no write can happen anyway.
     idempotency_key: str | None = None
+    #: Exact material approved in the run's tool policy. A scoped read returns
+    #: this frozen projection instead of fetching a broader or newer body.
+    authorized_material: MaterialContext | None = None
 
 
 @dataclass(frozen=True, slots=True)

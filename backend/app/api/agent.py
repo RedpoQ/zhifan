@@ -549,11 +549,15 @@ def create_run(request: RunCreateRequest, response: Response) -> RunResponse:
     # The thread's conversation is checked before the stamp: naming another
     # conversation cannot be fixed by previewing again, so it is the outer fact.
     conversation_id = _thread_conversation_id(thread, requested=request.conversationId)
+    authorized_material = None
     if learning is not None:
         try:
             learning_context.require_same_context(selection.stamp, learning)
         except AgentError as exc:
             raise _http_error(exc) from exc
+        # Authorize only the excerpt whose material revision and fingerprint the
+        # server verified. The input's selected identifiers alone grant nothing.
+        authorized_material = learning.material
     profile_id = request.profileId
     if profile_id is None:
         # One rule decides this (settings_service.resolve_selection): the stored
@@ -627,6 +631,7 @@ def create_run(request: RunCreateRequest, response: Response) -> RunResponse:
             config=snapshot,
             context=run_context,
             selected_tools=services.catalog.names(),
+            authorized_material=authorized_material,
         )
     except AgentError as exc:
         raise _http_error(exc) from exc
