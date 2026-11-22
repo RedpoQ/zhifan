@@ -22,7 +22,13 @@
 | 产品/教练/工作台 UX 文档 | [PR #135](https://github.com/RedpoQ/zhifan-learning/pull/135) |
 | Native Agent 读权限 | [PR #136](https://github.com/RedpoQ/zhifan-learning/pull/136) |
 | V2 开发流程与 Task Owner | [PR #137](https://github.com/RedpoQ/zhifan-learning/pull/137) |
-| 文档整理（本轮） | 分支 `docs/documentation-governance-20261122`，worktree `../wt-documentation-governance-20261122` |
+| 文档治理（已完成） | 提交 `a97b36ac`（分支 `docs/documentation-governance-20261122`，worktree `../wt-documentation-governance-20261122`） |
+
+**合并顺序（栈）**：#136 → `fix/owner-document-reprocess-20261121` →
+`fix/owner-native-artifact-idempotency-20261121`。最后一条包含 #136 的提交，属栈：
+#136 用 merge commit 合入且**不要 squash**，否则那条提交会以新 patch 在栈上重放
+（规则见 [GIT_WORKFLOW](GIT_WORKFLOW.md) §Stacked branches）。合并候选 `d8f12292` / `0d26e9a2`
+已用标签 `preserve/owner-combined-20261122` 保护（无分支引用，只靠 reflog 会过期）。
 
 未合并的代码修复分支与实验分支不在此列举；用 `git branch -vv` 与 `git worktree list` 现查。
 
