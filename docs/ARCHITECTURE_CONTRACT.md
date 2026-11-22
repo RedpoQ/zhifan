@@ -1,6 +1,7 @@
 # ARCHITECTURE CONTRACT
 
-> 状态：ACTIVE（Engineering Harness V1）。2026-11-06 校正实现锚点；静态基线 main@0e24bb01d10f9db7f4e0b8205212460a49b16b1c。
+> 状态：ACTIVE（Engineering Harness V1）。2026-11-22 复核模块地图、依赖锚点与债务计数；静态基线 `main@cb714061`。
+> 行号会漂移：本案中债务与例外条目的身份是「模块 + 计数 + 核对命令」，不是绝对行号。
 > 本文件是**模块所有权、依赖方向、复用规则、状态/事务规则、Desktop IPC 边界**的唯一规范来源。
 > 新增代码与评审都对照本文件。
 
@@ -27,11 +28,24 @@
 
 「谁可以改」= 该模块的状态与规则只能由列出的所有者写入；其它模块必须经由「公共接口」列的入口。
 
+### 2.0 模块类型（判据，不按文件长度）
+
+| 类型 | 判据 | 例子 |
+| --- | --- | --- |
+| Domain Owner | 拥有持久状态，或拥有该状态的唯一转换规则；其它模块必须经它的入口写入 | `answer_service`、`review_task_service`、`review_session_service`、`note_service`、`study_thread_service`、`artifact_service`、`fsrs_card_service` |
+| Orchestrator（跨领域协调） | 不新增事实源，只在一个事务内组合多个 owner 的 `*_in_tx` 入口，并拥有该工作单元的提交点 | `study_thread_service` 的挑战提交路径、`review_validation_service`、`recall_service` |
+| Pure Service（无自有状态） | 只做计算/派生，不落库 | `deterministic_policy_service`、`evidence_interpretation_service`、`evidence_aggregation_service`、`fsrs_inference`、`model_access`、`local_retrieval` |
+| Adapter | 适配外部系统或协议，不含业务规则 | `llm_client`、`agent/dsh_runtime`、`agent/native_runtime`、`agent/runtime_adapter`、`secret_store`、`ipc_worker` |
+| Repository（Storage） | 只拥有 SQL 与行级写入规则 | `app/storage/*_repository.py`、`repositories.py`、`history.py` |
+
+同一模块可以同时是 Owner 与 Orchestrator（`study_thread_service` 即如此）——**这不构成缺陷**。
+判断标准是 §4.6.1 的三条（唯一不变量 / 修改权限 / 跨模块调用边界），不是文件长度或函数个数。
+
 ### 2.1 后端
 
 | 模块 | 职责 | 拥有的数据/状态 | 公共接口 | 路径 |
 | --- | --- | --- | --- | --- |
-| API 边界 | HTTP 契约、请求/响应模型、错误码 → 状态码、端点选连接 | 不拥有业务状态；拥有 API 形状（多写入口复核见 §4.6.1） | `api_router` | `app/api/`（7 个域模块 + `routes/mock.py` + `router.py`） |
+| API 边界 | HTTP 契约、请求/响应模型、错误码 → 状态码、端点选连接 | 不拥有业务状态；拥有 API 形状（多写入口复核见 §4.6.1） | `api_router` | `app/api/`（19 个域模块 + `router.py`；`routes/mock.py` 已删除，目录无跟踪文件） |
 | 文档摄取与解析 | 上传解析、chunk、sidecar 发布、重处理 | `documents`/`pages`/`chunks` 的写入**经由** storage 原语；sidecar 文件布局。**`documents` 多写入口**（复核见 §4.6.1） | `process_document`、`reprocess_document`、`ingest_parsed_document`、`replace_document_content` | `app/services/document_processor.py`、`document_ingestion.py`、`document_parsers.py`、`text_chunker.py`、`pdf_parser.py` |
 | 题目与作答 | 生成/保存题目、作答写 Attempt、产生 Weakness | 「失败作答产生 WeaknessItem」与「作答前使用提示（hint dependency）产生 WeaknessItem」两条规则（同一模块、同一事务，都不改写 Attempt 的表现结果）；`answer_attempt_idempotency`（幂等键 → 已提交 Attempt 的重试索引，由 `submit_answer_in_connection` 在同一事务写入，不是事实源）；**`weakness_items` 多写入口**（复核见 §4.6.1） | `submit_answer`、`submit_answer_in_connection`、`save_questions*`、`generate_*` | `app/services/answer_service.py`、`question_service.py`、`question_llm_service.py`、`instrument_objective_service.py` |
 | Review 域 | 历史 ReviewTask 的只读兼容（2026-11-13 起弱点侧停止生长） | `review_tasks` 的状态语义；**弱点侧不再创建行**，`legacy_weakness` 只读（409 `LEGACY_WEAKNESS_READ_ONLY`），`legacy_recall` 仍可写；复核见 §4.6.1 | `sync_review_task_evidence_in_connection`（空操作）、`reconcile_decision`、`reconcile_*_review_tasks`（只读，`created=0`） | `app/services/review_task_service.py` |
@@ -44,7 +58,12 @@
 | 模型可用性 | 判断当前是否可调用模型、选择实际客户端并解释不可用原因；keyless provider 按可用处理 | 无持久状态；拥有统一模型可用性判定及 `MODEL_NOT_CONFIGURED` 的 `reason` / `settingsPath` 响应形状 | `resolve`、`require_client`、`client_if_available` | `app/services/model_access.py` |
 | Agent 工具策略快照 | 按 run 的显式工具选择与目录可用性生成不可变的只读允许/拒绝判定；这是判定 owner，不是授权 owner，授权与执行仍归 `ActionDispatcher` | 无持久状态；拥有 `ToolPolicySnapshot` 与每工具 `ToolPolicyDecision` 的只读判定结果，不拥有授权或写入状态 | `create_tool_policy_snapshot`、`ToolPolicySnapshot.decision_for` | `app/services/agent/policy_snapshot.py` |
 | Agent 域 | run 状态机与唯一终态提交、对话消息日志、事件流、动作确认与授权、Provider 配置与选择、用量记账、运行时装配与 DSH 适配、学习上下文解析与提示词渲染 | `agent_runs`/`run_events`/`conversations`/`messages`/`agent_actions`/`agent_authorizations`/`provider_calls`/`agent_providers`/`agent_settings`；**run 终态与 assistant 消息在同一事务提交**（`AgentStore.settle_run`，`docs/decisions/ADR-agent-learning-loop-continuity.md`） | `RunService`、`ConversationService`（含 `history_for_prompt`/`ConversationRunRecorder`）、`ActionDispatcher`、`ProviderConfigService`、`UsageService`、`register_persisted_runtime`、`resolve_learning_context`、`render_prompt` | `app/services/agent/`、`app/services/agent_store_sqlite.py`、`app/storage/agent_repository.py` |
-
+| 学习线程域 | 一次持续学习的指针与确认：线程、断点、下一步、对象关联、挑战、命令收据。**不保存内容副本**：正文在笔记、来源在资料、题目与作答在复习会话、对话在 Agent 存储。每个命令一个事务；跨 owner 写入复用对方 `*_in_tx` 组合入口 | `study_threads`/`study_thread_checkpoints`/`study_thread_challenges`/`study_thread_receipts`（m0020–m0022） | `create_thread`、`update_thread`、`append_checkpoint`、`start_challenge`、`submit_challenge`、`get_thread_bundle`、`due_review_batch` | `app/services/study_thread_service.py`、`app/storage/study_thread_repository.py`、`app/api/study_threads.py` |
+| 笔记域 | 笔记正文、revision 冲突检测、软删与组织（文件夹/标签/目标关联）；组织操作不改正文 revision | `notes`/`note_revisions`/`note_folders`/`note_tags`/`note_tag_relations`/`note_goal_relations`/`note_links` | `create_note`、`update_note`、`soft_delete_note`、`list_notes`，以及 `*_in_tx` 组合入口 | `app/services/note_service.py`、`app/storage/note_repository.py`、`app/api/notes.py` |
+| 目标与进度域 | 产品层目标生命周期（create/update/lifecycle/完成确认）、能力/阶段与计划候选、目标进度只读投影。**不拥有** Goal/Objective 密封版本集（归「学习语义层」） | `goals`/`goal_versions`/`goal_capabilities`/`goal_phases`/`goal_lifecycle_events`/`goal_completion_confirmations`/`plan_revisions`/`plan_tasks` | `create_goal`、`update_goal`、`change_lifecycle`、`confirm_completion`、`read_goal_progress` | `app/services/goal_intent_service.py`、`goal_progress_service.py`、`app/storage/goal_intent_repository.py`、`goal_progress_repository.py`、`app/api/goals.py` |
+| 工件与交互式讲解 | 工件信封（`kind`/`renderer_kind`/`revision`）、生成式讲解的生成与刷新、练习卡绑定已存题目；**不拥有**题目、Attempt、ReviewTask 或 Evidence。默认 write-once，仅 `interactive_html` 可刷新 | `artifacts`（含 `practice_question_id`、`run_id`，m0012/m0018） | `create_artifact`、`update_artifact`（限 interactive_html）、`get_artifact`、`submit_artifact_answer`、`interactive_explainer_service` 的生成入口 | `app/services/artifact_service.py`、`interactive_explainer_service.py`、`artifact_followup_service.py`、`app/storage/artifact_repository.py`、`app/api/artifacts.py` |
+| 工作区布局快照 | 前端布局的**服务端**持久化：pane/tab 结构 + revision 冲突。不拥有任何学习事实，也不拥有阅读位置/草稿正文 | `workspace_snapshots` | `get_snapshot`、`save_snapshot` | `app/services/workspace_snapshot_service.py`、`app/storage/workspace_repository.py`、`app/api/workspaces.py`；前端 `frontend/src/lib/workspace/*` |
+| 备份与恢复 | 数据根打包、校验、列出与查看；**恢复在 0.1 显式拒绝**（`BACKUP_RESTORE_DISABLED`），并发写入互斥与跨根重写未验收 | `backups` + 快照归档文件 | `create_backup`、`list_backups`、`inspect_backup`；`restore_backup` 恒拒 | `app/services/backup_service.py`、`app/storage/backup_repository.py`、`app/api/backups.py` |
 | Storage：迁移框架 | 版本账本与步骤执行；历史补丁保持原样 | `schema_migrations` | `init_database`、`registered()`、`Migration` | `app/storage/migrations/`、`app/storage/database.py` |
 | 新复习会话 | 多颗粒度复习会话、提示/回答记录、下次检查建议；不改写旧 ReviewTask。产品入口：学习地图单元「为这个单元开始复习」（create + record_prompt）、`/review`（activate / close / 已结束只读回读） | `review_sessions` / `review_schedules` | `create_session`、`record_prompt`、`record_hint`、`record_response`、`record_feedback`、`activate_session`、`close_session`、`suggest_next_check`、`schedule_next_check`、`update_schedule` | `app/services/review_session_service.py`、`app/storage/review_session_repository.py` |
 | FSRS 卡片 | 独立稳定 ID 的 FSRS-7 卡片与四级训练评分历史；评分状态与历史在一个事务内更新；不拥有既有复习排期 | `fsrs_cards` / `fsrs_review_history` | `create_card`、`record_rating`、`get_card`、`list_reviews` | `app/services/fsrs_card_service.py`、`app/storage/fsrs_repository.py` |
@@ -55,7 +74,7 @@
 | Storage：Goal/Objective | 密封版本集的事务内原语 | 版本集不可变性与 `BEGIN IMMEDIATE` 所有权 | `version_set_transaction`、`get_*_version`、`insert_*` | `app/storage/goal_objective_repository.py` |
 | 数据模型与纯契约 | Pydantic API 模型、题型归一、学习者文本契约 | 无持久状态；纯函数/常量 | `app.models.schemas`、`normalize_question_type`、`require_learner_text_contract` | `app/models/`（`schemas.py`、`question_types.py`、`question_delivery.py`、`desktop_config.py`） |
 
-`app/services/` 共 31 个业务模块 + `__init__.py` 桶文件；桶文件只重导出，不承载逻辑。
+`app/services/` 共 50 个业务模块 + `__init__.py`（另 `agent/` 子包 23 个模块 + `__init__.py`）；桶文件只重导出，不承载逻辑。模块类型见 §2.0。计数命令：`ls app/services/*.py | grep -v __init__ | wc -l`。
 
 ### 2.2 前端
 
@@ -73,7 +92,9 @@
 | 设置分类 | 设置页的活动分类读数：`?tab=` 主入口 + `#hash` 深链兜底（分类清单与解析函数归「路由形状」） | 无 | `useActiveSettingsSection()` | `src/lib/chrome/use-settings-section.ts` |
 | Agent 状态派生（S4，**未实现**） | 五个状态的唯一定义与派生：配置已保存 / 连接测试成功 / Runtime 可用 / Agent 可执行 / 工具可用；两处展示（「AI 与模型」摘要、「运行与诊断」明细）必须共用同一函数 | 无（纯派生） | 待定：`deriveAgentStatus(input)`、`deriveReadiness(config, capability)` | `src/lib/agent-status.ts`（S4 新建） |
 | Agent 运行事实投影（S4，**未实现**） | 本会话最近一次 run 的只读投影（`runId`/`state`/开始时间），供设置页摘要读；**不接管 tracker** | 最近一次 run 的只读快照（内存，不落盘） | 待定：`readRunFacts()`/`subscribeRunFacts()` | `src/lib/agent/run-facts.ts`（S4 新建） |
-| 页面 | 组合布局与页面局部视图状态；不持有资料读取状态 | 部分页面仍有状态文案副本（§8.3） | 各页面组件 | `src/pages/`（15 个页面） |
+| 工作区布局（前端） | pane/tab 结构、焦点、宽度、打开的内容引用；结构持久化经服务端快照 | 布局与临时 UI 状态；**不拥有任何学习事实** | `workspaceStore`、`openContent`、`contentRef`、`workspacePersistence`、`resourceDraftStore` | `src/lib/workspace/*`、`src/components/workspace-host/`（`WorkspaceHost`/`SplitContainer`/`TabStrip`/`PaneView`/`registry`） |
+| Agent 面板与工件渲染 | 面板组合、OpenUI 渲染与沙箱 iframe 宿主、讲解/练习窗格 | 仅展示状态；渲染不产生 Attempt | `AgentDock`、`OpenUIView`、`ThreadExplainPane`、`ThreadPracticePackPane` | `src/components/layout/AgentDock.tsx`、`src/components/workspace-host/openui/`、`src/components/study-thread/` |
+| 页面 | 组合布局与页面局部视图状态；不持有资料读取状态 | 部分页面仍有状态文案副本（§8.3） | 各页面组件 | `src/pages/`（18 个页面组件） |
 | 组件 | 纯展示与交互回调 | 无业务状态 | props | `src/components/`（`layout`/`study`/`reading`/`settings`/`ui`/…） |
 
 前端分层单向：`pages`/`components` → `lib`；`src/lib/*` 中无 `from '@/pages` / `from '@/components'`。页面与组件里没有
@@ -170,12 +191,16 @@
 
 §4.1 的例外只覆盖「只读查询」。下面这些**没有被批准保留**，只是不在本轮修复范围内：
 
-| 债务 | 站点 |
+| 债务 | 站点（2026-11-22 核对） |
 | --- | --- |
-| API 层直接打开可写连接 | `app/api/documents.py:304,430`、`app/api/learning_units.py:100,161`、`app/api/questions.py:150,186,332`（7 处） |
-| 只读连接上再手写 `BEGIN;`（不改变数据，但仍是 API 层在管理事务） | `app/api/documents.py:191,241`、`app/api/learning_units.py:51`、`app/api/questions.py:125,224`、`app/api/review_tasks.py:245`、`app/api/weakness.py:58,104`（8 处） |
-| 可写连接上自持 `BEGIN;` | `app/api/documents.py:431`、`app/api/learning_units.py:101,162`、`app/api/questions.py:151,187,333`（6 处） |
-| API 模块自己写 SQL 文本（目前均为 SELECT） | `app/api/documents.py:192-204`（含子查询的列表查询）、`app/api/documents.py:243`（`COUNT(*)`）、`app/api/questions.py:232-241`（Attempt JOIN） |
+| API 层直接打开可写连接 | **7 处**：`documents.py` 2（ask / reprocess）、`learning_units.py` 2、`questions.py` 3 |
+| 只读连接上再手写 `BEGIN;`（不改数据，但仍是 API 层管理事务） | **8 处**：`documents.py` 2、`learning_units.py` 1、`questions.py` 2、`review_tasks.py` 1、`weakness.py` 2 |
+| 可写连接上自持 `BEGIN;` | **6 处**：`documents.py` 1、`learning_units.py` 2、`questions.py` 3 |
+| API 模块自己写 SQL 文本（均为 SELECT） | **3 处**：`documents.py` 列表查询（含 LEFT JOIN 子查询）与 `COUNT(*)`、`questions.py` 的 Attempt JOIN |
+
+计数而不是行号才是债务身份（行号已多次漂移）。核对命令：
+`grep -n 'with connection(' app/api/*.py`、`grep -n 'conn.execute("BEGIN;"' app/api/*.py`。
+7 个可写连接全部位于 `@router.post` handler；67 个 GET handler 无一个打开可写连接。
 
 目标形态：API 层只做「协议适配 → 校验入参 → 调用 Application 层 → 映射错误码」；连接选择与事务起止属于
 Application / Storage。迁移这些站点时，**先抽出 Application 查询函数，再删 API 里的连接与 SQL**，一步完成；
@@ -232,7 +257,7 @@ Application / Storage。迁移这些站点时，**先抽出 Application 查询�
 判定标准：facade 的意义是「给外部一个稳定入口」，不是「必须镜像内部目录」。只要没有调用方依赖未导出的内部
 符号，未导出就不构成缺陷。
 
-现状：31 个业务模块中 12 个被重导出，其余 19 个由调用方按完整路径导入，两种风格并存。这是**风格不统一，
+现状：50 个业务模块中 12 个被重导出，其余 38 个由调用方按完整路径导入，两种风格并存。这是**风格不统一，
 不是架构缺陷，也不作为门禁目标**。真正的边界问题在 §4.4（跨模块引用 `_` 私有符号），那条按债务处理。
 新增代码按现有多数风格写（`from app.services.<module> import <symbol>`），不为「补齐 facade」批量改导出。
 
@@ -258,7 +283,7 @@ Application / Storage。迁移这些站点时，**先抽出 Application 查询�
   `review_validation_service.py`、`document_ingestion.py`、`question_service.py`、`learning_unit_service.py`、
   `fsrs_card_service.py`）。API 层自持事务是债务（§4.2），不是合法形态。
 - **失败即回滚**：服务 `except` 后 `rollback()` 再原样抛出（`app/services/review_task_service.py:347,429,499`）。
-  读接口不写库：`app/api/**` 的 26 个 GET handler 无一个打开可写连接；全仓只有 `app/storage/database.py` 构造
+  读接口不写库：`app/api/**` 的 67 个 GET handler 无一个打开可写连接；全仓只有 `app/storage/database.py` 构造
   `?mode=ro`，任何只读读取都经同一实现。
 - **跨资源副作用**（SQLite + 文件系统）没有分布式事务。现有两条路径顺序不同：
   - 首次入库：先写 `documents/<id>/` 下 sidecar，失败 `shutil.rmtree` 整个目录
@@ -267,9 +292,9 @@ Application / Storage。迁移这些站点时，**先抽出 Application 查询�
     （`:508-510`），已发布目录成为孤儿（§4.3）。
   新增跨资源写入**必须采用「先 staging → 原子命名 → 再提交数据库，且失败时清理已命名产物」的顺序**，
   不得复制 reprocess 的现状顺序。
-- **启动期写入是显式的**：`app/main.py` 启动钩子依次 `init_database`、`reconcile_all_review_tasks`、桌面模式下的
-  `migrate_legacy_credentials` + `apply_saved_config_to_env`；读取路径不承担这些副作用（`R1-010`/`R1-011` 已把历史
-  上藏在 GET 里的迁移移到这里）。
+- **启动期写入是显式的**：`app/main.py::init_app_state` 依次 `init_database`、`recover_parsed_documents`（仅推进磁盘证据齐备的 `parsed` 行）、
+  Agent 服务装配与 `reconcile_after_restart`、运行时装配，桌面模式下再执行凭据迁移、旧 desktop llm 迁移与 `apply_saved_config_to_env`。
+  **ReviewTask 启动补齐已撤销**（R1-005 阶段 1）；读取路径不承担迁移、回填或修复。
 
 ## 7. 变更影响范围
 

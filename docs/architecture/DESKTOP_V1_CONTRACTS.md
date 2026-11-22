@@ -1,5 +1,11 @@
 # Desktop V1 共享契约（A 波次冻结）
 
+> **状态：`SUPERSEDED`（2026-11-22 标注）。** 这是 2026-11-05 W0 波次的跨 Work 接口冻结件，实现已被 `main` 取代。
+> **下述代码锚点有 5 处引用了已不存在的路径**（`backend/app/models/agent.py`、`frontend/src/lib/agent-runs.ts`、
+> `app/storage/migrations/0012_artifacts.py`、`app/services/agent/tool_catalog.py` ×2）；再把它当契约使用前必须逐条重新对锚。
+> 当前所有权看 [ARCHITECTURE_CONTRACT](../ARCHITECTURE_CONTRACT.md)，IPC 看 [DESKTOP_IPC_PROTOCOL](../DESKTOP_IPC_PROTOCOL.md)。
+> 原文保留供追溯。
+
 状态：W0 于 2026-11-05 冻结，供 W1–W6 并行使用。产品语义以 PRD 与实施计划书为准；本文件只固定**跨 Work 的接口形状、错误码、迁移约定与文件所有权**。
 
 变更规则：任何 Work 需要改变本文件的类型、错误码或所有权，先向 W0 提交差异与原因，由 W0 更新本文件后生效；不得在自己的分支私自定义第二套。

@@ -1,5 +1,9 @@
 # 学习校验图解交接
 
+> **状态：`ARCHIVED`（2026-11-22）。** 2026-11-18 的工作区快照与设计讨论记录，不是当前契约；
+> 图解/工件的当前实现事实见 [CURRENT_PRODUCT_SCOPE](../CURRENT_PRODUCT_SCOPE.md) §6.2，
+> 生成式预览边界见 [EXPLAINER_HTML_EXPORT](../EXPLAINER_HTML_EXPORT.md)。
+
 2026-11-18 · `feat/diagnostic-tutor-loop` 工作区快照。本文记录本轮设计讨论、已有接线与建议验收。线程存储、HTTP、桌面 IPC 和版本契约见 [学习线程 V1 技术交接](STUDY_THREAD_V1_HANDOFF.md)。接手前先核对分支上的本地改动。
 
 ## 学员收到什么

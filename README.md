@@ -4,28 +4,31 @@
 
 目标产品支持从问题、目标、资料或笔记开始，先学习，再逐步规划。Agent 与直接操作界面共享目标、内容和活动。完整范围见 [PRD](docs/PRD.md)，其中的目标能力不表示当前代码已交付。
 
+产品边界：不做通用 RAG 聊天、云协作/账号同步、通用 Agent 平台或需云后端的题库产品；扩大范围需要明确的产品决定（[PRODUCT_CHARTER](docs/PRODUCT_CHARTER.md) §8）。
+
 ## 现在的代码与目标
 
 | 项目 | 当前事实 |
 | --- | --- |
-| 实现基线 | 2026-11-06 静态核对 main；资料导入、阅读、回忆、自评、历史与基础复习已有主路径 |
+| 实现基线 | 2026-11-22 文档治理核对 `main@cb714061`：资料导入/阅读/回忆/自评/历史/复习、学习线程工作台（`/`）、独立笔记、目标、Agent 对话与工件、FSRS 卡片、工作区布局快照已有接入的代码路径；逐项状态与未验收边界见 [CURRENT_PRODUCT_SCOPE](docs/CURRENT_PRODUCT_SCOPE.md) |
 | Desktop 通信 | Tauri → Rust → stdio NDJSON → Python worker → FastAPI；正式业务不依赖本地 HTTP 监听 |
+| 技术栈 | React + TypeScript + Vite（前端）/ FastAPI + SQLite（后端）/ Tauri 2 + Rust（桌面壳）；Python 版本固定见 `backend/.python-version` |
 | 浏览器开发 | React 通过同一业务 client 的 HTTP Transport 使用 FastAPI |
-| 新工作台 | 统一 Agent、无资料教学、独立笔记、OpenUI 和新导航仍按 PRD/UX 分切片交付；不能从类名或目录推定已集成 |
+| 新工作台 | 统一 Agent 面板与工作区已接入 main；教练决策、按内容自由开窗、无资料教学仍属提案（开放 PR），不能从类名或目录推定已集成 |
 | 本地与模型 | 数据默认本地保存；使用远程模型时会发送该功能所需内容。无 Key 保留已有本地基础路径 |
-| 发布 | 本轮查询本仓 GitHub Releases 为空；未核验其他分发渠道，不承诺已有可下载新版或当前包已通过验收 |
+| 发布 | 本仓 GitHub Releases 为空（最近核实 2026-11-06）；未核验其他分发渠道，不承诺已有可下载新版或当前包已通过验收 |
 
 当前实现与限制、静态源码依据及历史证据见 [CURRENT_PRODUCT_SCOPE](docs/CURRENT_PRODUCT_SCOPE.md)。
 代码版本号不等于公开发布；原 v0.2-alpha 发布顺序不再作为新产品路线。
 
 ## 开发入口
 
-先读 [docs/README.md](docs/README.md)；代码工作同时遵守 [AGENTS.md](AGENTS.md)。
+先读 [文档地图](docs/README.md) 定位要看的文件；Coding Agent 从 [AGENTS.md](AGENTS.md) 开工。
 
 - [产品目的](docs/PRODUCT_CHARTER.md) / [产品行为与验收](docs/PRD.md) / [UX 基线与未决项](docs/UX_BASELINE.md)
 - [当前开发路线](docs/ACTIVE_DEVELOPMENT_ROADMAP.md) / [架构所有权](docs/ARCHITECTURE_CONTRACT.md)
 - [环境与运行](docs/DEVELOPMENT_ENVIRONMENT.md) / [检查与验收](docs/TEST_GATE.md) / [审查](docs/REVIEW_POLICY.md)
-- [Git 工作流](docs/GIT_WORKFLOW.md) / [主线与分支盘点](docs/reports/MAINLINE_ALIGNMENT_2026-11-06.md)
+- [Git 工作流](docs/GIT_WORKFLOW.md) / [接手清单](docs/HANDOFF.md) / [历史决策](docs/DECISIONS.md)
 
 Python 使用 backend/.python-version 固定版本及 backend/.venv；前端依赖恢复按环境文档。本文不复制另一套安装、启动或验收命令。
 

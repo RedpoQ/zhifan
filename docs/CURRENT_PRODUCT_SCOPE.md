@@ -1,12 +1,16 @@
 # 知返当前实现与验证事实
 
-更新：2026-11-06；静态源码基线：`main@0e24bb01d10f9db7f4e0b8205212460a49b16b1c`。
-本文件只记录该基线事实；目标产品看 [PRD](PRD.md)，执行入口看 [路线图](ACTIVE_DEVELOPMENT_ROADMAP.md)。
+更新：2026-11-22（文档治理：结构、导航事实与缺失能力）。静态源码基线：`main@cb714061`（PR #134 之后）。
+本文件只记录该基线的**代码事实**；目标产品看 [PRD](PRD.md)，执行入口看 [路线图](ACTIVE_DEVELOPMENT_ROADMAP.md)。
+
+结构：§1 核对边界 · §2 架构事实 · §3 能力矩阵（概览）· §4 验证与发布 · §5 仍需处理 ·
+§6 当前实现与入口（详细）· §7 已有证据 · §8 缺口与风险 · §9 历史候选 · §10 Source of Truth。
+状态词只在本文件使用，含义见 §5 末尾；任何 `VERIFIED` 缺 SHA/平台/场景之一即降级为 `INTEGRATED`。
 
 ## 1. 核对边界
 
-本轮读取 GitHub 主线目录、路由、Transport、Rust 生命周期、Python worker、配置/凭据与既有合同，并核对全部 454 条主线可达提交、90 个分支及开放 PR。
-没有运行应用、真实模型、数据库迁移、构建或 Windows 包；没有读取其他机器的未提交工作。
+2026-11-06 首轮：读取 GitHub 主线目录、路由、Transport、Rust 生命周期、Python worker、配置/凭据与既有合同，核对当时 454 条主线可达提交与开放 PR。
+2026-11-22 复核：在 `cb714061` 上重新核对路由表与导航入口、`app/services`/`app/storage`/`app/api` 模块与迁移清单、Agent 与工件链路、API 层写入点与既有合同；**未运行应用、真实模型、数据库迁移、桌面包或 Windows 验收**。
 
 IMPLEMENTED 表示源码存在；INTEGRATED 表示正式调用链静态接通；两者均不等于本轮运行通过。
 历史测试只在原候选与场景内有效。新产品 PRD 不作为实现证据。
@@ -30,18 +34,19 @@ IMPLEMENTED 表示源码存在；INTEGRATED 表示正式调用链静态接通；
 | Goal/Objective/Evidence/Policy/Action Session | 内部服务与技术合同存在 | 不等于统一学习 Agent、多目标计划或完整产品入口已交付 |
 | Transport 与 IPC | 已合入 main；不是“下一阶段才迁移” | 新能力仍须验证两种传输与失败路径；代码存在不等于当前包已验收 |
 | 凭据隔离 | DPAPI/独立 secret store 已存在 | 不等于完整安全评估，不能改回普通配置或日志 |
-| 首页与导航 | 浏览器根路由已指向 OverviewPage（`/` 的 index 路由）；Desktop 经 DesktopPage 进入；资料/阅读/回忆/历史/旧训练/复习/设置路由保留 | 一级导航是概览/目标/复习/笔记；`/learning` 与 `/analysis`、`/study`、`/upload` 等旧路由仍可达，但不归属任何一级分区 |
-| 启动界面 | 主线仍保留启动面板及诊断控制 | 用户已决定移除独立启动台，必要诊断移设置；文档整理不代表 UI 已改 |
-| 统一 Agent、无资料教学、OpenUI | PRD/UX 的目标与待验证范围 | 本轮未核对到完整正式用户闭环，不能宣传已完成 |
+| 首页与导航 | 浏览器根路由 `/` 渲染 `StudyThreadsEntryPage`（学习线程首页，`frontend/src/routes/index.tsx:46`）；一级入口只有「开始新学习」（`frontend/src/lib/routes.ts:85`），底部是「资料库 / 历史笔记」，设置固定底部；`/overview`、`/goals`、`/review`、`/notes`、`/learning`、`/threads`、`/analysis`、`/read`、`/recall`、`/history`、`/study`、`/upload` 仍注册可达 | **与 PRD §5 / UX_BASELINE 的「四项一级导航」不一致**：导航产品决定未落 main（开放 PR #135）。按本行事实读代码，不要把任一侧当新规范 |
+| 学习线程工作台 | `StudyThreadPage` 三类窗格（讲解 / 笔记 / 练习，`openPanes`）、线程列表、断点与下一步、题目标准判定、按题绑定工件与跨天恢复的持久化（`study_threads`/`checkpoints`/`challenges`/`receipts`，m0020–m0022） | 窗格类型是**当前实现**，不是目标 UX；教练决策与「按具体内容自由开窗」仍是提案（PR #135） |
+| 启动界面 | 独立启动台已移除；启动门 `AppStartupGate` 负责启动/重试，诊断入口在设置页 | 失败重试与诊断的 Windows 真机验收未收口（issue #76） |
+| 统一 Agent、工件与 OpenUI | Agent run 生命周期、对话消息、工具策略快照、动作确认/授权、工件创建（`artifacts`，`renderer_kind` 区分 openui/lesson/interactive_html）、用量记账、启动期 DSH 装配已有代码与路由（`/api/agent/*`、`/api/artifacts`） | 默认无运行时（`no_runtime`，需配置 `ZHIFAN_DSH_BIN`）；交互式教学与教练决策仍是提案；工具读权限边界见开放 PR #136 |
 | 模型配置 | 已有配置、连接测试及 OpenAI-compatible 适配 | 多配置、所有网关、订阅额度统计和教学质量须各自验证 |
 
 依据：[实际路由](../frontend/src/routes/index.tsx)、[API 注册](../backend/app/api/router.py)、[前端业务入口](../frontend/src/lib/api.ts)及对应服务。API endpoint 存在不等于产品 UI 已接入。
 
 ## 4. 验证与发布
 
-- 历史 PR #55、#67、#68 以及 R1/IPC 报告保留各自的提交、平台与结果，不改写为本轮 PASS。
-- 本轮只做主线产品/文档治理；静态核对、文档检查和独立审查单独记录。
-- 2026-11-06 查询本仓库 GitHub Releases 返回空列表。这不证明其他分发渠道不存在安装包；旧 README 的“当前公开可下载 v0.1-alpha”缺本轮可核实资产，不继续写成事实。
+- 历史 PR #55、#67、#68 以及 R1/IPC 报告保留各自的提交、平台与结果，不改写为当前 PASS。
+- 2026-11-22 的文档治理只核对**静态源码与文档引用**，未运行应用、真实模型或桌面验收；那部分一律 `NOT RUN`。
+- 2026-11-06 查询本仓库 GitHub Releases 返回空列表。这不证明其他分发渠道不存在安装包；旧 README 的“当前公开可下载 v0.1-alpha”缺可核实资产，不继续写成事实。
 - 源码版本标签、提交、打包产物、公开发布是不同状态；本轮不修改版本号，不宣布产品可发布。
 - 完整发布仍遵守 [TEST_GATE](TEST_GATE.md) 和 [GIT_WORKFLOW](GIT_WORKFLOW.md)。
 
@@ -49,8 +54,9 @@ IMPLEMENTED 表示源码存在；INTEGRATED 表示正式调用链静态接通；
 
 | 项目 | 状态与处置 |
 | --- | --- |
-| R1-005 ReviewTask 双形状 | 阶段 1 已实施（2026-11-13，`bb152348`）：弱点侧停止生成任务、历史 `legacy_weakness` 只读、`legacy_recall` 不变；进入观察期。`validated` 的长期展示方式留待阶段 3 产品决定 |
-| R1-014 failed 资料是否接管会话 | 保留原 BLOCKED；布局设计或市场建议不能替代产品决定 |
+| R1-005 ReviewTask 双形状 | 阶段 1 已经 PR #134 进入 main：弱点侧不再生成复习任务（`reconcile_*` 返回 `created=0`）、历史 `legacy_weakness` 只读（409 `LEGACY_WEAKNESS_READ_ONLY`，`backend/app/services/review_task_service.py:55`）、`legacy_recall` 仍可写。该行为最初实现于 2026-11-13 的**未合并分支** `bb152348`，不是直接合入的 SHA。`validated` 的长期展示方式仍待产品决定 |
+| R1-014 failed 资料是否接管会话 | 产品决定已有：failed 资料可在新 tab 打开并显示错误，原有有效活动的阅读位置与身份不变（[DECISIONS](DECISIONS.md) 2026-11-05「Desktop V1 A 波次」）。实现与验收 **NOT RUN**（本轮未核对）；`R1_BACKLOG` 仍标 `BLOCKED` 属历史任务状态 |
+| 已发现的规范冲突 | [文档地图 §7](README.md#7-仍未裁决的冲突不要私自选边) 列出审查规则与导航形态两处未裁决冲突；本文件不为任何一侧定论 |
 | 一致性备份、历史规模与解析风险 | 旧报告是问题来源，实施前对当前候选复现和界定影响 |
 | 旧 HTTP 启动/身份修复候选 | 与已落地主线 IPC 重新比较，不能整条合入过时启动逻辑 |
 | 用户本机工作与未推送更新 | 本轮未访问；后续开工先核对实际 worktree，不覆盖未知改动 |
@@ -65,15 +71,15 @@ IMPLEMENTED 表示源码存在；INTEGRATED 表示正式调用链静态接通；
 旧版 `6717e73`、`242eb1b`、`63bd828` 基线及“3C/3D 未提交候选”表述
 是历史任务快照，已不代表本基线。旧版全文及授权保留在 Git 历史。
 
-## 2. 当前实现与入口
+## 6. 当前实现与入口
 
-### 2.1 架构与存储
+### 6.1 架构与存储
 
 Tauri 2 / React + 本地 Python FastAPI / uvicorn；SQLite、FTS5、原文件和
 revision sidecar 构成存储。Windows Desktop 是主要交付形态，当前无账号或云同步。
 当前组合适合单用户工作台；本轮没有性能、Windows 包体或运行可靠性的新增测量。
 
-### 2.2 用户流程
+### 6.2 用户流程
 
 | 能力 | 本基线可核对事实 | 入口 / 限制 |
 | --- | --- | --- |
@@ -89,8 +95,10 @@ revision sidecar 构成存储。Windows Desktop 是主要交付形态，当前�
 | 独立笔记 | 笔记导航页列表（全部 / 最近编辑 / 搜索 / 目标筛选）与新建；正文编辑保存带 `expectedRevision`，冲突时保留本地草稿；详情页挂文件夹 / 标签 / 目标组织面板（组织操作不改正文 revision）；列表行内两步删除走软删接口，`applied` 与 `already_applied` 都算成功（可重复调用）；笔记可在工作区按内容引用打开 | 笔记与资料之间没有外键，不能回看原文；删除是软删；未做导出或协作 |
 | 旧工作台兼容 | 旧路由和记录保留；当前开放文本回答无可靠评分条件时 unknown，仅符合适用合同的完整二值判断题保留规则评价 | 不可沿用旧审查结论认定所有开放题仍按关键词评分；历史评价不重算 |
 | revision / 快照 | 重处理更新当前 Pages/Chunks 并保留历史 LU、Question、Attempt、Review 与冻结快照；自评记录独立保存 | 保留关系仍须候选迁移/重处理回归验证 |
-| 主导航 | Materials、Learning Map、资料内 Learning History；Settings 在底部，旧复习路由保留 | 近期导航/窄屏修复已合并；不等于完整业务验收 |
-| 启动 | 无 Key 自动启动/进入能力已存在；Launcher 仍展示服务与 AI 状态及控制 | PRD P0-10 的简化体验待实施，不能当作已有界面 |
+| 主导航 | 单一一级入口「开始新学习」→ `/`，底部「资料库 / 历史笔记」，设置固定底部；旧路由全部保留可达（详见 §3「首页与导航」） | 四导航产品决定未落 main（PR #135）；窄屏/焦点回归有前端用例，不等于完整业务验收 |
+| 启动 | 启动门 + 无 Key 自动启动；无独立启动台，诊断在设置页 | Windows 真机验收未收口（issue #76） |
+| 学习线程 | 后端 `study_thread_service` + `study_thread_repository`（线程/断点/挑战/命令收据），前端 `StudyThreadsEntryPage`/`StudyThreadPage`；复核见 [STUDY_THREAD_V1_HANDOFF](architecture/STUDY_THREAD_V1_HANDOFF.md) | 窗格固定为讲解/笔记/练习，图解附着在讲解内——这是现状，不是目标 UX |
+| 工件（讲解 / 图解 / 练习卡） | `artifact_service`（kind `openui`/`lesson`，`renderer_kind` 区分 `interactive_html`）、`/api/artifacts`；练习卡可绑定已存题目（m0018）；生成式 HTML 可由桌面壳在默认浏览器打开（[EXPLAINER_HTML_EXPORT](EXPLAINER_HTML_EXPORT.md)） | 没有独立的「图解」kind（`interactive_html` 存成 `lesson`，靠 `renderer_kind` 区分）；工件默认 write-once，仅 `interactive_html` 可由 `update_artifact` 刷新（唯一调用方 `interactive_explainer_service`）；真实模型生成质量与跨天恢复验收未做 |
 | 模型配置 | Provider、模型、Key、本机配置、连接测试和脱敏响应 | 配置成功/连接成功不等于题目质量验收 |
 
 **模型可用性与本地能力**：无可用模型时，出题、AI 学习任务和资料问答统一返回 HTTP 503
@@ -129,10 +137,13 @@ revision sidecar 构成存储。Windows Desktop 是主要交付形态，当前�
 [AI 任务](../backend/app/services/ai_learning_service.py)、
 [评分边界](../backend/app/services/answer_service.py)、
 [重处理](../backend/app/services/document_ingestion.py)、
+[学习线程](../backend/app/services/study_thread_service.py)、
+[工件](../backend/app/services/artifact_service.py)、
+[工作区持久化](../frontend/src/lib/workspace/workspace-persistence.ts)、
 [路由](../frontend/src/routes/index.tsx)、
 [启动门](../frontend/src/components/desktop/AppStartupGate.tsx)、[启动状态](../frontend/src/lib/desktop-startup.ts)。
 
-### 2.3 INTERNAL-ONLY 与其他非正式表面
+### 6.3 INTERNAL-ONLY 与其他非正式表面
 
 | 模块 | 已提交实现及边界 | 用户产品集成 |
 | --- | --- | --- |
@@ -147,7 +158,7 @@ revision sidecar 构成存储。Windows Desktop 是主要交付形态，当前�
 依据：[实际 API 注册](../backend/app/api/router.py)、[正式前端路由](../frontend/src/routes/index.tsx)、[启动门](../frontend/src/components/desktop/AppStartupGate.tsx)、[前端 API](../frontend/src/lib/api.ts)、[Goal/Objective](../backend/app/services/goal_objective_service.py)、[Evidence](../backend/app/services/evidence_interpretation_service.py)、[聚合](../backend/app/services/evidence_aggregation_service.py)、[Policy](../backend/app/services/deterministic_policy_service.py)、[Session](../backend/app/services/action_session_service.py)。内部服务的技术合同保留在相应既有文档，不能因此列为用户已交付。
 
 
-## 3. 已有证据及其适用范围
+## 7. 已有证据及其适用范围
 
 以下是从既有 PR 核对的记录，本轮未独立重跑，也未取得所有原始运行日志：
 
@@ -162,7 +173,7 @@ revision sidecar 构成存储。Windows Desktop 是主要交付形态，当前�
 报告中的“未提交”“旧开放题关键词评分”“图片文字地址遗漏”等结论需对照本基线，
 不能不经复核作为仍未修复的当前事实。不能把历史报告原文改造成伪造的新验收记录。
 
-## 4. 当前缺口与待验证风险
+## 8. 当前缺口与待验证风险
 
 | 观察 | 证据 / 边界 | 计划 |
 | --- | --- | --- |
@@ -177,7 +188,7 @@ revision sidecar 构成存储。Windows Desktop 是主要交付形态，当前�
 PDF/PPTX 的页级定位、复杂版面、提取顺序等已知边界仍须准确展示并按固定样本验证。
 结构合法、SourceRef 存在、测试数量或一次演示不能证明语义正确或学习有效。
 
-## 5. 历史候选与未来范围
+## 9. 历史候选与未来范围
 
 2026-10-09 的 N1–N3 未提交实验及当时工作区状态只属于旧审计背景；本轮没有访问、
 清理或验证用户其他机器上的工作区。不能把旧的“24+1 文件”当作当前环境事实。
@@ -199,7 +210,7 @@ README 的公开可下载版本仍是 `v0.1-alpha`；源码维护候选已提升
 （SemVer `0.2.0-alpha.1`，待重新构建）。本轮未核验公开资产，不把版本提升当作
 v0.2-alpha 已发布。
 
-## 6. Source of Truth
+## 10. Source of Truth
 
 | 内容 | 权威来源 |
 | --- | --- |

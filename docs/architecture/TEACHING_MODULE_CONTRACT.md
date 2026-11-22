@@ -1,5 +1,8 @@
 # Teaching Module Contract (isolated slice)
 
+> **状态：`DRAFT`（未实现契约）。** 描述一个隔离切片的预期行为，未入 `main`，不作验收依据；
+> 教学相关的当前目标以 [PRD](../PRD.md) 与 [UX_BASELINE](../UX_BASELINE.md) 为准。
+
 ## Observable behavior
 
 - The caller explicitly selects `direct_answer`, `guided`, or `independent_practice`.

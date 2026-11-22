@@ -9,6 +9,9 @@ Do not expand into generic RAG chat, cloud collaboration, or an agent platform w
 
 ## Canonical sources
 
+本表是 [docs/README.md](docs/README.md) 文档地图中**与写代码相关**的子集，只给链接、不复述规则；
+新增主题只加到地图，不在这里扩表。两处内容不一致时以地图为准。
+
 | Need | Source |
 | --- | --- |
 | 模块所有权、依赖方向、复用规则、状态/事务语义（改代码前必读） | `docs/ARCHITECTURE_CONTRACT.md` |
@@ -20,9 +23,10 @@ Do not expand into generic RAG chat, cloud collaboration, or an agent platform w
 | Learning semantics (Evidence / Interpretation / Verification / Policy) | `docs/LEARNING_MODEL_V1.md` |
 | Requirements and flows | `docs/PRD.md` |
 | Implemented scope and known gaps | `docs/CURRENT_PRODUCT_SCOPE.md` |
-| 前端规范与视觉/交互设计（改前端前必读） | `docs/FRONTEND_SPEC.md`、`docs/DESIGN.md` |
+| 前端行为与目标交互 | `docs/PRD.md`（行为/验收）、`docs/UX_BASELINE.md`（交互原则）、`docs/CURRENT_PRODUCT_SCOPE.md`（已实现事实）。`docs/FRONTEND_SPEC.md`、`docs/DESIGN.md` 是 `SUPERSEDED` 的 v0.1-alpha 规格，**不再必读**，只能按历史证据引用 |
 | Decisions | `docs/DECISIONS.md` |
 | Current phase and authorization | `docs/ACTIVE_DEVELOPMENT_ROADMAP.md` |
+| 文档职责、状态与已知冲突 | `docs/README.md`（地图；§7 列未裁决冲突） |
 | 当前切片、任务授权与旧 R1 证据边界 | `docs/ACTIVE_DEVELOPMENT_ROADMAP.md`；R1_BACKLOG/旧执行宪章只作历史，不覆盖当前 Git/测试/审查合同 |
 
 ## Layout
@@ -72,20 +76,29 @@ Claude Code / Codex 直接读上面 `.claude/skills/` 的路径。不要等它�
 
 ## Review
 
-实现与测试由主代理自己做，审查按风险决定（`docs/REVIEW_POLICY.md §6`）：低与中风险默认不派，
-高风险派一次风险聚焦的只读审查（优先 `architecture-auditor`），看的是**真实 diff**。
+实现与测试由主代理自己做，审查按风险决定：低与中风险默认不派，高风险派一次风险聚焦的只读审查
+（优先 `architecture-auditor`），看的是**真实 diff**。
 
 **治理元变更**——改变放行条件、风险分类、检查覆盖、豁免机制或权限边界的改动——一律按高风险处理，
-不受「纯文档」豁免（`docs/REVIEW_POLICY.md §6.1`）。
+不受「纯文档」豁免。
+
+> **待裁决（2026-11-22 文档治理标注）**：本节与 `docs/REVIEW_POLICY.md` §2（V2 写明「默认不派独立
+> 子代理审查…风险分类或治理元变更本身不触发派审」）互相否定。两份规则都没有被正式废止：
+> **裁决前按更严的一方（即本节）执行，并把冲突记入交付说明**，不要据任何一方删掉另一方的约束。
+> 原引用 `docs/REVIEW_POLICY.md §6` / `§6.1` 在该文件中已不存在，已改为下方正确入口。
+> 开放 PR #137 提议以后者为准并重写本节，尚未合并。
 
 报告是输入不是事实，逐条核验后再改。派工方式（`hc run --bg` / `herdr agent start`）、只读边界与已知坑见
-`.claude/skills/independent-review/SKILL.md`；高风险审查的角色边界见 `.claude/agents/architecture-auditor.md`，此处不重复。
+`.claude/skills/independent-review/SKILL.md`（其中 `§6` / `§6.1` 引用已失效，按本段理解）；
+高风险审查的角色边界见 `.claude/agents/architecture-auditor.md`，此处不重复。
 
 ## Stop and ask
 
 遇到下列情况先停下，写 ADR 或请示，不要自行决定：
 
 - 需要改变模块所有权、公共接口或事务语义（§7）。
-- 产品语义未定：`R1-005`（ReviewTask 双形状）与 `R1-014`（failed 资料是否接管会话）在 BACKLOG 中仍为 `BLOCKED`。
+- 产品语义未定：`R1-005`（ReviewTask 双形状）的 `validated` 长期展示方式。`R1-014`（failed 资料是否接管会话）已有产品决定（可在新 tab 查看，原活动不被接管），但实现与验收未核对，不能当已交付；两者当前状态见 `docs/CURRENT_PRODUCT_SCOPE.md` §5 与 `docs/DECISIONS.md`。
 - 需要新增/升级依赖、跨仓库改动、发布，或修改正式数据库。
 - 环境不可用（缺 `backend/.venv`、`npm ci` 失败）→ 报 `BLOCKED`，不退回系统 Python。
+- **已知冲突不自行选边**：AGENTS ↔ REVIEW_POLICY 的审查触发、一级导航形态，见 `docs/README.md` §7；
+  需要改变结论时先请用户裁决并同 PR 更新两条规则，不要只改一边。

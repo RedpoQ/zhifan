@@ -1,12 +1,33 @@
 # 当前交接入口
 
-更新：2026-11-06。旧单 PDF/P1/P2 交接不再是当前开发指令；原文保留在 Git 历史。
+更新：2026-11-22（文档治理）。本文件只回答「接手时先确认什么」，不复制路线图或任务队列。
 
-1. [文档职责索引](README.md)：先判断问题属于目标、事实、执行还是历史。
-2. [PRD](PRD.md) 与 [UX](UX_BASELINE.md)：学习 Agent、直接操作、先学习后规划，以及未决项。
-3. [Current Scope](CURRENT_PRODUCT_SCOPE.md)：已合入 R1/IPC，当前仍以资料路径为主，新产品尚未完整集成。
-4. [路线图](ACTIVE_DEVELOPMENT_ROADMAP.md)：从实际 main 和本机 worktree 状态选择下一切片。
-5. [架构](ARCHITECTURE_CONTRACT.md)、[测试](TEST_GATE.md)、[审查](REVIEW_POLICY.md)、[Git](GIT_WORKFLOW.md)：各管各的规则，不用旧批次宪章替代。
+## 1. 基线
 
-当前静态基线 main@0e24bb01d10f9db7f4e0b8205212460a49b16b1c。接手者先核对远端与本地的新提交和未提交工作，不强行退回此 SHA。
-本轮无产品运行验收、真实 Provider 试跑或发布；完整记录见 [主线整理](reports/MAINLINE_ALIGNMENT_2026-11-06.md)。
+本次核实：`main = origin/main = cb714061`（2026-11-19，PR #134）。实现事实见
+[CURRENT_PRODUCT_SCOPE.md](CURRENT_PRODUCT_SCOPE.md)，不在此重复。
+
+## 2. 接手先做五件事
+
+1. `git log -1`、`git status`、`git worktree list`：确认 HEAD 与本机未提交/未推送工作，不覆盖他人改动。
+2. 读 [AGENTS.md](../AGENTS.md) 选本任务要读的规范，再读 [文档地图](README.md)。
+3. 看 [ACTIVE_DEVELOPMENT_ROADMAP](ACTIVE_DEVELOPMENT_ROADMAP.md) 定阶段与授权边界。
+4. 看 GitHub 的开放 PR/Issue 了解在途工作（下表只给入口，不抄状态）。
+5. 需要推断「当前能力」时先看 [CURRENT_PRODUCT_SCOPE](CURRENT_PRODUCT_SCOPE.md) 对应条目，再核对源码。
+
+## 3. 在途工作（状态以 GitHub 为准）
+
+| 主题 | 入口 |
+| --- | --- |
+| 产品/教练/工作台 UX 文档 | [PR #135](https://github.com/RedpoQ/zhifan-learning/pull/135) |
+| Native Agent 读权限 | [PR #136](https://github.com/RedpoQ/zhifan-learning/pull/136) |
+| V2 开发流程与 Task Owner | [PR #137](https://github.com/RedpoQ/zhifan-learning/pull/137) |
+| 文档整理（本轮） | 分支 `docs/documentation-governance-20261122`，worktree `../wt-documentation-governance-20261122` |
+
+未合并的代码修复分支与实验分支不在此列举；用 `git branch -vv` 与 `git worktree list` 现查。
+
+## 4. 已知未决事项
+
+- 审查规则冲突（AGENTS ↔ REVIEW_POLICY）与导航形态冲突：见 [文档地图 §7](README.md#7-仍未裁决的冲突不要私自选边)。
+- 产品语义未定项：`R1-005` 的 `validated` 长期展示方式；其余见 [DECISIONS](DECISIONS.md)。
+- 接手时若发现新的未决冲突，写进「文档地图 §7」或 [DECISIONS](DECISIONS.md)，不要只在会话里口头处理。

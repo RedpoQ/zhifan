@@ -1,5 +1,9 @@
 # 知返 Desktop V1 实施基线（W0）
 
+> **状态：`ARCHIVED`（2026-11-22）。** W0 波次的实施基线快照，仅作历史证据；
+> 当前架构所有权以 [ARCHITECTURE_CONTRACT](../ARCHITECTURE_CONTRACT.md) 为准，IPC 以
+> [DESKTOP_IPC_PROTOCOL](../DESKTOP_IPC_PROTOCOL.md) 为准。
+
 日期：2026-11-05 · 依据：`ZHIFAN_DESKTOP_IMPLEMENTATION_PLAN_2026-11-05.md`（下称"计划书"）
 本文件记录 A 波次事实基线、工作区布局与隔离规则。产品与架构决策仍以 canonical 文档为准，本文件不另立规则。
 

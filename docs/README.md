@@ -1,49 +1,112 @@
-# 文档与开发入口
+# 文档地图
 
-更新：2026-11-06。实现静态核对基线：`main@0e24bb01d10f9db7f4e0b8205212460a49b16b1c`。
+更新：2026-11-22（文档治理）。**代码比对基线：`main@cb714061`**。本文件只回答「想知道 X 该读哪里」，
+每类信息只有一个权威来源；其它文件只许链接，不再复述同一事实。实际状态仍以源码与
+[CURRENT_PRODUCT_SCOPE](CURRENT_PRODUCT_SCOPE.md) 为准。
 
-## 先读什么
+## 1. 文档状态
 
-| 要回答的问题 | 唯一维护位置 |
+每份规范类文档头部必须带一个状态值。**文档状态与功能交付状态是两件事**，不要混用：
+
+| 文档状态 | 含义 |
 | --- | --- |
-| 产品为什么做、服务谁、边界是什么 | [PRODUCT_CHARTER.md](PRODUCT_CHARTER.md) |
-| 正在设计的产品行为、范围和验收 | [PRD.md](PRD.md) |
-| 主线实际实现了什么、哪些没验收 | [CURRENT_PRODUCT_SCOPE.md](CURRENT_PRODUCT_SCOPE.md) |
-| 当前阶段、任务顺序与授权边界 | [ACTIVE_DEVELOPMENT_ROADMAP.md](ACTIVE_DEVELOPMENT_ROADMAP.md) |
-| 目标界面与尚未决定的 UX | [UX_BASELINE.md](UX_BASELINE.md) |
-| 竞品机制研究与可复用模式（**输入，不是规格**） | [ux/COMPETITOR_UX_RESEARCH.md](ux/COMPETITOR_UX_RESEARCH.md) / [ux/UX_PATTERN_MATRIX.md](ux/UX_PATTERN_MATRIX.md) |
-| Evidence、Interpretation、Claim、Policy 的语义 | [LEARNING_MODEL_V1.md](LEARNING_MODEL_V1.md) |
-| 所有权、事务、依赖方向 | [ARCHITECTURE_CONTRACT.md](ARCHITECTURE_CONTRACT.md) |
-| HTTP / 正式 Desktop IPC | [API_CONTRACT.md](API_CONTRACT.md) / [DESKTOP_IPC_PROTOCOL.md](DESKTOP_IPC_PROTOCOL.md)；接口清单仍须核对源码 |
-| 改动需要跑哪些检查 | [TEST_GATE.md](TEST_GATE.md) |
-| 桌面诊断日志在哪、怎么清、能不能分享 | [DIAGNOSTIC_LOGS.md](DIAGNOSTIC_LOGS.md) |
-| 审查与阻断条件 | [REVIEW_POLICY.md](REVIEW_POLICY.md) |
-| 分支、PR、合并与历史保护 | [GIT_WORKFLOW.md](GIT_WORKFLOW.md) |
-| 历史决定与本次状态整理 | [DECISIONS.md](DECISIONS.md) / [MAINLINE_ALIGNMENT_2026-11-06.md](reports/MAINLINE_ALIGNMENT_2026-11-06.md) |
-| 六场景用户任务、信息架构、对象关系、状态矩阵（附 `文件:行号` 实现证据） | [ux/USER_TASK_MAP.md](ux/USER_TASK_MAP.md)、[ux/INFORMATION_ARCHITECTURE.md](ux/INFORMATION_ARCHITECTURE.md)、[ux/OBJECT_MODEL.md](ux/OBJECT_MODEL.md)、[ux/STATE_MATRIX.md](ux/STATE_MATRIX.md) |
+| `ACTIVE` | 当前生效；与本文件表内其它文件冲突时以表内权威为准 |
+| `DRAFT` | 提案/讨论中，**不得作为验收或实现依据** |
+| `SUPERSEDED` | 曾被当规范使用，已被某条 [DECISIONS](DECISIONS.md) 取代；保留可追溯 |
+| `ARCHIVED` | 只作历史证据，不再维护 |
 
-`docs/ux/` 是**静态阅读重建的提案与证据**（竞品研究、模式矩阵、用户任务、信息架构、对象关系、状态矩阵，以及两份设计取向与取舍）：它们记录当前代码事实和缺口，
-不覆盖上表的产品、语义与架构合同。有冲突时以上表为准。
+功能交付状态（只允许写在 [CURRENT_PRODUCT_SCOPE](CURRENT_PRODUCT_SCOPE.md) 及其引用的证据里）：
+`NOT IMPLEMENTED` → `IMPLEMENTED`（源码存在）→ `INTEGRATED`（正式调用链静态接通）→ `VERIFIED`
+（绑定 SHA + 平台 + 场景的真实运行记录）；未执行的写 `NOT RUN`，被阻塞的写 `BLOCKED`。
 
-这张表是职责索引，不新增放行标准。用户对本任务的明确指令按 AGENTS 和 Git 工作流处理；历史任务授权不能套用于新任务。
+## 2. 按「我想知道什么」查
 
-## 状态要分开
+| 想知道 | 唯一权威 | 状态 |
+| --- | --- | --- |
+| 这个项目是什么、从哪开始 | [README.md](../README.md) | ACTIVE |
+| Coding Agent 开工规则 | [AGENTS.md](../AGENTS.md) | ACTIVE |
+| 产品定位、用户、边界、原则 | [PRODUCT_CHARTER.md](PRODUCT_CHARTER.md) | ACTIVE |
+| 目标行为、范围、验收场景 | [PRD.md](PRD.md) | ACTIVE |
+| Evidence / Interpretation / Verification / Policy 语义 | [LEARNING_MODEL_V1.md](LEARNING_MODEL_V1.md) | ACTIVE |
+| 目标交互原则（已批准的 UX 基线） | [UX_BASELINE.md](UX_BASELINE.md) | ACTIVE（其中导航章节待裁决，见 §5） |
+| 详细交互规范 | 见 §5「产品与 UX」 | 提案为 `DRAFT` |
+| 主线实际有什么、哪些没验收 | [CURRENT_PRODUCT_SCOPE.md](CURRENT_PRODUCT_SCOPE.md) | ACTIVE |
+| 模块所有权、依赖方向、事务语义 | [ARCHITECTURE_CONTRACT.md](ARCHITECTURE_CONTRACT.md) | ACTIVE |
+| 架构机检规则、基线、检测边界 | [ARCHITECTURE_GATE.md](ARCHITECTURE_GATE.md) | ACTIVE |
+| 改动面 → 必需验证 | [TEST_GATE.md](TEST_GATE.md) | ACTIVE |
+| 审查触发与阻断 | [REVIEW_POLICY.md](REVIEW_POLICY.md)（与 AGENTS 有冲突，见 §5） | ACTIVE（待裁决） |
+| 分支、worktree、PR、破坏性操作 | [GIT_WORKFLOW.md](GIT_WORKFLOW.md) | ACTIVE |
+| 当前阶段、任务顺序与授权边界 | [ACTIVE_DEVELOPMENT_ROADMAP.md](ACTIVE_DEVELOPMENT_ROADMAP.md) | ACTIVE |
+| 历史决策与取舍 | [DECISIONS.md](DECISIONS.md) 与 [decisions/](decisions/)（ADR 详版） | ACTIVE（追加式） |
+| HTTP / Desktop IPC 形状 | [API_CONTRACT.md](API_CONTRACT.md)（部分历史）/ [DESKTOP_IPC_PROTOCOL.md](DESKTOP_IPC_PROTOCOL.md)（FROZEN）；接口清单核对源码 | 混合 |
+| 桌面诊断日志 | [DIAGNOSTIC_LOGS.md](DIAGNOSTIC_LOGS.md) | ACTIVE |
+| 生成式 HTML 预览边界 | [EXPLAINER_HTML_EXPORT.md](EXPLAINER_HTML_EXPORT.md) | ACTIVE |
+| 开发环境与解释器 | [DEVELOPMENT_ENVIRONMENT.md](DEVELOPMENT_ENVIRONMENT.md) + [TEST_GATE](TEST_GATE.md) | ACTIVE |
+| 审计报告与工程经验 | [reports/README.md](reports/README.md) | 索引 |
+| 历史产品研究与归档 | [product/README.md](product/README.md)、[archive/](archive/PRD_V0_1_ALPHA.md) | SUPERSEDED / ARCHIVED |
+| Issue 与 PR 的实时状态 | GitHub 原始记录 | 外部 |
 
-- PRD 描述目标行为，不能作为“代码已存在”的证据。
-- Current Scope 描述源码和集成事实，静态读取不等于运行通过。
-- 路线图描述顺序，不自动授权发布、新依赖、数据库修改或未决产品语义。
-- 测试／验收结果绑定当时的版本、平台和场景；历史数字不能当本轮 PASS。
-- 市场和增长建议是待验证输入；不能因为写进调研报告就变成已批准功能或效果承诺。
+`AGENTS.md` 另有一份「与写代码相关」的快捷表：它只是本节的子集（只给链接），新增主题只往本节加。
 
-## 已退出当前执行入口的材料
+## 3. 怎么判断一份文档还能不能当依据
 
-| 材料 | 如何使用 |
+1. **看头部状态**。没有状态头的规范类文档视为待补，不要默认为 `ACTIVE`。
+2. **看引用方向**。被本文件 §2 指向的是权威；只能从其它文档链接进来、且头部写「历史/快照/提案」的，不是权威。
+3. **看是否被取代**。`SUPERSEDED` 与 `ARCHIVED` 只能按原提交和日期解释，不能当作当前行为。
+4. **代码优先于叙述**。文档与源码冲突时，源码是行为证据、文档是规则表达；冲突要**明确写出性质**
+   （谁错、错在哪、影响什么），不得擅自改代码迎合文档，也不得自行宣布文档失效。
+
+## 4. 已退出当前执行入口（保留追溯）
+
+| 材料 | 处理方式 |
 | --- | --- |
-| [PRODUCT_EVOLUTION_PLAN.md](PRODUCT_EVOLUTION_PLAN.md) | 旧 alpha 的 A/B/C 任务快照，问题与证据可复用，排序不能直接恢复执行 |
-| [DEV_PLAN.md](DEV_PLAN.md)、[FRONTEND_SPEC.md](FRONTEND_SPEC.md)、[DESIGN.md](DESIGN.md)、[REVIEW_GUIDE.md](REVIEW_GUIDE.md) | 保留历史；新产品按当前 PRD/UX，存量行为按源码和合同 |
-| [R1_EXECUTION_CHARTER.md](architecture/R1_EXECUTION_CHARTER.md) | 旧批次执行历史；当前审查与 Git 规则使用上表对应合同 |
-| [R1_BACKLOG.yaml](architecture/R1_BACKLOG.yaml)、[R1_QUALITY_METRICS.md](architecture/R1_QUALITY_METRICS.md) | 旧任务证据与测量快照，保留 DONE/BLOCKED 原始记录，不作为全产品队列或本轮验收 |
-| [product/](product/README.md)、[archive/](archive/PRD_V0_1_ALPHA.md) | 历史产品研究与版本记录 |
-| 分支与草稿 PR | 先核对与 main 的关系；不按名称推定已集成，不整条合入旧快照 |
+| [DEV_PLAN.md](DEV_PLAN.md)、[FRONTEND_SPEC.md](FRONTEND_SPEC.md)、[DESIGN.md](DESIGN.md)、[REVIEW_GUIDE.md](REVIEW_GUIDE.md) | `SUPERSEDED`：v0.1-alpha 前端/开发规格。**不再是改前端必读**；新产品按 PRD/UX，存量行为按源码与架构合同 |
+| [PRODUCT_EVOLUTION_PLAN.md](PRODUCT_EVOLUTION_PLAN.md) | `SUPERSEDED`：旧 alpha A/B/C 任务快照，问题与证据可复用，排序不可恢复执行 |
+| [architecture/R1_EXECUTION_CHARTER.md](architecture/R1_EXECUTION_CHARTER.md)、[R1_BACKLOG.yaml](architecture/R1_BACKLOG.yaml)、[R1_QUALITY_METRICS.md](architecture/R1_QUALITY_METRICS.md) | `ARCHIVED`：R1 批次执行历史与测量快照。BACKLOG 里的 `BLOCKED` 是**当时的任务状态**，不再等于当前产品语义未定 |
+| [AI_WORKLOG.md](AI_WORKLOG.md)、[CHANGELOG_DEV.md](CHANGELOG_DEV.md) | `ARCHIVED`（2026-11-22 冻结）：双份变更日志，**不再要求每次改动追加**；变更历史以 Git/PR 为准 |
+| [product/](product/README.md)、[archive/](archive/PRD_V0_1_ALPHA.md) | `SUPERSEDED` / `ARCHIVED`：产品定位过程材料与旧版 PRD |
+| [ux/](ux/README.md) | 设计输入与历史静态证据（2026-11-12 分支快照），不覆盖产品、语义与架构合同 |
 
-旧记录继续保留在原路径和 Git 历史中。维护当前入口时不要改写历史测试结果。
+## 5. 子目录索引
+
+**`docs/architecture/`**（设计/契约/历史；当前所有权仍看 ARCHITECTURE_CONTRACT）
+
+| 文件 | 状态 | 用途 |
+| --- | --- | --- |
+| [DESKTOP_V1_CONTRACTS.md](architecture/DESKTOP_V1_CONTRACTS.md) | `SUPERSEDED` | 2026-11-05 W0 跨 Work 接口冻结件；锚点已失效 |
+| [DESKTOP_V1_BASELINE.md](architecture/DESKTOP_V1_BASELINE.md) | `ARCHIVED` | W0 实施基线快照 |
+| [STUDY_THREAD_V1_HANDOFF.md](architecture/STUDY_THREAD_V1_HANDOFF.md) / [STUDY_THREAD_AGENT_READ_CONTRACT.md](architecture/STUDY_THREAD_AGENT_READ_CONTRACT.md) | `ACTIVE`（联调约定） | 学习线程的数据所有权与 Agent 只读接口 |
+| [LEARNING_AGENT_CONTRACT.md](architecture/LEARNING_AGENT_CONTRACT.md) | `DRAFT` | 实体/owner/事务的提案（导航与阶段次序属历史） |
+| [LEARNING_METRICS.md](architecture/LEARNING_METRICS.md) | `DRAFT` | 学习效果指标与开放测试方案（研究提案） |
+| [TEACHING_MODULE_CONTRACT.md](architecture/TEACHING_MODULE_CONTRACT.md) / [LEARNING_VISUAL_EXPLAINER_HANDOFF.md](architecture/LEARNING_VISUAL_EXPLAINER_HANDOFF.md) | `DRAFT` / `ARCHIVED` | 教学模块切片契约 / 图解交接快照 |
+| [GOAL_COMPLETION_CONFIRMATION_PROOF.md](architecture/GOAL_COMPLETION_CONFIRMATION_PROOF.md) | 证据文档 | 目标完成确认迁移的理由与反例 |
+| [R1_EXECUTION_CHARTER.md](architecture/R1_EXECUTION_CHARTER.md) / [R1_BACKLOG.yaml](architecture/R1_BACKLOG.yaml) / [R1_QUALITY_METRICS.md](architecture/R1_QUALITY_METRICS.md) | `ARCHIVED` | R1 批次执行历史、任务状态与测量快照 |
+
+**`docs/decisions/`**（ADR 详版）
+
+`ADR-model-is-required`、`ADR-provider-config-source-of-truth`、`ADR-agent-runtime-assembly`、
+`ADR-agent-learning-loop-continuity`、`ADR-agent-tool-policy-snapshot`、`ADR-openui-catalog-v2-and-agent-skills`、
+`R1-005-review-task-shape`（`DRAFT`）、`R1-005-implementation-plan`（阶段 1 已在 main 执行）。
+索引与背景见 [DECISIONS.md](DECISIONS.md)。
+
+**其他目录**：`ux/` → [ux/README.md](ux/README.md) · `reports/` → [reports/README.md](reports/README.md) ·
+`product/` → [product/README.md](product/README.md) · `archive/` → [archive/PRD_V0_1_ALPHA.md](archive/PRD_V0_1_ALPHA.md) ·
+`design-assets/` 是设计稿源文件（含 `code.html`/`screen.png`），只在需要复现设计时读。
+
+## 6. 维护工具
+
+- `python3 scripts/check_docs_links.py`：只读检查两个方向——Markdown 相对链接是否指向存在的文件；
+  `ACTIVE` 文档里反引号包裹的仓内路径是否存在。**它不是门禁**，也不进 CI；不进 `TEST_GATE`。
+  历史文档（`docs/reports/`、`docs/ux/`、`archive/`、`product/`、`AI_WORKLOG`、`CHANGELOG_DEV`）里的
+  失效源码路径是历史，不要求修。
+- 结构规则与机检门禁仍是 [ARCHITECTURE_GATE](ARCHITECTURE_GATE.md) 与 [TEST_GATE](TEST_GATE.md)，本文件不新增放行标准。
+
+## 7. 仍未裁决的冲突（不要私自选边）
+
+| 冲突 | 双方 | 处理 |
+| --- | --- | --- |
+| 独立审查是否按风险强制 | [AGENTS.md](../AGENTS.md) §Review（高风险派审）↔ [REVIEW_POLICY.md](REVIEW_POLICY.md) §2（默认不派、治理元变更也不触发） | **临时处置**：裁决前按更严一方执行（不废止任何一方的条文）；开放 PR #137 提议以后者为准，未合并 |
+| 一级导航形态 | [PRD.md](PRD.md) §5 与 [UX_BASELINE.md](UX_BASELINE.md) 写「四项」（2026-11-08 决定）↔ 当前代码只有一个一级入口（事实见 CURRENT_PRODUCT_SCOPE）↔ 开放 PR #135 提议取消四导航硬约束 | 产品决定**未落 main**；导航事实按 CURRENT_PRODUCT_SCOPE 与源码读，不接受任何一侧作为新规范 |
+
+本表是职责索引，不新增放行标准。用户对本任务的明确指令与 [GIT_WORKFLOW](GIT_WORKFLOW.md) 决定授权范围；
+历史任务授权不能套用于新任务。
