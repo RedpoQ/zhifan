@@ -37,6 +37,7 @@ from app.storage.activity_repository import (
     find_observation_by_dedupe_key,
     get_activity as _get_activity_row,
     get_document_current_revision,
+    get_external_learning_record as _get_external_record_row,
     get_learning_unit_revision,
     get_observation as _get_observation_row,
     insert_activity,
@@ -51,7 +52,7 @@ from app.storage.activity_repository import (
     update_activity_completion,
 )
 from app.storage import database as storage_database
-from app.storage.database import connection, get_readonly_connection
+from app.storage.database import connection, get_readonly_connection, readonly_connection
 from app.storage.repositories import get_document
 
 ACTIVITY_KINDS = frozenset({"reading", "practice", "review", "external", "teaching"})
@@ -560,7 +561,7 @@ def record_external_learning(
     The report keeps the learner's own words (``rawText``) next to the parsed
     numbers, is labelled ``user_report`` and is never presented as verified.
     """
-    text = _require_text(
+    trimmed_text = _require_text(
         raw_text, code="INVALID_EXTERNAL_RECORD", message="外部学习记录不能为空。"
     )
     key = _require_text(dedupe_key, code="INVALID_DEDUPE_KEY", message="去重键不能为空。")
@@ -568,24 +569,28 @@ def record_external_learning(
         _validate_calendar_date(occurred_on)
     normalized = _normalize_resource(resource)
     detail_payload = dict(parsed or {})
-    fingerprint = _fingerprint(
-        {
-            "rawText": text,
-            "parsed": detail_payload,
-            "occurredOn": occurred_on,
-            "timezone": timezone,
-            "resource": normalized,
-            "activityId": activity_id,
-            "reportedAt": reported_at,
-        }
-    )
+    fingerprint_payload = {
+        "rawText": raw_text,
+        "parsed": detail_payload,
+        "occurredOn": occurred_on,
+        "timezone": timezone,
+        "resource": normalized,
+        "activityId": activity_id,
+        "reportedAt": reported_at,
+    }
+    fingerprint = _fingerprint({**fingerprint_payload, "rawTextPreserved": True})
     timestamp = _now()
 
     with connection(Path(db_path)) as conn:
         conn.execute("BEGIN IMMEDIATE")
         prior = find_external_record_by_dedupe_key(conn, key)
         if prior is not None:
-            if prior["request_fingerprint"] != fingerprint:
+            # Older records fingerprinted the trimmed input. Keep those replays
+            # working while detecting whitespace changes on new records.
+            prior_fingerprint = prior["request_fingerprint"]
+            if prior_fingerprint != fingerprint and prior_fingerprint != _fingerprint(
+                {**fingerprint_payload, "rawText": trimmed_text}
+            ):
                 raise ActivityError(
                     "IDEMPOTENCY_CONFLICT", "同一去重键不能提交不同的外部学习记录。", 409
                 )
@@ -627,7 +632,7 @@ def record_external_learning(
                 conn,
                 id=record_id,
                 activity_id=identifier,
-                raw_text=text,
+                raw_text=raw_text,
                 parsed_json=json.dumps(detail_payload, ensure_ascii=False, sort_keys=True),
                 occurred_on=occurred_on,
                 timezone=timezone,
@@ -638,9 +643,7 @@ def record_external_learning(
             )
         except sqlite3.IntegrityError as exc:
             raise _translate_integrity_error(exc) from exc
-        row = conn.execute(
-            "SELECT * FROM external_learning_records WHERE id = ?", (record_id,)
-        ).fetchone()
+        row = _get_external_record_row(conn, record_id)
         activity = _activity_dict(conn, _require_activity(conn, identifier))
         record = _external_record_dict(row)
         conn.commit()
@@ -671,6 +674,14 @@ def _translate_integrity_error(exc: sqlite3.IntegrityError) -> ActivityError:
 # ---------------------------------------------------------------------------
 # Reads (read-only connections; never create, migrate or write the database)
 # ---------------------------------------------------------------------------
+
+
+def get_external_learning_record(record_id: str, *, db_path: Path | str) -> dict[str, Any]:
+    with readonly_connection(db_path) as conn:
+        row = _get_external_record_row(conn, record_id)
+        if row is None:
+            raise ActivityError("RESOURCE_NOT_FOUND", "外部学习记录不存在。", 404)
+        return _external_record_dict(row)
 
 
 def get_activity(activity_id: str, *, db_path: Path | str) -> dict[str, Any]:
