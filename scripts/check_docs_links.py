@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
-"""Read-only documentation check: relative links and cited repo paths.
+"""Read-only documentation check: links, cited repo paths, section refs.
 
-Two checks, both purely static (no imports of app code, no network, no writes):
+Three checks, all purely static (no imports of app code, no network, no writes):
 
 1. **Relative Markdown links** — every ``[text](target)`` / ``![alt](target)``
    that points inside the repository must resolve to an existing path.
@@ -15,6 +15,11 @@ Two checks, both purely static (no imports of app code, no network, no writes):
    (:data:`PATH_CHECKED_DOCS`); historical reports, UX snapshots, archived
    product drafts and the append-only decision log are expected to cite paths
    that no longer exist, and must not be "fixed" to silence this check.
+
+3. **Bare ``§N`` self-references** — in :data:`SELF_SECTION_DOCS` (the document
+   map), ``§N`` without a file name means "a section of this file". A
+   renumbering that misses one of those references produces a citation to a
+   section that does not exist, which no link check can see.
 
 This is a maintenance aid, not a gate. It is not wired into CI and adds no
 pass/fail power to docs/TEST_GATE.md.
@@ -59,6 +64,14 @@ PATH_CHECKED_DOCS = (
 )
 
 REPO_PREFIXES = ("backend/", "frontend/", "docs/", "scripts/", "design/", "data/")
+
+# The map refers to its own sections as bare "§N"; a renumber that misses one of
+# those references is invisible to the link check. Only check files whose bare
+# ``§N`` always means itself.
+SELF_SECTION_DOCS = ("docs/README.md",)
+SECTION_HEADING = re.compile(r"^##\s+(\d+)\.")
+BARE_SECTION_REF = re.compile(r"§(\d+(?:\.\d+)*)")
+QUALIFIED_BY_FILE = re.compile(r"\.md[`)\]]*\s*$")
 FENCE = re.compile(r"^\s*(```|~~~)")
 LINK = re.compile(r"!?\[[^\]]*\]\(([^)\s]+)(?:\s+\"[^\"]*\")?\)")
 INLINE_CODE = re.compile(r"`[^`\n]+`")
@@ -147,6 +160,32 @@ def check_cited_paths(root: Path, verbose: bool) -> list[str]:
     return problems
 
 
+def check_self_section_refs(root: Path, verbose: bool) -> list[str]:
+    """Bare ``§N`` in a self-referencing document must name one of its sections."""
+    problems: list[str] = []
+    for rel in SELF_SECTION_DOCS:
+        path = root / rel
+        if not path.exists():
+            continue
+        lines = path.read_text(encoding="utf-8", errors="replace").splitlines()
+        own = {m.group(1) for line in lines if (m := SECTION_HEADING.match(line))}
+        for lineno, line in enumerate(lines, start=1):
+            for match in BARE_SECTION_REF.finditer(line):
+                prefix = line[: match.start()]
+                if QUALIFIED_BY_FILE.search(prefix):
+                    continue  # "<file>.md §N" names another document's section
+                ref = match.group(1)
+                if ref.split(".", 1)[0] in own:
+                    continue
+                problems.append(
+                    f"{rel}:{lineno}: §{ref} is not a section of this file "
+                    f"(has {', '.join('§' + s for s in sorted(own, key=int))})"
+                )
+                if verbose:
+                    print(f"  ! {rel}:{lineno} -> §{ref}")
+    return problems
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--repo-root", default=".", help="repository root (default: cwd)")
@@ -161,16 +200,19 @@ def main() -> int:
     files = tracked_markdown(root)
     link_problems = check_links(root, files, args.verbose)
     path_problems = check_cited_paths(root, args.verbose)
+    section_problems = check_self_section_refs(root, args.verbose)
 
     print(f"checked {len(files)} tracked Markdown files in {root}")
     print(f"  relative links .......... {len(link_problems)} problem(s)")
     print(f"  cited repo paths ........ {len(path_problems)} problem(s) "
           f"({len(PATH_CHECKED_DOCS)} documents)")
+    print(f"  self section refs ....... {len(section_problems)} problem(s) "
+          f"({len(SELF_SECTION_DOCS)} document(s))")
 
-    for problem in link_problems + path_problems:
+    for problem in link_problems + path_problems + section_problems:
         print(f"- {problem}")
 
-    if link_problems or path_problems:
+    if link_problems or path_problems or section_problems:
         print("\nFAIL: fix the items above, or document why the citation is historical.")
         return 1
     print("\nPASS")

@@ -28,13 +28,13 @@
 | 产品定位、用户、边界、原则 | [PRODUCT_CHARTER.md](PRODUCT_CHARTER.md) | ACTIVE |
 | 目标行为、范围、验收场景 | [PRD.md](PRD.md) | ACTIVE |
 | Evidence / Interpretation / Verification / Policy 语义 | [LEARNING_MODEL_V1.md](LEARNING_MODEL_V1.md) | ACTIVE |
-| 目标交互原则（已批准的 UX 基线） | [UX_BASELINE.md](UX_BASELINE.md) | ACTIVE（其中导航章节待裁决，见 §5） |
-| 详细交互规范 | 见 §5「产品与 UX」 | 提案为 `DRAFT` |
+| 目标交互原则（已批准的 UX 基线） | [UX_BASELINE.md](UX_BASELINE.md) | ACTIVE（其中导航章节待裁决，见 §7） |
+| 详细交互规范 | `docs/ux/` 中的 `DRAFT` 提案（目录见 §5）；当前以 UX_BASELINE 为准 | 提案为 `DRAFT` |
 | 主线实际有什么、哪些没验收 | [CURRENT_PRODUCT_SCOPE.md](CURRENT_PRODUCT_SCOPE.md) | ACTIVE |
 | 模块所有权、依赖方向、事务语义 | [ARCHITECTURE_CONTRACT.md](ARCHITECTURE_CONTRACT.md) | ACTIVE |
 | 架构机检规则、基线、检测边界 | [ARCHITECTURE_GATE.md](ARCHITECTURE_GATE.md) | ACTIVE |
 | 改动面 → 必需验证 | [TEST_GATE.md](TEST_GATE.md) | ACTIVE |
-| 审查触发与阻断 | [REVIEW_POLICY.md](REVIEW_POLICY.md)（与 AGENTS 有冲突，见 §5） | ACTIVE（待裁决） |
+| 审查触发与阻断 | [REVIEW_POLICY.md](REVIEW_POLICY.md)（与 AGENTS 有冲突，见 §7） | ACTIVE（待裁决） |
 | 分支、worktree、PR、破坏性操作 | [GIT_WORKFLOW.md](GIT_WORKFLOW.md) | ACTIVE |
 | 当前阶段、任务顺序与授权边界 | [ACTIVE_DEVELOPMENT_ROADMAP.md](ACTIVE_DEVELOPMENT_ROADMAP.md) | ACTIVE |
 | 历史决策与取舍 | [DECISIONS.md](DECISIONS.md) 与 [decisions/](decisions/)（ADR 详版） | ACTIVE（追加式） |
