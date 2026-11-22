@@ -187,6 +187,7 @@ def _load_registry() -> tuple[Migration, ...]:
         MIGRATION as study_thread_bound_challenge,
     )
     from .m0023_agent_provider_auth_mode import MIGRATION as agent_provider_auth_mode
+    from .m0024_note_external_sources import MIGRATION as note_external_sources
 
     return (
         activity_observation,
@@ -211,6 +212,7 @@ def _load_registry() -> tuple[Migration, ...]:
         study_thread_challenge_sequence,
         study_thread_bound_challenge,
         agent_provider_auth_mode,
+        note_external_sources,
     )
 
 

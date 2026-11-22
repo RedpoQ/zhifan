@@ -4,10 +4,6 @@ This layer never imports ``app.storage`` (architecture gate G10), never holds a
 transaction and never writes SQL. It resolves the database path through
 ``note_service.default_db_path()`` for the same reason.
 
-Router registration is owned by W0 (``app/api/router.py``); until that lands the
-router is not reachable through ``app.main:app``. Tests mount it directly, under
-the same ``/api`` prefix the application uses.
-
 Route order matters: the static ``/notes/search``, ``/notes/link-candidates``,
 ``/notes/folders`` and ``/notes/tags`` paths are declared before
 ``/notes/{note_id}`` so a note id can never shadow them.
@@ -21,9 +17,9 @@ state, and they never touch the body or its revision.
 """
 from __future__ import annotations
 
-from typing import Any
+from typing import Annotated, Any
 
-from fastapi import APIRouter, HTTPException, Query
+from fastapi import APIRouter, HTTPException, Path, Query
 from pydantic import BaseModel, Field
 
 from app.services import note_service as service
@@ -34,6 +30,7 @@ MAX_TITLE_LENGTH = service.MAX_TITLE_LENGTH
 MAX_FOLDER_NAME_LENGTH = service.MAX_FOLDER_NAME_LENGTH
 MAX_TAG_NAME_LENGTH = service.MAX_TAG_NAME_LENGTH
 MAX_SEARCH_QUERY_LENGTH = service.MAX_SEARCH_QUERY_LENGTH
+ExternalRecordId = Annotated[str, Path(min_length=1, max_length=service.MAX_ID_LENGTH)]
 
 
 class CreateNoteRequest(BaseModel):
@@ -77,6 +74,10 @@ class SetTagsRequest(BaseModel):
 
 class SetGoalsRequest(BaseModel):
     goalIds: list[str] = Field(default_factory=list, max_length=200)
+
+
+class AttachExternalSourceRequest(BaseModel):
+    expectedRevision: int = Field(ge=1)
 
 
 def _call(fn, *args, **kwargs) -> Any:
@@ -217,6 +218,28 @@ def set_note_tags(note_id: str, body: SetTagsRequest):
 @router.put("/notes/{note_id}/goals")
 def set_note_goals(note_id: str, body: SetGoalsRequest):
     return _call(service.set_note_goals, note_id, goal_ids=body.goalIds)
+
+
+@router.put("/notes/{note_id}/external-sources/{record_id}")
+def attach_external_source(note_id: str, record_id: ExternalRecordId, body: AttachExternalSourceRequest):
+    return _call(
+        service.set_note_external_source,
+        note_id,
+        record_id,
+        attached=True,
+        expected_revision=body.expectedRevision,
+    )
+
+
+@router.delete("/notes/{note_id}/external-sources/{record_id}")
+def detach_external_source(note_id: str, record_id: ExternalRecordId, expectedRevision: int = Query(ge=1)):
+    return _call(
+        service.set_note_external_source,
+        note_id,
+        record_id,
+        attached=False,
+        expected_revision=expectedRevision,
+    )
 
 
 @router.get("/notes/{note_id}/links")

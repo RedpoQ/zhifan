@@ -53,6 +53,17 @@ ReviewTask V1 只支持 `review_learning_unit`。状态只允许
 验证接口不返回任何 API Key、token 或 secret。相同 key 的重放响应描述该历史 Attempt；客户端必须在
 `replayed=true` 时核对当前 ReviewTask，不能用历史结果覆盖已经进入其他轮次的任务状态。
 
+### 笔记的外部学习来源
+
+| 接口 | 请求与结果 |
+| --- | --- |
+| `GET /api/notes/{note_id}` | 保留现有笔记字段，新增 `externalSources`。每项包含 `recordId` 和 `status`，状态为 `available` 或 `missing`。无来源或以 `includeDeleted=true` 查看软删笔记时返回空数组。 |
+| `PUT /api/notes/{note_id}/external-sources/{record_id}` | 请求体包含正整数 `expectedRevision`。添加指定来源，笔记或来源不存在时返回 `404 RESOURCE_NOT_FOUND`。 |
+| `DELETE /api/notes/{note_id}/external-sources/{record_id}` | 查询参数包含正整数 `expectedRevision`。移除指定引用，已缺失的来源引用也可移除。 |
+| `GET /api/external-learning-records/{record_id}` | 读取原文和来源元数据。笔记详情只返回引用。 |
+
+两个关联写接口返回 `recordId` 和 `status`。关系发生变化时为 `applied`，已经是目标状态时为 `already_applied`。服务在写事务内核对笔记当前正文版本，不匹配时返回 `409 REVISION_CONFLICT`。关联操作和正文版本分别维护，同一关系上的添加与移除按事务提交顺序生效。软删笔记后拒绝关联写入，原文继续可按 Record ID 读取。
+
 ### `POST /api/documents/{documentId}/reprocess`
 
 用途：

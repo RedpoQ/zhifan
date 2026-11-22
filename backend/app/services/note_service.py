@@ -7,10 +7,10 @@ Boundary (plan §5.4, DESKTOP_V1_CONTRACTS §1.3):
 * a save is **append-only**: it writes a new ``note_revisions`` row and moves the
   pointer. The previous revision is never rewritten, so a conflict cannot be
   "resolved" by silently overwriting text;
-* every write must carry ``expectedRevision``. If the server's current revision
-  differs, the write is refused with ``REVISION_CONFLICT`` (HTTP 409) and the
-  caller keeps its draft;
-* every write carries an ``idempotencyKey``. Same key + same request fingerprint
+* a body update must carry ``expectedRevision``. If the server's current
+  revision differs, the write is refused with ``REVISION_CONFLICT`` (HTTP 409)
+  and the caller keeps its draft;
+* body updates carry an ``idempotencyKey``. Same key + same request fingerprint
   returns the revision that key already produced (``already_applied``); same key
   + different fingerprint is ``IDEMPOTENCY_CONFLICT`` - never a second revision
   and never a silent overwrite;
@@ -20,6 +20,8 @@ Boundary (plan §5.4, DESKTOP_V1_CONTRACTS §1.3):
   relations keyed by the note id; they never create a second body, never change
   the revision counter and never touch ``updated_at``. "未整理" is the query
   ``folder_id IS NULL``, not a stored folder;
+* external source references belong to the note and are changed independently
+  of its body. Each change checks the current body revision before applying;
 * **search is derived, and updated where the write happens.** ``note_search_fts``
   is maintained by a trigger on ``note_revisions``, so a save and its index entry
   commit or roll back together and a read never has to repair the index;
@@ -62,6 +64,7 @@ from app.storage.note_repository import (
     count_note_views,
     count_tag_relations_per_tag,
     delete_note_tag as _delete_note_tag_row,
+    external_record_exists,
     find_live_note_folder_by_name,
     find_note_tag_by_name,
     find_notes_by_title,
@@ -75,11 +78,13 @@ from app.storage.note_repository import (
     insert_note_link,
     insert_note_revision,
     insert_note_tag,
+    link_note_external_source,
     link_note_goal,
     link_note_tag,
     list_backlink_rows,
     list_child_folder_ids,
     list_goal_ids_for_notes,
+    list_note_external_sources,
     list_note_folders as _list_note_folders,
     list_note_goal_ids,
     list_note_link_rows,
@@ -93,6 +98,7 @@ from app.storage.note_repository import (
     set_note_folder as _set_note_folder_row,
     soft_delete_note as _soft_delete_note_row,
     soft_delete_note_folder as _soft_delete_note_folder_row,
+    unlink_note_external_source,
     unlink_note_goal,
     unlink_note_tag,
 )
@@ -631,7 +637,17 @@ def get_note(
     with _readable(db_path) as conn:
         row = get_note_view(conn, identifier)
         if row is not None and (row["deleted_at"] is None or include_deleted):
-            return _one_with_relations(conn, row)
+            note = _one_with_relations(conn, row)
+            note["externalSources"] = []
+            if row["deleted_at"] is None:
+                note["externalSources"] = [
+                    {
+                        "recordId": source["external_record_id"],
+                        "status": "available" if source["available"] else "missing",
+                    }
+                    for source in list_note_external_sources(conn, identifier)
+                ]
+            return note
     raise NoteError("RESOURCE_NOT_FOUND", "笔记不存在。", 404)
 
 
@@ -1026,6 +1042,44 @@ def set_note_goals(
         note = _one_with_relations(conn, get_note_view(conn, identifier))
         conn.commit()
     return note
+
+
+# ---------------------------------------------------------------------------
+# External source references
+# ---------------------------------------------------------------------------
+
+
+def set_note_external_source(
+    note_id: str,
+    record_id: str,
+    *,
+    attached: bool,
+    expected_revision: int,
+    db_path: Path | str,
+) -> dict[str, str]:
+    """Change one reference with a body revision guard, leaving that revision intact."""
+    identifier = _require_id(note_id)
+    if not isinstance(record_id, str) or not record_id.strip() or len(record_id) > MAX_ID_LENGTH:
+        raise NoteError("INVALID_NOTE_INPUT", "外部学习记录标识不合法。")
+    expected = _require_revision(expected_revision)
+
+    with _writable(db_path) as conn:
+        conn.execute("BEGIN IMMEDIATE")
+        note = _require_live_note(conn, identifier)
+        current_revision = int(note["current_revision"])
+        if current_revision != expected:
+            raise _conflict(identifier, current_revision)
+
+        if attached:
+            if not external_record_exists(conn, record_id):
+                raise NoteError(
+                    "RESOURCE_NOT_FOUND", "外部学习记录不存在。", 404, details={"recordId": record_id}
+                )
+            changed = link_note_external_source(conn, note_id=identifier, record_id=record_id)
+        else:
+            changed = unlink_note_external_source(conn, note_id=identifier, record_id=record_id)
+        conn.commit()
+    return {"status": APPLIED if changed else ALREADY_APPLIED, "recordId": record_id}
 
 
 # ---------------------------------------------------------------------------
