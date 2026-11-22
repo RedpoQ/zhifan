@@ -37,10 +37,11 @@ from __future__ import annotations
 
 import json
 import sqlite3
+from contextlib import contextmanager
 from dataclasses import replace
 from datetime import UTC, datetime
 from pathlib import Path
-from typing import Any, Mapping, Sequence
+from typing import Any, Iterator, Mapping, Sequence
 
 from app.services.agent.agent_store import (
     ActionRecord,
@@ -221,6 +222,173 @@ def create_conversation_in_tx(
     )
 
 
+def record_action_in_tx(
+    conn: sqlite3.Connection, record: ActionRecord
+) -> ActionRecord:
+    """Insert one APPLIED receipt on a caller-owned connection.
+
+    No begin/commit: the dispatch owns the transaction that also writes the
+    artifact row and its ``artifact_ready`` event, so the three either land
+    together or not at all. The public store method keeps owning its own
+    ``BEGIN IMMEDIATE`` for callers that are not in a transaction.
+    """
+    try:
+        repo.insert_action(
+            conn,
+            id=record.id,
+            run_id=record.run_id,
+            tool_name=record.tool_name,
+            command_id=record.command_id,
+            idempotency_key=record.idempotency_key,
+            fingerprint=record.fingerprint,
+            status=record.status,
+            resource_ids_json=_dump(list(record.resource_ids)),
+            revisions_json=_dump(
+                {key: int(value) for key, value in record.revisions.items()}
+            ),
+            created_at=_text(record.created_at),  # type: ignore[arg-type]
+        )
+    except sqlite3.IntegrityError as exc:
+        message = str(exc)
+        if "FOREIGN KEY" in message:
+            raise AgentStoreError(f"unknown run {record.run_id}") from exc
+        if "agent_actions.run_id, agent_actions.idempotency_key" in message:
+            raise AgentStoreError("action idempotency key already recorded") from exc
+        raise AgentStoreError("action id already recorded") from exc
+    return record
+
+
+def update_action_in_tx(
+    conn: sqlite3.Connection,
+    action_id: str,
+    *,
+    status: str,
+    fields: Mapping[str, object] | None = None,
+) -> ActionRecord | None:
+    """Replace the mutable part of a receipt on a caller-owned connection."""
+    extra = dict(fields or {})
+    unknown = set(extra) - {"resource_ids", "revisions"}
+    if unknown:
+        raise ValueError(f"unknown action fields: {sorted(unknown)}")
+    resource_ids = extra.get("resource_ids")
+    revisions = extra.get("revisions")
+    row = repo.update_action(
+        conn,
+        action_id,
+        status=str(status),
+        resource_ids_json=None if resource_ids is None else _dump(list(resource_ids)),  # type: ignore[arg-type]
+        revisions_json=None
+        if revisions is None
+        else _dump({key: int(value) for key, value in dict(revisions).items()}),  # type: ignore[arg-type]
+    )
+    return None if row is None else _action(row)
+
+
+def append_event_in_tx(
+    conn: sqlite3.Connection,
+    *,
+    run_id: str,
+    event_type: str,
+    timestamp: datetime,
+    payload: Mapping[str, object],
+) -> StoredEvent:
+    """Append one run event on a caller-owned connection.
+
+    Same rules as :meth:`SqliteAgentStore.append_event` (one ``terminal`` event
+    per run, nothing after it, ``seq`` assigned by the store) and, importantly,
+    the same ``seq`` source: reading ``MAX(seq)`` inside the writer's own
+    transaction is what keeps a dispatch event contiguous with the run state it
+    is ordered against.
+    """
+    kind = str(event_type)
+    run = repo.get_run(conn, run_id)
+    if run is None:
+        raise AgentStoreError(f"unknown run {run_id}")
+    if kind == TERMINAL_EVENT:
+        if repo.has_terminal_event(conn, run_id):
+            raise DuplicateTerminalEvent(f"run {run_id} already has a terminal event")
+    elif run["state"] in TERMINAL_RUN_STATES:
+        raise RunAlreadyTerminal(f"run {run_id} is {run['state']}")
+    seq = repo.next_event_seq(conn, run_id)
+    try:
+        repo.insert_run_event(
+            conn,
+            run_id=run_id,
+            seq=seq,
+            type=kind,
+            timestamp=_text(timestamp),  # type: ignore[arg-type]
+            payload_json=_dump(dict(payload)),
+        )
+    except sqlite3.IntegrityError as exc:
+        message = str(exc)
+        if "terminal" in message:
+            raise DuplicateTerminalEvent(
+                f"run {run_id} already has a terminal event"
+            ) from exc
+        raise AgentStoreError(message) from exc
+    repo.set_run_last_seq(
+        conn, run_id, seq=seq, updated_at=_text(timestamp)  # type: ignore[arg-type]
+    )
+    return StoredEvent(
+        run_id=run_id,
+        seq=seq,
+        type=kind,
+        timestamp=timestamp,
+        payload=dict(payload),
+    )
+
+
+class _SqliteWriteTransaction:
+    """The connection-scoped half of a store write (``WriteTransaction``).
+
+    Deliberately dumb: every method is the same repository call the public store
+    already makes, minus begin/commit. The context manager that produced this
+    handle owns the commit, so a raising handler rolls the whole dispatch back.
+    """
+
+    def __init__(self, conn: sqlite3.Connection) -> None:
+        self._conn = conn
+
+    def connection(self) -> sqlite3.Connection:
+        return self._conn
+
+    def get_run(self, run_id: str) -> RunRecord | None:
+        row = repo.get_run(self._conn, run_id)
+        return None if row is None else _run(row)
+
+    def find_action(self, *, run_id: str, idempotency_key: str) -> ActionRecord | None:
+        row = repo.find_action(
+            self._conn, run_id=run_id, idempotency_key=idempotency_key
+        )
+        return None if row is None else _action(row)
+
+    def record_action(self, record: ActionRecord) -> ActionRecord:
+        return record_action_in_tx(self._conn, record)
+
+    def update_action(
+        self, action_id: str, *, status: str, fields: Mapping[str, object] | None = None
+    ) -> ActionRecord | None:
+        return update_action_in_tx(
+            self._conn, action_id, status=status, fields=fields
+        )
+
+    def append_event(
+        self,
+        *,
+        run_id: str,
+        event_type: str,
+        timestamp: datetime,
+        payload: Mapping[str, object],
+    ) -> StoredEvent:
+        return append_event_in_tx(
+            self._conn,
+            run_id=run_id,
+            event_type=event_type,
+            timestamp=timestamp,
+            payload=payload,
+        )
+
+
 class SqliteAgentStore:
     """Durable :class:`AgentStore`; one ``BEGIN IMMEDIATE`` per write."""
 
@@ -237,6 +405,22 @@ class SqliteAgentStore:
         # ``readonly_connection`` already closes in a ``finally``; wrapping it in
         # ``closing`` would close the context manager, not the connection.
         return readonly_connection(self._db_path)
+
+    @contextmanager
+    def write_transaction(self) -> Iterator[_SqliteWriteTransaction]:
+        """One ``BEGIN IMMEDIATE`` transaction; commit on clean exit only.
+
+        The lock is taken before the first statement, so the run state read
+        inside the transaction cannot change until it commits: a dispatch that
+        observed an active run wins over a cancel that arrives later, and one
+        that finds a terminal run writes nothing. That ordering is what makes an
+        artifact's row, receipt and event consistent with the run's end state.
+        """
+
+        with self._write() as conn:
+            conn.execute("BEGIN IMMEDIATE")
+            yield _SqliteWriteTransaction(conn)
+            conn.commit()
 
     # -- conversations ----------------------------------------------------
     def create_conversation(self, record: ConversationRecord) -> ConversationRecord:
@@ -499,45 +683,17 @@ class SqliteAgentStore:
         timestamp: datetime,
         payload: Mapping[str, object],
     ) -> StoredEvent:
-        kind = str(event_type)
         with self._write() as conn:
             conn.execute("BEGIN IMMEDIATE")
-            run = repo.get_run(conn, run_id)
-            if run is None:
-                raise AgentStoreError(f"unknown run {run_id}")
-            if kind == TERMINAL_EVENT:
-                if repo.has_terminal_event(conn, run_id):
-                    raise DuplicateTerminalEvent(f"run {run_id} already has a terminal event")
-            elif run["state"] in TERMINAL_RUN_STATES:
-                raise RunAlreadyTerminal(f"run {run_id} is {run['state']}")
-            seq = repo.next_event_seq(conn, run_id)
-            try:
-                repo.insert_run_event(
-                    conn,
-                    run_id=run_id,
-                    seq=seq,
-                    type=kind,
-                    timestamp=_text(timestamp),  # type: ignore[arg-type]
-                    payload_json=_dump(dict(payload)),
-                )
-            except sqlite3.IntegrityError as exc:
-                message = str(exc)
-                if "terminal" in message:
-                    raise DuplicateTerminalEvent(
-                        f"run {run_id} already has a terminal event"
-                    ) from exc
-                raise AgentStoreError(message) from exc
-            repo.set_run_last_seq(
-                conn, run_id, seq=seq, updated_at=_text(timestamp)  # type: ignore[arg-type]
+            stored = append_event_in_tx(
+                conn,
+                run_id=run_id,
+                event_type=event_type,
+                timestamp=timestamp,
+                payload=payload,
             )
             conn.commit()
-        return StoredEvent(
-            run_id=run_id,
-            seq=seq,
-            type=kind,
-            timestamp=timestamp,
-            payload=dict(payload),
-        )
+        return stored
 
     def list_events(
         self, run_id: str, *, after_seq: int = 0, limit: int = 100
@@ -607,27 +763,7 @@ class SqliteAgentStore:
     def record_action(self, record: ActionRecord) -> ActionRecord:
         with self._write() as conn:
             conn.execute("BEGIN IMMEDIATE")
-            try:
-                repo.insert_action(
-                    conn,
-                    id=record.id,
-                    run_id=record.run_id,
-                    tool_name=record.tool_name,
-                    command_id=record.command_id,
-                    idempotency_key=record.idempotency_key,
-                    fingerprint=record.fingerprint,
-                    status=record.status,
-                    resource_ids_json=_dump(list(record.resource_ids)),
-                    revisions_json=_dump({key: int(value) for key, value in record.revisions.items()}),
-                    created_at=_text(record.created_at),  # type: ignore[arg-type]
-                )
-            except sqlite3.IntegrityError as exc:
-                message = str(exc)
-                if "FOREIGN KEY" in message:
-                    raise AgentStoreError(f"unknown run {record.run_id}") from exc
-                if "agent_actions.run_id, agent_actions.idempotency_key" in message:
-                    raise AgentStoreError("action idempotency key already recorded") from exc
-                raise AgentStoreError("action id already recorded") from exc
+            record_action_in_tx(conn, record)
             conn.commit()
         return record
 
@@ -639,25 +775,13 @@ class SqliteAgentStore:
     def update_action(
         self, action_id: str, *, status: str, fields: Mapping[str, object] | None = None
     ) -> ActionRecord | None:
-        extra = dict(fields or {})
-        unknown = set(extra) - {"resource_ids", "revisions"}
-        if unknown:
-            raise ValueError(f"unknown action fields: {sorted(unknown)}")
-        resource_ids = extra.get("resource_ids")
-        revisions = extra.get("revisions")
         with self._write() as conn:
             conn.execute("BEGIN IMMEDIATE")
-            row = repo.update_action(
-                conn,
-                action_id,
-                status=str(status),
-                resource_ids_json=None if resource_ids is None else _dump(list(resource_ids)),  # type: ignore[arg-type]
-                revisions_json=None
-                if revisions is None
-                else _dump({key: int(value) for key, value in dict(revisions).items()}),  # type: ignore[arg-type]
+            record = update_action_in_tx(
+                conn, action_id, status=status, fields=fields
             )
             conn.commit()
-        return None if row is None else _action(row)
+        return record
 
     def find_action(self, *, run_id: str, idempotency_key: str) -> ActionRecord | None:
         with self._read() as conn:

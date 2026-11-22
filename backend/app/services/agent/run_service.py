@@ -238,7 +238,20 @@ class RunService:
         return record
 
     def require_active(self, run_id: str) -> RunRecord:
-        record = self.get_run(run_id)
+        return self.require_active_state(self.get_run(run_id))
+
+    def require_active_state(self, record: RunRecord | None) -> RunRecord:
+        """The same "is this run still active" answer, for an already-read row.
+
+        A caller that holds a store write transaction must judge the row it read
+        *inside* that transaction: asking the store again would take a second
+        connection and answer from a different moment. The error mapping stays
+        here so both paths report the same code (``interrupted`` is not a
+        cancellation).
+        """
+
+        if record is None:
+            raise RunNotFound("run does not exist")
         if record.state not in ACTIVE_RUN_STATES:
             raise _inactive_run_error(record)
         return record

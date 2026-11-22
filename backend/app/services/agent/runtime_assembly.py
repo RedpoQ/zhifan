@@ -377,6 +377,10 @@ def _register_native_runtime(services) -> bool:
         providers=services.providers,
         catalog=services.catalog,
         context=services.context,
+        # The one execution owner: a Native write goes through the same
+        # dispatcher (and therefore the same frozen policy, run-state check and
+        # idempotency receipt) as any other dispatched write.
+        dispatcher=services.dispatcher,
     )
     services.runtimes.register(adapter)
     logger.info(

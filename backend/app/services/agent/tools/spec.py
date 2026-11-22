@@ -20,6 +20,7 @@ Rules encoded here:
 
 from __future__ import annotations
 
+import sqlite3
 from dataclasses import dataclass, field
 from enum import StrEnum
 from pathlib import Path
@@ -79,6 +80,14 @@ class ToolContext:
     #: Exact material approved in the run's tool policy. A scoped read returns
     #: this frozen projection instead of fetching a broader or newer body.
     authorized_material: MaterialContext | None = None
+    #: The open write transaction the execution owner is running this call in
+    #: (``AgentStore.write_transaction``), when there is one. A write whose row
+    #: must commit together with its receipt and its announced event inserts
+    #: through this handle; opening a second connection would either block on
+    #: the held write lock or land a row nothing recorded. ``None`` is the honest
+    #: value everywhere else (a read tool, the MCP stdio path, a handler called
+    #: directly), and those writes keep opening their own connection.
+    connection: sqlite3.Connection | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -126,6 +135,13 @@ class ToolSpec:
     #: What this tool announces once its write committed; ``None`` announces
     #: nothing (every read tool, and every write tool without an event).
     on_commit: CommittedEventBuilder | None = None
+    #: Whether this tool's handler inserts through ``ToolContext.connection`` when
+    #: the dispatcher supplies one. Only such a tool can commit its row, its
+    #: receipt and its announced event in one transaction (``artifact.create``).
+    #: The default is ``False`` and must stay that way for a handler that opens
+    #: its own connection: running it while the dispatch holds the database write
+    #: lock would make it wait on a lock this thread is holding.
+    joins_dispatch_transaction: bool = False
 
     @property
     def available(self) -> bool:

@@ -6,10 +6,13 @@ import json
 import logging
 import threading
 from datetime import UTC, datetime
+from pathlib import Path
 from typing import Any, Callable, Mapping, Sequence
+from uuid import uuid4
 
 import httpx
 
+from app.services.agent.action_dispatcher import ActionDispatcher, WriteCommand
 from app.services.agent.dsh_runtime import (
     classify_provider_error,
     extract_http_status,
@@ -38,6 +41,7 @@ from app.services.agent.tools import (
     ToolRisk,
     ToolSpec,
 )
+from app.services.agent.tools.artifacts import committed_result
 
 logger = logging.getLogger(__name__)
 
@@ -92,6 +96,80 @@ def request_headers(
 
 MAX_TOOL_ROUNDS = 4
 _ARTIFACT_ENVELOPE_KEYS = frozenset({"id", "component", "props"})
+
+def _is_dispatched_write(spec: ToolSpec) -> bool:
+    """Whether this tool's effect must be committed by the execution owner.
+
+    One declaration drives it: the tool says its handler writes through the
+    dispatch transaction (``ToolSpec.joins_dispatch_transaction``). Such a WRITE
+    tool cannot be called directly, because its row would then commit in a
+    transaction of its own - without the receipt and the announced event that
+    make a retry answerable and a replay harmless. Every other tool keeps the
+    direct call it has today: this slice does not change their grant rule or
+    their own-connection contract.
+    """
+
+    return spec.risk is ToolRisk.WRITE and spec.joins_dispatch_transaction
+
+
+def _call_identity(raw_call: object, call_index: int) -> tuple[str, str | None]:
+    """Return ``(wire call id, reusable identity or None)`` for one tool call.
+
+    The provider's ``id`` is the only reusable identity a retried call carries:
+    a replayed assistant message or a duplicated ``tool_calls`` entry repeats it,
+    so ``(run, id)`` names the same logical request. The per-round index is not
+    an identity - ``call_0`` appears in every round, and using it as a dedupe key
+    would collapse two deliberate calls into one card - so it is used for the
+    wire reply only, and ``None`` says honestly that this call has no reusable
+    identity to dedupe on.
+    """
+
+    if isinstance(raw_call, Mapping):
+        raw = raw_call.get("id")
+        if isinstance(raw, str) and raw.strip():
+            return raw.strip(), raw.strip()
+    return f"call_{call_index}", None
+
+
+def _idempotency_key(run_id: str, reusable_call_id: str | None) -> str:
+    """The dispatch key for one tool call: ``(run, call identity)``.
+
+    A reusable identity is the provider's call id, so a replayed message or a
+    duplicated ``tool_calls`` entry resolves to the receipt it already wrote. When
+    the provider sent no id, the honest fallback is a *unique* server-side
+    identity: the write is still recorded and constrained by the run, but it
+    claims no dedupe it cannot support. Minting a stable-looking stand-in would
+    silently merge two deliberate calls.
+    """
+
+    if reusable_call_id is not None:
+        return f"{run_id}:{reusable_call_id}"
+    return f"{run_id}:srv_{uuid4().hex}"
+
+
+def _build_dispatcher(*, db_path: Path | str, catalog: ToolCatalog) -> ActionDispatcher:
+    """The minimal execution owner for a directly constructed runtime.
+
+    The app's composition root passes its own dispatcher (``runtime_assembly``),
+    so this is only the fallback for embedding the adapter without one (tests,
+    a future stdio host). It composes the same store adapter and the same
+    services the app uses rather than re-implementing a dispatch; the imports
+    stay local so ``services/agent`` does not gain a module-level dependency on
+    the SQLite adapter.
+    """
+
+    from app.services.agent.authorization import AuthorizationService
+    from app.services.agent.run_service import RunService
+    from app.services.agent_store_sqlite import build_store
+
+    store = build_store(db_path)
+    return ActionDispatcher(
+        store=store,
+        runs=RunService(store),
+        authorizations=AuthorizationService(store),
+        catalog=catalog,
+        context=ToolContext(db_path=db_path),
+    )
 
 #: Slider defaults for a missing/invalid ``step``. The catalog requires a
 #: positive step; 100 divisions of the range is a predictable, readable default
@@ -312,12 +390,16 @@ class NativeOpenAIRuntime:
         context: ToolContext,
         http_client: Callable[..., httpx.Client] | None = None,
         clock: Callable[[], datetime] | None = None,
+        dispatcher: ActionDispatcher | None = None,
     ) -> None:
         self._providers = providers
         self._catalog = catalog
         self._context = context
         self._http_client = http_client or httpx.Client
         self._clock = clock or (lambda: datetime.now(UTC))
+        self._dispatcher = dispatcher or _build_dispatcher(
+            db_path=context.db_path, catalog=catalog
+        )
         self._lock = threading.Lock()
         self._sessions: dict[str, _NativeSession] = {}
 
@@ -685,7 +767,7 @@ class NativeOpenAIRuntime:
                 "content": json.dumps({"error": "invalid tool_call object"}, ensure_ascii=False),
             }, False
 
-        call_id = str(raw_call.get("id") or f"call_{call_index}")
+        call_id, reusable_call_id = _call_identity(raw_call, call_index)
         fn = raw_call.get("function")
         fn_name = str(fn.get("name") or "") if isinstance(fn, Mapping) else ""
         raw_args = fn.get("arguments") if isinstance(fn, Mapping) else {}
@@ -732,14 +814,33 @@ class NativeOpenAIRuntime:
             if spec.name == "artifact.create":
                 arguments = _normalize_artifact_arguments(arguments)
 
-            assert spec.handler is not None
+            idempotency_key = _idempotency_key(request.run_id, reusable_call_id)
             context = ToolContext(
                 db_path=self._context.db_path,
                 run_id=request.run_id,
-                idempotency_key=f"{request.run_id}:{call_id}",
+                idempotency_key=idempotency_key,
                 authorized_material=policy.authorized_material,
             )
-            result = spec.handler(context, arguments)
+            created_artifact = False
+            if _is_dispatched_write(spec):
+                # The execution owner commits the row, the receipt and the
+                # ``artifact_ready`` event together, and replays the recorded
+                # result on a retry instead of writing and announcing again. The
+                # event it announces is *not* re-emitted below: the dispatcher
+                # already appended it in that transaction.
+                result = self._dispatch_write_tool(
+                    request=request,
+                    spec=spec,
+                    call_id=call_id,
+                    reusable_call_id=reusable_call_id,
+                    idempotency_key=idempotency_key,
+                    context=context,
+                    arguments=arguments,
+                )
+                created_artifact = True
+            else:
+                assert spec.handler is not None
+                result = spec.handler(context, arguments)
             payload_text = json.dumps(dict(result.payload), ensure_ascii=False)
             callbacks.on_event(
                 RuntimeEventDraft(
@@ -752,8 +853,7 @@ class NativeOpenAIRuntime:
                     },
                 )
             )
-            created_artifact = False
-            if spec.on_commit is not None:
+            if not _is_dispatched_write(spec) and spec.on_commit is not None:
                 for event in spec.on_commit(result):
                     callbacks.on_event(
                         RuntimeEventDraft(
@@ -786,6 +886,46 @@ class NativeOpenAIRuntime:
                 "tool_call_id": call_id,
                 "content": err_text,
             }, False
+
+    def _dispatch_write_tool(
+        self,
+        *,
+        request: RuntimeStartRequest,
+        spec: ToolSpec,
+        call_id: str,
+        reusable_call_id: str | None,
+        idempotency_key: str,
+        context: ToolContext,
+        arguments: Mapping[str, object],
+    ) -> ToolResult:
+        """Apply one write through the execution owner and report what it stored.
+
+        The result is read back from the committed artifact instead of being
+        rebuilt from the arguments, so a replayed call and the call that wrote
+        answer the model with the same - stored - card.
+        """
+
+        write = self._dispatcher.dispatch(
+            run_id=request.run_id,
+            tool_name=spec.name,
+            command=WriteCommand(
+                command_id=reusable_call_id or call_id,
+                idempotency_key=idempotency_key,
+                payload=arguments,
+            ),
+            # The run's own frozen snapshot, handed to the runtime in the start
+            # request: the dispatcher must judge this call by what this run was
+            # authorized to do, not by a second policy read it cannot see.
+            policy=request.tool_policy,
+        )
+        if not write.resource_ids:
+            # Unreachable through ``artifact.create`` (the tool refuses to return
+            # without an id); refusing beats announcing nothing to the model.
+            raise ToolNotAllowed(
+                f"{spec.name} reported no stored resource",
+                detail={"reason": "invalid_arguments", "tool": spec.name},
+            )
+        return committed_result(context, write.resource_ids[0])
 
 
 __all__ = ["MAX_TOOL_ROUNDS", "NativeOpenAIRuntime"]

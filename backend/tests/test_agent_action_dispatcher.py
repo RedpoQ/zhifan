@@ -538,3 +538,146 @@ def test_a_confirmed_action_that_failed_cannot_be_reconfirmed() -> None:
     assert result.revisions == {"note-1": 4}
     assert len(harness.calls) == 2
     assert harness.dispatcher.get_action(proposal.id).status == "applied"
+
+
+# ---------------------------------------------------------------------------
+# Step 7 has two shapes: only a tool that declares it can join the dispatch
+# transaction runs inside one. Everything else keeps its own connection, because
+# a SQLite write transaction held while the handler opens its own connection
+# makes that handler wait on the lock this thread holds ("database is locked"
+# after the busy timeout). These two tests pin that boundary against the real
+# SQLite store, which is where the difference is observable.
+# ---------------------------------------------------------------------------
+
+
+def _sqlite_harness(db_path, catalog: ToolCatalog, *, selected: tuple[str, ...]):
+    """A running run plus the real dispatcher over the durable store."""
+
+    from app.services.agent.conversation_service import ConversationService
+    from app.services.agent.fake_runtime import FakeRuntime
+    from app.services.agent_store_sqlite import build_store
+    from app.storage import init_database
+    from tests.agent_support import make_services
+
+    init_database(db_path)
+    store = build_store(db_path)
+    ConversationService(store).create(conversation_id="conv-sqlite", title="笔记")
+    services, resolved_store, clock = make_services(
+        store=store, db_path=db_path, catalog=catalog
+    )
+    runtime = FakeRuntime(mode="hang")
+    record = services.runs.create_run(
+        conversation_id="conv-sqlite",
+        user_input="写一条笔记",
+        runtime_kind=runtime.kind,
+        config=default_profile().snapshot(),
+        selected_tools=selected,
+    )
+    services.runs.start_run(record.id, adapter=runtime)
+    return services, resolved_store, clock, record.id
+
+
+def _granted(services, run_id: str, tool: str, command: WriteCommand) -> WriteCommand:
+    from dataclasses import replace
+
+    from app.services.agent.action_dispatcher import fingerprint_of
+
+    grant = services.authorizations.issue(
+        run_id=run_id,
+        action_category=tool,
+        scope={
+            "runId": run_id,
+            "tool": tool,
+            "fingerprint": fingerprint_of(tool, command),
+        },
+    )
+    return replace(command, authorization_ref=grant.ref)
+
+
+def test_a_handler_that_opens_its_own_connection_is_not_run_under_the_write_lock(
+    tmp_path,
+) -> None:
+    """``note.create`` must keep its own transaction, even when dispatched.
+
+    The handler calls ``note_service.create_note``, which opens its own writable
+    connection. If the dispatch held ``BEGIN IMMEDIATE`` across that call, the
+    handler would block on the lock the dispatching thread is holding and fail
+    with ``database is locked`` after the busy timeout. The atomic shape is
+    therefore opt-in per tool, and this is the regression that keeps it opt-in.
+    """
+
+    from pathlib import Path
+
+    from app.services import note_service
+    from app.services.agent.tools import build_default_catalog
+
+    db_path = Path(tmp_path) / "data" / "index" / "zhifan.sqlite3"
+    services, store, _, run_id = _sqlite_harness(
+        db_path, build_default_catalog(), selected=("note.create",)
+    )
+    command = WriteCommand(
+        command_id="cmd-note",
+        idempotency_key=f"{run_id}:call_1",
+        payload={"title": "二分查找", "body": "先画出 left / right 指针。"},
+    )
+
+    result = services.dispatcher.dispatch(
+        run_id=run_id,
+        tool_name="note.create",
+        command=_granted(services, run_id, "note.create", command),
+    )
+
+    assert result.status == "applied", "the write must not deadlock on its own lock"
+    note_id = result.resource_ids[0]
+    assert note_service.get_note(note_id, db_path=db_path)["title"] == "二分查找"
+    receipt = store.find_action(run_id=run_id, idempotency_key=command.idempotency_key)
+    assert receipt is not None and receipt.status == "applied"
+    assert receipt.resource_ids == (note_id,)
+
+
+@pytest.mark.parametrize("joins", [True, False])
+def test_the_dispatch_connection_is_handed_only_to_a_declaring_tool(
+    tmp_path, joins: bool
+) -> None:
+    """The declared capability decides the shape, nothing about the tool's name.
+
+    A ``True`` tool receives the open transaction (so its row can commit with
+    its receipt); the default ``False`` receives ``None`` and finds no lock held
+    around it.
+    """
+
+    from pathlib import Path
+
+    seen: dict[str, object] = {}
+
+    def handler(context: ToolContext, arguments: dict) -> ToolResult:
+        seen["connection"] = context.connection
+        return ToolResult(resource_ids=("res-1",), revisions={"res-1": 1})
+
+    catalog = ToolCatalog()
+    catalog.register(
+        ToolSpec(
+            name="test.spy",
+            group=ToolGroup.NOTE,
+            risk=ToolRisk.WRITE,
+            description="test-only write",
+            input_schema={"type": "object", "additionalProperties": True},
+            handler=handler,
+            requires_grant=False,
+            joins_dispatch_transaction=joins,
+        )
+    )
+    db_path = Path(tmp_path) / "data" / "index" / "zhifan.sqlite3"
+    services, _, _, run_id = _sqlite_harness(db_path, catalog, selected=("test.spy",))
+    command = WriteCommand(command_id="cmd-1", idempotency_key="key-1")
+
+    result = services.dispatcher.dispatch(
+        run_id=run_id,
+        tool_name="test.spy",
+        # Every WRITE tool except ``artifact.create`` takes the guarded default
+        # and needs a grant; this test is only about which connection it sees.
+        command=_granted(services, run_id, "test.spy", command),
+    )
+
+    assert result.status == "applied"
+    assert (seen["connection"] is not None) is joins

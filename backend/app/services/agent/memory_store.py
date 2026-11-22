@@ -9,10 +9,11 @@ authorization and dispatch rules can be tested for real today.
 
 from __future__ import annotations
 
+from contextlib import contextmanager
 from dataclasses import replace
 from datetime import datetime
 from threading import RLock
-from typing import Iterable, Mapping, Sequence
+from typing import Iterable, Iterator, Mapping, Sequence
 
 from app.services.agent.agent_store import (
     ActionRecord,
@@ -34,6 +35,56 @@ from app.services.agent.runtime_adapter import (
     EventType,
     RunState,
 )
+
+
+class _MemoryWriteTransaction:
+    """Delegating ``WriteTransaction`` for the store that has no database.
+
+    It exists so services have one code path, not so they get a guarantee it
+    cannot give: every call is the plain store operation under the store's own
+    lock, in the order the caller made them. A process that dies between the
+    artifact write and the receipt loses the second one; the durable store is
+    the only one that can promise otherwise, and it does.
+    """
+
+    def __init__(self, store: "MemoryAgentStore") -> None:
+        self._store = store
+
+    def connection(self) -> None:
+        return None
+
+    def get_run(self, run_id: str) -> RunRecord | None:
+        return self._store.get_run(run_id)
+
+    def find_action(
+        self, *, run_id: str, idempotency_key: str
+    ) -> ActionRecord | None:
+        return self._store.find_action(
+            run_id=run_id, idempotency_key=idempotency_key
+        )
+
+    def record_action(self, record: ActionRecord) -> ActionRecord:
+        return self._store.record_action(record)
+
+    def update_action(
+        self, action_id: str, *, status: str, fields: Mapping[str, object] | None = None
+    ) -> ActionRecord | None:
+        return self._store.update_action(action_id, status=status, fields=fields)
+
+    def append_event(
+        self,
+        *,
+        run_id: str,
+        event_type: str,
+        timestamp: datetime,
+        payload: Mapping[str, object],
+    ) -> StoredEvent:
+        return self._store.append_event(
+            run_id=run_id,
+            event_type=event_type,
+            timestamp=timestamp,
+            payload=payload,
+        )
 
 
 class MemoryAgentStore:
@@ -316,6 +367,13 @@ class MemoryAgentStore:
     def find_action(self, *, run_id: str, idempotency_key: str) -> ActionRecord | None:
         with self._lock:
             return self._actions.get((run_id, idempotency_key))
+
+    # -- write transactions -----------------------------------------------
+    @contextmanager
+    def write_transaction(self) -> Iterator[_MemoryWriteTransaction]:
+        """A delegating handle; see the class docstring for what it cannot promise."""
+
+        yield _MemoryWriteTransaction(self)
 
     # -- provider calls ---------------------------------------------------
     def record_provider_call(self, record: ProviderCallRecord) -> ProviderCallRecord:
