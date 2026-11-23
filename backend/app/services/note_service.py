@@ -172,6 +172,12 @@ def _require_id(value: object) -> str:
     return text
 
 
+def _require_external_record_id(value: object) -> str:
+    if not isinstance(value, str) or not value.strip() or len(value) > MAX_ID_LENGTH:
+        raise NoteError("INVALID_NOTE_INPUT", "外部学习记录标识不合法。")
+    return value
+
+
 def _require_title(value: object) -> str:
     if not isinstance(value, str):
         raise NoteError("INVALID_NOTE_INPUT", "标题必须是文本。")
@@ -312,11 +318,10 @@ def _conflict(note_id: str, current_revision: int) -> NoteError:
 def _replay(
     conn: sqlite3.Connection, key: str | None, fingerprint: str
 ) -> dict[str, Any] | None:
-    """Return the result a previous write with this key already produced.
+    """Recognize a committed request and return the current note snapshot.
 
-    Same key + same fingerprint → the recorded revision is the answer.
-    Same key + different fingerprint → refuse: the caller must not be allowed to
-    reuse one key for a different payload, and must not get a fresh revision.
+    The stored revision identifies the request. A different fingerprint with
+    the same key is a conflict.
     """
     if key is None:
         return None
@@ -480,23 +485,24 @@ def create_note(
     body_markdown: str = "",
     idempotency_key: str | None = None,
     note_id: str | None = None,
+    external_record_id: str | None = None,
 ) -> dict[str, Any]:
-    """Create a note at revision 1. The body starts as a real, saved revision."""
+    """Create revision 1 and attach the confirmed source, when supplied."""
     clean_title = _require_title(title)
     body = _require_body(body_markdown)
-    key = _optional_key(idempotency_key)
+    record_id = None if external_record_id is None else _require_external_record_id(external_record_id)
+    key = _optional_key(idempotency_key) if record_id is None else _require_key(idempotency_key)
     requested_id = _require_id(note_id) if note_id is not None else None
-    # The fingerprint covers what the caller actually asked for. The generated id
-    # is deliberately excluded: a retried "create this note" without an explicit
-    # id must replay instead of creating a second note.
-    fingerprint = _fingerprint(
-        {
-            "op": "create_note",
-            "noteId": requested_id,
-            "title": clean_title,
-            "bodyMarkdown": body,
-        }
-    )
+    # A generated note ID is excluded so the same create request can replay.
+    payload = {
+        "op": "create_note",
+        "noteId": requested_id,
+        "title": clean_title,
+        "bodyMarkdown": body,
+    }
+    if record_id is not None:
+        payload["externalRecordId"] = record_id
+    fingerprint = _fingerprint(payload)
     identifier = requested_id or f"note-{uuid.uuid4().hex}"
     timestamp = _now()
 
@@ -516,8 +522,11 @@ def create_note(
             idempotency_key=key,
             request_fingerprint=None if key is None else fingerprint,
         )
+        if record_id is not None:
+            _attach_external_source_in_tx(conn, note_id=identifier, record_id=record_id)
         conn.commit()
     return result
+
 
 def update_note(
     note_id: str,
@@ -527,8 +536,9 @@ def update_note(
     db_path: Path | str,
     title: str | None = None,
     body_markdown: str | None = None,
+    external_record_id: str | None = None,
 ) -> dict[str, Any]:
-    """Append a revision. Never rewrites the previous one, never ignores a conflict."""
+    """Append a guarded revision and attach the confirmed source, when supplied."""
     identifier = _require_id(note_id)
     expected = _require_revision(expected_revision)
     key = _require_key(idempotency_key)
@@ -536,15 +546,17 @@ def update_note(
         raise NoteError("INVALID_NOTE_INPUT", "更新必须包含标题或正文。")
     new_title = None if title is None else _require_title(title)
     new_body = None if body_markdown is None else _require_body(body_markdown)
-    fingerprint = _fingerprint(
-        {
-            "op": "update_note",
-            "noteId": identifier,
-            "expectedRevision": expected,
-            "title": new_title,
-            "bodyMarkdown": new_body,
-        }
-    )
+    record_id = None if external_record_id is None else _require_external_record_id(external_record_id)
+    payload = {
+        "op": "update_note",
+        "noteId": identifier,
+        "expectedRevision": expected,
+        "title": new_title,
+        "bodyMarkdown": new_body,
+    }
+    if record_id is not None:
+        payload["externalRecordId"] = record_id
+    fingerprint = _fingerprint(payload)
     timestamp = _now()
 
     with _writable(db_path) as conn:
@@ -552,31 +564,23 @@ def update_note(
         replayed = _replay(conn, key, fingerprint)
         if replayed is not None:
             return replayed
-        try:
-            result = update_note_in_tx(
-                conn,
-                identifier,
-                expected_revision=expected,
-                title=new_title,
-                body_markdown=new_body,
-                timestamp=timestamp,
-                idempotency_key=key,
-                request_fingerprint=fingerprint,
-            )
-        except sqlite3.IntegrityError as exc:
-            # Losing a race on either the revision slot or the idempotency key.
-            # A same-key/same-payload race is a replay, everything else is a
-            # conflict the caller must resolve with a fresh read.
-            replayed_after_race = _replay(conn, key, fingerprint)
-            if replayed_after_race is not None:
-                return replayed_after_race
-            current = get_note_view(conn, identifier)
-            raise _conflict(
-                identifier,
-                int(current["current_revision"]) if current is not None else expected,
-            ) from exc
+        # BEGIN IMMEDIATE serializes the replay check and save. An integrity
+        # failure must escape so the connection rolls back every partial write.
+        result = update_note_in_tx(
+            conn,
+            identifier,
+            expected_revision=expected,
+            title=new_title,
+            body_markdown=new_body,
+            timestamp=timestamp,
+            idempotency_key=key,
+            request_fingerprint=fingerprint,
+        )
+        if record_id is not None:
+            _attach_external_source_in_tx(conn, note_id=identifier, record_id=record_id)
         conn.commit()
     return result
+
 
 def soft_delete_note(
     note_id: str,
@@ -1049,6 +1053,16 @@ def set_note_goals(
 # ---------------------------------------------------------------------------
 
 
+def _attach_external_source_in_tx(
+    conn: sqlite3.Connection, *, note_id: str, record_id: str
+) -> int:
+    if not external_record_exists(conn, record_id):
+        raise NoteError(
+            "RESOURCE_NOT_FOUND", "外部学习记录不存在。", 404, details={"recordId": record_id}
+        )
+    return link_note_external_source(conn, note_id=note_id, record_id=record_id)
+
+
 def set_note_external_source(
     note_id: str,
     record_id: str,
@@ -1059,8 +1073,7 @@ def set_note_external_source(
 ) -> dict[str, str]:
     """Change one reference with a body revision guard, leaving that revision intact."""
     identifier = _require_id(note_id)
-    if not isinstance(record_id, str) or not record_id.strip() or len(record_id) > MAX_ID_LENGTH:
-        raise NoteError("INVALID_NOTE_INPUT", "外部学习记录标识不合法。")
+    record_id = _require_external_record_id(record_id)
     expected = _require_revision(expected_revision)
 
     with _writable(db_path) as conn:
@@ -1071,11 +1084,7 @@ def set_note_external_source(
             raise _conflict(identifier, current_revision)
 
         if attached:
-            if not external_record_exists(conn, record_id):
-                raise NoteError(
-                    "RESOURCE_NOT_FOUND", "外部学习记录不存在。", 404, details={"recordId": record_id}
-                )
-            changed = link_note_external_source(conn, note_id=identifier, record_id=record_id)
+            changed = _attach_external_source_in_tx(conn, note_id=identifier, record_id=record_id)
         else:
             changed = unlink_note_external_source(conn, note_id=identifier, record_id=record_id)
         conn.commit()

@@ -61,6 +61,198 @@ def _attach(api: TestClient, note: dict, record: dict, revision: int = 1):
     return api.put(_source_url(note, record["id"]), json={"expectedRevision": revision})
 
 
+def test_confirmed_save_creates_and_updates_with_sources(api, db_path):
+    first, second = _record(api, "confirm-first"), _record(api, "confirm-second")
+    create = {
+        "title": "确认后的笔记",
+        "bodyMarkdown": "第一版",
+        "idempotencyKey": "confirm-create",
+        "externalRecordId": first["id"],
+    }
+    created = api.post("/api/notes", json=create)
+    assert created.status_code == 200, created.text
+    result = created.json()
+    note = result["note"]
+    assert result == {
+        "status": "applied",
+        "resourceIds": [note["id"]],
+        "revisions": {note["id"]: 1},
+        "note": note,
+    }
+    assert "externalSources" not in note
+    assert api.get(_detail_url(note)).json()["externalSources"] == [_source(first)]
+    replay = api.post("/api/notes", json=create)
+    assert replay.status_code == 200, replay.text
+    assert replay.json() == {**result, "status": "already_applied"}
+
+    update = {
+        "expectedRevision": 1,
+        "bodyMarkdown": "确认修改",
+        "idempotencyKey": "confirm-update",
+        "externalRecordId": second["id"],
+    }
+    updated = api.put(_detail_url(note), json=update)
+    assert updated.status_code == 200, updated.text
+    assert updated.json()["note"]["revision"] == 2
+    replay = api.put(_detail_url(note), json=update)
+    assert replay.status_code == 200, replay.text
+    assert replay.json() == {**updated.json(), "status": "already_applied"}
+    detail = api.get(_detail_url(note)).json()
+    assert detail["bodyMarkdown"] == update["bodyMarkdown"]
+    assert detail["externalSources"] == [
+        _source(record) for record in sorted((first, second), key=lambda record: record["id"])
+    ]
+
+    for response in (
+        api.post("/api/notes", json={**create, "externalRecordId": second["id"]}),
+        api.put(_detail_url(note), json={**update, "externalRecordId": first["id"]}),
+    ):
+        assert response.status_code == 409, response.text
+        assert response.json()["detail"]["code"] == "IDEMPOTENCY_CONFLICT"
+    with database.readonly_connection(db_path) as conn:
+        assert conn.execute("SELECT COUNT(*) FROM notes").fetchone()[0] == 1
+        assert conn.execute("SELECT COUNT(*) FROM note_revisions").fetchone()[0] == 2
+        assert conn.execute("SELECT COUNT(*) FROM note_external_sources").fetchone()[0] == 2
+
+
+def test_confirmed_save_rolls_back_when_source_is_missing_or_revision_is_stale(api, db_path):
+    source = _record(api, "confirm-available")
+    missing = "external-missing"
+    create = api.post("/api/notes", json={
+        "title": "孤儿笔记",
+        "bodyMarkdown": "[[目标]]",
+        "idempotencyKey": "confirm-missing-create",
+        "externalRecordId": missing,
+    })
+    assert create.status_code == 404, create.text
+    assert create.json()["detail"]["details"] == {"recordId": missing}
+    with database.readonly_connection(db_path) as conn:
+        for table in ("notes", "note_revisions", "note_search_fts", "note_links", "note_external_sources"):
+            assert conn.execute(f"SELECT COUNT(*) FROM {table}").fetchone()[0] == 0
+
+    note = _note(api)
+    url = _detail_url(note)
+    original = api.get(url).json()
+    update = {"bodyMarkdown": "[[目标]]", "idempotencyKey": "confirm-retry", "expectedRevision": 1}
+    absent = api.put(url, json={**update, "externalRecordId": missing})
+    assert absent.status_code == 404, absent.text
+    assert absent.json()["detail"]["code"] == "RESOURCE_NOT_FOUND"
+    stale = api.put(url, json={**update, "externalRecordId": source["id"], "expectedRevision": 2})
+    assert stale.status_code == 409, stale.text
+    assert stale.json()["detail"]["code"] == "REVISION_CONFLICT"
+    assert api.get(url).json() == original
+    with database.readonly_connection(db_path) as conn:
+        assert conn.execute("SELECT COUNT(*) FROM note_revisions").fetchone()[0] == 1
+        assert conn.execute("SELECT COUNT(*) FROM note_external_sources").fetchone()[0] == 0
+        assert conn.execute("SELECT COUNT(*) FROM note_links").fetchone()[0] == 0
+    retry = api.put(url, json={**update, "externalRecordId": source["id"]})
+    assert retry.status_code == 200, retry.text
+    assert retry.json()["status"] == "applied"
+
+
+def test_confirmed_save_requires_a_key_and_an_update_requires_content(api):
+    record = _record(api, "confirm-inputs")
+    source = {"externalRecordId": record["id"]}
+    for key in ({}, {"idempotencyKey": " "}):
+        invalid = api.post("/api/notes", json={"title": "待确认", **source, **key})
+        assert invalid.status_code == 422, invalid.text
+        assert invalid.json()["detail"]["code"] == "INVALID_NOTE_INPUT"
+    assert api.get("/api/notes").json()["total"] == 0
+
+    note = _note(api)
+    invalid = api.put(_detail_url(note), json={
+        **source, "idempotencyKey": "source-only", "expectedRevision": 1,
+    })
+    assert invalid.status_code == 422, invalid.text
+    assert invalid.json()["detail"]["code"] == "INVALID_NOTE_INPUT"
+    detail = api.get(_detail_url(note)).json()
+    assert detail["revision"] == 1
+    assert detail["externalSources"] == []
+
+
+def test_confirmed_save_replay_preserves_later_detach_and_soft_delete(api):
+    record = _record(api, "confirm-detach")
+    payload = {
+        "title": "后来解绑的笔记",
+        "idempotencyKey": "confirm-detach",
+        "externalRecordId": record["id"],
+    }
+    created = api.post("/api/notes", json=payload)
+    assert created.status_code == 200, created.text
+    note = created.json()["note"]
+    detached = api.delete(_source_url(note, record["id"]), params={"expectedRevision": 1})
+    assert detached.status_code == 200, detached.text
+    assert api.post("/api/notes", json=payload).json()["status"] == "already_applied"
+    assert api.get(_detail_url(note)).json()["externalSources"] == []
+
+    assert api.delete(_detail_url(note), params={"expectedRevision": 1}).status_code == 200
+    replay = api.post("/api/notes", json=payload)
+    assert replay.status_code == 200, replay.text
+    assert replay.json()["status"] == "already_applied"
+    assert replay.json()["note"]["deletedAt"] is not None
+    assert api.get(_detail_url(note)).status_code == 404
+
+
+@pytest.mark.parametrize("table", ["note_external_sources", "note_links"])
+def test_confirmed_update_rolls_back_on_sqlite_integrity_failure(api, db_path, table):
+    note, record = _note(api), _record(api, "confirm-rollback")
+    url = _detail_url(note)
+    original = api.get(url).json()
+    update = {
+        "expectedRevision": 1,
+        "bodyMarkdown": "会触发笔记链接 [[目标]]",
+        "idempotencyKey": "confirm-rollback",
+        "externalRecordId": record["id"],
+    }
+    with database.connection(db_path) as conn:
+        conn.execute(f"""
+            CREATE TRIGGER fail_confirmed_update BEFORE INSERT ON {table}
+            BEGIN
+              SELECT RAISE(ABORT, 'forced confirmed write failure');
+            END
+        """)
+    with closing(TestClient(app, raise_server_exceptions=False)) as client:
+        failure = client.put(url, json=update)
+    assert failure.status_code == 500, failure.text
+    assert api.get(url).json() == original
+    assert api.get(f"{url}/links").json()["items"] == []
+    with database.connection(db_path) as conn:
+        assert conn.execute(
+            "SELECT 1 FROM note_revisions WHERE idempotency_key = ?", (update["idempotencyKey"],)
+        ).fetchone() is None
+        conn.execute("DROP TRIGGER fail_confirmed_update")
+    retry = api.put(url, json=update)
+    assert retry.status_code == 200, retry.text
+    assert retry.json()["status"] == "applied"
+    assert api.get(url).json()["externalSources"] == [_source(record)]
+
+
+def test_concurrent_confirmed_create_replays_once(api, db_path):
+    record = _record(api, "confirm-concurrent")
+    payload = {
+        "title": "并发保存",
+        "idempotencyKey": "confirm-concurrent",
+        "externalRecordId": record["id"],
+    }
+    ready = Barrier(2, timeout=5)
+
+    def submit():
+        with closing(TestClient(app)) as client:
+            ready.wait()
+            response = client.post("/api/notes", json=payload)
+            assert response.status_code == 200, response.text
+            return response.json()
+
+    with ThreadPoolExecutor(max_workers=2) as threads:
+        requests = [threads.submit(submit) for _ in range(2)]
+        first, second = [request.result(timeout=10) for request in requests]
+    assert {first["status"], second["status"]} == {"applied", "already_applied"}
+    assert first["note"] == second["note"]
+    with database.readonly_connection(db_path) as conn:
+        assert conn.execute("SELECT COUNT(*) FROM note_revisions").fetchone()[0] == 1
+        assert conn.execute("SELECT COUNT(*) FROM note_external_sources").fetchone()[0] == 1
+
+
 def test_note_sources_round_trip_after_reopen_without_copying_raw_text(api, db_path):
     note, another_note = _note(api), _note(api, "另一篇笔记")
     first, second = _record(api, "first"), _record(api, "second", "另一段原文")

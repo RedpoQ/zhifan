@@ -8,12 +8,11 @@ Route order matters: the static ``/notes/search``, ``/notes/link-candidates``,
 ``/notes/folders`` and ``/notes/tags`` paths are declared before
 ``/notes/{note_id}`` so a note id can never shadow them.
 
-Write endpoints require ``idempotencyKey``. That is not ceremony: without it a
-retried save (timeout, double click, IPC retry) would append another revision
-whose content nobody can distinguish from the first, and the client could not
-tell whether its write landed. Organization writes (folder moves, tag and goal
-links) are set operations and need no key: applying them twice is the same
-state, and they never touch the body or its revision.
+Body updates and saves with an external source require ``idempotencyKey``. It
+lets a retried save return the result without creating another revision.
+Organization writes (folder moves, tag and goal links) are set operations and
+need no key: applying them twice is the same state, and they never touch the
+body or its revision.
 """
 from __future__ import annotations
 
@@ -38,6 +37,7 @@ class CreateNoteRequest(BaseModel):
     bodyMarkdown: str = ""
     idempotencyKey: str | None = Field(default=None, max_length=200)
     noteId: str | None = Field(default=None, max_length=200)
+    externalRecordId: str | None = Field(default=None, min_length=1, max_length=service.MAX_ID_LENGTH)
 
 
 class UpdateNoteRequest(BaseModel):
@@ -45,6 +45,7 @@ class UpdateNoteRequest(BaseModel):
     idempotencyKey: str = Field(min_length=1, max_length=200)
     title: str | None = Field(default=None, max_length=MAX_TITLE_LENGTH)
     bodyMarkdown: str | None = None
+    externalRecordId: str | None = Field(default=None, min_length=1, max_length=service.MAX_ID_LENGTH)
 
 
 class CreateFolderRequest(BaseModel):
@@ -162,6 +163,7 @@ def create_note(body: CreateNoteRequest):
         body_markdown=body.bodyMarkdown,
         idempotency_key=body.idempotencyKey,
         note_id=body.noteId,
+        external_record_id=body.externalRecordId,
     )
 
 
@@ -197,6 +199,7 @@ def update_note(note_id: str, body: UpdateNoteRequest):
         idempotency_key=body.idempotencyKey,
         title=body.title,
         body_markdown=body.bodyMarkdown,
+        external_record_id=body.externalRecordId,
     )
 
 
