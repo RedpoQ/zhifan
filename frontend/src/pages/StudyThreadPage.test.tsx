@@ -182,8 +182,26 @@ describe('StudyThreadPage (V4 multi-pane workbench)', () => {
     )
   })
 
-  it('renders interactive_html explainer in sandboxed iframe and appends to unified note', async () => {
+  it('does not request explainer when thread has no bound learning unit', async () => {
     getBundleMock.mockResolvedValue(fixtureBundle())
+    renderThread()
+    await screen.findByText('去绑定资料')
+    expect(getExplanationMock).not.toHaveBeenCalled()
+  })
+
+  it('renders interactive_html explainer in sandboxed iframe and appends to unified note', async () => {
+    const boundBundle = fixtureBundle()
+    boundBundle.sourceState = {
+      status: 'ready',
+      source: {
+        documentId: 'doc-1',
+        learningUnitId: 'lu-1',
+        chunkId: null,
+        contentRevisionId: 'rev-1',
+      },
+      detail: null,
+    }
+    getBundleMock.mockResolvedValue(boundBundle)
     getExplanationMock.mockResolvedValue({
       status: 'cached',
       complexity: 'interactive',
@@ -226,6 +244,16 @@ describe('StudyThreadPage (V4 multi-pane workbench)', () => {
     // In-place 看原文 toggle inside 讲解
     fireEvent.click(screen.getByRole('button', { name: '看原文' }))
     expect(screen.getByRole('button', { name: '返回讲解' })).toBeInTheDocument()
+
+    // V4 U2: draggable separator between open panes supports keyboard stepping and Home reset
+    const resizer = screen.getByTestId('thread-resizer-explain-note')
+    expect(resizer).toHaveAttribute('role', 'separator')
+    fireEvent.keyDown(resizer, { key: 'ArrowRight' })
+    const stored = JSON.parse(localStorage.getItem('zhifan.thread.pane-weights:v1') ?? '{}')
+    expect(stored.explain).toBeGreaterThan(1)
+    fireEvent.keyDown(resizer, { key: 'Home' })
+    const resetStored = JSON.parse(localStorage.getItem('zhifan.thread.pane-weights:v1') ?? '{}')
+    expect(resetStored.explain).toBe(1)
   })
 
   it('submits structured practice pack item and appends takeaway to unified note', async () => {

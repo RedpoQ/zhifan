@@ -281,7 +281,7 @@ describe('AgentDock run lifecycle', () => {
     const runCalls = getRun.mock.calls.length
     const eventCalls = getRunEvents.mock.calls.length
 
-    fireEvent.click(screen.getByRole('button', { name: '关闭 Agent' }))
+    fireEvent.click(screen.getByRole('button', { name: '关闭教练' }))
     unmount()
     // 轮询间隔 500ms：等过一整轮，用户关闭后不应再有任何请求。
     await wait(650)
@@ -362,7 +362,7 @@ describe('AgentDock shell layout contract', () => {
     const panel = screen.getByRole('complementary', { name: 'Agent' })
     const header = within(panel).getByTestId('agent-panel-header')
     expect(header.querySelector('p')).not.toBeNull()
-    const close = within(header).getByRole('button', { name: '关闭 Agent' })
+    const close = within(header).getByRole('button', { name: '关闭教练' })
     expect(header.lastElementChild).toBe(close)
   })
 
@@ -390,7 +390,7 @@ describe('AgentDock 三态就绪', () => {
     )
   }
 
-  it('runtime 未装配时即使有 Key 也不提供可发送的输入框', async () => {
+  it('runtime 未装配时即使有 Key 也保留输入框，但发送时给出明确不可用提示而不发请求', async () => {
     configureKeyOnly()
     renderDock()
     fireEvent.click(agentTrigger())
@@ -398,8 +398,11 @@ describe('AgentDock 三态就绪', () => {
     const state = await screen.findByTestId('agent-runtime-unavailable')
     expect(state).toBeInTheDocument()
     expect(screen.getByTestId('agent-runtime-unavailable')).toHaveAttribute('data-state', 'no-runtime')
-    expect(screen.queryByRole('textbox')).not.toBeInTheDocument()
-    expect(screen.queryByRole('button', { name: /submit/i })).not.toBeInTheDocument()
+    const textbox = screen.getByRole('textbox')
+    expect(textbox).toBeInTheDocument()
+    fireEvent.change(textbox, { target: { value: '测试提问' } })
+    fireEvent.click(sendButton())
+    expect(await screen.findByTestId('agent-unavailable-send-notice')).toBeInTheDocument()
     expect(createRun).not.toHaveBeenCalled()
   })
 
@@ -419,7 +422,7 @@ describe('AgentDock 三态就绪', () => {
     // no-runtime 没有可完成的配置流程：不放“去设置”这类假动作。
     expect(within(panel).queryAllByRole('button')).toHaveLength(0)
     expect(within(panel).queryAllByRole('link')).toHaveLength(0)
-    expect(screen.queryByRole('textbox')).not.toBeInTheDocument()
+    expect(screen.getByRole('textbox')).toBeInTheDocument()
   })
 
   it('把未就绪内容放进自己的滚动区，窗口矮时不溢出面板', async () => {
@@ -442,7 +445,7 @@ describe('AgentDock 三态就绪', () => {
     expect(await screen.findByTestId('agent-unconfigured')).toBeInTheDocument()
     expect(screen.getByTestId('agent-unconfigured')).toHaveAttribute('data-state', 'no-credential')
     expect(screen.queryByTestId('agent-runtime-unavailable')).not.toBeInTheDocument()
-    expect(screen.queryByRole('textbox')).not.toBeInTheDocument()
+    expect(screen.getByRole('textbox')).toBeInTheDocument()
   })
 
   // B1：多 provider 且没有 active 时后端拒跑（MODEL_NOT_CONFIGURED +
@@ -468,7 +471,7 @@ describe('AgentDock 三态就绪', () => {
     // 这不是凭证问题：不能回落到「尚未配置模型 / 凭证未配置」。
     expect(screen.queryByTestId('agent-unconfigured')).not.toBeInTheDocument()
     expect(state.textContent).not.toMatch(/API Key|凭证未配置/)
-    expect(screen.queryByRole('textbox')).not.toBeInTheDocument()
+    expect(screen.getByRole('textbox')).toBeInTheDocument()
     expect(createRun).not.toHaveBeenCalled()
   })
 

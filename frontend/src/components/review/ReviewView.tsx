@@ -14,6 +14,7 @@
  */
 
 import { useCallback, useEffect, useMemo, useState, useSyncExternalStore } from 'react'
+import { Link, useInRouterContext } from 'react-router-dom'
 
 import {
   LEGACY_REVIEW_STATUS_LABELS,
@@ -245,6 +246,7 @@ function NextSuggestionPanel({ suggestion }: { suggestion: ReviewNextSuggestion 
 
 /** 复习会话的只读骨架。写操作（开始/作答/转教学）在 W6-04/W6-06 接入。 */
 export function ReviewView({ adapter }: { adapter: ReviewSessionAdapter }) {
+  const inRouter = useInRouterContext()
   const snapshot = useSyncExternalStore(adapter.subscribe, adapter.getSnapshot, adapter.getSnapshot)
   const [draft, setDraft] = useState(() => adapter.getViewState().draft)
   const [selectedPromptId, setSelectedPromptId] = useState<string | null>(
@@ -315,6 +317,22 @@ export function ReviewView({ adapter }: { adapter: ReviewSessionAdapter }) {
         <p className="text-xs" data-testid="review-state">
           状态：{STATE_LABELS[session.state]} · revision {session.revision}
           {session.activityId ? ` · 活动 ${session.activityId}` : ''}
+        </p>
+        <p
+          role="note"
+          data-testid="review-readonly-notice"
+          className="flex flex-wrap items-center justify-between gap-2 rounded border border-[var(--border)] bg-[var(--surface-soft)] px-3 py-2 text-xs text-[var(--secondary)]"
+        >
+          <span>当前为只读预览：工作区暂不支持直接作答或提交。</span>
+          {inRouter ? (
+            <Link to="/review" className="font-medium text-[var(--primary)] underline underline-offset-2">
+              前往复习页作答
+            </Link>
+          ) : (
+            <a href="/review" className="font-medium text-[var(--primary)] underline underline-offset-2">
+              前往复习页作答
+            </a>
+          )}
         </p>
         {session.state === 'completed' || session.state === 'abandoned' ? (
           <p className="rounded border border-border bg-muted px-2 py-1 text-xs" data-testid="review-completion-notice">

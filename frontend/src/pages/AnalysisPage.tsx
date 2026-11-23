@@ -459,8 +459,8 @@ export function AnalysisPage() {
   if (!documentId) {
     return (
       <EmptyState
-        title="缺少资料上下文"
-        description="请先从资料中心上传资料，或从最近资料进入学习地图。"
+        title="尚未选择学习资料"
+        description="目前未指定要分析的资料；请先前往资料中心上传或选择一份资料，再进入学习地图。"
         data-page-status="missing_context"
         action={<Button variant="primary" asChild><Link to="/upload">返回资料中心</Link></Button>}
       />

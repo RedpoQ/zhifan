@@ -27,7 +27,7 @@ import { useCurrentDocumentId } from '@/lib/use-current-document-id'
 import { getConfigStatus, type ConfigStatus } from '@/lib/desktop-config-api'
 import { getChromeLayout, setAgentOpen, useChromeLayout } from '@/lib/chrome/layout-preferences'
 import { SHELL_AGENT_RAIL_WIDTH } from '@/lib/chrome/shell-layout'
-import { modelGuidance } from '@/lib/model-guidance'
+import { MODEL_GUIDANCE_SETTINGS_TAB, modelGuidance } from '@/lib/model-guidance'
 import { challengeFacts } from '@/lib/study-thread/challenge-snapshot'
 import {
   threadWorkbenchBridge,
@@ -192,44 +192,57 @@ function AgentPanel() {
   }
 
   if (readiness.status === 'no-runtime') {
+    const guidance = modelGuidance('no_runtime')
     return (
-      <AgentStateArea
-        testId="agent-runtime-unavailable"
-        title={modelGuidance('no_runtime').title}
-        state="no-runtime"
-      >
-        <ModelGuidance reason="no_runtime" heading={false} />
-      </AgentStateArea>
+      <>
+        <AgentStateArea
+          testId="agent-runtime-unavailable"
+          title={guidance.title}
+          state="no-runtime"
+        >
+          <ModelGuidance reason="no_runtime" heading={false} />
+        </AgentStateArea>
+        <AgentComposer unavailableReason={guidance.title} />
+      </>
     )
   }
 
   if (readiness.status === 'no-profile') {
     const guidance = modelGuidance('no_profile')
     return (
-      <AgentStateArea testId="agent-profile-missing" title={guidance.title} stateLabel={guidance.stateLabel} state="no-profile">
-        <ModelGuidance reason="no_profile" heading={false} />
-      </AgentStateArea>
+      <>
+        <AgentStateArea testId="agent-profile-missing" title={guidance.title} stateLabel={guidance.stateLabel} state="no-profile">
+          <ModelGuidance reason="no_profile" heading={false} />
+        </AgentStateArea>
+        <AgentComposer unavailableReason={guidance.title} />
+      </>
     )
   }
 
   if (readiness.status === 'no-active-provider') {
     const guidance = modelGuidance('no_active_provider')
     return (
-      <AgentStateArea testId="agent-no-active-provider" title={guidance.title} stateLabel={guidance.stateLabel} state="no-active-provider">
-        <ModelGuidance reason="no_active_provider" heading={false} />
-      </AgentStateArea>
+      <>
+        <AgentStateArea testId="agent-no-active-provider" title={guidance.title} stateLabel={guidance.stateLabel} state="no-active-provider">
+          <ModelGuidance reason="no_active_provider" heading={false} />
+        </AgentStateArea>
+        <AgentComposer unavailableReason={guidance.title} />
+      </>
     )
   }
 
   if (readiness.status === 'no-credential') {
     const guidance = modelGuidance('no_credential')
     return (
-      <AgentStateArea testId="agent-unconfigured" title={guidance.title} stateLabel={guidance.stateLabel} state="no-credential">
-        <ModelGuidance reason="no_credential" heading={false} />
-        {/* 点名「是谁缺凭据」：用户刚给另一个服务商填完密钥时，泛指的文案会被
-            读成「刚填的那条没生效」。有可切换目标时就地给出那一步。 */}
-        <ProviderSwitchHint capability={capability} onSwitched={() => load()} />
-      </AgentStateArea>
+      <>
+        <AgentStateArea testId="agent-unconfigured" title={guidance.title} stateLabel={guidance.stateLabel} state="no-credential">
+          <ModelGuidance reason="no_credential" heading={false} />
+          {/* 点名「是谁缺凭据」：用户刚给另一个服务商填完密钥时，泛指的文案会被
+              读成「刚填的那条没生效」。有可切换目标时就地给出那一步。 */}
+          <ProviderSwitchHint capability={capability} onSwitched={() => load()} />
+        </AgentStateArea>
+        <AgentComposer unavailableReason={guidance.title} />
+      </>
     )
   }
 
@@ -885,7 +898,7 @@ const THREAD_SUGGESTED_PROMPTS: Record<TeachingMode, readonly { label: string; p
   ],
 }
 
-function AgentComposer() {
+function AgentComposer({ unavailableReason }: { unavailableReason?: string } = {}) {
   const navigate = useNavigate()
   const location = useLocation()
   const bridge = useThreadWorkbenchBridge()
@@ -920,8 +933,14 @@ function AgentComposer() {
    * 两者靠“写入只有一个入口（本组件的 onChange）”+ 发送成功后清空两者来保持一致。
    */
   const [draft, setDraft] = useState(() => agentSession.getDraft())
+  const [unavailableError, setUnavailableError] = useState<string | null>(null)
 
   async function submit() {
+    if (unavailableReason) {
+      setUnavailableError(`${unavailableReason}：请先前往设置配置模型后再发送。`)
+      return
+    }
+    setUnavailableError(null)
     const accepted = await agentSession.send(draft)
     if (!accepted) return
     // 发出去的那一条不再留在输入框：本地与持久单元一起清空（旧行为）。
@@ -932,7 +951,7 @@ function AgentComposer() {
   useEffect(() => {
     // 恢复上次对话一次（StrictMode 双执行由 store 的幂等保证）；线程页由
     // StudyThreadPage 的 bindStudyThread 决定恢复哪条对话。
-    if (!location.pathname.startsWith('/threads/')) {
+    if (!unavailableReason && !location.pathname.startsWith('/threads/')) {
       void agentSession.recover()
     }
     return () => {
@@ -944,7 +963,7 @@ function AgentComposer() {
             : 'panel-closed'
       agentSession.detach(reason)
     }
-  }, [location.pathname])
+  }, [location.pathname, unavailableReason])
 
   // 轮询只在当前 run 未到终态时进行；一条 run 结束前不允许再发一条，
   // 否则前一条就再也看不见、也无法从 UI 取消。
@@ -1247,9 +1266,17 @@ function AgentComposer() {
             agentSession.setDraft(next)
           }}
           rows={3}
-          placeholder="向知返 Agent 提问…"
+          placeholder="向教练提问…"
           className="w-full resize-none rounded-card border border-[var(--field-border)] bg-[var(--panel-bg)] px-3 py-2 text-sm text-[var(--ink)] placeholder:text-[var(--secondary)] focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-[var(--ring)]"
         />
+        {unavailableError ? (
+          <p role="alert" data-testid="agent-unavailable-send-notice" className="text-xs leading-5 text-[var(--error-text)]">
+            {unavailableError}{' '}
+            <Link to={`/settings?tab=${MODEL_GUIDANCE_SETTINGS_TAB}`} className="underline underline-offset-2">
+              前往 AI 与模型设置
+            </Link>
+          </p>
+        ) : null}
         <div className="flex items-center gap-2">
           <Button
             variant="primary"
@@ -1297,12 +1324,10 @@ type AgentDockProps = {
  */
 export function AgentDock({ rail = false, toggleRef }: AgentDockProps) {
   const { agentOpen } = useChromeLayout()
-  /**
-   * 当前页面上下文行（设计 A 的右栏形态）。页面名来自 `pageTitleForPath`，
-   * 不在这里另维护一份“路由→标题”映射；未配置模型时也显示，
-   * 因为它是位置提示，不是运行状态。
-   */
+  const bridge = useThreadWorkbenchBridge()
   const pageLabel = pageTitleForPath(useLocation().pathname)
+  const contextLabel =
+    bridge.threadId && bridge.title ? `当前课题：${bridge.title}` : `当前位置：${pageLabel}`
 
   function close() {
     setAgentOpen(false)
@@ -1353,13 +1378,13 @@ export function AgentDock({ rail = false, toggleRef }: AgentDockProps) {
         {agentOpen ? (
           <>
             <div data-testid="agent-panel-header" className="flex h-9 shrink-0 items-center gap-2 border-b border-[var(--border)] px-2 md:px-3">
-              <p className="min-w-0 flex-1 truncate text-sm font-semibold text-[var(--ink)]">知返 Agent</p>
-              <Button variant="ghost" aria-label="关闭 Agent" title="关闭 Agent（Esc）" className="h-8 min-h-0 w-8 shrink-0 p-0" onClick={close}>
+              <p className="min-w-0 flex-1 truncate text-sm font-semibold text-[var(--ink)]">教练</p>
+              <Button variant="ghost" aria-label="关闭教练" title="关闭教练（Esc）" className="h-8 min-h-0 w-8 shrink-0 p-0" onClick={close}>
                 <X aria-hidden="true" className="h-4 w-4" />
               </Button>
             </div>
             <p className="shrink-0 border-b border-[var(--border)] px-3 py-2 text-xs text-[var(--secondary)]" data-testid="agent-context-page">
-              当前页面：{pageLabel}
+              {contextLabel}
             </p>
             <AgentPanel />
           </>

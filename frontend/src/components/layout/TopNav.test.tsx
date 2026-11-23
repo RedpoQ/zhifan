@@ -84,9 +84,9 @@ describe('TopNav', () => {
     expect(barText(banner)).toBe('')
   })
 
-  it('stays hidden on the study workbench', () => {
-    const { container } = renderTopNav('/study/doc-1')
+  it('stays visible on the study workbench', () => {
+    renderTopNav('/study/doc-1')
 
-    expect(container).toBeEmptyDOMElement()
+    expect(screen.getByRole('banner')).toBeInTheDocument()
   })
 })

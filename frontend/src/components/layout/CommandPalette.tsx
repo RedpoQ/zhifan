@@ -200,6 +200,20 @@ function CommandPaletteDialog({ onClose }: { onClose: () => void }) {
         },
       },
       {
+        id: 'action-split-horizontal',
+        group: '快捷操作',
+        title: '向右分屏',
+        subtitle: '在工作区右侧新建分屏分区并排对照',
+        keywords: 'split pane fenping 分屏 并排',
+        icon: BookOpen,
+        run: () => {
+          const focused = workspaceStore.getSnapshot().focusedPaneId
+          workspaceStore.split(focused, 'horizontal')
+          navigate(WORKSPACE_PATH)
+          onClose()
+        },
+      },
+      {
         id: 'action-sidebar',
         group: '快捷操作',
         title: sidebarCollapsed ? '展开左侧导航栏' : '收起左侧导航栏',

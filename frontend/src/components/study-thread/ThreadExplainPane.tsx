@@ -43,6 +43,12 @@ export function ThreadExplainPane({
   const [error, setError] = useState<string | null>(null)
 
   const loadCached = useCallback(async (signal?: AbortSignal) => {
+    if (!canGenerate) {
+      setExplainer(null)
+      setError(null)
+      setLoading(false)
+      return
+    }
     setLoading(true)
     setError(null)
     try {
@@ -54,7 +60,7 @@ export function ThreadExplainPane({
     } finally {
       setLoading(false)
     }
-  }, [thread.id])
+  }, [thread.id, canGenerate])
 
   useEffect(() => {
     const controller = new AbortController()

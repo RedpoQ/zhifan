@@ -50,7 +50,7 @@ export function SettingsPage() {
               <div className="space-y-1.5">
                 <h3 className={SUBSECTION_TITLE}>工作台布局</h3>
                 <p className={DESCRIPTION}>
-                  侧栏折叠与 AI 教练面板开合保存在本机；在工作台拖动右侧分隔线即可调整宽度，双击恢复默认。
+                  侧栏折叠与 AI 教练面板开合保存在本机；在工作台拖动教练栏分隔线即可调整宽度，双击恢复默认。
                 </p>
               </div>
               <Button

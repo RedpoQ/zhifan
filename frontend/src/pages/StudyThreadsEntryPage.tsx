@@ -52,10 +52,6 @@ export function StudyThreadsEntryPage() {
     listStudyThreads({ limit: 30 })
       .then((res) => {
         if (cancelled) return
-        if (res.threads.length > 0) {
-          navigate(studyThreadPath(res.threads[0].id), { replace: true })
-          return
-        }
         setThreads(res.threads)
         setLoadError(null)
         setLoading(false)
@@ -68,7 +64,7 @@ export function StudyThreadsEntryPage() {
     return () => {
       cancelled = true
     }
-  }, [navigate, reloadTick])
+  }, [reloadTick])
 
   async function handleCreate(event: React.FormEvent) {
     event.preventDefault()

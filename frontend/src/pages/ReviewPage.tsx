@@ -655,7 +655,7 @@ export function ReviewPage() {
                   {/* 接线：会话 ID 就在这条已加载的记录里，直接开成 `review` 标签。 */}
                   <button
                     type="button"
-                    title="在中央工作区打开这次复习，不需要回列表"
+                    title="在中央工作区只读预览这次复习（作答请在复习页进行）"
                     onClick={() => {
                       openContent({ kind: 'review', id: session.id })
                       navigate(WORKSPACE_PATH)

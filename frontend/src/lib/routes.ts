@@ -173,9 +173,10 @@ export function isHomePath(pathname: string): boolean {
   return pathname === '/' || pathname === THREADS_PATH
 }
 
-/** The study workbench renders its own header, so the top bar is hidden there. */
+/** All desktop pages keep TopNav visible (including /study) so navigation and command palette remain reachable. */
 export function hidesTopNav(pathname: string): boolean {
-  return pathname === '/study' || pathname.startsWith('/study/')
+  void pathname
+  return false
 }
 
 export function pageTitleForPath(pathname: string): string {

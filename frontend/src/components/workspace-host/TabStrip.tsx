@@ -20,6 +20,7 @@
  */
 
 import { useEffect, useRef, type DragEvent, type KeyboardEvent } from 'react'
+import { Columns2, X } from 'lucide-react'
 
 import { OpenContentButton } from './OpenContentButton'
 import { contentKindLabel, isUnresolvedContent } from '@/lib/workspace/content-ref'
@@ -213,6 +214,28 @@ export function TabStrip({ paneId, pane, store, focused, variant = 'pane' }: Tab
         </div>
       )}
       <OpenContentButton paneId={paneId} store={store} />
+      <button
+        type="button"
+        aria-label="向右分屏"
+        title="向右分屏"
+        data-testid={`workspace-split-${paneId}`}
+        onClick={() => store.split(paneId, 'horizontal')}
+        className="inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-control text-[var(--secondary)] transition-colors hover:bg-[var(--state-hover)] hover:text-[var(--ink)] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--ring)]"
+      >
+        <Columns2 className="h-3.5 w-3.5" aria-hidden="true" />
+      </button>
+      {Object.keys(store.getSnapshot().layout.panes).length > 1 ? (
+        <button
+          type="button"
+          aria-label="关闭分区"
+          title="关闭分区"
+          data-testid={`workspace-close-pane-${paneId}`}
+          onClick={() => store.closePane(paneId)}
+          className="inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-control text-[var(--secondary)] transition-colors hover:bg-[var(--state-hover)] hover:text-[var(--ink)] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--ring)]"
+        >
+          <X className="h-3.5 w-3.5" aria-hidden="true" />
+        </button>
+      ) : null}
       {/* ＋ 紧跟在标签之后（参考图），后面的空白留给顶栏本身。 */}
       <div className="min-w-0 flex-1" />
     </div>

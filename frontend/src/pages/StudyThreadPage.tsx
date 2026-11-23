@@ -1,16 +1,21 @@
 import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from 'react'
+import { createPortal } from 'react-dom'
 import { Link, useParams, useSearchParams } from 'react-router-dom'
 import {
   AlertCircle,
   BookOpen,
   Calendar,
+  Check,
   FileText,
   HelpCircle,
   Sparkles,
 } from 'lucide-react'
 
+import { useTopNavSlot } from '@/components/layout/TopNavSlotContext'
+
 import { ThreadChallengeSection } from '@/components/study-thread/ThreadChallengeSection'
 import { ThreadExplainPane } from '@/components/study-thread/ThreadExplainPane'
+import { ThreadPaneResizer, type ThreadPaneId } from '@/components/study-thread/ThreadPaneResizer'
 import { ThreadPracticePackPane } from '@/components/study-thread/ThreadPracticePackPane'
 import { Button } from '@/components/ui/button'
 import { SURFACE_SECTION } from '@/components/ui/surface'
@@ -76,6 +81,50 @@ function sourceSummaryLabel(bundle: StudyThreadBundle): string | null {
   return src.chunkId ? `已定位段落` : '已绑定资料'
 }
 
+const PANE_WEIGHTS_KEY = 'zhifan.thread.pane-weights:v1'
+const DEFAULT_PANE_WEIGHTS: Record<ThreadPaneId, number> = { explain: 1, note: 1, practice: 1 }
+const DEFAULT_OPEN_PANES: ThreadPaneId[] = ['explain', 'note']
+
+function readOpenPanes(threadId: string): ThreadPaneId[] {
+  if (!threadId) return [...DEFAULT_OPEN_PANES]
+  try {
+    const raw = localStorage.getItem(`zhifan.thread.open-panes:${threadId}`)
+    if (!raw) return [...DEFAULT_OPEN_PANES]
+    const parsed = JSON.parse(raw)
+    if (!Array.isArray(parsed)) return [...DEFAULT_OPEN_PANES]
+    const valid = parsed.filter(
+      (id): id is ThreadPaneId => id === 'explain' || id === 'note' || id === 'practice',
+    )
+    return valid.length > 0 ? valid : [...DEFAULT_OPEN_PANES]
+  } catch {
+    return [...DEFAULT_OPEN_PANES]
+  }
+}
+
+function writeOpenPanes(threadId: string, panes: ThreadPaneId[]) {
+  if (!threadId) return
+  try {
+    localStorage.setItem(`zhifan.thread.open-panes:${threadId}`, JSON.stringify(panes))
+  } catch {
+    // ignore storage failure
+  }
+}
+
+function readPaneWeights(): Record<ThreadPaneId, number> {
+  try {
+    const raw = localStorage.getItem(PANE_WEIGHTS_KEY)
+    if (!raw) return { ...DEFAULT_PANE_WEIGHTS }
+    const parsed = JSON.parse(raw) as Partial<Record<ThreadPaneId, number>>
+    return {
+      explain: typeof parsed.explain === 'number' && parsed.explain >= 0.35 && parsed.explain <= 3 ? parsed.explain : 1,
+      note: typeof parsed.note === 'number' && parsed.note >= 0.35 && parsed.note <= 3 ? parsed.note : 1,
+      practice: typeof parsed.practice === 'number' && parsed.practice >= 0.35 && parsed.practice <= 3 ? parsed.practice : 1,
+    }
+  } catch {
+    return { ...DEFAULT_PANE_WEIGHTS }
+  }
+}
+
 export function StudyThreadPage() {
   const { threadId = '' } = useParams<{ threadId: string }>()
   return <StudyThreadWorkspace key={threadId} threadId={threadId} />
@@ -96,6 +145,7 @@ function StudyThreadWorkspace({ threadId }: { threadId: string }) {
     agentSession.getSnapshot,
     agentSession.getSnapshot,
   )
+  const topNavSlot = useTopNavSlot()
 
   const [challengeSnapshot, setChallengeSnapshot] = useState<ChallengeSnapshot | null>(null)
 
@@ -115,14 +165,88 @@ function StudyThreadWorkspace({ threadId }: { threadId: string }) {
   }, [activeNoteId])
 
   const draft = useStudyThreadDraft(activeNoteId)
-  const [openPanes, setOpenPanes] = useState<Array<'explain' | 'note' | 'practice'>>(['explain', 'note'])
+  const [openPanes, setOpenPanes] = useState<ThreadPaneId[]>(() => readOpenPanes(threadId))
+  const [paneWeights, setPaneWeights] = useState<Record<ThreadPaneId, number>>(readPaneWeights)
+  const paneWeightsRef = useRef<Record<ThreadPaneId, number>>(paneWeights)
+  const panesContainerRef = useRef<HTMLDivElement | null>(null)
+  const paneRefs = useRef<Record<ThreadPaneId, HTMLElement | null>>({
+    explain: null,
+    note: null,
+    practice: null,
+  })
+
+  function applyPaneFlexWeights(next: Record<ThreadPaneId, number>) {
+    paneWeightsRef.current = next
+    for (const id of ['explain', 'note', 'practice'] as const) {
+      const el = paneRefs.current[id]
+      if (el) el.style.flex = `${next[id]} 1 0%`
+    }
+  }
+
+  function handlePaneResizePreview(left: ThreadPaneId, right: ThreadPaneId, deltaPx: number) {
+    const containerWidth = panesContainerRef.current?.clientWidth || 1000
+    const visibleSum = openPanes.reduce((sum, id) => sum + paneWeightsRef.current[id], 0) || 1
+    const deltaWeight = (deltaPx / containerWidth) * visibleSum
+    const totalPair = paneWeightsRef.current[left] + paneWeightsRef.current[right]
+    const nextLeft = Math.max(0.35, Math.min(totalPair - 0.35, paneWeightsRef.current[left] + deltaWeight))
+    const nextRight = Math.max(0.35, totalPair - nextLeft)
+    applyPaneFlexWeights({
+      ...paneWeightsRef.current,
+      [left]: nextLeft,
+      [right]: nextRight,
+    })
+  }
+
+  function handlePaneResizeCommit() {
+    const committed = { ...paneWeightsRef.current }
+    setPaneWeights(committed)
+    try {
+      localStorage.setItem(PANE_WEIGHTS_KEY, JSON.stringify(committed))
+    } catch {
+      // ignore storage failure
+    }
+  }
+
+  function handlePaneResizeStep(left: ThreadPaneId, right: ThreadPaneId, direction: -1 | 1) {
+    const totalPair = paneWeightsRef.current[left] + paneWeightsRef.current[right]
+    const nextLeft = Math.max(0.35, Math.min(totalPair - 0.35, paneWeightsRef.current[left] + direction * 0.15))
+    const next = {
+      ...paneWeightsRef.current,
+      [left]: nextLeft,
+      [right]: Math.max(0.35, totalPair - nextLeft),
+    }
+    applyPaneFlexWeights(next)
+    setPaneWeights(next)
+    try {
+      localStorage.setItem(PANE_WEIGHTS_KEY, JSON.stringify(next))
+    } catch {
+      // ignore
+    }
+  }
+
+  function handlePaneResizeReset() {
+    const reset = { ...DEFAULT_PANE_WEIGHTS }
+    applyPaneFlexWeights(reset)
+    setPaneWeights(reset)
+    try {
+      localStorage.setItem(PANE_WEIGHTS_KEY, JSON.stringify(reset))
+    } catch {
+      // ignore
+    }
+  }
 
   function togglePane(pane: 'explain' | 'note' | 'practice') {
     setOpenPanes((prev) => {
+      let next: ThreadPaneId[]
       if (prev.includes(pane)) {
-        return prev.length > 1 ? prev.filter((p) => p !== pane) : prev
+        if (prev.length === 1) return prev
+        next = prev.filter((p) => p !== pane)
+      } else {
+        const order: ThreadPaneId[] = ['explain', 'note', 'practice']
+        next = order.filter((item) => item === pane || prev.includes(item))
       }
-      return [...prev, pane]
+      writeOpenPanes(threadId, next)
+      return next
     })
   }
 
@@ -359,6 +483,27 @@ function StudyThreadWorkspace({ threadId }: { threadId: string }) {
     }
   }, [activeTab, agentSnapshot.pendingArtifactIds.length])
 
+  useEffect(() => {
+    return threadWorkbenchBridge.subscribe(() => {
+      const bridged = threadWorkbenchBridge.getTabForThread(threadId)
+      if (bridged === 'explainer') {
+        setOpenPanes((prev) => {
+          if (prev.includes('explain')) return prev
+          const next: ThreadPaneId[] = ['explain', ...prev]
+          writeOpenPanes(threadId, next)
+          return next
+        })
+      } else if (bridged === 'challenge') {
+        setOpenPanes((prev) => {
+          if (prev.includes('practice')) return prev
+          const next: ThreadPaneId[] = [...prev, 'practice']
+          writeOpenPanes(threadId, next)
+          return next
+        })
+      }
+    })
+  }, [threadId])
+
   async function handleSaveMeta(event: React.FormEvent) {
     event.preventDefault()
     if (!bundle || savingMeta) return
@@ -482,73 +627,85 @@ function StudyThreadWorkspace({ threadId }: { threadId: string }) {
   const { thread, artifactNoteState, sourceState, activeChallenge, schedule } = bundle
   const dueDateLabel = formatDueLabel(schedule?.dueAt ?? null)
 
-  return (
-    <div className="flex h-full min-h-0 w-full flex-col bg-[var(--paper)]">
-      <header className="shrink-0 border-b border-[var(--border)] bg-[var(--panel-bg)] px-4 py-2">
-        <div className="flex flex-wrap items-center justify-between gap-3">
-          <div className="flex min-w-0 flex-1 items-center gap-2.5">
-            <h1 className="truncate text-base font-semibold text-[var(--ink)]">
-              {thread.title || '学习线程'}
-            </h1>
-            <span className="shrink-0 rounded-full border border-[var(--border)] bg-[var(--paper)] px-2 py-0.5 text-xs tabular-nums text-[var(--muted)]">
-              rev.{thread.revision}
-            </span>
-            {dueDateLabel && (
-              <span className="inline-flex shrink-0 items-center gap-1 rounded-full bg-[var(--surface-soft)] px-2 py-0.5 text-xs tabular-nums text-[var(--secondary)]">
-                <Calendar className="h-3 w-3" />
-                {dueDateLabel}
-              </span>
-            )}
-            <Button
-              type="button"
-              variant="ghost"
-              className="h-7 min-h-0 shrink-0 px-2 text-xs"
-              onClick={() => setEditingMeta((prev) => !prev)}
-            >
-              {editingMeta ? '收起' : '调整任务/下一步'}
-            </Button>
-          </div>
+  const topbarToolbar = (
+    <div className="flex min-w-0 flex-1 items-center justify-between gap-2">
+      <div className="flex min-w-0 flex-1 items-center gap-2">
+        <h1 className="truncate text-sm font-semibold text-[var(--ink)]">
+          {thread.title || '学习线程'}
+        </h1>
+        <span className="shrink-0 rounded-full border border-[var(--border)] bg-[var(--paper)] px-2 py-0.5 text-xs tabular-nums text-[var(--muted)]">
+          rev.{thread.revision}
+        </span>
+        {dueDateLabel && (
+          <span className="hidden shrink-0 items-center gap-1 rounded-full bg-[var(--surface-soft)] px-2 py-0.5 text-xs tabular-nums text-[var(--secondary)] sm:inline-flex">
+            <Calendar className="h-3 w-3" />
+            {dueDateLabel}
+          </span>
+        )}
+        <Button
+          type="button"
+          variant="ghost"
+          className="h-7 min-h-0 shrink-0 px-1.5 text-xs sm:px-2"
+          onClick={() => setEditingMeta((prev) => !prev)}
+        >
+          {editingMeta ? '收起' : '调整任务/下一步'}
+        </Button>
+      </div>
 
-          <div className="flex flex-wrap items-center gap-2">
-            <div className="flex items-center gap-1 rounded-control bg-[var(--surface-soft)] p-0.5" role="group" aria-label="学习视图分栏切换">
-              {(
-                [
-                  { id: 'explain', label: '讲解', icon: BookOpen },
-                  { id: 'note', label: '笔记', icon: FileText },
-                  { id: 'practice', label: '练习', icon: HelpCircle },
-                ] as const
-              ).map((pane) => {
-                const Icon = pane.icon
-                const active = openPanes.includes(pane.id)
-                return (
-                  <Button
-                    key={pane.id}
-                    type="button"
-                    aria-pressed={active}
-                    variant={active ? 'secondary' : 'ghost'}
-                    className="h-7 min-h-0 shrink-0 whitespace-nowrap px-2.5 text-xs"
-                    onClick={() => togglePane(pane.id)}
-                  >
-                    <Icon className="h-3.5 w-3.5" aria-hidden="true" />
-                    <span>{pane.label}</span>
-                  </Button>
-                )
-              })}
-            </div>
-
-            <Button
-              type="button"
-              variant="ghost"
-              className="h-7 min-h-0 shrink-0 whitespace-nowrap px-2.5 text-xs"
-              onClick={() => setAgentOpen(true)}
-            >
-              <Sparkles className="h-3.5 w-3.5" aria-hidden="true" />
-              教练
-            </Button>
-          </div>
+      <div className="flex shrink-0 items-center gap-1.5">
+        <div className="flex items-center gap-1 rounded-control bg-[var(--surface-soft)] p-0.5" role="group" aria-label="学习视图分栏切换">
+          {(
+            [
+              { id: 'explain', label: '讲解', icon: BookOpen },
+              { id: 'note', label: '笔记', icon: FileText },
+              { id: 'practice', label: '练习', icon: HelpCircle },
+            ] as const
+          ).map((pane) => {
+            const Icon = pane.icon
+            const active = openPanes.includes(pane.id)
+            return (
+              <Button
+                key={pane.id}
+                type="button"
+                aria-pressed={active}
+                variant={active ? 'secondary' : 'ghost'}
+                className="h-7 min-h-0 shrink-0 whitespace-nowrap px-2.5 text-xs"
+                onClick={() => togglePane(pane.id)}
+              >
+                {active ? (
+                  <Check className="h-3 w-3 text-[var(--primary)]" aria-hidden="true" />
+                ) : (
+                  <Icon className="h-3.5 w-3.5" aria-hidden="true" />
+                )}
+                <span>{pane.label}</span>
+              </Button>
+            )
+          })}
         </div>
 
-        {editingMeta && (
+        {!topNavSlot && (
+          <Button
+            type="button"
+            variant="ghost"
+            className="h-7 min-h-0 shrink-0 whitespace-nowrap px-2.5 text-xs"
+            onClick={() => setAgentOpen(true)}
+          >
+            <Sparkles className="h-3.5 w-3.5" aria-hidden="true" />
+            教练
+          </Button>
+        )}
+      </div>
+    </div>
+  )
+
+  return (
+    <div className="flex h-full min-h-0 w-full flex-col bg-[var(--paper)]">
+      {topNavSlot ? createPortal(topbarToolbar, topNavSlot) : null}
+      {(!topNavSlot || editingMeta) && (
+        <header className="shrink-0 border-b border-[var(--border)] bg-[var(--panel-bg)] px-4 py-2">
+          {!topNavSlot ? topbarToolbar : null}
+
+          {editingMeta && (
           <form onSubmit={handleSaveMeta} className="mt-2.5 space-y-3 border-t border-[var(--border-soft)] pt-3 text-sm">
             <p className="text-xs text-[var(--secondary)]">{thread.problemStatement}</p>
             <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
@@ -603,23 +760,23 @@ function StudyThreadWorkspace({ threadId }: { threadId: string }) {
               </Button>
             </div>
           </form>
-        )}
-      </header>
+          )}
+        </header>
+      )}
 
       <div
-        className={`grid min-h-0 flex-1 divide-y divide-[var(--border)] overflow-hidden lg:divide-x lg:divide-y-0 ${
-          openPanes.length >= 3
-            ? 'grid-cols-1 lg:grid-cols-2 xl:grid-cols-3'
-            : openPanes.length === 2
-              ? 'grid-cols-1 lg:grid-cols-2'
-              : 'grid-cols-1'
-        }`}
+        ref={panesContainerRef}
+        className="flex min-h-0 flex-1 flex-col divide-y divide-[var(--border)] overflow-x-auto overflow-y-hidden lg:flex-row lg:divide-y-0"
       >
         {/* Pane 1: 讲解 (AI 精讲 + 可交互模拟 + 就地看原文) */}
         <section
+          ref={(el) => {
+            paneRefs.current.explain = el
+          }}
           aria-label="讲解"
           hidden={!openPanes.includes('explain')}
-          className={openPanes.includes('explain') ? 'min-h-0 overflow-y-auto bg-[var(--panel-bg)] p-5' : 'hidden'}
+          style={openPanes.includes('explain') ? { flex: `${paneWeights.explain} 1 0%` } : undefined}
+          className={openPanes.includes('explain') ? 'min-h-0 min-w-0 overflow-y-auto bg-[var(--panel-bg)] p-3 lg:min-w-[260px] xl:p-5' : 'hidden'}
         >
           <ThreadExplainPane
             thread={thread}
@@ -632,11 +789,26 @@ function StudyThreadWorkspace({ threadId }: { threadId: string }) {
           />
         </section>
 
+        {openPanes.includes('explain') && (openPanes.includes('note') || openPanes.includes('practice')) && (
+          <ThreadPaneResizer
+            leftPane="explain"
+            rightPane={openPanes.includes('note') ? 'note' : 'practice'}
+            onPreview={handlePaneResizePreview}
+            onCommit={handlePaneResizeCommit}
+            onStep={handlePaneResizeStep}
+            onReset={handlePaneResizeReset}
+          />
+        )}
+
         {/* Pane 2: 笔记 (单章节统一笔记) */}
         <div
+          ref={(el) => {
+            paneRefs.current.note = el
+          }}
           aria-label="笔记"
           hidden={!openPanes.includes('note')}
-          className={openPanes.includes('note') ? 'min-h-0 overflow-y-auto bg-[var(--paper)] p-5' : 'hidden'}
+          style={openPanes.includes('note') ? { flex: `${paneWeights.note} 1 0%` } : undefined}
+          className={openPanes.includes('note') ? 'min-h-0 min-w-0 overflow-y-auto bg-[var(--paper)] p-3 lg:min-w-[260px] xl:p-5' : 'hidden'}
         >
         <section className="space-y-3" aria-label="作品草稿笔记">
           <div className="flex flex-wrap items-center justify-between gap-2">
@@ -820,11 +992,26 @@ function StudyThreadWorkspace({ threadId }: { threadId: string }) {
 
         </div>
 
+        {openPanes.includes('note') && openPanes.includes('practice') && (
+          <ThreadPaneResizer
+            leftPane="note"
+            rightPane="practice"
+            onPreview={handlePaneResizePreview}
+            onCommit={handlePaneResizeCommit}
+            onStep={handlePaneResizeStep}
+            onReset={handlePaneResizeReset}
+          />
+        )}
+
         {/* Pane 3: 练习 (低摩擦结构化题包 + 深度挑战) */}
         <section
+          ref={(el) => {
+            paneRefs.current.practice = el
+          }}
           aria-label="练习"
           hidden={!openPanes.includes('practice')}
-          className={openPanes.includes('practice') ? 'min-h-0 overflow-y-auto bg-[var(--panel-bg)] p-5 space-y-4' : 'hidden'}
+          style={openPanes.includes('practice') ? { flex: `${paneWeights.practice} 1 0%` } : undefined}
+          className={openPanes.includes('practice') ? 'min-h-0 min-w-0 space-y-4 overflow-y-auto bg-[var(--panel-bg)] p-3 lg:min-w-[260px] xl:p-5' : 'hidden'}
         >
           <ThreadPracticePackPane
             threadId={thread.id}
