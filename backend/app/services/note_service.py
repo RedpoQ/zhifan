@@ -10,18 +10,18 @@ Boundary (plan §5.4, DESKTOP_V1_CONTRACTS §1.3):
 * a body update must carry ``expectedRevision``. If the server's current
   revision differs, the write is refused with ``REVISION_CONFLICT`` (HTTP 409)
   and the caller keeps its draft;
-* body updates carry an ``idempotencyKey``. Same key + same request fingerprint
-  returns the revision that key already produced (``already_applied``); same key
-  + different fingerprint is ``IDEMPOTENCY_CONFLICT`` - never a second revision
-  and never a silent overwrite;
+* body updates and saves with a source carry an ``idempotencyKey``. Replaying
+  the same fingerprint returns the current note snapshot (``already_applied``).
+  A different fingerprint with the same key raises ``IDEMPOTENCY_CONFLICT``;
 * deletion is soft. The revision trail stays intact; editing a deleted note is
   refused instead of resurrecting it behind the user's back;
 * **organization is not content.** Folders, tags and goal links are separate
   relations keyed by the note id; they never create a second body, never change
   the revision counter and never touch ``updated_at``. "未整理" is the query
   ``folder_id IS NULL``, not a stored folder;
-* external source references belong to the note and are changed independently
-  of its body. Each change checks the current body revision before applying;
+* external source references belong to the note. A guarded standalone link
+  change preserves the body revision. A save can append a revision and attach
+  a source in one transaction;
 * **search is derived, and updated where the write happens.** ``note_search_fts``
   is maintained by a trigger on ``note_revisions``, so a save and its index entry
   commit or roll back together and a read never has to repair the index;

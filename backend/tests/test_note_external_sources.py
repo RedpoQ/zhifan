@@ -170,27 +170,39 @@ def test_confirmed_save_requires_a_key_and_an_update_requires_content(api):
     assert detail["externalSources"] == []
 
 
-def test_confirmed_save_replay_preserves_later_detach_and_soft_delete(api):
+@pytest.mark.parametrize("method", ["POST", "PUT"])
+def test_confirmed_save_replay_preserves_later_detach_and_soft_delete(api, method):
     record = _record(api, "confirm-detach")
     payload = {
         "title": "后来解绑的笔记",
         "idempotencyKey": "confirm-detach",
         "externalRecordId": record["id"],
     }
-    created = api.post("/api/notes", json=payload)
-    assert created.status_code == 200, created.text
-    note = created.json()["note"]
-    detached = api.delete(_source_url(note, record["id"]), params={"expectedRevision": 1})
-    assert detached.status_code == 200, detached.text
-    assert api.post("/api/notes", json=payload).json()["status"] == "already_applied"
-    assert api.get(_detail_url(note)).json()["externalSources"] == []
+    save_url = "/api/notes"
+    if method == "PUT":
+        note = _note(api)
+        save_url = _detail_url(note)
+        payload["expectedRevision"] = note["revision"]
 
-    assert api.delete(_detail_url(note), params={"expectedRevision": 1}).status_code == 200
-    replay = api.post("/api/notes", json=payload)
+    saved = api.request(method, save_url, json=payload)
+    assert saved.status_code == 200, saved.text
+    note = saved.json()["note"]
+    detail_url = _detail_url(note)
+    revision = {"expectedRevision": note["revision"]}
+    assert api.get(detail_url).json()["externalSources"] == [_source(record)]
+    detached = api.delete(_source_url(note, record["id"]), params=revision)
+    assert detached.status_code == 200, detached.text
+    replay = api.request(method, save_url, json=payload)
+    assert replay.status_code == 200, replay.text
+    assert replay.json() == {**saved.json(), "status": "already_applied"}
+    assert api.get(detail_url).json()["externalSources"] == []
+
+    assert api.delete(detail_url, params=revision).status_code == 200
+    replay = api.request(method, save_url, json=payload)
     assert replay.status_code == 200, replay.text
     assert replay.json()["status"] == "already_applied"
     assert replay.json()["note"]["deletedAt"] is not None
-    assert api.get(_detail_url(note)).status_code == 404
+    assert api.get(detail_url).status_code == 404
 
 
 @pytest.mark.parametrize("table", ["note_external_sources", "note_links"])
@@ -227,29 +239,45 @@ def test_confirmed_update_rolls_back_on_sqlite_integrity_failure(api, db_path, t
     assert api.get(url).json()["externalSources"] == [_source(record)]
 
 
-def test_concurrent_confirmed_create_replays_once(api, db_path):
+@pytest.mark.parametrize(("method", "same_key"), [("POST", True), ("PUT", True), ("PUT", False)])
+def test_concurrent_confirmed_save_commits_one_revision(api, db_path, method, same_key):
     record = _record(api, "confirm-concurrent")
     payload = {
         "title": "并发保存",
         "idempotencyKey": "confirm-concurrent",
         "externalRecordId": record["id"],
     }
+    url = "/api/notes"
+    saved_revision = 1
+    if method == "PUT":
+        note = _note(api)
+        url = _detail_url(note)
+        payload["expectedRevision"] = note["revision"]
+        saved_revision = note["revision"] + 1
     ready = Barrier(2, timeout=5)
 
-    def submit():
+    def submit(request_body):
         with closing(TestClient(app)) as client:
             ready.wait()
-            response = client.post("/api/notes", json=payload)
-            assert response.status_code == 200, response.text
-            return response.json()
+            return client.request(method, url, json=request_body)
 
+    other_payload = payload if same_key else {**payload, "idempotencyKey": "confirm-concurrent-other"}
     with ThreadPoolExecutor(max_workers=2) as threads:
-        requests = [threads.submit(submit) for _ in range(2)]
-        first, second = [request.result(timeout=10) for request in requests]
-    assert {first["status"], second["status"]} == {"applied", "already_applied"}
-    assert first["note"] == second["note"]
+        requests = [threads.submit(submit, body) for body in (payload, other_payload)]
+        first, second = sorted((request.result(timeout=10) for request in requests), key=lambda r: r.status_code)
+    assert first.status_code == 200, first.text
+    if same_key:
+        assert second.status_code == 200, second.text
+        assert {first.json()["status"], second.json()["status"]} == {"applied", "already_applied"}
+        assert first.json()["note"] == second.json()["note"]
+    else:
+        assert first.json()["status"] == "applied"
+        assert second.status_code == 409, second.text
+        error = second.json()["detail"]
+        assert error["code"] == "REVISION_CONFLICT"
+        assert error["details"]["currentRevision"] == saved_revision
     with database.readonly_connection(db_path) as conn:
-        assert conn.execute("SELECT COUNT(*) FROM note_revisions").fetchone()[0] == 1
+        assert conn.execute("SELECT COUNT(*) FROM note_revisions").fetchone()[0] == saved_revision
         assert conn.execute("SELECT COUNT(*) FROM note_external_sources").fetchone()[0] == 1
 
 
