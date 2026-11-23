@@ -330,4 +330,97 @@ describe('FE-EXT-UI-01 external learning sources flow', () => {
     expect(screen.getByTestId('note-external-source-rec_avail_1')).toBeInTheDocument()
     expect(screen.getByTestId('note-external-source-rec_miss_1')).toBeInTheDocument()
   })
+
+  it('preserves B typed in ExternalLearningForm while A save is in-flight', async () => {
+    let resolveSave!: (value: unknown) => void
+    mockCreateExternalLearningRecord.mockImplementationOnce(
+      () => new Promise((resolve) => { resolveSave = resolve }),
+    )
+
+    render(<ExternalLearningForm mode="record" />)
+    const textarea = screen.getByTestId('external-learning-raw-input') as HTMLTextAreaElement
+    fireEvent.change(textarea, { target: { value: 'Text A' } })
+    fireEvent.click(screen.getByTestId('external-learning-save'))
+
+    // While POST for A is in-flight, user types B
+    fireEvent.change(textarea, { target: { value: 'Text B' } })
+    expect(textarea.value).toBe('Text B')
+
+    resolveSave({
+      status: 'applied',
+      activity: { id: 'act_a', activityKind: 'external', goalIds: [], status: 'completed', resources: [] },
+      record: {
+        id: 'rec_a',
+        activityId: 'act_a',
+        rawText: 'Text A',
+        parsed: {},
+        occurredOn: null,
+        timezone: null,
+        reportedAt: '2026-11-23T08:00:00Z',
+        sourceType: 'user_report',
+        dedupeKey: 'k_a',
+        createdAt: '2026-11-23T08:00:00Z',
+        verification: 'not_verified',
+      },
+    })
+
+    await waitFor(() => expect(screen.getByTestId('external-learning-saved')).toBeInTheDocument())
+    expect(textarea.value).toBe('Text B')
+  })
+
+  it('keeps NoteView dirty and save enabled if B is typed while A is saving in-flight', async () => {
+    let resolvePut!: (value: unknown) => void
+    mockGetNote
+      .mockResolvedValueOnce(BASE_NOTE)
+      .mockResolvedValueOnce({ ...BASE_NOTE, revision: 4, bodyMarkdown: 'Body A' })
+    mockUpdateNote.mockImplementationOnce(
+      () => new Promise((resolve) => { resolvePut = resolve }),
+    )
+
+    render(
+      <MemoryRouter>
+        <NoteView
+          content={{ kind: 'note', id: 'note_ext_1', revision: 3 }}
+          paneId="pane_1"
+          tabId="tab_1"
+          active
+          adapter={null}
+        />
+      </MemoryRouter>,
+    )
+
+    const editor = await waitFor(() => {
+      const el = screen.getByTestId('note-editor') as HTMLTextAreaElement
+      expect(el).toHaveAttribute('data-editor-ready', 'true')
+      return el
+    })
+    fireEvent.input(editor, { target: { value: 'Body A' } })
+    await waitFor(() => expect(screen.getByTestId('note-save')).not.toBeDisabled())
+    fireEvent.click(screen.getByTestId('note-save'))
+
+    // While PUT for A is in-flight, user edits B
+    fireEvent.input(editor, { target: { value: 'Body B' } })
+    expect(noteDraftStore.get({ kind: 'note', id: 'note_ext_1' })?.text).toBe('Body B')
+
+    resolvePut({
+      status: 'applied',
+      resourceIds: [BASE_NOTE.id],
+      revisions: { [BASE_NOTE.id]: 4 },
+      note: {
+        id: BASE_NOTE.id,
+        title: BASE_NOTE.title,
+        bodyMarkdown: 'Body A',
+        revision: 4,
+        createdAt: BASE_NOTE.createdAt,
+        updatedAt: '2026-11-23T09:00:00Z',
+        deletedAt: null,
+        folderId: null,
+      },
+    })
+
+    await waitFor(() => expect(screen.getByTestId('note-status')).toHaveAttribute('data-state', 'dirty'))
+    expect(editor.value).toBe('Body B')
+    expect(screen.getByTestId('note-save')).not.toBeDisabled()
+    expect(noteDraftStore.isDirty({ kind: 'note', id: 'note_ext_1' })).toBe(true)
+  })
 })

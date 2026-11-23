@@ -119,6 +119,7 @@ export function ExternalLearningForm({
   async function save() {
     const payloadText = exactRawTextRef.current || rawText
     if (!payloadText.trim()) return
+    const submittedText = payloadText
     setBusy(true)
     setError('')
     setNoteCreateError('')
@@ -126,21 +127,25 @@ export function ExternalLearningForm({
       const write =
         mode === 'record'
           ? await createExternalLearningRecord({
-              rawText: payloadText,
+              rawText: submittedText,
               dedupeKey: dedupeKey.current,
             })
           : await recordExternalReport({
-              rawText: payloadText,
+              rawText: submittedText,
               dedupeKey: dedupeKey.current,
               activityId: activityId.trim() ? activityId.trim() : null,
               durationMinutes: durationMinutes.trim() ? Number(durationMinutes) : null,
             })
-      dedupeKey.current = crypto.randomUUID()
       setSaved(write)
-      exactRawTextRef.current = ''
-      setHasCrlf(false)
-      setRawText('')
-      setDurationMinutes('')
+      // 仅当在途请求期间用户未修改输入框内容时才清空；若已输入新内容则保留新内容与新键。
+      const currentExact = exactRawTextRef.current || rawText
+      if (currentExact === submittedText) {
+        dedupeKey.current = crypto.randomUUID()
+        exactRawTextRef.current = ''
+        setHasCrlf(false)
+        setRawText('')
+        setDurationMinutes('')
+      }
       onSaved?.(write)
     } catch (reason) {
       setError(reason instanceof Error ? reason.message : '保存失败')

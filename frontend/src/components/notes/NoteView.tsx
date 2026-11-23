@@ -157,6 +157,11 @@ function NoteEditorSurface({ content, active, adapter, reportTitle }: NoteEditor
   const [reviewLoad, setReviewLoad] = useState<ReviewLoad | null>(null)
 
   const requestKey = `${content.id}|${reloadToken}`
+  const latestRequestKeyRef = useRef(requestKey)
+  useEffect(() => {
+    latestRequestKeyRef.current = requestKey
+  }, [requestKey])
+  const saveSeqRef = useRef(0)
   const view = useMemo(() => viewOf(snapshot, requestKey), [snapshot, requestKey])
 
   // 标题是标签条唯一该显示的名字：加载成功就登记；加载失败不假装有标题
@@ -293,6 +298,7 @@ function NoteEditorSurface({ content, active, adapter, reportTitle }: NoteEditor
       }
     }
     const idempotencyKey = pendingSaveKeyRef.current.key
+    const mySaveSeq = ++saveSeqRef.current
     setSave({ status: 'saving' })
     try {
       const result = await updateNote(note.id, {
@@ -301,17 +307,28 @@ function NoteEditorSurface({ content, active, adapter, reportTitle }: NoteEditor
         bodyMarkdown,
       })
       pendingSaveKeyRef.current = null
-      setSnapshot({
-        key: requestKey,
-        note: { ...result.note, externalSources: note.externalSources },
-        error: null,
-      })
-      noteDraftStore.markSaved(content)
+      if (latestRequestKeyRef.current === requestKey) {
+        setSnapshot({
+          key: requestKey,
+          note: { ...result.note, externalSources: note.externalSources },
+          error: null,
+        })
+      }
+      // 仅当草稿仍等于本次提交的正文时才标记已保存；若在途期间用户继续编辑了新内容，保留 dirty 状态。
+      const currentDraft = noteDraftStore.get(content)
+      if (!currentDraft || currentDraft.text === bodyMarkdown) {
+        noteDraftStore.markSaved(content)
+      }
       noteAdapter?.reportRevision(result.note.revision)
       setSave({ status: 'saved', revision: result.note.revision })
       try {
         const refreshed = await getNote(note.id)
-        if (refreshed && refreshed.id === note.id) {
+        if (
+          refreshed &&
+          refreshed.id === note.id &&
+          latestRequestKeyRef.current === requestKey &&
+          saveSeqRef.current === mySaveSeq
+        ) {
           const nextNote =
             refreshed.revision >= result.note.revision
               ? refreshed
