@@ -423,4 +423,43 @@ describe('FE-EXT-UI-01 external learning sources flow', () => {
     expect(screen.getByTestId('note-save')).not.toBeDisabled()
     expect(noteDraftStore.isDirty({ kind: 'note', id: 'note_ext_1' })).toBe(true)
   })
+
+  it('preserves unedited CRLF line endings when editing after paste via keyboard', async () => {
+    const crlfRaw = '\r\n  pasted line A\r\nline B  \r\n'
+    const expectedAfterInsert = '\r\n  pasted! line A\r\nline B  \r\n'
+    mockCreateExternalLearningRecord.mockResolvedValueOnce({
+      status: 'applied',
+      activity: { id: 'act_3', activityKind: 'external', goalIds: [], status: 'completed', resources: [] },
+      record: {
+        id: 'rec_crlf_edit',
+        activityId: 'act_3',
+        rawText: expectedAfterInsert,
+        parsed: {},
+        occurredOn: null,
+        timezone: null,
+        reportedAt: '2026-11-23T08:00:00Z',
+        sourceType: 'user_report',
+        dedupeKey: 'k_crlf_edit',
+        createdAt: '2026-11-23T08:00:00Z',
+        verification: 'not_verified',
+      },
+    })
+
+    render(<ExternalLearningForm mode="record" />)
+    const textarea = screen.getByTestId('external-learning-raw-input') as HTMLTextAreaElement
+    fireEvent.paste(textarea, {
+      clipboardData: {
+        getData: (type: string) => (type === 'text/plain' ? crlfRaw : ''),
+      },
+    })
+
+    // Browser normalizes textarea.value to LF; simulate keyboard insert of '!' on line 1
+    fireEvent.change(textarea, { target: { value: '\n  pasted! line A\nline B  \n' } })
+    expect(screen.getByTestId('external-learning-crlf-preserved')).toBeInTheDocument()
+
+    fireEvent.click(screen.getByTestId('external-learning-save'))
+    await waitFor(() => expect(mockCreateExternalLearningRecord).toHaveBeenCalledTimes(1))
+    const payload = mockCreateExternalLearningRecord.mock.calls[0]?.[0] as { rawText: string }
+    expect(payload.rawText).toBe(expectedAfterInsert)
+  })
 })

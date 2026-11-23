@@ -34,6 +34,28 @@ function mapDisplayOffsetToExact(exact: string, displayOffset: number): number {
   return exactIdx
 }
 
+/** 仅把显示文本的公共前后缀之外的最小编辑差异应用到精确原文，保留未编辑区域的 CRLF。 */
+function applyDisplayEditToExact(exact: string, nextDisplay: string): string {
+  const prevDisplay = normalizeLineEndings(exact)
+  if (prevDisplay === nextDisplay) return exact
+  const minLen = Math.min(prevDisplay.length, nextDisplay.length)
+  let prefixLen = 0
+  while (prefixLen < minLen && prevDisplay[prefixLen] === nextDisplay[prefixLen]) {
+    prefixLen += 1
+  }
+  let suffixLen = 0
+  while (
+    suffixLen < minLen - prefixLen &&
+    prevDisplay[prevDisplay.length - 1 - suffixLen] === nextDisplay[nextDisplay.length - 1 - suffixLen]
+  ) {
+    suffixLen += 1
+  }
+  const exactStart = mapDisplayOffsetToExact(exact, prefixLen)
+  const exactEnd = mapDisplayOffsetToExact(exact, prevDisplay.length - suffixLen)
+  const inserted = nextDisplay.slice(prefixLen, nextDisplay.length - suffixLen)
+  return `${exact.slice(0, exactStart)}${inserted}${exact.slice(exactEnd)}`
+}
+
 /**
  * 外部学习原文录入与解析表单。
  *
@@ -89,10 +111,9 @@ export function ExternalLearningForm({
   }
 
   function handleRawTextChange(nextDisplay: string) {
-    if (normalizeLineEndings(exactRawTextRef.current) !== nextDisplay) {
-      exactRawTextRef.current = nextDisplay
-      setHasCrlf(false)
-    }
+    const nextExact = applyDisplayEditToExact(exactRawTextRef.current, nextDisplay)
+    exactRawTextRef.current = nextExact
+    setHasCrlf(nextExact.includes('\r\n'))
     setRawText(nextDisplay)
     dedupeKey.current = crypto.randomUUID()
   }
