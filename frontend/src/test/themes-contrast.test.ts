@@ -71,10 +71,12 @@ const themesCss = stripComments(readFileSync(path.join(STYLE_DIR, 'themes.css'),
 const baseDeclarations = parseBlockDeclarations(globalsCss)
 
 describe('multi-theme WCAG 2.2 AA contrast', () => {
-  it.each(['clean', 'sage', 'ink'] as const)('theme "%s" meets text >= 4.5:1 and control >= 3:1', (themeName) => {
+  it.each(['paper', 'clean', 'sage', 'ink'] as const)('theme "%s" meets text >= 4.5:1 and control >= 3:1', (themeName) => {
     const merged = new Map(baseDeclarations)
-    for (const [k, v] of extractThemeBlock(themesCss, themeName)) {
-      merged.set(k, v)
+    if (themeName !== 'paper') {
+      for (const [k, v] of extractThemeBlock(themesCss, themeName)) {
+        merged.set(k, v)
+      }
     }
 
     const appBg = resolveColor('app-bg', merged)
