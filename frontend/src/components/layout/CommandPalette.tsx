@@ -6,6 +6,7 @@ import {
   FolderUp,
   LayoutDashboard,
   NotebookPen,
+  Palette,
   PanelLeft,
   RotateCcw,
   Search,
@@ -21,6 +22,11 @@ import {
   setSidebarCollapsed,
   useChromeLayout,
 } from '@/lib/chrome/layout-preferences'
+import {
+  setThemePreference,
+  THEME_OPTIONS,
+  useThemePreference,
+} from '@/lib/chrome/theme-preferences'
 import {
   GOALS_PATH,
   OVERVIEW_PATH,
@@ -73,6 +79,7 @@ export function CommandPalette({ open, onOpenChange }: CommandPaletteProps) {
 function CommandPaletteDialog({ onClose }: { onClose: () => void }) {
   const navigate = useNavigate()
   const { agentOpen, sidebarCollapsed } = useChromeLayout()
+  const activeTheme = useThemePreference()
   const workspace = useWorkspaceState(workspaceStore)
   const [query, setQuery] = useState('')
   const [activeIndex, setActiveIndex] = useState(0)
@@ -225,10 +232,22 @@ function CommandPaletteDialog({ onClose }: { onClose: () => void }) {
           onClose()
         },
       },
+      ...THEME_OPTIONS.map((option) => ({
+        id: `action-theme-${option.id}`,
+        group: '快捷操作' as const,
+        title: `切换主题：${option.label}${activeTheme === option.id ? '（当前）' : ''}`,
+        subtitle: option.description,
+        keywords: `theme appearance 主题 外观 ${option.id} ${option.label}`,
+        icon: Palette,
+        run: () => {
+          setThemePreference(option.id)
+          onClose()
+        },
+      })),
     ]
 
     return [...openTabItems, ...navItems, ...actionItems]
-  }, [agentOpen, navigate, onClose, sidebarCollapsed, workspace.layout.panes])
+  }, [activeTheme, agentOpen, navigate, onClose, sidebarCollapsed, workspace.layout.panes])
 
   const filtered = useMemo(() => {
     const q = query.trim().toLowerCase()
