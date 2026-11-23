@@ -21,6 +21,7 @@ export type LessonContentRef = { kind: 'lesson'; id: string }
 export type OpenUiContentRef = { kind: 'openui'; id: string }
 export type PracticeContentRef = { kind: 'practice'; id: string }
 export type ReviewContentRef = { kind: 'review'; id: string }
+export type ExternalContentRef = { kind: 'external'; id: string }
 
 export type ContentRef =
   | NoteContentRef
@@ -30,10 +31,11 @@ export type ContentRef =
   | OpenUiContentRef
   | PracticeContentRef
   | ReviewContentRef
+  | ExternalContentRef
 
 export type ContentKind = ContentRef['kind']
 
-/** 契约里的七个成员；顺序只用于稳定输出，不代表优先级。 */
+/** 契约成员；顺序只用于稳定输出，不代表优先级。 */
 export const CONTENT_KINDS: readonly ContentKind[] = [
   'note',
   'document',
@@ -42,6 +44,7 @@ export const CONTENT_KINDS: readonly ContentKind[] = [
   'openui',
   'practice',
   'review',
+  'external',
 ]
 
 export type UnresolvedReason = 'unknown-kind' | 'invalid-ref' | 'malformed'
@@ -123,6 +126,7 @@ export function isContentRef(value: unknown): value is ContentRef {
     case 'openui':
     case 'practice':
     case 'review':
+    case 'external':
       return isStableId(value.id)
     default:
       return false
@@ -229,6 +233,8 @@ export function contentKindLabel(kind: TabContent['kind']): string {
       return '练习'
     case 'review':
       return '复习'
+    case 'external':
+      return '外部原文'
     case 'unresolved':
       return '无法恢复的内容'
   }

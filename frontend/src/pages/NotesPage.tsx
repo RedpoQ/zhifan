@@ -2,13 +2,16 @@ import { useEffect, useMemo, useRef, useState } from 'react'
 import { FileText, NotebookPen, Plus } from 'lucide-react'
 import { Link, useNavigate } from 'react-router-dom'
 
+import { ExternalLearningForm } from '@/components/goals/ExternalLearningForm'
 import { NoteSearch } from '@/components/notes/NoteSearch'
 import { Button } from '@/components/ui/button'
+import { Input } from '@/components/ui/input'
 import { PageHeader } from '@/components/ui/page-header'
 import { SURFACE_BLOCK, SURFACE_SECTION } from '@/components/ui/surface'
 import { CARD_TITLE } from '@/components/ui/typography'
 import { listGoals, type GoalSummary } from '@/lib/clients/goals'
 import {
+  createIdempotencyKey,
   createNote,
   deleteNote,
   listNotes,
@@ -99,6 +102,11 @@ export function NotesPage() {
   const [goalId, setGoalId] = useState('')
   const [creating, setCreating] = useState(false)
   const [createError, setCreateError] = useState<string | null>(null)
+  const [linkedTitle, setLinkedTitle] = useState('')
+  const [linkedRecordId, setLinkedRecordId] = useState('')
+  const [creatingLinked, setCreatingLinked] = useState(false)
+  const [linkedError, setLinkedError] = useState<string | null>(null)
+  const linkedKeyRef = useRef<string | null>(null)
   const [reloadToken, setReloadToken] = useState(0)
   const [goalsReloadToken, setGoalsReloadToken] = useState(0)
   const [deleteState, setDeleteState] = useState<DeleteState | null>(null)
@@ -213,6 +221,34 @@ export function NotesPage() {
       setCreateError(describeError(reason))
     } finally {
       setCreating(false)
+    }
+  }
+
+  async function createLinkedNote() {
+    const trimmedRecordId = linkedRecordId.trim()
+    if (!trimmedRecordId || creatingLinked) return
+    setCreatingLinked(true)
+    setLinkedError(null)
+    if (!linkedKeyRef.current) {
+      linkedKeyRef.current = createIdempotencyKey()
+    }
+    try {
+      const title = linkedTitle.trim() || '外部学习笔记'
+      const result = await createNote({
+        title,
+        bodyMarkdown: '',
+        externalRecordId: trimmedRecordId,
+        idempotencyKey: linkedKeyRef.current,
+      })
+      linkedKeyRef.current = null
+      setLinkedTitle('')
+      setLinkedRecordId('')
+      openContent({ kind: 'note', id: result.note.id, revision: result.note.revision })
+      navigate(WORKSPACE_PATH)
+    } catch (reason) {
+      setLinkedError(describeError(reason))
+    } finally {
+      setCreatingLinked(false)
     }
   }
 
@@ -556,6 +592,71 @@ export function NotesPage() {
               所有内容实时保存在本机数据库，切换导航不会丢失未保存的编辑草稿。
             </p>
           </section>
+
+          <section className={`${SURFACE_BLOCK} space-y-3 p-5`} data-testid="create-linked-note-section">
+            <h2 className={CARD_TITLE}>从外部来源新建笔记</h2>
+            <p className="text-xs leading-relaxed text-[var(--secondary)]">
+              创建笔记并在同一事务内关联外部学习原文（仅保存引用，不复制原文到正文）。
+            </p>
+            <form
+              className="space-y-2.5"
+              onSubmit={(event) => {
+                event.preventDefault()
+                void createLinkedNote()
+              }}
+            >
+              <Input
+                aria-label="关联笔记标题"
+                data-testid="linked-note-title-input"
+                placeholder="笔记标题（默认：外部学习笔记）"
+                value={linkedTitle}
+                onChange={(event) => {
+                  setLinkedTitle(event.target.value)
+                  linkedKeyRef.current = null
+                }}
+              />
+              <Input
+                aria-label="外部学习记录 ID"
+                data-testid="linked-note-record-id-input"
+                placeholder="外部 Record ID"
+                value={linkedRecordId}
+                onChange={(event) => {
+                  setLinkedRecordId(event.target.value)
+                  linkedKeyRef.current = null
+                }}
+              />
+              <Button
+                type="submit"
+                variant="secondary"
+                data-testid="create-linked-note-submit"
+                disabled={creatingLinked || !linkedRecordId.trim()}
+              >
+                {creatingLinked ? '正在创建…' : '创建并关联来源'}
+              </Button>
+            </form>
+            {linkedError ? (
+              <p role="alert" data-testid="create-linked-note-error" className="text-xs text-[var(--error-text)]">
+                创建失败：{linkedError}
+              </p>
+            ) : null}
+          </section>
+
+          <ExternalLearningForm
+            mode="record"
+            saveVariant="secondary"
+            onSaved={(write) => {
+              setLinkedRecordId(write.record.id)
+              linkedKeyRef.current = null
+            }}
+            onOpenRecord={(recordId) => {
+              openContent({ kind: 'external', id: recordId })
+              navigate(WORKSPACE_PATH)
+            }}
+            onLinkedNoteCreated={(note) => {
+              openContent({ kind: 'note', id: note.id, revision: note.revision })
+              navigate(WORKSPACE_PATH)
+            }}
+          />
         </aside>
       </div>
     </div>

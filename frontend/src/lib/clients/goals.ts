@@ -556,6 +556,41 @@ export function recordExternalReport(
   })
 }
 
+export type ExternalLearningRecordWrite = {
+  status: 'applied' | 'already_applied'
+  activity: ExternalReportWrite['activity']
+  record: ExternalReportRecord
+}
+
+export function createExternalLearningRecord(
+  input: {
+    rawText: string
+    dedupeKey: string
+    parsed?: Record<string, unknown>
+  },
+  signal?: AbortSignal,
+): Promise<ExternalLearningRecordWrite> {
+  return request<ExternalLearningRecordWrite>('POST', '/api/external-learning-records', {
+    json: {
+      rawText: input.rawText,
+      dedupeKey: input.dedupeKey,
+      ...(input.parsed !== undefined ? { parsed: input.parsed } : {}),
+    },
+    signal,
+  })
+}
+
+export function getExternalLearningRecord(
+  recordId: string,
+  signal?: AbortSignal,
+): Promise<ExternalReportRecord> {
+  return request<ExternalReportRecord>(
+    'GET',
+    `/api/external-learning-records/${encodeURIComponent(recordId)}`,
+    { signal },
+  )
+}
+
 // ---------------------------------------------------------------------------
 // W5-07: read-only progress projection (four independent components)
 // ---------------------------------------------------------------------------

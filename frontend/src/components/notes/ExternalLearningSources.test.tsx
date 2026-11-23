@@ -1,0 +1,333 @@
+import { fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { MemoryRouter } from 'react-router-dom'
+import { beforeEach, describe, expect, it, vi } from 'vitest'
+
+import { ExternalLearningForm } from '@/components/goals/ExternalLearningForm'
+import { NoteView } from '@/components/notes/NoteView'
+import { ExternalSourceTabContent } from '@/components/workspace-host/ExternalSourceTabContent'
+import { GoalApiError } from '@/lib/clients/goals'
+import { NotesApiError, type NoteRecord } from '@/lib/clients/notes'
+import { noteDraftStore } from '@/lib/notes/editor-adapter'
+import { createWorkspaceStore } from '@/lib/workspace/workspace-store'
+import { openContent } from '@/lib/workspace/open-content'
+import { workspaceStore } from '@/lib/workspace/workspace-store'
+
+const mockRecordExternalReport = vi.fn()
+const mockCreateExternalLearningRecord = vi.fn()
+const mockGetExternalLearningRecord = vi.fn()
+const mockGetNote = vi.fn()
+const mockCreateNote = vi.fn()
+const mockUpdateNote = vi.fn()
+const mockAttachExternalSource = vi.fn()
+const mockDetachExternalSource = vi.fn()
+const mockListReviewSessions = vi.fn()
+
+vi.mock('@/lib/clients/goals', async () => {
+  const actual = await vi.importActual<typeof import('@/lib/clients/goals')>('@/lib/clients/goals')
+  return {
+    ...actual,
+    recordExternalReport: (...args: unknown[]) => mockRecordExternalReport(...args),
+    createExternalLearningRecord: (...args: unknown[]) => mockCreateExternalLearningRecord(...args),
+    getExternalLearningRecord: (...args: unknown[]) => mockGetExternalLearningRecord(...args),
+  }
+})
+
+vi.mock('@/lib/clients/notes', async () => {
+  const actual = await vi.importActual<typeof import('@/lib/clients/notes')>('@/lib/clients/notes')
+  return {
+    ...actual,
+    getNote: (...args: unknown[]) => mockGetNote(...args),
+    createNote: (...args: unknown[]) => mockCreateNote(...args),
+    updateNote: (...args: unknown[]) => mockUpdateNote(...args),
+    attachNoteExternalSource: (...args: unknown[]) => mockAttachExternalSource(...args),
+    detachNoteExternalSource: (...args: unknown[]) => mockDetachExternalSource(...args),
+  }
+})
+
+vi.mock('@/lib/clients/review', () => ({
+  listReviewSessions: (...args: unknown[]) => mockListReviewSessions(...args),
+}))
+
+vi.mock('@/components/notes/NoteOrganizer', () => ({
+  NoteOrganizer: () => <div data-testid="note-organizer-stub" />,
+}))
+
+const BASE_NOTE: NoteRecord = {
+  id: 'note_ext_1',
+  title: '外部来源测试笔记',
+  bodyMarkdown: '原有笔记内容',
+  revision: 3,
+  createdAt: '2026-11-23T00:00:00Z',
+  updatedAt: '2026-11-23T00:00:00Z',
+  deletedAt: null,
+  folderId: null,
+  externalSources: [
+    { recordId: 'rec_avail_1', status: 'available' },
+    { recordId: 'rec_miss_1', status: 'missing' },
+  ],
+}
+
+describe('FE-EXT-UI-01 external learning sources flow', () => {
+  beforeEach(() => {
+    vi.clearAllMocks()
+    workspaceStore.reset()
+    noteDraftStore.clear({ kind: 'note', id: 'note_ext_1' })
+    mockListReviewSessions.mockResolvedValue({ items: [], total: 0 })
+  })
+
+  it('preserves leading/trailing whitespace, newlines, and Unicode and reuses dedupeKey on retry', async () => {
+    const rawText = '  第一行\n\t第二行 😊  \n'
+    mockRecordExternalReport
+      .mockRejectedValueOnce(new Error('network down'))
+      .mockResolvedValueOnce({
+        status: 'applied',
+        parse: {
+          rawText,
+          occurredOn: null,
+          occurredOnSource: null,
+          durationMinutes: null,
+          durationParts: [],
+          topics: [],
+          quantities: [],
+          accuracyPercent: null,
+          reportedPercentages: [],
+          reportedScores: [],
+          unparsedText: null,
+          assumptions: [],
+          ambiguities: [],
+          sourceType: 'user_report',
+          verification: 'not_verified',
+          capabilityClaim: null,
+        },
+        activity: { id: 'act_1', activityKind: 'external', goalIds: [], status: 'completed', resources: [] },
+        record: {
+          id: 'rec_saved_1',
+          activityId: 'act_1',
+          rawText,
+          parsed: {},
+          occurredOn: null,
+          timezone: null,
+          reportedAt: '2026-11-23T00:00:00Z',
+          sourceType: 'user_report',
+          dedupeKey: 'k1',
+          createdAt: '2026-11-23T00:00:00Z',
+          verification: 'not_verified',
+        },
+        verification: 'not_verified',
+        capabilityClaim: null,
+      })
+
+    render(<ExternalLearningForm />)
+
+    const textarea = screen.getByLabelText('外部学习原话')
+    fireEvent.change(textarea, { target: { value: rawText } })
+    fireEvent.click(screen.getByRole('button', { name: '保存记录' }))
+
+    await waitFor(() => expect(screen.getByRole('alert')).toHaveTextContent('network down'))
+    const firstCall = mockRecordExternalReport.mock.calls[0]?.[0] as { rawText: string; dedupeKey: string }
+    expect(firstCall.rawText).toBe(rawText)
+
+    // Retry without editing: must send exact same rawText and dedupeKey
+    fireEvent.click(screen.getByRole('button', { name: '保存记录' }))
+    await waitFor(() => expect(screen.getByTestId('external-learning-saved')).toBeInTheDocument())
+    const secondCall = mockRecordExternalReport.mock.calls[1]?.[0] as { rawText: string; dedupeKey: string }
+    expect(secondCall.rawText).toBe(rawText)
+    expect(secondCall.dedupeKey).toBe(firstCall.dedupeKey)
+    expect(screen.getByTestId('external-learning-saved')).toHaveAttribute('data-record-id', 'rec_saved_1')
+  })
+
+  it('shows available/missing sources, detaches missing source, and preserves draft on 409 conflict', async () => {
+    mockGetNote.mockResolvedValue(BASE_NOTE)
+    mockDetachExternalSource.mockResolvedValueOnce({ recordId: 'rec_miss_1', status: 'applied' })
+    mockAttachExternalSource.mockRejectedValueOnce(
+      new NotesApiError('REVISION_CONFLICT', '版本冲突', 409, { currentRevision: 5 }),
+    )
+
+    render(
+      <MemoryRouter>
+        <NoteView
+          content={{ kind: 'note', id: 'note_ext_1', revision: 3 }}
+          paneId="pane_1"
+          tabId="tab_1"
+          active
+          adapter={null}
+        />
+      </MemoryRouter>,
+    )
+
+    await waitFor(() => expect(screen.getByTestId('note-external-sources')).toBeInTheDocument())
+    expect(screen.getByTestId('note-external-source-rec_avail_1')).toHaveAttribute('data-source-status', 'available')
+    expect(screen.getByTestId('note-external-source-rec_miss_1')).toHaveAttribute('data-source-status', 'missing')
+
+    // Detach missing source
+    fireEvent.click(screen.getByTestId('detach-external-source-rec_miss_1'))
+    await waitFor(() => expect(mockDetachExternalSource).toHaveBeenCalledWith('note_ext_1', 'rec_miss_1', 3))
+    await waitFor(() => expect(screen.getByTestId('note-editor')).toBeInTheDocument())
+
+    // Edit note draft, then hit 409 on attach: unsaved draft must remain intact
+    const editor = screen.getByTestId('note-editor') as HTMLTextAreaElement
+    fireEvent.input(editor, { target: { value: '未保存的新草稿' } })
+    expect(noteDraftStore.get({ kind: 'note', id: 'note_ext_1' })?.text).toBe('未保存的新草稿')
+
+    fireEvent.change(screen.getByTestId('attach-external-source-input'), { target: { value: 'rec_new_2' } })
+    fireEvent.click(screen.getByTestId('attach-external-source-submit'))
+
+    await waitFor(() => expect(screen.getByTestId('note-conflict')).toBeInTheDocument())
+    expect(editor.value).toBe('未保存的新草稿')
+    expect(noteDraftStore.get({ kind: 'note', id: 'note_ext_1' })?.text).toBe('未保存的新草稿')
+  })
+
+  it('opens multiple distinct external records independently in workspace without overwriting tabs', () => {
+    const store = createWorkspaceStore()
+    const noteTab = openContent({ kind: 'note', id: 'note_ext_1' }, store)
+    const extTab1 = openContent({ kind: 'external', id: 'rec_1' }, store)
+    const extTab2 = openContent({ kind: 'external', id: 'rec_2' }, store)
+
+    expect(extTab1.tabId).not.toBe(noteTab.tabId)
+    expect(extTab2.tabId).not.toBe(extTab1.tabId)
+    const pane = store.getSnapshot().layout.panes[noteTab.paneId]
+    expect(pane.tabs.map((t) => t.content)).toEqual([
+      { kind: 'note', id: 'note_ext_1' },
+      { kind: 'external', id: 'rec_1' },
+      { kind: 'external', id: 'rec_2' },
+    ])
+  })
+
+  it('distinguishes 404 missing from network failure and preserves verbatim rawText in ExternalSourceTabContent', async () => {
+    const verbatim = '  前导空格\n正文 🔥  '
+    mockGetExternalLearningRecord
+      .mockResolvedValueOnce({
+        id: 'rec_1',
+        activityId: 'act_1',
+        rawText: verbatim,
+        parsed: { durationMinutes: 25 },
+        occurredOn: '2026-11-23',
+        timezone: null,
+        reportedAt: '2026-11-23T08:00:00Z',
+        sourceType: 'user_report',
+        dedupeKey: 'k1',
+        createdAt: '2026-11-23T08:00:00Z',
+        verification: 'not_verified',
+      })
+      .mockRejectedValueOnce(new GoalApiError('记录不存在', 'RESOURCE_NOT_FOUND', 404))
+      .mockRejectedValueOnce(new Error('timeout'))
+
+    const { rerender } = render(
+      <ExternalSourceTabContent
+        content={{ kind: 'external', id: 'rec_1' }}
+        paneId="p1"
+        tabId="t1"
+        active
+        adapter={null}
+      />,
+    )
+
+    await waitFor(() => expect(screen.getByTestId('external-source-raw-text')).toBeInTheDocument())
+    expect(screen.getByTestId('external-source-raw-text').textContent).toBe(verbatim)
+
+    rerender(
+      <ExternalSourceTabContent
+        content={{ kind: 'external', id: 'rec_missing' }}
+        paneId="p1"
+        tabId="t2"
+        active
+        adapter={null}
+      />,
+    )
+    await waitFor(() => expect(screen.getByTestId('external-source-missing')).toBeInTheDocument())
+
+    rerender(
+      <ExternalSourceTabContent
+        content={{ kind: 'external', id: 'rec_err' }}
+        paneId="p1"
+        tabId="t3"
+        active
+        adapter={null}
+      />,
+    )
+    await waitFor(() => expect(screen.getByTestId('external-source-error')).toBeInTheDocument())
+  })
+
+  it('captures CRLF from clipboardData in record mode and calls createExternalLearningRecord', async () => {
+    const crlfRaw = '  第一行\r\n第二行 😊  '
+    mockCreateExternalLearningRecord.mockResolvedValueOnce({
+      status: 'applied',
+      activity: { id: 'act_2', activityKind: 'external', goalIds: [], status: 'completed', resources: [] },
+      record: {
+        id: 'rec_crlf_1',
+        activityId: 'act_2',
+        rawText: crlfRaw,
+        parsed: {},
+        occurredOn: null,
+        timezone: null,
+        reportedAt: '2026-11-23T08:00:00Z',
+        sourceType: 'user_report',
+        dedupeKey: 'k_crlf',
+        createdAt: '2026-11-23T08:00:00Z',
+        verification: 'not_verified',
+      },
+    })
+
+    render(<ExternalLearningForm mode="record" />)
+    const textarea = screen.getByTestId('external-learning-raw-input')
+    fireEvent.paste(textarea, {
+      clipboardData: {
+        getData: (type: string) => (type === 'text/plain' ? crlfRaw : ''),
+      },
+    })
+
+    expect(screen.getByTestId('external-learning-crlf-preserved')).toBeInTheDocument()
+    fireEvent.click(screen.getByTestId('external-learning-save'))
+
+    await waitFor(() => expect(mockCreateExternalLearningRecord).toHaveBeenCalledTimes(1))
+    const payload = mockCreateExternalLearningRecord.mock.calls[0]?.[0] as { rawText: string }
+    expect(payload.rawText).toBe(crlfRaw)
+  })
+
+  it('keeps externalSources visible after NoteView saveDraft', async () => {
+    mockGetNote
+      .mockResolvedValueOnce(BASE_NOTE)
+      .mockResolvedValueOnce({ ...BASE_NOTE, revision: 4, bodyMarkdown: '已保存正文' })
+    mockUpdateNote.mockResolvedValueOnce({
+      status: 'applied',
+      resourceIds: [BASE_NOTE.id],
+      revisions: { [BASE_NOTE.id]: 4 },
+      note: {
+        id: BASE_NOTE.id,
+        title: BASE_NOTE.title,
+        bodyMarkdown: '已保存正文',
+        revision: 4,
+        createdAt: BASE_NOTE.createdAt,
+        updatedAt: '2026-11-23T09:00:00Z',
+        deletedAt: null,
+        folderId: null,
+      },
+    })
+
+    render(
+      <MemoryRouter>
+        <NoteView
+          content={{ kind: 'note', id: 'note_ext_1', revision: 3 }}
+          paneId="pane_1"
+          tabId="tab_1"
+          active
+          adapter={null}
+        />
+      </MemoryRouter>,
+    )
+
+    await waitFor(() => expect(screen.getByTestId('note-external-source-rec_avail_1')).toBeInTheDocument())
+    const editor = await waitFor(() => {
+      const el = screen.getByTestId('note-editor') as HTMLTextAreaElement
+      expect(el).toHaveAttribute('data-editor-ready', 'true')
+      return el
+    })
+    fireEvent.input(editor, { target: { value: '已保存正文' } })
+    await waitFor(() => expect(screen.getByTestId('note-save')).not.toBeDisabled())
+    fireEvent.click(screen.getByTestId('note-save'))
+
+    await waitFor(() => expect(mockUpdateNote).toHaveBeenCalled())
+    expect(screen.getByTestId('note-external-source-rec_avail_1')).toBeInTheDocument()
+    expect(screen.getByTestId('note-external-source-rec_miss_1')).toBeInTheDocument()
+  })
+})
