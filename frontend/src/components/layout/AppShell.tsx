@@ -7,10 +7,10 @@ import { Button } from '@/components/ui/button'
 import { AgentDock } from '@/components/layout/AgentDock'
 import { AgentToggle } from '@/components/layout/AgentToggle'
 import { CommandPalette } from '@/components/layout/CommandPalette'
-import { MobileNavigation } from '@/components/layout/MobileNavigation'
 import { PaneResizer } from '@/components/layout/PaneResizer'
 import { Sidebar } from '@/components/layout/Sidebar'
 import { TopNav } from '@/components/layout/TopNav'
+import { TopNavSlotContext } from '@/components/layout/TopNavSlotContext'
 import { WorkspaceArea } from '@/components/layout/WorkspaceArea'
 import { SettingsLayout } from '@/components/settings/layout/SettingsLayout'
 import { TabStrip } from '@/components/workspace-host/TabStrip'
@@ -98,6 +98,7 @@ export function AppShell() {
   const { pathname } = location
   const layout = useChromeLayout()
   const [paletteOpen, setPaletteOpen] = useState(false)
+  const [topNavSlot, setTopNavSlot] = useState<HTMLDivElement | null>(null)
   const pendingNavigationFocus = useRef<(() => void) | null>(null)
   const agentToggleRef = useRef<HTMLButtonElement>(null)
   const agentWasOpen = useRef(layout.agentOpen)
@@ -303,6 +304,7 @@ export function AppShell() {
             style={{ flex: '1 1 0', minWidth: SHELL_CENTER_MIN_WIDTH_CSS }}
           >
             <TopNav
+              ref={setTopNavSlot}
               onNavigationClose={onNavigationClose}
               tabs={
                 topbarPane ? (
@@ -338,35 +340,31 @@ export function AppShell() {
                 </>
               }
             />
-            {isStudy && (
-              <div className="flex items-center gap-2 border-b border-[var(--border)] bg-[var(--panel-bg)] px-3 py-1 md:hidden">
-                <MobileNavigation onNavigationClose={onNavigationClose} />
-                <span className="flex-1 text-sm font-semibold">兼容工作台</span>
-              </div>
-            )}
-            <main
-              id="main-content"
-              ref={mainRef}
-              tabIndex={-1}
-              /* 唯一滚动所有者：`flex-1` 吃掉顶栏之外的高度，`overflow-y-auto` 只在这里滚。 */
-              className="flex min-h-0 min-w-0 flex-1 flex-col overflow-y-auto"
-            >
-              {isFullWidthPage ? <Outlet /> : <div className="mx-auto w-full max-w-[1360px] px-6 pb-12 pt-7 lg:px-10"><Outlet /></div>}
-              {/* `hidden` 属性只负责语义；display 由类决定，避免 display:flex 覆盖 UA 的 [hidden] 规则。 */}
-              <div
-                hidden={!showsWorkspace}
-                className={showsWorkspace ? 'flex min-h-0 min-w-0 flex-1 flex-col' : 'hidden'}
-                data-testid="workspace-shell"
+            <TopNavSlotContext.Provider value={topNavSlot}>
+              <main
+                id="main-content"
+                ref={mainRef}
+                tabIndex={-1}
+                /* 唯一滚动所有者：`flex-1` 吃掉顶栏之外的高度，`overflow-y-auto` 只在这里滚。 */
+                className="flex min-h-0 min-w-0 flex-1 flex-col overflow-y-auto"
               >
-                <WorkspaceArea
-                  hoistTabs={hoistTabs}
-                  syncStatus={workspaceSync.status}
-                  onKeepLocalLayout={workspaceSync.keepLocal}
-                  onUseRemoteLayout={workspaceSync.useRemote}
-                  onRetrySave={workspaceSync.retry}
-                />
-              </div>
-            </main>
+                {isFullWidthPage ? <Outlet /> : <div className="mx-auto w-full max-w-[1360px] px-6 pb-12 pt-7 lg:px-10"><Outlet /></div>}
+                {/* `hidden` 属性只负责语义；display 由类决定，避免 display:flex 覆盖 UA 的 [hidden] 规则。 */}
+                <div
+                  hidden={!showsWorkspace}
+                  className={showsWorkspace ? 'flex min-h-0 min-w-0 flex-1 flex-col' : 'hidden'}
+                  data-testid="workspace-shell"
+                >
+                  <WorkspaceArea
+                    hoistTabs={hoistTabs}
+                    syncStatus={workspaceSync.status}
+                    onKeepLocalLayout={workspaceSync.keepLocal}
+                    onUseRemoteLayout={workspaceSync.useRemote}
+                    onRetrySave={workspaceSync.retry}
+                  />
+                </div>
+              </main>
+            </TopNavSlotContext.Provider>
           </div>
           {effectiveAgentOpen ? (
             <PaneResizer

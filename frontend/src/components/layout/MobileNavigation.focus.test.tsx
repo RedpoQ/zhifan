@@ -99,7 +99,8 @@ describe('mobile navigation focus across route commits', () => {
     desktop = desktopAtCommit
     await act(async () => { complete() })
     expect(router.state.location.pathname).toBe(to)
-    expect(trigger.isConnected).toBe(false)
+    // TopNav now stays mounted across /study, /learning, and /, so the trigger remains connected.
+    expect(trigger.isConnected).toBe(true)
     expect(desktopAtCommit ? screen.getByRole('main') : navTrigger()).toHaveFocus()
   })
 

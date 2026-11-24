@@ -178,16 +178,16 @@ describe('AppShell four-item navigation', () => {
     expect(current[0]?.textContent).toContain(label)
   })
 
-  it('keeps the workbench header/footer and hides the global top bar on /study', () => {
+  it('keeps the workbench header/footer and keeps the global top bar visible on /study', () => {
     const { container } = renderShell('/study/doc-url')
     expect(container.querySelector('.app-shell')).toHaveAttribute('data-study', 'true')
     // 页面自己的头/脚用测试自带的定位 id 断言，不靠它们的标题文案。
     expect(screen.getByTestId('page-header')).toBeInTheDocument()
     expect(screen.getByTestId('page-footer')).toBeInTheDocument()
-    // 兼容工作台没有全局顶栏 → 也就没有旧启动器入口。
-    expect(screen.queryByTestId('shell-topbar')).toBeNull()
+    // 兼容工作台保留全局顶栏以便键盘跳转（⌘K）。
+    expect(screen.getByTestId('shell-topbar')).toBeInTheDocument()
     expect(navTrigger()).toBeInTheDocument()
-    // 兼容工作台没有内容顶栏，所以 Agent 入口留在右侧窄栏，而不是盖住页面自己的进度条。
+    // Agent 入口留在右侧窄栏，而不是盖住页面自己的进度条。
     expect(container.querySelector('.app-shell')).toHaveAttribute('data-agent', 'closed')
     expect(agentTrigger()).toBeInTheDocument()
   })

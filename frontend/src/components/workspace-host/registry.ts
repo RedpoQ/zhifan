@@ -29,8 +29,10 @@ import type { ContentKind, ContentRef } from '@/lib/workspace/content-ref'
 import type { ViewAdapter, ViewAdapterInit } from '@/lib/workspace/view-adapter'
 
 import { createReadingViewEntry } from './adapters/reading'
+import { LessonTabContent } from './LessonTabContent'
 import { createOpenUIViewEntry, type OpenUIHostOptions } from './openui'
 import { PendingContentView } from './PendingContentView'
+import { PracticeTabContent } from './PracticeTabContent'
 import { ReviewTabContent } from './ReviewTabContent'
 
 export type TabRendererProps = {
@@ -92,7 +94,7 @@ export function createViewRegistry(
 export const defaultViewRegistry: ViewRegistry = createViewRegistry()
 
 /** 尚未接入的内容类型：显式占位，而不是空白或“加载失败”。 */
-export const PENDING_CONTENT_KINDS: readonly ContentKind[] = ['document', 'lesson', 'practice']
+export const PENDING_CONTENT_KINDS: readonly ContentKind[] = ['document']
 
 export type WorkspaceContentRegistryOptions = {
   /**
@@ -125,6 +127,14 @@ export function createWorkspaceContentRegistry(
     createAdapter: (init) => new ReviewSessionAdapter(init),
   })
   registry.register('openui', createOpenUIViewEntry(options.openui))
+  registry.register('lesson', {
+    rendererKey: 'study-thread:lesson',
+    renderer: LessonTabContent,
+  })
+  registry.register('practice', {
+    rendererKey: 'study-thread:practice',
+    renderer: PracticeTabContent,
+  })
 
   for (const kind of PENDING_CONTENT_KINDS) {
     registry.register(kind, {

@@ -1,4 +1,4 @@
-import type { ReactNode } from 'react'
+import { forwardRef, type ReactNode } from 'react'
 import { useLocation } from 'react-router-dom'
 
 import { MobileNavigation } from '@/components/layout/MobileNavigation'
@@ -31,7 +31,10 @@ interface TopNavProps {
  * 顶栏是它上方的 `shrink-0` 兄弟节点，本来就不会被滚走。之前那个 `sticky` 是为了
  * 抵消文档滚动，文档不再滚动后它是多余的第二套“固定”逻辑（叠 `z-index` 去抢层叠）。
  */
-export function TopNav({ onNavigationClose, actions, tabs }: TopNavProps) {
+export const TopNav = forwardRef<HTMLDivElement, TopNavProps>(function TopNav(
+  { onNavigationClose, actions, tabs },
+  slotRef,
+) {
   const location = useLocation()
   if (hidesTopNav(location.pathname)) return null
 
@@ -43,17 +46,18 @@ export function TopNav({ onNavigationClose, actions, tabs }: TopNavProps) {
     >
       <MobileNavigation onNavigationClose={onNavigationClose} />
       {/*
-        中央只有两层可能：内容标签条（有），或纯伸缩空间（没有）。
-        两者都不写页名：标题在内容里的 PageHeader；顶栏也不抢第二行高度。
+        中央只有两层可能：内容标签条（有），或纯伸缩空间 / 路由页面 portal（没有）。
+        两者都不写冗余页名，顶栏也不抢第二行高度。
       */}
       <div
+        ref={tabs ? undefined : slotRef}
         data-tauri-drag-region={tabs ? undefined : true}
-        className={tabs ? 'flex min-w-0 flex-1 items-center' : 'min-w-0 flex-1'}
-        data-testid={tabs ? 'shell-topbar-tabs' : undefined}
+        className={tabs ? 'flex min-w-0 flex-1 items-center' : 'flex min-w-0 flex-1 items-center'}
+        data-testid={tabs ? 'shell-topbar-tabs' : 'shell-topbar-slot'}
       >
         {tabs ?? null}
       </div>
       {actions ? <div className="flex shrink-0 items-center gap-1.5">{actions}</div> : null}
     </header>
   )
-}
+})

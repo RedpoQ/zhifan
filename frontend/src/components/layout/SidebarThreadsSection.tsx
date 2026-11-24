@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useState } from 'react'
 import { NavLink, useLocation, useNavigate } from 'react-router-dom'
-import { ChevronDown, ChevronRight, GitMerge, Trash2 } from 'lucide-react'
+import { BookOpen, ChevronDown, ChevronRight, GitMerge, Trash2 } from 'lucide-react'
 
 import {
   getDocuments,
@@ -17,7 +17,8 @@ import {
   subscribeStudyThreadsChanged,
   type StudyThreadSummary,
 } from '@/lib/clients/study-threads'
-import { studyThreadPath } from '@/lib/routes'
+import { WORKSPACE_PATH, studyThreadPath } from '@/lib/routes'
+import { openContent } from '@/lib/workspace/open-content'
 
 export type SidebarThreadsSectionProps = {
   collapsed: boolean
@@ -127,6 +128,15 @@ export function SidebarThreadsSection({
     }
     return map
   }, [threads])
+
+  const dueUnitCount = useMemo(
+    () =>
+      courses.reduce(
+        (sum, c) => sum + c.units.filter((u) => isDueUnit(u, threadByUnitId.get(u.id))).length,
+        0,
+      ),
+    [courses, threadByUnitId],
+  )
 
   const standaloneThreads = useMemo(() => {
     const mappedUnitIds = new Set<string>()
@@ -244,13 +254,21 @@ export function SidebarThreadsSection({
           role="tab"
           aria-selected={filter === 'due'}
           onClick={() => setFilter('due')}
-          className={`flex-1 rounded-control px-2 py-1 text-xs font-medium whitespace-nowrap transition-colors ${
+          className={`flex flex-1 items-center justify-center gap-1 rounded-control px-2 py-1 text-xs font-medium whitespace-nowrap transition-colors ${
             filter === 'due'
               ? 'bg-[var(--panel-bg)] text-[var(--ink)] shadow-card'
               : 'text-[var(--secondary)] hover:text-[var(--ink)]'
           }`}
         >
-          待复查
+          <span>待复查</span>
+          {dueUnitCount > 0 && (
+            <span
+              data-testid="sidebar-due-count"
+              className="rounded-full bg-[var(--warning-bg)] px-1.5 text-xs font-semibold tabular-nums text-[var(--warning-text)]"
+            >
+              {dueUnitCount}
+            </span>
+          )}
         </button>
       </div>
 
@@ -275,7 +293,10 @@ export function SidebarThreadsSection({
                 ) : (
                   <ChevronRight className="h-3.5 w-3.5 shrink-0 text-[var(--secondary)]" aria-hidden="true" />
                 )}
-                <span className="truncate">{course.document.title || course.document.fileName}</span>
+                <span className="min-w-0 flex-1 truncate">{course.document.title || course.document.fileName}</span>
+                <span className="shrink-0 text-xs font-normal tabular-nums text-[var(--muted)]">
+                  {course.units.length}
+                </span>
               </button>
 
               {isExpanded && (
@@ -306,6 +327,20 @@ export function SidebarThreadsSection({
                           <span className="truncate">{unit.title}</span>
                         </button>
                         <div className="hidden shrink-0 items-center gap-0.5 group-hover:flex group-focus-within:flex">
+                          <button
+                            type="button"
+                            title="在工作区阅读"
+                            aria-label={`在工作区阅读 ${unit.title}`}
+                            onClick={(e) => {
+                              e.stopPropagation()
+                              openContent({ kind: 'reading', documentId: course.document.id, unitId: unit.id })
+                              navigate(WORKSPACE_PATH)
+                              onNavigate?.()
+                            }}
+                            className="rounded-control p-1 text-[var(--secondary)] hover:bg-[var(--state-hover)] hover:text-[var(--ink)]"
+                          >
+                            <BookOpen className="h-3 w-3" aria-hidden="true" />
+                          </button>
                           {prevUnit && (
                             <button
                               type="button"

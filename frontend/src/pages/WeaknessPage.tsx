@@ -96,8 +96,8 @@ export function WeaknessPage() {
   if (!documentId) {
     return (
       <WeaknessMessage
-        title="缺少资料上下文"
-        description="请先从资料中心上传资料，再查看弱点。"
+        title="尚未选择学习资料"
+        description="目前未指定要查看的资料；请先前往资料中心上传或选择一份资料，再查看对应的未掌握点。"
         status="missing_context"
       />
     )
