@@ -18,6 +18,7 @@ from app.storage import (
     insert_chunks_fts,
     insert_document,
     insert_pages,
+    readonly_connection,
 )
 
 from app.storage.history import require_revision, ensure_instrument_snapshot
@@ -184,6 +185,48 @@ def _write_source_evidence(directory: Path, parsed_doc: ParsedDocument, source_p
     metadata = json.loads(metadata_path.read_text(encoding="utf-8"))
     metadata["sourceEvidenceFile"] = name
     _write_json(metadata_path, metadata)
+
+
+def _candidate_is_referenced(
+    db_path: Path, document_id: str, revision: str
+) -> bool | None:
+    """Read the retention authority for a published candidate revision.
+
+    ``True``/``False`` mean the database was read successfully; ``None`` means the
+    state could not be established. Only a definite ``False`` allows deleting the
+    files, so an unknown commit outcome never destroys possibly committed data.
+    """
+    try:
+        with readonly_connection(db_path) as connection:
+            current = connection.execute(
+                "SELECT current_content_revision_id FROM documents WHERE id = ?;",
+                (document_id,),
+            ).fetchone()
+            if current is not None and current[0] == revision:
+                return True
+            retained = connection.execute(
+                "SELECT 1 FROM learning_units WHERE content_revision_id = ? LIMIT 1;",
+                (revision,),
+            ).fetchone()
+            return retained is not None
+    except Exception:  # noqa: BLE001 - unknown state must keep the files
+        return None
+
+
+def _discard_unreferenced_candidate(
+    db_path: Path, *, document_id: str, revision: str, candidate: Path
+) -> None:
+    """Remove the candidate revision this failed operation published.
+
+    Scope is exactly ``candidate``: the current revision, retained revisions and
+    other operations' in-flight candidates are never touched. Cleanup failures are
+    swallowed so they cannot replace the original error.
+    """
+    if candidate.name != revision:
+        return
+    if _candidate_is_referenced(db_path, document_id, revision) is not False:
+        return
+    shutil.rmtree(candidate, ignore_errors=True)
 
 
 def _prepare_revision_sidecars(
@@ -357,157 +400,176 @@ def replace_document_content(
     if not chunk_rows:
         raise NoChunksError("文档没有可学习的 chunk，无法生成学习单元。")
 
-    _prepare_revision_sidecars(document_dir, revision, document_id=document_id,
-                              parsed_doc=parsed_doc, page_rows=page_rows,
-                              chunk_rows=chunk_rows, source_file_path=source_file_path)
-
-    with storage_connection(target_db_path) as connection:
-        connection.execute("BEGIN IMMEDIATE;")
-        require_revision(connection, document_id, expected_revision)
-        # Finalize all recoverable old instruments before current chunks disappear.
-        for question in connection.execute("""SELECT q.* FROM questions q
-            JOIN learning_units lu ON lu.id = q.learning_unit_id
-            WHERE lu.document_id = ? AND q.instrument_snapshot_json IS NULL""", (document_id,)).fetchall():
-            ensure_instrument_snapshot(connection, question)
-        counts_row = connection.execute(
-            """
-            SELECT
-              (SELECT COUNT(*) FROM chunks WHERE document_id = ?) AS chunks_count,
-              (SELECT COUNT(*) FROM pages WHERE document_id = ?) AS pages_count,
-              (SELECT COUNT(*) FROM learning_units WHERE document_id = ?) AS learning_units_count,
-              (
-                SELECT COUNT(*)
-                FROM questions q
+    candidate = _prepare_revision_sidecars(
+        document_dir, revision, document_id=document_id, parsed_doc=parsed_doc,
+        page_rows=page_rows, chunk_rows=chunk_rows, source_file_path=source_file_path,
+    )
+    # The candidate is published but no row references it yet, so every failure from
+    # opening the connection through COMMIT must remove it again -- unless the commit
+    # outcome cannot be established (see _discard_unreferenced_candidate).
+    committed = False
+    try:
+        with storage_connection(target_db_path) as connection:
+            connection.execute("BEGIN IMMEDIATE;")
+            require_revision(connection, document_id, expected_revision)
+            # Finalize all recoverable old instruments before current chunks disappear.
+            for question in connection.execute(
+                """SELECT q.* FROM questions q
                 JOIN learning_units lu ON lu.id = q.learning_unit_id
-                WHERE lu.document_id = ?
-              ) AS questions_count,
-              (
-                SELECT COUNT(*)
-                FROM answer_attempts a
-                JOIN questions q ON q.id = a.question_id
-                JOIN learning_units lu ON lu.id = q.learning_unit_id
-                WHERE lu.document_id = ?
-              ) AS answer_attempts_count,
-              (SELECT COUNT(*) FROM weakness_items WHERE document_id = ?) AS weakness_items_count,
-              (SELECT COUNT(*) FROM review_tasks WHERE document_id = ?) AS review_tasks_count,
-              (
-                SELECT COUNT(*)
-                FROM review_validation_attempts rva
-                JOIN review_tasks rt ON rt.id = rva.review_task_id
-                WHERE rt.document_id = ?
-              ) AS review_validation_attempts_count
-            """,
-            (
-                document_id, document_id, document_id, document_id,
-                document_id, document_id, document_id, document_id,
-            ),
-        ).fetchone()
-        deleted_counts = {"pages": int(counts_row["pages_count"]), "chunks": int(counts_row["chunks_count"])}
-        retained_counts = {
-            "learningUnits": int(counts_row["learning_units_count"] or 0),
-            "questions": int(counts_row["questions_count"] or 0),
-            "answerAttempts": int(counts_row["answer_attempts_count"] or 0),
-            "weaknessItems": int(counts_row["weakness_items_count"] or 0),
-            "reviewTasks": int(counts_row["review_tasks_count"] or 0),
-            "reviewValidationAttempts": int(
-                counts_row["review_validation_attempts_count"] or 0
-            ),
-        }
-
-        try:
-            connection.execute(
-                "DELETE FROM chunks_fts WHERE document_id = ?;",
+                WHERE lu.document_id = ? AND q.instrument_snapshot_json IS NULL""",
                 (document_id,),
-            )
-            connection.execute(
-                "DELETE FROM chunks WHERE document_id = ?;",
-                (document_id,),
-            )
-            connection.execute(
-                "DELETE FROM pages WHERE document_id = ?;",
-                (document_id,),
-            )
-            connection.execute(
+            ).fetchall():
+                ensure_instrument_snapshot(connection, question)
+            counts_row = connection.execute(
                 """
-                UPDATE documents
-                SET title = ?,
-                    file_name = ?,
-                    file_path = ?,
-                    page_count = ?,
-                    status = ?,
-                    updated_at = ?
-                WHERE id = ?;
+                SELECT
+                  (SELECT COUNT(*) FROM chunks WHERE document_id = ?) AS chunks_count,
+                  (SELECT COUNT(*) FROM pages WHERE document_id = ?) AS pages_count,
+                  (SELECT COUNT(*) FROM learning_units WHERE document_id = ?) AS learning_units_count,
+                  (
+                    SELECT COUNT(*)
+                    FROM questions q
+                    JOIN learning_units lu ON lu.id = q.learning_unit_id
+                    WHERE lu.document_id = ?
+                  ) AS questions_count,
+                  (
+                    SELECT COUNT(*)
+                    FROM answer_attempts a
+                    JOIN questions q ON q.id = a.question_id
+                    JOIN learning_units lu ON lu.id = q.learning_unit_id
+                    WHERE lu.document_id = ?
+                  ) AS answer_attempts_count,
+                  (SELECT COUNT(*) FROM weakness_items WHERE document_id = ?) AS weakness_items_count,
+                  (SELECT COUNT(*) FROM review_tasks WHERE document_id = ?) AS review_tasks_count,
+                  (
+                    SELECT COUNT(*)
+                    FROM review_validation_attempts rva
+                    JOIN review_tasks rt ON rt.id = rva.review_task_id
+                    WHERE rt.document_id = ?
+                  ) AS review_validation_attempts_count
                 """,
                 (
-                    parsed_doc.title,
-                    parsed_doc.fileName,
-                    str(stored_source_path),
-                    parsed_doc.pageCount,
-                    "ready",
-                    timestamp,
-                    document_id,
+                    document_id, document_id, document_id, document_id,
+                    document_id, document_id, document_id, document_id,
                 ),
-            )
-            insert_pages(
-                connection,
-                [
-                    {
-                        "id": row["id"],
-                        "document_id": row["documentId"],
-                        "page_number": row["pageNumber"],
-                        "text": row["text"],
-                        "created_at": timestamp,
-                    }
-                    for row in page_rows
-                ],
-            )
-            insert_chunks(
-                connection,
-                [
-                    {
-                        "id": row["id"],
-                        "document_id": row["documentId"],
-                        "page_start": row["pageStart"],
-                        "page_end": row["pageEnd"],
-                        "section": row["section"],
-                        "content": row["content"],
-                        "token_count": row["tokenCount"],
-                        "created_at": timestamp,
-                    }
-                    for row in chunk_rows
-                ],
-            )
-            insert_chunks_fts(
-                connection,
-                [
-                    {
-                        "id": row["id"],
-                        "document_id": row["documentId"],
-                        "content": row["content"],
-                    }
-                    for row in chunk_rows
-                ],
-            )
+            ).fetchone()
+            deleted_counts = {"pages": int(counts_row["pages_count"]), "chunks": int(counts_row["chunks_count"])}
+            retained_counts = {
+                "learningUnits": int(counts_row["learning_units_count"] or 0),
+                "questions": int(counts_row["questions_count"] or 0),
+                "answerAttempts": int(counts_row["answer_attempts_count"] or 0),
+                "weaknessItems": int(counts_row["weakness_items_count"] or 0),
+                "reviewTasks": int(counts_row["review_tasks_count"] or 0),
+                "reviewValidationAttempts": int(
+                    counts_row["review_validation_attempts_count"] or 0
+                ),
+            }
 
-            generated_units = learning_unit_service.generate_learning_units_for_connection(
-                document_id,
-                connection,
-                content_revision_id=revision,
+            try:
+                connection.execute(
+                    "DELETE FROM chunks_fts WHERE document_id = ?;",
+                    (document_id,),
+                )
+                connection.execute(
+                    "DELETE FROM chunks WHERE document_id = ?;",
+                    (document_id,),
+                )
+                connection.execute(
+                    "DELETE FROM pages WHERE document_id = ?;",
+                    (document_id,),
+                )
+                connection.execute(
+                    """
+                    UPDATE documents
+                    SET title = ?,
+                        file_name = ?,
+                        file_path = ?,
+                        page_count = ?,
+                        status = ?,
+                        updated_at = ?
+                    WHERE id = ?;
+                    """,
+                    (
+                        parsed_doc.title,
+                        parsed_doc.fileName,
+                        str(stored_source_path),
+                        parsed_doc.pageCount,
+                        "ready",
+                        timestamp,
+                        document_id,
+                    ),
+                )
+                insert_pages(
+                    connection,
+                    [
+                        {
+                            "id": row["id"],
+                            "document_id": row["documentId"],
+                            "page_number": row["pageNumber"],
+                            "text": row["text"],
+                            "created_at": timestamp,
+                        }
+                        for row in page_rows
+                    ],
+                )
+                insert_chunks(
+                    connection,
+                    [
+                        {
+                            "id": row["id"],
+                            "document_id": row["documentId"],
+                            "page_start": row["pageStart"],
+                            "page_end": row["pageEnd"],
+                            "section": row["section"],
+                            "content": row["content"],
+                            "token_count": row["tokenCount"],
+                            "created_at": timestamp,
+                        }
+                        for row in chunk_rows
+                    ],
+                )
+                insert_chunks_fts(
+                    connection,
+                    [
+                        {
+                            "id": row["id"],
+                            "document_id": row["documentId"],
+                            "content": row["content"],
+                        }
+                        for row in chunk_rows
+                    ],
+                )
+
+                generated_units = learning_unit_service.generate_learning_units_for_connection(
+                    document_id,
+                    connection,
+                    content_revision_id=revision,
+                )
+                if not generated_units:
+                    raise NoChunksError("文档没有可学习的 chunk，无法生成学习单元。")
+                learning_unit_service.save_learning_units(
+                    document_id,
+                    generated_units,
+                    connection=connection,
+                    expected_current_revision=expected_revision,
+                )
+                connection.execute("UPDATE documents SET current_content_revision_id = ? WHERE id = ?",
+                                   (revision, document_id))
+                connection.commit()
+            except Exception:
+                connection.rollback()
+                raise
+        # Reached only after COMMIT returned: this operation is committed.
+        committed = True
+    except BaseException:
+        if not committed:
+            _discard_unreferenced_candidate(
+                target_db_path,
+                document_id=document_id,
+                revision=revision,
+                candidate=candidate,
             )
-            if not generated_units:
-                raise NoChunksError("文档没有可学习的 chunk，无法生成学习单元。")
-            learning_unit_service.save_learning_units(
-                document_id,
-                generated_units,
-                connection=connection,
-                expected_current_revision=expected_revision,
-            )
-            connection.execute("UPDATE documents SET current_content_revision_id = ? WHERE id = ?",
-                               (revision, document_id))
-            connection.commit()
-        except Exception:
-            connection.rollback()
-            raise
+        raise
 
     return ReplacedDocument(
         documentId=document_id,

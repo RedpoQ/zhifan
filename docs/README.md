@@ -28,13 +28,13 @@
 | 产品定位、用户、边界、原则 | [PRODUCT_CHARTER.md](PRODUCT_CHARTER.md) | ACTIVE |
 | 目标行为、范围、验收场景 | [PRD.md](PRD.md) | ACTIVE |
 | Evidence / Interpretation / Verification / Policy 语义 | [LEARNING_MODEL_V1.md](LEARNING_MODEL_V1.md) | ACTIVE |
-| 目标交互原则（已批准的 UX 基线） | [UX_BASELINE.md](UX_BASELINE.md) | ACTIVE（其中导航章节待裁决，见 §7） |
+| 目标交互原则（已批准的 UX 基线） | [UX_BASELINE.md](UX_BASELINE.md) | ACTIVE |
 | 详细交互规范 | `docs/ux/` 中的 `DRAFT` 提案（目录见 §5）；当前以 UX_BASELINE 为准 | 提案为 `DRAFT` |
 | 主线实际有什么、哪些没验收 | [CURRENT_PRODUCT_SCOPE.md](CURRENT_PRODUCT_SCOPE.md) | ACTIVE |
 | 模块所有权、依赖方向、事务语义 | [ARCHITECTURE_CONTRACT.md](ARCHITECTURE_CONTRACT.md) | ACTIVE |
 | 架构机检规则、基线、检测边界 | [ARCHITECTURE_GATE.md](ARCHITECTURE_GATE.md) | ACTIVE |
 | 改动面 → 必需验证 | [TEST_GATE.md](TEST_GATE.md) | ACTIVE |
-| 审查触发与阻断 | [REVIEW_POLICY.md](REVIEW_POLICY.md)（与 AGENTS 有冲突，见 §7） | ACTIVE（待裁决） |
+| 审查触发与阻断 | [REVIEW_POLICY.md](REVIEW_POLICY.md) | ACTIVE |
 | 分支、worktree、PR、破坏性操作 | [GIT_WORKFLOW.md](GIT_WORKFLOW.md) | ACTIVE |
 | 当前阶段、任务顺序与授权边界 | [ACTIVE_DEVELOPMENT_ROADMAP.md](ACTIVE_DEVELOPMENT_ROADMAP.md) | ACTIVE |
 | 历史决策与取舍 | [DECISIONS.md](DECISIONS.md) 与 [decisions/](decisions/)（ADR 详版） | ACTIVE（追加式） |
@@ -101,12 +101,12 @@
   失效源码路径是历史，不要求修。
 - 结构规则与机检门禁仍是 [ARCHITECTURE_GATE](ARCHITECTURE_GATE.md) 与 [TEST_GATE](TEST_GATE.md)，本文件不新增放行标准。
 
-## 7. 仍未裁决的冲突（不要私自选边）
+## 7. 冲突裁决记录（当前无未决冲突）
 
-| 冲突 | 双方 | 处理 |
+| 主题 | 裁决结论（2026-11-24） | 依据 |
 | --- | --- | --- |
-| 独立审查是否按风险强制 | [AGENTS.md](../AGENTS.md) §Review（高风险派审）↔ [REVIEW_POLICY.md](REVIEW_POLICY.md) §2（默认不派、治理元变更也不触发） | **临时处置**：裁决前按更严一方执行（不废止任何一方的条文）；开放 PR #137 提议以后者为准，未合并 |
-| 一级导航形态 | [PRD.md](PRD.md) §5 与 [UX_BASELINE.md](UX_BASELINE.md) 写「四项」（2026-11-08 决定）↔ 当前代码只有一个一级入口（事实见 CURRENT_PRODUCT_SCOPE）↔ 开放 PR #135 提议取消四导航硬约束 | 产品决定**未落 main**；导航事实按 CURRENT_PRODUCT_SCOPE 与源码读，不接受任何一侧作为新规范 |
+| 独立审查触发条件 | 采纳 [REVIEW_POLICY.md](REVIEW_POLICY.md) §2（默认不派，按需触发），同步更新 [AGENTS.md](../AGENTS.md) §Review | [DECISIONS.md](DECISIONS.md) |
+| 一级导航形态 | 采纳单一学习线程入口（「开始新学习」→ `/`），取消四项一级导航硬约束，同步更新 [PRD.md](PRD.md) §5 与 [UX_BASELINE.md](UX_BASELINE.md) | [DECISIONS.md](DECISIONS.md) |
 
 本表是职责索引，不新增放行标准。用户对本任务的明确指令与 [GIT_WORKFLOW](GIT_WORKFLOW.md) 决定授权范围；
 历史任务授权不能套用于新任务。
