@@ -107,13 +107,12 @@ def test_fresh_read_reflects_new_evidence_without_recording_activity(db, make_ba
     gv, (ov,), _ = make_basis("unobserved")
     assert read(db, gv)["action"]["kind"] == "retrieval_probe"
     q = question(db, ov)
-    # Current open submissions remain unobserved; only actual historical
-    # performance facts exercise the old supported/contested projections.
-    assert submit_answer(q.id, q.answer, db_path=db).result == 'unknown'
-    assert read(db, gv)['action']['kind'] == 'retrieval_probe'
-    from tests.historical_performance import seed_historical_performance
-    seed_historical_performance(q.id, q.answer, db_path=db)
+    # AGENT-EVIDENCE-01: a submission against the frozen whole-text Instrument is a
+    # judged performance now, so a fresh read sees it without any activity being
+    # recorded. The projection, not a stored verdict, is what changes.
+    assert submit_answer(q.id, q.answer, db_path=db).result == "correct"
     assert read(db, gv)["state"] == "no_active_action"
+    from tests.historical_performance import seed_historical_performance
     seed_historical_performance(q.id, "无关", db_path=db)
     assert read(db, gv)["state"] == "abstention"
     with closing(database.get_connection(db)) as conn:
