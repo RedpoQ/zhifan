@@ -49,6 +49,7 @@ from app.services.agent.run_service import (
     RunService,
 )
 from app.services.agent.policy_snapshot import ToolPolicyReason, ToolPolicySnapshot
+from app.services.agent.runtime_adapter import ACTIVE_RUN_STATES, EventType
 from app.services.agent.tools import (
     ToolCatalog,
     ToolContext,
@@ -197,9 +198,8 @@ class ActionDispatcher:
     ) -> ActionRecord:
         """Record a proposal without any side effect."""
 
-        record = self._runs.require_active(run_id)
-        self._require_policy(record.id, tool_name)
-        spec = self._catalog.require(tool_name)
+        self._require_policy(run_id, tool_name, arguments=command.payload)
+        self._catalog.require(tool_name)
         record = ActionRecord(
             id=self._new_id(),
             run_id=run_id,
@@ -212,33 +212,45 @@ class ActionDispatcher:
             revisions={},
             created_at=self._clock(),
         )
-        _ = spec
-        return self._store.record_action(record)
+        preview: dict[str, object] = {"actionId": record.id, "tool": record.tool_name}
+        if command.target is not None:
+            preview["target"] = {
+                "resourceId": command.target.resource_id,
+                "expectedRevision": command.target.expected_revision,
+            }
+        with self._store.write_transaction() as txn:
+            self._runs.require_active_state(txn.get_run(run_id))
+            txn.record_action(record)
+            txn.append_event(
+                run_id=run_id,
+                event_type=EventType.TOOL_PROPOSED,
+                timestamp=self._clock(),
+                payload=preview,
+            )
+        return record
 
     def confirm(
         self,
         action_id: str,
         *,
         action_category: str | None = None,
+        run_id: str | None = None,
+        conversation_id: str | None = None,
     ) -> Mapping[str, object]:
-        """Issue the one-shot grant the user's confirmation authorises."""
+        """Confirm the exact proposal and issue its grant in one transaction."""
 
-        record = self._require_action(action_id)
-        if record.status != PROPOSAL_STATUS:
-            raise InvalidTransition(
-                f"action {action_id} is {record.status}",
-                detail={"reason": "not_proposed", "status": record.status},
+        with self._store.write_transaction() as txn:
+            record = self._proposal_for_decision(txn, action_id, run_id, conversation_id)
+            self._require_policy(record.run_id, record.tool_name)
+            self._catalog.require(record.tool_name)
+            grant = self._authorizations.issue(
+                run_id=record.run_id,
+                action_category=action_category or record.tool_name,
+                scope=self._scope_for(record),
+                transaction=txn,
             )
-        self._runs.require_active(record.run_id)
-        self._require_policy(record.run_id, record.tool_name)
-        spec = self._catalog.require(record.tool_name)
-        scope = self._scope_for(record, spec)
-        grant = self._authorizations.issue(
-            run_id=record.run_id,
-            action_category=action_category or record.tool_name,
-            scope=scope,
-        )
-        self._store.update_action(action_id, status=CONFIRMED_STATUS)
+            txn.update_action(action_id, status=CONFIRMED_STATUS)
+            self._record_decision_event(txn, record, CONFIRMED_STATUS)
         return {
             "actionId": action_id,
             "authorizationRef": grant.ref,
@@ -247,16 +259,52 @@ class ActionDispatcher:
             "scope": dict(grant.scope),
         }
 
-    def reject(self, action_id: str, *, reason: str = "user") -> ActionRecord:
-        record = self._require_action(action_id)
+    def reject(
+        self, action_id: str, *, reason: str = "user", run_id: str | None = None,
+        conversation_id: str | None = None,
+    ) -> ActionRecord:
+        with self._store.write_transaction() as txn:
+            record = self._proposal_for_decision(txn, action_id, run_id, conversation_id)
+            updated = txn.update_action(action_id, status=REJECTED_STATUS)
+            self._record_decision_event(txn, record, REJECTED_STATUS)
+        assert updated is not None
+        return updated
+
+    def _record_decision_event(
+        self, txn: WriteTransaction, record: ActionRecord, status: str,
+    ) -> None:
+        payload: dict[str, object] = {"actionId": record.id, "tool": record.tool_name, "status": status}
+        if status == APPLIED_STATUS:
+            payload.update(resourceIds=list(record.resource_ids), revisions=dict(record.revisions))
+        txn.append_event(
+            run_id=record.run_id,
+            event_type=EventType.TOOL_RESULT,
+            timestamp=self._clock(),
+            payload=payload,
+        )
+
+    def _proposal_for_decision(
+        self,
+        txn: WriteTransaction,
+        action_id: str,
+        run_id: str | None,
+        conversation_id: str | None,
+    ) -> ActionRecord:
+        record = txn.get_action(action_id)
+        if record is None:
+            raise ActionNotFound(f"action {action_id} does not exist")
+        run = txn.get_run(record.run_id)
+        if (run_id is not None or conversation_id is not None) and (
+            run is None or run.id != run_id or run.conversation_id != conversation_id
+        ):
+            raise ActionNotFound("action does not belong to this run and conversation")
         if record.status != PROPOSAL_STATUS:
             raise InvalidTransition(
                 f"action {action_id} is {record.status}",
                 detail={"reason": "not_proposed", "status": record.status},
             )
-        updated = self._store.update_action(action_id, status=REJECTED_STATUS)
-        assert updated is not None
-        return updated
+        self._runs.require_active_state(run)
+        return record
 
     def get_action(self, action_id: str) -> ActionRecord:
         return self._require_action(action_id)
@@ -460,15 +508,16 @@ class ActionDispatcher:
             connection=None,
         )
         result: ToolResult = handler(context, command.payload)
-        stored = self._record_receipt(
-            self._store,
-            spec=spec,
-            run_id=run_id,
-            command=command,
-            fingerprint=fingerprint,
-            confirmed_id=confirmed_id,
-            result=result,
-        )
+        with self._store.write_transaction() as txn:
+            stored = self._record_receipt(
+                txn,
+                spec=spec,
+                run_id=run_id,
+                command=command,
+                fingerprint=fingerprint,
+                confirmed_id=confirmed_id,
+                result=result,
+            )
         self._announce(spec, run_id, result, appender=self._store)
         return WriteResult(
             status="applied",
@@ -479,7 +528,7 @@ class ActionDispatcher:
 
     def _record_receipt(
         self,
-        target: AgentStore | WriteTransaction,
+        target: WriteTransaction,
         *,
         spec: ToolSpec,
         run_id: str,
@@ -504,6 +553,9 @@ class ActionDispatcher:
             )
             if updated is None:  # pragma: no cover - defensive
                 raise ActionNotFound(f"action {confirmed_id} disappeared")
+            run = target.get_run(run_id)
+            if run is not None and run.state in ACTIVE_RUN_STATES:
+                self._record_decision_event(target, updated, APPLIED_STATUS)
             return updated
         return target.record_action(
             ActionRecord(
@@ -632,10 +684,9 @@ class ActionDispatcher:
             "fingerprint": fingerprint_of(tool_name, command),
         }
 
-    def _scope_for(self, record: ActionRecord, spec: ToolSpec) -> dict[str, object]:
+    def _scope_for(self, record: ActionRecord) -> dict[str, object]:
         """Scope a confirmation to exactly what the user saw proposed."""
 
-        _ = spec
         return {
             "runId": record.run_id,
             "tool": record.tool_name,

@@ -577,6 +577,49 @@ def _sqlite_harness(db_path, catalog: ToolCatalog, *, selected: tuple[str, ...])
     return services, resolved_store, clock, record.id
 
 
+@pytest.mark.parametrize("second_decision", ["confirm", "reject"])
+def test_only_one_concurrent_decision_commits_to_the_sqlite_store(tmp_path, second_decision):
+    from concurrent.futures import ThreadPoolExecutor
+    from threading import Barrier
+
+    from app.storage.database import readonly_connection
+
+    db_path = tmp_path / "data" / "index" / "zhifan.sqlite3"
+    services, store, _, run_id = _sqlite_harness(
+        db_path, build_default_catalog(), selected=("note.create",)
+    )
+    proposal = services.dispatcher.propose(
+        run_id=run_id,
+        tool_name="note.create",
+        command=WriteCommand(command_id="call", idempotency_key="key", payload={}),
+    )
+    gate = Barrier(2)
+
+    def decide(decision):
+        gate.wait(timeout=5)
+        try:
+            getattr(services.dispatcher, decision)(
+                proposal.id, run_id=run_id, conversation_id="conv-sqlite",
+            )
+        except InvalidTransition:
+            return None
+        return decision
+
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        first = pool.submit(decide, "confirm")
+        second = pool.submit(decide, second_decision)
+        winners = [decision for decision in (first.result(), second.result()) if decision]
+
+    assert len(winners) == 1
+    record = store.get_action(proposal.id)
+    assert record is not None
+    assert record.status == {"confirm": "confirmed", "reject": "rejected"}[winners[0]]
+    with readonly_connection(db_path) as conn:
+        assert conn.execute(
+            "SELECT COUNT(*) FROM agent_authorizations WHERE run_id = ?", (run_id,)
+        ).fetchone()[0] == (1 if winners[0] == "confirm" else 0)
+
+
 def _granted(services, run_id: str, tool: str, command: WriteCommand) -> WriteCommand:
     from dataclasses import replace
 

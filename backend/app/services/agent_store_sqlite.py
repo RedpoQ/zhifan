@@ -338,6 +338,27 @@ def append_event_in_tx(
     )
 
 
+def put_grant_in_tx(conn: sqlite3.Connection, record: GrantRecord) -> GrantRecord:
+    try:
+        repo.insert_grant(
+            conn,
+            ref=record.ref,
+            run_id=record.run_id,
+            action_category=record.action_category,
+            scope_json=_dump(dict(record.scope)),
+            issued_at=_text(record.issued_at),  # type: ignore[arg-type]
+            expires_at=_text(record.expires_at),  # type: ignore[arg-type]
+        )
+    except sqlite3.IntegrityError as exc:
+        message = str(exc)
+        if "FOREIGN KEY" in message:
+            raise AgentStoreError(f"unknown run {record.run_id}") from exc
+        if "UNIQUE" in message or "PRIMARY KEY" in message:
+            raise AgentStoreError("authorization ref collision") from exc
+        raise AgentStoreError(f"authorization rejected: {message}") from exc
+    return record
+
+
 class _SqliteWriteTransaction:
     """The connection-scoped half of a store write (``WriteTransaction``).
 
@@ -355,6 +376,13 @@ class _SqliteWriteTransaction:
     def get_run(self, run_id: str) -> RunRecord | None:
         row = repo.get_run(self._conn, run_id)
         return None if row is None else _run(row)
+
+    def get_action(self, action_id: str) -> ActionRecord | None:
+        row = repo.get_action(self._conn, action_id)
+        return None if row is None else _action(row)
+
+    def put_grant(self, record: GrantRecord) -> GrantRecord:
+        return put_grant_in_tx(self._conn, record)
 
     def find_action(self, *, run_id: str, idempotency_key: str) -> ActionRecord | None:
         row = repo.find_action(
@@ -727,25 +755,9 @@ class SqliteAgentStore:
     def put_grant(self, record: GrantRecord) -> GrantRecord:
         with self._write() as conn:
             conn.execute("BEGIN IMMEDIATE")
-            try:
-                repo.insert_grant(
-                    conn,
-                    ref=record.ref,
-                    run_id=record.run_id,
-                    action_category=record.action_category,
-                    scope_json=_dump(dict(record.scope)),
-                    issued_at=_text(record.issued_at),  # type: ignore[arg-type]
-                    expires_at=_text(record.expires_at),  # type: ignore[arg-type]
-                )
-            except sqlite3.IntegrityError as exc:
-                message = str(exc)
-                if "FOREIGN KEY" in message:
-                    raise AgentStoreError(f"unknown run {record.run_id}") from exc
-                if "UNIQUE" in message or "PRIMARY KEY" in message:
-                    raise AgentStoreError("authorization ref collision") from exc
-                raise AgentStoreError(f"authorization rejected: {message}") from exc
+            stored = put_grant_in_tx(conn, record)
             conn.commit()
-        return record
+        return stored
 
     def get_grant(self, ref: str) -> GrantRecord | None:
         with self._read() as conn:

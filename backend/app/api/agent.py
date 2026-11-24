@@ -19,7 +19,7 @@ from datetime import UTC, datetime, timedelta
 from typing import Literal, Mapping
 
 from fastapi import APIRouter, HTTPException, Query, Response
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, model_validator
 
 from app.services.agent.action_dispatcher import (
     ActionDispatcher,
@@ -326,11 +326,22 @@ class CancelRequest(BaseModel):
     reason: str = Field(default="user", max_length=200)
 
 
-class ConfirmRequest(BaseModel):
+class ActionDecisionScope(BaseModel):
+    runId: str | None = Field(default=None, min_length=1, max_length=200)
+    conversationId: str | None = Field(default=None, min_length=1, max_length=200)
+
+    @model_validator(mode="after")
+    def require_scope_pair(self) -> "ActionDecisionScope":
+        if (self.runId is None) != (self.conversationId is None):
+            raise ValueError("runId and conversationId must be provided together")
+        return self
+
+
+class ConfirmRequest(ActionDecisionScope):
     actionCategory: str | None = None
 
 
-class RejectRequest(BaseModel):
+class RejectRequest(ActionDecisionScope):
     reason: str = Field(default="user", max_length=200)
 
 
@@ -931,6 +942,8 @@ def confirm_action(action_id: str, request: ConfirmRequest | None = None) -> dic
             dispatcher.confirm(
                 action_id,
                 action_category=request.actionCategory if request else None,
+                run_id=request.runId if request else None,
+                conversation_id=request.conversationId if request else None,
             )
         )
     except AgentError as exc:
@@ -942,7 +955,10 @@ def reject_action(action_id: str, request: RejectRequest | None = None) -> dict[
     services = _services()
     try:
         record = services.dispatcher.reject(
-            action_id, reason=(request.reason if request else "user")
+            action_id,
+            reason=request.reason if request else "user",
+            run_id=request.runId if request else None,
+            conversation_id=request.conversationId if request else None,
         )
     except AgentError as exc:
         raise _http_error(exc) from exc

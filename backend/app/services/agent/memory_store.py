@@ -40,11 +40,8 @@ from app.services.agent.runtime_adapter import (
 class _MemoryWriteTransaction:
     """Delegating ``WriteTransaction`` for the store that has no database.
 
-    It exists so services have one code path, not so they get a guarantee it
-    cannot give: every call is the plain store operation under the store's own
-    lock, in the order the caller made them. A process that dies between the
-    artifact write and the receipt loses the second one; the durable store is
-    the only one that can promise otherwise, and it does.
+    It serializes the caller's ordinary store operations under a reentrant lock.
+    A process that dies loses the store. Only SQLite can guarantee durability.
     """
 
     def __init__(self, store: "MemoryAgentStore") -> None:
@@ -55,6 +52,12 @@ class _MemoryWriteTransaction:
 
     def get_run(self, run_id: str) -> RunRecord | None:
         return self._store.get_run(run_id)
+
+    def get_action(self, action_id: str) -> ActionRecord | None:
+        return self._store.get_action(action_id)
+
+    def put_grant(self, record: GrantRecord) -> GrantRecord:
+        return self._store.put_grant(record)
 
     def find_action(
         self, *, run_id: str, idempotency_key: str
@@ -373,7 +376,8 @@ class MemoryAgentStore:
     def write_transaction(self) -> Iterator[_MemoryWriteTransaction]:
         """A delegating handle; see the class docstring for what it cannot promise."""
 
-        yield _MemoryWriteTransaction(self)
+        with self._lock:
+            yield _MemoryWriteTransaction(self)
 
     # -- provider calls ---------------------------------------------------
     def record_provider_call(self, record: ProviderCallRecord) -> ProviderCallRecord:
