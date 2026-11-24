@@ -1,0 +1,118 @@
+/**
+ * 讲解 artifact 解码：不可信输入不抛错、不冒充内容。
+ */
+
+import { describe, expect, it } from 'vitest'
+
+import { decodeExplainerArtifact } from './explainer-artifact'
+
+const INTERACTIVE = {
+  artifactId: 'art_html_1',
+  kind: 'interactive_html',
+  title: '二分查找的收敛过程',
+  revision: 3,
+  schemaVersion: 2,
+  catalogVersion: 1,
+  document: {
+    kind: 'interactive_html',
+    complexity: 'interactive',
+    title: '二分查找的收敛过程',
+    summaryMarkdown: '每次把区间折半。',
+    html: '<html><body><p>演示</p></body></html>',
+    fallbackBlocks: [{ kind: 'markdown', text: '折半后区间长度减半' }],
+    provenance: 'generated',
+  },
+}
+
+const STATIC = {
+  artifactId: 'art_html_2',
+  kind: 'interactive_html',
+  title: '静态讲解',
+  revision: 1,
+  document: {
+    complexity: 'static_card',
+    summaryMarkdown: '静态摘要',
+    html: '',
+    fallbackBlocks: [],
+    provenance: 'generated',
+  },
+}
+
+describe('可渲染的讲解', () => {
+  it('读出版本、标题与可交互 HTML', () => {
+    const decoded = decodeExplainerArtifact(INTERACTIVE)
+    expect(decoded.ok).toBe(true)
+    if (!decoded.ok) throw new Error(decoded.detail)
+    expect(decoded.artifact).toMatchObject({
+      artifactId: 'art_html_1',
+      title: '二分查找的收敛过程',
+      revision: 3,
+      complexity: 'interactive',
+      summaryMarkdown: '每次把区间折半。',
+      provenance: 'generated',
+    })
+    expect(decoded.artifact.html).toContain('演示')
+    expect(decoded.artifact.fallbackBlocks).toEqual([
+      { kind: 'markdown', text: '折半后区间长度减半' },
+    ])
+  })
+
+  it('静态卡没有 HTML 也算有效内容（摘要兜底）', () => {
+    const decoded = decodeExplainerArtifact(STATIC)
+    expect(decoded.ok).toBe(true)
+    if (!decoded.ok) throw new Error(decoded.detail)
+    expect(decoded.artifact.complexity).toBe('static_card')
+    expect(decoded.artifact.html).toBe('')
+    expect(decoded.artifact.summaryMarkdown).toBe('静态摘要')
+  })
+
+  it('声明 interactive 但没有 HTML 时按静态卡显示，不放一个空 iframe', () => {
+    const decoded = decodeExplainerArtifact({
+      ...INTERACTIVE,
+      document: { ...INTERACTIVE.document, html: '' },
+    })
+    expect(decoded.ok).toBe(true)
+    if (!decoded.ok) throw new Error(decoded.detail)
+    expect(decoded.artifact.complexity).toBe('static_card')
+    expect(decoded.artifact.html).toBe('')
+  })
+
+  it('标题缺失时给通用标签，不用内部 id 顶替可见文字', () => {
+    const decoded = decodeExplainerArtifact({ ...STATIC, title: '' })
+    expect(decoded.ok).toBe(true)
+    if (!decoded.ok) throw new Error(decoded.detail)
+    expect(decoded.artifact.title).toBe('讲解')
+  })
+})
+
+describe('不可渲染的输入', () => {
+  it('非对象与缺 id 是显式失败', () => {
+    expect(decodeExplainerArtifact(null)).toMatchObject({ ok: false, reason: 'not-an-object' })
+    expect(decodeExplainerArtifact({ kind: 'interactive_html' })).toMatchObject({
+      ok: false,
+      reason: 'missing-id',
+    })
+  })
+
+  it('别的 artifact 类型不会被当成讲解', () => {
+    const decoded = decodeExplainerArtifact({ ...INTERACTIVE, kind: 'openui' })
+    expect(decoded).toMatchObject({ ok: false, reason: 'wrong-kind' })
+    if (decoded.ok) throw new Error('unexpected success')
+    expect(decoded.detail).toContain('交互卡')
+  })
+
+  it('没有任何可显示内容时失败，而不是渲染空白讲解', () => {
+    const decoded = decodeExplainerArtifact({
+      ...INTERACTIVE,
+      document: { complexity: 'static_card', summaryMarkdown: '   ', html: '', fallbackBlocks: [] },
+    })
+    expect(decoded).toMatchObject({ ok: false, reason: 'malformed-document' })
+  })
+
+  it('document 不是对象时失败', () => {
+    expect(decodeExplainerArtifact({ ...INTERACTIVE, document: 'oops' })).toMatchObject({
+      ok: false,
+      reason: 'malformed-document',
+    })
+  })
+})

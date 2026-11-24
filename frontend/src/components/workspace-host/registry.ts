@@ -5,7 +5,7 @@
  * ViewAdapter 工厂。W4（笔记）、W6（复习）、W3（阅读/OpenUI）在挂载前各自
  * `register`，未注册的类型渲染 {@link MissingResourceView} 占位而不是空白或崩溃。
  *
- * 七类 `ContentRef` 的唯一注册表：
+ * 八种内容类型（`ContentRef` 的成员）的唯一注册表：
  *
  * | kind | 渲染器 | 适配器 | owner |
  * | --- | --- | --- | --- |
@@ -13,10 +13,11 @@
  * | `reading` | W3 阅读视图（复用 `ReadingBlocks`） | `createReadingAdapter` | W3 |
  * | `review` | W6 `ReviewView` | `ReviewSessionAdapter` | W6 |
  * | `openui` | W3 自研 catalog | `createOpenUIAdapter` | W3 |
- * | `document` / `lesson` / `practice` | 占位（视图尚未接入） | — | W4/W2/W6 |
+ * | `explainer` | `ExplainerView`（`interactive_html` 讲解，沙箱 iframe） | — | W2 |
+ * | `document` / `lesson` / `practice` | 占位（或线程级讲解/练习窗格） | — | W4/W2/W6 |
  *
  * `defaultViewRegistry` 仍然是空表：注册是挂载方的显式决定（谁提供数据、谁接收
- * 提交由宿主负责）。需要“七类都可用”的宿主直接调用
+ * 提交由宿主负责）。需要“所有类型都可用”的宿主直接调用
  * {@link createWorkspaceContentRegistry}，它只要求注入 OpenUI 的 artifact 解析
  * 与提交回调——那是唯一无法由 W3 单方面决定的数据来源。
  */
@@ -30,6 +31,7 @@ import type { ViewAdapter, ViewAdapterInit } from '@/lib/workspace/view-adapter'
 
 import { createReadingViewEntry } from './adapters/reading'
 import { ExternalSourceTabContent } from './ExternalSourceTabContent'
+import { ExplainerView } from './ExplainerView'
 import { LessonTabContent } from './LessonTabContent'
 import { createOpenUIViewEntry, type OpenUIHostOptions } from './openui'
 import { PendingContentView } from './PendingContentView'
@@ -109,7 +111,7 @@ export type WorkspaceContentRegistryOptions = {
 }
 
 /**
- * 七类内容全部可用的注册表。
+ * 八类内容全部可用的注册表。
  *
  * 每一类都显式登记：真实的渲染器 + adapter，或可读占位。这样 `PaneView`
  * 永远拿到一个条目，不会出现“未注册 → 空白”的歧义；缺失的是**视图**，
@@ -139,6 +141,10 @@ export function createWorkspaceContentRegistry(
   registry.register('external', {
     rendererKey: 'external-learning:source',
     renderer: ExternalSourceTabContent,
+  })
+  registry.register('explainer', {
+    rendererKey: 'explainer:interactive_html',
+    renderer: ExplainerView,
   })
 
   for (const kind of PENDING_CONTENT_KINDS) {

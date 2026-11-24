@@ -16,6 +16,7 @@ import {
   type AgentDetachReason,
   type AgentMessage,
   type AgentNoteDraft,
+  type ToolActionFeedback,
 } from '@/lib/agent/session-store'
 import { getLearningUnits } from '@/lib/api'
 import { ProviderSwitchHint } from '@/components/model/ProviderSwitchHint'
@@ -29,6 +30,7 @@ import { getChromeLayout, setAgentOpen, useChromeLayout } from '@/lib/chrome/lay
 import { SHELL_AGENT_RAIL_WIDTH } from '@/lib/chrome/shell-layout'
 import { MODEL_GUIDANCE_SETTINGS_TAB, modelGuidance } from '@/lib/model-guidance'
 import { challengeFacts } from '@/lib/study-thread/challenge-snapshot'
+import { describeTool, type PendingToolAction } from '@/lib/agent/tool-actions'
 import {
   threadWorkbenchBridge,
   useThreadWorkbenchBridge,
@@ -563,6 +565,107 @@ function LearningStateView({
 }
 
 /**
+ * `awaiting_confirmation`：run 停下来等用户对一个**会改动内容**的工具提议做决定。
+ *
+ * 三件必须同时在场的事：
+ * - 提议本身（工具 + 一行参数摘要），让人知道自己在同意什么；
+ * - 接受/拒绝两个按钮，且一次只处理一项；
+ * - 失败反馈（授权过期 / 已消费 / scope 不匹配…）：没有反馈时用户会重复点，
+ *   而有副作用的动作**不能**靠重试猜结果。
+ *
+ * 不自己推断「这个动作安全吗」，也不替用户预选：能否执行是服务端策略事实。
+ */
+function ToolConfirmationPanel({
+  pendingActions,
+  feedback,
+  onConfirm,
+  onReject,
+}: {
+  pendingActions: PendingToolAction[]
+  feedback: ToolActionFeedback | null
+  onConfirm: (actionId: string) => void
+  onReject: (actionId: string) => void
+}) {
+  const working = feedback?.status === 'working' ? feedback.actionId : null
+  return (
+    <section
+      data-testid="agent-awaiting-confirmation"
+      aria-label="等待确认的工具提议"
+      className="space-y-2 rounded-card border border-[var(--brand-border)] bg-[var(--brand-blue-soft)] p-2.5 text-xs"
+    >
+      <p className="font-semibold text-[var(--ink)]">教练想执行一个会改动内容的动作，需要你确认</p>
+      {pendingActions.length === 0 ? (
+        <p className="leading-5 text-[var(--secondary)]">
+          这次运行停在等待确认，但没有读到待确认的动作明细；如果一直停在这里，可以点「停止」。
+        </p>
+      ) : (
+        <ul className="space-y-2">
+          {pendingActions.map((action) => {
+            const busy = working === action.actionId
+            return (
+              <li
+                key={action.actionId || `${action.tool ?? 'tool'}-${action.summary}`}
+                data-testid="agent-pending-action"
+                data-action-id={action.actionId || undefined}
+                className="space-y-1"
+              >
+                <p className="text-[var(--ink)]">
+                  {describeTool(action.tool)}
+                  {action.tool ? (
+                    <span className="ml-1 font-mono text-[var(--secondary)]">{action.tool}</span>
+                  ) : null}
+                </p>
+                {action.summary ? (
+                  <p className="break-all leading-5 text-[var(--secondary)]">{action.summary}</p>
+                ) : null}
+                {action.actionId ? (
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    <Button
+                      type="button"
+                      variant="primary"
+                      className="h-7 min-h-0 px-2 text-xs"
+                      data-testid="agent-action-confirm"
+                      disabled={busy}
+                      onClick={() => onConfirm(action.actionId)}
+                    >
+                      {busy ? '处理中…' : '接受'}
+                    </Button>
+                    <Button
+                      type="button"
+                      variant="secondary"
+                      className="h-7 min-h-0 px-2 text-xs"
+                      data-testid="agent-action-reject"
+                      disabled={busy}
+                      onClick={() => onReject(action.actionId)}
+                    >
+                      拒绝
+                    </Button>
+                  </div>
+                ) : (
+                  <p data-testid="agent-action-missing-id" className="leading-5 text-[var(--secondary)]">
+                    这次提议没有可确认的动作标识，无法在这里确认；不会执行任何改动。
+                  </p>
+                )}
+              </li>
+            )
+          })}
+        </ul>
+      )}
+      {feedback ? (
+        <p
+          role={feedback.status === 'failed' ? 'alert' : 'status'}
+          data-testid="agent-action-feedback"
+          data-status={feedback.status}
+          className="leading-5 text-[var(--secondary)]"
+        >
+          {feedback.status === 'working' ? '正在处理这次确认…' : feedback.message}
+        </p>
+      ) : null}
+    </section>
+  )
+}
+
+/**
  * 显式学习上下文：可选目标 + 可选的当前资料学习单元。
  *
  * 两个不变量：
@@ -914,6 +1017,8 @@ function AgentComposer({ unavailableReason }: { unavailableReason?: string } = {
     teachingMode,
     artifactIds,
     pendingArtifactIds,
+    pendingActions,
+    actionFeedback,
   } = useAgentSession()
   const { note } = useAgentSession()
   const { context } = useAgentSession()
@@ -1147,6 +1252,14 @@ function AgentComposer({ unavailableReason }: { unavailableReason?: string } = {
               运行状态：{snapshot.state}
               {snapshot.error ? ` · ${snapshot.error}` : ''}
             </p>
+            {snapshot.state === 'awaiting_confirmation' ? (
+              <ToolConfirmationPanel
+                pendingActions={pendingActions}
+                feedback={actionFeedback}
+                onConfirm={(actionId) => void agentSession.confirmToolAction(actionId)}
+                onReject={(actionId) => void agentSession.rejectToolAction(actionId)}
+              />
+            ) : null}
             {!transcriptHasRun ? (
               <p className="whitespace-pre-wrap leading-6 text-[var(--ink)]" data-testid="agent-reply">
                 {reply || '（等待模型输出）'}

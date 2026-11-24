@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
-import { BookOpen, RefreshCw, Sparkles, StickyNote } from 'lucide-react'
+import { BookOpen, ExternalLink, RefreshCw, Sparkles, StickyNote } from 'lucide-react'
+import { useLocation, useNavigate } from 'react-router-dom'
 
 import { ThreadSourcePane } from '@/components/study-thread/ThreadSourcePane'
 import { Button } from '@/components/ui/button'
@@ -8,6 +9,8 @@ import {
   getUnitExplanation,
   type UnitExplainerResponse,
 } from '@/lib/clients/artifacts'
+import { WORKSPACE_PATH } from '@/lib/routes'
+import { openContent } from '@/lib/workspace/open-content'
 import type {
   SourceState,
   StudyThread,
@@ -33,6 +36,8 @@ export function ThreadExplainPane({
   onExplainExcerpt,
 }: ThreadExplainPaneProps) {
   const iframeRef = useRef<HTMLIFrameElement | null>(null)
+  const navigate = useNavigate()
+  const location = useLocation()
   const [showSource, setShowSource] = useState(false)
   // 没有绑定学习单元时后端会拒（422「该线程没有绑定学习单元」）；
   // 按钮先禁用并给出绑定入口，不让用户先撞一次错再回头找原因。
@@ -155,6 +160,33 @@ export function ThreadExplainPane({
             >
               <RefreshCw className="h-3.5 w-3.5" aria-hidden="true" />
               重新生成
+            </Button>
+          )}
+          {/*
+            讲解是一个**独立内容**：在工作区作为自己的标签打开（可并排看两个版本、
+            可单独关掉），而不是只能活在线程的这个窗格里。重新生成会得到新版本，
+            旧版本标签不被覆盖，所以这里把版本也带上。
+          */}
+          {!showSource && explainer && (
+            <Button
+              type="button"
+              variant="ghost"
+              className="h-8 min-h-0 shrink-0 whitespace-nowrap px-2.5 text-xs"
+              data-testid="explainer-open-in-workspace"
+              onClick={() => {
+                const artifact = explainer.artifact
+                openContent({
+                  kind: 'explainer',
+                  id: artifact.artifactId,
+                  ...(typeof artifact.revision === 'number'
+                    ? { revision: artifact.revision }
+                    : {}),
+                })
+                if (location.pathname !== WORKSPACE_PATH) navigate(WORKSPACE_PATH)
+              }}
+            >
+              <ExternalLink className="h-3.5 w-3.5" aria-hidden="true" />
+              在工作区单独打开
             </Button>
           )}
         </div>

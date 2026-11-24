@@ -25,6 +25,11 @@ vi.mock('@/lib/clients/notes', async (importOriginal) => {
   return { ...actual, getNote: vi.fn() }
 })
 
+vi.mock('@/lib/clients/artifacts', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('@/lib/clients/artifacts')>()
+  return { ...actual, getArtifact: vi.fn() }
+})
+
 vi.mock('@/lib/clients/review', async (importOriginal) => {
   const actual = await importOriginal<typeof import('@/lib/clients/review')>()
   return {
@@ -34,6 +39,7 @@ vi.mock('@/lib/clients/review', async (importOriginal) => {
   }
 })
 
+import { getArtifact } from '@/lib/clients/artifacts'
 import { getLearningUnitReading } from '@/lib/api'
 import { getNote } from '@/lib/clients/notes'
 import { getReviewNextSuggestion, getReviewSession } from '@/lib/clients/review'
@@ -114,6 +120,28 @@ const OPENUI_ARTIFACT = {
   },
 }
 
+const EXPLAINER_ARTIFACT = {
+  artifactId: 'art_explain_1',
+  kind: 'interactive_html',
+  title: '二分查找的收敛过程',
+  revision: 2,
+  schemaVersion: 2,
+  catalogVersion: 1,
+  raw: '',
+  document: {
+    complexity: 'interactive',
+    summaryMarkdown: '每次把区间折半。',
+    html: '<html><body><p>折半演示</p></body></html>',
+    fallbackBlocks: [],
+    provenance: 'generated',
+  },
+  sources: [],
+  ephemeral: true,
+  runId: null,
+  createdAt: '2026-11-24T00:00:00Z',
+  updatedAt: '2026-11-24T00:00:00Z',
+}
+
 const READING_REF: ContentRef = { kind: 'reading', documentId: 'doc_1', unitId: 'unit_1' }
 const NOTE_REF: ContentRef = { kind: 'note', id: 'note_1', revision: 2 }
 const REVIEW_REF: ContentRef = { kind: 'review', id: 'review-session-1' }
@@ -128,6 +156,8 @@ beforeEach(() => {
   vi.mocked(getReviewSession).mockResolvedValue(REVIEW)
   vi.mocked(getReviewNextSuggestion).mockReset()
   vi.mocked(getReviewNextSuggestion).mockRejectedValue(new Error('no suggestion'))
+  vi.mocked(getArtifact).mockReset()
+  vi.mocked(getArtifact).mockResolvedValue(EXPLAINER_ARTIFACT as never)
 })
 
 afterEach(() => {
@@ -212,7 +242,117 @@ async function liveNoteEditor(): Promise<HTMLTextAreaElement> {
   return editor
 }
 
-describe('七类内容注册', () => {
+describe('讲解作为独立内容接入工作区', () => {
+  it('explainer 标签渲染讲解视图（版本与摘要来自服务端），而不是占位', async () => {
+    const store = createWorkspaceStore({ workspaceId: 'ws_1' })
+    store.openTab({ kind: 'explainer', id: 'art_explain_1', revision: 2 })
+    const { adapterIndex } = mountHost(store)
+
+    const view = await screen.findByTestId('explainer-view')
+    expect(view).toHaveAttribute('data-artifact-id', 'art_explain_1')
+    expect(view).toHaveAttribute('data-revision', '2')
+    expect(screen.getByTestId('explainer-view-summary')).toHaveTextContent('每次把区间折半。')
+    // 只读内容不需要 adapter：索引保持为空，也不写 view state。
+    expect(adapterIndex.size()).toBe(0)
+  })
+})
+
+
+describe('同类内容多实例（讲解）', () => {
+  const SECOND_ARTIFACT = {
+    ...EXPLAINER_ARTIFACT,
+    artifactId: 'art_explain_2',
+    revision: 7,
+    title: '边界条件对照',
+    document: {
+      ...EXPLAINER_ARTIFACT.document,
+      summaryMarkdown: '开闭区间决定边界是否收敛。',
+    },
+  }
+
+  function threeExplainerPanes() {
+    const store = createWorkspaceStore({ workspaceId: 'ws_1' })
+    store.openTab({ kind: 'explainer', id: 'art_explain_1', revision: 1 })
+    const pane2 = store.split('pane_1', 'horizontal')
+    if (!pane2) throw new Error('split failed')
+    // 同一 artifact 的新版本：另一份讲解，不是替换第一个标签。
+    store.openTab({ kind: 'explainer', id: 'art_explain_1', revision: 2 }, { paneId: pane2 })
+    const pane3 = store.split(pane2, 'vertical')
+    if (!pane3) throw new Error('split failed')
+    store.openTab({ kind: 'explainer', id: 'art_explain_2', revision: 7 }, { paneId: pane3 })
+    return { store, paneIds: ['pane_1', pane2, pane3] }
+  }
+
+  it('三份同类内容并存时各自渲染自己的版本，不互相覆盖', async () => {
+    vi.mocked(getArtifact).mockImplementation(async (artifactId: string) => {
+      if (artifactId === 'art_explain_2') return SECOND_ARTIFACT as never
+      // 同一个 artifact id 在服务端已经刷新到版本 2。
+      return { ...EXPLAINER_ARTIFACT, revision: 2 } as never
+    })
+
+    const { store } = threeExplainerPanes()
+    mountHost(store)
+
+    await waitFor(() => expect(screen.getAllByTestId('explainer-view')).toHaveLength(3))
+    expect(
+      screen.getAllByTestId('explainer-view').map((node) => node.getAttribute('data-artifact-id')),
+    ).toEqual(['art_explain_1', 'art_explain_1', 'art_explain_2'])
+    expect(
+      screen.getAllByTestId('explainer-view').map((node) => node.getAttribute('data-revision')),
+    ).toEqual(['2', '2', '7'])
+    // 打开时是版本 1 的那个标签会说明服务端已经更新，不冒充自己是最新版。
+    expect(screen.getAllByTestId('explainer-view-revision-notice')).toHaveLength(1)
+    // 互不覆盖：三个标签各自还在标签条上，也没有占位替身。
+    expect(screen.queryByTestId('workspace-missing-resource')).toBeNull()
+    expect(
+      Object.values(store.getSnapshot().layout.panes).flatMap((pane) => pane.tabs.map((tab) => tab.content)),
+    ).toEqual([
+      { kind: 'explainer', id: 'art_explain_1', revision: 1 },
+      { kind: 'explainer', id: 'art_explain_1', revision: 2 },
+      { kind: 'explainer', id: 'art_explain_2', revision: 7 },
+    ])
+  })
+})
+
+
+describe('讲解标签的快照恢复', () => {
+  it('关闭应用后重新打开：讲解标签按原 artifact/版本恢复并重新渲染', async () => {
+    vi.mocked(getArtifact).mockImplementation(async (artifactId: string) =>
+      artifactId === 'art_explain_2'
+        ? ({ ...EXPLAINER_ARTIFACT, artifactId: 'art_explain_2', revision: 5 } as never)
+        : (EXPLAINER_ARTIFACT as never),
+    )
+
+    const store = createWorkspaceStore({ workspaceId: 'ws_1' })
+    store.openTab({ kind: 'explainer', id: 'art_explain_1', revision: 2 })
+    const secondPane = store.split('pane_1', 'vertical')
+    if (!secondPane) throw new Error('split failed')
+    store.openTab({ kind: 'explainer', id: 'art_explain_2', revision: 5 }, { paneId: secondPane })
+
+    const serialized = serializeWorkspace(store.getSnapshot())
+    store.reset()
+
+    const decoded = deserializeWorkspace(serialized)
+    expect(decoded.ok).toBe(true)
+    if (!decoded.ok) throw new Error(decoded.reason)
+    const restored = createWorkspaceStore()
+    restored.restoreState(decoded.state)
+    mountHost(restored)
+
+    await waitFor(() => expect(screen.getAllByTestId('explainer-view')).toHaveLength(2))
+    expect(
+      screen.getAllByTestId('explainer-view').map((node) => node.getAttribute('data-artifact-id')),
+    ).toEqual(['art_explain_1', 'art_explain_2'])
+    // 恢复的是两个不同的标签，不是同一个内容被覆盖成最后一个。
+    expect(
+      Object.values(restored.getSnapshot().layout.panes).flatMap((pane) =>
+        pane.tabs.map((tab) => tab.tabId),
+      ),
+    ).toHaveLength(2)
+  })
+})
+
+describe('内容注册', () => {
   it('note/reading/review/openui 用真实视图，document/lesson/practice 用可读占位', async () => {
     const store = createWorkspaceStore({ workspaceId: 'ws_1' })
     store.openTab({ kind: 'document', id: 'doc_1' })
