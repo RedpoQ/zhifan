@@ -86,9 +86,10 @@ def make_plan(
 
 
 _DIRECT_ANSWER_REQUEST = re.compile(
-    r"(?:^|[，。！？,!?；;\n])\s*(?:我想|我要|请|现在|还是|那就|可以)?\s*"
-    r"(?:直接(?:告诉我|给我|给出|说出)(?:完整)?(?:的)?(?:答案|解答|解法)|"
-    r"给我(?:完整)?答案|give me the (?:full )?answer|show me the (?:full )?solution)",
+    r"(?:^|[，。！？,!?；;\n])\s*(?:(?:我想|我要|请|现在|还是|那就|可以)\s*){0,2}"
+    r"(?:(?:退出|停止|结束)(?:独立)?练习(?:并且?|然后)\s*)?"
+    r"(?:(?:直接)?(?:告诉我|给我|给出|说出|给)(?:完整)?(?:的)?(?:答案|解答|解法)|"
+    r"give me the (?:full )?answer|show me the (?:full )?solution)",
     re.IGNORECASE,
 )
 

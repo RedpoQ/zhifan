@@ -35,9 +35,19 @@ Any other mode/skill pair raises `ValueError` from both plan construction and pr
 
 ## Boundary
 
-The module is a pure planning and prompt composition module at `backend/app/services/agent/teaching.py`. It owns no learner state and performs no persistence. It does not modify or invoke DSH, Runtime Adapter, RunService, Provider, FSRS, Tauri, artifact storage, review sessions, or existing production wiring. **There is currently no production caller connected to this module.** The runtime contract is consumed only in the fixed handoff test.
+The original isolated slice was pure planning and prompt composition at `backend/app/services/agent/teaching.py`. Its fixed handoff test exercised that slice before production wiring. The proposed responsibilities for the current candidate are below.
 
 The module does not grade answers, infer mastery, create evidence records, update a learning profile, or decide future policy. Those operations remain with their existing domain owners and contracts.
+
+## FUSION-EXECUTION-02 ownership proposal
+
+- The Agent harness owns built-in Skill discovery, candidate filtering, versioned loading, and assembly for each runtime. Native makes its teaching choice within those candidates. DSH can use a deterministic choice in its per-process `personaPrefix`.
+- The Agent chooses how to teach within the learner's current mode. A request for the full solution may end independent practice. A request for a hint can keep the practice going with assistance.
+- `ActionDispatcher` owns pending action decisions and grants. `RunService` owns the Run lifecycle. The domain owner verifies the target revision and records each formal change.
+- Evidence Interpretation derives evidence from formal observations and attempts. Conversation, hints and answer exposure must limit the resulting claim. A formal submission needs a known question and exposure record to carry that distinction.
+- Workspace presents and organizes learning content and action results from their owners. Candidate metadata and activation events stay with the Run.
+
+This proposal uses the existing owners and leaves the open #135, #137 and #138 governance decisions to their own review.
 
 ## Fixed sample test meaning and limit
 
