@@ -76,21 +76,12 @@ Claude Code / Codex 直接读上面 `.claude/skills/` 的路径。不要等它�
 
 ## Review
 
-实现与测试由主代理自己做，审查按风险决定：低与中风险默认不派，高风险派一次风险聚焦的只读审查
-（优先 `architecture-auditor`），看的是**真实 diff**。
+审查策略以 [docs/REVIEW_POLICY.md](docs/REVIEW_POLICY.md) §2 为准（2026-11-24 裁决）：默认由主代理完成编码、
+定向测试与静态门禁（G1–G10）后直接交付，不因风险分类或治理元变更强制触发独立子代理审查。
 
-**治理元变更**——改变放行条件、风险分类、检查覆盖、豁免机制或权限边界的改动——一律按高风险处理，
-不受「纯文档」豁免。
-
-> **待裁决（2026-11-22 文档治理标注）**：本节与 `docs/REVIEW_POLICY.md` §2（V2 写明「默认不派独立
-> 子代理审查…风险分类或治理元变更本身不触发派审」）互相否定。两份规则都没有被正式废止：
-> **裁决前按更严的一方（即本节）执行，并把冲突记入交付说明**，不要据任何一方删掉另一方的约束。
-> 原引用 `docs/REVIEW_POLICY.md` 的旧章节号 `§6` / `§6.1` 在该文件中已不存在，已改为下方正确入口。
-> 开放 PR #137 提议以后者为准并重写本节，尚未合并。
-
-报告是输入不是事实，逐条核验后再改。派工方式（`hc run --bg` / `herdr agent start`）、只读边界与已知坑见
-`.claude/skills/independent-review/SKILL.md`（其中 `§6` / `§6.1` 引用已失效，按本段理解）；
-高风险审查的角色边界见 `.claude/agents/architecture-auditor.md`，此处不重复。
+仅当用户明确要求独立审查，或主代理显式调用 `.claude/skills/independent-review/SKILL.md` 时，
+派一次只读 `reviewer`（或架构相关时按 `.claude/agents/architecture-auditor.md` 边界）核对真实 `git diff`。
+报告是输入不是事实，逐条核验后再改。
 
 ## Stop and ask
 
@@ -100,5 +91,3 @@ Claude Code / Codex 直接读上面 `.claude/skills/` 的路径。不要等它�
 - 产品语义未定：`R1-005`（ReviewTask 双形状）的 `validated` 长期展示方式。`R1-014`（failed 资料是否接管会话）已有产品决定（可在新 tab 查看，原活动不被接管），但实现与验收未核对，不能当已交付；两者当前状态见 `docs/CURRENT_PRODUCT_SCOPE.md` §5 与 `docs/DECISIONS.md`。
 - 需要新增/升级依赖、跨仓库改动、发布，或修改正式数据库。
 - 环境不可用（缺 `backend/.venv`、`npm ci` 失败）→ 报 `BLOCKED`，不退回系统 Python。
-- **已知冲突不自行选边**：AGENTS ↔ REVIEW_POLICY 的审查触发、一级导航形态，见 `docs/README.md` §7；
-  需要改变结论时先请用户裁决并同 PR 更新两条规则，不要只改一边。

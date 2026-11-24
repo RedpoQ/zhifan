@@ -10,9 +10,8 @@ description: Worker 完成修改、准备提交或交付前使用。按改动面
 
 ## 1. 判定改动面与风险
 
-按实际 diff 归类，按 `docs/TEST_GATE.md` 选最低验证。风险分级与「该不该派审查」只写在一处：
-`AGENTS.md` §Review（治理元变更不受低风险豁免）；它与 `docs/REVIEW_POLICY.md` 的冲突按 `docs/README.md` §7
-临时处置。不确定就按更高一级走。
+按实际 diff 归类，按 `docs/TEST_GATE.md` 选最低验证。是否派独立审查只看 `docs/REVIEW_POLICY.md` §2
+（默认不派，按需触发）。不确定验证范围时按更高一级走。
 
 ## 2. 实际驱动软件（默认证据）
 
