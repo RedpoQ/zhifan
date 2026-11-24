@@ -444,8 +444,6 @@ def register_persisted_runtime(
         # roster, so the honest answer is no_runtime.
         convergence = root / CONVERGENCE_PATCH_FILENAME
         write_private_text(convergence, convergence_text)
-        persona = root / PERSONA_PATCH_FILENAME
-        write_private_text(persona, persona_patch_text())
     except OSError as exc:
         logger.warning(
             "agent runtime not assembled (no_runtime): runtime directory or "
@@ -467,7 +465,7 @@ def register_persisted_runtime(
         DshRuntimeConfig(
             home_root=homes,
             dsh_bin=binary,
-            patches=(convergence, persona),
+            patches=(convergence,),
             run_preparation=preparation,
         )
     )
