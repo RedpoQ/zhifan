@@ -9,18 +9,19 @@
 即"用户在行动会话里提交了答案"这条真实路径上的 Answer / Evidence / 权限 /
 幂等 / 版本冻结 / 上下文作用域合同。
 
-本文件只新增测试，不改产品代码、不改既有断言。它记录两类事实：
+本文件只新增测试，不改产品代码、不改既有断言。它记录三类事实：
 
 1. **接线与不变量**（全部为必须通过项）：会话与 Instrument 的 exact 绑定、
    Attempt 归属、单事务原子性、二次提交拒绝、证据账本只读派生、材料版本
    冻结后解释不变、跨 Objective 不得借用证据。
-2. **判分缺口**（标 ``xfail(strict=False)``）：截至基线 eed3212c，
-   ``answer_service`` 对 ``concept_recall`` 检索型 Instrument 一律返回
-   ``result='unknown'`` / ``observationKind='unknown'``，因此即使学习者逐字写出
-   了密封标准文本（``retrieval_contract.evaluate_text`` 判定 ``satisfied``），
-   解释层的结论仍是 ``contribution='excluded'``、``reasonCodes=['observation_unknown']``。
-   这是 Backend XAIN 正在修的判分缺陷；本文件用"契约期望 vs 当前事实"的方式把它钉住：
-   修复后该用例会由 xfail 转为 XPASS，而不是悄悄通过。
+2. **判分契约**（AGENT-EVIDENCE-01 已在本分支落地）：``answer_service`` 用
+   Instrument 自己的冻结判据判分，逐字答案 → ``supporting``、不符 → ``counter``、
+   skip → ``excluded/non_performance_skip``，且结论会进入 Claim Profile。
+   修复前（基线 eed3212c）这条路径是 ``result='unknown'`` / ``excluded``；
+   两段证据并列记录在 ``.logs/QA-COACH-EVAL-01.md`` §7.1。这里钉住**修复后**的契约：
+   再回退就是判分回退，不是夹具问题。
+3. **失败语义**：不符的提交只产生 ``failed_criterion`` 弱点，不产生 ReviewTask
+   （R1-005 phase 1）。
 
 夹具证据边界：这些测试是确定性合同证据，不涉及任何真实模型调用。
 """
@@ -41,7 +42,6 @@ from app.services.evidence_interpretation_service import (
 )
 from app.services.retrieval_contract import evaluate_text
 from app.storage import database
-from tests.historical_performance import seed_historical_performance
 from tests.test_action_session import (
     dump,
     read,
@@ -203,16 +203,26 @@ def test_bound_retrieval_answer_is_attributed_to_its_own_exact_attempt(
         "assistance": "none",
         "answerExposure": "none_before_submission",
     }
-    # No review task / weakness queue is created by this path (R1-005 phase 1).
-    assert answer_result.weakness_item_id is None
+    # AGENT-EVIDENCE-01: this Instrument now has a real verdict, so a mismatch is
+    # a failure weakness (``failed_criterion``) and an exact answer is none. The
+    # retired weakness *queue* still gets no ReviewTask (R1-005 phase 1).
+    assert answer_result.result == ("correct" if gives_standard_text else "wrong")
+    if gives_standard_text:
+        assert answer_result.weakness_item_id is None
+    else:
+        assert answer_result.weakness_item_id is not None
+        assert answer_result.weakness_evidence == "failed_criterion"
     assert rows(db, "review_tasks") == []
 
-    # The ledger is derived from persisted facts, one record per Attempt.
+    # The ledger is derived from persisted facts, one record per Attempt, and it
+    # now carries a real contribution instead of ``excluded``.
     ledger = read_evidence_ledger(db_path=db, objective_version_id=ov["id"])
     assert len(ledger) == 1
     assert ledger[0]["attemptId"] == answer_result.attempt_id
     assert ledger[0]["objectiveVersionId"] == ov["id"]
     assert ledger[0]["mappingStatus"] == "exact_bound_v2"
+    assert ledger[0]["contribution"] == ("supporting" if gives_standard_text else "counter")
+    assert ledger[0]["criterionResult"] == ("satisfied" if gives_standard_text else "not_met")
 
     assert _events(db, session) == ["started", "completed"]
     assert read(db, session) == result
@@ -361,72 +371,73 @@ def test_bound_evidence_and_session_are_frozen_against_material_change(db, make_
 
 
 # ---------------------------------------------------------------------------
-# L1.5 Evidence contract: the known grading gap, stated contractually
+# L1.5 Evidence contract (AGENT-EVIDENCE-01 landed on this branch)
 # ---------------------------------------------------------------------------
+#
+# History: on the pre-fix baseline every submission through this path was
+# ``result='unknown'``/``observationKind='unknown'``, so an exact answer was
+# ``excluded`` with ``observation_unknown``. The fix judges the Instrument with its
+# own frozen criterion. The pre-fix FAIL and the post-fix PASS are recorded side by
+# side in ``.logs/QA-COACH-EVAL-01.md`` §7.1. These tests pin the *fixed* contract;
+# a regression here is a grading regression, not a fixture problem.
 
 
-def test_bound_interpretation_is_sound_when_observation_declares_performance(db, make_basis):
-    """对照项：解释层本身没坏 —— 同一个冻结 Instrument，只要观察事实声明
-    ``performance``，逐字答案就是 supporting 证据。
-
-    这一条证明缺口在提交侧的判分/观察声明，而不在 ``interpret_attempt``。
-    """
-
-    _, ov, session, question = _started_retrieval(db, make_basis)
-    submit(db, session, question["answer"])
-    # Contrast fixture: an Attempt that *does* declare a performance observation
-    # on the same frozen Instrument. It is synthetic by construction and is not
-    # used as evidence anywhere else in this file.
-    seed_historical_performance(question["id"], question["answer"], db_path=db)
-
-    ledger = read_evidence_ledger(db_path=db, objective_version_id=ov["id"])
-    assert len(ledger) == 2
-    by_contribution = {record["contribution"]: record for record in ledger}
-    assert set(by_contribution) == {"supporting", "excluded"}
-
-    supporting = by_contribution["supporting"]
-    assert supporting["observationStatus"] == "performance"
-    assert supporting["criterionResult"] == "satisfied"
-    assert supporting["conditionStatus"] == "matched"
-    assert supporting["adapterStatus"] == "retrieval_text_set_v1"
-    assert supporting["claimScope"]["taskScope"] == "whole_grounded_text_single_lu"
-
-    excluded = by_contribution["excluded"]
-    assert excluded["reasonCodes"] == ["observation_unknown"]
-    assert excluded["observationStatus"] == "unknown"
-
-
-@pytest.mark.xfail(
-    strict=False,
-    reason=(
-        "QA-COACH-EVAL-01 known gap (Backend XAIN 修复中): action session 提交后 "
-        "answer_service 对 concept_recall 检索型 Instrument 一律返回 result='unknown' / "
-        "observationKind='unknown'，即使学习者逐字给出密封标准文本，"
-        "解释层仍然只能给出 contribution='excluded' + reasonCodes=['observation_unknown']。"
-        "期望契约：criteria 判定 satisfied 时该 Attempt 应成为 supporting 证据。"
-        "修复后本用例会转为 XPASS。"
-    ),
-)
-def test_bound_retrieval_answer_should_become_supporting_evidence(db, make_basis):
-    """契约期望（当前未满足）：密封检索型答案应产出 supporting 证据。"""
+@pytest.mark.parametrize("exact", [True, False], ids=["exact", "mismatch"])
+def test_bound_retrieval_evidence_is_supporting_or_counter_on_the_bound_path(db, make_basis, exact):
+    """逐字答案 → supporting；不符 → counter；两者都不是 ``excluded``。"""
 
     _, ov, session, question = _started_retrieval(db, make_basis)
-    attempt_id = submit(db, session, question["answer"])["answerResult"].attempt_id
+    answer = question["answer"] if exact else "完全无关的一句话"
+    attempt_id = submit(db, session, answer)["answerResult"].attempt_id
 
     criterion = json.loads(_objective_row(db, ov["id"])["criterion_json"])
-    # The objective's own frozen criterion says the learner satisfied it.
+    # The objective's own frozen criterion agrees with the product's verdict.
     assert evaluate_text(question["answer"], criterion) == "satisfied"
     assert evaluate_text("完全无关的一句话", criterion) == "not_met"
+    assert evaluate_text(answer, criterion) == ("satisfied" if exact else "not_met")
 
-    record = next(record for record in read_evidence_ledger(db_path=db)
-                  if record["attemptId"] == attempt_id)
+    record = next(item for item in read_evidence_ledger(db_path=db)
+                  if item["attemptId"] == attempt_id)
     assert record["mappingStatus"] == "exact_bound_v2"
-    # Contract: an exact bound answer, delivered without exposure, must be usable
-    # evidence rather than excluded.
-    assert record["contribution"] == "supporting"
+    assert record["observationStatus"] == "performance"
+    assert record["conditionStatus"] == "matched"
+    assert record["adapterStatus"] == "retrieval_text_set_v1"
+    assert record["criterionResult"] == ("satisfied" if exact else "not_met")
+    assert record["contribution"] == ("supporting" if exact else "counter")
+    assert record["reasonCodes"] == [
+        "retrieval_response_satisfied" if exact else "retrieval_response_not_met"]
+    assert record["claimScope"]["taskScope"] == "whole_grounded_text_single_lu"
 
     with closing(database.get_connection(db)) as conn:
         conn.execute("BEGIN")
         same = next(item for item in evidence_ledger_in_connection(conn)
                     if item["attemptId"] == attempt_id)
     assert same == record
+
+
+def test_bound_retrieval_verdict_reaches_the_claim_profile(db, make_basis):
+    """判分结果必须进入 Claim Profile：exact → supported 且不再 relevantUnobserved。"""
+
+    from app.services.evidence_aggregation_service import read_claim_profile
+
+    _, ov, session, question = _started_retrieval(db, make_basis)
+    submit(db, session, question["answer"])
+    profile = read_claim_profile(db_path=db, objective_version_id=ov["id"])
+    assert profile["supported"] is True
+    assert profile["contested"] is False
+    assert profile["relevantUnobserved"] is False
+
+
+def test_bound_retrieval_skip_is_not_a_performance_observation(db, make_basis):
+    """跳过/非表现提交不得被算成证据：观察类型必须仍是 non_performance。"""
+
+    from app.services.answer_service import submit_answer
+
+    _, ov, session, question = _started_retrieval(db, make_basis)
+    # The action-session entry point only accepts an answer; the skip action is a
+    # different surface, so exercise the observation contract through it.
+    submit_answer(question["id"], db_path=db, action="skip")
+    record = read_evidence_ledger(db_path=db, objective_version_id=ov["id"])[0]
+    assert record["observationStatus"] == "skip"
+    assert record["contribution"] == "excluded"
+    assert record["reasonCodes"] == ["non_performance_skip"]

@@ -71,6 +71,9 @@ def main(argv: list[str] | None = None) -> tuple[int, str]:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--check", action="store_true", help="validate the corpus only")
     parser.add_argument("--plan", action="store_true", help="print the planned run")
+    parser.add_argument(
+        "--route-check", action="store_true",
+        help="check every corpus expectation against the deterministic router (no model)")
     parser.add_argument("--run", action="store_true", help="attempt a real-model run (authorization required)")
     parser.add_argument("--split", default="dev", choices=("dev", "holdout", "all"))
     parser.add_argument("--allow-real-model-cost", action="store_true")
@@ -94,6 +97,9 @@ def main(argv: list[str] | None = None) -> tuple[int, str]:
         return 1, "corpus invalid:\n" + "\n".join(f"- {error}" for error in errors)
 
     split = None if args.split == "all" else args.split
+
+    if args.route_check:
+        return 0, json.dumps(_routing_report(corpus), ensure_ascii=False, indent=2)
 
     if args.check or not (args.plan or args.run):
         plan = harness.plan_corpus(corpus, split=split)
@@ -129,6 +135,28 @@ def main(argv: list[str] | None = None) -> tuple[int, str]:
         Path(args.out).write_text(payload, encoding="utf-8")
         return 0, f"wrote {args.out}"
     return 0, payload
+
+
+def _routing_report(corpus) -> dict:
+    _ensure_worktree_import()
+    from app.services.agent.skills.routing import route_skill
+    from app.services.agent.teaching import COMPATIBLE_SKILLS
+
+    try:
+        from app.services.agent.teaching import effective_teaching_mode
+    except ImportError:  # pragma: no cover - version dependent
+        effective_teaching_mode = None
+
+    from tests.evals import coach_eval_harness as harness
+
+    return harness.routing_report(
+        corpus,
+        route_fn=lambda *, mode, learner_request, compatible: route_skill(
+            mode=mode, learner_request=learner_request, compatible=compatible),
+        compatible={mode.value: {skill.value for skill in skills}
+                    for mode, skills in COMPATIBLE_SKILLS.items()},
+        effective_mode_fn=effective_teaching_mode,
+    )
 
 
 def _compatible_skills():

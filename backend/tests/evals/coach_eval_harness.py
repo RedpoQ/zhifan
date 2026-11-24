@@ -164,6 +164,19 @@ def validate_corpus(corpus: Mapping[str, Any], *, legal_routes: Iterable[tuple[s
                     if not isinstance(item["weight"], (int, float)) or item["weight"] <= 0:
                         errors.append(f"{case_id}: rubric weight must be positive")
                         break
+        protocol = case.get("protocol")
+        if protocol is not None:
+            if not isinstance(protocol, Mapping):
+                errors.append(f"{case_id}: protocol must be an object")
+            else:
+                change = protocol.get("modeChange")
+                if change is not None and (
+                    not isinstance(change, Mapping) or set(change) != {"from", "to"}
+                ):
+                    errors.append(f"{case_id}: protocol.modeChange must be {{from, to}}")
+                activated = protocol.get("activatedSkill")
+                if activated is not None and not isinstance(activated, str):
+                    errors.append(f"{case_id}: protocol.activatedSkill must be a string")
         budget = case["costBudget"]
         if not isinstance(budget, Mapping) or not {"maxCalls", "maxInputTokens", "maxOutputTokens"} <= set(budget):
             errors.append(f"{case_id}: costBudget must carry maxCalls/maxInputTokens/maxOutputTokens")
@@ -187,6 +200,84 @@ def _material_unit_ids(context: Mapping[str, Any]) -> set[str] | None:
     if not isinstance(units, list):
         return None
     return {str(unit.get("id")) for unit in units if isinstance(unit, Mapping)}
+
+
+def routing_report(
+    corpus: Mapping[str, Any],
+    *,
+    route_fn: Any,
+    compatible: Mapping[str, set[str]],
+    effective_mode_fn: Any = None,
+) -> dict[str, Any]:
+    """Model-free check that every corpus expectation is reachable by the router.
+
+    ``route_fn(*, mode, learner_request, compatible)`` is the product's
+    deterministic router and ``compatible`` maps mode -> allowed skill ids; both
+    are injected so this module stays a pure data layer.
+
+    Per case it reports, for each expected route's mode:
+
+    * ``deterministic``: what the router selects for the first turn;
+    * ``offered``: whether the expected skill is among the candidates;
+    * ``reachableByDeterministicRouter`` / ``reachableByRunSelection``.
+
+    ``reachableByRunSelection`` is the Native path: the model may activate any
+    offered candidate, so a case is achievable even when the deterministic
+    selection differs. Cases that are neither are corpus or contract bugs - the
+    test asserts there are none.
+    """
+
+    rows = []
+    for case in corpus["cases"]:
+        first_turn = case["turns"][0]
+        modes = {}
+        for route in case["expectedRoutes"]:
+            mode = route["mode"]
+            allowed = set(compatible.get(mode, set()))
+            resolved = route_fn(
+                mode=mode, learner_request=first_turn, compatible=frozenset(allowed))
+            selected = resolved.selected
+            offered = set(resolved.candidates)
+            modes[mode] = {
+                "deterministic": selected,
+                "candidates": sorted(offered),
+                "expectedSkill": route["skill"],
+                "offered": route["skill"] in offered,
+                "reachableByDeterministicRouter": selected == route["skill"],
+                "reachableByRunSelection": route["skill"] in offered,
+            }
+        effective = None
+        if effective_mode_fn is not None:
+            requested = case.get("requestedMode") or case["expectedRoutes"][0]["mode"]
+            resolved_mode = effective_mode_fn(requested, first_turn)
+            effective = {requested: getattr(resolved_mode, "value", resolved_mode)}
+        rows.append({"caseId": case["id"], "split": case["split"], "modes": modes,
+                     "effectiveModes": effective})
+    unreachable = [
+        {"caseId": row["caseId"], "mode": mode}
+        for row in rows for mode, data in row["modes"].items()
+        if not data["reachableByRunSelection"] and not data["reachableByDeterministicRouter"]
+    ]
+    deterministic = sum(
+        1 for row in rows if any(data["reachableByDeterministicRouter"]
+                                 for data in row["modes"].values()))
+    by_selection = sum(
+        1 for row in rows if any(data["reachableByRunSelection"]
+                                 for data in row["modes"].values()))
+    mode_changes = [
+        {"caseId": row["caseId"], "changes": {mode: value for mode, value in (row["effectiveModes"] or {}).items()
+                                             if value != mode}}
+        for row in rows if row["effectiveModes"]
+        and any(value != mode for mode, value in row["effectiveModes"].items())
+    ]
+    return {
+        "cases": len(rows),
+        "reachableByDeterministicRouter": deterministic,
+        "reachableByRunSelection": by_selection,
+        "unreachable": unreachable,
+        "modeChanges": mode_changes,
+        "rows": rows,
+    }
 
 
 def select_cases(corpus: Mapping[str, Any], *, split: str | None = None) -> list[dict[str, Any]]:
@@ -387,5 +478,6 @@ def summarize(
 
 __all__ = [
     "CORPUS_PATH", "CORPUS_VERSION", "METRIC_CONTRACT", "REQUIRED_CASE_CLASSES",
-    "SPLITS", "load_corpus", "plan_corpus", "select_cases", "summarize", "validate_corpus",
+    "SPLITS", "load_corpus", "plan_corpus", "routing_report", "select_cases",
+    "summarize", "validate_corpus",
 ]

@@ -27,6 +27,33 @@ DEFAULT_REPLY_TEXT = "好的，我们先定位到这个概念的边界。"
 _SECRET_HEADERS = {"authorization", "x-api-key", "api-key"}
 
 
+def text_reply(text: str) -> dict[str, Any]:
+    """A plain assistant message with usage."""
+
+    reply = _default_reply()
+    reply["choices"][0]["message"]["content"] = text
+    return reply
+
+
+def tool_call_reply(
+    name: str, arguments: dict[str, Any], *, call_id: str = "call_1",
+) -> dict[str, Any]:
+    """An assistant turn whose only content is one tool call."""
+
+    reply = _default_reply()
+    reply["choices"][0]["message"] = {
+        "role": "assistant",
+        "content": "",
+        "tool_calls": [{
+            "id": call_id,
+            "type": "function",
+            "function": {"name": name, "arguments": json.dumps(arguments, ensure_ascii=False)},
+        }],
+    }
+    reply["choices"][0]["finish_reason"] = "tool_calls"
+    return reply
+
+
 def _default_reply() -> dict[str, Any]:
     return {
         "id": "chatcmpl-fixture",
@@ -50,6 +77,16 @@ class ProviderCapture:
     def __init__(self) -> None:
         self.requests: list[dict[str, Any]] = []
         self.reply: dict[str, Any] = _default_reply()
+        #: Optional ordered script; each entry answers one chat completion. When
+        #: exhausted the last entry repeats (the run then settles on it).
+        self.script: list[dict[str, Any]] = []
+
+    def next_reply(self) -> dict[str, Any]:
+        if self.script:
+            index = min(len([r for r in self.requests if r["path"].endswith("/chat/completions")]) - 1,
+                        len(self.script) - 1)
+            return self.script[max(index, 0)]
+        return self.reply
 
     def chat_bodies(self) -> list[dict[str, Any]]:
         return [item["body"] for item in self.requests if item["path"].endswith("/chat/completions")]
@@ -78,7 +115,7 @@ class _Handler(BaseHTTPRequestHandler):
             },
             "body": body,
         })
-        payload = json.dumps(self.capture.reply, ensure_ascii=False).encode("utf-8")
+        payload = json.dumps(self.capture.next_reply(), ensure_ascii=False).encode("utf-8")
         self.send_response(200)
         self.send_header("Content-Type", "application/json; charset=utf-8")
         self.send_header("Content-Length", str(len(payload)))
@@ -100,8 +137,9 @@ class _Handler(BaseHTTPRequestHandler):
 class FakeOpenAIProvider:
     """Context manager serving ``/v1/chat/completions`` on a loopback port."""
 
-    def __init__(self) -> None:
+    def __init__(self, script: list[dict[str, Any]] | None = None) -> None:
         self.capture = ProviderCapture()
+        self.capture.script = list(script or [])
         self._server: ThreadingHTTPServer | None = None
         self._thread: threading.Thread | None = None
 
@@ -131,4 +169,7 @@ class FakeOpenAIProvider:
         return f"http://127.0.0.1:{self.port}/v1"
 
 
-__all__ = ["DEFAULT_REPLY_TEXT", "FakeOpenAIProvider", "ProviderCapture"]
+__all__ = [
+    "DEFAULT_REPLY_TEXT", "FakeOpenAIProvider", "ProviderCapture", "text_reply",
+    "tool_call_reply",
+]

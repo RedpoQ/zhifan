@@ -20,6 +20,7 @@ from pathlib import Path
 
 import pytest
 
+from app.services.agent.skills.routing import route_skill
 from app.services.agent.teaching import COMPATIBLE_SKILLS
 from tests.evals import coach_eval_harness as harness
 from tests.evals import coach_eval_runner as runner
@@ -34,6 +35,21 @@ LEGAL_ROUTES = {
 @pytest.fixture(scope="module")
 def corpus():
     return harness.load_corpus()
+
+
+def _routing_report(corpus):
+    try:
+        from app.services.agent.teaching import effective_teaching_mode
+    except ImportError:  # pragma: no cover - version dependent
+        effective_teaching_mode = None
+    return harness.routing_report(
+        corpus,
+        route_fn=lambda *, mode, learner_request, compatible: route_skill(
+            mode=mode, learner_request=learner_request, compatible=compatible),
+        compatible={mode.value: {skill.value for skill in skills}
+                    for mode, skills in COMPATIBLE_SKILLS.items()},
+        effective_mode_fn=effective_teaching_mode,
+    )
 
 
 def test_corpus_is_structurally_valid(corpus):
@@ -234,6 +250,48 @@ def test_summary_flags_false_trigger_recall_miss_and_leaks(corpus):
     expected_denominator = 1 if with_required["expectNoIntervention"] else 0
     assert metrics["falseTriggerRate"]["n"] == expected_denominator
     assert metrics["falseTriggerRate"]["triggered"] == expected_denominator
+
+
+# ---------------------------------------------------------------------------
+# Corpus expectations vs the real deterministic router (no model)
+# ---------------------------------------------------------------------------
+
+
+def test_every_expected_route_is_reachable_by_the_product_router(corpus):
+    """语料不能要求一个产品根本给不出的路由：候选之外即语料/合同 bug。"""
+
+    report = _routing_report(corpus)
+    assert report["unreachable"] == []
+    assert report["reachableByRunSelection"] == report["cases"] == len(corpus["cases"])
+
+
+def test_a_majority_of_cases_resolve_without_any_model(corpus):
+    """确定性路由能覆盖多少用例，是"不需要模型也能验收"的量化边界。"""
+
+    report = _routing_report(corpus)
+    assert report["reachableByDeterministicRouter"] >= report["cases"] // 2
+    for row in report["rows"]:
+        for mode, data in row["modes"].items():
+            if data["reachableByDeterministicRouter"]:
+                assert data["deterministic"] == data["expectedSkill"]
+            assert data["offered"], f"{row['caseId']}/{mode}"
+
+
+def test_explicit_exit_case_declares_the_mode_change(corpus):
+    """学员明确要完整答案的用例必须声明模式变化，且与有效 mode 解析一致。"""
+
+    case = next(case for case in corpus["cases"] if case["id"] == "dev-16-explicit-full-answer")
+    assert case["requestedMode"] == "independent_practice"
+    assert case["protocol"]["modeChange"] == {"from": "independent_practice", "to": "direct_answer"}
+    assert [route["mode"] for route in case["expectedRoutes"]] == ["direct_answer", "direct_answer"]
+
+    try:
+        from app.services.agent.teaching import effective_teaching_mode
+    except ImportError:
+        pytest.skip("此版本没有 effective_teaching_mode（后端落地后该断言会执行）")
+    report = _routing_report(corpus)
+    assert {"caseId": case["id"],
+            "changes": {"independent_practice": "direct_answer"}} in report["modeChanges"]
 
 
 def test_no_coach_eval_code_performs_network_io():

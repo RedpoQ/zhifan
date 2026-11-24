@@ -33,6 +33,7 @@ import json
 import os
 import sys
 import time
+from pathlib import Path
 
 MODE = os.environ.get("FAKE_DSH_MODE", "ok")
 LOG = os.environ.get("FAKE_DSH_LOG")
@@ -243,6 +244,22 @@ def main(argv: list[str]) -> int:
         if not os.path.isfile(patch):
             sys.stderr.write(f"fake-dsh: missing patch {patch}\n")
             return 2
+    # Test-only capture (QA-COACH-EVAL-02): the *content* of every --patch file
+    # exactly as the launch saw it. The DSH trusted layer is that YAML overlay, so
+    # a wiring test has to read the bytes, not the flags. Unset = no behaviour
+    # change.
+    prompt_log = os.environ.get("STUB_DSH_PROMPT_LOG")
+    if prompt_log:
+        records = []
+        for patch in patches:
+            try:
+                text = Path(patch).read_text(encoding="utf-8")
+            except OSError:
+                text = ""
+            records.append({"path": patch, "text": text})
+        with open(prompt_log, "a", encoding="utf-8", newline="\n") as handle:
+            handle.write(json.dumps({"method": "launch/patches", "patches": records},
+                                    ensure_ascii=False) + "\n")
 
     if MODE == "pollute":
         sys.stdout.write("this line is not a JSON-RPC frame\n")
