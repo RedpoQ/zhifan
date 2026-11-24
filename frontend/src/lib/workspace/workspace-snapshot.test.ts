@@ -38,6 +38,33 @@ describe('快照往返', () => {
     expect(decoded.state.viewStates).toEqual({ 'pane_1::tab_1': { scrollTop: 120 } })
   })
 
+  it('讲解标签（含版本）往返后仍是两份不同内容，不退回占位', () => {
+    const store = createWorkspaceStore({ workspaceId: 'ws_1' })
+    store.openTab({ kind: 'explainer', id: 'art_a', revision: 1 })
+    const secondPane = store.split('pane_1', 'horizontal')
+    if (!secondPane) throw new Error('split failed')
+    // 同一 artifact 的新版本：与上一份并存，不是替换。
+    store.openTab({ kind: 'explainer', id: 'art_a', revision: 2 }, { paneId: secondPane })
+
+    const decoded = deserializeWorkspace(serializeWorkspace(store.getSnapshot()))
+    expect(decoded.ok).toBe(true)
+    if (!decoded.ok) throw new Error(decoded.reason)
+
+    const restored = createWorkspaceStore()
+    restored.restoreState(decoded.state)
+    expect(restored.getSnapshot().layout.panes).toEqual(store.getSnapshot().layout.panes)
+    expect(restored.getSnapshot().layout.panes.pane_1.tabs[0]!.content).toEqual({
+      kind: 'explainer',
+      id: 'art_a',
+      revision: 1,
+    })
+    expect(restored.getSnapshot().layout.panes.pane_2.tabs[0]!.content).toEqual({
+      kind: 'explainer',
+      id: 'art_a',
+      revision: 2,
+    })
+  })
+
   it('快照里的 panes 按树序输出', () => {
     const snapshot = snapshotFromState(stateWithTwoPanes())
     expect(snapshot.panes.map((pane) => pane.paneId)).toEqual(['pane_1', 'pane_2'])

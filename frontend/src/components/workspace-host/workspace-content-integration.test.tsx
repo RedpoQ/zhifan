@@ -314,6 +314,44 @@ describe('同类内容多实例（讲解）', () => {
   })
 })
 
+
+describe('讲解标签的快照恢复', () => {
+  it('关闭应用后重新打开：讲解标签按原 artifact/版本恢复并重新渲染', async () => {
+    vi.mocked(getArtifact).mockImplementation(async (artifactId: string) =>
+      artifactId === 'art_explain_2'
+        ? ({ ...EXPLAINER_ARTIFACT, artifactId: 'art_explain_2', revision: 5 } as never)
+        : (EXPLAINER_ARTIFACT as never),
+    )
+
+    const store = createWorkspaceStore({ workspaceId: 'ws_1' })
+    store.openTab({ kind: 'explainer', id: 'art_explain_1', revision: 2 })
+    const secondPane = store.split('pane_1', 'vertical')
+    if (!secondPane) throw new Error('split failed')
+    store.openTab({ kind: 'explainer', id: 'art_explain_2', revision: 5 }, { paneId: secondPane })
+
+    const serialized = serializeWorkspace(store.getSnapshot())
+    store.reset()
+
+    const decoded = deserializeWorkspace(serialized)
+    expect(decoded.ok).toBe(true)
+    if (!decoded.ok) throw new Error(decoded.reason)
+    const restored = createWorkspaceStore()
+    restored.restoreState(decoded.state)
+    mountHost(restored)
+
+    await waitFor(() => expect(screen.getAllByTestId('explainer-view')).toHaveLength(2))
+    expect(
+      screen.getAllByTestId('explainer-view').map((node) => node.getAttribute('data-artifact-id')),
+    ).toEqual(['art_explain_1', 'art_explain_2'])
+    // 恢复的是两个不同的标签，不是同一个内容被覆盖成最后一个。
+    expect(
+      Object.values(restored.getSnapshot().layout.panes).flatMap((pane) =>
+        pane.tabs.map((tab) => tab.tabId),
+      ),
+    ).toHaveLength(2)
+  })
+})
+
 describe('内容注册', () => {
   it('note/reading/review/openui 用真实视图，document/lesson/practice 用可读占位', async () => {
     const store = createWorkspaceStore({ workspaceId: 'ws_1' })
