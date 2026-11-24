@@ -526,8 +526,11 @@ def _thread_section(thread: Mapping[str, object]) -> str:
     if problem_statement:
         lines.append(f"当前题目：{problem_statement}")
     checkpoint_summary = _text(thread.get("checkpointSummary"))
+    # A checkpoint summary is derived text the learner confirmed, not the transcript
+    # it was derived from; saying so keeps it from being treated as a record.
     lines.append(
-        f"断点：{checkpoint_summary}" if checkpoint_summary else "断点：（用户还没有记录断点）"
+        f"断点（派生摘要，可能不完整）：{checkpoint_summary}"
+        if checkpoint_summary else "断点：（用户还没有记录断点）"
     )
     next_action = _text(thread.get("nextAction"))
     lines.append(
@@ -680,7 +683,13 @@ def _history_section(
         lines.append(f"（更早的 {omitted} 条消息因长度限制没有发送。）")
     if truncated:
         lines.append("（最新一轮的内容因长度限制被截断，末尾不完整。）")
-    role_labels = {"user": "用户", "assistant": "助手"}
+    # Provenance is part of the data, not an assumption the model has to make: a
+    # previous assistant turn is the product's own earlier output and never a fact
+    # about the learner, while a learner turn is their raw record.
+    role_labels = {
+        "user": "用户（原始记录）",
+        "assistant": "助手（模型先前输出，未经核实）",
+    }
     for message in history:
         role = _text(message.get("role")) or "user"
         content = _text(message.get("content")) or ""
