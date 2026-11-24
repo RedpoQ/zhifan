@@ -25,16 +25,23 @@ import {
   AgentApiError,
   TERMINAL_RUN_STATES,
   cancelRun,
+  confirmAction as requestConfirmAction,
   createRun,
   getLearningContext,
   getRun,
   getRunEvents,
   listConversationArtifacts,
   listMessages,
+  rejectAction as requestRejectAction,
 } from '@/lib/clients/agent'
 import type { LearningContextPreview, RunView, TeachingMode } from '@/lib/clients/agent'
 import { modelGuidance } from '@/lib/model-guidance'
 import { AgentRunTracker, type RunTrackerSnapshot } from '@/lib/clients/agent-runs'
+import {
+  describeActionFailure,
+  readPendingToolActions,
+  type PendingToolAction,
+} from '@/lib/agent/tool-actions'
 import {
   DEFAULT_TEACHING_MODE,
   resolveTeachingMode,
@@ -151,6 +158,23 @@ export type AgentSessionSnapshot = {
   artifactIds: string[]
   /** 线程模式下异步产出但用户尚未在中央查看的 OpenUI 卡片标识（用于非抢焦提醒）。 */
   pendingArtifactIds: string[]
+  /**
+   * 当前 run 里等待用户确认的工具提议（`awaiting_confirmation`）。
+   *
+   * 只来自 run 事件流（`tool_proposed`），本端已接受/拒绝过的不再出现；
+   * 不接受就等于不处理：面板不会自己替用户点。
+   */
+  pendingActions: PendingToolAction[]
+  /** 最近一次接受/拒绝的结果（失败时说清原因）；没有动作时为空。 */
+  actionFeedback: ToolActionFeedback | null
+}
+
+/** 接受/拒绝一个工具提议的结果。 */
+export type ToolActionFeedback = {
+  actionId: string
+  status: 'working' | 'applied' | 'failed'
+  /** 用户文案；`working` 时为 null。 */
+  message: string | null
 }
 
 /**
@@ -178,6 +202,14 @@ export type AgentSessionStore = {
   newConversation(): void
   /** 改变教学模式（先诊后教 / 直接拆解 / 直接考我）。 */
   setTeachingMode(mode: TeachingMode): void
+  /**
+   * 接受/拒绝一个等待确认的工具提议（`awaiting_confirmation`）。
+   *
+   * 只发用户明确的那一次请求：成功就把该提议从列表里去掉，失败留下可读原因，
+   * 不静默重试、也不自己替用户确认。
+   */
+  confirmToolAction(actionId: string): Promise<boolean>
+  rejectToolAction(actionId: string): Promise<boolean>
   /** 提交 OpenUI 作答后触发 Agent 诊断解剖反馈。 */
   notifyPracticeSubmission(submission: OpenUISubmission): Promise<boolean>
   /** 用户改变学习上下文选择：重新预览（同一份解析函数，所见即所发）。 */
@@ -238,6 +270,8 @@ function emptySnapshot(): AgentSessionSnapshot {
     teachingMode: DEFAULT_TEACHING_MODE,
     artifactIds: [],
     pendingArtifactIds: [],
+    pendingActions: [],
+    actionFeedback: null,
   }
 }
 
@@ -525,6 +559,14 @@ export function createAgentSessionStore(): AgentSessionStore {
    */
   let modeChosenInScope = false
 
+  /**
+   * 本端已经接受/拒绝过的提议。事件流是服务端事实、不会因为本端处理而改变，
+   * 所以「处理过的就不再显示」靠这个集合，而不是去改事件。
+   */
+  const resolvedActions = new Set<string>()
+  /** 正在处理的那一项；一次只处理一个，避免连点发出两次确认。 */
+  let actionInFlight: string | null = null
+
   function stopTracker(): void {
     tracker?.stop()
     unsubscribeTracker?.()
@@ -537,8 +579,10 @@ export function createAgentSessionStore(): AgentSessionStore {
     generation += 1
     inFlight?.abort()
     inFlight = null
+    actionInFlight = null
+    resolvedActions.clear()
     stopTracker()
-    patch({ sending: false, run: null })
+    patch({ sending: false, run: null, pendingActions: [], actionFeedback: null })
   }
 
   function runActive(): boolean {
@@ -571,6 +615,8 @@ export function createAgentSessionStore(): AgentSessionStore {
       const inThread = Boolean(state.context.selection.studyThreadId)
       patch({
         run: snapshot,
+        // 每次轮询重新算：新提议出现就出现，本端处理过的靠 resolvedActions 过滤。
+        pendingActions: readPendingToolActions(snapshot.events, resolvedActions),
         ...(newlyReady.length > 0
           ? {
               artifactIds: [...state.artifactIds, ...newlyReady],
@@ -646,6 +692,44 @@ export function createAgentSessionStore(): AgentSessionStore {
             ? '这个对话在本地服务里找不到了；可以点“新对话”重新开始。'
             : describeRunError(reason),
       })
+    }
+  }
+
+  /**
+   * 接受/拒绝一个等待确认的提议。
+   *
+   * 为什么要单独一层而不是在组件里直接调 client：失败文案、去重（一次只处理
+   * 一个）、处理过的提议不再出现、结果通知都属于会话状态，面板只是渲染者。
+   */
+  async function handleToolAction(
+    actionId: string,
+    kind: 'confirm' | 'reject',
+  ): Promise<boolean> {
+    if (!actionId || actionInFlight) return false
+    actionInFlight = actionId
+    patch({ actionFeedback: { actionId, status: 'working', message: null } })
+    try {
+      if (kind === 'confirm') await requestConfirmAction(actionId)
+      else await requestRejectAction(actionId, 'user')
+      resolvedActions.add(actionId)
+      patch({
+        pendingActions: state.pendingActions.filter((action) => action.actionId !== actionId),
+        actionFeedback: {
+          actionId,
+          status: 'applied',
+          // 接受只代表「授权已签发」；是否继续执行是服务端的事，不替它宣布完成。
+          message:
+            kind === 'confirm'
+              ? '已接受：授权已签发。如果运行一直停在「等待确认」，说明服务端还没恢复执行，可以点「停止」。'
+              : '已拒绝：这次不会执行任何写入。如果运行一直停在「等待确认」，可以点「停止」。',
+        },
+      })
+      return true
+    } catch (reason) {
+      patch({ actionFeedback: { actionId, status: 'failed', message: describeActionFailure(reason) } })
+      return false
+    } finally {
+      actionInFlight = null
     }
   }
 
@@ -986,6 +1070,9 @@ export function createAgentSessionStore(): AgentSessionStore {
       })
       // 新对话是新的作用域：上一个对话里「已显式选过」的记账不跟过来。
       modeChosenInScope = false
+      // 提议与处理结果属于上一个 run/对话。
+      resolvedActions.clear()
+      actionInFlight = null
       writeSessionMemory({ conversationId: null, runId: null, selection: state.context.selection })
     },
 
@@ -1023,6 +1110,8 @@ export function createAgentSessionStore(): AgentSessionStore {
         context: { ...EMPTY_CONTEXT, selection: nextSelection },
       })
       modeChosenInScope = false
+      resolvedActions.clear()
+      actionInFlight = null
       writeSessionMemory({
         conversationId,
         runId: null,
@@ -1095,6 +1184,14 @@ export function createAgentSessionStore(): AgentSessionStore {
       patch({ blockedRunId: null, error: null })
       await refreshTranscript()
       return true
+    },
+
+    async confirmToolAction(actionId) {
+      return handleToolAction(actionId, 'confirm')
+    },
+
+    async rejectToolAction(actionId) {
+      return handleToolAction(actionId, 'reject')
     },
 
     openNoteDraft(message) {
@@ -1258,6 +1355,8 @@ export function createAgentSessionStore(): AgentSessionStore {
       previewAbort = null
       patch({ ...emptySnapshot(), error: null })
       modeChosenInScope = false
+      resolvedActions.clear()
+      actionInFlight = null
       writeSessionMemory({ conversationId: null, runId: null, selection: EMPTY_CONTEXT_SELECTION })
     },
   }
