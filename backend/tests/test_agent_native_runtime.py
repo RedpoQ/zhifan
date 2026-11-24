@@ -164,7 +164,11 @@ def test_native_runtime_executes_artifact_tool_and_emits_artifact_ready(tmp_path
             assert "tools" in payload
             tool_names = [t["function"]["name"] for t in payload["tools"]]
             assert "artifact_create" in tool_names
-            assert "note_create" not in tool_names
+            # Native note writes are offered as proposals only; the unchanged
+            # ``note.link`` declaration stays off because it is unavailable.
+            assert "note_create" in tool_names
+            assert "note_patch" in tool_names
+            assert "note_link" not in tool_names
             # #131: the outgoing request (captured here at the HTTP boundary) must
             # carry the v2 catalog guidance in the system message. This proves the
             # runtime wires the prompt; it does not prove a model obeys it.

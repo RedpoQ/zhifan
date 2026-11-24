@@ -55,8 +55,10 @@ LEARNING_CONTEXT = {
 HISTORY_TURN = "先复习一下遍历的定义。"
 TEACHING = TeachingMode.GUIDED.value
 
-#: Product read surface (read tools + artifact.create), declared independently of
-#: the adapter expression so a widening fails here first.
+#: Product Native surface: read tools + ``artifact.create`` + the two note
+#: tools that Native may only *propose* (their handler never runs until the
+#: user confirms). Declared independently of the adapter expression so a
+#: widening fails here first.
 EXPECTED_NATIVE_TOOL_WIRE_NAMES = {
     "document_chunk_sources",
     "document_list",
@@ -65,6 +67,8 @@ EXPECTED_NATIVE_TOOL_WIRE_NAMES = {
     "review_queue",
     "review_task",
     "artifact_create",
+    "note_create",
+    "note_patch",
 }
 
 

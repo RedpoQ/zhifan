@@ -141,14 +141,16 @@ def test_native_tool_surface_is_never_wider_than_the_run_policy(tmp_path: Path) 
     sent = {item["function"]["name"] for item in body["tools"]}
     policy = settled.config["toolPolicy"]
     allowed = {decision["tool"] for decision in policy["decisions"] if decision["allowed"]}
+    # Only the WRITE that still opens its own connection is absent; the two note
+    # tools are on the wire because Native may propose them.
     wire_allowed = {name.replace(".", "_") for name in allowed} - {
-        "activity_record_external", "note_create", "note_patch"}
+        "activity_record_external"}
     assert sent == wire_allowed, "the wire surface must equal the policy's executable subset"
 
     if fx.SUPPORTS_AUTHORIZED_MATERIAL:
         # Reads are closed without a server-confirmed material stamp, and the
         # reason is explicit rather than a silent omission.
-        assert sent == {"artifact_create"}
+        assert sent == {"artifact_create", "note_create", "note_patch"}
         reasons = {decision["tool"]: decision["reason"] for decision in policy["decisions"]}
         for tool in ("document.chunk_sources", "document.list", "document.read_unit",
                      "document.search", "review.queue", "review.task"):
@@ -157,10 +159,13 @@ def test_native_tool_surface_is_never_wider_than_the_run_policy(tmp_path: Path) 
     else:
         assert sent == EXPECTED_NATIVE_TOOL_WIRE_NAMES
 
-    # Write tools never reach the model, whatever the policy says.
+    # Whatever the policy says, these write tools never reach the model.
     for write_tool in ("goal_create", "plan_propose", "review_record_attempt", "note_link",
-                       "activity_record_external", "note_create", "note_patch"):
+                       "activity_record_external"):
         assert write_tool not in sent
+    # The two Native note tools ARE offered, as proposals: being on the wire does
+    # not let them write before the user confirms.
+    assert {"note_create", "note_patch"} <= sent
     for item in body["tools"]:
         assert item["type"] == "function"
         assert item["function"]["parameters"]["type"] == "object"
@@ -194,7 +199,7 @@ def test_native_reads_open_only_with_an_authorized_material_stamp(tmp_path: Path
     reasons = {decision["tool"]: decision["reason"] for decision in policy["decisions"]}
     # One explicitly selected unit opens exactly one read: no listing, no search,
     # no review queue browsing. artifact.create is a write, not a read.
-    assert sent == {"artifact_create", "document_read_unit"}
+    assert sent == {"artifact_create", "document_read_unit", "note_create", "note_patch"}
     assert reasons["document.read_unit"] == "allowed"
     for closed in ("document.list", "document.search", "document.chunk_sources",
                    "review.queue", "review.task"):

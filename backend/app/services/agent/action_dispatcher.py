@@ -35,12 +35,18 @@ from __future__ import annotations
 import hashlib
 import json
 import logging
+import threading
 from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime
 from typing import TYPE_CHECKING, Callable, Mapping
 from uuid import uuid4
 
-from app.services.agent.agent_store import ActionRecord, AgentStore, WriteTransaction
+from app.services.agent.agent_store import (
+    ActionRecord,
+    AgentStore,
+    RunRecord,
+    WriteTransaction,
+)
 from app.services.agent.authorization import AuthorizationError, AuthorizationService
 from app.services.agent.run_service import (
     AgentError,
@@ -57,6 +63,7 @@ from app.services.agent.tools import (
     ToolResult,
     ToolRisk,
     ToolSpec,
+    WriteTarget,
 )
 
 logger = logging.getLogger(__name__)
@@ -79,6 +86,18 @@ _APPLY_CONFIRMED = "apply_confirmed"
 #: ``ToolSpec`` default of ``False``; READ/PROPOSE honour ``requires_grant``
 #: exactly as before.
 GRANT_FREE_WRITE_TOOL = "artifact.create"
+
+#: How long a waiting live run sleeps before re-reading the action row. The
+#: persisted row is the decision source; the wake-up event only shortens the
+#: wait, so a missed notification costs at most this much latency.
+DECISION_POLL_SECONDS = 0.25
+
+#: Statuses a decision can end in for a waiting live run.
+DECISION_CONFIRMED = CONFIRMED_STATUS
+DECISION_REJECTED = REJECTED_STATUS
+DECISION_APPLIED = APPLIED_STATUS
+DECISION_CANCELLED = "cancelled"
+DECISION_GONE = "gone"
 
 
 def _requires_authorization(spec: ToolSpec) -> bool:
@@ -107,12 +126,6 @@ class ActionNotFound(AgentError):
 
 class ToolPolicyDenied(ToolNotAllowed):
     code = "tool_not_allowed"
-
-
-@dataclass(frozen=True, slots=True)
-class WriteTarget:
-    resource_id: str
-    expected_revision: int
 
 
 @dataclass(frozen=True, slots=True)
@@ -187,6 +200,11 @@ class ActionDispatcher:
         # rather than guessed. A write tool without a reader cannot claim a
         # revision match.
         self._revision_reader = revision_reader
+        # Decision wake-ups for proposals made by a live runtime. The persisted
+        # action row stays the source of truth; these events only keep a waiting
+        # worker from sleeping on a decision that already landed.
+        self._decision_lock = threading.Lock()
+        self._decision_events: dict[str, threading.Event] = {}
 
     # -- proposals --------------------------------------------------------
     def propose(
@@ -212,7 +230,14 @@ class ActionDispatcher:
             revisions={},
             created_at=self._clock(),
         )
-        preview: dict[str, object] = {"actionId": record.id, "tool": record.tool_name}
+        preview: dict[str, object] = {
+            "actionId": record.id,
+            "tool": record.tool_name,
+            # What the user is asked to confirm: the validated visible fields
+            # only. No run id, authorization reference or fingerprint travels in
+            # the preview - the fingerprint stays server-side.
+            "arguments": dict(command.payload),
+        }
         if command.target is not None:
             preview["target"] = {
                 "resourceId": command.target.resource_id,
@@ -251,6 +276,7 @@ class ActionDispatcher:
             )
             txn.update_action(action_id, status=CONFIRMED_STATUS)
             self._record_decision_event(txn, record, CONFIRMED_STATUS)
+        self._signal_decision(action_id)
         return {
             "actionId": action_id,
             "authorizationRef": grant.ref,
@@ -268,6 +294,7 @@ class ActionDispatcher:
             updated = txn.update_action(action_id, status=REJECTED_STATUS)
             self._record_decision_event(txn, record, REJECTED_STATUS)
         assert updated is not None
+        self._signal_decision(action_id)
         return updated
 
     def _record_decision_event(
@@ -294,6 +321,18 @@ class ActionDispatcher:
         if record is None:
             raise ActionNotFound(f"action {action_id} does not exist")
         run = txn.get_run(record.run_id)
+        # A Native proposal can only be executed by the run that made it, and the
+        # run lives in a conversation. Both halves of that scope are therefore
+        # mandatory for this class of proposal: an un-scoped confirm would let a
+        # caller react to an action id it only observed, without naming the run
+        # and conversation the user actually saw. Every other (legacy) path keeps
+        # the optional behaviour it has today.
+        spec = self._catalog.get(record.tool_name)
+        native = spec is not None and spec.native_proposal
+        if native and (run_id is None or conversation_id is None):
+            raise ActionNotFound(
+                "a native proposal is decided with its run and conversation"
+            )
         if (run_id is not None or conversation_id is not None) and (
             run is None or run.id != run_id or run.conversation_id != conversation_id
         ):
@@ -308,6 +347,194 @@ class ActionDispatcher:
 
     def get_action(self, action_id: str) -> ActionRecord:
         return self._require_action(action_id)
+
+    # -- live-run proposals ------------------------------------------------
+    #
+    # A Native run that can only *propose* a write keeps the validated command in
+    # memory and waits here. The user's decision is a persisted row (the same
+    # source the HTTP confirm/reject path writes), so a decision that landed
+    # before the wait started is not lost; the in-process event only shortens the
+    # wait. Execution stays with the waiting run: the request thread must never
+    # recompose and run a command on its behalf.
+
+    def await_decision(
+        self,
+        action_id: str,
+        *,
+        should_stop: Callable[[], bool] = lambda: False,
+    ) -> str:
+        """Block until the proposal is decided; return the deciding status.
+
+        Returns ``confirmed``, ``rejected``, ``applied`` (a replay already won),
+        ``gone`` (the row disappeared) or ``cancelled`` (the caller's run was
+        terminated). ``should_stop`` is checked between reads, so a cancel wakes
+        the wait even when no decision ever arrives.
+        """
+
+        event = self._decision_event(action_id)
+        try:
+            while True:
+                record = self._store.get_action(action_id)
+                if record is None:
+                    return DECISION_GONE
+                if record.status == DECISION_CONFIRMED:
+                    return DECISION_CONFIRMED
+                if record.status == DECISION_REJECTED:
+                    return DECISION_REJECTED
+                if record.status == DECISION_APPLIED:
+                    return DECISION_APPLIED
+                if should_stop():
+                    return DECISION_CANCELLED
+                event.wait(DECISION_POLL_SECONDS)
+                event.clear()
+        finally:
+            with self._decision_lock:
+                if self._decision_events.get(action_id) is event:
+                    self._decision_events.pop(action_id, None)
+
+    def enter_native_wait(self, run_id: str) -> RunRecord:
+        """Move the waiting live run to ``awaiting_confirmation``.
+
+        The state owner stays ``RunService`` on purpose: this is the same
+        transition the API/UI read, not a second flag. A run that already moved
+        on returns as it is, and the caller must stop when it is not awaiting.
+        """
+
+        return self._runs.request_confirmation(run_id)
+
+    def leave_native_wait(self, run_id: str) -> RunRecord:
+        """Return the live run to ``running`` after its decision was handled.
+
+        Compare-and-set from ``awaiting_confirmation``: if a cancel landed first,
+        the terminal record is returned and nothing is revived.
+        """
+
+        return self._runs.resume_after_confirmation(run_id)
+
+    def complete_native_proposal(
+        self,
+        action_id: str,
+        *,
+        run_id: str,
+        tool_name: str,
+        command: WriteCommand,
+    ) -> ToolResult:
+        """Run a confirmed native proposal exactly once, in one transaction.
+
+        The waiting run holds the validated command; this method re-checks inside
+        the write transaction that the action is still the same confirmed
+        proposal for the same run (fingerprint), and that the run is still
+        active. The note owner then re-reads the target revision in that same
+        transaction, so the confirmed version - not a version read earlier - is
+        the one edited. The note row, the ``applied`` receipt and the
+        ``tool_result`` event commit together and are returned only after the
+        commit, so the model never sees an uncommitted result.
+
+        A failure rolls the whole transaction back (nothing written) and is
+        announced as a terminal ``tool_result`` with ``status="failed"``: the
+        action row keeps ``confirmed`` because the frozen status set has no
+        ``failed``, and an exhausted confirmation is not silently retried.
+        """
+
+        spec = self._catalog.require(tool_name)
+        if not spec.native_proposal or spec.handler is None:
+            raise ToolNotAllowed(
+                f"{tool_name} is not a native proposal tool",
+                detail={"reason": "not_a_native_proposal", "tool": tool_name},
+            )
+        fingerprint = fingerprint_of(tool_name, command)
+        if self._failed_attempt(action_id=action_id, run_id=run_id, fingerprint=fingerprint):
+            # This confirmation already ran and failed; the row keeps
+            # ``confirmed`` because there is no ``failed`` status, so the event
+            # log is the durable marker that stops a second execution.
+            raise InvalidTransition(
+                "this confirmation already failed; ask for a new proposal",
+                detail={"reason": "execution_failed", "actionId": action_id},
+            )
+        decided = False
+        try:
+            with self._store.write_transaction() as txn:
+                record = txn.get_action(action_id)
+                if record is None or record.run_id != run_id or record.tool_name != tool_name:
+                    raise ActionNotFound("action does not belong to this run")
+                if record.fingerprint != fingerprint:
+                    raise IdempotencyConflict(
+                        "the recorded proposal does not match this command",
+                        detail={"actionId": action_id},
+                    )
+                if record.status == APPLIED_STATUS:
+                    return ToolResult(
+                        payload={"status": "already_applied"},
+                        resource_ids=record.resource_ids,
+                        revisions=record.revisions,
+                    )
+                if record.status != CONFIRMED_STATUS:
+                    raise InvalidTransition(
+                        f"action {action_id} is {record.status}",
+                        detail={"reason": "not_confirmed", "status": record.status},
+                    )
+                self._runs.require_active_state(txn.get_run(run_id))
+                decided = True
+                context = replace(
+                    self._context,
+                    run_id=run_id,
+                    idempotency_key=command.idempotency_key,
+                    connection=txn.connection(),
+                )
+                result = spec.handler(context, command.payload)
+                self._record_receipt(
+                    txn,
+                    spec=spec,
+                    run_id=run_id,
+                    command=command,
+                    fingerprint=fingerprint,
+                    confirmed_id=action_id,
+                    result=result,
+                )
+                return result
+        except Exception as exc:  # noqa: BLE001 - announce, then re-raise
+            # A commit can succeed and the response still fail (a lost commit
+            # acknowledgement, an error after the row landed). That must not be
+            # reported to the model as a failed write: the durable receipt is
+            # the fact, and it wins over the exception.
+            committed = self._applied_receipt(
+                action_id=action_id, run_id=run_id, fingerprint=fingerprint
+            )
+            if committed is not None:
+                return ToolResult(
+                    payload={"status": "already_applied"},
+                    resource_ids=committed.resource_ids,
+                    revisions=committed.revisions,
+                )
+            if decided:
+                self._announce_failure(
+                    action_id=action_id, run_id=run_id, tool_name=tool_name, error=exc
+                )
+            raise
+
+    def client_dispatch(
+        self,
+        *,
+        run_id: str,
+        tool_name: str,
+        command: WriteCommand,
+    ) -> WriteResult:
+        """The public dispatch entry: never the executor of a native proposal.
+
+        A native proposal is executable only by the live run that made it, which
+        holds the validated command in memory and re-checks the confirmed action
+        in the write transaction. Letting this entry run it would let a client
+        recompose the command after the confirmation, with the confirmed
+        reference as the only thing tying it to what the user saw.
+        """
+
+        spec = self._catalog.get(tool_name)
+        if spec is not None and spec.native_proposal:
+            raise ToolNotAllowed(
+                "this action can only be executed by the run that proposed it",
+                detail={"reason": "native_proposal_only", "tool": tool_name},
+            )
+        return self.dispatch(run_id=run_id, tool_name=tool_name, command=command)
 
     # -- dispatch ---------------------------------------------------------
     def dispatch(
@@ -662,6 +889,98 @@ class ActionDispatcher:
                 timestamp=self._clock(),
                 payload=dict(draft.payload),
             )
+
+    def _applied_receipt(
+        self, *, action_id: str, run_id: str, fingerprint: str
+    ) -> ActionRecord | None:
+        """The committed receipt for this exact proposal, if it landed.
+
+        Read after a failure to tell "the write did not happen" (roll back and
+        report) from "the write committed but the call still raised" (return the
+        receipt, never a fake failure).
+        """
+
+        record = self._store.get_action(action_id)
+        if (
+            record is None
+            or record.status != APPLIED_STATUS
+            or record.run_id != run_id
+            or record.fingerprint != fingerprint
+        ):
+            return None
+        return record
+
+    def _failed_attempt(self, *, action_id: str, run_id: str, fingerprint: str) -> bool:
+        """Whether this confirmation already failed once (no silent retry).
+
+        The action row stays ``confirmed`` (the frozen set has no ``failed``), so
+        the terminal ``tool_result`` announced for the failure is the durable
+        record. Re-running the same confirmation would re-enter the domain with
+        the same stale input; the honest answer is a new proposal.
+        """
+
+        events = self._store.list_events(run_id, after_seq=0, limit=10_000)
+        for event in events:
+            if str(event.type) != EventType.TOOL_RESULT:
+                continue
+            payload = event.payload
+            if payload.get("actionId") != action_id:
+                continue
+            if payload.get("status") == "failed":
+                return True
+        return False
+
+    def _announce_failure(
+        self,
+        *,
+        action_id: str,
+        run_id: str,
+        tool_name: str,
+        error: BaseException,
+    ) -> None:
+        """Make a confirmed-but-unexecutable action terminal in the event stream.
+
+        The row keeps ``confirmed`` (the frozen status set has no ``failed``), so
+        without this event the UI would wait forever. Appending it must never
+        turn a domain failure into a different one: a run that became terminal
+        concurrently refuses the event, and that is the correct outcome.
+        """
+
+        try:
+            self._store.append_event(
+                run_id=run_id,
+                event_type=EventType.TOOL_RESULT,
+                timestamp=self._clock(),
+                payload={
+                    "actionId": action_id,
+                    "tool": tool_name,
+                    "status": "failed",
+                    "error": {
+                        "code": str(getattr(error, "code", "UNKNOWN")),
+                        "message": str(error),
+                    },
+                },
+            )
+        except Exception:  # noqa: BLE001 - the domain failure is the one to raise
+            logger.debug(
+                "could not announce the failed action %s (run %s is not active)",
+                action_id,
+                run_id,
+            )
+
+    def _decision_event(self, action_id: str) -> threading.Event:
+        with self._decision_lock:
+            event = self._decision_events.get(action_id)
+            if event is None:
+                event = threading.Event()
+                self._decision_events[action_id] = event
+            return event
+
+    def _signal_decision(self, action_id: str) -> None:
+        with self._decision_lock:
+            event = self._decision_events.get(action_id)
+        if event is not None:
+            event.set()
 
     def _require_action(self, action_id: str) -> ActionRecord:
         record = self._store.get_action(action_id)

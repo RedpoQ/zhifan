@@ -66,6 +66,39 @@ class ToolNotAllowed(AgentError):
 
 
 @dataclass(frozen=True, slots=True)
+class WriteTarget:
+    """The exact resource revision a write addresses.
+
+    Stated next to the tool contract because a proposal has to show the user
+    which version it will edit (``tool_proposed.payload.target``) and the
+    dispatcher has to bind the confirmation to that same number.
+    """
+
+    resource_id: str
+    expected_revision: int
+
+
+@dataclass(frozen=True, slots=True)
+class ProposalPlan:
+    """What a native proposal shows, and the version it binds.
+
+    ``payload`` is the validated argument set the execution owner will finally
+    run: only the fields the user is asked to review, never a run id, an
+    authorization reference or a caller-supplied internal identifier.
+    ``target`` is the exact revision the confirmation is bound to; ``None`` for
+    a create, which has no version yet.
+    """
+
+    payload: Mapping[str, object]
+    target: WriteTarget | None = None
+
+
+ProposalPlanBuilder = Callable[
+    [Mapping[str, object], Mapping[str, object] | None], "ProposalPlan"
+]
+
+
+@dataclass(frozen=True, slots=True)
 class ToolContext:
     db_path: Path | str
     #: The run a write belongs to, when there is one. A read tool ignores it; a
@@ -142,6 +175,14 @@ class ToolSpec:
     #: its own connection: running it while the dispatch holds the database write
     #: lock would make it wait on a lock this thread is holding.
     joins_dispatch_transaction: bool = False
+    #: A Native run may only *propose* this write: the model-facing call records
+    #: a proposal and never runs the handler. The live run executes it once the
+    #: user confirms, in the transaction that re-checks the confirmed action.
+    native_proposal: bool = False
+    #: The one validator/normalizer a ``native_proposal`` tool uses for both the
+    #: preview and the execution payload, so what the user saw and what the
+    #: dispatcher will run cannot drift into two different argument sets.
+    proposal_plan: ProposalPlanBuilder | None = None
 
     @property
     def available(self) -> bool:

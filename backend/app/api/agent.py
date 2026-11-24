@@ -971,7 +971,8 @@ def dispatch_action(request: DispatchRequest) -> DispatchResponse:
 
     It exists so a confirmation can be exercised end to end and so a future
     in-process runtime can call the same path. It is not a client write API:
-    the client confirms a proposal, it does not compose commands.
+    the client confirms a proposal, it does not compose commands. A native
+    proposal is refused here: only the live run that made it can execute it.
     """
 
     services = _services()
@@ -988,7 +989,7 @@ def dispatch_action(request: DispatchRequest) -> DispatchResponse:
         authorization_ref=request.authorizationRef,
     )
     try:
-        result = services.dispatcher.dispatch(
+        result = services.dispatcher.client_dispatch(
             run_id=request.runId, tool_name=request.toolName, command=command
         )
     except AgentError as exc:
