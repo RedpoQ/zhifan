@@ -170,6 +170,14 @@ def insert_external_learning_record(
     )
 
 
+def get_external_learning_record(
+    conn: sqlite3.Connection, record_id: str
+) -> sqlite3.Row | None:
+    return conn.execute(
+        "SELECT * FROM external_learning_records WHERE id = ?", (record_id,)
+    ).fetchone()
+
+
 def find_external_record_by_dedupe_key(
     conn: sqlite3.Connection, dedupe_key: str
 ) -> sqlite3.Row | None:

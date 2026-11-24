@@ -269,6 +269,51 @@ def test_study_thread_creation_and_resume_across_ipc_restart(tmp_path: Path) -> 
         restarted.close()
 
 
+def test_confirmed_note_recovers_original_after_keyless_ipc_restart(tmp_path: Path, monkeypatch) -> None:
+    for name in ("DEEPSEEK_API_KEY", "ZHIFAN_LLM_API_KEY"):
+        monkeypatch.delenv(name, raising=False)
+
+    def call(worker: WorkerProcess, method: str, path: str, **payload) -> dict:
+        worker.send({"op": "call", "id": path, "method": method, "path": path, **payload})
+        frame = worker.read()
+        assert frame["status"] == 200, frame
+        return json.loads(frame["body"])
+
+    records = "/api/external-learning-records"
+    first = spawn_worker(tmp_path)
+    try:
+        first_pid = read_ready(first)["pid"]
+        assert call(first, "GET", "/api/agent/providers")["activeProviderId"] is None
+        raw_text = "\n学习者：怎么复习？\r\nAI：先试着回忆。\n"
+        record = call(first, "POST", records, json={"rawText": raw_text, "dedupeKey": "ipc-note-original"})["record"]
+        save = {
+            "title": "从外部学习确认的笔记",
+            "bodyMarkdown": "先回忆，再核对。",
+            "idempotencyKey": "ipc-confirm-note",
+            "externalRecordId": record["id"],
+        }
+        created = call(first, "POST", "/api/notes", json=save)
+        assert created["status"] == "applied"
+    finally:
+        first.close()
+    assert first.wait() == 0
+
+    restarted = WorkerProcess(tmp_path / "home", tmp_path / "data")
+    try:
+        assert read_ready(restarted)["pid"] != first_pid
+        note = call(restarted, "GET", f"/api/notes/{created['note']['id']}")
+        assert note["revision"] == 1
+        assert note["bodyMarkdown"] == save["bodyMarkdown"]
+        assert note["externalSources"] == [{"recordId": record["id"], "status": "available"}]
+        original = call(restarted, "GET", f"{records}/{note['externalSources'][0]['recordId']}")
+        assert original == record
+        assert original["rawText"] == raw_text
+        assert call(restarted, "POST", "/api/notes", json=save) == {**created, "status": "already_applied"}
+    finally:
+        restarted.close()
+    assert restarted.wait() == 0
+
+
 def test_multipart_upload_reaches_the_real_endpoint(worker: WorkerProcess) -> None:
     content = b"# Heading\n\nA short note for the IPC upload test.\n"
     worker.send(

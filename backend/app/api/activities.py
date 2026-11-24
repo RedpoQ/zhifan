@@ -3,15 +3,12 @@
 This layer only validates the request, calls ``app/services/activity_service``
 and maps errors. It never imports ``app.storage`` (architecture gate G10), never
 holds a transaction and never writes SQL.
-
-Router registration is owned by W0 (``app/api/router.py``); until that lands the
-router is not reachable through ``app.main:app``. Tests mount it directly.
 """
 from __future__ import annotations
 
-from typing import Any, Literal
+from typing import Annotated, Any, Literal
 
-from fastapi import APIRouter, HTTPException
+from fastapi import APIRouter, HTTPException, Path, Response
 from pydantic import BaseModel, Field
 
 from app.services import activity_service as service
@@ -153,6 +150,15 @@ def record_external_learning(body: ExternalLearningRequest):
         activity_id=body.activityId,
     )
     return {"status": write.status, "activity": write.activity, "record": write.record}
+
+
+@router.get("/external-learning-records/{record_id}")
+def get_external_learning_record(
+    record_id: Annotated[str, Path(min_length=1, max_length=200)], response: Response,
+) -> dict[str, Any]:
+    record = _call(service.get_external_learning_record, record_id)
+    response.headers["Cache-Control"] = "no-store"
+    return record
 
 
 @router.get("/documents/{document_id}/legacy-observation-refs")

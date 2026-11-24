@@ -657,6 +657,47 @@ def count_notes_like(conn: sqlite3.Connection, pattern: str) -> int:
 
 
 # ---------------------------------------------------------------------------
+# External source references
+# ---------------------------------------------------------------------------
+
+
+def external_record_exists(conn: sqlite3.Connection, record_id: str) -> bool:
+    return conn.execute(
+        "SELECT 1 FROM external_learning_records WHERE id = ?;", (record_id,)
+    ).fetchone() is not None
+
+
+def link_note_external_source(conn: sqlite3.Connection, *, note_id: str, record_id: str) -> int:
+    return conn.execute(
+        """
+        INSERT INTO note_external_sources (note_id, external_record_id) VALUES (?, ?)
+        ON CONFLICT(note_id, external_record_id) DO NOTHING;
+        """,
+        (note_id, record_id),
+    ).rowcount
+
+
+def unlink_note_external_source(conn: sqlite3.Connection, *, note_id: str, record_id: str) -> int:
+    return conn.execute(
+        "DELETE FROM note_external_sources WHERE note_id = ? AND external_record_id = ?;",
+        (note_id, record_id),
+    ).rowcount
+
+
+def list_note_external_sources(conn: sqlite3.Connection, note_id: str) -> list[sqlite3.Row]:
+    return conn.execute(
+        """
+        SELECT s.external_record_id, r.id IS NOT NULL AS available
+        FROM note_external_sources AS s
+        LEFT JOIN external_learning_records AS r ON r.id = s.external_record_id
+        WHERE s.note_id = ?
+        ORDER BY s.external_record_id;
+        """,
+        (note_id,),
+    ).fetchall()
+
+
+# ---------------------------------------------------------------------------
 # Links
 # ---------------------------------------------------------------------------
 

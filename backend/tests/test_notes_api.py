@@ -82,6 +82,27 @@ def test_replaying_one_save_over_http_is_already_applied(api: TestClient) -> Non
     assert replay.json()["note"]["revision"] == 2
 
 
+def test_legacy_save_fingerprints_still_replay_with_omitted_or_null_source(api, notes_db):
+    create = {"title": "Legacy", "bodyMarkdown": "v1", "idempotencyKey": "legacy-create", "noteId": "legacy-note"}
+    update = {"expectedRevision": 1, "bodyMarkdown": "v2", "idempotencyKey": "legacy-update"}
+    url = "/api/notes/legacy-note"
+    assert api.post("/api/notes", json=create).status_code == 200
+    assert api.put(url, json=update).status_code == 200
+
+    # These digests are from the pre-confirmation request payloads.
+    with database.readonly_connection(notes_db) as conn:
+        fingerprints = dict(conn.execute("SELECT idempotency_key, request_fingerprint FROM note_revisions").fetchall())
+    assert fingerprints == {
+        "legacy-create": "f3f757d48269b5202cbb70bac47e215106f8f7f39834adc13592c602e8a2c72d",
+        "legacy-update": "33b168d0bc4e70444d8e8e925b8f83cc69a93d8bf53ff0e38d754774ce232a0a",
+    }
+    for suffix in ({}, {"externalRecordId": None}):
+        for replay in (api.post("/api/notes", json={**create, **suffix}), api.put(url, json={**update, **suffix})):
+            assert replay.status_code == 200, replay.text
+            assert replay.json()["status"] == "already_applied"
+            assert replay.json()["note"]["revision"] == 2
+
+
 def test_a_stale_revision_is_a_409_with_the_contract_code(api: TestClient) -> None:
     note_id = _create(api)["note"]["id"]
     api.put(

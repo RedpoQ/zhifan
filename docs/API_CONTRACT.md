@@ -53,6 +53,23 @@ ReviewTask V1 只支持 `review_learning_unit`。状态只允许
 验证接口不返回任何 API Key、token 或 secret。相同 key 的重放响应描述该历史 Attempt；客户端必须在
 `replayed=true` 时核对当前 ReviewTask，不能用历史结果覆盖已经进入其他轮次的任务状态。
 
+### 笔记的外部学习来源
+
+| 接口 | 请求与结果 |
+| --- | --- |
+| `POST /api/notes` | 用户确认后提交 `title`、`bodyMarkdown` 和可选的 `externalRecordId`。带来源时必须提供 `idempotencyKey`。 |
+| `PUT /api/notes/{note_id}` | 提交 `expectedRevision`、`idempotencyKey`、标题或正文，可同时提供 `externalRecordId`。 |
+| `GET /api/notes/{note_id}` | 保留现有笔记字段，新增 `externalSources`。每项包含 `recordId` 和 `status`，状态为 `available` 或 `missing`。无来源或以 `includeDeleted=true` 查看软删笔记时返回空数组。 |
+| `PUT /api/notes/{note_id}/external-sources/{record_id}` | 请求体包含正整数 `expectedRevision`。添加指定来源，笔记或来源不存在时返回 `404 RESOURCE_NOT_FOUND`。 |
+| `DELETE /api/notes/{note_id}/external-sources/{record_id}` | 查询参数包含正整数 `expectedRevision`。移除指定引用，已缺失的来源引用也可移除。 |
+| `GET /api/external-learning-records/{record_id}` | 读取原文和来源元数据。笔记详情只返回引用。 |
+
+带 `externalRecordId` 的正文保存会在同一个 SQLite 事务内保存版本并追加该引用，已有引用继续保留。省略该字段或发送 `null` 时沿用普通保存语义。来源不存在返回 `404 RESOURCE_NOT_FOUND`，正文版本过期返回 `409 REVISION_CONFLICT`，失败会回滚整次保存。该操作可以在无 Key 环境执行。
+
+保存沿用 `WriteResult`。同键同请求返回 `already_applied` 和当前笔记快照，也保留用户后续做出的解绑或软删。用同一键提交不同内容、版本或来源返回 `409 IDEMPOTENCY_CONFLICT`。客户端通过笔记详情读取当前来源状态。
+
+两个独立关联写接口返回 `recordId` 和 `status`。关系发生变化时为 `applied`，已经是目标状态时为 `already_applied`。服务在写事务内核对笔记当前正文版本，不匹配时返回 `409 REVISION_CONFLICT`。独立关联操作保持正文版本，同一关系上的添加与移除按事务提交顺序生效。软删笔记后拒绝关联写入，原文继续可按 Record ID 读取。
+
 ### `POST /api/documents/{documentId}/reprocess`
 
 用途：
