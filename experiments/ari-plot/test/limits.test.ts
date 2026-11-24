@@ -5,6 +5,7 @@ import { inlineFunctions } from '../reference/compile/inline.ts';
 import type { Scope } from '../reference/compile/types.ts';
 import type { Expr } from '../reference/language/types.ts';
 import { interpret, ResourceLimitError } from '../src/interpreter.ts';
+import { measureAst } from '../src/static-check.ts';
 import { codegenAllowed, emptyScope, parse } from './testutil.ts';
 
 const skipWithoutCodegen = { skip: codegenAllowed ? false : 'reference compiler needs new Function; run without --disallow-code-generation-from-strings' };
@@ -98,15 +99,23 @@ test('inlining blowup: reference fails at compile time, interpreter budget abort
   assert.throws(() => interpret(deep, [], deepScope, { maxNodes: 1_000_000 }).evaluate(), ResourceLimitError);
 
   // A wide expression has many nodes but shallow depth. The reference compiles
-  // it; the interpreter computes the same value when allowed, and refuses fast
-  // under the default budget. The budget is policy, not a semantic change.
+  // it; the interpreter computes the same value when the static cap is lifted.
   const wide = balanced(17);
   const wideReference = toJs(wide, [], emptyScope).evaluate();
-  const generous = interpret(wide, [], emptyScope, { maxNodes: 5_000_000 });
+  const generous = interpret(wide, [], emptyScope, { maxNodes: 5_000_000, maxAstNodes: Infinity, maxTotalNodes: Infinity });
   assert.equal(generous.evaluate(), wideReference);
   assert.equal(generous.stats.maxNodesPerEvaluation, 2 ** 18 - 1);
-  const budgeted = interpret(wide, [], emptyScope);
-  assert.throws(() => budgeted.evaluate(), ResourceLimitError);
+
+  // Default policy refuses it statically: construction throws, nothing evaluates.
+  assert.throws(() => interpret(wide, [], emptyScope), (error: unknown) =>
+    error instanceof ResourceLimitError && error.kind === 'static-nodes');
+
+  // The dynamic node budget still applies to anything the static caps allow.
+  const dyn = balanced(12);
+  assert.equal(measureAst(dyn).nodes, 2 ** 13 - 1);
+  const budgeted = interpret(dyn, [], emptyScope, { maxNodes: 1_000 });
+  assert.throws(() => budgeted.evaluate(), (error: unknown) =>
+    error instanceof ResourceLimitError && error.kind === 'nodes');
   assert.equal(budgeted.stats.nodeBudgetHits, 1);
 
   // Doubling at depth 22 is 4M+ nodes: the reference would need to build that
@@ -198,9 +207,11 @@ test('deep nesting: measured recursion limits for the interpreter and the compil
   const results: string[] = [];
   for (const depth of depths) {
     const expr = nested(depth);
+    // Static limits are lifted on purpose: this test measures the runtime stack,
+    // which is what remains after static validation.
     let interpreter = 'ok';
     try {
-      interpret(expr, [], emptyScope, { maxNodes: 1_000_000 }).evaluate();
+      interpret(expr, [], emptyScope, { maxNodes: 1_000_000, maxAstDepth: Infinity, maxAstNodes: Infinity, maxTotalNodes: Infinity }).evaluate();
     } catch (error) {
       interpreter = error instanceof ResourceLimitError ? `ResourceLimit(${error.kind})` : error instanceof Error ? error.name : String(error);
     }

@@ -5,7 +5,7 @@ import { test } from 'node:test';
 import { toJs } from '../reference/compile/js.ts';
 import { parsePlot } from '../reference/language/parse.ts';
 import { interpreterScopeOf } from '../src/document.ts';
-import { interpret } from '../src/interpreter.ts';
+import { interpret, ResourceLimitError } from '../src/interpreter.ts';
 import { contour, differenceField, fieldOf, rayMarchIso } from '../src/field.ts';
 import { codegenAllowed, emptyScope, parse } from './testutil.ts';
 
@@ -66,6 +66,18 @@ test('interpreter works with code generation disabled at the process level', {
     const x = (segment.ax + segment.bx) / 2, y = (segment.ay + segment.by) / 2;
     assert.ok(Math.abs(Math.hypot(x, y) - 1) < 1e-3);
   }
+  // Static validation runs without any code generation as well.
+  let tooDeep: import('../reference/language/types.ts').Expr = { kind: 'name', name: 'x' };
+  for (let index = 0; index < 300; index += 1) tooDeep = { kind: 'binary', op: '+', left: { kind: 'number', value: 1 }, right: tooDeep };
+  try {
+    interpret(tooDeep, ['x'], emptyScope);
+    assert.fail('a 300-deep expression must be rejected statically');
+  } catch (error) {
+    assert.ok(error instanceof ResourceLimitError);
+    assert.equal(error.kind, 'static-depth');
+    assert.equal(error.where, 'input');
+  }
+
   const hit = rayMarchIso(field, [3, 2.5, 2], [-3, -2.5, -2], { min: [-1.5, -1.5, -1.5], max: [1.5, 1.5, 1.5] });
   assert.ok(hit !== null);
   const length = Math.hypot(3, 2.5, 2);

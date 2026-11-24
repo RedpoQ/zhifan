@@ -16,6 +16,7 @@ import type { Expr } from '../reference/language/types.ts';
 import { interpret, ResourceLimitError } from '../src/interpreter.ts';
 import { interpreterScopeOf } from '../src/document.ts';
 import { contour, differenceField, fieldOf, midpointDistance, rayMarchIso } from '../src/field.ts';
+import { DEFAULT_STATIC_LIMITS, validateStatic } from '../src/static-check.ts';
 import { parse, randomExpression, rng, samplePoints } from '../test/testutil.ts';
 
 function countNodes(expr: Expr): number {
@@ -191,7 +192,37 @@ const report: Record<string, unknown> = { node: process.version };
   report.implicit3d = { hits, worstJs: +worstJs.toExponential(2), worstGlsl: +worstGlsl.toExponential(2) };
 }
 
-// 5. Limits.
+// 5. Static pre-evaluation validation.
+{
+  const typical = parse('sin(a x) cos(x / 3) + x^2 - f(x)', ['x'], [['f', 1]]);
+  const scope: Scope = { parameters: { a: 2 }, functions: { f: { params: ['t'], body: parse('t^2 + 1', ['t']) } } };
+  const typicalReport = validateStatic(typical, scope.functions);
+  const typicalMs = best(50, () => { validateStatic(typical, scope.functions); });
+
+  // Just under the per-AST node cap, shallow enough to be legal.
+  let nearCap: Expr = { kind: 'name', name: 'x' };
+  while (countNodes(nearCap) + 2 <= DEFAULT_STATIC_LIMITS.maxAstNodes) {
+    nearCap = { kind: 'binary', op: '+', left: { kind: 'number', value: 1 }, right: nearCap };
+  }
+  const nearCapLimits = { ...DEFAULT_STATIC_LIMITS, maxAstDepth: Infinity };
+  const nearCapMs = best(20, () => { validateStatic(nearCap, {}, nearCapLimits); });
+
+  let overDeep: Expr = { kind: 'name', name: 'x' };
+  for (let index = 0; index < 20_000; index += 1) overDeep = { kind: 'binary', op: '+', left: { kind: 'number', value: 1 }, right: overDeep };
+  const started = performance.now();
+  let rejection = 'none';
+  try { validateStatic(overDeep, {}); } catch (error) { rejection = error instanceof ResourceLimitError ? error.kind : String(error); }
+  const rejectMs = performance.now() - started;
+
+  report.static = {
+    defaults: DEFAULT_STATIC_LIMITS,
+    typical: { asts: typicalReport.asts, totalNodes: typicalReport.totalNodes, deepest: typicalReport.deepest, us: +(typicalMs * 1000).toFixed(1) },
+    nearCap: { nodes: countNodes(nearCap), us: +(nearCapMs * 1000).toFixed(1) },
+    overDeep: { depth: 20_000, rejectedAs: rejection, ms: +rejectMs.toFixed(1) },
+  };
+}
+
+// 6. Limits.
 {
   const functions: Scope['functions'] = { f0: { params: ['x'], body: parse('x + 1', ['x']) } };
   const rows: Array<Record<string, unknown>> = [];
@@ -244,19 +275,29 @@ const report: Record<string, unknown> = { node: process.version };
     ? { kind: 'number', value: 1 }
     : { kind: 'binary', op: '+', left: balanced(depth - 1), right: balanced(depth - 1) };
   const wide = balanced(17);
-  const generous = interpret(wide, [], { parameters: {}, functions: {} }, { maxNodes: 5_000_000 });
+  const generous = interpret(wide, [], { parameters: {}, functions: {} }, { maxNodes: 5_000_000, maxAstNodes: Infinity, maxTotalNodes: Infinity });
   const generousValue = generous.evaluate();
   const generatedReference = toJs(wide, [], { parameters: {}, functions: {} }).evaluate();
-  const started = performance.now();
-  const budgeted = interpret(wide, [], { parameters: {}, functions: {} });
-  let budgetKind = 'ok';
-  try { budgeted.evaluate(); } catch (error) { budgetKind = error instanceof ResourceLimitError ? error.kind : 'unexpected'; }
+
+  // Static rejection of the same tree under the default caps, before evaluation.
+  const staticStarted = performance.now();
+  let staticKind = 'none';
+  try { interpret(wide, [], { parameters: {}, functions: {} }); } catch (error) { staticKind = error instanceof ResourceLimitError ? error.kind : 'unexpected'; }
+  const staticRejectMs = performance.now() - staticStarted;
+
+  // Dynamic budget on a tree that passes the static caps.
+  const withinCaps = balanced(12);
+  const dyn = interpret(withinCaps, [], { parameters: {}, functions: {} }, { maxNodes: 1_000 });
+  let dynKind = 'none';
+  const dynStarted = performance.now();
+  try { dyn.evaluate(); } catch (error) { dynKind = error instanceof ResourceLimitError ? error.kind : 'unexpected'; }
+  const dynMs = performance.now() - dynStarted;
+
   report.wide = {
     nodes: generous.stats.maxNodesPerEvaluation,
     match: Object.is(generousValue, generatedReference),
-    budget: budgetKind,
-    budgetAbortMs: +(performance.now() - started).toFixed(2),
-    budgetHits: budgeted.stats.nodeBudgetHits,
+    staticReject: { kind: staticKind, ms: +staticRejectMs.toFixed(2) },
+    dynamicBudget: { nodes: countNodes(withinCaps), kind: dynKind, ms: +dynMs.toFixed(2), hits: dyn.stats.nodeBudgetHits },
   };
 }
 

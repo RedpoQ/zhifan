@@ -27,8 +27,10 @@ decisions, not more interpreter work.**
   was not executed here.
 - Caveat 2: both paths are still stack-limited on pathological input. The
   interpreter turns that into a typed `ResourceLimitError` (fast, catchable)
-  instead of a raw `RangeError` after up to ~770 ms, but it does not make the
-  input safe. A static AST depth check is the missing piece.
+  instead of a raw `RangeError` after up to ~770 ms, and it now validates the
+  input and every reachable function body *before* evaluating (`src/static-check.ts`,
+  iterative, default caps 256 / 10,000 / 50,000). That bounds AST shape, not the
+  tree inlining would build; composed expansion stays the dynamic budget's job.
 
 ## What is in here
 
@@ -36,6 +38,8 @@ decisions, not more interpreter work.**
 | --- | --- |
 | `reference/` | byte-identical snapshot of 10 upstream modules + MIT license (`PROVENANCE.md`, `SHA256SUMS`) |
 | `src/interpreter.ts` | the restricted interpreter: `js` and `glsl` numeric modes, no string-to-code path |
+| `src/static-check.ts` | iterative pre-evaluation validation of the input and every reachable function body |
+| `src/errors.ts` | `ResourceLimitError` (`static-depth`, `static-nodes`, `static-total`, `nodes`, `stack`) |
 | `src/document.ts` | `interpreterScopeOf`, the drop-in for upstream `scopeOf` (definition order and cycles still come from upstream) |
 | `src/field.ts` | CPU replay of the implicit-field pipeline: marching squares, ray marching, `Bindings.difference` semantics |
 | `test/` | differential, limits, geometry and no-codegen tests |
@@ -59,8 +63,9 @@ decisions, not more interpreter work.**
 3. **Cost.** Time the same workloads the package actually runs: 60k-probe curve
    sampling, 96×96 surface grid, 96×96 implicit field, 40 ray-marched implicit
    surface rays, slider-style replot.
-4. **Limits.** Composition blow-up, recursive definitions, deep nesting, wide
-   trees, per-evaluation node budget, and generic `Error`/`RangeError` handling.
+4. **Limits.** Static caps at and past their boundary, reachable vs unreachable
+   bodies, composition blow-up, recursive definitions, deep nesting, wide trees,
+   per-evaluation node budget, and generic `Error`/`RangeError` handling.
 5. **No codegen at all.** The same suite is run twice; the second time with
    `--disallow-code-generation-from-strings`. There the reference compiler
    throws, the interpreter tests still pass, and a static scan of `src/` rejects
@@ -69,7 +74,7 @@ decisions, not more interpreter work.**
 
 ## Results
 
-Latest logged run: `.logs/ari-plot-20261124T111648Z.log` (Node v24.22.3, WSL2).
+Latest logged run: `.logs/ari-plot-20261124T113349Z.log` (Node v24.22.3, WSL2).
 Absolute times vary between runs; ratios are stable to ~±20%.
 
 ### Maths and numeric error
@@ -89,6 +94,48 @@ Absolute times vary between runs; ratios are stable to ~±20%.
 So the CPU model's error is dominated by the contour grid, not by the
 interpreter: float32 shows up only at ~1e-5 in the ray-march depth, and the
 2D radial error is the same in both modes.
+
+### Static pre-evaluation validation
+
+`interpret()` now runs an iterative validation pass (`src/static-check.ts`)
+before it builds a program, so an oversized statement fails at construction
+time, not mid-evaluation. It walks the input AST and every user-function body
+transitively reachable through calls, with an explicit stack (it must survive
+the depth it is there to reject) and throws one type:
+
+| `ResourceLimitError.kind` | Meaning | Default |
+| --- | --- | --- |
+| `static-depth` | one AST nests deeper than the cap | 256 |
+| `static-nodes` | one AST has more nodes than the cap | 10,000 |
+| `static-total` | input plus reachable bodies exceed the cap | 50,000 |
+| `nodes` | dynamic per-evaluation node budget | 200,000 |
+| `stack` | evaluation exhausted the JS stack | — |
+
+`kind` and `where` (`input` or `function <name>`) identify the failure. Boundary
+behaviour is exact: at the cap it passes, one past it throws.
+
+Why these numbers, and where the boundary with the parser is:
+
+- Measured inputs: the busiest upstream example statement is depth 5 / 11 nodes;
+  the generated differential corpus reaches depth 6 / 74 nodes. The default
+  leaves ~40× headroom on depth.
+- The upstream parser is itself recursive-descent and dies with `RangeError`
+  between 2,000 and 4,000 nested calls, so a *source* statement can never be
+  deeper than ~2,000 or wider than ~4,000 nodes. The 10,000 / 50,000 caps
+  therefore matter for ASTs produced programmatically (derivatives, future
+  producers), not for pasted text.
+- The evaluator's runtime stack survives ~5,000 nested nodes and dies near
+  10,000 (measured with static caps lifted). 256 is ~20× below that.
+- Validation is cheap: 0.5 µs for a typical statement with one function,
+  ≈0.25 ms for a 9,999-node AST (the cap), 0.2–0.4 ms to reject a 20,000-deep
+  AST. Rejecting a 262,143-node balanced tree takes ≈0.4 ms and evaluates nothing.
+
+What static validation deliberately does **not** do: it does not bound the tree
+that textual inlining builds. A function called twice per level doubles on every
+expansion while every individual AST stays tiny; the doubling chain at depth 10
+passes all static caps and is still stopped by the dynamic budget/stack guard
+(`ResourceLimit(stack)` in ~2 ms). Bounding that statically would mean modelling
+inlined expansion, which is a separate decision.
 
 ### Cost
 
@@ -117,7 +164,9 @@ cost that needs a product decision (sample coarser, cache, or accept it).
 | … n=12 (8,193 nodes) | `RangeError` after 770 ms | `ResourceLimit(stack)` in 1.3 ms |
 | left-deep `(((x+1)+1)+…`, 5,000 | `RangeError` (fails from 3,000) | ok |
 | same, 10,000 | `RangeError` | `ResourceLimit(stack)` |
-| balanced wide tree, 262,143 nodes | 131,072 | 131,072 when allowed; default budget refuses in 2.4 ms |
+| balanced wide tree, 262,143 nodes | 131,072 | 131,072 with caps lifted; default caps refuse at construction (`static-nodes`, ≈0.4 ms) |
+| 8,191-node tree (inside static caps) vs dynamic budget 1,000 | – | `ResourceLimit(nodes)` in ≈0.1 ms |
+| 20,000-deep AST (not producible by the parser) | – | `ResourceLimit(static-depth)` in 0.2–0.4 ms, no stack overflow |
 
 Read this as: the *inlining semantics* match (depth 64 → NaN, 65 nodes,
 identical values). The *resource* behaviour differs and is better in one way and
@@ -137,9 +186,12 @@ stay.
    `x/0` undefined, and `mod(e, 2.0) == 0.0` on a float can differ at the last
    bit. If implicit fields were moved to the CPU, this model would need its own
    acceptance test, not this experiment's verdict.
-2. **Stack depth is still a hazard.** Node budget bounds total work, not
-   recursion depth. Deeply nested input can exhaust the JS stack before the
-   budget; `ResourceLimitError(kind: 'stack')` makes it catchable, not safe.
+2. **Static caps bound AST shape, not expansion.** The 256/10,000/50,000
+   defaults stop oversized statements and function bodies before evaluation, but
+   a tiny recursive body that doubles per level still expands exponentially.
+   That remains the dynamic budget's job (measured: still typed and fast, but
+   not prevented). A static inlining bound would be the next step and is not
+   attempted here.
 3. **Interpreter cost is real.** ~10–15× on curve sampling is fine for a
    document-level replot and marginal for a 60 fps slider drag.
 4. **Scope is only the evaluation path.** Rendering, hit testing, labels, hover
@@ -182,8 +234,9 @@ Minimum change set, still out of scope for this experiment:
 
 1. Route `Bindings.function` through `interpret(expr, variables, scope)` instead
    of `toJs`; keep `toGlsl` for fields.
-2. Add a static AST depth/node count check at parse time (reject before
-   evaluating, not after).
+2. Keep the static check. It exists here (`src/static-check.ts`) with defaults
+   256 / 10,000 / 50,000 and exact boundary tests; call it at parse time so a
+   bad statement is reported like a syntax error, before a program is built.
 3. Map `ResourceLimitError` into the existing per-statement error path so a bad
    line degrades like a syntax error instead of taking the plot down.
 4. Keep `scopeOf` semantics: parameter evaluation order and overrides are

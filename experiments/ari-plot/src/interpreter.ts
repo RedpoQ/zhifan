@@ -19,6 +19,11 @@
 
 import type { Expr } from '../reference/language/types.ts';
 import type { Scope } from '../reference/compile/types.ts';
+import { ResourceLimitError } from './errors.ts';
+import { DEFAULT_STATIC_LIMITS, validateStatic, type StaticReport } from './static-check.ts';
+
+export { ResourceLimitError } from './errors.ts';
+export type { ResourceKind } from './errors.ts';
 
 export type NumericMode = 'js' | 'glsl';
 
@@ -33,6 +38,12 @@ export interface InterpreterOptions {
   maxNodes?: number;
   /** `throw` (default, fail fast on hostile input) or `nan` (never throw, return NaN). */
   onNodeBudget?: 'throw' | 'nan';
+  /** Static cap on the nesting depth of the input and of each reachable function body. */
+  maxAstDepth?: number;
+  /** Static cap on the node count of each individual AST (input or one body). */
+  maxAstNodes?: number;
+  /** Static cap on the node count of the input plus every reachable function body. */
+  maxTotalNodes?: number;
 }
 
 export interface InterpreterStats {
@@ -53,23 +64,8 @@ export interface Program {
   evaluate: (...values: number[]) => number;
   update: (parameters: Record<string, number>) => void;
   readonly stats: InterpreterStats;
-}
-
-export type ResourceKind = 'nodes' | 'stack';
-
-export class ResourceLimitError extends Error {
-  readonly kind: ResourceKind;
-  readonly nodes: number;
-  readonly budget: number;
-  constructor(kind: ResourceKind, nodes: number, budget: number) {
-    super(kind === 'nodes'
-      ? `Expression evaluation exceeded ${budget} nodes (${nodes} visited)`
-      : `Expression evaluation exceeded the JavaScript call stack (${nodes} nodes visited)`);
-    this.name = 'ResourceLimitError';
-    this.kind = kind;
-    this.nodes = nodes;
-    this.budget = budget;
-  }
+  /** Result of the pre-evaluation static validation. */
+  readonly static: StaticReport;
 }
 
 const maxInlineDepth = 64;
@@ -337,6 +333,13 @@ function applyGlslBuiltin(name: string, args: number[]): number {
 }
 
 export function interpret(expr: Expr, variables: string[], scope: Scope, options: InterpreterOptions = {}): Program {
+  // Reject oversized input before any evaluation is attempted. This is also why
+  // the walk in static-check.ts is iterative: it must survive the depth it reports.
+  const report = validateStatic(expr, scope.functions, {
+    maxAstDepth: options.maxAstDepth ?? DEFAULT_STATIC_LIMITS.maxAstDepth,
+    maxAstNodes: options.maxAstNodes ?? DEFAULT_STATIC_LIMITS.maxAstNodes,
+    maxTotalNodes: options.maxTotalNodes ?? DEFAULT_STATIC_LIMITS.maxTotalNodes,
+  });
   const mode = options.mode ?? 'js';
   const parameters = Object.assign(Object.create(null) as Record<string, number>, scope.parameters);
   const functions: UserFunctions = Object.assign(Object.create(null) as UserFunctions, scope.functions);
@@ -385,6 +388,7 @@ export function interpret(expr: Expr, variables: string[], scope: Scope, options
     },
     update: next => { Object.assign(parameters, next); },
     stats,
+    static: report,
   };
 }
 
