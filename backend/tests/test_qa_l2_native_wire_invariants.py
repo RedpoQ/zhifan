@@ -33,8 +33,15 @@ from tests.support import runtime_fixtures as fx
 from tests.support.fake_openai_provider import FakeOpenAIProvider
 
 APPROVED_PROPOSAL_WIRE = {"note_create", "note_patch"}
+#: The read tools, declared here rather than derived from a shared constant: the
+#: shared one legitimately grows with the approved proposal entries, and this
+#: list must not.
+READ_TOOL_WIRE = {
+    "document_chunk_sources", "document_list", "document_read_unit",
+    "document_search", "review_queue", "review_task",
+}
 #: Older builds (no per-run read authorization) exposed every read tool.
-LEGACY_READ_WIRE = fx.EXPECTED_NATIVE_TOOL_WIRE_NAMES - {"artifact_create"}
+LEGACY_READ_WIRE = READ_TOOL_WIRE
 FORBIDDEN_WRITE_WIRE = {
     "goal_create", "goal_apply", "plan_propose", "plan_apply",
     "review_record_attempt", "note_link", "activity_record_external",

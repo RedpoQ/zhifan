@@ -29,6 +29,7 @@ from app.services.agent import wiring
 from app.services.agent.run_events import read_page
 from app.services.agent.runtime_adapter import EventType, RunState
 from app.services.agent.tools import ToolContext, build_default_catalog
+from app.services.agent_store_sqlite import build_store
 from app.storage import init_database
 from tests.agent_support import make_services
 from tests.support.fake_openai_provider import FakeOpenAIProvider, text_reply, tool_call_reply
@@ -70,6 +71,56 @@ def wire_tool_names(bodies: list[dict]) -> set[str]:
     return {item["function"]["name"] for item in bodies[0].get("tools", [])}
 
 
+class RunHandle:
+    """A started run plus the waits a proposal needs."""
+
+    def __init__(self, harness: "NoteProposalHarness", record) -> None:
+        self.harness = harness
+        self.record = record
+        self.run_id = record.id
+        self.conversation_id = record.conversation_id
+
+    def events(self) -> list[dict]:
+        page = read_page(self.harness.store, self.run_id, after=0, limit=200)
+        return [event.to_wire() for event in page.events]
+
+    def state(self) -> str:
+        return str(self.harness.services.runs.get_run(self.run_id).state)
+
+    def wait_first_request(self, *, timeout: float = 10.0) -> list[dict]:
+        """Wait for the runtime to post its first model request (the wire)."""
+
+        deadline = _time.monotonic() + timeout
+        while _time.monotonic() < deadline:
+            bodies = self.bodies()
+            if bodies:
+                return bodies
+            _time.sleep(0.01)
+        raise TimeoutError(
+            f"the runtime posted no model request; state={self.state()} events={self.events()}")
+
+    def wait_proposal(self, *, timeout: float = 10.0) -> dict:
+        deadline = _time.monotonic() + timeout
+        while _time.monotonic() < deadline:
+            for event in self.events():
+                payload = event.get("payload") or {}
+                if event.get("type") == str(EventType.TOOL_PROPOSED) and payload.get("actionId"):
+                    return payload
+            _time.sleep(0.02)
+        raise TimeoutError(
+            f"no proposal was recorded; state={self.state()} events={self.events()}")
+
+    def wait_terminal(self, *, timeout: float = 15.0):
+        return wait_terminal(self.harness.services.runs, self.run_id, timeout=timeout)
+
+    def bodies(self) -> list[dict]:
+        return self.harness.provider.capture.chat_bodies()
+
+    def tool_messages(self, *, round_index: int) -> list[dict]:
+        body = self.bodies()[round_index]
+        return [message for message in body.get("messages", []) if message.get("role") == "tool"]
+
+
 @dataclass
 class RunOutcome:
     record: object
@@ -93,15 +144,21 @@ class NoteProposalHarness:
         self.tmp_path = Path(tmp_path)
         self.db_path = self.tmp_path / "data" / "index" / "zhifan.sqlite3"
         init_database(self.db_path)
-        self.services, self.store, self.clock = make_services(db_path=self.db_path)
+        store = build_store(self.db_path)
+        self.services, self.store, self.clock = make_services(
+            store=store, db_path=self.db_path)
         self.catalog = self.services.catalog
-        self.conversation_id = conversation_id
+        self.conversation_id = self.services.conversations.create(
+            title="笔记提议").id
         self.provider = FakeOpenAIProvider()
         self.provider.__enter__()
+        # The proposal path lives in the execution owner, so the runtime must be
+        # wired exactly like production assembly: with the dispatcher.
         self.runtime = NativeOpenAIRuntime(
             providers=FakeCredentials(),
             catalog=self.catalog,
             context=ToolContext(db_path=self.db_path),
+            dispatcher=self.services.dispatcher,
         )
         self.services.runtimes.register(self.runtime)
 
@@ -133,6 +190,12 @@ class NoteProposalHarness:
             "revisions": dict(record.revisions),
         }
 
+    def confirm_internally(self, action_id: str, run_id: str, conversation_id: str) -> dict:
+        """Owner-level confirm with the paired scope the native path requires."""
+
+        return dict(self.services.dispatcher.confirm(
+            action_id, run_id=run_id, conversation_id=conversation_id))
+
     def active_run(self, *, conversation_id: str | None = None) -> str:
         """A running run with no model call (for owner-level dispatcher checks)."""
 
@@ -163,33 +226,48 @@ class NoteProposalHarness:
         return record, command
 
     # -- run --------------------------------------------------------------
-    def run(
+    def start(
         self,
         script: list[dict],
         *,
         user_input: str = "把这条笔记记下来。",
         selected_tools: tuple[str, ...] | None = None,
-    ) -> RunOutcome:
+        note_binding: tuple[str, int] | None = None,
+    ) -> "RunHandle":
+        """Start a run without waiting: a proposal keeps the worker waiting."""
+
         self.provider.capture.script = list(script)
         self.provider.capture.requests.clear()
+        context: dict[str, object] = {
+            "history": {"omitted": 0, "truncated": False, "hasOlder": False}}
+        if note_binding is not None:
+            # The server-written stamp the run API freezes after require_same_context.
+            context["learningContext"] = {"stamp": {
+                "noteId": note_binding[0], "noteRevision": note_binding[1],
+                "threadRevision": 3}}
         config = snapshot(self.provider.base_url)
         record = self.services.runs.create_run(
             conversation_id=self.conversation_id,
             user_input=user_input,
             runtime_kind=self.runtime.kind,
             config=config,
-            context={"history": {"omitted": 0, "truncated": False, "hasOlder": False}},
+            context=context,
             selected_tools=tuple(selected_tools if selected_tools is not None
                                  else self.catalog.names()),
         )
         self.services.runs.start_run(record.id, adapter=self.runtime, conversation=())
-        settled = wait_terminal(self.services.runs, record.id)
-        page = read_page(self.store, record.id, after=0, limit=200)
+        return RunHandle(self, record)
+
+    def run(self, script: list[dict], **kwargs) -> RunOutcome:
+        """Convenience for scripts that settle without waiting for a decision."""
+
+        handle = self.start(script, **kwargs)
+        settled = handle.wait_terminal()
         return RunOutcome(
-            record=record,
+            record=handle.record,
             settled=settled,
             bodies=self.provider.capture.chat_bodies(),
-            events=[event.to_wire() for event in page.events],
+            events=handle.events(),
             harness=self,
         )
 
@@ -356,7 +434,7 @@ def wait_for_model_turn(
 
 
 __all__ = [
-    "BODY", "NOTE_CREATE", "NOTE_PATCH", "NoteProposalHarness", "RunOutcome", "STRICT_ENV",
+    "BODY", "RunHandle", "NOTE_CREATE", "NOTE_PATCH", "NoteProposalHarness", "RunOutcome", "STRICT_ENV",
     "TITLE", "PublicApi", "apply_confirmed", "command_from_action",
     "propose_note_create_reply", "propose_note_patch_reply", "strict_mode", "text_reply",
     "unavailable", "wait_for_model_turn", "wait_for_receipt", "wire_tool_names",
