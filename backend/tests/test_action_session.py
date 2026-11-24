@@ -168,19 +168,29 @@ def test_retrieval_completion_attributes_only_its_new_normal_attempt(db, make_ba
     assert attempt["question_id"] == q["id"]
     context = json.loads(attempt["observation_context_json"])
     assert context["provenance"] == "action_session_execution"
-    assert context["observationKind"] == "unknown"
-    assert context['scorerRan'] is False
+    # AGENT-EVIDENCE-01: the frozen whole-text Instrument has a criterion, so the
+    # Attempt is a performance observation and the owner's scorer did run.
+    assert context["observationKind"] == "performance"
+    assert context['scorerRan'] is True
+    assert context["evaluationCriterion"]["identity"] == (
+        "frozen_objective_retrieval_text_set_v1")
     assert context["appDeliveryFacts"]["sourceExposure"] == "none_before_submission"
     assert json.loads(q["instrument_snapshot_json"])["objectiveTarget"]["objectiveVersionId"] == ov["id"]
-    assert answer.result == 'unknown'
-    assert answer.weakness_item_id is None
+    assert answer.result == ("correct" if correct else "wrong")
+    assert (answer.weakness_item_id is None) is correct
     assert read(db, session) == result
     events = traces.read_action_events(db_path=db, decision_trace_id=session["decisionTraceId"])
     assert [e["event_type"] for e in events] == ["started", "completed"]
     assert events[-1]["attemptIds"] == [answer.attempt_id]
+    # This test owns attribution, so it reads the ledger entry for *this* Attempt
+    # rather than the whole claim, which also sees the unrelated one.
+    item = next(
+        record for record in read_evidence_ledger(db_path=db, objective_version_id=ov["id"])
+        if record["attemptId"] == answer.attempt_id
+    )
+    assert item["contribution"] == ("supporting" if correct else "counter")
     profile = read_claim_profile(db_path=db, objective_version_id=ov["id"])
-    assert not profile['supported'] and not profile['contested']
-    assert profile['relevantUnobserved'] is True
+    assert profile['relevantUnobserved'] is False
     assert len(rows(db, "decision_traces")) == 1
 
 
@@ -286,7 +296,9 @@ def test_exact_versions_survive_newer_definitions_and_reopen(db, make_basis, sta
     if state == "unobserved":
         q = stored_question(db, session)
         submit(db, session, q["answer"])
-        assert not read_claim_profile(db_path=db, objective_version_id=old["id"])["supported"]
+        # The exact answer supports the sealed version the Instrument was frozen
+        # against, and must not leak into the newer definition of the same idea.
+        assert read_claim_profile(db_path=db, objective_version_id=old["id"])["supported"]
         assert not read_claim_profile(db_path=db, objective_version_id=new["id"])["supported"]
     else:
         assert session["material"] == json.loads(old["grounding_snapshot_json"])["sources"]
@@ -384,9 +396,11 @@ def test_start_serializes_before_competing_attempt_and_freezes_original_basis(db
         session, answer = started.result(timeout=10), attempt.result(timeout=10)
     trace = traces.get_decision_trace(db_path=db, decision_trace_id=session["decisionTraceId"])
     assert trace["basis"] == prepared["basis"]
-    assert answer.result == 'unknown'
-    assert not read_claim_profile(db_path=db, objective_version_id=ov["id"])["supported"]
+    assert answer.result == "correct"
+    # The basis was frozen before this Attempt and must keep saying "unsupported";
+    # a fresh read of the claim must see the new support.
     assert trace["basis"]["objectives"][0]["claimProfile"]["supported"] is False
+    assert read_claim_profile(db_path=db, objective_version_id=ov["id"])["supported"]
     assert answer.attempt_id not in read(db, session)["attemptIds"]
 
 
@@ -497,23 +511,28 @@ def _validated_task(path, task_id: str) -> dict:
 
 
 @pytest.mark.parametrize("choice", ["garbage", "exact", "judgment_word"])
-def test_probe_execution_is_unscored_and_never_creates_a_review_task(db, make_basis, choice):
+def test_probe_execution_is_judged_and_never_creates_a_review_task(db, make_basis, choice):
     gv, _, _ = make_basis("unobserved")
     session = start(db, gv)
     q = stored_question(db, session)
     assert q["type"] == "concept_recall"
-    answer = {"garbage": "完全错误的无关内容", "exact": q["answer"], "judgment_word": "正确"}[choice]
+    answer, expected = {
+        "garbage": ("完全错误的无关内容", "wrong"),
+        "exact": (q["answer"], "correct"),
+        "judgment_word": ("正确", "wrong"),
+    }[choice]
 
     result = submit(db, session, answer)
 
-    # Unscored by contract: no performance result, so no WeaknessItem/task and
-    # no correct/wrong/partial outcome to hand to the Review domain.
+    # AGENT-EVIDENCE-01: the frozen retrieval_text_set_v1 criterion is the standard,
+    # so this is a judged performance rather than an unscored submission. A wrong
+    # answer records criterion failure; the retired Review queue is still untouched.
     assert result["state"] == "completed"
-    assert result["answerResult"].result == "unknown"
-    assert result["answerResult"].weakness_item_id is None
-    assert rows(db, "weakness_items") == []
+    assert result["answerResult"].result == expected
+    assert (result["answerResult"].weakness_item_id is None) is (expected == "correct")
     assert rows(db, "review_tasks") == []
-    assert [a["result"] for a in rows(db, "answer_attempts")] == ["unknown"]
+    assert len(rows(db, "weakness_items")) == (0 if expected == "correct" else 1)
+    assert [a["result"] for a in rows(db, "answer_attempts")] == [expected]
     assert len(rows(db, "action_events")) == 2
 
     before = dump(db)
@@ -540,7 +559,7 @@ def test_probe_execution_does_not_reopen_or_create_tasks(db, make_basis):
     session = start(db, gv)
     probe = submit(db, session, "无关内容")
 
-    assert probe["answerResult"].result == "unknown"
+    assert probe["answerResult"].result == "wrong"
     # Exactly the one scored task, byte-identical to its validated state.
     assert len(rows(db, "review_tasks")) == 1
     assert rows(db, "review_tasks")[0] == validated_row

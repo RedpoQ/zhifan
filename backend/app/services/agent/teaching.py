@@ -8,6 +8,8 @@ from enum import StrEnum
 from types import MappingProxyType
 from typing import Mapping
 
+from app.services.agent.skills.loader import skill_body
+
 
 class TeachingMode(StrEnum):
     DIRECT_ANSWER = "direct_answer"
@@ -82,48 +84,37 @@ def make_plan(
     )
 
 
+MODE_INSTRUCTIONS: Mapping[TeachingMode, str] = MappingProxyType({
+    TeachingMode.DIRECT_ANSWER: (
+        "Answer the learner's question directly at the start, then explain the reasoning. "
+        "Do not withhold the answer or force a question, quiz, or learner attempt."
+    ),
+    TeachingMode.GUIDED: (
+        "Advance one manageable step at a time, invite the learner's response, and adapt the "
+        "next step to it. Do not silently complete the whole task for the learner."
+    ),
+    TeachingMode.INDEPENDENT_PRACTICE: (
+        "Give one meaningful retrieval task and wait for the learner's attempt. Before that "
+        "attempt, reveal no answer, solution, worked step, or answer-revealing hint."
+    ),
+})
+
+
+def mode_instruction(mode: TeachingMode) -> str:
+    """The interaction contract. Owned here, never by a skill body."""
+
+    return MODE_INSTRUCTIONS[mode]
+
+
 def compile_prompt(plan: TeachingPlan) -> TeachingPrompt:
     """Compile concrete, mode-specific and skill-specific teaching behavior."""
     if plan.skill not in COMPATIBLE_SKILLS[plan.mode]:
         raise ValueError(f"skill {plan.skill.value!r} is incompatible with mode {plan.mode.value!r}")
 
-    mode_instructions = {
-        TeachingMode.DIRECT_ANSWER: (
-            "Answer the learner's question directly at the start, then explain the reasoning. "
-            "Do not withhold the answer or force a question, quiz, or learner attempt."
-        ),
-        TeachingMode.GUIDED: (
-            "Advance one manageable step at a time, invite the learner's response, and adapt the "
-            "next step to it. Do not silently complete the whole task for the learner."
-        ),
-        TeachingMode.INDEPENDENT_PRACTICE: (
-            "Give one meaningful retrieval task and wait for the learner's attempt. Before that "
-            "attempt, reveal no answer, solution, worked step, or answer-revealing hint."
-        ),
-    }[plan.mode]
-    skill_instructions = {
-        TeachingSkill.LEARNING_DIAGNOSIS: (
-            "Use Minimum Evidence Sync (MES): first reuse existing reliable evidence; otherwise "
-            "reuse natural competence-relevant performance. Probe only when unresolved uncertainty "
-            "could change the next action, choosing the lowest-burden useful probe. If evidence is "
-            "absent or inconclusive, preserve unknown; do not diagnose failure or mastery."
-        ),
-        TeachingSkill.GUIDED_EXPLANATION: (
-            "Explain the target idea with a concise claim, a reason, and a relevant example or "
-            "contrast. In guided mode, pause at a useful step and invite the learner to continue; "
-            "in direct-answer mode, give the requested answer before inviting any optional follow-up."
-        ),
-        TeachingSkill.RETRIEVAL_PRACTICE: (
-            "Ask for unaided recall or application before feedback. In independent-practice mode "
-            "never disclose the answer before the attempt. If a hint is later requested or given, "
-            "label resulting success as hint-assisted and keep it distinct from independent performance."
-        ),
-        TeachingSkill.LEARNING_REFLECTION: (
-            "Invite reflection on the learner's approach, uncertainty, and what would help next. "
-            "Represent self-assessment as the learner's subjective report, not a correctness or "
-            "mastery judgment. Dialogue and reflection alone are not independent performance."
-        ),
-    }[plan.skill]
+    mode_instructions = mode_instruction(plan.mode)
+    # The prose lives in ``skills/<id>.md`` so it can be reviewed as a prompt. The
+    # mode contract above stays in code: interaction shape is not a teaching style.
+    skill_instructions = skill_body(plan.skill.value)
     system = (
         "You are 知返 (Zhifan), a friendly, respectful learning companion. Respond in Chinese by "
         "default, while honoring the learner's requested language, tone, pace, and learning choice. "

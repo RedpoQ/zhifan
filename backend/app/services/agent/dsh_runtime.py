@@ -1040,7 +1040,11 @@ class DshRuntime:
                                 # The current question appears exactly once: it is
                                 # the final section, and the history sections come
                                 # from messages written *before* this run.
-                                "text": build_prompt(request),
+                                # DSH's personaPrefix is written once at startup, so
+                                # a per-run teaching contract has no system slot
+                                # here; carrying it in the user turn is the stated
+                                # adaptation, not a silent difference from Native.
+                                "text": build_prompt(request, teaching_in_user_turn=True),
                             }
                         ],
                     },

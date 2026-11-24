@@ -35,6 +35,8 @@ from app.services.agent.run_events import (
 )
 from app.services.agent.run_service import AgentError, RunService
 from app.services.agent.runtime_adapter import RuntimeUnavailable
+from app.services.agent.skills.routing import route_skill
+from app.services.agent.teaching import COMPATIBLE_SKILLS, TeachingMode
 from app.services.agent.provider_service import (
     ProviderConfigService,
     ProviderDraft,
@@ -593,9 +595,25 @@ def create_run(request: RunCreateRequest, response: Response) -> RunResponse:
     # turn-trimmed by the conversation owner.
     history = services.conversations.history_for_prompt(conversation.id)
 
+    # Routing happens once, before the model runs, and lands in the run's existing
+    # ``context`` JSON: the trace needs no new table and the choice cannot drift
+    # after the prompt was built.
+    teaching_mode = request.teachingMode or "guided"
+    skill_route = route_skill(
+        mode=teaching_mode,
+        learner_request=request.input,
+        facts={},
+        compatible=COMPATIBLE_SKILLS[TeachingMode(teaching_mode)],
+    )
+    teaching_context: dict[str, object] = {
+        "mode": teaching_mode,
+        "route": skill_route.to_trace(),
+    }
+    if skill_route.selected is not None:
+        teaching_context["skill"] = skill_route.selected
     run_context: dict[str, object] = {
         "history": history.to_wire(),
-        "teaching": {"mode": request.teachingMode or "guided"},
+        "teaching": teaching_context,
     }
     if learning is not None:
         run_context["learningContext"] = learning.to_wire()

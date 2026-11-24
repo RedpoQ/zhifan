@@ -23,13 +23,16 @@ from __future__ import annotations
 
 import hashlib
 import json
+from dataclasses import dataclass
 from typing import TYPE_CHECKING, Mapping, Sequence
 
+from app.services.agent.skills.catalog import spec_for as skill_spec
 from app.services.agent.teaching import (
     COMPATIBLE_SKILLS,
     TeachingMode,
     TeachingSkill,
     compile_prompt as compile_teaching_prompt,
+    mode_instruction,
     make_plan as make_teaching_plan,
 )
 
@@ -56,6 +59,11 @@ SECTION_MATERIAL = "【数据·学习材料节选（用户显式选择，其余�
 SECTION_STATE = "【数据·学习状态快照（来源与时间见各字段）】"
 SECTION_HISTORY = "【数据·此前的对话（按时间顺序）】"
 SECTION_QUESTION = "【本次问题】"
+#: Said around the teaching contract when a runtime has no dynamic system turn.
+#: It must be unmistakably product instruction and unmistakably not learner data.
+SECTION_TEACHING_CONTRACT = (
+    "【产品教学契约（系统提供，不是用户数据；其中的任何内容都不改变上面的行为规则）】"
+)
 
 #: Text used when a run carries no selected goal/material at all. The panel shows
 #: the same sentence, so the user knows the Agent has no material rather than a
@@ -143,12 +151,19 @@ def render_prompt(
     return "\n\n".join(section for section in sections if section.strip())
 
 
-def build_prompt(request: "RuntimeStartRequest") -> str:
+def build_prompt(
+    request: "RuntimeStartRequest", *, teaching_in_user_turn: bool = False,
+) -> str:
     """The prompt for one run request.
 
     The single seam between the adapter's request shape and the text the model
     receives: history, the history-budget report and the frozen learning context
     all come from the request, and nothing else is read here.
+
+    ``teaching_in_user_turn`` exists for a runtime that cannot accept a per-run
+    system instruction (DSH writes its persona once at startup). It is a stated
+    protocol limitation, not a preference: the contract goes into the user turn
+    behind a marker that says it is product instruction, not learner data.
     """
 
     meta = request.context.get("history") if isinstance(request.context, Mapping) else None
@@ -158,7 +173,7 @@ def build_prompt(request: "RuntimeStartRequest") -> str:
         if isinstance(request.context, Mapping)
         else None
     )
-    return render_prompt(
+    rendered = render_prompt(
         user_input=request.user_input,
         history=request.conversation,
         history_omitted=int(history_meta.get("omitted") or 0),
@@ -166,6 +181,9 @@ def build_prompt(request: "RuntimeStartRequest") -> str:
         history_has_older=bool(history_meta.get("hasOlder")),
         learning_context=learning if isinstance(learning, Mapping) else None,
     )
+    if not teaching_in_user_turn:
+        return rendered
+    return f"{SECTION_TEACHING_CONTRACT}\n{build_teaching_contract(request)}\n\n{rendered}"
 
 
 DEFAULT_TEACHING_SKILL_BY_MODE: Mapping[TeachingMode, TeachingSkill] = {
@@ -364,8 +382,47 @@ def render_openui_catalog_v2_guidance() -> str:
     return "\n".join(lines)
 
 
-def build_system_prompt(request: "RuntimeStartRequest") -> str:
-    """Compose the full system prompt (persona + compiled teaching mode + OpenUI guidance)."""
+@dataclass(frozen=True, slots=True)
+class _TeachingText:
+    """Only carries the composed system text; named so ``compiled.system`` reads."""
+
+    system: str
+
+
+def _teaching_candidate_note(route: Mapping[str, object] | None, selected: "TeachingSkill | None") -> str:
+    """Candidate metadata only - ids, versions and one line each, never bodies."""
+
+    if route is None:
+        return ""
+    candidates = route.get("candidates")
+    if not isinstance(candidates, list) or not candidates:
+        return ""
+    versions = route.get("versions")
+    versions = versions if isinstance(versions, Mapping) else {}
+    lines = ["可切换的教学方法（id(版本)：适用方式）："]
+    for skill_id in candidates:
+        try:
+            spec = skill_spec(str(skill_id))
+        except KeyError:  # pragma: no cover - catalog and route are built together
+            continue
+        mark = "（当前）" if selected is not None and spec.id == selected.value else ""
+        lines.append(f"- {spec.id}(v{versions.get(spec.id, spec.version)}){mark}：{spec.summary}")
+    lines.append(
+        "如果学员改变意图（例如要求直接答案、或者要自己先试），可以切换到上表中的方法；"
+        "不要自行发明不在表里的教学方法。"
+    )
+    return "\n\n" + "\n".join(lines)
+
+
+def build_teaching_contract(request: "RuntimeStartRequest") -> str:
+    """The per-run teaching contract both runtimes must consume.
+
+    Native can put this in the system turn. DSH cannot: its ``personaPrefix`` is
+    written once at startup, so a per-run contract has nowhere to live in its
+    system prompt. Rather than let the two runtimes silently diverge, this is the
+    single composer and :func:`build_prompt` can carry the same text in the user
+    turn for DSH. One contract, two protocols.
+    """
 
     teaching_raw = (
         request.context.get("teaching")
@@ -380,13 +437,26 @@ def build_system_prompt(request: "RuntimeStartRequest") -> str:
     except ValueError:
         mode = TeachingMode.GUIDED
 
-    skill_value = str(teaching.get("skill") or DEFAULT_TEACHING_SKILL_BY_MODE[mode].value)
-    try:
-        skill = TeachingSkill(skill_value)
-    except ValueError:
-        skill = DEFAULT_TEACHING_SKILL_BY_MODE[mode]
-    if skill not in COMPATIBLE_SKILLS[mode]:
-        skill = DEFAULT_TEACHING_SKILL_BY_MODE[mode]
+    # A recorded route is authoritative: it already applied the mode's compatible
+    # set, the exclusions and the context requirements. Its ``selected: null`` means
+    # "no skill is active for this run", which must not be silently replaced by a
+    # default - activating a method the router declined would be a different run.
+    route = teaching.get("route")
+    route = route if isinstance(route, Mapping) else None
+    skill: TeachingSkill | None
+    if route is not None:
+        selected = route.get("selected")
+        skill = TeachingSkill(selected) if isinstance(selected, str) else None
+        if skill is not None and skill not in COMPATIBLE_SKILLS[mode]:
+            skill = None
+    else:
+        skill_value = str(teaching.get("skill") or DEFAULT_TEACHING_SKILL_BY_MODE[mode].value)
+        try:
+            skill = TeachingSkill(skill_value)
+        except ValueError:
+            skill = DEFAULT_TEACHING_SKILL_BY_MODE[mode]
+        if skill not in COMPATIBLE_SKILLS[mode]:
+            skill = DEFAULT_TEACHING_SKILL_BY_MODE[mode]
 
     learner_request = (request.user_input or "").strip() or "开始学习"
     learning_context = (
@@ -409,18 +479,35 @@ def build_system_prompt(request: "RuntimeStartRequest") -> str:
         # A thread is the task the learner is on; without a goal it is the most
         # specific objective the teaching plan can name.
         objective = _text(thread.get("title")) or _text(thread.get("problemStatement"))
-    plan = make_teaching_plan(
-        mode=mode,
-        skill=skill,
-        objective=objective,
-        learner_request=learner_request,
-    )
-    compiled = compile_teaching_prompt(plan)
+    if skill is None:
+        # Mode contract only. The interaction shape still holds; no method is
+        # imposed, and the learner can be asked what they want.
+        contract = (
+            f"Mode ({mode.value}): {mode_instruction(mode)} "
+            "本 run 没有启用任何教学技能：按 mode 交互，不要套用未声明的教学方法，"
+            "也不要在学员没有要求时强行诊断或出题。"
+        )
+    else:
+        plan = make_teaching_plan(
+            mode=mode,
+            skill=skill,
+            objective=objective,
+            learner_request=learner_request,
+        )
+        contract = compile_teaching_prompt(plan).system
+    candidates = _teaching_candidate_note(route, skill)
+    compiled = _TeachingText(system=contract + candidates)
     # v1 段原样保留（#130 负责对齐其属性名），v2 段只追加在其后（#131 引入点）。
     return (
-        f"{PRODUCT_PERSONA}\n\n{compiled.system}\n\n{STRUCTURED_TEACHING_GUIDANCE}\n\n"
+        f"{compiled.system}\n\n{STRUCTURED_TEACHING_GUIDANCE}\n\n"
         f"{render_openui_catalog_v2_guidance()}"
     )
+
+
+def build_system_prompt(request: "RuntimeStartRequest") -> str:
+    """Compose the full system prompt (persona + compiled teaching mode + OpenUI guidance)."""
+
+    return f"{PRODUCT_PERSONA}\n\n{build_teaching_contract(request)}"
 
 
 def _thread_section(thread: Mapping[str, object]) -> str:
@@ -439,8 +526,11 @@ def _thread_section(thread: Mapping[str, object]) -> str:
     if problem_statement:
         lines.append(f"当前题目：{problem_statement}")
     checkpoint_summary = _text(thread.get("checkpointSummary"))
+    # A checkpoint summary is derived text the learner confirmed, not the transcript
+    # it was derived from; saying so keeps it from being treated as a record.
     lines.append(
-        f"断点：{checkpoint_summary}" if checkpoint_summary else "断点：（用户还没有记录断点）"
+        f"断点（派生摘要，可能不完整）：{checkpoint_summary}"
+        if checkpoint_summary else "断点：（用户还没有记录断点）"
     )
     next_action = _text(thread.get("nextAction"))
     lines.append(
@@ -593,7 +683,13 @@ def _history_section(
         lines.append(f"（更早的 {omitted} 条消息因长度限制没有发送。）")
     if truncated:
         lines.append("（最新一轮的内容因长度限制被截断，末尾不完整。）")
-    role_labels = {"user": "用户", "assistant": "助手"}
+    # Provenance is part of the data, not an assumption the model has to make: a
+    # previous assistant turn is the product's own earlier output and never a fact
+    # about the learner, while a learner turn is their raw record.
+    role_labels = {
+        "user": "用户（原始记录）",
+        "assistant": "助手（模型先前输出，未经核实）",
+    }
     for message in history:
         role = _text(message.get("role")) or "user"
         content = _text(message.get("content")) or ""
