@@ -1,0 +1,114 @@
+/**
+ * 讲解 artifact（`interactive_html`）的唯一解码器。
+ *
+ * 输入是 `GET /api/artifacts/{id}` 的响应，不可信：字段缺失、类型不对、`kind`
+ * 不是 `interactive_html` 都不能抛错，也不能“凑一个”能看的讲解。解码结果只有
+ * 两种：可渲染的讲解，或带原因与可读说明的失败。
+ *
+ * 边界：
+ * - 不重新校验后端的 HTML 白名单（`validate_interactive_html` 是服务端事实）；
+ *   这里只保证“要不要把它放进 iframe 由字段类型决定”，不做第二套合法性判定；
+ * - 不做 markdown / HTML 的二次解析：`summaryMarkdown` 只作为纯文本兜底显示；
+ * - 不推断学习结论。讲解是内容，不是掌握度判定。
+ */
+
+/** 解码后可用于渲染的讲解。 */
+export type ExplainerArtifact = {
+  artifactId: string
+  title: string
+  /** 服务端版本：同一 id 重新生成会原地递增（两个版本可以并排打开）。 */
+  revision: number
+  complexity: 'interactive' | 'static_card'
+  /** 可交互演示的完整 HTML；`static_card` 或字段缺失时为空串。 */
+  html: string
+  summaryMarkdown: string
+  fallbackBlocks: { kind: string; text: string }[]
+  provenance: string
+}
+
+export type ExplainerDecodeFailure = {
+  ok: false
+  /** 诊断用原因，不直接当用户文案。 */
+  reason: 'not-an-object' | 'wrong-kind' | 'missing-id' | 'malformed-document'
+  detail: string
+}
+
+export type ExplainerDecodeResult = { ok: true; artifact: ExplainerArtifact } | ExplainerDecodeFailure
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null && !Array.isArray(value)
+}
+
+function text(value: unknown): string {
+  return typeof value === 'string' ? value : ''
+}
+
+function decodeFallbackBlocks(value: unknown): { kind: string; text: string }[] {
+  if (!Array.isArray(value)) return []
+  const blocks: { kind: string; text: string }[] = []
+  for (const entry of value) {
+    if (!isRecord(entry)) continue
+    const blockText = text(entry.text).trim()
+    if (!blockText) continue
+    blocks.push({ kind: text(entry.kind) || 'text', text: blockText })
+  }
+  return blocks
+}
+
+/**
+ * 解码一次 artifact 读取。
+ *
+ * `static_card` 与 `interactive` 走同一条路径：区别只是有没有 `html`。缺少
+ * `document` 时返回失败，而不是用标题顶替内容——那会让用户看到一个空白的
+ * “讲解”标签，以为内容加载完了。
+ */
+export function decodeExplainerArtifact(raw: unknown): ExplainerDecodeResult {
+  if (!isRecord(raw)) {
+    return { ok: false, reason: 'not-an-object', detail: '响应不是对象' }
+  }
+  const kind = text(raw.kind)
+  if (kind && kind !== 'interactive_html') {
+    return {
+      ok: false,
+      reason: 'wrong-kind',
+      detail: kind === 'openui' ? '这是一张交互卡，不是讲解' : `不支持的内容类型：${kind}`,
+    }
+  }
+  const artifactId = text(raw.artifactId).trim()
+  if (!artifactId) {
+    return { ok: false, reason: 'missing-id', detail: '响应缺少 artifactId' }
+  }
+  const document = raw.document
+  if (!isRecord(document)) {
+    return { ok: false, reason: 'malformed-document', detail: '这次讲解没有可显示的内容' }
+  }
+
+  const html = text(document.html)
+  const summaryMarkdown = text(document.summaryMarkdown)
+  const fallbackBlocks = decodeFallbackBlocks(document.fallbackBlocks)
+  if (!html.trim() && !summaryMarkdown.trim() && fallbackBlocks.length === 0) {
+    // 三者都没有 = 真的没有内容可显示；不要渲染一个空 iframe 冒充讲解。
+    return { ok: false, reason: 'malformed-document', detail: '这次讲解没有可显示的内容' }
+  }
+
+  const revision = typeof raw.revision === 'number' && Number.isInteger(raw.revision) ? raw.revision : 1
+  // 服务端声明为 interactive 但没有 HTML 时按静态卡显示：可信的是内容本身，
+  // 不是 `complexity` 标签。
+  const declared = text(document.complexity)
+  const complexity: ExplainerArtifact['complexity'] =
+    html.trim() && declared !== 'static_card' ? 'interactive' : 'static_card'
+
+  return {
+    ok: true,
+    artifact: {
+      artifactId,
+      title: text(raw.title).trim() || '讲解',
+      revision,
+      complexity,
+      html: complexity === 'interactive' ? html : '',
+      summaryMarkdown,
+      fallbackBlocks,
+      provenance: text(document.provenance),
+    },
+  }
+}

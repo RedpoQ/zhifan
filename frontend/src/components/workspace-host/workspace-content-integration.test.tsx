@@ -25,6 +25,11 @@ vi.mock('@/lib/clients/notes', async (importOriginal) => {
   return { ...actual, getNote: vi.fn() }
 })
 
+vi.mock('@/lib/clients/artifacts', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('@/lib/clients/artifacts')>()
+  return { ...actual, getArtifact: vi.fn() }
+})
+
 vi.mock('@/lib/clients/review', async (importOriginal) => {
   const actual = await importOriginal<typeof import('@/lib/clients/review')>()
   return {
@@ -34,6 +39,7 @@ vi.mock('@/lib/clients/review', async (importOriginal) => {
   }
 })
 
+import { getArtifact } from '@/lib/clients/artifacts'
 import { getLearningUnitReading } from '@/lib/api'
 import { getNote } from '@/lib/clients/notes'
 import { getReviewNextSuggestion, getReviewSession } from '@/lib/clients/review'
@@ -114,6 +120,28 @@ const OPENUI_ARTIFACT = {
   },
 }
 
+const EXPLAINER_ARTIFACT = {
+  artifactId: 'art_explain_1',
+  kind: 'interactive_html',
+  title: '二分查找的收敛过程',
+  revision: 2,
+  schemaVersion: 2,
+  catalogVersion: 1,
+  raw: '',
+  document: {
+    complexity: 'interactive',
+    summaryMarkdown: '每次把区间折半。',
+    html: '<html><body><p>折半演示</p></body></html>',
+    fallbackBlocks: [],
+    provenance: 'generated',
+  },
+  sources: [],
+  ephemeral: true,
+  runId: null,
+  createdAt: '2026-11-24T00:00:00Z',
+  updatedAt: '2026-11-24T00:00:00Z',
+}
+
 const READING_REF: ContentRef = { kind: 'reading', documentId: 'doc_1', unitId: 'unit_1' }
 const NOTE_REF: ContentRef = { kind: 'note', id: 'note_1', revision: 2 }
 const REVIEW_REF: ContentRef = { kind: 'review', id: 'review-session-1' }
@@ -128,6 +156,8 @@ beforeEach(() => {
   vi.mocked(getReviewSession).mockResolvedValue(REVIEW)
   vi.mocked(getReviewNextSuggestion).mockReset()
   vi.mocked(getReviewNextSuggestion).mockRejectedValue(new Error('no suggestion'))
+  vi.mocked(getArtifact).mockReset()
+  vi.mocked(getArtifact).mockResolvedValue(EXPLAINER_ARTIFACT as never)
 })
 
 afterEach(() => {
@@ -212,7 +242,22 @@ async function liveNoteEditor(): Promise<HTMLTextAreaElement> {
   return editor
 }
 
-describe('七类内容注册', () => {
+describe('讲解作为独立内容接入工作区', () => {
+  it('explainer 标签渲染讲解视图（版本与摘要来自服务端），而不是占位', async () => {
+    const store = createWorkspaceStore({ workspaceId: 'ws_1' })
+    store.openTab({ kind: 'explainer', id: 'art_explain_1', revision: 2 })
+    const { adapterIndex } = mountHost(store)
+
+    const view = await screen.findByTestId('explainer-view')
+    expect(view).toHaveAttribute('data-artifact-id', 'art_explain_1')
+    expect(view).toHaveAttribute('data-revision', '2')
+    expect(screen.getByTestId('explainer-view-summary')).toHaveTextContent('每次把区间折半。')
+    // 只读内容不需要 adapter：索引保持为空，也不写 view state。
+    expect(adapterIndex.size()).toBe(0)
+  })
+})
+
+describe('内容注册', () => {
   it('note/reading/review/openui 用真实视图，document/lesson/practice 用可读占位', async () => {
     const store = createWorkspaceStore({ workspaceId: 'ws_1' })
     store.openTab({ kind: 'document', id: 'doc_1' })

@@ -15,6 +15,8 @@ import {
   type StudyThreadBundle,
 } from '@/lib/clients/study-threads'
 import { studyThreadDraftStore } from '@/lib/study-thread/draft-persistence'
+import { findOpenContentTab } from '@/lib/workspace/open-content'
+import { workspaceStore } from '@/lib/workspace/workspace-store'
 import { StudyThreadPage } from './StudyThreadPage'
 
 vi.mock('@/lib/clients/study-threads', async (importOriginal) => {
@@ -121,6 +123,8 @@ describe('StudyThreadPage (V4 multi-pane workbench)', () => {
     localStorage.clear()
     studyThreadDraftStore.resetForTests()
     agentSession.reset()
+    // 工作区是模块级单例：本文件会往里开标签，用例之间必须清掉。
+    workspaceStore.reset()
     getCapabilityMock.mockResolvedValue({
       runtime_ready: false,
       profile_ready: false,
@@ -254,6 +258,71 @@ describe('StudyThreadPage (V4 multi-pane workbench)', () => {
     fireEvent.keyDown(resizer, { key: 'Home' })
     const resetStored = JSON.parse(localStorage.getItem('zhifan.thread.pane-weights:v1') ?? '{}')
     expect(resetStored.explain).toBe(1)
+  })
+
+
+  it('opens the explainer as its own workspace tab (independent content, not the thread pane)', async () => {
+    const boundBundle = fixtureBundle()
+    boundBundle.sourceState = {
+      status: 'ready',
+      source: {
+        documentId: 'doc-1',
+        learningUnitId: 'lu-1',
+        chunkId: null,
+        contentRevisionId: 'rev-1',
+      },
+      detail: null,
+    }
+    getBundleMock.mockResolvedValue(boundBundle)
+    getExplanationMock.mockResolvedValue({
+      status: 'cached',
+      complexity: 'interactive',
+      provenance: 'model',
+      artifact: {
+        artifactId: 'art-workspace-1',
+        kind: 'interactive_html',
+        title: '二分查找边界演示',
+        rendererKind: 'interactive_html',
+        schemaVersion: 1,
+        revision: 4,
+        runId: null,
+        sources: [],
+        raw: '',
+        catalogVersion: 1,
+        ephemeral: false,
+        createdAt: '2026-11-19T00:00:00Z',
+        updatedAt: '2026-11-19T00:00:00Z',
+        document: {
+          kind: 'interactive_html',
+          complexity: 'interactive',
+          title: '二分查找边界演示',
+          summaryMarkdown: '右边界收缩时需要注意开闭区间。',
+          html: '<html><body><div id="demo">interactive</div></body></html>',
+          fallbackBlocks: [],
+          provenance: 'model',
+        },
+      },
+    })
+
+    render(
+      <MemoryRouter initialEntries={[`/threads/thread-dc690bdda0044b4ab4e0c9cb0ada34e3`]}>
+        <Routes>
+          <Route path="/threads/:threadId" element={<StudyThreadPage />} />
+          <Route path="/learning" element={<p>中央工作区</p>} />
+        </Routes>
+      </MemoryRouter>,
+    )
+
+    await screen.findByTitle('二分查找边界演示')
+    fireEvent.click(screen.getByTestId('explainer-open-in-workspace'))
+
+    // 打开的是 explainer 引用（带版本），不是匿名标签；切换是独立内容。
+    expect(
+      findOpenContentTab({ kind: 'explainer', id: 'art-workspace-1', revision: 4 }, workspaceStore),
+    ).not.toBeNull()
+    // 切到中央工作区（工作区标签在那边可见）。
+    expect(await screen.findByText('中央工作区')).toBeInTheDocument()
+    workspaceStore.reset()
   })
 
   it('submits structured practice pack item and appends takeaway to unified note', async () => {

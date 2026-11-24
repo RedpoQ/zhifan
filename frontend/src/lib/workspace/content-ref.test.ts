@@ -27,10 +27,11 @@ const SAMPLES: ContentRef[] = [
   { kind: 'practice', id: 'practice_1' },
   { kind: 'review', id: 'review_1' },
   { kind: 'external', id: 'ext_1' },
+  { kind: 'explainer', id: 'art_explain_1', revision: 2 },
 ]
 
 describe('content-ref 序列化', () => {
-  it('七种成员都能无损往返', () => {
+  it('全部成员都能无损往返', () => {
     for (const sample of SAMPLES) {
       expect(deserializeContentRef(serializeContentRef(sample))).toEqual(sample)
     }
@@ -83,7 +84,7 @@ describe('content-ref 降级', () => {
     }
   })
 
-  it('严格守卫只接受七个已知成员', () => {
+  it('严格守卫只接受已知成员', () => {
     for (const sample of SAMPLES) expect(isContentRef(sample)).toBe(true)
     expect(isContentRef({ kind: 'plan', id: 'plan_1' })).toBe(false)
   })
@@ -104,6 +105,18 @@ describe('content-ref 身份与版本', () => {
     const base: ContentRef = { kind: 'reading', documentId: 'doc_1', unitId: 'unit_1' }
     expect(contentRefIdentity(base)).not.toBe(contentRefIdentity(other))
     expect(contentRefIdentity(base)).toBe(contentRefIdentity({ ...base, contentRevisionId: 'rev_z' }))
+  })
+
+  it('explainer 的身份含版本：同一 artifact 的两个版本是两份可并排看的讲解', () => {
+    const first: ContentRef = { kind: 'explainer', id: 'art_1', revision: 1 }
+    const second: ContentRef = { kind: 'explainer', id: 'art_1', revision: 2 }
+    expect(contentRefIdentity(first)).not.toBe(contentRefIdentity(second))
+    expect(contentRefsEqual(first, second)).toBe(false)
+    expect(contentRefVersion(first)).toBe('1')
+    // 同一版本的重复打开仍然是同一份内容。
+    expect(contentRefIdentity(first)).toBe(
+      contentRefIdentity({ kind: 'explainer', id: 'art_1', revision: 1 }),
+    )
   })
 
   it('不同 kind 不会共用身份', () => {

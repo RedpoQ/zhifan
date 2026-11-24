@@ -134,11 +134,11 @@ describe('恢复：读的是这个对话自己的节奏', () => {
   it('恢复晚于用户点击时，不把刚选的模式改回去', async () => {
     writeTeachingMode({ conversationId: 'conv_restored' }, 'guided')
     rememberConversation('conv_restored')
-    let release: (() => void) | null = null
+    const gate: { release: (() => void) | null } = { release: null }
     listMessages.mockImplementation(
       () =>
         new Promise((resolve) => {
-          release = () => resolve(page())
+          gate.release = () => resolve(page())
         }),
     )
 
@@ -146,8 +146,8 @@ describe('恢复：读的是这个对话自己的节奏', () => {
     const recovering = store.recover()
     // 恢复还在路上：用户先点了「直接拆解」。
     store.setTeachingMode('direct_answer')
-    await vi.waitFor(() => expect(release).not.toBeNull())
-    release?.()
+    await vi.waitFor(() => expect(gate.release).not.toBeNull())
+    gate.release?.()
     await recovering
 
     expect(store.getSnapshot().teachingMode).toBe('direct_answer')

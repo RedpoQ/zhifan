@@ -1,0 +1,130 @@
+import { render, screen, waitFor } from '@testing-library/react'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+
+import { ExplainerView } from './ExplainerView'
+import * as artifacts from '@/lib/clients/artifacts'
+import type { ContentRef } from '@/lib/workspace/content-ref'
+
+vi.mock('@/lib/clients/artifacts', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('@/lib/clients/artifacts')>()
+  return { ...actual, getArtifact: vi.fn() }
+})
+
+const getArtifact = vi.mocked(artifacts.getArtifact)
+
+const ARTIFACT = {
+  artifactId: 'art_html_1',
+  kind: 'interactive_html',
+  title: '二分查找的收敛过程',
+  revision: 3,
+  schemaVersion: 2,
+  catalogVersion: 1,
+  rendererKind: 'interactive_html',
+  raw: '',
+  document: {
+    kind: 'interactive_html',
+    complexity: 'interactive',
+    title: '二分查找的收敛过程',
+    summaryMarkdown: '每次把区间折半。',
+    html: '<html><body><p>演示</p></body></html>',
+    fallbackBlocks: [{ kind: 'markdown', text: '折半后区间长度减半' }],
+    provenance: 'generated',
+  },
+  sources: [],
+  ephemeral: true,
+  runId: null,
+  createdAt: '2026-11-24T00:00:00Z',
+  updatedAt: '2026-11-24T00:00:00Z',
+}
+
+function renderView(content: ContentRef, onTitle = vi.fn()) {
+  return render(
+    <ExplainerView
+      content={content}
+      paneId="pane_1"
+      tabId="tab_1"
+      active
+      adapter={null}
+      reportTitle={onTitle}
+    />,
+  )
+}
+
+beforeEach(() => {
+  getArtifact.mockReset()
+  getArtifact.mockResolvedValue(ARTIFACT as never)
+})
+
+afterEach(() => {
+  vi.clearAllMocks()
+})
+
+describe('讲解标签页', () => {
+  it('显示服务端标题/版本，HTML 只进沙箱 iframe（不给 allow-same-origin）', async () => {
+    const onTitle = vi.fn()
+    renderView({ kind: 'explainer', id: 'art_html_1', revision: 3 }, onTitle)
+
+    expect(await screen.findByTestId('explainer-view')).toHaveAttribute(
+      'data-artifact-id',
+      'art_html_1',
+    )
+    expect(screen.getByTestId('explainer-view-meta')).toHaveTextContent('版本 3')
+    expect(screen.getByTestId('explainer-view-summary')).toHaveTextContent('每次把区间折半。')
+
+    const frame = screen.getByTestId('explainer-view-frame') as HTMLIFrameElement
+    expect(frame.getAttribute('sandbox')).toBe('allow-scripts')
+    expect(frame.getAttribute('srcdoc')).toContain('演示')
+
+    // 标题登记给标签条（这是标签显示标题的唯一来源）。
+    expect(onTitle).toHaveBeenCalledWith('二分查找的收敛过程')
+    // 没有版本漂移就不提示。
+    expect(screen.queryByTestId('explainer-view-revision-notice')).toBeNull()
+  })
+
+  it('静态讲解不渲染 iframe，只显示摘要与降级块', async () => {
+    getArtifact.mockResolvedValue({
+      ...ARTIFACT,
+      revision: 1,
+      document: {
+        complexity: 'static_card',
+        summaryMarkdown: '静态摘要',
+        html: '',
+        fallbackBlocks: [],
+      },
+    } as never)
+
+    renderView({ kind: 'explainer', id: 'art_html_1', revision: 1 })
+
+    expect(await screen.findByTestId('explainer-view-summary')).toHaveTextContent('静态摘要')
+    expect(screen.queryByTestId('explainer-view-frame')).toBeNull()
+  })
+
+  it('服务端版本前进时说明「这个标签打开的是哪一版」，不冒充最新版', async () => {
+    renderView({ kind: 'explainer', id: 'art_html_1', revision: 1 })
+
+    const notice = await screen.findByTestId('explainer-view-revision-notice')
+    expect(notice).toHaveTextContent('版本 3')
+    expect(notice).toHaveTextContent('版本 1')
+  })
+
+  it('读取失败给出可行动的失败态，并把标签标题清空（不编一个标题）', async () => {
+    getArtifact.mockRejectedValue(new Error('内容加载失败'))
+    const onTitle = vi.fn()
+    renderView({ kind: 'explainer', id: 'art_missing', revision: 1 }, onTitle)
+
+    const error = await screen.findByTestId('explainer-view-error')
+    expect(error).toHaveTextContent('这次讲解打不开')
+    expect(error).toHaveTextContent('内容加载失败')
+    expect(onTitle).toHaveBeenCalledWith(null)
+  })
+
+  it('不是讲解的 artifact 明确说不行，而不是渲一张空白卡', async () => {
+    getArtifact.mockResolvedValue({ ...ARTIFACT, kind: 'openui' } as never)
+
+    renderView({ kind: 'explainer', id: 'art_html_1', revision: 1 })
+
+    await waitFor(() =>
+      expect(screen.getByTestId('explainer-view-error')).toHaveTextContent('不是讲解'),
+    )
+  })
+})
