@@ -29,6 +29,7 @@ import type { ContentKind, ContentRef } from '@/lib/workspace/content-ref'
 import type { ViewAdapter, ViewAdapterInit } from '@/lib/workspace/view-adapter'
 
 import { createReadingViewEntry } from './adapters/reading'
+import { ExternalSourceTabContent } from './ExternalSourceTabContent'
 import { LessonTabContent } from './LessonTabContent'
 import { createOpenUIViewEntry, type OpenUIHostOptions } from './openui'
 import { PendingContentView } from './PendingContentView'
@@ -134,6 +135,10 @@ export function createWorkspaceContentRegistry(
   registry.register('practice', {
     rendererKey: 'study-thread:practice',
     renderer: PracticeTabContent,
+  })
+  registry.register('external', {
+    rendererKey: 'external-learning:source',
+    renderer: ExternalSourceTabContent,
   })
 
   for (const kind of PENDING_CONTENT_KINDS) {

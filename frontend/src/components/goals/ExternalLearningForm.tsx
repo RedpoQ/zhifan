@@ -1,44 +1,135 @@
-import { useRef, useState } from 'react'
+import { useRef, useState, type ClipboardEvent } from 'react'
 
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { SURFACE_SECTION } from '@/components/ui/surface'
 import {
+  createExternalLearningRecord,
   parseExternalReport,
   recordExternalReport,
+  type ExternalLearningRecordWrite,
   type ExternalReportParse,
   type ExternalReportWrite,
 } from '@/lib/clients/goals'
+import { createIdempotencyKey, createNote, type NoteRecord } from '@/lib/clients/notes'
+import { openContent } from '@/lib/workspace/open-content'
+
+function normalizeLineEndings(text: string): string {
+  return text.replace(/\r\n/g, '\n').replace(/\r/g, '\n')
+}
+
+/** 将 textarea（LF 归一化）上的光标偏移映射回保留 CRLF 的精确原文偏移。 */
+function mapDisplayOffsetToExact(exact: string, displayOffset: number): number {
+  let exactIdx = 0
+  let displayIdx = 0
+  while (exactIdx < exact.length && displayIdx < displayOffset) {
+    if (exact[exactIdx] === '\r' && exact[exactIdx + 1] === '\n') {
+      exactIdx += 2
+    } else {
+      exactIdx += 1
+    }
+    displayIdx += 1
+  }
+  return exactIdx
+}
+
+/** 仅把显示文本的公共前后缀之外的最小编辑差异应用到精确原文，保留未编辑区域的 CRLF。 */
+function applyDisplayEditToExact(exact: string, nextDisplay: string): string {
+  const prevDisplay = normalizeLineEndings(exact)
+  if (prevDisplay === nextDisplay) return exact
+  const minLen = Math.min(prevDisplay.length, nextDisplay.length)
+  let prefixLen = 0
+  while (prefixLen < minLen && prevDisplay[prefixLen] === nextDisplay[prefixLen]) {
+    prefixLen += 1
+  }
+  let suffixLen = 0
+  while (
+    suffixLen < minLen - prefixLen &&
+    prevDisplay[prevDisplay.length - 1 - suffixLen] === nextDisplay[nextDisplay.length - 1 - suffixLen]
+  ) {
+    suffixLen += 1
+  }
+  const exactStart = mapDisplayOffsetToExact(exact, prefixLen)
+  const exactEnd = mapDisplayOffsetToExact(exact, prevDisplay.length - suffixLen)
+  const inserted = nextDisplay.slice(prefixLen, nextDisplay.length - suffixLen)
+  return `${exact.slice(0, exactStart)}${inserted}${exact.slice(exactEnd)}`
+}
 
 /**
- * Manual external-learning record with a deterministic parse preview.
+ * 外部学习原文录入与解析表单。
  *
- * The form shows what the parser found before saving, then saves through the one
- * write path (`activity_service.record_external_learning`). The saved record is
- * always labelled `user_report` / `not_verified`; the accuracy the learner
- * reports is echoed as a claim, never as mastery.
+ * - `mode="record"`（默认用于正式无 Key 外部原文导入）：调用 `POST /api/external-learning-records`；
+ * - `mode="report"`（兼容 Goals 指标页）：调用 `POST /api/external-learning-reports`；
+ * - 通过 `onPaste` 从 `ClipboardEvent.clipboardData` 采集原文并保留首尾空白、Unicode 与 `\r\n`（CRLF）。
  */
 export function ExternalLearningForm({
   onSaved,
+  onOpenRecord,
+  onLinkedNoteCreated,
+  saveVariant = 'primary',
+  mode = 'report',
 }: {
-  onSaved?: (write: ExternalReportWrite) => void
+  onSaved?: (write: ExternalLearningRecordWrite | ExternalReportWrite) => void
+  onOpenRecord?: (recordId: string) => void
+  onLinkedNoteCreated?: (note: NoteRecord) => void
+  saveVariant?: 'primary' | 'secondary'
+  mode?: 'report' | 'record'
 }) {
   const [rawText, setRawText] = useState('')
+  const exactRawTextRef = useRef('')
+  const [hasCrlf, setHasCrlf] = useState(false)
   const [activityId, setActivityId] = useState('')
   const [durationMinutes, setDurationMinutes] = useState('')
   const [parse, setParse] = useState<ExternalReportParse | null>(null)
-  const [saved, setSaved] = useState<ExternalReportWrite | null>(null)
+  const [saved, setSaved] = useState<ExternalLearningRecordWrite | ExternalReportWrite | null>(null)
   const [error, setError] = useState('')
   const [busy, setBusy] = useState(false)
+  const [creatingNote, setCreatingNote] = useState(false)
+  const [noteCreateError, setNoteCreateError] = useState('')
   const dedupeKey = useRef(crypto.randomUUID())
+  const noteKeyRef = useRef<{ recordId: string; key: string } | null>(null)
+
+  function handlePaste(event: ClipboardEvent<HTMLTextAreaElement>) {
+    const pasted = event.clipboardData?.getData('text/plain')
+    if (pasted === undefined) return
+    event.preventDefault()
+    const target = event.currentTarget
+    const start = target.selectionStart ?? rawText.length
+    const end = target.selectionEnd ?? rawText.length
+    const exact = exactRawTextRef.current
+    const exactStart = mapDisplayOffsetToExact(exact, start)
+    const exactEnd = mapDisplayOffsetToExact(exact, end)
+    const nextExact =
+      exact.length === 0 || (start === 0 && end === rawText.length)
+        ? pasted
+        : `${exact.slice(0, exactStart)}${pasted}${exact.slice(exactEnd)}`
+    exactRawTextRef.current = nextExact
+    setHasCrlf(nextExact.includes('\r\n'))
+    setRawText(normalizeLineEndings(nextExact))
+    dedupeKey.current = crypto.randomUUID()
+  }
+
+  function handleRawTextChange(nextDisplay: string) {
+    const nextExact = applyDisplayEditToExact(exactRawTextRef.current, nextDisplay)
+    exactRawTextRef.current = nextExact
+    setHasCrlf(nextExact.includes('\r\n'))
+    setRawText(nextDisplay)
+    dedupeKey.current = crypto.randomUUID()
+  }
+
+  function handleFieldChange(setter: (value: string) => void, value: string) {
+    setter(value)
+    dedupeKey.current = crypto.randomUUID()
+  }
 
   async function preview() {
-    if (!rawText.trim()) return
+    const payloadText = exactRawTextRef.current || rawText
+    if (!payloadText.trim()) return
     setBusy(true)
     setError('')
     try {
-      setParse(await parseExternalReport({ rawText: rawText.trim() }))
+      setParse(await parseExternalReport({ rawText: payloadText }))
     } catch (reason) {
       setError(reason instanceof Error ? reason.message : '解析失败')
     } finally {
@@ -47,25 +138,67 @@ export function ExternalLearningForm({
   }
 
   async function save() {
-    if (!rawText.trim()) return
+    const payloadText = exactRawTextRef.current || rawText
+    if (!payloadText.trim()) return
+    const submittedText = payloadText
     setBusy(true)
     setError('')
+    setNoteCreateError('')
     try {
-      const write = await recordExternalReport({
-        rawText: rawText.trim(),
-        dedupeKey: dedupeKey.current,
-        activityId: activityId.trim() ? activityId.trim() : null,
-        durationMinutes: durationMinutes.trim() ? Number(durationMinutes) : null,
-      })
-      dedupeKey.current = crypto.randomUUID()
+      const write =
+        mode === 'record'
+          ? await createExternalLearningRecord({
+              rawText: submittedText,
+              dedupeKey: dedupeKey.current,
+            })
+          : await recordExternalReport({
+              rawText: submittedText,
+              dedupeKey: dedupeKey.current,
+              activityId: activityId.trim() ? activityId.trim() : null,
+              durationMinutes: durationMinutes.trim() ? Number(durationMinutes) : null,
+            })
       setSaved(write)
-      setRawText('')
-      setDurationMinutes('')
+      // 仅当在途请求期间用户未修改输入框内容时才清空；若已输入新内容则保留新内容与新键。
+      const currentExact = exactRawTextRef.current || rawText
+      if (currentExact === submittedText) {
+        dedupeKey.current = crypto.randomUUID()
+        exactRawTextRef.current = ''
+        setHasCrlf(false)
+        setRawText('')
+        setDurationMinutes('')
+      }
       onSaved?.(write)
     } catch (reason) {
       setError(reason instanceof Error ? reason.message : '保存失败')
     } finally {
       setBusy(false)
+    }
+  }
+
+  async function createLinkedNote(recordId: string) {
+    if (creatingNote) return
+    setCreatingNote(true)
+    setNoteCreateError('')
+    if (!noteKeyRef.current || noteKeyRef.current.recordId !== recordId) {
+      noteKeyRef.current = { recordId, key: createIdempotencyKey() }
+    }
+    try {
+      const result = await createNote({
+        title: '外部学习笔记',
+        bodyMarkdown: '',
+        externalRecordId: recordId,
+        idempotencyKey: noteKeyRef.current.key,
+      })
+      noteKeyRef.current = null
+      if (onLinkedNoteCreated) {
+        onLinkedNoteCreated(result.note)
+      } else {
+        openContent({ kind: 'note', id: result.note.id, revision: result.note.revision })
+      }
+    } catch (reason) {
+      setNoteCreateError(reason instanceof Error ? reason.message : '创建关联笔记失败')
+    } finally {
+      setCreatingNote(false)
     }
   }
 
@@ -82,49 +215,67 @@ export function ExternalLearningForm({
     >
       <div className="flex flex-wrap items-center gap-2">
         <h3 id="external-learning-heading" className="font-semibold">
-          记录软件外学习
+          {mode === 'record' ? '粘贴保存外部学习原文' : '记录软件外学习'}
         </h3>
         <Badge variant="outline">自报 · 未验证</Badge>
       </div>
       <p className="text-sm text-[var(--secondary)]">
-        保留原话；日期、时长、主题由确定性规则解析，未知项保持为空。自报不会变成掌握率。
+        保留原话（含首尾空白、换行与 Unicode）；日期、时长、主题由确定性规则解析，未知项保持为空。自报不会变成掌握率。
       </p>
 
       <label className="block space-y-1 text-sm">
         <span>原话</span>
         <textarea
           aria-label="外部学习原话"
+          data-testid="external-learning-raw-input"
           className="min-h-20 w-full rounded-md border border-[var(--border)] bg-[var(--panel-bg)] p-2 text-sm"
           placeholder="例：昨天两套听力各约 65%，练了 30 分钟"
           value={rawText}
-          onChange={(event) => setRawText(event.target.value)}
+          onPaste={handlePaste}
+          onChange={(event) => handleRawTextChange(event.target.value)}
         />
       </label>
-      <div className="grid gap-2 sm:grid-cols-2">
-        <label className="space-y-1 text-sm">
-          <span>关联活动 ID（可选）</span>
-          <Input
-            aria-label="关联活动 ID"
-            value={activityId}
-            onChange={(event) => setActivityId(event.target.value)}
-          />
-        </label>
-        <label className="space-y-1 text-sm">
-          <span>手动时长（分钟，可选）</span>
-          <Input
-            aria-label="手动时长（分钟）"
-            inputMode="numeric"
-            value={durationMinutes}
-            onChange={(event) => setDurationMinutes(event.target.value)}
-          />
-        </label>
-      </div>
+      {hasCrlf ? (
+        <p className="text-xs text-[var(--secondary)]" data-testid="external-learning-crlf-preserved">
+          已采集剪贴板原文（含 CRLF 换行，保存时将按原始字节保留）。
+        </p>
+      ) : null}
+
+      {mode === 'report' ? (
+        <div className="grid gap-2 sm:grid-cols-2">
+          <label className="space-y-1 text-sm">
+            <span>关联活动 ID（可选）</span>
+            <Input
+              aria-label="关联活动 ID"
+              value={activityId}
+              onChange={(event) => handleFieldChange(setActivityId, event.target.value)}
+            />
+          </label>
+          <label className="space-y-1 text-sm">
+            <span>手动时长（分钟，可选）</span>
+            <Input
+              aria-label="手动时长（分钟）"
+              inputMode="numeric"
+              value={durationMinutes}
+              onChange={(event) => handleFieldChange(setDurationMinutes, event.target.value)}
+            />
+          </label>
+        </div>
+      ) : null}
 
       <div className="flex flex-wrap gap-2">
-        <Button type="button" variant="secondary" disabled={busy || !rawText.trim()} onClick={() => void preview()}>
-          解析预览
-        </Button>
-        <Button variant="primary" type="button" disabled={busy || !rawText.trim()} onClick={() => void save()}>
+        {mode === 'report' ? (
+          <Button type="button" variant="secondary" disabled={busy || !rawText.trim()} onClick={() => void preview()}>
+            解析预览
+          </Button>
+        ) : null}
+        <Button
+          variant={saveVariant}
+          type="button"
+          data-testid="external-learning-save"
+          disabled={busy || !rawText.trim()}
+          onClick={() => void save()}
+        >
           保存记录
         </Button>
       </div>
@@ -159,10 +310,49 @@ export function ExternalLearningForm({
       ) : null}
 
       {saved ? (
-        <p className="text-sm" role="status">
-          已保存（{saved.status === 'already_applied' ? '重复提交，返回原记录' : '新增'}）：
-          {saved.record.rawText} · {saved.record.sourceType} · {saved.record.verification}
-        </p>
+        <div
+          className="space-y-2 rounded-control border border-[var(--border)] bg-[var(--panel-bg)] p-3 text-sm"
+          data-testid="external-learning-saved"
+          data-record-id={saved.record.id}
+        >
+          <p role="status">
+            已保存（{saved.status === 'already_applied' ? '重复提交，返回原记录' : '新增'}）：
+            {saved.record.rawText} · {saved.record.sourceType} · {saved.record.verification}
+          </p>
+          <p className="font-mono text-xs text-[var(--muted)]">Record ID: {saved.record.id}</p>
+          <div className="flex flex-wrap gap-2">
+            <Button
+              type="button"
+              variant="secondary"
+              data-testid="external-saved-open-source"
+              className="h-7 px-2.5 text-xs"
+              onClick={() => {
+                if (onOpenRecord) {
+                  onOpenRecord(saved.record.id)
+                } else {
+                  openContent({ kind: 'external', id: saved.record.id })
+                }
+              }}
+            >
+              在工作区查看原文
+            </Button>
+            <Button
+              type="button"
+              variant="secondary"
+              data-testid="external-saved-create-note"
+              className="h-7 px-2.5 text-xs"
+              disabled={creatingNote}
+              onClick={() => void createLinkedNote(saved.record.id)}
+            >
+              {creatingNote ? '正在创建关联笔记…' : '创建关联笔记'}
+            </Button>
+          </div>
+          {noteCreateError ? (
+            <p role="alert" className="text-xs text-[var(--error-text)]">
+              {noteCreateError}
+            </p>
+          ) : null}
+        </div>
       ) : null}
     </section>
   )

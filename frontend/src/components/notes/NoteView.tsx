@@ -35,6 +35,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
 
 import type { TabRendererProps } from '@/components/workspace-host/registry'
+import { NoteExternalSources } from '@/components/notes/NoteExternalSources'
 import { NoteOrganizer } from '@/components/notes/NoteOrganizer'
 import { NextStepBar } from '@/components/workspace-host/NextStepBar'
 import { SourceBar } from '@/components/workspace-host/SourceBar'
@@ -135,6 +136,12 @@ function NoteEditorSurface({ content, active, adapter, reportTitle }: NoteEditor
   const [reloadToken, setReloadToken] = useState(0)
   const [snapshot, setSnapshot] = useState<LoadSnapshot | null>(null)
   const [save, setSave] = useState<SaveState>({ status: 'idle' })
+  const pendingSaveKeyRef = useRef<{
+    noteId: string
+    expectedRevision: number
+    bodyMarkdown: string
+    key: string
+  } | null>(null)
   /**
    * 笔记的复习会话。
    *
@@ -150,6 +157,11 @@ function NoteEditorSurface({ content, active, adapter, reportTitle }: NoteEditor
   const [reviewLoad, setReviewLoad] = useState<ReviewLoad | null>(null)
 
   const requestKey = `${content.id}|${reloadToken}`
+  const latestRequestKeyRef = useRef(requestKey)
+  useEffect(() => {
+    latestRequestKeyRef.current = requestKey
+  }, [requestKey])
+  const saveSeqRef = useRef(0)
   const view = useMemo(() => viewOf(snapshot, requestKey), [snapshot, requestKey])
 
   // 标题是标签条唯一该显示的名字：加载成功就登记；加载失败不假装有标题
@@ -272,19 +284,63 @@ function NoteEditorSurface({ content, active, adapter, reportTitle }: NoteEditor
     const note = view.note
     const editor = editorRef.current
     const bodyMarkdown = editor ? editor.getValue() : currentText
+    if (
+      !pendingSaveKeyRef.current ||
+      pendingSaveKeyRef.current.noteId !== note.id ||
+      pendingSaveKeyRef.current.expectedRevision !== note.revision ||
+      pendingSaveKeyRef.current.bodyMarkdown !== bodyMarkdown
+    ) {
+      pendingSaveKeyRef.current = {
+        noteId: note.id,
+        expectedRevision: note.revision,
+        bodyMarkdown,
+        key: createIdempotencyKey(),
+      }
+    }
+    const idempotencyKey = pendingSaveKeyRef.current.key
+    const mySaveSeq = ++saveSeqRef.current
     setSave({ status: 'saving' })
     try {
       const result = await updateNote(note.id, {
         expectedRevision: note.revision,
-        idempotencyKey: createIdempotencyKey(),
+        idempotencyKey,
         bodyMarkdown,
       })
-      setSnapshot({ key: requestKey, note: result.note, error: null })
-      noteDraftStore.markSaved(content)
+      pendingSaveKeyRef.current = null
+      if (latestRequestKeyRef.current === requestKey) {
+        setSnapshot({
+          key: requestKey,
+          note: { ...result.note, externalSources: note.externalSources },
+          error: null,
+        })
+      }
+      // 仅当草稿仍等于本次提交的正文时才标记已保存；若在途期间用户继续编辑了新内容，保留 dirty 状态。
+      const currentDraft = noteDraftStore.get(content)
+      if (!currentDraft || currentDraft.text === bodyMarkdown) {
+        noteDraftStore.markSaved(content)
+      }
       noteAdapter?.reportRevision(result.note.revision)
       setSave({ status: 'saved', revision: result.note.revision })
+      try {
+        const refreshed = await getNote(note.id)
+        if (
+          refreshed &&
+          refreshed.id === note.id &&
+          latestRequestKeyRef.current === requestKey &&
+          saveSeqRef.current === mySaveSeq
+        ) {
+          const nextNote =
+            refreshed.revision >= result.note.revision
+              ? refreshed
+              : { ...result.note, externalSources: refreshed.externalSources ?? note.externalSources }
+          setSnapshot({ key: requestKey, note: nextNote, error: null })
+        }
+      } catch {
+        // 正文已成功保存；若刷新来源失败，保留既有来源引用。
+      }
     } catch (error) {
       if (error instanceof NotesApiError && error.code === 'REVISION_CONFLICT') {
+        pendingSaveKeyRef.current = null
         const currentRevision =
           typeof error.details?.currentRevision === 'number' ? error.details.currentRevision : null
         setSave({ status: 'conflict', message: error.message, currentRevision })
@@ -396,6 +452,22 @@ function NoteEditorSurface({ content, active, adapter, reportTitle }: NoteEditor
           </p>
         </div>
       )}
+
+      {view.status === 'ready' ? (
+        <NoteExternalSources
+          noteId={view.note.id}
+          revision={view.note.revision}
+          sources={view.note.externalSources ?? []}
+          onSourcesChanged={() => setReloadToken((token) => token + 1)}
+          onConflict={(currentRevision) =>
+            setSave({
+              status: 'conflict',
+              message: '这份笔记已在别处更新，本地草稿已保留。',
+              currentRevision,
+            })
+          }
+        />
+      ) : null}
 
       <NextStepBar steps={nextSteps} onOpen={(step) => openContent(step.content)} />
 

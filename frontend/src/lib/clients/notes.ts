@@ -19,6 +19,18 @@ import { getTransport, type TransportRequest, type TransportResponse } from '@/l
 /** 笔记上的标签引用（只读投影，不含标签的笔记计数）。 */
 export type NoteTagRef = { id: string; name: string }
 
+/** 笔记关联的外部学习来源引用（只返回引用与状态，不复制原文）。 */
+export type NoteExternalSourceStatus = 'available' | 'missing'
+export type NoteExternalSource = {
+  recordId: string
+  status: NoteExternalSourceStatus
+}
+
+export type NoteExternalSourceWriteResult = {
+  recordId: string
+  status: 'applied' | 'already_applied'
+}
+
 export type NoteRecord = {
   id: string
   title: string
@@ -32,6 +44,7 @@ export type NoteRecord = {
   folderId: string | null
   tags?: NoteTagRef[]
   goalIds?: string[]
+  externalSources?: NoteExternalSource[]
 }
 
 /** `WriteResult` 的笔记切片（actionId 属 W1 的 action log，尚未提供）。 */
@@ -187,10 +200,12 @@ export type ListNotesParams = {
 export type CreateNoteInput = {
   title: string
   bodyMarkdown?: string
-  /** 可选：重试同一次创建时复用同一个 key。 */
+  /** 可选：重试同一次创建时复用同一个 key；带 externalRecordId 时必传。 */
   idempotencyKey?: string
   /** 可选：由调用方指定稳定 id（例如从 Agent 产物创建时）。 */
   noteId?: string
+  /** 可选：在同一事务内原子关联的外部学习记录 ID。 */
+  externalRecordId?: string | null
 }
 
 export type UpdateNoteInput = {
@@ -198,6 +213,8 @@ export type UpdateNoteInput = {
   idempotencyKey: string
   title?: string
   bodyMarkdown?: string
+  /** 可选：在同一事务内追加关联的外部学习记录 ID。 */
+  externalRecordId?: string | null
 }
 
 type ErrorEnvelope = {
@@ -298,6 +315,7 @@ export async function createNote(input: CreateNoteInput): Promise<NoteWriteResul
       bodyMarkdown: input.bodyMarkdown ?? '',
       ...(input.idempotencyKey !== undefined ? { idempotencyKey: input.idempotencyKey } : {}),
       ...(input.noteId !== undefined ? { noteId: input.noteId } : {}),
+      ...(input.externalRecordId !== undefined ? { externalRecordId: input.externalRecordId } : {}),
     },
   })
 }
@@ -314,7 +332,32 @@ export async function updateNote(
       idempotencyKey: input.idempotencyKey,
       ...(input.title !== undefined ? { title: input.title } : {}),
       ...(input.bodyMarkdown !== undefined ? { bodyMarkdown: input.bodyMarkdown } : {}),
+      ...(input.externalRecordId !== undefined ? { externalRecordId: input.externalRecordId } : {}),
     },
+  })
+}
+
+export async function attachNoteExternalSource(
+  noteId: string,
+  recordId: string,
+  expectedRevision: number,
+): Promise<NoteExternalSourceWriteResult> {
+  return request<NoteExternalSourceWriteResult>({
+    method: 'PUT',
+    path: `${notePath(noteId)}/external-sources/${encodeURIComponent(recordId)}`,
+    json: { expectedRevision },
+  })
+}
+
+export async function detachNoteExternalSource(
+  noteId: string,
+  recordId: string,
+  expectedRevision: number,
+): Promise<NoteExternalSourceWriteResult> {
+  return request<NoteExternalSourceWriteResult>({
+    method: 'DELETE',
+    path: `${notePath(noteId)}/external-sources/${encodeURIComponent(recordId)}`,
+    query: toQuery({ expectedRevision }),
   })
 }
 

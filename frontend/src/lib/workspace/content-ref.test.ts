@@ -26,6 +26,7 @@ const SAMPLES: ContentRef[] = [
   { kind: 'openui', id: 'openui_1' },
   { kind: 'practice', id: 'practice_1' },
   { kind: 'review', id: 'review_1' },
+  { kind: 'external', id: 'ext_1' },
 ]
 
 describe('content-ref 序列化', () => {
