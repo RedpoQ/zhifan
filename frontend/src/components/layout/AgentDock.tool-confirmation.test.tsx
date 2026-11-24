@@ -421,3 +421,111 @@ describe('不是本次对话的动作', () => {
     expect(screen.queryByTestId('agent-tool-actions')).toBeNull()
   })
 })
+
+describe('笔记提议的变更预览（锁定接口）', () => {
+  const BODY = [
+    '## /26 的可用主机数',
+    '',
+    '一个 /26 有 64 个地址，扣掉网络地址与广播地址后剩 62 个可用主机地址。',
+    '',
+    '证据边界：只讨论 IPv4 单播子网。',
+    '补充：' + '把地址数与可用主机数分开说。'.repeat(8),
+  ].join('\n')
+
+  function noteCreateEvent(body = BODY, title = '子网划分复盘') {
+    return eventPage([
+      {
+        type: 'tool_proposed',
+        payload: {
+          actionId: 'act_note_create',
+          tool: 'note.create',
+          arguments: { title, body },
+        },
+      },
+    ])
+  }
+
+  it('note.create：确认前看到准确标题与完整正文（不是 160 字 JSON）', async () => {
+    getRunEvents.mockResolvedValue(noteCreateEvent())
+    renderDock()
+    await openPanelWithAwaitingRun()
+
+    const item = screen.getByTestId('agent-tool-action')
+    expect(item).toHaveAttribute('data-action-id', 'act_note_create')
+    expect(screen.getByTestId('agent-tool-action')).toHaveAttribute('data-status', 'proposed')
+
+    const preview = screen.getByTestId('agent-action-preview')
+    expect(preview).toHaveAttribute('data-preview-kind', 'note-create')
+    expect(screen.getByTestId('agent-action-preview-title')).toHaveTextContent('子网划分复盘')
+
+    const body = screen.getByTestId('agent-action-preview-body')
+    // 全文（含换行与尾部）都在 DOM 里，可以逐字核对。
+    expect(body.textContent).toBe(BODY)
+    expect(body.textContent).toContain('证据边界：只讨论 IPv4 单播子网。')
+    expect(body.textContent!.length).toBeGreaterThan(160)
+    // 不再把参数当一行 JSON 摘要塞进来。
+    expect(item.textContent).not.toContain('{"title"')
+
+    expect(screen.getByTestId('agent-action-confirm')).toHaveTextContent('接受')
+    expect(screen.getByTestId('agent-action-reject')).toHaveTextContent('拒绝')
+  })
+
+  it('note.patch：只列要改的字段与新值，并说明基于版本', async () => {
+    getRunEvents.mockResolvedValue(
+      eventPage([
+        {
+          type: 'tool_proposed',
+          payload: {
+            actionId: 'act_note_patch',
+            tool: 'note.patch',
+            arguments: {
+              noteId: 'note_1',
+              expectedRevision: 4,
+              patch: { body: '新的正文：/26 有 62 个可用主机地址。' },
+            },
+            target: { resourceId: 'note_1', expectedRevision: 4 },
+          },
+        },
+      ]),
+    )
+    renderDock()
+    await openPanelWithAwaitingRun()
+
+    const preview = screen.getByTestId('agent-action-preview')
+    expect(preview).toHaveAttribute('data-preview-kind', 'note-patch')
+    expect(preview).toHaveTextContent('note_1')
+    expect(preview).toHaveTextContent('基于版本 4')
+    const field = within(preview).getByTestId('agent-action-preview-field-body')
+    expect(field).toHaveTextContent('新的正文')
+    expect(field).toHaveTextContent('新的正文：/26 有 62 个可用主机地址。')
+    // 目标/版本只在预览里出现一次（不重复两遍）。
+    expect(screen.queryByTestId('agent-action-target')).toBeNull()
+  })
+
+  it('note.patch 改标题时显示「新的标题」而不是正文', async () => {
+    getRunEvents.mockResolvedValue(
+      eventPage([
+        {
+          type: 'tool_proposed',
+          payload: {
+            actionId: 'act_note_title',
+            tool: 'note.patch',
+            arguments: {
+              noteId: 'note_1',
+              expectedRevision: 2,
+              patch: { title: '' },
+            },
+            target: { resourceId: 'note_1', expectedRevision: 2 },
+          },
+        },
+      ]),
+    )
+    renderDock()
+    await openPanelWithAwaitingRun()
+
+    const title = screen.getByTestId('agent-action-preview-field-title')
+    expect(title).toHaveTextContent('新的标题')
+    expect(title).toHaveTextContent('（清空）')
+    expect(screen.queryByTestId('agent-action-preview-field-body')).toBeNull()
+  })
+})
