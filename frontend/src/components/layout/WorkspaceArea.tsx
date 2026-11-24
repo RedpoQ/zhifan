@@ -15,7 +15,7 @@ import { useWorkspaceState, workspaceStore } from '@/lib/workspace/workspace-sto
  *
  * - `WorkspaceHost` 只挂一次：切到别的导航时整块隐藏而不是卸载，标签、分屏与
  *   各视图的可恢复状态留在 `workspaceStore`（模块级单例）里，切回来即恢复；
- * - 注册表由 {@link appViewRegistry} 提供（七类内容全部登记，未接入的显示占位）；
+ * - 注册表由 {@link appViewRegistry} 提供（内容类型全部登记，未接入的显示占位）；
  * - 工作区为空时给出可执行入口，而不是让用户对着一个空分区猜下一步；
  * - **标签条的位置由挂载方决定**：单分区时 `AppShell` 把它画进中央顶栏，这里
  *   收到的 `hoistTabs` 为真，`WorkspaceHost` 就不再在卡片里重复画一条（同一份判定

@@ -15,22 +15,41 @@
  * 会话记忆（`localStorage['zhifan.agent-session']`）只存「上次在看哪个对话/哪个
  * run」两个标识：它不是事实源，清掉只会丢"上次停在哪"，不会丢消息。事实只在
  * 服务端。显式「新对话」清掉记忆并换新的 conversationId，因此历史隔离。
+ *
+ * 教学节奏（`teachingMode`）**不在这里**：它是会话/线程级偏好，按作用域存
+ * （`lib/agent/teaching-mode-preference.ts`）。切线程/切对话时读那个作用域自己的值，
+ * 不是把上一个上下文的选择带过去，也不是一个全局默认值。
  */
 
 import {
   AgentApiError,
   TERMINAL_RUN_STATES,
   cancelRun,
+  confirmAction as requestConfirmAction,
   createRun,
   getLearningContext,
   getRun,
   getRunEvents,
   listConversationArtifacts,
   listMessages,
+  rejectAction as requestRejectAction,
 } from '@/lib/clients/agent'
 import type { LearningContextPreview, RunView, TeachingMode } from '@/lib/clients/agent'
 import { modelGuidance } from '@/lib/model-guidance'
 import { AgentRunTracker, type RunTrackerSnapshot } from '@/lib/clients/agent-runs'
+import {
+  UNDELIVERED_REQUEST_MESSAGE,
+  describeActionFailure,
+  isUndeliveredRequest,
+  projectToolActions,
+  type ToolActionOutcome,
+  type ToolActionView,
+} from '@/lib/agent/tool-actions'
+import {
+  DEFAULT_TEACHING_MODE,
+  resolveTeachingMode,
+  writeTeachingMode,
+} from '@/lib/agent/teaching-mode-preference'
 import {
   NotesApiError,
   createNote,
@@ -142,6 +161,23 @@ export type AgentSessionSnapshot = {
   artifactIds: string[]
   /** 线程模式下异步产出但用户尚未在中央查看的 OpenUI 卡片标识（用于非抢焦提醒）。 */
   pendingArtifactIds: string[]
+  /**
+   * 当前 run 里涉及的动作，按**服务端事实**投影（提议事件 / 执行结果 / confirm-reject 响应）。
+   *
+   * 不做本地隐藏：已经处理过的动作仍然留在列表里并带上它的真实状态，面板不会
+   * 靠「本端记账」把事实藏起来。没有服务端 `actionId` 的提议也在列表里，只是不可确认。
+   */
+  toolActions: ToolActionView[]
+  /** 最近一次接受/拒绝**请求**的结果（网络不确定 / 被拒 / 处理中）；执行结果看 `toolActions`。 */
+  actionFeedback: ToolActionFeedback | null
+}
+
+/** 接受/拒绝请求本身的结果（不是执行结果）。 */
+export type ToolActionFeedback = {
+  actionId: string
+  status: 'working' | 'sent' | 'failed'
+  /** 用户文案；`working` 时为 null。 */
+  message: string | null
 }
 
 /**
@@ -169,6 +205,14 @@ export type AgentSessionStore = {
   newConversation(): void
   /** 改变教学模式（先诊后教 / 直接拆解 / 直接考我）。 */
   setTeachingMode(mode: TeachingMode): void
+  /**
+   * 接受/拒绝一个等待确认的工具提议（`awaiting_confirmation`）。
+   *
+   * 只发用户明确的那一次请求：成功就把该提议从列表里去掉，失败留下可读原因，
+   * 不静默重试、也不自己替用户确认。
+   */
+  confirmToolAction(actionId: string): Promise<boolean>
+  rejectToolAction(actionId: string): Promise<boolean>
   /** 提交 OpenUI 作答后触发 Agent 诊断解剖反馈。 */
   notifyPracticeSubmission(submission: OpenUISubmission): Promise<boolean>
   /** 用户改变学习上下文选择：重新预览（同一份解析函数，所见即所发）。 */
@@ -226,9 +270,11 @@ function emptySnapshot(): AgentSessionSnapshot {
     context: EMPTY_CONTEXT,
     note: null,
     blockedRunId: null,
-    teachingMode: 'guided',
+    teachingMode: DEFAULT_TEACHING_MODE,
     artifactIds: [],
     pendingArtifactIds: [],
+    toolActions: [],
+    actionFeedback: null,
   }
 }
 
@@ -487,6 +533,48 @@ export function createAgentSessionStore(): AgentSessionStore {
     })
   }
 
+  /**
+   * 把当前生效的节奏写回**当前作用域**（线程优先，其次对话）。
+   *
+   * 还没有作用域时是 no-op：全新对话的即时选择不属于任何名字，写成全局值就是
+   * 「用一个无主的默认值覆盖别的对话」。
+   */
+  function persistTeachingMode(): void {
+    writeTeachingMode(
+      {
+        studyThreadId: state.context.selection.studyThreadId ?? null,
+        conversationId: state.conversationId,
+      },
+      state.teachingMode,
+    )
+  }
+
+  /**
+   * 当前作用域里，用户是否已经**显式**改过节奏。
+   *
+   * 用途有两个，都只有一个方向：不给别的上下文做主。
+   * - 异步的 `recover()` 晚于用户点击落地时，不能用「这个对话上次的值」把刚刚
+   *   显式选的那个模式盖掉；
+   * - 「新对话」只在用户这次显式选过时把实时选择带过去；从存储读来的上一个对话
+   *   的偏好不跟到新对话（新对话没有自己的选择，就回到产品默认）。
+   *
+   * 它不是持久状态：换作用域（切线程/新对话/reset）就清空。
+   */
+  let modeChosenInScope = false
+
+  /**
+   * confirm / reject 的**响应事实**，按 actionId 记录。
+   *
+   * 它不是「本端记账后隐藏」：投影时只用来标状态（已确认待执行 / 已拒绝 /
+   * 不确定），动作仍留在列表里。执行结果（applied/failed）永远以 run 事件为准。
+   */
+  const actionOutcomes = new Map<string, ToolActionOutcome>()
+  /**
+   * 正在处理的那一次请求。一次只处理一项，避免连点发出两次确认；
+   * 同时它是一个**身份令牌**：请求返回时若已换了对象/作用域，旧结果一律丢弃。
+   */
+  let actionInFlight: { actionId: string; runId: string; conversationId: string } | null = null
+
   function stopTracker(): void {
     tracker?.stop()
     unsubscribeTracker?.()
@@ -499,8 +587,10 @@ export function createAgentSessionStore(): AgentSessionStore {
     generation += 1
     inFlight?.abort()
     inFlight = null
+    actionInFlight = null
+    actionOutcomes.clear()
     stopTracker()
-    patch({ sending: false, run: null })
+    patch({ sending: false, run: null, toolActions: [], actionFeedback: null })
   }
 
   function runActive(): boolean {
@@ -533,6 +623,8 @@ export function createAgentSessionStore(): AgentSessionStore {
       const inThread = Boolean(state.context.selection.studyThreadId)
       patch({
         run: snapshot,
+        // 每次轮询重新投影：状态变化（applied/failed）来自事件本身，不靠本地记账。
+        toolActions: projectToolActions(snapshot.events, actionOutcomes),
         ...(newlyReady.length > 0
           ? {
               artifactIds: [...state.artifactIds, ...newlyReady],
@@ -608,6 +700,129 @@ export function createAgentSessionStore(): AgentSessionStore {
             ? '这个对话在本地服务里找不到了；可以点“新对话”重新开始。'
             : describeRunError(reason),
       })
+    }
+  }
+
+  /** 用当前事件 + 响应事实重算动作列表（按钮/状态都读这一份）。 */
+  function refreshToolActions(next?: Partial<AgentSessionSnapshot>): void {
+    patch({
+      ...next,
+      toolActions: projectToolActions(state.run?.events ?? [], actionOutcomes),
+    })
+  }
+
+  /**
+   * 接受 / 拒绝一个等待确认的动作。
+   *
+   * 事实边界（这一层唯一重要的事）：
+   * - confirm 的 HTTP 200 只证明「服务端收下了这次确认，授权已签发」→ `confirmed`；
+   *   执行是否成功必须等 `tool_result`（applied / already_applied / failed）；
+   * - reject 的 HTTP 200 必须回报 `status: rejected` 才算拒绝生效，否则按「不确定」说；
+   * - 没有拿到 HTTP 响应（超时/连不上）→ 只说「不确定是否送达」，不重复发送；
+   * - 本地不隐藏已经处理过的动作，面板读的是投影结果，不是本端记账。
+   */
+  async function handleToolAction(
+    actionId: string,
+    kind: 'confirm' | 'reject',
+  ): Promise<boolean> {
+    if (!actionId || actionInFlight) return false
+    // 确认有副作用：作用域（哪次运行、哪段对话）是服务端核对的一等事实，
+    // 缺了它就不发送——不能用一个「不知道针对谁」的确认去碰服务端。
+    const runId = state.run?.runId ?? null
+    const conversationId = state.conversationId
+    if (!runId || !conversationId) {
+      patch({
+        actionFeedback: {
+          actionId,
+          status: 'failed',
+          message: '这次对话或运行标识还没准备好，暂时不能确认；没有发送任何请求。',
+        },
+      })
+      return false
+    }
+    const scope = { runId, conversationId }
+    const ticket = { actionId, runId, conversationId }
+    actionInFlight = ticket
+    patch({ actionFeedback: { actionId, status: 'working', message: null } })
+
+    /**
+     * 请求返回时作用域是否还是发起时那一个。
+     *
+     * 换了运行/对话之后，这次响应讲的是已经不在屏幕上的那条提议：写入它会
+     * 让新会话的卡片显示别人的结果。所以旧结果一律丢弃（不写 outcome、
+     * 不写 feedback）。
+     */
+    function stale(): boolean {
+      return (
+        state.run?.runId !== ticket.runId || state.conversationId !== ticket.conversationId
+      )
+    }
+
+    try {
+      if (kind === 'confirm') {
+        await requestConfirmAction(actionId, { scope })
+        if (stale()) return false
+        actionOutcomes.set(actionId, { status: 'confirmed' })
+        refreshToolActions({
+          actionFeedback: {
+            actionId,
+            status: 'sent',
+            // 只宣布服务端确认过的事实：确认 ≠ 改动已落地，也不保证接下来一定会执行。
+            message: '已确认，等待改动结果。结果会自动显示在这里。',
+          },
+        })
+        return true
+      }
+
+      const result = await requestRejectAction(actionId, { reason: 'user', scope })
+      if (stale()) return false
+      const serverStatus = typeof result?.status === 'string' ? result.status : null
+      if (serverStatus === 'rejected') {
+        actionOutcomes.set(actionId, { status: 'rejected', serverStatus })
+        refreshToolActions({
+          actionFeedback: {
+            actionId,
+            status: 'sent',
+            message: '已拒绝。这次不会改动你的内容。',
+          },
+        })
+        return true
+      }
+      // 服务端回了响应但没有说 rejected：不替它宣布拒绝生效。
+      actionOutcomes.set(actionId, { status: 'uncertain', serverStatus })
+      refreshToolActions({
+        actionFeedback: {
+          actionId,
+          status: 'failed',
+          message: `服务端没有确认这次拒绝（返回状态 ${
+            serverStatus ?? '未知'
+          }）：请稍后看运行状态，不要重复操作。`,
+        },
+      })
+      return false
+    } catch (reason) {
+      // 失败也一样：换了作用域就不再把这个原因挂到新会话上。
+      if (stale()) return false
+      if (isUndeliveredRequest(reason)) {
+        actionOutcomes.set(actionId, { status: 'uncertain' })
+        refreshToolActions({
+          actionFeedback: { actionId, status: 'failed', message: UNDELIVERED_REQUEST_MESSAGE },
+        })
+      } else {
+        // 拿到了响应（含 4xx/5xx）：服务端明确没接受，不算「不确定」。
+        actionOutcomes.delete(actionId)
+        refreshToolActions({
+          actionFeedback: {
+            actionId,
+            status: 'failed',
+            message: describeActionFailure(reason),
+          },
+        })
+      }
+      return false
+    } finally {
+      // 只清自己这一张令牌：新请求已经把 actionInFlight 换成自己的，不能被旧请求清掉。
+      if (actionInFlight === ticket) actionInFlight = null
     }
   }
 
@@ -713,6 +928,9 @@ export function createAgentSessionStore(): AgentSessionStore {
       // 面板已关闭（或整仓重置）：结果一律丢弃，不创建 tracker（W-1）。
       if (ticket !== generation) return false
       patch({ conversationId: run.conversationId, blockedRunId: null })
+      // 第一条 run 建出对话后，这次会话的即时选择才落到「这个对话」名下：
+      // 在这之前没有可归属的作用域，写盘只会变成一个全局默认值。
+      persistTeachingMode()
       remember()
       await adoptRun(run, ticket)
       // The user message is durable on the server; refresh so the transcript
@@ -773,6 +991,9 @@ export function createAgentSessionStore(): AgentSessionStore {
       // render 与订阅之间（撕裂），面板会停在旧值；用户再点一次必须能把订阅者
       // 修回当前快照，而不是被同名 early-return 吞掉（表现为按钮点了没反应）。
       patch({ teachingMode: mode })
+      // 显式改节奏只覆盖**当前作用域**那一条：不写全局，也不动别的线程/对话。
+      modeChosenInScope = true
+      persistTeachingMode()
     },
 
     async send(text) {
@@ -873,6 +1094,11 @@ export function createAgentSessionStore(): AgentSessionStore {
           messages: loaded ?? [],
           transcriptError: error,
           restoring: false,
+          // 恢复的是「这个对话」：节奏读它自己的已存值。只有在用户还没在这个作用域
+          // 里显式选过时才能被存储值接管（否则晚到的恢复会把刚点的按钮改回去）。
+          teachingMode: modeChosenInScope
+            ? state.teachingMode
+            : resolveTeachingMode({ conversationId: memory.conversationId }),
           // 只从这次 conversation 自己的消息/run 事件恢复卡片；旧消息没有 refs 也不报错。
           // `projected` 来自 GET /conversations/:id/artifacts，覆盖旧库与更早历史。
           artifactIds: mergeArtifactIds(
@@ -930,10 +1156,16 @@ export function createAgentSessionStore(): AgentSessionStore {
       previewAbort = null
       patch({
         ...emptySnapshot(),
-        // 教学模式与上下文预览跨新对话保留。
-        teachingMode: state.teachingMode,
+        // 「新对话」：只有用户这次显式选过才把实时选择带过去。从存储读来的上一个
+        // 对话的偏好属于那个对话，新对话回到产品默认，等用户在这里选。
+        teachingMode: modeChosenInScope ? state.teachingMode : DEFAULT_TEACHING_MODE,
         context: { ...state.context, stale: false },
       })
+      // 新对话是新的作用域：上一个对话里「已显式选过」的记账不跟过来。
+      modeChosenInScope = false
+      // 动作与响应事实属于上一个 run/对话。
+      actionOutcomes.clear()
+      actionInFlight = null
       writeSessionMemory({ conversationId: null, runId: null, selection: state.context.selection })
     },
 
@@ -963,11 +1195,16 @@ export function createAgentSessionStore(): AgentSessionStore {
       }
       patch({
         ...emptySnapshot(),
-        teachingMode: state.teachingMode,
+        // 切线程 = 换上下文：读**这个线程**自己的节奏（没有就回到产品默认），
+        // 不把上一个线程的选择带过来。
+        teachingMode: resolveTeachingMode({ studyThreadId, conversationId }),
         conversationId,
         restoring: Boolean(conversationId),
         context: { ...EMPTY_CONTEXT, selection: nextSelection },
       })
+      modeChosenInScope = false
+      actionOutcomes.clear()
+      actionInFlight = null
       writeSessionMemory({
         conversationId,
         runId: null,
@@ -1040,6 +1277,14 @@ export function createAgentSessionStore(): AgentSessionStore {
       patch({ blockedRunId: null, error: null })
       await refreshTranscript()
       return true
+    },
+
+    async confirmToolAction(actionId) {
+      return handleToolAction(actionId, 'confirm')
+    },
+
+    async rejectToolAction(actionId) {
+      return handleToolAction(actionId, 'reject')
     },
 
     openNoteDraft(message) {
@@ -1202,6 +1447,9 @@ export function createAgentSessionStore(): AgentSessionStore {
       previewAbort?.abort()
       previewAbort = null
       patch({ ...emptySnapshot(), error: null })
+      modeChosenInScope = false
+      actionOutcomes.clear()
+      actionInFlight = null
       writeSessionMemory({ conversationId: null, runId: null, selection: EMPTY_CONTEXT_SELECTION })
     },
   }

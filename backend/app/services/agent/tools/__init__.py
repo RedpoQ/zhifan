@@ -14,6 +14,7 @@ from app.services.agent.tools.catalog import ToolCatalog, build_default_catalog
 from app.services.agent.tools.spec import (
     CommittedEvent,
     CommittedEventBuilder,
+    ProposalPlan,
     ToolContext,
     ToolGroup,
     ToolHandler,
@@ -22,11 +23,13 @@ from app.services.agent.tools.spec import (
     ToolResult,
     ToolRisk,
     ToolSpec,
+    WriteTarget,
 )
 
 __all__ = [
     "CommittedEvent",
     "CommittedEventBuilder",
+    "ProposalPlan",
     "ToolCatalog",
     "ToolContext",
     "ToolGroup",
@@ -36,5 +39,6 @@ __all__ = [
     "ToolResult",
     "ToolRisk",
     "ToolSpec",
+    "WriteTarget",
     "build_default_catalog",
 ]

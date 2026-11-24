@@ -10,6 +10,7 @@ import httpx
 import pytest
 
 from app.services import artifact_service
+from app.services.agent.conversation_service import ConversationService
 from app.services.agent.memory_store import MemoryAgentStore
 from app.services.agent.native_runtime import NativeOpenAIRuntime
 from app.services.agent.provider_service import (
@@ -23,6 +24,7 @@ from app.services.agent.run_service import RunService
 from app.services.agent.runtime_adapter import RuntimeStartRequest
 from app.services.agent.tools import ToolContext, build_default_catalog
 from app.services.agent.usage_service import ProviderProfile
+from app.services.agent_store_sqlite import build_store
 from app.storage import init_database
 
 SECRET = "sk-native-secret-123456"
@@ -146,7 +148,11 @@ def test_native_runtime_rejects_mismatched_credential_before_starting(tmp_path: 
 def test_native_runtime_executes_artifact_tool_and_emits_artifact_ready(tmp_path: Path) -> None:
     db_path = tmp_path / "zhifan.sqlite3"
     init_database(db_path)
-    store = MemoryAgentStore()
+    # The artifact is a dispatched write: its row, its receipt and its
+    # ``artifact_ready`` event commit in the run's own database, so the run has
+    # to live there too (a process-local store would put them in two places).
+    store = build_store(db_path)
+    ConversationService(store).create(conversation_id="conv-1", title="二分查找")
     catalog = build_default_catalog()
     runs = RunService(store, tool_catalog=catalog)
     calls = 0
@@ -158,7 +164,11 @@ def test_native_runtime_executes_artifact_tool_and_emits_artifact_ready(tmp_path
             assert "tools" in payload
             tool_names = [t["function"]["name"] for t in payload["tools"]]
             assert "artifact_create" in tool_names
-            assert "note_create" not in tool_names
+            # Native note writes are offered as proposals only; the unchanged
+            # ``note.link`` declaration stays off because it is unavailable.
+            assert "note_create" in tool_names
+            assert "note_patch" in tool_names
+            assert "note_link" not in tool_names
             # #131: the outgoing request (captured here at the HTTP boundary) must
             # carry the v2 catalog guidance in the system message. This proves the
             # runtime wires the prompt; it does not prove a model obeys it.
@@ -327,7 +337,10 @@ def _artifact_document_from_native(
 
     db_path = tmp_path / "zhifan.sqlite3"
     init_database(db_path)
-    store = MemoryAgentStore()
+    # Same reason as above: the write is committed by the dispatch transaction,
+    # whose run state is read from this database.
+    store = build_store(db_path)
+    ConversationService(store).create(conversation_id="conv-1", title="字段兼容")
     catalog = build_default_catalog()
     runs = RunService(store, tool_catalog=catalog)
     calls = 0

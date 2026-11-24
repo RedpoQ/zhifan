@@ -7,6 +7,13 @@
  *
  * 未知 `kind` 不允许抛出整页错误：反序列化时降级为 {@link UnresolvedContentRef}
  * 占位，由 UI 渲染“无法恢复的内容”，布局与其它标签不受影响。
+ *
+ * `explainer` 是**讲解/图解**（`interactive_html` artifact）在工作区里的独立身份：
+ * 以前它只能内嵌在学习线程的“讲解”窗格里，不能像 OpenUI 卡那样成为一个可
+ * 打开/关闭的中央标签。`id` 是 artifact 的领域 ID，`revision` 是那次讲解的版本。
+ * 它也是唯一把版本放进**身份**的成员：讲解每次重新生成都是同一 id 的新内容
+ * （`update_artifact` 原地刷新并递增 revision），两个版本要能并排看、互不覆盖；
+ * 笔记/阅读则相反——版本前进仍是同一份正文（A06 共享编辑缓冲），身份不含版本。
  */
 
 export type NoteContentRef = { kind: 'note'; id: string; revision?: number }
@@ -22,6 +29,8 @@ export type OpenUiContentRef = { kind: 'openui'; id: string }
 export type PracticeContentRef = { kind: 'practice'; id: string }
 export type ReviewContentRef = { kind: 'review'; id: string }
 export type ExternalContentRef = { kind: 'external'; id: string }
+/** 讲解 / 图解（`interactive_html` artifact）的独立内容身份。 */
+export type ExplainerContentRef = { kind: 'explainer'; id: string; revision?: number }
 
 export type ContentRef =
   | NoteContentRef
@@ -32,6 +41,7 @@ export type ContentRef =
   | PracticeContentRef
   | ReviewContentRef
   | ExternalContentRef
+  | ExplainerContentRef
 
 export type ContentKind = ContentRef['kind']
 
@@ -45,6 +55,7 @@ export const CONTENT_KINDS: readonly ContentKind[] = [
   'practice',
   'review',
   'external',
+  'explainer',
 ]
 
 export type UnresolvedReason = 'unknown-kind' | 'invalid-ref' | 'malformed'
@@ -111,7 +122,7 @@ function safeStringify(value: unknown): string {
 }
 
 /**
- * 严格的类型守卫：只对七个已知成员返回真。用于边界校验，不做降级。
+ * 严格的类型守卫：只对已知成员返回真。用于边界校验，不做降级。
  */
 export function isContentRef(value: unknown): value is ContentRef {
   if (!isRecord(value)) return false
@@ -128,6 +139,8 @@ export function isContentRef(value: unknown): value is ContentRef {
     case 'review':
     case 'external':
       return isStableId(value.id)
+    case 'explainer':
+      return isStableId(value.id) && isOptionalRevision(value.revision)
     default:
       return false
   }
@@ -154,11 +167,15 @@ export function parseContentRef(value: unknown): ContentRef | null {
 }
 
 /**
- * 资源身份：`kind` + 领域 ID，**不含版本字段**。
+ * 资源身份：`kind` + 领域 ID，**不含版本字段**（唯一的例外是 `explainer`）。
  *
  * 用途是“同一资源”：A06 要求同一 Note 在两个 pane 共用同一编辑缓冲，即使两个
  * 视图打开时记录的 revision 不同，它们仍是同一份正文。版本差异属于保存时的
  * `expectedRevision` 冲突判定，不属于身份。
+ *
+ * `explainer` 相反：同一 artifact id 的每一次重新生成都是**不同的讲解内容**
+ * （后端原地刷新并递增 revision），两个版本必须能同时打开、互不覆盖，所以版本
+ * 属于它的身份。
  */
 export function contentRefIdentity(ref: TabContent): string {
   if (isUnresolvedContent(ref)) {
@@ -167,6 +184,8 @@ export function contentRefIdentity(ref: TabContent): string {
   switch (ref.kind) {
     case 'reading':
       return JSON.stringify(['reading', ref.documentId, ref.unitId])
+    case 'explainer':
+      return JSON.stringify(['explainer', ref.id, ref.revision ?? null])
     default:
       return JSON.stringify([ref.kind, ref.id])
   }
@@ -181,6 +200,8 @@ export function contentRefVersion(ref: TabContent): string {
     case 'document':
     case 'reading':
       return ref.contentRevisionId ?? ''
+    case 'explainer':
+      return ref.revision === undefined ? '' : String(ref.revision)
     default:
       return ''
   }
@@ -235,6 +256,8 @@ export function contentKindLabel(kind: TabContent['kind']): string {
       return '复习'
     case 'external':
       return '外部原文'
+    case 'explainer':
+      return '讲解'
     case 'unresolved':
       return '无法恢复的内容'
   }

@@ -16,6 +16,7 @@ import {
   type AgentDetachReason,
   type AgentMessage,
   type AgentNoteDraft,
+  type ToolActionFeedback,
 } from '@/lib/agent/session-store'
 import { getLearningUnits } from '@/lib/api'
 import { ProviderSwitchHint } from '@/components/model/ProviderSwitchHint'
@@ -29,6 +30,12 @@ import { getChromeLayout, setAgentOpen, useChromeLayout } from '@/lib/chrome/lay
 import { SHELL_AGENT_RAIL_WIDTH } from '@/lib/chrome/shell-layout'
 import { MODEL_GUIDANCE_SETTINGS_TAB, modelGuidance } from '@/lib/model-guidance'
 import { challengeFacts } from '@/lib/study-thread/challenge-snapshot'
+import {
+  describeActionState,
+  describeTool,
+  type ToolActionPreview,
+  type ToolActionView,
+} from '@/lib/agent/tool-actions'
 import {
   threadWorkbenchBridge,
   useThreadWorkbenchBridge,
@@ -563,6 +570,241 @@ function LearningStateView({
 }
 
 /**
+ * 确认前的变更预览：让用户**逐字**看到要写进去的内容。
+ *
+ * 为什么不是摘要：一次写入有副作用，而 160 字的单行 JSON 既看不到完整正文，
+ * 也看不出到底改了哪几个字段。这里直接放服务端校验后的可见标题/正文（或具体 patch
+ * 字段），长内容在固定高度里滚动，全文仍在 DOM 里可核对。
+ *
+ * 只展示内容，不做判定：不预选「接受」、不推断是否安全、不声称已保存。
+ */
+function ActionPreview({ preview }: { preview: ToolActionPreview }) {
+  if (preview.kind === 'note-create') {
+    return (
+      <div
+        data-testid="agent-action-preview"
+        data-preview-kind="note-create"
+        className="space-y-1 rounded-control border border-[var(--border)] bg-[var(--panel-bg)] p-2"
+      >
+        <p className="text-[var(--secondary)]">会新建一篇笔记</p>
+        <p
+          data-testid="agent-action-preview-title"
+          className="whitespace-pre-wrap break-words font-medium text-[var(--ink)]"
+        >
+          {preview.title || '（没有标题）'}
+        </p>
+        <p className="text-[var(--secondary)]">正文（{preview.body.length} 字）</p>
+        <div
+          data-testid="agent-action-preview-body"
+          className="max-h-56 overflow-auto whitespace-pre-wrap break-words rounded-control bg-[var(--surface-soft)] px-2 py-1 leading-5 text-[var(--ink)]"
+        >
+          {preview.body || '（正文为空）'}
+        </div>
+      </div>
+    )
+  }
+
+  return (
+    <div
+      data-testid="agent-action-preview"
+      data-preview-kind="note-patch"
+      className="space-y-1 rounded-control border border-[var(--border)] bg-[var(--panel-bg)] p-2"
+    >
+      <p className="text-[var(--secondary)]">
+        会改动这篇笔记：
+        <span className="break-all text-[var(--ink)]">{preview.noteId ?? '（未给出标识）'}</span>
+        {preview.expectedRevision !== null ? ` · 基于版本 ${preview.expectedRevision}` : ''}
+      </p>
+      {preview.fields.map((field) => (
+        <div key={field.field} data-testid={`agent-action-preview-field-${field.field}`}>
+          <p className="text-[var(--secondary)]">
+            {field.field === 'title' ? '新的标题' : '新的正文'}
+            {field.field === 'body' ? `（${field.value.length} 字）` : ''}
+          </p>
+          <div className="max-h-56 overflow-auto whitespace-pre-wrap break-words rounded-control bg-[var(--surface-soft)] px-2 py-1 leading-5 text-[var(--ink)]">
+            {field.value || '（清空）'}
+          </div>
+        </div>
+      ))}
+    </div>
+  )
+}
+
+/**
+ * 动作面板：run 停下来等用户决定，或刚从服务端拿到这个动作的结果。
+ *
+ * 三类事实各自说话，不混在一起：
+ * - **提议**（`tool_proposed`）：让人知道「要改什么」，只有带服务端 `actionId`
+ *   的那一条才出现「接受/拒绝」；
+ * - **这次决定**（confirm/reject 的 HTTP 响应）：只说「已确认，等结果」或「已拒绝」，
+ *   绝不宣布「改好了」；
+ * - **执行结果**（`tool_result` 的 applied / already_applied / failed）：这才是
+ *   「改动完成/没有完成」的唯一来源。
+ *
+ * 关于 `callId`：它只用于关联遥测与展示（`data-call-id`），**不参与任何命令**。
+ * 没有 `actionId` 的动作不会出现可点按钮。
+ */
+function ToolActionPanel({
+  toolActions,
+  feedback,
+  awaitingConfirmation,
+  onConfirm,
+  onReject,
+}: {
+  toolActions: ToolActionView[]
+  feedback: ToolActionFeedback | null
+  awaitingConfirmation: boolean
+  onConfirm: (actionId: string) => void
+  onReject: (actionId: string) => void
+}) {
+  const working = feedback?.status === 'working' ? feedback.actionId : null
+  const nothingToShow = toolActions.length === 0
+  return (
+    <section
+      data-testid="agent-tool-actions"
+      data-state={awaitingConfirmation ? 'awaiting_confirmation' : 'settled'}
+      aria-label={awaitingConfirmation ? '等待确认的改动' : '这次对话里的内容改动'}
+      className="space-y-2 rounded-card border border-[var(--brand-border)] bg-[var(--brand-blue-soft)] p-2.5 text-xs"
+    >
+      <p className="font-semibold text-[var(--ink)]">
+        {awaitingConfirmation ? '教练想改动你的学习内容，需要你确认' : '这次对话里的内容改动'}
+      </p>
+      {nothingToShow ? (
+        <p className="leading-5 text-[var(--secondary)]">
+          这次对话停在等待确认，但还没有读到要改动什么；如果一直停在这里，可以点「停止」。
+        </p>
+      ) : (
+        <ul className="space-y-2.5">
+          {toolActions.map((action) => {
+            const state = describeActionState(action)
+            const busy = working === action.actionId
+            // 只有「这次对话仍在等确认」才给按钮：运行已经往下走了，再点也只是
+            // 让服务端拒一次（RUN_CANCELLED / 已处理），那不是用户需要的动作。
+            const canDecide =
+              awaitingConfirmation && action.status === 'proposed' && Boolean(action.actionId)
+            return (
+              <li
+                key={action.key}
+                data-testid="agent-tool-action"
+                data-status={action.status}
+                data-action-id={action.actionId || undefined}
+                data-fact-source={action.factSource}
+                data-linked-by={action.linkedBy ?? undefined}
+                data-call-id={action.callId ?? undefined}
+                className="space-y-1 border-t border-[var(--border-soft)] pt-2 first:border-t-0 first:pt-0"
+              >
+                <div className="flex flex-wrap items-baseline justify-between gap-1">
+                  <p className="text-[var(--ink)]" title={action.tool ?? undefined}>
+                    {describeTool(action.tool)}
+                  </p>
+                  <span
+                    data-testid="agent-action-state"
+                    data-tone={state.tone}
+                    className={
+                      state.tone === 'failed'
+                        ? 'text-[var(--error-text)]'
+                        : 'text-[var(--secondary)]'
+                    }
+                  >
+                    {state.label}
+                  </span>
+                </div>
+                {/* 有预览时「对象 + 版本」已经在预览里；不重复两遍同一事实。 */}
+                {action.target && !action.preview ? (
+                  <p
+                    data-testid="agent-action-target"
+                    className="break-all leading-5 text-[var(--secondary)]"
+                  >
+                    要改的内容：{action.target.resourceId}
+                    {action.target.expectedRevision !== null
+                      ? ` · 基于版本 ${action.target.expectedRevision}`
+                      : ''}
+                  </p>
+                ) : null}
+                {action.preview ? (
+                  <ActionPreview preview={action.preview} />
+                ) : action.summary ? (
+                  <p className="break-all leading-5 text-[var(--secondary)]">{action.summary}</p>
+                ) : null}
+                {action.detail ? (
+                  <p
+                    data-testid="agent-action-detail"
+                    className="leading-5 text-[var(--error-text)]"
+                  >
+                    {action.detail}
+                  </p>
+                ) : null}
+                {action.resultNote ? (
+                  <p data-testid="agent-action-result" className="leading-5 text-[var(--secondary)]">
+                    结果：{action.resultNote}
+                  </p>
+                ) : null}
+                {canDecide ? (
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    <Button
+                      type="button"
+                      variant="primary"
+                      className="h-7 min-h-0 px-2 text-xs"
+                      data-testid="agent-action-confirm"
+                      disabled={busy}
+                      onClick={() => onConfirm(action.actionId)}
+                    >
+                      {busy ? '处理中…' : '接受'}
+                    </Button>
+                    <Button
+                      type="button"
+                      variant="secondary"
+                      className="h-7 min-h-0 px-2 text-xs"
+                      data-testid="agent-action-reject"
+                      disabled={busy}
+                      onClick={() => onReject(action.actionId)}
+                    >
+                      拒绝
+                    </Button>
+                  </div>
+                ) : action.status === 'proposed' && action.actionId ? (
+                  <p
+                    data-testid="agent-action-orphan"
+                    className="leading-5 text-[var(--secondary)]"
+                  >
+                    这次对话已经不在等待确认，这条提议不会再执行。
+                  </p>
+                ) : action.status === 'proposed' ? (
+                  <p
+                    data-testid="agent-action-missing-id"
+                    className="leading-5 text-[var(--secondary)]"
+                  >
+                    这是模型的工具调用记录（没有确认凭据），不在这里处理；需要你确认的改动会单独出现。
+                  </p>
+                ) : null}
+                {action.requestUncertain ? (
+                  <p
+                    data-testid="agent-action-uncertain"
+                    className="leading-5 text-[var(--secondary)]"
+                  >
+                    这次决定是否已经送达还不确定，不会自动重发；请看下面的状态说明。
+                  </p>
+                ) : null}
+              </li>
+            )
+          })}
+        </ul>
+      )}
+      {feedback ? (
+        <p
+          role={feedback.status === 'failed' ? 'alert' : 'status'}
+          data-testid="agent-action-feedback"
+          data-status={feedback.status}
+          className="leading-5 text-[var(--secondary)]"
+        >
+          {feedback.status === 'working' ? '正在把你的决定告诉本地服务…' : feedback.message}
+        </p>
+      ) : null}
+    </section>
+  )
+}
+
+/**
  * 显式学习上下文：可选目标 + 可选的当前资料学习单元。
  *
  * 两个不变量：
@@ -861,10 +1103,15 @@ function LearningContextSection() {
   )
 }
 
-const TEACHING_MODE_OPTIONS: { mode: TeachingMode; label: string }[] = [
-  { mode: 'guided', label: '先诊后教' },
-  { mode: 'direct_answer', label: '直接拆解' },
-  { mode: 'independent_practice', label: '直接考我' },
+/**
+ * 教学节奏选项。`hint` 说明「选了它会怎样」，尤其要写明：切到直接讲解
+ * **会结束当前独立练习**——这是学习者最需要提前知道的一件事（练习中途不会
+ * 卡在「等你作答」）。文案是学习语言，不出内部枚举名。
+ */
+const TEACHING_MODE_OPTIONS: { mode: TeachingMode; label: string; hint: string }[] = [
+  { mode: 'guided', label: '先诊后教', hint: '先出一道小题看我卡在哪，再按我的回答讲' },
+  { mode: 'direct_answer', label: '直接拆解', hint: '直接讲清（会结束当前独立练习）' },
+  { mode: 'independent_practice', label: '直接考我', hint: '先让我自己试，随时可以退出' },
 ]
 
 const SUGGESTED_PROMPTS: Record<TeachingMode, readonly { label: string; prompt: string }[]> = {
@@ -914,6 +1161,8 @@ function AgentComposer({ unavailableReason }: { unavailableReason?: string } = {
     teachingMode,
     artifactIds,
     pendingArtifactIds,
+    toolActions,
+    actionFeedback,
   } = useAgentSession()
   const { note } = useAgentSession()
   const { context } = useAgentSession()
@@ -1147,6 +1396,15 @@ function AgentComposer({ unavailableReason }: { unavailableReason?: string } = {
               运行状态：{snapshot.state}
               {snapshot.error ? ` · ${snapshot.error}` : ''}
             </p>
+            {snapshot.state === 'awaiting_confirmation' || toolActions.length > 0 ? (
+              <ToolActionPanel
+                toolActions={toolActions}
+                feedback={actionFeedback}
+                awaitingConfirmation={snapshot.state === 'awaiting_confirmation'}
+                onConfirm={(actionId) => void agentSession.confirmToolAction(actionId)}
+                onReject={(actionId) => void agentSession.rejectToolAction(actionId)}
+              />
+            ) : null}
             {!transcriptHasRun ? (
               <p className="whitespace-pre-wrap leading-6 text-[var(--ink)]" data-testid="agent-reply">
                 {reply || '（等待模型输出）'}
@@ -1217,27 +1475,48 @@ function AgentComposer({ unavailableReason }: { unavailableReason?: string } = {
           void submit()
         }}
       >
-        <div data-testid="agent-teaching-mode" className="flex flex-wrap items-center gap-1.5">
-          {TEACHING_MODE_OPTIONS.map((option) => {
-            const active = teachingMode === option.mode
-            return (
-              <button
-                key={option.mode}
+        <div data-testid="agent-teaching-mode" className="space-y-1">
+          <div className="flex flex-wrap items-center gap-1.5">
+            {TEACHING_MODE_OPTIONS.map((option) => {
+              const active = teachingMode === option.mode
+              return (
+                <button
+                  key={option.mode}
+                  type="button"
+                  aria-pressed={active}
+                  data-testid={`agent-mode-${option.mode}`}
+                  title={option.hint}
+                  onClick={() => agentSession.setTeachingMode(option.mode)}
+                  className={cn(
+                    'rounded-control border px-2.5 py-1 text-xs transition-colors',
+                    active
+                      ? 'border-[var(--primary)] bg-[var(--surface-container)] font-semibold text-[var(--on-primary-fixed)]'
+                      : 'border-[var(--border)] bg-[var(--panel-bg)] text-[var(--secondary)] hover:bg-[var(--state-hover)] hover:text-[var(--ink)]',
+                  )}
+                >
+                  {option.label}
+                </button>
+              )
+            })}
+          </div>
+          <div className="flex flex-wrap items-center gap-1.5">
+            <p data-testid="agent-mode-hint" className="text-[11px] leading-4 text-[var(--secondary)]">
+              {TEACHING_MODE_OPTIONS.find((option) => option.mode === teachingMode)?.hint}
+            </p>
+            {/* 独立练习是个可以**结束**的状态，而不是只能等作答：一个自然出口，
+                直接切到「直接拆解」，当前输入原样保留（不会丢草稿）。 */}
+            {teachingMode === 'independent_practice' ? (
+              <Button
                 type="button"
-                aria-pressed={active}
-                data-testid={`agent-mode-${option.mode}`}
-                onClick={() => agentSession.setTeachingMode(option.mode)}
-                className={cn(
-                  'rounded-control border px-2.5 py-1 text-xs transition-colors',
-                  active
-                    ? 'border-[var(--primary)] bg-[var(--surface-container)] font-semibold text-[var(--on-primary-fixed)]'
-                    : 'border-[var(--border)] bg-[var(--panel-bg)] text-[var(--secondary)] hover:bg-[var(--state-hover)] hover:text-[var(--ink)]',
-                )}
+                variant="ghost"
+                className="h-6 min-h-0 px-1.5 text-[11px] underline underline-offset-2"
+                data-testid="agent-end-practice"
+                onClick={() => agentSession.setTeachingMode('direct_answer')}
               >
-                {option.label}
-              </button>
-            )
-          })}
+                结束练习，直接讲解
+              </Button>
+            ) : null}
+          </div>
         </div>
         {!draft.trim() && !runActive && !sending ? (
           <div data-testid="agent-suggested-prompts" className="flex flex-wrap gap-1.5">

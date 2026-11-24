@@ -263,8 +263,18 @@ def test_confirm_issues_a_grant_and_reject_closes_the_proposal() -> None:
         command=WriteCommand(command_id="c2", idempotency_key="k2", payload={"title": "u"}),
     )
     client = _client()
+    proposed_events = client.get(f"/api/agent/runs/{record.id}/events").json()["events"]
+    actions = [event["payload"]["actionId"] for event in proposed_events if event["type"] == "tool_proposed"]
+    assert actions == [first.id, second.id]
+    scope = {"runId": record.id, "conversationId": record.conversation_id}
+    wrong_scope = {**scope, "conversationId": "another-conversation"}
+    for decision in ("confirm", "reject"):
+        foreign = client.post(f"/api/agent/actions/{first.id}/{decision}", json=wrong_scope)
+        assert foreign.status_code == 404
+        assert _error(foreign)["code"] == "RESOURCE_NOT_FOUND"
+    assert services.dispatcher.get_action(first.id).status == "proposed"
 
-    confirmed = client.post(f"/api/agent/actions/{first.id}/confirm")
+    confirmed = client.post(f"/api/agent/actions/{first.id}/confirm", json=scope)
     assert confirmed.status_code == 200
     body = confirmed.json()
     assert body["actionId"] == first.id
@@ -274,6 +284,14 @@ def test_confirm_issues_a_grant_and_reject_closes_the_proposal() -> None:
     rejected = client.post(f"/api/agent/actions/{second.id}/reject", json={})
     assert rejected.status_code == 200
     assert rejected.json()["status"] == "rejected"
+    decisions = [
+        event["payload"] for event in client.get(f"/api/agent/runs/{record.id}/events").json()["events"]
+        if event["type"] == "tool_result"
+    ]
+    assert [(item["actionId"], item["status"]) for item in decisions] == [
+        (first.id, "confirmed"), (second.id, "rejected"),
+    ]
+    assert all("authorizationRef" not in item for item in decisions)
 
     # A rejected proposal cannot be confirmed afterwards.
     refused = client.post(f"/api/agent/actions/{second.id}/confirm")
@@ -283,6 +301,24 @@ def test_confirm_issues_a_grant_and_reject_closes_the_proposal() -> None:
     missing = client.post("/api/agent/actions/nope/confirm")
     assert missing.status_code == 404
     assert _error(missing)["code"] == "RESOURCE_NOT_FOUND"
+
+    # Re-read the receipt through the Run if a dispatch response was lost.
+    dispatch = {
+        "runId": record.id,
+        "toolName": "test.write",
+        "commandId": "c1",
+        "idempotencyKey": "k1",
+        "payload": {"title": "t"},
+        "authorizationRef": body["authorizationRef"],
+    }
+    assert client.post("/api/agent/actions/dispatch", json=dispatch).status_code == 200
+    replay = client.post("/api/agent/actions/dispatch", json=dispatch).json()
+    assert replay == {"status": "already_applied", "actionId": first.id,
+                      "resourceIds": ["note-1"], "revisions": {"note-1": 2}}
+    results = client.get(f"/api/agent/runs/{record.id}/events").json()["events"]
+    applied = [event["payload"] for event in results if event["payload"].get("status") == "applied"]
+    assert applied == [{"actionId": first.id, "tool": "test.write", "status": "applied",
+                        "resourceIds": ["note-1"], "revisions": {"note-1": 2}}]
 
 
 def test_proposing_an_unavailable_write_tool_is_refused() -> None:

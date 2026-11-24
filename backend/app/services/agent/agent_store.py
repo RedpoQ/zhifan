@@ -27,6 +27,7 @@ Design rules the port encodes:
 
 from __future__ import annotations
 
+from contextlib import AbstractContextManager
 from dataclasses import dataclass, field
 from datetime import datetime
 from typing import Mapping, Protocol, Sequence
@@ -178,6 +179,58 @@ class ProviderCallRecord:
 # ---------------------------------------------------------------------------
 
 
+class WriteTransaction(Protocol):
+    """One store-owned write transaction (``AgentStore.write_transaction``).
+
+    The dispatcher's last steps (replay re-check, execute, receipt, announced
+    event) have to be **one** commit: a card whose receipt or ``artifact_ready``
+    event is written separately can be announced twice, or exist with nothing for
+    a retry to replay. The order and the rules stay with the dispatcher; this
+    handle only gives it a transaction whose boundaries the store owns.
+
+    Implementations must not commit or roll back on their own: the context
+    manager that produced the handle decides, so a raising handler leaves no
+    half-written receipt behind.
+    """
+
+    def connection(self) -> object | None:
+        """The store's own connection, or ``None`` when it has no database.
+
+        A write that must insert its row in the same commit (``artifact.create``)
+        passes this handle to its domain service instead of opening a second
+        connection: a second writer would either block on the lock this
+        transaction holds or commit out of step with its receipt.
+        """
+        ...
+
+    def get_run(self, run_id: str) -> RunRecord | None:
+        """Read the run row inside the transaction (state re-check)."""
+        ...
+
+    def get_action(self, action_id: str) -> ActionRecord | None: ...
+
+    def put_grant(self, record: GrantRecord) -> GrantRecord: ...
+
+    def find_action(
+        self, *, run_id: str, idempotency_key: str
+    ) -> ActionRecord | None: ...
+
+    def record_action(self, record: ActionRecord) -> ActionRecord: ...
+
+    def update_action(
+        self, action_id: str, *, status: str, fields: Mapping[str, object] | None = None
+    ) -> ActionRecord | None: ...
+
+    def append_event(
+        self,
+        *,
+        run_id: str,
+        event_type: str,
+        timestamp: datetime,
+        payload: Mapping[str, object],
+    ) -> StoredEvent: ...
+
+
 class AgentStore(Protocol):
     """Persistence operations W2 needs. Implemented by W1 for SQLite."""
 
@@ -311,6 +364,18 @@ class AgentStore(Protocol):
         ...
 
     def find_action(self, *, run_id: str, idempotency_key: str) -> ActionRecord | None: ...
+
+    # -- write transactions -----------------------------------------------
+    def write_transaction(self) -> AbstractContextManager[WriteTransaction]:
+        """One write transaction, committed on a clean exit and rolled back on error.
+
+        The SQLite store gives a real ``BEGIN IMMEDIATE`` transaction, so a
+        dispatch that runs inside it commits its row, its receipt and its event
+        together and cannot interleave with the run's terminal transition. The
+        in-memory store yields a delegating handle without that guarantee (it has
+        no database); services must not assume crash-atomicity there.
+        """
+        ...
 
     # -- provider calls ---------------------------------------------------
     def record_provider_call(self, record: ProviderCallRecord) -> ProviderCallRecord: ...

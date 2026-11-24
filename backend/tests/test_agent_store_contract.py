@@ -445,3 +445,63 @@ def test_provider_calls_in_a_window_are_ordered_and_half_open(store) -> None:
         since=NOW - timedelta(days=3), until=NOW + timedelta(days=3)
     )
     assert [record.id for record in everything] == ["call-early", "call-inside", "call-late"]
+
+
+# ---------------------------------------------------------------------------
+# Write transactions
+# ---------------------------------------------------------------------------
+
+
+def test_a_write_transaction_sees_its_own_writes_before_it_commits(store) -> None:
+    """One handle owns the receipt and the event of a single dispatch.
+
+    Both implementations must let a caller read back what it wrote inside the
+    handle and see it again after a clean exit: that is what lets a dispatch make
+    its decisions against the transaction it is committing, instead of against a
+    second connection that answers from another moment.
+
+    Crash-atomicity is deliberately not asserted here: it is a SQLite property
+    and is covered by the failure-injection tests on the real dispatcher
+    (``test_governance_artifact_idempotency.py``). The in-memory store says so in
+    its own docstring rather than pretending.
+    """
+
+    _conversation(store)
+    _run(store)
+
+    with store.write_transaction() as txn:
+        assert txn.get_run("run-1") is not None
+        assert txn.get_run("run-missing") is None
+        assert txn.find_action(run_id="run-1", idempotency_key="key-1") is None
+        txn.record_action(
+            ActionRecord(
+                id="action-1",
+                run_id="run-1",
+                tool_name="artifact.create",
+                command_id="call-1",
+                idempotency_key="key-1",
+                fingerprint="f" * 64,
+                status="applied",
+                resource_ids=("art-1",),
+                revisions={"art-1": 1},
+                created_at=NOW,
+            )
+        )
+        stored = txn.append_event(
+            run_id="run-1",
+            event_type=EventType.ARTIFACT_READY,
+            timestamp=NOW,
+            payload={"artifactId": "art-1"},
+        )
+        # Visible inside the transaction, at the sequence the store assigned.
+        inside = txn.find_action(run_id="run-1", idempotency_key="key-1")
+        assert inside is not None and inside.resource_ids == ("art-1",)
+        assert stored.seq == 1
+
+    applied = store.find_action(run_id="run-1", idempotency_key="key-1")
+    assert applied is not None and applied.status == "applied"
+    assert applied.revisions == {"art-1": 1}
+    assert [event.type for event in store.list_events("run-1")] == [
+        EventType.ARTIFACT_READY
+    ]
+    assert store.get_run("run-1").last_seq == 1

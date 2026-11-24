@@ -19,7 +19,7 @@ from datetime import UTC, datetime, timedelta
 from typing import Literal, Mapping
 
 from fastapi import APIRouter, HTTPException, Query, Response
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, model_validator
 
 from app.services.agent.action_dispatcher import (
     ActionDispatcher,
@@ -35,6 +35,8 @@ from app.services.agent.run_events import (
 )
 from app.services.agent.run_service import AgentError, RunService
 from app.services.agent.runtime_adapter import RuntimeUnavailable
+from app.services.agent.skills.routing import route_skill
+from app.services.agent.teaching import COMPATIBLE_SKILLS, TeachingMode, effective_teaching_mode
 from app.services.agent.provider_service import (
     ProviderConfigService,
     ProviderDraft,
@@ -324,11 +326,22 @@ class CancelRequest(BaseModel):
     reason: str = Field(default="user", max_length=200)
 
 
-class ConfirmRequest(BaseModel):
+class ActionDecisionScope(BaseModel):
+    runId: str | None = Field(default=None, min_length=1, max_length=200)
+    conversationId: str | None = Field(default=None, min_length=1, max_length=200)
+
+    @model_validator(mode="after")
+    def require_scope_pair(self) -> "ActionDecisionScope":
+        if (self.runId is None) != (self.conversationId is None):
+            raise ValueError("runId and conversationId must be provided together")
+        return self
+
+
+class ConfirmRequest(ActionDecisionScope):
     actionCategory: str | None = None
 
 
-class RejectRequest(BaseModel):
+class RejectRequest(ActionDecisionScope):
     reason: str = Field(default="user", max_length=200)
 
 
@@ -547,11 +560,15 @@ def create_run(request: RunCreateRequest, response: Response) -> RunResponse:
     # The thread's conversation is checked before the stamp: naming another
     # conversation cannot be fixed by previewing again, so it is the outer fact.
     conversation_id = _thread_conversation_id(thread, requested=request.conversationId)
+    authorized_material = None
     if learning is not None:
         try:
             learning_context.require_same_context(selection.stamp, learning)
         except AgentError as exc:
             raise _http_error(exc) from exc
+        # Authorize only the excerpt whose material revision and fingerprint the
+        # server verified. The input's selected identifiers alone grant nothing.
+        authorized_material = learning.material
     profile_id = request.profileId
     if profile_id is None:
         # One rule decides this (settings_service.resolve_selection): the stored
@@ -593,9 +610,28 @@ def create_run(request: RunCreateRequest, response: Response) -> RunResponse:
     # turn-trimmed by the conversation owner.
     history = services.conversations.history_for_prompt(conversation.id)
 
+    # The run records the learner's choice and the filtered route. Native can
+    # activate a candidate while teaching, with the actual choice in the events.
+    requested_mode = TeachingMode(request.teachingMode or TeachingMode.GUIDED)
+    teaching_mode = effective_teaching_mode(requested_mode, request.input)
+    runtime_kind = str(getattr(adapter, "kind", "unknown"))
+    skill_route = route_skill(
+        mode=teaching_mode,
+        learner_request=request.input,
+        facts={},
+        compatible=COMPATIBLE_SKILLS[teaching_mode],
+        agent_selects=runtime_kind == "native",
+    )
+    teaching_context: dict[str, object] = {
+        "mode": teaching_mode.value,
+        "requestedMode": requested_mode.value,
+        "route": skill_route.to_trace(),
+    }
+    if skill_route.selected is not None:
+        teaching_context["skill"] = skill_route.selected
     run_context: dict[str, object] = {
         "history": history.to_wire(),
-        "teaching": {"mode": request.teachingMode or "guided"},
+        "teaching": teaching_context,
     }
     if learning is not None:
         run_context["learningContext"] = learning.to_wire()
@@ -605,10 +641,11 @@ def create_run(request: RunCreateRequest, response: Response) -> RunResponse:
         record = runs.create_run(
             conversation_id=conversation.id,
             user_input=request.input,
-            runtime_kind=str(getattr(adapter, "kind", "unknown")),
+            runtime_kind=runtime_kind,
             config=snapshot,
             context=run_context,
             selected_tools=services.catalog.names(),
+            authorized_material=authorized_material,
         )
     except AgentError as exc:
         raise _http_error(exc) from exc
@@ -905,6 +942,8 @@ def confirm_action(action_id: str, request: ConfirmRequest | None = None) -> dic
             dispatcher.confirm(
                 action_id,
                 action_category=request.actionCategory if request else None,
+                run_id=request.runId if request else None,
+                conversation_id=request.conversationId if request else None,
             )
         )
     except AgentError as exc:
@@ -916,7 +955,10 @@ def reject_action(action_id: str, request: RejectRequest | None = None) -> dict[
     services = _services()
     try:
         record = services.dispatcher.reject(
-            action_id, reason=(request.reason if request else "user")
+            action_id,
+            reason=request.reason if request else "user",
+            run_id=request.runId if request else None,
+            conversation_id=request.conversationId if request else None,
         )
     except AgentError as exc:
         raise _http_error(exc) from exc
@@ -929,7 +971,8 @@ def dispatch_action(request: DispatchRequest) -> DispatchResponse:
 
     It exists so a confirmation can be exercised end to end and so a future
     in-process runtime can call the same path. It is not a client write API:
-    the client confirms a proposal, it does not compose commands.
+    the client confirms a proposal, it does not compose commands. A native
+    proposal is refused here: only the live run that made it can execute it.
     """
 
     services = _services()
@@ -946,7 +989,7 @@ def dispatch_action(request: DispatchRequest) -> DispatchResponse:
         authorization_ref=request.authorizationRef,
     )
     try:
-        result = services.dispatcher.dispatch(
+        result = services.dispatcher.client_dispatch(
             run_id=request.runId, tool_name=request.toolName, command=command
         )
     except AgentError as exc:

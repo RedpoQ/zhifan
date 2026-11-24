@@ -126,8 +126,9 @@ def test_diagnosis_without_evidence_preserves_unknown_and_uses_mes() -> None:
 def test_independent_practice_and_evidence_cautions_are_in_static_prompt() -> None:
     sample = next(item for item in FIXED_SAMPLES if item[0] is TeachingMode.INDEPENDENT_PRACTICE)
     prompt = compile_prompt(_make_sample(sample))
-    assert "reveal no answer" in prompt.system
-    assert "Before that attempt" in prompt.system
+    assert "do not reveal the answer" in prompt.system
+    assert "non-answer-revealing hint" in prompt.system
+    assert "Before an attempt" in prompt.system
     assert "hint-assisted performance" in prompt.system
     assert "Hinted success, self-assessment, and conversation do not establish independent mastery" in prompt.system
 
@@ -164,6 +165,6 @@ def test_fixed_sample_handoff_uses_runtime_request_and_fake_runtime() -> None:
 
     runtime.start(request, Callbacks())
     assert runtime.start_requests == [request]
-    assert "reveal no answer" in request.conversation[0]["content"]
+    assert "do not reveal the answer" in request.conversation[0]["content"]
     assert events[0].payload["text"].startswith("固定脚本")
     assert outcomes[0].finish_reason is FinishReason.COMPLETED

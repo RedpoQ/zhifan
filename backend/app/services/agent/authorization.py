@@ -29,7 +29,7 @@ from datetime import UTC, datetime, timedelta
 from secrets import token_urlsafe
 from typing import Callable, Mapping
 
-from app.services.agent.agent_store import AgentStore, GrantRecord
+from app.services.agent.agent_store import AgentStore, GrantRecord, WriteTransaction
 from app.services.agent.run_service import AgentError
 
 DEFAULT_TTL_SECONDS = 300
@@ -76,6 +76,7 @@ class AuthorizationService:
         run_id: str,
         action_category: str,
         scope: Mapping[str, object] | None = None,
+        transaction: WriteTransaction | None = None,
     ) -> GrantRecord:
         if not run_id:
             raise AuthorizationError("a grant needs a run")
@@ -91,7 +92,7 @@ class AuthorizationService:
             expires_at=now + self._ttl,
             consumed_at=None,
         )
-        return self._store.put_grant(record)
+        return (self._store if transaction is None else transaction).put_grant(record)
 
     def validate(
         self,

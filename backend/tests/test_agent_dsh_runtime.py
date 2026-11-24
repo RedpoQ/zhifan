@@ -257,7 +257,7 @@ def test_patch_and_home_are_passed_to_the_runtime(tmp_path: Path) -> None:
     # The log records each patch as its own raw path, so this compares the value
     # the runtime actually received instead of a repr that escapes separators.
     received = [line.split("=", 1)[1] for line in lines if line.startswith("patch=")]
-    assert received == [str(patch.resolve())]
+    assert received == [str(patch.resolve()), str(_homes / "run-1" / "zhifan-teaching.yaml")]
     runtime.close(handle, timeout_seconds=2.0)
 
 

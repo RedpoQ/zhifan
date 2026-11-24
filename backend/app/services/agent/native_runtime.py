@@ -6,35 +6,50 @@ import json
 import logging
 import threading
 from datetime import UTC, datetime
+from pathlib import Path
 from typing import Any, Callable, Mapping, Sequence
+from uuid import uuid4
 
 import httpx
 
+from app.services.agent.action_dispatcher import (
+    DECISION_CANCELLED,
+    DECISION_GONE,
+    DECISION_REJECTED,
+    ActionDispatcher,
+    WriteCommand,
+)
 from app.services.agent.dsh_runtime import (
     classify_provider_error,
     extract_http_status,
     redact_text,
 )
+from app.services.agent.policy_snapshot import NATIVE_RUNTIME_KIND, ToolPolicySnapshot
 from app.services.agent.prompt import build_prompt, build_system_prompt
 from app.services.agent.run_credential_delivery import (
     CredentialSource,
     resolve_snapshot_credential,
 )
 from app.services.agent.runtime_adapter import (
+    TERMINAL_RUN_STATES,
     EventType,
     FinishReason,
     RunHandle,
+    RunState,
     RuntimeCallbacks,
     RuntimeEventDraft,
     RuntimeOutcome,
     RuntimeStartRequest,
 )
+from app.services.agent.skills.activation import ACTIVATE_SKILL, activation_tool
 from app.services.agent.tools import (
     ToolCatalog,
     ToolContext,
+    ToolNotAllowed,
     ToolRisk,
     ToolSpec,
 )
+from app.services.agent.tools.artifacts import committed_result
 
 logger = logging.getLogger(__name__)
 
@@ -89,6 +104,80 @@ def request_headers(
 
 MAX_TOOL_ROUNDS = 4
 _ARTIFACT_ENVELOPE_KEYS = frozenset({"id", "component", "props"})
+
+def _is_dispatched_write(spec: ToolSpec) -> bool:
+    """Whether this tool's effect must be committed by the execution owner.
+
+    One declaration drives it: the tool says its handler writes through the
+    dispatch transaction (``ToolSpec.joins_dispatch_transaction``). Such a WRITE
+    tool cannot be called directly, because its row would then commit in a
+    transaction of its own - without the receipt and the announced event that
+    make a retry answerable and a replay harmless. Every other tool keeps the
+    direct call it has today: this slice does not change their grant rule or
+    their own-connection contract.
+    """
+
+    return spec.risk is ToolRisk.WRITE and spec.joins_dispatch_transaction
+
+
+def _call_identity(raw_call: object, call_index: int) -> tuple[str, str | None]:
+    """Return ``(wire call id, reusable identity or None)`` for one tool call.
+
+    The provider's ``id`` is the only reusable identity a retried call carries:
+    a replayed assistant message or a duplicated ``tool_calls`` entry repeats it,
+    so ``(run, id)`` names the same logical request. The per-round index is not
+    an identity - ``call_0`` appears in every round, and using it as a dedupe key
+    would collapse two deliberate calls into one card - so it is used for the
+    wire reply only, and ``None`` says honestly that this call has no reusable
+    identity to dedupe on.
+    """
+
+    if isinstance(raw_call, Mapping):
+        raw = raw_call.get("id")
+        if isinstance(raw, str) and raw.strip():
+            return raw.strip(), raw.strip()
+    return f"call_{call_index}", None
+
+
+def _idempotency_key(run_id: str, reusable_call_id: str | None) -> str:
+    """The dispatch key for one tool call: ``(run, call identity)``.
+
+    A reusable identity is the provider's call id, so a replayed message or a
+    duplicated ``tool_calls`` entry resolves to the receipt it already wrote. When
+    the provider sent no id, the honest fallback is a *unique* server-side
+    identity: the write is still recorded and constrained by the run, but it
+    claims no dedupe it cannot support. Minting a stable-looking stand-in would
+    silently merge two deliberate calls.
+    """
+
+    if reusable_call_id is not None:
+        return f"{run_id}:{reusable_call_id}"
+    return f"{run_id}:srv_{uuid4().hex}"
+
+
+def _build_dispatcher(*, db_path: Path | str, catalog: ToolCatalog) -> ActionDispatcher:
+    """The minimal execution owner for a directly constructed runtime.
+
+    The app's composition root passes its own dispatcher (``runtime_assembly``),
+    so this is only the fallback for embedding the adapter without one (tests,
+    a future stdio host). It composes the same store adapter and the same
+    services the app uses rather than re-implementing a dispatch; the imports
+    stay local so ``services/agent`` does not gain a module-level dependency on
+    the SQLite adapter.
+    """
+
+    from app.services.agent.authorization import AuthorizationService
+    from app.services.agent.run_service import RunService
+    from app.services.agent_store_sqlite import build_store
+
+    store = build_store(db_path)
+    return ActionDispatcher(
+        store=store,
+        runs=RunService(store),
+        authorizations=AuthorizationService(store),
+        catalog=catalog,
+        context=ToolContext(db_path=db_path),
+    )
 
 #: Slider defaults for a missing/invalid ``step``. The catalog requires a
 #: positive step; 100 divisions of the range is a predictable, readable default
@@ -197,15 +286,23 @@ def _normalize_artifact_arguments(arguments: Mapping[str, object]) -> dict[str, 
 
 
 def _tool_definitions(
-    catalog: ToolCatalog, tool_names: Sequence[str]
+    catalog: ToolCatalog, policy: ToolPolicySnapshot | None, skill_tool: ToolSpec | None = None,
 ) -> tuple[list[dict[str, object]], dict[str, ToolSpec]]:
-    allowed = set(tool_names)
+    if policy is None or policy.runtime_kind != NATIVE_RUNTIME_KIND:
+        return [], {}
     definitions: list[dict[str, object]] = []
     by_wire_name: dict[str, ToolSpec] = {}
-    for spec in catalog.all():
-        if spec.name not in allowed or not spec.available:
+    specs = catalog.all() + ((skill_tool,) if skill_tool is not None else ())
+    for spec in specs:
+        if spec is not skill_tool and (spec.name not in policy.allowed_tools or not spec.available):
             continue
-        if spec.risk is not ToolRisk.READ and spec.name != "artifact.create":
+        if (
+            spec.risk is not ToolRisk.READ
+            and spec.name != "artifact.create"
+            and not spec.native_proposal
+        ):
+            # A native proposal tool is offered so the model can *ask*; its
+            # handler still never runs until the user confirms.
             continue
         wire_name = spec.name.replace(".", "_")
         by_wire_name[wire_name] = spec
@@ -297,7 +394,7 @@ class _NativeSession:
 class NativeOpenAIRuntime:
     """``RuntimeAdapter`` calling an OpenAI-compatible ``/chat/completions`` endpoint."""
 
-    kind = "native"
+    kind = NATIVE_RUNTIME_KIND
 
     def __init__(
         self,
@@ -307,12 +404,16 @@ class NativeOpenAIRuntime:
         context: ToolContext,
         http_client: Callable[..., httpx.Client] | None = None,
         clock: Callable[[], datetime] | None = None,
+        dispatcher: ActionDispatcher | None = None,
     ) -> None:
         self._providers = providers
         self._catalog = catalog
         self._context = context
         self._http_client = http_client or httpx.Client
         self._clock = clock or (lambda: datetime.now(UTC))
+        self._dispatcher = dispatcher or _build_dispatcher(
+            db_path=context.db_path, catalog=catalog
+        )
         self._lock = threading.Lock()
         self._sessions: dict[str, _NativeSession] = {}
 
@@ -396,12 +497,18 @@ class NativeOpenAIRuntime:
             conversation_id=request.conversation_id,
         )
 
+        base_system = build_system_prompt(request)
         messages: list[dict[str, object]] = [
-            {"role": "system", "content": build_system_prompt(request)},
+            {"role": "system", "content": base_system},
             {"role": "user", "content": build_prompt(request)},
         ]
+
+        def activate(body: str) -> None:
+            messages[0]["content"] = f"{base_system}\n\n{body}"
+
+        skill_tool = activation_tool(request.context.get("teaching"), activate=activate)
         tools_payload, tools_by_name = _tool_definitions(
-            self._catalog, request.tool_names
+            self._catalog, request.tool_policy, skill_tool,
         )
         tools_enabled = bool(tools_payload)
         emitted_artifact = False
@@ -484,7 +591,13 @@ class NativeOpenAIRuntime:
                                 request=request,
                                 tools_by_name=tools_by_name,
                                 callbacks=callbacks,
+                                session=session,
                             )
+                            if tool_msg is None:
+                                # The run was terminated while a proposal waited
+                                # for its decision: there is no result to send
+                                # the model and no next turn to start.
+                                return
                             if created_artifact:
                                 emitted_artifact = True
                             messages.append(tool_msg)
@@ -666,7 +779,8 @@ class NativeOpenAIRuntime:
         request: RuntimeStartRequest,
         tools_by_name: Mapping[str, ToolSpec],
         callbacks: RuntimeCallbacks,
-    ) -> tuple[dict[str, object], bool]:
+        session: "_NativeSession",
+    ) -> tuple[dict[str, object] | None, bool]:
         if not isinstance(raw_call, Mapping):
             return {
                 "role": "tool",
@@ -674,7 +788,7 @@ class NativeOpenAIRuntime:
                 "content": json.dumps({"error": "invalid tool_call object"}, ensure_ascii=False),
             }, False
 
-        call_id = str(raw_call.get("id") or f"call_{call_index}")
+        call_id, reusable_call_id = _call_identity(raw_call, call_index)
         fn = raw_call.get("function")
         fn_name = str(fn.get("name") or "") if isinstance(fn, Mapping) else ""
         raw_args = fn.get("arguments") if isinstance(fn, Mapping) else {}
@@ -711,16 +825,59 @@ class NativeOpenAIRuntime:
             else:
                 raise ValueError("tool arguments must be a JSON object")
 
+            policy = request.tool_policy
+            if policy is None or (
+                spec.name != ACTIVATE_SKILL
+                and not policy.decision_for(spec.name, arguments=arguments).allowed
+            ):
+                raise ToolNotAllowed("Tool call is outside this run's authorized scope.")
+
             if spec.name == "artifact.create":
                 arguments = _normalize_artifact_arguments(arguments)
 
-            assert spec.handler is not None
+            idempotency_key = _idempotency_key(request.run_id, reusable_call_id)
+            if spec.native_proposal:
+                # Only a proposal: nothing is written until the user confirms,
+                # and the model does not continue before the real result.
+                return (
+                    self._propose_native_write(
+                        request=request,
+                        spec=spec,
+                        call_id=call_id,
+                        reusable_call_id=reusable_call_id,
+                        idempotency_key=idempotency_key,
+                        arguments=arguments,
+                        callbacks=callbacks,
+                        session=session,
+                    ),
+                    False,
+                )
             context = ToolContext(
                 db_path=self._context.db_path,
                 run_id=request.run_id,
-                idempotency_key=f"{request.run_id}:{call_id}",
+                idempotency_key=idempotency_key,
+                authorized_material=policy.authorized_material,
             )
-            result = spec.handler(context, arguments)
+            created_artifact = False
+            if _is_dispatched_write(spec):
+                # The execution owner commits the row, the receipt and the
+                # ``artifact_ready`` event together, and replays the recorded
+                # result on a retry instead of writing and announcing again. The
+                # event it announces is *not* re-emitted below: the dispatcher
+                # already appended it in that transaction.
+                result = self._dispatch_write_tool(
+                    request=request,
+                    spec=spec,
+                    call_id=call_id,
+                    reusable_call_id=reusable_call_id,
+                    idempotency_key=idempotency_key,
+                    context=context,
+                    arguments=arguments,
+                )
+                created_artifact = True
+            else:
+                assert spec.handler is not None
+                result = spec.handler(context, arguments)
             payload_text = json.dumps(dict(result.payload), ensure_ascii=False)
             callbacks.on_event(
                 RuntimeEventDraft(
@@ -733,8 +890,7 @@ class NativeOpenAIRuntime:
                     },
                 )
             )
-            created_artifact = False
-            if spec.on_commit is not None:
+            if not _is_dispatched_write(spec) and spec.on_commit is not None:
                 for event in spec.on_commit(result):
                     callbacks.on_event(
                         RuntimeEventDraft(
@@ -767,6 +923,157 @@ class NativeOpenAIRuntime:
                 "tool_call_id": call_id,
                 "content": err_text,
             }, False
+
+    def _propose_native_write(
+        self,
+        *,
+        request: RuntimeStartRequest,
+        spec: ToolSpec,
+        call_id: str,
+        reusable_call_id: str | None,
+        idempotency_key: str,
+        arguments: Mapping[str, object],
+        callbacks: RuntimeCallbacks,
+        session: "_NativeSession",
+    ) -> dict[str, object] | None:
+        """Record a proposal, wait for the decision, then execute once.
+
+        The validated command lives only in this worker's memory: the request
+        thread that confirms never holds it, so it cannot recompose and run a
+        different command. Execution happens in the transaction that re-checks
+        the confirmed action, and only its committed result is sent back to the
+        model. A rejection is a real result too (the model is told the user
+        declined); a terminated run returns ``None`` so no next turn starts.
+
+        The run's own state owner is used for the wait: ``running`` ->
+        ``awaiting_confirmation`` while this worker really waits, then back to
+        ``running`` only after the decision was handled. That is the state the UI
+        reads, not an inference from a tool event.
+        """
+
+        plan = (
+            spec.proposal_plan(arguments, request.context)
+            if spec.proposal_plan is not None
+            else None
+        )
+        if plan is None:
+            raise ToolNotAllowed(
+                f"{spec.name} has no proposal plan",
+                detail={"reason": "invalid_arguments", "tool": spec.name},
+            )
+        command = WriteCommand(
+            command_id=reusable_call_id or call_id,
+            idempotency_key=idempotency_key,
+            payload=plan.payload,
+            target=plan.target,
+        )
+        record = self._dispatcher.propose(
+            run_id=request.run_id, tool_name=spec.name, command=command
+        )
+        waiting = self._dispatcher.enter_native_wait(request.run_id)
+        if str(waiting.state) != str(RunState.AWAITING_CONFIRMATION):
+            # Cancelled (or otherwise settled) before the wait began: there is
+            # nothing for a user to decide and no next model turn.
+            return None
+        decision = self._dispatcher.await_decision(
+            record.id, should_stop=session.cancelled.is_set
+        )
+        if decision in (DECISION_CANCELLED, DECISION_GONE):
+            return None
+        if decision == DECISION_REJECTED:
+            if not self._resume_after_wait(request.run_id):
+                return None
+            payload_text = json.dumps(
+                {"status": "rejected", "actionId": record.id, "tool": spec.name},
+                ensure_ascii=False,
+            )
+            callbacks.on_event(
+                RuntimeEventDraft(
+                    type=EventType.TOOL_RESULT,
+                    payload={
+                        "callId": call_id,
+                        "tool": spec.name,
+                        "ok": False,
+                        "status": "rejected",
+                        "result": payload_text,
+                    },
+                )
+            )
+            return {"role": "tool", "tool_call_id": call_id, "content": payload_text}
+        try:
+            result = self._dispatcher.complete_native_proposal(
+                record.id,
+                run_id=request.run_id,
+                tool_name=spec.name,
+                command=command,
+            )
+        except Exception:
+            # Leave the wait state before handing the failure to the model; if a
+            # cancel won instead, the run is terminal and the worker stops.
+            if not self._resume_after_wait(request.run_id):
+                return None
+            raise
+        if not self._resume_after_wait(request.run_id):
+            return None
+        payload_text = json.dumps(dict(result.payload), ensure_ascii=False)
+        callbacks.on_event(
+            RuntimeEventDraft(
+                type=EventType.TOOL_RESULT,
+                payload={
+                    "callId": call_id,
+                    "tool": spec.name,
+                    "ok": True,
+                    "result": payload_text,
+                },
+            )
+        )
+        return {"role": "tool", "tool_call_id": call_id, "content": payload_text}
+
+    def _resume_after_wait(self, run_id: str) -> bool:
+        """Return to ``running`` through the owner; False when the run is over."""
+
+        record = self._dispatcher.leave_native_wait(run_id)
+        return str(record.state) not in TERMINAL_RUN_STATES
+
+    def _dispatch_write_tool(
+        self,
+        *,
+        request: RuntimeStartRequest,
+        spec: ToolSpec,
+        call_id: str,
+        reusable_call_id: str | None,
+        idempotency_key: str,
+        context: ToolContext,
+        arguments: Mapping[str, object],
+    ) -> ToolResult:
+        """Apply one write through the execution owner and report what it stored.
+
+        The result is read back from the committed artifact instead of being
+        rebuilt from the arguments, so a replayed call and the call that wrote
+        answer the model with the same - stored - card.
+        """
+
+        write = self._dispatcher.dispatch(
+            run_id=request.run_id,
+            tool_name=spec.name,
+            command=WriteCommand(
+                command_id=reusable_call_id or call_id,
+                idempotency_key=idempotency_key,
+                payload=arguments,
+            ),
+            # The run's own frozen snapshot, handed to the runtime in the start
+            # request: the dispatcher must judge this call by what this run was
+            # authorized to do, not by a second policy read it cannot see.
+            policy=request.tool_policy,
+        )
+        if not write.resource_ids:
+            # Unreachable through ``artifact.create`` (the tool refuses to return
+            # without an id); refusing beats announcing nothing to the model.
+            raise ToolNotAllowed(
+                f"{spec.name} reported no stored resource",
+                detail={"reason": "invalid_arguments", "tool": spec.name},
+            )
+        return committed_result(context, write.resource_ids[0])
 
 
 __all__ = ["MAX_TOOL_ROUNDS", "NativeOpenAIRuntime"]

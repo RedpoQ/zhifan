@@ -32,6 +32,7 @@ from __future__ import annotations
 
 import json
 import re
+import sqlite3
 import uuid
 from datetime import UTC, datetime
 from pathlib import Path
@@ -135,12 +136,21 @@ def create_artifact(
     practice_question_id: str | None = None,
     artifact_id: str | None = None,
     db_path: Path | str,
+    conn: sqlite3.Connection | None = None,
 ) -> ArtifactView:
     """Persist one artifact and return the row as it was stored.
 
     The view is built from the row that was just written, not from the
     arguments, so "what the client reads back is what the store holds" is
     checked on every creation instead of being assumed.
+
+    ``conn`` is the caller's open write transaction (``AgentStore.
+    write_transaction``). ``artifact.create`` passes it so the card commits in
+    the same transaction as its action receipt and its ``artifact_ready`` event:
+    a second connection would either block on the write lock or land a card that
+    nothing recorded. Without ``conn`` this function opens and commits its own
+    connection, which is what every non-agent caller (and the explainer route)
+    needs. The caller that passes ``conn`` owns the commit.
     """
     artifact_kind = _require_kind(kind)
     artifact_title = _require_title(title)
@@ -160,7 +170,7 @@ def create_artifact(
     )
     timestamp = _now()
 
-    with connection(Path(db_path)) as conn:
+    def _write(conn: sqlite3.Connection) -> ArtifactView:
         # The option binding is derived from the stored Question, never from the
         # request: a card cannot declare an option set the question does not have.
         practice_choice_json = _practice_choice_metadata(conn, practice_binding)
@@ -184,10 +194,14 @@ def create_artifact(
             practice_choice_json=practice_choice_json,
         )
         row = _get_artifact_row(conn, identifier)
+        if row is None:  # pragma: no cover - the insert above either worked or raised
+            raise RuntimeError("artifact row was not readable after insert")
+        return _view(row)
 
-    if row is None:  # pragma: no cover - the insert above either worked or raised
-        raise RuntimeError("artifact row was not readable after insert")
-    return _view(row)
+    if conn is not None:
+        return _write(conn)
+    with connection(Path(db_path)) as own:
+        return _write(own)
 
 
 def update_artifact(

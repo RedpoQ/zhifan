@@ -219,6 +219,30 @@ export type ConfirmResult = {
   scope: Record<string, unknown>
 }
 
+/**
+ * 确认/拒绝随请求带上的**作用域**：这次决定针对哪一次运行、哪一段对话。
+ *
+ * 服务端把这两个字段当**可选**的配对核对（旧服务端忽略未知 body 字段），但生产
+ * 前端对真实 `actionId` 总是传它们：没有作用域，服务端无法判断这次确认是不是针对
+ * 它以为的那次运行/那段对话，而一次确认是有副作用的。
+ *
+ * 边界：只传标识，不传任何内容、不传 `callId`。`callId` 是运行时内部标识，
+ * 永远不能当动作标识用。
+ */
+export type ActionScopeInput = {
+  runId?: string | null
+  conversationId?: string | null
+}
+
+export type RejectResult = { actionId: string; status: string }
+
+function actionScopeBody(scope: ActionScopeInput | undefined): Record<string, string> {
+  const body: Record<string, string> = {}
+  if (scope?.runId) body.runId = scope.runId
+  if (scope?.conversationId) body.conversationId = scope.conversationId
+  return body
+}
+
 export type TeachingMode = 'guided' | 'direct_answer' | 'independent_practice'
 
 export type CreateRunInput = {
@@ -460,19 +484,31 @@ export function cancelRun(runId: string, reason = 'user', signal?: AbortSignal):
   })
 }
 
-export function confirmAction(actionId: string, signal?: AbortSignal): Promise<ConfirmResult> {
+/**
+ * 确认一个提议。HTTP 200 只代表「服务端收下了这次确认、授权已签发」，
+ * 改动是否落地要看这次运行之后的 `tool_result`（applied / already_applied / failed）。
+ */
+export function confirmAction(
+  actionId: string,
+  options: { scope?: ActionScopeInput; signal?: AbortSignal } = {},
+): Promise<ConfirmResult> {
   return request<ConfirmResult>(
     'POST',
     `/api/agent/actions/${encodeURIComponent(actionId)}/confirm`,
-    { json: {}, signal },
+    { json: actionScopeBody(options.scope), signal: options.signal },
   )
 }
 
-export function rejectAction(actionId: string, reason = 'user', signal?: AbortSignal): Promise<{ actionId: string; status: string }> {
-  return request<{ actionId: string; status: string }>(
+/** 拒绝一个提议。只有响应 `status === 'rejected'` 才算拒绝生效。 */
+export function rejectAction(
+  actionId: string,
+  options: { reason?: string; scope?: ActionScopeInput; signal?: AbortSignal } = {},
+): Promise<RejectResult> {
+  const reason = options.reason ?? 'user'
+  return request<RejectResult>(
     'POST',
     `/api/agent/actions/${encodeURIComponent(actionId)}/reject`,
-    { json: { reason }, signal },
+    { json: { reason, ...actionScopeBody(options.scope) }, signal: options.signal },
   )
 }
 

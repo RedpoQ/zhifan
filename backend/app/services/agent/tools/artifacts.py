@@ -141,6 +141,9 @@ def _artifact_create(
             ephemeral=ephemeral,
             practice_question_id=practice_question_id,
             db_path=context.db_path,
+            # The dispatcher's transaction: the row commits with its receipt and
+            # its event, or not at all.
+            conn=context.connection,
         )
     except ValueError as exc:
         # The service refuses a document that cannot be stored. That is still the
@@ -151,12 +154,32 @@ def _artifact_create(
             detail={"reason": "invalid_arguments", "tool": "artifact.create"},
         ) from exc
 
-    artifact_id = view["artifactId"]
-    revision = int(view["revision"])
+    return _stored_view_result(view)
+
+
+def _stored_view_result(view: Mapping[str, object]) -> ToolResult:
+    """The tool result for one stored artifact: the only place its shape is built."""
+
+    artifact_id = str(view["artifactId"])
+    revision = int(view["revision"])  # type: ignore[arg-type]
     return ToolResult(
-        payload={"artifact": view},
+        payload={"artifact": dict(view)},
         resource_ids=(artifact_id,),
         revisions={artifact_id: revision},
+    )
+
+
+def committed_result(context: ToolContext, artifact_id: str) -> ToolResult:
+    """The result of a write that is already committed (a replayed call).
+
+    A replay must answer the model exactly like the call that wrote, and the
+    receipt persists ids rather than a copy of the card. The view is therefore
+    read back through the same read path a client uses: what the retry reports
+    is the stored artifact, never a re-serialisation of the retry's arguments.
+    """
+
+    return _stored_view_result(
+        artifact_service.get_artifact(artifact_id, db_path=context.db_path)
     )
 
 
@@ -216,6 +239,10 @@ SPECS: tuple[ToolSpec, ...] = (
         },
         handler=_artifact_create,
         requires_grant=False,
+        # This handler writes through the dispatch transaction
+        # (``ToolContext.connection``), so the card's row, the ``applied`` receipt
+        # and the single ``artifact_ready`` event are one commit.
+        joins_dispatch_transaction=True,
         # The dependency slice already landed, so neither ``dependsOn`` nor
         # ``unavailableReason`` is reported: the model must not be told to wait
         # for a slice that is here.
@@ -223,4 +250,9 @@ SPECS: tuple[ToolSpec, ...] = (
     ),
 )
 
-__all__ = ["ARTIFACT_CATALOG_VERSION", "ARTIFACT_SCHEMA_VERSION", "SPECS"]
+__all__ = [
+    "ARTIFACT_CATALOG_VERSION",
+    "ARTIFACT_SCHEMA_VERSION",
+    "SPECS",
+    "committed_result",
+]

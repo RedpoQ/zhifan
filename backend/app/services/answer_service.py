@@ -38,7 +38,17 @@ from app.models.choice_criterion import (
     choice_instrument,
     judge_choice_selection,
 )
-from app.services.retrieval_contract import DELIVERY_FACTS
+from app.services.retrieval_contract import DELIVERY_FACTS, evaluate_text, validate_criterion
+
+#: Identity of the whole-text criterion an objective-bound retrieval instrument is
+#: judged against. It is the frozen ObjectiveVersion criterion, not a similarity
+#: heuristic, so evaluation records it separately from ``text_contract_match``.
+RETRIEVAL_CRITERION_IDENTITY = "frozen_objective_retrieval_text_set_v1"
+
+#: Said when whole-text equality failed. A mismatch of this criterion is not a
+#: claim that the learner's meaning was wrong, and the wording must not imply one.
+RETRIEVAL_MISMATCH_MISSING_POINT = "提交的文本与冻结目标文本不完全一致。"
+RETRIEVAL_MISMATCH_REASON = "逐字匹配未通过；这不等于作答在语义上错误。"
 
 #: How a *hint dependency* weakness reads in the weakness list.
 #:
@@ -293,6 +303,53 @@ def _payload_to_user_answer(answer_payload: dict[str, Any], fallback_answer: str
     return fallback_answer
 
 
+def _retrieval_evaluation(outcome: str) -> dict[str, Any]:
+    """What the frozen whole-text criterion did, without restating the answer."""
+
+    return {
+        "interactionMode": "text",
+        "criterionType": "retrieval_text_set_v1",
+        "criterionSource": RETRIEVAL_CRITERION_IDENTITY,
+        "criterionResult": outcome,
+    }
+
+
+def _frozen_retrieval_criterion(question_row: Any) -> dict[str, Any] | None:
+    """The frozen whole-text criterion this Question was admitted with, or ``None``.
+
+    Narrow on purpose. Only an objective-bound ``concept_recall`` instrument whose
+    stored retrieval task matches its own stem, whose criterion validates, and
+    whose accepted text is the stored answer qualifies. Every other shape - free
+    text, legacy recall, self-checked recall, choice, open answer - returns
+    ``None`` and keeps the existing ``unknown``/``not judged`` behaviour, so this
+    never turns into a general text scorer and never loosens an open question.
+    """
+
+    if str(question_row["type"] or "").strip() != "concept_recall":
+        return None
+    if str(question_row["interaction_mode"] or "text").strip() != "text":
+        return None
+    if question_row["objective_version_id"] is None:
+        return None
+    evaluation = _json_loads(question_row["evaluation_json"], {})
+    if not isinstance(evaluation, dict):
+        return None
+    task = evaluation.get("retrievalTask")
+    if not isinstance(task, dict) or task.get("prompt") != question_row["stem"]:
+        return None
+    criterion = task.get("criterion")
+    if not isinstance(criterion, dict) or criterion.get("type") != "retrieval_text_set_v1":
+        return None
+    try:
+        validate_criterion(criterion)
+    except (ValueError, TypeError, KeyError):
+        return None
+    required = criterion["requiredElements"]
+    if len(required) != 1 or required[0]["acceptedTexts"][0] != str(question_row["answer"] or ""):
+        return None
+    return criterion
+
+
 def _judge_persisted_text_answer(
     *,
     user_answer: str,
@@ -300,6 +357,24 @@ def _judge_persisted_text_answer(
     question_row: Any,
 ) -> JudgmentResult:
     contract = require_learner_text_contract(question_row)
+    frozen = _frozen_retrieval_criterion(question_row)
+    if frozen is not None:
+        # The frozen criterion *is* the standard: whole-text equality against the
+        # exact accepted text, evaluated by the same owner the Evidence
+        # interpreter re-derives from the sealed ObjectiveVersion. Phrase matching
+        # (``_judge_answer``) is deliberately not used here: a 0.5 match ratio is
+        # not a frozen criterion and would invent a verdict the contract lacks.
+        outcome = evaluate_text(user_answer, frozen)
+        if outcome == "satisfied":
+            return JudgmentResult("correct", [], "", _retrieval_evaluation("satisfied"))
+        if outcome == "not_met":
+            return JudgmentResult(
+                "wrong",
+                [RETRIEVAL_MISMATCH_MISSING_POINT],
+                RETRIEVAL_MISMATCH_REASON,
+                _retrieval_evaluation("not_met"),
+            )
+        return JudgmentResult("unknown", [], "", _retrieval_evaluation("unjudgeable"))
     if (
         is_self_checked_task(question_row)
         or not is_self_contained_text_judgment(question_row)
@@ -535,6 +610,9 @@ def submit_answer_in_connection(
     contract = require_learner_text_contract(question_row)
     recall = is_self_checked_task(question_row)
     resolved_choice: ResolvedChoice | None = None
+    # The frozen whole-text instrument is the one open-looking shape that does have
+    # a standard, so it must not inherit the open-answer contract.
+    frozen_retrieval = _frozen_retrieval_criterion(question_row)
     if choice_selection is not None:
         if action != "answer":
             raise InvalidObservationSubmission("选择作答只支持 answer 动作。")
@@ -542,7 +620,7 @@ def submit_answer_in_connection(
         normalized_user_answer = resolved_choice.stored_answer
         open_answer = False
     else:
-        open_answer = (
+        open_answer = frozen_retrieval is None and (
             recall
             or not is_self_contained_text_judgment(question_row)
             or contract.standard_answer != str(question_row['answer']).strip()
@@ -596,7 +674,15 @@ def submit_answer_in_connection(
     snapshot_criterion = snapshot.get("evaluationCriterion")
     task = snapshot_criterion.get("retrievalTask") if isinstance(snapshot_criterion, dict) else None
     if isinstance(task, dict) and task.get("prompt") == contract.stem:
-        context["appDeliveryFacts"] = dict(DELIVERY_FACTS)
+        facts = dict(DELIVERY_FACTS)
+        if hint_used:
+            # A hint-assisted submission did not happen under the frozen
+            # condition, so the delivery facts must say so. Leaving "none" here
+            # would let a hinted success be read as independent support; the
+            # interpreter then marks the condition mismatched and the record stays
+            # unjudgeable instead of becoming Evidence.
+            facts["assistance"] = "hint"
+        context["appDeliveryFacts"] = facts
     context["rawSubmission"] = {"answer": user_answer, "answerPayload": payload, "action": action}
     if resolved_choice is not None:
         # The selection is recorded as its own fact: which keys this card's verified
@@ -624,9 +710,18 @@ def submit_answer_in_connection(
             "no_independence_measurement",
         ]
     else:
-        context["evaluationCriterion"] = {"identity": "text_contract_match", "rubric": evaluation.get("rubric"),
-                                          "standardTextAnswerUsed": contract.standard_answer,
-                                          "limitations": ["deterministic_text_match_only"]}
+        # The delivery facts just written above are only meaningful if the Attempt
+        # also states which criterion consumed them.
+        if frozen_retrieval is not None:
+            context["evaluationCriterion"] = {
+                "identity": RETRIEVAL_CRITERION_IDENTITY,
+                "criterionType": "retrieval_text_set_v1",
+                "limitations": ["exact_text_criterion_only", "no_independence_measurement"],
+            }
+        else:
+            context["evaluationCriterion"] = {"identity": "text_contract_match", "rubric": evaluation.get("rubric"),
+                                              "standardTextAnswerUsed": contract.standard_answer,
+                                              "limitations": ["deterministic_text_match_only"]}
     context["provenance"] = provenance
     context["scorerRan"] = action == "answer"
     context["performanceResult"] = judgment.result if judgment.result != "unknown" else None
