@@ -15,13 +15,13 @@ description: 由主代理完成实现与测试后，派只读 reviewer 子代理
 
 ## 什么时候派
 
-按风险决定，不按习惯（`docs/REVIEW_POLICY.md §6`）：
+按风险决定，不按习惯（`AGENTS.md` §Review；该节与 `docs/REVIEW_POLICY.md` 的冲突按 `docs/README.md` §7 临时处置）：
 
 - **低风险**（文案、纯移动、注释、类型标注）：不派。
 - **中风险**（模块内功能、新只读接口、页面行为）：默认不派；行为合同涉及跨模块或跨层语义时派一次。
 - **高风险**（权限、数据一致性、事务、状态机、文件副作用、IPC、安全边界、迁移）：改动完成、
   相关检查已经真实跑过**之后**，派一次风险聚焦审查。它看的是 diff，不是计划。
-- **治理元变更**（`docs/REVIEW_POLICY.md §6.1`）：无论 diff 看起来多像文档，一律按高风险派一次；
+- **治理元变更**（`AGENTS.md` §Review 的「治理元变更」）：无论 diff 看起来多像文档，一律按高风险派一次；
   范围限定为「有没有放宽放行条件、制造免审路径、或让失败被报成通过」。
 
 派工消息里给四样：
@@ -47,7 +47,7 @@ description: 由主代理完成实现与测试后，派只读 reviewer 子代理
 「配置写对 ≠ 实际跑对」这条仍然成立，核对方式改成：派工后 `hc read` / `herdr agent read` 看它实际做了什么。
 
 高风险与治理元变更：契约里要求按 `.claude/agents/architecture-auditor.md` 的角色与只读边界执行
-（对应 `docs/REVIEW_POLICY.md §6` 的「优先 architecture-auditor」）。
+（对应 `AGENTS.md` §Review 的「优先 architecture-auditor」）。
 
 审查者**只读**：契约写明不给写权限、不改文件、不提交、不推送，派工后看 `git status` 确认它没写。
 **看不到它真的在审（只有回声、空屏、报错或压根没起来）就停，报 `BLOCKED`——不许自己单干却宣称审查已完成。**
