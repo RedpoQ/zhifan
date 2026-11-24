@@ -107,12 +107,36 @@ describe('执行结果事实', () => {
     expect(describeActionState(action!).tone).toBe('failed')
   })
 
-  it('只有 ok:true 的观测也算执行成功（旧后端没有 status 字段）', () => {
+  it('有 actionId 时 ok:true 不推断写入成功（只接受显式 applied/already_applied）', () => {
     const [action] = projectToolActions([
       proposed({ actionId: 'act_1', tool: 'note.patch' }, 1),
       result({ actionId: 'act_1', ok: true }, 2),
     ])
+    expect(action!.status).toBe('proposed')
+    expect(action!.resultNote).toBeNull()
+  })
+
+  it('没有 actionId 的运行时遥测：ok:true 可以按观测记成成功', () => {
+    const [action] = projectToolActions([
+      proposed({ callId: 'call_1', tool: 'note.patch' }, 1),
+      result({ callId: 'call_1', ok: true }, 2),
+    ])
     expect(action!.status).toBe('applied')
+    expect(action!.linkedBy).toBe('callId')
+  })
+
+  it('ok:false 对两种动作都是失败（服务端说这次工具调用没成功）', () => {
+    const [withId] = projectToolActions([
+      proposed({ actionId: 'act_1', tool: 'note.patch' }, 1),
+      result({ actionId: 'act_1', ok: false }, 2),
+    ])
+    expect(withId!.status).toBe('failed')
+
+    const [telemetry] = projectToolActions([
+      proposed({ callId: 'call_1', tool: 'note.patch' }, 1),
+      result({ callId: 'call_1', ok: false }, 2),
+    ])
+    expect(telemetry!.status).toBe('failed')
   })
 
   it('结果没有 actionId 时，callId 只用于展示关联（linkedBy），不改变可确认性', () => {
@@ -394,5 +418,77 @@ describe('候选后端的执行结果形状', () => {
     ])
     expect(action!.status).toBe('applied')
     expect(action!.resultNote).toBeNull()
+  })
+})
+
+describe('真实后端顺序：confirmed 必须能被后来的终态推进', () => {
+  it('proposed → confirmed → applied：最终是完成', () => {
+    const [action] = projectToolActions([
+      proposed({ actionId: 'act_1', tool: 'note.patch' }, 1),
+      result({ actionId: 'act_1', tool: 'note.patch', status: 'confirmed' }, 2),
+      result(
+        {
+          actionId: 'act_1',
+          tool: 'note.patch',
+          status: 'applied',
+          resourceIds: ['note_1'],
+          revisions: { note_1: 4 },
+        },
+        3,
+      ),
+    ])
+    expect(action!.status).toBe('applied')
+    expect(action!.resultNote).toBe('note_1 · 版本 4')
+    expect(describeActionState(action!).label).toBe('改动已完成')
+  })
+
+  it('proposed → confirmed → failed：最终是没有完成', () => {
+    const [action] = projectToolActions([
+      proposed({ actionId: 'act_1', tool: 'note.patch' }, 1),
+      result({ actionId: 'act_1', status: 'confirmed' }, 2),
+      result({ actionId: 'act_1', status: 'failed', error: 'REVISION_CONFLICT' }, 3),
+    ])
+    expect(action!.status).toBe('failed')
+    expect(action!.detail).toBe('REVISION_CONFLICT')
+  })
+
+  it('终态不会被后来到达的旧状态覆盖（applied 之后又来 confirmed）', () => {
+    const [action] = projectToolActions([
+      proposed({ actionId: 'act_1', tool: 'note.patch' }, 1),
+      result({ actionId: 'act_1', status: 'applied' }, 2),
+      result({ actionId: 'act_1', status: 'confirmed' }, 3),
+    ])
+    expect(action!.status).toBe('applied')
+  })
+
+  it('同级的两个终态不来回跳（第一条终态为准）', () => {
+    const [action] = projectToolActions([
+      proposed({ actionId: 'act_1', tool: 'note.patch' }, 1),
+      result({ actionId: 'act_1', status: 'applied' }, 2),
+      result({ actionId: 'act_1', status: 'failed' }, 3),
+    ])
+    expect(action!.status).toBe('applied')
+  })
+
+  it('先 rejected 后 applied（服务端不一致时）：执行事实优先于决定事实', () => {
+    const [action] = projectToolActions([
+      proposed({ actionId: 'act_1', tool: 'note.patch' }, 1),
+      result({ actionId: 'act_1', status: 'rejected' }, 2),
+      result({ actionId: 'act_1', status: 'applied' }, 3),
+    ])
+    expect(action!.status).toBe('applied')
+  })
+
+  it('本地 confirm 响应 + 事件 confirmed + 事件 applied 三者合起来仍是完成', () => {
+    const [action] = projectToolActions(
+      [
+        proposed({ actionId: 'act_1', tool: 'note.patch' }, 1),
+        result({ actionId: 'act_1', status: 'confirmed' }, 2),
+        result({ actionId: 'act_1', status: 'applied' }, 3),
+      ],
+      new Map([['act_1', { status: 'confirmed' }]]),
+    )
+    expect(action!.status).toBe('applied')
+    expect(action!.factSource).toBe('run-event')
   })
 })

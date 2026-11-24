@@ -168,12 +168,6 @@ function normalizeStatus(value: string | null): ToolActionStatus | null {
 }
 
 /** 从 `tool_result` 的 payload 里读出执行事实。 */
-type ObservedResult = {
-  status: ToolActionStatus | null
-  detail: string | null
-  resultNote: string | null
-}
-
 /**
  * 执行结果的“改了哪份内容”摘要。
  *
@@ -215,32 +209,38 @@ function readResultNote(payload: Record<string, unknown>, result: unknown): stri
   return parts.length ? parts.join(' · ') : null
 }
 
-function observeResult(payload: Record<string, unknown>): ObservedResult {
+type ObservedPayload = {
+  /** 服务端显式 status（`payload.status` 或内嵌 `result.status`）。 */
+  explicit: ToolActionStatus | null
+  /** `ok` 观测（旧后端/运行时形状）。 */
+  ok: boolean | null
+  detail: string | null
+  resultNote: string | null
+}
+
+function observeResult(payload: Record<string, unknown>): ObservedPayload {
   const parsed = parseMaybeJson(payload.result)
   const parsedRecord = isRecord(parsed) ? parsed : null
 
   // 显式 status 优先：`payload.status` 是接口契约，`result.status` 是写入回执。
   const explicit =
     normalizeStatus(readString(payload.status)) ?? normalizeStatus(readString(parsedRecord?.status))
-  // `ok` 只是观测：true 表示工具确实跑成功了一次；没有显式 status 时用它。
   const ok = typeof payload.ok === 'boolean' ? payload.ok : null
-
-  const status = explicit ?? (ok === true ? 'applied' : ok === false ? 'failed' : null)
 
   const errorValue = payload.error ?? parsedRecord?.error
   const errorRecord = isRecord(errorValue) ? errorValue : null
+  const failed = explicit === 'failed' || ok === false
   const detail =
     readString(errorValue) ??
     (errorRecord ? readString(errorRecord.message) ?? readString(errorRecord.reason) : null) ??
-    (status === 'failed' ? readString(payload.message) ?? readString(parsedRecord?.message) : null)
+    (failed ? readString(payload.message) ?? readString(parsedRecord?.message) : null)
 
+  const completed = explicit === 'applied' || explicit === 'already_applied'
   return {
-    status,
+    explicit,
+    ok,
     detail,
-    resultNote:
-      status === 'applied' || status === 'already_applied'
-        ? readResultNote(payload, parsed)
-        : null,
+    resultNote: completed ? readResultNote(payload, parsed) : null,
   }
 }
 
@@ -255,10 +255,19 @@ export function projectToolActions(
   outcomes: ReadonlyMap<string, ToolActionOutcome> = new Map(),
 ): ToolActionView[] {
   type Draft = ToolActionView & { seq: number }
+  /** 状态层级：执行事实 > 决定事实 > 提议。高层的状态不会被低层的覆盖。 */
+  const rank: Record<ToolActionStatus, number> = {
+    proposed: 0,
+    confirmed: 1,
+    rejected: 1,
+    applied: 2,
+    already_applied: 2,
+    failed: 2,
+  }
   const drafts: Draft[] = []
   const byActionId = new Map<string, Draft>()
   const byCallId = new Map<string, Draft>()
-  const results: { actionId: string; callId: string | null; observed: ObservedResult }[] = []
+  const results: { actionId: string; callId: string | null; observed: ObservedPayload }[] = []
 
   for (const event of events) {
     const payload = isRecord(event.payload) ? event.payload : {}
@@ -300,18 +309,36 @@ export function projectToolActions(
     }
   }
 
-  /** 已经有执行/决定观测的动作：不再用 HTTP 响应事实覆盖事件事实。 */
-  const settled = new Set<Draft>()
+  /**
+   * 按服务端事件顺序合并结果，而不是「第一条结果就封住」。
+   *
+   * 真实顺序是 `proposed → tool_result(confirmed) → tool_result(applied)`：先有的
+   * 只是「已确认」，后来的执行事实必须能把它推进到终态。规则：
+   * - 只在**更高层**的状态到来时替换（执行事实 > 决定事实 > 提议）；
+   * - 终态不会被随后到达的旧/低层状态覆盖（`applied` 之后再见到 `confirmed` 仍是完成）；
+   * - 有 `actionId` 的动作，写入成功**只**接受显式 `applied`/`already_applied`；
+   *   `ok: true` 只对没有 `actionId` 的运行时遥测成立（那是观测，不是写入凭据）。
+   * - `ok: false` 表示这次工具调用失败，两种动作都按失败处理。
+   */
   for (const result of results) {
     const target =
       (result.actionId ? byActionId.get(result.actionId) : undefined) ??
       (result.callId ? byCallId.get(result.callId) : undefined) ??
       null
-    // 没有可读状态的观测不算结论（例如只有 callId 的历史事件）。
-    if (!target || settled.has(target) || !result.observed.status) continue
-    // callId 关联只用于展示（`linkedBy`），不会让这一条变成「可确认」。
-    settled.add(target)
-    target.status = result.observed.status
+    if (!target) continue
+
+    const observed: ToolActionStatus | null = result.observed.explicit
+      ? result.observed.explicit
+      : result.observed.ok === false
+        ? 'failed'
+        : result.observed.ok === true && !target.actionId
+          ? 'applied'
+          : null
+    if (!observed) continue
+    // 同级或更低级的状态不覆盖已有事实（终态稳定，且不来回跳）。
+    if (rank[observed] <= rank[target.status]) continue
+
+    target.status = observed
     target.factSource = 'run-event'
     target.detail = result.observed.detail
     target.resultNote = result.observed.resultNote
@@ -319,7 +346,8 @@ export function projectToolActions(
   }
 
   for (const draft of drafts) {
-    if (settled.has(draft)) continue
+    // 事件已经给出决定或执行事实时，HTTP 响应记录不再参与（事件是更强的同一事实）。
+    if (draft.status !== 'proposed') continue
     const outcome = draft.actionId ? outcomes.get(draft.actionId) : undefined
     if (!outcome) continue
     if (outcome.status === 'uncertain') {

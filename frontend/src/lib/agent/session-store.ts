@@ -569,8 +569,11 @@ export function createAgentSessionStore(): AgentSessionStore {
    * 不确定），动作仍留在列表里。执行结果（applied/failed）永远以 run 事件为准。
    */
   const actionOutcomes = new Map<string, ToolActionOutcome>()
-  /** 正在处理的那一项；一次只处理一个，避免连点发出两次确认。 */
-  let actionInFlight: string | null = null
+  /**
+   * 正在处理的那一次请求。一次只处理一项，避免连点发出两次确认；
+   * 同时它是一个**身份令牌**：请求返回时若已换了对象/作用域，旧结果一律丢弃。
+   */
+  let actionInFlight: { actionId: string; runId: string; conversationId: string } | null = null
 
   function stopTracker(): void {
     tracker?.stop()
@@ -738,24 +741,41 @@ export function createAgentSessionStore(): AgentSessionStore {
       return false
     }
     const scope = { runId, conversationId }
-    actionInFlight = actionId
+    const ticket = { actionId, runId, conversationId }
+    actionInFlight = ticket
     patch({ actionFeedback: { actionId, status: 'working', message: null } })
+
+    /**
+     * 请求返回时作用域是否还是发起时那一个。
+     *
+     * 换了运行/对话之后，这次响应讲的是已经不在屏幕上的那条提议：写入它会
+     * 让新会话的卡片显示别人的结果。所以旧结果一律丢弃（不写 outcome、
+     * 不写 feedback）。
+     */
+    function stale(): boolean {
+      return (
+        state.run?.runId !== ticket.runId || state.conversationId !== ticket.conversationId
+      )
+    }
+
     try {
       if (kind === 'confirm') {
         await requestConfirmAction(actionId, { scope })
+        if (stale()) return false
         actionOutcomes.set(actionId, { status: 'confirmed' })
         refreshToolActions({
           actionFeedback: {
             actionId,
             status: 'sent',
-            // 只宣布服务端确认过的事实；改动是否落地由事件投影回答。
-            message: '已确认。接下来由服务端执行这次改动，结果会自动显示在这里。',
+            // 只宣布服务端确认过的事实：确认 ≠ 改动已落地，也不保证接下来一定会执行。
+            message: '已确认，等待改动结果。结果会自动显示在这里。',
           },
         })
         return true
       }
 
       const result = await requestRejectAction(actionId, { reason: 'user', scope })
+      if (stale()) return false
       const serverStatus = typeof result?.status === 'string' ? result.status : null
       if (serverStatus === 'rejected') {
         actionOutcomes.set(actionId, { status: 'rejected', serverStatus })
@@ -781,6 +801,8 @@ export function createAgentSessionStore(): AgentSessionStore {
       })
       return false
     } catch (reason) {
+      // 失败也一样：换了作用域就不再把这个原因挂到新会话上。
+      if (stale()) return false
       if (isUndeliveredRequest(reason)) {
         actionOutcomes.set(actionId, { status: 'uncertain' })
         refreshToolActions({
@@ -799,7 +821,8 @@ export function createAgentSessionStore(): AgentSessionStore {
       }
       return false
     } finally {
-      actionInFlight = null
+      // 只清自己这一张令牌：新请求已经把 actionInFlight 换成自己的，不能被旧请求清掉。
+      if (actionInFlight === ticket) actionInFlight = null
     }
   }
 

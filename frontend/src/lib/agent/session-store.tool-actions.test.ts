@@ -175,7 +175,9 @@ describe('确认：200 只是「已确认，待执行」', () => {
     const feedback = store.getSnapshot().actionFeedback
     expect(feedback?.status).toBe('sent')
     expect(feedback?.message).toContain('已确认')
-    expect(feedback?.message).toContain('执行')
+    expect(feedback?.message).toContain('等待改动结果')
+    // 不向用户保证「接下来一定会执行」：确认只是授权已签发。
+    expect(feedback?.message).not.toContain('服务端执行')
     expect(feedback?.message).not.toMatch(/已完成|已保存|改好了/)
     store.detach('panel-closed')
   })
@@ -344,6 +346,180 @@ describe('事实不被本地记账覆盖', () => {
 
     expect(store.getSnapshot().toolActions).toEqual([])
     expect(store.getSnapshot().actionFeedback).toBeNull()
+    store.detach('panel-closed')
+  })
+})
+
+describe('真实后端事件顺序（confirmed 之后还有终态）', () => {
+  it('proposed → confirmed → applied 在轮询里推进到「改动已完成」', async () => {
+    const store = await startAwaitingRun()
+    expect(await store.confirmToolAction('act_1')).toBe(true)
+
+    // 服务端写入自己的决定事实。
+    getRunEvents.mockResolvedValue(
+      eventsPage([
+        ...PROPOSAL,
+        { type: 'tool_result', payload: { actionId: 'act_1', tool: 'note.patch', status: 'confirmed' } },
+      ]),
+    )
+    await vi.waitFor(() => {
+      const action = store.getSnapshot().toolActions[0]!
+      expect(action.status).toBe('confirmed')
+      expect(action.factSource).toBe('run-event')
+    })
+
+    // 随后写入执行事实：必须能推进，而不是永远停在「已确认」。
+    getRunEvents.mockResolvedValue(
+      eventsPage([
+        ...PROPOSAL,
+        { type: 'tool_result', payload: { actionId: 'act_1', tool: 'note.patch', status: 'confirmed' } },
+        {
+          type: 'tool_result',
+          payload: {
+            actionId: 'act_1',
+            tool: 'note.patch',
+            status: 'applied',
+            resourceIds: ['note_1'],
+            revisions: { note_1: 4 },
+          },
+        },
+      ]),
+    )
+    await vi.waitFor(() => {
+      const action = store.getSnapshot().toolActions[0]!
+      expect(action.status).toBe('applied')
+      expect(action.resultNote).toBe('note_1 · 版本 4')
+    })
+    store.detach('panel-closed')
+  })
+
+  it('proposed → confirmed → failed 推进到失败', async () => {
+    const store = await startAwaitingRun()
+    getRunEvents.mockResolvedValue(
+      eventsPage([
+        ...PROPOSAL,
+        { type: 'tool_result', payload: { actionId: 'act_1', status: 'confirmed' } },
+        { type: 'tool_result', payload: { actionId: 'act_1', status: 'failed', error: 'REVISION_CONFLICT' } },
+      ]),
+    )
+    await vi.waitFor(() => {
+      const action = store.getSnapshot().toolActions[0]!
+      expect(action.status).toBe('failed')
+      expect(action.detail).toBe('REVISION_CONFLICT')
+    })
+    store.detach('panel-closed')
+  })
+
+  it('有 actionId 时 ok:true 不推断写入（等待显式 applied）', async () => {
+    getRunEvents.mockResolvedValue(
+      eventsPage([
+        ...PROPOSAL,
+        { type: 'tool_result', payload: { actionId: 'act_1', ok: true } },
+      ]),
+    )
+    const store = createAgentSessionStore()
+    expect(await store.send('改笔记')).toBe(true)
+    await vi.waitFor(() => expect(store.getSnapshot().run?.events.length).toBe(2))
+    expect(store.getSnapshot().toolActions[0]!.status).toBe('proposed')
+    store.detach('panel-closed')
+  })
+})
+
+describe('请求返回时作用域已经变了', () => {
+  it('旧运行的确认结果不写进新会话（成功路径）', async () => {
+    let release: (() => void) | null = null
+    confirmAction.mockImplementation(
+      () =>
+        new Promise((resolve) => {
+          release = () =>
+            resolve({
+              actionId: 'act_1',
+              authorizationRef: 'grant',
+              expiresAt: '2026-11-24T00:05:00Z',
+              actionCategory: 'note.patch',
+              scope: {},
+            })
+        }),
+    )
+    const store = await startAwaitingRun()
+    const pending = store.confirmToolAction('act_1')
+    await vi.waitFor(() => expect(release).not.toBeNull())
+
+    // 请求还没回来，用户已经换了对话。
+    store.newConversation()
+    release!()
+    expect(await pending).toBe(false)
+
+    // 旧结果被丢弃：新会话的卡片与反馈都不该出现「已确认」。
+    expect(store.getSnapshot().toolActions).toEqual([])
+    expect(store.getSnapshot().actionFeedback).toBeNull()
+    store.detach('panel-closed')
+  })
+
+  it('旧运行的失败原因不挂到新会话上（失败路径）', async () => {
+    let reject: ((reason: unknown) => void) | null = null
+    confirmAction.mockImplementation(
+      () =>
+        new Promise((_resolve, rejectFn) => {
+          reject = rejectFn
+        }),
+    )
+    const store = await startAwaitingRun()
+    const pending = store.confirmToolAction('act_1')
+    await vi.waitFor(() => expect(reject).not.toBeNull())
+
+    store.newConversation()
+    reject!(new AgentApiError('expired', 'AUTHORIZATION_REQUIRED', 403, 'expired'))
+    expect(await pending).toBe(false)
+    expect(store.getSnapshot().actionFeedback).toBeNull()
+    store.detach('panel-closed')
+  })
+
+  it('旧请求的收尾不会清掉新请求的 in-flight 标记', async () => {
+    const releases: Array<() => void> = []
+    confirmAction.mockImplementation(
+      () =>
+        new Promise((resolve) => {
+          releases.push(() =>
+            resolve({
+              actionId: 'act_1',
+              authorizationRef: 'grant',
+              expiresAt: '2026-11-24T00:05:00Z',
+              actionCategory: 'note.patch',
+              scope: {},
+            }),
+          )
+        }),
+    )
+    const store = await startAwaitingRun()
+    const first = store.confirmToolAction('act_1')
+    await vi.waitFor(() => expect(releases).toHaveLength(1))
+
+    // 换对话清掉旧令牌；新请求占住 in-flight。
+    store.newConversation()
+    getRunEvents.mockResolvedValue(
+      eventsPage([{ type: 'tool_proposed', payload: { actionId: 'act_2', tool: 'note.patch' } }]),
+    )
+    // 新会话是**另一条**运行/对话（作用域真的变了）。
+    const secondRun = runView({
+      runId: 'run_2',
+      conversationId: 'conv_2',
+      state: 'awaiting_confirmation',
+    })
+    createRun.mockResolvedValue(secondRun)
+    getRun.mockResolvedValue(secondRun)
+    await store.send('再改一次')
+    await vi.waitFor(() => expect(store.getSnapshot().toolActions).toHaveLength(1))
+    const second = store.confirmToolAction('act_2')
+    await vi.waitFor(() => expect(releases).toHaveLength(2))
+
+    // 旧请求收尾：不能把新请求的令牌清掉。
+    releases[0]!()
+    expect(await first).toBe(false)
+    expect(await store.confirmToolAction('act_3')).toBe(false)
+
+    releases[1]!()
+    expect(await second).toBe(true)
     store.detach('panel-closed')
   })
 })

@@ -215,7 +215,48 @@ describe('确认之后', () => {
     const feedback = screen.getByTestId('agent-action-feedback')
     expect(feedback).toHaveAttribute('data-status', 'sent')
     expect(feedback).toHaveTextContent('已确认')
+    expect(feedback).toHaveTextContent('等待改动结果')
+    // 不保证「接下来一定会执行」，也不冒充完成。
+    expect(feedback.textContent).not.toContain('服务端执行')
     expect(feedback.textContent).not.toMatch(/已完成|已保存/)
+  })
+
+  it('真实后端顺序 proposed → confirmed → applied：卡片从「已确认」推进到「改动已完成」', async () => {
+    // 服务端先写决定事实，再写执行事实（同一个动作两条 tool_result）。
+    getRunEvents.mockResolvedValue(
+      eventPage([
+        PROPOSAL,
+        { type: 'tool_result', payload: { actionId: 'act_1', tool: 'note.patch', status: 'confirmed' } },
+      ]),
+    )
+    renderDock()
+    await openPanelWithAwaitingRun()
+    // 提议已在服务端确认：这里不该还能点确认。
+    expect(screen.queryByTestId('agent-action-confirm')).toBeNull()
+    expect(screen.getByTestId('agent-action-state')).toHaveTextContent('已确认，等待改动结果')
+
+    getRunEvents.mockResolvedValue(
+      eventPage([
+        PROPOSAL,
+        { type: 'tool_result', payload: { actionId: 'act_1', tool: 'note.patch', status: 'confirmed' } },
+        {
+          type: 'tool_result',
+          payload: {
+            actionId: 'act_1',
+            tool: 'note.patch',
+            status: 'applied',
+            resourceIds: ['note_1'],
+            revisions: { note_1: 4 },
+          },
+        },
+      ]),
+    )
+
+    await waitFor(() =>
+      expect(screen.getByTestId('agent-tool-action')).toHaveAttribute('data-status', 'applied'),
+    )
+    expect(screen.getByTestId('agent-action-state')).toHaveTextContent('改动已完成')
+    expect(screen.getByTestId('agent-action-result')).toHaveTextContent('note_1 · 版本 4')
   })
 
   it('服务端回报 applied 后才显示「改动已完成」与结果', async () => {
