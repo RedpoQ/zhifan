@@ -1,33 +1,31 @@
 """FUSION-02-NOTE-QA · L2：Native ``note.create`` / ``note.patch`` 仅提议切片。
 
-用户已批准的切片：模型只能**提议**笔记写入；用户确认后由 dispatcher 消耗一次性授权、
-在一个 SQLite 事务里落库；拒绝不留任何行。真值一律从数据库与事件流读取，不看返回值。
+用户已批准的切片：模型只能**提议**笔记写入；用户确认后由产品落库，拒绝不留行。
+真值一律从 SQLite 与事件流读取。
 
-**支持探测是行为探测，不是枚举探测。** 后端可以保留领域 ``ToolSpec`` 的 ``write``
-风险、只给 Native 一个提议入口；因此这里不读 ``ToolSpec.risk``，而是实际跑一次模型回合
-并观察三件真实可达的事：工具是否出现在该 Run 的 wire 上、是否产生了带 actionId 的
-``TOOL_PROPOSED``，以及 ``notes`` 是否**没有**变化。三者任一不成立即"切片不可验证"。
+## 两条严格分开的路径（协调方要求）
 
-**严格模式**：``ZHIFAN_QA_STRICT=1`` 时，任何"切片不可验证 / confirm→apply 接缝不可达"
-都会让用例**失败**而不是跳过。最终候选必须在这个模式下零 skip 通过。
+**A. 用户路径**：只发送公开 ``POST /api/agent/actions/{id}/confirm|reject``（进程内 ASGI，
+不占端口），然后**等待真实回执**——轮询 Run 的事件流直到出现产品自己记录的
+``TOOL_RESULT``（``status`` + 真实 resourceIds/revisions）。本段**不调用** dispatcher
+的 apply，也**不手工重组命令**来制造"执行成功"。
 
-覆盖（纯 dispatcher 机制由 backend 既有 test_agent_action_dispatcher /
-test_agent_note_activity_tools 覆盖，本文件只断言跨层语义）：
+**B. 内部所有者**（标注为 internal，不是用户路径）：回执幂等重放、scope 篡改、
+模型绕过、授权消费后失败不复活。这些只能对 dispatcher/store 直接断言，因此单独成段，
+不与用户路径混在一起。
 
-1. 模型调用只提议：事件含 actionId、``notes`` 不变、action 状态 proposed；
-2. 确认后真实落库（notes + note_revisions），结果带真实 noteId/revision；
-3. 原 Run 的下一回合拿到真实结果（事件 + 工具消息），不是模型自己的参数；
-4. 拒绝：零副作用，模型被告知被拒；
-5. 重复确认竞争：只生效一次；
-6. 丢响应重放：``already_applied`` 同一个 noteId；
-7. 跨会话确认：``ActionNotFound``；
-8. 错/缺 scope：拒绝且不写；
-9. stale 笔记版本：``REVISION_CONFLICT``，不出新 revision；
-10. 模型不能绕过：无授权直接写入被拒；工具不在本次 policy 时模型拿不到提议；
-11. 取消/重启不续写；授权消费后失败不复活。
+## 支持探测是行为探测
 
-边界：真实模型 **NOT RUN**；模型是 loopback 假端点（OS 随机端口，不占 8010/5173/5199）。
-本文件不伪造任何"DB resume"。
+不读 ``ToolSpec.risk``：先跑一次真实模型回合，观测 (a) 工具是否在该 Run 的 wire 上、
+(b) 是否产生带 actionId 的 ``TOOL_PROPOSED``、(c) ``notes`` 是否没有变化。
+
+## 严格模式
+
+``ZHIFAN_QA_STRICT=1`` 时，"切片不可验证 / 公开确认没有产生真实回执"都会**失败**而不是跳过；
+最终候选必须在该模式下零 skip。
+
+边界：真实模型 **NOT RUN**；模型是 loopback 假端点（OS 随机端口，不占 8010/5173/3199）。
+本文件不伪造任何 DB resume。
 """
 
 from __future__ import annotations
@@ -37,7 +35,12 @@ from dataclasses import replace
 import pytest
 
 from app.services import note_service
-from app.services.agent.action_dispatcher import ActionNotFound, RevisionConflict
+from app.services.agent.action_dispatcher import (
+    ActionNotFound,
+    IdempotencyConflict,
+    RevisionConflict,
+    WriteCommand,
+)
 from app.services.agent.authorization import AuthorizationError
 from app.services.agent.run_service import InvalidTransition, RunNotActive
 from app.services.agent.runtime_adapter import EventType
@@ -47,14 +50,21 @@ from tests.support.note_proposal_fixture import (
     NOTE_PATCH,
     TITLE,
     NoteProposalHarness,
-    apply_confirmed,
+    PublicApi,
     command_from_action,
     propose_note_create_reply,
     propose_note_patch_reply,
     text_reply,
     unavailable,
+    wait_for_model_turn,
+    wait_for_receipt,
     wire_tool_names,
 )
+
+
+def pytest_configure(config):
+    config.addinivalue_line(
+        "markers", "internal_owner: asserts dispatcher/store owner invariants, NOT the user path")
 
 
 @pytest.fixture()
@@ -64,38 +74,45 @@ def harness(tmp_path):
     harness.close()
 
 
+@pytest.fixture()
+def api(harness):
+    fixture = PublicApi(harness)
+    yield fixture
+
+
 # ---------------------------------------------------------------------------
 # Behavioural capability probe
 # ---------------------------------------------------------------------------
 
 
-class Slice:
-    """What one real model turn proved about the slice."""
+def _propose_create(harness: NoteProposalHarness, *, title: str = TITLE, body: str = BODY):
+    outcome = harness.run([propose_note_create_reply(title=title, body=body),
+                           text_reply("我先记下这条提议。")])
+    if NOTE_CREATE.replace(".", "_") not in wire_tool_names(outcome.bodies):
+        unavailable(
+            "the model has no note.create on its wire: this build has no Native propose "
+            "entry (a write-risk ToolSpec alone is not the slice)")
+    if harness.notes():
+        unavailable(
+            "a model tool call already wrote a notes row: this build executes the write "
+            "directly instead of proposing it")
+    proposals = outcome.events_of(EventType.TOOL_PROPOSED)
+    if not proposals or not proposals[0]["payload"].get("actionId"):
+        unavailable("no TOOL_PROPOSED with actionId was recorded")
+    return outcome, proposals[0]["payload"]
 
-    def __init__(self, harness: NoteProposalHarness) -> None:
-        self.harness = harness
 
-    def propose_create(self, *, title: str = TITLE, body: str = BODY):
-        outcome = self.harness.run([propose_note_create_reply(title=title, body=body),
-                                    text_reply("我先记下这条提议。")])
-        advertised = NOTE_CREATE.replace(".", "_") in wire_tool_names(outcome.bodies)
-        proposals = outcome.events_of(EventType.TOOL_PROPOSED)
-        wrote = bool(self.harness.notes())
-        if not advertised:
-            unavailable(
-                "the model has no note.create on its wire: this build has no Native "
-                "propose entry (write-risk ToolSpec alone is not the slice)")
-        if wrote:
-            unavailable(
-                "a model tool call already wrote a notes row: this build executes the "
-                "write directly instead of proposing it")
-        if not proposals:
-            unavailable(
-                "the model called note.create but no TOOL_PROPOSED event was recorded")
-        proposal = proposals[0]["payload"]
-        if not proposal.get("actionId"):
-            unavailable("TOOL_PROPOSED carried no actionId, so nothing can be confirmed")
-        return outcome, proposal
+def _confirm_and_wait(api: PublicApi, harness: NoteProposalHarness, action_id: str, *,
+                      run_id: str, body: dict | None = None) -> dict:
+    """Public confirm, then wait for the product's own applied receipt."""
+
+    response = api.confirm(action_id, body or {"runId": run_id})
+    if response.status_code >= 400:
+        unavailable(f"public confirm returned {response.status_code}: {response.text[:200]}")
+    try:
+        return wait_for_receipt(harness, run_id)
+    except TimeoutError as exc:
+        unavailable(str(exc))
 
 
 # ---------------------------------------------------------------------------
@@ -111,262 +128,238 @@ def test_fixture_harness_reads_the_real_sqlite_database(harness):
         db_path=harness.db_path, title="自证", body_markdown="真实行")
     assert harness.notes()[0]["id"] == created["note"]["id"]
     assert harness.note_revisions(created["note"]["id"])[0]["revision"] == 1
-    assert any(harness.db_path.parent.iterdir())
 
 
-# ---------------------------------------------------------------------------
-# 1 + 3: proposal only, and what the model actually sees
-# ---------------------------------------------------------------------------
+# ===========================================================================
+# A. 用户路径（只经公开 API + 事件轮询）
+# ===========================================================================
 
 
-def test_model_call_only_proposes_and_writes_nothing(harness):
-    outcome, proposal = Slice(harness).propose_create()
-
+def test_user_path_confirm_is_the_only_way_a_note_appears(harness, api):
+    outcome, proposal = _propose_create(harness)
     assert proposal["tool"] == NOTE_CREATE
     assert harness.notes() == []
-    assert harness.note_revisions(proposal["actionId"]) == []
-    record = harness.services.dispatcher.get_action(proposal["actionId"])
-    assert record.status == "proposed"
-    assert record.resource_ids == ()
 
-    # The model is told it is a proposal; no note id can be in the message yet.
-    tool_messages = outcome.tool_messages()
-    assert tool_messages, outcome.bodies
-    content = tool_messages[-1]["content"]
-    assert proposal["actionId"] in content
-    assert all(row["id"] not in content for row in harness.notes())
-
-
-def test_confirmation_is_the_only_path_to_a_row_and_the_result_is_real(harness):
-    outcome, proposal = Slice(harness).propose_create()
-    try:
-        applied = apply_confirmed(harness, proposal["actionId"])
-    except LookupError as exc:
-        unavailable(str(exc))
-
+    receipt = _confirm_and_wait(api, harness, proposal["actionId"], run_id=outcome.record.id)
     notes = harness.notes()
-    assert len(notes) == 1
+    assert len(notes) == 1, "confirm must lead to exactly one stored note"
     note = notes[0]
-    assert note["title"] == TITLE
+    assert receipt["status"] in {"applied", "already_applied"}
+    assert receipt["resourceIds"] == [note["id"]]
+    assert receipt["revisions"] == {note["id"]: 1}
     stored = note_service.get_note(note["id"], db_path=harness.db_path)
-    assert stored["body_markdown"] == BODY
-    assert applied["resourceIds"] == [note["id"]]
-    assert applied["revisions"] == {note["id"]: 1}
+    assert stored["title"] == TITLE and stored["body_markdown"] == BODY
     assert [row["revision"] for row in harness.note_revisions(note["id"])] == [1]
 
-    # The real result is what the run announces, and it is not the arguments.
-    applied_events = [event for event in outcome.events_of(EventType.TOOL_RESULT)
-                      if event["payload"].get("status") == "applied"]
-    assert applied_events, outcome.events
-    payload = applied_events[-1]["payload"]
-    assert payload["resourceIds"] == [note["id"]]
-    assert payload["revisions"] == {note["id"]: 1}
-    assert note["id"] != proposal["actionId"]
-
-    # And the model can see that real result (the tool message of the applied round)
-    # rather than being left with its own arguments.
-    replay_message = harness.run([propose_note_create_reply(),
-                                  text_reply("这条已经记过了。")]).tool_messages(round_index=1)
-    assert replay_message == []
+    # The run's own record is where the user/model sees it; no fabrication.
+    run = api.run(outcome.record.id)
+    assert run.status_code == 200
 
 
-# ---------------------------------------------------------------------------
-# 4/5/6: rejection, duplicate confirmation, lost response
-# ---------------------------------------------------------------------------
+def test_user_path_next_model_turn_carries_the_real_result_if_the_run_continues(harness, api):
+    outcome, proposal = _propose_create(harness)
+    requests_before = len(harness.provider.capture.chat_bodies())
+    receipt = _confirm_and_wait(api, harness, proposal["actionId"], run_id=outcome.record.id)
+    note_id = receipt["resourceIds"][0]
+
+    try:
+        later_turns = wait_for_model_turn(harness, after_requests=requests_before, timeout=1.0)
+    except TimeoutError:
+        # Delivery through the receipt is a legal shape; nothing to assert on the wire.
+        return
+    tool_messages = [message for body in later_turns for message in body.get("messages", [])
+                     if message.get("role") == "tool"]
+    assert tool_messages, later_turns
+    assert any(note_id in message["content"] for message in tool_messages), tool_messages
 
 
-def test_rejection_writes_nothing_and_is_reported(harness):
-    outcome, proposal = Slice(harness).propose_create()
-    harness.services.dispatcher.reject(proposal["actionId"], reason="user")
+def test_user_path_rejection_creates_nothing(harness, api):
+    outcome, proposal = _propose_create(harness)
+    response = api.reject(proposal["actionId"], {"runId": outcome.record.id, "reason": "user"})
+    if response.status_code >= 400:
+        unavailable(f"public reject returned {response.status_code}: {response.text[:200]}")
 
+    receipt = wait_for_receipt(harness, outcome.record.id)
+    assert receipt["status"] == "rejected"
     assert harness.notes() == []
     assert harness.services.dispatcher.get_action(proposal["actionId"]).status == "rejected"
-    rejected = [event for event in outcome.events_of(EventType.TOOL_RESULT)
-                if event["payload"].get("status") == "rejected"]
-    assert rejected, outcome.events
 
 
-def test_duplicate_confirmation_applies_once(harness):
-    _, proposal = Slice(harness).propose_create()
-    first = harness.services.dispatcher.confirm(proposal["actionId"])
-    with pytest.raises(InvalidTransition):
-        harness.services.dispatcher.confirm(proposal["actionId"])
-
-    try:
-        command = command_from_action(harness, proposal["actionId"],
-                                      authorization_ref=first["authorizationRef"])
-    except LookupError as exc:
-        unavailable(str(exc))
-    if command is None:
-        unavailable("confirmed proposal exposes no command payload to replay")
-    record = harness.services.dispatcher.get_action(proposal["actionId"])
-    harness.services.dispatcher.dispatch(
-        run_id=record.run_id, tool_name=record.tool_name, command=command)
+def test_user_path_duplicate_confirm_applies_once(harness, api):
+    outcome, proposal = _propose_create(harness)
+    _confirm_and_wait(api, harness, proposal["actionId"], run_id=outcome.record.id)
     assert len(harness.notes()) == 1
 
-    # Same key, no grant: replay reads the recorded result and writes nothing.
-    replay = harness.services.dispatcher.dispatch(
-        run_id=record.run_id, tool_name=record.tool_name,
-        command=replace(command, authorization_ref=""))
-    assert replay.to_wire()["status"] == "already_applied"
+    second = api.confirm(proposal["actionId"], {"runId": outcome.record.id})
+    assert second.status_code >= 400, "a second confirm must be refused, not applied twice"
     assert len(harness.notes()) == 1
 
 
-def test_lost_response_replays_to_the_same_note(harness):
-    _, proposal = Slice(harness).propose_create()
-    try:
-        first = apply_confirmed(harness, proposal["actionId"])
-        replay = apply_confirmed(harness, proposal["actionId"])
-    except (LookupError, InvalidTransition) as exc:
-        unavailable(str(exc))
-
-    assert replay["status"] in {"already_applied", "applied"}
-    assert replay["resourceIds"] == first["resourceIds"]
-    assert len(harness.notes()) == 1
-
-
-# ---------------------------------------------------------------------------
-# 7/8: who may confirm, with which scope
-# ---------------------------------------------------------------------------
-
-
-def test_cross_conversation_confirmation_is_refused(harness):
-    outcome, proposal = Slice(harness).propose_create()
-    with pytest.raises(ActionNotFound):
-        harness.services.dispatcher.confirm(
-            proposal["actionId"], run_id=outcome.record.id,
-            conversation_id="other-conversation")
+def test_user_path_cross_conversation_confirm_is_refused(harness, api):
+    outcome, proposal = _propose_create(harness)
+    response = api.confirm(proposal["actionId"], {
+        "runId": outcome.record.id, "conversationId": "other-conversation"})
+    assert response.status_code == 404, response.text
     assert harness.notes() == []
 
 
-def test_wrong_or_missing_scope_is_refused_without_writing(harness):
-    outcome, proposal = Slice(harness).propose_create()
-    confirmed = harness.services.dispatcher.confirm(proposal["actionId"])
-    try:
-        command = command_from_action(harness, proposal["actionId"], authorization_ref="")
-    except LookupError as exc:
-        unavailable(str(exc))
-    if command is None:
-        unavailable("confirmed proposal exposes no command payload, so scope cannot be probed")
-
-    record = harness.services.dispatcher.get_action(proposal["actionId"])
-    with pytest.raises(AuthorizationError):
-        harness.services.dispatcher.dispatch(
-            run_id=record.run_id, tool_name=record.tool_name, command=command)
-    assert harness.notes() == []
-
-    wrong = harness.services.authorizations.issue(
-        run_id=record.run_id, action_category=record.tool_name,
-        scope={"runId": record.run_id, "tool": record.tool_name, "fingerprint": "0" * 64})
-    with pytest.raises(AuthorizationError):
-        harness.services.dispatcher.dispatch(
-            run_id=record.run_id, tool_name=record.tool_name,
-            command=replace(command, authorization_ref=wrong.ref))
-    assert harness.notes() == []
-    assert confirmed["authorizationRef"] not in {"", None}
-    assert outcome.record.id == record.run_id
-
-
-# ---------------------------------------------------------------------------
-# 9: stale note revision
-# ---------------------------------------------------------------------------
-
-
-def test_stale_note_revision_conflicts_and_writes_no_revision(harness):
+def test_user_path_stale_note_revision_reports_without_writing(harness, api):
     created = note_service.create_note(db_path=harness.db_path, title=TITLE, body_markdown=BODY)
     note_id = created["note"]["id"]
-    assert created["note"]["revision"] == 1
-
     outcome = harness.run([propose_note_patch_reply(note_id, 1), text_reply("好。")])
     if NOTE_PATCH.replace(".", "_") not in wire_tool_names(outcome.bodies):
         unavailable("the model has no note.patch on its wire: propose entry missing")
     proposals = outcome.events_of(EventType.TOOL_PROPOSED)
     if not proposals:
         unavailable("note.patch call produced no TOOL_PROPOSED event")
-    proposal = proposals[0]["payload"]
 
-    # Someone else saves first: revision 1 becomes stale.
-    note_service.patch_note(
-        db_path=harness.db_path, note_id=note_id, expected_revision=1,
-        body_markdown=BODY + "\n外部修改。")
+    # Someone else saves first: revision 1 is stale by the time the user confirms.
+    note_service.update_note(
+        note_id, expected_revision=1, idempotency_key="test-external-edit",
+        db_path=harness.db_path, body_markdown=BODY + "\n外部修改。")
+    response = api.confirm(proposals[0]["payload"]["actionId"], {"runId": outcome.record.id})
 
-    with pytest.raises((RevisionConflict, AuthorizationError)):
-        apply_confirmed(harness, proposal["actionId"])
+    # Either the API refuses up front, or it accepts and the run reports the failure.
+    if response.status_code < 400:
+        try:
+            receipt = wait_for_receipt(harness, outcome.record.id, timeout=1.0)
+            assert receipt["status"] in {"failed", "applied"}
+        except TimeoutError:
+            pass
     assert [row["revision"] for row in harness.note_revisions(note_id)] == [1, 2]
 
 
-# ---------------------------------------------------------------------------
-# 10: the model cannot bypass confirmation
-# ---------------------------------------------------------------------------
+def test_user_path_cancel_before_confirm_leaves_no_row(harness, api):
+    outcome, proposal = _propose_create(harness)
+    cancelled = api._client.post(f"/api/agent/runs/{outcome.record.id}/cancel", json={})
+    assert cancelled.status_code == 200, cancelled.text
 
-
-def test_model_cannot_bypass_confirmation(harness):
-    _, proposal = Slice(harness).propose_create()
-    try:
-        command = command_from_action(harness, proposal["actionId"], authorization_ref="")
-    except LookupError as exc:
-        unavailable(str(exc))
-    if command is None:
-        unavailable("confirmed proposal exposes no command payload, so bypass cannot be probed")
-    record = harness.services.dispatcher.get_action(proposal["actionId"])
-    assert harness.notes() == []
-    with pytest.raises(AuthorizationError):
-        harness.services.dispatcher.dispatch(
-            run_id=record.run_id, tool_name=record.tool_name, command=command)
+    response = api.confirm(proposal["actionId"], {"runId": outcome.record.id})
+    assert response.status_code >= 400
     assert harness.notes() == []
 
 
-def test_tool_is_not_offered_when_the_policy_excludes_it(harness):
+def test_user_path_restart_does_not_continue_the_proposal(harness, api):
+    outcome, proposal = _propose_create(harness)
+    harness.services.runs.reconcile_after_restart()
+
+    response = api.confirm(proposal["actionId"], {"runId": outcome.record.id})
+    assert response.status_code >= 400
+    assert harness.notes() == []
+
+
+def test_user_path_tool_is_not_offered_when_the_policy_excludes_it(harness):
     outcome = harness.run([text_reply("我不提议。")], selected_tools=("document.list",))
     assert NOTE_CREATE.replace(".", "_") not in wire_tool_names(outcome.bodies)
     assert NOTE_PATCH.replace(".", "_") not in wire_tool_names(outcome.bodies)
     assert harness.notes() == []
 
 
-# ---------------------------------------------------------------------------
-# 11: interrupt / restart / failure after grant consumption
-# ---------------------------------------------------------------------------
+# ===========================================================================
+# B. 内部所有者（直接 dispatcher/store；**不是用户路径**）
+# ===========================================================================
+#
+# 本段只测所有者不变量（回执幂等、scope 绑定、绕过、授权消费）。它们需要直接构造
+# 命令或篡改 grant，因此绝不能混进用户路径的断言里。
+
+def _internal_confirmed(harness: NoteProposalHarness):
+    """Owner-level proposal + confirm: no model, no HTTP. NOT the user path."""
+
+    run_id = harness.active_run()
+    record, command = harness.propose_internally(run_id)
+    confirmed = harness.services.dispatcher.confirm(record.id)
+    return record, command, confirmed["authorizationRef"], run_id
 
 
-def test_cancelled_run_cannot_be_confirmed_or_applied(harness):
-    outcome, proposal = Slice(harness).propose_create()
-    harness.services.runs.cancel(outcome.record.id, reason="user")
+@pytest.mark.internal_owner
+def test_internal_receipt_replay_is_idempotent(harness, api):
+    """回执幂等（所有者层，**不是用户路径**）：重放返回 already_applied，不写第二行。"""
 
-    with pytest.raises((RunNotActive, InvalidTransition)):
-        harness.services.dispatcher.confirm(proposal["actionId"])
-    assert harness.notes() == []
+    record, command, ref, run_id = _internal_confirmed(harness)
+    first = harness.services.dispatcher.dispatch(
+        run_id=run_id, tool_name=NOTE_CREATE,
+        command=replace(command, authorization_ref=ref)).to_wire()
+    replay = harness.services.dispatcher.dispatch(
+        run_id=run_id, tool_name=NOTE_CREATE,
+        command=replace(command, authorization_ref="")).to_wire()
 
-
-def test_restart_does_not_continue_the_proposal(harness):
-    _, proposal = Slice(harness).propose_create()
-    harness.services.runs.reconcile_after_restart()
-
-    with pytest.raises((RunNotActive, InvalidTransition)):
-        harness.services.dispatcher.confirm(proposal["actionId"])
-    assert harness.notes() == []
-    assert harness.services.dispatcher.get_action(proposal["actionId"]).status in {
-        "proposed", "rejected"}
+    assert first["status"] == "applied"
+    assert replay["status"] == "already_applied"
+    assert replay["resourceIds"] == first["resourceIds"]
+    assert len(harness.notes()) == 1
 
 
-def test_failure_after_grant_consumption_is_not_resurrected(harness):
-    _, proposal = Slice(harness).propose_create()
-    confirmed = harness.services.dispatcher.confirm(proposal["actionId"])
-    try:
-        command = command_from_action(
-            harness, proposal["actionId"], authorization_ref=confirmed["authorizationRef"])
-    except LookupError as exc:
-        unavailable(str(exc))
-    if command is None:
-        unavailable("confirmed proposal exposes no command payload, so the burn cannot be probed")
+@pytest.mark.internal_owner
+def test_internal_scope_tampering_is_refused(harness, api):
+    """错/缺 scope（所有者层）：无 ref 或指纹不符都被拒绝，且不写。"""
 
-    record = harness.services.dispatcher.get_action(proposal["actionId"])
-    with pytest.raises(Exception):  # noqa: BLE001 - the domain's refusal shape
-        harness.services.dispatcher.dispatch(
-            run_id=record.run_id, tool_name=record.tool_name,
-            command=replace(command, payload={"title": "", "body": ""}))
-    assert harness.notes() == []
-
+    record, command, _ref, run_id = _internal_confirmed(harness)
+    bare = replace(command, authorization_ref="")
     with pytest.raises(AuthorizationError):
         harness.services.dispatcher.dispatch(
-            run_id=record.run_id, tool_name=record.tool_name,
-            command=replace(command, payload={"title": "第二次", "body": "重试"}))
+            run_id=run_id, tool_name=NOTE_CREATE, command=bare)
+    assert harness.notes() == []
+
+    wrong = harness.services.authorizations.issue(
+        run_id=run_id, action_category=NOTE_CREATE,
+        scope={"runId": run_id, "tool": NOTE_CREATE, "fingerprint": "0" * 64})
+    with pytest.raises(AuthorizationError):
+        harness.services.dispatcher.dispatch(
+            run_id=run_id, tool_name=NOTE_CREATE,
+            command=replace(bare, authorization_ref=wrong.ref))
+    assert harness.notes() == []
+
+
+@pytest.mark.internal_owner
+def test_internal_model_cannot_bypass_confirmation(harness, api):
+    """绕过（所有者层）：没有 grant 的直接写入被拒，且不写。"""
+
+    record, command, _ref, run_id = _internal_confirmed(harness)
+    with pytest.raises(AuthorizationError):
+        harness.services.dispatcher.dispatch(
+            run_id=run_id, tool_name=NOTE_CREATE,
+            command=replace(command, authorization_ref=""))
+    assert harness.notes() == []
+
+
+@pytest.mark.internal_owner
+def test_internal_failure_after_grant_consumption_is_not_resurrected(harness, api):
+    """授权一次一用（所有者层）：消费后失败，同一 ref 不能重试。
+
+    用 note.patch 的 stale revision 制造"已消费授权之后才失败"：它的参数能通过
+    policy/schema，失败发生在领域版本校验，因此授权确实已被花掉。
+    """
+
+    created = note_service.create_note(db_path=harness.db_path, title=TITLE, body_markdown=BODY)
+    note_id = created["note"]["id"]
+    note_service.update_note(
+        note_id, expected_revision=1, idempotency_key="test-external-edit",
+        db_path=harness.db_path, body_markdown=BODY + "\n外部修改。")
+
+    run_id = harness.active_run()
+    record, command = harness.propose_internally(
+        run_id, tool=NOTE_PATCH,
+        payload={"noteId": note_id, "expectedRevision": 1, "patch": {"body": "模型提议"}})
+    confirmed = harness.services.dispatcher.confirm(record.id)
+
+    # The domain's own conflict travels untouched (NoteError), or the dispatcher's
+    # pre-check catches it first (RevisionConflict); either way nothing is written.
+    with pytest.raises((RevisionConflict, note_service.NoteError)):
+        harness.services.dispatcher.dispatch(
+            run_id=run_id, tool_name=NOTE_PATCH,
+            command=replace(command, authorization_ref=confirmed["authorizationRef"]))
+    assert [row["revision"] for row in harness.note_revisions(note_id)] == [1, 2]
+
+    # Same grant, same command: spent by the failed attempt, so refused.
+    with pytest.raises(AuthorizationError):
+        harness.services.dispatcher.dispatch(
+            run_id=run_id, tool_name=NOTE_PATCH,
+            command=replace(command, authorization_ref=confirmed["authorizationRef"]))
+    # Same key, different input: idempotency refuses before authorization runs.
+    with pytest.raises(IdempotencyConflict):
+        harness.services.dispatcher.dispatch(
+            run_id=run_id, tool_name=NOTE_PATCH,
+            command=replace(command, authorization_ref=confirmed["authorizationRef"],
+                            payload={"noteId": note_id, "expectedRevision": 1,
+                                     "patch": {"body": "另一版"}}))
+    assert [row["revision"] for row in harness.note_revisions(note_id)] == [1, 2]

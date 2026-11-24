@@ -20,10 +20,12 @@ from __future__ import annotations
 
 import os
 import sqlite3
+import time as _time
 from dataclasses import dataclass
 from pathlib import Path
 
 from app.services.agent.native_runtime import NativeOpenAIRuntime
+from app.services.agent import wiring
 from app.services.agent.run_events import read_page
 from app.services.agent.runtime_adapter import EventType, RunState
 from app.services.agent.tools import ToolContext, build_default_catalog
@@ -130,6 +132,35 @@ class NoteProposalHarness:
             "status": record.status, "resource_ids": list(record.resource_ids),
             "revisions": dict(record.revisions),
         }
+
+    def active_run(self, *, conversation_id: str | None = None) -> str:
+        """A running run with no model call (for owner-level dispatcher checks)."""
+
+        from app.services.agent.fake_runtime import FakeRuntime
+
+        runtime = FakeRuntime(mode="hang")
+        record = self.services.runs.create_run(
+            conversation_id=conversation_id or self.conversation_id,
+            user_input="（所有者层夹具：不调用模型）",
+            runtime_kind=runtime.kind,
+            config=snapshot(self.provider.base_url),
+            selected_tools=tuple(self.catalog.names()),
+        )
+        self.services.runs.start_run(record.id, adapter=runtime)
+        return record.id
+
+    def propose_internally(self, run_id: str, *, tool: str = NOTE_CREATE,
+                           payload: dict | None = None,
+                           command_id: str = "cmd-internal", key: str = "idem-internal"):
+        """Owner-level proposal (NOT the user path): no model, no wire."""
+
+        from app.services.agent.action_dispatcher import WriteCommand
+
+        body = payload if payload is not None else {"title": TITLE, "body": BODY}
+        command = WriteCommand(command_id=command_id, idempotency_key=key, payload=body)
+        record = self.services.dispatcher.propose(
+            run_id=run_id, tool_name=tool, command=command)
+        return record, command
 
     # -- run --------------------------------------------------------------
     def run(
@@ -249,9 +280,84 @@ def propose_note_patch_reply(note_id: str, expected_revision: int, *,
     )
 
 
+class PublicApi:
+    """The user path: the Agent HTTP surface, in-process (no port)."""
+
+    def __init__(self, harness: "NoteProposalHarness") -> None:
+        from fastapi import FastAPI
+        from fastapi.testclient import TestClient
+
+        from app.api import agent as agent_api
+
+        wiring.reset()
+        wiring.configure(harness.services)
+        app = FastAPI()
+        app.include_router(agent_api.router, prefix="/api")
+        self._client = TestClient(app)
+
+    def confirm(self, action_id: str, body: dict | None = None):
+        return self._client.post(f"/api/agent/actions/{action_id}/confirm", json=body)
+
+    def reject(self, action_id: str, body: dict | None = None):
+        return self._client.post(f"/api/agent/actions/{action_id}/reject", json=body)
+
+    def run(self, run_id: str):
+        return self._client.get(f"/api/agent/runs/{run_id}")
+
+    def events(self, run_id: str, *, after: int = 0):
+        return self._client.get(f"/api/agent/runs/{run_id}/events", params={"after": after})
+
+
+def wait_for_receipt(
+    harness: "NoteProposalHarness", run_id: str, *, timeout: float = 5.0,
+) -> dict:
+    """Poll the run's event stream until the *real* applied receipt appears.
+
+    The receipt is the product's own record (``TOOL_RESULT`` with ``status`` and
+    the stored resource ids/revisions), so an asynchronous confirmation is
+    supported by polling rather than by fabricating a dispatch.
+    """
+
+    from app.services.agent.runtime_adapter import EventType
+
+    deadline = _time.monotonic() + timeout
+    last: list[dict] = []
+    while _time.monotonic() < deadline:
+        page = read_page(harness.store, run_id, after=0, limit=200)
+        last = [event.to_wire() for event in page.events]
+        for event in last:
+            payload = event.get("payload") or {}
+            if event.get("type") == str(EventType.TOOL_RESULT) and payload.get(
+                "status"
+            ) in {"applied", "already_applied"}:
+                return payload
+            if event.get("type") == str(EventType.TOOL_RESULT) and payload.get(
+                "status"
+            ) in {"rejected", "failed"}:
+                return payload
+        _time.sleep(0.02)
+    raise TimeoutError(
+        "no applied/rejected receipt event appeared within "
+        f"{timeout}s; public confirm did not lead to an application. events={last}")
+
+
+def wait_for_model_turn(
+    harness: "NoteProposalHarness", *, after_requests: int, timeout: float = 5.0,
+) -> list[dict]:
+    """Wait until the runtime posts another model request (the next round)."""
+
+    deadline = _time.monotonic() + timeout
+    while _time.monotonic() < deadline:
+        bodies = harness.provider.capture.chat_bodies()
+        if len(bodies) > after_requests:
+            return bodies[after_requests:]
+        _time.sleep(0.02)
+    raise TimeoutError(f"the runtime posted no model turn after request #{after_requests}")
+
+
 __all__ = [
     "BODY", "NOTE_CREATE", "NOTE_PATCH", "NoteProposalHarness", "RunOutcome", "STRICT_ENV",
-    "TITLE", "apply_confirmed", "command_from_action", "propose_note_create_reply",
-    "propose_note_patch_reply", "strict_mode", "text_reply", "unavailable",
-    "wire_tool_names",
+    "TITLE", "PublicApi", "apply_confirmed", "command_from_action",
+    "propose_note_create_reply", "propose_note_patch_reply", "strict_mode", "text_reply",
+    "unavailable", "wait_for_model_turn", "wait_for_receipt", "wire_tool_names",
 ]
