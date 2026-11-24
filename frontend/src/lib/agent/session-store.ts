@@ -38,9 +38,12 @@ import type { LearningContextPreview, RunView, TeachingMode } from '@/lib/client
 import { modelGuidance } from '@/lib/model-guidance'
 import { AgentRunTracker, type RunTrackerSnapshot } from '@/lib/clients/agent-runs'
 import {
+  UNDELIVERED_REQUEST_MESSAGE,
   describeActionFailure,
-  readPendingToolActions,
-  type PendingToolAction,
+  isUndeliveredRequest,
+  projectToolActions,
+  type ToolActionOutcome,
+  type ToolActionView,
 } from '@/lib/agent/tool-actions'
 import {
   DEFAULT_TEACHING_MODE,
@@ -159,20 +162,20 @@ export type AgentSessionSnapshot = {
   /** 线程模式下异步产出但用户尚未在中央查看的 OpenUI 卡片标识（用于非抢焦提醒）。 */
   pendingArtifactIds: string[]
   /**
-   * 当前 run 里等待用户确认的工具提议（`awaiting_confirmation`）。
+   * 当前 run 里涉及的动作，按**服务端事实**投影（提议事件 / 执行结果 / confirm-reject 响应）。
    *
-   * 只来自 run 事件流（`tool_proposed`），本端已接受/拒绝过的不再出现；
-   * 不接受就等于不处理：面板不会自己替用户点。
+   * 不做本地隐藏：已经处理过的动作仍然留在列表里并带上它的真实状态，面板不会
+   * 靠「本端记账」把事实藏起来。没有服务端 `actionId` 的提议也在列表里，只是不可确认。
    */
-  pendingActions: PendingToolAction[]
-  /** 最近一次接受/拒绝的结果（失败时说清原因）；没有动作时为空。 */
+  toolActions: ToolActionView[]
+  /** 最近一次接受/拒绝**请求**的结果（网络不确定 / 被拒 / 处理中）；执行结果看 `toolActions`。 */
   actionFeedback: ToolActionFeedback | null
 }
 
-/** 接受/拒绝一个工具提议的结果。 */
+/** 接受/拒绝请求本身的结果（不是执行结果）。 */
 export type ToolActionFeedback = {
   actionId: string
-  status: 'working' | 'applied' | 'failed'
+  status: 'working' | 'sent' | 'failed'
   /** 用户文案；`working` 时为 null。 */
   message: string | null
 }
@@ -270,7 +273,7 @@ function emptySnapshot(): AgentSessionSnapshot {
     teachingMode: DEFAULT_TEACHING_MODE,
     artifactIds: [],
     pendingArtifactIds: [],
-    pendingActions: [],
+    toolActions: [],
     actionFeedback: null,
   }
 }
@@ -560,12 +563,17 @@ export function createAgentSessionStore(): AgentSessionStore {
   let modeChosenInScope = false
 
   /**
-   * 本端已经接受/拒绝过的提议。事件流是服务端事实、不会因为本端处理而改变，
-   * 所以「处理过的就不再显示」靠这个集合，而不是去改事件。
+   * confirm / reject 的**响应事实**，按 actionId 记录。
+   *
+   * 它不是「本端记账后隐藏」：投影时只用来标状态（已确认待执行 / 已拒绝 /
+   * 不确定），动作仍留在列表里。执行结果（applied/failed）永远以 run 事件为准。
    */
-  const resolvedActions = new Set<string>()
-  /** 正在处理的那一项；一次只处理一个，避免连点发出两次确认。 */
-  let actionInFlight: string | null = null
+  const actionOutcomes = new Map<string, ToolActionOutcome>()
+  /**
+   * 正在处理的那一次请求。一次只处理一项，避免连点发出两次确认；
+   * 同时它是一个**身份令牌**：请求返回时若已换了对象/作用域，旧结果一律丢弃。
+   */
+  let actionInFlight: { actionId: string; runId: string; conversationId: string } | null = null
 
   function stopTracker(): void {
     tracker?.stop()
@@ -580,9 +588,9 @@ export function createAgentSessionStore(): AgentSessionStore {
     inFlight?.abort()
     inFlight = null
     actionInFlight = null
-    resolvedActions.clear()
+    actionOutcomes.clear()
     stopTracker()
-    patch({ sending: false, run: null, pendingActions: [], actionFeedback: null })
+    patch({ sending: false, run: null, toolActions: [], actionFeedback: null })
   }
 
   function runActive(): boolean {
@@ -615,8 +623,8 @@ export function createAgentSessionStore(): AgentSessionStore {
       const inThread = Boolean(state.context.selection.studyThreadId)
       patch({
         run: snapshot,
-        // 每次轮询重新算：新提议出现就出现，本端处理过的靠 resolvedActions 过滤。
-        pendingActions: readPendingToolActions(snapshot.events, resolvedActions),
+        // 每次轮询重新投影：状态变化（applied/failed）来自事件本身，不靠本地记账。
+        toolActions: projectToolActions(snapshot.events, actionOutcomes),
         ...(newlyReady.length > 0
           ? {
               artifactIds: [...state.artifactIds, ...newlyReady],
@@ -695,41 +703,126 @@ export function createAgentSessionStore(): AgentSessionStore {
     }
   }
 
+  /** 用当前事件 + 响应事实重算动作列表（按钮/状态都读这一份）。 */
+  function refreshToolActions(next?: Partial<AgentSessionSnapshot>): void {
+    patch({
+      ...next,
+      toolActions: projectToolActions(state.run?.events ?? [], actionOutcomes),
+    })
+  }
+
   /**
-   * 接受/拒绝一个等待确认的提议。
+   * 接受 / 拒绝一个等待确认的动作。
    *
-   * 为什么要单独一层而不是在组件里直接调 client：失败文案、去重（一次只处理
-   * 一个）、处理过的提议不再出现、结果通知都属于会话状态，面板只是渲染者。
+   * 事实边界（这一层唯一重要的事）：
+   * - confirm 的 HTTP 200 只证明「服务端收下了这次确认，授权已签发」→ `confirmed`；
+   *   执行是否成功必须等 `tool_result`（applied / already_applied / failed）；
+   * - reject 的 HTTP 200 必须回报 `status: rejected` 才算拒绝生效，否则按「不确定」说；
+   * - 没有拿到 HTTP 响应（超时/连不上）→ 只说「不确定是否送达」，不重复发送；
+   * - 本地不隐藏已经处理过的动作，面板读的是投影结果，不是本端记账。
    */
   async function handleToolAction(
     actionId: string,
     kind: 'confirm' | 'reject',
   ): Promise<boolean> {
     if (!actionId || actionInFlight) return false
-    actionInFlight = actionId
-    patch({ actionFeedback: { actionId, status: 'working', message: null } })
-    try {
-      if (kind === 'confirm') await requestConfirmAction(actionId)
-      else await requestRejectAction(actionId, 'user')
-      resolvedActions.add(actionId)
+    // 确认有副作用：作用域（哪次运行、哪段对话）是服务端核对的一等事实，
+    // 缺了它就不发送——不能用一个「不知道针对谁」的确认去碰服务端。
+    const runId = state.run?.runId ?? null
+    const conversationId = state.conversationId
+    if (!runId || !conversationId) {
       patch({
-        pendingActions: state.pendingActions.filter((action) => action.actionId !== actionId),
         actionFeedback: {
           actionId,
-          status: 'applied',
-          // 接受只代表「授权已签发」；是否继续执行是服务端的事，不替它宣布完成。
-          message:
-            kind === 'confirm'
-              ? '已接受：授权已签发。如果运行一直停在「等待确认」，说明服务端还没恢复执行，可以点「停止」。'
-              : '已拒绝：这次不会执行任何写入。如果运行一直停在「等待确认」，可以点「停止」。',
+          status: 'failed',
+          message: '这次对话或运行标识还没准备好，暂时不能确认；没有发送任何请求。',
         },
       })
-      return true
+      return false
+    }
+    const scope = { runId, conversationId }
+    const ticket = { actionId, runId, conversationId }
+    actionInFlight = ticket
+    patch({ actionFeedback: { actionId, status: 'working', message: null } })
+
+    /**
+     * 请求返回时作用域是否还是发起时那一个。
+     *
+     * 换了运行/对话之后，这次响应讲的是已经不在屏幕上的那条提议：写入它会
+     * 让新会话的卡片显示别人的结果。所以旧结果一律丢弃（不写 outcome、
+     * 不写 feedback）。
+     */
+    function stale(): boolean {
+      return (
+        state.run?.runId !== ticket.runId || state.conversationId !== ticket.conversationId
+      )
+    }
+
+    try {
+      if (kind === 'confirm') {
+        await requestConfirmAction(actionId, { scope })
+        if (stale()) return false
+        actionOutcomes.set(actionId, { status: 'confirmed' })
+        refreshToolActions({
+          actionFeedback: {
+            actionId,
+            status: 'sent',
+            // 只宣布服务端确认过的事实：确认 ≠ 改动已落地，也不保证接下来一定会执行。
+            message: '已确认，等待改动结果。结果会自动显示在这里。',
+          },
+        })
+        return true
+      }
+
+      const result = await requestRejectAction(actionId, { reason: 'user', scope })
+      if (stale()) return false
+      const serverStatus = typeof result?.status === 'string' ? result.status : null
+      if (serverStatus === 'rejected') {
+        actionOutcomes.set(actionId, { status: 'rejected', serverStatus })
+        refreshToolActions({
+          actionFeedback: {
+            actionId,
+            status: 'sent',
+            message: '已拒绝。这次不会改动你的内容。',
+          },
+        })
+        return true
+      }
+      // 服务端回了响应但没有说 rejected：不替它宣布拒绝生效。
+      actionOutcomes.set(actionId, { status: 'uncertain', serverStatus })
+      refreshToolActions({
+        actionFeedback: {
+          actionId,
+          status: 'failed',
+          message: `服务端没有确认这次拒绝（返回状态 ${
+            serverStatus ?? '未知'
+          }）：请稍后看运行状态，不要重复操作。`,
+        },
+      })
+      return false
     } catch (reason) {
-      patch({ actionFeedback: { actionId, status: 'failed', message: describeActionFailure(reason) } })
+      // 失败也一样：换了作用域就不再把这个原因挂到新会话上。
+      if (stale()) return false
+      if (isUndeliveredRequest(reason)) {
+        actionOutcomes.set(actionId, { status: 'uncertain' })
+        refreshToolActions({
+          actionFeedback: { actionId, status: 'failed', message: UNDELIVERED_REQUEST_MESSAGE },
+        })
+      } else {
+        // 拿到了响应（含 4xx/5xx）：服务端明确没接受，不算「不确定」。
+        actionOutcomes.delete(actionId)
+        refreshToolActions({
+          actionFeedback: {
+            actionId,
+            status: 'failed',
+            message: describeActionFailure(reason),
+          },
+        })
+      }
       return false
     } finally {
-      actionInFlight = null
+      // 只清自己这一张令牌：新请求已经把 actionInFlight 换成自己的，不能被旧请求清掉。
+      if (actionInFlight === ticket) actionInFlight = null
     }
   }
 
@@ -1070,8 +1163,8 @@ export function createAgentSessionStore(): AgentSessionStore {
       })
       // 新对话是新的作用域：上一个对话里「已显式选过」的记账不跟过来。
       modeChosenInScope = false
-      // 提议与处理结果属于上一个 run/对话。
-      resolvedActions.clear()
+      // 动作与响应事实属于上一个 run/对话。
+      actionOutcomes.clear()
       actionInFlight = null
       writeSessionMemory({ conversationId: null, runId: null, selection: state.context.selection })
     },
@@ -1110,7 +1203,7 @@ export function createAgentSessionStore(): AgentSessionStore {
         context: { ...EMPTY_CONTEXT, selection: nextSelection },
       })
       modeChosenInScope = false
-      resolvedActions.clear()
+      actionOutcomes.clear()
       actionInFlight = null
       writeSessionMemory({
         conversationId,
@@ -1355,7 +1448,7 @@ export function createAgentSessionStore(): AgentSessionStore {
       previewAbort = null
       patch({ ...emptySnapshot(), error: null })
       modeChosenInScope = false
-      resolvedActions.clear()
+      actionOutcomes.clear()
       actionInFlight = null
       writeSessionMemory({ conversationId: null, runId: null, selection: EMPTY_CONTEXT_SELECTION })
     },
