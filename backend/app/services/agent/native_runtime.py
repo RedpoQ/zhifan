@@ -30,6 +30,7 @@ from app.services.agent.runtime_adapter import (
     RuntimeOutcome,
     RuntimeStartRequest,
 )
+from app.services.agent.skills.activation import ACTIVATE_SKILL, activation_tool
 from app.services.agent.tools import (
     ToolCatalog,
     ToolContext,
@@ -199,14 +200,15 @@ def _normalize_artifact_arguments(arguments: Mapping[str, object]) -> dict[str, 
 
 
 def _tool_definitions(
-    catalog: ToolCatalog, policy: ToolPolicySnapshot | None
+    catalog: ToolCatalog, policy: ToolPolicySnapshot | None, skill_tool: ToolSpec | None = None,
 ) -> tuple[list[dict[str, object]], dict[str, ToolSpec]]:
     if policy is None or policy.runtime_kind != NATIVE_RUNTIME_KIND:
         return [], {}
     definitions: list[dict[str, object]] = []
     by_wire_name: dict[str, ToolSpec] = {}
-    for spec in catalog.all():
-        if spec.name not in policy.allowed_tools or not spec.available:
+    specs = catalog.all() + ((skill_tool,) if skill_tool is not None else ())
+    for spec in specs:
+        if spec is not skill_tool and (spec.name not in policy.allowed_tools or not spec.available):
             continue
         if spec.risk is not ToolRisk.READ and spec.name != "artifact.create":
             continue
@@ -399,12 +401,18 @@ class NativeOpenAIRuntime:
             conversation_id=request.conversation_id,
         )
 
+        base_system = build_system_prompt(request)
         messages: list[dict[str, object]] = [
-            {"role": "system", "content": build_system_prompt(request)},
+            {"role": "system", "content": base_system},
             {"role": "user", "content": build_prompt(request)},
         ]
+
+        def activate(body: str) -> None:
+            messages[0]["content"] = f"{base_system}\n\n{body}"
+
+        skill_tool = activation_tool(request.context.get("teaching"), activate=activate)
         tools_payload, tools_by_name = _tool_definitions(
-            self._catalog, request.tool_policy
+            self._catalog, request.tool_policy, skill_tool,
         )
         tools_enabled = bool(tools_payload)
         emitted_artifact = False
@@ -715,7 +723,10 @@ class NativeOpenAIRuntime:
                 raise ValueError("tool arguments must be a JSON object")
 
             policy = request.tool_policy
-            if policy is None or not policy.decision_for(spec.name, arguments=arguments).allowed:
+            if policy is None or (
+                spec.name != ACTIVATE_SKILL
+                and not policy.decision_for(spec.name, arguments=arguments).allowed
+            ):
                 raise ToolNotAllowed("Tool call is outside this run's authorized scope.")
 
             if spec.name == "artifact.create":

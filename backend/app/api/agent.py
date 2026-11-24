@@ -36,7 +36,7 @@ from app.services.agent.run_events import (
 from app.services.agent.run_service import AgentError, RunService
 from app.services.agent.runtime_adapter import RuntimeUnavailable
 from app.services.agent.skills.routing import route_skill
-from app.services.agent.teaching import COMPATIBLE_SKILLS, TeachingMode
+from app.services.agent.teaching import COMPATIBLE_SKILLS, TeachingMode, effective_teaching_mode
 from app.services.agent.provider_service import (
     ProviderConfigService,
     ProviderDraft,
@@ -599,18 +599,21 @@ def create_run(request: RunCreateRequest, response: Response) -> RunResponse:
     # turn-trimmed by the conversation owner.
     history = services.conversations.history_for_prompt(conversation.id)
 
-    # Routing happens once, before the model runs, and lands in the run's existing
-    # ``context`` JSON: the trace needs no new table and the choice cannot drift
-    # after the prompt was built.
-    teaching_mode = request.teachingMode or "guided"
+    # The run records the learner's choice and the filtered route. Native can
+    # activate a candidate while teaching, with the actual choice in the events.
+    requested_mode = TeachingMode(request.teachingMode or TeachingMode.GUIDED)
+    teaching_mode = effective_teaching_mode(requested_mode, request.input)
+    runtime_kind = str(getattr(adapter, "kind", "unknown"))
     skill_route = route_skill(
         mode=teaching_mode,
         learner_request=request.input,
         facts={},
-        compatible=COMPATIBLE_SKILLS[TeachingMode(teaching_mode)],
+        compatible=COMPATIBLE_SKILLS[teaching_mode],
+        agent_selects=runtime_kind == "native",
     )
     teaching_context: dict[str, object] = {
-        "mode": teaching_mode,
+        "mode": teaching_mode.value,
+        "requestedMode": requested_mode.value,
         "route": skill_route.to_trace(),
     }
     if skill_route.selected is not None:
@@ -627,7 +630,7 @@ def create_run(request: RunCreateRequest, response: Response) -> RunResponse:
         record = runs.create_run(
             conversation_id=conversation.id,
             user_input=request.input,
-            runtime_kind=str(getattr(adapter, "kind", "unknown")),
+            runtime_kind=runtime_kind,
             config=snapshot,
             context=run_context,
             selected_tools=services.catalog.names(),

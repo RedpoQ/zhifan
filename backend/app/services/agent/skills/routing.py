@@ -1,24 +1,6 @@
-"""Deterministic skill routing: intent and state in, one skill (or none) out.
-
-The order is the contract:
-
-1. read the learner's explicit intent and the facts the run already has;
-2. drop candidates the mode, the exclusions or the available context forbid;
-3. expose candidate *metadata* only;
-4. (no separate model pass here - see ``AGENT_SEMANTIC_SELECTION`` below);
-5. validate whatever was selected against the surviving candidates;
-6. load that one body, and record the route.
-
-Why step 4 has no model call today: a semantic choice needs somewhere to live
-between runs, and both options cost more than this increment is allowed to spend.
-Persisting a per-conversation selection is a schema change (needs its own
-decision); asking a second model to pick is an extra router, which the brief
-excludes. So this module decides from explicit signals and states the rule it
-used, which is inspectable and testable. ``AGENT_SEMANTIC_SELECTION`` names the
-gap instead of pretending the choice is semantic.
-
-Nothing here reads the database, the filesystem or the network: it takes a mode,
-the learner's words and a small facts mapping, and returns a pure record.
+"""Filter compatible skills and provide a deterministic fallback for runtimes
+without in-run activation. Routing handles metadata, and the runtime loads a
+packaged body only after selection.
 """
 
 from __future__ import annotations
@@ -28,9 +10,9 @@ from typing import Mapping
 
 from app.services.agent.skills.catalog import CATALOG, spec_for
 
-#: Declared gap: routing is deterministic, not semantic. Kept as a constant so a
-#: reader of the trace cannot mistake the recorded basis for a model decision.
+#: Trace values distinguish a deterministic fallback from a pending model choice.
 AGENT_SEMANTIC_SELECTION = "not_implemented_deterministic_only"
+IN_RUN_SELECTION = "agent_in_run"
 
 #: Learner phrasings, matched case-insensitively against the request. Chinese is
 #: the default product language, so the signals are Chinese first and tolerate
@@ -119,12 +101,6 @@ def _candidates(mode: str, signals: frozenset[str], facts: Mapping[str, object],
             basis.append(f"excluded:{skill_id}:missing_context:{missing[0]}")
             continue
         kept.append(skill_id)
-    if not kept:
-        # A mode can be an interaction contract with exactly one legal method
-        # (independent_practice). An exclusion may not turn that mode into
-        # "no skill at all", because the contract would then be violated rather
-        # than adapted; the mode wins and the basis says so.
-        return tuple(sorted(compatible)), [*basis, "mode_contract_outranks_exclusion"]
     return tuple(kept), basis
 
 
@@ -137,11 +113,7 @@ def _select(mode: str, signals: frozenset[str], facts: Mapping[str, object],
             return skill_id, [reason]
         return None, [f"selection_unsupported_by_candidates:{skill_id}"]
 
-    # An explicit request to stop teaching outranks every teaching preference, but
-    # it cannot outrank the mode's own interaction contract.
-    if "learner_requested_direct_answer" in signals:
-        if mode == "independent_practice":
-            return pick("retrieval-practice", "mode_contract_outranks_direct_request")
+    if "learner_requested_direct_answer" in signals and mode != "independent_practice":
         return pick("guided-explanation", "learner_declined_teaching")
 
     if mode == "independent_practice":
@@ -174,6 +146,7 @@ def route_skill(
     learner_request: str,
     facts: Mapping[str, object] | None = None,
     compatible: frozenset[str] | None = None,
+    agent_selects: bool = False,
 ) -> SkillRoute:
     """Route one run.
 
@@ -186,40 +159,32 @@ def route_skill(
         raise ValueError("routing needs the mode's compatible skill set")
     resolved_facts = dict(facts or {})
     signals = intent_signals(learner_request) | fact_signals(resolved_facts)
+    if mode == "independent_practice":
+        # An explicit exit has already been resolved to direct_answer. A loose
+        # keyword inside an independent request cannot remove its only method.
+        signals = signals - {"learner_requested_direct_answer"}
 
     candidates, basis = _candidates(mode, signals, resolved_facts, compatible)
-    if not candidates:
+    versions = {skill_id: CATALOG[skill_id].version for skill_id in candidates}
+    if agent_selects or not candidates:
         return SkillRoute(
-            candidates=(), selected=None,
-            basis=tuple([*basis, "no_candidate_survived_filters"]),
-            versions={skill_id: spec_for(skill_id).version for skill_id in sorted(compatible)},
+            candidates=candidates,
+            selected=None,
+            basis=tuple(basis if candidates else [*basis, "no_candidate_survived_filters"]),
+            versions=versions,
+            semanticSelection=IN_RUN_SELECTION if agent_selects else AGENT_SEMANTIC_SELECTION,
         )
 
     selected, selection_basis = _select(mode, signals, resolved_facts, candidates)
-    if selected is None:
-        return SkillRoute(
-            candidates=candidates, selected=None, basis=tuple([*basis, *selection_basis]),
-            versions={skill_id: spec_for(skill_id).version for skill_id in candidates},
-        )
-
-    # Validation is the last word: a selection that did not survive the filters is
-    # dropped rather than loaded, and the run continues with no skill active.
-    if selected not in candidates:
-        return SkillRoute(
-            candidates=candidates, selected=None,
-            basis=tuple([*basis, "selection_rejected_by_validation"]),
-            versions={skill_id: spec_for(skill_id).version for skill_id in candidates},
-        )
-
     return SkillRoute(
         candidates=candidates,
         selected=selected,
         basis=tuple([*basis, *selection_basis]),
-        versions={skill_id: CATALOG[skill_id].version for skill_id in candidates},
+        versions=versions,
     )
 
 
 __all__ = [
-    "AGENT_SEMANTIC_SELECTION", "FACT_TO_SIGNAL", "SIGNAL_MARKERS", "SkillRoute",
+    "AGENT_SEMANTIC_SELECTION", "FACT_TO_SIGNAL", "IN_RUN_SELECTION", "SIGNAL_MARKERS", "SkillRoute",
     "fact_signals", "intent_signals", "route_skill",
 ]

@@ -507,8 +507,12 @@ def test_dsh_start_uses_prepared_patch_and_child_only_env(
         for index, value in enumerate(process.args)
         if index > 0 and process.args[index - 1] == "--patch"
     ]
-    assert len(patch_args) == 2, "static convergence + per-run provider patch"
-    patch = patch_args[-1]
+    assert len(patch_args) == 3, "convergence, provider route, then teaching persona"
+    patch = patch_args[1]
+    persona = patch_args[2].read_text(encoding="utf-8")
+    assert "personaPrefix: |-" in persona
+    assert "Mode (guided)" in persona
+    assert "artifact_create" not in persona
     assert patch.is_file()
     assert SECRET not in " ".join(process.args), "argv must never carry the secret"
     assert SECRET not in str(patch), "the patch path must not carry the secret"

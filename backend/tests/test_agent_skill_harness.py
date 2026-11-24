@@ -12,12 +12,14 @@ from app.services.agent.prompt import (
     build_prompt,
     build_system_prompt,
     build_teaching_contract,
+    render_dsh_persona_patch,
 )
 from app.services.agent.runtime_adapter import RuntimeStartRequest
 from app.services.agent.skills.catalog import SKILL_SPECS
 from app.services.agent.skills.loader import catalog_versions, resolved_body, skill_body
 from app.services.agent.skills.routing import (
     AGENT_SEMANTIC_SELECTION,
+    IN_RUN_SELECTION,
     intent_signals,
     route_skill,
 )
@@ -26,6 +28,7 @@ from app.services.agent.teaching import (
     COMPATIBLE_SKILLS,
     TeachingMode,
     TeachingSkill,
+    effective_teaching_mode,
 )
 
 
@@ -76,11 +79,12 @@ def test_direct_answer_request_never_forces_a_diagnosis():
     assert "learning-diagnosis" not in result.basis
 
 
-def test_independent_practice_keeps_its_contract_even_when_asked_for_the_answer():
-    result = route(TeachingMode.INDEPENDENT_PRACTICE, "直接告诉我答案")
-
-    assert result.selected == "retrieval-practice"
-    assert "mode_contract_outranks_direct_request" in result.basis
+def test_explicit_exit_changes_the_mode_and_hint_requests_preserve_it():
+    independent = TeachingMode.INDEPENDENT_PRACTICE
+    assert effective_teaching_mode(independent, "退出练习，直接告诉我答案") == TeachingMode.DIRECT_ANSWER
+    assert effective_teaching_mode(independent, "别直接告诉我答案，给个提示") == independent
+    assert effective_teaching_mode(independent, "给个提示") == independent
+    assert route(independent, "别直接告诉我答案").selected == "retrieval-practice"
 
 
 def test_no_signal_starts_with_the_lightest_probe_not_a_lecture():
@@ -156,14 +160,20 @@ def test_no_skill_active_keeps_the_mode_contract_and_imposes_no_method():
 
 
 def test_candidate_note_carries_metadata_only_never_other_bodies():
-    teaching = {"mode": "guided", "skill": "learning-diagnosis",
-                "route": route(TeachingMode.GUIDED, "我想学会").to_trace()}
+    plan = route_skill(
+        mode="guided", learner_request="我想学会", compatible=COMPATIBLE_SKILLS[TeachingMode.GUIDED],
+        agent_selects=True,
+    )
+    assert plan.selected is None
+    assert plan.semanticSelection == IN_RUN_SELECTION
+    teaching = {"mode": "guided", "route": plan.to_trace()}
     contract = build_teaching_contract(request_with(
         mode="guided", user_input="我想学会", teaching=teaching))
 
     assert "可切换的教学方法" in contract
-    assert "（当前）" in contract
-    # Every compatible skill is named, but only the selected body is present.
+    assert "activate_skill" in contract
+    assert "触发条件" in contract
+    # Candidate names are available before any body has been loaded.
     for skill in COMPATIBLE_SKILLS[TeachingMode.GUIDED]:
         assert skill.value in contract
     assert "Ask for unaided recall" not in contract
@@ -178,22 +188,13 @@ def test_native_and_dsh_receive_the_same_teaching_contract():
 
     system = build_system_prompt(request)
     native_user = build_prompt(request)
-    dsh_user = build_prompt(request, teaching_in_user_turn=True)
-
-    contract = build_teaching_contract(request)
-    assert contract in system
-    assert contract in dsh_user
-    # Native carries it once, in the system turn.
-    assert contract not in native_user
-    # The DSH copy is labelled as product instruction, not learner data.
-    assert "【产品教学契约" in dsh_user
-
-
-def test_dsh_user_turn_put_the_contract_before_learner_data():
-    request = request_with(mode="guided", user_input="我想学会")
-
-    dsh_user = build_prompt(request, teaching_in_user_turn=True)
-    assert dsh_user.index("【产品教学契约") < dsh_user.index("【本次问题】")
+    dsh_patch = render_dsh_persona_patch(build_system_prompt(request, include_artifacts=False))
+    assert "Mode (independent_practice)" in system
+    assert "Mode (independent_practice)" in dsh_patch
+    assert "Mode (independent_practice)" not in native_user
+    assert "考我" not in dsh_patch
+    assert "artifact_create" not in dsh_patch
+    assert "personaPrefix: |-" in dsh_patch
 
 
 def test_pairwise_mode_skill_compatibility_still_rejects_conflicts():

@@ -29,7 +29,9 @@ def skill_body(skill_id: str) -> str:
     """
 
     spec = spec_for(skill_id)
-    path = BODY_DIR / spec.body
+    path = (BODY_DIR / spec.body).resolve()
+    if path.parent != BODY_DIR:
+        raise SkillBodyUnavailable(f"skill body outside product directory: {spec.id}")
     try:
         text = path.read_text(encoding="utf-8")
     except OSError as exc:  # pragma: no cover - packaging error, not a runtime branch

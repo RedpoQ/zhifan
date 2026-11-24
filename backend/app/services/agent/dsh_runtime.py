@@ -52,7 +52,8 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any, Callable, Mapping, Sequence
 
-from app.services.agent.prompt import build_prompt
+from app.services.agent.prompt import build_prompt, build_system_prompt, render_dsh_persona_patch
+from app.services.agent.run_credential_delivery import write_private_text
 from app.services.agent.run_service import RunInterrupted
 from app.services.agent.runtime_adapter import (
     PROVIDER_ERROR_TO_DOMAIN,
@@ -985,6 +986,12 @@ class DshRuntime:
             # it is private from creation and removed when the run settles.
             home.mkdir(mode=0o700, parents=True, exist_ok=True)
             os.chmod(home, 0o700)
+            persona = home / "zhifan-teaching.yaml"
+            write_private_text(
+                persona,
+                render_dsh_persona_patch(build_system_prompt(request, include_artifacts=False)),
+            )
+            patches = (*patches, persona)
 
             env = {
                 "DSH_HOME": str(home),
@@ -1037,14 +1044,7 @@ class DshRuntime:
                         "contentBlocks": [
                             {
                                 "type": "text",
-                                # The current question appears exactly once: it is
-                                # the final section, and the history sections come
-                                # from messages written *before* this run.
-                                # DSH's personaPrefix is written once at startup, so
-                                # a per-run teaching contract has no system slot
-                                # here; carrying it in the user turn is the stated
-                                # adaptation, not a silent difference from Native.
-                                "text": build_prompt(request, teaching_in_user_turn=True),
+                                "text": build_prompt(request),
                             }
                         ],
                     },

@@ -123,7 +123,7 @@ def test_default_native_wire_exposes_no_read_tool(native_default_run):
 def test_default_native_run_completes_on_plain_text_and_keeps_artifact_write(native_default_run):
     run, _, provider = native_default_run
     assert run.state == "completed"
-    assert _tool_names(provider) == {"artifact_create"}
+    assert _tool_names(provider) == {"activate_skill", "artifact_create"}
 
 
 @pytest.fixture()
@@ -191,7 +191,7 @@ def test_native_reads_exactly_the_server_confirmed_excerpt(tmp_path, monkeypatch
         if decision["allowed"] and decision["tool"] in READ_TOOLS
     }
     assert read_decisions == {UNIT_READ_TOOL}
-    assert _tool_names(provider) == {"document_read_unit", "artifact_create"}
+    assert _tool_names(provider) == {"activate_skill", "document_read_unit", "artifact_create"}
     messages = provider.requests[1]["json"]["messages"]
     assert json.loads(messages[-1]["content"]) == {"unit": preview["material"]}
     client.close()
