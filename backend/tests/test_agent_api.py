@@ -302,6 +302,24 @@ def test_confirm_issues_a_grant_and_reject_closes_the_proposal() -> None:
     assert missing.status_code == 404
     assert _error(missing)["code"] == "RESOURCE_NOT_FOUND"
 
+    # Re-read the receipt through the Run if a dispatch response was lost.
+    dispatch = {
+        "runId": record.id,
+        "toolName": "test.write",
+        "commandId": "c1",
+        "idempotencyKey": "k1",
+        "payload": {"title": "t"},
+        "authorizationRef": body["authorizationRef"],
+    }
+    assert client.post("/api/agent/actions/dispatch", json=dispatch).status_code == 200
+    replay = client.post("/api/agent/actions/dispatch", json=dispatch).json()
+    assert replay == {"status": "already_applied", "actionId": first.id,
+                      "resourceIds": ["note-1"], "revisions": {"note-1": 2}}
+    results = client.get(f"/api/agent/runs/{record.id}/events").json()["events"]
+    applied = [event["payload"] for event in results if event["payload"].get("status") == "applied"]
+    assert applied == [{"actionId": first.id, "tool": "test.write", "status": "applied",
+                        "resourceIds": ["note-1"], "revisions": {"note-1": 2}}]
+
 
 def test_proposing_an_unavailable_write_tool_is_refused() -> None:
     services, _store, _clock = _wire(runtime=FakeRuntime(mode="hang"))
