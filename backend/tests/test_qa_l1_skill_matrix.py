@@ -170,17 +170,48 @@ def test_unknown_mode_and_skill_values_degrade_to_guided_defaults():
     assert SKILL_BODY[default] in prompt
 
 
-def test_no_selected_skill_is_a_mode_contract_without_a_method():
-    """录制的 route 若 ``selected: null``，不得偷偷塞一个默认 skill 正文。"""
-
-    request = _request(mode=TeachingMode.GUIDED.value, skill=None)
-    request.context["teaching"] = {
-        "mode": TeachingMode.GUIDED.value,
-        "route": {"candidates": ["learning-diagnosis"], "selected": None, "versions": {}, "basis": []},
+def _route(**overrides: object) -> dict[str, object]:
+    route: dict[str, object] = {
+        "candidates": ["guided-explanation", "learning-diagnosis"],
+        "selected": None,
+        "versions": {"guided-explanation": "1", "learning-diagnosis": "1"},
+        "basis": ["test"],
     }
-    prompt = build_system_prompt(request)
-    assert "本 run 没有启用任何教学技能" in prompt
+    route.update(overrides)
+    return route
+
+
+def _prompt_with_route(route: dict[str, object]) -> str:
+    request = _request(mode=TeachingMode.GUIDED.value, skill=None)
+    request.context["teaching"] = {"mode": TeachingMode.GUIDED.value, "route": route}
+    return build_system_prompt(request)
+
+
+def test_no_selected_skill_never_smuggles_a_body():
+    """``selected: null`` 时绝不允许偷偷塞一个默认 skill 正文（安全意义不变）。
+
+    版本差异只在"候选元数据要不要出现"：run 内选择（``agent_in_run``）才展示候选表；
+    确定性路由且没有选中项时无事可做，也不该伪造一张候选表。
+    """
+
+    for route in (_route(), _route(semanticSelection="agent_in_run")):
+        prompt = _prompt_with_route(route)
+        assert "本 run 没有启用任何教学技能" in prompt
+        for skill in SKILLS:
+            assert SKILL_BODY[skill] not in prompt, (skill, route)
+
+
+def test_candidate_metadata_is_offered_only_when_the_run_can_choose():
+    """候选 id/版本/用途只在"模型可以在 run 内选"时出现，且永远不含正文。"""
+
+    try:
+        from app.services.agent.skills.routing import IN_RUN_SELECTION
+    except ImportError:
+        pytest.skip("此版本没有 run 内选择（agent_in_run）")
+    prompt = _prompt_with_route(_route(semanticSelection=IN_RUN_SELECTION))
+    assert "可切换的教学方法" in prompt
     for skill in SKILLS:
         assert SKILL_BODY[skill] not in prompt, skill
-    # Candidate metadata is still allowed (ids only); bodies are not.
-    assert "learning-diagnosis" in prompt
+    # The deterministic, nothing-selected route must not advertise that table.
+    deterministic = _prompt_with_route(_route())
+    assert "可切换的教学方法" not in deterministic

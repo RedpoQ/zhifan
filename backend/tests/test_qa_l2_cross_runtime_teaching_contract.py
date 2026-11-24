@@ -45,9 +45,10 @@ SUPPORTS_USER_TURN_TEACHING = (
 )
 
 SKIP_REASON = (
-    "基线分支修复前：build_prompt 没有 teaching_in_user_turn 通道，DSH 的 system prompt 只由启动期"
-    " personaPrefix 组成，因此这一轮 DSH 侧无法收到 per-run 教学契约（见报告 §2 的量化差异）。"
-    "修复后（feat/agent-skill-harness）该用例会真正执行。"
+    "本版本没有 user-turn 教学契约通道（build_prompt 无 teaching_in_user_turn）："
+    "DSH 改用每 Run 私有的 personaPrefix overlay 投递同一段契约，"
+    "该形态由 test_qa_l2_dsh_persona_overlay.py 逐字节覆盖；"
+    "user-turn 专项断言在采用该投递协议的版本上跳过，不是未实现。"
 )
 
 MODE = TeachingMode.GUIDED
@@ -169,13 +170,45 @@ def test_dsh_adapter_wires_the_channel() -> None:
 
 
 def test_contract_composer_is_the_single_owner_when_present() -> None:
-    """有 composer 时，native 与 user-turn 两条路必须调用同一个函数，不得各自拼文案。"""
+    """两种投递协议都必须消费同一个 composer，不得各自拼文案。"""
 
     request = default_request()
     contract = teaching_contract_text(request)
+    native = build_system_prompt(request)
+
     if BUILD_TEACHING_CONTRACT is None:
-        assert contract in build_system_prompt(request)
+        assert contract in native
+    else:
+        assert native == f"{PRODUCT_PERSONA}\n\n{contract}"
+        # The artifact-card guidance is an append, never a second teaching copy.
+        if "include_artifacts" in inspect.signature(BUILD_TEACHING_CONTRACT).parameters:
+            without_artifacts = BUILD_TEACHING_CONTRACT(request, include_artifacts=False)
+            assert without_artifacts == contract or contract.startswith(without_artifacts)
+
+    # The data turn never repeats trusted text, in either protocol.
+    assert contract not in build_prompt(request)
+
+    if SUPPORTS_USER_TURN_TEACHING:
+        delivered = build_prompt(request, teaching_in_user_turn=True)
+        assert SECTION_TEACHING_CONTRACT is not None
+        assert delivered.split(SECTION_TEACHING_CONTRACT)[1].startswith("\n" + contract)
         return
-    assert build_system_prompt(request) == f"{PRODUCT_PERSONA}\n\n{contract}"
-    assert build_prompt(request, teaching_in_user_turn=True).split(
-        SECTION_TEACHING_CONTRACT)[1].startswith("\n" + contract)
+
+    # Overlay protocol: the same composer feeds the per-run DSH persona patch.
+    render_patch = getattr(prompt_module, "render_dsh_persona_patch", None)
+    if render_patch is None:  # pragma: no cover - very old build
+        pytest.skip("此版本既没有 user-turn 投递也没有 DSH persona 渲染")
+    trustable = ("include_artifacts"
+                 in inspect.signature(build_system_prompt).parameters)
+    if not trustable:  # pragma: no cover - intermediate build without the flag
+        pytest.skip("此版本没有 include_artifacts 开关，无法分离可信层")
+    patch = render_patch(build_system_prompt(request, include_artifacts=False))
+    body = "\n".join(line[6:] for line in patch.splitlines() if line.startswith("      "))
+    expected = BUILD_TEACHING_CONTRACT(request, include_artifacts=False)
+    assert PRODUCT_PERSONA in body
+    assert expected in body
+    # The card guidance stays out of the trusted overlay: it is a capability, not
+    # a trust decision, and must not be re-delivered as if it were part of the
+    # teaching contract the persona guarantees.
+    assert "交互卡 Catalog v2" not in body
+    assert teaching_contract_text(request) not in body

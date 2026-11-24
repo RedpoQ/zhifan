@@ -17,6 +17,7 @@ Nothing here needs a port, a credential or a real provider:
 
 from __future__ import annotations
 
+import inspect
 import json
 import shlex
 import sys
@@ -125,13 +126,43 @@ def wait_terminal(runs: RunService, run_id: str, timeout: float = 30.0):
     raise AssertionError(f"run {run_id} did not settle within {timeout}s")
 
 
+#: Version strategy: the per-run read authorization added ``authorized_material``
+#: to ``create_run``. A build without it is still testable, it just cannot scope
+#: reads, so the stamp is only passed when the target supports it.
+SUPPORTS_AUTHORIZED_MATERIAL = (
+    "authorized_material" in inspect.signature(RunService.create_run).parameters)
+
+
+def material_context():
+    """One explicitly selected learning unit, frozen at its revision."""
+
+    from app.services.agent.learning_context import MaterialContext
+
+    return MaterialContext(
+        document_id="d1",
+        learning_unit_id="d1-u1",
+        content_revision_id="r1",
+        document_title="数据结构讲义",
+        unit_title="二叉树遍历",
+        excerpt="中序遍历：左子树 → 根 → 右子树。",
+        char_count=len("中序遍历：左子树 → 根 → 右子树。"),
+        truncated=False,
+        unit_status="ready",
+        fingerprint="a" * 64,
+    )
+
+
 def start_run(
     runtime, *, db_path: Path, config: RuntimeConfigSnapshot, catalog,
     conversation=(), teaching: dict[str, object] | None = None,
+    authorized_material=None,
 ) -> tuple[RunService, object, object]:
     from app.services.agent.memory_store import MemoryAgentStore
 
     runs = RunService(MemoryAgentStore(), tool_catalog=catalog)
+    extra = {}
+    if authorized_material is not None and SUPPORTS_AUTHORIZED_MATERIAL:
+        extra["authorized_material"] = authorized_material
     record = runs.create_run(
         conversation_id="conv-fixture",
         user_input=INPUT,
@@ -139,6 +170,7 @@ def start_run(
         config=config,
         context=context(teaching=teaching),
         selected_tools=tuple(catalog.names()),
+        **extra,
     )
     runs.start_run(record.id, adapter=runtime, conversation=tuple(conversation))
     settled = wait_terminal(runs, record.id)
@@ -219,5 +251,5 @@ __all__ = [
     "EXPECTED_NATIVE_TOOL_WIRE_NAMES", "FakeCredentials", "HISTORY_TURN", "INPUT",
     "LEARNING_CONTEXT", "STUB_DSH", "TEACHING", "context", "dsh_logs", "dsh_patches",
     "dsh_runtime", "dump_json", "expected_request", "profile", "snapshot", "start_run",
-    "wait_terminal", "write_stub_binary",
+    "material_context", "wait_terminal", "write_stub_binary",
 ]

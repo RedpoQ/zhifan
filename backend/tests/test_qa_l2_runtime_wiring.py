@@ -23,6 +23,7 @@ from pathlib import Path
 import pytest
 
 from app.services.agent.native_runtime import NativeOpenAIRuntime
+from app.services.agent.policy_snapshot import create_tool_policy_snapshot
 from app.services.agent.runtime_adapter import RuntimeStartRequest
 from app.services.agent.runtime_assembly import (
     CONVERGENCE_DISABLED_MODULES,
@@ -115,7 +116,16 @@ def test_native_sends_the_full_product_teaching_contract(tmp_path: Path) -> None
     assert "sk-fixture-not-a-key" not in json.dumps(body, ensure_ascii=False)
 
 
-def test_native_tool_surface_is_exactly_the_read_only_selection(tmp_path: Path) -> None:
+READ_TOOL_WIRE_NAMES = EXPECTED_NATIVE_TOOL_WIRE_NAMES - {"artifact_create"}
+
+
+def test_native_tool_surface_is_never_wider_than_the_run_policy(tmp_path: Path) -> None:
+    """没有材料授权时，读工具不得出现在线上；写工具本来就不上线。
+
+    版本差异：带 per-run 读授权的版本把读工具判为 ``OUTSIDE_READ_SCOPE``（默认关闭），
+    旧版本则把全部只读工具放上线。两种都不允许"超出冻结 policy"。
+    """
+
     db_path = tmp_path / "index" / "zhifan.sqlite3"
     init_database(db_path)
     catalog = build_default_catalog()
@@ -129,28 +139,86 @@ def test_native_tool_surface_is_exactly_the_read_only_selection(tmp_path: Path) 
         body = provider.capture.last_chat_body()
 
     sent = {item["function"]["name"] for item in body["tools"]}
-    assert sent == EXPECTED_NATIVE_TOOL_WIRE_NAMES
-    # Unavailable / non-executable tools never reach the model.
-    assert {"goal_create", "plan_propose", "review_record_attempt", "note_link"} & sent == set()
+    policy = settled.config["toolPolicy"]
+    allowed = {decision["tool"] for decision in policy["decisions"] if decision["allowed"]}
+    wire_allowed = {name.replace(".", "_") for name in allowed} - {
+        "activity_record_external", "note_create", "note_patch"}
+    assert sent == wire_allowed, "the wire surface must equal the policy's executable subset"
+
+    if fx.SUPPORTS_AUTHORIZED_MATERIAL:
+        # Reads are closed without a server-confirmed material stamp, and the
+        # reason is explicit rather than a silent omission.
+        assert sent == {"artifact_create"}
+        reasons = {decision["tool"]: decision["reason"] for decision in policy["decisions"]}
+        for tool in ("document.chunk_sources", "document.list", "document.read_unit",
+                     "document.search", "review.queue", "review.task"):
+            assert reasons[tool] == "outside_read_scope", tool
+        assert reasons["artifact.create"] == "allowed"
+    else:
+        assert sent == EXPECTED_NATIVE_TOOL_WIRE_NAMES
+
+    # Write tools never reach the model, whatever the policy says.
+    for write_tool in ("goal_create", "plan_propose", "review_record_attempt", "note_link",
+                       "activity_record_external", "note_create", "note_patch"):
+        assert write_tool not in sent
     for item in body["tools"]:
         assert item["type"] == "function"
         assert item["function"]["parameters"]["type"] == "object"
         assert item["function"]["description"]
-    # The frozen policy is what the run recorded, and it agrees with the wire.
+
+
+@pytest.mark.skipif(not fx.SUPPORTS_AUTHORIZED_MATERIAL,
+                    reason="此版本没有 per-run 读授权（authorized_material）")
+def test_native_reads_open_only_with_an_authorized_material_stamp(tmp_path: Path) -> None:
+    """带服务端确认的材料时读工具才上线，且 read_unit 只在授权范围内可用。"""
+
+    import sqlite3
+
+    db_path = tmp_path / "index" / "zhifan.sqlite3"
+    init_database(db_path)
+    catalog = build_default_catalog()
+    material = fx.material_context()
+
+    with FakeOpenAIProvider() as provider:
+        config = _snapshot(provider.base_url)
+        runtime = NativeOpenAIRuntime(
+            providers=FakeCredentials(), catalog=catalog, context=ToolContext(db_path=db_path))
+        _, _, settled = _start_run(
+            runtime, db_path=db_path, config=config, catalog=catalog,
+            authorized_material=material)
+        assert settled.state == "completed"
+        body = provider.capture.last_chat_body()
+
+    sent = {item["function"]["name"] for item in body["tools"]}
     policy = settled.config["toolPolicy"]
-    assert policy["source"] == "run_creation"
-    allowed = {decision["tool"] for decision in policy["decisions"] if decision["allowed"]}
-    # The frozen policy is the *selection* (every available tool); the wire
-    # surface is the executable subset the adapter may offer the model.
-    assert allowed == {
-        "activity.record_external", "artifact.create", "document.chunk_sources",
-        "document.list", "document.read_unit", "document.search",
-        "note.create", "note.patch", "review.queue", "review.task",
-    }
-    assert sent < {name.replace(".", "_") for name in allowed}
-    assert {name.replace(".", "_") for name in allowed} - sent == {
-        "activity_record_external", "note_create", "note_patch",
-    }
+    reasons = {decision["tool"]: decision["reason"] for decision in policy["decisions"]}
+    # One explicitly selected unit opens exactly one read: no listing, no search,
+    # no review queue browsing. artifact.create is a write, not a read.
+    assert sent == {"artifact_create", "document_read_unit"}
+    assert reasons["document.read_unit"] == "allowed"
+    for closed in ("document.list", "document.search", "document.chunk_sources",
+                   "review.queue", "review.task"):
+        assert reasons[closed] == "outside_read_scope", closed
+        assert closed.replace(".", "_") not in sent, closed
+
+    # The per-call scope is enforced on top of the surface: another unit is refused.
+    snapshot = create_tool_policy_snapshot(
+        catalog, selected_tools=tuple(catalog.names()), source="run_creation",
+        runtime_kind="native", authorized_material=material)
+    inside = snapshot.decision_for(
+        "document.read_unit",
+        arguments={"documentId": material.document_id, "unitId": material.learning_unit_id})
+    outside = snapshot.decision_for(
+        "document.read_unit",
+        arguments={"documentId": "d2", "unitId": "d2-u1"})
+    assert inside.allowed is True
+    assert outside.allowed is False and str(outside.reason) == "outside_read_scope"
+    # No stamp at all: reads are refused, not merely undocumented.
+    closed = create_tool_policy_snapshot(
+        catalog, selected_tools=tuple(catalog.names()), source="run_creation",
+        runtime_kind="native", authorized_material=None)
+    assert closed.decision_for("document.search").allowed is False
+    assert str(closed.decision_for("document.search").reason) == "outside_read_scope"
 
 
 # ---------------------------------------------------------------------------
