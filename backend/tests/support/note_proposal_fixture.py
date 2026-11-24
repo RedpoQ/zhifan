@@ -18,6 +18,7 @@ Two hard rules, matching the QA contract for this round:
 
 from __future__ import annotations
 
+import os
 import sqlite3
 from dataclasses import dataclass
 from pathlib import Path
@@ -25,7 +26,7 @@ from pathlib import Path
 from app.services.agent.native_runtime import NativeOpenAIRuntime
 from app.services.agent.run_events import read_page
 from app.services.agent.runtime_adapter import EventType, RunState
-from app.services.agent.tools import ToolContext, ToolRisk, build_default_catalog
+from app.services.agent.tools import ToolContext, build_default_catalog
 from app.storage import init_database
 from tests.agent_support import make_services
 from tests.support.fake_openai_provider import FakeOpenAIProvider, text_reply, tool_call_reply
@@ -37,27 +38,28 @@ TITLE = "中序遍历的边界条件"
 BODY = "循环不变量：处理完根之后，左子树一定已经遍历完。"
 
 
-def note_slice_reason(catalog=None) -> str:
-    """Why the proposal slice looks unavailable in this build (empty = available).
+STRICT_ENV = "ZHIFAN_QA_STRICT"
 
-    Deliberately capability-shaped rather than flag-shaped: the slice is "the
-    model can propose a note write and nothing is written until confirmation".
-    A build where the tool is not advertised to the model, or where it still
-    executes its handler directly, is *not* that slice.
+
+def strict_mode() -> bool:
+    """``ZHIFAN_QA_STRICT=1`` turns every "capability absent" skip into a failure.
+
+    The final candidate is verified in this mode: an absent slice, an
+    unadvertised tool, or an unreachable confirm→apply seam must fail the run
+    instead of being filtered out of it.
     """
 
-    catalog = catalog or build_default_catalog()
-    spec = catalog.get(NOTE_CREATE)
-    if spec is None:
-        return "note.create is not registered"
-    risk = str(spec.risk)
-    proposes = risk == str(ToolRisk.PROPOSE) or bool(
-        getattr(spec, "propose_only", False) or getattr(spec, "requires_confirmation", False))
-    if not proposes:
-        return f"note.create risk is {risk!r}: this build writes directly, not via a proposal"
-    if not bool(getattr(spec, "wired", True)):
-        return "note.create is declared but not wired"
-    return ""
+    return os.environ.get(STRICT_ENV, "").strip() == "1"
+
+
+def unavailable(reason: str):
+    """Skip while preparing; fail once the slice is a release gate."""
+
+    import pytest
+
+    if strict_mode():
+        pytest.fail(f"[strict] note proposal slice is not verifiable: {reason}", pytrace=False)
+    pytest.skip(reason)
 
 
 def wire_tool_names(bodies: list[dict]) -> set[str]:
@@ -161,6 +163,78 @@ class NoteProposalHarness:
         )
 
 
+def _record_field(record: object, *names: str):
+    for name in names:
+        value = getattr(record, name, None)
+        if value is not None:
+            return value
+    return None
+
+
+def command_from_action(harness: "NoteProposalHarness", action_id: str, *, authorization_ref: str):
+    """Rebuild the exact dispatch command from what the product stored.
+
+    Discovery, not assumption: the record field names are tried in order, and a
+    missing payload means the seam is not reachable from the outside (which the
+    caller must treat as a gate failure, not as an unfalsifiable skip).
+    """
+
+    record = harness.services.dispatcher.get_action(action_id)
+    payload = _record_field(record, "payload", "arguments", "command_payload")
+    command = _record_field(record, "command")
+    if payload is None and isinstance(command, dict):
+        payload = command.get("payload")
+    if not isinstance(payload, dict):
+        return None
+    return WriteCommand(
+        command_id=str(_record_field(record, "command_id", "commandId") or ""),
+        idempotency_key=str(_record_field(record, "idempotency_key", "idempotencyKey") or ""),
+        payload=dict(payload),
+        authorization_ref=authorization_ref,
+    )
+
+
+def apply_confirmed(harness: "NoteProposalHarness", action_id: str) -> dict:
+    """Drive "user confirmed" to "row exists" using only public product behaviour.
+
+    Order of discovery:
+
+    1. ``confirm`` applies in the same call (returns ``status``/``resourceIds``);
+    2. a dedicated apply entry point exists on the dispatcher;
+    3. the stored action carries the command payload, so the same command can be
+       dispatched with the issued grant.
+
+    Returns the applied result (``{"status", "resourceIds", "revisions"}``).
+    Raises ``LookupError`` with the reason when none of the three is reachable.
+    """
+
+    dispatcher = harness.services.dispatcher
+    confirmed = dict(dispatcher.confirm(action_id))
+    if confirmed.get("status") in {"applied", "already_applied"}:
+        return confirmed
+
+    for name in ("apply", "apply_action", "dispatch_confirmed", "apply_confirmed"):
+        method = getattr(dispatcher, name, None)
+        if callable(method):
+            try:
+                result = method(action_id)
+            except TypeError:
+                continue
+            if isinstance(result, dict):
+                return result
+
+    ref = str(confirmed.get("authorizationRef") or "")
+    command = command_from_action(harness, action_id, authorization_ref=ref)
+    if command is None:
+        raise LookupError(
+            "confirmed proposal exposes no command payload; the confirm→apply seam "
+            "is not reachable from the public dispatcher/store surface")
+    record = dispatcher.get_action(action_id)
+    write = dispatcher.dispatch(
+        run_id=record.run_id, tool_name=record.tool_name, command=command)
+    return write.to_wire()
+
+
 def propose_note_create_reply(*, call_id: str = "call_note_1", title: str = TITLE, body: str = BODY) -> dict:
     return tool_call_reply(NOTE_CREATE, {"title": title, "body": body}, call_id=call_id)
 
@@ -176,7 +250,8 @@ def propose_note_patch_reply(note_id: str, expected_revision: int, *,
 
 
 __all__ = [
-    "BODY", "NOTE_CREATE", "NOTE_PATCH", "NoteProposalHarness", "RunOutcome", "TITLE",
-    "note_slice_reason", "propose_note_create_reply", "propose_note_patch_reply",
-    "text_reply", "wire_tool_names",
+    "BODY", "NOTE_CREATE", "NOTE_PATCH", "NoteProposalHarness", "RunOutcome", "STRICT_ENV",
+    "TITLE", "apply_confirmed", "command_from_action", "propose_note_create_reply",
+    "propose_note_patch_reply", "strict_mode", "text_reply", "unavailable",
+    "wire_tool_names",
 ]
