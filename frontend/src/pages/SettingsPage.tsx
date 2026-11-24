@@ -1,5 +1,5 @@
 import { useState } from 'react'
-import { CheckCircle2, RotateCcw } from 'lucide-react'
+import { Check, CheckCircle2, RotateCcw } from 'lucide-react'
 
 import { AgentProviderSettings } from '@/components/settings/agent-provider/AgentProviderSettings'
 import { BackupsCard } from '@/components/settings/BackupsCard'
@@ -10,6 +10,12 @@ import { SURFACE_BLOCK, SURFACE_SECTION } from '@/components/ui/surface'
 import { CARD_TITLE, SUBSECTION_TITLE } from '@/components/ui/typography'
 import { useActiveSettingsSection } from '@/lib/chrome/use-settings-section'
 import { resetChromeLayout, useChromeLayout } from '@/lib/chrome/layout-preferences'
+import {
+  setThemePreference,
+  THEME_OPTIONS,
+  useThemePreference,
+} from '@/lib/chrome/theme-preferences'
+import { cn } from '@/lib/utils'
 import { APP_DISPLAY_VERSION } from '@/lib/version'
 
 const CURRENT_CAPABILITIES = [
@@ -33,6 +39,7 @@ export function SettingsPage() {
   const [layoutReset, setLayoutReset] = useState(false)
   const activeSection = useActiveSettingsSection()
   const layout = useChromeLayout()
+  const theme = useThemePreference()
 
   return (
     <div className="space-y-6" data-testid="settings-page">
@@ -88,28 +95,77 @@ export function SettingsPage() {
               >
                 <CheckCircle2 className="mt-0.5 h-3.5 w-3.5 shrink-0" aria-hidden="true" />
                 <span>
-                  已恢复默认布局：侧栏与 Agent 面板的宽度、折叠与开合都回到默认值。资料、笔记与复习记录不受影响。
+                  已恢复默认布局：侧栏与 AI 教练面板的宽度、折叠与开合都回到默认值。资料、笔记与复习记录不受影响。
                 </span>
               </p>
             ) : null}
           </div>
 
           <div className={`${SURFACE_BLOCK} divide-y divide-[var(--border-soft)] px-5 py-1 text-sm`}>
-            <div className="flex flex-wrap items-center justify-between gap-2 py-3.5">
+            <div className="space-y-3 py-4">
               <div>
                 <p className="font-medium text-[var(--ink)]">外观主题</p>
                 <p className="text-xs text-[var(--secondary)]">
-                  专为长时间阅读与推理设计的暖纸张护眼配色；深色主题暂未接入。
+                  为长时间阅读与推理设计的多套低刺眼配色，即时生效并保存在本机（也可用 ⌘K 快速切换）。
                 </p>
               </div>
-              <span className="rounded-full border border-[var(--border)] bg-[var(--panel-bg)] px-2.5 py-1 text-xs font-medium text-[var(--ink)]">
-                暖纸张 · 浅色
-              </span>
+              <div
+                role="radiogroup"
+                aria-label="外观主题"
+                className="grid grid-cols-1 gap-2.5 sm:grid-cols-2 lg:grid-cols-3"
+              >
+                {THEME_OPTIONS.map((option) => {
+                  const selected = theme === option.id
+                  return (
+                    <button
+                      key={option.id}
+                      type="button"
+                      role="radio"
+                      aria-checked={selected}
+                      data-testid={`theme-option-${option.id}`}
+                      onClick={() => setThemePreference(option.id)}
+                      className={cn(
+                        'flex items-center gap-3 rounded-card border px-3 py-2.5 text-left transition-colors',
+                        selected
+                          ? 'border-[var(--primary)] bg-[var(--brand-blue-soft)]'
+                          : 'border-[var(--border)] bg-[var(--panel-bg)] hover:border-[var(--border-strong)] hover:bg-[var(--state-hover)]',
+                      )}
+                    >
+                      <span
+                        aria-hidden="true"
+                        className="flex h-8 w-8 shrink-0 items-center justify-center rounded-control border border-[var(--border)]"
+                        style={{ backgroundColor: option.swatches.bg }}
+                      >
+                        <span
+                          className="flex h-5 w-5 items-center justify-center rounded-[4px] border border-[var(--border)]"
+                          style={{ backgroundColor: option.swatches.panel }}
+                        >
+                          <span
+                            className="h-2.5 w-2.5 rounded-full"
+                            style={{ backgroundColor: option.swatches.accent }}
+                          />
+                        </span>
+                      </span>
+                      <span className="min-w-0 flex-1">
+                        <span className="block truncate text-sm font-medium text-[var(--ink)]">
+                          {option.label}
+                        </span>
+                        <span className="block truncate text-xs text-[var(--secondary)]">
+                          {option.description}
+                        </span>
+                      </span>
+                      {selected ? (
+                        <Check className="h-4 w-4 shrink-0 text-[var(--primary)]" aria-hidden="true" />
+                      ) : null}
+                    </button>
+                  )
+                })}
+              </div>
             </div>
             <div className="flex flex-wrap items-center justify-between gap-2 py-3.5">
               <div>
                 <p className="font-medium text-[var(--ink)]">界面语言</p>
-                <p className="text-xs text-[var(--secondary)]">当前桌面版默认语言</p>
+                <p className="text-xs text-[var(--secondary)]">当前桌面版仅提供简体中文</p>
               </div>
               <span className="rounded-full border border-[var(--border)] bg-[var(--panel-bg)] px-2.5 py-1 text-xs font-medium text-[var(--ink)]">
                 简体中文

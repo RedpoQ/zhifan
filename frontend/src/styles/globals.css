@@ -1,6 +1,7 @@
 @import "tailwindcss";
 @import "./tokens.css";
 @import "./fonts.css";
+@import "./themes.css";
 
 /* 圆角 / 字号 / 阴影 / 间距标度只在 tokens.css 定义；这里只管配色与基础样式。 */
 
@@ -240,14 +241,14 @@
 }
 
 ::-webkit-scrollbar-thumb {
-  background: rgba(28, 27, 24, 0.16);
+  background: var(--scrollbar-thumb, rgba(28, 27, 24, 0.16));
   border-radius: 9999px;
   border: 2px solid transparent;
   background-clip: padding-box;
 }
 
 ::-webkit-scrollbar-thumb:hover {
-  background: rgba(28, 27, 24, 0.3);
+  background: var(--scrollbar-thumb-hover, rgba(28, 27, 24, 0.3));
   border: 2px solid transparent;
   background-clip: padding-box;
 }

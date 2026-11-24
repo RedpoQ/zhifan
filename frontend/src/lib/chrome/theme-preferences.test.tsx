@@ -1,0 +1,72 @@
+import { fireEvent, render, screen } from '@testing-library/react'
+import { MemoryRouter } from 'react-router-dom'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+
+import {
+  DEFAULT_THEME_PREFERENCE,
+  getThemePreference,
+  initThemePreference,
+  resolveTheme,
+  setThemePreference,
+  THEME_STORAGE_KEY,
+} from '@/lib/chrome/theme-preferences'
+import { SettingsPage } from '@/pages/SettingsPage'
+
+vi.mock('@/lib/version', () => ({ APP_DISPLAY_VERSION: 'v-test' }))
+
+describe('theme preferences', () => {
+  beforeEach(() => {
+    window.localStorage.clear()
+    document.documentElement.removeAttribute('data-theme')
+    document.documentElement.style.colorScheme = ''
+    vi.stubGlobal('matchMedia', () => ({
+      matches: false,
+      addEventListener: () => {},
+      removeEventListener: () => {},
+    }))
+    initThemePreference()
+  })
+
+  afterEach(() => {
+    vi.unstubAllGlobals()
+    setThemePreference(DEFAULT_THEME_PREFERENCE)
+  })
+
+  it('defaults to paper and persists selected theme', () => {
+    expect(getThemePreference()).toBe('paper')
+    expect(document.documentElement).toHaveAttribute('data-theme', 'paper')
+
+    setThemePreference('ink')
+    expect(window.localStorage.getItem(THEME_STORAGE_KEY)).toBe('ink')
+    expect(document.documentElement).toHaveAttribute('data-theme', 'ink')
+    expect(document.documentElement.style.colorScheme).toBe('dark')
+  })
+
+  it('resolves system theme from prefers-color-scheme', () => {
+    vi.stubGlobal('matchMedia', () => ({
+      matches: true,
+      addEventListener: () => {},
+      removeEventListener: () => {},
+    }))
+    expect(resolveTheme('system')).toBe('ink')
+    setThemePreference('system')
+    expect(document.documentElement).toHaveAttribute('data-theme', 'ink')
+  })
+
+  it('renders interactive theme selector in SettingsPage and switches theme', () => {
+    render(
+      <MemoryRouter initialEntries={['/settings']}>
+        <SettingsPage />
+      </MemoryRouter>,
+    )
+
+    const paperRadio = screen.getByTestId('theme-option-paper')
+    const sageRadio = screen.getByTestId('theme-option-sage')
+    expect(paperRadio).toHaveAttribute('aria-checked', 'true')
+    expect(sageRadio).toHaveAttribute('aria-checked', 'false')
+
+    fireEvent.click(sageRadio)
+    expect(sageRadio).toHaveAttribute('aria-checked', 'true')
+    expect(document.documentElement).toHaveAttribute('data-theme', 'sage')
+  })
+})
