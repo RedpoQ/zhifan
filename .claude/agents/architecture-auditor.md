@@ -39,7 +39,7 @@ model: sonnet
 - `BLOCKER`：会造成数据错误、状态分叉、契约破坏或无法回滚的改动，必须修复。
 - `WARNING`：存在风险但不必然阻断，交给人判断。
 - `ACCEPTED_DEBT`：已在仓库文档或基线中明确接受的历史债务（引用出处）。
-- `NOTE`：非阻断建议或已知限制（`docs/REVIEW_POLICY.md §8` 的 NOTE/DISMISSED 在这里并入 `NOTE`
+- `NOTE`：非阻断建议或已知限制（旧 `docs/REVIEW_POLICY.md` 的 §8 分级已随 V2 退出；原 NOTE/DISMISSED 在这里并入 `NOTE`
   与 `UNKNOWN`，不单独成级）。
 - `UNKNOWN`：证据不足，写清需要什么才能判断。
 

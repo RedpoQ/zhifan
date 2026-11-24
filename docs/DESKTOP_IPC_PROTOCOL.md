@@ -2,7 +2,8 @@
 
 > 状态：FROZEN（2026-11-03）。基线：`chore/r1-integration-v1` @ `436d803`。
 > 本文件是 React ⇄ Rust ⇄ Python 的唯一通信合同。实现与测试以本文件为准；
-> 修改它会改变放行条件与检查范围，按 `docs/REVIEW_POLICY.md §6.1` 处理。
+> 修改它会改变放行条件与检查范围，按 `AGENTS.md` §Review 的「治理元变更」规则处理；
+> 该节与 `docs/REVIEW_POLICY.md` 的冲突按 `docs/README.md` §7 临时处置。
 
 ## 1. 范围
 

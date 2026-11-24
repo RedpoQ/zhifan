@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Read-only documentation check: links, cited repo paths, section refs.
 
-Three checks, all purely static (no imports of app code, no network, no writes):
+Four checks, all purely static (no imports of app code, no network, no writes):
 
 1. **Relative Markdown links** — every ``[text](target)`` / ``![alt](target)``
    that points inside the repository must resolve to an existing path.
@@ -20,6 +20,17 @@ Three checks, all purely static (no imports of app code, no network, no writes):
    map), ``§N`` without a file name means "a section of this file". A
    renumbering that misses one of those references produces a citation to a
    section that does not exist, which no link check can see.
+
+4. **``<file>.md §N`` cross-document section references** — in
+   :data:`PATH_CHECKED_DOCS` plus the skill/agent instructions under
+   ``.claude/skills/**/*.md`` and ``.claude/agents/*.md``, a citation that names
+   a Markdown file and a section number must point at a file that exists and at
+   one of *its* numbered headings. The whole number is compared, so ``§4.6.999``
+   is still wrong when ``§4`` exists. Fenced code blocks are content and are
+   skipped; inline code spans are checked, because a backticked citation is
+   exactly how these files cite sections. Both plain ``<file>.md §N`` and
+   ``[<file>.md](path) §N`` forms are read; a bare ``§N`` without a file name is
+   left to check 3 so this check never guesses an owner.
 
 This is a maintenance aid, not a gate. It is not wired into CI and adds no
 pass/fail power to docs/TEST_GATE.md.
@@ -69,10 +80,26 @@ REPO_PREFIXES = ("backend/", "frontend/", "docs/", "scripts/", "design/", "data/
 # those references is invisible to the link check. Only check files whose bare
 # ``§N`` always means itself.
 SELF_SECTION_DOCS = ("docs/README.md",)
+
+# Skill/agent instructions quote normative sections by file name. They are
+# checked in addition to PATH_CHECKED_DOCS, because a stale section number there
+# silently points a reviewer at a rule that no longer exists.
+FILE_SECTION_GLOBS = (".claude/skills/**/*.md", ".claude/agents/*.md")
+
 SECTION_HEADING = re.compile(r"^##\s+(\d+)\.")
+ANY_HEADING_NUMBER = re.compile(r"^#{1,6}\s+(\d+(?:\.\d+)*)(?:\.|\s|$)")
+LINK_SECTION_REF = re.compile(
+    r"!?\[[^\]]*\]\((?P<target>[^)\s]+?\.md)(?:#[^)\s]*)?(?:\s+\"[^\"]*\")?\)"
+    r"\s*§(?P<sec>\d+(?:\.\d+)*)"
+)
+PLAIN_SECTION_REF = re.compile(
+    r"(?P<file>[\w./-]+\.md)(?P<closers>[`)\]]*)(?P<gap>[ \t]*)§(?P<sec>\d+(?:\.\d+)*)"
+)
+URL_PREFIXES = ("#", "http://", "https://", "mailto:", "file:")
 BARE_SECTION_REF = re.compile(r"§(\d+(?:\.\d+)*)")
 QUALIFIED_BY_FILE = re.compile(r"\.md[`)\]]*\s*$")
 FENCE = re.compile(r"^\s*(```|~~~)")
+FENCE_OPEN = re.compile(r"^\s*(?P<marker>`{3,}|~{3,}).*$")
 LINK = re.compile(r"!?\[[^\]]*\]\(([^)\s]+)(?:\s+\"[^\"]*\")?\)")
 INLINE_CODE = re.compile(r"`[^`\n]+`")
 BACKTICK_TOKEN = re.compile(r"`([^`\n]+)`")
@@ -160,6 +187,127 @@ def check_cited_paths(root: Path, verbose: bool) -> list[str]:
     return problems
 
 
+def strip_fences(text: str) -> list[str]:
+    """Drop fenced code blocks, keeping line numbers and inline code.
+
+    A closing fence must reuse the opening marker character and be at least as
+    long as it, so a ```` block that contains ``` lines is not cut short.
+    """
+    kept: list[str] = []
+    open_marker = ""
+    for line in text.splitlines():
+        stripped = line.strip()
+        if open_marker:
+            if (
+                len(stripped) >= len(open_marker)
+                and set(stripped) == {open_marker[0]}
+            ):
+                open_marker = ""
+            kept.append("")
+            continue
+        match = FENCE_OPEN.match(line)
+        if match:
+            open_marker = match.group("marker")
+            kept.append("")
+            continue
+        kept.append(line)
+    return kept
+
+
+def resolve_section_target(
+    source: Path, root: Path, target: str, *, from_link: bool
+) -> Path | None:
+    """Resolve a cited ``<file>.md`` to an existing file inside the repo.
+
+    Markdown link targets are relative to the linking file only; plain-text
+    citations may also be written repo-relative. Anything resolving outside the
+    repository is treated as missing so a citation cannot escape the checkout.
+    """
+    cleaned = target.split("#", 1)[0].split("?", 1)[0].strip()
+    if not cleaned or cleaned.startswith(URL_PREFIXES):
+        return None
+    name = Path(cleaned)
+    candidates: list[Path] = []
+    if name.is_absolute():
+        candidates.append(name)
+    elif from_link or "/" not in cleaned:
+        candidates.append(source.parent / cleaned)
+        if not from_link:
+            candidates.append(root / cleaned)
+    else:
+        candidates.extend((root / cleaned, source.parent / cleaned))
+    for candidate in candidates:
+        if candidate.is_file() and candidate.resolve().is_relative_to(root):
+            return candidate.resolve()
+    return None
+
+
+def file_section_docs(root: Path) -> list[str]:
+    """Documents whose ``<file>.md §N`` citations are validated."""
+    docs = list(PATH_CHECKED_DOCS)
+    for pattern in FILE_SECTION_GLOBS:
+        for path in sorted(root.glob(pattern)):
+            rel = path.relative_to(root).as_posix()
+            if rel not in docs:
+                docs.append(rel)
+    return docs
+
+
+def section_numbers(path: Path) -> set[str]:
+    """Fully qualified section numbers of a Markdown file (``4.6.1`` style)."""
+    numbers: set[str] = set()
+    for line in strip_fences(path.read_text(encoding="utf-8", errors="replace")):
+        match = ANY_HEADING_NUMBER.match(line)
+        if match:
+            numbers.add(match.group(1))
+    return numbers
+
+
+def check_file_section_refs(root: Path, verbose: bool) -> list[str]:
+    """``<file>.md §N`` citations must name a real file and a real section."""
+    problems: list[str] = []
+    cache: dict[Path, set[str]] = {}
+    docs = file_section_docs(root)
+    for rel in docs:
+        path = root / rel
+        if not path.exists():
+            problems.append(f"{rel}: document listed for section checking does not exist")
+            continue
+        for lineno, line in enumerate(
+            strip_fences(path.read_text(encoding="utf-8", errors="replace")), start=1
+        ):
+            refs: list[tuple[str, str, bool]] = []
+            remainder = line
+            for match in LINK_SECTION_REF.finditer(line):
+                refs.append((match.group("target"), match.group("sec"), True))
+                start, end = match.span()
+                remainder = remainder[:start] + " " * (end - start) + remainder[end:]
+            for match in PLAIN_SECTION_REF.finditer(remainder):
+                refs.append((match.group("file"), match.group("sec"), False))
+            for target, sec, from_link in refs:
+                resolved = resolve_section_target(path, root, target, from_link=from_link)
+                if resolved is None:
+                    problems.append(
+                        f"{rel}:{lineno}: section ref target missing -> {target} §{sec}"
+                    )
+                    if verbose:
+                        print(f"  ! {rel}:{lineno} -> {target} §{sec} (missing file)")
+                    continue
+                if resolved not in cache:
+                    cache[resolved] = section_numbers(resolved)
+                own = cache[resolved]
+                if sec in own:
+                    continue
+                shown = resolved.relative_to(root).as_posix()
+                problems.append(
+                    f"{rel}:{lineno}: §{sec} is not a section of {shown} "
+                    f"(has {', '.join('§' + s for s in sorted(own))})"
+                )
+                if verbose:
+                    print(f"  ! {rel}:{lineno} -> {shown} §{sec}")
+    return problems
+
+
 def check_self_section_refs(root: Path, verbose: bool) -> list[str]:
     """Bare ``§N`` in a self-referencing document must name one of its sections."""
     problems: list[str] = []
@@ -201,6 +349,8 @@ def main() -> int:
     link_problems = check_links(root, files, args.verbose)
     path_problems = check_cited_paths(root, args.verbose)
     section_problems = check_self_section_refs(root, args.verbose)
+    file_section_problems = check_file_section_refs(root, args.verbose)
+    section_docs = file_section_docs(root)
 
     print(f"checked {len(files)} tracked Markdown files in {root}")
     print(f"  relative links .......... {len(link_problems)} problem(s)")
@@ -208,11 +358,13 @@ def main() -> int:
           f"({len(PATH_CHECKED_DOCS)} documents)")
     print(f"  self section refs ....... {len(section_problems)} problem(s) "
           f"({len(SELF_SECTION_DOCS)} document(s))")
+    print(f"  file section refs ....... {len(file_section_problems)} problem(s) "
+          f"({len(section_docs)} documents)")
 
-    for problem in link_problems + path_problems + section_problems:
+    for problem in link_problems + path_problems + section_problems + file_section_problems:
         print(f"- {problem}")
 
-    if link_problems or path_problems or section_problems:
+    if link_problems or path_problems or section_problems or file_section_problems:
         print("\nFAIL: fix the items above, or document why the citation is historical.")
         return 1
     print("\nPASS")

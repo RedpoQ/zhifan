@@ -23,7 +23,7 @@ model: opus
 
 ## 证据与分级
 
-证据标准见 `docs/REVIEW_POLICY.md §8`。要点：
+证据标准见下节（旧 `docs/REVIEW_POLICY.md` 的 §8 已随 V2 退出，以本文件的分级为准）。要点：
 
 - 级别：`BLOCKER`（有充分证据，破坏重要正确性/安全/合同）、`WARNING`（可信风险，未达阻断）、
   `NOTE`（建议或已知限制）、`DISMISSED`（已排除或与目标无关）。
