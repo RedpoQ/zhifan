@@ -201,6 +201,19 @@ def _proposal(store, run_id: str) -> dict[str, object]:
     raise AssertionError("no proposal was recorded")
 
 
+def _wait_state(runs: RunService, run_id: str, state: str) -> str:
+    """Wait (bounded) for the worker to reach the state the UI reads."""
+
+    for _ in range(500):
+        current = runs.get_run(run_id).state
+        if str(current) == state:
+            return str(current)
+        if str(current) in {"completed", "failed", "cancelled", "interrupted"}:
+            return str(current)
+        time.sleep(0.01)
+    raise AssertionError(f"run did not reach {state}")
+
+
 def _wait_terminal(runs: RunService, run_id: str):
     for _ in range(1000):
         record = runs.get_run(run_id)
@@ -245,7 +258,7 @@ def test_create_is_a_proposal_and_the_confirmed_write_reaches_the_model_once(
     services.runs.start_run(run.id, adapter=_native(services, catalog, client))
 
     payload = _proposal(store, run.id)
-    assert services.runs.get_run(run.id).state == "awaiting_confirmation"
+    assert _wait_state(services.runs, run.id, "awaiting_confirmation") == "awaiting_confirmation"
     action_id = str(payload["actionId"])
     assert payload["tool"] == "note.create"
     assert payload["arguments"] == {"title": TITLE, "body": BODY}
@@ -328,7 +341,7 @@ def test_patch_preview_binds_the_revision_and_the_domain_writes_the_next_one(
     services.runs.start_run(run.id, adapter=_native(services, catalog, client))
 
     payload = _proposal(store, run.id)
-    assert services.runs.get_run(run.id).state == "awaiting_confirmation"
+    assert _wait_state(services.runs, run.id, "awaiting_confirmation") == "awaiting_confirmation"
     action_id = str(payload["actionId"])
     assert payload["arguments"] == {
         "noteId": note_id,
@@ -380,7 +393,7 @@ def test_a_stale_confirmed_patch_fails_terminal_and_never_retries(
     services.runs.start_run(run.id, adapter=_native(services, catalog, client))
 
     payload = _proposal(store, run.id)
-    assert services.runs.get_run(run.id).state == "awaiting_confirmation"
+    assert _wait_state(services.runs, run.id, "awaiting_confirmation") == "awaiting_confirmation"
     action_id = str(payload["actionId"])
     # Someone else edits the note after the user saw revision 1.
     note_service.update_note(
@@ -515,7 +528,7 @@ def test_a_rejected_proposal_returns_the_decision_to_the_model_without_writing(
     services.runs.start_run(run.id, adapter=_native(services, catalog, client))
 
     payload = _proposal(store, run.id)
-    assert services.runs.get_run(run.id).state == "awaiting_confirmation"
+    assert _wait_state(services.runs, run.id, "awaiting_confirmation") == "awaiting_confirmation"
     action_id = str(payload["actionId"])
     services.dispatcher.reject(
         action_id, run_id=run.id, conversation_id=run.conversation_id
@@ -797,7 +810,7 @@ def test_cancel_while_the_worker_waits_writes_nothing_and_ends_the_run(
     services.runs.start_run(run.id, adapter=_native(services, catalog, client))
 
     payload = _proposal(store, run.id)
-    assert services.runs.get_run(run.id).state == "awaiting_confirmation"
+    assert _wait_state(services.runs, run.id, "awaiting_confirmation") == "awaiting_confirmation"
     services.runs.cancel(run.id)
     settled = _wait_terminal(services.runs, run.id)
 
@@ -806,3 +819,135 @@ def test_cancel_while_the_worker_waits_writes_nothing_and_ends_the_run(
     assert store.get_action(str(payload["actionId"])).status == "proposed"
     assert [item["status"] for item in _decision_events(store, run.id)] == []
     assert len(client.requests) == 1
+
+
+# ---------------------------------------------------------------------------
+# the generic dispatch entry cannot become a second Native execution path
+# ---------------------------------------------------------------------------
+
+
+def test_generic_dispatch_cannot_execute_a_native_note_on_a_native_run(
+    tmp_path: Path,
+) -> None:
+    """A confirmed reference is not a way around the waiting live run."""
+
+    from dataclasses import replace
+
+    from app.services.agent.tools import ToolNotAllowed
+
+    db_path = tmp_path / "index" / "zhifan.sqlite3"
+    services, store, catalog, _clock = _services(db_path)
+    run = _run(services)
+    services.runs.start_run(run.id, adapter=_hang_runtime())
+    command = WriteCommand(
+        command_id="call_1",
+        idempotency_key=f"{run.id}:call_1",
+        payload={"title": TITLE, "body": BODY},
+    )
+    proposal = services.dispatcher.propose(
+        run_id=run.id, tool_name="note.create", command=command
+    )
+    granted = services.dispatcher.confirm(
+        proposal.id, run_id=run.id, conversation_id=run.conversation_id
+    )
+
+    with pytest.raises(ToolNotAllowed) as excinfo:
+        services.dispatcher.dispatch(
+            run_id=run.id,
+            tool_name="note.create",
+            command=replace(command, authorization_ref=str(granted["authorizationRef"])),
+        )
+
+    assert excinfo.value.detail["reason"] == "native_proposal_only"
+    assert _notes(db_path) == []
+    assert store.get_action(proposal.id).status == "confirmed"
+
+
+def test_the_native_guard_keeps_other_callers_working(tmp_path: Path) -> None:
+    """Only Native runs + the two note tools are closed; a fake run still writes."""
+
+    from dataclasses import replace
+
+    from app.services.agent.action_dispatcher import fingerprint_of
+
+    db_path = tmp_path / "index" / "zhifan.sqlite3"
+    services, store, catalog, _clock = _services(db_path)
+    conversation = services.conversations.create(title="legacy caller")
+    run = services.runs.create_run(
+        conversation_id=conversation.id,
+        user_input="记一条笔记",
+        runtime_kind="fake",
+        config=default_profile(protocol="openai-compatible").snapshot(),
+        selected_tools=("note.create",),
+    )
+    services.runs.start_run(run.id, adapter=_hang_runtime())
+    command = WriteCommand(
+        command_id="call_1",
+        idempotency_key=f"{run.id}:call_1",
+        payload={"title": TITLE, "body": BODY},
+    )
+    proposal = services.dispatcher.propose(
+        run_id=run.id, tool_name="note.create", command=command
+    )
+    grant = services.authorizations.issue(
+        run_id=run.id,
+        action_category="note.create",
+        scope={
+            "runId": run.id,
+            "tool": "note.create",
+            "fingerprint": fingerprint_of("note.create", command),
+        },
+    )
+    services.dispatcher.confirm(
+        proposal.id, run_id=run.id, conversation_id=run.conversation_id
+    )
+
+    result = services.dispatcher.dispatch(
+        run_id=run.id,
+        tool_name="note.create",
+        command=replace(command, authorization_ref=grant.ref),
+    )
+    assert result.status == "applied"
+    assert len(_notes(db_path)) == 1
+    assert store.get_action(proposal.id).status == "applied"
+
+
+def test_a_repeated_provider_call_id_reuses_the_recorded_action(tmp_path: Path) -> None:
+    """A replayed assistant message resolves to the same action, not a new card."""
+
+    from app.services.agent.action_dispatcher import IdempotencyConflict
+
+    db_path = tmp_path / "index" / "zhifan.sqlite3"
+    services, store, catalog, _clock = _services(db_path)
+    run = _run(services)
+    services.runs.start_run(run.id, adapter=_hang_runtime())
+    command = WriteCommand(
+        command_id="call_1",
+        idempotency_key=f"{run.id}:call_1",
+        payload={"title": TITLE, "body": BODY},
+    )
+
+    first = services.dispatcher.propose(
+        run_id=run.id, tool_name="note.create", command=command
+    )
+    second = services.dispatcher.propose(
+        run_id=run.id, tool_name="note.create", command=command
+    )
+
+    assert second.id == first.id
+    proposals = [
+        event for event in _events(store, run.id) if str(event.type) == EventType.TOOL_PROPOSED
+    ]
+    assert len(proposals) == 1
+    assert _notes(db_path) == []
+
+    with pytest.raises(IdempotencyConflict):
+        services.dispatcher.propose(
+            run_id=run.id,
+            tool_name="note.create",
+            command=WriteCommand(
+                command_id="call_1",
+                idempotency_key=command.idempotency_key,
+                payload={"title": "另一份内容", "body": BODY},
+            ),
+        )

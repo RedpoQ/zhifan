@@ -54,7 +54,11 @@ from app.services.agent.run_service import (
     RunNotActive,
     RunService,
 )
-from app.services.agent.policy_snapshot import ToolPolicyReason, ToolPolicySnapshot
+from app.services.agent.policy_snapshot import (
+    NATIVE_RUNTIME_KIND,
+    ToolPolicyReason,
+    ToolPolicySnapshot,
+)
 from app.services.agent.runtime_adapter import ACTIVE_RUN_STATES, EventType
 from app.services.agent.tools import (
     ToolCatalog,
@@ -214,37 +218,54 @@ class ActionDispatcher:
         tool_name: str,
         command: WriteCommand,
     ) -> ActionRecord:
-        """Record a proposal without any side effect."""
+        """Record a proposal without any side effect.
+
+        Idempotent on ``(run, idempotency_key)``: a provider that repeats the
+        same tool call id resolves to the action already recorded, not a second
+        card and not a duplicate-key error. The same key with a different
+        fingerprint is a hard conflict, exactly like a dispatch retry.
+        """
 
         self._require_policy(run_id, tool_name, arguments=command.payload)
         self._catalog.require(tool_name)
-        record = ActionRecord(
-            id=self._new_id(),
-            run_id=run_id,
-            tool_name=tool_name,
-            command_id=command.command_id,
-            idempotency_key=command.idempotency_key,
-            fingerprint=fingerprint_of(tool_name, command),
-            status=PROPOSAL_STATUS,
-            resource_ids=(),
-            revisions={},
-            created_at=self._clock(),
-        )
-        preview: dict[str, object] = {
-            "actionId": record.id,
-            "tool": record.tool_name,
-            # What the user is asked to confirm: the validated visible fields
-            # only. No run id, authorization reference or fingerprint travels in
-            # the preview - the fingerprint stays server-side.
-            "arguments": dict(command.payload),
-        }
-        if command.target is not None:
-            preview["target"] = {
-                "resourceId": command.target.resource_id,
-                "expectedRevision": command.target.expected_revision,
-            }
+        fingerprint = fingerprint_of(tool_name, command)
         with self._store.write_transaction() as txn:
             self._runs.require_active_state(txn.get_run(run_id))
+            existing = txn.find_action(
+                run_id=run_id, idempotency_key=command.idempotency_key
+            )
+            if existing is not None:
+                if existing.fingerprint != fingerprint:
+                    raise IdempotencyConflict(
+                        "the same idempotency key was used with different input",
+                        detail={"idempotencyKey": command.idempotency_key},
+                    )
+                return existing
+            record = ActionRecord(
+                id=self._new_id(),
+                run_id=run_id,
+                tool_name=tool_name,
+                command_id=command.command_id,
+                idempotency_key=command.idempotency_key,
+                fingerprint=fingerprint,
+                status=PROPOSAL_STATUS,
+                resource_ids=(),
+                revisions={},
+                created_at=self._clock(),
+            )
+            preview: dict[str, object] = {
+                "actionId": record.id,
+                "tool": record.tool_name,
+                # What the user is asked to confirm: the validated visible fields
+                # only. No run id, authorization reference or fingerprint travels
+                # in the preview - the fingerprint stays server-side.
+                "arguments": dict(command.payload),
+            }
+            if command.target is not None:
+                preview["target"] = {
+                    "resourceId": command.target.resource_id,
+                    "expectedRevision": command.target.expected_revision,
+                }
             txn.record_action(record)
             txn.append_event(
                 run_id=run_id,
@@ -571,7 +592,7 @@ class ActionDispatcher:
         """
 
         # 1. run must be active
-        self._runs.require_active(run_id)
+        run = self._runs.require_active(run_id)
 
         # 2. this run's frozen policy must allow the tool and its inputs
         resolved_policy = self._require_policy(
@@ -580,6 +601,18 @@ class ActionDispatcher:
 
         # 3. tool must exist and be available
         spec = self._catalog.require(tool_name)
+
+        # 3b. a Native-only proposal is executable only by the live run that
+        # made it, through ``complete_native_proposal``. The generic entry keeps
+        # serving every other caller (and non-Native runs), but a granted command
+        # must not become a second execution path for these two tools on a
+        # Native run: the grant is an authorization to run *that* confirmed
+        # proposal, not a way around the waiting run's transaction.
+        if spec.native_proposal and run.runtime_kind == NATIVE_RUNTIME_KIND:
+            raise ToolNotAllowed(
+                "this action can only be executed by the live Native run that proposed it",
+                detail={"reason": "native_proposal_only", "tool": tool_name},
+            )
 
         # 4. idempotency: replay or conflict, before anything is spent
         fingerprint = fingerprint_of(tool_name, command)

@@ -17,7 +17,6 @@ from app.services.agent.action_dispatcher import (
     WriteCommand,
     WriteTarget,
 )
-from app.services.agent.agent_store import AgentStoreError
 from app.services.agent.authorization import AuthorizationError
 from app.services.agent.run_service import (
     InvalidTransition,
@@ -483,11 +482,11 @@ def test_a_confirmed_action_that_failed_cannot_be_reconfirmed() -> None:
     """The recovery path is not ``confirm`` again; there is no user-facing one.
 
     `confirm` only accepts a ``proposed`` row, and a failed dispatch leaves the
-    row ``confirmed`` without rolling it back. Re-proposing the same command is
-    refused too, because the store keys actions on
-    ``(run_id, idempotency_key)``. So the only way to retry is a grant minted
-    outside the confirmation flow, and that retry reuses the confirmed row and
-    applies the write exactly once.
+    row ``confirmed`` without rolling it back. Re-proposing the same command
+    resolves to that same row (the key is the action identity) and records no
+    second proposal. So the only way to retry is a grant minted outside the
+    confirmation flow, and that retry reuses the confirmed row and applies the
+    write exactly once.
 
     This pins existing behaviour, not a fix: if a recovery flow is added, this
     test must fail and be rewritten deliberately.
@@ -520,9 +519,24 @@ def test_a_confirmed_action_that_failed_cannot_be_reconfirmed() -> None:
     assert excinfo.value.code == "STALE_CONTEXT"
     assert excinfo.value.detail["reason"] == "not_proposed"
 
-    with pytest.raises(AgentStoreError, match="idempotency key already recorded"):
+    replayed = harness.dispatcher.propose(
+        run_id=harness.run_id, tool_name=TOOL, command=command
+    )
+    assert replayed.id == proposal.id
+    assert replayed.status == "confirmed"
+    # No second card was announced for the same key.
+    proposals = [
+        event
+        for event in harness.store.events_for(harness.run_id)
+        if str(event.type) == "tool_proposed"
+    ]
+    assert len(proposals) == 1
+
+    with pytest.raises(IdempotencyConflict):
         harness.dispatcher.propose(
-            run_id=harness.run_id, tool_name=TOOL, command=command
+            run_id=harness.run_id,
+            tool_name=TOOL,
+            command=replace(command, payload={"title": "另一份内容"}),
         )
 
     # A grant from the control layer - not from `confirm` - is the only retry
