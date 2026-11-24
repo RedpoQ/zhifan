@@ -278,6 +278,15 @@ def main(argv: list[str]) -> int:
         if method == "session/prompt":
             global SESSION
             params = message.get("params") or {}
+            # Test-only capture (QA-COACH-EVAL-01): the prompt text is what the
+            # adapter actually put on the wire, so a wiring test can read it
+            # instead of trusting build_prompt(). Behavior is unchanged when the
+            # variable is unset.
+            prompt_log = os.environ.get("STUB_DSH_PROMPT_LOG")
+            if prompt_log:
+                with open(prompt_log, "a", encoding="utf-8", newline="\n") as handle:
+                    handle.write(json.dumps({"method": method, "params": params},
+                                            ensure_ascii=False) + "\n")
             if isinstance(params.get("sessionId"), str):
                 SESSION = params["sessionId"]
             if MODE == "crash":
