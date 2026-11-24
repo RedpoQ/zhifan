@@ -57,6 +57,23 @@ export type ToolActionTarget = {
   expectedRevision: number | null
 }
 
+/**
+ * 确认前必须能核对的内容预览。
+ *
+ * 只用服务端**校验后**的 `payload.arguments`（不是原始模型参数，也不含授权引用）：
+ * `note.create` 给可见标题与完整正文，`note.patch` 给具体要改的字段与新值。
+ * 摘要式的 160 字 JSON 不能替代它——用户不能在看不到全文的情况下同意一次写入。
+ */
+export type ToolActionPreview =
+  | { kind: 'note-create'; title: string; body: string }
+  | {
+      kind: 'note-patch'
+      noteId: string | null
+      expectedRevision: number | null
+      /** 只列真正要改的字段；`title`/`body` 与领域 patch 同名。 */
+      fields: { field: 'title' | 'body'; value: string }[]
+    }
+
 /** 渲染与断言用的一条动作事实。 */
 export type ToolActionView = {
   /** 渲染键：有 `actionId` 用它，否则退到 `call:<callId>` / `proposed@<seq>`。 */
@@ -66,8 +83,10 @@ export type ToolActionView = {
   /** 调用标识：**仅**展示与遥测关联，永不用于命令。 */
   callId: string | null
   tool: string | null
-  /** 一行参数摘要（来自 `arguments`；新后端不再带，可能为空）。 */
+  /** 一行参数摘要（非笔记工具的兜底展示；笔记用 `preview`）。 */
   summary: string
+  /** 可核对的变更预览；没有校验后参数（旧事件/其他工具）时为 null。 */
+  preview: ToolActionPreview | null
   /** 要写哪一份内容、基于哪个版本（服务端 `target`；旧事件没有就是 null）。 */
   target: ToolActionTarget | null
   status: ToolActionStatus
@@ -90,6 +109,11 @@ function isRecord(value: unknown): value is Record<string, unknown> {
 
 function readString(value: unknown): string | null {
   return typeof value === 'string' && value.trim() ? value.trim() : null
+}
+
+/** 正文类文本：保留换行与前导空白（预览要逐字核对），但不接受非字符串。 */
+function readText(value: unknown): string | null {
+  return typeof value === 'string' ? value : null
 }
 
 function parseMaybeJson(value: unknown): unknown {
@@ -130,6 +154,55 @@ function readActionId(payload: Record<string, unknown>): string {
     if (id) return id
   }
   return ''
+}
+
+/** 服务端校验后的参数；也容忍包在 `payload.action.arguments` 里的一种线包形状。 */
+function readArguments(payload: Record<string, unknown>): Record<string, unknown> | null {
+  if (isRecord(payload.arguments)) return payload.arguments
+  const nested = payload.action
+  if (isRecord(nested) && isRecord(nested.arguments)) return nested.arguments
+  return null
+}
+
+function readExpectedRevision(value: unknown): number | null {
+  return typeof value === 'number' && Number.isInteger(value) && value >= 1 ? value : null
+}
+
+/**
+ * 从校验后参数构建变更预览。只覆盖本切片批准的两个笔记工具；其他工具返回 null，
+ * 保持原有摘要展示，不猜它们的语义。
+ */
+function readPreview(
+  tool: string | null,
+  payload: Record<string, unknown>,
+  target: ToolActionTarget | null,
+): ToolActionPreview | null {
+  const argumentsValue = readArguments(payload)
+  if (!argumentsValue) return null
+  if (tool === 'note.create') {
+    const title = readText(argumentsValue.title)
+    const body = readText(argumentsValue.body)
+    if (title === null && body === null) return null
+    return { kind: 'note-create', title: title ?? '', body: body ?? '' }
+  }
+  if (tool === 'note.patch') {
+    const patch = isRecord(argumentsValue.patch) ? argumentsValue.patch : null
+    if (!patch) return null
+    const fields: { field: 'title' | 'body'; value: string }[] = []
+    const title = readText(patch.title)
+    const body = readText(patch.body)
+    if (title !== null) fields.push({ field: 'title', value: title })
+    if (body !== null) fields.push({ field: 'body', value: body })
+    if (fields.length === 0) return null
+    return {
+      kind: 'note-patch',
+      noteId: readString(argumentsValue.noteId) ?? target?.resourceId ?? null,
+      expectedRevision:
+        readExpectedRevision(argumentsValue.expectedRevision) ?? target?.expectedRevision ?? null,
+      fields,
+    }
+  }
+  return null
 }
 
 function readTarget(payload: Record<string, unknown>): ToolActionTarget | null {
@@ -230,9 +303,15 @@ function observeResult(payload: Record<string, unknown>): ObservedPayload {
   const errorValue = payload.error ?? parsedRecord?.error
   const errorRecord = isRecord(errorValue) ? errorValue : null
   const failed = explicit === 'failed' || ok === false
+  // `failed` 的 `error` 可能是 `{code, message}`（重核失败/修订冲突）或字符串。
+  // 有可读 message 就用它，否则退回错误码；两者都没有才用外层 message。
   const detail =
     readString(errorValue) ??
-    (errorRecord ? readString(errorRecord.message) ?? readString(errorRecord.reason) : null) ??
+    (errorRecord
+      ? readString(errorRecord.message) ??
+        readString(errorRecord.code) ??
+        readString(errorRecord.reason)
+      : null) ??
     (failed ? readString(payload.message) ?? readString(parsedRecord?.message) : null)
 
   const completed = explicit === 'applied' || explicit === 'already_applied'
@@ -276,6 +355,8 @@ export function projectToolActions(
       const callId = readString(payload.callId)
       if (actionId && byActionId.has(actionId)) continue
       if (!actionId && callId && byCallId.has(callId)) continue
+      const tool = readString(payload.tool)
+      const target = readTarget(payload)
       const draft: Draft = {
         seq: event.seq,
         key: actionId
@@ -285,9 +366,10 @@ export function projectToolActions(
             : `proposed@${event.seq}`,
         actionId,
         callId,
-        tool: readString(payload.tool),
+        tool,
         summary: summarizeArguments(payload.arguments),
-        target: readTarget(payload),
+        preview: readPreview(tool, payload, target),
+        target,
         status: 'proposed',
         factSource: 'run-event',
         detail: null,
@@ -365,6 +447,7 @@ export function projectToolActions(
     callId: draft.callId,
     tool: draft.tool,
     summary: draft.summary,
+    preview: draft.preview,
     target: draft.target,
     status: draft.status,
     factSource: draft.factSource,

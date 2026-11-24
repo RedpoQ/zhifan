@@ -33,6 +33,7 @@ import { challengeFacts } from '@/lib/study-thread/challenge-snapshot'
 import {
   describeActionState,
   describeTool,
+  type ToolActionPreview,
   type ToolActionView,
 } from '@/lib/agent/tool-actions'
 import {
@@ -569,6 +570,67 @@ function LearningStateView({
 }
 
 /**
+ * 确认前的变更预览：让用户**逐字**看到要写进去的内容。
+ *
+ * 为什么不是摘要：一次写入有副作用，而 160 字的单行 JSON 既看不到完整正文，
+ * 也看不出到底改了哪几个字段。这里直接放服务端校验后的可见标题/正文（或具体 patch
+ * 字段），长内容在固定高度里滚动，全文仍在 DOM 里可核对。
+ *
+ * 只展示内容，不做判定：不预选「接受」、不推断是否安全、不声称已保存。
+ */
+function ActionPreview({ preview }: { preview: ToolActionPreview }) {
+  if (preview.kind === 'note-create') {
+    return (
+      <div
+        data-testid="agent-action-preview"
+        data-preview-kind="note-create"
+        className="space-y-1 rounded-control border border-[var(--border)] bg-[var(--panel-bg)] p-2"
+      >
+        <p className="text-[var(--secondary)]">会新建一篇笔记</p>
+        <p
+          data-testid="agent-action-preview-title"
+          className="whitespace-pre-wrap break-words font-medium text-[var(--ink)]"
+        >
+          {preview.title || '（没有标题）'}
+        </p>
+        <p className="text-[var(--secondary)]">正文（{preview.body.length} 字）</p>
+        <div
+          data-testid="agent-action-preview-body"
+          className="max-h-56 overflow-auto whitespace-pre-wrap break-words rounded-control bg-[var(--surface-soft)] px-2 py-1 leading-5 text-[var(--ink)]"
+        >
+          {preview.body || '（正文为空）'}
+        </div>
+      </div>
+    )
+  }
+
+  return (
+    <div
+      data-testid="agent-action-preview"
+      data-preview-kind="note-patch"
+      className="space-y-1 rounded-control border border-[var(--border)] bg-[var(--panel-bg)] p-2"
+    >
+      <p className="text-[var(--secondary)]">
+        会改动这篇笔记：
+        <span className="break-all text-[var(--ink)]">{preview.noteId ?? '（未给出标识）'}</span>
+        {preview.expectedRevision !== null ? ` · 基于版本 ${preview.expectedRevision}` : ''}
+      </p>
+      {preview.fields.map((field) => (
+        <div key={field.field} data-testid={`agent-action-preview-field-${field.field}`}>
+          <p className="text-[var(--secondary)]">
+            {field.field === 'title' ? '新的标题' : '新的正文'}
+            {field.field === 'body' ? `（${field.value.length} 字）` : ''}
+          </p>
+          <div className="max-h-56 overflow-auto whitespace-pre-wrap break-words rounded-control bg-[var(--surface-soft)] px-2 py-1 leading-5 text-[var(--ink)]">
+            {field.value || '（清空）'}
+          </div>
+        </div>
+      ))}
+    </div>
+  )
+}
+
+/**
  * 动作面板：run 停下来等用户决定，或刚从服务端拿到这个动作的结果。
  *
  * 三类事实各自说话，不混在一起：
@@ -647,7 +709,8 @@ function ToolActionPanel({
                     {state.label}
                   </span>
                 </div>
-                {action.target ? (
+                {/* 有预览时「对象 + 版本」已经在预览里；不重复两遍同一事实。 */}
+                {action.target && !action.preview ? (
                   <p
                     data-testid="agent-action-target"
                     className="break-all leading-5 text-[var(--secondary)]"
@@ -658,7 +721,9 @@ function ToolActionPanel({
                       : ''}
                   </p>
                 ) : null}
-                {action.summary ? (
+                {action.preview ? (
+                  <ActionPreview preview={action.preview} />
+                ) : action.summary ? (
                   <p className="break-all leading-5 text-[var(--secondary)]">{action.summary}</p>
                 ) : null}
                 {action.detail ? (

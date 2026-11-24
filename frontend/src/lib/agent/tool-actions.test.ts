@@ -492,3 +492,185 @@ describe('真实后端顺序：confirmed 必须能被后来的终态推进', () 
     expect(action!.factSource).toBe('run-event')
   })
 })
+
+describe('笔记提议：确认前可核对的变更预览（锁定接口）', () => {
+  const LONG_BODY = [
+    '## /26 的可用主机数',
+    '',
+    '一个 /26 有 64 个地址，扣掉网络地址与广播地址后剩 62 个可用主机地址。',
+    '关键是把「地址数」和「可用主机数」分开说，否则结论会被读成 64。',
+    '证据边界：这里只讨论 IPv4 单播子网，不涉及 VLSM 与超网。',
+    '（' + '补充说明。'.repeat(20) + '）',
+  ].join('\n')
+
+  it('note.create：给可见标题与完整正文，而不是截断的 JSON', () => {
+    const [action] = projectToolActions([
+      proposed({
+        actionId: 'act_note_1',
+        tool: 'note.create',
+        arguments: { title: '子网划分复盘', body: LONG_BODY },
+      }),
+    ])
+
+    expect(action!.preview).toEqual({
+      kind: 'note-create',
+      title: '子网划分复盘',
+      body: LONG_BODY,
+    })
+    if (action!.preview?.kind !== 'note-create') throw new Error('expected note-create preview')
+    // 全文都在，换行也保留（不是 160 字单行摘要）。
+    expect(action!.preview.body.length).toBe(LONG_BODY.length)
+    expect(action!.preview.body).toContain('\n\n')
+    expect(action!.preview.body).not.toContain('…')
+    expect(action!.status).toBe('proposed')
+    expect(actionsAwaitingConfirmation([action!])).toHaveLength(1)
+  })
+
+  it('note.patch：只列真正要改的字段，并带上基于版本', () => {
+    const [action] = projectToolActions([
+      proposed({
+        actionId: 'act_note_2',
+        tool: 'note.patch',
+        arguments: {
+          noteId: 'note_1',
+          expectedRevision: 4,
+          patch: { body: '新的正文：/26 有 62 个可用主机地址。' },
+        },
+        target: { resourceId: 'note_1', expectedRevision: 4 },
+      }),
+    ])
+
+    expect(action!.preview).toEqual({
+      kind: 'note-patch',
+      noteId: 'note_1',
+      expectedRevision: 4,
+      fields: [{ field: 'body', value: '新的正文：/26 有 62 个可用主机地址。' }],
+    })
+  })
+
+  it('note.patch：标题与正文都改时两个字段都在（顺序固定）', () => {
+    const [action] = projectToolActions([
+      proposed({
+        actionId: 'act_note_3',
+        tool: 'note.patch',
+        arguments: {
+          noteId: 'note_1',
+          expectedRevision: 2,
+          patch: { title: '新的标题', body: '新的正文' },
+        },
+        target: { resourceId: 'note_1', expectedRevision: 2 },
+      }),
+    ])
+    expect(action!.preview?.kind).toBe('note-patch')
+    if (action!.preview?.kind !== 'note-patch') throw new Error('expected note-patch preview')
+    expect(action!.preview.fields).toEqual([
+      { field: 'title', value: '新的标题' },
+      { field: 'body', value: '新的正文' },
+    ])
+  })
+
+  it('note.patch：清空字段也照实显示（空串不是「没改」）', () => {
+    const [action] = projectToolActions([
+      proposed({
+        actionId: 'act_note_4',
+        tool: 'note.patch',
+        arguments: { noteId: 'note_1', expectedRevision: 1, patch: { title: '' } },
+        target: { resourceId: 'note_1', expectedRevision: 1 },
+      }),
+    ])
+    if (action!.preview?.kind !== 'note-patch') throw new Error('expected note-patch preview')
+    expect(action!.preview.fields).toEqual([{ field: 'title', value: '' }])
+  })
+
+  it('note.patch 没有 target 时仍按 arguments 建预览（版本不猜）', () => {
+    const [action] = projectToolActions([
+      proposed({
+        actionId: 'act_note_5',
+        tool: 'note.patch',
+        arguments: { noteId: 'note_7', patch: { body: '正文' } },
+      }),
+    ])
+    if (action!.preview?.kind !== 'note-patch') throw new Error('expected note-patch preview')
+    expect(action!.preview.noteId).toBe('note_7')
+    expect(action!.preview.expectedRevision).toBeNull()
+  })
+
+  it('旧事件（没有 arguments）没有预览，也不会编内容', () => {
+    const [action] = projectToolActions([
+      proposed({
+        actionId: 'act_note_6',
+        tool: 'note.create',
+        target: { resourceId: 'note_1', expectedRevision: 3 },
+      }),
+    ])
+    expect(action!.preview).toBeNull()
+    // 目标/版本仍然显示（没有内容可预览时至少让人知道改哪一份）。
+    expect(action!.target).toEqual({ resourceId: 'note_1', expectedRevision: 3 })
+  })
+
+  it('其他工具不做预览（保持摘要），不猜它们的语义', () => {
+    const [action] = projectToolActions([
+      proposed({ actionId: 'act_x', tool: 'plan.apply', arguments: { planId: 'p1' } }),
+    ])
+    expect(action!.preview).toBeNull()
+    expect(action!.summary).toContain('planId')
+  })
+
+  it('预览不随执行结果消失（完成之后仍能核对自己同意了什么）', () => {
+    const [action] = projectToolActions([
+      proposed({ actionId: 'act_note_7', tool: 'note.create', arguments: { title: 'T', body: 'B' } }, 1),
+      result({ actionId: 'act_note_7', status: 'applied', resourceIds: ['note_1'], revisions: { note_1: 1 } }, 2),
+    ])
+    expect(action!.status).toBe('applied')
+    expect(action!.preview).toEqual({ kind: 'note-create', title: 'T', body: 'B' })
+  })
+})
+
+describe('checkpoint 57feef91：结果事件的两个补充形状', () => {
+  it('failed 带 error{code,message}：显示可读原因，没有 message 时退回错误码', () => {
+    const [withMessage] = projectToolActions([
+      proposed({ actionId: 'act_1', tool: 'note.patch' }, 1),
+      result(
+        {
+          actionId: 'act_1',
+          tool: 'note.patch',
+          status: 'failed',
+          error: { code: 'REVISION_CONFLICT', message: '笔记已经被改过了（服务端 revision 4）' },
+        },
+        2,
+      ),
+    ])
+    expect(withMessage!.status).toBe('failed')
+    expect(withMessage!.detail).toBe('笔记已经被改过了（服务端 revision 4）')
+
+    const [codeOnly] = projectToolActions([
+      proposed({ actionId: 'act_1', tool: 'note.patch' }, 1),
+      result(
+        { actionId: 'act_1', tool: 'note.patch', status: 'failed', error: { code: 'REVISION_CONFLICT' } },
+        2,
+      ),
+    ])
+    expect(codeOnly!.detail).toBe('REVISION_CONFLICT')
+  })
+
+  it('只带 callId 的 runtime 遥测结果不参与动作投影（有 actionId 的提议保持原状）', () => {
+    const [action] = projectToolActions([
+      proposed({ actionId: 'act_1', tool: 'note.patch', callId: 'call_runtime_1' }, 1),
+      result({ callId: 'call_runtime_1', ok: true, status: 'applied' }, 2),
+    ])
+    // 事件里没有 actionId：这条是模型遥测，不是这个动作的结果。
+    expect(action!.status).toBe('proposed')
+    expect(action!.linkedBy).toBeNull()
+  })
+
+  it('重复确认（409 STALE_CONTEXT/not_proposed）有可见说明，且按钮不再出现', () => {
+    // 投影层只负责状态；重复确认的文案由 describeActionFailure 给出。
+    const error = new AgentApiError(
+      'action act_1 is confirmed',
+      'STALE_CONTEXT',
+      409,
+      'not_proposed',
+    )
+    expect(describeActionFailure(error)).toContain('已经处理过')
+  })
+})
