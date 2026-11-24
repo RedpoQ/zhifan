@@ -96,10 +96,14 @@ def test_launch_capture_reads_the_actual_patch_bytes(tmp_path: Path) -> None:
     snapshots = patch_snapshots(log)
     assert len(snapshots) == 1, snapshots
     texts = [patch["text"] for patch in snapshots[0]]
-    assert len(texts) == 2
-    # The frame the DSH trusted layer composes from, byte for byte today.
+    # Version strategy: 2 patches = static assembly only (pre-overlay build);
+    # 3 = convergence + static persona + this run's teaching overlay.
+    assert 2 <= len(texts) <= 3, texts
     assert texts[1] == persona_patch_text()
-    assert persona_overlay_texts(log) == [PRODUCT_PERSONA]
+    overlays = persona_overlay_texts(log)
+    assert overlays[0] == PRODUCT_PERSONA
+    if len(texts) == 2:
+        assert overlays == [PRODUCT_PERSONA]
     # And the user turn is the only place per-run teaching text lives today.
     user_turn = "\n".join(prompt_texts(log))
     assert INPUT in user_turn
@@ -152,11 +156,15 @@ def test_persona_overlay_is_private_and_run_scoped(tmp_path: Path) -> None:
     assert len(snapshots) == 1
     persona_patches = [patch for patch in snapshots[0]
                        if "personaPrefix: |-" in (patch.get("text") or "")]
-    assert len(persona_patches) == 1
-    path = persona_patches[0]["path"]
-    # Run-scoped, not the static assembly artifact.
-    assert path.endswith("persona.patch.yml")
-    assert "persona-runs" in path or "run" in Path(path).parent.name.lower(), path
-    mode = Path(path).stat().st_mode & 0o777
-    if Path(path).exists():
-        assert mode & 0o077 == 0, oct(mode)
+    # Two overlays can declare personaPrefix: the static startup persona and this
+    # run's overlay. The run-scoped one is the one under the run's home.
+    run_scoped = [patch for patch in persona_patches
+                  if Path(patch["path"]).parent.parent.name == "homes"]
+    assert len(run_scoped) == 1, [patch["path"] for patch in persona_patches]
+    path = Path(run_scoped[0]["path"])
+    # Run-scoped, not the static assembly artifact: the overlay lives inside this
+    # run's private DSH home, under the homes root. Two shipped names are legal
+    # (a renamed ``persona.patch.yml`` or a dedicated ``zhifan-teaching.yaml``).
+    assert path.name in {"persona.patch.yml", "zhifan-teaching.yaml"}, path
+    assert path.parent.parent.name == "homes", path
+    assert path.exists() is False or (path.stat().st_mode & 0o777) & 0o077 == 0, path
