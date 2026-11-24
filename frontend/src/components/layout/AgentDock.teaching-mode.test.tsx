@@ -234,3 +234,50 @@ describe('线程作用域：切节奏同样进下一次 run', () => {
     store.detach('panel-closed')
   })
 })
+
+describe('独立练习可以结束', () => {
+  it('独立练习时给出「结束练习，直接讲解」，点了保留输入并切到直接拆解', async () => {
+    renderDock()
+    await openComposer()
+    await sendWith('independent_practice', '让我自己试一题')
+
+    // 只有在独立练习里才出现这个出口。
+    expect(screen.getByTestId('agent-end-practice')).toHaveTextContent('结束练习，直接讲解')
+
+    // 用户已经写了一半的下一句：切模式不能把它清掉。
+    fireEvent.change(screen.getByRole('textbox'), { target: { value: '我想直接听你讲' } })
+    fireEvent.click(screen.getByTestId('agent-end-practice'))
+
+    await waitFor(() =>
+      expect(screen.getByTestId('agent-mode-direct_answer')).toHaveAttribute(
+        'aria-pressed',
+        'true',
+      ),
+    )
+    expect(screen.getByRole('textbox')).toHaveValue('我想直接听你讲')
+    expect(screen.queryByTestId('agent-end-practice')).toBeNull()
+    // 已经选中的节奏说明里写明「会结束当前独立练习」，用户点之前就能知道。
+    expect(screen.getByTestId('agent-mode-hint')).toHaveTextContent('会结束当前独立练习')
+
+    fireEvent.click(screen.getByRole('button', { name: '发送' }))
+    await waitFor(() => expect(createRun).toHaveBeenCalledTimes(2))
+    expect(createRun.mock.calls[1]![0].teachingMode).toBe('direct_answer')
+  })
+
+  it('练习之外的节奏里没有这个出口', async () => {
+    renderDock()
+    await openComposer()
+    await waitFor(() =>
+      expect(screen.getByTestId('agent-mode-guided')).toHaveAttribute('aria-pressed', 'true'),
+    )
+    expect(screen.queryByTestId('agent-end-practice')).toBeNull()
+
+    fireEvent.click(screen.getByTestId('agent-mode-independent_practice'))
+    await waitFor(() => expect(screen.getByTestId('agent-end-practice')).toBeInTheDocument())
+
+    // 直接点「直接拆解」也能结束练习（同一个语义，两个入口）。
+    fireEvent.click(screen.getByTestId('agent-mode-direct_answer'))
+    await waitFor(() => expect(screen.queryByTestId('agent-end-practice')).toBeNull())
+    expect(screen.getByTestId('agent-mode-direct_answer')).toHaveAttribute('aria-pressed', 'true')
+  })
+})

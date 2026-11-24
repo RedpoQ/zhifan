@@ -15,6 +15,7 @@ import {
   type AgentSessionStore,
 } from '@/lib/agent/session-store'
 import { readTeachingMode, writeTeachingMode } from '@/lib/agent/teaching-mode-preference'
+import { workspaceStore } from '@/lib/workspace/workspace-store'
 import * as agent from '@/lib/clients/agent'
 import type { MessagePage, MessageView, RunView } from '@/lib/clients/agent'
 
@@ -29,6 +30,8 @@ vi.mock('@/lib/clients/agent', async (importOriginal) => {
     listMessages: vi.fn(),
     listConversationArtifacts: vi.fn(),
     getLearningContext: vi.fn(),
+    confirmAction: vi.fn(),
+    rejectAction: vi.fn(),
   }
 })
 
@@ -38,6 +41,7 @@ const getRunEvents = vi.mocked(agent.getRunEvents)
 const listMessages = vi.mocked(agent.listMessages)
 const listConversationArtifacts = vi.mocked(agent.listConversationArtifacts)
 const getLearningContext = vi.mocked(agent.getLearningContext)
+const confirmActionMock = vi.mocked(agent.confirmAction)
 
 const THREAD_CONVERSATION = 'conv_thread_1'
 
@@ -212,5 +216,60 @@ describe('学习线程断点恢复', () => {
     expect(store.getSnapshot().transcriptError).toContain('请重新创建或刷新线程')
     expect(store.getSnapshot().messages).toEqual([])
     store.detach('panel-closed')
+  })
+})
+
+describe('确认动作不碰草稿与工作区分区', () => {
+  it('确认/拒绝只改动作状态：输入草稿与工作区标签都原样保留', async () => {
+    listConversationArtifacts.mockResolvedValue([])
+    getRunEvents.mockResolvedValue({
+      runId: 'run_thread_1',
+      events: [
+        {
+          runId: 'run_thread_1',
+          seq: 1,
+          type: 'tool_proposed',
+          timestamp: '2026-11-24T00:00:00Z',
+          payload: { actionId: 'act_keep', tool: 'note.patch' },
+        },
+      ],
+      nextCursor: 1,
+      hasMore: false,
+    })
+    confirmActionMock.mockResolvedValue({
+      actionId: 'act_keep',
+      authorizationRef: 'grant',
+      expiresAt: '2026-11-24T00:05:00Z',
+      actionCategory: 'note.patch',
+      scope: {},
+    })
+
+    // 工作区里已经开着两篇不同内容（分区是用户摆好的，不该被确认动作重置）。
+    workspaceStore.reset()
+    workspaceStore.openTab({ kind: 'note', id: 'note_1', revision: 1 })
+    const pane2 = workspaceStore.split('pane_1', 'horizontal')
+    if (!pane2) throw new Error('split failed')
+    workspaceStore.openTab({ kind: 'explainer', id: 'art_1', revision: 1 }, { paneId: pane2 })
+    const layoutBefore = JSON.stringify(workspaceStore.getSnapshot().layout)
+
+    // 这条用例要看「等确认」的运行，所以运行不能立刻终态（否则 tracker 不轮询）。
+    createRun.mockResolvedValue({ ...completedRun(), state: 'awaiting_confirmation' })
+    getRun.mockResolvedValue({ ...completedRun(), state: 'awaiting_confirmation' })
+
+    const store = createAgentSessionStore()
+    store.setDraft('还没发出去的半句话')
+    await store.bindStudyThread({ studyThreadId: 'th_1', conversationId: THREAD_CONVERSATION })
+    expect(await store.send('把结论补进笔记')).toBe(true)
+    await vi.waitFor(() => expect(store.getSnapshot().toolActions).toHaveLength(1))
+
+    expect(await store.confirmToolAction('act_keep')).toBe(true)
+
+    // 动作状态变了，但用户正在写的东西和摆好的分区都没动。
+    expect(store.getSnapshot().toolActions[0]!.status).toBe('confirmed')
+    expect(store.getDraft()).toBe('还没发出去的半句话')
+    expect(JSON.stringify(workspaceStore.getSnapshot().layout)).toBe(layoutBefore)
+    expect(Object.values(workspaceStore.getSnapshot().layout.panes).flatMap((pane) => pane.tabs)).toHaveLength(2)
+    store.detach('panel-closed')
+    workspaceStore.reset()
   })
 })

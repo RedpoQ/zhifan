@@ -1,9 +1,10 @@
 /**
- * `awaiting_confirmation` 的 UI 入口：接受 / 拒绝 / 失败反馈。
+ * 动作面板：状态从服务端事实来，语言是学习语言。
  *
- * 这一层验的是「用户能看到并真的能操作」：面板出现在运行状态为
- * `awaiting_confirmation` 时，按钮发出的是那一个动作的请求，失败时留下可读原因
- * 且提议不会被假装处理掉。
+ * - 「等你确认」才给按钮，且只对带服务端 `actionId` 的那一条给；
+ * - 确认之后是「已确认，等待改动结果」，不是「改好了」；
+ * - 「改动已完成 / 没有完成」只来自 `tool_result`；
+ * - 网络丢失只说「不确定是否送达」，不假装拒绝/成功。
  */
 
 import { fireEvent, render, screen, waitFor, within } from '@testing-library/react'
@@ -17,7 +18,7 @@ import { agentSession } from '@/lib/agent/session-store'
 import { resetTeachingModePreferences } from '@/lib/agent/teaching-mode-preference'
 import * as agent from '@/lib/clients/agent'
 import { AgentApiError } from '@/lib/clients/agent'
-import type { AgentCapability, RunView } from '@/lib/clients/agent'
+import type { AgentCapability, AgentEvent, RunView } from '@/lib/clients/agent'
 import * as desktopConfig from '@/lib/desktop-config-api'
 import { resetChromeLayout } from '@/lib/chrome/layout-preferences'
 
@@ -74,21 +75,29 @@ function capability(): AgentCapability {
   return { runtime_ready: true, profile_ready: true, credential_configured: true, reason: null }
 }
 
-function proposalEvent(payload: Record<string, unknown>) {
+function eventPage(specs: { type: AgentEvent['type']; payload: Record<string, unknown> }[]) {
   return {
     runId: 'run_1',
-    events: [
-      {
-        runId: 'run_1',
-        seq: 1,
-        type: 'tool_proposed' as const,
-        timestamp: '2026-11-24T00:00:00Z',
-        payload,
-      },
-    ],
-    nextCursor: 1,
+    events: specs.map((spec, index) => ({
+      runId: 'run_1',
+      seq: index + 1,
+      type: spec.type,
+      timestamp: '2026-11-24T00:00:00Z',
+      payload: spec.payload,
+    })),
+    nextCursor: specs.length,
     hasMore: false,
   }
+}
+
+// 服务端派遣事实：同一事务写 `{actionId, tool, target}`。
+const PROPOSAL = {
+  type: 'tool_proposed' as const,
+  payload: {
+    actionId: 'act_1',
+    tool: 'note.patch',
+    target: { resourceId: 'note_1', expectedRevision: 3 },
+  },
 }
 
 function renderDock() {
@@ -105,7 +114,7 @@ async function openPanelWithAwaitingRun(): Promise<void> {
   await screen.findByRole('textbox')
   fireEvent.change(screen.getByRole('textbox'), { target: { value: '把结论补进笔记' } })
   fireEvent.click(screen.getByRole('button', { name: '发送' }))
-  await screen.findByTestId('agent-awaiting-confirmation', undefined, { timeout: 3000 })
+  await screen.findByTestId('agent-tool-action', undefined, { timeout: 4000 })
 }
 
 beforeEach(() => {
@@ -133,9 +142,7 @@ beforeEach(() => {
   listConversationArtifacts.mockResolvedValue([])
   createRun.mockResolvedValue(AWAITING)
   getRun.mockResolvedValue(AWAITING)
-  getRunEvents.mockResolvedValue(
-    proposalEvent({ actionId: 'act_1', tool: 'note.patch', arguments: { noteId: 'note_1' } }),
-  )
+  getRunEvents.mockResolvedValue(eventPage([PROPOSAL]))
   confirmAction.mockResolvedValue({
     actionId: 'act_1',
     authorizationRef: 'grant_ref',
@@ -146,54 +153,164 @@ beforeEach(() => {
   rejectAction.mockResolvedValue({ actionId: 'act_1', status: 'rejected' })
 })
 
-describe('等待确认的工具提议', () => {
-  it('运行停下来时给出提议、接受与拒绝两个入口', async () => {
+describe('等你确认', () => {
+  it('给出要改什么、等你确认，并用学习语言而不是内部动作名', async () => {
     renderDock()
     await openPanelWithAwaitingRun()
 
-    const panel = screen.getByTestId('agent-awaiting-confirmation')
+    const panel = screen.getByTestId('agent-tool-actions')
+    expect(panel).toHaveAttribute('data-state', 'awaiting_confirmation')
     expect(panel).toHaveTextContent('需要你确认')
-    const item = within(panel).getByTestId('agent-pending-action')
-    // 工具名翻成了人话，原始工具名只做诊断标注。
-    expect(item).toHaveTextContent('修改笔记')
-    expect(item).toHaveTextContent('note.patch')
-    expect(item).toHaveTextContent('note_1')
+
+    const item = within(panel).getByTestId('agent-tool-action')
+    expect(item).toHaveAttribute('data-status', 'proposed')
+    expect(item).toHaveAttribute('data-action-id', 'act_1')
+    // 没有任何 callId 参与命令：可见文案里也不出现。
+    expect(item).toHaveTextContent('更新你的笔记')
+    expect(within(item).getByTestId('agent-action-target')).toHaveTextContent('note_1')
+    expect(within(item).getByTestId('agent-action-target')).toHaveTextContent('基于版本 3')
+    expect(item).toHaveTextContent('等你确认')
     expect(within(item).getByTestId('agent-action-confirm')).toHaveTextContent('接受')
     expect(within(item).getByTestId('agent-action-reject')).toHaveTextContent('拒绝')
   })
 
-  it('接受后只说授权已签发，提议从面板消失', async () => {
+  it('没有服务端 actionId 时不给按钮，也不发请求', async () => {
+    getRunEvents.mockResolvedValue(
+      eventPage([
+        {
+          type: 'tool_proposed',
+          payload: { callId: 'call_1', tool: 'note.create', arguments: { title: '课堂笔记' } },
+        },
+      ]),
+    )
+    renderDock()
+    await openPanelWithAwaitingRun()
+
+    expect(screen.getByTestId('agent-action-missing-id')).toHaveTextContent('不在这里处理')
+    expect(screen.queryByTestId('agent-action-confirm')).toBeNull()
+    expect(screen.queryByTestId('agent-action-reject')).toBeNull()
+    expect(confirmAction).not.toHaveBeenCalled()
+  })
+})
+
+describe('确认之后', () => {
+  it('接受时带上当前运行与对话，先显示「已确认，等待改动结果」', async () => {
     renderDock()
     await openPanelWithAwaitingRun()
 
     fireEvent.click(screen.getByTestId('agent-action-confirm'))
 
-    await waitFor(() => expect(confirmAction).toHaveBeenCalledWith('act_1'), { timeout: 3000 })
-    await waitFor(() =>
-      expect(screen.queryByTestId('agent-pending-action')).not.toBeInTheDocument(),
+    await waitFor(
+      () =>
+        expect(confirmAction).toHaveBeenCalledWith('act_1', {
+          scope: { runId: 'run_1', conversationId: 'conv_1' },
+        }),
+      { timeout: 4000 },
     )
+    await waitFor(() =>
+      expect(screen.getByTestId('agent-tool-action')).toHaveAttribute('data-status', 'confirmed'),
+    )
+    expect(screen.getByTestId('agent-action-state')).toHaveTextContent('已确认，等待改动结果')
+    expect(screen.queryByTestId('agent-action-confirm')).toBeNull()
     const feedback = screen.getByTestId('agent-action-feedback')
-    expect(feedback).toHaveAttribute('data-status', 'applied')
-    expect(feedback).toHaveTextContent('授权已签发')
+    expect(feedback).toHaveAttribute('data-status', 'sent')
+    expect(feedback).toHaveTextContent('已确认')
+    expect(feedback.textContent).not.toMatch(/已完成|已保存/)
   })
 
-  it('拒绝时发的是拒绝请求，并说明不会执行任何写入', async () => {
+  it('服务端回报 applied 后才显示「改动已完成」与结果', async () => {
+    renderDock()
+    await openPanelWithAwaitingRun()
+    fireEvent.click(screen.getByTestId('agent-action-confirm'))
+    await waitFor(() =>
+      expect(screen.getByTestId('agent-tool-action')).toHaveAttribute('data-status', 'confirmed'),
+    )
+
+    getRunEvents.mockResolvedValue(
+      eventPage([
+        PROPOSAL,
+        {
+          type: 'tool_result',
+          // 候选后端的真实形状（主控隔离 HTTP 已验证）。
+          payload: {
+            actionId: 'act_1',
+            tool: 'note.patch',
+            status: 'applied',
+            resourceIds: ['note_1'],
+            revisions: { note_1: 4 },
+          },
+        },
+      ]),
+    )
+
+    await waitFor(() =>
+      expect(screen.getByTestId('agent-tool-action')).toHaveAttribute('data-status', 'applied'),
+    )
+    expect(screen.getByTestId('agent-action-state')).toHaveTextContent('改动已完成')
+    expect(screen.getByTestId('agent-action-result')).toHaveTextContent('note_1 · 版本 4')
+  })
+
+  it('already_applied 说「之前已经改过」，不冒充这次写入', async () => {
+    getRunEvents.mockResolvedValue(
+      eventPage([
+        PROPOSAL,
+        { type: 'tool_result', payload: { actionId: 'act_1', ok: true, status: 'already_applied' } },
+      ]),
+    )
+    renderDock()
+    await openPanelWithAwaitingRun()
+
+    await waitFor(() =>
+      expect(screen.getByTestId('agent-tool-action')).toHaveAttribute(
+        'data-status',
+        'already_applied',
+      ),
+    )
+    expect(screen.getByTestId('agent-action-state')).toHaveTextContent('之前已经改过')
+  })
+
+  it('执行失败显示原因', async () => {
+    getRunEvents.mockResolvedValue(
+      eventPage([
+        PROPOSAL,
+        { type: 'tool_result', payload: { actionId: 'act_1', ok: false, error: 'REVISION_CONFLICT' } },
+      ]),
+    )
+    renderDock()
+    await openPanelWithAwaitingRun()
+
+    await waitFor(() =>
+      expect(screen.getByTestId('agent-tool-action')).toHaveAttribute('data-status', 'failed'),
+    )
+    expect(screen.getByTestId('agent-action-state')).toHaveTextContent('改动没有完成')
+    expect(screen.getByTestId('agent-action-detail')).toHaveTextContent('REVISION_CONFLICT')
+  })
+})
+
+describe('拒绝与失败', () => {
+  it('拒绝生效后显示不会改动内容', async () => {
     renderDock()
     await openPanelWithAwaitingRun()
 
     fireEvent.click(screen.getByTestId('agent-action-reject'))
 
-    await waitFor(() => expect(rejectAction).toHaveBeenCalledWith('act_1', 'user'), {
-      timeout: 3000,
-    })
-    await waitFor(() =>
-      expect(screen.getByTestId('agent-action-feedback')).toHaveTextContent('不会执行任何写入'),
+    await waitFor(
+      () =>
+        expect(rejectAction).toHaveBeenCalledWith('act_1', {
+          reason: 'user',
+          scope: { runId: 'run_1', conversationId: 'conv_1' },
+        }),
+      { timeout: 4000 },
     )
+    await waitFor(() =>
+      expect(screen.getByTestId('agent-tool-action')).toHaveAttribute('data-status', 'rejected'),
+    )
+    expect(screen.getByTestId('agent-action-state')).toHaveTextContent('不会改动内容')
   })
 
-  it('失败时把原因说清楚，且不假装已经处理过', async () => {
+  it('授权过期这类明确失败按码说明，不标成不确定', async () => {
     confirmAction.mockRejectedValue(
-      new AgentApiError('does not match this target', 'AUTHORIZATION_REQUIRED', 403, 'scope_mismatch'),
+      new AgentApiError('authorization expired', 'AUTHORIZATION_REQUIRED', 403, 'expired'),
     )
     renderDock()
     await openPanelWithAwaitingRun()
@@ -201,30 +318,54 @@ describe('等待确认的工具提议', () => {
     fireEvent.click(screen.getByTestId('agent-action-confirm'))
 
     const feedback = await screen.findByTestId('agent-action-feedback', undefined, {
-      timeout: 3000,
+      timeout: 4000,
     })
     expect(feedback).toHaveAttribute('data-status', 'failed')
     expect(feedback).toHaveAttribute('role', 'alert')
-    expect(feedback).toHaveTextContent('不匹配')
-    // 提议仍在：用户还能再处理一次（或拒绝）。
-    expect(screen.getByTestId('agent-pending-action')).toBeInTheDocument()
-    expect(screen.getByTestId('agent-action-confirm')).not.toBeDisabled()
+    expect(feedback).toHaveTextContent('过期')
+    expect(screen.getByTestId('agent-tool-action')).toHaveAttribute('data-status', 'proposed')
+    expect(screen.queryByTestId('agent-action-uncertain')).toBeNull()
   })
 
-  it('没有动作标识时不给可点的按钮，也不发请求', async () => {
-    getRunEvents.mockResolvedValue(
-      proposalEvent({ callId: 'call_1', tool: 'note.create', arguments: { title: '课堂笔记' } }),
-    )
+  it('网络丢失只说「不确定是否送达」，按钮仍在（不擅自重发）', async () => {
+    confirmAction.mockRejectedValue(new Error('请求超时 (8000ms)'))
     renderDock()
     await openPanelWithAwaitingRun()
 
-    expect(screen.getByTestId('agent-action-missing-id')).toHaveTextContent('无法在这里确认')
+    fireEvent.click(screen.getByTestId('agent-action-confirm'))
+
+    const feedback = await screen.findByTestId('agent-action-feedback', undefined, {
+      timeout: 4000,
+    })
+    expect(feedback).toHaveTextContent('不确定')
+    expect(confirmAction).toHaveBeenCalledTimes(1)
+    expect(screen.getByTestId('agent-action-uncertain')).toHaveTextContent('不确定')
+    expect(screen.getByTestId('agent-tool-action')).toHaveAttribute('data-status', 'proposed')
+    // 还可以自己再决定一次；UI 不会背着他重发。
+    expect(screen.getByTestId('agent-action-confirm')).not.toBeDisabled()
+  })
+})
+
+describe('不是本次对话的动作', () => {
+  it('运行已经往下走时，残留提议不再给按钮（不给一条必然失败的路）', async () => {
+    renderDock()
+    await openPanelWithAwaitingRun()
+
+    // 没有确认、没有结果，但运行已经结束（例如服务端中断）。
+    getRun.mockResolvedValue({ ...AWAITING, state: 'cancelled' })
+    await waitFor(
+      () =>
+        expect(screen.getByTestId('agent-run-state')).toHaveAttribute('data-state', 'cancelled'),
+      { timeout: 4000 },
+    )
+
     expect(screen.queryByTestId('agent-action-confirm')).toBeNull()
     expect(screen.queryByTestId('agent-action-reject')).toBeNull()
-    expect(confirmAction).not.toHaveBeenCalled()
+    expect(screen.getByTestId('agent-action-orphan')).toHaveTextContent('不会再执行')
   })
 
-  it('不是等待确认时不显示这个面板', async () => {
+  it('运行没有待确认动作时不显示动作面板', async () => {
+    getRunEvents.mockResolvedValue(eventPage([]))
     getRun.mockResolvedValue({ ...AWAITING, state: 'running' })
     createRun.mockResolvedValue({ ...AWAITING, state: 'running' })
     renderDock()
@@ -236,6 +377,6 @@ describe('等待确认的工具提议', () => {
     await waitFor(() =>
       expect(screen.getByTestId('agent-run-state')).toHaveAttribute('data-state', 'running'),
     )
-    expect(screen.queryByTestId('agent-awaiting-confirmation')).toBeNull()
+    expect(screen.queryByTestId('agent-tool-actions')).toBeNull()
   })
 })
