@@ -17,7 +17,7 @@
  * | `document` / `lesson` / `practice` | 占位（或线程级讲解/练习窗格） | — | W4/W2/W6 |
  *
  * `defaultViewRegistry` 仍然是空表：注册是挂载方的显式决定（谁提供数据、谁接收
- * 提交由宿主负责）。需要“七类都可用”的宿主直接调用
+ * 提交由宿主负责）。需要“所有类型都可用”的宿主直接调用
  * {@link createWorkspaceContentRegistry}，它只要求注入 OpenUI 的 artifact 解析
  * 与提交回调——那是唯一无法由 W3 单方面决定的数据来源。
  */

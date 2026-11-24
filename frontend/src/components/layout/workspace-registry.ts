@@ -1,5 +1,5 @@
 /**
- * 应用壳使用的内容注册表（七类 `ContentRef` 全部登记）。
+ * 应用壳使用的内容注册表（`ContentRef` 的每个成员都登记）。
  *
  * 这是 `components/workspace-host/registry.ts` 的挂载方接线点：注册表本身归 W3，
  * 谁提供数据由宿主决定。壳只注入 OpenUI 的两个宿主回调，其它六类由各领域
