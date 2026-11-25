@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
-import { FileText, NotebookPen, Plus } from 'lucide-react'
+import { NotebookPen, Plus } from 'lucide-react'
 import { Link, useNavigate } from 'react-router-dom'
 
 import { ExternalLearningForm } from '@/components/goals/ExternalLearningForm'
@@ -310,12 +310,13 @@ export function NotesPage() {
   const totalCount = notes.status === 'ready' ? notes.data.total : 0
   /** 后端还有没加载进来的笔记；此时筛选与排序只覆盖已加载的部分，文案要说清。 */
   const partiallyLoaded = totalCount > loadedCount
+  const hasGoalFilter = goals.status === 'ready' && goals.data.length > 0
 
   return (
     <div className="space-y-6" data-testid="notes-page">
       <PageHeader
         title="笔记"
-        description="笔记的正文保存在本机数据库里。打开后会进入中央工作区，切换导航不会丢掉草稿。"
+        description="本地保存的学习笔记索引，可检索正文或关联外部学习原文。"
         actions={
           /* 新建笔记的唯一主按钮：空状态不再复制一份同文案的主按钮（UX 审计 F9）。 */
           <Button variant="primary" onClick={() => void createNewNote()} disabled={creating}>
@@ -335,8 +336,10 @@ export function NotesPage() {
         <div className="min-w-0 space-y-5">
       <section className={SURFACE_BLOCK}>
         <NoteSearch onOpen={openHit} />
-        <p className="px-4 pb-3 text-xs text-[var(--secondary)]">
-          搜索在全部笔记的标题与正文里查找，不受下面的页签和目标筛选影响。
+        <p data-testid="notes-search-scope-note" className="px-4 pb-3 text-xs text-[var(--secondary)]">
+          {hasGoalFilter
+            ? '搜索覆盖全部笔记的标题与正文，不受下方页签和目标筛选限制。'
+            : '搜索覆盖全部笔记的标题与正文，不受下方页签限制。'}
         </p>
       </section>
 
@@ -347,22 +350,30 @@ export function NotesPage() {
             data-testid="notes-navigation-note"
             className="text-xs text-[var(--secondary)]"
           >
-            选择一篇会在中央工作区打开，阅读与编辑都在那里。
+            点击条目将在中央工作区打开，切换导航不丢草稿。
           </p>
         </div>
-        <div className="mt-3 flex flex-wrap items-center gap-2" role="group" aria-label="笔记列表页签">
+        <div
+          className="mt-3 inline-flex flex-wrap items-center gap-1 rounded-control bg-[var(--surface-soft)] p-0.5"
+          role="group"
+          aria-label="笔记列表页签"
+        >
           <Button
-            variant={tab === 'all' ? 'default' : 'ghost'}
+            type="button"
+            variant={tab === 'all' ? 'secondary' : 'ghost'}
             aria-pressed={tab === 'all'}
             data-testid="notes-tab-all"
+            className="min-h-8 px-3 py-1 text-xs"
             onClick={() => setTab('all')}
           >
             全部笔记
           </Button>
           <Button
-            variant={tab === 'recent' ? 'default' : 'ghost'}
+            type="button"
+            variant={tab === 'recent' ? 'secondary' : 'ghost'}
             aria-pressed={tab === 'recent'}
             data-testid="notes-tab-recent"
+            className="min-h-8 px-3 py-1 text-xs"
             onClick={() => setTab('recent')}
           >
             最近编辑
@@ -392,7 +403,7 @@ export function NotesPage() {
           </div>
         ) : null}
 
-        {goals.status === 'ready' && goals.data.length > 0 ? (
+        {hasGoalFilter ? (
           <label htmlFor="notes-goal-filter" className="mt-3 flex flex-wrap items-center gap-2 text-xs text-[var(--secondary)]">
             按目标筛选
             <select
@@ -428,7 +439,7 @@ export function NotesPage() {
               </span>
               <div className="space-y-2.5">
                 {/* 同一个动作只留页头那一个主按钮：这里只指明入口，不再重复按钮。 */}
-                <p className="leading-relaxed">还没有笔记。用页面右上角的“新建笔记”创建第一篇，打开后会进入中央工作区。</p>
+                <p className="leading-relaxed">还没有笔记。点击右上角「新建笔记」开始记录。</p>
                 <Button asChild variant="secondary"><Link to={WORKSPACE_PATH}>去学习</Link></Button>
               </div>
             </div>
@@ -485,14 +496,30 @@ export function NotesPage() {
                         {openNoteIds.has(note.id) ? ' · 已在工作区打开' : ''}
                       </p>
                     </div>
-                    <div className="flex flex-wrap items-center gap-1">
-                      <Button variant="ghost" onClick={() => openNote(note)}>打开</Button>
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      <Button
+                        type="button"
+                        variant="secondary"
+                        className="min-h-8 px-3 py-1 text-xs"
+                        onClick={() => openNote(note)}
+                      >
+                        打开
+                      </Button>
                       {pending ? (
                         <>
+                          {pending.status === 'confirming' ? (
+                            <span
+                              data-testid={`notes-delete-prompt-${note.id}`}
+                              className="text-xs font-medium text-[var(--error-text)]"
+                            >
+                              确认移除？
+                            </span>
+                          ) : null}
                           <Button
                             ref={confirmButtonRef}
-                            variant="secondary"
-                            className="text-[var(--error-text)]"
+                            type="button"
+                            variant="destructive"
+                            className="min-h-8 px-3 py-1 text-xs"
                             data-testid={`notes-delete-confirm-${note.id}`}
                             title="从列表移除；正文与历史版本仍保存在本机"
                             disabled={pending.status === 'deleting'}
@@ -505,7 +532,9 @@ export function NotesPage() {
                                 : '确认删除'}
                           </Button>
                           <Button
+                            type="button"
                             variant="ghost"
+                            className="min-h-8 px-2.5 py-1 text-xs"
                             data-testid={`notes-delete-cancel-${note.id}`}
                             disabled={pending.status === 'deleting'}
                             onClick={() => cancelDelete(note.id)}
@@ -515,7 +544,9 @@ export function NotesPage() {
                         </>
                       ) : (
                         <Button
+                          type="button"
                           variant="ghost"
+                          className="min-h-8 px-2.5 py-1 text-xs text-[var(--error-text)] hover:bg-[var(--error-bg)]/60 hover:text-[var(--error-text)]"
                           data-testid={`notes-delete-${note.id}`}
                           ref={(element) => {
                             if (element) rowDeleteRefs.current.set(note.id, element)
@@ -579,19 +610,6 @@ export function NotesPage() {
               </p>
             </section>
           ) : null}
-
-          <section className={`${SURFACE_BLOCK} space-y-3 p-5 text-xs text-[var(--secondary)]`}>
-            <div className="flex items-center gap-2">
-              <FileText aria-hidden="true" className="h-4 w-4 text-[var(--primary)]" />
-              <h2 className={CARD_TITLE}>笔记与工作区</h2>
-            </div>
-            <p className="leading-relaxed">
-              打开任意笔记后，会在中央多标签工作区中展示；你可以与资料原文、学习单元分屏对照阅读。
-            </p>
-            <p className="leading-relaxed">
-              所有内容实时保存在本机数据库，切换导航不会丢失未保存的编辑草稿。
-            </p>
-          </section>
 
           <section className={`${SURFACE_BLOCK} space-y-3 p-5`} data-testid="create-linked-note-section">
             <h2 className={CARD_TITLE}>从外部来源新建笔记</h2>

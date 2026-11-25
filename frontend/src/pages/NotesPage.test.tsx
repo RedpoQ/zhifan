@@ -102,19 +102,36 @@ describe('NotesPage action hierarchy', () => {
     expect(newNote).toHaveLength(1)
     expect(newNote[0]!.closest('header')).not.toBeNull()
 
-    // 页面动作里只有一个实心主按钮。排除两类本来就不属于“页面动作”的控件：
-    // 页签是 `aria-pressed` 分段控件（视图状态），搜索提交是搜索框自己的提交键。
-    const actions = primaryControls(container).filter(
-      (element) =>
-        element.closest('[role="group"]') === null &&
-        element.closest('[data-testid="note-search"]') === null,
-    )
+    // 页面上（含页签与搜索框）总共只有一个实心主按钮，即页头的「新建笔记」。
+    const actions = primaryControls(container)
     expect(actions).toHaveLength(1)
     expect(actions[0]).toBe(newNote[0])
 
     // 空状态本身只留次级动作，不再与页头抢主按钮。
     const empty = screen.getByTestId('notes-empty')
     expect(primaryControls(empty as HTMLElement)).toHaveLength(0)
+  })
+
+  it('keeps primary <= 1 with listed notes, deduplicates workspace copy, and syncs search hint with goal filter (#160)', async () => {
+    readyNotes([NOTE], 1)
+    const { container } = renderNotes()
+
+    await screen.findByTestId('notes-list')
+    expect(primaryControls(container)).toHaveLength(1)
+    expect(screen.queryByRole('heading', { name: '笔记与工作区' })).not.toBeInTheDocument()
+    expect(screen.getByTestId('notes-search-scope-note')).not.toHaveTextContent('目标筛选')
+  })
+
+  it('mentions goal filter in search scope hint only when goal filter is available (#160)', async () => {
+    readyNotes([NOTE], 1)
+    listGoalsMock.mockResolvedValue({
+      goals: [{ id: 'goal_1', name: '线性代数', shortName: null } as never],
+      total: 1,
+    })
+    renderNotes()
+
+    await screen.findByTestId('notes-goal-filter')
+    expect(screen.getByTestId('notes-search-scope-note')).toHaveTextContent('目标筛选')
   })
 
   it('keeps the creating state on the single remaining entry', async () => {
@@ -363,11 +380,22 @@ describe('NotesPage 行内删除', () => {
     readyNotes([NOTE], 1)
     renderNotes()
 
-    fireEvent.click(await screen.findByTestId('notes-delete-note_1'))
+    const openBtn = await screen.findByRole('button', { name: '打开' })
+    const deleteEntry = screen.getByTestId('notes-delete-note_1')
+    expect(openBtn.className).toContain('border-[var(--border)]')
+    expect(deleteEntry.className).toContain('text-[var(--error-text)]')
+    expect(deleteEntry.className).not.toContain('border-[var(--border)]')
 
-    // 「不能一点就删」：确认前一个请求都不发，行也还在。
+    fireEvent.click(deleteEntry)
+
+    // 「不能一点就删」：确认前一个请求都不发，行也还在，并出现危险态确认与提示。
     expect(deleteNoteMock).not.toHaveBeenCalled()
-    expect(screen.getByTestId('notes-delete-confirm-note_1')).toHaveTextContent('确认删除')
+    expect(screen.getByTestId('notes-delete-prompt-note_1')).toHaveTextContent('确认移除？')
+    const confirmBtn = screen.getByTestId('notes-delete-confirm-note_1')
+    expect(confirmBtn).toHaveTextContent('确认删除')
+    expect(confirmBtn.className).toContain('bg-[var(--error-bg)]')
+    expect(confirmBtn.className).toContain('border-[var(--error-border)]')
+    expect(confirmBtn.className).toContain('text-[var(--error-text)]')
     expect(screen.getByTestId('notes-delete-cancel-note_1')).toBeInTheDocument()
     expect(screen.getByTestId('notes-list')).toHaveTextContent('二分查找要点')
   })

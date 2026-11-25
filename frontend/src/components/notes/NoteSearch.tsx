@@ -13,6 +13,7 @@
 
 import { useCallback, useState } from 'react'
 
+import { Button } from '@/components/ui/button'
 import { searchNotes, type NoteSearchHit, type NoteSearchMode } from '@/lib/clients/notes'
 
 export type NoteSearchProps = {
@@ -101,13 +102,14 @@ export function NoteSearch({ onOpen, pageSize = DEFAULT_PAGE_SIZE, search = sear
           placeholder="输入标题或正文中的词"
           className="min-h-8 min-w-0 flex-1 rounded-lg border border-[var(--field-border)] px-2 text-xs text-[var(--ink)] placeholder:text-[var(--muted)] focus-visible:outline-2 focus-visible:outline-[var(--ring)]"
         />
-        <button
+        <Button
           type="submit"
+          variant="secondary"
           data-testid="note-search-submit"
-          className="inline-flex min-h-8 items-center rounded-lg bg-[var(--primary)] px-3 text-xs font-semibold text-[var(--on-primary)]"
+          className="min-h-8 px-3 py-1 text-xs"
         >
           搜索
-        </button>
+        </Button>
       </form>
 
       {state.status === 'idle' ? (
@@ -129,17 +131,18 @@ export function NoteSearch({ onOpen, pageSize = DEFAULT_PAGE_SIZE, search = sear
           className="flex flex-wrap items-center gap-3 rounded-xl bg-[var(--surface-soft)] px-3 py-2 text-xs text-[var(--secondary)]"
         >
           <span>{state.message}</span>
-          <button
+          <Button
             type="button"
+            variant="secondary"
             data-testid="note-search-retry"
             onClick={() => {
               const text = query.trim()
               if (text) void run(text, 0)
             }}
-            className="rounded-lg border border-[var(--border)] px-2 py-1 font-semibold"
+            className="min-h-8 px-2.5 py-1 text-xs"
           >
             重试
-          </button>
+          </Button>
         </div>
       ) : null}
 
@@ -184,24 +187,26 @@ export function NoteSearch({ onOpen, pageSize = DEFAULT_PAGE_SIZE, search = sear
             <span data-testid="note-search-count">
               {pageStart}–{pageEnd} / {ready.total}
             </span>
-            <button
+            <Button
               type="button"
+              variant="secondary"
               data-testid="note-search-prev"
               disabled={!hasPrev}
               onClick={() => void run(ready.query, Math.max(0, ready.offset - ready.limit))}
-              className="inline-flex min-h-8 items-center rounded-lg border border-[var(--border)] px-2 disabled:opacity-40"
+              className="min-h-8 px-2.5 py-1 text-xs"
             >
               上一页
-            </button>
-            <button
+            </Button>
+            <Button
               type="button"
+              variant="secondary"
               data-testid="note-search-next"
               disabled={!hasNext}
               onClick={() => void run(ready.query, ready.offset + ready.limit)}
-              className="inline-flex min-h-8 items-center rounded-lg border border-[var(--border)] px-2 disabled:opacity-40"
+              className="min-h-8 px-2.5 py-1 text-xs"
             >
               下一页
-            </button>
+            </Button>
           </div>
         </>
       ) : null}

@@ -69,7 +69,10 @@ it('提交查询后按 FTS 结果渲染标题与片段', async () => {
 
   expect(screen.getByTestId('note-search-idle')).toBeInTheDocument()
   fireEvent.change(screen.getByTestId('note-search-input'), { target: { value: QUERY } })
-  fireEvent.click(screen.getByTestId('note-search-submit'))
+  const submitBtn = screen.getByTestId('note-search-submit')
+  expect(submitBtn.className).not.toContain('bg-[var(--primary)]')
+  expect(submitBtn.className).toContain('border-[var(--border)]')
+  fireEvent.click(submitBtn)
 
   const results = await screen.findByTestId('note-search-results')
   expect(results).toHaveTextContent(HIT_TITLE)
@@ -92,7 +95,10 @@ it('短查询明确显示子串匹配模式', async () => {
   render(<NoteSearch />)
 
   fireEvent.change(screen.getByTestId('note-search-input'), { target: { value: SHORT_QUERY } })
-  fireEvent.click(screen.getByTestId('note-search-submit'))
+  const submitBtn = screen.getByTestId('note-search-submit')
+  expect(submitBtn.className).not.toContain('bg-[var(--primary)]')
+  expect(submitBtn.className).toContain('border-[var(--border)]')
+  fireEvent.click(submitBtn)
 
   expect(await screen.findByTestId('note-search-mode')).toHaveTextContent(COPY.minChars)
 })
@@ -102,7 +108,10 @@ it('没有匹配是空状态，不是错误', async () => {
   render(<NoteSearch />)
 
   fireEvent.change(screen.getByTestId('note-search-input'), { target: { value: MISSING_QUERY } })
-  fireEvent.click(screen.getByTestId('note-search-submit'))
+  const submitBtn = screen.getByTestId('note-search-submit')
+  expect(submitBtn.className).not.toContain('bg-[var(--primary)]')
+  expect(submitBtn.className).toContain('border-[var(--border)]')
+  fireEvent.click(submitBtn)
 
   expect(await screen.findByTestId('note-search-empty')).toHaveTextContent(MISSING_QUERY)
   expect(screen.queryByTestId('note-search-error')).toBeNull()
@@ -121,7 +130,10 @@ it('请求失败显示错误与重试，不伪装成空结果', async () => {
   render(<NoteSearch />)
 
   fireEvent.change(screen.getByTestId('note-search-input'), { target: { value: '区间减半' } })
-  fireEvent.click(screen.getByTestId('note-search-submit'))
+  const submitBtn = screen.getByTestId('note-search-submit')
+  expect(submitBtn.className).not.toContain('bg-[var(--primary)]')
+  expect(submitBtn.className).toContain('border-[var(--border)]')
+  fireEvent.click(submitBtn)
 
   const error = await screen.findByTestId('note-search-error')
   expect(error).toHaveTextContent(COPY.migrationRequired)
@@ -147,7 +159,10 @@ it('分页按钮按 offset 前进后退，并保留查询词', async () => {
   render(<NoteSearch pageSize={1} />)
 
   fireEvent.change(screen.getByTestId('note-search-input'), { target: { value: SHORT_QUERY } })
-  fireEvent.click(screen.getByTestId('note-search-submit'))
+  const submitBtn = screen.getByTestId('note-search-submit')
+  expect(submitBtn.className).not.toContain('bg-[var(--primary)]')
+  expect(submitBtn.className).toContain('border-[var(--border)]')
+  fireEvent.click(submitBtn)
   await screen.findByTestId('note-search-results')
 
   expect(screen.getByTestId('note-search-prev')).toBeDisabled()
@@ -169,7 +184,10 @@ it('点击结果把命中项交给宿主打开', async () => {
   render(<NoteSearch onOpen={(item) => opened.push(`${item.id}@${item.revision}`)} />)
 
   fireEvent.change(screen.getByTestId('note-search-input'), { target: { value: '区间减半' } })
-  fireEvent.click(screen.getByTestId('note-search-submit'))
+  const submitBtn = screen.getByTestId('note-search-submit')
+  expect(submitBtn.className).not.toContain('bg-[var(--primary)]')
+  expect(submitBtn.className).toContain('border-[var(--border)]')
+  fireEvent.click(submitBtn)
   fireEvent.click(await screen.findByTestId('note-search-hit-note-1'))
 
   expect(opened).toEqual(['note-1@2'])
@@ -180,7 +198,10 @@ it('空白查询回到未搜索状态，不发请求', async () => {
   render(<NoteSearch />)
 
   fireEvent.change(screen.getByTestId('note-search-input'), { target: { value: '   ' } })
-  fireEvent.click(screen.getByTestId('note-search-submit'))
+  const submitBtn = screen.getByTestId('note-search-submit')
+  expect(submitBtn.className).not.toContain('bg-[var(--primary)]')
+  expect(submitBtn.className).toContain('border-[var(--border)]')
+  fireEvent.click(submitBtn)
 
   expect(screen.getByTestId('note-search-idle')).toBeInTheDocument()
   expect(calls).toHaveLength(0)

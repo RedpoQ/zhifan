@@ -20,4 +20,29 @@ describe('shared Button', () => {
     expect(link).toHaveClass('rounded-md')
     expect(link).not.toHaveClass('rounded-xl')
   })
+  it('supports primary, secondary default, destructive, ghost, and link hierarchy variants', () => {
+    render(
+      <>
+        <Button variant="primary">主动作</Button>
+        <Button>默认次级</Button>
+        <Button variant="destructive">危险确认</Button>
+        <Button variant="ghost">行内动作</Button>
+        <Button variant="link">文字链接</Button>
+      </>,
+    )
+    expect(screen.getByRole('button', { name: '主动作' }).className).toContain('bg-[var(--primary)]')
+    const secondary = screen.getByRole('button', { name: '默认次级' })
+    expect(secondary.className).toContain('border-[var(--border)]')
+    expect(secondary.className).not.toContain('bg-[var(--primary)]')
+    const destructive = screen.getByRole('button', { name: '危险确认' })
+    expect(destructive.className).toContain('border-[var(--error-border)]')
+    expect(destructive.className).toContain('bg-[var(--error-bg)]')
+    expect(destructive.className).toContain('text-[var(--error-text)]')
+    const ghost = screen.getByRole('button', { name: '行内动作' })
+    expect(ghost.className).toContain('hover:bg-[var(--state-hover)]')
+    expect(ghost.className).not.toContain('border-[var(--border)]')
+    const link = screen.getByRole('button', { name: '文字链接' })
+    expect(link.className).toContain('text-[var(--primary)]')
+    expect(link.className).toContain('hover:underline')
+  })
 })
