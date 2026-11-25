@@ -25,7 +25,8 @@
 | --- | --- | --- |
 | 这个项目是什么、从哪开始 | [README.md](../README.md) | ACTIVE |
 | Coding Agent 开工规则 | [AGENTS.md](../AGENTS.md) | ACTIVE |
-| 产品定位、用户、边界、原则 | [PRODUCT_CHARTER.md](PRODUCT_CHARTER.md) | ACTIVE |
+| **产品定义（是什么 / 给谁 / 边界 / 怎么算成）** | **[PRODUCT_DEFINITION.md](PRODUCT_DEFINITION.md)** —— 唯一来源，其它文档只许链接 | ACTIVE |
+| 产品使命与长期原则 | [PRODUCT_CHARTER.md](PRODUCT_CHARTER.md) | ACTIVE |
 | 目标行为、范围、验收场景 | [PRD.md](PRD.md) | ACTIVE |
 | Evidence / Interpretation / Verification / Policy 语义 | [LEARNING_MODEL_V1.md](LEARNING_MODEL_V1.md) | ACTIVE |
 | 目标交互原则（已批准的 UX 基线） | [UX_BASELINE.md](UX_BASELINE.md) | ACTIVE |
@@ -101,12 +102,21 @@
   失效源码路径是历史，不要求修。
 - 结构规则与机检门禁仍是 [ARCHITECTURE_GATE](ARCHITECTURE_GATE.md) 与 [TEST_GATE](TEST_GATE.md)，本文件不新增放行标准。
 
-## 7. 冲突裁决记录（当前无未决冲突）
+## 7. 冲突裁决记录
+
+### 7.1 已裁决
 
 | 主题 | 裁决结论（2026-11-24） | 依据 |
 | --- | --- | --- |
 | 独立审查触发条件 | 采纳 [REVIEW_POLICY.md](REVIEW_POLICY.md) §2（默认不派，按需触发），同步更新 [AGENTS.md](../AGENTS.md) §Review | [DECISIONS.md](DECISIONS.md) |
 | 一级导航形态 | 采纳单一学习线程入口（「开始新学习」→ `/`），取消四项一级导航硬约束，同步更新 [PRD.md](PRD.md) §5 与 [UX_BASELINE.md](UX_BASELINE.md) | [DECISIONS.md](DECISIONS.md) |
+
+### 7.2 未裁决（2026-11-25 核对新增，裁决前不要选边）
+
+| 主题 | 双方 | 临时处置 |
+| --- | --- | --- |
+| 交互基准 | issue `#133`「三栏定版…唯一基准」↔ [PR #135](https://github.com/RedpoQ/zhifan-learning/pull/135)（`DRAFT`，按相关内容自由开窗） | 按 `#133` 现状实施前需先裁决；不把任一侧当新规范写入文档 |
+| Exam/Mastery 是否参与 Policy 选择 | [PRODUCT_CHARTER.md](PRODUCT_CHARTER.md) §7「不同之处主要在 Policy」↔ [DETERMINISTIC_POLICY_CONTRACT.md](DETERMINISTIC_POLICY_CONTRACT.md)「Goal mode (exam/mastery) … not selection-active」 | 改 Policy 前必须先裁决；现状以合同为准（模式不参与选择） |
 
 本表是职责索引，不新增放行标准。用户对本任务的明确指令与 [GIT_WORKFLOW](GIT_WORKFLOW.md) 决定授权范围；
 历史任务授权不能套用于新任务。

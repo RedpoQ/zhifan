@@ -874,3 +874,19 @@ CSS 仍有不写 `url(` 的资源引用（`image-set("https://…" 1x)`、`@font
 2. **一级导航**：正式采纳单一学习线程入口（「开始新学习」→ `/`），取消 2026-11-08「四项一级导航」硬约束，同步更新 `docs/PRD.md` §5 与 `docs/UX_BASELINE.md`。
 
 原因：日常小步垂直切片已有 `scripts/verify.sh`、静态架构门禁（G1–G10）和 CI 兜底；单一入口已落入主线并成为当前真实用户旅程基线。
+
+## 2026-11-25：产品定义收敛为单一来源（定义板）
+
+决定：
+1. 新增 [`docs/PRODUCT_DEFINITION.md`](PRODUCT_DEFINITION.md)（`DEF-01`–`DEF-06`）为**产品定义的唯一来源**；
+   `PRODUCT_CHARTER.md` 与 `PRD.md` 只链接、不复述定义。定义取「两条入口（自由探索 / 教材陪学）+ 一个教练 + 一个工作台」。
+2. `PRD.md` 的 `P0-05` 拆为 `P0-05a`（产品内教学）与 `P0-05b`（手动复习与再次验证），解决 #112 / #114 同号。
+3. `.github/ISSUE_TEMPLATE/task.md` 增必填「依据:」字段（`DEF-nn` 或 ADR 编号）；填不出来的是定义提议，不是任务。
+
+原因：同一件事在 charter 里是「文档修订提案」、在 PRD 里是「已定」、在 issue 里已按 P0 分解排队；
+52 个开放 issue 分属四套产品定义（v0.2 资料优先 / 连续性 P0 / 教练工作台 / Agent 设计），
+issue 成为唯一仍在被写入的定义载体。收敛前不清理这三处状态差，会持续产生互斥的新任务。
+
+未取代：charter 的使命、长期原则与边界；`LEARNING_MODEL_V1` 的 Evidence/Policy 语义；PRD 的旅程与验收场景。
+仍待裁决（不属本条）：`#133` 固定三栏 ↔ PR #135 按内容自由开窗；Exam/Mastery 是否参与 Policy 选择
+（charter §7 ↔ `DETERMINISTIC_POLICY_CONTRACT.md`）。
