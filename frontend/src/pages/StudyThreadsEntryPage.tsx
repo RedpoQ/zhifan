@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from 'react'
-import { Link, useNavigate } from 'react-router-dom'
+import { Link, useNavigate, useSearchParams } from 'react-router-dom'
 import { ArrowRight, Calendar, Plus } from 'lucide-react'
 
 import { SourcePicker } from '@/components/study-thread/SourcePicker'
@@ -12,6 +12,7 @@ import {
   listStudyThreads,
   nextIdempotencyKey,
   notifyStudyThreadsChanged,
+  subscribeStudyThreadsChanged,
   type StudyThreadSourceRef,
   type StudyThreadSummary,
 } from '@/lib/clients/study-threads'
@@ -27,11 +28,18 @@ function formatDue(iso: string | null): string | null {
 }
 
 export function StudyThreadsEntryPage() {
+  const [searchParams] = useSearchParams()
+  const urlDocumentId = searchParams.get('documentId')?.trim() || ''
+  return <StudyThreadsEntryView key={urlDocumentId || 'default'} urlDocumentId={urlDocumentId} />
+}
+
+function StudyThreadsEntryView({ urlDocumentId }: { urlDocumentId: string }) {
   const navigate = useNavigate()
 
   const [problemStatement, setProblemStatement] = useState('')
   const [title, setTitle] = useState('')
-  const [showSourcePicker, setShowSourcePicker] = useState(false)
+  const [preselectedDocumentId, setPreselectedDocumentId] = useState(urlDocumentId)
+  const [showSourcePicker, setShowSourcePicker] = useState(Boolean(urlDocumentId))
   const [sourceRef, setSourceRef] = useState<StudyThreadSourceRef | null>(null)
   const [creating, setCreating] = useState(false)
   const [createError, setCreateError] = useState<string | null>(null)
@@ -45,6 +53,12 @@ export function StudyThreadsEntryPage() {
     setLoading(true)
     setLoadError(null)
     setReloadTick((t) => t + 1)
+  }, [])
+
+  useEffect(() => {
+    return subscribeStudyThreadsChanged(() => {
+      setReloadTick((t) => t + 1)
+    })
   }, [])
 
   useEffect(() => {
@@ -134,17 +148,24 @@ export function StudyThreadsEntryPage() {
               >
                 {sourceRef
                   ? `已选资料定位（${sourceRef.documentId.slice(0, 12)}…）`
-                  : '关联一份资料位置（可选）'}
+                  : preselectedDocumentId
+                    ? '已预选资料（请选择学习单元）'
+                    : '关联一份资料位置（可选）'}
               </Button>
             </div>
           </div>
 
           {showSourcePicker && (
             <SourcePicker
-              initialSource={sourceRef}
+              key={sourceRef?.documentId ?? (preselectedDocumentId || 'none')}
+              initialSource={
+                sourceRef ??
+                (preselectedDocumentId ? { documentId: preselectedDocumentId, learningUnitId: '' } : null)
+              }
               submitLabel="使用该资料位置"
               onConfirm={(next) => {
                 setSourceRef(next)
+                if (!next) setPreselectedDocumentId('')
                 setShowSourcePicker(false)
               }}
               onCancel={() => setShowSourcePicker(false)}
@@ -189,9 +210,6 @@ export function StudyThreadsEntryPage() {
       <section className={`${SURFACE_BLOCK} space-y-3 p-5`} aria-label="最近的学习线程">
         <div className="flex items-center justify-between gap-2">
           <h2 className={CARD_TITLE}>进行中的学习线程</h2>
-          <Button type="button" variant="ghost" onClick={handleRefresh}>
-            刷新列表
-          </Button>
         </div>
 
         {loading ? (
@@ -208,7 +226,7 @@ export function StudyThreadsEntryPage() {
               <Button type="button" variant="secondary" onClick={handleRefresh}>
                 重试
               </Button>
-              <Button asChild variant="ghost">
+              <Button asChild variant="link">
                 <Link to="/settings?tab=settings-service">检查服务状态</Link>
               </Button>
             </div>

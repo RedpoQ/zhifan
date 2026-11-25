@@ -893,4 +893,17 @@ describe('StudyThreadPage (V4 multi-pane workbench)', () => {
       expect(tab.className).toContain('min-h-11')
     }
   })
+
+  it('uses compact auto-sizing draft textarea instead of oversized fixed rows (#160)', async () => {
+    getBundleMock.mockResolvedValue(fixtureBundle())
+    renderThread()
+
+    const draftBody = (await screen.findByLabelText('作品笔记正文')) as HTMLTextAreaElement
+    expect(draftBody).toHaveAttribute('rows', '3')
+    expect(draftBody.className).toContain('min-h-[88px]')
+    expect(draftBody.className).toContain('max-h-[480px]')
+    expect(draftBody.className).toContain('resize-y')
+    expect(draftBody.className).toContain('focus-visible:outline-2')
+    expect(draftBody.className).toContain('placeholder:text-[var(--muted)]')
+  })
 })

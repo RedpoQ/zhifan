@@ -1,6 +1,6 @@
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
-import { MemoryRouter, Route, Routes } from 'react-router-dom'
+import { MemoryRouter, Route, Routes, useLocation } from 'react-router-dom'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 
 import * as api from '@/lib/api'
@@ -181,4 +181,45 @@ it('a polling connection failure remains unknown and refresh can confirm ready',
   expect(globalThis.document.querySelector('a[href="/analysis/new"]')).not.toBeNull()
   vi.useRealTimers()
   await waitFor(() => expect(api.getDocumentById).toHaveBeenCalledTimes(2))
+})
+
+function EntryRouteProbe() {
+  const loc = useLocation()
+  return <output data-testid="entry-route">{`${loc.pathname}${loc.search}`}</output>
+}
+
+it('removes misleading breadcrumb, avoids empty copy duplication, and links to start a study thread (#160)', async () => {
+  vi.mocked(api.getDocuments)
+    .mockResolvedValueOnce({ documents: [], total: 0 })
+    .mockResolvedValueOnce({ documents: [item('ready', 'doc-a'), item('ready', 'doc-b')], total: 2 })
+
+  const emptyView = renderPage()
+  expect(await screen.findByText('还没有已保存的资料')).toBeInTheDocument()
+  expect(screen.queryByText(/组织\s*→\s*理解/)).not.toBeInTheDocument()
+  expect(screen.queryByText(/选择上方/)).not.toBeInTheDocument()
+  emptyView.unmount()
+
+  const { container } = render(
+    <MemoryRouter initialEntries={['/upload']}>
+      <Routes>
+        <Route path="/upload" element={<UploadPage />} />
+        <Route path="/" element={<EntryRouteProbe />} />
+      </Routes>
+    </MemoryRouter>,
+  )
+
+  const startLinks = await screen.findAllByRole('link', { name: '用这份资料开始学习' })
+  expect(startLinks).toHaveLength(2)
+  expect(startLinks[0]).toHaveAttribute('href', '/?documentId=doc-a')
+  expect(startLinks[0]!.className).not.toContain('bg-[var(--primary)]')
+
+  // UploadPage 自身不渲染任何实心主按钮，把唯一 primary 留给 UploadCard。
+  const primaryInPage = Array.from(container.querySelectorAll('a, button')).filter((el) =>
+    (el.getAttribute('class') ?? '').includes('bg-[var(--primary)]'),
+  )
+  expect(primaryInPage).toHaveLength(0)
+
+  await userEvent.click(startLinks[0]!)
+  expect(screen.getByTestId('entry-route')).toHaveTextContent('/?documentId=doc-a')
+  expect(JSON.parse(localStorage.getItem('zhifan.current-document')!).id).toBe('doc-a')
 })

@@ -218,6 +218,15 @@ function StudyThreadWorkspace({ threadId }: { threadId: string }) {
   const [activeCompactPane, setActiveCompactPane] = useState<ThreadPaneId>(() => openPanes[0] ?? 'explain')
   const [emptyDraftCoachHint, setEmptyDraftCoachHint] = useState(false)
   const draftBodyRef = useRef<HTMLTextAreaElement | null>(null)
+
+  useEffect(() => {
+    const el = draftBodyRef.current
+    if (!el) return
+    el.style.height = 'auto'
+    if (el.scrollHeight > 0) {
+      el.style.height = `${Math.min(el.scrollHeight, 480)}px`
+    }
+  }, [draft.body, activeCompactPane, isCompactViewport, openPanes])
   const [paneWeights, setPaneWeights] = useState<Record<ThreadPaneId, number>>(readPaneWeights)
   const paneWeightsRef = useRef<Record<ThreadPaneId, number>>(paneWeights)
   const panesContainerRef = useRef<HTMLDivElement | null>(null)
@@ -1036,7 +1045,7 @@ function StudyThreadWorkspace({ threadId }: { threadId: string }) {
               <textarea
                 id="artifact-note-body"
                 ref={draftBodyRef}
-                rows={8}
+                rows={3}
                 value={draft.body}
                 onChange={(event) => {
                   if (emptyDraftCoachHint && event.target.value.trim()) {
@@ -1045,7 +1054,7 @@ function StudyThreadWorkspace({ threadId }: { threadId: string }) {
                   handleDraftChange({ body: event.target.value })
                 }}
                 placeholder="在这里撰写你的核心稿件、汇报提纲或理解表达，教练和检验都会基于这里已经保存的最新版本…"
-                className="w-full rounded-control border border-[var(--field-border)] bg-[var(--panel-bg)] p-3 text-sm leading-relaxed text-[var(--ink)] placeholder:text-[var(--muted)] focus-visible:outline-2 focus-visible:outline-[var(--ring)]"
+                className="min-h-[88px] max-h-[480px] w-full resize-y overflow-y-auto rounded-control border border-[var(--field-border)] bg-[var(--panel-bg)] p-3 text-sm leading-relaxed text-[var(--ink)] placeholder:text-[var(--muted)] focus-visible:outline-2 focus-visible:outline-[var(--ring)]"
               />
               {draft.localFallbackError && (
                 <p

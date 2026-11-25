@@ -1,8 +1,9 @@
-import { fireEvent, render, screen } from '@testing-library/react'
+import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { MemoryRouter } from 'react-router-dom'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
-import { listStudyThreads } from '@/lib/clients/study-threads'
+import { getDocuments, getLearningUnits } from '@/lib/api'
+import { listStudyThreads, notifyStudyThreadsChanged } from '@/lib/clients/study-threads'
 import { StudyThreadsEntryPage } from './StudyThreadsEntryPage'
 
 vi.mock('@/lib/clients/study-threads', async (importOriginal) => {
@@ -14,12 +15,25 @@ vi.mock('@/lib/clients/study-threads', async (importOriginal) => {
   }
 })
 
+vi.mock('@/lib/api', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('@/lib/api')>()
+  return {
+    ...actual,
+    getDocuments: vi.fn(),
+    getLearningUnits: vi.fn(),
+  }
+})
+
 const listThreadsMock = vi.mocked(listStudyThreads)
+const getDocumentsMock = vi.mocked(getDocuments)
+const getLearningUnitsMock = vi.mocked(getLearningUnits)
 
 describe('StudyThreadsEntryPage (#157 & #154)', () => {
   beforeEach(() => {
     vi.clearAllMocks()
     listThreadsMock.mockResolvedValue({ threads: [], nextCursor: null })
+    getDocumentsMock.mockResolvedValue({ documents: [], total: 0 })
+    getLearningUnitsMock.mockResolvedValue({ documentId: 'doc-123', units: [], total: 0 })
   })
 
   it('explains why submit is disabled when problem is empty and enables once filled', async () => {
@@ -45,5 +59,60 @@ describe('StudyThreadsEntryPage (#157 & #154)', () => {
     expect(document.getElementById('new-thread-submit-hint')).toHaveTextContent(
       '会自动创建专属作品草稿笔记与教练对话，不覆盖已有笔记。',
     )
+  })
+
+  it('removes 刷新列表 noise, auto-refreshes on thread change, and keeps primary <= 1 (#160)', async () => {
+    const { container } = render(
+      <MemoryRouter>
+        <StudyThreadsEntryPage />
+      </MemoryRouter>,
+    )
+
+    await screen.findByRole('heading', { name: '进行中的学习线程' })
+    expect(screen.queryByRole('button', { name: '刷新列表' })).not.toBeInTheDocument()
+    expect(listThreadsMock).toHaveBeenCalledTimes(1)
+
+    act(() => {
+      notifyStudyThreadsChanged()
+    })
+    await waitFor(() => expect(listThreadsMock).toHaveBeenCalledTimes(2))
+
+    const primaryButtons = Array.from(container.querySelectorAll('button, a')).filter((el) =>
+      (el.getAttribute('class') ?? '').includes('bg-[var(--primary)]'),
+    )
+    expect(primaryButtons).toHaveLength(1)
+  })
+
+  it('auto-opens SourcePicker with documentId preselected from query param (#160)', async () => {
+    getDocumentsMock.mockResolvedValue({
+      documents: [
+        {
+          id: 'doc-123',
+          title: '数据结构讲义',
+          fileName: 'ds.md',
+          pageCount: 1,
+          chunkCount: 2,
+          status: 'ready',
+          createdAt: '2026-11-20T00:00:00Z',
+        },
+      ],
+      total: 1,
+    })
+
+    const { container } = render(
+      <MemoryRouter initialEntries={['/?documentId=doc-123']}>
+        <StudyThreadsEntryPage />
+      </MemoryRouter>,
+    )
+
+    expect(await screen.findByRole('button', { name: '已预选资料（请选择学习单元）' })).toBeInTheDocument()
+    const docSelect = (await screen.findByLabelText('资料文档')) as HTMLSelectElement
+    expect(docSelect.value).toBe('doc-123')
+    expect(getLearningUnitsMock).toHaveBeenCalledWith('doc-123')
+
+    const primaryButtons = Array.from(container.querySelectorAll('button, a')).filter((el) =>
+      (el.getAttribute('class') ?? '').includes('bg-[var(--primary)]'),
+    )
+    expect(primaryButtons).toHaveLength(1)
   })
 })

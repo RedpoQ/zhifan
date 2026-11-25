@@ -1,11 +1,12 @@
 import { useEffect, useState } from 'react'
-import { BookOpen, FileText, Loader2, RefreshCcw } from 'lucide-react'
+import { ArrowRight, BookOpen, FileText, Loader2, RefreshCcw } from 'lucide-react'
 import { Link } from 'react-router-dom'
 
 import { Alert, AlertDescription } from '@/components/ui/alert'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Card, CardContent, CardDescription, CardHeader } from '@/components/ui/card'
+import { PageHeader } from '@/components/ui/page-header'
 import { Skeleton } from '@/components/ui/skeleton'
 import { UploadCard } from '@/components/workspace/UploadCard'
 import { getDocuments } from '@/lib/api'
@@ -38,13 +39,21 @@ function locationCount(item: DocumentListItem) {
 
 function MaterialActions({ documentId }: { documentId: string }) {
   return (
-    <div className="flex flex-wrap gap-2">
-      <Button variant="primary" asChild>
+    <div className="flex flex-wrap items-center gap-2">
+      <Button variant="secondary" asChild>
+        <Link
+          to={`/?documentId=${encodeURIComponent(documentId)}`}
+          onClick={() => saveCurrentDocumentId(documentId)}
+        >
+          <ArrowRight className="h-4 w-4" aria-hidden="true" />用这份资料开始学习
+        </Link>
+      </Button>
+      <Button variant="ghost" asChild>
         <Link to={`/analysis/${documentId}`} onClick={() => saveCurrentDocumentId(documentId)}>
           <BookOpen className="h-4 w-4" aria-hidden="true" />打开学习单元
         </Link>
       </Button>
-      <Button asChild variant="ghost">
+      <Button asChild variant="link">
         <Link to={`/history/${documentId}`}>学习历史</Link>
       </Button>
     </div>
@@ -139,11 +148,10 @@ export function UploadPage() {
       data-material-count={documents.length}
       data-poll-status={pollMessage ? (pollMessage.includes('已停止自动查询') ? 'exhausted' : 'unconfirmed') : 'none'}
     >
-      <header className="space-y-2">
-        <p className="text-xs font-medium text-muted-foreground">组织 → 理解 → 训练 → 复习</p>
-        <h1 className="text-3xl font-semibold tracking-tight">资料中心</h1>
-        <p className="text-sm leading-6 text-muted-foreground">从一份资料开始。选择学习单元后，可阅读完整正文，也可直接主动回忆；AI 学习任务为可选入口。</p>
-      </header>
+      <PageHeader
+        title="资料中心"
+        description="导入本地资料后，可直接用这份资料开始学习线程，或按学习单元阅读与回忆。"
+      />
       <div className="grid items-start gap-6 lg:grid-cols-[minmax(0,1fr)_280px]">
         {/* 壳只留一个 `main` landmark（UX 审计 F6）：这里是页面内的一块内容。 */}
         <section className="min-w-0 space-y-6">
@@ -187,14 +195,14 @@ export function UploadPage() {
                   {isLoadingDocuments ? '正在确认资料列表…' : documentsError ? '资料数量暂不可用' : `共 ${documents.length} 份资料`}
                 </p>
               </div>
-              <Button variant="secondary" onClick={refresh} disabled={isLoadingDocuments}>
+              <Button variant="ghost" onClick={refresh} disabled={isLoadingDocuments}>
                 <RefreshCcw className="h-4 w-4" aria-hidden="true" />刷新资料
               </Button>
             </div>
             {documentsError && <Alert variant="destructive"><p className="mb-1 font-medium">资料列表加载失败</p><AlertDescription>{documentsError}。下方如有资料，仅为上次加载结果。</AlertDescription></Alert>}
             {isLoadingDocuments && <div role="status" className="space-y-3"><span className="text-sm text-muted-foreground">正在加载已保存的资料…</span><Skeleton className="h-24 w-full" /><Skeleton className="h-24 w-full" /></div>}
             {!isLoadingDocuments && !documentsError && documents.length === 0 && (
-              <Card><CardContent className="py-8 text-center"><FileText className="mx-auto mb-3 h-6 w-6 text-muted-foreground" aria-hidden="true" /><h3 className="font-medium">还没有已保存的资料</h3><p className="mt-2 text-sm text-muted-foreground">选择上方的本地文件开始，解析状态将在这里显示。</p></CardContent></Card>
+              <Card><CardContent className="py-8 text-center"><FileText className="mx-auto mb-3 h-6 w-6 text-muted-foreground" aria-hidden="true" /><h3 className="font-medium">还没有已保存的资料</h3><p className="mt-2 text-sm text-muted-foreground">导入完成后的资料会列在这里，你可以直接用资料开始学习线程，或打开学习单元阅读。</p></CardContent></Card>
             )}
             <div className="space-y-3" aria-busy={isLoadingDocuments}>
               {documents.map((item) => (
@@ -214,7 +222,7 @@ export function UploadPage() {
                       <p className="text-xs text-muted-foreground">{locationCount(item)} · {item.chunkCount} 个文本块 · 导入于 {formatDate(item.createdAt)}</p>
                       {item.status === 'processing' && <p className="inline-flex items-center gap-2 text-xs text-muted-foreground"><Loader2 className="h-3 w-3 motion-safe:animate-spin" aria-hidden="true" />最后确认的状态为解析中，刷新可查看最新状态。</p>}
                     </div>
-                    {item.status === 'ready' ? <MaterialActions documentId={item.id} /> : <Button asChild variant="ghost"><Link to={`/history/${item.id}`}>查看已有历史</Link></Button>}
+                    {item.status === 'ready' ? <MaterialActions documentId={item.id} /> : <Button asChild variant="link"><Link to={`/history/${item.id}`}>查看已有历史</Link></Button>}
                   </CardContent>
                 </Card>
               ))}
@@ -224,7 +232,7 @@ export function UploadPage() {
         <aside className="space-y-4">
           <Card>
             <CardHeader><h2 className="font-semibold">导入之后</h2><CardDescription>资料解析不等于学会，也不会自动生成 AI 任务。</CardDescription></CardHeader>
-            <CardContent><ol className="space-y-4 text-sm leading-6 text-muted-foreground"><li><span className="font-medium text-foreground">1. 选择学习单元</span><br />首次进入时按当前资料生成规则单元。</li><li><span className="font-medium text-foreground">2. 阅读或直接回忆</span><br />摘要只是预览；阅读不是回忆的前置条件。</li><li><span className="font-medium text-foreground">3. 自主核对与再次复习</span><br />保存记录后核对冻结参考，从资料历史访问已有记录。</li></ol></CardContent>
+            <CardContent><ol className="space-y-4 text-sm leading-6 text-muted-foreground"><li><span className="font-medium text-foreground">1. 用这份资料开始学习</span><br />在已解析资料上点击「用这份资料开始学习」，关联资料进入学习线程。</li><li><span className="font-medium text-foreground">2. 按单元阅读或回忆</span><br />也可打开学习单元阅读完整正文，或直接主动回忆（无需配置 AI）。</li><li><span className="font-medium text-foreground">3. 回看历史记录</span><br />从「学习历史」访问保存过的作答与冻结参考。</li></ol></CardContent>
           </Card>
           <Card><CardHeader><h2 className="font-semibold">当前边界</h2></CardHeader><CardContent className="space-y-3 text-sm leading-6 text-muted-foreground"><p>暂不支持扫描版 PDF / OCR、旧版 .ppt / .doc 或多文档合并。</p><p>PDF 页码、PPTX 幻灯片、DOCX 逻辑位置各有不同；阅读页会说明来源与提取限制。</p><p>自主核对是你的主观记录，不是系统评分或掌握证明。</p></CardContent></Card>
         </aside>
