@@ -18,7 +18,10 @@ this package):
 * ``GET /api/artifacts/explainers`` — the read-only cache read; never writes.
 
 Both explainer routes return the same HTTP DTO envelope,
-``{status, complexity, provenance, artifact}``, built by the service. The
+``{status, complexity, provenance, materialScope, artifact}``, built by the
+service. ``materialScope`` is ``"material"`` when the explanation is grounded in
+a bound learning unit and ``"none"`` when the thread has no material (a normal
+input, not an error — see ``PRODUCT_DEFINITION.md`` DEF-03). The
 generic ``GET /api/artifacts/{artifactId}`` below still returns the bare
 ``ArtifactView`` (the OpenUI decoder contract) and the stored document is never
 rewritten by a read.

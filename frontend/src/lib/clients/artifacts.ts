@@ -26,6 +26,12 @@ export type ArtifactKind = 'openui' | 'lesson' | 'interactive_html'
 export interface UnitExplainerDocument {
   kind: 'interactive_html'
   complexity: 'interactive' | 'static_card'
+  /**
+   * 讲解依据：`material` 表示对照了绑定的学习单元（可引用原文、页码），
+   * `none` 表示这条线程没有资料，讲解来自一般知识（不是来自用户资料）。
+   * 由后端单一所有者写入（`interactive_explainer_service.material_scope_of`）。
+   */
+  materialScope?: 'material' | 'none'
   title: string
   summaryMarkdown: string
   html: string
@@ -37,6 +43,8 @@ export interface UnitExplainerResponse {
   status: 'generated' | 'reused' | 'cached' | string
   complexity: 'interactive' | 'static_card'
   provenance: string
+  /** 信封层的同一标记（`document.materialScope` 的投影），方便直接判读。 */
+  materialScope?: 'material' | 'none'
   artifact: Omit<ArtifactView, 'document'> & {
     document: UnitExplainerDocument
   }
