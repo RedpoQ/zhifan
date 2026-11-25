@@ -32,6 +32,7 @@ import {
   SHELL_CENTER_MIN_WIDTH_CSS,
   SHELL_DRAG_FLOORS,
   SHELL_MIN_WIDTHS,
+  commandPaletteShortcutLabel,
   fitShellColumns,
   resolveShellWidth,
   shellAgentCenterRatio,
@@ -324,14 +325,17 @@ export function AppShell() {
                     type="button"
                     variant="ghost"
                     aria-label="快速跳转"
-                    title="快速跳转（⌘K / Ctrl+K）"
-                    className="h-7 min-h-0 gap-1.5 border border-[var(--border)] bg-[var(--surface)] px-2 text-xs text-[var(--secondary)] hover:border-[var(--border-strong)] hover:bg-[var(--state-hover)] hover:text-[var(--ink)]"
+                    title={`快速跳转（${commandPaletteShortcutLabel()}）`}
+                    className="h-8 min-h-8 gap-1.5 border border-[var(--border)] bg-[var(--surface)] px-2 text-xs text-[var(--secondary)] hover:border-[var(--border-strong)] hover:bg-[var(--state-hover)] hover:text-[var(--ink)]"
                     onClick={() => setPaletteOpen(true)}
                   >
                     <Search aria-hidden="true" className="h-3.5 w-3.5" />
                     <span className="hidden sm:inline">跳转</span>
-                    <kbd className="hidden rounded-control border border-[var(--border)] bg-[var(--panel-bg)] px-1 text-xs font-normal text-[var(--outline)] sm:inline">
-                      ⌘K
+                    <kbd
+                      data-testid="command-palette-shortcut"
+                      className="hidden rounded-control border border-[var(--border)] bg-[var(--panel-bg)] px-1 text-xs font-normal text-[var(--outline)] sm:inline"
+                    >
+                      {commandPaletteShortcutLabel()}
                     </kbd>
                   </Button>
                   {isStudy || isThreadHome || effectiveAgentOpen ? null : (

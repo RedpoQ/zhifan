@@ -801,4 +801,96 @@ describe('StudyThreadPage (V4 multi-pane workbench)', () => {
       '窄屏切换前写下的未保存草稿',
     )
   })
+
+  it('enforces heading hierarchy, touch visibility, aria-live save status, and title focus ring (#162)', async () => {
+    const boundBundle = fixtureBundle()
+    boundBundle.sourceState = {
+      status: 'ready',
+      source: {
+        documentId: 'doc-1',
+        learningUnitId: 'lu-1',
+        chunkId: null,
+        contentRevisionId: 'rev-1',
+      },
+      detail: null,
+    }
+    getBundleMock.mockResolvedValue(boundBundle)
+    getExplanationMock.mockResolvedValue({
+      status: 'cached',
+      complexity: 'static_card',
+      provenance: 'model',
+      artifact: {
+        artifactId: 'art-simple-1',
+        kind: 'interactive_html',
+        title: '核心边界精讲',
+        rendererKind: 'interactive_html',
+        schemaVersion: 1,
+        revision: 1,
+        runId: null,
+        sources: [],
+        raw: '',
+        catalogVersion: 1,
+        ephemeral: false,
+        createdAt: '2026-11-19T00:00:00Z',
+        updatedAt: '2026-11-19T00:00:00Z',
+        document: {
+          kind: 'interactive_html',
+          complexity: 'static_card',
+          title: '核心边界精讲',
+          summaryMarkdown: '总结内容',
+          html: '',
+          fallbackBlocks: [{ kind: 'bullet', text: '要点一' }],
+          provenance: 'model',
+        },
+      },
+    })
+
+    renderThread()
+
+    const heading = await screen.findByRole('heading', { name: '周五实验报告汇报' })
+    expect(heading.className).toContain('text-lg')
+
+    const explainBtn = screen.getByRole('button', { name: '讲解' })
+    expect(explainBtn.className).toContain('h-8')
+
+    const saveStatus = screen.getByTestId('draft-save-status')
+    expect(saveStatus).toHaveAttribute('role', 'status')
+    expect(saveStatus).toHaveAttribute('aria-live', 'polite')
+
+    const titleInput = screen.getByLabelText('作品笔记标题')
+    expect(titleInput.className).toContain('focus-visible:outline-2')
+    expect(titleInput.className).toContain('placeholder:text-[var(--muted)]')
+
+    const appendButtons = await screen.findAllByRole('button', { name: '记入笔记' })
+    expect(appendButtons).toHaveLength(2)
+    for (const btn of appendButtons) {
+      expect(btn.className).not.toContain('opacity-0')
+      expect(btn.className).toContain('min-h-11')
+    }
+  })
+
+  it('uses text-base h1 and 44px compact tab touch targets below lg (#162)', async () => {
+    vi.stubGlobal('matchMedia', (query: string) => ({
+      matches: query === '(max-width: 1023px)',
+      media: query,
+      onchange: null,
+      addEventListener: vi.fn(),
+      removeEventListener: vi.fn(),
+      addListener: vi.fn(),
+      removeListener: vi.fn(),
+      dispatchEvent: vi.fn(),
+    }))
+    getBundleMock.mockResolvedValue(fixtureBundle())
+
+    renderThread()
+
+    const compactTopbar = await screen.findByTestId('thread-topbar-compact')
+    const heading = within(compactTopbar).getByRole('heading', { name: '周五实验报告汇报' })
+    expect(heading.className).toContain('text-base')
+
+    const tablist = screen.getByRole('tablist', { name: '学习视图切换' })
+    for (const tab of within(tablist).getAllByRole('tab')) {
+      expect(tab.className).toContain('min-h-11')
+    }
+  })
 })

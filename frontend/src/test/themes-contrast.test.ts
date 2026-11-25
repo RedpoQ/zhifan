@@ -92,6 +92,11 @@ describe('multi-theme WCAG 2.2 AA contrast', () => {
 
     // Primary button text
     expect(contrast(resolveColor('on-primary', merged), resolveColor('primary', merged))).toBeGreaterThanOrEqual(4.5)
+    // Secondary vs muted luminance separation (#162)
+    expect(
+      contrast(resolveColor('secondary', merged), resolveColor('muted', merged)),
+      `${themeName}: --secondary vs --muted separation`,
+    ).toBeGreaterThanOrEqual(1.5)
     // Input border & focus ring
     expect(contrast(resolveColor('field-border', merged), panelBg)).toBeGreaterThanOrEqual(3.0)
     expect(contrast(resolveColor('ring', merged), panelBg)).toBeGreaterThanOrEqual(3.0)

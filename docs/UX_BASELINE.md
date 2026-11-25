@@ -41,6 +41,13 @@
 - 无 Key、权限不足、来源失效、取消或模型失败需显式呈现；不得显示假成功或伪造能力结论。
 - Agent 与用户直接编辑共用业务对象和授权路径；抽屉、标签页不拥有另一份笔记/目标/复习状态。
 
+## 排版层级、触控与无障碍基线
+
+- **字号层级与工作台页头**：标度定义于 [`frontend/src/styles/tokens.css`](../frontend/src/styles/tokens.css) 与 [`frontend/src/components/ui/typography.ts`](../frontend/src/components/ui/typography.ts)。普通页面 `h1` 使用 30px（`PageHeader`）；驻留于紧凑顶栏（`md:h-9`）的工作台 `h1`（如学习线程页）桌面使用 18px、窄屏使用 16px，与 14px 正文及 12px 元数据（`rev.x`、日期等）保持可辨识的主次梯度。
+- **辅助色分层与对比度**：各主题保持 `--ink` > `--secondary` > `--muted` 的明度梯度，确保 `--secondary` 与 `--muted` 视觉可区分且均满足正文 ≥ 4.5:1（WCAG 2.2 AA）；`input`/`textarea` 占位符默认使用 `--muted`（`opacity: 1`），不依赖浏览器低对比度半透明默认样式。
+- **触控可见性与命中区**：高频与内容附属操作（如「记入笔记」）不得仅靠 `hover` 才显示，必须对触屏与键盘浏览默认可见；窄屏/触控关键控件优先通过内边距或 `min-h-11` 提供 44px 级命中区，桌面紧凑条带保持至少 32–36px 可点高度。
+- **可访问性与键盘效率**：异步保存等即时状态使用 `role="status"` 与 `aria-live="polite"`；文本输入控件统一配置 `focus-visible` 聚焦环；多行对话输入框支持 `Ctrl/Cmd+Enter` 提交，并忽略输入法组字期（`!isComposing`）避免候选上屏误发送；顶栏快捷键提示按平台显示 `⌘K`（macOS）或 `Ctrl+K`（Windows/Linux）。
+
 ## 仍需原型验证
 
 - 四导航进入与返回工作区时的焦点、标签/分屏、窄屏行为，以及旧路由的归属。

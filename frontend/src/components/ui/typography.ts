@@ -18,3 +18,11 @@ export const CARD_TITLE = 'text-card-title font-semibold text-[var(--ink)]'
 
 /** 卡片内部的小节标题（h3）：比卡标题小一档，靠字重和上间距分层。 */
 export const SUBSECTION_TITLE = 'text-sm font-semibold text-[var(--ink)]'
+
+/**
+ * 紧凑工作台顶栏标题（h1）：用于驻留在 TopNav（36px 级高度）内的工作台页头。
+ * 窄屏 16px、桌面 18px，与 14px 正文和 12px 元数据（rev.x / 徽标）保持清晰层级，
+ * 同时不会撑破紧凑顶栏行高。
+ */
+export const WORKBENCH_HEADER_TITLE = 'text-base font-semibold leading-snug tracking-tight text-[var(--ink)]'
+export const WORKBENCH_HEADER_TITLE_DESKTOP = 'text-lg font-semibold leading-tight tracking-tight text-[var(--ink)]'
