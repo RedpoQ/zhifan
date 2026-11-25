@@ -63,6 +63,8 @@ from app.services.agent.run_credential_delivery import (
     PerRunRuntimeEnvironment,
     PreparedRun,
     dsh_provider_patch,
+    endpoint_label,
+    is_local_endpoint,
 )
 from app.services.agent.runtime_adapter import (
     RuntimeConfigSnapshot,
@@ -220,13 +222,21 @@ def test_prepare_isolates_two_runs(tmp_path: Path) -> None:
 def test_keyless_provider_prepares_a_run_without_reading_a_credential(
     tmp_path: Path,
 ) -> None:
-    """Keyless is legal (migration 0015): no credential source is consulted."""
+    """Keyless is legal for a loopback endpoint (migration 0015).
+
+    No credential source is consulted. The base URL is loopback on purpose: a
+    remote endpoint with no reference is refused before launch (#173), because
+    the request would otherwise be sent without an ``Authorization`` header.
+    """
 
     source = source_ok()
     environment = PerRunRuntimeEnvironment(
         root=tmp_path / "run-config", credentials=source
     )
-    prepared = environment.prepare(snapshot(credential_ref=""), run_id="run-keyless")
+    prepared = environment.prepare(
+        snapshot(base_url="http://127.0.0.1:11434/v1", credential_ref=""),
+        run_id="run-keyless",
+    )
     try:
         assert source.calls == [], "a keyless provider must not read a credential"
         assert prepared.env == {}, "no credential value is placed in the child env"
@@ -236,6 +246,63 @@ def test_keyless_provider_prepares_a_run_without_reading_a_credential(
         assert f'authorization: "{KEYLESS_AUTH_PLACEHOLDER}"' in text
     finally:
         prepared.cleanup()
+
+
+def test_remote_endpoint_without_a_reference_is_refused_before_preparing(
+    tmp_path: Path,
+) -> None:
+    """#173: no reference + a remote endpoint must not be sent unauthenticated."""
+
+    source = source_ok()
+    environment = PerRunRuntimeEnvironment(
+        root=tmp_path / "run-config", credentials=source
+    )
+    with pytest.raises(CredentialUnavailable) as caught:
+        environment.prepare(snapshot(credential_ref=""), run_id="run-remote-keyless")
+    error = caught.value
+    assert error.code == "MODEL_NOT_CONFIGURED"
+    assert error.provider_code == "MISSING_CREDENTIAL"
+    assert error.reason == "remote_endpoint_requires_credential"
+    # The message says which endpoint and what to do, and carries no secret.
+    assert "192.168.208.1:3425/v1" in str(error)
+    assert "save the API key" in str(error)
+    assert SECRET not in str(error)
+    assert source.calls == [], "no credential is read when the reference is empty"
+    # Nothing was prepared: no run directory, no patch file, nothing to leak.
+    assert not (tmp_path / "run-config").exists()
+
+
+def test_local_endpoint_rule_is_loopback_only() -> None:
+    """The run path agrees with ``provider_service``'s keyless inference."""
+
+    for local in (
+        "http://127.0.0.1:3425/v1",
+        "http://127.8.9.10/v1",
+        "http://localhost:11434/v1",
+        "http://LOCALHOST/v1",
+        "http://ollama.localhost/v1",
+        "http://[::1]:8080/v1",
+        "localhost:11434/v1",  # scheme-less, as a provider may store it
+    ):
+        assert is_local_endpoint(local) is True, local
+    for remote in (
+        GATEWAY,  # a LAN gateway: keyless requires an explicit authMode
+        "https://api.xiaomimimo.com/v1",
+        "https://example.invalid",
+        "",
+        "http://127.0.0.1.invalid/v1",  # a name that only looks local
+    ):
+        assert is_local_endpoint(remote) is False, remote
+
+
+def test_endpoint_label_never_carries_userinfo_query_or_fragment() -> None:
+    label = endpoint_label("https://user:pw@api.example.invalid:8443/v1/?api_key=secret#frag")
+    assert label == "api.example.invalid:8443/v1"
+    assert "pw" not in label
+    assert "secret" not in label
+    assert "frag" not in label
+    assert endpoint_label("http://[::1]:8080/v1") == "[::1]:8080/v1"
+    assert endpoint_label("") == "<invalid base_url>"
 
 
 def test_prepare_rejects_a_reference_whose_file_is_unreadable(tmp_path: Path) -> None:

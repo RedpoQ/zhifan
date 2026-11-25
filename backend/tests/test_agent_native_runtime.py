@@ -82,12 +82,17 @@ class FakeHttpClientFactory:
         return _Client()
 
 
-def _profile(*, credential_ref: str = f"{CREDENTIAL_REF_PREFIX}prov-1") -> ProviderProfile:
+def _profile(
+    *,
+    credential_ref: str = f"{CREDENTIAL_REF_PREFIX}prov-1",
+    base_url: str = BASE_URL,
+    model_id: str = "deepseek-chat",
+) -> ProviderProfile:
     return ProviderProfile(
         profile_id="prov-1",
         provider="deepseek",
-        model_id="deepseek-chat",
-        base_url=BASE_URL,
+        model_id=model_id,
+        base_url=base_url,
         protocol="openai-compatible",
         credential_ref=credential_ref,
         capabilities=frozenset({"tools"}),
@@ -285,7 +290,11 @@ def test_native_runtime_retries_without_tools_on_http_400_and_supports_keyless(t
         conversation_id="conv-1",
         user_input="你好",
         runtime_kind="native",
-        config=_profile(credential_ref="").snapshot(),
+        # Keyless is legal for a loopback endpoint only (#173); a remote endpoint
+        # with no credential reference is refused before the first request.
+        config=_profile(
+            credential_ref="", base_url="http://127.0.0.1:3425/v1"
+        ).snapshot(),
     )
     runs.start_run(run.id, adapter=runtime)
     settled = _wait_terminal(runs, run.id)
@@ -328,6 +337,153 @@ def test_native_runtime_redacts_secret_on_401(tmp_path: Path) -> None:
     assert settled.error_code == "AUTH_INVALID"
     assert SECRET not in (settled.error_message or "")
     assert "***" in (settled.error_message or "")
+
+
+def _terminal_event(store, run_id: str):
+    events = store.list_events(run_id, after_seq=0, limit=50)
+    return next(event for event in events if event.type == "terminal")
+
+
+def _run_once_with_handler(
+    tmp_path: Path, handler, *, config=None, credentials: FakeCredentials | None = None
+):
+    """Start one native run against ``handler`` and return (run record, factory)."""
+
+    db_path = tmp_path / "zhifan.sqlite3"
+    init_database(db_path)
+    store = MemoryAgentStore()
+    catalog = build_default_catalog()
+    runs = RunService(store, tool_catalog=catalog)
+    http_factory = FakeHttpClientFactory(handler)
+    runtime = NativeOpenAIRuntime(
+        providers=credentials or FakeCredentials(),
+        catalog=catalog,
+        context=ToolContext(db_path=db_path),
+        http_client=http_factory,
+    )
+    run = runs.create_run(
+        conversation_id="conv-1",
+        user_input="你好",
+        runtime_kind="native",
+        config=config or _profile().snapshot(),
+    )
+    runs.start_run(run.id, adapter=runtime)
+    return _wait_terminal(runs, run.id), store, http_factory
+
+
+def test_a_remote_endpoint_without_a_credential_fails_before_any_request(
+    tmp_path: Path,
+) -> None:
+    """#173: no stored key + a remote base URL is refused, not sent unauthenticated.
+
+    The failure is a local configuration error, so it carries the existing
+    ``MISSING_CREDENTIAL`` provider code (the domain code stays the frozen
+    ``MODEL_NOT_CONFIGURED``, the shape the settings page already explains).
+    """
+
+    settled, store, http_factory = _run_once_with_handler(
+        tmp_path,
+        lambda *args: pytest.fail(f"a request was sent without a credential: {args}"),
+        config=_profile(
+            credential_ref="", base_url="https://api.xiaomimimo.com/v1"
+        ).snapshot(),
+        credentials=FakeCredentials(secret=None),
+    )
+
+    assert http_factory.requests == [], "no HTTP request may be sent without a credential"
+    assert settled.state == "failed"
+    assert settled.error_code == "MODEL_NOT_CONFIGURED"
+    terminal = _terminal_event(store, settled.id)
+    assert terminal.payload["providerCode"] == "MISSING_CREDENTIAL"
+    message = settled.error_message or ""
+    assert "no_credential" in message
+    assert "api.xiaomimimo.com" in message
+
+
+def test_b_401_is_auth_invalid(tmp_path: Path) -> None:
+    """#173: a refused key keeps its own code, with the call's context."""
+
+    settled, store, _factory = _run_once_with_handler(
+        tmp_path,
+        lambda _url, _headers, _payload: FakeResponse(
+            401, {"error": {"code": "invalid_api_key", "message": "Invalid API Key"}}
+        ),
+    )
+
+    assert settled.state == "failed"
+    assert settled.error_code == "AUTH_INVALID"
+    terminal = _terminal_event(store, settled.id)
+    assert terminal.payload["httpStatus"] == 401
+    assert terminal.payload["providerCode"] == "invalid_api_key"
+
+
+@pytest.mark.parametrize(
+    ("message", "expected"),
+    [
+        # The key was accepted; this model is not available to it.
+        ("model deepseek-chat is not enabled for this key", "MODEL_NOT_ENTITLED"),
+        # Nothing names the model, so the status alone cannot split it: unchanged.
+        ("forbidden", "AUTH_INVALID"),
+    ],
+)
+def test_c_403_naming_the_model_is_model_not_entitled(
+    tmp_path: Path, message: str, expected: str
+) -> None:
+    """#173: 403 + the model id is a model-entitlement failure, not a bad key."""
+
+    settled, store, _factory = _run_once_with_handler(
+        tmp_path,
+        lambda _url, _headers, _payload: FakeResponse(
+            403, {"error": {"code": "forbidden", "message": message}}
+        ),
+    )
+
+    assert settled.state == "failed"
+    assert settled.error_code == expected
+    terminal = _terminal_event(store, settled.id)
+    assert terminal.payload["httpStatus"] == 403
+
+
+def test_d_failure_message_names_the_call_and_never_the_secret(
+    tmp_path: Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    """#173: provider + model + endpoint host, and no credential anywhere."""
+
+    secret = "sk-173-sentinel-do-not-leak"
+    userinfo = "api-user-173:hunter2-173"
+    query = "api_key=sk-query-173"
+    base_url = f"https://{userinfo}@api.example.invalid/v1?{query}"
+
+    with caplog.at_level("DEBUG"):
+        settled, _store, _factory = _run_once_with_handler(
+            tmp_path,
+            lambda _url, _headers, _payload: FakeResponse(
+                401,
+                {
+                    "error": {
+                        "code": "invalid_api_key",
+                        # The gateway echoing the key must not survive either.
+                        "message": f"Invalid API Key {secret}",
+                    }
+                },
+            ),
+            config=_profile(base_url=base_url, model_id="mimo-v2.5-pro").snapshot(),
+            credentials=FakeCredentials(secret=secret),
+        )
+
+    message = settled.error_message or ""
+    assert settled.error_code == "AUTH_INVALID"
+    # Which call failed: provider, model and endpoint host are all present.
+    assert "provider=deepseek/prov-1" in message
+    assert "model=mimo-v2.5-pro" in message
+    assert "endpoint=api.example.invalid/v1" in message
+    # Nothing that could authenticate a caller is in the message...
+    for leak in (secret, "hunter2-173", "sk-query-173"):
+        assert leak not in message, f"{leak!r} leaked into the failure message"
+    # ...nor in any log line captured while the run failed.
+    logged = "\n".join(record.getMessage() for record in caplog.records)
+    for leak in (secret, "hunter2-173", "sk-query-173"):
+        assert leak not in logged, f"{leak!r} leaked into the logs"
 
 
 def _artifact_document_from_native(

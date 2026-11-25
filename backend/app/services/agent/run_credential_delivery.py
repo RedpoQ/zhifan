@@ -14,12 +14,15 @@ three rules:
    (``env=``), with a name unique to the run so two concurrent runs cannot share
    it. The value is also reported as a *redaction* so the runtime can scrub it
    from diagnostics.
-3. **A missing credential is not an error, a broken reference is.** Per the
-   provider contract (migration 0015 / ``ProviderRequest``), ``credential_ref``
-   NULL is the legal "local gateway needs no key" state: the run proceeds and no
-   credential is read. A reference whose file is unreadable, or whose stored
-   target no longer matches the current ``baseUrl``, fails explicitly and is
-   never sent.
+3. **A missing credential is not an error for a local endpoint, a broken
+   reference always is.** Per the provider contract (migration 0015 /
+   ``ProviderRequest``), ``credential_ref`` NULL is the legal "local gateway
+   needs no key" state: the run proceeds and no credential is read. That state
+   is decided by the **endpoint**, not by the absence of a reference: a remote
+   endpoint with no reference would be called without an ``Authorization``
+   header, so it fails before any request is made (#173). A reference whose file
+   is unreadable, or whose stored target no longer matches the current
+   ``baseUrl``, also fails explicitly and is never sent.
 
 DSH is replaceable: this module builds DSH's patch *text* and nothing else in
 the domain layer imports it. The seam to the runtime is the
@@ -28,6 +31,7 @@ the domain layer imports it. The seam to the runtime is the
 
 from __future__ import annotations
 
+import ipaddress
 import json
 import logging
 import os
@@ -38,6 +42,7 @@ import time
 import uuid
 from pathlib import Path
 from typing import Mapping, Protocol
+from urllib.parse import urlsplit
 
 from app.services.agent.provider_service import (
     CREDENTIAL_OK,
@@ -120,6 +125,86 @@ def _missing_credential(config: RuntimeConfigSnapshot) -> CredentialUnavailable:
         provider_code="MISSING_CREDENTIAL",
         reason="no_credential",
     )
+
+
+def _remote_endpoint_without_credential(
+    config: RuntimeConfigSnapshot,
+) -> CredentialUnavailable:
+    return CredentialUnavailable(
+        "no_credential: provider "
+        f"'{config.provider_profile_id}' points at the remote endpoint "
+        f"{endpoint_label(config.base_url)} but no API key is saved; save the API "
+        "key in settings before running the Agent (only a loopback endpoint may "
+        "run without one)",
+        provider_code="MISSING_CREDENTIAL",
+        reason="remote_endpoint_requires_credential",
+    )
+
+
+def _url_parts(base_url: str):
+    """Parse a configured base URL the same way the provider rules do.
+
+    A scheme-less value is read as ``http://`` (a provider may store
+    ``localhost:11434/v1``); anything unparsable returns ``None`` so the caller
+    can fail closed instead of guessing that an endpoint is local.
+    """
+
+    candidate = (base_url or "").strip()
+    if not candidate:
+        return None
+    if "://" not in candidate:
+        candidate = "http://" + candidate
+    try:
+        parts = urlsplit(candidate)
+        _ = parts.port  # a malformed port raises here, not at the call site
+    except ValueError:
+        return None
+    return parts
+
+
+def is_local_endpoint(base_url: str) -> bool:
+    """Whether this endpoint may legally run without a credential.
+
+    Loopback only: ``localhost``, any ``127.0.0.0/8`` address and ``::1`` - the
+    same rule ``provider_service`` uses to infer a keyless provider, and the
+    reason a run without a stored key is not automatically a configuration
+    error. A LAN or public endpoint is *not* local here: the settings page
+    requires an explicit ``authMode='local_no_key'`` for those, and this module
+    cannot see that declaration, so it fails closed rather than send an
+    unauthenticated request. Hostnames are never trusted by name alone.
+    """
+
+    parts = _url_parts(base_url)
+    host = (parts.hostname or "").strip().lower() if parts is not None else ""
+    if not host:
+        return False
+    if host == "localhost" or host.endswith(".localhost"):
+        return True
+    try:
+        return ipaddress.ip_address(host).is_loopback
+    except ValueError:
+        return False
+
+
+def endpoint_label(base_url: str) -> str:
+    """``host[:port]/path`` of a configured endpoint - safe to show a user.
+
+    Never userinfo, never the query string, never the fragment: a base URL may
+    carry a token in any of them, and this label ends up in a run's
+    ``error_message`` and in logs.
+    """
+
+    parts = _url_parts(base_url)
+    if parts is None or not parts.hostname:
+        return "<invalid base_url>"
+    try:
+        port = f":{parts.port}" if parts.port else ""
+    except ValueError:  # pragma: no cover - _url_parts already rejected this
+        port = ""
+    host = parts.hostname
+    # An IPv6 literal keeps its brackets, or the port would be ambiguous.
+    display = f"[{host}]" if ":" in host else host
+    return f"{display}{port}{parts.path.rstrip('/')}"
 
 
 def _foreign_credential_ref(config: RuntimeConfigSnapshot) -> CredentialUnavailable:
@@ -266,9 +351,14 @@ def resolve_snapshot_credential(
 
     ref = (config.credential_ref or "").strip()
     if not ref:
-        # Legal state (migration 0015): a local gateway needs no key. No
-        # credential is read and none is sent.
-        return None
+        # Legal state (migration 0015) only for a local gateway: no credential is
+        # read and none is sent. A remote endpoint without a reference would be
+        # called without an Authorization header and answer 401 "invalid key",
+        # which reads as a wrong key instead of a missing one (#173), so it fails
+        # here - before a runtime is started and before any request is made.
+        if is_local_endpoint(config.base_url):
+            return None
+        raise _remote_endpoint_without_credential(config)
     if not ref.startswith(CREDENTIAL_REF_PREFIX):
         raise _foreign_credential_ref(config)
     if ref[len(CREDENTIAL_REF_PREFIX) :] != config.provider_profile_id:
@@ -433,6 +523,8 @@ __all__ = [
     "RUN_CONFIG_DIRNAME",
     "api_for_protocol",
     "dsh_provider_patch",
+    "endpoint_label",
+    "is_local_endpoint",
     "resolve_snapshot_credential",
     "sweep_stale_directories",
     "write_private_text",
