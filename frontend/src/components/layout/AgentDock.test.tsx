@@ -11,9 +11,10 @@ import { modelGuidance } from '@/lib/model-guidance'
 import { AgentApiError } from '@/lib/clients/agent'
 import type { AgentCapability, RunView } from '@/lib/clients/agent'
 import * as desktopConfig from '@/lib/desktop-config-api'
-import { resetChromeLayout } from '@/lib/chrome/layout-preferences'
+import { openAgentAndFocus, resetChromeLayout, setAgentOpen } from '@/lib/chrome/layout-preferences'
 import { resetShellRouteFamily } from '@/lib/chrome/shell-route'
 import { pageTitleForPath } from '@/lib/routes'
+import { threadWorkbenchBridge } from '@/lib/study-thread/thread-workbench-bridge'
 import { findOpenContentTab } from '@/lib/workspace/open-content'
 
 // 用 importOriginal 保留真实导出（尤其 TERMINAL_RUN_STATES）：缺它时 tracker.start()
@@ -178,6 +179,7 @@ beforeEach(() => {
   resetChromeLayout()
   // 会话（草稿 / 当前 run）现在归模块级 store：不重置会跨用例串味。
   agentSession.reset()
+  threadWorkbenchBridge.resetForTests()
   resetShellRouteFamily()
   getAgentCapability.mockResolvedValue(
     capability({ credential_configured: false, reason: 'no_credential' }),
@@ -390,19 +392,17 @@ describe('AgentDock 三态就绪', () => {
     )
   }
 
-  it('runtime 未装配时即使有 Key 也保留输入框，但发送时给出明确不可用提示而不发请求', async () => {
+  it('runtime 未装配时收起模式组、快捷芯片与输入框，只展示原因而不渲染发送区', async () => {
     configureKeyOnly()
     renderDock()
     fireEvent.click(agentTrigger())
 
     const state = await screen.findByTestId('agent-runtime-unavailable')
     expect(state).toBeInTheDocument()
-    expect(screen.getByTestId('agent-runtime-unavailable')).toHaveAttribute('data-state', 'no-runtime')
-    const textbox = screen.getByRole('textbox')
-    expect(textbox).toBeInTheDocument()
-    fireEvent.change(textbox, { target: { value: '测试提问' } })
-    fireEvent.click(sendButton())
-    expect(await screen.findByTestId('agent-unavailable-send-notice')).toBeInTheDocument()
+    expect(state).toHaveAttribute('data-state', 'no-runtime')
+    expect(screen.queryByTestId('agent-teaching-mode')).not.toBeInTheDocument()
+    expect(screen.queryByTestId('agent-suggested-prompts')).not.toBeInTheDocument()
+    expect(screen.queryByRole('textbox')).not.toBeInTheDocument()
     expect(createRun).not.toHaveBeenCalled()
   })
 
@@ -422,7 +422,7 @@ describe('AgentDock 三态就绪', () => {
     // no-runtime 没有可完成的配置流程：不放“去设置”这类假动作。
     expect(within(panel).queryAllByRole('button')).toHaveLength(0)
     expect(within(panel).queryAllByRole('link')).toHaveLength(0)
-    expect(screen.getByRole('textbox')).toBeInTheDocument()
+    expect(screen.queryByRole('textbox')).not.toBeInTheDocument()
   })
 
   it('把未就绪内容放进自己的滚动区，窗口矮时不溢出面板', async () => {
@@ -435,23 +435,43 @@ describe('AgentDock 三态就绪', () => {
     expect(panel).toHaveClass('min-h-0')
   })
 
-  it('凭证未配置与运行时未装配是两种文案，不能混用', async () => {
+  it('凭证未配置与运行时未装配是两种文案，不能混用，且去设置为主按钮并收起输入控件', async () => {
     getAgentCapability.mockResolvedValue(
       capability({ credential_configured: false, reason: 'no_credential' }),
     )
     renderDock()
     fireEvent.click(agentTrigger())
 
-    expect(await screen.findByTestId('agent-unconfigured')).toBeInTheDocument()
-    expect(screen.getByTestId('agent-unconfigured')).toHaveAttribute('data-state', 'no-credential')
+    const state = await screen.findByTestId('agent-unconfigured')
+    expect(state).toBeInTheDocument()
+    expect(state).toHaveAttribute('data-state', 'no-credential')
     expect(screen.queryByTestId('agent-runtime-unavailable')).not.toBeInTheDocument()
-    expect(screen.getByRole('textbox')).toBeInTheDocument()
+    expect(screen.queryByTestId('agent-teaching-mode')).not.toBeInTheDocument()
+    expect(screen.queryByTestId('agent-suggested-prompts')).not.toBeInTheDocument()
+    expect(screen.queryByRole('textbox')).not.toBeInTheDocument()
+    const settingsLink = within(state).getByRole('link', { name: '去设置填写凭据' })
+    expect(settingsLink.className).toContain('bg-[var(--primary)]')
+  })
+
+  it('no_profile 时收起输入控件并给出 primary 去配置模型按钮', async () => {
+    getAgentCapability.mockResolvedValue(
+      capability({ profile_ready: false, credential_configured: false, reason: 'no_profile' }),
+    )
+    renderDock()
+    fireEvent.click(agentTrigger())
+
+    const state = await screen.findByTestId('agent-profile-missing')
+    expect(state).toHaveAttribute('data-state', 'no-profile')
+    expect(screen.queryByTestId('agent-teaching-mode')).not.toBeInTheDocument()
+    expect(screen.queryByRole('textbox')).not.toBeInTheDocument()
+    const settingsLink = within(state).getByRole('link', { name: '去设置配置模型' })
+    expect(settingsLink.className).toContain('bg-[var(--primary)]')
   })
 
   // B1：多 provider 且没有 active 时后端拒跑（MODEL_NOT_CONFIGURED +
   // reason=no_active_provider）。旧前端从 credential_configured=false 反推成
   // 「去配置 Key」，用户照做也不会好，因为该字段在未选择时恒为 false。
-  it('「未选择提供商」给出选择入口，而不是让用户去配置 Key', async () => {
+  it('「未选择提供商」给出 primary 选择入口，收起输入控件且不说去配置 Key', async () => {
     getAgentCapability.mockResolvedValue(
       capability({
         credential_configured: false,
@@ -467,11 +487,14 @@ describe('AgentDock 三态就绪', () => {
     expect(state).toHaveAttribute('data-state', 'no-active-provider')
     expect(state).toHaveTextContent('还没有选择 Agent 使用的提供商')
     expect(state.querySelector('a[href="/settings?tab=settings-learning"]')).not.toBeNull()
-    expect(within(state).getByRole('link', { name: '去设置选择' })).toBeInTheDocument()
+    const selectLink = within(state).getByRole('link', { name: '去设置选择' })
+    expect(selectLink).toBeInTheDocument()
+    expect(selectLink.className).toContain('bg-[var(--primary)]')
     // 这不是凭证问题：不能回落到「尚未配置模型 / 凭证未配置」。
     expect(screen.queryByTestId('agent-unconfigured')).not.toBeInTheDocument()
     expect(state.textContent).not.toMatch(/API Key|凭证未配置/)
-    expect(screen.getByRole('textbox')).toBeInTheDocument()
+    expect(screen.queryByTestId('agent-teaching-mode')).not.toBeInTheDocument()
+    expect(screen.queryByRole('textbox')).not.toBeInTheDocument()
     expect(createRun).not.toHaveBeenCalled()
   })
 
@@ -626,5 +649,91 @@ describe('AgentDock 三态就绪', () => {
     await waitFor(() => {
       expect(findOpenContentTab({ kind: 'openui', id: 'art_restored' })).not.toBeNull()
     })
+  })
+})
+
+describe('AgentDock 展开聚焦与线程一键追加到草稿 (#141)', () => {
+  it('就绪态展开面板时自动把焦点移入 #agent-input，已展开时调用 openAgentAndFocus 也能重新聚焦', async () => {
+    configureModel()
+    renderDock()
+
+    const textbox = await openComposer()
+    await waitFor(() => expect(document.activeElement).toBe(textbox))
+
+    const externalButton = document.createElement('button')
+    document.body.appendChild(externalButton)
+    externalButton.focus()
+    expect(document.activeElement).toBe(externalButton)
+
+    openAgentAndFocus()
+    await waitFor(() => expect(document.activeElement).toBe(textbox))
+    externalButton.remove()
+  })
+
+  it('未就绪态展开面板时把焦点移入去配置主按钮', async () => {
+    getAgentCapability.mockResolvedValue(
+      capability({ credential_configured: false, reason: 'no_credential' }),
+    )
+    renderDock()
+    fireEvent.click(agentTrigger())
+
+    const state = await screen.findByTestId('agent-unconfigured')
+    const settingsLink = within(state).getByRole('link', { name: '去设置填写凭据' })
+    await waitFor(() => expect(document.activeElement).toBe(settingsLink))
+  })
+
+  it('面板初始挂载已展开时不抢占外部焦点', async () => {
+    configureModel()
+    setAgentOpen(true)
+    const externalInput = document.createElement('input')
+    document.body.appendChild(externalInput)
+    externalInput.focus()
+
+    render(
+      <MemoryRouter initialEntries={['/']}>
+        <AgentDock />
+      </MemoryRouter>,
+    )
+    await screen.findByRole('textbox')
+    expect(document.activeElement).toBe(externalInput)
+    externalInput.remove()
+  })
+
+  it('线程上下文中已完成助手回复提供一键「追加到草稿」且保留完整正文', async () => {
+    configureModel()
+    const onCaptureCheckpoint = vi.fn()
+    listMessages.mockResolvedValue({
+      conversationId: 'conv_1',
+      messages: [
+        {
+          id: 'msg_done',
+          conversationId: 'conv_1',
+          seq: 1,
+          role: 'assistant',
+          content: '这是教练关于证据边界的完整回复建议。',
+          refs: [{ kind: 'agent_run', runId: 'run_done', state: 'completed' }],
+          createdAt: '2026-11-25T00:00:00Z',
+        },
+      ],
+      nextCursor: 1,
+      hasMore: false,
+    })
+    await agentSession.bindStudyThread({
+      studyThreadId: 'thread_focus_1',
+      conversationId: 'conv_1',
+    })
+    threadWorkbenchBridge.setActiveThread({
+      threadId: 'thread_focus_1',
+      title: '测试课题',
+      onCaptureCheckpoint,
+    })
+
+    renderDock('/threads/thread_focus_1')
+    await openComposer()
+
+    const appendButton = await screen.findByTestId('agent-append-to-draft')
+    expect(appendButton).toHaveTextContent('追加到草稿')
+    fireEvent.click(appendButton)
+    expect(onCaptureCheckpoint).toHaveBeenCalledWith('这是教练关于证据边界的完整回复建议。')
   })
 })

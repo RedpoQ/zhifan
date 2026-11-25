@@ -157,15 +157,32 @@ export function StudyThreadsEntryPage() {
             </p>
           )}
 
-          <div className="flex items-center justify-between gap-3 pt-1">
-            <span className="text-xs text-[var(--muted)]">
-              会自动创建专属作品草稿笔记与教练对话，不覆盖已有笔记。
-            </span>
-            <Button type="submit" variant="primary" disabled={creating || !problemStatement.trim()}>
-              <Plus className="mr-1.5 h-4 w-4" />
-              {creating ? '创建中…' : '开始这个学习线程'}
-            </Button>
-          </div>
+          {(() => {
+            const problemEmpty = !problemStatement.trim()
+            return (
+              <div className="flex flex-col gap-2.5 pt-1 sm:flex-row sm:items-center sm:justify-between sm:gap-3">
+                <span
+                  id="new-thread-submit-hint"
+                  data-testid={problemEmpty ? 'new-thread-empty-hint' : undefined}
+                  className="text-xs leading-relaxed text-[var(--muted)]"
+                >
+                  {problemEmpty
+                    ? '请先在上方填写想解决的问题后再开始；创建后会自动建立专属作品草稿与教练对话，不覆盖已有笔记。'
+                    : '会自动创建专属作品草稿笔记与教练对话，不覆盖已有笔记。'}
+                </span>
+                <Button
+                  type="submit"
+                  variant="primary"
+                  disabled={creating || problemEmpty}
+                  aria-describedby="new-thread-submit-hint"
+                  className="w-full shrink-0 whitespace-nowrap sm:w-auto"
+                >
+                  <Plus className="h-4 w-4 shrink-0" aria-hidden="true" />
+                  <span>{creating ? '创建中…' : '开始这个学习线程'}</span>
+                </Button>
+              </div>
+            )
+          })()}
         </form>
       </section>
 

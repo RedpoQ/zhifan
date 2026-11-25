@@ -16,6 +16,7 @@ import type { SourceState, StudyThreadSourceRef } from '@/lib/clients/study-thre
 type ThreadSourcePaneProps = {
   sourceState: SourceState
   savingSource?: boolean
+  defaultEditingSource?: boolean
   onBindSource: (sourceRef: StudyThreadSourceRef | null) => Promise<void>
   onQuoteEvidence: (payload: { evidenceQuote: string; sourceRef: StudyThreadSourceRef }) => void
   onExplainExcerpt?: (payload: { excerpt: string; sourceTitle: string }) => void
@@ -41,11 +42,12 @@ function sourceDetailLabel(detail: string | null): string {
 export function ThreadSourcePane({
   sourceState,
   savingSource = false,
+  defaultEditingSource = false,
   onBindSource,
   onQuoteEvidence,
   onExplainExcerpt,
 }: ThreadSourcePaneProps) {
-  const [editingSource, setEditingSource] = useState(false)
+  const [editingSource, setEditingSource] = useState(defaultEditingSource)
   const [reading, setReading] = useState<ReadingResponse | null>(null)
   const [readingError, setReadingError] = useState<string | null>(null)
   const [loadingReading, setLoadingReading] = useState(false)
@@ -124,6 +126,7 @@ export function ThreadSourcePane({
         <SourcePicker
           initialSource={boundSource}
           saving={savingSource}
+          confirmVariant={sourceState.status === 'none' ? 'primary' : 'secondary'}
           onConfirm={handleConfirmBind}
           onCancel={() => setEditingSource(false)}
         />

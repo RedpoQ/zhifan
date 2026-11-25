@@ -1,14 +1,17 @@
 import { useEffect, useState } from 'react'
+import { Link } from 'react-router-dom'
 
 import { Button } from '@/components/ui/button'
 import { getDocuments, getLearningUnits } from '@/lib/api'
 import type { DocumentListItem, LearningUnitResponse } from '@/lib/api-types'
 import type { StudyThreadSourceRef } from '@/lib/clients/study-threads'
+import { UPLOAD_PATH } from '@/lib/routes'
 
 type SourcePickerProps = {
   initialSource?: StudyThreadSourceRef | null
   saving?: boolean
   submitLabel?: string
+  confirmVariant?: 'primary' | 'secondary'
   onConfirm: (sourceRef: StudyThreadSourceRef | null) => void
   onCancel?: () => void
 }
@@ -17,6 +20,7 @@ export function SourcePicker({
   initialSource = null,
   saving = false,
   submitLabel = '确认绑定资料',
+  confirmVariant = 'secondary',
   onConfirm,
   onCancel,
 }: SourcePickerProps) {
@@ -93,7 +97,12 @@ export function SourcePicker({
           {docsError}
         </p>
       ) : documents.length === 0 ? (
-        <p className="text-xs text-[var(--muted)]">暂无已上传资料，可不绑定资料直接学习。</p>
+        <div className="space-y-2">
+          <p className="text-xs text-[var(--muted)]">暂无已上传资料，可先去资料库上传后再绑定，也可不绑定资料直接学习。</p>
+          <Button asChild variant={confirmVariant} className="h-8 min-h-0 px-3 text-xs">
+            <Link to={UPLOAD_PATH}>前往资料库上传资料</Link>
+          </Button>
+        </div>
       ) : (
         <>
           <div className="space-y-1">
@@ -179,14 +188,16 @@ export function SourcePicker({
       )}
 
       <div className="flex flex-wrap items-center gap-2 pt-1">
-        <Button
-          type="button"
-          variant="secondary"
-          disabled={saving || !documentId || !learningUnitId}
-          onClick={handleConfirm}
-        >
-          {saving ? '保存中…' : submitLabel}
-        </Button>
+        {documents.length > 0 && (
+          <Button
+            type="button"
+            variant={confirmVariant}
+            disabled={saving || !documentId || !learningUnitId}
+            onClick={handleConfirm}
+          >
+            {saving ? '保存中…' : submitLabel}
+          </Button>
+        )}
         {initialSource && (
           <Button
             type="button"

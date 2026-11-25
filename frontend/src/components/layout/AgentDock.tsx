@@ -26,9 +26,9 @@ import { WORKSPACE_PATH, pageTitleForPath } from '@/lib/routes'
 import { openContent } from '@/lib/workspace/open-content'
 import { useCurrentDocumentId } from '@/lib/use-current-document-id'
 import { getConfigStatus, type ConfigStatus } from '@/lib/desktop-config-api'
-import { getChromeLayout, setAgentOpen, useChromeLayout } from '@/lib/chrome/layout-preferences'
+import { getChromeLayout, setAgentOpen, useAgentFocusSeq, useChromeLayout } from '@/lib/chrome/layout-preferences'
 import { SHELL_AGENT_RAIL_WIDTH } from '@/lib/chrome/shell-layout'
-import { MODEL_GUIDANCE_SETTINGS_TAB, modelGuidance } from '@/lib/model-guidance'
+import { modelGuidance } from '@/lib/model-guidance'
 import { challengeFacts } from '@/lib/study-thread/challenge-snapshot'
 import {
   describeActionState,
@@ -99,6 +99,7 @@ function AgentStateArea({
   stateLabel,
   state,
   role,
+  areaRef,
   children,
 }: {
   testId: string
@@ -107,14 +108,17 @@ function AgentStateArea({
   /** 就绪/错误状态（`Readiness.status`），供语义断言读取，不参与任何文案。 */
   state: Readiness['status']
   role?: 'alert'
+  areaRef?: RefObject<HTMLDivElement | null>
   children?: ReactNode
 }) {
   return (
     <div
+      ref={areaRef}
+      tabIndex={-1}
       role={role}
       data-testid={testId}
       data-state={state}
-      className="flex min-h-0 flex-1 flex-col gap-2 overflow-y-auto px-4 py-6 text-sm text-[var(--secondary)]"
+      className="flex min-h-0 flex-1 flex-col gap-2 overflow-y-auto px-4 py-6 text-sm text-[var(--secondary)] focus:outline-none"
     >
       <p
         className="font-semibold text-[var(--ink)]"
@@ -155,9 +159,11 @@ function isTerminal(snapshot: RunTrackerSnapshot | null): boolean {
   return snapshot.state === 'completed' || snapshot.state === 'failed' || snapshot.state === 'cancelled' || snapshot.state === 'interrupted'
 }
 
-function AgentPanel() {
+function AgentPanel({ focusToken }: { focusToken: number }) {
   const [readiness, setReadiness] = useState<Readiness>({ status: 'loading' })
   const [capability, setCapability] = useState<AgentCapability | null>(null)
+  const stateAreaRef = useRef<HTMLDivElement | null>(null)
+  const lastHandledFocusTokenRef = useRef(0)
 
   const load = useCallback(() => {
     let cancelled = false
@@ -180,6 +186,23 @@ function AgentPanel() {
 
   useEffect(() => load(), [load])
 
+  useEffect(() => {
+    if (
+      focusToken === 0 ||
+      focusToken === lastHandledFocusTokenRef.current ||
+      readiness.status === 'loading'
+    ) {
+      return
+    }
+    if (readiness.status === 'ready') {
+      lastHandledFocusTokenRef.current = focusToken
+      return
+    }
+    lastHandledFocusTokenRef.current = focusToken
+    const target = stateAreaRef.current?.querySelector<HTMLElement>('a, button') ?? stateAreaRef.current
+    target?.focus()
+  }, [focusToken, readiness.status])
+
   if (readiness.status === 'loading') {
     return (
       <p role="status" data-state="loading" className="min-h-0 flex-1 overflow-y-auto px-4 py-6 text-sm text-[var(--secondary)]">
@@ -190,7 +213,7 @@ function AgentPanel() {
 
   if (readiness.status === 'error') {
     return (
-      <AgentStateArea testId="agent-config-error" title="无法读取模型配置" state="error" role="alert">
+      <AgentStateArea areaRef={stateAreaRef} testId="agent-config-error" title="无法读取模型配置" state="error" role="alert">
         <p>{readiness.message}</p>
         <p>本地笔记、资料与复习不依赖模型，仍可正常使用。</p>
         <Button asChild variant="secondary"><Link to="/settings?tab=settings-learning">打开设置</Link></Button>
@@ -201,55 +224,44 @@ function AgentPanel() {
   if (readiness.status === 'no-runtime') {
     const guidance = modelGuidance('no_runtime')
     return (
-      <>
-        <AgentStateArea
-          testId="agent-runtime-unavailable"
-          title={guidance.title}
-          state="no-runtime"
-        >
-          <ModelGuidance reason="no_runtime" heading={false} />
-        </AgentStateArea>
-        <AgentComposer unavailableReason={guidance.title} />
-      </>
+      <AgentStateArea
+        areaRef={stateAreaRef}
+        testId="agent-runtime-unavailable"
+        title={guidance.title}
+        state="no-runtime"
+      >
+        <ModelGuidance reason="no_runtime" heading={false} />
+      </AgentStateArea>
     )
   }
 
   if (readiness.status === 'no-profile') {
     const guidance = modelGuidance('no_profile')
     return (
-      <>
-        <AgentStateArea testId="agent-profile-missing" title={guidance.title} stateLabel={guidance.stateLabel} state="no-profile">
-          <ModelGuidance reason="no_profile" heading={false} />
-        </AgentStateArea>
-        <AgentComposer unavailableReason={guidance.title} />
-      </>
+      <AgentStateArea areaRef={stateAreaRef} testId="agent-profile-missing" title={guidance.title} stateLabel={guidance.stateLabel} state="no-profile">
+        <ModelGuidance reason="no_profile" heading={false} actionVariant="primary" />
+      </AgentStateArea>
     )
   }
 
   if (readiness.status === 'no-active-provider') {
     const guidance = modelGuidance('no_active_provider')
     return (
-      <>
-        <AgentStateArea testId="agent-no-active-provider" title={guidance.title} stateLabel={guidance.stateLabel} state="no-active-provider">
-          <ModelGuidance reason="no_active_provider" heading={false} />
-        </AgentStateArea>
-        <AgentComposer unavailableReason={guidance.title} />
-      </>
+      <AgentStateArea areaRef={stateAreaRef} testId="agent-no-active-provider" title={guidance.title} stateLabel={guidance.stateLabel} state="no-active-provider">
+        <ModelGuidance reason="no_active_provider" heading={false} actionVariant="primary" />
+      </AgentStateArea>
     )
   }
 
   if (readiness.status === 'no-credential') {
     const guidance = modelGuidance('no_credential')
     return (
-      <>
-        <AgentStateArea testId="agent-unconfigured" title={guidance.title} stateLabel={guidance.stateLabel} state="no-credential">
-          <ModelGuidance reason="no_credential" heading={false} />
-          {/* 点名「是谁缺凭据」：用户刚给另一个服务商填完密钥时，泛指的文案会被
-              读成「刚填的那条没生效」。有可切换目标时就地给出那一步。 */}
-          <ProviderSwitchHint capability={capability} onSwitched={() => load()} />
-        </AgentStateArea>
-        <AgentComposer unavailableReason={guidance.title} />
-      </>
+      <AgentStateArea areaRef={stateAreaRef} testId="agent-unconfigured" title={guidance.title} stateLabel={guidance.stateLabel} state="no-credential">
+        <ModelGuidance reason="no_credential" heading={false} actionVariant="primary" />
+        {/* 点名「是谁缺凭据」：用户刚给另一个服务商填完密钥时，泛指的文案会被
+            读成「刚填的那条没生效」。有可切换目标时就地给出那一步。 */}
+        <ProviderSwitchHint capability={capability} onSwitched={() => load()} />
+      </AgentStateArea>
     )
   }
 
@@ -262,7 +274,7 @@ function AgentPanel() {
       >
         可用
       </p>
-      <AgentComposer />
+      <AgentComposer focusToken={focusToken} />
     </>
   )
 }
@@ -335,15 +347,15 @@ function MessageBubble({
           <Button variant="ghost" className="h-7 min-h-0 px-2 text-xs" onClick={() => onSaveNote(message)}>
             保存为笔记…
           </Button>
-          {/* 线程里把教练原话追加为「用户确认的学习经过」：先填进经过表单，
-              由学习者自己确认后才写入（模型不替用户追加记录）。 */}
+          {/* 线程里把教练原话一键追加到当前草稿，保留在既有草稿存储中。 */}
           {onCaptureCheckpoint ? (
             <Button
               variant="ghost"
               className="h-7 min-h-0 px-2 text-xs"
-              onClick={() => onCaptureCheckpoint(message.content.slice(0, 240))}
+              data-testid="agent-append-to-draft"
+              onClick={() => onCaptureCheckpoint(message.content.trim())}
             >
-              记为经过
+              追加到草稿
             </Button>
           ) : null}
         </div>
@@ -1145,7 +1157,7 @@ const THREAD_SUGGESTED_PROMPTS: Record<TeachingMode, readonly { label: string; p
   ],
 }
 
-function AgentComposer({ unavailableReason }: { unavailableReason?: string } = {}) {
+function AgentComposer({ focusToken = 0 }: { focusToken?: number }) {
   const navigate = useNavigate()
   const location = useLocation()
   const bridge = useThreadWorkbenchBridge()
@@ -1182,14 +1194,26 @@ function AgentComposer({ unavailableReason }: { unavailableReason?: string } = {
    * 两者靠“写入只有一个入口（本组件的 onChange）”+ 发送成功后清空两者来保持一致。
    */
   const [draft, setDraft] = useState(() => agentSession.getDraft())
-  const [unavailableError, setUnavailableError] = useState<string | null>(null)
+  const inputRef = useRef<HTMLTextAreaElement | null>(null)
+  const replyEndRef = useRef<HTMLDivElement | null>(null)
+  const lastFocusedTokenRef = useRef(0)
+
+  useEffect(() => {
+    if (focusToken === 0 || focusToken === lastFocusedTokenRef.current) return
+    lastFocusedTokenRef.current = focusToken
+    inputRef.current?.focus()
+    if (typeof replyEndRef.current?.scrollIntoView === 'function') {
+      replyEndRef.current.scrollIntoView({ block: 'nearest' })
+    }
+  }, [focusToken])
+
+  useEffect(() => {
+    if (typeof replyEndRef.current?.scrollIntoView === 'function') {
+      replyEndRef.current.scrollIntoView({ block: 'nearest' })
+    }
+  }, [snapshot?.runId, messages.length])
 
   async function submit() {
-    if (unavailableReason) {
-      setUnavailableError(`${unavailableReason}：请先前往设置配置模型后再发送。`)
-      return
-    }
-    setUnavailableError(null)
     const accepted = await agentSession.send(draft)
     if (!accepted) return
     // 发出去的那一条不再留在输入框：本地与持久单元一起清空（旧行为）。
@@ -1200,7 +1224,7 @@ function AgentComposer({ unavailableReason }: { unavailableReason?: string } = {
   useEffect(() => {
     // 恢复上次对话一次（StrictMode 双执行由 store 的幂等保证）；线程页由
     // StudyThreadPage 的 bindStudyThread 决定恢复哪条对话。
-    if (!unavailableReason && !location.pathname.startsWith('/threads/')) {
+    if (!location.pathname.startsWith('/threads/')) {
       void agentSession.recover()
     }
     return () => {
@@ -1212,7 +1236,7 @@ function AgentComposer({ unavailableReason }: { unavailableReason?: string } = {
             : 'panel-closed'
       agentSession.detach(reason)
     }
-  }, [location.pathname, unavailableReason])
+  }, [location.pathname])
 
   // 轮询只在当前 run 未到终态时进行；一条 run 结束前不允许再发一条，
   // 否则前一条就再也看不见、也无法从 UI 取消。
@@ -1466,6 +1490,7 @@ function AgentComposer({ unavailableReason }: { unavailableReason?: string } = {
             ) : null}
           </div>
         ) : null}
+        <div ref={replyEndRef} />
 
       </div>
       <form
@@ -1538,6 +1563,7 @@ function AgentComposer({ unavailableReason }: { unavailableReason?: string } = {
         <label className="sr-only" htmlFor="agent-input">给 Agent 的消息</label>
         <textarea
           id="agent-input"
+          ref={inputRef}
           value={draft}
           onChange={(event) => {
             const next = event.target.value
@@ -1548,14 +1574,6 @@ function AgentComposer({ unavailableReason }: { unavailableReason?: string } = {
           placeholder="向教练提问…"
           className="w-full resize-none rounded-card border border-[var(--field-border)] bg-[var(--panel-bg)] px-3 py-2 text-sm text-[var(--ink)] placeholder:text-[var(--secondary)] focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-[var(--ring)]"
         />
-        {unavailableError ? (
-          <p role="alert" data-testid="agent-unavailable-send-notice" className="text-xs leading-5 text-[var(--error-text)]">
-            {unavailableError}{' '}
-            <Link to={`/settings?tab=${MODEL_GUIDANCE_SETTINGS_TAB}`} className="underline underline-offset-2">
-              前往 AI 与模型设置
-            </Link>
-          </p>
-        ) : null}
         <div className="flex items-center gap-2">
           <Button
             variant="primary"
@@ -1603,10 +1621,24 @@ type AgentDockProps = {
  */
 export function AgentDock({ rail = false, toggleRef }: AgentDockProps) {
   const { agentOpen } = useChromeLayout()
+  const focusSeq = useAgentFocusSeq()
+  const wasOpenRef = useRef(agentOpen)
+  const prevFocusSeqRef = useRef(focusSeq)
+  const [focusToken, setFocusToken] = useState(0)
   const bridge = useThreadWorkbenchBridge()
   const pageLabel = pageTitleForPath(useLocation().pathname)
   const contextLabel =
     bridge.threadId && bridge.title ? `当前课题：${bridge.title}` : `当前位置：${pageLabel}`
+
+  useEffect(() => {
+    const openedNow = agentOpen && !wasOpenRef.current
+    const focusRequested = agentOpen && focusSeq !== prevFocusSeqRef.current
+    if (openedNow || focusRequested) {
+      setFocusToken((token) => token + 1)
+    }
+    wasOpenRef.current = agentOpen
+    prevFocusSeqRef.current = focusSeq
+  }, [agentOpen, focusSeq])
 
   function close() {
     setAgentOpen(false)
@@ -1665,7 +1697,7 @@ export function AgentDock({ rail = false, toggleRef }: AgentDockProps) {
             <p className="shrink-0 border-b border-[var(--border)] px-3 py-2 text-xs text-[var(--secondary)]" data-testid="agent-context-page">
               {contextLabel}
             </p>
-            <AgentPanel />
+            <AgentPanel focusToken={focusToken} />
           </>
         ) : null}
       </aside>

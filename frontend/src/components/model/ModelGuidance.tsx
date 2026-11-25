@@ -13,11 +13,13 @@ import { modelGuidance, MODEL_GUIDANCE_SETTINGS_TAB } from '@/lib/model-guidance
 export function ModelGuidance({
   reason,
   heading = true,
+  actionVariant = 'secondary',
   className,
 }: {
   reason?: unknown
   /** 调用方已经用同一份文案渲染了标题时置 false，避免一句标题出现两次。 */
   heading?: boolean
+  actionVariant?: 'primary' | 'secondary'
   className?: string
 }) {
   const guidance = modelGuidance(reason)
@@ -32,7 +34,7 @@ export function ModelGuidance({
       ) : null}
       <p className="text-sm leading-6 text-muted-foreground">{guidance.detail}</p>
       {guidance.action ? (
-        <Button asChild variant="secondary">
+        <Button asChild variant={actionVariant}>
           <Link to={`/settings?tab=${MODEL_GUIDANCE_SETTINGS_TAB}`}>
             {guidance.action}
           </Link>

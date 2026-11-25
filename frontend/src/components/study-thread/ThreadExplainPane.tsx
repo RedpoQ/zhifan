@@ -39,6 +39,7 @@ export function ThreadExplainPane({
   const navigate = useNavigate()
   const location = useLocation()
   const [showSource, setShowSource] = useState(false)
+  const [openSourceForBinding, setOpenSourceForBinding] = useState(false)
   // 没有绑定学习单元时后端会拒（422「该线程没有绑定学习单元」）；
   // 按钮先禁用并给出绑定入口，不让用户先撞一次错再回头找原因。
   const canGenerate = sourceState.status !== 'none'
@@ -122,86 +123,104 @@ export function ThreadExplainPane({
     onAppendToNote(`【演示要点 · ${doc.title}】\n${doc.summaryMarkdown.slice(0, 200)}`)
   }
 
+  async function handleSourceBound(nextRef: StudyThreadSourceRef | null) {
+    await onBindSource(nextRef)
+    if (openSourceForBinding && nextRef) {
+      setOpenSourceForBinding(false)
+      setShowSource(false)
+    }
+  }
+
   const doc = explainer?.artifact.document
   const isInteractive = Boolean(doc && doc.complexity === 'interactive' && doc.html.trim())
+  const showTopBar = showSource || canGenerate
 
   return (
     <div className="space-y-4">
-      <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[var(--border-soft)] pb-2.5">
-        <div className="flex flex-wrap items-center gap-2">
-          <Button
-            type="button"
-            variant={showSource ? 'secondary' : 'ghost'}
-            className="h-8 min-h-0 shrink-0 whitespace-nowrap px-2.5 text-xs"
-            onClick={() => setShowSource((v) => !v)}
-          >
-            <BookOpen className="h-3.5 w-3.5" aria-hidden="true" />
-            {showSource ? '返回讲解' : '看原文'}
-          </Button>
-          {!showSource && doc && !isInteractive && (
+      {showTopBar && (
+        <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[var(--border-soft)] pb-2.5">
+          <div className="flex flex-wrap items-center gap-2">
             <Button
               type="button"
-              variant="ghost"
+              variant={showSource ? 'secondary' : 'ghost'}
               className="h-8 min-h-0 shrink-0 whitespace-nowrap px-2.5 text-xs"
-              disabled={generating}
-              onClick={() => void handleGenerate({ forceInteractive: true })}
-            >
-              <Sparkles className="h-3.5 w-3.5" aria-hidden="true" />
-              转为可交互演示
-            </Button>
-          )}
-          {!showSource && doc && (
-            <Button
-              type="button"
-              variant="ghost"
-              className="h-8 min-h-0 shrink-0 whitespace-nowrap px-2.5 text-xs"
-              disabled={generating}
-              onClick={() => void handleGenerate({ regenerate: true })}
-            >
-              <RefreshCw className="h-3.5 w-3.5" aria-hidden="true" />
-              重新生成
-            </Button>
-          )}
-          {/*
-            讲解是一个**独立内容**：在工作区作为自己的标签打开（可并排看两个版本、
-            可单独关掉），而不是只能活在线程的这个窗格里。重新生成会得到新版本，
-            旧版本标签不被覆盖，所以这里把版本也带上。
-          */}
-          {!showSource && explainer && (
-            <Button
-              type="button"
-              variant="ghost"
-              className="h-8 min-h-0 shrink-0 whitespace-nowrap px-2.5 text-xs"
-              data-testid="explainer-open-in-workspace"
               onClick={() => {
-                const artifact = explainer.artifact
-                openContent({
-                  kind: 'explainer',
-                  id: artifact.artifactId,
-                  ...(typeof artifact.revision === 'number'
-                    ? { revision: artifact.revision }
-                    : {}),
-                })
-                if (location.pathname !== WORKSPACE_PATH) navigate(WORKSPACE_PATH)
+                if (showSource) {
+                  setShowSource(false)
+                  setOpenSourceForBinding(false)
+                } else {
+                  setShowSource(true)
+                }
               }}
             >
-              <ExternalLink className="h-3.5 w-3.5" aria-hidden="true" />
-              在工作区单独打开
+              <BookOpen className="h-3.5 w-3.5" aria-hidden="true" />
+              {showSource ? '返回讲解' : '看原文'}
+            </Button>
+            {!showSource && doc && !isInteractive && (
+              <Button
+                type="button"
+                variant="ghost"
+                className="h-8 min-h-0 shrink-0 whitespace-nowrap px-2.5 text-xs"
+                disabled={generating}
+                onClick={() => void handleGenerate({ forceInteractive: true })}
+              >
+                <Sparkles className="h-3.5 w-3.5" aria-hidden="true" />
+                转为可交互演示
+              </Button>
+            )}
+            {!showSource && doc && (
+              <Button
+                type="button"
+                variant="ghost"
+                className="h-8 min-h-0 shrink-0 whitespace-nowrap px-2.5 text-xs"
+                disabled={generating}
+                onClick={() => void handleGenerate({ regenerate: true })}
+              >
+                <RefreshCw className="h-3.5 w-3.5" aria-hidden="true" />
+                重新生成
+              </Button>
+            )}
+            {/*
+              讲解是一个**独立内容**：在工作区作为自己的标签打开（可并排看两个版本、
+              可单独关掉），而不是只能活在线程的这个窗格里。重新生成会得到新版本，
+              旧版本标签不被覆盖，所以这里把版本也带上。
+            */}
+            {!showSource && explainer && (
+              <Button
+                type="button"
+                variant="ghost"
+                className="h-8 min-h-0 shrink-0 whitespace-nowrap px-2.5 text-xs"
+                data-testid="explainer-open-in-workspace"
+                onClick={() => {
+                  const artifact = explainer.artifact
+                  openContent({
+                    kind: 'explainer',
+                    id: artifact.artifactId,
+                    ...(typeof artifact.revision === 'number'
+                      ? { revision: artifact.revision }
+                      : {}),
+                  })
+                  if (location.pathname !== WORKSPACE_PATH) navigate(WORKSPACE_PATH)
+                }}
+              >
+                <ExternalLink className="h-3.5 w-3.5" aria-hidden="true" />
+                在工作区单独打开
+              </Button>
+            )}
+          </div>
+          {!showSource && isInteractive && (
+            <Button
+              type="button"
+              variant="secondary"
+              className="h-8 min-h-0 shrink-0 whitespace-nowrap px-2.5 text-xs"
+              onClick={handleSnapshotToNote}
+            >
+              <StickyNote className="h-3.5 w-3.5" aria-hidden="true" />
+              演示状态记入笔记
             </Button>
           )}
         </div>
-        {!showSource && isInteractive && (
-          <Button
-            type="button"
-            variant="secondary"
-            className="h-8 min-h-0 shrink-0 whitespace-nowrap px-2.5 text-xs"
-            onClick={handleSnapshotToNote}
-          >
-            <StickyNote className="h-3.5 w-3.5" aria-hidden="true" />
-            演示状态记入笔记
-          </Button>
-        )}
-      </div>
+      )}
 
       {error && (
         <div
@@ -215,7 +234,8 @@ export function ThreadExplainPane({
       {showSource ? (
         <ThreadSourcePane
           sourceState={sourceState}
-          onBindSource={onBindSource}
+          defaultEditingSource={openSourceForBinding}
+          onBindSource={handleSourceBound}
           onQuoteEvidence={({ evidenceQuote }) => {
             onAppendToNote(`> 原文摘录：${evidenceQuote}`)
           }}
@@ -231,33 +251,39 @@ export function ThreadExplainPane({
             {thread.title || thread.problemStatement}
           </p>
           <p className="text-sm leading-relaxed text-[var(--secondary)]">
-            点击下方按钮，按当前章节生成结构化精讲（必要时自动附带可交互演示）。
+            {canGenerate
+              ? '点击下方按钮，按当前章节生成结构化精讲（必要时自动附带可交互演示）。'
+              : '绑定资料里的章节后，即可生成结构化精讲并对照原文；无资料时仍可在右侧记录草稿或让教练推演。'}
           </p>
           <div className="flex flex-wrap items-center gap-2">
+            {!canGenerate && (
+              <Button
+                type="button"
+                variant="primary"
+                className="h-9 min-h-0 shrink-0 whitespace-nowrap px-3.5 text-xs"
+                onClick={() => {
+                  setOpenSourceForBinding(true)
+                  setShowSource(true)
+                }}
+              >
+                去绑定资料
+              </Button>
+            )}
             <Button
               type="button"
-              variant="primary"
+              variant={canGenerate ? 'primary' : 'secondary'}
               className="h-9 min-h-0 shrink-0 whitespace-nowrap px-3.5 text-xs"
               disabled={generating || !canGenerate}
+              title={!canGenerate ? '请先绑定资料后再生成讲解' : undefined}
               onClick={() => void handleGenerate()}
             >
               <Sparkles className="h-3.5 w-3.5" aria-hidden="true" />
               {generating ? '正在生成讲解…' : '生成本节讲解'}
             </Button>
-            {!canGenerate && (
-              <Button
-                type="button"
-                variant="secondary"
-                className="h-9 min-h-0 shrink-0 whitespace-nowrap px-3.5 text-xs"
-                onClick={() => setShowSource(true)}
-              >
-                去绑定资料
-              </Button>
-            )}
           </div>
           {!canGenerate && (
             <p className="text-xs leading-relaxed text-[var(--secondary)]" data-testid="explainer-needs-source">
-              生成讲解需要先绑定学习单元（资料里的章节）。这条线程目前没有绑定资料，
+              生成本节讲解与查看原文需要先绑定学习单元（资料里的章节）。这条线程目前没有绑定资料，
               仍可直接与教练推演、对照草稿。
             </p>
           )}

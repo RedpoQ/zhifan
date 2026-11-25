@@ -1,12 +1,12 @@
 import { useEffect, useState, useSyncExternalStore } from 'react'
-import { Link } from 'react-router-dom'
 import { BookmarkPlus, LayoutGrid, RefreshCw, Send, Square } from 'lucide-react'
 
+import { ModelGuidance } from '@/components/model/ModelGuidance'
 import { ThreadOpenUICard } from '@/components/study-thread/ThreadOpenUICard'
 import { Button } from '@/components/ui/button'
 import { agentSession } from '@/lib/agent/session-store'
 import { getAgentCapability, type AgentCapability, type TeachingMode } from '@/lib/clients/agent'
-import { MODEL_GUIDANCE_SETTINGS_TAB, modelGuidance } from '@/lib/model-guidance'
+import { normalizeModelReason, type ModelUnavailableReason } from '@/lib/model-guidance'
 
 type ThreadCoachPaneProps = {
   threadId: string
@@ -22,6 +22,21 @@ const MODE_OPTIONS: Array<{ value: TeachingMode; label: string }> = [
   { value: 'direct_answer', label: '直接拆解' },
   { value: 'independent_practice', label: '独立试讲' },
 ]
+
+function deriveUnavailableReason(capability: AgentCapability | null): ModelUnavailableReason | null {
+  if (!capability) return null
+  if (!capability.runtime_ready) return 'no_runtime'
+  if (!capability.profile_ready) return 'no_profile'
+  if (capability.reason === 'no_active_provider' || capability.selectionReady === false) {
+    return 'no_active_provider'
+  }
+  if (capability.credential_configured === false) return 'no_credential'
+  if (capability.reason) {
+    const normalized = normalizeModelReason(capability.reason)
+    if (normalized !== 'unknown') return normalized
+  }
+  return null
+}
 
 export function ThreadCoachPane({
   threadId,
@@ -62,7 +77,7 @@ export function ThreadCoachPane({
     snapshot.run.state !== 'interrupted'
 
   const busy = snapshot.sending || running || preparing
-  const guidance = capability?.reason ? modelGuidance(capability.reason) : null
+  const unavailableReason = deriveUnavailableReason(capability)
 
   async function sendText(prompt: string, modeOverride?: TeachingMode) {
     const trimmed = prompt.trim()
@@ -84,50 +99,50 @@ export function ThreadCoachPane({
 
   return (
     <div className="flex flex-col gap-3">
-      <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[var(--border-soft)] pb-2.5">
-        <div className="flex flex-wrap items-center gap-1" role="group" aria-label="教学节奏">
-          {MODE_OPTIONS.map((option) => {
-            const active = snapshot.teachingMode === option.value
-            return (
-              <Button
-                key={option.value}
-                type="button"
-                variant={active ? 'secondary' : 'ghost'}
-                aria-pressed={active}
-                onClick={() => agentSession.setTeachingMode(option.value)}
-              >
-                {option.label}
-              </Button>
-            )
-          })}
-        </div>
-        <Button
-          type="button"
-          variant="ghost"
-          disabled={snapshot.context.loading}
-          onClick={() => {
-            void agentSession.confirmContext()
-          }}
+      {unavailableReason ? (
+        <div
+          data-testid="thread-coach-unavailable"
+          data-state={unavailableReason}
+          className="space-y-2 rounded-card border border-[var(--warning-border)] bg-[var(--warning-bg)] p-3 text-xs text-[var(--warning-text)]"
         >
-          <RefreshCw className="mr-1 h-3.5 w-3.5" />
-          刷新上下文
-        </Button>
-      </div>
-
-      {guidance && guidance.reason !== 'unknown' && (
-        <div className="flex flex-wrap items-center justify-between gap-2 rounded-control border border-[var(--warning-border)] bg-[var(--warning-bg)] px-3 py-2 text-xs text-[var(--warning-text)]">
-          <span>
-            {guidance.title}：{guidance.detail}（无 Key 时仍可使用左侧原文与右侧作品笔记）
-          </span>
-          {guidance.action && (
-            <Link to={`/settings?tab=${MODEL_GUIDANCE_SETTINGS_TAB}`} className="font-medium underline">
-              {guidance.action}
-            </Link>
-          )}
+          <ModelGuidance reason={unavailableReason} actionVariant="primary" />
+          <p className="text-xs leading-relaxed text-[var(--secondary)]">
+            无 Key 时仍可使用左侧原文与右侧作品笔记。
+          </p>
+        </div>
+      ) : (
+        <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[var(--border-soft)] pb-2.5">
+          <div className="flex flex-wrap items-center gap-1" role="group" aria-label="教学节奏">
+            {MODE_OPTIONS.map((option) => {
+              const active = snapshot.teachingMode === option.value
+              return (
+                <Button
+                  key={option.value}
+                  type="button"
+                  variant={active ? 'secondary' : 'ghost'}
+                  aria-pressed={active}
+                  onClick={() => agentSession.setTeachingMode(option.value)}
+                >
+                  {option.label}
+                </Button>
+              )
+            })}
+          </div>
+          <Button
+            type="button"
+            variant="ghost"
+            disabled={snapshot.context.loading}
+            onClick={() => {
+              void agentSession.confirmContext()
+            }}
+          >
+            <RefreshCw className="mr-1 h-3.5 w-3.5" />
+            刷新上下文
+          </Button>
         </div>
       )}
 
-      {snapshot.context.preview?.thread && (
+      {!unavailableReason && snapshot.context.preview?.thread && (
         <div className="rounded-control border border-[var(--border)] bg-[var(--paper)] px-3 py-2 text-xs text-[var(--secondary)]">
           <span>
             教练已挂载：线程 rev.{snapshot.context.preview.thread.revision}
@@ -139,7 +154,7 @@ export function ThreadCoachPane({
         </div>
       )}
 
-      {snapshot.context.stale && (
+      {!unavailableReason && snapshot.context.stale && (
         <div
           role="alert"
           className="flex flex-wrap items-center justify-between gap-2 rounded-control border border-[var(--warning-border)] bg-[var(--warning-bg)] px-3 py-2 text-xs text-[var(--warning-text)]"
@@ -183,142 +198,148 @@ export function ThreadCoachPane({
         </p>
       )}
 
-      <div className="max-h-96 min-h-48 space-y-2.5 overflow-y-auto rounded-card border border-[var(--border)] bg-[var(--surface)] p-3">
-        {snapshot.restoring ? (
-          <p className="text-xs text-[var(--muted)]">正在恢复当前线程的对话记录…</p>
-        ) : snapshot.messages.length === 0 ? (
-          <p className="text-xs leading-relaxed text-[var(--secondary)]">
-            先把你的理解、草稿疑问或卡点发给教练；也可以点下方快捷切换，让教练先看草稿或用新情境检验你。
-          </p>
-        ) : (
-          snapshot.messages.map((msg) => {
-            const isUser = msg.role === 'user'
-            return (
-              <div
-                key={msg.id}
-                className={
-                  isUser
-                    ? 'ml-6 rounded-card border border-[var(--brand-border)] bg-[var(--brand-blue-soft)] p-2.5 text-sm text-[var(--ink)]'
-                    : 'mr-4 rounded-card border border-[var(--border)] bg-[var(--panel-bg)] p-2.5 text-sm text-[var(--ink)]'
-                }
-              >
-                <div className="mb-1 flex items-center justify-between gap-2 text-xs text-[var(--muted)]">
-                  <span>{isUser ? '你' : 'AI 教练'}</span>
-                  {!isUser && msg.content.trim() && (
-                    <button
-                      type="button"
-                      onClick={() => onCaptureCheckpoint(msg.content.slice(0, 240))}
-                      className="inline-flex min-h-6 items-center gap-1 rounded-control px-1.5 text-xs text-[var(--primary)] hover:bg-[var(--state-hover)] focus-visible:outline-2 focus-visible:outline-[var(--ring)]"
-                    >
-                      <BookmarkPlus className="h-3 w-3" />
-                      记为经过
-                    </button>
-                  )}
+      {(!unavailableReason || snapshot.messages.length > 0) && (
+        <div className="max-h-96 min-h-48 space-y-2.5 overflow-y-auto rounded-card border border-[var(--border)] bg-[var(--surface)] p-3">
+          {snapshot.restoring ? (
+            <p className="text-xs text-[var(--muted)]">正在恢复当前线程的对话记录…</p>
+          ) : snapshot.messages.length === 0 ? (
+            <p className="text-xs leading-relaxed text-[var(--secondary)]">
+              先把你的理解、草稿疑问或卡点发给教练；也可以点下方快捷切换，让教练先看草稿或用新情境检验你。
+            </p>
+          ) : (
+            snapshot.messages.map((msg) => {
+              const isUser = msg.role === 'user'
+              return (
+                <div
+                  key={msg.id}
+                  className={
+                    isUser
+                      ? 'ml-6 rounded-card border border-[var(--brand-border)] bg-[var(--brand-blue-soft)] p-2.5 text-sm text-[var(--ink)]'
+                      : 'mr-4 rounded-card border border-[var(--border)] bg-[var(--panel-bg)] p-2.5 text-sm text-[var(--ink)]'
+                  }
+                >
+                  <div className="mb-1 flex items-center justify-between gap-2 text-xs text-[var(--muted)]">
+                    <span>{isUser ? '你' : 'AI 教练'}</span>
+                    {!isUser && msg.content.trim() && (
+                      <button
+                        type="button"
+                        onClick={() => onCaptureCheckpoint(msg.content.slice(0, 240))}
+                        className="inline-flex min-h-6 items-center gap-1 rounded-control px-1.5 text-xs text-[var(--primary)] hover:bg-[var(--state-hover)] focus-visible:outline-2 focus-visible:outline-[var(--ring)]"
+                      >
+                        <BookmarkPlus className="h-3 w-3" />
+                        记为经过
+                      </button>
+                    )}
+                  </div>
+                  <p className="whitespace-pre-wrap leading-relaxed">{msg.content}</p>
                 </div>
-                <p className="whitespace-pre-wrap leading-relaxed">{msg.content}</p>
-              </div>
-            )
-          })
-        )}
-      </div>
+              )
+            })
+          )}
+        </div>
+      )}
 
-      <div className="flex flex-wrap gap-1.5" aria-label="快捷教学切换">
-        <Button
-          type="button"
-          variant="secondary"
-          disabled={busy}
-          onClick={() => {
-            void sendText('请看我当前的作品草稿，找出最关键的表达漏洞或证据边界问题，并告诉我先改哪一处。')
-          }}
-        >
-          请看我的草稿
-        </Button>
-        <Button
-          type="button"
-          variant="secondary"
-          disabled={busy}
-          onClick={() => {
-            void sendText(
-              '请调用 artifact.create 工具，把当前问题和草稿核心边界做成一个 OpenUI 交互图解卡：包含 comparison（正反对照）、steps（机理步骤）和 1 道 shortAnswer/choice 诊断检验题。',
-            )
-          }}
-        >
-          <LayoutGrid className="mr-1 h-3.5 w-3.5" />
-          生成 OpenUI 图解卡
-        </Button>
-        <Button
-          type="button"
-          variant="ghost"
-          disabled={busy}
-          onClick={() => {
-            void sendText('给我看一个具体的反例或对比例子，帮助我看清这个边界。', 'direct_answer')
-          }}
-        >
-          给我看个例子
-        </Button>
-        <Button
-          type="button"
-          variant="ghost"
-          disabled={busy}
-          onClick={() => {
-            void sendText('先别直接给答案，让我按现在的理解自己重新试讲一遍，你帮我听哪里断了。', 'independent_practice')
-          }}
-        >
-          让我自己试一试
-        </Button>
-        <Button
-          type="button"
-          variant="ghost"
-          disabled={startingChallenge}
-          onClick={() => {
-            void onStartNewConditionChallenge()
-          }}
-        >
-          {startingChallenge ? '出题中…' : '换个情境考我'}
-        </Button>
-      </div>
-
-      <form
-        className="space-y-2"
-        onSubmit={(event) => {
-          event.preventDefault()
-          void sendText(input)
-        }}
-      >
-        <label htmlFor="thread-coach-input" className="sr-only">
-          向 AI 教练提问或试讲你的想法
-        </label>
-        <textarea
-          id="thread-coach-input"
-          rows={3}
-          value={input}
-          onChange={(event) => setInput(event.target.value)}
-          placeholder="写下你现在的解释、卡点，或让教练对照草稿指出漏洞…"
-          className="w-full rounded-control border border-[var(--field-border)] bg-[var(--panel-bg)] p-2.5 text-sm text-[var(--ink)] placeholder:text-[var(--muted)] focus-visible:outline-2 focus-visible:outline-[var(--ring)]"
-        />
-        <div className="flex items-center justify-end gap-2">
-          {running && (
+      {!unavailableReason && (
+        <>
+          <div className="flex flex-wrap gap-1.5" aria-label="快捷教学切换">
             <Button
               type="button"
               variant="secondary"
+              disabled={busy}
               onClick={() => {
-                void agentSession.stop()
+                void sendText('请看我当前的作品草稿，找出最关键的表达漏洞或证据边界问题，并告诉我先改哪一处。')
               }}
             >
-              <Square className="mr-1 h-3.5 w-3.5" />
-              停止
+              请看我的草稿
             </Button>
-          )}
-          <Button
-            type="submit"
-            variant={isPrimaryFocus ? 'primary' : 'default'}
-            disabled={busy || !input.trim()}
+            <Button
+              type="button"
+              variant="secondary"
+              disabled={busy}
+              onClick={() => {
+                void sendText(
+                  '请调用 artifact.create 工具，把当前问题和草稿核心边界做成一个 OpenUI 交互图解卡：包含 comparison（正反对照）、steps（机理步骤）和 1 道 shortAnswer/choice 诊断检验题。',
+                )
+              }}
+            >
+              <LayoutGrid className="mr-1 h-3.5 w-3.5" />
+              生成 OpenUI 图解卡
+            </Button>
+            <Button
+              type="button"
+              variant="ghost"
+              disabled={busy}
+              onClick={() => {
+                void sendText('给我看一个具体的反例或对比例子，帮助我看清这个边界。', 'direct_answer')
+              }}
+            >
+              给我看个例子
+            </Button>
+            <Button
+              type="button"
+              variant="ghost"
+              disabled={busy}
+              onClick={() => {
+                void sendText('先别直接给答案，让我按现在的理解自己重新试讲一遍，你帮我听哪里断了。', 'independent_practice')
+              }}
+            >
+              让我自己试一试
+            </Button>
+            <Button
+              type="button"
+              variant="ghost"
+              disabled={startingChallenge}
+              onClick={() => {
+                void onStartNewConditionChallenge()
+              }}
+            >
+              {startingChallenge ? '出题中…' : '换个情境考我'}
+            </Button>
+          </div>
+
+          <form
+            className="space-y-2"
+            onSubmit={(event) => {
+              event.preventDefault()
+              void sendText(input)
+            }}
           >
-            <Send className="mr-1 h-3.5 w-3.5" />
-            {preparing ? '同步草稿…' : snapshot.sending ? '发送中…' : '发给教练'}
-          </Button>
-        </div>
-      </form>
+            <label htmlFor="thread-coach-input" className="sr-only">
+              向 AI 教练提问或试讲你的想法
+            </label>
+            <textarea
+              id="thread-coach-input"
+              rows={3}
+              value={input}
+              onChange={(event) => setInput(event.target.value)}
+              placeholder="写下你现在的解释、卡点，或让教练对照草稿指出漏洞…"
+              className="w-full rounded-control border border-[var(--field-border)] bg-[var(--panel-bg)] p-2.5 text-sm text-[var(--ink)] placeholder:text-[var(--muted)] focus-visible:outline-2 focus-visible:outline-[var(--ring)]"
+            />
+            <div className="flex items-center justify-end gap-2">
+              {running && (
+                <Button
+                  type="button"
+                  variant="secondary"
+                  onClick={() => {
+                    void agentSession.stop()
+                  }}
+                >
+                  <Square className="mr-1 h-3.5 w-3.5" />
+                  停止
+                </Button>
+              )}
+              <Button
+                type="submit"
+                variant={isPrimaryFocus ? 'primary' : 'default'}
+                disabled={busy || !input.trim()}
+              >
+                <Send className="mr-1 h-3.5 w-3.5" />
+                {preparing ? '同步草稿…' : snapshot.sending ? '发送中…' : '发给教练'}
+              </Button>
+            </div>
+          </form>
+        </>
+      )}
 
       {snapshot.artifactIds.length > 0 && (
         <div className="space-y-3 border-t border-[var(--border-soft)] pt-3" aria-label="OpenUI 互动图解区">
