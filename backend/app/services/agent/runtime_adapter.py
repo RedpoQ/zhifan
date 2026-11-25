@@ -88,14 +88,17 @@ RUN_STATE_ORDER: Mapping[RunState, frozenset[RunState]] = {
 class ProviderErrorKind(StrEnum):
     """Why a provider call failed, before it is mapped to a domain code.
 
-    Two of these are *not* domain codes: ``MISSING_CREDENTIAL`` is a local
-    configuration problem (the run cannot be configured) and ``AUTH_INVALID`` is
-    the gateway rejecting the credential we do have. Keeping them separate is what
-    lets the UI say "网关 401" instead of "provider 不可用".
+    Three of these are *not* plain domain codes: ``MISSING_CREDENTIAL`` is a
+    local configuration problem (the run cannot be configured),
+    ``AUTH_INVALID`` is the gateway rejecting the credential we do have, and
+    ``MODEL_NOT_ENTITLED`` is the gateway accepting the credential but refusing
+    this model. Keeping them separate is what lets the UI say "网关 401" or
+    "这个 Key 没有该模型权限" instead of "provider 不可用".
     """
 
     MISSING_CREDENTIAL = "MISSING_CREDENTIAL"
     AUTH_INVALID = "AUTH_INVALID"
+    MODEL_NOT_ENTITLED = "MODEL_NOT_ENTITLED"
     PROVIDER_UNAVAILABLE = "PROVIDER_UNAVAILABLE"
     MODEL_NOT_CONFIGURED = "MODEL_NOT_CONFIGURED"
 
@@ -105,6 +108,9 @@ PROVIDER_ERROR_TO_DOMAIN: Mapping[ProviderErrorKind, str] = {
     ProviderErrorKind.MISSING_CREDENTIAL: "MODEL_NOT_CONFIGURED",
     # A credential was sent and refused: the caller must act on the key.
     ProviderErrorKind.AUTH_INVALID: "AUTH_INVALID",
+    # The credential was accepted, this model is not allowed to it: the caller
+    # must act on the model, not on the key (#173).
+    ProviderErrorKind.MODEL_NOT_ENTITLED: "MODEL_NOT_ENTITLED",
     ProviderErrorKind.PROVIDER_UNAVAILABLE: "PROVIDER_UNAVAILABLE",
     ProviderErrorKind.MODEL_NOT_CONFIGURED: "MODEL_NOT_CONFIGURED",
 }
@@ -326,8 +332,9 @@ class RuntimeStartError(RuntimeError):
 
     ``code`` is a domain code chosen by the adapter after classification
     (``MODEL_NOT_CONFIGURED`` for an unknown model/route, ``AUTH_INVALID`` for a
-    rejected credential, ``PROVIDER_UNAVAILABLE`` otherwise), and the HTTP status
-    is kept for the run's terminal event.
+    rejected credential, ``MODEL_NOT_ENTITLED`` when the credential is accepted
+    but this model is not available to it, ``PROVIDER_UNAVAILABLE`` otherwise),
+    and the HTTP status is kept for the run's terminal event.
     """
 
     code = "PROVIDER_UNAVAILABLE"

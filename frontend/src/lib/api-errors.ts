@@ -17,6 +17,10 @@ export const AGENT_ERROR_CODES: ReadonlySet<string> = new Set([
   // A credential was sent and refused by the gateway (401/403). Distinct from
   // MODEL_NOT_CONFIGURED (nothing configured) and PROVIDER_UNAVAILABLE (down).
   'AUTH_INVALID',
+  // The credential was accepted but this model is not available to it (gateway
+  // 403/404 naming the model). The action is to pick another model or check the
+  // plan, not to re-enter the key (#173).
+  'MODEL_NOT_ENTITLED',
   'MODEL_NOT_CONFIGURED',
   'PROVIDER_UNAVAILABLE',
   'MODEL_CAPABILITY_UNSUPPORTED',

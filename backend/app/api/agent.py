@@ -74,6 +74,11 @@ _ERROR_STATUS: dict[str, int] = {
     # A credential was sent and refused (gateway 401/403). Distinct from
     # MODEL_NOT_CONFIGURED (nothing configured) and PROVIDER_UNAVAILABLE (down).
     "AUTH_INVALID": 401,
+    # The credential was accepted but this model is not available to it
+    # (gateway 403/404 naming the model, #173). The user's action is to pick
+    # another model or check the plan, not to re-enter the key; 403 is the
+    # provider's own status for it.
+    "MODEL_NOT_ENTITLED": 403,
     "MODEL_NOT_CONFIGURED": 503,
     "PROVIDER_UNAVAILABLE": 502,
     "MODEL_CAPABILITY_UNSUPPORTED": 400,

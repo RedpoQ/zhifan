@@ -829,22 +829,32 @@ def classify_provider_error(
     provider_code: str | None = None,
     message: str | None = None,
     http_status: int | None = None,
+    model_id: str | None = None,
 ) -> ProviderFailure:
-    """Map an adapter's error report onto the four provider failure kinds.
+    """Map an adapter's error report onto the provider failure kinds.
 
     Order matters: an explicit status code beats an adapter code, which beats
     message hints. ``MISSING_CREDENTIAL`` is checked before the generic auth hint
     so "no API key" is not reported as a rejected key.
+
+    ``model_id`` is what the caller asked for. A 403/404 that names that model is
+    not "the credential was refused" - the key was accepted and this model is not
+    available to it - so it gets its own kind. Without the model id in the
+    message the distinction cannot be made and the status decides.
     """
 
     lowered = (message or "").lower()
     code_upper = (provider_code or "").upper()
     status = http_status
+    model = (model_id or "").strip().lower()
+    names_model = bool(model) and model in lowered
 
     if code_upper == "MISSING_CREDENTIAL" or any(
         hint in lowered for hint in _MISSING_CREDENTIAL_HINTS
     ):
         kind = ProviderErrorKind.MISSING_CREDENTIAL
+    elif status in (403, 404) and names_model:
+        kind = ProviderErrorKind.MODEL_NOT_ENTITLED
     elif status in (401, 403) or code_upper in {"AUTH", "AUTH_INVALID", "UNAUTHORIZED"}:
         kind = ProviderErrorKind.AUTH_INVALID
         # An auth failure without a status is still an auth failure: 401 is the
@@ -882,11 +892,12 @@ class TurnEnd:
     message: str | None
     http_status: int | None
 
-    def failure(self) -> ProviderFailure:
+    def failure(self, *, model_id: str | None = None) -> ProviderFailure:
         return classify_provider_error(
             provider_code=self.provider_code,
             message=self.message,
             http_status=self.http_status,
+            model_id=model_id,
         )
 
 
@@ -1054,7 +1065,9 @@ class DshRuntime:
                 process.terminate(timeout_seconds=self._config.cancel_timeout_seconds)
                 message = redact_text(str(exc), redactions)
                 failure = classify_provider_error(
-                    message=message, http_status=extract_http_status(message)
+                    message=message,
+                    http_status=extract_http_status(message),
+                    model_id=request.config.model_id,
                 )
                 raise RuntimeStartError(
                     message,
@@ -1424,7 +1437,7 @@ class _Session:
         if mapped is FinishReason.ERROR:
             # The adapter reported a failure: classify it once, here, so the
             # run's error code, provider code and HTTP status stay consistent.
-            failure_kwargs = turn.failure().outcome_kwargs()
+            failure_kwargs = turn.failure(model_id=self.config.model_id).outcome_kwargs()
             if isinstance(failure_kwargs.get("error_message"), str):
                 failure_kwargs["error_message"] = redact_text(
                     failure_kwargs["error_message"], self._redactions

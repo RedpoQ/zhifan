@@ -884,6 +884,40 @@ def test_classify_provider_error_table() -> None:
             "AUTH_INVALID",
             403,
         ),
+        # #173: the key was accepted and this model is not available to it. The
+        # model id has to appear in the provider's own message for this to be
+        # decided; without it a 403 stays an auth failure (case above).
+        (
+            {
+                "http_status": 403,
+                "message": "model mimo-v2.5-pro is not enabled for this key",
+                "model_id": "mimo-v2.5-pro",
+            },
+            ProviderErrorKind.MODEL_NOT_ENTITLED,
+            "MODEL_NOT_ENTITLED",
+            403,
+        ),
+        (
+            {
+                "http_status": 404,
+                "message": "The model `MIMO-V2.5-PRO` does not exist",
+                "model_id": "mimo-v2.5-pro",
+            },
+            ProviderErrorKind.MODEL_NOT_ENTITLED,
+            "MODEL_NOT_ENTITLED",
+            404,
+        ),
+        # A model id the message does not name is not evidence of anything.
+        (
+            {
+                "http_status": 403,
+                "message": "forbidden",
+                "model_id": "mimo-v2.5-pro",
+            },
+            ProviderErrorKind.AUTH_INVALID,
+            "AUTH_INVALID",
+            403,
+        ),
         (
             {"message": "fetch failed: connect ECONNREFUSED 192.168.1.173:3425"},
             ProviderErrorKind.PROVIDER_UNAVAILABLE,
