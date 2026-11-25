@@ -99,7 +99,7 @@ export function NoteSearch({ onOpen, pageSize = DEFAULT_PAGE_SIZE, search = sear
           value={query}
           onChange={(event) => setQuery(event.target.value)}
           placeholder="输入标题或正文中的词"
-          className="min-h-8 min-w-0 flex-1 rounded-lg border border-[var(--border)] px-2 text-xs text-[var(--ink)]"
+          className="min-h-8 min-w-0 flex-1 rounded-lg border border-[var(--field-border)] px-2 text-xs text-[var(--ink)] placeholder:text-[var(--muted)] focus-visible:outline-2 focus-visible:outline-[var(--ring)]"
         />
         <button
           type="submit"

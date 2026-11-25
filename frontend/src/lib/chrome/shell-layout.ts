@@ -334,3 +334,19 @@ export function shellHandleGeometries(fit: ShellFit): {
     agent: { extent: shellAgentLayerWidth(fit), first: fit.widths.center },
   }
 }
+
+/** 根据平台返回命令面板快捷键文案：Apple 平台展示 ⌘K，其余展示 Ctrl+K。 */
+export function commandPaletteShortcutLabel(platformHint?: string): '⌘K' | 'Ctrl+K' {
+  const hint =
+    platformHint ??
+    (typeof navigator !== 'undefined'
+      ? (
+          (navigator as Navigator & { userAgentData?: { platform?: string } }).userAgentData
+            ?.platform ||
+          navigator.platform ||
+          navigator.userAgent ||
+          ''
+        )
+      : '')
+  return /mac|iphone|ipad|ipod/i.test(hint) ? '⌘K' : 'Ctrl+K'
+}

@@ -3,6 +3,7 @@ import { Link, MemoryRouter, Route, Routes } from 'react-router-dom'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { AppShell } from '@/components/layout/AppShell'
+import { commandPaletteShortcutLabel } from '@/lib/chrome/shell-layout'
 import { resetChromeLayout } from '@/lib/chrome/layout-preferences'
 import { resetRememberedSection } from '@/lib/chrome/nav-selection'
 import { saveCurrentDocumentId, saveCurrentLearningUnit } from '@/lib/document-session'
@@ -305,5 +306,37 @@ describe('AppShell workspace persistence', () => {
     const entry = screen.getByRole('region', { name: WORKSPACE_ENTRY })
     expect(entry.querySelector('a[href="/upload"]')).not.toBeNull()
     expect(entry.querySelector('a[href="/notes"]')).not.toBeNull()
+  })
+})
+
+describe('AppShell platform command palette shortcut (#162)', () => {
+  it('formats ⌘K on Apple platforms and Ctrl+K on Linux/Windows', () => {
+    expect(commandPaletteShortcutLabel('MacIntel')).toBe('⌘K')
+    expect(commandPaletteShortcutLabel('Win32')).toBe('Ctrl+K')
+    expect(commandPaletteShortcutLabel('Linux x86_64')).toBe('Ctrl+K')
+  })
+
+  it('renders the platform-specific shortcut inside the topbar trigger', () => {
+    const originalPlatform = Object.getOwnPropertyDescriptor(Navigator.prototype, 'platform')
+    Object.defineProperty(Navigator.prototype, 'platform', {
+      configurable: true,
+      get: () => 'Linux x86_64',
+    })
+    try {
+      const linuxView = renderShell('/')
+      expect(screen.getByTestId('command-palette-shortcut')).toHaveTextContent('Ctrl+K')
+      linuxView.unmount()
+
+      Object.defineProperty(Navigator.prototype, 'platform', {
+        configurable: true,
+        get: () => 'MacIntel',
+      })
+      renderShell('/')
+      expect(screen.getByTestId('command-palette-shortcut')).toHaveTextContent('⌘K')
+    } finally {
+      if (originalPlatform) {
+        Object.defineProperty(Navigator.prototype, 'platform', originalPlatform)
+      }
+    }
   })
 })

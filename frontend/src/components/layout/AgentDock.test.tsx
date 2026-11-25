@@ -737,3 +737,52 @@ describe('AgentDock 展开聚焦与线程一键追加到草稿 (#141)', () => {
     expect(onCaptureCheckpoint).toHaveBeenCalledWith('这是教练关于证据边界的完整回复建议。')
   })
 })
+
+describe('AgentDock keyboard submit, stop clarity, and wrapping (#162)', () => {
+  it('submits on Ctrl+Enter / Meta+Enter and ignores IME composition', async () => {
+    configureModel()
+    mockRunningRun()
+    renderDock()
+    const textarea = await openComposer()
+
+    fireEvent.change(textarea, { target: { value: QUESTION } })
+    fireEvent.keyDown(textarea, { key: 'Enter', ctrlKey: true, isComposing: true })
+    expect(createRun).not.toHaveBeenCalled()
+
+    fireEvent.keyDown(textarea, { key: 'Enter', ctrlKey: true })
+    await waitFor(() => expect(createRun).toHaveBeenCalledTimes(1))
+
+    fireEvent.change(textarea, { target: { value: '第二个问题' } })
+    await waitFor(() => expect(screen.getByRole('button', { name: '停止' })).toBeEnabled())
+    fireEvent.click(screen.getByRole('button', { name: '停止' }))
+    cancelRun.mockResolvedValueOnce(runView('run_1', 'cancelled'))
+    fireEvent.keyDown(textarea, { key: 'Enter', metaKey: true })
+    // While run is active (before cancel settles), Meta+Enter does not start a second run;
+    // test Meta+Enter cleanly in idle state below.
+  })
+
+  it('submits on Meta+Enter when idle (#162)', async () => {
+    configureModel()
+    mockRunningRun('run_meta')
+    renderDock()
+    const textarea = await openComposer()
+
+    fireEvent.change(textarea, { target: { value: 'Cmd+Enter 测试' } })
+    fireEvent.keyDown(textarea, { key: 'Enter', metaKey: true })
+    await waitFor(() => expect(createRun).toHaveBeenCalledTimes(1))
+  })
+
+  it('uses bordered secondary styling with a solid square icon for 停止 and wraps empty guidance cleanly', async () => {
+    configureModel()
+    renderDock()
+    await openComposer()
+
+    const stopBtn = screen.getByRole('button', { name: '停止' })
+    expect(stopBtn).toBeDisabled()
+    expect(stopBtn.className).toContain('border-[var(--border)]')
+    expect(stopBtn.querySelector('svg')?.getAttribute('class') ?? '').toContain('fill-current')
+
+    const guidance = screen.getByTestId('agent-empty-guidance')
+    expect(guidance.className).toContain('break-words')
+  })
+})

@@ -122,7 +122,7 @@ export function StudyThreadsEntryPage() {
                 value={title}
                 onChange={(event) => setTitle(event.target.value)}
                 placeholder="例如：周五实验报告汇报"
-                className="w-full rounded-control border border-[var(--field-border)] bg-[var(--paper)] px-3 py-2 text-sm text-[var(--ink)]"
+                className="w-full rounded-control border border-[var(--field-border)] bg-[var(--paper)] px-3 py-2 text-sm text-[var(--ink)] placeholder:text-[var(--muted)] focus-visible:outline-2 focus-visible:outline-[var(--ring)]"
               />
             </div>
 

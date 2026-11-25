@@ -306,7 +306,7 @@ export function ThreadExplainPane({
               <button
                 type="button"
                 onClick={() => onAppendToNote(`【${doc.title}】\n${doc.summaryMarkdown}`)}
-                className="shrink-0 whitespace-nowrap rounded-control border border-[var(--field-border)] bg-[var(--panel-bg)] px-2 py-0.5 text-xs text-[var(--secondary)] opacity-0 transition-opacity hover:text-[var(--ink)] group-hover:opacity-100 focus-visible:opacity-100"
+                className="inline-flex min-h-11 shrink-0 items-center whitespace-nowrap rounded-control border border-[var(--field-border)] bg-[var(--panel-bg)] px-2.5 py-1.5 text-xs font-medium text-[var(--secondary)] transition-colors hover:bg-[var(--state-hover)] hover:text-[var(--ink)] focus-visible:outline-2 focus-visible:outline-[var(--ring)] sm:min-h-8"
               >
                 记入笔记
               </button>
@@ -329,7 +329,7 @@ export function ThreadExplainPane({
                   <button
                     type="button"
                     onClick={() => onAppendToNote(block.text)}
-                    className="shrink-0 whitespace-nowrap rounded-control border border-[var(--field-border)] bg-[var(--panel-bg)] px-2 py-0.5 text-xs text-[var(--secondary)] opacity-0 transition-opacity hover:text-[var(--ink)] group-hover:opacity-100 focus-visible:opacity-100"
+                    className="inline-flex min-h-11 shrink-0 items-center whitespace-nowrap rounded-control border border-[var(--field-border)] bg-[var(--panel-bg)] px-2.5 py-1.5 text-xs font-medium text-[var(--secondary)] transition-colors hover:bg-[var(--state-hover)] hover:text-[var(--ink)] focus-visible:outline-2 focus-visible:outline-[var(--ring)] sm:min-h-8"
                   >
                     记入笔记
                   </button>

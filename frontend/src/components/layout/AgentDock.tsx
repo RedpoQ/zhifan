@@ -1275,10 +1275,20 @@ function AgentComposer({ focusToken = 0 }: { focusToken?: number }) {
       ),
   )
 
+  const canSend = !(
+    sending ||
+    runActive ||
+    !draft.trim() ||
+    context.loading ||
+    context.stale ||
+    Boolean(context.error)
+  )
+  const canStop = Boolean(snapshot && !isTerminal(snapshot))
+
   return (
-    <div className="flex min-h-0 flex-1 flex-col">
+    <div className="flex min-h-0 min-w-0 flex-1 flex-col">
       <LearningContextSection />
-      <div className="min-h-0 flex-1 space-y-3 overflow-auto px-4 py-4 text-sm">
+      <div className="min-h-0 min-w-0 flex-1 space-y-3 overflow-y-auto overflow-x-hidden px-3 py-3 text-sm">
         <div className="flex items-center justify-between">
           <p className="text-xs text-[var(--secondary)]" data-testid="agent-conversation-state">
             {conversationId ? '已恢复这次对话，可以接着问。' : '还没有对话，发送后开始。'}
@@ -1447,7 +1457,7 @@ function AgentComposer({ focusToken = 0 }: { focusToken?: number }) {
             ) : null}
           </>
         ) : messages.length === 0 ? (
-          <p className="text-[var(--secondary)]">
+          <p data-testid="agent-empty-guidance" className="break-words text-xs leading-relaxed text-[var(--secondary)]">
             在这里提问或让它操作应用。回答与工具反馈只显示在本面板，长内容会作为内容视图在中央工作区打开。
           </p>
         ) : null}
@@ -1565,25 +1575,49 @@ function AgentComposer({ focusToken = 0 }: { focusToken?: number }) {
           id="agent-input"
           ref={inputRef}
           value={draft}
+          aria-keyshortcuts="Control+Enter Meta+Enter"
           onChange={(event) => {
             const next = event.target.value
             setDraft(next)
             agentSession.setDraft(next)
           }}
+          onKeyDown={(event) => {
+            if (
+              event.key === 'Enter' &&
+              (event.ctrlKey || event.metaKey) &&
+              !event.nativeEvent.isComposing &&
+              event.nativeEvent.keyCode !== 229
+            ) {
+              event.preventDefault()
+              if (canSend) {
+                void submit()
+              }
+            }
+          }}
           rows={3}
           placeholder="向教练提问…"
           className="w-full resize-none rounded-card border border-[var(--field-border)] bg-[var(--panel-bg)] px-3 py-2 text-sm text-[var(--ink)] placeholder:text-[var(--secondary)] focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-[var(--ring)]"
         />
-        <div className="flex items-center gap-2">
+        <div className="flex flex-wrap items-center gap-2">
           <Button
             variant="primary"
             type="submit"
-            disabled={sending || runActive || !draft.trim() || context.loading || context.stale || Boolean(context.error)}
+            className="px-3"
+            disabled={!canSend}
           >
             <Send aria-hidden="true" className="h-4 w-4" />{sending ? '发送中…' : '发送'}
           </Button>
-          <Button type="button" variant="ghost" onClick={() => void agentSession.stop()} disabled={!snapshot || isTerminal(snapshot)}>
-            <Square aria-hidden="true" className="h-4 w-4" />停止
+          <Button
+            type="button"
+            variant="secondary"
+            className={cn(
+              'px-3',
+              canStop && 'border-[var(--error-border)] text-[var(--error-text)] hover:bg-[var(--error-bg)]',
+            )}
+            onClick={() => void agentSession.stop()}
+            disabled={!canStop}
+          >
+            <Square aria-hidden="true" className="h-3 w-3 fill-current" />停止
           </Button>
           {/* 与设计 A 的底栏一致：草稿只在本次工作台会话内保留，不落盘、不跨会话。 */}
           <span className="ml-auto text-xs text-[var(--secondary)]" data-testid="agent-session-note">仅本次工作台会话</span>

@@ -224,9 +224,9 @@ export function ThreadCoachPane({
                       <button
                         type="button"
                         onClick={() => onCaptureCheckpoint(msg.content.slice(0, 240))}
-                        className="inline-flex min-h-6 items-center gap-1 rounded-control px-1.5 text-xs text-[var(--primary)] hover:bg-[var(--state-hover)] focus-visible:outline-2 focus-visible:outline-[var(--ring)]"
+                        className="inline-flex min-h-11 items-center gap-1 rounded-control px-2.5 py-1.5 text-xs font-medium text-[var(--primary)] hover:bg-[var(--state-hover)] focus-visible:outline-2 focus-visible:outline-[var(--ring)] sm:min-h-9"
                       >
-                        <BookmarkPlus className="h-3 w-3" />
+                        <BookmarkPlus className="h-3.5 w-3.5" aria-hidden="true" />
                         记为经过
                       </button>
                     )}
@@ -311,7 +311,21 @@ export function ThreadCoachPane({
               id="thread-coach-input"
               rows={3}
               value={input}
+              aria-keyshortcuts="Control+Enter Meta+Enter"
               onChange={(event) => setInput(event.target.value)}
+              onKeyDown={(event) => {
+                if (
+                  event.key === 'Enter' &&
+                  (event.ctrlKey || event.metaKey) &&
+                  !event.nativeEvent.isComposing &&
+                  event.nativeEvent.keyCode !== 229
+                ) {
+                  event.preventDefault()
+                  if (!busy && input.trim()) {
+                    void sendText(input)
+                  }
+                }
+              }}
               placeholder="写下你现在的解释、卡点，或让教练对照草稿指出漏洞…"
               className="w-full rounded-control border border-[var(--field-border)] bg-[var(--panel-bg)] p-2.5 text-sm text-[var(--ink)] placeholder:text-[var(--muted)] focus-visible:outline-2 focus-visible:outline-[var(--ring)]"
             />
@@ -324,7 +338,7 @@ export function ThreadCoachPane({
                     void agentSession.stop()
                   }}
                 >
-                  <Square className="mr-1 h-3.5 w-3.5" />
+                  <Square className="mr-1 h-3 w-3 fill-current" aria-hidden="true" />
                   停止
                 </Button>
               )}

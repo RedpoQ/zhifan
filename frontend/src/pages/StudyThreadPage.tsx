@@ -19,7 +19,11 @@ import { ThreadPaneResizer, type ThreadPaneId } from '@/components/study-thread/
 import { ThreadPracticePackPane } from '@/components/study-thread/ThreadPracticePackPane'
 import { Button } from '@/components/ui/button'
 import { SURFACE_SECTION } from '@/components/ui/surface'
-import { CARD_TITLE } from '@/components/ui/typography'
+import {
+  CARD_TITLE,
+  WORKBENCH_HEADER_TITLE,
+  WORKBENCH_HEADER_TITLE_DESKTOP,
+} from '@/components/ui/typography'
 import { agentSession } from '@/lib/agent/session-store'
 import { openAgentAndFocus } from '@/lib/chrome/layout-preferences'
 import { getAgentCapability } from '@/lib/clients/agent'
@@ -697,7 +701,7 @@ function StudyThreadWorkspace({ threadId }: { threadId: string }) {
   const topbarToolbar = isCompactViewport ? (
     <div className="flex min-w-0 flex-1 items-center gap-1.5" data-testid="thread-topbar-compact">
       <h1
-        className="min-w-0 flex-1 truncate text-sm font-semibold text-[var(--ink)]"
+        className={`min-w-0 flex-1 truncate ${WORKBENCH_HEADER_TITLE}`}
         title={thread.title || '学习线程'}
       >
         {thread.title || '学习线程'}
@@ -709,7 +713,7 @@ function StudyThreadWorkspace({ threadId }: { threadId: string }) {
   ) : (
     <div className="flex min-w-0 flex-1 items-center justify-between gap-2">
       <div className="flex min-w-0 flex-1 items-center gap-2">
-        <h1 className="truncate text-sm font-semibold text-[var(--ink)]">
+        <h1 className={`truncate ${WORKBENCH_HEADER_TITLE_DESKTOP}`} title={thread.title || '学习线程'}>
           {thread.title || '学习线程'}
         </h1>
         <span className="shrink-0 rounded-full border border-[var(--border)] bg-[var(--paper)] px-2 py-0.5 text-xs tabular-nums text-[var(--muted)]">
@@ -724,7 +728,7 @@ function StudyThreadWorkspace({ threadId }: { threadId: string }) {
         <Button
           type="button"
           variant="ghost"
-          className="h-7 min-h-0 shrink-0 px-1.5 text-xs sm:px-2"
+          className="h-8 min-h-8 shrink-0 px-2.5 text-xs sm:px-3"
           onClick={() => setEditingMeta((prev) => !prev)}
         >
           {editingMeta ? '收起' : '调整任务/下一步'}
@@ -742,7 +746,7 @@ function StudyThreadWorkspace({ threadId }: { threadId: string }) {
                 type="button"
                 aria-pressed={active}
                 variant={active ? 'secondary' : 'ghost'}
-                className="h-7 min-h-0 shrink-0 whitespace-nowrap px-2.5 text-xs"
+                className="h-8 min-h-8 shrink-0 whitespace-nowrap px-3 text-xs"
                 onClick={() => togglePane(pane.id)}
               >
                 {active ? (
@@ -760,7 +764,7 @@ function StudyThreadWorkspace({ threadId }: { threadId: string }) {
           <Button
             type="button"
             variant="ghost"
-            className="h-7 min-h-0 shrink-0 whitespace-nowrap px-2.5 text-xs"
+            className="h-8 min-h-8 shrink-0 whitespace-nowrap px-3 text-xs"
             onClick={() => openAgentAndFocus()}
           >
             <Sparkles className="h-3.5 w-3.5" aria-hidden="true" />
@@ -798,7 +802,7 @@ function StudyThreadWorkspace({ threadId }: { threadId: string }) {
                       role="tab"
                       aria-selected={selected}
                       variant={selected ? 'secondary' : 'ghost'}
-                      className="h-7 min-h-0 shrink-0 whitespace-nowrap px-2.5 text-xs"
+                      className="min-h-11 shrink-0 whitespace-nowrap px-2.5 text-xs"
                       onClick={() => setActiveCompactPane(pane.id)}
                     >
                       <Icon className="h-3.5 w-3.5" aria-hidden="true" />
@@ -811,7 +815,7 @@ function StudyThreadWorkspace({ threadId }: { threadId: string }) {
                 <Button
                   type="button"
                   variant="ghost"
-                  className="h-7 min-h-0 shrink-0 whitespace-nowrap px-2 text-xs"
+                  className="min-h-11 shrink-0 whitespace-nowrap px-2.5 text-xs"
                   aria-expanded={editingMeta}
                   onClick={() => setEditingMeta((prev) => !prev)}
                 >
@@ -821,7 +825,7 @@ function StudyThreadWorkspace({ threadId }: { threadId: string }) {
                   <Button
                     type="button"
                     variant="ghost"
-                    className="h-7 min-h-0 shrink-0 whitespace-nowrap px-2 text-xs"
+                    className="min-h-11 shrink-0 whitespace-nowrap px-2.5 text-xs"
                     onClick={() => openAgentAndFocus()}
                   >
                     <Sparkles className="h-3.5 w-3.5" aria-hidden="true" />
@@ -962,7 +966,12 @@ function StudyThreadWorkspace({ threadId }: { threadId: string }) {
             <div className="flex flex-wrap items-center gap-2 text-xs text-[var(--muted)]">
               {artifactNoteState.status === 'ready' && (
                 <>
-                  <span>
+                  <span
+                    role="status"
+                    aria-live="polite"
+                    aria-atomic="true"
+                    data-testid="draft-save-status"
+                  >
                     {draft.saving
                       ? '正在保存…'
                       : draft.dirty
@@ -1019,7 +1028,7 @@ function StudyThreadWorkspace({ threadId }: { threadId: string }) {
                 value={draft.title}
                 onChange={(event) => handleDraftChange({ title: event.target.value })}
                 placeholder="草稿标题"
-                className="w-full rounded-control border border-[var(--border)] bg-[var(--panel-bg)] px-3 py-1.5 text-sm font-medium text-[var(--ink)]"
+                className="w-full rounded-control border border-[var(--field-border)] bg-[var(--panel-bg)] px-3 py-1.5 text-sm font-medium text-[var(--ink)] placeholder:text-[var(--muted)] focus-visible:outline-2 focus-visible:outline-[var(--ring)]"
               />
               <label htmlFor="artifact-note-body" className="sr-only">
                 作品笔记正文
