@@ -797,8 +797,8 @@ def test_upload_docx_end_to_end() -> None:
     assert learning_units_response.status_code == 200
     learning_units_body = learning_units_response.json()
     assert learning_units_body["generated"] >= 1
-    assert learning_units_body["units"][0]["title"].startswith("学习单元 01")
-    assert "总体复习策略" in learning_units_body["units"][0]["title"]
+    # The chapter title is the section heading itself: no "学习单元 NN ·" prefix.
+    assert learning_units_body["units"][0]["title"] == "一、总体复习策略"
 
 
 @pytest.mark.parametrize("suffix", [".pdf", ".md", ".docx", ".pptx"])

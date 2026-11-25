@@ -155,7 +155,11 @@ def test_docx_tabs_breaks_style_inheritance_and_repeated_siblings(tmp_path):
     doc.save(path)
     parsed = parse_docx(path)
     repeats = [b for b in parsed.blocks if b.text == "重复小节"]
-    assert repeats[0].section != repeats[1].section
+    # A repeated identical heading path is told apart by an occurrence marker, not
+    # by the internal locator (which stays in `headingPath[].sourcePosition`).
+    assert repeats[0].section == "父章 / 重复小节"
+    assert repeats[1].section == "父章 / 重复小节（2）"
+    assert repeats[0].sources[0]["headingPath"][-1]["sourcePosition"] != repeats[1].sources[0]["headingPath"][-1]["sourcePosition"]
     assert repeats[0].sources[0]["headingPath"][-1]["level"] == 3
     assert sum(b.text == "\tdef f():\n    return lesson_chart.png  " for b in parsed.blocks) == 2
 

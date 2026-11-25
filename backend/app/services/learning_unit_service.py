@@ -228,13 +228,24 @@ def _sanitize_title_candidate(title: str) -> str:
     return cleaned
 
 
-def _format_learning_unit_title(group_index: int, raw_title: str) -> str:
-    """格式化最终 LearningUnit 标题。"""
-    prefix = f"学习单元 {group_index:02d}"
-    title = _sanitize_title_candidate(raw_title)
-    if not title:
-        return prefix
-    return f"{prefix} · {title}"
+#: Shown only when neither the section heading nor the chunk text yields a usable
+#: title. A neutral word beats an ordinal: "学习单元 07" tells the reader nothing.
+FALLBACK_UNIT_TITLE = "未命名小节"
+
+
+def _format_learning_unit_title(raw_title: str, *, occurrence: int = 1) -> str:
+    """The single owner of a chapter's display title.
+
+    The title is heading text only: no ``学习单元 NN ·`` ordinal prefix and no
+    source locator such as ``[markdown:8]`` - both pushed the real difference off
+    the end of a truncated sidebar row. ``occurrence`` is secondary information,
+    used only when one document would otherwise show the same title twice (a long
+    section split across chapters, or two headings with identical text).
+    """
+    title = _sanitize_title_candidate(raw_title) or FALLBACK_UNIT_TITLE
+    if occurrence > 1:
+        return f"{title}（{occurrence}）"
+    return title
 
 
 def _extract_summary(content: str, max_len: int = 200) -> str:
@@ -377,6 +388,10 @@ def _generate_learning_units_from_chunks(
 
     units: list[GeneratedLearningUnit] = []
     timestamp = datetime.now(UTC).isoformat(timespec="seconds")
+    # How many times each title candidate already appeared in this document. The
+    # title formatter owns the wording; this only counts, so a document never
+    # shows two chapters under the same title.
+    title_occurrences: dict[str, int] = {}
 
     for group_index, group in enumerate(groups, start=1):
         # 合并组内所有 chunk 内容用于提取
@@ -386,7 +401,10 @@ def _generate_learning_units_from_chunks(
         section = (group[0].get("section") or "").strip()
 
         unit_id = f"{document_id}-{content_revision_id}-lu-{group_index:04d}"
-        title = _format_learning_unit_title(group_index, _extract_title(group[0]["content"], section))
+        title_candidate = _extract_title(group[0]["content"], section)
+        occurrence = title_occurrences.get(title_candidate, 0) + 1
+        title_occurrences[title_candidate] = occurrence
+        title = _format_learning_unit_title(title_candidate, occurrence=occurrence)
         summary = _extract_summary(combined_content)
         key_points = _extract_key_points(combined_content)
         difficulties = _extract_difficulties(combined_content)

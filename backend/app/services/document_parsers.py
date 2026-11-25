@@ -36,6 +36,20 @@ class SourceBlock:
     section: str | None
     sources: list[dict]
 
+    @property
+    def heading(self) -> str | None:
+        """The heading text when this block *is* the heading it opens, else None.
+
+        One owner for "is this block a heading": ``_document`` builds heading
+        offsets from it, and the chunker uses it to tell a title-only section
+        from a section that has body text.
+        """
+        for source in self.sources:
+            path = source.get("headingPath") or []
+            if path and path[-1].get("sourcePosition") == self.id:
+                return str(path[-1].get("text") or "")
+        return None
+
 
 @dataclass(slots=True)
 class ParsedDocument:
@@ -51,18 +65,32 @@ class ParsedDocument:
 class _Sections:
     def __init__(self) -> None:
         self.path: list[dict] = []
+        # How often each full heading path has already been opened in this file.
+        # Two sibling sections with the same text are different sections, so they
+        # need a display-level occurrence marker - never the internal locator.
+        self._opened: dict[str, int] = {}
 
     def heading(self, text: str, level: int, position: str) -> None:
         while self.path and self.path[-1]["level"] >= level:
             self.path.pop()
         self.path.append({"text": text, "level": level, "sourcePosition": position})
+        key = self._path_text()
+        self._opened[key] = self._opened.get(key, 0) + 1
+
+    def _path_text(self) -> str:
+        return " / ".join(p["text"] for p in self.path)
 
     @property
     def label(self) -> str | None:
         if not self.path:
             return None
-        # Full parent path plus occurrence position distinguishes repeated titles.
-        return " / ".join(p["text"] for p in self.path) + f' [{self.path[-1]["sourcePosition"]}]'
+        # Display text only. The full parent path already distinguishes repeated
+        # leaf titles under different parents; a repeated *identical* path is told
+        # apart by occurrence. The internal locator stays in
+        # `headingPath[].sourcePosition` (source refs) and never reaches a label.
+        key = self._path_text()
+        opened = self._opened.get(key, 1)
+        return key if opened <= 1 else f"{key}（{opened}）"
 
     def source(self, locator: dict, quote: str, display: str) -> dict:
         return {
@@ -82,10 +110,9 @@ def _document(path: Path, data: bytes, blocks: list[SourceBlock], title: str) ->
     headings = []
     cursor = 0
     for block in blocks:
-        source = block.sources[0]
-        heading_path = source["headingPath"]
-        if heading_path and heading_path[-1]["sourcePosition"] == block.id:
-            headings.append((cursor, heading_path[-1]["text"]))
+        heading = block.heading
+        if heading is not None:
+            headings.append((cursor, heading))
         cursor += len(block.text) + 1
     return ParsedDocument(title, path.name, 1, [ParsedPage(1, text)], headings,
                           blocks, hashlib.sha256(data).hexdigest())
@@ -115,6 +142,26 @@ def _inline_text(token) -> str:
     return "".join(parts)
 
 
+_FRONTMATTER_OPEN = "---"
+
+
+def _frontmatter_line_count(lines: list[str]) -> int:
+    """Leading lines that form a YAML frontmatter block (0 when there is none).
+
+    Obsidian/Jekyll convention: the file starts with a ``---`` line and the block
+    ends at the next line that is exactly ``---``. An opener with no closer is a
+    thematic break, not frontmatter, so the whole file stays body text.
+    """
+    if not lines:
+        return 0
+    if lines[0].lstrip("\ufeff").rstrip() != _FRONTMATTER_OPEN:
+        return 0
+    for index in range(1, len(lines)):
+        if lines[index].rstrip() == _FRONTMATTER_OPEN:
+            return index + 1
+    return 0
+
+
 def parse_markdown(file_path: Path) -> ParsedDocument:
     path = Path(file_path)
     if not path.exists():
@@ -135,6 +182,7 @@ def parse_markdown(file_path: Path) -> ParsedDocument:
     for line in lines:
         offsets.append(offsets[-1] + len(line))
         byte_offsets.append(byte_offsets[-1] + len(line.encode("utf-8")))
+    frontmatter_lines = _frontmatter_line_count(lines)
     tokens = MarkdownIt("commonmark").parse(raw)
     sections = _Sections()
     blocks = []
@@ -145,7 +193,12 @@ def parse_markdown(file_path: Path) -> ParsedDocument:
         if token.level != 0 or not token.map:
             continue
         a, b = token.map
-        if a < covered_until:
+        # Frontmatter is file metadata, not body text: its tokens are dropped while
+        # every line index below keeps its real file value, so `markdown:N`, the
+        # line range and the char/byte ranges still point into the original bytes.
+        # A token starting inside frontmatter is dropped whole (a closer at column 0
+        # ends any open block, so body text cannot start inside it).
+        if a < covered_until or a < frontmatter_lines:
             continue
         position = f"markdown:{a + 1}"
         if token.type == "heading_open":
