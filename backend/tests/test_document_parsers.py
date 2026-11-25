@@ -846,11 +846,18 @@ class TestLearningUnitTitleFromSection:
     def test_format_unit_title_with_section_heading(self) -> None:
         from app.services.learning_unit_service import _format_learning_unit_title
 
-        result = _format_learning_unit_title(1, "数字图像基础与OpenCV核心操作")
-        assert result == "学习单元 01 · 数字图像基础与OpenCV核心操作"
+        result = _format_learning_unit_title("数字图像基础与OpenCV核心操作")
+        assert result == "数字图像基础与OpenCV核心操作"
 
     def test_format_unit_title_falls_back_for_number(self) -> None:
         from app.services.learning_unit_service import _format_learning_unit_title
 
-        result = _format_learning_unit_title(3, "3")
-        assert result == "学习单元 03"
+        # No ordinal prefix: an unusable candidate becomes neutral text, never
+        # "学习单元 03".
+        result = _format_learning_unit_title("3")
+        assert result == "未命名小节"
+
+    def test_format_unit_title_adds_secondary_marker_for_repeats(self) -> None:
+        from app.services.learning_unit_service import _format_learning_unit_title
+
+        assert _format_learning_unit_title("特征提取与匹配", occurrence=2) == "特征提取与匹配（2）"
