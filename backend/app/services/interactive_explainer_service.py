@@ -44,8 +44,20 @@ The parent-window messages the frozen script may send (all to
 * ``zhifan:explainer-height`` — payload ``{"height": <px>}`` so the host can
   size the iframe without guessing.
 
-The HTTP DTO envelope (``{status, complexity, provenance, artifact}``) is shared
-by the GET and POST explainer routes. Its document DTO fills ``title``/``kind``
+A study thread does **not** have to be bound to a learning unit. Without one the
+service takes the *no-material* branch: the model is asked for a general-knowledge
+explanation of the thread's topic / problem statement / draft, the model prompt
+forbids citing sources or page anchors, the artifact carries no learning-unit
+provenance and no ``[原文 p.X]`` anchors, and the document records
+``materialScope: "none"``. ``material_scope_of`` is the single owner of that
+marker (a bound chapter is ``"material"``); the HTTP envelope only projects it.
+
+Material mode is unchanged: the same cache, the same prompt, the same
+``[原文 p.X]`` anchors and chunk provenance.
+
+The HTTP DTO envelope (``{status, complexity, provenance, materialScope,
+artifact}``) is shared by the GET and POST explainer routes. Its document DTO
+fills ``title``/``kind``
 and adds readable ``kind``/``text`` to each OpenUI v2 fallback block *without*
 rewriting the stored row, so an older cache opens without a write and the
 generic ``GET /api/artifacts/{id}`` still returns the stored OpenUI document.
@@ -69,6 +81,7 @@ from app.services.model_access import ModelUnavailable
 from app.storage import database as storage_database
 from app.storage.database import readonly_connection
 from app.storage.history import SupersededScopeError, require_current_unit
+from app.storage.note_repository import get_note_view
 from app.storage.study_thread_repository import get_thread
 
 #: Domain error shared with the artifact slice, so a new explainer failure
@@ -100,6 +113,15 @@ COMPLEXITIES = (COMPLEXITY_INTERACTIVE, COMPLEXITY_STATIC)
 PROVENANCE_MODEL = "model"
 PROVENANCE_FALLBACK = "deterministic_fallback"
 
+#: Whether an explainer is grounded in the user's material. ``material`` means a
+#: current learning unit was resolved (原文引用/页码可用); ``none`` means the
+#: thread has no bound material and the explanation is general knowledge. This
+#: marker is decided **only** by :func:`material_scope_of` / :func:`_resolve_binding`
+#: and stored on the document; nothing else re-derives it (contract §5).
+MATERIAL_SCOPE_MATERIAL = "material"
+MATERIAL_SCOPE_NONE = "none"
+MATERIAL_SCOPES = (MATERIAL_SCOPE_MATERIAL, MATERIAL_SCOPE_NONE)
+
 SNAPSHOT_MESSAGE_TYPE = "zhifan:explainer-snapshot"
 HEIGHT_MESSAGE_TYPE = "zhifan:explainer-height"
 #: Additive channel for the current parent window: it listens for
@@ -129,6 +151,11 @@ _MAX_STEPS = 8
 #: ``summary``/``key_points`` remain the fallback when the revision body text
 #: is not locatable (imported/mock/legacy data).
 _MAX_BODY_CHARS = 6000
+
+#: Bounded draft text (the thread's artifact note) handed to the model in
+#: no-material mode, so a general-knowledge explanation still knows what the
+#: user is working on. Never a source of citations.
+_MAX_DRAFT_CHARS = 2000
 
 
 def default_db_path() -> Path:
@@ -179,6 +206,34 @@ def _row_to_dict(row: Any) -> dict[str, Any]:
     return {key: row[key] for key in row.keys()}
 
 
+def material_scope_of(document: Mapping[str, Any] | None) -> str:
+    """The one place that decides whether an explainer used the user's material.
+
+    A row written before this marker existed has no ``materialScope``; every such
+    row was produced from a bound learning unit, so the default is ``material``.
+    """
+    scope = document.get("materialScope") if isinstance(document, Mapping) else None
+    return scope if scope in MATERIAL_SCOPES else MATERIAL_SCOPE_MATERIAL
+
+
+def _thread_draft(conn: Any, thread: Any) -> str:
+    """The thread's draft note body (bounded), or ``""`` when absent/deleted."""
+    keys = thread.keys()
+    note_id = thread["note_id"] if "note_id" in keys else None
+    if not note_id:
+        return ""
+    row = get_note_view(conn, str(note_id))
+    if row is None:
+        return ""
+    row_keys = row.keys()
+    if "deleted_at" in row_keys and row["deleted_at"] is not None:
+        return ""
+    body = row["body_markdown"] if "body_markdown" in row_keys else None
+    if not isinstance(body, str):
+        return ""
+    return body.strip()[: _MAX_DRAFT_CHARS]
+
+
 def _resolve_binding(
     *,
     learning_unit_id: str | None,
@@ -204,6 +259,7 @@ def _resolve_binding(
             return {
                 "bindingKind": "learning_unit",
                 "bindingId": str(learning_unit_id),
+                "materialScope": MATERIAL_SCOPE_MATERIAL,
                 "documentId": str(unit["document_id"]),
                 "learningUnitId": str(learning_unit_id),
                 "unit": _row_to_dict(unit),
@@ -216,9 +272,17 @@ def _resolve_binding(
             thread["source_json"] if "source_json" in thread.keys() else None
         )
         if source is None or not source.get("learningUnitId"):
-            raise ExplainerError(
-                "INVALID_EXPLAINER_INPUT", "该线程没有绑定学习单元。", 422
-            )
+            # No-material mode: material is optional (PRODUCT_DEFINITION DEF-03 /
+            # PRD P0-01). The thread's own topic, problem statement and draft are
+            # enough to explain from general knowledge, so this is a normal
+            # branch, not a rejection.
+            return {
+                "bindingKind": "study_thread",
+                "bindingId": str(study_thread_id),
+                "materialScope": MATERIAL_SCOPE_NONE,
+                "thread": _row_to_dict(thread),
+                "draft": _thread_draft(conn, thread),
+            }
         unit_id = str(source["learningUnitId"])
         unit = _require_current_unit_or_error(conn, unit_id)
         source_document = str(source.get("documentId") or "")
@@ -234,6 +298,7 @@ def _resolve_binding(
         return {
             "bindingKind": "study_thread",
             "bindingId": str(study_thread_id),
+            "materialScope": MATERIAL_SCOPE_MATERIAL,
             "documentId": str(unit["document_id"]),
             "learningUnitId": unit_id,
             "unit": _row_to_dict(unit),
@@ -266,10 +331,23 @@ def _cache_artifact_id(unit: Mapping[str, Any]) -> str:
     return f"art_{hashlib.sha256(payload.encode('utf-8')).hexdigest()[:32]}"
 
 
+def _artifact_id_for(binding: Mapping[str, Any]) -> str:
+    """The deterministic cache id for this binding.
+
+    A bound chapter keeps its per-(unit, revision) id; a no-material thread is
+    keyed by the thread itself, because there is no chapter identity to key on
+    and the thread's own record is what the explanation is about.
+    """
+    if binding.get("materialScope") == MATERIAL_SCOPE_NONE:
+        payload = f"explainer:thread:{binding['bindingId']}"
+        return f"art_{hashlib.sha256(payload.encode('utf-8')).hexdigest()[:32]}"
+    return _cache_artifact_id(binding["unit"])
+
+
 def _try_get_cache(
     binding: Mapping[str, Any], db_path: Path | str
 ) -> dict[str, Any] | None:
-    artifact_id = _cache_artifact_id(binding["unit"])
+    artifact_id = _artifact_id_for(binding)
     try:
         return artifact_service.get_artifact(artifact_id, db_path=db_path)
     except artifact_service.ArtifactError as exc:
@@ -367,6 +445,25 @@ _MODEL_PROMPT = (
     "steps：1..8 条步进或可视化要点；label 简短，text 是讲解，page 是来源页码（没有则 null）。"
 )
 
+#: No-material prompt: same response shape, but there is no material to cite, so
+#: the model must say so and must not invent sources, page numbers or anchors.
+_NO_MATERIAL_MODEL_PROMPT = (
+    "为知返生成一段「按需讲解」。这条学习线程没有绑定任何资料："
+    "只能用一般知识讲解、举例、出练习，开头要明确说明这不是来自用户资料的原文。"
+    "不得编造书名、页码或原文，正文里不要写 [原文 p.X] 之类的引用锚点。"
+    "返回 JSON（不要 Markdown 代码围栏）："
+    '{"title": string, "summaryMarkdown": string, "complexity": "interactive"|"static_card",'
+    ' "steps": [{"label": string, "text": string, "page": null}]}。'
+    "title：简短标题（<=200 字）。summaryMarkdown：讲解正文，可以举例，但不得声称来自资料。"
+    "complexity：涉及计算/算法/参数/边界变化用 interactive，纯定义/概念辨析用 static_card。"
+    "steps：1..8 条步进或可视化要点；label 简短，text 是讲解，page 必须为 null。"
+)
+
+#: Any ``[原文 p.N]`` anchor in a no-material explanation is fabricated by
+#: definition (there is no material and no page), so it is removed rather than
+#: shown next to a "not from your material" notice.
+_MATERIAL_ANCHOR_RE = re.compile(r"\s*\[原文\s*p\.\d+\]")
+
 
 def _parse_model_response(raw: str) -> dict[str, Any]:
     if not isinstance(raw, str) or not raw.strip():
@@ -425,19 +522,75 @@ def _parse_model_response(raw: str) -> dict[str, Any]:
     }
 
 
+def _no_material_context(binding: Mapping[str, Any]) -> str:
+    """Prompt context for a thread with no bound material.
+
+    Only the thread's own facts (title, problem statement, draft, checkpoint,
+    next action) — there is no chapter body, no ``[原文 p.X]`` material and no
+    source refs to hand the model, so the prompt says that explicitly.
+    """
+    thread = binding.get("thread") if isinstance(binding.get("thread"), Mapping) else {}
+    lines = ["## 学习线程（没有绑定资料）"]
+    title = str(thread.get("title") or "").strip()
+    if title:
+        lines.append(f"### 课题\n{title}")
+    problem = str(thread.get("problem_statement") or "").strip()
+    if problem:
+        lines.append(f"### 用户的问题 / 学习意图\n{problem}")
+    draft = str(binding.get("draft") or "").strip()
+    if draft:
+        lines.append(f"### 用户草稿（不是资料原文）\n{draft}")
+    checkpoint = str(thread.get("checkpoint_summary") or "").strip()
+    if checkpoint:
+        lines.append(f"### 已确认的进度\n{checkpoint}")
+    next_action = str(thread.get("next_action") or "").strip()
+    if next_action:
+        lines.append(f"### 用户下一步\n{next_action}")
+    lines.append(
+        "## 资料范围\n这条线程没有绑定资料：只能使用一般知识，不得引用原文、页码或书籍章节，"
+        "并要在讲解开头说清这不是来自用户资料。"
+    )
+    return "\n\n".join(lines)
+
+
+def _strip_material_anchors(data: dict[str, Any]) -> dict[str, Any]:
+    """Remove any ``[原文 p.N]`` anchor from a no-material explanation.
+
+    The no-material prompt already forbids them; this is the deterministic guard
+    so a disobedient model cannot put a fabricated page reference next to a
+    "not from your material" notice. Steps keep ``page: null``.
+    """
+    summary = data.get("summaryMarkdown")
+    if isinstance(summary, str):
+        data["summaryMarkdown"] = _MATERIAL_ANCHOR_RE.sub("", summary).strip()
+    steps = data.get("steps")
+    if isinstance(steps, list):
+        for step in steps:
+            if isinstance(step, dict):
+                step["page"] = None
+    return data
+
+
 def _call_model(
-    unit: Mapping[str, Any], *, force_interactive: bool, db_path: Path | str
+    binding: Mapping[str, Any], *, force_interactive: bool, db_path: Path | str
 ) -> dict[str, Any]:
     """Call the model once and return validated declarative explainer data."""
+    no_material = binding.get("materialScope") == MATERIAL_SCOPE_NONE
     client, _provider = model_access.require_client()
     try:
         raw = client.answer_with_context(
-            question=_MODEL_PROMPT,
-            context=_model_context(unit, db_path=db_path),
+            question=_NO_MATERIAL_MODEL_PROMPT if no_material else _MODEL_PROMPT,
+            context=(
+                _no_material_context(binding)
+                if no_material
+                else _model_context(binding["unit"], db_path=db_path)
+            ),
         )
     except (LLMRequestError, LLMResponseError, LLMClientError) as exc:
         raise ExplainerError("PROVIDER_REQUEST_FAILED", "AI Provider 请求失败。", 502) from exc
     data = _parse_model_response(raw)
+    if no_material:
+        data = _strip_material_anchors(data)
     if force_interactive:
         data["complexity"] = COMPLEXITY_INTERACTIVE
     return data
@@ -522,6 +675,35 @@ def _derive_fallback(unit: Mapping[str, Any]) -> dict[str, Any]:
         "fallbackBlocks": _fallback_blocks(summary_markdown, points),
         "stateSnapshotTemplate": SNAPSHOT_TEMPLATE,
         "steps": steps,
+    }
+
+
+def _derive_no_material_fallback(binding: Mapping[str, Any]) -> dict[str, Any]:
+    """Deterministic stand-in when no model is available *and* no material exists.
+
+    There is nothing to explain from, so the fallback does not pretend to explain:
+    it says plainly that no model is configured and no material is bound.
+    """
+    thread = binding.get("thread") if isinstance(binding.get("thread"), Mapping) else {}
+    title = (
+        str(thread.get("title") or "").strip()
+        or str(thread.get("problem_statement") or "").strip()
+        or "本节讲解"
+    )
+    summary_markdown = "\n\n".join(
+        [
+            f"## {title}",
+            "当前没有可用的 AI 模型，且这条线程没有绑定资料，所以暂时无法生成讲解。",
+            "配置模型后重新生成，或先绑定资料；在此之前可以直接写草稿，或与教练推演。",
+        ]
+    )
+    point = str(thread.get("problem_statement") or "").strip() or title
+    return {
+        "title": title[:_MAX_TITLE_LENGTH],
+        "summaryMarkdown": summary_markdown,
+        "fallbackBlocks": _fallback_blocks(summary_markdown, [point]),
+        "stateSnapshotTemplate": SNAPSHOT_TEMPLATE,
+        "steps": [{"label": "待生成", "text": point, "page": None}],
     }
 
 
@@ -916,6 +1098,9 @@ def validate_explainer_document(document: Any) -> None:
     complexity = document.get("complexity")
     if complexity not in COMPLEXITIES:
         raise ValueError("complexity 必须是 interactive 或 static_card。")
+    material_scope = document.get("materialScope")
+    if material_scope is not None and material_scope not in MATERIAL_SCOPES:
+        raise ValueError("materialScope 必须是 material 或 none。")
     summary_markdown = document.get("summaryMarkdown")
     if not isinstance(summary_markdown, str) or not summary_markdown.strip():
         raise ValueError("summaryMarkdown 不能为空。")
@@ -943,10 +1128,17 @@ def validate_explainer_document(document: Any) -> None:
 
 def _binding_sources(binding: Mapping[str, Any]) -> list[dict[str, Any]]:
     """Provenance: the thread (when the request came through one) plus the
-    resolved chapter identity the cache is actually keyed by."""
+    resolved chapter identity the cache is actually keyed by.
+
+    A no-material explanation has **no** learning-unit provenance: there is no
+    chunk, document or revision to point at, and that emptiness is part of the
+    contract (see ``materialScope`` on the document).
+    """
     sources: list[dict[str, Any]] = []
     if binding["bindingKind"] == "study_thread":
         sources.append({"kind": "study_thread", "id": binding["bindingId"]})
+    if binding.get("materialScope") == MATERIAL_SCOPE_NONE:
+        return sources
     sources.append(
         {
             "kind": "learning_unit",
@@ -979,6 +1171,7 @@ def _store_explainer(
     """
     document = {
         "complexity": complexity,
+        "materialScope": material_scope_of(binding),
         "summaryMarkdown": summary_markdown,
         "html": html,
         "fallbackBlocks": fallback_blocks,
@@ -986,7 +1179,7 @@ def _store_explainer(
         "provenance": provenance,
     }
     validate_explainer_document(document)
-    artifact_id = _cache_artifact_id(binding["unit"])
+    artifact_id = _artifact_id_for(binding)
 
     existing = _try_get_cache(binding, db_path)
     if existing is not None:
@@ -1158,6 +1351,7 @@ def _wire_document(view: Mapping[str, Any]) -> dict[str, Any]:
             "title": title,
             "kind": kind,
             "complexity": complexity,
+            "materialScope": material_scope_of(document),
             "summaryMarkdown": summary_markdown,
             "html": html,
             "fallbackBlocks": _wire_fallback_blocks(document.get("fallbackBlocks")),
@@ -1168,7 +1362,12 @@ def _wire_document(view: Mapping[str, Any]) -> dict[str, Any]:
 
 
 def _response(status: str, view: Mapping[str, Any]) -> dict[str, Any]:
-    """The HTTP DTO envelope shared by the GET and POST explainer routes."""
+    """The HTTP DTO envelope shared by the GET and POST explainer routes.
+
+    ``materialScope`` is a projection of the document field (whose only owner is
+    :func:`material_scope_of`), so a client can tell a general-knowledge
+    explanation from a material-grounded one without parsing the document.
+    """
     document = _wire_document(view)
     artifact = dict(view)
     artifact["document"] = document
@@ -1176,6 +1375,7 @@ def _response(status: str, view: Mapping[str, Any]) -> dict[str, Any]:
         "status": status,
         "complexity": document["complexity"],
         "provenance": document["provenance"],
+        "materialScope": document["materialScope"],
         "artifact": artifact,
     }
 
@@ -1188,10 +1388,11 @@ def get_unit_explanation(
 ) -> dict[str, Any]:
     """Read-only cache read (GET path): never writes, never generates.
 
-    There is exactly one cache record per (chapter, revision), so this is a
-    plain read of it; a missing record is the frozen ``RESOURCE_NOT_FOUND``.
-    The response uses the same DTO envelope as the POST route, so a reopened
-    chapter sees the same shape whether it came from cache or generation.
+    There is exactly one cache record per (chapter, revision) — or per thread in
+    no-material mode, so this is a plain read of it; a missing record is the
+    frozen ``RESOURCE_NOT_FOUND``. The response uses the same DTO envelope as the
+    POST route, so a reopened chapter sees the same shape whether it came from
+    cache or generation.
     """
     resolved_db_path = Path(db_path) if db_path is not None else default_db_path()
     binding = _resolve_binding(
@@ -1236,6 +1437,10 @@ def get_or_generate_unit_explanation(
 ) -> dict[str, Any]:
     """Generate (or refresh) one chapter explanation.
 
+    A thread with no bound learning unit is a normal input: it generates from the
+    thread's own topic/problem/draft with general knowledge and records
+    ``materialScope: "none"``. A bound chapter behaves exactly as before.
+
     Semantics:
 
     * cache first: a non-regenerate request reuses the single matching record
@@ -1264,7 +1469,7 @@ def get_or_generate_unit_explanation(
     ):
         return _response("cache_hit", cached)
 
-    artifact_id = _cache_artifact_id(binding["unit"])
+    artifact_id = _artifact_id_for(binding)
     with _cache_lock(artifact_id):
         # Re-check inside the lock: a concurrent first request may have just
         # written the row while this one waited. Then this is a 0-token hit.
@@ -1294,9 +1499,7 @@ def _generate_and_store(
     the fresh read taken under that lock.
     """
     try:
-        data = _call_model(
-            binding["unit"], force_interactive=force_interactive, db_path=db_path
-        )
+        data = _call_model(binding, force_interactive=force_interactive, db_path=db_path)
         complexity = data["complexity"]
         title = data["title"]
         summary_markdown = data["summaryMarkdown"]
@@ -1305,7 +1508,11 @@ def _generate_and_store(
     except (ModelUnavailable, ExplainerError):
         if cached is not None:
             raise  # keep the old cache; report the model failure
-        derived = _derive_fallback(binding["unit"])
+        derived = (
+            _derive_no_material_fallback(binding)
+            if material_scope_of(binding) == MATERIAL_SCOPE_NONE
+            else _derive_fallback(binding["unit"])
+        )
         complexity = COMPLEXITY_STATIC
         title = derived["title"]
         summary_markdown = derived["summaryMarkdown"]
@@ -1346,6 +1553,8 @@ __all__ = [
     "EXPLAINER_SCHEMA_VERSION",
     "EXECUTABLE_SCRIPT_SHA256",
     "HEIGHT_MESSAGE_TYPE",
+    "MATERIAL_SCOPE_MATERIAL",
+    "MATERIAL_SCOPE_NONE",
     "PARENT_SNAPSHOT_MESSAGE_TYPE",
     "PROVENANCE_FALLBACK",
     "PROVENANCE_MODEL",
@@ -1356,6 +1565,7 @@ __all__ = [
     "default_db_path",
     "get_or_generate_unit_explanation",
     "get_unit_explanation",
+    "material_scope_of",
     "validate_explainer_document",
     "validate_interactive_html",
 ]
