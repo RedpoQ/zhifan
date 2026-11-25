@@ -133,9 +133,15 @@ function readStoredLayout(): ChromeLayout {
 
 let state: ChromeLayout | null = null
 const listeners = new Set<() => void>()
+let agentFocusSeq = 0
+const focusListeners = new Set<() => void>()
 
 function emit() {
   for (const listener of listeners) listener()
+}
+
+function emitFocus() {
+  for (const listener of focusListeners) listener()
 }
 
 function persist(next: ChromeLayout) {
@@ -200,9 +206,37 @@ export function setAgentOpen(open: boolean) {
   update({ agentOpen: open })
 }
 
+/** 显式请求将焦点移入已展开的 Agent 面板输入区或引导动作。 */
+export function requestAgentFocus() {
+  agentFocusSeq += 1
+  emitFocus()
+}
+
+/** 展开 Agent 面板（若已展开则保持）并请求将焦点移入面板内部。 */
+export function openAgentAndFocus() {
+  setAgentOpen(true)
+  requestAgentFocus()
+}
+
+function subscribeAgentFocus(listener: () => void): () => void {
+  focusListeners.add(listener)
+  return () => {
+    focusListeners.delete(listener)
+  }
+}
+
+function getAgentFocusSeq(): number {
+  return agentFocusSeq
+}
+
+export function useAgentFocusSeq(): number {
+  return useSyncExternalStore(subscribeAgentFocus, getAgentFocusSeq, getAgentFocusSeq)
+}
+
 /** 重置所有外壳布局偏好（含 localStorage 命名空间），内容状态不受影响。 */
 export function resetChromeLayout() {
   state = { ...DEFAULT_CHROME_LAYOUT }
+  agentFocusSeq = 0
   if (typeof window !== 'undefined') {
     try {
       window.localStorage.removeItem(CHROME_LAYOUT_STORAGE_KEY)
@@ -211,6 +245,7 @@ export function resetChromeLayout() {
     }
   }
   emit()
+  emitFocus()
 }
 
 export function useChromeLayout(): ChromeLayout {

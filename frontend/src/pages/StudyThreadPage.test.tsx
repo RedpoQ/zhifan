@@ -1,11 +1,26 @@
 import { fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { MemoryRouter, Route, Routes } from 'react-router-dom'
-import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
+import { AgentDock } from '@/components/layout/AgentDock'
+import { AgentToggle } from '@/components/layout/AgentToggle'
+import { TopNav } from '@/components/layout/TopNav'
+import { getDocuments, getLearningUnitReading, getLearningUnits } from '@/lib/api'
 import { agentSession } from '@/lib/agent/session-store'
-import { getAgentCapability } from '@/lib/clients/agent'
+import { resetChromeLayout } from '@/lib/chrome/layout-preferences'
+import {
+  createRun,
+  getAgentCapability,
+  getLearningContext,
+  getRun,
+  getRunEvents,
+  listMessages,
+} from '@/lib/clients/agent'
 import { generateUnitExplanation, getUnitExplanation } from '@/lib/clients/artifacts'
 import { updateNote } from '@/lib/clients/notes'
+import { getConfigStatus } from '@/lib/desktop-config-api'
+
+vi.mock('@/lib/version', () => ({ APP_DISPLAY_VERSION: 'v-test' }))
 import {
   generatePracticePack,
   getPracticePack,
@@ -15,6 +30,7 @@ import {
   type StudyThreadBundle,
 } from '@/lib/clients/study-threads'
 import { studyThreadDraftStore } from '@/lib/study-thread/draft-persistence'
+import { threadWorkbenchBridge } from '@/lib/study-thread/thread-workbench-bridge'
 import { findOpenContentTab } from '@/lib/workspace/open-content'
 import { workspaceStore } from '@/lib/workspace/workspace-store'
 import { StudyThreadPage } from './StudyThreadPage'
@@ -54,12 +70,45 @@ vi.mock('@/lib/clients/agent', async (importOriginal) => {
   return {
     ...actual,
     getAgentCapability: vi.fn(),
+    getLearningContext: vi.fn(),
+    createRun: vi.fn(),
+    getRun: vi.fn(),
+    getRunEvents: vi.fn(),
+    listMessages: vi.fn(),
+    listConversationArtifacts: vi.fn().mockResolvedValue([]),
+  }
+})
+
+vi.mock('@/lib/desktop-config-api', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('@/lib/desktop-config-api')>()
+  return {
+    ...actual,
+    getConfigStatus: vi.fn(),
+  }
+})
+
+vi.mock('@/lib/api', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('@/lib/api')>()
+  return {
+    ...actual,
+    getDocuments: vi.fn(),
+    getLearningUnits: vi.fn(),
+    getLearningUnitReading: vi.fn(),
   }
 })
 
 const getBundleMock = vi.mocked(getStudyThreadBundle)
 const updateNoteMock = vi.mocked(updateNote)
 const getCapabilityMock = vi.mocked(getAgentCapability)
+const getLearningContextMock = vi.mocked(getLearningContext)
+const getConfigStatusMock = vi.mocked(getConfigStatus)
+const createRunMock = vi.mocked(createRun)
+const getRunMock = vi.mocked(getRun)
+const getRunEventsMock = vi.mocked(getRunEvents)
+const listMessagesMock = vi.mocked(listMessages)
+const getDocumentsMock = vi.mocked(getDocuments)
+const getLearningUnitsMock = vi.mocked(getLearningUnits)
+const getLearningUnitReadingMock = vi.mocked(getLearningUnitReading)
 const getExplanationMock = vi.mocked(getUnitExplanation)
 const generateExplanationMock = vi.mocked(generateUnitExplanation)
 const getPracticePackMock = vi.mocked(getPracticePack)
@@ -121,7 +170,9 @@ describe('StudyThreadPage (V4 multi-pane workbench)', () => {
   beforeEach(() => {
     vi.clearAllMocks()
     localStorage.clear()
+    resetChromeLayout()
     studyThreadDraftStore.resetForTests()
+    threadWorkbenchBridge.resetForTests()
     agentSession.reset()
     // 工作区是模块级单例：本文件会往里开标签，用例之间必须清掉。
     workspaceStore.reset()
@@ -131,6 +182,57 @@ describe('StudyThreadPage (V4 multi-pane workbench)', () => {
       credential_configured: false,
       reason: 'no_active_provider',
     })
+    getConfigStatusMock.mockResolvedValue({
+      configured: false,
+      provider: null,
+      has_api_key: false,
+      base_url: null,
+      model: null,
+      llm_enabled: false,
+      state: 'unconfigured',
+      last_test_message: null,
+    })
+    listMessagesMock.mockResolvedValue({
+      conversationId: 'conversation-9b445780b0374f639c082018923a681f',
+      messages: [],
+      nextCursor: 0,
+      hasMore: false,
+    })
+    getLearningContextMock.mockResolvedValue({
+      goal: null,
+      material: null,
+      thread: {
+        id: 'thread-dc690bdda0044b4ab4e0c9cb0ada34e3',
+        revision: 3,
+        updatedAt: null,
+        conversationId: 'conversation-9b445780b0374f639c082018923a681f',
+        title: '周五实验报告汇报',
+        problemStatement: '向同事说明图表结果及其证据边界',
+        checkpointSummary: null,
+        nextAction: null,
+        sourceState: 'unbound',
+        source: null,
+        noteId: 'note-5c19747c0201496082482b17937b806a',
+        noteState: 'ready',
+        note: null,
+        checkpoints: [],
+        omittedCheckpoints: 0,
+        checkpointLimit: 20,
+      },
+      stamp: { snapshotAt: '2026-11-25T00:00:00Z' },
+    })
+    getDocumentsMock.mockResolvedValue({ documents: [], total: 0 })
+    getLearningUnitsMock.mockResolvedValue({ documentId: 'doc-1', units: [], total: 0 })
+    getLearningUnitReadingMock.mockResolvedValue({
+      documentId: 'doc-1',
+      documentTitle: '示例资料',
+      learningUnitId: 'lu-1',
+      unitTitle: '示例单元',
+      contentRevisionId: 'rev-1',
+      status: 'RESOLVED',
+      limitations: [],
+      blocks: [],
+    })
     getExplanationMock.mockRejectedValue(new Error('not cached'))
     getPracticePackMock.mockResolvedValue({
       threadId: 'thread-dc690bdda0044b4ab4e0c9cb0ada34e3',
@@ -139,6 +241,10 @@ describe('StudyThreadPage (V4 multi-pane workbench)', () => {
       pack: null,
       reason: 'not_generated',
     })
+  })
+
+  afterEach(() => {
+    vi.unstubAllGlobals()
   })
 
   it('restores bundle purely via GET without model calls and saves unified note edits', async () => {
@@ -397,5 +503,302 @@ describe('StudyThreadPage (V4 multi-pane workbench)', () => {
     getBundleMock.mockRejectedValueOnce(new StudyThreadApiError('STUDY_THREAD_NOT_FOUND', '没有找到', 404))
     renderThread('missing-thread')
     expect(await screen.findByText(/读取学习线程失败/)).toBeInTheDocument()
+  })
+
+  it('promotes 去绑定资料 as sole primary, hides 看原文, and opens SourcePicker directly when unbound (#157)', async () => {
+    getBundleMock.mockResolvedValue(fixtureBundle())
+    getDocumentsMock.mockResolvedValue({
+      documents: [
+        {
+          id: 'doc-1',
+          title: '实验报告材料',
+          fileName: 'lab.pdf',
+          pageCount: 3,
+          chunkCount: 6,
+          status: 'ready',
+          createdAt: '2026-11-20T00:00:00Z',
+        },
+      ],
+      total: 1,
+    })
+
+    renderThread()
+
+    const bindBtn = await screen.findByRole('button', { name: '去绑定资料' })
+    expect(bindBtn.className).toContain('bg-[var(--primary)]')
+
+    const generateBtn = screen.getByRole('button', { name: '生成本节讲解' })
+    expect(generateBtn).toBeDisabled()
+    expect(generateBtn.className).not.toContain('bg-[var(--primary)]')
+
+    expect(screen.queryByRole('button', { name: '看原文' })).not.toBeInTheDocument()
+    expect(screen.getByTestId('explainer-needs-source')).toHaveTextContent('绑定学习单元')
+
+    fireEvent.click(bindBtn)
+    expect(await screen.findByLabelText('资料文档')).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: '确认绑定资料' }).className).toContain(
+      'bg-[var(--primary)]',
+    )
+  })
+
+  it('shows 前往资料库上传资料 as sole primary without disabled 确认绑定资料 when no documents exist (#157)', async () => {
+    getBundleMock.mockResolvedValue(fixtureBundle())
+    getDocumentsMock.mockResolvedValue({ documents: [], total: 0 })
+
+    renderThread()
+
+    fireEvent.click(await screen.findByRole('button', { name: '去绑定资料' }))
+    const uploadLink = await screen.findByRole('link', { name: '前往资料库上传资料' })
+    expect(uploadLink.className).toContain('bg-[var(--primary)]')
+    expect(screen.queryByRole('button', { name: '确认绑定资料' })).not.toBeInTheDocument()
+  })
+
+  it('guides empty draft before asking coach without opening AgentDock (#157)', async () => {
+    const emptyDraftBundle = fixtureBundle()
+    emptyDraftBundle.artifactNoteState.note!.bodyMarkdown = ''
+    getBundleMock.mockResolvedValue(emptyDraftBundle)
+
+    render(
+      <MemoryRouter initialEntries={['/threads/thread-dc690bdda0044b4ab4e0c9cb0ada34e3']}>
+        <TopNav actions={<AgentToggle />} />
+        <Routes>
+          <Route path="/threads/:threadId" element={<StudyThreadPage />} />
+        </Routes>
+        <AgentDock />
+      </MemoryRouter>,
+    )
+
+    const askBtn = await screen.findByRole('button', { name: '请教练检查这稿' })
+    fireEvent.click(askBtn)
+
+    expect(await screen.findByTestId('draft-coach-empty-hint')).toHaveTextContent('草稿正文还是空的')
+    expect(document.activeElement).toBe(screen.getByLabelText('作品笔记正文'))
+    expect(screen.queryByTestId('agent-panel-header')).not.toBeInTheDocument()
+    expect(createRunMock).not.toHaveBeenCalled()
+  })
+
+  it('auto-expands and focuses AgentDock on 请教练检查这稿 and supports one-click 追加到草稿 (#141)', async () => {
+    getBundleMock.mockResolvedValue(fixtureBundle())
+    getCapabilityMock.mockResolvedValue({
+      runtime_ready: true,
+      profile_ready: true,
+      credential_configured: true,
+      reason: null,
+      selectionReady: true,
+    })
+    getConfigStatusMock.mockResolvedValue({
+      configured: true,
+      provider: 'deepseek',
+      has_api_key: true,
+      base_url: 'https://api.deepseek.com',
+      model: 'deepseek-chat',
+      llm_enabled: true,
+      state: 'configured',
+      last_test_message: null,
+    })
+    createRunMock.mockResolvedValue({
+      runId: 'run-coach-1',
+      conversationId: 'conversation-9b445780b0374f639c082018923a681f',
+      state: 'completed',
+      runtimeKind: 'dsh',
+      finishReason: 'completed',
+      errorCode: null,
+      errorMessage: null,
+      httpStatus: null,
+      providerCode: null,
+      lastSeq: 1,
+      createdAt: '2026-11-25T00:00:00Z',
+      updatedAt: '2026-11-25T00:00:01Z',
+    })
+    getRunMock.mockResolvedValue({
+      runId: 'run-coach-1',
+      conversationId: 'conversation-9b445780b0374f639c082018923a681f',
+      state: 'completed',
+      runtimeKind: 'dsh',
+      finishReason: 'completed',
+      errorCode: null,
+      errorMessage: null,
+      httpStatus: null,
+      providerCode: null,
+      lastSeq: 1,
+      createdAt: '2026-11-25T00:00:00Z',
+      updatedAt: '2026-11-25T00:00:01Z',
+    })
+    getRunEventsMock.mockResolvedValue({
+      runId: 'run-coach-1',
+      events: [],
+      nextCursor: 1,
+      hasMore: false,
+    })
+    listMessagesMock
+      .mockResolvedValueOnce({
+        conversationId: 'conversation-9b445780b0374f639c082018923a681f',
+        messages: [],
+        nextCursor: 0,
+        hasMore: false,
+      })
+      .mockResolvedValue({
+        conversationId: 'conversation-9b445780b0374f639c082018923a681f',
+        messages: [
+          {
+            id: 'msg-coach-1',
+            conversationId: 'conversation-9b445780b0374f639c082018923a681f',
+            seq: 1,
+            role: 'assistant',
+            content: '建议先写明样本量与对照条件。',
+            refs: [{ kind: 'agent_run', runId: 'run-coach-1', state: 'completed' }],
+            createdAt: '2026-11-25T00:00:01Z',
+          },
+        ],
+        nextCursor: 1,
+        hasMore: false,
+      })
+
+    render(
+      <MemoryRouter initialEntries={['/threads/thread-dc690bdda0044b4ab4e0c9cb0ada34e3']}>
+        <TopNav actions={<AgentToggle />} />
+        <Routes>
+          <Route path="/threads/:threadId" element={<StudyThreadPage />} />
+        </Routes>
+        <AgentDock />
+      </MemoryRouter>,
+    )
+
+    const askBtn = await screen.findByRole('button', { name: '请教练检查这稿' })
+    fireEvent.click(askBtn)
+
+    const agentInput = await screen.findByLabelText('给 Agent 的消息')
+    await waitFor(() => expect(document.activeElement).toBe(agentInput))
+    await waitFor(() => expect(createRunMock).toHaveBeenCalledTimes(1))
+
+    const appendBtn = await screen.findByTestId('agent-append-to-draft')
+    fireEvent.click(appendBtn)
+    expect((screen.getByLabelText('作品笔记正文') as HTMLTextAreaElement).value).toContain(
+      '建议先写明样本量与对照条件。',
+    )
+  })
+
+  it('auto-expands and focuses AgentDock when clicking 解释第 1 段 (#141)', async () => {
+    const boundBundle = fixtureBundle()
+    boundBundle.sourceState = {
+      status: 'ready',
+      source: {
+        documentId: 'doc-1',
+        learningUnitId: 'lu-1',
+        chunkId: null,
+        contentRevisionId: 'rev-1',
+      },
+      detail: null,
+    }
+    getBundleMock.mockResolvedValue(boundBundle)
+    getLearningUnitReadingMock.mockResolvedValue({
+      documentId: 'doc-1',
+      documentTitle: '实验报告材料',
+      learningUnitId: 'lu-1',
+      unitTitle: '相关性与因果边界',
+      contentRevisionId: 'rev-1',
+      status: 'RESOLVED',
+      limitations: [],
+      blocks: [
+        {
+          id: 'blk-1',
+          text: '相关性只衡量变量协同变化，不能直接证明因果关系。',
+          section: null,
+          chunkIds: ['chunk-1'],
+          locationType: 'page',
+          number: 1,
+          sources: [],
+        },
+      ],
+    })
+    getCapabilityMock.mockResolvedValue({
+      runtime_ready: true,
+      profile_ready: true,
+      credential_configured: true,
+      reason: null,
+      selectionReady: true,
+    })
+    getConfigStatusMock.mockResolvedValue({
+      configured: true,
+      provider: 'deepseek',
+      has_api_key: true,
+      base_url: 'https://api.deepseek.com',
+      model: 'deepseek-chat',
+      llm_enabled: true,
+      state: 'configured',
+      last_test_message: null,
+    })
+
+    render(
+      <MemoryRouter initialEntries={['/threads/thread-dc690bdda0044b4ab4e0c9cb0ada34e3']}>
+        <TopNav actions={<AgentToggle />} />
+        <Routes>
+          <Route path="/threads/:threadId" element={<StudyThreadPage />} />
+        </Routes>
+        <AgentDock />
+      </MemoryRouter>,
+    )
+
+    fireEvent.click(await screen.findByRole('button', { name: '看原文' }))
+    const explainExcerptBtn = await screen.findByRole('button', { name: '解释第 1 段' })
+    fireEvent.click(explainExcerptBtn)
+
+    const agentInput = await screen.findByLabelText('给 Agent 的消息')
+    await waitFor(() => expect(document.activeElement).toBe(agentInput))
+  })
+
+  it('uses compact topbar and single-pane tablist below lg while preserving draft across tab switches (#154)', async () => {
+    vi.stubGlobal('matchMedia', (query: string) => ({
+      matches: query === '(max-width: 1023px)',
+      media: query,
+      onchange: null,
+      addEventListener: vi.fn(),
+      removeEventListener: vi.fn(),
+      addListener: vi.fn(),
+      removeListener: vi.fn(),
+      dispatchEvent: vi.fn(),
+    }))
+    getBundleMock.mockResolvedValue(fixtureBundle())
+
+    renderThread()
+
+    const compactTopbar = await screen.findByTestId('thread-topbar-compact')
+    expect(within(compactTopbar).getByRole('heading', { name: '周五实验报告汇报' })).toBeInTheDocument()
+    expect(within(compactTopbar).getByText('rev.3')).toBeInTheDocument()
+    expect(screen.queryByRole('group', { name: '学习视图分栏切换' })).not.toBeInTheDocument()
+
+    const tablist = screen.getByRole('tablist', { name: '学习视图切换' })
+    const explainTab = within(tablist).getByRole('tab', { name: '讲解' })
+    const noteTab = within(tablist).getByRole('tab', { name: '笔记' })
+    const practiceTab = within(tablist).getByRole('tab', { name: '练习' })
+
+    expect(explainTab).toHaveAttribute('aria-selected', 'true')
+    expect(noteTab).toHaveAttribute('aria-selected', 'false')
+
+    const explainPane = document.querySelector('section[aria-label="讲解"]') as HTMLElement
+    const notePane = document.querySelector('[aria-label="笔记"]') as HTMLElement
+    const practicePane = document.querySelector('section[aria-label="练习"]') as HTMLElement
+    expect(explainPane.hidden).toBe(false)
+    expect(notePane.hidden).toBe(true)
+    expect(practicePane.hidden).toBe(true)
+
+    fireEvent.click(noteTab)
+    expect(noteTab).toHaveAttribute('aria-selected', 'true')
+    expect(explainPane.hidden).toBe(true)
+    expect(notePane.hidden).toBe(false)
+
+    const draftBody = screen.getByLabelText('作品笔记正文') as HTMLTextAreaElement
+    fireEvent.change(draftBody, { target: { value: '窄屏切换前写下的未保存草稿' } })
+
+    fireEvent.click(practiceTab)
+    expect(practiceTab).toHaveAttribute('aria-selected', 'true')
+    expect(notePane.hidden).toBe(true)
+    expect(practicePane.hidden).toBe(false)
+
+    fireEvent.click(noteTab)
+    expect(notePane.hidden).toBe(false)
+    expect((screen.getByLabelText('作品笔记正文') as HTMLTextAreaElement).value).toBe(
+      '窄屏切换前写下的未保存草稿',
+    )
   })
 })

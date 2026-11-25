@@ -21,7 +21,8 @@ import { Button } from '@/components/ui/button'
 import { SURFACE_SECTION } from '@/components/ui/surface'
 import { CARD_TITLE } from '@/components/ui/typography'
 import { agentSession } from '@/lib/agent/session-store'
-import { setAgentOpen } from '@/lib/chrome/layout-preferences'
+import { openAgentAndFocus } from '@/lib/chrome/layout-preferences'
+import { getAgentCapability } from '@/lib/clients/agent'
 import { createNote } from '@/lib/clients/notes'
 import {
   getStudyThreadBundle,
@@ -79,6 +80,49 @@ function sourceSummaryLabel(bundle: StudyThreadBundle): string | null {
   const src = bundle.sourceState.source
   if (!src) return null
   return src.chunkId ? `已定位段落` : '已绑定资料'
+}
+
+function useCompactViewport(): boolean {
+  const getMatch = () => {
+    if (typeof window === 'undefined') return false
+    if (typeof window.matchMedia === 'function') {
+      return window.matchMedia('(max-width: 1023px)').matches
+    }
+    return window.innerWidth > 0 && window.innerWidth < 1024
+  }
+  const [compact, setCompact] = useState(getMatch)
+
+  useEffect(() => {
+    if (typeof window === 'undefined') return
+    if (typeof window.matchMedia === 'function') {
+      const mq = window.matchMedia('(max-width: 1023px)')
+      const onChange = () => setCompact(mq.matches)
+      onChange()
+      mq.addEventListener?.('change', onChange)
+      return () => mq.removeEventListener?.('change', onChange)
+    }
+    const onResize = () => setCompact(window.innerWidth > 0 && window.innerWidth < 1024)
+    onResize()
+    window.addEventListener('resize', onResize)
+    return () => window.removeEventListener('resize', onResize)
+  }, [])
+
+  return compact
+}
+
+async function isModelReadyForCoachSend(): Promise<boolean> {
+  try {
+    const cap = await getAgentCapability()
+    return Boolean(
+      cap.runtime_ready &&
+        cap.profile_ready &&
+        cap.reason !== 'no_active_provider' &&
+        cap.selectionReady !== false &&
+        cap.credential_configured !== false,
+    )
+  } catch {
+    return true
+  }
 }
 
 const PANE_WEIGHTS_KEY = 'zhifan.thread.pane-weights:v1'
@@ -165,7 +209,11 @@ function StudyThreadWorkspace({ threadId }: { threadId: string }) {
   }, [activeNoteId])
 
   const draft = useStudyThreadDraft(activeNoteId)
+  const isCompactViewport = useCompactViewport()
   const [openPanes, setOpenPanes] = useState<ThreadPaneId[]>(() => readOpenPanes(threadId))
+  const [activeCompactPane, setActiveCompactPane] = useState<ThreadPaneId>(() => openPanes[0] ?? 'explain')
+  const [emptyDraftCoachHint, setEmptyDraftCoachHint] = useState(false)
+  const draftBodyRef = useRef<HTMLTextAreaElement | null>(null)
   const [paneWeights, setPaneWeights] = useState<Record<ThreadPaneId, number>>(readPaneWeights)
   const paneWeightsRef = useRef<Record<ThreadPaneId, number>>(paneWeights)
   const panesContainerRef = useRef<HTMLDivElement | null>(null)
@@ -487,6 +535,7 @@ function StudyThreadWorkspace({ threadId }: { threadId: string }) {
     return threadWorkbenchBridge.subscribe(() => {
       const bridged = threadWorkbenchBridge.getTabForThread(threadId)
       if (bridged === 'explainer') {
+        setActiveCompactPane('explain')
         setOpenPanes((prev) => {
           if (prev.includes('explain')) return prev
           const next: ThreadPaneId[] = ['explain', ...prev]
@@ -494,6 +543,7 @@ function StudyThreadWorkspace({ threadId }: { threadId: string }) {
           return next
         })
       } else if (bridged === 'challenge') {
+        setActiveCompactPane('practice')
         setOpenPanes((prev) => {
           if (prev.includes('practice')) return prev
           const next: ThreadPaneId[] = [...prev, 'practice']
@@ -563,14 +613,22 @@ function StudyThreadWorkspace({ threadId }: { threadId: string }) {
 
   async function handleAskCoachAboutDraft() {
     if (!bundle) return
-    setAgentOpen(true)
+    if (!draft.body.trim()) {
+      setEmptyDraftCoachHint(true)
+      draftBodyRef.current?.focus()
+      return
+    }
+    setEmptyDraftCoachHint(false)
+    openAgentAndFocus()
+    if (!(await isModelReadyForCoachSend())) return
     await agentSession.send(
       '请对照我当前已保存的作品草稿，指出最关键的表达漏洞或条件边界问题，并告诉我先改哪一处。',
     )
   }
 
   async function handleAskCoachAboutExcerpt(payload: { excerpt: string; sourceTitle: string }) {
-    setAgentOpen(true)
+    openAgentAndFocus()
+    if (!(await isModelReadyForCoachSend())) return
     await agentSession.send(
       `请结合资料「${payload.sourceTitle}」解释下面这段内容的核心条件与容易误判的边界：\n\n「${payload.excerpt}」`,
     )
@@ -626,8 +684,29 @@ function StudyThreadWorkspace({ threadId }: { threadId: string }) {
 
   const { thread, artifactNoteState, sourceState, activeChallenge, schedule } = bundle
   const dueDateLabel = formatDueLabel(schedule?.dueAt ?? null)
+  const showEmptyDraftCoachHint = emptyDraftCoachHint && !draft.body.trim()
+  const isPaneVisible = (pane: ThreadPaneId) =>
+    isCompactViewport ? activeCompactPane === pane : openPanes.includes(pane)
 
-  const topbarToolbar = (
+  const paneOptions = [
+    { id: 'explain', label: '讲解', icon: BookOpen },
+    { id: 'note', label: '笔记', icon: FileText },
+    { id: 'practice', label: '练习', icon: HelpCircle },
+  ] as const
+
+  const topbarToolbar = isCompactViewport ? (
+    <div className="flex min-w-0 flex-1 items-center gap-1.5" data-testid="thread-topbar-compact">
+      <h1
+        className="min-w-0 flex-1 truncate text-sm font-semibold text-[var(--ink)]"
+        title={thread.title || '学习线程'}
+      >
+        {thread.title || '学习线程'}
+      </h1>
+      <span className="shrink-0 rounded-full border border-[var(--border)] bg-[var(--paper)] px-1.5 py-0.5 text-[11px] tabular-nums text-[var(--muted)]">
+        rev.{thread.revision}
+      </span>
+    </div>
+  ) : (
     <div className="flex min-w-0 flex-1 items-center justify-between gap-2">
       <div className="flex min-w-0 flex-1 items-center gap-2">
         <h1 className="truncate text-sm font-semibold text-[var(--ink)]">
@@ -654,13 +733,7 @@ function StudyThreadWorkspace({ threadId }: { threadId: string }) {
 
       <div className="flex shrink-0 items-center gap-1.5">
         <div className="flex items-center gap-1 rounded-control bg-[var(--surface-soft)] p-0.5" role="group" aria-label="学习视图分栏切换">
-          {(
-            [
-              { id: 'explain', label: '讲解', icon: BookOpen },
-              { id: 'note', label: '笔记', icon: FileText },
-              { id: 'practice', label: '练习', icon: HelpCircle },
-            ] as const
-          ).map((pane) => {
+          {paneOptions.map((pane) => {
             const Icon = pane.icon
             const active = openPanes.includes(pane.id)
             return (
@@ -688,7 +761,7 @@ function StudyThreadWorkspace({ threadId }: { threadId: string }) {
             type="button"
             variant="ghost"
             className="h-7 min-h-0 shrink-0 whitespace-nowrap px-2.5 text-xs"
-            onClick={() => setAgentOpen(true)}
+            onClick={() => openAgentAndFocus()}
           >
             <Sparkles className="h-3.5 w-3.5" aria-hidden="true" />
             教练
@@ -701,9 +774,63 @@ function StudyThreadWorkspace({ threadId }: { threadId: string }) {
   return (
     <div className="flex h-full min-h-0 w-full flex-col bg-[var(--paper)]">
       {topNavSlot ? createPortal(topbarToolbar, topNavSlot) : null}
-      {(!topNavSlot || editingMeta) && (
-        <header className="shrink-0 border-b border-[var(--border)] bg-[var(--panel-bg)] px-4 py-2">
+      {(!topNavSlot || editingMeta || isCompactViewport) && (
+        <header className="shrink-0 border-b border-[var(--border)] bg-[var(--panel-bg)] px-3 py-2 sm:px-4">
           {!topNavSlot ? topbarToolbar : null}
+
+          {isCompactViewport && (
+            <div
+              data-testid="thread-compact-controls"
+              className={`flex items-center justify-between gap-2 ${!topNavSlot ? 'mt-2 border-t border-[var(--border-soft)] pt-2' : ''}`}
+            >
+              <div
+                className="flex min-w-0 items-center gap-1 rounded-control bg-[var(--surface-soft)] p-0.5"
+                role="tablist"
+                aria-label="学习视图切换"
+              >
+                {paneOptions.map((pane) => {
+                  const Icon = pane.icon
+                  const selected = activeCompactPane === pane.id
+                  return (
+                    <Button
+                      key={pane.id}
+                      type="button"
+                      role="tab"
+                      aria-selected={selected}
+                      variant={selected ? 'secondary' : 'ghost'}
+                      className="h-7 min-h-0 shrink-0 whitespace-nowrap px-2.5 text-xs"
+                      onClick={() => setActiveCompactPane(pane.id)}
+                    >
+                      <Icon className="h-3.5 w-3.5" aria-hidden="true" />
+                      <span>{pane.label}</span>
+                    </Button>
+                  )
+                })}
+              </div>
+              <div className="flex shrink-0 items-center gap-1">
+                <Button
+                  type="button"
+                  variant="ghost"
+                  className="h-7 min-h-0 shrink-0 whitespace-nowrap px-2 text-xs"
+                  aria-expanded={editingMeta}
+                  onClick={() => setEditingMeta((prev) => !prev)}
+                >
+                  {editingMeta ? '收起' : '调整任务'}
+                </Button>
+                {!topNavSlot && (
+                  <Button
+                    type="button"
+                    variant="ghost"
+                    className="h-7 min-h-0 shrink-0 whitespace-nowrap px-2 text-xs"
+                    onClick={() => openAgentAndFocus()}
+                  >
+                    <Sparkles className="h-3.5 w-3.5" aria-hidden="true" />
+                    教练
+                  </Button>
+                )}
+              </div>
+            </div>
+          )}
 
           {editingMeta && (
           <form onSubmit={handleSaveMeta} className="mt-2.5 space-y-3 border-t border-[var(--border-soft)] pt-3 text-sm">
@@ -766,7 +893,11 @@ function StudyThreadWorkspace({ threadId }: { threadId: string }) {
 
       <div
         ref={panesContainerRef}
-        className="flex min-h-0 flex-1 flex-col divide-y divide-[var(--border)] overflow-x-auto overflow-y-hidden lg:flex-row lg:divide-y-0"
+        className={
+          isCompactViewport
+            ? 'flex min-h-0 flex-1 flex-col overflow-hidden'
+            : 'flex min-h-0 flex-1 flex-col divide-y divide-[var(--border)] overflow-x-auto overflow-y-hidden lg:flex-row lg:divide-y-0'
+        }
       >
         {/* Pane 1: 讲解 (AI 精讲 + 可交互模拟 + 就地看原文) */}
         <section
@@ -774,9 +905,15 @@ function StudyThreadWorkspace({ threadId }: { threadId: string }) {
             paneRefs.current.explain = el
           }}
           aria-label="讲解"
-          hidden={!openPanes.includes('explain')}
-          style={openPanes.includes('explain') ? { flex: `${paneWeights.explain} 1 0%` } : undefined}
-          className={openPanes.includes('explain') ? 'min-h-0 min-w-0 overflow-y-auto bg-[var(--panel-bg)] p-3 lg:min-w-[260px] xl:p-5' : 'hidden'}
+          hidden={!isPaneVisible('explain')}
+          style={isPaneVisible('explain') && !isCompactViewport ? { flex: `${paneWeights.explain} 1 0%` } : undefined}
+          className={
+            !isPaneVisible('explain')
+              ? 'hidden'
+              : isCompactViewport
+                ? 'min-h-0 min-w-0 flex-1 overflow-y-auto bg-[var(--panel-bg)] p-3'
+                : 'min-h-0 min-w-0 overflow-y-auto bg-[var(--panel-bg)] p-3 lg:min-w-[260px] xl:p-5'
+          }
         >
           <ThreadExplainPane
             thread={thread}
@@ -789,7 +926,7 @@ function StudyThreadWorkspace({ threadId }: { threadId: string }) {
           />
         </section>
 
-        {openPanes.includes('explain') && (openPanes.includes('note') || openPanes.includes('practice')) && (
+        {!isCompactViewport && openPanes.includes('explain') && (openPanes.includes('note') || openPanes.includes('practice')) && (
           <ThreadPaneResizer
             leftPane="explain"
             rightPane={openPanes.includes('note') ? 'note' : 'practice'}
@@ -806,9 +943,15 @@ function StudyThreadWorkspace({ threadId }: { threadId: string }) {
             paneRefs.current.note = el
           }}
           aria-label="笔记"
-          hidden={!openPanes.includes('note')}
-          style={openPanes.includes('note') ? { flex: `${paneWeights.note} 1 0%` } : undefined}
-          className={openPanes.includes('note') ? 'min-h-0 min-w-0 overflow-y-auto bg-[var(--paper)] p-3 lg:min-w-[260px] xl:p-5' : 'hidden'}
+          hidden={!isPaneVisible('note')}
+          style={isPaneVisible('note') && !isCompactViewport ? { flex: `${paneWeights.note} 1 0%` } : undefined}
+          className={
+            !isPaneVisible('note')
+              ? 'hidden'
+              : isCompactViewport
+                ? 'min-h-0 min-w-0 flex-1 overflow-y-auto bg-[var(--paper)] p-3'
+                : 'min-h-0 min-w-0 overflow-y-auto bg-[var(--paper)] p-3 lg:min-w-[260px] xl:p-5'
+          }
         >
         <section className="space-y-3" aria-label="作品草稿笔记">
           <div className="flex flex-wrap items-center justify-between gap-2">
@@ -858,6 +1001,15 @@ function StudyThreadWorkspace({ threadId }: { threadId: string }) {
 
           {artifactNoteState.status === 'ready' ? (
             <div className="space-y-2">
+              {showEmptyDraftCoachHint && (
+                <p
+                  role="status"
+                  data-testid="draft-coach-empty-hint"
+                  className="rounded-control border border-[var(--warning-border)] bg-[var(--warning-bg)] px-3 py-2 text-xs text-[var(--warning-text)]"
+                >
+                  草稿正文还是空的：先写下你的核心想法、提纲或卡点，再请教练对照检查。
+                </p>
+              )}
               <label htmlFor="artifact-note-title" className="sr-only">
                 作品笔记标题
               </label>
@@ -874,9 +1026,15 @@ function StudyThreadWorkspace({ threadId }: { threadId: string }) {
               </label>
               <textarea
                 id="artifact-note-body"
+                ref={draftBodyRef}
                 rows={8}
                 value={draft.body}
-                onChange={(event) => handleDraftChange({ body: event.target.value })}
+                onChange={(event) => {
+                  if (emptyDraftCoachHint && event.target.value.trim()) {
+                    setEmptyDraftCoachHint(false)
+                  }
+                  handleDraftChange({ body: event.target.value })
+                }}
                 placeholder="在这里撰写你的核心稿件、汇报提纲或理解表达，教练和检验都会基于这里已经保存的最新版本…"
                 className="w-full rounded-control border border-[var(--field-border)] bg-[var(--panel-bg)] p-3 text-sm leading-relaxed text-[var(--ink)] placeholder:text-[var(--muted)] focus-visible:outline-2 focus-visible:outline-[var(--ring)]"
               />
@@ -992,7 +1150,7 @@ function StudyThreadWorkspace({ threadId }: { threadId: string }) {
 
         </div>
 
-        {openPanes.includes('note') && openPanes.includes('practice') && (
+        {!isCompactViewport && openPanes.includes('note') && openPanes.includes('practice') && (
           <ThreadPaneResizer
             leftPane="note"
             rightPane="practice"
@@ -1009,9 +1167,15 @@ function StudyThreadWorkspace({ threadId }: { threadId: string }) {
             paneRefs.current.practice = el
           }}
           aria-label="练习"
-          hidden={!openPanes.includes('practice')}
-          style={openPanes.includes('practice') ? { flex: `${paneWeights.practice} 1 0%` } : undefined}
-          className={openPanes.includes('practice') ? 'min-h-0 min-w-0 space-y-4 overflow-y-auto bg-[var(--panel-bg)] p-3 lg:min-w-[260px] xl:p-5' : 'hidden'}
+          hidden={!isPaneVisible('practice')}
+          style={isPaneVisible('practice') && !isCompactViewport ? { flex: `${paneWeights.practice} 1 0%` } : undefined}
+          className={
+            !isPaneVisible('practice')
+              ? 'hidden'
+              : isCompactViewport
+                ? 'min-h-0 min-w-0 flex-1 space-y-4 overflow-y-auto bg-[var(--panel-bg)] p-3'
+                : 'min-h-0 min-w-0 space-y-4 overflow-y-auto bg-[var(--panel-bg)] p-3 lg:min-w-[260px] xl:p-5'
+          }
         >
           <ThreadPracticePackPane
             threadId={thread.id}
@@ -1031,6 +1195,7 @@ function StudyThreadWorkspace({ threadId }: { threadId: string }) {
               snapshot={challengeSnapshot}
               setSnapshot={setChallengeSnapshot}
               onOpenExplainer={() => {
+                setActiveCompactPane('explain')
                 setOpenPanes((prev) => (prev.includes('explain') ? prev : ['explain', ...prev]))
               }}
             />
