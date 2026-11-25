@@ -6,25 +6,26 @@ import { BackupsCard } from '@/components/settings/BackupsCard'
 import { LocalServiceDiagnostics } from '@/components/settings/LocalServiceDiagnostics'
 import { Button } from '@/components/ui/button'
 import { PageHeader } from '@/components/ui/page-header'
-import { SURFACE_BLOCK, SURFACE_SECTION } from '@/components/ui/surface'
+import { SURFACE_SECTION } from '@/components/ui/surface'
 import { CARD_TITLE, SUBSECTION_TITLE } from '@/components/ui/typography'
-import { useActiveSettingsSection } from '@/lib/chrome/use-settings-section'
 import { resetChromeLayout, useChromeLayout } from '@/lib/chrome/layout-preferences'
+import { commandPaletteShortcutLabel } from '@/lib/chrome/shell-layout'
 import {
   setThemePreference,
   THEME_OPTIONS,
   useThemePreference,
 } from '@/lib/chrome/theme-preferences'
+import { useActiveSettingsSection } from '@/lib/chrome/use-settings-section'
 import { cn } from '@/lib/utils'
 import { APP_DISPLAY_VERSION } from '@/lib/version'
 
 const CURRENT_CAPABILITIES = [
-  '学习线程工作台：把问题、原文、草稿与断点收拢在同一个长期容器',
-  '先诊后教与盲区定位：严格区分提示事实、正式判定与模型点评',
-  'OpenUI 交互图解（v2）：步骤、边界对照、拓扑图、代码步进与滑块联动',
-  '单页 HTML 图解安全导出与系统浏览器隔离预览',
+  '学习线程工作台：把问题、原文摘录、草稿与学习进度收拢在同一条学习线索中',
+  '先诊后教与盲区定位：清晰区分提示信息、正式作答判定与 AI 点评',
+  '交互式图解：支持步骤拆解、边界对照、结构关系图、代码步进与参数滑块联动',
+  '单页图解导出：支持安全导出为单页 HTML，并在系统浏览器中独立预览',
   '单篇资料 PDF / DOCX / Markdown / PPTX 文本提取',
-  '本地 SQLite 存储与备份核对，无 API Key 时保留完整读写与手动复查',
+  '本机离线存储与备份核对：未配置模型时仍完整保留读写、笔记与手动复习能力',
 ]
 
 const SECTION = 'scroll-mt-24 space-y-5'
@@ -40,6 +41,7 @@ export function SettingsPage() {
   const activeSection = useActiveSettingsSection()
   const layout = useChromeLayout()
   const theme = useThemePreference()
+  const shortcutLabel = commandPaletteShortcutLabel()
 
   return (
     <div className="space-y-6" data-testid="settings-page">
@@ -57,7 +59,7 @@ export function SettingsPage() {
               <div className="space-y-1.5">
                 <h3 className={SUBSECTION_TITLE}>工作台布局</h3>
                 <p className={DESCRIPTION}>
-                  侧栏折叠与 AI 教练面板开合保存在本机；在工作台拖动教练栏分隔线即可调整宽度，双击恢复默认。
+                  左侧栏与右侧 AI 教练面板的展开状态会自动保存在本机；在工作台拖动分隔线可调整宽度，双击分隔线即可恢复默认。
                 </p>
               </div>
               <Button
@@ -73,16 +75,16 @@ export function SettingsPage() {
             </div>
 
             <dl className="flex flex-wrap gap-2 pt-1 text-xs">
-              <div className="inline-flex items-center gap-1.5 rounded-full border border-[var(--border)] bg-[var(--surface)] px-3 py-1">
+              <div className="inline-flex items-center gap-1.5 rounded-full border border-[var(--border)] bg-[var(--surface-soft)] px-3 py-1">
                 <dt className="text-[var(--muted)]">左侧栏</dt>
                 <dd className="font-medium text-[var(--ink)]">
-                  {layout.sidebarCollapsed ? '已收起（图标轨）' : `展开 ${layout.sidebarWidth}px`}
+                  {layout.sidebarCollapsed ? '已收起' : '已展开'}
                 </dd>
               </div>
-              <div className="inline-flex items-center gap-1.5 rounded-full border border-[var(--border)] bg-[var(--surface)] px-3 py-1">
+              <div className="inline-flex items-center gap-1.5 rounded-full border border-[var(--border)] bg-[var(--surface-soft)] px-3 py-1">
                 <dt className="text-[var(--muted)]">右侧 AI 教练</dt>
                 <dd className="font-medium text-[var(--ink)]">
-                  {layout.agentOpen ? `已打开 ${layout.agentWidth}px` : '已关闭'}
+                  {layout.agentOpen ? '已打开' : '已关闭'}
                 </dd>
               </div>
             </dl>
@@ -101,12 +103,12 @@ export function SettingsPage() {
             ) : null}
           </div>
 
-          <div className={`${SURFACE_BLOCK} divide-y divide-[var(--border-soft)] px-5 py-1 text-sm`}>
+          <div className={`${SURFACE_SECTION} divide-y divide-[var(--border-soft)] px-5 py-1 text-sm`}>
             <div className="space-y-3 py-4">
               <div>
-                <p className="font-medium text-[var(--ink)]">外观主题</p>
-                <p className="text-xs text-[var(--secondary)]">
-                  为长时间阅读与推理设计的多套低刺眼配色，即时生效并保存在本机（也可用 ⌘K 快速切换）。
+                <h3 className={SUBSECTION_TITLE}>外观主题</h3>
+                <p className="mt-1 text-xs text-[var(--secondary)]">
+                  为长时间阅读与思考设计的多套低刺眼配色，切换后立即生效并保存在本机（也可按 {shortcutLabel} 快速切换）。
                 </p>
               </div>
               <div
@@ -165,9 +167,9 @@ export function SettingsPage() {
             <div className="flex flex-wrap items-center justify-between gap-2 py-3.5">
               <div>
                 <p className="font-medium text-[var(--ink)]">界面语言</p>
-                <p className="text-xs text-[var(--secondary)]">当前桌面版仅提供简体中文</p>
+                <p className="text-xs text-[var(--secondary)]">当前版本提供简体中文界面</p>
               </div>
-              <span className="rounded-full border border-[var(--border)] bg-[var(--panel-bg)] px-2.5 py-1 text-xs font-medium text-[var(--ink)]">
+              <span className="rounded-full border border-[var(--border)] bg-[var(--surface-soft)] px-2.5 py-1 text-xs font-medium text-[var(--ink)]">
                 简体中文
               </span>
             </div>
@@ -180,7 +182,7 @@ export function SettingsPage() {
           <div>
             <h2 id="settings-learning-heading" className={CARD_TITLE}>AI 与模型</h2>
             <p className={`mt-1.5 ${DESCRIPTION}`}>
-              配置用于 AI 教练、出题检验与图解生成的模型服务商（OpenAI 兼容）；资料解析、笔记、作答记录与手动复查不依赖它。
+              连接你的 AI 模型服务，用于学习教练对话、出题检验与交互图解。未配置模型时，资料阅读、笔记记录与手动复习仍可正常使用。
             </p>
           </div>
           <AgentProviderSettings />
@@ -190,11 +192,10 @@ export function SettingsPage() {
       {activeSection === 'settings-data' ? (
         <section id="settings-data" aria-labelledby="settings-data-heading" className={SECTION}>
           <h2 id="settings-data-heading" className={CARD_TITLE}>数据与备份</h2>
-          <div className={`${SURFACE_BLOCK} space-y-1.5 p-5`}>
+          <div className={`${SURFACE_SECTION} space-y-1.5 p-5`}>
             <h3 className={SUBSECTION_TITLE}>本机存储</h3>
             <p className={DESCRIPTION}>
-              资料、学习单元、学习线程、作答、笔记、目标与复习记录全部保存在本机 SQLite；
-              Provider 凭据与业务数据分开保存，页面只显示掩码，不回显明文。
+              你的资料、学习记录、笔记、目标与复习进度全部保存在当前设备本地。模型密钥与学习数据分开保存，界面中只显示脱敏占位，不会回显明文。
             </p>
           </div>
           <BackupsCard />
@@ -206,7 +207,7 @@ export function SettingsPage() {
           <div>
             <h2 id="settings-service-heading" className={CARD_TITLE}>运行与诊断</h2>
             <p className={`mt-1.5 ${DESCRIPTION}`}>
-              查看本地服务状态与最近日志。进程由桌面端管理，此处只读展示。
+              查看本地服务运行状态与排障日志；服务由程序自动维护，此处仅供查看。
             </p>
           </div>
           <LocalServiceDiagnostics />
@@ -215,18 +216,19 @@ export function SettingsPage() {
 
       {activeSection === 'settings-about' ? (
         <section id="settings-about" aria-labelledby="settings-about-heading" className={SECTION}>
+          <h2 className={CARD_TITLE}>关于</h2>
           <article className={`${SURFACE_SECTION} space-y-2 p-5`}>
             <span className="inline-flex rounded-full bg-[var(--brand-blue-soft)] px-2.5 py-0.5 text-xs font-semibold text-[var(--primary)]">
               当前版本
             </span>
-            <h2 id="settings-about-heading" className="text-xl font-semibold text-[var(--ink)]">
+            <h3 id="settings-about-heading" className="text-xl font-semibold text-[var(--ink)]">
               {APP_DISPLAY_VERSION} 桌面版
-            </h2>
+            </h3>
             <p className={DESCRIPTION}>
-              知返是本地优先的主动学习工作台。模型接入见「AI 与模型」；是否启用 AI 对话取决于对应的运行时装配与有效凭据。
+              知返是本地优先的主动学习工作台。你可以在「AI 与模型」中连接自己的模型服务；未配置模型或暂不可用时，本地阅读、笔记与复习功能仍可完整使用。
             </p>
           </article>
-          <article className={`${SURFACE_BLOCK} p-5`}>
+          <article className={`${SURFACE_SECTION} p-5`}>
             <h3 className={SUBSECTION_TITLE}>当前核心能力</h3>
             <ul className="mt-3 grid gap-x-6 gap-y-2.5 sm:grid-cols-2">
               {CURRENT_CAPABILITIES.map((item) => (

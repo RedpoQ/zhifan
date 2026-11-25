@@ -14,8 +14,8 @@ import { formatCost, formatCoverage, formatTokens } from './format'
  * 用量：按天与按模型两种视图，数字全部来自后端聚合。
  *
  * 两条展示纪律：
- * - 未测量（`null`）显示「未测量」，真实 0 显示「0」；
- * - 没有价格显示「未配置价格」，不把未知费用写成 0。
+ * - 未返回（`null`）显示「未返回」，真实 0 显示「0」；
+ * - 没有单价显示「未设单价」，不把未知费用写成 0。
  *
  * 一次读取 request 两个端点，各自成败：按天失败不冒充按模型也没数据。
  */
@@ -107,8 +107,7 @@ export function ProviderUsagePanel() {
     <div className="space-y-5">
       <div className="flex flex-wrap items-center justify-between gap-2">
         <p className="text-sm leading-6 text-[var(--secondary)]">
-          最近 7 天的真实调用记录。「未测量」是 Provider 没回报用量，「未配置价格」是没有价格表：
-          两者都不显示成 0。
+          展示最近 7 天的真实调用记录。若模型服务商未返回用量数据，或尚未设置单价，系统会如实标注而不会显示为 0。
         </p>
         <Button type="button" variant="secondary" onClick={() => setRequest((value) => value + 1)}>
           刷新用量

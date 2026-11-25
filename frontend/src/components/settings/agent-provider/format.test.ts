@@ -27,8 +27,8 @@ const baseTotals = {
 }
 
 describe('formatTokens', () => {
-  it('shows a missing measurement as 未测量 and a measured zero as 0', () => {
-    expect(formatTokens(null)).toBe('未测量')
+  it('shows a missing measurement as 未返回 and a measured zero as 0', () => {
+    expect(formatTokens(null)).toBe('未返回')
     expect(formatTokens(0)).toBe('0')
     expect(formatTokens(12345)).toBe('12,345')
   })
@@ -37,8 +37,8 @@ describe('formatTokens', () => {
 describe('formatCost', () => {
   it('separates no calls, no measurement, no price and a real zero', () => {
     expect(formatCost({ ...baseTotals, calls: 0, measuredCalls: 0, unpricedCalls: 0, cost: null, costCurrency: null })).toBe('暂无调用')
-    expect(formatCost({ ...baseTotals, cost: null, costCurrency: null, unpricedCalls: 3 })).toBe('未配置价格')
-    expect(formatCost({ ...baseTotals, cost: null, costCurrency: null, unpricedCalls: 0 })).toBe('未测量')
+    expect(formatCost({ ...baseTotals, cost: null, costCurrency: null, unpricedCalls: 3 })).toBe('未设单价')
+    expect(formatCost({ ...baseTotals, cost: null, costCurrency: null, unpricedCalls: 0 })).toBe('无法估算')
     expect(formatCost({ ...baseTotals, cost: 0, costCurrency: 'CNY' })).toBe('CNY 0.00')
   })
 
@@ -49,15 +49,18 @@ describe('formatCost', () => {
 })
 
 describe('formatCoverage', () => {
-  it('names the calls that make the sum partial', () => {
+  it('names the calls that make the sum partial and simplifies full coverage', () => {
+    expect(formatCoverage({ ...baseTotals, calls: 3, measuredCalls: 3, unknownCalls: 0, partialCalls: 0 })).toBe(
+      '3 次调用',
+    )
     expect(formatCoverage({ ...baseTotals, calls: 4, measuredCalls: 2, unknownCalls: 1, partialCalls: 1 })).toBe(
-      '4 次调用 · 2 次已测量 · 1 次未测量 · 1 次字段不全',
+      '4 次调用 · 2 次含用量 · 1 次未返回用量 · 1 次用量不完整',
     )
   })
 })
 
 describe('describeConnectionTest', () => {
-  it('reports reachable with status, latency and model count', () => {
+  it('reports reachable with latency and model count', () => {
     expect(
       describeConnectionTest({
         reachable: true,
@@ -66,18 +69,18 @@ describe('describeConnectionTest', () => {
         modelIds: ['a', 'b'],
         message: '',
       }),
-    ).toBe('可达 · HTTP 200 · 321ms · 返回 2 个模型')
+    ).toBe('连接正常 · 耗时 321ms · 获取到 2 个模型')
   })
 
   it('distinguishes an auth refusal from a network failure', () => {
     expect(
       describeConnectionTest({ reachable: false, httpStatus: 401, latencyMs: null, modelIds: [], message: '' }),
-    ).toBe('鉴权失败（HTTP 401）')
+    ).toBe('密钥验证未通过（状态码 401）')
     expect(
       describeConnectionTest({ reachable: false, httpStatus: null, latencyMs: null, modelIds: [], message: '' }),
-    ).toContain('网络不通')
+    ).toContain('无法连接到该地址')
     expect(
       describeConnectionTest({ reachable: false, httpStatus: 500, latencyMs: null, modelIds: [], message: '' }),
-    ).toBe('Provider 返回 HTTP 500')
+    ).toBe('服务返回异常（状态码 500）')
   })
 })
