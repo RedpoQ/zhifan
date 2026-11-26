@@ -36,7 +36,7 @@ jobs:
           tests/test_architecture_gate_frontend.py
 
       - name: Backend suite
-        run: python -m pytest
+        run: python -m pytest --durations=25
 
   docs:
     runs-on: ubuntu-latest
