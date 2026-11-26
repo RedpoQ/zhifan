@@ -378,7 +378,7 @@ def plan(root: Path, base: str) -> VerificationPlan:
             continue
         if path == "scripts/check_docs_links.py" or _is_docs(path):
             continue
-        if path in {"scripts/cargo-windows-msvc.ps1", "scripts/package_windows_portable.ps1"}:
+        if path == "scripts/cargo-windows-msvc.ps1":
             tauri = True
             continue
         if path.startswith("frontend/src-tauri/"):

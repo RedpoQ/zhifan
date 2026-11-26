@@ -327,3 +327,16 @@ def test_validation_change_keeps_localized_backend_regression(tmp_path: Path) ->
         "tests/test_verification_plan.py",
         "tests/test_verify_script.py",
     ]
+
+
+def test_packaging_script_change_falls_back_to_full_tier_two(tmp_path: Path) -> None:
+    root, base = _repo(tmp_path, {"scripts/package_windows_portable.ps1": "Write-Output 'package'\n"})
+    _change(root, "scripts/package_windows_portable.ps1", "Write-Output 'changed'\n")
+
+    result, values = _plan(root, base)
+
+    assert result.returncode == 0, result.stderr
+    assert values["fallback"] == "true"
+    assert values["backend_scope"] == "full"
+    assert values["frontend_scope"] == "full"
+    assert values["run_tauri"] == "true"

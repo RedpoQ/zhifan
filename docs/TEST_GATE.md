@@ -46,6 +46,7 @@ question.
 | Shared frontend boundary | Full frontend gate. |
 | Frontend and backend | Both selected backend and frontend checks. |
 | Rust or Tauri | Rust tests plus the no-bundle desktop build. |
+| Release metadata or packaging scripts | Full Tier 2 gate, plus platform acceptance where applicable. |
 | Unknown, release-wide, or unbounded change | Full Tier 2 gate. |
 
 ### Backend targeting
@@ -150,6 +151,10 @@ remain a GitHub repository setting.
 - **Backend data:** the autouse pytest fixture redirects the default data root to
   a unique directory under the active worktree's `.logs/`. Subprocesses inherit
   `ZHIFAN_IPC_DATA_DIR`. The real `data/` fingerprint must remain unchanged.
+- **Backend temporary files:** `scripts/backend-python.sh` sets `TMPDIR` to a
+  unique directory under the active worktree's `.logs/tmp/`. Pytest removes
+  temporary files after successful sessions and retains one failed session for
+  diagnosis.
 - **Standalone integration servers:** temporary data directories live under the
   active worktree's `.logs/test-data/`, not the system temporary directory.
 - **Ports:** frontend integration tests bind an ephemeral loopback port. Ports

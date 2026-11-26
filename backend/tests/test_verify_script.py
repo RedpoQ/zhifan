@@ -133,3 +133,22 @@ def test_backend_python_wrapper_imports_active_worktree(tmp_path: Path) -> None:
     assert result.returncode == 0, result.stderr
     imported = Path(result.stdout.strip().splitlines()[-1]).resolve()
     assert imported.is_relative_to((REPO_ROOT / "backend").resolve())
+
+
+def test_backend_python_wrapper_uses_worktree_temporary_root() -> None:
+    result = subprocess.run(
+        [
+            "bash",
+            str(REPO_ROOT / "scripts" / "backend-python.sh"),
+            "-c",
+            "import tempfile; print(tempfile.gettempdir())",
+        ],
+        cwd=REPO_ROOT,
+        capture_output=True,
+        text=True,
+    )
+
+    assert result.returncode == 0, result.stderr
+    temporary_root = Path(result.stdout.strip().splitlines()[-1]).resolve()
+    assert temporary_root.is_relative_to((REPO_ROOT / ".logs" / "tmp").resolve())
+    assert temporary_root.is_dir()
