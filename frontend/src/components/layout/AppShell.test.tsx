@@ -1,10 +1,10 @@
-import { fireEvent, render, screen, within } from '@testing-library/react'
+import { act, fireEvent, render, screen, within } from '@testing-library/react'
 import { Link, MemoryRouter, Route, Routes } from 'react-router-dom'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { AppShell } from '@/components/layout/AppShell'
 import { commandPaletteShortcutLabel } from '@/lib/chrome/shell-layout'
-import { resetChromeLayout } from '@/lib/chrome/layout-preferences'
+import { resetChromeLayout, setAgentOpen } from '@/lib/chrome/layout-preferences'
 import { resetRememberedSection } from '@/lib/chrome/nav-selection'
 import { saveCurrentDocumentId, saveCurrentLearningUnit } from '@/lib/document-session'
 import { workspaceStore } from '@/lib/workspace/workspace-store'
@@ -80,8 +80,18 @@ function expectPrimaryNav(nav: HTMLElement) {
   expect(nav.querySelector('a[href="/learning"]')).toBeNull()
 }
 
+const UTILITY_LINKS = [
+  ['资料库', '/upload'],
+  ['历史笔记', '/notes'],
+] as const
+
 function expectSettingsInFooter(sidebar: HTMLElement) {
   const footer = sidebar.querySelector('footer')!
+  for (const [label, href] of UTILITY_LINKS) {
+    const utilityLink = within(footer).getByRole('link', { name: label })
+    expect(utilityLink).toHaveAttribute('href', href)
+    expect(utilityLink).toHaveAttribute('title', label)
+  }
   expect(footer.querySelector('a[href="/settings"]')).not.toBeNull()
   expect(footer).toHaveTextContent('v-test')
 }
@@ -91,6 +101,7 @@ beforeEach(() => {
   workspaceStore.reset()
   resetChromeLayout()
   resetRememberedSection()
+  Object.defineProperty(window, 'innerWidth', { configurable: true, value: 1440, writable: true })
   Object.defineProperty(HTMLDialogElement.prototype, 'showModal', { configurable: true, value: function (this: HTMLDialogElement) {
     this.setAttribute('open', '')
     this.querySelector<HTMLButtonElement>('button')?.focus()
@@ -99,11 +110,17 @@ beforeEach(() => {
 })
 
 describe('AppShell four-item navigation', () => {
-  it('renders exactly the four primary entries from the manifest with settings in the bottom region', () => {
+  it('renders primary CTA above utility links and settings in the bottom region', () => {
     const { container } = renderShell('/')
     const desktop = primaryNav()
     expectPrimaryNav(desktop)
     expectSettingsInFooter(container.querySelector('aside.shell-sidebar') as HTMLElement)
+
+    // 顶部主 CTA（「开始新学习」）与次级「导入 / 新建」视觉主次分离，且只有一个 + 按钮区
+    const primaryCta = navLink(desktop, '/')
+    const importBtn = within(desktop).getByTestId('sidebar-import-trigger')
+    expect(primaryCta.className).toContain('bg-[var(--primary)]')
+    expect(importBtn.className).toContain('bg-transparent')
   })
 
   it('collapses the desktop rail without losing labels, hrefs or the settings entry', () => {
@@ -117,16 +134,17 @@ describe('AppShell four-item navigation', () => {
     expect(container.querySelector('.app-shell')).toHaveStyle('--shell-sidebar-width: 48px')
     const desktop = primaryNav()
     expectPrimaryNav(desktop)
-    // 折叠后每个一级入口的控件名仍保留（无障碍名来自同一份 manifest）。
+    // 折叠后每个一级入口和底部工具入口的控件名仍保留（无障碍名来自同一份 manifest）。
     for (const [label, href] of PRIMARY_LINKS) {
       expect(navLink(desktop, href)).toHaveAttribute('title', label)
     }
+    expectSettingsInFooter(container.querySelector('aside.shell-sidebar') as HTMLElement)
 
     fireEvent.click(screen.getByRole('button', { name: '展开侧栏' }))
     expect(container.querySelector('.app-shell')).toHaveAttribute('data-sidebar', 'expanded')
   })
 
-  it('mirrors the same four entries inside the native mobile dialog', () => {
+  it('mirrors the same entries including utility nav inside the native mobile dialog', () => {
     renderShell('/goals')
     fireEvent.click(navTrigger())
     const dialog = screen.getByRole('dialog')
@@ -134,6 +152,11 @@ describe('AppShell four-item navigation', () => {
     expect(closeButton).toHaveFocus()
     const mobileNav = within(dialog).getByRole('navigation')
     expectPrimaryNav(mobileNav)
+    for (const [label, href] of UTILITY_LINKS) {
+      const utilityLink = within(dialog).getByRole('link', { name: label })
+      expect(utilityLink).toHaveAttribute('href', href)
+      expect(mobileNav.contains(utilityLink)).toBe(false)
+    }
     const settings = dialog.querySelector<HTMLAnchorElement>('a[href="/settings"]')
     expect(settings).not.toBeNull()
     expect(mobileNav.contains(settings)).toBe(false)
@@ -146,23 +169,23 @@ describe('AppShell four-item navigation', () => {
   })
 
   it.each([
-    ['/', '开始新学习'],
-    ['/threads/t-1', '开始新学习'],
-    ['/settings', '设置'],
-    ['/learning', '开始新学习'],
-    ['/upload', '开始新学习'],
-    ['/notes', '开始新学习'],
-    ['/analysis/doc-1', '开始新学习'],
-    ['/read/doc-1/unit-1', '开始新学习'],
-    ['/reading/doc-1/unit-1', '开始新学习'],
-    ['/recall/doc-1/unit-1', '开始新学习'],
-    ['/study/doc-1', '开始新学习'],
-    ['/history/doc-1/attempt-1', '开始新学习'],
-    ['/weakness', '开始新学习'],
-  ])('marks %s as active under %s', (path, label) => {
+    ['/', '开始新学习', 'primary'],
+    ['/threads/t-1', '开始新学习', 'primary'],
+    ['/settings', '设置', 'settings'],
+    ['/learning', '开始新学习', 'primary'],
+    ['/upload', '资料库', 'utility'],
+    ['/notes', '历史笔记', 'utility'],
+    ['/analysis/doc-1', '开始新学习', 'primary'],
+    ['/read/doc-1/unit-1', '开始新学习', 'primary'],
+    ['/reading/doc-1/unit-1', '开始新学习', 'primary'],
+    ['/recall/doc-1/unit-1', '开始新学习', 'primary'],
+    ['/study/doc-1', '开始新学习', 'primary'],
+    ['/history/doc-1/attempt-1', '开始新学习', 'primary'],
+    ['/weakness', '开始新学习', 'primary'],
+  ] as const)('marks %s as active under %s', (path, label, kind) => {
     saveCurrentDocumentId('doc-1')
     const { container } = renderShell(path)
-    if (label === '设置') {
+    if (kind === 'settings') {
       // S1：设置页不再挂学习侧栏，所以「当前在哪」由设置分类导航说（不是侧栏底部项）。
       // 学习侧栏的消失本身也是断言的一部分：设置页是同一个壳的另一种布局。
       expect(container.querySelector('aside.shell-sidebar')).toBeNull()
@@ -172,11 +195,18 @@ describe('AppShell four-item navigation', () => {
       expect(current[0]).toHaveTextContent('通用')
       return
     }
+    const sidebar = container.querySelector('aside.shell-sidebar') as HTMLElement
     const mainNav = primaryNav()
-    // 窄屏抽屉的同一份导航也在 DOM 中，所以只在当前视口的主导航内断言。
-    const current = mainNav.querySelectorAll('a[aria-current="page"]')
-    expect(current).toHaveLength(1)
-    expect(current[0]?.textContent).toContain(label)
+    const currentInSidebar = sidebar.querySelectorAll('a[aria-current="page"]')
+    expect(currentInSidebar).toHaveLength(1)
+    expect(currentInSidebar[0]?.textContent).toContain(label)
+    if (kind === 'utility') {
+      expect(mainNav.querySelectorAll('a[aria-current="page"]')).toHaveLength(0)
+    } else {
+      const current = mainNav.querySelectorAll('a[aria-current="page"]')
+      expect(current).toHaveLength(1)
+      expect(current[0]?.textContent).toContain(label)
+    }
   })
 
   it('keeps the workbench header/footer and keeps the global top bar visible on /study', () => {
@@ -338,5 +368,62 @@ describe('AppShell platform command palette shortcut (#162)', () => {
         Object.defineProperty(Navigator.prototype, 'platform', originalPlatform)
       }
     }
+  })
+})
+
+describe('Narrow viewport (<768px) AgentDock overlay & backdrop', () => {
+  it('auto-closes Agent when resizing from desktop to 390px without blocking the page', () => {
+    const { container } = renderShell('/threads/thread-1')
+    fireEvent.click(agentTrigger())
+    expect(container.querySelector('.app-shell')).toHaveAttribute('data-agent', 'open')
+    expect(screen.queryByTestId('agent-dock-backdrop')).toBeNull()
+
+    act(() => {
+      Object.defineProperty(window, 'innerWidth', { configurable: true, value: 390, writable: true })
+      window.dispatchEvent(new Event('resize'))
+    })
+
+    expect(container.querySelector('.app-shell')).toHaveAttribute('data-agent', 'closed')
+    expect(screen.queryByTestId('agent-dock-backdrop')).toBeNull()
+  })
+
+  it('auto-closes pre-existing agentOpen preference on initial narrow mount', () => {
+    act(() => setAgentOpen(true))
+    Object.defineProperty(window, 'innerWidth', { configurable: true, value: 390, writable: true })
+
+    const { container } = renderShell('/threads/thread-1')
+
+    expect(container.querySelector('.app-shell')).toHaveAttribute('data-agent', 'closed')
+    expect(screen.queryByTestId('agent-dock-backdrop')).toBeNull()
+  })
+
+  it('opens with a backdrop at 390px and closes via backdrop click, close button, or Escape', () => {
+    Object.defineProperty(window, 'innerWidth', { configurable: true, value: 390, writable: true })
+    const { container } = renderShell('/threads/thread-1')
+
+    fireEvent.click(agentTrigger())
+    const shell = container.querySelector('.app-shell') as HTMLElement
+    expect(shell).toHaveAttribute('data-agent', 'open')
+    expect(shell.style.getPropertyValue('--shell-agent-width')).toBe('342px')
+
+    const backdrop = screen.getByTestId('agent-dock-backdrop')
+    expect(backdrop).toBeInTheDocument()
+    fireEvent.click(backdrop)
+
+    expect(shell).toHaveAttribute('data-agent', 'closed')
+    expect(screen.queryByTestId('agent-dock-backdrop')).toBeNull()
+    expect(agentTrigger()).toHaveFocus()
+
+    fireEvent.click(agentTrigger())
+    expect(screen.getByTestId('agent-dock-backdrop')).toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: '关闭教练' }))
+    expect(shell).toHaveAttribute('data-agent', 'closed')
+    expect(screen.queryByTestId('agent-dock-backdrop')).toBeNull()
+
+    fireEvent.click(agentTrigger())
+    expect(screen.getByTestId('agent-dock-backdrop')).toBeInTheDocument()
+    fireEvent.keyDown(window, { key: 'Escape' })
+    expect(shell).toHaveAttribute('data-agent', 'closed')
+    expect(screen.queryByTestId('agent-dock-backdrop')).toBeNull()
   })
 })

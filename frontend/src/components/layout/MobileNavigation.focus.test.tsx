@@ -49,6 +49,7 @@ function renderShell(path: string, loader?: () => Promise<null | Response>) {
       { path: '/study/:documentId', element: <h1>工作台</h1> },
       { path: '/', element: <h1>首页</h1>, loader },
       { path: '/learning', element: <h1>工作区</h1>, loader: path.startsWith('/learning') ? undefined : loader },
+      { path: '/upload', element: <h1>资料库正文</h1>, loader },
       { path: '/notes', element: <h1>历史笔记正文</h1>, loader },
       { path: '/review', element: <h1>复习正文</h1>, loader },
       { path: '/analysis/:documentId', element: <h1>学习地图正文</h1>, loader },
@@ -150,7 +151,7 @@ describe('mobile navigation focus across route commits', () => {
     expect(screen.getByRole('main')).toHaveFocus()
   })
 
-  describe.each(['开始新学习', '设置'])('%s native link behavior', (label) => {
+  describe.each(['开始新学习', '资料库', '历史笔记', '设置'])('%s native link behavior', (label) => {
     it.each([
       ['Control-click', { ctrlKey: true }, false],
       ['Meta-click', { metaKey: true }, false],
@@ -197,6 +198,22 @@ describe('mobile navigation focus across route commits', () => {
     ;(dialog.querySelector('a[href="/"]') as HTMLElement).focus()
     await user.keyboard('{Enter}')
     expect(router.state.location.pathname).toBe('/')
+    expect(dialog).not.toHaveAttribute('open')
+    expect(navTrigger()).toHaveFocus()
+  })
+
+  it('renders utility links in the mobile drawer, highlights active utility route, and closes on click', async () => {
+    const router = renderShell('/notes')
+    const { dialog } = openNavigation()
+    const notesLink = within(dialog).getByRole('link', { name: '历史笔记' })
+    const uploadLink = within(dialog).getByRole('link', { name: '资料库' })
+    expect(notesLink).toHaveAttribute('aria-current', 'page')
+    expect(uploadLink).toHaveAttribute('aria-current', 'false')
+
+    await act(async () => {
+      fireEvent.click(uploadLink)
+    })
+    expect(router.state.location.pathname).toBe('/upload')
     expect(dialog).not.toHaveAttribute('open')
     expect(navTrigger()).toHaveFocus()
   })
