@@ -4,11 +4,13 @@ import { Link, useParams, useSearchParams } from 'react-router-dom'
 import {
   AlertCircle,
   BookOpen,
+  Bot,
   Calendar,
   Check,
   FileText,
   HelpCircle,
   Sparkles,
+  X,
 } from 'lucide-react'
 
 import { useTopNavSlot } from '@/components/layout/TopNavSlotContext'
@@ -25,7 +27,12 @@ import {
   WORKBENCH_HEADER_TITLE_DESKTOP,
 } from '@/components/ui/typography'
 import { agentSession } from '@/lib/agent/session-store'
-import { openAgentAndFocus } from '@/lib/chrome/layout-preferences'
+import {
+  getChromeLayout,
+  openAgentAndFocus,
+  subscribeChromeLayout,
+  useChromeLayout,
+} from '@/lib/chrome/layout-preferences'
 import { getAgentCapability } from '@/lib/clients/agent'
 import { createNote } from '@/lib/clients/notes'
 import {
@@ -130,8 +137,27 @@ async function isModelReadyForCoachSend(): Promise<boolean> {
 }
 
 const PANE_WEIGHTS_KEY = 'zhifan.thread.pane-weights:v1'
+const COACH_ENTRY_HINT_SEEN_KEY = 'zhifan.thread.coach-entry-hint-seen:v1'
 const DEFAULT_PANE_WEIGHTS: Record<ThreadPaneId, number> = { explain: 1, note: 1, practice: 1 }
 const DEFAULT_OPEN_PANES: ThreadPaneId[] = ['explain', 'note']
+
+function readCoachHintSeen(): boolean {
+  if (typeof window === 'undefined') return true
+  try {
+    return window.localStorage.getItem(COACH_ENTRY_HINT_SEEN_KEY) === '1'
+  } catch {
+    return false
+  }
+}
+
+function markCoachHintSeen() {
+  if (typeof window === 'undefined') return
+  try {
+    window.localStorage.setItem(COACH_ENTRY_HINT_SEEN_KEY, '1')
+  } catch {
+    // ignore storage failure
+  }
+}
 
 function readOpenPanes(threadId: string): ThreadPaneId[] {
   if (!threadId) return [...DEFAULT_OPEN_PANES]
@@ -214,10 +240,34 @@ function StudyThreadWorkspace({ threadId }: { threadId: string }) {
 
   const draft = useStudyThreadDraft(activeNoteId)
   const isCompactViewport = useCompactViewport()
+  const { agentOpen } = useChromeLayout()
+  const [coachHintDismissed, setCoachHintDismissed] = useState<boolean>(
+    () => readCoachHintSeen() || getChromeLayout().agentOpen,
+  )
+  const showCoachHint = !coachHintDismissed && !agentOpen
   const [openPanes, setOpenPanes] = useState<ThreadPaneId[]>(() => readOpenPanes(threadId))
   const [activeCompactPane, setActiveCompactPane] = useState<ThreadPaneId>(() => openPanes[0] ?? 'explain')
   const [emptyDraftCoachHint, setEmptyDraftCoachHint] = useState(false)
   const draftBodyRef = useRef<HTMLTextAreaElement | null>(null)
+
+  useEffect(() => {
+    if (!bundle || !showCoachHint) return
+    markCoachHintSeen()
+  }, [bundle, showCoachHint])
+
+  useEffect(() => {
+    return subscribeChromeLayout(() => {
+      if (getChromeLayout().agentOpen) {
+        markCoachHintSeen()
+        setCoachHintDismissed(true)
+      }
+    })
+  }, [])
+
+  function handleDismissCoachHint() {
+    markCoachHintSeen()
+    setCoachHintDismissed(true)
+  }
 
   useEffect(() => {
     const el = draftBodyRef.current
@@ -902,6 +952,32 @@ function StudyThreadWorkspace({ threadId }: { threadId: string }) {
           </form>
           )}
         </header>
+      )}
+
+      {showCoachHint && (
+        <div
+          role="note"
+          aria-label="教练入口提示"
+          data-testid="coach-entry-hint"
+          className="flex shrink-0 items-center justify-between gap-2 border-b border-[var(--brand-border)] bg-[var(--brand-blue-soft)] px-3 py-1.5 text-xs text-[var(--ink)] sm:gap-3 sm:px-4 md:py-2"
+        >
+          <div className="flex min-w-0 items-center gap-2">
+            <Bot aria-hidden="true" className="h-4 w-4 shrink-0 text-[var(--primary)]" />
+            <p className="min-w-0 leading-relaxed text-[var(--ink)]">
+              需要查漏草稿、追问概念或整理要点时，可随时点右上角「教练」展开辅助面板。
+            </p>
+          </div>
+          <Button
+            type="button"
+            variant="ghost"
+            aria-label="知道了，关闭教练入口提示"
+            onClick={handleDismissCoachHint}
+            className="min-h-11 shrink-0 gap-1 whitespace-nowrap px-2 text-xs text-[var(--primary)] hover:bg-[var(--primary-fixed)]/70 md:h-8 md:min-h-8"
+          >
+            <span>知道了</span>
+            <X aria-hidden="true" className="h-3.5 w-3.5" />
+          </Button>
+        </div>
       )}
 
       <div

@@ -1694,7 +1694,7 @@ export function AgentDock({ rail = false, toggleRef }: AgentDockProps) {
           style={{ width: SHELL_AGENT_RAIL_WIDTH }}
           data-testid="agent-rail"
         >
-          <AgentToggle buttonRef={toggleRef} className="h-9 w-9 p-0" />
+          <AgentToggle buttonRef={toggleRef} compact className="h-9 w-9 p-0" />
         </div>
       ) : null}
       <aside

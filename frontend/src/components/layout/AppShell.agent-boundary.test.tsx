@@ -48,7 +48,7 @@ describe('AppShell AgentDock error boundary', () => {
     fireEvent.click(screen.getByRole('button', { name: '关闭 Agent' }))
     const closedAgent = document.querySelector('aside[aria-label="Agent"]') as HTMLElement
     expect(closedAgent.hidden).toBe(true)
-    expect(screen.getByRole('button', { name: '打开 Agent' })).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: '打开教练' })).toBeInTheDocument()
     const sidebar = document.querySelector('aside.shell-sidebar')
     expect(sidebar).not.toBeNull()
     // 侧栏现在只剩一级入口「开始新学习」（/threads 已是第一项，点它去它的首页 `/`）。
