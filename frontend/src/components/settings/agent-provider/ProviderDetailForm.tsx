@@ -186,10 +186,10 @@ export function ProviderDetailForm({
     <form
       onSubmit={save}
       noValidate
-      aria-label={provider ? `编辑 ${provider.name}` : preset ? `配置 ${preset.name}` : '新建 Provider'}
+      aria-label={provider ? `编辑 ${provider.name}` : preset ? `配置 ${preset.name}` : '新建模型服务商'}
       className="space-y-4"
     >
-      {/* 顶部标题 + 诚实状态 + 测试连接 */}
+      {/* 顶部标题 + 诚实状态 + 按需操作（不放常驻禁用按钮） */}
       <div className="flex flex-wrap items-start justify-between gap-2 border-b border-[var(--border-soft)] pb-3">
         <div className="space-y-1">
           <div className="flex flex-wrap items-center gap-2">
@@ -201,37 +201,46 @@ export function ProviderDetailForm({
             >
               {authSummary.label}
             </span>
+            {provider && isActiveProvider ? (
+              <span
+                data-testid="detail-active-badge"
+                className="rounded-control bg-[var(--brand-blue-soft)] px-2 py-0.5 text-xs font-medium text-[var(--primary)]"
+              >
+                当前默认
+              </span>
+            ) : null}
           </div>
           <p className="text-xs leading-relaxed text-[var(--secondary)]">
             {provider?.authStatus === 'credential_unreadable'
-              ? '本地凭据不可读，请重新输入 API 密钥并保存。'
-              : '未填写密钥时，仍完整保留资料阅读、笔记撰写与手动复查。'}
+              ? '本地密钥无法读取，请重新输入 API 密钥并保存。'
+              : '未填写密钥时，仍完整保留资料阅读、笔记记录与手动复习功能。'}
           </p>
         </div>
 
-        <div className="flex flex-wrap items-center gap-2">
-          {provider && onSetActive ? (
+        {provider ? (
+          <div className="flex flex-wrap items-center gap-2">
+            {onSetActive && !isActiveProvider ? (
+              <Button
+                type="button"
+                variant="ghost"
+                className="h-8 min-h-0 px-2.5 text-xs"
+                onClick={() => onSetActive(provider.providerId)}
+              >
+                设为默认
+              </Button>
+            ) : null}
             <Button
               type="button"
-              variant={isActiveProvider ? 'secondary' : 'ghost'}
+              variant="secondary"
               className="h-8 min-h-0 px-2.5 text-xs"
-              onClick={() => onSetActive(provider.providerId)}
-              disabled={isActiveProvider}
+              onClick={() => void runProbe()}
+              disabled={probe?.status === 'testing' || saving || deleting}
             >
-              {isActiveProvider ? '当前默认' : '设为默认'}
+              <RefreshCw className="h-3.5 w-3.5" aria-hidden="true" />
+              {probe?.status === 'testing' ? '测试中…' : '测试连接并获取模型'}
             </Button>
-          ) : null}
-          <Button
-            type="button"
-            variant="secondary"
-            className="h-8 min-h-0 px-2.5 text-xs"
-            onClick={() => void runProbe()}
-            disabled={!provider || probe?.status === 'testing' || saving || deleting}
-          >
-            <RefreshCw className="h-3.5 w-3.5" aria-hidden="true" />
-            {probe?.status === 'testing' ? '测试中...' : '测试连接并拉取模型'}
-          </Button>
-        </div>
+          </div>
+        ) : null}
       </div>
 
       {/* 名称（仅新建自定义或需要修改时重点编辑） */}
@@ -276,8 +285,8 @@ export function ProviderDetailForm({
             <button
               type="button"
               onClick={() => setShowKey((prev) => !prev)}
-              aria-label={showKey ? '隐藏 API Key' : '显示 API Key'}
-              title={showKey ? '隐藏 API Key' : '显示 API Key'}
+              aria-label={showKey ? '隐藏密钥' : '显示密钥'}
+              title={showKey ? '隐藏密钥' : '显示密钥'}
               className="inline-flex h-10 w-10 shrink-0 items-center justify-center rounded-control border border-[var(--border)] bg-[var(--panel-bg)] text-[var(--secondary)] transition-colors hover:bg-[var(--state-hover)] hover:text-[var(--ink)] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--ring)]"
             >
               {showKey ? <EyeOff className="h-4 w-4" aria-hidden="true" /> : <Eye className="h-4 w-4" aria-hidden="true" />}
@@ -297,10 +306,10 @@ export function ProviderDetailForm({
         </div>
       ) : null}
 
-      {/* 接口地址 */}
+      {/* 服务地址 */}
       <div>
         <label htmlFor={`${fieldId}-base-url`} className="mb-1.5 block text-xs font-medium text-[var(--ink)]">
-          接口地址
+          服务地址
         </label>
         <input
           id={`${fieldId}-base-url`}
@@ -316,7 +325,7 @@ export function ProviderDetailForm({
       {/* 模型选择胶囊（点击设为默认） + 手动/探测增删 */}
       <div className="space-y-2.5">
         <div className="flex items-center justify-between text-xs">
-          <span className="font-medium text-[var(--ink)]">已启用模型（点击设为默认）</span>
+          <span className="font-medium text-[var(--ink)]">可用模型（点击设为默认）</span>
           <span className="text-[var(--secondary)]">默认：{activeModel || '未选'}</span>
         </div>
 
@@ -345,7 +354,7 @@ export function ProviderDetailForm({
 
         {probedModels.length > 0 ? (
           <div className="space-y-1.5 pt-1">
-            <p className="text-xs text-[var(--secondary)]">探测到的可用模型（点按增删）：</p>
+            <p className="text-xs text-[var(--secondary)]">已获取到的模型（点按增删）：</p>
             <div className="flex flex-wrap gap-1.5">
               {probedModels.map((id) => {
                 const enabled = modelIds.includes(id)
@@ -379,8 +388,8 @@ export function ProviderDetailForm({
                 addCustomModel()
               }
             }}
-            placeholder="补充其他模型 ID…"
-            aria-label="补充模型 ID"
+            placeholder="输入其他模型名称…"
+            aria-label="补充模型名称"
             className="h-8 min-w-0 flex-1 rounded-control border border-[var(--field-border)] bg-[var(--panel-bg)] px-2.5 text-xs text-[var(--ink)] outline-none"
           />
           <Button type="button" variant="secondary" className="h-8 min-h-0 px-2.5 text-xs" onClick={addCustomModel}>
@@ -390,7 +399,7 @@ export function ProviderDetailForm({
         </div>
       </div>
 
-      {/* 折叠高级选项（认证模式 / 协议 / 类型 / 模型文本列表） */}
+      {/* 折叠高级连接参数 */}
       <div className="border-t border-[var(--border-soft)] pt-3">
         <button
           type="button"
@@ -402,7 +411,7 @@ export function ProviderDetailForm({
           ) : (
             <ChevronRight className="h-3.5 w-3.5" aria-hidden="true" />
           )}
-          高级选项
+          高级连接参数
         </button>
 
         {advancedOpen ? (
@@ -410,7 +419,7 @@ export function ProviderDetailForm({
             <div className="grid gap-3 sm:grid-cols-3">
               <div>
                 <label htmlFor={`${fieldId}-auth-mode`} className="mb-1 block text-xs font-medium">
-                  认证模式
+                  鉴权方式
                 </label>
                 <select
                   id={`${fieldId}-auth-mode`}
@@ -425,7 +434,7 @@ export function ProviderDetailForm({
               </div>
               <div>
                 <label htmlFor={`${fieldId}-kind`} className="mb-1 block text-xs font-medium">
-                  类型
+                  账号类型
                 </label>
                 <select
                   id={`${fieldId}-kind`}
@@ -442,7 +451,7 @@ export function ProviderDetailForm({
               </div>
               <div>
                 <label htmlFor={`${fieldId}-protocol`} className="mb-1 block text-xs font-medium">
-                  协议
+                  接口格式
                 </label>
                 <select
                   id={`${fieldId}-protocol`}
@@ -477,7 +486,7 @@ export function ProviderDetailForm({
 
             <div>
               <label htmlFor={`${fieldId}-models`} className="mb-1 block text-xs font-medium">
-                模型列表（每行一个 ID）
+                模型清单（每行一个）
               </label>
               <textarea
                 id={`${fieldId}-models`}
@@ -527,7 +536,7 @@ export function ProviderDetailForm({
           }`}
         >
           {probe.status === 'testing'
-            ? '正在连接测试并拉取模型…'
+            ? '正在测试连接并获取模型…'
             : probe.status === 'done'
               ? describeConnectionTest(probe.result)
               : `连接测试失败：${probe.message}`}
@@ -537,12 +546,15 @@ export function ProviderDetailForm({
       <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
         <div className="flex flex-wrap items-center gap-2">
           <Button type="submit" variant="primary" disabled={saving || deleting}>
-            {saving ? '保存中...' : '保存配置'}
+            {saving ? '保存中…' : '保存配置'}
           </Button>
           {!provider && onCancelNew ? (
             <Button type="button" variant="ghost" onClick={onCancelNew} disabled={saving}>
               取消
             </Button>
+          ) : null}
+          {!provider ? (
+            <span className="text-xs text-[var(--secondary)]">保存后可测试连接</span>
           ) : null}
         </div>
 
@@ -557,7 +569,7 @@ export function ProviderDetailForm({
                 onClick={() => void remove()}
                 disabled={deleting}
               >
-                {deleting ? '删除中...' : '确认删除'}
+                {deleting ? '删除中…' : '确认删除'}
               </Button>
               <Button
                 type="button"

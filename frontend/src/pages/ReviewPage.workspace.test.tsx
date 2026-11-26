@@ -273,7 +273,7 @@ describe('复习工作区：按题型作答', () => {
     expect(payload.sourceType).toBe('user_report')
     expect(payload.dedupeKey).toMatch(/^review-page-response:/)
     expect(await screen.findByTestId('review-answer-notice')).toHaveTextContent(
-      '作答已记录到 review_responses',
+      '作答已记录（本人填写）。',
     )
   })
 
@@ -401,7 +401,7 @@ describe('复习工作区：提示、幂等与失败', () => {
       settle?.({ status: 'applied', response: makeResponse({ body: '填空1：None' }) })
     })
     expect(await screen.findByTestId('review-answer-notice')).toHaveTextContent(
-      '作答已记录到 review_responses',
+      '作答已记录（本人填写）。',
     )
   })
 
@@ -415,7 +415,7 @@ describe('复习工作区：提示、幂等与失败', () => {
 
     const alert = await screen.findByTestId('review-answer-notice')
     expect(alert).toHaveAttribute('role', 'alert')
-    expect(alert).toHaveTextContent('写入失败：网络中断')
+    expect(alert).toHaveTextContent('保存失败：网络中断')
     expect(screen.queryByText(/作答已记录/)).not.toBeInTheDocument()
     // 证据格没有被伪造成「已作答」。
     expect(screen.getByTestId('review-evidence-state')).toHaveTextContent('尚未作答')
@@ -434,7 +434,7 @@ describe('复习工作区：提示、幂等与失败', () => {
 
     const alert = await screen.findByTestId('review-hint-notice')
     expect(alert).toHaveAttribute('role', 'alert')
-    expect(alert).toHaveTextContent('写入失败：提示接口不可用')
+    expect(alert).toHaveTextContent('保存失败：提示接口不可用')
     expect(screen.queryByTestId('review-hint-count')).not.toBeInTheDocument()
   })
 
@@ -474,11 +474,12 @@ describe('复习工作区：反馈与下次复习', () => {
     expect(payload.dedupeKey).toMatch(/^review-page-feedback:/)
 
     const item = await screen.findByTestId('review-feedback-item')
-    expect(item).toHaveTextContent('用户补充（user_report）')
+    expect(item).toHaveTextContent('用户补充')
+    expect(item).not.toHaveTextContent('user_report')
     expect(item).toHaveTextContent('部分正确')
     expect(item).toHaveTextContent('第二个空写错了')
     expect(within(panel).getByTestId('review-feedback-notice')).toHaveTextContent(
-      '已记录你的核对结论（来源：用户自报 user_report）。',
+      '已记录你的核对结论（本人自报，不算模型判定）。',
     )
   })
 
@@ -496,7 +497,8 @@ describe('复习工作区：反馈与下次复习', () => {
     renderReview()
 
     const item = await screen.findByTestId('review-feedback-item')
-    expect(item).toHaveTextContent('模型反馈（model_inference）')
+    expect(item).toHaveTextContent('模型反馈')
+    expect(item).not.toHaveTextContent('model_inference')
     expect(item).toHaveTextContent('部分正确')
     expect(item).toHaveTextContent('第二空写成了 None。')
     expect(screen.getByTestId('review-evidence-state')).toHaveTextContent('已记录 1 次作答')
@@ -561,7 +563,7 @@ describe('复习工作区：反馈与下次复习', () => {
 
     const alert = await screen.findByTestId('review-schedule-notice')
     expect(alert).toHaveAttribute('role', 'alert')
-    expect(alert).toHaveTextContent('写入失败：排期写入失败')
+    expect(alert).toHaveTextContent('保存失败：排期写入失败')
     expect(screen.getByTestId('review-evidence-next')).toHaveTextContent('2026-11-08（明天）')
   })
 

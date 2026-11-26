@@ -1,7 +1,7 @@
 import { useState } from 'react'
 
 import { Button } from '@/components/ui/button'
-import { SURFACE_BLOCK } from '@/components/ui/surface'
+import { SURFACE_BLOCK, SURFACE_SECTION } from '@/components/ui/surface'
 import { SUBSECTION_TITLE } from '@/components/ui/typography'
 import {
   BackupApiError,
@@ -19,9 +19,8 @@ import {
  *
  * 产品边界（用户 2026-11-15 拍板，`.logs/impl-backup/DECISION_TABLE.md` §2.1、§5 第 1 条）：
  * **接，但只接创建 / 列出 / 查看**。`POST /api/backups/{id}/restore` 在用户可见边界恒返回
- * `501 BACKUP_RESTORE_DISABLED`（并发互斥、跨数据根重写、journal/启动恢复未验证，A06
- * `docs/CURRENT_PRODUCT_SCOPE.md:156`），所以这里既没有恢复控件，也不写「可以恢复」这类提示；
- * 恢复要等 A06 收口后单独接。同理不做导出。
+ * `501 BACKUP_RESTORE_DISABLED`，所以这里既没有恢复控件，也不写「可以恢复」这类提示；
+ * 同理不做导出。
  *
  * 四条行为约定（改动时一起看）：
  * - **不自动发请求**：挂载时不创建、也不读取备份；请求只由按钮触发（`useEffect` 里创建备份是禁止的）。
@@ -30,8 +29,7 @@ import {
  * - **只展示非敏感事实**：时间、格式版本、文件数、总字节、校验结论、核对发现的问题；
  *   不回显任何凭据。绝对路径只用于让用户找到备份目录。
  *
- * 层级：`SettingsPage` 的 `settings-data` 分区（h2）→ 本块 `SURFACE_BLOCK`（h3）→ 块内元素。
- * 不再套卡片（见 `components/ui/surface.ts`）。
+ * 层级：`SettingsPage` 的 `settings-data` 分区（h2）→ 本卡 `SURFACE_SECTION`（h3）→ 块内次级结果用 `SURFACE_BLOCK`。
  */
 
 const DESCRIPTION = 'mt-2 text-sm leading-7 text-[var(--secondary)]'
@@ -151,15 +149,14 @@ export function BackupsCard() {
   return (
     <section
       aria-label="备份"
-      className={`${SURFACE_BLOCK} px-4 py-3`}
+      className={`${SURFACE_SECTION} p-5`}
       data-testid="backups-card"
     >
       <div className="flex flex-wrap items-start justify-between gap-3">
         <div>
           <h3 className={SUBSECTION_TITLE}>备份</h3>
           <p className={DESCRIPTION}>
-            备份把数据库与资料原件一起复制到本机备份目录；只在本机，不会自动清理。
-            只有点「创建备份」时才会写入。
+            将学习数据与已导入资料原件一起复制到本机备份目录；仅保存在本地，不会自动清理。只有点击「创建备份」时才会写入。
           </p>
         </div>
         <div className="flex flex-wrap gap-2">
@@ -207,7 +204,7 @@ export function BackupsCard() {
         <div
           role="status"
           data-testid="backups-created"
-          className="mt-3 rounded-card border border-[var(--border)] px-4 py-3 text-sm text-[var(--secondary)]"
+          className={`${SURFACE_BLOCK} mt-3 px-4 py-3 text-sm text-[var(--secondary)]`}
         >
           <p className="font-medium text-[var(--ink)]">已创建备份 {created.snapshotId}</p>
           <p className="mt-1">
@@ -215,8 +212,7 @@ export function BackupsCard() {
           </p>
           {created.consistent ? null : (
             <p className="mt-1">
-              这次快照没有通过一致性核对（{created.problems.length} 个问题）。
-              它仍然是本机上的备份，但在核对清楚之前不要依赖它。
+              这次备份未通过完整性核对（发现 {created.problems.length} 项异常），建议在确认清楚前谨慎使用。
             </p>
           )}
         </div>
@@ -228,7 +224,7 @@ export function BackupsCard() {
         </p>
       ) : list.backups.length === 0 ? (
         <p data-testid="backups-empty" className="mt-3 text-sm text-[var(--secondary)]">
-          还没有备份。点「创建备份」会把当前数据库与资料原件保存到本机备份目录。
+          还没有备份。点「创建备份」会把当前学习数据与资料原件保存到本机备份目录。
         </p>
       ) : (
         <ul data-testid="backups-list-entries" className="mt-3 divide-y divide-[var(--border)]">
@@ -252,8 +248,7 @@ export function BackupsCard() {
       ) : null}
 
       <p className="mt-3 text-xs leading-6 text-[var(--secondary)]" data-testid="backups-restore-disabled">
-        恢复还没有接入：这里只创建、列出并核对备份，没有恢复动作。
-        并发写入互斥、跨数据根路径重写与启动期恢复验证完成后再开放。
+        恢复还没有接入：目前仅支持创建、查看和核对本机备份，暂不提供在应用内直接恢复。
       </p>
     </section>
   )
@@ -288,12 +283,12 @@ function BackupRow({
         </dl>
         {entry.artifactPresent ? null : (
           <p className="mt-1 text-xs text-[var(--secondary)]">
-            账本记过这个快照，但备份目录已经不在。
+            记录中有这份备份，但本机备份文件已不在原位置。
           </p>
         )}
         {entry.inLedger ? null : (
           <p className="mt-1 text-xs text-[var(--secondary)]">
-            当前数据库的账本里没有它（例如恢复过备份之前的旧快照）；目录还在，仍然可以查看。
+            当前备份索引里没有它的记录（可能是早期留下的备份文件），但目录仍在，可以查看。
           </p>
         )}
       </div>
@@ -313,26 +308,35 @@ function BackupDetailBlock({ detail }: { detail: BackupDetail }) {
   return (
     <div
       data-testid="backup-detail"
-      className="mt-3 rounded-card border border-[var(--border)] px-4 py-3"
+      className={`${SURFACE_BLOCK} mt-3 px-4 py-3`}
     >
       <p className="text-sm font-medium text-[var(--ink)]">备份详情 {detail.snapshotId}</p>
       <dl className="mt-2 grid gap-x-6 gap-y-1 text-sm sm:grid-cols-2">
         <Fact label="备份时间" value={detail.createdAt ?? '未知'} />
-        <Fact label="格式版本" value={formatVersion(detail.formatVersion)} />
         <Fact label="文件数" value={formatCount(detail.fileCount)} />
         <Fact label="总字节" value={formatBytes(detail.totalBytes)} />
         <Fact
           label="校验结论"
           value={
             detail.verified
-              ? '通过（清单哈希、数据库完整性与行↔目录都对得上）'
-              : `未通过（${detail.problems.length} 个问题）`
+              ? '通过（文件与数据核对完整）'
+              : `未通过（发现 ${detail.problems.length} 项异常）`
           }
         />
-        <Fact label="资料行数" value={formatCount(detail.documents)} />
-        <Fact label="结构一致性" value={detail.consistent ? '一致' : '不一致'} />
         <Fact label="备份位置" value={detail.artifactPath ?? '未知'} />
       </dl>
+
+      <details className="mt-3 border-t border-[var(--border-soft)] pt-2 text-xs text-[var(--secondary)]">
+        <summary className="cursor-pointer font-medium text-[var(--secondary)] hover:text-[var(--ink)]">
+          技术核对信息
+        </summary>
+        <dl className="mt-2 grid gap-x-6 gap-y-1 sm:grid-cols-3">
+          <Fact label="格式版本" value={formatVersion(detail.formatVersion)} />
+          <Fact label="资料行数" value={formatCount(detail.documents)} />
+          <Fact label="结构一致性" value={detail.consistent ? '一致' : '不一致'} />
+        </dl>
+      </details>
+
       {detail.problems.length > 0 ? (
         <div className="mt-3">
           <p className="text-sm font-medium text-[var(--ink)]">核对发现的问题</p>
@@ -351,7 +355,7 @@ function BackupDetailBlock({ detail }: { detail: BackupDetail }) {
       ) : null}
       {detail.rejectedLinks.length > 0 ? (
         <p className="mt-3 text-xs text-[var(--secondary)]">
-          备份时没有跟随 {formatCount(detail.rejectedLinks.length)} 个符号链接：它们不在快照里。
+          备份时未跟随 {formatCount(detail.rejectedLinks.length)} 个符号链接，这些链接不在快照中。
         </p>
       ) : null}
     </div>

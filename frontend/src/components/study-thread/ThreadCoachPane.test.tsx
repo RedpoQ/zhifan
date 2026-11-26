@@ -163,4 +163,69 @@ describe('ThreadCoachPane readiness gating (#157)', () => {
     expect(captureBtn.className).not.toContain('min-h-6')
     snapSpy.mockRestore()
   })
+
+  it('uses learner-facing context sync copy and diagram card prompt without internal tool names', async () => {
+    getCapabilityMock.mockResolvedValue({
+      runtime_ready: true,
+      profile_ready: true,
+      credential_configured: true,
+      reason: null,
+      selectionReady: true,
+    })
+    const sendSpy = vi.spyOn(agentSession, 'send').mockResolvedValue(true)
+    const snap = agentSession.getSnapshot()
+    const snapSpy = vi.spyOn(agentSession, 'getSnapshot').mockReturnValue({
+      ...snap,
+      context: {
+        ...snap.context,
+        preview: {
+          goal: null,
+          material: null,
+          stamp: { snapshotAt: '2026-11-25T00:00:00Z' },
+          thread: {
+            id: 'thread-coach-1',
+            revision: 4,
+            updatedAt: null,
+            conversationId: 'conv-1',
+            title: '测试课题',
+            problemStatement: '梳理核心边界',
+            checkpointSummary: null,
+            nextAction: null,
+            sourceState: 'unbound',
+            source: null,
+            noteId: 'note-1',
+            noteState: 'ready',
+            note: {
+              noteId: 'note-1',
+              state: 'ready',
+              revision: 2,
+              title: '草稿',
+              excerpt: '内容',
+              truncated: false,
+              fingerprint: 'fp',
+              limitChars: 1000,
+            },
+            checkpoints: [],
+            omittedCheckpoints: 0,
+            checkpointLimit: 20,
+          },
+        },
+      },
+    })
+
+    renderCoachPane()
+
+    const statusBar = await screen.findByTestId('thread-coach-context-status')
+    expect(statusBar).toHaveTextContent('教练已同步当前课题与最新草稿')
+    expect(statusBar.textContent).not.toMatch(/教练已挂载|rev\./)
+    expect(screen.getByRole('button', { name: '同步最新内容' })).toBeInTheDocument()
+
+    const diagramBtn = screen.getByRole('button', { name: '生成互动图解卡' })
+    fireEvent.click(diagramBtn)
+    await waitFor(() => expect(sendSpy).toHaveBeenCalledTimes(1))
+    expect(sendSpy.mock.calls[0]?.[0]).not.toMatch(/artifact\.create|OpenUI/)
+
+    sendSpy.mockRestore()
+    snapSpy.mockRestore()
+  })
 })

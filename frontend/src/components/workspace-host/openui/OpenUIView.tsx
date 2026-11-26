@@ -71,9 +71,14 @@ function OpenUIContent({ adapter }: { adapter: OpenUIAdapter }) {
           <p className="truncate text-sm font-semibold text-[var(--ink)]">
             {artifact.title ?? '交互内容'}
           </p>
-          <p className="text-xs text-[var(--secondary)]" data-testid="openui-meta">
-            生成教学内容 · 修订 {artifact.revision} · catalog v{artifact.catalogVersion}
-            {artifact.ephemeral ? ' · 临时' : ''}
+          <p
+            className="text-xs text-[var(--secondary)]"
+            data-testid="openui-meta"
+            data-artifact-revision={artifact.revision}
+            data-catalog-version={artifact.catalogVersion}
+            title={`修订 ${artifact.revision} · catalog v${artifact.catalogVersion}`}
+          >
+            互动教学内容{artifact.ephemeral ? ' · 临时预览' : ''}
           </p>
         </div>
         <SourceSummary sources={artifact.sources} />
@@ -214,7 +219,7 @@ function ReviewEntryButton({ review }: { review: OpenUIReviewFollowup }) {
 function feedbackHeadline(feedback: OpenUIPracticeFeedback): string {
   const { judgement, blindSpot } = feedback
   if (blindSpot?.kind === 'wrong_answer') {
-    return blindSpot.recorded ? '答错了，已记入盲区' : '答错了，但未写入盲区'
+    return blindSpot.recorded ? '答错了，已记入盲区' : '答错了，暂未记入盲区'
   }
   if (blindSpot?.kind === 'hint_dependency') {
     return blindSpot.recorded
@@ -242,7 +247,7 @@ function verdictLabel(judgement: OpenUIPracticeFeedback['judgement']): string {
         : judgement.result === 'wrong'
           ? '错误'
           : '无法判定'
-  return `判定依据：后端判定 · ${mapped}`
+  return `判定结果：自动核对 · ${mapped}`
 }
 
 /** 后端说的是「没发生什么」，这里只照实转述，不扩写成产品承诺。 */
@@ -251,10 +256,10 @@ function noteLabel(note: string): string {
     return '这张卡没有绑定练习题，本次只记录作答，未判定对错。'
   }
   if (note === 'choice_answer_not_judged') {
-    return '选择题只按卡片绑定到题目的选项 key 判定；没有可验证的选项时未自动判定。'
+    return '选择题只按卡片绑定的选项核对；没有可验证的选项时未自动判定。'
   }
   if (note === 'choice_selection_not_verified') {
-    return '这次提交没有带可验证的选项 key（只提交了序号或文字），因此未自动判定。'
+    return '这次提交没有带可验证的选项标识（只提交了序号或文字），因此未自动判定。'
   }
   if (note === 'judgement_unavailable:practice_binding_does_not_match_question') {
     return '这道题的选项和卡片绑定时不一致，因此未自动判定；请重新生成练习卡。'
@@ -266,7 +271,7 @@ function noteLabel(note: string): string {
     return '这次提交没有可比较的文字（只有选项序号），因此未自动判定。'
   }
   if (note === 'criterion_could_not_evaluate_submission') {
-    return '这道题的判定合同无法评价这次作答（既不是对，也不是错）。'
+    return '这道题的核对规则无法评价这次作答（既不是对，也不是错）。'
   }
   if (note === 'hint_evidence_recorded_without_judgement') {
     return '这次只提交了选项序号，没有可比较的文字，所以未判定对错；提示使用已作为独立证据记录。'
@@ -275,7 +280,7 @@ function noteLabel(note: string): string {
     return '这道题已有更早的错因记录，本次只补充“用过提示”并重新排入复习，原记录保持不变。'
   }
   if (note.startsWith('judgement_unavailable:')) {
-    return '题目当前不可判定（例如已过期或缺少文字判定合同）。'
+    return '题目当前不可判定（例如已过期或缺少文字核对规则）。'
   }
   if (note.startsWith('review_followup_unavailable:')) {
     return '复习排期未建立。'

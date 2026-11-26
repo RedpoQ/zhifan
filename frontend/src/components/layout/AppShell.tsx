@@ -94,6 +94,8 @@ import { cn } from '@/lib/utils'
  * 左右两侧栏也不随内容滚；页面自己不写 `100dvh` 高度、不开整页 `overflow`。
  * 路由切换只复位中央列的 `scrollTop`（`lib/chrome/scroll-reset.ts`），不碰 `window`。
  */
+const NARROW_BREAKPOINT_PX = 768
+
 export function AppShell() {
   const location = useLocation()
   const { pathname } = location
@@ -106,6 +108,9 @@ export function AppShell() {
   const shellRef = useRef<HTMLDivElement>(null)
   const mainRef = useRef<HTMLElement>(null)
   const shellWidth = useShellWidth(shellRef)
+  const isNarrow = shellWidth < NARROW_BREAKPOINT_PX
+  const wasNarrowRef = useRef<boolean | null>(null)
+  const suppressNextAgentCloseFocusRef = useRef(false)
 
   /**
    * 设置页是**同一个壳的另一种布局**，不是壳外的新页面：
@@ -149,9 +154,25 @@ export function AppShell() {
     restoreFocus?.()
   }, [location])
 
-  // 关闭 Agent 后把焦点还给它自己的恢复入口；首次渲染不抢焦点。
+  // 切到窄屏（或窄屏首屏挂载）时自动收起教练面板，避免未触发操作就挡住半边正文。
   useEffect(() => {
-    if (agentWasOpen.current && !layout.agentOpen) agentToggleRef.current?.focus()
+    const enteredNarrow = isNarrow && wasNarrowRef.current !== true
+    wasNarrowRef.current = isNarrow
+    if (enteredNarrow && layout.agentOpen) {
+      suppressNextAgentCloseFocusRef.current = true
+      setAgentOpen(false)
+    }
+  }, [isNarrow, layout.agentOpen])
+
+  // 关闭 Agent 后把焦点还给它自己的恢复入口；首次渲染或切窄屏自动收起时不抢焦点。
+  useEffect(() => {
+    if (agentWasOpen.current && !layout.agentOpen) {
+      if (suppressNextAgentCloseFocusRef.current) {
+        suppressNextAgentCloseFocusRef.current = false
+      } else {
+        agentToggleRef.current?.focus()
+      }
+    }
     agentWasOpen.current = layout.agentOpen
   }, [layout.agentOpen])
 
@@ -180,6 +201,20 @@ export function AppShell() {
   // 线程入口页 `/` 与 `/threads` 保持极简单主栏，不显示右侧 AgentDock；
   // 线程详情页 `/threads/:threadId` 复用右侧 AgentDock 作为就地 AI 教练。
   const effectiveAgentOpen = isThreadHome ? false : layout.agentOpen
+
+  // 窄屏打开教练抽屉时支持按 Escape 收起（即使焦点未落在面板内部）。
+  useEffect(() => {
+    if (!isNarrow || !effectiveAgentOpen) return
+    function onKeyDown(event: globalThis.KeyboardEvent) {
+      if (event.key !== 'Escape') return
+      if (paletteOpen || document.querySelector('dialog[open]')) return
+      event.preventDefault()
+      setAgentOpen(false)
+    }
+    window.addEventListener('keydown', onKeyDown)
+    return () => window.removeEventListener('keydown', onKeyDown)
+  }, [effectiveAgentOpen, isNarrow, paletteOpen])
+
   const agentRail = isStudy
   const visibility = {
     sidebarCollapsed: collapsed,
@@ -274,11 +309,13 @@ export function AppShell() {
     setAgentOpen(false)
   }
 
+  const narrowAgentWidth = Math.min(360, Math.max(SHELL_MIN_WIDTHS.agent, shellWidth - 48))
+
   const shellStyle = {
-    // 左栏、Agent 的宽度只有这一个来源：`fitShellColumns` 的渲染结果。
+    // 左栏、Agent 的宽度只有这一个来源：`fitShellColumns` 的渲染结果（窄屏打开抽屉时按窄屏视口限制）。
     // /study 的固定底栏也读 `--shell-sidebar-width`，所以拖动期间它会同步移动。
     '--shell-sidebar-width': `${Math.round(fit.widths.sidebar * 100) / 100}px`,
-    '--shell-agent-width': `${Math.round(fit.widths.agent * 100) / 100}px`,
+    '--shell-agent-width': `${Math.round((isNarrow && effectiveAgentOpen ? narrowAgentWidth : fit.widths.agent) * 100) / 100}px`,
   } as CSSProperties
 
   return (
@@ -386,6 +423,14 @@ export function AppShell() {
               onReset={resetAgentWidth}
               onCollapseToggle={collapseAgent}
               className="hidden md:block"
+            />
+          ) : null}
+          {isNarrow && effectiveAgentOpen && !isThreadHome ? (
+            <div
+              data-testid="agent-dock-backdrop"
+              aria-hidden="true"
+              onClick={collapseAgent}
+              className="fixed inset-0 z-30 bg-[rgb(20_27_43_/_45%)] backdrop-blur-[1px] md:hidden"
             />
           ) : null}
           {isThreadHome ? null : (

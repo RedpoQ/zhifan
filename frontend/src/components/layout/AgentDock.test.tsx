@@ -243,7 +243,10 @@ describe('AgentDock run lifecycle', () => {
 
     await waitFor(() => expect(getRun).toHaveBeenCalled())
     expect(screen.queryByRole('alert')).not.toBeInTheDocument()
-    expect(screen.getByTestId('agent-run-state')).toHaveAttribute('data-state', 'running')
+    const runState = screen.getByTestId('agent-run-state')
+    expect(runState).toHaveAttribute('data-state', 'running')
+    expect(runState).toHaveTextContent('教练正在思考并回复…')
+    expect(runState.textContent).not.toMatch(/运行状态：|running/)
     expect(getRunEvents).toHaveBeenCalledWith('run_1', 0, { limit: 100 })
   })
 
@@ -332,7 +335,12 @@ describe('AgentDock single active run', () => {
     fireEvent.click(screen.getByRole('button', { name: '停止' }))
 
     await waitFor(() => expect(cancelRun).toHaveBeenCalledWith('run_1', 'user'))
-    await waitFor(() => expect(screen.getByTestId('agent-run-state')).toHaveAttribute('data-state', 'cancelled'))
+    await waitFor(() => {
+      const runState = screen.getByTestId('agent-run-state')
+      expect(runState).toHaveAttribute('data-state', 'cancelled')
+      expect(runState).toHaveTextContent('已停止本轮回复')
+      expect(runState.textContent).not.toMatch(/运行状态：|cancelled/)
+    })
     // 取消结果回到快照后，用户可以继续发送，不需要刷新抽屉。
     expect(screen.queryByTestId('agent-run-active-notice')).not.toBeInTheDocument()
     fireEvent.change(agentInput(), { target: { value: QUESTION } })
@@ -784,5 +792,31 @@ describe('AgentDock keyboard submit, stop clarity, and wrapping (#162)', () => {
 
     const guidance = screen.getByTestId('agent-empty-guidance')
     expect(guidance.className).toContain('break-words')
+  })
+
+  it('uses learner-facing copy for readiness, thread context, and suggested prompts without internal terms', async () => {
+    configureModel()
+    await agentSession.bindStudyThread({
+      studyThreadId: 'thread_copy_1',
+      conversationId: 'conv_copy_1',
+    })
+    threadWorkbenchBridge.setActiveThread({
+      threadId: 'thread_copy_1',
+      title: '测试课题',
+    })
+
+    renderDock('/threads/thread_copy_1')
+    await openComposer()
+
+    expect(screen.getByTestId('agent-readiness-state')).toHaveTextContent('教练已就绪')
+    expect(screen.getByTestId('agent-context-summary').textContent).not.toMatch(/rev\./)
+
+    fireEvent.click(screen.getByTestId('agent-mode-direct_answer'))
+    const chip = await screen.findByRole('button', { name: '生成图解对比卡' })
+    fireEvent.click(chip)
+    expect(agentInput()).toHaveValue(
+      '请把当前问题的核心边界整理成一张互动图解卡，包含正反对比、推理步骤和 1 道检验题。',
+    )
+    expect((agentInput() as HTMLTextAreaElement).value).not.toMatch(/artifact\.create|OpenUI/)
   })
 })

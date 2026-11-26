@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useState } from 'react'
 import { Link, useNavigate, useSearchParams } from 'react-router-dom'
-import { ArrowRight, Calendar, Plus } from 'lucide-react'
+import { ArrowRight, BookOpen, Calendar, Plus } from 'lucide-react'
 
 import { SourcePicker } from '@/components/study-thread/SourcePicker'
 import { Button } from '@/components/ui/button'
@@ -105,10 +105,10 @@ function StudyThreadsEntryView({ urlDocumentId }: { urlDocumentId: string }) {
     <div className="mx-auto max-w-4xl space-y-6 p-4 sm:p-6">
       <PageHeader
         title="正在做的事 · 学习线程"
-        description="从你要解决的问题出发，把资料、草稿笔记、AI 教练讨论与独立复查挂在同一个长期容器里。"
+        description="从眼前要解决的问题出发，把参考资料、你的草稿、教练讨论和课后练习放在同一处持续推进。"
       />
 
-      <section className={`${SURFACE_SECTION} p-5`} aria-label="开始新学习线程">
+      <section className={`${SURFACE_SECTION} p-5 sm:p-6`} aria-label="开始新学习线程">
         <form onSubmit={handleCreate} className="space-y-4">
           <div className="space-y-1.5">
             <label htmlFor="new-thread-problem" className="block text-sm font-medium text-[var(--ink)]">
@@ -125,8 +125,8 @@ function StudyThreadsEntryView({ urlDocumentId }: { urlDocumentId: string }) {
             />
           </div>
 
-          <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-            <div className="space-y-1">
+          <div className="grid grid-cols-1 gap-3 sm:grid-cols-[minmax(0,1fr)_auto] sm:items-end">
+            <div className="space-y-1.5">
               <label htmlFor="new-thread-title" className="block text-xs font-medium text-[var(--secondary)]">
                 简短标题（可选，留空会自动从问题提取）
               </label>
@@ -136,21 +136,27 @@ function StudyThreadsEntryView({ urlDocumentId }: { urlDocumentId: string }) {
                 value={title}
                 onChange={(event) => setTitle(event.target.value)}
                 placeholder="例如：周五实验报告汇报"
-                className="w-full rounded-control border border-[var(--field-border)] bg-[var(--paper)] px-3 py-2 text-sm text-[var(--ink)] placeholder:text-[var(--muted)] focus-visible:outline-2 focus-visible:outline-[var(--ring)]"
+                className="h-10 w-full rounded-control border border-[var(--field-border)] bg-[var(--paper)] px-3 text-sm text-[var(--ink)] placeholder:text-[var(--muted)] focus-visible:outline-2 focus-visible:outline-[var(--ring)]"
               />
             </div>
 
-            <div className="flex flex-col justify-end">
+            <div className="space-y-1.5">
+              <span className="block text-xs font-medium text-[var(--secondary)]">参考资料（可选）</span>
               <Button
                 type="button"
                 variant="secondary"
+                aria-expanded={showSourcePicker}
+                className="h-10 w-full justify-center whitespace-nowrap sm:w-auto"
                 onClick={() => setShowSourcePicker((prev) => !prev)}
               >
-                {sourceRef
-                  ? `已选资料定位（${sourceRef.documentId.slice(0, 12)}…）`
-                  : preselectedDocumentId
-                    ? '已预选资料（请选择学习单元）'
-                    : '关联一份资料位置（可选）'}
+                <BookOpen className="h-4 w-4 shrink-0 text-[var(--secondary)]" aria-hidden="true" />
+                <span>
+                  {sourceRef
+                    ? '已关联参考资料（点击修改）'
+                    : preselectedDocumentId
+                      ? '已预选资料（请选择学习单元）'
+                      : '选择参考资料'}
+                </span>
               </Button>
             </div>
           </div>
@@ -207,7 +213,7 @@ function StudyThreadsEntryView({ urlDocumentId }: { urlDocumentId: string }) {
         </form>
       </section>
 
-      <section className={`${SURFACE_BLOCK} space-y-3 p-5`} aria-label="最近的学习线程">
+      <section className={`${SURFACE_SECTION} space-y-4 p-5 sm:p-6`} aria-label="最近的学习线程">
         <div className="flex items-center justify-between gap-2">
           <h2 className={CARD_TITLE}>进行中的学习线程</h2>
         </div>
@@ -243,7 +249,7 @@ function StudyThreadsEntryView({ urlDocumentId }: { urlDocumentId: string }) {
                 <li key={item.id}>
                   <Link
                     to={studyThreadPath(item.id)}
-                    className="flex flex-wrap items-center justify-between gap-3 rounded-card border border-[var(--border)] bg-[var(--panel-bg)] p-3.5 transition-colors hover:bg-[var(--state-hover)] focus-visible:outline-2 focus-visible:outline-[var(--ring)]"
+                    className={`${SURFACE_BLOCK} flex flex-wrap items-center justify-between gap-3 p-3.5 transition-colors hover:border-[var(--border-strong)] hover:bg-[var(--state-hover)] focus-visible:outline-2 focus-visible:outline-[var(--ring)]`}
                   >
                     <div className="min-w-0 flex-1 space-y-1">
                       <p className="truncate font-medium text-[var(--ink)]">
@@ -251,7 +257,7 @@ function StudyThreadsEntryView({ urlDocumentId }: { urlDocumentId: string }) {
                       </p>
                       <p className="line-clamp-1 text-xs text-[var(--secondary)]">
                         {item.checkpointSummary
-                          ? `当前断点：${item.checkpointSummary}`
+                          ? `上次进展：${item.checkpointSummary}`
                           : item.problemStatement}
                         {item.nextAction ? ` · 下一步：${item.nextAction}` : ''}
                       </p>

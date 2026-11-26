@@ -134,6 +134,9 @@ describe('FE-EXT-UI-01 external learning sources flow', () => {
     expect(secondCall.rawText).toBe(rawText)
     expect(secondCall.dedupeKey).toBe(firstCall.dedupeKey)
     expect(screen.getByTestId('external-learning-saved')).toHaveAttribute('data-record-id', 'rec_saved_1')
+    expect(screen.getByTestId('external-learning-saved')).not.toHaveTextContent('Record ID:')
+    expect(document.body.textContent ?? '').not.toContain('Unicode')
+    expect(document.body.textContent ?? '').not.toContain('确定性规则')
   })
 
   it('shows available/missing sources, detaches missing source, and preserves draft on 409 conflict', async () => {

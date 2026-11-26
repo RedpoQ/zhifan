@@ -1,4 +1,4 @@
-import { fireEvent, render, screen, waitFor, within } from '@testing-library/react'
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { MemoryRouter, Route, Routes } from 'react-router-dom'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
@@ -7,7 +7,7 @@ import { AgentToggle } from '@/components/layout/AgentToggle'
 import { TopNav } from '@/components/layout/TopNav'
 import { getDocuments, getLearningUnitReading, getLearningUnits } from '@/lib/api'
 import { agentSession } from '@/lib/agent/session-store'
-import { resetChromeLayout } from '@/lib/chrome/layout-preferences'
+import { resetChromeLayout, setAgentOpen } from '@/lib/chrome/layout-preferences'
 import {
   createRun,
   getAgentCapability,
@@ -729,7 +729,7 @@ describe('StudyThreadPage (V4 multi-pane workbench)', () => {
     const askBtn = await screen.findByRole('button', { name: '请教练检查这稿' })
     fireEvent.click(askBtn)
 
-    const agentInput = await screen.findByLabelText('给 Agent 的消息')
+    const agentInput = await screen.findByLabelText('给教练的消息')
     await waitFor(() => expect(document.activeElement).toBe(agentInput))
     await waitFor(() => expect(createRunMock).toHaveBeenCalledTimes(1))
 
@@ -805,7 +805,7 @@ describe('StudyThreadPage (V4 multi-pane workbench)', () => {
     const explainExcerptBtn = await screen.findByRole('button', { name: '解释第 1 段' })
     fireEvent.click(explainExcerptBtn)
 
-    const agentInput = await screen.findByLabelText('给 Agent 的消息')
+    const agentInput = await screen.findByLabelText('给教练的消息')
     await waitFor(() => expect(document.activeElement).toBe(agentInput))
   })
 
@@ -825,8 +825,12 @@ describe('StudyThreadPage (V4 multi-pane workbench)', () => {
     renderThread()
 
     const compactTopbar = await screen.findByTestId('thread-topbar-compact')
-    expect(within(compactTopbar).getByRole('heading', { name: '周五实验报告汇报' })).toBeInTheDocument()
-    expect(within(compactTopbar).getByText('rev.3')).toBeInTheDocument()
+    expect(compactTopbar).toHaveAttribute('data-thread-revision', '3')
+    expect(within(compactTopbar).getByRole('heading', { name: '周五实验报告汇报' })).toHaveAttribute(
+      'title',
+      '周五实验报告汇报 · rev.3',
+    )
+    expect(within(compactTopbar).queryByText('rev.3')).not.toBeInTheDocument()
     expect(screen.queryByRole('group', { name: '学习视图分栏切换' })).not.toBeInTheDocument()
 
     const tablist = screen.getByRole('tablist', { name: '学习视图切换' })
@@ -967,5 +971,98 @@ describe('StudyThreadPage (V4 multi-pane workbench)', () => {
     expect(draftBody.className).toContain('resize-y')
     expect(draftBody.className).toContain('focus-visible:outline-2')
     expect(draftBody.className).toContain('placeholder:text-[var(--muted)]')
+  })
+
+  it('shows a one-time dismissible coach entry hint on first visit and remembers it (#158)', async () => {
+    getBundleMock.mockResolvedValue(fixtureBundle())
+    const first = renderThread()
+
+    const hint = await screen.findByTestId('coach-entry-hint')
+    expect(hint).toHaveAttribute('role', 'note')
+    expect(hint).toHaveTextContent('右上角「教练」')
+    expect(localStorage.getItem('zhifan.thread.coach-entry-hint-seen:v1')).toBe('1')
+
+    fireEvent.click(within(hint).getByRole('button', { name: '知道了，关闭教练入口提示' }))
+    expect(screen.queryByTestId('coach-entry-hint')).not.toBeInTheDocument()
+    first.unmount()
+
+    renderThread()
+    await screen.findByRole('heading', { name: '周五实验报告汇报' })
+    expect(screen.queryByTestId('coach-entry-hint')).not.toBeInTheDocument()
+  })
+
+  it('does not show the coach entry hint again on subsequent thread visits even if ignored (#158)', async () => {
+    getBundleMock.mockResolvedValue(fixtureBundle())
+    const first = renderThread()
+
+    await screen.findByTestId('coach-entry-hint')
+    expect(localStorage.getItem('zhifan.thread.coach-entry-hint-seen:v1')).toBe('1')
+    first.unmount()
+
+    renderThread('thread-second')
+    await screen.findByRole('heading', { name: '周五实验报告汇报' })
+    expect(screen.queryByTestId('coach-entry-hint')).not.toBeInTheDocument()
+  })
+
+  it('hides the coach entry hint when opening coach dock and does not restore it on close (#158)', async () => {
+    getBundleMock.mockResolvedValue(fixtureBundle())
+    render(
+      <MemoryRouter initialEntries={['/threads/thread-dc690bdda0044b4ab4e0c9cb0ada34e3']}>
+        <TopNav actions={<AgentToggle />} />
+        <Routes>
+          <Route path="/threads/:threadId" element={<StudyThreadPage />} />
+        </Routes>
+        <AgentDock />
+      </MemoryRouter>,
+    )
+
+    expect(await screen.findByTestId('coach-entry-hint')).toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: '打开教练' }))
+    expect(screen.queryByTestId('coach-entry-hint')).not.toBeInTheDocument()
+
+    act(() => setAgentOpen(false))
+    expect(screen.queryByTestId('coach-entry-hint')).not.toBeInTheDocument()
+  })
+
+  it('gives 调整任务/下一步 a bordered secondary control, fills vertical space, and shows task overview when unbound', async () => {
+    getBundleMock.mockResolvedValue(fixtureBundle())
+    renderThread()
+
+    const editBtn = await screen.findByRole('button', { name: '调整任务/下一步' })
+    expect(editBtn.className).toContain('border-[var(--border)]')
+    expect(editBtn).toHaveAttribute('aria-expanded', 'false')
+
+    const overview = screen.getByTestId('thread-task-overview')
+    expect(overview).toHaveTextContent('向同事说明图表结果及其证据边界')
+    expect(overview).toHaveTextContent('没有绑定资料时')
+
+    const expandPractice = within(overview).getByRole('button', { name: '展开练习分栏' })
+    fireEvent.click(expandPractice)
+    expect(screen.getByRole('button', { name: '练习' })).toHaveAttribute('aria-pressed', 'true')
+
+    const draftBody = screen.getByLabelText('作品笔记正文')
+    expect(draftBody.className).toContain('lg:flex-1')
+    expect(draftBody.className).toContain('lg:min-h-[340px]')
+  })
+
+  it('uses bordered secondary control for compact 调整任务 below lg', async () => {
+    vi.stubGlobal('matchMedia', (query: string) => ({
+      matches: query === '(max-width: 1023px)',
+      media: query,
+      onchange: null,
+      addEventListener: vi.fn(),
+      removeEventListener: vi.fn(),
+      addListener: vi.fn(),
+      removeListener: vi.fn(),
+      dispatchEvent: vi.fn(),
+    }))
+    getBundleMock.mockResolvedValue(fixtureBundle())
+    renderThread()
+
+    const compactControls = await screen.findByTestId('thread-compact-controls')
+    const editBtn = within(compactControls).getByRole('button', { name: '调整任务' })
+    expect(editBtn.className).toContain('border-[var(--border)]')
+    expect(editBtn.className).toContain('min-h-11')
+    expect(editBtn).toHaveAttribute('aria-expanded', 'false')
   })
 })

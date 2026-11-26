@@ -11,10 +11,10 @@ import type { AgentProvider, AgentProviderPrice } from '@/lib/api-types'
 import { formatPricePerMtok } from './format'
 
 /**
- * 计费：一个 `(Provider, 模型)` 一条，币种与版本跟价格一起保存。
+ * 计费：一个 `(服务商, 模型)` 一条，币种与版本跟价格一起保存。
  *
- * 价格是估算费用的唯一来源：没有价格就显示「未配置价格」，绝不补 0。
- * 删除只删这一条价格，不动 Provider 本身；Provider 被删除时后端按 CASCADE
+ * 价格是估算费用的唯一来源：没有价格就显示「未设单价」，绝不补 0。
+ * 删除只删这一条价格，不动服务商本身；服务商被删除时后端按 CASCADE
  * 一起删除它的价格行。
  */
 
@@ -22,7 +22,7 @@ const CONTROL =
   'min-h-10 w-full rounded-control border border-[var(--border)] bg-[var(--panel-bg)] px-3 py-2 text-sm text-[var(--ink)] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--ring)]'
 
 /**
- * 价格快照带着它属于哪个 Provider：切换 Provider 时直接比较 `providerId` 就能得到
+ * 价格快照带着它属于哪个服务商：切换服务商时直接比较 `providerId` 就能得到
  * 「正在读取」，不必在 effect 里同步 setState（React 19 lint：effect 内同步 setState
  * 会造成级联渲染）。
  */
@@ -108,7 +108,7 @@ export function ProviderPriceEditor({ provider }: ProviderPriceEditorProps) {
     const currency = draft.currency.trim()
     const priceVersion = draft.priceVersion.trim()
     if (input === null || output === null) {
-      setError('输入与输出价格都要是非负数字（每百万 token）')
+      setError('输入与输出单价都要是非负数字（每百万词元）')
       return
     }
     if (!currency) {
@@ -116,7 +116,7 @@ export function ProviderPriceEditor({ provider }: ProviderPriceEditorProps) {
       return
     }
     if (!priceVersion) {
-      setError('请填写价格版本，便于日后分辨这份价格从哪来')
+      setError('请填写价格备注，便于区分不同计费周期')
       return
     }
 
@@ -166,7 +166,7 @@ export function ProviderPriceEditor({ provider }: ProviderPriceEditorProps) {
     return (
       <div className={`${SURFACE_BLOCK} px-4 py-4`}>
         <p className="text-sm leading-6 text-[var(--secondary)]">
-          先添加 Provider 才能为它的模型配置价格。没有价格时，用量里的费用显示为「未配置价格」。
+          请先保存服务商配置，再为模型设置参考单价。未设单价时，用量费用会如实显示为「未设单价」。
         </p>
       </div>
     )
@@ -175,7 +175,7 @@ export function ProviderPriceEditor({ provider }: ProviderPriceEditorProps) {
   return (
     <div className="space-y-3">
       <p className="text-sm leading-6 text-[var(--secondary)]">
-        填写每百万 token 的输入/输出价格，仅用于估算费用，不会改变调用行为。
+        设置每百万词元的输入与输出单价，仅用于本地费用估算，不会影响模型调用。
       </p>
 
       {loading ? <p className="text-sm text-[var(--secondary)]">正在读取价格…</p> : null}
@@ -195,8 +195,8 @@ export function ProviderPriceEditor({ provider }: ProviderPriceEditorProps) {
                   <p className="break-words font-mono text-sm text-[var(--ink)]">{model.id}</p>
                   <p className="mt-1 text-sm text-[var(--secondary)]" data-testid={`price-${model.id}`}>
                     {price
-                      ? `输入 ${formatPricePerMtok(price.inputPerMtok, price.currency)} · 输出 ${formatPricePerMtok(price.outputPerMtok, price.currency)} · 版本 ${price.priceVersion}`
-                      : '未配置价格'}
+                      ? `输入 ${formatPricePerMtok(price.inputPerMtok, price.currency)} · 输出 ${formatPricePerMtok(price.outputPerMtok, price.currency)} · 备注 ${price.priceVersion}`
+                      : '未设单价'}
                   </p>
                 </div>
                 <div className="flex flex-wrap gap-2">
@@ -222,7 +222,7 @@ export function ProviderPriceEditor({ provider }: ProviderPriceEditorProps) {
                   <div className="grid gap-3 sm:grid-cols-2">
                     <div>
                       <label htmlFor={`${fieldId}-input-${model.id}`} className="mb-1 block text-sm font-medium">
-                        输入价（每百万 token）
+                        输入单价（每百万词元）
                       </label>
                       <input
                         id={`${fieldId}-input-${model.id}`}
@@ -236,7 +236,7 @@ export function ProviderPriceEditor({ provider }: ProviderPriceEditorProps) {
                     </div>
                     <div>
                       <label htmlFor={`${fieldId}-output-${model.id}`} className="mb-1 block text-sm font-medium">
-                        输出价（每百万 token）
+                        输出单价（每百万词元）
                       </label>
                       <input
                         id={`${fieldId}-output-${model.id}`}
@@ -261,7 +261,7 @@ export function ProviderPriceEditor({ provider }: ProviderPriceEditorProps) {
                     </div>
                     <div>
                       <label htmlFor={`${fieldId}-version-${model.id}`} className="mb-1 block text-sm font-medium">
-                        价格版本
+                        价格备注
                       </label>
                       <input
                         id={`${fieldId}-version-${model.id}`}
@@ -281,7 +281,7 @@ export function ProviderPriceEditor({ provider }: ProviderPriceEditorProps) {
                       取消
                     </Button>
                     <Button type="submit" variant="secondary" disabled={saving}>
-                      {saving ? '保存中...' : '保存价格'}
+                      {saving ? '保存中…' : '保存价格'}
                     </Button>
                   </div>
                 </form>

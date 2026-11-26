@@ -175,6 +175,16 @@ describe('AgentProviderSettings (P1 grouped master-detail + honest auth state)',
     expect(screen.getByText('国际主流')).toBeInTheDocument()
     expect(screen.getByText('本地模型')).toBeInTheDocument()
 
+    // 未保存的预设不放常驻禁用的测试连接按钮
+    expect(screen.queryByRole('button', { name: /测试连接/ })).toBeNull()
+    expect(screen.getByText('保存后可测试连接')).toBeInTheDocument()
+
+    // 左侧列表不再用独立 max-h-96 内滚动条，且自定义服务商按钮在顶部固定区
+    const sidebar = screen.getByTestId('provider-catalog-sidebar')
+    expect(sidebar.innerHTML).not.toContain('max-h-96')
+    expect(sidebar.innerHTML).not.toContain('overflow-y-auto')
+    expect(within(sidebar).getByTestId('add-custom-provider')).toHaveTextContent('自定义服务商')
+
     if (preset.kind === 'subscription') {
       fireEvent.click(screen.getByRole('button', { name: /OpenCode Go/ }))
       await screen.findByRole('heading', { name: preset.name })
@@ -256,6 +266,9 @@ describe('AgentProviderSettings (P1 grouped master-detail + honest auth state)',
     await screen.findByRole('heading', { name: 'OpenAI' })
     expect(screen.getByTestId('agent-runtime-row')).toHaveTextContent('密钥不可读')
     expect(screen.getByTestId('detail-credential-state')).toHaveTextContent('密钥不可读')
+    // 当前默认服务商使用状态徽章，不显示禁用的按钮
+    expect(screen.getByTestId('detail-active-badge')).toHaveTextContent('当前默认')
+    expect(screen.queryByRole('button', { name: '当前默认' })).toBeNull()
 
     // 切换到本地 Ollama：隐藏 API 密钥字段并显示本地就绪
     fireEvent.click(screen.getByRole('button', { name: /Ollama \(本地\)/ }))
@@ -302,10 +315,10 @@ describe('AgentProviderSettings (P1 grouped master-detail + honest auth state)',
     render(<AgentProviderSettings />)
 
     await screen.findByRole('heading', { name: 'DeepSeek' })
-    fireEvent.click(screen.getByRole('button', { name: /测试连接并拉取模型/ }))
+    fireEvent.click(screen.getByRole('button', { name: /测试连接并获取模型/ }))
 
     await waitFor(() => {
-      expect(screen.getByText('探测到的可用模型（点按增删）：')).toBeInTheDocument()
+      expect(screen.getByText('已获取到的模型（点按增删）：')).toBeInTheDocument()
     })
 
     fireEvent.click(screen.getByRole('button', { name: '+ deepseek-v3' }))
@@ -320,7 +333,7 @@ describe('AgentProviderSettings (P1 grouped master-detail + honest auth state)',
     expect((putCall.body as { currentModelId: string }).currentModelId).toBe('deepseek-v3')
   })
 
-  it('imports providers from models.json dialog without leaking keys', async () => {
+  it('imports providers from collapsed advanced config dialog without leaking keys', async () => {
     const deepseek = provider()
     stubBackend((call) => {
       if (call.path === '/api/agent/providers' && call.method === 'GET') {
@@ -341,7 +354,13 @@ describe('AgentProviderSettings (P1 grouped master-detail + honest auth state)',
     const { container } = render(<AgentProviderSettings />)
     await screen.findByRole('heading', { name: 'DeepSeek' })
 
-    fireEvent.click(screen.getByRole('button', { name: '导入 models.json' }))
+    // 顶部状态栏不应常驻工程化导入按钮，导入入口收在底部折叠区
+    expect(within(screen.getByTestId('agent-runtime-row')).queryByRole('button')).toBeNull()
+
+    const importDetails = screen.getByTestId('provider-advanced-import')
+    fireEvent.click(within(importDetails).getByText('高级：从配置文件批量导入'))
+    fireEvent.click(within(importDetails).getByRole('button', { name: '从文件批量导入' }))
+
     const dialog = screen.getByRole('dialog')
     const textarea = within(dialog).getByRole('textbox')
     fireEvent.change(textarea, {
@@ -360,7 +379,7 @@ describe('AgentProviderSettings (P1 grouped master-detail + honest auth state)',
     })
     fireEvent.click(within(dialog).getByRole('button', { name: '解析内容' }))
     await within(dialog).findByTestId('import-status-deepseek')
-    fireEvent.click(within(dialog).getByRole('button', { name: /导入/ }))
+    fireEvent.click(within(dialog).getByRole('button', { name: /导入 1 个服务商/ }))
 
     await waitFor(() => {
       expect(within(dialog).getByText(/已导入/)).toBeInTheDocument()
