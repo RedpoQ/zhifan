@@ -241,6 +241,10 @@ it('AI entry shows generation state, preserves hidden reference, and reuses self
     aiRecord.explanation as string,
   )
   expect(screen.getByText(/original-model/)).toBeInTheDocument()
+  expect(document.body.textContent ?? '').not.toContain('Provider / Model')
+  expect(document.body.textContent ?? '').not.toContain('（Revision）')
+  expect(document.body.textContent ?? '').not.toContain('（Snapshot）')
+  expect(document.body.textContent ?? '').not.toContain('无 Key 主动回忆')
   expect(globalThis.document.querySelector('[data-evaluation-status]')).toHaveAttribute('data-evaluation-status', 'unknown')
   expect(screen.getAllByRole('radio')).toHaveLength(4)
   fireEvent.click(globalThis.document.querySelector('[data-record-review-again-status="idle"]') as HTMLElement)

@@ -142,7 +142,7 @@ describe('ReviewPage 空态标题按真实状态分支', () => {
     // 到期条数与列表来自同一个 `dueFacts` / `dueScheduleRows`：同屏不矛盾。
     const due = within(empty).getByTestId('review-empty-due')
     expect(due).toHaveTextContent(
-      '本次读到的 1 条 scheduled 排期里有 1 条日期已到（≤ 2026-11-07）',
+      '本次读到的 1 条待复习排期里有 1 条日期已到（≤ 2026-11-07）',
     )
     // 到期行是列表项：书名与到期日都是同一行的数据，按角色取证。
     expect(within(due).getByRole('listitem')).toHaveTextContent('第一章 内存模型')

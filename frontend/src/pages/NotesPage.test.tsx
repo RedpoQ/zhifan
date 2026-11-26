@@ -209,6 +209,10 @@ describe('NotesPage', () => {
     const list = await screen.findByTestId('notes-list')
     expect(list.textContent).toContain('旧笔记')
     expect(screen.getByTestId('notes-tab-all')).toHaveAttribute('aria-pressed', 'true')
+    expect(screen.getByTestId('notes-order-note')).toHaveTextContent('默认顺序')
+    expect(screen.getByTestId('notes-order-note')).not.toHaveTextContent('接口返回顺序')
+    expect(list).not.toHaveTextContent(/修订 \d+/)
+    expect(screen.getByTestId('linked-note-record-id-input')).not.toHaveAttribute('placeholder', '外部 Record ID')
 
     fireEvent.click(screen.getByTestId('notes-tab-recent'))
 

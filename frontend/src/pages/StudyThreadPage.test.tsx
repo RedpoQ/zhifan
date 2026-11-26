@@ -763,8 +763,12 @@ describe('StudyThreadPage (V4 multi-pane workbench)', () => {
     renderThread()
 
     const compactTopbar = await screen.findByTestId('thread-topbar-compact')
-    expect(within(compactTopbar).getByRole('heading', { name: '周五实验报告汇报' })).toBeInTheDocument()
-    expect(within(compactTopbar).getByText('rev.3')).toBeInTheDocument()
+    expect(compactTopbar).toHaveAttribute('data-thread-revision', '3')
+    expect(within(compactTopbar).getByRole('heading', { name: '周五实验报告汇报' })).toHaveAttribute(
+      'title',
+      '周五实验报告汇报 · rev.3',
+    )
+    expect(within(compactTopbar).queryByText('rev.3')).not.toBeInTheDocument()
     expect(screen.queryByRole('group', { name: '学习视图分栏切换' })).not.toBeInTheDocument()
 
     const tablist = screen.getByRole('tablist', { name: '学习视图切换' })

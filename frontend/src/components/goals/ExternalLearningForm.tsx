@@ -217,10 +217,10 @@ export function ExternalLearningForm({
         <h3 id="external-learning-heading" className="font-semibold">
           {mode === 'record' ? '粘贴保存外部学习原文' : '记录软件外学习'}
         </h3>
-        <Badge variant="outline">自报 · 未验证</Badge>
+        <Badge variant="outline">本人自报 · 不算掌握证明</Badge>
       </div>
       <p className="text-sm text-[var(--secondary)]">
-        保留原话（含首尾空白、换行与 Unicode）；日期、时长、主题由确定性规则解析，未知项保持为空。自报不会变成掌握率。
+        会原样保留你的记录内容；日期、时长、主题会按固定规则自动提取，识别不到的会留空。这是你自己记录的内容，不算掌握证明。
       </p>
 
       <label className="block space-y-1 text-sm">
@@ -237,16 +237,16 @@ export function ExternalLearningForm({
       </label>
       {hasCrlf ? (
         <p className="text-xs text-[var(--secondary)]" data-testid="external-learning-crlf-preserved">
-          已采集剪贴板原文（含 CRLF 换行，保存时将按原始字节保留）。
+          已读取剪贴板原文，保存时将原样保留格式与换行。
         </p>
       ) : null}
 
       {mode === 'report' ? (
         <div className="grid gap-2 sm:grid-cols-2">
           <label className="space-y-1 text-sm">
-            <span>关联活动 ID（可选）</span>
+            <span>关联活动编号（可选）</span>
             <Input
-              aria-label="关联活动 ID"
+              aria-label="关联活动编号"
               value={activityId}
               onChange={(event) => handleFieldChange(setActivityId, event.target.value)}
             />
@@ -315,11 +315,20 @@ export function ExternalLearningForm({
           data-testid="external-learning-saved"
           data-record-id={saved.record.id}
         >
-          <p role="status">
-            已保存（{saved.status === 'already_applied' ? '重复提交，返回原记录' : '新增'}）：
-            {saved.record.rawText} · {saved.record.sourceType} · {saved.record.verification}
+          <p
+            role="status"
+            data-source-type={saved.record.sourceType}
+            data-verification={saved.record.verification}
+            title={`Record ID: ${saved.record.id} · ${saved.record.sourceType} · ${saved.record.verification}`}
+          >
+            已保存（{saved.status === 'already_applied' ? '已保存过，保留原记录' : '新增'}）：
+            {saved.record.rawText} ·{' '}
+            {saved.record.sourceType === 'user_report' ? '本人自报' : saved.record.sourceType} ·{' '}
+            {saved.record.verification === 'not_verified' ? '未核验（不算掌握证明）' : saved.record.verification}
           </p>
-          <p className="font-mono text-xs text-[var(--muted)]">Record ID: {saved.record.id}</p>
+          <p className="font-mono text-xs text-[var(--muted)]" title={`Record ID: ${saved.record.id}`}>
+            记录编号：{saved.record.id}
+          </p>
           <div className="flex flex-wrap gap-2">
             <Button
               type="button"

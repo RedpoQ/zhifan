@@ -294,7 +294,7 @@ describe('StudyThreadPage draft persistence & recovery', () => {
       expectedRevision: 2,
       bodyMarkdown: '第一次保存稿',
     })
-    expect(screen.getByText('正在保存…')).toBeInTheDocument()
+    expect(screen.getByText('保存中…')).toBeInTheDocument()
 
     // Continue typing while PUT #1 is in-flight, then immediately navigate away
     fireEvent.change(area, { target: { value: '在途继续输入的第二版' } })
@@ -379,7 +379,7 @@ describe('StudyThreadPage draft persistence & recovery', () => {
       expect(updateNoteMock).toHaveBeenCalledTimes(2)
       expect(updateNoteMock.mock.calls[1]?.[1].idempotencyKey).toBe(failedKey)
     })
-    expect(await screen.findByText('已保存 rev.3')).toBeInTheDocument()
+    expect(await screen.findByText('已自动保存')).toHaveAttribute('title', '已保存 rev.3')
     expect(window.localStorage.getItem(`${STUDY_THREAD_DRAFT_KEY_PREFIX}note-wu1-1`)).toBeNull()
   })
 
@@ -423,7 +423,7 @@ describe('StudyThreadPage draft persistence & recovery', () => {
         bodyMarkdown: '关闭窗口前留在 localStorage 的正文',
       })
     })
-    expect(await screen.findByText('已保存 rev.3')).toBeInTheDocument()
+    expect(await screen.findByText('已自动保存')).toHaveAttribute('title', '已保存 rev.3')
     view1.unmount()
 
     // Part 2: diverged revision on restart -> shows conflict alert, NEVER overwrites until user chooses
@@ -471,7 +471,7 @@ describe('StudyThreadPage draft persistence & recovery', () => {
         }),
       )
     })
-    expect(await screen.findByText('已保存 rev.6')).toBeInTheDocument()
+    expect(await screen.findByText('已自动保存')).toHaveAttribute('title', '已保存 rev.6')
     view2.unmount()
 
     // Part 3: explicit reload discards local conflict draft & restores server text
@@ -525,6 +525,6 @@ describe('StudyThreadPage draft persistence & recovery', () => {
       firstSlow.resolve(makeBundle({ revision: 2, body: '迟到的旧版 rev.2 内容' }))
     })
     expect(screen.getByDisplayValue('较新服务端 rev.5 内容')).toBeInTheDocument()
-    expect(screen.getByText('已保存 rev.5')).toBeInTheDocument()
+    expect(screen.getByText('已自动保存')).toHaveAttribute('title', '已保存 rev.5')
   })
 })
