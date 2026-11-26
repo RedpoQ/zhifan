@@ -1,0 +1,505 @@
+#!/usr/bin/env python3
+"""Choose deterministic validation from a Git change surface.
+
+This module only plans. It never starts tests, installs dependencies, or writes
+repository files. ``scripts/verify.sh`` executes the returned plan, and CI calls
+the same script so local and remote selection cannot drift.
+
+Policy lives in ``docs/TEST_GATE.md``. When a path is unknown, a shared boundary
+changes, or Git cannot establish a trustworthy base, the planner chooses the
+full Tier 2 plan rather than guessing.
+"""
+from __future__ import annotations
+
+import argparse
+import os
+import re
+import subprocess
+import sys
+from dataclasses import dataclass
+from pathlib import Path
+
+VALIDATION_TESTS = (
+    "tests/test_verification_plan.py",
+    "tests/test_verify_script.py",
+)
+VALIDATION_EXACT = {
+    ".github/workflows/architecture-gate.yml",
+    "scripts/backend-python.sh",
+    "scripts/frontend-node.sh",
+    "scripts/plan-verification.py",
+    "scripts/verify.sh",
+    "scripts/verify-backend-flow.sh",
+    "backend/tests/test_verification_plan.py",
+    "backend/tests/test_verify_script.py",
+    "docs/TEST_GATE.md",
+}
+VALIDATION_PREFIXES = (
+    ".github/workflows/",
+    ".claude/skills/zhifan-change-verification/",
+    ".agents/skills/zhifan-change-verification/",
+)
+DOCS_PREFIXES = (
+    "docs/",
+    ".claude/skills/",
+    ".claude/agents/",
+    ".agents/skills/",
+)
+BACKEND_FULL_PREFIXES = (
+    "backend/app/core/",
+    "backend/app/services/agent/",
+    "backend/app/storage/",
+    "backend/tests/fixtures/",
+    "backend/tests/support/",
+)
+BACKEND_FULL_EXACT = {
+    "backend/.python-version",
+    "backend/app/api/router.py",
+    "backend/app/ipc_worker.py",
+    "backend/app/main.py",
+    "backend/app/models/schemas.py",
+    "backend/app/services/__init__.py",
+    "backend/pyproject.toml",
+    "backend/tests/architecture_baseline.json",
+    "backend/tests/architecture_gate_support.py",
+    "backend/tests/conftest.py",
+    "backend/tests/env_isolation.py",
+    "backend/tests/historical_performance.py",
+    "backend/tests/legacy_review_fixtures.py",
+    "backend/tests/model_support.py",
+}
+BACKEND_FULL_SERVICES = {
+    "action_session_service.py",
+    "answer_service.py",
+    "artifact_service.py",
+    "backup_service.py",
+    "learning_unit_service.py",
+    "question_service.py",
+    "review_task_service.py",
+    "study_thread_coaching.py",
+    "study_thread_service.py",
+}
+BACKEND_INTEGRATION_PREFIXES = (
+    "backend/app/api/documents.py",
+    "backend/app/api/learning_units.py",
+    "backend/app/services/document_",
+    "backend/app/services/learning_unit_",
+)
+BACKEND_INTEGRATION_EXACT = {
+    "backend/tests/ai_learning_server.py",
+    "backend/tests/reading_server.py",
+}
+FRONTEND_FULL_PREFIXES = (
+    "frontend/src/components/ui/",
+    "frontend/src/lib/clients/",
+    "frontend/src/routes/",
+    "frontend/src/styles/",
+    "frontend/src/test/",
+)
+FRONTEND_FULL_EXACT = {
+    ".node-version",
+    "frontend/package.json",
+    "frontend/package-lock.json",
+    "frontend/tsconfig.json",
+    "frontend/tsconfig.app.json",
+    "frontend/tsconfig.node.json",
+    "frontend/vite.config.ts",
+    "frontend/vitest.config.ts",
+    "frontend/src/lib/api.ts",
+    "frontend/src/lib/desktop-api.ts",
+    "frontend/src/lib/transport.ts",
+    "frontend/src/test/setup.ts",
+}
+GENERIC_STEMS = {
+    "__init__",
+    "api",
+    "constants",
+    "database",
+    "helpers",
+    "index",
+    "main",
+    "models",
+    "repositories",
+    "repository",
+    "route",
+    "routes",
+    "schema",
+    "schemas",
+    "service",
+    "setup",
+    "store",
+    "types",
+    "utils",
+    "wiring",
+}
+
+
+@dataclass(frozen=True)
+class VerificationPlan:
+    changed_paths: tuple[str, ...]
+    run_docs: bool = True
+    run_backend: bool = False
+    backend_scope: str = "none"
+    backend_tests: tuple[str, ...] = ()
+    run_frontend: bool = False
+    frontend_scope: str = "none"
+    frontend_tests: tuple[str, ...] = ()
+    run_tauri: bool = False
+    fallback: bool = False
+    reason: str = ""
+
+    def render(self) -> str:
+        backend_gates = "once" if self.run_backend else "none"
+        lines = [
+            f"changed_count={len(self.changed_paths)}",
+            f"changed_paths={','.join(self.changed_paths)}",
+            "run_docs=true" if self.run_docs else "run_docs=false",
+            "run_backend=true" if self.run_backend else "run_backend=false",
+            f"backend_scope={self.backend_scope}",
+            f"backend_tests={','.join(self.backend_tests)}",
+            f"backend_architecture_gates={backend_gates}",
+            "run_frontend=true" if self.run_frontend else "run_frontend=false",
+            f"frontend_scope={self.frontend_scope}",
+            f"frontend_tests={','.join(self.frontend_tests)}",
+            "run_tauri=true" if self.run_tauri else "run_tauri=false",
+            "fallback=true" if self.fallback else "fallback=false",
+            f"reason={self.reason}",
+        ]
+        return "\n".join(lines)
+
+
+def _full_plan(changed_paths: tuple[str, ...], reason: str) -> VerificationPlan:
+    return VerificationPlan(
+        changed_paths=changed_paths,
+        run_backend=True,
+        backend_scope="full",
+        run_frontend=True,
+        frontend_scope="full",
+        run_tauri=True,
+        fallback=True,
+        reason=reason,
+    )
+
+
+def _git(root: Path, *args: str) -> subprocess.CompletedProcess[bytes]:
+    return subprocess.run(
+        ["git", *args],
+        cwd=root,
+        capture_output=True,
+        check=False,
+    )
+
+
+def _changed_paths(root: Path, base: str) -> tuple[tuple[str, ...], str | None]:
+    verified = _git(root, "rev-parse", "--verify", f"{base}^{{commit}}")
+    if verified.returncode != 0:
+        return (), f"invalid base revision: {base}"
+    ancestor = _git(root, "merge-base", "--is-ancestor", base, "HEAD")
+    if ancestor.returncode != 0:
+        return (), f"base is not an ancestor of HEAD: {base}"
+
+    diff = _git(root, "diff", "--name-only", "-z", "--no-renames", base, "--")
+    if diff.returncode != 0:
+        return (), "git diff could not establish the change surface"
+    untracked = _git(root, "ls-files", "--others", "--exclude-standard", "-z")
+    if untracked.returncode != 0:
+        return (), "git could not list untracked files"
+
+    paths = {
+        os.fsdecode(item)
+        for item in (diff.stdout + untracked.stdout).split(b"\0")
+        if item
+    }
+    ordered = tuple(sorted(paths))
+    if not ordered:
+        return (), "no changes to validate against the requested base"
+    if any("\n" in path or "\r" in path or "," in path for path in ordered):
+        return ordered, "changed path cannot be represented safely in the plan"
+    if len(ordered) > 80:
+        return ordered, "change surface exceeds the safe targeted-selection limit"
+    return ordered, None
+
+
+def _is_docs(path: str) -> bool:
+    return path.endswith(".md") or path.startswith(DOCS_PREFIXES)
+
+
+def _is_validation(path: str) -> bool:
+    return path in VALIDATION_EXACT or path.startswith(VALIDATION_PREFIXES)
+
+
+def _backend_full(path: str) -> bool:
+    if path in BACKEND_FULL_EXACT or path.startswith(BACKEND_FULL_PREFIXES):
+        return True
+    if path.startswith("backend/tests/test_architecture_gate_") and path.endswith(".py"):
+        return True
+    return path.startswith("backend/app/services/") and Path(path).name in BACKEND_FULL_SERVICES
+
+
+def _backend_integration(path: str) -> bool:
+    return path in BACKEND_INTEGRATION_EXACT or path.startswith(BACKEND_INTEGRATION_PREFIXES)
+
+
+def _frontend_full(path: str) -> bool:
+    return path in FRONTEND_FULL_EXACT or path.startswith(FRONTEND_FULL_PREFIXES)
+
+
+def _test_files(root: Path, prefix: str) -> tuple[Path, ...]:
+    base = root / prefix
+    if not base.exists():
+        return ()
+    return tuple(
+        sorted(
+            path
+            for path in base.rglob("*")
+            if path.is_file()
+            and (path.name.endswith(".test.ts") or path.name.endswith(".test.tsx"))
+        )
+    )
+
+
+def _backend_tests(root: Path) -> tuple[Path, ...]:
+    base = root / "backend" / "tests"
+    if not base.exists():
+        return ()
+    return tuple(sorted(path for path in base.rglob("test_*.py") if path.is_file()))
+
+
+def _relative(path: Path, root: Path, prefix: str) -> str:
+    return path.relative_to(root / prefix).as_posix()
+
+
+def _domain(stem: str) -> str:
+    return re.sub(
+        r"_(?:api|client|processor|repository|service|store|schema)s?$",
+        "",
+        stem,
+    )
+
+
+def _select_backend(
+    root: Path,
+    production: tuple[str, ...],
+    explicit_tests: set[str],
+    validation: bool,
+) -> tuple[str, tuple[str, ...], str | None]:
+    if any(_backend_full(path) for path in production):
+        return "full", (), "shared backend boundary changed"
+    if len(production) > 8:
+        return "full", (), "too many backend modules changed for safe targeting"
+
+    candidates = set(explicit_tests)
+    if validation:
+        candidates.update(test for test in VALIDATION_TESTS if (root / "backend" / test).is_file())
+    if production:
+        test_files = _backend_tests(root)
+        contents = {
+            path: path.read_text(encoding="utf-8", errors="ignore")
+            for path in test_files
+        }
+        for changed in production:
+            stem = Path(changed).stem
+            domain = _domain(stem)
+            if stem in GENERIC_STEMS or domain in GENERIC_STEMS:
+                return "full", (), f"generic backend module changed: {changed}"
+            mention = re.compile(rf"(?<![A-Za-z0-9_]){re.escape(stem)}(?![A-Za-z0-9_])")
+            for test_path in test_files:
+                relative = _relative(test_path, root, "backend")
+                if domain and domain in Path(relative).stem:
+                    candidates.add(relative)
+                elif mention.search(contents[test_path]):
+                    candidates.add(relative)
+        if not candidates:
+            return "full", (), "no backend regression test could be selected safely"
+        if len(candidates) > 40:
+            return "full", (), "backend impact is too broad for targeted validation"
+    elif validation and not candidates:
+        return "full", (), "validation regression tests are missing"
+    return "targeted", tuple(sorted(candidates)), None
+
+
+def _select_frontend(
+    root: Path,
+    production: tuple[str, ...],
+    explicit_tests: set[str],
+    integration_only: bool,
+) -> tuple[str, tuple[str, ...], str | None]:
+    if any(_frontend_full(path) for path in production):
+        return "full", (), "shared frontend boundary changed"
+    if integration_only and (production or len(explicit_tests) > 1):
+        return "full", (), "integration change overlaps other frontend behavior"
+    if integration_only:
+        return "integration", tuple(sorted(explicit_tests)), None
+    if len(production) > 8:
+        return "full", (), "too many frontend modules changed for safe targeting"
+
+    candidates = set(explicit_tests)
+    if production:
+        test_files = _test_files(root, "frontend/src")
+        contents = {
+            path: path.read_text(encoding="utf-8", errors="ignore")
+            for path in test_files
+        }
+        for changed in production:
+            stem = Path(changed).stem
+            if stem in GENERIC_STEMS:
+                return "full", (), f"generic frontend module changed: {changed}"
+            mention = re.compile(rf"(?<![A-Za-z0-9_]){re.escape(stem)}(?![A-Za-z0-9_])")
+            for test_path in test_files:
+                relative = _relative(test_path, root, "frontend")
+                if stem in Path(relative).stem or mention.search(contents[test_path]):
+                    candidates.add(relative)
+        if not candidates:
+            return "full", (), "no frontend regression test could be selected safely"
+        if len(candidates) > 30:
+            return "full", (), "frontend impact is too broad for targeted validation"
+    return "targeted", tuple(sorted(candidates)), None
+
+
+def plan(root: Path, base: str) -> VerificationPlan:
+    changed, error = _changed_paths(root, base)
+    if error == "no changes to validate against the requested base":
+        raise ValueError(error)
+    if error:
+        return _full_plan(changed, error)
+
+    backend_production: list[str] = []
+    backend_explicit: set[str] = set()
+    frontend_production: list[str] = []
+    frontend_explicit: set[str] = set()
+    validation = False
+    integration = False
+    tauri = False
+    fallback_reason: str | None = None
+
+    for path in changed:
+        if _is_validation(path):
+            validation = True
+            continue
+        if path == "scripts/check_docs_links.py" or _is_docs(path):
+            continue
+        if path == "scripts/cargo-windows-msvc.ps1":
+            tauri = True
+            continue
+        if path.startswith("frontend/src-tauri/"):
+            tauri = True
+            continue
+        if path.startswith("backend/tests/test_") and path.endswith(".py"):
+            if _backend_full(path):
+                backend_production.append(path)
+            else:
+                backend_explicit.add(path.removeprefix("backend/"))
+            if _backend_integration(path):
+                integration = True
+            continue
+        if path.startswith("backend/tests/"):
+            backend_production.append(path)
+            if _backend_integration(path):
+                integration = True
+            continue
+        if path.startswith("backend/app/"):
+            backend_production.append(path)
+            if _backend_integration(path):
+                integration = True
+            continue
+        if path.startswith("backend/"):
+            backend_production.append(path)
+            continue
+        if path.startswith("frontend/src/") and (
+            path.endswith(".integration.test.tsx") or path.endswith(".integration.test.ts")
+        ):
+            frontend_explicit.add(path.removeprefix("frontend/"))
+            integration = True
+            continue
+        if path.startswith("frontend/src/") and (
+            path.endswith(".test.ts") or path.endswith(".test.tsx")
+        ):
+            frontend_explicit.add(path.removeprefix("frontend/"))
+            continue
+        if path.startswith("frontend/src/"):
+            frontend_production.append(path)
+            if path.startswith("frontend/src/components/reading/") or path in {
+                "frontend/src/pages/ReadingPage.tsx",
+            }:
+                integration = True
+            continue
+        if path == ".node-version":
+            frontend_production.append(path)
+            continue
+        if path.startswith("frontend/"):
+            frontend_production.append(path)
+            continue
+        if path == ".gitignore":
+            validation = True
+            continue
+        fallback_reason = fallback_reason or f"unknown change path: {path}"
+
+    if fallback_reason:
+        return _full_plan(changed, fallback_reason)
+
+    backend_scope = "none"
+    selected_backend: tuple[str, ...] = ()
+    escalation_reason: str | None = None
+    if validation or backend_production or backend_explicit:
+        backend_scope, selected_backend, reason = _select_backend(
+            root,
+            tuple(backend_production),
+            backend_explicit,
+            validation,
+        )
+        if backend_scope == "full":
+            escalation_reason = reason
+
+    frontend_scope = "none"
+    selected_frontend: tuple[str, ...] = ()
+    if frontend_production or frontend_explicit:
+        frontend_scope, selected_frontend, reason = _select_frontend(
+            root,
+            tuple(frontend_production),
+            frontend_explicit,
+            integration and not frontend_production and len(frontend_explicit) == 1,
+        )
+        if frontend_scope == "full":
+            escalation_reason = escalation_reason or reason
+    elif integration:
+        frontend_scope = "integration"
+        selected_frontend = ("src/pages/ReadingPage.integration.test.tsx",)
+
+    if frontend_scope == "targeted" and integration:
+        frontend_scope = "full"
+        selected_frontend = ()
+        escalation_reason = escalation_reason or "targeted frontend change also affects subprocess integration"
+
+    reason = fallback_reason or escalation_reason or "selected deterministic targeted validation"
+    return VerificationPlan(
+        changed_paths=changed,
+        run_backend=backend_scope != "none",
+        backend_scope=backend_scope,
+        backend_tests=selected_backend,
+        run_frontend=frontend_scope != "none",
+        frontend_scope=frontend_scope,
+        frontend_tests=selected_frontend,
+        run_tauri=tauri,
+        fallback=fallback_reason is not None,
+        reason=reason,
+    )
+
+
+def main() -> int:
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--root", type=Path, required=True)
+    parser.add_argument("--base", required=True, help="Git revision to compare with the working tree")
+    args = parser.parse_args()
+
+    root = args.root.resolve()
+    try:
+        selected = plan(root, args.base)
+    except ValueError as exc:
+        print(str(exc), file=sys.stderr)
+        return 2
+    print(selected.render())
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

@@ -2,7 +2,6 @@
 import json
 import os
 import sys
-import tempfile
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
@@ -16,9 +15,10 @@ from app.services import desktop_config_service as settings
 from app.storage import database
 from tests.test_ai_learning_tasks import MockModel
 from tests.test_document_reading import fixed_input, upload_and_units
+from tests.env_isolation import isolated_test_data_directory
 
 if __name__ == '__main__':
-    with tempfile.TemporaryDirectory(prefix='zhifan-ai-task-test-') as directory:
+    with isolated_test_data_directory('zhifan-ai-task-test-') as directory:
         root = Path(directory)
         database.get_default_data_dir = lambda: root
         database.get_default_database_path = lambda: root / 'index' / 'zhifan.sqlite3'

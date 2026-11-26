@@ -1,46 +1,180 @@
 # TEST GATE
 
-This is the canonical validation contract. Validation uses **two tiers** so daily vertical slices get sub-10s feedback while pre-merge/release checks retain full coverage.
+This file is the canonical validation contract. It defines required checks and
+escalation rules. `scripts/verify.sh` executes them. CI prepares a clean toolchain
+and calls the same script.
 
-## Tier 1 — Daily Slice Fast Gate (默认日常门禁，秒级反馈)
+Validation has two tiers:
 
-| Changed surface | Fast validation command |
+- **Tier 1** selects checks from the actual change surface for daily work and
+  pull requests.
+- **Tier 2** runs the complete application and desktop gate before a merge to
+  `main`, a release tag, or an explicit release check.
+
+Never report an unexecuted check as `PASS`.
+
+## Tier 1: changed-surface validation
+
+From the task worktree, inspect and then run the plan:
+
+```bash
+bash scripts/verify.sh changed --base main --dry-run
+bash scripts/verify.sh changed --base main
+```
+
+Replace `main` with the intended base revision. CI uses the pull request base
+SHA. Local selection includes tracked changes and untracked files. A missing or
+invalid base, an unknown path, or an impact that cannot be bounded safely selects
+the full Tier 2 plan.
+
+The dry run prints the selected scopes and test paths without executing them.
+Use it before a long run and include it in delivery evidence when selection is in
+question.
+
+### Selection rules
+
+| Changed surface | Required validation |
 | --- | --- |
-| Docs / governance / skills only | `git diff --check` and `git diff --cached --check` |
-| Backend slice | Targeted `pytest` + the 4 architecture gates via `backend/.venv`: `bash scripts/backend-python.sh -m pytest tests/test_architecture_gate_imports.py tests/test_architecture_gate_sqlite.py tests/test_architecture_gate_review_sql.py tests/test_architecture_gate_frontend.py tests/<changed_test>.py` |
-| Frontend slice | From `frontend/`: `npx vitest run <changed_test>`, `npm run lint`, `npm run build` |
-| Cross frontend/backend slice | Run both targeted backend and targeted frontend commands above |
+| Documentation, governance, or skills only | Documentation checks. No product suite. |
+| Verifier, planner, backend/frontend wrapper, validation workflow, `TEST_GATE.md`, or verification skill | Documentation checks plus `tests/test_verification_plan.py` and `tests/test_verify_script.py`, with architecture gates once. |
+| Localized backend code | Matching pytest files plus the four architecture gate files, collected once. |
+| Backend test only | That pytest file plus the four architecture gate files, collected once. |
+| Architecture gate file or baseline | Full backend suite once. The full collection already contains the gates. |
+| Shared backend boundary | Full backend suite once. |
+| Localized frontend code or test | Matching Vitest files plus lint and build. |
+| Frontend subprocess integration test or reading-flow boundary | Subprocess integration suite. Overlapping frontend behavior escalates to the full frontend gate. |
+| Shared frontend boundary | Full frontend gate. |
+| Frontend and backend | Both selected backend and frontend checks. |
+| Rust or Tauri | Rust tests plus the no-bundle desktop build. |
+| Release metadata or packaging scripts | Full Tier 2 gate, plus platform acceptance where applicable. |
+| Unknown, release-wide, or unbounded change | Full Tier 2 gate. |
 
-## Tier 2 — Pre-Merge / Release Gate (合并主干或发版前按需执行)
+### Backend targeting
 
-Run only when merging to `main`, tagging a release, touching `frontend/src-tauri/`, or explicitly requested:
+The planner selects a test when its filename or source mentions the changed
+module. It uses the module name without common suffixes such as `_service`,
+`_repository`, or `_api`. No match means full backend validation.
 
-- Full backend suite:
-  ```bash
-  bash scripts/backend-python.sh -m pytest --durations=25
-  ```
-- Fast frontend full unit suite (excludes heavy subprocess `*.integration.test.tsx`):
-  ```bash
-  cd frontend && npm test
-  ```
-- Frontend subprocess integration suite (starts real uvicorn + PDF worker):
-  ```bash
-  cd frontend && npm run test:integration
-  ```
-- Rust / Tauri gate (when `frontend/src-tauri/` changes):
-  ```bash
-  cd frontend/src-tauri && cargo test
-  ```
-  On Windows MSVC hosts, use `.\scripts\cargo-windows-msvc.ps1 test`.
-  For no-bundle desktop build check: `cd frontend && npm run tauri build -- --no-bundle`.
+Full backend validation is mandatory for these shared boundaries:
 
-## Environment & Platform Notes
+- `backend/app/storage/**`, `backend/app/core/**`, `backend/app/main.py`;
+- `backend/app/api/router.py`, `backend/app/models/schemas.py`;
+- `backend/app/services/agent/**` and shared learning-state services;
+- `backend/app/ipc_worker.py`;
+- shared test fixtures, `conftest.py`, architecture gates, and their baseline;
+- `backend/pyproject.toml` or `backend/.python-version`.
 
-- **Canonical backend interpreter**: `backend/.venv` (exact version in `backend/.python-version`). Always invoke via `bash scripts/backend-python.sh` on Linux or `backend/.venv/Scripts/python.exe` on Windows so imports resolve against the active worktree. Do not install or upgrade dependencies silently.
-- **Ports**: 8010 / 5173 / 3199 are reserved for manual/acceptance runs; run only one instance at a time.
-- **Line endings on fixtures**: `backend/tests/fixtures/**` is marked `-text` in `.gitattributes` because source-fidelity tests verify exact bytes and SHA-256 hashes; write binary/UTF-8 test fixtures with `encoding="utf-8"` and `newline="\n"`.
-- **Node / localStorage**: `frontend/src/test/setup.ts` provides an in-memory `localStorage` fallback when Node >= 25 WebStorage shadows jsdom.
+A change to more than eight backend modules, or a selection broader than 40 test
+files, also uses the full backend suite.
 
-## Reporting Rules
+### Frontend targeting
 
-Report exact executed commands and observed status (`PASS` / `FAIL` / `BLOCKED` / `NOT RUN`). Never mark unexecuted checks as `PASS`.
+The planner selects companion tests and tests that mention the changed module.
+No match means the full frontend gate.
+
+Full frontend validation is mandatory for shared clients, routes, styles, base UI
+components, test setup, Vite/Vitest/TypeScript configuration, dependency metadata,
+and `.node-version`. A change to more than eight frontend modules, or a selection
+broader than 30 test files, also uses the full frontend gate.
+
+### Explicit targets
+
+Use an explicit mode when the affected test is already known:
+
+```bash
+bash scripts/verify.sh backend --test tests/test_health.py
+bash scripts/verify.sh frontend --test src/lib/api-errors.test.ts
+bash scripts/verify.sh cross \
+  --backend-test tests/test_health.py \
+  --frontend-test src/lib/api-errors.test.ts
+```
+
+Explicit backend targets still include the four architecture gates. Passing a
+gate file as a target does not execute it twice. Explicit frontend targets still
+run lint and build.
+
+## Tier 2: full validation
+
+Run the complete gate with:
+
+```bash
+bash scripts/verify.sh full
+```
+
+`full` contains all of these checks:
+
+1. Documentation whitespace, links, cited paths, and section references.
+2. Full backend pytest suite with the 25 slowest tests reported.
+3. Frontend lint and build.
+4. Full frontend unit suite, excluding `*.integration.test.tsx`.
+5. Frontend subprocess integration suite with real uvicorn and PDF worker.
+6. Rust tests and `npm run tauri build -- --no-bundle`.
+
+The component modes are available when only one Tier 2 component is needed:
+
+```bash
+bash scripts/verify.sh backend --full
+bash scripts/verify.sh frontend --full
+bash scripts/verify.sh frontend --integration
+bash scripts/verify.sh tauri
+```
+
+On Windows MSVC hosts, run Rust checks through
+`.\scripts\cargo-windows-msvc.ps1 test`. A no-bundle build does not replace
+Windows desktop acceptance.
+
+## CI contract
+
+`.github/workflows/architecture-gate.yml` has a planning job and conditional
+backend, docs, frontend, and Tauri jobs.
+
+- Pull requests use `verify.sh changed --base <base-sha> --dry-run` and run only
+  the selected jobs.
+- Pushes to `main` and `v*` tags use the complete Tier 2 plan.
+- CI creates `backend/.venv`, runs `npm ci`, and installs Linux Tauri build
+  dependencies before calling `verify.sh`.
+- CI does not run the four architecture gate files separately from a full backend
+  run. They are collected once by pytest.
+
+The workflow defines jobs, not branch-protection requirements. Required checks
+remain a GitHub repository setting.
+
+## Environment and worktree isolation
+
+- **Backend interpreter:** use `backend/.venv` with the exact version in
+  `backend/.python-version`. Linux commands go through
+  `scripts/backend-python.sh`. The wrapper runs from the active worktree and
+  refuses an `app` import from another checkout.
+- **Shared dependencies:** worktrees may symlink the main checkout's
+  `backend/.venv` and `frontend/node_modules`. Do not install, upgrade, or remove
+  packages in those shared directories during validation.
+- **Backend data:** the autouse pytest fixture redirects the default data root to
+  a unique directory under the active worktree's `.logs/`. Subprocesses inherit
+  `ZHIFAN_IPC_DATA_DIR`. The real `data/` fingerprint must remain unchanged.
+- **Backend temporary files:** pytest uses a unique temporary root for each
+  session. Successful sessions remove their temporary files; one failed session
+  is retained for diagnosis.
+- **Standalone integration servers:** temporary data directories live under the
+  active worktree's `.logs/test-data/`, not the system temporary directory.
+- **Ports:** frontend integration tests bind an ephemeral loopback port. Ports
+  8010, 5173, and 3199 remain reserved for manual acceptance, one instance at a
+  time.
+- **Logs:** verifier output goes to `.logs/verify/` in the active worktree. Do not
+  write validation logs or temporary output to another checkout.
+- **Logs:** verifier output goes to `.logs/verify/` in the active worktree. Do not
+  write validation logs or temporary output to another checkout.
+- **Missing tools:** local validation reports `BLOCKED`. It does not download or
+  install dependencies.
+
+### Node version
+
+`.node-version` pins the frontend toolchain. `frontend/src/test/setup.ts` installs an
+in-memory `localStorage` fallback when Node 25 or newer shadows the jsdom
+implementation.
+
+## Validation evidence
+
+Report exact commands and observed status: `PASS`, `FAIL`, `BLOCKED`, or
+`NOT RUN`. For changed-surface validation, include the dry-run selection, test
+counts, elapsed time, and any full-scope escalation. Historical results are not
+current evidence.

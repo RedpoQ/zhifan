@@ -97,7 +97,8 @@
 ## 6. 维护工具
 
 - `python3 scripts/check_docs_links.py`：只读检查两个方向——Markdown 相对链接是否指向存在的文件；
-  `ACTIVE` 文档里反引号包裹的仓内路径是否存在。**它不是门禁**，也不进 CI；不进 `TEST_GATE`。
+  `ACTIVE` 文档里反引号包裹的仓内路径是否存在。它是 `TEST_GATE` 的文档门禁，
+  由 `scripts/verify.sh docs` 和 CI 文档 job 执行。
   历史文档（`docs/reports/`、`docs/ux/`、`archive/`、`product/`、`AI_WORKLOG`、`CHANGELOG_DEV`）里的
   失效源码路径是历史，不要求修。
 - 结构规则与机检门禁仍是 [ARCHITECTURE_GATE](ARCHITECTURE_GATE.md) 与 [TEST_GATE](TEST_GATE.md)，本文件不新增放行标准。

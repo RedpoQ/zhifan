@@ -1,48 +1,27 @@
 #!/usr/bin/env bash
-# One entry point for the Tier 1 validation rows in docs/TEST_GATE.md, plus a
-# local full run. docs/TEST_GATE.md stays the canonical contract; this script
-# only carries the exact commands so they are not retyped by hand.
+# One execution entry point for the validation contract in docs/TEST_GATE.md.
 #
-#   scripts/verify.sh docs
-#       git diff --check, git diff --cached --check, and
-#       `python3 scripts/check_docs_links.py` (links, cited paths, section refs).
+# Selection policy lives in docs/TEST_GATE.md. changed-mode path selection lives
+# in scripts/plan-verification.py, a pure standard-library planner. This script
+# executes the selected commands and preserves their real exit codes.
 #
-#   scripts/verify.sh backend --test tests/test_foo.py [--test ...]
-#   scripts/verify.sh frontend --test src/pages/Foo.test.tsx [--test ...]
-#       The Tier 1 row for that side: targeted tests plus the unconditional
-#       debug gates (backend: the 4 architecture gate modules; frontend: lint and
-#       build). At least one --test path is required: passing only the mode would
-#       run nothing targeted and report a green result for no evidence, so an
-#       empty target list is a usage error, never a PASS.
+#   scripts/verify.sh changed --base <git-revision> [--dry-run]
+#   scripts/verify.sh docs [--dry-run]
+#   scripts/verify.sh backend --test <backend test path> [--test ...] [--dry-run]
+#   scripts/verify.sh backend --full [--dry-run]
+#   scripts/verify.sh frontend --test <frontend test path> [--test ...] [--dry-run]
+#   scripts/verify.sh frontend --full|--integration [--dry-run]
+#   scripts/verify.sh cross --backend-test <path> --frontend-test <path> [--dry-run]
+#   scripts/verify.sh tauri [--dry-run]
+#   scripts/verify.sh full [--dry-run]
 #
-#   scripts/verify.sh cross --backend-test tests/test_foo.py \
-#                           --frontend-test src/pages/Foo.test.tsx
-#       Both sides, each with its own explicit list. The two lists never share a
-#       parser, so there is no "which side is this path for" guesswork.
-#
-#   scripts/verify.sh full
-#       Backend suite (`pytest`, all of it) + Web unit suite (`npm test`, which
-#       excludes the subprocess *.integration.test.tsx files) + the subprocess
-#       integration suite (`npm run test:integration`, real uvicorn + PDF
-#       worker). It binds an ephemeral loopback port, picked by the test file
-#       itself, so it never takes 8010/5173/3199. Tauri/Rust stays a separate
-#       Tier 2 row and is not run here.
-#
-# The frontend commands go through scripts/frontend-node.sh, so the pinned
-# .node-version is enforced before anything runs. The local Vitest binary is used
-# directly and must already exist: nothing is installed or downloaded here, and
-# a missing toolchain reports BLOCKED instead of fetching it.
-#
-# Every step is logged to a fresh .logs/verify/<mode>-<timestamp>-XXXXXX.log
-# (mktemp, so two runs in the same second cannot share a file). The first failing
-# command stops the run and its exit code is this script's exit code, so a
-# failure can never be reported as a pass. Usage errors exit 2; BLOCKED (missing
-# interpreter or toolchain) exits 1.
+# full is the complete Tier 2 gate: docs, backend, frontend unit + subprocess
+# integration + lint/build, and Rust/Tauri tests + no-bundle desktop build.
+# Missing local toolchains report BLOCKED; this script never installs anything.
 
 set -uo pipefail
 
 ROOT="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd -P)"
-MODE=""
 ARCH_GATES=(
   tests/test_architecture_gate_imports.py
   tests/test_architecture_gate_sqlite.py
@@ -53,11 +32,15 @@ ARCH_GATES=(
 usage() {
   echo "USAGE: $*" >&2
   cat >&2 <<'EOF'
-  scripts/verify.sh docs
-  scripts/verify.sh backend --test <backend test path> [--test ...]
-  scripts/verify.sh frontend --test <frontend test path> [--test ...]
-  scripts/verify.sh cross --backend-test <path> --frontend-test <path>
-  scripts/verify.sh full
+  scripts/verify.sh changed --base <git-revision> [--dry-run]
+  scripts/verify.sh docs [--dry-run]
+  scripts/verify.sh backend --test <backend test path> [--test ...] [--dry-run]
+  scripts/verify.sh backend --full [--dry-run]
+  scripts/verify.sh frontend --test <frontend test path> [--test ...] [--dry-run]
+  scripts/verify.sh frontend --full|--integration [--dry-run]
+  scripts/verify.sh cross --backend-test <path> --frontend-test <path> [--dry-run]
+  scripts/verify.sh tauri [--dry-run]
+  scripts/verify.sh full [--dry-run]
 EOF
   exit 2
 }
@@ -71,12 +54,36 @@ blocked() {
 MODE="$1"
 shift
 
+DRY_RUN=0
+BASE=""
+BACKEND_FULL=0
+FRONTEND_FULL=0
+FRONTEND_INTEGRATION=0
 BACKEND_TESTS=()
 FRONTEND_TESTS=()
 
 case "$MODE" in
-  docs|full)
-    [ $# -eq 0 ] || usage "mode '$MODE' takes no options (got '$*')"
+  changed)
+    while [ $# -gt 0 ]; do
+      case "$1" in
+        --base)
+          [ $# -ge 2 ] || usage "--base needs a revision"
+          BASE="$2"
+          shift 2
+          ;;
+        --dry-run) DRY_RUN=1; shift ;;
+        *) usage "mode 'changed' does not accept '$1'" ;;
+      esac
+    done
+    [ -n "$BASE" ] || usage "mode 'changed' needs --base <git-revision>"
+    ;;
+  docs|tauri|full)
+    while [ $# -gt 0 ]; do
+      case "$1" in
+        --dry-run) DRY_RUN=1; shift ;;
+        *) usage "mode '$MODE' does not accept '$1'" ;;
+      esac
+    done
     ;;
   backend)
     while [ $# -gt 0 ]; do
@@ -86,11 +93,17 @@ case "$MODE" in
           BACKEND_TESTS+=("${2#backend/}")
           shift 2
           ;;
-        *) usage "mode 'backend' does not accept '$1'; use --test <path>" ;;
+        --full) BACKEND_FULL=1; shift ;;
+        --dry-run) DRY_RUN=1; shift ;;
+        *) usage "mode 'backend' does not accept '$1'" ;;
       esac
     done
-    [ ${#BACKEND_TESTS[@]} -gt 0 ] \
-      || usage "mode 'backend' needs at least one --test <path> (architecture gates alone are not a targeted run)"
+    if [ "$BACKEND_FULL" -eq 1 ]; then
+      [ ${#BACKEND_TESTS[@]} -eq 0 ] || usage "--full cannot be combined with --test"
+    else
+      [ ${#BACKEND_TESTS[@]} -gt 0 ] \
+        || usage "mode 'backend' needs at least one --test <path> or --full"
+    fi
     ;;
   frontend)
     while [ $# -gt 0 ]; do
@@ -100,11 +113,21 @@ case "$MODE" in
           FRONTEND_TESTS+=("${2#frontend/}")
           shift 2
           ;;
-        *) usage "mode 'frontend' does not accept '$1'; use --test <path>" ;;
+        --full) FRONTEND_FULL=1; shift ;;
+        --integration) FRONTEND_INTEGRATION=1; shift ;;
+        --dry-run) DRY_RUN=1; shift ;;
+        *) usage "mode 'frontend' does not accept '$1'" ;;
       esac
     done
-    [ ${#FRONTEND_TESTS[@]} -gt 0 ] \
-      || usage "mode 'frontend' needs at least one --test <path> (lint/build alone are not a targeted run)"
+    if [ $((FRONTEND_FULL + FRONTEND_INTEGRATION)) -gt 1 ]; then
+      usage "--full and --integration are mutually exclusive"
+    fi
+    if [ $((FRONTEND_FULL + FRONTEND_INTEGRATION)) -eq 1 ]; then
+      [ ${#FRONTEND_TESTS[@]} -eq 0 ] || usage "--full/--integration cannot be combined with --test"
+    else
+      [ ${#FRONTEND_TESTS[@]} -gt 0 ] \
+        || usage "mode 'frontend' needs at least one --test <path>, --full, or --integration"
+    fi
     ;;
   cross)
     while [ $# -gt 0 ]; do
@@ -119,7 +142,8 @@ case "$MODE" in
           FRONTEND_TESTS+=("${2#frontend/}")
           shift 2
           ;;
-        *) usage "mode 'cross' does not accept '$1'; use --backend-test/--frontend-test" ;;
+        --dry-run) DRY_RUN=1; shift ;;
+        *) usage "mode 'cross' does not accept '$1'" ;;
       esac
     done
     [ ${#BACKEND_TESTS[@]} -gt 0 ] || usage "mode 'cross' needs at least one --backend-test <path>"
@@ -128,12 +152,178 @@ case "$MODE" in
   *) usage "unknown mode '$MODE'" ;;
 esac
 
-for test_path in "${BACKEND_TESTS[@]+"${BACKEND_TESTS[@]}"}"; do
-  [ -f "$ROOT/backend/$test_path" ] || usage "backend test not found: backend/$test_path"
-done
-for test_path in "${FRONTEND_TESTS[@]+"${FRONTEND_TESTS[@]}"}"; do
-  [ -f "$ROOT/frontend/$test_path" ] || usage "frontend test not found: frontend/$test_path"
-done
+append_unique() {
+  local -n output="$1"
+  local value="$2"
+  local existing
+  for existing in "${output[@]}"; do
+    [ "$existing" = "$value" ] && return 0
+  done
+  output+=("$value")
+}
+
+validate_test_paths() {
+  local side="$1"
+  shift
+  local test_path
+  for test_path in "$@"; do
+    case "$test_path" in
+      ""|*,*|*"
+"*) usage "invalid $side test path" ;;
+    esac
+    [ -f "$ROOT/$side/$test_path" ] || usage "$side test not found: $side/$test_path"
+  done
+}
+
+ensure_arch_gates() {
+  local gate
+  for gate in "${ARCH_GATES[@]}"; do
+    [ -f "$ROOT/backend/$gate" ] || blocked "architecture gate missing: backend/$gate"
+  done
+}
+
+ensure_frontend_toolchain() {
+  [ -x "$ROOT/frontend/node_modules/.bin/vitest" ] \
+    || blocked "frontend/node_modules/.bin/vitest is missing; run the documented install, nothing is downloaded here"
+}
+
+ensure_tauri_toolchain() {
+  command -v cargo >/dev/null 2>&1 || blocked "cargo is missing; Tauri validation cannot run"
+  [ -x "$ROOT/frontend/node_modules/.bin/tauri" ] \
+    || blocked "frontend/node_modules/.bin/tauri is missing; run the documented install, nothing is downloaded here"
+}
+
+RUN_DOCS=0
+RUN_BACKEND=0
+BACKEND_SCOPE=none
+RUN_FRONTEND=0
+FRONTEND_SCOPE=none
+RUN_TAURI=0
+CHANGED_COUNT=0
+CHANGED_PATHS=""
+FALLBACK=false
+REASON=""
+
+set_explicit_plan() {
+  RUN_DOCS=0
+  RUN_BACKEND=0
+  BACKEND_SCOPE=none
+  RUN_FRONTEND=0
+  FRONTEND_SCOPE=none
+  RUN_TAURI=0
+  CHANGED_COUNT=0
+  CHANGED_PATHS=""
+  FALLBACK=false
+  REASON="explicit verification mode"
+  case "$MODE" in
+    docs) RUN_DOCS=1 ;;
+    backend)
+      RUN_BACKEND=1
+      if [ "$BACKEND_FULL" -eq 1 ]; then BACKEND_SCOPE=full; else BACKEND_SCOPE=targeted; fi
+      ;;
+    frontend)
+      RUN_FRONTEND=1
+      if [ "$FRONTEND_FULL" -eq 1 ]; then
+        FRONTEND_SCOPE=full
+      elif [ "$FRONTEND_INTEGRATION" -eq 1 ]; then
+        FRONTEND_SCOPE=integration
+      else
+        FRONTEND_SCOPE=targeted
+      fi
+      ;;
+    cross)
+      RUN_BACKEND=1
+      BACKEND_SCOPE=targeted
+      RUN_FRONTEND=1
+      FRONTEND_SCOPE=targeted
+      ;;
+    tauri) RUN_TAURI=1 ;;
+    full)
+      RUN_DOCS=1
+      RUN_BACKEND=1
+      BACKEND_SCOPE=full
+      RUN_FRONTEND=1
+      FRONTEND_SCOPE=full
+      RUN_TAURI=1
+      REASON="complete Tier 2 gate"
+      ;;
+  esac
+}
+
+load_changed_plan() {
+  command -v python3 >/dev/null 2>&1 || blocked "python3 is required to plan changed-surface validation"
+  local output status key value
+  output="$(python3 "$ROOT/scripts/plan-verification.py" --root "$ROOT" --base "$BASE")"
+  status=$?
+  [ "$status" -eq 0 ] || exit "$status"
+  while IFS='=' read -r key value; do
+    case "$key" in
+      changed_count) CHANGED_COUNT="$value" ;;
+      changed_paths) CHANGED_PATHS="$value" ;;
+      run_docs) RUN_DOCS="$([ "$value" = true ] && echo 1 || echo 0)" ;;
+      run_backend) RUN_BACKEND="$([ "$value" = true ] && echo 1 || echo 0)" ;;
+      backend_scope) BACKEND_SCOPE="$value" ;;
+      backend_tests)
+        BACKEND_TESTS=()
+        IFS=',' read -r -a BACKEND_TESTS <<< "$value"
+        ;;
+      run_frontend) RUN_FRONTEND="$([ "$value" = true ] && echo 1 || echo 0)" ;;
+      frontend_scope) FRONTEND_SCOPE="$value" ;;
+      frontend_tests)
+        FRONTEND_TESTS=()
+        IFS=',' read -r -a FRONTEND_TESTS <<< "$value"
+        ;;
+      run_tauri) RUN_TAURI="$([ "$value" = true ] && echo 1 || echo 0)" ;;
+      fallback) FALLBACK="$value" ;;
+      reason) REASON="$value" ;;
+    esac
+  done <<< "$output"
+  case "$BACKEND_SCOPE" in none|targeted|full) ;; *) blocked "planner returned invalid backend scope: $BACKEND_SCOPE" ;; esac
+  case "$FRONTEND_SCOPE" in none|targeted|full|integration) ;; *) blocked "planner returned invalid frontend scope: $FRONTEND_SCOPE" ;; esac
+  [ "$RUN_BACKEND" -eq "$([ "$BACKEND_SCOPE" = none ] && echo 0 || echo 1)" ] \
+    || blocked "planner returned inconsistent backend flags"
+  [ "$RUN_FRONTEND" -eq "$([ "$FRONTEND_SCOPE" = none ] && echo 0 || echo 1)" ] \
+    || blocked "planner returned inconsistent frontend flags"
+}
+
+render_plan() {
+  local backend_csv frontend_csv
+  local IFS=','
+  backend_csv="${BACKEND_TESTS[*]}"
+  frontend_csv="${FRONTEND_TESTS[*]}"
+  printf 'changed_count=%s\n' "$CHANGED_COUNT"
+  printf 'changed_paths=%s\n' "$CHANGED_PATHS"
+  printf 'run_docs=%s\n' "$([ "$RUN_DOCS" -eq 1 ] && echo true || echo false)"
+  printf 'run_backend=%s\n' "$([ "$RUN_BACKEND" -eq 1 ] && echo true || echo false)"
+  printf 'backend_scope=%s\n' "$BACKEND_SCOPE"
+  printf 'backend_tests=%s\n' "$backend_csv"
+  printf 'backend_architecture_gates=%s\n' "$([ "$RUN_BACKEND" -eq 1 ] && echo once || echo none)"
+  printf 'run_frontend=%s\n' "$([ "$RUN_FRONTEND" -eq 1 ] && echo true || echo false)"
+  printf 'frontend_scope=%s\n' "$FRONTEND_SCOPE"
+  printf 'frontend_tests=%s\n' "$frontend_csv"
+  printf 'run_tauri=%s\n' "$([ "$RUN_TAURI" -eq 1 ] && echo true || echo false)"
+  printf 'fallback=%s\n' "$FALLBACK"
+  printf 'reason=%s\n' "$REASON"
+}
+
+if [ "$MODE" = changed ]; then
+  load_changed_plan
+else
+  set_explicit_plan
+fi
+
+if [ "$DRY_RUN" -eq 1 ]; then
+  render_plan
+  exit 0
+fi
+
+validate_test_paths backend "${BACKEND_TESTS[@]+"${BACKEND_TESTS[@]}"}"
+validate_test_paths frontend "${FRONTEND_TESTS[@]+"${FRONTEND_TESTS[@]}"}"
+
+# Preflight every selected toolchain before a long run can fail halfway through.
+[ "$RUN_BACKEND" -eq 0 ] || ensure_arch_gates
+[ "$RUN_FRONTEND" -eq 0 ] || ensure_frontend_toolchain
+[ "$RUN_TAURI" -eq 0 ] || ensure_tauri_toolchain
 
 LOG_DIR="$ROOT/.logs/verify"
 mkdir -p "$LOG_DIR" || blocked "cannot create $LOG_DIR"
@@ -153,47 +343,65 @@ step() {
   fi
 }
 
+docs_checks() {
+  git -C "$ROOT" diff --check || return $?
+  git -C "$ROOT" diff --cached --check || return $?
+  python3 "$ROOT/scripts/check_docs_links.py" --repo-root "$ROOT"
+}
+
 backend_targeted() {
-  local gates=("${ARCH_GATES[@]}")
-  for gate in "${ARCH_GATES[@]}"; do
-    [ -f "$ROOT/backend/$gate" ] || blocked "architecture gate missing: backend/$gate"
+  local -a selected=("${ARCH_GATES[@]}")
+  local test_path
+  for test_path in "${BACKEND_TESTS[@]}"; do
+    append_unique selected "$test_path"
   done
-  bash "$ROOT/scripts/backend-python.sh" -m pytest "${gates[@]}" "${BACKEND_TESTS[@]}"
+  bash "$ROOT/scripts/backend-python.sh" -m pytest "${selected[@]}"
+}
+
+backend_full() {
+  bash "$ROOT/scripts/backend-python.sh" -m pytest --durations=25
 }
 
 frontend_targeted() {
-  [ -x "$ROOT/frontend/node_modules/.bin/vitest" ] \
-    || blocked "frontend/node_modules/.bin/vitest is missing; run the documented install, nothing is downloaded here"
   bash "$ROOT/scripts/frontend-node.sh" ./node_modules/.bin/vitest run "${FRONTEND_TESTS[@]}" || return $?
   bash "$ROOT/scripts/frontend-node.sh" npm run lint || return $?
   bash "$ROOT/scripts/frontend-node.sh" npm run build || return $?
 }
 
-echo "mode=$MODE root=$ROOT log=$LOG" | tee -a "$LOG"
+frontend_full() {
+  bash "$ROOT/scripts/frontend-node.sh" npm run lint || return $?
+  bash "$ROOT/scripts/frontend-node.sh" npm run build || return $?
+  bash "$ROOT/scripts/frontend-node.sh" npm test || return $?
+  bash "$ROOT/scripts/frontend-node.sh" npm run test:integration || return $?
+}
 
-case "$MODE" in
-  docs)
-    step "git diff --check" git -C "$ROOT" diff --check
-    step "git diff --cached --check" git -C "$ROOT" diff --cached --check
-    step "check_docs_links.py" python3 "$ROOT/scripts/check_docs_links.py" --repo-root "$ROOT"
-    ;;
-  backend)
+frontend_integration() {
+  bash "$ROOT/scripts/frontend-node.sh" npm run test:integration
+}
+
+tauri_checks() {
+  (cd "$ROOT/frontend/src-tauri" && cargo test) || return $?
+  bash "$ROOT/scripts/frontend-node.sh" npm run tauri build -- --no-bundle
+}
+
+echo "mode=$MODE root=$ROOT log=$LOG" | tee -a "$LOG"
+render_plan | tee -a "$LOG"
+
+[ "$RUN_DOCS" -eq 0 ] || step "docs whitespace + links" docs_checks
+if [ "$RUN_BACKEND" -eq 1 ]; then
+  if [ "$BACKEND_SCOPE" = full ]; then
+    step "backend full suite (architecture gates included once)" backend_full
+  else
     step "backend targeted + architecture gates" backend_targeted
-    ;;
-  frontend)
-    step "frontend targeted + lint + build" frontend_targeted
-    ;;
-  cross)
-    step "cross: backend targeted + architecture gates" backend_targeted
-    step "cross: frontend targeted + lint + build" frontend_targeted
-    ;;
-  full)
-    step "backend full suite" bash "$ROOT/scripts/backend-python.sh" -m pytest
-    [ -x "$ROOT/frontend/node_modules/.bin/vitest" ] \
-      || blocked "frontend/node_modules/.bin/vitest is missing; run the documented install, nothing is downloaded here"
-    step "web unit suite (npm test)" bash "$ROOT/scripts/frontend-node.sh" npm test
-    step "web integration suite (npm run test:integration)" bash "$ROOT/scripts/frontend-node.sh" npm run test:integration
-    ;;
-esac
+  fi
+fi
+if [ "$RUN_FRONTEND" -eq 1 ]; then
+  case "$FRONTEND_SCOPE" in
+    targeted) step "frontend targeted + lint + build" frontend_targeted ;;
+    full) step "frontend full unit + integration + lint + build" frontend_full ;;
+    integration) step "frontend subprocess integration" frontend_integration ;;
+  esac
+fi
+[ "$RUN_TAURI" -eq 0 ] || step "Rust/Tauri tests + no-bundle build" tauri_checks
 
 echo "PASS: mode=$MODE log=$LOG"

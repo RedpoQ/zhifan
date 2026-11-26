@@ -22,6 +22,7 @@ from contextlib import closing
 from pathlib import Path
 
 from app.storage import database
+from tests.env_isolation import isolated_test_data_directory
 
 
 def _real_root() -> Path:
@@ -155,7 +156,7 @@ def test_I4_subprocess_inherits_the_same_isolated_root():
     # Its _install_test_data_dir() reads ZHIFAN_IPC_DATA_DIR (inherited from the
     # pytest process env via os.environ) and redirects the default root.  The
     # helper HTTP servers (ai_learning_server.py / reading_server.py) instead
-    # build their own TemporaryDirectory and are separately isolated, so this
+    # use isolated_test_data_directory and are separately isolated, so this
     # check targets the real app subprocess entry point.
     real = _real_root().resolve()
     in_process = database.get_default_data_dir().resolve()
@@ -193,3 +194,14 @@ def test_I4_subprocess_inherits_the_same_isolated_root():
     assert Path(info["root"]).resolve() != real, (
         "I4: subprocess resolved the repository data/ root (isolation lost)"
     )
+
+
+# --- I5 --------------------------------------------------------------------
+def test_I5_standalone_server_data_stays_under_worktree_logs():
+    repo_root = Path(__file__).resolve().parents[2]
+    with isolated_test_data_directory("isolation-probe-") as root:
+        resolved = root.resolve()
+        assert resolved.is_relative_to((repo_root / ".logs" / "test-data").resolve())
+        assert resolved != _real_root().resolve()
+        assert resolved.is_dir()
+    assert not resolved.exists()

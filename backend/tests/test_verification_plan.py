@@ -1,0 +1,342 @@
+"""Behavior tests for the changed-surface verification planner.
+
+The planner is deliberately exercised through its CLI in a real temporary Git
+repository. These tests pin observable selection results, not private helpers.
+"""
+from __future__ import annotations
+
+import subprocess
+import sys
+from pathlib import Path
+
+REPO_ROOT = Path(__file__).resolve().parents[2]
+PLANNER = REPO_ROOT / "scripts" / "plan-verification.py"
+
+
+def _git(root: Path, *args: str) -> str:
+    result = subprocess.run(
+        ["git", *args],
+        cwd=root,
+        check=True,
+        capture_output=True,
+        text=True,
+    )
+    return result.stdout.strip()
+
+
+def _commit(root: Path, message: str) -> str:
+    _git(root, "add", "-A")
+    _git(
+        root,
+        "-c",
+        "user.name=Verification Test",
+        "-c",
+        "user.email=verification@example.invalid",
+        "commit",
+        "-m",
+        message,
+    )
+    return _git(root, "rev-parse", "HEAD")
+
+
+def _repo(tmp_path: Path, files: dict[str, str]) -> tuple[Path, str]:
+    root = tmp_path / "repo"
+    root.mkdir()
+    _git(root, "init", "-q")
+    for name, content in files.items():
+        path = root / name
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(content, encoding="utf-8")
+    base = _commit(root, "base")
+    return root, base
+
+
+def _change(root: Path, name: str, content: str = "# changed\n") -> str:
+    path = root / name
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(content, encoding="utf-8")
+    return _commit(root, f"change {name}")
+
+
+def _plan(root: Path, base: str) -> tuple[subprocess.CompletedProcess[str], dict[str, str]]:
+    result = subprocess.run(
+        [sys.executable, str(PLANNER), "--root", str(root), "--base", base],
+        capture_output=True,
+        text=True,
+    )
+    values = dict(line.split("=", 1) for line in result.stdout.splitlines() if "=" in line)
+    return result, values
+
+
+def _tests(values: dict[str, str], key: str) -> list[str]:
+    raw = values.get(key, "")
+    return [item for item in raw.split(",") if item]
+
+
+def test_localized_backend_change_selects_matching_tests(tmp_path: Path) -> None:
+    root, base = _repo(
+        tmp_path,
+        {
+            "backend/app/services/text_chunker.py": "def chunk():\n    return []\n",
+            "backend/tests/test_text_chunker.py": "from app.services import text_chunker\n",
+            "backend/tests/test_health.py": "def test_health():\n    pass\n",
+        },
+    )
+    _change(root, "backend/app/services/text_chunker.py", "def chunk():\n    return ['x']\n")
+
+    result, values = _plan(root, base)
+
+    assert result.returncode == 0, result.stderr
+    assert values["run_docs"] == "true"
+    assert values["run_backend"] == "true"
+    assert values["backend_scope"] == "targeted"
+    assert _tests(values, "backend_tests") == ["tests/test_text_chunker.py"]
+    assert values["backend_architecture_gates"] == "once"
+    assert values["run_frontend"] == "false"
+    assert values["run_tauri"] == "false"
+
+
+def test_shared_backend_change_escalates_to_full_suite(tmp_path: Path) -> None:
+    root, base = _repo(
+        tmp_path,
+        {
+            "backend/app/storage/database.py": "def connect():\n    pass\n",
+            "backend/tests/test_database_connection.py": "def test_database():\n    pass\n",
+        },
+    )
+    _change(root, "backend/app/storage/database.py", "def connect():\n    return None\n")
+
+    result, values = _plan(root, base)
+
+    assert result.returncode == 0, result.stderr
+    assert values["backend_scope"] == "full"
+    assert values["backend_architecture_gates"] == "once"
+    assert values["fallback"] == "false"
+
+
+def test_localized_frontend_change_selects_companion_test(tmp_path: Path) -> None:
+    root, base = _repo(
+        tmp_path,
+        {
+            "frontend/src/lib/format.ts": "export const format = (value: string) => value\n",
+            "frontend/src/lib/format.test.ts": "import { format } from './format'\n",
+            "frontend/src/pages/OtherPage.test.tsx": "import { OtherPage } from './OtherPage'\n",
+        },
+    )
+    _change(root, "frontend/src/lib/format.ts", "export const format = (value: string) => value.trim()\n")
+
+    result, values = _plan(root, base)
+
+    assert result.returncode == 0, result.stderr
+    assert values["frontend_scope"] == "targeted"
+    assert _tests(values, "frontend_tests") == ["src/lib/format.test.ts"]
+    assert values["run_backend"] == "false"
+
+
+def test_shared_frontend_change_escalates_to_full_frontend_gate(tmp_path: Path) -> None:
+    root, base = _repo(
+        tmp_path,
+        {
+            "frontend/src/lib/api.ts": "export const api = true\n",
+            "frontend/src/lib/api.test.ts": "import { api } from './api'\n",
+        },
+    )
+    _change(root, "frontend/src/lib/api.ts", "export const api = false\n")
+
+    result, values = _plan(root, base)
+
+    assert result.returncode == 0, result.stderr
+    assert values["frontend_scope"] == "full"
+    assert values["run_backend"] == "false"
+
+
+def test_cross_surface_change_runs_both_targeted_gates(tmp_path: Path) -> None:
+    root, base = _repo(
+        tmp_path,
+        {
+            "backend/app/services/text_chunker.py": "def chunk():\n    return []\n",
+            "backend/tests/test_text_chunker.py": "from app.services import text_chunker\n",
+            "frontend/src/lib/format.ts": "export const format = (value: string) => value\n",
+            "frontend/src/lib/format.test.ts": "import { format } from './format'\n",
+        },
+    )
+    _change(root, "backend/app/services/text_chunker.py", "def chunk():\n    return ['x']\n")
+    _change(root, "frontend/src/lib/format.ts", "export const format = (value: string) => value.trim()\n")
+
+    result, values = _plan(root, base)
+
+    assert result.returncode == 0, result.stderr
+    assert values["backend_scope"] == "targeted"
+    assert values["frontend_scope"] == "targeted"
+    assert _tests(values, "backend_tests") == ["tests/test_text_chunker.py"]
+    assert _tests(values, "frontend_tests") == ["src/lib/format.test.ts"]
+
+
+def test_docs_only_change_does_not_run_product_suites(tmp_path: Path) -> None:
+    root, base = _repo(tmp_path, {"docs/README.md": "# Docs\n"})
+    _change(root, "docs/README.md", "# Docs\n\nUpdated.\n")
+
+    result, values = _plan(root, base)
+
+    assert result.returncode == 0, result.stderr
+    assert values["run_docs"] == "true"
+    assert values["run_backend"] == "false"
+    assert values["run_frontend"] == "false"
+    assert values["run_tauri"] == "false"
+
+
+def test_unknown_path_falls_back_to_full_tier_two(tmp_path: Path) -> None:
+    root, base = _repo(tmp_path, {"mystery.bin": "base\n"})
+    _change(root, "mystery.bin", "changed\n")
+
+    result, values = _plan(root, base)
+
+    assert result.returncode == 0, result.stderr
+    assert values["fallback"] == "true"
+    assert values["backend_scope"] == "full"
+    assert values["frontend_scope"] == "full"
+    assert values["run_tauri"] == "true"
+
+
+def test_invalid_base_falls_back_instead_of_guessing(tmp_path: Path) -> None:
+    root, _ = _repo(tmp_path, {"README.md": "# Readme\n"})
+    _change(root, "README.md", "# Readme\n\nChanged.\n")
+
+    result, values = _plan(root, "not-a-real-revision")
+
+    assert result.returncode == 0, result.stderr
+    assert values["fallback"] == "true"
+    assert values["backend_scope"] == "full"
+    assert values["frontend_scope"] == "full"
+    assert values["run_tauri"] == "true"
+
+
+def test_untracked_file_is_part_of_local_selection(tmp_path: Path) -> None:
+    root, base = _repo(tmp_path, {"README.md": "# Readme\n"})
+    (root / "backend/app/services/new_helper.py").parent.mkdir(parents=True, exist_ok=True)
+    (root / "backend/app/services/new_helper.py").write_text("VALUE = 1\n", encoding="utf-8")
+
+    result, values = _plan(root, base)
+
+    assert result.returncode == 0, result.stderr
+    assert values["changed_count"] == "1"
+    assert values["backend_scope"] == "full"
+
+
+def test_no_changes_is_usage_error_not_green_run(tmp_path: Path) -> None:
+    root, base = _repo(tmp_path, {"README.md": "# Readme\n"})
+
+    result, values = _plan(root, base)
+
+    assert result.returncode == 2
+    assert values == {}
+    assert "no changes" in result.stderr.lower()
+
+
+def test_tauri_change_runs_desktop_gate_only(tmp_path: Path) -> None:
+    root, base = _repo(tmp_path, {"frontend/src-tauri/src/lib.rs": "fn main() {}\n"})
+    _change(root, "frontend/src-tauri/src/lib.rs", "fn main() { println!(\"x\"); }\n")
+
+    result, values = _plan(root, base)
+
+    assert result.returncode == 0, result.stderr
+    assert values["run_tauri"] == "true"
+    assert values["run_backend"] == "false"
+    assert values["run_frontend"] == "false"
+
+
+def test_reading_backend_change_adds_subprocess_integration(tmp_path: Path) -> None:
+    root, base = _repo(
+        tmp_path,
+        {
+            "backend/app/api/documents.py": "router = None\n",
+            "backend/tests/test_documents_upload_api.py": "def test_upload():\n    pass\n",
+        },
+    )
+    _change(root, "backend/app/api/documents.py", "router = object()\n")
+
+    result, values = _plan(root, base)
+
+    assert result.returncode == 0, result.stderr
+    assert values["run_backend"] == "true"
+    assert values["run_frontend"] == "true"
+    assert values["frontend_scope"] == "integration"
+
+
+def test_validation_infrastructure_change_runs_its_regression_tests(tmp_path: Path) -> None:
+    root, base = _repo(
+        tmp_path,
+        {
+            "scripts/verify.sh": "#!/usr/bin/env bash\n",
+            "scripts/plan-verification.py": "print('plan')\n",
+            "backend/tests/test_verification_plan.py": "def test_plan():\n    pass\n",
+            "backend/tests/test_verify_script.py": "def test_script():\n    pass\n",
+        },
+    )
+    _change(root, "scripts/verify.sh", "#!/usr/bin/env bash\necho changed\n")
+
+    result, values = _plan(root, base)
+
+    assert result.returncode == 0, result.stderr
+    assert values["backend_scope"] == "targeted"
+    assert _tests(values, "backend_tests") == [
+        "tests/test_verification_plan.py",
+        "tests/test_verify_script.py",
+    ]
+
+
+def test_validation_change_cannot_narrow_a_shared_backend_change(tmp_path: Path) -> None:
+    root, base = _repo(
+        tmp_path,
+        {
+            "scripts/verify.sh": "#!/usr/bin/env bash\n",
+            "backend/tests/test_verification_plan.py": "def test_plan():\n    pass\n",
+            "backend/tests/test_verify_script.py": "def test_script():\n    pass\n",
+            "backend/app/storage/database.py": "def connect():\n    pass\n",
+        },
+    )
+    _change(root, "scripts/verify.sh", "#!/usr/bin/env bash\necho changed\n")
+    _change(root, "backend/app/storage/database.py", "def connect():\n    return None\n")
+
+    result, values = _plan(root, base)
+
+    assert result.returncode == 0, result.stderr
+    assert values["backend_scope"] == "full"
+
+
+def test_validation_change_keeps_localized_backend_regression(tmp_path: Path) -> None:
+    root, base = _repo(
+        tmp_path,
+        {
+            "scripts/verify.sh": "#!/usr/bin/env bash\n",
+            "backend/tests/test_verification_plan.py": "def test_plan():\n    pass\n",
+            "backend/tests/test_verify_script.py": "def test_script():\n    pass\n",
+            "backend/app/services/text_chunker.py": "def chunk():\n    return []\n",
+            "backend/tests/test_text_chunker.py": "from app.services import text_chunker\n",
+        },
+    )
+    _change(root, "scripts/verify.sh", "#!/usr/bin/env bash\necho changed\n")
+    _change(root, "backend/app/services/text_chunker.py", "def chunk():\n    return ['x']\n")
+
+    result, values = _plan(root, base)
+
+    assert result.returncode == 0, result.stderr
+    assert values["backend_scope"] == "targeted"
+    assert _tests(values, "backend_tests") == [
+        "tests/test_text_chunker.py",
+        "tests/test_verification_plan.py",
+        "tests/test_verify_script.py",
+    ]
+
+
+def test_packaging_script_change_falls_back_to_full_tier_two(tmp_path: Path) -> None:
+    root, base = _repo(tmp_path, {"scripts/package_windows_portable.ps1": "Write-Output 'package'\n"})
+    _change(root, "scripts/package_windows_portable.ps1", "Write-Output 'changed'\n")
+
+    result, values = _plan(root, base)
+
+    assert result.returncode == 0, result.stderr
+    assert values["fallback"] == "true"
+    assert values["backend_scope"] == "full"
+    assert values["frontend_scope"] == "full"
+    assert values["run_tauri"] == "true"
