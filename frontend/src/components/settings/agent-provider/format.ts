@@ -63,18 +63,30 @@ export function formatPricePerMtok(value: number, currency: string): string {
 }
 
 /**
- * 「测试连接」的一句话结论。三件事必须分得开：
+ * 「测试连接」的一句话结论。四件事必须分得开：
  *
  * - 没探测到（`httpStatus` 为 null 且不可达）= 网络不通；
  * - 探测到但被拒绝（401/403）= 鉴权失败，不是网络问题；
- * - 可达 = 正常，附带 HTTP 状态、耗时与模型数。
+ * - 列表可达、对话也通（`chatVerified`）= 已就绪；
+ * - 列表可达、对话没验或被拒（`chatVerified` 为 false）= 别写成「已就绪」。
+ *
+ * `chatVerified` 缺失（旧后端）时按「未验证」显示旧文案：不把没测过的事说成好，
+ * 也不制造一个它答不了的错误。
  *
  * 结果只用于这一次显示，不写库（后端 `.../test` 本身也不写）。
  */
 export function describeConnectionTest(test: AgentProviderConnectionTest): string {
   if (test.reachable) {
-    const parts = ['可达']
-    if (test.httpStatus !== null) parts.push(`HTTP ${test.httpStatus}`)
+    const parts: string[] = []
+    if (test.chatVerified === true) {
+      parts.push('已就绪')
+      if (test.chatHttpStatus != null) parts.push(`对话 HTTP ${test.chatHttpStatus}`)
+    } else if (test.chatVerified === false) {
+      parts.push(test.chatMessage?.trim() || '模型列表可读，未验证对话')
+    } else {
+      parts.push('可达（未验证对话）')
+      if (test.httpStatus !== null) parts.push(`HTTP ${test.httpStatus}`)
+    }
     if (test.latencyMs !== null) parts.push(`${test.latencyMs}ms`)
     parts.push(`返回 ${test.modelIds.length} 个模型`)
     return parts.join(' · ')
@@ -86,4 +98,15 @@ export function describeConnectionTest(test: AgentProviderConnectionTest): strin
     return '网络不通：没有拿到 HTTP 响应'
   }
   return `Provider 返回 HTTP ${test.httpStatus}`
+}
+
+/**
+ * 测试结果的语气，供样式分支使用：同一份三态结论，颜色不能比字更乐观。
+ * 「列表可读、对话被拒」不是成功色，否则用户只会看颜色。
+ */
+export type ConnectionTone = 'ok' | 'warn' | 'error'
+
+export function connectionTone(test: AgentProviderConnectionTest): ConnectionTone {
+  if (!test.reachable) return 'error'
+  return test.chatVerified === false ? 'warn' : 'ok'
 }
