@@ -88,6 +88,11 @@ function primaryThreadLink(): HTMLElement {
   return link
 }
 
+function activeSidebarHref() {
+  const sidebar = document.querySelector('aside.shell-sidebar')
+  return sidebar?.querySelector('a[aria-current="page"]')?.getAttribute('href') ?? null
+}
+
 function activeNavHref() {
   return mainNav().querySelector('a[aria-current="page"]')?.getAttribute('href') ?? null
 }
@@ -127,14 +132,17 @@ afterEach(() => {
 
 describe('学习线程极简导航与会话记忆', () => {
   it.each([
-    ['/learning', '/'],
-    ['/upload', '/'],
-    ['/notes', '/'],
-    ['/analysis/doc-1', '/'],
-    ['/threads/thread-1', '/'],
-  ] as const)('在 %s 点击主入口回到 %s', (initialPath, expected) => {
+    ['/learning', '/', '/'],
+    ['/upload', '/upload', '/'],
+    ['/notes', '/notes', '/'],
+    ['/analysis/doc-1', '/', '/'],
+    ['/threads/thread-1', '/', '/'],
+  ] as const)('在 %s 点击主入口回到 %s', (initialPath, initialActiveHref, expected) => {
     renderShell(initialPath)
-    expect(activeNavHref()).toBe('/')
+    expect(activeSidebarHref()).toBe(initialActiveHref)
+    if (initialActiveHref !== '/') {
+      expect(activeNavHref()).toBeNull()
+    }
 
     fireEvent.click(primaryThreadLink())
 
@@ -184,7 +192,8 @@ describe('学习线程极简导航与会话记忆', () => {
 
   it('hides learning sidebar in settings while preserving settings navigation', () => {
     renderShell('/upload')
-    expect(activeNavHref()).toBe('/')
+    expect(activeSidebarHref()).toBe('/upload')
+    expect(activeNavHref()).toBeNull()
 
     fireEvent.click(document.querySelector('aside.shell-sidebar footer a[href="/settings"]') as HTMLElement)
     expect(screen.getByTestId('path').textContent).toBe('/settings')

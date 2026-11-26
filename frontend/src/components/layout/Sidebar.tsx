@@ -1,19 +1,19 @@
 import { useState, type MouseEvent } from 'react'
-import { Compass, PanelLeftClose, PanelLeftOpen, Plus } from 'lucide-react'
+import { Compass, FileUp, PanelLeftClose, PanelLeftOpen } from 'lucide-react'
 import { Link, useLocation } from 'react-router-dom'
 
 import { ImportOrCreateModal } from '@/components/layout/ImportOrCreateModal'
 import { SidebarThreadsSection } from '@/components/layout/SidebarThreadsSection'
 import { Button } from '@/components/ui/button'
 import { navTargetPath, useActiveNavId } from '@/lib/chrome/nav-selection'
-import { isNavItemActive, PRIMARY_NAV, SETTINGS_NAV } from '@/lib/routes'
+import { isNavItemActive, PRIMARY_NAV, SETTINGS_NAV, UTILITY_NAV } from '@/lib/routes'
 import { cn } from '@/lib/utils'
 import { APP_DISPLAY_VERSION } from '@/lib/version'
 
 interface SidebarProps {
   collapsed?: boolean
   onToggle?: () => void
-  onNavigate?: (event: MouseEvent<HTMLAnchorElement>) => void
+  onNavigate?: (event?: MouseEvent<HTMLAnchorElement>) => void
   mobile?: boolean
 }
 
@@ -48,8 +48,21 @@ interface SidebarProps {
 export function Sidebar({ collapsed = false, onToggle, onNavigate, mobile = false }: SidebarProps) {
   const { pathname } = useLocation()
   const activeNavId = useActiveNavId(pathname)
+  const activeUtilityItem = UTILITY_NAV.find((item) => isNavItemActive(item, pathname)) ?? null
   const [importOpen, setImportOpen] = useState(false)
   const [refreshNonce, setRefreshNonce] = useState(0)
+  const primaryLinkClass = (active: boolean) =>
+    cn(
+      'shell-nav-link flex min-h-10 items-center gap-2.5 rounded-control py-2 text-sm transition-[color,background-color,border-color,transform] duration-150 ease-[var(--ease-desktop)] active:scale-[0.985]',
+      mobile
+        ? 'justify-start px-3'
+        : collapsed
+          ? 'mx-auto h-9 min-h-0 w-9 justify-center px-0'
+          : 'justify-center px-0 @[130px]:justify-start @[130px]:px-3',
+      active
+        ? 'border border-[var(--primary)] bg-[var(--primary)] font-semibold text-[var(--on-primary)] shadow-card hover:bg-[var(--primary-hover)]'
+        : 'border border-[var(--brand-border)] bg-[var(--brand-blue-soft)] font-medium text-[var(--primary)] hover:bg-[var(--surface-container)]',
+    )
   const linkClass = (active: boolean) =>
     cn(
       // 导航项：8px 圆角（控件层）、≥40px 可点高度、14px 正文；窄拖或折叠时自动居中成图标按钮。
@@ -128,7 +141,7 @@ export function Sidebar({ collapsed = false, onToggle, onNavigate, mobile = fals
           学习空间
         </p>
         {PRIMARY_NAV.map((item) => {
-          const active = activeNavId === item.id
+          const active = !activeUtilityItem && activeNavId === item.id
           const target = navTargetPath(item, activeNavId)
           const Icon = item.icon
           return (
@@ -140,10 +153,10 @@ export function Sidebar({ collapsed = false, onToggle, onNavigate, mobile = fals
               aria-current={active ? 'page' : false}
               aria-label={item.label}
               title={item.label}
-              className={linkClass(active)}
+              className={primaryLinkClass(active)}
               data-nav-id={item.id}
             >
-              <Icon aria-hidden="true" className="h-5 w-5 shrink-0" />
+              <Icon aria-hidden="true" className="h-4 w-4 shrink-0" />
               <span
                 className={cn(
                   'truncate',
@@ -158,14 +171,19 @@ export function Sidebar({ collapsed = false, onToggle, onNavigate, mobile = fals
         <button
           type="button"
           aria-label="导入或新建"
-          title="导入或新建"
+          title="导入资料、提问或粘贴片段"
+          data-testid="sidebar-import-trigger"
           onClick={() => setImportOpen(true)}
           className={cn(
-            'mt-1 flex min-h-9 w-full items-center gap-2.5 rounded-control border border-[var(--field-border)] bg-[var(--panel-bg)] px-2.5 py-1.5 text-sm font-medium text-[var(--ink)] transition-colors hover:bg-[var(--state-hover)] focus-visible:outline-2 focus-visible:outline-[var(--ring)]',
-            collapsed && !mobile ? 'justify-center px-0' : '',
+            'flex min-h-9 items-center gap-2.5 rounded-control border border-transparent bg-transparent py-1.5 text-xs font-medium text-[var(--secondary)] transition-colors hover:border-[var(--border)] hover:bg-[var(--state-hover)] hover:text-[var(--ink)] focus-visible:outline-2 focus-visible:outline-[var(--ring)]',
+            mobile
+              ? 'w-full justify-start px-3'
+              : collapsed
+                ? 'mx-auto h-9 min-h-0 w-9 justify-center px-0'
+                : 'w-full justify-center px-0 @[130px]:justify-start @[130px]:px-3',
           )}
         >
-          <Plus aria-hidden="true" className="h-4 w-4 shrink-0 text-[var(--primary)]" />
+          <FileUp aria-hidden="true" className="h-4 w-4 shrink-0 text-[var(--secondary)]" />
           <span
             className={cn(
               'truncate whitespace-nowrap',
@@ -179,7 +197,7 @@ export function Sidebar({ collapsed = false, onToggle, onNavigate, mobile = fals
       <div className="min-h-0 flex-1 overflow-y-auto px-2 pb-2">
         <SidebarThreadsSection
           collapsed={Boolean(collapsed && !mobile)}
-          onNavigate={onNavigate ? () => onNavigate({} as MouseEvent<HTMLAnchorElement>) : undefined}
+          onNavigate={onNavigate ? () => onNavigate() : undefined}
           refreshNonce={refreshNonce}
         />
       </div>
@@ -189,6 +207,39 @@ export function Sidebar({ collapsed = false, onToggle, onNavigate, mobile = fals
         onImported={() => setRefreshNonce((n) => n + 1)}
       />
       <footer className="mt-auto shrink-0 border-t border-[var(--border)] bg-[var(--surface)] px-2 py-2.5">
+        <div
+          role="group"
+          aria-label="工具入口"
+          className="mb-1.5 space-y-0.5 border-b border-[var(--border-soft)] pb-1.5"
+        >
+          {UTILITY_NAV.map((item) => {
+            const Icon = item.icon
+            const active = isNavItemActive(item, pathname)
+            return (
+              <Link
+                key={item.id}
+                to={item.to}
+                replace={item.to === pathname}
+                onClick={onNavigate}
+                aria-current={active ? 'page' : false}
+                aria-label={item.label}
+                title={item.label}
+                data-nav-id={item.id}
+                className={linkClass(active)}
+              >
+                <Icon aria-hidden="true" className="h-5 w-5 shrink-0" />
+                <span
+                  className={cn(
+                    'truncate',
+                    mobile ? 'inline' : collapsed ? 'hidden' : 'hidden @[130px]:inline',
+                  )}
+                >
+                  {item.label}
+                </span>
+              </Link>
+            )
+          })}
+        </div>
         <Link
           to={SETTINGS_NAV.to}
           onClick={onNavigate}
