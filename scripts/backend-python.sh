@@ -4,17 +4,11 @@ set -euo pipefail
 repository_root="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd -P)"
 backend_root="$repository_root/backend"
 backend_python="$backend_root/.venv/bin/python"
-tmp_parent="$repository_root/.logs/tmp"
 
 if [[ ! -x "$backend_python" ]]; then
     echo "BLOCKED: backend/.venv is missing; follow the setup in backend/README.md." >&2
     exit 1
 fi
-
-mkdir -p "$tmp_parent" || { echo "BLOCKED: cannot create $tmp_parent" >&2; exit 1; }
-tmp_root="$(mktemp -d "$tmp_parent/backend-XXXXXX")" \
-    || { echo "BLOCKED: cannot create a backend temporary root under $tmp_parent" >&2; exit 1; }
-export TMPDIR="$tmp_root"
 
 cd -- "$backend_root"
 

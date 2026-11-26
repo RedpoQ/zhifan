@@ -151,10 +151,9 @@ remain a GitHub repository setting.
 - **Backend data:** the autouse pytest fixture redirects the default data root to
   a unique directory under the active worktree's `.logs/`. Subprocesses inherit
   `ZHIFAN_IPC_DATA_DIR`. The real `data/` fingerprint must remain unchanged.
-- **Backend temporary files:** `scripts/backend-python.sh` sets `TMPDIR` to a
-  unique directory under the active worktree's `.logs/tmp/`. Pytest removes
-  temporary files after successful sessions and retains one failed session for
-  diagnosis.
+- **Backend temporary files:** pytest uses a unique temporary root for each
+  session. Successful sessions remove their temporary files; one failed session
+  is retained for diagnosis.
 - **Standalone integration servers:** temporary data directories live under the
   active worktree's `.logs/test-data/`, not the system temporary directory.
 - **Ports:** frontend integration tests bind an ephemeral loopback port. Ports
