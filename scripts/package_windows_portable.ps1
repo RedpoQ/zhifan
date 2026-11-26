@@ -359,10 +359,17 @@ $cargoMetadataText = (& cargo metadata --no-deps --format-version 1 --manifest-p
 if ($LASTEXITCODE -ne 0 -or [string]::IsNullOrWhiteSpace($cargoMetadataText)) {
     throw "cargo metadata failed; cannot resolve the cargo target directory"
 }
-$cargoMetadata = $cargoMetadataText | ConvertFrom-Json
-$cargoTargetDirectory = [string]$cargoMetadata.target_directory
-if ([string]::IsNullOrWhiteSpace($cargoTargetDirectory) -or $cargoTargetDirectory -eq "") {
+# Read the one field with a regex instead of ``ConvertFrom-Json``: cargo writes
+# UTF-8, Windows PowerShell 7 decodes native output with the console code page,
+# and a crate description in Chinese (this one has one) then corrupts the JSON.
+# ``target_directory`` is a path, so the match is lossless even when other
+# strings in the same document arrive mangled.
+if ($cargoMetadataText -notmatch '"target_directory"\s*:\s*"((?:[^"\\]|\\.)*)"') {
     throw "cargo metadata returned no target_directory"
+}
+$cargoTargetDirectory = $Matches[1].Replace('\\', '\')
+if ([string]::IsNullOrWhiteSpace($cargoTargetDirectory)) {
+    throw "cargo metadata returned an empty target_directory"
 }
 Write-Host "cargo target directory: $cargoTargetDirectory"
 $targetReleaseDir = Join-Path $cargoTargetDirectory "$targetTriple\release"
