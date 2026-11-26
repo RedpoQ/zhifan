@@ -6,7 +6,7 @@ import { AgentToggle } from '@/components/layout/AgentToggle'
 import { ModelGuidance } from '@/components/model/ModelGuidance'
 import { Button } from '@/components/ui/button'
 import { getAgentCapability, TERMINAL_RUN_STATES } from '@/lib/clients/agent'
-import type { AgentCapability, TeachingMode } from '@/lib/clients/agent'
+import type { AgentCapability, RunState, TeachingMode } from '@/lib/clients/agent'
 import type { RunTrackerSnapshot } from '@/lib/clients/agent-runs'
 import {
   agentSession,
@@ -272,7 +272,7 @@ function AgentPanel({ focusToken }: { focusToken: number }) {
         data-state="ready"
         className="shrink-0 border-b border-[var(--border)] px-3 py-2 text-xs text-[var(--secondary)]"
       >
-        可用
+        教练已就绪
       </p>
       <AgentComposer focusToken={focusToken} />
     </>
@@ -524,6 +524,16 @@ const STATE_GROUP_LABELS: Record<string, string> = {
   observed: '系统观察到的',
 }
 
+const RUN_STATE_LABELS: Record<RunState, string> = {
+  queued: '正在准备回复…',
+  running: '教练正在思考并回复…',
+  awaiting_confirmation: '等待你确认内容改动',
+  completed: '本轮回复已完成',
+  failed: '本轮回复未能完成',
+  cancelled: '已停止本轮回复',
+  interrupted: '本轮回复已中断',
+}
+
 function LearningStateView({
   state,
   status,
@@ -535,49 +545,54 @@ function LearningStateView({
 }) {
   const fields = collectStateFields(state, '', null, [])
   return (
-    <section
+    <details
       data-testid={`agent-learning-state-${status}`}
       data-state-status={status}
-      className="mt-2 space-y-1 rounded-lg border border-[var(--border)] bg-[var(--panel-bg)] p-2 text-xs leading-5"
+      className="mt-2 rounded-lg border border-[var(--border)] bg-[var(--panel-bg)] p-2 text-xs leading-5"
     >
-      <p data-testid={`agent-learning-state-${status}-title`} className="text-[var(--secondary)]">
-        {status === 'prepared'
-          ? '学习状态快照 · 准备发送（预览，尚未创建运行）'
-          : `学习状态快照 · 实际发送（来自运行 ${runId ?? '未知'}）`}
-      </p>
-      {Object.keys(state).map((group) => (
-        <div key={group} data-testid={`agent-learning-state-group-${group}`} className="space-y-0.5">
-          <p className="text-[var(--ink)]">
-            {STATE_GROUP_LABELS[group] ?? group}（{group}）
-          </p>
-          <dl className="space-y-0.5 pl-2">
-            {fields
-              .filter((field) => field.path === group || /^[^.[]+/.exec(field.path)?.[0] === group)
-              .map((field, index) => {
-                const described = describeStateField(field)
-                return (
-                  <div
-                    key={`${field.path}#${index}`}
-                    data-field-path={field.path}
-                    data-field-provided={described.provided ? 'yes' : 'no'}
-                  >
-                    <dt className="inline break-all text-[var(--secondary)]">{field.path}：</dt>
-                    <dd
-                      className={
-                        described.provided
-                          ? 'inline break-all text-[var(--ink)]'
-                          : 'inline break-all text-[var(--secondary)]'
-                      }
+      <summary className="cursor-pointer select-none text-[var(--secondary)] hover:text-[var(--ink)]">
+        {status === 'prepared' ? '查看即将附带的学习记录详情' : '查看本轮已发送的学习记录详情'}
+      </summary>
+      <div className="mt-2 space-y-1 border-t border-[var(--border-soft)] pt-1.5">
+        <p data-testid={`agent-learning-state-${status}-title`} className="text-[var(--secondary)]">
+          {status === 'prepared'
+            ? '准备发送（发送前预览，尚未发出）'
+            : `本轮实际发送（记录编号 ${runId ?? '未知'}）`}
+        </p>
+        {Object.keys(state).map((group) => (
+          <div key={group} data-testid={`agent-learning-state-group-${group}`} className="space-y-0.5">
+            <p className="text-[var(--ink)]">
+              {STATE_GROUP_LABELS[group] ?? group}
+            </p>
+            <dl className="space-y-0.5 pl-2">
+              {fields
+                .filter((field) => field.path === group || /^[^.[]+/.exec(field.path)?.[0] === group)
+                .map((field, index) => {
+                  const described = describeStateField(field)
+                  return (
+                    <div
+                      key={`${field.path}#${index}`}
+                      data-field-path={field.path}
+                      data-field-provided={described.provided ? 'yes' : 'no'}
                     >
-                      {described.text}
-                    </dd>
-                  </div>
-                )
-              })}
-          </dl>
-        </div>
-      ))}
-    </section>
+                      <dt className="inline break-all text-[var(--secondary)]">{field.path}：</dt>
+                      <dd
+                        className={
+                          described.provided
+                            ? 'inline break-all text-[var(--ink)]'
+                            : 'inline break-all text-[var(--secondary)]'
+                        }
+                      >
+                        {described.text}
+                      </dd>
+                    </div>
+                  )
+                })}
+            </dl>
+          </div>
+        ))}
+      </div>
+    </details>
   )
 }
 
@@ -909,10 +924,16 @@ function LearningContextSection() {
         <div className="flex items-center justify-between gap-2">
           <p data-testid="agent-context-summary" className="min-w-0 truncate text-xs text-[var(--secondary)]">
             {threadPreview
-              ? `线程 rev.${threadPreview.revision}${
-                  threadPreview.note?.revision ? ` · 草稿 rev.${threadPreview.note.revision}` : ''
-                } · ${threadPreview.checkpoints.length} 条经过`
-              : `正在同步线程「${bridge.title ?? '当前课题'}」上下文…`}
+              ? `${
+                  threadPreview.note?.revision
+                    ? '已同步当前课题与最新草稿'
+                    : '已同步当前课题（暂无草稿内容）'
+                }${
+                  threadPreview.checkpoints.length > 0
+                    ? ` · ${threadPreview.checkpoints.length} 条学习记录`
+                    : ''
+                }`
+              : `正在同步「${bridge.title ?? '当前课题'}」的学习内容…`}
           </p>
           <Button
             type="button"
@@ -932,7 +953,7 @@ function LearningContextSection() {
         {context.stale ? (
           <div className="mt-1.5 space-y-1">
             <p role="status" data-testid="agent-context-stale" className="text-xs leading-5 text-[var(--secondary)]">
-              草稿或线程已更新：确认最新版本后继续发送。
+              草稿或课题内容有更新，确认同步后再继续发送。
             </p>
             <Button
               variant="secondary"
@@ -941,7 +962,7 @@ function LearningContextSection() {
               onClick={() => void agentSession.confirmContext()}
               disabled={context.loading}
             >
-              我确认，用最新内容发送
+              同步最新内容
             </Button>
           </div>
         ) : null}
@@ -1129,7 +1150,7 @@ const TEACHING_MODE_OPTIONS: { mode: TeachingMode; label: string; hint: string }
 const SUGGESTED_PROMPTS: Record<TeachingMode, readonly { label: string; prompt: string }[]> = {
   guided: [
     { label: '先诊再讲', prompt: '先出一道小问题诊断我对当前内容的理解，再按我的回答讲解。' },
-    { label: '查漏补缺', prompt: '结合我的学习快照，挑一个最容易混淆的点考考我。' },
+    { label: '查漏补缺', prompt: '结合我最近的学习记录，挑一个最容易混淆的点考考我。' },
   ],
   direct_answer: [
     { label: '核心拆解', prompt: '用清晰的结构和一个具体例子，直接拆解当前的核心概念。' },
@@ -1149,7 +1170,7 @@ const THREAD_SUGGESTED_PROMPTS: Record<TeachingMode, readonly { label: string; p
   ],
   direct_answer: [
     { label: '直接拆解卡点', prompt: '请结合我当前的线程问题和草稿，用步骤和正反边界直接拆解核心机理。' },
-    { label: '生成图解对比卡', prompt: '请调用 artifact.create 工具，把当前核心边界做成一个 OpenUI 图解卡（包含 comparison、steps 和 1 道检验题）。' },
+    { label: '生成图解对比卡', prompt: '请把当前问题的核心边界整理成一张互动图解卡，包含正反对比、推理步骤和 1 道检验题。' },
   ],
   independent_practice: [
     { label: '让我自己试讲', prompt: '先别给参考解，让我按现在的理解试讲一遍，你帮我听哪一步断了。' },
@@ -1427,7 +1448,7 @@ function AgentComposer({ focusToken = 0 }: { focusToken?: number }) {
         {snapshot ? (
           <>
             <p className="text-xs text-[var(--secondary)]" data-testid="agent-run-state" data-state={snapshot.state}>
-              运行状态：{snapshot.state}
+              {RUN_STATE_LABELS[snapshot.state] ?? '处理中…'}
               {snapshot.error ? ` · ${snapshot.error}` : ''}
             </p>
             {snapshot.state === 'awaiting_confirmation' || toolActions.length > 0 ? (
@@ -1441,7 +1462,7 @@ function AgentComposer({ focusToken = 0 }: { focusToken?: number }) {
             ) : null}
             {!transcriptHasRun ? (
               <p className="whitespace-pre-wrap leading-6 text-[var(--ink)]" data-testid="agent-reply">
-                {reply || '（等待模型输出）'}
+                {reply || '正在等待教练回复…'}
               </p>
             ) : null}
             {snapshot.run?.errorMessage ? (
@@ -1458,7 +1479,7 @@ function AgentComposer({ focusToken = 0 }: { focusToken?: number }) {
           </>
         ) : messages.length === 0 ? (
           <p data-testid="agent-empty-guidance" className="break-words text-xs leading-relaxed text-[var(--secondary)]">
-            在这里提问或让它操作应用。回答与工具反馈只显示在本面板，长内容会作为内容视图在中央工作区打开。
+            在这里向教练提问、检查草稿或请求出题。简短回复会直接显示在这里，长图解与笔记会在中央工作区打开。
           </p>
         ) : null}
         {latestArtifactId ? (
@@ -1495,7 +1516,7 @@ function AgentComposer({ focusToken = 0 }: { focusToken?: number }) {
                 data-testid="agent-stop-blocked"
                 onClick={() => void agentSession.stopBlockedRun()}
               >
-                停止那次运行
+                停止之前的回复
               </Button>
             ) : null}
           </div>
@@ -1570,7 +1591,7 @@ function AgentComposer({ focusToken = 0 }: { focusToken?: number }) {
             ))}
           </div>
         ) : null}
-        <label className="sr-only" htmlFor="agent-input">给 Agent 的消息</label>
+        <label className="sr-only" htmlFor="agent-input">给教练的消息</label>
         <textarea
           id="agent-input"
           ref={inputRef}
@@ -1624,7 +1645,7 @@ function AgentComposer({ focusToken = 0 }: { focusToken?: number }) {
         </div>
         {runActive ? (
           <p role="status" data-testid="agent-run-active-notice" className="text-xs leading-5 text-[var(--secondary)]">
-            上一个运行仍在进行中：等它结束，或先点“停止”再发送。
+            教练还在回复上一条：等它完成，或先点“停止”再发送。
           </p>
         ) : null}
         {context.stale ? (

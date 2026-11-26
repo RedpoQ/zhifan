@@ -870,8 +870,11 @@ describe('学习状态快照预览', () => {
     }
     const prepared = await selectGoalAndPreview(preparedState)
 
-    // Before any run exists there is only the "准备发送" block.
+    // Before any run exists there is only the "准备发送" block, collapsed by default inside <details>.
     expect(screen.queryByTestId('agent-learning-state-sent')).not.toBeInTheDocument()
+    expect(prepared.tagName).toBe('DETAILS')
+    expect(prepared).not.toHaveAttribute('open')
+    expect(prepared.textContent).not.toMatch(/学习状态快照|尚未创建运行/)
     expect(within(prepared).getByTestId('agent-learning-state-prepared-title')).toHaveTextContent(
       '准备发送',
     )
@@ -896,8 +899,11 @@ describe('学习状态快照预览', () => {
     expect(createRun.mock.calls[0]![0].context).toMatchObject({ snapshotAt: STAMP.snapshotAt })
 
     const sent = await screen.findByTestId('agent-learning-state-sent')
+    expect(sent.tagName).toBe('DETAILS')
+    expect(sent).not.toHaveAttribute('open')
+    expect(sent.textContent).not.toMatch(/学习状态快照|来自运行/)
     expect(within(sent).getByTestId('agent-learning-state-sent-title')).toHaveTextContent(
-      '实际发送（来自运行 run_1）',
+      '本轮实际发送（记录编号 run_1）',
     )
     expect(sent).toHaveTextContent('实际发送的标准')
     expect(sent).not.toHaveTextContent('准备发送的标准')
