@@ -22,7 +22,11 @@ def test_resolves_and_allows_only_supported_rust_host_targets() -> None:
     assert '"x86_64-pc-windows-gnu"' in source
     assert "$allowedTargets -cnotcontains $targetTriple" in source
     assert 'npx tauri build --no-bundle --target $targetTriple' in source
-    assert 'src-tauri\\target\\$targetTriple\\release' in source
+    assert 'cargo metadata --no-deps --format-version 1' in source
+    assert '"target_directory"' in source
+    assert '$targetReleaseDir = Join-Path $cargoTargetDirectory "$targetTriple\\release"' in source
+    assert '$builtExe.LastWriteTime -lt $buildStartedAt.AddSeconds(-5)' in source
+    assert 'src-tauri\\target\\$targetTriple\\release' not in source
     assert 'src-tauri\\target\\release\\zhifan-desktop.exe' not in source
 
 
