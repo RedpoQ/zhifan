@@ -1,4 +1,4 @@
-import { fireEvent, render, screen, waitFor, within } from '@testing-library/react'
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { MemoryRouter, Route, Routes } from 'react-router-dom'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
@@ -7,7 +7,7 @@ import { AgentToggle } from '@/components/layout/AgentToggle'
 import { TopNav } from '@/components/layout/TopNav'
 import { getDocuments, getLearningUnitReading, getLearningUnits } from '@/lib/api'
 import { agentSession } from '@/lib/agent/session-store'
-import { resetChromeLayout } from '@/lib/chrome/layout-preferences'
+import { resetChromeLayout, setAgentOpen } from '@/lib/chrome/layout-preferences'
 import {
   createRun,
   getAgentCapability,
@@ -905,5 +905,56 @@ describe('StudyThreadPage (V4 multi-pane workbench)', () => {
     expect(draftBody.className).toContain('resize-y')
     expect(draftBody.className).toContain('focus-visible:outline-2')
     expect(draftBody.className).toContain('placeholder:text-[var(--muted)]')
+  })
+
+  it('shows a one-time dismissible coach entry hint on first visit and remembers it (#158)', async () => {
+    getBundleMock.mockResolvedValue(fixtureBundle())
+    const first = renderThread()
+
+    const hint = await screen.findByTestId('coach-entry-hint')
+    expect(hint).toHaveAttribute('role', 'note')
+    expect(hint).toHaveTextContent('右上角「教练」')
+    expect(localStorage.getItem('zhifan.thread.coach-entry-hint-seen:v1')).toBe('1')
+
+    fireEvent.click(within(hint).getByRole('button', { name: '知道了，关闭教练入口提示' }))
+    expect(screen.queryByTestId('coach-entry-hint')).not.toBeInTheDocument()
+    first.unmount()
+
+    renderThread()
+    await screen.findByRole('heading', { name: '周五实验报告汇报' })
+    expect(screen.queryByTestId('coach-entry-hint')).not.toBeInTheDocument()
+  })
+
+  it('does not show the coach entry hint again on subsequent thread visits even if ignored (#158)', async () => {
+    getBundleMock.mockResolvedValue(fixtureBundle())
+    const first = renderThread()
+
+    await screen.findByTestId('coach-entry-hint')
+    expect(localStorage.getItem('zhifan.thread.coach-entry-hint-seen:v1')).toBe('1')
+    first.unmount()
+
+    renderThread('thread-second')
+    await screen.findByRole('heading', { name: '周五实验报告汇报' })
+    expect(screen.queryByTestId('coach-entry-hint')).not.toBeInTheDocument()
+  })
+
+  it('hides the coach entry hint when opening coach dock and does not restore it on close (#158)', async () => {
+    getBundleMock.mockResolvedValue(fixtureBundle())
+    render(
+      <MemoryRouter initialEntries={['/threads/thread-dc690bdda0044b4ab4e0c9cb0ada34e3']}>
+        <TopNav actions={<AgentToggle />} />
+        <Routes>
+          <Route path="/threads/:threadId" element={<StudyThreadPage />} />
+        </Routes>
+        <AgentDock />
+      </MemoryRouter>,
+    )
+
+    expect(await screen.findByTestId('coach-entry-hint')).toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: '打开教练' }))
+    expect(screen.queryByTestId('coach-entry-hint')).not.toBeInTheDocument()
+
+    act(() => setAgentOpen(false))
+    expect(screen.queryByTestId('coach-entry-hint')).not.toBeInTheDocument()
   })
 })
