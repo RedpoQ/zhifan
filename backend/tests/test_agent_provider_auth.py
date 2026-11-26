@@ -496,6 +496,10 @@ def test_the_probe_reads_the_credential_once(
         def get(self, _url: str, **_kwargs: object) -> _Response:
             return _Response()
 
+        # The probe also sends one 1-token chat (#173); this provider accepts it.
+        def post(self, _url: str, **_kwargs: object) -> _Response:
+            return _Response()
+
     service._http_client = lambda **_kwargs: _Client()
     probe = service.test_connection("deepseek")
 

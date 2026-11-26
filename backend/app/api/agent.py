@@ -486,6 +486,14 @@ class ConnectionTestResponse(BaseModel):
     latencyMs: int | None = None
     modelIds: list[str] = Field(default_factory=list)
     message: str
+    # "The model list answered" and "a run would actually talk" are two facts
+    # (#173). ``chatVerified`` is the second one; ``chatErrorCode`` is the frozen
+    # domain code (``AUTH_INVALID`` / ``MODEL_NOT_ENTITLED`` / ...) when the chat
+    # probe was refused, and ``None`` when it succeeded or was skipped.
+    chatVerified: bool = False
+    chatHttpStatus: int | None = None
+    chatMessage: str = ""
+    chatErrorCode: str | None = None
     # The same readiness the provider list/capability report, so "HTTP 401" can
     # be explained as a missing key rather than only as a server answer.
     authMode: str | None = None
@@ -1099,7 +1107,7 @@ def delete_provider(provider_id: str) -> Response:
     "/agent/providers/{provider_id}/test", response_model=ConnectionTestResponse
 )
 def test_provider_connection(provider_id: str) -> ConnectionTestResponse:
-    """Probe the provider's own ``/models`` endpoint (a real request)."""
+    """Probe the provider: a real ``/models`` read, then one real 1-token chat."""
 
     try:
         probe = _providers().test_connection(provider_id)
