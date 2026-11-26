@@ -17,7 +17,7 @@ Run only when merging to `main`, tagging a release, touching `frontend/src-tauri
 
 - Full backend suite:
   ```bash
-  bash scripts/backend-python.sh -m pytest
+  bash scripts/backend-python.sh -m pytest --durations=25
   ```
 - Fast frontend full unit suite (excludes heavy subprocess `*.integration.test.tsx`):
   ```bash
