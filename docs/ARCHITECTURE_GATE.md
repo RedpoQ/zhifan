@@ -73,15 +73,16 @@ G1/G2/G10 共用同一个边界检测器，key 规则一致：
 
 运行：
 
+日常验证使用 `scripts/verify.sh`。定向后端验证会把四个门禁文件和业务测试放在
+同一个 pytest 命令中；全量后端验证只跑一次 pytest，门禁文件会被正常收集。
+
 ```bash
-bash scripts/backend-python.sh -m pytest \
-  tests/test_architecture_gate_imports.py \
-  tests/test_architecture_gate_review_sql.py \
-  tests/test_architecture_gate_sqlite.py \
-  tests/test_architecture_gate_frontend.py
+bash scripts/verify.sh backend --test tests/test_health.py
+bash scripts/verify.sh backend --full
 ```
 
-（仓库根目录的 shell 不会展开 `tests/` 下的 glob，pytest 也不展开；新增规则时按文件名列出。）
+修改门禁规则或基线时，按 `docs/TEST_GATE.md` 使用全量后端验证。不要再先单独跑
+四个门禁文件、再跑全量套件；那会重复执行同一批测试。
 
 ## 基线
 

@@ -283,19 +283,14 @@ def _select_backend(
     explicit_tests: set[str],
     validation: bool,
 ) -> tuple[str, tuple[str, ...], str | None]:
-    if validation:
-        candidates = set(explicit_tests)
-        candidates.update(test for test in VALIDATION_TESTS if (root / "backend" / test).is_file())
-        if candidates:
-            return "targeted", tuple(sorted(candidates)), None
-        return "full", (), "validation regression tests are missing"
-
     if any(_backend_full(path) for path in production):
         return "full", (), "shared backend boundary changed"
     if len(production) > 8:
         return "full", (), "too many backend modules changed for safe targeting"
 
     candidates = set(explicit_tests)
+    if validation:
+        candidates.update(test for test in VALIDATION_TESTS if (root / "backend" / test).is_file())
     if production:
         test_files = _backend_tests(root)
         contents = {
@@ -318,6 +313,8 @@ def _select_backend(
             return "full", (), "no backend regression test could be selected safely"
         if len(candidates) > 40:
             return "full", (), "backend impact is too broad for targeted validation"
+    elif validation and not candidates:
+        return "full", (), "validation regression tests are missing"
     return "targeted", tuple(sorted(candidates)), None
 
 

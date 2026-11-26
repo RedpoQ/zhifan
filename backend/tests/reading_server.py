@@ -2,16 +2,16 @@
 import json
 import os
 import sys
-import tempfile
 from pathlib import Path
 
 import uvicorn
 
 from app import main
 from app.storage import database
+from env_isolation import isolated_test_data_directory
 
 if __name__ == "__main__":
-    with tempfile.TemporaryDirectory(prefix="zhifan-reading-test-") as directory:
+    with isolated_test_data_directory("zhifan-reading-test-") as directory:
         root = Path(directory)
         database.get_default_data_dir = lambda: root
         database.get_default_database_path = lambda: root / "index" / "zhifan.sqlite3"

@@ -10,6 +10,8 @@ if [[ ! -x "$backend_python" ]]; then
     exit 1
 fi
 
+cd -- "$backend_root"
+
 "$backend_python" -c '
 from pathlib import Path
 import sys
@@ -19,7 +21,11 @@ print(f"executable={sys.executable}", flush=True)
 print(f"Python version={actual}", flush=True)
 if actual != expected:
     raise SystemExit(f"BLOCKED: expected Python {expected}, found {actual}")
+import app
+imported = Path(app.__file__).resolve()
+if not imported.is_relative_to(Path.cwd().resolve()):
+    raise SystemExit(f"BLOCKED: imported app from {imported}, expected the active worktree {Path.cwd().resolve()}")
+print(f"app={imported}", flush=True)
 ' "$backend_root/.python-version"
 
-cd -- "$backend_root"
 exec "$backend_python" "$@"

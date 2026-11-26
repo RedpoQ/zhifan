@@ -22,9 +22,18 @@ to drift.
 from __future__ import annotations
 
 import os
+import signal
+import threading
+from contextlib import contextmanager
+from pathlib import Path
+from tempfile import TemporaryDirectory
 
 #: A ``None`` value means "the name was not set before the test".
 EnvSnapshot = dict[str, "str | None"]
+
+
+def _terminate_cleanly(_signum, _frame) -> None:
+    raise SystemExit(0)
 
 
 def llm_env_names() -> tuple[str, ...]:
@@ -58,9 +67,29 @@ def environment_matches(snapshot: EnvSnapshot) -> bool:
     return {name: os.environ.get(name) for name in snapshot} == snapshot
 
 
+@contextmanager
+def isolated_test_data_directory(prefix: str):
+    """Yield a unique data root under the active worktree's .logs directory."""
+
+    repo_root = Path(__file__).resolve().parents[2]
+    log_root = repo_root / ".logs" / "test-data"
+    log_root.mkdir(parents=True, exist_ok=True)
+    with TemporaryDirectory(prefix=prefix, dir=log_root) as directory:
+        previous_handler = None
+        if threading.current_thread() is threading.main_thread():
+            previous_handler = signal.getsignal(signal.SIGTERM)
+            signal.signal(signal.SIGTERM, _terminate_cleanly)
+        try:
+            yield Path(directory)
+        finally:
+            if previous_handler is not None:
+                signal.signal(signal.SIGTERM, previous_handler)
+
+
 __all__ = [
     "EnvSnapshot",
     "environment_matches",
+    "isolated_test_data_directory",
     "llm_env_names",
     "restore_llm_environment",
     "snapshot_llm_environment",

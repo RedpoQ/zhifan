@@ -283,3 +283,47 @@ def test_validation_infrastructure_change_runs_its_regression_tests(tmp_path: Pa
         "tests/test_verification_plan.py",
         "tests/test_verify_script.py",
     ]
+
+
+def test_validation_change_cannot_narrow_a_shared_backend_change(tmp_path: Path) -> None:
+    root, base = _repo(
+        tmp_path,
+        {
+            "scripts/verify.sh": "#!/usr/bin/env bash\n",
+            "backend/tests/test_verification_plan.py": "def test_plan():\n    pass\n",
+            "backend/tests/test_verify_script.py": "def test_script():\n    pass\n",
+            "backend/app/storage/database.py": "def connect():\n    pass\n",
+        },
+    )
+    _change(root, "scripts/verify.sh", "#!/usr/bin/env bash\necho changed\n")
+    _change(root, "backend/app/storage/database.py", "def connect():\n    return None\n")
+
+    result, values = _plan(root, base)
+
+    assert result.returncode == 0, result.stderr
+    assert values["backend_scope"] == "full"
+
+
+def test_validation_change_keeps_localized_backend_regression(tmp_path: Path) -> None:
+    root, base = _repo(
+        tmp_path,
+        {
+            "scripts/verify.sh": "#!/usr/bin/env bash\n",
+            "backend/tests/test_verification_plan.py": "def test_plan():\n    pass\n",
+            "backend/tests/test_verify_script.py": "def test_script():\n    pass\n",
+            "backend/app/services/text_chunker.py": "def chunk():\n    return []\n",
+            "backend/tests/test_text_chunker.py": "from app.services import text_chunker\n",
+        },
+    )
+    _change(root, "scripts/verify.sh", "#!/usr/bin/env bash\necho changed\n")
+    _change(root, "backend/app/services/text_chunker.py", "def chunk():\n    return ['x']\n")
+
+    result, values = _plan(root, base)
+
+    assert result.returncode == 0, result.stderr
+    assert values["backend_scope"] == "targeted"
+    assert _tests(values, "backend_tests") == [
+        "tests/test_text_chunker.py",
+        "tests/test_verification_plan.py",
+        "tests/test_verify_script.py",
+    ]

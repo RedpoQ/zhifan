@@ -32,8 +32,8 @@ Four checks, all purely static (no imports of app code, no network, no writes):
    ``[<file>.md](path) §N`` forms are read; a bare ``§N`` without a file name is
    left to check 3 so this check never guesses an owner.
 
-This is a maintenance aid, not a gate. It is not wired into CI and adds no
-pass/fail power to docs/TEST_GATE.md.
+This is the documentation gate in ``docs/TEST_GATE.md``. ``scripts/verify.sh docs``
+runs it locally, and the CI docs job runs the same verifier mode.
 
 Usage:
     python3 scripts/check_docs_links.py [--repo-root PATH] [-v]

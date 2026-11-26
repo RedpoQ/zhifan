@@ -1,29 +1,32 @@
 ---
 name: zhifan-change-verification
-description: Worker 完成修改、准备提交或交付前使用。按改动面选路径：能实际驱动软件的先用真实运行证明行为（Launch/Doctor/Drive/Evidence/Cleanup），再跑机械门禁，最后做机器查不出的架构自检；高风险改动另做性质检查。按固定格式报告真实结果，不把未执行的验证写成通过。
+description: Worker 完成修改、准备提交或交付前使用。先用 verify.sh 的 changed 计划确定 TEST_GATE 范围，再执行验证；端到端与验收任务按需驱动真实软件，最后做架构自检并报告真实结果。
 ---
 
 # 交付前验证
 
-四段：**定面 → 实际驱动 → 机械检查 → 架构自检**。第二段是默认证据来源；第三段保证没越过硬约束；
+四段：**定面 → 按需实机 → 机械检查 → 架构自检**。第三段保证没越过硬约束；
 第四段查前两段看不见的东西。政策来源：`docs/REVIEW_POLICY.md`。
 
 ## 1. 判定改动面与风险
 
-按实际 diff 归类，按 `docs/TEST_GATE.md` 选最低验证。是否派独立审查只看 `docs/REVIEW_POLICY.md` §2
-（默认不派，按需触发）。不确定验证范围时按更高一级走。
+按实际 diff 归类，先用 `scripts/verify.sh changed --base <base> --dry-run` 查看
+`docs/TEST_GATE.md` 选出的验证范围，再执行同一命令去掉 `--dry-run`。不要手工挑更窄的
+测试集合；无法确认影响面时让 planner 扩到 full。是否派独立审查只看
+`docs/REVIEW_POLICY.md` §2（默认不派，按需触发）。
 
-## 2. 实际驱动软件（默认证据）
+## 2. 实际驱动软件（按需证据）
 
-**测试通过不等于功能可用。** 能跑起来的改动都要走一遍：Launch → Doctor → Drive → Evidence → Cleanup。
+**测试通过不等于功能可用，但日常切片不强制实机驱动。** 只有端到端交付、联调或
+验收任务按 `docs/REVIEW_POLICY.md` §1 运行真实软件自检。
 
-| 改动面 | 驱动方式 | 入口 |
-| --- | --- | --- |
-| 后端行为 | 真实 `uvicorn` + 空数据目录 + 公开 HTTP 接口 | `bash scripts/verify-backend-flow.sh` |
-| 前端行为 | 浏览器自动化驱动真实页面与路由 | `frontend` 的 Playwright；用可见元素与真实路由 |
-| Windows 桌面 | 真实 EXE + 真实 WebView2 | `windows-tauri-acceptance` skill（本仓外） |
+| 改动面 | 驱动方式 |
+| --- | --- |
+| 后端行为 | 真实 `uvicorn` + 空数据目录 + 公开 HTTP 接口 |
+| 前端行为 | 浏览器自动化驱动真实页面与路由 |
+| Windows 桌面 | 真实 EXE + 真实 WebView2 |
 
-五段各做到什么：
+入口与证据要求：
 
 - **Launch**：从空数据目录到**可用**（`/health` 返回 ok 不算完，还要能真正完成一次业务操作）。
 - **Doctor**：任何异常先做只读检查——进程、端口归属、健康响应、版本。
@@ -40,11 +43,13 @@ description: Worker 完成修改、准备提交或交付前使用。按改动面
 
 ## 3. 机械检查
 
-命令只写在一处：`docs/TEST_GATE.md`（按改动面选行）。执行时守三条约束：
+命令和升级规则只在 `docs/TEST_GATE.md`。执行时守三条约束：
 
 - 只用 `backend/.venv`；环境缺失报 `BLOCKED`，不换解释器、不装依赖；
-- 改到门禁规则或其基线时，按 `TEST_GATE.md` 额外跑全量；
-- 门禁语义与边界见 `docs/ARCHITECTURE_GATE.md`。
+- 架构门禁在定向 pytest 中只收集一次；全量 pytest 已包含门禁，不再单独重跑；
+- 改到验证规则、planner 或门禁基线时，按 `TEST_GATE.md` 升级到 full。
+
+门禁语义与边界见 `docs/ARCHITECTURE_GATE.md`。
 
 ## 4. 高风险改动的性质检查
 
@@ -82,8 +87,9 @@ description: Worker 完成修改、准备提交或交付前使用。按改动面
 
 1. **行为合同**：本次要满足的可观察行为（一行到五行）。
 2. **实际执行的命令**：逐条可复制。
-3. **输出摘要**：用例数、失败用例名、门禁违规数；经验性验证的文档 ID、单元数、行数等关键证据。
+3. **输出摘要**：dry-run 选择结果、用例数、失败用例名、门禁违规数、耗时；
+   经验性验证的文档 ID、单元数、行数等关键证据。
 4. **每条结论**：`PASS` / `FAIL` / `BLOCKED` / `NOT RUN`（`NOT RUN` 必须写原因）。
 5. **未验证项与残留风险**，以及第 5 节六问的逐条回答。
 
-不要把 lint、类型检查、门禁能判定的事再做一遍人工判断；也不要因为测试绿了跳过第 2 节。
+不要把 lint、类型检查、门禁能判定的事再做一遍人工判断；第 2 节被触发时，也不要因为测试绿了跳过实机证据。
