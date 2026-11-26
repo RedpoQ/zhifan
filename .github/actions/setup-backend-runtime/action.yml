@@ -1,0 +1,16 @@
+name: Set up backend runtime
+description: Create the canonical backend/.venv required by verification wrappers and subprocess tests.
+
+runs:
+  using: composite
+  steps:
+    - uses: actions/setup-python@v5
+      with:
+        python-version-file: backend/.python-version
+
+    - name: Install backend with dev extras
+      shell: bash
+      working-directory: ${{ github.workspace }}
+      run: |
+        python -m venv backend/.venv
+        backend/.venv/bin/python -m pip install -e './backend[dev]'

@@ -63,14 +63,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
-      - uses: actions/setup-python@v5
-        with:
-          python-version-file: backend/.python-version
-
-      - name: Install backend with dev extras
-        run: |
-          python -m venv backend/.venv
-          backend/.venv/bin/python -m pip install -e './backend[dev]'
+      - uses: ./.github/actions/setup-backend-runtime
 
       - name: Run selected backend validation
         env:
@@ -115,17 +108,8 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
-      - uses: actions/setup-python@v5
+      - uses: ./.github/actions/setup-backend-runtime
         if: needs.plan.outputs.frontend_scope == 'integration' || needs.plan.outputs.frontend_scope == 'full'
-        with:
-          python-version-file: backend/.python-version
-
-      - name: Install backend integration runtime
-        if: needs.plan.outputs.frontend_scope == 'integration' || needs.plan.outputs.frontend_scope == 'full'
-        working-directory: .
-        run: |
-          python -m venv backend/.venv
-          backend/.venv/bin/python -m pip install -e './backend[dev]'
 
       - uses: actions/setup-node@v4
         with:
@@ -174,6 +158,8 @@ jobs:
         working-directory: frontend
     steps:
       - uses: actions/checkout@v4
+
+      - uses: ./.github/actions/setup-backend-runtime
 
       - uses: actions/setup-node@v4
         with:
