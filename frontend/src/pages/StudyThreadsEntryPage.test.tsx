@@ -115,4 +115,26 @@ describe('StudyThreadsEntryPage (#157 & #154)', () => {
     )
     expect(primaryButtons).toHaveLength(1)
   })
+
+  it('unifies card hierarchy across form and thread list, removes engineering jargon, and balances title/source row', async () => {
+    const { container } = render(
+      <MemoryRouter>
+        <StudyThreadsEntryPage />
+      </MemoryRouter>,
+    )
+
+    const createSection = await screen.findByRole('region', { name: '开始新学习线程' })
+    const listSection = screen.getByRole('region', { name: '最近的学习线程' })
+
+    expect(container.textContent).not.toContain('挂在同一个长期容器里')
+    expect(createSection.className).toContain('rounded-panel')
+    expect(createSection.className).toContain('shadow-card')
+    expect(listSection.className).toContain('rounded-panel')
+    expect(listSection.className).toContain('shadow-card')
+
+    const titleInput = screen.getByLabelText('简短标题（可选，留空会自动从问题提取）')
+    const titleRow = titleInput.parentElement?.parentElement
+    expect(titleRow?.className).toContain('sm:grid-cols-[minmax(0,1fr)_auto]')
+    expect(screen.getByRole('button', { name: '选择参考资料' })).toBeInTheDocument()
+  })
 })

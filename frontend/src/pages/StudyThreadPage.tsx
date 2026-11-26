@@ -9,6 +9,7 @@ import {
   Check,
   FileText,
   HelpCircle,
+  SlidersHorizontal,
   Sparkles,
   X,
 } from 'lucide-react'
@@ -20,7 +21,7 @@ import { ThreadExplainPane } from '@/components/study-thread/ThreadExplainPane'
 import { ThreadPaneResizer, type ThreadPaneId } from '@/components/study-thread/ThreadPaneResizer'
 import { ThreadPracticePackPane } from '@/components/study-thread/ThreadPracticePackPane'
 import { Button } from '@/components/ui/button'
-import { SURFACE_SECTION } from '@/components/ui/surface'
+import { SURFACE_BLOCK, SURFACE_SECTION } from '@/components/ui/surface'
 import {
   CARD_TITLE,
   WORKBENCH_HEADER_TITLE,
@@ -272,6 +273,10 @@ function StudyThreadWorkspace({ threadId }: { threadId: string }) {
   useEffect(() => {
     const el = draftBodyRef.current
     if (!el) return
+    if (!isCompactViewport) {
+      el.style.height = ''
+      return
+    }
     el.style.height = 'auto'
     if (el.scrollHeight > 0) {
       el.style.height = `${Math.min(el.scrollHeight, 480)}px`
@@ -786,11 +791,13 @@ function StudyThreadWorkspace({ threadId }: { threadId: string }) {
         )}
         <Button
           type="button"
-          variant="ghost"
-          className="h-8 min-h-8 shrink-0 px-2.5 text-xs sm:px-3"
+          variant="secondary"
+          aria-expanded={editingMeta}
+          className="h-8 min-h-8 shrink-0 gap-1.5 whitespace-nowrap px-2.5 text-xs sm:px-3"
           onClick={() => setEditingMeta((prev) => !prev)}
         >
-          {editingMeta ? '收起' : '调整任务/下一步'}
+          <SlidersHorizontal className="h-3.5 w-3.5 text-[var(--secondary)]" aria-hidden="true" />
+          <span>{editingMeta ? '收起' : '调整任务/下一步'}</span>
         </Button>
       </div>
 
@@ -873,12 +880,13 @@ function StudyThreadWorkspace({ threadId }: { threadId: string }) {
               <div className="flex shrink-0 items-center gap-1">
                 <Button
                   type="button"
-                  variant="ghost"
-                  className="min-h-11 shrink-0 whitespace-nowrap px-2.5 text-xs"
+                  variant="secondary"
+                  className="min-h-11 shrink-0 gap-1.5 whitespace-nowrap px-2.5 text-xs"
                   aria-expanded={editingMeta}
                   onClick={() => setEditingMeta((prev) => !prev)}
                 >
-                  {editingMeta ? '收起' : '调整任务'}
+                  <SlidersHorizontal className="h-3.5 w-3.5 text-[var(--secondary)]" aria-hidden="true" />
+                  <span>{editingMeta ? '收起' : '调整任务'}</span>
                 </Button>
                 {!topNavSlot && (
                   <Button
@@ -897,7 +905,6 @@ function StudyThreadWorkspace({ threadId }: { threadId: string }) {
 
           {editingMeta && (
           <form onSubmit={handleSaveMeta} className="mt-2.5 space-y-3 border-t border-[var(--border-soft)] pt-3 text-sm">
-            <p className="text-xs text-[var(--secondary)]">{thread.problemStatement}</p>
             <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
               <div className="space-y-1">
                 <label htmlFor="meta-title" className="block text-xs font-medium text-[var(--secondary)]">
@@ -1000,8 +1007,8 @@ function StudyThreadWorkspace({ threadId }: { threadId: string }) {
             !isPaneVisible('explain')
               ? 'hidden'
               : isCompactViewport
-                ? 'min-h-0 min-w-0 flex-1 overflow-y-auto bg-[var(--panel-bg)] p-3'
-                : 'min-h-0 min-w-0 overflow-y-auto bg-[var(--panel-bg)] p-3 lg:min-w-[260px] xl:p-5'
+                ? 'flex min-h-0 min-w-0 flex-1 flex-col gap-4 overflow-y-auto bg-[var(--panel-bg)] p-3'
+                : 'flex min-h-0 min-w-0 flex-col gap-4 overflow-y-auto bg-[var(--panel-bg)] p-3 lg:min-w-[260px] xl:p-5'
           }
         >
           <ThreadExplainPane
@@ -1013,6 +1020,63 @@ function StudyThreadWorkspace({ threadId }: { threadId: string }) {
               void handleAskCoachAboutExcerpt(payload)
             }}
           />
+
+          <div
+            data-testid="thread-task-overview"
+            className={`${SURFACE_BLOCK} space-y-3 p-4 text-sm`}
+          >
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <h2 className="text-xs font-semibold tracking-wide text-[var(--secondary)]">
+                当前课题目标
+              </h2>
+              <Button
+                type="button"
+                variant="ghost"
+                className="h-7 min-h-0 px-2 text-xs"
+                onClick={() => setEditingMeta(true)}
+              >
+                修改目标
+              </Button>
+            </div>
+            <p className="text-sm leading-relaxed text-[var(--ink)]">
+              {thread.problemStatement}
+            </p>
+            {thread.nextAction && (
+              <p className="text-xs leading-relaxed text-[var(--secondary)]">
+                下一步约定：{thread.nextAction}
+              </p>
+            )}
+            {sourceState.status === 'none' && (
+              <div className="space-y-2 border-t border-[var(--border-soft)] pt-2.5">
+                <p className="text-xs font-medium text-[var(--secondary)]">
+                  没有绑定资料时，也可以按这三步推进：
+                </p>
+                <ol className="list-inside list-decimal space-y-1 text-xs leading-relaxed text-[var(--secondary)]">
+                  <li>点上方「生成本节讲解」，先梳理核心概念与边界框架</li>
+                  <li>在右侧作品草稿写下自己的解释，再请教练对照查漏</li>
+                  <li>打开练习分栏，用检验题确认是否真正掌握</li>
+                </ol>
+                {(isCompactViewport || !openPanes.includes('practice')) && (
+                  <div className="pt-0.5">
+                    <Button
+                      type="button"
+                      variant="secondary"
+                      className="h-8 min-h-0 px-2.5 text-xs"
+                      onClick={() => {
+                        if (isCompactViewport) {
+                          setActiveCompactPane('practice')
+                        } else if (!openPanes.includes('practice')) {
+                          togglePane('practice')
+                        }
+                      }}
+                    >
+                      展开练习分栏
+                    </Button>
+                  </div>
+                )}
+              </div>
+            )}
+          </div>
         </section>
 
         {!isCompactViewport && openPanes.includes('explain') && (openPanes.includes('note') || openPanes.includes('practice')) && (
@@ -1038,11 +1102,11 @@ function StudyThreadWorkspace({ threadId }: { threadId: string }) {
             !isPaneVisible('note')
               ? 'hidden'
               : isCompactViewport
-                ? 'min-h-0 min-w-0 flex-1 overflow-y-auto bg-[var(--paper)] p-3'
-                : 'min-h-0 min-w-0 overflow-y-auto bg-[var(--paper)] p-3 lg:min-w-[260px] xl:p-5'
+                ? 'flex min-h-0 min-w-0 flex-1 flex-col overflow-y-auto bg-[var(--paper)] p-3'
+                : 'flex min-h-0 min-w-0 flex-col overflow-y-auto bg-[var(--paper)] p-3 lg:min-w-[260px] xl:p-5'
           }
         >
-        <section className="space-y-3" aria-label="作品草稿笔记">
+        <section className="flex min-h-full flex-1 flex-col gap-3" aria-label="作品草稿笔记">
           <div className="flex flex-wrap items-center justify-between gap-2">
             <div className="flex items-center gap-2">
               <FileText className="h-4 w-4 text-[var(--primary)]" />
@@ -1094,7 +1158,7 @@ function StudyThreadWorkspace({ threadId }: { threadId: string }) {
           </div>
 
           {artifactNoteState.status === 'ready' ? (
-            <div className="space-y-2">
+            <div className="flex flex-1 flex-col gap-2.5 rounded-card border border-[var(--border)] bg-[var(--panel-bg)] p-3 sm:p-4">
               {showEmptyDraftCoachHint && (
                 <p
                   role="status"
@@ -1113,7 +1177,7 @@ function StudyThreadWorkspace({ threadId }: { threadId: string }) {
                 value={draft.title}
                 onChange={(event) => handleDraftChange({ title: event.target.value })}
                 placeholder="草稿标题"
-                className="w-full rounded-control border border-[var(--field-border)] bg-[var(--panel-bg)] px-3 py-1.5 text-sm font-medium text-[var(--ink)] placeholder:text-[var(--muted)] focus-visible:outline-2 focus-visible:outline-[var(--ring)]"
+                className="w-full rounded-control border border-[var(--field-border)] bg-[var(--paper)] px-3 py-1.5 text-sm font-medium text-[var(--ink)] placeholder:text-[var(--muted)] focus-visible:outline-2 focus-visible:outline-[var(--ring)]"
               />
               <label htmlFor="artifact-note-body" className="sr-only">
                 作品笔记正文
@@ -1130,7 +1194,7 @@ function StudyThreadWorkspace({ threadId }: { threadId: string }) {
                   handleDraftChange({ body: event.target.value })
                 }}
                 placeholder="在这里撰写你的核心稿件、汇报提纲或理解表达，教练和检验都会基于这里已经保存的最新版本…"
-                className="min-h-[88px] max-h-[480px] w-full resize-y overflow-y-auto rounded-control border border-[var(--field-border)] bg-[var(--panel-bg)] p-3 text-sm leading-relaxed text-[var(--ink)] placeholder:text-[var(--muted)] focus-visible:outline-2 focus-visible:outline-[var(--ring)]"
+                className="min-h-[88px] max-h-[480px] w-full resize-y overflow-y-auto rounded-control border border-[var(--field-border)] bg-[var(--paper)] p-3 text-sm leading-relaxed text-[var(--ink)] placeholder:text-[var(--muted)] focus-visible:outline-2 focus-visible:outline-[var(--ring)] lg:min-h-[340px] lg:max-h-none lg:flex-1"
               />
               {draft.localFallbackError && (
                 <p
@@ -1208,6 +1272,10 @@ function StudyThreadWorkspace({ threadId }: { threadId: string }) {
                   </div>
                 </div>
               )}
+              <div className="mt-auto flex flex-wrap items-center justify-between gap-2 border-t border-[var(--border-soft)] pt-2 text-xs text-[var(--muted)]">
+                <span>{draft.body.trim().length} 字</span>
+                <span>写完关键思路后，可点右上角「请教练检查这稿」</span>
+              </div>
             </div>
           ) : (
             <div

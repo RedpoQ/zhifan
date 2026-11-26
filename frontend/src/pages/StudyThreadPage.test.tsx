@@ -667,7 +667,7 @@ describe('StudyThreadPage (V4 multi-pane workbench)', () => {
     const askBtn = await screen.findByRole('button', { name: '请教练检查这稿' })
     fireEvent.click(askBtn)
 
-    const agentInput = await screen.findByLabelText('给 Agent 的消息')
+    const agentInput = await screen.findByLabelText('给教练的消息')
     await waitFor(() => expect(document.activeElement).toBe(agentInput))
     await waitFor(() => expect(createRunMock).toHaveBeenCalledTimes(1))
 
@@ -743,7 +743,7 @@ describe('StudyThreadPage (V4 multi-pane workbench)', () => {
     const explainExcerptBtn = await screen.findByRole('button', { name: '解释第 1 段' })
     fireEvent.click(explainExcerptBtn)
 
-    const agentInput = await screen.findByLabelText('给 Agent 的消息')
+    const agentInput = await screen.findByLabelText('给教练的消息')
     await waitFor(() => expect(document.activeElement).toBe(agentInput))
   })
 
@@ -956,5 +956,47 @@ describe('StudyThreadPage (V4 multi-pane workbench)', () => {
 
     act(() => setAgentOpen(false))
     expect(screen.queryByTestId('coach-entry-hint')).not.toBeInTheDocument()
+  })
+
+  it('gives 调整任务/下一步 a bordered secondary control, fills vertical space, and shows task overview when unbound', async () => {
+    getBundleMock.mockResolvedValue(fixtureBundle())
+    renderThread()
+
+    const editBtn = await screen.findByRole('button', { name: '调整任务/下一步' })
+    expect(editBtn.className).toContain('border-[var(--border)]')
+    expect(editBtn).toHaveAttribute('aria-expanded', 'false')
+
+    const overview = screen.getByTestId('thread-task-overview')
+    expect(overview).toHaveTextContent('向同事说明图表结果及其证据边界')
+    expect(overview).toHaveTextContent('没有绑定资料时')
+
+    const expandPractice = within(overview).getByRole('button', { name: '展开练习分栏' })
+    fireEvent.click(expandPractice)
+    expect(screen.getByRole('button', { name: '练习' })).toHaveAttribute('aria-pressed', 'true')
+
+    const draftBody = screen.getByLabelText('作品笔记正文')
+    expect(draftBody.className).toContain('lg:flex-1')
+    expect(draftBody.className).toContain('lg:min-h-[340px]')
+  })
+
+  it('uses bordered secondary control for compact 调整任务 below lg', async () => {
+    vi.stubGlobal('matchMedia', (query: string) => ({
+      matches: query === '(max-width: 1023px)',
+      media: query,
+      onchange: null,
+      addEventListener: vi.fn(),
+      removeEventListener: vi.fn(),
+      addListener: vi.fn(),
+      removeListener: vi.fn(),
+      dispatchEvent: vi.fn(),
+    }))
+    getBundleMock.mockResolvedValue(fixtureBundle())
+    renderThread()
+
+    const compactControls = await screen.findByTestId('thread-compact-controls')
+    const editBtn = within(compactControls).getByRole('button', { name: '调整任务' })
+    expect(editBtn.className).toContain('border-[var(--border)]')
+    expect(editBtn.className).toContain('min-h-11')
+    expect(editBtn).toHaveAttribute('aria-expanded', 'false')
   })
 })

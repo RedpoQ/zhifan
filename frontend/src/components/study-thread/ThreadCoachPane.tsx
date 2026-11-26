@@ -137,19 +137,23 @@ export function ThreadCoachPane({
             }}
           >
             <RefreshCw className="mr-1 h-3.5 w-3.5" />
-            刷新上下文
+            同步最新内容
           </Button>
         </div>
       )}
 
       {!unavailableReason && snapshot.context.preview?.thread && (
-        <div className="rounded-control border border-[var(--border)] bg-[var(--paper)] px-3 py-2 text-xs text-[var(--secondary)]">
+        <div
+          data-testid="thread-coach-context-status"
+          className="rounded-control border border-[var(--border)] bg-[var(--paper)] px-3 py-2 text-xs text-[var(--secondary)]"
+        >
           <span>
-            教练已挂载：线程 rev.{snapshot.context.preview.thread.revision}
             {snapshot.context.preview.thread.note?.revision
-              ? ` · 作品草稿 rev.${snapshot.context.preview.thread.note.revision}`
-              : ' · 无作品草稿内容'}
-            {` · 最近 ${snapshot.context.preview.thread.checkpoints.length} 条确认经过`}
+              ? '教练已同步当前课题与最新草稿'
+              : '教练已同步当前课题（暂无草稿内容）'}
+            {snapshot.context.preview.thread.checkpoints.length > 0
+              ? ` · 已包含最近 ${snapshot.context.preview.thread.checkpoints.length} 条学习记录`
+              : ''}
           </span>
         </div>
       )}
@@ -159,7 +163,7 @@ export function ThreadCoachPane({
           role="alert"
           className="flex flex-wrap items-center justify-between gap-2 rounded-control border border-[var(--warning-border)] bg-[var(--warning-bg)] px-3 py-2 text-xs text-[var(--warning-text)]"
         >
-          <span>草稿或线程刚刚更新，模型尚未收到最新版本。</span>
+          <span>草稿或课题刚刚更新，教练还没有读到最新版本。</span>
           <Button
             type="button"
             variant="secondary"
@@ -167,7 +171,7 @@ export function ThreadCoachPane({
               void agentSession.confirmContext()
             }}
           >
-            确认最新上下文并继续
+            同步最新内容并继续
           </Button>
         </div>
       )}
@@ -201,7 +205,7 @@ export function ThreadCoachPane({
       {(!unavailableReason || snapshot.messages.length > 0) && (
         <div className="max-h-96 min-h-48 space-y-2.5 overflow-y-auto rounded-card border border-[var(--border)] bg-[var(--surface)] p-3">
           {snapshot.restoring ? (
-            <p className="text-xs text-[var(--muted)]">正在恢复当前线程的对话记录…</p>
+            <p className="text-xs text-[var(--muted)]">正在读取之前的教练对话…</p>
           ) : snapshot.messages.length === 0 ? (
             <p className="text-xs leading-relaxed text-[var(--secondary)]">
               先把你的理解、草稿疑问或卡点发给教练；也可以点下方快捷切换，让教练先看草稿或用新情境检验你。
@@ -258,12 +262,12 @@ export function ThreadCoachPane({
               disabled={busy}
               onClick={() => {
                 void sendText(
-                  '请调用 artifact.create 工具，把当前问题和草稿核心边界做成一个 OpenUI 交互图解卡：包含 comparison（正反对照）、steps（机理步骤）和 1 道 shortAnswer/choice 诊断检验题。',
+                  '请把当前问题和草稿的核心边界整理成一张互动图解卡，包含正反对照、关键步骤和 1 道诊断检验题。',
                 )
               }}
             >
               <LayoutGrid className="mr-1 h-3.5 w-3.5" />
-              生成 OpenUI 图解卡
+              生成互动图解卡
             </Button>
             <Button
               type="button"
@@ -356,7 +360,7 @@ export function ThreadCoachPane({
       )}
 
       {snapshot.artifactIds.length > 0 && (
-        <div className="space-y-3 border-t border-[var(--border-soft)] pt-3" aria-label="OpenUI 互动图解区">
+        <div className="space-y-3 border-t border-[var(--border-soft)] pt-3" aria-label="互动图解区">
           {snapshot.artifactIds.map((artifactId) => (
             <div key={artifactId} className="overflow-hidden rounded-card border border-[var(--brand-border)] bg-[var(--panel-bg)]">
               <ThreadOpenUICard artifactId={artifactId} />
