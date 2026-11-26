@@ -8,7 +8,8 @@ Three defects, all reproduced from a real Obsidian note (``常见网络排错命
 3. chapter titles carried a ``学习单元 NN ·`` ordinal prefix and an internal
    ``[markdown:N]`` locator, which pushed the real difference off the sidebar.
 
-Item 4 (minimum content threshold) and item 5 (directory import) are out of scope.
+Item 4 (merging adjacent small sections) lives in ``test_import_unit_merge.py``;
+item 5 (directory import) is out of scope.
 """
 from __future__ import annotations
 
@@ -205,11 +206,12 @@ def test_title_only_section_produces_no_learning_unit(
     _result, units = _import_units(_write_note(tmp_path, FRONTMATTER_NOTE), isolated)
 
     titles = [unit.title for unit in units]
-    assert titles == [
-        "常见网络排错命令 / 一句话定义",
-        "常见网络排错命令 / 它解决什么问题",
-    ]
+    # The two real subsections are small siblings, so item 4 of #171 merges them
+    # into one chapter; what matters here is that the placeholder never becomes a
+    # chapter of its own (nor part of any body).
+    assert titles == ["常见网络排错命令 / 一句话定义"]
     assert all("待补充" not in title for title in titles)
+    assert all("待补充" not in _unit_text(unit) for unit in units)
 
 
 # ---------------------------------------------------------------------------

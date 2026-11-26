@@ -348,6 +348,108 @@ def _auto_chunks_per_unit(chunk_count: int) -> int:
     return -(-chunk_count // 20)  # ceil division without math import
 
 
+#: Body-length bounds for a chapter. A chapter under ``MIN`` shows two lines and
+#: cannot carry a question, so a run of adjacent small sibling sections merges into
+#: one chapter whose body stays within ``MIN``..``MAX``; a merged body never grows
+#: past ``MAX``. Both bounds measure body text only (the heading line is not body).
+MIN_UNIT_BODY_CHARS = 200
+MAX_UNIT_BODY_CHARS = 1200
+
+#: ``_Sections.label`` appends ``（2）`` to a repeated identical heading path.
+_SECTION_OCCURRENCE_RE = re.compile(r"（\d+）$")
+
+
+def _section_leaf(section: str) -> str:
+    """The heading text of the section itself (last path segment)."""
+    leaf = section.rsplit(" / ", 1)[-1].strip()
+    return _SECTION_OCCURRENCE_RE.sub("", leaf).strip()
+
+
+def _section_parent(section: str) -> str:
+    """The parent heading path, or ``""`` for a top-level section.
+
+    Merging is only defined between siblings, so a section without a parent path
+    has no merge partner.
+    """
+    parent, separator, _leaf = section.rpartition(" / ")
+    return parent.strip() if separator else ""
+
+
+def _chunk_body_chars(chunk: dict) -> int:
+    """Characters of a chunk that are its body, not its own heading line.
+
+    The chunker keeps the heading block inside the section's chunk, so a chunk's
+    ``content`` starts with the heading text. Length thresholds are about reading
+    material, so that first line is not counted.
+    """
+    content = chunk["content"]
+    section = (chunk.get("section") or "").strip()
+    if section:
+        first_line, separator, rest = content.partition("\n")
+        if separator and first_line.strip() == _section_leaf(section):
+            return len(rest)
+    return len(content)
+
+
+def _group_body_chars(group: list[dict]) -> int:
+    return sum(_chunk_body_chars(chunk) for chunk in group)
+
+
+def _merge_adjacent_small_groups(groups: list[list[dict]]) -> list[list[dict]]:
+    """Merge adjacent small sibling sections into one chapter.
+
+    The problem this solves: a note split into ``一句话定义`` / ``它解决什么问题`` /
+    ``核心概念`` produced one chapter per subsection, each two lines long and too
+    small to carry a question.
+
+    Rules (product decision on issue #171):
+
+    * only **siblings** merge - both sections must share the same parent path, so a
+      merge never relabels text under a heading it does not sit under;
+    * only **small** bodies are merged (``< MIN_UNIT_BODY_CHARS``): a chapter that
+      is already big enough never absorbs a neighbour;
+    * a run of adjacent small siblings merges into one chapter whose body stays
+      within the target range ``MIN_UNIT_BODY_CHARS``..``MAX_UNIT_BODY_CHARS``; the
+      next sibling that would push it past the upper bound starts a new chapter;
+    * a group that continues its predecessor's section (an oversized section split
+      into several chunks) is not a merge start: its title belongs to the section
+      above it, not to the text it would absorb.
+
+    A small section with no small sibling is left alone; content is never dropped.
+    """
+    merged: list[list[dict]] = []
+    index = 0
+    while index < len(groups):
+        group = groups[index]
+        starts_section = index == 0 or (
+            (groups[index - 1][0].get("section") or "")
+            != (group[0].get("section") or "")
+        )
+        body_chars = _group_body_chars(group)
+        if starts_section and body_chars < MIN_UNIT_BODY_CHARS:
+            while index + 1 < len(groups):
+                following = groups[index + 1]
+                section = (group[0].get("section") or "").strip()
+                next_section = (following[0].get("section") or "").strip()
+                parent = _section_parent(section)
+                next_body_chars = _group_body_chars(following)
+                if (
+                    not parent
+                    or _section_parent(next_section) != parent
+                    # A continuation chunk of the same section is not a sibling.
+                    or next_section == section
+                    or next_body_chars >= MIN_UNIT_BODY_CHARS
+                    or body_chars + next_body_chars > MAX_UNIT_BODY_CHARS
+                ):
+                    break
+                group = [*group, *following]
+                body_chars += next_body_chars
+                index += 1
+        merged.append(group)
+        index += 1
+    return merged
+
+
 def _generate_learning_units_from_chunks(
     document_id: str,
     chunk_rows: list[sqlite3.Row],
@@ -385,6 +487,10 @@ def _generate_learning_units_from_chunks(
                 or (groups[-1][-1]["section"] or "") != (chunk["section"] or "")):
             groups.append([])
         groups[-1].append(chunk)
+
+    # Then merge adjacent small siblings: a section boundary is where a chapter
+    # may end, not where it must end.
+    groups = _merge_adjacent_small_groups(groups)
 
     units: list[GeneratedLearningUnit] = []
     timestamp = datetime.now(UTC).isoformat(timespec="seconds")
