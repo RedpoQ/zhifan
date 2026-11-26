@@ -128,11 +128,11 @@ function renderWriteNotice(state: WriteState, testId: string) {
       }
     >
       {state.status === 'error'
-        ? `写入失败：${state.message}`
+        ? `保存失败：${state.message}`
         : state.status === 'invalid'
           ? state.message
           : state.status === 'already'
-            ? `这条记录之前已经写入过，没有重复写入。${state.message}`
+            ? `这条记录已经保存过，没有重复提交。${state.message}`
             : state.message}
     </p>
   )
@@ -261,7 +261,7 @@ export function ReviewWorkspace({ session, schedules }: Props) {
       ])
       setAnswerWrite({
         status: result.status === 'already_applied' ? 'already' : 'saved',
-        message: '作答已记录到 review_responses（来源：user_report）。',
+        message: '作答已记录（本人填写）。',
       })
     } catch (reason) {
       setAnswerWrite({ status: 'error', message: reviewWriteFailure(reason) })
@@ -275,7 +275,7 @@ export function ReviewWorkspace({ session, schedules }: Props) {
     if (promptHints.length >= MAX_HINT_LEVEL) {
       setHintWrite({
         status: 'invalid',
-        message: `这一题已经用满 ${MAX_HINT_LEVEL} 层提示，不再写入新的提示记录。`,
+        message: `这一题已经用满 ${MAX_HINT_LEVEL} 层提示。`,
       })
       return
     }
@@ -342,7 +342,7 @@ export function ReviewWorkspace({ session, schedules }: Props) {
       )
       setFeedbackWrite({
         status: result.status === 'already_applied' ? 'already' : 'saved',
-        message: '已记录你的核对结论（来源：用户自报 user_report）。',
+        message: '已记录你的核对结论（本人自报，不算模型判定）。',
       })
     } catch (reason) {
       setFeedbackWrite({ status: 'error', message: reviewWriteFailure(reason) })
@@ -366,7 +366,7 @@ export function ReviewWorkspace({ session, schedules }: Props) {
       setSuggestion(result.suggestion)
       setScheduleWrite({
         status: 'saved',
-        message: `下次复习日期已写入 review_schedules（${dueAt}）。`,
+        message: `已安排下次复习日期（${dueAt}）。`,
       })
     } catch (reason) {
       setScheduleWrite({ status: 'error', message: reviewWriteFailure(reason) })
@@ -387,7 +387,7 @@ export function ReviewWorkspace({ session, schedules }: Props) {
     }
     setAnswerWrite({
       status: 'skipped',
-      message: '本页没有其它未作答的题目了：当前题目仍留在页面上；跳过只发生在本页，没有写入后端状态。',
+      message: '本页没有其它未作答的题目了：当前题目仍留在页面上；跳过只影响当前浏览，不会改动已保存记录。',
     })
   }
 
@@ -399,8 +399,7 @@ export function ReviewWorkspace({ session, schedules }: Props) {
       >
         <h2 className="text-base font-semibold text-[var(--ink)]">这个复习会话还没有题目</h2>
         <p>
-          题目来自 `review_prompts` 的真实记录（由 Agent 或既有流程写入）。本页不会自己造题，
-          所以这里不显示任何示例题干。
+          题目来自已保存的学习记录，本页不会凭空生成示例题干。
         </p>
         <p>会话：{session.title ?? session.scopeKind} · 状态 {REVIEW_SESSION_STATE_LABELS[session.state]}</p>
         <div className="flex flex-wrap gap-2 pt-1">
@@ -445,11 +444,11 @@ export function ReviewWorkspace({ session, schedules }: Props) {
             <Button
               variant="ghost"
               disabled
-              title="改写题目需要模型生成新题干，后端没有该接口；本页不会伪造一种考法。"
+              title="改写题目需要模型生成新题干，当前暂不支持该功能；本页不会伪造考法。"
             >
               换一种考法
             </Button>
-            <Button variant="ghost" onClick={skipPrompt} title="只在本页换题，不修改后端记录">
+            <Button variant="ghost" onClick={skipPrompt} title="只在当前页面换题，不改动已保存记录">
               跳过此题
             </Button>
           </div>
@@ -457,7 +456,7 @@ export function ReviewWorkspace({ session, schedules }: Props) {
 
         <p className="text-xs leading-5 text-[var(--secondary)]">
           提示是本机按会话事实生成的分级引导（概念启发 → 来源定位 → 回看原文），不含答案；
-          「换一种考法」需要模型生成新题，后端没有该接口，因此保持禁用。
+          「换一种考法」需要模型生成新题，当前暂不支持，因此保持禁用。
         </p>
 
         <div className="space-y-2" data-testid="review-question">
@@ -559,8 +558,7 @@ export function ReviewWorkspace({ session, schedules }: Props) {
         >
           <h3 className="text-base font-semibold text-[var(--ink)]">这条作答的反馈</h3>
           <p className="text-xs leading-5 text-[var(--secondary)]">
-            反馈是带来源的独立记录：模型判定（model_inference）与你的补充（user_report）分开显示，
-            不合并成一个分数，也不构成本会话的掌握结论。
+            反馈按来源分开展示：模型反馈与你的自评补充各自保留，不合并成分数，也不代表已经掌握。
           </p>
           {latestResponse.feedbacks.length === 0 ? (
             <p className="text-sm text-[var(--secondary)]">还没有反馈记录。</p>
@@ -568,8 +566,12 @@ export function ReviewWorkspace({ session, schedules }: Props) {
             <ul className="space-y-1 text-sm text-[var(--ink)]">
               {latestResponse.feedbacks.map((feedback) => (
                 <li key={feedback.id} data-testid="review-feedback-item" className="rounded-lg border border-[var(--border)] px-3 py-2">
-                  <span className="font-medium">
-                    {REVIEW_FEEDBACK_SOURCE_LABELS[feedback.sourceType]}（{REVIEW_FEEDBACK_SOURCE_KEYS[feedback.sourceType]}）
+                  <span
+                    className="font-medium"
+                    data-source-type={feedback.sourceType}
+                    title={REVIEW_FEEDBACK_SOURCE_KEYS[feedback.sourceType]}
+                  >
+                    {REVIEW_FEEDBACK_SOURCE_LABELS[feedback.sourceType]}
                   </span>
                   <span className="text-[var(--secondary)]">
                     {' · '}
@@ -608,7 +610,7 @@ export function ReviewWorkspace({ session, schedules }: Props) {
                   ))}
                 </select>
               </label>
-              <span>以「用户自报 user_report」记录，不会被当成模型判定。</span>
+              <span>以「本人自报」记录，不会被当成模型判定。</span>
             </div>
             <label className="block space-y-1 text-xs text-[var(--secondary)]" htmlFor="review-feedback-body">
               <span>核对说明</span>
@@ -642,7 +644,7 @@ export function ReviewWorkspace({ session, schedules }: Props) {
       <section className={`${SURFACE_SECTION} space-y-3 px-5 py-5`}>
         <div className="flex flex-wrap items-center justify-between gap-3">
           <div className="flex flex-wrap items-center gap-2 text-xs text-[var(--secondary)]">
-            <span>安排下次复习（写入 review-schedules）：</span>
+            <span>安排下次复习：</span>
             {SCHEDULE_CHOICES.map((choice) => (
               <Button
                 key={choice.days}
@@ -668,15 +670,15 @@ export function ReviewWorkspace({ session, schedules }: Props) {
           </div>
         </div>
         <p className="text-xs leading-5 text-[var(--secondary)]">
-          「去笔记页」只是打开笔记入口，本页不会自动写入笔记。
+          「去笔记页」只会打开笔记页面，不会自动保存当前内容。
         </p>
         {scheduleNotice}
         {suggestion ? (
           <p className="text-xs leading-5 text-[var(--secondary)]" data-testid="review-schedule-basis">
-            后端给出的依据（事实码）：
+            排期依据：
             {suggestion.reasons.length > 0
               ? suggestion.reasons.map(suggestionReasonLabel).join('；')
-              : '后端没有给出原因'}
+              : '未填写原因'}
           </p>
         ) : null}
       </section>

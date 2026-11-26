@@ -536,8 +536,13 @@ describe('GoalsPage progress and reporting (W5-06/W5-07)', () => {
         expect.objectContaining({ rawText: raw, activityId: null, durationMinutes: null }),
       ),
     )
-    expect(await screen.findByRole('status')).toHaveTextContent('user_report')
-    expect(screen.getByRole('status')).toHaveTextContent('not_verified')
+    const status = await screen.findByRole('status')
+    expect(status).toHaveAttribute('data-source-type', 'user_report')
+    expect(status).toHaveAttribute('data-verification', 'not_verified')
+    expect(status).toHaveTextContent('本人自报')
+    expect(status).toHaveTextContent('未核验（不算掌握证明）')
+    expect(status).not.toHaveTextContent('user_report')
+    expect(status).not.toHaveTextContent('not_verified')
   })
 })
 

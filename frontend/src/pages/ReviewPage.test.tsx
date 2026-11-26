@@ -500,7 +500,9 @@ describe('ReviewPage queue feedback', () => {
     expect(
       await screen.findByRole('heading', { name: '当前会话操作' }),
     ).toBeInTheDocument()
-    // 不伪造成绩：页面上没有凭空出现的掌握结论。
+    // 不伪造成绩：页面上没有凭空出现的掌握结论，也不出现工程术语「历史兼容」。
     expect(screen.queryByText(/已掌握/)).not.toBeInTheDocument()
+    expect(screen.getByRole('heading', { name: '历史薄弱点' })).toBeInTheDocument()
+    expect(screen.queryByText(/历史兼容/)).not.toBeInTheDocument()
   })
 })

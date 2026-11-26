@@ -108,7 +108,9 @@ describe('渲染 catalog 组件', () => {
     expect(screen.getByRole('textbox', { name: ART.shortPrompt })).toBeInTheDocument()
     expect(screen.getByRole('group', { name: ART.choicePrompt })).toBeInTheDocument()
     expect(screen.getByTestId('openui-result-status')).toHaveAttribute('data-state', 'partial')
-    expect(screen.getByTestId('openui-meta')).toHaveTextContent('3')
+    expect(screen.getByTestId('openui-meta')).toHaveAttribute('data-artifact-revision', '3')
+    expect(screen.getByTestId('openui-meta')).toHaveAttribute('title', expect.stringContaining('修订 3'))
+    expect(screen.getByTestId('openui-meta')).not.toHaveTextContent(/修订|catalog v/)
   })
 
   it('白名单外组件降级为可读占位，其余内容照常渲染', async () => {
@@ -447,7 +449,9 @@ describe('Catalog v2 图形与联动', () => {
 
     expect(screen.getByTestId('openui-view')).toBeInTheDocument()
     expect(screen.getByRole('slider', { name: ART.sliderLabel })).toBeInTheDocument()
-    expect(screen.getByTestId('openui-meta')).toHaveTextContent('catalog v1')
+    expect(screen.getByTestId('openui-meta')).toHaveAttribute('data-catalog-version', '1')
+    expect(screen.getByTestId('openui-meta')).toHaveAttribute('title', expect.stringContaining('catalog v1'))
+    expect(screen.getByTestId('openui-meta')).not.toHaveTextContent(/修订|catalog v/)
   })
 })
 
@@ -492,7 +496,7 @@ describe('本次作答的反馈', () => {
 
     const panel = await screen.findByTestId('openui-practice-feedback')
     expect(panel).toHaveTextContent('答错了，已记入盲区')
-    expect(screen.getByTestId('openui-feedback-verdict')).toHaveTextContent('后端判定 · 错误')
+    expect(screen.getByTestId('openui-feedback-verdict')).toHaveTextContent('自动核对 · 错误')
     expect(screen.getByTestId('openui-feedback-detail')).toHaveTextContent('缺少对「边界条件」的说明')
     expect(screen.getByTestId('openui-review-reasons')).toHaveTextContent('未指定复习日期')
 
@@ -530,7 +534,7 @@ describe('本次作答的反馈', () => {
 
     const panel = await screen.findByTestId('openui-practice-feedback')
     expect(panel).toHaveTextContent('作答前用了提示，已记为待复习要点')
-    expect(screen.getByTestId('openui-feedback-verdict')).toHaveTextContent('后端判定 · 正确')
+    expect(screen.getByTestId('openui-feedback-verdict')).toHaveTextContent('自动核对 · 正确')
     expect(panel).not.toHaveTextContent('答错')
   })
 

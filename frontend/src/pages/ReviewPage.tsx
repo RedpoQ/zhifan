@@ -322,7 +322,7 @@ export function ReviewPage() {
 
   function scheduleLabel(schedule: ReviewSchedule): string {
     const due = dueDateLabel(schedule.dueAt, clock.todayLocalDate)
-    return due ? `${due.date}（${due.relative}）` : '后端没有给出具体日期'
+    return due ? `${due.date}（${due.relative}）` : '未指定具体日期'
   }
 
   const nothingEditable = sessions.status === 'ready' && editable.length === 0
@@ -431,7 +431,7 @@ export function ReviewPage() {
             <div className="min-w-0 space-y-0.5">
               <p className="font-semibold text-[var(--ink)]">尚未配置模型：模型相关动作已禁用</p>
               <p className="text-xs leading-relaxed text-[var(--secondary)]">
-                「换一种考法」与模型判定需要模型生成内容，本页没有可用接口，因此保持禁用。作答、分级提示与记录都是本地事实，不依赖模型，可以照常使用。
+                「换一种考法」与模型判定需要连接模型才能使用，当前暂未启用。作答、分级提示与记录都在本地完成，不依赖模型，可以照常使用。
               </p>
             </div>
           </div>
@@ -497,7 +497,7 @@ export function ReviewPage() {
                 {sessionsTruncated
                   ? `本次读到的最近 ${READ_LIMIT} 个复习会话里没有待处理的会话；更早的会话未读取。`
                   : '当前没有待处理的复习会话。'}
-                一次复习在学习单元的页面创建：打开资料的学习单元，点「为这个单元开始复习」，就会建立会话并写入第一道回忆题。
+                在资料的学习单元页点击「为这个单元开始复习」，即可创建复习并生成第一道回忆题。
                 本页不会显示示例题，也不会替你把已结束的会话重新打开。
               </p>
             </div>
@@ -521,7 +521,7 @@ export function ReviewPage() {
           {emptyState === 'due' ? (
             <div className="space-y-3 rounded-card border border-[var(--border)] bg-[var(--surface)] p-4" data-testid="review-empty-due">
               <p className="font-medium text-[var(--ink)]">
-                {`本次读到的 ${due?.scheduled ?? 0} 条 scheduled 排期里有 ${due?.due ?? 0} 条日期已到（≤ ${clock.todayLocalDate}）${
+                {`本次读到的 ${due?.scheduled ?? 0} 条待复习排期里有 ${due?.due ?? 0} 条日期已到（≤ ${clock.todayLocalDate}）${
                   schedulesTruncated
                     ? `；本次只读到最早到期的 ${SCHEDULE_LIMIT} 条，更晚的排期未读取，到期条数是下界`
                     : ''
@@ -573,7 +573,7 @@ export function ReviewPage() {
           {emptyState === 'window' ? (
             <p className="rounded-card border border-[var(--border-soft)] bg-[var(--surface)] px-3.5 py-2.5 text-xs" data-testid="review-empty-window">
               {`会话窗口：最近 ${READ_LIMIT} 个${sessionsTruncated ? '（已满，更早的未读取）' : '（未满，就是全部）'}；`}
-              {`排期窗口：${SCHEDULE_LIMIT} 条${schedulesTruncated ? '（已满，后端按到期日升序返回，本次读到的是最早到期的那些，更晚 / 无日期的未读取）' : '（未满，就是全部）'}。`}
+              {`排期窗口：${SCHEDULE_LIMIT} 条${schedulesTruncated ? '（已满，当前按到期日从近到远列出最早到期的部分，更晚 / 无日期的未读取）' : '（未满，就是全部）'}。`}
             </p>
           ) : null}
 
@@ -895,10 +895,10 @@ export function ReviewPage() {
           <section className={`${SURFACE_BLOCK} space-y-2.5 p-5 text-sm text-[var(--secondary)]`}>
             <div className="flex items-center gap-2">
               <Layers aria-hidden="true" className="h-4 w-4 text-[var(--outline)]" />
-              <h2 className={CARD_TITLE}>弱点（历史兼容）</h2>
+              <h2 className={CARD_TITLE}>历史薄弱点</h2>
             </div>
             <p className="text-xs leading-relaxed">
-              旧复习队列已停用：弱点页只列出未掌握点并打开对应学习单元，不再生成或推进复习任务。这里仍然保留入口，历史任务可在弱点详情里只读回看。
+              这里保留历史薄弱点入口，可查看过往未掌握点并跳转对应学习单元；历史任务仅作只读回看，不再自动生成新队列。
             </p>
             <div>
               <Button asChild variant="secondary"><Link to="/weakness">查看弱点</Link></Button>

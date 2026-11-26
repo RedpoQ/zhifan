@@ -389,7 +389,7 @@ export function NotesPage() {
             data-notes-window-status={partiallyLoaded ? 'partial' : 'full'}
           >
             {tab === 'all'
-              ? `共 ${visibleNotes.length} 篇 · 接口返回顺序`
+              ? `共 ${visibleNotes.length} 篇 · 默认顺序`
               : `共 ${visibleNotes.length} 篇 · 按更新时间从新到旧`}
             {partiallyLoaded ? `（只加载了最近 ${loadedCount} 篇，共 ${totalCount} 篇）` : ''}
           </p>
@@ -427,7 +427,7 @@ export function NotesPage() {
           {notes.status === 'error' ? (
             <div role="alert" className="space-y-2 text-sm text-[var(--secondary)]">
               <p className="font-medium text-[var(--error-text)]">读取笔记失败：{notes.message}</p>
-              <p>这不代表没有笔记；接口恢复后重试即可。</p>
+              <p>这不代表没有笔记；请稍后重试。</p>
               <Button variant="secondary" onClick={reload}>重试</Button>
             </div>
           ) : null}
@@ -463,7 +463,7 @@ export function NotesPage() {
 
           {notes.status === 'ready' && totalCount > 0 && visibleNotes.length === 0 && !goalId ? (
             <div role="alert" className="space-y-2 text-sm text-[var(--secondary)]" data-testid="notes-list-empty-page">
-              <p className="font-medium text-[var(--error-text)]">接口报告共 {totalCount} 篇笔记，但本次没有返回可显示的内容。</p>
+              <p className="font-medium text-[var(--error-text)]">共有 {totalCount} 篇笔记，但当前未能加载显示内容。</p>
               <p>这不代表笔记被删除；重试读取一次。</p>
               <Button variant="secondary" onClick={reload}>重试</Button>
             </div>
@@ -490,8 +490,8 @@ export function NotesPage() {
                       >
                         {title}
                       </p>
-                      <p className="text-xs text-[var(--secondary)]">
-                        {note.folderId ? '文件夹内' : '未整理'} · 修订 {note.revision}
+                      <p className="text-xs text-[var(--secondary)]" title={`修订 ${note.revision}`}>
+                        {note.folderId ? '文件夹内' : '未整理'}
                         {note.goalIds && note.goalIds.length > 0 ? ` · 关联 ${note.goalIds.length} 个目标` : ''}
                         {openNoteIds.has(note.id) ? ' · 已在工作区打开' : ''}
                       </p>
@@ -614,7 +614,7 @@ export function NotesPage() {
           <section className={`${SURFACE_BLOCK} space-y-3 p-5`} data-testid="create-linked-note-section">
             <h2 className={CARD_TITLE}>从外部来源新建笔记</h2>
             <p className="text-xs leading-relaxed text-[var(--secondary)]">
-              创建笔记并在同一事务内关联外部学习原文（仅保存引用，不复制原文到正文）。
+              新建笔记并直接关联外部学习原文（仅关联引用，不复制原文到正文）。
             </p>
             <form
               className="space-y-2.5"
@@ -634,9 +634,9 @@ export function NotesPage() {
                 }}
               />
               <Input
-                aria-label="外部学习记录 ID"
+                aria-label="外部学习记录编号"
                 data-testid="linked-note-record-id-input"
-                placeholder="外部 Record ID"
+                placeholder="粘贴外部学习记录编号"
                 value={linkedRecordId}
                 onChange={(event) => {
                   setLinkedRecordId(event.target.value)

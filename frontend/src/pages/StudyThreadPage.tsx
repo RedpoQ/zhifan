@@ -763,26 +763,27 @@ function StudyThreadWorkspace({ threadId }: { threadId: string }) {
   ] as const
 
   const topbarToolbar = isCompactViewport ? (
-    <div className="flex min-w-0 flex-1 items-center gap-1.5" data-testid="thread-topbar-compact">
+    <div
+      className="flex min-w-0 flex-1 items-center gap-1.5"
+      data-testid="thread-topbar-compact"
+      data-thread-revision={thread.revision}
+    >
       <h1
         className={`min-w-0 flex-1 truncate ${WORKBENCH_HEADER_TITLE}`}
-        title={thread.title || '学习线程'}
+        title={`${thread.title || '学习线程'} · rev.${thread.revision}`}
       >
         {thread.title || '学习线程'}
       </h1>
-      <span className="shrink-0 rounded-full border border-[var(--border)] bg-[var(--paper)] px-1.5 py-0.5 text-[11px] tabular-nums text-[var(--muted)]">
-        rev.{thread.revision}
-      </span>
     </div>
   ) : (
     <div className="flex min-w-0 flex-1 items-center justify-between gap-2">
-      <div className="flex min-w-0 flex-1 items-center gap-2">
-        <h1 className={`truncate ${WORKBENCH_HEADER_TITLE_DESKTOP}`} title={thread.title || '学习线程'}>
+      <div className="flex min-w-0 flex-1 items-center gap-2" data-thread-revision={thread.revision}>
+        <h1
+          className={`truncate ${WORKBENCH_HEADER_TITLE_DESKTOP}`}
+          title={`${thread.title || '学习线程'} · rev.${thread.revision}`}
+        >
           {thread.title || '学习线程'}
         </h1>
-        <span className="shrink-0 rounded-full border border-[var(--border)] bg-[var(--paper)] px-2 py-0.5 text-xs tabular-nums text-[var(--muted)]">
-          rev.{thread.revision}
-        </span>
         {dueDateLabel && (
           <span className="hidden shrink-0 items-center gap-1 rounded-full bg-[var(--surface-soft)] px-2 py-0.5 text-xs tabular-nums text-[var(--secondary)] sm:inline-flex">
             <Calendar className="h-3 w-3" />
@@ -1115,20 +1116,26 @@ function StudyThreadWorkspace({ threadId }: { threadId: string }) {
             <div className="flex flex-wrap items-center gap-2 text-xs text-[var(--muted)]">
               {artifactNoteState.status === 'ready' && (
                 <>
+                  {/* #140：内部版本号只放悬停提示，默认视觉流只给轻量保存状态。 */}
                   <span
                     role="status"
                     aria-live="polite"
                     aria-atomic="true"
                     data-testid="draft-save-status"
+                    title={
+                      !draft.saving && !draft.dirty && draft.revision
+                        ? `已保存 rev.${draft.revision}`
+                        : undefined
+                    }
                   >
                     {draft.saving
-                      ? '正在保存…'
+                      ? '保存中…'
                       : draft.dirty
                         ? draft.recoveredFromLocal && !draft.saveError
                           ? '已从本地恢复未保存草稿'
                           : '有未保存更改'
                         : draft.revision
-                          ? `已保存 rev.${draft.revision}`
+                          ? '已自动保存'
                           : '就绪'}
                   </span>
                   {draft.dirty && !draft.saving && !draft.hasConflict && (
