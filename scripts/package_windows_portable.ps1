@@ -349,7 +349,23 @@ $releaseDir = $ReleaseRoot
 $stagingDir = Join-Path $releaseDir $artifactName
 $zipPath = Join-Path $releaseDir "$artifactName.zip"
 $shaPath = Join-Path $releaseDir "$artifactName.zip.sha256"
-$targetReleaseDir = Join-Path $frontendDir "src-tauri\target\$targetTriple\release"
+# ``cargo`` decides where artifacts go: an explicit ``CARGO_TARGET_DIR``
+# (a user environment variable) or ``[build] target-dir`` relocates everything,
+# so a hard-coded ``src-tauri\target`` silently packages whatever the *previous*
+# build left there. Ask cargo for the real path; the check after the build
+# refuses a stale executable.
+Write-Step "Resolving cargo target directory"
+$cargoMetadataText = (& cargo metadata --no-deps --format-version 1 --manifest-path (Join-Path $frontendDir "src-tauri\Cargo.toml") | Out-String)
+if ($LASTEXITCODE -ne 0 -or [string]::IsNullOrWhiteSpace($cargoMetadataText)) {
+    throw "cargo metadata failed; cannot resolve the cargo target directory"
+}
+$cargoMetadata = $cargoMetadataText | ConvertFrom-Json
+$cargoTargetDirectory = [string]$cargoMetadata.target_directory
+if ([string]::IsNullOrWhiteSpace($cargoTargetDirectory) -or $cargoTargetDirectory -eq "") {
+    throw "cargo metadata returned no target_directory"
+}
+Write-Host "cargo target directory: $cargoTargetDirectory"
+$targetReleaseDir = Join-Path $cargoTargetDirectory "$targetTriple\release"
 $releaseExe = Join-Path $targetReleaseDir "zhifan-desktop.exe"
 $webViewDll = Join-Path $targetReleaseDir "WebView2Loader.dll"
 $stagingBackend = Join-Path $stagingDir "backend"
@@ -382,7 +398,9 @@ Remove-IfExists -Path $zipPath
 Remove-IfExists -Path $shaPath
 Ensure-Directory -Path $stagingDir
 
+$buildStartedAt = $null
 if (-not $SkipBuild) {
+    $buildStartedAt = Get-Date
     Write-Step "Building frontend assets"
     Push-Location $frontendDir
     try {
@@ -427,6 +445,18 @@ if (-not $SkipBuild) {
     }
     finally {
         Pop-Location
+    }
+}
+
+if (-not $SkipBuild) {
+    # A stale executable here means the build wrote somewhere else (a relocated
+    # cargo target dir, a skipped step) and the package would ship old code.
+    $builtExe = Get-Item -LiteralPath $releaseExe -ErrorAction SilentlyContinue
+    if ($null -eq $builtExe) {
+        throw "the build produced no executable at $releaseExe"
+    }
+    if ($builtExe.LastWriteTime -lt $buildStartedAt.AddSeconds(-5)) {
+        throw "the executable is older than this build: $releaseExe was last written $($builtExe.LastWriteTime), build started $buildStartedAt"
     }
 }
 
