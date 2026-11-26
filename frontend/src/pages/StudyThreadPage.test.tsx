@@ -292,11 +292,72 @@ describe('StudyThreadPage (V4 multi-pane workbench)', () => {
     )
   })
 
-  it('does not request explainer when thread has no bound learning unit', async () => {
+  it('generates an explanation for a thread with no bound material (#172)', async () => {
     getBundleMock.mockResolvedValue(fixtureBundle())
+    generateExplanationMock.mockResolvedValue({
+      status: 'generated',
+      complexity: 'static_card',
+      provenance: 'model',
+      materialScope: 'none',
+      artifact: {
+        artifactId: 'art-no-material',
+        kind: 'interactive_html',
+        title: '子网掩码在做什么',
+        rendererKind: 'interactive_html',
+        schemaVersion: 1,
+        revision: 1,
+        runId: null,
+        // 无资料讲解没有 chunk/资料来源（后端只记 study_thread  provenance）。
+        sources: [],
+        raw: '',
+        catalogVersion: 1,
+        ephemeral: false,
+        createdAt: '2026-11-19T00:00:00Z',
+        updatedAt: '2026-11-19T00:00:00Z',
+        document: {
+          kind: 'interactive_html',
+          complexity: 'static_card',
+          materialScope: 'none',
+          title: '子网掩码在做什么',
+          summaryMarkdown: '这不是来自你的资料：掩码把 IP 分成网络号与主机号。',
+          html: '',
+          fallbackBlocks: [],
+          provenance: 'model',
+        },
+      },
+    })
+
     renderThread()
-    await screen.findByText('去绑定资料')
-    expect(getExplanationMock).not.toHaveBeenCalled()
+
+    // 无资料不再阻塞：讲解按钮可用，且仍是主操作。
+    const generateBtn = await screen.findByRole('button', { name: '生成本节讲解' })
+    expect(generateBtn).toBeEnabled()
+    expect(generateBtn.className).toContain('bg-[var(--primary)]')
+    expect(generateBtn).not.toHaveAttribute('title')
+
+    // 「去绑定资料」降为次要按钮，不再是唯一出路。
+    const bindBtn = screen.getByRole('button', { name: '去绑定资料' })
+    expect(bindBtn.className).not.toContain('bg-[var(--primary)]')
+
+    // 标题下说明「会用一般知识」。
+    expect(screen.getByTestId('explainer-no-material')).toHaveTextContent('一般知识')
+    // 缓存读取仍然走一次 GET（无缓存 → 404 → 空态），不再是「不请求」。
+    expect(getExplanationMock).toHaveBeenCalledWith(
+      { studyThreadId: 'thread-dc690bdda0044b4ab4e0c9cb0ada34e3' },
+      expect.anything(),
+    )
+
+    fireEvent.click(generateBtn)
+
+    expect(await screen.findByText(/这不是来自你的资料/)).toBeInTheDocument()
+    expect(screen.getByTestId('explainer-no-material')).toHaveTextContent(
+      '不是来自你的资料',
+    )
+    expect(generateExplanationMock).toHaveBeenCalledWith({
+      studyThreadId: 'thread-dc690bdda0044b4ab4e0c9cb0ada34e3',
+      forceInteractive: undefined,
+      regenerate: undefined,
+    })
   })
 
   it('renders interactive_html explainer in sandboxed iframe and appends to unified note', async () => {
@@ -505,7 +566,7 @@ describe('StudyThreadPage (V4 multi-pane workbench)', () => {
     expect(await screen.findByText(/读取学习线程失败/)).toBeInTheDocument()
   })
 
-  it('promotes 去绑定资料 as sole primary, hides 看原文, and opens SourcePicker directly when unbound (#157)', async () => {
+  it('keeps 生成本节讲解 primary and demotes 去绑定资料 to secondary when unbound (#172)', async () => {
     getBundleMock.mockResolvedValue(fixtureBundle())
     getDocumentsMock.mockResolvedValue({
       documents: [
@@ -524,15 +585,16 @@ describe('StudyThreadPage (V4 multi-pane workbench)', () => {
 
     renderThread()
 
-    const bindBtn = await screen.findByRole('button', { name: '去绑定资料' })
-    expect(bindBtn.className).toContain('bg-[var(--primary)]')
+    const generateBtn = await screen.findByRole('button', { name: '生成本节讲解' })
+    expect(generateBtn).toBeEnabled()
+    expect(generateBtn.className).toContain('bg-[var(--primary)]')
 
-    const generateBtn = screen.getByRole('button', { name: '生成本节讲解' })
-    expect(generateBtn).toBeDisabled()
-    expect(generateBtn.className).not.toContain('bg-[var(--primary)]')
+    const bindBtn = screen.getByRole('button', { name: '去绑定资料' })
+    expect(bindBtn.className).not.toContain('bg-[var(--primary)]')
 
-    expect(screen.queryByRole('button', { name: '看原文' })).not.toBeInTheDocument()
-    expect(screen.getByTestId('explainer-needs-source')).toHaveTextContent('绑定学习单元')
+    // 无资料时「看原文」仍可用：它现在是绑定资料的次要入口，而不是被隐藏。
+    expect(screen.getByRole('button', { name: '看原文' })).toBeInTheDocument()
+    expect(screen.getByTestId('explainer-no-material')).toHaveTextContent('一般知识')
 
     fireEvent.click(bindBtn)
     expect(await screen.findByLabelText('资料文档')).toBeInTheDocument()

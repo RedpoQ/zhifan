@@ -22,6 +22,13 @@ def _chunk_source_blocks(blocks: list[SourceBlock], budget: int, overlap: int) -
     An oversized paragraph/table/code block stays intact; budget is not a model
     context guarantee. No strip, guessed character alignment or cross-section
     overlap. Display separators are derived, not attributed to the source.
+
+    A section that is nothing but its own heading (a table-of-contents entry, a
+    placeholder) produces no chunk: it would become a chapter whose whole text is
+    its title. Dropping is chosen over merging into the next section because a
+    merge would relabel the next section's text with a heading it does not sit
+    under, and the dropped heading still appears in the parent path of whatever
+    follows it.
     """
     groups: list[list[SourceBlock]] = []
     for block in blocks:
@@ -30,7 +37,7 @@ def _chunk_source_blocks(blocks: list[SourceBlock], budget: int, overlap: int) -
         groups[-1].append(block)
     chunks = []
     for group in groups:
-        if not any(b.text.strip() for b in group):
+        if not any(b.text.strip() and b.heading is None for b in group):
             continue
         first = 0
         while first < len(group):

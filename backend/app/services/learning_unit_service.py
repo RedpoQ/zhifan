@@ -228,13 +228,24 @@ def _sanitize_title_candidate(title: str) -> str:
     return cleaned
 
 
-def _format_learning_unit_title(group_index: int, raw_title: str) -> str:
-    """格式化最终 LearningUnit 标题。"""
-    prefix = f"学习单元 {group_index:02d}"
-    title = _sanitize_title_candidate(raw_title)
-    if not title:
-        return prefix
-    return f"{prefix} · {title}"
+#: Shown only when neither the section heading nor the chunk text yields a usable
+#: title. A neutral word beats an ordinal: "学习单元 07" tells the reader nothing.
+FALLBACK_UNIT_TITLE = "未命名小节"
+
+
+def _format_learning_unit_title(raw_title: str, *, occurrence: int = 1) -> str:
+    """The single owner of a chapter's display title.
+
+    The title is heading text only: no ``学习单元 NN ·`` ordinal prefix and no
+    source locator such as ``[markdown:8]`` - both pushed the real difference off
+    the end of a truncated sidebar row. ``occurrence`` is secondary information,
+    used only when one document would otherwise show the same title twice (a long
+    section split across chapters, or two headings with identical text).
+    """
+    title = _sanitize_title_candidate(raw_title) or FALLBACK_UNIT_TITLE
+    if occurrence > 1:
+        return f"{title}（{occurrence}）"
+    return title
 
 
 def _extract_summary(content: str, max_len: int = 200) -> str:
@@ -337,6 +348,108 @@ def _auto_chunks_per_unit(chunk_count: int) -> int:
     return -(-chunk_count // 20)  # ceil division without math import
 
 
+#: Body-length bounds for a chapter. A chapter under ``MIN`` shows two lines and
+#: cannot carry a question, so a run of adjacent small sibling sections merges into
+#: one chapter whose body stays within ``MIN``..``MAX``; a merged body never grows
+#: past ``MAX``. Both bounds measure body text only (the heading line is not body).
+MIN_UNIT_BODY_CHARS = 200
+MAX_UNIT_BODY_CHARS = 1200
+
+#: ``_Sections.label`` appends ``（2）`` to a repeated identical heading path.
+_SECTION_OCCURRENCE_RE = re.compile(r"（\d+）$")
+
+
+def _section_leaf(section: str) -> str:
+    """The heading text of the section itself (last path segment)."""
+    leaf = section.rsplit(" / ", 1)[-1].strip()
+    return _SECTION_OCCURRENCE_RE.sub("", leaf).strip()
+
+
+def _section_parent(section: str) -> str:
+    """The parent heading path, or ``""`` for a top-level section.
+
+    Merging is only defined between siblings, so a section without a parent path
+    has no merge partner.
+    """
+    parent, separator, _leaf = section.rpartition(" / ")
+    return parent.strip() if separator else ""
+
+
+def _chunk_body_chars(chunk: dict) -> int:
+    """Characters of a chunk that are its body, not its own heading line.
+
+    The chunker keeps the heading block inside the section's chunk, so a chunk's
+    ``content`` starts with the heading text. Length thresholds are about reading
+    material, so that first line is not counted.
+    """
+    content = chunk["content"]
+    section = (chunk.get("section") or "").strip()
+    if section:
+        first_line, separator, rest = content.partition("\n")
+        if separator and first_line.strip() == _section_leaf(section):
+            return len(rest)
+    return len(content)
+
+
+def _group_body_chars(group: list[dict]) -> int:
+    return sum(_chunk_body_chars(chunk) for chunk in group)
+
+
+def _merge_adjacent_small_groups(groups: list[list[dict]]) -> list[list[dict]]:
+    """Merge adjacent small sibling sections into one chapter.
+
+    The problem this solves: a note split into ``一句话定义`` / ``它解决什么问题`` /
+    ``核心概念`` produced one chapter per subsection, each two lines long and too
+    small to carry a question.
+
+    Rules (product decision on issue #171):
+
+    * only **siblings** merge - both sections must share the same parent path, so a
+      merge never relabels text under a heading it does not sit under;
+    * only **small** bodies are merged (``< MIN_UNIT_BODY_CHARS``): a chapter that
+      is already big enough never absorbs a neighbour;
+    * a run of adjacent small siblings merges into one chapter whose body stays
+      within the target range ``MIN_UNIT_BODY_CHARS``..``MAX_UNIT_BODY_CHARS``; the
+      next sibling that would push it past the upper bound starts a new chapter;
+    * a group that continues its predecessor's section (an oversized section split
+      into several chunks) is not a merge start: its title belongs to the section
+      above it, not to the text it would absorb.
+
+    A small section with no small sibling is left alone; content is never dropped.
+    """
+    merged: list[list[dict]] = []
+    index = 0
+    while index < len(groups):
+        group = groups[index]
+        starts_section = index == 0 or (
+            (groups[index - 1][0].get("section") or "")
+            != (group[0].get("section") or "")
+        )
+        body_chars = _group_body_chars(group)
+        if starts_section and body_chars < MIN_UNIT_BODY_CHARS:
+            while index + 1 < len(groups):
+                following = groups[index + 1]
+                section = (group[0].get("section") or "").strip()
+                next_section = (following[0].get("section") or "").strip()
+                parent = _section_parent(section)
+                next_body_chars = _group_body_chars(following)
+                if (
+                    not parent
+                    or _section_parent(next_section) != parent
+                    # A continuation chunk of the same section is not a sibling.
+                    or next_section == section
+                    or next_body_chars >= MIN_UNIT_BODY_CHARS
+                    or body_chars + next_body_chars > MAX_UNIT_BODY_CHARS
+                ):
+                    break
+                group = [*group, *following]
+                body_chars += next_body_chars
+                index += 1
+        merged.append(group)
+        index += 1
+    return merged
+
+
 def _generate_learning_units_from_chunks(
     document_id: str,
     chunk_rows: list[sqlite3.Row],
@@ -375,8 +488,16 @@ def _generate_learning_units_from_chunks(
             groups.append([])
         groups[-1].append(chunk)
 
+    # Then merge adjacent small siblings: a section boundary is where a chapter
+    # may end, not where it must end.
+    groups = _merge_adjacent_small_groups(groups)
+
     units: list[GeneratedLearningUnit] = []
     timestamp = datetime.now(UTC).isoformat(timespec="seconds")
+    # How many times each title candidate already appeared in this document. The
+    # title formatter owns the wording; this only counts, so a document never
+    # shows two chapters under the same title.
+    title_occurrences: dict[str, int] = {}
 
     for group_index, group in enumerate(groups, start=1):
         # 合并组内所有 chunk 内容用于提取
@@ -386,7 +507,10 @@ def _generate_learning_units_from_chunks(
         section = (group[0].get("section") or "").strip()
 
         unit_id = f"{document_id}-{content_revision_id}-lu-{group_index:04d}"
-        title = _format_learning_unit_title(group_index, _extract_title(group[0]["content"], section))
+        title_candidate = _extract_title(group[0]["content"], section)
+        occurrence = title_occurrences.get(title_candidate, 0) + 1
+        title_occurrences[title_candidate] = occurrence
+        title = _format_learning_unit_title(title_candidate, occurrence=occurrence)
         summary = _extract_summary(combined_content)
         key_points = _extract_key_points(combined_content)
         difficulties = _extract_difficulties(combined_content)

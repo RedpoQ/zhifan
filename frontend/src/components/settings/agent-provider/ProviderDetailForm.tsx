@@ -5,7 +5,7 @@ import { Button } from '@/components/ui/button'
 import { SUBSECTION_TITLE } from '@/components/ui/typography'
 import { createAgentProvider, deleteAgentProvider, testAgentProvider, updateAgentProvider } from '@/lib/api'
 import type { AgentProvider, AgentProviderAuthMode, AgentProviderConnectionTest } from '@/lib/api-types'
-import { describeConnectionTest } from './format'
+import { connectionTone, describeConnectionTest } from './format'
 import {
   PROVIDER_KIND_LABELS,
   PROVIDER_PROTOCOL_LABELS,
@@ -178,6 +178,9 @@ export function ProviderDetailForm({
 
   const probedModels =
     probe?.status === 'done' && probe.result.modelIds.length > 0 ? probe.result.modelIds : []
+  // The sentence and the colour must agree: a readable list whose chat was
+  // refused is not a success, or only the colour gets read (#173).
+  const probeTone = probe?.status === 'done' ? connectionTone(probe.result) : null
 
   return (
     <form
@@ -519,12 +522,17 @@ export function ProviderDetailForm({
           role="status"
           data-testid="detail-probe"
           data-reachable={probe.status === 'done' ? String(probe.result.reachable) : undefined}
+          data-chat-verified={
+            probe.status === 'done' ? String(probe.result.chatVerified ?? 'unknown') : undefined
+          }
           className={`rounded-card px-4 py-3 text-sm ${
-            probe.status === 'done' && probe.result.reachable
-              ? 'bg-[var(--success-bg)] text-[var(--success-text)]'
-              : probe.status === 'testing'
-                ? 'bg-[var(--surface-soft)] text-[var(--secondary)]'
-                : 'bg-[var(--error-bg)] text-[var(--error-text)]'
+            probe.status === 'testing'
+              ? 'bg-[var(--surface-soft)] text-[var(--secondary)]'
+              : probeTone === 'ok'
+                ? 'bg-[var(--success-bg)] text-[var(--success-text)]'
+                : probeTone === 'warn'
+                  ? 'bg-[var(--warning-bg)] text-[var(--warning-text)]'
+                  : 'bg-[var(--error-bg)] text-[var(--error-text)]'
           }`}
         >
           {probe.status === 'testing'

@@ -126,11 +126,11 @@ def test_sanitize_title_candidate_question_tail_falls_back() -> None:
 
 
 def test_format_learning_unit_title_falls_back_when_invalid() -> None:
-    assert _format_learning_unit_title(2, "么错误？") == "学习单元 02"
+    assert _format_learning_unit_title("么错误？") == "未命名小节"
 
 
 def test_format_learning_unit_title_keeps_normal_title() -> None:
-    assert _format_learning_unit_title(1, "第一章 介绍") == "学习单元 01 · 第一章 介绍"
+    assert _format_learning_unit_title("第一章 介绍") == "第一章 介绍"
 
 
 def test_extract_summary_short() -> None:
@@ -161,7 +161,7 @@ def test_generate_learning_units_for_document(db: Path) -> None:
     _seed_document(db)
     units = generate_learning_units_for_document("doc-001", db_path=db, chunks_per_unit=2)
     assert len(units) == 2  # 4 chunks / 2 per unit = 2 units
-    assert units[0].title == "学习单元 01 · 第一章 介绍"
+    assert units[0].title == "第一章 介绍"
     assert units[0].summary
     assert units[0].key_points
     assert units[0].source_refs
@@ -213,9 +213,11 @@ def test_generate_learning_units_falls_back_for_invalid_title_fragments(db: Path
         conn.commit()
 
     units = generate_learning_units_for_document(document_id, db_path=db, chunks_per_unit=1)
+    # No ordinal prefix: an unusable candidate is neutral text, the usable one is
+    # its own heading, and neither carries a source locator.
     assert [unit.title for unit in units] == [
-        "学习单元 01",
-        "学习单元 02 · 正常标题内容",
+        "未命名小节",
+        "正常标题内容",
     ]
 
 

@@ -88,8 +88,8 @@ ReviewTask V1 只支持 `review_learning_unit`。状态只允许
   "chunksCount": 8,
   "learningUnitsCount": 4,
   "learningUnitTitles": [
-    "学习单元 01 · 总体复习策略",
-    "学习单元 02 · 图像处理基础"
+    "总体复习策略",
+    "图像处理基础"
   ],
   "deletedCounts": {
     "pages": 3,
@@ -113,6 +113,8 @@ ReviewTask V1 只支持 `review_learning_unit`。状态只允许
   "warning": null
 }
 ```
+
+单元标题只取 heading 文本（无 `学习单元 NN ·` 前缀、无 `[markdown:N]` 定位符）；同名小节以 `（2）` 作次级区分，定位符只留在 source refs 里。
 
 失败响应：
 

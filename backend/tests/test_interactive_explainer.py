@@ -472,7 +472,15 @@ def test_get_envelope_fills_a_legacy_record_without_writing(
     envelope = explainer.get_unit_explanation(learning_unit_id=UNIT_ID, db_path=db_path)
 
     assert db_path.read_bytes() == before, "the GET DTO must not write"
-    assert set(envelope) == {"status", "complexity", "provenance", "artifact"}
+    assert set(envelope) == {
+        "status",
+        "complexity",
+        "provenance",
+        "materialScope",
+        "artifact",
+    }
+    # A row written before the marker existed was always material-grounded.
+    assert envelope["materialScope"] == "material"
     assert envelope["status"] == "cache_hit"
     assert envelope["complexity"] == "static_card"
     assert envelope["provenance"] == "model"
@@ -531,7 +539,14 @@ def test_real_api_router_serves_explainer_post_and_get(
     )
     assert read.status_code == 200, read.text
     read_body = read.json()
-    assert set(read_body) == {"status", "complexity", "provenance", "artifact"}
+    assert set(read_body) == {
+        "status",
+        "complexity",
+        "provenance",
+        "materialScope",
+        "artifact",
+    }
+    assert read_body["materialScope"] == "material"
     assert read_body["artifact"]["artifactId"] == body["artifact"]["artifactId"]
     assert read_body["artifact"]["document"]["title"]
     assert read_body["artifact"]["document"]["kind"] == "interactive_html"
@@ -898,3 +913,261 @@ def test_validate_interactive_html_rejects_non_json_data_node() -> None:
     )
     with pytest.raises(ValueError, match="合法 JSON"):
         explainer.validate_interactive_html(tampered)
+
+
+# ---------------------------------------------------------------------------
+# No-material mode (issue #172-A / DEF-03 / PRD P0-01)
+#
+# A thread does not have to be bound to a learning unit. Without one the
+# explainer is a *normal* branch: general knowledge, no source refs, no page
+# anchors, and an explicit ``materialScope: "none"`` marker. The material branch
+# must stay byte-for-byte the same behaviour.
+# ---------------------------------------------------------------------------
+
+THREAD_ID = "thread-no-material"
+DRAFT_NOTE_ID = "note-draft-1"
+DRAFT_BODY = "我的草稿：子网掩码是怎么把 IP 分成网络号和主机号的？"
+
+NO_MATERIAL_RESPONSE = {
+    "title": "子网掩码在做什么",
+    "summaryMarkdown": "## 子网掩码在做什么\n\n这不是来自你的资料：掩码把 IP 分成网络号与主机号。",
+    "complexity": "static_card",
+    "steps": [
+        {"label": "网络号", "text": "掩码为 1 的位属于网络号。", "page": None},
+        {"label": "主机号", "text": "掩码为 0 的位属于主机号。", "page": None},
+    ],
+}
+
+
+def _insert_thread(
+    path: Path,
+    *,
+    thread_id: str = THREAD_ID,
+    source: dict | None = None,
+    note_id: str | None = None,
+    title: str | None = "子网掩码怎么理解",
+    problem_statement: str = "子网掩码到底在做什么？",
+) -> None:
+    with database.connection(path) as conn:
+        conn.execute(
+            "INSERT INTO study_threads (id, title, problem_statement, checkpoint_summary,"
+            " next_action, revision, source_json, note_id, conversation_id,"
+            " review_session_id, deleted_at, created_at, updated_at)"
+            " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            (
+                thread_id,
+                title,
+                problem_statement,
+                None,
+                None,
+                1,
+                json.dumps(source, ensure_ascii=False) if source is not None else None,
+                note_id,
+                None,
+                None,
+                None,
+                "t",
+                "t",
+            ),
+        )
+
+
+def _insert_draft_note(path: Path, *, note_id: str = DRAFT_NOTE_ID, body: str = DRAFT_BODY) -> None:
+    with database.connection(path) as conn:
+        conn.execute(
+            "INSERT INTO notes (id, current_revision, created_at, updated_at, deleted_at)"
+            " VALUES (?, ?, ?, ?, ?)",
+            (note_id, 1, "t", "t", None),
+        )
+        conn.execute(
+            "INSERT INTO note_revisions (note_id, revision, title, body_markdown,"
+            " idempotency_key, request_fingerprint, created_at)"
+            " VALUES (?, ?, ?, ?, ?, ?, ?)",
+            (note_id, 1, "子网掩码草稿", body, None, None, "t"),
+        )
+
+
+def test_unbound_thread_generates_a_no_material_explanation(
+    db_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """No bound unit is a normal input: 200 + ``materialScope: "none"``."""
+    _insert_thread(db_path)
+    _insert_draft_note(db_path, note_id=DRAFT_NOTE_ID)
+    with database.connection(db_path) as conn:
+        conn.execute(
+            "UPDATE study_threads SET note_id = ? WHERE id = ?", (DRAFT_NOTE_ID, THREAD_ID)
+        )
+    model = _stub_model(monkeypatch, [NO_MATERIAL_RESPONSE])
+
+    result = explainer.get_or_generate_unit_explanation(
+        study_thread_id=THREAD_ID, db_path=db_path
+    )
+
+    assert result["status"] == "generated"
+    assert result["materialScope"] == "none"
+    document = result["artifact"]["document"]
+    assert document["materialScope"] == "none"
+    assert document["title"] == NO_MATERIAL_RESPONSE["title"]
+    # No material → no chunk/document provenance to point at.
+    assert result["artifact"]["sources"] == [
+        {"kind": "study_thread", "id": THREAD_ID}
+    ]
+    # No fabricated page anchors and no page numbers on steps.
+    assert "[原文 p." not in document["summaryMarkdown"]
+    assert "[原文 p." not in json.dumps(document, ensure_ascii=False)
+    assert "这不是来自你的资料" in document["summaryMarkdown"]
+    # The model was told there is no material, and got the thread's own facts.
+    question, context = model.calls[0]
+    assert "没有绑定任何资料" in question
+    assert "[原文 p.X]" in question  # explicit prohibition is in the prompt
+    assert "没有绑定资料" in context
+    assert "子网掩码到底在做什么" in context
+    assert DRAFT_BODY in context
+    assert "## 章节标题" not in context
+
+
+def test_material_mode_is_unchanged_and_still_cites_the_chunk(
+    db_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A bound thread keeps its chapter context, anchors and chunk provenance."""
+    _insert_thread(
+        db_path,
+        source={"learningUnitId": UNIT_ID, "documentId": DOC_ID, "contentRevisionId": "rev1"},
+    )
+    model = _stub_model(monkeypatch, [INTERACTIVE_RESPONSE])
+
+    result = explainer.get_or_generate_unit_explanation(
+        study_thread_id=THREAD_ID, db_path=db_path
+    )
+
+    assert result["materialScope"] == "material"
+    document = result["artifact"]["document"]
+    assert document["materialScope"] == "material"
+    assert "[原文 p.3]" in document["summaryMarkdown"]
+    assert result["artifact"]["sources"] == [
+        {"kind": "study_thread", "id": THREAD_ID},
+        {
+            "kind": "learning_unit",
+            "id": UNIT_ID,
+            "documentId": DOC_ID,
+            "contentRevisionId": "rev1",
+        },
+    ]
+    question, context = model.calls[0]
+    assert question == explainer._MODEL_PROMPT
+    assert "## 章节标题" in context
+    assert UNIT_TITLE in context
+    assert "没有绑定资料" not in context
+
+
+def test_no_material_get_before_generation_is_404_not_422(db_path: Path) -> None:
+    _insert_thread(db_path)
+
+    with pytest.raises(explainer.ExplainerError) as excinfo:
+        explainer.get_unit_explanation(study_thread_id=THREAD_ID, db_path=db_path)
+
+    assert excinfo.value.code == "RESOURCE_NOT_FOUND"
+    assert excinfo.value.status == 404
+
+
+def test_no_material_explanation_is_cached_per_thread_and_regenerable(
+    db_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _insert_thread(db_path)
+    model = _stub_model(monkeypatch, [NO_MATERIAL_RESPONSE, NO_MATERIAL_RESPONSE])
+
+    first = explainer.get_or_generate_unit_explanation(
+        study_thread_id=THREAD_ID, db_path=db_path
+    )
+    replay = explainer.get_or_generate_unit_explanation(
+        study_thread_id=THREAD_ID, db_path=db_path
+    )
+    assert replay["status"] == "cache_hit"
+    assert replay["artifact"]["artifactId"] == first["artifact"]["artifactId"]
+    assert replay["materialScope"] == "none"
+    assert len(model.calls) == 1
+
+    read_back = explainer.get_unit_explanation(study_thread_id=THREAD_ID, db_path=db_path)
+    assert read_back["status"] == "cache_hit"
+    assert read_back["materialScope"] == "none"
+
+    regenerated = explainer.get_or_generate_unit_explanation(
+        study_thread_id=THREAD_ID, regenerate=True, db_path=db_path
+    )
+    assert regenerated["status"] == "regenerated"
+    assert regenerated["artifact"]["artifactId"] == first["artifact"]["artifactId"]
+    assert len(model.calls) == 2
+
+
+def test_no_material_drops_anchors_a_disobedient_model_invents(
+    db_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _insert_thread(db_path)
+    _stub_model(
+        monkeypatch,
+        [
+            {
+                "title": "编造引用的讲解",
+                "summaryMarkdown": "## 编造引用的讲解\n\n掩码把地址分段 [原文 p.9]。",
+                "complexity": "static_card",
+                "steps": [{"label": "一步", "text": "讲解。", "page": 9}],
+            }
+        ],
+    )
+
+    result = explainer.get_or_generate_unit_explanation(
+        study_thread_id=THREAD_ID, db_path=db_path
+    )
+
+    document = result["artifact"]["document"]
+    assert "[原文 p." not in document["summaryMarkdown"]
+    assert "掩码把地址分段" in document["summaryMarkdown"]
+    assert result["materialScope"] == "none"
+
+
+def test_no_material_without_a_model_is_an_honest_fallback(
+    db_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _insert_thread(db_path)
+    _refuse_model(monkeypatch)
+
+    result = explainer.get_or_generate_unit_explanation(
+        study_thread_id=THREAD_ID, db_path=db_path
+    )
+
+    assert result["complexity"] == "static_card"
+    assert result["provenance"] == "deterministic_fallback"
+    assert result["materialScope"] == "none"
+    document = result["artifact"]["document"]
+    assert "没有可用" in document["summaryMarkdown"]
+    assert "没有绑定资料" in document["summaryMarkdown"]
+    assert document["html"] == ""
+
+
+def test_api_router_serves_a_no_material_thread_without_422(
+    db_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from fastapi import FastAPI
+    from fastapi.testclient import TestClient
+
+    from app.api.router import api_router
+    from app.storage import database as storage_database
+
+    _insert_thread(db_path)
+    monkeypatch.setattr(storage_database, "get_default_data_dir", lambda: db_path.parent.parent)
+    monkeypatch.setattr(storage_database, "get_default_database_path", lambda: db_path)
+    _stub_model(monkeypatch, [NO_MATERIAL_RESPONSE])
+
+    app = FastAPI()
+    app.include_router(api_router)
+    client = TestClient(app)
+
+    created = client.post("/api/artifacts/explainers", json={"studyThreadId": THREAD_ID})
+    assert created.status_code == 200, created.text
+    body = created.json()
+    assert body["materialScope"] == "none"
+    assert body["artifact"]["document"]["materialScope"] == "none"
+
+    read = client.get("/api/artifacts/explainers", params={"studyThreadId": THREAD_ID})
+    assert read.status_code == 200, read.text
+    assert read.json()["materialScope"] == "none"

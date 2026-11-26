@@ -5,7 +5,8 @@ codes; these tests pin the wire contract the settings screen will consume:
 
 * a credential is answered as a mask and never as a value or a reference;
 * a provider may legally have no credential (local gateway);
-* "test connection" is an honest probe of the provider's own ``/models``;
+* "test connection" is an honest probe: the model list **and** one real
+  1-token chat, because a readable list does not mean a run can talk (#173);
 * a missing price and an unmeasured token count are ``null``, distinguishable
   from a real 0 by ``pricedCalls`` / ``unpricedCalls`` / ``usageSource``.
 """
@@ -196,19 +197,52 @@ def test_the_existing_profiles_contract_still_answers(
 
 
 @contextmanager
-def _models_server(*, status: int = 200, body: object | None = None):
+def _models_server(
+    *,
+    status: int = 200,
+    body: object | None = None,
+    chat_status: int = 200,
+    chat_body: object | None = None,
+):
+    """A fake provider: a ``/models`` read and a ``/chat/completions`` call.
+
+    Both requests are recorded, so a test can assert not only what came back but
+    *how many* requests the probe made - the chat probe must not run when the
+    list read already failed.
+    """
+
     payload = json.dumps(body if body is not None else {"data": [{"id": MODEL}]})
+    chat_payload = json.dumps(
+        chat_body
+        if chat_body is not None
+        else {"choices": [{"message": {"role": "assistant", "content": "p"}}]}
+    )
     seen: list[dict[str, str]] = []
 
     class Handler(BaseHTTPRequestHandler):
-        def do_GET(self):  # noqa: N802 - http.server API
-            seen.append({"path": self.path, "authorization": self.headers.get("Authorization", "")})
-            encoded = payload.encode("utf-8")
-            self.send_response(status)
+        def _answer(self, status_code: int, text: str) -> None:
+            encoded = text.encode("utf-8")
+            self.send_response(status_code)
             self.send_header("Content-Type", "application/json")
             self.send_header("Content-Length", str(len(encoded)))
             self.end_headers()
             self.wfile.write(encoded)
+
+        def do_GET(self):  # noqa: N802 - http.server API
+            seen.append({"path": self.path, "authorization": self.headers.get("Authorization", "")})
+            self._answer(status, payload)
+
+        def do_POST(self):  # noqa: N802 - http.server API
+            length = int(self.headers.get("Content-Length") or 0)
+            raw = self.rfile.read(length) if length else b""
+            seen.append(
+                {
+                    "path": self.path,
+                    "authorization": self.headers.get("Authorization", ""),
+                    "body": raw.decode("utf-8"),
+                }
+            )
+            self._answer(chat_status, chat_payload)
 
         def log_message(self, *_args):  # keep the test output clean
             return
@@ -291,6 +325,176 @@ def test_an_unreachable_endpoint_is_reported_honestly(
     assert body["reachable"] is False
     assert body["httpStatus"] is None
     assert "could not be reached" in body["message"]
+
+
+def test_a_probe_that_can_chat_reports_the_chat_as_verified(
+    db_path: Path, tmp_path: Path
+) -> None:
+    """A readable list is not enough: the probe also sends one 1-token chat."""
+
+    _wire(db_path, tmp_path)
+    client = _client()
+
+    with _models_server() as (base_url, seen):
+        client.post(
+            "/api/agent/providers",
+            json=_provider_body(baseUrl=base_url, apiKey=SECRET_VALUE),
+        )
+        response = client.post("/api/agent/providers/magpie/test")
+
+    body = response.json()
+    assert body["reachable"] is True
+    assert body["chatVerified"] is True
+    assert body["chatHttpStatus"] == 200
+    assert body["chatErrorCode"] is None
+    assert body["chatMessage"] == "HTTP 200，对话可用"
+    assert body["message"] == "HTTP 200，对话可用"
+    # The list first, then exactly one chat call, for the current model only.
+    assert [entry["path"] for entry in seen] == ["/v1/models", "/v1/chat/completions"]
+    assert json.loads(seen[1]["body"]) == {
+        "model": MODEL,
+        "messages": [{"role": "user", "content": "ping"}],
+        "max_tokens": 1,
+    }
+    assert seen[1]["authorization"] == f"Bearer {SECRET_VALUE}"
+
+
+def test_a_readable_model_list_with_a_refused_chat_is_not_verified(
+    db_path: Path, tmp_path: Path
+) -> None:
+    """The bug this covers: ``/models`` says yes, the first run gets a 401."""
+
+    _wire(db_path, tmp_path)
+    client = _client()
+
+    with _models_server(
+        chat_status=401, chat_body={"error": {"message": "Invalid API Key"}}
+    ) as (base_url, _seen):
+        client.post(
+            "/api/agent/providers",
+            json=_provider_body(baseUrl=base_url, apiKey=SECRET_VALUE),
+        )
+        response = client.post("/api/agent/providers/magpie/test")
+
+    body = response.json()
+    # The list really is readable - that fact is not withdrawn.
+    assert body["reachable"] is True
+    assert body["httpStatus"] == 200
+    assert body["modelIds"] == [MODEL]
+    # ...but the provider is not usable for a run, and the code says why.
+    assert body["chatVerified"] is False
+    assert body["chatHttpStatus"] == 401
+    assert body["chatErrorCode"] == "AUTH_INVALID"
+    assert body["chatMessage"] == "模型列表可读，但对话被拒（HTTP 401）"
+    assert body["message"] == "模型列表可读，但对话被拒（HTTP 401）"
+
+
+def test_a_chat_that_refuses_the_model_is_not_reported_as_a_bad_key(
+    db_path: Path, tmp_path: Path
+) -> None:
+    """A 404 that names the model is "no access to this model", not "bad key"."""
+
+    _wire(db_path, tmp_path)
+    client = _client()
+
+    with _models_server(
+        chat_status=404, chat_body={"error": {"message": f"model {MODEL} not found"}}
+    ) as (base_url, _seen):
+        client.post(
+            "/api/agent/providers",
+            json=_provider_body(baseUrl=base_url, apiKey=SECRET_VALUE),
+        )
+        response = client.post("/api/agent/providers/magpie/test")
+
+    body = response.json()
+    assert body["reachable"] is True
+    assert body["chatVerified"] is False
+    assert body["chatHttpStatus"] == 404
+    assert body["chatErrorCode"] == "MODEL_NOT_ENTITLED"
+    assert body["chatMessage"] == "模型列表可读，但当前模型不可用"
+
+
+def test_a_refused_model_list_does_not_send_a_chat_request(
+    db_path: Path, tmp_path: Path
+) -> None:
+    """One doomed request is enough: a failed list read skips the chat probe."""
+
+    _wire(db_path, tmp_path)
+    client = _client()
+
+    with _models_server(status=401, body={"error": {"message": "no"}}) as (base_url, seen):
+        client.post(
+            "/api/agent/providers",
+            json=_provider_body(baseUrl=base_url, apiKey=SECRET_VALUE),
+        )
+        response = client.post("/api/agent/providers/magpie/test")
+
+    body = response.json()
+    assert body["reachable"] is False
+    assert [entry["path"] for entry in seen] == ["/v1/models"]
+    assert len(seen) == 1
+    assert body["chatVerified"] is False
+    assert body["chatHttpStatus"] is None
+    assert body["chatErrorCode"] is None
+    assert body["chatMessage"] == ""
+
+
+def test_a_probe_result_never_carries_the_credential(
+    db_path: Path, tmp_path: Path
+) -> None:
+    """The chat request sends the key; the answer to the user never contains it."""
+
+    _wire(db_path, tmp_path)
+    client = _client()
+
+    with _models_server() as (base_url, seen):
+        client.post(
+            "/api/agent/providers",
+            json=_provider_body(baseUrl=base_url, apiKey=SECRET_VALUE),
+        )
+        response = client.post("/api/agent/providers/magpie/test")
+
+    # It really was sent to the provider (both requests), and never echoed.
+    assert [entry["authorization"] for entry in seen] == [
+        f"Bearer {SECRET_VALUE}",
+        f"Bearer {SECRET_VALUE}",
+    ]
+    assert SECRET_VALUE not in response.text
+    body = response.json()
+    for value in body.values():
+        assert SECRET_VALUE not in str(value)
+    assert SECRET_VALUE not in json.dumps(body, ensure_ascii=False)
+
+
+def test_a_provider_with_no_usable_credential_skips_the_chat_probe(
+    db_path: Path, tmp_path: Path
+) -> None:
+    """``run`` refuses this configuration, so the probe does not pretend to try.
+
+    A stored-but-unreadable key is the case: ``resolve_snapshot_credential``
+    raises before a runtime starts, so a 401 here would read as "the key was
+    refused" when in fact none was sent (#173).
+    """
+
+    _wire(db_path, tmp_path)
+    client = _client()
+
+    with _models_server() as (base_url, seen):
+        client.post(
+            "/api/agent/providers",
+            json=_provider_body(baseUrl=base_url, apiKey=SECRET_VALUE),
+        )
+        (tmp_path / "secrets" / "magpie.json").unlink()
+        response = client.post("/api/agent/providers/magpie/test")
+
+    body = response.json()
+    assert body["reachable"] is True
+    assert body["credentialReadable"] is False
+    assert body["chatVerified"] is False
+    assert body["chatHttpStatus"] is None
+    assert body["chatErrorCode"] is None
+    assert body["chatMessage"] == "模型列表可读，未验证对话：缺少可用凭据"
+    assert [entry["path"] for entry in seen] == ["/v1/models"]
 
 
 # ---------------------------------------------------------------------------

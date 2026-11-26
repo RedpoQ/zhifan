@@ -40,21 +40,16 @@ export function ThreadExplainPane({
   const location = useLocation()
   const [showSource, setShowSource] = useState(false)
   const [openSourceForBinding, setOpenSourceForBinding] = useState(false)
-  // 没有绑定学习单元时后端会拒（422「该线程没有绑定学习单元」）；
-  // 按钮先禁用并给出绑定入口，不让用户先撞一次错再回头找原因。
-  const canGenerate = sourceState.status !== 'none'
+  // 讲解**不依赖**资料：没有绑定学习单元时走后端「无资料模式」（一般知识讲解，
+  // 返回里带 materialScope: 'none'）。资料是可选增强，不是前置条件
+  // （PRODUCT_DEFINITION DEF-03 / PRD P0-01）。
+  const hasMaterial = sourceState.status !== 'none'
   const [explainer, setExplainer] = useState<UnitExplainerResponse | null>(null)
   const [loading, setLoading] = useState(true)
   const [generating, setGenerating] = useState(false)
   const [error, setError] = useState<string | null>(null)
 
   const loadCached = useCallback(async (signal?: AbortSignal) => {
-    if (!canGenerate) {
-      setExplainer(null)
-      setError(null)
-      setLoading(false)
-      return
-    }
     setLoading(true)
     setError(null)
     try {
@@ -66,7 +61,7 @@ export function ThreadExplainPane({
     } finally {
       setLoading(false)
     }
-  }, [thread.id, canGenerate])
+  }, [thread.id])
 
   useEffect(() => {
     const controller = new AbortController()
@@ -133,94 +128,94 @@ export function ThreadExplainPane({
 
   const doc = explainer?.artifact.document
   const isInteractive = Boolean(doc && doc.complexity === 'interactive' && doc.html.trim())
-  const showTopBar = showSource || canGenerate
+  // 已生成的讲解以返回的标记为准（用户刚绑上资料时，缓存里仍是旧的无资料讲解）；
+  // 还没生成时，用线程当前是否绑定资料判断。
+  const noMaterial = doc ? doc.materialScope === 'none' : !hasMaterial
 
   return (
     <div className="space-y-4">
-      {showTopBar && (
-        <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[var(--border-soft)] pb-2.5">
-          <div className="flex flex-wrap items-center gap-2">
+      <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[var(--border-soft)] pb-2.5">
+        <div className="flex flex-wrap items-center gap-2">
+          <Button
+            type="button"
+            variant={showSource ? 'secondary' : 'ghost'}
+            className="h-8 min-h-0 shrink-0 whitespace-nowrap px-2.5 text-xs"
+            onClick={() => {
+              if (showSource) {
+                setShowSource(false)
+                setOpenSourceForBinding(false)
+              } else {
+                setShowSource(true)
+              }
+            }}
+          >
+            <BookOpen className="h-3.5 w-3.5" aria-hidden="true" />
+            {showSource ? '返回讲解' : '看原文'}
+          </Button>
+          {!showSource && doc && !isInteractive && (
             <Button
               type="button"
-              variant={showSource ? 'secondary' : 'ghost'}
+              variant="ghost"
               className="h-8 min-h-0 shrink-0 whitespace-nowrap px-2.5 text-xs"
+              disabled={generating}
+              onClick={() => void handleGenerate({ forceInteractive: true })}
+            >
+              <Sparkles className="h-3.5 w-3.5" aria-hidden="true" />
+              转为可交互演示
+            </Button>
+          )}
+          {!showSource && doc && (
+            <Button
+              type="button"
+              variant="ghost"
+              className="h-8 min-h-0 shrink-0 whitespace-nowrap px-2.5 text-xs"
+              disabled={generating}
+              onClick={() => void handleGenerate({ regenerate: true })}
+            >
+              <RefreshCw className="h-3.5 w-3.5" aria-hidden="true" />
+              重新生成
+            </Button>
+          )}
+          {/*
+            讲解是一个**独立内容**：在工作区作为自己的标签打开（可并排看两个版本、
+            可单独关掉），而不是只能活在线程的这个窗格里。重新生成会得到新版本，
+            旧版本标签不被覆盖，所以这里把版本也带上。
+          */}
+          {!showSource && explainer && (
+            <Button
+              type="button"
+              variant="ghost"
+              className="h-8 min-h-0 shrink-0 whitespace-nowrap px-2.5 text-xs"
+              data-testid="explainer-open-in-workspace"
               onClick={() => {
-                if (showSource) {
-                  setShowSource(false)
-                  setOpenSourceForBinding(false)
-                } else {
-                  setShowSource(true)
-                }
+                const artifact = explainer.artifact
+                openContent({
+                  kind: 'explainer',
+                  id: artifact.artifactId,
+                  ...(typeof artifact.revision === 'number'
+                    ? { revision: artifact.revision }
+                    : {}),
+                })
+                if (location.pathname !== WORKSPACE_PATH) navigate(WORKSPACE_PATH)
               }}
             >
-              <BookOpen className="h-3.5 w-3.5" aria-hidden="true" />
-              {showSource ? '返回讲解' : '看原文'}
-            </Button>
-            {!showSource && doc && !isInteractive && (
-              <Button
-                type="button"
-                variant="ghost"
-                className="h-8 min-h-0 shrink-0 whitespace-nowrap px-2.5 text-xs"
-                disabled={generating}
-                onClick={() => void handleGenerate({ forceInteractive: true })}
-              >
-                <Sparkles className="h-3.5 w-3.5" aria-hidden="true" />
-                转为可交互演示
-              </Button>
-            )}
-            {!showSource && doc && (
-              <Button
-                type="button"
-                variant="ghost"
-                className="h-8 min-h-0 shrink-0 whitespace-nowrap px-2.5 text-xs"
-                disabled={generating}
-                onClick={() => void handleGenerate({ regenerate: true })}
-              >
-                <RefreshCw className="h-3.5 w-3.5" aria-hidden="true" />
-                重新生成
-              </Button>
-            )}
-            {/*
-              讲解是一个**独立内容**：在工作区作为自己的标签打开（可并排看两个版本、
-              可单独关掉），而不是只能活在线程的这个窗格里。重新生成会得到新版本，
-              旧版本标签不被覆盖，所以这里把版本也带上。
-            */}
-            {!showSource && explainer && (
-              <Button
-                type="button"
-                variant="ghost"
-                className="h-8 min-h-0 shrink-0 whitespace-nowrap px-2.5 text-xs"
-                data-testid="explainer-open-in-workspace"
-                onClick={() => {
-                  const artifact = explainer.artifact
-                  openContent({
-                    kind: 'explainer',
-                    id: artifact.artifactId,
-                    ...(typeof artifact.revision === 'number'
-                      ? { revision: artifact.revision }
-                      : {}),
-                  })
-                  if (location.pathname !== WORKSPACE_PATH) navigate(WORKSPACE_PATH)
-                }}
-              >
-                <ExternalLink className="h-3.5 w-3.5" aria-hidden="true" />
-                在工作区单独打开
-              </Button>
-            )}
-          </div>
-          {!showSource && isInteractive && (
-            <Button
-              type="button"
-              variant="secondary"
-              className="h-8 min-h-0 shrink-0 whitespace-nowrap px-2.5 text-xs"
-              onClick={handleSnapshotToNote}
-            >
-              <StickyNote className="h-3.5 w-3.5" aria-hidden="true" />
-              演示状态记入笔记
+              <ExternalLink className="h-3.5 w-3.5" aria-hidden="true" />
+              在工作区单独打开
             </Button>
           )}
         </div>
-      )}
+        {!showSource && isInteractive && (
+          <Button
+            type="button"
+            variant="secondary"
+            className="h-8 min-h-0 shrink-0 whitespace-nowrap px-2.5 text-xs"
+            onClick={handleSnapshotToNote}
+          >
+            <StickyNote className="h-3.5 w-3.5" aria-hidden="true" />
+            演示状态记入笔记
+          </Button>
+        )}
+      </div>
 
       {error && (
         <div
@@ -251,15 +246,30 @@ export function ThreadExplainPane({
             {thread.title || thread.problemStatement}
           </p>
           <p className="text-sm leading-relaxed text-[var(--secondary)]">
-            {canGenerate
-              ? '点击下方按钮，按当前章节生成结构化精讲（必要时自动附带可交互演示）。'
-              : '绑定资料里的章节后，即可生成结构化精讲并对照原文；无资料时仍可在右侧记录草稿或让教练推演。'}
+            {noMaterial ? (
+              <span data-testid="explainer-no-material">
+                当前没有绑定资料，讲解会使用一般知识（可以举例、出练习），不是来自你的资料；
+                绑定资料后可以对照原文。
+              </span>
+            ) : (
+              '点击下方按钮，按当前章节生成结构化精讲（必要时自动附带可交互演示）。'
+            )}
           </p>
           <div className="flex flex-wrap items-center gap-2">
-            {!canGenerate && (
+            <Button
+              type="button"
+              variant="primary"
+              className="h-9 min-h-0 shrink-0 whitespace-nowrap px-3.5 text-xs"
+              disabled={generating}
+              onClick={() => void handleGenerate()}
+            >
+              <Sparkles className="h-3.5 w-3.5" aria-hidden="true" />
+              {generating ? '正在生成讲解…' : '生成本节讲解'}
+            </Button>
+            {noMaterial && (
               <Button
                 type="button"
-                variant="primary"
+                variant="secondary"
                 className="h-9 min-h-0 shrink-0 whitespace-nowrap px-3.5 text-xs"
                 onClick={() => {
                   setOpenSourceForBinding(true)
@@ -269,22 +279,10 @@ export function ThreadExplainPane({
                 去绑定资料
               </Button>
             )}
-            <Button
-              type="button"
-              variant={canGenerate ? 'primary' : 'secondary'}
-              className="h-9 min-h-0 shrink-0 whitespace-nowrap px-3.5 text-xs"
-              disabled={generating || !canGenerate}
-              title={!canGenerate ? '请先绑定资料后再生成讲解' : undefined}
-              onClick={() => void handleGenerate()}
-            >
-              <Sparkles className="h-3.5 w-3.5" aria-hidden="true" />
-              {generating ? '正在生成讲解…' : '生成本节讲解'}
-            </Button>
           </div>
-          {!canGenerate && (
-            <p className="text-xs leading-relaxed text-[var(--secondary)]" data-testid="explainer-needs-source">
-              生成本节讲解与查看原文需要先绑定学习单元（资料里的章节）。这条线程目前没有绑定资料，
-              仍可直接与教练推演、对照草稿。
+          {noMaterial && (
+            <p className="text-xs leading-relaxed text-[var(--secondary)]">
+              资料是可选增强，不是前置条件：没有资料也能生成讲解。
             </p>
           )}
         </div>
@@ -311,6 +309,14 @@ export function ThreadExplainPane({
                 记入笔记
               </button>
             </div>
+            {noMaterial && (
+              <p
+                className="mt-2 rounded-control border border-[var(--border-soft)] bg-[var(--surface)] px-2.5 py-1.5 text-xs leading-relaxed text-[var(--secondary)]"
+                data-testid="explainer-no-material"
+              >
+                这条线程没有绑定资料：本次讲解使用一般知识，不是来自你的资料。
+              </p>
+            )}
             <div className="mt-2 whitespace-pre-wrap text-sm leading-relaxed text-[var(--ink)]">
               {doc.summaryMarkdown}
             </div>

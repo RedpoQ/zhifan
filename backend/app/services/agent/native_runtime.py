@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 import logging
 import threading
+from dataclasses import replace
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any, Callable, Mapping, Sequence
@@ -20,6 +21,7 @@ from app.services.agent.action_dispatcher import (
     WriteCommand,
 )
 from app.services.agent.dsh_runtime import (
+    ProviderFailure,
     classify_provider_error,
     extract_http_status,
     redact_text,
@@ -28,6 +30,7 @@ from app.services.agent.policy_snapshot import NATIVE_RUNTIME_KIND, ToolPolicySn
 from app.services.agent.prompt import build_prompt, build_system_prompt
 from app.services.agent.run_credential_delivery import (
     CredentialSource,
+    endpoint_label,
     resolve_snapshot_credential,
 )
 from app.services.agent.runtime_adapter import (
@@ -37,6 +40,7 @@ from app.services.agent.runtime_adapter import (
     RunHandle,
     RunState,
     RuntimeCallbacks,
+    RuntimeConfigSnapshot,
     RuntimeEventDraft,
     RuntimeOutcome,
     RuntimeStartRequest,
@@ -331,6 +335,26 @@ def _usage_payload(raw_usage: object) -> dict[str, int] | None:
     return measured or None
 
 
+def failure_context(config: RuntimeConfigSnapshot) -> str:
+    """Which provider/model/endpoint a failed call was aimed at.
+
+    Appended to a user-visible failure message so "HTTP 401: Invalid API Key"
+    becomes answerable: the user can tell *which* configuration to look at. Only
+    the endpoint's host/port/path is used - never the credential, never a query
+    string or fragment (see :func:`endpoint_label`).
+    """
+
+    provider = (config.provider or "").strip()
+    if provider and provider != config.provider_profile_id:
+        who = f"{provider}/{config.provider_profile_id}"
+    else:
+        who = config.provider_profile_id
+    return (
+        f"provider={who}, model={config.model_id}, "
+        f"endpoint={endpoint_label(config.base_url)}"
+    )
+
+
 def _parse_error_response(
     response: httpx.Response, redactions: tuple[str, ...]
 ) -> tuple[str | None, str]:
@@ -351,6 +375,21 @@ def _parse_error_response(
             if isinstance(raw_msg, str) and raw_msg.strip():
                 message = f"HTTP {response.status_code}: {redact_text(raw_msg.strip(), redactions)}"
     return provider_code, message
+
+
+def _with_context(
+    failure: ProviderFailure, config: RuntimeConfigSnapshot
+) -> ProviderFailure:
+    """Append which call failed, after classification has read the raw text.
+
+    Order matters: :func:`classify_provider_error` decides by what the provider
+    itself said, so the added context (which contains the model id) must not be
+    part of its input - otherwise every failure would look like it names a model.
+    """
+
+    if not failure.message:
+        return replace(failure, message=failure_context(config))
+    return replace(failure, message=f"{failure.message} [{failure_context(config)}]")
 
 
 class _NativeSession:
@@ -697,6 +736,7 @@ class NativeOpenAIRuntime:
             failure = classify_provider_error(
                 message=message,
                 http_status=extract_http_status(message),
+                model_id=request.config.model_id,
             )
             self._finish_session(
                 session,
@@ -745,11 +785,13 @@ class NativeOpenAIRuntime:
 
         if response.status_code >= 400:
             provider_code, message = _parse_error_response(response, redactions)
-            return None, classify_provider_error(
+            failure = classify_provider_error(
                 provider_code=provider_code,
                 message=message,
                 http_status=response.status_code,
+                model_id=request.config.model_id,
             )
+            return None, _with_context(failure, request.config)
 
         try:
             data = response.json()

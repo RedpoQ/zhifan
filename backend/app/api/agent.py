@@ -74,6 +74,11 @@ _ERROR_STATUS: dict[str, int] = {
     # A credential was sent and refused (gateway 401/403). Distinct from
     # MODEL_NOT_CONFIGURED (nothing configured) and PROVIDER_UNAVAILABLE (down).
     "AUTH_INVALID": 401,
+    # The credential was accepted but this model is not available to it
+    # (gateway 403/404 naming the model, #173). The user's action is to pick
+    # another model or check the plan, not to re-enter the key; 403 is the
+    # provider's own status for it.
+    "MODEL_NOT_ENTITLED": 403,
     "MODEL_NOT_CONFIGURED": 503,
     "PROVIDER_UNAVAILABLE": 502,
     "MODEL_CAPABILITY_UNSUPPORTED": 400,
@@ -481,6 +486,14 @@ class ConnectionTestResponse(BaseModel):
     latencyMs: int | None = None
     modelIds: list[str] = Field(default_factory=list)
     message: str
+    # "The model list answered" and "a run would actually talk" are two facts
+    # (#173). ``chatVerified`` is the second one; ``chatErrorCode`` is the frozen
+    # domain code (``AUTH_INVALID`` / ``MODEL_NOT_ENTITLED`` / ...) when the chat
+    # probe was refused, and ``None`` when it succeeded or was skipped.
+    chatVerified: bool = False
+    chatHttpStatus: int | None = None
+    chatMessage: str = ""
+    chatErrorCode: str | None = None
     # The same readiness the provider list/capability report, so "HTTP 401" can
     # be explained as a missing key rather than only as a server answer.
     authMode: str | None = None
@@ -1094,7 +1107,7 @@ def delete_provider(provider_id: str) -> Response:
     "/agent/providers/{provider_id}/test", response_model=ConnectionTestResponse
 )
 def test_provider_connection(provider_id: str) -> ConnectionTestResponse:
-    """Probe the provider's own ``/models`` endpoint (a real request)."""
+    """Probe the provider: a real ``/models`` read, then one real 1-token chat."""
 
     try:
         probe = _providers().test_connection(provider_id)

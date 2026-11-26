@@ -476,6 +476,19 @@ export type AgentProviderConnectionTest = {
   modelIds: string[]
   /** Backend-authored explanation; may describe an auth refusal. */
   message: string
+  /**
+   * Did one real `max_tokens=1` completion come back? `reachable` only means the
+   * model list answered; a gateway can accept the key there and refuse it for
+   * chat. `undefined` means the server predates this field, so "verified" is
+   * unknown — not false.
+   */
+  chatVerified?: boolean
+  /** HTTP status of the chat probe; `null` when it was skipped or not made. */
+  chatHttpStatus?: number | null
+  /** Backend-authored one-liner for the chat dimension (may be empty). */
+  chatMessage?: string
+  /** Frozen domain code when the chat probe was refused (`AUTH_INVALID`, ...). */
+  chatErrorCode?: string | null
   authMode?: AgentProviderAuthMode | null
   authStatus?: AgentProviderAuthStatus | null
   credentialConfigured?: boolean
