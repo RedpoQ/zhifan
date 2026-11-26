@@ -35,9 +35,9 @@ describe('parseModelIds', () => {
 describe('validateProviderForm', () => {
   it('reports the required fields on an empty form', () => {
     expect(validateProviderForm(emptyProviderForm())).toEqual({
-      name: '请填写 Provider 名称',
-      baseUrl: '请填写 API 地址',
-      models: '至少填写一个模型 ID',
+      name: '请填写服务商名称',
+      baseUrl: '请填写服务地址',
+      models: '请至少添加一个模型',
     })
   })
 
@@ -50,7 +50,7 @@ describe('validateProviderForm', () => {
       currentModelId: 'model-b',
     })
     expect(errors.baseUrl).toContain('http://')
-    expect(errors.currentModelId).toBe('当前模型必须在模型列表中')
+    expect(errors.currentModelId).toBe('默认模型必须在可用模型列表中')
   })
 
   it('accepts a complete form', () => {

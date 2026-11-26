@@ -20,11 +20,29 @@ import { getCurrentDocumentFromStorage, saveCurrentDocumentId } from '@/lib/docu
 import { SettingsLayout } from '@/components/settings/layout/SettingsLayout'
 import { SettingsPage } from './SettingsPage'
 
+const desktopMock = vi.hoisted(() => ({
+  isTauri: true,
+}))
+
 vi.mock('@/lib/desktop-api', () => ({
+  get isTauri() {
+    return desktopMock.isTauri
+  },
   getBackendStatus: vi.fn(),
   getDiagnosticLogInfo: vi.fn(),
   clearDiagnosticLogs: vi.fn(),
 }))
+
+const transportMock = vi.hoisted(() => ({
+  send: vi.fn(),
+  kind: 'http' as const,
+}))
+
+vi.mock('@/lib/transport', () => ({
+  API_BASE_URL: 'http://127.0.0.1:18015',
+  getTransport: () => transportMock,
+}))
+
 // 内容数据的 client 只用来证明“恢复默认布局”不会顺手发请求。
 vi.mock('@/lib/api', () => ({
   getDocuments: vi.fn(),
@@ -143,9 +161,15 @@ const diagnosticLogInfo: desktopApi.DiagnosticLogInfo = {
 
 beforeEach(() => {
   vi.clearAllMocks()
+  desktopMock.isTauri = true
   getBackendStatus.mockResolvedValue(runningStatus)
   getDiagnosticLogInfo.mockResolvedValue(diagnosticLogInfo)
   clearDiagnosticLogs.mockResolvedValue(2)
+  transportMock.send.mockResolvedValue({
+    status: 200,
+    contentType: 'application/json',
+    text: '{"status":"ok"}',
+  })
   // 外壳布局偏好是模块级状态：每个用例先回到默认，避免跨用例污染。
   resetChromeLayout()
   window.localStorage.clear()
@@ -156,6 +180,7 @@ beforeEach(() => {
 
 afterEach(() => {
   window.history.replaceState(null, '', `${window.location.pathname}${originalHash}`)
+  vi.restoreAllMocks()
 })
 
 describe('SettingsPage', () => {
@@ -197,7 +222,8 @@ describe('SettingsPage', () => {
   })
 
   it.each(['settings-appearance', 'settings-data', 'settings-about'])(
-    '%s does not read inactive provider, usage or diagnostics data', (section) => {
+    '%s does not read inactive provider, usage or diagnostics data',
+    (section) => {
       renderPage([`/settings?tab=${section}`])
       expect(api.listAgentProviders).not.toHaveBeenCalled()
       expect(api.getAgentCapability).not.toHaveBeenCalled()
@@ -214,8 +240,6 @@ describe('SettingsPage', () => {
     await screen.findByTestId('agent-provider-settings')
   })
 
-  // ego 实测 1280px 宽下 5 个标签折成「3+2」两行。标签是固定集合，不按空间换行：
-  // 保持单行，空间不足时横向滚动（复用顶栏标签条的既有机制：不 wrap + overflow-x-auto）。
   it('keeps the five section labels on one scrollable line', () => {
     renderPage()
 
@@ -231,7 +255,6 @@ describe('SettingsPage', () => {
       '运行与诊断',
       '关于',
     ])
-    // 每个标签自己不折行、不被压缩，滚动才有意义。
     for (const label of labels) {
       expect(label.className).toContain('shrink-0')
       expect(label.className).toContain('whitespace-nowrap')
@@ -239,7 +262,6 @@ describe('SettingsPage', () => {
   })
 
   it('opens the section named by the legacy #id deep link', () => {
-    // Agent 面板的「去设置」用锚点深链：`/settings#settings-learning`。
     window.history.replaceState(null, '', '/settings#settings-learning')
     renderPage()
     expect(tab('AI 与模型')).toHaveAttribute('aria-current', 'page')
@@ -254,110 +276,109 @@ describe('SettingsPage', () => {
     expect(about.closest('main > div')).toHaveClass('max-w-[880px]')
   })
 
-  it('lists the implemented input formats and does not claim PDF-only parsing', () => {
-    renderPage(['/settings?tab=settings-about'])
+  it('lists the implemented input formats and removes engineering jargon on appearance/about', () => {
+    vi.spyOn(window.navigator, 'platform', 'get').mockReturnValue('Linux x86_64')
+    renderPage(['/settings?tab=settings-appearance'])
 
-    // 能力清单的每一项都必须写出来，这是「已实现范围」的文案要求本身。
-    expect(document.getElementById('settings-about')).toHaveTextContent(
-      '单篇资料 PDF / DOCX / Markdown / PPTX 文本提取',
-    )
+    const appearance = document.getElementById('settings-appearance')!
+    expect(appearance).not.toHaveTextContent('220px')
+    expect(appearance).toHaveTextContent('Ctrl+K')
+    expect(appearance).not.toHaveTextContent('⌘K')
+
+    fireEvent.click(tab('关于'))
+    const about = document.getElementById('settings-about')!
+    expect(about).toHaveTextContent('单篇资料 PDF / DOCX / Markdown / PPTX 文本提取')
     expect(screen.queryByText('单个文本型 PDF 上传与解析')).not.toBeInTheDocument()
     expect(screen.queryByText(/OCR/)).not.toBeInTheDocument()
+    expect(about).not.toHaveTextContent(/OpenUI|SQLite|长期容器|运行时装配/)
   })
 
-  it('shows the read-only local service diagnostics from getBackendStatus', async () => {
+  it('shows ⌘K shortcut hint on Apple platforms', () => {
+    vi.spyOn(window.navigator, 'platform', 'get').mockReturnValue('MacIntel')
+    renderPage(['/settings?tab=settings-appearance'])
+    expect(document.getElementById('settings-appearance')).toHaveTextContent('⌘K')
+  })
+
+  it('shows the read-only local service diagnostics from getBackendStatus in desktop mode', async () => {
     renderPage(['/settings?tab=settings-service'])
 
-    const diagnostics = document.querySelector('details')
-    expect(diagnostics).not.toBeNull()
-    expect(within(diagnostics as HTMLElement).getByText('本地服务状态与日志')).toBeInTheDocument()
-    expect(within(diagnostics as HTMLElement).getByText('最近日志')).toBeInTheDocument()
-    expect(await within(diagnostics as HTMLElement).findByText('状态：运行中')).toBeInTheDocument()
-    expect(within(diagnostics as HTMLElement).getByText('[auto-start] backend ready')).toBeInTheDocument()
-    // 内存日志与磁盘诊断日志的差别必须写在界面上：一个不上传但可能带本机路径，
-    // 另一个有界轮转、只记固定事件代码。
-    expect(diagnostics).toHaveTextContent(/内存里的最近 200 行运行日志/)
-    expect(diagnostics).toHaveTextContent(/可能带本机路径/)
-    // Process lifecycle is owned by Rust; settings must not offer process controls.
+    const card = screen.getByTestId('local-service-diagnostics')
+    expect(within(card).getByText('本地服务状态')).toBeInTheDocument()
+    expect(await within(card).findByTestId('local-service-status-badge')).toHaveTextContent('运行中')
+    expect(within(card).getByText('桌面端托管')).toBeInTheDocument()
+    expect(within(card).getByText('[auto-start] backend ready')).toBeInTheDocument()
+    expect(card).toHaveTextContent(/内存里的最近 200 行运行日志/)
+    expect(card).toHaveTextContent(/可能包含本机路径/)
     expect(screen.queryByRole('button', { name: /停止本地服务|重启本地服务/ })).not.toBeInTheDocument()
     expect(getBackendStatus).toHaveBeenCalledTimes(1)
   })
 
-  it('shows the bounded diagnostic log directory and can clear it', async () => {
+  it('shows the bounded diagnostic log directory and can clear it in desktop mode', async () => {
     renderPage(['/settings?tab=settings-service'])
 
-    const diagnostics = document.querySelector('details') as HTMLElement
-    const directory = await within(diagnostics).findByText(
+    const card = screen.getByTestId('local-service-diagnostics')
+    const directory = await within(card).findByText(
       '/home/tester/.local/share/com.zhifan.desktop/logs',
     )
     expect(directory).toBeInTheDocument()
-    expect(diagnostics).toHaveTextContent(/当前保留 2 个文件，共 3\.0 KB/)
-    expect(diagnostics).toHaveTextContent(/只记录固定事件代码与计数\/布尔字段/)
-    expect(diagnostics).not.toHaveTextContent(/desktop-startup\.log/)
+    expect(card).toHaveTextContent(/当前保留 2 个文件，共 3\.0 KB/)
+    expect(card).toHaveTextContent(/仅记录固定事件代码与计数/)
+    expect(card).not.toHaveTextContent(/desktop-startup\.log/)
 
-    fireEvent.click(within(diagnostics).getByRole('button', { name: '清除诊断日志' }))
+    fireEvent.click(within(card).getByRole('button', { name: '清除诊断日志' }))
 
-    expect(await within(diagnostics).findByText('已清除 2 个日志文件')).toBeInTheDocument()
+    expect(await within(card).findByText('已清除 2 个日志文件')).toBeInTheDocument()
     expect(clearDiagnosticLogs).toHaveBeenCalledTimes(1)
-    // 清除后重新读一次目录事实，而不是本地猜一个文件列表。
     expect(getDiagnosticLogInfo).toHaveBeenCalledTimes(2)
   })
 
-  it('shows clear browser-mode status and hints when desktop log directory is absent', async () => {
-    getBackendStatus.mockResolvedValue({
-      ...runningStatus,
-      running: false,
-      healthy: false,
-      has_child: false,
-      controlled_by_desktop: false,
-      status: 'stopped',
-      message: '后端未运行',
-      recent_logs: [],
-      last_health_error: '无法连接到 http://127.0.0.1:8010/health',
-    })
-    getDiagnosticLogInfo.mockResolvedValue(null)
+  it('probes current API_BASE_URL /health in web mode instead of hardcoded 8010', async () => {
+    desktopMock.isTauri = false
     renderPage(['/settings?tab=settings-service'])
 
-    const diagnostics = document.querySelector('details') as HTMLElement
-    expect(await within(diagnostics).findByText('运行模式：浏览器调试（http://127.0.0.1:8010）')).toBeInTheDocument()
-    expect(await within(diagnostics).findByText('当前为浏览器调试模式，无桌面端本地日志目录')).toBeInTheDocument()
-    expect(diagnostics).toHaveTextContent(/当前未检测到本地后端（127\.0\.0\.1:8010）/)
-    expect(within(diagnostics).getByRole('button', { name: '清除诊断日志' })).toBeDisabled()
+    const card = screen.getByTestId('local-service-diagnostics')
+    expect(await within(card).findByTestId('local-service-status-badge')).toHaveTextContent('运行中')
+    expect(within(card).getByText('网页模式')).toBeInTheDocument()
+    expect(within(card).getByText('http://127.0.0.1:18015')).toBeInTheDocument()
+    expect(within(card).getByText('网页模式下不生成桌面端本地诊断日志文件')).toBeInTheDocument()
+    expect(within(card).queryByRole('button', { name: '清除诊断日志' })).toBeNull()
+    expect(getBackendStatus).not.toHaveBeenCalled()
+    expect(transportMock.send).toHaveBeenCalledWith({
+      method: 'GET',
+      path: '/health',
+      timeoutMs: 2000,
+    })
   })
 })
-
-// ---------------------------------------------------------------------------
-// F12：设置页的信息层级——标题不套卡、不叠双框、分区风格一致、锚点不被顶部戴住。
-// ---------------------------------------------------------------------------
 
 describe('SettingsPage 信息层级', () => {
   it('把页面标题留在卡片之外，卡片只装分区内容', () => {
     renderPage()
 
     const heading = screen.getByRole('heading', { level: 1, name: '知返设置' })
-    // 卡片的两道标志：白底 `bg-card` 与抬起阴影 `shadow-card`。
     expect(heading.closest('.shadow-card')).toBeNull()
     expect(heading.closest('.bg-card')).toBeNull()
   })
 
-  it('每张分区卡内部不再套第二层边框', () => {
-    renderPage(['/settings?tab=settings-about'])
+  it('所有 5 个分类主内容均使用统一卡片样式且不叠卡中卡', () => {
+    for (const section of [
+      'settings-appearance',
+      'settings-learning',
+      'settings-data',
+      'settings-service',
+      'settings-about',
+    ]) {
+      const { unmount } = renderPage([`/settings?tab=${section}`])
+      const el = document.getElementById(section)!
+      expect(el.querySelectorAll('.shadow-card').length, section).toBeGreaterThanOrEqual(1)
+      expect(el.querySelectorAll('.shadow-card .shadow-card'), section).toHaveLength(0)
+      unmount()
+    }
 
+    renderPage(['/settings?tab=settings-about'])
     const capabilities = capabilitiesCard()
     expect(capabilities).not.toBeNull()
-    // 四个能力项排在分区卡里，靠间距分层，不再各自是一个 `SURFACE_BLOCK`。
     expect(capabilities!.querySelectorAll('.rounded-card')).toHaveLength(0)
-    // 整页只有一层分区卡背影：卡片数量等于分区数量，没有卡中卡。
-    expect(document.querySelectorAll('.shadow-card .shadow-card')).toHaveLength(0)
-  })
-
-  it('“服务与诊断”是普通分区，不再为一行折叠摘要占一整张卡', () => {
-    renderPage(['/settings?tab=settings-service'])
-
-    const service = document.getElementById('settings-service')
-    expect(service).not.toBeNull()
-    expect(service!.className).toContain('scroll-mt-24')
-    expect(service!.querySelector('.shadow-card')).toBeNull()
   })
 
   it('五个锚点分区都带滚动上边距', () => {
@@ -383,10 +404,6 @@ describe('SettingsPage 信息层级', () => {
   })
 })
 
-// ---------------------------------------------------------------------------
-// F10：`resetChromeLayout()` 之前是死代码，现在只能从设置页调用。
-// ---------------------------------------------------------------------------
-
 describe('SettingsPage 恢复默认布局', () => {
   it('把侧栏/Agent 的比例、折叠与开合一起恢复默认，且不碰内容状态', async () => {
     setSidebarWidth(360)
@@ -401,7 +418,6 @@ describe('SettingsPage 恢复默认布局', () => {
 
     expect(getChromeLayout()).toEqual(DEFAULT_CHROME_LAYOUT)
     expect(window.localStorage.getItem(CHROME_LAYOUT_STORAGE_KEY)).toBeNull()
-    // 内容状态不属于外壳布局：当前资料指针原样保留。
     expect(getCurrentDocumentFromStorage()?.id).toBe('doc_keep')
 
     const notice = await screen.findByTestId('layout-reset-notice')
@@ -409,7 +425,6 @@ describe('SettingsPage 恢复默认布局', () => {
     expect(notice).toHaveTextContent('不受影响')
     expect(notice.textContent).not.toMatch(/清空|删除/)
 
-    // 重置不发任何资料/笔记请求。
     expect(api.getDocuments).not.toHaveBeenCalled()
     expect(notesClient.listNotes).not.toHaveBeenCalled()
     expect(notesClient.createNote).not.toHaveBeenCalled()

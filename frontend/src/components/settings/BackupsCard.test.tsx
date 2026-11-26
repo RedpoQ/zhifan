@@ -279,7 +279,7 @@ describe('列表：空是中性事实，失败是错误', () => {
     expect(rows).toHaveLength(2)
     const old = rows.find((row) => row.textContent?.includes(OLD_SNAPSHOT))!
     expect(within(old).getAllByText('未知')).toHaveLength(3)
-    expect(old).toHaveTextContent('当前数据库的账本里没有它')
+    expect(old).toHaveTextContent('当前备份索引里没有它的记录')
   })
 })
 

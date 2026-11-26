@@ -2,7 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { FileUp, Plus, Search } from 'lucide-react'
 
 import { Button } from '@/components/ui/button'
-import { SURFACE_BLOCK, SURFACE_SECTION } from '@/components/ui/surface'
+import { SURFACE_SECTION } from '@/components/ui/surface'
 import { SUBSECTION_TITLE } from '@/components/ui/typography'
 import { getAgentCapability, listAgentProviders, setAgentActiveProvider } from '@/lib/api'
 import type { AgentCapability, AgentProvider, AgentProviderListResponse } from '@/lib/api-types'
@@ -48,7 +48,7 @@ interface AgentProviderSettingsProps {
 }
 
 function describeError(reason: unknown): string {
-  return reason instanceof Error ? reason.message : '读取 Provider 失败，请稍后重试'
+  return reason instanceof Error ? reason.message : '读取模型服务商失败，请稍后重试'
 }
 
 function capabilitySummary(capability: AgentCapability): {
@@ -58,15 +58,15 @@ function capabilitySummary(capability: AgentCapability): {
 } {
   if (!capability.runtime_ready) {
     return {
-      label: '运行时未装配',
-      detail: '配置可保存，需装配 Agent 运行时后才可对话。',
+      label: 'AI 对话暂不可用',
+      detail: '当前版本尚未启用 AI 对话引擎，模型配置仍可先保存；资料阅读、笔记与手动复习不受影响。',
       tone: 'pending',
     }
   }
   if (capability.reason === 'no_profile') {
     return {
-      label: '未配置模型服务商',
-      detail: '从下方选择服务商填写密钥（或选用本地免密模型）即可启用 AI 教练。',
+      label: '未配置模型',
+      detail: '在下方选择一家模型服务商并填写密钥（或选用本地免密模型），即可开启 AI 教练。未配置时本地功能不受影响。',
       tone: 'pending',
     }
   }
@@ -80,7 +80,7 @@ function capabilitySummary(capability: AgentCapability): {
   if (capability.authStatus === 'credential_unreadable' || capability.credentialReadable === false) {
     return {
       label: '密钥不可读',
-      detail: '当前默认服务商的本机密钥不可读，请在下方重新填写并保存。',
+      detail: '当前默认服务商的本机密钥无法读取，请在下方重新填写并保存。',
       tone: 'pending',
     }
   }
@@ -90,20 +90,20 @@ function capabilitySummary(capability: AgentCapability): {
   if (!ready || capability.reason === 'no_credential') {
     return {
       label: '未填写密钥',
-      detail: '未配置密钥时，资料阅读、笔记撰写与手动复查不受限制；填写密钥后可开启 AI 教练。',
+      detail: '未配置密钥时，资料阅读、笔记记录与手动复习不受影响；填写密钥后即可开启 AI 教练。',
       tone: 'pending',
     }
   }
   if (capability.authStatus === 'ready_keyless_local') {
     return {
-      label: '本地免密就绪',
-      detail: '当前默认使用本地免密模型，AI 教练已就绪。',
+      label: '本地模型已就绪',
+      detail: '当前默认使用本机免密模型，AI 教练已就绪。',
       tone: 'ok',
     }
   }
   return {
     label: 'AI 教练已就绪',
-    detail: '运行时、服务商与密钥均已就绪。',
+    detail: '模型服务与密钥已配置完成，可随时使用 AI 教练。',
     tone: 'ok',
   }
 }
@@ -333,7 +333,7 @@ export function AgentProviderSettings({ className, onChanged }: AgentProviderSet
         <div
           role="status"
           data-testid="agent-switch-suggestion"
-          className="mb-3 flex flex-wrap items-center justify-between gap-2 rounded-card bg-[var(--warning-bg)] px-4 py-3 text-sm text-[var(--warning-text)]"
+          className="mb-3 flex flex-wrap items-center justify-between gap-2 rounded-card border border-[var(--warning-border)] bg-[var(--warning-bg)] px-4 py-3 text-sm text-[var(--warning-text)]"
         >
           <span>
             当前默认服务商是「{switchSuggestion.activeName}」，它没有可用密钥；
@@ -348,15 +348,16 @@ export function AgentProviderSettings({ className, onChanged }: AgentProviderSet
           </Button>
         </div>
       ) : null}
-      {/* 顶部诚实状态条 */}
+
+      {/* 顶部诚实状态卡 */}
       <div
         data-testid="agent-runtime-row"
-        className={`${SURFACE_BLOCK} flex flex-wrap items-center justify-between gap-2 px-4 py-3 text-sm`}
+        className={`${SURFACE_SECTION} flex flex-wrap items-center justify-between gap-3 px-5 py-4 text-sm`}
       >
-        <div className="space-y-0.5">
+        <div className="space-y-1">
           <div className="flex flex-wrap items-center gap-2">
             <h3 id="agent-provider-heading" className={SUBSECTION_TITLE}>
-              Provider 状态与目录
+              AI 服务状态
             </h3>
             {capSummary ? (
               <span
@@ -370,25 +371,13 @@ export function AgentProviderSettings({ className, onChanged }: AgentProviderSet
               </span>
             ) : null}
           </div>
-          <p className="text-xs text-[var(--secondary)]">
+          <p className="text-xs leading-relaxed text-[var(--secondary)]">
             {capability.status === 'loading'
-              ? '正在读取运行状态…'
+              ? '正在检查 AI 服务状态…'
               : capability.status === 'error'
-                ? `无法读取运行状态：${capability.message}`
+                ? `无法读取 AI 服务状态：${capability.message}`
                 : capSummary!.detail}
           </p>
-        </div>
-
-        <div className="flex shrink-0 items-center gap-1.5">
-          <Button
-            type="button"
-            variant="ghost"
-            className="h-8 min-h-0 px-2.5 text-xs"
-            onClick={() => setDialog({ kind: 'import' })}
-          >
-            <FileUp className="h-3.5 w-3.5" aria-hidden="true" />
-            导入 models.json
-          </Button>
         </div>
       </div>
 
@@ -404,10 +393,10 @@ export function AgentProviderSettings({ className, onChanged }: AgentProviderSet
           </Button>
         </div>
       ) : (
-        /* P1 主从双栏（大屏左分组目录 + 右单卡；<1024px 自动折叠为顶部分组下拉选择，防止三栏挤压） */
-        <div className="mt-4 flex flex-col gap-4 lg:flex-row lg:items-start">
+        /* 统一主从分栏卡片：大屏左目录随页面主滚动流展开，消除内外双滚动条；+ 自定义服务商固定在搜索框下 */
+        <div className={`${SURFACE_SECTION} mt-4 flex flex-col overflow-hidden lg:flex-row`}>
           {/* 窄屏折叠下拉选择器 */}
-          <div className={`${SURFACE_SECTION} flex flex-wrap items-center gap-2 p-3 lg:hidden`}>
+          <div className="flex flex-wrap items-center gap-2 border-b border-[var(--border-soft)] bg-[var(--surface)] p-3 lg:hidden">
             <label className="flex min-w-0 flex-1 items-center gap-2 text-xs font-medium">
               <span className="shrink-0 text-[var(--secondary)]">选择服务商</span>
               <select
@@ -443,9 +432,12 @@ export function AgentProviderSettings({ className, onChanged }: AgentProviderSet
             </label>
           </div>
 
-          {/* 桌面宽屏分组厂商目录 */}
-          <aside className={`${SURFACE_SECTION} hidden w-56 shrink-0 flex-col overflow-hidden lg:flex`}>
-            <div className="border-b border-[var(--border-soft)] p-2.5">
+          {/* 桌面宽屏分组厂商目录：自然高度展开，不设独立滚动条 */}
+          <aside
+            data-testid="provider-catalog-sidebar"
+            className="hidden w-48 shrink-0 flex-col border-r border-[var(--border-soft)] bg-[var(--surface)] lg:flex xl:w-56"
+          >
+            <div className="space-y-2 border-b border-[var(--border-soft)] p-2.5">
               <div className="flex items-center gap-1.5 rounded-control border border-[var(--field-border)] bg-[var(--panel-bg)] px-2 py-1.5">
                 <Search className="h-3.5 w-3.5 shrink-0 text-[var(--outline)]" aria-hidden="true" />
                 <input
@@ -456,9 +448,18 @@ export function AgentProviderSettings({ className, onChanged }: AgentProviderSet
                   className="w-full bg-transparent text-xs text-[var(--ink)] outline-none"
                 />
               </div>
+              <button
+                type="button"
+                data-testid="add-custom-provider"
+                onClick={() => setCreatingCustom(true)}
+                className="flex w-full items-center gap-1.5 rounded-control border border-[var(--border)] bg-[var(--panel-bg)] px-2.5 py-1.5 text-xs font-medium text-[var(--primary)] transition-colors hover:bg-[var(--state-hover)]"
+              >
+                <Plus className="h-3.5 w-3.5" aria-hidden="true" />
+                自定义服务商
+              </button>
             </div>
 
-            <div className="max-h-96 space-y-3 overflow-y-auto p-2">
+            <div className="space-y-2 p-2">
               {VENDOR_GROUP_ORDER.map((grp) => {
                 const items = filteredCatalog.filter((item) => item.group === grp)
                 if (items.length === 0) return null
@@ -506,21 +507,10 @@ export function AgentProviderSettings({ className, onChanged }: AgentProviderSet
                 )
               })}
             </div>
-
-            <div className="border-t border-[var(--border-soft)] p-2">
-              <button
-                type="button"
-                onClick={() => setCreatingCustom(true)}
-                className="flex w-full items-center gap-1.5 rounded-control px-2.5 py-1.5 text-xs font-medium text-[var(--primary)] hover:bg-[var(--state-hover)]"
-              >
-                <Plus className="h-3.5 w-3.5" aria-hidden="true" />
-                自定义服务商
-              </button>
-            </div>
           </aside>
 
-          {/* 右侧单张服务商配置卡 */}
-          <div className={`${SURFACE_SECTION} min-w-0 flex-1 p-5`}>
+          {/* 右侧单张服务商配置区 */}
+          <div className="min-w-0 flex-1 p-5">
             {creatingCustom ? (
               <ProviderDetailForm
                 key="new-custom"
@@ -548,23 +538,42 @@ export function AgentProviderSettings({ className, onChanged }: AgentProviderSet
         </div>
       )}
 
-      {/* 低频折叠：计费与用量 */}
-      <details className={`${SURFACE_BLOCK} mt-4 px-5 py-3.5`}>
-        <summary className={`cursor-pointer ${SUBSECTION_TITLE}`}>计费</summary>
-        <div className="mt-3 border-t border-[var(--border-soft)] pt-3">
-          <ProviderPriceEditor
-            key={selectedEntry?.provider?.providerId ?? 'none'}
-            provider={selectedEntry?.provider ?? undefined}
-          />
-        </div>
-      </details>
+      {/* 低干扰高级折叠区：费用、用量与配置文件导入 */}
+      <div className={`${SURFACE_SECTION} mt-4 divide-y divide-[var(--border-soft)]`}>
+        <details className="px-5 py-3.5">
+          <summary className={`cursor-pointer ${SUBSECTION_TITLE}`}>费用与单价</summary>
+          <div className="mt-3 border-t border-[var(--border-soft)] pt-3">
+            <ProviderPriceEditor
+              key={selectedEntry?.provider?.providerId ?? 'none'}
+              provider={selectedEntry?.provider ?? undefined}
+            />
+          </div>
+        </details>
 
-      <details className={`${SURFACE_BLOCK} mt-3 px-5 py-3.5`}>
-        <summary className={`cursor-pointer ${SUBSECTION_TITLE}`}>用量</summary>
-        <div className="mt-3 border-t border-[var(--border-soft)] pt-3">
-          <ProviderUsagePanel />
-        </div>
-      </details>
+        <details className="px-5 py-3.5">
+          <summary className={`cursor-pointer ${SUBSECTION_TITLE}`}>最近 7 天用量</summary>
+          <div className="mt-3 border-t border-[var(--border-soft)] pt-3">
+            <ProviderUsagePanel />
+          </div>
+        </details>
+
+        <details className="px-5 py-3.5" data-testid="provider-advanced-import">
+          <summary className={`cursor-pointer ${SUBSECTION_TITLE}`}>高级：从配置文件批量导入</summary>
+          <div className="mt-3 flex flex-wrap items-center justify-between gap-3 border-t border-[var(--border-soft)] pt-3">
+            <p className="text-sm text-[var(--secondary)]">
+              如果你已有兼容格式的模型配置文件，可在此批量导入服务商与模型列表，不会覆盖已有配置。
+            </p>
+            <Button
+              type="button"
+              variant="secondary"
+              onClick={() => setDialog({ kind: 'import' })}
+            >
+              <FileUp className="h-3.5 w-3.5" aria-hidden="true" />
+              从文件批量导入
+            </Button>
+          </div>
+        </details>
+      </div>
 
       {dialog?.kind === 'import' ? (
         <ProviderImportDialog onCancel={() => setDialog(null)} onImported={applyImported} />

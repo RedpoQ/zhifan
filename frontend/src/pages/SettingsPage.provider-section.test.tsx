@@ -136,6 +136,6 @@ describe('SettingsPage provider section', () => {
       'page',
     )
     expect(await screen.findByRole('heading', { name: 'DeepSeek' })).toBeInTheDocument()
-    await waitFor(() => expect(screen.getByTestId('agent-runtime-row')).toHaveTextContent('运行时未装配'))
+    await waitFor(() => expect(screen.getByTestId('agent-runtime-row')).toHaveTextContent('AI 对话暂不可用'))
   })
 })

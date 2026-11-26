@@ -11,9 +11,9 @@ import {
 } from './models-json-import'
 
 /**
- * 从 pi 的 `models.json` 导入 Provider。
+ * 从兼容 JSON 配置文件批量导入服务商。
  *
- * 每个 Provider 独立结果：一个同名冲突或配置非法不阻断其他条目，也不会留下
+ * 每个条目独立结果：一个同名冲突或配置非法不阻断其他条目，也不会留下
  * 半成品（写库只发生在后端 `POST`，它自己是原子的）。密钥只用于这一次提交：
  * 预览里最多出现「已提供密钥」，任何位置都不渲染它的值。
  */
@@ -147,17 +147,16 @@ export function ProviderImportDialog({ onCancel, onImported }: ProviderImportDia
       <div className="space-y-5 p-6">
         <div>
           <h2 id={titleId} className={SUBSECTION_TITLE}>
-            从 models.json 导入
+            批量导入模型配置
           </h2>
           <p className="mt-2 text-sm leading-6 text-[var(--secondary)]">
-            粘贴 pi 的 models.json 内容，或选择该文件。按 providers 下的每个条目逐个创建；
-            同名的已存在 Provider 不会被覆盖。
+            粘贴或选择兼容的 JSON 配置文件，系统将按条目逐个创建服务商配置，不会覆盖已有的同名配置。
           </p>
         </div>
 
         <div>
           <label htmlFor={`${fieldId}-file`} className="mb-2 block text-sm font-medium">
-            选择文件（可选）
+            选择配置文件（可选）
           </label>
           <input
             id={`${fieldId}-file`}
@@ -173,7 +172,7 @@ export function ProviderImportDialog({ onCancel, onImported }: ProviderImportDia
 
         <div>
           <label htmlFor={`${fieldId}-text`} className="mb-2 block text-sm font-medium">
-            JSON 内容
+            配置内容
           </label>
           <textarea
             id={`${fieldId}-text`}
@@ -193,7 +192,7 @@ export function ProviderImportDialog({ onCancel, onImported }: ProviderImportDia
           <Button type="button" variant="secondary" onClick={parse} disabled={!text.trim() || importing}>
             解析内容
           </Button>
-          {rows ? <span className="text-sm text-[var(--secondary)]">解析到 {rows.length} 个 Provider</span> : null}
+          {rows ? <span className="text-sm text-[var(--secondary)]">解析到 {rows.length} 个服务商</span> : null}
         </div>
 
         {parseError ? (
@@ -246,7 +245,7 @@ export function ProviderImportDialog({ onCancel, onImported }: ProviderImportDia
             onClick={() => void importAll()}
             disabled={!rows || importable === 0 || importing}
           >
-            {importing ? '导入中...' : `导入 ${importable} 个 Provider`}
+            {importing ? '导入中…' : `导入 ${importable} 个服务商`}
           </Button>
         </div>
       </div>

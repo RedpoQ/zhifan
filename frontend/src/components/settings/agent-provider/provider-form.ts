@@ -9,7 +9,7 @@ import type {
 import { isLoopbackUrl } from './vendor-presets'
 
 /**
- * Provider 表单的纯逻辑：解析、校验、组装请求体。
+ * 服务商表单的纯逻辑：解析、校验、组装请求体。
  *
  * 放在组件外面有两个理由：校验规则可以被单测直接钉住（不渲染 DOM），而且
  * 「表单值 → 请求体」只有这一份实现——编辑与新增用同一个函数，不会一个提交
@@ -36,13 +36,13 @@ export type ProviderFormField = 'name' | 'baseUrl' | 'models' | 'currentModelId'
 export type ProviderFormErrors = Partial<Record<ProviderFormField, string>>
 
 export const PROVIDER_KIND_LABELS: Record<AgentProviderKind, string> = {
-  api_key: 'API Key',
+  api_key: '按量密钥',
   subscription: '订阅账号',
 }
 
 export const PROVIDER_PROTOCOL_LABELS: Record<AgentProviderProtocol, string> = {
-  'openai-compatible': 'OpenAI 兼容',
-  'dsh-adapter': 'DSH 适配器',
+  'openai-compatible': 'OpenAI 兼容接口',
+  'dsh-adapter': '内置适配接口',
 }
 
 export function emptyProviderForm(): ProviderFormValues {
@@ -59,7 +59,7 @@ export function emptyProviderForm(): ProviderFormValues {
   }
 }
 
-/** 编辑既有 Provider：不回填任何密钥，只标记「已配置凭据」。 */
+/** 编辑既有服务商：不回填任何密钥。 */
 export function formValuesFromProvider(provider: AgentProvider): ProviderFormValues {
   const inferredAuthMode: AgentProviderAuthMode =
     provider.authMode ?? (isLoopbackUrl(provider.baseUrl) ? 'local_no_key' : 'api_key')
@@ -101,21 +101,21 @@ export function parseModelIds(text: string): string[] {
 export function validateProviderForm(values: ProviderFormValues): ProviderFormErrors {
   const errors: ProviderFormErrors = {}
   if (!values.name.trim()) {
-    errors.name = '请填写 Provider 名称'
+    errors.name = '请填写服务商名称'
   }
   const baseUrl = values.baseUrl.trim()
   if (!baseUrl) {
-    errors.baseUrl = '请填写 API 地址'
+    errors.baseUrl = '请填写服务地址'
   } else if (!/^https?:\/\/\S+$/i.test(baseUrl)) {
-    errors.baseUrl = 'API 地址需要以 http:// 或 https:// 开头'
+    errors.baseUrl = '服务地址需要以 http:// 或 https:// 开头'
   }
   const ids = parseModelIds(values.modelsText)
   if (ids.length === 0) {
-    errors.models = '至少填写一个模型 ID'
+    errors.models = '请至少添加一个模型'
   }
   const current = values.currentModelId.trim()
   if (current && !ids.includes(current)) {
-    errors.currentModelId = '当前模型必须在模型列表中'
+    errors.currentModelId = '默认模型必须在可用模型列表中'
   }
   return errors
 }
