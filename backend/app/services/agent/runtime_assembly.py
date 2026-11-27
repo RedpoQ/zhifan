@@ -15,7 +15,7 @@ The composition is deliberately conservative:
   filesystem, web, delegation and workspace-instruction loaders. The Learning
   Profile then enables exactly one model-facing module, ``tool-skill``, and
   publishes only server-routed product skills into a per-run private directory.
-  MCP domain reads are added by a separate per-run patch only when the frozen
+  MCP domain tools are added by a separate per-run patch only when the frozen
   policy allows them; `mcp-resources` stays disabled. The static probe therefore
   proves one controlled skill loader, while the runtime receipt and actual tool
   events guard the per-run MCP surface. This does not prove OS-level sandboxing.

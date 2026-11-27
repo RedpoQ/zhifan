@@ -16,6 +16,14 @@ NATIVE_RUNTIME_KIND = "native"
 DSH_RUNTIME_KIND = "dsh"
 SCOPED_READ_RUNTIME_KINDS = frozenset({NATIVE_RUNTIME_KIND, DSH_RUNTIME_KIND})
 UNIT_READ_TOOL = "document.read_unit"
+GRANT_FREE_WRITE_TOOL = "artifact.create"
+DSH_NOTE_PROPOSALS = frozenset({"note.create", "note.patch"})
+
+
+def is_dsh_write_tool(spec: ToolSpec) -> bool:
+    if spec.name == GRANT_FREE_WRITE_TOOL:
+        return spec.risk == "write" and not spec.requires_grant and spec.joins_dispatch_transaction
+    return spec.name in DSH_NOTE_PROPOSALS and spec.native_proposal
 
 
 class ToolPolicyReason(StrEnum):
@@ -174,7 +182,7 @@ def create_tool_policy_snapshot(
     def reason_for(spec: ToolSpec) -> ToolPolicyReason:
         if not spec.available:
             return ToolPolicyReason.UNAVAILABLE
-        if runtime_kind == DSH_RUNTIME_KIND and spec.risk != "read":
+        if runtime_kind == DSH_RUNTIME_KIND and spec.risk != "read" and not is_dsh_write_tool(spec):
             return ToolPolicyReason.NOT_SELECTED
         if spec.name not in selected:
             return ToolPolicyReason.NOT_SELECTED

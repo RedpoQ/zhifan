@@ -16,6 +16,9 @@ from time import monotonic
 
 import pytest
 
+from app.services import artifact_service, note_service
+from app.services.agent.action_dispatcher import ActionDispatcher
+from app.services.agent.authorization import AuthorizationService
 from app.services.agent.dsh_runtime import DshRuntime, DshRuntimeConfig
 from app.services.agent.conversation_service import ConversationService
 from app.services.agent.learning_context import MaterialContext
@@ -32,7 +35,7 @@ from app.services.agent.runtime_adapter import (
     RuntimeStartRequest,
 )
 from app.services.agent.run_service import RunService
-from app.services.agent.tools import ToolRisk, build_default_catalog
+from app.services.agent.tools import ToolContext, ToolRisk, build_default_catalog
 from app.services.agent_store_sqlite import build_store
 from app.storage.database import init_database
 from app.services.agent.runtime_assembly import (
@@ -132,23 +135,20 @@ class FakeProvider(BaseHTTPRequestHandler):
         tool_result = any(block["type"] == "tool_result" for message in messages for block in message["content"])
         load_skill = contains(messages, "PROBE_LOAD_SKILL") and not tool_result and not cancel
         read_unit = contains(messages, "PROBE_READ_UNIT") and not tool_result and not cancel
+        calls = self.server.domain_calls if contains(messages, "PROBE_WRITE") and not tool_result else ()
         if read_unit:
-            event("content_block_start", index=0, content_block={
-                "type": "tool_use", "id": "call_probe_unit",
-                "name": "mcp__zhifan__document_read_unit",
-                "input": self.server.material_args,
-            })
-            event("content_block_delta", index=0, delta={
-                "type": "input_json_delta",
-                "partial_json": json.dumps(self.server.material_args),
-            })
-        elif load_skill:
-            event("content_block_start", index=0, content_block={
-                "type": "tool_use", "id": "call_probe_skill", "name": "skill", "input": {},
-            })
-            event("content_block_delta", index=0, delta={
-                "type": "input_json_delta", "partial_json": json.dumps({"name": self.server.skill_name}),
-            })
+            calls = [("call_probe_unit", "mcp__zhifan__document_read_unit", self.server.material_args)]
+        if load_skill:
+            calls = [("call_probe_skill", "skill", {"name": self.server.skill_name})]
+        if calls:
+            for index, (call_id, name, arguments) in enumerate(calls):
+                event("content_block_start", index=index, content_block={
+                    "type": "tool_use", "id": call_id, "name": name, "input": {},
+                })
+                event("content_block_delta", index=index, delta={
+                    "type": "input_json_delta", "partial_json": json.dumps(arguments),
+                })
+                event("content_block_stop", index=index)
         else:
             event("content_block_start", index=0, content_block={"type": "text", "text": ""})
             event("content_block_delta", index=0, delta={
@@ -158,8 +158,9 @@ class FakeProvider(BaseHTTPRequestHandler):
             self.server.cancel_started.set()
             self.server.finish_cancel.wait(TIMEOUT)
             return
-        event("content_block_stop", index=0)
-        event("message_delta", delta={"stop_reason": "tool_use" if load_skill or read_unit else "end_turn"},
+        if not calls:
+            event("content_block_stop", index=0)
+        event("message_delta", delta={"stop_reason": "tool_use" if calls else "end_turn"},
               usage={"output_tokens": 5})
         event("message_stop")
 
@@ -170,6 +171,7 @@ def fake_provider(directory):
         server.trace = directory / "provider.jsonl"
         server.skill_name = SKILL_NAME
         server.material_args = {}
+        server.domain_calls = ()
         server.cancel_started = Event()
         server.finish_cancel = Event()
         thread = Thread(target=server.serve_forever)
@@ -566,7 +568,10 @@ def test_real_product_learning_profile_adapter():
     assert not (directory / "homes" / "run-product").exists()
 
 
-def start_mcp_run(directory: Path, runtime: DshRuntime, request: RuntimeStartRequest):
+def start_mcp_run(
+    directory: Path, runtime: DshRuntime, request: RuntimeStartRequest,
+    *, selected_tools=None, context=None, wait=True,
+):
     db_path = directory / "index" / "zhifan.sqlite3"
     init_database(db_path)
     store = build_store(db_path)
@@ -584,18 +589,26 @@ def start_mcp_run(directory: Path, runtime: DshRuntime, request: RuntimeStartReq
         user_input=request.user_input,
         runtime_kind="dsh",
         config=request.config,
-        context=dict(request.context),
-        selected_tools=selected,
+        context={**request.context, **(context or {})},
+        selected_tools=selected if selected_tools is None else selected_tools,
         authorized_material=authorized,
     )
-    runs.start_run(record.id, adapter=runtime, conversation=())
+    record = runs.start_run(record.id, adapter=runtime, conversation=())
+    if wait:
+        record = wait_for_run(runs, record.id, {"completed", "failed", "cancelled", "interrupted"})
+    return runs, store, record, authorized
+
+
+def wait_for_run(runs, run_id, states):
     deadline = monotonic() + TIMEOUT
     while monotonic() < deadline:
-        settled = runs.get_run(record.id)
-        if settled.state in {"completed", "failed", "cancelled", "interrupted"}:
-            return runs, store, settled, authorized
+        record = runs.get_run(run_id)
+        if record.state in states:
+            return record
+        if record.state in {"failed", "cancelled", "interrupted"}:
+            break
         time.sleep(0.02)
-    raise AssertionError(f"MCP run did not settle: {runs.get_run(record.id)}")
+    raise AssertionError(f"Run did not reach {states}: {runs.get_run(run_id)}")
 
 
 def test_real_product_learning_profile_mcp_domain_read():
@@ -630,6 +643,125 @@ def test_real_product_learning_profile_mcp_domain_read():
                for event in events)
     assert any(event.type == "tool_result" and event.payload.get("tool") == "mcp__zhifan__document_read_unit"
                for event in events)
+    assert not any((directory / "homes").iterdir())
+
+
+def write_probe_directory(scenario):
+    candidate = os.environ.get("ZHIFAN_EXPERIMENT_DSH")
+    if not candidate:
+        pytest.skip("Set ZHIFAN_EXPERIMENT_DSH to a locked real DSH executable to opt in")
+    assert {name for _, name in socket.if_nameindex()} == {"lo"}
+    directory = Path(os.environ["ZHIFAN_EXPERIMENT_OUTPUT"]).resolve() / scenario
+    assert directory.is_relative_to(ROOT / ".logs")
+    directory.mkdir(parents=True, mode=0o700)
+    return candidate, directory
+
+
+@pytest.mark.parametrize("repeat", [False, True])
+def test_real_dsh_artifact_call_commits_once(repeat):
+    candidate, directory = write_probe_directory(f"product-mcp-artifact-{repeat}")
+    db_path = directory / "index" / "zhifan.sqlite3"
+    assets = materialize_learning_profile(directory / "profile")
+    tool = "mcp__zhifan__artifact_create"
+    arguments = {"title": "Synthetic artifact", "blocks": [{
+        "id": "heading", "component": "markdown", "props": {"text": "Practice"},
+    }]}
+    with fake_provider(directory) as provider:
+        provider.domain_calls = [("call_artifact", tool, arguments)] * (2 if repeat else 1)
+        runtime, request = product_runtime(
+            directory, provider, assets, candidate, text="PROBE_WRITE", db_path=db_path,
+        )
+        _, store, settled, _ = start_mcp_run(
+            directory, runtime, request,
+            selected_tools=("artifact.create", "note.create", "note.patch"),
+        )
+
+    bodies = wire_bodies(provider)
+    assert settled.state == ("failed" if repeat else "completed"), settled.error_message
+    if repeat:
+        assert "duplicate tool call id" in settled.error_message
+    assert all(tool_names(body) == {
+        "skill", tool, "mcp__zhifan__note_create", "mcp__zhifan__note_patch",
+    } for body in bodies)
+    assert contains(bodies[0]["system"], f"`{tool}`")
+    events = store.list_events(settled.id)
+    artifact, = [event.payload for event in events if event.type == EventType.ARTIFACT_READY]
+    assert [event.type for event in events].count(EventType.TERMINAL) == 1
+    stored = artifact_service.get_artifact(artifact["artifactId"], db_path=db_path)
+    assert stored["title"] == arguments["title"]
+    results = [event.payload for event in events if event.type == EventType.TOOL_RESULT]
+    assert len(results) == (2 if repeat else 1)
+    assert all(result["ok"] and contains(result, artifact["artifactId"]) for result in results)
+    assert len(bodies) == (1 if repeat else 2)
+    if not repeat:
+        assert contains(bodies[1], artifact["artifactId"])
+
+
+@pytest.mark.parametrize("decision", ["create", "confirm", "reject", "cancel", "stale"])
+def test_real_dsh_note_confirmation_uses_the_live_run(decision):
+    candidate, directory = write_probe_directory(f"product-mcp-note-{decision}")
+    db_path = directory / "index" / "zhifan.sqlite3"
+    assets = materialize_learning_profile(directory / "profile")
+    init_database(db_path)
+    note_id = "note-probe"
+    creating = decision == "create"
+    if creating:
+        spec = "note.create"
+        arguments = {"title": "Proposed note", "body": "Synthetic draft"}
+    else:
+        spec = "note.patch"
+        note_service.create_note(db_path=db_path, title="Original note", note_id=note_id)
+        arguments = {"noteId": note_id, "expectedRevision": 1, "patch": {"title": "Proposed note"}}
+    tool = f"mcp__zhifan__{spec.replace('.', '_')}"
+    with fake_provider(directory) as provider:
+        provider.domain_calls = [("call_note", tool, arguments)]
+        runtime, request = product_runtime(
+            directory, provider, assets, candidate, text="PROBE_WRITE", db_path=db_path,
+        )
+        runs, store, record, _ = start_mcp_run(
+            directory, runtime, request, selected_tools=(spec,), wait=False,
+            context={"learningContext": {"stamp": {"noteId": note_id, "noteRevision": 1}}},
+        )
+        try:
+            wait_for_run(runs, record.id, {"awaiting_confirmation"})
+            action, = [event.payload for event in store.list_events(record.id)
+                       if event.type == EventType.TOOL_PROPOSED and "actionId" in event.payload]
+            if creating:
+                assert note_service.list_notes(db_path=db_path)["total"] == 0
+                assert "target" not in action
+            else:
+                assert note_service.get_note(db_path=db_path, note_id=note_id)["revision"] == 1
+                assert action["target"] == {"resourceId": note_id, "expectedRevision": 1}
+            assert len(wire_bodies(provider)) == 1
+            dispatcher = ActionDispatcher(
+                store=store, runs=runs, catalog=build_default_catalog(),
+                authorizations=AuthorizationService(store), context=ToolContext(db_path=db_path),
+            )
+            scope = {"run_id": record.id, "conversation_id": record.conversation_id}
+            if decision == "cancel":
+                runs.cancel(record.id)
+            elif decision == "reject":
+                dispatcher.reject(action["actionId"], **scope)
+            else:
+                if decision == "stale":
+                    note_service.update_note(
+                        db_path=db_path, note_id=note_id, expected_revision=1,
+                        title="Newer learner edit", idempotency_key="learner-edit",
+                    )
+                dispatcher.confirm(action["actionId"], **scope)
+            wait_for_run(runs, record.id, {"cancelled" if decision == "cancel" else "completed"})
+        finally:
+            runs.cancel(record.id)
+
+    saved, = note_service.list_notes(db_path=db_path)["items"]
+    assert saved["title"] == {
+        "create": "Proposed note", "confirm": "Proposed note", "reject": "Original note",
+        "cancel": "Original note", "stale": "Newer learner edit",
+    }[decision]
+    assert saved["revision"] == (2 if decision in {"confirm", "stale"} else 1)
+    events = store.list_events(record.id)
+    assert [event.type for event in events].count(EventType.TERMINAL) == 1
+    assert len(wire_bodies(provider)) == (1 if decision == "cancel" else 2)
     assert not any((directory / "homes").iterdir())
 
 

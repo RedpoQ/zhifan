@@ -13,13 +13,7 @@ from uuid import uuid4
 
 import httpx
 
-from app.services.agent.action_dispatcher import (
-    DECISION_CANCELLED,
-    DECISION_GONE,
-    DECISION_REJECTED,
-    ActionDispatcher,
-    WriteCommand,
-)
+from app.services.agent.action_dispatcher import ActionDispatcher
 from app.services.agent.dsh_runtime import (
     ProviderFailure,
     classify_provider_error,
@@ -34,11 +28,9 @@ from app.services.agent.run_credential_delivery import (
     resolve_snapshot_credential,
 )
 from app.services.agent.runtime_adapter import (
-    TERMINAL_RUN_STATES,
     EventType,
     FinishReason,
     RunHandle,
-    RunState,
     RuntimeCallbacks,
     RuntimeConfigSnapshot,
     RuntimeEventDraft,
@@ -53,7 +45,6 @@ from app.services.agent.tools import (
     ToolRisk,
     ToolSpec,
 )
-from app.services.agent.tools.artifacts import committed_result
 
 logger = logging.getLogger(__name__)
 
@@ -107,7 +98,6 @@ def request_headers(
     return headers
 
 MAX_TOOL_ROUNDS = 4
-_ARTIFACT_ENVELOPE_KEYS = frozenset({"id", "component", "props"})
 
 def _is_dispatched_write(spec: ToolSpec) -> bool:
     """Whether this tool's effect must be committed by the execution owner.
@@ -182,112 +172,6 @@ def _build_dispatcher(*, db_path: Path | str, catalog: ToolCatalog) -> ActionDis
         catalog=catalog,
         context=ToolContext(db_path=db_path),
     )
-
-#: Slider defaults for a missing/invalid ``step``. The catalog requires a
-#: positive step; 100 divisions of the range is a predictable, readable default
-#: that stays inside the catalog's own bounds.
-_SLIDER_DEFAULT_DIVISIONS = 100
-_SLIDER_MIN_STEP = 0.001
-_SLIDER_MAX_STEP = 1_000_000.0
-
-
-def _is_number(value: object) -> bool:
-    return isinstance(value, (int, float)) and not isinstance(value, bool)
-
-
-def _adopt_legacy_field(
-    props: dict[str, object], canonical: str, legacy: str
-) -> None:
-    """Move a legacy prop to its canonical name; canonical always wins.
-
-    When both names are present the canonical value is kept and the legacy key
-    is removed, so the frontend validator never sees an unknown prop alias.
-    """
-
-    if canonical in props and props[canonical] is not None:
-        props.pop(legacy, None)
-        return
-    if legacy in props:
-        props[canonical] = props.pop(legacy)
-    else:
-        props.pop(legacy, None)
-
-
-def _default_slider_step(minimum: object, maximum: object) -> float:
-    if _is_number(minimum) and _is_number(maximum):
-        span = float(maximum) - float(minimum)
-        if span > 0:
-            return min(_SLIDER_MAX_STEP, max(_SLIDER_MIN_STEP, span / _SLIDER_DEFAULT_DIVISIONS))
-    return 1.0
-
-
-def _canonical_component_props(
-    component: str, props: Mapping[str, object]
-) -> dict[str, object]:
-    """Translate the legacy prompt field names into the v1 catalog contract."""
-
-    canonical = dict(props)
-    if component == "comparison":
-        _adopt_legacy_field(canonical, "leftLabel", "leftTitle")
-        _adopt_legacy_field(canonical, "rightLabel", "rightTitle")
-    elif component == "hint":
-        _adopt_legacy_field(canonical, "summary", "title")
-        _adopt_legacy_field(canonical, "body", "text")
-    elif component == "slider":
-        _adopt_legacy_field(canonical, "value", "initialValue")
-        # ``title`` was a legacy stand-in for the required label: canonical
-        # ``label`` wins, and ``title`` is only used when no label was sent.
-        _adopt_legacy_field(canonical, "label", "title")
-        step = canonical.get("step")
-        if not (_is_number(step) and float(step) > 0):
-            canonical["step"] = _default_slider_step(
-                canonical.get("min"), canonical.get("max")
-            )
-    return canonical
-
-
-def _normalize_artifact_arguments(arguments: Mapping[str, object]) -> dict[str, object]:
-    """Ensure ``blocks`` items carry ``id``/``props`` and v1 catalog fields.
-
-    Older prompts told the model to use ``leftTitle``/``rightTitle``, a hint's
-    ``title``/``text`` and a slider's ``initialValue`` with an optional ``step``.
-    The runtime keeps those runs usable by translating them, preferring the
-    canonical field when both are present.
-    """
-
-    normalized = dict(arguments)
-    raw_blocks = normalized.get("blocks")
-    if not isinstance(raw_blocks, list):
-        return normalized
-    blocks: list[object] = []
-    for index, entry in enumerate(raw_blocks, start=1):
-        if not isinstance(entry, Mapping):
-            blocks.append(entry)
-            continue
-        item = dict(entry)
-        if not isinstance(item.get("id"), str) or not str(item.get("id")).strip():
-            item["id"] = f"el_{index}"
-        raw_props = item.get("props")
-        if isinstance(raw_props, Mapping):
-            props = dict(raw_props)
-        else:
-            props = {
-                key: value
-                for key, value in item.items()
-                if key not in _ARTIFACT_ENVELOPE_KEYS
-            }
-        component = item.get("component")
-        if isinstance(component, str):
-            props = _canonical_component_props(component, props)
-        item = {
-            "id": item["id"],
-            "component": component,
-            "props": props,
-        }
-        blocks.append(item)
-    normalized["blocks"] = blocks
-    return normalized
-
 
 def _tool_definitions(
     catalog: ToolCatalog, policy: ToolPolicySnapshot | None, skill_tool: ToolSpec | None = None,
@@ -874,9 +758,6 @@ class NativeOpenAIRuntime:
             ):
                 raise ToolNotAllowed("Tool call is outside this run's authorized scope.")
 
-            if spec.name == "artifact.create":
-                arguments = _normalize_artifact_arguments(arguments)
-
             idempotency_key = _idempotency_key(request.run_id, reusable_call_id)
             if spec.native_proposal:
                 # Only a proposal: nothing is written until the user confirms,
@@ -907,14 +788,12 @@ class NativeOpenAIRuntime:
                 # result on a retry instead of writing and announcing again. The
                 # event it announces is *not* re-emitted below: the dispatcher
                 # already appended it in that transaction.
-                result = self._dispatch_write_tool(
-                    request=request,
-                    spec=spec,
-                    call_id=call_id,
-                    reusable_call_id=reusable_call_id,
+                result = self._dispatcher.execute_artifact(
+                    run_id=request.run_id,
+                    call_id=reusable_call_id or call_id,
                     idempotency_key=idempotency_key,
-                    context=context,
                     arguments=arguments,
+                    policy=request.tool_policy,
                 )
                 created_artifact = True
             else:
@@ -978,85 +857,17 @@ class NativeOpenAIRuntime:
         callbacks: RuntimeCallbacks,
         session: "_NativeSession",
     ) -> dict[str, object] | None:
-        """Record a proposal, wait for the decision, then execute once.
-
-        The validated command lives only in this worker's memory: the request
-        thread that confirms never holds it, so it cannot recompose and run a
-        different command. Execution happens in the transaction that re-checks
-        the confirmed action, and only its committed result is sent back to the
-        model. A rejection is a real result too (the model is told the user
-        declined); a terminated run returns ``None`` so no next turn starts.
-
-        The run's own state owner is used for the wait: ``running`` ->
-        ``awaiting_confirmation`` while this worker really waits, then back to
-        ``running`` only after the decision was handled. That is the state the UI
-        reads, not an inference from a tool event.
-        """
-
-        plan = (
-            spec.proposal_plan(arguments, request.context)
-            if spec.proposal_plan is not None
-            else None
-        )
-        if plan is None:
-            raise ToolNotAllowed(
-                f"{spec.name} has no proposal plan",
-                detail={"reason": "invalid_arguments", "tool": spec.name},
-            )
-        command = WriteCommand(
-            command_id=reusable_call_id or call_id,
+        result = self._dispatcher.execute_live_proposal(
+            run_id=request.run_id,
+            tool_name=spec.name,
+            call_id=reusable_call_id or call_id,
             idempotency_key=idempotency_key,
-            payload=plan.payload,
-            target=plan.target,
+            arguments=arguments,
+            should_stop=session.cancelled.is_set,
         )
-        record = self._dispatcher.propose(
-            run_id=request.run_id, tool_name=spec.name, command=command
-        )
-        waiting = self._dispatcher.enter_native_wait(request.run_id)
-        if str(waiting.state) != str(RunState.AWAITING_CONFIRMATION):
-            # Cancelled (or otherwise settled) before the wait began: there is
-            # nothing for a user to decide and no next model turn.
+        if result is None:
             return None
-        decision = self._dispatcher.await_decision(
-            record.id, should_stop=session.cancelled.is_set
-        )
-        if decision in (DECISION_CANCELLED, DECISION_GONE):
-            return None
-        if decision == DECISION_REJECTED:
-            if not self._resume_after_wait(request.run_id):
-                return None
-            payload_text = json.dumps(
-                {"status": "rejected", "actionId": record.id, "tool": spec.name},
-                ensure_ascii=False,
-            )
-            callbacks.on_event(
-                RuntimeEventDraft(
-                    type=EventType.TOOL_RESULT,
-                    payload={
-                        "callId": call_id,
-                        "tool": spec.name,
-                        "ok": False,
-                        "status": "rejected",
-                        "result": payload_text,
-                    },
-                )
-            )
-            return {"role": "tool", "tool_call_id": call_id, "content": payload_text}
-        try:
-            result = self._dispatcher.complete_native_proposal(
-                record.id,
-                run_id=request.run_id,
-                tool_name=spec.name,
-                command=command,
-            )
-        except Exception:
-            # Leave the wait state before handing the failure to the model; if a
-            # cancel won instead, the run is terminal and the worker stops.
-            if not self._resume_after_wait(request.run_id):
-                return None
-            raise
-        if not self._resume_after_wait(request.run_id):
-            return None
+        rejected = result.payload.get("status") == "rejected"
         payload_text = json.dumps(dict(result.payload), ensure_ascii=False)
         callbacks.on_event(
             RuntimeEventDraft(
@@ -1064,58 +875,13 @@ class NativeOpenAIRuntime:
                 payload={
                     "callId": call_id,
                     "tool": spec.name,
-                    "ok": True,
+                    "ok": not rejected,
+                    **({"status": "rejected"} if rejected else {}),
                     "result": payload_text,
                 },
             )
         )
         return {"role": "tool", "tool_call_id": call_id, "content": payload_text}
-
-    def _resume_after_wait(self, run_id: str) -> bool:
-        """Return to ``running`` through the owner; False when the run is over."""
-
-        record = self._dispatcher.leave_native_wait(run_id)
-        return str(record.state) not in TERMINAL_RUN_STATES
-
-    def _dispatch_write_tool(
-        self,
-        *,
-        request: RuntimeStartRequest,
-        spec: ToolSpec,
-        call_id: str,
-        reusable_call_id: str | None,
-        idempotency_key: str,
-        context: ToolContext,
-        arguments: Mapping[str, object],
-    ) -> ToolResult:
-        """Apply one write through the execution owner and report what it stored.
-
-        The result is read back from the committed artifact instead of being
-        rebuilt from the arguments, so a replayed call and the call that wrote
-        answer the model with the same - stored - card.
-        """
-
-        write = self._dispatcher.dispatch(
-            run_id=request.run_id,
-            tool_name=spec.name,
-            command=WriteCommand(
-                command_id=reusable_call_id or call_id,
-                idempotency_key=idempotency_key,
-                payload=arguments,
-            ),
-            # The run's own frozen snapshot, handed to the runtime in the start
-            # request: the dispatcher must judge this call by what this run was
-            # authorized to do, not by a second policy read it cannot see.
-            policy=request.tool_policy,
-        )
-        if not write.resource_ids:
-            # Unreachable through ``artifact.create`` (the tool refuses to return
-            # without an id); refusing beats announcing nothing to the model.
-            raise ToolNotAllowed(
-                f"{spec.name} reported no stored resource",
-                detail={"reason": "invalid_arguments", "tool": spec.name},
-            )
-        return committed_result(context, write.resource_ids[0])
 
 
 __all__ = ["MAX_TOOL_ROUNDS", "NativeOpenAIRuntime"]

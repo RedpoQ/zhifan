@@ -172,16 +172,17 @@ def test_dsh_run_limits_tools_to_a_verified_unit_and_routes_skills(
     assert created.status_code == 202
     sent = runtime.start_requests[0]
     assert sent.tool_policy is not None
+    expected = {"artifact.create", "note.create", "note.patch"}
     if with_material:
-        assert sent.tool_policy.allowed_tools == {"document.read_unit"}
+        expected.add("document.read_unit")
         material = sent.tool_policy.authorized_material
         assert material is not None
         assert (material.document_id, material.learning_unit_id, material.content_revision_id) == (
             "doc-a", "unit-a", "rev-a",
         )
     else:
-        assert not sent.tool_policy.allowed_tools
         assert sent.tool_policy.authorized_material is None
+    assert sent.tool_policy.allowed_tools == expected
     route = sent.context["teaching"]["route"]
     assert route["semanticSelection"] == "agent_in_run"
     assert route["candidates"] == ["retrieval-practice"]

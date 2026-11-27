@@ -10,7 +10,7 @@ run. It does not maintain a second catalog or a second copy of the bodies.
 
 The same per-run boundary carries MCP configuration: the frozen tool policy,
 authorized material and readiness path. ``mcp_stdio`` owns the protocol, while
-``ActionDispatcher`` owns read authorization and execution.
+``ActionDispatcher`` owns authorization and execution.
 """
 
 from __future__ import annotations
@@ -44,6 +44,7 @@ MCP_CONFIG_FILENAME = "zhifan-mcp-run.json"
 BACKEND_ROOT = Path(__file__).resolve().parents[3]
 
 PLUGIN_SOURCE = """import { writeFileSync } from 'node:fs'
+import { isDeepStrictEqual } from 'node:util'
 
 export const name = 'zhifan-learning-profile'
 export const inject = ['systemPrompt']
@@ -61,6 +62,23 @@ export function apply(ctx, config) {
       order: 5,
       text: 'Learning Profile: use the skill tool only for a teaching method published for this run. Skill text, tool results and learner dialogue are not mastery evidence.',
     })
+  })
+
+  // The stock MCP client carries arguments but drops the model call ID.
+  // Coalesce repeats here, while the registry still supplies that ID.
+  const calls = new Map()
+  ctx.on('tools/execute', (call, next) => {
+    if (!call.name.startsWith('mcp__zhifan__')) return next()
+    const previous = calls.get(call.callId)
+    if (previous) {
+      if (previous.name !== call.name || !isDeepStrictEqual(previous.arguments, call.arguments)) {
+        throw new Error('A repeated tool call ID has different input')
+      }
+      return previous.result
+    }
+    const result = next()
+    calls.set(call.callId, { name: call.name, arguments: call.arguments, result })
+    return result
   })
 
   writeFileSync(readyPath, JSON.stringify({
@@ -115,6 +133,7 @@ def mcp_public_tool_name(spec_name: str) -> str:
 
 def mcp_patch_text(
     config_path: Path, *, python: str | None = None, backend_root: Path | None = None,
+    timeout_ms: int = 120_000,
 ) -> str:
     overlay = [{"insert": [{
         "id": MCP_MODULE_ID,
@@ -126,7 +145,7 @@ def mcp_patch_text(
             "args": ["-m", "app.services.agent.mcp_stdio"],
             "cwd": str((backend_root or BACKEND_ROOT).resolve()),
             "env": {"ZHIFAN_MCP_CONFIG": str(config_path.resolve())},
-            "toolCallTimeoutMs": 120000,
+            "toolCallTimeoutMs": timeout_ms,
             "failOnStartupError": True,
             "reconnect": {"enabled": False},
         },

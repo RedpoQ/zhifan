@@ -203,12 +203,14 @@ _OPENUI_COMPONENT_LIST = "、".join(
     f"`{name}` ({spec})" for name, spec in OPENUI_COMPONENT_GUIDANCE.items()
 )
 
+ARTIFACT_WIRE_NAME = "artifact_create"
+
 STRUCTURED_TEACHING_GUIDANCE = f"""输出与交互工作区要求：
 1. 右栏回答尽量短小清晰，优先按结构化小节组织：
    - `### 诊断判断`（一句话指出目前已知与未知边界）
    - `### 关键边界 / 探测`（需要用户思考的问题或反例对比）
    - `### 下一步建议`（可执行的下一步选择）
-2. 当讲解需要分步拆解、概念边界对比或需要用户在工作区作答检验时，主动调用 `artifact_create` 工具把交互卡片投放到中央工作区：
+2. 当讲解需要分步拆解、概念边界对比或需要用户在工作区作答检验时，主动调用 `{ARTIFACT_WIRE_NAME}` 工具把交互卡片投放到中央工作区：
    - `title`: 简短卡片标题；
    - `blocks`: 组件数组，每个元素为 `{{"id": "el_1", "component": "<类型>", "props": {{...}}}}`；
    - 支持的 `<类型>`：{_OPENUI_COMPONENT_LIST}。
@@ -220,7 +222,7 @@ STRUCTURED_TEACHING_GUIDANCE = f"""输出与交互工作区要求：
 # 上面 STRUCTURED_TEACHING_GUIDANCE 是 **v1 段**：它的组件字段表已由 #130 对齐到
 # catalog v1（comparison.leftLabel/rightLabel、hint.summary/body、slider.label/step/value），
 # 联调后不再保留 leftTitle/title/initialValue 那套旧别名（旧数据由
-# native_runtime._canonical_component_props 兜底翻译）。这里只在其后**追加** v2 段，
+# tools.artifacts.normalize_artifact_arguments 兜底翻译）。这里只在其后**追加** v2 段，
 # 联调时按本注释定位：v2 段 = OPENUI_CATALOG_V2_COMPONENTS +
 # render_openui_catalog_v2_guidance()，二者只被 build_system_prompt 追加使用。
 #
@@ -397,7 +399,7 @@ def _teaching_candidate_note(
 
 def build_teaching_contract(
     request: "RuntimeStartRequest", *, include_artifacts: bool = True,
-    native_skills: bool = False,
+    native_skills: bool = False, artifact_tool_name: str = ARTIFACT_WIRE_NAME,
 ) -> str:
     """Compose teaching instructions from the server-selected mode and route."""
 
@@ -451,20 +453,23 @@ def build_teaching_contract(
     system = contract + _teaching_candidate_note(route, native_skills=native_skills)
     if not include_artifacts:
         return system
-    # v1 段原样保留（#130 负责对齐其属性名），v2 段只追加在其后（#131 引入点）。
-    return (
-        f"{system}\n\n{STRUCTURED_TEACHING_GUIDANCE}\n\n"
-        f"{render_openui_catalog_v2_guidance()}"
+    guidance = STRUCTURED_TEACHING_GUIDANCE.replace(
+        f"`{ARTIFACT_WIRE_NAME}`", f"`{artifact_tool_name}`",
     )
+    return f"{system}\n\n{guidance}\n\n{render_openui_catalog_v2_guidance()}"
 
 
 def build_system_prompt(
     request: "RuntimeStartRequest", *, include_artifacts: bool = True,
-    native_skills: bool = False,
+    native_skills: bool = False, artifact_tool_name: str = ARTIFACT_WIRE_NAME,
 ) -> str:
     """Compose trusted persona and teaching text for the runtime's capabilities."""
 
-    return f"{PRODUCT_PERSONA}\n\n{build_teaching_contract(request, include_artifacts=include_artifacts, native_skills=native_skills)}"
+    teaching = build_teaching_contract(
+        request, include_artifacts=include_artifacts, native_skills=native_skills,
+        artifact_tool_name=artifact_tool_name,
+    )
+    return f"{PRODUCT_PERSONA}\n\n{teaching}"
 
 
 def render_dsh_persona_patch(system_text: str) -> str:

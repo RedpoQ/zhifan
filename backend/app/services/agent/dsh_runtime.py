@@ -65,6 +65,7 @@ from app.services.agent.learning_profile import (
     validate_mcp_receipt,
     validate_profile_receipt,
 )
+from app.services.agent.policy_snapshot import GRANT_FREE_WRITE_TOOL
 from app.services.agent.prompt import build_prompt, build_system_prompt, render_dsh_persona_patch
 from app.services.agent.run_credential_delivery import write_private_text
 from app.services.agent.run_service import RunInterrupted
@@ -1023,13 +1024,18 @@ class DshRuntime:
             # it is private from creation and removed when the run settles.
             home.mkdir(mode=0o700, parents=True, exist_ok=True)
             os.chmod(home, 0o700)
+            policy = request.tool_policy
             persona = home / "zhifan-teaching.yaml"
             write_private_text(
                 persona,
                 render_dsh_persona_patch(
                     build_system_prompt(
                         request,
-                        include_artifacts=False,
+                        include_artifacts=(
+                            self._config.profile_root is not None and policy is not None
+                            and GRANT_FREE_WRITE_TOOL in policy.allowed_tools
+                        ),
+                        artifact_tool_name=mcp_public_tool_name(GRANT_FREE_WRITE_TOOL),
                         native_skills=self._config.profile_root is not None,
                     )
                 ),
@@ -1052,7 +1058,6 @@ class DshRuntime:
                 receipt = home / READY_FILENAME
                 # A reused run id must never satisfy readiness with a stale file.
                 receipt.unlink(missing_ok=True)
-                policy = request.tool_policy
                 if policy is not None and policy.allowed_tools:
                     if self._config.db_path is None:
                         raise RuntimeStartError(
@@ -1069,7 +1074,9 @@ class DshRuntime:
                         mcp_receipt,
                     ).to_text())
                     mcp_patch = home / "zhifan-mcp.patch.json"
-                    write_private_text(mcp_patch, mcp_patch_text(mcp_config))
+                    write_private_text(mcp_patch, mcp_patch_text(
+                        mcp_config, timeout_ms=int(self._config.run_timeout_seconds * 1000),
+                    ))
                     patches = (*patches, mcp_patch)
                     allowed_model_tools.update(
                         mcp_public_tool_name(name) for name in policy.allowed_tools
