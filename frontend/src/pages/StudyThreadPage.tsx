@@ -1348,27 +1348,26 @@ function StudyThreadWorkspace({ threadId }: { threadId: string }) {
         >
           <ThreadPracticePackPane
             threadId={thread.id}
+            checkpoints={bundle.checkpoints}
             onAppendToNote={appendToNote}
             onSubmitted={() => {
               void loadBundle()
             }}
           />
-          {activeChallenge?.state === 'active' && (
-            <ThreadChallengeSection
-              thread={thread}
-              activeChallenge={activeChallenge}
-              schedule={schedule}
-              isPrimaryFocus={false}
-              onFlushDraftSave={flushDraftSave}
-              onRefreshBundle={() => loadBundle()}
-              snapshot={challengeSnapshot}
-              setSnapshot={setChallengeSnapshot}
-              onOpenExplainer={() => {
-                setActiveCompactPane('explain')
-                setOpenPanes((prev) => (prev.includes('explain') ? prev : ['explain', ...prev]))
-              }}
-            />
-          )}
+          <ThreadChallengeSection
+            thread={thread}
+            activeChallenge={activeChallenge}
+            schedule={schedule}
+            isPrimaryFocus={false}
+            onFlushDraftSave={flushDraftSave}
+            onRefreshBundle={() => loadBundle()}
+            snapshot={challengeSnapshot}
+            setSnapshot={setChallengeSnapshot}
+            onOpenExplainer={() => {
+              setActiveCompactPane('explain')
+              setOpenPanes((prev) => (prev.includes('explain') ? prev : ['explain', ...prev]))
+            }}
+          />
         </section>
       </div>
     </div>

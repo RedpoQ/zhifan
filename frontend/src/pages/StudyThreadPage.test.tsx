@@ -18,6 +18,7 @@ import {
 } from '@/lib/clients/agent'
 import { generateUnitExplanation, getUnitExplanation } from '@/lib/clients/artifacts'
 import { updateNote } from '@/lib/clients/notes'
+import { getReviewSession } from '@/lib/clients/review'
 import { getConfigStatus } from '@/lib/desktop-config-api'
 
 vi.mock('@/lib/version', () => ({ APP_DISPLAY_VERSION: 'v-test' }))
@@ -25,9 +26,13 @@ import {
   generatePracticePack,
   getPracticePack,
   getStudyThreadBundle,
+  startThreadChallenge,
   StudyThreadApiError,
   submitPracticePackItem,
+  submitThreadChallenge,
   type StudyThreadBundle,
+  type StudyThreadChallenge,
+  type StudyThreadCheckpoint,
 } from '@/lib/clients/study-threads'
 import { studyThreadDraftStore } from '@/lib/study-thread/draft-persistence'
 import { threadWorkbenchBridge } from '@/lib/study-thread/thread-workbench-bridge'
@@ -44,6 +49,16 @@ vi.mock('@/lib/clients/study-threads', async (importOriginal) => {
     getPracticePack: vi.fn(),
     generatePracticePack: vi.fn(),
     submitPracticePackItem: vi.fn(),
+    startThreadChallenge: vi.fn(),
+    submitThreadChallenge: vi.fn(),
+  }
+})
+
+vi.mock('@/lib/clients/review', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('@/lib/clients/review')>()
+  return {
+    ...actual,
+    getReviewSession: vi.fn(),
   }
 })
 
@@ -114,6 +129,9 @@ const generateExplanationMock = vi.mocked(generateUnitExplanation)
 const getPracticePackMock = vi.mocked(getPracticePack)
 const generatePracticePackMock = vi.mocked(generatePracticePack)
 const submitPracticePackItemMock = vi.mocked(submitPracticePackItem)
+const startThreadChallengeMock = vi.mocked(startThreadChallenge)
+const submitThreadChallengeMock = vi.mocked(submitThreadChallenge)
+const getReviewSessionMock = vi.mocked(getReviewSession)
 
 function fixtureBundle(): StudyThreadBundle {
   return {
@@ -234,6 +252,7 @@ describe('StudyThreadPage (V4 multi-pane workbench)', () => {
       blocks: [],
     })
     getExplanationMock.mockRejectedValue(new Error('not cached'))
+    getReviewSessionMock.mockRejectedValue(new Error('no hints in this test'))
     getPracticePackMock.mockResolvedValue({
       threadId: 'thread-dc690bdda0044b4ab4e0c9cb0ada34e3',
       unitId: null,
@@ -245,6 +264,139 @@ describe('StudyThreadPage (V4 multi-pane workbench)', () => {
 
   afterEach(() => {
     vi.unstubAllGlobals()
+  })
+
+  it('keeps source-free challenge controls and saved learning records available after reload', async () => {
+    getBundleMock.mockReset()
+    startThreadChallengeMock.mockReset()
+    submitThreadChallengeMock.mockReset()
+    const initial = fixtureBundle()
+    const promptBody = '相关性在什么条件下不能推出因果性？'
+    const challenge: StudyThreadChallenge = {
+      id: 'challenge-1',
+      threadId: initial.thread.id,
+      reviewSessionId: 'review-session-challenge-1',
+      promptId: 'prompt-1',
+      promptBody,
+      interaction: 'text',
+      origin: 'user',
+      mode: 'manual',
+      state: 'active',
+      targetSource: null,
+      createdAt: '2026-11-18T04:00:00+00:00',
+      updatedAt: '2026-11-18T04:00:00+00:00',
+    }
+    const answerText = '同时变化只能说明相关，还需要排除混杂因素。'
+    const responseId = 'response-1'
+    const checkpoint: StudyThreadCheckpoint = {
+      id: 'checkpoint-challenge-1',
+      threadId: initial.thread.id,
+      sequence: 1,
+      entryKind: 'challenge_result',
+      learnerQuote: answerText,
+      source: null,
+      evidenceQuote: null,
+      checkpointSummary: null,
+      nextAction: null,
+      noteId: initial.thread.noteId,
+      noteRevision: 2,
+      reviewSessionId: challenge.reviewSessionId,
+      promptId: challenge.promptId,
+      responseId,
+      createdAt: '2026-11-18T04:05:00+00:00',
+    }
+    const submission = {
+      threadId: initial.thread.id,
+      reviewSessionId: challenge.reviewSessionId,
+      promptId: challenge.promptId,
+      response: {
+        id: responseId,
+        sessionId: challenge.reviewSessionId,
+        promptId: challenge.promptId,
+        body: answerText,
+        selfAssessment: null,
+        selfAssessmentSource: null,
+        sourceType: 'user_report' as const,
+        hintUsed: false,
+        occurredAt: checkpoint.createdAt,
+        observationId: null,
+        createdAt: checkpoint.createdAt,
+        feedbacks: [],
+        verification: null,
+        capabilityConclusion: null,
+      },
+      hintUsed: false,
+      hints: [],
+      formalJudgement: {
+        result: 'unknown',
+        source: 'not_judged',
+        reason: 'no_frozen_rubric',
+        capabilityStatus: 'unverified',
+      },
+    }
+    const savedBundle: StudyThreadBundle = {
+      ...initial,
+      thread: { ...initial.thread, revision: 5 },
+      checkpoints: [checkpoint],
+      activeChallenge: { ...challenge, state: 'submitted' },
+      latestSubmission: {
+        ...submission,
+        challengeId: challenge.id,
+        promptBody: challenge.promptBody,
+        interaction: challenge.interaction,
+        challengeState: 'submitted',
+        answerText,
+        responseId,
+        submittedAt: checkpoint.createdAt,
+        feedbacks: [],
+      },
+    }
+    getBundleMock
+      .mockResolvedValueOnce(initial)
+      .mockResolvedValueOnce({ ...initial, thread: { ...initial.thread, revision: 4 }, activeChallenge: challenge })
+      .mockResolvedValueOnce(savedBundle)
+    startThreadChallengeMock.mockResolvedValue({
+      status: 'applied',
+      challenge,
+      thread: { ...initial.thread, revision: 4 },
+    })
+    submitThreadChallengeMock.mockResolvedValue({
+      status: 'applied',
+      submission,
+      checkpoint,
+      thread: savedBundle.thread,
+    })
+
+    localStorage.setItem(
+      `zhifan.thread.open-panes:${initial.thread.id}`,
+      JSON.stringify(['explain', 'note', 'practice']),
+    )
+    const first = renderThread()
+    await screen.findByRole('heading', { name: '周五实验报告汇报' })
+    const practicePane = screen.getByRole('region', { name: '练习' })
+    expect(within(practicePane).getByRole('button', { name: 'AI 出题检验' })).toBeEnabled()
+    fireEvent.click(within(practicePane).getByRole('button', { name: '手动出题继续' }))
+    fireEvent.change(within(practicePane).getByLabelText('手动题面（无模型时同样可保存演练记录）'), {
+      target: { value: promptBody },
+    })
+    fireEvent.click(within(practicePane).getByRole('button', { name: '启动手动演练题' }))
+    expect(await within(practicePane).findByLabelText('独立作答')).toBeInTheDocument()
+    expect(within(practicePane).getByText(promptBody)).toBeInTheDocument()
+    fireEvent.change(within(practicePane).getByLabelText('独立作答'), { target: { value: answerText } })
+    fireEvent.click(within(practicePane).getByRole('button', { name: '保存本次作答' }))
+    expect(await within(practicePane).findByText('作答已保存')).toBeInTheDocument()
+    expect(within(practicePane).getByRole('heading', { name: '学习记录' })).toBeInTheDocument()
+    expect(within(practicePane).getByRole('region', { name: '学习记录' })).toHaveTextContent(answerText)
+    first.unmount()
+
+    getBundleMock.mockResolvedValueOnce(savedBundle)
+    renderThread()
+    await screen.findByRole('heading', { name: '周五实验报告汇报' })
+    const reloadedPane = screen.getByRole('region', { name: '练习' })
+    expect(await within(reloadedPane).findByText('作答已保存')).toBeInTheDocument()
+    expect(within(reloadedPane).getByRole('heading', { name: '学习记录' })).toBeInTheDocument()
+    expect(within(reloadedPane).getByText('挑战结果')).toBeInTheDocument()
+    expect(within(reloadedPane).getByRole('region', { name: '学习记录' })).toHaveTextContent(answerText)
   })
 
   it('restores bundle purely via GET without model calls and saves unified note edits', async () => {

@@ -86,26 +86,25 @@ export function PracticeTabContent({ content, reportTitle }: TabRendererProps) {
     >
       <ThreadPracticePackPane
         threadId={bundle.thread.id}
+        checkpoints={bundle.checkpoints}
         onAppendToNote={handleAppendToNote}
         onSubmitted={() => {
           void loadBundle()
         }}
       />
-      {bundle.activeChallenge?.state === 'active' && (
-        <ThreadChallengeSection
-          thread={bundle.thread}
-          activeChallenge={bundle.activeChallenge}
-          schedule={bundle.schedule}
-          isPrimaryFocus={false}
-          onFlushDraftSave={handleFlushDraftSave}
-          onRefreshBundle={loadBundle}
-          snapshot={challengeSnapshot}
-          setSnapshot={setChallengeSnapshot}
-          onOpenExplainer={() => {
-            openContent({ kind: 'lesson', id: bundle.thread.id })
-          }}
-        />
-      )}
+      <ThreadChallengeSection
+        thread={bundle.thread}
+        activeChallenge={bundle.activeChallenge}
+        schedule={bundle.schedule}
+        isPrimaryFocus={false}
+        onFlushDraftSave={handleFlushDraftSave}
+        onRefreshBundle={loadBundle}
+        snapshot={challengeSnapshot}
+        setSnapshot={setChallengeSnapshot}
+        onOpenExplainer={() => {
+          openContent({ kind: 'lesson', id: bundle.thread.id })
+        }}
+      />
     </div>
   )
 }
