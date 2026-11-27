@@ -1,6 +1,6 @@
 # DSH Learning Agent Profile 的 Cordis 实验
 
-[#190](https://github.com/RedpoQ/zhifan-learning/issues/190) 验证 [#142](https://github.com/RedpoQ/zhifan-learning/issues/142) 的扩展机制。产品 `DshRuntime` 接线结果见 [DSH_LEARNING_PROFILE_PRODUCT_INTEGRATION.md](DSH_LEARNING_PROFILE_PRODUCT_INTEGRATION.md)。行为合同是通过 SDK 驱动锁定版 DSH，在模型收到首个请求前应用 Agent 作用域内的教学段落和上下文，通过原生工具按需加载一份合成教学 Skill，并在取消或移除扩展时观测执行结果。实验 fixture 与公共装配和 MCP 实验分开。完整断言见 [回归入口](../../backend/tests/test_dsh_learning_profile_experiment.py)。
+[#190](https://github.com/RedpoQ/zhifan-learning/issues/190) 验证 [#142](https://github.com/RedpoQ/zhifan-learning/issues/142) 的扩展机制。产品 `DshRuntime` 接线结果见 [DSH_LEARNING_PROFILE_PRODUCT_INTEGRATION.md](DSH_LEARNING_PROFILE_PRODUCT_INTEGRATION.md)，MCP 领域工具接入见 [DSH_MCP_DOMAIN_TOOLS_INTEGRATION.md](DSH_MCP_DOMAIN_TOOLS_INTEGRATION.md)。行为合同是通过 SDK 驱动锁定版 DSH，在模型收到首个请求前应用 Agent 作用域内的教学段落和上下文，通过原生工具按需加载一份合成教学 Skill，并在取消或移除扩展时观测执行结果。实验 fixture 与公共装配和 MCP 实验分开。完整断言见 [回归入口](../../backend/tests/test_dsh_learning_profile_experiment.py)。
 
 ## 实验条件
 

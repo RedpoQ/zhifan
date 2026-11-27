@@ -13,7 +13,7 @@ import signal
 import sys
 import time
 import types
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 
 import pytest
@@ -27,11 +27,14 @@ from app.services.agent.dsh_runtime import (
     turn_finish_reason,
     usage_totals,
 )
+from app.services.agent.learning_context import MaterialContext
 from app.services.agent.learning_profile import (
+    MCP_CONFIG_FILENAME,
     PROFILE_ID,
     materialize_learning_profile,
     validate_profile_receipt,
 )
+from app.services.agent.policy_snapshot import create_tool_policy_snapshot
 from app.services.agent.runtime_adapter import (
     EventType,
     FinishReason,
@@ -45,6 +48,7 @@ from app.services.agent.runtime_adapter import (
     RuntimeUnavailable,
 )
 from app.services.agent.skills.routing import IN_RUN_SELECTION
+from app.services.agent.tools import ToolRisk, build_default_catalog
 from tests.agent_support import make_services
 
 FIXTURE = Path(__file__).parent / "fixtures" / "stub_dsh.py"
@@ -119,6 +123,7 @@ def make_runtime(
     env: dict[str, str] | None = None,
     home_root: Path | None = None,
     profile_root: Path | None = None,
+    db_path: Path | None = None,
     keep_home: bool = False,
     initialize_timeout_seconds: float = 5.0,
     cancel_timeout_seconds: float = 1.0,
@@ -138,6 +143,7 @@ def make_runtime(
         dsh_bin=None,
         patches=patches,
         profile_root=profile_root,
+        db_path=db_path,
         env=environment,
         keep_home=keep_home,
         initialize_timeout_seconds=initialize_timeout_seconds,
@@ -185,6 +191,24 @@ def profile_request(*, text: str = "考我") -> RuntimeStartRequest:
             },
         }},
     )
+
+
+def mcp_material() -> MaterialContext:
+    return MaterialContext(
+        document_id="doc-a", learning_unit_id="unit-a", content_revision_id="rev-a",
+        document_title="Document A", unit_title="Unit A", excerpt="AUTHORIZED_EXCERPT_A",
+        char_count=19, truncated=False, unit_status="RESOLVED", fingerprint="fingerprint-a",
+    )
+
+
+def mcp_request() -> RuntimeStartRequest:
+    catalog = build_default_catalog()
+    selected = tuple(spec.name for spec in catalog.all() if spec.risk is ToolRisk.READ)
+    policy = create_tool_policy_snapshot(
+        catalog, selected_tools=selected, source="test", runtime_kind="dsh",
+        authorized_material=mcp_material(),
+    )
+    return replace(profile_request(), tool_policy=policy)
 
 
 # ---------------------------------------------------------------------------
@@ -377,6 +401,59 @@ def test_learning_profile_refuses_an_unrouted_request_before_launch(tmp_path: Pa
         ), Recorder())
 
     assert excinfo.value.code == "MODEL_NOT_CONFIGURED"
+    assert not homes.exists() or not (homes / "run-profile").exists()
+
+
+def test_learning_profile_writes_per_run_mcp_config_and_allows_its_tool(tmp_path: Path) -> None:
+    assets = materialize_learning_profile(tmp_path / "profile")
+    prompt_log = tmp_path / "prompt.jsonl"
+    runtime, homes = make_runtime(
+        tmp_path,
+        mode="profile_mcp",
+        profile_root=assets.root,
+        db_path=tmp_path / "index.sqlite3",
+        keep_home=True,
+        env={
+            "STUB_DSH_PROMPT_LOG": str(prompt_log),
+            "ZHIFAN_MCP_CONFIG": str(tmp_path / "homes" / "run-profile" / MCP_CONFIG_FILENAME),
+        },
+    )
+    recorder = Recorder()
+    runtime.start(mcp_request(), recorder)
+    outcome = recorder.wait()
+
+    assert outcome.finish_reason is FinishReason.COMPLETED
+    proposed = next(draft for draft in recorder.events if draft.type is EventType.TOOL_PROPOSED)
+    assert proposed.payload["tool"] == "mcp__zhifan__document_read_unit"
+    home = homes / "run-profile"
+    config = json.loads((home / MCP_CONFIG_FILENAME).read_text(encoding="utf-8"))
+    assert config["runId"] == "run-profile"
+    assert config["policy"]["allowedTools"] == ["document.read_unit"]
+    assert config["policy"]["authorizedMaterial"]["excerpt"] == "AUTHORIZED_EXCERPT_A"
+    assert "@deepseek-ai/dsh-mcp-client" in (home / "zhifan-mcp.patch.json").read_text(encoding="utf-8")
+
+
+def test_learning_profile_mcp_activation_failure_sends_no_prompt(tmp_path: Path) -> None:
+    assets = materialize_learning_profile(tmp_path / "profile")
+    prompt_log = tmp_path / "prompt.jsonl"
+    runtime, homes = make_runtime(
+        tmp_path,
+        mode="mcp_not_ready",
+        profile_root=assets.root,
+        db_path=tmp_path / "index.sqlite3",
+        env={
+            "STUB_DSH_PROMPT_LOG": str(prompt_log),
+            "ZHIFAN_MCP_CONFIG": str(tmp_path / "homes" / "run-profile" / MCP_CONFIG_FILENAME),
+        },
+    )
+
+    with pytest.raises(RuntimeStartError) as excinfo:
+        runtime.start(mcp_request(), Recorder())
+
+    assert excinfo.value.code == "MODEL_NOT_CONFIGURED"
+    assert "MCP" in str(excinfo.value)
+    records = [json.loads(line) for line in prompt_log.read_text(encoding="utf-8").splitlines()]
+    assert all(record["method"] != "session/prompt" for record in records)
     assert not homes.exists() or not (homes / "run-profile").exists()
 
 

@@ -9,8 +9,10 @@ import pytest
 from app.services.agent.action_dispatcher import ActionDispatcher, WriteCommand
 from app.services.agent.authorization import AuthorizationError, AuthorizationService
 from app.services.agent.fake_runtime import FakeRuntime
+from app.services.agent.learning_context import MaterialContext
 from app.services.agent.memory_store import MemoryAgentStore
 from app.services.agent.policy_snapshot import (
+    UNIT_READ_TOOL,
     ToolPolicyReason,
     create_tool_policy_snapshot,
 )
@@ -103,6 +105,38 @@ class Harness:
                 payload={"value": 1},
             ),
         )
+
+
+def test_dsh_policy_is_scoped_and_round_trips_without_widening() -> None:
+    material = MaterialContext(
+        document_id="doc-a", learning_unit_id="unit-a", content_revision_id="rev-a",
+        document_title="Document A", unit_title="Unit A", excerpt="excerpt",
+        char_count=7, truncated=False, unit_status="RESOLVED", fingerprint="fp",
+    )
+    catalog = ToolCatalog([
+        replace(_spec("test.write", lambda *_: ToolResult()), name=UNIT_READ_TOOL,
+               risk=ToolRisk.READ, requires_grant=False),
+        replace(_spec("test.other", lambda *_: ToolResult()), risk=ToolRisk.READ,
+               requires_grant=False),
+        _spec("test.write", lambda *_: ToolResult()),
+    ])
+    snapshot = create_tool_policy_snapshot(
+        catalog,
+        selected_tools=catalog.names(),
+        source="test",
+        runtime_kind="dsh",
+        authorized_material=material,
+    )
+    restored = type(snapshot).from_wire(snapshot.to_wire())
+
+    assert snapshot.allowed_tools == frozenset({UNIT_READ_TOOL})
+    assert snapshot.decision_for("test.other").reason is ToolPolicyReason.OUTSIDE_READ_SCOPE
+    assert snapshot.decision_for("test.write").reason is ToolPolicyReason.NOT_SELECTED
+    assert restored.allowed_tools == snapshot.allowed_tools
+    assert restored.authorized_material == material
+    assert restored.decision_for(
+        UNIT_READ_TOOL, arguments={"documentId": "doc-b", "unitId": "unit-b"},
+    ).reason is ToolPolicyReason.OUTSIDE_READ_SCOPE
 
 
 def test_snapshot_records_allowed_rejected_and_unknown_tools() -> None:

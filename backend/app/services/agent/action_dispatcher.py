@@ -558,6 +558,44 @@ class ActionDispatcher:
         return self.dispatch(run_id=run_id, tool_name=tool_name, command=command)
 
     # -- dispatch ---------------------------------------------------------
+    def execute_read(
+        self,
+        *,
+        run_id: str,
+        tool_name: str,
+        arguments: Mapping[str, object],
+        policy: ToolPolicySnapshot | None = None,
+    ) -> ToolResult:
+        """Execute one policy-approved read without a write receipt or grant.
+
+        MCP runs in a subprocess, so it cannot consult the parent RunService's
+        in-memory policy map. The caller supplies the frozen server-generated
+        snapshot; this method still re-reads the durable run state and applies
+        the same policy, catalog and material-scope checks as a write dispatch.
+        """
+
+        self._runs.require_active(run_id)
+        resolved_policy = self._require_policy(
+            run_id, tool_name, arguments=arguments, policy=policy,
+        )
+        spec = self._catalog.require(tool_name)
+        if spec.risk is not ToolRisk.READ or spec.requires_grant:
+            raise ToolNotAllowed(
+                "MCP stdio exposes only grant-free read tools",
+                detail={"reason": "not_a_read_tool", "tool": tool_name},
+            )
+        if spec.handler is None:  # pragma: no cover - catalog.require already refused
+            raise ToolNotAllowed(
+                f"tool '{tool_name}' has no handler",
+                detail={"reason": ToolPolicyReason.UNKNOWN_TOOL.value, "tool": tool_name},
+            )
+        context = replace(
+            self._context,
+            run_id=run_id,
+            authorized_material=resolved_policy.authorized_material,
+        )
+        return spec.handler(context, arguments)
+
     def dispatch(
         self,
         *,

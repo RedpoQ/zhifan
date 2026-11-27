@@ -7,16 +7,22 @@ route selection, domain authorization, run state and transactions.
 Skill prose has one source: ``services/agent/skills``. This module only adds the
 filesystem frontmatter DSH needs and publishes the candidates selected for one
 run. It does not maintain a second catalog or a second copy of the bodies.
+
+The same per-run boundary carries MCP configuration: the frozen tool policy,
+authorized material and readiness path. ``mcp_stdio`` owns the protocol, while
+``ActionDispatcher`` owns read authorization and execution.
 """
 
 from __future__ import annotations
 
 import json
 import os
+import sys
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Mapping
 
+from app.services.agent.policy_snapshot import ToolPolicySnapshot
 from app.services.agent.runtime_adapter import RuntimeStartError, RuntimeStartRequest
 from app.services.agent.run_credential_delivery import write_private_text
 from app.services.agent.skills.catalog import CATALOG
@@ -31,6 +37,11 @@ PROFILE_PATCH_FILENAME = "learning-profile.patch.json"
 PROFILE_DIRNAME = "learning-profile"
 READY_FILENAME = ".zhifan-profile-ready.json"
 MODEL_TOOL_NAMES = frozenset({"skill"})
+MCP_SERVER_NAME = "zhifan"
+MCP_MODULE_ID = "mcp-zhifan"
+MCP_READY_FILENAME = ".zhifan-mcp-ready.json"
+MCP_CONFIG_FILENAME = "zhifan-mcp-run.json"
+BACKEND_ROOT = Path(__file__).resolve().parents[3]
 
 PLUGIN_SOURCE = """import { writeFileSync } from 'node:fs'
 
@@ -59,6 +70,88 @@ export function apply(ctx, config) {
   }), { mode: 0o600 })
 }
 """
+
+
+@dataclass(frozen=True, slots=True)
+class McpRunConfig:
+    db_path: Path
+    run_id: str
+    policy: ToolPolicySnapshot
+    ready_path: Path
+
+    def to_text(self) -> str:
+        return json.dumps({
+            "dbPath": str(self.db_path.resolve()),
+            "runId": self.run_id,
+            "policy": self.policy.to_wire(),
+            "readyPath": str(self.ready_path.resolve()),
+        }, ensure_ascii=False, indent=2) + "\n"
+
+    @classmethod
+    def from_text(cls, text: str) -> "McpRunConfig":
+        value = json.loads(text)
+        if not isinstance(value, Mapping):
+            raise ValueError("MCP run config must be an object")
+        db_path = value.get("dbPath")
+        run_id = value.get("runId")
+        ready_path = value.get("readyPath")
+        if (
+            not isinstance(db_path, str)
+            or not isinstance(run_id, str)
+            or not isinstance(ready_path, str)
+        ):
+            raise ValueError("MCP run config is incomplete")
+        return cls(
+            Path(db_path).resolve(),
+            run_id,
+            ToolPolicySnapshot.from_wire(value.get("policy")),
+            Path(ready_path).resolve(),
+        )
+
+
+def mcp_public_tool_name(spec_name: str) -> str:
+    return f"mcp__{MCP_SERVER_NAME}__{spec_name.replace('.', '_')}"
+
+
+def mcp_patch_text(
+    config_path: Path, *, python: str | None = None, backend_root: Path | None = None,
+) -> str:
+    overlay = [{"insert": [{
+        "id": MCP_MODULE_ID,
+        "name": "@deepseek-ai/dsh-mcp-client",
+        "config": {
+            "serverName": MCP_SERVER_NAME,
+            "transport": "stdio",
+            "command": python or sys.executable,
+            "args": ["-m", "app.services.agent.mcp_stdio"],
+            "cwd": str((backend_root or BACKEND_ROOT).resolve()),
+            "env": {"ZHIFAN_MCP_CONFIG": str(config_path.resolve())},
+            "toolCallTimeoutMs": 120000,
+            "failOnStartupError": True,
+            "reconnect": {"enabled": False},
+        },
+    }]}]
+    return json.dumps(overlay, ensure_ascii=False, indent=2) + "\n"
+
+
+def validate_mcp_receipt(path: Path, *, run_id: str, tools: frozenset[str]) -> None:
+    try:
+        receipt = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        raise RuntimeStartError(
+            "the MCP domain tool server did not become ready",
+            code="MODEL_NOT_CONFIGURED",
+        ) from None
+    if (
+        not isinstance(receipt, Mapping)
+        or receipt.get("serverName") != MCP_SERVER_NAME
+        or receipt.get("runId") != run_id
+        or receipt.get("tools") != sorted(tools)
+    ):
+        raise RuntimeStartError(
+            "the MCP domain tool server returned an invalid readiness receipt",
+            code="MODEL_NOT_CONFIGURED",
+        )
 
 
 @dataclass(frozen=True, slots=True)
@@ -189,6 +282,12 @@ def validate_profile_receipt(path: Path) -> None:
 
 
 __all__ = [
+    "BACKEND_ROOT",
+    "MCP_CONFIG_FILENAME",
+    "MCP_MODULE_ID",
+    "MCP_READY_FILENAME",
+    "MCP_SERVER_NAME",
+    "McpRunConfig",
     "MODEL_TOOL_NAMES",
     "PLUGIN_FILENAME",
     "PLUGIN_ID",
@@ -201,7 +300,10 @@ __all__ = [
     "LearningProfileAssets",
     "learning_profile_patch_text",
     "materialize_learning_profile",
+    "mcp_patch_text",
+    "mcp_public_tool_name",
     "publish_run_skills",
     "run_skill_patch_text",
+    "validate_mcp_receipt",
     "validate_profile_receipt",
 ]

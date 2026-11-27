@@ -13,6 +13,8 @@ if TYPE_CHECKING:
 
 
 NATIVE_RUNTIME_KIND = "native"
+DSH_RUNTIME_KIND = "dsh"
+SCOPED_READ_RUNTIME_KINDS = frozenset({NATIVE_RUNTIME_KIND, DSH_RUNTIME_KIND})
 UNIT_READ_TOOL = "document.read_unit"
 
 
@@ -40,6 +42,92 @@ class ToolPolicySnapshot:
     source: str
     runtime_kind: str | None = None
     authorized_material: MaterialContext | None = None
+
+    def to_wire(self) -> dict[str, object]:
+        return {
+            "allowedTools": sorted(self.allowed_tools),
+            "decisions": [
+                {
+                    "tool": decision.tool_name,
+                    "allowed": decision.allowed,
+                    "reason": decision.reason.value,
+                    "dependsOn": decision.depends_on,
+                }
+                for decision in self.decisions
+            ],
+            "source": self.source,
+            "runtimeKind": self.runtime_kind,
+            "authorizedMaterial": (
+                self.authorized_material.to_wire()
+                if self.authorized_material is not None else None
+            ),
+        }
+
+    @classmethod
+    def from_wire(cls, value: object) -> "ToolPolicySnapshot":
+        from app.services.agent.learning_context import MaterialContext
+
+        if not isinstance(value, Mapping):
+            raise ValueError("tool policy must be an object")
+        allowed = value.get("allowedTools")
+        rows = value.get("decisions")
+        source = value.get("source")
+        runtime_kind = value.get("runtimeKind")
+        material_wire = value.get("authorizedMaterial")
+        if (
+            not isinstance(allowed, list)
+            or not all(isinstance(item, str) for item in allowed)
+            or not isinstance(rows, list)
+            or not isinstance(source, str)
+            or (runtime_kind is not None and not isinstance(runtime_kind, str))
+        ):
+            raise ValueError("tool policy is incomplete")
+        decisions: list[ToolPolicyDecision] = []
+        for row in rows:
+            if not isinstance(row, Mapping):
+                raise ValueError("tool policy decision must be an object")
+            name = row.get("tool")
+            is_allowed = row.get("allowed")
+            reason = row.get("reason")
+            depends_on = row.get("dependsOn")
+            if (
+                not isinstance(name, str)
+                or not isinstance(is_allowed, bool)
+                or not isinstance(reason, str)
+                or (depends_on is not None and not isinstance(depends_on, str))
+            ):
+                raise ValueError("tool policy decision is incomplete")
+            decisions.append(ToolPolicyDecision(
+                name, is_allowed, ToolPolicyReason(reason), depends_on,
+            ))
+        material = None
+        if material_wire is not None:
+            if not isinstance(material_wire, Mapping):
+                raise ValueError("authorized material must be an object")
+            material = MaterialContext(
+                document_id=str(material_wire["documentId"]),
+                learning_unit_id=str(material_wire["learningUnitId"]),
+                content_revision_id=(
+                    str(material_wire["contentRevisionId"])
+                    if material_wire.get("contentRevisionId") is not None else None
+                ),
+                document_title=str(material_wire["documentTitle"]),
+                unit_title=str(material_wire["unitTitle"]),
+                excerpt=str(material_wire["excerpt"]),
+                char_count=int(material_wire["charCount"]),
+                truncated=bool(material_wire["truncated"]),
+                unit_status=str(material_wire["unitStatus"]),
+                fingerprint=str(material_wire.get("fingerprint") or ""),
+                limitations=tuple(str(item) for item in material_wire.get("limitations", [])),
+            )
+        snapshot = cls(
+            frozenset(allowed), tuple(decisions), source, runtime_kind, material,
+        )
+        if snapshot.allowed_tools != frozenset(
+            decision.tool_name for decision in decisions if decision.allowed
+        ):
+            raise ValueError("tool policy allowed tools do not match decisions")
+        return snapshot
 
     def decision_for(
         self, tool_name: str, *, arguments: Mapping[str, object] | None = None
@@ -75,20 +163,22 @@ def create_tool_policy_snapshot(
     runtime_kind: str | None = None,
     authorized_material: MaterialContext | None = None,
 ) -> ToolPolicySnapshot:
-    """Freeze tool selection and the independently confirmed Native read scope."""
+    """Freeze tool selection and the independently confirmed runtime read scope."""
 
     selected = frozenset(selected_tools)
-    native = runtime_kind == NATIVE_RUNTIME_KIND
-    material = authorized_material if native else None
+    scoped_read = runtime_kind in SCOPED_READ_RUNTIME_KINDS
+    material = authorized_material if scoped_read else None
     if material is not None and not material.content_revision_id:
         material = None
 
     def reason_for(spec: ToolSpec) -> ToolPolicyReason:
         if not spec.available:
             return ToolPolicyReason.UNAVAILABLE
+        if runtime_kind == DSH_RUNTIME_KIND and spec.risk != "read":
+            return ToolPolicyReason.NOT_SELECTED
         if spec.name not in selected:
             return ToolPolicyReason.NOT_SELECTED
-        if native and spec.risk == "read" and (spec.name != UNIT_READ_TOOL or material is None):
+        if scoped_read and spec.risk == "read" and (spec.name != UNIT_READ_TOOL or material is None):
             return ToolPolicyReason.OUTSIDE_READ_SCOPE
         return ToolPolicyReason.ALLOWED
 

@@ -341,14 +341,11 @@ def test_dsh_wire_protocol_carries_no_tool_surface(tmp_path: Path) -> None:
     assert texts[1] == persona_patch_text()
     assert 2 <= len(texts) <= 3
 
-    # The run still froze a tool policy (RunService owns that), but the DSH wire
-    # has no way to deliver it: only the static convergence patch applies.
+    # DSH policy remains fail-closed: without authorized material there are no
+    # domain reads, and MCP never exposes direct writes. The wire protocol itself
+    # still carries only sessionId + contentBlocks.
     policy = settled.config["toolPolicy"]
-    assert {decision["tool"] for decision in policy["decisions"] if decision["allowed"]} == {
-        "activity.record_external", "artifact.create", "document.chunk_sources",
-        "document.list", "document.read_unit", "document.search",
-        "note.create", "note.patch", "review.queue", "review.task",
-    }
+    assert {decision["tool"] for decision in policy["decisions"] if decision["allowed"]} == set()
 
 
 # ---------------------------------------------------------------------------
