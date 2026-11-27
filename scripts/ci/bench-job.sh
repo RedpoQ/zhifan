@@ -20,7 +20,8 @@ cd "$ROOT"
 
 JOB=""
 LABEL="unlabeled"
-OUT_DIR="$ROOT/.logs/bench"
+ROOT_OVERRIDE=""
+OUT_DIR=""
 EXTRA=()
 
 usage() {
@@ -29,7 +30,8 @@ USAGE: bench-job.sh --job <name> [--label cold|warm] [--out <dir>] [-- extra arg
 
   --job <name>    job shape to measure (see --list)
   --label <text>  free-form cache state marker, default: unlabeled
-  --out <dir>     result directory, default: .logs/bench
+  --root <dir>    repository to benchmark, default: the checkout holding this script
+  --out <dir>     result directory, default: <root>/.logs/bench
   --list          print the job names and their commands
 EOF
 }
@@ -54,6 +56,7 @@ while [ $# -gt 0 ]; do
   case "$1" in
     --job) [ $# -ge 2 ] || die "--job needs a value"; JOB="$2"; shift 2 ;;
     --label) [ $# -ge 2 ] || die "--label needs a value"; LABEL="$2"; shift 2 ;;
+    --root) [ $# -ge 2 ] || die "--root needs a value"; ROOT_OVERRIDE="$2"; shift 2 ;;
     --out) [ $# -ge 2 ] || die "--out needs a value"; OUT_DIR="$2"; shift 2 ;;
     --list) jobs; exit 0 ;;
     --) shift; EXTRA=("$@"); break ;;
@@ -63,6 +66,12 @@ while [ $# -gt 0 ]; do
 done
 
 [ -n "$JOB" ] || { usage; die "--job is required"; }
+if [ -n "$ROOT_OVERRIDE" ]; then
+  [ -d "$ROOT_OVERRIDE/.git" ] || die "--root is not a git checkout: $ROOT_OVERRIDE"
+  ROOT="$(cd -- "$ROOT_OVERRIDE" && pwd -P)"
+  cd "$ROOT"
+fi
+[ -n "$OUT_DIR" ] || OUT_DIR="$ROOT/.logs/bench"
 
 case "$JOB" in
   python-deps)
@@ -148,6 +157,9 @@ trap cleanup EXIT
 log "running: ${cmd[*]} ${EXTRA[*]:-}"
 log "log: $log_file"
 start_epoch=$(date +%s)
+# A failed job must still produce a record. `set -e` would abort before the meta
+# file and the CSV row are written, so the job runs with it disabled.
+set +e
 if [ -n "$time_bin" ]; then
   "$time_bin" -v -o "$time_file" "${cmd[@]}" ${EXTRA[@]+"${EXTRA[@]}"} > "$log_file" 2>&1
 else
@@ -155,6 +167,7 @@ else
   "${cmd[@]}" ${EXTRA[@]+"${EXTRA[@]}"} > "$log_file" 2>&1
 fi
 status=$?
+set -e
 end_epoch=$(date +%s)
 cleanup
 trap - EXIT

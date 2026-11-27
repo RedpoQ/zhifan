@@ -31,6 +31,8 @@ TOKEN=""
 FORCE=0
 CLEANUP_TIMER=1
 PURGE_ACTIONS_CACHE=0
+LOCAL_TARBALL=""
+DISABLE_UPDATE=0
 CLEANUP_SERVICE="/etc/systemd/system/gh-runner-workspace-cleanup.service"
 CLEANUP_TIMER_UNIT="/etc/systemd/system/gh-runner-workspace-cleanup.timer"
 
@@ -44,6 +46,9 @@ USAGE: install-runner.sh --repo <owner/name> [options] < registration-token
   --user <name>           unprivileged service user, default: ghrunner
   --dir <path>            install tree, default: /opt/actions-runner
   --version <x.y.z>       runner release, default: 2.338.2
+  --tarball <path>        install from a local tarball instead of downloading
+                          (for hosts that cannot reach the GitHub release CDN)
+  --disable-update        do not let the runner self-update; update by hand
   --force                 reconfigure even when already registered
   --no-cleanup-timer      do not install the workspace cleanup timer
   --purge-actions-cache   cleanup timer also drops _work/_actions
@@ -62,6 +67,8 @@ while [ $# -gt 0 ]; do
     --user) [ $# -ge 2 ] || die "--user needs a value"; RUNNER_USER="$2"; shift 2 ;;
     --dir) [ $# -ge 2 ] || die "--dir needs a value"; INSTALL_DIR="$2"; shift 2 ;;
     --version) [ $# -ge 2 ] || die "--version needs a value"; RUNNER_VERSION="$2"; shift 2 ;;
+    --tarball) [ $# -ge 2 ] || die "--tarball needs a value"; LOCAL_TARBALL="$2"; shift 2 ;;
+    --disable-update) DISABLE_UPDATE=1; shift ;;
     --force) FORCE=1; shift ;;
     --no-cleanup-timer) CLEANUP_TIMER=0; shift ;;
     --purge-actions-cache) PURGE_ACTIONS_CACHE=1; shift ;;
@@ -109,6 +116,9 @@ fi
 if id -nG "$RUNNER_USER" | tr ' ' '\n' | grep -qxE 'sudo|wheel|docker|adm'; then
   die "$RUNNER_USER belongs to a privileged group (sudo/wheel/docker/adm); remove it first"
 fi
+if sudo -n -l -U "$RUNNER_USER" 2>/dev/null | grep -q 'may run'; then
+  die "$RUNNER_USER has sudoers rights outside group membership; remove that rule first"
+fi
 
 # --- install tree, verified download ----------------------------------------
 
@@ -121,9 +131,15 @@ else
   url="https://github.com/actions/runner/releases/download/v${RUNNER_VERSION}/${tarball}"
   stage=$(mktemp -d)
   trap 'rm -rf "$stage"' EXIT
-  log "downloading $url"
-  curl -fsSL --retry 5 --retry-delay 3 --connect-timeout 20 -o "$stage/$tarball" "$url" \
-    || die "download failed: $url"
+  if [ -n "$LOCAL_TARBALL" ]; then
+    [ -f "$LOCAL_TARBALL" ] || die "--tarball file not found: $LOCAL_TARBALL"
+    log "using local tarball $LOCAL_TARBALL"
+    cp "$LOCAL_TARBALL" "$stage/$tarball"
+  else
+    log "downloading $url"
+    curl -fsSL --retry 5 --retry-delay 3 --connect-timeout 20 -o "$stage/$tarball" "$url" \
+      || die "download failed: $url (use --tarball to install from a local file)"
+  fi
   echo "${EXPECTED_SHA}  $stage/$tarball" | sha256sum -c - >/dev/null \
     || die "checksum mismatch for $tarball; refusing to install"
   log "checksum verified"
@@ -152,8 +168,19 @@ else
     --token "$TOKEN" \
     --name "$RUNNER_NAME" \
     --labels "$LABELS" \
-    --work "_work"
+    --work "_work" \
+    $([ "$DISABLE_UPDATE" -eq 1 ] && echo --disableupdate)
   TOKEN=""
+fi
+
+if [ -f "$INSTALL_DIR/.credentials" ]; then
+  cred_mode=$(stat -c '%a' "$INSTALL_DIR/.credentials")
+  if [ "$cred_mode" != "600" ]; then
+    log "tightening .credentials from $cred_mode to 600"
+    chmod 600 "$INSTALL_DIR/.credentials"
+  fi
+else
+  log "WARNING: no .credentials file; the runner did not register cleanly"
 fi
 
 # --- systemd service ---------------------------------------------------------
@@ -177,30 +204,14 @@ fi
 if [ "$CLEANUP_TIMER" -eq 1 ]; then
   purge_flag=""
   [ "$PURGE_ACTIONS_CACHE" -eq 1 ] && purge_flag="--purge-actions-cache"
-  # The cleanup body lives next to the runner so the timer unit stays reviewable.
-  cat > "$INSTALL_DIR/zhifan-cleanup-workspaces.sh" <<EOF
-#!/usr/bin/env bash
-# Delete job workspaces and temporary files left behind by a self-hosted runner.
-# Keeps _work/_tool (tool cache) and, unless --purge-actions-cache is passed,
-# _work/_actions. Never touches the runner install tree or its credentials.
-set -euo pipefail
-work="$INSTALL_DIR/_work"
-purge=0
-[ "\${1:-}" = "--purge-actions-cache" ] && purge=1
-for path in "\$work"/*/ "\$work"/_temp/; do
-  [ -d "\$path" ] || continue
-  case "\$(basename "\$path")" in
-    _tool) continue ;;
-    _actions) [ "\$purge" -eq 1 ] || continue ;;
-  esac
-  find "\$path" -mindepth 1 -maxdepth 1 -mmin +120 -exec rm -rf -- {} + 2>/dev/null || true
-done
-EOF
-  chmod 0755 "$INSTALL_DIR/zhifan-cleanup-workspaces.sh"
+  source_script="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)/cleanup-workspaces.sh"
+  [ -f "$source_script" ] || die "cleanup-workspaces.sh is missing next to this script"
+  install -m 0755 "$source_script" "$INSTALL_DIR/zhifan-cleanup-workspaces.sh"
   {
     printf '[Unit]\nDescription=Remove stale GitHub Actions runner workspaces\n\n'
-    printf '[Service]\nType=oneshot\nExecStart=%s %s\n' \
-      "$INSTALL_DIR/zhifan-cleanup-workspaces.sh" "$purge_flag"
+    printf '[Service]\nType=oneshot\n'
+    printf 'ExecStart=%s/zhifan-cleanup-workspaces.sh --work-dir %s/_work --user %s --unit %s %s\n' \
+      "$INSTALL_DIR" "$INSTALL_DIR" "$RUNNER_USER" "$unit_name" "$purge_flag"
   } > "$CLEANUP_SERVICE"
   cat > "$CLEANUP_TIMER_UNIT" <<'EOF'
 [Unit]
