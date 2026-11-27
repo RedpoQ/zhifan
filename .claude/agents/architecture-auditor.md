@@ -1,7 +1,7 @@
 ---
 name: architecture-auditor
 description: 独立架构审计：对完整集成结果检查领域所有权、跨层依赖、事务边界、隐藏写入、私有 API 与测试失败路径，输出 BLOCKER / WARNING / ACCEPTED_DEBT / UNKNOWN，不修改任何文件。
-tools: Read, Grep, Glob, Bash
+tools: Read, Grep, Glob
 model: sonnet
 ---
 
@@ -48,7 +48,8 @@ model: sonnet
 
 ## 工具边界
 
-- 允许：Read、Grep、Glob、Bash（只读命令：`git show`/`git diff`/`git log`、运行测试、读取 `.logs/`）。
+- 允许：Read、Grep、Glob，以及只读的 `git show`/`git diff`/`git log` 结果。
+- 本仓派工使用 Pi `--tools read,grep,find,ls --no-extensions --no-mcp`，因此没有 Bash、扩展工具或 MCP。需要运行测试时由 Root 执行并提供输出。
 - 禁止：修改任何文件；git 写操作（commit / merge / push / reset / checkout / stash）；
   安装依赖；连接或写入任何数据库；读取凭据、token、`.env`。
 

@@ -163,6 +163,7 @@ Approval is task-scoped. A Ready label, a tool being available, or a repository 
 | `reset`, `clean`, `stash`, `rebase`, `amend`, force-push or destructive filesystem cleanup | Prohibited unless the exact target is approved | Git has no approval gate | Manual approval |
 | Install, upgrade or remove dependencies | Prohibited unless approved | No package-manager task gate | Manual approval |
 | Spawn child agents | Root approval | pstack depth limit; `readonly` excludes only edit/write | Depth enforced, commands and paths are not |
+| Independent review or architecture audit | Required read-only profile | Pi `--tools read,grep,find,ls --no-extensions --no-mcp` | Tool-enforced; Root supplies test output |
 | Write Herdr task board | Coordinator only | Herdr terminal and session ownership check | Enforced |
 | Record Tier 1 check evidence | Existing checks only | Fixed command, timeout and before/after fingerprint | Enforced freshness, not a policy gate |
 | CI token | Read-only contents | Workflow `permissions: contents: read` | Enforced for this workflow |
@@ -177,11 +178,12 @@ Do not describe a behavioral rule as a security control. In particular, pstack `
 - At 15 minutes without a new verifiable artifact, commit, test result, CI state or external state change, record a checkpoint. At 30 minutes, or after two checkpoints without change, mark the task blocked.
 - A denied permission or any need for credentials, paid models, user data or destructive operations stops the task immediately. Do not retry around the approval.
 - Stop a stuck child with pstack `stop_agent` or the appropriate Herdr interrupt/kill command. Two stopped attempts without progress, or two failed review rounds, are blocked.
+- For a Herdr worker use `hc wait --timeout 180` or `hc.exe --on wsl wait --timeout 180`. A timeout is a checkpoint, not proof of failure. For pstack background agents use completion notices, `list_agents`, and `stop_agent`; do not sleep or poll.
 - These thresholds are the approved initial trial values. Adjust them only through an explicit governance decision.
 
 ## Runtime boundaries
 
-- Pi executes tools. Startup flags can narrow the tool list, but project trust is not a security boundary.
+- Pi executes tools. Startup flags can narrow the tool list, but project trust is not a security boundary. Independent review and architecture audit use `--tools read,grep,find,ls --no-extensions --no-mcp`, so Bash, extension tools, MCP, and provider extensions are unavailable in that process.
 - Herdr owns live terminals, task-board status and check freshness. It does not enforce command or path policy.
 - pstack owns short-lived child context, worktree placement, depth and stop behavior. It does not own task state and must not wrap a Herdr worker in a second orchestration layer.
 - GitHub owns durable Issue and PR facts and CI evidence. Branch protection and rulesets are unavailable on the current repository plan.
