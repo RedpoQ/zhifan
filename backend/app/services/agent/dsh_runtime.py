@@ -224,6 +224,23 @@ def redact_text(text: str, redactions: Sequence[str]) -> str:
 # ---------------------------------------------------------------------------
 
 
+def _remove_runtime_home(path: Path) -> None:
+    # Windows can briefly retain directory handles after the launcher exits.
+    for delay in (0, 0.05, 0.1, 0.2, 0.4):
+        if delay:
+            time.sleep(delay)
+        try:
+            shutil.rmtree(path)
+            return
+        except FileNotFoundError:
+            if not path.exists():
+                return
+        except OSError as exc:
+            if os.name != "nt" or getattr(exc, "winerror", None) not in {5, 32, 145}:
+                break
+    logger.warning("could not remove DSH runtime home %s", path.name)
+
+
 class _RuntimeProcess:
     """One spawned runtime: framing, correlation, diagnostics."""
 
@@ -237,6 +254,9 @@ class _RuntimeProcess:
     ) -> None:
         self.args = tuple(args)
         self._redactions = tuple(value for value in redactions if value)
+        child_env = dict(env)
+        if os.name == "nt" and (system_root := os.environ.get("SystemRoot")):
+            child_env.setdefault("SystemRoot", system_root)
         self.proc = subprocess.Popen(
             list(args),
             stdin=subprocess.PIPE,
@@ -245,12 +265,14 @@ class _RuntimeProcess:
             text=True,
             encoding="utf-8",
             bufsize=1,
-            env=dict(env),
+            env=child_env,
             cwd=None if cwd is None else str(cwd),
             # Own process group/session: cancellation must be able to stop the
             # whole tree the runtime may have spawned.
             start_new_session=True,
         )
+        if os.name == "nt" and self.proc.stderr is not None:
+            self.proc.stderr.reconfigure(errors="replace")
         self._write_lock = threading.Lock()
         self._lock = threading.Lock()
         self._responses: dict[str, queue.Queue[Any]] = {}
@@ -361,6 +383,9 @@ class _RuntimeProcess:
         """Stop the whole process group; the runtime treats SIGTERM as a clean exit."""
 
         self._close_stdin()
+        if os.name == "nt":
+            self._terminate_windows(timeout_seconds=timeout_seconds)
+            return
         if self.proc.poll() is None:
             self._signal_group(signal.SIGTERM)
             try:
@@ -371,6 +396,32 @@ class _RuntimeProcess:
                     self.proc.wait(timeout=timeout_seconds)
                 except subprocess.TimeoutExpired:  # pragma: no cover - defensive
                     logger.warning("dsh runtime %s did not exit after SIGKILL", self.pid)
+
+    def _terminate_windows(self, *, timeout_seconds: float) -> None:
+        # EOF lets the SDK close its MCP children before the launcher exits.
+        try:
+            self.proc.wait(timeout=timeout_seconds)
+            return
+        except subprocess.TimeoutExpired:
+            pass
+        system_root = os.environ.get("SystemRoot")
+        if system_root and self.proc.poll() is None:
+            taskkill = Path(system_root) / "System32" / "taskkill.exe"
+            try:
+                subprocess.run(
+                    [str(taskkill), "/PID", str(self.pid), "/T", "/F"],
+                    stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                    timeout=timeout_seconds, check=False,
+                    creationflags=subprocess.CREATE_NO_WINDOW,
+                )
+            except (OSError, subprocess.TimeoutExpired):
+                pass
+        if self.proc.poll() is None:
+            self.proc.kill()
+        try:
+            self.proc.wait(timeout=timeout_seconds)
+        except subprocess.TimeoutExpired:
+            logger.warning("dsh runtime %s did not exit after termination", self.pid)
 
     def shutdown(self, *, timeout_seconds: float) -> None:
         """Ask politely, then terminate."""
@@ -1202,7 +1253,7 @@ class DshRuntime:
             if preparation is not None:
                 preparation.cleanup()
             if home is not None and not self._config.keep_home:
-                shutil.rmtree(home, ignore_errors=True)
+                _remove_runtime_home(home)
             raise
 
     def _redactions(
@@ -1411,7 +1462,7 @@ class _Session:
             # The runtime is still alive; deleting its home under it would be a
             # read/write against a vanishing directory.
             return
-        shutil.rmtree(self.home, ignore_errors=True)
+        _remove_runtime_home(self.home)
 
     # -- worker ----------------------------------------------------------
     def _pump(self) -> None:
