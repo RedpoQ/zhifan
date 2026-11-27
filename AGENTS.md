@@ -42,6 +42,20 @@ Do not expand into generic RAG chat, cloud collaboration, or an agent platform w
 
 Skill 正文只在 `.claude/skills/` 一处维护。Pi 从 `.agents/skills/` 发现指针；Claude Code / Codex 直接读 `.claude/skills/`。
 
+## Enforcement map
+
+| Rule | What enforces it |
+| --- | --- |
+| Issue Owner, claim, handoff and close | `docs/GIT_WORKFLOW.md` plus GitHub assignee and labels; behavioral, not a task-level permission gate |
+| Same-tree evidence reuse | Root diff/provenance check, PR/CI, and Herdr check fingerprint |
+| Independent review and architecture audit read-only | Pi `--tools read,grep,find,ls --no-extensions --no-mcp` |
+| Child-agent depth and stop | pstack depth limit, `list_agents`, and `stop_agent` |
+| Herdr task-board writes | Coordinator terminal and session ownership check |
+| CI token | Workflow `permissions: contents: read` |
+| Credentials, paid budgets, user data and destructive operations | Explicit human approval and behavioral rules; no current task-level tool gate |
+
+Details and approved stop thresholds are only in `docs/GIT_WORKFLOW.md`.
+
 ## Invariants
 
 只列最容易违反的七条；说明与债务清单见合同对应章节。
