@@ -1,8 +1,8 @@
 # 当前阶段与任务入口
 
-更新：2026-11-22（文档治理）。**集成基线：`main@cb714061`（PR #134，2026-11-19）。**
+更新：2026-11-27（治理去重）。
 当前实现事实看 [CURRENT_PRODUCT_SCOPE](CURRENT_PRODUCT_SCOPE.md)，目标行为看 [PRD](PRD.md)，
-本文件只回答「现在处于哪个阶段、下一步可选什么、谁有权决定」。
+本文件只回答「现在处于哪个阶段、下一步可选什么、谁有权决定」，不复制实时 HEAD、Issue/PR 或终端状态。
 
 > 本文件**不授予**执行、合并、发布、改依赖、改数据库或推进阶段的权限。授权只来自用户对具体任务的明确指令
 > 与 [GIT_WORKFLOW](GIT_WORKFLOW.md)。Issue/PR 的实时状态以 GitHub 为准，本文件不抄。
@@ -27,25 +27,16 @@
 历史批次的 DONE/指标快照留在 [R1_BACKLOG](architecture/R1_BACKLOG.yaml) 与
 [R1_QUALITY_METRICS](architecture/R1_QUALITY_METRICS.md)，只作证据，不是当前队列。
 
-## 3. 尚未实现 / 未验收（不要当成已交付）
+## 3. 范围边界
 
-| 项 | 状态 | 依据 |
-| --- | --- | --- |
-| 导航形态（四导航 vs 单一入口） | 产品决定**未落 main**；代码只有单一一级入口 | Current Scope §3；开放 PR #135 |
-| 教练决策契约、按具体内容自由开窗 | `DRAFT` 提案 | PR #135 |
-| Native Agent 读权限边界 | 未合并 | PR #136 |
-| 重处理失败补偿、工件幂等/原子 | 未合并 | 本地分支 `fix/owner-document-reprocess-20261121`、`fix/owner-native-artifact-idempotency-20261121` |
-| 备份的**产品级恢复** | 恢复显式禁用（`BACKUP_RESTORE_DISABLED`） | issue #12 |
-| Windows 桌面验收 | 未收口 | issue #76 |
-| DSH 运行时是否随包分发 | 未决定；默认 `no_runtime` | Current Scope §9 |
-| 真实 Provider 教学质量 | 未验收 | issue #75 |
+尚未实现、未验收或在途项只在 [CURRENT_PRODUCT_SCOPE](CURRENT_PRODUCT_SCOPE.md) 与 GitHub Issue/PR 维护。
+本文件不复制分支、PR 或验收状态。需要当前事实时直接查 Git 和 GitHub。
 
 ## 4. 当前阻塞项
 
 1. **`R1-005` 的 `validated` 长期展示语义**未定（弱点侧已停写、历史只读；阶段 1 在 main）。决定前不得新增第二套展示事实。
 2. **`R1-014` 已有产品决定、实现未验收**（见 [DECISIONS](DECISIONS.md) 2026-11-05 条），按切片核对前视为 `NOT RUN`。
-3. **审查规则冲突未裁决**：[文档地图 §7](README.md#7-仍未裁决的冲突不要私自选边)。冲突存在期间按更严一方执行。
-4. 备份恢复、跨资源失败补偿、Windows 真机验收：属发布门槛，不是可选项。
+3. 备份恢复、跨资源失败补偿、Windows 真机验收：属发布门槛，不是可选项。
 
 ## 5. 下一阶段切片（建议顺序，不自动开工）
 
@@ -64,7 +55,7 @@
 
 - 用户对具体任务的明确授权优先于本文件的历史排序；发布、依赖升级、数据库修改、破坏性清理仍须单独授权。
 - 审查动作与必需验证只由 [REVIEW_POLICY](REVIEW_POLICY.md)、[TEST_GATE](TEST_GATE.md) 定义；本文件不新增免审或豁免路径。
-- 开工前：读 [AGENTS.md](../AGENTS.md) → [文档地图](README.md) → 本文件 → [HANDOFF](HANDOFF.md)。
+- 开工前：读 [AGENTS.md](../AGENTS.md) → [文档地图](README.md) → 本文件，再查 Git、GitHub Issue/PR 与 Herdr task board。
 - 接手时核对实际 HEAD、worktree、未提交内容与开放 PR；不覆盖他人工作。
 
 R1 历史证据留在 [R1_BACKLOG](architecture/R1_BACKLOG.yaml) 与 [质量快照](architecture/R1_QUALITY_METRICS.md)；

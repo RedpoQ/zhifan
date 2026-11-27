@@ -9,40 +9,46 @@
 - Preserve unrelated or unknown user work, including tracked, untracked, and
   ignored content.
 
+## Sources of truth
+
+Each fact has one owner. Do not copy it into handoffs or local ledgers.
+
+| Fact | Owner |
+| --- | --- |
+| 目标、范围、验收、依赖、Owner、授权与预算 | GitHub Issue |
+| 代码、提交、tree、分支与 worktree 状态 | Git |
+| 当前执行状态、终端、阻塞与下一步 | Herdr task board |
+| 候选 diff、审查、精确 SHA/tree 的验证证据与合并决定 | PR 与 CI |
+
+Backlog 或 Ready 不等于执行授权。Issue 不记录实时终端状态，Herdr 不替代代码或验收证据。
+
 ## Task ownership and parallel dispatch
 
-How one task gets split across several workers. This section does **not** change
-the authorisation in "PR and merge policy": pushing, merging and publishing
-still need an explicit decision for that task.
+Root owns the task board and the repository; a single task may be handled by Root directly.
+Each independently deliverable task has one Owner for implementation, targeted validation and delivery.
 
-**Roles.** Root owns the task board and the repository; a single task may be
-handled by Root directly. Each independently deliverable task has one Owner for
-implementation, targeted validation and delivery — frontend and backend
-included when the change spans both.
+The Issue is the task contract. Use `.github/ISSUE_TEMPLATE/task.md` and do not repeat its fields in a second task document.
+The dispatch message only adds the live execution details the Issue cannot hold:
 
-**The dispatch must state**, because the Owner cannot check any of it otherwise:
-
-1. task id and the assigned worktree, as an absolute path (not "the repo");
-2. base SHA and task branch;
-3. writable path scope — files or directories the Owner may change;
-4. whether pushing this task branch is authorised (**default: no**);
-5. which shared resources may be used: which ports, and whether a real backend,
-   browser or desktop may be started;
-6. the [`TEST_GATE.md`](TEST_GATE.md) rows that apply, and where the report goes.
+1. task id, absolute worktree path, task branch and base SHA;
+2. writable path scope, by reference to the Issue where possible;
+3. explicit push and merge authorization for this task, default no;
+4. shared resources, applicable [`TEST_GATE.md`](TEST_GATE.md) row, and report location.
 
 **Owner boundaries.**
 
-- Commit only inside the assigned worktree and on the assigned branch. Never
-  touch `main`, another worktree, or another task's files.
-- Extending the writable scope, crossing into a second domain, or delegating a
-  sub-task needs Root's agreement first.
-- Return the delivered SHA, the commands actually run with their results, and any
-  blockers. "Done" without a SHA and without check output is not a result.
+- Commit only inside the assigned worktree and on the assigned branch. Never touch `main`, another worktree, or another task's files.
+- Extending the writable scope, crossing into a second domain, or delegating a sub-task needs Root's agreement first.
+- Return the delivered SHA and tree, commands actually run with their results, log paths, and blockers.
+- Record execution status in the Herdr task board. Do not create a handoff or task ledger.
+- Wait with the Herdr Core command for the current shell: `hc wait` on Windows, `hc.exe --on wsl wait` on WSL. Do not create a polling script.
 
 **Shared resources — one repository, many worktrees.**
 
 - `backend/.venv` and `frontend/node_modules` are shared. Installing, upgrading
   or removing them breaks concurrent sessions: report `BLOCKED` instead.
+- Use `scripts/backend-python.sh` and `scripts/frontend-node.sh` for local checks.
+  Do not replace them with direct interpreter or Node version probes.
 - 8010 / 5173 / 3199 are reserved for acceptance; 18xxx is for manual runs. Run
   one instance of each at a time. A check that needs a port another task holds
   runs later, not concurrently.
@@ -73,6 +79,14 @@ git merge-base --is-ancestor "$base" "$head" &&
   A nonzero result means the range leaves the agreed scope or is not based on the
   assigned base: check before merging.
 
+## Evidence reuse
+
+Root verifies the delivered diff scope, SHA/tree and evidence provenance. Reuse an Owner's valid evidence when it covers the same tree and environment and its logs are traceable.
+Do not rerun the same checks only to reproduce a summary. Keep failed logs for diagnosis.
+
+Rerun when the candidate tree changes, the evidence failed or its provenance is unclear, or a required acceptance step was not executed. Select the rerun with `scripts/verify.sh changed` as defined in [`TEST_GATE.md`](TEST_GATE.md).
+Root still verifies the merge candidate and reads the post-merge CI result.
+
 ## PR and merge policy
 
 - Prefer pull requests for code and governance changes. State actual scope,
@@ -86,6 +100,8 @@ git merge-base --is-ancestor "$base" "$head" &&
 - Unresolved confirmed correctness, safety, security, data-loss, contract, or
   release blockers prevent merge. Advisory style or cleanup suggestions do not
   block by themselves.
+- Use `gh pr view` and `gh pr checks --watch` for PR and CI state. Do not maintain
+  a local PR status ledger.
 
 ## Destructive operations and cleanup
 

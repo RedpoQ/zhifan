@@ -1,8 +1,8 @@
 # 文档地图
 
-更新：2026-11-22（文档治理）。**代码比对基线：`main@cb714061`**。本文件只回答「想知道 X 该读哪里」，
-每类信息只有一个权威来源；其它文件只许链接，不再复述同一事实。实际状态仍以源码与
-[CURRENT_PRODUCT_SCOPE](CURRENT_PRODUCT_SCOPE.md) 为准。
+更新：2026-11-27（治理去重）。本文件只回答「想知道 X 该读哪里」，
+每类信息只有一个权威来源；其它文件只许链接，不再复述同一事实。实现事实以源码与
+[CURRENT_PRODUCT_SCOPE](CURRENT_PRODUCT_SCOPE.md) 为准；任务状态以 Git、GitHub 与 Herdr 为准。
 
 ## 1. 文档状态
 
@@ -62,6 +62,7 @@
 | 材料 | 处理方式 |
 | --- | --- |
 | [DEV_PLAN.md](DEV_PLAN.md)、[FRONTEND_SPEC.md](FRONTEND_SPEC.md)、[DESIGN.md](DESIGN.md)、[REVIEW_GUIDE.md](REVIEW_GUIDE.md) | `SUPERSEDED`：v0.1-alpha 前端/开发规格。**不再是改前端必读**；新产品按 PRD/UX，存量行为按源码与架构合同 |
+| [HANDOFF.md](HANDOFF.md) | `ARCHIVED`：2026-11-22 历史接手快照，不再作为当前开工入口 |
 | [PRODUCT_EVOLUTION_PLAN.md](PRODUCT_EVOLUTION_PLAN.md) | `SUPERSEDED`：旧 alpha A/B/C 任务快照，问题与证据可复用，排序不可恢复执行 |
 | [architecture/R1_EXECUTION_CHARTER.md](architecture/R1_EXECUTION_CHARTER.md)、[R1_BACKLOG.yaml](architecture/R1_BACKLOG.yaml)、[R1_QUALITY_METRICS.md](architecture/R1_QUALITY_METRICS.md) | `ARCHIVED`：R1 批次执行历史与测量快照。BACKLOG 里的 `BLOCKED` 是**当时的任务状态**，不再等于当前产品语义未定 |
 | [AI_WORKLOG.md](AI_WORKLOG.md)、[CHANGELOG_DEV.md](CHANGELOG_DEV.md) | `ARCHIVED`（2026-11-22 冻结）：双份变更日志，**不再要求每次改动追加**；变更历史以 Git/PR 为准 |
