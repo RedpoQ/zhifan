@@ -317,7 +317,7 @@ class RunPreparationSource(Protocol):
     """
 
     def prepare(
-        self, config: RuntimeConfigSnapshot, *, run_id: str
+        self, config: RuntimeConfigSnapshot, *, run_id: str, conversation_id: str | None = None,
     ) -> RunPreparation: ...
 
 

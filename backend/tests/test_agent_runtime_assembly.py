@@ -630,7 +630,7 @@ def test_dsh_start_rejects_a_missing_per_run_patch(
             self.directory = directory
             self.cleaned = False
 
-        def prepare(self, config, *, run_id):
+        def prepare(self, config, *, run_id, conversation_id=None):
             return PreparedRun(
                 run_id=run_id,
                 directory=self.directory,

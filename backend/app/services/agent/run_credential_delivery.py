@@ -262,6 +262,7 @@ def dsh_provider_patch(
     route: str,
     env_name: str | None,
     protocol: str | None = None,
+    conversation_id: str | None = None,
 ) -> str:
     """The ``llm-pi-ai`` patch that points the runtime at this run's provider.
 
@@ -284,16 +285,17 @@ def dsh_provider_patch(
         f"        displayName: {_scalar(config.provider or config.provider_profile_id)}",
         f"        baseURL: {_scalar(config.base_url)}",
     ]
+    headers: dict[str, str] = {}
     if env_name is not None:
         lines.append(f"        apiKeyEnv: {env_name}")
     else:
-        # No credential exists for this provider. The value below is a constant,
-        # so no user identity is transmitted; it only satisfies the runtime's
-        # request-auth assertion (the runtime has no truly header-less mode).
-        lines += [
-            "        headers:",
-            f"          authorization: {_scalar(KEYLESS_AUTH_PLACEHOLDER)}",
-        ]
+        headers["authorization"] = KEYLESS_AUTH_PLACEHOLDER
+    # The SDK handles opencode.ai itself from the SDK session ID.
+    if conversation_id and (urlsplit(config.base_url).hostname or "").endswith(".opencode.ai"):
+        headers["x-opencode-session"] = conversation_id
+    if headers:
+        lines.append("        headers:")
+        lines.extend(f"          {name}: {_scalar(value)}" for name, value in headers.items())
     lines += [
         "        models:",
         f"          - id: {_scalar(config.model_id)}",
@@ -391,7 +393,7 @@ class PerRunRuntimeEnvironment:
 
     # -- RunPreparationSource -------------------------------------------
     def prepare(
-        self, config: RuntimeConfigSnapshot, *, run_id: str
+        self, config: RuntimeConfigSnapshot, *, run_id: str, conversation_id: str | None = None,
     ) -> PreparedRun:
         secret = self._credential(config)
         env_name = _env_name(run_id) if secret is not None else None
@@ -401,6 +403,7 @@ class PerRunRuntimeEnvironment:
             config,
             route=self._provider_route,
             env_name=env_name,
+            conversation_id=conversation_id,
         )
         directory, patch = self._paths_for(run_id)
         self._ensure_root()

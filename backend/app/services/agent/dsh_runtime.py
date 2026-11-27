@@ -51,6 +51,7 @@ from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any, Callable, Mapping, Sequence
+from urllib.parse import urlsplit
 
 from app.services.agent.learning_profile import (
     MCP_CONFIG_FILENAME,
@@ -1148,9 +1149,13 @@ class DshRuntime:
                 env.update(preparation.env)
                 if preparation.provider_route:
                     provider_route = preparation.provider_route
-            # Namespaced by our run id so a DSH home reused across runs can never
-            # mix two sessions up.
-            session_id = f"zhifan-{request.run_id}"
+            # DSH derives OpenCode's affinity header from the SDK session ID.
+            # Each run has its own DSH_HOME even when the ID follows the conversation.
+            provider_host = urlsplit(request.config.base_url).hostname or ""
+            if request.conversation_id and provider_host == "opencode.ai":
+                session_id = request.conversation_id
+            else:
+                session_id = f"zhifan-{request.run_id}"
             args = (*launch_args, "--profile", self._config.profile)
             for patch in patches:
                 args = (*args, "--patch", str(patch))
@@ -1280,7 +1285,9 @@ class DshRuntime:
         if source is None:
             return None
         try:
-            return source.prepare(request.config, run_id=request.run_id)
+            return source.prepare(
+                request.config, run_id=request.run_id, conversation_id=request.conversation_id,
+            )
         except RuntimeStartError:
             raise
         except Exception as exc:  # noqa: BLE001 - a local config failure, not a 500
