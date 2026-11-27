@@ -291,13 +291,6 @@ def main(argv: list[str]) -> int:
                     'pi-ai provider "magpie" has no configured model "opencode-go/nope"',
                 )
                 continue
-            result(
-                request_id,
-                {
-                    "serverInfo": {"name": "deepseek-harness-sdk-runtime", "version": "fake"},
-                    "protocolVersion": 1,
-                },
-            )
             ready_path = os.environ.get("ZHIFAN_PROFILE_READY")
             if ready_path and MODE != "profile_not_ready":
                 Path(ready_path).write_text(json.dumps({
@@ -317,6 +310,13 @@ def main(argv: list[str]) -> int:
                     "runId": config["runId"],
                     "tools": tools,
                 }), encoding="utf-8")
+            result(
+                request_id,
+                {
+                    "serverInfo": {"name": "deepseek-harness-sdk-runtime", "version": "fake"},
+                    "protocolVersion": 1,
+                },
+            )
             continue
         if method == "session/prompt":
             global SESSION
