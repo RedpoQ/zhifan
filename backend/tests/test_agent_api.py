@@ -127,6 +127,32 @@ def test_run_without_profile_reports_model_not_configured() -> None:
     assert _error(response)["code"] == "MODEL_NOT_CONFIGURED"
 
 
+def test_dsh_run_has_no_domain_tools_and_uses_native_skill_route() -> None:
+    class DshFake(FakeRuntime):
+        kind = "dsh"
+
+        @property
+        def supports_native_skills(self):
+            return True
+
+    runtime = DshFake()
+    _wire(runtime=runtime)
+    client = _client()
+
+    created = client.post(
+        "/api/agent/runs",
+        json={"input": "考我", "runtimeKind": "dsh", "teachingMode": "independent_practice"},
+    )
+
+    assert created.status_code == 202
+    sent = runtime.start_requests[0]
+    assert sent.tool_names == ()
+    assert sent.tool_policy is not None and sent.tool_policy.allowed_tools == frozenset()
+    route = sent.context["teaching"]["route"]
+    assert route["semanticSelection"] == "agent_in_run"
+    assert route["candidates"] == ["retrieval-practice"]
+
+
 def test_create_run_returns_202_and_a_paged_event_stream() -> None:
     runtime = FakeRuntime(
         script=[text("二分查找先看中位数"), tool_result("document.list")],

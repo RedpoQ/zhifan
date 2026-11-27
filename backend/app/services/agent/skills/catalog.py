@@ -2,10 +2,10 @@
 
 There is no discovery here on purpose. The skills ship with the product, the
 catalog is a static mapping, and the prose lives in this package as ``*.md``.
-DSH's own ``skill`` / ``skill-filesystem`` / ``tool-skill`` modules stay disabled
-by the runtime convergence patch: a dynamic registry that reads the user's
-filesystem would re-open a boundary the 2026-11-15 security acceptance closed, so
-the skill surface is data in the repository, not something found at runtime.
+DSH's own ``skill`` / ``skill-filesystem`` / ``tool-skill`` modules are
+enabled only by the product Learning Profile. That profile publishes the routed
+candidates into a per-run private directory and disables default roots; the
+catalog remains the single source of skill identity, version and prose.
 """
 
 from __future__ import annotations

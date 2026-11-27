@@ -14,6 +14,19 @@ from time import monotonic
 
 import pytest
 
+from app.services.agent.dsh_runtime import DshRuntime, DshRuntimeConfig
+from app.services.agent.learning_profile import (
+    materialize_learning_profile,
+)
+from app.services.agent.runtime_adapter import (
+    EventType,
+    FinishReason,
+    RuntimeConfigSnapshot,
+    RuntimeEventDraft,
+    RuntimeOutcome,
+    RuntimeStartError,
+    RuntimeStartRequest,
+)
 from app.services.agent.runtime_assembly import (
     CONVERGENCE_DISABLED_MODULES,
     EXPECTED_DSH_VERSION,
@@ -22,6 +35,8 @@ from app.services.agent.runtime_assembly import (
     convergence_patch_text,
     persona_patch_text,
 )
+from app.services.agent.skills.loader import skill_body
+from app.services.agent.skills.routing import IN_RUN_SELECTION
 
 
 PLUGIN = """
@@ -56,6 +71,7 @@ export function apply(ctx, config) {
 }
 """
 SKILL_NAME = "zhifan-retrieval-probe"
+PROFILE_SKILL_NAME = "retrieval-practice"
 SKILL_BODY = "ZHIFAN_SKILL_BODY_V1: first ask for a learner's own recall."
 FOREIGN_SKILL = "zhifan-untrusted-probe"
 TIMEOUT = 25
@@ -112,7 +128,7 @@ class FakeProvider(BaseHTTPRequestHandler):
                 "type": "tool_use", "id": "call_probe_skill", "name": "skill", "input": {},
             })
             event("content_block_delta", index=0, delta={
-                "type": "input_json_delta", "partial_json": json.dumps({"name": SKILL_NAME}),
+                "type": "input_json_delta", "partial_json": json.dumps({"name": self.server.skill_name}),
             })
         else:
             event("content_block_start", index=0, content_block={"type": "text", "text": ""})
@@ -133,6 +149,7 @@ class FakeProvider(BaseHTTPRequestHandler):
 def fake_provider(directory):
     with ThreadingHTTPServer(("127.0.0.1", 0), FakeProvider) as server:
         server.trace = directory / "provider.jsonl"
+        server.skill_name = SKILL_NAME
         server.cancel_started = Event()
         server.finish_cancel = Event()
         thread = Thread(target=server.serve_forever)
@@ -433,3 +450,122 @@ def test_real_dsh_learning_profile():
     exercise_extension(experiment)
     exercise_failure(experiment)
     exercise_rollback(experiment)
+
+
+class AdapterRecorder:
+    def __init__(self):
+        self.events: list[RuntimeEventDraft] = []
+        self.outcomes: Queue[RuntimeOutcome] = Queue()
+
+    def on_event(self, draft):
+        self.events.append(draft)
+
+    def on_finished(self, outcome):
+        self.outcomes.put(outcome)
+
+    def wait(self):
+        return self.outcomes.get(timeout=TIMEOUT)
+
+
+def product_runtime(directory, provider, assets, candidate):
+    convergence = directory / "convergence.yml"
+    convergence.write_text(convergence_patch_text(), encoding="utf-8")
+    env = environment(directory, provider)
+    runtime = DshRuntime(DshRuntimeConfig(
+        home_root=(directory / "homes").resolve(),
+        dsh_bin=Path(candidate).resolve(strict=True),
+        patches=(convergence, assets.patch),
+        profile_root=assets.root,
+        env={
+            "PATH": env["PATH"],
+            "DEEPSEEK_API_KEY": env["DEEPSEEK_API_KEY"],
+            "DEEPSEEK_BASE_URL": env["DEEPSEEK_BASE_URL"],
+        },
+        initialize_timeout_seconds=TIMEOUT,
+        request_timeout_seconds=TIMEOUT,
+        shutdown_timeout_seconds=5,
+        cancel_timeout_seconds=5,
+        run_timeout_seconds=60,
+    ))
+    request = RuntimeStartRequest(
+        run_id="run-product",
+        config=RuntimeConfigSnapshot(
+            provider_profile_id="fixture",
+            provider="deepseek-official",
+            model_id="deepseek-v4-flash",
+            base_url=env["DEEPSEEK_BASE_URL"],
+            credential_ref="fixture-only",
+        ),
+        user_input="PROBE_LOAD_SKILL",
+        context={"teaching": {
+            "mode": "independent_practice",
+            "route": {
+                "semanticSelection": IN_RUN_SELECTION,
+                "candidates": [PROFILE_SKILL_NAME],
+                "selected": None,
+                "versions": {PROFILE_SKILL_NAME: "1"},
+            },
+        }},
+    )
+    return runtime, request
+
+
+def test_real_product_learning_profile_adapter():
+    candidate = os.environ.get("ZHIFAN_EXPERIMENT_DSH")
+    if not candidate:
+        pytest.skip("Set ZHIFAN_EXPERIMENT_DSH to a locked real DSH executable to opt in")
+    assert {name for _, name in socket.if_nameindex()} == {"lo"}, "Run in a loopback-only network namespace"
+    output = os.environ.get("ZHIFAN_EXPERIMENT_OUTPUT")
+    assert output, "Set ZHIFAN_EXPERIMENT_OUTPUT to a new directory under this worktree's .logs"
+    directory = Path(output).resolve() / "product-adapter"
+    assert directory.is_relative_to(ROOT / ".logs")
+    directory.mkdir(parents=True, mode=0o700)
+    assets = materialize_learning_profile(directory / "profile")
+
+    with fake_provider(directory) as provider:
+        provider.skill_name = PROFILE_SKILL_NAME
+        runtime, request = product_runtime(directory, provider, assets, candidate)
+        recorder = AdapterRecorder()
+        handle = runtime.start(request, recorder)
+        outcome = recorder.wait()
+        runtime.close(handle, timeout_seconds=5)
+
+    bodies = wire_bodies(provider)
+    assert outcome.finish_reason is FinishReason.COMPLETED
+    assert len(bodies) == 2
+    assert all(tool_names(body) == {"skill"} for body in bodies)
+    assert all("dsh_session_log" not in body and "dsh_plugin_packages" not in body for body in bodies)
+    assert contains(bodies[0]["system"], "你是「知返」的学习助手")
+    assert contains(bodies[0]["system"], "Learning Profile")
+    skill_marker = skill_body(PROFILE_SKILL_NAME).splitlines()[0]
+    assert not contains(bodies[0], skill_marker)
+    assert contains(bodies[1], skill_marker)
+    assert any(draft.type is EventType.TOOL_PROPOSED and draft.payload.get("tool") == "skill"
+               for draft in recorder.events)
+    assert not (directory / "homes" / "run-product").exists()
+
+
+def test_real_product_learning_profile_activation_failure_sends_no_model_request():
+    candidate = os.environ.get("ZHIFAN_EXPERIMENT_DSH")
+    if not candidate:
+        pytest.skip("Set ZHIFAN_EXPERIMENT_DSH to a locked real DSH executable to opt in")
+    assert {name for _, name in socket.if_nameindex()} == {"lo"}, "Run in a loopback-only network namespace"
+    output = os.environ.get("ZHIFAN_EXPERIMENT_OUTPUT")
+    assert output, "Set ZHIFAN_EXPERIMENT_OUTPUT to a new directory under this worktree's .logs"
+    directory = Path(output).resolve() / "product-activation-failure"
+    assert directory.is_relative_to(ROOT / ".logs")
+    directory.mkdir(parents=True, mode=0o700)
+    assets = materialize_learning_profile(directory / "profile")
+    assets.plugin.write_text(
+        "export const name = 'zhifan-learning-profile'\n"
+        "export function apply() { throw new Error('deliberate product activation failure') }\n",
+        encoding="utf-8",
+    )
+
+    with fake_provider(directory) as provider:
+        runtime, request = product_runtime(directory, provider, assets, candidate)
+        with pytest.raises(RuntimeStartError) as excinfo:
+            runtime.start(request, AdapterRecorder())
+
+    assert excinfo.value.code == "MODEL_NOT_CONFIGURED"
+    assert not provider.trace.exists()

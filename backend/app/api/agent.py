@@ -633,7 +633,10 @@ def create_run(request: RunCreateRequest, response: Response) -> RunResponse:
         learner_request=request.input,
         facts={},
         compatible=COMPATIBLE_SKILLS[teaching_mode],
-        agent_selects=runtime_kind == "native",
+        agent_selects=(
+            runtime_kind == "native"
+            or bool(getattr(adapter, "supports_native_skills", False))
+        ),
     )
     teaching_context: dict[str, object] = {
         "mode": teaching_mode.value,
@@ -657,7 +660,9 @@ def create_run(request: RunCreateRequest, response: Response) -> RunResponse:
             runtime_kind=runtime_kind,
             config=snapshot,
             context=run_context,
-            selected_tools=services.catalog.names(),
+            selected_tools=(
+                services.catalog.names() if runtime_kind != "dsh" else ()
+            ),
             authorized_material=authorized_material,
         )
     except AgentError as exc:
