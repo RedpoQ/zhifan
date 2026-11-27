@@ -7,6 +7,12 @@ runs:
     - uses: actions/setup-python@v5
       with:
         python-version-file: backend/.python-version
+        # The composite action reinstalls the package in every job that uses it.
+        # The pip wheel cache makes the second and later jobs on a warm runner
+        # skip the download; it never changes which versions resolve, because
+        # pip still rechecks the requirement graph against pyproject.toml.
+        cache: pip
+        cache-dependency-path: backend/pyproject.toml
 
     - name: Install backend with dev extras
       shell: bash
