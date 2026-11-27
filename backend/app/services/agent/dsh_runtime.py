@@ -53,10 +53,16 @@ from pathlib import Path
 from typing import Any, Callable, Mapping, Sequence
 
 from app.services.agent.learning_profile import (
+    MCP_CONFIG_FILENAME,
+    MCP_READY_FILENAME,
     MODEL_TOOL_NAMES,
     READY_FILENAME,
+    McpRunConfig,
+    mcp_patch_text,
+    mcp_public_tool_name,
     publish_run_skills,
     run_skill_patch_text,
+    validate_mcp_receipt,
     validate_profile_receipt,
 )
 from app.services.agent.prompt import build_prompt, build_system_prompt, render_dsh_persona_patch
@@ -145,6 +151,9 @@ class DshRuntimeConfig:
     #: Static Learning Profile assets. ``None`` preserves the convergence-only
     #: adapter used by focused tests and the rollback path.
     profile_root: Path | None = None
+    #: Database the per-run MCP server may read. Required only when the run's
+    #: policy allows domain tools.
+    db_path: Path | str | None = None
     #: Per-run launch preparation (credential delivery). ``None`` means "launch
     #: with the static ``patches``/``env`` only" - the mode the adapter's own
     #: tests use, and the mode a future non-credential runtime would use.
@@ -1027,6 +1036,8 @@ class DshRuntime:
             )
             patches = (*patches, persona)
             receipt: Path | None = None
+            mcp_receipt: Path | None = None
+            allowed_model_tools = set(MODEL_TOOL_NAMES)
             if self._config.profile_root is not None:
                 skills = home / "skills"
                 # A reused run id must not retain candidates from an older route.
@@ -1041,6 +1052,28 @@ class DshRuntime:
                 receipt = home / READY_FILENAME
                 # A reused run id must never satisfy readiness with a stale file.
                 receipt.unlink(missing_ok=True)
+                policy = request.tool_policy
+                if policy is not None and policy.allowed_tools:
+                    if self._config.db_path is None:
+                        raise RuntimeStartError(
+                            "MCP domain tools require a run database",
+                            code="MODEL_NOT_CONFIGURED",
+                        )
+                    mcp_receipt = home / MCP_READY_FILENAME
+                    mcp_receipt.unlink(missing_ok=True)
+                    mcp_config = home / MCP_CONFIG_FILENAME
+                    write_private_text(mcp_config, McpRunConfig(
+                        Path(self._config.db_path).resolve(),
+                        request.run_id,
+                        policy,
+                        mcp_receipt,
+                    ).to_text())
+                    mcp_patch = home / "zhifan-mcp.patch.json"
+                    write_private_text(mcp_patch, mcp_patch_text(mcp_config))
+                    patches = (*patches, mcp_patch)
+                    allowed_model_tools.update(
+                        mcp_public_tool_name(name) for name in policy.allowed_tools
+                    )
 
             env = {
                 "DSH_HOME": str(home),
@@ -1090,6 +1123,15 @@ class DshRuntime:
                 )
                 if receipt is not None:
                     validate_profile_receipt(receipt)
+                if mcp_receipt is not None and request.tool_policy is not None:
+                    validate_mcp_receipt(
+                        mcp_receipt,
+                        run_id=request.run_id,
+                        tools=frozenset(
+                            name.replace(".", "_")
+                            for name in request.tool_policy.allowed_tools
+                        ),
+                    )
                 process.request(
                     "session/prompt",
                     {
@@ -1126,7 +1168,8 @@ class DshRuntime:
                 config=request.config,
                 runtime=self._config,
                 allowed_model_tools=(
-                    MODEL_TOOL_NAMES if self._config.profile_root is not None else None
+                    frozenset(allowed_model_tools)
+                    if self._config.profile_root is not None else None
                 ),
                 clock=self._clock,
                 preparation=preparation,

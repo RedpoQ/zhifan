@@ -127,7 +127,10 @@ def test_run_without_profile_reports_model_not_configured() -> None:
     assert _error(response)["code"] == "MODEL_NOT_CONFIGURED"
 
 
-def test_dsh_run_has_no_domain_tools_and_uses_native_skill_route() -> None:
+@pytest.mark.parametrize("with_material", [False, True])
+def test_dsh_run_limits_tools_to_a_verified_unit_and_routes_skills(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, with_material: bool,
+) -> None:
     class DshFake(FakeRuntime):
         kind = "dsh"
 
@@ -136,18 +139,49 @@ def test_dsh_run_has_no_domain_tools_and_uses_native_skill_route() -> None:
             return True
 
     runtime = DshFake()
-    _wire(runtime=runtime)
+    db_path = tmp_path / "learning.sqlite3"
+    init_database(db_path)
+    _wire(runtime=runtime, db_path=db_path)
     client = _client()
+    context = {}
+    if with_material:
+        monkeypatch.setattr(agent_api.learning_context.document_reading, "read_learning_unit", lambda *args, **kwargs: {
+            "documentId": "doc-a",
+            "learningUnitId": "unit-a",
+            "contentRevisionId": "rev-a",
+            "documentTitle": "Document A",
+            "unitTitle": "Unit A",
+            "status": "RESOLVED",
+            "blocks": [{"id": "block-a", "text": "Authorized excerpt", "sources": []}],
+            "limitations": [],
+        })
+        preview = client.get("/api/agent/learning-context", params={
+            "documentId": "doc-a", "learningUnitId": "unit-a",
+        })
+        assert preview.status_code == 200
+        context = preview.json()["stamp"]
 
     created = client.post(
         "/api/agent/runs",
-        json={"input": "考我", "runtimeKind": "dsh", "teachingMode": "independent_practice"},
+        json={
+            "input": "考我", "runtimeKind": "dsh", "teachingMode": "independent_practice",
+            "context": context,
+        },
     )
 
     assert created.status_code == 202
     sent = runtime.start_requests[0]
-    assert sent.tool_names == ()
-    assert sent.tool_policy is not None and sent.tool_policy.allowed_tools == frozenset()
+    assert sent.tool_policy is not None
+    if with_material:
+        assert sent.tool_policy.allowed_tools == {"document.read_unit"}
+        material = sent.tool_policy.authorized_material
+        assert material is not None
+        assert (material.document_id, material.learning_unit_id, material.content_revision_id) == (
+            "doc-a", "unit-a", "rev-a",
+        )
+    else:
+        assert not sent.tool_policy.allowed_tools
+        assert sent.tool_policy.authorized_material is None
     route = sent.context["teaching"]["route"]
     assert route["semanticSelection"] == "agent_in_run"
     assert route["candidates"] == ["retrieval-practice"]

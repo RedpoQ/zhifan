@@ -26,7 +26,9 @@ Behaviour is selected with ``FAKE_DSH_MODE``:
 ``approval``          sends an ``approval/request`` server request mid-turn and
                        records the client's answer in ``$FAKE_DSH_LOG``
 ``profile_skill``     same turn, but the tool is the controlled native ``skill``
+``profile_mcp``       same turn, but the tool is the controlled MCP unit read
 ``profile_not_ready`` ``initialize`` succeeds without a Learning Profile receipt
+``mcp_not_ready``     ``initialize`` succeeds without an MCP readiness receipt
 """
 
 from __future__ import annotations
@@ -103,7 +105,7 @@ def emit_turn(with_deltas: bool = True) -> None:
         "turn": 1,
         "message": {"role": "assistant", "content": [{"type": "text", "text": "二分查找"}]},
     }
-    if MODE in {"ok", "tool_error", "profile_skill"}:
+    if MODE in {"ok", "tool_error", "profile_skill", "profile_mcp"}:
         # Live DSH shape: a real session reports the step's provider usage on the
         # committed assistant message, spelled ``inputTokens``/``outputTokens``/
         # ``totalTokens``. The fake used to emit a separate ``llm/usage`` event
@@ -118,7 +120,7 @@ def emit_turn(with_deltas: bool = True) -> None:
             "cacheReadTokens": 2,
         }
     event("assistant/message", 9, message_payload)
-    if MODE in {"ok", "tool_error", "profile_skill"}:
+    if MODE in {"ok", "tool_error", "profile_skill", "profile_mcp"}:
         # Live DSH shapes (dsh-session): the call carries ``callId``/``name``/
         # ``arguments``; the answer is a first-class tool-role message whose call
         # id, failure flag and model-facing text live inside ``message`` — there
@@ -126,7 +128,10 @@ def emit_turn(with_deltas: bool = True) -> None:
         event(
             "tool/call",
             10,
-            {"turn": 1, "step": 1, "callId": "c-1", "name": "skill" if MODE == "profile_skill" else "document_list", "arguments": "{}"},
+            {"turn": 1, "step": 1, "callId": "c-1", "name": (
+                "mcp__zhifan__document_read_unit" if MODE == "profile_mcp"
+                else "skill" if MODE == "profile_skill" else "document_list"
+            ), "arguments": "{}"},
         )
         event(
             "tool/result",
@@ -286,13 +291,6 @@ def main(argv: list[str]) -> int:
                     'pi-ai provider "magpie" has no configured model "opencode-go/nope"',
                 )
                 continue
-            result(
-                request_id,
-                {
-                    "serverInfo": {"name": "deepseek-harness-sdk-runtime", "version": "fake"},
-                    "protocolVersion": 1,
-                },
-            )
             ready_path = os.environ.get("ZHIFAN_PROFILE_READY")
             if ready_path and MODE != "profile_not_ready":
                 Path(ready_path).write_text(json.dumps({
@@ -300,6 +298,25 @@ def main(argv: list[str]) -> int:
                     "version": 1,
                     "pluginId": "zhifan-learning-profile",
                 }), encoding="utf-8")
+            mcp_config_path = os.environ.get("ZHIFAN_MCP_CONFIG")
+            if mcp_config_path and MODE != "mcp_not_ready":
+                config = json.loads(Path(mcp_config_path).read_text(encoding="utf-8"))
+                tools = sorted(
+                    name.replace(".", "_")
+                    for name in config["policy"]["allowedTools"]
+                )
+                Path(config["readyPath"]).write_text(json.dumps({
+                    "serverName": "zhifan",
+                    "runId": config["runId"],
+                    "tools": tools,
+                }), encoding="utf-8")
+            result(
+                request_id,
+                {
+                    "serverInfo": {"name": "deepseek-harness-sdk-runtime", "version": "fake"},
+                    "protocolVersion": 1,
+                },
+            )
             continue
         if method == "session/prompt":
             global SESSION

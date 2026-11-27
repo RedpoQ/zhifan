@@ -37,6 +37,7 @@ from app.services.agent.run_service import AgentError, RunService
 from app.services.agent.runtime_adapter import RuntimeUnavailable
 from app.services.agent.skills.routing import route_skill
 from app.services.agent.teaching import COMPATIBLE_SKILLS, TeachingMode, effective_teaching_mode
+from app.services.agent.tools import ToolRisk
 from app.services.agent.provider_service import (
     ProviderConfigService,
     ProviderDraft,
@@ -661,7 +662,8 @@ def create_run(request: RunCreateRequest, response: Response) -> RunResponse:
             config=snapshot,
             context=run_context,
             selected_tools=(
-                services.catalog.names() if runtime_kind != "dsh" else ()
+                tuple(spec.name for spec in services.catalog.all() if spec.risk is ToolRisk.READ)
+                if runtime_kind == "dsh" else services.catalog.names()
             ),
             authorized_material=authorized_material,
         )

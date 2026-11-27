@@ -195,11 +195,12 @@ PDF/PPTX 的页级定位、复杂版面、提取顺序等已知边界仍须准�
 主线已选择性发展相关能力，不整体移植旧候选；未来要采用旧实验时重新冻结身份并比较。
 
 DSH Agent 已由启动期装配接入（`docs/decisions/ADR-agent-runtime-assembly.md`），当前
-范围是**带学习上下文的多轮只读对话**（`docs/decisions/ADR-agent-learning-loop-continuity.md`）：
+范围是**带学习上下文的多轮对话与受控领域只读工具**（`docs/decisions/ADR-agent-learning-loop-continuity.md`）：
 同一 `conversationId` 的有界历史进入真实 DSH prompt，assistant 回复与 run 终态同事务写入
 `messages`，刷新/重启可继续；用户可显式选择可选目标与当前学习单元的节选，预览即发送；
-`completed` 回复可由用户确认保存为笔记并关联冻结的目标。仍然没有工作台工具（MCP
-`mcp-zhifan` 入口已于 2026-11-15 移除，见 `docs/DECISIONS.md`）、没有内置 shell/fs/web 工具，写操作仍只走 `ActionDispatcher`；
+`completed` 回复可由用户确认保存为笔记并关联冻结的目标。Learning Profile 通过每 run MCP stdio 暴露策略允许的 `document.read_unit`，参数必须匹配授权材料，
+调用经 `ActionDispatcher` 只读入口核验（见 `docs/reports/DSH_MCP_DOMAIN_TOOLS_INTEGRATION.md`）。
+没有内置 shell/fs/web 工具，MCP 不暴露写工具，正式写操作仍只走 `ActionDispatcher`；
 笔记页暂不展示笔记↔目标关联。是否随发布打包 DSH 运行时（`ZHIFAN_DSH_BIN` /
 `deepseek-harness-runtime-bin`）尚未决定，默认构建因此仍是 `no_runtime`。
 交互式理解、断点续学、困惑标记、对比辨析、渐进提示、错例修复及日期复习仍为后续候选，

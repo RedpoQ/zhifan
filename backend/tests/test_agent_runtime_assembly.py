@@ -1065,6 +1065,7 @@ def test_assembly_convergence_patch_matches_the_default_tool_roster() -> None:
         "tool-todo",
         "tool-goal",
         "tool-working-directory",
+        "mcp-resources",
         "plan-mode",
         "agent-instructions",
     ):

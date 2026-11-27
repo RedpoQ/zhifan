@@ -9,12 +9,16 @@ from queue import Empty, Queue
 import shutil
 import socket
 import subprocess
+import threading
+import time
 from threading import Event, Thread
 from time import monotonic
 
 import pytest
 
 from app.services.agent.dsh_runtime import DshRuntime, DshRuntimeConfig
+from app.services.agent.conversation_service import ConversationService
+from app.services.agent.learning_context import MaterialContext
 from app.services.agent.learning_profile import (
     materialize_learning_profile,
 )
@@ -27,6 +31,10 @@ from app.services.agent.runtime_adapter import (
     RuntimeStartError,
     RuntimeStartRequest,
 )
+from app.services.agent.run_service import RunService
+from app.services.agent.tools import ToolRisk, build_default_catalog
+from app.services.agent_store_sqlite import build_store
+from app.storage.database import init_database
 from app.services.agent.runtime_assembly import (
     CONVERGENCE_DISABLED_MODULES,
     EXPECTED_DSH_VERSION,
@@ -123,7 +131,18 @@ class FakeProvider(BaseHTTPRequestHandler):
         cancel = contains(messages, "PROBE_CANCEL")
         tool_result = any(block["type"] == "tool_result" for message in messages for block in message["content"])
         load_skill = contains(messages, "PROBE_LOAD_SKILL") and not tool_result and not cancel
-        if load_skill:
+        read_unit = contains(messages, "PROBE_READ_UNIT") and not tool_result and not cancel
+        if read_unit:
+            event("content_block_start", index=0, content_block={
+                "type": "tool_use", "id": "call_probe_unit",
+                "name": "mcp__zhifan__document_read_unit",
+                "input": self.server.material_args,
+            })
+            event("content_block_delta", index=0, delta={
+                "type": "input_json_delta",
+                "partial_json": json.dumps(self.server.material_args),
+            })
+        elif load_skill:
             event("content_block_start", index=0, content_block={
                 "type": "tool_use", "id": "call_probe_skill", "name": "skill", "input": {},
             })
@@ -140,7 +159,7 @@ class FakeProvider(BaseHTTPRequestHandler):
             self.server.finish_cancel.wait(TIMEOUT)
             return
         event("content_block_stop", index=0)
-        event("message_delta", delta={"stop_reason": "tool_use" if load_skill else "end_turn"},
+        event("message_delta", delta={"stop_reason": "tool_use" if load_skill or read_unit else "end_turn"},
               usage={"output_tokens": 5})
         event("message_stop")
 
@@ -150,6 +169,7 @@ def fake_provider(directory):
     with ThreadingHTTPServer(("127.0.0.1", 0), FakeProvider) as server:
         server.trace = directory / "provider.jsonl"
         server.skill_name = SKILL_NAME
+        server.material_args = {}
         server.cancel_started = Event()
         server.finish_cancel = Event()
         thread = Thread(target=server.serve_forever)
@@ -467,7 +487,7 @@ class AdapterRecorder:
         return self.outcomes.get(timeout=TIMEOUT)
 
 
-def product_runtime(directory, provider, assets, candidate):
+def product_runtime(directory, provider, assets, candidate, *, text="PROBE_LOAD_SKILL", db_path=None):
     convergence = directory / "convergence.yml"
     convergence.write_text(convergence_patch_text(), encoding="utf-8")
     env = environment(directory, provider)
@@ -476,6 +496,7 @@ def product_runtime(directory, provider, assets, candidate):
         dsh_bin=Path(candidate).resolve(strict=True),
         patches=(convergence, assets.patch),
         profile_root=assets.root,
+        db_path=db_path,
         env={
             "PATH": env["PATH"],
             "DEEPSEEK_API_KEY": env["DEEPSEEK_API_KEY"],
@@ -496,7 +517,7 @@ def product_runtime(directory, provider, assets, candidate):
             base_url=env["DEEPSEEK_BASE_URL"],
             credential_ref="fixture-only",
         ),
-        user_input="PROBE_LOAD_SKILL",
+        user_input=text,
         context={"teaching": {
             "mode": "independent_practice",
             "route": {
@@ -543,6 +564,97 @@ def test_real_product_learning_profile_adapter():
     assert any(draft.type is EventType.TOOL_PROPOSED and draft.payload.get("tool") == "skill"
                for draft in recorder.events)
     assert not (directory / "homes" / "run-product").exists()
+
+
+def start_mcp_run(directory: Path, runtime: DshRuntime, request: RuntimeStartRequest):
+    db_path = directory / "index" / "zhifan.sqlite3"
+    init_database(db_path)
+    store = build_store(db_path)
+    catalog = build_default_catalog()
+    runs = RunService(store, tool_catalog=catalog)
+    conversation = ConversationService(store).create(title="MCP domain read")
+    selected = tuple(spec.name for spec in catalog.all() if spec.risk is ToolRisk.READ)
+    authorized = MaterialContext(
+        document_id="doc-a", learning_unit_id="unit-a", content_revision_id="rev-a",
+        document_title="Document A", unit_title="Unit A", excerpt="AUTHORIZED_EXCERPT_A",
+        char_count=19, truncated=False, unit_status="RESOLVED", fingerprint="fingerprint-a",
+    )
+    record = runs.create_run(
+        conversation_id=conversation.id,
+        user_input=request.user_input,
+        runtime_kind="dsh",
+        config=request.config,
+        context=dict(request.context),
+        selected_tools=selected,
+        authorized_material=authorized,
+    )
+    runs.start_run(record.id, adapter=runtime, conversation=())
+    deadline = monotonic() + TIMEOUT
+    while monotonic() < deadline:
+        settled = runs.get_run(record.id)
+        if settled.state in {"completed", "failed", "cancelled", "interrupted"}:
+            return runs, store, settled, authorized
+        time.sleep(0.02)
+    raise AssertionError(f"MCP run did not settle: {runs.get_run(record.id)}")
+
+
+def test_real_product_learning_profile_mcp_domain_read():
+    candidate = os.environ.get("ZHIFAN_EXPERIMENT_DSH")
+    if not candidate:
+        pytest.skip("Set ZHIFAN_EXPERIMENT_DSH to a locked real DSH executable to opt in")
+    assert {name for _, name in socket.if_nameindex()} == {"lo"}, "Run in a loopback-only network namespace"
+    output = os.environ.get("ZHIFAN_EXPERIMENT_OUTPUT")
+    assert output, "Set ZHIFAN_EXPERIMENT_OUTPUT to a new directory under this worktree's .logs"
+    directory = Path(output).resolve() / "product-mcp"
+    assert directory.is_relative_to(ROOT / ".logs")
+    directory.mkdir(parents=True, mode=0o700)
+    assets = materialize_learning_profile(directory / "profile")
+    db_path = directory / "index" / "zhifan.sqlite3"
+
+    with fake_provider(directory) as provider:
+        provider.material_args = {"documentId": "doc-a", "unitId": "unit-a"}
+        runtime, request = product_runtime(
+            directory, provider, assets, candidate, text="PROBE_READ_UNIT", db_path=db_path,
+        )
+        runs, store, settled, authorized = start_mcp_run(directory, runtime, request)
+        events = store.list_events(settled.id)
+
+    bodies = wire_bodies(provider)
+    assert settled.state == "completed"
+    assert len(bodies) == 2
+    assert all(tool_names(body) == {"skill", "mcp__zhifan__document_read_unit"} for body in bodies)
+    assert all("dsh_session_log" not in body and "dsh_plugin_packages" not in body for body in bodies)
+    assert not contains(bodies[0], authorized.excerpt)
+    assert contains(bodies[1], authorized.excerpt)
+    assert any(event.type == "tool_proposed" and event.payload.get("tool") == "mcp__zhifan__document_read_unit"
+               for event in events)
+    assert any(event.type == "tool_result" and event.payload.get("tool") == "mcp__zhifan__document_read_unit"
+               for event in events)
+    assert not any((directory / "homes").iterdir())
+
+
+def test_real_product_learning_profile_mcp_activation_failure_sends_no_model_request():
+    candidate = os.environ.get("ZHIFAN_EXPERIMENT_DSH")
+    if not candidate:
+        pytest.skip("Set ZHIFAN_EXPERIMENT_DSH to a locked real DSH executable to opt in")
+    assert {name for _, name in socket.if_nameindex()} == {"lo"}, "Run in a loopback-only network namespace"
+    output = os.environ.get("ZHIFAN_EXPERIMENT_OUTPUT")
+    assert output, "Set ZHIFAN_EXPERIMENT_OUTPUT to a new directory under this worktree's .logs"
+    directory = Path(output).resolve() / "product-mcp-failure"
+    assert directory.is_relative_to(ROOT / ".logs")
+    directory.mkdir(parents=True, mode=0o700)
+    assets = materialize_learning_profile(directory / "profile")
+
+    with fake_provider(directory) as provider:
+        runtime, request = product_runtime(
+            directory, provider, assets, candidate, text="PROBE_READ_UNIT",
+            db_path=directory / "missing.sqlite3",
+        )
+        _runs, _store, settled, _authorized = start_mcp_run(directory, runtime, request)
+
+    assert settled.state == "failed"
+    assert settled.error_code == "MODEL_NOT_CONFIGURED"
+    assert not provider.trace.exists()
 
 
 def test_real_product_learning_profile_activation_failure_sends_no_model_request():

@@ -15,10 +15,12 @@ The composition is deliberately conservative:
   filesystem, web, delegation and workspace-instruction loaders. The Learning
   Profile then enables exactly one model-facing module, ``tool-skill``, and
   publishes only server-routed product skills into a per-run private directory.
-  The workspace MCP server is **not** connected in this phase. This proves the
-  configured tool surface is one controlled skill loader; it does not prove
-  OS-level sandboxing. DSH still uses ``sandbox/mode=workspace-write`` and
-  ``approval=ask`` under the observed defaults;
+  MCP domain reads are added by a separate per-run patch only when the frozen
+  policy allows them; `mcp-resources` stays disabled. The static probe therefore
+  proves one controlled skill loader, while the runtime receipt and actual tool
+  events guard the per-run MCP surface. This does not prove OS-level sandboxing.
+  DSH still uses ``sandbox/mode=workspace-write`` and ``approval=ask`` under the
+  observed defaults;
 * the runtime's ``home_root`` and the per-run credential artifacts live under the
   application data directory (``<data>/agent-runtime/...``), never ``~/.dsh``;
   both are ``0700`` and per-run homes are removed when a run settles;
@@ -102,10 +104,9 @@ CONVERGENCE_PATCH_FILENAME = "convergence.patch.yml"
 PERSONA_PATCH_FILENAME = "persona.patch.yml"
 
 #: Every model-facing tool module of DSH's ``sdk`` profile, disabled by the
-#: static convergence patch. Derived from ``dsh --profile sdk
-#: --dump-default-config`` and verified against a captured provider request
-#: (``tools: []``, no AGENTS.md injection). Keep this list explicit: a new DSH
-#: release that adds a tool must add it here, not rely on a negation pattern.
+#: static convergence patch. The Learning Profile later re-enables only
+#: ``tool-skill``; MCP domain tools are added per run. Keep this list explicit: a
+#: new DSH release that adds a tool must add it here, not rely on a negation.
 CONVERGENCE_DISABLED_MODULES: tuple[str, ...] = (
     # shell / filesystem / network
     "tool-bash",
@@ -117,6 +118,7 @@ CONVERGENCE_DISABLED_MODULES: tuple[str, ...] = (
     "tool-skill",
     # workspace / interaction tools
     "tool-working-directory",
+    "mcp-resources",
     # delegation and orchestration
     "tool-subagent-control",
     "tool-subagent-list-agents",
@@ -485,6 +487,7 @@ def register_persisted_runtime(
             dsh_bin=binary,
             patches=(convergence, profile.patch),
             profile_root=profile.root,
+            db_path=services.context.db_path,
             run_preparation=preparation,
         )
     )
