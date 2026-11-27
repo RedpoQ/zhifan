@@ -33,3 +33,4 @@ assignees: ''
 
 - 本 Issue 不授予实施、派工、付费调用、合并或发布权限；这些需负责人单独指令。
 - Issue 记录目标与授权。执行状态在 Herdr task board，交付证据在 PR/CI；不要在本 Issue 重复维护 handoff 或台账。
+- 领取、Owner、交接、blocked 恢复与关闭按 `docs/GIT_WORKFLOW.md`；Ready 不等于执行授权。
