@@ -1,11 +1,10 @@
 # 当前阶段与任务入口
 
-更新：2026-11-27（治理去重）。
+更新：2026-11-27（授权与规则收敛）。
 当前实现事实看 [CURRENT_PRODUCT_SCOPE](CURRENT_PRODUCT_SCOPE.md)，目标行为看 [PRD](PRD.md)，
-本文件只回答「现在处于哪个阶段、下一步可选什么、谁有权决定」，不复制实时 HEAD、Issue/PR 或终端状态。
+本文件只回答「现在处于哪个阶段、下一步可选什么」，不复制实时 HEAD、Issue/PR 或终端状态。
 
-> 本文件**不授予**执行、合并、发布、改依赖、改数据库或推进阶段的权限。授权只来自用户对具体任务的明确指令
-> 与 [GIT_WORKFLOW](GIT_WORKFLOW.md)。Issue/PR 的实时状态以 GitHub 为准，本文件不抄。
+> 本文件只给阶段与可选顺序，不授予执行权限。授权、风险边界与交付操作只按 [GIT_WORKFLOW](GIT_WORKFLOW.md)。
 
 ## 1. 当前阶段
 
@@ -34,9 +33,7 @@
 
 ## 4. 当前阻塞项
 
-1. **`R1-005` 的 `validated` 长期展示语义**未定（弱点侧已停写、历史只读；阶段 1 在 main）。决定前不得新增第二套展示事实。
-2. **`R1-014` 已有产品决定、实现未验收**（见 [DECISIONS](DECISIONS.md) 2026-11-05 条），按切片核对前视为 `NOT RUN`。
-3. 备份恢复、跨资源失败补偿、Windows 真机验收：属发布门槛，不是可选项。
+未决产品语义、未验收实现与发布门槛只在 [CURRENT_PRODUCT_SCOPE](CURRENT_PRODUCT_SCOPE.md) 维护；本文件不复制。
 
 ## 5. 下一阶段切片（建议顺序，不自动开工）
 
@@ -49,14 +46,11 @@
 | S5 增强候选 | 交互式图解、双链/图谱、自动排期等 | 只在真实用户验证后按单场景收益决定 |
 
 所有切片共享交付门槛：本地持久化与恢复、数据发送说明、来源与版本、历史兼容、领域状态所有权、
-无 Key 基础路径，以及对应的 [TEST_GATE](TEST_GATE.md)。**写进本表不等于批准实施。**
+无 Key 基础路径，以及对应的 [TEST_GATE](TEST_GATE.md)。
 
 ## 6. 授权与交接
 
-- 用户对具体任务的明确授权优先于本文件的历史排序；发布、依赖升级、数据库修改、破坏性清理仍须单独授权。
-- 审查动作与必需验证只由 [REVIEW_POLICY](REVIEW_POLICY.md)、[TEST_GATE](TEST_GATE.md) 定义；本文件不新增免审或豁免路径。
-- 开工前：读 [AGENTS.md](../AGENTS.md) → [文档地图](README.md) → 本文件，再查 Git、GitHub Issue/PR 与 Herdr task board。
-- 接手时核对实际 HEAD、worktree、未提交内容与开放 PR；不覆盖他人工作。
+只按 [GIT_WORKFLOW](GIT_WORKFLOW.md)。开工时核对实际 HEAD、worktree、未提交内容与开放 PR，不覆盖他人工作。
 
 R1 历史证据留在 [R1_BACKLOG](architecture/R1_BACKLOG.yaml) 与 [质量快照](architecture/R1_QUALITY_METRICS.md)；
 旧发布任务留在 [PRODUCT_EVOLUTION_PLAN](PRODUCT_EVOLUTION_PLAN.md)。它们不能覆盖本文件、当前任务或主线实际状态。

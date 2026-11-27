@@ -20,21 +20,30 @@ Each fact has one owner. Do not copy it into handoffs or local ledgers.
 | 当前执行状态、终端、阻塞与下一步 | Herdr task board |
 | 候选 diff、审查、精确 SHA/tree 的验证证据与合并决定 | PR 与 CI |
 
-Backlog 或 Ready 不等于执行授权。Issue 不记录实时终端状态，Herdr 不替代代码或验收证据。
+Backlog or Ready does not grant execution authority. The user's authorized goal and risk boundaries do. The Issue records that scope. Issue comments do not hold live execution status, and Herdr does not replace code or acceptance evidence.
+
+## Task authorization
+
+Within the user's authorized goal and risk boundaries:
+
+- Root may split tasks, assign Owners, coordinate dependencies, resolve ordinary blockers, integrate technical work, and prepare PRs without asking the user to approve each subtask.
+- Owner may investigate, design, choose technical options, implement, verify, fix, and deliver the assigned PR without asking the user to choose a technical solution.
+- Ordinary technical choices and blockers do not use `needs-decision` and do not require renewed authorization.
+- Use `needs-decision` only for a product or preference decision that existing evidence or a minimal experiment cannot settle.
+- Operations restricted in [Authority and enforcement](#authority-and-enforcement) still require their stated approval.
 
 ## Issue lifecycle
 
-Use the existing `state:可开工`、`ready`、`in-progress`、`needs-decision` and `ready-for-uat` labels. Do not add a second status field or ledger.
+Use the existing `state:可开工`、`state:定义待裁决`、`ready`、`in-progress`、`needs-decision` and `ready-for-uat` labels. `state:定义待裁决` describes the Issue's definition state. `needs-decision` follows [Task authorization](#task-authorization). Do not add a second status field or ledger.
 
 ### Claim
 
 Only Root or the user assigns the Owner. An Owner does not self-claim. Claim only when all of these are true:
 
 1. The Issue has a goal, scope, acceptance criteria, dependencies, Owner, authorization and budget.
-2. The user has given explicit authorization for this task. A Ready label is not authorization.
+2. The Issue is inside the user's authorized goal and risk boundaries.
 3. The Issue has no assignee and no `in-progress` label.
 4. Root has confirmed the base SHA, task branch, worktree, shared resources and applicable [`TEST_GATE.md`](TEST_GATE.md) row.
-5. No unresolved approval is required for credentials, paid models, user data or destructive operations.
 
 Root sets the assignee, adds `in-progress`, and records the real terminal or agent and worktree on the Herdr task board. The Issue does not copy live execution status.
 
@@ -51,17 +60,17 @@ Only Root hands off a task:
 
 ### Blocked and recovery
 
-When a stop condition is met, stop attempts and record the blocker in two places with different jobs:
+Record the blocker in two places with different jobs:
 
 - The Issue comment is the durable record: blocker class, evidence, attempted actions, recovery condition and who must act.
 - The Herdr step is `blocked`: its note contains a short summary and the Issue comment link.
 
-Add `needs-decision` only when a user decision is required. Do not create a blocked document or ledger.
+Apply [Task authorization](#task-authorization) before adding `needs-decision`. Do not create a blocked document or ledger.
 
 Recovery requires:
 
-1. The recorded condition is resolved and the user or Root gives new explicit authorization.
-2. Root confirms the recovery basis in the Issue comment and removes `needs-decision` when applicable.
+1. The recorded condition is resolved. Root confirms in the Issue comment that recovery stays inside the authorized goal and risk boundaries. Renewed user authorization is required only if the recovery changes that scope.
+2. Root removes `needs-decision` when a recorded user decision has been resolved.
 3. The Herdr step returns to `working`.
 4. The Owner resumes the same branch and worktree, or Root rechecks the base and assigns a new worktree if the tree or environment is no longer valid.
 5. Only changed, failed, untraceable or unexecuted required checks are rerun. Valid same-tree evidence is reused.
@@ -89,7 +98,7 @@ The dispatch message only adds the live execution details the Issue cannot hold:
 
 1. task id, absolute worktree path, task branch and base SHA;
 2. writable path scope, by reference to the Issue where possible;
-3. explicit push and merge authorization for this task, default no;
+3. delivery operations authorized by the goal, including push and PR creation; merge remains explicitly authorized separately;
 4. shared resources, applicable [`TEST_GATE.md`](TEST_GATE.md) row, and report location.
 
 **Owner boundaries.**
@@ -146,7 +155,7 @@ Root still verifies the merge candidate and reads the post-merge CI result.
 
 ## Authority and enforcement
 
-Within an explicitly authorized task, the Owner may read the assigned repository and records, create the task branch and worktree, change authorized paths, run existing verification wrappers, and commit on the task branch. Everything else defaults to no.
+Within an explicitly authorized task, the Owner may read the assigned repository and records, create the task branch and worktree, change authorized paths, run existing verification wrappers, commit on the task branch, and perform the delivery operations the goal authorizes. The Owner chooses technical means inside that scope. Operations outside it default to no.
 
 Approval is task-scoped. A Ready label, a tool being available, or a repository role does not grant permission.
 
@@ -154,16 +163,16 @@ Approval is task-scoped. A Ready label, a tool being available, or a repository 
 | --- | --- | --- | --- |
 | Read authorized source, docs, logs and GitHub state | Allow | Pi and OS read permissions | Behavioral scope, checked by Root |
 | Create task branch/worktree, edit authorized paths, run `verify.sh`, commit task branch | Allow | Git and Pi have no task path whitelist | Behavioral scope plus diff check |
-| Push task branch or create PR | Explicit per-task approval | GitHub repository role; branch protection unavailable | Manual approval |
+| Push task branch or create PR | Allow when the authorized goal includes PR delivery | GitHub repository role; branch protection unavailable | Authorized scope plus diff check |
 | Merge, close Issue, publish, delete branch/worktree | Explicit approval | GitHub role; no task-level restriction | Manual approval |
-| Start real backend, browser, desktop or reserved ports | Acceptance scope only | No task-level port lock | Manual approval and serial use |
+| Start real backend, browser, or desktop with isolated data | Allow within authorized validation scope | No task-level port lock | Serial use; no formal data |
 | Read, print, commit or send credentials, tokens, `.env` or auth files | Prohibited | No DLP or credential isolation; Magpie extension contains embedded credential material | Behavioral rule, high risk |
 | Call a real paid model | Prohibited unless task and budget are approved | Magpie has no approval or budget gate | Manual or external provider limit |
 | Read, change, export or delete user data or the formal database | Prohibited unless an isolated copy is approved | Pi runs with OS user permissions | Manual approval, high risk |
 | `reset`, `clean`, `stash`, `rebase`, `amend`, force-push or destructive filesystem cleanup | Prohibited unless the exact target is approved | Git has no approval gate | Manual approval |
 | Install, upgrade or remove dependencies | Prohibited unless approved | No package-manager task gate | Manual approval |
 | Spawn child agents | Root approval | pstack depth limit; `readonly` excludes only edit/write | Depth enforced, commands and paths are not |
-| Independent review or architecture audit | Required read-only profile | Pi `--tools read,grep,find,ls --no-extensions --no-mcp` | Tool-enforced; Root supplies test output |
+| Independent review or architecture audit | Read-only profile when dispatched | Command in `.claude/skills/independent-review/SKILL.md` | Tool-enforced; Root supplies test output |
 | Write Herdr task board | Coordinator only | Herdr terminal and session ownership check | Enforced |
 | Record Tier 1 check evidence | Existing checks only | Fixed command, timeout and before/after fingerprint | Enforced freshness, not a policy gate |
 | CI token | Read-only contents | Workflow `permissions: contents: read` | Enforced for this workflow |
@@ -173,17 +182,14 @@ Do not describe a behavioral rule as a security control. In particular, pstack `
 ## Stop and escalate
 
 - Preserve the failing command or `verify.sh` log before retrying.
-- Stop after the same error occurs twice. Allow one further attempt only when a new hypothesis or new evidence exists.
-- After one fix-forward, the same CI failure with the same cause is blocked and escalates to Root.
-- At 15 minutes without a new verifiable artifact, commit, test result, CI state or external state change, record a checkpoint. At 30 minutes, or after two checkpoints without change, mark the task blocked.
+- Do not repeat the same failed attempt. After the same error occurs twice, or the same CI cause remains after one fix-forward, Root records the blocker and investigates a new hypothesis. Escalate to the user only when [Task authorization](#task-authorization) requires a human decision.
 - A denied permission or any need for credentials, paid models, user data or destructive operations stops the task immediately. Do not retry around the approval.
-- Stop a stuck child with pstack `stop_agent` or the appropriate Herdr interrupt/kill command. Two stopped attempts without progress, or two failed review rounds, are blocked.
+- Stop a stuck child with pstack `stop_agent` or the appropriate Herdr interrupt/kill command. If stopping the child makes no progress, Root reassigns or investigates the cause.
 - For a Herdr worker use `hc wait --timeout 180` or `hc.exe --on wsl wait --timeout 180`. A timeout is a checkpoint, not proof of failure. For pstack background agents use completion notices, `list_agents`, and `stop_agent`; do not sleep or poll.
-- These thresholds are the approved initial trial values. Adjust them only through an explicit governance decision.
 
 ## Runtime boundaries
 
-- Pi executes tools. Startup flags can narrow the tool list, but project trust is not a security boundary. Independent review and architecture audit use `--tools read,grep,find,ls --no-extensions --no-mcp`, so Bash, extension tools, MCP, and provider extensions are unavailable in that process.
+- Pi executes tools. Startup flags can narrow the tool list, but project trust is not a security boundary. The read-only review command is defined in `.claude/skills/independent-review/SKILL.md`.
 - Herdr owns live terminals, task-board status and check freshness. It does not enforce command or path policy.
 - pstack owns short-lived child context, worktree placement, depth and stop behavior. It does not own task state and must not wrap a Herdr worker in a second orchestration layer.
 - GitHub owns durable Issue and PR facts and CI evidence. Branch protection and rulesets are unavailable on the current repository plan.

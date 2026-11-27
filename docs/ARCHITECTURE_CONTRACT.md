@@ -21,8 +21,8 @@
 | 当前任务与历史 R1 适用性 | [`ACTIVE_DEVELOPMENT_ROADMAP.md`](ACTIVE_DEVELOPMENT_ROADMAP.md)；R1_EXECUTION_CHARTER/BACKLOG 保留历史证据 |
 | 学习语义、产品范围、已定决策 | `LEARNING_MODEL_V1.md`、`CURRENT_PRODUCT_SCOPE.md`、`DECISIONS.md` |
 
-**不定义产品语义**。`R1-005`（ReviewTask 双形状）与 `R1-014`（failed 资料是否接管会话）在 BACKLOG 中为 `BLOCKED`；
-本合同只记录二者的代码现状，不为它们下结论。
+**不定义产品语义**。`R1-005` 的 `validated` 长期展示方式仍待产品决定；`R1-014` 已有产品决定，但实现与验收未完成。
+当前状态只在 [`CURRENT_PRODUCT_SCOPE.md`](CURRENT_PRODUCT_SCOPE.md) 维护，本合同只记录代码现状。
 
 ## 2. 模块所有权表
 
@@ -309,9 +309,9 @@ Application / Storage。迁移这些站点时，**先抽出 Application 查询�
 
 只能靠语义审查，门禁与测试全绿不代表这些没问题：
 
-1. **ReviewTask 双形状语义**（`R1-005` BLOCKED）：一表承载历史复习任务与新学习任务，合并/兼容方案未定。
-2. **failed 资料是否接管 current-document 会话**（`R1-014` BLOCKED）：现状是读取 failed 资料不写会话
-   （`src/lib/use-document.ts::toCurrentDocumentRecord` 对非 ready/processing 返回 `null`），是当前行为而非已批准合同。
+1. **ReviewTask 双形状语义**：`R1-005` 阶段 1 已落地，`validated` 的长期展示方式仍待产品决定；当前状态见 `CURRENT_PRODUCT_SCOPE.md`。
+2. **failed 资料是否接管 current-document 会话**（`R1-014`）：产品决定已有，实现与验收未完成。现状是读取 failed 资料不写会话
+   （`src/lib/use-document.ts::toCurrentDocumentRecord` 对非 ready/processing 返回 `null`），是当前行为而非已交付合同。
 3. **ReviewTask 展示语义没有统一所有者**：`src/pages/WeaknessDetailPage.tsx`
    与 `src/pages/StudyWorkbenchPage.tsx` 各有自己的「等待再次验证 / 本轮验证通过」文案表，没有门禁能发现新增的第三份。
    原先登记的 `src/lib/review-task-status.ts` 因零消费者已删除（见 [`DECISIONS.md`](DECISIONS.md) 2026-11-14 条），
@@ -328,7 +328,7 @@ Application / Storage。迁移这些站点时，**先抽出 Application 查询�
 
 ## 9. Desktop IPC 工程约束
 
-IPC 已存在于静态核对基线；协议唯一来源为 [DESKTOP_IPC_PROTOCOL.md](DESKTOP_IPC_PROTOCOL.md)。本次只校正过时实现描述，不修改冻结协议、G1–G10、事务约束或验收标准。
+IPC 已存在于静态核对基线；协议唯一来源为 [DESKTOP_IPC_PROTOCOL.md](DESKTOP_IPC_PROTOCOL.md)。本节规定当前 Desktop IPC 工程边界。
 
 ### 9.1 六条硬约束
 
