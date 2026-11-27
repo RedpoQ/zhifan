@@ -1,5 +1,23 @@
 name: architecture-gate
 
+# Runner routing.
+#
+# Each `runs-on` below reads a JSON label array from a repository variable and
+# falls back to GitHub-hosted when the variable is unset:
+#
+#   ZHIFAN_CI_RUNNER_LIGHT     - plan, docs
+#   ZHIFAN_CI_RUNNER_BACKEND   - backend
+#   ZHIFAN_CI_RUNNER_FRONTEND  - frontend
+#
+# To move a job onto a self-hosted host, set the variable to a JSON array such as
+# ["self-hosted","zhifan-ci-light"]. To take a host out of rotation, delete the
+# variable and re-run the failed jobs: GitHub does not move a queued self-hosted
+# job to an official runner on its own. `tauri` never reads a variable because it
+# needs root and a Rust build; see docs/CI_SELF_HOSTED_RUNNERS.md.
+#
+# `timeout-minutes` bounds a job so a dead runner or a hung test fails the check
+# instead of blocking a pull request indefinitely.
+
 on:
   pull_request:
   push:
@@ -15,7 +33,8 @@ concurrency:
 
 jobs:
   plan:
-    runs-on: ubuntu-latest
+    runs-on: ${{ fromJSON(vars.ZHIFAN_CI_RUNNER_LIGHT || '["ubuntu-latest"]') }}
+    timeout-minutes: 10
     outputs:
       changed_count: ${{ steps.select.outputs.changed_count }}
       changed_paths: ${{ steps.select.outputs.changed_paths }}
@@ -59,7 +78,8 @@ jobs:
   backend:
     needs: plan
     if: needs.plan.outputs.run_backend == 'true'
-    runs-on: ubuntu-latest
+    runs-on: ${{ fromJSON(vars.ZHIFAN_CI_RUNNER_BACKEND || '["ubuntu-latest"]') }}
+    timeout-minutes: 45
     steps:
       - uses: actions/checkout@v4
 
@@ -87,7 +107,8 @@ jobs:
   docs:
     needs: plan
     if: needs.plan.outputs.run_docs == 'true'
-    runs-on: ubuntu-latest
+    runs-on: ${{ fromJSON(vars.ZHIFAN_CI_RUNNER_LIGHT || '["ubuntu-latest"]') }}
+    timeout-minutes: 10
     steps:
       - uses: actions/checkout@v4
 
@@ -101,7 +122,8 @@ jobs:
   frontend:
     needs: plan
     if: needs.plan.outputs.run_frontend == 'true'
-    runs-on: ubuntu-latest
+    runs-on: ${{ fromJSON(vars.ZHIFAN_CI_RUNNER_FRONTEND || '["ubuntu-latest"]') }}
+    timeout-minutes: 45
     defaults:
       run:
         working-directory: frontend
@@ -153,6 +175,7 @@ jobs:
     needs: plan
     if: needs.plan.outputs.run_tauri == 'true'
     runs-on: ubuntu-latest
+    timeout-minutes: 60
     defaults:
       run:
         working-directory: frontend

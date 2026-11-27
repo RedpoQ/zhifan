@@ -36,7 +36,7 @@ question.
 | Changed surface | Required validation |
 | --- | --- |
 | Documentation, governance, or skills only | Documentation checks. No product suite. |
-| Verifier, planner, backend/frontend wrapper, validation workflow, `TEST_GATE.md`, or verification skill | Documentation checks plus `tests/test_verification_plan.py` and `tests/test_verify_script.py`, with architecture gates once. |
+| Verifier, planner, backend/frontend wrapper, validation workflow, CI runner infrastructure (`scripts/ci/`), `TEST_GATE.md`, or verification skill | Documentation checks plus `tests/test_verification_plan.py` and `tests/test_verify_script.py`, with architecture gates once. |
 | Localized backend code | Matching pytest files plus the four architecture gate files, collected once. |
 | Backend test only | That pytest file plus the four architecture gate files, collected once. |
 | Architecture gate file or baseline | Full backend suite once. The full collection already contains the gates. |
