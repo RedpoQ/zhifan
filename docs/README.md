@@ -37,7 +37,7 @@
 | 改动面 → 必需验证 | [TEST_GATE.md](TEST_GATE.md) | ACTIVE |
 | 审查触发与阻断 | [REVIEW_POLICY.md](REVIEW_POLICY.md) | ACTIVE |
 | 分支、worktree、PR、破坏性操作 | [GIT_WORKFLOW.md](GIT_WORKFLOW.md) | ACTIVE |
-| 当前阶段、任务顺序与授权边界 | [ACTIVE_DEVELOPMENT_ROADMAP.md](ACTIVE_DEVELOPMENT_ROADMAP.md) | ACTIVE |
+| 当前阶段与可选任务顺序 | [ACTIVE_DEVELOPMENT_ROADMAP.md](ACTIVE_DEVELOPMENT_ROADMAP.md) | ACTIVE |
 | 历史决策与取舍 | [DECISIONS.md](DECISIONS.md) 与 [decisions/](decisions/)（ADR 详版） | ACTIVE（追加式） |
 | HTTP / Desktop IPC 形状 | [API_CONTRACT.md](API_CONTRACT.md)（部分历史）/ [DESKTOP_IPC_PROTOCOL.md](DESKTOP_IPC_PROTOCOL.md)（FROZEN）；接口清单核对源码 | 混合 |
 | 桌面诊断日志 | [DIAGNOSTIC_LOGS.md](DIAGNOSTIC_LOGS.md) | ACTIVE |
@@ -122,5 +122,4 @@
 | 交互基准 | issue `#133`「三栏定版…唯一基准」↔ [PR #135](https://github.com/RedpoQ/zhifan-learning/pull/135)（`DRAFT`，按相关内容自由开窗） | 按 `#133` 现状实施前需先裁决；不把任一侧当新规范写入文档 |
 | Exam/Mastery 是否参与 Policy 选择 | [PRODUCT_CHARTER.md](PRODUCT_CHARTER.md) §7「不同之处主要在 Policy」↔ [DETERMINISTIC_POLICY_CONTRACT.md](DETERMINISTIC_POLICY_CONTRACT.md)「Goal mode (exam/mastery) … not selection-active」 | 改 Policy 前必须先裁决；现状以合同为准（模式不参与选择） |
 
-本表是职责索引，不新增放行标准。用户对本任务的明确指令与 [GIT_WORKFLOW](GIT_WORKFLOW.md) 决定授权范围；
-历史任务授权不能套用于新任务。
+本表是职责索引，不新增放行标准。任务授权与风险边界只按 [GIT_WORKFLOW](GIT_WORKFLOW.md)；历史任务授权不能套用到新任务。

@@ -15,12 +15,7 @@ description: 由主代理完成实现与测试后，派只读 reviewer 子代理
 
 ## 什么时候派
 
-按 `docs/REVIEW_POLICY.md` §2（按需触发，默认不阻塞）执行：
-
-- **默认不派**：主代理完成实现、定向测试与静态门禁后直接交付。
-- **按需触发**：仅当用户明确要求独立审查，或主代理遇到常规检查无法解决的重要不确定性而显式调用本 skill 时，
-  在相关检查已经真实跑过**之后**派一次只读审查。它看的是 diff，不是计划。
-- 若审查涉及权限、数据一致性、事务、状态机或治理边界，按 `.claude/agents/architecture-auditor.md` 的只读与证据边界执行。
+只按 `docs/REVIEW_POLICY.md` §2。
 
 派工消息里给四样：
 
@@ -50,9 +45,6 @@ WSL 调用 Windows Herdr Core 时使用 `hc.exe --on wsl run`。不要用 pstack
 
 Root 已运行测试并把真实输出交给 reviewer。reviewer 不运行测试、不加载扩展或 MCP、不接触 provider 凭据。Root 同时把 diff 或完整快照写到 `.logs/` 并传入路径；reviewer 只用读取工具查看。派工后用 `hc read` 或 `hc.exe --on wsl read` 核对实际工具与行为。
 
-高风险与治理元变更使用同一只读 profile，并按 `.claude/agents/architecture-auditor.md` 的角色与证据边界执行。
-
-审查者**只读**：契约写明不给写权限、不改文件、不提交、不推送，派工后看 `git status` 确认它没写。
 **看不到它真的在审（只有回声、空屏、报错或压根没起来）就停，报 `BLOCKED`——不许自己单干却宣称审查已完成。**
 
 ## 边界

@@ -17,12 +17,6 @@
 - **默认不派独立子代理审查**：由主代理完成编码、跑通定向测试与架构门禁后直接向用户交付，不按风险表或“治理元变更”强制触发只读审计子代理。
 - **按需审查**：仅当用户明确要求“做一次独立审查”或主动启动 `.agents/skills/independent-review/SKILL.md` 时，才派只读 `reviewer` 对真实 `git diff` 做重点复核。
 
-## 3. 架构硬底线不退让
+## 3. 架构约束
 
-流程松绑不等于架构放水，`docs/ARCHITECTURE_CONTRACT.md` 中的五条硬底线仍由静态门禁与开发规范守住：
-
-1. 状态写入只走既有 `app/services/*` 入口；
-2. API 层不直连 `app.storage`、不写裸 SQL（G10）；
-3. 前端组件不裸写 `fetch`/`invoke`，走统一客户端（G9）；
-4. 读路径不写库，跨资源写入先 staging 后提交；
-5. `backend/tests/architecture_baseline.json` 基线只缩不涨。
+架构不变量、例外与债务只在 `docs/ARCHITECTURE_CONTRACT.md`；机检规则与基线只在 `docs/ARCHITECTURE_GATE.md`。审查与验证不另设架构规则。
