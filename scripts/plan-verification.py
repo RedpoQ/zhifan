@@ -36,6 +36,7 @@ VALIDATION_EXACT = {
 }
 VALIDATION_PREFIXES = (
     ".github/workflows/",
+    "scripts/ci/",
     ".claude/skills/zhifan-change-verification/",
     ".agents/skills/zhifan-change-verification/",
 )

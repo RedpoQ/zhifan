@@ -44,6 +44,7 @@
 | 生成式 HTML 预览边界 | [EXPLAINER_HTML_EXPORT.md](EXPLAINER_HTML_EXPORT.md) | ACTIVE |
 | 开发环境与解释器 | [DEVELOPMENT_ENVIRONMENT.md](DEVELOPMENT_ENVIRONMENT.md) + [TEST_GATE](TEST_GATE.md) | ACTIVE |
 | 开发成本与 Agent 用量观测 | [DEVELOPMENT_METRICS.md](DEVELOPMENT_METRICS.md) | ACTIVE |
+| CI 自托管 Runner 的设计、安装、运维与回滚 | [CI_SELF_HOSTED_RUNNERS.md](CI_SELF_HOSTED_RUNNERS.md) | ACTIVE（VPS-03 已部署） |
 | 审计报告与工程经验 | [reports/README.md](reports/README.md) | 索引 |
 | 历史产品研究与归档 | [product/README.md](product/README.md)、[archive/](archive/PRD_V0_1_ALPHA.md) | SUPERSEDED / ARCHIVED |
 | Issue 与 PR 的实时状态 | GitHub 原始记录 | 外部 |
