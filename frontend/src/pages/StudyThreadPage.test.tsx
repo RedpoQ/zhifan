@@ -720,6 +720,17 @@ describe('StudyThreadPage (V4 multi-pane workbench)', () => {
     expect(await within(reloadedPane).findByText('回答正确')).toBeInTheDocument()
     expect(within(reloadedPane).getByRole('button', { name: '正确' })).toBeDisabled()
     expect(within(reloadedPane).getByRole('button', { name: '错误' })).toBeDisabled()
+
+    generatePracticePackMock.mockResolvedValue({
+      threadId: fixtureBundle().thread.id,
+      unitId: 'unit-1',
+      status: 'ready',
+      pack,
+    })
+    fireEvent.click(within(reloadedPane).getByRole('button', { name: '换一组练习' }))
+    await waitFor(() => expect(generatePracticePackMock).toHaveBeenCalled())
+    expect(await within(reloadedPane).findByText('回答正确')).toBeInTheDocument()
+    expect(within(reloadedPane).getByRole('button', { name: '正确' })).toBeDisabled()
   })
 
   it('degrades honestly when bound artifact note is deleted or thread returns 404', async () => {

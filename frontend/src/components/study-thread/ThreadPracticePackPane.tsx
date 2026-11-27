@@ -75,7 +75,7 @@ export function ThreadPracticePackPane({
     try {
       const res = await generatePracticePack(threadId)
       setPack(res.pack)
-      setResults({})
+      setResults((current) => res.pack?.packId === pack?.packId ? current : {})
       setHintShown(false)
     } catch (reason: unknown) {
       setError(reason instanceof Error ? reason.message : '生成练习失败，请稍后重试')
