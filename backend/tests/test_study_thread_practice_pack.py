@@ -365,9 +365,12 @@ def test_submit_judges_writes_weakness_and_schedules_review(
     assert weakness is not None and weakness["review_status"] == "pending"
 
     # Hint used on a correct answer is hint-dependency evidence + review.
+    hint_thread = _create_thread(db_path, key="thread-hint", source=source)
+    hint_pack = _generate(db_path, hint_thread["id"], monkeypatch)["pack"]
+    hint_tf = next(item for item in hint_pack["items"] if item["kind"] == "true_false")
     hinted = study_thread_service.submit_practice_pack_item(
-        thread["id"],
-        tf["itemId"],
+        hint_thread["id"],
+        hint_tf["itemId"],
         db_path=db_path,
         idempotency_key="sub-hint",
         selected_key="false",
@@ -377,6 +380,72 @@ def test_submit_judges_writes_weakness_and_schedules_review(
     assert hinted["hintUsed"] is True
     assert hinted["weaknessItemId"] is not None
     assert hinted["review"]["scheduled"] is True
+
+
+def test_get_practice_pack_returns_committed_item_submissions(
+    db_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    thread, pack = _seed_thread_with_pack(db_path, monkeypatch)
+    tf = next(item for item in pack["items"] if item["kind"] == "true_false")
+    submitted = study_thread_service.submit_practice_pack_item(
+        thread["id"],
+        tf["itemId"],
+        db_path=db_path,
+        idempotency_key="sub-read-back",
+        selected_key="false",
+    )
+
+    fetched = study_thread_service.get_practice_pack(thread["id"], db_path=db_path)
+
+    assert fetched["submissions"] == {tf["itemId"]: submitted}
+    with _conn(db_path) as conn:
+        assert conn.execute("SELECT COUNT(*) FROM answer_attempts").fetchone()[0] == 1
+
+
+def test_new_key_cannot_submit_an_active_pack_item_twice(
+    db_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    thread, pack = _seed_thread_with_pack(db_path, monkeypatch)
+    tf = next(item for item in pack["items"] if item["kind"] == "true_false")
+    first = study_thread_service.submit_practice_pack_item(
+        thread["id"],
+        tf["itemId"],
+        db_path=db_path,
+        idempotency_key="sub-once",
+        selected_key="false",
+    )
+
+    with pytest.raises(study_thread_service.StudyThreadError) as excinfo:
+        study_thread_service.submit_practice_pack_item(
+            thread["id"],
+            tf["itemId"],
+            db_path=db_path,
+            idempotency_key="sub-twice-new-key",
+            selected_key="true",
+        )
+    assert excinfo.value.code == "PRACTICE_PACK_ITEM_ALREADY_SUBMITTED"
+    assert excinfo.value.status == 409
+    with _conn(db_path) as conn:
+        assert conn.execute("SELECT COUNT(*) FROM answer_attempts").fetchone()[0] == 1
+        assert (
+            conn.execute(
+                "SELECT COUNT(*) FROM study_thread_receipts"
+                " WHERE command = 'submit_practice_pack_item'"
+            ).fetchone()[0]
+            == 1
+        )
+
+    replay = study_thread_service.submit_practice_pack_item(
+        thread["id"],
+        tf["itemId"],
+        db_path=db_path,
+        idempotency_key="sub-once",
+        selected_key="false",
+    )
+    assert replay["status"] == "already_applied"
+    assert replay["itemId"] == first["itemId"]
+    with _conn(db_path) as conn:
+        assert conn.execute("SELECT COUNT(*) FROM answer_attempts").fetchone()[0] == 1
 
 
 def test_submit_rolls_back_when_fsrs_fails_and_retry_lands_once(
@@ -559,11 +628,6 @@ def test_practice_pack_api_wire_contract(
     pack = generated.json()["pack"]
     assert len(pack["items"]) == 2
 
-    fetched = api.get(f"/api/study-threads/{thread_id}/practice-pack")
-    assert fetched.status_code == 200
-    assert fetched.json()["status"] == "ready"
-    assert fetched.json()["pack"]["packId"] == pack["packId"]
-
     tf = next(item for item in pack["items"] if item["kind"] == "true_false")
     submitted = api.post(
         f"/api/study-threads/{thread_id}/practice-pack/items/{tf['itemId']}/submit",
@@ -575,6 +639,26 @@ def test_practice_pack_api_wire_contract(
     assert body["correctKey"] == "false"
     assert body["weaknessItemId"] is None
     assert body["review"] is None
+
+    fetched = api.get(f"/api/study-threads/{thread_id}/practice-pack")
+    assert fetched.status_code == 200
+    assert fetched.json()["status"] == "ready"
+    assert fetched.json()["pack"]["packId"] == pack["packId"]
+    assert fetched.json()["submissions"] == {tf["itemId"]: body}
+
+    duplicate = api.post(
+        f"/api/study-threads/{thread_id}/practice-pack/items/{tf['itemId']}/submit",
+        json={"idempotencyKey": "submit-api-duplicate", "selectedKey": "true"},
+    )
+    assert duplicate.status_code == 409
+    assert duplicate.json()["detail"]["code"] == "PRACTICE_PACK_ITEM_ALREADY_SUBMITTED"
+
+    retry = api.post(
+        f"/api/study-threads/{thread_id}/practice-pack/items/{tf['itemId']}/submit",
+        json={"idempotencyKey": "submit-api-1", "selectedKey": "false"},
+    )
+    assert retry.status_code == 200
+    assert retry.json()["status"] == "already_applied"
 
 
 # ---------------------------------------------------------------------------

@@ -466,6 +466,24 @@ def find_active_pack_receipt(
     ).fetchone()
 
 
+def list_practice_pack_submission_receipts(
+    conn: sqlite3.Connection, *, thread_id: str, item_ids: list[str]
+) -> list[sqlite3.Row]:
+    """Committed item submissions for one thread, in append order."""
+    if not item_ids:
+        return []
+    placeholders = ", ".join("?" for _ in item_ids)
+    return list(
+        conn.execute(
+            "SELECT result_json FROM study_thread_receipts"
+            " WHERE thread_id = ? AND command = 'submit_practice_pack_item'"
+            f" AND json_extract(result_json, '$.itemId') IN ({placeholders})"
+            " ORDER BY rowid ASC;",
+            (thread_id, *item_ids),
+        )
+    )
+
+
 def find_receipt(conn: sqlite3.Connection, idempotency_key: str) -> sqlite3.Row | None:
     """The receipt a retry replays, or ``None`` for a first attempt."""
     return conn.execute(

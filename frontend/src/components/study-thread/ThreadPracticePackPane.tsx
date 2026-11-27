@@ -48,8 +48,10 @@ export function ThreadPracticePackPane({
     try {
       const res = await getPracticePack(threadId, signal)
       setPack(res.status === 'ready' ? res.pack : null)
+      setResults(res.submissions)
     } catch {
       setPack(null)
+      setResults({})
     } finally {
       setLoading(false)
     }

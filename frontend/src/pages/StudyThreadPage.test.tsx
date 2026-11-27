@@ -33,6 +33,7 @@ import {
   type StudyThreadBundle,
   type StudyThreadChallenge,
   type StudyThreadCheckpoint,
+  type SubmitPracticePackItemResult,
 } from '@/lib/clients/study-threads'
 import { studyThreadDraftStore } from '@/lib/study-thread/draft-persistence'
 import { threadWorkbenchBridge } from '@/lib/study-thread/thread-workbench-bridge'
@@ -259,6 +260,7 @@ describe('StudyThreadPage (V4 multi-pane workbench)', () => {
       status: 'missing',
       pack: null,
       reason: 'not_generated',
+      submissions: {},
     })
   })
 
@@ -646,29 +648,24 @@ describe('StudyThreadPage (V4 multi-pane workbench)', () => {
 
   it('submits structured practice pack item and appends takeaway to unified note', async () => {
     getBundleMock.mockResolvedValue(fixtureBundle())
-    getPracticePackMock.mockResolvedValue({
-      threadId: 'thread-dc690bdda0044b4ab4e0c9cb0ada34e3',
-      unitId: 'unit-1',
-      status: 'ready',
-      pack: {
-        packId: 'pack-1',
-        hint: '注意因果方向',
-        items: [
-          {
-            itemId: 'item-1',
-            questionId: 'q-1',
-            kind: 'true_false',
-            prompt: '相关性可以直接推导因果性。',
-            options: [
-              { key: 'true', label: '正确' },
-              { key: 'false', label: '错误' },
-            ],
-            noteTakeaway: '相关性不等于因果性。',
-          },
-        ],
-      },
-    })
-    submitPracticePackItemMock.mockResolvedValue({
+    const pack = {
+      packId: 'pack-1',
+      hint: '注意因果方向',
+      items: [
+        {
+          itemId: 'item-1',
+          questionId: 'q-1',
+          kind: 'true_false' as const,
+          prompt: '相关性可以直接推导因果性。',
+          options: [
+            { key: 'true', label: '正确' },
+            { key: 'false', label: '错误' },
+          ],
+          noteTakeaway: '相关性不等于因果性。',
+        },
+      ],
+    }
+    const result: SubmitPracticePackItemResult = {
       status: 'applied',
       itemId: 'item-1',
       questionId: 'q-1',
@@ -683,9 +680,17 @@ describe('StudyThreadPage (V4 multi-pane workbench)', () => {
       hintUsed: false,
       noteTakeaway: '相关性不等于因果性。',
       wrongOrHint: false,
+    }
+    getPracticePackMock.mockResolvedValue({
+      threadId: 'thread-dc690bdda0044b4ab4e0c9cb0ada34e3',
+      unitId: 'unit-1',
+      status: 'ready',
+      pack,
+      submissions: {},
     })
+    submitPracticePackItemMock.mockResolvedValue(result)
 
-    renderThread()
+    const first = renderThread()
 
     await screen.findByRole('heading', { name: '周五实验报告汇报' })
     fireEvent.click(screen.getByRole('button', { name: '练习' }))
@@ -699,6 +704,22 @@ describe('StudyThreadPage (V4 multi-pane workbench)', () => {
     fireEvent.click(within(practicePane).getByRole('button', { name: '记入笔记' }))
     const draftBody = screen.getByLabelText('作品笔记正文') as HTMLTextAreaElement
     expect(draftBody.value).toContain('相关性不等于因果性。')
+    first.unmount()
+
+    const reloadedResponse = {
+      threadId: 'thread-dc690bdda0044b4ab4e0c9cb0ada34e3',
+      unitId: 'unit-1',
+      status: 'ready',
+      pack,
+      submissions: { 'item-1': result },
+    }
+    getPracticePackMock.mockResolvedValue(reloadedResponse)
+    renderThread()
+    await screen.findByRole('heading', { name: '周五实验报告汇报' })
+    const reloadedPane = screen.getByRole('region', { name: '练习' })
+    expect(await within(reloadedPane).findByText('回答正确')).toBeInTheDocument()
+    expect(within(reloadedPane).getByRole('button', { name: '正确' })).toBeDisabled()
+    expect(within(reloadedPane).getByRole('button', { name: '错误' })).toBeDisabled()
   })
 
   it('degrades honestly when bound artifact note is deleted or thread returns 404', async () => {
