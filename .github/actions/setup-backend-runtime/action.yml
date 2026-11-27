@@ -18,5 +18,8 @@ runs:
       shell: bash
       working-directory: ${{ github.workspace }}
       run: |
-        python -m venv backend/.venv
+        # `python3`, not `python`: GitHub-hosted images ship a /usr/bin/python
+        # alias that a self-hosted image does not, and the interpreter that
+        # setup-python puts on PATH is `python3` on both.
+        python3 -m venv backend/.venv
         backend/.venv/bin/python -m pip install -e './backend[dev]'
