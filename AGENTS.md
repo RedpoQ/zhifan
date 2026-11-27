@@ -36,6 +36,7 @@ Do not expand into generic RAG chat, cloud collaboration, or an agent platform w
 - 提交或交付前：`.claude/skills/zhifan-change-verification/SKILL.md`。
 - 任务状态与派发按 `docs/GIT_WORKFLOW.md`。不要另建 handoff、TASK_LEDGER 或重复任务状态副本。
 - Issue 领取、Owner、交接、blocked 恢复与关闭由 Root 按 `docs/GIT_WORKFLOW.md` 执行；Ready 不等于授权。
+- 权限、凭据、付费模型、用户数据、破坏性操作与停止阈值按 `docs/GIT_WORKFLOW.md`；行为规则不是安全保障。
 - 验证命令只在 `docs/TEST_GATE.md`。环境缺失报 `BLOCKED`，不安装或升级依赖。
 - 独立审查按 `docs/REVIEW_POLICY.md` §2，默认不派。用户明确要求或主代理显式启动 `.claude/skills/independent-review/SKILL.md` 时才派。
 
