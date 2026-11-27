@@ -219,10 +219,15 @@ function Invoke-Robocopy {
     param(
         [string]$Source,
         [string]$Destination,
-        [string[]]$ExtraArgs = @()
+        [string[]]$ExtraArgs = @(),
+        [switch]$IncludeBuiltFiles
     )
 
     Ensure-Directory -Path $Destination
+    $excludedDirectories = @("__pycache__", ".pytest_cache", ".git", ".mypy_cache", ".ruff_cache")
+    if (!$IncludeBuiltFiles) {
+        $excludedDirectories += @("node_modules", "target", "dist")
+    }
     $argList = @(
         $Source,
         $Destination,
@@ -234,15 +239,8 @@ function Invoke-Robocopy {
         "/NJH",
         "/NJS",
         "/NP",
-        "/XD",
-        "__pycache__",
-        ".pytest_cache",
-        "node_modules",
-        "target",
-        "dist",
-        ".git",
-        ".mypy_cache",
-        ".ruff_cache",
+        "/XD"
+    ) + $excludedDirectories + @(
         "/XF",
         "*.pyc",
         "*.pyo",
@@ -511,9 +509,12 @@ if (![string]::IsNullOrWhiteSpace($DshRuntimeRoot)) {
     if ($dshVersion -cne "0.2.1-rc.5") {
         throw "Windows DSH runtime must use DSH 0.2.1-rc.5."
     }
-    Invoke-Robocopy -Source $dshSource -Destination (Join-Path $stagingDir "runtime\dsh") -ExtraArgs @(
-        "/XD", ".bin", ".git", ".logs", "/XF", ".env", ".npmrc"
+    $stagingDsh = Join-Path $stagingDir "runtime\dsh"
+    Invoke-Robocopy -Source $dshSource -Destination $stagingDsh -IncludeBuiltFiles -ExtraArgs @(
+        "/XJ", "/XD", ".bin", ".logs", "/XF", ".npmrc"
     )
+    Assert-PathExists -Path (Join-Path $stagingDsh "node_modules\@deepseek-ai\dsh\lib\bin.js") `
+        -Message "portable package is missing the staged DSH CLI"
 }
 
 Write-Step "Building portable Python runtime"
