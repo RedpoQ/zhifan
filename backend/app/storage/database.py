@@ -16,7 +16,26 @@ from . import migrations
 
 
 def get_default_data_dir() -> Path:
-    return Path(__file__).resolve().parents[3] / "data"
+    """Resolve the data root, honoring only an explicit isolated override.
+
+    ``ZHIFAN_IPC_DATA_DIR`` is test-only. It must be absolute and must never
+    point into the repository's real ``data/`` tree, so a launcher that forgets
+    the IPC helper cannot silently fall back to user data.
+    """
+    default = Path(__file__).resolve().parents[3] / "data"
+    raw = os.environ.get("ZHIFAN_IPC_DATA_DIR", "").strip()
+    if not raw:
+        return default
+    configured = Path(raw)
+    if not configured.is_absolute():
+        raise RuntimeError("ZHIFAN_IPC_DATA_DIR must be an absolute path")
+    resolved = configured.resolve()
+    real = default.resolve()
+    if resolved == real or real in resolved.parents:
+        raise RuntimeError(
+            "ZHIFAN_IPC_DATA_DIR must not point into the repository data/ root"
+        )
+    return resolved
 
 
 def get_default_database_path() -> Path:
