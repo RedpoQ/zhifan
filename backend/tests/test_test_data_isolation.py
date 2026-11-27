@@ -196,6 +196,70 @@ def test_I4_subprocess_inherits_the_same_isolated_root():
     )
 
 
+def test_I6_subprocess_env_isolates_without_helper_call(tmp_path: Path):
+    backend_dir = str(Path(database.__file__).resolve().parents[2])
+    isolated = tmp_path / "isolated-data"
+    code = (
+        "import json\n"
+        "from app.storage import database\n"
+        "print(json.dumps({'root': str(database.get_default_data_dir()),"
+        " 'db': str(database.get_default_database_path())}))\n"
+    )
+    env = os.environ.copy()
+    env["PYTHONPATH"] = backend_dir + os.pathsep + env.get("PYTHONPATH", "")
+    env["ZHIFAN_IPC_DATA_DIR"] = str(isolated)
+    proc = subprocess.run(
+        [sys.executable, "-c", code],
+        cwd=backend_dir,
+        env=env,
+        capture_output=True,
+        text=True,
+        timeout=60,
+    )
+    assert proc.returncode == 0, f"I6: subprocess failed:\n{proc.stderr}"
+    info = json.loads(proc.stdout.strip().splitlines()[-1])
+    assert Path(info["root"]).resolve() == isolated.resolve(), (
+        "I6: ZHIFAN_IPC_DATA_DIR was ignored without the helper call"
+    )
+    assert Path(info["db"]).resolve() == (isolated / "index" / "zhifan.sqlite3").resolve()
+
+
+def test_I7_subprocess_env_rejects_formal_data_root():
+    backend_dir = str(Path(database.__file__).resolve().parents[2])
+    code = "from app.storage import database; print(database.get_default_data_dir())"
+    env = os.environ.copy()
+    env["PYTHONPATH"] = backend_dir + os.pathsep + env.get("PYTHONPATH", "")
+    env["ZHIFAN_IPC_DATA_DIR"] = str(_real_root().resolve())
+    proc = subprocess.run(
+        [sys.executable, "-c", code],
+        cwd=backend_dir,
+        env=env,
+        capture_output=True,
+        text=True,
+        timeout=60,
+    )
+    assert proc.returncode != 0, "I7: formal data root was accepted"
+    assert "must not point" in proc.stderr, proc.stderr
+
+
+def test_I8_subprocess_env_rejects_relative_data_root():
+    backend_dir = str(Path(database.__file__).resolve().parents[2])
+    code = "from app.storage import database; print(database.get_default_data_dir())"
+    env = os.environ.copy()
+    env["PYTHONPATH"] = backend_dir + os.pathsep + env.get("PYTHONPATH", "")
+    env["ZHIFAN_IPC_DATA_DIR"] = ".logs/relative-data"
+    proc = subprocess.run(
+        [sys.executable, "-c", code],
+        cwd=backend_dir,
+        env=env,
+        capture_output=True,
+        text=True,
+        timeout=60,
+    )
+    assert proc.returncode != 0, "I8: relative data root was accepted"
+    assert "absolute path" in proc.stderr, proc.stderr
+
+
 # --- I5 --------------------------------------------------------------------
 def test_I5_standalone_server_data_stays_under_worktree_logs():
     repo_root = Path(__file__).resolve().parents[2]

@@ -9,17 +9,28 @@ import {
   submitPracticePackItem,
   type PracticePack,
   type PracticePackItem,
+  type StudyThreadCheckpoint,
   type SubmitPracticePackItemResult,
 } from '@/lib/clients/study-threads'
 
 interface ThreadPracticePackPaneProps {
   threadId: string
+  checkpoints: StudyThreadCheckpoint[]
   onAppendToNote: (text: string) => void
   onSubmitted?: () => void
 }
 
+const LEARNING_RECORD_LABELS: Record<string, string> = {
+  learning_record: '学习记录',
+  open_question: '待解决问题',
+  correction: '修正',
+  next_action: '下一步',
+  challenge_result: '挑战结果',
+}
+
 export function ThreadPracticePackPane({
   threadId,
+  checkpoints,
   onAppendToNote,
   onSubmitted,
 }: ThreadPracticePackPaneProps) {
@@ -37,8 +48,10 @@ export function ThreadPracticePackPane({
     try {
       const res = await getPracticePack(threadId, signal)
       setPack(res.status === 'ready' ? res.pack : null)
+      setResults(res.submissions)
     } catch {
       setPack(null)
+      setResults({})
     } finally {
       setLoading(false)
     }
@@ -62,7 +75,7 @@ export function ThreadPracticePackPane({
     try {
       const res = await generatePracticePack(threadId)
       setPack(res.pack)
-      setResults({})
+      setResults((current) => res.pack?.packId === pack?.packId ? current : {})
       setHintShown(false)
     } catch (reason: unknown) {
       setError(reason instanceof Error ? reason.message : '生成练习失败，请稍后重试')
@@ -256,6 +269,23 @@ export function ThreadPracticePackPane({
             )
           })}
         </ol>
+      )}
+      {checkpoints.length > 0 && (
+        <section aria-label="学习记录" className="space-y-2 border-t border-[var(--border-soft)] pt-3">
+          <h3 className="text-sm font-semibold text-[var(--ink)]">学习记录</h3>
+          <ol className="space-y-2">
+            {checkpoints.map((checkpoint) => (
+              <li key={checkpoint.id} className="rounded-control bg-[var(--surface-soft)] px-3 py-2 text-xs">
+                <span className="font-medium text-[var(--secondary)]">
+                  {LEARNING_RECORD_LABELS[checkpoint.entryKind] ?? checkpoint.entryKind}
+                </span>
+                <p className="mt-1 whitespace-pre-wrap leading-relaxed text-[var(--ink)]">
+                  {checkpoint.checkpointSummary || checkpoint.learnerQuote || checkpoint.evidenceQuote || checkpoint.nextAction}
+                </p>
+              </li>
+            ))}
+          </ol>
+        </section>
       )}
     </div>
   )

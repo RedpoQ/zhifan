@@ -4,11 +4,11 @@ import { MemoryRouter, Route, Routes, useLocation } from 'react-router-dom'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 
 import * as api from '@/lib/api'
-import type { DocumentListItem, UploadDocumentResponse } from '@/lib/api-types'
+import type { DocumentListItem, GenerateLearningUnitsResponse, UploadDocumentResponse } from '@/lib/api-types'
 import { UploadPage } from './UploadPage'
 
 const upload = { documentId: 'new', title: '本次资料', fileName: 'new.md', pageCount: 1, chunkCount: 1, status: 'ready' } as UploadDocumentResponse
-vi.mock('@/lib/api', () => ({ getDocuments: vi.fn(), getDocumentById: vi.fn() }))
+vi.mock('@/lib/api', () => ({ getDocuments: vi.fn(), getDocumentById: vi.fn(), generateLearningUnits: vi.fn() }))
 vi.mock('@/components/workspace/UploadCard', () => ({
   UploadCard: ({ onUploadStart, onUploadSuccess, onUploadError }: {
     onUploadStart: (payload: { fileName: string }) => void
@@ -43,6 +43,7 @@ function statusTexts(): string[] {
 }
 function setup(status = 'ready') {
   vi.mocked(api.getDocuments).mockResolvedValue({ documents: [item(status)], total: 1 })
+  vi.mocked(api.generateLearningUnits).mockResolvedValue({ documentId: 'B', generated: 0, units: [] })
   return renderPage()
 }
 beforeEach(() => { vi.resetAllMocks(); localStorage.clear() })
@@ -188,10 +189,55 @@ function EntryRouteProbe() {
   return <output data-testid="entry-route">{`${loc.pathname}${loc.search}`}</output>
 }
 
+function renderEntryRoute() {
+  return render(
+    <MemoryRouter initialEntries={['/upload']}>
+      <EntryRouteProbe />
+      <Routes>
+        <Route path="/upload" element={<UploadPage />} />
+        <Route path="/" element={<p>学习入口</p>} />
+      </Routes>
+    </MemoryRouter>,
+  )
+}
+
+it('prepares learning units before navigation and saves the selected document', async () => {
+  vi.mocked(api.getDocuments).mockResolvedValue({ documents: [item('ready', 'doc-a')], total: 1 })
+  let finish: ((value: GenerateLearningUnitsResponse) => void) | null = null
+  vi.mocked(api.generateLearningUnits).mockReturnValue(new Promise((resolve) => { finish = resolve }))
+  renderEntryRoute()
+
+  fireEvent.click(await screen.findByRole('button', { name: '用这份资料开始学习' }))
+  expect(api.generateLearningUnits).toHaveBeenCalledExactlyOnceWith('doc-a')
+  expect(screen.getByRole('button', { name: '正在准备学习单元…' })).toBeDisabled()
+  expect(screen.getByTestId('entry-route')).toHaveTextContent('/upload')
+  expect(localStorage.getItem('zhifan.current-document')).toBeNull()
+
+  await act(async () => {
+    finish?.({ documentId: 'doc-a', generated: 1, units: [] })
+  })
+  await waitFor(() => expect(screen.getByTestId('entry-route')).toHaveTextContent('/?documentId=doc-a'))
+  expect(JSON.parse(localStorage.getItem('zhifan.current-document')!).id).toBe('doc-a')
+})
+
+it('keeps a failed learning-unit preparation on upload with an actionable error', async () => {
+  vi.mocked(api.getDocuments).mockResolvedValue({ documents: [item('ready', 'doc-a')], total: 1 })
+  vi.mocked(api.generateLearningUnits).mockRejectedValue(new Error('无法创建单元'))
+  renderEntryRoute()
+
+  fireEvent.click(await screen.findByRole('button', { name: '用这份资料开始学习' }))
+  expect(await screen.findByRole('alert')).toHaveTextContent('无法创建单元')
+  expect(screen.getByRole('alert')).toHaveTextContent('重试')
+  expect(screen.getByTestId('entry-route')).toHaveTextContent('/upload')
+  expect(localStorage.getItem('zhifan.current-document')).toBeNull()
+  expect(screen.getByRole('button', { name: '用这份资料开始学习' })).toBeEnabled()
+})
+
 it('removes misleading breadcrumb, avoids empty copy duplication, and links to start a study thread (#160)', async () => {
   vi.mocked(api.getDocuments)
     .mockResolvedValueOnce({ documents: [], total: 0 })
     .mockResolvedValueOnce({ documents: [item('ready', 'doc-a'), item('ready', 'doc-b')], total: 2 })
+  vi.mocked(api.generateLearningUnits).mockResolvedValue({ documentId: 'doc-a', generated: 0, units: [] })
 
   const emptyView = renderPage()
   expect(await screen.findByText('还没有已保存的资料')).toBeInTheDocument()
@@ -208,10 +254,9 @@ it('removes misleading breadcrumb, avoids empty copy duplication, and links to s
     </MemoryRouter>,
   )
 
-  const startLinks = await screen.findAllByRole('link', { name: '用这份资料开始学习' })
-  expect(startLinks).toHaveLength(2)
-  expect(startLinks[0]).toHaveAttribute('href', '/?documentId=doc-a')
-  expect(startLinks[0]!.className).not.toContain('bg-[var(--primary)]')
+  const startButtons = await screen.findAllByRole('button', { name: '用这份资料开始学习' })
+  expect(startButtons).toHaveLength(2)
+  expect(startButtons[0]!.className).not.toContain('bg-[var(--primary)]')
 
   // UploadPage 自身不渲染任何实心主按钮，把唯一 primary 留给 UploadCard。
   const primaryInPage = Array.from(container.querySelectorAll('a, button')).filter((el) =>
@@ -219,7 +264,8 @@ it('removes misleading breadcrumb, avoids empty copy duplication, and links to s
   )
   expect(primaryInPage).toHaveLength(0)
 
-  await userEvent.click(startLinks[0]!)
-  expect(screen.getByTestId('entry-route')).toHaveTextContent('/?documentId=doc-a')
+  await userEvent.click(startButtons[0]!)
+  expect(api.generateLearningUnits).toHaveBeenCalledExactlyOnceWith('doc-a')
+  await waitFor(() => expect(screen.getByTestId('entry-route')).toHaveTextContent('/?documentId=doc-a'))
   expect(JSON.parse(localStorage.getItem('zhifan.current-document')!).id).toBe('doc-a')
 })

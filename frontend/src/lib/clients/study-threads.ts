@@ -516,6 +516,10 @@ export interface PracticePackResponse {
   reason?: string
 }
 
+export interface PracticePackReadResponse extends PracticePackResponse {
+  submissions: Record<string, SubmitPracticePackItemResult>
+}
+
 export interface SubmitPracticePackItemInput {
   idempotencyKey: string
   selectedKey?: string | null
@@ -551,8 +555,8 @@ export interface SubmitPracticePackItemResult {
 export function getPracticePack(
   threadId: string,
   signal?: AbortSignal,
-): Promise<PracticePackResponse> {
-  return request<PracticePackResponse>({
+): Promise<PracticePackReadResponse> {
+  return request<PracticePackReadResponse>({
     method: 'GET',
     path: `/api/study-threads/${encodeURIComponent(threadId)}/practice-pack`,
     signal,

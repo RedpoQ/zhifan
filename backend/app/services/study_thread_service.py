@@ -96,6 +96,7 @@ from app.storage.study_thread_repository import (
     insert_thread,
     list_challenges,
     list_checkpoints,
+    list_practice_pack_submission_receipts,
     list_threads as _list_thread_rows,
     next_challenge_sequence,
     next_checkpoint_sequence,
@@ -2994,6 +2995,7 @@ def get_practice_pack(thread_id: str, *, db_path: Path | str) -> dict[str, Any]:
                 "status": "missing",
                 "pack": None,
                 "reason": "thread_has_no_source_unit",
+                "submissions": {},
             }
         status, detail = _source_status(conn, source)
         if status != "ready":
@@ -3004,6 +3006,7 @@ def get_practice_pack(thread_id: str, *, db_path: Path | str) -> dict[str, Any]:
                 "pack": None,
                 "reason": f"source_{status}",
                 "detail": detail,
+                "submissions": {},
             }
         pack = _find_active_pack(conn, thread)
         if pack is None:
@@ -3013,13 +3016,29 @@ def get_practice_pack(thread_id: str, *, db_path: Path | str) -> dict[str, Any]:
                 "status": "missing",
                 "pack": None,
                 "reason": "not_generated",
+                "submissions": {},
             }
         return {
             "threadId": identifier,
             "unitId": str(unit_id),
             "status": "ready",
             "pack": pack,
+            "submissions": _pack_submissions(conn, identifier, pack),
         }
+
+
+def _pack_submissions(
+    conn: sqlite3.Connection, thread_id: str, pack: Mapping[str, Any]
+) -> dict[str, dict[str, Any]]:
+    item_ids = [str(item["itemId"]) for item in pack.get("items") or []]
+    submissions: dict[str, dict[str, Any]] = {}
+    for row in list_practice_pack_submission_receipts(
+        conn, thread_id=thread_id, item_ids=item_ids
+    ):
+        result = _load_json(row["result_json"], None)
+        if isinstance(result, dict) and result.get("itemId") in item_ids:
+            submissions[str(result["itemId"])] = result
+    return submissions
 
 
 def _find_pack_item(pack: Mapping[str, Any], item_id: str) -> dict[str, Any]:
@@ -3136,7 +3155,7 @@ def _submit_pack_answer_in_tx(
             },
             timestamp=timestamp,
             # One attempt per client submission: the submit receipt is the retry
-            # boundary, and a fresh submission to the same item is a new attempt.
+            # boundary, and the service rejects a fresh key for an answered item.
             idempotency_key=f"pack:{idempotency_key}",
             hint_used=hint_used,
             choice_selection=answer_service.ChoiceSelection(
@@ -3179,7 +3198,8 @@ def submit_practice_pack_item(
     One ``BEGIN IMMEDIATE`` transaction commits the Attempt + (on wrong/hint)
     weakness, the learning observation, the FSRS ``again`` schedule and the
     command receipt together - a failure in any owner rolls everything back and
-    a retry replays the committed receipt exactly once.
+    a retry replays the committed receipt exactly once. A new key for an item
+    that already has a committed receipt is rejected before any Attempt write.
     """
     identifier = _require_id(thread_id, what="学习线程标识")
     item_identifier = _require_id(item_id, what="题包题目标识")
@@ -3214,6 +3234,15 @@ def submit_practice_pack_item(
         thread = _require_thread(conn, identifier)
         pack = _load_current_pack(conn, thread)
         item = _find_pack_item(pack, item_identifier)
+        if list_practice_pack_submission_receipts(
+            conn, thread_id=identifier, item_ids=[item_identifier]
+        ):
+            raise StudyThreadError(
+                "PRACTICE_PACK_ITEM_ALREADY_SUBMITTED",
+                "这道题已经提交过，请重新读取题包。",
+                409,
+                details={"threadId": identifier, "itemId": item_identifier},
+            )
         option_map = {str(option["key"]): option for option in item["options"]}
         if selected not in option_map:
             raise StudyThreadError(
