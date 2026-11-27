@@ -37,7 +37,6 @@ from app.services.agent.run_service import AgentError, RunService
 from app.services.agent.runtime_adapter import RuntimeUnavailable
 from app.services.agent.skills.routing import route_skill
 from app.services.agent.teaching import COMPATIBLE_SKILLS, TeachingMode, effective_teaching_mode
-from app.services.agent.tools import ToolRisk
 from app.services.agent.provider_service import (
     ProviderConfigService,
     ProviderDraft,
@@ -629,15 +628,13 @@ def create_run(request: RunCreateRequest, response: Response) -> RunResponse:
     requested_mode = TeachingMode(request.teachingMode or TeachingMode.GUIDED)
     teaching_mode = effective_teaching_mode(requested_mode, request.input)
     runtime_kind = str(getattr(adapter, "kind", "unknown"))
+    supports_native_skills = bool(getattr(adapter, "supports_native_skills", False))
     skill_route = route_skill(
         mode=teaching_mode,
         learner_request=request.input,
         facts={},
         compatible=COMPATIBLE_SKILLS[teaching_mode],
-        agent_selects=(
-            runtime_kind == "native"
-            or bool(getattr(adapter, "supports_native_skills", False))
-        ),
+        agent_selects=runtime_kind == "native" or supports_native_skills,
     )
     teaching_context: dict[str, object] = {
         "mode": teaching_mode.value,
@@ -662,8 +659,8 @@ def create_run(request: RunCreateRequest, response: Response) -> RunResponse:
             config=snapshot,
             context=run_context,
             selected_tools=(
-                tuple(spec.name for spec in services.catalog.all() if spec.risk is ToolRisk.READ)
-                if runtime_kind == "dsh" else services.catalog.names()
+                () if runtime_kind == "dsh" and not supports_native_skills
+                else services.catalog.names()
             ),
             authorized_material=authorized_material,
         )

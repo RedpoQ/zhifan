@@ -55,11 +55,13 @@ from app.services.agent.run_service import (
     RunService,
 )
 from app.services.agent.policy_snapshot import (
+    DSH_RUNTIME_KIND,
+    GRANT_FREE_WRITE_TOOL,
     NATIVE_RUNTIME_KIND,
     ToolPolicyReason,
     ToolPolicySnapshot,
 )
-from app.services.agent.runtime_adapter import ACTIVE_RUN_STATES, EventType
+from app.services.agent.runtime_adapter import ACTIVE_RUN_STATES, EventType, RunState
 from app.services.agent.tools import (
     ToolCatalog,
     ToolContext,
@@ -69,6 +71,7 @@ from app.services.agent.tools import (
     ToolSpec,
     WriteTarget,
 )
+from app.services.agent.tools.artifacts import committed_result, normalize_artifact_arguments
 
 logger = logging.getLogger(__name__)
 
@@ -84,12 +87,6 @@ APPLIED_STATUS = "applied"
 _REPLAY = "replay"
 _APPLY_NEW = "apply_new"
 _APPLY_CONFIRMED = "apply_confirmed"
-
-#: The single grant-free WRITE tool. Every other WRITE tool keeps the guarded
-#: default (forced authorization) even if its ``requires_grant`` was left at the
-#: ``ToolSpec`` default of ``False``; READ/PROPOSE honour ``requires_grant``
-#: exactly as before.
-GRANT_FREE_WRITE_TOOL = "artifact.create"
 
 #: How long a waiting live run sleeps before re-reading the action row. The
 #: persisted row is the decision source; the wake-up event only shortens the
@@ -217,6 +214,7 @@ class ActionDispatcher:
         run_id: str,
         tool_name: str,
         command: WriteCommand,
+        policy: ToolPolicySnapshot | None = None,
     ) -> ActionRecord:
         """Record a proposal without any side effect.
 
@@ -226,7 +224,7 @@ class ActionDispatcher:
         fingerprint is a hard conflict, exactly like a dispatch retry.
         """
 
-        self._require_policy(run_id, tool_name, arguments=command.payload)
+        self._require_policy(run_id, tool_name, arguments=command.payload, policy=policy)
         self._catalog.require(tool_name)
         fingerprint = fingerprint_of(tool_name, command)
         with self._store.write_transaction() as txn:
@@ -432,6 +430,50 @@ class ActionDispatcher:
 
         return self._runs.resume_after_confirmation(run_id)
 
+    def execute_live_proposal(
+        self, *, run_id: str, tool_name: str, call_id: str, idempotency_key: str,
+        arguments: Mapping[str, object], policy: ToolPolicySnapshot | None = None,
+        should_stop: Callable[[], bool],
+    ) -> ToolResult | None:
+        """Wait for the existing decision path, then execute the same proposal."""
+
+        run = self._runs.require_active(run_id)
+        self._require_policy(run_id, tool_name, policy=policy)
+        spec = self._catalog.require(tool_name)
+        if should_stop():
+            return None
+        plan = (
+            spec.proposal_plan(arguments, run.context)
+            if spec.native_proposal and spec.proposal_plan is not None else None
+        )
+        if plan is None:
+            raise ToolNotAllowed(
+                f"{tool_name} has no proposal plan",
+                detail={"reason": "invalid_arguments", "tool": tool_name},
+            )
+        command = WriteCommand(
+            command_id=call_id, idempotency_key=idempotency_key,
+            payload=plan.payload, target=plan.target,
+        )
+        action = self.propose(run_id=run_id, tool_name=tool_name, command=command, policy=policy)
+        if self.enter_native_wait(run_id).state != RunState.AWAITING_CONFIRMATION:
+            return None
+        try:
+            decision = self.await_decision(action.id, should_stop=should_stop)
+            if should_stop() or decision in (DECISION_CANCELLED, DECISION_GONE):
+                return None
+            if decision == DECISION_REJECTED:
+                result = ToolResult(payload={"status": "rejected", "actionId": action.id, "tool": tool_name})
+            else:
+                result = self.complete_native_proposal(
+                    action.id, run_id=run_id, tool_name=tool_name, command=command,
+                )
+        except RunNotActive:
+            return None
+        finally:
+            resumed = self.leave_native_wait(run_id)
+        return result if resumed.state in ACTIVE_RUN_STATES else None
+
     def complete_native_proposal(
         self,
         action_id: str,
@@ -581,7 +623,7 @@ class ActionDispatcher:
         spec = self._catalog.require(tool_name)
         if spec.risk is not ToolRisk.READ or spec.requires_grant:
             raise ToolNotAllowed(
-                "MCP stdio exposes only grant-free read tools",
+                "this entry accepts grant-free read tools only",
                 detail={"reason": "not_a_read_tool", "tool": tool_name},
             )
         if spec.handler is None:  # pragma: no cover - catalog.require already refused
@@ -595,6 +637,24 @@ class ActionDispatcher:
             authorized_material=resolved_policy.authorized_material,
         )
         return spec.handler(context, arguments)
+
+    def execute_artifact(
+        self, *, run_id: str, call_id: str, idempotency_key: str,
+        arguments: Mapping[str, object], policy: ToolPolicySnapshot | None,
+    ) -> ToolResult:
+        """Return the stored artifact for a model call or its replay."""
+
+        result = self.dispatch(
+            run_id=run_id, tool_name=GRANT_FREE_WRITE_TOOL,
+            command=WriteCommand(
+                command_id=call_id, idempotency_key=idempotency_key,
+                payload=normalize_artifact_arguments(arguments),
+            ),
+            policy=policy,
+        )
+        if not result.resource_ids:
+            raise ToolNotAllowed("artifact.create reported no stored resource")
+        return committed_result(self._context, result.resource_ids[0])
 
     def dispatch(
         self,
@@ -640,15 +700,10 @@ class ActionDispatcher:
         # 3. tool must exist and be available
         spec = self._catalog.require(tool_name)
 
-        # 3b. a Native-only proposal is executable only by the live run that
-        # made it, through ``complete_native_proposal``. The generic entry keeps
-        # serving every other caller (and non-Native runs), but a granted command
-        # must not become a second execution path for these two tools on a
-        # Native run: the grant is an authorization to run *that* confirmed
-        # proposal, not a way around the waiting run's transaction.
-        if spec.native_proposal and run.runtime_kind == NATIVE_RUNTIME_KIND:
+        # The waiting Native or DSH run holds the approved command in memory.
+        if spec.native_proposal and run.runtime_kind in {NATIVE_RUNTIME_KIND, DSH_RUNTIME_KIND}:
             raise ToolNotAllowed(
-                "this action can only be executed by the live Native run that proposed it",
+                "this action can only be executed by the live run that proposed it",
                 detail={"reason": "native_proposal_only", "tool": tool_name},
             )
 
@@ -666,10 +721,7 @@ class ActionDispatcher:
 
         # 5. authorization: consume the one-shot grant
         # ``artifact.create`` is the only grant-free WRITE tool
-        # (``requires_grant=False``), and it is the only Native write, so the
-        # Native path reaches this line without a grant. Every other WRITE tool
-        # keeps the guarded default of forced authorization, and READ/PROPOSE
-        # honour ``requires_grant`` exactly.
+        # (``requires_grant=False``). The other writes require authorization.
         scope = self._scope_for_command(run_id, tool_name, command)
         if _requires_authorization(spec):
             self._authorizations.consume(

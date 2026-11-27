@@ -341,11 +341,10 @@ def test_dsh_wire_protocol_carries_no_tool_surface(tmp_path: Path) -> None:
     assert texts[1] == persona_patch_text()
     assert 2 <= len(texts) <= 3
 
-    # DSH policy remains fail-closed: without authorized material there are no
-    # domain reads, and MCP never exposes direct writes. The wire protocol itself
-    # still carries only sessionId + contentBlocks.
     policy = settled.config["toolPolicy"]
-    assert {decision["tool"] for decision in policy["decisions"] if decision["allowed"]} == set()
+    assert {decision["tool"] for decision in policy["decisions"] if decision["allowed"]} == {
+        "artifact.create", "note.create", "note.patch",
+    }
 
 
 # ---------------------------------------------------------------------------

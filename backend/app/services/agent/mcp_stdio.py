@@ -1,4 +1,4 @@
-"""Minimal MCP stdio server that exposes the read-only tool catalog.
+"""Per-run MCP stdio server for the Learning Profile's domain tools.
 
 Why hand-written instead of the official ``mcp`` package: the product must not
 grow a dependency for this newline-delimited JSON-RPC subset. The server
@@ -18,15 +18,9 @@ Rules from the Desktop V1 contracts and the DSH trial:
 * **stdout carries protocol frames only.** Diagnostics go to ``stderr``; a single
   stray ``print`` would corrupt the stream, so nothing here writes to stdout
   except complete JSON-RPC frames.
-* **A unavailable tool never fakes success.** A tool that is declared but not
-  implemented answers with ``isError: true`` and the missing dependency, so the
-  model sees a failed call instead of a fabricated save.
-* **Only the run's policy-approved reads are listed.** The server receives a
-  frozen ``ToolPolicySnapshot`` and authorized material from the parent run.
-  Every call re-checks durable run state through ``ActionDispatcher.execute_read``.
-* **A write tool is never reachable here.** MCP stdio has no proposal, confirmation,
-  idempotency key or grant. The dispatcher refuses non-read tools before a handler
-  runs, so a new write tool cannot become exposed by adding it to the catalog.
+* The frozen run policy controls tool discovery and every invocation.
+* ActionDispatcher owns scoped reads, artifact commits and live note proposals.
+  Note proposals use the same confirmation path as Native.
 * **A cancelled call has no result.** The response for a cancelled request is not
   written at all (the client has abandoned it), and shutdown on EOF does not wait
   for in-flight work to finish producing a half-written answer.
@@ -54,7 +48,11 @@ from app.services.agent.learning_profile import (
     MCP_SERVER_NAME,
     McpRunConfig,
 )
-from app.services.agent.policy_snapshot import ToolPolicySnapshot
+from app.services.agent.policy_snapshot import (
+    GRANT_FREE_WRITE_TOOL,
+    ToolPolicySnapshot,
+    is_dsh_write_tool,
+)
 from app.services.agent.run_service import AgentError, RunService
 from app.services.agent.run_credential_delivery import write_private_text
 from app.services.agent.tools import (
@@ -62,6 +60,7 @@ from app.services.agent.tools import (
     ToolContext,
     ToolNotAllowed,
     ToolResourceNotFound,
+    ToolResult,
     ToolRisk,
     ToolSpec,
     build_default_catalog,
@@ -138,6 +137,7 @@ class McpStdioServer:
         self._server_version = server_version
         self._instructions = instructions
         self._write_lock = threading.Lock()
+        self._action_lock = threading.Lock()
         self._state_lock = threading.Lock()
         self._calls: dict[Any, _Call] = {}
         self._workers: list[threading.Thread] = []
@@ -265,8 +265,10 @@ class McpStdioServer:
             if (
                 spec.name not in self._policy.allowed_tools
                 or not spec.available
-                or spec.risk is not ToolRisk.READ
-                or spec.requires_grant
+                or not (
+                    (spec.risk is ToolRisk.READ and not spec.requires_grant)
+                    or is_dsh_write_tool(spec)
+                )
             ):
                 continue
             tools.append(
@@ -337,12 +339,7 @@ class McpStdioServer:
                 self._note(f"call {call.request_id} cancelled before start")
                 return
             try:
-                result = self._dispatcher.execute_read(
-                    run_id=self._run_id,
-                    tool_name=spec.name,
-                    arguments=arguments,
-                    policy=self._policy,
-                )
+                result = self._execute(call, spec, arguments)
             except ToolNotAllowed as exc:
                 self._respond(
                     call,
@@ -388,15 +385,42 @@ class McpStdioServer:
                 # the stream entirely rather than answering a dead request.
                 self._note(f"call {call.request_id} cancelled; dropping result")
                 return
-            self._respond(
-                call,
-                _result_frame(call.request_id, _success_result(spec, result)),
+            if result is None:
+                return
+            payload = (
+                _error_result("The learner rejected the proposal.", data=result.payload)
+                if result.payload.get("status") == "rejected" else _success_result(spec, result)
             )
+            self._respond(call, _result_frame(call.request_id, payload))
         finally:
             current = threading.current_thread()
             with self._state_lock:
                 self._calls.pop(call.request_id, None)
                 self._workers = [worker for worker in self._workers if worker is not current]
+
+    def _execute(self, call: _Call, spec: ToolSpec, arguments: Mapping[str, object]) -> ToolResult | None:
+        if not is_dsh_write_tool(spec):
+            return self._dispatcher.execute_read(
+                run_id=self._run_id, tool_name=spec.name, arguments=arguments, policy=self._policy,
+            )
+
+        def stopped() -> bool:
+            return call.cancelled.is_set() or self._closing.is_set()
+
+        with self._action_lock:
+            if stopped():
+                return None
+            call_id = str(call.request_id)
+            key = f"{self._run_id}:mcp:{call_id}"
+            if spec.name == GRANT_FREE_WRITE_TOOL:
+                return self._dispatcher.execute_artifact(
+                    run_id=self._run_id, call_id=call_id, idempotency_key=key,
+                    arguments=arguments, policy=self._policy,
+                )
+            return self._dispatcher.execute_live_proposal(
+                run_id=self._run_id, tool_name=spec.name, call_id=call_id, idempotency_key=key,
+                arguments=arguments, policy=self._policy, should_stop=stopped,
+            )
 
     def _cancel(self, request_id: Any, reason: str) -> bool:
         with self._state_lock:

@@ -55,6 +55,114 @@ _DEFAULT_ARTIFACT_KIND = "openui"
 _TOOL_ARTIFACT_KINDS = ("openui", "lesson")
 
 
+_ARTIFACT_ENVELOPE_KEYS = frozenset({"id", "component", "props"})
+
+#: Slider defaults for a missing/invalid ``step``. The catalog requires a
+#: positive step; 100 divisions of the range is a predictable, readable default
+#: that stays inside the catalog's own bounds.
+_SLIDER_DEFAULT_DIVISIONS = 100
+_SLIDER_MIN_STEP = 0.001
+_SLIDER_MAX_STEP = 1_000_000.0
+
+
+def _is_number(value: object) -> bool:
+    return isinstance(value, (int, float)) and not isinstance(value, bool)
+
+
+def _adopt_legacy_field(
+    props: dict[str, object], canonical: str, legacy: str
+) -> None:
+    """Move a legacy prop to its canonical name; canonical always wins.
+
+    When both names are present the canonical value is kept and the legacy key
+    is removed, so the frontend validator never sees an unknown prop alias.
+    """
+
+    if canonical in props and props[canonical] is not None:
+        props.pop(legacy, None)
+        return
+    if legacy in props:
+        props[canonical] = props.pop(legacy)
+    else:
+        props.pop(legacy, None)
+
+
+def _default_slider_step(minimum: object, maximum: object) -> float:
+    if _is_number(minimum) and _is_number(maximum):
+        span = float(maximum) - float(minimum)
+        if span > 0:
+            return min(_SLIDER_MAX_STEP, max(_SLIDER_MIN_STEP, span / _SLIDER_DEFAULT_DIVISIONS))
+    return 1.0
+
+
+def _canonical_component_props(
+    component: str, props: Mapping[str, object]
+) -> dict[str, object]:
+    """Translate the legacy prompt field names into the v1 catalog contract."""
+
+    canonical = dict(props)
+    if component == "comparison":
+        _adopt_legacy_field(canonical, "leftLabel", "leftTitle")
+        _adopt_legacy_field(canonical, "rightLabel", "rightTitle")
+    elif component == "hint":
+        _adopt_legacy_field(canonical, "summary", "title")
+        _adopt_legacy_field(canonical, "body", "text")
+    elif component == "slider":
+        _adopt_legacy_field(canonical, "value", "initialValue")
+        # ``title`` was a legacy stand-in for the required label: canonical
+        # ``label`` wins, and ``title`` is only used when no label was sent.
+        _adopt_legacy_field(canonical, "label", "title")
+        step = canonical.get("step")
+        if not (_is_number(step) and float(step) > 0):
+            canonical["step"] = _default_slider_step(
+                canonical.get("min"), canonical.get("max")
+            )
+    return canonical
+
+
+def normalize_artifact_arguments(arguments: Mapping[str, object]) -> dict[str, object]:
+    """Ensure ``blocks`` items carry ``id``/``props`` and v1 catalog fields.
+
+    Older prompts told the model to use ``leftTitle``/``rightTitle``, a hint's
+    ``title``/``text`` and a slider's ``initialValue`` with an optional ``step``.
+    The runtime keeps those runs usable by translating them, preferring the
+    canonical field when both are present.
+    """
+
+    normalized = dict(arguments)
+    raw_blocks = normalized.get("blocks")
+    if not isinstance(raw_blocks, list):
+        return normalized
+    blocks: list[object] = []
+    for index, entry in enumerate(raw_blocks, start=1):
+        if not isinstance(entry, Mapping):
+            blocks.append(entry)
+            continue
+        item = dict(entry)
+        if not isinstance(item.get("id"), str) or not str(item.get("id")).strip():
+            item["id"] = f"el_{index}"
+        raw_props = item.get("props")
+        if isinstance(raw_props, Mapping):
+            props = dict(raw_props)
+        else:
+            props = {
+                key: value
+                for key, value in item.items()
+                if key not in _ARTIFACT_ENVELOPE_KEYS
+            }
+        component = item.get("component")
+        if isinstance(component, str):
+            props = _canonical_component_props(component, props)
+        item = {
+            "id": item["id"],
+            "component": component,
+            "props": props,
+        }
+        blocks.append(item)
+    normalized["blocks"] = blocks
+    return normalized
+
+
 def _artifact_blocks(arguments: Mapping[str, object]) -> list[object]:
     blocks = arguments.get("blocks")
     if not isinstance(blocks, list) or any(
