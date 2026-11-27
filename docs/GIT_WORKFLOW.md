@@ -22,6 +22,63 @@ Each fact has one owner. Do not copy it into handoffs or local ledgers.
 
 Backlog 或 Ready 不等于执行授权。Issue 不记录实时终端状态，Herdr 不替代代码或验收证据。
 
+## Issue lifecycle
+
+Use the existing `state:可开工`、`ready`、`in-progress`、`needs-decision` and `ready-for-uat` labels. Do not add a second status field or ledger.
+
+### Claim
+
+Only Root or the user assigns the Owner. An Owner does not self-claim. Claim only when all of these are true:
+
+1. The Issue has a goal, scope, acceptance criteria, dependencies, Owner, authorization and budget.
+2. The user has given explicit authorization for this task. A Ready label is not authorization.
+3. The Issue has no assignee and no `in-progress` label.
+4. Root has confirmed the base SHA, task branch, worktree, shared resources and applicable [`TEST_GATE.md`](TEST_GATE.md) row.
+5. No unresolved approval is required for credentials, paid models, user data or destructive operations.
+
+Root sets the assignee, adds `in-progress`, and records the real terminal or agent and worktree on the Herdr task board. The Issue does not copy live execution status.
+
+### Ownership and handoff
+
+The Issue assignee is the durable Owner. The Herdr board `agent` field identifies the current execution instance. The Owner may change only authorized paths and commit only in the assigned worktree and branch.
+
+Only Root hands off a task:
+
+1. The current Owner has stopped or is unavailable, and Root has stopped its terminals and child agents.
+2. Root records the current SHA, tree, worktree, uncommitted work and validation evidence.
+3. Root clears the assignee and removes `in-progress`, then leaves one handoff comment on the Issue.
+4. A new Owner must satisfy the claim conditions before Root assigns the Issue and restores `in-progress`.
+
+### Blocked and recovery
+
+When a stop condition is met, stop attempts and record the blocker in two places with different jobs:
+
+- The Issue comment is the durable record: blocker class, evidence, attempted actions, recovery condition and who must act.
+- The Herdr step is `blocked`: its note contains a short summary and the Issue comment link.
+
+Add `needs-decision` only when a user decision is required. Do not create a blocked document or ledger.
+
+Recovery requires:
+
+1. The recorded condition is resolved and the user or Root gives new explicit authorization.
+2. Root confirms the recovery basis in the Issue comment and removes `needs-decision` when applicable.
+3. The Herdr step returns to `working`.
+4. The Owner resumes the same branch and worktree, or Root rechecks the base and assigns a new worktree if the tree or environment is no longer valid.
+5. Only changed, failed, untraceable or unexecuted required checks are rerun. Valid same-tree evidence is reused.
+
+### Close
+
+Only Root or the user closes an Issue. Close only when:
+
+1. Every acceptance condition is complete. Anything not run remains `NOT RUN` or `BLOCKED` and prevents closure.
+2. The candidate PR is merged and the merge commit is the accepted object.
+3. PR CI and post-merge main CI pass for the required scope.
+4. Failure logs, approvals, blockers and recovery records are traceable.
+5. No unresolved safety, data, contract or release blocker remains.
+6. `in-progress` is removed. Remove `ready-for-uat` after acceptance when it was used.
+
+The closing comment links the Issue, PR, merge commit and CI result. Do not write a handoff.
+
 ## Task ownership and parallel dispatch
 
 Root owns the task board and the repository; a single task may be handled by Root directly.
