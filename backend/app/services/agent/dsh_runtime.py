@@ -52,6 +52,13 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any, Callable, Mapping, Sequence
 
+from app.services.agent.learning_profile import (
+    MODEL_TOOL_NAMES,
+    READY_FILENAME,
+    publish_run_skills,
+    run_skill_patch_text,
+    validate_profile_receipt,
+)
 from app.services.agent.prompt import build_prompt, build_system_prompt, render_dsh_persona_patch
 from app.services.agent.run_credential_delivery import write_private_text
 from app.services.agent.run_service import RunInterrupted
@@ -135,6 +142,9 @@ class DshRuntimeConfig:
     profile: str = DEFAULT_PROFILE
     patches: tuple[Path, ...] = ()
     env: Mapping[str, str] = field(default_factory=dict)
+    #: Static Learning Profile assets. ``None`` preserves the convergence-only
+    #: adapter used by focused tests and the rollback path.
+    profile_root: Path | None = None
     #: Per-run launch preparation (credential delivery). ``None`` means "launch
     #: with the static ``patches``/``env`` only" - the mode the adapter's own
     #: tests use, and the mode a future non-credential runtime would use.
@@ -153,6 +163,8 @@ class DshRuntimeConfig:
         root = Path(self.home_root)
         if not root.is_absolute():
             raise ValueError("home_root must be an absolute path")
+        if self.profile_root is not None and not Path(self.profile_root).is_absolute():
+            raise ValueError("profile_root must be an absolute path")
         if self.run_preparation is not None and not self.patches:
             # A credential-delivering runtime is a production runtime. Without a
             # static patch nothing replaces DSH's default tool roster (shell,
@@ -952,6 +964,11 @@ class DshRuntime:
 
     kind = "dsh"
 
+    @property
+    def supports_native_skills(self) -> bool:
+        return self._config.profile_root is not None
+
+
     def __init__(self, config: DshRuntimeConfig, *, clock: Callable[[], datetime] | None = None) -> None:
         self._config = config
         # Freeze static profile patch contents by slot position (keyed off the
@@ -1000,15 +1017,38 @@ class DshRuntime:
             persona = home / "zhifan-teaching.yaml"
             write_private_text(
                 persona,
-                render_dsh_persona_patch(build_system_prompt(request, include_artifacts=False)),
+                render_dsh_persona_patch(
+                    build_system_prompt(
+                        request,
+                        include_artifacts=False,
+                        native_skills=self._config.profile_root is not None,
+                    )
+                ),
             )
             patches = (*patches, persona)
+            receipt: Path | None = None
+            if self._config.profile_root is not None:
+                skills = home / "skills"
+                # A reused run id must not retain candidates from an older route.
+                shutil.rmtree(skills, ignore_errors=True)
+                allowed_skills = publish_run_skills(request, skills)
+                profile_run_patch = home / "zhifan-learning-profile-run.json"
+                write_private_text(
+                    profile_run_patch,
+                    run_skill_patch_text(skills, enabled=bool(allowed_skills)),
+                )
+                patches = (*patches, profile_run_patch)
+                receipt = home / READY_FILENAME
+                # A reused run id must never satisfy readiness with a stale file.
+                receipt.unlink(missing_ok=True)
 
             env = {
                 "DSH_HOME": str(home),
                 "DSH_TELEMETRY_DISABLED": "1",
                 **dict(self._config.env),
             }
+            if receipt is not None:
+                env["ZHIFAN_PROFILE_READY"] = str(receipt)
             provider_route = request.config.provider or DEFAULT_PROVIDER_ROUTE
             if preparation is not None:
                 # Child-process environment only: never os.environ. The value
@@ -1048,6 +1088,8 @@ class DshRuntime:
                     },
                     timeout_seconds=self._config.initialize_timeout_seconds,
                 )
+                if receipt is not None:
+                    validate_profile_receipt(receipt)
                 process.request(
                     "session/prompt",
                     {
@@ -1083,6 +1125,9 @@ class DshRuntime:
                 callbacks=callbacks,
                 config=request.config,
                 runtime=self._config,
+                allowed_model_tools=(
+                    MODEL_TOOL_NAMES if self._config.profile_root is not None else None
+                ),
                 clock=self._clock,
                 preparation=preparation,
                 home=home,
@@ -1253,6 +1298,7 @@ class _Session:
         preparation: RunPreparation | None = None,
         home: Path | None = None,
         redactions: Sequence[str] = (),
+        allowed_model_tools: frozenset[str] | None = None,
     ) -> None:
         self.run_id = run_id
         self.session_id = session_id
@@ -1264,6 +1310,7 @@ class _Session:
         self.preparation = preparation
         self.home = home
         self._redactions = tuple(value for value in redactions if value)
+        self._allowed_model_tools = allowed_model_tools
         self._cancelled = threading.Event()
         self._finished = threading.Event()
         # ``callId -> tool name`` for this run: DSH names the tool when it is
@@ -1372,6 +1419,20 @@ class _Session:
                         elif draft.type is EventType.TOOL_PROPOSED:
                             call_id = draft.payload.get("callId")
                             tool = draft.payload.get("tool")
+                            if self._allowed_model_tools is not None and (
+                                not isinstance(tool, str) or tool not in self._allowed_model_tools
+                            ):
+                                self._finish(
+                                    RuntimeOutcome(
+                                        finish_reason=FinishReason.ERROR,
+                                        error_code="TOOL_NOT_ALLOWED",
+                                        error_message="the DSH runtime called a tool outside the Learning Profile",
+                                    )
+                                )
+                                self.process.terminate(
+                                    timeout_seconds=self.runtime_config.cancel_timeout_seconds
+                                )
+                                return
                             if isinstance(call_id, str) and isinstance(tool, str) and tool:
                                 self._tool_names[call_id] = tool
                         self.callbacks.on_event(draft)

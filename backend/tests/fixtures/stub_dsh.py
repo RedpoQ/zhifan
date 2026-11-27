@@ -44,38 +44,64 @@ def dump_config(default: bool, patch_paths: list[str]) -> int:
     extra_tool = os.environ.get("STUB_DSH_EXTRA_TOOL")
     if extra_tool:
         module_ids.append(extra_tool)
-    disabled: set[str] = set()
+
+    rows: dict[str, dict[str, object]] = {}
+    for module_id in module_ids:
+        rows[module_id] = {"name": f"@deepseek-ai/dsh-{module_id}", "disabled": False, "config": {}}
+    rows["tool-plugin-manager"]["name"] = "@deepseek-ai/dsh-plugin-manager/tools"
+    rows["timeout-policy"]["name"] = "@deepseek-ai/dsh-tool-call-timeout-policy"
+    rows["tool-result-pruner"]["name"] = "@deepseek-ai/dsh-compaction-tool-result-pruner"
+    if extra_tool:
+        rows[extra_tool]["name"] = os.environ.get(
+            "STUB_DSH_EXTRA_TOOL_NAME", f"@deepseek-ai/dsh-{extra_tool}"
+        )
+
     if not default:
         for patch_path in patch_paths:
-            lines = Path(patch_path).read_text(encoding="utf-8").splitlines()
-            for index, line in enumerate(lines[:-1]):
-                if line.startswith("- id: ") and lines[index + 1] == "  disabled: true":
-                    disabled.add(line[6:])
+            text = Path(patch_path).read_text(encoding="utf-8")
+            try:
+                overlay = json.loads(text)
+            except ValueError:
+                lines = text.splitlines()
+                for index, line in enumerate(lines[:-1]):
+                    if line.startswith("- id: ") and lines[index + 1] == "  disabled: true":
+                        rows[line[6:]]["disabled"] = True
+                continue
+            for operation in overlay:
+                for inserted in operation.get("insert", []):
+                    rows[inserted["id"]] = {
+                        "name": inserted["name"],
+                        "disabled": inserted.get("disabled", False),
+                        "config": inserted.get("config", {}),
+                    }
+                module_id = operation.get("id")
+                if module_id in rows:
+                    if "disabled" in operation:
+                        rows[module_id]["disabled"] = operation["disabled"]
+                    rows[module_id]["config"].update(operation.get("config", {}))
+
     override_id = os.environ.get("STUB_DSH_OVERRIDE_ID")
     override_name = os.environ.get("STUB_DSH_OVERRIDE_NAME")
-    for module_id in module_ids:
-        if module_id == override_id and override_name is not None:
-            name = override_name
-        elif module_id == "tool-plugin-manager":
-            name = "@deepseek-ai/dsh-plugin-manager/tools"
-        elif module_id == "timeout-policy":
-            name = "@deepseek-ai/dsh-tool-call-timeout-policy"
-        elif module_id == "tool-result-pruner":
-            name = "@deepseek-ai/dsh-compaction-tool-result-pruner"
-        elif module_id == extra_tool:
-            name = os.environ.get(
-                "STUB_DSH_EXTRA_TOOL_NAME", f"@deepseek-ai/dsh-{module_id}"
-            )
-        elif module_id.startswith("tool-"):
-            name = f"@deepseek-ai/dsh-{module_id}"
-        else:
-            name = f"@deepseek-ai/dsh-{module_id}"
+    forced = os.environ.get("STUB_DSH_FORCE_ENABLED_ID")
+    for module_id, row in rows.items():
+        name = override_name if module_id == override_id and override_name is not None else row["name"]
+        disabled = bool(row["disabled"]) or module_id == "tool-plugin-manager"
+        if module_id == forced:
+            disabled = False
         print(f"- id: {module_id}")
         print(f"  name: '{name}'")
-        if (
-            module_id in disabled or module_id == "tool-plugin-manager"
-        ) and module_id != os.environ.get("STUB_DSH_FORCE_ENABLED_ID"):
+        if disabled:
             print("  disabled: true")
+        config = row["config"]
+        if config:
+            print("  config:")
+            for key, value in config.items():
+                if isinstance(value, bool):
+                    print(f"    {key}: {str(value).lower()}")
+                elif isinstance(value, list):
+                    print(f"    {key}: {json.dumps(value)}")
+                else:
+                    print(f"    {key}: '{value}'")
     return 0
 
 

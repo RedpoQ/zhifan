@@ -45,6 +45,12 @@ from app.api import agent as agent_api
 from app.services.agent import dsh_runtime as dsh_runtime_module
 from app.services.agent import wiring
 from app.services.agent.dsh_runtime import DshRuntime, DshRuntimeConfig
+from app.services.agent.learning_profile import (
+    PLUGIN_ID,
+    PROFILE_DIRNAME,
+    PROFILE_ID,
+    PROFILE_PATCH_FILENAME,
+)
 from app.services.agent.memory_store import MemoryAgentStore
 from app.services.agent.provider_service import (
     CREDENTIAL_MISSING,
@@ -1031,6 +1037,14 @@ def test_assembly_runtime_satisfies_runtime_adapter_contract(tmp_path: Path) -> 
     text = convergence.read_text(encoding="utf-8")
     for module_id in CONVERGENCE_DISABLED_MODULES:
         assert f"- id: {module_id}\n  disabled: true" in text
+    profile_patch = Path(config.patches[1])
+    assert profile_patch.name == PROFILE_PATCH_FILENAME
+    assert profile_patch.is_file()
+    assert config.profile_root is not None
+    assert config.profile_root.name == PROFILE_DIRNAME
+    assert (config.profile_root / "zhifan-learning-profile.mjs").is_file()
+    assert PLUGIN_ID in profile_patch.read_text(encoding="utf-8")
+    assert PROFILE_ID in profile_patch.read_text(encoding="utf-8")
 
 
 def test_assembly_convergence_patch_matches_the_default_tool_roster() -> None:

@@ -25,6 +25,8 @@ Behaviour is selected with ``FAKE_DSH_MODE``:
 ``pollute``           writes a non-JSON line to stdout before answering
 ``approval``          sends an ``approval/request`` server request mid-turn and
                        records the client's answer in ``$FAKE_DSH_LOG``
+``profile_skill``     same turn, but the tool is the controlled native ``skill``
+``profile_not_ready`` ``initialize`` succeeds without a Learning Profile receipt
 """
 
 from __future__ import annotations
@@ -101,7 +103,7 @@ def emit_turn(with_deltas: bool = True) -> None:
         "turn": 1,
         "message": {"role": "assistant", "content": [{"type": "text", "text": "二分查找"}]},
     }
-    if MODE in {"ok", "tool_error"}:
+    if MODE in {"ok", "tool_error", "profile_skill"}:
         # Live DSH shape: a real session reports the step's provider usage on the
         # committed assistant message, spelled ``inputTokens``/``outputTokens``/
         # ``totalTokens``. The fake used to emit a separate ``llm/usage`` event
@@ -116,7 +118,7 @@ def emit_turn(with_deltas: bool = True) -> None:
             "cacheReadTokens": 2,
         }
     event("assistant/message", 9, message_payload)
-    if MODE in {"ok", "tool_error"}:
+    if MODE in {"ok", "tool_error", "profile_skill"}:
         # Live DSH shapes (dsh-session): the call carries ``callId``/``name``/
         # ``arguments``; the answer is a first-class tool-role message whose call
         # id, failure flag and model-facing text live inside ``message`` — there
@@ -124,7 +126,7 @@ def emit_turn(with_deltas: bool = True) -> None:
         event(
             "tool/call",
             10,
-            {"turn": 1, "step": 1, "callId": "c-1", "name": "document_list", "arguments": "{}"},
+            {"turn": 1, "step": 1, "callId": "c-1", "name": "skill" if MODE == "profile_skill" else "document_list", "arguments": "{}"},
         )
         event(
             "tool/result",
@@ -291,6 +293,13 @@ def main(argv: list[str]) -> int:
                     "protocolVersion": 1,
                 },
             )
+            ready_path = os.environ.get("ZHIFAN_PROFILE_READY")
+            if ready_path and MODE != "profile_not_ready":
+                Path(ready_path).write_text(json.dumps({
+                    "profileId": "zhifan-learning-v1",
+                    "version": 1,
+                    "pluginId": "zhifan-learning-profile",
+                }), encoding="utf-8")
             continue
         if method == "session/prompt":
             global SESSION

@@ -362,7 +362,9 @@ def render_openui_catalog_v2_guidance() -> str:
     return "\n".join(lines)
 
 
-def _teaching_candidate_note(route: Mapping[str, object] | None) -> str:
+def _teaching_candidate_note(
+    route: Mapping[str, object] | None, *, native_skills: bool = False,
+) -> str:
     """Candidate metadata only - ids, versions and one line each, never bodies."""
 
     if route is None or route.get("semanticSelection") != IN_RUN_SELECTION:
@@ -380,15 +382,22 @@ def _teaching_candidate_note(route: Mapping[str, object] | None) -> str:
             continue
         triggers = ", ".join(spec.applies_when)
         lines.append(f"- {spec.id}(v{versions.get(spec.id, spec.version)})：{spec.summary} 触发条件：{triggers}")
-    lines.append(
-        "结合当前请求选择一种适合的教学方法，或直接回答。需要采用或切换时，调用 "
-        "activate_skill 并传入上表的 skillId 和 version。每次成功调用都会替换当前方法。"
-    )
+    if native_skills:
+        lines.append(
+            "结合当前请求选择一种适合的教学方法，或直接回答。需要采用或切换时，调用 "
+            "skill 工具并传入上表的 id（不要传 version）。"
+        )
+    else:
+        lines.append(
+            "结合当前请求选择一种适合的教学方法，或直接回答。需要采用或切换时，调用 "
+            "activate_skill 并传入上表的 skillId 和 version。每次成功调用都会替换当前方法。"
+        )
     return "\n\n" + "\n".join(lines)
 
 
 def build_teaching_contract(
     request: "RuntimeStartRequest", *, include_artifacts: bool = True,
+    native_skills: bool = False,
 ) -> str:
     """Compose teaching instructions from the server-selected mode and route."""
 
@@ -439,7 +448,7 @@ def build_teaching_contract(
         )
     else:
         contract = teaching_system_text(mode, skill)
-    system = contract + _teaching_candidate_note(route)
+    system = contract + _teaching_candidate_note(route, native_skills=native_skills)
     if not include_artifacts:
         return system
     # v1 段原样保留（#130 负责对齐其属性名），v2 段只追加在其后（#131 引入点）。
@@ -449,10 +458,13 @@ def build_teaching_contract(
     )
 
 
-def build_system_prompt(request: "RuntimeStartRequest", *, include_artifacts: bool = True) -> str:
+def build_system_prompt(
+    request: "RuntimeStartRequest", *, include_artifacts: bool = True,
+    native_skills: bool = False,
+) -> str:
     """Compose trusted persona and teaching text for the runtime's capabilities."""
 
-    return f"{PRODUCT_PERSONA}\n\n{build_teaching_contract(request, include_artifacts=include_artifacts)}"
+    return f"{PRODUCT_PERSONA}\n\n{build_teaching_contract(request, include_artifacts=include_artifacts, native_skills=native_skills)}"
 
 
 def render_dsh_persona_patch(system_text: str) -> str:

@@ -27,6 +27,11 @@ from app.services.agent.dsh_runtime import (
     turn_finish_reason,
     usage_totals,
 )
+from app.services.agent.learning_profile import (
+    PROFILE_ID,
+    materialize_learning_profile,
+    validate_profile_receipt,
+)
 from app.services.agent.runtime_adapter import (
     EventType,
     FinishReason,
@@ -39,6 +44,7 @@ from app.services.agent.runtime_adapter import (
     RuntimeStartRequest,
     RuntimeUnavailable,
 )
+from app.services.agent.skills.routing import IN_RUN_SELECTION
 from tests.agent_support import make_services
 
 FIXTURE = Path(__file__).parent / "fixtures" / "stub_dsh.py"
@@ -112,6 +118,7 @@ def make_runtime(
     patches: tuple[Path, ...] = (),
     env: dict[str, str] | None = None,
     home_root: Path | None = None,
+    profile_root: Path | None = None,
     keep_home: bool = False,
     initialize_timeout_seconds: float = 5.0,
     cancel_timeout_seconds: float = 1.0,
@@ -130,6 +137,7 @@ def make_runtime(
         home_root=(home_root or (tmp_path / "homes")).resolve(),
         dsh_bin=None,
         patches=patches,
+        profile_root=profile_root,
         env=environment,
         keep_home=keep_home,
         initialize_timeout_seconds=initialize_timeout_seconds,
@@ -160,6 +168,23 @@ def start(runtime: DshRuntime, *, run_id: str = "run-1", text: str = "ping") -> 
         RuntimeStartRequest(run_id=run_id, config=snapshot(), user_input=text), recorder
     )
     return recorder, handle
+
+
+def profile_request(*, text: str = "考我") -> RuntimeStartRequest:
+    return RuntimeStartRequest(
+        run_id="run-profile",
+        config=snapshot(),
+        user_input=text,
+        context={"teaching": {
+            "mode": "independent_practice",
+            "route": {
+                "semanticSelection": IN_RUN_SELECTION,
+                "candidates": ["retrieval-practice"],
+                "selected": None,
+                "versions": {"retrieval-practice": "1"},
+            },
+        }},
+    )
 
 
 # ---------------------------------------------------------------------------
@@ -273,6 +298,86 @@ def test_explicit_dsh_bin_wins_over_the_bundled_runtime(tmp_path: Path) -> None:
     # The bundled-runtime stub the autouse fixture installs resolves to the
     # interpreter; the configured binary must win over it, unresolved-to-args.
     assert runtime._resolve_launch_args() == (str(binary.resolve()),)  # noqa: SLF001
+
+
+# ---------------------------------------------------------------------------
+# Learning Profile
+# ---------------------------------------------------------------------------
+
+
+def test_learning_profile_publishes_only_routed_skills_and_requires_receipt(tmp_path: Path) -> None:
+    assets = materialize_learning_profile(tmp_path / "profile")
+    prompt_log = tmp_path / "prompt.jsonl"
+    runtime, homes = make_runtime(
+        tmp_path,
+        mode="profile_skill",
+        profile_root=assets.root,
+        keep_home=True,
+        env={"STUB_DSH_PROMPT_LOG": str(prompt_log)},
+    )
+    recorder = Recorder()
+    handle = runtime.start(profile_request(), recorder)
+    outcome = recorder.wait()
+
+    assert outcome.finish_reason is FinishReason.COMPLETED
+    assert handle.kind == "dsh"
+    assert next(draft for draft in recorder.events if draft.type is EventType.TOOL_PROPOSED).payload["tool"] == "skill"
+    home = homes / "run-profile"
+    assert sorted(path.name for path in (home / "skills").iterdir()) == ["retrieval-practice.md"]
+    receipt = json.loads((home / ".zhifan-profile-ready.json").read_text(encoding="utf-8"))
+    assert receipt["profileId"] == PROFILE_ID
+    validate_profile_receipt(home / ".zhifan-profile-ready.json")
+
+    records = [json.loads(line) for line in prompt_log.read_text(encoding="utf-8").splitlines()]
+    persona = next(record for record in records if record["method"] == "launch/patches"
+                   and any("personaPrefix" in patch["text"] for patch in record["patches"]))
+    assert any("调用 skill 工具" in patch["text"] for patch in persona["patches"])
+    assert not any("activate_skill" in patch["text"] for patch in persona["patches"])
+
+
+def test_learning_profile_activation_failure_sends_no_prompt(tmp_path: Path) -> None:
+    assets = materialize_learning_profile(tmp_path / "profile")
+    prompt_log = tmp_path / "prompt.jsonl"
+    runtime, homes = make_runtime(
+        tmp_path,
+        mode="profile_not_ready",
+        profile_root=assets.root,
+        env={"STUB_DSH_PROMPT_LOG": str(prompt_log)},
+    )
+
+    with pytest.raises(RuntimeStartError) as excinfo:
+        runtime.start(profile_request(), Recorder())
+
+    assert excinfo.value.code == "MODEL_NOT_CONFIGURED"
+    assert "did not activate" in str(excinfo.value)
+    assert not homes.exists() or not (homes / "run-profile").exists()
+    records = [json.loads(line) for line in prompt_log.read_text(encoding="utf-8").splitlines()]
+    assert all(record["method"] != "session/prompt" for record in records)
+
+
+def test_learning_profile_rejects_a_tool_outside_its_controlled_surface(tmp_path: Path) -> None:
+    assets = materialize_learning_profile(tmp_path / "profile")
+    runtime, _homes = make_runtime(tmp_path, mode="ok", profile_root=assets.root)
+    recorder = Recorder()
+    runtime.start(profile_request(), recorder)
+    outcome = recorder.wait()
+
+    assert outcome.finish_reason is FinishReason.ERROR
+    assert outcome.error_code == "TOOL_NOT_ALLOWED"
+    assert not any(draft.type is EventType.TOOL_PROPOSED for draft in recorder.events)
+
+
+def test_learning_profile_refuses_an_unrouted_request_before_launch(tmp_path: Path) -> None:
+    assets = materialize_learning_profile(tmp_path / "profile")
+    runtime, homes = make_runtime(tmp_path, mode="profile_skill", profile_root=assets.root)
+
+    with pytest.raises(RuntimeStartError) as excinfo:
+        runtime.start(RuntimeStartRequest(
+            run_id="run-profile", config=snapshot(), user_input="ping",
+        ), Recorder())
+
+    assert excinfo.value.code == "MODEL_NOT_CONFIGURED"
+    assert not homes.exists() or not (homes / "run-profile").exists()
 
 
 # ---------------------------------------------------------------------------

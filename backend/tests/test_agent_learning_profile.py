@@ -1,0 +1,131 @@
+"""Learning Profile assets fail closed and reuse the product skill source."""
+
+from __future__ import annotations
+
+import json
+import stat
+from pathlib import Path
+
+import pytest
+
+from app.services.agent.learning_profile import (
+    MODEL_TOOL_NAMES,
+    PLUGIN_ID,
+    PROFILE_ID,
+    PROFILE_VERSION,
+    learning_profile_patch_text,
+    materialize_learning_profile,
+    publish_run_skills,
+    run_skill_patch_text,
+    validate_profile_receipt,
+)
+from app.services.agent.runtime_adapter import (
+    RuntimeConfigSnapshot,
+    RuntimeStartError,
+    RuntimeStartRequest,
+)
+from app.services.agent.skills.loader import skill_body
+from app.services.agent.skills.routing import IN_RUN_SELECTION
+
+
+def request(candidates: list[str], versions: dict[str, str]) -> RuntimeStartRequest:
+    return RuntimeStartRequest(
+        run_id="run-profile",
+        config=RuntimeConfigSnapshot(
+            provider_profile_id="provider-a",
+            provider="fake",
+            model_id="fake-model",
+            base_url="http://127.0.0.1/v1",
+            credential_ref="secret://provider-a",
+        ),
+        user_input="teach me",
+        context={"teaching": {"route": {
+            "semanticSelection": IN_RUN_SELECTION,
+            "candidates": candidates,
+            "selected": None,
+            "versions": versions,
+        }}},
+    )
+
+
+def test_static_profile_has_one_plugin_and_one_model_tool() -> None:
+    overlay = json.loads(learning_profile_patch_text(Path("/profile/plugin.mjs"), Path("/profile/skills")))
+    by_id = {row.get("id"): row for row in overlay if "id" in row}
+    inserted = overlay[0]["insert"]
+
+    assert MODEL_TOOL_NAMES == frozenset({"skill"})
+    assert [row["id"] for row in inserted] == [PLUGIN_ID]
+    assert inserted[0]["config"] == {"profileId": PROFILE_ID, "version": PROFILE_VERSION}
+    assert by_id["session-log-deepseek"]["config"]["enabled"] is False
+    assert by_id["plugin-package-inventory-deepseek"]["config"]["enabled"] is False
+    assert by_id["skill-office"]["disabled"] is True
+    assert by_id["skill-filesystem"]["config"]["includeDefaultRoots"] is False
+    assert by_id["skill-filesystem"]["config"]["watch"] is False
+    assert by_id["tool-skill"]["disabled"] is False
+
+
+def test_materialized_assets_are_private_and_the_plugin_owns_the_receipt(tmp_path: Path) -> None:
+    assets = materialize_learning_profile(tmp_path / "profile")
+
+    assert stat.S_IMODE(assets.root.stat().st_mode) == 0o700
+    assert stat.S_IMODE(assets.plugin.stat().st_mode) == 0o600
+    assert stat.S_IMODE(assets.patch.stat().st_mode) == 0o600
+    assert assets.plugin.read_text(encoding="utf-8").startswith("import { writeFileSync }")
+    assert json.loads(assets.patch.read_text(encoding="utf-8"))[0]["insert"][0]["id"] == PLUGIN_ID
+
+
+def test_run_publication_reuses_bodies_and_excludes_non_candidates(tmp_path: Path) -> None:
+    destination = tmp_path / "run-skills"
+
+    selected = publish_run_skills(
+        request(["retrieval-practice", "retrieval-practice"], {"retrieval-practice": "1"}),
+        destination,
+    )
+
+    assert selected == ("retrieval-practice",)
+    assert [path.name for path in destination.iterdir()] == ["retrieval-practice.md"]
+    published = (destination / "retrieval-practice.md").read_text(encoding="utf-8")
+    assert "name: retrieval-practice" in published
+    assert skill_body("retrieval-practice") in published
+    assert "learning-diagnosis" not in published
+
+
+def test_empty_route_disables_the_model_tool(tmp_path: Path) -> None:
+    destination = tmp_path / "run-skills"
+    assert publish_run_skills(request([], {}), destination) == ()
+    overlay = json.loads(run_skill_patch_text(destination, enabled=False))
+    assert overlay[1] == {"id": "tool-skill", "disabled": True}
+
+
+@pytest.mark.parametrize(
+    ("candidates", "versions"),
+    [
+        (["not-a-skill"], {"not-a-skill": "1"}),
+        (["retrieval-practice"], {"retrieval-practice": "99"}),
+        (["retrieval-practice"], {}),
+    ],
+)
+def test_untrusted_or_stale_route_is_refused(
+    tmp_path: Path, candidates: list[str], versions: dict[str, str],
+) -> None:
+    with pytest.raises(RuntimeStartError) as excinfo:
+        publish_run_skills(request(candidates, versions), tmp_path / "run-skills")
+    assert excinfo.value.code == "MODEL_NOT_CONFIGURED"
+
+
+def test_activation_receipt_must_match_the_product_contract(tmp_path: Path) -> None:
+    receipt = tmp_path / "ready.json"
+    receipt.write_text(json.dumps({
+        "profileId": PROFILE_ID,
+        "version": PROFILE_VERSION,
+        "pluginId": PLUGIN_ID,
+    }), encoding="utf-8")
+    validate_profile_receipt(receipt)
+
+    receipt.write_text(json.dumps({
+        "profileId": PROFILE_ID,
+        "version": 99,
+        "pluginId": PLUGIN_ID,
+    }), encoding="utf-8")
+    with pytest.raises(RuntimeStartError):
+        validate_profile_receipt(receipt)
