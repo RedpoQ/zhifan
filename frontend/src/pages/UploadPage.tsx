@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react'
 import { ArrowRight, BookOpen, FileText, Loader2, RefreshCcw } from 'lucide-react'
-import { Link } from 'react-router-dom'
+import { Link, useNavigate } from 'react-router-dom'
 
 import { Alert, AlertDescription } from '@/components/ui/alert'
 import { Badge } from '@/components/ui/badge'
@@ -9,7 +9,7 @@ import { Card, CardContent, CardDescription, CardHeader } from '@/components/ui/
 import { PageHeader } from '@/components/ui/page-header'
 import { Skeleton } from '@/components/ui/skeleton'
 import { UploadCard } from '@/components/workspace/UploadCard'
-import { getDocuments } from '@/lib/api'
+import { generateLearningUnits, getDocuments } from '@/lib/api'
 import type { CurrentDocumentResponse, DocumentListItem, UploadDocumentResponse } from '@/lib/api-types'
 import { mapUploadToCurrentDocument, saveCurrentDocument, saveCurrentDocumentId } from '@/lib/document-session'
 import { toCurrentDocumentRecord, useDocument } from '@/lib/use-document'
@@ -38,24 +38,57 @@ function locationCount(item: DocumentListItem) {
 }
 
 function MaterialActions({ documentId }: { documentId: string }) {
+  const navigate = useNavigate()
+  const [preparing, setPreparing] = useState(false)
+  const [error, setError] = useState<string | null>(null)
+
+  async function handleStartLearning() {
+    if (preparing) return
+    setPreparing(true)
+    setError(null)
+    try {
+      await generateLearningUnits(documentId)
+      saveCurrentDocumentId(documentId)
+      navigate(`/?documentId=${encodeURIComponent(documentId)}`)
+    } catch (reason: unknown) {
+      const message = reason instanceof Error ? reason.message : '请检查资料状态后重试'
+      setError(`无法准备学习单元：${message}。请重试，或打开学习单元检查资料。`)
+    } finally {
+      setPreparing(false)
+    }
+  }
+
   return (
-    <div className="flex flex-wrap items-center gap-2">
-      <Button variant="secondary" asChild>
-        <Link
-          to={`/?documentId=${encodeURIComponent(documentId)}`}
-          onClick={() => saveCurrentDocumentId(documentId)}
+    <div className="space-y-2">
+      <div className="flex flex-wrap items-center gap-2">
+        <Button
+          type="button"
+          variant="secondary"
+          disabled={preparing}
+          aria-busy={preparing}
+          onClick={() => void handleStartLearning()}
         >
-          <ArrowRight className="h-4 w-4" aria-hidden="true" />用这份资料开始学习
-        </Link>
-      </Button>
-      <Button variant="ghost" asChild>
-        <Link to={`/analysis/${documentId}`} onClick={() => saveCurrentDocumentId(documentId)}>
-          <BookOpen className="h-4 w-4" aria-hidden="true" />打开学习单元
-        </Link>
-      </Button>
-      <Button asChild variant="link">
-        <Link to={`/history/${documentId}`}>学习历史</Link>
-      </Button>
+          {preparing ? (
+            <Loader2 className="h-4 w-4 motion-safe:animate-spin" aria-hidden="true" />
+          ) : (
+            <ArrowRight className="h-4 w-4" aria-hidden="true" />
+          )}
+          {preparing ? '正在准备学习单元…' : '用这份资料开始学习'}
+        </Button>
+        <Button variant="ghost" asChild>
+          <Link to={`/analysis/${documentId}`} onClick={() => saveCurrentDocumentId(documentId)}>
+            <BookOpen className="h-4 w-4" aria-hidden="true" />打开学习单元
+          </Link>
+        </Button>
+        <Button asChild variant="link">
+          <Link to={`/history/${documentId}`}>学习历史</Link>
+        </Button>
+      </div>
+      {error && (
+        <p role="alert" className="text-xs text-[var(--error-text)]">
+          {error}
+        </p>
+      )}
     </div>
   )
 }
