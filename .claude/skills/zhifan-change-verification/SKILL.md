@@ -15,6 +15,37 @@ description: Worker 完成修改、准备提交或交付前使用。先用 verif
 测试集合；无法确认影响面时让 planner 扩到 full。是否派独立审查只看
 `docs/REVIEW_POLICY.md` §2（默认不派，按需触发）。
 
+### 1.1 组件契约改动的补漏步骤
+
+改动触及 `data-testid`、`aria-label`、`role`、导出 props、DOM 顺序或可见文案时，
+在跑测试前执行下面三步。planner 的 companion test 选择不能替代这一步。
+
+1. 从 diff 列出每个变动的契约标识符，旧值和新值都保留。DOM 顺序没有单一标识符时，
+   列出被移动节点及其相邻节点的 testid、可访问名或 role。导出 props 还要列出组件名。
+2. 在测试里逐项做固定字符串搜索，再取文件并集。不要只搜新值，也不要把多个词合成一个正则。
+
+   ```bash
+   rg -l -F -e 'agent-panel-header' -e '关闭教练' frontend/src --glob '*test*.{ts,tsx}' | sort -u
+   rg -l -F 'AgentDock' frontend/src --glob '*test*.{ts,tsx}' | sort -u
+   ```
+
+   第一条覆盖 testid 和可见文案，第二条覆盖按组件导入或渲染找 companion test。
+   每个标识符各跑一次 `rg -l -F`，报告它命中的文件；第二个命令不能替代逐项搜索。
+3. 把命中文件与 changed `--dry-run` 选出的测试合并。只有 planner 漏选时才用显式目标补回，
+   已选中的文件不要删。例如：
+
+   ```bash
+   bash scripts/verify.sh frontend \
+     --test src/components/layout/AgentDock.test.tsx \
+     --test src/components/layout/ChromeLayout.test.tsx
+   ```
+
+   显式目标仍会跑 lint 和 build。合并后仍超过 30 个测试文件时，按 `docs/TEST_GATE.md` 跑 full frontend。
+
+**怎么算漏了**：逐项核对三件事。每个标识符都有旧值和新值的搜索记录；执行集合覆盖
+“搜索命中文件 ∪ planner 选中文件”；报告列出每个标识符的命中文件和最终并集。
+少一项就是漏。零命中不是安全证明，还要检查按组件名导入、渲染或复用的测试；无法界定就扩到 full。
+
 ## 2. 实际驱动软件（按需证据）
 
 **测试通过不等于功能可用，但日常切片不强制实机驱动。** 只有端到端交付、联调或
