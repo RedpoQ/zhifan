@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState, useSyncExternalStore, type KeyboardEvent, type ReactNode, type RefObject } from 'react'
+import { useCallback, useEffect, useRef, useState, type KeyboardEvent, type ReactNode, type RefObject } from 'react'
 import { ArrowDown, Ellipsis, Send, Square, X } from 'lucide-react'
 import { Link, useLocation, useMatch, useNavigate } from 'react-router-dom'
 
@@ -1602,7 +1602,8 @@ function latestWeakness(learningState: Record<string, unknown> | null | undefine
 }
 
 export function CoachPanelHeader({ threadId }: { threadId?: string }) {
-  const snapshot = useSyncExternalStore(agentSession.subscribe, agentSession.getSnapshot, agentSession.getSnapshot)
+  // 同一个快照通道：用镜像 hook，不用 useSyncExternalStore（jsdom + act 会丢首帧）。
+  const snapshot = useAgentSession()
   const { context, run, sending, restoring, conversationId, blockedRunId, note, preferCoachFollowUp } = snapshot
   const boundThreadId = context.selection.studyThreadId
   const currentContext = !threadId || threadId === boundThreadId
