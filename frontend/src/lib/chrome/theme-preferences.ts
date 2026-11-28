@@ -30,32 +30,32 @@ export const THEME_OPTIONS: readonly ThemeOption[] = [
   {
     id: 'paper',
     label: '暖纸张',
-    description: '默认护眼纸感 · 浅色',
-    swatches: { bg: '#F7F5F0', panel: '#FFFFFF', accent: '#1F4B8F' },
+    description: '默认柔和中性 · 浅色',
+    swatches: { bg: '#F8F8F7', panel: '#FFFFFF', accent: '#1F4B8F' },
   },
   {
     id: 'clean',
     label: '素雅纯白',
     description: '清爽通透 · 浅色',
-    swatches: { bg: '#F4F6F9', panel: '#FFFFFF', accent: '#1D4ED8' },
+    swatches: { bg: '#FAFAFA', panel: '#FFFFFF', accent: '#1D4ED8' },
   },
   {
     id: 'sage',
     label: '护眼浅绿',
     description: '柔和豆沙绿 · 浅色',
-    swatches: { bg: '#EEF3EE', panel: '#FAFCFA', accent: '#1B5E43' },
+    swatches: { bg: '#F1F5F2', panel: '#FAFDFB', accent: '#1D5E44' },
   },
   {
     id: 'ink',
     label: '夜读深墨',
-    description: '低反差暖灰 · 深色',
-    swatches: { bg: '#16181D', panel: '#1F2229', accent: '#7AA2F7' },
+    description: '低眩光中性 · 深色',
+    swatches: { bg: '#141414', panel: '#1C1C1C', accent: '#7AA2F7' },
   },
   {
     id: 'system',
     label: '跟随系统',
     description: '自动匹配浅色 / 深色',
-    swatches: { bg: '#E6E4DE', panel: '#262932', accent: '#3B6FD4' },
+    swatches: { bg: '#E5E5E2', panel: '#1C1C1C', accent: '#3B6FD4' },
   },
 ]
 

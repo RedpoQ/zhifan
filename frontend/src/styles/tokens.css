@@ -1,57 +1,45 @@
 /**
- * 设计 token 源：圆角 / 间距 / 字号 / 阴影。
+ * 设计 token 源：字体族 / 圆角 / 间距 / 字号 / 阴影 / 动效标度（docs/UI_DESIGN_SPEC.md §2–§3）。
  *
- * 只有这一个文件定义这些标度，页面与组件只用语义类名，不再写 `rounded-[28px]`
- * 或 `shadow-[0_18px_38px_…]` 这类一次性数值。收敛依据是
- * `~/Projects/zhifan-ux-handoff-20261107/UI_QUALITY_AUDIT.md` 的实测：
- * 圆角曾有 12/16/24/28/32 五种、标题字号有两套、阴影有四档且最重 18×38。
+ * 只有这一个文件定义这些标度，页面与组件只用语义类名，不再写一次性数值。
  *
- * 圆角只有三层（外加圆形 `rounded-full`，那是形状而不是圆角档位）：
- * - `rounded-control` 8px：可点控件 —— 按钮、输入框、导航项、状态标签；
- * - `rounded-card` 12px：分区内部的次级块 —— 工具条、列表条目、提示条；
- * - `rounded-panel` 16px：页面分区与整页面板 —— 页头、侧栏面板、启动面板。
+ * 1. 圆角（桌面端实用圆角，8px–20px）：
+ *    - `rounded-control` 8px：小按钮、输入框、导航项、状态标签；
+ *    - `rounded-card` 12px：分区容器、工具条、列表条目、菜单浮层；
+ *    - `rounded-panel` 16px：页面主面板、启动面板、标准弹窗；
+ *    - `rounded-modal` 20px：大弹窗 / 模态层；
+ *    Tailwind 自带的 `rounded-sm/md/lg/xl/2xl/3xl` 对齐到 8 / 12 / 16px。
  *
- * 内容面分两级，组合规则只有一处所有者：`components/ui/surface.ts`。
- * 主层级（页面分区）用更大的圆角 + 白色底色 + 极轻阴影；次层级（分区内部的块）
- * 用更小的圆角 + 浅色底分层、不用阴影。边框两级保持同一档 1px：页面底色本身
- * 已经很浅，再把次层级边框调浅会让提示条、错误条在页面上几乎看不见。
- * 不再把所有内容卡写成同一个圆角与同一道阴影。
+ * 2. 严格 4px 间距栅格：
+ *    - Tailwind `--spacing: 0.25rem`（4px），所有间距与行高取 4px 的整数倍；
+ *    - 单栏阅读型页面留白 24–32px（1.5 倍），多栏学习工作台紧凑间距 12–16px；
+ *    - 阅读行宽上限 `--measure-reading: 68ch`（规范区间 65ch–72ch），中文长文行高 `--leading-reading: 1.7`。
  *
- * Tailwind 自带的 `rounded-sm/md/lg/xl/2xl/3xl` 也被对齐到同一套三层，
- * 这样遗留类名不会偷偷引入第四种圆角。
+ * 3. 本地字体栈（零 CDN）：
+ *    - `--font-sans`：`Geist` + 本地 `Noto Sans SC` + 系统 CJK 回退；
+ *    - `--font-mono`：`Geist Mono` + 系统等宽回退。
  *
- * 间距保持 4px 网格（Tailwind 的 `--spacing` 默认值即 4px），卡片内边距只用
- * 16 / 20 / 24px（`p-4` / `p-5` / `p-6`），没有 28–32px 的“特殊卡”。
- *
- * 字号只有 12 / 14 / 16 / 18 / 20 / 24 / 30，行高 1.4–1.6。
- * 卡片标题固定 16px，并且只有 `--text-card-title` 一个名字（唯一出口是
- * `components/ui/typography.ts` 的 `CARD_TITLE`）。此前概览卡用 `text-base`、
- * 目标卡用 `text-lg`，同一屏里同级卡标题不一样大（`.logs/AUDIT_UX_20261112.md` V5）。
- * 16px 是语义别名，不新增档位：控件层正文 14px、卡片标题 16px、页面标题 30px，
- * 中间 18 / 20 留给真正的分节与小标题，免得卡片标题和页面标题只差一档。
- * 学习线程等紧凑工作台顶栏 `h1` 使用 16px（窄屏 `WORKBENCH_HEADER_TITLE`）与
- * 18px（桌面 `WORKBENCH_HEADER_TITLE_DESKTOP`），在 36px 顶栏高度内与 12px 元数据
- * （`rev.x`、日期）及 14px 正文保持明确的主次字号梯度。
- * 18 / 20 / 24 仍按 Tailwind 默认值写在这里，让「字号只在一处定义」成立。
- *
- * 文本辅助色与占位符对比度基线：
- * - `--ink`（主正文）> `--secondary`（次要正文/引导）> `--muted`（元信息/占位符），
- *   相邻层级在各主题下保持明确明度差，且 `--secondary`、`--muted` 与所有页面底色
- *   以及输入占位符默认颜色均达到 WCAG 2.2 AA（≥ 4.5:1）。
- *
- * 阴影只有两档，且都很轻：
- * - `shadow-card`：主层级页面分区一层，几乎只是把卡片从底色上抬起 1px；
- * - `shadow-panel`：覆盖在内容之上的可拖动面板（Agent 抽屉），目前只有这一处。
- * 次层级内容块与其余层级不用阴影，用圆角、1px 边框与底色区分。
+ * 4. 极简阴影（单层轻阴影，禁止多层堆叠）：
+ *    - `shadow-card`：主层级面板 1px 轻抬升；
+ *    - `shadow-panel`：覆盖浮层 / 抽屉 / 模态窗。
  */
 
 @theme {
-  /* ---------- 圆角：3 档 ---------- */
+  /* ---------- 字体族：本地 Geist + Noto Sans SC ---------- */
+  --font-sans:
+    "Geist", "Noto Sans SC", "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei",
+    "Noto Sans CJK SC", -apple-system, BlinkMacSystemFont, "Segoe UI", system-ui, sans-serif;
+  --font-mono:
+    "Geist Mono", ui-monospace, SFMono-Regular, "SF Mono", Menlo, Consolas,
+    "Liberation Mono", monospace;
+
+  /* ---------- 圆角：8 / 12 / 16 / 20px ---------- */
   --radius-control: 8px;
   --radius-card: 12px;
   --radius-panel: 16px;
+  --radius-modal: 20px;
 
-  /* 让 Tailwind 默认圆角阶梯收敛到同一套三层，而不是并存第四、第五档。 */
+  /* 让 Tailwind 默认圆角阶梯收敛到同一套实用标度。 */
   --radius-xs: 8px;
   --radius-sm: 8px;
   --radius-md: 8px;
@@ -60,31 +48,43 @@
   --radius-2xl: 16px;
   --radius-3xl: 16px;
 
-  /* ---------- 间距：4px 网格，卡片内边距只用 16/20/24 ---------- */
+  /* ---------- 间距：严格 4px 网格 + 两档留白密度 ---------- */
   --spacing: 0.25rem;
+  --space-reading-padding: 24px;
+  --space-reading-gap: 32px;
+  --space-workbench-padding: 12px;
+  --space-workbench-gap: 16px;
+  --measure-reading: 68ch;
+  --leading-reading: 1.7;
 
-  /* ---------- 字号：12 / 14 / 16 / 18 / 20 / 24 / 30，行高 1.4–1.6 ---------- */
+  /* ---------- 字号：4px 倍数行高 ---------- */
   --text-xs: 12px;
-  --text-xs--line-height: 18px;
+  --text-xs--line-height: 16px;
   --text-sm: 14px;
   --text-sm--line-height: 20px;
   --text-base: 16px;
   --text-base--line-height: 24px;
-  --text-lg: 18px;
-  --text-lg--line-height: 28px;
   /* 卡片标题（语义别名，落在 16px 档）。唯一出口：`components/ui/typography.ts`。 */
   --text-card-title: 16px;
   --text-card-title--line-height: 24px;
+  --text-lg: 18px;
+  --text-lg--line-height: 28px;
   --text-xl: 20px;
   --text-xl--line-height: 28px;
+  --text-doc-h1: 22px;
+  --text-doc-h1--line-height: 32px;
   --text-2xl: 24px;
-  --text-2xl--line-height: 34px;
+  --text-2xl--line-height: 32px;
   --text-3xl: 30px;
-  --text-3xl--line-height: 42px;
+  --text-3xl--line-height: 40px;
 
-  /* ---------- 阴影：2 档（温暖柔和的纸面抬升） ---------- */
-  --shadow-card: 0 1px 2px rgba(28, 27, 24, 0.04), 0 4px 12px rgba(28, 27, 24, 0.03);
-  --shadow-panel: 0 8px 28px rgba(28, 27, 24, 0.08), 0 1px 3px rgba(28, 27, 24, 0.05);
-  /* 遗留的 shadow-sm 落到同一档，避免出现第三档。 */
+  /* ---------- 极简阴影：单层克制抬升 ---------- */
+  --shadow-card: 0 1px 2px rgba(24, 24, 24, 0.04);
+  --shadow-panel: 0 8px 24px rgba(24, 24, 24, 0.08);
   --shadow-sm: var(--shadow-card);
+
+  /* ---------- 动效标度（120–200ms ease-out） ---------- */
+  --duration-micro: 140ms;
+  --duration-panel: 180ms;
+  --ease-desktop: cubic-bezier(0.22, 1, 0.36, 1);
 }

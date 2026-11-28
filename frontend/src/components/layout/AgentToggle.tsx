@@ -2,6 +2,7 @@ import type { Ref } from 'react'
 import { Bot } from 'lucide-react'
 
 import { Button } from '@/components/ui/button'
+import { Icon } from '@/components/ui/icon'
 import { setAgentOpen, useChromeLayout } from '@/lib/chrome/layout-preferences'
 import { cn } from '@/lib/utils'
 
@@ -38,7 +39,7 @@ export function AgentToggle({ buttonRef, className, compact = false }: AgentTogg
         className,
       )}
     >
-      <Bot aria-hidden="true" className="h-4 w-4 shrink-0" />
+      <Icon icon={Bot} />
       {compact ? null : <span>教练</span>}
     </Button>
   )
