@@ -17,26 +17,61 @@ import re
 import subprocess
 import sys
 from dataclasses import dataclass
+from fnmatch import fnmatchcase
 from pathlib import Path
 
-VALIDATION_TESTS = (
+
+@dataclass(frozen=True)
+class ValidationTool:
+    """A path pattern whose only job is to select, run, or check validation.
+
+    ``pattern`` is an ``fnmatch`` glob matched against the repository-relative
+    path, where ``*`` also spans ``/``. ``tests`` are backend-relative regression
+    tests that must run with the tool.
+    """
+
+    pattern: str
+    tests: tuple[str, ...]
+
+
+# Regression tests a validation-tooling change runs unless its table row narrows
+# them: the planner's own harness decides whether any of the rest is honest.
+BASELINE_VALIDATION_TESTS = (
     "tests/test_verification_plan.py",
     "tests/test_verify_script.py",
 )
+
+# Validation tooling. Editing one of these is validation work, not product work,
+# so it must not pay for the backend suite or the desktop build (#232). Order
+# does not matter; every entry is matched by ``fnmatchcase`` and nothing else.
+#
+# A script that changes the build or the runtime stays out of this table and
+# keeps its heavy path: ``scripts/package_windows_portable.ps1``,
+# ``scripts/portable_python_runtime.py``, ``scripts/dev.ps1``,
+# ``scripts/stop_zhifan_dev.ps1``, and ``scripts/cargo-windows-msvc.ps1`` (the
+# Tauri build, which selects the desktop gate).
+VALIDATION_TOOLS = (
+    ValidationTool("scripts/verify*.sh", BASELINE_VALIDATION_TESTS),
+    ValidationTool("scripts/plan-verification.py", BASELINE_VALIDATION_TESTS),
+    ValidationTool("scripts/backend-python.sh", BASELINE_VALIDATION_TESTS),
+    ValidationTool("scripts/frontend-node.sh", BASELINE_VALIDATION_TESTS),
+    ValidationTool("scripts/worktree-*.sh", BASELINE_VALIDATION_TESTS),
+    ValidationTool("scripts/ci/*", BASELINE_VALIDATION_TESTS),
+    ValidationTool(
+        "scripts/check_verify_skill.py",
+        ("tests/test_verify_skill_check.py",),
+    ),
+)
 VALIDATION_EXACT = {
+    ".gitignore",
     ".github/workflows/architecture-gate.yml",
-    "scripts/backend-python.sh",
-    "scripts/frontend-node.sh",
-    "scripts/plan-verification.py",
-    "scripts/verify.sh",
-    "scripts/verify-backend-flow.sh",
     "backend/tests/test_verification_plan.py",
     "backend/tests/test_verify_script.py",
+    "backend/tests/test_verify_skill_check.py",
     "docs/TEST_GATE.md",
 }
 VALIDATION_PREFIXES = (
     ".github/workflows/",
-    "scripts/ci/",
     ".claude/skills/zhifan-change-verification/",
     ".agents/skills/zhifan-change-verification/",
     # The verify skill ships the browser driver and the feature map. Editing it is
@@ -44,6 +79,11 @@ VALIDATION_PREFIXES = (
     ".claude/skills/verify/",
     ".agents/skills/verify/",
 )
+DOCS_EXACT = {
+    # The documentation checker is documentation work, not validation tooling:
+    # its own gate is the docs job it belongs to.
+    "scripts/check_docs_links.py",
+}
 DOCS_PREFIXES = (
     "docs/",
     ".claude/skills/",
@@ -226,11 +266,21 @@ def _changed_paths(root: Path, base: str) -> tuple[tuple[str, ...], str | None]:
 
 
 def _is_docs(path: str) -> bool:
-    return path.endswith(".md") or path.startswith(DOCS_PREFIXES)
+    return path.endswith(".md") or path in DOCS_EXACT or path.startswith(DOCS_PREFIXES)
 
 
-def _is_validation(path: str) -> bool:
-    return path in VALIDATION_EXACT or path.startswith(VALIDATION_PREFIXES)
+def _validation_tests(path: str) -> tuple[str, ...] | None:
+    """Regression tests this validation-tooling path requires, or ``None``.
+
+    ``None`` means the path is not validation tooling and is classified by the
+    rest of the planner. This is the only place the validation table is consulted.
+    """
+    if path in VALIDATION_EXACT or path.startswith(VALIDATION_PREFIXES):
+        return BASELINE_VALIDATION_TESTS
+    for tool in VALIDATION_TOOLS:
+        if fnmatchcase(path, tool.pattern):
+            return tool.tests
+    return None
 
 
 def _backend_full(path: str) -> bool:
@@ -286,7 +336,7 @@ def _select_backend(
     root: Path,
     production: tuple[str, ...],
     explicit_tests: set[str],
-    validation: bool,
+    validation_tests: frozenset[str],
 ) -> tuple[str, tuple[str, ...], str | None]:
     if any(_backend_full(path) for path in production):
         return "full", (), "shared backend boundary changed"
@@ -294,8 +344,9 @@ def _select_backend(
         return "full", (), "too many backend modules changed for safe targeting"
 
     candidates = set(explicit_tests)
-    if validation:
-        candidates.update(test for test in VALIDATION_TESTS if (root / "backend" / test).is_file())
+    candidates.update(
+        test for test in validation_tests if (root / "backend" / test).is_file()
+    )
     if production:
         test_files = _backend_tests(root)
         contents = {
@@ -318,7 +369,7 @@ def _select_backend(
             return "full", (), "no backend regression test could be selected safely"
         if len(candidates) > 40:
             return "full", (), "backend impact is too broad for targeted validation"
-    elif validation and not candidates:
+    elif validation_tests and not candidates:
         return "full", (), "validation regression tests are missing"
     return "targeted", tuple(sorted(candidates)), None
 
@@ -372,16 +423,17 @@ def plan(root: Path, base: str) -> VerificationPlan:
     backend_explicit: set[str] = set()
     frontend_production: list[str] = []
     frontend_explicit: set[str] = set()
-    validation = False
+    validation_tests: set[str] = set()
     integration = False
     tauri = False
     fallback_reason: str | None = None
 
     for path in changed:
-        if _is_validation(path):
-            validation = True
+        required = _validation_tests(path)
+        if required is not None:
+            validation_tests.update(required)
             continue
-        if path == "scripts/check_docs_links.py" or _is_docs(path):
+        if _is_docs(path):
             continue
         if path == "scripts/cargo-windows-msvc.ps1":
             tauri = True
@@ -434,9 +486,6 @@ def plan(root: Path, base: str) -> VerificationPlan:
         if path.startswith("frontend/"):
             frontend_production.append(path)
             continue
-        if path == ".gitignore":
-            validation = True
-            continue
         fallback_reason = fallback_reason or f"unknown change path: {path}"
 
     if fallback_reason:
@@ -445,12 +494,12 @@ def plan(root: Path, base: str) -> VerificationPlan:
     backend_scope = "none"
     selected_backend: tuple[str, ...] = ()
     escalation_reason: str | None = None
-    if validation or backend_production or backend_explicit:
+    if validation_tests or backend_production or backend_explicit:
         backend_scope, selected_backend, reason = _select_backend(
             root,
             tuple(backend_production),
             backend_explicit,
-            validation,
+            frozenset(validation_tests),
         )
         if backend_scope == "full":
             escalation_reason = reason

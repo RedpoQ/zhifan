@@ -36,7 +36,7 @@ question.
 | Changed surface | Required validation |
 | --- | --- |
 | Documentation, governance, or non-verification skills only | Documentation checks. No product suite. |
-| Verifier, planner, backend/frontend wrapper, validation workflow, CI runner infrastructure (`scripts/ci/`), `TEST_GATE.md`, or verification skill (`.claude/skills/verify/`, `.agents/skills/verify/`) | Documentation checks plus `tests/test_verification_plan.py` and `tests/test_verify_script.py`, with architecture gates once. Task worktrees: `scripts/worktree-new.sh`, `scripts/worktree-audit.sh`. |
+| Validation tooling: verifier (`scripts/verify*.sh`), planner, backend/frontend wrapper, worktree scripts (`scripts/worktree-*.sh`), verification-map checker (`scripts/check_verify_skill.py`, which adds `tests/test_verify_skill_check.py`), validation workflow, CI runner infrastructure (`scripts/ci/`), `TEST_GATE.md`, or verification skill (`.claude/skills/verify/`, `.agents/skills/verify/`) | Documentation checks plus `tests/test_verification_plan.py` and `tests/test_verify_script.py`, with architecture gates once. |
 | Localized backend code | Matching pytest files plus the four architecture gate files, collected once. |
 | Backend test only | That pytest file plus the four architecture gate files, collected once. |
 | Architecture gate file or baseline | Full backend suite once. The full collection already contains the gates. |
@@ -47,6 +47,7 @@ question.
 | Frontend and backend | Both selected backend and frontend checks. |
 | Rust or Tauri | Rust tests plus the no-bundle desktop build. |
 | Release metadata or packaging scripts | Full Tier 2 gate, plus platform acceptance where applicable. |
+| Build or runtime script that is not validation tooling (`scripts/package_windows_portable.ps1`, `scripts/portable_python_runtime.py`, `scripts/dev.ps1`, `scripts/stop_zhifan_dev.ps1`) | Full Tier 2 gate. `scripts/cargo-windows-msvc.ps1` selects the Rust/Tauri gate. |
 | Unknown, release-wide, or unbounded change | Full Tier 2 gate. |
 
 ### Backend targeting
