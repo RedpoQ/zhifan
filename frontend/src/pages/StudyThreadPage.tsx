@@ -12,6 +12,7 @@ import {
 import { useTopNavSlot } from '@/components/layout/TopNavSlotContext'
 
 import { ReleaseBadge } from '@/components/study-thread/ReleaseBadge'
+import { SelectionToolbar } from '@/components/study-thread/SelectionToolbar'
 import { ThreadChallengeSection } from '@/components/study-thread/ThreadChallengeSection'
 import { ThreadExplainPane } from '@/components/study-thread/ThreadExplainPane'
 import { ThreadPracticePackPane } from '@/components/study-thread/ThreadPracticePackPane'
@@ -48,6 +49,10 @@ import {
   usePaneContent,
 } from '@/lib/study-thread/pane-content-state'
 import { threadWorkbenchBridge } from '@/lib/study-thread/thread-workbench-bridge'
+import { openCoachWith } from '@/lib/study-thread/coach-quote'
+import {
+  pitfallCandidateStore,
+} from '@/lib/study-thread/pitfall-candidates'
 import {
   centralTabForView,
   useWorkbenchView,
@@ -136,6 +141,8 @@ function StudyThreadWorkspace({ threadId }: { threadId: string }) {
   // 讲解/练习的内容相位来自唯一 store；笔记相位由既有 owner 派生（#189）。
   const paneContent = usePaneContent(threadId)
   const [emptyDraftCoachHint, setEmptyDraftCoachHint] = useState(false)
+  /** 划词「记进坑点」之后的确认提示（aria-live），不是持久状态。 */
+  const [pitfallNotice, setPitfallNotice] = useState<string | null>(null)
   const draftBodyRef = useRef<HTMLTextAreaElement | null>(null)
 
   const selectView = useCallback(
@@ -678,15 +685,50 @@ function StudyThreadWorkspace({ threadId }: { threadId: string }) {
           {view === 'model' && (
             <>
               {/* 视图 1：建模理解（AI 精讲 + 可交互模型 + 就地看原文） */}
-              <ThreadExplainPane
-                thread={thread}
-                sourceState={sourceState}
-                onBindSource={handleBindSource}
-                onAppendToNote={appendToNote}
-                onExplainExcerpt={(payload) => {
-                  void handleAskCoachAboutExcerpt(payload)
+              <SelectionToolbar
+                sourceTitle={thread.title}
+                onAskCoach={({ quote, anchor }) => {
+                  openCoachWith({
+                    quote,
+                    anchor,
+                    sourceTitle: thread.title,
+                    sourceRef: sourceState.source,
+                  })
                 }}
-              />
+                onSavePitfall={({ quote, anchor }) => {
+                  const added = pitfallCandidateStore.propose(thread.id, {
+                    quote,
+                    anchor,
+                    sourceTitle: thread.title,
+                    origin: 'selection',
+                  })
+                  setPitfallNotice(
+                    added
+                      ? '已加入坑点候选（待确认）：到「3. 坑点笔记」确认或忽略。'
+                      : '这段已经记过一次了：到「3. 坑点笔记」确认或忽略。',
+                  )
+                }}
+              >
+                <ThreadExplainPane
+                  thread={thread}
+                  sourceState={sourceState}
+                  onBindSource={handleBindSource}
+                  onAppendToNote={appendToNote}
+                  onExplainExcerpt={(payload) => {
+                    void handleAskCoachAboutExcerpt(payload)
+                  }}
+                />
+              </SelectionToolbar>
+
+              {pitfallNotice && (
+                <p
+                  role="status"
+                  data-testid="pitfall-candidate-notice"
+                  className="mx-auto w-full max-w-[68ch] border-l-2 border-[var(--primary)] bg-[var(--surface)] px-3 py-2 text-xs text-[var(--secondary)]"
+                >
+                  {pitfallNotice}
+                </p>
+              )}
 
               <div
                 data-testid="thread-task-overview"

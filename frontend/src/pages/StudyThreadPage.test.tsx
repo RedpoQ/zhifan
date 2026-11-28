@@ -38,6 +38,7 @@ import {
 import { studyThreadDraftStore } from '@/lib/study-thread/draft-persistence'
 import { paneContentStore } from '@/lib/study-thread/pane-content-state'
 import { threadWorkbenchBridge } from '@/lib/study-thread/thread-workbench-bridge'
+import { pitfallCandidateStore } from '@/lib/study-thread/pitfall-candidates'
 import { workbenchViewStore } from '@/lib/study-thread/workbench-view'
 import { findOpenContentTab } from '@/lib/workspace/open-content'
 import { workspaceStore } from '@/lib/workspace/workspace-store'
@@ -178,6 +179,14 @@ function fixtureBundle(): StudyThreadBundle {
   }
 }
 
+function selectText(element: Element) {
+  const range = document.createRange()
+  range.selectNodeContents(element)
+  const selection = window.getSelection()
+  selection?.removeAllRanges()
+  selection?.addRange(range)
+}
+
 function viewTab(name: RegExp | string) {
   return within(screen.getByRole('tablist', { name: '学习视图切换' })).getByRole('tab', { name })
 }
@@ -208,6 +217,7 @@ describe('StudyThreadPage (V4 multi-pane workbench)', () => {
     paneContentStore.resetForTests()
     threadWorkbenchBridge.resetForTests()
     workbenchViewStore.resetForTests()
+    pitfallCandidateStore.resetForTests()
     agentSession.reset()
     // 工作区是模块级单例：本文件会往里开标签，用例之间必须清掉。
     workspaceStore.reset()
@@ -1202,6 +1212,137 @@ describe('StudyThreadPage (V4 multi-pane workbench)', () => {
     const draftBody = screen.getByLabelText('作品笔记正文')
     expect(draftBody.className).toContain('lg:flex-1')
     expect(draftBody.className).toContain('lg:min-h-[340px]')
+  })
+
+  it('划词「问教练」把带引用的提问填进教练输入区，不自动发送 (#216 S3)', async () => {
+    getCapabilityMock.mockResolvedValue({
+      runtime_ready: true,
+      profile_ready: true,
+      credential_configured: true,
+      reason: null,
+      selectionReady: true,
+    })
+    getConfigStatusMock.mockResolvedValue({
+      configured: true,
+      provider: 'deepseek',
+      has_api_key: true,
+      base_url: 'https://api.deepseek.com',
+      model: 'deepseek-chat',
+      llm_enabled: true,
+      state: 'configured',
+      last_test_message: null,
+    })
+    const boundBundle = fixtureBundle()
+    boundBundle.sourceState = {
+      status: 'ready',
+      source: {
+        documentId: 'doc-1',
+        learningUnitId: 'lu-1',
+        chunkId: null,
+        contentRevisionId: 'rev-1',
+      },
+      detail: null,
+    }
+    getBundleMock.mockResolvedValue(boundBundle)
+    getLearningUnitReadingMock.mockResolvedValue({
+      documentId: 'doc-1',
+      documentTitle: '实验报告材料',
+      learningUnitId: 'lu-1',
+      unitTitle: '相关性与因果边界',
+      contentRevisionId: 'rev-1',
+      status: 'RESOLVED',
+      limitations: [],
+      blocks: [
+        {
+          id: 'blk-1',
+          text: '相关性只衡量变量协同变化，不能直接证明因果关系。',
+          section: null,
+          chunkIds: ['chunk-1'],
+          locationType: 'page',
+          number: 1,
+          sources: [],
+        },
+      ],
+    })
+
+    render(
+      <MemoryRouter initialEntries={['/threads/thread-dc690bdda0044b4ab4e0c9cb0ada34e3']}>
+        <TopNav actions={<AgentToggle />} />
+        <Routes>
+          <Route path="/threads/:threadId" element={<StudyThreadPage />} />
+        </Routes>
+        <AgentDock />
+      </MemoryRouter>,
+    )
+
+    await screen.findByRole('heading', { name: '周五实验报告汇报' })
+    fireEvent.click(screen.getByRole('button', { name: '原文对照' }))
+    const block = await screen.findByText(/相关性只衡量变量协同变化/)
+    selectText(block)
+    fireEvent.mouseUp(document)
+
+    fireEvent.click(await screen.findByTestId('selection-ask-coach'))
+
+    const agentInput = (await screen.findByLabelText('给教练的消息')) as HTMLTextAreaElement
+    await waitFor(() => expect(agentInput.value).toContain('相关性只衡量变量协同变化'))
+    expect(agentInput.value).toContain('原文第 1 页')
+    // 只填不发：没有创建 run，也没有模型调用
+    expect(createRunMock).not.toHaveBeenCalled()
+  })
+
+  it('划词「记进坑点」生成带原文锚点的待确认候选，不写笔记 (#216 S3)', async () => {
+    const boundBundle = fixtureBundle()
+    boundBundle.sourceState = {
+      status: 'ready',
+      source: {
+        documentId: 'doc-1',
+        learningUnitId: 'lu-1',
+        chunkId: null,
+        contentRevisionId: 'rev-1',
+      },
+      detail: null,
+    }
+    getBundleMock.mockResolvedValue(boundBundle)
+    getLearningUnitReadingMock.mockResolvedValue({
+      documentId: 'doc-1',
+      documentTitle: '实验报告材料',
+      learningUnitId: 'lu-1',
+      unitTitle: '相关性与因果边界',
+      contentRevisionId: 'rev-1',
+      status: 'RESOLVED',
+      limitations: [],
+      blocks: [
+        {
+          id: 'blk-1',
+          text: '相关性只衡量变量协同变化，不能直接证明因果关系。',
+          section: null,
+          chunkIds: ['chunk-1'],
+          locationType: 'page',
+          number: 1,
+          sources: [],
+        },
+      ],
+    })
+
+    renderThread()
+
+    await screen.findByRole('heading', { name: '周五实验报告汇报' })
+    fireEvent.click(screen.getByRole('button', { name: '原文对照' }))
+    selectText(await screen.findByText(/相关性只衡量变量协同变化/))
+    fireEvent.mouseUp(document)
+    fireEvent.click(await screen.findByTestId('selection-save-pitfall'))
+
+    await waitFor(() => {
+      expect(pitfallCandidateStore.list(boundBundle.thread.id)).toHaveLength(1)
+    })
+    const [candidate] = pitfallCandidateStore.list(boundBundle.thread.id)
+    expect(candidate?.quote).toContain('相关性只衡量变量协同变化')
+    expect(candidate?.anchor).toEqual({ page: 1, chunkId: 'chunk-1' })
+    expect(candidate?.origin).toBe('selection')
+
+    expect(await screen.findByTestId('pitfall-candidate-notice')).toHaveTextContent('待确认')
+    // 候选还没确认：不写笔记
+    expect(updateNoteMock).not.toHaveBeenCalled()
   })
 
   // #189：三个视图的标签必须反映内容状态，而不只是「当前选中」。
