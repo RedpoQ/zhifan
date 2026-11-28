@@ -17,7 +17,7 @@ from time import monotonic
 import pytest
 
 from app.services import artifact_service, note_service
-from app.services.agent.action_dispatcher import ActionDispatcher
+from app.services.agent.action_dispatcher import ActionDispatcher, ActionNotFound
 from app.services.agent.authorization import AuthorizationService
 from app.services.agent.dsh_runtime import DshRuntime, DshRuntimeConfig
 from app.services.agent.conversation_service import ConversationService
@@ -692,6 +692,9 @@ def test_real_dsh_artifact_call_commits_once(repeat):
     results = [event.payload for event in events if event.type == EventType.TOOL_RESULT]
     assert len(results) == (2 if repeat else 1)
     assert all(result["ok"] and contains(result, artifact["artifactId"]) for result in results)
+    ready = next(event for event in events if event.type == EventType.ARTIFACT_READY)
+    first_result = next(event for event in events if event.type == EventType.TOOL_RESULT)
+    assert ready.seq < first_result.seq
     assert len(bodies) == (1 if repeat else 2)
     if not repeat:
         assert contains(bodies[1], artifact["artifactId"])
@@ -743,6 +746,10 @@ def test_real_dsh_note_confirmation_uses_the_live_run(decision):
             elif decision == "reject":
                 dispatcher.reject(action["actionId"], **scope)
             else:
+                with pytest.raises(ActionNotFound):
+                    dispatcher.confirm(
+                        action["actionId"], run_id=record.id, conversation_id="another-conversation",
+                    )
                 if decision == "stale":
                     note_service.update_note(
                         db_path=db_path, note_id=note_id, expected_revision=1,

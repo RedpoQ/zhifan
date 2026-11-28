@@ -364,9 +364,7 @@ def render_openui_catalog_v2_guidance() -> str:
     return "\n".join(lines)
 
 
-def _teaching_candidate_note(
-    route: Mapping[str, object] | None, *, native_skills: bool = False,
-) -> str:
+def _teaching_candidate_note(route: Mapping[str, object] | None) -> str:
     """Candidate metadata only - ids, versions and one line each, never bodies."""
 
     if route is None or route.get("semanticSelection") != IN_RUN_SELECTION:
@@ -384,22 +382,16 @@ def _teaching_candidate_note(
             continue
         triggers = ", ".join(spec.applies_when)
         lines.append(f"- {spec.id}(v{versions.get(spec.id, spec.version)})：{spec.summary} 触发条件：{triggers}")
-    if native_skills:
-        lines.append(
-            "结合当前请求选择一种适合的教学方法，或直接回答。需要采用或切换时，调用 "
-            "skill 工具并传入上表的 id（不要传 version）。"
-        )
-    else:
-        lines.append(
-            "结合当前请求选择一种适合的教学方法，或直接回答。需要采用或切换时，调用 "
-            "activate_skill 并传入上表的 skillId 和 version。每次成功调用都会替换当前方法。"
-        )
+    lines.append(
+        "结合当前请求选择一种适合的教学方法，或直接回答。需要采用或切换时，调用 "
+        "skill 工具并传入上表的 id（不要传 version）。"
+    )
     return "\n\n" + "\n".join(lines)
 
 
 def build_teaching_contract(
     request: "RuntimeStartRequest", *, include_artifacts: bool = True,
-    native_skills: bool = False, artifact_tool_name: str = ARTIFACT_WIRE_NAME,
+    artifact_tool_name: str = ARTIFACT_WIRE_NAME,
 ) -> str:
     """Compose teaching instructions from the server-selected mode and route."""
 
@@ -450,7 +442,7 @@ def build_teaching_contract(
         )
     else:
         contract = teaching_system_text(mode, skill)
-    system = contract + _teaching_candidate_note(route, native_skills=native_skills)
+    system = contract + _teaching_candidate_note(route)
     if not include_artifacts:
         return system
     guidance = STRUCTURED_TEACHING_GUIDANCE.replace(
@@ -461,13 +453,12 @@ def build_teaching_contract(
 
 def build_system_prompt(
     request: "RuntimeStartRequest", *, include_artifacts: bool = True,
-    native_skills: bool = False, artifact_tool_name: str = ARTIFACT_WIRE_NAME,
+    artifact_tool_name: str = ARTIFACT_WIRE_NAME,
 ) -> str:
     """Compose trusted persona and teaching text for the runtime's capabilities."""
 
     teaching = build_teaching_contract(
-        request, include_artifacts=include_artifacts, native_skills=native_skills,
-        artifact_tool_name=artifact_tool_name,
+        request, include_artifacts=include_artifacts, artifact_tool_name=artifact_tool_name,
     )
     return f"{PRODUCT_PERSONA}\n\n{teaching}"
 

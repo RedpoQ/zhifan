@@ -1089,7 +1089,6 @@ class DshRuntime:
                             and GRANT_FREE_WRITE_TOOL in policy.allowed_tools
                         ),
                         artifact_tool_name=mcp_public_tool_name(GRANT_FREE_WRITE_TOOL),
-                        native_skills=self._config.profile_root is not None,
                     )
                 ),
             )

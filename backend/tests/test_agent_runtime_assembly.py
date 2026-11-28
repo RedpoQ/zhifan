@@ -1148,7 +1148,7 @@ def test_startup_hook_assembles_when_a_binary_is_configured(
     assert (runtime_root / CONVERGENCE_PATCH_FILENAME).is_file()
 
 
-def test_startup_hook_registers_native_runtime_without_a_binary(
+def test_startup_hook_reports_no_runtime_when_dsh_is_missing(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     from app import main
@@ -1157,28 +1157,7 @@ def test_startup_hook_registers_native_runtime_without_a_binary(
     database.init_database(db_path)
     monkeypatch.setattr(main, "get_default_database_path", lambda: db_path)
     monkeypatch.delenv("ZHIFAN_DSH_BIN", raising=False)
-    monkeypatch.delenv("ZHIFAN_AGENT_RUNTIME", raising=False)
-    monkeypatch.delenv("ZHIFAN_DISABLE_NATIVE_RUNTIME", raising=False)
-    monkeypatch.delenv("ZHIFAN_DESKTOP_MODE", raising=False)
-
-    main.init_app_state()
-
-    services = wiring.peek_services()
-    assert services is not None
-    assert services.runtimes.kinds() == ("native",)
-    assert not (tmp_path / "data" / "agent-runtime").exists()
-
-
-def test_startup_hook_reports_no_runtime_when_native_is_disabled(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    from app import main
-
-    db_path = tmp_path / "data" / "index" / "zhifan.sqlite3"
-    database.init_database(db_path)
-    monkeypatch.setattr(main, "get_default_database_path", lambda: db_path)
-    monkeypatch.delenv("ZHIFAN_DSH_BIN", raising=False)
-    monkeypatch.setenv("ZHIFAN_DISABLE_NATIVE_RUNTIME", "1")
+    monkeypatch.setattr("app.services.agent.runtime_assembly.resolve_dsh_launch", lambda _: ())
     monkeypatch.delenv("ZHIFAN_DESKTOP_MODE", raising=False)
 
     main.init_app_state()
