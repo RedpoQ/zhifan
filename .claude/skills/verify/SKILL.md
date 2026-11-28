@@ -1,0 +1,119 @@
+---
+name: verify
+description: 知返真实应用行为验证。端到端交付、联调、验收或排查“测试通过但用户路径不可用”时使用；覆盖浏览器资料导入、学习线程、教学工作台、持久化、练习与学习证据。
+---
+
+# 验证知返真实应用
+
+目标是用真实用户路径证明当前候选代码可用。单元测试、集成测试和 CI 不能替代本 Skill。
+功能事实以源码和 [`features/`](features/README.md) 为准，不按历史产品文档推定已交付。
+
+## 1. 选择验证范围
+
+1. 从任务 worktree 运行 `bash scripts/verify.sh changed --base main --dry-run`，确认机械门禁范围。
+2. 读 [`features/README.md`](features/README.md)，选择与改动相关的功能文件。不要只验证一个方便入口而宣称整个功能通过。
+3. 记录候选 `git rev-parse HEAD`、`git status --short` 和未提交 diff。验证脚本会记录 HEAD、版本和 worktree diff 摘要。
+4. 无 Key、无 Provider 的环境只能验证本地路径和真实的不可用提示。模型生成、真实教练回复和付费调用不在默认范围内。
+
+## 2. Launch
+
+在**当前任务 worktree 根目录**执行唯一完整命令：
+
+```bash
+VERIFY_BROWSER=1 bash scripts/verify-backend-flow.sh
+```
+
+脚本复用现有后端验收设施，一次启动：
+
+- FastAPI：`127.0.0.1:3187`，经 `scripts/backend-python.sh` 使用 `backend/.venv`。
+- Vite：`127.0.0.1:4173`，经 `scripts/frontend-node.sh` 使用已安装依赖，`VITE_API_BASE_URL` 指向上述后端。
+- 后端数据与 `HOME`：本次 `.logs/verify-backend-flow/<run-id>/repo/data` 和 `home/`。
+- 浏览器：已安装的 Playwright Chromium，每次新建无持久化 context。
+
+就绪标准不是端口开放。脚本必须完成健康与版本检查、Vite 可服务、真实资料上传、学习单元生成、线程创建、草稿自动保存、刷新恢复和列表重开。默认驱动见 [`features/material-import.md`](features/material-import.md) 与 [`features/learning-state-persistence.md`](features/learning-state-persistence.md)。
+
+只需验证公开 HTTP 后端时，保留既有命令：
+
+```bash
+bash scripts/verify-backend-flow.sh
+```
+
+冲突与缺失依赖会输出 `BLOCKED`。不要安装依赖、换解释器、杀占用端口的进程或改用真实 `data/`。端口 8010、5173、3199 保留给其他验收；本脚本默认使用 3187/4173。可用 `VERIFY_PORT`、`VERIFY_UI_PORT` 指定其他空闲端口，UI 端口必须出现在后端 CORS 允许列表，当前为 4173。
+
+## 3. Doctor
+
+完整驱动会自动执行 Doctor，并写入 `doctor.txt`。驱动过程中发现异常时，对脚本打印的证据目录再运行一次只读检查：
+
+```bash
+bash scripts/verify-backend-flow.sh --doctor .logs/verify-backend-flow/<run-id>
+```
+
+它核对本次 PID 仍存活、PID 拥有对应 loopback 端口、`/health` 的服务名与版本，以及浏览器模式的 Vite 响应。完整驱动结束会清理进程，因此结束后运行 Doctor 应报告进程不存在，这是预期行为。
+
+异常时读取本次 `server.log`、`ui.log`、`browser.log`、`browser-console.json` 和 `99-failure.png`。不要凭端口占用猜测进程归属。
+
+## 4. Drive
+
+默认浏览器驱动脚本是 `.claude/skills/verify/scripts/drive-browser.mjs`，由 Launch 命令调用，不手工启动第二套服务。它使用真实页面、公开 API 和真实 SQLite，不 mock 网络、数据库或文件系统。
+
+稳定入口与操作顺序：
+
+1. `/upload`，确认空状态，使用 `aria-label="上传资料文件"` 选择本次 `sample.md`。
+2. 等待 `data-upload-status="ready"`，从 `data-material-id` 取得资料身份。
+3. 点击「用这份资料开始学习」，在 SourcePicker 选择真实学习单元。
+4. 填写问题与标题，点击「开始这个学习线程」，进入 `/threads/:threadId`。
+5. 填写「作品笔记正文」，等待「已自动保存」；刷新并核对正文恢复。
+6. 打开「打开教练」，确认无运行时/Provider 时显示「Agent 暂不可用」。
+7. 回 `/threads`，从列表重开同一线程，再次核对草稿。
+
+其他功能按 Feature Map 的步骤扩展驱动或使用同一已启动实例操作。禁止用内部 setter、直接写库或测试专用端点替代用户动作。编写新断言时优先 ARIA 名称、路由和现有 `data-*` 状态，不使用坐标或 DOM 顺序。
+
+## 5. Evidence
+
+脚本打印本次证据目录。至少保留并核对：
+
+| 证据 | 证明什么 |
+| --- | --- |
+| `run.txt`、`health.json`、`doctor.txt` | 候选版本、进程/端口与启动身份 |
+| `browser-actions.jsonl` | 每次用户动作、URL 和产生的资源 ID |
+| `01-*.png` 到 `07-*.png`、对应 `.aria.txt` | 动作后的可见状态与可访问结构 |
+| `browser-result.json`、`browser-console.json` | 驱动结论、页面错误与 API 5xx |
+| `agent-capability.json` | 无 Key 边界的真实能力状态 |
+| `counts.json`、`repo/data/index/zhifan.sqlite3` | 资料、单元、线程、笔记与 revision 副作用 |
+| `repo/data/documents/<document-id>/` | 上传资料的真实落盘目录 |
+| `user-data.before.sha256`、`user-data.after.sha256` | 真实 `data/` 内容未改变 |
+| `summary.txt`、`server.log`、`ui.log`、`browser.log` | 结果摘要与诊断上下文 |
+
+证明标准：
+
+- 同时 capture 动作和结果状态，不能只交最终截图。
+- 持久化必须刷新或从第二入口重读，并核对数据库最新 revision；本地草稿恢复不等于服务端已保存。
+- 只读查询可以证明事实，不得用来绕过用户写入路径。
+- 404 可能是已实现的空状态，例如未生成讲解；驱动只把页面异常和 API 5xx 视为驱动错误，功能文件仍需解释该状态。
+- 外部 Provider 只有在任务明确授权且已有生产隔离方式时才替换；默认不调用真实模型。
+
+## 6. Cleanup
+
+Launch/Drive 无论成功或失败都会执行 EXIT/INT/TERM cleanup：向本次启动的进程组发 TERM，并等待自身子进程；不按进程名杀服务。进程结束后保留整个证据目录，包括 scratch 数据库与资料目录。
+
+清理后确认：
+
+```bash
+ss -ltnp | rg ':(3187|4173)\b' || true
+test -f .logs/verify-backend-flow/<run-id>/summary.txt
+```
+
+若使用了自定义端口，替换上述端口。证据目录是 git-ignored 运行产物，不提交到仓库；需要长期留存时由任务报告引用其路径。不要删除其他 run 的证据，也不要清理共享 checkout 的 `data/`。
+
+## 7. 报告与维护
+
+按 `docs/TEST_GATE.md` 分别报告机械门禁和真实驱动结果。每条结论使用 `PASS`、`FAIL`、`BLOCKED` 或 `NOT RUN`，并附命令、证据路径、资源 ID 和未覆盖范围。
+
+以下情况必须写明，不得把源码存在写成运行通过：
+
+- 无运行时/Provider 的教练对话、模型讲解、AI 练习生成。
+- 没有对应种子或前置数据的旧路由、历史兼容入口。
+- Linux 上的 Windows 原生桌面验收。
+- 未实现入口与只读兼容路径。
+
+功能变化后更新对应 Feature Map 的实现状态、入口和证据要求。使用 `/maintain-verification-skill` 做周期性核对；不要新建第二套 Launch 或验证状态机。
