@@ -79,6 +79,9 @@ export const SHELL_DRAG_FLOORS = {
 /** 两条分隔线各自占用的宽度（px），与 `PaneResizer` 的 `w-[7px]` 一致。 */
 export const SHELL_RESIZER_WIDTH = 7
 
+/** 半屏分屏自动收折侧栏阈值（px）：768–959px 时自动收折为 48px 图标轨，不覆盖用户存储偏好。 */
+export const SHELL_AUTO_COLLAPSE_SIDEBAR_PX = 960
+
 /**
  * 兼容工作台 `/study` 的 Agent 窄栏宽度（px）：Agent 关闭时它仍然渲染一个
  * 「打开 Agent」的竖条（`AgentDock` 的 `rail` 模式），`shrink-0` 且占真实布局宽度，
@@ -335,8 +338,8 @@ export function shellHandleGeometries(fit: ShellFit): {
   }
 }
 
-/** 根据平台返回命令面板快捷键文案：Apple 平台展示 ⌘K，其余展示 Ctrl+K。 */
-export function commandPaletteShortcutLabel(platformHint?: string): '⌘K' | 'Ctrl+K' {
+/** 判断当前平台是否为 Apple（macOS / iOS），用于显示 ⌘ 或 Ctrl 快捷键提示。 */
+export function isApplePlatform(platformHint?: string): boolean {
   const hint =
     platformHint ??
     (typeof navigator !== 'undefined'
@@ -348,5 +351,15 @@ export function commandPaletteShortcutLabel(platformHint?: string): '⌘K' | 'Ct
           ''
         )
       : '')
-  return /mac|iphone|ipad|ipod/i.test(hint) ? '⌘K' : 'Ctrl+K'
+  return /mac|iphone|ipad|ipod/i.test(hint)
+}
+
+/** 按平台返回桌面快捷键文案（Apple 为 `⌘<key>`，其余为 `Ctrl+<key>`）。 */
+export function formatPlatformShortcut(key: string, platformHint?: string): string {
+  return isApplePlatform(platformHint) ? `⌘${key}` : `Ctrl+${key}`
+}
+
+/** 根据平台返回命令面板快捷键文案：Apple 平台展示 ⌘K，其余展示 Ctrl+K。 */
+export function commandPaletteShortcutLabel(platformHint?: string): '⌘K' | 'Ctrl+K' {
+  return isApplePlatform(platformHint) ? '⌘K' : 'Ctrl+K'
 }

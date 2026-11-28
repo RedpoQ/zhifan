@@ -112,6 +112,15 @@ describe('SidebarThreadsSection ergonomics and hide confirmation', () => {
 
     const chapterBtn = screen.getByRole('button', { name: /^(待复查)?第一章 向量空间$/ })
     expect(chapterBtn).toHaveClass('min-h-9')
+
+    // 核心学习动作（在工作区阅读）始终可见，管理动作放在按意图显隐容器内
+    const readBtn = screen.getByRole('button', { name: '在工作区阅读 第一章 向量空间' })
+    const manageGroup = screen.getAllByTestId('chapter-manage-actions')[0]!
+    expect(manageGroup.contains(readBtn)).toBe(false)
+    expect(manageGroup.className).toContain('group-hover:opacity-100')
+    expect(manageGroup.className).toContain('group-focus-within:opacity-100')
+    expect(readBtn.querySelector('svg')).toHaveAttribute('width', '18')
+    expect(readBtn.querySelector('svg')).toHaveAttribute('stroke-width', '1.5')
   })
 
   it('requires explicit confirmation before hiding a chapter and supports cancel/Escape/filter switch', async () => {

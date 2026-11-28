@@ -1,8 +1,9 @@
-import { useRef, useState } from 'react'
+import { useEffect, useRef, useState, type KeyboardEvent } from 'react'
 import { useNavigate } from 'react-router-dom'
 import { FileUp, HelpCircle, StickyNote, X } from 'lucide-react'
 
 import { Button } from '@/components/ui/button'
+import { Icon } from '@/components/ui/icon'
 import { generateLearningUnits, uploadDocument } from '@/lib/api'
 import {
   createStudyThread,
@@ -20,8 +21,20 @@ interface ImportOrCreateModalProps {
 }
 
 export function ImportOrCreateModal({ open, onClose, onImported }: ImportOrCreateModalProps) {
+  if (!open) return null
+  return <ImportOrCreateDialog onClose={onClose} onImported={onImported} />
+}
+
+function ImportOrCreateDialog({
+  onClose,
+  onImported,
+}: Omit<ImportOrCreateModalProps, 'open'>) {
   const navigate = useNavigate()
+  const dialogRef = useRef<HTMLDivElement>(null)
+  const closeButtonRef = useRef<HTMLButtonElement>(null)
   const fileInputRef = useRef<HTMLInputElement | null>(null)
+  const restoreFocusOnUnmountRef = useRef(true)
+
   const [tab, setTab] = useState<ModalTab>('upload')
   const [selectedFile, setSelectedFile] = useState<File | null>(null)
   const [questionText, setQuestionText] = useState('')
@@ -30,7 +43,50 @@ export function ImportOrCreateModal({ open, onClose, onImported }: ImportOrCreat
   const [submitting, setSubmitting] = useState(false)
   const [error, setError] = useState<string | null>(null)
 
-  if (!open) return null
+  useEffect(() => {
+    const previousFocus = document.activeElement instanceof HTMLElement ? document.activeElement : null
+    const frame = window.requestAnimationFrame(() => {
+      closeButtonRef.current?.focus()
+    })
+    return () => {
+      window.cancelAnimationFrame(frame)
+      if (restoreFocusOnUnmountRef.current && previousFocus?.isConnected) {
+        previousFocus.focus()
+      }
+    }
+  }, [])
+
+  useEffect(() => {
+    function onWindowKeyDown(event: globalThis.KeyboardEvent) {
+      if (event.key !== 'Escape' || submitting) return
+      event.preventDefault()
+      event.stopPropagation()
+      onClose()
+    }
+    window.addEventListener('keydown', onWindowKeyDown)
+    return () => window.removeEventListener('keydown', onWindowKeyDown)
+  }, [onClose, submitting])
+
+  function containFocus(event: KeyboardEvent<HTMLDivElement>) {
+    if (event.key !== 'Tab') return
+    const container = dialogRef.current
+    if (!container) return
+    const focusables = Array.from(
+      container.querySelectorAll<HTMLElement>(
+        'button:not(:disabled), [href], input:not([type="file"]):not(:disabled), textarea:not(:disabled), select:not(:disabled)',
+      ),
+    )
+    const first = focusables[0]
+    const last = focusables.at(-1)
+    if (!first || !last) return
+    if (event.shiftKey && document.activeElement === first) {
+      event.preventDefault()
+      last.focus()
+    } else if (!event.shiftKey && document.activeElement === last) {
+      event.preventDefault()
+      first.focus()
+    }
+  }
 
   async function handleUploadSubmit(event: React.FormEvent) {
     event.preventDefault()
@@ -47,6 +103,7 @@ export function ImportOrCreateModal({ open, onClose, onImported }: ImportOrCreat
       const firstUnit = generated.units[0]
       onImported?.()
       notifyStudyThreadsChanged()
+      restoreFocusOnUnmountRef.current = false
       if (firstUnit) {
         const created = await createStudyThread({
           idempotencyKey: nextIdempotencyKey('import-unit'),
@@ -89,6 +146,7 @@ export function ImportOrCreateModal({ open, onClose, onImported }: ImportOrCreat
       })
       notifyStudyThreadsChanged()
       onImported?.()
+      restoreFocusOnUnmountRef.current = false
       onClose()
       navigate(studyThreadPath(created.bundle.thread.id))
     } catch (reason: unknown) {
@@ -107,9 +165,11 @@ export function ImportOrCreateModal({ open, onClose, onImported }: ImportOrCreat
       }}
     >
       <div
+        ref={dialogRef}
         role="dialog"
         aria-modal="true"
         aria-labelledby="import-create-modal-title"
+        onKeyDown={containFocus}
         className="w-full max-w-lg rounded-panel border border-[var(--border)] bg-[var(--panel-bg)] p-5 shadow-panel"
       >
         <div className="flex items-center justify-between gap-3">
@@ -117,18 +177,19 @@ export function ImportOrCreateModal({ open, onClose, onImported }: ImportOrCreat
             导入资料或新建学习
           </h2>
           <Button
+            ref={closeButtonRef}
             type="button"
             variant="ghost"
-            className="h-8 min-h-0 px-2"
+            className="h-8 min-h-0 w-8 p-0"
             aria-label="关闭弹窗"
             disabled={submitting}
             onClick={onClose}
           >
-            <X className="h-4 w-4" aria-hidden="true" />
+            <Icon icon={X} />
           </Button>
         </div>
 
-        <div className="mt-4 flex flex-wrap gap-1.5 rounded-control bg-[var(--surface-soft)] p-1" role="tablist">
+        <div className="mt-4 flex flex-wrap gap-1 rounded-control bg-[var(--surface-soft)] p-1" role="tablist">
           {(
             [
               { id: 'upload', label: '导入资料', icon: FileUp },
@@ -136,7 +197,6 @@ export function ImportOrCreateModal({ open, onClose, onImported }: ImportOrCreat
               { id: 'snippet', label: '粘贴片段', icon: StickyNote },
             ] as const
           ).map((item) => {
-            const Icon = item.icon
             const active = tab === item.id
             return (
               <button
@@ -148,13 +208,13 @@ export function ImportOrCreateModal({ open, onClose, onImported }: ImportOrCreat
                   setTab(item.id)
                   setError(null)
                 }}
-                className={`inline-flex flex-1 shrink-0 items-center justify-center gap-1.5 whitespace-nowrap rounded-control px-3 py-1.5 text-xs font-medium transition-colors ${
+                className={`inline-flex flex-1 shrink-0 items-center justify-center gap-1 whitespace-nowrap rounded-control px-3 py-1 text-xs font-medium transition-colors ${
                   active
                     ? 'bg-[var(--panel-bg)] text-[var(--ink)] shadow-card'
                     : 'text-[var(--secondary)] hover:text-[var(--ink)]'
                 }`}
               >
-                <Icon className="h-3.5 w-3.5" aria-hidden="true" />
+                <Icon icon={item.icon} className="h-5 w-5" />
                 {item.label}
               </button>
             )

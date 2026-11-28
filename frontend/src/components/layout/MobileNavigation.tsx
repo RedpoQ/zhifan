@@ -3,6 +3,7 @@ import { Menu, X } from 'lucide-react'
 
 import { Sidebar } from '@/components/layout/Sidebar'
 import { Button } from '@/components/ui/button'
+import { Icon } from '@/components/ui/icon'
 
 // Native modal dialog supplies focus containment, background inertness and Escape.
 export function MobileNavigation({ onNavigationClose }: { onNavigationClose?: (restoreFocus: () => void) => void }) {
@@ -68,10 +69,10 @@ export function MobileNavigation({ onNavigationClose }: { onNavigationClose?: (r
   }, [])
 
   return <div className="md:hidden">
-    <Button ref={trigger} variant="ghost" aria-label="打开导航" aria-haspopup="dialog" aria-controls="navigation-dialog" onClick={() => dialog.current?.showModal()} className="h-11 w-11 p-0"><Menu aria-hidden="true" className="h-5 w-5" /></Button>
+    <Button ref={trigger} variant="ghost" aria-label="打开导航" aria-haspopup="dialog" aria-controls="navigation-dialog" onClick={() => dialog.current?.showModal()} className="h-11 w-11 p-0"><Icon icon={Menu} /></Button>
     <dialog ref={dialog} id="navigation-dialog" aria-labelledby="navigation-title" className="shell-navigation-dialog" onKeyDown={containFocus} onClick={(event) => { if (event.target === event.currentTarget) close() }} onCancel={(event) => { event.preventDefault(); close() }}>
       <div className="flex h-full flex-col bg-[var(--panel-bg)]">
-        <div className="flex shrink-0 items-center justify-between px-4 py-2"><h2 id="navigation-title" className="font-semibold">导航</h2><Button variant="ghost" aria-label="关闭导航" onClick={close} autoFocus className="h-11 w-11 p-0"><X aria-hidden="true" className="h-5 w-5" /></Button></div>
+        <div className="flex shrink-0 items-center justify-between px-4 py-2"><h2 id="navigation-title" className="font-semibold">导航</h2><Button variant="ghost" aria-label="关闭导航" onClick={close} autoFocus className="h-11 w-11 p-0"><Icon icon={X} /></Button></div>
         <Sidebar mobile onNavigate={onNavigate} />
       </div>
     </dialog>

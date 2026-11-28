@@ -3,7 +3,7 @@ import { Link, MemoryRouter, Route, Routes } from 'react-router-dom'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { AppShell } from '@/components/layout/AppShell'
-import { commandPaletteShortcutLabel } from '@/lib/chrome/shell-layout'
+import { commandPaletteShortcutLabel, formatPlatformShortcut } from '@/lib/chrome/shell-layout'
 import { resetChromeLayout, setAgentOpen } from '@/lib/chrome/layout-preferences'
 import { resetRememberedSection } from '@/lib/chrome/nav-selection'
 import { saveCurrentDocumentId, saveCurrentLearningUnit } from '@/lib/document-session'
@@ -425,5 +425,93 @@ describe('Narrow viewport (<768px) AgentDock overlay & backdrop', () => {
     fireEvent.keyDown(window, { key: 'Escape' })
     expect(shell).toHaveAttribute('data-agent', 'closed')
     expect(screen.queryByTestId('agent-dock-backdrop')).toBeNull()
+  })
+})
+
+describe('Batch 2 Desktop Shell shortcuts, half-screen, blur & unified Icon', () => {
+  it('formats platform-aware desktop shortcuts for Apple vs Windows/Linux', () => {
+    expect(formatPlatformShortcut('B', 'MacIntel')).toBe('⌘B')
+    expect(formatPlatformShortcut('\\', 'MacIntel')).toBe('⌘\\')
+    expect(formatPlatformShortcut(',', 'MacIntel')).toBe('⌘,')
+    expect(formatPlatformShortcut('B', 'Win32')).toBe('Ctrl+B')
+    expect(formatPlatformShortcut('\\', 'Linux x86_64')).toBe('Ctrl+\\')
+    expect(formatPlatformShortcut(',', 'Linux x86_64')).toBe('Ctrl+,')
+  })
+
+  it('handles Ctrl+B sidebar, Ctrl+\\ coach, Ctrl+, settings, and layered Esc without hijacking inputs', () => {
+    const { container } = renderShell('/threads/thread-1')
+    const shell = container.querySelector('.app-shell') as HTMLElement
+
+    // Ctrl+B toggles sidebar
+    fireEvent.keyDown(window, { key: 'b', ctrlKey: true })
+    expect(shell).toHaveAttribute('data-sidebar', 'collapsed')
+    fireEvent.keyDown(window, { key: 'b', ctrlKey: true })
+    expect(shell).toHaveAttribute('data-sidebar', 'expanded')
+
+    // Ctrl+B inside input does not toggle sidebar
+    const input = document.createElement('input')
+    document.body.appendChild(input)
+    fireEvent.keyDown(input, { key: 'b', ctrlKey: true })
+    expect(shell).toHaveAttribute('data-sidebar', 'expanded')
+    input.remove()
+
+    // Ctrl+\ toggles coach panel
+    fireEvent.keyDown(window, { key: '\\', ctrlKey: true })
+    expect(shell).toHaveAttribute('data-agent', 'open')
+
+    // Layered Esc: CommandPalette opens on Ctrl+K, Esc closes only palette (not coach)
+    fireEvent.keyDown(window, { key: 'k', ctrlKey: true })
+    expect(screen.getByTestId('command-palette')).toBeInTheDocument()
+    fireEvent.keyDown(window, { key: 'Escape' })
+    expect(screen.queryByTestId('command-palette')).not.toBeInTheDocument()
+    expect(shell).toHaveAttribute('data-agent', 'open')
+
+    // Ctrl+\ closes coach
+    fireEvent.keyDown(window, { key: '\\', ctrlKey: true })
+    expect(shell).toHaveAttribute('data-agent', 'closed')
+
+    // Ctrl+, navigates to settings
+    fireEvent.keyDown(window, { key: ',', ctrlKey: true })
+    expect(shell).toHaveAttribute('data-settings', 'true')
+  })
+
+  it('auto-collapses sidebar in 768–959px half-screen without mutating saved preferences', () => {
+    Object.defineProperty(window, 'innerWidth', { configurable: true, value: 840, writable: true })
+    const { container } = renderShell('/threads/thread-1')
+    const shell = container.querySelector('.app-shell') as HTMLElement
+
+    expect(shell).toHaveAttribute('data-half-screen', 'true')
+    expect(shell).toHaveAttribute('data-sidebar', 'collapsed')
+    expect(shell).toHaveStyle('--shell-sidebar-width: 48px')
+    expect(localStorage.getItem('zhifan.chrome.layout:v1')).toBeNull()
+
+    // Widening back restores expanded 220px sidebar
+    act(() => {
+      Object.defineProperty(window, 'innerWidth', { configurable: true, value: 1200, writable: true })
+      window.dispatchEvent(new Event('resize'))
+    })
+    expect(shell).not.toHaveAttribute('data-half-screen')
+    expect(shell).toHaveAttribute('data-sidebar', 'expanded')
+    expect(shell).toHaveStyle('--shell-sidebar-width: 220px')
+  })
+
+  it('tracks window blur/focus via data-window-focused and uses 18px/1.5px unified <Icon /> in shell chrome', () => {
+    const { container } = renderShell('/threads/thread-1')
+    const shell = container.querySelector('.app-shell') as HTMLElement
+
+    act(() => {
+      window.dispatchEvent(new Event('blur'))
+    })
+    expect(shell).toHaveAttribute('data-window-focused', 'false')
+
+    act(() => {
+      window.dispatchEvent(new Event('focus'))
+    })
+    expect(shell).toHaveAttribute('data-window-focused', 'true')
+
+    const sidebarToggleSvg = screen.getByRole('button', { name: '收起侧栏' }).querySelector('svg')
+    expect(sidebarToggleSvg).toHaveAttribute('width', '18')
+    expect(sidebarToggleSvg).toHaveAttribute('height', '18')
+    expect(sidebarToggleSvg).toHaveAttribute('stroke-width', '1.5')
   })
 })

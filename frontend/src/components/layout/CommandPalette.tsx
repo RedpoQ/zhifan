@@ -14,14 +14,17 @@ import {
   Sparkles,
   Target,
   X,
+  type LucideIcon,
 } from 'lucide-react'
 import { useNavigate } from 'react-router-dom'
 
+import { Icon } from '@/components/ui/icon'
 import {
   setAgentOpen,
   setSidebarCollapsed,
   useChromeLayout,
 } from '@/lib/chrome/layout-preferences'
+import { commandPaletteShortcutLabel, formatPlatformShortcut } from '@/lib/chrome/shell-layout'
 import {
   setThemePreference,
   THEME_OPTIONS,
@@ -42,8 +45,10 @@ type CommandItem = {
   group: '导航' | '工作区标签' | '快捷操作'
   title: string
   subtitle?: string
+  shortcut?: string
   keywords: string
-  icon: typeof Search
+  icon: LucideIcon
+  navigates?: boolean
   run: () => void
 }
 
@@ -58,19 +63,29 @@ interface CommandPaletteProps {
  * 只触发导航、外壳偏好与已打开工作区标签切焦，不发起额外网络请求。
  */
 export function CommandPalette({ open, onOpenChange }: CommandPaletteProps) {
+  const openRef = useRef(open)
+  const onOpenChangeRef = useRef(onOpenChange)
+
+  useEffect(() => {
+    openRef.current = open
+    onOpenChangeRef.current = onOpenChange
+  }, [open, onOpenChange])
+
   useEffect(() => {
     function onGlobalKeyDown(event: globalThis.KeyboardEvent) {
+      if (event.isComposing) return
       if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === 'k') {
         event.preventDefault()
-        onOpenChange(!open)
-      } else if (event.key === 'Escape' && open) {
+        onOpenChangeRef.current(!openRef.current)
+      } else if (event.key === 'Escape' && openRef.current) {
         event.preventDefault()
-        onOpenChange(false)
+        event.stopPropagation()
+        onOpenChangeRef.current(false)
       }
     }
     window.addEventListener('keydown', onGlobalKeyDown)
     return () => window.removeEventListener('keydown', onGlobalKeyDown)
-  }, [open, onOpenChange])
+  }, [])
 
   if (!open) return null
   return <CommandPaletteDialog onClose={() => onOpenChange(false)} />
@@ -83,13 +98,21 @@ function CommandPaletteDialog({ onClose }: { onClose: () => void }) {
   const workspace = useWorkspaceState(workspaceStore)
   const [query, setQuery] = useState('')
   const [activeIndex, setActiveIndex] = useState(0)
+  const dialogRef = useRef<HTMLDivElement>(null)
   const inputRef = useRef<HTMLInputElement>(null)
+  const restoreFocusOnUnmountRef = useRef(true)
 
   useEffect(() => {
+    const previousFocus = document.activeElement instanceof HTMLElement ? document.activeElement : null
     const frame = window.requestAnimationFrame(() => {
       inputRef.current?.focus()
     })
-    return () => window.cancelAnimationFrame(frame)
+    return () => {
+      window.cancelAnimationFrame(frame)
+      if (restoreFocusOnUnmountRef.current && previousFocus?.isConnected) {
+        previousFocus.focus()
+      }
+    }
   }, [])
 
   const items = useMemo<CommandItem[]>(() => {
@@ -106,6 +129,7 @@ function CommandPaletteDialog({ onClose }: { onClose: () => void }) {
         subtitle: '进入问题驱动的学习线程工作区',
         keywords: 'threads thread study xuexi 首页',
         icon: LayoutDashboard,
+        navigates: true,
         run: go('/'),
       },
       {
@@ -115,6 +139,7 @@ function CommandPaletteDialog({ onClose }: { onClose: () => void }) {
         subtitle: '今天的学习起点与最近记录',
         keywords: 'overview gailan',
         icon: LayoutDashboard,
+        navigates: true,
         run: go(OVERVIEW_PATH),
       },
       {
@@ -124,6 +149,7 @@ function CommandPaletteDialog({ onClose }: { onClose: () => void }) {
         subtitle: '查看、搜索或新建学习笔记',
         keywords: 'notes biji markdown',
         icon: NotebookPen,
+        navigates: true,
         run: go('/notes'),
       },
       {
@@ -133,6 +159,7 @@ function CommandPaletteDialog({ onClose }: { onClose: () => void }) {
         subtitle: '管理学习方向与阶段计划',
         keywords: 'goals mubiao 计划',
         icon: Target,
+        navigates: true,
         run: go(GOALS_PATH),
       },
       {
@@ -142,6 +169,7 @@ function CommandPaletteDialog({ onClose }: { onClose: () => void }) {
         subtitle: '查看待复习会话与安排',
         keywords: 'review fuxi 记忆',
         icon: RotateCcw,
+        navigates: true,
         run: go('/review'),
       },
       {
@@ -151,6 +179,7 @@ function CommandPaletteDialog({ onClose }: { onClose: () => void }) {
         subtitle: '多标签与分屏阅读/笔记工作台',
         keywords: 'learning workspace 工作区 分屏',
         icon: BookOpen,
+        navigates: true,
         run: go(WORKSPACE_PATH),
       },
       {
@@ -160,6 +189,7 @@ function CommandPaletteDialog({ onClose }: { onClose: () => void }) {
         subtitle: '上传 PDF / DOCX / Markdown / PPTX',
         keywords: 'upload ziliao pdf markdown docx pptx 上传',
         icon: FolderUp,
+        navigates: true,
         run: go(UPLOAD_PATH),
       },
       {
@@ -167,8 +197,10 @@ function CommandPaletteDialog({ onClose }: { onClose: () => void }) {
         group: '导航',
         title: '设置与模型配置',
         subtitle: '配置 AI 服务商、API Key 与查看运行状态',
+        shortcut: formatPlatformShortcut(','),
         keywords: 'settings shezhi api key deepseek mimo',
         icon: Settings,
+        navigates: true,
         run: go('/settings'),
       },
     ]
@@ -184,6 +216,7 @@ function CommandPaletteDialog({ onClose }: { onClose: () => void }) {
           subtitle: '切换到工作区中的该标签',
           keywords: `${label} ${idHint} tab`,
           icon: FileText,
+          navigates: true,
           run: () => {
             workspaceStore.focusTab(pane.paneId, tab.tabId)
             navigate(WORKSPACE_PATH)
@@ -199,7 +232,8 @@ function CommandPaletteDialog({ onClose }: { onClose: () => void }) {
         group: '快捷操作',
         title: agentOpen ? '收起 AI 学习助手' : '打开 AI 学习助手',
         subtitle: '在右侧面板提问或获取学习协助',
-        keywords: 'agent ai assistant 助手',
+        shortcut: formatPlatformShortcut('\\'),
+        keywords: 'agent ai assistant 助手 教练',
         icon: Bot,
         run: () => {
           setAgentOpen(!agentOpen)
@@ -213,6 +247,7 @@ function CommandPaletteDialog({ onClose }: { onClose: () => void }) {
         subtitle: '在工作区右侧新建分屏分区并排对照',
         keywords: 'split pane fenping 分屏 并排',
         icon: BookOpen,
+        navigates: true,
         run: () => {
           const focused = workspaceStore.getSnapshot().focusedPaneId
           workspaceStore.split(focused, 'horizontal')
@@ -225,6 +260,7 @@ function CommandPaletteDialog({ onClose }: { onClose: () => void }) {
         group: '快捷操作',
         title: sidebarCollapsed ? '展开左侧导航栏' : '收起左侧导航栏',
         subtitle: '留出更多中央阅读与笔记空间',
+        shortcut: formatPlatformShortcut('B'),
         keywords: 'sidebar collapse expand 侧栏 专注',
         icon: PanelLeft,
         run: () => {
@@ -262,7 +298,33 @@ function CommandPaletteDialog({ onClose }: { onClose: () => void }) {
 
   const safeIndex = filtered.length === 0 ? 0 : Math.min(activeIndex, filtered.length - 1)
 
+  function handleRun(item: CommandItem) {
+    if (item.navigates) {
+      restoreFocusOnUnmountRef.current = false
+    }
+    item.run()
+  }
+
   function onKeyDown(event: KeyboardEvent<HTMLDivElement>) {
+    if (event.key === 'Tab') {
+      const container = dialogRef.current
+      if (!container) return
+      const focusables = Array.from(
+        container.querySelectorAll<HTMLElement>('input:not(:disabled), button:not(:disabled), a[href]'),
+      )
+      const first = focusables[0]
+      const last = focusables.at(-1)
+      if (!first || !last) return
+      if (event.shiftKey && document.activeElement === first) {
+        event.preventDefault()
+        last.focus()
+      } else if (!event.shiftKey && document.activeElement === last) {
+        event.preventDefault()
+        first.focus()
+      }
+      return
+    }
+
     if (event.key === 'ArrowDown') {
       event.preventDefault()
       setActiveIndex((prev) => (filtered.length === 0 ? 0 : (prev + 1) % filtered.length))
@@ -275,7 +337,7 @@ function CommandPaletteDialog({ onClose }: { onClose: () => void }) {
       const target = filtered[safeIndex]
       if (!target) return
       event.preventDefault()
-      target.run()
+      handleRun(target)
     }
   }
 
@@ -288,6 +350,7 @@ function CommandPaletteDialog({ onClose }: { onClose: () => void }) {
       }}
     >
       <div
+        ref={dialogRef}
         role="dialog"
         aria-modal="true"
         aria-label="快速跳转与操作"
@@ -295,8 +358,8 @@ function CommandPaletteDialog({ onClose }: { onClose: () => void }) {
         onKeyDown={onKeyDown}
         className="w-full max-w-lg overflow-hidden rounded-panel border border-[var(--border)] bg-[var(--panel-bg)] shadow-panel"
       >
-        <div className="flex items-center gap-2.5 border-b border-[var(--border)] bg-[var(--surface)] px-4 py-3">
-          <Search aria-hidden="true" className="h-4 w-4 shrink-0 text-[var(--secondary)]" />
+        <div className="flex items-center gap-2 border-b border-[var(--border)] bg-[var(--surface)] px-4 py-3 focus-within:ring-2 focus-within:ring-inset focus-within:ring-[var(--ring)]">
+          <Icon icon={Search} className="text-[var(--secondary)]" />
           <input
             ref={inputRef}
             type="text"
@@ -313,22 +376,21 @@ function CommandPaletteDialog({ onClose }: { onClose: () => void }) {
             type="button"
             aria-label="关闭快速跳转"
             onClick={onClose}
-            className="inline-flex h-7 w-7 items-center justify-center rounded-control text-[var(--secondary)] hover:bg-[var(--state-hover)] hover:text-[var(--ink)]"
+            className="inline-flex h-8 w-8 items-center justify-center rounded-control text-[var(--secondary)] hover:bg-[var(--state-hover)] hover:text-[var(--ink)]"
           >
-            <X aria-hidden="true" className="h-4 w-4" />
+            <Icon icon={X} />
           </button>
         </div>
 
         <div className="max-h-80 overflow-y-auto p-2">
           {filtered.length === 0 ? (
-            <div className="flex flex-col items-center justify-center gap-1.5 py-8 text-center">
-              <Sparkles aria-hidden="true" className="h-5 w-5 text-[var(--secondary)]" />
+            <div className="flex flex-col items-center justify-center gap-2 py-8 text-center">
+              <Icon icon={Sparkles} className="text-[var(--secondary)]" />
               <p className="text-sm text-[var(--secondary)]">没有找到匹配的入口</p>
             </div>
           ) : (
-            <ul role="listbox" aria-label="可用操作" className="space-y-0.5">
+            <ul role="listbox" aria-label="可用操作" className="space-y-1">
               {filtered.map((item, index) => {
-                const Icon = item.icon
                 const active = index === safeIndex
                 return (
                   <li key={item.id}>
@@ -337,9 +399,9 @@ function CommandPaletteDialog({ onClose }: { onClose: () => void }) {
                       role="option"
                       aria-selected={active}
                       onMouseEnter={() => setActiveIndex(index)}
-                      onClick={() => item.run()}
+                      onClick={() => handleRun(item)}
                       className={cn(
-                        'flex w-full items-center gap-3 rounded-card px-3 py-2.5 text-left transition-colors',
+                        'flex w-full items-center gap-3 rounded-card px-3 py-2 text-left transition-colors',
                         active
                           ? 'bg-[var(--surface-container)] text-[var(--ink)]'
                           : 'text-[var(--ink)] hover:bg-[var(--state-hover)]',
@@ -353,7 +415,7 @@ function CommandPaletteDialog({ onClose }: { onClose: () => void }) {
                             : 'bg-[var(--surface-soft)] text-[var(--secondary)]',
                         )}
                       >
-                        <Icon aria-hidden="true" className="h-4 w-4" />
+                        <Icon icon={item.icon} />
                       </span>
                       <span className="min-w-0 flex-1">
                         <span className="block truncate text-sm font-medium">{item.title}</span>
@@ -361,7 +423,12 @@ function CommandPaletteDialog({ onClose }: { onClose: () => void }) {
                           <span className="block truncate text-xs text-[var(--secondary)]">{item.subtitle}</span>
                         ) : null}
                       </span>
-                      <span className="shrink-0 rounded-control bg-[var(--surface-soft)] px-2 py-0.5 text-xs text-[var(--secondary)]">
+                      {item.shortcut ? (
+                        <kbd className="shrink-0 rounded-control border border-[var(--border)] bg-[var(--panel-bg)] px-2 py-1 text-xs font-normal text-[var(--secondary)]">
+                          {item.shortcut}
+                        </kbd>
+                      ) : null}
+                      <span className="shrink-0 rounded-control bg-[var(--surface-soft)] px-2 py-1 text-xs text-[var(--secondary)]">
                         {item.group}
                       </span>
                     </button>
@@ -374,7 +441,9 @@ function CommandPaletteDialog({ onClose }: { onClose: () => void }) {
 
         <div className="flex items-center justify-between border-t border-[var(--border)] bg-[var(--surface-soft)] px-4 py-2 text-xs text-[var(--secondary)]">
           <span>↑↓ 选择 · Enter 确认 · Esc 关闭</span>
-          <span>⌘K / Ctrl+K</span>
+          <kbd className="rounded-control border border-[var(--border)] bg-[var(--panel-bg)] px-2 py-0.5 text-xs text-[var(--secondary)]">
+            {commandPaletteShortcutLabel()}
+          </kbd>
         </div>
       </div>
     </div>

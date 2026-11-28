@@ -234,9 +234,58 @@
 /* Desktop-native chrome discipline: UI chrome is non-selectable while study content stays selectable */
 .shell-sidebar,
 [data-testid="shell-topbar"],
+[data-testid="settings-nav"],
+[data-testid="agent-panel-header"],
+[data-testid="agent-rail"],
+[data-testid="desktop-startup-gate"],
 [role="tablist"],
 [role="separator"] {
   user-select: none;
+}
+
+/* 窗口失焦（blur）降噪：保持正文与公式高可读，仅弱化壳层边框与次要控件对比度 */
+.app-shell[data-window-focused="false"] .shell-sidebar,
+.app-shell[data-window-focused="false"] [data-testid="shell-topbar"],
+.app-shell[data-window-focused="false"] [data-shell-leaf="agent"],
+.app-shell[data-window-focused="false"] [data-testid="agent-rail"],
+.app-shell[data-window-focused="false"] [data-testid="settings-nav"] {
+  border-color: var(--border-soft);
+  opacity: 0.78;
+  transition: opacity var(--duration-micro) var(--ease-desktop),
+    border-color var(--duration-micro) var(--ease-desktop);
+}
+
+.app-shell[data-window-focused="false"] .shell-resizer {
+  opacity: 0.65;
+  transition: opacity var(--duration-micro) var(--ease-desktop);
+}
+
+/* 启动屏 2px 往复进度条（遵守 GPU transform 与 prefers-reduced-motion） */
+@keyframes startup-indeterminate {
+  0% {
+    transform: translateX(-100%);
+  }
+  50% {
+    transform: translateX(65%);
+  }
+  100% {
+    transform: translateX(220%);
+  }
+}
+
+.startup-progress-bar {
+  width: 44%;
+  height: 100%;
+  border-radius: 9999px;
+  background-color: var(--primary);
+  animation: startup-indeterminate 1.4s var(--ease-desktop) infinite;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .startup-progress-bar {
+    animation: none;
+    transform: translateX(64%);
+  }
 }
 
 /* Slim overlay-style desktop scrollbars (4px grid: 8px track) */

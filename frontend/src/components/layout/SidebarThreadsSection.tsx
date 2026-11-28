@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useState } from 'react'
 import { NavLink, useLocation, useNavigate } from 'react-router-dom'
 import { BookOpen, ChevronDown, ChevronRight, GitMerge, Trash2 } from 'lucide-react'
 
+import { Icon } from '@/components/ui/icon'
 import {
   getDocuments,
   getLearningUnits,
@@ -120,6 +121,20 @@ export function SidebarThreadsSection({
       unsubscribe()
     }
   }, [refresh, refreshNonce])
+
+  useEffect(() => {
+    if (!confirmingHideUnitId) return
+    function onKeyDown(event: globalThis.KeyboardEvent) {
+      if (event.key !== 'Escape') return
+      if (document.querySelector('dialog[open], [role="dialog"][aria-modal="true"]')) return
+      event.preventDefault()
+      event.stopPropagation()
+      setConfirmingHideUnitId(null)
+      setHideError(null)
+    }
+    window.addEventListener('keydown', onKeyDown)
+    return () => window.removeEventListener('keydown', onKeyDown)
+  }, [confirmingHideUnitId])
 
   const threadByUnitId = useMemo(() => {
     const map = new Map<string, StudyThreadSummary>()
@@ -254,13 +269,13 @@ export function SidebarThreadsSection({
       aria-label="课程与章节"
       className="mt-2 border-t border-[var(--border-soft)] pt-2"
     >
-      <div className="mb-2.5 flex items-center gap-1 rounded-control bg-[var(--surface-soft)] p-1" role="tablist" aria-label="章节筛选">
+      <div className="mb-2 flex items-center gap-1 rounded-control bg-[var(--surface-soft)] p-1" role="tablist" aria-label="章节筛选">
         <button
           type="button"
           role="tab"
           aria-selected={filter === 'all'}
           onClick={() => changeFilter('all')}
-          className={`flex min-h-9 flex-1 items-center justify-center rounded-control px-2.5 py-1.5 text-xs font-medium whitespace-nowrap transition-colors ${
+          className={`flex min-h-9 flex-1 items-center justify-center rounded-control px-2 py-1 text-xs font-medium whitespace-nowrap transition-colors ${
             filter === 'all'
               ? 'bg-[var(--panel-bg)] text-[var(--ink)] shadow-card'
               : 'text-[var(--secondary)] hover:text-[var(--ink)]'
@@ -273,7 +288,7 @@ export function SidebarThreadsSection({
           role="tab"
           aria-selected={filter === 'due'}
           onClick={() => changeFilter('due')}
-          className={`flex min-h-9 flex-1 items-center justify-center gap-1 rounded-control px-2.5 py-1.5 text-xs font-medium whitespace-nowrap transition-colors ${
+          className={`flex min-h-9 flex-1 items-center justify-center gap-1 rounded-control px-2 py-1 text-xs font-medium whitespace-nowrap transition-colors ${
             filter === 'due'
               ? 'bg-[var(--panel-bg)] text-[var(--ink)] shadow-card'
               : 'text-[var(--secondary)] hover:text-[var(--ink)]'
@@ -283,7 +298,7 @@ export function SidebarThreadsSection({
           {dueUnitCount > 0 && (
             <span
               data-testid="sidebar-due-count"
-              className="rounded-full bg-[var(--warning-bg)] px-1.5 text-xs font-semibold tabular-nums text-[var(--warning-text)]"
+              className="rounded-full bg-[var(--warning-bg)] px-2 text-xs font-semibold tabular-nums text-[var(--warning-text)]"
             >
               {dueUnitCount}
             </span>
@@ -291,7 +306,7 @@ export function SidebarThreadsSection({
         </button>
       </div>
 
-      <div className="space-y-1.5">
+      <div className="space-y-2">
         {visibleCourses.map((course) => {
           const isExpanded = expandedDocs[course.document.id] ?? true
           return (
@@ -313,13 +328,12 @@ export function SidebarThreadsSection({
                     [course.document.id]: !isExpanded,
                   }))
                 }}
-                className="flex min-h-9 w-full items-center gap-1.5 rounded-control px-2 py-1.5 text-left text-xs font-semibold text-[var(--ink)] hover:bg-[var(--state-hover)]"
+                className="flex min-h-9 w-full items-center gap-1 rounded-control px-2 py-1 text-left text-xs font-semibold text-[var(--ink)] hover:bg-[var(--state-hover)]"
               >
-                {isExpanded ? (
-                  <ChevronDown className="h-3.5 w-3.5 shrink-0 text-[var(--secondary)]" aria-hidden="true" />
-                ) : (
-                  <ChevronRight className="h-3.5 w-3.5 shrink-0 text-[var(--secondary)]" aria-hidden="true" />
-                )}
+                <Icon
+                  icon={isExpanded ? ChevronDown : ChevronRight}
+                  className="h-5 w-5 text-[var(--secondary)]"
+                />
                 <span className="min-w-0 flex-1 truncate">{course.document.title || course.document.fileName}</span>
                 <span className="shrink-0 text-xs font-normal tabular-nums text-[var(--muted)]">
                   {course.units.length}
@@ -327,7 +341,7 @@ export function SidebarThreadsSection({
               </button>
 
               {isExpanded && (
-                <ul className="ml-3 border-l border-[var(--border)] pl-2 space-y-1 mt-0.5">
+                <ul className="mt-1 ml-3 space-y-1 border-l border-[var(--border)] pl-2">
                   {course.units.map((unit, idx) => {
                     const linked = threadByUnitId.get(unit.id)
                     const active = linked ? location.pathname === studyThreadPath(linked.id) : false
@@ -341,7 +355,7 @@ export function SidebarThreadsSection({
                             type="button"
                             disabled={openingUnitId === unit.id}
                             onClick={() => void handleOpenChapter(course.document, unit)}
-                            className={`flex min-h-9 min-w-0 flex-1 items-center gap-2 rounded-control px-2 py-1.5 text-left text-xs transition-colors ${
+                            className={`flex min-h-9 min-w-0 flex-1 items-center gap-2 rounded-control px-2 py-1 text-left text-xs transition-colors ${
                               active
                                 ? 'bg-[var(--surface-container)] font-semibold text-[var(--primary-dark)]'
                                 : 'text-[var(--on-surface-variant)] hover:bg-[var(--state-hover)] hover:text-[var(--ink)]'
@@ -350,16 +364,14 @@ export function SidebarThreadsSection({
                             {due && (
                               <span
                                 aria-label="待复查"
-                                className="h-1.5 w-1.5 shrink-0 rounded-full bg-[var(--warning-text)]"
+                                className="h-2 w-2 shrink-0 rounded-full bg-[var(--warning-text)]"
                               />
                             )}
                             <span className="truncate">{unit.title}</span>
                           </button>
-                          <div
-                            className={`shrink-0 items-center gap-0.5 ${
-                              isConfirming ? 'flex' : 'hidden group-hover:flex group-focus-within:flex'
-                            }`}
-                          >
+
+                          <div className="flex shrink-0 items-center gap-1">
+                            {/* 核心学习动作（在工作区阅读）：轻量 ghost 默认可见，兼顾键盘与触控 */}
                             <button
                               type="button"
                               title="在工作区阅读"
@@ -370,33 +382,44 @@ export function SidebarThreadsSection({
                                 navigate(WORKSPACE_PATH)
                                 onNavigate?.()
                               }}
-                              className="flex h-8 w-8 items-center justify-center rounded-control text-[var(--secondary)] hover:bg-[var(--state-hover)] hover:text-[var(--ink)]"
+                              className="flex h-8 w-8 items-center justify-center rounded-control text-[var(--muted)] transition-colors hover:bg-[var(--state-hover)] hover:text-[var(--ink)]"
                             >
-                              <BookOpen className="h-3.5 w-3.5" aria-hidden="true" />
+                              <Icon icon={BookOpen} className="h-5 w-5" />
                             </button>
-                            {prevUnit && (
+
+                            {/* 管理类动作（合并 / 移除）：按意图显隐（hover / focus-within / 确认态） */}
+                            <div
+                              data-testid="chapter-manage-actions"
+                              className={`flex items-center gap-1 transition-opacity duration-150 ease-[var(--ease-desktop)] ${
+                                isConfirming
+                                  ? 'w-auto overflow-visible opacity-100'
+                                  : 'pointer-events-none w-0 overflow-hidden opacity-0 group-hover:pointer-events-auto group-hover:w-auto group-hover:overflow-visible group-hover:opacity-100 group-focus-within:pointer-events-auto group-focus-within:w-auto group-focus-within:overflow-visible group-focus-within:opacity-100'
+                              }`}
+                            >
+                              {prevUnit && (
+                                <button
+                                  type="button"
+                                  title="合并到上一章"
+                                  aria-label={`合并 ${unit.title} 到上一章`}
+                                  disabled={busyUnitId === unit.id}
+                                  onClick={(e) => void handleMergeUnit(e, prevUnit.id, unit.id)}
+                                  className="flex h-8 w-8 items-center justify-center rounded-control text-[var(--secondary)] transition-colors hover:bg-[var(--state-hover)] hover:text-[var(--ink)]"
+                                >
+                                  <Icon icon={GitMerge} className="h-5 w-5" />
+                                </button>
+                              )}
                               <button
                                 type="button"
-                                title="合并到上一章"
-                                aria-label={`合并 ${unit.title} 到上一章`}
+                                title="移除章节"
+                                aria-label={`移除章节 ${unit.title}`}
+                                aria-expanded={isConfirming}
                                 disabled={busyUnitId === unit.id}
-                                onClick={(e) => void handleMergeUnit(e, prevUnit.id, unit.id)}
-                                className="flex h-8 w-8 items-center justify-center rounded-control text-[var(--secondary)] hover:bg-[var(--state-hover)] hover:text-[var(--ink)]"
+                                onClick={(e) => handleRequestHideUnit(e, unit.id)}
+                                className="flex h-8 w-8 items-center justify-center rounded-control text-[var(--secondary)] transition-colors hover:bg-[var(--error-bg)] hover:text-[var(--error-text)]"
                               >
-                                <GitMerge className="h-3.5 w-3.5" aria-hidden="true" />
+                                <Icon icon={Trash2} className="h-5 w-5" />
                               </button>
-                            )}
-                            <button
-                              type="button"
-                              title="移除章节"
-                              aria-label={`移除章节 ${unit.title}`}
-                              aria-expanded={isConfirming}
-                              disabled={busyUnitId === unit.id}
-                              onClick={(e) => handleRequestHideUnit(e, unit.id)}
-                              className="flex h-8 w-8 items-center justify-center rounded-control text-[var(--secondary)] hover:bg-[var(--error-bg)] hover:text-[var(--error-text)]"
-                            >
-                              <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
-                            </button>
+                            </div>
                           </div>
                         </div>
                         {isConfirming && (
@@ -422,7 +445,7 @@ export function SidebarThreadsSection({
                                 {hideError.message}
                               </p>
                             )}
-                            <div className="flex items-center justify-end gap-1.5">
+                            <div className="flex items-center justify-end gap-2">
                               <button
                                 type="button"
                                 disabled={busyUnitId === unit.id}
@@ -431,7 +454,7 @@ export function SidebarThreadsSection({
                                   setConfirmingHideUnitId(null)
                                   setHideError(null)
                                 }}
-                                className="min-h-8 rounded-control border border-[var(--border)] bg-[var(--panel-bg)] px-2.5 py-1 text-xs font-medium text-[var(--ink)] transition-colors hover:bg-[var(--state-hover)]"
+                                className="min-h-8 rounded-control border border-[var(--border)] bg-[var(--panel-bg)] px-2 py-1 text-xs font-medium text-[var(--ink)] transition-colors hover:bg-[var(--state-hover)]"
                               >
                                 取消
                               </button>
@@ -439,7 +462,7 @@ export function SidebarThreadsSection({
                                 type="button"
                                 disabled={busyUnitId === unit.id}
                                 onClick={(e) => void handleConfirmHideUnit(e, unit.id)}
-                                className="min-h-8 rounded-control border border-[var(--error-border)] bg-[var(--error-bg)] px-2.5 py-1 text-xs font-semibold text-[var(--error-text)] transition-opacity hover:opacity-90"
+                                className="min-h-8 rounded-control border border-[var(--error-border)] bg-[var(--error-bg)] px-2 py-1 text-xs font-semibold text-[var(--error-text)] transition-opacity hover:opacity-90"
                               >
                                 {busyUnitId === unit.id ? '移除中…' : '确认移除'}
                               </button>
@@ -457,10 +480,10 @@ export function SidebarThreadsSection({
 
         {visibleStandalone.length > 0 && (
           <div className="pt-1">
-            <p className="px-1.5 py-0.5 text-xs font-semibold text-[var(--secondary)]">
+            <p className="px-2 py-1 text-xs font-semibold text-[var(--secondary)]">
               自由提问与片段
             </p>
-            <ul className="ml-3 border-l border-[var(--border)] pl-2 space-y-1 mt-0.5">
+            <ul className="mt-1 ml-3 space-y-1 border-l border-[var(--border)] pl-2">
               {visibleStandalone.map((thread) => {
                 const label = (thread.title && thread.title.trim()) || thread.problemStatement
                 const due = isDueThread(thread)
@@ -470,7 +493,7 @@ export function SidebarThreadsSection({
                       to={studyThreadPath(thread.id)}
                       onClick={onNavigate}
                       className={({ isActive }) =>
-                        `flex min-h-9 items-center gap-2 rounded-control px-2 py-1.5 text-xs transition-colors ${
+                        `flex min-h-9 items-center gap-2 rounded-control px-2 py-1 text-xs transition-colors ${
                           isActive
                             ? 'bg-[var(--surface-container)] font-semibold text-[var(--primary-dark)]'
                             : 'text-[var(--on-surface-variant)] hover:bg-[var(--state-hover)] hover:text-[var(--ink)]'
@@ -480,7 +503,7 @@ export function SidebarThreadsSection({
                       {due && (
                         <span
                           aria-label="待复查"
-                          className="h-1.5 w-1.5 shrink-0 rounded-full bg-[var(--warning-text)]"
+                          className="h-2 w-2 shrink-0 rounded-full bg-[var(--warning-text)]"
                         />
                       )}
                       <span className="truncate">{label}</span>

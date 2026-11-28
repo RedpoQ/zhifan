@@ -9,6 +9,7 @@ import {
 } from 'lucide-react'
 import { Link } from 'react-router-dom'
 
+import { Icon } from '@/components/ui/icon'
 import { lastWorkspaceLocation } from '@/lib/chrome/shell-route'
 import { SETTINGS_SECTIONS, settingsSectionHref, type SettingsSectionId } from '@/lib/routes'
 import { cn } from '@/lib/utils'
@@ -51,11 +52,11 @@ export function SettingsNav({ activeSection }: SettingsNavProps) {
     >
       <nav
         aria-label="设置分类"
-        className="flex min-w-0 justify-between gap-1 overflow-x-auto px-2.5 py-2 sm:justify-start md:flex-none md:flex-col md:overflow-x-visible md:px-2.5 md:pt-4"
+        className="flex min-w-0 justify-between gap-1 overflow-x-auto px-3 py-2 sm:justify-start md:flex-none md:flex-col md:overflow-x-visible md:px-3 md:pt-4"
       >
         {SETTINGS_SECTIONS.map((section) => {
           const active = section.id === activeSection
-          const Icon = SECTION_ICONS[section.id]
+          const SectionIcon = SECTION_ICONS[section.id]
           return (
             <Link
               key={section.id}
@@ -63,26 +64,26 @@ export function SettingsNav({ activeSection }: SettingsNavProps) {
               aria-current={active ? 'page' : false}
               data-settings-section={section.id}
               className={cn(
-                'flex min-h-10 shrink-0 items-center gap-2 whitespace-nowrap rounded-control px-2 py-2 text-xs transition-[color,background-color,border-color] duration-150 md:gap-2.5 md:px-3 md:text-sm',
+                'flex min-h-10 shrink-0 items-center gap-2 whitespace-nowrap rounded-control px-2 py-2 text-xs transition-[color,background-color,border-color] duration-150 md:gap-2 md:px-3 md:text-sm',
                 'focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--ring)]',
                 active
                   ? 'border border-[var(--brand-border)] bg-[var(--panel-bg)] font-semibold text-[var(--primary)] shadow-card'
                   : 'border border-transparent text-[var(--secondary)] hover:bg-[var(--state-hover)] hover:text-[var(--ink)]',
               )}
             >
-              <Icon aria-hidden="true" className="hidden h-4 w-4 shrink-0 md:block" />
+              <Icon icon={SectionIcon} className="hidden md:inline-flex" />
               {section.label}
             </Link>
           )
         })}
       </nav>
-      <div className="order-first shrink-0 border-b border-[var(--border-soft)] px-2 py-1.5 md:order-last md:mt-auto md:border-b-0 md:border-t md:border-[var(--border)] md:px-2 md:py-2">
+      <div className="order-first shrink-0 border-b border-[var(--border-soft)] px-2 py-2 md:order-last md:mt-auto md:border-b-0 md:border-t md:border-[var(--border)] md:px-2 md:py-2">
         <Link
           to={returnTo}
           data-testid="settings-back-to-workspace"
           className="inline-flex min-h-10 items-center gap-2 whitespace-nowrap rounded-control px-3 py-2 text-sm text-[var(--secondary)] transition-colors hover:bg-[var(--state-hover)] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--ring)] md:flex"
         >
-          <ArrowLeft aria-hidden="true" className="h-4 w-4 shrink-0" />
+          <Icon icon={ArrowLeft} />
           返回工作台
         </Link>
       </div>
