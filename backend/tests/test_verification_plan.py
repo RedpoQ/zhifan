@@ -9,6 +9,8 @@ import subprocess
 import sys
 from pathlib import Path
 
+import pytest
+
 REPO_ROOT = Path(__file__).resolve().parents[2]
 PLANNER = REPO_ROOT / "scripts" / "plan-verification.py"
 
@@ -391,3 +393,141 @@ def test_packaging_script_change_falls_back_to_full_tier_two(tmp_path: Path) -> 
     assert values["backend_scope"] == "full"
     assert values["frontend_scope"] == "full"
     assert values["run_tauri"] == "true"
+
+
+# --- Validation tooling is a table, not a guess ---------------------------
+
+# Expected selection per validation tool. A checker keeps its own regression
+# tests; everything else runs the planner/verify.sh harness tests. Only a
+# scripts/ change that affects the build or the runtime may cost more.
+VALIDATION_TOOL_SELECTIONS = {
+    "scripts/check_verify_skill.py": ["tests/test_verify_skill_check.py"],
+    "scripts/plan-verification.py": [
+        "tests/test_verification_plan.py",
+        "tests/test_verify_script.py",
+    ],
+    "scripts/verify.sh": [
+        "tests/test_verification_plan.py",
+        "tests/test_verify_script.py",
+    ],
+    "scripts/verify-backend-flow.sh": [
+        "tests/test_verification_plan.py",
+        "tests/test_verify_script.py",
+    ],
+    "scripts/backend-python.sh": [
+        "tests/test_verification_plan.py",
+        "tests/test_verify_script.py",
+    ],
+    "scripts/frontend-node.sh": [
+        "tests/test_verification_plan.py",
+        "tests/test_verify_script.py",
+    ],
+    "scripts/worktree-new.sh": [
+        "tests/test_verification_plan.py",
+        "tests/test_verify_script.py",
+    ],
+    "scripts/worktree-audit.sh": [
+        "tests/test_verification_plan.py",
+        "tests/test_verify_script.py",
+    ],
+    "scripts/ci/install-runner.sh": [
+        "tests/test_verification_plan.py",
+        "tests/test_verify_script.py",
+    ],
+}
+
+
+def _validation_repo(tmp_path: Path) -> tuple[Path, str]:
+    """A repository shaped like this one where the tooling rows resolve."""
+    return _repo(
+        tmp_path,
+        {
+            "scripts/verify.sh": "#!/usr/bin/env bash\n",
+            "scripts/verify-backend-flow.sh": "#!/usr/bin/env bash\n",
+            "scripts/backend-python.sh": "#!/usr/bin/env bash\n",
+            "scripts/frontend-node.sh": "#!/usr/bin/env bash\n",
+            "scripts/plan-verification.py": "print('plan')\n",
+            "scripts/check_verify_skill.py": "print('map')\n",
+            "scripts/worktree-new.sh": "#!/usr/bin/env bash\n",
+            "scripts/worktree-audit.sh": "#!/usr/bin/env bash\n",
+            "scripts/ci/install-runner.sh": "#!/usr/bin/env bash\n",
+            "backend/tests/test_verification_plan.py": "def test_plan():\n    pass\n",
+            "backend/tests/test_verify_script.py": "def test_script():\n    pass\n",
+            "backend/tests/test_verify_skill_check.py": "def test_map():\n    pass\n",
+        },
+    )
+
+
+@pytest.mark.parametrize("changed_path", sorted(VALIDATION_TOOL_SELECTIONS))
+def test_validation_tool_change_stays_on_the_light_path(
+    tmp_path: Path, changed_path: str
+) -> None:
+    """A validation script alone must not buy the backend suite or the desktop build."""
+    root, base = _validation_repo(tmp_path)
+    _change(root, changed_path, "# changed\n")
+
+    result, values = _plan(root, base)
+
+    assert result.returncode == 0, result.stderr
+    assert values["fallback"] == "false"
+    assert values["backend_scope"] == "targeted"
+    assert values["backend_architecture_gates"] == "once"
+    assert _tests(values, "backend_tests") == VALIDATION_TOOL_SELECTIONS[changed_path]
+    assert values["run_frontend"] == "false"
+    assert values["run_tauri"] == "false"
+
+
+@pytest.mark.parametrize(
+    "changed_path",
+    [
+        "scripts/package_windows_portable.ps1",
+        "scripts/portable_python_runtime.py",
+        "scripts/dev.ps1",
+        "scripts/stop_zhifan_dev.ps1",
+    ],
+)
+def test_build_and_runtime_script_keeps_the_heavy_path(
+    tmp_path: Path, changed_path: str
+) -> None:
+    """The counterexample the table must never swallow.
+
+    Packaging and launcher scripts change what a user runs, so they keep the full
+    Tier 2 plan; treating every ``scripts/`` path as validation tooling would hide
+    a broken build behind a green light path.
+    """
+    root, base = _validation_repo(tmp_path)
+    _change(root, changed_path, "# changed\n")
+
+    result, values = _plan(root, base)
+
+    assert result.returncode == 0, result.stderr
+    assert values["fallback"] == "true"
+    assert values["backend_scope"] == "full"
+    assert values["frontend_scope"] == "full"
+    assert values["run_tauri"] == "true"
+
+
+def test_tauri_build_script_selects_the_desktop_gate(tmp_path: Path) -> None:
+    """The Tauri build wrapper is a desktop-build change, not validation tooling."""
+    root, base = _validation_repo(tmp_path)
+    _change(root, "scripts/cargo-windows-msvc.ps1", "Write-Output 'cargo'\n")
+
+    result, values = _plan(root, base)
+
+    assert result.returncode == 0, result.stderr
+    assert values["run_tauri"] == "true"
+    assert values["backend_scope"] == "none"
+    assert values["frontend_scope"] == "none"
+
+
+def test_documentation_checker_alone_stays_docs_only(tmp_path: Path) -> None:
+    root, base = _validation_repo(tmp_path)
+    _change(root, "scripts/check_docs_links.py", "print('links')\n")
+
+    result, values = _plan(root, base)
+
+    assert result.returncode == 0, result.stderr
+    assert values["run_docs"] == "true"
+    assert values["run_backend"] == "false"
+    assert values["frontend_scope"] == "none"
+    assert values["fallback"] == "false"
