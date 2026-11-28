@@ -714,6 +714,19 @@ function StudyThreadWorkspace({ threadId }: { threadId: string }) {
                   </p>
                 )}
               </div>
+
+              {/* 读完这一节之后自然衔接：直接去视图 2 巩固测验。 */}
+              <div className="mx-auto flex w-full max-w-[68ch] justify-end border-t border-[var(--border-soft)] pt-3">
+                <Button
+                  type="button"
+                  variant="primary"
+                  data-testid="workbench-go-quiz"
+                  className="h-9 min-h-0 shrink-0 whitespace-nowrap px-4 text-xs"
+                  onClick={() => selectView('quiz')}
+                >
+                  看懂了，测一下这一节 →
+                </Button>
+              </div>
             </>
           )}
 

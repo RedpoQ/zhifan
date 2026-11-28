@@ -583,9 +583,13 @@ describe('StudyThreadPage (V4 multi-pane workbench)', () => {
     expect(draftBody.value).toContain('【演示要点 · 二分查找边界演示】')
     await openView('建模理解')
 
-    // In-place 看原文 toggle inside 建模理解
-    fireEvent.click(screen.getByRole('button', { name: '看原文' }))
-    expect(screen.getByRole('button', { name: '返回讲解' })).toBeInTheDocument()
+    // 原文对照可展开/收起，展开时讲解仍显示（对照，不是替换）
+    const compareToggle = screen.getByRole('button', { name: '原文对照' })
+    expect(compareToggle).toHaveAttribute('aria-expanded', 'false')
+    fireEvent.click(compareToggle)
+    expect(screen.getByRole('button', { name: '收起原文对照' })).toHaveAttribute('aria-expanded', 'true')
+    expect(screen.getByRole('region', { name: '原文对照' })).toBeInTheDocument()
+    expect(screen.getByTitle('二分查找边界演示')).toBeInTheDocument()
   })
 
 
@@ -787,8 +791,8 @@ describe('StudyThreadPage (V4 multi-pane workbench)', () => {
     const bindBtn = screen.getByRole('button', { name: '去绑定资料' })
     expect(bindBtn.className).not.toContain('bg-[var(--primary)]')
 
-    // 无资料时「看原文」仍可用：它现在是绑定资料的次要入口，而不是被隐藏。
-    expect(screen.getByRole('button', { name: '看原文' })).toBeInTheDocument()
+    // 无资料时「原文对照」仍可用：它是绑定资料的次要入口，而不是被隐藏。
+    expect(screen.getByRole('button', { name: '原文对照' })).toBeInTheDocument()
     expect(screen.getByTestId('explainer-no-material')).toHaveTextContent('一般知识')
 
     fireEvent.click(bindBtn)
@@ -1000,7 +1004,7 @@ describe('StudyThreadPage (V4 multi-pane workbench)', () => {
       </MemoryRouter>,
     )
 
-    fireEvent.click(await screen.findByRole('button', { name: '看原文' }))
+    fireEvent.click(await screen.findByRole('button', { name: '原文对照' }))
     const explainExcerptBtn = await screen.findByRole('button', { name: '解释第 1 段' })
     fireEvent.click(explainExcerptBtn)
 
@@ -1039,6 +1043,21 @@ describe('StudyThreadPage (V4 multi-pane workbench)', () => {
     expect((screen.getByLabelText('作品笔记正文') as HTMLTextAreaElement).value).toBe(
       '切换视图前写下的未保存草稿',
     )
+  })
+
+  it('offers 看懂了，测一下这一节 → at the end of 建模理解 and lands on 巩固测验 (#216 S2)', async () => {
+    getBundleMock.mockResolvedValue(fixtureBundle())
+    renderThread()
+
+    await screen.findByRole('heading', { name: '周五实验报告汇报' })
+    const cta = await screen.findByTestId('workbench-go-quiz')
+    expect(cta).toHaveTextContent('看懂了，测一下这一节')
+
+    fireEvent.click(cta)
+
+    expect(viewTab(/巩固测验/)).toHaveAttribute('aria-selected', 'true')
+    expect(screen.getByRole('region', { name: '巩固测验' })).toBeInTheDocument()
+    expect(screen.queryByRole('region', { name: '建模理解' })).not.toBeInTheDocument()
   })
 
   it('restores the last view after a reload and keeps the 导图 entry honest (#216 S1)', async () => {
