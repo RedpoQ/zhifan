@@ -131,7 +131,8 @@ function agentTrigger(): HTMLButtonElement {
 }
 
 function agentCloseButton(): HTMLElement {
-  const button = document.querySelector('[data-testid="agent-panel-header"] button')
+  // 标题行还带菜单（里面有 button），所以按可访问名定位关闭键，不取“第一个 button”。
+  const button = document.querySelector('[data-testid="agent-panel-header"] button[aria-label="关闭教练"]')
   if (!(button instanceof HTMLElement)) throw new Error('agent close button not rendered')
   return button
 }
@@ -432,7 +433,8 @@ describe('Agent entry, focus and draft', () => {
     fireEvent.click(restore)
     expect(screen.getByRole('complementary', { name: 'Agent' })).toBeInTheDocument()
     const header = screen.getByTestId('agent-panel-header')
-    expect(header.lastElementChild).toBe(agentCloseButton())
+    // 标题行是 header 的第一行；上下文微标在它下面单独一行，关闭键仍是标题行最右的控件。
+    expect(header.firstElementChild?.lastElementChild).toBe(agentCloseButton())
     // 打开时不再在顶栏留第二个入口，避免两份开关。
     expect(document.querySelector('button[aria-controls="agent-dock"]')).not.toBeInTheDocument()
 
