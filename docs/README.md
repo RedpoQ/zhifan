@@ -1,6 +1,6 @@
 # 文档地图
 
-更新：2026-11-27（治理去重）。本文件只回答「想知道 X 该读哪里」，
+更新：2026-11-27（治理去重）；2026-11-28 补 §7.2 一行（`/` 入口形态差异，issue #161）。本文件只回答「想知道 X 该读哪里」，
 每类信息只有一个权威来源；其它文件只许链接，不再复述同一事实。实现事实以源码与
 [CURRENT_PRODUCT_SCOPE](CURRENT_PRODUCT_SCOPE.md) 为准；任务状态以 Git、GitHub 与 Herdr 为准。
 
@@ -115,12 +115,13 @@
 | 主题 | 裁决结论（2026-11-24） | 依据 |
 | --- | --- | --- |
 | 独立审查触发条件 | 采纳 [REVIEW_POLICY.md](REVIEW_POLICY.md) §2（默认不派，按需触发），同步更新 [AGENTS.md](../AGENTS.md) §Review | [DECISIONS.md](DECISIONS.md) |
-| 一级导航形态 | 采纳单一学习线程入口（「开始新学习」→ `/`），取消四项一级导航硬约束，同步更新 [PRD.md](PRD.md) §5 与 [UX_BASELINE.md](UX_BASELINE.md) | [DECISIONS.md](DECISIONS.md) |
+| 一级导航形态 | 采纳单一学习线程入口（「开始新学习」→ `/`），取消四项一级导航硬约束，同步更新 [PRD.md](PRD.md) §5 与 [UX_BASELINE.md](UX_BASELINE.md)；`/` 打开后的内容形态另见 §7.2 | [DECISIONS.md](DECISIONS.md) |
 
-### 7.2 未裁决（2026-11-25 核对新增，裁决前不要选边）
+### 7.2 未裁决（2026-11-25、2026-11-28 核对新增，裁决前不要选边）
 
 | 主题 | 双方 | 临时处置 |
 | --- | --- | --- |
+| `/` 入口内容形态 | [PRD.md](PRD.md) §5「主入口直接进入共享学习线程工作区（`/`）」↔ 实现：`/` 是今日学习台，线程工作区在 `/threads/:threadId`（#223 合并后，见 [CURRENT_PRODUCT_SCOPE.md](CURRENT_PRODUCT_SCOPE.md) §3） | 按实现读代码、按 PRD 引用产品承诺；差异正文只在 [UX_BASELINE.md](UX_BASELINE.md) 入口小节，两侧都不当新规范 |
 | 交互基准 | issue `#133`「三栏定版…唯一基准」↔ [PR #135](https://github.com/RedpoQ/zhifan-learning/pull/135)（`DRAFT`，按相关内容自由开窗） | 按 `#133` 现状实施前需先裁决；不把任一侧当新规范写入文档 |
 | Exam/Mastery 是否参与 Policy 选择 | [PRODUCT_CHARTER.md](PRODUCT_CHARTER.md) §7「不同之处主要在 Policy」↔ [DETERMINISTIC_POLICY_CONTRACT.md](DETERMINISTIC_POLICY_CONTRACT.md)「Goal mode (exam/mastery) … not selection-active」 | 改 Policy 前必须先裁决；现状以合同为准（模式不参与选择） |
 
