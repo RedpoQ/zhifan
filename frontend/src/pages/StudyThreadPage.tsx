@@ -42,6 +42,7 @@ import {
   deriveNotePanePhase,
   panePhaseLabel,
   usePaneContent,
+  type PaneContentPhase,
 } from '@/lib/study-thread/pane-content-state'
 import { threadWorkbenchBridge } from '@/lib/study-thread/thread-workbench-bridge'
 import { recordReviewPrompt } from '@/lib/clients/review'
@@ -601,15 +602,23 @@ function StudyThreadWorkspace({ threadId }: { threadId: string }) {
    * 相位与状态词都来自 `pane-content-state.ts`，这里只是把三份读数按视图排一下。
    */
   const notePhase = deriveNotePanePhase(artifactNoteState, draft)
-  // 练习的内容相位由 `ThreadPracticePackPane` 在自己的挂载期读取：没打开过视图 2 时
-  // 它还是初始值 `loading`，那时给一个「读取中」是假状态，所以不显示状态词。
-  const quizPhaseKnown = view === 'quiz' || paneContent.practice.phase !== 'loading'
+  /**
+   * 视图 1/2 的内容相位由各自的 pane 在**挂载期**读取：没打开过的视图还停在初始值
+   * `loading`，那时显示「读取中」是假状态（没有任何请求在跑）。所以未打开过的视图
+   * 不给状态词，打开过（或正在看）才显示。
+   */
+  const phaseKnown = (viewIsOpen: boolean, phase: PaneContentPhase) =>
+    viewIsOpen || phase !== 'loading'
   const viewStatuses = {
-    model: {
-      text: panePhaseLabel('explain', paneContent.explain.phase),
-      phase: paneContent.explain.phase,
-    },
-    ...(quizPhaseKnown
+    ...(phaseKnown(view === 'model', paneContent.explain.phase)
+      ? {
+          model: {
+            text: panePhaseLabel('explain', paneContent.explain.phase),
+            phase: paneContent.explain.phase,
+          },
+        }
+      : {}),
+    ...(phaseKnown(view === 'quiz', paneContent.practice.phase)
       ? {
           quiz: {
             text: panePhaseLabel('practice', paneContent.practice.phase),

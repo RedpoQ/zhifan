@@ -200,13 +200,9 @@ async function openView(name: '建模理解' | '巩固测验' | '坑点笔记') 
   return tab
 }
 
-/** 视图 3 的正文编辑器在有条目时默认收起：需要打字时按需展开（可重复调用）。 */
+/** 等笔记读回来拿到正文编辑器（视图 3 的正文始终可见）。 */
 async function openNoteEditor(): Promise<HTMLTextAreaElement> {
   await screen.findByTestId('draft-save-status')
-  const existing = screen.queryByLabelText('坑点笔记正文') as HTMLTextAreaElement | null
-  if (existing) return existing
-  const toggle = screen.queryByTestId('pitfall-editor-toggle')
-  if (toggle) fireEvent.click(toggle)
   return (await screen.findByLabelText('坑点笔记正文')) as HTMLTextAreaElement
 }
 
@@ -1216,8 +1212,8 @@ describe('StudyThreadPage (V4 multi-pane workbench)', () => {
 
     await openView('坑点笔记')
     const draftBody = await openNoteEditor()
-    expect(draftBody.className).toContain('lg:flex-1')
-    expect(draftBody.className).toContain('lg:min-h-[340px]')
+    expect(draftBody.className).toContain('resize-y')
+    expect(draftBody.className).toContain('lg:min-h-[260px]')
   })
 
   it('划词「问教练」把带引用的提问填进教练输入区，不自动发送 (#216 S3)', async () => {

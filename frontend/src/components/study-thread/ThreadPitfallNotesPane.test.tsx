@@ -140,17 +140,16 @@ describe('ThreadPitfallNotesPane（视图 3：坑点笔记）', () => {
     expect(actionBar.className).toContain('focus-within:opacity-100')
   })
 
-  it('有条目时正文编辑器默认收起，自由输入可展开并静默保存', () => {
+  it('自由输入始终可见（就是这份笔记的正文），输入即静默保存', () => {
     const handlers = renderPane({ body: '- 一条坑点' })
 
-    expect(screen.queryByLabelText('坑点笔记正文')).not.toBeInTheDocument()
-    fireEvent.click(screen.getByTestId('pitfall-editor-toggle'))
     const editor = screen.getByLabelText('坑点笔记正文')
+    expect(editor.className).toContain('resize-y')
     fireEvent.change(editor, { target: { value: '- 一条坑点\n\n- 新增一条' } })
     expect(handlers.onBodyChange).toHaveBeenCalledWith('- 一条坑点\n\n- 新增一条')
   })
 
-  it('空笔记直接给编辑区（没有条目时不需要先展开），顶部有「按我的笔记考我」', () => {
+  it('空笔记也有编辑区，顶部有「按我的笔记考我」', () => {
     const handlers = renderPane({ body: '' })
 
     expect(screen.getByLabelText('坑点笔记正文')).toBeInTheDocument()

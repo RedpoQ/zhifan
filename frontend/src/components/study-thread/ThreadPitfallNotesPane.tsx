@@ -13,7 +13,7 @@
  *   教练会话），本组件只负责意图与文案。
  */
 import { useState } from 'react'
-import { AlertCircle, Check, FileText, Plus, RotateCcw, Sparkles, Trash2, X } from 'lucide-react'
+import { AlertCircle, Check, FileText, RotateCcw, Sparkles, Trash2, X } from 'lucide-react'
 
 import { Button } from '@/components/ui/button'
 import { Icon } from '@/components/ui/icon'
@@ -185,10 +185,8 @@ export function ThreadPitfallNotesPane({
   recoverNoteError,
   onRecoverNote,
 }: ThreadPitfallNotesPaneProps) {
-  const [editorOpen, setEditorOpen] = useState(false)
   const ready = noteState.status === 'ready'
   const entries = ready ? parsePitfallEntries(draft.body) : []
-  const editorVisible = !ready || editorOpen || entries.length === 0
 
   return (
     <section className="flex min-h-full flex-1 flex-col gap-3" aria-label="坑点笔记内容">
@@ -326,35 +324,24 @@ export function ThreadPitfallNotesPane({
             </ul>
           )}
 
-          {entries.length > 0 && (
-            <Button
-              type="button"
-              variant="ghost"
-              className="h-8 min-h-0 self-start px-2 text-xs"
-              aria-expanded={editorOpen}
-              data-testid="pitfall-editor-toggle"
-              onClick={() => setEditorOpen((prev) => !prev)}
+          {/* 自由输入：Markdown，静默自动保存。始终可见——它是这份笔记的正文本身。 */}
+          <div className="flex flex-col gap-1 border-t border-[var(--border-soft)] pt-2">
+            <label
+              htmlFor="artifact-note-body"
+              className="text-xs font-medium text-[var(--secondary)]"
             >
-              <Icon icon={Plus} className="h-4 w-4" />
-              {editorOpen ? '收起自由输入' : '自由输入（Markdown）'}
-            </Button>
-          )}
-
-          {editorVisible && (
-            <>
-              <label htmlFor="artifact-note-body" className="sr-only">
-                坑点笔记正文
-              </label>
-              <textarea
-                id="artifact-note-body"
-                rows={3}
-                value={draft.body}
-                onChange={(event) => onBodyChange(event.target.value)}
-                placeholder="一条一条写下坑点与你的理解（支持 Markdown）。写完自动保存。"
-                className="min-h-[88px] w-full resize-y rounded-control border-0 bg-transparent px-1 py-2 text-sm leading-relaxed text-[var(--ink)] placeholder:text-[var(--muted)] focus-visible:outline-2 focus-visible:outline-[var(--ring)] lg:min-h-[340px] lg:flex-1"
-              />
-            </>
-          )}
+              自由输入（Markdown，自动保存）
+            </label>
+            <textarea
+              id="artifact-note-body"
+              aria-label="坑点笔记正文"
+              rows={3}
+              value={draft.body}
+              onChange={(event) => onBodyChange(event.target.value)}
+              placeholder="一条一条写下坑点与你的理解（支持 Markdown）。写完自动保存。"
+              className="min-h-[88px] w-full resize-y rounded-control border-0 bg-transparent px-1 py-2 text-sm leading-relaxed text-[var(--ink)] placeholder:text-[var(--muted)] focus-visible:outline-2 focus-visible:outline-[var(--ring)] lg:min-h-[260px]"
+            />
+          </div>
 
           {draft.localFallbackError && (
             <p

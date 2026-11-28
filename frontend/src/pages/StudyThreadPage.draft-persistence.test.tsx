@@ -193,13 +193,9 @@ afterEach(() => {
   studyThreadDraftStore.resetForTests()
 })
 
-/** 视图 3 的正文编辑器在有条目时默认收起：等笔记读回来后再按需展开它。 */
+/** 等笔记读回来拿到正文编辑器（视图 3 的正文始终可见）。 */
 async function openNoteEditor(): Promise<HTMLTextAreaElement> {
   await screen.findByTestId('draft-save-status')
-  const existing = screen.queryByLabelText('坑点笔记正文') as HTMLTextAreaElement | null
-  if (existing) return existing
-  const toggle = screen.queryByTestId('pitfall-editor-toggle')
-  if (toggle) fireEvent.click(toggle)
   return (await screen.findByLabelText('坑点笔记正文')) as HTMLTextAreaElement
 }
 

@@ -32,6 +32,15 @@ async function proof(page, name) {
   await action(page, 'proof-captured', { artifact: name })
 }
 
+/**
+ * #216：笔记不再是默认可见的分栏，而是中央工作台的视图 3「坑点笔记」。
+ * 驱动按用户路径点进去，并确认正文编辑区在（不只是找到一个同名节点）。
+ */
+async function openPitfallView(page) {
+  await page.getByRole('tab', { name: /坑点笔记/ }).click()
+  await expect(page.getByLabel('坑点笔记正文')).toBeVisible()
+}
+
 async function threadBundle(page, threadId) {
   const response = await page.request.get(`${apiUrl}/api/study-threads/${encodeURIComponent(threadId)}`)
   if (!response.ok()) throw new Error(`thread bundle read failed: ${response.status()}`)
@@ -82,14 +91,16 @@ try {
   await action(page, 'thread-bound-source', { documentId, unitId, title })
 
   const draftBody = '主动回忆是先自己检索答案，再核对反馈。间隔练习把多次检索分散开，避免只在一次学习中制造熟悉感。'
-  await page.getByLabel('作品笔记正文').fill(draftBody)
+  await openPitfallView(page)
+  await page.getByLabel('坑点笔记正文').fill(draftBody)
   await expect(page.getByTestId('draft-save-status')).toHaveText('已自动保存', { timeout: 15_000 })
   await action(page, 'draft-autosaved', { threadId })
   await proof(page, '03-draft-saved')
 
   await page.reload({ waitUntil: 'networkidle' })
   await expect(page.getByRole('heading', { name: title, exact: true })).toBeVisible()
-  await expect(page.getByLabel('作品笔记正文')).toHaveValue(draftBody)
+  await openPitfallView(page)
+  await expect(page.getByLabel('坑点笔记正文')).toHaveValue(draftBody)
   await action(page, 'persistence-after-reload', { threadId, draftRestored: true })
   await proof(page, '04-draft-restored')
 
@@ -108,7 +119,8 @@ try {
   await page.goto(`${uiUrl}/threads`, { waitUntil: 'networkidle' })
   await page.getByRole('link', { name: new RegExp(title.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')) }).first().click()
   await page.waitForURL(new RegExp(`/threads/${threadId}$`))
-  await expect(page.getByLabel('作品笔记正文')).toHaveValue(draftBody)
+  await openPitfallView(page)
+  await expect(page.getByLabel('坑点笔记正文')).toHaveValue(draftBody)
   await action(page, 'thread-reopened-from-list', { threadId, draftRestored: true })
   await proof(page, '06-thread-reopened')
 

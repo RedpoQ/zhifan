@@ -63,6 +63,8 @@ export function WorkbenchViewBar({
             }`}
           >
             <span>{viewTitle(spec)}</span>
+            {/* 状态词与视图名之间留一个空格：不然屏幕阅读器读成「坑点笔记已保存」。 */}
+            {status && ' '}
             {status && (
               <span
                 id={`workbench-view-status-${spec.id}`}
