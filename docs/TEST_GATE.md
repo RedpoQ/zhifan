@@ -103,7 +103,8 @@ bash scripts/verify.sh full
 
 `full` contains all of these checks:
 
-1. Documentation whitespace, links, cited paths, and section references.
+1. Documentation whitespace, links, cited paths, section references, and the
+   verification map's cited paths and driver coverage.
 2. Full backend pytest suite with the 25 slowest tests reported.
 3. Frontend lint and build.
 4. Full frontend unit suite, excluding `*.integration.test.tsx`.
