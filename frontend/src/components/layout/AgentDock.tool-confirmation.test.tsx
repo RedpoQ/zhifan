@@ -161,6 +161,8 @@ describe('等你确认', () => {
     const panel = screen.getByTestId('agent-tool-actions')
     expect(panel).toHaveAttribute('data-state', 'awaiting_confirmation')
     expect(panel).toHaveTextContent('需要你确认')
+    fireEvent.click(screen.getByLabelText('教练菜单'))
+    expect(screen.getByRole('button', { name: '清空本轮对话' })).toBeDisabled()
 
     const item = within(panel).getByTestId('agent-tool-action')
     expect(item).toHaveAttribute('data-status', 'proposed')

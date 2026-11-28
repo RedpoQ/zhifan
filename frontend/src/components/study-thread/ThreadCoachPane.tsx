@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState, useSyncExternalStore } from 'react'
-import { ArrowDown, BookmarkPlus, LayoutGrid, RefreshCw, Send, Square } from 'lucide-react'
+import { ArrowDown, BookmarkPlus, LayoutGrid, Send, Square } from 'lucide-react'
 
+import { CoachPanelHeader } from '@/components/layout/AgentDock'
 import { ModelGuidance } from '@/components/model/ModelGuidance'
 import { ThreadOpenUICard } from '@/components/study-thread/ThreadOpenUICard'
 import { Button } from '@/components/ui/button'
@@ -18,12 +19,6 @@ type ThreadCoachPaneProps = {
   onStartNewConditionChallenge: () => Promise<void>
   onCaptureCheckpoint: (quote: string) => void
 }
-
-const MODE_OPTIONS: Array<{ value: TeachingMode; label: string }> = [
-  { value: 'guided', label: '先诊后教' },
-  { value: 'direct_answer', label: '直接拆解' },
-  { value: 'independent_practice', label: '独立试讲' },
-]
 
 function deriveUnavailableReason(capability: AgentCapability | null): ModelUnavailableReason | null {
   if (!capability) return null
@@ -109,6 +104,7 @@ export function ThreadCoachPane({
 
   return (
     <div className="flex flex-col gap-3">
+      <CoachPanelHeader threadId={threadId} />
       {unavailableReason ? (
         <div
           data-testid="thread-coach-unavailable"
@@ -120,68 +116,21 @@ export function ThreadCoachPane({
             无 Key 时仍可使用原文对照与作品笔记。
           </p>
         </div>
-      ) : (
-        <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[var(--border-soft)] pb-2">
-          <div className="flex flex-wrap items-center gap-1" role="group" aria-label="教学节奏">
-            {MODE_OPTIONS.map((option) => {
-              const active = snapshot.teachingMode === option.value
-              return (
-                <Button
-                  key={option.value}
-                  type="button"
-                  variant={active ? 'secondary' : 'ghost'}
-                  aria-pressed={active}
-                  onClick={() => agentSession.setTeachingMode(option.value)}
-                >
-                  {option.label}
-                </Button>
-              )
-            })}
-          </div>
-          <Button
-            type="button"
-            variant="ghost"
-            disabled={snapshot.context.loading}
-            onClick={() => {
-              void agentSession.confirmContext()
-            }}
-          >
-            <Icon icon={RefreshCw} className="h-5 w-5" />
-            同步最新内容
-          </Button>
-        </div>
-      )}
-
-      {!unavailableReason && snapshot.context.preview?.thread && (
-        <div
-          data-testid="thread-coach-context-status"
-          className="text-xs text-[var(--secondary)]"
-        >
-          <span>
-            {snapshot.context.preview.thread.note?.revision
-              ? '教练已同步当前课题与最新草稿'
-              : '教练已同步当前课题（暂无草稿内容）'}
-            {snapshot.context.preview.thread.checkpoints.length > 0
-              ? ` · 已包含最近 ${snapshot.context.preview.thread.checkpoints.length} 条学习记录`
-              : ''}
-          </span>
-        </div>
-      )}
+      ) : null}
 
       {!unavailableReason && snapshot.context.stale && (
         <div
           role="alert"
           className="flex flex-wrap items-center justify-between gap-2 border-l-2 border-[var(--warning-border)] bg-[var(--warning-bg)] px-3 py-2 text-xs text-[var(--warning-text)]"
         >
-          <span>草稿或课题刚刚更新，教练还没有读到最新版本。</span>
+          <span>草稿或课题内容有更新，请确认发送预览。</span>
           <Button
             type="button"
             variant="secondary"
-            onClick={() => {
-              void agentSession.confirmContext()
-            }}
+            disabled={snapshot.context.loading}
+            onClick={() => void agentSession.confirmContext()}
           >
-            同步最新内容并继续
+            确认发送预览
           </Button>
         </div>
       )}

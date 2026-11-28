@@ -1,4 +1,4 @@
-import { fireEvent, render, screen, waitFor, within } from '@testing-library/react'
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { MemoryRouter } from 'react-router-dom'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
@@ -13,7 +13,6 @@ import type { AgentCapability, RunView } from '@/lib/clients/agent'
 import * as desktopConfig from '@/lib/desktop-config-api'
 import { openAgentAndFocus, resetChromeLayout, setAgentOpen } from '@/lib/chrome/layout-preferences'
 import { resetShellRouteFamily } from '@/lib/chrome/shell-route'
-import { pageTitleForPath } from '@/lib/routes'
 import { threadWorkbenchBridge } from '@/lib/study-thread/thread-workbench-bridge'
 import { findOpenContentTab } from '@/lib/workspace/open-content'
 
@@ -131,9 +130,7 @@ function agentTrigger(): HTMLButtonElement {
 }
 
 function agentCloseButton(): HTMLElement {
-  const button = document.querySelector('[data-testid="agent-panel-header"] button')
-  if (!(button instanceof HTMLElement)) throw new Error('agent close button not rendered')
-  return button
+  return within(screen.getByTestId('agent-panel-header')).getByRole('button', { name: '关闭教练' })
 }
 
 function agentInput(): HTMLElement {
@@ -160,17 +157,43 @@ function typeAndSend(text: string) {
   fireEvent.click(sendButton())
 }
 
-describe('Agent 面板的当前页面上下文', () => {
-  it('shows the page the user is on, using the shared route titles', () => {
-    renderDock('/notes')
+describe('教练顶部', () => {
+  it('shows the same read-only empty context on a notes or reading route', async () => {
+    const { unmount } = renderDock('/notes')
     fireEvent.click(agentTrigger())
-    expect(screen.getByTestId('agent-context-page')).toHaveTextContent(pageTitleForPath('/notes'))
-  })
+    const badge = screen.getByTestId('agent-context-badge')
+    expect(badge).toHaveTextContent('未关联学习单元 · 未定位原文 · 暂无错因')
+    expect(within(badge).queryByRole('button')).not.toBeInTheDocument()
+    expect(within(badge).queryByRole('link')).not.toBeInTheDocument()
+    await screen.findByTestId('agent-unconfigured')
+    unmount()
+    setAgentOpen(false)
 
-  it('follows a route that has no first-level nav entry instead of guessing one', () => {
     renderDock('/read/doc_1/unit_2')
     fireEvent.click(agentTrigger())
-    expect(screen.getByTestId('agent-context-page')).toHaveTextContent(pageTitleForPath('/read/doc_1/unit_2'))
+    expect(screen.getByTestId('agent-context-badge')).toHaveTextContent('未关联学习单元 · 未定位原文 · 暂无错因')
+    await screen.findByTestId('agent-unconfigured')
+  })
+
+  it('keeps the menu to two actions and remembers the local follow-up preference', async () => {
+    renderDock()
+    fireEvent.click(agentTrigger())
+    const header = screen.getByTestId('agent-panel-header')
+    const menu = within(header).getByLabelText('教练菜单')
+    fireEvent.click(menu)
+    const actions = within(menu.closest('details')!)
+    expect(actions.getByRole('button', { name: '清空本轮对话' })).toBeVisible()
+    const preference = actions.getByRole('switch', { name: '长期追问偏好' })
+    expect(actions.getAllByRole('switch')).toHaveLength(1)
+    expect(within(header).getByRole('button', { name: '关闭教练' })).toBeVisible()
+    expect(preference).toHaveAttribute('aria-checked', 'false')
+    fireEvent.click(preference)
+    expect(preference).toHaveAttribute('aria-checked', 'true')
+    act(() => agentSession.reset())
+    expect(preference).toHaveAttribute('aria-checked', 'true')
+    fireEvent.click(preference)
+    expect(preference).toHaveAttribute('aria-checked', 'false')
+    await screen.findByTestId('agent-unconfigured')
   })
 })
 
@@ -373,7 +396,9 @@ describe('AgentDock shell layout contract', () => {
     const header = within(panel).getByTestId('agent-panel-header')
     expect(header.querySelector('p')).not.toBeNull()
     const close = within(header).getByRole('button', { name: '关闭教练' })
-    expect(header.lastElementChild).toBe(close)
+    const titleRow = close.parentElement
+    expect(titleRow).toHaveTextContent('教练')
+    expect(titleRow?.lastElementChild).toBe(close)
   })
 
   it('closes on Escape', async () => {
@@ -524,7 +549,6 @@ describe('AgentDock 三态就绪', () => {
     renderDock()
     const textarea = await openComposer()
 
-    expect(screen.getByTestId('agent-readiness-state')).toHaveAttribute('data-state', 'ready')
     fireEvent.change(textarea, { target: { value: QUESTION } })
     expect(sendButton()).toBeEnabled()
     expect(screen.queryByTestId('agent-runtime-unavailable')).not.toBeInTheDocument()
@@ -575,7 +599,7 @@ describe('AgentDock 三态就绪', () => {
     expect(alert.textContent).not.toContain('provider profile is configured')
   })
 
-  it('支持切换教学模式并在产出 artifact_ready 后显示工作区打开按钮', async () => {
+  it('在产出 artifact_ready 后显示工作区打开按钮', async () => {
     configureModel()
     createRun.mockResolvedValue(runView('run_1', 'running'))
     getRun.mockResolvedValue(runView('run_1', 'completed'))
@@ -596,21 +620,7 @@ describe('AgentDock 三态就绪', () => {
     renderDock()
     await openComposer()
 
-    expect(screen.getByTestId('agent-teaching-mode')).toBeInTheDocument()
-    // 教学模式按钮挂在「就绪状态」异步分支下面：读配置/能力的 promise 落地会让面板
-    // 重新提交一次（StrictMode 下还会双挂载），刚取到的按钮节点可能在这一帧被替换，
-    // 一次性 fireEvent 会落在已脱离的节点上而丢失点击（表现就是 aria-pressed 仍 false）。
-    // 所以按「最终状态」断言并在 waitFor 里重新取节点点，坏掉时仍然会超时失败。
-    await waitFor(() => {
-      const modeButton = screen.getByTestId('agent-mode-independent_practice')
-      if (modeButton.getAttribute('aria-pressed') !== 'true') {
-        fireEvent.click(modeButton)
-      }
-      expect(screen.getByTestId('agent-mode-independent_practice')).toHaveAttribute(
-        'aria-pressed',
-        'true',
-      )
-    })
+    act(() => agentSession.setTeachingMode('independent_practice'))
 
     typeAndSend(QUESTION)
 
@@ -794,7 +804,7 @@ describe('AgentDock keyboard submit, stop clarity, and wrapping (#162)', () => {
     expect(guidance.className).toContain('break-words')
   })
 
-  it('uses learner-facing copy for readiness, thread context, and suggested prompts without internal terms', async () => {
+  it('uses learner-facing copy for thread context and suggested prompts without internal terms', async () => {
     configureModel()
     await agentSession.bindStudyThread({
       studyThreadId: 'thread_copy_1',
@@ -808,10 +818,10 @@ describe('AgentDock keyboard submit, stop clarity, and wrapping (#162)', () => {
     renderDock('/threads/thread_copy_1')
     await openComposer()
 
-    expect(screen.getByTestId('agent-readiness-state')).toHaveTextContent('教练已就绪')
-    expect(screen.getByTestId('agent-context-summary').textContent).not.toMatch(/rev\./)
+    expect(screen.getByTestId('agent-context-badge').textContent).not.toMatch(/rev\./)
+    expect(screen.queryByRole('button', { name: /同步最新内容|^刷新$/ })).not.toBeInTheDocument()
 
-    fireEvent.click(screen.getByTestId('agent-mode-direct_answer'))
+    act(() => agentSession.setTeachingMode('direct_answer'))
     const chip = await screen.findByRole('button', { name: '生成图解对比卡' })
     fireEvent.click(chip)
     expect(agentInput()).toHaveValue(

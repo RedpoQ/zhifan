@@ -39,6 +39,10 @@ VALIDATION_PREFIXES = (
     "scripts/ci/",
     ".claude/skills/zhifan-change-verification/",
     ".agents/skills/zhifan-change-verification/",
+    # The verify skill ships the browser driver and the feature map. Editing it is
+    # validation work even though it lives under a docs prefix (#227).
+    ".claude/skills/verify/",
+    ".agents/skills/verify/",
 )
 DOCS_PREFIXES = (
     "docs/",

@@ -153,6 +153,7 @@ export type AgentSessionSnapshot = {
   blockedRunId: string | null
   /** 教学模式：先诊后教 / 直接拆解 / 直接考我。 */
   teachingMode: TeachingMode
+  preferCoachFollowUp: boolean
   /**
    * 本对话中由实时 `artifact_ready`、历史消息 refs 或
    * `GET /api/conversations/:id/artifacts` 窄投影恢复的 OpenUI 卡片标识
@@ -203,6 +204,8 @@ export type AgentSessionStore = {
   recover(): Promise<void>
   /** 显式「新对话」：换一条 conversationId，历史隔离。 */
   newConversation(): void
+  clearThreadConversation(): void
+  setPreferCoachFollowUp(enabled: boolean): void
   /** 改变教学模式（先诊后教 / 直接拆解 / 直接考我）。 */
   setTeachingMode(mode: TeachingMode): void
   /**
@@ -258,7 +261,17 @@ const EMPTY_CONTEXT: AgentContextState = {
   stale: false,
 }
 
-function emptySnapshot(): AgentSessionSnapshot {
+const COACH_FOLLOW_UP_KEY = 'zhifan.coach-follow-up:v1'
+
+function readCoachFollowUpPreference(): boolean {
+  try {
+    return globalThis.localStorage?.getItem(COACH_FOLLOW_UP_KEY) === 'true'
+  } catch {
+    return false
+  }
+}
+
+function emptySnapshot(preferCoachFollowUp = readCoachFollowUpPreference()): AgentSessionSnapshot {
   return {
     sending: false,
     run: null,
@@ -271,6 +284,7 @@ function emptySnapshot(): AgentSessionSnapshot {
     note: null,
     blockedRunId: null,
     teachingMode: DEFAULT_TEACHING_MODE,
+    preferCoachFollowUp,
     artifactIds: [],
     pendingArtifactIds: [],
     toolActions: [],
@@ -520,8 +534,16 @@ export function createAgentSessionStore(): AgentSessionStore {
     for (const listener of listeners) listener()
   }
 
+  const clearedThreadMessages = new Map<string, number>()
+
   function patch(partial: Partial<AgentSessionSnapshot>): void {
     state = { ...state, ...partial }
+    if (partial.messages && state.conversationId) {
+      const clearedThrough = clearedThreadMessages.get(state.conversationId)
+      if (clearedThrough !== undefined) {
+        state.messages = partial.messages.filter((message) => message.seq > clearedThrough)
+      }
+    }
     emit()
   }
 
@@ -1155,7 +1177,7 @@ export function createAgentSessionStore(): AgentSessionStore {
       previewAbort?.abort()
       previewAbort = null
       patch({
-        ...emptySnapshot(),
+        ...emptySnapshot(state.preferCoachFollowUp),
         // 「新对话」：只有用户这次显式选过才把实时选择带过去。从存储读来的上一个
         // 对话的偏好属于那个对话，新对话回到产品默认，等用户在这里选。
         teachingMode: modeChosenInScope ? state.teachingMode : DEFAULT_TEACHING_MODE,
@@ -1167,6 +1189,25 @@ export function createAgentSessionStore(): AgentSessionStore {
       actionOutcomes.clear()
       actionInFlight = null
       writeSessionMemory({ conversationId: null, runId: null, selection: state.context.selection })
+    },
+
+    clearThreadConversation() {
+      const { conversationId, context, messages, restoring, sending, note, blockedRunId } = state
+      if (!context.selection.studyThreadId || !conversationId || restoring || sending || runActive() || note?.saving || blockedRunId) return
+      const lastMessage = messages.at(-1)
+      if (lastMessage) clearedThreadMessages.set(conversationId, lastMessage.seq)
+      discard()
+      patch({ messages: [], note: null })
+      remember()
+    },
+
+    setPreferCoachFollowUp(enabled) {
+      try {
+        globalThis.localStorage?.setItem(COACH_FOLLOW_UP_KEY, String(enabled))
+      } catch {
+        // Keep the current session usable when storage is unavailable.
+      }
+      patch({ preferCoachFollowUp: enabled })
     },
 
     async setContext(selection) {
@@ -1194,7 +1235,7 @@ export function createAgentSessionStore(): AgentSessionStore {
         studyThreadId,
       }
       patch({
-        ...emptySnapshot(),
+        ...emptySnapshot(state.preferCoachFollowUp),
         // 切线程 = 换上下文：读**这个线程**自己的节奏（没有就回到产品默认），
         // 不把上一个线程的选择带过来。
         teachingMode: resolveTeachingMode({ studyThreadId, conversationId }),
@@ -1446,6 +1487,7 @@ export function createAgentSessionStore(): AgentSessionStore {
       recovery = null
       previewAbort?.abort()
       previewAbort = null
+      clearedThreadMessages.clear()
       patch({ ...emptySnapshot(), error: null })
       modeChosenInScope = false
       actionOutcomes.clear()

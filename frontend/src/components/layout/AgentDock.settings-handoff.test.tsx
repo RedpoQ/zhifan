@@ -259,7 +259,10 @@ describe('进入设置页时 AgentDock 被卸载，但在途 run 继续', () => 
     await waitFor(() => expect(getRun).toHaveBeenCalled())
 
     // 用户点关闭：W-1 照旧——停止本地跟踪，不再请求 /api/agent/*。
-    fireEvent.click(within(screen.getByTestId('agent-panel-header')).getByRole('button', { name: '关闭教练' }))
+    const header = within(screen.getByTestId('agent-panel-header'))
+    fireEvent.click(header.getByLabelText('教练菜单'))
+    expect(header.getByRole('switch', { name: '长期追问偏好' })).toBeVisible()
+    fireEvent.click(header.getByRole('button', { name: '关闭教练' }))
     const afterClose = getRun.mock.calls.length
     await act(async () => {
       await wait(700)
