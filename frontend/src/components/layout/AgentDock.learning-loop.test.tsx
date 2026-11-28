@@ -1,7 +1,7 @@
 import { readFileSync } from 'node:fs'
 import path from 'node:path'
 
-import { fireEvent, render, screen, waitFor, within } from '@testing-library/react'
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { MemoryRouter } from 'react-router-dom'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
@@ -242,17 +242,38 @@ describe('恢复的对话', () => {
     mockTranscript([question, reply])
     renderDock()
     await openPanel()
-    // Wait until the remembered conversation is actually restored: "新对话" is
-    // only enabled once there is one to leave.
     await waitFor(() =>
       expect(screen.getByTestId('agent-conversation-state')).toHaveTextContent('已恢复这次对话'),
     )
 
-    fireEvent.click(screen.getByTestId('agent-new-conversation'))
+    fireEvent.click(screen.getByLabelText('教练菜单'))
+    fireEvent.click(screen.getByRole('button', { name: '清空本轮对话' }))
 
     expect(screen.getByTestId('agent-conversation-state')).toHaveTextContent('还没有对话')
     expect(screen.queryByTestId('agent-transcript')).not.toBeInTheDocument()
     expect(localStorage.getItem(AGENT_SESSION_STORAGE_KEY)).toBeNull()
+  })
+
+  it('clears the visible thread round and keeps the existing conversation binding', async () => {
+    const binding = { studyThreadId: 'thread_1', conversationId: CONVERSATION }
+    mockTranscript([question, reply])
+    getLearningContext.mockResolvedValue({ goal: null, material: null, stamp: {} })
+    await agentSession.bindStudyThread(binding)
+    renderDock('/threads/thread_1')
+    await openPanel()
+    expect(screen.getByTestId('agent-transcript')).toHaveTextContent(reply.content)
+
+    fireEvent.click(screen.getByLabelText('教练菜单'))
+    fireEvent.click(screen.getByRole('button', { name: /^清空本轮对话/ }))
+    expect(screen.queryByTestId('agent-transcript')).not.toBeInTheDocument()
+    expect(agentSession.getSnapshot().conversationId).toBe(CONVERSATION)
+    expect(listMessages).toHaveBeenCalledTimes(1)
+
+    const nextQuestion = { ...question, id: 'msg_3', seq: 3, content: '下一轮的问题' }
+    mockTranscript([question, reply, nextQuestion])
+    await act(() => agentSession.bindStudyThread({ ...binding, forceRefresh: true }))
+    expect(screen.getByTestId('agent-transcript')).toHaveTextContent(nextQuestion.content)
+    expect(screen.getByTestId('agent-transcript')).not.toHaveTextContent(reply.content)
   })
 })
 
@@ -612,15 +633,15 @@ describe('stale 上下文的解除入口', () => {
     fireEvent.click(screen.getByTestId('agent-context-toggle'))
     await screen.findByTestId('agent-context-goal')
     fireEvent.change(screen.getByTestId('agent-context-goal'), { target: { value: 'goal_1' } })
-    await waitFor(() => expect(getLearningContext).toHaveBeenCalled())
+    await screen.findByTestId('agent-context-goal-preview')
 
     fireEvent.change(screen.getByRole('textbox'), { target: { value: '第一次' } })
     fireEvent.click(screen.getByRole('button', { name: '发送' }))
-    const confirm = await screen.findByTestId('agent-context-confirm')
+    await waitFor(() => expect(screen.getByTestId('agent-context-confirm')).toBeEnabled())
     expect(screen.getByRole('button', { name: '发送' })).toBeDisabled()
 
     createRun.mockResolvedValue(runView({ state: 'running', finishReason: null }))
-    fireEvent.click(confirm)
+    fireEvent.click(screen.getByTestId('agent-context-confirm'))
     await waitFor(() =>
       expect(screen.getByRole('button', { name: '发送' })).toBeEnabled(),
     )

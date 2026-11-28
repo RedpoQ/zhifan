@@ -1,6 +1,6 @@
-import { useCallback, useEffect, useRef, useState, type KeyboardEvent, type ReactNode, type RefObject } from 'react'
-import { ArrowDown, Send, Square, X } from 'lucide-react'
-import { Link, useLocation, useNavigate } from 'react-router-dom'
+import { useCallback, useEffect, useRef, useState, useSyncExternalStore, type KeyboardEvent, type ReactNode, type RefObject } from 'react'
+import { ArrowDown, Ellipsis, Send, Square, X } from 'lucide-react'
+import { Link, useLocation, useMatch, useNavigate } from 'react-router-dom'
 
 import { AgentToggle } from '@/components/layout/AgentToggle'
 import { ModelGuidance } from '@/components/model/ModelGuidance'
@@ -24,7 +24,7 @@ import { getLearningUnits } from '@/lib/api'
 import { ProviderSwitchHint } from '@/components/model/ProviderSwitchHint'
 import { listGoals } from '@/lib/clients/goals'
 import { currentShellRouteFamily } from '@/lib/chrome/shell-route'
-import { WORKSPACE_PATH, pageTitleForPath } from '@/lib/routes'
+import { WORKSPACE_PATH } from '@/lib/routes'
 import { openContent } from '@/lib/workspace/open-content'
 import { useCurrentDocumentId } from '@/lib/use-current-document-id'
 import { getConfigStatus, type ConfigStatus } from '@/lib/desktop-config-api'
@@ -268,18 +268,7 @@ function AgentPanel({ focusToken }: { focusToken: number }) {
     )
   }
 
-  return (
-    <>
-      <p
-        data-testid="agent-readiness-state"
-        data-state="ready"
-        className="shrink-0 border-b border-[var(--border)] px-3 py-2 text-xs text-[var(--secondary)]"
-      >
-        教练已就绪
-      </p>
-      <AgentComposer focusToken={focusToken} />
-    </>
-  )
+  return <AgentComposer focusToken={focusToken} />
 }
 
 /**
@@ -851,10 +840,7 @@ function LearningContextSection() {
   const [loaded, setLoaded] = useState(false)
   const documentId = useCurrentDocumentId()
   const [units, setUnits] = useState<{ id: string; title: string }[]>([])
-  const bridge = useThreadWorkbenchBridge()
-
   const isThreadContext = Boolean(context.selection.studyThreadId)
-  const threadPreview = context.preview?.thread ?? null
 
   function loadGoals(): void {
     listGoals()
@@ -922,32 +908,9 @@ function LearningContextSection() {
       : '不关联目标，也不附加资料'
 
   if (isThreadContext) {
+    if (!context.error && !context.stale) return null
     return (
       <section data-testid="agent-learning-context" className="shrink-0 border-b border-[var(--border)] px-3 py-2">
-        <div className="flex items-center justify-between gap-2">
-          <p data-testid="agent-context-summary" className="min-w-0 truncate text-xs text-[var(--secondary)]">
-            {threadPreview
-              ? `${
-                  threadPreview.note?.revision
-                    ? '已同步当前课题与最新草稿'
-                    : '已同步当前课题（暂无草稿内容）'
-                }${
-                  threadPreview.checkpoints.length > 0
-                    ? ` · ${threadPreview.checkpoints.length} 条学习记录`
-                    : ''
-                }`
-              : `正在同步「${bridge.title ?? '当前课题'}」的学习内容…`}
-          </p>
-          <Button
-            type="button"
-            variant="ghost"
-            className="h-7 min-h-0 shrink-0 px-2 text-xs"
-            disabled={context.loading}
-            onClick={() => void agentSession.confirmContext()}
-          >
-            刷新
-          </Button>
-        </div>
         {context.error ? (
           <p role="status" data-testid="agent-context-error" className="mt-2 text-xs leading-5 text-[var(--secondary)]">
             {context.error}
@@ -956,7 +919,7 @@ function LearningContextSection() {
         {context.stale ? (
           <div className="mt-2 space-y-1">
             <p role="status" data-testid="agent-context-stale" className="text-xs leading-5 text-[var(--secondary)]">
-              草稿或课题内容有更新，确认同步后再继续发送。
+              草稿或课题内容有更新，请确认发送预览。
             </p>
             <Button
               variant="secondary"
@@ -965,7 +928,7 @@ function LearningContextSection() {
               onClick={() => void agentSession.confirmContext()}
               disabled={context.loading}
             >
-              同步最新内容
+              确认发送预览
             </Button>
           </div>
         ) : null}
@@ -1139,17 +1102,6 @@ function LearningContextSection() {
   )
 }
 
-/**
- * 教学节奏选项。`hint` 说明「选了它会怎样」，尤其要写明：切到直接讲解
- * **会结束当前独立练习**——这是学习者最需要提前知道的一件事（练习中途不会
- * 卡在「等你作答」）。文案是学习语言，不出内部枚举名。
- */
-const TEACHING_MODE_OPTIONS: { mode: TeachingMode; label: string; hint: string }[] = [
-  { mode: 'guided', label: '先诊后教', hint: '先出一道小题看我卡在哪，再按我的回答讲' },
-  { mode: 'direct_answer', label: '直接拆解', hint: '直接讲清（会结束当前独立练习）' },
-  { mode: 'independent_practice', label: '直接考我', hint: '先让我自己试，随时可以退出' },
-]
-
 const SUGGESTED_PROMPTS: Record<TeachingMode, readonly { label: string; prompt: string }[]> = {
   guided: [
     { label: '先诊再讲', prompt: '先出一道小问题诊断我对当前内容的理解，再按我的回答讲解。' },
@@ -1321,26 +1273,11 @@ function AgentComposer({ focusToken = 0 }: { focusToken?: number }) {
         data-testid="agent-messages"
         className="min-h-0 min-w-0 flex-1 space-y-3 overflow-y-auto overflow-x-hidden px-3 py-3 text-sm"
       >
-        <div className="flex items-center justify-between">
-          <p className="text-xs text-[var(--secondary)]" data-testid="agent-conversation-state">
-            {conversationId ? '已恢复这次对话，可以接着问。' : '还没有对话，发送后开始。'}
-          </p>
-          {/* 线程对话由线程绑定：这里不提供“新对话”，否则会把学习记录和
-              当前对话拆开（恢复/切换线程由 StudyThreadPage 负责）。 */}
-          {!inThread ? (
-            <Button
-              variant="ghost"
-              className="h-8 min-h-0 px-2 text-xs"
-              data-testid="agent-new-conversation"
-              onClick={() => agentSession.newConversation()}
-              // A slow restore must not trap the user: the store's generation guard
-              // makes abandoning it safe (a late restore result is dropped).
-              disabled={sending || runActive}
-            >
-              新对话
-            </Button>
-          ) : null}
-        </div>
+        <p className="text-xs text-[var(--secondary)]" data-testid="agent-conversation-state">
+          {conversationId && (!inThread || messages.length)
+            ? '已恢复这次对话，可以接着问。'
+            : '还没有对话，发送后开始。'}
+        </p>
         {inThread && activeThreadMatches && threadId ? (
           <div className="space-y-2">
             {challengeFactsView ? (
@@ -1569,49 +1506,6 @@ function AgentComposer({ focusToken = 0 }: { focusToken?: number }) {
           void submit()
         }}
       >
-        <div data-testid="agent-teaching-mode" className="space-y-1">
-          <div className="flex flex-wrap items-center gap-2">
-            {TEACHING_MODE_OPTIONS.map((option) => {
-              const active = teachingMode === option.mode
-              return (
-                <button
-                  key={option.mode}
-                  type="button"
-                  aria-pressed={active}
-                  data-testid={`agent-mode-${option.mode}`}
-                  title={option.hint}
-                  onClick={() => agentSession.setTeachingMode(option.mode)}
-                  className={cn(
-                    'rounded-control border px-3 py-1 text-xs transition-colors focus-visible:outline-2 focus-visible:outline-[var(--ring)]',
-                    active
-                      ? 'border-[var(--primary)] bg-[var(--surface-container)] font-semibold text-[var(--on-primary-fixed)]'
-                      : 'border-[var(--border)] bg-[var(--panel-bg)] text-[var(--secondary)] hover:bg-[var(--state-hover)] hover:text-[var(--ink)]',
-                  )}
-                >
-                  {option.label}
-                </button>
-              )
-            })}
-          </div>
-          <div className="flex flex-wrap items-center gap-2">
-            <p data-testid="agent-mode-hint" className="text-xs leading-4 text-[var(--secondary)]">
-              {TEACHING_MODE_OPTIONS.find((option) => option.mode === teachingMode)?.hint}
-            </p>
-            {/* 独立练习是个可以**结束**的状态，而不是只能等作答：一个自然出口，
-                直接切到「直接拆解」，当前输入原样保留（不会丢草稿）。 */}
-            {teachingMode === 'independent_practice' ? (
-              <Button
-                type="button"
-                variant="ghost"
-                className="h-8 min-h-0 px-2 text-xs underline underline-offset-2"
-                data-testid="agent-end-practice"
-                onClick={() => agentSession.setTeachingMode('direct_answer')}
-              >
-                结束练习，直接讲解
-              </Button>
-            ) : null}
-          </div>
-        </div>
         {!draft.trim() && !runActive && !sending ? (
           <div data-testid="agent-suggested-prompts" className="flex flex-wrap gap-2">
             {(inThread ? THREAD_SUGGESTED_PROMPTS : SUGGESTED_PROMPTS)[teachingMode].map((chip) => (
@@ -1696,6 +1590,114 @@ function AgentComposer({ focusToken = 0 }: { focusToken?: number }) {
   )
 }
 
+function latestWeakness(learningState: Record<string, unknown> | null | undefined): string | null {
+  const observed = learningState?.observed
+  if (!observed || typeof observed !== 'object' || !('weaknesses' in observed)) return null
+  const { weaknesses } = observed
+  if (!weaknesses || typeof weaknesses !== 'object' || !('items' in weaknesses) || !Array.isArray(weaknesses.items)) return null
+  const latest: unknown = weaknesses.items[0]
+  return latest && typeof latest === 'object' && 'summary' in latest && typeof latest.summary === 'string'
+    ? latest.summary.trim() || null
+    : null
+}
+
+export function CoachPanelHeader({ threadId }: { threadId?: string }) {
+  const snapshot = useSyncExternalStore(agentSession.subscribe, agentSession.getSnapshot, agentSession.getSnapshot)
+  const { context, run, sending, restoring, conversationId, blockedRunId, note, preferCoachFollowUp } = snapshot
+  const boundThreadId = context.selection.studyThreadId
+  const currentContext = !threadId || threadId === boundThreadId
+  const preview = currentContext ? context.preview : null
+  const thread = preview?.thread
+  const unit = preview?.material?.unitTitle
+  const source = thread?.sourceState === 'ready'
+    ? thread.source?.chunkId ? '已定位段落' : '已绑定资料'
+    : !thread && preview?.material ? '原文节选' : '未定位原文'
+  const weakness = latestWeakness(preview?.learningState)
+  const menuRef = useRef<HTMLDetailsElement>(null)
+  const menuButtonRef = useRef<HTMLElement>(null)
+  const inThread = Boolean(threadId || boundThreadId)
+  const clearDisabled = sending || Boolean(run && !isTerminal(run)) || note?.saving || (
+    inThread && (!currentContext || !conversationId || restoring || Boolean(blockedRunId))
+  )
+
+  function closeMenu() {
+    if (menuRef.current) menuRef.current.open = false
+    menuButtonRef.current?.focus()
+  }
+
+  return (
+    <header data-testid="agent-panel-header" className="relative z-10 shrink-0 border-b border-[var(--border)] px-2 pb-2 md:px-3">
+      <div className="flex h-9 items-center gap-1">
+        <p className="min-w-0 flex-1 truncate text-sm font-semibold text-[var(--ink)]">教练</p>
+        <details
+          ref={menuRef}
+          className="relative"
+          onBlur={(event) => {
+            if (!event.currentTarget.contains(event.relatedTarget)) event.currentTarget.open = false
+          }}
+          onKeyDown={(event) => {
+            if (event.key !== 'Escape' || !event.currentTarget.open) return
+            event.stopPropagation()
+            closeMenu()
+          }}
+        >
+          <summary
+            ref={menuButtonRef}
+            aria-label="教练菜单"
+            className="flex h-8 w-8 cursor-pointer list-none items-center justify-center rounded-control text-[var(--secondary)] hover:bg-[var(--state-hover)] focus-visible:outline-2 focus-visible:outline-[var(--ring)] [&::-webkit-details-marker]:hidden"
+          >
+            <Icon icon={Ellipsis} />
+          </summary>
+          <div className="absolute right-0 top-full w-56 rounded-control border border-[var(--border)] bg-[var(--panel-bg)] p-1 shadow-panel">
+            <Button
+              type="button"
+              variant="ghost"
+              className="h-auto w-full flex-col items-start gap-1 whitespace-normal px-2 py-1.5 text-left text-xs"
+              disabled={clearDisabled}
+              onClick={() => {
+                if (inThread) agentSession.clearThreadConversation()
+                else agentSession.newConversation()
+                closeMenu()
+              }}
+            >
+              清空本轮对话
+              {inThread ? <span className="text-[var(--secondary)]">仅清空面板显示，教练仍会参考线程历史</span> : null}
+            </Button>
+            <Button
+              type="button"
+              role="switch"
+              aria-checked={preferCoachFollowUp}
+              variant="ghost"
+              className="w-full justify-between px-2 text-xs"
+              onClick={() => agentSession.setPreferCoachFollowUp(!preferCoachFollowUp)}
+            >
+              长期追问偏好
+              <span aria-hidden="true" className="text-[var(--secondary)]">{preferCoachFollowUp ? '开' : '关'}</span>
+            </Button>
+          </div>
+        </details>
+        <Button
+          type="button"
+          variant="ghost"
+          aria-label="关闭教练"
+          title={`关闭教练（${formatPlatformShortcut('\\')} / Esc）`}
+          className="h-8 min-h-0 w-8 shrink-0 p-0"
+          onClick={() => setAgentOpen(false)}
+        >
+          <Icon icon={X} />
+        </Button>
+      </div>
+      <p data-testid="agent-context-badge" className="flex min-w-0 gap-1 whitespace-nowrap text-xs text-[var(--secondary)]">
+        <span className="min-w-0 truncate" title={unit}>{unit ?? '未关联学习单元'}</span>
+        <span aria-hidden="true">{' · '}</span>
+        <span className="shrink-0">{source}</span>
+        <span aria-hidden="true">{' · '}</span>
+        <span className="min-w-0 truncate" title={weakness ?? undefined}>{weakness ? `最近错因 ${weakness}` : '暂无错因'}</span>
+      </p>
+    </header>
+  )
+}
+
 type AgentDockProps = {
   /**
    * 保留右侧窄栏开关。只给自有全宽顶栏的兼容工作台 `/study` 用：那里没有内容
@@ -1718,10 +1720,7 @@ export function AgentDock({ rail = false, toggleRef }: AgentDockProps) {
   const wasOpenRef = useRef(agentOpen)
   const prevFocusSeqRef = useRef(focusSeq)
   const [focusToken, setFocusToken] = useState(0)
-  const bridge = useThreadWorkbenchBridge()
-  const pageLabel = pageTitleForPath(useLocation().pathname)
-  const contextLabel =
-    bridge.threadId && bridge.title ? `当前课题：${bridge.title}` : `当前位置：${pageLabel}`
+  const threadId = useMatch('/threads/:threadId')?.params.threadId
 
   useEffect(() => {
     const openedNow = agentOpen && !wasOpenRef.current
@@ -1733,14 +1732,10 @@ export function AgentDock({ rail = false, toggleRef }: AgentDockProps) {
     prevFocusSeqRef.current = focusSeq
   }, [agentOpen, focusSeq])
 
-  function close() {
-    setAgentOpen(false)
-  }
-
   function onKeyDown(event: KeyboardEvent<HTMLElement>) {
     if (event.key !== 'Escape') return
     event.stopPropagation()
-    close()
+    setAgentOpen(false)
   }
 
   return (
@@ -1781,15 +1776,7 @@ export function AgentDock({ rail = false, toggleRef }: AgentDockProps) {
       >
         {agentOpen ? (
           <>
-            <div data-testid="agent-panel-header" className="flex h-9 shrink-0 items-center gap-2 border-b border-[var(--border)] px-2 md:px-3">
-              <p className="min-w-0 flex-1 truncate text-sm font-semibold text-[var(--ink)]">教练</p>
-              <Button variant="ghost" aria-label="关闭教练" title={`关闭教练（${formatPlatformShortcut('\\')} / Esc）`} className="h-8 min-h-0 w-8 shrink-0 p-0" onClick={close}>
-                <Icon icon={X} />
-              </Button>
-            </div>
-            <p className="shrink-0 border-b border-[var(--border)] px-3 py-2 text-xs text-[var(--secondary)]" data-testid="agent-context-page">
-              {contextLabel}
-            </p>
+            <CoachPanelHeader threadId={threadId} />
             <AgentPanel focusToken={focusToken} />
           </>
         ) : null}
