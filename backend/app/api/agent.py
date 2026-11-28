@@ -634,7 +634,7 @@ def create_run(request: RunCreateRequest, response: Response) -> RunResponse:
         learner_request=request.input,
         facts={},
         compatible=COMPATIBLE_SKILLS[teaching_mode],
-        agent_selects=runtime_kind == "native" or supports_native_skills,
+        agent_selects=supports_native_skills,
     )
     teaching_context: dict[str, object] = {
         "mode": teaching_mode.value,

@@ -53,7 +53,6 @@ from app.services.agent.learning_profile import (
     PROFILE_ID,
     materialize_learning_profile,
 )
-from app.services.agent.native_runtime import NativeOpenAIRuntime
 from app.services.agent.prompt import PRODUCT_PERSONA, render_dsh_persona_patch
 from app.services.agent.run_credential_delivery import (
     RUN_CONFIG_DIRNAME,
@@ -388,31 +387,13 @@ def resolve_dsh_launch(explicit: Path | None = None) -> tuple[str, ...]:
     return ()
 
 
-def _register_native_runtime(services) -> bool:
-    adapter = NativeOpenAIRuntime(
-        providers=services.providers,
-        catalog=services.catalog,
-        context=services.context,
-        # The one execution owner: a Native write goes through the same
-        # dispatcher (and therefore the same frozen policy, run-state check and
-        # idempotency receipt) as any other dispatched write.
-        dispatcher=services.dispatcher,
-    )
-    services.runtimes.register(adapter)
-    logger.info(
-        "agent runtime assembled: kind=%s tools=read+artifact",
-        adapter.kind,
-    )
-    return True
-
-
 def register_persisted_runtime(
     services,
     *,
     data_dir: Path | str,
     dsh_bin: Path | None = None,
 ) -> bool:
-    """Register DSH (when available) or the built-in OpenAI-compatible runtime.
+    """Register the locked DSH runtime when available.
 
     ``services`` is the composition root's :class:`AgentServices`: the adapter
     reads credentials through ``services.providers`` (the owner of the target
@@ -420,15 +401,8 @@ def register_persisted_runtime(
     was assembled; ``False`` is the honest ``no_runtime`` state.
     """
 
-    requested_runtime = os.environ.get("ZHIFAN_AGENT_RUNTIME", "").strip().lower()
-    native_disabled = os.environ.get("ZHIFAN_DISABLE_NATIVE_RUNTIME", "").strip() == "1"
-    if dsh_bin is None and requested_runtime == "native" and not native_disabled:
-        return _register_native_runtime(services)
-
     launch = resolve_dsh_launch(dsh_bin)
     if not launch:
-        if dsh_bin is None and requested_runtime != "dsh" and not native_disabled:
-            return _register_native_runtime(services)
         logger.warning(
             "agent runtime assembly rejected: no usable DSH executable (no_runtime)"
         )

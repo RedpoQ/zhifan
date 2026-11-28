@@ -171,7 +171,7 @@ def test_candidate_note_carries_metadata_only_never_other_bodies():
         mode="guided", user_input="我想学会", teaching=teaching))
 
     assert "可切换的教学方法" in contract
-    assert "activate_skill" in contract
+    assert "skill 工具" in contract
     assert "触发条件" in contract
     # Candidate names are available before any body has been loaded.
     for skill in COMPATIBLE_SKILLS[TeachingMode.GUIDED]:
@@ -181,17 +181,17 @@ def test_candidate_note_carries_metadata_only_never_other_bodies():
 
 # --- runtime parity --------------------------------------------------------
 
-def test_native_and_dsh_receive_the_same_teaching_contract():
+def test_teaching_contract_stays_out_of_the_user_prompt():
     teaching = {"mode": "independent_practice", "skill": "retrieval-practice",
                 "route": route(TeachingMode.INDEPENDENT_PRACTICE, "考我").to_trace()}
     request = request_with(mode="independent_practice", user_input="考我", teaching=teaching)
 
     system = build_system_prompt(request)
-    native_user = build_prompt(request)
+    user_prompt = build_prompt(request)
     dsh_patch = render_dsh_persona_patch(build_system_prompt(request, include_artifacts=False))
     assert "Mode (independent_practice)" in system
     assert "Mode (independent_practice)" in dsh_patch
-    assert "Mode (independent_practice)" not in native_user
+    assert "Mode (independent_practice)" not in user_prompt
     assert "考我" not in dsh_patch
     assert "artifact_create" not in dsh_patch
     assert "personaPrefix: |-" in dsh_patch

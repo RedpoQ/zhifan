@@ -35,7 +35,7 @@
 | Domain Owner | 拥有持久状态，或拥有该状态的唯一转换规则；其它模块必须经它的入口写入 | `answer_service`、`review_task_service`、`review_session_service`、`note_service`、`study_thread_service`、`artifact_service`、`fsrs_card_service` |
 | Orchestrator（跨领域协调） | 不新增事实源，只在一个事务内组合多个 owner 的 `*_in_tx` 入口，并拥有该工作单元的提交点 | `study_thread_service` 的挑战提交路径、`review_validation_service`、`recall_service` |
 | Pure Service（无自有状态） | 只做计算/派生，不落库 | `deterministic_policy_service`、`evidence_interpretation_service`、`evidence_aggregation_service`、`fsrs_inference`、`model_access`、`local_retrieval` |
-| Adapter | 适配外部系统或协议，不含业务规则 | `llm_client`、`agent/dsh_runtime`、`agent/native_runtime`、`agent/runtime_adapter`、`secret_store`、`ipc_worker` |
+| Adapter | 适配外部系统或协议，不含业务规则 | `llm_client`、`agent/dsh_runtime`、`agent/mcp_stdio`、`agent/runtime_adapter`、`secret_store`、`ipc_worker` |
 | Repository（Storage） | 只拥有 SQL 与行级写入规则 | `app/storage/*_repository.py`、`repositories.py`、`history.py` |
 
 同一模块可以同时是 Owner 与 Orchestrator（`study_thread_service` 即如此）——**这不构成缺陷**。

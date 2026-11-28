@@ -188,6 +188,24 @@ def test_dsh_run_limits_tools_to_a_verified_unit_and_routes_skills(
     assert route["candidates"] == ["retrieval-practice"]
 
 
+def test_historical_native_run_is_readable_without_a_native_adapter() -> None:
+    services, _store, _clock = _wire()
+    conversation = services.conversations.create(title="Historical conversation")
+    record = services.runs.create_run(
+        conversation_id=conversation.id, user_input="此前的学习问题",
+        runtime_kind="native", config=default_profile().snapshot(),
+    )
+    services.runs.start_run(record.id, adapter=FakeRuntime())
+
+    client = _client()
+    saved = client.get(f"/api/agent/runs/{record.id}")
+    assert saved.status_code == 200
+    assert saved.json()["runtimeKind"] == "native"
+    assert saved.json()["state"] == "completed"
+    events = client.get(f"/api/agent/runs/{record.id}/events").json()["events"]
+    assert sum(event["type"] == "terminal" for event in events) == 1
+
+
 def test_create_run_returns_202_and_a_paged_event_stream() -> None:
     runtime = FakeRuntime(
         script=[text("二分查找先看中位数"), tool_result("document.list")],
