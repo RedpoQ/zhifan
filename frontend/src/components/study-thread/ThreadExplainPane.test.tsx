@@ -1,3 +1,4 @@
+import { useState } from 'react'
 import { fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { MemoryRouter } from 'react-router-dom'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
@@ -6,9 +7,11 @@ import { ThreadExplainPane } from '@/components/study-thread/ThreadExplainPane'
 import {
   ArtifactApiError,
   generateUnitExplanation,
+  getArtifact,
   getUnitExplanation,
   type UnitExplainerResponse,
 } from '@/lib/clients/artifacts'
+import { listConversationArtifacts } from '@/lib/clients/agent'
 import type { StudyThread } from '@/lib/clients/study-threads'
 import { MODEL_GUIDANCE_SETTINGS_TAB } from '@/lib/model-guidance'
 import { paneContentStore } from '@/lib/study-thread/pane-content-state'
@@ -19,11 +22,19 @@ vi.mock('@/lib/clients/artifacts', async (importOriginal) => {
     ...actual,
     getUnitExplanation: vi.fn(),
     generateUnitExplanation: vi.fn(),
+    getArtifact: vi.fn(),
   }
+})
+
+vi.mock('@/lib/clients/agent', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('@/lib/clients/agent')>()
+  return { ...actual, listConversationArtifacts: vi.fn() }
 })
 
 const getExplanationMock = vi.mocked(getUnitExplanation)
 const generateExplanationMock = vi.mocked(generateUnitExplanation)
+const getArtifactMock = vi.mocked(getArtifact)
+const listArtifactsMock = vi.mocked(listConversationArtifacts)
 
 const THREAD: StudyThread = {
   id: 'thread-explain-1',
@@ -74,15 +85,25 @@ function explainerResponse(summary: string): UnitExplainerResponse {
   } as UnitExplainerResponse
 }
 
+function PaneHarness() {
+  // 原文对照的开合由宿主持有（线程页 / 工作区标签各一份），这里模拟宿主。
+  const [sourceOpen, setSourceOpen] = useState(false)
+  return (
+    <ThreadExplainPane
+      sourceOpen={sourceOpen}
+      onSourceOpenChange={setSourceOpen}
+      thread={THREAD}
+      sourceState={{ status: 'none', source: null, detail: null }}
+      onBindSource={vi.fn().mockResolvedValue(undefined)}
+      onAppendToNote={vi.fn()}
+    />
+  )
+}
+
 function renderPane() {
   return render(
     <MemoryRouter>
-      <ThreadExplainPane
-        thread={THREAD}
-        sourceState={{ status: 'none', source: null, detail: null }}
-        onBindSource={vi.fn().mockResolvedValue(undefined)}
-        onAppendToNote={vi.fn()}
-      />
+      <PaneHarness />
     </MemoryRouter>,
   )
 }
@@ -91,6 +112,9 @@ beforeEach(() => {
   paneContentStore.resetForTests()
   getExplanationMock.mockReset()
   generateExplanationMock.mockReset()
+  getArtifactMock.mockReset()
+  listArtifactsMock.mockReset()
+  listArtifactsMock.mockResolvedValue([])
 })
 
 describe('ThreadExplainPane 内容状态（#189）', () => {
@@ -183,5 +207,122 @@ describe('ThreadExplainPane 内容状态（#189）', () => {
     expect(await screen.findByText('正在读取本节讲解…')).toBeInTheDocument()
     expect(screen.queryByRole('button', { name: '生成本节讲解' })).not.toBeInTheDocument()
     expect(paneContentStore.read(THREAD.id).explain.phase).toBe('loading')
+  })
+})
+
+describe('建模理解视图：原文对照、68ch 与多模型胶囊（#216 S2）', () => {
+  function artifactView(artifactId: string, title: string, summaryMarkdown: string) {
+    return {
+      artifactId,
+      kind: 'interactive_html' as const,
+      title,
+      rendererKind: 'interactive_html',
+      schemaVersion: 1,
+      catalogVersion: 1,
+      raw: '',
+      document: {
+        kind: 'interactive_html',
+        complexity: 'static_card',
+        title,
+        summaryMarkdown,
+        html: '',
+        fallbackBlocks: [],
+        provenance: 'model',
+      },
+      sources: [],
+      ephemeral: false,
+      revision: 1,
+      runId: null,
+      createdAt: '2026-11-28T00:00:00Z',
+      updatedAt: '2026-11-28T00:00:00Z',
+    }
+  }
+
+  it('只有一个已缓存讲解时不显示胶囊条', async () => {
+    getExplanationMock.mockResolvedValue(explainerResponse('本节讲解'))
+    listArtifactsMock.mockResolvedValue([
+      { artifactId: 'artifact-本节讲解', artifactKind: 'interactive_html', title: '本节精讲' },
+    ])
+
+    renderPane()
+
+    expect(await screen.findByText('本节讲解')).toBeInTheDocument()
+    expect(screen.queryByTestId('explainer-model-capsule')).not.toBeInTheDocument()
+  })
+
+  it('多份讲解 artifact 时给出胶囊条，可切到另一份再切回来', async () => {
+    getExplanationMock.mockResolvedValue(explainerResponse('本节讲解'))
+    listArtifactsMock.mockResolvedValue([
+      { artifactId: 'artifact-本节讲解', artifactKind: 'interactive_html', title: '本节精讲' },
+      { artifactId: 'art-old', artifactKind: 'interactive_html', title: '旧版模型' },
+      // 非讲解内容不进候选
+      { artifactId: 'art-card', artifactKind: 'openui', title: '交互卡' },
+    ])
+    getArtifactMock.mockResolvedValue(artifactView('art-old', '旧版模型', '旧版讲解正文'))
+
+    renderPane()
+
+    expect(await screen.findByText('本节讲解')).toBeInTheDocument()
+    const capsule = await screen.findByTestId('explainer-model-capsule')
+    expect(screen.getByTestId('explainer-model-1')).toHaveAttribute('aria-selected', 'true')
+    expect(screen.getByTestId('explainer-model-2')).toHaveAttribute('aria-selected', 'false')
+    expect(screen.queryByTestId('explainer-model-3')).not.toBeInTheDocument()
+
+    fireEvent.click(screen.getByTestId('explainer-model-2'))
+
+    expect(await screen.findByText('旧版讲解正文')).toBeInTheDocument()
+    expect(getArtifactMock).toHaveBeenCalledWith('art-old', expect.anything())
+    expect(screen.getByTestId('explainer-model-2')).toHaveAttribute('aria-selected', 'true')
+    expect(screen.queryByText('本节讲解')).not.toBeInTheDocument()
+
+    fireEvent.click(screen.getByTestId('explainer-model-1'))
+    expect(await screen.findByText('本节讲解')).toBeInTheDocument()
+    expect(capsule).toBeInTheDocument()
+  })
+
+  it('历史模型读不到时说清楚并可回到本节讲解（不白屏）', async () => {
+    getExplanationMock.mockResolvedValue(explainerResponse('本节讲解'))
+    listArtifactsMock.mockResolvedValue([
+      { artifactId: 'artifact-本节讲解', artifactKind: 'interactive_html' },
+      { artifactId: 'art-gone', artifactKind: 'interactive_html' },
+    ])
+    getArtifactMock.mockRejectedValue(new ArtifactApiError('RESOURCE_NOT_FOUND', '没有这份讲解', 404))
+
+    renderPane()
+    await screen.findByText('本节讲解')
+    fireEvent.click(await screen.findByTestId('explainer-model-2'))
+
+    const alert = await screen.findByTestId('explainer-model-failure')
+    expect(alert).toHaveTextContent('没有这份讲解')
+
+    fireEvent.click(screen.getByRole('button', { name: '回到本节讲解' }))
+    expect(await screen.findByText('本节讲解')).toBeInTheDocument()
+  })
+
+  it('原文对照可展开/收起，正文保持 68ch 阅读宽度', async () => {
+    getExplanationMock.mockResolvedValue(explainerResponse('本节讲解'))
+
+    renderPane()
+
+    expect(await screen.findByText('本节讲解')).toBeInTheDocument()
+    const toggle = screen.getByRole('button', { name: '原文对照' })
+    expect(toggle).toHaveAttribute('aria-expanded', 'false')
+    expect(screen.queryByRole('region', { name: '原文对照' })).not.toBeInTheDocument()
+
+    fireEvent.click(toggle)
+
+    expect(screen.getByRole('region', { name: '原文对照' })).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: '收起原文对照' })).toHaveAttribute(
+      'aria-expanded',
+      'true',
+    )
+    // 对照是并排信息，不是把讲解换掉
+    expect(screen.getByText('本节讲解')).toBeInTheDocument()
+
+    const article = screen.getByText('本节讲解').closest('article')
+    expect(article?.className).toContain('max-w-[68ch]')
+
+    fireEvent.click(screen.getByRole('button', { name: '收起原文对照' }))
+    expect(screen.queryByRole('region', { name: '原文对照' })).not.toBeInTheDocument()
   })
 })

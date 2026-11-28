@@ -8,10 +8,21 @@ import { Button } from '@/components/ui/button'
 import { Icon } from '@/components/ui/icon'
 import {
   generateUnitExplanation,
+  getArtifact,
   getUnitExplanation,
   type UnitExplainerResponse,
 } from '@/lib/clients/artifacts'
+import { listConversationArtifacts, type ConversationArtifactRef } from '@/lib/clients/agent'
 import { WORKSPACE_PATH } from '@/lib/routes'
+import {
+  decodeExplainerArtifact,
+  type ExplainerArtifact,
+} from '@/lib/workspace/explainer-artifact'
+import {
+  explainerModels,
+  modelCapsuleLabel,
+  type ExplainerModelRef,
+} from '@/lib/study-thread/explainer-models'
 import {
   paneContentStore,
   usePaneContent,
@@ -33,6 +44,9 @@ interface ThreadExplainPaneProps {
     excerpt: string
     sourceTitle: string
   }) => void
+  /** 原文对照是否展开。由页面持有：从坑点锚点「回到原文」时页面要能把它打开。 */
+  sourceOpen: boolean
+  onSourceOpenChange: (next: boolean) => void
 }
 
 type GenerateOptions = {
@@ -52,17 +66,123 @@ function optionsOfRetry(retry: PaneRetryAction | null): GenerateOptions {
   return {}
 }
 
+/**
+ * 讲解正文的只读渲染：本节讲解与「历史模型」走同一段渲染，所以两者的视觉与
+ * 沙箱策略不会漂移。HTML 只在 `sandbox="allow-scripts"`（无 `allow-same-origin`）
+ * 的 iframe 里运行。
+ */
+function ExplainerArticle({
+  title,
+  complexity,
+  html,
+  summaryMarkdown,
+  fallbackBlocks,
+  noMaterial,
+  onAppendToNote,
+  generating = false,
+}: {
+  title: string
+  complexity: 'interactive' | 'static_card'
+  html: string
+  summaryMarkdown: string
+  fallbackBlocks: { kind: string; text: string }[]
+  noMaterial: boolean
+  onAppendToNote: (text: string) => void
+  generating?: boolean
+}) {
+  const iframeRef = useRef<HTMLIFrameElement | null>(null)
+  const isInteractive = complexity === 'interactive' && Boolean(html.trim())
+
+  return (
+    <article className="mx-auto w-full max-w-[68ch] space-y-4">
+      {generating && (
+        <p
+          role="status"
+          data-testid="explainer-regenerating"
+          className="border-l-2 border-[var(--primary)] bg-[var(--surface)] px-3 py-2 text-xs leading-relaxed text-[var(--secondary)]"
+        >
+          正在生成新版本，当前讲解保留到新版本返回。
+        </p>
+      )}
+
+      {isInteractive && (
+        <div className="w-full">
+          <iframe
+            ref={iframeRef}
+            title={title}
+            sandbox="allow-scripts"
+            srcDoc={html}
+            className="min-h-80 w-full rounded-card border border-[var(--border)] bg-[var(--panel-bg)]"
+          />
+        </div>
+      )}
+
+      <div className="group relative rounded-card py-1">
+        <div className="flex items-start justify-between gap-2">
+          <h3 className="text-base font-semibold text-[var(--ink)]">{title}</h3>
+          <button
+            type="button"
+            onClick={() => onAppendToNote(`【${title}】\n${summaryMarkdown}`)}
+            className="inline-flex min-h-11 shrink-0 items-center whitespace-nowrap rounded-control px-3 py-1 text-xs font-medium text-[var(--secondary)] transition-colors hover:bg-[var(--state-hover)] hover:text-[var(--ink)] focus-visible:outline-2 focus-visible:outline-[var(--ring)] sm:min-h-8"
+          >
+            记入笔记
+          </button>
+        </div>
+        {noMaterial && (
+          <p
+            className="mt-2 border-l-2 border-[var(--border-strong)] bg-[var(--surface)] px-3 py-2 text-xs leading-relaxed text-[var(--secondary)]"
+            data-testid="explainer-no-material"
+          >
+            未绑定资料：本次讲解使用一般知识，不是来自你的资料。
+          </p>
+        )}
+        <div className="mt-3 whitespace-pre-wrap text-sm leading-relaxed text-[var(--ink)]">
+          {summaryMarkdown}
+        </div>
+      </div>
+
+      {fallbackBlocks.length > 0 && (
+        <div className="space-y-2 border-t border-[var(--border-soft)] pt-3">
+          {fallbackBlocks.map((block, index) => (
+            <div
+              key={`${block.kind}-${index}`}
+              className="group flex items-start justify-between gap-3 rounded-control px-2 py-2 hover:bg-[var(--surface)]"
+            >
+              <p className="text-sm leading-relaxed text-[var(--on-surface-variant)]">
+                {block.text}
+              </p>
+              <button
+                type="button"
+                onClick={() => onAppendToNote(block.text)}
+                className="inline-flex min-h-11 shrink-0 items-center whitespace-nowrap rounded-control px-3 py-1 text-xs font-medium text-[var(--secondary)] transition-colors hover:bg-[var(--state-hover)] hover:text-[var(--ink)] focus-visible:outline-2 focus-visible:outline-[var(--ring)] sm:min-h-8"
+              >
+                记入笔记
+              </button>
+            </div>
+          ))}
+        </div>
+      )}
+    </article>
+  )
+}
+
+/** 选中历史模型时的读取结果：键不同就是还没读到这一份。 */
+type SelectedModelRead =
+  | { status: 'loading' }
+  | { status: 'ready'; artifact: ExplainerArtifact }
+  | { status: 'failed'; message: string }
+
 export function ThreadExplainPane({
   thread,
   sourceState,
   onBindSource,
   onAppendToNote,
   onExplainExcerpt,
+  sourceOpen,
+  onSourceOpenChange,
 }: ThreadExplainPaneProps) {
-  const iframeRef = useRef<HTMLIFrameElement | null>(null)
   const navigate = useNavigate()
   const location = useLocation()
-  const [showSource, setShowSource] = useState(false)
   const [openSourceForBinding, setOpenSourceForBinding] = useState(false)
   // 讲解**不依赖**资料：没有绑定学习单元时走后端「无资料模式」（一般知识讲解，
   // 返回里带 materialScope: 'none'）。资料是可选增强，不是前置条件
@@ -75,6 +195,19 @@ export function ThreadExplainPane({
   const generating = pane.phase === 'generating'
   const loading = pane.phase === 'loading'
   const failure = pane.failure
+
+  /**
+   * 会话里出现过的讲解 artifact（只读引用）；只有一份时不显示胶囊条。
+   * 结果连同它属于哪个会话：换线程后旧会话的引用不会冒充成这一节的模型。
+   */
+  const [refsState, setRefsState] = useState<{
+    conversationId: string
+    refs: ConversationArtifactRef[]
+  } | null>(null)
+  const [selectedArtifactId, setSelectedArtifactId] = useState<string | null>(null)
+  const [selectedRead, setSelectedRead] = useState<{ key: string; read: SelectedModelRead } | null>(
+    null,
+  )
 
   const resolveCached = useCallback(
     (res: UnitExplainerResponse | null) => {
@@ -106,6 +239,29 @@ export function ThreadExplainPane({
     }
   }, [thread.id, resolveCached])
 
+  // 会话里的讲解 artifact 引用：只读、失败不影响本节讲解。
+  useEffect(() => {
+    const conversationId = thread.conversationId
+    if (!conversationId) return
+    const controller = new AbortController()
+    listConversationArtifacts(conversationId, controller.signal)
+      .then((refs) => {
+        if (controller.signal.aborted) return
+        setRefsState({ conversationId, refs })
+      })
+      .catch(() => {
+        // 读不到引用就不显示胶囊条；本节讲解照常可用，不弹错。
+        if (controller.signal.aborted) return
+        setRefsState({ conversationId, refs: [] })
+      })
+    return () => {
+      controller.abort()
+    }
+  }, [thread.conversationId])
+
+  const conversationRefs =
+    refsState && refsState.conversationId === thread.conversationId ? refsState.refs : []
+
   useEffect(() => {
     function handleMessage(event: MessageEvent) {
       const data = event.data as { type?: string; summary?: string } | null
@@ -118,6 +274,51 @@ export function ThreadExplainPane({
     return () => window.removeEventListener('message', handleMessage)
   }, [onAppendToNote])
 
+  const doc = explainer?.artifact.document
+  const currentModelId = explainer?.artifact.artifactId ?? null
+  const models: ExplainerModelRef[] = explainerModels(
+    conversationRefs,
+    currentModelId
+      ? { artifactId: currentModelId, title: doc?.title ?? explainer?.artifact.title ?? '' }
+      : null,
+  )
+  const activeModelId = selectedArtifactId ?? currentModelId
+  const showingSelected = Boolean(selectedArtifactId && selectedArtifactId !== currentModelId)
+
+  // 选中的历史模型：只有它是真实存在的 artifact 时才去读；读失败说清楚。
+  useEffect(() => {
+    if (!selectedArtifactId || selectedArtifactId === currentModelId) return
+    const controller = new AbortController()
+    const key = selectedArtifactId
+    getArtifact(key, controller.signal)
+      .then((raw) => {
+        if (controller.signal.aborted) return
+        const decoded = decodeExplainerArtifact(raw)
+        setSelectedRead({
+          key,
+          read: decoded.ok
+            ? { status: 'ready', artifact: decoded.artifact }
+            : { status: 'failed', message: decoded.detail },
+        })
+      })
+      .catch((reason: unknown) => {
+        if (controller.signal.aborted) return
+        setSelectedRead({
+          key,
+          read: {
+            status: 'failed',
+            message:
+              reason instanceof Error && reason.message
+                ? reason.message
+                : '读取这个模型失败，请稍后重试。',
+          },
+        })
+      })
+    return () => {
+      controller.abort()
+    }
+  }, [selectedArtifactId, currentModelId])
+
   async function handleGenerate(options: GenerateOptions = {}) {
     if (paneContentStore.read(thread.id).explain.phase === 'generating') return
     const retry = retryActionOf(options)
@@ -128,6 +329,8 @@ export function ThreadExplainPane({
         forceInteractive: options.forceInteractive,
         regenerate: options.regenerate,
       })
+      // 新版本就是本节讲解：回到「本节讲解」，不要停在旧模型上。
+      setSelectedArtifactId(null)
       paneContentStore.resolveExplainerGeneration(thread.id, res)
     } catch (reason: unknown) {
       // 失败保留上一次的讲解，重试按钮重复同一个动作。
@@ -136,16 +339,7 @@ export function ThreadExplainPane({
   }
 
   function handleSnapshotToNote() {
-    const doc = explainer?.artifact.document
     if (!doc) return
-    try {
-      iframeRef.current?.contentWindow?.postMessage(
-        { type: 'zhifan:explainer:request-snapshot' },
-        '*',
-      )
-    } catch {
-      // ignore postMessage failure in restricted environments
-    }
     onAppendToNote(`【演示要点 · ${doc.title}】\n${doc.summaryMarkdown.slice(0, 200)}`)
   }
 
@@ -153,15 +347,16 @@ export function ThreadExplainPane({
     await onBindSource(nextRef)
     if (openSourceForBinding && nextRef) {
       setOpenSourceForBinding(false)
-      setShowSource(false)
+      onSourceOpenChange(false)
     }
   }
 
-  const doc = explainer?.artifact.document
   const isInteractive = Boolean(doc && doc.complexity === 'interactive' && doc.html.trim())
   // 已生成的讲解以返回的标记为准（用户刚绑上资料时，缓存里仍是旧的无资料讲解）；
   // 还没生成时，用线程当前是否绑定资料判断。
   const noMaterial = doc ? doc.materialScope === 'none' : !hasMaterial
+  const selectedState =
+    selectedRead && selectedRead.key === selectedArtifactId ? selectedRead.read : null
 
   return (
     <div className="space-y-4">
@@ -169,21 +364,23 @@ export function ThreadExplainPane({
         <div className="flex flex-wrap items-center gap-2">
           <Button
             type="button"
-            variant={showSource ? 'secondary' : 'ghost'}
+            variant={sourceOpen ? 'secondary' : 'ghost'}
+            aria-expanded={sourceOpen}
             className="h-8 min-h-0 shrink-0 whitespace-nowrap px-3 text-xs"
             onClick={() => {
-              if (showSource) {
-                setShowSource(false)
+              if (sourceOpen) {
+                onSourceOpenChange(false)
                 setOpenSourceForBinding(false)
               } else {
-                setShowSource(true)
+                onSourceOpenChange(true)
               }
             }}
           >
             <Icon icon={BookOpen} className="h-5 w-5" />
-            {showSource ? '返回讲解' : '看原文'}
+            {sourceOpen ? '收起原文对照' : '原文对照'}
           </Button>
-          {!showSource && doc && !isInteractive && (
+          {/* 原文对照展开时讲解仍在下面：对照，而不是切换掉讲解。 */}
+          {!sourceOpen && doc && !isInteractive && (
             <Button
               type="button"
               variant="ghost"
@@ -195,7 +392,7 @@ export function ThreadExplainPane({
               转为可交互演示
             </Button>
           )}
-          {!showSource && doc && (
+          {!sourceOpen && doc && (
             <Button
               type="button"
               variant="ghost"
@@ -209,10 +406,10 @@ export function ThreadExplainPane({
           )}
           {/*
             讲解是一个**独立内容**：在工作区作为自己的标签打开（可并排看两个版本、
-            可单独关掉），而不是只能活在线程的这个窗格里。重新生成会得到新版本，
+            可单独关掉），而不是只能活在线程的这个视图里。重新生成会得到新版本，
             旧版本标签不被覆盖，所以这里把版本也带上。
           */}
-          {!showSource && explainer && (
+          {!sourceOpen && explainer && (
             <Button
               type="button"
               variant="ghost"
@@ -235,7 +432,7 @@ export function ThreadExplainPane({
             </Button>
           )}
         </div>
-        {!showSource && isInteractive && (
+        {!sourceOpen && isInteractive && (
           <Button
             type="button"
             variant="ghost"
@@ -278,22 +475,97 @@ export function ThreadExplainPane({
         </div>
       )}
 
-      {showSource ? (
-        <ThreadSourcePane
-          sourceState={sourceState}
-          defaultEditingSource={openSourceForBinding}
-          onBindSource={handleSourceBound}
-          onQuoteEvidence={({ evidenceQuote }) => {
-            onAppendToNote(`> 原文摘录：${evidenceQuote}`)
-          }}
-          onExplainExcerpt={(payload) => {
-            onExplainExcerpt?.(payload)
-          }}
-        />
+      {sourceOpen && (
+        <section
+          aria-label="原文对照"
+          data-testid="explainer-source-compare"
+          className="mx-auto w-full max-w-[68ch] space-y-3 rounded-card border border-[var(--border)] bg-[var(--panel-bg)] p-3"
+        >
+          <p className="text-xs leading-relaxed text-[var(--secondary)]">
+            原文对照保留页码/出处定位；讲解在下方继续显示，两者不互相替换。
+          </p>
+          <ThreadSourcePane
+            sourceState={sourceState}
+            defaultEditingSource={openSourceForBinding}
+            onBindSource={handleSourceBound}
+            onQuoteEvidence={({ evidenceQuote }) => {
+              onAppendToNote(`> 原文摘录：${evidenceQuote}`)
+            }}
+            onExplainExcerpt={(payload) => {
+              onExplainExcerpt?.(payload)
+            }}
+          />
+        </section>
+      )}
+
+      {/* 多模型胶囊条：只有真的有多份讲解 artifact 时才出现。 */}
+      {models.length > 1 && (
+        <div
+          role="tablist"
+          aria-label="本节模型切换"
+          data-testid="explainer-model-capsule"
+          className="flex flex-wrap items-center gap-1"
+        >
+          {models.map((model, index) => {
+            const active = model.artifactId === activeModelId
+            return (
+              <button
+                key={model.artifactId}
+                type="button"
+                role="tab"
+                aria-selected={active}
+                title={model.title || undefined}
+                data-testid={`explainer-model-${index + 1}`}
+                onClick={() => setSelectedArtifactId(model.artifactId === currentModelId ? null : model.artifactId)}
+                className={`min-h-8 shrink-0 whitespace-nowrap rounded-full px-3 text-xs transition-colors focus-visible:outline-2 focus-visible:outline-[var(--ring)] ${
+                  active
+                    ? 'bg-[var(--surface-soft)] font-medium text-[var(--ink)]'
+                    : 'text-[var(--secondary)] hover:bg-[var(--state-hover)]'
+                }`}
+              >
+                {modelCapsuleLabel(index + 1)}
+              </button>
+            )
+          })}
+        </div>
+      )}
+
+      {showingSelected ? (
+        selectedState === null || selectedState.status === 'loading' ? (
+          <p role="status" className="py-6 text-sm text-[var(--secondary)]">
+            正在读取这个模型…
+          </p>
+        ) : selectedState.status === 'failed' ? (
+          <div
+            role="alert"
+            data-testid="explainer-model-failure"
+            className="space-y-2 border-l-2 border-[var(--error-border)] bg-[var(--error-bg)] px-3 py-2 text-xs text-[var(--error-text)]"
+          >
+            <p>{selectedState.message}</p>
+            <Button
+              type="button"
+              variant="secondary"
+              className="h-8 min-h-0 px-3 text-xs"
+              onClick={() => setSelectedArtifactId(null)}
+            >
+              回到本节讲解
+            </Button>
+          </div>
+        ) : (
+          <ExplainerArticle
+            title={selectedState.artifact.title}
+            complexity={selectedState.artifact.complexity}
+            html={selectedState.artifact.html}
+            summaryMarkdown={selectedState.artifact.summaryMarkdown}
+            fallbackBlocks={selectedState.artifact.fallbackBlocks}
+            noMaterial={false}
+            onAppendToNote={onAppendToNote}
+          />
+        )
       ) : loading && !doc ? (
         <p className="py-6 text-sm text-[var(--secondary)]">正在读取本节讲解…</p>
       ) : !doc ? (
-        <div className="max-w-[68ch] space-y-4 py-2">
+        <div className="mx-auto w-full max-w-[68ch] space-y-4 py-2">
           <p className="text-sm leading-relaxed text-[var(--secondary)]">
             {noMaterial ? (
               <span data-testid="explainer-no-material">
@@ -321,7 +593,7 @@ export function ThreadExplainPane({
                 className="h-9 min-h-0 shrink-0 whitespace-nowrap px-4 text-xs"
                 onClick={() => {
                   setOpenSourceForBinding(true)
-                  setShowSource(true)
+                  onSourceOpenChange(true)
                 }}
               >
                 去绑定资料
@@ -330,72 +602,16 @@ export function ThreadExplainPane({
           </div>
         </div>
       ) : (
-        <article className="max-w-[68ch] space-y-4">
-          {generating && (
-            <p
-              role="status"
-              data-testid="explainer-regenerating"
-              className="border-l-2 border-[var(--primary)] bg-[var(--surface)] px-3 py-2 text-xs leading-relaxed text-[var(--secondary)]"
-            >
-              正在生成新版本，当前讲解保留到新版本返回。
-            </p>
-          )}
-          {isInteractive && (
-            <iframe
-              ref={iframeRef}
-              title={doc.title}
-              sandbox="allow-scripts"
-              srcDoc={doc.html}
-              className="min-h-80 w-full rounded-card border border-[var(--border)] bg-[var(--panel-bg)]"
-            />
-          )}
-
-          <div className="group relative rounded-card py-1">
-            <div className="flex items-start justify-between gap-2">
-              <h3 className="text-base font-semibold text-[var(--ink)]">{doc.title}</h3>
-              <button
-                type="button"
-                onClick={() => onAppendToNote(`【${doc.title}】\n${doc.summaryMarkdown}`)}
-                className="inline-flex min-h-11 shrink-0 items-center whitespace-nowrap rounded-control px-3 py-1 text-xs font-medium text-[var(--secondary)] transition-colors hover:bg-[var(--state-hover)] hover:text-[var(--ink)] focus-visible:outline-2 focus-visible:outline-[var(--ring)] sm:min-h-8"
-              >
-                记入笔记
-              </button>
-            </div>
-            {noMaterial && (
-              <p
-                className="mt-2 border-l-2 border-[var(--border-strong)] bg-[var(--surface)] px-3 py-2 text-xs leading-relaxed text-[var(--secondary)]"
-                data-testid="explainer-no-material"
-              >
-                未绑定资料：本次讲解使用一般知识，不是来自你的资料。
-              </p>
-            )}
-            <div className="mt-3 whitespace-pre-wrap text-sm leading-relaxed text-[var(--ink)]">
-              {doc.summaryMarkdown}
-            </div>
-          </div>
-
-          {doc.fallbackBlocks.length > 0 && (
-            <div className="space-y-2 border-t border-[var(--border-soft)] pt-3">
-              {doc.fallbackBlocks.map((block, index) => (
-                <div
-                  key={`${block.kind}-${index}`}
-                  className="group flex items-start justify-between gap-3 rounded-control px-2 py-2 hover:bg-[var(--surface)]"
-                >
-                  <p className="text-sm leading-relaxed text-[var(--on-surface-variant)]">
-                    {block.text}
-                  </p>
-                  <button
-                    type="button"
-                    onClick={() => onAppendToNote(block.text)}
-                    className="inline-flex min-h-11 shrink-0 items-center whitespace-nowrap rounded-control px-3 py-1 text-xs font-medium text-[var(--secondary)] transition-colors hover:bg-[var(--state-hover)] hover:text-[var(--ink)] focus-visible:outline-2 focus-visible:outline-[var(--ring)] sm:min-h-8"
-                  >
-                    记入笔记
-                  </button>
-                </div>
-              ))}
-            </div>
-          )}
-        </article>
+        <ExplainerArticle
+          title={doc.title}
+          complexity={doc.complexity}
+          html={doc.html}
+          summaryMarkdown={doc.summaryMarkdown}
+          fallbackBlocks={doc.fallbackBlocks}
+          noMaterial={noMaterial}
+          onAppendToNote={onAppendToNote}
+          generating={generating}
+        />
       )}
     </div>
   )

@@ -1,0 +1,186 @@
+/**
+ * 释放状态只读投影的 client（B0 `backend/app/api/release.py`）。
+ *
+ * 本文件只做**协议适配**：后端用 dataclass 直接当 `response_model`，线上字段是
+ * snake_case（`learning_unit_id` / `conditions.cross_day_independent_passes`），
+ * 这里在边界上解析一次、转成前端的 camelCase 领域类型。解析失败不当成空数据：
+ * 抛错由调用方显示「读取不到释放状态」，不伪造一个「已释放」或「0/0」。
+ *
+ * 数值全部来自后端（`release_projection_service` 是唯一所有者）：前端不重算
+ * 连续独立通过、跨天次数或释放判定。
+ */
+import { createApiError } from '@/lib/api-errors'
+import { getTransport, type TransportResponse } from '@/lib/transport'
+
+export type ReleaseState = 'not_started' | 'learning' | 'consolidating' | 'released'
+
+export type ReleaseConditions = {
+  /** 当堂独立通过（未用提示、未失败后重做）。 */
+  inSessionIndependentPass: boolean
+  crossDayIndependentPasses: number
+  requiredCrossDayIndependentPasses: number
+}
+
+export type UnitRelease = {
+  learningUnitId: string
+  state: ReleaseState
+  consecutiveIndependentPasses: number
+  isBlindSpot: boolean
+  conditions: ReleaseConditions
+}
+
+export type ReleaseSummary = {
+  released: number
+  total: number
+}
+
+/** 释放投影不存在（单元已不在资料里）。 */
+export class ReleaseNotFoundError extends Error {
+  readonly code = 'LEARNING_UNIT_NOT_FOUND'
+
+  constructor(message = '学习单元不存在，读不到释放状态。') {
+    super(message)
+    this.name = 'ReleaseNotFoundError'
+  }
+}
+
+/** 404：单元/线程已不在（不是读失败）。 */
+export function isReleaseUnavailable(error: unknown): boolean {
+  return (
+    error instanceof ReleaseNotFoundError ||
+    (typeof error === 'object' &&
+      error !== null &&
+      'code' in error &&
+      (error as { code?: unknown }).code === 'LEARNING_UNIT_NOT_FOUND')
+  )
+}
+
+function parseFailure(path: string): Error {
+  // 形状解析失败是契约漂移，不是「暂时没有数据」：说出来，别静默当 0。
+  return new Error(`释放状态数据格式不符合契约（${path}）`)
+}
+
+function readObject(value: unknown, path: string): Record<string, unknown> {
+  if (typeof value !== 'object' || value === null || Array.isArray(value)) throw parseFailure(path)
+  return value as Record<string, unknown>
+}
+
+function readString(source: Record<string, unknown>, key: string, path: string): string {
+  const value = source[key]
+  if (typeof value !== 'string') throw parseFailure(`${path}.${key}`)
+  return value
+}
+
+function readFiniteNumber(source: Record<string, unknown>, key: string, path: string): number {
+  const value = source[key]
+  if (typeof value !== 'number' || !Number.isFinite(value)) throw parseFailure(`${path}.${key}`)
+  return value
+}
+
+function readBoolean(source: Record<string, unknown>, key: string, path: string): boolean {
+  const value = source[key]
+  if (typeof value !== 'boolean') throw parseFailure(`${path}.${key}`)
+  return value
+}
+
+function readReleaseState(source: Record<string, unknown>, path: string): ReleaseState {
+  const value = readString(source, 'state', path)
+  if (
+    value === 'not_started' ||
+    value === 'learning' ||
+    value === 'consolidating' ||
+    value === 'released'
+  ) {
+    return value
+  }
+  throw parseFailure(`${path}.state`)
+}
+
+export function decodeUnitRelease(input: unknown): UnitRelease {
+  const root = readObject(input, 'release')
+  const conditions = readObject(root.conditions, 'release.conditions')
+  return {
+    learningUnitId: readString(root, 'learning_unit_id', 'release'),
+    state: readReleaseState(root, 'release'),
+    consecutiveIndependentPasses: readFiniteNumber(
+      root,
+      'consecutive_independent_passes',
+      'release',
+    ),
+    isBlindSpot: readBoolean(root, 'is_blind_spot', 'release'),
+    conditions: {
+      inSessionIndependentPass: readBoolean(
+        conditions,
+        'in_session_independent_pass',
+        'release.conditions',
+      ),
+      crossDayIndependentPasses: readFiniteNumber(
+        conditions,
+        'cross_day_independent_passes',
+        'release.conditions',
+      ),
+      requiredCrossDayIndependentPasses: readFiniteNumber(
+        conditions,
+        'required_cross_day_independent_passes',
+        'release.conditions',
+      ),
+    },
+  }
+}
+
+export function decodeReleaseSummary(input: unknown): ReleaseSummary {
+  const root = readObject(input, 'summary')
+  return {
+    released: readFiniteNumber(root, 'released', 'summary'),
+    total: readFiniteNumber(root, 'total', 'summary'),
+  }
+}
+
+function throwForResponse(response: TransportResponse): never {
+  let code: string | undefined
+  let message: string | undefined
+  try {
+    const body = JSON.parse(response.text) as { detail?: { code?: unknown; message?: unknown } }
+    if (typeof body.detail?.code === 'string') code = body.detail.code
+    if (typeof body.detail?.message === 'string') message = body.detail.message
+  } catch {
+    // 非 JSON 错误体：走下面的通用文案。
+  }
+  if (response.status === 404) {
+    throw new ReleaseNotFoundError(message)
+  }
+  throw createApiError(code, message ?? `读取释放状态失败（HTTP ${response.status}）`)
+}
+
+async function readJson(response: TransportResponse): Promise<unknown> {
+  if (response.status < 200 || response.status >= 300) throwForResponse(response)
+  try {
+    return JSON.parse(response.text) as unknown
+  } catch {
+    throw parseFailure('body')
+  }
+}
+
+export async function getLearningUnitRelease(
+  learningUnitId: string,
+  signal?: AbortSignal,
+): Promise<UnitRelease> {
+  const response = await getTransport().send({
+    method: 'GET',
+    path: `/api/learning-units/${encodeURIComponent(learningUnitId)}/release`,
+    ...(signal ? { signal } : {}),
+  })
+  return decodeUnitRelease(await readJson(response))
+}
+
+export async function getThreadReleaseSummary(
+  threadId: string,
+  signal?: AbortSignal,
+): Promise<ReleaseSummary> {
+  const response = await getTransport().send({
+    method: 'GET',
+    path: `/api/study-threads/${encodeURIComponent(threadId)}/release-summary`,
+    ...(signal ? { signal } : {}),
+  })
+  return decodeReleaseSummary(await readJson(response))
+}
