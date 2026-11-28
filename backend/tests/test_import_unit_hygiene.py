@@ -10,6 +10,10 @@ Three defects, all reproduced from a real Obsidian note (``常见网络排错命
 
 Item 4 (merging adjacent small sections) lives in ``test_import_unit_merge.py``;
 item 5 (directory import) is out of scope.
+
+The title rules are pinned here too: a chapter is named by its own heading, never
+by its ancestor path, and a short authored heading (``DNS``, ``A.1``) stays a
+title instead of being discarded as a body fragment.
 """
 from __future__ import annotations
 
@@ -209,7 +213,7 @@ def test_title_only_section_produces_no_learning_unit(
     # The two real subsections are small siblings, so item 4 of #171 merges them
     # into one chapter; what matters here is that the placeholder never becomes a
     # chapter of its own (nor part of any body).
-    assert titles == ["常见网络排错命令 / 一句话定义"]
+    assert titles == ["一句话定义"]
     assert all("待补充" not in title for title in titles)
     assert all("待补充" not in _unit_text(unit) for unit in units)
 
@@ -281,3 +285,84 @@ def test_repeated_heading_text_stays_separate_and_distinguishable(
     assert [unit.title for unit in units] == ["排错示例与结论", "排错示例与结论（2）"]
     assert "链路层" in units[0].summary
     assert "DNS" in units[1].summary
+
+
+# ---------------------------------------------------------------------------
+# 4) A chapter is named by its own heading, not by its ancestor path
+# ---------------------------------------------------------------------------
+
+
+def _body(chars: int, marker: str) -> str:
+    """A body long enough that item 4's small-section merge never applies."""
+
+    filler = "排错时先看现象再缩小范围，逐层确认链路、路由、解析与应用。"
+    body = (marker + filler * (chars // len(filler) + 1))[:chars]
+    return body
+
+
+def test_nested_section_title_is_its_own_heading_not_the_parent_path(
+    tmp_path: Path, isolated: Path
+) -> None:
+    """A sub-chapter is titled by its heading; the parent path is a locator."""
+
+    note = (
+        "# 常见网络排错命令\n\n"
+        f"## 一句话定义\n\n{_body(300, '定义标记')}\n\n"
+        f"## 核心概念\n\n{_body(300, '概念标记')}\n"
+    )
+    _result, units = _import_units(_write_note(tmp_path, note), isolated)
+
+    assert [unit.title for unit in units] == ["一句话定义", "核心概念"]
+    for unit in units:
+        assert "常见网络排错命令" not in unit.title
+        assert " / " not in unit.title
+
+
+def test_oversized_nested_section_keeps_its_heading_across_split_chapters(
+    tmp_path: Path, isolated: Path
+) -> None:
+    """A long section is split by budget; every part keeps the section's name."""
+
+    paragraph = "物理链路检查。" * 80  # one atomic block, ~560 chars
+    note = f"# 常见网络排错命令\n\n## 长章节\n\n{paragraph}\n\n{paragraph}\n\n{paragraph}\n"
+    _result, units = _import_units(_write_note(tmp_path, note), isolated)
+
+    assert len(units) >= 2
+    assert units[0].title == "长章节"
+    assert units[1].title == "长章节（2）"
+    for unit in units:
+        assert "常见网络排错命令" not in unit.title
+
+
+def test_short_headings_stay_titles_and_stay_distinct(
+    tmp_path: Path, isolated: Path
+) -> None:
+    """``DNS`` / ``A.1`` are authored headings, not body fragments to discard."""
+
+    note = "".join(
+        f"## {heading}\n\n{_body(300, heading + '标记')}\n\n"
+        for heading in ("DNS", "MTU", "A.1", "ARP")
+    )
+    _result, units = _import_units(_write_note(tmp_path, note), isolated)
+
+    titles = [unit.title for unit in units]
+    assert titles == ["DNS", "MTU", "A.1", "ARP"]
+    assert "未命名小节" not in titles
+
+
+def test_same_leaf_under_different_parents_is_told_apart(
+    tmp_path: Path, isolated: Path
+) -> None:
+    """Two chapters that share one heading text still read as two chapters."""
+
+    note = (
+        "# 链路层\n\n"
+        f"## 概述\n\n{_body(300, '链路标记')}\n\n"
+        "# 应用层\n\n"
+        f"## 概述\n\n{_body(300, '应用标记')}\n"
+    )
+    _result, units = _import_units(_write_note(tmp_path, note), isolated)
+
+    assert [unit.title for unit in units] == ["概述", "概述（2）"]
+    assert "链路标记" in units[0].summary
+    assert "应用标记" in units[1].summary

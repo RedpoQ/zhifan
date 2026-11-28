@@ -850,11 +850,15 @@ class TestLearningUnitTitleFromSection:
         assert result == "数字图像基础与OpenCV核心操作"
 
     def test_format_unit_title_falls_back_for_number(self) -> None:
-        from app.services.learning_unit_service import _format_learning_unit_title
+        from app.services.learning_unit_service import (
+            _extract_title,
+            _format_learning_unit_title,
+        )
 
-        # No ordinal prefix: an unusable candidate becomes neutral text, never
-        # "学习单元 03".
-        result = _format_learning_unit_title("3")
+        # A body line that only looks like a number is not a name: the chapter
+        # falls back to neutral text, never "学习单元 03".
+        assert _extract_title("3") == ""
+        result = _format_learning_unit_title(_extract_title("3"))
         assert result == "未命名小节"
 
     def test_format_unit_title_adds_secondary_marker_for_repeats(self) -> None:

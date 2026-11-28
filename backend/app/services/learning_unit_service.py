@@ -165,16 +165,43 @@ _IDENTIFIER_RE = re.compile(
 )
 
 
-def _extract_title(content: str, section: str = "") -> str:
-    """Extract a title, preferring the section heading if available.
+#: ``_Sections.label`` appends ``（2）`` to a repeated identical heading path.
+_SECTION_OCCURRENCE_RE = re.compile(r"（\d+）$")
 
-    If *section* is non-empty and passes sanitization, use it directly.
-    Otherwise fall back to the first line of *content*.
+
+def _section_leaf(section: str) -> str:
+    """The heading text of the section itself (last path segment)."""
+    leaf = section.rsplit(" / ", 1)[-1].strip()
+    return _SECTION_OCCURRENCE_RE.sub("", leaf).strip()
+
+
+def _clean_title_text(title: str) -> str:
+    """Whitespace-normalized display text; empty for blank or punctuation only.
+
+    The two candidate paths share this step so "collapse spacing, drop pure
+    punctuation" is stated once. What makes a *body* line unusable is decided by
+    :func:`_sanitize_title_candidate` and only applies there.
     """
-    if section:
-        sanitized = _sanitize_title_candidate(section)
-        if sanitized:
-            return sanitized
+    cleaned = re.sub(r"\s+", " ", title).strip()
+    return "" if not cleaned or re.fullmatch(r"[\W_]+", cleaned) else cleaned
+
+
+def _extract_title(content: str, section: str = "") -> str:
+    """The title candidate for a chapter: its own heading, else a body line.
+
+    Only the section's **last** path segment names the chapter. The ancestor path
+    is a locator, not a title: showing it pushed the real difference off the end of
+    a truncated sidebar row, and it made a nested chapter's title a different shape
+    from a top-level one. The heading itself is kept as written, so a short heading
+    (``DNS``, ``A.1``) stays a title instead of being dropped as a fragment.
+
+    Without a heading, the first non-empty body line is only a *candidate* - it may
+    be a stray sentence, a question tail or an identifier - so it must pass
+    :func:`_sanitize_title_candidate`.
+    """
+    heading = _clean_title_text(_section_leaf(section))
+    if heading:
+        return heading
 
     lines = [line.strip() for line in content.splitlines() if line.strip()]
     if not lines:
@@ -191,21 +218,22 @@ def _extract_title(content: str, section: str = "") -> str:
     for sep in ["。", "：", ":", "；", "，", ","]:
         idx = first_line.find(sep)
         if 0 < idx < 60:
-            return first_line[:idx].strip()
+            return _sanitize_title_candidate(first_line[:idx].strip())
 
     # 如果第一行太长，截断
     if len(first_line) > 60:
-        return first_line[:57].strip() + "..."
-    return first_line
+        return _sanitize_title_candidate(first_line[:57].strip() + "...")
+    return _sanitize_title_candidate(first_line)
 
 
 def _sanitize_title_candidate(title: str) -> str:
-    """清洗标题候选，过滤残片、疑问尾巴、纯数字和代码标识符。"""
-    cleaned = re.sub(r"\s+", " ", title).strip()
-    if not cleaned:
-        return ""
+    """清洗正文候选标题，过滤残片、疑问尾巴、纯数字和代码标识符。
 
-    if re.fullmatch(r"[\W_]+", cleaned):
+    These rules describe a *body* line that is not a name, so they are not applied
+    to a heading: :func:`_extract_title` returns heading text as written.
+    """
+    cleaned = _clean_title_text(title)
+    if not cleaned:
         return ""
 
     if "？" in cleaned or "?" in cleaned:
@@ -241,8 +269,12 @@ def _format_learning_unit_title(raw_title: str, *, occurrence: int = 1) -> str:
     the end of a truncated sidebar row. ``occurrence`` is secondary information,
     used only when one document would otherwise show the same title twice (a long
     section split across chapters, or two headings with identical text).
+
+    *raw_title* is a candidate that :func:`_extract_title` already validated; this
+    function owns the display shape (fallback word, occurrence marker), not the
+    judgement about which body lines are usable titles.
     """
-    title = _sanitize_title_candidate(raw_title) or FALLBACK_UNIT_TITLE
+    title = _clean_title_text(raw_title) or FALLBACK_UNIT_TITLE
     if occurrence > 1:
         return f"{title}（{occurrence}）"
     return title
@@ -354,16 +386,6 @@ def _auto_chunks_per_unit(chunk_count: int) -> int:
 #: past ``MAX``. Both bounds measure body text only (the heading line is not body).
 MIN_UNIT_BODY_CHARS = 200
 MAX_UNIT_BODY_CHARS = 1200
-
-#: ``_Sections.label`` appends ``（2）`` to a repeated identical heading path.
-_SECTION_OCCURRENCE_RE = re.compile(r"（\d+）$")
-
-
-def _section_leaf(section: str) -> str:
-    """The heading text of the section itself (last path segment)."""
-    leaf = section.rsplit(" / ", 1)[-1].strip()
-    return _SECTION_OCCURRENCE_RE.sub("", leaf).strip()
-
 
 def _section_parent(section: str) -> str:
     """The parent heading path, or ``""`` for a top-level section.
@@ -494,7 +516,7 @@ def _generate_learning_units_from_chunks(
 
     units: list[GeneratedLearningUnit] = []
     timestamp = datetime.now(UTC).isoformat(timespec="seconds")
-    # How many times each title candidate already appeared in this document. The
+    # How many times each display title already appeared in this document. The
     # title formatter owns the wording; this only counts, so a document never
     # shows two chapters under the same title.
     title_occurrences: dict[str, int] = {}
@@ -508,8 +530,12 @@ def _generate_learning_units_from_chunks(
 
         unit_id = f"{document_id}-{content_revision_id}-lu-{group_index:04d}"
         title_candidate = _extract_title(group[0]["content"], section)
-        occurrence = title_occurrences.get(title_candidate, 0) + 1
-        title_occurrences[title_candidate] = occurrence
+        # Count against the title the reader sees, not the candidate text: two
+        # different headings can clean up to the same display title, and a long
+        # section split across chapters repeats one heading.
+        base_title = _format_learning_unit_title(title_candidate)
+        occurrence = title_occurrences.get(base_title, 0) + 1
+        title_occurrences[base_title] = occurrence
         title = _format_learning_unit_title(title_candidate, occurrence=occurrence)
         summary = _extract_summary(combined_content)
         key_points = _extract_key_points(combined_content)

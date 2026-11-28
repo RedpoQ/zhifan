@@ -126,7 +126,11 @@ def test_sanitize_title_candidate_question_tail_falls_back() -> None:
 
 
 def test_format_learning_unit_title_falls_back_when_invalid() -> None:
-    assert _format_learning_unit_title("么错误？") == "未命名小节"
+    # The candidate extractor owns "is this body line a name"; the formatter owns
+    # what a chapter shows when there is no usable candidate at all.
+    candidate = _extract_title("么错误？这句话并不是标题。")
+    assert candidate == ""
+    assert _format_learning_unit_title(candidate) == "未命名小节"
 
 
 def test_format_learning_unit_title_keeps_normal_title() -> None:

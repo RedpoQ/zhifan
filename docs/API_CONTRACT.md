@@ -114,7 +114,7 @@ ReviewTask V1 只支持 `review_learning_unit`。状态只允许
 }
 ```
 
-单元标题只取 heading 文本（无 `学习单元 NN ·` 前缀、无 `[markdown:N]` 定位符）；同名小节以 `（2）` 作次级区分，定位符只留在 source refs 里。
+单元标题只取该小节**自身** heading 的文本（不带父级路径、无 `学习单元 NN ·` 前缀、无 `[markdown:N]` 定位符）；同名小节以 `（2）` 作次级区分，定位符只留在 source refs 里。
 
 失败响应：
 

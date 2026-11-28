@@ -100,7 +100,7 @@ def test_three_small_siblings_merge_into_one_chapter(
 
     assert len(units) == 1
     unit = units[0]
-    assert unit.title == "常见网络排错命令 / 一句话定义"
+    assert unit.title == "一句话定义"
     text = _unit_text(unit)
     for marker in ("定义标记", "问题标记", "概念标记"):
         assert marker in text
@@ -149,9 +149,9 @@ def test_three_large_siblings_are_not_merged(tmp_path: Path, isolated: Path) -> 
     )
 
     assert [unit.title for unit in units] == [
-        "常见网络排错命令 / 第一个主题",
-        "常见网络排错命令 / 第二个主题",
-        "常见网络排错命令 / 第三个主题",
+        "第一个主题",
+        "第二个主题",
+        "第三个主题",
     ]
 
 
@@ -167,7 +167,7 @@ def test_small_sibling_is_not_absorbed_into_a_large_neighbour(
     )
 
     assert len(units) == 2
-    assert units[0].title == "常见网络排错命令 / 一句话定义"
+    assert units[0].title == "一句话定义"
     assert "大标记" not in _unit_text(units[0])
 
 
@@ -189,7 +189,7 @@ def test_merge_stops_before_exceeding_the_upper_bound(
     assert len(units[0].source_refs) == 6
     assert len(units[1].source_refs) == 1
     assert _body_chars(units[0]) <= MAX_UNIT_BODY_CHARS
-    assert units[1].title == "常见网络排错命令 / 第7个小节"
+    assert units[1].title == "第7个小节"
 
 
 # ---------------------------------------------------------------------------
@@ -207,8 +207,8 @@ def test_short_sections_under_different_parents_do_not_merge(
     _result, units = _import_units(tmp_path, note, isolated)
 
     assert [unit.title for unit in units] == [
-        "常见网络排错命令 / 一句话定义",
-        "常用命令清单 / ping",
+        "一句话定义",
+        "ping",
     ]
     assert "乙标记" not in _unit_text(units[0])
 
@@ -236,7 +236,7 @@ def test_lone_small_section_is_kept(tmp_path: Path, isolated: Path) -> None:
         isolated,
     )
 
-    assert units[0].title == "常见网络排错命令 / 一句话定义"
+    assert units[0].title == "一句话定义"
     assert "孤立标记" in _unit_text(units[0])
 
 
@@ -256,7 +256,7 @@ def test_merged_title_is_the_first_section_heading(
 
     assert len(units) == 1
     title = units[0].title
-    assert title == "常见网络排错命令 / 一句话定义"
+    assert title == "一句话定义"
     assert not title.startswith("学习单元 ")
     assert "学习单元" not in title
     assert "[markdown:" not in title
