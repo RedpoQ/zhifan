@@ -1,0 +1,429 @@
+import { useCallback, useEffect, useRef, useState } from 'react'
+import { ArrowRight, Clock, FileUp, Loader2, Play, RotateCw } from 'lucide-react'
+import { Link, useNavigate } from 'react-router-dom'
+
+import { Button } from '@/components/ui/button'
+import { Icon } from '@/components/ui/icon'
+import { PageHeader } from '@/components/ui/page-header'
+import { SURFACE_SECTION } from '@/components/ui/surface'
+import { CARD_TITLE } from '@/components/ui/typography'
+import {
+  IMPORT_ACCEPT_ATTRIBUTE,
+  importMaterialToWorkbench,
+  type ImportPhase,
+} from '@/components/workspace/import-material'
+import { listReviewSessions, type ReviewSession } from '@/lib/clients/review'
+import {
+  createStudyThread,
+  listStudyThreads,
+  nextIdempotencyKey,
+  notifyStudyThreadsChanged,
+  subscribeStudyThreadsChanged,
+  type StudyThreadSummary,
+} from '@/lib/clients/study-threads'
+import { scopeLabel } from '@/lib/review/review-facts'
+import { REVIEW_SESSION_STATE_LABELS } from '@/lib/review/review-labels'
+import { studyThreadPath } from '@/lib/routes'
+
+const MAX_TODAY_REVIEW_ITEMS = 5
+const REVIEW_FETCH_LIMIT = 20
+const THREAD_FETCH_LIMIT = 8
+
+type AsyncListState<T> =
+  | { status: 'loading' }
+  | { status: 'ready'; items: T[] }
+  | { status: 'error'; message: string }
+
+function describeError(reason: unknown, fallback: string): string {
+  return reason instanceof Error && reason.message ? reason.message : fallback
+}
+
+function importPhaseLabel(phase: ImportPhase, fileName: string): string {
+  if (phase === 'uploading') return `正在上传 ${fileName}…`
+  if (phase === 'processing') return `正在解析 ${fileName}…`
+  return `正在准备第 1 个学习单元并进入工作台…`
+}
+
+function threadCheckpointLine(thread: StudyThreadSummary): string {
+  const parts: string[] = []
+  if (thread.checkpointSummary) {
+    parts.push(`上次断点：${thread.checkpointSummary}`)
+  }
+  if (thread.nextAction) {
+    parts.push(`下一步：${thread.nextAction}`)
+  }
+  if (parts.length > 0) return parts.join(' · ')
+  if (thread.title && thread.problemStatement && thread.title !== thread.problemStatement) {
+    return thread.problemStatement
+  }
+  return '继续上次学习'
+}
+
+export function TodayDeskPage() {
+  const navigate = useNavigate()
+  const fileInputRef = useRef<HTMLInputElement | null>(null)
+  const mountedRef = useRef(true)
+  const importAbortRef = useRef<AbortController | null>(null)
+
+  const [topicInput, setTopicInput] = useState('')
+  const [isDragActive, setIsDragActive] = useState(false)
+  const [creatingThread, setCreatingThread] = useState(false)
+  const [importState, setImportState] = useState<{ phase: ImportPhase; fileName: string } | null>(null)
+  const [quickStartError, setQuickStartError] = useState<string | null>(null)
+
+  const [reviewState, setReviewState] = useState<AsyncListState<ReviewSession>>({ status: 'loading' })
+  const [reviewReloadNonce, setReviewReloadNonce] = useState(0)
+
+  const [threadState, setThreadState] = useState<AsyncListState<StudyThreadSummary>>({ status: 'loading' })
+  const [threadReloadNonce, setThreadReloadNonce] = useState(0)
+
+  useEffect(() => {
+    mountedRef.current = true
+    return () => {
+      mountedRef.current = false
+      importAbortRef.current?.abort()
+    }
+  }, [])
+
+  useEffect(() => {
+    let cancelled = false
+    listReviewSessions({ limit: REVIEW_FETCH_LIMIT })
+      .then((sessions) => {
+        if (cancelled) return
+        const pending = sessions
+          .filter((session) => session.state === 'prepared' || session.state === 'active')
+          .slice(0, MAX_TODAY_REVIEW_ITEMS)
+        setReviewState({ status: 'ready', items: pending })
+      })
+      .catch((reason: unknown) => {
+        if (cancelled) return
+        setReviewState({
+          status: 'error',
+          message: describeError(reason, '读取复查安排失败'),
+        })
+      })
+    return () => {
+      cancelled = true
+    }
+  }, [reviewReloadNonce])
+
+  useEffect(() => {
+    return subscribeStudyThreadsChanged(() => {
+      setThreadReloadNonce((n) => n + 1)
+    })
+  }, [])
+
+  useEffect(() => {
+    let cancelled = false
+    listStudyThreads({ limit: THREAD_FETCH_LIMIT })
+      .then((res) => {
+        if (cancelled) return
+        setThreadState({ status: 'ready', items: res.threads })
+      })
+      .catch((reason: unknown) => {
+        if (cancelled) return
+        setThreadState({
+          status: 'error',
+          message: describeError(reason, '读取学习线程失败'),
+        })
+      })
+    return () => {
+      cancelled = true
+    }
+  }, [threadReloadNonce])
+
+  const retryReviews = useCallback(() => {
+    setReviewState({ status: 'loading' })
+    setReviewReloadNonce((n) => n + 1)
+  }, [])
+
+  const retryThreads = useCallback(() => {
+    setThreadState({ status: 'loading' })
+    setThreadReloadNonce((n) => n + 1)
+  }, [])
+
+  const isBusy = creatingThread || importState !== null
+
+  async function handleFileImport(file: File | null) {
+    if (!file || isBusy) return
+    setQuickStartError(null)
+    const controller = new AbortController()
+    importAbortRef.current = controller
+    try {
+      const target = await importMaterialToWorkbench(file, {
+        signal: controller.signal,
+        onPhase: (phase) => {
+          if (mountedRef.current) {
+            setImportState({ phase, fileName: file.name })
+          }
+        },
+      })
+      if (!mountedRef.current) return
+      navigate(target.path)
+    } catch (reason: unknown) {
+      if (reason instanceof DOMException && reason.name === 'AbortError') return
+      if (!mountedRef.current) return
+      setQuickStartError(describeError(reason, '导入资料失败，请检查文件格式后重试'))
+    } finally {
+      if (importAbortRef.current === controller) {
+        importAbortRef.current = null
+      }
+      if (mountedRef.current) {
+        setImportState(null)
+        if (fileInputRef.current) fileInputRef.current.value = ''
+      }
+    }
+  }
+
+  async function handleTopicSubmit(event: React.FormEvent) {
+    event.preventDefault()
+    const trimmed = topicInput.trim()
+    if (!trimmed || isBusy) return
+    setCreatingThread(true)
+    setQuickStartError(null)
+    try {
+      const derivedTitle = trimmed.split('\n')[0].slice(0, 32)
+      const created = await createStudyThread({
+        idempotencyKey: nextIdempotencyKey('today-quick-start'),
+        title: derivedTitle,
+        problemStatement: trimmed,
+      })
+      notifyStudyThreadsChanged()
+      if (!mountedRef.current) return
+      navigate(studyThreadPath(created.bundle.thread.id))
+    } catch (reason: unknown) {
+      if (!mountedRef.current) return
+      setQuickStartError(describeError(reason, '创建学习线程失败，请重试'))
+    } finally {
+      if (mountedRef.current) {
+        setCreatingThread(false)
+      }
+    }
+  }
+
+  function handleDragOver(event: React.DragEvent<HTMLElement>) {
+    event.preventDefault()
+    if (isBusy) return
+    setIsDragActive(true)
+  }
+
+  function handleDragLeave(event: React.DragEvent<HTMLElement>) {
+    event.preventDefault()
+    setIsDragActive(false)
+  }
+
+  function handleDrop(event: React.DragEvent<HTMLElement>) {
+    event.preventDefault()
+    setIsDragActive(false)
+    if (isBusy) return
+    const files = event.dataTransfer.files
+    if (files.length > 1) {
+      setQuickStartError('每次仅支持导入一个文件，请逐份拖入。')
+      return
+    }
+    void handleFileImport(files[0] ?? null)
+  }
+
+  return (
+    <div className="mx-auto w-full max-w-5xl space-y-6">
+      <PageHeader title="今日学习台" />
+
+      <section
+        aria-label="快速投入学习"
+        data-testid="today-quick-start"
+        data-drag-active={isDragActive ? 'true' : 'false'}
+        onDragOver={handleDragOver}
+        onDragLeave={handleDragLeave}
+        onDrop={handleDrop}
+        className={`${SURFACE_SECTION} p-4 transition-colors sm:p-5 ${
+          isDragActive ? 'border-[var(--primary)] bg-[var(--surface-container-low)]' : ''
+        }`}
+      >
+        <input
+          ref={fileInputRef}
+          type="file"
+          aria-label="拖入或选择资料文件"
+          accept={IMPORT_ACCEPT_ATTRIBUTE}
+          disabled={isBusy}
+          className="sr-only"
+          onChange={(event) => {
+            void handleFileImport(event.target.files?.[0] ?? null)
+          }}
+        />
+
+        <form onSubmit={handleTopicSubmit} className="flex flex-col gap-3 sm:flex-row sm:items-center">
+          <div className="min-w-0 flex-1">
+            <label htmlFor="today-topic-input" className="sr-only">
+              想学的主题或问题
+            </label>
+            <input
+              id="today-topic-input"
+              type="text"
+              value={topicInput}
+              disabled={isBusy}
+              onChange={(event) => {
+                setTopicInput(event.target.value)
+                if (quickStartError) setQuickStartError(null)
+              }}
+              placeholder="输入想学的主题或问题，或拖入 PDF / Markdown / PPTX / DOCX…"
+              className="h-10 w-full min-w-0 rounded-control border border-[var(--field-border)] bg-[var(--paper)] px-3 text-sm text-[var(--ink)] placeholder:text-[var(--muted)] focus-visible:outline-2 focus-visible:outline-[var(--ring)]"
+            />
+          </div>
+
+          <div className="flex shrink-0 flex-wrap items-center gap-2">
+            <Button
+              type="button"
+              variant="secondary"
+              disabled={isBusy}
+              className="h-10 min-h-10 whitespace-nowrap"
+              onClick={() => fileInputRef.current?.click()}
+            >
+              <Icon
+                icon={importState ? Loader2 : FileUp}
+                className="h-5 w-5"
+                iconClassName={importState ? 'motion-safe:animate-spin' : undefined}
+              />
+              <span>{importState ? '导入中…' : '导入资料'}</span>
+            </Button>
+            <Button
+              type="submit"
+              variant="primary"
+              disabled={isBusy || !topicInput.trim()}
+              className="h-10 min-h-10 whitespace-nowrap"
+            >
+              <Icon
+                icon={creatingThread ? Loader2 : Play}
+                className="h-5 w-5"
+                iconClassName={creatingThread ? 'motion-safe:animate-spin' : undefined}
+              />
+              <span>{creatingThread ? '创建中…' : '开始学习'}</span>
+            </Button>
+          </div>
+        </form>
+
+        {importState && (
+          <p role="status" className="mt-3 text-xs text-[var(--secondary)]">
+            {importPhaseLabel(importState.phase, importState.fileName)}
+          </p>
+        )}
+
+        {quickStartError && (
+          <p role="alert" className="mt-3 text-xs text-[var(--error-text)]">
+            {quickStartError}
+          </p>
+        )}
+      </section>
+
+      <div className="grid grid-cols-1 gap-6 md:grid-cols-2">
+        <section
+          aria-labelledby="today-review-heading"
+          data-testid="today-review-card"
+          className={`${SURFACE_SECTION} flex min-w-0 flex-col space-y-4 p-5 sm:p-6`}
+        >
+          <div className="flex items-center justify-between gap-2">
+            <div className="flex items-center gap-2">
+              <Icon icon={Clock} className="h-5 w-5 text-[var(--primary)]" />
+              <h2 id="today-review-heading" className={CARD_TITLE}>
+                今日 3 分钟复查
+              </h2>
+            </div>
+            <Link
+              to="/review"
+              className="shrink-0 text-xs font-medium text-[var(--secondary)] transition-colors hover:text-[var(--ink)] focus-visible:outline-2 focus-visible:outline-[var(--ring)]"
+            >
+              进入复查
+            </Link>
+          </div>
+
+          {reviewState.status === 'loading' ? (
+            <p className="text-sm text-[var(--muted)]">正在读取复查安排…</p>
+          ) : reviewState.status === 'error' ? (
+            <div role="alert" className="space-y-3 text-sm">
+              <p className="text-[var(--error-text)]">{reviewState.message}</p>
+              <Button type="button" variant="secondary" onClick={retryReviews}>
+                <Icon icon={RotateCw} className="h-5 w-5" />
+                <span>重试</span>
+              </Button>
+            </div>
+          ) : reviewState.items.length === 0 ? (
+            <p className="text-sm text-[var(--secondary)]">今天暂时没有待复查项目。</p>
+          ) : (
+            <ul data-testid="today-review-list" className="divide-y divide-[var(--border-soft)]">
+              {reviewState.items.map((session) => (
+                <li key={session.id} className="py-1 first:pt-0 last:pb-0">
+                  <Link
+                    to="/review"
+                    className="flex items-center justify-between gap-3 rounded-control px-3 py-3 transition-colors hover:bg-[var(--state-hover)] focus-visible:outline-2 focus-visible:outline-[var(--ring)]"
+                  >
+                    <span className="min-w-0 flex-1 truncate text-sm font-medium text-[var(--ink)]">
+                      {scopeLabel(session)}
+                    </span>
+                    <span className="shrink-0 rounded-full bg-[var(--surface-soft)] px-3 py-1 text-xs text-[var(--secondary)]">
+                      {REVIEW_SESSION_STATE_LABELS[session.state]}
+                    </span>
+                    <Icon icon={ArrowRight} className="shrink-0 text-[var(--secondary)]" />
+                  </Link>
+                </li>
+              ))}
+            </ul>
+          )}
+        </section>
+
+        <section
+          aria-labelledby="today-continue-heading"
+          data-testid="today-continue-card"
+          className={`${SURFACE_SECTION} flex min-w-0 flex-col space-y-4 p-5 sm:p-6`}
+        >
+          <div className="flex items-center justify-between gap-2">
+            <h2 id="today-continue-heading" className={CARD_TITLE}>
+              接着上次继续
+            </h2>
+            <Link
+              to="/threads"
+              className="shrink-0 text-xs font-medium text-[var(--secondary)] transition-colors hover:text-[var(--ink)] focus-visible:outline-2 focus-visible:outline-[var(--ring)]"
+            >
+              全部记录
+            </Link>
+          </div>
+
+          {threadState.status === 'loading' ? (
+            <p className="text-sm text-[var(--muted)]">正在读取最近学习…</p>
+          ) : threadState.status === 'error' ? (
+            <div role="alert" className="space-y-3 text-sm">
+              <p className="text-[var(--error-text)]">{threadState.message}</p>
+              <Button type="button" variant="secondary" onClick={retryThreads}>
+                <Icon icon={RotateCw} className="h-5 w-5" />
+                <span>重试</span>
+              </Button>
+            </div>
+          ) : threadState.items.length === 0 ? (
+            <p className="text-sm text-[var(--secondary)]">
+              还没有进行中的学习记录，在上方输入主题或拖入资料即可开始。
+            </p>
+          ) : (
+            <ul data-testid="today-continue-list" className="divide-y divide-[var(--border-soft)]">
+              {threadState.items.map((thread) => (
+                <li key={thread.id} className="py-1 first:pt-0 last:pb-0">
+                  <Link
+                    to={studyThreadPath(thread.id)}
+                    className="flex items-center justify-between gap-3 rounded-control px-3 py-3 transition-colors hover:bg-[var(--state-hover)] focus-visible:outline-2 focus-visible:outline-[var(--ring)]"
+                  >
+                    <div className="min-w-0 flex-1 space-y-1">
+                      <p className="truncate text-sm font-medium text-[var(--ink)]">
+                        {thread.title || thread.problemStatement}
+                      </p>
+                      <p className="line-clamp-1 text-xs text-[var(--secondary)]">
+                        {threadCheckpointLine(thread)}
+                      </p>
+                    </div>
+                    <Icon icon={ArrowRight} className="shrink-0 text-[var(--primary)]" />
+                  </Link>
+                </li>
+              ))}
+            </ul>
+          )}
+        </section>
+      </div>
+    </div>
+  )
+}

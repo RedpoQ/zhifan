@@ -5,10 +5,19 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 
 import * as api from '@/lib/api'
 import type { DocumentListItem, GenerateLearningUnitsResponse, UploadDocumentResponse } from '@/lib/api-types'
+import { createStudyThread, listStudyThreads, type CreateStudyThreadResult } from '@/lib/clients/study-threads'
 import { UploadPage } from './UploadPage'
 
 const upload = { documentId: 'new', title: '本次资料', fileName: 'new.md', pageCount: 1, chunkCount: 1, status: 'ready' } as UploadDocumentResponse
 vi.mock('@/lib/api', () => ({ getDocuments: vi.fn(), getDocumentById: vi.fn(), generateLearningUnits: vi.fn() }))
+vi.mock('@/lib/clients/study-threads', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('@/lib/clients/study-threads')>()
+  return {
+    ...actual,
+    createStudyThread: vi.fn(),
+    listStudyThreads: vi.fn(),
+  }
+})
 vi.mock('@/components/workspace/UploadCard', () => ({
   UploadCard: ({ onUploadStart, onUploadSuccess, onUploadError }: {
     onUploadStart: (payload: { fileName: string }) => void
@@ -30,10 +39,50 @@ const legacyStub = '不应自动打开旧训练'
 function item(status = 'ready', id = 'B', fileName = 'b.md'): DocumentListItem {
   return { id, title: `资料 ${id}`, fileName, pageCount: 1, chunkCount: 1, status, createdAt: '2026-01-01T12:00:00' }
 }
+function makeUnit(id = 'unit-1', documentId = 'doc-a') {
+  return {
+    id,
+    documentId,
+    title: '第 1 节 核心概念',
+    summary: '单元摘要',
+    keyPoints: [],
+    difficulties: [],
+    sourceRefs: [],
+    status: 'ready' as const,
+  }
+}
+function makeThreadResult(threadId: string): CreateStudyThreadResult {
+  return {
+    status: 'applied',
+    bundle: {
+      thread: {
+        id: threadId,
+        title: '第 1 节 核心概念',
+        problemStatement: '单元摘要',
+        checkpointSummary: null,
+        nextAction: null,
+        revision: 1,
+        sourceRef: null,
+        noteId: 'note-1',
+        conversationId: null,
+        reviewSessionId: null,
+        createdAt: '2026-01-01T12:00:00',
+        updatedAt: '2026-01-01T12:00:00',
+      },
+      artifactNoteState: { status: 'missing', note: null },
+      sourceState: { status: 'none', source: null, detail: null },
+      checkpoints: [],
+      activeChallenge: null,
+      latestSubmission: null,
+      schedule: null,
+    },
+  }
+}
 function renderPage() {
   return render(<MemoryRouter><Routes>
     <Route path="/" element={<UploadPage />} />
     <Route path="/analysis/:documentId" element={<p>选择学习单元 B</p>} />
+    <Route path="/threads/:threadId" element={<p>线程工作台</p>} />
     <Route path="/study/:documentId" element={<p>不应自动打开旧训练</p>} />
   </Routes></MemoryRouter>)
 }
@@ -44,6 +93,7 @@ function statusTexts(): string[] {
 function setup(status = 'ready') {
   vi.mocked(api.getDocuments).mockResolvedValue({ documents: [item(status)], total: 1 })
   vi.mocked(api.generateLearningUnits).mockResolvedValue({ documentId: 'B', generated: 0, units: [] })
+  vi.mocked(listStudyThreads).mockResolvedValue({ threads: [], nextCursor: null })
   return renderPage()
 }
 beforeEach(() => { vi.resetAllMocks(); localStorage.clear() })
@@ -122,8 +172,11 @@ it('shows all persisted materials and format-aware locations without inventing d
   expect(statusTexts()).toContainEqual(expect.stringContaining('正在上传 draft.md'))
   expect(globalThis.document.querySelector('[data-material-count]')).toHaveAttribute('data-material-count', '8')
 })
-it('shows confirmed upload results separately without synthesizing a persisted creation time', async () => {
+it('shows confirmed upload results separately without synthesizing a persisted creation time, then enters unit 1 directly', async () => {
   vi.mocked(api.getDocuments).mockResolvedValue({ documents: [], total: 0 })
+  let finishUnits: ((value: GenerateLearningUnitsResponse) => void) | null = null
+  vi.mocked(api.generateLearningUnits).mockReturnValue(new Promise((resolve) => { finishUnits = resolve }))
+  vi.mocked(createStudyThread).mockResolvedValue(makeThreadResult('thread-new-1'))
   renderPage()
   await screen.findByText('共 0 份资料')
   await userEvent.click(screen.getByRole('button', { name: '测试已解析' }))
@@ -131,11 +184,17 @@ it('shows confirmed upload results separately without synthesizing a persisted c
     'data-upload-result-status',
     'confirmed',
   )
-  expect(globalThis.document.querySelector('a[href="/analysis/new"]')).toHaveAttribute(
-    'href',
-    '/analysis/new',
-  )
   expect(globalThis.document.querySelector('[data-material-created-status]')).toBeNull()
+
+  await act(async () => {
+    finishUnits?.({ documentId: 'new', generated: 1, units: [makeUnit('unit-new-1', 'new')] })
+  })
+  expect(await screen.findByText('线程工作台')).toBeInTheDocument()
+  expect(createStudyThread).toHaveBeenCalledWith(
+    expect.objectContaining({
+      sourceRef: { documentId: 'new', learningUnitId: 'unit-new-1' },
+    }),
+  )
 })
 it('does not label missing identity or a network upload error as parsing failure', async () => {
   setup()
@@ -167,10 +226,12 @@ it('ends bounded polling with an explicit last-known state and refresh, not a fa
   await act(async () => { await vi.advanceTimersByTimeAsync(2000) })
   expect(api.getDocumentById).toHaveBeenCalledTimes(16)
 })
-it('a polling connection failure remains unknown and refresh can confirm ready', async () => {
+it('a polling connection failure remains unknown and refresh can confirm ready and enter workbench', async () => {
   setup()
   await screen.findByText('共 1 份资料')
   vi.mocked(api.getDocumentById).mockRejectedValueOnce(new Error('服务断开')).mockResolvedValueOnce(item('ready', 'new'))
+  vi.mocked(api.generateLearningUnits).mockResolvedValue({ documentId: 'new', generated: 1, units: [makeUnit('unit-new-1', 'new')] })
+  vi.mocked(createStudyThread).mockResolvedValue(makeThreadResult('thread-polled-1'))
   vi.useFakeTimers()
   fireEvent.click(screen.getByRole('button', { name: '测试解析中' }))
   await act(async () => { await vi.advanceTimersByTimeAsync(2000) })
@@ -178,10 +239,9 @@ it('a polling connection failure remains unknown and refresh can confirm ready',
   expect(globalThis.document.querySelector('[data-material-status="failed"]')).toBeNull()
   fireEvent.click(screen.getByRole('button', { name: '刷新资料' }))
   await act(async () => { await vi.advanceTimersByTimeAsync(2000) })
-  expect(statusTexts()).not.toContainEqual(expect.stringContaining('最新解析状态暂未确认'))
-  expect(globalThis.document.querySelector('a[href="/analysis/new"]')).not.toBeNull()
   vi.useRealTimers()
   await waitFor(() => expect(api.getDocumentById).toHaveBeenCalledTimes(2))
+  expect(await screen.findByText('线程工作台')).toBeInTheDocument()
 })
 
 function EntryRouteProbe() {
@@ -195,14 +255,17 @@ function renderEntryRoute() {
       <EntryRouteProbe />
       <Routes>
         <Route path="/upload" element={<UploadPage />} />
-        <Route path="/" element={<p>学习入口</p>} />
+        <Route path="/threads/:threadId" element={<p>线程工作台</p>} />
+        <Route path="/analysis/:documentId" element={<p>学习地图</p>} />
       </Routes>
     </MemoryRouter>,
   )
 }
 
-it('prepares learning units before navigation and saves the selected document', async () => {
+it('prepares learning units before 1-step navigation into unit 1 workbench and saves the selected document', async () => {
   vi.mocked(api.getDocuments).mockResolvedValue({ documents: [item('ready', 'doc-a')], total: 1 })
+  vi.mocked(listStudyThreads).mockResolvedValue({ threads: [], nextCursor: null })
+  vi.mocked(createStudyThread).mockResolvedValue(makeThreadResult('thread-doc-a'))
   let finish: ((value: GenerateLearningUnitsResponse) => void) | null = null
   vi.mocked(api.generateLearningUnits).mockReturnValue(new Promise((resolve) => { finish = resolve }))
   renderEntryRoute()
@@ -214,9 +277,9 @@ it('prepares learning units before navigation and saves the selected document', 
   expect(localStorage.getItem('zhifan.current-document')).toBeNull()
 
   await act(async () => {
-    finish?.({ documentId: 'doc-a', generated: 1, units: [] })
+    finish?.({ documentId: 'doc-a', generated: 1, units: [makeUnit('unit-a1', 'doc-a')] })
   })
-  await waitFor(() => expect(screen.getByTestId('entry-route')).toHaveTextContent('/?documentId=doc-a'))
+  await waitFor(() => expect(screen.getByTestId('entry-route')).toHaveTextContent('/threads/thread-doc-a'))
   expect(JSON.parse(localStorage.getItem('zhifan.current-document')!).id).toBe('doc-a')
 })
 
@@ -233,11 +296,17 @@ it('keeps a failed learning-unit preparation on upload with an actionable error'
   expect(screen.getByRole('button', { name: '用这份资料开始学习' })).toBeEnabled()
 })
 
-it('removes misleading breadcrumb, avoids empty copy duplication, and links to start a study thread (#160)', async () => {
+it('removes misleading breadcrumb, avoids empty copy duplication, and opens unit 1 workbench directly (#160 & #215)', async () => {
   vi.mocked(api.getDocuments)
     .mockResolvedValueOnce({ documents: [], total: 0 })
     .mockResolvedValueOnce({ documents: [item('ready', 'doc-a'), item('ready', 'doc-b')], total: 2 })
-  vi.mocked(api.generateLearningUnits).mockResolvedValue({ documentId: 'doc-a', generated: 0, units: [] })
+  vi.mocked(api.generateLearningUnits).mockResolvedValue({
+    documentId: 'doc-a',
+    generated: 1,
+    units: [makeUnit('unit-a1', 'doc-a')],
+  })
+  vi.mocked(listStudyThreads).mockResolvedValue({ threads: [], nextCursor: null })
+  vi.mocked(createStudyThread).mockResolvedValue(makeThreadResult('thread-doc-a'))
 
   const emptyView = renderPage()
   expect(await screen.findByText('还没有已保存的资料')).toBeInTheDocument()
@@ -251,7 +320,7 @@ it('removes misleading breadcrumb, avoids empty copy duplication, and links to s
     <MemoryRouter initialEntries={['/upload']}>
       <Routes>
         <Route path="/upload" element={<UploadPage />} />
-        <Route path="/" element={<EntryRouteProbe />} />
+        <Route path="/threads/:threadId" element={<EntryRouteProbe />} />
       </Routes>
     </MemoryRouter>,
   )
@@ -268,6 +337,6 @@ it('removes misleading breadcrumb, avoids empty copy duplication, and links to s
 
   await userEvent.click(startButtons[0]!)
   expect(api.generateLearningUnits).toHaveBeenCalledExactlyOnceWith('doc-a')
-  await waitFor(() => expect(screen.getByTestId('entry-route')).toHaveTextContent('/?documentId=doc-a'))
+  await waitFor(() => expect(screen.getByTestId('entry-route')).toHaveTextContent('/threads/thread-doc-a'))
   expect(JSON.parse(localStorage.getItem('zhifan.current-document')!).id).toBe('doc-a')
 })

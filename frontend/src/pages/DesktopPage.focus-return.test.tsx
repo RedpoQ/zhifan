@@ -10,6 +10,7 @@ vi.mock('@/components/desktop/AppStartupGate', () => ({
   AppStartupGate: ({ children }: { children: ReactNode }) => <>{children}</>,
 }))
 vi.mock('@/pages/StudyWorkbenchPage', () => ({ StudyWorkbenchPage: () => <h1>工作台</h1> }))
+vi.mock('@/pages/TodayDeskPage', () => ({ TodayDeskPage: () => <h1>今日学习台</h1> }))
 vi.mock('@/pages/StudyThreadsEntryPage', () => ({ StudyThreadsEntryPage: () => <h1>正在做的事 · 学习线程</h1> }))
 vi.mock('@/pages/OverviewPage', () => ({ OverviewPage: () => <h1>概览页</h1> }))
 vi.mock('@/pages/NotesPage', () => ({ NotesPage: () => <h1>笔记页</h1> }))

@@ -4,7 +4,11 @@ import { FileUp, HelpCircle, StickyNote, X } from 'lucide-react'
 
 import { Button } from '@/components/ui/button'
 import { Icon } from '@/components/ui/icon'
-import { generateLearningUnits, uploadDocument } from '@/lib/api'
+import {
+  IMPORT_ACCEPT_ATTRIBUTE,
+  importMaterialToWorkbench,
+  validateImportFile,
+} from '@/components/workspace/import-material'
 import {
   createStudyThread,
   nextIdempotencyKey,
@@ -42,6 +46,7 @@ function ImportOrCreateDialog({
   const [snippetText, setSnippetText] = useState('')
   const [submitting, setSubmitting] = useState(false)
   const [error, setError] = useState<string | null>(null)
+  const [isDragActive, setIsDragActive] = useState(false)
 
   useEffect(() => {
     const previousFocus = document.activeElement instanceof HTMLElement ? document.activeElement : null
@@ -88,39 +93,39 @@ function ImportOrCreateDialog({
     }
   }
 
+  function selectUploadFile(file: File | null) {
+    if (!file) {
+      setSelectedFile(null)
+      setError(null)
+      return
+    }
+    const check = validateImportFile(file)
+    if (!check.allowed) {
+      setSelectedFile(null)
+      setError(check.message)
+      if (fileInputRef.current) fileInputRef.current.value = ''
+      return
+    }
+    setSelectedFile(file)
+    setError(null)
+  }
+
   async function handleUploadSubmit(event: React.FormEvent) {
     event.preventDefault()
     if (!selectedFile || submitting) return
+    const check = validateImportFile(selectedFile)
+    if (!check.allowed) {
+      setError(check.message)
+      return
+    }
     setSubmitting(true)
     setError(null)
     try {
-      const uploaded = await uploadDocument(selectedFile)
-      if (!uploaded.documentId) {
-        throw new Error('上传成功但未返回资料 ID')
-      }
-      const docId = uploaded.documentId
-      const generated = await generateLearningUnits(docId)
-      const firstUnit = generated.units[0]
+      const target = await importMaterialToWorkbench(selectedFile)
       onImported?.()
-      notifyStudyThreadsChanged()
       restoreFocusOnUnmountRef.current = false
-      if (firstUnit) {
-        const created = await createStudyThread({
-          idempotencyKey: nextIdempotencyKey('import-unit'),
-          title: firstUnit.title,
-          problemStatement: firstUnit.summary || firstUnit.title,
-          sourceRef: {
-            documentId: docId,
-            learningUnitId: firstUnit.id,
-          },
-        })
-        notifyStudyThreadsChanged()
-        onClose()
-        navigate(studyThreadPath(created.bundle.thread.id))
-      } else {
-        onClose()
-        navigate(`/analysis/${encodeURIComponent(docId)}`)
-      }
+      onClose()
+      navigate(target.path)
     } catch (reason: unknown) {
       setError(reason instanceof Error ? reason.message : '导入资料失败，请检查文件格式后重试')
     } finally {
@@ -232,19 +237,43 @@ function ImportOrCreateDialog({
 
         {tab === 'upload' && (
           <form onSubmit={handleUploadSubmit} className="mt-4 space-y-4">
-            <div className="rounded-card border border-dashed border-[var(--field-border)] bg-[var(--surface)] p-5 text-center">
+            <div
+              onDragOver={(event) => {
+                event.preventDefault()
+                if (!submitting) setIsDragActive(true)
+              }}
+              onDragLeave={(event) => {
+                event.preventDefault()
+                setIsDragActive(false)
+              }}
+              onDrop={(event) => {
+                event.preventDefault()
+                setIsDragActive(false)
+                if (submitting) return
+                if (event.dataTransfer.files.length > 1) {
+                  setError('每次仅支持上传一个文件，请逐份导入。')
+                  return
+                }
+                selectUploadFile(event.dataTransfer.files?.[0] ?? null)
+              }}
+              className={`rounded-card border border-dashed p-5 text-center transition-colors ${
+                isDragActive
+                  ? 'border-[var(--primary)] bg-[var(--surface-container-low)]'
+                  : 'border-[var(--field-border)] bg-[var(--surface)]'
+              }`}
+            >
               <input
                 ref={fileInputRef}
+                aria-label="选择要导入的资料文件"
                 type="file"
-                accept=".pdf,.md,.markdown,.txt,.docx"
+                accept={IMPORT_ACCEPT_ATTRIBUTE}
                 className="sr-only"
                 onChange={(event) => {
-                  setSelectedFile(event.target.files?.[0] ?? null)
-                  setError(null)
+                  selectUploadFile(event.target.files?.[0] ?? null)
                 }}
               />
               <p className="text-sm font-medium text-[var(--ink)]">
-                {selectedFile ? selectedFile.name : '支持 PDF、Markdown、DOCX、TXT 资料'}
+                {selectedFile ? selectedFile.name : '支持 PDF、Markdown、PPTX、DOCX 资料'}
               </p>
               <p className="mt-1 text-xs text-[var(--secondary)]">
                 导入后会自动拆分为课程章节，可在左侧树随时整理合并

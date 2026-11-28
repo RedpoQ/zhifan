@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import { ArrowRight, BookOpen, Loader2, RefreshCcw } from 'lucide-react'
 import { Link, useNavigate } from 'react-router-dom'
 
@@ -11,7 +11,8 @@ import { Skeleton } from '@/components/ui/skeleton'
 import { SURFACE_SECTION } from '@/components/ui/surface'
 import { CARD_TITLE } from '@/components/ui/typography'
 import { UploadCard } from '@/components/workspace/UploadCard'
-import { generateLearningUnits, getDocuments } from '@/lib/api'
+import { enterFirstUnitWorkbench } from '@/components/workspace/import-material'
+import { getDocuments } from '@/lib/api'
 import type { CurrentDocumentResponse, DocumentListItem, UploadDocumentResponse } from '@/lib/api-types'
 import { mapUploadToCurrentDocument, saveCurrentDocument, saveCurrentDocumentId } from '@/lib/document-session'
 import { toCurrentDocumentRecord, useDocument } from '@/lib/use-document'
@@ -49,9 +50,8 @@ function MaterialActions({ documentId }: { documentId: string }) {
     setPreparing(true)
     setError(null)
     try {
-      await generateLearningUnits(documentId)
-      saveCurrentDocumentId(documentId)
-      navigate(`/?documentId=${encodeURIComponent(documentId)}`)
+      const target = await enterFirstUnitWorkbench(documentId, { reuseExistingThread: true })
+      navigate(target.path)
     } catch (reason: unknown) {
       const message = reason instanceof Error ? reason.message : '请检查资料状态后重试'
       setError(`无法准备学习单元：${message}。请重试，或打开学习单元检查资料。`)
@@ -97,12 +97,44 @@ function MaterialActions({ documentId }: { documentId: string }) {
 }
 
 export function UploadPage() {
+  const navigate = useNavigate()
+  const mountedRef = useRef(true)
   const [uploadState, setUploadState] = useState<UploadFlowState>({ phase: 'idle' })
   const [documents, setDocuments] = useState<DocumentListItem[]>([])
   const [documentsError, setDocumentsError] = useState('')
   const [isLoadingDocuments, setIsLoadingDocuments] = useState(true)
   const [listRevision, setListRevision] = useState(0)
   const [pollMessage, setPollMessage] = useState('')
+  const [enteringDocId, setEnteringDocId] = useState<string | null>(null)
+  const [enterError, setEnterError] = useState<string | null>(null)
+
+  useEffect(() => {
+    mountedRef.current = true
+    return () => {
+      mountedRef.current = false
+    }
+  }, [])
+
+  const enterWorkbenchAfterReady = useCallback(
+    async (documentId: string) => {
+      setEnteringDocId(documentId)
+      setEnterError(null)
+      try {
+        const target = await enterFirstUnitWorkbench(documentId)
+        if (!mountedRef.current) return
+        navigate(target.path)
+      } catch (reason: unknown) {
+        if (!mountedRef.current) return
+        const message = reason instanceof Error ? reason.message : '请检查资料状态后重试'
+        setEnterError(`无法准备学习单元：${message}。请重试，或打开学习单元检查资料。`)
+      } finally {
+        if (mountedRef.current) {
+          setEnteringDocId((current) => (current === documentId ? null : current))
+        }
+      }
+    },
+    [navigate],
+  )
 
   useEffect(() => {
     let cancelled = false
@@ -137,6 +169,7 @@ export function UploadPage() {
             setPollMessage('')
             setUploadState({ phase: 'ready', document: ready })
             setListRevision((count) => count + 1)
+            void enterWorkbenchAfterReady(ready.id)
             return
           }
           setListRevision((count) => count + 1)
@@ -170,10 +203,13 @@ export function UploadPage() {
     const document = mapUploadToCurrentDocument(result)
     saveCurrentDocument(document)
     setUploadState({ phase: document.status === 'ready' ? 'ready' : 'processing', document })
+    if (document.status === 'ready') {
+      void enterWorkbenchAfterReady(document.id)
+    }
   }
 
   const activeDocument = uploadState.phase === 'ready' || uploadState.phase === 'processing' ? uploadState.document : null
-  const showActiveDocument = activeDocument && !documents.some((item) => item.id === activeDocument.id && item.status === activeDocument.status)
+  const showActiveDocument = activeDocument && (Boolean(enterError) || !documents.some((item) => item.id === activeDocument.id && item.status === activeDocument.status))
 
   return (
     <div
@@ -187,7 +223,7 @@ export function UploadPage() {
       <PageHeader title="资料中心" />
 
       <UploadCard
-        onUploadStart={({ fileName }) => { setPollMessage(''); setUploadState({ phase: 'uploading', fileName }) }}
+        onUploadStart={({ fileName }) => { setPollMessage(''); setEnterError(null); setUploadState({ phase: 'uploading', fileName }) }}
         onUploadSuccess={handleUploadSuccess}
         onUploadError={({ fileName, message }) => setUploadState({ phase: 'issue', fileName, message, label: '上传未完成' })}
       />
@@ -215,7 +251,21 @@ export function UploadPage() {
             <Badge variant="outline" className="w-fit">{statusLabel(activeDocument.status)}</Badge>
           </div>
           {activeDocument.status === 'ready' ? (
-            <MaterialActions documentId={activeDocument.id} />
+            enteringDocId === activeDocument.id ? (
+              <p role="status" className="inline-flex items-center gap-2 text-sm text-muted-foreground">
+                <Icon icon={Loader2} className="h-5 w-5" iconClassName="motion-safe:animate-spin" />
+                正在准备第 1 个学习单元并进入工作台…
+              </p>
+            ) : (
+              <div className="space-y-2">
+                {enterError && (
+                  <p role="alert" className="text-xs text-[var(--error-text)]">
+                    {enterError}
+                  </p>
+                )}
+                <MaterialActions documentId={activeDocument.id} />
+              </div>
+            )
           ) : (
             <p role="status" className="text-sm text-muted-foreground">正在等待解析结果，没有可验证的进度百分比。</p>
           )}
