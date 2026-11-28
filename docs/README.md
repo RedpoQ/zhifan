@@ -30,6 +30,7 @@
 | 目标行为、范围、验收场景 | [PRD.md](PRD.md) | ACTIVE |
 | Evidence / Interpretation / Verification / Policy 语义 | [LEARNING_MODEL_V1.md](LEARNING_MODEL_V1.md) | ACTIVE |
 | 目标交互原则（已批准的 UX 基线） | [UX_BASELINE.md](UX_BASELINE.md) | ACTIVE |
+| 桌面端视觉、排版、色彩与控件设计规范（学习者极简版） | [UI_DESIGN_SPEC.md](UI_DESIGN_SPEC.md) | ACTIVE |
 | 详细交互规范 | `docs/ux/` 中的 `DRAFT` 提案（目录见 §5）；当前以 UX_BASELINE 为准 | 提案为 `DRAFT` |
 | 主线实际有什么、哪些没验收 | [CURRENT_PRODUCT_SCOPE.md](CURRENT_PRODUCT_SCOPE.md) | ACTIVE |
 | 模块所有权、依赖方向、事务语义 | [ARCHITECTURE_CONTRACT.md](ARCHITECTURE_CONTRACT.md) | ACTIVE |
