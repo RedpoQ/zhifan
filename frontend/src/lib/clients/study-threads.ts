@@ -565,7 +565,7 @@ export function getPracticePack(
 
 export function generatePracticePack(
   threadId: string,
-  input: { focusHint?: string } = {},
+  input: { focusHint?: string; regenerate?: boolean; idempotencyKey?: string } = {},
   signal?: AbortSignal,
 ): Promise<PracticePackResponse> {
   return request<PracticePackResponse>({

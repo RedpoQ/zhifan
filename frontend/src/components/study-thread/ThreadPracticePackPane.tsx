@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useState } from 'react'
 import { CheckCircle2, HelpCircle, Lightbulb, RefreshCw, Sparkles, StickyNote, XCircle } from 'lucide-react'
 
+import { ModelGuidance } from '@/components/model/ModelGuidance'
 import { Button } from '@/components/ui/button'
 import {
   generatePracticePack,
@@ -12,6 +13,7 @@ import {
   type StudyThreadCheckpoint,
   type SubmitPracticePackItemResult,
 } from '@/lib/clients/study-threads'
+import { paneContentStore, usePaneContent } from '@/lib/study-thread/pane-content-state'
 
 interface ThreadPracticePackPaneProps {
   threadId: string
@@ -34,70 +36,86 @@ export function ThreadPracticePackPane({
   onAppendToNote,
   onSubmitted,
 }: ThreadPracticePackPaneProps) {
-  const [pack, setPack] = useState<PracticePack | null>(null)
-  const [loading, setLoading] = useState(true)
-  const [generating, setGenerating] = useState(false)
-  const [error, setError] = useState<string | null>(null)
+  // 题包内容、作答判定与内容相位只有一份，归 `paneContentStore`（#189）。
+  // 本组件只剩纯 UI 状态（提示是否展开、哪道题正在提交）。
+  const pane = usePaneContent(threadId).practice
+  const pack = pane.pack
+  const results = pane.submissions
+  const loading = pane.phase === 'loading'
+  const generating = pane.phase === 'generating'
+  const failure = pane.failure
+  const submitFailure = pane.submitFailure
   const [hintShown, setHintShown] = useState(false)
   const [submittingItemId, setSubmittingItemId] = useState<string | null>(null)
-  const [results, setResults] = useState<Record<string, SubmitPracticePackItemResult>>({})
 
-  const loadPack = useCallback(async (signal?: AbortSignal) => {
-    setLoading(true)
-    setError(null)
-    try {
-      const res = await getPracticePack(threadId, signal)
-      setPack(res.status === 'ready' ? res.pack : null)
-      setResults(res.submissions)
-    } catch {
-      setPack(null)
-      setResults({})
-    } finally {
-      setLoading(false)
-    }
-  }, [threadId])
+  const resolveCached = useCallback(
+    (
+      nextPack: PracticePack | null,
+      submissions: Record<string, SubmitPracticePackItemResult>,
+    ) => {
+      paneContentStore.resolvePracticeRead(threadId, nextPack, submissions)
+    },
+    [threadId],
+  )
 
   useEffect(() => {
     const controller = new AbortController()
+    paneContentStore.beginPracticeRead(threadId)
+    async function readCached() {
+      try {
+        const res = await getPracticePack(threadId, controller.signal)
+        resolveCached(res?.status === 'ready' ? res.pack : null, res?.submissions ?? {})
+      } catch {
+        // 读不到（含主动取消）不是「生成失败」：没有题包就是「未生成」。
+        if (controller.signal.aborted) return
+        resolveCached(null, {})
+      }
+    }
     const timer = window.setTimeout(() => {
-      void loadPack(controller.signal)
+      void readCached()
     }, 0)
     return () => {
       window.clearTimeout(timer)
       controller.abort()
     }
-  }, [loadPack])
+  }, [threadId, resolveCached])
 
   async function handleGenerate() {
-    if (generating) return
-    setGenerating(true)
-    setError(null)
+    if (paneContentStore.read(threadId).practice.phase === 'generating') return
+    const current = paneContentStore.read(threadId).practice.pack
+    paneContentStore.beginPracticeGeneration(threadId)
     try {
-      const res = await generatePracticePack(threadId)
-      setPack(res.pack)
-      setResults((current) => res.pack?.packId === pack?.packId ? current : {})
+      // 已经有题包时，「换一组 / 重试」要真的出一组新题：后端把
+      // `regenerate=true` + 幂等键当作追加一个新版本（失败不覆盖旧题包）。
+      // 首次出题仍走内容寻址，已有同内容题包时免费回放。
+      const res = await generatePracticePack(
+        threadId,
+        current
+          ? { regenerate: true, idempotencyKey: nextIdempotencyKey('practice-pack') }
+          : {},
+      )
+      paneContentStore.resolvePracticeGeneration(threadId, res.pack)
       setHintShown(false)
     } catch (reason: unknown) {
-      setError(reason instanceof Error ? reason.message : '生成练习失败，请稍后重试')
-    } finally {
-      setGenerating(false)
+      // 失败保留上一组题；重试按钮再发起一次同样的出题。
+      paneContentStore.failPractice(threadId, reason, 'generate')
     }
   }
 
   async function handleSelectOption(item: PracticePackItem, optionKey: string) {
     if (submittingItemId || results[item.itemId]) return
     setSubmittingItemId(item.itemId)
-    setError(null)
+    paneContentStore.clearPracticeSubmissionFailure(threadId)
     try {
       const res = await submitPracticePackItem(threadId, item.itemId, {
         idempotencyKey: nextIdempotencyKey(`pack-${item.itemId}`),
         selectedKey: optionKey,
         hintUsed: hintShown,
       })
-      setResults((prev) => ({ ...prev, [item.itemId]: res }))
+      paneContentStore.recordPracticeSubmission(threadId, item.itemId, res)
       onSubmitted?.()
     } catch (reason: unknown) {
-      setError(reason instanceof Error ? reason.message : '提交作答失败，请重试')
+      paneContentStore.failPracticeSubmission(threadId, reason)
     } finally {
       setSubmittingItemId(null)
     }
@@ -137,12 +155,47 @@ export function ThreadPracticePackPane({
         </div>
       </div>
 
-      {error && (
+      {failure && (
         <div
           role="alert"
+          data-testid="practice-failure"
+          data-failure-kind={failure.kind}
+          className="space-y-2 rounded-control border border-[var(--error-border)] bg-[var(--error-bg)] px-3 py-2 text-xs text-[var(--error-text)]"
+        >
+          {failure.kind === 'model' ? (
+            <ModelGuidance reason={failure.reason} />
+          ) : (
+            <p>{failure.message}</p>
+          )}
+          {/* 没有可保留的旧题包时，下面的空状态主按钮就是重试入口，不重复给第二个。 */}
+          {failure.retry && pack && (
+            <div className="flex flex-wrap items-center gap-2">
+              <Button
+                type="button"
+                variant="secondary"
+                className="h-8 min-h-0 shrink-0 whitespace-nowrap px-2.5 text-xs"
+                disabled={generating}
+                onClick={() => void handleGenerate()}
+              >
+                <RefreshCw className="h-3.5 w-3.5" aria-hidden="true" />
+                重试出题
+              </Button>
+            </div>
+          )}
+        </div>
+      )}
+
+      {submitFailure && (
+        <div
+          role="alert"
+          data-testid="practice-submit-failure"
           className="rounded-control border border-[var(--error-border)] bg-[var(--error-bg)] px-3 py-2 text-xs text-[var(--error-text)]"
         >
-          {error}
+          {submitFailure.kind === 'model' ? (
+            <ModelGuidance reason={submitFailure.reason} />
+          ) : (
+            <p>{submitFailure.message}</p>
+          )}
         </div>
       )}
 
@@ -152,7 +205,7 @@ export function ThreadPracticePackPane({
         </div>
       )}
 
-      {loading ? (
+      {loading && !pack ? (
         <p className="py-6 text-sm text-[var(--secondary)]">正在读取本节练习…</p>
       ) : !pack || pack.items.length === 0 ? (
         <div className="space-y-3 rounded-card border border-[var(--border)] bg-[var(--surface)] p-5">
@@ -174,7 +227,17 @@ export function ThreadPracticePackPane({
           </Button>
         </div>
       ) : (
-        <ol className="space-y-4">
+        <div className="space-y-4">
+          {generating && (
+            <p
+              role="status"
+              data-testid="practice-regenerating"
+              className="rounded-control border border-[var(--border-soft)] bg-[var(--surface)] px-2.5 py-1.5 text-xs leading-relaxed text-[var(--secondary)]"
+            >
+              正在生成新的题组，当前题目保留到新题组返回。
+            </p>
+          )}
+          <ol className="space-y-4">
           {pack.items.map((item, idx) => {
             const verdict = results[item.itemId]
             const isCorrect = verdict?.result === 'correct'
@@ -268,7 +331,8 @@ export function ThreadPracticePackPane({
               </li>
             )
           })}
-        </ol>
+          </ol>
+        </div>
       )}
       {checkpoints.length > 0 && (
         <section aria-label="学习记录" className="space-y-2 border-t border-[var(--border-soft)] pt-3">

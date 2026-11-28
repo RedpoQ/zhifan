@@ -15,6 +15,7 @@ import {
   studyThreadDraftStore,
   type PersistedDraftEntry,
 } from '@/lib/study-thread/draft-persistence'
+import { paneContentStore } from '@/lib/study-thread/pane-content-state'
 import { threadWorkbenchBridge } from '@/lib/study-thread/thread-workbench-bridge'
 import { StudyThreadPage } from './StudyThreadPage'
 
@@ -153,6 +154,7 @@ beforeEach(() => {
   agentSession.reset()
   threadWorkbenchBridge.resetForTests()
   studyThreadDraftStore.resetForTests()
+  paneContentStore.resetForTests()
   vi.spyOn(agentSession, 'bindStudyThread').mockResolvedValue()
   getCapabilityMock.mockResolvedValue({
     runtime_ready: true,
@@ -429,6 +431,7 @@ describe('StudyThreadPage draft persistence & recovery', () => {
     // Part 2: diverged revision on restart -> shows conflict alert, NEVER overwrites until user chooses
     vi.clearAllMocks()
     studyThreadDraftStore.resetForTests()
+    paneContentStore.resetForTests()
     window.localStorage.setItem(
       `${STUDY_THREAD_DRAFT_KEY_PREFIX}note-wu1-1`,
       JSON.stringify({

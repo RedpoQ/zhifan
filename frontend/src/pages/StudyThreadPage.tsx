@@ -55,6 +55,12 @@ import {
   useStudyThreadDraft,
 } from '@/lib/study-thread/draft-persistence'
 import {
+  deriveNotePanePhase,
+  panePhaseLabel,
+  usePaneContent,
+  type PaneContentPhase,
+} from '@/lib/study-thread/pane-content-state'
+import {
   threadWorkbenchBridge,
   useThreadWorkbenchBridge,
   type CentralStageTab,
@@ -141,6 +147,45 @@ const PANE_WEIGHTS_KEY = 'zhifan.thread.pane-weights:v1'
 const COACH_ENTRY_HINT_SEEN_KEY = 'zhifan.thread.coach-entry-hint-seen:v1'
 const DEFAULT_PANE_WEIGHTS: Record<ThreadPaneId, number> = { explain: 1, note: 1, practice: 1 }
 const DEFAULT_OPEN_PANES: ThreadPaneId[] = ['explain', 'note']
+
+/**
+ * 顶部 pane 标签的状态词配色。相位本身与文案归
+ * `lib/study-thread/pane-content-state.ts`，这里只决定用哪个 token。
+ */
+const PANE_STATUS_TONE: Record<PaneContentPhase, string> = {
+  idle: 'text-[var(--muted)]',
+  loading: 'text-[var(--primary)]',
+  generating: 'text-[var(--primary)]',
+  ready: 'text-[var(--secondary)]',
+  failed: 'text-[var(--error-text)]',
+}
+
+/**
+ * 标签里的内容状态词（#189）。
+ *
+ * 可访问名仍是「讲解 / 笔记 / 练习」——状态通过 `aria-describedby` 读出来，
+ * 这样「展开与否」（`aria-pressed` / `aria-selected`）和「有没有内容」是两件事。
+ */
+function PaneStatusText({
+  pane,
+  phase,
+  surface,
+}: {
+  pane: ThreadPaneId
+  phase: PaneContentPhase
+  surface: 'toolbar' | 'tabs'
+}) {
+  return (
+    <span
+      id={`thread-pane-status-${surface}-${pane}`}
+      data-testid={`thread-pane-status-${surface}-${pane}`}
+      data-state={phase}
+      className={`whitespace-nowrap text-[10px] font-normal leading-tight ${PANE_STATUS_TONE[phase]}`}
+    >
+      {panePhaseLabel(pane, phase)}
+    </span>
+  )
+}
 
 function readCoachHintSeen(): boolean {
   if (typeof window === 'undefined') return true
@@ -240,6 +285,8 @@ function StudyThreadWorkspace({ threadId }: { threadId: string }) {
   }, [activeNoteId])
 
   const draft = useStudyThreadDraft(activeNoteId)
+  // 讲解/练习的内容相位来自唯一 store；笔记相位由既有 owner 派生（#189）。
+  const paneContent = usePaneContent(threadId)
   const isCompactViewport = useCompactViewport()
   const { agentOpen } = useChromeLayout()
   const [coachHintDismissed, setCoachHintDismissed] = useState<boolean>(
@@ -751,6 +798,11 @@ function StudyThreadWorkspace({ threadId }: { threadId: string }) {
   }
 
   const { thread, artifactNoteState, sourceState, activeChallenge, schedule } = bundle
+  const panePhases: Record<ThreadPaneId, PaneContentPhase> = {
+    explain: paneContent.explain.phase,
+    note: deriveNotePanePhase(artifactNoteState, draft),
+    practice: paneContent.practice.phase,
+  }
   const dueDateLabel = formatDueLabel(schedule?.dueAt ?? null)
   const showEmptyDraftCoachHint = emptyDraftCoachHint && !draft.body.trim()
   const isPaneVisible = (pane: ThreadPaneId) =>
@@ -812,6 +864,8 @@ function StudyThreadWorkspace({ threadId }: { threadId: string }) {
                 key={pane.id}
                 type="button"
                 aria-pressed={active}
+                aria-label={pane.label}
+                aria-describedby={`thread-pane-status-toolbar-${pane.id}`}
                 variant={active ? 'secondary' : 'ghost'}
                 className="h-8 min-h-8 shrink-0 whitespace-nowrap px-3 text-xs"
                 onClick={() => togglePane(pane.id)}
@@ -822,6 +876,11 @@ function StudyThreadWorkspace({ threadId }: { threadId: string }) {
                   <Icon className="h-3.5 w-3.5" aria-hidden="true" />
                 )}
                 <span>{pane.label}</span>
+                <PaneStatusText
+                  pane={pane.id}
+                  phase={panePhases[pane.id]}
+                  surface="toolbar"
+                />
               </Button>
             )
           })}
@@ -868,12 +927,24 @@ function StudyThreadWorkspace({ threadId }: { threadId: string }) {
                       type="button"
                       role="tab"
                       aria-selected={selected}
+                      aria-label={pane.label}
+                      aria-describedby={`thread-pane-status-tabs-${pane.id}`}
                       variant={selected ? 'secondary' : 'ghost'}
                       className="min-h-11 shrink-0 whitespace-nowrap px-2.5 text-xs"
                       onClick={() => setActiveCompactPane(pane.id)}
                     >
-                      <Icon className="h-3.5 w-3.5" aria-hidden="true" />
-                      <span>{pane.label}</span>
+                      {/* 窄屏宽度不变：状态词换行放在标签下方，而不是追加在右侧。 */}
+                      <span className="flex flex-col items-center gap-0.5 leading-tight">
+                        <span className="flex items-center gap-1">
+                          <Icon className="h-3.5 w-3.5" aria-hidden="true" />
+                          <span>{pane.label}</span>
+                        </span>
+                        <PaneStatusText
+                          pane={pane.id}
+                          phase={panePhases[pane.id]}
+                          surface="tabs"
+                        />
+                      </span>
                     </Button>
                   )
                 })}

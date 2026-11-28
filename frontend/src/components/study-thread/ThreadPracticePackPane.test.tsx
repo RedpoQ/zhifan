@@ -1,0 +1,197 @@
+import { fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { MemoryRouter } from 'react-router-dom'
+import { beforeEach, describe, expect, it, vi } from 'vitest'
+
+import { ThreadPracticePackPane } from '@/components/study-thread/ThreadPracticePackPane'
+import {
+  generatePracticePack,
+  getPracticePack,
+  StudyThreadApiError,
+  submitPracticePackItem,
+  type PracticePack,
+  type PracticePackReadResponse,
+  type PracticePackResponse,
+} from '@/lib/clients/study-threads'
+import { paneContentStore } from '@/lib/study-thread/pane-content-state'
+
+vi.mock('@/lib/clients/study-threads', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('@/lib/clients/study-threads')>()
+  return {
+    ...actual,
+    getPracticePack: vi.fn(),
+    generatePracticePack: vi.fn(),
+    submitPracticePackItem: vi.fn(),
+  }
+})
+
+const getPackMock = vi.mocked(getPracticePack)
+const generatePackMock = vi.mocked(generatePracticePack)
+const submitItemMock = vi.mocked(submitPracticePackItem)
+
+const THREAD_ID = 'thread-practice-1'
+
+function pack(prompt = '相关性能否直接推出因果？', packId = 'pack-1'): PracticePack {
+  return {
+    packId,
+    hint: null,
+    items: [
+      {
+        itemId: 'item-1',
+        questionId: 'q-1',
+        kind: 'true_false',
+        prompt,
+        options: [
+          { key: 'A', label: '能' },
+          { key: 'B', label: '不能' },
+        ],
+      },
+    ],
+  }
+}
+
+function readResponse(nextPack: PracticePack | null): PracticePackReadResponse {
+  return {
+    threadId: THREAD_ID,
+    unitId: null,
+    status: nextPack ? 'ready' : 'missing',
+    pack: nextPack,
+    submissions: {},
+  }
+}
+
+function generateResponse(nextPack: PracticePack): PracticePackResponse {
+  return { threadId: THREAD_ID, unitId: null, status: 'ready', pack: nextPack }
+}
+
+function renderPane() {
+  return render(
+    <MemoryRouter>
+      <ThreadPracticePackPane
+        threadId={THREAD_ID}
+        checkpoints={[]}
+        onAppendToNote={vi.fn()}
+      />
+    </MemoryRouter>,
+  )
+}
+
+beforeEach(() => {
+  paneContentStore.resetForTests()
+  getPackMock.mockReset()
+  generatePackMock.mockReset()
+  submitItemMock.mockReset()
+})
+
+describe('ThreadPracticePackPane 内容状态（#189）', () => {
+  it('未生成时给出主操作，生成成功后题目进入已就绪', async () => {
+    getPackMock.mockResolvedValue(readResponse(null))
+    generatePackMock.mockResolvedValue(generateResponse(pack()))
+
+    renderPane()
+
+    const generate = await screen.findByRole('button', { name: '生成本节练习' })
+    expect(paneContentStore.read(THREAD_ID).practice.phase).toBe('idle')
+
+    fireEvent.click(generate)
+
+    expect(await screen.findByText('相关性能否直接推出因果？')).toBeInTheDocument()
+    expect(paneContentStore.read(THREAD_ID).practice.phase).toBe('ready')
+    // 首次出题是内容寻址，不额外付一次模型调用。
+    expect(generatePackMock).toHaveBeenCalledWith(THREAD_ID, {})
+  })
+
+  it('首次出题走内容寻址，已有题包时「换一组」真的追加新版本', async () => {
+    getPackMock.mockResolvedValue(readResponse(pack('已有题目')))
+    generatePackMock.mockResolvedValue(generateResponse(pack('新题目', 'pack-2')))
+
+    renderPane()
+    expect(await screen.findByText('已有题目')).toBeInTheDocument()
+
+    fireEvent.click(screen.getByRole('button', { name: '换一组练习' }))
+
+    expect(await screen.findByText('新题目')).toBeInTheDocument()
+    expect(generatePackMock).toHaveBeenCalledTimes(1)
+    const [, input] = generatePackMock.mock.calls[0]
+    expect(input).toMatchObject({ regenerate: true })
+    expect(typeof (input as { idempotencyKey?: string }).idempotencyKey).toBe('string')
+    expect((input as { idempotencyKey?: string }).idempotencyKey).not.toBe('')
+  })
+
+  it('出题失败保留已有题目、给出重试，且不显示原始 HTTP 文案', async () => {
+    getPackMock.mockResolvedValue(readResponse(pack('已有题目')))
+    generatePackMock.mockRejectedValueOnce(new Error('HTTP 502 Bad Gateway'))
+    generatePackMock.mockResolvedValueOnce(generateResponse(pack('重试后的题目', 'pack-2')))
+
+    renderPane()
+    expect(await screen.findByText('已有题目')).toBeInTheDocument()
+
+    fireEvent.click(screen.getByRole('button', { name: '换一组练习' }))
+
+    const alert = await screen.findByTestId('practice-failure')
+    expect(alert).toHaveTextContent('生成练习失败，已有题目已保留，可重试。')
+    expect(alert).not.toHaveTextContent('502')
+    // 旧题目仍在，可继续作答
+    expect(screen.getByText('已有题目')).toBeInTheDocument()
+    expect(paneContentStore.read(THREAD_ID).practice.phase).toBe('failed')
+
+    fireEvent.click(screen.getByRole('button', { name: '重试出题' }))
+    expect(await screen.findByText('重试后的题目')).toBeInTheDocument()
+    await waitFor(() => {
+      expect(screen.queryByTestId('practice-failure')).not.toBeInTheDocument()
+    })
+  })
+
+  it('模型未配置时复用 ModelGuidance，而不是把后端码值当文案', async () => {
+    getPackMock.mockResolvedValue(readResponse(null))
+    generatePackMock.mockRejectedValue(
+      new StudyThreadApiError('还没有可用的模型。', 'MODEL_NOT_CONFIGURED', 503, {
+        reason: 'no_active_provider',
+      }),
+    )
+
+    renderPane()
+    fireEvent.click(await screen.findByRole('button', { name: '生成本节练习' }))
+
+    const alert = await screen.findByTestId('practice-failure')
+    expect(alert).toHaveAttribute('data-failure-kind', 'model')
+    expect(alert).toHaveTextContent('还没有选择 Agent 使用的提供商')
+    expect(alert).not.toHaveTextContent('MODEL_NOT_CONFIGURED')
+  })
+
+  it('作答失败不影响题包相位，题包仍可继续作答', async () => {
+    getPackMock.mockResolvedValue(readResponse(pack()))
+    submitItemMock.mockRejectedValueOnce(new Error('fetch failed'))
+    submitItemMock.mockResolvedValueOnce({
+      status: 'applied',
+      itemId: 'item-1',
+      questionId: 'q-1',
+      unitId: 'unit-1',
+      cardId: 'card-1',
+      result: 'correct',
+      selectedKey: 'B',
+      selectedLabel: '不能',
+      correctKey: 'B',
+      correctLabel: '不能',
+      correctExplanation: '相关性不排除混杂因素。',
+      hintUsed: false,
+      wrongOrHint: false,
+    })
+
+    renderPane()
+    expect(await screen.findByText('相关性能否直接推出因果？')).toBeInTheDocument()
+
+    fireEvent.click(screen.getByRole('button', { name: /不能/ }))
+
+    const alert = await screen.findByTestId('practice-submit-failure')
+    expect(alert).toHaveTextContent('提交作答失败，请重试。')
+    expect(paneContentStore.read(THREAD_ID).practice.phase).toBe('ready')
+
+    fireEvent.click(screen.getByRole('button', { name: /不能/ }))
+
+    expect(await screen.findByText('回答正确')).toBeInTheDocument()
+    expect(paneContentStore.read(THREAD_ID).practice.submissions['item-1']).toBeDefined()
+    await waitFor(() => {
+      expect(screen.queryByTestId('practice-submit-failure')).not.toBeInTheDocument()
+    })
+  })
+})

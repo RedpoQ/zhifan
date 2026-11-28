@@ -35,7 +35,7 @@ IMPLEMENTED 表示源码存在；INTEGRATED 表示正式调用链静态接通；
 | Transport 与 IPC | 已合入 main；不是“下一阶段才迁移” | 新能力仍须验证两种传输与失败路径；代码存在不等于当前包已验收 |
 | 凭据隔离 | DPAPI/独立 secret store 已存在 | 不等于完整安全评估，不能改回普通配置或日志 |
 | 首页与导航 | 浏览器根路由 `/` 渲染 `StudyThreadsEntryPage`（学习线程首页，`frontend/src/routes/index.tsx:46`）；一级入口只有「开始新学习」（`frontend/src/lib/routes.ts:85`），底部是「资料库 / 历史笔记」，设置固定底部；`/overview`、`/goals`、`/review`、`/notes`、`/learning`、`/threads`、`/analysis`、`/read`、`/recall`、`/history`、`/study`、`/upload` 仍注册可达 | **与 PRD §5 / UX_BASELINE 的「四项一级导航」不一致**：导航产品决定未落 main（开放 PR #135）。按本行事实读代码，不要把任一侧当新规范 |
-| 学习线程工作台 | `StudyThreadPage` 三类窗格（讲解 / 笔记 / 练习，`openPanes`）、线程列表、断点与下一步、题目标准判定、按题绑定工件与跨天恢复的持久化（`study_threads`/`checkpoints`/`challenges`/`receipts`，m0020–m0022） | 窗格类型是**当前实现**，不是目标 UX；教练决策与「按具体内容自由开窗」仍是提案（PR #135） |
+| 学习线程工作台 | `StudyThreadPage` 三类窗格（讲解 / 笔记 / 练习，`openPanes`）、线程列表、断点与下一步、题目标准判定、按题绑定工件与跨天恢复的持久化（`study_threads`/`checkpoints`/`challenges`/`receipts`，m0020–m0022）；每个窗格的内容相位（未生成 / 读取中 / 生成中 / 已就绪 / 失败）由 `frontend/src/lib/study-thread/pane-content-state.ts` 统一持有，顶部标签显示该相位（#189） | 窗格类型是**当前实现**，不是目标 UX；教练决策与「按具体内容自由开窗」仍是提案（PR #135） |
 | 启动界面 | 独立启动台已移除；启动门 `AppStartupGate` 负责启动/重试，诊断入口在设置页 | 失败重试与诊断的 Windows 真机验收未收口（issue #76） |
 | 统一 Agent、工件与 OpenUI | Agent run 生命周期、对话消息、工具策略快照、动作确认/授权、工件创建（`artifacts`，`renderer_kind` 区分 openui/lesson/interactive_html）、用量记账、启动期 DSH 装配已有代码与路由（`/api/agent/*`、`/api/artifacts`） | 默认无运行时（`no_runtime`，需配置 `ZHIFAN_DSH_BIN`）；交互式教学与教练决策仍是提案；工具读权限边界见开放 PR #136 |
 | 模型配置 | 已有配置、连接测试及 OpenAI-compatible 适配 | 多配置、所有网关、订阅额度统计和教学质量须各自验证 |
