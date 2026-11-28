@@ -9,6 +9,7 @@ import {
 } from '@/components/reading'
 import { SourcePicker } from '@/components/study-thread/SourcePicker'
 import { Button } from '@/components/ui/button'
+import { Icon } from '@/components/ui/icon'
 import { getLearningUnitReading } from '@/lib/api'
 import type { ReadingResponse } from '@/lib/api-types'
 import type { SourceState, StudyThreadSourceRef } from '@/lib/clients/study-threads'
@@ -102,13 +103,13 @@ export function ThreadSourcePane({
     <div className="space-y-4">
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div className="flex items-center gap-2 text-xs text-[var(--secondary)]">
-          <BookOpen className="h-3.5 w-3.5 text-[var(--primary)]" />
+          <Icon icon={BookOpen} className="h-5 w-5 text-[var(--primary)]" />
           {sourceState.status === 'ready' && reading ? (
             <span>
               {reading.documentTitle} · {reading.unitTitle}
             </span>
           ) : sourceState.status === 'none' ? (
-            <span>未绑定资料位置（无资料也可独立推进写作与演练）</span>
+            <span>未绑定资料位置</span>
           ) : (
             <span className="text-[var(--warning-text)]">原文定位需要更新</span>
           )}
@@ -135,10 +136,10 @@ export function ThreadSourcePane({
       {sourceState.status === 'missing' || sourceState.status === 'unlocatable' ? (
         <div
           role="alert"
-          className="space-y-2 rounded-card border border-[var(--warning-border)] bg-[var(--warning-bg)] p-3.5 text-sm text-[var(--warning-text)]"
+          className="space-y-2 border-l-2 border-[var(--warning-border)] bg-[var(--warning-bg)] p-4 text-sm text-[var(--warning-text)]"
         >
           <div className="flex items-center gap-2 font-medium">
-            <AlertCircle className="h-4 w-4 shrink-0" />
+            <Icon icon={AlertCircle} />
             <span>{sourceState.status === 'missing' ? '关联资料已缺失' : '原文段落定位已失效'}</span>
           </div>
           <p className="text-xs leading-relaxed">{sourceDetailLabel(sourceState.detail)}</p>
@@ -154,11 +155,9 @@ export function ThreadSourcePane({
         </div>
       ) : sourceState.status === 'none' ? (
         !editingSource && (
-          <div className="rounded-card border border-[var(--border)] bg-[var(--surface)] p-4 text-sm text-[var(--secondary)]">
-            <p className="leading-relaxed">
-              这条学习线程当前不依赖外部教材，你可以直接和教练推演或对照草稿。如果有对应材料，随时点右上角「绑定资料」。
-            </p>
-          </div>
+          <p className="py-2 text-sm text-[var(--secondary)]">
+            未绑定资料位置，无资料也可继续写作与演练。
+          </p>
         )
       ) : readingError ? (
         <ReadingErrorAlert error={readingError} documentId={documentId} onRetry={handleRetryReading} />
@@ -169,51 +168,48 @@ export function ThreadSourcePane({
       ) : (
         <div className="space-y-3">
           {reading.blocks.length > 0 && (
-            <div className="space-y-2 rounded-card border border-[var(--border)] bg-[var(--paper)] p-3">
-              <p className="text-xs font-medium text-[var(--secondary)]">
-                摘取原文段落到「确认经过」作为依据，或让右栏 AI 解释该段：
-              </p>
-              <div className="flex flex-wrap gap-1.5">
-                {reading.blocks.slice(0, 4).map((block, index) => (
-                  <div key={block.id} className="inline-flex items-center gap-1">
+            <div className="flex flex-wrap gap-2 border-b border-[var(--border-soft)] pb-3">
+              {reading.blocks.slice(0, 4).map((block, index) => (
+                <div key={block.id} className="inline-flex items-center gap-1">
+                  <Button
+                    type="button"
+                    variant="ghost"
+                    className="h-8 min-h-0 px-2 text-xs"
+                    onClick={() => {
+                      const targetChunk = block.chunkIds[0] ?? chunkId ?? undefined
+                      onQuoteEvidence({
+                        evidenceQuote: block.text.slice(0, 220),
+                        sourceRef: {
+                          documentId: reading.documentId,
+                          learningUnitId: reading.learningUnitId,
+                          ...(targetChunk ? { chunkId: targetChunk } : {}),
+                          ...(reading.contentRevisionId
+                            ? { contentRevisionId: reading.contentRevisionId }
+                            : {}),
+                        },
+                      })
+                    }}
+                  >
+                    <Icon icon={Quote} className="h-5 w-5" />
+                    引第 {index + 1} 段
+                  </Button>
+                  {onExplainExcerpt && (
                     <Button
                       type="button"
-                      variant="secondary"
-                      onClick={() => {
-                        const targetChunk = block.chunkIds[0] ?? chunkId ?? undefined
-                        onQuoteEvidence({
-                          evidenceQuote: block.text.slice(0, 220),
-                          sourceRef: {
-                            documentId: reading.documentId,
-                            learningUnitId: reading.learningUnitId,
-                            ...(targetChunk ? { chunkId: targetChunk } : {}),
-                            ...(reading.contentRevisionId
-                              ? { contentRevisionId: reading.contentRevisionId }
-                              : {}),
-                          },
+                      variant="ghost"
+                      className="h-8 min-h-0 px-2 text-xs"
+                      onClick={() =>
+                        onExplainExcerpt({
+                          excerpt: block.text.slice(0, 400),
+                          sourceTitle: `${reading.documentTitle} · ${reading.unitTitle}`,
                         })
-                      }}
+                      }
                     >
-                      <Quote className="mr-1 h-3 w-3" />
-                      引第 {index + 1} 段
+                      解释第 {index + 1} 段
                     </Button>
-                    {onExplainExcerpt && (
-                      <Button
-                        type="button"
-                        variant="ghost"
-                        onClick={() =>
-                          onExplainExcerpt({
-                            excerpt: block.text.slice(0, 400),
-                            sourceTitle: `${reading.documentTitle} · ${reading.unitTitle}`,
-                          })
-                        }
-                      >
-                        解释第 {index + 1} 段
-                      </Button>
-                    )}
-                  </div>
-                ))}
-              </div>
+                  )}
+                </div>
+              ))}
             </div>
           )}
           <ReadingBlocks reading={reading} chunkId={chunkId} />

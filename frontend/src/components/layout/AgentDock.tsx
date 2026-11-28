@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState, type KeyboardEvent, type ReactNode, type RefObject } from 'react'
-import { Send, Square, X } from 'lucide-react'
+import { ArrowDown, Send, Square, X } from 'lucide-react'
 import { Link, useLocation, useNavigate } from 'react-router-dom'
 
 import { AgentToggle } from '@/components/layout/AgentToggle'
@@ -42,6 +42,7 @@ import {
   threadWorkbenchBridge,
   useThreadWorkbenchBridge,
 } from '@/lib/study-thread/thread-workbench-bridge'
+import { useStreamingAutoscroll } from '@/lib/use-streaming-autoscroll'
 import { cn } from '@/lib/utils'
 
 /**
@@ -120,7 +121,7 @@ function AgentStateArea({
       role={role}
       data-testid={testId}
       data-state={state}
-      className="flex min-h-0 flex-1 flex-col gap-2 overflow-y-auto px-4 py-6 text-sm text-[var(--secondary)] focus:outline-none"
+      className="flex min-h-0 flex-1 flex-col gap-2 overflow-y-auto px-4 py-6 text-sm text-[var(--secondary)] focus-visible:outline-2 focus-visible:outline-[var(--ring)]"
     >
       <p
         className="font-semibold text-[var(--ink)]"
@@ -346,14 +347,14 @@ function MessageBubble({
       ) : null}
       {isAssistant && finished && message.content.trim() ? (
         <div className="flex flex-wrap gap-1">
-          <Button variant="ghost" className="h-7 min-h-0 px-2 text-xs" onClick={() => onSaveNote(message)}>
+          <Button variant="ghost" className="h-8 min-h-0 px-2 text-xs" onClick={() => onSaveNote(message)}>
             保存为笔记…
           </Button>
           {/* 线程里把教练原话一键追加到当前草稿，保留在既有草稿存储中。 */}
           {onCaptureCheckpoint ? (
             <Button
               variant="ghost"
-              className="h-7 min-h-0 px-2 text-xs"
+              className="h-8 min-h-0 px-2 text-xs"
               data-testid="agent-append-to-draft"
               onClick={() => onCaptureCheckpoint(message.content.trim())}
             >
@@ -396,7 +397,7 @@ function NoteDraftEditor({ note }: { note: AgentNoteDraft }) {
   return (
     <section
       data-testid="agent-note-draft"
-      className="mt-2 space-y-2 rounded-xl border border-[var(--border)] bg-[var(--surface-soft)] p-3"
+      className="mt-2 space-y-2 rounded-card border border-[var(--border)] bg-[var(--surface-soft)] p-3"
     >
       <p className="text-xs font-semibold text-[var(--ink)]">保存为笔记（先确认内容）</p>
       <label className="block text-xs text-[var(--secondary)]" htmlFor="agent-note-title">标题</label>
@@ -408,7 +409,7 @@ function NoteDraftEditor({ note }: { note: AgentNoteDraft }) {
           setTitle(event.target.value)
           agentSession.updateNoteDraft({ title: event.target.value })
         }}
-        className="w-full rounded-lg border border-[var(--border)] bg-[var(--panel-bg)] px-2 py-1 text-sm text-[var(--ink)]"
+        className="w-full rounded-control border border-[var(--border)] bg-[var(--panel-bg)] px-2 py-1 text-sm text-[var(--ink)] focus-visible:outline-2 focus-visible:outline-[var(--ring)]"
       />
       <label className="block text-xs text-[var(--secondary)]" htmlFor="agent-note-body">正文</label>
       <textarea
@@ -419,7 +420,7 @@ function NoteDraftEditor({ note }: { note: AgentNoteDraft }) {
           setBody(event.target.value)
           agentSession.updateNoteDraft({ body: event.target.value })
         }}
-        className="w-full resize-y rounded-lg border border-[var(--border)] bg-[var(--panel-bg)] px-2 py-1 text-sm text-[var(--ink)]"
+        className="w-full resize-y rounded-control border border-[var(--border)] bg-[var(--panel-bg)] px-2 py-1 text-sm text-[var(--ink)] focus-visible:outline-2 focus-visible:outline-[var(--ring)]"
       />
       {note.error ? (
         <p role="alert" data-testid="agent-note-error" className="text-xs text-[var(--secondary)]">{note.error}</p>
@@ -555,18 +556,18 @@ function LearningStateView({
       <summary className="cursor-pointer select-none text-[var(--secondary)] hover:text-[var(--ink)]">
         {status === 'prepared' ? '查看即将附带的学习记录详情' : '查看本轮已发送的学习记录详情'}
       </summary>
-      <div className="mt-2 space-y-1 border-t border-[var(--border-soft)] pt-1.5">
+      <div className="mt-2 space-y-1 border-t border-[var(--border-soft)] pt-2">
         <p data-testid={`agent-learning-state-${status}-title`} className="text-[var(--secondary)]">
           {status === 'prepared'
             ? '准备发送（发送前预览，尚未发出）'
             : `本轮实际发送（记录编号 ${runId ?? '未知'}）`}
         </p>
         {Object.keys(state).map((group) => (
-          <div key={group} data-testid={`agent-learning-state-group-${group}`} className="space-y-0.5">
+          <div key={group} data-testid={`agent-learning-state-group-${group}`} className="space-y-1">
             <p className="text-[var(--ink)]">
               {STATE_GROUP_LABELS[group] ?? group}
             </p>
-            <dl className="space-y-0.5 pl-2">
+            <dl className="space-y-1 pl-2">
               {fields
                 .filter((field) => field.path === group || /^[^.[]+/.exec(field.path)?.[0] === group)
                 .map((field, index) => {
@@ -693,7 +694,7 @@ function ToolActionPanel({
       data-testid="agent-tool-actions"
       data-state={awaitingConfirmation ? 'awaiting_confirmation' : 'settled'}
       aria-label={awaitingConfirmation ? '等待确认的改动' : '这次对话里的内容改动'}
-      className="space-y-2 rounded-card border border-[var(--brand-border)] bg-[var(--brand-blue-soft)] p-2.5 text-xs"
+      className="space-y-2 rounded-card border border-[var(--brand-border)] bg-[var(--brand-blue-soft)] p-3 text-xs"
     >
       <p className="font-semibold text-[var(--ink)]">
         {awaitingConfirmation ? '教练想改动你的学习内容，需要你确认' : '这次对话里的内容改动'}
@@ -703,7 +704,7 @@ function ToolActionPanel({
           这次对话停在等待确认，但还没有读到要改动什么；如果一直停在这里，可以点「停止」。
         </p>
       ) : (
-        <ul className="space-y-2.5">
+        <ul className="space-y-3">
           {toolActions.map((action) => {
             const state = describeActionState(action)
             const busy = working === action.actionId
@@ -769,7 +770,7 @@ function ToolActionPanel({
                   </p>
                 ) : null}
                 {canDecide ? (
-                  <div className="flex flex-wrap items-center gap-1.5">
+                  <div className="flex flex-wrap items-center gap-2">
                     <Button
                       type="button"
                       variant="primary"
@@ -948,12 +949,12 @@ function LearningContextSection() {
           </Button>
         </div>
         {context.error ? (
-          <p role="status" data-testid="agent-context-error" className="mt-1.5 text-xs leading-5 text-[var(--secondary)]">
+          <p role="status" data-testid="agent-context-error" className="mt-2 text-xs leading-5 text-[var(--secondary)]">
             {context.error}
           </p>
         ) : null}
         {context.stale ? (
-          <div className="mt-1.5 space-y-1">
+          <div className="mt-2 space-y-1">
             <p role="status" data-testid="agent-context-stale" className="text-xs leading-5 text-[var(--secondary)]">
               草稿或课题内容有更新，确认同步后再继续发送。
             </p>
@@ -1118,7 +1119,7 @@ function LearningContextSection() {
             {context.preview.material.excerpt}
           </pre>
           {context.preview.material.limitations.length ? (
-            <ul data-testid="agent-context-limitations" className="space-y-0.5 text-xs leading-5 text-[var(--secondary)]">
+            <ul data-testid="agent-context-limitations" className="space-y-1 text-xs leading-5 text-[var(--secondary)]">
               {context.preview.material.limitations.map((limitation) => (
                 <li key={limitation}>材料限制：{limitation}</li>
               ))}
@@ -1218,8 +1219,24 @@ function AgentComposer({ focusToken = 0 }: { focusToken?: number }) {
    */
   const [draft, setDraft] = useState(() => agentSession.getDraft())
   const inputRef = useRef<HTMLTextAreaElement | null>(null)
+  const scrollContainerRef = useRef<HTMLDivElement | null>(null)
   const replyEndRef = useRef<HTMLDivElement | null>(null)
   const lastFocusedTokenRef = useRef(0)
+
+  const events = snapshot?.events ?? []
+  const reply = events
+    .filter((event) => event.type === 'text_delta')
+    .map((event) => {
+      const text = event.payload.text
+      return typeof text === 'string' ? text : ''
+    })
+    .join('')
+
+  const { autoScrollPaused, handleScroll, scrollToBottom } = useStreamingAutoscroll({
+    containerRef: scrollContainerRef,
+    endRef: replyEndRef,
+    contentKey: `${messages.length}:${snapshot?.runId ?? ''}:${reply.length}`,
+  })
 
   useEffect(() => {
     if (focusToken === 0 || focusToken === lastFocusedTokenRef.current) return
@@ -1229,12 +1246,6 @@ function AgentComposer({ focusToken = 0 }: { focusToken?: number }) {
       replyEndRef.current.scrollIntoView({ block: 'nearest' })
     }
   }, [focusToken])
-
-  useEffect(() => {
-    if (typeof replyEndRef.current?.scrollIntoView === 'function') {
-      replyEndRef.current.scrollIntoView({ block: 'nearest' })
-    }
-  }, [snapshot?.runId, messages.length])
 
   async function submit() {
     const accepted = await agentSession.send(draft)
@@ -1265,7 +1276,6 @@ function AgentComposer({ focusToken = 0 }: { focusToken?: number }) {
   // 否则前一条就再也看不见、也无法从 UI 取消。
   const runActive = snapshot !== null && !TERMINAL_RUN_STATES.has(snapshot.state)
 
-  const events = snapshot?.events ?? []
   const liveArtifactId =
     [...events]
       .reverse()
@@ -1277,13 +1287,6 @@ function AgentComposer({ focusToken = 0 }: { focusToken?: number }) {
       .find((id): id is string => Boolean(id && id.trim())) ?? null
   // 刷新/重开面板后实时事件已不在内存；取服务端历史恢复出的本对话最后一张卡片。
   const latestArtifactId = liveArtifactId ?? artifactIds[artifactIds.length - 1] ?? null
-  const reply = events
-    .filter((event) => event.type === 'text_delta')
-    .map((event) => {
-      const text = event.payload.text
-      return typeof text === 'string' ? text : ''
-    })
-    .join('')
   // Once the durable transcript contains this run's reply, the streamed copy is a
   // duplicate: the stored message is the fact.
   const runId = snapshot?.runId
@@ -1311,7 +1314,13 @@ function AgentComposer({ focusToken = 0 }: { focusToken?: number }) {
   return (
     <div className="flex min-h-0 min-w-0 flex-1 flex-col">
       <LearningContextSection />
-      <div className="min-h-0 min-w-0 flex-1 space-y-3 overflow-y-auto overflow-x-hidden px-3 py-3 text-sm">
+      <div className="relative flex min-h-0 min-w-0 flex-1 flex-col">
+      <div
+        ref={scrollContainerRef}
+        onScroll={handleScroll}
+        data-testid="agent-messages"
+        className="min-h-0 min-w-0 flex-1 space-y-3 overflow-y-auto overflow-x-hidden px-3 py-3 text-sm"
+      >
         <div className="flex items-center justify-between">
           <p className="text-xs text-[var(--secondary)]" data-testid="agent-conversation-state">
             {conversationId ? '已恢复这次对话，可以接着问。' : '还没有对话，发送后开始。'}
@@ -1321,7 +1330,7 @@ function AgentComposer({ focusToken = 0 }: { focusToken?: number }) {
           {!inThread ? (
             <Button
               variant="ghost"
-              className="h-7 min-h-0 px-2 text-xs"
+              className="h-8 min-h-0 px-2 text-xs"
               data-testid="agent-new-conversation"
               onClick={() => agentSession.newConversation()}
               // A slow restore must not trap the user: the store's generation guard
@@ -1337,7 +1346,7 @@ function AgentComposer({ focusToken = 0 }: { focusToken?: number }) {
             {challengeFactsView ? (
               <div
                 data-testid="agent-thread-feedback-bridge"
-                className="space-y-1.5 rounded-card border border-[var(--border)] bg-[var(--panel-bg)] p-2.5 text-xs"
+                className="space-y-2 rounded-card border border-[var(--border)] bg-[var(--panel-bg)] p-3 text-xs"
               >
                 <div className="flex items-center justify-between gap-2">
                   <span className="font-semibold text-[var(--ink)]">
@@ -1364,7 +1373,7 @@ function AgentComposer({ focusToken = 0 }: { focusToken?: number }) {
             ) : bridge.challengePromptBody ? (
               <div
                 data-testid="agent-thread-challenge-bridge"
-                className="flex items-center justify-between gap-2 rounded-card border border-[var(--brand-border)] bg-[var(--brand-blue-soft)] p-2.5 text-xs"
+                className="flex items-center justify-between gap-2 rounded-card border border-[var(--brand-border)] bg-[var(--brand-blue-soft)] p-3 text-xs"
               >
                 <div className="min-w-0">
                   <p className="font-medium text-[var(--ink)]">中央有待作答检验题</p>
@@ -1388,7 +1397,7 @@ function AgentComposer({ focusToken = 0 }: { focusToken?: number }) {
               <div
                 role="status"
                 data-testid="agent-thread-artifact-notice"
-                className="flex items-center justify-between gap-2 rounded-card border border-[var(--border)] bg-[var(--paper)] px-2.5 py-2 text-xs"
+                className="flex items-center justify-between gap-2 rounded-card border border-[var(--border)] bg-[var(--paper)] px-3 py-2 text-xs"
               >
                 <span className="text-[var(--ink)]">
                   已生成 {pendingArtifactIds.length} 份交互图解（未打断当前编辑）
@@ -1410,7 +1419,7 @@ function AgentComposer({ focusToken = 0 }: { focusToken?: number }) {
               <div
                 role="status"
                 data-testid="agent-thread-new-challenge-notice"
-                className="flex items-center justify-between gap-2 rounded-card border border-[var(--border)] bg-[var(--paper)] px-2.5 py-2 text-xs"
+                className="flex items-center justify-between gap-2 rounded-card border border-[var(--border)] bg-[var(--paper)] px-3 py-2 text-xs"
               >
                 <span className="text-[var(--ink)]">新检验题已就绪</span>
                 <Button
@@ -1449,10 +1458,24 @@ function AgentComposer({ focusToken = 0 }: { focusToken?: number }) {
         ) : null}
         {snapshot ? (
           <>
-            <p className="text-xs text-[var(--secondary)]" data-testid="agent-run-state" data-state={snapshot.state}>
-              {RUN_STATE_LABELS[snapshot.state] ?? '处理中…'}
-              {snapshot.error ? ` · ${snapshot.error}` : ''}
-            </p>
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <p className="text-xs text-[var(--secondary)]" data-testid="agent-run-state" data-state={snapshot.state}>
+                {RUN_STATE_LABELS[snapshot.state] ?? '处理中…'}
+                {snapshot.error ? ` · ${snapshot.error}` : ''}
+              </p>
+              {canStop ? (
+                <Button
+                  type="button"
+                  variant="ghost"
+                  data-testid="agent-stop-streaming"
+                  onClick={() => void agentSession.stop()}
+                  className="h-8 min-h-0 px-2 text-xs text-[var(--error-text)] hover:bg-[var(--error-bg)]"
+                >
+                  <Icon icon={Square} className="h-5 w-5" iconClassName="fill-current" />
+                  停止生成
+                </Button>
+              ) : null}
+            </div>
             {snapshot.state === 'awaiting_confirmation' || toolActions.length > 0 ? (
               <ToolActionPanel
                 toolActions={toolActions}
@@ -1509,12 +1532,12 @@ function AgentComposer({ focusToken = 0 }: { focusToken?: number }) {
         ) : null}
         {note ? <NoteDraftEditor key={note.runId} note={note} /> : null}
         {error ? (
-          <div role="alert" className="space-y-2 rounded-xl border border-[var(--border)] bg-[var(--surface-soft)] p-2 text-[var(--secondary)]">
+          <div role="alert" className="space-y-2 rounded-card border border-[var(--border)] bg-[var(--surface-soft)] p-2 text-[var(--secondary)]">
             <p>{error}</p>
             {blockedRunId ? (
               <Button
                 variant="secondary"
-                className="h-7 min-h-0 px-2 text-xs"
+                className="h-8 min-h-0 px-2 text-xs"
                 data-testid="agent-stop-blocked"
                 onClick={() => void agentSession.stopBlockedRun()}
               >
@@ -1526,6 +1549,19 @@ function AgentComposer({ focusToken = 0 }: { focusToken?: number }) {
         <div ref={replyEndRef} />
 
       </div>
+      {autoScrollPaused ? (
+        <Button
+          type="button"
+          variant="secondary"
+          data-testid="agent-scroll-to-bottom"
+          onClick={scrollToBottom}
+          className="absolute right-3 bottom-3 h-8 min-h-0 px-3 text-xs shadow-card"
+        >
+          <Icon icon={ArrowDown} className="h-5 w-5" />
+          回到底部
+        </Button>
+      ) : null}
+      </div>
       <form
         className="shrink-0 space-y-2 border-t border-[var(--border)] p-3"
         onSubmit={(event) => {
@@ -1534,7 +1570,7 @@ function AgentComposer({ focusToken = 0 }: { focusToken?: number }) {
         }}
       >
         <div data-testid="agent-teaching-mode" className="space-y-1">
-          <div className="flex flex-wrap items-center gap-1.5">
+          <div className="flex flex-wrap items-center gap-2">
             {TEACHING_MODE_OPTIONS.map((option) => {
               const active = teachingMode === option.mode
               return (
@@ -1546,7 +1582,7 @@ function AgentComposer({ focusToken = 0 }: { focusToken?: number }) {
                   title={option.hint}
                   onClick={() => agentSession.setTeachingMode(option.mode)}
                   className={cn(
-                    'rounded-control border px-2.5 py-1 text-xs transition-colors',
+                    'rounded-control border px-3 py-1 text-xs transition-colors focus-visible:outline-2 focus-visible:outline-[var(--ring)]',
                     active
                       ? 'border-[var(--primary)] bg-[var(--surface-container)] font-semibold text-[var(--on-primary-fixed)]'
                       : 'border-[var(--border)] bg-[var(--panel-bg)] text-[var(--secondary)] hover:bg-[var(--state-hover)] hover:text-[var(--ink)]',
@@ -1557,8 +1593,8 @@ function AgentComposer({ focusToken = 0 }: { focusToken?: number }) {
               )
             })}
           </div>
-          <div className="flex flex-wrap items-center gap-1.5">
-            <p data-testid="agent-mode-hint" className="text-[11px] leading-4 text-[var(--secondary)]">
+          <div className="flex flex-wrap items-center gap-2">
+            <p data-testid="agent-mode-hint" className="text-xs leading-4 text-[var(--secondary)]">
               {TEACHING_MODE_OPTIONS.find((option) => option.mode === teachingMode)?.hint}
             </p>
             {/* 独立练习是个可以**结束**的状态，而不是只能等作答：一个自然出口，
@@ -1567,7 +1603,7 @@ function AgentComposer({ focusToken = 0 }: { focusToken?: number }) {
               <Button
                 type="button"
                 variant="ghost"
-                className="h-6 min-h-0 px-1.5 text-[11px] underline underline-offset-2"
+                className="h-8 min-h-0 px-2 text-xs underline underline-offset-2"
                 data-testid="agent-end-practice"
                 onClick={() => agentSession.setTeachingMode('direct_answer')}
               >
@@ -1577,7 +1613,7 @@ function AgentComposer({ focusToken = 0 }: { focusToken?: number }) {
           </div>
         </div>
         {!draft.trim() && !runActive && !sending ? (
-          <div data-testid="agent-suggested-prompts" className="flex flex-wrap gap-1.5">
+          <div data-testid="agent-suggested-prompts" className="flex flex-wrap gap-2">
             {(inThread ? THREAD_SUGGESTED_PROMPTS : SUGGESTED_PROMPTS)[teachingMode].map((chip) => (
               <button
                 key={chip.label}
@@ -1586,7 +1622,7 @@ function AgentComposer({ focusToken = 0 }: { focusToken?: number }) {
                   setDraft(chip.prompt)
                   agentSession.setDraft(chip.prompt)
                 }}
-                className="rounded-full border border-[var(--border)] bg-[var(--surface-soft)] px-2.5 py-0.5 text-xs text-[var(--secondary)] transition-colors hover:border-[var(--primary)] hover:bg-[var(--surface-container-low)] hover:text-[var(--ink)]"
+                className="rounded-full border border-[var(--border)] bg-[var(--surface-soft)] px-3 py-1 text-xs text-[var(--secondary)] transition-colors hover:border-[var(--primary)] hover:bg-[var(--surface-container-low)] hover:text-[var(--ink)] focus-visible:outline-2 focus-visible:outline-[var(--ring)]"
               >
                 {chip.label}
               </button>

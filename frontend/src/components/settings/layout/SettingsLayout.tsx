@@ -54,8 +54,8 @@ export function SettingsLayout({ mainRef }: SettingsLayoutProps) {
           <div
             className={
               activeSection === 'settings-learning'
-                ? 'w-full max-w-[1040px] px-4 pb-10 pt-4 md:px-6 md:pt-6'
-                : 'w-full max-w-[880px] px-4 pb-10 pt-4 md:px-6 md:pt-6'
+                ? 'w-full max-w-[1040px] px-4 pb-12 pt-6 md:px-8 md:pt-8'
+                : 'w-full max-w-[880px] px-4 pb-12 pt-6 md:px-8 md:pt-8'
             }
           >
             <Outlet />

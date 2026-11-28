@@ -149,7 +149,7 @@ export function BackupsCard() {
   return (
     <section
       aria-label="备份"
-      className={`${SURFACE_SECTION} p-5`}
+      className={`${SURFACE_SECTION} p-6`}
       data-testid="backups-card"
     >
       <div className="flex flex-wrap items-start justify-between gap-3">

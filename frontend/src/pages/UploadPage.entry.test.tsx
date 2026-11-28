@@ -243,6 +243,8 @@ it('removes misleading breadcrumb, avoids empty copy duplication, and links to s
   expect(await screen.findByText('还没有已保存的资料')).toBeInTheDocument()
   expect(screen.queryByText(/组织\s*→\s*理解/)).not.toBeInTheDocument()
   expect(screen.queryByText(/选择上方/)).not.toBeInTheDocument()
+  expect(screen.queryByText('导入之后')).not.toBeInTheDocument()
+  expect(screen.queryByText('当前边界')).not.toBeInTheDocument()
   emptyView.unmount()
 
   const { container } = render(

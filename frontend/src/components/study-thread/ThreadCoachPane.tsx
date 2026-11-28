@@ -1,12 +1,14 @@
-import { useEffect, useState, useSyncExternalStore } from 'react'
-import { BookmarkPlus, LayoutGrid, RefreshCw, Send, Square } from 'lucide-react'
+import { useEffect, useRef, useState, useSyncExternalStore } from 'react'
+import { ArrowDown, BookmarkPlus, LayoutGrid, RefreshCw, Send, Square } from 'lucide-react'
 
 import { ModelGuidance } from '@/components/model/ModelGuidance'
 import { ThreadOpenUICard } from '@/components/study-thread/ThreadOpenUICard'
 import { Button } from '@/components/ui/button'
+import { Icon } from '@/components/ui/icon'
 import { agentSession } from '@/lib/agent/session-store'
 import { getAgentCapability, type AgentCapability, type TeachingMode } from '@/lib/clients/agent'
 import { normalizeModelReason, type ModelUnavailableReason } from '@/lib/model-guidance'
+import { useStreamingAutoscroll } from '@/lib/use-streaming-autoscroll'
 
 type ThreadCoachPaneProps = {
   threadId: string
@@ -54,6 +56,8 @@ export function ThreadCoachPane({
   const [input, setInput] = useState('')
   const [capability, setCapability] = useState<AgentCapability | null>(null)
   const [preparing, setPreparing] = useState(false)
+  const scrollContainerRef = useRef<HTMLDivElement | null>(null)
+  const messageEndRef = useRef<HTMLDivElement | null>(null)
 
   useEffect(() => {
     let cancelled = false
@@ -79,6 +83,12 @@ export function ThreadCoachPane({
   const busy = snapshot.sending || running || preparing
   const unavailableReason = deriveUnavailableReason(capability)
 
+  const { autoScrollPaused, handleScroll, scrollToBottom } = useStreamingAutoscroll({
+    containerRef: scrollContainerRef,
+    endRef: messageEndRef,
+    contentKey: `${snapshot.messages.length}:${snapshot.run?.runId ?? ''}:${running ? 1 : 0}`,
+  })
+
   async function sendText(prompt: string, modeOverride?: TeachingMode) {
     const trimmed = prompt.trim()
     if (!trimmed || busy) return
@@ -103,15 +113,15 @@ export function ThreadCoachPane({
         <div
           data-testid="thread-coach-unavailable"
           data-state={unavailableReason}
-          className="space-y-2 rounded-card border border-[var(--warning-border)] bg-[var(--warning-bg)] p-3 text-xs text-[var(--warning-text)]"
+          className="space-y-2 border-l-2 border-[var(--warning-border)] bg-[var(--warning-bg)] p-3 text-xs text-[var(--warning-text)]"
         >
           <ModelGuidance reason={unavailableReason} actionVariant="primary" />
           <p className="text-xs leading-relaxed text-[var(--secondary)]">
-            无 Key 时仍可使用左侧原文与右侧作品笔记。
+            无 Key 时仍可使用原文对照与作品笔记。
           </p>
         </div>
       ) : (
-        <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[var(--border-soft)] pb-2.5">
+        <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[var(--border-soft)] pb-2">
           <div className="flex flex-wrap items-center gap-1" role="group" aria-label="教学节奏">
             {MODE_OPTIONS.map((option) => {
               const active = snapshot.teachingMode === option.value
@@ -136,7 +146,7 @@ export function ThreadCoachPane({
               void agentSession.confirmContext()
             }}
           >
-            <RefreshCw className="mr-1 h-3.5 w-3.5" />
+            <Icon icon={RefreshCw} className="h-5 w-5" />
             同步最新内容
           </Button>
         </div>
@@ -145,7 +155,7 @@ export function ThreadCoachPane({
       {!unavailableReason && snapshot.context.preview?.thread && (
         <div
           data-testid="thread-coach-context-status"
-          className="rounded-control border border-[var(--border)] bg-[var(--paper)] px-3 py-2 text-xs text-[var(--secondary)]"
+          className="text-xs text-[var(--secondary)]"
         >
           <span>
             {snapshot.context.preview.thread.note?.revision
@@ -161,7 +171,7 @@ export function ThreadCoachPane({
       {!unavailableReason && snapshot.context.stale && (
         <div
           role="alert"
-          className="flex flex-wrap items-center justify-between gap-2 rounded-control border border-[var(--warning-border)] bg-[var(--warning-bg)] px-3 py-2 text-xs text-[var(--warning-text)]"
+          className="flex flex-wrap items-center justify-between gap-2 border-l-2 border-[var(--warning-border)] bg-[var(--warning-bg)] px-3 py-2 text-xs text-[var(--warning-text)]"
         >
           <span>草稿或课题刚刚更新，教练还没有读到最新版本。</span>
           <Button
@@ -179,7 +189,7 @@ export function ThreadCoachPane({
       {snapshot.error && (
         <div
           role="alert"
-          className="flex flex-wrap items-center justify-between gap-2 rounded-control border border-[var(--error-border)] bg-[var(--error-bg)] px-3 py-2 text-xs text-[var(--error-text)]"
+          className="flex flex-wrap items-center justify-between gap-2 border-l-2 border-[var(--error-border)] bg-[var(--error-bg)] px-3 py-2 text-xs text-[var(--error-text)]"
         >
           <span>{snapshot.error}</span>
           {snapshot.blockedRunId && (
@@ -203,49 +213,68 @@ export function ThreadCoachPane({
       )}
 
       {(!unavailableReason || snapshot.messages.length > 0) && (
-        <div className="max-h-96 min-h-48 space-y-2.5 overflow-y-auto rounded-card border border-[var(--border)] bg-[var(--surface)] p-3">
-          {snapshot.restoring ? (
-            <p className="text-xs text-[var(--muted)]">正在读取之前的教练对话…</p>
-          ) : snapshot.messages.length === 0 ? (
-            <p className="text-xs leading-relaxed text-[var(--secondary)]">
-              先把你的理解、草稿疑问或卡点发给教练；也可以点下方快捷切换，让教练先看草稿或用新情境检验你。
-            </p>
-          ) : (
-            snapshot.messages.map((msg) => {
-              const isUser = msg.role === 'user'
-              return (
-                <div
-                  key={msg.id}
-                  className={
-                    isUser
-                      ? 'ml-6 rounded-card border border-[var(--brand-border)] bg-[var(--brand-blue-soft)] p-2.5 text-sm text-[var(--ink)]'
-                      : 'mr-4 rounded-card border border-[var(--border)] bg-[var(--panel-bg)] p-2.5 text-sm text-[var(--ink)]'
-                  }
-                >
-                  <div className="mb-1 flex items-center justify-between gap-2 text-xs text-[var(--muted)]">
-                    <span>{isUser ? '你' : 'AI 教练'}</span>
-                    {!isUser && msg.content.trim() && (
-                      <button
-                        type="button"
-                        onClick={() => onCaptureCheckpoint(msg.content.slice(0, 240))}
-                        className="inline-flex min-h-11 items-center gap-1 rounded-control px-2.5 py-1.5 text-xs font-medium text-[var(--primary)] hover:bg-[var(--state-hover)] focus-visible:outline-2 focus-visible:outline-[var(--ring)] sm:min-h-9"
-                      >
-                        <BookmarkPlus className="h-3.5 w-3.5" aria-hidden="true" />
-                        记为经过
-                      </button>
-                    )}
+        <div className="relative">
+          <div
+            ref={scrollContainerRef}
+            onScroll={handleScroll}
+            className="max-h-96 min-h-48 space-y-3 overflow-y-auto rounded-card bg-[var(--surface)] p-3"
+          >
+            {snapshot.restoring ? (
+              <p className="text-xs text-[var(--muted)]">正在读取之前的教练对话…</p>
+            ) : snapshot.messages.length === 0 ? (
+              <p className="text-xs leading-relaxed text-[var(--secondary)]">
+                写下你的理解或卡点发给教练。
+              </p>
+            ) : (
+              snapshot.messages.map((msg) => {
+                const isUser = msg.role === 'user'
+                return (
+                  <div
+                    key={msg.id}
+                    className={
+                      isUser
+                        ? 'ml-6 rounded-card bg-[var(--brand-blue-soft)] p-3 text-sm text-[var(--ink)]'
+                        : 'mr-4 border-l-2 border-[var(--border)] bg-[var(--panel-bg)] p-3 text-sm text-[var(--ink)]'
+                    }
+                  >
+                    <div className="mb-1 flex items-center justify-between gap-2 text-xs text-[var(--muted)]">
+                      <span>{isUser ? '你' : 'AI 教练'}</span>
+                      {!isUser && msg.content.trim() && (
+                        <button
+                          type="button"
+                          onClick={() => onCaptureCheckpoint(msg.content.slice(0, 240))}
+                          className="inline-flex min-h-11 items-center gap-1 rounded-control px-3 py-1 text-xs font-medium text-[var(--primary)] hover:bg-[var(--state-hover)] focus-visible:outline-2 focus-visible:outline-[var(--ring)] sm:min-h-9"
+                        >
+                          <Icon icon={BookmarkPlus} className="h-5 w-5" />
+                          记为经过
+                        </button>
+                      )}
+                    </div>
+                    <p className="whitespace-pre-wrap leading-relaxed">{msg.content}</p>
                   </div>
-                  <p className="whitespace-pre-wrap leading-relaxed">{msg.content}</p>
-                </div>
-              )
-            })
+                )
+              })
+            )}
+            <div ref={messageEndRef} />
+          </div>
+          {autoScrollPaused && (
+            <Button
+              type="button"
+              variant="secondary"
+              data-testid="scroll-to-bottom"
+              onClick={scrollToBottom}
+              className="absolute right-3 bottom-3 h-8 min-h-0 px-3 text-xs shadow-card"
+            >
+              <Icon icon={ArrowDown} className="h-5 w-5" />
+              回到底部
+            </Button>
           )}
         </div>
       )}
 
       {!unavailableReason && (
         <>
-          <div className="flex flex-wrap gap-1.5" aria-label="快捷教学切换">
+          <div className="flex flex-wrap gap-2" aria-label="快捷教学切换">
             <Button
               type="button"
               variant="secondary"
@@ -266,7 +295,7 @@ export function ThreadCoachPane({
                 )
               }}
             >
-              <LayoutGrid className="mr-1 h-3.5 w-3.5" />
+              <Icon icon={LayoutGrid} className="h-5 w-5" />
               生成互动图解卡
             </Button>
             <Button
@@ -331,7 +360,7 @@ export function ThreadCoachPane({
                 }
               }}
               placeholder="写下你现在的解释、卡点，或让教练对照草稿指出漏洞…"
-              className="w-full rounded-control border border-[var(--field-border)] bg-[var(--panel-bg)] p-2.5 text-sm text-[var(--ink)] placeholder:text-[var(--muted)] focus-visible:outline-2 focus-visible:outline-[var(--ring)]"
+              className="w-full rounded-control border border-[var(--field-border)] bg-[var(--panel-bg)] p-3 text-sm text-[var(--ink)] placeholder:text-[var(--muted)] focus-visible:outline-2 focus-visible:outline-[var(--ring)]"
             />
             <div className="flex items-center justify-end gap-2">
               {running && (
@@ -342,8 +371,8 @@ export function ThreadCoachPane({
                     void agentSession.stop()
                   }}
                 >
-                  <Square className="mr-1 h-3 w-3 fill-current" aria-hidden="true" />
-                  停止
+                  <Icon icon={Square} className="h-5 w-5" iconClassName="fill-current" />
+                  停止生成
                 </Button>
               )}
               <Button
@@ -351,7 +380,7 @@ export function ThreadCoachPane({
                 variant={isPrimaryFocus ? 'primary' : 'default'}
                 disabled={busy || !input.trim()}
               >
-                <Send className="mr-1 h-3.5 w-3.5" />
+                <Icon icon={Send} className="h-5 w-5" />
                 {preparing ? '同步草稿…' : snapshot.sending ? '发送中…' : '发给教练'}
               </Button>
             </div>

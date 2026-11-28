@@ -5,6 +5,7 @@ import { useLocation, useNavigate } from 'react-router-dom'
 import { ModelGuidance } from '@/components/model/ModelGuidance'
 import { ThreadSourcePane } from '@/components/study-thread/ThreadSourcePane'
 import { Button } from '@/components/ui/button'
+import { Icon } from '@/components/ui/icon'
 import {
   generateUnitExplanation,
   getUnitExplanation,
@@ -164,12 +165,12 @@ export function ThreadExplainPane({
 
   return (
     <div className="space-y-4">
-      <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[var(--border-soft)] pb-2.5">
+      <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[var(--border-soft)] pb-2">
         <div className="flex flex-wrap items-center gap-2">
           <Button
             type="button"
             variant={showSource ? 'secondary' : 'ghost'}
-            className="h-8 min-h-0 shrink-0 whitespace-nowrap px-2.5 text-xs"
+            className="h-8 min-h-0 shrink-0 whitespace-nowrap px-3 text-xs"
             onClick={() => {
               if (showSource) {
                 setShowSource(false)
@@ -179,18 +180,18 @@ export function ThreadExplainPane({
               }
             }}
           >
-            <BookOpen className="h-3.5 w-3.5" aria-hidden="true" />
+            <Icon icon={BookOpen} className="h-5 w-5" />
             {showSource ? '返回讲解' : '看原文'}
           </Button>
           {!showSource && doc && !isInteractive && (
             <Button
               type="button"
               variant="ghost"
-              className="h-8 min-h-0 shrink-0 whitespace-nowrap px-2.5 text-xs"
+              className="h-8 min-h-0 shrink-0 whitespace-nowrap px-3 text-xs"
               disabled={generating}
               onClick={() => void handleGenerate({ forceInteractive: true })}
             >
-              <Sparkles className="h-3.5 w-3.5" aria-hidden="true" />
+              <Icon icon={Sparkles} className="h-5 w-5" />
               转为可交互演示
             </Button>
           )}
@@ -198,11 +199,11 @@ export function ThreadExplainPane({
             <Button
               type="button"
               variant="ghost"
-              className="h-8 min-h-0 shrink-0 whitespace-nowrap px-2.5 text-xs"
+              className="h-8 min-h-0 shrink-0 whitespace-nowrap px-3 text-xs"
               disabled={generating}
               onClick={() => void handleGenerate({ regenerate: true })}
             >
-              <RefreshCw className="h-3.5 w-3.5" aria-hidden="true" />
+              <Icon icon={RefreshCw} className="h-5 w-5" />
               重新生成
             </Button>
           )}
@@ -215,7 +216,7 @@ export function ThreadExplainPane({
             <Button
               type="button"
               variant="ghost"
-              className="h-8 min-h-0 shrink-0 whitespace-nowrap px-2.5 text-xs"
+              className="h-8 min-h-0 shrink-0 whitespace-nowrap px-3 text-xs"
               data-testid="explainer-open-in-workspace"
               onClick={() => {
                 const artifact = explainer.artifact
@@ -229,7 +230,7 @@ export function ThreadExplainPane({
                 if (location.pathname !== WORKSPACE_PATH) navigate(WORKSPACE_PATH)
               }}
             >
-              <ExternalLink className="h-3.5 w-3.5" aria-hidden="true" />
+              <Icon icon={ExternalLink} className="h-5 w-5" />
               在工作区单独打开
             </Button>
           )}
@@ -237,11 +238,11 @@ export function ThreadExplainPane({
         {!showSource && isInteractive && (
           <Button
             type="button"
-            variant="secondary"
-            className="h-8 min-h-0 shrink-0 whitespace-nowrap px-2.5 text-xs"
+            variant="ghost"
+            className="h-8 min-h-0 shrink-0 whitespace-nowrap px-3 text-xs"
             onClick={handleSnapshotToNote}
           >
-            <StickyNote className="h-3.5 w-3.5" aria-hidden="true" />
+            <Icon icon={StickyNote} className="h-5 w-5" />
             演示状态记入笔记
           </Button>
         )}
@@ -252,7 +253,7 @@ export function ThreadExplainPane({
           role="alert"
           data-testid="explainer-failure"
           data-failure-kind={failure.kind}
-          className="space-y-2 rounded-control border border-[var(--error-border)] bg-[var(--error-bg)] px-3 py-2 text-xs text-[var(--error-text)]"
+          className="space-y-2 border-l-2 border-[var(--error-border)] bg-[var(--error-bg)] px-3 py-2 text-xs text-[var(--error-text)]"
         >
           {failure.kind === 'model' ? (
             <ModelGuidance reason={failure.reason} />
@@ -265,11 +266,11 @@ export function ThreadExplainPane({
               <Button
                 type="button"
                 variant="secondary"
-                className="h-8 min-h-0 shrink-0 whitespace-nowrap px-2.5 text-xs"
+                className="h-8 min-h-0 shrink-0 whitespace-nowrap px-3 text-xs"
                 disabled={generating}
                 onClick={() => void handleGenerate(optionsOfRetry(failure.retry))}
               >
-                <RefreshCw className="h-3.5 w-3.5" aria-hidden="true" />
+                <Icon icon={RefreshCw} className="h-5 w-5" />
                 重试生成
               </Button>
             </div>
@@ -292,36 +293,32 @@ export function ThreadExplainPane({
       ) : loading && !doc ? (
         <p className="py-6 text-sm text-[var(--secondary)]">正在读取本节讲解…</p>
       ) : !doc ? (
-        <div className="space-y-3 rounded-card border border-[var(--border)] bg-[var(--surface)] p-5">
-          <p className="text-sm font-medium text-[var(--ink)]">
-            {thread.title || thread.problemStatement}
-          </p>
+        <div className="max-w-[68ch] space-y-4 py-2">
           <p className="text-sm leading-relaxed text-[var(--secondary)]">
             {noMaterial ? (
               <span data-testid="explainer-no-material">
-                当前没有绑定资料，讲解会使用一般知识（可以举例、出练习），不是来自你的资料；
-                绑定资料后可以对照原文。
+                未绑定资料，讲解基于一般知识，不是来自你的资料。
               </span>
             ) : (
-              '点击下方按钮，按当前章节生成结构化精讲（必要时自动附带可交互演示）。'
+              '尚未生成本节讲解。'
             )}
           </p>
           <div className="flex flex-wrap items-center gap-2">
             <Button
               type="button"
               variant="primary"
-              className="h-9 min-h-0 shrink-0 whitespace-nowrap px-3.5 text-xs"
+              className="h-9 min-h-0 shrink-0 whitespace-nowrap px-4 text-xs"
               disabled={generating}
               onClick={() => void handleGenerate()}
             >
-              <Sparkles className="h-3.5 w-3.5" aria-hidden="true" />
+              <Icon icon={Sparkles} className="h-5 w-5" />
               {generating ? '正在生成讲解…' : '生成本节讲解'}
             </Button>
             {noMaterial && (
               <Button
                 type="button"
                 variant="secondary"
-                className="h-9 min-h-0 shrink-0 whitespace-nowrap px-3.5 text-xs"
+                className="h-9 min-h-0 shrink-0 whitespace-nowrap px-4 text-xs"
                 onClick={() => {
                   setOpenSourceForBinding(true)
                   setShowSource(true)
@@ -331,19 +328,14 @@ export function ThreadExplainPane({
               </Button>
             )}
           </div>
-          {noMaterial && (
-            <p className="text-xs leading-relaxed text-[var(--secondary)]">
-              资料是可选增强，不是前置条件：没有资料也能生成讲解。
-            </p>
-          )}
         </div>
       ) : (
-        <article className="space-y-4">
+        <article className="max-w-[68ch] space-y-4">
           {generating && (
             <p
               role="status"
               data-testid="explainer-regenerating"
-              className="rounded-control border border-[var(--border-soft)] bg-[var(--surface)] px-2.5 py-1.5 text-xs leading-relaxed text-[var(--secondary)]"
+              className="border-l-2 border-[var(--primary)] bg-[var(--surface)] px-3 py-2 text-xs leading-relaxed text-[var(--secondary)]"
             >
               正在生成新版本，当前讲解保留到新版本返回。
             </p>
@@ -358,26 +350,26 @@ export function ThreadExplainPane({
             />
           )}
 
-          <div className="group relative rounded-card px-1 py-1 hover:bg-[var(--surface)]">
+          <div className="group relative rounded-card py-1">
             <div className="flex items-start justify-between gap-2">
               <h3 className="text-base font-semibold text-[var(--ink)]">{doc.title}</h3>
               <button
                 type="button"
                 onClick={() => onAppendToNote(`【${doc.title}】\n${doc.summaryMarkdown}`)}
-                className="inline-flex min-h-11 shrink-0 items-center whitespace-nowrap rounded-control border border-[var(--field-border)] bg-[var(--panel-bg)] px-2.5 py-1.5 text-xs font-medium text-[var(--secondary)] transition-colors hover:bg-[var(--state-hover)] hover:text-[var(--ink)] focus-visible:outline-2 focus-visible:outline-[var(--ring)] sm:min-h-8"
+                className="inline-flex min-h-11 shrink-0 items-center whitespace-nowrap rounded-control px-3 py-1 text-xs font-medium text-[var(--secondary)] transition-colors hover:bg-[var(--state-hover)] hover:text-[var(--ink)] focus-visible:outline-2 focus-visible:outline-[var(--ring)] sm:min-h-8"
               >
                 记入笔记
               </button>
             </div>
             {noMaterial && (
               <p
-                className="mt-2 rounded-control border border-[var(--border-soft)] bg-[var(--surface)] px-2.5 py-1.5 text-xs leading-relaxed text-[var(--secondary)]"
+                className="mt-2 border-l-2 border-[var(--border-strong)] bg-[var(--surface)] px-3 py-2 text-xs leading-relaxed text-[var(--secondary)]"
                 data-testid="explainer-no-material"
               >
-                这条线程没有绑定资料：本次讲解使用一般知识，不是来自你的资料。
+                未绑定资料：本次讲解使用一般知识，不是来自你的资料。
               </p>
             )}
-            <div className="mt-2 whitespace-pre-wrap text-sm leading-relaxed text-[var(--ink)]">
+            <div className="mt-3 whitespace-pre-wrap text-sm leading-relaxed text-[var(--ink)]">
               {doc.summaryMarkdown}
             </div>
           </div>
@@ -387,7 +379,7 @@ export function ThreadExplainPane({
               {doc.fallbackBlocks.map((block, index) => (
                 <div
                   key={`${block.kind}-${index}`}
-                  className="group flex items-start justify-between gap-3 rounded-control px-2 py-1.5 hover:bg-[var(--surface)]"
+                  className="group flex items-start justify-between gap-3 rounded-control px-2 py-2 hover:bg-[var(--surface)]"
                 >
                   <p className="text-sm leading-relaxed text-[var(--on-surface-variant)]">
                     {block.text}
@@ -395,7 +387,7 @@ export function ThreadExplainPane({
                   <button
                     type="button"
                     onClick={() => onAppendToNote(block.text)}
-                    className="inline-flex min-h-11 shrink-0 items-center whitespace-nowrap rounded-control border border-[var(--field-border)] bg-[var(--panel-bg)] px-2.5 py-1.5 text-xs font-medium text-[var(--secondary)] transition-colors hover:bg-[var(--state-hover)] hover:text-[var(--ink)] focus-visible:outline-2 focus-visible:outline-[var(--ring)] sm:min-h-8"
+                    className="inline-flex min-h-11 shrink-0 items-center whitespace-nowrap rounded-control px-3 py-1 text-xs font-medium text-[var(--secondary)] transition-colors hover:bg-[var(--state-hover)] hover:text-[var(--ink)] focus-visible:outline-2 focus-visible:outline-[var(--ring)] sm:min-h-8"
                   >
                     记入笔记
                   </button>

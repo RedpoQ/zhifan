@@ -2,6 +2,7 @@ import { useState } from 'react'
 import { Check, Circle, Plus, Search, X } from 'lucide-react'
 
 import { Button } from '@/components/ui/button'
+import { Icon } from '@/components/ui/icon'
 
 /**
  * 模型选择区：三个动作各有自己的入口，不复用同一个点击。
@@ -21,13 +22,13 @@ import { Button } from '@/components/ui/button'
 const MODEL_FILTER_THRESHOLD = 8
 
 const ROW =
-  'flex min-h-10 items-center gap-1.5 rounded-control border px-2 py-1 transition-colors'
+  'group flex min-h-10 items-center gap-2 rounded-control border px-2 py-1 transition-colors'
 const ROW_BUTTON =
-  'flex min-w-0 flex-1 items-center gap-1.5 rounded-control px-1 text-left text-xs focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--ring)]'
+  'flex min-w-0 flex-1 items-center gap-2 rounded-control px-1 text-left text-xs focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--ring)]'
 const ICON_BUTTON =
-  'inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-control text-[var(--secondary)] transition-colors hover:bg-[var(--state-hover)] hover:text-[var(--ink)] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--ring)]'
+  'inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-control text-[var(--secondary)] opacity-0 transition-opacity duration-150 group-hover:opacity-100 group-focus-within:opacity-100 focus-visible:opacity-100 hover:bg-[var(--state-hover)] hover:text-[var(--ink)] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--ring)]'
 const CANDIDATE =
-  'inline-flex min-h-8 items-center gap-1 rounded-control border border-[var(--border)] bg-[var(--surface-soft)] px-2.5 text-xs text-[var(--ink)] transition-colors hover:bg-[var(--state-hover)] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--ring)]'
+  'inline-flex min-h-8 items-center gap-1 rounded-control border border-[var(--border)] bg-[var(--surface-soft)] px-3 text-xs text-[var(--ink)] transition-colors hover:bg-[var(--state-hover)] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--ring)]'
 
 interface ProviderModelEditorProps {
   /** 表单 id 前缀，用于关联提示文案。 */
@@ -81,7 +82,7 @@ export function ProviderModelEditor({
   }
 
   return (
-    <div className="space-y-2.5">
+    <div className="space-y-3">
       <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
         <span className="font-medium text-[var(--ink)]">
           已启用模型
@@ -91,8 +92,8 @@ export function ProviderModelEditor({
       </div>
 
       {showFilter ? (
-        <div className="flex items-center gap-1.5 rounded-control border border-[var(--field-border)] bg-[var(--panel-bg)] px-2 py-1.5">
-          <Search className="h-3.5 w-3.5 shrink-0 text-[var(--outline)]" aria-hidden="true" />
+        <div className="flex items-center gap-2 rounded-control border border-[var(--field-border)] bg-[var(--panel-bg)] px-2 py-2 focus-within:outline-2 focus-within:outline-offset-2 focus-within:outline-[var(--ring)]">
+          <Icon icon={Search} className="shrink-0 text-[var(--outline)]" />
           <input
             id={`${fieldId}-model-search`}
             value={query}
@@ -107,9 +108,9 @@ export function ProviderModelEditor({
               onClick={() => setQuery('')}
               aria-label="清除模型搜索"
               title="清除搜索"
-              className="inline-flex h-6 w-6 shrink-0 items-center justify-center rounded-control text-[var(--secondary)] hover:text-[var(--ink)]"
+              className="inline-flex h-6 w-6 shrink-0 items-center justify-center rounded-control text-[var(--secondary)] hover:text-[var(--ink)] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--ring)]"
             >
-              <X className="h-3.5 w-3.5" aria-hidden="true" />
+              <Icon icon={X} />
             </button>
           ) : null}
         </div>
@@ -122,7 +123,7 @@ export function ProviderModelEditor({
       ) : visibleEnabled.length === 0 ? (
         <p className="px-1 text-xs text-[var(--secondary)]">已启用的模型都不匹配「{query.trim()}」。</p>
       ) : (
-        <ul data-testid="enabled-model-list" className="space-y-1.5" aria-label="已启用模型">
+        <ul data-testid="enabled-model-list" className="space-y-2" aria-label="已启用模型">
           {visibleEnabled.map((id) => {
             const isDefault = defaultModelId === id
             return (
@@ -145,14 +146,13 @@ export function ProviderModelEditor({
                   className={ROW_BUTTON}
                   style={{ color: isDefault ? 'var(--primary)' : 'var(--ink)' }}
                 >
-                  {isDefault ? (
-                    <Check className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
-                  ) : (
-                    <Circle className="h-3.5 w-3.5 shrink-0 text-[var(--outline)]" aria-hidden="true" />
-                  )}
+                  <Icon
+                    icon={isDefault ? Check : Circle}
+                    className={isDefault ? 'shrink-0' : 'shrink-0 text-[var(--outline)]'}
+                  />
                   <span className="min-w-0 truncate">{id}</span>
                   {isDefault ? (
-                    <span className="shrink-0 rounded-control bg-[var(--panel-bg)] px-1.5 py-0.5 text-[11px] text-[var(--primary)]">
+                    <span className="shrink-0 rounded-control bg-[var(--panel-bg)] px-2 py-1 text-xs text-[var(--primary)]">
                       默认
                     </span>
                   ) : null}
@@ -164,7 +164,7 @@ export function ProviderModelEditor({
                   title={`移除 ${id}`}
                   className={ICON_BUTTON}
                 >
-                  <X className="h-4 w-4" aria-hidden="true" />
+                  <Icon icon={X} />
                 </button>
               </li>
             )
@@ -174,12 +174,12 @@ export function ProviderModelEditor({
       {error ? <p className="text-xs text-[var(--error-text)]">{error}</p> : null}
 
       {visibleCandidates.length > 0 ? (
-        <div className="space-y-1.5">
+        <div className="space-y-2">
           <p className="text-xs text-[var(--secondary)]">
             {normalized ? `匹配「${query.trim()}」的推荐模型` : '推荐模型'}
             <span className="ml-1">（点击「+」启用，不会自动启用）</span>
           </p>
-          <div data-testid="recommended-model-list" className="flex flex-wrap gap-1.5">
+          <div data-testid="recommended-model-list" className="flex flex-wrap gap-2">
             {visibleCandidates.map((id) => (
               <button
                 key={id}
@@ -189,7 +189,7 @@ export function ProviderModelEditor({
                 title={`启用 ${id}`}
                 className={CANDIDATE}
               >
-                <Plus className="h-3 w-3 shrink-0" aria-hidden="true" />
+                <Icon icon={Plus} className="shrink-0" />
                 {id}
               </button>
             ))}
@@ -213,10 +213,10 @@ export function ProviderModelEditor({
           }}
           placeholder="输入其他模型名称…"
           aria-label="补充模型名称"
-          className="h-8 min-w-0 flex-1 rounded-control border border-[var(--field-border)] bg-[var(--panel-bg)] px-2.5 text-xs text-[var(--ink)] outline-none"
+          className="h-8 min-w-0 flex-1 rounded-control border border-[var(--field-border)] bg-[var(--panel-bg)] px-3 text-xs text-[var(--ink)] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--ring)]"
         />
-        <Button type="button" variant="secondary" className="h-8 min-h-0 px-2.5 text-xs" onClick={addCustomModel}>
-          <Plus className="h-3.5 w-3.5" aria-hidden="true" />
+        <Button type="button" variant="secondary" className="h-8 min-h-0 px-3 text-xs" onClick={addCustomModel}>
+          <Icon icon={Plus} />
           添加
         </Button>
       </div>

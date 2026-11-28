@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { FileUp, Plus, Search } from 'lucide-react'
 
 import { Button } from '@/components/ui/button'
+import { Icon } from '@/components/ui/icon'
 import { SURFACE_SECTION } from '@/components/ui/surface'
 import { SUBSECTION_TITLE } from '@/components/ui/typography'
 import { getAgentCapability, listAgentProviders, setAgentActiveProvider } from '@/lib/api'
@@ -352,7 +353,7 @@ export function AgentProviderSettings({ className, onChanged }: AgentProviderSet
       {/* 顶部诚实状态卡 */}
       <div
         data-testid="agent-runtime-row"
-        className={`${SURFACE_SECTION} flex flex-wrap items-center justify-between gap-3 px-5 py-4 text-sm`}
+        className={`${SURFACE_SECTION} flex flex-wrap items-center justify-between gap-3 px-6 py-4 text-sm`}
       >
         <div className="space-y-1">
           <div className="flex flex-wrap items-center gap-2">
@@ -361,7 +362,7 @@ export function AgentProviderSettings({ className, onChanged }: AgentProviderSet
             </h3>
             {capSummary ? (
               <span
-                className="rounded-control px-2 py-0.5 text-xs font-medium"
+                className="rounded-control px-2 py-1 text-xs font-medium"
                 style={{
                   background: capSummary.tone === 'ok' ? 'var(--success-bg)' : 'var(--warning-bg)',
                   color: capSummary.tone === 'ok' ? 'var(--success-text)' : 'var(--warning-text)',
@@ -411,7 +412,7 @@ export function AgentProviderSettings({ className, onChanged }: AgentProviderSet
                     setSelectedKey(val)
                   }
                 }}
-                className="min-h-9 min-w-0 flex-1 rounded-control border border-[var(--field-border)] bg-[var(--panel-bg)] px-2.5 text-xs text-[var(--ink)]"
+                className="min-h-9 min-w-0 flex-1 rounded-control border border-[var(--field-border)] bg-[var(--panel-bg)] px-3 text-xs text-[var(--ink)] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--ring)]"
               >
                 {VENDOR_GROUP_ORDER.map((grp) => {
                   const items = catalogEntries.filter((item) => item.group === grp)
@@ -437,9 +438,9 @@ export function AgentProviderSettings({ className, onChanged }: AgentProviderSet
             data-testid="provider-catalog-sidebar"
             className="hidden w-48 shrink-0 flex-col border-r border-[var(--border-soft)] bg-[var(--surface)] lg:flex xl:w-56"
           >
-            <div className="space-y-2 border-b border-[var(--border-soft)] p-2.5">
-              <div className="flex items-center gap-1.5 rounded-control border border-[var(--field-border)] bg-[var(--panel-bg)] px-2 py-1.5">
-                <Search className="h-3.5 w-3.5 shrink-0 text-[var(--outline)]" aria-hidden="true" />
+            <div className="space-y-2 border-b border-[var(--border-soft)] p-3">
+              <div className="flex items-center gap-2 rounded-control border border-[var(--field-border)] bg-[var(--panel-bg)] px-2 py-2 focus-within:outline-2 focus-within:outline-offset-2 focus-within:outline-[var(--ring)]">
+                <Icon icon={Search} className="shrink-0 text-[var(--outline)]" />
                 <input
                   value={vendorQuery}
                   onChange={(event) => setVendorQuery(event.target.value)}
@@ -452,9 +453,9 @@ export function AgentProviderSettings({ className, onChanged }: AgentProviderSet
                 type="button"
                 data-testid="add-custom-provider"
                 onClick={() => setCreatingCustom(true)}
-                className="flex w-full items-center gap-1.5 rounded-control border border-[var(--border)] bg-[var(--panel-bg)] px-2.5 py-1.5 text-xs font-medium text-[var(--primary)] transition-colors hover:bg-[var(--state-hover)]"
+                className="flex w-full items-center gap-2 rounded-control border border-[var(--border)] bg-[var(--panel-bg)] px-3 py-2 text-xs font-medium text-[var(--primary)] transition-colors hover:bg-[var(--state-hover)] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--ring)]"
               >
-                <Plus className="h-3.5 w-3.5" aria-hidden="true" />
+                <Icon icon={Plus} />
                 自定义服务商
               </button>
             </div>
@@ -464,8 +465,8 @@ export function AgentProviderSettings({ className, onChanged }: AgentProviderSet
                 const items = filteredCatalog.filter((item) => item.group === grp)
                 if (items.length === 0) return null
                 return (
-                  <div key={grp} className="space-y-0.5">
-                    <p className="px-2 py-0.5 text-xs font-medium text-[var(--outline)]">{grp}</p>
+                  <div key={grp} className="space-y-1">
+                    <p className="px-2 py-1 text-xs font-medium text-[var(--outline)]">{grp}</p>
                     {items.map((item) => {
                       const active = !creatingCustom && selectedEntry?.key === item.key
                       const isDefault =
@@ -484,7 +485,7 @@ export function AgentProviderSettings({ className, onChanged }: AgentProviderSet
                             setCreatingCustom(false)
                             setSelectedKey(item.key)
                           }}
-                          className="flex w-full items-center justify-between gap-1.5 rounded-control px-2.5 py-1.5 text-left text-xs transition-colors hover:bg-[var(--state-hover)]"
+                          className="flex w-full items-center justify-between gap-2 rounded-control px-3 py-2 text-left text-xs transition-colors hover:bg-[var(--state-hover)] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--ring)]"
                           style={{
                             background: active ? 'var(--secondary-container)' : 'transparent',
                             color: active ? 'var(--primary)' : 'var(--ink)',
@@ -510,7 +511,7 @@ export function AgentProviderSettings({ className, onChanged }: AgentProviderSet
           </aside>
 
           {/* 右侧单张服务商配置区 */}
-          <div className="min-w-0 flex-1 p-5">
+          <div className="min-w-0 flex-1 p-6">
             {creatingCustom ? (
               <ProviderDetailForm
                 key="new-custom"
@@ -540,7 +541,7 @@ export function AgentProviderSettings({ className, onChanged }: AgentProviderSet
 
       {/* 低干扰高级折叠区：费用、用量与配置文件导入 */}
       <div className={`${SURFACE_SECTION} mt-4 divide-y divide-[var(--border-soft)]`}>
-        <details className="px-5 py-3.5">
+        <details className="px-6 py-4">
           <summary className={`cursor-pointer ${SUBSECTION_TITLE}`}>费用与单价</summary>
           <div className="mt-3 border-t border-[var(--border-soft)] pt-3">
             <ProviderPriceEditor
@@ -550,14 +551,14 @@ export function AgentProviderSettings({ className, onChanged }: AgentProviderSet
           </div>
         </details>
 
-        <details className="px-5 py-3.5">
+        <details className="px-6 py-4">
           <summary className={`cursor-pointer ${SUBSECTION_TITLE}`}>最近 7 天用量</summary>
           <div className="mt-3 border-t border-[var(--border-soft)] pt-3">
             <ProviderUsagePanel />
           </div>
         </details>
 
-        <details className="px-5 py-3.5" data-testid="provider-advanced-import">
+        <details className="px-6 py-4" data-testid="provider-advanced-import">
           <summary className={`cursor-pointer ${SUBSECTION_TITLE}`}>高级：从配置文件批量导入</summary>
           <div className="mt-3 flex flex-wrap items-center justify-between gap-3 border-t border-[var(--border-soft)] pt-3">
             <p className="text-sm text-[var(--secondary)]">
@@ -568,7 +569,7 @@ export function AgentProviderSettings({ className, onChanged }: AgentProviderSet
               variant="secondary"
               onClick={() => setDialog({ kind: 'import' })}
             >
-              <FileUp className="h-3.5 w-3.5" aria-hidden="true" />
+              <Icon icon={FileUp} />
               从文件批量导入
             </Button>
           </div>

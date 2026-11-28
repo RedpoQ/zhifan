@@ -819,4 +819,41 @@ describe('AgentDock keyboard submit, stop clarity, and wrapping (#162)', () => {
     )
     expect((agentInput() as HTMLTextAreaElement).value).not.toMatch(/artifact\.create|OpenUI/)
   })
+
+  it('pauses auto-scroll on upward scroll and provides 停止生成 + 回到底部', async () => {
+    configureModel()
+    mockRunningRun('run_stream_controls')
+    cancelRun.mockResolvedValueOnce(runView('run_stream_controls', 'cancelled'))
+    renderDock()
+    const textarea = await openComposer()
+
+    fireEvent.change(textarea, { target: { value: QUESTION } })
+    fireEvent.click(screen.getByRole('button', { name: '发送' }))
+
+    const stopInline = await screen.findByTestId('agent-stop-streaming')
+    expect(stopInline).toHaveTextContent('停止生成')
+
+    const messages = screen.getByTestId('agent-messages')
+    let scrollTopValue = 200
+    Object.defineProperty(messages, 'scrollHeight', { value: 1000, configurable: true })
+    Object.defineProperty(messages, 'clientHeight', { value: 300, configurable: true })
+    Object.defineProperty(messages, 'scrollTop', {
+      configurable: true,
+      get: () => scrollTopValue,
+      set: (next: number) => {
+        scrollTopValue = next
+      },
+    })
+
+    fireEvent.scroll(messages)
+    const backBtn = await screen.findByTestId('agent-scroll-to-bottom')
+    expect(backBtn).toHaveTextContent('回到底部')
+
+    fireEvent.click(backBtn)
+    expect(messages.scrollTop).toBe(1000)
+    await waitFor(() => expect(screen.queryByTestId('agent-scroll-to-bottom')).not.toBeInTheDocument())
+
+    fireEvent.click(stopInline)
+    await waitFor(() => expect(cancelRun).toHaveBeenCalledWith('run_stream_controls', 'user'))
+  })
 })

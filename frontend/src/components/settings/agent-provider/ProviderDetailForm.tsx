@@ -2,6 +2,7 @@ import { useState } from 'react'
 import { CheckCircle2, ChevronDown, ChevronRight, Eye, EyeOff, RefreshCw } from 'lucide-react'
 
 import { Button } from '@/components/ui/button'
+import { Icon } from '@/components/ui/icon'
 import { SUBSECTION_TITLE } from '@/components/ui/typography'
 import { createAgentProvider, deleteAgentProvider, testAgentProvider, updateAgentProvider } from '@/lib/api'
 import type { AgentProvider, AgentProviderAuthMode, AgentProviderConnectionTest } from '@/lib/api-types'
@@ -198,7 +199,7 @@ export function ProviderDetailForm({
             <h3 className={SUBSECTION_TITLE}>{provider?.name ?? preset?.name ?? '自定义服务商'}</h3>
             <span
               data-testid="detail-credential-state"
-              className="rounded-control px-2 py-0.5 text-xs font-medium"
+              className="rounded-control px-2 py-1 text-xs font-medium"
               style={badgeStyle}
             >
               {authSummary.label}
@@ -206,7 +207,7 @@ export function ProviderDetailForm({
             {provider && isActiveProvider ? (
               <span
                 data-testid="detail-active-badge"
-                className="rounded-control bg-[var(--brand-blue-soft)] px-2 py-0.5 text-xs font-medium text-[var(--primary)]"
+                className="rounded-control bg-[var(--brand-blue-soft)] px-2 py-1 text-xs font-medium text-[var(--primary)]"
               >
                 当前默认
               </span>
@@ -225,7 +226,7 @@ export function ProviderDetailForm({
               <Button
                 type="button"
                 variant="ghost"
-                className="h-8 min-h-0 px-2.5 text-xs"
+                className="h-8 min-h-0 px-3 text-xs"
                 onClick={() => onSetActive(provider.providerId)}
               >
                 设为默认
@@ -234,11 +235,11 @@ export function ProviderDetailForm({
             <Button
               type="button"
               variant="secondary"
-              className="h-8 min-h-0 px-2.5 text-xs"
+              className="h-8 min-h-0 px-3 text-xs"
               onClick={() => void runProbe()}
               disabled={probe?.status === 'testing' || saving || deleting}
             >
-              <RefreshCw className="h-3.5 w-3.5" aria-hidden="true" />
+              <Icon icon={RefreshCw} />
               {probe?.status === 'testing' ? '测试中…' : '测试连接并获取模型'}
             </Button>
           </div>
@@ -248,7 +249,7 @@ export function ProviderDetailForm({
       {/* 名称（仅新建自定义或需要修改时重点编辑） */}
       {!preset ? (
         <div>
-          <label htmlFor={`${fieldId}-name`} className="mb-1.5 block text-xs font-medium text-[var(--ink)]">
+          <label htmlFor={`${fieldId}-name`} className="mb-1 block text-xs font-medium text-[var(--ink)]">
             名称
           </label>
           <input
@@ -266,7 +267,7 @@ export function ProviderDetailForm({
       {/* API 密钥（仅非本地免密时显示为主字段；阻止浏览器假点填充） */}
       {!isLocal ? (
         <div>
-          <label htmlFor={`${fieldId}-api-key`} className="mb-1.5 block text-xs font-medium text-[var(--ink)]">
+          <label htmlFor={`${fieldId}-api-key`} className="mb-1 block text-xs font-medium text-[var(--ink)]">
             API 密钥
           </label>
           <div className="flex items-center gap-2">
@@ -291,7 +292,7 @@ export function ProviderDetailForm({
               title={showKey ? '隐藏密钥' : '显示密钥'}
               className="inline-flex h-10 w-10 shrink-0 items-center justify-center rounded-control border border-[var(--border)] bg-[var(--panel-bg)] text-[var(--secondary)] transition-colors hover:bg-[var(--state-hover)] hover:text-[var(--ink)] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--ring)]"
             >
-              {showKey ? <EyeOff className="h-4 w-4" aria-hidden="true" /> : <Eye className="h-4 w-4" aria-hidden="true" />}
+              <Icon icon={showKey ? EyeOff : Eye} />
             </button>
           </div>
           {provider?.credentialConfigured ? (
@@ -310,7 +311,7 @@ export function ProviderDetailForm({
 
       {/* 服务地址 */}
       <div>
-        <label htmlFor={`${fieldId}-base-url`} className="mb-1.5 block text-xs font-medium text-[var(--ink)]">
+        <label htmlFor={`${fieldId}-base-url`} className="mb-1 block text-xs font-medium text-[var(--ink)]">
           服务地址
         </label>
         <input
@@ -341,18 +342,14 @@ export function ProviderDetailForm({
         <button
           type="button"
           onClick={() => setAdvancedOpen((prev) => !prev)}
-          className="inline-flex items-center gap-1 text-xs font-medium text-[var(--secondary)] hover:text-[var(--ink)]"
+          className="inline-flex items-center gap-1 rounded-control text-xs font-medium text-[var(--secondary)] hover:text-[var(--ink)] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--ring)]"
         >
-          {advancedOpen ? (
-            <ChevronDown className="h-3.5 w-3.5" aria-hidden="true" />
-          ) : (
-            <ChevronRight className="h-3.5 w-3.5" aria-hidden="true" />
-          )}
+          <Icon icon={advancedOpen ? ChevronDown : ChevronRight} />
           高级连接参数
         </button>
 
         {advancedOpen ? (
-          <div className="mt-3 space-y-3 rounded-card border border-[var(--border)] bg-[var(--surface-soft)] p-3.5">
+          <div className="mt-3 space-y-3 rounded-card border border-[var(--border)] bg-[var(--surface-soft)] p-4">
             <div className="grid gap-3 sm:grid-cols-3">
               <div>
                 <label htmlFor={`${fieldId}-auth-mode`} className="mb-1 block text-xs font-medium">
@@ -447,9 +444,9 @@ export function ProviderDetailForm({
       {savedNotice ? (
         <p
           role="status"
-          className="flex items-center gap-2 rounded-card bg-[var(--success-bg)] px-4 py-2.5 text-sm text-[var(--success-text)]"
+          className="flex items-center gap-2 rounded-card bg-[var(--success-bg)] px-4 py-3 text-sm text-[var(--success-text)]"
         >
-          <CheckCircle2 className="h-4 w-4 shrink-0" aria-hidden="true" />
+          <Icon icon={CheckCircle2} className="shrink-0" />
           <span>配置已保存。</span>
         </p>
       ) : null}

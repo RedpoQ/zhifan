@@ -89,7 +89,7 @@ export function SourcePicker({
   }
 
   return (
-    <div className="space-y-3 rounded-card border border-[var(--border)] bg-[var(--paper)] p-3 text-sm text-[var(--ink)]">
+    <div className="space-y-3 rounded-card bg-[var(--surface)] p-4 text-sm text-[var(--ink)]">
       {docsLoading ? (
         <p className="text-xs text-[var(--muted)]">正在加载资料列表…</p>
       ) : docsError ? (
@@ -98,7 +98,7 @@ export function SourcePicker({
         </p>
       ) : documents.length === 0 ? (
         <div className="space-y-2">
-          <p className="text-xs text-[var(--muted)]">暂无已上传资料，可先去资料库上传后再绑定，也可不绑定资料直接学习。</p>
+          <p className="text-xs text-[var(--muted)]">暂无已上传资料，不绑定资料也可直接学习。</p>
           <Button asChild variant={confirmVariant} className="h-8 min-h-0 px-3 text-xs">
             <Link to={UPLOAD_PATH}>前往资料库上传资料</Link>
           </Button>
@@ -121,7 +121,7 @@ export function SourcePicker({
                 setUnitsError(null)
                 setUnitsLoading(Boolean(nextDocId))
               }}
-              className="w-full rounded-control border border-[var(--field-border)] bg-[var(--panel-bg)] px-2.5 py-1.5 text-sm text-[var(--ink)]"
+              className="w-full rounded-control border border-[var(--field-border)] bg-[var(--panel-bg)] px-3 py-2 text-sm text-[var(--ink)] focus-visible:outline-2 focus-visible:outline-[var(--ring)]"
             >
               <option value="">不绑定资料</option>
               {documents.map((doc) => (
@@ -151,7 +151,7 @@ export function SourcePicker({
                     setLearningUnitId(event.target.value)
                     setChunkId('')
                   }}
-                  className="w-full rounded-control border border-[var(--field-border)] bg-[var(--panel-bg)] px-2.5 py-1.5 text-sm text-[var(--ink)]"
+                  className="w-full rounded-control border border-[var(--field-border)] bg-[var(--panel-bg)] px-3 py-2 text-sm text-[var(--ink)] focus-visible:outline-2 focus-visible:outline-[var(--ring)]"
                 >
                   <option value="">请选择学习单元</option>
                   {units.map((unit) => (
@@ -173,7 +173,7 @@ export function SourcePicker({
                 id="source-picker-chunk"
                 value={chunkId}
                 onChange={(event) => setChunkId(event.target.value)}
-                className="w-full rounded-control border border-[var(--field-border)] bg-[var(--panel-bg)] px-2.5 py-1.5 text-sm text-[var(--ink)]"
+                className="w-full rounded-control border border-[var(--field-border)] bg-[var(--panel-bg)] px-3 py-2 text-sm text-[var(--ink)] focus-visible:outline-2 focus-visible:outline-[var(--ring)]"
               >
                 <option value="">整节单元</option>
                 {chunks.map((ref) => (

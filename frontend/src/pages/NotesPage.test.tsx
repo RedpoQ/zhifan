@@ -386,9 +386,12 @@ describe('NotesPage 行内删除', () => {
 
     const openBtn = await screen.findByRole('button', { name: '打开' })
     const deleteEntry = screen.getByTestId('notes-delete-note_1')
-    expect(openBtn.className).toContain('border-[var(--border)]')
+    expect(openBtn.className).not.toContain('border-[var(--border)]')
     expect(deleteEntry.className).toContain('text-[var(--error-text)]')
     expect(deleteEntry.className).not.toContain('border-[var(--border)]')
+    expect(deleteEntry.className).toContain('opacity-0')
+    expect(deleteEntry.className).toContain('group-hover:opacity-100')
+    expect(deleteEntry.className).toContain('group-focus-within:opacity-100')
 
     fireEvent.click(deleteEntry)
 

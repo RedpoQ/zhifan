@@ -3,6 +3,7 @@ import { CheckCircle2, HelpCircle, Lightbulb, RefreshCw, Sparkles, StickyNote, X
 
 import { ModelGuidance } from '@/components/model/ModelGuidance'
 import { Button } from '@/components/ui/button'
+import { Icon } from '@/components/ui/icon'
 import {
   generatePracticePack,
   getPracticePack,
@@ -123,9 +124,9 @@ export function ThreadPracticePackPane({
 
   return (
     <div className="space-y-4">
-      <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[var(--border-soft)] pb-2.5">
+      <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[var(--border-soft)] pb-2">
         <div className="flex items-center gap-2">
-          <HelpCircle className="h-4 w-4 text-[var(--primary)]" aria-hidden="true" />
+          <Icon icon={HelpCircle} className="h-5 w-5 text-[var(--primary)]" />
           <h3 className="text-sm font-semibold text-[var(--ink)]">巩固练习</h3>
         </div>
         <div className="flex flex-wrap items-center gap-2">
@@ -133,10 +134,10 @@ export function ThreadPracticePackPane({
             <Button
               type="button"
               variant="ghost"
-              className="h-8 min-h-0 shrink-0 whitespace-nowrap px-2.5 text-xs"
+              className="h-8 min-h-0 shrink-0 whitespace-nowrap px-3 text-xs"
               onClick={() => setHintShown((v) => !v)}
             >
-              <Lightbulb className="h-3.5 w-3.5" aria-hidden="true" />
+              <Icon icon={Lightbulb} className="h-5 w-5" />
               {hintShown ? '收起提示' : '查看提示'}
             </Button>
           )}
@@ -144,11 +145,11 @@ export function ThreadPracticePackPane({
             <Button
               type="button"
               variant="ghost"
-              className="h-8 min-h-0 shrink-0 whitespace-nowrap px-2.5 text-xs"
+              className="h-8 min-h-0 shrink-0 whitespace-nowrap px-3 text-xs"
               disabled={generating}
               onClick={() => void handleGenerate()}
             >
-              <RefreshCw className="h-3.5 w-3.5" aria-hidden="true" />
+              <Icon icon={RefreshCw} className="h-5 w-5" />
               换一组练习
             </Button>
           )}
@@ -160,7 +161,7 @@ export function ThreadPracticePackPane({
           role="alert"
           data-testid="practice-failure"
           data-failure-kind={failure.kind}
-          className="space-y-2 rounded-control border border-[var(--error-border)] bg-[var(--error-bg)] px-3 py-2 text-xs text-[var(--error-text)]"
+          className="space-y-2 border-l-2 border-[var(--error-border)] bg-[var(--error-bg)] px-3 py-2 text-xs text-[var(--error-text)]"
         >
           {failure.kind === 'model' ? (
             <ModelGuidance reason={failure.reason} />
@@ -173,11 +174,11 @@ export function ThreadPracticePackPane({
               <Button
                 type="button"
                 variant="secondary"
-                className="h-8 min-h-0 shrink-0 whitespace-nowrap px-2.5 text-xs"
+                className="h-8 min-h-0 shrink-0 whitespace-nowrap px-3 text-xs"
                 disabled={generating}
                 onClick={() => void handleGenerate()}
               >
-                <RefreshCw className="h-3.5 w-3.5" aria-hidden="true" />
+                <Icon icon={RefreshCw} className="h-5 w-5" />
                 重试出题
               </Button>
             </div>
@@ -189,7 +190,7 @@ export function ThreadPracticePackPane({
         <div
           role="alert"
           data-testid="practice-submit-failure"
-          className="rounded-control border border-[var(--error-border)] bg-[var(--error-bg)] px-3 py-2 text-xs text-[var(--error-text)]"
+          className="border-l-2 border-[var(--error-border)] bg-[var(--error-bg)] px-3 py-2 text-xs text-[var(--error-text)]"
         >
           {submitFailure.kind === 'model' ? (
             <ModelGuidance reason={submitFailure.reason} />
@@ -200,7 +201,7 @@ export function ThreadPracticePackPane({
       )}
 
       {hintShown && pack?.hint && (
-        <div className="rounded-card border border-[var(--warning-border)] bg-[var(--warning-bg)] px-3.5 py-2.5 text-xs text-[var(--warning-text)]">
+        <div className="border-l-2 border-[var(--warning-border)] bg-[var(--warning-bg)] px-3 py-2 text-xs text-[var(--warning-text)]">
           提示：{pack.hint}
         </div>
       )}
@@ -208,21 +209,16 @@ export function ThreadPracticePackPane({
       {loading && !pack ? (
         <p className="py-6 text-sm text-[var(--secondary)]">正在读取本节练习…</p>
       ) : !pack || pack.items.length === 0 ? (
-        <div className="space-y-3 rounded-card border border-[var(--border)] bg-[var(--surface)] p-5">
-          <p className="text-sm font-medium text-[var(--ink)]">
-            通过 2–3 道轻量判断与选择题，快速检验本节掌握情况
-          </p>
-          <p className="text-xs leading-relaxed text-[var(--secondary)]">
-            做错的题目会自动记入你的盲区与复查计划，无需手动整理。
-          </p>
+        <div className="space-y-3 py-2">
+          <p className="text-sm text-[var(--secondary)]">尚未生成本节练习题。</p>
           <Button
             type="button"
             variant="primary"
-            className="h-9 min-h-0 shrink-0 whitespace-nowrap px-3.5 text-xs"
+            className="h-9 min-h-0 shrink-0 whitespace-nowrap px-4 text-xs"
             disabled={generating}
             onClick={() => void handleGenerate()}
           >
-            <Sparkles className="h-3.5 w-3.5" aria-hidden="true" />
+            <Icon icon={Sparkles} className="h-5 w-5" />
             {generating ? '正在出题…' : '生成本节练习'}
           </Button>
         </div>
@@ -232,12 +228,12 @@ export function ThreadPracticePackPane({
             <p
               role="status"
               data-testid="practice-regenerating"
-              className="rounded-control border border-[var(--border-soft)] bg-[var(--surface)] px-2.5 py-1.5 text-xs leading-relaxed text-[var(--secondary)]"
+              className="border-l-2 border-[var(--primary)] bg-[var(--surface)] px-3 py-2 text-xs leading-relaxed text-[var(--secondary)]"
             >
               正在生成新的题组，当前题目保留到新题组返回。
             </p>
           )}
-          <ol className="space-y-4">
+          <ol className="divide-y divide-[var(--border-soft)]">
           {pack.items.map((item, idx) => {
             const verdict = results[item.itemId]
             const isCorrect = verdict?.result === 'correct'
@@ -245,16 +241,16 @@ export function ThreadPracticePackPane({
             return (
               <li
                 key={item.itemId}
-                className="space-y-3 rounded-card border border-[var(--border)] bg-[var(--panel-bg)] p-4"
+                className="space-y-3 py-4 first:pt-0 last:pb-0"
               >
                 <div className="flex items-start justify-between gap-2">
                   <p className="text-sm font-medium text-[var(--ink)]">
-                    <span className="mr-1.5 text-xs font-semibold text-[var(--primary)]">
+                    <span className="mr-2 text-xs font-semibold tabular-nums text-[var(--primary)]">
                       {idx + 1}.
                     </span>
                     {item.prompt}
                   </p>
-                  <span className="shrink-0 whitespace-nowrap rounded-control bg-[var(--surface-soft)] px-2 py-0.5 text-xs text-[var(--secondary)]">
+                  <span className="shrink-0 whitespace-nowrap rounded-control bg-[var(--surface-soft)] px-2 py-1 text-xs text-[var(--secondary)]">
                     {item.kind === 'true_false' ? '判断' : '单选'}
                   </span>
                 </div>
@@ -286,7 +282,7 @@ export function ThreadPracticePackPane({
                       >
                         <span>
                           {item.kind === 'single_choice' && (
-                            <span className="mr-1.5 font-semibold">{opt.key}.</span>
+                            <span className="mr-2 font-semibold">{opt.key}.</span>
                           )}
                           {opt.label}
                         </span>
@@ -297,19 +293,15 @@ export function ThreadPracticePackPane({
 
                 {verdict && (
                   <div
-                    className={`space-y-2 rounded-control border p-3 text-xs ${
+                    className={`space-y-2 border-l-2 p-3 text-xs ${
                       isCorrect
                         ? 'border-[var(--success-border)] bg-[var(--success-bg)] text-[var(--success-text)]'
                         : 'border-[var(--warning-border)] bg-[var(--warning-bg)] text-[var(--warning-text)]'
                     }`}
                   >
                     <div className="flex items-center justify-between gap-2">
-                      <span className="inline-flex items-center gap-1.5 font-semibold">
-                        {isCorrect ? (
-                          <CheckCircle2 className="h-3.5 w-3.5" aria-hidden="true" />
-                        ) : (
-                          <XCircle className="h-3.5 w-3.5" aria-hidden="true" />
-                        )}
+                      <span className="inline-flex items-center gap-1 font-semibold">
+                        <Icon icon={isCorrect ? CheckCircle2 : XCircle} className="h-5 w-5" />
                         {isCorrect ? '回答正确' : `参考答案：${verdict.correctLabel}`}
                       </span>
                       <button
@@ -319,9 +311,9 @@ export function ThreadPracticePackPane({
                             `【练习复盘】${item.prompt}\n要点：${verdict.noteTakeaway || verdict.correctExplanation}`,
                           )
                         }
-                        className="inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded-control border border-[var(--field-border)] bg-[var(--panel-bg)] px-2 py-0.5 text-xs font-medium text-[var(--ink)] hover:bg-[var(--state-hover)]"
+                        className="inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded-control px-2 py-1 text-xs font-medium text-[var(--ink)] hover:bg-[var(--state-hover)] focus-visible:outline-2 focus-visible:outline-[var(--ring)]"
                       >
-                        <StickyNote className="h-3 w-3" aria-hidden="true" />
+                        <Icon icon={StickyNote} className="h-5 w-5" />
                         记入笔记
                       </button>
                     </div>
@@ -335,11 +327,11 @@ export function ThreadPracticePackPane({
         </div>
       )}
       {checkpoints.length > 0 && (
-        <section aria-label="学习记录" className="space-y-2 border-t border-[var(--border-soft)] pt-3">
+        <section aria-label="学习记录" className="space-y-2 border-t border-[var(--border-soft)] pt-4">
           <h3 className="text-sm font-semibold text-[var(--ink)]">学习记录</h3>
           <ol className="space-y-2">
             {checkpoints.map((checkpoint) => (
-              <li key={checkpoint.id} className="rounded-control bg-[var(--surface-soft)] px-3 py-2 text-xs">
+              <li key={checkpoint.id} className="border-l-2 border-[var(--border)] bg-[var(--surface-soft)] px-3 py-2 text-xs">
                 <span className="font-medium text-[var(--secondary)]">
                   {LEARNING_RECORD_LABELS[checkpoint.entryKind] ?? checkpoint.entryKind}
                 </span>

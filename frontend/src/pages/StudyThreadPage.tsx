@@ -4,14 +4,12 @@ import { Link, useParams, useSearchParams } from 'react-router-dom'
 import {
   AlertCircle,
   BookOpen,
-  Bot,
   Calendar,
   Check,
   FileText,
   HelpCircle,
   SlidersHorizontal,
   Sparkles,
-  X,
 } from 'lucide-react'
 
 import { useTopNavSlot } from '@/components/layout/TopNavSlotContext'
@@ -21,19 +19,16 @@ import { ThreadExplainPane } from '@/components/study-thread/ThreadExplainPane'
 import { ThreadPaneResizer, type ThreadPaneId } from '@/components/study-thread/ThreadPaneResizer'
 import { ThreadPracticePackPane } from '@/components/study-thread/ThreadPracticePackPane'
 import { Button } from '@/components/ui/button'
-import { SURFACE_BLOCK, SURFACE_SECTION } from '@/components/ui/surface'
+import { Icon } from '@/components/ui/icon'
+import { SURFACE_SECTION } from '@/components/ui/surface'
 import {
   CARD_TITLE,
   WORKBENCH_HEADER_TITLE,
   WORKBENCH_HEADER_TITLE_DESKTOP,
 } from '@/components/ui/typography'
 import { agentSession } from '@/lib/agent/session-store'
-import {
-  getChromeLayout,
-  openAgentAndFocus,
-  subscribeChromeLayout,
-  useChromeLayout,
-} from '@/lib/chrome/layout-preferences'
+import { openAgentAndFocus } from '@/lib/chrome/layout-preferences'
+import { formatPlatformShortcut } from '@/lib/chrome/shell-layout'
 import { getAgentCapability } from '@/lib/clients/agent'
 import { createNote } from '@/lib/clients/notes'
 import {
@@ -144,7 +139,6 @@ async function isModelReadyForCoachSend(): Promise<boolean> {
 }
 
 const PANE_WEIGHTS_KEY = 'zhifan.thread.pane-weights:v1'
-const COACH_ENTRY_HINT_SEEN_KEY = 'zhifan.thread.coach-entry-hint-seen:v1'
 const DEFAULT_PANE_WEIGHTS: Record<ThreadPaneId, number> = { explain: 1, note: 1, practice: 1 }
 const DEFAULT_OPEN_PANES: ThreadPaneId[] = ['explain', 'note']
 
@@ -180,29 +174,11 @@ function PaneStatusText({
       id={`thread-pane-status-${surface}-${pane}`}
       data-testid={`thread-pane-status-${surface}-${pane}`}
       data-state={phase}
-      className={`whitespace-nowrap text-[10px] font-normal leading-tight ${PANE_STATUS_TONE[phase]}`}
+      className={`whitespace-nowrap text-xs font-normal leading-tight ${PANE_STATUS_TONE[phase]}`}
     >
       {panePhaseLabel(pane, phase)}
     </span>
   )
-}
-
-function readCoachHintSeen(): boolean {
-  if (typeof window === 'undefined') return true
-  try {
-    return window.localStorage.getItem(COACH_ENTRY_HINT_SEEN_KEY) === '1'
-  } catch {
-    return false
-  }
-}
-
-function markCoachHintSeen() {
-  if (typeof window === 'undefined') return
-  try {
-    window.localStorage.setItem(COACH_ENTRY_HINT_SEEN_KEY, '1')
-  } catch {
-    // ignore storage failure
-  }
 }
 
 function readOpenPanes(threadId: string): ThreadPaneId[] {
@@ -288,34 +264,10 @@ function StudyThreadWorkspace({ threadId }: { threadId: string }) {
   // 讲解/练习的内容相位来自唯一 store；笔记相位由既有 owner 派生（#189）。
   const paneContent = usePaneContent(threadId)
   const isCompactViewport = useCompactViewport()
-  const { agentOpen } = useChromeLayout()
-  const [coachHintDismissed, setCoachHintDismissed] = useState<boolean>(
-    () => readCoachHintSeen() || getChromeLayout().agentOpen,
-  )
-  const showCoachHint = !coachHintDismissed && !agentOpen
   const [openPanes, setOpenPanes] = useState<ThreadPaneId[]>(() => readOpenPanes(threadId))
   const [activeCompactPane, setActiveCompactPane] = useState<ThreadPaneId>(() => openPanes[0] ?? 'explain')
   const [emptyDraftCoachHint, setEmptyDraftCoachHint] = useState(false)
   const draftBodyRef = useRef<HTMLTextAreaElement | null>(null)
-
-  useEffect(() => {
-    if (!bundle || !showCoachHint) return
-    markCoachHintSeen()
-  }, [bundle, showCoachHint])
-
-  useEffect(() => {
-    return subscribeChromeLayout(() => {
-      if (getChromeLayout().agentOpen) {
-        markCoachHintSeen()
-        setCoachHintDismissed(true)
-      }
-    })
-  }, [])
-
-  function handleDismissCoachHint() {
-    markCoachHintSeen()
-    setCoachHintDismissed(true)
-  }
 
   useEffect(() => {
     const el = draftBodyRef.current
@@ -398,20 +350,53 @@ function StudyThreadWorkspace({ threadId }: { threadId: string }) {
     }
   }
 
-  function togglePane(pane: 'explain' | 'note' | 'practice') {
-    setOpenPanes((prev) => {
-      let next: ThreadPaneId[]
-      if (prev.includes(pane)) {
-        if (prev.length === 1) return prev
-        next = prev.filter((p) => p !== pane)
-      } else {
-        const order: ThreadPaneId[] = ['explain', 'note', 'practice']
-        next = order.filter((item) => item === pane || prev.includes(item))
+  const togglePane = useCallback(
+    (pane: 'explain' | 'note' | 'practice') => {
+      setOpenPanes((prev) => {
+        let next: ThreadPaneId[]
+        if (prev.includes(pane)) {
+          if (prev.length === 1) return prev
+          next = prev.filter((p) => p !== pane)
+        } else {
+          const order: ThreadPaneId[] = ['explain', 'note', 'practice']
+          next = order.filter((item) => item === pane || prev.includes(item))
+        }
+        writeOpenPanes(threadId, next)
+        return next
+      })
+    },
+    [threadId],
+  )
+
+  // 工作台快捷键：⌘1/2/3（Windows/Linux 为 Ctrl+1/2/3）切换讲解/笔记/练习面板。
+  useEffect(() => {
+    function onKeyDown(event: globalThis.KeyboardEvent) {
+      if (event.isComposing) return
+      if (!(event.metaKey || event.ctrlKey) || event.altKey || event.shiftKey) return
+      if (document.querySelector('dialog[open], [role="dialog"][aria-modal="true"]')) return
+
+      const keyMap: Record<string, ThreadPaneId> = {
+        '1': 'explain',
+        Digit1: 'explain',
+        '2': 'note',
+        Digit2: 'note',
+        '3': 'practice',
+        Digit3: 'practice',
       }
-      writeOpenPanes(threadId, next)
-      return next
-    })
-  }
+      const target = keyMap[event.key] ?? keyMap[event.code]
+      if (!target) return
+
+      event.preventDefault()
+      if (isCompactViewport) {
+        setActiveCompactPane(target)
+      } else {
+        togglePane(target)
+      }
+    }
+
+    window.addEventListener('keydown', onKeyDown)
+    return () => window.removeEventListener('keydown', onKeyDown)
+  }, [isCompactViewport, togglePane])
 
   const appendToNote = useCallback(
     (snippet: string) => {
@@ -754,7 +739,7 @@ function StudyThreadWorkspace({ threadId }: { threadId: string }) {
       <div className="mx-auto max-w-5xl space-y-4 p-4 sm:p-6">
         <div
           role="status"
-          className="rounded-card border border-[var(--border)] bg-[var(--panel-bg)] p-6 text-sm text-[var(--muted)]"
+          className="rounded-card bg-[var(--panel-bg)] p-6 text-sm text-[var(--muted)]"
         >
           正在读取学习线程…
         </div>
@@ -816,7 +801,7 @@ function StudyThreadWorkspace({ threadId }: { threadId: string }) {
 
   const topbarToolbar = isCompactViewport ? (
     <div
-      className="flex min-w-0 flex-1 items-center gap-1.5"
+      className="flex min-w-0 flex-1 items-center gap-2"
       data-testid="thread-topbar-compact"
       data-thread-revision={thread.revision}
     >
@@ -837,8 +822,8 @@ function StudyThreadWorkspace({ threadId }: { threadId: string }) {
           {thread.title || '学习线程'}
         </h1>
         {dueDateLabel && (
-          <span className="hidden shrink-0 items-center gap-1 rounded-full bg-[var(--surface-soft)] px-2 py-0.5 text-xs tabular-nums text-[var(--secondary)] sm:inline-flex">
-            <Calendar className="h-3 w-3" />
+          <span className="hidden shrink-0 items-center gap-1 rounded-full bg-[var(--surface-soft)] px-2 py-1 text-xs tabular-nums text-[var(--secondary)] sm:inline-flex">
+            <Icon icon={Calendar} className="h-5 w-5" />
             {dueDateLabel}
           </span>
         )}
@@ -846,19 +831,20 @@ function StudyThreadWorkspace({ threadId }: { threadId: string }) {
           type="button"
           variant="secondary"
           aria-expanded={editingMeta}
-          className="h-8 min-h-8 shrink-0 gap-1.5 whitespace-nowrap px-2.5 text-xs sm:px-3"
+          className="h-8 min-h-8 shrink-0 gap-1 whitespace-nowrap px-3 text-xs"
           onClick={() => setEditingMeta((prev) => !prev)}
         >
-          <SlidersHorizontal className="h-3.5 w-3.5 text-[var(--secondary)]" aria-hidden="true" />
+          <Icon icon={SlidersHorizontal} className="h-5 w-5 text-[var(--secondary)]" />
           <span>{editingMeta ? '收起' : '调整任务/下一步'}</span>
         </Button>
       </div>
 
-      <div className="flex shrink-0 items-center gap-1.5">
-        <div className="flex items-center gap-1 rounded-control bg-[var(--surface-soft)] p-0.5" role="group" aria-label="学习视图分栏切换">
-          {paneOptions.map((pane) => {
-            const Icon = pane.icon
+      <div className="flex shrink-0 items-center gap-2">
+        <div className="flex items-center gap-1 rounded-control bg-[var(--surface-soft)] p-1" role="group" aria-label="学习视图分栏切换">
+          {paneOptions.map((pane, idx) => {
+            const PaneGlyph = pane.icon
             const active = openPanes.includes(pane.id)
+            const shortcut = formatPlatformShortcut(String(idx + 1))
             return (
               <Button
                 key={pane.id}
@@ -866,14 +852,16 @@ function StudyThreadWorkspace({ threadId }: { threadId: string }) {
                 aria-pressed={active}
                 aria-label={pane.label}
                 aria-describedby={`thread-pane-status-toolbar-${pane.id}`}
+                aria-keyshortcuts={`Control+${idx + 1} Meta+${idx + 1}`}
+                title={`${pane.label}（${shortcut}）`}
                 variant={active ? 'secondary' : 'ghost'}
                 className="h-8 min-h-8 shrink-0 whitespace-nowrap px-3 text-xs"
                 onClick={() => togglePane(pane.id)}
               >
                 {active ? (
-                  <Check className="h-3 w-3 text-[var(--primary)]" aria-hidden="true" />
+                  <Icon icon={Check} className="h-5 w-5 text-[var(--primary)]" />
                 ) : (
-                  <Icon className="h-3.5 w-3.5" aria-hidden="true" />
+                  <Icon icon={PaneGlyph} className="h-5 w-5" />
                 )}
                 <span>{pane.label}</span>
                 <PaneStatusText
@@ -893,7 +881,7 @@ function StudyThreadWorkspace({ threadId }: { threadId: string }) {
             className="h-8 min-h-8 shrink-0 whitespace-nowrap px-3 text-xs"
             onClick={() => openAgentAndFocus()}
           >
-            <Sparkles className="h-3.5 w-3.5" aria-hidden="true" />
+            <Icon icon={Sparkles} className="h-5 w-5" />
             教练
           </Button>
         )}
@@ -914,13 +902,14 @@ function StudyThreadWorkspace({ threadId }: { threadId: string }) {
               className={`flex items-center justify-between gap-2 ${!topNavSlot ? 'mt-2 border-t border-[var(--border-soft)] pt-2' : ''}`}
             >
               <div
-                className="flex min-w-0 items-center gap-1 rounded-control bg-[var(--surface-soft)] p-0.5"
+                className="flex min-w-0 items-center gap-1 rounded-control bg-[var(--surface-soft)] p-1"
                 role="tablist"
                 aria-label="学习视图切换"
               >
-                {paneOptions.map((pane) => {
-                  const Icon = pane.icon
+                {paneOptions.map((pane, idx) => {
+                  const PaneGlyph = pane.icon
                   const selected = activeCompactPane === pane.id
+                  const shortcut = formatPlatformShortcut(String(idx + 1))
                   return (
                     <Button
                       key={pane.id}
@@ -929,14 +918,16 @@ function StudyThreadWorkspace({ threadId }: { threadId: string }) {
                       aria-selected={selected}
                       aria-label={pane.label}
                       aria-describedby={`thread-pane-status-tabs-${pane.id}`}
+                      aria-keyshortcuts={`Control+${idx + 1} Meta+${idx + 1}`}
+                      title={`${pane.label}（${shortcut}）`}
                       variant={selected ? 'secondary' : 'ghost'}
-                      className="min-h-11 shrink-0 whitespace-nowrap px-2.5 text-xs"
+                      className="min-h-11 shrink-0 whitespace-nowrap px-3 text-xs"
                       onClick={() => setActiveCompactPane(pane.id)}
                     >
                       {/* 窄屏宽度不变：状态词换行放在标签下方，而不是追加在右侧。 */}
-                      <span className="flex flex-col items-center gap-0.5 leading-tight">
+                      <span className="flex flex-col items-center gap-1 leading-tight">
                         <span className="flex items-center gap-1">
-                          <Icon className="h-3.5 w-3.5" aria-hidden="true" />
+                          <Icon icon={PaneGlyph} className="h-5 w-5" />
                           <span>{pane.label}</span>
                         </span>
                         <PaneStatusText
@@ -953,21 +944,21 @@ function StudyThreadWorkspace({ threadId }: { threadId: string }) {
                 <Button
                   type="button"
                   variant="secondary"
-                  className="min-h-11 shrink-0 gap-1.5 whitespace-nowrap px-2.5 text-xs"
+                  className="min-h-11 shrink-0 gap-1 whitespace-nowrap px-3 text-xs"
                   aria-expanded={editingMeta}
                   onClick={() => setEditingMeta((prev) => !prev)}
                 >
-                  <SlidersHorizontal className="h-3.5 w-3.5 text-[var(--secondary)]" aria-hidden="true" />
+                  <Icon icon={SlidersHorizontal} className="h-5 w-5 text-[var(--secondary)]" />
                   <span>{editingMeta ? '收起' : '调整任务'}</span>
                 </Button>
                 {!topNavSlot && (
                   <Button
                     type="button"
                     variant="ghost"
-                    className="min-h-11 shrink-0 whitespace-nowrap px-2.5 text-xs"
+                    className="min-h-11 shrink-0 whitespace-nowrap px-3 text-xs"
                     onClick={() => openAgentAndFocus()}
                   >
-                    <Sparkles className="h-3.5 w-3.5" aria-hidden="true" />
+                    <Icon icon={Sparkles} className="h-5 w-5" />
                     教练
                   </Button>
                 )}
@@ -976,7 +967,7 @@ function StudyThreadWorkspace({ threadId }: { threadId: string }) {
           )}
 
           {editingMeta && (
-          <form onSubmit={handleSaveMeta} className="mt-2.5 space-y-3 border-t border-[var(--border-soft)] pt-3 text-sm">
+          <form onSubmit={handleSaveMeta} className="mt-3 space-y-3 border-t border-[var(--border-soft)] pt-3 text-sm">
             <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
               <div className="space-y-1">
                 <label htmlFor="meta-title" className="block text-xs font-medium text-[var(--secondary)]">
@@ -987,7 +978,7 @@ function StudyThreadWorkspace({ threadId }: { threadId: string }) {
                   type="text"
                   value={metaTitle}
                   onChange={(event) => setMetaTitle(event.target.value)}
-                  className="w-full rounded-control border border-[var(--field-border)] bg-[var(--paper)] px-2.5 py-1.5 text-sm"
+                  className="w-full rounded-control border border-[var(--field-border)] bg-[var(--paper)] px-3 py-2 text-sm focus-visible:outline-2 focus-visible:outline-[var(--ring)]"
                 />
               </div>
               <div className="space-y-1">
@@ -999,7 +990,7 @@ function StudyThreadWorkspace({ threadId }: { threadId: string }) {
                   type="text"
                   value={metaNextAction}
                   onChange={(event) => setMetaNextAction(event.target.value)}
-                  className="w-full rounded-control border border-[var(--field-border)] bg-[var(--paper)] px-2.5 py-1.5 text-sm"
+                  className="w-full rounded-control border border-[var(--field-border)] bg-[var(--paper)] px-3 py-2 text-sm focus-visible:outline-2 focus-visible:outline-[var(--ring)]"
                 />
               </div>
             </div>
@@ -1012,7 +1003,7 @@ function StudyThreadWorkspace({ threadId }: { threadId: string }) {
                 rows={2}
                 value={metaProblem}
                 onChange={(event) => setMetaProblem(event.target.value)}
-                className="w-full rounded-control border border-[var(--field-border)] bg-[var(--paper)] p-2 text-sm"
+                className="w-full rounded-control border border-[var(--field-border)] bg-[var(--paper)] p-2 text-sm focus-visible:outline-2 focus-visible:outline-[var(--ring)]"
               />
             </div>
             {metaError && (
@@ -1031,32 +1022,6 @@ function StudyThreadWorkspace({ threadId }: { threadId: string }) {
           </form>
           )}
         </header>
-      )}
-
-      {showCoachHint && (
-        <div
-          role="note"
-          aria-label="教练入口提示"
-          data-testid="coach-entry-hint"
-          className="flex shrink-0 items-center justify-between gap-2 border-b border-[var(--brand-border)] bg-[var(--brand-blue-soft)] px-3 py-1.5 text-xs text-[var(--ink)] sm:gap-3 sm:px-4 md:py-2"
-        >
-          <div className="flex min-w-0 items-center gap-2">
-            <Bot aria-hidden="true" className="h-4 w-4 shrink-0 text-[var(--primary)]" />
-            <p className="min-w-0 leading-relaxed text-[var(--ink)]">
-              需要查漏草稿、追问概念或整理要点时，可随时点右上角「教练」展开辅助面板。
-            </p>
-          </div>
-          <Button
-            type="button"
-            variant="ghost"
-            aria-label="知道了，关闭教练入口提示"
-            onClick={handleDismissCoachHint}
-            className="min-h-11 shrink-0 gap-1 whitespace-nowrap px-2 text-xs text-[var(--primary)] hover:bg-[var(--primary-fixed)]/70 md:h-8 md:min-h-8"
-          >
-            <span>知道了</span>
-            <X aria-hidden="true" className="h-3.5 w-3.5" />
-          </Button>
-        </div>
       )}
 
       <div
@@ -1080,7 +1045,7 @@ function StudyThreadWorkspace({ threadId }: { threadId: string }) {
               ? 'hidden'
               : isCompactViewport
                 ? 'flex min-h-0 min-w-0 flex-1 flex-col gap-4 overflow-y-auto bg-[var(--panel-bg)] p-3'
-                : 'flex min-h-0 min-w-0 flex-col gap-4 overflow-y-auto bg-[var(--panel-bg)] p-3 lg:min-w-[260px] xl:p-5'
+                : 'flex min-h-0 min-w-0 flex-col gap-4 overflow-y-auto bg-[var(--panel-bg)] p-3 lg:min-w-[260px] lg:p-4'
           }
         >
           <ThreadExplainPane
@@ -1095,7 +1060,7 @@ function StudyThreadWorkspace({ threadId }: { threadId: string }) {
 
           <div
             data-testid="thread-task-overview"
-            className={`${SURFACE_BLOCK} space-y-3 p-4 text-sm`}
+            className="max-w-[68ch] space-y-3 border-t border-[var(--border-soft)] pt-4 text-sm"
           >
             <div className="flex flex-wrap items-center justify-between gap-2">
               <h2 className="text-xs font-semibold tracking-wide text-[var(--secondary)]">
@@ -1104,7 +1069,7 @@ function StudyThreadWorkspace({ threadId }: { threadId: string }) {
               <Button
                 type="button"
                 variant="ghost"
-                className="h-7 min-h-0 px-2 text-xs"
+                className="h-8 min-h-0 px-2 text-xs"
                 onClick={() => setEditingMeta(true)}
               >
                 修改目标
@@ -1118,34 +1083,22 @@ function StudyThreadWorkspace({ threadId }: { threadId: string }) {
                 下一步约定：{thread.nextAction}
               </p>
             )}
-            {sourceState.status === 'none' && (
-              <div className="space-y-2 border-t border-[var(--border-soft)] pt-2.5">
-                <p className="text-xs font-medium text-[var(--secondary)]">
-                  没有绑定资料时，也可以按这三步推进：
-                </p>
-                <ol className="list-inside list-decimal space-y-1 text-xs leading-relaxed text-[var(--secondary)]">
-                  <li>点上方「生成本节讲解」，先梳理核心概念与边界框架</li>
-                  <li>在右侧作品草稿写下自己的解释，再请教练对照查漏</li>
-                  <li>打开练习分栏，用检验题确认是否真正掌握</li>
-                </ol>
-                {(isCompactViewport || !openPanes.includes('practice')) && (
-                  <div className="pt-0.5">
-                    <Button
-                      type="button"
-                      variant="secondary"
-                      className="h-8 min-h-0 px-2.5 text-xs"
-                      onClick={() => {
-                        if (isCompactViewport) {
-                          setActiveCompactPane('practice')
-                        } else if (!openPanes.includes('practice')) {
-                          togglePane('practice')
-                        }
-                      }}
-                    >
-                      展开练习分栏
-                    </Button>
-                  </div>
-                )}
+            {(isCompactViewport || !openPanes.includes('practice')) && (
+              <div className="pt-1">
+                <Button
+                  type="button"
+                  variant="ghost"
+                  className="h-8 min-h-0 px-3 text-xs"
+                  onClick={() => {
+                    if (isCompactViewport) {
+                      setActiveCompactPane('practice')
+                    } else if (!openPanes.includes('practice')) {
+                      togglePane('practice')
+                    }
+                  }}
+                >
+                  展开练习分栏
+                </Button>
               </div>
             )}
           </div>
@@ -1175,13 +1128,13 @@ function StudyThreadWorkspace({ threadId }: { threadId: string }) {
               ? 'hidden'
               : isCompactViewport
                 ? 'flex min-h-0 min-w-0 flex-1 flex-col overflow-y-auto bg-[var(--paper)] p-3'
-                : 'flex min-h-0 min-w-0 flex-col overflow-y-auto bg-[var(--paper)] p-3 lg:min-w-[260px] xl:p-5'
+                : 'flex min-h-0 min-w-0 flex-col overflow-y-auto bg-[var(--paper)] p-3 lg:min-w-[260px] lg:p-4'
           }
         >
         <section className="flex min-h-full flex-1 flex-col gap-3" aria-label="作品草稿笔记">
-          <div className="flex flex-wrap items-center justify-between gap-2">
+          <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[var(--border-soft)] pb-2">
             <div className="flex items-center gap-2">
-              <FileText className="h-4 w-4 text-[var(--primary)]" />
+              <Icon icon={FileText} className="h-5 w-5 text-[var(--primary)]" />
               <h2 className={CARD_TITLE}>我的作品草稿</h2>
             </div>
             <div className="flex flex-wrap items-center gap-2 text-xs text-[var(--muted)]">
@@ -1213,6 +1166,7 @@ function StudyThreadWorkspace({ threadId }: { threadId: string }) {
                     <Button
                       type="button"
                       variant="ghost"
+                      className="h-8 min-h-0 px-2 text-xs"
                       onClick={() => {
                         void flushDraftSave()
                       }}
@@ -1222,12 +1176,13 @@ function StudyThreadWorkspace({ threadId }: { threadId: string }) {
                   )}
                   <Button
                     type="button"
-                    variant="secondary"
+                    variant="ghost"
+                    className="h-8 min-h-0 px-3 text-xs"
                     onClick={() => {
                       void handleAskCoachAboutDraft()
                     }}
                   >
-                    <Sparkles className="mr-1.5 h-3.5 w-3.5" />
+                    <Icon icon={Sparkles} className="h-5 w-5" />
                     请教练检查这稿
                   </Button>
                 </>
@@ -1236,12 +1191,12 @@ function StudyThreadWorkspace({ threadId }: { threadId: string }) {
           </div>
 
           {artifactNoteState.status === 'ready' ? (
-            <div className="flex flex-1 flex-col gap-2.5 rounded-card border border-[var(--border)] bg-[var(--panel-bg)] p-3 sm:p-4">
+            <div className="flex flex-1 flex-col gap-3">
               {showEmptyDraftCoachHint && (
                 <p
                   role="status"
                   data-testid="draft-coach-empty-hint"
-                  className="rounded-control border border-[var(--warning-border)] bg-[var(--warning-bg)] px-3 py-2 text-xs text-[var(--warning-text)]"
+                  className="border-l-2 border-[var(--warning-border)] bg-[var(--warning-bg)] px-3 py-2 text-xs text-[var(--warning-text)]"
                 >
                   草稿正文还是空的：先写下你的核心想法、提纲或卡点，再请教练对照检查。
                 </p>
@@ -1255,7 +1210,7 @@ function StudyThreadWorkspace({ threadId }: { threadId: string }) {
                 value={draft.title}
                 onChange={(event) => handleDraftChange({ title: event.target.value })}
                 placeholder="草稿标题"
-                className="w-full rounded-control border border-[var(--field-border)] bg-[var(--paper)] px-3 py-1.5 text-sm font-medium text-[var(--ink)] placeholder:text-[var(--muted)] focus-visible:outline-2 focus-visible:outline-[var(--ring)]"
+                className="w-full rounded-control border-0 border-b border-[var(--border-soft)] bg-transparent px-1 py-2 text-base font-semibold text-[var(--ink)] placeholder:text-[var(--muted)] focus-visible:outline-2 focus-visible:outline-[var(--ring)]"
               />
               <label htmlFor="artifact-note-body" className="sr-only">
                 作品笔记正文
@@ -1271,13 +1226,13 @@ function StudyThreadWorkspace({ threadId }: { threadId: string }) {
                   }
                   handleDraftChange({ body: event.target.value })
                 }}
-                placeholder="在这里撰写你的核心稿件、汇报提纲或理解表达，教练和检验都会基于这里已经保存的最新版本…"
-                className="min-h-[88px] max-h-[480px] w-full resize-y overflow-y-auto rounded-control border border-[var(--field-border)] bg-[var(--paper)] p-3 text-sm leading-relaxed text-[var(--ink)] placeholder:text-[var(--muted)] focus-visible:outline-2 focus-visible:outline-[var(--ring)] lg:min-h-[340px] lg:max-h-none lg:flex-1"
+                placeholder="在这里撰写你的核心稿件、汇报提纲或理解表达…"
+                className="min-h-[88px] max-h-[480px] w-full resize-y overflow-y-auto rounded-control border-0 bg-transparent px-1 py-2 text-sm leading-relaxed text-[var(--ink)] placeholder:text-[var(--muted)] focus-visible:outline-2 focus-visible:outline-[var(--ring)] lg:min-h-[340px] lg:max-h-none lg:flex-1"
               />
               {draft.localFallbackError && (
                 <p
                   role="status"
-                  className="rounded-control border border-[var(--warning-border)] bg-[var(--warning-bg)] px-3 py-2 text-xs text-[var(--warning-text)]"
+                  className="border-l-2 border-[var(--warning-border)] bg-[var(--warning-bg)] px-3 py-2 text-xs text-[var(--warning-text)]"
                 >
                   {draft.localFallbackError}
                 </p>
@@ -1285,7 +1240,7 @@ function StudyThreadWorkspace({ threadId }: { threadId: string }) {
               {draft.saveError && (
                 <div
                   role="alert"
-                  className="flex flex-wrap items-center justify-between gap-2 rounded-control border border-[var(--error-border)] bg-[var(--error-bg)] px-3 py-2 text-xs text-[var(--error-text)]"
+                  className="flex flex-wrap items-center justify-between gap-2 border-l-2 border-[var(--error-border)] bg-[var(--error-bg)] px-3 py-2 text-xs text-[var(--error-text)]"
                 >
                   <span>{draft.saveError}</span>
                   <div className="flex flex-wrap items-center gap-2">
@@ -1350,18 +1305,17 @@ function StudyThreadWorkspace({ threadId }: { threadId: string }) {
                   </div>
                 </div>
               )}
-              <div className="mt-auto flex flex-wrap items-center justify-between gap-2 border-t border-[var(--border-soft)] pt-2 text-xs text-[var(--muted)]">
+              <div className="mt-auto flex items-center justify-end border-t border-[var(--border-soft)] pt-2 text-xs tabular-nums text-[var(--muted)]">
                 <span>{draft.body.trim().length} 字</span>
-                <span>写完关键思路后，可点右上角「请教练检查这稿」</span>
               </div>
             </div>
           ) : (
             <div
               role="alert"
-              className="space-y-2.5 rounded-control border border-[var(--warning-border)] bg-[var(--warning-bg)] p-3.5 text-sm text-[var(--warning-text)]"
+              className="space-y-3 border-l-2 border-[var(--warning-border)] bg-[var(--warning-bg)] px-4 py-3 text-sm text-[var(--warning-text)]"
             >
               <div className="flex items-center gap-2 font-medium">
-                <AlertCircle className="h-4 w-4 shrink-0" />
+                <Icon icon={AlertCircle} />
                 <span>
                   {artifactNoteState.status === 'deleted'
                     ? '绑定的作品笔记已被删除'
@@ -1414,7 +1368,7 @@ function StudyThreadWorkspace({ threadId }: { threadId: string }) {
               ? 'hidden'
               : isCompactViewport
                 ? 'min-h-0 min-w-0 flex-1 space-y-4 overflow-y-auto bg-[var(--panel-bg)] p-3'
-                : 'min-h-0 min-w-0 space-y-4 overflow-y-auto bg-[var(--panel-bg)] p-3 lg:min-w-[260px] xl:p-5'
+                : 'min-h-0 min-w-0 space-y-4 overflow-y-auto bg-[var(--panel-bg)] p-3 lg:min-w-[260px] lg:p-4'
           }
         >
           <ThreadPracticePackPane

@@ -1,4 +1,4 @@
-import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
+import { fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { MemoryRouter, Route, Routes } from 'react-router-dom'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
@@ -7,7 +7,7 @@ import { AgentToggle } from '@/components/layout/AgentToggle'
 import { TopNav } from '@/components/layout/TopNav'
 import { getDocuments, getLearningUnitReading, getLearningUnits } from '@/lib/api'
 import { agentSession } from '@/lib/agent/session-store'
-import { resetChromeLayout, setAgentOpen } from '@/lib/chrome/layout-preferences'
+import { resetChromeLayout } from '@/lib/chrome/layout-preferences'
 import {
   createRun,
   getAgentCapability,
@@ -1160,55 +1160,73 @@ describe('StudyThreadPage (V4 multi-pane workbench)', () => {
     expect(draftBody.className).toContain('placeholder:text-[var(--muted)]')
   })
 
-  it('shows a one-time dismissible coach entry hint on first visit and remembers it (#158)', async () => {
+  it('does not render a redundant coach-entry-hint banner and toggles panes with ⌘1/2/3 or Ctrl+1/2/3', async () => {
     getBundleMock.mockResolvedValue(fixtureBundle())
-    const first = renderThread()
-
-    const hint = await screen.findByTestId('coach-entry-hint')
-    expect(hint).toHaveAttribute('role', 'note')
-    expect(hint).toHaveTextContent('右上角「教练」')
-    expect(localStorage.getItem('zhifan.thread.coach-entry-hint-seen:v1')).toBe('1')
-
-    fireEvent.click(within(hint).getByRole('button', { name: '知道了，关闭教练入口提示' }))
-    expect(screen.queryByTestId('coach-entry-hint')).not.toBeInTheDocument()
-    first.unmount()
-
     renderThread()
+
     await screen.findByRole('heading', { name: '周五实验报告汇报' })
     expect(screen.queryByTestId('coach-entry-hint')).not.toBeInTheDocument()
+
+    const explainBtn = screen.getByRole('button', { name: '讲解' })
+    const notesBtn = screen.getByRole('button', { name: '笔记' })
+    const practiceBtn = screen.getByRole('button', { name: '练习' })
+
+    expect(explainBtn).toHaveAttribute('aria-pressed', 'true')
+    expect(notesBtn).toHaveAttribute('aria-pressed', 'true')
+    expect(practiceBtn).toHaveAttribute('aria-pressed', 'false')
+
+    // ⌘3 / Ctrl+3 toggles 练习 pane on desktop
+    fireEvent.keyDown(window, { key: '3', ctrlKey: true })
+    expect(practiceBtn).toHaveAttribute('aria-pressed', 'true')
+
+    // ⌘1 toggles 讲解 pane off when 笔记/练习 remain open
+    fireEvent.keyDown(window, { key: '1', metaKey: true })
+    expect(explainBtn).toHaveAttribute('aria-pressed', 'false')
+
+    // Ignore IME composition
+    fireEvent.keyDown(window, { key: '1', ctrlKey: true, isComposing: true })
+    expect(explainBtn).toHaveAttribute('aria-pressed', 'false')
+
+    // Restore 讲解 with Ctrl+1
+    fireEvent.keyDown(window, { key: '1', ctrlKey: true })
+    expect(explainBtn).toHaveAttribute('aria-pressed', 'true')
+
+    // Ignore when an open modal dialog is present
+    const dialog = document.createElement('dialog')
+    dialog.setAttribute('open', '')
+    document.body.appendChild(dialog)
+    try {
+      fireEvent.keyDown(window, { key: '2', ctrlKey: true })
+      expect(notesBtn).toHaveAttribute('aria-pressed', 'true')
+    } finally {
+      dialog.remove()
+    }
   })
 
-  it('does not show the coach entry hint again on subsequent thread visits even if ignored (#158)', async () => {
+  it('switches compact pane tabs with ⌘1/2/3 or Ctrl+1/2/3 below lg', async () => {
+    vi.stubGlobal('matchMedia', (query: string) => ({
+      matches: query === '(max-width: 1023px)',
+      media: query,
+      onchange: null,
+      addEventListener: vi.fn(),
+      removeEventListener: vi.fn(),
+      addListener: vi.fn(),
+      removeListener: vi.fn(),
+      dispatchEvent: vi.fn(),
+    }))
     getBundleMock.mockResolvedValue(fixtureBundle())
-    const first = renderThread()
+    renderThread()
 
-    await screen.findByTestId('coach-entry-hint')
-    expect(localStorage.getItem('zhifan.thread.coach-entry-hint-seen:v1')).toBe('1')
-    first.unmount()
-
-    renderThread('thread-second')
     await screen.findByRole('heading', { name: '周五实验报告汇报' })
-    expect(screen.queryByTestId('coach-entry-hint')).not.toBeInTheDocument()
-  })
+    const tablist = screen.getByRole('tablist', { name: '学习视图切换' })
+    const explainTab = within(tablist).getByRole('tab', { name: '讲解' })
+    const practiceTab = within(tablist).getByRole('tab', { name: '练习' })
 
-  it('hides the coach entry hint when opening coach dock and does not restore it on close (#158)', async () => {
-    getBundleMock.mockResolvedValue(fixtureBundle())
-    render(
-      <MemoryRouter initialEntries={['/threads/thread-dc690bdda0044b4ab4e0c9cb0ada34e3']}>
-        <TopNav actions={<AgentToggle />} />
-        <Routes>
-          <Route path="/threads/:threadId" element={<StudyThreadPage />} />
-        </Routes>
-        <AgentDock />
-      </MemoryRouter>,
-    )
-
-    expect(await screen.findByTestId('coach-entry-hint')).toBeInTheDocument()
-    fireEvent.click(screen.getByRole('button', { name: '打开教练' }))
-    expect(screen.queryByTestId('coach-entry-hint')).not.toBeInTheDocument()
-
-    act(() => setAgentOpen(false))
-    expect(screen.queryByTestId('coach-entry-hint')).not.toBeInTheDocument()
+    expect(explainTab).toHaveAttribute('aria-selected', 'true')
+    fireEvent.keyDown(window, { key: '3', metaKey: true })
+    expect(practiceTab).toHaveAttribute('aria-selected', 'true')
+    fireEvent.keyDown(window, { key: '1', ctrlKey: true })
+    expect(explainTab).toHaveAttribute('aria-selected', 'true')
   })
 
   it('gives 调整任务/下一步 a bordered secondary control, fills vertical space, and shows task overview when unbound', async () => {
@@ -1221,7 +1239,6 @@ describe('StudyThreadPage (V4 multi-pane workbench)', () => {
 
     const overview = screen.getByTestId('thread-task-overview')
     expect(overview).toHaveTextContent('向同事说明图表结果及其证据边界')
-    expect(overview).toHaveTextContent('没有绑定资料时')
 
     const expandPractice = within(overview).getByRole('button', { name: '展开练习分栏' })
     fireEvent.click(expandPractice)

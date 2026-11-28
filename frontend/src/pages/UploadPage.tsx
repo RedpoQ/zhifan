@@ -1,13 +1,15 @@
 import { useEffect, useState } from 'react'
-import { ArrowRight, BookOpen, FileText, Loader2, RefreshCcw } from 'lucide-react'
+import { ArrowRight, BookOpen, Loader2, RefreshCcw } from 'lucide-react'
 import { Link, useNavigate } from 'react-router-dom'
 
 import { Alert, AlertDescription } from '@/components/ui/alert'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
-import { Card, CardContent, CardDescription, CardHeader } from '@/components/ui/card'
+import { Icon } from '@/components/ui/icon'
 import { PageHeader } from '@/components/ui/page-header'
 import { Skeleton } from '@/components/ui/skeleton'
+import { SURFACE_SECTION } from '@/components/ui/surface'
+import { CARD_TITLE } from '@/components/ui/typography'
 import { UploadCard } from '@/components/workspace/UploadCard'
 import { generateLearningUnits, getDocuments } from '@/lib/api'
 import type { CurrentDocumentResponse, DocumentListItem, UploadDocumentResponse } from '@/lib/api-types'
@@ -63,21 +65,22 @@ function MaterialActions({ documentId }: { documentId: string }) {
       <div className="flex flex-wrap items-center gap-2">
         <Button
           type="button"
-          variant="secondary"
+          variant="ghost"
           disabled={preparing}
           aria-busy={preparing}
           onClick={() => void handleStartLearning()}
         >
-          {preparing ? (
-            <Loader2 className="h-4 w-4 motion-safe:animate-spin" aria-hidden="true" />
-          ) : (
-            <ArrowRight className="h-4 w-4" aria-hidden="true" />
-          )}
+          <Icon
+            icon={preparing ? Loader2 : ArrowRight}
+            className="h-5 w-5"
+            iconClassName={preparing ? 'motion-safe:animate-spin' : undefined}
+          />
           {preparing ? '正在准备学习单元…' : '用这份资料开始学习'}
         </Button>
         <Button variant="ghost" asChild>
           <Link to={`/analysis/${documentId}`} onClick={() => saveCurrentDocumentId(documentId)}>
-            <BookOpen className="h-4 w-4" aria-hidden="true" />打开学习单元
+            <Icon icon={BookOpen} className="h-5 w-5" />
+            打开学习单元
           </Link>
         </Button>
         <Button asChild variant="link">
@@ -174,102 +177,142 @@ export function UploadPage() {
 
   return (
     <div
-      className="mx-auto w-full max-w-6xl space-y-6 text-foreground"
+      className="mx-auto w-full max-w-[72ch] space-y-8 text-foreground"
       data-upload-status={uploadState.phase}
       data-upload-issue-status={uploadState.phase === 'issue' ? (uploadState.label === '上传结果未知' ? 'unknown' : 'error') : 'none'}
       data-materials-status={isLoadingDocuments ? 'loading' : documentsError ? 'error' : documents.length === 0 ? 'empty' : 'ready'}
       data-material-count={documents.length}
       data-poll-status={pollMessage ? (pollMessage.includes('已停止自动查询') ? 'exhausted' : 'unconfirmed') : 'none'}
     >
-      <PageHeader
-        title="资料中心"
-        description="导入本地资料后，可直接用这份资料开始学习线程，或按学习单元阅读与回忆。"
+      <PageHeader title="资料中心" />
+
+      <UploadCard
+        onUploadStart={({ fileName }) => { setPollMessage(''); setUploadState({ phase: 'uploading', fileName }) }}
+        onUploadSuccess={handleUploadSuccess}
+        onUploadError={({ fileName, message }) => setUploadState({ phase: 'issue', fileName, message, label: '上传未完成' })}
       />
-      <div className="grid items-start gap-6 lg:grid-cols-[minmax(0,1fr)_280px]">
-        {/* 壳只留一个 `main` landmark（UX 审计 F6）：这里是页面内的一块内容。 */}
-        <section className="min-w-0 space-y-6">
-          <UploadCard
-            onUploadStart={({ fileName }) => { setPollMessage(''); setUploadState({ phase: 'uploading', fileName }) }}
-            onUploadSuccess={handleUploadSuccess}
-            onUploadError={({ fileName, message }) => setUploadState({ phase: 'issue', fileName, message, label: '上传未完成' })}
-          />
-          {uploadState.phase === 'uploading' && <p role="status" className="break-words text-sm text-muted-foreground">正在上传 {uploadState.fileName}；尚未确认保存结果。</p>}
-          {uploadState.phase === 'issue' && (
-            <Alert variant={uploadState.label.includes('失败') ? 'destructive' : 'default'}>
-              <p className="mb-1 break-words font-medium">{uploadState.fileName || '本次上传'} · {uploadState.label}</p>
-              <AlertDescription>{uploadState.message}</AlertDescription>
-            </Alert>
-          )}
-          {showActiveDocument && (
-            <Card>
-              <CardHeader data-upload-result-status="confirmed">
-                <p className="text-xs text-muted-foreground">本次上传 · 后端已返回</p>
-                <h2 className="break-words text-base font-semibold">{activeDocument.title}</h2>
-                <Badge variant="outline" className="w-fit">{statusLabel(activeDocument.status)}</Badge>
-              </CardHeader>
-              <CardContent>
-                {activeDocument.status === 'ready' ? <MaterialActions documentId={activeDocument.id} /> : <p role="status" className="text-sm text-muted-foreground">正在等待解析结果，没有可验证的进度百分比。</p>}
-              </CardContent>
-            </Card>
-          )}
-          {pollMessage && (
-            <Alert role="status" aria-live="polite" data-poll-alert-status="present">
-              <AlertDescription>{pollMessage}</AlertDescription>
-            </Alert>
-          )}
-          <section aria-labelledby="materials-heading" className="space-y-4">
-            <div className="flex flex-wrap items-center justify-between gap-3">
-              <div>
-                <h2 id="materials-heading" className="text-xl font-semibold">已保存的资料</h2>
-                <p
-                  className="mt-1 text-xs text-muted-foreground"
-                  data-material-count-status={isLoadingDocuments ? 'loading' : documentsError ? 'unavailable' : 'ready'}
-                >
-                  {isLoadingDocuments ? '正在确认资料列表…' : documentsError ? '资料数量暂不可用' : `共 ${documents.length} 份资料`}
-                </p>
-              </div>
-              <Button variant="ghost" onClick={refresh} disabled={isLoadingDocuments}>
-                <RefreshCcw className="h-4 w-4" aria-hidden="true" />刷新资料
-              </Button>
+
+      {uploadState.phase === 'uploading' && (
+        <p role="status" className="break-words text-sm text-muted-foreground">
+          正在上传 {uploadState.fileName}；尚未确认保存结果。
+        </p>
+      )}
+
+      {uploadState.phase === 'issue' && (
+        <Alert variant={uploadState.label.includes('失败') ? 'destructive' : 'default'}>
+          <p className="mb-1 break-words font-medium">{uploadState.fileName || '本次上传'} · {uploadState.label}</p>
+          <AlertDescription>{uploadState.message}</AlertDescription>
+        </Alert>
+      )}
+
+      {showActiveDocument && (
+        <section className={`${SURFACE_SECTION} space-y-3 p-6`} data-upload-result-status="confirmed">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div>
+              <p className="text-xs text-muted-foreground">本次上传 · 后端已返回</p>
+              <h2 className="break-words text-base font-semibold">{activeDocument.title}</h2>
             </div>
-            {documentsError && <Alert variant="destructive"><p className="mb-1 font-medium">资料列表加载失败</p><AlertDescription>{documentsError}。下方如有资料，仅为上次加载结果。</AlertDescription></Alert>}
-            {isLoadingDocuments && <div role="status" className="space-y-3"><span className="text-sm text-muted-foreground">正在加载已保存的资料…</span><Skeleton className="h-24 w-full" /><Skeleton className="h-24 w-full" /></div>}
-            {!isLoadingDocuments && !documentsError && documents.length === 0 && (
-              <Card><CardContent className="py-8 text-center"><FileText className="mx-auto mb-3 h-6 w-6 text-muted-foreground" aria-hidden="true" /><h3 className="font-medium">还没有已保存的资料</h3><p className="mt-2 text-sm text-muted-foreground">导入完成后的资料会列在这里，你可以直接用资料开始学习线程，或打开学习单元阅读。</p></CardContent></Card>
-            )}
-            <div className="space-y-3" aria-busy={isLoadingDocuments}>
-              {documents.map((item) => (
-                <Card key={item.id}>
-                  <CardContent
-                    className="flex flex-col gap-4 p-5 xl:flex-row xl:items-center xl:justify-between"
-                    data-material-status={item.status}
-                    data-material-id={item.id}
-                    data-material-location-status={item.pageCount > 0 ? 'present' : 'empty'}
-                    data-material-format={item.fileName.split('.').pop()?.toLowerCase() ?? 'unknown'}
-                    data-material-pages={item.pageCount}
-                    data-material-created-status={item.createdAt ? 'present' : 'empty'}
-                  >
-                    <div className="min-w-0 space-y-2">
-                      <div className="flex flex-wrap items-center gap-2"><h3 className="min-w-0 break-words font-semibold">{item.title}</h3><Badge variant={item.status === 'failed' ? 'destructive' : item.status === 'ready' ? 'secondary' : 'outline'}>{statusLabel(item.status)}</Badge></div>
-                      <p className="break-all text-xs text-muted-foreground">{item.fileName}</p>
-                      <p className="text-xs text-muted-foreground">{locationCount(item)} · {item.chunkCount} 个文本块 · 导入于 {formatDate(item.createdAt)}</p>
-                      {item.status === 'processing' && <p className="inline-flex items-center gap-2 text-xs text-muted-foreground"><Loader2 className="h-3 w-3 motion-safe:animate-spin" aria-hidden="true" />最后确认的状态为解析中，刷新可查看最新状态。</p>}
-                    </div>
-                    {item.status === 'ready' ? <MaterialActions documentId={item.id} /> : <Button asChild variant="link"><Link to={`/history/${item.id}`}>查看已有历史</Link></Button>}
-                  </CardContent>
-                </Card>
-              ))}
-            </div>
-          </section>
+            <Badge variant="outline" className="w-fit">{statusLabel(activeDocument.status)}</Badge>
+          </div>
+          {activeDocument.status === 'ready' ? (
+            <MaterialActions documentId={activeDocument.id} />
+          ) : (
+            <p role="status" className="text-sm text-muted-foreground">正在等待解析结果，没有可验证的进度百分比。</p>
+          )}
         </section>
-        <aside className="space-y-4">
-          <Card>
-            <CardHeader><h2 className="font-semibold">导入之后</h2><CardDescription>资料解析不等于学会，也不会自动生成 AI 任务。</CardDescription></CardHeader>
-            <CardContent><ol className="space-y-4 text-sm leading-6 text-muted-foreground"><li><span className="font-medium text-foreground">1. 用这份资料开始学习</span><br />在已解析资料上点击「用这份资料开始学习」，关联资料进入学习线程。</li><li><span className="font-medium text-foreground">2. 按单元阅读或回忆</span><br />也可打开学习单元阅读完整正文，或直接主动回忆（无需配置 AI）。</li><li><span className="font-medium text-foreground">3. 回看历史记录</span><br />从「学习历史」访问保存过的作答与冻结参考。</li></ol></CardContent>
-          </Card>
-          <Card><CardHeader><h2 className="font-semibold">当前边界</h2></CardHeader><CardContent className="space-y-3 text-sm leading-6 text-muted-foreground"><p>暂不支持扫描版 PDF / OCR、旧版 .ppt / .doc 或多文档合并。</p><p>PDF 页码、PPTX 幻灯片、DOCX 逻辑位置各有不同；阅读页会说明来源与提取限制。</p><p>自主核对是你的主观记录，不是系统评分或掌握证明。</p></CardContent></Card>
-        </aside>
-      </div>
+      )}
+
+      {pollMessage && (
+        <Alert role="status" aria-live="polite" data-poll-alert-status="present">
+          <AlertDescription>{pollMessage}</AlertDescription>
+        </Alert>
+      )}
+
+      <section aria-labelledby="materials-heading" className={`${SURFACE_SECTION} space-y-6 p-6 sm:p-8`}>
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div>
+            <h2 id="materials-heading" className={CARD_TITLE}>已保存的资料</h2>
+            <p
+              className="mt-1 text-xs text-muted-foreground"
+              data-material-count-status={isLoadingDocuments ? 'loading' : documentsError ? 'unavailable' : 'ready'}
+            >
+              {isLoadingDocuments ? '正在确认资料列表…' : documentsError ? '资料数量暂不可用' : `共 ${documents.length} 份资料`}
+            </p>
+          </div>
+          <Button variant="ghost" onClick={refresh} disabled={isLoadingDocuments}>
+            <Icon icon={RefreshCcw} className="h-5 w-5" />
+            刷新资料
+          </Button>
+        </div>
+
+        {documentsError && (
+          <Alert variant="destructive">
+            <p className="mb-1 font-medium">资料列表加载失败</p>
+            <AlertDescription>{documentsError}。下方如有资料，仅为上次加载结果。</AlertDescription>
+          </Alert>
+        )}
+
+        {isLoadingDocuments && (
+          <div role="status" className="space-y-3">
+            <span className="text-sm text-muted-foreground">正在加载已保存的资料…</span>
+            <Skeleton className="h-24 w-full" />
+            <Skeleton className="h-24 w-full" />
+          </div>
+        )}
+
+        {!isLoadingDocuments && !documentsError && documents.length === 0 && (
+          <p className="py-4 text-sm text-[var(--secondary)]">还没有已保存的资料</p>
+        )}
+
+        {documents.length > 0 && (
+          <ul className="divide-y divide-[var(--border-soft)]" aria-busy={isLoadingDocuments}>
+            {documents.map((item) => (
+              <li
+                key={item.id}
+                className="flex flex-col gap-3 py-4 first:pt-0 last:pb-0"
+                data-material-status={item.status}
+                data-material-id={item.id}
+                data-material-location-status={item.pageCount > 0 ? 'present' : 'empty'}
+                data-material-format={item.fileName.split('.').pop()?.toLowerCase() ?? 'unknown'}
+                data-material-pages={item.pageCount}
+                data-material-created-status={item.createdAt ? 'present' : 'empty'}
+              >
+                <div className="min-w-0 space-y-1">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <h3 className="min-w-0 break-words font-semibold text-[var(--ink)]">{item.title}</h3>
+                    <Badge variant={item.status === 'failed' ? 'destructive' : item.status === 'ready' ? 'secondary' : 'outline'}>
+                      {statusLabel(item.status)}
+                    </Badge>
+                  </div>
+                  <p className="break-all text-xs text-muted-foreground">{item.fileName}</p>
+                  <p className="text-xs text-muted-foreground">
+                    {locationCount(item)} · {item.chunkCount} 个文本块 · 导入于 {formatDate(item.createdAt)}
+                  </p>
+                  {item.status === 'processing' && (
+                    <p className="inline-flex items-center gap-2 text-xs text-muted-foreground">
+                      <Icon icon={Loader2} className="h-5 w-5" iconClassName="motion-safe:animate-spin" />
+                      最后确认的状态为解析中，刷新可查看最新状态。
+                    </p>
+                  )}
+                </div>
+                {item.status === 'ready' ? (
+                  <MaterialActions documentId={item.id} />
+                ) : (
+                  <div>
+                    <Button asChild variant="link">
+                      <Link to={`/history/${item.id}`}>查看已有历史</Link>
+                    </Button>
+                  </div>
+                )}
+              </li>
+            ))}
+          </ul>
+        )}
+      </section>
+
+      <p className="text-xs text-[var(--muted)]">
+        暂不支持扫描版 PDF / OCR、旧版 .ppt / .doc；自主核对仅为主观自检。
+      </p>
     </div>
   )
 }

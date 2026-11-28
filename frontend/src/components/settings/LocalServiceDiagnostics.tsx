@@ -229,15 +229,15 @@ export function LocalServiceDiagnostics() {
     <section
       aria-label="本地服务状态"
       data-testid="local-service-diagnostics"
-      className={`${SURFACE_SECTION} space-y-4 p-5`}
+      className={`${SURFACE_SECTION} space-y-4 p-6`}
     >
       <div className="flex flex-wrap items-start justify-between gap-3">
-        <div className="space-y-1.5">
+        <div className="space-y-2">
           <div className="flex flex-wrap items-center gap-2">
             <h3 className={SUBSECTION_TITLE}>本地服务状态</h3>
             <span
               data-testid="local-service-status-badge"
-              className="rounded-control px-2 py-0.5 text-xs font-medium"
+              className="rounded-control px-2 py-1 text-xs font-medium"
               style={statusTone}
             >
               {statusLabel}
@@ -270,7 +270,7 @@ export function LocalServiceDiagnostics() {
       <dl className="grid gap-3 border-t border-[var(--border-soft)] pt-3 text-sm sm:grid-cols-3">
         <div>
           <dt className="text-xs text-[var(--muted)]">运行环境</dt>
-          <dd className="mt-0.5 font-medium text-[var(--ink)]">
+          <dd className="mt-1 font-medium text-[var(--ink)]">
             {status
               ? status.controlled_by_desktop
                 ? '桌面端托管'
@@ -280,13 +280,13 @@ export function LocalServiceDiagnostics() {
         </div>
         <div>
           <dt className="text-xs text-[var(--muted)]">连接检查</dt>
-          <dd className="mt-0.5 font-medium text-[var(--ink)]">
+          <dd className="mt-1 font-medium text-[var(--ink)]">
             {status ? (status.healthy ? '正常' : '未连接') : '检测中'}
           </dd>
         </div>
         <div>
           <dt className="text-xs text-[var(--muted)]">异常提示</dt>
-          <dd className="mt-0.5 break-words text-[var(--secondary)]">
+          <dd className="mt-1 break-words text-[var(--secondary)]">
             {issueText ?? '暂无'}
           </dd>
         </div>

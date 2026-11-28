@@ -1,16 +1,3 @@
-/**
- * 笔记搜索（W4-03）：全文检索标题与正文。
- *
- * 边界：
- * - 数据只经 `lib/clients/notes.ts`（内部再经 `getTransport()`），组件不碰 `fetch`；
- * - 三种状态严格分开（计划 §10）：
- *   **未搜索**（idle）、**没有匹配**（ready + total 0，显示“没有匹配”）、
- *   **请求失败**（error，显示错误与重试）——空列表绝不用来掩盖失败；
- * - `mode === 'substring'` 时明确提示“短查询走子串匹配”：FTS5 trigram 需要至少三个
- *   字符，界面不能把“查不到”说成“没有这篇笔记”；
- * - 结果点击交给宿主回调 `onOpen`：本组件不挂路由，也不知道中央视图怎么打开。
- */
-
 import { useCallback, useState } from 'react'
 
 import { Button } from '@/components/ui/button'
@@ -77,7 +64,7 @@ export function NoteSearch({ onOpen, pageSize = DEFAULT_PAGE_SIZE, search = sear
   const hasNext = Boolean(ready && ready.offset + ready.hits.length < ready.total)
 
   return (
-    <section data-testid="note-search" className="flex flex-col gap-3 px-4 py-3">
+    <section data-testid="note-search" className="flex flex-col gap-3">
       <form
         className="flex flex-wrap items-center gap-2"
         onSubmit={(event) => {
@@ -90,7 +77,7 @@ export function NoteSearch({ onOpen, pageSize = DEFAULT_PAGE_SIZE, search = sear
           void run(text, 0)
         }}
       >
-        <label htmlFor="note-search-input" className="text-xs font-semibold text-[var(--ink)]">
+        <label htmlFor="note-search-input" className="sr-only">
           搜索笔记
         </label>
         <input
@@ -99,21 +86,21 @@ export function NoteSearch({ onOpen, pageSize = DEFAULT_PAGE_SIZE, search = sear
           type="search"
           value={query}
           onChange={(event) => setQuery(event.target.value)}
-          placeholder="输入标题或正文中的词"
-          className="min-h-8 min-w-0 flex-1 rounded-lg border border-[var(--field-border)] px-2 text-xs text-[var(--ink)] placeholder:text-[var(--muted)] focus-visible:outline-2 focus-visible:outline-[var(--ring)]"
+          placeholder="搜索笔记标题或正文…"
+          className="min-h-10 min-w-0 flex-1 rounded-control border border-[var(--field-border)] bg-[var(--panel-bg)] px-3 text-sm text-[var(--ink)] placeholder:text-[var(--muted)] focus-visible:outline-2 focus-visible:outline-[var(--ring)]"
         />
         <Button
           type="submit"
           variant="secondary"
           data-testid="note-search-submit"
-          className="min-h-8 px-3 py-1 text-xs"
+          className="min-h-10 px-4 text-xs"
         >
           搜索
         </Button>
       </form>
 
       {state.status === 'idle' ? (
-        <p data-testid="note-search-idle" className="text-xs text-[var(--secondary)]">
+        <p data-testid="note-search-idle" className="sr-only">
           输入关键词后回车开始搜索。
         </p>
       ) : null}
@@ -128,7 +115,7 @@ export function NoteSearch({ onOpen, pageSize = DEFAULT_PAGE_SIZE, search = sear
         <div
           role="alert"
           data-testid="note-search-error"
-          className="flex flex-wrap items-center gap-3 rounded-xl bg-[var(--surface-soft)] px-3 py-2 text-xs text-[var(--secondary)]"
+          className="flex flex-wrap items-center gap-3 rounded-card bg-[var(--surface-soft)] px-3 py-2 text-xs text-[var(--secondary)]"
         >
           <span>{state.message}</span>
           <Button
@@ -139,7 +126,7 @@ export function NoteSearch({ onOpen, pageSize = DEFAULT_PAGE_SIZE, search = sear
               const text = query.trim()
               if (text) void run(text, 0)
             }}
-            className="min-h-8 px-2.5 py-1 text-xs"
+            className="min-h-8 px-3 py-1 text-xs"
           >
             重试
           </Button>
@@ -160,14 +147,14 @@ export function NoteSearch({ onOpen, pageSize = DEFAULT_PAGE_SIZE, search = sear
 
       {ready && ready.hits.length > 0 ? (
         <>
-          <ol data-testid="note-search-results" className="flex flex-col gap-2">
+          <ol data-testid="note-search-results" className="flex flex-col divide-y divide-[var(--border-soft)] rounded-card border border-[var(--border)] bg-[var(--panel-bg)]">
             {ready.hits.map((hit) => (
               <li key={hit.id}>
                 <button
                   type="button"
                   data-testid={`note-search-hit-${hit.id}`}
                   onClick={() => onOpen?.(hit)}
-                  className="w-full rounded-xl border border-[var(--border)] px-3 py-2 text-left hover:bg-[var(--state-hover)]"
+                  className="w-full px-4 py-3 text-left transition-colors hover:bg-[var(--state-hover)] focus-visible:outline-2 focus-visible:outline-[var(--ring)]"
                 >
                   <span className="block text-sm font-semibold text-[var(--ink)]">{hit.title}</span>
                   <span className="mt-1 block text-xs text-[var(--secondary)]">
@@ -193,7 +180,7 @@ export function NoteSearch({ onOpen, pageSize = DEFAULT_PAGE_SIZE, search = sear
               data-testid="note-search-prev"
               disabled={!hasPrev}
               onClick={() => void run(ready.query, Math.max(0, ready.offset - ready.limit))}
-              className="min-h-8 px-2.5 py-1 text-xs"
+              className="min-h-8 px-3 py-1 text-xs"
             >
               上一页
             </Button>
@@ -203,7 +190,7 @@ export function NoteSearch({ onOpen, pageSize = DEFAULT_PAGE_SIZE, search = sear
               data-testid="note-search-next"
               disabled={!hasNext}
               onClick={() => void run(ready.query, ready.offset + ready.limit)}
-              className="min-h-8 px-2.5 py-1 text-xs"
+              className="min-h-8 px-3 py-1 text-xs"
             >
               下一页
             </Button>

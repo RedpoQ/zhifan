@@ -2,7 +2,7 @@ import { useEffect, useState, type Dispatch, type SetStateAction } from 'react'
 import { Calendar, CheckCircle2, HelpCircle, Lightbulb, RefreshCw } from 'lucide-react'
 
 import { Button } from '@/components/ui/button'
-import { SURFACE_BLOCK } from '@/components/ui/surface'
+import { Icon } from '@/components/ui/icon'
 import { ChallengeFactsView } from './ChallengeFactsView'
 import { CARD_TITLE } from '@/components/ui/typography'
 import {
@@ -336,29 +336,26 @@ export function ThreadChallengeSection({
   }
 
   return (
-    <section className={`${SURFACE_BLOCK} space-y-3 p-4`} aria-label="独立检验与复查">
+    <section className="space-y-4 border-t border-[var(--border-soft)] pt-4" aria-label="独立检验与复查">
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div className="flex items-center gap-2">
-          <HelpCircle className="h-4 w-4 text-[var(--primary)]" />
+          <Icon icon={HelpCircle} className="h-5 w-5 text-[var(--primary)]" />
           <h2 className={CARD_TITLE}>独立检验 / 复查演练</h2>
         </div>
-        <div className="flex items-center gap-2 text-xs text-[var(--secondary)]">
-          <Calendar className="h-3.5 w-3.5" />
+        <div className="flex items-center gap-2 text-xs tabular-nums text-[var(--secondary)]">
+          <Icon icon={Calendar} className="h-5 w-5" />
           <span>复查排期：{formatDueDate(schedule?.dueAt ?? null)}</span>
         </div>
       </div>
 
       {displayedStartError && (
-        <p role="alert" className="rounded-control border border-[var(--error-border)] bg-[var(--error-bg)] px-3 py-2 text-xs text-[var(--error-text)]">
+        <p role="alert" className="border-l-2 border-[var(--error-border)] bg-[var(--error-bg)] px-3 py-2 text-xs text-[var(--error-text)]">
           {displayedStartError}
         </p>
       )}
 
       {!openChallenge && (
         <div className="space-y-3">
-          <p className="text-xs leading-relaxed text-[var(--secondary)]">
-            打开线程不会自动出题；准备好脱离提示重新试讲或换个情境检验时，点击下方开始演练。
-          </p>
           <div className="flex flex-wrap gap-2">
             <Button
               type="button"
@@ -404,9 +401,9 @@ export function ThreadChallengeSection({
           </div>
 
           {boundPickerOpen && (
-            <div className="space-y-2 rounded-control border border-[var(--brand-border)] bg-[var(--panel-bg)] p-3">
+            <div className="space-y-2 rounded-card bg-[var(--surface)] p-3">
               <p className="text-xs text-[var(--secondary)]">
-                只使用本线程绑定单元里已保存的题目。选项与判定标准由服务端冻结；模型出题不会产生正式判定。
+                仅使用本单元已保存题目（由服务端判定）；模型出题不产生正式判定。
               </p>
               {practiceError && (
                 <p role="alert" className="text-xs text-[var(--error-text)]">
@@ -414,13 +411,13 @@ export function ThreadChallengeSection({
                 </p>
               )}
               {practiceCandidates && practiceCandidates.length > 0 && (
-                <ul className="space-y-1.5">
+                <ul className="divide-y divide-[var(--border-soft)]">
                   {practiceCandidates.map((candidate) => (
                     <li
                       key={candidate.questionId}
-                      className="flex flex-wrap items-start justify-between gap-2 rounded-control border border-[var(--border)] bg-[var(--paper)] p-2.5"
+                      className="flex flex-wrap items-start justify-between gap-2 py-2 first:pt-0 last:pb-0"
                     >
-                      <div className="min-w-0 flex-1 space-y-0.5">
+                      <div className="min-w-0 flex-1 space-y-1">
                         <p className="text-sm text-[var(--ink)]">{candidate.stem}</p>
                         <p className="text-xs text-[var(--muted)]">
                           {candidate.interactionMode === 'multiple_choice'
@@ -451,7 +448,7 @@ export function ThreadChallengeSection({
           )}
 
           {showManualForm && (
-            <div className="space-y-2 rounded-control border border-[var(--border)] bg-[var(--panel-bg)] p-3">
+            <div className="space-y-2 rounded-card bg-[var(--surface)] p-3">
               <label htmlFor="manual-challenge-prompt" className="block text-xs font-medium text-[var(--secondary)]">
                 手动题面（无模型时同样可保存演练记录）
               </label>
@@ -461,7 +458,7 @@ export function ThreadChallengeSection({
                 value={manualPrompt}
                 onChange={(event) => setManualPrompt(event.target.value)}
                 placeholder="例如：只看这张图时，你能说的边界是什么？不能推出什么？"
-                className="w-full rounded-control border border-[var(--field-border)] bg-[var(--paper)] p-2 text-sm text-[var(--ink)]"
+                className="w-full rounded-control border border-[var(--field-border)] bg-[var(--paper)] p-2 text-sm text-[var(--ink)] focus-visible:outline-2 focus-visible:outline-[var(--ring)]"
               />
               <Button
                 type="button"
@@ -479,7 +476,7 @@ export function ThreadChallengeSection({
       )}
 
       {openChallenge && (
-        <div className="space-y-3 rounded-control border border-[var(--brand-border)] bg-[var(--panel-bg)] p-3.5">
+        <div className="space-y-3 rounded-card bg-[var(--surface)] p-4">
           <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-[var(--muted)]">
             <span>
               演练方式：
@@ -508,7 +505,7 @@ export function ThreadChallengeSection({
                   void handleRevealHint()
                 }}
               >
-                <Lightbulb className="mr-1 h-3.5 w-3.5" />
+                <Icon icon={Lightbulb} className="h-5 w-5" />
                 {hintLoading ? '记录提示…' : hints.length > 0 ? '再看一条提示' : '查看提示（会记入记录）'}
               </Button>
             </div>
@@ -518,7 +515,7 @@ export function ThreadChallengeSection({
               </p>
             )}
             {hints.length > 0 && (
-              <ul className="space-y-1 rounded-control border border-[var(--warning-border)] bg-[var(--warning-bg)] p-2.5 text-xs text-[var(--warning-text)]">
+              <ul className="space-y-1 border-l-2 border-[var(--warning-border)] bg-[var(--warning-bg)] p-3 text-xs text-[var(--warning-text)]">
                 {hints.map((hint) => (
                   <li key={hint.id}>
                     提示 {hint.level ?? 1}：{hint.body}
@@ -535,13 +532,13 @@ export function ThreadChallengeSection({
                   选择你的答案
                   {practiceChoice.interactionMode === 'multiple_choice' ? '（可多选）' : '（单选）'}
                 </legend>
-                <div className="space-y-1.5" role="group" aria-label="冻结选项">
+                <div className="space-y-2" role="group" aria-label="冻结选项">
                   {practiceChoice.options.map((option) => {
                     const checked = selectedKeys.includes(option.key)
                     return (
                       <label
                         key={option.key}
-                        className="flex cursor-pointer items-start gap-2 rounded-control border border-[var(--border)] bg-[var(--paper)] p-2.5 text-sm text-[var(--ink)]"
+                        className="flex cursor-pointer items-start gap-2 rounded-control border border-[var(--border)] bg-[var(--paper)] p-3 text-sm text-[var(--ink)]"
                       >
                         <input
                           type={practiceChoice.interactionMode === 'multiple_choice' ? 'checkbox' : 'radio'}
@@ -549,7 +546,7 @@ export function ThreadChallengeSection({
                           checked={checked}
                           disabled={submitting || hintLoading}
                           onChange={() => handleToggleOption(option.key)}
-                          className="mt-0.5"
+                          className="mt-1 focus-visible:outline-2 focus-visible:outline-[var(--ring)]"
                         />
                         <span>
                           <span className="font-medium">{option.key}.</span> {option.text}
@@ -559,7 +556,7 @@ export function ThreadChallengeSection({
                   })}
                 </div>
                 <p className="text-xs text-[var(--muted)]">
-                  只提交选项 key；选项集与正确标准由服务端保存，不会随题下发答案。
+                  选项与判定标准由服务端保存。
                 </p>
               </fieldset>
             ) : (
@@ -573,7 +570,7 @@ export function ThreadChallengeSection({
                   value={answerText}
                   onChange={(event) => setAnswerDraft({ promptId: activePromptId, text: event.target.value })}
                   placeholder="脱离刚才的讲解，用你自己的话作答…"
-                  className="w-full rounded-control border border-[var(--field-border)] bg-[var(--paper)] p-2.5 text-sm text-[var(--ink)]"
+                  className="w-full rounded-control border border-[var(--field-border)] bg-[var(--paper)] p-3 text-sm text-[var(--ink)] focus-visible:outline-2 focus-visible:outline-[var(--ring)]"
                 />
               </>
             )}
@@ -599,13 +596,13 @@ export function ThreadChallengeSection({
       )}
 
       {snapshot && (
-        <div className="space-y-3 rounded-control border border-[var(--border)] bg-[var(--panel-bg)] p-3.5 text-sm">
+        <div className="space-y-3 rounded-card bg-[var(--surface)] p-4 text-sm">
           <div className="flex flex-wrap items-center justify-between gap-2">
-            <div className="flex items-center gap-1.5 font-medium text-[var(--ink)]" role="status">
-              <CheckCircle2 className="h-4 w-4 text-[var(--success-text)]" />
+            <div className="flex items-center gap-2 font-medium text-[var(--ink)]" role="status">
+              <Icon icon={CheckCircle2} className="h-5 w-5 text-[var(--success-text)]" />
               <span>作答已保存</span>
             </div>
-            <Button type="button" variant="secondary" onClick={() => onOpenExplainer(snapshot.submission.response.id)}>
+            <Button type="button" variant="ghost" onClick={() => onOpenExplainer(snapshot.submission.response.id)}>
               在中央查看校验图解
             </Button>
           </div>
@@ -617,7 +614,7 @@ export function ThreadChallengeSection({
               disabled={feedbackLoading}
               onClick={() => void handleRequestFeedback()}
             >
-              <RefreshCw className="mr-1 h-3 w-3" />
+              <Icon icon={RefreshCw} className="h-5 w-5" />
               {feedbackLoading ? '请求点评中…' : feedbackError ? '重试模型点评' : '生成 AI 点评'}
             </Button>
           )}
@@ -628,9 +625,9 @@ export function ThreadChallengeSection({
       )}
 
       {(thread.reviewSessionId || submission || activeChallenge) && (
-        <div className="flex flex-wrap items-center justify-between gap-2 border-t border-[var(--border-soft)] pt-2 text-xs text-[var(--secondary)]">
-          <span>复查计划（通过 Review API）：</span>
-          <div className="flex flex-wrap gap-1.5">
+        <div className="flex flex-wrap items-center justify-between gap-2 border-t border-[var(--border-soft)] pt-3 text-xs text-[var(--secondary)]">
+          <span>复查排期：</span>
+          <div className="flex flex-wrap gap-2">
             <Button
               type="button"
               variant="ghost"

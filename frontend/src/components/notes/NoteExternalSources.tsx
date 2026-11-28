@@ -3,6 +3,7 @@ import { ExternalLink, Link2, Trash2 } from 'lucide-react'
 
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
+import { Icon } from '@/components/ui/icon'
 import { Input } from '@/components/ui/input'
 import {
   attachNoteExternalSource,
@@ -32,10 +33,6 @@ function formatSourceError(error: unknown): string {
 
 /**
  * 笔记详情页中的「外部学习来源」区块。
- *
- * - 只展示后端返回的引用与 `available` / `missing` 状态，不把原文复制到笔记正文；
- * - 点击来源用确切 `recordId` 在中央工作区打开独立 `external` 内容标签；
- * - 增删来源传 `expectedRevision`（不推进正文 revision），冲突时保留本地草稿并上抛给 `NoteView`。
  */
 export function NoteExternalSources({
   noteId,
@@ -102,14 +99,14 @@ export function NoteExternalSources({
       className="border-t border-[var(--border)] bg-[var(--surface)] px-4 py-3 text-xs"
     >
       <div className="flex flex-wrap items-center justify-between gap-2">
-        <div className="flex items-center gap-1.5 font-medium text-[var(--ink)]">
-          <Link2 className="h-3.5 w-3.5 text-[var(--secondary)]" aria-hidden="true" />
+        <div className="flex items-center gap-2 font-medium text-[var(--ink)]">
+          <Icon icon={Link2} className="h-5 w-5 text-[var(--secondary)]" />
           <span>外部学习来源</span>
           <span className="text-[var(--muted)]">（{sources.length}）</span>
         </div>
 
         <form
-          className="flex flex-wrap items-center gap-1.5"
+          className="flex flex-wrap items-center gap-2"
           onSubmit={(event) => {
             event.preventDefault()
             void handleAttach()
@@ -121,14 +118,14 @@ export function NoteExternalSources({
             placeholder="输入外部 Record ID"
             value={recordIdInput}
             onChange={(event) => setRecordIdInput(event.target.value)}
-            className="h-7 w-44 text-xs"
+            className="h-8 w-44 text-xs"
           />
           <Button
             type="submit"
             variant="secondary"
             data-testid="attach-external-source-submit"
             disabled={busy || !recordIdInput.trim()}
-            className="h-7 px-2.5 text-xs"
+            className="h-8 min-h-0 px-3 text-xs"
           >
             关联来源
           </Button>
@@ -150,13 +147,13 @@ export function NoteExternalSources({
       {sources.length === 0 ? (
         <p className="mt-2 text-[var(--muted)]">暂未关联外部学习原文。</p>
       ) : (
-        <ul className="mt-2 space-y-1.5">
+        <ul className="mt-2 divide-y divide-[var(--border-soft)]">
           {sources.map((source) => (
             <li
               key={source.recordId}
               data-testid={`note-external-source-${source.recordId}`}
               data-source-status={source.status}
-              className="flex flex-wrap items-center justify-between gap-2 rounded-control border border-[var(--border)] bg-[var(--panel-bg)] px-2.5 py-1.5"
+              className="group flex flex-wrap items-center justify-between gap-2 py-2"
             >
               <div className="flex min-w-0 items-center gap-2">
                 <Badge
@@ -171,15 +168,15 @@ export function NoteExternalSources({
                 </Badge>
                 <span className="truncate font-mono text-[var(--ink)]">{source.recordId}</span>
               </div>
-              <div className="flex items-center gap-1.5">
+              <div className="flex items-center gap-2">
                 <Button
                   type="button"
                   variant="ghost"
                   data-testid={`open-external-source-${source.recordId}`}
                   onClick={() => openContent({ kind: 'external', id: source.recordId })}
-                  className="h-6 gap-1 px-2 text-xs"
+                  className="h-8 min-h-0 gap-1 px-2 text-xs"
                 >
-                  <ExternalLink className="h-3 w-3" aria-hidden="true" />
+                  <Icon icon={ExternalLink} className="h-5 w-5" />
                   查看原文
                 </Button>
                 <Button
@@ -188,9 +185,9 @@ export function NoteExternalSources({
                   data-testid={`detach-external-source-${source.recordId}`}
                   disabled={busy}
                   onClick={() => void handleDetach(source.recordId)}
-                  className="h-6 gap-1 px-2 text-xs text-[var(--secondary)] hover:text-[var(--error-text)]"
+                  className="h-8 min-h-0 gap-1 px-2 text-xs text-[var(--secondary)] opacity-0 transition-opacity duration-150 group-hover:opacity-100 group-focus-within:opacity-100 focus-visible:opacity-100 hover:text-[var(--error-text)]"
                 >
-                  <Trash2 className="h-3 w-3" aria-hidden="true" />
+                  <Icon icon={Trash2} className="h-5 w-5" />
                   移除
                 </Button>
               </div>

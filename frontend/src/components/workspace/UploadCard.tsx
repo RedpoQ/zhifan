@@ -3,7 +3,7 @@ import { Loader2, Plus, Upload } from 'lucide-react'
 
 import { Alert, AlertDescription } from '@/components/ui/alert'
 import { Button } from '@/components/ui/button'
-import { Card, CardContent } from '@/components/ui/card'
+import { Icon } from '@/components/ui/icon'
 import { Input } from '@/components/ui/input'
 import { uploadDocument } from '@/lib/api'
 import type { UploadDocumentResponse } from '@/lib/api-types'
@@ -143,60 +143,64 @@ export function UploadCard({ onUploadStart, onUploadSuccess, onUploadError }: Up
   }
 
   return (
-    <Card>
-      <CardContent className="p-5 sm:p-6">
-        <div
-          onDragOver={handleDragOver}
-          onDragLeave={handleDragLeave}
-          onDrop={handleDrop}
-          className={[
-            'flex flex-col items-center justify-center rounded-lg border-2 border-dashed px-4 py-8 text-center transition-colors',
-            isDragActive ? 'border-primary bg-surface-container-low' : 'border-border bg-background',
-          ].join(' ')}
-          aria-busy={status === 'uploading'}
+    <div className="space-y-4">
+      <div
+        onDragOver={handleDragOver}
+        onDragLeave={handleDragLeave}
+        onDrop={handleDrop}
+        className={[
+          'flex flex-col items-center justify-center rounded-panel border border-dashed px-6 py-8 text-center transition-colors',
+          isDragActive ? 'border-[var(--primary)] bg-[var(--surface-container-low)]' : 'border-[var(--border-strong)] bg-[var(--panel-bg)]',
+        ].join(' ')}
+        aria-busy={status === 'uploading'}
+      >
+        <Input
+          ref={fileInputRef}
+          aria-label="上传资料文件"
+          type="file"
+          tabIndex={-1}
+          accept={ACCEPT_ATTRIBUTE}
+          onChange={handleFileChange}
+          className="hidden"
+          disabled={status === 'uploading'}
+        />
+        <Icon
+          icon={status === 'uploading' ? Loader2 : Upload}
+          className="mb-3 text-[var(--primary)]"
+          iconClassName={status === 'uploading' ? 'motion-safe:animate-spin' : undefined}
+        />
+        <h2 className="text-lg font-semibold text-foreground">导入一份学习资料</h2>
+        <p className="mt-2 max-w-[52ch] text-sm leading-relaxed text-muted-foreground">
+          拖拽文件到这里，或选择本地文件（PDF / Markdown / PPTX / DOCX，上限 10MB）。
+        </p>
+        <Button
+          variant="primary"
+          type="button"
+          data-state={status}
+          onClick={openPicker}
+          disabled={status === 'uploading'}
+          className="mt-4"
         >
-          <Input
-            ref={fileInputRef}
-            aria-label="上传资料文件"
-            type="file"
-            tabIndex={-1}
-            accept={ACCEPT_ATTRIBUTE}
-            onChange={handleFileChange}
-            className="hidden"
-            disabled={status === 'uploading'}
+          <Icon
+            icon={status === 'uploading' ? Loader2 : Plus}
+            className="h-5 w-5"
+            iconClassName={status === 'uploading' ? 'motion-safe:animate-spin' : undefined}
           />
-          <div className="mb-4 rounded-xl bg-surface-container-low p-3 text-primary" aria-hidden="true">
-            {status === 'uploading' ? <Loader2 className="h-6 w-6 motion-safe:animate-spin" /> : <Upload className="h-6 w-6" />}
-          </div>
-          <h2 className="text-lg font-semibold text-foreground">导入一份学习资料</h2>
-          <p className="mt-2 max-w-lg text-sm leading-6 text-muted-foreground">
-            拖拽文件到这里，或选择本地文件。支持 PDF / Markdown / PPTX / DOCX，单个文件不超过 10MB。
-          </p>
-          <Button
-            variant="primary"
-            type="button"
-            data-state={status}
-            onClick={openPicker}
-            disabled={status === 'uploading'}
-            className="mt-5"
-          >
-            {status === 'uploading' ? <Loader2 className="h-4 w-4 motion-safe:animate-spin" /> : <Plus className="h-4 w-4" />}
-            {status === 'uploading' ? '上传中' : '选择文件'}
-          </Button>
-          <p className="mt-3 text-xs text-muted-foreground">无需配置 AI 即可导入、阅读与主动回忆。</p>
-        </div>
-        {status === 'uploading' && (
-          <p role="status" className="mt-4 break-words text-sm text-muted-foreground">
-            正在上传 {activeFileName}，等待后端返回解析状态；暂无可验证的进度百分比。
-          </p>
-        )}
-        {status === 'failed' && errorMessage && (
-          <Alert variant="destructive" className="mt-4">
-            <p className="mb-1 font-medium">上传未完成</p>
-            <AlertDescription>{errorMessage}</AlertDescription>
-          </Alert>
-        )}
-      </CardContent>
-    </Card>
+          {status === 'uploading' ? '上传中' : '选择文件'}
+        </Button>
+        <p className="mt-3 text-xs text-muted-foreground">无需配置 AI 即可导入、阅读与主动回忆。</p>
+      </div>
+      {status === 'uploading' && (
+        <p role="status" className="break-words text-sm text-muted-foreground">
+          正在上传 {activeFileName}，等待后端返回解析状态；暂无可验证的进度百分比。
+        </p>
+      )}
+      {status === 'failed' && errorMessage && (
+        <Alert variant="destructive">
+          <p className="mb-1 font-medium">上传未完成</p>
+          <AlertDescription>{errorMessage}</AlertDescription>
+        </Alert>
+      )}
+    </div>
   )
 }

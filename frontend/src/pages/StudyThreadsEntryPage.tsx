@@ -4,8 +4,9 @@ import { ArrowRight, BookOpen, Calendar, Plus } from 'lucide-react'
 
 import { SourcePicker } from '@/components/study-thread/SourcePicker'
 import { Button } from '@/components/ui/button'
+import { Icon } from '@/components/ui/icon'
 import { PageHeader } from '@/components/ui/page-header'
-import { SURFACE_BLOCK, SURFACE_SECTION } from '@/components/ui/surface'
+import { SURFACE_SECTION } from '@/components/ui/surface'
 import { CARD_TITLE } from '@/components/ui/typography'
 import {
   createStudyThread,
@@ -102,15 +103,12 @@ function StudyThreadsEntryView({ urlDocumentId }: { urlDocumentId: string }) {
   }
 
   return (
-    <div className="mx-auto max-w-4xl space-y-6 p-4 sm:p-6">
-      <PageHeader
-        title="正在做的事 · 学习线程"
-        description="从眼前要解决的问题出发，把参考资料、你的草稿、教练讨论和课后练习放在同一处持续推进。"
-      />
+    <div className="mx-auto w-full max-w-[72ch] space-y-8">
+      <PageHeader title="正在做的事 · 学习线程" />
 
-      <section className={`${SURFACE_SECTION} p-5 sm:p-6`} aria-label="开始新学习线程">
+      <section className={`${SURFACE_SECTION} p-6 sm:p-8`} aria-label="开始新学习线程">
         <form onSubmit={handleCreate} className="space-y-4">
-          <div className="space-y-1.5">
+          <div className="space-y-2">
             <label htmlFor="new-thread-problem" className="block text-sm font-medium text-[var(--ink)]">
               我现在卡在哪件事 / 这轮想解决什么问题？
             </label>
@@ -126,7 +124,7 @@ function StudyThreadsEntryView({ urlDocumentId }: { urlDocumentId: string }) {
           </div>
 
           <div className="grid grid-cols-1 gap-3 sm:grid-cols-[minmax(0,1fr)_auto] sm:items-end">
-            <div className="space-y-1.5">
+            <div className="space-y-2">
               <label htmlFor="new-thread-title" className="block text-xs font-medium text-[var(--secondary)]">
                 简短标题（可选，留空会自动从问题提取）
               </label>
@@ -140,7 +138,7 @@ function StudyThreadsEntryView({ urlDocumentId }: { urlDocumentId: string }) {
               />
             </div>
 
-            <div className="space-y-1.5">
+            <div className="space-y-2">
               <span className="block text-xs font-medium text-[var(--secondary)]">参考资料（可选）</span>
               <Button
                 type="button"
@@ -149,7 +147,7 @@ function StudyThreadsEntryView({ urlDocumentId }: { urlDocumentId: string }) {
                 className="h-10 w-full justify-center whitespace-nowrap sm:w-auto"
                 onClick={() => setShowSourcePicker((prev) => !prev)}
               >
-                <BookOpen className="h-4 w-4 shrink-0 text-[var(--secondary)]" aria-hidden="true" />
+                <Icon icon={BookOpen} className="h-5 w-5 text-[var(--secondary)]" />
                 <span>
                   {sourceRef
                     ? '已关联参考资料（点击修改）'
@@ -187,7 +185,7 @@ function StudyThreadsEntryView({ urlDocumentId }: { urlDocumentId: string }) {
           {(() => {
             const problemEmpty = !problemStatement.trim()
             return (
-              <div className="flex flex-col gap-2.5 pt-1 sm:flex-row sm:items-center sm:justify-between sm:gap-3">
+              <div className="flex flex-col gap-3 pt-2 sm:flex-row sm:items-center sm:justify-between">
                 <span
                   id="new-thread-submit-hint"
                   data-testid={problemEmpty ? 'new-thread-empty-hint' : undefined}
@@ -204,7 +202,7 @@ function StudyThreadsEntryView({ urlDocumentId }: { urlDocumentId: string }) {
                   aria-describedby="new-thread-submit-hint"
                   className="w-full shrink-0 whitespace-nowrap sm:w-auto"
                 >
-                  <Plus className="h-4 w-4 shrink-0" aria-hidden="true" />
+                  <Icon icon={Plus} className="h-5 w-5" />
                   <span>{creating ? '创建中…' : '开始这个学习线程'}</span>
                 </Button>
               </div>
@@ -213,7 +211,7 @@ function StudyThreadsEntryView({ urlDocumentId }: { urlDocumentId: string }) {
         </form>
       </section>
 
-      <section className={`${SURFACE_SECTION} space-y-4 p-5 sm:p-6`} aria-label="最近的学习线程">
+      <section className={`${SURFACE_SECTION} space-y-4 p-6 sm:p-8`} aria-label="最近的学习线程">
         <div className="flex items-center justify-between gap-2">
           <h2 className={CARD_TITLE}>进行中的学习线程</h2>
         </div>
@@ -221,12 +219,9 @@ function StudyThreadsEntryView({ urlDocumentId }: { urlDocumentId: string }) {
         {loading ? (
           <p className="text-sm text-[var(--muted)]">正在读取学习线程…</p>
         ) : loadError ? (
-          <div className="space-y-2.5 rounded-card border border-[var(--border)] bg-[var(--surface-soft)] p-3.5 text-sm">
+          <div className="space-y-3 border-l-2 border-[var(--error-border)] bg-[var(--error-bg)] px-4 py-3 text-sm">
             <p role="alert" className="text-[var(--error-text)]">
               {loadError}
-            </p>
-            <p className="text-xs text-[var(--secondary)]">
-              若在浏览器单独预览前端，请先确认本地后端服务已启动，或前往设置检查连接与运行日志。
             </p>
             <div className="flex flex-wrap items-center gap-2">
               <Button type="button" variant="secondary" onClick={handleRefresh}>
@@ -238,18 +233,16 @@ function StudyThreadsEntryView({ urlDocumentId }: { urlDocumentId: string }) {
             </div>
           </div>
         ) : threads.length === 0 ? (
-          <p className="text-sm text-[var(--secondary)]">
-            还没有创建过学习线程。在上方写下你当前最想搞定的一件事即可开始。
-          </p>
+          <p className="text-sm text-[var(--secondary)]">暂无进行中的学习线程。</p>
         ) : (
-          <ul className="space-y-2.5">
+          <ul className="divide-y divide-[var(--border-soft)]">
             {threads.map((item) => {
               const due = formatDue(item.schedule?.dueAt ?? null)
               return (
-                <li key={item.id}>
+                <li key={item.id} className="py-1 first:pt-0 last:pb-0">
                   <Link
                     to={studyThreadPath(item.id)}
-                    className={`${SURFACE_BLOCK} flex flex-wrap items-center justify-between gap-3 p-3.5 transition-colors hover:border-[var(--border-strong)] hover:bg-[var(--state-hover)] focus-visible:outline-2 focus-visible:outline-[var(--ring)]`}
+                    className="flex flex-wrap items-center justify-between gap-3 rounded-card px-3 py-3 transition-colors hover:bg-[var(--state-hover)] focus-visible:outline-2 focus-visible:outline-[var(--ring)]"
                   >
                     <div className="min-w-0 flex-1 space-y-1">
                       <p className="truncate font-medium text-[var(--ink)]">
@@ -264,12 +257,12 @@ function StudyThreadsEntryView({ urlDocumentId }: { urlDocumentId: string }) {
                     </div>
                     <div className="flex items-center gap-3 text-xs text-[var(--muted)]">
                       {due && (
-                        <span className="inline-flex items-center gap-1 rounded-full bg-[var(--surface-soft)] px-2.5 py-0.5 text-[var(--secondary)]">
-                          <Calendar className="h-3 w-3" />
+                        <span className="inline-flex items-center gap-1 rounded-full bg-[var(--surface-soft)] px-3 py-1 tabular-nums text-[var(--secondary)]">
+                          <Icon icon={Calendar} className="h-5 w-5" />
                           {due}
                         </span>
                       )}
-                      <ArrowRight className="h-4 w-4 text-[var(--primary)]" />
+                      <Icon icon={ArrowRight} className="text-[var(--primary)]" />
                     </div>
                   </Link>
                 </li>

@@ -477,7 +477,7 @@ export function ReviewWorkspace({ session, schedules }: Props) {
         </div>
 
         {promptHints.length > 0 ? (
-          <div className="space-y-1.5 rounded-xl border border-[var(--border)] bg-[var(--state-hover)] px-3 py-2 text-xs text-[var(--secondary)]">
+          <div className="space-y-2 border-l-2 border-[var(--border-strong)] bg-[var(--state-hover)] px-3 py-2 text-xs text-[var(--secondary)]">
             <p className="font-semibold text-[var(--ink)]" data-testid="review-hint-count">
               已用提示 {promptHints.length} 次
             </p>
@@ -497,7 +497,7 @@ export function ReviewWorkspace({ session, schedules }: Props) {
           <p
             role="status"
             data-testid="review-not-active"
-            className="rounded-xl border border-[var(--border)] bg-[var(--state-hover)] px-3 py-2 text-xs text-[var(--secondary)]"
+            className="border-l-2 border-[var(--border-strong)] bg-[var(--state-hover)] px-3 py-2 text-xs text-[var(--secondary)]"
           >
             这次复习还没开始（或已经结束），暂时不能作答。回到复习页点「开始这回复习」，
             再回到这里提交答案。
@@ -520,7 +520,7 @@ export function ReviewWorkspace({ session, schedules }: Props) {
               onChange={(event) =>
                 setSelfAssessment((event.target.value || null) as ReviewSelfAssessment | null)
               }
-              className="rounded-lg border border-[var(--border)] bg-[var(--panel-bg)] px-2 py-1 text-xs text-[var(--ink)]"
+              className="rounded-control border border-[var(--border)] bg-[var(--panel-bg)] px-2 py-1 text-xs text-[var(--ink)] focus-visible:outline-2 focus-visible:outline-[var(--ring)]"
               data-testid="review-self-assessment"
             >
               <option value="">未自评</option>
@@ -553,7 +553,7 @@ export function ReviewWorkspace({ session, schedules }: Props) {
 
       {latestResponse ? (
         <section
-          className={`${SURFACE_SECTION} space-y-3 px-5 py-5`}
+          className={`${SURFACE_SECTION} space-y-3 px-6 py-6`}
           data-testid="review-feedback-panel"
         >
           <h3 className="text-base font-semibold text-[var(--ink)]">这条作答的反馈</h3>
@@ -563,9 +563,9 @@ export function ReviewWorkspace({ session, schedules }: Props) {
           {latestResponse.feedbacks.length === 0 ? (
             <p className="text-sm text-[var(--secondary)]">还没有反馈记录。</p>
           ) : (
-            <ul className="space-y-1 text-sm text-[var(--ink)]">
+            <ul className="space-y-2 text-sm text-[var(--ink)]">
               {latestResponse.feedbacks.map((feedback) => (
-                <li key={feedback.id} data-testid="review-feedback-item" className="rounded-lg border border-[var(--border)] px-3 py-2">
+                <li key={feedback.id} data-testid="review-feedback-item" className="rounded-control border border-[var(--border)] px-3 py-2">
                   <span
                     className="font-medium"
                     data-source-type={feedback.sourceType}
@@ -600,7 +600,7 @@ export function ReviewWorkspace({ session, schedules }: Props) {
                   onChange={(event) =>
                     setFeedbackVerdict(event.target.value as ReviewFeedbackVerdict)
                   }
-                  className="rounded-lg border border-[var(--border)] bg-[var(--panel-bg)] px-2 py-1 text-xs text-[var(--ink)]"
+                  className="rounded-control border border-[var(--border)] bg-[var(--panel-bg)] px-2 py-1 text-xs text-[var(--ink)] focus-visible:outline-2 focus-visible:outline-[var(--ring)]"
                   data-testid="review-feedback-verdict"
                 >
                   {VERDICT_OPTIONS.map((verdict) => (
@@ -621,7 +621,7 @@ export function ReviewWorkspace({ session, schedules }: Props) {
                 disabled={feedbackWrite.status === 'saving'}
                 onChange={(event) => setFeedbackBody(event.target.value)}
                 placeholder="例如：第二空写成了 None 而不是 []，因为……"
-                className="w-full rounded-lg border border-[var(--border)] bg-[var(--panel-bg)] px-3 py-2 text-sm text-[var(--ink)]"
+                className="w-full rounded-control border border-[var(--border)] bg-[var(--panel-bg)] px-3 py-2 text-sm text-[var(--ink)] focus-visible:outline-2 focus-visible:outline-[var(--ring)]"
               />
             </label>
             <Button variant="primary" type="submit" disabled={feedbackWrite.status === 'saving'}>
@@ -641,7 +641,7 @@ export function ReviewWorkspace({ session, schedules }: Props) {
         todayLocalDate={clock.todayLocalDate}
       />
 
-      <section className={`${SURFACE_SECTION} space-y-3 px-5 py-5`}>
+      <section className={`${SURFACE_SECTION} space-y-3 px-6 py-6`}>
         <div className="flex flex-wrap items-center justify-between gap-3">
           <div className="flex flex-wrap items-center gap-2 text-xs text-[var(--secondary)]">
             <span>安排下次复习：</span>
@@ -688,7 +688,7 @@ export function ReviewWorkspace({ session, schedules }: Props) {
         open={queueOpen}
         onToggle={(event) => setQueueOpen(event.currentTarget.open)}
       >
-        <summary className="-my-1.5 inline-flex min-h-6 cursor-pointer items-center py-1.5 text-sm font-semibold text-[var(--ink)]">
+        <summary className="inline-flex min-h-8 cursor-pointer items-center py-1 text-sm font-semibold text-[var(--ink)] focus-visible:outline-2 focus-visible:outline-[var(--ring)]">
           查看全部清单 ({prompts.length})
         </summary>
         <ol className="mt-2 space-y-1 text-sm text-[var(--secondary)]" data-testid="review-prompt-queue">
@@ -700,7 +700,7 @@ export function ReviewWorkspace({ session, schedules }: Props) {
                 <button
                   type="button"
                   onClick={() => selectPrompt(prompt)}
-                  className={`flex w-full items-baseline justify-between gap-2 rounded-lg px-2 py-1 text-left hover:bg-[var(--state-hover)] ${
+                  className={`flex w-full items-baseline justify-between gap-2 rounded-control px-2 py-1 text-left hover:bg-[var(--state-hover)] focus-visible:outline-2 focus-visible:outline-[var(--ring)] ${
                     prompt.id === activePrompt.id ? 'font-semibold text-[var(--ink)]' : ''
                   }`}
                 >
