@@ -8,6 +8,7 @@ import { NotesPage } from '@/pages/NotesPage'
 import { OverviewPage } from '@/pages/OverviewPage'
 import { ReadingMapAliasPage } from '@/pages/ReadingMapAliasPage'
 import { ReviewPage } from '@/pages/ReviewPage'
+import { TodayDeskPage } from '@/pages/TodayDeskPage'
 import { UploadPage } from '@/pages/UploadPage'
 import { createAppRoutes } from '@/routes/index'
 import {
@@ -42,6 +43,7 @@ function elementTypeOf(path: string) {
 
 describe('navigation routes', () => {
   it.each([
+    ['/', TodayDeskPage],
     [OVERVIEW_PATH, OverviewPage],
     ['/goals', GoalsPage],
     ['/learning', LearningPage],
@@ -58,6 +60,7 @@ describe('navigation routes', () => {
 describe('legacy links stay reachable (no 404)', () => {
   it.each([
     '/',
+    '/threads',
     '/upload',
     '/analysis',
     '/analysis/doc-1',

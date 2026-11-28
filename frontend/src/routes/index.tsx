@@ -8,6 +8,7 @@ import { OverviewPage } from '@/pages/OverviewPage'
 import { ReadingMapAliasPage } from '@/pages/ReadingMapAliasPage'
 import { ReadingPage } from '@/pages/ReadingPage'
 import { ReviewPage } from '@/pages/ReviewPage'
+import { TodayDeskPage } from '@/pages/TodayDeskPage'
 import { UploadPage } from '@/pages/UploadPage'
 import {
   AnalysisPage,
@@ -43,7 +44,7 @@ export function createAppRoutes(): RouteObject[] {
       path: '/',
       element: <AppShell />,
       children: [
-        { index: true, element: <LazyRoute><StudyThreadsEntryPage /></LazyRoute> },
+        { index: true, element: <TodayDeskPage /> },
         { path: 'overview', element: <OverviewPage /> },
         { path: 'goals', element: <GoalsPage /> },
         // 目标详情深链：身份只来自 URL 的 goalId（不是第五个导航项）。

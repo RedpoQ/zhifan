@@ -1,0 +1,190 @@
+import {
+  generateLearningUnits,
+  getDocumentById,
+  uploadDocument,
+} from '@/lib/api'
+import {
+  createStudyThread,
+  listStudyThreads,
+  nextIdempotencyKey,
+  notifyStudyThreadsChanged,
+} from '@/lib/clients/study-threads'
+import { saveCurrentDocumentId } from '@/lib/document-session'
+import { studyThreadPath } from '@/lib/routes'
+
+export const IMPORT_MAX_FILE_SIZE = 10 * 1024 * 1024
+
+export const IMPORT_ALLOWED_EXTENSIONS = [
+  '.pdf',
+  '.md',
+  '.markdown',
+  '.pptx',
+  '.docx',
+] as const
+
+export const IMPORT_ACCEPT_ATTRIBUTE =
+  'application/pdf,.pdf,.md,.markdown,application/vnd.openxmlformats-officedocument.presentationml.presentation,.pptx,application/vnd.openxmlformats-officedocument.wordprocessingml.document,.docx'
+
+export type FileValidationResult =
+  | { allowed: true }
+  | { allowed: false; message: string }
+
+/**
+ * 统一文件格式与大小校验（与后端 `documents.py` 及 `UploadCard.tsx` 对齐）：
+ * 支持 `.pdf` / `.md` / `.markdown` / `.pptx` / `.docx`，上限 10MB，不支持 `.txt` / `.ppt` / `.doc`。
+ */
+export function validateImportFile(file: File): FileValidationResult {
+  const name = file.name.toLowerCase()
+
+  if (name.endsWith('.ppt')) {
+    return { allowed: false, message: '暂不支持旧版 .ppt 格式，请转换为 .pptx 后上传' }
+  }
+  if (name.endsWith('.doc')) {
+    return { allowed: false, message: '暂不支持 .doc，请转换为 .docx 后上传' }
+  }
+
+  const ext = IMPORT_ALLOWED_EXTENSIONS.find((e) => name.endsWith(e))
+  if (!ext) {
+    return { allowed: false, message: '支持的格式：PDF / Markdown / PPTX / DOCX' }
+  }
+
+  if (file.size > IMPORT_MAX_FILE_SIZE) {
+    return { allowed: false, message: '文件过大，当前最大支持 10MB' }
+  }
+
+  return { allowed: true }
+}
+
+const PROCESSING_POLL_INTERVAL_MS = 2000
+const PROCESSING_POLL_MAX_ATTEMPTS = 15
+
+function delay(ms: number, signal?: AbortSignal): Promise<void> {
+  return new Promise((resolve, reject) => {
+    if (signal?.aborted) {
+      reject(new DOMException('Aborted', 'AbortError'))
+      return
+    }
+    const timer = window.setTimeout(() => {
+      signal?.removeEventListener('abort', onAbort)
+      resolve()
+    }, ms)
+    function onAbort() {
+      window.clearTimeout(timer)
+      reject(new DOMException('Aborted', 'AbortError'))
+    }
+    signal?.addEventListener('abort', onAbort, { once: true })
+  })
+}
+
+async function waitForDocumentReady(documentId: string, signal?: AbortSignal): Promise<void> {
+  for (let attempt = 0; attempt < PROCESSING_POLL_MAX_ATTEMPTS; attempt += 1) {
+    await delay(PROCESSING_POLL_INTERVAL_MS, signal)
+    const detail = await getDocumentById(documentId)
+    if (detail.status === 'ready') return
+    if (detail.status === 'failed') {
+      throw new Error('后端报告解析失败，请检查文件后重新上传。')
+    }
+    if (detail.status !== 'processing') {
+      throw new Error('后端未返回可识别的解析状态，请前往资料中心确认。')
+    }
+  }
+  throw new Error('资料仍在解析中，已停止自动等待，请稍后前往资料中心继续。')
+}
+
+export type WorkbenchEntryTarget = {
+  path: string
+  threadId: string | null
+  learningUnitId: string | null
+}
+
+/**
+ * 资料解析就绪后 1 步直达第 1 个学习单元的工作台；若没有可用学习单元则回落到学习地图。
+ */
+export async function enterFirstUnitWorkbench(
+  documentId: string,
+  options?: { reuseExistingThread?: boolean },
+): Promise<WorkbenchEntryTarget> {
+  const generated = await generateLearningUnits(documentId)
+  const firstUnit =
+    generated.units.find((unit) => unit.status !== 'hidden' && unit.status !== 'merged') ??
+    generated.units[0]
+
+  if (!firstUnit) {
+    saveCurrentDocumentId(documentId)
+    notifyStudyThreadsChanged()
+    return {
+      path: `/analysis/${encodeURIComponent(documentId)}`,
+      threadId: null,
+      learningUnitId: null,
+    }
+  }
+
+  if (options?.reuseExistingThread) {
+    const existingList = await listStudyThreads({ limit: 40 }).catch(() => null)
+    const existing = existingList?.threads.find(
+      (thread) => thread.sourceRef?.learningUnitId === firstUnit.id,
+    )
+    if (existing) {
+      saveCurrentDocumentId(documentId)
+      notifyStudyThreadsChanged()
+      return {
+        path: studyThreadPath(existing.id),
+        threadId: existing.id,
+        learningUnitId: firstUnit.id,
+      }
+    }
+  }
+
+  const created = await createStudyThread({
+    idempotencyKey: nextIdempotencyKey('import-unit'),
+    title: firstUnit.title,
+    problemStatement: firstUnit.summary || firstUnit.title,
+    sourceRef: {
+      documentId,
+      learningUnitId: firstUnit.id,
+    },
+  })
+
+  saveCurrentDocumentId(documentId)
+  notifyStudyThreadsChanged()
+
+  return {
+    path: studyThreadPath(created.bundle.thread.id),
+    threadId: created.bundle.thread.id,
+    learningUnitId: firstUnit.id,
+  }
+}
+
+export type ImportPhase = 'uploading' | 'processing' | 'preparing'
+
+/**
+ * 校验文件 → 上传 →（若仍在解析则轮询至 ready）→ 准备第 1 个学习单元并进入工作台。
+ */
+export async function importMaterialToWorkbench(
+  file: File,
+  options?: {
+    onPhase?: (phase: ImportPhase) => void
+    signal?: AbortSignal
+  },
+): Promise<WorkbenchEntryTarget> {
+  const check = validateImportFile(file)
+  if (!check.allowed) {
+    throw new Error(check.message)
+  }
+
+  options?.onPhase?.('uploading')
+  const uploaded = await uploadDocument(file)
+  if (!uploaded.documentId) {
+    throw new Error('上传成功但未返回资料 ID')
+  }
+
+  if (uploaded.status === 'processing') {
+    options?.onPhase?.('processing')
+    await waitForDocumentReady(uploaded.documentId, options?.signal)
+  } else if (uploaded.status !== 'ready') {
+    throw new Error(uploaded.errorMessage || '资料解析未就绪，请前往资料中心确认。')
+  }
+
+  options?.onPhase?.('preparing')
+  return enterFirstUnitWorkbench(uploaded.documentId)
+}

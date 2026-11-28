@@ -1,0 +1,325 @@
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
+import { MemoryRouter, Route, Routes, useLocation } from 'react-router-dom'
+import { beforeEach, describe, expect, it, vi } from 'vitest'
+
+import { generateLearningUnits, uploadDocument } from '@/lib/api'
+import { listReviewSessions, type ReviewSession } from '@/lib/clients/review'
+import {
+  createStudyThread,
+  listStudyThreads,
+  notifyStudyThreadsChanged,
+  type CreateStudyThreadResult,
+} from '@/lib/clients/study-threads'
+import { TodayDeskPage } from './TodayDeskPage'
+
+vi.mock('@/lib/api', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('@/lib/api')>()
+  return {
+    ...actual,
+    uploadDocument: vi.fn(),
+    getDocumentById: vi.fn(),
+    generateLearningUnits: vi.fn(),
+  }
+})
+
+vi.mock('@/lib/clients/review', () => ({
+  listReviewSessions: vi.fn(),
+}))
+
+vi.mock('@/lib/clients/study-threads', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('@/lib/clients/study-threads')>()
+  return {
+    ...actual,
+    listStudyThreads: vi.fn(),
+    createStudyThread: vi.fn(),
+  }
+})
+
+const uploadDocumentMock = vi.mocked(uploadDocument)
+const generateLearningUnitsMock = vi.mocked(generateLearningUnits)
+const listReviewSessionsMock = vi.mocked(listReviewSessions)
+const listStudyThreadsMock = vi.mocked(listStudyThreads)
+const createStudyThreadMock = vi.mocked(createStudyThread)
+
+function LocationProbe() {
+  const loc = useLocation()
+  return <output data-testid="route-probe">{loc.pathname}</output>
+}
+
+function renderTodayDesk() {
+  return render(
+    <MemoryRouter initialEntries={['/']}>
+      <LocationProbe />
+      <Routes>
+        <Route path="/" element={<TodayDeskPage />} />
+        <Route path="/threads/:threadId" element={<p>线程工作台</p>} />
+        <Route path="/analysis/:documentId" element={<p>学习地图页</p>} />
+        <Route path="/review" element={<p>复查工作台</p>} />
+      </Routes>
+    </MemoryRouter>,
+  )
+}
+
+function makeReviewSession(index: number, state: ReviewSession['state'] = 'prepared'): ReviewSession {
+  return {
+    id: `rs-${index}`,
+    scopeKind: 'concept',
+    scope: { conceptId: `c-${index}`, label: `复查概念 ${index}` },
+    state,
+    revision: 1,
+    activityId: null,
+    title: `复查项目 ${index}`,
+    createdAt: '2026-11-28T00:00:00Z',
+    updatedAt: '2026-11-28T00:00:00Z',
+    startedAt: null,
+    endedAt: null,
+    mastery: null,
+    capabilityConclusion: null,
+  }
+}
+
+function makeThreadResult(threadId: string, title: string): CreateStudyThreadResult {
+  return {
+    status: 'applied',
+    bundle: {
+      thread: {
+        id: threadId,
+        title,
+        problemStatement: title,
+        checkpointSummary: null,
+        nextAction: null,
+        revision: 1,
+        sourceRef: null,
+        noteId: 'note-1',
+        conversationId: null,
+        reviewSessionId: null,
+        createdAt: '2026-11-28T00:00:00Z',
+        updatedAt: '2026-11-28T00:00:00Z',
+      },
+      artifactNoteState: { status: 'missing', note: null },
+      sourceState: { status: 'none', source: null, detail: null },
+      checkpoints: [],
+      activeChallenge: null,
+      latestSubmission: null,
+      schedule: null,
+    },
+  }
+}
+
+describe('TodayDeskPage (S1 + S2)', () => {
+  beforeEach(() => {
+    vi.clearAllMocks()
+    localStorage.clear()
+    listReviewSessionsMock.mockResolvedValue([])
+    listStudyThreadsMock.mockResolvedValue({ threads: [], nextCursor: null })
+  })
+
+  it('renders quick-start bar, two body cards, empty states, and removes the long problem form', async () => {
+    const { container } = renderTodayDesk()
+
+    expect(await screen.findByRole('heading', { name: '今日学习台' })).toBeInTheDocument()
+    expect(screen.getByRole('heading', { name: '今日 3 分钟复查' })).toBeInTheDocument()
+    expect(screen.getByRole('heading', { name: '接着上次继续' })).toBeInTheDocument()
+
+    expect(screen.queryByText(/我现在卡在哪件事/)).not.toBeInTheDocument()
+    expect(screen.getByText('今天暂时没有待复查项目。')).toBeInTheDocument()
+    expect(screen.getByText(/还没有进行中的学习记录/)).toBeInTheDocument()
+
+    const primaryButtons = Array.from(container.querySelectorAll('button, a')).filter((el) =>
+      (el.getAttribute('class') ?? '').includes('bg-[var(--primary)]'),
+    )
+    expect(primaryButtons).toHaveLength(1)
+    expect(primaryButtons[0]).toHaveTextContent('开始学习')
+  })
+
+  it('creates a thread directly from the quick-start topic input', async () => {
+    createStudyThreadMock.mockResolvedValue(makeThreadResult('thread-quick-1', '理解红黑树旋转'))
+    renderTodayDesk()
+
+    const input = await screen.findByLabelText('想学的主题或问题')
+    const submitBtn = screen.getByRole('button', { name: '开始学习' })
+    expect(submitBtn).toBeDisabled()
+
+    fireEvent.change(input, { target: { value: '理解红黑树旋转' } })
+    expect(submitBtn).toBeEnabled()
+    fireEvent.click(submitBtn)
+
+    await waitFor(() => expect(createStudyThreadMock).toHaveBeenCalledTimes(1))
+    expect(createStudyThreadMock).toHaveBeenCalledWith(
+      expect.objectContaining({
+        title: '理解红黑树旋转',
+        problemStatement: '理解红黑树旋转',
+      }),
+    )
+    await waitFor(() => expect(screen.getByTestId('route-probe')).toHaveTextContent('/threads/thread-quick-1'))
+  })
+
+  it('validates file format (rejects .txt, accepts .pptx/.md) and navigates 1-step into unit 1 on drop', async () => {
+    renderTodayDesk()
+
+    const quickStart = await screen.findByTestId('today-quick-start')
+    fireEvent.drop(quickStart, {
+      dataTransfer: { files: [new File(['plain text'], 'notes.txt')] },
+    })
+    expect(await screen.findByRole('alert')).toHaveTextContent('支持的格式：PDF / Markdown / PPTX / DOCX')
+    expect(uploadDocumentMock).not.toHaveBeenCalled()
+
+    uploadDocumentMock.mockResolvedValue({
+      documentId: 'doc-md-1',
+      title: '主动回忆',
+      fileName: 'active.md',
+      pageCount: 1,
+      chunkCount: 2,
+      status: 'ready',
+      errorMessage: null,
+    })
+    generateLearningUnitsMock.mockResolvedValue({
+      documentId: 'doc-md-1',
+      generated: 2,
+      units: [
+        {
+          id: 'unit-1',
+          documentId: 'doc-md-1',
+          title: '第 1 节 主动回忆机制',
+          summary: '检索强化记忆链路',
+          keyPoints: [],
+          difficulties: [],
+          sourceRefs: [],
+          status: 'ready',
+        },
+        {
+          id: 'unit-2',
+          documentId: 'doc-md-1',
+          title: '第 2 节 间隔效应',
+          summary: '分散练习',
+          keyPoints: [],
+          difficulties: [],
+          sourceRefs: [],
+          status: 'ready',
+        },
+      ],
+    })
+    createStudyThreadMock.mockResolvedValue(makeThreadResult('thread-unit-1', '第 1 节 主动回忆机制'))
+
+    fireEvent.drop(quickStart, {
+      dataTransfer: { files: [new File(['# Active recall'], 'active.md')] },
+    })
+
+    await waitFor(() => expect(uploadDocumentMock).toHaveBeenCalledTimes(1))
+    await waitFor(() => expect(generateLearningUnitsMock).toHaveBeenCalledWith('doc-md-1'))
+    await waitFor(() =>
+      expect(createStudyThreadMock).toHaveBeenCalledWith(
+        expect.objectContaining({
+          title: '第 1 节 主动回忆机制',
+          problemStatement: '检索强化记忆链路',
+          sourceRef: { documentId: 'doc-md-1', learningUnitId: 'unit-1' },
+        }),
+      ),
+    )
+    await waitFor(() => expect(screen.getByTestId('route-probe')).toHaveTextContent('/threads/thread-unit-1'))
+    expect(JSON.parse(localStorage.getItem('zhifan.current-document')!).id).toBe('doc-md-1')
+  })
+
+  it('shows at most 5 active/prepared review sessions without overdue totals or red error text', async () => {
+    listReviewSessionsMock.mockResolvedValue([
+      makeReviewSession(1, 'active'),
+      makeReviewSession(2, 'prepared'),
+      makeReviewSession(3, 'completed'),
+      makeReviewSession(4, 'prepared'),
+      makeReviewSession(5, 'active'),
+      makeReviewSession(6, 'prepared'),
+      makeReviewSession(7, 'prepared'),
+    ])
+
+    renderTodayDesk()
+
+    const list = await screen.findByTestId('today-review-list')
+    const items = within(list).getAllByRole('listitem')
+    expect(items).toHaveLength(5)
+    expect(list).not.toHaveTextContent('复查项目 3')
+    expect(list).not.toHaveTextContent('复查项目 7')
+
+    const reviewCard = screen.getByTestId('today-review-card')
+    expect(reviewCard.textContent).not.toMatch(/逾期|积压/)
+    expect(reviewCard.innerHTML).not.toContain('--error-text')
+    expect(reviewCard.innerHTML).not.toContain('--error-bg')
+  })
+
+  it('shows recent threads with last checkpoint summary and refreshes on thread changes', async () => {
+    listStudyThreadsMock
+      .mockResolvedValueOnce({
+        threads: [
+          {
+            id: 't-1',
+            title: '线性代数 · 特征值',
+            problemStatement: '特征值几何意义',
+            checkpointSummary: '已区分相似矩阵与对角化条件',
+            nextAction: '补做一道反例验证',
+            revision: 2,
+            sourceRef: null,
+            noteId: 'n-1',
+            conversationId: null,
+            reviewSessionId: null,
+            createdAt: '2026-11-28T00:00:00Z',
+            updatedAt: '2026-11-28T01:00:00Z',
+            schedule: null,
+          },
+        ],
+        nextCursor: null,
+      })
+      .mockResolvedValueOnce({
+        threads: [
+          {
+            id: 't-2',
+            title: '新学习线程',
+            problemStatement: '新断点',
+            checkpointSummary: '刚完成第 1 轮阅读',
+            nextAction: null,
+            revision: 1,
+            sourceRef: null,
+            noteId: 'n-2',
+            conversationId: null,
+            reviewSessionId: null,
+            createdAt: '2026-11-28T02:00:00Z',
+            updatedAt: '2026-11-28T02:00:00Z',
+            schedule: null,
+          },
+        ],
+        nextCursor: null,
+      })
+
+    renderTodayDesk()
+
+    const continueList = await screen.findByTestId('today-continue-list')
+    expect(continueList).toHaveTextContent('线性代数 · 特征值')
+    expect(continueList).toHaveTextContent('上次断点：已区分相似矩阵与对角化条件 · 下一步：补做一道反例验证')
+    expect(within(continueList).getByRole('link')).toHaveAttribute('href', '/threads/t-1')
+
+    act(() => {
+      notifyStudyThreadsChanged()
+    })
+
+    await waitFor(() => expect(screen.getByTestId('today-continue-list')).toHaveTextContent('新学习线程'))
+  })
+
+  it('distinguishes load errors from empty states and supports retry on both cards', async () => {
+    listReviewSessionsMock.mockRejectedValueOnce(new Error('复查接口不可达')).mockResolvedValueOnce([])
+    listStudyThreadsMock
+      .mockRejectedValueOnce(new Error('线程接口不可达'))
+      .mockResolvedValueOnce({ threads: [], nextCursor: null })
+
+    renderTodayDesk()
+
+    const reviewCard = screen.getByTestId('today-review-card')
+    const continueCard = screen.getByTestId('today-continue-card')
+
+    expect(await within(reviewCard).findByRole('alert')).toHaveTextContent('复查接口不可达')
+    expect(await within(continueCard).findByRole('alert')).toHaveTextContent('线程接口不可达')
+
+    fireEvent.click(within(reviewCard).getByRole('button', { name: '重试' }))
+    fireEvent.click(within(continueCard).getByRole('button', { name: '重试' }))
+
+    expect(await within(reviewCard).findByText('今天暂时没有待复查项目。')).toBeInTheDocument()
+    expect(await within(continueCard).findByText(/还没有进行中的学习记录/)).toBeInTheDocument()
+  })
+})

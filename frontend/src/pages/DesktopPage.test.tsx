@@ -11,6 +11,14 @@ vi.mock('@/components/desktop/AppStartupGate', () => ({
   AppStartupGate: ({ children }: { children: ReactNode }) => <>{children}</>,
 }))
 
+vi.mock('@/pages/TodayDeskPage', () => ({
+  TodayDeskPage: () => (
+    <div>
+      <h1>今日学习台</h1>
+      <p data-testid="threads-entry-hint">开始学习</p>
+    </div>
+  ),
+}))
 vi.mock('@/pages/StudyThreadsEntryPage', () => ({
   StudyThreadsEntryPage: () => (
     <div>
@@ -52,7 +60,7 @@ describe('DesktopPage', () => {
   it('opens straight into the workspace without a launcher screen', async () => {
     renderDesktop('/')
 
-    expect(await screen.findByRole('heading', { name: '正在做的事 · 学习线程' })).toBeInTheDocument()
+    expect(await screen.findByRole('heading', { name: '今日学习台' })).toBeInTheDocument()
     expect(screen.getByTestId('threads-entry-hint')).toBeInTheDocument()
     expect(screen.queryByText('准备知返')).not.toBeInTheDocument()
     expect(screen.queryByText(/启动台/)).not.toBeInTheDocument()
