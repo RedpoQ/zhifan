@@ -199,8 +199,7 @@ DSH Agent 已由启动期装配接入（`docs/decisions/ADR-agent-runtime-assemb
 同一 `conversationId` 的有界历史进入真实 DSH prompt，assistant 回复与 run 终态同事务写入
 `messages`，刷新/重启可继续；用户可显式选择可选目标与当前学习单元的节选，预览即发送；
 `completed` 回复可由用户确认保存为笔记并关联冻结的目标。Learning Profile 通过每 run MCP stdio 暴露策略允许的 `document.read_unit`、`artifact.create`、`note.create` 与 `note.patch`。读取只返回授权单元，工件由 `ActionDispatcher` 在同一事务中写入并记录回执，笔记写入需用户确认。
-Native 开关可继续使用。Profile 禁用内置 shell、文件系统和网络工具。笔记页暂不展示笔记↔目标关联。是否随发布打包 DSH 运行时（`ZHIFAN_DSH_BIN` /
-`deepseek-harness-runtime-bin`）尚未决定，默认构建因此仍是 `no_runtime`。
+Native 开关可继续使用。Profile 禁用内置 shell、文件系统和网络工具。笔记页暂不展示笔记↔目标关联。Windows 正式便携包的构建要求提供锁定版 DSH 和 Node。桌面从包内路径自动装配 DSH，显式设置 `ZHIFAN_DSH_BIN` 可覆盖默认路径。开发构建可使用现有 Native 回退。
 交互式理解、断点续学、困惑标记、对比辨析、渐进提示、错例修复及日期复习仍为后续候选，
 不声明已有产品集成。完整 Goal/Policy、Formal Verification、同步、全面 OCR、高级算法
 和 4B2 继续延期。既有多个资料独立保存不等于跨资料知识融合。

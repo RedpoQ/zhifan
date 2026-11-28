@@ -168,6 +168,7 @@ class DshRuntimeConfig:
     shutdown_timeout_seconds: float = 2.0
     cancel_timeout_seconds: float = 3.0
     run_timeout_seconds: float = 900.0
+    launch_args: tuple[str, ...] = ()
 
     def __post_init__(self) -> None:
         root = Path(self.home_root)
@@ -1371,6 +1372,8 @@ class DshRuntime:
         return tuple(resolved)
 
     def _resolve_launch_args(self) -> tuple[str, ...]:
+        if self._config.launch_args:
+            return self._config.launch_args
         if self._config.dsh_bin is not None:
             return (str(Path(self._config.dsh_bin).expanduser().resolve()),)
         try:

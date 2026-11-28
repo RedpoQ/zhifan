@@ -222,7 +222,7 @@ def _validate_convergence_patch(text: str) -> None:
         raise ValueError("generated convergence patch contains duplicate module ids")
 
 
-def _run_dsh_probe(binary: Path, args: tuple[str, ...], home: Path) -> str:
+def _run_dsh_probe(launch: tuple[str, ...], args: tuple[str, ...], home: Path) -> str:
     environment = {
         "DSH_HOME": str(home),
         "DSH_TELEMETRY_DISABLED": "1",
@@ -234,7 +234,7 @@ def _run_dsh_probe(binary: Path, args: tuple[str, ...], home: Path) -> str:
                 environment[name] = value
     try:
         result = subprocess.run(
-            [str(binary), *args],
+            [*launch, *args],
             check=False,
             capture_output=True,
             text=True,
@@ -278,7 +278,7 @@ def _is_model_tool_module(module: dict[str, str]) -> bool:
 
 
 def _validate_dsh_configuration(
-    binary: Path, convergence_text: str, temporary_parent: Path
+    launch: tuple[str, ...], convergence_text: str, temporary_parent: Path
 ) -> float:
     """Probe version, shipped ids, and the composed Learning Profile once."""
 
@@ -295,7 +295,7 @@ def _validate_dsh_configuration(
         persona.write_text(persona_patch_text(), encoding="utf-8", newline="\n")
         profile = materialize_learning_profile(probe_root / PROFILE_DIRNAME)
 
-        version = _run_dsh_probe(binary, ("--version",), home).strip()
+        version = _run_dsh_probe(launch, ("--version",), home).strip()
         actual_version = (
             version if re.fullmatch(r"[0-9A-Za-z.+-]{1,64}", version) else "<unparseable>"
         )
@@ -305,7 +305,7 @@ def _validate_dsh_configuration(
             )
 
         default_config = _run_dsh_probe(
-            binary, ("--profile", DEFAULT_PROFILE, "--dump-default-config"), home
+            launch, ("--profile", DEFAULT_PROFILE, "--dump-default-config"), home
         )
         default_modules = _parse_module_blocks(default_config)
         default_ids = {module["id"] for module in default_modules}
@@ -316,7 +316,7 @@ def _validate_dsh_configuration(
             raise ValueError("DSH default config module roster does not match pinned profile")
 
         effective_config = _run_dsh_probe(
-            binary,
+            launch,
             (
                 "--profile", DEFAULT_PROFILE,
                 "--patch", str(patch),
@@ -358,37 +358,34 @@ def _validate_dsh_configuration(
     return time.monotonic() - started
 
 
-def resolve_dsh_bin(explicit: Path | None = None) -> Path | None:
-    """The usable ``dsh`` executable, or ``None`` (``no_runtime``).
+PACKAGED_DSH_ROOT = Path(__file__).resolve().parents[4] / "runtime" / "dsh"
 
-    An explicit path wins; otherwise the bundled-runtime package is asked. A
-    file that exists but is not executable is treated as unusable, because the
-    failure would otherwise happen later, inside a run, as a spawn error.
-    """
 
-    candidates: list[Path] = []
-    if explicit is not None:
-        candidates.append(Path(explicit).expanduser())
+def resolve_dsh_launch(explicit: Path | None = None) -> tuple[str, ...]:
+    """Resolve one launch vector for both assembly probes and runtime runs."""
+
+    configured = explicit if explicit is not None else os.environ.get(DSH_BIN_ENV)
+    if configured:
+        launch = (str(Path(configured).expanduser().resolve()),)
+    elif PACKAGED_DSH_ROOT.is_dir():
+        entry = PACKAGED_DSH_ROOT / "node_modules" / "@deepseek-ai" / "dsh" / "lib" / "bin.js"
+        if not entry.is_file():
+            logger.warning("packaged DSH CLI is missing")
+            return ()
+        launch = (str(PACKAGED_DSH_ROOT / "node.exe"), str(entry))
     else:
-        configured = os.environ.get(DSH_BIN_ENV)
-        if configured:
-            candidates.append(Path(configured).expanduser())
-        else:
-            try:  # noqa: PLC0415 - optional dependency, not a hard import
-                from deepseek_harness_runtime import resolve_bundled_launch_args
+        try:  # noqa: PLC0415 - optional runtime package
+            from deepseek_harness_runtime import resolve_bundled_launch_args
 
-                launch = tuple(resolve_bundled_launch_args())
-                if launch:
-                    candidates.append(Path(launch[0]))
-            except Exception as exc:  # noqa: BLE001 - absence is a valid state
-                logger.info("no bundled DSH runtime available: %s", exc)
+            launch = tuple(map(str, resolve_bundled_launch_args()))
+        except Exception as exc:  # noqa: BLE001 - absence is a valid state
+            logger.info("no bundled DSH runtime available: %s", exc)
+            return ()
 
-    for candidate in candidates:
-        path = candidate.resolve()
-        if path.is_file() and os.access(path, os.X_OK):
-            return path
-        logger.warning("DSH runtime candidate is not a usable executable: %s", path)
-    return None
+    if launch and Path(launch[0]).is_file() and os.access(launch[0], os.X_OK):
+        return launch
+    logger.warning("DSH runtime candidate is not a usable executable")
+    return ()
 
 
 def _register_native_runtime(services) -> bool:
@@ -428,8 +425,8 @@ def register_persisted_runtime(
     if dsh_bin is None and requested_runtime == "native" and not native_disabled:
         return _register_native_runtime(services)
 
-    binary = resolve_dsh_bin(dsh_bin)
-    if binary is None:
+    launch = resolve_dsh_launch(dsh_bin)
+    if not launch:
         if dsh_bin is None and requested_runtime != "dsh" and not native_disabled:
             return _register_native_runtime(services)
         logger.warning(
@@ -441,7 +438,7 @@ def register_persisted_runtime(
         convergence_text = convergence_patch_text()
         _validate_convergence_patch(convergence_text)
         probe_seconds = _validate_dsh_configuration(
-            binary, convergence_text, Path(data_dir).parent
+            launch, convergence_text, Path(data_dir).parent
         )
     except (OSError, ValueError) as exc:
         logger.warning(
@@ -484,7 +481,7 @@ def register_persisted_runtime(
     adapter = DshRuntime(
         DshRuntimeConfig(
             home_root=homes,
-            dsh_bin=binary,
+            launch_args=launch,
             patches=(convergence, profile.patch),
             profile_root=profile.root,
             db_path=services.context.db_path,
@@ -495,7 +492,7 @@ def register_persisted_runtime(
     logger.info(
         "agent runtime assembled: kind=%s bin=%s home_root=%s profile=%s tools=controlled-skill",
         adapter.kind,
-        binary,
+        launch[0],
         homes,
         PROFILE_ID,
     )
@@ -522,5 +519,5 @@ __all__ = [
     "convergence_patch_text",
     "persona_patch_text",
     "register_persisted_runtime",
-    "resolve_dsh_bin",
+    "resolve_dsh_launch",
 ]

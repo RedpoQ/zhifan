@@ -83,6 +83,7 @@ from app.services.agent.runtime_assembly import (
     _is_model_tool_module,
     convergence_patch_text,
     register_persisted_runtime,
+    resolve_dsh_launch,
 )
 from app.services.agent.usage_service import ProviderProfileRegistry
 from app.storage import database
@@ -808,6 +809,22 @@ def make_profile(**overrides: object):
 
 def _services(db_path: Path):
     return wiring.build_services(store=MemoryAgentStore(), db_path=db_path)
+
+
+def test_portable_runtime_uses_the_bundled_executable_and_entry(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    root = tmp_path / "runtime" / "dsh"
+    entry = root / "node_modules" / "@deepseek-ai" / "dsh" / "lib" / "bin.js"
+    entry.parent.mkdir(parents=True)
+    entry.write_text("", encoding="utf-8")
+    node = root / "node.exe"
+    node.touch()
+    node.chmod(0o700)
+    monkeypatch.setattr("app.services.agent.runtime_assembly.PACKAGED_DSH_ROOT", root)
+    monkeypatch.delenv("ZHIFAN_DSH_BIN", raising=False)
+
+    assert resolve_dsh_launch() == (str(node), str(entry))
 
 
 def test_assembly_rejects_empty_patch_before_creating_runtime_or_registering(

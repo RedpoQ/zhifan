@@ -3,12 +3,17 @@ param(
     [string]$Version = "",
     [string]$ReleaseRoot = "",
     [string]$PythonPath = "",
+    [string]$DshRuntimeRoot = "",
     [switch]$SkipBuild,
     [switch]$Release
 )
 
 $ErrorActionPreference = "Stop"
 Set-StrictMode -Version Latest
+
+if ($Release -and [string]::IsNullOrWhiteSpace($DshRuntimeRoot)) {
+    throw "Release builds require the locked Windows DSH payload via -DshRuntimeRoot."
+}
 
 function Write-Step {
     param([string]$Message)
@@ -214,10 +219,15 @@ function Invoke-Robocopy {
     param(
         [string]$Source,
         [string]$Destination,
-        [string[]]$ExtraArgs = @()
+        [string[]]$ExtraArgs = @(),
+        [switch]$IncludeBuiltFiles
     )
 
     Ensure-Directory -Path $Destination
+    $excludedDirectories = @("__pycache__", ".pytest_cache", ".git", ".mypy_cache", ".ruff_cache")
+    if (!$IncludeBuiltFiles) {
+        $excludedDirectories += @("node_modules", "target", "dist")
+    }
     $argList = @(
         $Source,
         $Destination,
@@ -229,15 +239,8 @@ function Invoke-Robocopy {
         "/NJH",
         "/NJS",
         "/NP",
-        "/XD",
-        "__pycache__",
-        ".pytest_cache",
-        "node_modules",
-        "target",
-        "dist",
-        ".git",
-        ".mypy_cache",
-        ".ruff_cache",
+        "/XD"
+    ) + $excludedDirectories + @(
         "/XF",
         "*.pyc",
         "*.pyo",
@@ -488,6 +491,31 @@ Invoke-Robocopy -Source $backendDir -Destination $stagingBackend -ExtraArgs @(
     "README.md",
     "pyproject.toml"
 )
+
+if (![string]::IsNullOrWhiteSpace($DshRuntimeRoot)) {
+    Write-Step "Copying locked Windows DSH runtime"
+    $dshSource = (Resolve-Path -LiteralPath $DshRuntimeRoot).Path
+    $nodeExe = Join-Path $dshSource "node.exe"
+    Assert-PathExists -Path $nodeExe -Message "packaged Node executable is missing"
+    Assert-PathExists -Path (Join-Path $dshSource "NODE-LICENSE.txt") -Message "packaged Node license is missing"
+    Assert-PathExists -Path (Join-Path $dshSource "package-lock.json") -Message "DSH runtime package lock is missing"
+    $nodeHash = (Get-FileHash -LiteralPath $nodeExe -Algorithm SHA256).Hash
+    if ($nodeHash -ne "58e74bf02fc5bbacc41dcb8bef089961cd5bddd37830b87784e4fc624d145d1f") {
+        throw "Windows DSH runtime requires the locked Node v24.14.1 x64 executable."
+    }
+    $dshPackage = Join-Path $dshSource "node_modules\@deepseek-ai\dsh"
+    Assert-PathExists -Path (Join-Path $dshPackage "lib\bin.js") -Message "packaged DSH CLI entry is missing"
+    $dshVersion = (Get-Content -LiteralPath (Join-Path $dshPackage "package.json") -Raw | ConvertFrom-Json).version
+    if ($dshVersion -cne "0.2.1-rc.5") {
+        throw "Windows DSH runtime must use DSH 0.2.1-rc.5."
+    }
+    $stagingDsh = Join-Path $stagingDir "runtime\dsh"
+    Invoke-Robocopy -Source $dshSource -Destination $stagingDsh -IncludeBuiltFiles -ExtraArgs @(
+        "/XJ", "/XD", ".bin", ".logs", "/XF", ".npmrc"
+    )
+    Assert-PathExists -Path (Join-Path $stagingDsh "node_modules\@deepseek-ai\dsh\lib\bin.js") `
+        -Message "portable package is missing the staged DSH CLI"
+}
 
 Write-Step "Building portable Python runtime"
 $basePythonDir = & $PythonPath -c "import sys; print(sys.base_prefix)"
