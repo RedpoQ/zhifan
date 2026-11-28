@@ -14,11 +14,24 @@
 | G8 | `sqlite3.connect(` 只能出现在 `app/storage` | 已实现，基线为空 |
 | G9 | 前端除约定 Transport（`lib/desktop-api.ts`）与 `*.d.ts` 外，不得 import `@tauri-apps/api*`，也不得引用 `window.__TAURI__` / `globalThis.__TAURI__` | 已实现，基线为空 |
 | G10 | `app/api` 不得依赖 `app/storage` | 已实现，14 条登记例外（6 个模块 / 14 个导入点，见 `ARCHITECTURE_CONTRACT.md` §4.1，只许收缩） |
+| G11 | `app/**/*.py` 物理行数预算：未登记文件 ≤800 行；登记文件不得超过 `architecture_baseline_g11.json` 的当前行数上限（20 个文件，只许收缩；拆分后变小或删除无需改基线） | 已实现，20 条历史债务 |
 | G4 | `review_tasks` 状态推导只在 Review 服务内 | 未实现 |
 | G5 | review 域 GET 必须使用只读连接 | 未实现 |
-| G7 | 不得跨模块导入私有符号 | 未实现 |
+| G7 | 不得跨模块导入 `app` 内私有符号；私有为单下划线开头且非 dunder，包重导出不改变私有性，跨模块星号导入一律违规 | 已实现，4 条登记债务（只许收缩） |
 
-G4/G5/G7 需要先确定各自的检测语义，不在 v1 内。
+G4/G5 需要先确定各自的检测语义，不在 v1 内。
+
+### G7 检测语义
+
+- **跨模块**：导入方文件与语法上被导入的模块不是同一个 Python 模块；同包不同文件、父子包之间都算跨模块，`__init__.py` 也是独立模块。只检测目标在 `app` 包内的导入，第三方模块的私有符号不在本规则范围内。函数内和 `TYPE_CHECKING` 内的导入同样检测。
+- **私有符号**：来源名称以单个 `_` 开头（`_name`），但 `__name__` 一类首尾均双下划线的 dunder 不算。`from x import _name as public_name` 仍按来源 `_name` 判违规；`from x import name as _local` 合规。`import app._internal` 也按私有模块名判违规。
+- **`__init__.py` 重导出**：不把 `_name` 变成公共 API。`from .b import _name` 的重导出本身违规，别的模块 `from pkg import _name` 也违规。
+- **星号导入**：`from app.other import *` 无法静态证明只导入公开符号，因此一律违规，即使目标声明了仅含公开名称的 `__all__`。
+- key 为 `<导入方相对路径> -> <来源模块>.<符号>`；同一关系的重复站点追加 `#2`、`#3`，避免一处基线掩盖新增导入。存量 4 条见 `ARCHITECTURE_CONTRACT.md` §4.4。
+
+### G11 检测语义
+
+行数口径为 UTF-8 文本 `splitlines()` 的物理行数，包含空行与注释，范围仅 `backend/app/**/*.py`。未登记文件超过 800 行失败；登记文件以独立基线 `backend/tests/architecture_baseline_g11.json` 中的整数为上限，只许降低或删除，测试中的初始上限快照阻止提高基线或新增文件。文件拆分后变小或删除均通过，不要求同步基线；继续变大必须先把职责拆成聚焦模块，再合并新代码。
 
 ## 检测合同
 
@@ -87,7 +100,8 @@ bash scripts/verify.sh backend --full
 ## 基线
 
 `backend/tests/architecture_baseline.json` 按规则记录豁免，每条附原因。新增豁免必须
-在评审里说明；修复后必须删除对应条目，否则门禁失败。
+在评审里说明；修复后必须删除对应条目，否则门禁失败。G11 使用同目录的
+`architecture_baseline_g11.json`（文件路径 → 当前行数上限），因为它的基线值是整数而非原因文本。
 
 ## 静态检测的边界
 
@@ -97,7 +111,9 @@ bash scripts/verify.sh backend --full
   时，其中的写语句会让门禁失败，但一个字面量只报第一处；运行期拼出来的片段看不到；
 - 经 `importlib`、`__import__`、`exec`、`eval` 产生的导入；
 - 提交前生成、构建期改写或配置驱动的代码路径；
-- 跨仓库、跨进程的耦合。
+- 跨仓库、跨进程的耦合；
+- G7 只检测导入语句，不检测 `import app.b` 后通过 `app.b._name` 访问私有符号，也不解析赋值、`getattr` 或动态导入；星号导入采取保守失败策略；
+- G11 只检测 `app` 下已提交的 `.py` 文件物理行数，不检测复杂度、职责数量、测试/脚本体积，也不限制单行长度。
 
 规则自身的范围限制也要如实写在这里：
 

@@ -5,6 +5,12 @@
   "G2": {},
   "G3": {},
   "G6": {},
+  "G7": {
+    "app/services/ai_learning_service.py -> app.services.question_llm_service._parse_candidates": "Existing debt (ARCHITECTURE_CONTRACT §4.4): AI task generation reuses the question parser's candidate normalization; expose a public API during the next parser change.",
+    "app/services/ai_learning_service.py -> app.services.recall_service._now": "Existing debt (ARCHITECTURE_CONTRACT §4.4): AI task generation shares recall time normalization; expose a public clock API during the next recall change.",
+    "app/services/goal_objective_service.py -> app.services.question_service._build_learning_unit_evidence_scope": "Existing debt (ARCHITECTURE_CONTRACT §4.4): objective generation reuses question evidence scoping; expose a public API during the next question-service change.",
+    "app/services/source_traceability.py -> app.services.document_parsers._docx_paragraph_text": "Existing debt (ARCHITECTURE_CONTRACT §4.4): source tracing reuses DOCX paragraph extraction; expose a public parser API during the next parser change."
+  },
   "G8": {},
   "G9": {},
   "G10": {
