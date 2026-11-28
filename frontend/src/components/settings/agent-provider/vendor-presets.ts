@@ -15,7 +15,12 @@ export interface VendorPreset {
   baseUrl: string
   protocol: 'openai-compatible' | 'dsh-adapter'
   authMode: AgentProviderAuthMode
-  defaultModels: string[]
+  /**
+   * 推荐候选模型 id：**只用于展示**，新建服务商时一个都不会自动启用。
+   * 语义是「这家厂商通常能用到这些」而不是「默认启用」。启用是用户的动作，
+   * 已有服务商的模型配置永远以已保存配置为准（#170）。
+   */
+  recommendedModels: string[]
 }
 
 export const VENDOR_GROUP_ORDER: ReadonlyArray<VendorGroup> = [
@@ -33,7 +38,7 @@ export const VENDOR_PRESETS: ReadonlyArray<VendorPreset> = [
     baseUrl: 'https://api.deepseek.com/v1',
     protocol: 'openai-compatible',
     authMode: 'api_key',
-    defaultModels: ['deepseek-flash', 'deepseek-v4-pro'],
+    recommendedModels: ['deepseek-flash', 'deepseek-v4-pro'],
   },
   {
     id: 'qwen',
@@ -42,7 +47,7 @@ export const VENDOR_PRESETS: ReadonlyArray<VendorPreset> = [
     baseUrl: 'https://dashscope.aliyuncs.com/compatible-mode/v1',
     protocol: 'openai-compatible',
     authMode: 'api_key',
-    defaultModels: ['qwen3.8-flash', 'qwen3.8-max'],
+    recommendedModels: ['qwen3.8-flash', 'qwen3.8-max'],
   },
   {
     id: 'zhipu',
@@ -51,7 +56,7 @@ export const VENDOR_PRESETS: ReadonlyArray<VendorPreset> = [
     baseUrl: 'https://open.bigmodel.cn/api/paas/v4',
     protocol: 'openai-compatible',
     authMode: 'api_key',
-    defaultModels: ['glm-5.3-flash', 'glm-5.3'],
+    recommendedModels: ['glm-5.3-flash', 'glm-5.3'],
   },
   {
     id: 'moonshot',
@@ -60,7 +65,7 @@ export const VENDOR_PRESETS: ReadonlyArray<VendorPreset> = [
     baseUrl: 'https://api.moonshot.cn/v1',
     protocol: 'openai-compatible',
     authMode: 'api_key',
-    defaultModels: ['kimi-k3', 'kimi-k3.1-pro'],
+    recommendedModels: ['kimi-k3', 'kimi-k3.1-pro'],
   },
   {
     id: 'siliconflow',
@@ -69,7 +74,7 @@ export const VENDOR_PRESETS: ReadonlyArray<VendorPreset> = [
     baseUrl: 'https://api.siliconflow.cn/v1',
     protocol: 'openai-compatible',
     authMode: 'api_key',
-    defaultModels: ['deepseek-ai/DeepSeek-V4.1-Flash', 'zai-org/GLM-5.3-Flash', 'Qwen/Qwen3.8-27B'],
+    recommendedModels: ['deepseek-ai/DeepSeek-V4.1-Flash', 'zai-org/GLM-5.3-Flash', 'Qwen/Qwen3.8-27B'],
   },
   {
     id: 'opencode-go',
@@ -79,7 +84,7 @@ export const VENDOR_PRESETS: ReadonlyArray<VendorPreset> = [
     baseUrl: 'https://opencode.ai/inference/go/openai/v1',
     protocol: 'openai-compatible',
     authMode: 'api_key',
-    defaultModels: [
+    recommendedModels: [
       'glm-5.3-flash',
       'qwen3.8-flash',
       'minimax-m3.1-flash',
@@ -101,7 +106,7 @@ export const VENDOR_PRESETS: ReadonlyArray<VendorPreset> = [
     baseUrl: 'https://api.openai.com/v1',
     protocol: 'openai-compatible',
     authMode: 'api_key',
-    defaultModels: ['gpt-5.4-mini', 'gpt-6-luna'],
+    recommendedModels: ['gpt-5.4-mini', 'gpt-6-luna'],
   },
   {
     id: 'anthropic',
@@ -110,7 +115,7 @@ export const VENDOR_PRESETS: ReadonlyArray<VendorPreset> = [
     baseUrl: 'https://api.anthropic.com/v1',
     protocol: 'openai-compatible',
     authMode: 'api_key',
-    defaultModels: ['claude-sonnet-5-5', 'claude-haiku-5-5'],
+    recommendedModels: ['claude-sonnet-5-5', 'claude-haiku-5-5'],
   },
   {
     id: 'gemini',
@@ -119,7 +124,7 @@ export const VENDOR_PRESETS: ReadonlyArray<VendorPreset> = [
     baseUrl: 'https://generativelanguage.googleapis.com/v1beta/openai',
     protocol: 'openai-compatible',
     authMode: 'api_key',
-    defaultModels: ['gemini-3.8-flash', 'gemini-4-hydrogen'],
+    recommendedModels: ['gemini-3.8-flash', 'gemini-4-hydrogen'],
   },
   {
     id: 'ollama',
@@ -128,7 +133,7 @@ export const VENDOR_PRESETS: ReadonlyArray<VendorPreset> = [
     baseUrl: 'http://127.0.0.1:11434/v1',
     protocol: 'openai-compatible',
     authMode: 'local_no_key',
-    defaultModels: ['qwen3.5:9b', 'qwen3.5:4b'],
+    recommendedModels: ['qwen3.5:9b', 'qwen3.5:4b'],
   },
   {
     id: 'lmstudio',
@@ -137,7 +142,7 @@ export const VENDOR_PRESETS: ReadonlyArray<VendorPreset> = [
     baseUrl: 'http://127.0.0.1:1234/v1',
     protocol: 'openai-compatible',
     authMode: 'local_no_key',
-    defaultModels: ['qwen/qwen3.5-9b', 'openai/gpt-oss-20b'],
+    recommendedModels: ['qwen/qwen3.5-9b', 'openai/gpt-oss-20b'],
   },
 ]
 

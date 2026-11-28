@@ -36,6 +36,7 @@ import {
   type SubmitPracticePackItemResult,
 } from '@/lib/clients/study-threads'
 import { studyThreadDraftStore } from '@/lib/study-thread/draft-persistence'
+import { paneContentStore } from '@/lib/study-thread/pane-content-state'
 import { threadWorkbenchBridge } from '@/lib/study-thread/thread-workbench-bridge'
 import { findOpenContentTab } from '@/lib/workspace/open-content'
 import { workspaceStore } from '@/lib/workspace/workspace-store'
@@ -191,6 +192,7 @@ describe('StudyThreadPage (V4 multi-pane workbench)', () => {
     localStorage.clear()
     resetChromeLayout()
     studyThreadDraftStore.resetForTests()
+    paneContentStore.resetForTests()
     threadWorkbenchBridge.resetForTests()
     agentSession.reset()
     // 工作区是模块级单例：本文件会往里开标签，用例之间必须清掉。
@@ -1026,7 +1028,8 @@ describe('StudyThreadPage (V4 multi-pane workbench)', () => {
     expect(noteTab).toHaveAttribute('aria-selected', 'false')
 
     const explainPane = document.querySelector('section[aria-label="讲解"]') as HTMLElement
-    const notePane = document.querySelector('[aria-label="笔记"]') as HTMLElement
+    // 笔记 pane 是 div；标签按钮也有同名 aria-label，所以按元素类型取窗格。
+    const notePane = document.querySelector('div[aria-label="笔记"]') as HTMLElement
     const practicePane = document.querySelector('section[aria-label="练习"]') as HTMLElement
     expect(explainPane.hidden).toBe(false)
     expect(notePane.hidden).toBe(true)
@@ -1249,4 +1252,177 @@ describe('StudyThreadPage (V4 multi-pane workbench)', () => {
     expect(editBtn.className).toContain('min-h-11')
     expect(editBtn).toHaveAttribute('aria-expanded', 'false')
   })
-})
+
+  // #189：三个 pane 的标签必须反映内容状态，而不只是展开状态。
+  describe('pane 内容状态', () => {
+    function cachedExplanation(summary = '缓存讲解') {
+      return {
+        status: 'cached',
+        complexity: 'static_card' as const,
+        provenance: 'model',
+        artifact: {
+          artifactId: 'art-status-1',
+          kind: 'interactive_html' as const,
+          title: '本节精讲',
+          rendererKind: 'interactive_html',
+          schemaVersion: 1,
+          revision: 1,
+          runId: null,
+          sources: [],
+          raw: '',
+          catalogVersion: 1,
+          ephemeral: false,
+          createdAt: '2026-11-19T00:00:00Z',
+          updatedAt: '2026-11-19T00:00:00Z',
+          document: {
+            kind: 'interactive_html' as const,
+            complexity: 'static_card' as const,
+            title: '本节精讲',
+            summaryMarkdown: summary,
+            html: '',
+            fallbackBlocks: [],
+            provenance: 'model',
+          },
+        },
+      }
+    }
+
+    it('桌面标签显示内容状态词，展开状态仍由 aria-pressed 表达', async () => {
+      getBundleMock.mockResolvedValue(fixtureBundle())
+      getExplanationMock.mockResolvedValue(cachedExplanation())
+
+      renderThread()
+
+      const explainBtn = await screen.findByRole('button', { name: '讲解' })
+      const explainStatus = await screen.findByTestId('thread-pane-status-toolbar-explain')
+      await waitFor(() => expect(explainStatus).toHaveTextContent('已就绪'))
+      expect(explainStatus).toHaveAttribute('data-state', 'ready')
+      expect(explainBtn).toHaveAttribute('aria-describedby', explainStatus.id)
+
+      // 笔记正文非空且已保存
+      expect(screen.getByTestId('thread-pane-status-toolbar-note')).toHaveTextContent('已保存')
+      // 练习还没有题包
+      expect(screen.getByTestId('thread-pane-status-toolbar-practice')).toHaveTextContent('未生成')
+
+      expect(explainBtn).toHaveAttribute('aria-pressed', 'true')
+      expect(screen.getByRole('button', { name: '练习' })).toHaveAttribute('aria-pressed', 'false')
+    })
+
+    it('生成失败后标签变失败，收起再展开不丢内容、也不重复请求', async () => {
+      getBundleMock.mockResolvedValue(fixtureBundle())
+      getExplanationMock.mockResolvedValue(cachedExplanation('已有讲解'))
+      generateExplanationMock.mockRejectedValueOnce(new Error('请求超时 (15000ms)'))
+
+      renderThread()
+
+      expect(await screen.findByText('已有讲解')).toBeInTheDocument()
+      fireEvent.click(screen.getByRole('button', { name: '重新生成' }))
+
+      const failure = await screen.findByTestId('explainer-failure')
+      expect(failure).not.toHaveTextContent('15000')
+      await waitFor(() => {
+        expect(screen.getByTestId('thread-pane-status-toolbar-explain')).toHaveTextContent('失败')
+      })
+
+      // 收起讲解（笔记仍打开），再展开
+      fireEvent.click(screen.getByRole('button', { name: '讲解' }))
+      expect(screen.getByRole('button', { name: '讲解' })).toHaveAttribute('aria-pressed', 'false')
+      fireEvent.click(screen.getByRole('button', { name: '讲解' }))
+
+      expect(await screen.findByText('已有讲解')).toBeInTheDocument()
+      expect(screen.getByTestId('explainer-failure')).toBeInTheDocument()
+      expect(generateExplanationMock).toHaveBeenCalledTimes(1)
+      expect(getExplanationMock).toHaveBeenCalledTimes(1)
+    })
+
+    it('窄屏 tab 也显示内容状态词，切 tab 不丢已生成内容', async () => {
+      vi.stubGlobal('matchMedia', (query: string) => ({
+        matches: query === '(max-width: 1023px)',
+        media: query,
+        onchange: null,
+        addEventListener: vi.fn(),
+        removeEventListener: vi.fn(),
+        addListener: vi.fn(),
+        removeListener: vi.fn(),
+        dispatchEvent: vi.fn(),
+      }))
+      getBundleMock.mockResolvedValue(fixtureBundle())
+      getExplanationMock.mockResolvedValue(cachedExplanation('窄屏讲解'))
+      getPracticePackMock.mockResolvedValue({
+        threadId: 'thread-dc690bdda0044b4ab4e0c9cb0ada34e3',
+        unitId: null,
+        status: 'ready',
+        pack: {
+          packId: 'pack-status-1',
+          hint: null,
+          items: [
+            {
+              itemId: 'item-1',
+              questionId: 'q-1',
+              kind: 'true_false',
+              prompt: '相关性能否推出因果？',
+              options: [
+                { key: 'A', label: '能' },
+                { key: 'B', label: '不能' },
+              ],
+            },
+          ],
+        },
+        submissions: {},
+      })
+
+      renderThread()
+
+      const tablist = await screen.findByRole('tablist', { name: '学习视图切换' })
+      const explainTab = within(tablist).getByRole('tab', { name: '讲解' })
+      const practiceTab = within(tablist).getByRole('tab', { name: '练习' })
+
+      await waitFor(() => {
+        expect(screen.getByTestId('thread-pane-status-tabs-explain')).toHaveTextContent('已就绪')
+      })
+      await waitFor(() => {
+        expect(screen.getByTestId('thread-pane-status-tabs-practice')).toHaveTextContent('已就绪')
+      })
+      expect(screen.getByTestId('thread-pane-status-tabs-note')).toHaveTextContent('已保存')
+      expect(explainTab).toHaveAttribute('aria-describedby', 'thread-pane-status-tabs-explain')
+
+      expect(await screen.findByText('窄屏讲解')).toBeInTheDocument()
+      fireEvent.click(practiceTab)
+      expect(await screen.findByText('相关性能否推出因果？')).toBeInTheDocument()
+      fireEvent.click(explainTab)
+      expect(screen.getByText('窄屏讲解')).toBeInTheDocument()
+    })
+
+    it('笔记相位从既有 owner 派生：空草稿是未写，笔记缺失是失败', async () => {
+      const threadId = 'thread-dc690bdda0044b4ab4e0c9cb0ada34e3'
+      const emptyDraft = fixtureBundle()
+      emptyDraft.artifactNoteState.note!.bodyMarkdown = ''
+      getBundleMock.mockResolvedValue(emptyDraft)
+
+      const view = renderThread()
+      await waitFor(() => {
+        expect(screen.getByTestId('thread-pane-status-toolbar-note')).toHaveTextContent('未写')
+      })
+      // 让两个 pane 的缓存读落地，避免卸载后还留着待触发的读取。
+      await screen.findByRole('button', { name: '生成本节讲解' })
+      await waitFor(() => {
+        expect(paneContentStore.read(threadId).practice.phase).not.toBe('loading')
+      })
+
+      view.unmount()
+      studyThreadDraftStore.resetForTests()
+      paneContentStore.resetForTests()
+
+      const missingNote = fixtureBundle()
+      missingNote.artifactNoteState = { status: 'missing', note: null }
+      getBundleMock.mockResolvedValue(missingNote)
+
+      renderThread()
+      await waitFor(() => {
+        expect(screen.getByTestId('thread-pane-status-toolbar-note')).toHaveTextContent('失败')
+      })
+      expect(screen.getByRole('button', { name: '新建并绑定作品笔记' })).toBeInTheDocument()
+      await screen.findByRole('button', { name: '生成本节讲解' })
+    })
+  })
+  })
