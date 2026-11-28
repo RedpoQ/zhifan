@@ -34,6 +34,7 @@
 | 主线实际有什么、哪些没验收 | [CURRENT_PRODUCT_SCOPE.md](CURRENT_PRODUCT_SCOPE.md) | ACTIVE |
 | 模块所有权、依赖方向、事务语义 | [ARCHITECTURE_CONTRACT.md](ARCHITECTURE_CONTRACT.md) | ACTIVE |
 | 架构机检规则、基线、检测边界 | [ARCHITECTURE_GATE.md](ARCHITECTURE_GATE.md) | ACTIVE |
+| 真实应用行为验证 | [`.claude/skills/verify/SKILL.md`](../.claude/skills/verify/SKILL.md) 与 [功能地图](../.claude/skills/verify/features/README.md) | ACTIVE |
 | 改动面 → 必需验证 | [TEST_GATE.md](TEST_GATE.md) | ACTIVE |
 | 审查触发与阻断 | [REVIEW_POLICY.md](REVIEW_POLICY.md) | ACTIVE |
 | 分支、worktree、PR、破坏性操作 | [GIT_WORKFLOW.md](GIT_WORKFLOW.md) | ACTIVE |

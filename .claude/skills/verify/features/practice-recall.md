@@ -1,0 +1,52 @@
+# 练习、主动回忆与校验
+
+用户对绑定资料做主动回忆、手动演练、已存题目练习或复习，并保存原始答案、提示、核对结论和下次检查安排。
+
+## Sub-features
+
+- `F-04-recall-basic`：`/recall/:documentId/:unitId` 的基础主动回忆与主观自检。
+- `F-04-recall-ai`：`?mode=ai` 的 AI 学习任务生成/缓存。
+- `F-04-thread-manual`：线程「独立检验与复查」的手动出题、提示和保存作答。
+- `F-04-thread-standard`：绑定单元的已存标准题校验。
+- `F-04-practice-pack`：已存 practice pack 作答、判分、解释和记入笔记。
+- `F-04-practice-generate`：模型生成/刷新 practice pack。
+- `F-04-study-answer`：`/study/:documentId` 对已存题目提交答案、查看依据和再次作答。
+- `F-04-review-session`：`/review` 的提示、回答、反馈、自评排期和关闭。
+- `F-04-openui-answer`：工作区已存 OpenUI 练习卡提交。
+- `F-04-legacy-task`：旧 ReviewTask 只读兼容与停止推进。
+
+## How to get to it (user POV)
+
+- 学习单元页点击「主动回忆」或直接访问 `/recall/:documentId/:unitId`。
+- 学习单元页点击「为这个单元开始复习」，再到 `/review` 开始会话。
+- 线程页打开「练习」，使用已存 pack 或「独立检验与复查」。
+- 访问 `/study/:documentId`，加载当前单元已存题目。
+- 在工作区打开已存 OpenUI artifact 练习卡。
+- 旧 `/weakness` 入口只读查看历史，不再推进旧 ReviewTask。
+
+## Driving it with Playwright
+
+Preconditions:
+
+- 已有 F-01 的真实资料与学习单元。
+- 手动回忆/演练不需要 Provider；标准题和 pack 必须已有真实存储数据。
+- 不得为绕过前置条件直接 insert 题目/pack；若缺数据，报告前置条件不满足。
+- 需要模型生成时，必须另有授权环境与预算。
+
+- **基础回忆。** 从单元进入 `/recall/:documentId/:unitId`，点击「开始主动回忆」，在 `#recall-answer` 输入合成答案，点击「提交回答」。断言进入冻结参考与自主核对，保存答案、reference、question ID。
+- **持久化。** 刷新或访问 `/history/:documentId`，重读原答案与冻结参考；保存「保存自主核对」后的 revision/历史证据。明确标注自评是主观记录。
+- **手动演练。** 在线程「独立检验与复查」点击「手动出题继续」，填写提示与答案；可选「查看提示（会记入记录）」，点击「保存本次作答」。断言 prompt、原答案、hint 和 snapshot 保存。
+- **标准校验。** 绑定有已存题目的单元，点击「用本单元标准题检验」。提交后核对保存快照；只有存在冻结 standard 时才应有 app judgement。
+- **Pack 作答。** 打开已有 active pack，选择一个选项并提交。断言「回答正确」或「参考答案」、解释与「记入笔记」；核对 Attempt 和必要的 weakness/observation/FSRS schedule。
+- **复习会话。** 从单元创建会话，在 `/review` 点击「开始这回复习」，记录本机提示、回答、核对结论，选择「明天 / 3 天后 / 7 天后」并关闭。重读 response、feedback、schedule 和 session 状态。
+- **生成路径。** 在授权 Provider 环境分别生成 AI 任务、pack、AI 点评或标准题，保存生成请求前后状态、存储 ID 与失败信息。默认环境此步 `NOT RUN`。
+
+## Gotchas
+
+- 基础回忆不做语义评分、不自动更新掌握度、不创建 weakness；不能把自检通过写成系统判定正确。
+- practice pack 的已存作答路径不需要模型；首次生成需要模型，两者状态分开。
+- 提示使用会产生 hint dependency 证据；必须作为副作用核对，不能只检查 UI。
+- `/review` 的「换一种考法」永久禁用，当前未实现；配置模型也不会开启。
+- 旧 ReviewTask start/complete/validate 写入已拒绝，UI 显示停止推进；旧路由可达不等于旧工作流已实现。
+- 「在中央查看校验图解」当前只打开讲解 pane，没有校验专用图。
+- 本文件所有条目尚未由默认浏览器驱动执行，状态均为 `NOT RUN`；源码 `IMPLEMENTED` 不等于运行 `VERIFIED`。
