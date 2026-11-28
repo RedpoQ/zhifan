@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState } from 'react'
 import { BookOpen, ExternalLink, RefreshCw, Sparkles, StickyNote } from 'lucide-react'
 import { useLocation, useNavigate } from 'react-router-dom'
 
+import { ModelGuidance } from '@/components/model/ModelGuidance'
 import { ThreadSourcePane } from '@/components/study-thread/ThreadSourcePane'
 import { Button } from '@/components/ui/button'
 import {
@@ -10,6 +11,11 @@ import {
   type UnitExplainerResponse,
 } from '@/lib/clients/artifacts'
 import { WORKSPACE_PATH } from '@/lib/routes'
+import {
+  paneContentStore,
+  usePaneContent,
+  type PaneRetryAction,
+} from '@/lib/study-thread/pane-content-state'
 import { openContent } from '@/lib/workspace/open-content'
 import type {
   SourceState,
@@ -28,6 +34,23 @@ interface ThreadExplainPaneProps {
   }) => void
 }
 
+type GenerateOptions = {
+  forceInteractive?: boolean
+  regenerate?: boolean
+}
+
+function retryActionOf(options: GenerateOptions): PaneRetryAction {
+  if (options.forceInteractive) return 'force-interactive'
+  if (options.regenerate) return 'regenerate'
+  return 'generate'
+}
+
+function optionsOfRetry(retry: PaneRetryAction | null): GenerateOptions {
+  if (retry === 'force-interactive') return { forceInteractive: true }
+  if (retry === 'regenerate') return { regenerate: true }
+  return {}
+}
+
 export function ThreadExplainPane({
   thread,
   sourceState,
@@ -44,35 +67,43 @@ export function ThreadExplainPane({
   // 返回里带 materialScope: 'none'）。资料是可选增强，不是前置条件
   // （PRODUCT_DEFINITION DEF-03 / PRD P0-01）。
   const hasMaterial = sourceState.status !== 'none'
-  const [explainer, setExplainer] = useState<UnitExplainerResponse | null>(null)
-  const [loading, setLoading] = useState(true)
-  const [generating, setGenerating] = useState(false)
-  const [error, setError] = useState<string | null>(null)
+  // 内容相位、内容与失败原因只有一份，归 `paneContentStore`：线程页顶部标签、
+  // 本 pane、工作区里的同一线程标签读的是同一个快照（#189）。
+  const pane = usePaneContent(thread.id).explain
+  const explainer = pane.explainer
+  const generating = pane.phase === 'generating'
+  const loading = pane.phase === 'loading'
+  const failure = pane.failure
 
-  const loadCached = useCallback(async (signal?: AbortSignal) => {
-    setLoading(true)
-    setError(null)
-    try {
-      const res = await getUnitExplanation({ studyThreadId: thread.id }, signal)
-      setExplainer(res)
-    } catch {
-      // 404 or uncached: keep null without error banner
-      setExplainer(null)
-    } finally {
-      setLoading(false)
-    }
-  }, [thread.id])
+  const resolveCached = useCallback(
+    (res: UnitExplainerResponse | null) => {
+      paneContentStore.resolveExplainerRead(thread.id, res)
+    },
+    [thread.id],
+  )
 
   useEffect(() => {
     const controller = new AbortController()
+    paneContentStore.beginExplainerRead(thread.id)
+    async function readCached() {
+      try {
+        const res = await getUnitExplanation({ studyThreadId: thread.id }, controller.signal)
+        resolveCached(res ?? null)
+      } catch {
+        // 404 或未生成：没有缓存不是失败，回到「未生成」。
+        // 主动取消（切页/切窗）时不改写状态，下一次挂载会重新读。
+        if (controller.signal.aborted) return
+        resolveCached(null)
+      }
+    }
     const timer = window.setTimeout(() => {
-      void loadCached(controller.signal)
+      void readCached()
     }, 0)
     return () => {
       window.clearTimeout(timer)
       controller.abort()
     }
-  }, [loadCached])
+  }, [thread.id, resolveCached])
 
   useEffect(() => {
     function handleMessage(event: MessageEvent) {
@@ -86,21 +117,20 @@ export function ThreadExplainPane({
     return () => window.removeEventListener('message', handleMessage)
   }, [onAppendToNote])
 
-  async function handleGenerate(options: { forceInteractive?: boolean; regenerate?: boolean } = {}) {
-    if (generating) return
-    setGenerating(true)
-    setError(null)
+  async function handleGenerate(options: GenerateOptions = {}) {
+    if (paneContentStore.read(thread.id).explain.phase === 'generating') return
+    const retry = retryActionOf(options)
+    paneContentStore.beginExplainerGeneration(thread.id)
     try {
       const res = await generateUnitExplanation({
         studyThreadId: thread.id,
         forceInteractive: options.forceInteractive,
         regenerate: options.regenerate,
       })
-      setExplainer(res)
+      paneContentStore.resolveExplainerGeneration(thread.id, res)
     } catch (reason: unknown) {
-      setError(reason instanceof Error ? reason.message : '生成讲解失败，请稍后重试')
-    } finally {
-      setGenerating(false)
+      // 失败保留上一次的讲解，重试按钮重复同一个动作。
+      paneContentStore.failExplainer(thread.id, reason, retry)
     }
   }
 
@@ -217,12 +247,33 @@ export function ThreadExplainPane({
         )}
       </div>
 
-      {error && (
+      {failure && (
         <div
           role="alert"
-          className="rounded-control border border-[var(--error-border)] bg-[var(--error-bg)] px-3 py-2 text-xs text-[var(--error-text)]"
+          data-testid="explainer-failure"
+          data-failure-kind={failure.kind}
+          className="space-y-2 rounded-control border border-[var(--error-border)] bg-[var(--error-bg)] px-3 py-2 text-xs text-[var(--error-text)]"
         >
-          {error}
+          {failure.kind === 'model' ? (
+            <ModelGuidance reason={failure.reason} />
+          ) : (
+            <p>{failure.message}</p>
+          )}
+          {/* 没有可保留的旧内容时，下面的空状态主按钮就是重试入口，不重复给第二个。 */}
+          {failure.retry && doc && (
+            <div className="flex flex-wrap items-center gap-2">
+              <Button
+                type="button"
+                variant="secondary"
+                className="h-8 min-h-0 shrink-0 whitespace-nowrap px-2.5 text-xs"
+                disabled={generating}
+                onClick={() => void handleGenerate(optionsOfRetry(failure.retry))}
+              >
+                <RefreshCw className="h-3.5 w-3.5" aria-hidden="true" />
+                重试生成
+              </Button>
+            </div>
+          )}
         </div>
       )}
 
@@ -238,7 +289,7 @@ export function ThreadExplainPane({
             onExplainExcerpt?.(payload)
           }}
         />
-      ) : loading ? (
+      ) : loading && !doc ? (
         <p className="py-6 text-sm text-[var(--secondary)]">正在读取本节讲解…</p>
       ) : !doc ? (
         <div className="space-y-3 rounded-card border border-[var(--border)] bg-[var(--surface)] p-5">
@@ -288,6 +339,15 @@ export function ThreadExplainPane({
         </div>
       ) : (
         <article className="space-y-4">
+          {generating && (
+            <p
+              role="status"
+              data-testid="explainer-regenerating"
+              className="rounded-control border border-[var(--border-soft)] bg-[var(--surface)] px-2.5 py-1.5 text-xs leading-relaxed text-[var(--secondary)]"
+            >
+              正在生成新版本，当前讲解保留到新版本返回。
+            </p>
+          )}
           {isInteractive && (
             <iframe
               ref={iframeRef}

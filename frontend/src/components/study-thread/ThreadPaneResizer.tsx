@@ -1,6 +1,9 @@
 import { useRef, type KeyboardEvent, type PointerEvent as ReactPointerEvent } from 'react'
 
-export type ThreadPaneId = 'explain' | 'note' | 'practice'
+import type { StudyThreadPaneId } from '@/lib/study-thread/pane-content-state'
+
+/** 三个 pane 的标识只有一份定义（`pane-content-state.ts`），这里只做命名别名。 */
+export type ThreadPaneId = StudyThreadPaneId
 
 interface ThreadPaneResizerProps {
   leftPane: ThreadPaneId
