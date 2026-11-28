@@ -3,9 +3,9 @@
 @import "./fonts.css";
 @import "./themes.css";
 
-/* 圆角 / 字号 / 阴影 / 间距标度只在 tokens.css 定义；这里只管配色与基础样式。 */
+/* 圆角 / 字号 / 阴影 / 间距 / 字体族只在 tokens.css 定义；这里只管配色与基础样式。 */
 
-/* Semantic aliases share the existing palette; legacy page tokens remain stable. */
+/* Semantic aliases share the neutral palette; page & component tokens map here. */
 @theme inline {
   --color-background: var(--background);
   --color-foreground: var(--foreground);
@@ -23,68 +23,68 @@
 }
 
 @theme {
-  /* Legacy tokens (kept for other pages) */
-  --color-paper: #FBF9F5;
-  --color-surface-soft: #F2EFE8;
+  /* Legacy aliases (neutralized to match UI_DESIGN_SPEC.md §2) */
+  --color-paper: #FAFAFA;
+  --color-surface-soft: #F2F2F0;
   --color-primary-dark: #16396E;
-  --color-ink: #1C1B18;
-  --color-muted: #6C685F;
-  --color-border-green: #DCE6F7;
-  --color-track: #E5E2D8;
-  --color-success-border: #99F6E4;
-  --color-success-chip-bg: #CCFBF1;
-  --color-error-chip-bg: #FFEDE9;
-  --color-citation-bg: #EFF4FB;
+  --color-ink: #181818;
+  --color-muted: #6A6A6A;
+  --color-border-green: #DCE6F4;
+  --color-track: #E5E5E2;
+  --color-success-border: #B7DFC7;
+  --color-success-chip-bg: #E9F5EE;
+  --color-error-chip-bg: #FBECEB;
+  --color-citation-bg: #F1F5FA;
   --color-citation-text: #1A4380;
-  --color-question-bg: #F3F1EA;
-  --color-wash: rgba(251, 249, 245, 0.92);
+  --color-question-bg: #F3F3F1;
+  --color-wash: rgba(250, 250, 250, 0.92);
 
-  /* Learner Sanctuary + Desktop Design System */
-  --color-app-bg: #F7F5F0;
+  /* Minimalist Desktop Neutral Palette (90% neutral / 10% calm accent) */
+  --color-app-bg: #F8F8F7;
   --color-panel-bg: #FFFFFF;
-  --color-surface: #FAF8F4;
-  --color-surface-container: #E9EFF8;
-  --color-surface-container-low: #F1F4FA;
-  --color-surface-container-high: #DEE7F5;
-  --color-surface-container-highest: #D4DFF2;
+  --color-surface: #FAFAFA;
+  --color-surface-container: #EEF2F7;
+  --color-surface-container-low: #F4F6F9;
+  --color-surface-container-high: #E5EBF3;
+  --color-surface-container-highest: #DCE4F0;
   --color-primary: #1F4B8F;
   --color-on-primary: #FFFFFF;
-  --color-primary-fixed: #DCE6F7;
+  --color-primary-fixed: #E3ECF8;
   --color-on-primary-fixed: #0F274D;
   --color-on-primary-fixed-variant: #183B72;
-  --color-secondary: #47443D;
-  --color-on-surface: #1C1B18;
-  --color-on-surface-variant: #46443E;
-  --color-secondary-container: #E6ECF7;
-  --color-outline: #66625A;
-  --color-outline-variant: #C7C2B6;
-  --color-border-default: #E3DFD6;
-  --color-border-soft: #EDEAE2;
-  --color-border: #E3DFD6;
-  --color-border-strong: #CBC6BA;
-  --color-success-bg: #DCFCE7;
-  --color-success-text: #166534;
-  --color-info-bg: #DBEAFE;
-  --color-info-border: #BFDBFE;
-  --color-info-text: #1D4ED8;
-  --color-review-bg: #FFEDD5;
-  --color-review-text: #C2410C;
-  --color-warning-bg: #FEF3C7;
-  --color-warning-border: #FDE68A;
-  --color-warning-text: #92400E;
-  --color-error-bg: #FFDAD6;
-  --color-error-border: #F2B8A6;
-  --color-error-text: #93000A;
-  --color-path-line: #CBD5E1;
+  --color-secondary: #454545;
+  --color-on-surface: #181818;
+  --color-on-surface-variant: #454545;
+  --color-secondary-container: #EDF0F5;
+  --color-outline: #666666;
+  --color-outline-variant: #C8C8C4;
+  --color-border-default: #E5E5E2;
+  --color-border-soft: #EFEFED;
+  --color-border: #E5E5E2;
+  --color-border-strong: #CECECA;
+  --color-success-bg: #E9F5EE;
+  --color-success-text: #1E5F3A;
+  --color-info-bg: #EBF2FA;
+  --color-info-border: #C3D8F0;
+  --color-info-text: #1E4B8A;
+  --color-review-bg: #FBF1E6;
+  --color-review-text: #9A4512;
+  --color-warning-bg: #FAF3E1;
+  --color-warning-border: #E8D5A3;
+  --color-warning-text: #85520B;
+  --color-error-bg: #FBECEB;
+  --color-error-border: #E8B8B5;
+  --color-error-text: #9E2A2B;
+  --color-path-line: #D4D4D0;
   --color-surface-tint: #2C5599;
-  --color-inverse-surface: #262521;
-  --color-inverse-on-surface: #F7F5F0;
+  --color-inverse-surface: #1E1E1E;
+  --color-inverse-on-surface: #F8F8F7;
 
   /* Review Queue tokens */
-  --color-brand-blue: #24549E;
-  --color-brand-blue-hover: #1B417C;
-  --color-brand-blue-soft: #EBF1FA;
-  --color-brand-border: #C7D8F0;
+  --color-brand-blue: #1F4B8F;
+  --color-brand-blue-hover: #183B72;
+  --color-brand-blue-soft: #EEF3FA;
+  --color-brand-border: #CBD9EE;
 }
 
 @layer base {
@@ -97,74 +97,72 @@
     --accent: var(--secondary-container);
     --ring: var(--primary);
     --primary-hover: #183B72;
-    --state-hover: #EFECE4;
-    --state-pressed: #E5E1D6;
-    /* Legacy vars (kept for other pages) */
-    --paper: #FBF9F5;
-    --surface-soft: #F2EFE8;
-    --primary-dark: #16396E;
-    --ink: #1C1B18;
-    --secondary: #47443D;
-    --muted: #6C685F;
-    --border-green: #DCE6F7;
-    --track: #E5E2D8;
-    --success-border: #99F6E4;
-    --success-chip-bg: #CCFBF1;
-    --error-chip-bg: #FFEDE9;
-    --citation-bg: #EFF4FB;
-    --citation-text: #1A4380;
-    --question-bg: #F3F1EA;
-    --wash: rgba(251, 249, 245, 0.92);
+    --state-hover: #EFEFED;
+    --state-pressed: #E5E5E2;
 
-    /* Learner Sanctuary + Desktop Design System vars */
-    --app-bg: #F7F5F0;
+    /* Legacy vars (neutralized to match UI_DESIGN_SPEC.md §2) */
+    --paper: #FAFAFA;
+    --surface-soft: #F2F2F0;
+    --primary-dark: #16396E;
+    --ink: #181818;
+    --secondary: #454545;
+    --muted: #6A6A6A;
+    --border-green: #DCE6F4;
+    --track: #E5E5E2;
+    --success-border: #B7DFC7;
+    --success-chip-bg: #E9F5EE;
+    --error-chip-bg: #FBECEB;
+    --citation-bg: #F1F5FA;
+    --citation-text: #1A4380;
+    --question-bg: #F3F3F1;
+    --wash: rgba(250, 250, 250, 0.92);
+
+    /* Minimalist Desktop Neutral Palette */
+    --app-bg: #F8F8F7;
     --panel-bg: #FFFFFF;
-    --surface: #FAF8F4;
-    --surface-container: #E9EFF8;
-    --surface-container-low: #F1F4FA;
-    --surface-container-high: #DEE7F5;
-    --surface-container-highest: #D4DFF2;
+    --surface: #FAFAFA;
+    --surface-container: #EEF2F7;
+    --surface-container-low: #F4F6F9;
+    --surface-container-high: #E5EBF3;
+    --surface-container-highest: #DCE4F0;
     --primary: #1F4B8F;
     --on-primary: #FFFFFF;
-    --primary-fixed: #DCE6F7;
+    --primary-fixed: #E3ECF8;
     --on-primary-fixed: #0F274D;
     --on-primary-fixed-variant: #183B72;
-    --on-surface: #1C1B18;
-    --on-surface-variant: #46443E;
-    --secondary-container: #E6ECF7;
-    --outline: #66625A;
-    --outline-variant: #C7C2B6;
-    --border: #E3DFD6;
-    --border-strong: #CBC6BA;
-    --border-default: #E3DFD6;
-    --border-soft: #EDEAE2;
-    --field-border: #7F7A70;
-    --success-bg: #DCFCE7;
-    --success-text: #166534;
-    --info-bg: #DBEAFE;
-    --info-border: #BFDBFE;
-    --info-text: #1D4ED8;
-    --review-bg: #FFEDD5;
-    --review-text: #C2410C;
-    --warning-bg: #FEF3C7;
-    --warning-border: #FDE68A;
-    --warning-text: #92400E;
-    --error-bg: #FFDAD6;
-    --error-border: #F2B8A6;
-    --error-text: #93000A;
-    --path-line: #CBD5E1;
+    --on-surface: #181818;
+    --on-surface-variant: #454545;
+    --secondary-container: #EDF0F5;
+    --outline: #666666;
+    --outline-variant: #C8C8C4;
+    --border: #E5E5E2;
+    --border-strong: #CECECA;
+    --border-default: #E5E5E2;
+    --border-soft: #EFEFED;
+    --field-border: #767672;
+    --success-bg: #E9F5EE;
+    --success-text: #1E5F3A;
+    --info-bg: #EBF2FA;
+    --info-border: #C3D8F0;
+    --info-text: #1E4B8A;
+    --review-bg: #FBF1E6;
+    --review-text: #9A4512;
+    --warning-bg: #FAF3E1;
+    --warning-border: #E8D5A3;
+    --warning-text: #85520B;
+    --error-bg: #FBECEB;
+    --error-border: #E8B8B5;
+    --error-text: #9E2A2B;
+    --path-line: #D4D4D0;
     --surface-tint: #2C5599;
-    --inverse-surface: #262521;
-    --inverse-on-surface: #F7F5F0;
+    --inverse-surface: #1E1E1E;
+    --inverse-on-surface: #F8F8F7;
 
     /* Review Queue tokens */
-    --brand-blue: #24549E;
-    --brand-blue-hover: #1B417C;
-    --brand-blue-soft: #EBF1FA;
-    --brand-border: #C7D8F0;
-
-    /* Desktop motion & ergonomics */
-    --ease-desktop: cubic-bezier(0.22, 1, 0.36, 1);
+    --brand-blue: #1F4B8F;
+    --brand-blue-hover: #183B72;
+    --brand-blue-soft: #EEF3FA;
+    --brand-border: #CBD9EE;
   }
 
   html {
@@ -181,14 +179,19 @@
     min-width: 320px;
     background: var(--app-bg);
     color: var(--on-surface);
-    font-family:
-      "Noto Sans SC", "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", "Noto Sans CJK SC",
-      -apple-system, BlinkMacSystemFont, "Segoe UI", system-ui, sans-serif;
+    font-family: var(--font-sans);
     line-height: 1.65;
-    letter-spacing: 0.01em;
+    letter-spacing: 0.005em;
     -webkit-font-smoothing: antialiased;
     -moz-osx-font-smoothing: grayscale;
     overscroll-behavior: none;
+  }
+
+  code,
+  pre,
+  kbd,
+  samp {
+    font-family: var(--font-mono);
   }
 
   #root {
@@ -236,10 +239,10 @@
   user-select: none;
 }
 
-/* Slim overlay-style desktop scrollbars */
+/* Slim overlay-style desktop scrollbars (4px grid: 8px track) */
 ::-webkit-scrollbar {
-  width: 7px;
-  height: 7px;
+  width: 8px;
+  height: 8px;
 }
 
 ::-webkit-scrollbar-track {
@@ -247,14 +250,14 @@
 }
 
 ::-webkit-scrollbar-thumb {
-  background: var(--scrollbar-thumb, rgba(28, 27, 24, 0.16));
+  background: var(--scrollbar-thumb, rgba(24, 24, 24, 0.16));
   border-radius: 9999px;
   border: 2px solid transparent;
   background-clip: padding-box;
 }
 
 ::-webkit-scrollbar-thumb:hover {
-  background: var(--scrollbar-thumb-hover, rgba(28, 27, 24, 0.3));
+  background: var(--scrollbar-thumb-hover, rgba(24, 24, 24, 0.28));
   border: 2px solid transparent;
   background-clip: padding-box;
 }
@@ -285,7 +288,7 @@ textarea {
 }
 
 .shell-navigation-dialog::backdrop {
-  background: rgb(20 27 43 / 45%);
+  background: rgb(24 24 24 / 42%);
 }
 
 .shell-skip-link {
@@ -324,7 +327,12 @@ textarea {
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .app-shell *, .shell-navigation-dialog * {
-    transition-duration: 0s !important;
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
   }
 }

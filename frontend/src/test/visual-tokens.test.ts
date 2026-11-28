@@ -210,6 +210,55 @@ describe('visual tokens', () => {
     expect(contrast(secondary!, '#FFFFFF')).toBeGreaterThanOrEqual(4.5)
   })
 
+  it('enforces UI_DESIGN_SPEC.md §2–§3 neutral canvas, #181818/#6A6A6A ink, 4px grid, radii, shadows, local fonts, and Icon spec', () => {
+    const appBg = cssColor('app-bg')
+    const panelBg = cssColor('panel-bg')
+    const ink = cssColor('ink')
+    const muted = cssColor('muted')
+    expect(appBg?.toUpperCase()).toBe('#F8F8F7')
+    expect(appBg?.toUpperCase()).not.toBe('#FFFFFF')
+    expect(ink?.toUpperCase()).toBe('#181818')
+    expect(muted?.toUpperCase()).toBe('#6A6A6A')
+    expect(contrast(ink!, appBg!)).toBeGreaterThanOrEqual(4.5)
+    expect(contrast(muted!, appBg!)).toBeGreaterThanOrEqual(4.5)
+    expect(contrast(muted!, panelBg!)).toBeGreaterThanOrEqual(4.5)
+
+    const tokens = stripComments(read('styles/tokens.css'))
+    expect(tokens).toMatch(/--spacing\s*:\s*0\.25rem/)
+    for (const match of tokens.matchAll(/--text-[a-z0-9-]+--line-height\s*:\s*(\d+)px/g)) {
+      const px = Number.parseInt(match[1], 10)
+      expect(px % 4, `line-height ${px}px 不是 4px 的整数倍`).toBe(0)
+    }
+
+    expect(tokens).toMatch(/--radius-control\s*:\s*8px/)
+    expect(tokens).toMatch(/--radius-card\s*:\s*12px/)
+    expect(tokens).toMatch(/--radius-panel\s*:\s*16px/)
+    expect(tokens).toMatch(/--radius-modal\s*:\s*20px/)
+
+    // 单层极简阴影：剥离 rgba(...) 后不应存在多层逗号分隔阴影。
+    for (const shadowName of ['shadow-card', 'shadow-panel'] as const) {
+      const match = tokens.match(new RegExp(`--${shadowName}\\s*:\\s*([^;]+);`))
+      expect(match?.[1], `缺少 --${shadowName}`).toBeDefined()
+      const withoutRgba = match![1].replace(/rgba?\([^)]*\)/g, 'rgba()')
+      expect(withoutRgba, `--${shadowName} 不能是多层阴影堆叠`).not.toContain(',')
+    }
+
+    expect(tokens).toMatch(/--font-sans\s*:[\s\S]*?"Geist"[\s\S]*?"Noto Sans SC"/)
+    expect(tokens).toMatch(/--font-mono\s*:[\s\S]*?"Geist Mono"/)
+
+    const fontsCss = stripComments(read('styles/fonts.css'))
+    expect(fontsCss).toContain('@fontsource/geist/')
+    expect(fontsCss).toContain('@fontsource/geist-mono/')
+    expect(fontsCss).toContain("font-family: 'Noto Sans SC'")
+    expect(fontsCss).not.toMatch(/https?:\/\//i)
+
+    const iconSource = stripComments(read('components/ui/icon-spec.ts'))
+    expect(iconSource).toMatch(/glyphSize:\s*18/)
+    expect(iconSource).toMatch(/strokeWidth:\s*1\.5/)
+    expect(iconSource).toMatch(/frameSize:\s*24/)
+    expect(stripComments(read('components/ui/icon.tsx'))).toContain('ICON_SPEC')
+  })
+
   it('card titles come from one token and one class', () => {
     const tokens = read('styles/tokens.css')
     // V5：卡片标题只有一档（16px / 24px），页面标题 30px、控件正文 14px 各在其位。

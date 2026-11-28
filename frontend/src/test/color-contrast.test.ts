@@ -159,8 +159,8 @@ const NON_TEXT_MIN = 3
 
 /**
  * 真实页面底色，三处：
- * - `--paper`：纸面色 `#faf8ff`，旧页面（学习工作台等）的卡片与吸顶栏；
- * - `--background` → `--app-bg`：应用底色 `#F6F8FC`，`html` / `body` 用的就是它；
+ * - `--paper`：纸面色 `#FAFAFA`，旧页面（学习工作台等）的卡片与吸顶栏；
+ * - `--background` → `--app-bg`：应用底色 `#F8F8F7`，`html` / `body` 用的就是它；
  * - `--panel-bg`：面板白 `#FFFFFF`（`--card` 也是它）。
  *
  * 只统计这三处。状态块的底色（`--error-bg`、`--surface-container` 等）各自配一组
@@ -306,12 +306,12 @@ function below(samples: readonly Sample[], minimum: number): string[] {
 const KNOWN_NON_TEXT_FAILURES: readonly string[] = [
   // 2026-11-13：`--color-input` 改为 `--field-border`（对三种页面底色均 ≥ 3:1）后已达标，
   // 故从本集合移除。剩下的 `--border` / `--border-strong` 是装饰性边框，仍记录为待修而不是豁免。
-  '--border (#E3DFD6) on --background (#F7F5F0) = 1.22:1 < 3:1',
-  '--border (#E3DFD6) on --panel-bg (#FFFFFF) = 1.33:1 < 3:1',
-  '--border (#E3DFD6) on --paper (#FBF9F5) = 1.26:1 < 3:1',
-  '--border-strong (#CBC6BA) on --background (#F7F5F0) = 1.56:1 < 3:1',
-  '--border-strong (#CBC6BA) on --panel-bg (#FFFFFF) = 1.70:1 < 3:1',
-  '--border-strong (#CBC6BA) on --paper (#FBF9F5) = 1.62:1 < 3:1',
+  '--border (#E5E5E2) on --background (#F8F8F7) = 1.19:1 < 3:1',
+  '--border (#E5E5E2) on --panel-bg (#FFFFFF) = 1.26:1 < 3:1',
+  '--border (#E5E5E2) on --paper (#FAFAFA) = 1.21:1 < 3:1',
+  '--border-strong (#CECECA) on --background (#F8F8F7) = 1.49:1 < 3:1',
+  '--border-strong (#CECECA) on --panel-bg (#FFFFFF) = 1.58:1 < 3:1',
+  '--border-strong (#CECECA) on --paper (#FAFAFA) = 1.51:1 < 3:1',
 ]
 
 describe('颜色 token 对比度', () => {

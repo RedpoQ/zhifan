@@ -1,16 +1,20 @@
 /*
- * 打包进应用的中文字体（Noto Sans SC，SIL Open Font License 1.1）。
+ * 本地离线字体栈（零 CDN，严格遵守 Tauri CSP `font-src 'self'`）：
+ * 1. `Geist`（@fontsource/geist，SIL OFL 1.1）：负责英文、数字与界面标签（400/500/600/700）。
+ * 2. `Geist Mono`（@fontsource/geist-mono，SIL OFL 1.1）：负责代码块、命令行与等宽元数据（400/500）。
+ * 3. `Noto Sans SC`（SIL OFL 1.1，许可证见 `assets/fonts/OFL.txt`）：本地打包中文基础回退字体。
  *
- * 为什么内嵌：桌面版不能假定宿主机装了中文字体。Linux/AppImage 上常见的情况是
- * 一个 CJK 字体都没有，界面会整片显示成方块（tofu）。Windows/macOS 自带雅黑/苹方，
- * 但把字体随应用分发才能保证三端渲染一致。
- *
- * 许可：微软雅黑、中易宋体等系统字体不允许再分发，所以这里只打包 OFL 授权的
- * Noto Sans SC，许可证见 `assets/fonts/OFL.txt`。
- *
- * 覆盖：`chinese-simplified` 子集含 7946 个字形（GB2312 常用字范围）。
- * 子集之外的生僻字仍会按 `unicode-range` 回落到系统字体，不会变成空白。
+ * 为什么内嵌中文：桌面版不能假定宿主机装了中文字体（如 Linux/AppImage）。
+ * `chinese-simplified` 子集含 7946 个常用字形（GB2312）；生僻字仍按 `unicode-range`
+ * 回落到系统 CJK 字体（PingFang SC / Microsoft YaHei / Noto Sans CJK SC）。
  */
+
+@import "@fontsource/geist/latin-400.css";
+@import "@fontsource/geist/latin-500.css";
+@import "@fontsource/geist/latin-600.css";
+@import "@fontsource/geist/latin-700.css";
+@import "@fontsource/geist-mono/latin-400.css";
+@import "@fontsource/geist-mono/latin-500.css";
 
 @font-face {
   font-family: 'Noto Sans SC';

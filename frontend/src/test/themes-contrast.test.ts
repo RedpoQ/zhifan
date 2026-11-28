@@ -111,4 +111,9 @@ describe('multi-theme WCAG 2.2 AA contrast', () => {
       expect(contrast(resolveColor(fg, merged), resolveColor(bg, merged)), `${themeName}: ${fg}/${bg}`).toBeGreaterThanOrEqual(4.5)
     }
   })
+
+  it('provides a prefers-color-scheme: dark fallback without overriding explicit themes', () => {
+    expect(themesCss).toContain('@media (prefers-color-scheme: dark)')
+    expect(themesCss).toContain(':root:not([data-theme])')
+  })
 })
