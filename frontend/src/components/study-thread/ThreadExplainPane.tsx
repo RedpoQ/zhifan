@@ -44,6 +44,9 @@ interface ThreadExplainPaneProps {
     excerpt: string
     sourceTitle: string
   }) => void
+  /** 原文对照是否展开。由页面持有：从坑点锚点「回到原文」时页面要能把它打开。 */
+  sourceOpen: boolean
+  onSourceOpenChange: (next: boolean) => void
 }
 
 type GenerateOptions = {
@@ -175,11 +178,11 @@ export function ThreadExplainPane({
   onBindSource,
   onAppendToNote,
   onExplainExcerpt,
+  sourceOpen,
+  onSourceOpenChange,
 }: ThreadExplainPaneProps) {
   const navigate = useNavigate()
   const location = useLocation()
-  /** 原文对照默认收起：需要时展开，和讲解并排看（不再整块替换掉讲解）。 */
-  const [sourceOpen, setSourceOpen] = useState(false)
   const [openSourceForBinding, setOpenSourceForBinding] = useState(false)
   // 讲解**不依赖**资料：没有绑定学习单元时走后端「无资料模式」（一般知识讲解，
   // 返回里带 materialScope: 'none'）。资料是可选增强，不是前置条件
@@ -344,7 +347,7 @@ export function ThreadExplainPane({
     await onBindSource(nextRef)
     if (openSourceForBinding && nextRef) {
       setOpenSourceForBinding(false)
-      setSourceOpen(false)
+      onSourceOpenChange(false)
     }
   }
 
@@ -366,10 +369,10 @@ export function ThreadExplainPane({
             className="h-8 min-h-0 shrink-0 whitespace-nowrap px-3 text-xs"
             onClick={() => {
               if (sourceOpen) {
-                setSourceOpen(false)
+                onSourceOpenChange(false)
                 setOpenSourceForBinding(false)
               } else {
-                setSourceOpen(true)
+                onSourceOpenChange(true)
               }
             }}
           >
@@ -590,7 +593,7 @@ export function ThreadExplainPane({
                 className="h-9 min-h-0 shrink-0 whitespace-nowrap px-4 text-xs"
                 onClick={() => {
                   setOpenSourceForBinding(true)
-                  setSourceOpen(true)
+                  onSourceOpenChange(true)
                 }}
               >
                 去绑定资料

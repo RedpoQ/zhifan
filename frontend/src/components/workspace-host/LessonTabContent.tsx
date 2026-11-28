@@ -16,6 +16,8 @@ import { studyThreadDraftStore } from '@/lib/study-thread/draft-persistence'
 export function LessonTabContent({ content, reportTitle }: TabRendererProps) {
   const threadId = content.kind === 'lesson' ? content.id : ''
   const [bundle, setBundle] = useState<StudyThreadBundle | null>(null)
+  // 工作区标签是独立宿主：它自己的「原文对照」开合不会跟线程页互相牵动。
+  const [sourceOpen, setSourceOpen] = useState(false)
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState<string | null>(null)
   const mountedRef = useRef(true)
@@ -97,6 +99,8 @@ export function LessonTabContent({ content, reportTitle }: TabRendererProps) {
         onBindSource={handleBindSource}
         onAppendToNote={handleAppendToNote}
         onExplainExcerpt={handleExplainExcerpt}
+        sourceOpen={sourceOpen}
+        onSourceOpenChange={setSourceOpen}
       />
     </div>
   )

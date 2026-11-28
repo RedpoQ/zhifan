@@ -1,3 +1,4 @@
+import { useState } from 'react'
 import { fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { MemoryRouter } from 'react-router-dom'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
@@ -84,15 +85,25 @@ function explainerResponse(summary: string): UnitExplainerResponse {
   } as UnitExplainerResponse
 }
 
+function PaneHarness() {
+  // 原文对照的开合由宿主持有（线程页 / 工作区标签各一份），这里模拟宿主。
+  const [sourceOpen, setSourceOpen] = useState(false)
+  return (
+    <ThreadExplainPane
+      sourceOpen={sourceOpen}
+      onSourceOpenChange={setSourceOpen}
+      thread={THREAD}
+      sourceState={{ status: 'none', source: null, detail: null }}
+      onBindSource={vi.fn().mockResolvedValue(undefined)}
+      onAppendToNote={vi.fn()}
+    />
+  )
+}
+
 function renderPane() {
   return render(
     <MemoryRouter>
-      <ThreadExplainPane
-        thread={THREAD}
-        sourceState={{ status: 'none', source: null, detail: null }}
-        onBindSource={vi.fn().mockResolvedValue(undefined)}
-        onAppendToNote={vi.fn()}
-      />
+      <PaneHarness />
     </MemoryRouter>,
   )
 }

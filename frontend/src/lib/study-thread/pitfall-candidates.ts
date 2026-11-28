@@ -45,6 +45,8 @@ export function candidateOriginLabel(origin: PitfallCandidateOrigin): string {
 }
 
 type CandidateState = Record<string, PitfallCandidate[]>
+/** 空队列的稳定引用：`useSyncExternalStore` 的快照必须可缓存，否则每次渲染都算新值。 */
+const EMPTY_CANDIDATES: PitfallCandidate[] = []
 
 let state: CandidateState = {}
 let sequence = 0
@@ -55,7 +57,7 @@ function emit() {
 }
 
 function listOf(threadId: string): PitfallCandidate[] {
-  return state[threadId] ?? []
+  return state[threadId] ?? EMPTY_CANDIDATES
 }
 
 export const pitfallCandidateStore = {

@@ -18,7 +18,7 @@ import {
 } from '@/lib/clients/agent'
 import { generateUnitExplanation, getUnitExplanation } from '@/lib/clients/artifacts'
 import { updateNote } from '@/lib/clients/notes'
-import { getReviewSession } from '@/lib/clients/review'
+import { getReviewSession, recordReviewPrompt } from '@/lib/clients/review'
 import { getConfigStatus } from '@/lib/desktop-config-api'
 
 vi.mock('@/lib/version', () => ({ APP_DISPLAY_VERSION: 'v-test' }))
@@ -64,6 +64,7 @@ vi.mock('@/lib/clients/review', async (importOriginal) => {
   return {
     ...actual,
     getReviewSession: vi.fn(),
+    recordReviewPrompt: vi.fn(),
   }
 })
 
@@ -137,6 +138,7 @@ const submitPracticePackItemMock = vi.mocked(submitPracticePackItem)
 const startThreadChallengeMock = vi.mocked(startThreadChallenge)
 const submitThreadChallengeMock = vi.mocked(submitThreadChallenge)
 const getReviewSessionMock = vi.mocked(getReviewSession)
+const recordReviewPromptMock = vi.mocked(recordReviewPrompt)
 
 function fixtureBundle(): StudyThreadBundle {
   return {
@@ -196,6 +198,16 @@ async function openView(name: '建模理解' | '巩固测验' | '坑点笔记') 
   const tab = await screen.findByRole('tab', { name: new RegExp(name) })
   fireEvent.click(tab)
   return tab
+}
+
+/** 视图 3 的正文编辑器在有条目时默认收起：需要打字时按需展开（可重复调用）。 */
+async function openNoteEditor(): Promise<HTMLTextAreaElement> {
+  await screen.findByTestId('draft-save-status')
+  const existing = screen.queryByLabelText('坑点笔记正文') as HTMLTextAreaElement | null
+  if (existing) return existing
+  const toggle = screen.queryByTestId('pitfall-editor-toggle')
+  if (toggle) fireEvent.click(toggle)
+  return (await screen.findByLabelText('坑点笔记正文')) as HTMLTextAreaElement
 }
 
 function renderThread(id = 'thread-dc690bdda0044b4ab4e0c9cb0ada34e3') {
@@ -455,7 +467,7 @@ describe('StudyThreadPage (V4 multi-pane workbench)', () => {
     expect(screen.queryByText(/学习经过（已确认断点）/)).not.toBeInTheDocument()
 
     await openView('坑点笔记')
-    const draftBody = screen.getByLabelText('作品笔记正文') as HTMLTextAreaElement
+    const draftBody = await openNoteEditor()
     expect(draftBody.value).toBe('初稿：图 3 显示相关性。')
 
     fireEvent.change(draftBody, { target: { value: '已修正为证据边界版本。' } })
@@ -589,7 +601,7 @@ describe('StudyThreadPage (V4 multi-pane workbench)', () => {
 
     fireEvent.click(screen.getByRole('button', { name: /演示状态记入笔记/ }))
     await openView('坑点笔记')
-    const draftBody = screen.getByLabelText('作品笔记正文') as HTMLTextAreaElement
+    const draftBody = await openNoteEditor()
     expect(draftBody.value).toContain('【演示要点 · 二分查找边界演示】')
     await openView('建模理解')
 
@@ -724,7 +736,7 @@ describe('StudyThreadPage (V4 multi-pane workbench)', () => {
 
     fireEvent.click(within(practicePane).getByRole('button', { name: '记入笔记' }))
     await openView('坑点笔记')
-    const draftBody = screen.getByLabelText('作品笔记正文') as HTMLTextAreaElement
+    const draftBody = await openNoteEditor()
     expect(draftBody.value).toContain('相关性不等于因果性。')
     first.unmount()
 
@@ -767,7 +779,7 @@ describe('StudyThreadPage (V4 multi-pane workbench)', () => {
     const { unmount } = renderThread()
     await screen.findByRole('heading', { name: '周五实验报告汇报' })
     await openView('坑点笔记')
-    expect(await screen.findByText(/绑定的作品笔记已被删除/)).toBeInTheDocument()
+    expect(await screen.findByText(/绑定的坑点笔记已被删除/)).toBeInTheDocument()
     unmount()
 
     getBundleMock.mockRejectedValueOnce(new StudyThreadApiError('STUDY_THREAD_NOT_FOUND', '没有找到', 404))
@@ -841,16 +853,15 @@ describe('StudyThreadPage (V4 multi-pane workbench)', () => {
 
     await screen.findByRole('heading', { name: '周五实验报告汇报' })
     await openView('坑点笔记')
-    const askBtn = await screen.findByRole('button', { name: '请教练检查这稿' })
-    fireEvent.click(askBtn)
+    const quizMeBtn = await screen.findByTestId('pitfall-quiz-me')
+    fireEvent.click(quizMeBtn)
 
-    expect(await screen.findByTestId('draft-coach-empty-hint')).toHaveTextContent('草稿正文还是空的')
-    expect(document.activeElement).toBe(screen.getByLabelText('作品笔记正文'))
+    expect(await screen.findByTestId('draft-coach-empty-hint')).toHaveTextContent('笔记正文还是空的')
     expect(screen.queryByTestId('agent-panel-header')).not.toBeInTheDocument()
     expect(createRunMock).not.toHaveBeenCalled()
   })
 
-  it('auto-expands and focuses AgentDock on 请教练检查这稿 and supports one-click 追加到草稿 (#141)', async () => {
+  it('auto-expands and focuses AgentDock on 按我的笔记考我 and supports one-click 追加到草稿 (#141)', async () => {
     getBundleMock.mockResolvedValue(fixtureBundle())
     getCapabilityMock.mockResolvedValue({
       runtime_ready: true,
@@ -939,8 +950,7 @@ describe('StudyThreadPage (V4 multi-pane workbench)', () => {
 
     await screen.findByRole('heading', { name: '周五实验报告汇报' })
     await openView('坑点笔记')
-    const askBtn = await screen.findByRole('button', { name: '请教练检查这稿' })
-    fireEvent.click(askBtn)
+    fireEvent.click(await screen.findByTestId('pitfall-quiz-me'))
 
     const agentInput = await screen.findByLabelText('给教练的消息')
     await waitFor(() => expect(document.activeElement).toBe(agentInput))
@@ -948,9 +958,7 @@ describe('StudyThreadPage (V4 multi-pane workbench)', () => {
 
     const appendBtn = await screen.findByTestId('agent-append-to-draft')
     fireEvent.click(appendBtn)
-    expect((screen.getByLabelText('作品笔记正文') as HTMLTextAreaElement).value).toContain(
-      '建议先写明样本量与对照条件。',
-    )
+    expect((await openNoteEditor()).value).toContain('建议先写明样本量与对照条件。')
   })
 
   it('auto-expands and focuses AgentDock when clicking 解释第 1 段 (#141)', async () => {
@@ -1042,17 +1050,15 @@ describe('StudyThreadPage (V4 multi-pane workbench)', () => {
     fireEvent.click(pitfallTab)
     expect(pitfallTab).toHaveAttribute('aria-selected', 'true')
     expect(screen.queryByRole('region', { name: '建模理解' })).not.toBeInTheDocument()
-    const draftBody = screen.getByLabelText('作品笔记正文') as HTMLTextAreaElement
+    const draftBody = await openNoteEditor()
     fireEvent.change(draftBody, { target: { value: '切换视图前写下的未保存草稿' } })
 
     fireEvent.click(quizTab)
     expect(quizTab).toHaveAttribute('aria-selected', 'true')
-    expect(screen.queryByLabelText('作品笔记正文')).not.toBeInTheDocument()
+    expect(screen.queryByLabelText('坑点笔记正文')).not.toBeInTheDocument()
 
     fireEvent.click(pitfallTab)
-    expect((screen.getByLabelText('作品笔记正文') as HTMLTextAreaElement).value).toBe(
-      '切换视图前写下的未保存草稿',
-    )
+    expect((await openNoteEditor()).value).toBe('切换视图前写下的未保存草稿')
   })
 
   it('offers 看懂了，测一下这一节 → at the end of 建模理解 and lands on 巩固测验 (#216 S2)', async () => {
@@ -1178,7 +1184,7 @@ describe('StudyThreadPage (V4 multi-pane workbench)', () => {
     expect(saveStatus).toHaveAttribute('role', 'status')
     expect(saveStatus).toHaveAttribute('aria-live', 'polite')
 
-    const titleInput = screen.getByLabelText('作品笔记标题')
+    const titleInput = screen.getByLabelText('坑点笔记标题')
     expect(titleInput.className).toContain('focus-visible:outline-2')
     expect(titleInput.className).toContain('placeholder:text-[var(--muted)]')
   })
@@ -1189,7 +1195,7 @@ describe('StudyThreadPage (V4 multi-pane workbench)', () => {
     await screen.findByRole('heading', { name: '周五实验报告汇报' })
     await openView('坑点笔记')
 
-    const draftBody = screen.getByLabelText('作品笔记正文') as HTMLTextAreaElement
+    const draftBody = await openNoteEditor()
     expect(draftBody).toHaveAttribute('rows', '3')
     expect(draftBody.className).toContain('min-h-[88px]')
     expect(draftBody.className).toContain('resize-y')
@@ -1209,7 +1215,7 @@ describe('StudyThreadPage (V4 multi-pane workbench)', () => {
     expect(overview).toHaveTextContent('向同事说明图表结果及其证据边界')
 
     await openView('坑点笔记')
-    const draftBody = screen.getByLabelText('作品笔记正文')
+    const draftBody = await openNoteEditor()
     expect(draftBody.className).toContain('lg:flex-1')
     expect(draftBody.className).toContain('lg:min-h-[340px]')
   })
@@ -1345,6 +1351,246 @@ describe('StudyThreadPage (V4 multi-pane workbench)', () => {
     expect(updateNoteMock).not.toHaveBeenCalled()
   })
 
+  it('采纳划词候选写进笔记（带锚点行）并落库，候选从队列里消失 (#216 P4)', async () => {
+    const bundle = fixtureBundle()
+    bundle.artifactNoteState.note!.bodyMarkdown = ''
+    bundle.sourceState = {
+      status: 'ready',
+      source: {
+        documentId: 'doc-1',
+        learningUnitId: 'lu-1',
+        chunkId: null,
+        contentRevisionId: 'rev-1',
+      },
+      detail: null,
+    }
+    getBundleMock.mockResolvedValue(bundle)
+    getLearningUnitReadingMock.mockResolvedValue({
+      documentId: 'doc-1',
+      documentTitle: '实验报告材料',
+      learningUnitId: 'lu-1',
+      unitTitle: '相关性与因果边界',
+      contentRevisionId: 'rev-1',
+      status: 'RESOLVED',
+      limitations: [],
+      blocks: [
+        {
+          id: 'blk-1',
+          text: '相关性只衡量变量协同变化，不能直接证明因果关系。',
+          section: null,
+          chunkIds: ['chunk-1'],
+          locationType: 'page',
+          number: 1,
+          sources: [],
+        },
+      ],
+    })
+    updateNoteMock.mockResolvedValue({
+      status: 'applied',
+      resourceIds: [bundle.artifactNoteState.note!.id],
+      revisions: { [bundle.artifactNoteState.note!.id]: 3 },
+      note: { ...bundle.artifactNoteState.note!, revision: 3 },
+    })
+
+    renderThread()
+    await screen.findByRole('heading', { name: '周五实验报告汇报' })
+
+    // 划词产生一条待确认候选（视图 1 的原文对照里，带页码锚点）
+    await openView('建模理解')
+    fireEvent.click(screen.getByRole('button', { name: '原文对照' }))
+    selectText(await screen.findByText(/相关性只衡量变量协同变化/))
+    fireEvent.mouseUp(document)
+    fireEvent.click(await screen.findByTestId('selection-save-pitfall'))
+    await waitFor(() => expect(pitfallCandidateStore.list(bundle.thread.id)).toHaveLength(1))
+
+    // 到视图 3 采纳它
+    await openView('坑点笔记')
+    const strip = await screen.findByTestId('pitfall-candidate-strip')
+    expect(within(strip).getByText('划词候选 · 待确认')).toBeInTheDocument()
+    fireEvent.click(within(strip).getByRole('button', { name: '采纳' }))
+
+    // 候选消失，条目出现
+    await waitFor(() => expect(pitfallCandidateStore.list(bundle.thread.id)).toHaveLength(0))
+    const flow = await screen.findByTestId('pitfall-entry-flow')
+    expect(within(flow).getAllByRole('listitem')).toHaveLength(1)
+    // 条目保留原文锚点（可回跳），并且带出来源行
+    expect(within(flow).getByTestId('pitfall-anchor-0')).toHaveTextContent('原文第 1 页')
+
+    // 静默自动保存：手动 flush 一次后笔记正文落库（带锚点行，正文里可见）
+    fireEvent.click(await screen.findByRole('button', { name: '立即保存' }))
+    await waitFor(() => expect(updateNoteMock).toHaveBeenCalledTimes(1))
+    expect(updateNoteMock.mock.calls[0]?.[1]).toMatchObject({ expectedRevision: 2 })
+    expect(String(updateNoteMock.mock.calls[0]?.[1].bodyMarkdown)).toContain('出处：')
+  })
+
+  it('坑点锚点回跳：切回建模理解并展开原文对照 (#216 P4)', async () => {
+    const boundBundle = fixtureBundle()
+    boundBundle.sourceState = {
+      status: 'ready',
+      source: {
+        documentId: 'doc-1',
+        learningUnitId: 'lu-1',
+        chunkId: null,
+        contentRevisionId: 'rev-1',
+      },
+      detail: null,
+    }
+    boundBundle.artifactNoteState.note!.bodyMarkdown = [
+      '- 相关性不等于因果性',
+      '  出处：原文第 1 页 · 段落 chunk-1',
+    ].join('\n')
+    getBundleMock.mockResolvedValue(boundBundle)
+    getLearningUnitReadingMock.mockResolvedValue({
+      documentId: 'doc-1',
+      documentTitle: '实验报告材料',
+      learningUnitId: 'lu-1',
+      unitTitle: '相关性与因果边界',
+      contentRevisionId: 'rev-1',
+      status: 'RESOLVED',
+      limitations: [],
+      blocks: [
+        {
+          id: 'blk-1',
+          text: '相关性只衡量变量协同变化，不能直接证明因果关系。',
+          section: null,
+          chunkIds: ['chunk-1'],
+          locationType: 'page',
+          number: 1,
+          sources: [],
+        },
+      ],
+    })
+
+    renderThread()
+    await screen.findByRole('heading', { name: '周五实验报告汇报' })
+    await openView('坑点笔记')
+
+    expect(screen.queryByTestId('explainer-source-compare')).not.toBeInTheDocument()
+    fireEvent.click(await screen.findByTestId('pitfall-anchor-0'))
+
+    expect(viewTab(/建模理解/)).toHaveAttribute('aria-selected', 'true')
+    expect(await screen.findByTestId('explainer-source-compare')).toBeInTheDocument()
+    // 回跳目标就是那个 chunk 锚点
+    expect(document.getElementById('chunk-chunk-1')).not.toBeNull()
+  })
+
+  it('「加入复查」在既有复查会话里记一条 recall prompt，并在没有会话时如实说明 (#216 P4)', async () => {
+    const bundle = fixtureBundle()
+    bundle.artifactNoteState.note!.bodyMarkdown = '- 相关性不等于因果性'
+    getBundleMock.mockResolvedValue(bundle)
+    recordReviewPromptMock.mockResolvedValue({
+      status: 'applied',
+      prompt: { id: 'prompt-1' },
+    } as unknown as Awaited<ReturnType<typeof recordReviewPrompt>>)
+
+    renderThread()
+    await screen.findByRole('heading', { name: '周五实验报告汇报' })
+    await openView('坑点笔记')
+    fireEvent.click(await screen.findByTestId('pitfall-add-review-0'))
+
+    await waitFor(() => expect(recordReviewPromptMock).toHaveBeenCalledTimes(1))
+    expect(recordReviewPromptMock).toHaveBeenCalledWith(
+      bundle.thread.reviewSessionId,
+      expect.objectContaining({
+        interaction: 'recall',
+        body: '相关性不等于因果性',
+        origin: 'user',
+      }),
+    )
+    expect(await screen.findByTestId('pitfall-review-notice')).toHaveTextContent('已加入复查')
+
+    // 没有复查会话的线程：说清楚，不假装成功
+    recordReviewPromptMock.mockClear()
+    const noSession = fixtureBundle()
+    noSession.thread = { ...noSession.thread, reviewSessionId: null }
+    noSession.artifactNoteState.note!.bodyMarkdown = '- 相关性不等于因果性'
+    getBundleMock.mockResolvedValue(noSession)
+    const second = renderThread()
+    await waitFor(() =>
+      expect(screen.getAllByTestId('pitfall-add-review-0').length).toBeGreaterThan(0),
+    )
+    fireEvent.click(screen.getAllByTestId('pitfall-add-review-0').at(-1)!)
+    await waitFor(() => {
+      expect(screen.getAllByTestId('pitfall-review-notice').at(-1)).toHaveTextContent(
+        '还没有复查会话',
+      )
+    })
+    expect(recordReviewPromptMock).not.toHaveBeenCalled()
+    second.unmount()
+  })
+
+  it('「按我的笔记考我」把笔记正文交给教练；无模型配置时只打开面板 (#216 P4)', async () => {
+    getCapabilityMock.mockResolvedValue({
+      runtime_ready: true,
+      profile_ready: true,
+      credential_configured: true,
+      reason: null,
+      selectionReady: true,
+    })
+    getConfigStatusMock.mockResolvedValue({
+      configured: true,
+      provider: 'deepseek',
+      has_api_key: true,
+      base_url: 'https://api.deepseek.com',
+      model: 'deepseek-chat',
+      llm_enabled: true,
+      state: 'configured',
+      last_test_message: null,
+    })
+    createRunMock.mockResolvedValue({
+      runId: 'run-quiz',
+      conversationId: 'conversation-9b445780b0374f639c082018923a681f',
+      state: 'completed',
+      runtimeKind: 'dsh',
+      finishReason: 'completed',
+      errorCode: null,
+      errorMessage: null,
+      httpStatus: null,
+      providerCode: null,
+      lastSeq: 1,
+      createdAt: '2026-11-25T00:00:00Z',
+      updatedAt: '2026-11-25T00:00:01Z',
+    })
+    getRunMock.mockResolvedValue({
+      runId: 'run-quiz',
+      conversationId: 'conversation-9b445780b0374f639c082018923a681f',
+      state: 'completed',
+      runtimeKind: 'dsh',
+      finishReason: 'completed',
+      errorCode: null,
+      errorMessage: null,
+      httpStatus: null,
+      providerCode: null,
+      lastSeq: 1,
+      createdAt: '2026-11-25T00:00:00Z',
+      updatedAt: '2026-11-25T00:00:01Z',
+    })
+    getRunEventsMock.mockResolvedValue({ runId: 'run-quiz', events: [], nextCursor: 1, hasMore: false })
+
+    const bundle = fixtureBundle()
+    bundle.artifactNoteState.note!.bodyMarkdown = '- 相关性不等于因果性'
+    getBundleMock.mockResolvedValue(bundle)
+
+    render(
+      <MemoryRouter initialEntries={['/threads/thread-dc690bdda0044b4ab4e0c9cb0ada34e3']}>
+        <TopNav actions={<AgentToggle />} />
+        <Routes>
+          <Route path="/threads/:threadId" element={<StudyThreadPage />} />
+        </Routes>
+        <AgentDock />
+      </MemoryRouter>,
+    )
+
+    await screen.findByRole('heading', { name: '周五实验报告汇报' })
+    await openView('坑点笔记')
+    fireEvent.click(await screen.findByTestId('pitfall-quiz-me'))
+
+    await waitFor(() => expect(createRunMock).toHaveBeenCalledTimes(1))
+    const sent = JSON.stringify(createRunMock.mock.calls[0])
+    expect(sent).toContain('相关性不等于因果性')
+    expect(sent).toContain('先不要给答案')
+  })
+
   // #189：三个视图的标签必须反映内容状态，而不只是「当前选中」。
   describe('视图内容状态', () => {
     function cachedExplanation(summary = '缓存讲解') {
@@ -1457,7 +1703,7 @@ describe('StudyThreadPage (V4 multi-pane workbench)', () => {
         expect(screen.getByTestId('workbench-view-status-pitfall')).toHaveTextContent('失败')
       })
       await openView('坑点笔记')
-      expect(screen.getByRole('button', { name: '新建并绑定作品笔记' })).toBeInTheDocument()
+      expect(screen.getByRole('button', { name: '新建并绑定笔记' })).toBeInTheDocument()
       await openView('建模理解')
       await screen.findByRole('button', { name: '生成本节讲解' })
     })

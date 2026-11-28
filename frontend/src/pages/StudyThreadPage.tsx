@@ -1,18 +1,13 @@
 import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from 'react'
 import { createPortal } from 'react-dom'
 import { Link, useParams, useSearchParams } from 'react-router-dom'
-import {
-  AlertCircle,
-  Calendar,
-  FileText,
-  SlidersHorizontal,
-  Sparkles,
-} from 'lucide-react'
+import { Calendar, SlidersHorizontal, Sparkles } from 'lucide-react'
 
 import { useTopNavSlot } from '@/components/layout/TopNavSlotContext'
 
 import { ReleaseBadge } from '@/components/study-thread/ReleaseBadge'
 import { SelectionToolbar } from '@/components/study-thread/SelectionToolbar'
+import { ThreadPitfallNotesPane } from '@/components/study-thread/ThreadPitfallNotesPane'
 import { ThreadChallengeSection } from '@/components/study-thread/ThreadChallengeSection'
 import { ThreadExplainPane } from '@/components/study-thread/ThreadExplainPane'
 import { ThreadPracticePackPane } from '@/components/study-thread/ThreadPracticePackPane'
@@ -49,10 +44,18 @@ import {
   usePaneContent,
 } from '@/lib/study-thread/pane-content-state'
 import { threadWorkbenchBridge } from '@/lib/study-thread/thread-workbench-bridge'
+import { recordReviewPrompt } from '@/lib/clients/review'
 import { openCoachWith } from '@/lib/study-thread/coach-quote'
 import {
   pitfallCandidateStore,
+  usePitfallCandidates,
 } from '@/lib/study-thread/pitfall-candidates'
+import {
+  appendPitfallEntry,
+  noteQuizPrompt,
+  removePitfallEntry,
+} from '@/lib/study-thread/pitfall-notes'
+import type { PitfallAnchor } from '@/lib/study-thread/selection'
 import {
   centralTabForView,
   useWorkbenchView,
@@ -143,7 +146,11 @@ function StudyThreadWorkspace({ threadId }: { threadId: string }) {
   const [emptyDraftCoachHint, setEmptyDraftCoachHint] = useState(false)
   /** 划词「记进坑点」之后的确认提示（aria-live），不是持久状态。 */
   const [pitfallNotice, setPitfallNotice] = useState<string | null>(null)
-  const draftBodyRef = useRef<HTMLTextAreaElement | null>(null)
+  /** 视图 3 的「加入复查」结果提示。 */
+  const [reviewNotice, setReviewNotice] = useState<string | null>(null)
+  /** 视图 1 的原文对照开合：页面持有，锚点回跳要能把它打开。 */
+  const [sourceCompareOpen, setSourceCompareOpen] = useState(false)
+  const pitfallCandidates = usePitfallCandidates(threadId)
 
   const selectView = useCallback(
     (next: WorkbenchViewId) => {
@@ -462,19 +469,70 @@ function StudyThreadWorkspace({ threadId }: { threadId: string }) {
     }
   }
 
-  async function handleAskCoachAboutDraft() {
+  /** 采纳候选：直接写进笔记正文（带锚点行），并从候选队列里移除。 */
+  function handleAcceptCandidate(candidateId: string, text: string) {
+    if (!bundle) return
+    const candidate = pitfallCandidates.find((item) => item.id === candidateId)
+    handleDraftChange({
+      body: appendPitfallEntry(draft.body, { text, anchor: candidate?.anchor ?? null }),
+    })
+    pitfallCandidateStore.accept(bundle.thread.id, candidateId)
+  }
+
+  function handleRemovePitfallEntry(entryId: string) {
+    handleDraftChange({ body: removePitfallEntry(draft.body, entryId) })
+  }
+
+  /** 锚点回跳：切回视图 1、展开原文对照，并滚到那个 chunk。 */
+  function handleOpenAnchor(anchor: PitfallAnchor) {
+    selectView('model')
+    setSourceCompareOpen(true)
+    if (!anchor.chunkId) return
+    requestAnimationFrame(() => {
+      document.getElementById(`chunk-${anchor.chunkId}`)?.scrollIntoView?.({ block: 'start' })
+    })
+  }
+
+  /**
+   * 「加入复查」= 在既有复查会话里记一条 recall prompt（后端唯一写入口
+   * `POST /api/review-sessions/{id}/prompts`）。没有会话时如实说明，不假装成功。
+   */
+  async function handleAddPitfallToReview(text: string) {
+    if (!bundle) return
+    const sessionId = bundle.thread.reviewSessionId
+    if (!sessionId) {
+      setReviewNotice('这个线程还没有复查会话：先在复习里开始一次复查，再回来把坑点加进去。')
+      return
+    }
+    try {
+      await recordReviewPrompt(sessionId, {
+        interaction: 'recall',
+        body: text,
+        origin: 'user',
+        dedupeKey: `pitfall:${text.trim().slice(0, 80)}`,
+      })
+      setReviewNotice('已加入复查：下次复查会问到这条坑点。')
+    } catch (reason: unknown) {
+      setReviewNotice(
+        `加入复查失败：${reason instanceof Error && reason.message ? reason.message : '未知错误'}`,
+      )
+    }
+  }
+
+  /**
+   * 「按我的笔记考我」：把已保存的笔记正文交给教练，让模型挑漏洞反向出题。没有可用
+   * 模型时只打开面板（`isModelReadyForCoachSend`），由面板说明原因，不报假成功。
+   */
+  async function handleQuizMeWithNotes() {
     if (!bundle) return
     if (!draft.body.trim()) {
       setEmptyDraftCoachHint(true)
-      draftBodyRef.current?.focus()
       return
     }
     setEmptyDraftCoachHint(false)
     openAgentAndFocus()
     if (!(await isModelReadyForCoachSend())) return
-    await agentSession.send(
-      '请对照我当前已保存的作品草稿，指出最关键的表达漏洞或条件边界问题，并告诉我先改哪一处。',
-    )
+    await agentSession.send(noteQuizPrompt(draft.body))
   }
 
   async function handleAskCoachAboutExcerpt(payload: { excerpt: string; sourceTitle: string }) {
@@ -717,6 +775,8 @@ function StudyThreadWorkspace({ threadId }: { threadId: string }) {
                   onExplainExcerpt={(payload) => {
                     void handleAskCoachAboutExcerpt(payload)
                   }}
+                  sourceOpen={sourceCompareOpen}
+                  onSourceOpenChange={setSourceCompareOpen}
                 />
               </SelectionToolbar>
 
@@ -798,216 +858,48 @@ function StudyThreadWorkspace({ threadId }: { threadId: string }) {
           )}
 
           {view === 'pitfall' && (
-            <section className="flex min-h-full flex-1 flex-col gap-3" aria-label="作品草稿笔记">
-              <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[var(--border-soft)] pb-2">
-                <div className="flex items-center gap-2">
-                  <Icon icon={FileText} className="h-5 w-5 text-[var(--primary)]" />
-                  <h2 className="text-base font-semibold text-[var(--ink)]">我的作品草稿</h2>
-                </div>
-                <div className="flex flex-wrap items-center gap-2 text-xs text-[var(--muted)]">
-                  {artifactNoteState.status === 'ready' && (
-                    <>
-                      {/* #140：内部版本号只放悬停提示，默认视觉流只给轻量保存状态。 */}
-                      <span
-                        role="status"
-                        aria-live="polite"
-                        aria-atomic="true"
-                        data-testid="draft-save-status"
-                        title={
-                          !draft.saving && !draft.dirty && draft.revision
-                            ? `已保存 rev.${draft.revision}`
-                            : undefined
-                        }
-                      >
-                        {draft.saving
-                          ? '保存中…'
-                          : draft.dirty
-                            ? draft.recoveredFromLocal && !draft.saveError
-                              ? '已从本地恢复未保存草稿'
-                              : '有未保存更改'
-                            : draft.revision
-                              ? '已自动保存'
-                              : '就绪'}
-                      </span>
-                      {draft.dirty && !draft.saving && !draft.hasConflict && (
-                        <Button
-                          type="button"
-                          variant="ghost"
-                          className="h-8 min-h-0 px-2 text-xs"
-                          onClick={() => {
-                            void flushDraftSave()
-                          }}
-                        >
-                          立即保存
-                        </Button>
-                      )}
-                      <Button
-                        type="button"
-                        variant="ghost"
-                        className="h-8 min-h-0 px-3 text-xs"
-                        onClick={() => {
-                          void handleAskCoachAboutDraft()
-                        }}
-                      >
-                        <Icon icon={Sparkles} className="h-5 w-5" />
-                        请教练检查这稿
-                      </Button>
-                    </>
-                  )}
-                </div>
-              </div>
-
-              {artifactNoteState.status === 'ready' ? (
-                <div className="flex flex-1 flex-col gap-3">
-                  {showEmptyDraftCoachHint && (
-                    <p
-                      role="status"
-                      data-testid="draft-coach-empty-hint"
-                      className="border-l-2 border-[var(--warning-border)] bg-[var(--warning-bg)] px-3 py-2 text-xs text-[var(--warning-text)]"
-                    >
-                      草稿正文还是空的：先写下你的核心想法、提纲或卡点，再请教练对照检查。
-                    </p>
-                  )}
-                  <label htmlFor="artifact-note-title" className="sr-only">
-                    作品笔记标题
-                  </label>
-                  <input
-                    id="artifact-note-title"
-                    type="text"
-                    value={draft.title}
-                    onChange={(event) => handleDraftChange({ title: event.target.value })}
-                    placeholder="草稿标题"
-                    className="w-full rounded-control border-0 border-b border-[var(--border-soft)] bg-transparent px-1 py-2 text-base font-semibold text-[var(--ink)] placeholder:text-[var(--muted)] focus-visible:outline-2 focus-visible:outline-[var(--ring)]"
-                  />
-                  <label htmlFor="artifact-note-body" className="sr-only">
-                    作品笔记正文
-                  </label>
-                  <textarea
-                    id="artifact-note-body"
-                    ref={draftBodyRef}
-                    rows={3}
-                    value={draft.body}
-                    onChange={(event) => {
-                      if (emptyDraftCoachHint && event.target.value.trim()) {
-                        setEmptyDraftCoachHint(false)
-                      }
-                      handleDraftChange({ body: event.target.value })
-                    }}
-                    placeholder="在这里撰写你的核心稿件、汇报提纲或理解表达…"
-                    className="min-h-[88px] w-full resize-y rounded-control border-0 bg-transparent px-1 py-2 text-sm leading-relaxed text-[var(--ink)] placeholder:text-[var(--muted)] focus-visible:outline-2 focus-visible:outline-[var(--ring)] lg:min-h-[340px] lg:flex-1"
-                  />
-                  {draft.localFallbackError && (
-                    <p
-                      role="status"
-                      className="border-l-2 border-[var(--warning-border)] bg-[var(--warning-bg)] px-3 py-2 text-xs text-[var(--warning-text)]"
-                    >
-                      {draft.localFallbackError}
-                    </p>
-                  )}
-                  {draft.saveError && (
-                    <div
-                      role="alert"
-                      className="flex flex-wrap items-center justify-between gap-2 border-l-2 border-[var(--error-border)] bg-[var(--error-bg)] px-3 py-2 text-xs text-[var(--error-text)]"
-                    >
-                      <span>{draft.saveError}</span>
-                      <div className="flex flex-wrap items-center gap-2">
-                        {draft.hasConflict ? (
-                          <>
-                            <Button
-                              type="button"
-                              variant="secondary"
-                              disabled={draft.saving}
-                              onClick={() => {
-                                if (activeNoteId) {
-                                  void studyThreadDraftStore.saveLocalOverConflict(activeNoteId)
-                                }
-                              }}
-                            >
-                              用当前草稿保存为新版本
-                            </Button>
-                            <Button
-                              type="button"
-                              variant="ghost"
-                              disabled={draft.saving}
-                              onClick={() => {
-                                if (activeNoteId) {
-                                  studyThreadDraftStore.discardLocal(activeNoteId)
-                                }
-                                void loadBundle()
-                              }}
-                            >
-                              重新载入最新草稿
-                            </Button>
-                          </>
-                        ) : (
-                          <>
-                            <Button
-                              type="button"
-                              variant="secondary"
-                              disabled={draft.saving}
-                              onClick={() => {
-                                if (activeNoteId) {
-                                  void studyThreadDraftStore.retrySave(activeNoteId)
-                                }
-                              }}
-                            >
-                              重试保存
-                            </Button>
-                            {draft.recoveredFromLocal && (
-                              <Button
-                                type="button"
-                                variant="ghost"
-                                disabled={draft.saving}
-                                onClick={() => {
-                                  if (activeNoteId) {
-                                    studyThreadDraftStore.discardLocal(activeNoteId)
-                                  }
-                                }}
-                              >
-                                放弃本地恢复
-                              </Button>
-                            )}
-                          </>
-                        )}
-                      </div>
-                    </div>
-                  )}
-                  <div className="mt-auto flex items-center justify-end border-t border-[var(--border-soft)] pt-2 text-xs tabular-nums text-[var(--muted)]">
-                    <span>{draft.body.trim().length} 字</span>
-                  </div>
-                </div>
-              ) : (
-                <div
-                  role="alert"
-                  className="space-y-3 border-l-2 border-[var(--warning-border)] bg-[var(--warning-bg)] px-4 py-3 text-sm text-[var(--warning-text)]"
-                >
-                  <div className="flex items-center gap-2 font-medium">
-                    <Icon icon={AlertCircle} />
-                    <span>
-                      {artifactNoteState.status === 'deleted'
-                        ? '绑定的作品笔记已被删除'
-                        : '绑定的作品笔记不存在'}
-                    </span>
-                  </div>
-                  <p className="text-xs leading-relaxed">
-                    当前学习线程的历史经过与教练对话仍然完好保留；你可以新建一份作品笔记重新绑定到此线程。
-                  </p>
-                  {recoverNoteError && (
-                    <p className="text-xs text-[var(--error-text)]">{recoverNoteError}</p>
-                  )}
-                  <Button
-                    type="button"
-                    variant="secondary"
-                    disabled={recoveringNote}
-                    onClick={() => {
-                      void handleRecoverMissingNote()
-                    }}
-                  >
-                    {recoveringNote ? '新建绑定中…' : '新建并绑定作品笔记'}
-                  </Button>
-                </div>
-              )}
-            </section>
+            <ThreadPitfallNotesPane
+              noteState={artifactNoteState}
+              draft={draft}
+              candidates={pitfallCandidates}
+              showEmptyHint={showEmptyDraftCoachHint}
+              reviewNotice={reviewNotice}
+              onBodyChange={(body) => handleDraftChange({ body })}
+              onTitleChange={(title) => handleDraftChange({ title })}
+              onFlush={() => {
+                void flushDraftSave()
+              }}
+              onRetrySave={() => {
+                if (activeNoteId) void studyThreadDraftStore.retrySave(activeNoteId)
+              }}
+              onSaveOverConflict={() => {
+                if (activeNoteId) void studyThreadDraftStore.saveLocalOverConflict(activeNoteId)
+              }}
+              onDiscardLocal={() => {
+                if (activeNoteId) studyThreadDraftStore.discardLocal(activeNoteId)
+              }}
+              onReloadNote={() => {
+                if (activeNoteId) studyThreadDraftStore.discardLocal(activeNoteId)
+                void loadBundle()
+              }}
+              onAcceptCandidate={handleAcceptCandidate}
+              onDismissCandidate={(candidateId) => {
+                pitfallCandidateStore.dismiss(thread.id, candidateId)
+              }}
+              onRemoveEntry={handleRemovePitfallEntry}
+              onOpenAnchor={handleOpenAnchor}
+              onAddToReview={(entryText) => {
+                void handleAddPitfallToReview(entryText)
+              }}
+              onQuizMe={() => {
+                void handleQuizMeWithNotes()
+              }}
+              recoveringNote={recoveringNote}
+              recoverNoteError={recoverNoteError}
+              onRecoverNote={() => {
+                void handleRecoverMissingNote()
+              }}
+            />
           )}
         </section>
       </div>

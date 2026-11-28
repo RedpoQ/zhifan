@@ -193,6 +193,16 @@ afterEach(() => {
   studyThreadDraftStore.resetForTests()
 })
 
+/** 视图 3 的正文编辑器在有条目时默认收起：等笔记读回来后再按需展开它。 */
+async function openNoteEditor(): Promise<HTMLTextAreaElement> {
+  await screen.findByTestId('draft-save-status')
+  const existing = screen.queryByLabelText('坑点笔记正文') as HTMLTextAreaElement | null
+  if (existing) return existing
+  const toggle = screen.queryByTestId('pitfall-editor-toggle')
+  if (toggle) fireEvent.click(toggle)
+  return (await screen.findByLabelText('坑点笔记正文')) as HTMLTextAreaElement
+}
+
 describe('StudyThreadPage draft persistence & recovery', () => {
   it('flushes dirty edits immediately on rapid navigation away and preserves text on return', async () => {
     const initial = makeBundle({ revision: 2, body: '原始正文' })
@@ -206,7 +216,7 @@ describe('StudyThreadPage draft persistence & recovery', () => {
     })
 
     render(<NavHarness />)
-    const textarea = await screen.findByLabelText('作品笔记正文')
+    const textarea = await openNoteEditor()
 
     fireEvent.change(textarea, { target: { value: '原始正文 + 极速切页前输入的结尾' } })
     expect(window.localStorage.getItem(`${STUDY_THREAD_DRAFT_KEY_PREFIX}note-wu1-1`)).not.toBeNull()
@@ -228,7 +238,7 @@ describe('StudyThreadPage draft persistence & recovery', () => {
 
     // Return to thread -> updated content is shown and localStorage cleared
     fireEvent.click(screen.getByRole('link', { name: '回到线程A' }))
-    expect(await screen.findByDisplayValue('原始正文 + 极速切页前输入的结尾')).toBeInTheDocument()
+    expect(await openNoteEditor()).toHaveValue('原始正文 + 极速切页前输入的结尾')
     expect(window.localStorage.getItem(`${STUDY_THREAD_DRAFT_KEY_PREFIX}note-wu1-1`)).toBeNull()
   })
 
@@ -253,11 +263,11 @@ describe('StudyThreadPage draft persistence & recovery', () => {
     updateNoteMock.mockReturnValueOnce(putA.promise)
 
     render(<NavHarness />)
-    const areaA = await screen.findByLabelText('作品笔记正文')
+    const areaA = await openNoteEditor()
     fireEvent.change(areaA, { target: { value: 'A 刚修改的一段' } })
 
     fireEvent.click(screen.getByRole('link', { name: '前往线程B' }))
-    expect(await screen.findByDisplayValue('B 独立正文')).toBeInTheDocument()
+    expect(await openNoteEditor()).toHaveValue('B 独立正文')
 
     expect(updateNoteMock).toHaveBeenCalledWith(
       'note-a',
@@ -279,7 +289,7 @@ describe('StudyThreadPage draft persistence & recovery', () => {
     })
 
     // Thread B remains untouched
-    expect(screen.getByLabelText('作品笔记正文')).toHaveValue('B 独立正文')
+    expect(await openNoteEditor()).toHaveValue('B 独立正文')
     expect(window.localStorage.getItem(`${STUDY_THREAD_DRAFT_KEY_PREFIX}note-a`)).toBeNull()
   })
 
@@ -292,7 +302,7 @@ describe('StudyThreadPage draft persistence & recovery', () => {
     updateNoteMock.mockReturnValueOnce(put1.promise).mockReturnValueOnce(put2.promise)
 
     render(<NavHarness />)
-    const area = await screen.findByLabelText('作品笔记正文')
+    const area = await openNoteEditor()
 
     fireEvent.change(area, { target: { value: '第一次保存稿' } })
     fireEvent.click(screen.getByRole('button', { name: '立即保存' }))
@@ -372,7 +382,7 @@ describe('StudyThreadPage draft persistence & recovery', () => {
       })
 
     render(<NavHarness />)
-    const area = await screen.findByLabelText('作品笔记正文')
+    const area = await openNoteEditor()
     fireEvent.change(area, { target: { value: '断网期间写下的草稿' } })
     fireEvent.click(screen.getByRole('button', { name: '立即保存' }))
 
@@ -420,9 +430,7 @@ describe('StudyThreadPage draft persistence & recovery', () => {
     })
 
     const view1 = render(<NavHarness />)
-    expect(
-      await screen.findByDisplayValue('关闭窗口前留在 localStorage 的正文'),
-    ).toBeInTheDocument()
+    expect(await openNoteEditor()).toHaveValue('关闭窗口前留在 localStorage 的正文')
     await waitFor(() => {
       expect(updateNoteMock).toHaveBeenCalledWith('note-wu1-1', {
         expectedRevision: 2,
@@ -465,12 +473,12 @@ describe('StudyThreadPage draft persistence & recovery', () => {
     })
 
     const view2 = render(<NavHarness />)
-    expect(await screen.findByDisplayValue('离线分叉后的本地稿件')).toBeInTheDocument()
+    expect(await openNoteEditor()).toHaveValue('离线分叉后的本地稿件')
     expect(await screen.findByRole('alert')).toHaveTextContent('rev.5')
     expect(updateNoteMock).not.toHaveBeenCalled()
 
     // Explicit overwrite saves based on rev.5 -> rev.6
-    fireEvent.click(screen.getByRole('button', { name: '用当前草稿保存为新版本' }))
+    fireEvent.click(screen.getByRole('button', { name: '用当前笔记保存为新版本' }))
     await waitFor(() => {
       expect(updateNoteMock).toHaveBeenCalledWith(
         'note-wu1-1',
@@ -502,9 +510,9 @@ describe('StudyThreadPage draft persistence & recovery', () => {
     getBundleMock.mockResolvedValue(divergedBundle)
 
     render(<NavHarness />)
-    expect(await screen.findByDisplayValue('准备放弃的冲突本地稿')).toBeInTheDocument()
-    fireEvent.click(screen.getByRole('button', { name: '重新载入最新草稿' }))
-    expect(await screen.findByDisplayValue('别处已保存 rev.5 正文')).toBeInTheDocument()
+    expect(await openNoteEditor()).toHaveValue('准备放弃的冲突本地稿')
+    fireEvent.click(screen.getByRole('button', { name: '重新载入最新笔记' }))
+    expect(await openNoteEditor()).toHaveValue('别处已保存 rev.5 正文')
     expect(window.localStorage.getItem(`${STUDY_THREAD_DRAFT_KEY_PREFIX}note-wu1-1`)).toBeNull()
   })
 
@@ -527,13 +535,13 @@ describe('StudyThreadPage draft persistence & recovery', () => {
     await act(async () => {
       secondFast.resolve(makeBundle({ revision: 5, body: '较新服务端 rev.5 内容' }))
     })
-    expect(await screen.findByDisplayValue('较新服务端 rev.5 内容')).toBeInTheDocument()
+    expect(await openNoteEditor()).toHaveValue('较新服务端 rev.5 内容')
 
     // First stale request resolves late with revision 2 -> must NOT overwrite UI
     await act(async () => {
       firstSlow.resolve(makeBundle({ revision: 2, body: '迟到的旧版 rev.2 内容' }))
     })
-    expect(screen.getByDisplayValue('较新服务端 rev.5 内容')).toBeInTheDocument()
+    expect(await openNoteEditor()).toHaveValue('较新服务端 rev.5 内容')
     expect(screen.getByText('已自动保存')).toHaveAttribute('title', '已保存 rev.5')
   })
 })
