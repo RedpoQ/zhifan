@@ -131,15 +131,15 @@ describe('AgentProviderSettings (P1 grouped master-detail + honest auth state)',
       name: 'DeepSeek',
       kind: 'api_key',
       baseUrl: 'https://api.deepseek.com/v1',
-      currentModelId: 'deepseek-flash',
+      firstModel: 'deepseek-flash',
     },
     {
       name: 'OpenCode Go',
       kind: 'subscription',
       baseUrl: 'https://opencode.ai/inference/go/openai/v1',
-      currentModelId: 'glm-5.3-flash',
+      firstModel: 'glm-5.3-flash',
     },
-  ] as const)('saves the $name preset with its endpoint, default model and key', async (preset) => {
+  ] as const)('saves the $name preset with its endpoint, an explicitly enabled model and key', async (preset) => {
     const calls = stubBackend((call) => {
       if (call.path === '/api/agent/providers' && call.method === 'GET') {
         return { body: { providers: [], activeProviderId: null } }
@@ -159,7 +159,13 @@ describe('AgentProviderSettings (P1 grouped master-detail + honest auth state)',
       if (call.path === '/api/agent/providers' && call.method === 'POST') {
         return {
           status: 201,
-          body: provider({ ...preset, models: [{ id: preset.currentModelId }] }),
+          body: provider({
+            name: preset.name,
+            kind: preset.kind,
+            baseUrl: preset.baseUrl,
+            models: [{ id: preset.firstModel }],
+            currentModelId: preset.firstModel,
+          }),
         }
       }
       if (call.path.startsWith('/api/agent/usage/')) {
@@ -194,6 +200,13 @@ describe('AgentProviderSettings (P1 grouped master-detail + honest auth state)',
     expect(keyInput).toHaveAttribute('autocomplete', 'new-password')
 
     fireEvent.change(keyInput, { target: { value: 'sk-secret-value-123' } })
+
+    // 预设是推荐候选：不自动启用，用户逐个启用后才进请求体（#170）。
+    expect(screen.queryByTestId('enabled-model-list')).toBeNull()
+    expect(screen.getByText('还没有启用任何模型。从下方推荐中点「+」逐个启用，或在输入框里填写模型 ID；至少启用一个才能保存。')).toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: `启用 ${preset.firstModel}` }))
+    expect(within(screen.getByTestId('enabled-model-list')).getAllByRole('listitem')).toHaveLength(1)
+
     fireEvent.click(screen.getByRole('button', { name: '保存配置' }))
 
     await waitFor(() => {
@@ -202,11 +215,14 @@ describe('AgentProviderSettings (P1 grouped master-detail + honest auth state)',
 
     const postCall = calls.find((c) => c.path === '/api/agent/providers' && c.method === 'POST')!
     expect(postCall.body).toMatchObject({
-      ...preset,
+      name: preset.name,
+      kind: preset.kind,
+      baseUrl: preset.baseUrl,
       protocol: 'openai-compatible',
       authMode: 'api_key',
       apiKey: 'sk-secret-value-123',
-      models: expect.arrayContaining([{ id: preset.currentModelId }]),
+      currentModelId: preset.firstModel,
+      models: [{ id: preset.firstModel }],
     })
     expect(leakedOutsideTextarea(container, 'sk-secret-value-123')).toBe(false)
   })
@@ -277,7 +293,7 @@ describe('AgentProviderSettings (P1 grouped master-detail + honest auth state)',
     expect(screen.queryByLabelText('API 密钥')).not.toBeInTheDocument()
   })
 
-  it('probes models and lets user toggle probed model pills and set default model', async () => {
+  it('probes models, enables one explicitly, and sets it as the default model', async () => {
     const deepseek = provider()
     const calls = stubBackend((call) => {
       if (call.path === '/api/agent/providers' && call.method === 'GET') {
@@ -318,11 +334,13 @@ describe('AgentProviderSettings (P1 grouped master-detail + honest auth state)',
     fireEvent.click(screen.getByRole('button', { name: /测试连接并获取模型/ }))
 
     await waitFor(() => {
-      expect(screen.getByText('已获取到的模型（点按增删）：')).toBeInTheDocument()
+      expect(screen.getByTestId('recommended-model-list')).toBeInTheDocument()
     })
 
-    fireEvent.click(screen.getByRole('button', { name: '+ deepseek-v3' }))
-    fireEvent.click(screen.getByRole('button', { name: 'deepseek-v3' }))
+    // 探测结果只进推荐候选：不点就不启用。
+    expect(within(screen.getByTestId('recommended-model-list')).getByRole('button', { name: '启用 deepseek-v3' })).toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: '启用 deepseek-v3' }))
+    fireEvent.click(screen.getByRole('button', { name: '设为默认 deepseek-v3' }))
     fireEvent.click(screen.getByRole('button', { name: '保存配置' }))
 
     await waitFor(() => {
@@ -330,7 +348,10 @@ describe('AgentProviderSettings (P1 grouped master-detail + honest auth state)',
     })
 
     const putCall = calls.find((c) => c.path === '/api/agent/providers/deepseek' && c.method === 'PUT')!
-    expect((putCall.body as { currentModelId: string }).currentModelId).toBe('deepseek-v3')
+    expect(putCall.body).toMatchObject({
+      currentModelId: 'deepseek-v3',
+      models: [{ id: 'deepseek-chat' }, { id: 'deepseek-reasoner' }, { id: 'deepseek-v3' }],
+    })
   })
 
   it('imports providers from collapsed advanced config dialog without leaking keys', async () => {
@@ -385,5 +406,97 @@ describe('AgentProviderSettings (P1 grouped master-detail + honest auth state)',
       expect(within(dialog).getByText(/已导入/)).toBeInTheDocument()
     })
     expect(leakedOutsideTextarea(container, 'sk-imported-secret-999')).toBe(false)
+  })
+
+  it('removes an enabled model, saves the shorter list, and does not refill it on reload', async () => {
+    const threeModels = provider({
+      models: [{ id: 'deepseek-chat' }, { id: 'deepseek-reasoner' }, { id: 'deepseek-v3' }],
+      currentModelId: 'deepseek-chat',
+    })
+    let stored = threeModels
+    const calls = stubBackend((call) => {
+      if (call.path === '/api/agent/providers' && call.method === 'GET') {
+        return { body: { providers: [stored], activeProviderId: 'deepseek' } }
+      }
+      if (call.path === '/api/agent/capability') {
+        return { body: { ...readyCapability, activeProviderId: 'deepseek' } }
+      }
+      if (call.path === '/api/agent/providers/deepseek' && call.method === 'PUT') {
+        const body = call.body as { models: { id: string }[]; currentModelId: string | null }
+        stored = provider({ models: body.models, currentModelId: body.currentModelId })
+        return { body: stored }
+      }
+      if (call.path.startsWith('/api/agent/usage/')) {
+        return { body: { ...emptyUsage, groupBy: call.path.endsWith('by-model') ? 'model' : 'day' } }
+      }
+      return { status: 404 }
+    })
+
+    const first = render(<AgentProviderSettings />)
+    await screen.findByRole('heading', { name: 'DeepSeek' })
+
+    // 每个已启用模型都有自己的移除入口，和「设为默认」分开。
+    fireEvent.click(screen.getByRole('button', { name: '移除 deepseek-reasoner' }))
+    expect(screen.queryByRole('button', { name: '设为默认 deepseek-reasoner' })).toBeNull()
+
+    fireEvent.click(screen.getByRole('button', { name: '保存配置' }))
+    await waitFor(() => {
+      expect(calls.some((c) => c.path === '/api/agent/providers/deepseek' && c.method === 'PUT')).toBe(true)
+    })
+    const putCall = calls.find((c) => c.path === '/api/agent/providers/deepseek' && c.method === 'PUT')!
+    expect(putCall.body).toMatchObject({
+      currentModelId: 'deepseek-chat',
+      models: [{ id: 'deepseek-chat' }, { id: 'deepseek-v3' }],
+    })
+
+    // 「重进页面」= 用后端真实保存后的配置重新挂载，被移除的模型不能回填。
+    first.unmount()
+    render(<AgentProviderSettings />)
+    await screen.findByRole('heading', { name: 'DeepSeek' })
+    const enabled = within(screen.getByTestId('enabled-model-list')).getAllByRole('listitem')
+    expect(enabled.map((row) => row.getAttribute('data-model-id'))).toEqual([
+      'deepseek-chat',
+      'deepseek-v3',
+    ])
+  })
+
+  it('filters both the enabled and recommended lists by model id', async () => {
+    stubBackend((call) => {
+      if (call.path === '/api/agent/providers' && call.method === 'GET') {
+        return { body: { providers: [], activeProviderId: null } }
+      }
+      if (call.path === '/api/agent/capability') {
+        return { body: { ...readyCapability } }
+      }
+      if (call.path.startsWith('/api/agent/usage/')) {
+        return { body: { ...emptyUsage, groupBy: call.path.endsWith('by-model') ? 'model' : 'day' } }
+      }
+      return { status: 404 }
+    })
+
+    render(<AgentProviderSettings />)
+    await screen.findByRole('heading', { name: 'DeepSeek' })
+
+    // OpenCode Go 有 12 个推荐模型，超过阈值才出现搜索框。
+    fireEvent.click(screen.getByRole('button', { name: /OpenCode Go/ }))
+    await screen.findByRole('heading', { name: 'OpenCode Go' })
+
+    expect(screen.queryByTestId('enabled-model-list')).toBeNull()
+    const recommended = screen.getByTestId('recommended-model-list')
+    expect(within(recommended).getAllByRole('button')).toHaveLength(12)
+    expect(within(recommended).queryByRole('button', { name: '启用 hu' })).toBeNull()
+
+    fireEvent.click(within(recommended).getByRole('button', { name: '启用 qwen4-max' }))
+    const search = screen.getByLabelText('搜索模型')
+    fireEvent.change(search, { target: { value: 'QWEN4' } })
+
+    const enabled = within(screen.getByTestId('enabled-model-list')).getAllByRole('listitem')
+    expect(enabled.map((row) => row.getAttribute('data-model-id'))).toEqual(['qwen4-max'])
+    // 过滤后没有候选就不渲染推荐区，而不是渲染一个空壳。
+    expect(screen.queryByTestId('recommended-model-list')).toBeNull()
+
+    fireEvent.change(search, { target: { value: 'zzz-nothing' } })
+    expect(screen.getByText(/没有匹配的模型 ID/)).toBeInTheDocument()
+    expect(screen.queryByTestId('enabled-model-list')).toBeNull()
   })
 })

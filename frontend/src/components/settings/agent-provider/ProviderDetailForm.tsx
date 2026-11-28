@@ -1,11 +1,12 @@
 import { useState } from 'react'
-import { Check, CheckCircle2, ChevronDown, ChevronRight, Eye, EyeOff, Plus, RefreshCw } from 'lucide-react'
+import { CheckCircle2, ChevronDown, ChevronRight, Eye, EyeOff, RefreshCw } from 'lucide-react'
 
 import { Button } from '@/components/ui/button'
 import { SUBSECTION_TITLE } from '@/components/ui/typography'
 import { createAgentProvider, deleteAgentProvider, testAgentProvider, updateAgentProvider } from '@/lib/api'
 import type { AgentProvider, AgentProviderAuthMode, AgentProviderConnectionTest } from '@/lib/api-types'
 import { connectionTone, describeConnectionTest } from './format'
+import { ProviderModelEditor } from './ProviderModelEditor'
 import {
   PROVIDER_KIND_LABELS,
   PROVIDER_PROTOCOL_LABELS,
@@ -43,6 +44,7 @@ interface ProviderDetailFormProps {
 function initialValues(provider: AgentProvider | null, preset?: VendorPreset | null): ProviderFormValues {
   if (provider) return formValuesFromProvider(provider)
   if (preset) {
+    // 预设只填连接参数：推荐模型不是「默认启用」的模型（#170）。
     return {
       ...emptyProviderForm(),
       name: preset.name,
@@ -50,8 +52,6 @@ function initialValues(provider: AgentProvider | null, preset?: VendorPreset | n
       protocol: preset.protocol,
       authMode: preset.authMode,
       baseUrl: preset.baseUrl,
-      modelsText: preset.defaultModels.join('\n'),
-      currentModelId: preset.defaultModels[0] ?? '',
     }
   }
   return emptyProviderForm()
@@ -76,7 +76,6 @@ export function ProviderDetailForm({
   const [confirmingDelete, setConfirmingDelete] = useState(false)
   const [deleting, setDeleting] = useState(false)
   const [advancedOpen, setAdvancedOpen] = useState(false)
-  const [customModelInput, setCustomModelInput] = useState('')
   const fieldId = `provider-${provider?.providerId ?? preset?.id ?? 'new'}`
 
   function update<K extends keyof ProviderFormValues>(key: K, value: ProviderFormValues[K]) {
@@ -138,29 +137,27 @@ export function ProviderDetailForm({
   }
 
   const modelIds = parseModelIds(values.modelsText)
+  // 空 `currentModelId` + 非空列表 = 后端会拿第一个当默认（`toProviderRequest` 同规则），
+  // 所以界面显示第一个，零模型时才是真正的「未设置」。
   const activeModel = values.currentModelId || modelIds[0] || ''
   const isLocal = values.authMode === 'local_no_key'
 
-  function toggleModelId(id: string) {
-    const exists = modelIds.includes(id)
-    const next = exists ? modelIds.filter((item) => item !== id) : [...modelIds, id]
-    if (next.length === 0) return
-    update('modelsText', next.join('\n'))
-    if (exists && values.currentModelId === id) {
-      update('currentModelId', next[0] ?? '')
+  /** 「启用」只加模型；从零模型启用第一个时才顺手把它设成默认。 */
+  function enableModel(id: string) {
+    if (modelIds.includes(id)) return
+    update('modelsText', [...modelIds, id].join('\n'))
+    if (modelIds.length === 0 && !values.currentModelId) {
+      update('currentModelId', id)
     }
   }
 
-  function addCustomModel() {
-    const id = customModelInput.trim()
-    if (!id) return
-    if (!modelIds.includes(id)) {
-      update('modelsText', [...modelIds, id].join('\n'))
+  /** 「移除」只减模型；删掉的正好是默认模型时，默认顺延给剩下的第一个。 */
+  function removeModel(id: string) {
+    const next = modelIds.filter((item) => item !== id)
+    update('modelsText', next.join('\n'))
+    if (values.currentModelId === id) {
+      update('currentModelId', next[0] ?? '')
     }
-    if (!values.currentModelId) {
-      update('currentModelId', id)
-    }
-    setCustomModelInput('')
   }
 
   const authSummary = provider
@@ -176,8 +173,13 @@ export function ProviderDetailForm({
         ? { background: 'var(--warning-bg)', color: 'var(--warning-text)' }
         : { background: 'var(--surface-soft)', color: 'var(--secondary)' }
 
-  const probedModels =
-    probe?.status === 'done' && probe.result.modelIds.length > 0 ? probe.result.modelIds : []
+  // 推荐候选 = 预设推荐 ∪ 探测结果，永远只是候选：启用与否由用户逐个决定。
+  const recommendedModels = [
+    ...new Set([
+      ...(preset?.recommendedModels ?? []),
+      ...(probe?.status === 'done' ? probe.result.modelIds : []),
+    ]),
+  ]
   // The sentence and the colour must agree: a readable list whose chat was
   // refused is not a success, or only the colour gets read (#173).
   const probeTone = probe?.status === 'done' ? connectionTone(probe.result) : null
@@ -322,82 +324,17 @@ export function ProviderDetailForm({
         {errors.baseUrl ? <p className={FIELD_ERROR}>{errors.baseUrl}</p> : null}
       </div>
 
-      {/* 模型选择胶囊（点击设为默认） + 手动/探测增删 */}
-      <div className="space-y-2.5">
-        <div className="flex items-center justify-between text-xs">
-          <span className="font-medium text-[var(--ink)]">可用模型（点击设为默认）</span>
-          <span className="text-[var(--secondary)]">默认：{activeModel || '未选'}</span>
-        </div>
-
-        <div className="flex flex-wrap gap-1.5">
-          {modelIds.map((id) => {
-            const isDef = activeModel === id
-            return (
-              <button
-                key={id}
-                type="button"
-                onClick={() => update('currentModelId', id)}
-                className="inline-flex h-8 items-center gap-1 rounded-control px-2.5 text-xs font-medium transition-colors"
-                style={{
-                  background: isDef ? 'var(--secondary-container)' : 'var(--surface-soft)',
-                  border: `1px solid ${isDef ? 'var(--brand-border)' : 'var(--border)'}`,
-                  color: isDef ? 'var(--primary)' : 'var(--ink)',
-                }}
-              >
-                {isDef ? <Check className="h-3 w-3 shrink-0" aria-hidden="true" /> : null}
-                <span>{id}</span>
-              </button>
-            )
-          })}
-        </div>
-        {errors.models ? <p className={FIELD_ERROR}>{errors.models}</p> : null}
-
-        {probedModels.length > 0 ? (
-          <div className="space-y-1.5 pt-1">
-            <p className="text-xs text-[var(--secondary)]">已获取到的模型（点按增删）：</p>
-            <div className="flex flex-wrap gap-1.5">
-              {probedModels.map((id) => {
-                const enabled = modelIds.includes(id)
-                return (
-                  <button
-                    key={id}
-                    type="button"
-                    onClick={() => toggleModelId(id)}
-                    className="inline-flex h-8 items-center rounded-control border border-[var(--border)] px-2.5 text-xs transition-colors"
-                    style={{
-                      background: enabled ? 'var(--panel-bg)' : 'var(--surface-soft)',
-                      color: enabled ? 'var(--primary)' : 'var(--secondary)',
-                    }}
-                  >
-                    {enabled ? '✓ ' : '+ '}
-                    {id}
-                  </button>
-                )
-              })}
-            </div>
-          </div>
-        ) : null}
-
-        <div className="flex items-center gap-2 pt-1">
-          <input
-            value={customModelInput}
-            onChange={(event) => setCustomModelInput(event.target.value)}
-            onKeyDown={(event) => {
-              if (event.key === 'Enter') {
-                event.preventDefault()
-                addCustomModel()
-              }
-            }}
-            placeholder="输入其他模型名称…"
-            aria-label="补充模型名称"
-            className="h-8 min-w-0 flex-1 rounded-control border border-[var(--field-border)] bg-[var(--panel-bg)] px-2.5 text-xs text-[var(--ink)] outline-none"
-          />
-          <Button type="button" variant="secondary" className="h-8 min-h-0 px-2.5 text-xs" onClick={addCustomModel}>
-            <Plus className="h-3.5 w-3.5" aria-hidden="true" />
-            添加
-          </Button>
-        </div>
-      </div>
+      {/* 模型：启用集合（设为默认 / 移除独立）、推荐候选（逐个启用）、可选搜索 */}
+      <ProviderModelEditor
+        fieldId={fieldId}
+        enabledModels={modelIds}
+        defaultModelId={activeModel}
+        recommendedModels={recommendedModels}
+        error={errors.models}
+        onSetDefault={(id) => update('currentModelId', id)}
+        onAdd={enableModel}
+        onRemove={removeModel}
+      />
 
       {/* 折叠高级连接参数 */}
       <div className="border-t border-[var(--border-soft)] pt-3">
