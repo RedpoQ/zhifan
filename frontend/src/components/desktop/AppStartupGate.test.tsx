@@ -3,10 +3,14 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import * as desktopApi from '@/lib/desktop-api'
 import {
+  POLL_BACKOFF_SCHEDULE_MS,
   POLL_INTERVAL_MS,
   SLOW_THRESHOLD_MS,
+  STARTUP_EXIT_DURATION_MS,
+  STARTUP_REVEAL_DELAY_MS,
   START_TIMEOUT_MS,
   deriveStartupView,
+  nextPollDelayMs,
 } from '@/lib/desktop-startup'
 import { AppStartupGate } from './AppStartupGate'
 
@@ -386,5 +390,120 @@ describe('AppStartupGate', () => {
     })
 
     expect(getBackendStatus.mock.calls.length).toBe(callsBeforeUnmount)
+  })
+
+  it('computes front-loaded fast backoff schedule before falling back to 2s polling', () => {
+    expect(POLL_BACKOFF_SCHEDULE_MS).toEqual([200, 400, 800, 1600, 2000])
+    expect(nextPollDelayMs(0)).toBe(200)
+    expect(nextPollDelayMs(1)).toBe(400)
+    expect(nextPollDelayMs(2)).toBe(800)
+    expect(nextPollDelayMs(3)).toBe(1600)
+    expect(nextPollDelayMs(4)).toBe(2000)
+    expect(nextPollDelayMs(99)).toBe(2000)
+  })
+
+  it('polls on fast backoff intervals (200ms -> 400ms -> 800ms) during cold start', async () => {
+    vi.useFakeTimers()
+    getBackendStatus.mockResolvedValue(
+      backendStatus({ running: false, healthy: false, status: 'starting' }),
+    )
+
+    renderGate()
+    await flush()
+    expect(getBackendStatus).toHaveBeenCalledTimes(1)
+
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(200)
+    })
+    expect(getBackendStatus).toHaveBeenCalledTimes(2)
+
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(400)
+    })
+    expect(getBackendStatus).toHaveBeenCalledTimes(3)
+
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(800)
+    })
+    expect(getBackendStatus).toHaveBeenCalledTimes(4)
+  })
+
+  it('renders formal vector BrandLogo and 2px progress bar, suppresses splash <150ms, and fades in/out around 150ms', async () => {
+    vi.useFakeTimers()
+    getBackendStatus.mockResolvedValue(
+      backendStatus({ running: false, healthy: false, status: 'starting' }),
+    )
+
+    renderGate()
+    await flush()
+
+    // <150ms: splash stays invisible to avoid flash
+    expect(gate()).toHaveAttribute('data-splash-visible', 'false')
+    expect(screen.getByTestId('brand-logo').tagName.toLowerCase()).toBe('svg')
+    expect(screen.getByTestId('startup-indicator')).toHaveClass('h-[2px]')
+    expect(screen.queryByText('知')).not.toBeInTheDocument()
+
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(STARTUP_REVEAL_DELAY_MS)
+    })
+    expect(gate()).toHaveAttribute('data-splash-visible', 'true')
+
+    // Transition to ready on the next poll (at t=200ms, 50ms after reveal) -> mounts workspace + 150ms fade-out overlay
+    getBackendStatus.mockResolvedValue(backendStatus())
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(50)
+    })
+    expect(screen.getByTestId('workspace')).toBeInTheDocument()
+    expect(screen.getByTestId('startup-exit-overlay')).toBeInTheDocument()
+
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(STARTUP_EXIT_DURATION_MS)
+    })
+    expect(screen.queryByTestId('startup-exit-overlay')).not.toBeInTheDocument()
+  })
+
+  it('renders minimal single-column error screen with clipboard copy, Enter retry, and Esc diagnostics collapse', async () => {
+    const writeText = vi.fn().mockResolvedValue(undefined)
+    Object.defineProperty(navigator, 'clipboard', {
+      configurable: true,
+      value: { writeText },
+    })
+
+    getBackendStatus
+      .mockResolvedValueOnce(
+        backendStatus({
+          running: false,
+          healthy: false,
+          status: 'error',
+          last_error: 'Address already in use (os error 10048)',
+          recent_logs: ['[auto-start] port 8010 busy'],
+        }),
+      )
+      .mockResolvedValue(backendStatus())
+
+    renderGate()
+    const recovery = await screen.findByTestId('desktop-startup-gate')
+    expect(recovery).toHaveAttribute('data-state', 'error')
+    expect(recovery.querySelector('header')).toBeNull()
+    expect(screen.queryByText('本地优先的个人主动学习工作台')).not.toBeInTheDocument()
+    expect(screen.queryByText('知返桌面版')).not.toBeInTheDocument()
+    expect(screen.getByTestId('brand-logo')).toBeInTheDocument()
+
+    // Open diagnostics & copy
+    fireEvent.click(diagnosticsButton())
+    expect(diagnostics()).toHaveAttribute('open')
+    const copyBtn = screen.getByTestId('copy-diagnostics-button')
+    fireEvent.click(copyBtn)
+    await waitFor(() => expect(writeText).toHaveBeenCalledTimes(1))
+    expect(writeText.mock.calls[0]?.[0]).toContain('[auto-start] port 8010 busy')
+    expect(copyBtn).toHaveTextContent('已复制')
+
+    // Esc collapses diagnostics
+    fireEvent.keyDown(window, { key: 'Escape' })
+    expect(diagnostics()).not.toHaveAttribute('open')
+
+    // Enter triggers retry and enters workspace
+    fireEvent.keyDown(window, { key: 'Enter' })
+    expect(await screen.findByTestId('workspace')).toBeInTheDocument()
   })
 })

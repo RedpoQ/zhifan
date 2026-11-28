@@ -6,25 +6,32 @@ import {
   type ReactNode,
   type Ref,
 } from 'react'
+import { Check, Copy } from 'lucide-react'
 
-import { SURFACE_SECTION } from '@/components/ui/surface'
+import { BrandLogo } from '@/components/ui/BrandLogo'
+import { Icon } from '@/components/ui/icon'
 import { getBackendStatus, startBackend, type BackendStatus } from '@/lib/desktop-api'
 import {
-  POLL_INTERVAL_MS,
   SLOW_THRESHOLD_MS,
+  STARTUP_EXIT_DURATION_MS,
+  STARTUP_REVEAL_DELAY_MS,
   START_TIMEOUT_MS,
   deriveStartupView,
+  formatStartupDiagnostics,
+  nextPollDelayMs,
   type StartupGateFailure,
+  type StartupView,
 } from '@/lib/desktop-startup'
 
 /**
- * 桌面端启动门：普通启动不再经过启动台，窗口出现后直接在这里等待本地服务，
- * 就绪后渲染应用工作台。
+ * 桌面端启动门：窗口出现后以与原生窗口一致的 --app-bg 底色等待本地服务，
+ * 150ms 内就绪则无动画直接进入工作台，超过 150ms 再淡入极简启动画布，
+ * 就绪后 150ms 轻淡出切入工作台。
  *
  * 单一事实来源是 Rust 的 `get_backend_status`；本组件只做三件事：
  * 1. 首次读到 stopped 时发起一次 `start_backend`（Rust setup 已尝试启动，这里只兜底）；
- * 2. 每 2s 轮询同一份状态，由 `deriveStartupView` 派生 initializing / ready / error；
- * 3. 失败时提供重试与诊断，不自动无限重试。
+ * 2. 前段快退避轮询（200ms → 400ms → 800ms → 1600ms → 2000ms），由 `deriveStartupView` 派生状态；
+ * 3. 失败时提供居中单栏极简恢复画布（Enter 重试、Esc 收起诊断、复制诊断信息）。
  *
  * 不读取 AI 配置：没有 API Key 不影响进入基础学习。
  */
@@ -33,37 +40,84 @@ export interface AppStartupGateProps {
   children: ReactNode
 }
 
-interface DiagnosticsPanelProps {
-  status: BackendStatus | null
-  logs: string[]
-  detailsRef: Ref<HTMLDetailsElement>
-  /** slow 态展开显示；错误恢复界面仍由「查看诊断」按钮就地展开。 */
-  open?: boolean
+function prefersReducedMotion(): boolean {
+  if (typeof window === 'undefined' || typeof window.matchMedia !== 'function') return false
+  return window.matchMedia('(prefers-reduced-motion: reduce)').matches
 }
 
-function DiagnosticsPanel({ status, logs, detailsRef, open }: DiagnosticsPanelProps) {
+interface DiagnosticsPanelProps {
+  status: BackendStatus | null
+  view: StartupView
+  logs: string[]
+  detailsRef: Ref<HTMLDetailsElement>
+  open: boolean
+  onToggle?: (open: boolean) => void
+}
+
+function DiagnosticsPanel({
+  status,
+  view,
+  logs,
+  detailsRef,
+  open,
+  onToggle,
+}: DiagnosticsPanelProps) {
+  const [copyState, setCopyState] = useState<'idle' | 'copied' | 'failed'>('idle')
+
+  const handleCopy = useCallback(async () => {
+    const text = formatStartupDiagnostics(status, view)
+    try {
+      if (typeof navigator !== 'undefined' && navigator.clipboard?.writeText) {
+        await navigator.clipboard.writeText(text)
+        setCopyState('copied')
+      } else {
+        setCopyState('failed')
+      }
+    } catch {
+      setCopyState('failed')
+    }
+  }, [status, view])
+
+  useEffect(() => {
+    if (copyState === 'idle') return
+    const timer = window.setTimeout(() => setCopyState('idle'), 2000)
+    return () => window.clearTimeout(timer)
+  }, [copyState])
+
   return (
     <details
       ref={detailsRef}
       open={open}
-      className={`${SURFACE_SECTION} px-5 py-5 text-left`}
+      onToggle={(event) => onToggle?.(event.currentTarget.open)}
+      className="w-full text-left"
     >
-      <summary className="-my-1.5 inline-flex min-h-6 cursor-pointer items-center py-1.5 list-none text-sm font-medium text-[var(--primary-dark)]">
-        高级诊断
-      </summary>
-      <div className="mt-4 space-y-4 text-sm text-[var(--secondary)]">
-        <div>
-          <p className="font-medium text-[var(--ink)]">本地服务</p>
-          <p className="mt-1">状态：{status?.status ?? '未知'}</p>
-          <p className="mt-1">服务检查：{status ? (status.healthy ? '通过' : '未通过') : '未知'}</p>
-          <p className="mt-1">
-            最近错误：{status?.last_error ?? status?.last_health_error ?? status?.message ?? '暂无'}
-          </p>
-        </div>
+      <summary className="sr-only">高级诊断</summary>
+      {open ? (
+        <div className="mt-4 space-y-3 rounded-card bg-[var(--surface-soft)] p-4 text-sm text-[var(--secondary)]">
+          <div className="flex items-center justify-between gap-3">
+            <p className="text-xs font-medium text-[var(--ink)]">诊断信息</p>
+            <button
+              type="button"
+              onClick={() => void handleCopy()}
+              data-testid="copy-diagnostics-button"
+              className="inline-flex h-8 min-h-8 items-center gap-1 rounded-control px-2 text-xs font-medium text-[var(--secondary)] transition-colors hover:bg-[var(--state-hover)] hover:text-[var(--ink)]"
+            >
+              <Icon icon={copyState === 'copied' ? Check : Copy} className="h-5 w-5" />
+              <span>
+                {copyState === 'copied' ? '已复制' : copyState === 'failed' ? '复制失败' : '复制诊断信息'}
+              </span>
+            </button>
+          </div>
 
-        <div>
-          <p className="font-medium text-[var(--ink)]">最近日志</p>
-          <div className="mt-3 max-h-56 overflow-y-auto rounded-card bg-[var(--surface-soft)] p-4">
+          <div className="grid grid-cols-2 gap-x-4 gap-y-1 text-xs">
+            <p>服务状态：{status?.status ?? '未知'}</p>
+            <p>健康检查：{status ? (status.healthy ? '通过' : '未通过') : '未知'}</p>
+            <p className="col-span-2 break-words">
+              最近错误：{status?.last_error ?? status?.last_health_error ?? status?.message ?? '暂无'}
+            </p>
+          </div>
+
+          <div className="select-text max-h-48 overflow-y-auto rounded-control bg-[var(--app-bg)] p-3">
             {logs.length > 0 ? (
               <div className="space-y-1 font-mono text-xs text-[var(--secondary)]">
                 {logs.slice(0, 50).map((log, index) => (
@@ -71,14 +125,15 @@ function DiagnosticsPanel({ status, logs, detailsRef, open }: DiagnosticsPanelPr
                 ))}
               </div>
             ) : (
-              <p className="text-sm text-[var(--secondary)]">暂无日志</p>
+              <p className="font-mono text-xs text-[var(--muted)]">暂无日志</p>
             )}
           </div>
-          <p className="mt-3 text-xs leading-6 text-[var(--secondary)]">
-            以上是内存里的最近运行日志（不写盘、不上传），可能包含本机路径。启动流程还会把固定事件代码写入应用日志目录，有界轮转；路径与清除入口在 设置 → 本地服务状态与日志 里。
+
+          <p className="text-xs leading-5 text-[var(--muted)]">
+            以上为内存中的最近运行日志（不写盘、不上传）。固定事件日志位于应用日志目录，可在 设置 → 运行与诊断 查看或清除。
           </p>
         </div>
-      </div>
+      ) : null}
     </details>
   )
 }
@@ -89,33 +144,63 @@ export function AppStartupGate({ children }: AppStartupGateProps) {
   const [timedOut, setTimedOut] = useState(false)
   const [readFailed, setReadFailed] = useState(false)
   const [startFailed, setStartFailed] = useState(false)
+  const [splashVisible, setSplashVisible] = useState(false)
+  const [exitFading, setExitFading] = useState(false)
+  const [diagnosticsOpen, setDiagnosticsOpen] = useState(false)
   // slow 态点「查看诊断」后才挂载诊断面板；初始阶段不出现诊断。
   const [diagnosticsRequested, setDiagnosticsRequested] = useState(false)
-  // 每次重试自增：重置慢启动/超时计时，并重启轮询。
+  // 每次重试自增：重置慢启动/超时计时，并重启快退避轮询。
   const [attempt, setAttempt] = useState(0)
 
   const mountedRef = useRef(true)
   const readingRef = useRef(false)
   const startInFlightRef = useRef(false)
-  // 一次启动循环内最多自动发起一次 start_backend，失败后不自动无限重试。
   const startAttemptedRef = useRef(false)
+  const splashVisibleRef = useRef(false)
+  const exitTimerRef = useRef<number | undefined>(undefined)
   const diagnosticsRef = useRef<HTMLDetailsElement>(null)
+
+  useEffect(() => {
+    splashVisibleRef.current = splashVisible
+  }, [splashVisible])
+
+  useEffect(() => {
+    return () => {
+      if (exitTimerRef.current !== undefined) {
+        window.clearTimeout(exitTimerRef.current)
+        exitTimerRef.current = undefined
+      }
+    }
+  }, [])
 
   useEffect(() => {
     mountedRef.current = true
     let cancelled = false
+    let pollIndex = 0
 
-    // 定时器由 effect 持有，ready 后连同轮询一起清掉：应用运行期间不再发 IPC。
+    let revealTimer: number | undefined
     let slowTimer: number | undefined
     let timeoutTimer: number | undefined
     let pollTimer: number | undefined
+
     function stopTimers() {
+      if (revealTimer !== undefined) window.clearTimeout(revealTimer)
       if (slowTimer !== undefined) window.clearTimeout(slowTimer)
       if (timeoutTimer !== undefined) window.clearTimeout(timeoutTimer)
-      if (pollTimer !== undefined) window.clearInterval(pollTimer)
+      if (pollTimer !== undefined) window.clearTimeout(pollTimer)
+      revealTimer = undefined
       slowTimer = undefined
       timeoutTimer = undefined
       pollTimer = undefined
+    }
+
+    function scheduleNextPoll() {
+      if (cancelled) return
+      const delay = nextPollDelayMs(pollIndex)
+      pollIndex += 1
+      pollTimer = window.setTimeout(() => {
+        void poll()
+      }, delay)
     }
 
     async function startIfStopped(next: BackendStatus) {
@@ -126,8 +211,6 @@ export function AppStartupGate({ children }: AppStartupGateProps) {
       startAttemptedRef.current = true
       startInFlightRef.current = true
       try {
-        // Rust's start call is serialized on a lifecycle lock and can take a while;
-        // it must not block the status polling loop.
         await startBackend()
       } catch {
         if (!cancelled) setStartFailed(true)
@@ -137,41 +220,59 @@ export function AppStartupGate({ children }: AppStartupGateProps) {
     }
 
     async function poll() {
-      if (readingRef.current) return
+      if (readingRef.current) {
+        scheduleNextPoll()
+        return
+      }
       readingRef.current = true
+      let ready = false
       try {
         const next = await getBackendStatus()
         if (cancelled) return
+        if (next.running && next.healthy) {
+          ready = true
+          stopTimers()
+          // 仅当启动页已淡入（>150ms）时再执行 150ms 轻淡出；150ms 内就绪直接切入工作台。
+          if (splashVisibleRef.current && !prefersReducedMotion()) {
+            setExitFading(true)
+            if (exitTimerRef.current !== undefined) window.clearTimeout(exitTimerRef.current)
+            exitTimerRef.current = window.setTimeout(() => {
+              exitTimerRef.current = undefined
+              if (mountedRef.current) setExitFading(false)
+            }, STARTUP_EXIT_DURATION_MS)
+          }
+          setStatus(next)
+          setReadFailed(false)
+          setStartFailed(false)
+          return
+        }
         setStatus(next)
         setReadFailed(false)
         // 只有真正有进展才清掉启动失败：stopped 说明 start_backend 没拉起服务。
-        if (next.running || next.status === 'starting') setStartFailed(false)
-        if (next.running && next.healthy) {
-          // 就绪就是终点：停掉轮询与 slow/timeout 计时器，不再制造并行状态。
-          stopTimers()
-          return
-        }
-        // 启动请求不阻塞轮询：Rust 的启动调用内部有生命周期锁，可能持续数秒。
+        if (next.status === 'starting') setStartFailed(false)
         void startIfStopped(next)
       } catch {
         if (cancelled) return
         setReadFailed(true)
       } finally {
         readingRef.current = false
+        if (!cancelled && !ready) {
+          scheduleNextPoll()
+        }
       }
     }
 
-    void poll()
-
+    revealTimer = window.setTimeout(() => {
+      if (!cancelled) setSplashVisible(true)
+    }, STARTUP_REVEAL_DELAY_MS)
     slowTimer = window.setTimeout(() => {
       if (!cancelled) setSlow(true)
     }, SLOW_THRESHOLD_MS)
     timeoutTimer = window.setTimeout(() => {
       if (!cancelled) setTimedOut(true)
     }, START_TIMEOUT_MS)
-    pollTimer = window.setInterval(() => {
-      void poll()
-    }, POLL_INTERVAL_MS)
+
+    void poll()
 
     return () => {
       cancelled = true
@@ -186,11 +287,17 @@ export function AppStartupGate({ children }: AppStartupGateProps) {
   const handleRetry = useCallback(() => {
     if (startInFlightRef.current) return
 
-    // 重新开始计时与轮询；重置失败标记由事件处理完成，避免在 effect 里同步改状态。
+    if (exitTimerRef.current !== undefined) {
+      window.clearTimeout(exitTimerRef.current)
+      exitTimerRef.current = undefined
+    }
     setSlow(false)
     setTimedOut(false)
     setReadFailed(false)
     setStartFailed(false)
+    setSplashVisible(false)
+    setExitFading(false)
+    setDiagnosticsOpen(false)
     setDiagnosticsRequested(false)
 
     // starting 阶段（Rust 正在启动）不重复 start，只重新开始计时与轮询。
@@ -211,127 +318,175 @@ export function AppStartupGate({ children }: AppStartupGateProps) {
     setAttempt((value) => value + 1)
   }, [status])
 
-  const revealDiagnostics = useCallback(() => {
-    const details = diagnosticsRef.current
-    if (!details) return
-    details.open = true
-    details.scrollIntoView?.({ behavior: 'smooth', block: 'start' })
+  const toggleDiagnostics = useCallback(() => {
+    setDiagnosticsOpen((prev) => !prev)
   }, [])
 
   const requestDiagnostics = useCallback(() => {
-    setDiagnosticsRequested(true)
+    setDiagnosticsRequested((prev) => !prev)
   }, [])
 
+  // 错误恢复页键盘捷径：Enter 重试，Esc 收起诊断面板。
+  useEffect(() => {
+    if (view.phase === 'ready') return
+
+    function onKeyDown(event: globalThis.KeyboardEvent) {
+      if (event.isComposing || event.metaKey || event.ctrlKey || event.altKey) return
+
+      if (event.key === 'Escape') {
+        if (diagnosticsOpen || diagnosticsRequested) {
+          event.preventDefault()
+          setDiagnosticsOpen(false)
+          setDiagnosticsRequested(false)
+        }
+        return
+      }
+
+      if (event.key === 'Enter' && view.phase === 'error') {
+        const active = document.activeElement
+        if (
+          active instanceof HTMLElement &&
+          active.closest('button, a, summary, input, textarea, select')
+        ) {
+          return
+        }
+        event.preventDefault()
+        handleRetry()
+      }
+    }
+
+    window.addEventListener('keydown', onKeyDown)
+    return () => window.removeEventListener('keydown', onKeyDown)
+  }, [diagnosticsOpen, diagnosticsRequested, handleRetry, view.phase])
+
   if (view.phase === 'ready') {
-    return <>{children}</>
+    if (!exitFading) {
+      return <>{children}</>
+    }
+    return (
+      <>
+        {children}
+        <div
+          aria-hidden="true"
+          data-testid="startup-exit-overlay"
+          className="pointer-events-none fixed inset-0 z-50 flex flex-col items-center justify-center gap-6 bg-[var(--app-bg)] px-6 opacity-0 transition-opacity duration-150 ease-[var(--ease-desktop)]"
+        >
+          <BrandLogo size="lg" />
+          <div className="h-[2px] w-[120px] overflow-hidden rounded-full bg-[var(--track)]">
+            <div className="h-full w-full rounded-full bg-[var(--primary)]" />
+          </div>
+        </div>
+      </>
+    )
   }
 
   const logs = status?.recent_logs ?? []
 
-  // 初始/慢启动：轻量全屏启动动画，没有卡片、标题和诊断。
+  // 初始 / 慢启动：同色画布居中单栏，无卡片、无多行叠字；超过 150ms 后淡入。
   if (view.phase === 'initializing') {
     return (
       <div
         data-testid="desktop-startup-gate"
         data-state={view.phase}
-        className="flex min-h-screen flex-col items-center justify-center gap-6 bg-[var(--surface)] px-6 text-center"
+        data-splash-visible={splashVisible ? 'true' : 'false'}
+        className={`flex min-h-dvh flex-col items-center justify-center bg-[var(--app-bg)] px-6 py-8 text-center transition-opacity duration-150 ease-[var(--ease-desktop)] ${
+          splashVisible ? 'opacity-100' : 'pointer-events-none opacity-0'
+        }`}
       >
-        <div className="flex h-16 w-16 items-center justify-center rounded-full bg-[var(--primary)] text-2xl font-bold text-[var(--on-primary)]">
-          知
-        </div>
+        <div className="flex w-full max-w-sm flex-col items-center gap-6">
+          <BrandLogo size="lg" />
 
-        <div
-          role="status"
-          aria-live="polite"
-          aria-busy="true"
-          data-testid="startup-status"
-          className="space-y-3"
-        >
-          <p className="text-xl font-semibold text-[var(--ink)]">{view.title}</p>
-          <p className="text-sm leading-7 text-[var(--secondary)]">{view.message}</p>
           <div
             aria-hidden="true"
             data-testid="startup-indicator"
-            className="flex items-center justify-center gap-1.5 pt-1"
+            className="h-[2px] w-[120px] overflow-hidden rounded-full bg-[var(--track)]"
           >
-            <span className="h-2 w-2 animate-pulse rounded-full bg-[var(--primary)]" />
-            <span className="h-2 w-2 animate-pulse rounded-full bg-[var(--primary)] [animation-delay:150ms]" />
-            <span className="h-2 w-2 animate-pulse rounded-full bg-[var(--primary)] [animation-delay:300ms]" />
+            <div className="startup-progress-bar" />
           </div>
-        </div>
 
-        {view.slow && (
-          <div className="space-y-4">
-            <p className="text-sm text-[var(--secondary)]">仍在准备本地服务</p>
-            <button
-              type="button"
-              onClick={requestDiagnostics}
-              className="rounded-control border border-[var(--border)] px-5 py-2 text-sm font-medium text-[var(--ink)] transition-colors hover:border-[var(--primary)]"
-            >
-              查看诊断
-            </button>
-            {diagnosticsRequested && (
-              <DiagnosticsPanel status={status} logs={logs} detailsRef={diagnosticsRef} open />
-            )}
+          <div
+            role="status"
+            aria-live="polite"
+            aria-busy="true"
+            data-testid="startup-status"
+            className="w-full"
+          >
+            <p className="text-sm text-[var(--secondary)]">{view.message}</p>
           </div>
-        )}
+
+          {view.slow && (
+            <div className="flex w-full flex-col items-center gap-4">
+              <button
+                type="button"
+                onClick={requestDiagnostics}
+                className="rounded-control border border-[var(--border)] bg-transparent px-4 py-2 text-sm font-medium text-[var(--ink)] transition-colors hover:bg-[var(--state-hover)]"
+              >
+                {diagnosticsRequested ? '收起诊断' : '查看诊断'}
+              </button>
+              {diagnosticsRequested && (
+                <DiagnosticsPanel
+                  status={status}
+                  view={view}
+                  logs={logs}
+                  detailsRef={diagnosticsRef}
+                  open
+                  onToggle={setDiagnosticsRequested}
+                />
+              )}
+            </div>
+          )}
+        </div>
       </div>
     )
   }
 
-  // 启动失败：保持现有的卡片式恢复界面（原因、重试、诊断）。
+  // 启动失败：与启动屏保持同一居中单栏极简画布（无 sticky 顶栏、标语、次级标签与嵌套卡片）。
   return (
     <div
       data-testid="desktop-startup-gate"
       data-state={view.phase}
       data-reason={view.reason}
-      className="min-h-screen bg-[var(--surface)]"
+      className="flex min-h-dvh flex-col items-center justify-center bg-[var(--app-bg)] px-6 py-8 text-center"
     >
-      <header className="sticky top-0 z-10 border-b border-[var(--border)] bg-[var(--panel-bg)]/90 backdrop-blur-sm">
-        <div className="mx-auto flex max-w-4xl items-center gap-3 px-6 py-4">
-          <div className="flex h-10 w-10 items-center justify-center rounded-card bg-[var(--primary)] text-lg font-bold text-[var(--on-primary)]">
-            知
-          </div>
-          <div>
-            <h1 className="text-lg font-semibold text-[var(--ink)]">知返</h1>
-            <p className="text-xs text-[var(--secondary)]">本地优先的个人主动学习工作台</p>
-          </div>
-        </div>
-      </header>
+      <main className="flex w-full max-w-lg flex-col items-center gap-4">
+        <BrandLogo size="md" />
 
-      <main className="mx-auto max-w-4xl space-y-6 px-6 py-8">
-        <section
-          className={`${SURFACE_SECTION} px-6 py-6`}
+        <h1 className="text-lg font-semibold text-[var(--ink)]">{view.title}</h1>
+
+        <p
+          role="status"
+          aria-live="polite"
+          className="text-sm leading-6 text-[var(--secondary)]"
         >
-          <p className="text-sm font-medium text-[var(--primary-dark)]">知返桌面版</p>
-          <h2 className="mt-2 text-2xl font-semibold text-[var(--ink)]">{view.title}</h2>
-          <p
-            role="status"
-            aria-live="polite"
-            className="mt-3 max-w-2xl text-sm leading-7 text-[var(--secondary)]"
+          {view.message}
+        </p>
+
+        <div className="mt-2 flex flex-wrap items-center justify-center gap-3">
+          <button
+            type="button"
+            onClick={handleRetry}
+            className="rounded-control bg-[var(--primary)] px-5 py-2 text-sm font-medium text-[var(--on-primary)] transition-colors hover:bg-[var(--primary-hover)]"
           >
-            {view.message}
-          </p>
+            重试
+          </button>
+          <button
+            type="button"
+            onClick={toggleDiagnostics}
+            aria-expanded={diagnosticsOpen}
+            className="rounded-control border border-[var(--border)] bg-transparent px-5 py-2 text-sm font-medium text-[var(--ink)] transition-colors hover:bg-[var(--state-hover)]"
+          >
+            {diagnosticsOpen ? '收起诊断' : '查看诊断'}
+          </button>
+        </div>
 
-          <div className="mt-6 flex flex-wrap gap-3">
-            <button
-              type="button"
-              onClick={handleRetry}
-              className="rounded-control bg-[var(--primary)] px-6 py-3 text-sm font-medium text-[var(--on-primary)] transition-colors hover:bg-[var(--primary-hover)]"
-            >
-              重试
-            </button>
-            <button
-              type="button"
-              onClick={revealDiagnostics}
-              className="rounded-control border border-[var(--border)] px-6 py-3 text-sm font-medium text-[var(--ink)] transition-colors hover:border-[var(--primary)]"
-            >
-              查看诊断
-            </button>
-          </div>
-        </section>
-
-        <DiagnosticsPanel status={status} logs={logs} detailsRef={diagnosticsRef} />
+        <DiagnosticsPanel
+          status={status}
+          view={view}
+          logs={logs}
+          detailsRef={diagnosticsRef}
+          open={diagnosticsOpen}
+          onToggle={setDiagnosticsOpen}
+        />
       </main>
     </div>
   )

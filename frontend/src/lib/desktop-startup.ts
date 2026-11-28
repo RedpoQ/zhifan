@@ -20,7 +20,20 @@ import type { BackendStatus } from '@/lib/desktop-api'
 export const SLOW_THRESHOLD_MS = 8000
 /** 超过该时长仍未就绪则判为失败；约为首次冷启动实测值的 4.5 倍，避免误报。 */
 export const START_TIMEOUT_MS = 15000
+/** 稳态兜底轮询间隔（ms）。 */
 export const POLL_INTERVAL_MS = 2000
+/** 150ms 内就绪不闪启动动画，超过后再淡入启动页。 */
+export const STARTUP_REVEAL_DELAY_MS = 150
+/** 就绪后从启动页轻淡出到工作台的时长（ms）。 */
+export const STARTUP_EXIT_DURATION_MS = 150
+/** 冷启动前段快退避轮询序列：快速捕捉已就绪后端，之后回落到稳态 2000ms。 */
+export const POLL_BACKOFF_SCHEDULE_MS = [200, 400, 800, 1600, POLL_INTERVAL_MS] as const
+
+/** 根据第几次后续轮询（从 0 开始）返回退避等待时长（ms）。 */
+export function nextPollDelayMs(pollIndex: number): number {
+  const clamped = Math.min(Math.max(0, Math.floor(pollIndex)), POLL_BACKOFF_SCHEDULE_MS.length - 1)
+  return POLL_BACKOFF_SCHEDULE_MS[clamped]
+}
 
 /** 启动失败的可执行原因；原始错误文本仍保留在诊断层。 */
 export type StartupFailureReason = 'port-conflict' | 'backend-unavailable' | 'incompatible-service'
@@ -40,12 +53,13 @@ const PREPARING_VIEW: StartupView = {
   phase: 'initializing',
   slow: false,
   title: '正在打开知返…',
-  message: '正在准备本地学习空间，请稍候。',
+  message: '正在准备本地学习空间…',
 }
 
 const SLOW_VIEW: StartupView = {
   ...PREPARING_VIEW,
   slow: true,
+  message: '本地服务启动较慢，仍在准备中…',
 }
 
 const READY_VIEW: StartupView = {
@@ -55,18 +69,24 @@ const READY_VIEW: StartupView = {
   message: '本地服务已准备完成。',
 }
 
+const FAILURE_TITLES: Record<StartupFailureReason, string> = {
+  'port-conflict': '本地服务端口被占用',
+  'incompatible-service': '端口被其他服务占用',
+  'backend-unavailable': '本地服务未能启动',
+}
+
 const FAILURE_MESSAGES: Record<StartupFailureReason, string> = {
-  'port-conflict': '本地服务的端口被其他程序占用，知返无法启动。关闭占用该端口的程序后重试。',
-  'backend-unavailable': '知返的本地服务没有成功启动。请重试；如果仍然失败，可以查看诊断了解原因。',
-  'incompatible-service': '该端口上已有服务在响应，但不是健康的知返本地服务。关闭它后再重试。',
+  'port-conflict': '关闭占用该端口的程序后重试，或查看诊断信息排查端口冲突。',
+  'backend-unavailable': '请重试启动本地服务；若持续失败，可查看或复制诊断信息。',
+  'incompatible-service': '该端口已有其他程序响应，请关闭该程序后再重试。',
 }
 
 const GATE_FAILURE_MESSAGES: Record<StartupGateFailure, string> = {
-  read: '无法读取本地服务状态。请重试；如果仍然失败，可以查看诊断了解原因。',
-  start: '无法启动本地服务。请重试；如果仍然失败，可以查看诊断了解原因。',
+  read: '无法读取本地服务状态，请重试或查看诊断信息。',
+  start: '无法启动本地服务，请重试或查看诊断信息。',
 }
 
-const START_TIMEOUT_MESSAGE = '本地服务启动时间超过预期。请重试；如果仍然失败，可以查看诊断了解原因。'
+const START_TIMEOUT_MESSAGE = '本地服务启动超时，请重试或查看诊断信息。'
 
 /**
  * 只依据后端状态合同里的字段归类失败原因，原始错误文本留给诊断层：
@@ -113,21 +133,23 @@ export function deriveStartupView({ status, slow, timedOut, failure }: StartupFa
     }
   }
   if (failure === 'start') {
+    const reason = classifyFailure(status)
     return {
       phase: 'error',
       slow: false,
-      title: '启动失败',
+      title: FAILURE_TITLES[reason],
       message: GATE_FAILURE_MESSAGES.start,
-      reason: classifyFailure(status),
+      reason,
     }
   }
   if (timedOut) {
+    const reason = classifyFailure(status)
     return {
       phase: 'error',
       slow: false,
-      title: '启动失败',
+      title: '本地服务启动超时',
       message: START_TIMEOUT_MESSAGE,
-      reason: classifyFailure(status),
+      reason,
     }
   }
   if (status?.status === 'error') {
@@ -135,11 +157,37 @@ export function deriveStartupView({ status, slow, timedOut, failure }: StartupFa
     return {
       phase: 'error',
       slow: false,
-      title: '启动失败',
+      title: FAILURE_TITLES[reason],
       message: FAILURE_MESSAGES[reason],
       reason,
     }
   }
 
   return slow ? SLOW_VIEW : PREPARING_VIEW
+}
+
+/**
+ * 格式化启动诊断信息纯文本，供「复制诊断信息」按钮使用。
+ */
+export function formatStartupDiagnostics(
+  status: BackendStatus | null,
+  view: StartupView,
+): string {
+  const lines: string[] = [
+    `标题: ${view.title}`,
+    `阶段: ${view.phase}`,
+    ...(view.reason ? [`原因分类: ${view.reason}`] : []),
+    `本地服务状态: ${status?.status ?? '未知'}`,
+    `健康检查: ${status ? (status.healthy ? '通过' : '未通过') : '未知'}`,
+    `端口: ${status?.port ?? '未知'}`,
+    `最近错误: ${status?.last_error ?? status?.last_health_error ?? status?.message ?? '暂无'}`,
+  ]
+  const logs = status?.recent_logs?.slice(0, 50) ?? []
+  lines.push('最近日志:')
+  if (logs.length > 0) {
+    lines.push(...logs)
+  } else {
+    lines.push('暂无日志')
+  }
+  return lines.join('\n')
 }

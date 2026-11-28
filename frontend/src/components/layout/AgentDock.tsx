@@ -5,6 +5,8 @@ import { Link, useLocation, useNavigate } from 'react-router-dom'
 import { AgentToggle } from '@/components/layout/AgentToggle'
 import { ModelGuidance } from '@/components/model/ModelGuidance'
 import { Button } from '@/components/ui/button'
+import { Icon } from '@/components/ui/icon'
+import { formatPlatformShortcut } from '@/lib/chrome/shell-layout'
 import { getAgentCapability, TERMINAL_RUN_STATES } from '@/lib/clients/agent'
 import type { AgentCapability, RunState, TeachingMode } from '@/lib/clients/agent'
 import type { RunTrackerSnapshot } from '@/lib/clients/agent-runs'
@@ -1626,7 +1628,7 @@ function AgentComposer({ focusToken = 0 }: { focusToken?: number }) {
             className="px-3"
             disabled={!canSend}
           >
-            <Send aria-hidden="true" className="h-4 w-4" />{sending ? '发送中…' : '发送'}
+            <Icon icon={Send} />{sending ? '发送中…' : '发送'}
           </Button>
           <Button
             type="button"
@@ -1638,7 +1640,7 @@ function AgentComposer({ focusToken = 0 }: { focusToken?: number }) {
             onClick={() => void agentSession.stop()}
             disabled={!canStop}
           >
-            <Square aria-hidden="true" className="h-3 w-3 fill-current" />停止
+            <Icon icon={Square} iconClassName="fill-current" />停止
           </Button>
           {/* 与设计 A 的底栏一致：草稿只在本次工作台会话内保留，不落盘、不跨会话。 */}
           <span className="ml-auto text-xs text-[var(--secondary)]" data-testid="agent-session-note">仅本次工作台会话</span>
@@ -1745,8 +1747,8 @@ export function AgentDock({ rail = false, toggleRef }: AgentDockProps) {
           <>
             <div data-testid="agent-panel-header" className="flex h-9 shrink-0 items-center gap-2 border-b border-[var(--border)] px-2 md:px-3">
               <p className="min-w-0 flex-1 truncate text-sm font-semibold text-[var(--ink)]">教练</p>
-              <Button variant="ghost" aria-label="关闭教练" title="关闭教练（Esc）" className="h-8 min-h-0 w-8 shrink-0 p-0" onClick={close}>
-                <X aria-hidden="true" className="h-4 w-4" />
+              <Button variant="ghost" aria-label="关闭教练" title={`关闭教练（${formatPlatformShortcut('\\')} / Esc）`} className="h-8 min-h-0 w-8 shrink-0 p-0" onClick={close}>
+                <Icon icon={X} />
               </Button>
             </div>
             <p className="shrink-0 border-b border-[var(--border)] px-3 py-2 text-xs text-[var(--secondary)]" data-testid="agent-context-page">

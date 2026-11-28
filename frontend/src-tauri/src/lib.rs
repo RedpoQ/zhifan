@@ -162,9 +162,9 @@ const MIN_WINDOW_HEIGHT: u32 = 560;
 const MAX_WINDOW_DIMENSION: u32 = 100_000;
 /// Window background painted before the webview's first frame. Mirrors the
 /// frontend page background token (`frontend/src/styles/globals.css`:
-/// `--color-app-bg: #F7F5F0`) and the config `backgroundColor`, so a cold start
-/// shows the warm paper surface instead of a white flash.
-const WINDOW_BACKGROUND_COLOR: (u8, u8, u8, u8) = (0xF7, 0xF5, 0xF0, 0xFF);
+/// `--color-app-bg: #F8F8F7`) and the config `backgroundColor`, so a cold start
+/// shows the neutral paper surface instead of a flash.
+const WINDOW_BACKGROUND_COLOR: (u8, u8, u8, u8) = (0xF8, 0xF8, 0xF7, 0xFF);
 /// Sanity bounds for a scale factor reported by the OS; anything outside is
 /// treated as a broken reading and clamped rather than trusted.
 const MIN_SCALE_FACTOR: f64 = 0.25;

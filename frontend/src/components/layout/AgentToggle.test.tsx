@@ -15,7 +15,7 @@ describe('AgentToggle', () => {
 
     const button = screen.getByRole('button', { name: '打开教练' })
     expect(button).toHaveTextContent('教练')
-    expect(button).toHaveAttribute('title', '打开教练')
+    expect(button.getAttribute('title')).toMatch(/^打开教练（(?:⌘|Ctrl\+)\\）$/)
     expect(button).toHaveAttribute('aria-controls', 'agent-dock')
     expect(button).toHaveAttribute('aria-expanded', 'false')
 
@@ -29,7 +29,7 @@ describe('AgentToggle', () => {
     render(<AgentToggle compact />)
 
     const button = screen.getByRole('button', { name: '打开教练' })
-    expect(button).toHaveAttribute('title', '打开教练')
+    expect(button.getAttribute('title')).toMatch(/^打开教练（(?:⌘|Ctrl\+)\\）$/)
     expect(button).toHaveAttribute('aria-controls', 'agent-dock')
     expect(button).not.toHaveTextContent('教练')
   })

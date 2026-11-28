@@ -19,7 +19,7 @@
         "height": 800,
         "minWidth": 760,
         "minHeight": 560,
-        "backgroundColor": "#F7F5F0FF",
+        "backgroundColor": "#F8F8F7FF",
         "resizable": true,
         "fullscreen": false,
         "visible": false
