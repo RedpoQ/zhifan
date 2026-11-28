@@ -17,6 +17,7 @@ import {
 } from '@/lib/study-thread/draft-persistence'
 import { paneContentStore } from '@/lib/study-thread/pane-content-state'
 import { threadWorkbenchBridge } from '@/lib/study-thread/thread-workbench-bridge'
+import { workbenchViewStore } from '@/lib/study-thread/workbench-view'
 import { StudyThreadPage } from './StudyThreadPage'
 
 vi.mock('@/lib/clients/study-threads', async (importOriginal) => {
@@ -153,8 +154,13 @@ beforeEach(() => {
   window.localStorage.clear()
   agentSession.reset()
   threadWorkbenchBridge.resetForTests()
+  workbenchViewStore.resetForTests()
   studyThreadDraftStore.resetForTests()
   paneContentStore.resetForTests()
+  // 本文件测的是草稿持久化，不是视图切换：把两个用例线程的视图预置成「坑点笔记」，
+  // 让正文编辑区直接可见。视图存储仍是唯一所有者（这里只调它的写入口）。
+  workbenchViewStore.setView('thread-wu1-1', 'pitfall')
+  workbenchViewStore.setView('thread-wu1-2', 'pitfall')
   vi.spyOn(agentSession, 'bindStudyThread').mockResolvedValue()
   getCapabilityMock.mockResolvedValue({
     runtime_ready: true,

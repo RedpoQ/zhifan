@@ -1,0 +1,103 @@
+import { beforeEach, describe, expect, it, vi } from 'vitest'
+
+import {
+  decodeReleaseSummary,
+  decodeUnitRelease,
+  getLearningUnitRelease,
+  getThreadReleaseSummary,
+  isReleaseUnavailable,
+} from './release'
+
+const transport = vi.hoisted(() => ({
+  send: vi.fn(),
+  kind: 'http' as const,
+}))
+
+vi.mock('@/lib/transport', () => ({
+  getTransport: () => transport,
+}))
+
+function respond(status: number, body: unknown) {
+  return {
+    status,
+    contentType: 'application/json',
+    text: typeof body === 'string' ? body : JSON.stringify(body),
+  }
+}
+
+const RELEASE_WIRE = {
+  learning_unit_id: 'u1',
+  state: 'consolidating',
+  consecutive_independent_passes: 1,
+  is_blind_spot: false,
+  conditions: {
+    in_session_independent_pass: true,
+    cross_day_independent_passes: 0,
+    required_cross_day_independent_passes: 1,
+  },
+}
+
+beforeEach(() => {
+  transport.send.mockReset()
+})
+
+describe('release client（B0 只读投影）', () => {
+  it('把后端的 snake_case 解析成领域类型，数值原样透传', () => {
+    expect(decodeUnitRelease(RELEASE_WIRE)).toEqual({
+      learningUnitId: 'u1',
+      state: 'consolidating',
+      consecutiveIndependentPasses: 1,
+      isBlindSpot: false,
+      conditions: {
+        inSessionIndependentPass: true,
+        crossDayIndependentPasses: 0,
+        requiredCrossDayIndependentPasses: 1,
+      },
+    })
+    expect(decodeReleaseSummary({ released: 1, total: 2 })).toEqual({ released: 1, total: 2 })
+  })
+
+  it('形状不符时抛错，不返回一个假的 0/0 或「已释放」', () => {
+    expect(() => decodeUnitRelease({ ...RELEASE_WIRE, state: 'released?' })).toThrow(/release\.state/)
+    expect(() =>
+      decodeUnitRelease({ ...RELEASE_WIRE, conditions: { in_session_independent_pass: 'yes' } }),
+    ).toThrow(/conditions/)
+    expect(() => decodeReleaseSummary({ released: '1' })).toThrow(/summary\.released/)
+  })
+
+  it('GET 学习单元释放投影走传输层，路径对 id 做编码', async () => {
+    transport.send.mockResolvedValueOnce(respond(200, RELEASE_WIRE))
+
+    const release = await getLearningUnitRelease('u 1')
+
+    expect(transport.send).toHaveBeenCalledWith({
+      method: 'GET',
+      path: '/api/learning-units/u%201/release',
+    })
+    expect(release.state).toBe('consolidating')
+  })
+
+  it('GET 线程释放汇总走传输层', async () => {
+    transport.send.mockResolvedValueOnce(respond(200, { released: 0, total: 2 }))
+
+    await expect(getThreadReleaseSummary('thread-1')).resolves.toEqual({ released: 0, total: 2 })
+    expect(transport.send).toHaveBeenCalledWith({
+      method: 'GET',
+      path: '/api/study-threads/thread-1/release-summary',
+    })
+  })
+
+  it('404 是可识别的「单元/线程不在了」，其它状态码保留后端文案', async () => {
+    transport.send.mockResolvedValueOnce(
+      respond(404, {
+        detail: { code: 'LEARNING_UNIT_NOT_FOUND', message: '学习单元不存在。' },
+      }),
+    )
+    const missing = await getLearningUnitRelease('u1').catch((reason: unknown) => reason)
+    expect(isReleaseUnavailable(missing)).toBe(true)
+    expect((missing as Error).message).toBe('学习单元不存在。')
+
+    transport.send.mockResolvedValueOnce(respond(500, 'not json'))
+    await expect(getThreadReleaseSummary('t1')).rejects.toThrow(/HTTP 500/)
+  })
+})
