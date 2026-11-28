@@ -1,6 +1,6 @@
 # 知返当前实现与验证事实
 
-更新：2026-11-22（文档治理：结构、导航事实与缺失能力）。静态源码基线：`main@cb714061`（PR #134 之后）。
+更新：2026-11-22（文档治理：结构、导航事实与缺失能力）；2026-11-28 补核 §3「首页与导航」、§6「资料导入与 LU」「主导航」三行——按 #223 合并 `455c79fd` 记录 `/` 改为今日学习台、问题表单移到 `/threads`、资料导入一步直达工作台；其余行未重新核对。静态源码基线：`main@cb714061`（PR #134 之后），导航三行基线 `main@b6f4b1a6`。
 本文件只记录该基线的**代码事实**；目标产品看 [PRD](PRD.md)，执行入口看 [路线图](ACTIVE_DEVELOPMENT_ROADMAP.md)。
 
 结构：§1 核对边界 · §2 架构事实 · §3 能力矩阵（概览）· §4 验证与发布 · §5 仍需处理 ·
@@ -34,7 +34,7 @@ IMPLEMENTED 表示源码存在；INTEGRATED 表示正式调用链静态接通；
 | Goal/Objective/Evidence/Policy/Action Session | 内部服务与技术合同存在 | 不等于统一学习 Agent、多目标计划或完整产品入口已交付 |
 | Transport 与 IPC | 已合入 main；不是“下一阶段才迁移” | 新能力仍须验证两种传输与失败路径；代码存在不等于当前包已验收 |
 | 凭据隔离 | DPAPI/独立 secret store 已存在 | 不等于完整安全评估，不能改回普通配置或日志 |
-| 首页与导航 | 浏览器根路由 `/` 渲染 `StudyThreadsEntryPage`（学习线程首页，`frontend/src/routes/index.tsx:46`）；一级入口只有「开始新学习」（`frontend/src/lib/routes.ts:85`），底部是「资料库 / 历史笔记」，设置固定底部；`/overview`、`/goals`、`/review`、`/notes`、`/learning`、`/threads`、`/analysis`、`/read`、`/recall`、`/history`、`/study`、`/upload` 仍注册可达 | **与 PRD §5 / UX_BASELINE 的「四项一级导航」不一致**：导航产品决定未落 main（开放 PR #135）。按本行事实读代码，不要把任一侧当新规范 |
+| 首页与导航 | 浏览器根路由 `/` 渲染 `TodayDeskPage`「今日学习台」（`frontend/src/routes/index.tsx:47`，`frontend/src/pages/TodayDeskPage.tsx`）：顶部三合一投入框（输入主题/问题 → 创建线程；选择或拖入资料 → 解析就绪后直接进入第 1 个学习单元工作台），下方「今日 3 分钟复查」（只读 `GET /api/review-sessions`，最多 5 条）与「接着上次继续」（读 `study-threads` 与断点）两栏。问题表单（「我现在卡在哪件事 / 这轮想解决什么问题？」）在 `/threads`（`frontend/src/routes/index.tsx:55`，`frontend/src/pages/StudyThreadsEntryPage.tsx`）；资料库在 `/upload`（`frontend/src/routes/index.tsx:57`），解析就绪后同样一步直达第 1 个学习单元（`frontend/src/components/workspace/import-material.ts:163`，无学习单元时回落 `/analysis/:id`）。一级入口仍只有「开始新学习」→ `/`（`frontend/src/lib/routes.ts:85`），底部「资料库 / 历史笔记」，设置固定底部；`/overview`、`/goals`、`/review`、`/notes`、`/learning`、`/threads`、`/analysis`、`/read`、`/recall`、`/history`、`/study`、`/upload` 仍注册可达（依据：#223 合并 `455c79fd`） | **「四项一级导航」硬约束已于 2026-11-24 裁决取消**，不再是 PRD §5 / UX_BASELINE 与实现的冲突；剩余差异是 PRD §5 写「主入口直接进入共享学习线程工作区」，实现是今日学习台（线程工作区在 `/threads/:threadId`）。该差异是产品待裁决项，记在 [UX_BASELINE](UX_BASELINE.md) 入口小节与[文档地图](README.md) §7.2；本行只写代码事实，不选边 |
 | 学习线程工作台 | `StudyThreadPage` 三类窗格（讲解 / 笔记 / 练习，`openPanes`）、线程列表、断点与下一步、题目标准判定、按题绑定工件与跨天恢复的持久化（`study_threads`/`checkpoints`/`challenges`/`receipts`，m0020–m0022）；每个窗格的内容相位（未生成 / 读取中 / 生成中 / 已就绪 / 失败）由 `frontend/src/lib/study-thread/pane-content-state.ts` 统一持有，顶部标签显示该相位（#189） | 窗格类型是**当前实现**，不是目标 UX；教练决策与「按具体内容自由开窗」仍是提案（PR #135） |
 | 启动界面 | 独立启动台已移除；启动门 `AppStartupGate` 负责启动/重试，诊断入口在设置页 | 失败重试与诊断的 Windows 真机验收未收口（issue #76） |
 | 统一 Agent、工件与 OpenUI | Agent run 生命周期、对话消息、工具策略快照、动作确认/授权、工件创建（`artifacts`，`renderer_kind` 区分 openui/lesson/interactive_html）、用量记账、启动期 DSH 装配已有代码与路由（`/api/agent/*`、`/api/artifacts`） | Windows 便携包默认装配 DSH，源码运行可配置 `ZHIFAN_DSH_BIN`；交互式教学与教练决策仍是提案；工具读权限边界见开放 PR #136 |
@@ -83,7 +83,7 @@ revision sidecar 构成存储。Windows Desktop 是主要交付形态，当前�
 
 | 能力 | 本基线可核对事实 | 入口 / 限制 |
 | --- | --- | --- |
-| 资料导入与 LU | PDF/DOCX/Markdown/PPTX 解析、Chunk 和单元生成已存在；Markdown 文字目标地址保留，LU 要点分句已保护标识符内句点并保留所选句子 | 资料页 → 学习地图；不是全格式/复杂版面保真保证 |
+| 资料导入与 LU | PDF/DOCX/Markdown/PPTX 解析、Chunk 和单元生成已存在；Markdown 文字目标地址保留，LU 要点分句已保护标识符内句点并保留所选句子 | 资料页 `/upload` 或今日学习台投入框 → 解析就绪后直接进入第 1 个学习单元工作台，无学习单元时回落 `/analysis/:id`（#223 起不再要求先到学习地图）；不是全格式/复杂版面保真保证 |
 | 完整有效正文阅读 | reading API 与 ReadingPage 已接通；DOCX/Markdown 使用逻辑来源，PDF/PPTX 保留 PAGE_SCOPE 边界 | 正文页；页级内容可能含相邻单元，不宣称精确字符定位 |
 | 无 Key 回忆 | 来源绑定任务、原始回答或 skip、提交后冻结参考已接入；不依赖模型配置 | 正式 recall 页面；不调用远程模型，不自动语义评分；**出题需要模型，基础回忆不需要** |
 | AI 学习任务 | 显式生成 API、单元资料上下文、结构/来源/revision gate、生成身份保存、已存在任务复用；需要已配置并**选中**的模型 Provider | 与基础回忆分开；新生成与历史复用明确区分；引用合法不证明答案正确；没有可用模型时返回统一的 `MODEL_NOT_CONFIGURED` 引导，不写库 |
@@ -95,7 +95,7 @@ revision sidecar 构成存储。Windows Desktop 是主要交付形态，当前�
 | 独立笔记 | 笔记导航页列表（全部 / 最近编辑 / 搜索 / 目标筛选）与新建；正文编辑保存带 `expectedRevision`，冲突时保留本地草稿；详情页挂文件夹 / 标签 / 目标组织面板（组织操作不改正文 revision）；列表行内两步删除走软删接口，`applied` 与 `already_applied` 都算成功（可重复调用）；笔记可在工作区按内容引用打开 | 笔记与资料之间没有外键，不能回看原文；删除是软删；未做导出或协作 |
 | 旧工作台兼容 | 旧路由和记录保留；当前开放文本回答无可靠评分条件时 unknown，仅符合适用合同的完整二值判断题保留规则评价 | 不可沿用旧审查结论认定所有开放题仍按关键词评分；历史评价不重算 |
 | revision / 快照 | 重处理更新当前 Pages/Chunks 并保留历史 LU、Question、Attempt、Review 与冻结快照；自评记录独立保存 | 保留关系仍须候选迁移/重处理回归验证 |
-| 主导航 | 单一一级入口「开始新学习」→ `/`，底部「资料库 / 历史笔记」，设置固定底部；旧路由全部保留可达（详见 §3「首页与导航」） | 四导航产品决定未落 main（PR #135）；窄屏/焦点回归有前端用例，不等于完整业务验收 |
+| 主导航 | 单一一级入口「开始新学习」→ `/`（打开是今日学习台），底部「资料库 / 历史笔记」，设置固定底部；`/threads` 承载问题表单与线程列表；旧路由全部保留可达（详见 §3「首页与导航」） | 「四项一级导航」硬约束已裁决取消；`/` 打开后先看到什么（今日学习台 ↔ 线程工作区）待产品裁决，见 [UX_BASELINE](UX_BASELINE.md) 入口小节；窄屏/焦点回归有前端用例，不等于完整业务验收 |
 | 启动 | 启动门 + 无 Key 自动启动；无独立启动台，诊断在设置页 | Windows 真机验收未收口（issue #76） |
 | 学习线程 | 后端 `study_thread_service` + `study_thread_repository`（线程/断点/挑战/命令收据），前端 `StudyThreadsEntryPage`/`StudyThreadPage`；复核见 [STUDY_THREAD_V1_HANDOFF](architecture/STUDY_THREAD_V1_HANDOFF.md) | 窗格固定为讲解/笔记/练习，图解附着在讲解内——这是现状，不是目标 UX |
 | 工件（讲解 / 图解 / 练习卡） | `artifact_service`（kind `openui`/`lesson`，`renderer_kind` 区分 `interactive_html`）、`/api/artifacts`；练习卡可绑定已存题目（m0018）；生成式 HTML 可由桌面壳在默认浏览器打开（[EXPLAINER_HTML_EXPORT](EXPLAINER_HTML_EXPORT.md)） | 没有独立的「图解」kind（`interactive_html` 存成 `lesson`，靠 `renderer_kind` 区分）；工件默认 write-once，仅 `interactive_html` 可由 `update_artifact` 刷新（唯一调用方 `interactive_explainer_service`）；真实模型生成质量与跨天恢复验收未做 |

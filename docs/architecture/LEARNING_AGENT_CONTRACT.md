@@ -1,6 +1,6 @@
 # Learning Agent 架构契约（提案）
 
-> 状态：设计提案，供产品确认与后续架构审计；不代表实现已存在或本文件授权改 schema/API/UI。基线 `b7f9cbab`，分支 `design-learning-20261115`。一级导航维持「概览 / 笔记 / 目标 / 复习」。
+> 状态：设计提案，供产品确认与后续架构审计；不代表实现已存在或本文件授权改 schema/API/UI。基线 `b7f9cbab`，分支 `design-learning-20261115`。一级导航维持「概览 / 笔记 / 目标 / 复习」——**该前提已于 2026-11-24 裁决取消**，现行入口以 [PRD](../PRD.md) §5 与 [CURRENT_PRODUCT_SCOPE](../CURRENT_PRODUCT_SCOPE.md) §3 为准。
 >
 > **与 PRD 的关系**：产品行为、范围与验收以 [`PRD.md`](../PRD.md) 为准；本文件只负责实体、owner、事务与证据语义，不建立第二套产品验收来源。
 >
