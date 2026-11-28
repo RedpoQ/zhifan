@@ -1,13 +1,4 @@
-/**
- * 教学模式切换必须**真的进入下一次 run**，不是只改本地 UI 状态。
- *
- * 断言分两层：
- * 1. 面板上的三个按钮能互相切换（`aria-pressed` 跟着变）；
- * 2. 每次发送时 `POST /agent/runs` 的 `teachingMode` 就是那一刻选中的模式——
- *    中间不重新挂载、不刷新，所以这条链路证明的是「切换 → 下一次请求」。
- */
-
-import { fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { MemoryRouter } from 'react-router-dom'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
@@ -94,16 +85,7 @@ async function openComposer(): Promise<HTMLElement> {
 }
 
 async function sendWith(mode: TeachingMode, text: string): Promise<void> {
-  await waitFor(() => {
-    const button = screen.getByTestId(`agent-mode-${mode}`)
-    if (button.getAttribute('aria-pressed') !== 'true') fireEvent.click(button)
-    expect(screen.getByTestId(`agent-mode-${mode}`)).toHaveAttribute('aria-pressed', 'true')
-  })
-  // 三个按钮是互斥的：选中一个时另外两个必须是未选中（不是「都亮着」）。
-  for (const other of ['guided', 'direct_answer', 'independent_practice'] as TeachingMode[]) {
-    if (other === mode) continue
-    expect(screen.getByTestId(`agent-mode-${other}`)).toHaveAttribute('aria-pressed', 'false')
-  }
+  act(() => agentSession.setTeachingMode(mode))
   fireEvent.change(screen.getByRole('textbox'), { target: { value: text } })
   fireEvent.click(screen.getByRole('button', { name: '发送' }))
   await waitFor(() => expect(createRun).toHaveBeenCalledTimes(sentCount + 1))
@@ -172,9 +154,14 @@ beforeEach(() => {
 })
 
 describe('三种教学节奏都进下一次 run', () => {
-  it('先诊后教 → 直接拆解 → 独立练习，每次发送都带当时选中的模式', async () => {
+  it('隐藏模式栏，并把会话当前的三种模式分别传给 run', async () => {
     renderDock()
     await openComposer()
+
+    for (const name of ['先诊后教', '直接拆解', '直接考我']) {
+      expect(screen.queryByRole('button', { name })).not.toBeInTheDocument()
+    }
+    expect(screen.queryByTestId('agent-mode-hint')).not.toBeInTheDocument()
 
     await sendWith('guided', '先考我一个点')
     await sendWith('direct_answer', '直接给我拆解')
@@ -198,12 +185,10 @@ describe('三种教学节奏都进下一次 run', () => {
     await openComposer()
 
     await sendWith('direct_answer', '直接拆解')
-    // 点两次、不发送，再发一次：最后选中的那个才是下一次 run 的模式。
-    await waitFor(() => fireEvent.click(screen.getByTestId('agent-mode-independent_practice')))
-    await waitFor(() => fireEvent.click(screen.getByTestId('agent-mode-guided')))
-    await waitFor(() =>
-      expect(screen.getByTestId('agent-mode-guided')).toHaveAttribute('aria-pressed', 'true'),
-    )
+    act(() => {
+      agentSession.setTeachingMode('independent_practice')
+      agentSession.setTeachingMode('guided')
+    })
 
     fireEvent.change(screen.getByRole('textbox'), { target: { value: '还是先诊断吧' } })
     fireEvent.click(screen.getByRole('button', { name: '发送' }))
@@ -216,10 +201,6 @@ describe('三种教学节奏都进下一次 run', () => {
   })
 })
 
-/**
- * 线程页的节奏按钮（`ThreadCoachPane`）走同一入口 `agentSession.setTeachingMode`，
- * 所以这里在 store 层验「线程作用域的选择 → 下一次 run」，不重复渲染两条 UI。
- */
 describe('线程作用域：切节奏同样进下一次 run', () => {
   it('线程内改节奏后，下一次 run 带的是这个线程选中的模式', async () => {
     const store = agentSession
@@ -235,49 +216,19 @@ describe('线程作用域：切节奏同样进下一次 run', () => {
   })
 })
 
-describe('独立练习可以结束', () => {
-  it('独立练习时给出「结束练习，直接讲解」，点了保留输入并切到直接拆解', async () => {
+describe('独立练习的输入', () => {
+  it('隐藏原来的模式出口，程序改变模式时仍保留当前输入', async () => {
     renderDock()
-    await openComposer()
+    const input = await openComposer()
     await sendWith('independent_practice', '让我自己试一题')
 
-    // 只有在独立练习里才出现这个出口。
-    expect(screen.getByTestId('agent-end-practice')).toHaveTextContent('结束练习，直接讲解')
-
-    // 用户已经写了一半的下一句：切模式不能把它清掉。
-    fireEvent.change(screen.getByRole('textbox'), { target: { value: '我想直接听你讲' } })
-    fireEvent.click(screen.getByTestId('agent-end-practice'))
-
-    await waitFor(() =>
-      expect(screen.getByTestId('agent-mode-direct_answer')).toHaveAttribute(
-        'aria-pressed',
-        'true',
-      ),
-    )
-    expect(screen.getByRole('textbox')).toHaveValue('我想直接听你讲')
-    expect(screen.queryByTestId('agent-end-practice')).toBeNull()
-    // 已经选中的节奏说明里写明「会结束当前独立练习」，用户点之前就能知道。
-    expect(screen.getByTestId('agent-mode-hint')).toHaveTextContent('会结束当前独立练习')
+    expect(screen.queryByRole('button', { name: '结束练习，直接讲解' })).not.toBeInTheDocument()
+    fireEvent.change(input, { target: { value: '我想直接听你讲' } })
+    act(() => agentSession.setTeachingMode('direct_answer'))
+    expect(input).toHaveValue('我想直接听你讲')
 
     fireEvent.click(screen.getByRole('button', { name: '发送' }))
     await waitFor(() => expect(createRun).toHaveBeenCalledTimes(2))
-    expect(createRun.mock.calls[1]![0].teachingMode).toBe('direct_answer')
-  })
-
-  it('练习之外的节奏里没有这个出口', async () => {
-    renderDock()
-    await openComposer()
-    await waitFor(() =>
-      expect(screen.getByTestId('agent-mode-guided')).toHaveAttribute('aria-pressed', 'true'),
-    )
-    expect(screen.queryByTestId('agent-end-practice')).toBeNull()
-
-    fireEvent.click(screen.getByTestId('agent-mode-independent_practice'))
-    await waitFor(() => expect(screen.getByTestId('agent-end-practice')).toBeInTheDocument())
-
-    // 直接点「直接拆解」也能结束练习（同一个语义，两个入口）。
-    fireEvent.click(screen.getByTestId('agent-mode-direct_answer'))
-    await waitFor(() => expect(screen.queryByTestId('agent-end-practice')).toBeNull())
-    expect(screen.getByTestId('agent-mode-direct_answer')).toHaveAttribute('aria-pressed', 'true')
+    expect(createRun.mock.calls[1]?.[0].teachingMode).toBe('direct_answer')
   })
 })

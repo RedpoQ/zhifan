@@ -1,4 +1,4 @@
-import { fireEvent, render, screen, waitFor, within } from '@testing-library/react'
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { MemoryRouter } from 'react-router-dom'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
@@ -67,7 +67,7 @@ describe('ThreadCoachPane readiness gating (#157)', () => {
       cap: { runtime_ready: true, profile_ready: true, credential_configured: false, reason: 'no_credential' },
       reason: 'no_credential',
     },
-  ])('collapses mode toggles, chips, and input when model is $label', async ({ cap, reason }) => {
+  ])('keeps the header and hides chips and input when model is $label', async ({ cap, reason }) => {
     getCapabilityMock.mockResolvedValue(cap)
     renderCoachPane()
 
@@ -75,7 +75,7 @@ describe('ThreadCoachPane readiness gating (#157)', () => {
     expect(banner).toHaveAttribute('data-state', reason)
     expect(banner).toHaveTextContent(modelGuidance(reason).title)
 
-    expect(screen.queryByRole('group', { name: '教学节奏' })).not.toBeInTheDocument()
+    expect(screen.getByTestId('agent-context-badge')).toBeVisible()
     expect(screen.queryByLabelText('快捷教学切换')).not.toBeInTheDocument()
     expect(screen.queryByRole('textbox')).not.toBeInTheDocument()
 
@@ -89,7 +89,7 @@ describe('ThreadCoachPane readiness gating (#157)', () => {
     }
   })
 
-  it('shows teaching modes, quick chips, and input when model is ready', async () => {
+  it('shows existing quick actions and input without the mode selector when model is ready', async () => {
     getCapabilityMock.mockResolvedValue({
       runtime_ready: true,
       profile_ready: true,
@@ -99,9 +99,10 @@ describe('ThreadCoachPane readiness gating (#157)', () => {
     })
     renderCoachPane()
 
-    expect(await screen.findByRole('group', { name: '教学节奏' })).toBeInTheDocument()
+    expect(await screen.findByLabelText('向 AI 教练提问或试讲你的想法')).toBeInTheDocument()
     expect(screen.getByLabelText('快捷教学切换')).toBeInTheDocument()
-    expect(screen.getByLabelText('向 AI 教练提问或试讲你的想法')).toBeInTheDocument()
+    expect(screen.queryByRole('group', { name: '教学节奏' })).not.toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: /^(先诊后教|直接拆解|独立试讲)$/ })).not.toBeInTheDocument()
     expect(screen.queryByTestId('thread-coach-unavailable')).not.toBeInTheDocument()
   })
 
@@ -164,7 +165,7 @@ describe('ThreadCoachPane readiness gating (#157)', () => {
     snapSpy.mockRestore()
   })
 
-  it('uses learner-facing context sync copy and diagram card prompt without internal tool names', async () => {
+  it('updates the read-only badge from the snapshot and keeps the diagram prompt readable', async () => {
     getCapabilityMock.mockResolvedValue({
       runtime_ready: true,
       profile_ready: true,
@@ -174,13 +175,19 @@ describe('ThreadCoachPane readiness gating (#157)', () => {
     })
     const sendSpy = vi.spyOn(agentSession, 'send').mockResolvedValue(true)
     const snap = agentSession.getSnapshot()
-    const snapSpy = vi.spyOn(agentSession, 'getSnapshot').mockReturnValue({
+    const snapshot = {
       ...snap,
       context: {
         ...snap.context,
+        selection: { ...snap.context.selection, studyThreadId: 'thread-coach-1' },
         preview: {
           goal: null,
-          material: null,
+          material: {
+            documentId: 'doc-1', learningUnitId: 'unit-1', contentRevisionId: 'rev-1',
+            documentTitle: '测试资料', unitTitle: '相关与因果', excerpt: '原文',
+            charCount: 2, truncated: false, unitStatus: 'ready', fingerprint: 'fp', limitChars: 1000, limitations: [],
+          },
+          learningState: { observed: { weaknesses: { items: [{ summary: '混淆充分和必要条件' }] } } },
           stamp: { snapshotAt: '2026-11-25T00:00:00Z' },
           thread: {
             id: 'thread-coach-1',
@@ -191,8 +198,8 @@ describe('ThreadCoachPane readiness gating (#157)', () => {
             problemStatement: '梳理核心边界',
             checkpointSummary: null,
             nextAction: null,
-            sourceState: 'unbound',
-            source: null,
+            sourceState: 'ready',
+            source: { chunkId: 'chunk-1' },
             noteId: 'note-1',
             noteState: 'ready',
             note: {
@@ -211,14 +218,19 @@ describe('ThreadCoachPane readiness gating (#157)', () => {
           },
         },
       },
-    })
+    }
+    const snapSpy = vi.spyOn(agentSession, 'getSnapshot').mockReturnValue(snapshot)
 
     renderCoachPane()
 
-    const statusBar = await screen.findByTestId('thread-coach-context-status')
-    expect(statusBar).toHaveTextContent('教练已同步当前课题与最新草稿')
-    expect(statusBar.textContent).not.toMatch(/教练已挂载|rev\./)
-    expect(screen.getByRole('button', { name: '同步最新内容' })).toBeInTheDocument()
+    const badge = screen.getByTestId('agent-context-badge')
+    expect(badge).toHaveTextContent('相关与因果 · 已定位段落 · 最近错因 混淆充分和必要条件')
+    expect(within(badge).queryByRole('button')).not.toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: /同步最新内容/ })).not.toBeInTheDocument()
+
+    snapSpy.mockReturnValue({ ...snapshot, context: { ...snapshot.context, preview: null } })
+    act(() => agentSession.setTeachingMode('guided'))
+    expect(badge).toHaveTextContent('未关联学习单元 · 未定位原文 · 暂无错因')
 
     const diagramBtn = screen.getByRole('button', { name: '生成互动图解卡' })
     fireEvent.click(diagramBtn)
