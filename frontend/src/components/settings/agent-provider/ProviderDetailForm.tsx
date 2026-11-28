@@ -138,9 +138,17 @@ export function ProviderDetailForm({
   }
 
   const modelIds = parseModelIds(values.modelsText)
-  // 空 `currentModelId` + 非空列表 = 后端会拿第一个当默认（`toProviderRequest` 同规则），
-  // 所以界面显示第一个，零模型时才是真正的「未设置」。
-  const activeModel = values.currentModelId || modelIds[0] || ''
+  // 三态，必须与 `toProviderRequest` 的落库规则对齐：
+  // - `currentModelId` 仍在启用集合里 → 就是它；
+  // - 空 `currentModelId` + 非空列表 → 后端会拿第一个当默认，界面照样显示第一个；
+  // - `currentModelId` 指向已被删掉的 id → **不显示它**：它既不是默认，也不会被保存，
+  //   显示它会让用户以为删掉的模型还在生效，而保存其实会被校验拦下（#212）。
+  const currentModelInList = modelIds.includes(values.currentModelId)
+  const activeModel = currentModelInList
+    ? values.currentModelId
+    : values.currentModelId === ''
+      ? (modelIds[0] ?? '')
+      : ''
   const isLocal = values.authMode === 'local_no_key'
 
   /** 「启用」只加模型；从零模型启用第一个时才顺手把它设成默认。 */
@@ -332,6 +340,7 @@ export function ProviderDetailForm({
         defaultModelId={activeModel}
         recommendedModels={recommendedModels}
         error={errors.models}
+        defaultError={errors.currentModelId}
         onSetDefault={(id) => update('currentModelId', id)}
         onAdd={enableModel}
         onRemove={removeModel}
@@ -428,7 +437,8 @@ export function ProviderDetailForm({
                 value={values.modelsText}
                 onChange={(event) => update('modelsText', event.target.value)}
                 className={CONTROL}
-                aria-invalid={errors.models ? true : undefined}
+                aria-invalid={errors.models || errors.currentModelId ? true : undefined}
+                aria-describedby={errors.currentModelId ? `${fieldId}-default-model-error` : undefined}
               />
             </div>
           </div>
