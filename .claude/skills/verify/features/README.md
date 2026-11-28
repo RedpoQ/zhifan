@@ -1,0 +1,47 @@
+# 知返功能验证地图
+
+本目录是用户可见行为的维护索引。状态来自当前源码与真实运行证据，不以历史文档中的目标能力作为实现事实。
+
+源码基线：`main@4b5450851523b8a7c9de1cf6f479895c231245d0`。
+首次真实浏览器验证：`PASS`，证据为任务 worktree 的 `.logs/verify-backend-flow/20261128-161420-168756/`。该证据覆盖 Markdown 导入、绑定单元创建线程、草稿持久化和无 Provider 边界，不代表所有条目已运行。
+
+## 状态含义
+
+| 状态 | 判定 |
+| --- | --- |
+| `IMPLEMENTED` | 当前源码有接通的生产用户路径；未单独运行时仍标 `NOT RUN` |
+| `PARTIAL` | 只有部分子路径实现，或入口/结果与当前能力不一致 |
+| `NOT IMPLEMENTED` | 当前源码明确拒绝、禁用或没有生产调用链 |
+| `UNVERIFIABLE WITHOUT PROVIDER` | 需要真实模型运行时/Provider；默认隔离环境不能验证结果 |
+| `VERIFIED` | 绑定候选 SHA、环境、场景和证据目录的真实运行通过 |
+
+## 基线前置条件
+
+- 在任务 worktree 执行 `VERIFY_BROWSER=1 bash scripts/verify-backend-flow.sh`。
+- 后端 `127.0.0.1:3187`，Vite `127.0.0.1:4173`，使用本次 scratch 数据和 HOME。
+- 浏览器为全新 Playwright context，不读取用户浏览器 profile。
+- 默认样本是一份小型 Markdown；导入后生成真实学习单元。
+- 无 Agent 运行时、Provider 或凭据。Coach 只验证真实不可用状态，不发送付费请求。
+- 一次只运行一个实例；端口冲突时停止并报告 `BLOCKED`，不要结束他人进程。
+
+## 驱动约定
+
+- 用户动作经真实页面，读取事实经公开 API 或只读数据库。
+- 优先 ARIA 名称、路由和 `data-*` 状态；不用内部 setter 或直接写库造状态。
+- 每个持久化结论都要刷新或从第二入口重读，并核对数据库 revision。
+- 保留动作日志、截图、ARIA 快照、响应/能力状态和副作用证据。
+- 前置数据不足时报告失败原因，不弱化步骤迁就测试。
+
+## 功能索引
+
+| ID | 功能 | 源码状态 | 默认验证状态 |
+| --- | --- | --- | --- |
+| F-01 | [资料中心导入与继续学习](./material-import.md) | `IMPLEMENTED`；全局弹窗 `PARTIAL` | Markdown 路径 `VERIFIED`；PDF/DOCX/PPTX 与全局弹窗 `NOT RUN` |
+| F-02 | [教练对话与教学工作台](./coach-workbench.md) | 本地工作台 `IMPLEMENTED`；对话/生成 `UNVERIFIABLE WITHOUT PROVIDER` | 本地线程/草稿 `VERIFIED`；无 Provider 提示 `VERIFIED`；模型回复 `NOT RUN` |
+| F-03 | [学习状态持久化](./learning-state-persistence.md) | 线程草稿 `IMPLEMENTED`；其他草稿 `PARTIAL` | 线程草稿刷新与列表重开 `VERIFIED`；布局/Coach 历史 `NOT RUN` |
+| F-04 | [练习、主动回忆与校验](./practice-recall.md) | 手动/已存题目 `IMPLEMENTED`；生成与旧推进 `PARTIAL`/`NOT IMPLEMENTED` | `NOT RUN` |
+| F-05 | [学习历史与学习证据](./learning-evidence.md) | 历史/证据投影 `IMPLEMENTED`；部分工作台只读 | `NOT RUN` |
+
+## 证据命名
+
+每次运行使用脚本打印的 `.logs/verify-backend-flow/<run-id>/`。功能报告引用具体子路径，例如 `03-thread-created.png`、`05-draft-restored.png`、`counts.json`，不只写“截图已保存”。清理不删除证据。
