@@ -113,6 +113,18 @@ describe('ProviderModelEditor', () => {
     expect(screen.getByText('默认：未设置')).toBeInTheDocument()
   })
 
+  it('announces a default-model error instead of showing a default that is not enabled', () => {
+    renderEditor({
+      enabledModels: ['deepseek-reasoner'],
+      defaultModelId: '',
+      defaultError: '默认模型必须在可用模型列表中',
+    })
+
+    // 读数与红色提示必须一致：没有默认就说没有，不把旧 id 当默认（#212）。
+    expect(screen.getByText('默认：未设置')).toBeInTheDocument()
+    expect(screen.getByRole('alert')).toHaveTextContent('默认模型必须在可用模型列表中')
+  })
+
   it('adds a typed model id, trimmed, without duplicating an enabled one', () => {
     const onAdd = vi.fn()
     renderEditor({ onAdd })
