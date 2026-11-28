@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Integrity check for the verification map in ``.claude/skills/verify/``.
 
-Two static checks. No app imports, no network, no writes:
+Three static checks. No app imports, no network, no writes:
 
 1. **Cited repository paths.** A backticked token in ``SKILL.md`` or
    ``features/*.md`` that names a file in this repository must exist. The token
@@ -14,6 +14,12 @@ Two static checks. No app imports, no network, no writes:
 2. **Driver coverage.** Every ``.claude/skills/verify/scripts/*.mjs`` driver must
    be named by ``SKILL.md``. A driver that no step launches cannot prove anything,
    and the reverse (a named driver that is gone) is caught by check 1.
+
+3. **Agent-Skills pointers.** ``.agents/skills/verify/SKILL.md`` is what Pi and
+   other Agent-Skills hosts discover. It carries no rules of its own: it must
+   exist, name the authoritative ``.claude`` document, and that document must
+   exist. A pointer to a moved or renamed file sends an agent to instructions
+   that are not there, which is silent because nothing else reads it.
 
 Evidence artifacts, routes, UI labels and shell commands are not repository
 paths; see :func:`_is_candidate`, which requires a path separator plus a known
@@ -39,6 +45,13 @@ SKILL_DIR = ".claude/skills/verify"
 SKILL_DOC = f"{SKILL_DIR}/SKILL.md"
 FEATURE_GLOB = "features/*.md"
 DRIVER_GLOB = "scripts/*.mjs"
+
+# Agent-Skills discovery pointers: (pointer document, authoritative document).
+# Pi and other Agent-Skills hosts read the pointer, so it must exist and must
+# defer to the ``.claude`` document that owns the rules.
+POINTERS = (
+    (".agents/skills/verify/SKILL.md", SKILL_DOC),
+)
 
 # Source extensions that make a backticked token a repository path. Evidence
 # artifacts (.png, .txt, .log, bare .json names without a directory) are not.
@@ -147,13 +160,47 @@ def check_driver_coverage(root: Path, verbose: bool) -> tuple[list[str], int]:
     return problems, len(drivers)
 
 
+def check_pointers(root: Path, verbose: bool) -> tuple[list[str], int]:
+    """Every Agent-Skills pointer must exist and defer to a document that exists."""
+    problems: list[str] = []
+    for pointer_rel, target_rel in POINTERS:
+        pointer = root / pointer_rel
+        if not pointer.is_file():
+            problems.append(
+                f"{pointer_rel}: agent-skills pointer is missing -> {target_rel}"
+            )
+            if verbose:
+                print(f"  ! {pointer_rel} does not exist")
+            continue
+        if not (root / target_rel).is_file():
+            problems.append(
+                f"{pointer_rel}: points at {target_rel}, which does not exist"
+            )
+            if verbose:
+                print(f"  ! {pointer_rel} -> {target_rel} (missing)")
+            continue
+        text = pointer.read_text(encoding="utf-8", errors="replace")
+        if target_rel not in text:
+            problems.append(
+                f"{pointer_rel}: does not name {target_rel}"
+            )
+            if verbose:
+                print(f"  ! {pointer_rel} never names {target_rel}")
+    return problems, len(POINTERS)
+
+
 def verification_docs(root: Path) -> list[Path]:
-    """``SKILL.md`` plus every feature file, in a stable order."""
+    """``SKILL.md``, every feature file, and every pointer, in a stable order."""
     docs: list[Path] = []
     skill_doc = root / SKILL_DOC
     if skill_doc.exists():
         docs.append(skill_doc)
     docs.extend(sorted((root / SKILL_DIR).glob(FEATURE_GLOB)))
+    docs.extend(
+        pointer
+        for pointer in (root / pointer_rel for pointer_rel, _ in POINTERS)
+        if pointer.is_file()
+    )
     return docs
 
 
@@ -172,19 +219,22 @@ def main() -> int:
     docs = verification_docs(root)
     path_problems, tokens = check_cited_paths(root, docs, args.verbose)
     driver_problems, drivers = check_driver_coverage(root, args.verbose)
+    pointer_problems, pointers = check_pointers(root, args.verbose)
 
     print(f"checked {len(docs)} verification-map document(s) in {root}")
     print(f"  cited repo paths ........ {len(path_problems)} problem(s) ({tokens} path(s))")
     print(f"  driver coverage ......... {len(driver_problems)} problem(s) ({drivers} driver(s))")
+    print(f"  agent-skills pointers ... {len(pointer_problems)} problem(s) ({pointers} pointer(s))")
 
-    problems = path_problems + driver_problems
+    problems = path_problems + driver_problems + pointer_problems
     for problem in problems:
         print(f"- {problem}")
 
     if problems:
         print(
             "\nFAIL: the verification map cites a path or driver that does not "
-            "exist; fix the map or the moved file."
+            "exist, or an agent-skills pointer does not defer to it; fix the map "
+            "or the moved file."
         )
         return 1
     print("\nPASS")
