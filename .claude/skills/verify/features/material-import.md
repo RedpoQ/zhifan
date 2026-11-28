@@ -15,7 +15,7 @@
 
 - 主导航「资料库」或直接访问 `/upload`。
 - 点击「选择文件」，或把一份文件拖入导入区。
-- 资料卡片上点击「用这份资料开始学习」「打开学习单元」或「学习历史」。
+- 资料卡片上点击「打开学习单元」或「学习历史」；上传完成会自动进入工作台，不需要再点「用这份资料开始学习」。
 - 侧栏点击 `aria-label="导入或新建"`，在「导入资料 / 输入问题 / 粘贴片段」间切换。
 - 直接访问 `/` 或 `/threads` 可不用弹窗创建学习线程。
 
@@ -28,18 +28,17 @@ Preconditions:
 - 无 Provider；导入与单元生成不需要模型。
 
 - **打开资料中心。** 访问 `/upload`。等待标题「资料中心」和 `data-materials-status="empty"`。保存 `01-upload-empty.png` 与 ARIA 快照。
-- **选择文件。** 对 `getByLabel('上传资料文件')` 调用 `setInputFiles(samplePath)`。等待 `data-upload-status="ready"`；不得把 uploading 当作保存成功。
-- **确认保存。** 在 `[data-material-id][data-material-status="ready"]` 核对标题 `sample`、文件名 `sample.md`、解析状态和文本块数。记录 ID，保存 `02-upload-ready.png`。
-- **继续学习。** 点击该卡片「用这份资料开始学习」。等待 `/?documentId=<id>`，在 SourcePicker 选择真实非空学习单元，点击「使用该资料位置」。
-- **创建线程。** 填写问题与标题，点击「开始这个学习线程」。等待 `/threads/:threadId`，记录资料、单元、线程 ID，保存 `03-thread-created.png`。
-- **第二入口。** 另起空 run，在新资料卡片点击「打开学习单元」，等待 `/analysis/:documentId`，核对单元标题与来源位置。再点击「学习历史」，核对 `/history/:documentId` 的空状态或真实记录。
-- **全局弹窗。** 点击「导入或新建」，分别执行三种 tab。导入路径必须观察最终路由/资料卡片；问题与片段路径必须进入 `/threads/:threadId`。
+- **选择文件。** 对 `getByLabel('上传资料文件')` 调用 `setInputFiles(samplePath)`。选择即导入，页面应自动进入 `/threads/:threadId`；若停在 `/upload` 则本次验证失败。
+- **确认保存。** 用 `GET /api/study-threads/:id` 读 `sourceState.source`，取 `documentId` 与 `learningUnitId`，并核对页面标题与线程标题一致。保存 `02-workbench-after-import.png`。
+- **直达后继续。** 直接在工作台写草稿；不再选单元、不再填「我现在卡在哪件事」。需要改来源时用工作台内的「绑定资料」。
+- **第二入口。** 首页 `/` 是「今日学习台」：拖入同一份文件应同样一步直达工作台；`/threads` 仍保留旧的问题表单入口，两者都要可达。
 - **副作用。** 核对 `counts.json` 的 `documents/pages/chunks/learning_units` 大于零，`repo/data/documents/<document-id>/` 存在，真实 `data/` 前后哈希一致。
 
 ## Gotchas
 
-- 全局弹窗接受 `.txt`，但后端 parser 不支持 TXT；这是当前 `PARTIAL` 缺陷，不得改成上传 Markdown 后宣称 TXT 通过。
-- 全局弹窗文件 accept 未列 PPTX，而资料中心与后端支持 PPTX；分别记录两个入口，不能互相代替。
+- 全局弹窗与资料中心现在共用 `frontend/src/components/workspace/import-material.ts` 的格式校验：`.pdf/.md/.markdown/.pptx/.docx`，不含 `.txt`。若某入口又出现 `.txt`，是回退缺陷。
+- 同一份文件从首页或弹窗导入两次会建出两个学习线程；资料卡片的「打开学习单元」才复用已有线程。验收时说明用的哪个入口。
+- 左栏释放计数（`已释放 X/N`）要等 `#221` 的只读投影，当前不显示真实计数，不要把缺失当 bug。
 - Markdown 的标题来自文件名，不是 Markdown 一级标题；默认样本显示 `sample`。
 - 首次导入与 reprocess 的失败清理语义不同，本地图不把 reprocess 当作已验证。
 - PDF 页码、PPTX 幻灯片、DOCX 逻辑位置含义不同，验收时必须记录格式。

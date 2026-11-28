@@ -59,12 +59,13 @@ bash scripts/verify-backend-flow.sh --doctor .logs/verify-backend-flow/<run-id>
 稳定入口与操作顺序：
 
 1. `/upload`，确认空状态，使用 `aria-label="上传资料文件"` 选择本次 `sample.md`。
-2. 等待 `data-upload-status="ready"`，从 `data-material-id` 取得资料身份。
-3. 点击「用这份资料开始学习」，在 SourcePicker 选择真实学习单元。
-4. 填写问题与标题，点击「开始这个学习线程」，进入 `/threads/:threadId`。
-5. 填写「作品笔记正文」，等待「已自动保存」；刷新并核对正文恢复。
-6. 打开「打开教练」，确认无运行时/Provider 时显示「Agent 暂不可用」。
-7. 回 `/threads`，从列表重开同一线程，再次核对草稿。
+2. 等待页面自动进入 `/threads/:threadId`。选择资料就是一步直达，不再有选单元与填写课题的中间屏；若仍停在 `/upload`，读 `browser.log` 与 `99-failure.png`，不要改回旧的两步流程。
+3. 用 `GET /api/study-threads/:id` 读取真实 `sourceState.source`，取 `documentId` 与 `learningUnitId`，并核对页面标题等于线程标题。
+4. 填写「作品笔记正文」，等待「已自动保存」；刷新并核对正文恢复。
+5. 打开「打开教练」，确认无运行时/Provider 时显示「Agent 暂不可用」。
+6. 回 `/threads`，从列表重开同一线程，再次核对草稿。
+
+首页 `/` 是「今日学习台」（`TodayDeskPage`），`/threads` 保留旧的问题表单入口；两者都能进入学习，驱动默认走 `/upload` 一步直达。
 
 其他功能按 Feature Map 的步骤扩展驱动或使用同一已启动实例操作。禁止用内部 setter、直接写库或测试专用端点替代用户动作。编写新断言时优先 ARIA 名称、路由和现有 `data-*` 状态，不使用坐标或 DOM 顺序。
 
@@ -76,7 +77,7 @@ bash scripts/verify-backend-flow.sh --doctor .logs/verify-backend-flow/<run-id>
 | --- | --- |
 | `run.txt`、`health.json`、`doctor.txt` | 候选版本、进程/端口与启动身份 |
 | `browser-actions.jsonl` | 每次用户动作、URL 和产生的资源 ID |
-| `01-*.png` 到 `07-*.png`、对应 `.aria.txt` | 动作后的可见状态与可访问结构 |
+| `01-*.png` 到 `06-*.png`、对应 `.aria.txt` | 动作后的可见状态与可访问结构 |
 | `browser-result.json`、`browser-console.json` | 驱动结论、页面错误与 API 5xx |
 | `agent-capability.json` | 无 Key 边界的真实能力状态 |
 | `counts.json`、`repo/data/index/zhifan.sqlite3` | 资料、单元、线程、笔记与 revision 副作用 |
