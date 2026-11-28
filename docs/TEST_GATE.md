@@ -36,7 +36,7 @@ question.
 | Changed surface | Required validation |
 | --- | --- |
 | Documentation, governance, or non-verification skills only | Documentation checks. No product suite. |
-| Verifier, planner, backend/frontend wrapper, validation workflow, CI runner infrastructure (`scripts/ci/`), `TEST_GATE.md`, or verification skill (`.claude/skills/verify/`, `.agents/skills/verify/`) | Documentation checks plus `tests/test_verification_plan.py` and `tests/test_verify_script.py`, with architecture gates once. |
+| Verifier, planner, backend/frontend wrapper, validation workflow, CI runner infrastructure (`scripts/ci/`), `TEST_GATE.md`, or verification skill (`.claude/skills/verify/`, `.agents/skills/verify/`) | Documentation checks plus `tests/test_verification_plan.py` and `tests/test_verify_script.py`, with architecture gates once. Task worktrees: `scripts/worktree-new.sh`, `scripts/worktree-audit.sh`. |
 | Localized backend code | Matching pytest files plus the four architecture gate files, collected once. |
 | Backend test only | That pytest file plus the four architecture gate files, collected once. |
 | Architecture gate file or baseline | Full backend suite once. The full collection already contains the gates. |
@@ -103,7 +103,8 @@ bash scripts/verify.sh full
 
 `full` contains all of these checks:
 
-1. Documentation whitespace, links, cited paths, and section references.
+1. Documentation whitespace, links, cited paths, section references, and the
+   verification map's cited paths and driver coverage.
 2. Full backend pytest suite with the 25 slowest tests reported.
 3. Frontend lint and build.
 4. Full frontend unit suite, excluding `*.integration.test.tsx`.

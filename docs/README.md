@@ -106,6 +106,8 @@
   由 `scripts/verify.sh docs` 和 CI 文档 job 执行。
   历史文档（`docs/reports/`、`docs/ux/`、`archive/`、`product/`、`AI_WORKLOG`、`CHANGELOG_DEV`）里的
   失效源码路径是历史，不要求修。
+- `python3 scripts/check_verify_skill.py`：只读检查验证地图（`.claude/skills/verify/`）——反引号包裹的仓内路径是否存在，
+  `scripts/*.mjs` 驱动是否被 `SKILL.md` 引用；失败信息点名文件、行号与路径。同为 `verify.sh docs` 的一部分。
 - 结构规则与机检门禁仍是 [ARCHITECTURE_GATE](ARCHITECTURE_GATE.md) 与 [TEST_GATE](TEST_GATE.md)，本文件不新增放行标准。
 
 ## 7. 冲突裁决记录

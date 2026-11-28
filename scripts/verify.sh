@@ -346,7 +346,8 @@ step() {
 docs_checks() {
   git -C "$ROOT" diff --check || return $?
   git -C "$ROOT" diff --cached --check || return $?
-  python3 "$ROOT/scripts/check_docs_links.py" --repo-root "$ROOT"
+  python3 "$ROOT/scripts/check_docs_links.py" --repo-root "$ROOT" || return $?
+  python3 "$ROOT/scripts/check_verify_skill.py" --repo-root "$ROOT"
 }
 
 backend_targeted() {
