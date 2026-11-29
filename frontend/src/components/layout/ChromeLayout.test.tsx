@@ -196,7 +196,7 @@ describe('Sidebar two-state toggle: fixed expanded width vs 48px icon rail', () 
     expect(cssVar(container, '--shell-sidebar-width')).toBe(`${SHELL_MIN_WIDTHS.sidebar}px`)
 
     const nav = container.querySelector('aside.shell-sidebar nav') as HTMLElement
-    expect(nav.querySelectorAll('a[data-nav-id]')).toHaveLength(1)
+    expect(nav.querySelectorAll('a[data-nav-id]')).toHaveLength(2)
     expect(container.querySelector('aside.shell-sidebar a[href="/settings"]')).not.toBeNull()
 
     fireEvent.click(screen.getByRole('button', { name: '展开侧栏' }))

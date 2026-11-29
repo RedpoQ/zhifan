@@ -6,17 +6,21 @@ import { applyWindowTitle, useWindowTitle, windowTitleForPath } from './window-t
 describe('window title formatting', () => {
   it('uses the existing route title table and the app-name suffix', () => {
     expect(windowTitleForPath('/')).toBe('正在做的事 · 知返')
-    expect(windowTitleForPath('/overview')).toBe('概览 · 知返')
     expect(windowTitleForPath('/goals')).toBe('目标 · 知返')
     expect(windowTitleForPath('/goals/goal-1')).toBe('目标 · 知返')
     expect(windowTitleForPath('/learning')).toBe('工作区 · 知返')
     expect(windowTitleForPath('/notes')).toBe('笔记 · 知返')
-    expect(windowTitleForPath('/review')).toBe('复习 · 知返')
     expect(windowTitleForPath('/settings')).toBe('设置 · 知返')
   })
 
   it('does not repeat the app name for paths without a specific page', () => {
     expect(windowTitleForPath('/study/doc-1')).toBe('知返')
+  })
+
+  it('keeps retired route names out of the title for paths that redirect home (issue #159)', () => {
+    // `/overview` 与 `/review` 在路由层就回首页，不再有自己的页面，也就不该再报旧名字。
+    expect(windowTitleForPath('/overview')).toBe('知返')
+    expect(windowTitleForPath('/review')).toBe('知返')
   })
 })
 

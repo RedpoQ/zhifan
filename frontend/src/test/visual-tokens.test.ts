@@ -131,10 +131,8 @@ const OWNED_UI_FILES = [
   'components/settings/layout/SettingsLayout.tsx',
   'components/settings/layout/SettingsNav.tsx',
   'components/desktop/AppStartupGate.tsx',
-  'pages/OverviewPage.tsx',
   'pages/GoalsPage.tsx',
   'pages/NotesPage.tsx',
-  'pages/ReviewPage.tsx',
   'pages/SettingsPage.tsx',
   'components/layout/TopNav.tsx',
   'components/layout/Sidebar.tsx',
@@ -271,10 +269,8 @@ describe('visual tokens', () => {
 
     // 有卡片标题的四个一级页面 + 设置页必须用同一个类（笔记页没有卡内 h2）。
     for (const page of [
-      'pages/OverviewPage.tsx',
-      'pages/GoalsPage.tsx',
-      'pages/ReviewPage.tsx',
-      'pages/SettingsPage.tsx',
+          'pages/GoalsPage.tsx',
+          'pages/SettingsPage.tsx',
     ]) {
       expect(read(page)).toContain('CARD_TITLE')
     }

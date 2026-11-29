@@ -34,11 +34,10 @@ beforeEach(() => {
  * 冻结的 IA 标签与 `pageTitleForPath` 的输出属于 `lib/routes` 的数据合同
  * （不是某个组件的文案）：期望值在这里各写一次。
  */
-const IA_LABELS = ['开始新学习'] as const
+const IA_LABELS = ['开始新学习', '目标'] as const
 const IA_SETTINGS_LABEL = '设置'
 const TITLES = {
   home: '正在做的事',
-  overview: '概览',
   workspace: '工作区',
   materials: '资料中心',
   map: '学习地图',
@@ -58,9 +57,9 @@ function renderShell(initialPath = '/') {
 }
 
 describe('Simplified study-thread navigation manifest', () => {
-  it('declares only the primary study-thread trigger in PRIMARY_NAV and settings in footer', () => {
+  it('declares the study-thread trigger and the goals entry in PRIMARY_NAV, settings in footer', () => {
     expect(PRIMARY_NAV.map((item) => item.label)).toEqual(IA_LABELS)
-    expect(PRIMARY_NAV.map((item) => item.to)).toEqual(['/'])
+    expect(PRIMARY_NAV.map((item) => item.to)).toEqual(['/', '/goals'])
     expect(PRIMARY_NAV.map((item) => item.id)).not.toContain('learning')
     expect(SETTINGS_NAV.label).toBe(IA_SETTINGS_LABEL)
     expect(SETTINGS_NAV.to).toBe('/settings')
@@ -70,7 +69,6 @@ describe('Simplified study-thread navigation manifest', () => {
   it('keeps route titles aligned with the new information architecture', () => {
     expect(pageTitleForPath('/')).toBe(TITLES.home)
     expect(pageTitleForPath('/threads/t-1')).toBe(TITLES.home)
-    expect(pageTitleForPath('/overview')).toBe(TITLES.overview)
     expect(pageTitleForPath('/learning')).toBe(TITLES.workspace)
     expect(pageTitleForPath('/notes')).toBe('笔记')
     expect(pageTitleForPath('/upload')).toBe(TITLES.materials)
@@ -96,14 +94,18 @@ describe('Simplified study-thread navigation manifest', () => {
   })
 
   describe('Desktop expanded: Main navigation composition', () => {
-    it('renders the focused study-thread entry in nav, keeping legacy routes and settings out of primary nav', () => {
+    it('renders the study-thread and goals entries in nav, keeping legacy routes and settings out', () => {
       renderShell('/')
       // 主（桌面）导航：外壳侧栏里的那个 nav；按结构定位，不靠 aria-label 措辞。
       const nav = document.querySelector('aside.shell-sidebar nav') as HTMLElement
       const links = within(nav).getAllByRole('link')
 
-      expect(links).toHaveLength(1)
+      expect(links).toHaveLength(2)
       expect(nav.querySelector('a[href="/"]')).not.toBeNull()
+      // Issue #159：重定向到首页的旧路由不占导航位；目标保留并补回侧栏入口。
+      expect(nav.querySelector('a[href="/goals"]')).not.toBeNull()
+      expect(nav.querySelector('a[href="/overview"]')).toBeNull()
+      expect(nav.querySelector('a[href="/review"]')).toBeNull()
       expect(nav.querySelector('a[href="/learning"]')).toBeNull()
 
       // 旧路由与旧复习队列不占用一级导航位置。
@@ -204,7 +206,7 @@ describe('Simplified study-thread navigation manifest', () => {
       expect(closeBtn).toHaveFocus()
 
       const mobileNav = within(dialog).getByRole('navigation', { name: '窄屏主导航' })
-      expect(within(mobileNav).getAllByRole('link')).toHaveLength(1)
+      expect(within(mobileNav).getAllByRole('link')).toHaveLength(2)
 
       const settingsLink = within(dialog).getByRole('link', { name: '设置' })
       expect(settingsLink).toHaveAttribute('href', '/settings')
