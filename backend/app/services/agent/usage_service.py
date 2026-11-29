@@ -35,7 +35,7 @@ CAPABILITY_VALUES = frozenset(
 )
 # Canonical metric -> accepted wire spellings. Only these keys are read.
 # Provider-specific shapes are normalized by the adapter that knows them (a live
-# DSH ``TokenUsage`` becomes these keys in ``dsh_runtime.usage_totals``), so this
+# DSH ``TokenUsage`` becomes these keys in ``dsh_events.usage_totals``), so this
 # table stays a spelling table, not a second translation of provider semantics.
 TOKEN_KEYS: Mapping[str, tuple[str, ...]] = {
     "prompt": ("prompt_tokens", "promptTokens", "input_tokens"),

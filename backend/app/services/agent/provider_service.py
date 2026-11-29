@@ -42,6 +42,7 @@ from urllib.parse import urljoin, urlparse
 import httpx
 
 from app.services import secret_store
+from app.services.agent.provider_failures import classify_provider_error
 from app.services.agent.run_service import AgentError
 from app.services.agent.runtime_adapter import ProviderErrorKind
 from app.services.agent.usage_service import (
@@ -1458,16 +1459,14 @@ def _upstream_error_text(response: Any) -> str:
 def _classify_chat_failure(
     *, message: str | None, http_status: int | None, model_id: str
 ) -> tuple[str, ProviderErrorKind]:
-    """Reuse the runtime's classifier so a probe and a run agree on 401/404.
+    """Reuse the shared classifier so a probe and a run agree on 401/404.
 
     A second copy of the "status beats message" rules here would let the probe
     call a failure ``AUTH_INVALID`` while the run calls the same answer
-    ``MODEL_NOT_ENTITLED`` (ARCHITECTURE_CONTRACT §5). The import is local on
-    purpose: ``dsh_runtime`` imports ``run_credential_delivery``, which imports
-    this module, so a module-level import would close that cycle at init time.
+    ``MODEL_NOT_ENTITLED`` (ARCHITECTURE_CONTRACT §5). ``provider_failures`` is
+    the single owner of those rules, so both sides import it directly and
+    neither has to reach into the other.
     """
-
-    from app.services.agent.dsh_runtime import classify_provider_error
 
     failure = classify_provider_error(
         message=message, http_status=http_status, model_id=model_id
