@@ -27,6 +27,7 @@ ARCH_GATES=(
   tests/test_architecture_gate_sqlite.py
   tests/test_architecture_gate_review_sql.py
   tests/test_architecture_gate_frontend.py
+  tests/test_architecture_gate_child_env.py
 )
 
 usage() {
