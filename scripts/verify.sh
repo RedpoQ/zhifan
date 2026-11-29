@@ -29,6 +29,7 @@ ARCH_GATES=(
   tests/test_architecture_gate_frontend.py
   tests/test_architecture_gate_child_env.py
 )
+BACKEND_SMOKES=(tests/test_agent_dsh_loader.py)
 
 usage() {
   echo "USAGE: $*" >&2
@@ -178,8 +179,8 @@ validate_test_paths() {
 
 ensure_arch_gates() {
   local gate
-  for gate in "${ARCH_GATES[@]}"; do
-    [ -f "$ROOT/backend/$gate" ] || blocked "architecture gate missing: backend/$gate"
+  for gate in "${ARCH_GATES[@]}" "${BACKEND_SMOKES[@]}"; do
+    [ -f "$ROOT/backend/$gate" ] || blocked "required backend check missing: backend/$gate"
   done
 }
 
@@ -352,7 +353,7 @@ docs_checks() {
 }
 
 backend_targeted() {
-  local -a selected=("${ARCH_GATES[@]}")
+  local -a selected=("${ARCH_GATES[@]}" "${BACKEND_SMOKES[@]}")
   local test_path
   for test_path in "${BACKEND_TESTS[@]}"; do
     append_unique selected "$test_path"

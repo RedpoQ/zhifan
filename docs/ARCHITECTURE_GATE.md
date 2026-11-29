@@ -93,7 +93,7 @@ G1/G2/G10 共用同一个边界检测器，key 规则一致：
 
 运行：
 
-日常验证使用 `scripts/verify.sh`。定向后端验证会把脚本列出的门禁文件和业务测试放在同一个 pytest 命令中。全量后端 pytest 会直接收集这些测试。
+日常验证使用 `scripts/verify.sh`。定向后端验证会把脚本列出的门禁文件、DSH 启动冒烟测试和业务测试放在同一个 pytest 命令中。Linux 冒烟测试用本机 `cc` 编译临时 ELF 启动器，模拟 CI 的动态库查找条件。全量后端 pytest 会直接收集这些测试。
 
 ```bash
 bash scripts/verify.sh backend --test tests/test_health.py
