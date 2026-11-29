@@ -177,15 +177,15 @@ function readNullableString(
   return readString(source, key, path)
 }
 
-function readNullableLiteral<T extends string>(
+function readNullableLiteral(
   source: Record<string, unknown>,
   key: string,
-  allowed: readonly T[],
+  allowed: readonly string[],
   path: string,
-): T | null {
+): string | null {
   const value = source[key]
   if (value === null) return null
-  if (typeof value !== 'string' || !allowed.includes(value as T)) {
+  if (typeof value !== 'string' || !allowed.includes(value)) {
     throw parseFailure(`${path}.${key}`)
   }
   return value

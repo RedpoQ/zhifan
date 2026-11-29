@@ -334,14 +334,22 @@ def test_due_card_target_is_read_only_and_prefers_unseen_judgeable_question(db_p
     target = api.get("/api/review/today/due-card")
     assert target.status_code == 200, target.text
     body = target.json()
-    assert body["cardId"] == "due-card"
-    assert body["learningUnitId"] == "u1"
-    assert body["unitTitle"] == "合成单元-u1"
-    assert body["dueAt"]
-    assert body["selectionReason"] == "unseen"
-    assert body["noQuestionReason"] is None
+    assert set(body) == {
+        "card_id", "learning_unit_id", "unit_title", "due_at",
+        "question", "selection_reason", "no_question_reason",
+    }
+    assert set(body["question"]) == {
+        "id", "learning_unit_id", "type", "interaction_mode",
+        "stem", "options", "difficulty",
+    }
+    assert body["card_id"] == "due-card"
+    assert body["learning_unit_id"] == "u1"
+    assert body["unit_title"] == "合成单元-u1"
+    assert body["due_at"]
+    assert body["selection_reason"] == "unseen"
+    assert body["no_question_reason"] is None
     assert body["question"]["id"] == "another"
-    assert body["question"]["interactionMode"] == "text"
+    assert body["question"]["interaction_mode"] == "text"
     assert "answer" not in body["question"]
     assert "explanation" not in body["question"]
     assert _dump(db_path) == before
@@ -349,7 +357,7 @@ def test_due_card_target_is_read_only_and_prefers_unseen_judgeable_question(db_p
     _submit(db_path, DAY_1, "seen", question="another")
     retry_target = api.get("/api/review/today/due-card").json()
     assert retry_target["question"]["id"] == "duplicate"
-    assert retry_target["selectionReason"] == "unseen"
+    assert retry_target["selection_reason"] == "unseen"
     assert api.get("/api/review/today/missing-card").status_code == 404
 
 
@@ -366,12 +374,12 @@ def test_due_card_target_falls_back_to_retry_then_redo_without_claiming_new_cont
 
     retry = api.get("/api/review/today/due-card").json()
     assert retry["question"]["id"] == "duplicate"
-    assert retry["selectionReason"] == "retry"
+    assert retry["selection_reason"] == "retry"
 
     _submit(db_path, DAY_1, "recovered", question="duplicate")
     redo = api.get("/api/review/today/due-card").json()
     assert redo["question"] is not None
-    assert redo["selectionReason"] == "redo"
+    assert redo["selection_reason"] == "redo"
     assert [item["card_id"] for item in api.get("/api/review/today").json()["items"]] == [
         "due-card",
     ]
@@ -396,8 +404,8 @@ def test_due_card_target_reports_no_question_without_writing_or_consuming_the_ca
     target = api.get("/api/review/today/empty-card")
     assert target.status_code == 200, target.text
     assert target.json()["question"] is None
-    assert target.json()["selectionReason"] is None
-    assert target.json()["noQuestionReason"] == "no_question"
+    assert target.json()["selection_reason"] is None
+    assert target.json()["no_question_reason"] == "no_question"
     assert _dump(db_path) == before
     assert any(
         item["card_id"] == "empty-card"
@@ -414,7 +422,7 @@ def test_expected_due_at_guard_replays_and_rejects_future_quota_and_stale_contex
     body = {
         "answer": "正确",
         "reviewCardId": "due-card",
-        "expectedReviewDueAt": target["dueAt"],
+        "expectedReviewDueAt": target["due_at"],
         "idempotencyKey": "due-submit",
     }
     before = _dump(db_path)
@@ -423,7 +431,7 @@ def test_expected_due_at_guard_replays_and_rejects_future_quota_and_stale_contex
     with pytest.raises(ReleaseReviewCardError):
         answer_service.submit_answer(
             target["question"]["id"], "正确", db_path=db_path,
-            review_card_id="due-card", expected_review_due_at=target["dueAt"],
+            review_card_id="due-card", expected_review_due_at=target["due_at"],
             idempotency_key="future", now=DAY_1 - timedelta(days=1),
         )
     assert _dump(db_path) == before
@@ -481,7 +489,7 @@ def test_new_entry_skip_does_not_consume_fsrs_or_daily_quota(db_path):
         f"/api/questions/{target['question']['id']}/answer",
         json={
             "action": "skip", "reviewCardId": "due-card",
-            "expectedReviewDueAt": target["dueAt"], "idempotencyKey": "skip",
+            "expectedReviewDueAt": target["due_at"], "idempotencyKey": "skip",
         },
     )
     assert skipped.status_code == 200, skipped.text
@@ -501,7 +509,7 @@ def test_new_entry_hint_replay_recomputes_fingerprint_with_review_context(db_pat
     question_id = target["question"]["id"]
     kwargs = {
         "review_card_id": "due-card",
-        "expected_review_due_at": target["dueAt"],
+        "expected_review_due_at": target["due_at"],
         "idempotency_key": "hint",
         "hint_used": True,
         "db_path": db_path,

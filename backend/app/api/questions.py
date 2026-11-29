@@ -13,10 +13,11 @@ from app.services.answer_service import (
     AnswerIdempotencyConflict,
     InvalidObservationSubmission,
     ReleaseReviewCardError,
-    select_locally_judgeable_question,
+    is_locally_judgeable_question,
     submit_answer,
 )
 from app.services import release_projection_service
+from app.services.due_review_submission import select_locally_judgeable_question
 from app.models.question_delivery import (
     LearnerTextContractError,
     learner_delivery,
@@ -28,11 +29,7 @@ from app.services.question_service import (
 )
 from app.storage import connection, database, readonly_connection
 from app.storage.history import require_current_unit
-from app.storage.repositories import (
-    get_question,
-    list_attempt_outcomes_for_learning_unit,
-    list_questions,
-)
+from app.storage.repositories import get_question, list_questions
 
 router = APIRouter()
 
@@ -239,16 +236,28 @@ def _latest_attempts_by_question(rows: list[object]) -> dict[str, object]:
     return latest
 
 
+class DueReviewQuestionItem(BaseModel):
+    """Snake_case wire shape shared with the release client's decoder."""
+
+    id: str
+    learning_unit_id: str
+    type: str
+    interaction_mode: str
+    stem: str
+    options: list[QuestionOptionItem]
+    difficulty: str | None
+
+
 class DueReviewTargetResponse(BaseModel):
     """A queued card with one locally judgeable question, or an explicit none."""
 
-    cardId: str
-    learningUnitId: str
-    unitTitle: str
-    dueAt: str
-    question: LearnerQuestionItem | None
-    selectionReason: Literal["unseen", "retry", "redo"] | None
-    noQuestionReason: Literal["no_question"] | None
+    card_id: str
+    learning_unit_id: str
+    unit_title: str
+    due_at: str
+    question: DueReviewQuestionItem | None
+    selection_reason: Literal["unseen", "retry", "redo"] | None
+    no_question_reason: Literal["no_question"] | None
 
 
 @router.get("/review/today/{card_id}", response_model=DueReviewTargetResponse)
@@ -266,20 +275,28 @@ def get_due_review_target(card_id: str) -> DueReviewTargetResponse:
     with readonly_connection(db_path) as conn:
         conn.execute("BEGIN;")
         question_row, selection_reason = select_locally_judgeable_question(
-            conn, card.learning_unit_id
+            conn, card.learning_unit_id, is_locally_judgeable_question
+        )
+    question: DueReviewQuestionItem | None = None
+    if question_row is not None:
+        built = _build_learner_question_items([question_row])[0]
+        question = DueReviewQuestionItem(
+            id=built.id,
+            learning_unit_id=built.learningUnitId,
+            type=built.type,
+            interaction_mode=built.interactionMode,
+            stem=built.stem,
+            options=built.options,
+            difficulty=built.difficulty,
         )
     return DueReviewTargetResponse(
-        cardId=card.card_id,
-        learningUnitId=card.learning_unit_id,
-        unitTitle=card.unit_title or card.learning_unit_id,
-        dueAt=card.due_at,
-        question=(
-            _build_learner_question_items([question_row])[0]
-            if question_row is not None
-            else None
-        ),
-        selectionReason=selection_reason,
-        noQuestionReason="no_question" if question_row is None else None,
+        card_id=card.card_id,
+        learning_unit_id=card.learning_unit_id,
+        unit_title=card.unit_title or card.learning_unit_id,
+        due_at=card.due_at,
+        question=question,
+        selection_reason=selection_reason,
+        no_question_reason="no_question" if question_row is None else None,
     )
 
 
@@ -298,9 +315,18 @@ def get_next_practice_question(learning_unit_id: str) -> NextPracticeQuestionRes
                 detail={"code": "LEARNING_UNIT_NOT_FOUND", "message": "学习单元不存在。"},
             )
         question_rows = list_questions(conn, learning_unit_id)
-        attempt_rows = list_attempt_outcomes_for_learning_unit(conn, learning_unit_id)
+        attempt_rows = conn.execute(
+            """
+            SELECT a.*
+            FROM answer_attempts a
+            INNER JOIN questions q ON q.id = a.question_id
+            WHERE q.learning_unit_id = ?
+            ORDER BY a.created_at DESC, a.rowid DESC;
+            """,
+            (learning_unit_id,),
+        ).fetchall()
 
-    latest_attempts = _latest_attempts_by_question(attempt_rows)
+    latest_attempts = _latest_attempts_by_question(list(attempt_rows))
     answered_count = len(latest_attempts)
 
     selected = None
