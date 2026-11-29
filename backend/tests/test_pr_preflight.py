@@ -50,16 +50,17 @@ def test_preflight_rejects_stale_local_and_real_pr_heads(tmp_path: Path) -> None
     assert _preflight(candidate, "--head", _git(candidate, "rev-parse", "HEAD")).returncode == 0
 
 
-def test_preflight_checks_the_stacked_pr_base(tmp_path: Path) -> None:
+@pytest.mark.parametrize("base", ["stack-base", "feat/stack-base"])
+def test_preflight_checks_the_stacked_pr_base(tmp_path: Path, base: str) -> None:
     origin = tmp_path / "origin"
     _git(tmp_path, "init", "-qb", "main", str(origin))
     _commit(origin, "common ancestor")
-    _git(origin, "switch", "-qc", "stack-base")
+    _git(origin, "switch", "-qc", base)
     _commit(origin, "base branch work")
     _git(origin, "switch", "-q", "main")
     _commit(origin, "main-only work")
     candidate = tmp_path / "candidate"
-    _git(tmp_path, "clone", "-q", "-b", "stack-base", str(origin), str(candidate))
+    _git(tmp_path, "clone", "-q", "-b", base, str(origin), str(candidate))
     _git(candidate, "switch", "-qc", "stack-head")
     _commit(candidate, "dependent work")
     pr_head = _git(candidate, "rev-parse", "HEAD")
@@ -68,26 +69,26 @@ def test_preflight_checks_the_stacked_pr_base(tmp_path: Path) -> None:
     assert default.returncode == 1
     assert "分支落后 main 1 个提交，先 git merge origin/main" in default.stderr
 
-    stacked = _preflight(candidate, "--head", pr_head, "--base", "stack-base")
+    stacked = _preflight(candidate, "--head", pr_head, "--base", base)
     assert stacked.returncode == 0, stacked.stderr
-    assert f"PASS: 候选提交 {pr_head} 已包含最新 origin/stack-base" in stacked.stdout
+    assert f"PASS: 候选提交 {pr_head} 已包含最新 origin/{base}" in stacked.stdout
 
-    _git(origin, "switch", "-q", "stack-base")
+    _git(origin, "switch", "-q", base)
     _commit(origin, "first base fix")
     first_missing = _git(origin, "rev-parse", "--short", "HEAD")
     _commit(origin, "second base fix")
     second_missing = _git(origin, "rev-parse", "--short", "HEAD")
 
-    behind = _preflight(candidate, "--base", "stack-base", "--head", pr_head)
+    behind = _preflight(candidate, "--base", base, "--head", pr_head)
     assert behind.returncode == 1
-    assert "BLOCKED: 分支落后 stack-base 2 个提交，先 git merge origin/stack-base" in behind.stderr
+    assert f"BLOCKED: 分支落后 {base} 2 个提交，先 git merge origin/{base}" in behind.stderr
     assert f"  {first_missing} first base fix" in behind.stderr.splitlines()
     assert f"  {second_missing} second base fix" in behind.stderr.splitlines()
     assert "main-only work" not in behind.stderr
 
 
 @pytest.mark.parametrize(
-    "args", [(), ("",), ("-main",), ("stack base",), ("stack/base",), (r"stack\base",), ("main:other",)]
+    "args", [(), ("",), ("-main",), ("stack base",), ("main:other",), (r"stack\base",)]
 )
 def test_preflight_rejects_invalid_base(tmp_path: Path, args: tuple[str, ...]) -> None:
     result = _preflight(tmp_path, "--base", *args)

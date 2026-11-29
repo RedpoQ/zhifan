@@ -17,9 +17,8 @@ while [[ $# -gt 0 ]]; do
       ;;
     --base)
       base="${2-}"
-      if [[ -z "$base" || "$base" == -* || "$base" == */* ]] ||
-        ! git check-ref-format "refs/heads/$base"; then
-        echo "BLOCKED: --base 需要有效的分支名，不能以 - 开头或包含空格和路径分隔符。" >&2
+      if [[ -z "$base" || "$base" == -* ]] || ! git check-ref-format "refs/heads/$base"; then
+        echo "BLOCKED: --base 需要有效且不以 - 开头的 Git 分支名。" >&2
         exit 1
       fi
       ;;
