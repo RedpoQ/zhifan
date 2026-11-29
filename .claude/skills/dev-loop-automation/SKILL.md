@@ -1,6 +1,6 @@
 ---
 name: dev-loop-automation
-description: 收取子代理交付、准备 PR 描述或派发任务前，用三个本地只读脚本提取 Herdr、Git 和架构合同中的事实。
+description: 开工、收取子代理交付、准备 PR 描述或派发任务前，提取 Herdr、Git、已有候选和验证证据中的可核对事实。
 ---
 
 # 开发循环自动化
@@ -25,10 +25,12 @@ scripts/pr-body.sh chore 261
 
 在候选分支的 worktree 中执行。先核对 `候选范围` 的两端、`提交列表` 和 `Diff 统计`，再补充改动意图。统计取本地 `main` 与 `HEAD` 的共同基点到 `HEAD` 的已提交差异。填写 `验证证据` 的实际命令、用例数、耗时、退出码和日志路径。再填 `已知缺口` 与 `需要主代理决策的事`，没有就写「无」。
 
-## 派发前整理背景事实
+## 开工或派发前查已有实现
 
 ```bash
-scripts/task-brief.sh backend/app/services/answer_service.py frontend/src/lib/routes.ts
+scripts/task-brief.sh --issue 218 frontend/src/pages/TodayDeskPage.tsx frontend/src/lib/clients/release.ts
 ```
+
+先读主线提交和未合入候选的差异。候选有重叠时，把可沿用的代码和剩余行为写进任务包，再开始实施。候选扫描使用本地 refs 和 Issue 编号命名。再核对 Issue 已关联的 PR，并用 `gh pr list --state all --search "218 in:title,body"` 查提到议题的 PR。
 
 将 Markdown 卡片贴进任务包的 `背景事实（已测，别重做）`。先看 `所有者` 确定改动归属，再看 `G11` 是否已登记。`物理行数` 取当前文件，`近 90 天改动` 取当前分支可达的提交历史。`同目录测试` 只列与目标同级的测试文件，选验证范围时按门禁计划。任务包的范围、资源与汇报写法见 [派工任务包](../herdr-task-package/SKILL.md)。

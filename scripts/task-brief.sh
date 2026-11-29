@@ -2,11 +2,12 @@
 set -euo pipefail
 
 if [[ $# == 0 ]]; then
-  echo '用法：scripts/task-brief.sh <path...>' >&2
+  echo '用法：scripts/task-brief.sh [--issue <number>] [path...]' >&2
   exit 2
 fi
 
 exec python3 - "$@" <<'PY'
+import argparse
 from fnmatch import fnmatchcase
 import json
 from pathlib import Path, PurePosixPath
@@ -69,16 +70,65 @@ def declared_owners(relative, declarations):
     return "、".join(dict.fromkeys(owner for rank, length, owner in matches if (rank, length) == specificity))
 
 
+def issue_facts(root, issue, paths):
+    refs = git("-C", root, "for-each-ref", "--format=%(refname)%09%(objectname)",
+               "refs/heads", "refs/remotes").splitlines()
+    tips = dict(ref.split("\t", 1) for ref in refs)
+    base = tips.get("refs/remotes/origin/main") or tips.get("refs/heads/main")
+    print(f"## Issue #{issue} 的既有提交与候选\n")
+    if base is None:
+        print("本地缺少 origin/main 和 main，无法计算候选差异。\n")
+        return
+
+    merged = git("-C", root, "log", "-8", "--no-merges", "--format=%h %s",
+                 "--extended-regexp", f"--grep=#{issue}([^[:digit:]]|$)", base)
+    if merged:
+        print(f"主线已有提交（基线 `{base[:12]}`）")
+        for line in merged.splitlines():
+            print(f"- {line}")
+        print()
+
+    issue_token = re.compile(rf"(?:^|[-/_]){issue}(?:[-/_]|$)")
+    candidates = {}
+    for ref, sha in tips.items():
+        name = ref.removeprefix("refs/heads/").removeprefix("refs/remotes/")
+        if issue_token.search(name):
+            candidates.setdefault(sha, []).append(name)
+    found = False
+    for sha, names in candidates.items():
+        behind, ahead = git("-C", root, "rev-list", "--left-right", "--count", f"{base}...{sha}").split()
+        if ahead == "0":
+            continue
+        found = True
+        files = git("-C", root, "diff", "--name-only", "-z", f"{base}...{sha}").split("\0")
+        overlap = sorted(set(files) & set(paths)) if paths else [path for path in files if path]
+        print(f"- 未合入候选 `{', '.join(names)}` @ `{sha[:12]}`，独有 {ahead} 提交，落后主线 {behind} 提交")
+        print("  - " + ("与拟改范围重叠" if paths else "候选改动") + "：" +
+              ("、".join(f"`{path}`" for path in overlap) or "无文件重叠"))
+    if not found:
+        print("本地 refs 中未发现按 Issue 编号命名的未合入候选。")
+    print()
+
+
+parser = argparse.ArgumentParser(prog="scripts/task-brief.sh")
+parser.add_argument("--issue", type=int)
+parser.add_argument("paths", nargs="*")
+args = parser.parse_args()
+if (args.issue is not None and args.issue < 1) or not (args.issue or args.paths):
+    parser.error("提供有效的 --issue 或至少一个文件")
+
 try:
     root = Path(git("rev-parse", "--show-toplevel"))
     g11 = json.loads((root / BASELINE).read_text(encoding="utf-8"))
     declarations = list(ownership_paths((root / CONTRACT).read_text(encoding="utf-8")))
     cards = []
-    for argument in sys.argv[1:]:
+    paths = []
+    for argument in args.paths:
         path = Path(argument).resolve()
         if not path.is_relative_to(root) or not path.is_file():
             sys.exit(f"错误：不是当前工作树内的文件（{argument}）")
         relative = path.relative_to(root).as_posix()
+        paths.append(relative)
         with path.open("rb") as source:
             lines = sum(1 for _ in source)
         history = git("-C", root, "--literal-pathspecs", "log", "--no-show-signature", "--follow",
@@ -96,9 +146,12 @@ try:
             "  - 同目录测试：" + ("、".join(f"`{test}`" for test in tests) or "无"),
             f"  - 所有者：{declared_owners(relative, declarations)}（`{CONTRACT}` §2）",
         ]))
+    if args.issue:
+        issue_facts(root, args.issue, paths)
 except (OSError, ValueError, subprocess.CalledProcessError) as error:
     sys.exit(f"错误：无法读取背景事实（{error}）")
 
-print("## 背景事实（已测，别重做）\n")
-print("\n\n".join(cards))
+if cards:
+    print("## 背景事实（已测，别重做）\n")
+    print("\n\n".join(cards))
 PY
