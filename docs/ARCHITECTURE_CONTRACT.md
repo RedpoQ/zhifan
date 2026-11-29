@@ -296,6 +296,17 @@ Application / Storage。迁移这些站点时，**先抽出 Application 查询�
   Agent 服务装配与 `reconcile_after_restart`、运行时装配，桌面模式下再执行凭据迁移、旧 desktop llm 迁移与 `apply_saved_config_to_env`。
   **ReviewTask 启动补齐已撤销**（R1-005 阶段 1）；读取路径不承担迁移、回填或修复。
 
+### 6.1 迁移编号
+
+- 每条新迁移归一个 GitHub Issue。用 Issue 编号补零到四位作为迁移号，例如 `#258` 对应
+  `m0258_example.py` 和账本版本 `0258_example`。同一任务需多条迁移时，为每条额外迁移创建单独的 Issue。
+  四位编号范围用完前需升级迁移格式。编号 `0001` 至 `0024` 已用于历史迁移。
+- 分支可并行分配编号。迁移按版本排序执行，晚合入的低编号也会在下一次启动时执行。
+  对另一条迁移有前置依赖时，将依赖先合入，并确保前置迁移编号更小，以覆盖从空库启动的顺序。
+- PR 门禁运行 `python3 scripts/check_migration_numbers.py --head <PR-head-SHA>`，对照 `origin/main`
+  检查分支新增的迁移，也检查同一分支内的重复编号。提交前可省略 `--head` 检查当前工作目录。
+  撞号时为尚未发布的迁移改号，同步修改文件名、账本版本和 registry import。已发布迁移保留原编号和内容。
+
 ## 7. 变更影响范围
 
 - **默认在单个模块内完成**；需要同时改两个 §2 行时，先判断能否扩展一条现有接口。

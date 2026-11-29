@@ -56,6 +56,7 @@ VALIDATION_TOOLS = (
     ValidationTool("scripts/backend-python.sh", BASELINE_VALIDATION_TESTS),
     ValidationTool("scripts/frontend-node.sh", BASELINE_VALIDATION_TESTS),
     ValidationTool("scripts/worktree-*.sh", BASELINE_VALIDATION_TESTS),
+    ValidationTool("scripts/check_migration_numbers.py", ("tests/test_migration_number_check.py",)),
     ValidationTool("scripts/ci/*", BASELINE_VALIDATION_TESTS),
     ValidationTool(
         "scripts/check_verify_skill.py",

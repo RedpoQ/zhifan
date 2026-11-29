@@ -297,6 +297,51 @@ def test_without_the_flag_nothing_is_removed(audit_repo: Path) -> None:
     assert "removal needs explicit approval" in result.stdout
 
 
+def test_pr_creation_blocks_overlap_unless_body_records_waiver(
+    audit_repo: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    first = _worktree(audit_repo, audit_repo.parent / "wt-a", "task/a")
+    second = _worktree(audit_repo, audit_repo.parent / "wt-b", "task/b")
+    third = _worktree(audit_repo, audit_repo.parent / "wt-c", "task/c")
+    (first / "shared.txt").write_text("from a\n", encoding="utf-8")
+    _git(first, "add", "shared.txt")
+    _git(first, "commit", "-qm", "change shared file")
+    (second / "shared.txt").write_text("from b\n", encoding="utf-8")
+
+    fake_bin = audit_repo.parent / "bin"
+    fake_bin.mkdir()
+    fake_gh = fake_bin / "gh"
+    fake_gh.write_text(
+        '#!/usr/bin/env bash\n'
+        '[[ "$1 $2 $3 $4 $5 $6 $7 $8 $9" == "pr create --base main --head task/a --title Test --body-file" ]] || exit 5\n'
+        'cp -- "${10}" "$PR_RECEIPT"\n',
+        encoding="utf-8",
+    )
+    fake_gh.chmod(0o755)
+    receipt = audit_repo.parent / "submitted-body.md"
+    monkeypatch.setenv("PR_RECEIPT", str(receipt))
+    monkeypatch.setenv("PATH", f"{fake_bin}{os.pathsep}{os.environ['PATH']}")
+    body = audit_repo.parent / "body.md"
+    body.write_text("PR description\n", encoding="utf-8")
+    create = ["bash", str(AUDIT_SCRIPT.with_name("worktree-open-pr.sh")), "Test", str(body)]
+
+    blocked = subprocess.run(create, cwd=first, capture_output=True, text=True, check=False)
+    assert blocked.returncode == 3
+    assert "PATH: shared.txt" in blocked.stdout
+    assert f"/{first.name}  [task/a]" in blocked.stdout
+    assert f"/{second.name}  [task/b]" in blocked.stdout
+    assert not receipt.exists()
+
+    unrelated = _run_audit(third, "--check-overlap")
+    assert unrelated.returncode == 0, unrelated.stdout + unrelated.stderr
+
+    body.write_text("PR description\n\nWorktree overlap waiver: task/a before task/b for shared.txt\n",
+                    encoding="utf-8")
+    waived = subprocess.run(create, cwd=first, capture_output=True, text=True, check=False)
+    assert waived.returncode == 0, waived.stdout + waived.stderr
+    assert receipt.read_bytes() == body.read_bytes()
+
+
 def test_unknown_argument_is_a_usage_error(audit_repo: Path) -> None:
     result = _run_audit(audit_repo, "--force")
 
