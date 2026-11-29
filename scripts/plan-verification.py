@@ -58,6 +58,7 @@ VALIDATION_TOOLS = (
     ValidationTool("scripts/worktree-*.sh", (*BASELINE_VALIDATION_TESTS, "tests/test_worktree_audit.py")),
     ValidationTool("scripts/pr-health.sh", ("tests/test_pr_health.py",)),
     ValidationTool("scripts/pr-preflight.sh", ("tests/test_pr_preflight.py",)),
+    ValidationTool("scripts/agent-resume.py", ("tests/test_agent_resume.py",)),
     ValidationTool("scripts/ci/*", BASELINE_VALIDATION_TESTS),
     ValidationTool(
         "scripts/check_verify_skill.py",
