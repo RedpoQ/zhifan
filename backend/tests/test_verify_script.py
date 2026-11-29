@@ -45,11 +45,20 @@ def _fake_root(tmp_path: Path, *, backend_exit: int = 0) -> Path:
     return root
 
 
-def _run(root: Path, *args: str, backend_exit: int = 0) -> tuple[subprocess.CompletedProcess[str], list[str]]:
+def _run(
+    root: Path,
+    *args: str,
+    backend_exit: int = 0,
+    backend_jobs: str | None = None,
+) -> tuple[subprocess.CompletedProcess[str], list[str]]:
     log = root / ".logs" / "calls.txt"
     env = os.environ.copy()
     env["VERIFY_CALL_LOG"] = str(log)
     env["VERIFY_BACKEND_EXIT"] = str(backend_exit)
+    # Hermetic: the caller's BACKEND_JOBS must not decide these assertions.
+    env.pop("BACKEND_JOBS", None)
+    if backend_jobs is not None:
+        env["BACKEND_JOBS"] = backend_jobs
     result = subprocess.run(
         ["bash", str(root / "scripts" / "verify.sh"), *args],
         cwd=root,
@@ -133,3 +142,40 @@ def test_backend_python_wrapper_imports_active_worktree(tmp_path: Path) -> None:
     assert result.returncode == 0, result.stderr
     imported = Path(result.stdout.strip().splitlines()[-1]).resolve()
     assert imported.is_relative_to((REPO_ROOT / "backend").resolve())
+
+
+def test_backend_full_defaults_to_four_loadfile_workers(tmp_path: Path) -> None:
+    root = _fake_root(tmp_path)
+
+    result, calls = _run(root, "backend", "--full")
+
+    assert result.returncode == 0, result.stderr
+    assert calls == ["-m", "pytest", "--durations=25", "-n", "4", "--dist", "loadfile"]
+
+
+def test_backend_jobs_sets_the_worker_count(tmp_path: Path) -> None:
+    root = _fake_root(tmp_path)
+
+    result, calls = _run(root, "backend", "--full", backend_jobs="8")
+
+    assert result.returncode == 0, result.stderr
+    assert calls == ["-m", "pytest", "--durations=25", "-n", "8", "--dist", "loadfile"]
+
+
+def test_backend_jobs_one_restores_the_serial_command(tmp_path: Path) -> None:
+    root = _fake_root(tmp_path)
+
+    result, calls = _run(root, "backend", "--full", backend_jobs="1")
+
+    assert result.returncode == 0, result.stderr
+    assert calls == ["-m", "pytest", "--durations=25"]
+
+
+def test_a_non_numeric_backend_jobs_is_a_usage_error(tmp_path: Path) -> None:
+    root = _fake_root(tmp_path)
+
+    result, calls = _run(root, "backend", "--full", backend_jobs="auto")
+
+    assert result.returncode == 2
+    assert calls == []
+    assert "BACKEND_JOBS must be a positive integer" in result.stderr
