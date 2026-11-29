@@ -3,7 +3,6 @@ from __future__ import annotations
 
 import json
 import sqlite3
-import uuid
 from collections import defaultdict
 from collections.abc import Iterable, Iterator, Sequence
 from dataclasses import dataclass
@@ -11,20 +10,23 @@ from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
 from typing import Any, Literal
 
-from app.services import fsrs_card_service
-from app.services.answer_service import (
+from app.models.answer_submission import (
     EVIDENCE_HINT_DEPENDENCY,
     HINT_DEPENDENCY_MISSING_POINT,
     AnswerIdempotencyConflict,
-    AnswerResult,
     submission_fingerprint,
-    submit_answer_in_connection,
 )
-from app.services.learning_unit_service import HIDDEN_UNIT_STATUSES
+from app.models.learning_unit_status import HIDDEN_UNIT_STATUSES
+from app.services import fsrs_card_service
 from app.storage import fsrs_repository
-from app.storage.database import connection, readonly_connection
+from app.storage.database import readonly_connection
 from app.storage.history import is_current_unit
-from app.storage.repositories import get_learning_unit, get_question, list_current_learning_units
+from app.storage.repositories import (
+    get_answer_attempt,
+    get_learning_unit,
+    get_question,
+    list_current_learning_units,
+)
 from app.storage.study_thread_repository import get_thread
 
 ReleaseState = Literal["not_started", "learning", "consolidating", "released"]
@@ -242,63 +244,45 @@ def _project_units(conn: sqlite3.Connection, unit_ids: Iterable[str]) -> list[Un
     ]
 
 
-def submit_practice_answer(
-    question_id: str,
-    answer: str,
+def record_answer_for_release_in_connection(
+    conn: sqlite3.Connection,
+    attempt_id: str,
     *,
-    answer_payload: dict[str, Any],
-    action: str,
-    idempotency_key: str | None,
-    hint_used: bool = False,
-    review_card_id: str | None = None,
-    db_path: Path | str | None = None,
-    now: datetime | None = None,
-) -> AnswerResult | None:
-    """Save the Answer owner's verdict and schedule it in the same SQLite transaction."""
-    with connection(db_path) as conn:
-        conn.execute("BEGIN IMMEDIATE")
-        occurred_at = datetime.now(UTC) if now is None else now.astimezone(UTC)
-        # Preserve the exact hint flag even if the weakness row later moves to another attempt.
-        if hint_used and idempotency_key is None:
-            idempotency_key = f"release-hint:{uuid.uuid4()}"
-        result = submit_answer_in_connection(
-            conn,
-            question_id,
-            answer,
-            answer_payload=answer_payload,
-            timestamp=occurred_at.isoformat(),
-            action=action,
-            idempotency_key=idempotency_key,
-            hint_used=hint_used,
-        )
-        if result is None:
-            return None
-        if result.replayed:
-            if fsrs_repository.get_release_review_card(conn, result.attempt_id) != review_card_id:
-                raise AnswerIdempotencyConflict("相同幂等键已用于另一作答场景。")
-            return result
+    hint_used: bool,
+    review_card_id: str | None,
+    replayed: bool,
+) -> None:
+    """Schedule a recorded Attempt on the Answer owner's transaction."""
+    if replayed:
+        if fsrs_repository.get_release_review_card(conn, attempt_id) != review_card_id:
+            raise AnswerIdempotencyConflict("相同幂等键已用于另一作答场景。")
+        return
 
-        unit_id = get_question(conn, question_id)["learning_unit_id"]
-        unit = get_learning_unit(conn, unit_id)
-        visible = unit["status"] not in HIDDEN_UNIT_STATUSES and is_current_unit(conn, unit_id)
-        if review_card_id is not None:
-            card = fsrs_repository.get_card(conn, review_card_id)
-            if not visible or card is None or card["learning_unit_id"] != unit_id:
-                raise ReleaseReviewCardError("复查卡片与当前题目不匹配。")
-            rated = _starts_review_window(conn, unit_id, result.attempt_id)
-            if rated:
-                fsrs_card_service.record_rating_in_connection(
-                    conn, review_card_id, _practice_rating(result.result, hint_used), now=occurred_at
-                )
-            fsrs_repository.insert_release_review_attempt(
-                conn,
-                attempt_id=result.attempt_id,
-                card_id=review_card_id,
-                counts_toward_daily_limit=rated,
+    attempt = get_answer_attempt(conn, attempt_id)
+    result = attempt["result"]
+    if review_card_id is None and result == "unknown":
+        return
+    occurred_at = _attempt_time(attempt["created_at"])
+    unit_id = get_question(conn, attempt["question_id"])["learning_unit_id"]
+    unit = get_learning_unit(conn, unit_id)
+    visible = unit["status"] not in HIDDEN_UNIT_STATUSES and is_current_unit(conn, unit_id)
+    if review_card_id is not None:
+        card = fsrs_repository.get_card(conn, review_card_id)
+        if not visible or card is None or card["learning_unit_id"] != unit_id:
+            raise ReleaseReviewCardError("复查卡片与当前题目不匹配。")
+        rated = _starts_review_window(conn, unit_id, attempt_id)
+        if rated:
+            fsrs_card_service.record_rating_in_connection(
+                conn, review_card_id, _practice_rating(result, hint_used), now=occurred_at
             )
-        elif visible and result.result != "unknown":
-            _schedule_practice(conn, unit_id, result, hint_used, occurred_at)
-        return result
+        fsrs_repository.insert_release_review_attempt(
+            conn,
+            attempt_id=attempt_id,
+            card_id=review_card_id,
+            counts_toward_daily_limit=rated,
+        )
+    elif visible:
+        _schedule_practice(conn, unit_id, attempt_id, result, hint_used, occurred_at)
 
 
 def _starts_review_window(conn: sqlite3.Connection, unit_id: str, attempt_id: str) -> bool:
@@ -316,16 +300,21 @@ def _practice_rating(result: str, hint_used: bool) -> int:
 
 
 def _schedule_practice(
-    conn: sqlite3.Connection, unit_id: str, result: AnswerResult, hint_used: bool, occurred_at: datetime
+    conn: sqlite3.Connection,
+    unit_id: str,
+    attempt_id: str,
+    result: str,
+    hint_used: bool,
+    occurred_at: datetime,
 ) -> None:
     card_id = f"release:{unit_id}"
     card = fsrs_repository.get_card(conn, card_id)
     if card is None:
         fsrs_card_service.create_card_in_connection(conn, unit_id, card_id=card_id, now=occurred_at)
-    elif not (result.result == "wrong" or hint_used) or not _starts_review_window(conn, unit_id, result.attempt_id):
+    elif not (result == "wrong" or hint_used) or not _starts_review_window(conn, unit_id, attempt_id):
         return
     fsrs_card_service.record_rating_in_connection(
-        conn, card_id, _practice_rating(result.result, hint_used), now=occurred_at
+        conn, card_id, _practice_rating(result, hint_used), now=occurred_at
     )
 
 

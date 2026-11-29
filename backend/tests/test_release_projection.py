@@ -8,12 +8,11 @@ import pytest
 from fastapi.testclient import TestClient
 
 from app.main import app
-from app.services import fsrs_card_service, release_projection_service
+from app.services import answer_service, fsrs_card_service, release_projection_service
 from app.services.release_projection_service import (
     AttemptFact,
     derive_release,
     read_today_reviews,
-    submit_practice_answer,
 )
 from app.storage import database
 from app.storage.repositories import insert_question
@@ -129,17 +128,17 @@ def db_path(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
 
 
 def _submit(db_path, occurred_at, key, *, question="question", card=None, wrong=False, hint=False):
-    result = submit_practice_answer(
-        question,
-        "错误" if wrong else "正确",
-        answer_payload={},
-        action="answer",
-        idempotency_key=key,
-        hint_used=hint,
-        review_card_id=card,
-        db_path=db_path,
-        now=occurred_at,
-    )
+    submit_at = partial(answer_service.submit_answer_in_connection, timestamp=occurred_at.isoformat())
+    with pytest.MonkeyPatch.context() as clock:
+        clock.setattr(answer_service, "submit_answer_in_connection", submit_at)
+        result = answer_service.submit_answer(
+            question,
+            "错误" if wrong else "正确",
+            idempotency_key=key,
+            hint_used=hint,
+            review_card_id=card,
+            db_path=db_path,
+        )
     assert result is not None
     assert result.result == ("wrong" if wrong else "correct")
     return result

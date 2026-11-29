@@ -12,6 +12,8 @@ from app.models.question_types import normalize_question_type
 from app.services.answer_service import (
     AnswerIdempotencyConflict,
     InvalidObservationSubmission,
+    ReleaseReviewCardError,
+    submit_answer,
 )
 from app.models.question_delivery import (
     LearnerTextContractError,
@@ -22,7 +24,6 @@ from app.services.question_service import (
     generate_questions_for_learning_unit_result,
     save_questions,
 )
-from app.services.release_projection_service import ReleaseReviewCardError, submit_practice_answer
 from app.storage import connection, database, readonly_connection
 from app.storage.history import require_current_unit
 from app.storage.repositories import get_question, list_questions
@@ -338,7 +339,7 @@ def answer_question(question_id: str, body: AnswerRequest) -> AnswerResponse:
 
     db_path = database.get_default_database_path()
     try:
-        result = submit_practice_answer(
+        result = submit_answer(
             question_id,
             answer_text,
             db_path=db_path,
