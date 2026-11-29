@@ -11,14 +11,15 @@
 - `F-04-practice-pack`：已存 practice pack 作答、判分、解释和记入笔记。
 - `F-04-practice-generate`：模型生成/刷新 practice pack。
 - `F-04-study-answer`：`/study/:documentId` 对已存题目提交答案、查看依据和再次作答。
-- `F-04-review-session`：`/review` 的提示、回答、反馈、自评排期和关闭。
+- `F-04-review-session`：`/review` 的提示、回答、反馈、自评排期和关闭（旧路径现重定向到 `/`；入口保留在今日学习台的会话列表）。
+- `F-04-today-due-card`：今日学习台服务端限量队列按单元名打开一张到期卡，路径 `/review/due/:cardId`，用既有可本地判分题作答并重读队列。
 - `F-04-openui-answer`：工作区已存 OpenUI 练习卡提交。
 - `F-04-legacy-task`：旧 ReviewTask 只读兼容与停止推进。
 
 ## How to get to it (user POV)
 
 - 学习单元页点击「主动回忆」或直接访问 `/recall/:documentId/:unitId`。
-- 学习单元页点击「为这个单元开始复习」，再到 `/review` 开始会话。
+- 学习单元页点击「为这个单元开始复习」，会话入口回到今日学习台；今日学习台「今日到期卡」按单元名打开 `/review/due/:cardId`。
 - 线程页打开「练习」，使用已存 pack 或「独立检验与复查」。
 - 访问 `/study/:documentId`，加载当前单元已存题目。
 - 在工作区打开已存 OpenUI artifact 练习卡。
@@ -38,6 +39,7 @@ Preconditions:
 - **手动演练。** 在线程「独立检验与复查」点击「手动出题继续」，填写提示与答案；可选「查看提示（会记入记录）」，点击「保存本次作答」。断言 prompt、原答案、hint 和 snapshot 保存。
 - **标准校验。** 绑定有已存题目的单元，点击「用本单元标准题检验」。提交后核对保存快照；只有存在冻结 standard 时才应有 app judgement。
 - **Pack 作答。** 打开已有 active pack，选择一个选项并提交。断言「回答正确」或「参考答案」、解释与「记入笔记」；核对 Attempt 和必要的 weakness/observation/FSRS schedule。
+- **今日到期卡。** 在 `/` 同时确认 prepared/active 会话仍可点开到工作区；点「今日到期卡」的一条单元名进入 `/review/due/:cardId`。核对只读目标给出的题、用「你的答案」提交，服务端写 Attempt/release link/FSRS 后反馈并重读 `GET /api/review/today`，不显示逾期积压总量。另测同键重试、未来/超额/陈旧卡的 409 与无题不写库；普通复习会话入口与行为不受影响。
 - **复习会话。** 从单元创建会话，在 `/review` 点击「开始这回复习」，记录本机提示、回答、核对结论，选择「明天 / 3 天后 / 7 天后」并关闭。重读 response、feedback、schedule 和 session 状态。
 - **生成路径。** 在授权 Provider 环境分别生成 AI 任务、pack、AI 点评或标准题，保存生成请求前后状态、存储 ID 与失败信息。默认环境此步 `NOT RUN`。
 

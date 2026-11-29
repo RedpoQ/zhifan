@@ -177,18 +177,18 @@ function readNullableString(
   return readString(source, key, path)
 }
 
-function readNullableLiteral(
+function readNullableLiteral<const T extends string>(
   source: Record<string, unknown>,
   key: string,
-  allowed: readonly string[],
+  allowed: readonly T[],
   path: string,
-): string | null {
+): T | null {
   const value = source[key]
   if (value === null) return null
-  if (typeof value !== 'string' || !allowed.includes(value)) {
-    throw parseFailure(`${path}.${key}`)
-  }
-  return value
+  if (typeof value !== 'string') throw parseFailure(`${path}.${key}`)
+  const match = allowed.find((candidate) => candidate === value)
+  if (match === undefined) throw parseFailure(`${path}.${key}`)
+  return match
 }
 
 function decodeTodayReviews(input: unknown): TodayReviews {
@@ -198,7 +198,7 @@ function decodeTodayReviews(input: unknown): TodayReviews {
   if (!Array.isArray(items)) throw parseFailure(`${path}.items`)
   const deferredReason = readNullableLiteral(
     root, 'deferred_reason', ['daily_limit'], path,
-  ) as 'daily_limit' | null
+  )
   const remainingToday = readFiniteNumber(root, 'remaining_today', path)
   if (!Number.isInteger(remainingToday) || remainingToday < 0) {
     throw parseFailure(`${path}.remaining_today`)
@@ -254,10 +254,10 @@ function decodeDueReviewTarget(input: unknown): DueReviewTarget {
     question,
     selectionReason: readNullableLiteral(
       root, 'selection_reason', ['unseen', 'retry', 'redo'], path,
-    ) as DueReviewSelectionReason | null,
+    ),
     noQuestionReason: readNullableLiteral(
       root, 'no_question_reason', ['no_question'], path,
-    ) as 'no_question' | null,
+    ),
   }
 }
 
