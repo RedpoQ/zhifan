@@ -127,7 +127,14 @@ function describeError(reason: unknown): string {
   return reason instanceof Error && reason.message ? reason.message : '请求失败，请稍后重试'
 }
 
-function AgentPanel({ focusToken }: { focusToken: number }) {
+function AgentPanel({
+  focusToken,
+  onReadinessChange,
+}: {
+  focusToken: number
+  /** 输入区在不在：标题行据此决定要不要摆「填一句话」的入口（预设问题）。 */
+  onReadinessChange?: (ready: boolean) => void
+}) {
   const [readiness, setReadiness] = useState<Readiness>({ status: 'loading' })
   const [capability, setCapability] = useState<AgentCapability | null>(null)
   const stateAreaRef = useRef<HTMLDivElement | null>(null)
@@ -153,6 +160,10 @@ function AgentPanel({ focusToken }: { focusToken: number }) {
   }, [])
 
   useEffect(() => load(), [load])
+
+  useEffect(() => {
+    onReadinessChange?.(readiness.status === 'ready')
+  }, [onReadinessChange, readiness.status])
 
   useEffect(() => {
     if (
@@ -258,6 +269,8 @@ export function AgentDock({ rail = false, toggleRef }: AgentDockProps) {
   const wasOpenRef = useRef(agentOpen)
   const prevFocusSeqRef = useRef(focusSeq)
   const [focusToken, setFocusToken] = useState(0)
+  const [composerReady, setComposerReady] = useState(false)
+  const handleReadinessChange = useCallback((ready: boolean) => setComposerReady(ready), [])
   const threadId = useMatch('/threads/:threadId')?.params.threadId
 
   useEffect(() => {
@@ -314,8 +327,8 @@ export function AgentDock({ rail = false, toggleRef }: AgentDockProps) {
       >
         {agentOpen ? (
           <>
-            <CoachPanelHeader threadId={threadId} />
-            <AgentPanel focusToken={focusToken} />
+            <CoachPanelHeader threadId={threadId} promptsAvailable={composerReady} />
+            <AgentPanel focusToken={focusToken} onReadinessChange={handleReadinessChange} />
           </>
         ) : null}
       </aside>

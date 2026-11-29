@@ -166,6 +166,12 @@ const RUN_STATE_LABELS: Record<RunState, string> = {
 }
 
 /**
+ * 还能再出现正文的两态。其余状态已经结束（或改由确认面板接手），再说「正在等待」
+ * 就和上面那行状态自相矛盾（#174）。
+ */
+const REPLY_PENDING_STATES: ReadonlySet<RunState> = new Set<RunState>(['queued', 'running'])
+
+/**
  * 消息、实时回复与笔记区。
  *
  * 只呈现：消息列表、当前 run 的状态行与动作面板、实时/持久回复的切换、笔记草稿，
@@ -299,7 +305,7 @@ export function AgentTranscript({ focusToken }: { focusToken: number }) {
               onReject={(actionId) => void agentSession.rejectToolAction(actionId)}
             />
           ) : null}
-          {!transcriptHasRun ? (
+          {!transcriptHasRun && (reply || REPLY_PENDING_STATES.has(snapshot.state)) ? (
             <p className="whitespace-pre-wrap leading-6 text-[var(--ink)]" data-testid="agent-reply">
               {reply || '正在等待教练回复…'}
             </p>
