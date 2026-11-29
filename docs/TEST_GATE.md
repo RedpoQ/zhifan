@@ -106,7 +106,9 @@ bash scripts/verify.sh full
 
 1. Documentation whitespace, links, cited paths, section references, and the
    verification map's cited paths and driver coverage.
-2. Full backend pytest suite with the 25 slowest tests reported.
+2. Full backend pytest suite under pytest-xdist: `-n BACKEND_JOBS --dist
+   loadfile`, default `BACKEND_JOBS=4` (CI injects 4 per job), `BACKEND_JOBS=1`
+   restores the serial command, with the 25 slowest tests reported.
 3. Frontend lint and build.
 4. Full frontend unit suite, excluding `*.integration.test.tsx`.
 5. Frontend subprocess integration suite with real uvicorn and PDF worker.
