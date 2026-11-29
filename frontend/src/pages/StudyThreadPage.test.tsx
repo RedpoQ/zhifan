@@ -42,7 +42,6 @@ import { pitfallCandidateStore } from '@/lib/study-thread/pitfall-candidates'
 import { workbenchViewStore } from '@/lib/study-thread/workbench-view'
 import { findOpenContentTab } from '@/lib/workspace/open-content'
 import { workspaceStore } from '@/lib/workspace/workspace-store'
-import { MAP_VIEW_UNAVAILABLE_HINT } from '@/components/study-thread/WorkbenchViewBar'
 import { StudyThreadPage } from './StudyThreadPage'
 
 vi.mock('@/lib/clients/study-threads', async (importOriginal) => {
@@ -1072,7 +1071,7 @@ describe('StudyThreadPage (V4 multi-pane workbench)', () => {
     expect(screen.queryByRole('region', { name: '建模理解' })).not.toBeInTheDocument()
   })
 
-  it('restores the last view after a reload and keeps the 导图 entry honest (#216 S1)', async () => {
+  it('restores the last view after a reload and opens 导图 from that view', async () => {
     getBundleMock.mockResolvedValue(fixtureBundle())
     const first = renderThread()
     await screen.findByRole('heading', { name: '周五实验报告汇报' })
@@ -1083,9 +1082,27 @@ describe('StudyThreadPage (V4 multi-pane workbench)', () => {
     await screen.findByRole('heading', { name: '周五实验报告汇报' })
     expect(viewTab(/坑点笔记/)).toHaveAttribute('aria-selected', 'true')
 
-    const mapEntry = screen.getByTestId('workbench-view-map')
-    expect(mapEntry).toBeDisabled()
-    expect(mapEntry).toHaveAttribute('title', MAP_VIEW_UNAVAILABLE_HINT)
+    const prototype = HTMLDialogElement.prototype
+    const methods = ['showModal', 'close'] as const
+    const originals = methods.map((method) => Object.getOwnPropertyDescriptor(prototype, method))
+    Object.defineProperties(prototype, {
+      showModal: { configurable: true, value(this: HTMLDialogElement) { this.setAttribute('open', '') } },
+      close: { configurable: true, value(this: HTMLDialogElement) { this.removeAttribute('open') } },
+    })
+    try {
+      fireEvent.click(screen.getByRole('button', { name: '导图' }))
+      const map = screen.getByRole('dialog', { name: '项目知识导图' })
+      expect(within(map).getByText('释放状态不可用')).toBeInTheDocument()
+      fireEvent.click(within(map).getByRole('button', { name: '关闭导图' }))
+      expect(map).not.toBeInTheDocument()
+      expect(viewTab(/坑点笔记/)).toHaveAttribute('aria-selected', 'true')
+    } finally {
+      methods.forEach((method, index) => {
+        const original = originals[index]
+        if (original) Object.defineProperty(prototype, method, original)
+        else Reflect.deleteProperty(prototype, method)
+      })
+    }
   })
 
   it('switches views with ⌘1/2/3 or Ctrl+1/2/3 and ignores IME and modal dialogs (#216 S1)', async () => {
