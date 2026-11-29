@@ -194,6 +194,14 @@ export type AgentSessionStore = {
   getDraft(): string
   setDraft(text: string): void
   /**
+   * 外部把一句话填进输入区（预设问题、划词引用）时的定向通道。
+   *
+   * 输入框的即时值由 `AgentComposer` 的本地状态驱动渲染（理由见那里的注释），
+   * 所以「填一句」不能只写持久单元：面板已经打开时那份本地状态不会自己跟上。
+   * 草稿本身仍不进快照——这条通道只在写入时通知，不参与快照 diff。
+   */
+  subscribeDraft(listener: (text: string) => void): () => void
+  /**
    * 用给定文本发一条 run。**只有它接受的那一次返回 `true`**（调用方据此清空输入框）。
    * 选择的学习上下文以最近一次成功预览的 stamp 一起发送。
    */
@@ -515,6 +523,7 @@ function isNotesCode(reason: unknown, code: string): boolean {
 
 export function createAgentSessionStore(): AgentSessionStore {
   const listeners = new Set<() => void>()
+  const draftListeners = new Set<(text: string) => void>()
   let state: AgentSessionSnapshot = emptySnapshot()
   let draft = ''
   let beforeSendHook: (() => Promise<void>) | null = null
@@ -1006,6 +1015,16 @@ export function createAgentSessionStore(): AgentSessionStore {
 
     setDraft(text) {
       draft = text
+      // 每个写入都通知：输入框自己过滤同值，外部订阅者（标题行只关心「空不空」）
+      // 因此永远看到最新草稿，不需要再复制一份草稿状态。
+      for (const listener of draftListeners) listener(text)
+    },
+
+    subscribeDraft(listener) {
+      draftListeners.add(listener)
+      return () => {
+        draftListeners.delete(listener)
+      }
     },
 
     setTeachingMode(mode) {
