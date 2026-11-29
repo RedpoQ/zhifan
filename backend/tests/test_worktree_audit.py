@@ -48,16 +48,33 @@ def _worktree(repo: Path, directory: Path, branch: str) -> Path:
     return directory
 
 
-def _audit(repo: Path) -> str:
-    result = subprocess.run(
-        ["bash", str(AUDIT_SCRIPT)],
+def _run_audit(repo: Path, *args: str) -> subprocess.CompletedProcess[str]:
+    return subprocess.run(
+        ["bash", str(AUDIT_SCRIPT), *args],
         cwd=repo,
         check=False,
         capture_output=True,
         text=True,
     )
+
+
+def _audit(repo: Path, *args: str) -> str:
+    result = _run_audit(repo, *args)
     assert result.returncode == 0, result.stderr
     return result.stdout
+
+
+def _deletable_block(output: str) -> str:
+    lines = output.splitlines()
+    start = next(
+        index for index, line in enumerate(lines) if line.startswith("deletable:")
+    )
+    block = [lines[start]]
+    for line in lines[start + 1 :]:
+        if not line.startswith("  ") or line.startswith("  removal needs"):
+            break
+        block.append(line)
+    return "\n".join(block)
 
 
 def _overlap_section(output: str) -> str:
@@ -142,6 +159,82 @@ def test_excludes_merged_commits_but_keeps_uncommitted_changes(
     assert "[task/a]" in section
     assert "[task/b]" in section
 
+
+def _advance_main(repo: Path, name: str) -> None:
+    (repo / name).write_text(f"{name}\n", encoding="utf-8")
+    _git(repo, "add", name)
+    _git(repo, "commit", "-qm", f"advance main with {name}")
+
+
+def _assert_remove_merged_spares(repo: Path, path: Path, branch: str) -> None:
+    """--remove-merged must spare `path` whether or not this base has the flag."""
+    result = _run_audit(repo, "--remove-merged")
+    if result.returncode == 2:
+        # No flag on this base: the script may only refuse, never act on a guess.
+        assert "USAGE" in result.stderr
+    else:
+        assert result.returncode == 0, result.stdout + result.stderr
+    assert path.exists(), result.stdout + result.stderr
+    assert branch in _git(repo, "branch", "--list", branch)
+
+
+def test_new_clean_worktree_is_not_deletable(audit_repo: Path) -> None:
+    pristine = _worktree(audit_repo, audit_repo.parent / "wt-pristine", "task/pristine")
+
+    output = _audit(audit_repo)
+    assert "no: at main HEAD, no work yet" in output
+    assert str(pristine) not in _deletable_block(output)
+
+    # A worktree created from main and never committed in must stay protected
+    # once main moves on: it is then merged by ancestry and clean, which used to
+    # be enough to call it deletable.
+    _advance_main(audit_repo, "later.txt")
+
+    output = _audit(audit_repo)
+    block = _deletable_block(output)
+    assert "deletable: none" in block
+    assert str(pristine) not in block
+    assert "no: nothing of its own in main" in output
+
+    _assert_remove_merged_spares(audit_repo, pristine, "task/pristine")
+
+
+def test_fast_forwarded_work_is_judged_by_its_reflog(audit_repo: Path) -> None:
+    work = _worktree(audit_repo, audit_repo.parent / "wt-ff", "task/ff")
+    (work / "ff.txt").write_text("ff\n", encoding="utf-8")
+    _git(work, "add", "ff.txt")
+    _git(work, "commit", "-qm", "add ff")
+    _git(audit_repo, "merge", "--ff-only", "task/ff")
+    _advance_main(audit_repo, "later.txt")
+
+    # Fast-forward left the commit on main's first-parent line, so only the
+    # branch reflog still says the work was done here. It counts.
+    block = _deletable_block(_audit(audit_repo))
+    assert "deletable: 1 worktree" in block
+    assert str(work) in block
+
+    # Without that reflog the state is indistinguishable from a branch that never
+    # committed, and the audit then has to stay conservative.
+    (audit_repo / ".git" / "logs" / "refs" / "heads" / "task" / "ff").unlink()
+
+    output = _audit(audit_repo)
+    block = _deletable_block(output)
+    assert "deletable: none" in block
+    assert str(work) not in block
+    assert "no: nothing of its own in main" in output
+    _assert_remove_merged_spares(audit_repo, work, "task/ff")
+
+
+def test_merge_committed_worktree_is_still_deletable(audit_repo: Path) -> None:
+    merged = _worktree(audit_repo, audit_repo.parent / "wt-merged", "task/merged")
+    (merged / "merged.txt").write_text("merged\n", encoding="utf-8")
+    _git(merged, "add", "merged.txt")
+    _git(merged, "commit", "-qm", "add merged")
+    _git(audit_repo, "merge", "--no-ff", "-m", "merge task/merged", "task/merged")
+
+    block = _deletable_block(_audit(audit_repo))
+    assert "deletable: 1 worktree" in block
+    assert str(merged) in block
 
 def _run_audit(repo: Path, *args: str) -> subprocess.CompletedProcess[str]:
     return subprocess.run(
