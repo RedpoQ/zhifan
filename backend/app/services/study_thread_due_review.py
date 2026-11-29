@@ -1,0 +1,119 @@
+"""Read-only projections of due FSRS cards for study threads and learning units."""
+from __future__ import annotations
+
+import sqlite3
+from pathlib import Path
+from typing import Any, Iterable
+
+from app.services.study_thread_common import (
+    StudyThreadError,
+    is_migration_gap,
+    load_json,
+    now_iso,
+    readable_thread_connection,
+    require_id,
+)
+
+
+def _pack_question_id_from_card(card_id: object) -> str | None:
+    prefix = "pack-card-"
+    if isinstance(card_id, str) and card_id.startswith(prefix):
+        return card_id[len(prefix):]
+    return None
+
+
+def due_review_batch(
+    conn: sqlite3.Connection,
+    unit_ids: Iterable[str],
+    *,
+    now: str | None = None,
+) -> dict[str, dict[str, Any]]:
+    """Read-only batch of due FSRS cards, keyed by learning unit id.
+
+    Uses the caller's connection for two batched queries, with no per-unit
+    reads. Each requested unit has ``dueReviewCount``, ``dueItems`` and
+    ``nextDueAt`` even when no cards are due.
+    """
+    requested = [str(unit_id) for unit_id in unit_ids if unit_id]
+    base = {
+        unit_id: {"dueReviewCount": 0, "dueItems": [], "nextDueAt": None}
+        for unit_id in requested
+    }
+    if not requested:
+        return base
+    resolved_now = now or now_iso()
+    placeholders = ", ".join("?" for _ in requested)
+    try:
+        rows = conn.execute(
+            f"SELECT id, learning_unit_id, state, due_at FROM fsrs_cards"
+            f" WHERE learning_unit_id IN ({placeholders})"
+            " AND (state = 'new' OR due_at <= ?)"
+            " ORDER BY learning_unit_id ASC, (due_at IS NULL) ASC, due_at ASC, id ASC;",
+            (*requested, resolved_now),
+        ).fetchall()
+        future_rows = conn.execute(
+            f"SELECT learning_unit_id, MIN(due_at) AS next_due FROM fsrs_cards"
+            f" WHERE learning_unit_id IN ({placeholders})"
+            " AND state = 'review' AND due_at > ?"
+            " GROUP BY learning_unit_id;",
+            (*requested, resolved_now),
+        ).fetchall()
+    except sqlite3.OperationalError as exc:
+        if is_migration_gap(exc):
+            return base
+        raise
+    for row in rows:
+        unit_id = str(row["learning_unit_id"])
+        base.setdefault(
+            unit_id, {"dueReviewCount": 0, "dueItems": [], "nextDueAt": None}
+        )["dueItems"].append(
+            {
+                "cardId": str(row["id"]),
+                "questionId": _pack_question_id_from_card(row["id"]),
+                "learningUnitId": unit_id,
+                "state": str(row["state"]),
+                "dueAt": row["due_at"],
+            }
+        )
+    for row in future_rows:
+        base.setdefault(
+            str(row["learning_unit_id"]),
+            {"dueReviewCount": 0, "dueItems": [], "nextDueAt": None},
+        )["nextDueAt"] = row["next_due"]
+    for payload in base.values():
+        payload["dueReviewCount"] = len(payload["dueItems"])
+    return base
+
+
+def list_due_reviews_for_document(
+    document_id: str, *, db_path: Path | str, now: str | None = None
+) -> dict[str, dict[str, Any]]:
+    """Read-only due-review projection for every unit of one document.
+
+    Public entry for the learning-unit list (BA-4): resolves the document's unit
+    ids, then delegates to :func:`due_review_batch` for the batched projection.
+    """
+    identifier = require_id(document_id, what="资料标识")
+    with readable_thread_connection(db_path) as conn:
+        document = conn.execute(
+            "SELECT 1 FROM documents WHERE id = ?;", (identifier,)
+        ).fetchone()
+        if document is None:
+            raise StudyThreadError("RESOURCE_NOT_FOUND", "资料不存在。", 404)
+        unit_rows = conn.execute(
+            "SELECT id FROM learning_units WHERE document_id = ? ORDER BY id ASC;",
+            (identifier,),
+        ).fetchall()
+        return due_review_batch(
+            conn, (str(row["id"]) for row in unit_rows), now=now
+        )
+
+
+def due_review_for_thread(
+    conn: sqlite3.Connection, thread: sqlite3.Row, *, now: str | None = None
+) -> dict[str, Any]:
+    source = load_json(thread["source_json"], None)
+    unit_id = None if source is None else source.get("learningUnitId")
+    if unit_id is None:
+        return {"dueReviewCount": 0, "dueItems": [], "nextDueAt": None}
+    return due_review_batch(conn, [str(unit_id)], now=now)[str(unit_id)]
