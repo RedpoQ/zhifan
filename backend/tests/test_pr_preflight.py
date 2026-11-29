@@ -3,6 +3,8 @@
 import subprocess
 from pathlib import Path
 
+import pytest
+
 SCRIPT = Path(__file__).resolve().parents[2] / "scripts" / "pr-preflight.sh"
 
 
@@ -46,3 +48,49 @@ def test_preflight_rejects_stale_local_and_real_pr_heads(tmp_path: Path) -> None
     assert ci.returncode == 1
     assert ci.stderr == local.stderr
     assert _preflight(candidate, "--head", _git(candidate, "rev-parse", "HEAD")).returncode == 0
+
+
+def test_preflight_checks_the_stacked_pr_base(tmp_path: Path) -> None:
+    origin = tmp_path / "origin"
+    _git(tmp_path, "init", "-qb", "main", str(origin))
+    _commit(origin, "common ancestor")
+    _git(origin, "switch", "-qc", "stack-base")
+    _commit(origin, "base branch work")
+    _git(origin, "switch", "-q", "main")
+    _commit(origin, "main-only work")
+    candidate = tmp_path / "candidate"
+    _git(tmp_path, "clone", "-q", "-b", "stack-base", str(origin), str(candidate))
+    _git(candidate, "switch", "-qc", "stack-head")
+    _commit(candidate, "dependent work")
+    pr_head = _git(candidate, "rev-parse", "HEAD")
+
+    default = _preflight(candidate)
+    assert default.returncode == 1
+    assert "分支落后 main 1 个提交，先 git merge origin/main" in default.stderr
+
+    stacked = _preflight(candidate, "--head", pr_head, "--base", "stack-base")
+    assert stacked.returncode == 0, stacked.stderr
+    assert f"PASS: 候选提交 {pr_head} 已包含最新 origin/stack-base" in stacked.stdout
+
+    _git(origin, "switch", "-q", "stack-base")
+    _commit(origin, "first base fix")
+    first_missing = _git(origin, "rev-parse", "--short", "HEAD")
+    _commit(origin, "second base fix")
+    second_missing = _git(origin, "rev-parse", "--short", "HEAD")
+
+    behind = _preflight(candidate, "--base", "stack-base", "--head", pr_head)
+    assert behind.returncode == 1
+    assert "BLOCKED: 分支落后 stack-base 2 个提交，先 git merge origin/stack-base" in behind.stderr
+    assert f"  {first_missing} first base fix" in behind.stderr.splitlines()
+    assert f"  {second_missing} second base fix" in behind.stderr.splitlines()
+    assert "main-only work" not in behind.stderr
+
+
+@pytest.mark.parametrize(
+    "args", [(), ("",), ("-main",), ("stack base",), ("stack/base",), (r"stack\base",), ("main:other",)]
+)
+def test_preflight_rejects_invalid_base(tmp_path: Path, args: tuple[str, ...]) -> None:
+    result = _preflight(tmp_path, "--base", *args)
+    assert result.returncode == 1
+    assert result.stderr.startswith("BLOCKED:")
+    assert "--base" in result.stderr
