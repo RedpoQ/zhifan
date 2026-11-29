@@ -64,6 +64,8 @@ worktree：<绝对路径>　分支：<branch>　base：<sha 或 main@<sha>>
 没跑或跑不动的：写 `NOT RUN` / `BLOCKED` + 原因，不许写成通过。
 
 ## 汇报
+交付前在任务 worktree 运行 `git status --porcelain`。输出为空才可报完成，并附候选提交 SHA。
+有输出则报 `BLOCKED`，在缺口行逐项列出剩余文件。主代理验收时对同一 worktree 重跑该命令。
 1. 一行摘要：改了什么，落在哪个文件/模块
 2. 一行验证：命令 + 真实结果（数字 + 退出码）
 3. 缺口：没验证的、不确定的、被阻塞的

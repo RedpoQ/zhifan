@@ -55,7 +55,7 @@ VALIDATION_TOOLS = (
     ValidationTool("scripts/plan-verification.py", BASELINE_VALIDATION_TESTS),
     ValidationTool("scripts/backend-python.sh", BASELINE_VALIDATION_TESTS),
     ValidationTool("scripts/frontend-node.sh", BASELINE_VALIDATION_TESTS),
-    ValidationTool("scripts/worktree-*.sh", BASELINE_VALIDATION_TESTS),
+    ValidationTool("scripts/worktree-*.sh", (*BASELINE_VALIDATION_TESTS, "tests/test_worktree_audit.py")),
     ValidationTool("scripts/pr-health.sh", ("tests/test_pr_health.py",)),
     ValidationTool("scripts/pr-preflight.sh", ("tests/test_pr_preflight.py",)),
     ValidationTool("scripts/ci/*", BASELINE_VALIDATION_TESTS),
