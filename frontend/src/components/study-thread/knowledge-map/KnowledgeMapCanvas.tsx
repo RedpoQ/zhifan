@@ -2,15 +2,12 @@ import { memo, useCallback, useEffect, useLayoutEffect, useRef, useState, type P
 
 import { Button } from '@/components/ui/button'
 import type { LearningUnitResponse } from '@/lib/api-types'
-import type { ReleaseState, UnitRelease } from '@/lib/clients/release'
-import { RELEASE_STATE_LABEL } from '@/lib/study-thread/release-badge'
+import type { UnitRelease } from '@/lib/clients/release'
+import { releaseStatePresentation } from '@/lib/study-thread/release-badge'
 import type { MapNode, MapPage } from './map-layout'
 import './knowledge-map.css'
 
 export const RELEASE_UNAVAILABLE = '释放状态不可用'
-const RELEASE_SYMBOL: Record<ReleaseState, string> = {
-  not_started: '○', learning: '◐', consolidating: '◐', released: '●',
-}
 
 type Point = { x: number; y: number }
 type Camera = Point & { scale: number }
@@ -43,7 +40,7 @@ function MapNodeButton({ node, releases, busy, onOpen, onFocus }: {
   let status = ''
   if (node.kind === 'unit') {
     status = release
-      ? `${RELEASE_SYMBOL[release.state]} ${RELEASE_STATE_LABEL[release.state]}${release.isBlindSpot ? ' · 盲区' : ''}`
+      ? `${releaseStatePresentation(release.state).symbol} ${releaseStatePresentation(release.state).label}${release.isBlindSpot ? ' · 盲区' : ''}`
       : releases.has(node.unit.id) ? RELEASE_UNAVAILABLE : '正在读取释放状态…'
   }
   const activate = () => { if (!busy) onOpen(node.unit) }

@@ -22,6 +22,7 @@ import threading
 from pathlib import Path
 from typing import Any, Mapping, Sequence
 
+from app.services.agent.child_env import child_environment
 from app.services.agent.dsh_redaction import redact_text
 
 logger = logging.getLogger(__name__)
@@ -77,9 +78,11 @@ class RuntimeProcess:
     ) -> None:
         self.args = tuple(args)
         self._redactions = tuple(value for value in redactions if value)
-        child_env = dict(env)
-        if os.name == "nt" and (system_root := os.environ.get("SystemRoot")):
-            child_env.setdefault("SystemRoot", system_root)
+        # The spawn boundary is where the child environment is finally fixed, so
+        # the inherited platform variables are added here for every launch path
+        # (``env`` carries only the run-owned half). One owner decides the list;
+        # see ``child_env`` for why POSIX needs ``PATH`` and ``LD_LIBRARY_PATH``.
+        child_env = child_environment(env)
         self.proc = subprocess.Popen(
             list(args),
             stdin=subprocess.PIPE,

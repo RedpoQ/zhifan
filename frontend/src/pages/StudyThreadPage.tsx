@@ -10,6 +10,7 @@ import { SelectionToolbar } from '@/components/study-thread/SelectionToolbar'
 import { ThreadPitfallNotesPane } from '@/components/study-thread/ThreadPitfallNotesPane'
 import { ThreadChallengeSection } from '@/components/study-thread/ThreadChallengeSection'
 import { ThreadExplainPane } from '@/components/study-thread/ThreadExplainPane'
+import type { SourceJump } from '@/components/study-thread/ThreadSourcePane'
 import { ThreadPracticePackPane } from '@/components/study-thread/ThreadPracticePackPane'
 import { WorkbenchViewBar } from '@/components/study-thread/WorkbenchViewBar'
 import { KnowledgeMapDialog } from '@/components/study-thread/knowledge-map/KnowledgeMapDialog'
@@ -156,6 +157,7 @@ function StudyThreadWorkspace({ threadId }: { threadId: string }) {
   const [reviewNotice, setReviewNotice] = useState<string | null>(null)
   /** 视图 1 的原文对照开合：页面持有，锚点回跳要能把它打开。 */
   const [sourceCompareOpen, setSourceCompareOpen] = useState(false)
+  const [sourceJump, setSourceJump] = useState<(SourceJump & { threadId: string }) | undefined>()
   const pitfallCandidates = usePitfallCandidates(threadId)
 
   const selectView = useCallback(
@@ -379,14 +381,18 @@ function StudyThreadWorkspace({ threadId }: { threadId: string }) {
     [appendToNote],
   )
 
+  const openSourceAtChunk = useCallback((chunkId: string | null | undefined) => {
+    selectView('model')
+    setSourceCompareOpen(true)
+    if (chunkId && bundle) {
+      setSourceJump((previous) => ({ threadId: bundle.thread.id, chunkId, request: (previous?.request ?? 0) + 1 }))
+    }
+  }, [bundle, selectView])
+
   const jumpToSourceChunk = useCallback(() => {
     const chunkId = bundle?.sourceState.source?.chunkId
-    if (!chunkId) return
-    selectView('model')
-    requestAnimationFrame(() => {
-      document.getElementById(`chunk-${chunkId}`)?.scrollIntoView?.({ block: 'start' })
-    })
-  }, [bundle, selectView])
+    if (chunkId) openSourceAtChunk(chunkId)
+  }, [bundle, openSourceAtChunk])
 
   useEffect(() => {
     if (!bundle) return
@@ -491,12 +497,7 @@ function StudyThreadWorkspace({ threadId }: { threadId: string }) {
 
   /** 锚点回跳：切回视图 1、展开原文对照，并滚到那个 chunk。 */
   function handleOpenAnchor(anchor: PitfallAnchor) {
-    selectView('model')
-    setSourceCompareOpen(true)
-    if (!anchor.chunkId) return
-    requestAnimationFrame(() => {
-      document.getElementById(`chunk-${anchor.chunkId}`)?.scrollIntoView?.({ block: 'start' })
-    })
+    openSourceAtChunk(anchor.chunkId)
   }
 
   /**
@@ -799,7 +800,11 @@ function StudyThreadWorkspace({ threadId }: { threadId: string }) {
                     void handleAskCoachAboutExcerpt(payload)
                   }}
                   sourceOpen={sourceCompareOpen}
-                  onSourceOpenChange={setSourceCompareOpen}
+                  sourceJump={sourceJump?.threadId === thread.id ? sourceJump : undefined}
+                  onSourceOpenChange={(open) => {
+                    setSourceCompareOpen(open)
+                    if (!open) setSourceJump(undefined)
+                  }}
                 />
               </SelectionToolbar>
 

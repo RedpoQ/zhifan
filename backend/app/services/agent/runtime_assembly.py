@@ -42,6 +42,7 @@ import tempfile
 import time
 from pathlib import Path
 
+from app.services.agent.child_env import child_environment
 from app.services.agent.dsh_runtime import (
     DEFAULT_PROFILE,
     DshRuntime,
@@ -222,15 +223,14 @@ def _validate_convergence_patch(text: str) -> None:
 
 
 def _run_dsh_probe(launch: tuple[str, ...], args: tuple[str, ...], home: Path) -> str:
-    environment = {
+    # The probe runs the same executable the runtime will run, so it needs the
+    # same inherited variables; the list has one owner (``child_env``). A probe
+    # that drops them fails with exit status 127 and reports a missing binary
+    # that is really a missing ``PATH``/``LD_LIBRARY_PATH``.
+    environment = child_environment({
         "DSH_HOME": str(home),
         "DSH_TELEMETRY_DISABLED": "1",
-    }
-    if os.name == "nt":  # keep the native loader variables needed by Windows
-        for name in ("PATH", "SystemRoot", "SYSTEMROOT", "TEMP", "TMP"):
-            value = os.environ.get(name)
-            if value:
-                environment[name] = value
+    })
     try:
         result = subprocess.run(
             [*launch, *args],
