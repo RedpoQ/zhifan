@@ -1,17 +1,19 @@
 /**
- * 十一个 catalog 组件（v1 八个 + v2 `diagram` / `codeTrace` / `plot`）的渲染实现。
+ * catalog 组件的渲染实现。
  *
  * 安全约定（A30）：
  * - 所有属性都作为 React 文本节点渲染：没有 `dangerouslySetInnerHTML`，不解析
  *   HTML/链接/数学，因此模型内容无法注入标记或触发导航；
  * - 没有 `eval`/`new Function`，没有任何“执行描述”的入口；
- * - 组件只能通过 `handlers` 发起本地动作或提交，不能读全局、不能发请求。
+ * - 组件只能通过 `handlers` 发起宿主动作，也可以持有临时界面状态，不能发请求。
  *
  * 交互约定（A21）：只有 `shortAnswer` / `choice` 的“提交”按钮会走 `handlers.submit`；
  * 展开提示、拖动参数、切换示例、输入草稿、选择选项都只走 `handlers.local`。
  */
 
 import type { ReactNode } from 'react'
+
+import { MicroBlank, StepCard } from './local-learning'
 
 import type { OpenUIAnswer, OpenUILocalAction } from '@/lib/workspace/openui/actions'
 import type { OpenUIResultStatus } from '@/lib/workspace/openui/catalog'
@@ -134,6 +136,24 @@ export function OpenUIBlock({ node, state, practice, handlers, documentNodes }: 
       return <MarkdownBlock node={node} />
     case 'steps':
       return <StepsBlock node={node} />
+    case 'stepCard': {
+      const steps = listProp(node, 'steps')
+      return (
+        <Block node={node} title={textProp(node, 'title')}>
+          <StepCard count={steps.length}>
+            {(index) => <p className="whitespace-pre-wrap break-words text-sm">{steps[index]}</p>}
+          </StepCard>
+        </Block>
+      )
+    }
+    case 'microBlank': {
+      const prompt = textProp(node, 'prompt')
+      return prompt && (
+        <Block node={node}>
+          <MicroBlank prompt={prompt} answers={listProp(node, 'answers')} />
+        </Block>
+      )
+    }
     case 'comparison':
       return <ComparisonBlock node={node} />
     case 'slider':

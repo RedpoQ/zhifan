@@ -38,7 +38,10 @@ export type OpenUIComponentName =
   | 'diagram'
   | 'codeTrace'
   | 'plot'
+  | 'stepCard'
+  | 'microBlank'
 
+/** 随后端提示词发布的组件清单。仅由前端提供的组件也在下方 catalog 中注册。 */
 export const OPENUI_COMPONENT_NAMES: readonly OpenUIComponentName[] = [
   'markdown',
   'steps',
@@ -130,7 +133,7 @@ const recordNumber = (min: number, max: number, required = true, integer = false
 })
 
 /**
- * 十一个组件（v1 八个 + v2 三个）。每个组件的属性都在这里声明，`validate.ts`
+ * 每个组件的属性都在这里声明，`validate.ts`
  * 只按声明校验，渲染层只读取已规范化的属性。
  *
  * `bindSliderId` 是 v2 的联动入口：值必须是**同一张卡片里** `slider` 组件的 id；
@@ -151,6 +154,18 @@ export const OPENUI_CATALOG: Record<OpenUIComponentName, OpenUIComponentSpec> = 
       title: text(200, false),
       steps: textList(1, 12, 800),
     },
+  },
+  stepCard: {
+    name: 'stepCard',
+    label: '步进卡片',
+    capability: 'local',
+    props: { title: text(200, false), steps: textList(1, 12, 800) },
+  },
+  microBlank: {
+    name: 'microBlank',
+    label: '微填空',
+    capability: 'local',
+    props: { prompt: text(220), answers: textList(1, 6, 40) },
   },
   comparison: {
     name: 'comparison',
@@ -291,7 +306,7 @@ export const OPENUI_RESULT_STATUSES = ['correct', 'partial', 'wrong', 'unknown']
 export type OpenUIResultStatus = (typeof OPENUI_RESULT_STATUSES)[number]
 
 export function isCatalogComponent(value: unknown): value is OpenUIComponentName {
-  return typeof value === 'string' && (OPENUI_COMPONENT_NAMES as readonly string[]).includes(value)
+  return typeof value === 'string' && Object.hasOwn(OPENUI_CATALOG, value)
 }
 
 export function catalogSpec(name: OpenUIComponentName): OpenUIComponentSpec {

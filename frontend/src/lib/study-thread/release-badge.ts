@@ -18,11 +18,21 @@ import {
   type UnitRelease,
 } from '@/lib/clients/release'
 
-export const RELEASE_STATE_LABEL: Record<ReleaseState, string> = {
-  not_started: '未开始',
-  learning: '学习中',
-  consolidating: '巩固中',
-  released: '已释放',
+export type ReleaseStatePresentation = {
+  symbol: '○' | '◐' | '●'
+  label: string
+}
+
+const RELEASE_STATE_PRESENTATION: Record<ReleaseState, ReleaseStatePresentation> = {
+  not_started: { symbol: '○', label: '未开始' },
+  learning: { symbol: '◐', label: '学习中' },
+  consolidating: { symbol: '◐', label: '巩固中' },
+  released: { symbol: '●', label: '已释放' },
+}
+
+/** 中央徽标与左栏共用的状态展示，不在这里推导后端状态。 */
+export function releaseStatePresentation(state: ReleaseState): ReleaseStatePresentation {
+  return RELEASE_STATE_PRESENTATION[state]
 }
 
 export type ReleaseConditionRow = {
@@ -68,46 +78,74 @@ export type UnitReleaseRead =
   | { status: 'ready'; release: UnitRelease }
   | { status: 'error'; message: string }
 
+export type BoundUnitReleaseRead = Exclude<UnitReleaseRead, { status: 'unbound' }>
+export type UnitReleaseReads = Record<string, BoundUnitReleaseRead>
+
+function releaseErrorMessage(reason: unknown): string {
+  return isReleaseUnavailable(reason)
+    ? '这个学习单元已不在资料里，释放状态读不到了。'
+    : reason instanceof Error && reason.message
+      ? reason.message
+      : '释放状态读取失败。'
+}
+
+function unitIdsFromKey(key: string): string[] {
+  const value: unknown = JSON.parse(key)
+  return Array.isArray(value)
+    ? value.filter((id): id is string => typeof id === 'string')
+    : []
+}
+
+/** 一次读取多个单元的 B0 投影，结果按单元 ID 索引，切换列表时丢弃旧请求。 */
+export function useUnitReleases(learningUnitIds: readonly string[]): UnitReleaseReads {
+  const key = JSON.stringify(learningUnitIds)
+  const [loaded, setLoaded] = useState<{ key: string; reads: UnitReleaseReads } | null>(null)
+
+  useEffect(() => {
+    const unitIds = unitIdsFromKey(key)
+    if (unitIds.length === 0) return
+    const controller = new AbortController()
+    let cancelled = false
+    for (const unitId of new Set(unitIds)) {
+      getLearningUnitRelease(unitId, controller.signal)
+        .then((release) => {
+          if (cancelled || controller.signal.aborted) return
+          setLoaded((previous) => ({
+            key,
+            reads: {
+              ...(previous?.key === key ? previous.reads : {}),
+              [unitId]: { status: 'ready', release },
+            },
+          }))
+        })
+        .catch((reason: unknown) => {
+          if (cancelled || controller.signal.aborted) return
+          setLoaded((previous) => ({
+            key,
+            reads: {
+              ...(previous?.key === key ? previous.reads : {}),
+              [unitId]: { status: 'error', message: releaseErrorMessage(reason) },
+            },
+          }))
+        })
+    }
+    return () => {
+      cancelled = true
+      controller.abort()
+    }
+  }, [key])
+
+  return loaded?.key === key ? loaded.reads : {}
+}
+
 /**
  * 只读投影的读取状态。`learningUnitId` 为空（线程没绑原文）时是 `unbound`：
  * 没有单元就没有释放条件，不显示「未开始」。
  */
 export function useUnitRelease(learningUnitId: string | null): UnitReleaseRead {
-  /** 结果连同它的请求键：键不同 = 还没读到这个单元的投影（不先闪一帧上一份）。 */
-  const [loaded, setLoaded] = useState<{ key: string; read: UnitReleaseRead } | null>(null)
-  const key = learningUnitId ?? ''
-
-  useEffect(() => {
-    if (!learningUnitId) return
-    const controller = new AbortController()
-    let cancelled = false
-    getLearningUnitRelease(learningUnitId, controller.signal)
-      .then((release) => {
-        if (cancelled || controller.signal.aborted) return
-        setLoaded({ key: learningUnitId, read: { status: 'ready', release } })
-      })
-      .catch((reason: unknown) => {
-        if (cancelled || controller.signal.aborted) return
-        setLoaded({
-          key: learningUnitId,
-          read: {
-            status: 'error',
-            message: isReleaseUnavailable(reason)
-              ? '这个学习单元已不在资料里，释放状态读不到了。'
-              : reason instanceof Error && reason.message
-                ? reason.message
-                : '释放状态读取失败。',
-          },
-        })
-      })
-    return () => {
-      cancelled = true
-      controller.abort()
-    }
-  }, [learningUnitId])
-
+  const reads = useUnitReleases(learningUnitId ? [learningUnitId] : [])
   if (!learningUnitId) return { status: 'unbound' }
-  return loaded && loaded.key === key ? loaded.read : { status: 'loading' }
+  return reads[learningUnitId] ?? { status: 'loading' }
 }
 
 /** 徽标上的短文案：只在 `ready` 时给出状态词，其余状态各自说清楚原因。 */
@@ -118,7 +156,7 @@ export function releaseBadgeText(read: UnitReleaseRead): string | null {
     case 'loading':
       return '释放状态读取中'
     case 'ready':
-      return RELEASE_STATE_LABEL[read.release.state]
+      return releaseStatePresentation(read.release.state).label
     case 'error':
       return '释放状态不可用'
   }

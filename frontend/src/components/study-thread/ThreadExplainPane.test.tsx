@@ -210,6 +210,31 @@ describe('ThreadExplainPane 内容状态（#189）', () => {
   })
 })
 
+describe('建模理解视图：步进式讲解', () => {
+  it('只显示当前讲解块，块末最多一道可重试的本地微题', async () => {
+    const response = explainerResponse('本节概述')
+    response.artifact.document.fallbackBlocks = [
+      { kind: 'text', text: '批大小 = 16\n迭代次数 = 20' },
+      { kind: 'text', text: '相关性不能直接证明因果关系。' },
+    ]
+    getExplanationMock.mockResolvedValue(response)
+    renderPane()
+
+    const check = await screen.findByRole('textbox', { name: /批大小/ })
+    expect(screen.getAllByRole('textbox')).toEqual([check])
+    expect(screen.queryByText('相关性不能直接证明因果关系。')).not.toBeInTheDocument()
+    fireEvent.change(check, { target: { value: '16' } })
+    fireEvent.click(screen.getByRole('button', { name: '核对答案' }))
+    expect(screen.getByText('答对了')).toBeVisible()
+
+    fireEvent.click(screen.getByRole('button', { name: '下一步' }))
+    expect(screen.getByText('相关性不能直接证明因果关系。')).toBeVisible()
+    expect(screen.queryByRole('textbox')).not.toBeInTheDocument()
+    expect(screen.queryByText('答对了')).not.toBeInTheDocument()
+    expect(generateExplanationMock).not.toHaveBeenCalled()
+  })
+})
+
 describe('建模理解视图：原文对照、68ch 与多模型胶囊（#216 S2）', () => {
   function artifactView(artifactId: string, title: string, summaryMarkdown: string) {
     return {
