@@ -80,6 +80,9 @@ jobs:
     if: needs.plan.outputs.run_backend == 'true'
     runs-on: ${{ fromJSON(vars.ZHIFAN_CI_RUNNER_BACKEND || '["ubuntu-latest"]') }}
     timeout-minutes: 45
+    env:
+      # Three local runners share 16 cores; keep one job from owning all of them.
+      BACKEND_JOBS: '4'
     steps:
       - uses: actions/checkout@v4
 
@@ -124,6 +127,8 @@ jobs:
     if: needs.plan.outputs.run_frontend == 'true'
     runs-on: ${{ fromJSON(vars.ZHIFAN_CI_RUNNER_FRONTEND || '["ubuntu-latest"]') }}
     timeout-minutes: 45
+    env:
+      VITEST_MAX_WORKERS: '4'
     defaults:
       run:
         working-directory: frontend
