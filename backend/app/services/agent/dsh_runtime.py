@@ -36,25 +36,26 @@ called, so a late ``on_finished`` is impossible and nothing claims a rollback.
 
 from __future__ import annotations
 
-import hashlib
 import logging
-import os
-import re
-import shutil
 import threading
 import time
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 from datetime import UTC, datetime
-from pathlib import Path
-from typing import Any, Callable, Mapping, Sequence
-from urllib.parse import urlsplit
+from typing import Any, Callable, Mapping
 
-from app.services.agent.dsh_launch import remove_runtime_home
-from app.services.agent.dsh_redaction import (
-    credential_env_values,
-    redact_exception,
-    redact_text,
+from app.services.agent.dsh_launch import (
+    DEFAULT_PROFILE,
+    DEFAULT_PROVIDER_ROUTE,
+    DshRuntimeConfig,
+    LaunchPlan,
+    PatchInventory,
+    RunResources,
+    handshake,
+    prepare_launch,
+    prepare_run_preparation,
+    resolve_launch_args,
 )
+from app.services.agent.dsh_redaction import redact_exception, redact_text
 from app.services.agent.dsh_transport import (
     EOF as _EOF,
     DshError,
@@ -63,42 +64,22 @@ from app.services.agent.dsh_transport import (
     DshTransportClosed,
     RuntimeProcess as _RuntimeProcess,
 )
-from app.services.agent.learning_profile import (
-    MCP_CONFIG_FILENAME,
-    MCP_READY_FILENAME,
-    MODEL_TOOL_NAMES,
-    READY_FILENAME,
-    McpRunConfig,
-    mcp_patch_text,
-    mcp_public_tool_name,
-    publish_run_skills,
-    run_skill_patch_text,
-    validate_mcp_receipt,
-    validate_profile_receipt,
-)
-from app.services.agent.policy_snapshot import GRANT_FREE_WRITE_TOOL
-from app.services.agent.prompt import build_prompt, build_system_prompt, render_dsh_persona_patch
 from app.services.agent.provider_failures import (
     ProviderFailure,
     classify_provider_error,
     extract_http_status,
 )
-from app.services.agent.run_credential_delivery import write_private_text
 from app.services.agent.run_service import RunInterrupted
 from app.services.agent.runtime_adapter import (
     EventType,
     FinishReason,
     RunHandle,
-    RuntimeAdapter,
     RuntimeCallbacks,
     RuntimeConfigSnapshot,
     RuntimeEventDraft,
     RuntimeOutcome,
-    RunPreparation,
-    RunPreparationSource,
     RuntimeStartError,
     RuntimeStartRequest,
-    RuntimeUnavailable,
 )
 
 logger = logging.getLogger(__name__)
@@ -118,65 +99,6 @@ _CANCELLED = object()
 # dropped: the event stream in the UI is the six contract types, not DSH's log.
 TEXT_CHUNK_TYPES = frozenset({"text", "delta", "text_delta", "content"})
 ARTIFACT_EVENT_PREFIX = "artifact/"
-
-
-# ---------------------------------------------------------------------------
-# Configuration
-# ---------------------------------------------------------------------------
-
-
-@dataclass(frozen=True, slots=True)
-class DshRuntimeConfig:
-    """Launch configuration for one DSH runtime factory.
-
-    ``home_root`` must be an absolute path: every run gets
-    ``<home_root>/<run_id>`` as its ``DSH_HOME``, so the user's ``~/.dsh`` is
-    never read or written (the SDK has the same rule).
-    """
-
-    home_root: Path
-    dsh_bin: Path | None = None
-    profile: str = DEFAULT_PROFILE
-    patches: tuple[Path, ...] = ()
-    env: Mapping[str, str] = field(default_factory=dict)
-    #: Static Learning Profile assets. ``None`` preserves the convergence-only
-    #: adapter used by focused tests and the rollback path.
-    profile_root: Path | None = None
-    #: Database the per-run MCP server may read. Required only when the run's
-    #: policy allows domain tools.
-    db_path: Path | str | None = None
-    #: Per-run launch preparation (credential delivery). ``None`` means "launch
-    #: with the static ``patches``/``env`` only" - the mode the adapter's own
-    #: tests use, and the mode a future non-credential runtime would use.
-    run_preparation: RunPreparationSource | None = None
-    #: When False (the production default), the run's DSH home is removed when
-    #: the run settles: it holds session transcripts, not product data. Set True
-    #: only for a debugging session that needs to inspect the home afterwards.
-    keep_home: bool = False
-    initialize_timeout_seconds: float = 30.0
-    request_timeout_seconds: float = 30.0
-    shutdown_timeout_seconds: float = 2.0
-    cancel_timeout_seconds: float = 3.0
-    run_timeout_seconds: float = 900.0
-    launch_args: tuple[str, ...] = ()
-
-    def __post_init__(self) -> None:
-        root = Path(self.home_root)
-        if not root.is_absolute():
-            raise ValueError("home_root must be an absolute path")
-        if self.profile_root is not None and not Path(self.profile_root).is_absolute():
-            raise ValueError("profile_root must be an absolute path")
-        if self.run_preparation is not None and not self.patches:
-            # A credential-delivering runtime is a production runtime. Without a
-            # static patch nothing replaces DSH's default tool roster (shell,
-            # filesystem, web), which would bypass ActionDispatcher entirely.
-            # This is the hard precondition behind the empty-patches guard in
-            # ``_validated_patches``: that guard can only check the patches it is
-            # given, so the requirement is enforced here.
-            raise ValueError(
-                "a run-preparation runtime requires at least one static patch "
-                "(the tool-roster convergence layer)"
-            )
 
 
 # ---------------------------------------------------------------------------
@@ -467,8 +389,6 @@ FINISH_REASON_MAP: Mapping[str, FinishReason] = {
 # ---------------------------------------------------------------------------
 
 
-
-
 class DshRuntime:
     """``RuntimeAdapter`` that launches one DSH subprocess per run."""
 
@@ -478,25 +398,11 @@ class DshRuntime:
     def supports_native_skills(self) -> bool:
         return self._config.profile_root is not None
 
-
     def __init__(self, config: DshRuntimeConfig, *, clock: Callable[[], datetime] | None = None) -> None:
         self._config = config
-        # Freeze static profile patch contents by slot position (keyed off the
-        # raw un-resolved path) at adapter construction. Per-run provider
-        # patches are separate and intentionally generated later.
-        records: list[tuple[Path, Path, bytes | None]] = []
-        for patch in config.patches:
-            raw_path = Path(patch).expanduser()
-            resolved_path = raw_path.resolve()
-            if raw_path.is_symlink():
-                digest = None
-            else:
-                try:
-                    digest = hashlib.sha256(raw_path.read_bytes()).digest()
-                except OSError:
-                    digest = None
-            records.append((raw_path, resolved_path, digest))
-        self._static_patch_records: tuple[tuple[Path, Path, bytes | None], ...] = tuple(records)
+        # Freeze the static profile patch slots now; every run re-validates
+        # them before handing them to the child.
+        self._patches = PatchInventory(config.patches)
         self._clock = clock or (lambda: datetime.now(UTC))
         self._lock = threading.Lock()
         self._sessions: dict[str, _Session] = {}
@@ -512,179 +418,35 @@ class DshRuntime:
         # The per-run preparation resolves the provider credential and writes
         # this run's private patch. It raises before touching disk when the run
         # cannot be configured (no credential / stale credential target).
-        preparation = self._prepare(request)
-        home: Path | None = None
-        process: _RuntimeProcess | None = None
+        preparation = prepare_run_preparation(self._config, request)
+        resources = RunResources(
+            preparation=preparation, keep_home=self._config.keep_home
+        )
         try:
-            patches = self._validated_patches(
-                () if preparation is None else preparation.patches
+            plan = prepare_launch(
+                self._config, request, self._patches, launch_args, resources
             )
-            home = self._home_for(request.run_id)
-            # The home holds session transcripts (user input / model output), so
-            # it is private from creation and removed when the run settles.
-            home.mkdir(mode=0o700, parents=True, exist_ok=True)
-            os.chmod(home, 0o700)
-            policy = request.tool_policy
-            persona = home / "zhifan-teaching.yaml"
-            write_private_text(
-                persona,
-                render_dsh_persona_patch(
-                    build_system_prompt(
-                        request,
-                        include_artifacts=(
-                            self._config.profile_root is not None and policy is not None
-                            and GRANT_FREE_WRITE_TOOL in policy.allowed_tools
-                        ),
-                        artifact_tool_name=mcp_public_tool_name(GRANT_FREE_WRITE_TOOL),
-                    )
-                ),
-            )
-            patches = (*patches, persona)
-            receipt: Path | None = None
-            mcp_receipt: Path | None = None
-            allowed_model_tools = set(MODEL_TOOL_NAMES)
-            if self._config.profile_root is not None:
-                skills = home / "skills"
-                # A reused run id must not retain candidates from an older route.
-                shutil.rmtree(skills, ignore_errors=True)
-                allowed_skills = publish_run_skills(request, skills)
-                profile_run_patch = home / "zhifan-learning-profile-run.json"
-                write_private_text(
-                    profile_run_patch,
-                    run_skill_patch_text(skills, enabled=bool(allowed_skills)),
-                )
-                patches = (*patches, profile_run_patch)
-                receipt = home / READY_FILENAME
-                # A reused run id must never satisfy readiness with a stale file.
-                receipt.unlink(missing_ok=True)
-                if policy is not None and policy.allowed_tools:
-                    if self._config.db_path is None:
-                        raise RuntimeStartError(
-                            "MCP domain tools require a run database",
-                            code="MODEL_NOT_CONFIGURED",
-                        )
-                    mcp_receipt = home / MCP_READY_FILENAME
-                    mcp_receipt.unlink(missing_ok=True)
-                    mcp_config = home / MCP_CONFIG_FILENAME
-                    write_private_text(mcp_config, McpRunConfig(
-                        Path(self._config.db_path).resolve(),
-                        request.run_id,
-                        policy,
-                        mcp_receipt,
-                    ).to_text())
-                    mcp_patch = home / "zhifan-mcp.patch.json"
-                    write_private_text(mcp_patch, mcp_patch_text(
-                        mcp_config, timeout_ms=int(self._config.run_timeout_seconds * 1000),
-                    ))
-                    patches = (*patches, mcp_patch)
-                    allowed_model_tools.update(
-                        mcp_public_tool_name(name) for name in policy.allowed_tools
-                    )
-
-            env = {
-                "DSH_HOME": str(home),
-                "DSH_TELEMETRY_DISABLED": "1",
-                **dict(self._config.env),
-            }
-            if receipt is not None:
-                env["ZHIFAN_PROFILE_READY"] = str(receipt)
-            provider_route = request.config.provider or DEFAULT_PROVIDER_ROUTE
-            if preparation is not None:
-                # Child-process environment only: never os.environ. The value
-                # is the credential; the preparation's name is unique per run.
-                env.update(preparation.env)
-                if preparation.provider_route:
-                    provider_route = preparation.provider_route
-            # DSH derives OpenCode's affinity header from the SDK session ID.
-            # Each run has its own DSH_HOME even when the ID follows the conversation.
-            provider_host = urlsplit(request.config.base_url).hostname or ""
-            if request.conversation_id and provider_host == "opencode.ai":
-                session_id = request.conversation_id
-            else:
-                session_id = f"zhifan-{request.run_id}"
-            args = (*launch_args, "--profile", self._config.profile)
-            for patch in patches:
-                args = (*args, "--patch", str(patch))
-
-            redactions = self._redactions(preparation, env)
             try:
                 process = _RuntimeProcess(
-                    args, env=env, cwd=home, redactions=redactions
+                    plan.args, env=plan.env, cwd=plan.home, redactions=plan.redactions
                 )
             except OSError as exc:
                 raise RuntimeStartError(
-                    f"could not start the DSH runtime: {redact_exception(exc, redactions)}"
+                    f"could not start the DSH runtime: "
+                    f"{redact_exception(exc, plan.redactions)}"
                 ) from exc
-
-            try:
-                process.request(
-                    "initialize",
-                    {
-                        "cwd": str(home),
-                        "provider": provider_route,
-                        "model": request.config.model_id,
-                        **(
-                            {"maxTokens": request.config.max_output_tokens}
-                            if request.config.max_output_tokens
-                            else {}
-                        ),
-                    },
-                    timeout_seconds=self._config.initialize_timeout_seconds,
-                )
-                if receipt is not None:
-                    validate_profile_receipt(receipt)
-                if mcp_receipt is not None and request.tool_policy is not None:
-                    validate_mcp_receipt(
-                        mcp_receipt,
-                        run_id=request.run_id,
-                        tools=frozenset(
-                            name.replace(".", "_")
-                            for name in request.tool_policy.allowed_tools
-                        ),
-                    )
-                process.request(
-                    "session/prompt",
-                    {
-                        "sessionId": session_id,
-                        "contentBlocks": [
-                            {
-                                "type": "text",
-                                "text": build_prompt(request),
-                            }
-                        ],
-                    },
-                    timeout_seconds=self._config.request_timeout_seconds,
-                )
-            except DshError as exc:
-                process.terminate(timeout_seconds=self._config.cancel_timeout_seconds)
-                message = redact_text(str(exc), redactions)
-                failure = classify_provider_error(
-                    message=message,
-                    http_status=extract_http_status(message),
-                    model_id=request.config.model_id,
-                )
-                raise RuntimeStartError(
-                    message,
-                    code=failure.domain_code,
-                    http_status=failure.http_status,
-                    provider_code=failure.provider_code,
-                ) from exc
+            resources.process = process
+            handshake(process, plan, request, self._config)
 
             session = _Session(
                 run_id=request.run_id,
-                session_id=session_id,
+                plan=plan,
                 process=process,
+                resources=resources,
                 callbacks=callbacks,
                 config=request.config,
                 runtime=self._config,
-                allowed_model_tools=(
-                    frozenset(allowed_model_tools)
-                    if self._config.profile_root is not None else None
-                ),
                 clock=self._clock,
-                preparation=preparation,
-                home=home,
-                redactions=redactions,
             )
             with self._lock:
                 self._sessions[request.run_id] = session
@@ -695,50 +457,8 @@ class DshRuntime:
         except BaseException:
             # Any failure after the artifacts exist leaves no credential copy
             # behind; the exception itself is what the run records.
-            if process is not None and process.proc.poll() is None:
-                try:
-                    process.terminate(
-                        timeout_seconds=self._config.cancel_timeout_seconds
-                    )
-                except BaseException:  # noqa: BLE001 - best effort on a failure path
-                    pass
-            if preparation is not None:
-                preparation.cleanup()
-            if home is not None and not self._config.keep_home:
-                remove_runtime_home(home)
+            resources.release(timeout_seconds=self._config.cancel_timeout_seconds)
             raise
-
-    def _redactions(
-        self, preparation: RunPreparation | None, env: Mapping[str, str]
-    ) -> tuple[str, ...]:
-        """Every value that must never reach a log line, event or response.
-
-        The per-run preparation reports its credential; static config ``env``
-        can also carry a credential in experiment mode, so a credential-looking
-        name contributes its value too.
-        """
-
-        values: list[str] = []
-        if preparation is not None:
-            values.extend(preparation.redactions)
-        values.extend(credential_env_values(env))
-        return tuple(dict.fromkeys(values))
-
-    def _prepare(self, request: RuntimeStartRequest) -> RunPreparation | None:
-        source = self._config.run_preparation
-        if source is None:
-            return None
-        try:
-            return source.prepare(
-                request.config, run_id=request.run_id, conversation_id=request.conversation_id,
-            )
-        except RuntimeStartError:
-            raise
-        except Exception as exc:  # noqa: BLE001 - a local config failure, not a 500
-            raise RuntimeStartError(
-                "the run's runtime configuration could not be prepared",
-                code="MODEL_NOT_CONFIGURED",
-            ) from exc
 
     def cancel(self, handle: RunHandle, *, reason: str) -> None:
         session = self._take(handle.run_id)
@@ -768,6 +488,9 @@ class DshRuntime:
         return retained + tuple(line for line in live if line not in retained)
 
     # -- internals -------------------------------------------------------
+    def _resolve_launch_args(self) -> tuple[str, ...]:
+        return resolve_launch_args(self._config)
+
     def _take(self, run_id: str) -> "_Session | None":
         with self._lock:
             session = self._sessions.pop(run_id, None)
@@ -777,66 +500,6 @@ class DshRuntime:
                     self._violation_log[run_id] = violations
             return session
 
-    def _home_for(self, run_id: str) -> Path:
-        safe = "".join(ch if ch.isalnum() or ch in {"-", "_"} else "-" for ch in run_id)
-        home = (self._config.home_root / safe).resolve()
-        root = self._config.home_root.resolve()
-        if home != root and root not in home.parents:
-            raise RuntimeStartError("refusing a DSH home outside home_root")
-        return home
-
-    def _validated_patches(self, extra: tuple[Path, ...] = ()) -> tuple[Path, ...]:
-        resolved: list[Path] = []
-        if len(self._config.patches) != len(self._static_patch_records):
-            raise RuntimeStartError("DSH profile patch inventory changed after assembly")
-        for patch, (expected_raw, expected_resolved, expected_hash) in zip(
-            self._config.patches, self._static_patch_records, strict=True
-        ):
-            raw_path = Path(patch).expanduser()
-            if raw_path != expected_raw:
-                raise RuntimeStartError("DSH profile patch slot changed after assembly")
-            if raw_path.is_symlink():
-                raise RuntimeStartError(f"DSH profile patch cannot be a symlink: {raw_path}")
-            path = raw_path.resolve()
-            if not path.is_file():
-                # A missing convergence patch would silently restore the default
-                # tool roster (shell, filesystem). Fail instead of running an
-                # unexpectedly powerful runtime.
-                raise RuntimeStartError(f"DSH profile patch does not exist: {path}")
-            if path != expected_resolved:
-                raise RuntimeStartError("DSH profile patch target changed after assembly")
-            try:
-                current_hash = hashlib.sha256(raw_path.read_bytes()).digest()
-            except OSError:
-                raise RuntimeStartError("DSH profile patch cannot be read") from None
-            if expected_hash is None or current_hash != expected_hash:
-                raise RuntimeStartError("DSH profile patch changed after assembly")
-            resolved.append(path)
-        for patch in extra:
-            raw_path = Path(patch).expanduser()
-            if raw_path.is_symlink():
-                raise RuntimeStartError(f"DSH profile patch cannot be a symlink: {raw_path}")
-            path = raw_path.resolve()
-            if not path.is_file():
-                raise RuntimeStartError(f"DSH profile patch does not exist: {path}")
-            resolved.append(path)
-        return tuple(resolved)
-
-    def _resolve_launch_args(self) -> tuple[str, ...]:
-        if self._config.launch_args:
-            return self._config.launch_args
-        if self._config.dsh_bin is not None:
-            return (str(Path(self._config.dsh_bin).expanduser().resolve()),)
-        try:
-            from deepseek_harness_runtime import resolve_bundled_launch_args  # noqa: PLC0415
-        except ImportError as exc:
-            raise RuntimeUnavailable(
-                "the DSH runtime is not installed: neither an explicit dsh binary "
-                "nor the deepseek-harness-runtime-bin package is available"
-            ) from exc
-        return tuple(resolve_bundled_launch_args())
-
-
 class _Session:
     """Drives one run: notifications in, events out, bounded lifetime."""
 
@@ -844,28 +507,26 @@ class _Session:
         self,
         *,
         run_id: str,
-        session_id: str,
+        plan: LaunchPlan,
         process: _RuntimeProcess,
+        resources: RunResources,
         callbacks: RuntimeCallbacks,
         config: RuntimeConfigSnapshot,
         runtime: DshRuntimeConfig,
         clock: Callable[[], datetime],
-        preparation: RunPreparation | None = None,
-        home: Path | None = None,
-        redactions: Sequence[str] = (),
-        allowed_model_tools: frozenset[str] | None = None,
     ) -> None:
         self.run_id = run_id
-        self.session_id = session_id
+        self.session_id = plan.session_id
         self.process = process
         self.callbacks = callbacks
         self.config = config
         self.runtime_config = runtime
         self.clock = clock
-        self.preparation = preparation
-        self.home = home
-        self._redactions = tuple(value for value in redactions if value)
-        self._allowed_model_tools = allowed_model_tools
+        # Everything the launch created (child, credential copy, home) has one
+        # owner; this session releases it, it never cleans up by hand.
+        self._resources = resources
+        self._redactions = plan.redactions
+        self._allowed_model_tools = plan.allowed_model_tools
         self._cancelled = threading.Event()
         self._finished = threading.Event()
         # ``callId -> tool name`` for this run: DSH names the tool when it is
@@ -883,40 +544,19 @@ class _Session:
     def cancel(self, reason: str) -> None:
         logger.info("cancelling dsh run %s (%s)", self.run_id, reason)
         self._cancelled.set()
-        self.process.terminate(timeout_seconds=self.runtime_config.cancel_timeout_seconds)
         self._finished.set()
-        self._cleanup_preparation()
-        self._cleanup_home()
+        self._resources.release(
+            timeout_seconds=self.runtime_config.cancel_timeout_seconds
+        )
 
     def close(self, *, timeout_seconds: float) -> None:
         self.process.shutdown(timeout_seconds=timeout_seconds)
         self._finished.set()
         self._worker.join(timeout=timeout_seconds)
-        self._cleanup_preparation()
-        self._cleanup_home()
+        self._resources.release(timeout_seconds=timeout_seconds)
 
     def _redact(self, text: str) -> str:
         return redact_text(text, self._redactions)
-
-    def _cleanup_preparation(self) -> None:
-        if self.preparation is not None:
-            self.preparation.cleanup()
-
-    def _cleanup_home(self) -> None:
-        """Remove this run's DSH home once its process is stopped.
-
-        The home holds session transcripts (user input and model output), so the
-        retention policy is "run end", not "keep forever". A crashed process
-        leaves one behind; the composition root sweeps those older than a day.
-        """
-
-        if self.home is None or self.runtime_config.keep_home:
-            return
-        if self.process.proc.poll() is None:
-            # The runtime is still alive; deleting its home under it would be a
-            # read/write against a vanishing directory.
-            return
-        remove_runtime_home(self.home)
 
     # -- worker ----------------------------------------------------------
     def _pump(self) -> None:
@@ -1082,8 +722,9 @@ class _Session:
             )
         except BaseException:  # noqa: BLE001 - stopping is best effort
             pass
-        self._cleanup_preparation()
-        self._cleanup_home()
+        self._resources.release(
+            timeout_seconds=self.runtime_config.shutdown_timeout_seconds
+        )
         try:
             self.callbacks.on_finished(outcome)
         except BaseException:  # noqa: BLE001 - a callback failure must not leak
