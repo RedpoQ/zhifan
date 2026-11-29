@@ -16,6 +16,17 @@ import {
   type StudyThreadSummary,
 } from '@/lib/clients/study-threads'
 import { WORKSPACE_PATH, studyThreadPath } from '@/lib/routes'
+import {
+  readSidebarMapExpansion,
+  writeSidebarMapExpansion,
+} from '@/lib/sidebar-map-preferences'
+import {
+  releaseStatePresentation,
+  useUnitReleases,
+  type BoundUnitReleaseRead,
+  type UnitReleaseReads,
+} from '@/lib/study-thread/release-badge'
+
 import { createUnitThread } from '@/lib/study-thread/open-unit-thread'
 import { openContent } from '@/lib/workspace/open-content'
 
@@ -32,6 +43,23 @@ type DocumentNodeItem = DocumentListResponse['documents'][number]
 interface CourseNode {
   document: DocumentNodeItem
   units: LearningUnitResponse[]
+}
+
+function unitReleaseText(read: BoundUnitReleaseRead): string {
+  if (read.status === 'error') return '释放状态不可用'
+  if (read.status === 'loading') return '释放状态读取中…'
+  const presentation = releaseStatePresentation(read.release.state)
+  return `${presentation.symbol} ${presentation.label}`
+}
+
+function projectReleaseText(units: LearningUnitResponse[], reads: UnitReleaseReads): string {
+  const unitReads = units.map((unit) => reads[unit.id] ?? { status: 'loading' as const })
+  if (unitReads.some((read) => read.status === 'error')) return '释放状态不可用'
+  if (unitReads.some((read) => read.status !== 'ready')) return '释放状态读取中…'
+  const released = unitReads.filter(
+    (read) => read.status === 'ready' && read.release.state === 'released',
+  ).length
+  return `已释放 ${released}/${units.length}`
 }
 
 function isDueThread(thread: StudyThreadSummary | undefined): boolean {
@@ -59,12 +87,18 @@ export function SidebarThreadsSection({
   const [filter, setFilter] = useState<ChapterFilter>('all')
   const [courses, setCourses] = useState<CourseNode[]>([])
   const [threads, setThreads] = useState<StudyThreadSummary[]>([])
-  const [expandedDocs, setExpandedDocs] = useState<Record<string, boolean>>({})
+  const [expandedDocs, setExpandedDocs] = useState<Record<string, boolean>>(readSidebarMapExpansion)
   const [openingUnitId, setOpeningUnitId] = useState<string | null>(null)
   const [busyUnitId, setBusyUnitId] = useState<string | null>(null)
   const [confirmingHideUnitId, setConfirmingHideUnitId] = useState<string | null>(null)
   const [hideError, setHideError] = useState<{ unitId: string; message: string } | null>(null)
   const [loaded, setLoaded] = useState(false)
+  const unitIds = useMemo(() => courses.flatMap((course) => course.units.map((unit) => unit.id)), [courses])
+  const releaseReads = useUnitReleases(unitIds)
+
+  useEffect(() => {
+    writeSidebarMapExpansion(expandedDocs)
+  }, [expandedDocs])
 
   const refresh = useCallback(async (cancelledRef?: { cancelled: boolean }) => {
     try {
@@ -95,7 +129,7 @@ export function SidebarThreadsSection({
       setExpandedDocs((prev) => {
         const next = { ...prev }
         for (const c of unitResults) {
-          if (next[c.document.id] === undefined) next[c.document.id] = true
+          if (next[c.document.id] === undefined) next[c.document.id] = c.units.length <= 20
         }
         return next
       })
@@ -325,7 +359,7 @@ export function SidebarThreadsSection({
                 />
                 <span className="min-w-0 flex-1 truncate">{course.document.title || course.document.fileName}</span>
                 <span className="shrink-0 text-xs font-normal tabular-nums text-[var(--muted)]">
-                  {course.units.length}
+                  {projectReleaseText(course.units, releaseReads)}
                 </span>
               </button>
 
@@ -337,6 +371,8 @@ export function SidebarThreadsSection({
                     const due = isDueUnit(unit, linked)
                     const prevUnit = idx > 0 ? course.units[idx - 1] : null
                     const isConfirming = confirmingHideUnitId === unit.id
+                    const releaseRead = releaseReads[unit.id] ?? { status: 'loading' as const }
+                    const releaseText = unitReleaseText(releaseRead)
                     return (
                       <li key={unit.id} className="group flex flex-col">
                         <div className="flex min-h-9 items-center gap-1">
@@ -357,6 +393,13 @@ export function SidebarThreadsSection({
                               />
                             )}
                             <span className="truncate">{unit.title}</span>
+                            <span
+                              data-testid={`unit-release-${unit.id}`}
+                              data-release-status={releaseRead.status}
+                              className="shrink-0 text-[10px] font-normal text-[var(--secondary)]"
+                            >
+                              {releaseText}
+                            </span>
                           </button>
 
                           <div className="flex shrink-0 items-center gap-1">
