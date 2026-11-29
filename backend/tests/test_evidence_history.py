@@ -453,8 +453,13 @@ def exit_before_commit(*args, **kwargs):
 document_ingestion.learning_unit_service.save_learning_units = exit_before_commit
 document_processor.reprocess_document(sys.argv[1], db_path=Path(sys.argv[2]), data_dir=Path(sys.argv[3]))
 """
-    result = subprocess.run([sys.executable, "-c", script, doc,
-        str(database.get_default_database_path()), str(database.get_default_data_dir())], timeout=10)
+    result = subprocess.run(
+        [sys.executable, "-c", script, doc, str(database.get_default_database_path()),
+         str(database.get_default_data_dir())],
+        # A shared venv can have an editable install pointing at another checkout.
+        cwd=Path(__file__).resolve().parents[1],
+        timeout=10,
+    )
     assert result.returncode == 23
     assert revision(doc) == old_revision and facts(q) == before
     with database.get_connection(database.get_default_database_path()) as conn:
