@@ -28,6 +28,7 @@ function renderShell(path = '/') {
 
 const PRIMARY_LINKS = [
   ['开始新学习', '/'],
+  ['目标', '/goals'],
 ] as const
 
 /**
@@ -243,7 +244,7 @@ describe('AppShell exposes AgentDock on thread workbench while keeping entry hom
     expect(thread.container.querySelector('#agent-dock')).not.toBeNull()
     thread.unmount()
 
-    const legacy = renderShell('/overview')
+    const legacy = renderShell('/analysis')
     expect(legacy.container.querySelector('#agent-dock')).not.toBeNull()
   })
 

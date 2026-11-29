@@ -5,10 +5,10 @@ import {
   FileText,
   FolderUp,
   LayoutDashboard,
+  Map,
   NotebookPen,
   Palette,
   PanelLeft,
-  RotateCcw,
   Search,
   Settings,
   Sparkles,
@@ -32,7 +32,6 @@ import {
 } from '@/lib/chrome/theme-preferences'
 import {
   GOALS_PATH,
-  OVERVIEW_PATH,
   UPLOAD_PATH,
   WORKSPACE_PATH,
 } from '@/lib/routes'
@@ -61,6 +60,10 @@ interface CommandPaletteProps {
  * 全局快捷跳转与命令面板（⌘K / Ctrl+K）。
  *
  * 只触发导航、外壳偏好与已打开工作区标签切焦，不发起额外网络请求。
+ *
+ * 条目只列**真正的落脚页**（Issue #159）：`/overview` 与 `/review` 已重定向到 `/`，
+ * 不能再作为可跳转项出现（会沉到首页，等于假的入口）；保留的 `/goals`、`/analysis`
+ * 与 `/learning` 都能直接到达目标页。
  */
 export function CommandPalette({ open, onOpenChange }: CommandPaletteProps) {
   const openRef = useRef(open)
@@ -133,16 +136,6 @@ function CommandPaletteDialog({ onClose }: { onClose: () => void }) {
         run: go('/'),
       },
       {
-        id: 'nav-overview',
-        group: '导航',
-        title: '旧版概览',
-        subtitle: '今天的学习起点与最近记录',
-        keywords: 'overview gailan',
-        icon: LayoutDashboard,
-        navigates: true,
-        run: go(OVERVIEW_PATH),
-      },
-      {
         id: 'nav-notes',
         group: '导航',
         title: '笔记',
@@ -163,14 +156,14 @@ function CommandPaletteDialog({ onClose }: { onClose: () => void }) {
         run: go(GOALS_PATH),
       },
       {
-        id: 'nav-review',
+        id: 'nav-analysis',
         group: '导航',
-        title: '复习',
-        subtitle: '查看待复习会话与安排',
-        keywords: 'review fuxi 记忆',
-        icon: RotateCcw,
+        title: '学习地图',
+        subtitle: '查看资料、学习单元与薄弱点的地图',
+        keywords: 'analysis map ditu xuexi 学习地图',
+        icon: Map,
         navigates: true,
-        run: go('/review'),
+        run: go('/analysis'),
       },
       {
         id: 'nav-workspace',

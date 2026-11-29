@@ -10,6 +10,7 @@ import {
   notifyStudyThreadsChanged,
   type CreateStudyThreadResult,
 } from '@/lib/clients/study-threads'
+import { workspaceStore } from '@/lib/workspace/workspace-store'
 import { TodayDeskPage } from './TodayDeskPage'
 
 vi.mock('@/lib/api', async (importOriginal) => {
@@ -54,7 +55,7 @@ function renderTodayDesk() {
         <Route path="/" element={<TodayDeskPage />} />
         <Route path="/threads/:threadId" element={<p>线程工作台</p>} />
         <Route path="/analysis/:documentId" element={<p>学习地图页</p>} />
-        <Route path="/review" element={<p>复查工作台</p>} />
+        <Route path="/learning" element={<p>中央工作区</p>} />
       </Routes>
     </MemoryRouter>,
   )
@@ -243,6 +244,25 @@ describe('TodayDeskPage (S1 + S2)', () => {
     expect(reviewCard.textContent).not.toMatch(/逾期|积压/)
     expect(reviewCard.innerHTML).not.toContain('--error-text')
     expect(reviewCard.innerHTML).not.toContain('--error-bg')
+  })
+
+  it('opens a today review session in the central workspace instead of a retired /review page', async () => {
+    workspaceStore.reset()
+    listReviewSessionsMock.mockResolvedValue([makeReviewSession(1, 'active')])
+
+    renderTodayDesk()
+
+    const list = await screen.findByTestId('today-review-list')
+    // `/review` 已下线（Issue #159）：首页是复查的唯一入口，点一条就把会话开进工作区。
+    const rowButton = within(list).getAllByRole('button')[0]
+    expect(rowButton).toHaveAttribute('title', '在中央工作区打开这次复查')
+    fireEvent.click(rowButton)
+
+    await waitFor(() => expect(screen.getByTestId('route-probe')).toHaveTextContent('/learning'))
+    const contents = Object.values(workspaceStore.getSnapshot().layout.panes).flatMap((pane) =>
+      pane.tabs.map((tab) => tab.content),
+    )
+    expect(contents).toEqual([{ kind: 'review', id: 'rs-1' }])
   })
 
   it('shows recent threads with last checkpoint summary and refreshes on thread changes', async () => {
