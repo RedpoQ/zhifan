@@ -2,7 +2,8 @@ import { fireEvent, render, screen, waitFor, within } from '@testing-library/rea
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { ReleaseBadge } from '@/components/study-thread/ReleaseBadge'
-import { getLearningUnitRelease } from '@/lib/clients/release'
+import { getLearningUnitRelease, type ReleaseState } from '@/lib/clients/release'
+import { releaseStatePresentation } from '@/lib/study-thread/release-badge'
 
 vi.mock('@/lib/clients/release', async (importOriginal) => {
   const actual = await importOriginal<typeof import('@/lib/clients/release')>()
@@ -31,6 +32,15 @@ beforeEach(() => {
 })
 
 describe('ReleaseBadge（#216 S4：释放状态徽标）', () => {
+  it.each<[ReleaseState, string, string]>([
+    ['not_started', '○', '未开始'],
+    ['learning', '◐', '学习中'],
+    ['consolidating', '◐', '巩固中'],
+    ['released', '●', '已释放'],
+  ])('%s 的符号与文案来自共享映射', (state, symbol, label) => {
+    expect(releaseStatePresentation(state)).toEqual({ symbol, label })
+  })
+
   it('未绑定学习单元时不显示徽标：没有单元就没有释放条件', () => {
     render(<ReleaseBadge learningUnitId={null} />)
     expect(screen.queryByTestId('release-badge')).not.toBeInTheDocument()

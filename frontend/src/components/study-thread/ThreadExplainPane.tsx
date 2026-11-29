@@ -3,7 +3,9 @@ import { BookOpen, ExternalLink, RefreshCw, Sparkles, StickyNote } from 'lucide-
 import { useLocation, useNavigate } from 'react-router-dom'
 
 import { ModelGuidance } from '@/components/model/ModelGuidance'
-import { ThreadSourcePane } from '@/components/study-thread/ThreadSourcePane'
+import { ReadingMicroBlank } from '@/components/study-thread/ReadingMicroBlank'
+import { ThreadSourcePane, type SourceJump } from '@/components/study-thread/ThreadSourcePane'
+import { StepCard } from '@/components/workspace-host/openui/local-learning'
 import { Button } from '@/components/ui/button'
 import { Icon } from '@/components/ui/icon'
 import {
@@ -46,6 +48,7 @@ interface ThreadExplainPaneProps {
   }) => void
   /** 原文对照是否展开。由页面持有：从坑点锚点「回到原文」时页面要能把它打开。 */
   sourceOpen: boolean
+  sourceJump?: SourceJump
   onSourceOpenChange: (next: boolean) => void
 }
 
@@ -136,30 +139,36 @@ function ExplainerArticle({
             未绑定资料：本次讲解使用一般知识，不是来自你的资料。
           </p>
         )}
-        <div className="mt-3 whitespace-pre-wrap text-sm leading-relaxed text-[var(--ink)]">
+        <div className="mt-3 whitespace-pre-wrap break-words text-sm leading-relaxed text-[var(--ink)]">
           {summaryMarkdown}
         </div>
+        {fallbackBlocks.length === 0 && <ReadingMicroBlank text={summaryMarkdown} />}
       </div>
 
       {fallbackBlocks.length > 0 && (
-        <div className="space-y-2 border-t border-[var(--border-soft)] pt-3">
-          {fallbackBlocks.map((block, index) => (
-            <div
-              key={`${block.kind}-${index}`}
-              className="group flex items-start justify-between gap-3 rounded-control px-2 py-2 hover:bg-[var(--surface)]"
-            >
-              <p className="text-sm leading-relaxed text-[var(--on-surface-variant)]">
-                {block.text}
-              </p>
-              <button
-                type="button"
-                onClick={() => onAppendToNote(block.text)}
-                className="inline-flex min-h-11 shrink-0 items-center whitespace-nowrap rounded-control px-3 py-1 text-xs font-medium text-[var(--secondary)] transition-colors hover:bg-[var(--state-hover)] hover:text-[var(--ink)] focus-visible:outline-2 focus-visible:outline-[var(--ring)] sm:min-h-8"
-              >
-                记入笔记
-              </button>
-            </div>
-          ))}
+        <div className="border-t border-[var(--border-soft)] pt-3">
+          <StepCard count={fallbackBlocks.length}>
+            {(index) => {
+              const block = fallbackBlocks[index]
+              return (
+                <div key={index} className="rounded-control px-2 py-2">
+                  <div className="flex flex-wrap items-start justify-between gap-2 sm:flex-nowrap">
+                    <p className="min-w-0 break-words text-sm leading-relaxed text-[var(--on-surface-variant)]">
+                      {block.text}
+                    </p>
+                    <button
+                      type="button"
+                      onClick={() => onAppendToNote(block.text)}
+                      className="inline-flex min-h-11 shrink-0 items-center whitespace-nowrap rounded-control px-3 py-1 text-xs font-medium text-[var(--secondary)] transition-colors hover:bg-[var(--state-hover)] hover:text-[var(--ink)] focus-visible:outline-2 focus-visible:outline-[var(--ring)] sm:min-h-8"
+                    >
+                      记入笔记
+                    </button>
+                  </div>
+                  <ReadingMicroBlank text={block.text} />
+                </div>
+              )
+            }}
+          </StepCard>
         </div>
       )}
     </article>
@@ -179,6 +188,7 @@ export function ThreadExplainPane({
   onAppendToNote,
   onExplainExcerpt,
   sourceOpen,
+  sourceJump,
   onSourceOpenChange,
 }: ThreadExplainPaneProps) {
   const navigate = useNavigate()
@@ -486,6 +496,7 @@ export function ThreadExplainPane({
           </p>
           <ThreadSourcePane
             sourceState={sourceState}
+            sourceJump={sourceJump}
             defaultEditingSource={openSourceForBinding}
             onBindSource={handleSourceBound}
             onQuoteEvidence={({ evidenceQuote }) => {
@@ -553,6 +564,7 @@ export function ThreadExplainPane({
           </div>
         ) : (
           <ExplainerArticle
+            key={selectedState.artifact.artifactId}
             title={selectedState.artifact.title}
             complexity={selectedState.artifact.complexity}
             html={selectedState.artifact.html}
@@ -603,6 +615,7 @@ export function ThreadExplainPane({
         </div>
       ) : (
         <ExplainerArticle
+          key={currentModelId}
           title={doc.title}
           complexity={doc.complexity}
           html={doc.html}
