@@ -16,6 +16,5 @@ export default defineConfig({
     // jsdom files each create an environment, and the reading integration file also
     // spawns a real backend. Vitest's high-core default oversubscribes local CPUs and
     // exhausts async query budgets; file isolation stays enabled with bounded concurrency.
-    maxWorkers: 2,
   },
 })
