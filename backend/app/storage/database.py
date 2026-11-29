@@ -660,11 +660,6 @@ def _stamp_baseline_if_unversioned(connection: sqlite3.Connection) -> None:
         raise
 
 
-def _applied_versions(connection: sqlite3.Connection) -> set[str]:
-    rows = connection.execute("SELECT version FROM schema_migrations").fetchall()
-    return {str(row[0]) for row in rows}
-
-
 def _expected_checksums(schema_source: bytes) -> dict[str, str]:
     """version -> checksum this build expects every ledger row to carry.
 
@@ -736,12 +731,8 @@ def _backfill_ledger_checksums(
         raise
 
 
-def _verify_ledger(connection: sqlite3.Connection, expected: dict[str, str]) -> None:
-    """Refuse to migrate a database that was written by different code (§3.9).
-
-    Nothing is repaired here: a mismatch means the ledger and the code disagree,
-    and guessing which side is wrong is how a database silently loses migrations.
-    """
+def _verify_ledger(connection: sqlite3.Connection, expected: dict[str, str]) -> set[str]:
+    """Return applied versions after checking the ledger against this build."""
     mismatches: list[migrations.LedgerMismatch] = []
     rows = connection.execute(
         "SELECT version, checksum FROM schema_migrations ORDER BY version"
@@ -771,12 +762,13 @@ def _verify_ledger(connection: sqlite3.Connection, expected: dict[str, str]) -> 
             )
     if mismatches:
         raise migrations.LedgerDrift(mismatches)
+    return {str(row["version"]) for row in rows}
 
 
 def _run_migration_step(
-    connection: sqlite3.Connection, migration: migrations.Migration
+    connection: sqlite3.Connection, migration: migrations.Migration, expected: dict[str, str]
 ) -> None:
-    """Apply one step inside its own ``BEGIN IMMEDIATE`` and record it.
+    """Recheck the ledger under the write lock, then apply and record a missing step.
 
     The step must not commit (``executescript`` does) - a step that ends the
     transaction is treated as a failure rather than silently losing atomicity.
@@ -785,6 +777,9 @@ def _run_migration_step(
     """
     connection.execute("BEGIN IMMEDIATE")
     try:
+        if migration.version in _verify_ledger(connection, expected):
+            connection.commit()
+            return
         migration.apply(connection)
         if not connection.in_transaction:
             raise migrations.MigrationFailed(
@@ -827,12 +822,10 @@ def _apply_schema_migrations(
     _ensure_ledger_checksum_column(connection)
     _stamp_baseline_if_unversioned(connection)
     _backfill_ledger_checksums(connection, expected)
-    _verify_ledger(connection, expected)
-    applied = _applied_versions(connection)
+    applied = _verify_ledger(connection, expected)
     for migration in migrations.registered():
-        if migration.version in applied:
-            continue
-        _run_migration_step(connection, migration)
+        if migration.version not in applied:
+            _run_migration_step(connection, migration, expected)
 
 
 def init_database(db_path: Path | None = None) -> Path:
