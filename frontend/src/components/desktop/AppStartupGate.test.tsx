@@ -469,17 +469,20 @@ describe('AppStartupGate', () => {
       value: { writeText },
     })
 
-    getBackendStatus
-      .mockResolvedValueOnce(
-        backendStatus({
-          running: false,
-          healthy: false,
-          status: 'error',
-          last_error: 'Address already in use (os error 10048)',
-          recent_logs: ['[auto-start] port 8010 busy'],
-        }),
-      )
-      .mockResolvedValue(backendStatus())
+    // Keep the error phase stable until Enter; a background poll must not win the race.
+    getBackendStatus.mockResolvedValue(
+      backendStatus({
+        running: false,
+        healthy: false,
+        status: 'error',
+        last_error: 'Address already in use (os error 10048)',
+        recent_logs: ['[auto-start] port 8010 busy'],
+      }),
+    )
+    startBackend.mockImplementation(async () => {
+      getBackendStatus.mockResolvedValue(backendStatus())
+      return 'started'
+    })
 
     renderGate()
     const recovery = await screen.findByTestId('desktop-startup-gate')

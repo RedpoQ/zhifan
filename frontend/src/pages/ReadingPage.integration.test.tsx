@@ -215,7 +215,7 @@ it.each(['browser', 'desktop'])('real %s no-key reader → recall → self-check
     {environment === 'desktop' ? <Desktop /> : <BrowserRoutes />}
   </MemoryRouter>)
   fireEvent.click(await screen.findByRole('link', { name: '开始无 Key 主动回忆' }))
-  fireEvent.click(globalThis.document.querySelector('[data-recall-start-status="idle"]') as HTMLElement)
+  fireEvent.click(await screen.findByRole('button', { name: '开始主动回忆' }))
   await waitFor(() => expect(statusTexts()).toContainEqual(expect.stringContaining('正在回忆')))
   expect(globalThis.document.querySelector('[data-reference-status]')).toBeNull()
   expect(screen.queryByText(/Name \| Value/)).not.toBeInTheDocument()
