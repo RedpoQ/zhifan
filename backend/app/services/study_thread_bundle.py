@@ -1,0 +1,72 @@
+"""Assemble a study-thread bundle from the thread and linked domain facts."""
+from __future__ import annotations
+
+import sqlite3
+from typing import Any
+
+from app.services import note_service
+from app.services.study_thread_challenge_projection import (
+    challenge_dict,
+    latest_submission,
+)
+from app.services.study_thread_checkpoints import checkpoint_dict
+from app.services.study_thread_common import load_json, now_iso, thread_dict
+from app.services.study_thread_due_review import due_review_for_thread
+from app.services.study_thread_scope import source_status
+from app.storage.review_session_repository import list_schedules
+from app.storage.study_thread_repository import find_active_challenge, list_checkpoints
+
+
+def schedule_projection(conn: sqlite3.Connection, thread: sqlite3.Row) -> dict[str, Any] | None:
+    session_id = thread["review_session_id"]
+    if session_id is None:
+        return None
+    rows = list_schedules(conn, session_id=str(session_id), limit=1)
+    if not rows:
+        return None
+    row = rows[0]
+    return {"scheduleId": row["id"], "dueAt": row["due_at"], "state": row["state"]}
+
+
+def build_thread_bundle(
+    conn: sqlite3.Connection, thread: sqlite3.Row, *, checkpoint_limit: int
+) -> dict[str, Any]:
+    note = (
+        None
+        if thread["note_id"] is None
+        else note_service.get_note_in_tx(conn, str(thread["note_id"]))
+    )
+    if thread["note_id"] is None or note is None:
+        artifact_state = {"status": "missing", "note": None}
+    elif note["deletedAt"] is not None:
+        artifact_state = {"status": "deleted", "note": note}
+    else:
+        artifact_state = {"status": "ready", "note": note}
+
+    source = load_json(thread["source_json"], None)
+    source_state_name, source_detail = source_status(conn, source)
+    source_state = {
+        "status": source_state_name,
+        "source": source,
+        "detail": source_detail,
+    }
+
+    return {
+        "thread": thread_dict(thread),
+        "artifactNoteState": artifact_state,
+        "sourceState": source_state,
+        "checkpoints": [
+            checkpoint_dict(row)
+            for row in list_checkpoints(conn, str(thread["id"]), limit=checkpoint_limit)
+        ],
+        "activeChallenge": (
+            None
+            if (active := find_active_challenge(conn, str(thread["id"]))) is None
+            else challenge_dict(conn, active)
+        ),
+        # Kept separate from ``activeChallenge``: after submission the prompt is no
+        # longer open, but the answer/facts must still restore (and export).
+        "latestSubmission": latest_submission(conn, thread),
+        "schedule": schedule_projection(conn, thread),
+        **(due_review_for_thread(conn, thread, now=now_iso())),
+    }
