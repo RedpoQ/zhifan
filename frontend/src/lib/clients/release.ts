@@ -196,7 +196,9 @@ function decodeTodayReviews(input: unknown): TodayReviews {
   const root = readObject(input, path)
   const items = root.items
   if (!Array.isArray(items)) throw parseFailure(`${path}.items`)
-  const deferredReason = readNullableLiteral(root, 'deferred_reason', ['daily_limit'], path)
+  const deferredReason = readNullableLiteral(
+    root, 'deferred_reason', ['daily_limit'], path,
+  ) as 'daily_limit' | null
   const remainingToday = readFiniteNumber(root, 'remaining_today', path)
   if (!Number.isInteger(remainingToday) || remainingToday < 0) {
     throw parseFailure(`${path}.remaining_today`)
