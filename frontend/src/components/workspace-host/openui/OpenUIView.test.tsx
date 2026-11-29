@@ -113,6 +113,56 @@ describe('渲染 catalog 组件', () => {
     expect(screen.getByTestId('openui-meta')).not.toHaveTextContent(/修订|catalog v/)
   })
 
+  it('uses a single visible step and checks explicit answers locally without calling the host', async () => {
+    const { onSubmit } = await mountReady(artifactInput({
+      document: { components: [
+        { id: 'sequence', component: 'stepCard', props: { steps: ['选择中点', '缩小区间'] } },
+        { id: 'check', component: 'microBlank', props: {
+          prompt: '数组长度变为原来多少倍？',
+          answers: ['0.5', '一半'],
+        } },
+      ] },
+    }))
+
+    expect(screen.getByText('选择中点')).toBeVisible()
+    expect(screen.queryByText('缩小区间')).not.toBeInTheDocument()
+    expect(screen.getByRole('button', { name: '上一步' })).toBeDisabled()
+    fireEvent.click(screen.getByRole('button', { name: '下一步' }))
+    expect(screen.queryByText('选择中点')).not.toBeInTheDocument()
+    expect(screen.getByText('缩小区间')).toBeVisible()
+    expect(screen.getByRole('button', { name: '下一步' })).toBeDisabled()
+    fireEvent.click(screen.getByRole('button', { name: '上一步' }))
+    expect(screen.getByText('选择中点')).toBeVisible()
+
+    const input = screen.getByRole('textbox', { name: '数组长度变为原来多少倍？' })
+    const check = screen.getByRole('button', { name: '核对答案' })
+    // NFKC and trimming only, then exact equality with one of the declared answers.
+    for (const [value, outcome] of [
+      ['　', '再想想'],
+      [' ０．５ ', '答对了'],
+      ['一半', '答对了'],
+      ['0.50', '答案不匹配'],
+      ['大约一半', '答案不匹配'],
+    ]) {
+      fireEvent.change(input, { target: { value } })
+      expect(screen.getByRole('status')).toBeEmptyDOMElement()
+      fireEvent.click(check)
+      expect(screen.getByRole('status')).toHaveTextContent(outcome)
+    }
+    expect(onSubmit).not.toHaveBeenCalled()
+  })
+
+  it('skips a local blank with no accepted answer', async () => {
+    await mountReady(artifactInput({
+      document: { components: [
+        { id: 'intro', component: 'markdown', props: { text: ART.mdText } },
+        { id: 'check', component: 'microBlank', props: { prompt: '填空', answers: [] } },
+      ] },
+    }))
+    expect(screen.queryByRole('textbox')).not.toBeInTheDocument()
+    expect(screen.getByText(/条目数量必须在 1 与 6 之间/)).toBeInTheDocument()
+  })
+
   it('白名单外组件降级为可读占位，其余内容照常渲染', async () => {
     await mountReady(
       artifactInput({

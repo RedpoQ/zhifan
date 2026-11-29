@@ -1,8 +1,11 @@
 import { fireEvent, render, screen, waitFor, within } from '@testing-library/react'
+import userEvent from '@testing-library/user-event'
 import { MemoryRouter, Route, Routes } from 'react-router-dom'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { SidebarThreadsSection } from '@/components/layout/SidebarThreadsSection'
+import { getLearningUnitRelease, type ReleaseState, type UnitRelease } from '@/lib/clients/release'
+import { SIDEBAR_MAP_EXPANSION_STORAGE_KEY } from '@/lib/sidebar-map-preferences'
 
 const {
   getDocumentsMock,
@@ -11,6 +14,7 @@ const {
   mergeLearningUnitsMock,
   listStudyThreadsMock,
   createStudyThreadMock,
+  getLearningUnitReleaseMock,
 } = vi.hoisted(() => ({
   getDocumentsMock: vi.fn(),
   getLearningUnitsMock: vi.fn(),
@@ -18,6 +22,7 @@ const {
   mergeLearningUnitsMock: vi.fn(),
   listStudyThreadsMock: vi.fn(),
   createStudyThreadMock: vi.fn(),
+  getLearningUnitReleaseMock: vi.fn(),
 }))
 
 vi.mock('@/lib/api', () => ({
@@ -26,6 +31,11 @@ vi.mock('@/lib/api', () => ({
   hideLearningUnit: hideLearningUnitMock,
   mergeLearningUnits: mergeLearningUnitsMock,
 }))
+
+vi.mock('@/lib/clients/release', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('@/lib/clients/release')>()
+  return { ...actual, getLearningUnitRelease: getLearningUnitReleaseMock }
+})
 
 vi.mock('@/lib/clients/study-threads', () => ({
   createStudyThread: createStudyThreadMock,
@@ -55,6 +65,20 @@ const UNIT_1 = {
   sourceRefs: [],
   status: 'ready' as const,
   dueCount: 1,
+}
+
+function releaseFixture(unitId: string, state: ReleaseState): UnitRelease {
+  return {
+    learningUnitId: unitId,
+    state,
+    consecutiveIndependentPasses: 0,
+    isBlindSpot: false,
+    conditions: {
+      inSessionIndependentPass: false,
+      crossDayIndependentPasses: 0,
+      requiredCrossDayIndependentPasses: 2,
+    },
+  }
 }
 
 const UNIT_2 = {
@@ -87,6 +111,10 @@ beforeEach(() => {
   getDocumentsMock.mockResolvedValue({ documents: [DOC], total: 1 })
   getLearningUnitsMock.mockResolvedValue({ documentId: 'doc-1', units: [UNIT_1, UNIT_2], total: 2 })
   hideLearningUnitMock.mockResolvedValue({ status: 'hidden' })
+  getLearningUnitReleaseMock.mockReset()
+  getLearningUnitReleaseMock.mockImplementation(async (unitId: string) =>
+    releaseFixture(unitId, 'not_started'),
+  )
   listStudyThreadsMock.mockResolvedValue({
     threads: [
       {
@@ -110,7 +138,7 @@ describe('SidebarThreadsSection ergonomics and hide confirmation', () => {
     expect(allTab).toHaveClass('min-h-9')
     expect(dueTab).toHaveClass('min-h-9')
 
-    const chapterBtn = screen.getByRole('button', { name: /^(待复查)?第一章 向量空间$/ })
+    const chapterBtn = screen.getByRole('button', { name: /^(待复查)?第一章 向量空间/ })
     expect(chapterBtn).toHaveClass('min-h-9')
 
     // 核心学习动作（在工作区阅读）始终可见，管理动作放在按意图显隐容器内
@@ -163,8 +191,8 @@ describe('SidebarThreadsSection ergonomics and hide confirmation', () => {
 
     await waitFor(() => expect(hideLearningUnitMock).toHaveBeenCalledTimes(1))
     expect(hideLearningUnitMock).toHaveBeenCalledWith('unit-1')
-    await waitFor(() => expect(screen.queryByRole('button', { name: /^(待复查)?第一章 向量空间$/ })).toBeNull())
-    expect(screen.getByRole('button', { name: '第二章 线性变换' })).toBeInTheDocument()
+    await waitFor(() => expect(screen.queryByRole('button', { name: /^(待复查)?第一章 向量空间/ })).toBeNull())
+    expect(screen.getByRole('button', { name: /^第二章 线性变换/ })).toBeInTheDocument()
   })
 
   it('keeps the chapter and displays an alert when hideLearningUnit fails', async () => {
@@ -178,13 +206,110 @@ describe('SidebarThreadsSection ergonomics and hide confirmation', () => {
 
     const alert = await screen.findByRole('alert')
     expect(alert).toHaveTextContent('移除章节失败，请稍后重试')
-    expect(screen.getByRole('button', { name: /^(待复查)?第一章 向量空间$/ })).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: /^(待复查)?第一章 向量空间/ })).toBeInTheDocument()
+  })
+
+  it.each([
+    { label: '0', states: ['not_started', 'not_started'] as const, expected: '已释放 0/2' },
+    { label: '部分', states: ['released', 'learning'] as const, expected: '已释放 1/2' },
+    { label: '全部', states: ['released', 'released'] as const, expected: '已释放 2/2' },
+  ])('显示 $label 释放的真实投影计数', async ({ states, expected }) => {
+    getLearningUnitReleaseMock.mockImplementation(async (unitId: string) =>
+      releaseFixture(unitId, states[unitId === 'unit-1' ? 0 : 1]),
+    )
+    renderSection()
+
+    const project = await screen.findByRole('button', { name: new RegExp(expected) })
+    expect(project).toHaveTextContent(expected)
+    expect(project).not.toHaveTextContent('%')
+    expect(getLearningUnitRelease).toHaveBeenCalledTimes(2)
+  })
+
+  it('四种单元状态使用共享映射的符号与文案', async () => {
+    const states: ReleaseState[] = ['not_started', 'learning', 'consolidating', 'released']
+    const units = states.map((_, index) => ({
+      ...UNIT_1,
+      id: `unit-${index + 1}`,
+      title: `状态单元 ${index + 1}`,
+    }))
+    getLearningUnitsMock.mockResolvedValue({ documentId: 'doc-1', units, total: units.length })
+    getLearningUnitReleaseMock.mockImplementation(async (unitId: string) => {
+      const index = Number(unitId.slice('unit-'.length)) - 1
+      return releaseFixture(unitId, states[index]!)
+    })
+    renderSection()
+
+    await waitFor(() => expect(screen.getByTestId('unit-release-unit-4')).toHaveTextContent('● 已释放'))
+    expect(screen.getByTestId('unit-release-unit-1')).toHaveTextContent('○ 未开始')
+    expect(screen.getByTestId('unit-release-unit-2')).toHaveTextContent('◐ 学习中')
+    expect(screen.getByTestId('unit-release-unit-3')).toHaveTextContent('◐ 巩固中')
+  })
+
+  it('任一投影读取失败时不猜项目计数，失败单元显示不可用', async () => {
+    getLearningUnitReleaseMock.mockImplementation(async (unitId: string) => {
+      if (unitId === 'unit-2') throw new Error('network error')
+      return releaseFixture(unitId, 'released')
+    })
+    renderSection()
+
+    await waitFor(() => expect(screen.getByTestId('unit-release-unit-2')).toHaveTextContent('释放状态不可用'))
+    expect(screen.getByTestId('unit-release-unit-1')).toHaveTextContent('● 已释放')
+    expect(screen.getByRole('button', { name: /线性代数导论/ })).toHaveTextContent('释放状态不可用')
+    expect(screen.getByRole('button', { name: /线性代数导论/ })).not.toHaveTextContent('已释放')
+  })
+
+  it('项目组支持 Tab 与 Enter 展开收起', async () => {
+    const user = userEvent.setup()
+    renderSection()
+    const project = await screen.findByRole('button', { name: /线性代数导论/ })
+    await screen.findByText('第一章 向量空间')
+
+    project.focus()
+    expect(project).toHaveFocus()
+    await user.keyboard('{Enter}')
+    expect(screen.queryByText('第一章 向量空间')).not.toBeInTheDocument()
+    expect(project).toHaveAttribute('aria-expanded', 'false')
+    await user.keyboard('{Enter}')
+    expect(screen.getByText('第一章 向量空间')).toBeInTheDocument()
+  })
+
+  it('折叠状态在重新挂载后恢复', async () => {
+    const first = renderSection()
+    const project = await screen.findByRole('button', { name: /线性代数导论/ })
+    fireEvent.click(project)
+    expect(screen.queryByText('第一章 向量空间')).not.toBeInTheDocument()
+    expect(JSON.parse(window.localStorage.getItem(SIDEBAR_MAP_EXPANSION_STORAGE_KEY)!)).toEqual({
+      'doc-1': false,
+    })
+    first.unmount()
+
+    renderSection()
+    await screen.findByRole('button', { name: /线性代数导论/ })
+    expect(screen.queryByText('第一章 向量空间')).not.toBeInTheDocument()
+  })
+
+  it('超过 20 个单元时默认收起且不渲染单元行', async () => {
+    const units = Array.from({ length: 21 }, (_, index) => ({
+      ...UNIT_1,
+      id: `unit-${index + 1}`,
+      title: `大项目单元 ${index + 1}`,
+    }))
+    getLearningUnitsMock.mockResolvedValue({ documentId: 'doc-1', units, total: units.length })
+    const user = userEvent.setup()
+    renderSection()
+
+    const project = await screen.findByRole('button', { name: /线性代数导论/ })
+    expect(project).toHaveAttribute('aria-expanded', 'false')
+    expect(screen.queryByText('大项目单元 21')).not.toBeInTheDocument()
+    await user.click(project)
+    expect(await screen.findByText('大项目单元 21')).toBeInTheDocument()
   })
 
   it('calls onNavigate when opening an existing chapter thread', async () => {
     const onNavigate = vi.fn()
     renderSection({ onNavigate })
-    const chapterBtn = await screen.findByRole('button', { name: /^(待复查)?第一章 向量空间$/ })
+    const chapterBtn = await screen.findByRole('button', { name: /^(待复查)?第一章 向量空间/ })
+    expect(chapterBtn.className).toContain('bg-[var(--surface-container)]')
     fireEvent.click(chapterBtn)
     expect(onNavigate).toHaveBeenCalledTimes(1)
   })

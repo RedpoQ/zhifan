@@ -7,15 +7,20 @@ import {
   ReadingSkeleton,
   ReadingUnlocatableAlert,
 } from '@/components/reading'
+import { ReadingMicroBlank } from '@/components/study-thread/ReadingMicroBlank'
 import { SourcePicker } from '@/components/study-thread/SourcePicker'
+import { StepCard } from '@/components/workspace-host/openui/local-learning'
 import { Button } from '@/components/ui/button'
 import { Icon } from '@/components/ui/icon'
 import { getLearningUnitReading } from '@/lib/api'
 import type { ReadingResponse } from '@/lib/api-types'
 import type { SourceState, StudyThreadSourceRef } from '@/lib/clients/study-threads'
 
+export type SourceJump = { chunkId: string; request: number }
+
 type ThreadSourcePaneProps = {
   sourceState: SourceState
+  sourceJump?: SourceJump
   savingSource?: boolean
   defaultEditingSource?: boolean
   onBindSource: (sourceRef: StudyThreadSourceRef | null) => Promise<void>
@@ -42,6 +47,7 @@ function sourceDetailLabel(detail: string | null): string {
 
 export function ThreadSourcePane({
   sourceState,
+  sourceJump,
   savingSource = false,
   defaultEditingSource = false,
   onBindSource,
@@ -56,7 +62,7 @@ export function ThreadSourcePane({
   const boundSource = sourceState.source
   const documentId = boundSource?.documentId
   const learningUnitId = boundSource?.learningUnitId
-  const chunkId = boundSource?.chunkId ?? null
+  const chunkId = sourceJump?.chunkId ?? boundSource?.chunkId ?? null
   const [reloadTick, setReloadTick] = useState(0)
 
   const handleRetryReading = useCallback(() => {
@@ -92,7 +98,12 @@ export function ThreadSourcePane({
     if (reading && chunkId) {
       document.getElementById(`chunk-${chunkId}`)?.scrollIntoView?.({ block: 'start' })
     }
-  }, [reading, chunkId])
+  }, [reading, chunkId, sourceJump])
+
+  const activeReading = reading?.documentId === documentId && reading?.learningUnitId === learningUnitId
+    ? reading
+    : null
+  const targetIndex = activeReading?.blocks.findIndex((block) => chunkId !== null && block.chunkIds.includes(chunkId)) ?? -1
 
   async function handleConfirmBind(nextSource: StudyThreadSourceRef | null) {
     await onBindSource(nextSource)
@@ -161,16 +172,23 @@ export function ThreadSourcePane({
         )
       ) : readingError ? (
         <ReadingErrorAlert error={readingError} documentId={documentId} onRetry={handleRetryReading} />
-      ) : loadingReading || !reading || reading.documentId !== documentId || reading.learningUnitId !== learningUnitId ? (
+      ) : loadingReading || !activeReading ? (
         <ReadingSkeleton />
-      ) : reading.status === 'UNLOCATABLE' ? (
+      ) : activeReading.status === 'UNLOCATABLE' ? (
         <ReadingUnlocatableAlert documentId={documentId} />
+      ) : activeReading.blocks.length === 0 ? (
+        <ReadingBlocks reading={activeReading} chunkId={chunkId} />
       ) : (
-        <div className="space-y-3">
-          {reading.blocks.length > 0 && (
-            <div className="flex flex-wrap gap-2 border-b border-[var(--border-soft)] pb-3">
-              {reading.blocks.slice(0, 4).map((block, index) => (
-                <div key={block.id} className="inline-flex items-center gap-1">
+        <StepCard
+          key={`${activeReading.documentId}:${activeReading.learningUnitId}:${activeReading.contentRevisionId}:${chunkId}:${sourceJump?.request}`}
+          count={activeReading.blocks.length}
+          initialIndex={Math.max(0, targetIndex)}
+        >
+          {(index) => {
+            const block = activeReading.blocks[index]
+            return (
+              <>
+                <div className="flex flex-wrap gap-2">
                   <Button
                     type="button"
                     variant="ghost"
@@ -180,11 +198,11 @@ export function ThreadSourcePane({
                       onQuoteEvidence({
                         evidenceQuote: block.text.slice(0, 220),
                         sourceRef: {
-                          documentId: reading.documentId,
-                          learningUnitId: reading.learningUnitId,
+                          documentId: activeReading.documentId,
+                          learningUnitId: activeReading.learningUnitId,
                           ...(targetChunk ? { chunkId: targetChunk } : {}),
-                          ...(reading.contentRevisionId
-                            ? { contentRevisionId: reading.contentRevisionId }
+                          ...(activeReading.contentRevisionId
+                            ? { contentRevisionId: activeReading.contentRevisionId }
                             : {}),
                         },
                       })
@@ -201,7 +219,7 @@ export function ThreadSourcePane({
                       onClick={() =>
                         onExplainExcerpt({
                           excerpt: block.text.slice(0, 400),
-                          sourceTitle: `${reading.documentTitle} · ${reading.unitTitle}`,
+                          sourceTitle: `${activeReading.documentTitle} · ${activeReading.unitTitle}`,
                         })
                       }
                     >
@@ -209,11 +227,15 @@ export function ThreadSourcePane({
                     </Button>
                   )}
                 </div>
-              ))}
-            </div>
-          )}
-          <ReadingBlocks reading={reading} chunkId={chunkId} />
-        </div>
+                <ReadingBlocks
+                  reading={{ ...activeReading, blocks: [block] }}
+                  chunkId={targetIndex === -1 || targetIndex === index ? chunkId : null}
+                />
+                <ReadingMicroBlank key={block.id} text={block.text} />
+              </>
+            )
+          }}
+        </StepCard>
       )}
     </div>
   )

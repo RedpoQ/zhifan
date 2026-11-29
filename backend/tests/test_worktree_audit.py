@@ -235,3 +235,70 @@ def test_merge_committed_worktree_is_still_deletable(audit_repo: Path) -> None:
     block = _deletable_block(_audit(audit_repo))
     assert "deletable: 1 worktree" in block
     assert str(merged) in block
+
+def _run_audit(repo: Path, *args: str) -> subprocess.CompletedProcess[str]:
+    return subprocess.run(
+        ["bash", str(AUDIT_SCRIPT), *args],
+        cwd=repo,
+        check=False,
+        capture_output=True,
+        text=True,
+    )
+
+
+def test_remove_merged_keeps_dirty_and_unmerged_worktrees(audit_repo: Path) -> None:
+    repo = audit_repo
+    merged = _worktree(repo, repo.parent / "wt-merged", "chore/merged")
+    dirty = _worktree(repo, repo.parent / "wt-dirty", "chore/dirty")
+    unmerged = _worktree(repo, repo.parent / "wt-unmerged", "chore/unmerged")
+
+    # Distinct files: each worktree owns its own path, so the merges cannot conflict.
+    (merged / "merged.txt").write_text("merged\n", encoding="utf-8")
+    _git(merged, "add", "merged.txt")
+    _git(merged, "commit", "-qm", "merged change")
+    _git(repo, "merge", "-q", "--no-ff", "-m", "merge", "chore/merged")
+
+    (dirty / "dirty.txt").write_text("dirty\n", encoding="utf-8")
+    _git(dirty, "add", "dirty.txt")
+    _git(dirty, "commit", "-qm", "dirty change")
+    _git(repo, "merge", "-q", "--no-ff", "-m", "merge", "chore/dirty")
+    (dirty / "dirty.txt").write_text("uncommitted\n", encoding="utf-8")
+
+    (unmerged / "unmerged.txt").write_text("unmerged\n", encoding="utf-8")
+    _git(unmerged, "add", "unmerged.txt")
+    _git(unmerged, "commit", "-qm", "unmerged change")
+
+    result = _run_audit(repo, "--remove-merged")
+
+    assert result.returncode == 0, result.stderr
+    assert f"removed {merged}" in result.stdout
+    assert not merged.exists()
+    assert dirty.exists()
+    assert unmerged.exists()
+    assert "git branch -d" in result.stdout or "removed 1 worktree" in result.stdout
+    branches = _git(repo, "branch", "--list", "chore/*")
+    assert "chore/merged" not in branches
+    assert "chore/dirty" in branches
+    assert "chore/unmerged" in branches
+
+
+def test_without_the_flag_nothing_is_removed(audit_repo: Path) -> None:
+    repo = audit_repo
+    merged = _worktree(repo, repo.parent / "wt-merged", "chore/merged")
+    (merged / "merged.txt").write_text("merged\n", encoding="utf-8")
+    _git(merged, "add", "merged.txt")
+    _git(merged, "commit", "-qm", "merged change")
+    _git(repo, "merge", "-q", "--no-ff", "-m", "merge", "chore/merged")
+
+    result = _run_audit(repo)
+
+    assert result.returncode == 0, result.stderr
+    assert merged.exists()
+    assert "removal needs explicit approval" in result.stdout
+
+
+def test_unknown_argument_is_a_usage_error(audit_repo: Path) -> None:
+    result = _run_audit(audit_repo, "--force")
+
+    assert result.returncode == 2
+    assert "USAGE" in result.stderr
