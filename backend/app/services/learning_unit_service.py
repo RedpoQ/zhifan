@@ -15,8 +15,8 @@
 
 两个写入口都用 ``BEGIN IMMEDIATE`` 把「校验 → 写入」放在同一事务里，异常回滚。
 
-读侧只有一件事需要外部答案：章节「今天要复习什么」。FSRS 卡片归
-``app.services.study_thread_service``（``due_review_batch``），所以本模块
+读侧只有一件事需要外部答案：章节「今天要复习什么」。到期投影由
+``app.services.study_thread_due_review``（``due_review_batch``）提供，所以本模块
 （:func:`due_reviews_for_units`）只做一次批量代理，投影里恒带
 ``dueReviewCount`` / ``dueItems`` / ``nextDueAt`` 三个字段（无卡时 ``0/[]/None``）。
 列表读、合并响应共用这一份批量投影：合并响应在**同一写事务内**读目标章节的
@@ -35,8 +35,9 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any, Iterable, Iterator, Mapping
 
+
 from app.models.learning_unit_status import HIDDEN_UNIT_STATUSES, UNIT_STATUS_HIDDEN, UNIT_STATUS_MERGED
-from app.services import study_thread_service
+from app.services.study_thread_due_review import due_review_batch
 from app.storage import (
     # Aliased: save_learning_units takes a parameter named `connection`, which
     # would shadow the manager and make the `with` expression call None.
@@ -717,16 +718,15 @@ def due_reviews_for_units(
 ) -> dict[str, dict[str, Any]]:
     """One batched due-review read for the chapters a list is about to show.
 
-    FSRS cards belong to ``study_thread_service``; this is only the seam the
-    learning-unit list calls, with the connection it already opened for its
-    read-only snapshot (one query per page, no second connection, no N+1).
+    The due-review service uses this connection so the projection shares the
+    caller's snapshot, without opening a second connection or doing N+1 reads.
     Units without due cards come back as ``0/[]/None``.
     """
 
     requested = [str(unit_id) for unit_id in unit_ids if unit_id]
     if not requested:
         return {}
-    return study_thread_service.due_review_batch(conn, requested, now=now)
+    return due_review_batch(conn, requested, now=now)
 
 
 def _apply_due_reviews(

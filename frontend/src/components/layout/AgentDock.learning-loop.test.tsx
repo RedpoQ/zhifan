@@ -646,6 +646,28 @@ describe('stale 上下文的解除入口', () => {
       expect(screen.getByRole('button', { name: '发送' })).toBeEnabled(),
     )
   })
+
+  it('in a thread, the stale copy points at the confirm control that exists, not at a preview the panel never renders', async () => {
+    getLearningContext.mockResolvedValue({ goal: null, material: null, stamp: STAMP })
+    mockTranscript([])
+    await agentSession.bindStudyThread({ studyThreadId: 'thread_1', conversationId: CONVERSATION })
+    createRun.mockRejectedValue(new AgentApiError('stale', 'STALE_CONTEXT', 409, null))
+    renderDock('/threads/thread_1')
+    await openPanel()
+
+    fireEvent.change(screen.getByRole('textbox'), { target: { value: '第一次' } })
+    fireEvent.click(screen.getByRole('button', { name: '发送' }))
+
+    const stale = await screen.findByTestId('agent-context-stale')
+    expect(stale).toHaveTextContent('确认后才能继续发送')
+    expect(stale).not.toHaveTextContent('发送预览')
+    // 线程模式不渲染学习记录预览（下面那个 details 不在），所以两处提示都不能拿它当确认对象。
+    expect(screen.queryByTestId('agent-learning-state-prepared')).not.toBeInTheDocument()
+    const blocked = screen.getByTestId('agent-send-blocked')
+    expect(blocked).toHaveTextContent('先在上方确认')
+    expect(blocked).not.toHaveTextContent('发送预览')
+    expect(screen.getByTestId('agent-context-confirm')).toBeEnabled()
+  })
 })
 
 describe('保存为笔记', () => {

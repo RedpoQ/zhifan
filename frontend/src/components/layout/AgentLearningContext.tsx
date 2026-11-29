@@ -239,7 +239,7 @@ export function LearningContextSection() {
         {context.stale ? (
           <div className="mt-2 space-y-1">
             <p role="status" data-testid="agent-context-stale" className="text-xs leading-5 text-[var(--secondary)]">
-              草稿或课题内容有更新，请确认发送预览。
+              草稿或课题内容有更新：确认后才能继续发送。
             </p>
             <Button
               variant="secondary"
@@ -248,7 +248,7 @@ export function LearningContextSection() {
               onClick={() => void agentSession.confirmContext()}
               disabled={context.loading}
             >
-              确认发送预览
+              我确认，用最新内容发送
             </Button>
           </div>
         ) : null}

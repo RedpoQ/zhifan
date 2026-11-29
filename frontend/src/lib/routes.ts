@@ -6,14 +6,16 @@
  * what each one is called, which navigation entry they activate, and what the
  * primary navigation entries are (label + path + icon from one manifest).
  *
- * 冻结的四入口（概览／目标／复习／笔记）与设置都由 {@link PRIMARY_NAV} /
- * {@link SETTINGS_NAV} 提供，Sidebar、MobileNavigation、TopNav 都从这里读，
- * 不在组件里各写一份名称或路径。**不新增**「学习」「内容库」「OpenUI」一级导航。
+ * 一级入口（开始新学习／目标）、底部工具与设置都由 {@link PRIMARY_NAV} /
+ * {@link UTILITY_NAV} / {@link SETTINGS_NAV} 提供，Sidebar、MobileNavigation、TopNav
+ * 都从这里读，不在组件里各写一份名称或路径。**不新增**「学习」「内容库」「OpenUI」
+ * 一级导航。
  *
- * 中央工作区 `/learning` 与旧路由（`/analysis`、`/read`、`/reading`、`/recall`、
- * `/history`、`/study`、`/upload`）继续可达，但**不归属任何一级分区**：它们由
- * `lib/chrome/nav-selection.ts` 的 sticky 规则点亮最后访问过的分区，而不是被
- * 硬说成某个分区的子页。弱点 `/weakness` 仍显式归属“复习”。
+ * 旧路由处置（Issue #159，产品裁决 2026-11-29）：`/overview` 与 `/review` 在路由层
+ * 重定向到 `/`，它们的页面文件和标题都不在这里了；`/analysis`（学习地图）与
+ * `/goals`、`/goals/:goalId` 保留。中央工作区 `/learning` 仍可达，但**不归属任何
+ * 一级分区**：它由 `lib/chrome/nav-selection.ts` 的 sticky 规则点亮最后访问过的分区，
+ * 而不是被硬说成某个分区的子页。弱点 `/weakness` 同样不占用一级导航。
  */
 
 import {
@@ -21,6 +23,7 @@ import {
   NotebookPen,
   Plus,
   Settings,
+  Target,
   type LucideIcon,
 } from 'lucide-react'
 
@@ -41,15 +44,16 @@ export const DOCUMENT_ID_ROUTE_PREFIXES = [
 /** Carries the document id in router state instead of the path. */
 export const WEAKNESS_DETAIL_ROUTE = '/weakness/detail/'
 
-/** 概览页（保留兼容访问路径 `/overview`）。 */
-export const OVERVIEW_PATH = '/overview'
-/** 目标列表（兼容路由）。 */
+/** 目标列表。 */
 export const GOALS_PATH = '/goals'
 /**
  * 目标详情深链的注册形状：`/goals/:goalId`。
  */
 export const GOAL_DETAIL_PATH = '/goals/:goalId'
-/** 中央工作区（兼容路由）。 */
+/**
+ * 中央工作区。它是应用壳的常驻挂载点（`components/layout/WorkspaceArea`），
+ * 不是一张独立页面：路由只登记路径、不渲染页面元素。
+ */
 export const WORKSPACE_PATH = '/learning'
 /** 资料中心／资料导入入口。 */
 export const UPLOAD_PATH = '/upload'
@@ -60,7 +64,7 @@ export function studyThreadPath(threadId: string): string {
   return `${THREADS_PATH}/${encodeURIComponent(threadId)}`
 }
 
-export type PrimaryNavId = 'threads'
+export type PrimaryNavId = 'threads' | 'goals'
 export type NavId = PrimaryNavId | 'upload' | 'notes' | 'settings'
 
 export type NavItem = {
@@ -79,11 +83,13 @@ export type NavItem = {
 export type PrimaryNavItem = NavItem & { id: PrimaryNavId }
 
 /**
- * 极简主入口：打开即「开始新学习 / 正在做的事」。
- * 旧入口（概览、目标、复习）退居路由兼容，不再占据侧栏一级空间。
+ * 一级入口：打开即「开始新学习 / 正在做的事」，外加 Issue #159 补回的目标入口。
+ * 概览与复习不再占据一级空间（它们重定向到 `/`）。
  */
 export const PRIMARY_NAV: readonly PrimaryNavItem[] = [
   { id: 'threads', label: '开始新学习', to: '/', icon: Plus, legacyPrefixes: ['/threads'] },
+  // `/goals/:goalId` 与列表同属一个分区：前缀匹配已覆盖详情深链。
+  { id: 'goals', label: '目标', to: GOALS_PATH, icon: Target },
 ]
 
 /** 底部低频工具入口（资料与历史笔记）。 */
@@ -146,20 +152,18 @@ export function goalIdFromPath(pathname: string): string | null {
   }
 }
 
-/** 学习线程首页 `/` 或旧 `/overview` 的判定。 */
-export function isOverviewPath(pathname: string): boolean {
-  return pathname === OVERVIEW_PATH
-}
-
-/** Prefix → page title, first match wins. */
+/**
+ * Prefix → page title, first match wins.
+ *
+ * 重定向到 `/` 的旧路径（`/overview`、`/review`）**不在这里**：标题属于页面，
+ * 页面不存在就不该继续显示旧导航口径的名字（Issue #159）。
+ */
 export const ROUTE_TITLES = [
   { prefix: '/threads', title: '正在做的事' },
-  { prefix: '/overview', title: '概览' },
   { prefix: '/goals', title: '目标' },
   { prefix: '/learning', title: '工作区' },
   { prefix: '/upload', title: '资料中心' },
   { prefix: '/notes', title: '笔记' },
-  { prefix: '/review', title: '复习' },
   { prefix: '/analysis', title: '学习地图' },
   { prefix: '/reading', title: '阅读' },
   { prefix: '/read/', title: '阅读' },
@@ -181,7 +185,6 @@ export function hidesTopNav(pathname: string): boolean {
 
 export function pageTitleForPath(pathname: string): string {
   if (pathname === '/') return '正在做的事'
-  if (isOverviewPath(pathname)) return '概览'
   for (const route of ROUTE_TITLES) {
     if (pathname.startsWith(route.prefix)) return route.title
   }

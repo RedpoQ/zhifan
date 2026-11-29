@@ -13,6 +13,9 @@ from typing import Any
 from fastapi import APIRouter, HTTPException, Query, Response
 from pydantic import BaseModel, Field
 
+from app.services import study_thread_challenge as challenge
+from app.services import study_thread_challenge_projection as challenge_projection
+from app.services import study_thread_practice_pack as practice_pack
 from app.services import study_thread_service as service
 
 router = APIRouter(tags=["study-threads"])
@@ -217,7 +220,7 @@ def start_study_thread_challenge(thread_id: str, body: StartChallengeRequest):
     if body.practiceQuestionId is not None:
         kwargs["practice_question_id"] = body.practiceQuestionId
     return _call(
-        service.start_challenge,
+        challenge.start_challenge,
         thread_id,
         idempotency_key=body.idempotencyKey,
         expected_thread_revision=body.expectedThreadRevision,
@@ -231,7 +234,7 @@ def start_study_thread_challenge(thread_id: str, body: StartChallengeRequest):
 @router.get("/study-threads/{thread_id}/practice-questions")
 def list_study_thread_practice_questions(thread_id: str):
     """Stored standards this thread may bind (pure read, options only)."""
-    return _call(service.list_practice_questions, thread_id)
+    return _call(challenge_projection.list_practice_questions, thread_id)
 
 
 @router.get("/study-threads/{thread_id}/challenges/{prompt_id}")
@@ -242,7 +245,7 @@ def get_study_thread_challenge_submission(thread_id: str, prompt_id: str):
     and the exported HTML can all read one snapshot instead of guessing from
     checkpoints. A missing answer is a 404, never an empty invention.
     """
-    return _call(service.get_challenge_submission, thread_id, prompt_id)
+    return _call(challenge_projection.get_challenge_submission, thread_id, prompt_id)
 
 
 @router.post("/study-threads/{thread_id}/challenges/{prompt_id}/submit")
@@ -250,7 +253,7 @@ def submit_study_thread_challenge(
     thread_id: str, prompt_id: str, body: SubmitChallengeRequest
 ):
     return _call(
-        service.submit_challenge,
+        challenge.submit_challenge,
         thread_id,
         prompt_id,
         idempotency_key=body.idempotencyKey,
@@ -267,7 +270,7 @@ def request_study_thread_feedback(thread_id: str, prompt_id: str):
     The answer is saved before this call; a model failure here never removes it
     and a retry is deduped by response id.
     """
-    return _call(service.record_challenge_feedback, thread_id, prompt_id)
+    return _call(challenge.record_challenge_feedback, thread_id, prompt_id)
 
 
 @router.post("/study-threads/{thread_id}/practice-pack")
@@ -296,7 +299,7 @@ def generate_study_thread_practice_pack(
 @router.get("/study-threads/{thread_id}/practice-pack")
 def get_study_thread_practice_pack(thread_id: str):
     """Pure read of the committed pack; never generates, writes or calls a model."""
-    return _call(service.get_practice_pack, thread_id)
+    return _call(practice_pack.get_practice_pack, thread_id)
 
 
 @router.post("/study-threads/{thread_id}/practice-pack/items/{item_id}/submit")
@@ -310,7 +313,7 @@ def submit_study_thread_practice_pack_item(
     through their owners.
     """
     return _call(
-        service.submit_practice_pack_item,
+        practice_pack.submit_practice_pack_item,
         thread_id,
         item_id,
         idempotency_key=body.idempotencyKey,

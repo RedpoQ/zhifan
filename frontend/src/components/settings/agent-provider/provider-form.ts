@@ -32,7 +32,7 @@ export type ProviderFormValues = {
   clearCredential: boolean
 }
 
-export type ProviderFormField = 'name' | 'baseUrl' | 'models' | 'currentModelId'
+export type ProviderFormField = 'name' | 'baseUrl' | 'models'
 export type ProviderFormErrors = Partial<Record<ProviderFormField, string>>
 
 export const PROVIDER_KIND_LABELS: Record<AgentProviderKind, string> = {
@@ -113,11 +113,34 @@ export function validateProviderForm(values: ProviderFormValues): ProviderFormEr
   if (ids.length === 0) {
     errors.models = '请至少添加一个模型'
   }
-  const current = values.currentModelId.trim()
-  if (current && !ids.includes(current)) {
-    errors.currentModelId = '默认模型必须在可用模型列表中'
-  }
   return errors
+}
+
+/** 被自动改选的默认模型：旧 id 与新 id，用来告诉用户「从 X 改为 Y」。 */
+export type DefaultModelAdjustment = { readonly from: string; readonly to: string }
+
+/**
+ * 默认模型被从「模型清单」里删掉时，保存不拦人，而是改选清单里的第一个
+ * （2026-11-29 裁决，#212）。
+ *
+ * 返回的就是保存后会生效的表单值：界面读数、提示文案与提交体都用这一份结果，
+ * 不再各自复制「取第一个」的兜底规则。清单为空时不改选——那种情况由
+ * `errors.models` 拦下，没有可选的第一个。
+ */
+export function settleDefaultModel(values: ProviderFormValues): {
+  values: ProviderFormValues
+  adjustment: DefaultModelAdjustment | null
+} {
+  const ids = parseModelIds(values.modelsText)
+  const current = values.currentModelId.trim()
+  if (current === '' || ids.includes(current)) {
+    return { values, adjustment: null }
+  }
+  const to = ids[0] ?? ''
+  return {
+    values: { ...values, currentModelId: to },
+    adjustment: to === '' ? null : { from: current, to },
+  }
 }
 
 /**

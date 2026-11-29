@@ -3,17 +3,13 @@ import { matchRoutes, Navigate } from 'react-router-dom'
 import { describe, expect, it, vi } from 'vitest'
 
 import { GoalsPage } from '@/pages/GoalsPage'
-import { LearningPage } from '@/pages/LearningPage'
 import { NotesPage } from '@/pages/NotesPage'
-import { OverviewPage } from '@/pages/OverviewPage'
 import { ReadingMapAliasPage } from '@/pages/ReadingMapAliasPage'
-import { ReviewPage } from '@/pages/ReviewPage'
 import { TodayDeskPage } from '@/pages/TodayDeskPage'
 import { UploadPage } from '@/pages/UploadPage'
 import { createAppRoutes } from '@/routes/index'
 import {
   GOAL_DETAIL_PATH,
-  OVERVIEW_PATH,
   PRIMARY_NAV,
   SETTINGS_NAV,
   UTILITY_NAV,
@@ -44,11 +40,8 @@ function elementTypeOf(path: string) {
 describe('navigation routes', () => {
   it.each([
     ['/', TodayDeskPage],
-    [OVERVIEW_PATH, OverviewPage],
     ['/goals', GoalsPage],
-    ['/learning', LearningPage],
     ['/notes', NotesPage],
-    ['/review', ReviewPage],
     ['/upload', UploadPage],
   ])('mounts %s in the shell', (path, expected) => {
     const matches = matchRoutes(createAppRoutes(), path)!
@@ -114,16 +107,18 @@ describe('goal detail deep link /goals/:goalId (C2-GOALDETAIL-01)', () => {
     expect(goalIdFromPath('/review/goal-1')).toBeNull()
   })
 
-  it('keeps the minimal study-thread primary nav while preserving deep links', () => {
-    expect(PRIMARY_NAV.map((item) => item.id)).toEqual(['threads'])
-    expect(PRIMARY_NAV.map((item) => item.to)).toEqual(['/'])
+  it('keeps the minimal primary nav plus the goals entry, while preserving deep links', () => {
+    expect(PRIMARY_NAV.map((item) => item.id)).toEqual(['threads', 'goals'])
+    expect(PRIMARY_NAV.map((item) => item.to)).toEqual(['/', '/goals'])
     expect(UTILITY_NAV.map((item) => item.to)).toEqual(['/upload', '/notes'])
     expect(PRIMARY_NAV.map((item) => item.to)).not.toContain(GOAL_DETAIL_PATH)
     expect(SETTINGS_NAV.to).toBe('/settings')
 
     expect(primaryNavIdForPath('/')).toBe('threads')
     expect(primaryNavIdForPath('/threads/t-1')).toBe('threads')
-    expect(primaryNavIdForPath('/goals/goal-1')).toBeNull()
+    expect(primaryNavIdForPath('/goals')).toBe('goals')
+    // 详情深链与列表同属一个分区，侧栏据此高亮。
+    expect(primaryNavIdForPath('/goals/goal-1')).toBe('goals')
     expect(pageTitleForPath('/')).toBe('正在做的事')
     expect(pageTitleForPath('/goals/goal-1')).toBe('目标')
   })

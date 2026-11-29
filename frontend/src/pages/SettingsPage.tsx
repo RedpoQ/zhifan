@@ -162,14 +162,11 @@ export function SettingsPage() {
                 })}
               </div>
             </div>
-            <div className="flex flex-wrap items-center justify-between gap-2 py-4">
-              <div>
-                <p className="font-medium text-[var(--ink)]">界面语言</p>
-                <p className="text-xs text-[var(--secondary)]">当前版本提供简体中文界面</p>
-              </div>
-              <span className="rounded-full border border-[var(--border)] bg-[var(--surface-soft)] px-3 py-1 text-xs font-medium text-[var(--ink)]">
-                简体中文
-              </span>
+            <div className="py-4">
+              <p className="font-medium text-[var(--ink)]">界面语言</p>
+              <p data-testid="interface-language" className="text-xs text-[var(--secondary)]">
+                简体中文。当前版本只有这一种界面语言，没有可切换的语言选项。
+              </p>
             </div>
           </div>
         </section>

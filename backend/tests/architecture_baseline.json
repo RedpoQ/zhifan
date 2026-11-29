@@ -4,6 +4,8 @@
   },
   "G2": {},
   "G3": {},
+  "G4": {},
+  "G5": {},
   "G6": {},
   "G7": {
     "app/services/ai_learning_service.py -> app.services.question_llm_service._parse_candidates": "Existing debt (ARCHITECTURE_CONTRACT §4.4): AI task generation reuses the question parser's candidate normalization; expose a public API during the next parser change.",
