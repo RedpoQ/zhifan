@@ -18,6 +18,7 @@ from pathlib import Path
 
 import pytest
 
+from app.services.agent.child_env import child_environment
 from app.services.agent.dsh_runtime import (
     DshRuntime,
     DshRuntimeConfig,
@@ -128,24 +129,10 @@ def make_runtime(
     initialize_timeout_seconds: float = 5.0,
     cancel_timeout_seconds: float = 1.0,
 ) -> tuple[DshRuntime, Path]:
-    environment = {"FAKE_DSH_MODE": mode}
-    # The fake runtime is a CPython process, so it needs the few variables the
-    # interpreter's loader reads. The adapter's env stays a whitelist - nothing
-    # here comes from blindly inheriting os.environ.
-    loader_variables = (
-        ("SYSTEMROOT", "SystemRoot", "TEMP", "TMP")
-        if os.name == "nt"
-        # A Python built for a relocatable prefix (the actions/setup-python tool
-        # cache is one) cannot start without LD_LIBRARY_PATH. A CI job exports it,
-        # so pass it through; without this the child dies with exit 127 and the
-        # traceback only says "failed to write to the runtime".
-        else ("LD_LIBRARY_PATH",)
-    )
-    for name in loader_variables:
-        value = os.environ.get(name)
-        if value:
-            environment[name] = value
-    environment.update(env or {})
+    # The fixture is a CPython process, so the child needs the platform
+    # variables its loader reads. The list has one owner (``child_env``): this
+    # file must not keep its own copy of it.
+    environment = child_environment({"FAKE_DSH_MODE": mode, **(env or {})})
     config = DshRuntimeConfig(
         home_root=(home_root or (tmp_path / "homes")).resolve(),
         dsh_bin=None,
