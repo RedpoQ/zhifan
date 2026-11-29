@@ -170,7 +170,8 @@ function BrowserRoutes() { return useRoutes(createAppRoutes()) }
 it('navigates from the real learning map to body and back to the real workbench', async () => {
   const { documentId } = await importMaterial()
   render(<MemoryRouter initialEntries={[`/analysis/${documentId}`]}><BrowserRoutes /></MemoryRouter>)
-  const entry = (await screen.findAllByRole('link', { name: '阅读完整正文' }))[0]
+  // 这一跳要等真实后端返回学习地图投影，默认 1s 预算在并发下不够；断言不变，只给 I/O 边界显式预算。
+  const entry = (await screen.findAllByRole('link', { name: '阅读完整正文' }, { timeout: 5000 }))[0]
   fireEvent.click(entry)
   await waitFor(() =>
     expect(globalThis.document.querySelector('[data-reading-body-status]')).not.toBeNull(),
@@ -196,7 +197,8 @@ it('enters basic recall directly from a unit without a reading prerequisite', as
 it('opens real persisted question evidence from the workbench and returns to the same unit', async () => {
   const { documentId, unitId } = fixtures.docx
   render(<MemoryRouter initialEntries={[{ pathname: `/study/${documentId}`, state: { unitId } }]}><BrowserRoutes /></MemoryRouter>)
-  fireEvent.click(await screen.findByRole('button', { name: '跳过本题' }))
+  // 同上：题目来自真实后端的持久化事实，不是本地渲染。
+  fireEvent.click(await screen.findByRole('button', { name: '跳过本题' }, { timeout: 5000 }))
   fireEvent.click(await screen.findByRole('button', { name: '查看原文依据' }))
   await waitFor(() =>
     expect(globalThis.document.querySelector('[data-reading-body-status]')).not.toBeNull(),
@@ -215,7 +217,7 @@ it.each(['browser', 'desktop'])('real %s no-key reader → recall → self-check
     {environment === 'desktop' ? <Desktop /> : <BrowserRoutes />}
   </MemoryRouter>)
   fireEvent.click(await screen.findByRole('link', { name: '开始无 Key 主动回忆' }))
-  fireEvent.click(globalThis.document.querySelector('[data-recall-start-status="idle"]') as HTMLElement)
+  fireEvent.click(await screen.findByRole('button', { name: '开始主动回忆' }))
   await waitFor(() => expect(statusTexts()).toContainEqual(expect.stringContaining('正在回忆')))
   expect(globalThis.document.querySelector('[data-reference-status]')).toBeNull()
   expect(screen.queryByText(/Name \| Value/)).not.toBeInTheDocument()
