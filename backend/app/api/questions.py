@@ -12,7 +12,6 @@ from app.models.question_types import normalize_question_type
 from app.services.answer_service import (
     AnswerIdempotencyConflict,
     InvalidObservationSubmission,
-    submit_answer,
 )
 from app.models.question_delivery import (
     LearnerTextContractError,
@@ -23,6 +22,7 @@ from app.services.question_service import (
     generate_questions_for_learning_unit_result,
     save_questions,
 )
+from app.services.release_projection_service import ReleaseReviewCardError, submit_practice_answer
 from app.storage import connection, database, readonly_connection
 from app.storage.history import require_current_unit
 from app.storage.repositories import get_question, list_questions
@@ -302,6 +302,8 @@ class AnswerRequest(BaseModel):
     action: Literal["answer", "skip"] = "answer"
     answer: str | None = None
     answerPayload: dict[str, Any] | None = None
+    hintUsed: bool = False
+    reviewCardId: str | None = Field(default=None, min_length=1)
     # Optional retry key. Absent means an older client: no dedupe, behaviour
     # unchanged. Present means the client will reuse it for retries of the same
     # submission, so the server can replay instead of writing a second Attempt.
@@ -336,14 +338,20 @@ def answer_question(question_id: str, body: AnswerRequest) -> AnswerResponse:
 
     db_path = database.get_default_database_path()
     try:
-        result = submit_answer(
+        result = submit_practice_answer(
             question_id,
             answer_text,
             db_path=db_path,
             answer_payload=answer_payload,
             action=body.action,
             idempotency_key=body.idempotencyKey,
+            hint_used=body.hintUsed,
+            review_card_id=body.reviewCardId,
         )
+    except ReleaseReviewCardError as exc:
+        raise HTTPException(
+            status_code=409, detail={"code": "REVIEW_CARD_MISMATCH", "message": str(exc)}
+        ) from exc
     except InvalidObservationSubmission as exc:
         raise HTTPException(status_code=422, detail={"code": "INVALID_OBSERVATION_SUBMISSION", "message": str(exc)}) from exc
     except AnswerIdempotencyConflict as exc:
@@ -366,8 +374,7 @@ def answer_question(question_id: str, body: AnswerRequest) -> AnswerResponse:
             detail={"code": "QUESTION_NOT_FOUND", "message": "检查题不存在。"},
         )
 
-    with connection(db_path) as conn:
-        conn.execute("BEGIN;")
+    with readonly_connection(db_path) as conn:
         question = get_question(conn, question_id)
     if question is None:
         raise HTTPException(
