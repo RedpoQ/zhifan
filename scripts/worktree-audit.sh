@@ -6,13 +6,15 @@
 # Answers the questions a dispatcher otherwise answers from memory: which branch
 # each worktree holds, where it started, how much uncommitted work it carries,
 # whether main already contains it, and whether it can be removed safely. It also
-# reports whether the fixed browser-acceptance port is free, because browser runs
-# are serial even when the worktrees are not.
+# reports paths with competing worktree owners and whether the fixed browser-
+# acceptance port is free, because browser runs are serial even when worktrees
+# are not.
 #
 # Nothing here writes, prunes, removes or fetches. Exit codes: 0 = report
 # produced, 1 = BLOCKED, 2 = USAGE.
 
 set -euo pipefail
+export GIT_OPTIONAL_LOCKS=0
 
 usage() {
   echo "USAGE: $*" >&2
@@ -99,6 +101,24 @@ printf '%-44s %-30s %-9s %-9s %-7s %-7s %s\n' \
 
 deletable=()
 blocked_ports=0
+declare -A path_owners=()
+worktree_owners=()
+
+changed_paths() {
+  local path="$1"
+  local base="$2"
+  local head="$3"
+  local merged="$4"
+  local entry
+
+  if [ "$merged" = "no" ]; then
+    git -C "$path" diff --name-only -z --no-renames "$base" "$head" -- 2>/dev/null || true
+  fi
+  git -C "$path" status --porcelain=v1 -z --untracked-files=all --no-renames 2>/dev/null \
+    | while IFS= read -r -d '' entry; do
+        printf '%s\0' "${entry:3}"
+      done || true
+}
 
 for record in "${records[@]}"; do
   path="$(sed -n 's/^worktree //p' <<<"$record")"
@@ -145,10 +165,43 @@ for record in "${records[@]}"; do
     safe="no: unmerged (+$ahead)"
   fi
 
+  owner_id=${#worktree_owners[@]}
+  worktree_owners+=("$display  [$branch]")
+  declare -A seen_paths=()
+  while IFS= read -r -d '' changed_path; do
+    if [ -z "${seen_paths[$changed_path]+present}" ]; then
+      seen_paths["$changed_path"]=1
+      path_owners["$changed_path"]="${path_owners[$changed_path]:-}$owner_id "
+    fi
+  done < <(changed_paths "$path" "$base" "$head" "$merged")
+
   printf '%-44s %-30s %-9s %-9s %-7s %-7s %s\n' \
     "$display" "$branch" "$(short_sha "$head")" "$(short_sha "$base")" \
     "$dirty_label" "$merged" "$safe"
 done
+
+overlap_paths=()
+for changed_path in "${!path_owners[@]}"; do
+  read -r -a owner_ids <<<"${path_owners[$changed_path]}"
+  if [ ${#owner_ids[@]} -ge 2 ]; then
+    overlap_paths+=("$changed_path")
+  fi
+done
+
+echo
+echo "文件所有权重叠（已合并提交不计，含所有未提交改动）:"
+if [ ${#overlap_paths[@]} -eq 0 ]; then
+  echo "  无重叠"
+else
+  echo "  这会让合并互相覆盖；合并前确认同一路径只有一个 Owner。"
+  while IFS= read -r -d '' changed_path; do
+    printf '  PATH: %s\n' "$changed_path"
+    read -r -a owner_ids <<<"${path_owners[$changed_path]}"
+    for owner_id in "${owner_ids[@]}"; do
+      printf '    WORKTREE: %s\n' "${worktree_owners[$owner_id]}"
+    done
+  done < <(printf '%s\0' "${overlap_paths[@]}" | sort -z)
+fi
 
 echo
 if [ ${#deletable[@]} -eq 0 ]; then

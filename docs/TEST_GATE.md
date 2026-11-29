@@ -36,7 +36,7 @@ question.
 | Changed surface | Required validation |
 | --- | --- |
 | Documentation, governance, or non-verification skills only | Documentation checks. No product suite. |
-| Validation tooling: verifier (`scripts/verify*.sh`), planner, backend/frontend wrapper, worktree scripts (`scripts/worktree-*.sh`), verification-map checker (`scripts/check_verify_skill.py`, which adds `tests/test_verify_skill_check.py`), validation workflow, CI runner infrastructure (`scripts/ci/`), `TEST_GATE.md`, or verification skill (`.claude/skills/verify/`, `.agents/skills/verify/`) | Documentation checks plus `tests/test_verification_plan.py` and `tests/test_verify_script.py`, with architecture gates once. |
+| Validation tooling: verifier (`scripts/verify*.sh`), planner, backend/frontend wrapper, worktree scripts (`scripts/worktree-*.sh`), verification-map checker (`scripts/check_verify_skill.py`, which adds `tests/test_verify_skill_check.py`), validation workflow, CI runner infrastructure (`scripts/ci/`), `TEST_GATE.md`, or verification skill (`.claude/skills/verify/`, `.agents/skills/verify/`) | Documentation checks plus `tests/test_verification_plan.py`, `tests/test_verify_script.py`, and `tests/test_worktree_audit.py`, with architecture gates once. |
 | Localized backend code | Matching pytest files plus the four architecture gate files, collected once. |
 | Backend test only | That pytest file plus the four architecture gate files, collected once. |
 | Architecture gate file or baseline | Full backend suite once. The full collection already contains the gates. |
