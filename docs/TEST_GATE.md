@@ -130,8 +130,9 @@ Windows desktop acceptance.
 `.github/workflows/architecture-gate.yml` has a planning job and conditional
 backend, docs, frontend, and Tauri jobs.
 
-- Pull requests use `verify.sh changed --base <base-sha> --dry-run` and run only
-  the selected jobs.
+- Pull requests check the head commit for [migration number collisions](ARCHITECTURE_CONTRACT.md#61-迁移编号)
+  with `origin/main`, then use `verify.sh changed --base <base-sha> --dry-run`
+  to select jobs.
 - Pushes to `main` and `v*` tags use the complete Tier 2 plan.
 - CI creates `backend/.venv`, runs `npm ci`, and installs Linux Tauri build
   dependencies before calling `verify.sh`.
@@ -147,9 +148,11 @@ remain a GitHub repository setting.
   `backend/.python-version`. Linux commands go through
   `scripts/backend-python.sh`. The wrapper runs from the active worktree and
   refuses an `app` import from another checkout.
-- **Shared dependencies:** worktrees may symlink the main checkout's
-  `backend/.venv` and `frontend/node_modules`. Do not install, upgrade, or remove
-  packages in those shared directories during validation.
+- **Dependencies:** `scripts/worktree-new.sh` installs a separate
+  `backend/.venv` and `frontend/node_modules` in each new worktree. The installer
+  reads the shared uv and npm caches and writes to private temporary cache
+  copies. Legacy worktrees still using dependency symlinks can run existing
+  checks. Detach those symlinks before installing local dependencies.
 - **Backend data:** the autouse pytest fixture redirects the default data root to
   a unique directory under the active worktree's `.logs/`. Subprocesses inherit
   `ZHIFAN_IPC_DATA_DIR`. The real `data/` fingerprint must remain unchanged.

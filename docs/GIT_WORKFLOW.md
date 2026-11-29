@@ -111,8 +111,12 @@ The dispatch message only adds the live execution details the Issue cannot hold:
 
 **Shared resources — one repository, many worktrees.**
 
-- `backend/.venv` and `frontend/node_modules` are shared. Installing, upgrading
-  or removing them breaks concurrent sessions: report `BLOCKED` instead.
+- Create task worktrees with `bash scripts/worktree-new.sh <branch> <worktree-dir>`.
+  It installs a local `backend/.venv` and `frontend/node_modules` using private
+  copies of the shared uv and npm download caches. To retry setup in the new
+  worktree, run `bash /path/to/scripts/worktree-install.sh .` using the same
+  checkout of the scripts that created it. The installer refuses legacy symlinked
+  dependency directories.
 - Use `scripts/backend-python.sh` and `scripts/frontend-node.sh` for local checks.
   Do not replace them with direct interpreter or Node version probes.
 - 8010 / 5173 / 3199 are reserved for acceptance; 18xxx is for manual runs. Run
@@ -205,6 +209,16 @@ Do not describe a behavioral rule as a security control. In particular, pstack `
 
 - Prefer pull requests for code and governance changes. State actual scope,
   validation run, known limitations, and blocked checks.
+- After pushing the task branch, open the PR from its worktree with
+  `bash scripts/worktree-open-pr.sh <title> <body-file>`. The script runs
+  `worktree-audit.sh --check-overlap` before invoking `gh pr create`. It blocks
+  when the current worktree and another active worktree change the same path.
+  The audit counts unmerged commits and uncommitted changes. If affected owners
+  explicitly agree to sequence the work, add a `Worktree overlap waiver: <reason>`
+  line to the PR body with both worktrees, the affected paths, and the agreed
+  delivery order. The script submits that same body. Pass `--check-only` to
+  run the preflight without opening a PR. The audit sees registered worktrees
+  in this repository on the current host.
 - Use a regular merge commit unless the user chooses another strategy.
 - Do not merge, publish, or advance the product phase when the user has reserved
   that decision.

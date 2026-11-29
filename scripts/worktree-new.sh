@@ -1,15 +1,10 @@
 #!/usr/bin/env bash
-# Create a task worktree from main and link the shared dependency directories.
+# Create a task worktree from main and install its own dependencies.
 #
 #   scripts/worktree-new.sh <branch> <worktree-dir>
 #
-# docs/TEST_GATE.md forbids installing into backend/.venv and
-# frontend/node_modules during validation, so this script only symlinks the main
-# checkout's copies. It never installs, upgrades or removes a package, and it
-# never edits main: the new worktree is always a fresh branch off refs/heads/main.
-#
-# Refused states: main/master as the branch, an existing branch, an existing
-# directory, a missing shared dependency, and a repository without refs/heads/main.
+# If dependency setup fails, rerun the installer from this checkout against
+# the target worktree after fixing the reported error.
 #
 # Exit codes: 0 = worktree created, 1 = BLOCKED, 2 = USAGE.
 
@@ -81,13 +76,8 @@ TARGET="${TARGET%/}"
 if git -C "$REPO_ROOT" show-ref --verify --quiet "refs/heads/$BRANCH"; then
   blocked "branch '$BRANCH' already exists; pick a new name or use git worktree add explicitly"
 fi
-[ ! -e "$TARGET" ] \
+[[ ! -e "$TARGET" && ! -L "$TARGET" ]] \
   || blocked "$TARGET already exists; this script never overwrites a directory"
-
-for shared in "backend/.venv" "frontend/node_modules"; do
-  [ -e "$MAIN_CHECKOUT/$shared" ] \
-    || blocked "$shared is missing in $MAIN_CHECKOUT; run the documented install there (this script installs nothing)"
-done
 
 echo "creating worktree"
 echo "  branch=$BRANCH"
@@ -98,11 +88,9 @@ echo "  main_checkout=$MAIN_CHECKOUT"
 git -C "$REPO_ROOT" worktree add --quiet -b "$BRANCH" "$TARGET" "$BASE_SHA" \
   || blocked "git worktree add failed for $TARGET"
 
-for shared in "backend/.venv" "frontend/node_modules"; do
-  ln -s "$MAIN_CHECKOUT/$shared" "$TARGET/$shared" \
-    || blocked "cannot symlink $shared into $TARGET"
-  echo "  linked $shared -> $MAIN_CHECKOUT/$shared"
-done
+INSTALLER="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)/worktree-install.sh"
+bash "$INSTALLER" "$TARGET" \
+  || blocked "setup failed; retry with $(printf 'bash %q %q' "$INSTALLER" "$TARGET")"
 
 # Browser acceptance binds one fixed origin pair, so 4173 is a serial resource:
 # the backend CORS allowlist in the current scripts only accepts that UI port.
