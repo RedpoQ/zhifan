@@ -60,7 +60,8 @@ worktree：<绝对路径>　分支：<branch>　base：<sha 或 main@<sha>>
 
 ## 验证
 命令：`<逐条可复制>`
-必须贴：退出码、selected jobs 或 dry-run 选择结果、用例数、耗时、日志路径
+必须贴：退出码、selected jobs 或 dry-run 选择结果、用例数、耗时、日志路径。
+删除或变更前端导出（含类型和重导出）：在交付候选上跑 `bash scripts/frontend-node.sh ./node_modules/.bin/tsc -b`，或贴包含 `tsc -b` 的 `verify.sh` build 结果。定向 Vitest 不能作为这个检查的证据。
 没跑或跑不动的：写 `NOT RUN` / `BLOCKED` + 原因，不许写成通过。
 
 ## 汇报
@@ -150,7 +151,7 @@ worktree：<绝对路径>　分支：<branch>　base：<sha 或 main@<sha>>
 
 验证段写**命令**，不写「请充分测试」。命令必须可复制、带 base、带模式，
 默认入口就是 `bash scripts/verify.sh changed --base <base>`（选择策略在 `docs/TEST_GATE.md`，
-不要在包里手挑更窄的测试集合）。
+不要在包里手挑更窄的测试集合）。短任务包也须填写适用的 preflight、导出类型检查及工作区状态证据。
 
 输出要求写死四样，缺一样视为未完成：
 
