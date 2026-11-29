@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState, useSyncExternalStore } from 'react'
 import { ArrowDown, BookmarkPlus, LayoutGrid, Send, Square } from 'lucide-react'
 
-import { CoachPanelHeader } from '@/components/layout/AgentDock'
+import { CoachPanelHeader } from '@/components/layout/CoachPanelHeader'
 import { ModelGuidance } from '@/components/model/ModelGuidance'
 import { ThreadOpenUICard } from '@/components/study-thread/ThreadOpenUICard'
 import { Button } from '@/components/ui/button'
