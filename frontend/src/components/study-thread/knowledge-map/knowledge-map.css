@@ -1,0 +1,73 @@
+.knowledge-map-dialog {
+  position: fixed;
+  inset: 0;
+  margin: auto;
+  width: min(calc(100vw - 32px), 1040px);
+  max-width: none;
+  height: min(calc(100dvh - 32px), 780px);
+  max-height: none;
+  overflow: hidden;
+  border: 1px solid var(--border);
+  border-radius: 16px;
+  background: var(--panel-bg);
+  color: var(--ink);
+}
+
+.knowledge-map-dialog::backdrop {
+  background: rgb(0 0 0 / 40%);
+}
+
+.knowledge-map-canvas {
+  display: block;
+  flex: 1;
+  min-height: 0;
+  width: 100%;
+  background: var(--paper);
+  cursor: grab;
+  touch-action: none;
+  user-select: none;
+}
+
+.knowledge-map-canvas:active {
+  cursor: grabbing;
+}
+
+.knowledge-map-canvas path {
+  fill: none;
+  stroke: var(--field-border);
+  vector-effect: non-scaling-stroke;
+  pointer-events: none;
+}
+
+.knowledge-map-node {
+  cursor: pointer;
+}
+
+.knowledge-map-node rect {
+  fill: var(--panel-bg);
+  stroke: var(--field-border);
+}
+
+.knowledge-map-node:hover rect {
+  fill: var(--surface-soft);
+}
+
+.knowledge-map-node:focus-visible {
+  outline: none;
+}
+
+.knowledge-map-node:focus-visible rect {
+  stroke: var(--ring);
+  stroke-width: 2px;
+}
+
+.knowledge-map-node text {
+  fill: var(--ink);
+  font-size: 16px;
+  pointer-events: none;
+}
+
+.knowledge-map-node .knowledge-map-status {
+  fill: var(--secondary);
+  font-size: 14px;
+}
