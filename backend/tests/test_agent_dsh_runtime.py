@@ -129,14 +129,22 @@ def make_runtime(
     cancel_timeout_seconds: float = 1.0,
 ) -> tuple[DshRuntime, Path]:
     environment = {"FAKE_DSH_MODE": mode}
-    if os.name == "nt":
-        # The fake runtime is a CPython process, so it needs the few Windows
-        # variables the interpreter's loader reads. The adapter's env stays a
-        # whitelist - nothing here comes from blindly inheriting os.environ.
-        for name in ("SYSTEMROOT", "SystemRoot", "TEMP", "TMP"):
-            value = os.environ.get(name)
-            if value:
-                environment[name] = value
+    # The fake runtime is a CPython process, so it needs the few variables the
+    # interpreter's loader reads. The adapter's env stays a whitelist - nothing
+    # here comes from blindly inheriting os.environ.
+    loader_variables = (
+        ("SYSTEMROOT", "SystemRoot", "TEMP", "TMP")
+        if os.name == "nt"
+        # A Python built for a relocatable prefix (the actions/setup-python tool
+        # cache is one) cannot start without LD_LIBRARY_PATH. A CI job exports it,
+        # so pass it through; without this the child dies with exit 127 and the
+        # traceback only says "failed to write to the runtime".
+        else ("LD_LIBRARY_PATH",)
+    )
+    for name in loader_variables:
+        value = os.environ.get(name)
+        if value:
+            environment[name] = value
     environment.update(env or {})
     config = DshRuntimeConfig(
         home_root=(home_root or (tmp_path / "homes")).resolve(),
