@@ -10,6 +10,19 @@
 # acceptance port is free, because browser runs are serial even when worktrees
 # are not.
 #
+# Contained in main is not the same as deletable. A worktree is deletable only
+# when main already holds every commit its branch made, its tree is clean, and
+# the branch carried work of its own. A branch that never committed looks exactly
+# like one whose work was fast-forwarded onto main's own line, so neither counts:
+# a manual removal costs seconds, deleting a worktree another agent is still
+# using costs that agent's work. Work is proven either by a commit that main did
+# not walk through on its first-parent line (an integration merge keeps it beside
+# that line) or by a `commit:` entry in the branch reflog (a fast-forward copy
+# leaves the commits on the line, and the reflog is the only record they were
+# made here). A missing or expired reflog therefore only makes the audit
+# stricter, never looser. The SAFE column names the reason that stopped a
+# worktree.
+#
 # Nothing here writes, prunes, removes or fetches. Exit codes: 0 = report
 # produced, 1 = BLOCKED, 2 = USAGE.
 
@@ -99,6 +112,32 @@ printf 'worktrees:  %s registered\n\n' "${#records[@]}"
 printf '%-44s %-30s %-9s %-9s %-7s %-7s %s\n' \
   PATH BRANCH HEAD BASE DIRTY MERGED SAFE
 
+# Every commit main walked through on its own first-parent line. A branch whose
+# tip is one of them added nothing main did not already have there.
+declare -A main_line=()
+while IFS= read -r mainline_sha; do
+  main_line["$mainline_sha"]=1
+done < <(git -C "$REPO_ROOT" rev-list --first-parent main)
+
+# Whether the branch head proves work of its own, see the note at the top. The
+# reflog is read through a loop rather than piped into `grep -q`, because under
+# pipefail an early exit there would report a long reflog as having no commits.
+branch_carries_work() {
+  local sha="$1"
+  local name="$2"
+  local subject
+
+  if [ -z "${main_line[$sha]+present}" ]; then
+    return 0
+  fi
+  while IFS= read -r subject; do
+    case "$subject" in
+      commit*) return 0 ;;
+    esac
+  done < <(git -C "$REPO_ROOT" reflog show --format=%gs "$name" 2>/dev/null || true)
+  return 1
+}
+
 deletable=()
 blocked_ports=0
 declare -A path_owners=()
@@ -154,11 +193,17 @@ for record in "${records[@]}"; do
     safe="no: main checkout"
   elif git -C "$REPO_ROOT" merge-base --is-ancestor "$head" main 2>/dev/null; then
     merged="yes"
-    if [ "$dirty" = 0 ]; then
+    if [ "$dirty" != 0 ]; then
+      safe="no: dirty"
+    elif [ "$branch" = "(detached)" ]; then
+      safe="no: detached HEAD"
+    elif [ "$head" = "$MAIN_SHA" ]; then
+      safe="no: at main HEAD, no work yet"
+    elif ! branch_carries_work "$head" "$branch"; then
+      safe="no: nothing of its own in main"
+    else
       safe="yes"
       deletable+=("$path|$branch")
-    else
-      safe="no: dirty"
     fi
   else
     merged="no"
@@ -205,9 +250,9 @@ fi
 
 echo
 if [ ${#deletable[@]} -eq 0 ]; then
-  echo "deletable: none (a worktree must be merged into main and clean)"
+  echo "deletable: none (merged into main, work of its own, and clean)"
 else
-  echo "deletable: ${#deletable[@]} worktree(s) are merged into main and clean"
+  echo "deletable: ${#deletable[@]} worktree(s) are merged with their own commits and clean"
   for entry in "${deletable[@]}"; do
     echo "  ${entry%%|*}  [${entry##*|}]"
   done
