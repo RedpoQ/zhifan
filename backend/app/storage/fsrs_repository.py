@@ -73,7 +73,8 @@ def insert_review(
 
 def list_due_cards(conn: sqlite3.Connection, now: str) -> list[sqlite3.Row]:
     return list(conn.execute(
-        """SELECT c.id, c.learning_unit_id, c.due_at, u.status AS unit_status
+        """SELECT c.id, c.learning_unit_id, c.due_at, u.title AS unit_title,
+                  u.status AS unit_status
            FROM fsrs_cards c
            JOIN learning_units u ON u.id = c.learning_unit_id
            JOIN documents d ON d.id = u.document_id

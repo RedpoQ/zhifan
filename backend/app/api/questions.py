@@ -13,8 +13,10 @@ from app.services.answer_service import (
     AnswerIdempotencyConflict,
     InvalidObservationSubmission,
     ReleaseReviewCardError,
+    select_locally_judgeable_question,
     submit_answer,
 )
+from app.services import release_projection_service
 from app.models.question_delivery import (
     LearnerTextContractError,
     learner_delivery,
@@ -26,7 +28,11 @@ from app.services.question_service import (
 )
 from app.storage import connection, database, readonly_connection
 from app.storage.history import require_current_unit
-from app.storage.repositories import get_question, list_questions
+from app.storage.repositories import (
+    get_question,
+    list_attempt_outcomes_for_learning_unit,
+    list_questions,
+)
 
 router = APIRouter()
 
@@ -233,6 +239,50 @@ def _latest_attempts_by_question(rows: list[object]) -> dict[str, object]:
     return latest
 
 
+class DueReviewTargetResponse(BaseModel):
+    """A queued card with one locally judgeable question, or an explicit none."""
+
+    cardId: str
+    learningUnitId: str
+    unitTitle: str
+    dueAt: str
+    question: LearnerQuestionItem | None
+    selectionReason: Literal["unseen", "retry", "redo"] | None
+    noQuestionReason: Literal["no_question"] | None
+
+
+@router.get("/review/today/{card_id}", response_model=DueReviewTargetResponse)
+def get_due_review_target(card_id: str) -> DueReviewTargetResponse:
+    card = release_projection_service.read_due_review_card(card_id)
+    if card is None:
+        raise HTTPException(
+            status_code=404,
+            detail={
+                "code": "DUE_REVIEW_CARD_NOT_AVAILABLE",
+                "message": "这张到期卡当前不在今日复查队列中。",
+            },
+        )
+    db_path = database.get_default_database_path()
+    with readonly_connection(db_path) as conn:
+        conn.execute("BEGIN;")
+        question_row, selection_reason = select_locally_judgeable_question(
+            conn, card.learning_unit_id
+        )
+    return DueReviewTargetResponse(
+        cardId=card.card_id,
+        learningUnitId=card.learning_unit_id,
+        unitTitle=card.unit_title or card.learning_unit_id,
+        dueAt=card.due_at,
+        question=(
+            _build_learner_question_items([question_row])[0]
+            if question_row is not None
+            else None
+        ),
+        selectionReason=selection_reason,
+        noQuestionReason="no_question" if question_row is None else None,
+    )
+
+
 @router.get(
     "/learning-units/{learning_unit_id}/practice/next",
     response_model=NextPracticeQuestionResponse,
@@ -248,18 +298,9 @@ def get_next_practice_question(learning_unit_id: str) -> NextPracticeQuestionRes
                 detail={"code": "LEARNING_UNIT_NOT_FOUND", "message": "学习单元不存在。"},
             )
         question_rows = list_questions(conn, learning_unit_id)
-        attempt_rows = conn.execute(
-            """
-            SELECT a.*
-            FROM answer_attempts a
-            INNER JOIN questions q ON q.id = a.question_id
-            WHERE q.learning_unit_id = ?
-            ORDER BY a.created_at DESC, a.rowid DESC;
-            """,
-            (learning_unit_id,),
-        ).fetchall()
+        attempt_rows = list_attempt_outcomes_for_learning_unit(conn, learning_unit_id)
 
-    latest_attempts = _latest_attempts_by_question(list(attempt_rows))
+    latest_attempts = _latest_attempts_by_question(attempt_rows)
     answered_count = len(latest_attempts)
 
     selected = None
@@ -305,6 +346,10 @@ class AnswerRequest(BaseModel):
     answerPayload: dict[str, Any] | None = None
     hintUsed: bool = False
     reviewCardId: str | None = Field(default=None, min_length=1)
+    # New due-card entry only. Absent means an older caller and keeps the old
+    # reviewCardId behaviour byte-for-byte; present means this body was built
+    # from a GET target and the server must re-check that exact queue snapshot.
+    expectedReviewDueAt: str | None = Field(default=None, min_length=1)
     # Optional retry key. Absent means an older client: no dedupe, behaviour
     # unchanged. Present means the client will reuse it for retries of the same
     # submission, so the server can replay instead of writing a second Attempt.
@@ -348,6 +393,7 @@ def answer_question(question_id: str, body: AnswerRequest) -> AnswerResponse:
             idempotency_key=body.idempotencyKey,
             hint_used=body.hintUsed,
             review_card_id=body.reviewCardId,
+            expected_review_due_at=body.expectedReviewDueAt,
         )
     except ReleaseReviewCardError as exc:
         raise HTTPException(

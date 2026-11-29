@@ -34,6 +34,37 @@ export type ReleaseSummary = {
   total: number
 }
 
+export type TodayReviews = {
+  items: {
+    cardId: string
+    learningUnitId: string
+    unitTitle: string
+    dueAt: string
+  }[]
+  remainingToday: number
+  deferredReason: 'daily_limit' | null
+}
+
+export type DueReviewSelectionReason = 'unseen' | 'retry' | 'redo'
+
+export type DueReviewTarget = {
+  cardId: string
+  learningUnitId: string
+  unitTitle: string
+  dueAt: string
+  question: {
+    id: string
+    learningUnitId: string
+    type: string
+    interactionMode: string
+    stem: string
+    options: { key: string; text: string }[]
+    difficulty: string | null
+  } | null
+  selectionReason: DueReviewSelectionReason | null
+  noQuestionReason: 'no_question' | null
+}
+
 /** 释放投影不存在（单元已不在资料里）。 */
 export class ReleaseNotFoundError extends Error {
   readonly code = 'LEARNING_UNIT_NOT_FOUND'
@@ -134,6 +165,140 @@ export function decodeReleaseSummary(input: unknown): ReleaseSummary {
     released: readFiniteNumber(root, 'released', 'summary'),
     total: readFiniteNumber(root, 'total', 'summary'),
   }
+}
+
+function readNullableString(
+  source: Record<string, unknown>,
+  key: string,
+  path: string,
+): string | null {
+  const value = source[key]
+  if (value === null) return null
+  return readString(source, key, path)
+}
+
+function readNullableLiteral<T extends string>(
+  source: Record<string, unknown>,
+  key: string,
+  allowed: readonly T[],
+  path: string,
+): T | null {
+  const value = source[key]
+  if (value === null) return null
+  if (typeof value !== 'string' || !allowed.includes(value as T)) {
+    throw parseFailure(`${path}.${key}`)
+  }
+  return value
+}
+
+function decodeTodayReviews(input: unknown): TodayReviews {
+  const path = '今日复查'
+  const root = readObject(input, path)
+  const items = root.items
+  if (!Array.isArray(items)) throw parseFailure(`${path}.items`)
+  const deferredReason = readNullableLiteral(root, 'deferred_reason', ['daily_limit'], path)
+  const remainingToday = readFiniteNumber(root, 'remaining_today', path)
+  if (!Number.isInteger(remainingToday) || remainingToday < 0) {
+    throw parseFailure(`${path}.remaining_today`)
+  }
+  return {
+    items: items.map((item: unknown, index: number) => {
+      const itemPath = `${path}.items[${index}]`
+      const row = readObject(item, itemPath)
+      return {
+        cardId: readString(row, 'card_id', itemPath),
+        learningUnitId: readString(row, 'learning_unit_id', itemPath),
+        unitTitle: readString(row, 'unit_title', itemPath),
+        dueAt: readString(row, 'due_at', itemPath),
+      }
+    }),
+    remainingToday,
+    deferredReason,
+  }
+}
+
+function decodeDueReviewTarget(input: unknown): DueReviewTarget {
+  const path = '今日复查目标'
+  const root = readObject(input, path)
+  const rawQuestion = root.question
+  let question: DueReviewTarget['question'] = null
+  if (rawQuestion !== null) {
+    const questionPath = `${path}.question`
+    const row = readObject(rawQuestion, questionPath)
+    const options = row.options
+    if (!Array.isArray(options)) throw parseFailure(`${questionPath}.options`)
+    question = {
+      id: readString(row, 'id', questionPath),
+      learningUnitId: readString(row, 'learning_unit_id', questionPath),
+      type: readString(row, 'type', questionPath),
+      interactionMode: readString(row, 'interaction_mode', questionPath),
+      stem: readString(row, 'stem', questionPath),
+      options: options.map((option: unknown, index: number) => {
+        const optionPath = `${questionPath}.options[${index}]`
+        const value = readObject(option, optionPath)
+        return {
+          key: readString(value, 'key', optionPath),
+          text: readString(value, 'text', optionPath),
+        }
+      }),
+      difficulty: readNullableString(row, 'difficulty', questionPath),
+    }
+  }
+  return {
+    cardId: readString(root, 'card_id', path),
+    learningUnitId: readString(root, 'learning_unit_id', path),
+    unitTitle: readString(root, 'unit_title', path),
+    dueAt: readString(root, 'due_at', path),
+    question,
+    selectionReason: readNullableLiteral(
+      root, 'selection_reason', ['unseen', 'retry', 'redo'], path,
+    ) as DueReviewSelectionReason | null,
+    noQuestionReason: readNullableLiteral(
+      root, 'no_question_reason', ['no_question'], path,
+    ) as 'no_question' | null,
+  }
+}
+
+function readTodayJson(response: TransportResponse): unknown {
+  if (response.status < 200 || response.status >= 300) {
+    if (response.status === 404) {
+      throw new Error('今日复查接口或到期卡不存在（HTTP 404）')
+    }
+    throw createApiError(undefined, `读取今日复查失败（HTTP ${response.status}）`)
+  }
+  try {
+    return JSON.parse(response.text) as unknown
+  } catch {
+    throw parseFailure('今日复查.body')
+  }
+}
+
+export async function getTodayReviews({
+  limit,
+  signal,
+}: {
+  limit: number
+  signal?: AbortSignal
+}): Promise<TodayReviews> {
+  const response = await getTransport().send({
+    method: 'GET',
+    path: '/api/review/today',
+    query: { limit: String(limit) },
+    ...(signal ? { signal } : {}),
+  })
+  return decodeTodayReviews(readTodayJson(response))
+}
+
+export async function getDueReviewTarget(
+  cardId: string,
+  signal?: AbortSignal,
+): Promise<DueReviewTarget> {
+  const response = await getTransport().send({
+    method: 'GET',
+    path: `/api/review/today/${encodeURIComponent(cardId)}`,
+    ...(signal ? { signal } : {}),
+  })
+  return decodeDueReviewTarget(readTodayJson(response))
 }
 
 function throwForResponse(response: TransportResponse): never {

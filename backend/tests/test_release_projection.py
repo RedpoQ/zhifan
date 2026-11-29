@@ -9,6 +9,7 @@ from fastapi.testclient import TestClient
 
 from app.main import app
 from app.services import answer_service, fsrs_card_service, release_projection_service
+from app.services.answer_service import ReleaseReviewCardError
 from app.services.release_projection_service import (
     AttemptFact,
     derive_release,
@@ -92,9 +93,10 @@ def db_path(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
         conn.executemany(
             """INSERT INTO learning_units
                (id, document_id, title, content_revision_id, status, created_at, updated_at)
-               VALUES (?, ?, '合成单元', ?, ?, ?, ?)""",
+               VALUES (?, ?, ?, ?, ?, ?, ?)""",
             [
-                (unit_id, document_id, revision, status, DAY_1.isoformat(), DAY_1.isoformat())
+                (unit_id, document_id, f"合成单元-{unit_id}", revision, status,
+                 DAY_1.isoformat(), DAY_1.isoformat())
                 for unit_id, document_id, revision, status in [
                     ("u1", "doc", "rev-current", "active"),
                     ("u2", "doc", "rev-current", "active"),
@@ -311,3 +313,209 @@ def test_question_api_schedules_wrong_and_hinted_attempts_and_replays_atomically
     with database.readonly_connection(db_path) as conn:
         assert list(conn.iterdump()) == before
     assert api.get("/api/study-threads/missing/release-summary").status_code == 404
+
+
+def _due_card(db_path, card_id="due-card", unit_id="u1"):
+    card = fsrs_card_service.create_card(unit_id, db_path=db_path, card_id=card_id, now=DAY_1)
+    fsrs_card_service.record_rating(card["id"], 3, db_path=db_path, now=DAY_1)
+    return card
+
+
+def _dump(db_path):
+    with database.readonly_connection(db_path) as conn:
+        return list(conn.iterdump())
+
+
+def test_due_card_target_is_read_only_and_prefers_unseen_judgeable_question(db_path):
+    _due_card(db_path)
+    api = TestClient(app)
+    before = _dump(db_path)
+
+    target = api.get("/api/review/today/due-card")
+    assert target.status_code == 200, target.text
+    body = target.json()
+    assert body["cardId"] == "due-card"
+    assert body["learningUnitId"] == "u1"
+    assert body["unitTitle"] == "合成单元-u1"
+    assert body["dueAt"]
+    assert body["selectionReason"] == "unseen"
+    assert body["noQuestionReason"] is None
+    assert body["question"]["id"] == "another"
+    assert body["question"]["interactionMode"] == "text"
+    assert "answer" not in body["question"]
+    assert "explanation" not in body["question"]
+    assert _dump(db_path) == before
+
+    _submit(db_path, DAY_1, "seen", question="another")
+    retry_target = api.get("/api/review/today/due-card").json()
+    assert retry_target["question"]["id"] == "duplicate"
+    assert retry_target["selectionReason"] == "unseen"
+    assert api.get("/api/review/today/missing-card").status_code == 404
+
+
+def test_due_card_target_falls_back_to_retry_then_redo_without_claiming_new_context(db_path):
+    card = _due_card(db_path)
+    for key, question in [
+        ("seen-1", "question"),
+        ("seen-2", "variant"),
+        ("seen-3", "another"),
+        ("seen-4", "duplicate"),
+    ]:
+        _submit(db_path, DAY_1, key, question=question, wrong=(question == "duplicate"))
+    api = TestClient(app)
+
+    retry = api.get("/api/review/today/due-card").json()
+    assert retry["question"]["id"] == "duplicate"
+    assert retry["selectionReason"] == "retry"
+
+    _submit(db_path, DAY_1, "recovered", question="duplicate")
+    redo = api.get("/api/review/today/due-card").json()
+    assert redo["question"] is not None
+    assert redo["selectionReason"] == "redo"
+    assert [item["card_id"] for item in api.get("/api/review/today").json()["items"]] == [
+        "due-card",
+    ]
+    with database.readonly_connection(db_path) as conn:
+        assert conn.execute(
+            "SELECT review_count FROM fsrs_cards WHERE id = ?", (card["id"],)
+        ).fetchone()["review_count"] == 1
+
+
+def test_due_card_target_reports_no_question_without_writing_or_consuming_the_card(db_path):
+    with database.connection(db_path) as conn:
+        conn.execute(
+            """INSERT INTO learning_units
+               (id, document_id, title, content_revision_id, status, created_at, updated_at)
+               VALUES ('empty-unit', 'doc', '没有题目', 'rev-current', 'active', ?, ?)""",
+            (DAY_1.isoformat(), DAY_1.isoformat()),
+        )
+    card = _due_card(db_path, card_id="empty-card", unit_id="empty-unit")
+    api = TestClient(app)
+    before = _dump(db_path)
+
+    target = api.get("/api/review/today/empty-card")
+    assert target.status_code == 200, target.text
+    assert target.json()["question"] is None
+    assert target.json()["selectionReason"] is None
+    assert target.json()["noQuestionReason"] == "no_question"
+    assert _dump(db_path) == before
+    assert any(
+        item["card_id"] == "empty-card"
+        for item in api.get("/api/review/today").json()["items"]
+    )
+    assert fsrs_card_service.get_card(card["id"], db_path=db_path)["review_count"] == 1
+
+
+def test_expected_due_at_guard_replays_and_rejects_future_quota_and_stale_contexts(db_path, monkeypatch):
+    _due_card(db_path)
+    api = TestClient(app)
+    target = api.get("/api/review/today/due-card").json()
+    url = f"/api/questions/{target['question']['id']}/answer"
+    body = {
+        "answer": "正确",
+        "reviewCardId": "due-card",
+        "expectedReviewDueAt": target["dueAt"],
+        "idempotencyKey": "due-submit",
+    }
+    before = _dump(db_path)
+
+    # A future card must not be answerable through the new entry.
+    with pytest.raises(ReleaseReviewCardError):
+        answer_service.submit_answer(
+            target["question"]["id"], "正确", db_path=db_path,
+            review_card_id="due-card", expected_review_due_at=target["dueAt"],
+            idempotency_key="future", now=DAY_1 - timedelta(days=1),
+        )
+    assert _dump(db_path) == before
+
+    first = api.post(url, json=body)
+    assert first.status_code == 200, first.text
+    with database.readonly_connection(db_path) as conn:
+        after_first = list(conn.iterdump())
+
+    # Replay wins over the now-stale queue and card due_at. Changing the
+    # expected context on the same key is a different submission, not a retry.
+    monkeypatch.setattr(release_projection_service, "DAILY_REVIEW_LIMIT", 0)
+    replay = api.post(url, json=body)
+    assert replay.status_code == 200, replay.text
+    assert replay.json()["attemptId"] == first.json()["attemptId"]
+    changed = api.post(url, json={**body, "expectedReviewDueAt": "过期时间"})
+    assert changed.status_code == 409
+    assert changed.json()["detail"]["code"] == "IDEMPOTENCY_CONFLICT"
+    assert _dump(db_path) == after_first
+
+    over_quota = api.post(url, json={**body, "idempotencyKey": "over-quota"})
+    assert over_quota.status_code == 409
+    assert over_quota.json()["detail"]["code"] == "REVIEW_CARD_MISMATCH"
+    assert _dump(db_path) == after_first
+
+
+def test_released_but_physically_due_card_is_refused_before_any_write(db_path):
+    card = _due_card(db_path)
+    _submit(db_path, DAY_1, "initial", question="another")
+    _submit(db_path, DAY_3, "cross-day", question="variant", card="release:u1")
+    api = TestClient(app)
+    assert api.get("/api/learning-units/u1/release").json()["state"] == "released"
+    due_at = fsrs_card_service.get_card(card["id"], db_path=db_path)["due_at"]
+    before = _dump(db_path)
+
+    refused = api.post(
+        "/api/questions/another/answer",
+        json={
+            "answer": "错误", "reviewCardId": card["id"],
+            "expectedReviewDueAt": due_at, "idempotencyKey": "released",
+        },
+    )
+    assert refused.status_code == 409
+    assert refused.json()["detail"]["code"] == "REVIEW_CARD_MISMATCH"
+    assert _dump(db_path) == before
+
+
+def test_new_entry_skip_does_not_consume_fsrs_or_daily_quota(db_path):
+    card = _due_card(db_path)
+    api = TestClient(app)
+    target = api.get("/api/review/today/due-card").json()
+    before = _dump(db_path)
+
+    skipped = api.post(
+        f"/api/questions/{target['question']['id']}/answer",
+        json={
+            "action": "skip", "reviewCardId": "due-card",
+            "expectedReviewDueAt": target["dueAt"], "idempotencyKey": "skip",
+        },
+    )
+    assert skipped.status_code == 200, skipped.text
+    assert skipped.json()["result"] == "unknown"
+    with database.readonly_connection(db_path) as conn:
+        assert conn.execute(
+            "SELECT COUNT(*) AS n FROM release_review_attempts WHERE card_id = ?", (card["id"],)
+        ).fetchone()["n"] == 0
+    assert api.get("/api/review/today").json()["remaining_today"] == 1
+    assert len(_dump(db_path)) > len(before)
+
+
+def test_new_entry_hint_replay_recomputes_fingerprint_with_review_context(db_path):
+    _due_card(db_path)
+    api = TestClient(app)
+    target = api.get("/api/review/today/due-card").json()
+    question_id = target["question"]["id"]
+    kwargs = {
+        "review_card_id": "due-card",
+        "expected_review_due_at": target["dueAt"],
+        "idempotency_key": "hint",
+        "hint_used": True,
+        "db_path": db_path,
+    }
+
+    first = answer_service.submit_answer(question_id, "正确", **kwargs)
+    assert first is not None
+    assert first.weakness_evidence == "hint_dependency"
+    with database.readonly_connection(db_path) as conn:
+        before = list(conn.iterdump())
+
+    replay = answer_service.submit_answer(question_id, "正确", **kwargs)
+    assert replay is not None
+    assert replay.replayed is True
+    assert replay.attempt_id == first.attempt_id
+    assert replay.weakness_evidence == "hint_dependency"
+    assert _dump(db_path) == before

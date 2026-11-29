@@ -55,6 +55,13 @@ export const GOAL_DETAIL_PATH = '/goals/:goalId'
  * 不是一张独立页面：路由只登记路径、不渲染页面元素。
  */
 export const WORKSPACE_PATH = '/learning'
+/** 到期卡作答深链：`/review/due/<cardId>`。旧 `/review` 仍重定向到首页。 */
+export const DUE_REVIEW_PATH_PREFIX = '/review/due/'
+
+export function dueReviewPath(cardId: string): string {
+  return `${DUE_REVIEW_PATH_PREFIX}${encodeURIComponent(cardId)}`
+}
+
 /** 资料中心／资料导入入口。 */
 export const UPLOAD_PATH = '/upload'
 /** 学习线程主入口 `/`（同时兼容 `/threads`）与工作台详情路径。 */
@@ -159,6 +166,7 @@ export function goalIdFromPath(pathname: string): string | null {
  * 页面不存在就不该继续显示旧导航口径的名字（Issue #159）。
  */
 export const ROUTE_TITLES = [
+  { prefix: '/review/due/', title: '到期复查' },
   { prefix: '/threads', title: '正在做的事' },
   { prefix: '/goals', title: '目标' },
   { prefix: '/learning', title: '工作区' },

@@ -313,6 +313,20 @@ def get_question(conn: sqlite3.Connection, question_id: str) -> sqlite3.Row | No
     ).fetchone()
 
 
+def list_attempt_outcomes_for_learning_unit(
+    conn: sqlite3.Connection, learning_unit_id: str
+) -> list[sqlite3.Row]:
+    """Latest-first Attempt outcomes for the unit's questions, read-only."""
+    return list(conn.execute(
+        """SELECT a.question_id, a.result
+           FROM answer_attempts a
+           INNER JOIN questions q ON q.id = a.question_id
+           WHERE q.learning_unit_id = ?
+           ORDER BY a.created_at DESC, a.rowid DESC;""",
+        (learning_unit_id,),
+    ))
+
+
 def delete_questions_by_learning_unit(conn: sqlite3.Connection, learning_unit_id: str) -> None:
     conn.execute(
         "DELETE FROM questions WHERE learning_unit_id = ?;",
