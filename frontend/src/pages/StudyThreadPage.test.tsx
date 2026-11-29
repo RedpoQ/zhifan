@@ -1419,6 +1419,51 @@ describe('StudyThreadPage (V4 multi-pane workbench)', () => {
     expect(String(updateNoteMock.mock.calls[0]?.[1].bodyMarkdown)).toContain('出处：')
   })
 
+  it('stays in view 1 and checks one source blank per step without a model or a record write', async () => {
+    const bundle = fixtureBundle()
+    bundle.sourceState = {
+      status: 'ready',
+      source: { documentId: 'doc-1', learningUnitId: 'lu-1', chunkId: null },
+      detail: null,
+    }
+    getBundleMock.mockResolvedValue(bundle)
+    getLearningUnitReadingMock.mockResolvedValue({
+      documentId: 'doc-1', documentTitle: '练习资料', learningUnitId: 'lu-1', unitTitle: '学习方法',
+      contentRevisionId: 'rev-1', status: 'RESOLVED', limitations: [],
+      blocks: [
+        { id: 'b1', text: '主动回忆是指先从记忆中检索答案。\n批大小 = 16', section: null, chunkIds: ['c1'], locationType: 'logical', sources: [] },
+        { id: 'b2', text: '间隔 = 3', section: null, chunkIds: ['c2'], locationType: 'logical', sources: [] },
+      ],
+    })
+    renderThread()
+    fireEvent.click(await screen.findByRole('button', { name: '原文对照' }))
+    const region = within(screen.getByRole('region', { name: '原文对照' }))
+    const first = await region.findByRole('textbox', { name: /先从记忆中检索答案/ })
+    expect(region.getAllByRole('textbox')).toEqual([first])
+    expect(region.queryByText('间隔 = 3')).not.toBeInTheDocument()
+    fireEvent.change(first, { target: { value: '回忆' } })
+    fireEvent.click(region.getByRole('button', { name: '核对答案' }))
+    expect(region.getByRole('status')).toHaveTextContent('答案不匹配')
+    fireEvent.change(first, { target: { value: ' 主动回忆 ' } })
+    fireEvent.click(region.getByRole('button', { name: '核对答案' }))
+    expect(region.getByRole('status')).toHaveTextContent('答对了')
+    fireEvent.click(region.getByRole('button', { name: '下一步' }))
+    expect(region.queryByText(/主动回忆是指/)).not.toBeInTheDocument()
+    const second = region.getByRole('textbox', { name: /间隔/ })
+    expect(second).toHaveValue('')
+    fireEvent.change(second, { target: { value: '３' } })
+    fireEvent.click(region.getByRole('button', { name: '核对答案' }))
+    expect(region.getByRole('status')).toHaveTextContent('答对了')
+    expect(viewTab(/建模理解/)).toHaveAttribute('aria-selected', 'true')
+    expect(generateExplanationMock).not.toHaveBeenCalled()
+    expect(createRunMock).not.toHaveBeenCalled()
+    expect(submitPracticePackItemMock).not.toHaveBeenCalled()
+    expect(submitThreadChallengeMock).not.toHaveBeenCalled()
+    expect(pitfallCandidateStore.list(bundle.thread.id)).toEqual([])
+    expect(recordReviewPromptMock).not.toHaveBeenCalled()
+    expect(updateNoteMock).not.toHaveBeenCalled()
+  })
+
   it('坑点锚点回跳：切回建模理解并展开原文对照 (#216 P4)', async () => {
     const boundBundle = fixtureBundle()
     boundBundle.sourceState = {
@@ -1433,7 +1478,7 @@ describe('StudyThreadPage (V4 multi-pane workbench)', () => {
     }
     boundBundle.artifactNoteState.note!.bodyMarkdown = [
       '- 相关性不等于因果性',
-      '  出处：原文第 1 页 · 段落 chunk-1',
+      '  出处：原文第 2 页 · 段落 chunk-2',
     ].join('\n')
     getBundleMock.mockResolvedValue(boundBundle)
     getLearningUnitReadingMock.mockResolvedValue({
@@ -1454,6 +1499,9 @@ describe('StudyThreadPage (V4 multi-pane workbench)', () => {
           number: 1,
           sources: [],
         },
+        {
+          id: 'blk-2', text: '第 2 页的原文', section: null, chunkIds: ['chunk-2'], locationType: 'page', number: 2, sources: [],
+        },
       ],
     })
 
@@ -1467,7 +1515,9 @@ describe('StudyThreadPage (V4 multi-pane workbench)', () => {
     expect(viewTab(/建模理解/)).toHaveAttribute('aria-selected', 'true')
     expect(await screen.findByTestId('explainer-source-compare')).toBeInTheDocument()
     // 回跳目标就是那个 chunk 锚点
-    expect(document.getElementById('chunk-chunk-1')).not.toBeNull()
+    await screen.findByText('第 2 页的原文')
+    expect(document.getElementById('chunk-chunk-2')).not.toBeNull()
+    expect(document.getElementById('chunk-chunk-1')).toBeNull()
   })
 
   it('「加入复查」在既有复查会话里记一条 recall prompt，并在没有会话时如实说明 (#216 P4)', async () => {
