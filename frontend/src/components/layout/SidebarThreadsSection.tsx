@@ -11,10 +11,7 @@ import {
 } from '@/lib/api'
 import type { DocumentListResponse, LearningUnitResponse } from '@/lib/api-types'
 import {
-  createStudyThread,
   listStudyThreads,
-  nextIdempotencyKey,
-  notifyStudyThreadsChanged,
   subscribeStudyThreadsChanged,
   type StudyThreadSummary,
 } from '@/lib/clients/study-threads'
@@ -29,6 +26,8 @@ import {
   type BoundUnitReleaseRead,
   type UnitReleaseReads,
 } from '@/lib/study-thread/release-badge'
+
+import { createUnitThread } from '@/lib/study-thread/open-unit-thread'
 import { openContent } from '@/lib/workspace/open-content'
 
 export type SidebarThreadsSectionProps = {
@@ -210,17 +209,8 @@ export function SidebarThreadsSection({
     if (openingUnitId) return
     setOpeningUnitId(unit.id)
     try {
-      const created = await createStudyThread({
-        idempotencyKey: nextIdempotencyKey('open-unit'),
-        title: unit.title,
-        problemStatement: unit.summary || unit.title,
-        sourceRef: {
-          documentId: doc.id,
-          learningUnitId: unit.id,
-        },
-      })
-      notifyStudyThreadsChanged()
-      navigate(studyThreadPath(created.bundle.thread.id))
+      const threadId = await createUnitThread({ ...unit, documentId: doc.id })
+      navigate(studyThreadPath(threadId))
       onNavigate?.()
     } finally {
       setOpeningUnitId(null)

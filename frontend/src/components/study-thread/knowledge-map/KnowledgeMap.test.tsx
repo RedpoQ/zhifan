@@ -1,0 +1,145 @@
+import { fireEvent, render, screen, waitFor, within } from '@testing-library/react'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+
+import { getLearningUnits } from '@/lib/api'
+import type { LearningUnitResponse } from '@/lib/api-types'
+import { getLearningUnitRelease, type ReleaseState } from '@/lib/clients/release'
+import { createStudyThread, listStudyThreads, type StudyThreadSummary } from '@/lib/clients/study-threads'
+import { KnowledgeMapCanvas } from './KnowledgeMapCanvas'
+import { KnowledgeMapDialog } from './KnowledgeMapDialog'
+import { layoutKnowledgeMap, MAP_NODE_LIMIT } from './map-layout'
+
+vi.mock('@/lib/api', () => ({ getLearningUnits: vi.fn() }))
+vi.mock('@/lib/clients/release', () => ({ getLearningUnitRelease: vi.fn() }))
+vi.mock('@/lib/clients/study-threads', async (importOriginal) => ({
+  ...await importOriginal<typeof import('@/lib/clients/study-threads')>(),
+  createStudyThread: vi.fn(),
+  listStudyThreads: vi.fn(),
+}))
+
+function unit(id: string, title: string, keyPoints: string[] = []): LearningUnitResponse {
+  return { id, documentId: 'project', title, summary: '', sourceRefs: [], keyPoints, difficulties: [], status: 'active' }
+}
+
+function projected(learningUnitId: string, state: ReleaseState, isBlindSpot = false) {
+  return {
+    learningUnitId, state, isBlindSpot, consecutiveIndependentPasses: 0,
+    conditions: { inSessionIndependentPass: false, crossDayIndependentPasses: 0, requiredCrossDayIndependentPasses: 1 },
+  }
+}
+
+function renderDialog() {
+  const onOpenThread = vi.fn()
+  const onClose = vi.fn()
+  render(<KnowledgeMapDialog documentId="project" currentUnitId="current" onClose={onClose} onOpenThread={onOpenThread} />)
+  return { onClose, onOpenThread }
+}
+
+const dialogMethods = ['showModal', 'close'] as const
+const dialogDescriptors = dialogMethods.map((method) => Object.getOwnPropertyDescriptor(HTMLDialogElement.prototype, method))
+
+beforeEach(() => {
+  vi.resetAllMocks()
+  vi.stubGlobal('ResizeObserver', class {
+    observe() {}
+    disconnect() {}
+  })
+  Object.defineProperties(HTMLDialogElement.prototype, {
+    showModal: { configurable: true, value(this: HTMLDialogElement) { this.setAttribute('open', '') } },
+    close: { configurable: true, value(this: HTMLDialogElement) { this.removeAttribute('open') } },
+  })
+})
+
+afterEach(() => {
+  dialogMethods.forEach((method, index) => {
+    const original = dialogDescriptors[index]
+    if (original) Object.defineProperty(HTMLDialogElement.prototype, method, original)
+    else Reflect.deleteProperty(HTMLDialogElement.prototype, method)
+  })
+  vi.restoreAllMocks()
+  vi.unstubAllGlobals()
+})
+
+describe('project knowledge map', () => {
+  it('uses the unit projection, preserves verified blind spots, and keeps missing state explicit', async () => {
+    const units = [unit('current', '基础', ['概念甲']), unit('active', '练习'), unit('done', '复查'), unit('missing', '旧单元')]
+    vi.mocked(getLearningUnits).mockResolvedValue({ documentId: 'project', units, total: units.length })
+    vi.mocked(getLearningUnitRelease)
+      .mockResolvedValueOnce(projected('current', 'not_started'))
+      .mockResolvedValueOnce(projected('active', 'learning', true))
+      .mockResolvedValueOnce(projected('done', 'released'))
+      .mockRejectedValueOnce(new Error('missing'))
+    renderDialog()
+
+    await screen.findByRole('button', { name: '基础，○ 未开始' })
+    expect(screen.getByRole('button', { name: '练习，◐ 学习中 · 盲区' })).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: '复查，● 已释放' })).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: '旧单元，释放状态不可用' })).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: '概念甲，打开基础工作台' })).toBeInTheDocument()
+    expect(getLearningUnitRelease).toHaveBeenCalledTimes(4)
+  })
+
+  it('opens the matching workbench by Enter and uses all pages of the thread list before creating', async () => {
+    const units = [unit('target', '目标单元', ['目标概念'])]
+    vi.mocked(getLearningUnits).mockResolvedValue({ documentId: 'project', units, total: 1 })
+    vi.mocked(getLearningUnitRelease).mockResolvedValue(projected('target', 'consolidating'))
+    vi.mocked(listStudyThreads)
+      .mockResolvedValueOnce({ threads: [], nextCursor: 'more' })
+      .mockResolvedValueOnce({
+        nextCursor: null,
+        threads: [{ id: 'existing', sourceRef: { documentId: 'project', learningUnitId: 'target' } } as StudyThreadSummary],
+      })
+    const { onOpenThread, onClose } = renderDialog()
+    const concept = await screen.findByRole('button', { name: '目标概念，打开目标单元工作台' })
+    expect(concept).toHaveAttribute('tabindex', '0')
+    fireEvent.keyDown(concept, { key: 'Enter' })
+    await waitFor(() => expect(onOpenThread).toHaveBeenCalledWith('existing'))
+    expect(listStudyThreads).toHaveBeenLastCalledWith(expect.objectContaining({ cursor: 'more' }))
+    expect(createStudyThread).not.toHaveBeenCalled()
+    expect(onClose).toHaveBeenCalledOnce()
+  })
+
+  it('reads release states only for the current page and never drops a node', async () => {
+    const units = Array.from({ length: MAP_NODE_LIMIT + 1 }, (_, index) => unit(String(index), '单元 ' + index))
+    vi.mocked(getLearningUnits).mockResolvedValue({ documentId: 'project', units, total: units.length })
+    vi.mocked(getLearningUnitRelease).mockImplementation(async (id) => projected(id, 'not_started'))
+    renderDialog()
+    const canvas = await screen.findByRole('group', { name: '知识导图画布' })
+    expect(within(canvas).getAllByRole('button')).toHaveLength(MAP_NODE_LIMIT)
+    expect(vi.mocked(getLearningUnitRelease).mock.calls.map(([id]) => id)).not.toContain(String(MAP_NODE_LIMIT))
+    fireEvent.click(screen.getByRole('button', { name: '下一页' }))
+    expect(await screen.findByRole('button', { name: '单元 ' + MAP_NODE_LIMIT + '，○ 未开始' })).toBeInTheDocument()
+    expect(within(screen.getByRole('group', { name: '知识导图画布' })).getAllByRole('button')).toHaveLength(1)
+  })
+
+  it('keeps the parent on each continuation page of a single oversized branch', () => {
+    const labels = Array.from({ length: MAP_NODE_LIMIT + 1 }, (_, index) => '概念 ' + index)
+    const pages = layoutKnowledgeMap([unit('big', '长单元', labels)])
+    expect(pages.map(({ branches }) => branches[0].parent.label)).toEqual(['长单元', '长单元'])
+    expect(pages.flatMap(({ branches }) => branches[0].children.map(({ label }) => label))).toEqual(labels)
+    expect(pages.every(({ branches }) => branches[0].children.length + 1 <= MAP_NODE_LIMIT)).toBe(true)
+  })
+
+  it('zooms with the wheel, pans the background, resets, and opens a clicked node', () => {
+    const target = unit('target', '目标单元')
+    const onOpen = vi.fn()
+    render(<KnowledgeMapCanvas page={layoutKnowledgeMap([target])[0]} releases={new Map()} busy={false} onOpen={onOpen} />)
+    const canvas = screen.getByRole('group', { name: '知识导图画布' })
+    const transform = () => canvas.firstElementChild?.getAttribute('transform')
+    const centered = transform()
+    fireEvent.wheel(canvas, { deltaY: -100, clientX: 330, clientY: 220 })
+    expect(transform()).not.toBe(centered)
+    expect(transform()).toContain('scale(1.173')
+    const zoomed = transform()
+    Object.assign(canvas, { setPointerCapture: vi.fn() })
+    fireEvent.pointerDown(canvas, { pointerId: 1, button: 0, clientX: 5, clientY: 5 })
+    fireEvent.pointerMove(canvas, { pointerId: 1, clientX: 50, clientY: 50 })
+    fireEvent.pointerUp(canvas, { pointerId: 1, clientX: 50, clientY: 50 })
+    expect(transform()).not.toBe(zoomed)
+    expect(transform()).toContain('scale(1.173')
+    fireEvent.click(screen.getByRole('button', { name: '居中并重置' }))
+    expect(transform()).toBe(centered)
+    fireEvent.click(within(canvas).getByRole('button', { name: /目标单元/ }))
+    expect(onOpen).toHaveBeenCalledWith(target)
+  })
+})

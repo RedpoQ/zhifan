@@ -10,15 +10,20 @@
 # acceptance port is free, because browser runs are serial even when worktrees
 # are not.
 #
-# Nothing here writes, prunes, removes or fetches. Exit codes: 0 = report
-# produced, 1 = BLOCKED, 2 = USAGE.
+# Nothing here writes, prunes, removes or fetches unless --remove-merged is
+# passed; that flag only removes worktrees whose branch is already an ancestor of
+# main and whose tree has no changes, and it deletes their branches with
+# `git branch -d`. Exit codes: 0 = report produced, 1 = BLOCKED, 2 = USAGE.
 
 set -euo pipefail
 export GIT_OPTIONAL_LOCKS=0
 
 usage() {
   echo "USAGE: $*" >&2
-  echo "  scripts/worktree-audit.sh" >&2
+  echo "  scripts/worktree-audit.sh [--remove-merged]" >&2
+  echo "  --remove-merged  after the report, remove every worktree that is merged" >&2
+  echo "                   into main and has no changes, then delete its branch" >&2
+  echo "                   with git branch -d (never -D). Refuses anything else." >&2
   exit 2
 }
 
@@ -55,7 +60,13 @@ port_state() {
   fi
 }
 
-[ $# -eq 0 ] || usage "expected no arguments, got $#"
+remove_merged=0
+for argument in "$@"; do
+  case "$argument" in
+    --remove-merged) remove_merged=1 ;;
+    *) usage "unknown argument: $argument" ;;
+  esac
+done
 command -v python3 >/dev/null 2>&1 || blocked "python3 is required to check acceptance ports"
 git rev-parse --is-inside-work-tree >/dev/null 2>&1 || blocked "not inside a Git worktree"
 
@@ -211,7 +222,49 @@ else
   for entry in "${deletable[@]}"; do
     echo "  ${entry%%|*}  [${entry##*|}]"
   done
-  echo "  removal needs explicit approval: git worktree remove <path> && git branch -d <branch>"
+  if [ "$remove_merged" = 1 ]; then
+    removed_count=0
+    failed_count=0
+    for entry in "${deletable[@]}"; do
+      path="${entry%%|*}"
+      branch="${entry##*|}"
+      # Re-check right before acting: the report above may be seconds old.
+      if [ "$path" = "$MAIN_CHECKOUT" ]; then
+        echo "  SKIP $path (main checkout)" >&2
+        failed_count=$((failed_count + 1))
+        continue
+      fi
+      if [ -n "$(git -C "$path" status --porcelain 2>/dev/null)" ]; then
+        echo "  SKIP $path (dirty since the report)" >&2
+        failed_count=$((failed_count + 1))
+        continue
+      fi
+      if ! git -C "$REPO_ROOT" merge-base --is-ancestor "$branch" main 2>/dev/null; then
+        echo "  SKIP $path (branch $branch is not merged into main)" >&2
+        failed_count=$((failed_count + 1))
+        continue
+      fi
+      if git -C "$REPO_ROOT" worktree remove "$path" 2>/dev/null; then
+        if git -C "$REPO_ROOT" branch -d "$branch" >/dev/null 2>&1; then
+          echo "  removed $path [$branch]"
+          removed_count=$((removed_count + 1))
+        else
+          echo "  removed $path but kept branch $branch (not merged or checked out elsewhere)" >&2
+          failed_count=$((failed_count + 1))
+        fi
+      else
+        echo "  FAILED to remove $path" >&2
+        failed_count=$((failed_count + 1))
+      fi
+    done
+    echo "  removed $removed_count worktree(s); $failed_count left behind"
+    if [ "$failed_count" -gt 0 ]; then
+      exit 1
+    fi
+  else
+    echo "  removal needs explicit approval: rerun with --remove-merged, or"
+    echo "  git worktree remove <path> && git branch -d <branch>"
+  fi
 fi
 
 prunable="$(git -C "$REPO_ROOT" worktree prune -n -v 2>&1 || true)"

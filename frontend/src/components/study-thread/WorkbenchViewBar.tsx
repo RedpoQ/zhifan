@@ -3,9 +3,7 @@
  *
  * 唯一职责：把「当前视图」渲染成一组标签，并在点击时回调。视图的顺序、编号、
  * 文案与快捷键数字**不在这里定义**（`lib/study-thread/workbench-view.ts` 是唯一所有者）。
- *
- * `导图` 是占位入口：可缩放全景导图归「学习闭环 C」，这里不放一个点了没反应的
- * 按钮——它是 disabled 的，并且悬停提示说明原因。
+ * 「导图」在现有视图旁打开项目导图。
  */
 import { GitBranch } from 'lucide-react'
 
@@ -19,15 +17,15 @@ import {
   type WorkbenchViewId,
 } from '@/lib/study-thread/workbench-view'
 
-export const MAP_VIEW_UNAVAILABLE_HINT = '导图在「学习闭环 C」提供，当前版本还没有这个入口。'
-
 export function WorkbenchViewBar({
   active,
   onSelect,
+  onOpenMap,
   statuses,
 }: {
   active: WorkbenchViewId
   onSelect: (view: WorkbenchViewId) => void
+  onOpenMap: () => void
   /**
    * 每个视图的内容状态词（「已就绪」「未写」…）。相位与文案的唯一所有者仍是
    * `lib/study-thread/pane-content-state.ts`；这里只负责显示，没有内容状态时
@@ -81,8 +79,8 @@ export function WorkbenchViewBar({
       <Button
         type="button"
         variant="ghost"
-        disabled
-        title={MAP_VIEW_UNAVAILABLE_HINT}
+        aria-haspopup="dialog"
+        onClick={onOpenMap}
         data-testid="workbench-view-map"
         className="h-8 min-h-8 shrink-0 gap-1 whitespace-nowrap px-3 text-xs"
       >
