@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from 'react'
 import { createPortal } from 'react-dom'
-import { Link, useParams, useSearchParams } from 'react-router-dom'
+import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom'
 import { Calendar, SlidersHorizontal, Sparkles } from 'lucide-react'
 
 import { useTopNavSlot } from '@/components/layout/TopNavSlotContext'
@@ -10,8 +10,10 @@ import { SelectionToolbar } from '@/components/study-thread/SelectionToolbar'
 import { ThreadPitfallNotesPane } from '@/components/study-thread/ThreadPitfallNotesPane'
 import { ThreadChallengeSection } from '@/components/study-thread/ThreadChallengeSection'
 import { ThreadExplainPane } from '@/components/study-thread/ThreadExplainPane'
+import type { SourceJump } from '@/components/study-thread/ThreadSourcePane'
 import { ThreadPracticePackPane } from '@/components/study-thread/ThreadPracticePackPane'
 import { WorkbenchViewBar } from '@/components/study-thread/WorkbenchViewBar'
+import { KnowledgeMapDialog } from '@/components/study-thread/knowledge-map/KnowledgeMapDialog'
 import { Button } from '@/components/ui/button'
 import { Icon } from '@/components/ui/icon'
 import { SURFACE_SECTION } from '@/components/ui/surface'
@@ -29,7 +31,7 @@ import {
   type StudyThreadBundle,
   type StudyThreadSourceRef,
 } from '@/lib/clients/study-threads'
-import { THREADS_PATH } from '@/lib/routes'
+import { THREADS_PATH, studyThreadPath } from '@/lib/routes'
 import {
   snapshotFromSaved,
   type ChallengeSnapshot,
@@ -103,7 +105,11 @@ export function StudyThreadPage() {
 }
 
 function StudyThreadWorkspace({ threadId }: { threadId: string }) {
+  const navigate = useNavigate()
   const [searchParams] = useSearchParams()
+  const [mapOpen, setMapOpen] = useState(false)
+  const closeMap = useCallback(() => setMapOpen(false), [])
+  const openThreadFromMap = useCallback((id: string) => navigate(studyThreadPath(id)), [navigate])
   const explicitTab = searchParams.get('tab')
 
   const [bundle, setBundle] = useState<StudyThreadBundle | null>(null)
@@ -151,6 +157,7 @@ function StudyThreadWorkspace({ threadId }: { threadId: string }) {
   const [reviewNotice, setReviewNotice] = useState<string | null>(null)
   /** 视图 1 的原文对照开合：页面持有，锚点回跳要能把它打开。 */
   const [sourceCompareOpen, setSourceCompareOpen] = useState(false)
+  const [sourceJump, setSourceJump] = useState<(SourceJump & { threadId: string }) | undefined>()
   const pitfallCandidates = usePitfallCandidates(threadId)
 
   const selectView = useCallback(
@@ -374,14 +381,18 @@ function StudyThreadWorkspace({ threadId }: { threadId: string }) {
     [appendToNote],
   )
 
+  const openSourceAtChunk = useCallback((chunkId: string | null | undefined) => {
+    selectView('model')
+    setSourceCompareOpen(true)
+    if (chunkId && bundle) {
+      setSourceJump((previous) => ({ threadId: bundle.thread.id, chunkId, request: (previous?.request ?? 0) + 1 }))
+    }
+  }, [bundle, selectView])
+
   const jumpToSourceChunk = useCallback(() => {
     const chunkId = bundle?.sourceState.source?.chunkId
-    if (!chunkId) return
-    selectView('model')
-    requestAnimationFrame(() => {
-      document.getElementById(`chunk-${chunkId}`)?.scrollIntoView?.({ block: 'start' })
-    })
-  }, [bundle, selectView])
+    if (chunkId) openSourceAtChunk(chunkId)
+  }, [bundle, openSourceAtChunk])
 
   useEffect(() => {
     if (!bundle) return
@@ -486,12 +497,7 @@ function StudyThreadWorkspace({ threadId }: { threadId: string }) {
 
   /** 锚点回跳：切回视图 1、展开原文对照，并滚到那个 chunk。 */
   function handleOpenAnchor(anchor: PitfallAnchor) {
-    selectView('model')
-    setSourceCompareOpen(true)
-    if (!anchor.chunkId) return
-    requestAnimationFrame(() => {
-      document.getElementById(`chunk-${anchor.chunkId}`)?.scrollIntoView?.({ block: 'start' })
-    })
+    openSourceAtChunk(anchor.chunkId)
   }
 
   /**
@@ -659,7 +665,7 @@ function StudyThreadWorkspace({ threadId }: { threadId: string }) {
       </div>
 
       <div className="flex shrink-0 items-center gap-2">
-        <WorkbenchViewBar active={view} onSelect={selectView} statuses={viewStatuses} />
+        <WorkbenchViewBar active={view} onSelect={selectView} onOpenMap={() => setMapOpen(true)} statuses={viewStatuses} />
         {!topNavSlot && (
           <Button
             type="button"
@@ -678,6 +684,15 @@ function StudyThreadWorkspace({ threadId }: { threadId: string }) {
   return (
     <div className="flex h-full min-h-0 w-full flex-col bg-[var(--paper)]">
       {topNavSlot ? createPortal(topbarToolbar, topNavSlot) : null}
+      {mapOpen && (
+        <KnowledgeMapDialog
+          key={sourceState.source?.documentId}
+          documentId={sourceState.source?.documentId ?? null}
+          currentUnitId={learningUnitId}
+          onClose={closeMap}
+          onOpenThread={openThreadFromMap}
+        />
+      )}
       {(!topNavSlot || editingMeta) && (
         <header className="shrink-0 border-b border-[var(--border)] bg-[var(--panel-bg)] px-3 py-2 sm:px-4">
           {!topNavSlot ? topbarToolbar : null}
@@ -785,7 +800,11 @@ function StudyThreadWorkspace({ threadId }: { threadId: string }) {
                     void handleAskCoachAboutExcerpt(payload)
                   }}
                   sourceOpen={sourceCompareOpen}
-                  onSourceOpenChange={setSourceCompareOpen}
+                  sourceJump={sourceJump?.threadId === thread.id ? sourceJump : undefined}
+                  onSourceOpenChange={(open) => {
+                    setSourceCompareOpen(open)
+                    if (!open) setSourceJump(undefined)
+                  }}
                 />
               </SelectionToolbar>
 

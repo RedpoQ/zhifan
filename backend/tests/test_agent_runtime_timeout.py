@@ -31,6 +31,7 @@ from typing import Callable
 
 import pytest
 
+from app.services.agent.child_env import child_environment
 from app.services.agent.dsh_runtime import DshRuntime, DshRuntimeConfig
 from app.services.agent.runtime_adapter import FinishReason, RuntimeStartRequest
 from tests.test_agent_dsh_runtime import (
@@ -52,16 +53,9 @@ def _launch_via_interpreter(monkeypatch: pytest.MonkeyPatch) -> None:
 
 
 def _environment(mode: str) -> dict[str, str]:
-    environment = {"FAKE_DSH_MODE": mode}
-    if os.name == "nt":
-        # The fake runtime is a CPython process, so it needs the few Windows
-        # variables the interpreter's loader reads. The adapter's env stays a
-        # whitelist - nothing here comes from inheriting os.environ.
-        for name in ("SYSTEMROOT", "SystemRoot", "TEMP", "TMP"):
-            value = os.environ.get(name)
-            if value:
-                environment[name] = value
-    return environment
+    # The fixture is a CPython process, so the child needs the platform variables
+    # its loader reads. The list has one owner (``child_env``).
+    return child_environment({"FAKE_DSH_MODE": mode})
 
 
 def _process_exited(pid: int) -> bool:
