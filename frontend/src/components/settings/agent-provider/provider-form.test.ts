@@ -5,6 +5,7 @@ import {
   emptyProviderForm,
   formValuesFromProvider,
   parseModelIds,
+  settleDefaultModel,
   toProviderRequest,
   validateProviderForm,
 } from './provider-form'
@@ -41,7 +42,7 @@ describe('validateProviderForm', () => {
     })
   })
 
-  it('rejects a baseUrl without http(s) and a current model outside the list', () => {
+  it('rejects a baseUrl without http(s)', () => {
     const errors = validateProviderForm({
       ...emptyProviderForm(),
       name: 'Local',
@@ -50,7 +51,8 @@ describe('validateProviderForm', () => {
       currentModelId: 'model-b',
     })
     expect(errors.baseUrl).toContain('http://')
-    expect(errors.currentModelId).toBe('默认模型必须在可用模型列表中')
+    // 默认模型不在清单里是保存时要顺延的事，不是错误（#212 裁决 2026-11-29）。
+    expect(errors).toEqual({ baseUrl: expect.stringContaining('http://') })
   })
 
   it('accepts a complete form', () => {
@@ -63,6 +65,47 @@ describe('validateProviderForm', () => {
         currentModelId: 'model-b',
       }),
     ).toEqual({})
+  })
+})
+
+describe('settleDefaultModel', () => {
+  it('moves a stale default to the first enabled model and reports the change', () => {
+    const values = {
+      ...emptyProviderForm(),
+      modelsText: 'deepseek-flash',
+      currentModelId: 'deepseek-v4-pro',
+    }
+    const settled = settleDefaultModel(values)
+
+    expect(settled.values.currentModelId).toBe('deepseek-flash')
+    expect(settled.adjustment).toEqual({ from: 'deepseek-v4-pro', to: 'deepseek-flash' })
+    // 表单状态是 React 的：纯函数只能返回新值，不能就地改。
+    expect(values.currentModelId).toBe('deepseek-v4-pro')
+  })
+
+  it('leaves an enabled default and an unset default alone', () => {
+    const enabled = settleDefaultModel({
+      ...emptyProviderForm(),
+      modelsText: 'a\nb',
+      currentModelId: 'b',
+    })
+    expect(enabled.values.currentModelId).toBe('b')
+    expect(enabled.adjustment).toBeNull()
+
+    const unset = settleDefaultModel({ ...emptyProviderForm(), modelsText: 'a', currentModelId: '' })
+    expect(unset.values.currentModelId).toBe('')
+    expect(unset.adjustment).toBeNull()
+  })
+
+  it('does not invent a default when the list is empty', () => {
+    const settled = settleDefaultModel({
+      ...emptyProviderForm(),
+      modelsText: '  ',
+      currentModelId: 'gone',
+    })
+    expect(settled.values.currentModelId).toBe('')
+    // 零模型由 `errors.models` 拦下，这里没有可提示的「改为」。
+    expect(settled.adjustment).toBeNull()
   })
 })
 

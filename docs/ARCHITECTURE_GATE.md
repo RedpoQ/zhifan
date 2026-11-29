@@ -16,11 +16,53 @@
 | G10 | `app/api` 不得依赖 `app/storage` | 已实现，14 条登记例外（6 个模块 / 14 个导入点，见 `ARCHITECTURE_CONTRACT.md` §4.1，只许收缩） |
 | G11 | `app/**/*.py` 物理行数预算：未登记文件 ≤800 行；登记文件不得超过 `architecture_baseline_g11.json` 的当前行数上限（20 个文件，只许收缩；拆分后变小或删除无需改基线） | 已实现，20 条历史债务 |
 | G12 | Agent 子进程的显式 `env` 必须由 `app/services/agent/child_env.py` 的 `child_environment()` 生成 | 已实现，无豁免 |
-| G4 | `review_tasks` 状态推导只在 Review 服务内 | 未实现 |
-| G5 | review 域 GET 必须使用只读连接 | 未实现 |
+| G4 | `review_tasks` 状态推导只在 Review 服务内 | 已实现，基线为空（排除来自「Review 服务模块」的定义，不是豁免） |
+| G5 | review 域 GET 必须使用只读连接 | 已实现，基线为空（范围来自「review 域 API 模块」的定义，不是豁免） |
 | G7 | 不得跨模块导入 `app` 内私有符号；私有为单下划线开头且非 dunder，包重导出不改变私有性，跨模块星号导入一律违规 | 已实现，4 条登记债务（只许收缩） |
 
-G4/G5 需要先确定各自的检测语义，不在 v1 内。
+G4/G5 的检测语义见下两节。两者基线现在为空：合规来自「哪些模块算 Review 服务 / review 域
+API 模块」的定义，而不是逐条豁免；给它们新增基线条目等同于放宽规则，需要评审说明。
+
+### G4 检测语义
+
+- **状态值**：`schema.sql` 的 `CHECK` 约束列出的四个 `review_tasks` 状态——`pending` /
+  `in_progress` / `awaiting_validation` / `validated`。两种写法等价：字符串字面量，或末段名字等于
+  该值大写的引用（`PENDING`、`review_task_service.VALIDATED`）。
+- **Review 服务**（唯一允许推导的位置，按 `ARCHITECTURE_CONTRACT.md` §2 与 §4.6.1）：
+  `app/services/review_task_service.py`（reconcile 决策与 start/complete 转换）、
+  `app/services/review_validation_service.py`（E2 转换）、`app/services/recall_service.py`
+  （回忆型 `review_tasks`）。排除按模块定义执行，不是基线豁免。
+- **推导形态**：条件结构产出一个状态值——`if`/`elif`/`else` 或 `match`/`case` 分支里的 `return`
+  或赋值右值含状态值（嵌在调用实参里也算）；三元表达式（`IfExp`）任一支含状态值；字典字面量
+  的 value 含状态值（状态转移表）。
+- **相关性门槛**：所在函数体内（模块级代码看模块体，嵌套函数各自成域）至少出现**两个不同**的状态
+  值。只出现一个通常是把常量递给写入点，不是推导。
+- 不算（有意不抓）：裸调用语句里的实参常量（`insert_weakness_item(..., review_status="pending")`）；
+  只判定不产出状态的守卫（`if status not in (...)` 之后 raise / rollback）；把 `status` 映射成
+  非状态词表的只读投影（`legacy_review_adapter._verification` 的 `verified_this_round`）；SQL
+  字符串里的状态值（G3 与评审负责）；其它域复用 `pending` 的写法（credential 槽位、生成题目 id、
+  goal 任务状态）。
+- key 为 `<模块相对路径> -> <函数名>`；同一函数内多处推导按行号升序追加 `#2`、`#3`。
+
+### G5 检测语义
+
+- **review 域 API 模块**：`app/api` 下文件名以 `review_` 开头的模块（当前 `review_tasks.py`、
+  `review_sessions.py`）。规则只判这些文件里的 GET 处理器。
+- **GET 处理器**：模块级函数，装饰器形如 `@<x>.get(...)`，或 `@<x>.api_route(..., methods=[...])`
+  且 `methods` 里含 `GET`（大小写不敏感）。
+- **只读连接入口**：本仓库实际存在两个，都在 `app/storage/database.py`，并由 `app.storage`
+  重导出：`get_readonly_connection(...)`（`?mode=ro`，缺库即报错）与 `readonly_connection(...)`
+  （前者的关闭上下文管理器）。任何只读读取都经这一处实现；服务层的只读包装（如
+  `recall_service.readonly`）也都包在这两个之上。
+- **写连接入口**：`connection(...)`（可写上下文管理器）、`get_connection(...)`（裸可写连接）、
+  `init_database(...)`（创建/迁移存储），从 `app.storage` 或 `app.storage.database` 导入。
+- **违规**：GET 处理器体内出现写入口的调用，三种写法都算：直接导入名（`connection(...)`，含
+  `as` 重命名）、模块属性（`database.connection(...)`）、完整点号路径
+  （`app.storage.database.connection(...)`）。
+- key 为 `<模块相对路径> -> <处理器名>`；同一处理器内多处写入口按行号升序追加 `#2`、`#3`。
+- 抓不到：处理器调用的服务函数内部打开写连接（读写选择在那个服务里）；`getattr`/`importlib`/`exec`
+  取得的工厂或作为参数传入的工厂；裸 `sqlite3.connect`（G8 负责）；`add_api_route` 或运行期拼装的
+  路由。
 
 ### G7 检测语义
 
@@ -50,7 +92,7 @@ G12 识别直接导入及导入别名。它不追踪动态调用、位置参数�
 - 每条规则必须带负向测试：把同一个函数指向 `tmp_path` 下的合成目录树，证明注入
   违规后检测器确实失败。没有负向测试的规则不算门禁。
 - `Violation.key` 是对照基线的稳定身份，`path:line` 只给人看。基线里已有的条目必须
-  用能承受无关改动的 key（格式见下节「key 粒度」）。G2/G3/G6/G8/G9 的基线现在为空，对应
+  用能承受无关改动的 key（格式见下节「key 粒度」）。G2/G3/G4/G5/G6/G8/G9 的基线现在为空，对应
   测试还断言它保持为空；给这几条规则新增豁免是一次需要评审的改动：同时改
   `architecture_baseline.json` 和那条断言，并把 key 换成稳定形式。G10 的基线不是空表，
   而是合同 §4.1 登记的 14 个只读例外——它只许收缩，不新增；`assert_no_unexpected` 的
@@ -100,7 +142,16 @@ bash scripts/verify.sh backend --test tests/test_health.py
 bash scripts/verify.sh backend --full
 ```
 
-修改门禁规则或基线时，按 `docs/TEST_GATE.md` 使用全量后端验证，避免在全量验证前重复执行门禁。
+修改门禁规则或基线时，按 `docs/TEST_GATE.md` 使用全量后端验证。不要再先单独跑
+几个门禁文件、再跑全量套件；那会重复执行同一批测试。
+
+注意：`scripts/verify.sh` 里的 `ARCH_GATES` 数组（定向 `backend --test` 会附带的门禁文件）
+目前列出 G1-G3/G6-G11 所在的四个文件与 G12 的 `test_architecture_gate_child_env.py`，另有一个
+`BACKEND_SMOKES`（`test_agent_dsh_loader.py`）；G4/G5 的门禁文件
+（`test_architecture_gate_review_status.py`、`test_architecture_gate_review_reads.py`）按
+`scripts/plan-verification.py` 的 `test_architecture_gate_*` 规则参与全量后端验证，改基线或改这
+两条规则时 `changed`/`backend --full` 会跑到它们，定向 `--test` 不会自动带上。数组的更新属于
+ scripts 所有者的改动。
 
 ## 基线
 
@@ -119,6 +170,15 @@ bash scripts/verify.sh backend --full
 - 跨仓库、跨进程的耦合；
 - G7 只检测导入语句，不检测 `import app.b` 后通过 `app.b._name` 访问私有符号，也不解析赋值、`getattr` 或动态导入；星号导入采取保守失败策略；
 - G11 只检测 `app` 下已提交的 `.py` 文件物理行数，不检测复杂度、职责数量、测试/脚本体积，也不限制单行长度。
+- G4 只抓「条件结构分支 / 三元分支 / 字典字面量 value 里出现状态值」且所在函数体至少出现两个不同状态值
+  的写法。抓不到：条件在该函数外算好后作为参数传入（`_pick(cond)`）、状态转移表放在模块级常量而读取
+  发生在另一个函数、状态值由 `getattr`/配置/运行期字符串拼出、以及把变量改名成 `state` 后只能人工看出
+  语义的推导。G4 也不判断推导的**正确性**（合法性、前置条件），那些仍按 `ARCHITECTURE_CONTRACT.md`
+  §4.6.1 由评审负责。
+- G5 只判断 review 域 API 模块里的 GET 处理器是否**直接**调用写连接入口。处理器调用的服务函数在内部
+  开可写连接时看不见；`getattr(module, "connection")`、作为参数传入的工厂、`importlib`/`exec` 取得的
+  入口同样看不见；裸 `sqlite3.connect` 由 G8 负责；`add_api_route` 与非装饰器注册的路由不在范围内。
+  它也不检查事务：只读连接上再手写 `BEGIN;`（§4.2 已登记的 8 处债务）不在本规则内。
 
 规则自身的范围限制也要如实写在这里：
 

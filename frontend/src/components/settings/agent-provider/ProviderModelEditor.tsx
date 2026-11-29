@@ -41,8 +41,6 @@ interface ProviderModelEditorProps {
   recommendedModels: string[]
   /** 校验错误：仅在零模型时出现。 */
   error?: string
-  /** 默认模型字段的校验错误（如默认 id 已不在启用集合里）：必须紧贴默认读数显示。 */
-  defaultError?: string
   onSetDefault: (id: string) => void
   onRemove: (id: string) => void
   onAdd: (id: string) => void
@@ -58,7 +56,6 @@ export function ProviderModelEditor({
   defaultModelId,
   recommendedModels,
   error,
-  defaultError,
   onSetDefault,
   onRemove,
   onAdd,
@@ -91,25 +88,10 @@ export function ProviderModelEditor({
           已启用模型
           <span className="ml-1 font-normal text-[var(--secondary)]">（{enabledModels.length}）</span>
         </span>
-        <span
-          data-testid="default-model-readout"
-          className={defaultError ? 'text-[var(--error-text)]' : 'text-[var(--secondary)]'}
-        >
+        <span data-testid="default-model-readout" className="text-[var(--secondary)]">
           默认：{defaultModelId || '未设置'}
         </span>
       </div>
-
-      {/* 拦下保存的原因必须给出去处：只把 `aria-invalid` 摆在输入框上，用户看不到为什么按钮没反应。 */}
-      {defaultError ? (
-        <p
-          id={`${fieldId}-default-model-error`}
-          role="alert"
-          data-testid="default-model-error"
-          className="rounded-control bg-[var(--error-bg)] px-3 py-2 text-xs leading-relaxed text-[var(--error-text)]"
-        >
-          {defaultError}
-        </p>
-      ) : null}
 
       {showFilter ? (
         <div className="flex items-center gap-2 rounded-control border border-[var(--field-border)] bg-[var(--panel-bg)] px-2 py-2 focus-within:outline-2 focus-within:outline-offset-2 focus-within:outline-[var(--ring)]">

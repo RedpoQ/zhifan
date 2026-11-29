@@ -1,9 +1,16 @@
 """Release projections over existing learning facts."""
-from fastapi import APIRouter, HTTPException
+from fastapi import APIRouter, HTTPException, Query
 
 from app.services import release_projection_service as service
 
 router = APIRouter(tags=["release"])
+
+
+@router.get("/review/today", response_model=service.TodayReviews)
+def get_today_reviews(
+    limit: int = Query(default=service.DAILY_REVIEW_LIMIT, ge=1, le=service.DAILY_REVIEW_LIMIT),
+) -> service.TodayReviews:
+    return service.read_today_reviews(limit=limit)
 
 
 @router.get("/learning-units/{learning_unit_id}/release", response_model=service.UnitRelease)

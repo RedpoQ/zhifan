@@ -206,6 +206,10 @@ CHANGED_PATHS=""
 FALLBACK=false
 REASON=""
 
+# Backend full-suite parallelism (pytest-xdist). 4 by default because CI runs
+# three jobs on one host; BACKEND_JOBS=1 is the serial fallback.
+BACKEND_JOBS="${BACKEND_JOBS:-4}"
+
 set_explicit_plan() {
   RUN_DOCS=0
   RUN_BACKEND=0
@@ -300,6 +304,7 @@ render_plan() {
   printf 'backend_scope=%s\n' "$BACKEND_SCOPE"
   printf 'backend_tests=%s\n' "$backend_csv"
   printf 'backend_architecture_gates=%s\n' "$([ "$RUN_BACKEND" -eq 1 ] && echo once || echo none)"
+  printf 'backend_jobs=%s\n' "$BACKEND_JOBS"
   printf 'run_frontend=%s\n' "$([ "$RUN_FRONTEND" -eq 1 ] && echo true || echo false)"
   printf 'frontend_scope=%s\n' "$FRONTEND_SCOPE"
   printf 'frontend_tests=%s\n' "$frontend_csv"
@@ -313,6 +318,11 @@ if [ "$MODE" = changed ]; then
 else
   set_explicit_plan
 fi
+
+case "$BACKEND_JOBS" in
+  ''|*[!0-9]*) usage "BACKEND_JOBS must be a positive integer, got '$BACKEND_JOBS'" ;;
+esac
+[ "$BACKEND_JOBS" -ge 1 ] || usage "BACKEND_JOBS must be >= 1, got '$BACKEND_JOBS'"
 
 if [ "$DRY_RUN" -eq 1 ]; then
   render_plan
@@ -362,7 +372,12 @@ backend_targeted() {
 }
 
 backend_full() {
-  bash "$ROOT/scripts/backend-python.sh" -m pytest --durations=25
+  local -a parallel=()
+  # loadfile keeps one test file on one worker, so module-scoped state and
+  # per-file ordering stay coherent. BACKEND_JOBS=1 runs the command unchanged.
+  [ "$BACKEND_JOBS" -le 1 ] || parallel=(-n "$BACKEND_JOBS" --dist loadfile)
+  bash "$ROOT/scripts/backend-python.sh" -m pytest --durations=25 \
+    ${parallel[@]+"${parallel[@]}"}
 }
 
 frontend_targeted() {

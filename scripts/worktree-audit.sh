@@ -24,7 +24,8 @@
 # worktree.
 #
 # Nothing here writes, prunes, removes or fetches. Exit codes: 0 = report
-# produced, 1 = BLOCKED, 2 = USAGE.
+# produced, 1 = BLOCKED, 2 = USAGE. With --check-overlap, exit 3 means
+# the current worktree overlaps another owner.
 #
 # With --remove-merged the audit also acts: it removes exactly the worktrees the
 # report marks deletable, after re-checking each one, and deletes the branch with
@@ -36,7 +37,9 @@ export GIT_OPTIONAL_LOCKS=0
 
 usage() {
   echo "USAGE: $*" >&2
-  echo "  scripts/worktree-audit.sh [--remove-merged]" >&2
+  echo "  scripts/worktree-audit.sh [--remove-merged | --check-overlap]" >&2
+  echo "  --check-overlap  fail if the current worktree shares changed paths" >&2
+  echo "                   with another active worktree." >&2
   echo "  --remove-merged  after the report, remove every worktree that is merged" >&2
   echo "                   into main and has no changes, then delete its branch" >&2
   echo "                   with git branch -d (never -D). Refuses anything else." >&2
@@ -77,9 +80,12 @@ port_state() {
 }
 
 remove_merged=0
+check_overlap=0
+[ "$#" -le 1 ] || usage "choose one audit mode"
 for argument in "$@"; do
   case "$argument" in
     --remove-merged) remove_merged=1 ;;
+    --check-overlap) check_overlap=1 ;;
     *) usage "unknown argument: $argument" ;;
   esac
 done
@@ -166,12 +172,13 @@ changed_paths() {
   local entry
 
   if [ "$merged" = "no" ]; then
-    git -C "$path" diff --name-only -z --no-renames "$base" "$head" -- 2>/dev/null || true
+    git -C "$path" diff --name-only -z --no-renames "$base" "$head" -- || return
   fi
-  git -C "$path" status --porcelain=v1 -z --untracked-files=all --no-renames 2>/dev/null \
+  git -C "$path" status --porcelain=v1 -z --untracked-files=all --no-renames \
     | while IFS= read -r -d '' entry; do
         printf '%s\0' "${entry:3}"
-      done || true
+      done || return
+  printf '\0'
 }
 
 for record in "${records[@]}"; do
@@ -226,17 +233,30 @@ for record in "${records[@]}"; do
   fi
 
   owner_id=${#worktree_owners[@]}
+  if [ "$path" = "$REPO_ROOT" ]; then
+    current_owner="$owner_id"
+  fi
   worktree_owners+=("$display  [$branch]")
   if [ "$dirty" != 0 ]; then
     dirty_worktrees+=("$display  [$branch]")
   fi
   declare -A seen_paths=()
+  ownership_merged="$merged"
+  if [ "$path" = "$MAIN_CHECKOUT" ] && [ "$base" != "$head" ]; then
+    ownership_merged=no
+  fi
+  paths_complete=0
   while IFS= read -r -d '' changed_path; do
+    if [ -z "$changed_path" ]; then
+      paths_complete=1
+      break
+    fi
     if [ -z "${seen_paths[$changed_path]+present}" ]; then
       seen_paths["$changed_path"]=1
       path_owners["$changed_path"]="${path_owners[$changed_path]:-}$owner_id "
     fi
-  done < <(changed_paths "$path" "$base" "$head" "$merged")
+  done < <(changed_paths "$path" "$base" "$head" "$ownership_merged")
+  [ "$paths_complete" -eq 1 ] || blocked "cannot read changed paths in $path"
 
   printf '%-44s %-30s %-9s %-9s %-7s %-7s %s\n' \
     "$display" "$branch" "$(short_sha "$head")" "$(short_sha "$base")" \
@@ -250,8 +270,15 @@ if [ ${#dirty_worktrees[@]} -ne 0 ]; then
   done
 fi
 
+if [ "$check_overlap" -eq 1 ]; then
+  [ -n "${current_owner:-}" ] || blocked "cannot identify the current worktree"
+fi
+
 overlap_paths=()
 for changed_path in "${!path_owners[@]}"; do
+  if [ "$check_overlap" -eq 1 ] && [[ " ${path_owners[$changed_path]}" != *" $current_owner "* ]]; then
+    continue
+  fi
   read -r -a owner_ids <<<"${path_owners[$changed_path]}"
   if [ ${#owner_ids[@]} -ge 2 ]; then
     overlap_paths+=("$changed_path")
@@ -271,6 +298,15 @@ else
       printf '    WORKTREE: %s\n' "${worktree_owners[$owner_id]}"
     done
   done < <(printf '%s\0' "${overlap_paths[@]}" | sort -z)
+fi
+
+if [ "$check_overlap" -eq 1 ]; then
+  if [ ${#overlap_paths[@]} -gt 0 ]; then
+    echo "BLOCKED: current worktree has overlapping paths" >&2
+    exit 3
+  fi
+  echo "PASS: current worktree has no overlapping paths"
+  exit 0
 fi
 
 echo

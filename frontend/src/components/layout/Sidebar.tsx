@@ -20,6 +20,15 @@ interface SidebarProps {
   mobile?: boolean
 }
 
+/**
+ * 折叠成图标轨时的命中区几何：导航、导入/新建、底部入口共用这一份。
+ *
+ * 之前每处各写一遍 `h-9 w-9`，`导入 / 新建` 曾经比导航短一圈又宽一点（#169）。
+ * 尺寸只要还分散在三个字面量里就会再漂，所以收成一个常量，改一处就一起改。
+ */
+const COLLAPSED_ICON_BUTTON =
+  'mx-auto h-9 min-h-0 w-9 shrink-0 justify-center px-0'
+
 export function Sidebar({ collapsed = false, onToggle, onNavigate, mobile = false }: SidebarProps) {
   const { pathname } = useLocation()
   const activeNavId = useActiveNavId(pathname)
@@ -36,7 +45,7 @@ export function Sidebar({ collapsed = false, onToggle, onNavigate, mobile = fals
       mobile
         ? 'justify-start px-3'
         : collapsed
-          ? 'mx-auto h-9 min-h-0 w-9 justify-center px-0'
+          ? COLLAPSED_ICON_BUTTON
           : 'justify-center px-0 @[130px]:justify-start @[130px]:px-3',
       active
         ? 'border border-[var(--primary)] bg-[var(--primary)] font-semibold text-[var(--on-primary)] shadow-card hover:bg-[var(--primary-hover)]'
@@ -49,7 +58,7 @@ export function Sidebar({ collapsed = false, onToggle, onNavigate, mobile = fals
       mobile
         ? 'justify-start px-3'
         : collapsed
-          ? 'mx-auto h-9 min-h-0 w-9 justify-center px-0'
+          ? COLLAPSED_ICON_BUTTON
           : 'justify-center px-0 @[130px]:justify-start @[130px]:px-3',
       active
         ? 'border border-[var(--brand-border)] bg-[var(--panel-bg)] font-semibold text-[var(--primary)]'
@@ -153,7 +162,7 @@ export function Sidebar({ collapsed = false, onToggle, onNavigate, mobile = fals
             mobile
               ? 'w-full justify-start px-3'
               : collapsed
-                ? 'mx-auto h-9 min-h-0 w-9 justify-center px-0'
+                ? COLLAPSED_ICON_BUTTON
                 : 'w-full justify-center px-0 @[130px]:justify-start @[130px]:px-3',
           )}
         >

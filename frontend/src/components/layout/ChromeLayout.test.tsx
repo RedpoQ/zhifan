@@ -1,4 +1,5 @@
 import { act, fireEvent, render, screen } from '@testing-library/react'
+import { twMerge } from 'tailwind-merge'
 import { MemoryRouter, Route, Routes, useLocation } from 'react-router-dom'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
@@ -97,6 +98,14 @@ function LocationProbe() {
   return <p data-testid="path">{useLocation().pathname}</p>
 }
 
+/** 折叠图标轨上影响命中区的尺寸类，经过 tailwind 冲突消解（`min-h-10`+`min-h-0` 取后者）。 */
+function railBoxTokens(element: HTMLElement): string[] {
+  return twMerge(element.className)
+    .split(/\s+/)
+    .filter((token) => /^-?(h|w|min-h|min-w|p|px|py|pt|pr|pb|pl|shrink|grow)-/.test(token))
+    .sort()
+}
+
 function renderShell(path = '/overview') {
   return render(
     <MemoryRouter initialEntries={[path]}>
@@ -187,12 +196,29 @@ describe('Sidebar two-state toggle: fixed expanded width vs 48px icon rail', () 
     expect(cssVar(container, '--shell-sidebar-width')).toBe(`${SHELL_MIN_WIDTHS.sidebar}px`)
 
     const nav = container.querySelector('aside.shell-sidebar nav') as HTMLElement
-    expect(nav.querySelectorAll('a[data-nav-id]')).toHaveLength(1)
+    expect(nav.querySelectorAll('a[data-nav-id]')).toHaveLength(2)
     expect(container.querySelector('aside.shell-sidebar a[href="/settings"]')).not.toBeNull()
 
     fireEvent.click(screen.getByRole('button', { name: '展开侧栏' }))
     expect(container.querySelector('.app-shell')).toHaveAttribute('data-sidebar', 'expanded')
     expect(cssVar(container, '--shell-sidebar-width')).toBe(`${SIDEBAR_DEFAULT_WIDTH}px`)
+  })
+
+  it('gives every collapsed rail icon the same hit box (#169: 导入 / 新建 不再小一圈)', () => {
+    const { container } = renderShell('/overview')
+    fireEvent.click(screen.getByRole('button', { name: '收起侧栏' }))
+
+    const rail = container.querySelector('aside.shell-sidebar') as HTMLElement
+    const navEntry = rail.querySelector('a[data-nav-id="threads"]') as HTMLElement
+    const importTrigger = rail.querySelector('[data-testid="sidebar-import-trigger"]') as HTMLElement
+    const settingsEntry = rail.querySelector('a[href="/settings"]') as HTMLElement
+
+    // 三个都是同一个图标轨按钮：冲突消解后的尺寸/内边距 token 必须完全相同。
+    const navBox = railBoxTokens(navEntry)
+    expect(navBox).toContain('h-9')
+    expect(navBox).toContain('w-9')
+    expect(railBoxTokens(importTrigger)).toEqual(navBox)
+    expect(railBoxTokens(settingsEntry)).toEqual(navBox)
   })
 
   it('draws the hit layer above the neighbouring pane on the Agent separator', () => {

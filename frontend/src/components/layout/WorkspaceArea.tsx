@@ -5,7 +5,7 @@ import { WorkspaceSyncStatus } from '@/components/workspace-host/WorkspaceSyncSt
 import { appViewRegistry } from '@/components/layout/workspace-registry'
 import { Button } from '@/components/ui/button'
 import { EmptyState } from '@/components/ui/empty-state'
-import { OVERVIEW_PATH, UPLOAD_PATH, WORKSPACE_PATH, isWorkspacePath, pageTitleForPath } from '@/lib/routes'
+import { UPLOAD_PATH, WORKSPACE_PATH, isWorkspacePath, pageTitleForPath } from '@/lib/routes'
 import { useCurrentDocumentId } from '@/lib/use-current-document-id'
 import type { WorkspacePersistenceStatus } from '@/lib/workspace/workspace-persistence'
 import { useWorkspaceState, workspaceStore } from '@/lib/workspace/workspace-store'
@@ -78,7 +78,7 @@ export function WorkspaceArea({
                 <Link to={UPLOAD_PATH}>导入资料</Link>
               </Button>
               <Button asChild variant="ghost"><Link to="/notes">打开笔记</Link></Button>
-              <Button asChild variant="ghost"><Link to={OVERVIEW_PATH}>返回概览</Link></Button>
+              <Button asChild variant="ghost"><Link to='/'>返回首页</Link></Button>
             </>
           }
         />

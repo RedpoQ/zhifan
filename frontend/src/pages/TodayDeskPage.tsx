@@ -23,7 +23,8 @@ import {
 } from '@/lib/clients/study-threads'
 import { scopeLabel } from '@/lib/review/review-facts'
 import { REVIEW_SESSION_STATE_LABELS } from '@/lib/review/review-labels'
-import { studyThreadPath } from '@/lib/routes'
+import { WORKSPACE_PATH, studyThreadPath } from '@/lib/routes'
+import { openContent } from '@/lib/workspace/open-content'
 
 const MAX_TODAY_REVIEW_ITEMS = 5
 const REVIEW_FETCH_LIMIT = 20
@@ -143,6 +144,16 @@ export function TodayDeskPage() {
   }, [])
 
   const isBusy = creatingThread || importState !== null
+
+  /**
+   * 首页是复查的唯一入口（Issue #159：`/review` 已下线）：点一条复查就把这次会话
+   * 开进中央工作区的标签里，与旧复习页的「在工作区打开这次复习」走同一条
+   * `openContent` 路径，不再另开一套页面。
+   */
+  function openReviewSession(sessionId: string) {
+    openContent({ kind: 'review', id: sessionId })
+    navigate(WORKSPACE_PATH)
+  }
 
   async function handleFileImport(file: File | null) {
     if (!file || isBusy) return
@@ -327,12 +338,6 @@ export function TodayDeskPage() {
                 今日 3 分钟复查
               </h2>
             </div>
-            <Link
-              to="/review"
-              className="shrink-0 text-xs font-medium text-[var(--secondary)] transition-colors hover:text-[var(--ink)] focus-visible:outline-2 focus-visible:outline-[var(--ring)]"
-            >
-              进入复查
-            </Link>
           </div>
 
           {reviewState.status === 'loading' ? (
@@ -351,9 +356,11 @@ export function TodayDeskPage() {
             <ul data-testid="today-review-list" className="divide-y divide-[var(--border-soft)]">
               {reviewState.items.map((session) => (
                 <li key={session.id} className="py-1 first:pt-0 last:pb-0">
-                  <Link
-                    to="/review"
-                    className="flex items-center justify-between gap-3 rounded-control px-3 py-3 transition-colors hover:bg-[var(--state-hover)] focus-visible:outline-2 focus-visible:outline-[var(--ring)]"
+                  <button
+                    type="button"
+                    onClick={() => openReviewSession(session.id)}
+                    title="在中央工作区打开这次复查"
+                    className="flex w-full items-center justify-between gap-3 rounded-control px-3 py-3 text-left transition-colors hover:bg-[var(--state-hover)] focus-visible:outline-2 focus-visible:outline-[var(--ring)]"
                   >
                     <span className="min-w-0 flex-1 truncate text-sm font-medium text-[var(--ink)]">
                       {scopeLabel(session)}
@@ -362,7 +369,7 @@ export function TodayDeskPage() {
                       {REVIEW_SESSION_STATE_LABELS[session.state]}
                     </span>
                     <Icon icon={ArrowRight} className="shrink-0 text-[var(--secondary)]" />
-                  </Link>
+                  </button>
                 </li>
               ))}
             </ul>
