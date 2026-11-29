@@ -36,6 +36,7 @@ description: 派工给子代理（Herdr worker / pstack delegate）时使用。�
 任务：<issue #N 一句话目标>（合同见 issue #N，本包只补执行细节）
 worktree：<绝对路径>　分支：<branch>　base：<sha 或 main@<sha>>
 交付：<commit only | push + PR | 只读审查不给提交>　合并：<未授权 / 等主代理>
+有推送或开 PR 授权时，先在任务 worktree 跑 `bash scripts/pr-preflight.sh`。落后时合入 `origin/main`，重新验证候选，再跑 preflight。
 
 ## 背景事实（已测，别重做）
 - <事实一句话 + 我怎么测的 + 结论>
@@ -51,18 +52,27 @@ worktree：<绝对路径>　分支：<branch>　base：<sha 或 main@<sha>>
 - 不要动 <路径>；不要弱化、跳过或改写既有断言；不要装依赖；不要改 <共享文件>
 越界时：停下来，在报告里写 `BLOCKED` + 一行原因 + 你建议的下一步。
 不要自行扩大范围、不要顺手修相邻问题、不要把「顺便」当成许可；要扩范围先问主代理。
+遇到 `429` 或额度耗尽，任务进入待恢复，不能直接终止或报完成。先记录并报告已完成项、剩余项、日志路径和续跑模型。切到包内已授权的非 Codex 备用模型继续，或等原额度恢复后从断点继续。若模型已无法生成回复，由主代理根据最近的断点接手。
 
 ## 资源纪律
 并发：<同时最多 N 个实例/测试进程>　端口：<8010/5173/3199 独占或 18xxx>
 日志：<worktree>/.logs/<名字>.log（不要 /tmp，不要写到 data/）
 共享：backend/.venv 与 frontend/node_modules 全仓只有一份，缺了就报 BLOCKED，不要装。
 
+## 模型选择
+步骤数：<按独立可验收的步骤计数>　主模型：<完整模型 ID>　备用模型：<已授权的非 Codex 模型 ID>
+机械任务超过 5 步时用 `magpie/opencode-go/hungerg-free` 或已授权的 DeepSeek 模型（如 `magpie/auto/deepseek-v4.1-flash-free`）。Codex 只用于确实需要判断的步骤。
+断点：派发时给终端打 `resume.task`、`resume.model` 标签。每完成一个可验收步骤，用 `hc label <终端> "resume.done=<已完成和证据>" "resume.todo=<剩余>"` 更新断点。标签只写可公开的简短任务信息。
+
 ## 验证
 命令：`<逐条可复制>`
-必须贴：退出码、selected jobs 或 dry-run 选择结果、用例数、耗时、日志路径
+必须贴：退出码、selected jobs 或 dry-run 选择结果、用例数、耗时、日志路径。
+删除或变更前端导出（含类型和重导出）：在交付候选上跑 `bash scripts/frontend-node.sh ./node_modules/.bin/tsc -b`，或贴包含 `tsc -b` 的 `verify.sh` build 结果。定向 Vitest 不能作为这个检查的证据。
 没跑或跑不动的：写 `NOT RUN` / `BLOCKED` + 原因，不许写成通过。
 
 ## 汇报
+交付前在任务 worktree 运行 `git status --porcelain`。输出为空才可报完成，并附候选提交 SHA。
+有输出则报 `BLOCKED`，在缺口行逐项列出剩余文件。主代理验收时对同一 worktree 重跑该命令。
 1. 一行摘要：改了什么，落在哪个文件/模块
 2. 一行验证：命令 + 真实结果（数字 + 退出码）
 3. 缺口：没验证的、不确定的、被阻塞的
@@ -147,7 +157,7 @@ worktree：<绝对路径>　分支：<branch>　base：<sha 或 main@<sha>>
 
 验证段写**命令**，不写「请充分测试」。命令必须可复制、带 base、带模式，
 默认入口就是 `bash scripts/verify.sh changed --base <base>`（选择策略在 `docs/TEST_GATE.md`，
-不要在包里手挑更窄的测试集合）。
+不要在包里手挑更窄的测试集合）。短任务包也须填写适用的 preflight、导出类型检查及工作区状态证据。
 
 输出要求写死四样，缺一样视为未完成：
 
@@ -214,8 +224,11 @@ worktree：<绝对路径>　分支：<branch>　base：<sha 或 main@<sha>>
 - [ ] 禁止清单覆盖：断言、共享环境、破坏性操作、凭据；
 - [ ] 每条禁止配了「越界就停下报告」，并点名了扩权找谁；
 - [ ] 并发数字、端口号段、日志绝对路径三样齐全；
+- [ ] 写明主模型和已授权的非 Codex 备用模型，并能从终端断点恢复；
 - [ ] 验证命令可复制，且与 `docs/TEST_GATE.md` 选出的范围一致；
 - [ ] 写了 `NOT RUN` / `BLOCKED` 的记法；
 - [ ] 汇报四行格式在包尾，明确不贴大段代码和日志。
 
-十条里任何一条空着，就是一个可以指认的漏洞——补上比事后返工便宜。
+### 从额度错误恢复
+
+主代理运行 `scripts/agent-resume.py` 查看错误终端和续跑建议。需要查看 Windows Core 时用 `--hc <hc.exe 路径>`。先确认备用模型已切换或原模型额度已恢复，再用 `scripts/agent-resume.py --send <终端地址>` 投递一条续跑消息。只有明确授权的终端才使用 `--send`。投递结果不明时用 `hc read <终端>` 核对。

@@ -18,7 +18,9 @@ ARCH_GATES = [
     "tests/test_architecture_gate_sqlite.py",
     "tests/test_architecture_gate_review_sql.py",
     "tests/test_architecture_gate_frontend.py",
+    "tests/test_architecture_gate_child_env.py",
 ]
+DSH_LOADER_SMOKE = "tests/test_agent_dsh_loader.py"
 
 
 def _fake_root(tmp_path: Path, *, backend_exit: int = 0) -> Path:
@@ -27,7 +29,7 @@ def _fake_root(tmp_path: Path, *, backend_exit: int = 0) -> Path:
     scripts.mkdir(parents=True)
     shutil.copy2(VERIFY, scripts / "verify.sh")
 
-    for name in [*ARCH_GATES, "tests/test_health.py"]:
+    for name in [*ARCH_GATES, DSH_LOADER_SMOKE, "tests/test_health.py"]:
         path = root / "backend" / name
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_text("def test_placeholder():\n    pass\n", encoding="utf-8")
@@ -79,6 +81,8 @@ def test_explicit_gate_target_is_not_executed_twice(tmp_path: Path) -> None:
         "--test",
         "tests/test_architecture_gate_imports.py",
         "--test",
+        DSH_LOADER_SMOKE,
+        "--test",
         "tests/test_health.py",
     )
 
@@ -87,6 +91,7 @@ def test_explicit_gate_target_is_not_executed_twice(tmp_path: Path) -> None:
         "-m",
         "pytest",
         *ARCH_GATES,
+        DSH_LOADER_SMOKE,
         "tests/test_health.py",
     ]
     assert calls.count("tests/test_architecture_gate_imports.py") == 1

@@ -107,6 +107,19 @@ def test_reports_same_path_across_committed_and_uncommitted_worktrees(
     ]
 
 
+def test_reports_dirty_worktree_as_incomplete_until_changes_are_committed(audit_repo: Path) -> None:
+    worktree = _worktree(audit_repo, audit_repo.parent / "wt-task", "task/delivery")
+    (worktree / "shared.txt").write_text("unfinished change\n", encoding="utf-8")
+    (worktree / "new.txt").write_text("untracked change\n", encoding="utf-8")
+
+    output = _audit(audit_repo)
+    assert "[task/delivery]  有未提交改动，不能报完成。运行 git status --porcelain 并列出剩余文件。" in output
+
+    _git(worktree, "add", "shared.txt", "new.txt")
+    _git(worktree, "commit", "-qm", "finish delivery")
+    assert "不能报完成" not in _audit(audit_repo)
+
+
 def test_reports_no_overlap_for_distinct_paths(audit_repo: Path) -> None:
     first = _worktree(audit_repo, audit_repo.parent / "wt-a", "task/a")
     second = _worktree(audit_repo, audit_repo.parent / "wt-b", "task/b")

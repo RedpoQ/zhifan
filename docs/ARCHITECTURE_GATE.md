@@ -15,6 +15,7 @@
 | G9 | 前端除约定 Transport（`lib/desktop-api.ts`）与 `*.d.ts` 外，不得 import `@tauri-apps/api*`，也不得引用 `window.__TAURI__` / `globalThis.__TAURI__` | 已实现，基线为空 |
 | G10 | `app/api` 不得依赖 `app/storage` | 已实现，14 条登记例外（6 个模块 / 14 个导入点，见 `ARCHITECTURE_CONTRACT.md` §4.1，只许收缩） |
 | G11 | `app/**/*.py` 物理行数预算：未登记文件 ≤800 行；登记文件不得超过 `architecture_baseline_g11.json` 的当前行数上限（20 个文件，只许收缩；拆分后变小或删除无需改基线） | 已实现，20 条历史债务 |
+| G12 | Agent 子进程的显式 `env` 必须由 `app/services/agent/child_env.py` 的 `child_environment()` 生成 | 已实现，无豁免 |
 | G4 | `review_tasks` 状态推导只在 Review 服务内 | 已实现，基线为空（排除来自「Review 服务模块」的定义，不是豁免） |
 | G5 | review 域 GET 必须使用只读连接 | 已实现，基线为空（范围来自「review 域 API 模块」的定义，不是豁免） |
 | G7 | 不得跨模块导入 `app` 内私有符号；私有为单下划线开头且非 dunder，包重导出不改变私有性，跨模块星号导入一律违规 | 已实现，4 条登记债务（只许收缩） |
@@ -75,6 +76,12 @@ API 模块」的定义，而不是逐条豁免；给它们新增基线条目等�
 
 行数口径为 UTF-8 文本 `splitlines()` 的物理行数，包含空行与注释，范围仅 `backend/app/**/*.py`。未登记文件超过 800 行失败；登记文件以独立基线 `backend/tests/architecture_baseline_g11.json` 中的整数为上限，只许降低或删除，测试中的初始上限快照阻止提高基线或新增文件。文件拆分后变小或删除均通过，不要求同步基线；继续变大必须先把职责拆成聚焦模块，再合并新代码。
 
+### G12 检测语义
+
+在 `app/services/agent/` 下（`child_env.py` 除外），直接调用标准库 `subprocess` 和 `asyncio` 的启动函数时，显式 `env=` 必须来自导入的 `child_environment(overrides)`。可以直接传入结果，也可以先赋给同一作用域内只赋值一次的局部变量。省略 `env` 或传 `None` 仍合规。门禁也检测 `.update(os.environ)`，避免复制整个父环境。报错会指向应调用的所有者。
+
+G12 识别直接导入及导入别名。它不追踪动态调用、位置参数、`**kwargs`、导入重绑定或运行时对象变更。
+
 ## 检测合同
 
 所有检测器遵循同一形状。共享合同（`Violation`、`iter_modules`、`string_constants`、`assert_no_unexpected`）在
@@ -128,8 +135,7 @@ G1/G2/G10 共用同一个边界检测器，key 规则一致：
 
 运行：
 
-日常验证使用 `scripts/verify.sh`。定向后端验证会把四个门禁文件和业务测试放在
-同一个 pytest 命令中；全量后端验证只跑一次 pytest，门禁文件会被正常收集。
+日常验证使用 `scripts/verify.sh`。定向后端验证会把脚本列出的门禁文件、DSH 启动冒烟测试和业务测试放在同一个 pytest 命令中。Linux 冒烟测试用本机 `cc` 编译临时 ELF 启动器，模拟 CI 的动态库查找条件。全量后端 pytest 会直接收集这些测试。
 
 ```bash
 bash scripts/verify.sh backend --test tests/test_health.py
@@ -140,7 +146,8 @@ bash scripts/verify.sh backend --full
 几个门禁文件、再跑全量套件；那会重复执行同一批测试。
 
 注意：`scripts/verify.sh` 里的 `ARCH_GATES` 数组（定向 `backend --test` 会附带的门禁文件）
-目前仍只列 G1-G3/G6-G11 所在的四个文件；G4/G5 的门禁文件
+目前列出 G1-G3/G6-G11 所在的四个文件与 G12 的 `test_architecture_gate_child_env.py`，另有一个
+`BACKEND_SMOKES`（`test_agent_dsh_loader.py`）；G4/G5 的门禁文件
 （`test_architecture_gate_review_status.py`、`test_architecture_gate_review_reads.py`）按
 `scripts/plan-verification.py` 的 `test_architecture_gate_*` 规则参与全量后端验证，改基线或改这
 两条规则时 `changed`/`backend --full` 会跑到它们，定向 `--test` 不会自动带上。数组的更新属于
