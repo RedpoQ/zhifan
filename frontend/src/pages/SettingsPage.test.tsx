@@ -440,3 +440,77 @@ describe('SettingsPage 恢复默认布局', () => {
     expect(getChromeLayout()).toEqual(DEFAULT_CHROME_LAYOUT)
   })
 })
+
+/**
+ * #169 的 5 处视觉/交互缺陷（v1 只修这些，三区重排延后）。
+ *
+ * 缺陷本身有几条在更早的 UI 收敛里已经改掉，这里逐条钉住用户可见的结果，
+ * 免得它们悄悄回潮：没取整的宽度、“假控件”、不等宽的主题卡、共用副标题。
+ */
+describe('SettingsPage #169 视觉缺陷', () => {
+  /** 只留影响盒子宽高与内边距的类名：选中态的颜色差异不算尺寸差异。 */
+  function layoutTokens(element: Element): string[] {
+    return element.className
+      .split(/\s+/)
+      .filter((token) =>
+        /^-?(w|h|min-w|min-h|max-w|max-h|p|px|py|pt|pr|pb|pl|flex|grow|shrink|basis|justify|items|content|self)-/.test(
+          token,
+        ),
+      )
+      .sort()
+  }
+
+  it('屏幕上不出现未取整的浮点数值', () => {
+    setSidebarCollapsed(false)
+    setAgentOpen(true)
+    renderPage()
+
+    // 缺陷原文：「右侧 AI 教练 已打开 311.61517536751944px」。
+    expect(document.body.textContent ?? '').not.toMatch(/\d+\.\d+\s*px/)
+    expect(screen.getByText('已打开')).toBeInTheDocument()
+    expect(screen.queryByText(/311\.6/)).toBeNull()
+  })
+
+  it('主题卡等宽：固定列网格，不再让第二行两个卡被拉宽', () => {
+    renderPage()
+
+    const group = screen.getByRole('radiogroup', { name: '外观主题' })
+    expect(group.className).toContain('grid-cols-3')
+    expect(group.className).not.toContain('flex-wrap')
+
+    const cards = within(group).getAllByRole('radio')
+    expect(cards).toHaveLength(5)
+    // 等宽来自同一个列轨道 + 同一套尺寸类（选中态只允许差别在颜色/边框上）。
+    expect(new Set(cards.map((card) => layoutTokens(card).join(' '))).size).toBe(1)
+  })
+
+  it('界面语言是说明文字，不是长得像下拉的假控件', () => {
+    renderPage()
+
+    const language = screen.getByTestId('interface-language')
+    expect(language.textContent).toContain('简体中文')
+    expect(language.tagName).toBe('P')
+    // 没有可点的控件形态：无按钮/下拉，也没有边框胶囊。
+    expect(within(language).queryAllByRole('button')).toHaveLength(0)
+    expect(within(language).queryAllByRole('combobox')).toHaveLength(0)
+    expect(screen.queryByRole('combobox', { name: /界面语言/ })).toBeNull()
+    expect(language.className).not.toContain('border')
+    expect(language.className).not.toContain('rounded-full')
+  })
+
+  it('五个分类不再共用一句副标题', () => {
+    for (const section of [
+      'settings-appearance',
+      'settings-learning',
+      'settings-data',
+      'settings-service',
+      'settings-about',
+    ]) {
+      const { unmount } = renderPage([`/settings?tab=${section}`])
+      expect(screen.queryByText(/管理工作台偏好、模型接入与本机数据/), section).toBeNull()
+      const header = screen.getByRole('heading', { level: 1, name: '知返设置' }).closest('header')
+      expect(header?.querySelector('p'), section).toBeNull()
+      unmount()
+    }
+  })
+})
