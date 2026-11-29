@@ -121,6 +121,11 @@ The dispatch message only adds the live execution details the Issue cannot hold:
 - Test data, temporary and build output must be per task. Never write into the
   shared checkout's `data/`. Logs go to the assigned worktree's `.logs/`
   (git-ignored), never `/tmp`.
+- Close a task worktree with `scripts/worktree-audit.sh --remove-merged`: it
+  removes only worktrees whose branch is already an ancestor of `main` and whose
+  tree has no changes, then deletes the branch with `git branch -d`. The same
+  report names any path two open worktrees both change, which would otherwise be
+  overwritten at merge time.
 
 ### Stacked branches and integration order
 
