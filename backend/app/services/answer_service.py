@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import hashlib
 import json
 import re
 import uuid
@@ -25,6 +24,14 @@ from app.storage import (
     update_weakness_review_status,
     update_weakness_item,
 )
+from app.models.answer_submission import (
+    EVIDENCE_FAILED_CRITERION,
+    EVIDENCE_HINT_DEPENDENCY,
+    HINT_DEPENDENCY_ERROR_REASON,
+    HINT_DEPENDENCY_MISSING_POINT,
+    AnswerIdempotencyConflict as AnswerIdempotencyConflict,
+    submission_fingerprint as submission_fingerprint,
+)
 from app.models.question_delivery import (
     is_self_contained_text_judgment,
     require_learner_text_contract,
@@ -38,6 +45,10 @@ from app.models.choice_criterion import (
     choice_instrument,
     judge_choice_selection,
 )
+from app.services.release_projection_service import (
+    ReleaseReviewCardError as ReleaseReviewCardError,
+    record_answer_for_release_in_connection,
+)
 from app.services.retrieval_contract import DELIVERY_FACTS, evaluate_text, validate_criterion
 
 #: Identity of the whole-text criterion an objective-bound retrieval instrument is
@@ -49,25 +60,6 @@ RETRIEVAL_CRITERION_IDENTITY = "frozen_objective_retrieval_text_set_v1"
 #: claim that the learner's meaning was wrong, and the wording must not imply one.
 RETRIEVAL_MISMATCH_MISSING_POINT = "提交的文本与冻结目标文本不完全一致。"
 RETRIEVAL_MISMATCH_REASON = "逐字匹配未通过；这不等于作答在语义上错误。"
-
-#: How a *hint dependency* weakness reads in the weakness list.
-#:
-#: A hint was used before the answer, so the point could not be recalled
-#: independently. That is a fact about the submission, and these strings say
-#: exactly that - never "answered wrong". The Attempt keeps whatever the
-#: criterion actually produced (correct / partial / wrong / unknown), and the
-#: review status of the weakness is ``pending`` so it is queued as something to
-#: look at again.
-HINT_DEPENDENCY_MISSING_POINT = "作答前依赖提示，未独立回忆该要点。"
-HINT_DEPENDENCY_ERROR_REASON = "本次作答前查看了提示（hint_used）。"
-
-#: The closed set of weakness evidence classes (``weakness_items.evidence_type``,
-#: migration 0019). The column states the class once at write time; ``NULL`` (a
-#: row written before the column existed) is classified by the historical
-#: sentence rule in :func:`_evidence_of` instead of being guessed at write time.
-EVIDENCE_FAILED_CRITERION = "failed_criterion"
-EVIDENCE_HINT_DEPENDENCY = "hint_dependency"
-
 
 @dataclass(slots=True)
 class JudgmentResult:
@@ -153,45 +145,6 @@ class ChoiceEvidenceRefused(ValueError):
     def __init__(self, code: str) -> None:
         self.code = code
         super().__init__(code)
-
-
-class AnswerIdempotencyConflict(ValueError):
-    """One idempotency key was reused for a different submission."""
-
-
-def submission_fingerprint(
-    answer: str,
-    answer_payload: dict[str, Any],
-    action: str = "answer",
-    hint_used: bool = False,
-) -> str:
-    """Canonical fingerprint of one answer submission.
-
-    Only the three client-supplied fields that decide what the Attempt means
-    participate: the answer text, the structured payload, and the action
-    (omitted when it is the default ``answer``). ``question_id`` is not included
-    because it is already the first half of the idempotency key's scope, and
-    server-derived values (timestamp, attempt id, question revision) are not
-    included because an identical retry recomputes them differently. Keys are
-    sorted and separators are fixed so the same request always hashes the same;
-    the review-validation path shares this function so both answer paths agree on
-    what "the same submission" means.
-    """
-    canonical = json.dumps(
-        {
-            "answer": answer.strip(),
-            "answerPayload": answer_payload,
-            **({"action": action} if action != "answer" else {}),
-            # Omitted when False so every fingerprint committed before hint
-            # evidence existed stays byte-identical on replay; a submission that
-            # used a hint is a different submission, not a retry.
-            **({"hintUsed": True} if hint_used else {}),
-        },
-        ensure_ascii=False,
-        sort_keys=True,
-        separators=(",", ":"),
-    )
-    return hashlib.sha256(canonical.encode("utf-8")).hexdigest()
 
 
 def _judge_answer(
@@ -1130,8 +1083,12 @@ def submit_answer(
     idempotency_key: str | None = None,
     hint_used: bool = False,
     choice_selection: ChoiceSelection | None = None,
+    review_card_id: str | None = None,
 ) -> AnswerResult | None:
-    """Submit an answer and atomically create/update weakness evidence."""
+    """Submit an answer and apply weakness evidence and release scheduling atomically."""
+    if hint_used and idempotency_key is None:
+        # Preserve the hint flag after the question's weakness points to a later attempt.
+        idempotency_key = f"release-hint:{uuid.uuid4()}"
     resolved_db_path = Path(db_path)
     with connection(resolved_db_path) as conn:
         try:
@@ -1153,11 +1110,10 @@ def submit_answer(
             if result is None:
                 conn.rollback()
                 return None
-            # R1-005 phase 1 retired the WeaknessItem-backed review task: an
-            # answer still writes the Attempt and the WeaknessItem, but the
-            # weakness queue no longer materializes, advances, or reopens a
-            # review task. Nothing Review-domain is left to sync here, so a
-            # replayed submission and a fresh one commit the same way.
+            record_answer_for_release_in_connection(
+                conn, result.attempt_id, hint_used=hint_used, review_card_id=review_card_id,
+                replayed=result.replayed,
+            )
             conn.commit()
             return result
         except Exception:

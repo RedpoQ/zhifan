@@ -416,7 +416,9 @@ def test_fresh_schema_enforces_both_foreign_keys_and_restricts_source_deletion(a
 
 
 def test_upgrade_preserves_old_notes_and_does_not_infer_activity_links(db_path, monkeypatch):
-    prior_steps = tuple(step for step in migrations.registered() if step.version != VERSION)
+    upgrade_steps = tuple(step for step in migrations.registered() if step.version <= VERSION)
+    prior_steps = tuple(step for step in upgrade_steps if step.version < VERSION)
+    monkeypatch.setattr(migrations, "registered", lambda: upgrade_steps)
     with closing(TestClient(app)) as client:
         with monkeypatch.context() as old_build:
             old_build.setattr(migrations, "registered", lambda: prior_steps)

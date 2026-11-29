@@ -35,6 +35,8 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any, Iterable, Iterator, Mapping
 
+
+from app.models.learning_unit_status import HIDDEN_UNIT_STATUSES, UNIT_STATUS_HIDDEN, UNIT_STATUS_MERGED
 from app.services.study_thread_due_review import due_review_batch
 from app.storage import (
     # Aliased: save_learning_units takes a parameter named `connection`, which
@@ -52,9 +54,6 @@ from app.storage.repositories import list_current_learning_units
 #: readable with ``include_hidden=True``) so the chapter, its source refs and its
 #: questions remain traceable.
 UNIT_STATUS_ACTIVE = "active"
-UNIT_STATUS_HIDDEN = "hidden"
-UNIT_STATUS_MERGED = "merged"
-HIDDEN_UNIT_STATUSES = frozenset({UNIT_STATUS_HIDDEN, UNIT_STATUS_MERGED})
 
 MAX_ID_LENGTH = 200
 #: The due-review shape every chapter carries, whether or not it has cards. The
