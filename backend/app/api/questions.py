@@ -18,6 +18,11 @@ from app.services.answer_service import (
 )
 from app.services import release_projection_service
 from app.services.due_review_submission import select_locally_judgeable_question
+from app.services.due_review_variant import (
+    DueReviewVariantError,
+    create_due_review_variant,
+    read_saved_due_review_variant,
+)
 from app.models.question_delivery import (
     LearnerTextContractError,
     learner_delivery,
@@ -256,8 +261,32 @@ class DueReviewTargetResponse(BaseModel):
     unit_title: str
     due_at: str
     question: DueReviewQuestionItem | None
-    selection_reason: Literal["unseen", "retry", "redo"] | None
+    selection_reason: Literal["unseen", "retry", "redo", "transfer"] | None
     no_question_reason: Literal["no_question"] | None
+
+
+class DueReviewVariantRequest(BaseModel):
+    expectedReviewDueAt: str = Field(min_length=1)
+
+    @field_validator("expectedReviewDueAt")
+    @classmethod
+    def _require_visible_due_at(cls, value: str) -> str:
+        if not value.strip():
+            raise ValueError("预期到期时间不能只包含空白字符。")
+        return value
+
+
+def _due_review_question_item(row: object) -> DueReviewQuestionItem:
+    built = _build_learner_question_items([row])[0]
+    return DueReviewQuestionItem(
+        id=built.id,
+        learning_unit_id=built.learningUnitId,
+        type=built.type,
+        interaction_mode=built.interactionMode,
+        stem=built.stem,
+        options=built.options,
+        difficulty=built.difficulty,
+    )
 
 
 @router.get("/review/today/{card_id}", response_model=DueReviewTargetResponse)
@@ -274,21 +303,13 @@ def get_due_review_target(card_id: str) -> DueReviewTargetResponse:
     db_path = database.get_default_database_path()
     with readonly_connection(db_path) as conn:
         conn.execute("BEGIN;")
-        question_row, selection_reason = select_locally_judgeable_question(
-            conn, card.learning_unit_id, is_locally_judgeable_question
-        )
-    question: DueReviewQuestionItem | None = None
-    if question_row is not None:
-        built = _build_learner_question_items([question_row])[0]
-        question = DueReviewQuestionItem(
-            id=built.id,
-            learning_unit_id=built.learningUnitId,
-            type=built.type,
-            interaction_mode=built.interactionMode,
-            stem=built.stem,
-            options=built.options,
-            difficulty=built.difficulty,
-        )
+        question_row = read_saved_due_review_variant(conn, card)
+        selection_reason = "transfer" if question_row is not None else None
+        if question_row is None:
+            question_row, selection_reason = select_locally_judgeable_question(
+                conn, card.learning_unit_id, is_locally_judgeable_question
+            )
+    question = _due_review_question_item(question_row) if question_row is not None else None
     return DueReviewTargetResponse(
         card_id=card.card_id,
         learning_unit_id=card.learning_unit_id,
@@ -297,6 +318,44 @@ def get_due_review_target(card_id: str) -> DueReviewTargetResponse:
         question=question,
         selection_reason=selection_reason,
         no_question_reason="no_question" if question_row is None else None,
+    )
+
+
+@router.post("/review/today/{card_id}/variant", response_model=DueReviewTargetResponse)
+def create_due_review_transfer_question(
+    card_id: str, body: DueReviewVariantRequest
+) -> DueReviewTargetResponse:
+    try:
+        result = create_due_review_variant(
+            card_id, body.expectedReviewDueAt,
+            db_path=database.get_default_database_path(),
+        )
+    except ReleaseReviewCardError as exc:
+        raise HTTPException(
+            status_code=409,
+            detail={"code": "REVIEW_CARD_MISMATCH", "message": str(exc)},
+        ) from exc
+    except DueReviewVariantError as exc:
+        rejected = exc.kind == "candidate_rejected"
+        raise HTTPException(
+            status_code=422 if rejected else 502,
+            detail={
+                "code": "CANDIDATES_REJECTED" if rejected else "LLM_FAILED",
+                "message": (
+                    "模型返回的换境题未通过结构与来源校验；未保存任何题目。"
+                    if rejected else "模型这次没有返回可用的换境题；未保存任何题目，可以重试。"
+                ),
+            },
+        ) from exc
+    card = result.card
+    return DueReviewTargetResponse(
+        card_id=card.card_id,
+        learning_unit_id=card.learning_unit_id,
+        unit_title=card.unit_title or card.learning_unit_id,
+        due_at=card.due_at,
+        question=_due_review_question_item(result.question),
+        selection_reason="transfer",
+        no_question_reason=None,
     )
 
 
