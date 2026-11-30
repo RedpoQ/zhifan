@@ -1,0 +1,251 @@
+import { fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { MemoryRouter, Route, Routes, useLocation, useNavigate } from 'react-router-dom'
+import { beforeEach, describe, expect, it, vi } from 'vitest'
+
+import { createDueRecall, submitAnswer } from '@/lib/api'
+import { generateDueReviewVariant, getDueReviewTarget, getTodayReviews, type DueReviewTarget } from '@/lib/clients/release'
+import { DueReviewPage } from './DueReviewPage'
+
+vi.mock('@/lib/api', () => ({ createDueRecall: vi.fn(), submitAnswer: vi.fn() }))
+vi.mock('@/lib/clients/release', () => ({
+  generateDueReviewVariant: vi.fn(),
+  getDueReviewTarget: vi.fn(),
+  getTodayReviews: vi.fn(),
+}))
+
+const getTargetMock = vi.mocked(getDueReviewTarget)
+const getQueueMock = vi.mocked(getTodayReviews)
+const submitMock = vi.mocked(submitAnswer)
+
+function target(overrides: Partial<DueReviewTarget> = {}): DueReviewTarget {
+  return {
+    cardId: 'card-1',
+    learningUnitId: 'u1',
+    unitTitle: '水的沸点',
+    dueAt: '2026-01-02T00:00:00Z',
+    question: {
+      id: 'q-1',
+      learningUnitId: 'u1',
+      type: 'judgment',
+      interactionMode: 'text',
+      stem: '命题：水在标准大气压下的沸点是一百摄氏度。请只输入“正确”或“错误”。',
+      options: [],
+      difficulty: null,
+    },
+    selectionReason: 'unseen',
+    noQuestionReason: null,
+    ...overrides,
+  }
+}
+
+function answerResult() {
+  return {
+    attemptId: 'attempt-1',
+    result: 'correct' as const,
+    missingPoints: [],
+    errorReason: '',
+    weaknessItemId: null,
+    evaluation: {},
+    explanation: '回答正确',
+    sourceRefs: [],
+    observation: undefined,
+  }
+}
+
+function NavigateProbe() {
+  const navigate = useNavigate()
+  return (
+    <button type="button" data-testid="go-card-2" onClick={() => navigate('/review/due/card-2')}>
+      换一张卡
+    </button>
+  )
+}
+
+function RecallLocation() {
+  return <p>{window.decodeURIComponent(useLocation().search)}</p>
+}
+
+function renderPage() {
+  return render(
+    <MemoryRouter initialEntries={['/review/due/card-1']}>
+      <NavigateProbe />
+      <Routes>
+        <Route path="/review/due/:cardId" element={<DueReviewPage />} />
+        <Route path="/recall/:documentId/:unitId" element={<RecallLocation />} />
+        <Route path="/" element={<p>今日学习台</p>} />
+      </Routes>
+    </MemoryRouter>,
+  )
+}
+
+beforeEach(() => {
+  vi.clearAllMocks()
+  getTargetMock.mockImplementation((cardId: string) => Promise.resolve(
+    target({ cardId, unitTitle: cardId === 'card-2' ? '第二张卡' : '水的沸点' }),
+  ))
+  getQueueMock.mockResolvedValue({
+    items: [], remainingToday: 0, deferredReason: null,
+  })
+  submitMock.mockResolvedValue(answerResult())
+})
+
+describe('DueReviewPage', () => {
+  it('moves through loading, answering and feedback as exclusive phases', async () => {
+    renderPage()
+    expect(screen.getByTestId('due-review-phase')).toHaveAttribute('data-phase', 'loading')
+
+    await waitFor(() => expect(screen.getByTestId('due-review-phase')).toHaveAttribute('data-phase', 'answering'))
+    expect(screen.getByText('未见过的题')).toBeInTheDocument()
+    expect(screen.getByText(target().question?.stem ?? '')).toBeInTheDocument()
+    expect(screen.getByTestId('due-review-answer-area')).toBeInTheDocument()
+    expect(screen.getByTestId('due-review-answer')).toHaveAttribute('id', 'due-review-answer')
+
+    fireEvent.change(screen.getByLabelText('你的答案'), { target: { value: '正确' } })
+    fireEvent.click(screen.getByRole('button', { name: '提交答案' }))
+    expect(screen.getByTestId('due-review-phase')).toHaveAttribute('data-phase', 'submitting')
+
+    await waitFor(() => expect(submitMock).toHaveBeenCalledTimes(1))
+    expect(submitMock).toHaveBeenCalledWith(
+      'q-1', '正确', undefined, undefined, expect.any(String),
+      { cardId: 'card-1', dueAt: '2026-01-02T00:00:00Z' },
+    )
+    await waitFor(() => expect(screen.getByTestId('due-review-phase')).toHaveAttribute('data-phase', 'feedback'))
+    expect(screen.getByTestId('due-review-verdict')).toHaveTextContent('正确')
+    expect(screen.getByTestId('due-review-remaining')).toHaveTextContent('今日待复查 0 项')
+    expect(getQueueMock).toHaveBeenCalledTimes(1)
+  })
+
+  it('keeps saved feedback when the post-submit queue read fails', async () => {
+    getQueueMock.mockRejectedValueOnce(new Error('队列不可达'))
+    renderPage()
+    await waitFor(() => expect(screen.getByTestId('due-review-phase')).toHaveAttribute('data-phase', 'answering'))
+
+    fireEvent.change(screen.getByLabelText('你的答案'), { target: { value: '正确' } })
+    fireEvent.click(screen.getByRole('button', { name: '提交答案' }))
+
+    await waitFor(() => expect(screen.getByTestId('due-review-phase')).toHaveAttribute('data-phase', 'feedback'))
+    expect(screen.getByTestId('due-review-verdict')).toHaveTextContent('正确')
+    expect(screen.getByTestId('due-review-queue-error')).toHaveTextContent('作答已保存')
+    expect(screen.queryByText('提交失败')).not.toBeInTheDocument()
+    expect(screen.queryByTestId('due-review-remaining')).not.toBeInTheDocument()
+  })
+
+  it('uses one idempotency key for rapid repeated clicks', async () => {
+    let releaseSubmit: (value: ReturnType<typeof answerResult>) => void = () => {}
+    submitMock.mockImplementationOnce(
+      () => new Promise((resolve) => { releaseSubmit = resolve }),
+    )
+    renderPage()
+    await waitFor(() => expect(screen.getByTestId('due-review-phase')).toHaveAttribute('data-phase', 'answering'))
+
+    fireEvent.change(screen.getByLabelText('你的答案'), { target: { value: '正确' } })
+    const button = screen.getByRole('button', { name: '提交答案' })
+    fireEvent.click(button)
+    fireEvent.click(button)
+    expect(submitMock).toHaveBeenCalledTimes(1)
+    releaseSubmit(answerResult())
+
+    await waitFor(() => expect(screen.getByTestId('due-review-phase')).toHaveAttribute('data-phase', 'feedback'))
+    expect(submitMock.mock.calls[0][4]).toBeTruthy()
+  })
+
+  it('keeps the key across a network retry and renews it after an edit', async () => {
+    submitMock
+      .mockRejectedValueOnce(new Error('网络中断'))
+      .mockResolvedValueOnce(answerResult())
+    renderPage()
+    await waitFor(() => expect(screen.getByTestId('due-review-phase')).toHaveAttribute('data-phase', 'answering'))
+
+    const input = screen.getByLabelText('你的答案')
+    fireEvent.change(input, { target: { value: '正确' } })
+    fireEvent.click(screen.getByRole('button', { name: '提交答案' }))
+    await waitFor(() => expect(submitMock).toHaveBeenCalledTimes(1))
+    await screen.findByRole('alert')
+
+    fireEvent.change(input, { target: { value: '错误' } })
+    fireEvent.click(screen.getByRole('button', { name: '提交答案' }))
+    await waitFor(() => expect(submitMock).toHaveBeenCalledTimes(2))
+    expect(submitMock.mock.calls[1][4]).not.toBe(submitMock.mock.calls[0][4])
+  })
+
+  it('does not write or consume a card when the target has no question', async () => {
+    getTargetMock.mockResolvedValue(target({
+      question: null, selectionReason: null, noQuestionReason: 'no_question',
+    }))
+    renderPage()
+
+    await waitFor(() => expect(screen.getByTestId('due-review-phase')).toHaveAttribute('data-phase', 'no_question'))
+    expect(screen.queryByRole('button', { name: '提交答案' })).not.toBeInTheDocument()
+    expect(submitMock).not.toHaveBeenCalled()
+    expect(getQueueMock).not.toHaveBeenCalled()
+  })
+
+  it('opens a source-bound recall when model generation is unavailable', async () => {
+    vi.mocked(generateDueReviewVariant).mockRejectedValueOnce(new Error('还没有可用的模型'))
+    vi.mocked(createDueRecall).mockResolvedValueOnce({
+      questionId: 'recall-q', documentId: 'doc', learningUnitId: 'u1', contentRevisionId: 'rev',
+      instrumentSnapshotId: 'snapshot', generationPath: 'source_bound_recall_v1',
+      stem: '闭卷复述', interactionMode: 'text',
+    })
+    renderPage()
+    fireEvent.click(await screen.findByRole('button', { name: '生成换境题' }))
+    expect(await screen.findByRole('alert')).toHaveTextContent('还没有可用的模型')
+    expect(screen.getByText(target().question?.stem ?? '')).toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: '闭卷自查（无需模型）' }))
+    expect(await screen.findByText('?questionId=recall-q&cardId=card-1&dueAt=2026-01-02T00:00:00Z')).toBeInTheDocument()
+    expect(createDueRecall).toHaveBeenCalledWith({ cardId: 'card-1', expectedReviewDueAt: target().dueAt })
+    expect(submitMock).not.toHaveBeenCalled()
+  })
+
+  it('delivers one variant through the same answer form', async () => {
+    const baseQuestion = target().question
+    if (!baseQuestion) throw new Error('missing fixture question')
+    vi.mocked(generateDueReviewVariant).mockResolvedValueOnce(target({
+      selectionReason: 'transfer', question: { ...baseQuestion, id: 'variant-1', stem: '新的情境题' },
+    }))
+    renderPage()
+    fireEvent.click(await screen.findByRole('button', { name: '生成换境题' }))
+    expect(await screen.findByText('新的情境题')).toBeInTheDocument()
+    expect(screen.getByText('换境题')).toBeInTheDocument()
+    fireEvent.change(screen.getByLabelText('你的答案'), { target: { value: '正确' } })
+    fireEvent.click(screen.getByRole('button', { name: '提交答案' }))
+    expect(submitMock).toHaveBeenCalledWith(
+      'variant-1', '正确', undefined, undefined, expect.any(String),
+      { cardId: 'card-1', dueAt: target().dueAt },
+    )
+  })
+
+  it('keeps an exit route on every phase and shows a failed submission error', async () => {
+    submitMock.mockRejectedValueOnce(new Error('这张到期卡已变化'))
+    renderPage()
+
+    const exit = await screen.findByTestId('due-review-exit')
+    expect(exit).toHaveAttribute('href', '/')
+    await waitFor(() => expect(screen.getByTestId('due-review-phase')).toHaveAttribute('data-phase', 'answering'))
+
+    fireEvent.change(screen.getByLabelText('你的答案'), { target: { value: '正确' } })
+    fireEvent.click(screen.getByRole('button', { name: '提交答案' }))
+    expect(await screen.findByRole('alert')).toHaveTextContent('这张到期卡已变化')
+    expect(screen.getByTestId('due-review-exit')).toBeInTheDocument()
+  })
+
+  it('does not let an old card submit overwrite the newly opened card', async () => {
+    let releaseSubmit: (value: ReturnType<typeof answerResult>) => void = () => {}
+    submitMock.mockImplementationOnce(
+      () => new Promise((resolve) => { releaseSubmit = resolve }),
+    )
+    renderPage()
+    await waitFor(() => expect(screen.getByTestId('due-review-phase')).toHaveAttribute('data-phase', 'answering'))
+
+    fireEvent.change(screen.getByLabelText('你的答案'), { target: { value: '正确' } })
+    fireEvent.click(screen.getByRole('button', { name: '提交答案' }))
+    fireEvent.click(screen.getByTestId('go-card-2'))
+    await waitFor(() => expect(screen.getByText('第二张卡')).toBeInTheDocument())
+
+    releaseSubmit(answerResult())
+    await waitFor(() => expect(submitMock).toHaveBeenCalledTimes(1))
+    expect(getQueueMock).not.toHaveBeenCalled()
+    expect(screen.getByTestId('due-review-phase')).toHaveAttribute('data-phase', 'answering')
+    expect(screen.queryByTestId('due-review-verdict')).not.toBeInTheDocument()
+  })
+})

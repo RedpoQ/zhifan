@@ -14,6 +14,7 @@ import {
   SETTINGS_NAV,
   UTILITY_NAV,
   goalDetailPath,
+  dueReviewPath,
   goalIdFromPath,
   pageTitleForPath,
   primaryNavIdForPath,
@@ -82,6 +83,15 @@ describe('legacy links stay reachable (no 404)', () => {
 
   it('keeps the catch-all fallback for genuinely unknown paths', () => {
     expect(lastMatch('/no-such-page').route.path).toBe('*')
+  })
+})
+
+describe('due card deep link /review/due/:cardId', () => {
+  it('registers its own route and keeps the old /review redirect', () => {
+    expect(dueReviewPath('card/1')).toBe('/review/due/card%2F1')
+    expect(lastMatch('/review/due/card-1').route.path).toBe('review/due/:cardId')
+    expect(elementTypeOf('/review')).toBe(Navigate)
+    expect(pageTitleForPath('/review/due/card-1')).toBe('到期复查')
   })
 })
 

@@ -15,10 +15,19 @@ class KeyRequest(BaseModel):
     idempotencyKey: str = Field(min_length=1, max_length=200)
 
 
+class DueRecallRequest(BaseModel):
+    expectedReviewDueAt: str = Field(min_length=1, max_length=100)
+
+
+class DueRecallSnapshot(DueRecallRequest):
+    cardId: str = Field(min_length=1, max_length=200)
+
+
 class RecallAnswerRequest(KeyRequest):
     answer: str = ''
     action: Literal['answer', 'skip'] = 'answer'
     reviewTaskId: str | None = None
+    dueReview: DueRecallSnapshot | None = None
 
 
 class SelfCheckRequest(KeyRequest):
@@ -41,6 +50,11 @@ def create_recall(document_id: str, unit_id: str):
     return _run(service.create_recall, document_id, unit_id)
 
 
+@router.post('/review/today/{card_id}/recall')
+def create_due_recall(card_id: str, body: DueRecallRequest):
+    return _run(service.create_due_recall, service.DueRecallCard(card_id, body.expectedReviewDueAt))
+
+
 @router.get('/recall/questions/{question_id}')
 def get_recall(question_id: str):
     return _run(service.get_recall, question_id)
@@ -53,8 +67,11 @@ def recall_review(review_task_id: str):
 
 @router.post('/recall/questions/{question_id}/answer')
 def answer_recall(question_id: str, body: RecallAnswerRequest):
+    due_card = None
+    if body.dueReview is not None:
+        due_card = service.DueRecallCard(body.dueReview.cardId, body.dueReview.expectedReviewDueAt)
     return _run(service.submit_recall, question_id, answer=body.answer, action=body.action,
-                idempotency_key=body.idempotencyKey, review_task_id=body.reviewTaskId)
+                idempotency_key=body.idempotencyKey, review_task_id=body.reviewTaskId, due_card=due_card)
 
 
 @router.get('/documents/{document_id}/history')

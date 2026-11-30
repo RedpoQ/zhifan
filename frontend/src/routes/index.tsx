@@ -5,6 +5,7 @@ import { GoalsPage } from '@/pages/GoalsPage'
 import { NotesPage } from '@/pages/NotesPage'
 import { ReadingMapAliasPage } from '@/pages/ReadingMapAliasPage'
 import { ReadingPage } from '@/pages/ReadingPage'
+import { DueReviewPage } from '@/pages/DueReviewPage'
 import { TodayDeskPage } from '@/pages/TodayDeskPage'
 import { UploadPage } from '@/pages/UploadPage'
 import {
@@ -60,6 +61,8 @@ export function createAppRoutes(): RouteObject[] {
         { path: 'notes', element: <NotesPage /> },
         // 旧复习页已下线：今日复查在首页，会话在工作区标签里打开。
         { path: 'review', element: <Navigate to='/' replace /> },
+        // 今日学习台到期卡深链：cardId 来自服务端只读队列。
+        { path: 'review/due/:cardId', element: <LazyRoute><DueReviewPage /></LazyRoute> },
         { path: 'threads', element: <LazyRoute><StudyThreadsEntryPage /></LazyRoute> },
         { path: 'threads/:threadId', element: <LazyRoute><StudyThreadPage /></LazyRoute> },
         { path: 'upload', element: <UploadPage /> },
