@@ -114,6 +114,15 @@ bash scripts/verify.sh full
 5. Frontend subprocess integration suite with real uvicorn and PDF worker.
 6. Rust tests and `npm run tauri build -- --no-bundle`.
 
+On a local rerun, `bash scripts/verify.sh --reuse-local full` keeps the full
+plan and reuses matching docs, full backend, and full frontend passes from the
+same clean worktree. `verify.sh` records each stage’s exit code and worktree
+and toolchain fingerprint alongside its log. A different tree, an unreadable
+receipt, or a later matching failure causes the check to run again. The new log
+links each reused stage to its original log. Targeted modes, Tauri, and CI run
+their selected checks. Use a fresh run after a local environment change that
+the toolchain fingerprint cannot observe.
+
 The component modes are available when only one Tier 2 component is needed:
 
 ```bash
