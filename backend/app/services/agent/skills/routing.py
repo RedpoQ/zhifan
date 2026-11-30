@@ -158,13 +158,19 @@ def route_skill(
     if compatible is None:
         raise ValueError("routing needs the mode's compatible skill set")
     resolved_facts = dict(facts or {})
-    signals = intent_signals(learner_request) | fact_signals(resolved_facts)
+    text_signals = intent_signals(learner_request)
+    signals = text_signals | fact_signals(resolved_facts)
     if mode == "independent_practice":
         # An explicit exit has already been resolved to direct_answer. A loose
         # keyword inside an independent request cannot remove its only method.
         signals = signals - {"learner_requested_direct_answer"}
 
-    candidates, basis = _candidates(mode, signals, resolved_facts, compatible)
+    # Native selection leaves free-text interpretation to the model. Substring
+    # hits remain visible as hints, but only structured facts can veto a candidate.
+    admission_signals = signals - text_signals if agent_selects else signals
+    candidates, basis = _candidates(mode, admission_signals, resolved_facts, compatible)
+    if agent_selects:
+        basis.extend(f"soft_hint:{signal}" for signal in sorted(signals - admission_signals))
     versions = {skill_id: CATALOG[skill_id].version for skill_id in candidates}
     if agent_selects or not candidates:
         return SkillRoute(

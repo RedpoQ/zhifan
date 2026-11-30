@@ -179,6 +179,23 @@ def test_candidate_note_carries_metadata_only_never_other_bodies():
     assert "Ask for unaided recall" not in contract
 
 
+def test_native_candidate_note_keeps_soft_hints_from_vetoing_retrieval():
+    request_text = "我不要你直接告诉我答案，换个例子考我。"
+    plan = route_skill(
+        mode="guided", learner_request=request_text,
+        compatible=COMPATIBLE_SKILLS[TeachingMode.GUIDED], agent_selects=True,
+    )
+    contract = build_teaching_contract(request_with(
+        mode="guided", user_input=request_text,
+        teaching={"mode": "guided", "route": plan.to_trace()},
+    ))
+
+    assert set(plan.candidates) == {skill.value for skill in BUILTIN_SKILLS}
+    assert "soft_hint:learner_requested_direct_answer" in plan.basis
+    assert "retrieval-practice(v1)" in contract
+    assert "Ask for unaided recall" not in contract
+
+
 # --- runtime parity --------------------------------------------------------
 
 def test_teaching_contract_stays_out_of_the_user_prompt():
