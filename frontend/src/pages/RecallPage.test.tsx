@@ -98,7 +98,7 @@ it('labels due self-check without presenting it as judged release', async () => 
   expect(api.submitRecall).toHaveBeenCalledWith('q', '尝试回忆', 'answer', expect.any(String), undefined, {
     cardId: 'card-1', expectedReviewDueAt: '2026-01-02T00:00:00Z',
   })
-  fireEvent.click(screen.getByRole('radio', { name: '符合参考内容', exact: true }))
+  fireEvent.click(screen.getByRole('radio', { name: /^符合参考内容$/ }))
   fireEvent.click(screen.getByRole('button', { name: '保存自主核对' }))
   expect(await screen.findByText('自查通过（非变式释放）')).toBeInTheDocument()
   expect(screen.getByText('未评价（unknown）')).toBeInTheDocument()
