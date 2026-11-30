@@ -1,0 +1,34 @@
+# Startup performance benchmarks
+
+## Windows desktop
+
+Run PowerShell 7 on Windows. Use a local copy of the script and the portable ZIP. Get the full source commit SHA from the build record for that ZIP. `VERSION.json` contains the application version. The script hashes the ZIP and records both identifiers.
+
+```powershell
+pwsh -NoProfile -File .\scripts\perf\bench-startup.ps1 `
+  -PackageZip .\zhifan-windows-x64-portable.zip -SourceGitSha <build-commit-sha> `
+  -WorkDirectory .\.logs\perf -Dataset empty -Runs 5
+```
+
+Close existing Zhifan windows before running the benchmark. Each session extracts the ZIP into a new directory and sets a separate profile, WebView2 data directory, and database path for the launched process. Each sample gets a new database or a copy of the fixture. The script leaves the session directory and diagnostics available for inspection. Use an explicitly prepared fixture directory, outside the installed package and the normal Zhifan data directory. Provide it with `-FixtureDirectory` and give the data shape a stable `-Dataset` name.
+
+| Dataset | Fixture |
+| --- | --- |
+| `empty` | Fresh database created on every run |
+| `representative` | Approved isolated copy or synthetic equivalent, with a recorded data profile |
+| `units-50`, `units-100`, `units-500` | 50, 100, or 500 visible learning units in one document |
+| `docs-12` | Multiple documents, with document and visible unit counts recorded |
+
+Record the source and revision of each fixture alongside results. For release projection comparisons, also record the answer and review history present in each fixture. Use the same fixture contents and device for both sides of the comparison.
+
+The `startup.tsv` file lives inside the printed session path. `window_visible_ms` measures `process.start` to the successful `setup.window.shown` event. `backend_ready_ms` measures the interval between `backend.autostart.begin` and successful `backend.autostart.finished`. `process_to_ready_ms` starts at `process.start`. All three use the application's diagnostics timestamps. Keep `Mode=warm` for continuous runs. Use `-Mode cold -Runs 1` only when documenting an actual cold-start procedure, and record the procedure and whether staging or hashing warmed the file cache. The script does not control the OS cache. Compare medians and ranges across repeated runs. A missing, incomplete, or ambiguous trace fails the run.
+
+## Chromium HTTP proxy
+
+Serve the production build and an isolated HTTP backend on loopback. Use Node.js 24 and a dedicated Chromium or Edge instance with `--remote-debugging-port` and a fresh `--user-data-dir`. The script opens and closes its own tab. Use a served URL that returns the provided `dist/index.html` and keep the browser profile policy identical when comparing builds.
+
+```text
+node scripts/perf/bench-frontend.mjs --url http://127.0.0.1:18072/ --port 19272 --dist frontend/dist --source-git-sha <build-commit-sha> --backend-kind uvicorn --dataset empty --runs 5 --output .logs/perf/chromium.json
+```
+
+The JSON records first contentful paint, the shell's first DOM appearance, HTTP API request counts, last response completion, and long tasks. Capture ends after a 500 ms observed period without API activity. Keep the backend kind and data fixture in the comparison. These measurements describe the browser over HTTP. Windows desktop input readiness, WebView2 rendering, desktop IPC timing, and cold-start tracing require separate evidence.
