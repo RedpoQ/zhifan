@@ -81,6 +81,12 @@ export type UnitReleaseRead =
 export type BoundUnitReleaseRead = Exclude<UnitReleaseRead, { status: 'unbound' }>
 export type UnitReleaseReads = Record<string, BoundUnitReleaseRead>
 
+const releaseListeners = new Set<(unitId: string) => void>()
+
+export function notifyUnitReleaseChanged(unitId: string): void {
+  for (const listener of releaseListeners) listener(unitId)
+}
+
 function releaseErrorMessage(reason: unknown): string {
   return isReleaseUnavailable(reason)
     ? '这个学习单元已不在资料里，释放状态读不到了。'
@@ -102,36 +108,35 @@ export function useUnitReleases(learningUnitIds: readonly string[]): UnitRelease
   const [loaded, setLoaded] = useState<{ key: string; reads: UnitReleaseReads } | null>(null)
 
   useEffect(() => {
-    const unitIds = unitIdsFromKey(key)
-    if (unitIds.length === 0) return
-    const controller = new AbortController()
-    let cancelled = false
-    for (const unitId of new Set(unitIds)) {
-      getLearningUnitRelease(unitId, controller.signal)
-        .then((release) => {
-          if (cancelled || controller.signal.aborted) return
-          setLoaded((previous) => ({
-            key,
-            reads: {
-              ...(previous?.key === key ? previous.reads : {}),
-              [unitId]: { status: 'ready', release },
-            },
-          }))
-        })
-        .catch((reason: unknown) => {
-          if (cancelled || controller.signal.aborted) return
-          setLoaded((previous) => ({
-            key,
-            reads: {
-              ...(previous?.key === key ? previous.reads : {}),
-              [unitId]: { status: 'error', message: releaseErrorMessage(reason) },
-            },
-          }))
-        })
+    const unitIds = new Set(unitIdsFromKey(key))
+    if (unitIds.size === 0) return
+    const pending = new Map<string, AbortController>()
+
+    async function read(unitId: string) {
+      if (!unitIds.has(unitId)) return
+      pending.get(unitId)?.abort()
+      const controller = new AbortController()
+      pending.set(unitId, controller)
+      let result: BoundUnitReleaseRead
+      try {
+        const release = await getLearningUnitRelease(unitId, controller.signal)
+        result = { status: 'ready', release }
+      } catch (reason: unknown) {
+        result = { status: 'error', message: releaseErrorMessage(reason) }
+      }
+      if (controller.signal.aborted) return
+      pending.delete(unitId)
+      setLoaded((previous) => ({
+        key,
+        reads: { ...(previous?.key === key ? previous.reads : {}), [unitId]: result },
+      }))
     }
+
+    releaseListeners.add(read)
+    for (const unitId of unitIds) void read(unitId)
     return () => {
-      cancelled = true
-      controller.abort()
+      releaseListeners.delete(read)
+      for (const controller of pending.values()) controller.abort()
     }
   }, [key])
 

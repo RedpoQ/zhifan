@@ -21,6 +21,7 @@ from app.storage import (
     insert_answer_attempt,
     insert_answer_attempt_idempotency,
     insert_weakness_item,
+    list_questions,
     update_weakness_review_status,
     update_weakness_item,
 )
@@ -50,6 +51,7 @@ from app.services.release_projection_service import (
     record_answer_for_release_in_connection,
 )
 from app.services.retrieval_contract import DELIVERY_FACTS, evaluate_text, validate_criterion
+from app.services.due_review_submission import ReviewCardPreflight, review_card_allows_question_in_connection
 
 #: Identity of the whole-text criterion an objective-bound retrieval instrument is
 #: judged against. It is the frozen ObjectiveVersion criterion, not a similarity
@@ -414,6 +416,7 @@ def _replay_answer_attempt(
     fingerprint: str,
     sync_weakness: bool,
     hint_used: bool = False,
+    review_context: dict[str, Any] | None = None,
 ) -> AnswerResult | None:
     """The original result for an already-committed key, or ``None`` if unused.
 
@@ -503,6 +506,8 @@ def submit_answer_in_connection(
     idempotency_key: str | None = None,
     hint_used: bool = False,
     choice_selection: ChoiceSelection | None = None,
+    review_context: dict[str, Any] | None = None,
+    review_preflight: ReviewCardPreflight | None = None,
 ) -> AnswerResult | None:
     """Create an AnswerAttempt using an existing caller-owned transaction.
 
@@ -539,7 +544,7 @@ def submit_answer_in_connection(
         return None
     # ``hint_used`` participates: a hint-assisted submission is different
     # evidence from an independent one, so it must not replay as the same key.
-    fingerprint = submission_fingerprint(user_answer, payload, action, hint_used)
+    fingerprint = submission_fingerprint(user_answer, payload, action, hint_used, review_context)
     if idempotency_key is not None:
         # Replay is a read of an already-committed fact: it runs before the
         # answerability check so a retry still gets its original result after the
@@ -556,6 +561,13 @@ def submit_answer_in_connection(
         )
         if replayed is not None:
             return replayed
+    if review_preflight is not None:
+        # Pre-write guard: no Attempt, Weakness, FSRS rating or retry row exists yet.
+        if not review_card_allows_question_in_connection(
+            conn, review_preflight.card_id, question_id, is_locally_judgeable_question,
+            expected_due_at=review_preflight.expected_due_at, now=review_preflight.now,
+        ):
+            raise ReleaseReviewCardError("这张到期卡当前不能作答这道题。")
     require_answerable_question(conn, question_id)
     learning_unit_row = get_learning_unit(conn, question_row["learning_unit_id"])
 
@@ -637,6 +649,9 @@ def submit_answer_in_connection(
             facts["assistance"] = "hint"
         context["appDeliveryFacts"] = facts
     context["rawSubmission"] = {"answer": user_answer, "answerPayload": payload, "action": action}
+    if review_context is not None:
+        # Persisted so hint replay recomputes the same fingerprint.
+        context["reviewContext"] = review_context
     if resolved_choice is not None:
         # The selection is recorded as its own fact: which keys this card's verified
         # option set received. No correct key is stored here.
@@ -1073,6 +1088,16 @@ def record_hint_only_evidence(
     )
 
 
+def is_locally_judgeable_question(question_row: Any) -> bool:
+    """The same two locally judged shapes :func:`_judge_persisted_text_answer` uses."""
+    try:
+        contract = require_learner_text_contract(question_row)
+    except LearnerTextContractError:
+        return False
+    if _frozen_retrieval_criterion(question_row) is not None: return True
+    return not is_self_checked_task(question_row) and is_self_contained_text_judgment(question_row) and contract.standard_answer == str(question_row["answer"] or "").strip()
+
+
 def submit_answer(
     question_id: str,
     user_answer: str = "",
@@ -1084,11 +1109,24 @@ def submit_answer(
     hint_used: bool = False,
     choice_selection: ChoiceSelection | None = None,
     review_card_id: str | None = None,
+    expected_review_due_at: str | None = None,
+    now: datetime | None = None,
 ) -> AnswerResult | None:
     """Submit an answer and apply weakness evidence and release scheduling atomically."""
     if hint_used and idempotency_key is None:
         # Preserve the hint flag after the question's weakness points to a later attempt.
         idempotency_key = f"release-hint:{uuid.uuid4()}"
+    if expected_review_due_at is not None and review_card_id is None:
+        raise ReleaseReviewCardError("预期到期时间必须伴随到期卡提交。")
+    review_context = (
+        {"reviewCardId": review_card_id, "expectedReviewDueAt": expected_review_due_at}
+        if expected_review_due_at is not None else None
+    )
+    review_preflight = (
+        ReviewCardPreflight(str(review_card_id), expected_review_due_at,
+                            datetime.now(UTC) if now is None else now)
+        if expected_review_due_at is not None else None
+    )
     resolved_db_path = Path(db_path)
     with connection(resolved_db_path) as conn:
         try:
@@ -1106,10 +1144,16 @@ def submit_answer(
                 idempotency_key=idempotency_key,
                 hint_used=hint_used,
                 choice_selection=choice_selection,
+                review_context=review_context,
+                review_preflight=review_preflight,
             )
             if result is None:
                 conn.rollback()
                 return None
+            if expected_review_due_at is not None and (action == "skip" or result.result == "unknown"):
+                # A skip never rates FSRS or consumes the daily quota.
+                conn.commit()
+                return result
             record_answer_for_release_in_connection(
                 conn, result.attempt_id, hint_used=hint_used, review_card_id=review_card_id,
                 replayed=result.replayed,

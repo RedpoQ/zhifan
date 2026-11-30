@@ -66,6 +66,7 @@ def test_read_tools_are_available() -> None:
         "document.search",
         "review.queue",
         "review.task",
+        "study_thread.suggest_practice",
         # W2 wired the first write tool; its declaration is covered by
         # tests/test_agent_artifact_tool.py.
         "artifact.create",

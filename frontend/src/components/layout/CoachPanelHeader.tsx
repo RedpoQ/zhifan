@@ -9,6 +9,7 @@ import { suggestedPrompts } from '@/lib/agent/suggested-prompts'
 import { useAgentSession } from '@/lib/agent/use-agent-session'
 import { TERMINAL_RUN_STATES } from '@/lib/clients/agent'
 import { setAgentOpen } from '@/lib/chrome/layout-preferences'
+import { threadWorkbenchBridge } from '@/lib/study-thread/thread-workbench-bridge'
 
 /**
  * 教练面板的标题行：线程摘要、当前错因，以及顶部「⋯」菜单。
@@ -76,6 +77,18 @@ export function CoachPanelHeader({
     <header data-testid="agent-panel-header" className="relative z-10 shrink-0 border-b border-[var(--border)] px-2 pb-2 md:px-3">
       <div className="flex h-9 items-center gap-1">
         <p className="min-w-0 flex-1 truncate text-sm font-semibold text-[var(--ink)]">教练</p>
+        {currentContext && boundThreadId && thread?.sourceState === 'ready' ? (
+          <Button
+            type="button"
+            variant="secondary"
+            className="h-8 min-h-0 shrink-0 px-2 text-xs"
+            data-testid="coach-start-practice"
+            disabled={sending || context.loading || context.stale || Boolean(context.error) || Boolean(run && !TERMINAL_RUN_STATES.has(run.state))}
+            onClick={() => threadWorkbenchBridge.requestPractice(boundThreadId)}
+          >
+            出 1 题考考我
+          </Button>
+        ) : null}
         <details
           ref={menuRef}
           className="relative"

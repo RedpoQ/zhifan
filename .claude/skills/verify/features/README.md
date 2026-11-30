@@ -39,7 +39,7 @@
 | F-01 | [资料中心导入与继续学习](./material-import.md) | `IMPLEMENTED`：导入一步直达工作台 | Markdown 一步直达 `VERIFIED`；PDF/DOCX/PPTX `NOT RUN` |
 | F-02 | [教练对话与教学工作台](./coach-workbench.md) | 本地工作台 `IMPLEMENTED`；对话/生成 `UNVERIFIABLE WITHOUT PROVIDER` | 本地线程/草稿 `VERIFIED`；无 Provider 提示 `VERIFIED`；模型回复 `NOT RUN` |
 | F-03 | [学习状态持久化](./learning-state-persistence.md) | 线程草稿 `IMPLEMENTED`；其他草稿 `PARTIAL` | 线程草稿刷新与列表重开 `VERIFIED`；布局/Coach 历史 `NOT RUN` |
-| F-04 | [练习、主动回忆与校验](./practice-recall.md) | 手动/已存题目 `IMPLEMENTED`；生成与旧推进 `PARTIAL`/`NOT IMPLEMENTED` | `NOT RUN` |
+| F-04 | [练习、主动回忆与校验](./practice-recall.md) | 手动/已存题目 `IMPLEMENTED`；生成与旧推进 `PARTIAL`/`NOT IMPLEMENTED` | 已存 pack 提示/错题候选/建模回跳 `VERIFIED`；其余 `NOT RUN` |
 | F-05 | [学习历史与学习证据](./learning-evidence.md) | 历史/证据投影 `IMPLEMENTED`；部分工作台只读 | `NOT RUN` |
 
 ## 证据命名

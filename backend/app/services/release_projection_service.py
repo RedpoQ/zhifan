@@ -64,6 +64,12 @@ class UnitRelease:
 
 
 @dataclass(frozen=True)
+class _UnitProjection:
+    release: UnitRelease
+    has_hint_history: bool
+
+
+@dataclass(frozen=True)
 class ReleaseSummary:
     released: int
     total: int
@@ -73,6 +79,7 @@ class ReleaseSummary:
 class DueReview:
     card_id: str
     learning_unit_id: str
+    unit_title: str
     due_at: str
 
 
@@ -183,7 +190,8 @@ def _used_hint(row: sqlite3.Row, context: dict[str, Any]) -> bool:
     # The answer owner's fingerprint still records the original hint flag for
     # this exact submission, including closed-option answers.
     return row["request_fingerprint"] == submission_fingerprint(
-        raw["answer"], raw["answerPayload"], raw["action"], hint_used=True
+        raw["answer"], raw["answerPayload"], raw["action"], hint_used=True,
+        review_context=context.get("reviewContext"),
     )
 
 
@@ -222,7 +230,7 @@ def _attempt_facts(conn: sqlite3.Connection, ids: tuple[str, ...]) -> dict[str, 
     return attempts
 
 
-def _project_units(conn: sqlite3.Connection, unit_ids: Iterable[str]) -> list[UnitRelease]:
+def _project_units(conn: sqlite3.Connection, unit_ids: Iterable[str]) -> list[_UnitProjection]:
     ids = tuple(unit_ids)
     if not ids:
         return []
@@ -239,7 +247,12 @@ def _project_units(conn: sqlite3.Connection, unit_ids: Iterable[str]) -> list[Un
         )
     }
     return [
-        derive_release(unit_id, attempts[unit_id], has_fsrs_reviews=unit_id in reviewed_units)
+        _UnitProjection(
+            release=derive_release(
+                unit_id, attempts[unit_id], has_fsrs_reviews=unit_id in reviewed_units
+            ),
+            has_hint_history=any(attempt.hint_used for attempt in attempts[unit_id]),
+        )
         for unit_id in ids
     ]
 
@@ -271,18 +284,32 @@ def record_answer_for_release_in_connection(
         if not visible or card is None or card["learning_unit_id"] != unit_id:
             raise ReleaseReviewCardError("复查卡片与当前题目不匹配。")
         rated = _starts_review_window(conn, unit_id, attempt_id)
-        if rated:
-            fsrs_card_service.record_rating_in_connection(
-                conn, review_card_id, _practice_rating(result, hint_used), now=occurred_at
-            )
-        fsrs_repository.insert_release_review_attempt(
-            conn,
-            attempt_id=attempt_id,
-            card_id=review_card_id,
-            counts_toward_daily_limit=rated,
-        )
+        _record_card_review(conn, attempt_id, review_card_id, occurred_at, rating=(
+            _practice_rating(result, hint_used) if rated else None
+        ))
     elif visible:
         _schedule_practice(conn, unit_id, attempt_id, result, hint_used, occurred_at)
+
+
+def record_due_recall_in_connection(
+    conn: sqlite3.Connection, attempt_id: str, card_id: str, occurred_at: datetime,
+) -> None:
+    """Count a saved, ungraded recall in the daily queue and retry it conservatively."""
+    _record_card_review(conn, attempt_id, card_id, occurred_at, rating=2)  # Hard
+
+
+def _record_card_review(
+    conn: sqlite3.Connection, attempt_id: str, card_id: str, occurred_at: datetime,
+    *, rating: int | None,
+) -> None:
+    if rating is not None:
+        fsrs_card_service.record_rating_in_connection(conn, card_id, rating, now=occurred_at)
+    fsrs_repository.insert_release_review_attempt(
+        conn,
+        attempt_id=attempt_id,
+        card_id=card_id,
+        counts_toward_daily_limit=rating is not None,
+    )
 
 
 def _starts_review_window(conn: sqlite3.Connection, unit_id: str, attempt_id: str) -> bool:
@@ -318,31 +345,115 @@ def _schedule_practice(
     )
 
 
+def _review_priority(projection: _UnitProjection) -> int:
+    release = projection.release
+    if release.is_blind_spot or projection.has_hint_history:
+        return 0
+    passes_needed = (
+        release.conditions.required_cross_day_independent_passes
+        - release.conditions.cross_day_independent_passes
+    )
+    if release.state == "consolidating" and passes_needed == 1:
+        return 1
+    return 2
+
+
+def _select_today_reviews(
+    conn: sqlite3.Connection,
+    *,
+    limit: int,
+    now: datetime,
+) -> TodayReviews:
+    """The single read-only ranked queue shared by the API and the write guard."""
+    current = now.astimezone(UTC)
+    midnight = current.replace(hour=0, minute=0, second=0, microsecond=0)
+    reviewed = fsrs_repository.reviewed_release_units_since(conn, midnight.isoformat(), current.isoformat())
+    cards_by_unit: dict[str, sqlite3.Row] = {}
+    for card in fsrs_repository.list_due_cards(conn, current.isoformat()):
+        unit_id = card["learning_unit_id"]
+        if unit_id not in reviewed and card["unit_status"] not in HIDDEN_UNIT_STATUSES:
+            cards_by_unit.setdefault(unit_id, card)
+    projections = {
+        projection.release.learning_unit_id: projection
+        for projection in _project_units(conn, cards_by_unit)
+    }
+    available = [
+        card
+        for unit_id, card in cards_by_unit.items()
+        if projections[unit_id].release.state != "released"
+    ]
+    available.sort(key=lambda card: (
+        _review_priority(projections[card["learning_unit_id"]]),
+        card["due_at"],
+        card["id"],
+    ))
+    capacity = max(0, min(limit, DAILY_REVIEW_LIMIT) - len(reviewed))
+    items = [
+        DueReview(card["id"], card["learning_unit_id"], card["unit_title"], card["due_at"])
+        for card in available[:capacity]
+    ]
+    return TodayReviews(items, len(items), "daily_limit" if len(available) > capacity else None)
+
+
 def read_today_reviews(
     *,
     limit: int = DAILY_REVIEW_LIMIT,
     db_path: Path | str | None = None,
     now: datetime | None = None,
 ) -> TodayReviews:
-    """Leave deferred cards due so the oldest are offered first the next day."""
-    current = datetime.now(UTC) if now is None else now.astimezone(UTC)
-    midnight = current.replace(hour=0, minute=0, second=0, microsecond=0)
+    """Leave deferred cards due for a future ranked queue."""
+    current = datetime.now(UTC) if now is None else now
     with readonly_connection(db_path) as conn:
         conn.execute("BEGIN")
-        reviewed = fsrs_repository.reviewed_release_units_since(conn, midnight.isoformat(), current.isoformat())
-        cards_by_unit: dict[str, sqlite3.Row] = {}
-        for card in fsrs_repository.list_due_cards(conn, current.isoformat()):
-            unit_id = card["learning_unit_id"]
-            if unit_id not in reviewed and card["unit_status"] not in HIDDEN_UNIT_STATUSES:
-                cards_by_unit.setdefault(unit_id, card)
-        available = [
-            cards_by_unit[release.learning_unit_id]
-            for release in _project_units(conn, cards_by_unit)
-            if release.state != "released"
-        ]
-        capacity = max(0, min(limit, DAILY_REVIEW_LIMIT) - len(reviewed))
-        items = [DueReview(card["id"], card["learning_unit_id"], card["due_at"]) for card in available[:capacity]]
-        return TodayReviews(items, len(items), "daily_limit" if len(available) > capacity else None)
+        return _select_today_reviews(conn, limit=limit, now=current)
+
+
+def read_due_review_card(
+    card_id: str,
+    *,
+    db_path: Path | str | None = None,
+    now: datetime | None = None,
+) -> DueReview | None:
+    """Read one card from today's limited queue without writing anything."""
+    current = datetime.now(UTC) if now is None else now
+    with readonly_connection(db_path) as conn:
+        conn.execute("BEGIN")
+        today = _select_today_reviews(conn, limit=DAILY_REVIEW_LIMIT, now=current)
+    return next((item for item in today.items if item.card_id == card_id), None)
+
+
+def review_card_eligible_in_connection(
+    conn: sqlite3.Connection,
+    card_id: str,
+    question_unit_id: str,
+    *,
+    expected_due_at: str,
+    now: datetime | None = None,
+) -> bool:
+    """Check a new-entry submission against the same limited queue as the read.
+
+    Both the target read and this write guard call :func:`_select_today_reviews`,
+    so due time, visibility, release state and the daily quota have one owner.
+    The client's expected due_at must still match the card: a card that moved
+    after the GET is stale and cannot be answered with the old context.
+    """
+    card = fsrs_repository.get_card(conn, card_id)
+    if (
+        card is None
+        or card["learning_unit_id"] != question_unit_id
+        or str(card["due_at"]) != expected_due_at
+    ):
+        return False
+    unit = get_learning_unit(conn, question_unit_id)
+    if unit is None or unit["status"] in HIDDEN_UNIT_STATUSES:
+        return False
+    if not is_current_unit(conn, question_unit_id):
+        return False
+    current = datetime.now(UTC) if now is None else now
+    return any(
+        item.card_id == card_id
+        for item in _select_today_reviews(conn, limit=DAILY_REVIEW_LIMIT, now=current).items
+    )
 
 
 def read_unit_release(
@@ -352,7 +463,7 @@ def read_unit_release(
         conn.execute("BEGIN")
         if get_learning_unit(conn, learning_unit_id) is None:
             return None
-        return _project_units(conn, [learning_unit_id])[0]
+        return _project_units(conn, [learning_unit_id])[0].release
 
 
 def read_thread_release_summary(
@@ -373,6 +484,6 @@ def read_thread_release_summary(
             (unit["id"] for unit in units if unit["status"] not in HIDDEN_UNIT_STATUSES),
         )
         return ReleaseSummary(
-            released=sum(unit.state == "released" for unit in projections),
+            released=sum(unit.release.state == "released" for unit in projections),
             total=len(projections),
         )

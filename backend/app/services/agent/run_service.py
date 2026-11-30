@@ -269,6 +269,8 @@ class RunService:
         selected_tools: Sequence[str] | None = None,
         policy_source: str = "run_creation",
         authorized_material: MaterialContext | None = None,
+        authorized_thread_id: str | None = None,
+        authorized_thread_revision: int | None = None,
     ) -> RunRecord:
         """Freeze tool selection and any server-confirmed material before insert.
 
@@ -284,14 +286,11 @@ class RunService:
         if self._tool_catalog is not None:
             policy = create_tool_policy_snapshot(
                 self._tool_catalog,
-                selected_tools=(
-                    tuple(selected_tools)
-                    if selected_tools is not None
-                    else self._tool_catalog.names()
-                ),
+                selected_tools=tuple(selected_tools) if selected_tools is not None else self._tool_catalog.names(),
                 source=policy_source,
                 runtime_kind=runtime_kind,
                 authorized_material=authorized_material,
+                authorized_thread_id=authorized_thread_id, authorized_thread_revision=authorized_thread_revision,
             )
             self._tool_policies[identifier] = policy
             run_config["toolPolicy"] = {

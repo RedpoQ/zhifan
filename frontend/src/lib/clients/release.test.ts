@@ -1,6 +1,8 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 import {
+  getDueReviewTarget,
+  getTodayReviews,
   decodeReleaseSummary,
   decodeUnitRelease,
   getLearningUnitRelease,
@@ -84,6 +86,36 @@ describe('release client（B0 只读投影）', () => {
     expect(transport.send).toHaveBeenCalledWith({
       method: 'GET',
       path: '/api/study-threads/thread-1/release-summary',
+    })
+  })
+
+  it('今日队列解码保留服务端单元名与限量读数，目标 GET 带 cardId', async () => {
+    transport.send.mockResolvedValueOnce(respond(200, {
+      items: [{ card_id: 'card-1', learning_unit_id: 'u1', unit_title: '水的沸点', due_at: '2026-01-02T00:00:00Z' }],
+      remaining_today: 1,
+      deferred_reason: 'daily_limit',
+    }))
+    const reviews = await getTodayReviews({ limit: 5 })
+    expect(reviews.items[0].unitTitle).toBe('水的沸点')
+    expect(reviews.remainingToday).toBe(1)
+    expect(reviews.deferredReason).toBe('daily_limit')
+    expect(transport.send).toHaveBeenCalledWith({
+      method: 'GET', path: '/api/review/today', query: { limit: '5' },
+    })
+
+    transport.send.mockResolvedValueOnce(respond(200, {
+      card_id: 'card-1', learning_unit_id: 'u1', unit_title: '水的沸点',
+      due_at: '2026-01-02T00:00:00Z', question: null,
+      selection_reason: null, no_question_reason: 'no_question',
+    }))
+    const target = await getDueReviewTarget('card/1')
+    expect(target).toEqual({
+      cardId: 'card-1', learningUnitId: 'u1', unitTitle: '水的沸点',
+      dueAt: '2026-01-02T00:00:00Z', question: null,
+      selectionReason: null, noQuestionReason: 'no_question',
+    })
+    expect(transport.send).toHaveBeenLastCalledWith({
+      method: 'GET', path: '/api/review/today/card%2F1',
     })
   })
 

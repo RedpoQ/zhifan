@@ -3,6 +3,7 @@ import { MemoryRouter, Route, Routes, useLocation } from 'react-router-dom'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { generateLearningUnits, uploadDocument } from '@/lib/api'
+import { getTodayReviews } from '@/lib/clients/release'
 import { listReviewSessions, type ReviewSession } from '@/lib/clients/review'
 import {
   createStudyThread,
@@ -23,6 +24,10 @@ vi.mock('@/lib/api', async (importOriginal) => {
   }
 })
 
+vi.mock('@/lib/clients/release', () => ({
+  getTodayReviews: vi.fn(),
+}))
+
 vi.mock('@/lib/clients/review', () => ({
   listReviewSessions: vi.fn(),
 }))
@@ -38,6 +43,7 @@ vi.mock('@/lib/clients/study-threads', async (importOriginal) => {
 
 const uploadDocumentMock = vi.mocked(uploadDocument)
 const generateLearningUnitsMock = vi.mocked(generateLearningUnits)
+const getTodayReviewsMock = vi.mocked(getTodayReviews)
 const listReviewSessionsMock = vi.mocked(listReviewSessions)
 const listStudyThreadsMock = vi.mocked(listStudyThreads)
 const createStudyThreadMock = vi.mocked(createStudyThread)
@@ -112,6 +118,9 @@ describe('TodayDeskPage (S1 + S2)', () => {
     vi.clearAllMocks()
     localStorage.clear()
     listReviewSessionsMock.mockResolvedValue([])
+    getTodayReviewsMock.mockResolvedValue({
+      items: [], remainingToday: 0, deferredReason: null,
+    })
     listStudyThreadsMock.mockResolvedValue({ threads: [], nextCursor: null })
   })
 
@@ -244,6 +253,31 @@ describe('TodayDeskPage (S1 + S2)', () => {
     expect(reviewCard.textContent).not.toMatch(/逾期|积压/)
     expect(reviewCard.innerHTML).not.toContain('--error-text')
     expect(reviewCard.innerHTML).not.toContain('--error-bg')
+  })
+
+  it('keeps prepared/active sessions and adds clickable server queue cards with unit titles', async () => {
+    listReviewSessionsMock.mockResolvedValue([makeReviewSession(1, 'active')])
+    getTodayReviewsMock.mockResolvedValue({
+      items: [
+        {
+          cardId: 'card-1', learningUnitId: 'u1', unitTitle: '水的沸点',
+          dueAt: '2026-01-02T00:00:00Z',
+        },
+      ],
+      remainingToday: 1,
+      deferredReason: 'daily_limit',
+    })
+
+    renderTodayDesk()
+
+    const sessions = await screen.findByTestId('today-review-list')
+    expect(within(sessions).getByText('复查项目 1')).toBeInTheDocument()
+    const dueList = await screen.findByTestId('today-due-list')
+    expect(within(dueList).getByRole('link')).toHaveAttribute('href', '/review/due/card-1')
+    expect(within(dueList).getByText('水的沸点')).toBeInTheDocument()
+    expect(screen.getByText('今日待复查 1 项')).toBeInTheDocument()
+    expect(screen.getByText('受每日复查上限限制，部分项目已延后。')).toBeInTheDocument()
+    expect(screen.getByTestId('today-review-card').textContent).not.toMatch(/逾期|积压/)
   })
 
   it('opens a today review session in the central workspace instead of a retired /review page', async () => {
