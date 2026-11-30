@@ -439,6 +439,14 @@ VALIDATION_TOOL_SELECTIONS = {
         "tests/test_verification_plan.py",
         "tests/test_verify_script.py",
     ],
+    "scripts/perf/bench-startup.ps1": [
+        "tests/test_verification_plan.py",
+        "tests/test_verify_script.py",
+    ],
+    "scripts/perf/bench-frontend.mjs": [
+        "tests/test_verification_plan.py",
+        "tests/test_verify_script.py",
+    ],
 }
 
 
