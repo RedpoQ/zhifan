@@ -867,10 +867,26 @@ function StudyThreadWorkspace({ threadId }: { threadId: string }) {
                 threadId={thread.id}
                 checkpoints={bundle.checkpoints}
                 onAppendToNote={appendToNote}
-                onSubmitted={() => {
+                onSubmitted={({ item, result }) => {
                   void loadBundle()
+                  if (!result.wrongOrHint) return
+                  const quote = `${item.prompt}\n${result.noteTakeaway || result.correctExplanation}`.trim()
+                  pitfallCandidateStore.propose(thread.id, { origin: 'wrong_answer', quote })
+                  setPitfallNotice(
+                    '这条错题或提示依赖已加入坑点候选（待确认）：到「3. 坑点笔记」确认、微调或忽略。',
+                  )
                 }}
+                onOpenExplainer={() => selectView('model')}
               />
+              {pitfallNotice && (
+                <p
+                  role="status"
+                  data-testid="practice-pitfall-candidate-notice"
+                  className="border-l-2 border-[var(--primary)] bg-[var(--surface)] px-3 py-2 text-xs text-[var(--secondary)]"
+                >
+                  {pitfallNotice}
+                </p>
+              )}
               <ThreadChallengeSection
                 thread={thread}
                 activeChallenge={activeChallenge}
