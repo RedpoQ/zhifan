@@ -658,11 +658,9 @@ def create_run(request: RunCreateRequest, response: Response) -> RunResponse:
             runtime_kind=runtime_kind,
             config=snapshot,
             context=run_context,
-            selected_tools=(
-                () if runtime_kind == "dsh" and not supports_native_skills
-                else services.catalog.names()
-            ),
+            selected_tools=() if runtime_kind == "dsh" and not supports_native_skills else services.catalog.names(),
             authorized_material=authorized_material,
+            authorized_thread_id=None if thread is None else thread.id, authorized_thread_revision=None if thread is None else thread.revision,
         )
     except AgentError as exc:
         raise _http_error(exc) from exc
