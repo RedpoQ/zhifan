@@ -8,11 +8,17 @@ import hashlib
 import json
 import uuid
 from contextlib import contextmanager
+from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
 
 from app.services.answer_service import submit_answer_in_connection
 from app.services.document_reading import read_learning_unit
+from app.services.release_projection_service import (
+    read_due_review_card,
+    record_due_recall_in_connection,
+    review_card_eligible_in_connection,
+)
 from app.storage import (
     connection,
     insert_question,
@@ -22,8 +28,10 @@ from app.storage import (
     update_recall_review_task_completed,
 )
 from app.storage.history import is_source_bound_recall, is_self_checked_task, require_revision
+from app.storage.repositories import get_learning_unit
 
 PATH = 'source_bound_recall_v1'
+DUE_RECALL_PROVENANCE = 'due_source_bound_recall'
 PROMPT = '不看原文，用自己的话复述刚阅读的内容：你记得哪些要点、条件或步骤？这是来源绑定的自主复述练习，系统不判断语义正确性。'
 ASSESSMENTS = {'MATCHES_REFERENCE', 'PARTIALLY_MATCHES', 'DOES_NOT_MATCH', 'UNSURE'}
 
@@ -32,6 +40,21 @@ class RecallError(ValueError):
     def __init__(self, code: str, message: str, status: int = 409):
         self.code, self.status = code, status
         super().__init__(message)
+
+
+@dataclass(frozen=True)
+class DueRecallCard:
+    card_id: str
+    due_at: str
+
+    def require_eligible(self, conn, unit_id: str, *, now: datetime | None = None) -> None:
+        if not review_card_eligible_in_connection(
+            conn, self.card_id, unit_id, expected_due_at=self.due_at, now=now,
+        ):
+            raise RecallError('REVIEW_CARD_MISMATCH', '这张到期卡已变更，请返回今日学习台。')
+
+    def submission_context(self) -> dict[str, str]:
+        return {'reviewCardId': self.card_id, 'expectedReviewDueAt': self.due_at}
 
 
 def _now():
@@ -89,7 +112,19 @@ def get_recall_review(review_task_id, *, db_path):
                 'attemptId': task['validation_attempt_id'], 'question': info}
 
 
-def create_recall(document_id, unit_id, *, db_path):
+def create_due_recall(card: DueRecallCard, *, db_path):
+    due = read_due_review_card(card.card_id, db_path=db_path)
+    if due is None or due.due_at != card.due_at:
+        raise RecallError('REVIEW_CARD_MISMATCH', '这张到期卡已变更，请返回今日学习台。')
+    with readonly(db_path) as conn:
+        unit = get_learning_unit(conn, due.learning_unit_id)
+        if unit is None:
+            raise RecallError('LEARNING_UNIT_NOT_FOUND', '学习单元不存在。', 404)
+        document_id = unit['document_id']
+    return create_recall(document_id, due.learning_unit_id, db_path=db_path, due_card=card)
+
+
+def create_recall(document_id, unit_id, *, db_path, due_card: DueRecallCard | None = None):
     reading = read_learning_unit(document_id, unit_id, db_path=db_path)
     if reading['status'] not in {'RESOLVED', 'PAGE_SCOPE'} or not any(b['text'].strip() for b in reading['blocks']):
         raise RecallError('NO_RELIABLE_TASK', '无法建立可靠来源的回忆任务；请检查资料来源。', 422)
@@ -98,6 +133,8 @@ def create_recall(document_id, unit_id, *, db_path):
     with connection(Path(db_path)) as conn:
         conn.execute('BEGIN IMMEDIATE')
         require_revision(conn, document_id, reading['contentRevisionId'])
+        if due_card is not None:
+            due_card.require_eligible(conn, unit_id)
         for row in conn.execute('SELECT * FROM questions WHERE learning_unit_id = ?', (unit_id,)):
             if is_source_bound_recall(row):
                 return delivery(row)
@@ -160,7 +197,8 @@ def _detail(conn, attempt_id, document_id):
             'selfAssessments': checks, 'selfAssessment': checks[-1]['selfAssessment'] if checks else None,
             'selfCheckedAt': checks[-1]['selfCheckedAt'] if checks else None,
             'reviewTaskId': review[0] if review else None,
-            'sourceAttemptId': source[0] if source else None, 'limitations': limitations}
+            'sourceAttemptId': source[0] if source else None, 'limitations': limitations,
+            **({'dueRecall': True} if context.get('provenance') == DUE_RECALL_PROVENANCE else {})}
 
 
 def get_attempt(document_id, attempt_id, *, db_path):
@@ -182,10 +220,13 @@ def list_history(document_id, *, db_path):
                 for r in rows for detail in [_detail(conn, r['id'], document_id)]]}
 
 
-def submit_recall(question_id, *, answer, action, idempotency_key, review_task_id=None, db_path):
-    request = json.dumps({'answer': answer, 'action': action, 'reviewTaskId': review_task_id},
-                         ensure_ascii=False, sort_keys=True)
-    fingerprint = hashlib.sha256(request.encode()).hexdigest()
+def submit_recall(question_id, *, answer, action, idempotency_key, review_task_id=None,
+                  db_path, due_card: DueRecallCard | None = None):
+    review_context = due_card.submission_context() if due_card is not None else None
+    request = {'answer': answer, 'action': action, 'reviewTaskId': review_task_id}
+    if review_context is not None:
+        request['reviewContext'] = review_context
+    fingerprint = hashlib.sha256(json.dumps(request, ensure_ascii=False, sort_keys=True).encode()).hexdigest()
     with connection(Path(db_path)) as conn:
         conn.execute('BEGIN IMMEDIATE')
         question = _question(conn, question_id)
@@ -196,6 +237,14 @@ def submit_recall(question_id, *, answer, action, idempotency_key, review_task_i
             if prior['request_fingerprint'] != fingerprint:
                 raise RecallError('IDEMPOTENCY_CONFLICT', '同一提交标识不能提交不同的回答。')
             return _detail(conn, prior['attempt_id'], info['documentId'])
+        occurred_at = None
+        provenance = 'source_bound_recall'
+        if due_card is not None:
+            if review_task_id is not None or not is_source_bound_recall(question):
+                raise RecallError('INVALID_REVIEW', '到期自查只接受当前单元的来源绑定回忆。')
+            occurred_at = datetime.now(UTC)
+            due_card.require_eligible(conn, info['learningUnitId'], now=occurred_at)
+            provenance = DUE_RECALL_PROVENANCE
         task = None
         if review_task_id:
             task = conn.execute('SELECT * FROM review_tasks WHERE id = ?', (review_task_id,)).fetchone()
@@ -203,10 +252,16 @@ def submit_recall(question_id, *, answer, action, idempotency_key, review_task_i
                     or task['document_id'] != info['documentId'] or task['learning_unit_id'] != info['learningUnitId']
                     or task['status'] != 'in_progress'):
                 raise RecallError('INVALID_REVIEW', '复习关联或状态不匹配。')
-        result = submit_answer_in_connection(conn, question_id, answer, action=action,
-                     sync_weakness=False, provenance='manual_recall_review' if task else 'source_bound_recall')
+        result = submit_answer_in_connection(
+            conn, question_id, answer, action=action, sync_weakness=False,
+            provenance='manual_recall_review' if task else provenance,
+            review_context=review_context,
+            timestamp=occurred_at.isoformat() if occurred_at is not None else None,
+        )
         conn.execute('INSERT INTO recall_submissions VALUES (?, ?, ?, ?, ?)',
                      (question_id, idempotency_key, fingerprint, result.attempt_id, review_task_id))
+        if due_card is not None and occurred_at is not None and action == 'answer':
+            record_due_recall_in_connection(conn, result.attempt_id, due_card.card_id, occurred_at)
         if task:
             insert_recall_review_validation_attempt(
                 conn,

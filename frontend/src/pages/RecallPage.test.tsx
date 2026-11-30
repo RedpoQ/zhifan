@@ -85,6 +85,25 @@ it('reader enters honest no-key recall; hides reference until saved answer; save
   )
 })
 
+it('labels due self-check without presenting it as judged release', async () => {
+  const dueRecord = { ...record, activity: 'answer', dueRecall: true as const }
+  vi.mocked(api.submitRecall).mockResolvedValueOnce(dueRecord)
+  vi.mocked(api.saveSelfCheck).mockResolvedValueOnce({ ...dueRecord, selfAssessment: 'MATCHES_REFERENCE' })
+  renderFlow('/recall/doc/unit?questionId=q&cardId=card-1&dueAt=2026-01-02T00%3A00%3A00Z')
+  expect(await screen.findByRole('heading', { name: '到期复查 · 自主核对' })).toBeInTheDocument()
+  expect(screen.getByRole('link', { name: '返回今日学习台' })).toHaveAttribute('href', '/')
+  fireEvent.change(await screen.findByRole('textbox', { name: '你的回答' }), { target: { value: '尝试回忆' } })
+  fireEvent.click(screen.getByRole('button', { name: '提交回答' }))
+  expect(await screen.findByText('本次回答已保存，下次复查时间已更新。')).toBeInTheDocument()
+  expect(api.submitRecall).toHaveBeenCalledWith('q', '尝试回忆', 'answer', expect.any(String), undefined, {
+    cardId: 'card-1', expectedReviewDueAt: '2026-01-02T00:00:00Z',
+  })
+  fireEvent.click(screen.getByRole('radio', { name: '符合参考内容', exact: true }))
+  fireEvent.click(screen.getByRole('button', { name: '保存自主核对' }))
+  expect(await screen.findByText('自查通过（非变式释放）')).toBeInTheDocument()
+  expect(screen.getByText('未评价（unknown）')).toBeInTheDocument()
+})
+
 it('wraps full unspaced frozen metadata without changing history or source facts', async () => {
   const reference = { ...reading, documentTitle: `${'LongFilename'.repeat(12)}.pptx`, unitTitle: 'LongUnitTitle'.repeat(12) }
   const historical = { ...record, referenceReading: reference }

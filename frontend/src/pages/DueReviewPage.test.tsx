@@ -1,13 +1,14 @@
 import { fireEvent, render, screen, waitFor } from '@testing-library/react'
-import { MemoryRouter, Route, Routes, useNavigate } from 'react-router-dom'
+import { MemoryRouter, Route, Routes, useLocation, useNavigate } from 'react-router-dom'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
-import { submitAnswer } from '@/lib/api'
-import { getDueReviewTarget, getTodayReviews, type DueReviewTarget } from '@/lib/clients/release'
+import { createDueRecall, submitAnswer } from '@/lib/api'
+import { generateDueReviewVariant, getDueReviewTarget, getTodayReviews, type DueReviewTarget } from '@/lib/clients/release'
 import { DueReviewPage } from './DueReviewPage'
 
-vi.mock('@/lib/api', () => ({ submitAnswer: vi.fn() }))
+vi.mock('@/lib/api', () => ({ createDueRecall: vi.fn(), submitAnswer: vi.fn() }))
 vi.mock('@/lib/clients/release', () => ({
+  generateDueReviewVariant: vi.fn(),
   getDueReviewTarget: vi.fn(),
   getTodayReviews: vi.fn(),
 }))
@@ -60,12 +61,17 @@ function NavigateProbe() {
   )
 }
 
+function RecallLocation() {
+  return <p>{window.decodeURIComponent(useLocation().search)}</p>
+}
+
 function renderPage() {
   return render(
     <MemoryRouter initialEntries={['/review/due/card-1']}>
       <NavigateProbe />
       <Routes>
         <Route path="/review/due/:cardId" element={<DueReviewPage />} />
+        <Route path="/recall/:documentId/:unitId" element={<RecallLocation />} />
         <Route path="/" element={<p>今日学习台</p>} />
       </Routes>
     </MemoryRouter>,
@@ -172,6 +178,41 @@ describe('DueReviewPage', () => {
     expect(screen.queryByRole('button', { name: '提交答案' })).not.toBeInTheDocument()
     expect(submitMock).not.toHaveBeenCalled()
     expect(getQueueMock).not.toHaveBeenCalled()
+  })
+
+  it('opens a source-bound recall when model generation is unavailable', async () => {
+    vi.mocked(generateDueReviewVariant).mockRejectedValueOnce(new Error('还没有可用的模型'))
+    vi.mocked(createDueRecall).mockResolvedValueOnce({
+      questionId: 'recall-q', documentId: 'doc', learningUnitId: 'u1', contentRevisionId: 'rev',
+      instrumentSnapshotId: 'snapshot', generationPath: 'source_bound_recall_v1',
+      stem: '闭卷复述', interactionMode: 'text',
+    })
+    renderPage()
+    fireEvent.click(await screen.findByRole('button', { name: '生成换境题' }))
+    expect(await screen.findByRole('alert')).toHaveTextContent('还没有可用的模型')
+    expect(screen.getByText(target().question?.stem ?? '')).toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: '闭卷自查（无需模型）' }))
+    expect(await screen.findByText('?questionId=recall-q&cardId=card-1&dueAt=2026-01-02T00:00:00Z')).toBeInTheDocument()
+    expect(createDueRecall).toHaveBeenCalledWith({ cardId: 'card-1', expectedReviewDueAt: target().dueAt })
+    expect(submitMock).not.toHaveBeenCalled()
+  })
+
+  it('delivers one variant through the same answer form', async () => {
+    const baseQuestion = target().question
+    if (!baseQuestion) throw new Error('missing fixture question')
+    vi.mocked(generateDueReviewVariant).mockResolvedValueOnce(target({
+      selectionReason: 'transfer', question: { ...baseQuestion, id: 'variant-1', stem: '新的情境题' },
+    }))
+    renderPage()
+    fireEvent.click(await screen.findByRole('button', { name: '生成换境题' }))
+    expect(await screen.findByText('新的情境题')).toBeInTheDocument()
+    expect(screen.getByText('换境题')).toBeInTheDocument()
+    fireEvent.change(screen.getByLabelText('你的答案'), { target: { value: '正确' } })
+    fireEvent.click(screen.getByRole('button', { name: '提交答案' }))
+    expect(submitMock).toHaveBeenCalledWith(
+      'variant-1', '正确', undefined, undefined, expect.any(String),
+      { cardId: 'card-1', dueAt: target().dueAt },
+    )
   })
 
   it('keeps an exit route on every phase and shows a failed submission error', async () => {

@@ -13,6 +13,7 @@ import type {
   AgentUsageDailyReport,
   ReadingResponse,
   RecallQuestion,
+  DueRecallSnapshot,
   LearningRecord,
   LearningHistory,
   SelfAssessment,
@@ -107,14 +108,17 @@ async function postRecall<T>(path: string, body: object = {}): Promise<T> {
 export function createRecall(documentId: string, unitId: string) {
   return postRecall<RecallQuestion>(`/api/documents/${encodeURIComponent(documentId)}/learning-units/${encodeURIComponent(unitId)}/recall`)
 }
+export function createDueRecall({ cardId, expectedReviewDueAt }: DueRecallSnapshot) {
+  return postRecall<RecallQuestion>(`/api/review/today/${encodeURIComponent(cardId)}/recall`, { expectedReviewDueAt })
+}
 export function getRecall(questionId: string) {
   return fetchJson<RecallQuestion>(`/api/recall/questions/${encodeURIComponent(questionId)}`)
 }
 export function getRecallReview(reviewTaskId: string) {
   return fetchJson<{ reviewTaskId: string; status: ActiveReviewTaskStatus; attemptId: string | null; question: RecallQuestion }>(`/api/recall/reviews/${encodeURIComponent(reviewTaskId)}`)
 }
-export function submitRecall(questionId: string, answer: string, action: 'answer' | 'skip', idempotencyKey: string, reviewTaskId?: string) {
-  return postRecall<LearningRecord>(`/api/recall/questions/${encodeURIComponent(questionId)}/answer`, { answer, action, idempotencyKey, reviewTaskId })
+export function submitRecall(questionId: string, answer: string, action: 'answer' | 'skip', idempotencyKey: string, reviewTaskId?: string, dueReview?: DueRecallSnapshot) {
+  return postRecall<LearningRecord>(`/api/recall/questions/${encodeURIComponent(questionId)}/answer`, { answer, action, idempotencyKey, reviewTaskId, dueReview })
 }
 export function getLearningHistory(documentId: string) {
   return fetchJson<LearningHistory>(`/api/documents/${encodeURIComponent(documentId)}/history`)

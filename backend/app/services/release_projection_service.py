@@ -273,18 +273,32 @@ def record_answer_for_release_in_connection(
         if not visible or card is None or card["learning_unit_id"] != unit_id:
             raise ReleaseReviewCardError("复查卡片与当前题目不匹配。")
         rated = _starts_review_window(conn, unit_id, attempt_id)
-        if rated:
-            fsrs_card_service.record_rating_in_connection(
-                conn, review_card_id, _practice_rating(result, hint_used), now=occurred_at
-            )
-        fsrs_repository.insert_release_review_attempt(
-            conn,
-            attempt_id=attempt_id,
-            card_id=review_card_id,
-            counts_toward_daily_limit=rated,
-        )
+        _record_card_review(conn, attempt_id, review_card_id, occurred_at, rating=(
+            _practice_rating(result, hint_used) if rated else None
+        ))
     elif visible:
         _schedule_practice(conn, unit_id, attempt_id, result, hint_used, occurred_at)
+
+
+def record_due_recall_in_connection(
+    conn: sqlite3.Connection, attempt_id: str, card_id: str, occurred_at: datetime,
+) -> None:
+    """Count a saved, ungraded recall in the daily queue and retry it conservatively."""
+    _record_card_review(conn, attempt_id, card_id, occurred_at, rating=2)  # Hard
+
+
+def _record_card_review(
+    conn: sqlite3.Connection, attempt_id: str, card_id: str, occurred_at: datetime,
+    *, rating: int | None,
+) -> None:
+    if rating is not None:
+        fsrs_card_service.record_rating_in_connection(conn, card_id, rating, now=occurred_at)
+    fsrs_repository.insert_release_review_attempt(
+        conn,
+        attempt_id=attempt_id,
+        card_id=card_id,
+        counts_toward_daily_limit=rating is not None,
+    )
 
 
 def _starts_review_window(conn: sqlite3.Connection, unit_id: str, attempt_id: str) -> bool:

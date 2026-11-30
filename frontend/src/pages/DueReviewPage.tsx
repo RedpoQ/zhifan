@@ -1,16 +1,17 @@
 /** 今日学习台的一张到期卡：读目标 → 作答 → 反馈，三个互斥相位。 */
 import { useEffect, useRef, useState } from 'react'
 import { ArrowLeft, RotateCw } from 'lucide-react'
-import { Link, useParams } from 'react-router-dom'
+import { Link, useNavigate, useParams } from 'react-router-dom'
 
 import { Button } from '@/components/ui/button'
 import { Icon } from '@/components/ui/icon'
 import { PageHeader } from '@/components/ui/page-header'
 import { SURFACE_SECTION } from '@/components/ui/surface'
 import { CARD_TITLE } from '@/components/ui/typography'
-import { submitAnswer } from '@/lib/api'
+import { createDueRecall, submitAnswer } from '@/lib/api'
 import type { AnswerSubmitResponse } from '@/lib/api-types'
 import {
+  generateDueReviewVariant,
   getDueReviewTarget,
   getTodayReviews,
   type DueReviewSelectionReason,
@@ -27,7 +28,10 @@ const SELECTION_LABELS: Record<DueReviewSelectionReason, string> = {
   unseen: '未见过的题',
   retry: '补做未通过的题',
   redo: '重做已有题（不视为新情景）',
+  transfer: '换境题',
 }
+
+type Preparation = 'variant' | 'recall'
 
 type Phase =
   | { status: 'loading' }
@@ -75,13 +79,17 @@ function submissionFingerprint(target: DueReviewTarget, answer: string): string 
 
 export function DueReviewPage() {
   const params = useParams()
+  const navigate = useNavigate()
   const cardId = params.cardId ?? ''
   const [phase, setPhase] = useState<Phase>({ status: 'loading' })
   const [loadNonce, setLoadNonce] = useState(0)
+  const [preparation, setPreparation] = useState<Preparation | null>(null)
+  const [preparationError, setPreparationError] = useState<string | null>(null)
   const mountedRef = useRef(true)
   const currentCardIdRef = useRef(cardId)
   currentCardIdRef.current = cardId
   const submitInFlightRef = useRef<string | null>(null)
+  const preparationInFlight = useRef<AbortController | null>(null)
   const idempotencyRef = useRef<{ fingerprint: string; key: string } | null>(null)
 
   useEffect(() => {
@@ -96,6 +104,8 @@ export function DueReviewPage() {
   useEffect(() => {
     const controller = new AbortController()
     setPhase({ status: 'loading' })
+    setPreparation(null)
+    setPreparationError(null)
     getDueReviewTarget(cardId, controller.signal)
       .then((target) => {
         if (!mountedRef.current || controller.signal.aborted) return
@@ -109,11 +119,50 @@ export function DueReviewPage() {
         if (!mountedRef.current || controller.signal.aborted) return
         setPhase({ status: 'error', message: describeError(reason, '读取到期卡失败') })
       })
-    return () => controller.abort()
+    return () => {
+      controller.abort()
+      preparationInFlight.current?.abort()
+      preparationInFlight.current = null
+    }
   }, [cardId, loadNonce])
 
+  async function prepare(kind: Preparation) {
+    if (phase.status !== 'answering' && phase.status !== 'no_question') return
+    if (preparationInFlight.current || submitInFlightRef.current === cardId) return
+    const { target } = phase
+    if (target.cardId !== cardId) return
+    const request = new AbortController()
+    preparationInFlight.current = request
+    setPreparation(kind)
+    setPreparationError(null)
+    const isCurrent = () => !request.signal.aborted && mountedRef.current && currentCardIdRef.current === cardId
+    try {
+      if (kind === 'recall') {
+        const task = await createDueRecall({ cardId, expectedReviewDueAt: target.dueAt })
+        if (!isCurrent()) return
+        const query = new URLSearchParams({ questionId: task.questionId, cardId, dueAt: target.dueAt })
+        navigate(`/recall/${encodeURIComponent(task.documentId)}/${encodeURIComponent(task.learningUnitId)}?${query}`)
+      } else {
+        const next = await generateDueReviewVariant(target)
+        if (!isCurrent()) return
+        if (!next.question || next.cardId !== cardId || next.dueAt !== target.dueAt) {
+          throw new Error('换境题与当前到期卡不匹配。')
+        }
+        idempotencyRef.current = null
+        setPhase({ status: 'answering', target: next, draft: '', error: null })
+      }
+    } catch (reason: unknown) {
+      if (isCurrent()) setPreparationError(describeError(reason, '无法准备复查，请重试。'))
+    } finally {
+      if (preparationInFlight.current === request) {
+        preparationInFlight.current = null
+        setPreparation(null)
+      }
+    }
+  }
+
   async function submit() {
-    if (phase.status !== 'answering' || submitInFlightRef.current === cardId) return
+    if (phase.status !== 'answering' || preparationInFlight.current || submitInFlightRef.current === cardId) return
     const { target, draft } = phase
     if (target.question === null || target.cardId !== cardId) return
     const answer = draft.trim()
@@ -189,6 +238,22 @@ export function DueReviewPage() {
         返回今日学习台
       </Link>
 
+      {(phase.status === 'answering' || phase.status === 'no_question') && (
+        <div className="space-y-2">
+          <div className="flex flex-wrap gap-2">
+            {phase.target.selectionReason !== 'transfer' && (
+              <Button type="button" variant="secondary" disabled={preparation !== null} onClick={() => void prepare('variant')}>
+                {preparation === 'variant' ? '正在生成换境题…' : '生成换境题'}
+              </Button>
+            )}
+            <Button type="button" variant="ghost" disabled={preparation !== null} onClick={() => void prepare('recall')}>
+              {preparation === 'recall' ? '正在准备自查…' : '闭卷自查（无需模型）'}
+            </Button>
+          </div>
+          {preparationError && <p role="alert" className="text-sm text-[var(--error-text)]">{preparationError}</p>}
+        </div>
+      )}
+
       {phase.status === 'loading' ? (
         <section data-testid="due-review-phase" data-phase="loading" className={SURFACE_SECTION}>
           <p role="status" className="text-sm text-[var(--muted)]">正在读取到期卡…</p>
@@ -205,7 +270,7 @@ export function DueReviewPage() {
         <section data-testid="due-review-phase" data-phase="no_question" className={`${SURFACE_SECTION} space-y-3`}>
           <h2 className={CARD_TITLE}>{phase.target.unitTitle}</h2>
           <p className="text-sm text-[var(--secondary)]">
-            这张卡暂时没有可本地判分的既有题。这里不会自评写库，也不会消耗这张卡。
+            这张卡暂无可直接作答的题。可以生成换境题，或用原文做闭卷自查。
           </p>
         </section>
       ) : phase.status === 'feedback' ? (
@@ -256,7 +321,7 @@ export function DueReviewPage() {
               data-testid="due-review-answer"
               rows={3}
               value={phase.draft}
-              disabled={phase.status === 'submitting'}
+              disabled={phase.status === 'submitting' || preparation !== null}
               onChange={(event) => {
                 if (phase.status !== 'answering') return
                 setPhase({ ...phase, draft: event.target.value, error: null })
@@ -271,7 +336,7 @@ export function DueReviewPage() {
           <Button
             type="button"
             variant="primary"
-            disabled={phase.status === 'submitting'}
+            disabled={phase.status === 'submitting' || preparation !== null}
             onClick={() => void submit()}
           >
             {phase.status === 'submitting' ? '提交中…' : '提交答案'}

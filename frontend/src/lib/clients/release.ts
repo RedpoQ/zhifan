@@ -45,7 +45,7 @@ export type TodayReviews = {
   deferredReason: 'daily_limit' | null
 }
 
-export type DueReviewSelectionReason = 'unseen' | 'retry' | 'redo'
+export type DueReviewSelectionReason = 'unseen' | 'retry' | 'redo' | 'transfer'
 
 export type DueReviewTarget = {
   cardId: string
@@ -253,7 +253,7 @@ function decodeDueReviewTarget(input: unknown): DueReviewTarget {
     dueAt: readString(root, 'due_at', path),
     question,
     selectionReason: readNullableLiteral(
-      root, 'selection_reason', ['unseen', 'retry', 'redo'], path,
+      root, 'selection_reason', ['unseen', 'retry', 'redo', 'transfer'], path,
     ),
     noQuestionReason: readNullableLiteral(
       root, 'no_question_reason', ['no_question'], path,
@@ -303,7 +303,19 @@ export async function getDueReviewTarget(
   return decodeDueReviewTarget(readTodayJson(response))
 }
 
-function throwForResponse(response: TransportResponse): never {
+export async function generateDueReviewVariant({
+  cardId, dueAt,
+}: Pick<DueReviewTarget, 'cardId' | 'dueAt'>): Promise<DueReviewTarget> {
+  const response = await getTransport().send({
+    method: 'POST',
+    path: `/api/review/today/${encodeURIComponent(cardId)}/variant`,
+    json: { expectedReviewDueAt: dueAt },
+  })
+  if (response.status < 200 || response.status >= 300) throwForResponse(response, '生成换境题失败')
+  return decodeDueReviewTarget(readTodayJson(response))
+}
+
+function throwForResponse(response: TransportResponse, fallback = '读取释放状态失败'): never {
   let code: string | undefined
   let message: string | undefined
   try {
@@ -316,7 +328,7 @@ function throwForResponse(response: TransportResponse): never {
   if (response.status === 404) {
     throw new ReleaseNotFoundError(message)
   }
-  throw createApiError(code, message ?? `读取释放状态失败（HTTP ${response.status}）`)
+  throw createApiError(code, message ?? `${fallback}（HTTP ${response.status}）`)
 }
 
 async function readJson(response: TransportResponse): Promise<unknown> {

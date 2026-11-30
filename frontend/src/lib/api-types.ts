@@ -111,7 +111,13 @@ export interface LearningRecord {
   selfCheckedAt: string | null
   reviewTaskId: string | null
   sourceAttemptId: string | null
+  dueRecall?: true
   limitations: string[]
+}
+
+export type DueRecallSnapshot = {
+  cardId: string
+  expectedReviewDueAt: string
 }
 
 export interface LearningHistory {
