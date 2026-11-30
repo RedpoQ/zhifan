@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from 'react'
-import { CheckCircle2, HelpCircle, Lightbulb, RefreshCw, Sparkles, StickyNote, XCircle } from 'lucide-react'
+import { ArrowLeft, CheckCircle2, HelpCircle, Lightbulb, RefreshCw, Sparkles, StickyNote, XCircle } from 'lucide-react'
 
 import { ModelGuidance } from '@/components/model/ModelGuidance'
 import { Button } from '@/components/ui/button'
@@ -14,13 +14,21 @@ import {
   type StudyThreadCheckpoint,
   type SubmitPracticePackItemResult,
 } from '@/lib/clients/study-threads'
-import { paneContentStore, usePaneContent } from '@/lib/study-thread/pane-content-state'
+import {
+  paneContentStore,
+  practicePackKey,
+  usePaneContent,
+} from '@/lib/study-thread/pane-content-state'
 
 interface ThreadPracticePackPaneProps {
   threadId: string
   checkpoints: StudyThreadCheckpoint[]
   onAppendToNote: (text: string) => void
-  onSubmitted?: () => void
+  onSubmitted?: (payload: {
+    item: PracticePackItem
+    result: SubmitPracticePackItemResult
+  }) => void
+  onOpenExplainer?: () => void
 }
 
 const LEARNING_RECORD_LABELS: Record<string, string> = {
@@ -36,6 +44,7 @@ export function ThreadPracticePackPane({
   checkpoints,
   onAppendToNote,
   onSubmitted,
+  onOpenExplainer,
 }: ThreadPracticePackPaneProps) {
   // 题包内容、作答判定与内容相位只有一份，归 `paneContentStore`（#189）。
   // 本组件只剩纯 UI 状态（提示是否展开、哪道题正在提交）。
@@ -46,8 +55,21 @@ export function ThreadPracticePackPane({
   const generating = pane.phase === 'generating'
   const failure = pane.failure
   const submitFailure = pane.submitFailure
-  const [hintShown, setHintShown] = useState(false)
+  // 展开与否是本地 UI 状态；「看过提示」记在 paneContentStore，收起与重挂载都不清。
+  const [hintView, setHintView] = useState<{ packKey: string | null; shown: boolean }>({
+    packKey: null,
+    shown: false,
+  })
   const [submittingItemId, setSubmittingItemId] = useState<string | null>(null)
+  const packKey = practicePackKey(pack)
+  const hintShown = hintView.packKey === packKey && hintView.shown
+  const hintUsed = packKey !== null && pane.hintExposedPackKey === packKey
+
+  function handleToggleHint() {
+    const next = !hintShown
+    setHintView({ packKey, shown: next })
+    if (next) paneContentStore.markPracticeHintExposed(threadId)
+  }
 
   const resolveCached = useCallback(
     (
@@ -96,7 +118,7 @@ export function ThreadPracticePackPane({
           : {},
       )
       paneContentStore.resolvePracticeGeneration(threadId, res.pack)
-      setHintShown(false)
+      setHintView({ packKey: practicePackKey(res.pack), shown: false })
     } catch (reason: unknown) {
       // 失败保留上一组题；重试按钮再发起一次同样的出题。
       paneContentStore.failPractice(threadId, reason, 'generate')
@@ -111,10 +133,10 @@ export function ThreadPracticePackPane({
       const res = await submitPracticePackItem(threadId, item.itemId, {
         idempotencyKey: nextIdempotencyKey(`pack-${item.itemId}`),
         selectedKey: optionKey,
-        hintUsed: hintShown,
+        hintUsed,
       })
       paneContentStore.recordPracticeSubmission(threadId, item.itemId, res)
-      onSubmitted?.()
+      onSubmitted?.({ item, result: res })
     } catch (reason: unknown) {
       paneContentStore.failPracticeSubmission(threadId, reason)
     } finally {
@@ -135,7 +157,7 @@ export function ThreadPracticePackPane({
               type="button"
               variant="ghost"
               className="h-8 min-h-0 shrink-0 whitespace-nowrap px-3 text-xs"
-              onClick={() => setHintShown((v) => !v)}
+              onClick={handleToggleHint}
             >
               <Icon icon={Lightbulb} className="h-5 w-5" />
               {hintShown ? '收起提示' : '查看提示'}
@@ -318,6 +340,24 @@ export function ThreadPracticePackPane({
                       </button>
                     </div>
                     <p className="leading-relaxed">{verdict.correctExplanation}</p>
+                    {verdict.wrongOrHint && (
+                      <p data-testid="practice-review-receipt" className="leading-relaxed">
+                        {verdict.review?.scheduled
+                          ? '已按服务端回执排入下次复查。'
+                          : '本次没有复查排期回执。'}
+                      </p>
+                    )}
+                    {verdict.wrongOrHint && onOpenExplainer && (
+                      <button
+                        type="button"
+                        data-testid="practice-back-to-model"
+                        onClick={onOpenExplainer}
+                        className="inline-flex items-center gap-1 whitespace-nowrap rounded-control px-2 py-1 text-xs font-medium text-[var(--ink)] hover:bg-[var(--state-hover)] focus-visible:outline-2 focus-visible:outline-[var(--ring)]"
+                      >
+                        <Icon icon={ArrowLeft} className="h-5 w-5" />
+                        回到 1. 建模理解
+                      </button>
+                    )}
                   </div>
                 )}
               </li>

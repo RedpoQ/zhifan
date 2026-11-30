@@ -63,13 +63,14 @@ function generateResponse(nextPack: PracticePack): PracticePackResponse {
   return { threadId: THREAD_ID, unitId: null, status: 'ready', pack: nextPack }
 }
 
-function renderPane() {
+function renderPane(onOpenExplainer?: () => void) {
   return render(
     <MemoryRouter>
       <ThreadPracticePackPane
         threadId={THREAD_ID}
         checkpoints={[]}
         onAppendToNote={vi.fn()}
+        onOpenExplainer={onOpenExplainer}
       />
     </MemoryRouter>,
   )
@@ -156,6 +157,74 @@ describe('ThreadPracticePackPane 内容状态（#189）', () => {
     expect(alert).toHaveAttribute('data-failure-kind', 'model')
     expect(alert).toHaveTextContent('还没有选择 Agent 使用的提供商')
     expect(alert).not.toHaveTextContent('MODEL_NOT_CONFIGURED')
+  })
+
+  it('看过的提示收起后再答仍按已用提示提交', async () => {
+    const withHint = { ...pack(), hint: '先想清楚因果方向' }
+    getPackMock.mockResolvedValue(readResponse(withHint))
+    submitItemMock.mockResolvedValue({
+      status: 'applied',
+      itemId: 'item-1',
+      questionId: 'q-1',
+      unitId: 'unit-1',
+      cardId: 'card-1',
+      result: 'correct',
+      selectedKey: 'B',
+      selectedLabel: '不能',
+      correctKey: 'B',
+      correctLabel: '不能',
+      correctExplanation: '相关性不排除混杂因素。',
+      hintUsed: true,
+      wrongOrHint: true,
+    })
+
+    const first = renderPane()
+    expect(await screen.findByText('相关性能否直接推出因果？')).toBeInTheDocument()
+
+    fireEvent.click(screen.getByRole('button', { name: '查看提示' }))
+    expect(screen.getByText('提示：先想清楚因果方向')).toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: '收起提示' }))
+    expect(screen.queryByText('提示：先想清楚因果方向')).not.toBeInTheDocument()
+    first.unmount()
+    renderPane()
+    expect(await screen.findByText('相关性能否直接推出因果？')).toBeInTheDocument()
+
+    fireEvent.click(screen.getByRole('button', { name: /不能/ }))
+    await waitFor(() => expect(submitItemMock).toHaveBeenCalledTimes(1))
+    expect(submitItemMock).toHaveBeenCalledWith(
+      THREAD_ID,
+      'item-1',
+      expect.objectContaining({ hintUsed: true }),
+    )
+  })
+
+  it('错题反馈提供建模回跳，没有排期回执时不声称已排期', async () => {
+    getPackMock.mockResolvedValue(readResponse(pack()))
+    submitItemMock.mockResolvedValue({
+      status: 'applied',
+      itemId: 'item-1',
+      questionId: 'q-1',
+      unitId: 'unit-1',
+      cardId: 'card-1',
+      result: 'wrong',
+      selectedKey: 'A',
+      selectedLabel: '能',
+      correctKey: 'B',
+      correctLabel: '不能',
+      correctExplanation: '相关性不排除混杂因素。',
+      hintUsed: false,
+      wrongOrHint: true,
+      review: null,
+    })
+    const openExplainer = vi.fn()
+    renderPane(openExplainer)
+    expect(await screen.findByText('相关性能否直接推出因果？')).toBeInTheDocument()
+
+    fireEvent.click(screen.getByRole('button', { name: /^能$/ }))
+    expect(await screen.findByText('参考答案：不能')).toBeInTheDocument()
+    expect(screen.getByTestId('practice-review-receipt')).toHaveTextContent('本次没有复查排期回执。')
+    fireEvent.click(screen.getByRole('button', { name: '回到 1. 建模理解' }))
+    expect(openExplainer).toHaveBeenCalledTimes(1)
   })
 
   it('作答失败不影响题包相位，题包仍可继续作答', async () => {

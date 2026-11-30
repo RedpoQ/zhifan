@@ -277,6 +277,7 @@ def list_practice_questions(thread_id: str, *, db_path: Path | str) -> dict[str,
         if unit_id is None:
             return {
                 "threadId": identifier,
+                "threadRevision": int(thread["revision"]),
                 "learningUnitId": None,
                 "sourceStatus": "none",
                 "reason": "thread_has_no_source_unit",
@@ -286,6 +287,7 @@ def list_practice_questions(thread_id: str, *, db_path: Path | str) -> dict[str,
         if status != "ready":
             return {
                 "threadId": identifier,
+                "threadRevision": int(thread["revision"]),
                 "learningUnitId": str(unit_id),
                 "sourceStatus": status,
                 "reason": status,
@@ -319,6 +321,7 @@ def list_practice_questions(thread_id: str, *, db_path: Path | str) -> dict[str,
         )
     return {
         "threadId": identifier,
+        "threadRevision": int(thread["revision"]),
         "learningUnitId": str(unit_id),
         "sourceStatus": status,
         "reason": None,

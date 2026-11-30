@@ -13,6 +13,7 @@ import type {
   AgentUsageDailyReport,
   ReadingResponse,
   RecallQuestion,
+  DueRecallSnapshot,
   LearningRecord,
   LearningHistory,
   SelfAssessment,
@@ -107,14 +108,17 @@ async function postRecall<T>(path: string, body: object = {}): Promise<T> {
 export function createRecall(documentId: string, unitId: string) {
   return postRecall<RecallQuestion>(`/api/documents/${encodeURIComponent(documentId)}/learning-units/${encodeURIComponent(unitId)}/recall`)
 }
+export function createDueRecall({ cardId, expectedReviewDueAt }: DueRecallSnapshot) {
+  return postRecall<RecallQuestion>(`/api/review/today/${encodeURIComponent(cardId)}/recall`, { expectedReviewDueAt })
+}
 export function getRecall(questionId: string) {
   return fetchJson<RecallQuestion>(`/api/recall/questions/${encodeURIComponent(questionId)}`)
 }
 export function getRecallReview(reviewTaskId: string) {
   return fetchJson<{ reviewTaskId: string; status: ActiveReviewTaskStatus; attemptId: string | null; question: RecallQuestion }>(`/api/recall/reviews/${encodeURIComponent(reviewTaskId)}`)
 }
-export function submitRecall(questionId: string, answer: string, action: 'answer' | 'skip', idempotencyKey: string, reviewTaskId?: string) {
-  return postRecall<LearningRecord>(`/api/recall/questions/${encodeURIComponent(questionId)}/answer`, { answer, action, idempotencyKey, reviewTaskId })
+export function submitRecall(questionId: string, answer: string, action: 'answer' | 'skip', idempotencyKey: string, reviewTaskId?: string, dueReview?: DueRecallSnapshot) {
+  return postRecall<LearningRecord>(`/api/recall/questions/${encodeURIComponent(questionId)}/answer`, { answer, action, idempotencyKey, reviewTaskId, dueReview })
 }
 export function getLearningHistory(documentId: string) {
   return fetchJson<LearningHistory>(`/api/documents/${encodeURIComponent(documentId)}/history`)
@@ -378,6 +382,8 @@ export async function getNextPracticeQuestion(
 const ANSWER_ERROR_MESSAGES: Record<string, string> = {
   QUESTION_NOT_FOUND: '检查题不存在',
   EMPTY_ANSWER: '请输入答案',
+  REVIEW_CARD_MISMATCH: '这张到期卡已变化，请返回今日学习台重新打开',
+  IDEMPOTENCY_CONFLICT: '同一作答已提交过不同内容，请重新打开这张卡',
 }
 
 export async function submitAnswer(
@@ -391,6 +397,8 @@ export async function submitAnswer(
    * (migration 0014). Optional because callers without a session still work.
    */
   idempotencyKey?: string,
+  /** Due-card entry only: the GET snapshot this submission was built from. */
+  dueReview?: { cardId: string; dueAt: string },
 ): Promise<AnswerSubmitResponse> {
   const response = await getTransport().send({
     method: 'POST',
@@ -400,6 +408,9 @@ export async function submitAnswer(
       ...(answerPayload ? { answerPayload } : {}),
       ...(action ? { action } : {}),
       ...(idempotencyKey ? { idempotencyKey } : {}),
+      ...(dueReview
+        ? { reviewCardId: dueReview.cardId, expectedReviewDueAt: dueReview.dueAt }
+        : {}),
     },
   })
 

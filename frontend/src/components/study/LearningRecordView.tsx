@@ -56,7 +56,10 @@ export function LearningRecordView({ initial }: { initial: LearningRecord }) {
     <p>{record.generationPath === 'grounded_ai_learning_v1' ? 'AI 生成 · 历史任务' : record.generationPath === 'source_bound_recall_v1' ? '基础回忆 · 历史任务' : `历史任务 · ${record.generationPath}`}</p>
     {record.generationProvenance?.modelId && <p className="break-all text-sm">当时生成：{record.generationProvenance.provider} · {record.generationProvenance.modelId} · {record.generationProvenance.baseUrl} · {record.generationProvenance.generatedAt} · {record.generationProvenance.generationTaskId}</p>}
     <h2 className="text-xl font-semibold">原任务</h2><p>{record.stem}</p>
-    <p>{record.reviewTaskId ? '复习再次回答' : '初次/普通回答'} · 提交时间：{record.answerSubmittedAt}</p>
+    <p>{record.dueRecall ? '到期自查' : record.reviewTaskId ? '复习再次回答' : '初次/普通回答'} · 提交时间：{record.answerSubmittedAt}</p>
+    {record.dueRecall && record.activity === 'answer' && (
+      <p className="text-sm text-[var(--secondary)]">本次回答已保存，下次复查时间已更新。</p>
+    )}
     <p className="break-all text-sm">Revision：{record.contentRevisionId ?? '未知'} · Snapshot：{record.instrumentSnapshotId ?? '缺失'}</p>
     {record.sourceAttemptId && <Link to={`/history/${record.documentId}/${record.sourceAttemptId}`} className="text-[var(--primary)]">查看此次复习的原记录</Link>}
     <h2 className="text-xl font-semibold">原始回答</h2>
@@ -90,6 +93,9 @@ export function LearningRecordView({ initial }: { initial: LearningRecord }) {
       </label>)}
       <div><Button variant="primary" data-self-check-save-status={!choice || busy ? 'disabled' : 'idle'} onClick={save} disabled={!choice || busy}>保存自主核对</Button></div>
     </fieldset>
+    {record.dueRecall && record.activity === 'answer' && record.selfAssessment === 'MATCHES_REFERENCE' && (
+      <p role="status">自查通过（非变式释放）</p>
+    )}
     {record.selfAssessments.length > 0 && <section><h3>自主核对修订记录（保留每次事实）</h3><ol>
       {record.selfAssessments.map((check) => <li key={check.id}>{SELF_ASSESSMENT_LABELS[check.selfAssessment]} · {check.selfCheckedAt}</li>)}
     </ol></section>}

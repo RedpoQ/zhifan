@@ -11,9 +11,16 @@ import { ModelGuidance } from '@/components/model/ModelGuidance'
 import { LearningRecordView } from '@/components/study/LearningRecordView'
 import { createAiTasks, createRecall, getRecall, getRecallReview, getLearningRecord, submitRecall } from '@/lib/api'
 import { isModelNotConfiguredError } from '@/lib/api-errors'
-import type { LearningRecord, RecallQuestion } from '@/lib/api-types'
+import type { DueRecallSnapshot, LearningRecord, RecallQuestion } from '@/lib/api-types'
 
-function RecallSession({ documentId, unitId, questionId, reviewTaskId, ai }: { documentId: string; unitId: string; questionId: string | null; reviewTaskId: string | null; ai: boolean }) {
+function RecallSession({ documentId, unitId, questionId, reviewTaskId, ai, dueReview }: {
+  documentId: string
+  unitId: string
+  questionId: string | null
+  reviewTaskId: string | null
+  ai: boolean
+  dueReview: DueRecallSnapshot | null
+}) {
   const [question, setQuestion] = useState<RecallQuestion | null>(null)
   const [tasks, setTasks] = useState<RecallQuestion[]>([])
   const [completedQuestions, setCompletedQuestions] = useState<string[]>([])
@@ -72,7 +79,9 @@ function RecallSession({ documentId, unitId, questionId, reviewTaskId, ai }: { d
     const request = submitted ?? { answer: action === 'skip' ? '' : answer, action }
     setSubmitted(request)
     try {
-      const saved = await submitRecall(question.questionId, request.answer, request.action, submissionKey.current, reviewTaskId ?? undefined)
+      const saved = dueReview
+        ? await submitRecall(question.questionId, request.answer, request.action, submissionKey.current, undefined, dueReview)
+        : await submitRecall(question.questionId, request.answer, request.action, submissionKey.current, reviewTaskId ?? undefined)
       setRecord(saved)
       setCompletedQuestions(previous => [...previous, question.questionId])
     }
@@ -107,12 +116,16 @@ function RecallSession({ documentId, unitId, questionId, reviewTaskId, ai }: { d
     data-recall-generation-status={question ? (isAi ? 'ai' : 'source_bound') : 'unknown'}
   >
     <nav className="flex flex-wrap gap-2" aria-label="任务导航">
-      <Button asChild variant="ghost"><Link to={`/read/${documentId}/${unitId}`}>返回阅读</Link></Button>
+      {dueReview ? (
+        <Button asChild variant="ghost"><Link to="/">返回今日学习台</Link></Button>
+      ) : (
+        <Button asChild variant="ghost"><Link to={`/read/${documentId}/${unitId}`}>返回阅读</Link></Button>
+      )}
       <Button asChild variant="ghost"><Link to={`/history/${documentId}`}>资料学习历史</Link></Button>
     </nav>
     <header className="space-y-3">
       <Badge variant="secondary">{isAi ? 'AI 辅助 · 自主核对' : '基础学习 · 无需 AI'}</Badge>
-      <h1 className="text-3xl font-semibold">{isAi ? 'AI 学习任务' : '基础主动回忆'}</h1>
+      <h1 className="text-3xl font-semibold">{dueReview ? '到期复查 · 自主核对' : isAi ? 'AI 学习任务' : '基础主动回忆'}</h1>
       <p className="max-w-3xl text-sm leading-7 text-muted-foreground">{isAi
         ? '优先复用该单元已保存的 AI 任务；没有历史任务时，再通过已配置的 AI 模型根据资料生成新任务。参考答案仅供自主核对，系统不会自动评判开放回答。'
         : '无需配置 AI 模型即可进行基础学习。本路径完全在本地完成，不调用远程模型，也不自动判断回答正确性。'}</p>
@@ -166,6 +179,17 @@ function RecallSession({ documentId, unitId, questionId, reviewTaskId, ai }: { d
 export function RecallPage() {
   const { documentId, unitId } = useParams()
   const [params] = useSearchParams()
-  if (!documentId || !unitId || (params.get('reviewTaskId') && !params.get('questionId'))) return <Alert variant="destructive"><AlertDescription>请选择资料、学习单元与匹配的原任务。</AlertDescription></Alert>
-  return <RecallSession key={`${documentId}:${unitId}:${params.toString()}`} documentId={documentId} unitId={unitId} questionId={params.get('questionId')} reviewTaskId={params.get('reviewTaskId')} ai={params.get('mode') === 'ai'} />
+  const questionId = params.get('questionId')
+  const reviewTaskId = params.get('reviewTaskId')
+  const cardId = params.get('cardId')
+  const expectedReviewDueAt = params.get('dueAt')
+  const ai = params.get('mode') === 'ai'
+  const dueReview = cardId && expectedReviewDueAt ? { cardId, expectedReviewDueAt } : null
+  if (
+    !documentId || !unitId || (reviewTaskId && !questionId) ||
+    ((cardId || expectedReviewDueAt) && (!dueReview || !questionId || reviewTaskId || ai))
+  ) {
+    return <Alert variant="destructive"><AlertDescription>请选择资料、学习单元与匹配的原任务。</AlertDescription></Alert>
+  }
+  return <RecallSession key={`${documentId}:${unitId}:${params.toString()}`} documentId={documentId} unitId={unitId} questionId={questionId} reviewTaskId={reviewTaskId} ai={ai} dueReview={dueReview} />
 }

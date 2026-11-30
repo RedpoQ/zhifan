@@ -32,6 +32,7 @@ vi.mock('@/lib/clients/agent', async (importOriginal) => {
     listMessages: vi.fn(),
     listConversationArtifacts: vi.fn().mockResolvedValue([]),
     getAgentCapability: vi.fn(),
+    getLearningContext: vi.fn(),
   }
 })
 
@@ -42,6 +43,7 @@ vi.mock('@/lib/desktop-config-api', async (importOriginal) => {
 
 const getConfigStatus = vi.mocked(desktopConfig.getConfigStatus)
 const getAgentCapability = vi.mocked(agent.getAgentCapability)
+const getLearningContext = vi.mocked(agent.getLearningContext)
 const createRun = vi.mocked(agent.createRun)
 const getRun = vi.mocked(agent.getRun)
 const getRunEvents = vi.mocked(agent.getRunEvents)
@@ -273,6 +275,7 @@ describe('教练顶部', () => {
 
 beforeEach(() => {
   vi.clearAllMocks()
+  getLearningContext.mockReset()
   resetChromeLayout()
   // 会话（草稿 / 当前 run）现在归模块级 store：不重置会跨用例串味。
   agentSession.reset()
@@ -824,6 +827,131 @@ describe('AgentDock 展开聚焦与线程一键追加到草稿 (#141)', () => {
     await screen.findByRole('textbox')
     expect(document.activeElement).toBe(externalInput)
     externalInput.remove()
+  })
+
+  it('opens a verified DSH practice suggestion centrally only after the learner clicks', async () => {
+    configureModel()
+    mockRunningRun()
+    getLearningContext.mockResolvedValue({
+      goal: null,
+      material: null,
+      thread: {
+        id: 'thread_focus_1', revision: 1, updatedAt: null, conversationId: 'conv_1',
+        title: '测试课题', problemStatement: '理解边界', checkpointSummary: null, nextAction: null,
+        sourceState: 'ready', source: { documentId: 'doc-1', learningUnitId: 'unit-1' },
+        noteId: null, noteState: 'missing', note: null, checkpoints: [],
+        omittedCheckpoints: 0, checkpointLimit: 4,
+      },
+      stamp: { snapshotAt: '2026-11-25T00:00:00Z' },
+    })
+    const suggestion = JSON.stringify({
+      tool: 'study_thread.suggest_practice',
+      payload: {
+        status: 'suggested',
+        threadId: 'thread_focus_1',
+        questionId: 'question-24',
+      },
+    })
+    getRunEvents.mockResolvedValue({
+      runId: 'run_1',
+      events: [
+        {
+          runId: 'run_1', seq: 1, type: 'text_delta', timestamp: '',
+          payload: { text: suggestion },
+        },
+        {
+          runId: 'run_1', seq: 2, type: 'tool_result', timestamp: '',
+          payload: {
+            tool: 'mcp__zhifan__study_thread_suggest_practice', ok: true,
+            result: JSON.stringify({
+              tool: 'study_thread.suggest_practice',
+              payload: { status: 'suggested', threadId: 'another-thread', questionId: 'foreign-question' },
+            }),
+          },
+        },
+        {
+          runId: 'run_1', seq: 3, type: 'tool_result', timestamp: '',
+          payload: { tool: 'mcp__zhifan__study_thread_suggest_practice', ok: true, result: suggestion },
+        },
+      ],
+      nextCursor: 3,
+      hasMore: false,
+    })
+    await agentSession.bindStudyThread({
+      studyThreadId: 'thread_focus_1',
+      conversationId: 'conv_1',
+    })
+    threadWorkbenchBridge.setActiveThread({
+      threadId: 'thread_focus_1',
+      title: '测试课题',
+      challengeSnapshot: {
+        promptBody: '上一题',
+        submission: {
+          threadId: 'thread_focus_1', reviewSessionId: 'session-old', promptId: 'prompt-old',
+          response: {
+            id: 'response-old', sessionId: 'session-old', promptId: 'prompt-old', body: '上一题答案',
+            selfAssessment: null, selfAssessmentSource: null, sourceType: 'user_report',
+            hintUsed: false, occurredAt: '', observationId: null, createdAt: '', feedbacks: [],
+            verification: null, capabilityConclusion: null,
+          },
+          hintUsed: false, hints: [],
+          formalJudgement: {
+            result: 'correct', source: 'app_judged', reason: null, capabilityStatus: 'verified',
+          },
+        },
+        feedback: null,
+      },
+    })
+
+    renderDock('/threads/thread_focus_1')
+    await openComposer()
+    typeAndSend('换个例子考我')
+    const notice = await screen.findByTestId('agent-thread-practice-suggestion')
+    expect(notice).toHaveTextContent('有一道本单元正式练习可作答')
+    expect(notice).not.toHaveTextContent('question-24')
+    expect(screen.queryByTestId('agent-thread-feedback-bridge')).not.toBeInTheDocument()
+    expect(threadWorkbenchBridge.getSnapshot().practiceRequest).toBeNull()
+    fireEvent.click(within(notice).getByRole('button', { name: '去中央作答' }))
+    expect(threadWorkbenchBridge.getSnapshot().practiceRequest).toMatchObject({
+      threadId: 'thread_focus_1', questionId: 'question-24',
+      suggestion: { runId: 'run_1', seq: 3 },
+    })
+    expect(threadWorkbenchBridge.getSnapshot().consumedPracticeSuggestion).toEqual({ runId: 'run_1', seq: 3 })
+    expect(screen.queryByTestId('agent-thread-practice-suggestion')).not.toBeInTheDocument()
+    expect(screen.getByTestId('agent-thread-feedback-bridge')).toBeVisible()
+    expect(threadWorkbenchBridge.getTabForThread('thread_focus_1')).toBe('challenge')
+    expect(createRun).toHaveBeenCalledTimes(1)
+  })
+
+  it('offers the explicit practice entry only for the current ready thread', async () => {
+    configureModel()
+    getLearningContext.mockResolvedValue({
+      goal: null,
+      material: null,
+      thread: {
+        id: 'thread_focus_1', revision: 1, updatedAt: null, conversationId: 'conv_1',
+        title: '测试课题', problemStatement: '理解边界', checkpointSummary: null, nextAction: null,
+        sourceState: 'ready', source: { documentId: 'doc-1', learningUnitId: 'unit-1' },
+        noteId: null, noteState: 'missing', note: null, checkpoints: [],
+        omittedCheckpoints: 0, checkpointLimit: 4,
+      },
+      stamp: { snapshotAt: '2026-11-25T00:00:00Z' },
+    })
+    await agentSession.bindStudyThread({
+      studyThreadId: 'thread_focus_1',
+      conversationId: 'conv_1',
+    })
+    threadWorkbenchBridge.setActiveThread({ threadId: 'thread_focus_1', title: '测试课题' })
+
+    renderDock('/threads/thread_focus_1')
+    await openComposer()
+    const button = await screen.findByTestId('coach-start-practice')
+    expect(button).toHaveTextContent('出 1 题考考我')
+    fireEvent.click(button)
+    expect(threadWorkbenchBridge.getSnapshot().practiceRequest).toMatchObject({
+      threadId: 'thread_focus_1', questionId: null,
+    })
+    expect(createRun).not.toHaveBeenCalled()
   })
 
   it('线程上下文中已完成助手回复提供一键「追加到草稿」且保留完整正文', async () => {

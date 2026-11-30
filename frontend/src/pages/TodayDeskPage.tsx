@@ -12,6 +12,7 @@ import {
   importMaterialToWorkbench,
   type ImportPhase,
 } from '@/components/workspace/import-material'
+import { getTodayReviews, type TodayReviews } from '@/lib/clients/release'
 import { listReviewSessions, type ReviewSession } from '@/lib/clients/review'
 import {
   createStudyThread,
@@ -23,7 +24,7 @@ import {
 } from '@/lib/clients/study-threads'
 import { scopeLabel } from '@/lib/review/review-facts'
 import { REVIEW_SESSION_STATE_LABELS } from '@/lib/review/review-labels'
-import { WORKSPACE_PATH, studyThreadPath } from '@/lib/routes'
+import { WORKSPACE_PATH, dueReviewPath, studyThreadPath } from '@/lib/routes'
 import { openContent } from '@/lib/workspace/open-content'
 
 const MAX_TODAY_REVIEW_ITEMS = 5
@@ -33,6 +34,11 @@ const THREAD_FETCH_LIMIT = 8
 type AsyncListState<T> =
   | { status: 'loading' }
   | { status: 'ready'; items: T[] }
+  | { status: 'error'; message: string }
+
+type TodayReviewState =
+  | { status: 'loading' }
+  | { status: 'ready'; reviews: TodayReviews }
   | { status: 'error'; message: string }
 
 function describeError(reason: unknown, fallback: string): string {
@@ -74,6 +80,8 @@ export function TodayDeskPage() {
 
   const [reviewState, setReviewState] = useState<AsyncListState<ReviewSession>>({ status: 'loading' })
   const [reviewReloadNonce, setReviewReloadNonce] = useState(0)
+  const [dueState, setDueState] = useState<TodayReviewState>({ status: 'loading' })
+  const [dueReloadNonce, setDueReloadNonce] = useState(0)
 
   const [threadState, setThreadState] = useState<AsyncListState<StudyThreadSummary>>({ status: 'loading' })
   const [threadReloadNonce, setThreadReloadNonce] = useState(0)
@@ -109,6 +117,23 @@ export function TodayDeskPage() {
   }, [reviewReloadNonce])
 
   useEffect(() => {
+    const controller = new AbortController()
+    getTodayReviews({ limit: MAX_TODAY_REVIEW_ITEMS, signal: controller.signal })
+      .then((reviews) => {
+        if (controller.signal.aborted) return
+        setDueState({ status: 'ready', reviews })
+      })
+      .catch((reason: unknown) => {
+        if (controller.signal.aborted) return
+        setDueState({
+          status: 'error',
+          message: describeError(reason, '读取今日复查失败'),
+        })
+      })
+    return () => controller.abort()
+  }, [dueReloadNonce])
+
+  useEffect(() => {
     return subscribeStudyThreadsChanged(() => {
       setThreadReloadNonce((n) => n + 1)
     })
@@ -136,6 +161,11 @@ export function TodayDeskPage() {
   const retryReviews = useCallback(() => {
     setReviewState({ status: 'loading' })
     setReviewReloadNonce((n) => n + 1)
+  }, [])
+
+  const retryDue = useCallback(() => {
+    setDueState({ status: 'loading' })
+    setDueReloadNonce((n) => n + 1)
   }, [])
 
   const retryThreads = useCallback(() => {
@@ -340,6 +370,7 @@ export function TodayDeskPage() {
             </div>
           </div>
 
+          <h3 className="text-xs font-medium text-[var(--secondary)]">复习会话</h3>
           {reviewState.status === 'loading' ? (
             <p className="text-sm text-[var(--muted)]">正在读取复查安排…</p>
           ) : reviewState.status === 'error' ? (
@@ -374,6 +405,49 @@ export function TodayDeskPage() {
               ))}
             </ul>
           )}
+
+          <div className="space-y-3 border-t border-[var(--border-soft)] pt-4">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <h3 className="text-xs font-medium text-[var(--secondary)]">今日到期卡</h3>
+              {dueState.status === 'ready' && (
+                <span className="text-xs tabular-nums text-[var(--secondary)]">
+                  今日待复查 {dueState.reviews.remainingToday} 项
+                </span>
+              )}
+            </div>
+            {dueState.status === 'loading' ? (
+              <p role="status" className="text-sm text-[var(--muted)]">正在读取今日队列…</p>
+            ) : dueState.status === 'error' ? (
+              <div role="alert" className="space-y-3 text-sm">
+                <p className="text-[var(--error-text)]">{dueState.message}</p>
+                <Button type="button" variant="secondary" onClick={retryDue}>
+                  <Icon icon={RotateCw} className="h-5 w-5" />
+                  重试
+                </Button>
+              </div>
+            ) : dueState.reviews.items.length === 0 ? (
+              <p className="text-sm text-[var(--secondary)]">今天暂时没有到期卡。</p>
+            ) : (
+              <ul data-testid="today-due-list" className="divide-y divide-[var(--border-soft)]">
+                {dueState.reviews.items.map((item) => (
+                  <li key={item.cardId} className="py-1 first:pt-0 last:pb-0">
+                    <Link
+                      to={dueReviewPath(item.cardId)}
+                      className="flex w-full items-center justify-between gap-3 rounded-control px-3 py-3 text-left transition-colors hover:bg-[var(--state-hover)] focus-visible:outline-2 focus-visible:outline-[var(--ring)]"
+                    >
+                      <span className="min-w-0 flex-1 truncate text-sm font-medium text-[var(--ink)]">
+                        {item.unitTitle}
+                      </span>
+                      <Icon icon={ArrowRight} className="shrink-0 text-[var(--primary)]" />
+                    </Link>
+                  </li>
+                ))}
+              </ul>
+            )}
+            {dueState.status === 'ready' && dueState.reviews.deferredReason === 'daily_limit' && (
+              <p className="text-sm text-[var(--secondary)]">受每日复查上限限制，部分项目已延后。</p>
+            )}
+          </div>
         </section>
 
         <section

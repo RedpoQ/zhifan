@@ -54,11 +54,12 @@ def _build_prompt(
     key_points: list[str],
     difficulties: list[str],
     max_questions: int,
+    generation_instruction: str | None,
 ) -> str:
     key_points_text = "; ".join(key_points) or "无"
     difficulties_text = "; ".join(difficulties) or "无"
 
-    return (
+    prompt = (
         f"Generate up to {max_questions} quiz questions.\n"
         "Return only valid JSON. No Markdown. No explanation.\n"
         "Top-level object: {\"questions\":[...]}\n"
@@ -81,6 +82,9 @@ def _build_prompt(
         "7. For evidence_tracing, provide 2-4 unique complete verbatim evidence sentences, each with its exact chunkId/page locator; correct_answers must contain exactly one option key and source_refs must cite that same sentence.\n"
         "8. Do not use vague references, raw IDs, answer text in the stem, or the legacy answer field."
     )
+    if generation_instruction:
+        prompt += "\nAdditional task contract:\n" + generation_instruction
+    return prompt
 
 
 def _build_context(chunks: list[LLMContextChunk]) -> str:
@@ -125,6 +129,7 @@ def generate_question_candidates_with_llm(
     llm_client: LLMClient | None = None,
     max_questions: int = DEFAULT_MAX_QUESTIONS,
     objective_contract: dict[str, Any] | None = None,
+    generation_instruction: str | None = None,
 ) -> QuestionLLMResult:
     """Generate question candidates via LLM.
 
@@ -144,6 +149,7 @@ def generate_question_candidates_with_llm(
         key_points=key_points,
         difficulties=difficulties,
         max_questions=max_questions,
+        generation_instruction=generation_instruction,
     )
     if objective_contract is not None:
         prompt += (

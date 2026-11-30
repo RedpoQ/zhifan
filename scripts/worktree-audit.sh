@@ -162,6 +162,7 @@ deletable=()
 blocked_ports=0
 declare -A path_owners=()
 worktree_owners=()
+dirty_worktrees=()
 
 changed_paths() {
   local path="$1"
@@ -236,6 +237,9 @@ for record in "${records[@]}"; do
     current_owner="$owner_id"
   fi
   worktree_owners+=("$display  [$branch]")
+  if [ "$dirty" != 0 ]; then
+    dirty_worktrees+=("$display  [$branch]")
+  fi
   declare -A seen_paths=()
   ownership_merged="$merged"
   if [ "$path" = "$MAIN_CHECKOUT" ] && [ "$base" != "$head" ]; then
@@ -258,6 +262,13 @@ for record in "${records[@]}"; do
     "$display" "$branch" "$(short_sha "$head")" "$(short_sha "$base")" \
     "$dirty_label" "$merged" "$safe"
 done
+
+if [ ${#dirty_worktrees[@]} -ne 0 ]; then
+  echo
+  for worktree in "${dirty_worktrees[@]}"; do
+    printf 'BLOCKED: %s  有未提交改动，不能报完成。运行 git status --porcelain 并列出剩余文件。\n' "$worktree"
+  done
+fi
 
 if [ "$check_overlap" -eq 1 ]; then
   [ -n "${current_owner:-}" ] || blocked "cannot identify the current worktree"
