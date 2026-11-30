@@ -46,7 +46,10 @@ import {
   usePaneContent,
   type PaneContentPhase,
 } from '@/lib/study-thread/pane-content-state'
-import { threadWorkbenchBridge } from '@/lib/study-thread/thread-workbench-bridge'
+import {
+  threadWorkbenchBridge,
+  type CentralPracticeRequest,
+} from '@/lib/study-thread/thread-workbench-bridge'
 import { recordReviewPrompt } from '@/lib/clients/review'
 import { openCoachWith } from '@/lib/study-thread/coach-quote'
 import {
@@ -131,6 +134,7 @@ function StudyThreadWorkspace({ threadId }: { threadId: string }) {
   const topNavSlot = useTopNavSlot()
 
   const [challengeSnapshot, setChallengeSnapshot] = useState<ChallengeSnapshot | null>(null)
+  const [practiceRequest, setPracticeRequest] = useState<CentralPracticeRequest | null>(null)
 
   // Bound artifact draft state (owned by studyThreadDraftStore across unmounts/reloads)
   const [recoveringNote, setRecoveringNote] = useState(false)
@@ -344,6 +348,11 @@ function StudyThreadWorkspace({ threadId }: { threadId: string }) {
     return threadWorkbenchBridge.subscribe(() => {
       const next = viewForCentralTab(threadWorkbenchBridge.getTabForThread(threadId))
       if (next) workbenchViewStore.setView(threadId, next)
+      const request = threadWorkbenchBridge.getSnapshot().practiceRequest
+      if (request?.threadId === threadId) {
+        setPracticeRequest(request)
+        threadWorkbenchBridge.clearPracticeRequest(request.id)
+      }
     })
   }, [threadId])
 
@@ -881,6 +890,10 @@ function StudyThreadWorkspace({ threadId }: { threadId: string }) {
                 snapshot={challengeSnapshot}
                 setSnapshot={setChallengeSnapshot}
                 onOpenExplainer={() => selectView('model')}
+                practiceRequest={practiceRequest}
+                onPracticeRequestHandled={(requestId) => {
+                  setPracticeRequest((current) => current?.id === requestId ? null : current)
+                }}
               />
             </>
           )}

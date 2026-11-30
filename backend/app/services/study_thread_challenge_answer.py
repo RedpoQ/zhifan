@@ -7,7 +7,7 @@ from typing import Any
 
 from app.models.choice_criterion import choice_instrument, instrument_metadata
 from app.models.question_delivery import LearnerTextContractError
-from app.services import answer_service
+from app.services import answer_service, release_projection_service
 from app.services.study_thread_common import StudyThreadError
 from app.storage.repositories import get_question
 
@@ -180,4 +180,11 @@ def judge_bound_answer(
 
     if result is None:
         return not_judged_judgement("question_not_found")
+    release_projection_service.record_answer_for_release_in_connection(
+        conn,
+        result.attempt_id,
+        hint_used=hint_used,
+        review_card_id=None,
+        replayed=result.replayed,
+    )
     return _judged_judgement(result, hint_used=hint_used)

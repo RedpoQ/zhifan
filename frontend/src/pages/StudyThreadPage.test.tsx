@@ -1,4 +1,4 @@
-import { fireEvent, render, screen, waitFor, within } from '@testing-library/react'
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { MemoryRouter, Route, Routes } from 'react-router-dom'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
@@ -26,6 +26,7 @@ import {
   generatePracticePack,
   getPracticePack,
   getStudyThreadBundle,
+  listThreadPracticeQuestions,
   startThreadChallenge,
   StudyThreadApiError,
   submitPracticePackItem,
@@ -49,6 +50,7 @@ vi.mock('@/lib/clients/study-threads', async (importOriginal) => {
   return {
     ...actual,
     getStudyThreadBundle: vi.fn(),
+    listThreadPracticeQuestions: vi.fn(),
     updateStudyThread: vi.fn(),
     getPracticePack: vi.fn(),
     generatePracticePack: vi.fn(),
@@ -118,6 +120,7 @@ vi.mock('@/lib/api', async (importOriginal) => {
 })
 
 const getBundleMock = vi.mocked(getStudyThreadBundle)
+const listPracticeQuestionsMock = vi.mocked(listThreadPracticeQuestions)
 const updateNoteMock = vi.mocked(updateNote)
 const getCapabilityMock = vi.mocked(getAgentCapability)
 const getLearningContextMock = vi.mocked(getLearningContext)
@@ -299,6 +302,66 @@ describe('StudyThreadPage (V4 multi-pane workbench)', () => {
 
   afterEach(() => {
     vi.unstubAllGlobals()
+  })
+
+  it('opens a coach-requested stored question in the central practice pane by id only', async () => {
+    const initial = fixtureBundle()
+    const source = { documentId: 'doc-subnet', learningUnitId: 'unit-subnet' }
+    initial.thread.sourceRef = source
+    initial.sourceState = { status: 'ready', source, detail: null }
+    const challenge: StudyThreadChallenge = {
+      id: 'challenge-coach',
+      threadId: initial.thread.id,
+      reviewSessionId: 'review-session-coach',
+      promptId: 'prompt-coach',
+      promptBody: '两台主机的网络地址分别是？',
+      interaction: 'multiple_choice',
+      origin: 'user',
+      mode: 'manual',
+      state: 'active',
+      targetSource: source,
+      practiceQuestionId: 'question-24',
+      practiceChoice: {
+        interactionMode: 'multiple_choice',
+        options: [{ key: 'A', text: '192.168.1.0' }],
+      },
+      createdAt: '2026-11-18T04:00:00+00:00',
+      updatedAt: '2026-11-18T04:00:00+00:00',
+    }
+    const updated: StudyThreadBundle = {
+      ...initial,
+      thread: { ...initial.thread, revision: initial.thread.revision + 1, reviewSessionId: challenge.reviewSessionId },
+      activeChallenge: challenge,
+    }
+    getBundleMock.mockResolvedValue(initial)
+    startThreadChallengeMock.mockImplementation(async () => {
+      getBundleMock.mockResolvedValue(updated)
+      return {
+        status: 'applied',
+        challenge,
+        thread: updated.thread,
+      }
+    })
+
+    renderThread()
+    await screen.findByRole('heading', { name: '周五实验报告汇报' })
+    await waitFor(() => expect(threadWorkbenchBridge.getSnapshot().threadId).toBe(initial.thread.id))
+
+    act(() => threadWorkbenchBridge.requestPractice(initial.thread.id, 'question-24'))
+
+    await waitFor(() => expect(startThreadChallengeMock).toHaveBeenCalledTimes(1))
+    expect(startThreadChallengeMock).toHaveBeenCalledWith(
+      initial.thread.id,
+      expect.objectContaining({
+        mode: 'manual',
+        practiceQuestionId: 'question-24',
+        expectedThreadRevision: initial.thread.revision,
+      }),
+    )
+    expect(startThreadChallengeMock.mock.calls[0][1].promptBody).toBeUndefined()
+    expect(listPracticeQuestionsMock).not.toHaveBeenCalled()
+    expect(await screen.findByText('两台主机的网络地址分别是？')).toBeVisible()
+    expect(viewTab(/巩固测验/)).toHaveAttribute('aria-selected', 'true')
   })
 
   it('keeps source-free challenge controls and saved learning records available after reload', async () => {

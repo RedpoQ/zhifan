@@ -13,6 +13,7 @@ from app.api import agent as agent_api
 from app.services import goal_intent_service
 from app.services.agent import prompt as agent_prompt
 from app.services.agent import wiring
+from app.services.agent.learning_context import LearningContext, ThreadContext
 from app.services.agent.fake_runtime import FakeRuntime, text, tool_result
 from app.services.agent.memory_store import MemoryAgentStore
 from app.services.agent.runtime_adapter import FinishReason, RuntimeOutcome
@@ -186,6 +187,54 @@ def test_dsh_run_limits_tools_to_a_verified_unit_and_routes_skills(
     route = sent.context["teaching"]["route"]
     assert route["semanticSelection"] == "agent_in_run"
     assert route["candidates"] == ["retrieval-practice"]
+
+
+def test_dsh_run_freezes_the_verified_thread_for_practice_suggestions(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    class DshFake(FakeRuntime):
+        kind = "dsh"
+
+        @property
+        def supports_native_skills(self):
+            return True
+
+    runtime = DshFake()
+    db_path = tmp_path / "agent.sqlite3"
+    init_database(db_path)
+    services, _store, _clock = _wire(runtime=runtime, db_path=db_path)
+    conversation = services.conversations.create(title="Thread practice")
+    learning = LearningContext(
+        thread=ThreadContext(
+            id="thread-a", revision=1, updated_at=None,
+            conversation_id=conversation.id, title="Thread A",
+            problem_statement="Practice", checkpoint_summary=None, next_action=None,
+            source_state="ready",
+            source={"documentId": "doc-a", "learningUnitId": "unit-a"},
+            note_id=None, note_state="missing", note=None, checkpoints=(),
+            omitted_checkpoints=0,
+        ),
+        snapshot_at="2026-11-25T00:00:00Z",
+    )
+    monkeypatch.setattr(
+        agent_api.learning_context, "resolve_learning_context", lambda **_: learning,
+    )
+    client = _client()
+
+    response = client.post(
+        "/api/agent/runs",
+        json={
+            "input": "考我", "runtimeKind": "dsh",
+            "context": {"studyThreadId": "thread-a", **learning.stamp()},
+        },
+    )
+
+    assert response.status_code == 202
+    policy = runtime.start_requests[0].tool_policy
+    assert policy is not None
+    assert policy.authorized_thread_id == "thread-a"
+    assert policy.authorized_thread_revision == 1
+    assert "study_thread.suggest_practice" in policy.allowed_tools
 
 
 def test_historical_native_run_is_readable_without_a_native_adapter() -> None:

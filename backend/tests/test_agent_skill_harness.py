@@ -138,6 +138,8 @@ def test_selected_body_is_loaded_and_other_bodies_are_not():
         mode="guided", user_input="考我", teaching=teaching))
 
     assert "Ask for unaided recall" in contract
+    assert "mcp__zhifan__study_thread_suggest_practice" in contract
+    assert "status=unavailable" in contract
     assert "Minimum Evidence Sync (MES)" not in contract
     assert "Invite reflection" not in contract
 
