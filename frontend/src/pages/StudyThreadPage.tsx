@@ -58,6 +58,7 @@ import {
   noteQuizPrompt,
   removePitfallEntry,
 } from '@/lib/study-thread/pitfall-notes'
+import { notifyUnitReleaseChanged } from '@/lib/study-thread/release-badge'
 import type { PitfallAnchor } from '@/lib/study-thread/selection'
 import {
   centralTabForView,
@@ -868,6 +869,7 @@ function StudyThreadWorkspace({ threadId }: { threadId: string }) {
                 checkpoints={bundle.checkpoints}
                 onAppendToNote={appendToNote}
                 onSubmitted={({ item, result }) => {
+                  if (learningUnitId) notifyUnitReleaseChanged(learningUnitId)
                   void loadBundle()
                   if (!result.wrongOrHint) return
                   const quote = `${item.prompt}\n${result.noteTakeaway || result.correctExplanation}`.trim()

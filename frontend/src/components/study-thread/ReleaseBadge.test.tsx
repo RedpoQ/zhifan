@@ -3,7 +3,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { ReleaseBadge } from '@/components/study-thread/ReleaseBadge'
 import { getLearningUnitRelease, type ReleaseState } from '@/lib/clients/release'
-import { releaseStatePresentation } from '@/lib/study-thread/release-badge'
+import { notifyUnitReleaseChanged, releaseStatePresentation } from '@/lib/study-thread/release-badge'
 
 vi.mock('@/lib/clients/release', async (importOriginal) => {
   const actual = await importOriginal<typeof import('@/lib/clients/release')>()
@@ -73,6 +73,19 @@ describe('ReleaseBadge（#216 S4：释放状态徽标）', () => {
 
     // 没有盲区时不补一行「无盲区」出来
     expect(within(detail).queryByText('盲区标记')).not.toBeInTheDocument()
+  })
+
+  it('作答保存后重新读取同一单元的释放状态', async () => {
+    getReleaseMock
+      .mockResolvedValueOnce(releaseFixture())
+      .mockResolvedValueOnce(releaseFixture({ state: 'released' }))
+    render(<ReleaseBadge learningUnitId="u1" />)
+    await screen.findByText('巩固中')
+    notifyUnitReleaseChanged('another-unit')
+    expect(getReleaseMock).toHaveBeenCalledTimes(1)
+    notifyUnitReleaseChanged('u1')
+    await screen.findByText('已释放')
+    expect(getReleaseMock).toHaveBeenCalledTimes(2)
   })
 
   it('盲区命中时额外给出事实行，Esc 关闭明细', async () => {

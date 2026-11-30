@@ -12,7 +12,7 @@
 - `F-04-practice-generate`：模型生成/刷新 practice pack。
 - `F-04-study-answer`：`/study/:documentId` 对已存题目提交答案、查看依据和再次作答。
 - `F-04-review-session`：`/review` 的提示、回答、反馈、自评排期和关闭（旧路径现重定向到 `/`；入口保留在今日学习台的会话列表）。
-- `F-04-today-due-card`：今日学习台服务端限量队列按单元名打开一张到期卡，路径 `/review/due/:cardId`，用既有可本地判分题作答并重读队列。
+- `F-04-today-due-card`：从今日学习台的限量队列进入 `/review/due/:cardId`，选择既有正式题、生成换境题或闭卷自查。保存后重读队列。
 - `F-04-openui-answer`：工作区已存 OpenUI 练习卡提交。
 - `F-04-legacy-task`：旧 ReviewTask 只读兼容与停止推进。
 
@@ -40,6 +40,7 @@ Preconditions:
 - **标准校验。** 绑定有已存题目的单元，点击「用本单元标准题检验」。提交后核对保存快照；只有存在冻结 standard 时才应有 app judgement。
 - **Pack 作答。** 打开已有 active pack，展开提示后收起，再选择选项并提交。断言「回答正确」或「参考答案」、解释与「记入笔记」；核对 Attempt、`learning_observations.hint_used` 和必要的 weakness/FSRS schedule。错题或提示依赖应产生一条同线程待确认候选，不能直接写笔记；到「3. 坑点笔记」采纳或忽略后才核对笔记持久化。点击「回到 1. 建模理解」后返回练习，原题包与判定应仍在。独立答对应无候选；历史 submission 回显也不能产生新候选。
 - **今日到期卡。** 在 `/` 同时确认 prepared/active 会话仍可点开到工作区；点「今日到期卡」的一条单元名进入 `/review/due/:cardId`。核对只读目标给出的题、用「你的答案」提交，服务端写 Attempt/release link/FSRS 后反馈并重读 `GET /api/review/today`，不显示逾期积压总量。另测同键重试、未来/超额/陈旧卡的 409 与无题不写库；普通复习会话入口与行为不受影响。
+- **跨天释放。** 同一候选和隔离数据库内，导入资料、完成一次错题回炉与当堂独立通过。重启后从首页打开到期卡，用无模型闭卷自查保存回答并核对冻结参考。验证 FSRS 更新、Attempt 仍为 `unknown`，投影保持「巩固中」。另一个 UTC 日用受控 Provider 返回的新情境题独立作答，核对正式 Attempt、FSRS 和顶部与左栏的「已释放」。真实模型的出题质量另验。
 - **复习会话。** 从单元创建会话，在 `/review` 点击「开始这回复习」，记录本机提示、回答、核对结论，选择「明天 / 3 天后 / 7 天后」并关闭。重读 response、feedback、schedule 和 session 状态。
 - **生成路径。** 在授权 Provider 环境分别生成 AI 任务、pack、AI 点评或标准题，保存生成请求前后状态、存储 ID 与失败信息。默认环境此步 `NOT RUN`。
 
@@ -49,7 +50,7 @@ Preconditions:
 - practice pack 的已存作答路径不需要模型；首次生成需要模型，两者状态分开。
 - 提示使用会产生 hint dependency 证据；必须作为副作用核对，不能只检查 UI。收起提示不会撤销已暴露事实；只有成功换题包才重置。
 - 复查文案只依据提交响应的 `review.scheduled` 回执，不把 UI 候选或历史回显说成已排期。
-- `/review` 的「换一种考法」永久禁用，当前未实现；配置模型也不会开启。
+- 旧复习会话的「换一种考法」仍未接线。今天的到期卡在 `/review/due/:cardId` 单独提供「生成换境题」。没有可用模型时可选择闭卷自查。
 - 旧 ReviewTask start/complete/validate 写入已拒绝，UI 显示停止推进；旧路由可达不等于旧工作流已实现。
 - 「在中央查看校验图解」当前只打开讲解 pane，没有校验专用图。
 - 本文件所有条目尚未由默认浏览器驱动执行，状态均为 `NOT RUN`；源码 `IMPLEMENTED` 不等于运行 `VERIFIED`。

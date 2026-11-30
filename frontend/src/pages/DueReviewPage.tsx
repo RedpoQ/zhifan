@@ -18,6 +18,7 @@ import {
   type DueReviewTarget,
 } from '@/lib/clients/release'
 import { REVIEW_FEEDBACK_VERDICT_LABELS } from '@/lib/review/review-labels'
+import { notifyUnitReleaseChanged } from '@/lib/study-thread/release-badge'
 
 const TODAY_REVIEW_LIMIT = 5
 
@@ -186,6 +187,7 @@ export function DueReviewPage() {
         idempotencyKey,
         { cardId: target.cardId, dueAt: target.dueAt },
       )
+      notifyUnitReleaseChanged(target.learningUnitId)
       if (!mountedRef.current || currentCardIdRef.current !== cardId) return
       idempotencyRef.current = null
       // The POST is committed. A queue read failure is shown beside this
