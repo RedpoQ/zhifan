@@ -194,3 +194,36 @@ def test_agent_selection_yields_candidates_without_a_selected_skill():
     # Candidate metadata still carries versions, so a tool call can be validated.
     for skill_id in result.candidates:
         assert trace["versions"][skill_id] == CATALOG[skill_id].version
+
+
+@pytest.mark.parametrize("text", [
+    "我不要你直接告诉我答案，换个例子考我。",
+    "刚才我是蒙的，先别直接告诉我答案，换个例子考我。",
+    "他说：“直接告诉我答案”，但我想换个例子考我。",
+    "先别直接告诉我答案，再解释一下，最后出题考我。",
+    "不是要你出题，先解释这两个概念。",
+])
+def test_agent_selection_uses_free_text_as_soft_hints_not_candidate_vetoes(text):
+    result = route_skill(
+        mode=TeachingMode.GUIDED.value, learner_request=text, facts={},
+        compatible=COMPATIBLE_SKILLS[TeachingMode.GUIDED], agent_selects=True,
+    )
+
+    assert result.candidates == tuple(sorted(COMPATIBLE_SKILLS[TeachingMode.GUIDED]))
+    assert result.selected is None
+    assert result.semanticSelection == IN_RUN_SELECTION
+    assert any(basis.startswith("soft_hint:") for basis in result.basis)
+    assert not any(basis.startswith("excluded:") for basis in result.basis)
+
+
+def test_agent_selection_still_applies_structured_fact_exclusions():
+    result = route_skill(
+        mode=TeachingMode.GUIDED.value, learner_request="直接告诉我答案",
+        facts={"hasReliableEvidence": True},
+        compatible=COMPATIBLE_SKILLS[TeachingMode.GUIDED], agent_selects=True,
+    )
+
+    assert "learning-diagnosis" not in result.candidates
+    assert "retrieval-practice" in result.candidates
+    assert "soft_hint:learner_requested_direct_answer" in result.basis
+    assert "excluded:learning-diagnosis:has_reliable_evidence" in result.basis
