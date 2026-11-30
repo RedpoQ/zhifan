@@ -422,6 +422,11 @@ VALIDATION_TOOL_SELECTIONS = {
         "tests/test_verification_plan.py",
         "tests/test_verify_script.py",
     ],
+    "scripts/integrate-batch.sh": [
+        "tests/test_integrate_batch.py",
+        "tests/test_verification_plan.py",
+        "tests/test_verify_script.py",
+    ],
     "scripts/worktree-new.sh": [
         "tests/test_verification_plan.py",
         "tests/test_verify_script.py",
@@ -450,7 +455,9 @@ def _validation_repo(tmp_path: Path) -> tuple[Path, str]:
             "scripts/check_verify_skill.py": "print('map')\n",
             "scripts/worktree-new.sh": "#!/usr/bin/env bash\n",
             "scripts/worktree-audit.sh": "#!/usr/bin/env bash\n",
+            "scripts/integrate-batch.sh": "#!/usr/bin/env bash\n",
             "scripts/ci/install-runner.sh": "#!/usr/bin/env bash\n",
+            "backend/tests/test_integrate_batch.py": "def test_batch():\n    pass\n",
             "backend/tests/test_verification_plan.py": "def test_plan():\n    pass\n",
             "backend/tests/test_verify_script.py": "def test_script():\n    pass\n",
             "backend/tests/test_verify_skill_check.py": "def test_map():\n    pass\n",
