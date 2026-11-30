@@ -485,8 +485,8 @@ describe('AppStartupGate', () => {
     })
 
     renderGate()
-    const recovery = await screen.findByTestId('desktop-startup-gate')
-    expect(recovery).toHaveAttribute('data-state', 'error')
+    await waitFor(() => expect(gate()).toHaveAttribute('data-state', 'error'))
+    const recovery = gate()
     expect(recovery.querySelector('header')).toBeNull()
     expect(screen.queryByText('本地优先的个人主动学习工作台')).not.toBeInTheDocument()
     expect(screen.queryByText('知返桌面版')).not.toBeInTheDocument()
