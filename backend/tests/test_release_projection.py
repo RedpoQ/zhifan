@@ -326,6 +326,98 @@ def _dump(db_path):
         return list(conn.iterdump())
 
 
+def test_today_reviews_rank_blind_hint_and_near_release_before_ordinary_due_cards(db_path, monkeypatch):
+    with database.connection(db_path) as conn:
+        conn.executemany(
+            """INSERT INTO learning_units
+               (id, document_id, title, content_revision_id, status, created_at, updated_at)
+               VALUES (?, 'doc', ?, 'rev-current', 'active', ?, ?)""",
+            [
+                (unit_id, f"合成单元-{unit_id}", DAY_1.isoformat(), DAY_1.isoformat())
+                for unit_id in ("release-a", "release-b", "ordinary-a", "ordinary-b")
+            ],
+        )
+        for question_id, unit_id in [
+            ("release-a-question", "release-a"),
+            ("release-b-question", "release-b"),
+            ("ordinary-b-question", "ordinary-b"),
+        ]:
+            insert_question(
+                conn,
+                id=question_id,
+                learning_unit_id=unit_id,
+                type="judgment",
+                stem="命题：水在标准大气压下的沸点是一百摄氏度。请只输入“正确”或“错误”。",
+                answer="正确",
+                explanation="",
+                source_refs_json="[]",
+                difficulty=None,
+                created_at=DAY_1.isoformat(),
+            )
+
+    _submit(db_path, DAY_1, "blind", wrong=True)
+    _submit(db_path, DAY_1, "hinted", question="other-question", hint=True)
+    _submit(db_path, DAY_1, "release-a", question="release-a-question")
+    _submit(db_path, DAY_1, "release-b", question="release-b-question")
+    for unit_id in ("ordinary-a", "ordinary-b"):
+        _due_card(db_path, card_id=f"release:{unit_id}", unit_id=unit_id)
+
+    due_by_unit = {
+        "u2": DAY_1.replace(hour=1),
+        "u1": DAY_1.replace(hour=2),
+        "release-a": DAY_1,
+        "release-b": DAY_1,
+        "ordinary-a": DAY_1 - timedelta(days=30),
+        "ordinary-b": DAY_1 - timedelta(days=30),
+    }
+    with database.connection(db_path) as conn:
+        conn.executemany(
+            "UPDATE fsrs_cards SET due_at = ? WHERE id = ?",
+            [(due.isoformat(), f"release:{unit_id}") for unit_id, due in due_by_unit.items()],
+        )
+
+    monkeypatch.setattr(
+        release_projection_service, "read_today_reviews", partial(read_today_reviews, now=DAY_2)
+    )
+    api = TestClient(app)
+    before = _dump(db_path)
+    response = api.get("/api/review/today")
+    assert response.status_code == 200, response.text
+    body = response.json()
+    assert set(body) == {"items", "remaining_today", "deferred_reason"}
+    assert [item["card_id"] for item in body["items"]] == [
+        "release:u2",
+        "release:u1",
+        "release:release-a",
+        "release:release-b",
+        "release:ordinary-a",
+    ]
+    assert all(
+        set(item) == {"card_id", "learning_unit_id", "unit_title", "due_at"}
+        for item in body["items"]
+    )
+    assert body["remaining_today"] == 5
+    assert body["deferred_reason"] == "daily_limit"
+
+    limited = api.get("/api/review/today?limit=2").json()
+    assert [item["card_id"] for item in limited["items"]] == ["release:u2", "release:u1"]
+    assert limited["remaining_today"] == 2
+    assert limited["deferred_reason"] == "daily_limit"
+    assert api.get("/api/review/today/release:ordinary-b").status_code == 404
+    refused = api.post(
+        "/api/questions/ordinary-b-question/answer",
+        json={
+            "answer": "正确",
+            "reviewCardId": "release:ordinary-b",
+            "expectedReviewDueAt": due_by_unit["ordinary-b"].isoformat(),
+            "idempotencyKey": "outside-daily-queue",
+        },
+    )
+    assert refused.status_code == 409
+    assert refused.json()["detail"]["code"] == "REVIEW_CARD_MISMATCH"
+    assert _dump(db_path) == before
+
+
 def test_due_card_target_is_read_only_and_prefers_unseen_judgeable_question(db_path):
     _due_card(db_path)
     api = TestClient(app)

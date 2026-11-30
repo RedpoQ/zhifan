@@ -64,6 +64,12 @@ class UnitRelease:
 
 
 @dataclass(frozen=True)
+class _UnitProjection:
+    release: UnitRelease
+    has_hint_history: bool
+
+
+@dataclass(frozen=True)
 class ReleaseSummary:
     released: int
     total: int
@@ -224,7 +230,7 @@ def _attempt_facts(conn: sqlite3.Connection, ids: tuple[str, ...]) -> dict[str, 
     return attempts
 
 
-def _project_units(conn: sqlite3.Connection, unit_ids: Iterable[str]) -> list[UnitRelease]:
+def _project_units(conn: sqlite3.Connection, unit_ids: Iterable[str]) -> list[_UnitProjection]:
     ids = tuple(unit_ids)
     if not ids:
         return []
@@ -241,7 +247,12 @@ def _project_units(conn: sqlite3.Connection, unit_ids: Iterable[str]) -> list[Un
         )
     }
     return [
-        derive_release(unit_id, attempts[unit_id], has_fsrs_reviews=unit_id in reviewed_units)
+        _UnitProjection(
+            release=derive_release(
+                unit_id, attempts[unit_id], has_fsrs_reviews=unit_id in reviewed_units
+            ),
+            has_hint_history=any(attempt.hint_used for attempt in attempts[unit_id]),
+        )
         for unit_id in ids
     ]
 
@@ -320,13 +331,26 @@ def _schedule_practice(
     )
 
 
+def _review_priority(projection: _UnitProjection) -> int:
+    release = projection.release
+    if release.is_blind_spot or projection.has_hint_history:
+        return 0
+    passes_needed = (
+        release.conditions.required_cross_day_independent_passes
+        - release.conditions.cross_day_independent_passes
+    )
+    if release.state == "consolidating" and passes_needed == 1:
+        return 1
+    return 2
+
+
 def _select_today_reviews(
     conn: sqlite3.Connection,
     *,
     limit: int,
     now: datetime,
 ) -> TodayReviews:
-    """The single read-only queue rule shared by the API and the write guard."""
+    """The single read-only ranked queue shared by the API and the write guard."""
     current = now.astimezone(UTC)
     midnight = current.replace(hour=0, minute=0, second=0, microsecond=0)
     reviewed = fsrs_repository.reviewed_release_units_since(conn, midnight.isoformat(), current.isoformat())
@@ -335,11 +359,20 @@ def _select_today_reviews(
         unit_id = card["learning_unit_id"]
         if unit_id not in reviewed and card["unit_status"] not in HIDDEN_UNIT_STATUSES:
             cards_by_unit.setdefault(unit_id, card)
+    projections = {
+        projection.release.learning_unit_id: projection
+        for projection in _project_units(conn, cards_by_unit)
+    }
     available = [
-        cards_by_unit[release.learning_unit_id]
-        for release in _project_units(conn, cards_by_unit)
-        if release.state != "released"
+        card
+        for unit_id, card in cards_by_unit.items()
+        if projections[unit_id].release.state != "released"
     ]
+    available.sort(key=lambda card: (
+        _review_priority(projections[card["learning_unit_id"]]),
+        card["due_at"],
+        card["id"],
+    ))
     capacity = max(0, min(limit, DAILY_REVIEW_LIMIT) - len(reviewed))
     items = [
         DueReview(card["id"], card["learning_unit_id"], card["unit_title"], card["due_at"])
@@ -354,7 +387,7 @@ def read_today_reviews(
     db_path: Path | str | None = None,
     now: datetime | None = None,
 ) -> TodayReviews:
-    """Leave deferred cards due so the oldest are offered first the next day."""
+    """Leave deferred cards due for a future ranked queue."""
     current = datetime.now(UTC) if now is None else now
     with readonly_connection(db_path) as conn:
         conn.execute("BEGIN")
@@ -416,7 +449,7 @@ def read_unit_release(
         conn.execute("BEGIN")
         if get_learning_unit(conn, learning_unit_id) is None:
             return None
-        return _project_units(conn, [learning_unit_id])[0]
+        return _project_units(conn, [learning_unit_id])[0].release
 
 
 def read_thread_release_summary(
@@ -437,6 +470,6 @@ def read_thread_release_summary(
             (unit["id"] for unit in units if unit["status"] not in HIDDEN_UNIT_STATUSES),
         )
         return ReleaseSummary(
-            released=sum(unit.state == "released" for unit in projections),
+            released=sum(unit.release.state == "released" for unit in projections),
             total=len(projections),
         )
