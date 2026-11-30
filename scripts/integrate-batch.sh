@@ -225,8 +225,8 @@ if (( gate_status != 0 )); then
   awk '/^(FAIL:|BLOCKED:|USAGE:)/ {print; found=1} END {if (!found) print "verify.sh full"}' "$log" >&2
   exit "$gate_status"
 fi
-[[ $(git rev-parse HEAD) == "$verified" ]] && git diff --quiet HEAD -- ||
-  fail '门禁运行期间集成提交或跟踪文件发生变化。'
-printf '可以 fast-forward。人工确认 origin/main 仍为 %s 且 PR head 未变化后执行：\n' "$base"
-printf '  git push origin %s:refs/heads/main\n' "$verified"
-printf '全量门禁日志：%s\n' "$log"
+worktree_status=$(git status --porcelain) || fail '无法核对验证后的集成工作区。'
+[[ $(git rev-parse HEAD) == "$verified" && -z $worktree_status ]] ||
+  fail '门禁运行期间集成提交或工作区发生变化。'
+printf '集成候选：%s\n验证基线：%s\n全量门禁日志：%s\n' "$verified" "$base" "$log"
+printf '复核基线和各 PR 的 head 后，通过 GitHub PR 交付集成候选。\n'

@@ -140,7 +140,9 @@ def test_merges_green_prs_in_number_order_and_runs_full_once(batch: BatchRepo) -
         git(batch.root, "merge-base", "--is-ancestor", commit_sha, verified)
     assert (batch.root / ".logs/gate-calls").read_text(encoding="utf-8") == "full\n"
     assert "已合并 PR：#2 (1 个提交) #10 (2 个提交) #11 (1 个提交)" in result.stdout
-    assert f"git push origin {verified}:refs/heads/main" in result.stdout
+    assert f"集成候选：{verified}" in result.stdout
+    assert f"验证基线：{batch.base}" in result.stdout
+    assert "通过 GitHub PR 交付集成候选" in result.stdout
     assert git(batch.origin, "rev-parse", "main") == batch.base
     assert git(batch.root, "rev-parse", "main") == batch.base
 

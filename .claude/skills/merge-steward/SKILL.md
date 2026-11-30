@@ -42,7 +42,7 @@ PR #<n> | 结论(可合/交回/等待) | CI 事实 | 范围核对 | 证据核对
 
 1. 用 `bash scripts/integrate-batch.sh --dry-run 123 124 125` 核对 CI、与 `origin/main` 的合并结果和改动文件是否重叠。任一 PR 被拒绝时，整批停止。
 2. 从干净的任务分支执行 `bash scripts/integrate-batch.sh 123 124 125`。脚本切换到本地集成分支，按编号创建 merge commit，然后在该分支运行一次 `bash scripts/verify.sh full`。冲突或门禁失败时，保留分支及已有日志供排查。
-3. 门禁通过后，获准的操作者确认 `origin/main` 和各 PR head 仍与脚本记录一致，再执行脚本打印的 fast-forward push 命令。合入后查看这一次 `main` CI。
+3. 门禁通过后，复核 `origin/main` 和各 PR head 仍与脚本记录一致。将验证通过的集成分支作为 PR 交付，按本节上方的条件核对范围、候选证据、GitHub CI 与合并授权。合入后查看 `main` CI。
 4. 获准清理后，先切回任务分支。用 `bash scripts/integrate-batch.sh --clean <integration-branch>` 删除已进入 `origin/main` 的集成分支。明确放弃时，先结束未完成的合并，再对同一个分支加 `--abandon`。
 
 ## 授权与清理
