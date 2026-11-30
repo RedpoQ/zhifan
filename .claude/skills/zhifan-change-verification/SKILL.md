@@ -11,8 +11,10 @@ description: Worker 完成修改、准备提交或交付前使用。先用 verif
 ## 1. 判定改动面与风险
 
 按实际 diff 归类，先用 `scripts/verify.sh changed --base <base> --dry-run` 查看
-`docs/TEST_GATE.md` 选出的验证范围，再执行同一命令去掉 `--dry-run`。不要手工挑更窄的
-测试集合；无法确认影响面时让 planner 扩到 full。是否派独立审查只看
+`docs/TEST_GATE.md` 选出的验证范围，再去掉 `--dry-run` 执行。本地复验用
+`bash scripts/verify.sh --reuse-local changed --base <base>`。升到全量时用
+`bash scripts/verify.sh --reuse-local full`，日志会指向复用的原始记录，缺少匹配证据的阶段会实际运行。
+不要手工缩小验证范围；无法确认影响面时让 planner 扩到 full。是否派独立审查只看
 `docs/REVIEW_POLICY.md` §2（默认不派，按需触发）。
 
 ### 1.1 组件契约改动的补漏步骤

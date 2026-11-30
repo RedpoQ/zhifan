@@ -12,6 +12,7 @@ from app.services.agent.fake_runtime import FakeRuntime
 from app.services.agent.learning_context import MaterialContext
 from app.services.agent.memory_store import MemoryAgentStore
 from app.services.agent.policy_snapshot import (
+    THREAD_PRACTICE_TOOL,
     UNIT_READ_TOOL,
     ToolPolicyReason,
     create_tool_policy_snapshot,
@@ -137,6 +138,42 @@ def test_dsh_policy_is_scoped_and_round_trips_without_widening() -> None:
     assert restored.decision_for(
         UNIT_READ_TOOL, arguments={"documentId": "doc-b", "unitId": "unit-b"},
     ).reason is ToolPolicyReason.OUTSIDE_READ_SCOPE
+
+
+def test_thread_practice_scope_round_trips_and_rejects_model_supplied_identity() -> None:
+    catalog = ToolCatalog([
+        replace(
+            _spec(THREAD_PRACTICE_TOOL, lambda *_: ToolResult()),
+            risk=ToolRisk.READ,
+            requires_grant=False,
+        ),
+    ])
+    snapshot = create_tool_policy_snapshot(
+        catalog,
+        selected_tools=(THREAD_PRACTICE_TOOL,),
+        source="test",
+        runtime_kind="dsh",
+        authorized_thread_id=" thread-a ",
+        authorized_thread_revision=3,
+    )
+    restored = type(snapshot).from_wire(snapshot.to_wire())
+
+    assert snapshot.allowed_tools == frozenset({THREAD_PRACTICE_TOOL})
+    assert restored.authorized_thread_id == "thread-a"
+    assert restored.authorized_thread_revision == 3
+    assert restored.decision_for(THREAD_PRACTICE_TOOL, arguments={}).allowed is True
+    assert restored.decision_for(
+        THREAD_PRACTICE_TOOL, arguments={"threadId": "thread-b"},
+    ).reason is ToolPolicyReason.OUTSIDE_READ_SCOPE
+
+    unscoped = create_tool_policy_snapshot(
+        catalog,
+        selected_tools=(THREAD_PRACTICE_TOOL,),
+        source="test",
+        runtime_kind="dsh",
+    )
+    assert unscoped.allowed_tools == frozenset()
+    assert unscoped.decision_for(THREAD_PRACTICE_TOOL).reason is ToolPolicyReason.OUTSIDE_READ_SCOPE
 
 
 def test_snapshot_records_allowed_rejected_and_unknown_tools() -> None:

@@ -71,6 +71,54 @@ def insert_review(
     )
 
 
+def list_due_cards(conn: sqlite3.Connection, now: str) -> list[sqlite3.Row]:
+    return list(conn.execute(
+        """SELECT c.id, c.learning_unit_id, c.due_at, u.title AS unit_title,
+                  u.status AS unit_status
+           FROM fsrs_cards c
+           JOIN learning_units u ON u.id = c.learning_unit_id
+           JOIN documents d ON d.id = u.document_id
+           WHERE c.due_at <= ? AND u.content_revision_id = d.current_content_revision_id
+           ORDER BY c.due_at, c.id""",
+        (now,),
+    ))
+
+
+def get_release_review_card(conn: sqlite3.Connection, attempt_id: str) -> str | None:
+    row = conn.execute(
+        "SELECT card_id FROM release_review_attempts WHERE attempt_id = ?", (attempt_id,)
+    ).fetchone()
+    return row["card_id"] if row is not None else None
+
+
+def insert_release_review_attempt(
+    conn: sqlite3.Connection,
+    *,
+    attempt_id: str,
+    card_id: str,
+    counts_toward_daily_limit: bool,
+) -> None:
+    conn.execute(
+        """INSERT INTO release_review_attempts (attempt_id, card_id, counts_toward_daily_limit)
+           VALUES (?, ?, ?)""",
+        (attempt_id, card_id, counts_toward_daily_limit),
+    )
+
+
+def reviewed_release_units_since(conn: sqlite3.Connection, day_start: str, now: str) -> set[str]:
+    return {
+        row["learning_unit_id"]
+        for row in conn.execute(
+            """SELECT DISTINCT c.learning_unit_id
+               FROM release_review_attempts r
+               JOIN fsrs_cards c ON c.id = r.card_id
+               JOIN answer_attempts a ON a.id = r.attempt_id
+               WHERE r.counts_toward_daily_limit = 1 AND a.created_at BETWEEN ? AND ?""",
+            (day_start, now),
+        )
+    }
+
+
 def list_reviews(conn: sqlite3.Connection, card_id: str) -> list[sqlite3.Row]:
     return list(conn.execute(
         "SELECT * FROM fsrs_review_history WHERE card_id = ? ORDER BY reviewed_at, id",

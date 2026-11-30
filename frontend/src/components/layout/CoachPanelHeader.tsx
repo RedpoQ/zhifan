@@ -1,16 +1,24 @@
-import { useRef } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { Ellipsis, X } from 'lucide-react'
 
 import { Button } from '@/components/ui/button'
 import { Icon } from '@/components/ui/icon'
 import { formatPlatformShortcut } from '@/lib/chrome/shell-layout'
 import { agentSession } from '@/lib/agent/session-store'
+import { suggestedPrompts } from '@/lib/agent/suggested-prompts'
 import { useAgentSession } from '@/lib/agent/use-agent-session'
 import { TERMINAL_RUN_STATES } from '@/lib/clients/agent'
 import { setAgentOpen } from '@/lib/chrome/layout-preferences'
+import { threadWorkbenchBridge } from '@/lib/study-thread/thread-workbench-bridge'
 
 /**
- * 教练面板的标题行：线程摘要、当前错因，以及顶部菜单（清空本轮对话、长期追问偏好）。
+ * 教练面板的标题行：线程摘要、当前错因，以及顶部「⋯」菜单。
+ *
+ * 菜单是面板里**唯一**的一组入口：
+ * - 动作与偏好：清空本轮对话、长期追问偏好；
+ * - 预设问题：点了只是把一句话填进输入框。它必须被读成「一句可以发出去的话」，
+ *   而不是教法切换——教法由 harness 决定，不给用户当控件（#174 裁决、DEF-04）。
+ *   区分靠组标题与说明文案，不靠颜色。
  *
  * 只读会话投影，不持状态：清空与否的**资格**由会话事实决定（是否在跑、是否有
  * 未保存的笔记草稿、线程是否与当前面板对齐），这里只把禁用状态呈现出来。
@@ -26,10 +34,17 @@ function latestWeakness(learningState: Record<string, unknown> | null | undefine
     : null
 }
 
-export function CoachPanelHeader({ threadId }: { threadId?: string }) {
+export function CoachPanelHeader({
+  threadId,
+  promptsAvailable = false,
+}: {
+  threadId?: string
+  /** 输入区是否在（就绪时才在）：没有可写的地方就不摆「填一句话」的入口。 */
+  promptsAvailable?: boolean
+}) {
   // 同一个快照通道：用镜像 hook，不用 useSyncExternalStore（jsdom + act 会丢首帧）。
   const snapshot = useAgentSession()
-  const { context, run, sending, restoring, conversationId, blockedRunId, note, preferCoachFollowUp } = snapshot
+  const { context, run, sending, restoring, conversationId, blockedRunId, note, preferCoachFollowUp, teachingMode } = snapshot
   const boundThreadId = context.selection.studyThreadId
   const currentContext = !threadId || threadId === boundThreadId
   const preview = currentContext ? context.preview : null
@@ -42,6 +57,13 @@ export function CoachPanelHeader({ threadId }: { threadId?: string }) {
   const menuRef = useRef<HTMLDetailsElement>(null)
   const menuButtonRef = useRef<HTMLElement>(null)
   const inThread = Boolean(threadId || boundThreadId)
+  const prompts = suggestedPrompts(teachingMode, inThread)
+  // 只关心「输入框空不空」：草稿本身仍归 store + 输入框，这里不复制一份内容。
+  const [draftEmpty, setDraftEmpty] = useState(() => !agentSession.getDraft().trim())
+  useEffect(
+    () => agentSession.subscribeDraft((text) => setDraftEmpty(!text.trim())),
+    [],
+  )
   const clearDisabled = sending || Boolean(run && !TERMINAL_RUN_STATES.has(run.state)) || note?.saving || (
     inThread && (!currentContext || !conversationId || restoring || Boolean(blockedRunId))
   )
@@ -55,6 +77,18 @@ export function CoachPanelHeader({ threadId }: { threadId?: string }) {
     <header data-testid="agent-panel-header" className="relative z-10 shrink-0 border-b border-[var(--border)] px-2 pb-2 md:px-3">
       <div className="flex h-9 items-center gap-1">
         <p className="min-w-0 flex-1 truncate text-sm font-semibold text-[var(--ink)]">教练</p>
+        {currentContext && boundThreadId && thread?.sourceState === 'ready' ? (
+          <Button
+            type="button"
+            variant="secondary"
+            className="h-8 min-h-0 shrink-0 px-2 text-xs"
+            data-testid="coach-start-practice"
+            disabled={sending || context.loading || context.stale || Boolean(context.error) || Boolean(run && !TERMINAL_RUN_STATES.has(run.state))}
+            onClick={() => threadWorkbenchBridge.requestPractice(boundThreadId)}
+          >
+            出 1 题考考我
+          </Button>
+        ) : null}
         <details
           ref={menuRef}
           className="relative"
@@ -62,9 +96,22 @@ export function CoachPanelHeader({ threadId }: { threadId?: string }) {
             if (!event.currentTarget.contains(event.relatedTarget)) event.currentTarget.open = false
           }}
           onKeyDown={(event) => {
-            if (event.key !== 'Escape' || !event.currentTarget.open) return
-            event.stopPropagation()
-            closeMenu()
+            const menu = event.currentTarget
+            if (event.key === 'Escape') {
+              if (!menu.open) return
+              event.stopPropagation()
+              closeMenu()
+              return
+            }
+            // `<summary>` 的键盘激活在 jsdom 里没有实现，真实浏览器又各有浏览器
+            // 菜单（Space 还会滚页）：Enter / Space 自己开合，行为可测且一致。
+            if (
+              event.target === menuButtonRef.current
+              && (event.key === 'Enter' || event.key === ' ')
+            ) {
+              event.preventDefault()
+              menu.open = !menu.open
+            }
           }}
         >
           <summary
@@ -74,7 +121,7 @@ export function CoachPanelHeader({ threadId }: { threadId?: string }) {
           >
             <Icon icon={Ellipsis} />
           </summary>
-          <div className="absolute right-0 top-full w-56 rounded-control border border-[var(--border)] bg-[var(--panel-bg)] p-1 shadow-panel">
+          <div className="absolute right-0 top-full z-20 max-h-[70vh] w-64 overflow-y-auto rounded-control border border-[var(--border)] bg-[var(--panel-bg)] p-1 shadow-panel">
             <Button
               type="button"
               variant="ghost"
@@ -100,6 +147,39 @@ export function CoachPanelHeader({ threadId }: { threadId?: string }) {
               长期追问偏好
               <span aria-hidden="true" className="text-[var(--secondary)]">{preferCoachFollowUp ? '开' : '关'}</span>
             </Button>
+            {promptsAvailable ? (
+              <div
+                role="group"
+                aria-label="预设问题"
+                aria-describedby="agent-preset-hint"
+                data-testid="agent-suggested-prompts"
+                className="mt-1 space-y-0.5 border-t border-[var(--border-soft)] pt-1"
+              >
+                <p className="px-2 pt-1 text-xs font-semibold text-[var(--ink)]">预设问题</p>
+                <p id="agent-preset-hint" className="px-2 pb-1 text-xs leading-4 text-[var(--secondary)]">
+                  {draftEmpty
+                    ? '点一句只会填进输入框，不会改变教练的讲法。'
+                    : '输入框里已经有内容：先清空，才能套用预设问题。'}
+                </p>
+                {prompts.map((prompt) => (
+                  <Button
+                    key={prompt.label}
+                    type="button"
+                    variant="ghost"
+                    disabled={!draftEmpty}
+                    title={prompt.prompt}
+                    className="h-auto w-full flex-col items-start gap-0.5 whitespace-normal px-2 py-1.5 text-left"
+                    onClick={() => {
+                      agentSession.setDraft(prompt.prompt)
+                      closeMenu()
+                    }}
+                  >
+                    <span className="text-xs font-medium text-[var(--ink)]">{prompt.label}</span>
+                    <span className="text-xs leading-4 text-[var(--secondary)]">{prompt.prompt}</span>
+                  </Button>
+                ))}
+              </div>
+            ) : null}
           </div>
         </details>
         <Button

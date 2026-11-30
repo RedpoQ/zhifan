@@ -9,8 +9,11 @@ row is written.
 from __future__ import annotations
 
 import sqlite3
+from concurrent.futures import ThreadPoolExecutor
 from contextlib import closing
+from dataclasses import replace
 from pathlib import Path
+from threading import Event, current_thread
 
 import pytest
 
@@ -217,8 +220,6 @@ def test_migration_versions_are_validated(db_path: Path, monkeypatch: pytest.Mon
 
 def test_concurrent_first_starts_produce_a_single_ledger(db_path: Path) -> None:
     """Four starts racing on a fresh file must not double-stamp the baseline."""
-    from concurrent.futures import ThreadPoolExecutor
-
     def boot() -> None:
         database.init_database(db_path)
 
@@ -227,6 +228,58 @@ def test_concurrent_first_starts_produce_a_single_ledger(db_path: Path) -> None:
             future.result()
 
     assert [version for version, _ in _ledger(db_path)] == list(migrations.baseline_and_steps())
+
+
+@pytest.mark.parametrize("different_checksum", [False, True], ids=["same-build", "different-build"])
+def test_overlapping_starts_recheck_ledger_after_taking_write_lock(
+    db_path: Path, monkeypatch: pytest.MonkeyPatch, different_checksum: bool
+) -> None:
+    registry = migrations.registered()
+    first, *remaining = registry
+    winner = current_thread()
+    waiting_for_lock = Event()
+    winner_finished = Event()
+    run_step = database._run_migration_step
+
+    def changed_step(conn: sqlite3.Connection) -> None:
+        first.apply(conn)
+
+    changed = replace(first, apply=changed_step)
+    assert changed.checksum != first.checksum
+    monkeypatch.setattr(
+        migrations, "registered",
+        lambda: (changed, *remaining) if different_checksum and current_thread() is not winner else registry,
+    )
+
+    def pause_before_lock(conn: sqlite3.Connection, migration: Migration, *args) -> None:
+        if current_thread() is not winner and migration.version == first.version:
+            waiting_for_lock.set()
+            assert winner_finished.wait(timeout=10), "winning startup did not finish"
+        run_step(conn, migration, *args)
+
+    monkeypatch.setattr(database, "_run_migration_step", pause_before_lock)
+    with ThreadPoolExecutor(max_workers=1) as pool:
+        waiting_start = pool.submit(database.init_database, db_path)
+        try:
+            assert waiting_for_lock.wait(timeout=10), "waiting startup did not reach the migration"
+            assert database.init_database(db_path) == db_path
+            first_ledger = _ledger(db_path)
+        finally:
+            winner_finished.set()
+
+        if different_checksum:
+            with pytest.raises(migrations.LedgerDrift) as raised:
+                waiting_start.result(timeout=10)
+            mismatch, = raised.value.mismatches
+            assert (mismatch.version, mismatch.recorded, mismatch.current) == (
+                first.version, first.checksum, changed.checksum,
+            )
+        else:
+            assert waiting_start.result(timeout=10) == db_path
+
+    assert [version for version, _ in first_ledger] == list(migrations.baseline_and_steps())
+    assert database.init_database(db_path) == db_path
+    assert _ledger(db_path) == first_ledger
 
 
 def test_read_path_does_not_create_or_migrate(db_path: Path) -> None:

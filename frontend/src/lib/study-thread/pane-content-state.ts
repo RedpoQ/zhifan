@@ -68,6 +68,11 @@ export type PracticePaneState = {
   phase: PaneContentPhase
   pack: PracticePack | null
   submissions: Record<string, SubmitPracticePackItemResult>
+  /**
+   * 已展开过提示的题包身份。单调：看过后不会因收起、重挂载或再次读同一题包
+   * 而丢失，只有成功换成另一组题才清掉（出题失败保留旧题包时不清）。
+   */
+  hintExposedPackKey: string | null
   /** 出题/读题的失败。 */
   failure: PaneContentFailure | null
   /** 单题作答的失败；与内容相位无关，内容仍可继续作答。 */
@@ -188,9 +193,22 @@ const EMPTY_PRACTICE: PracticePaneState = Object.freeze({
   phase: 'loading',
   pack: null,
   submissions: Object.freeze({}) as Record<string, SubmitPracticePackItemResult>,
+  hintExposedPackKey: null,
   failure: null,
   submitFailure: null,
 })
+
+/**
+ * 题包身份：正式 `packId` 优先；历史题包没有 packId 时退化为题目 ID 与提示文本，
+ * 不把「没有 packId」本身当成看过提示。
+ */
+export function practicePackKey(pack: PracticePack | null): string | null {
+  if (!pack) return null
+  if (pack.packId?.trim()) return `id:${pack.packId}`
+  const itemIds = pack.items.map((item) => item.itemId).filter((id) => id.trim())
+  if (itemIds.length === 0) return null
+  return `items:${itemIds.join('|')}|hint:${pack.hint ?? ''}`
+}
 
 /**
  * 未知线程的读数：两个 pane 挂载后都会先读一次缓存，所以初始相位是
@@ -309,10 +327,14 @@ export const paneContentStore = {
       patchPractice(threadId, { phase: 'idle' })
       return
     }
+    const packKey = practicePackKey(pack)
+    const samePack = packKey === practicePackKey(current.pack)
     patchPractice(threadId, {
       phase: 'ready',
       pack,
-      submissions: { ...submissions },
+      // 同题包重读不能抹掉本次已提交、但旧读取快照里还没有的判定。
+      submissions: samePack ? { ...submissions, ...current.submissions } : { ...submissions },
+      hintExposedPackKey: samePack ? current.hintExposedPackKey : null,
       failure: null,
     })
   },
@@ -323,14 +345,24 @@ export const paneContentStore = {
 
   resolvePracticeGeneration(threadId: string, pack: PracticePack | null): void {
     const current = read(threadId).practice
-    const samePack = pack && pack.packId && pack.packId === current.pack?.packId
+    const packKey = practicePackKey(pack)
+    const samePack = packKey !== null && packKey === practicePackKey(current.pack)
     patchPractice(threadId, {
       phase: pack ? 'ready' : 'idle',
       pack,
-      // 换了一组题，上一组的作答判定不再适用；同一组保留。
+      // 换了一组题，上一组的作答判定与提示暴露不再适用；同一组保留。
       submissions: samePack ? current.submissions : {},
+      hintExposedPackKey: samePack ? current.hintExposedPackKey : null,
       failure: null,
     })
+  },
+
+  /** 组件只在用户真正展开提示时调用；同一题包重复调用不产生额外状态。 */
+  markPracticeHintExposed(threadId: string): void {
+    const current = read(threadId).practice
+    const packKey = practicePackKey(current.pack)
+    if (!packKey || current.hintExposedPackKey === packKey) return
+    patchPractice(threadId, { hintExposedPackKey: packKey })
   },
 
   failPractice(threadId: string, error: unknown, retry: PaneRetryAction | null = null): void {

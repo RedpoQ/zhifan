@@ -8,45 +8,17 @@ import { Button } from '@/components/ui/button'
 import { Icon } from '@/components/ui/icon'
 import { agentSession, type AgentDetachReason } from '@/lib/agent/session-store'
 import { useAgentSession } from '@/lib/agent/use-agent-session'
-import { TERMINAL_RUN_STATES, type TeachingMode } from '@/lib/clients/agent'
+import { TERMINAL_RUN_STATES } from '@/lib/clients/agent'
 import { currentShellRouteFamily } from '@/lib/chrome/shell-route'
 import { getChromeLayout } from '@/lib/chrome/layout-preferences'
 import { cn } from '@/lib/utils'
 
-const SUGGESTED_PROMPTS: Record<TeachingMode, readonly { label: string; prompt: string }[]> = {
-  guided: [
-    { label: '先诊再讲', prompt: '先出一道小问题诊断我对当前内容的理解，再按我的回答讲解。' },
-    { label: '查漏补缺', prompt: '结合我最近的学习记录，挑一个最容易混淆的点考考我。' },
-  ],
-  direct_answer: [
-    { label: '核心拆解', prompt: '用清晰的结构和一个具体例子，直接拆解当前的核心概念。' },
-    { label: '对比区分', prompt: '对比这部分最容易混淆的两个概念，并列出适用条件。' },
-  ],
-  independent_practice: [
-    { label: '出一道选择题', prompt: '围绕当前资料出一道交互选择题考我，先不要给答案。' },
-    { label: '出一道简答题', prompt: '围绕当前要点出一道独立作答练习，我答完后再点评。' },
-  ],
-}
-
-/** 线程里的建议：教练只谈当前草稿/资料，或出迁移题且不提前泄题。 */
-const THREAD_SUGGESTED_PROMPTS: Record<TeachingMode, readonly { label: string; prompt: string }[]> = {
-  guided: [
-    { label: '请看我的草稿', prompt: '请看我当前的作品草稿，指出最关键的表达漏洞或证据边界问题，并告诉我先改哪一处。' },
-    { label: '给我看个反例', prompt: '给我看一个具体的反例或边界情况，帮我分辨哪里容易混淆。' },
-  ],
-  direct_answer: [
-    { label: '直接拆解卡点', prompt: '请结合我当前的线程问题和草稿，用步骤和正反边界直接拆解核心机理。' },
-    { label: '生成图解对比卡', prompt: '请把当前问题的核心边界整理成一张互动图解卡，包含正反对比、推理步骤和 1 道检验题。' },
-  ],
-  independent_practice: [
-    { label: '让我自己试讲', prompt: '先别给参考解，让我按现在的理解试讲一遍，你帮我听哪一步断了。' },
-    { label: '考我一道迁移题', prompt: '保持核心规则不变但换一个新条件考我，先不要提前泄题答案。' },
-  ],
-}
-
 /**
- * 输入区与发送生命周期：草稿、发送、停止、建议词，以及对话的恢复/挂卸载上报。
+ * 输入区与发送生命周期：草稿、发送、停止，以及对话的恢复/挂卸载上报。
  * **不持任何生命周期**：状态全在 `lib/agent/session-store`，本组件只订阅并调用它。
+ *
+ * 建议问法（预设问题）不在这里：入口在标题行的「⋯」菜单（`CoachPanelHeader`），
+ * 这里只负责把填进来的文本显示出来。
  *
  * 卸载不是“关闭面板”：外层换成设置布局时也会卸载，那时 run 必须继续被跟踪。
  * 所以卸载清理只上报“我因为什么不在了”，由 store 决定是否保留：
@@ -57,8 +29,7 @@ const THREAD_SUGGESTED_PROMPTS: Record<TeachingMode, readonly { label: string; p
 export function AgentComposer({ focusToken = 0 }: { focusToken?: number }) {
   const location = useLocation()
   // 本组件只取一份快照；标题行、消息区与笔记区各自订阅同一条通道，不重复订阅。
-  const { sending, run: snapshot, teachingMode, context } = useAgentSession()
-  const inThread = Boolean(context.selection.studyThreadId)
+  const { sending, run: snapshot, context } = useAgentSession()
   /**
    * 输入框的即时值：**本地状态驱动渲染**，同时写进 store 的持久单元。
    *
@@ -77,6 +48,13 @@ export function AgentComposer({ focusToken = 0 }: { focusToken?: number }) {
     lastFocusedTokenRef.current = focusToken
     inputRef.current?.focus()
   }, [focusToken])
+
+  useEffect(
+    // 外部填一句（标题行的预设问题、划词引用）：持久单元不会自己反映到本地状态，
+    // 所以走 store 的定向通道。同值直接返回同一个引用，不触发重渲染。
+    () => agentSession.subscribeDraft((text) => setDraft((current) => (current === text ? current : text))),
+    [],
+  )
 
   async function submit() {
     const accepted = await agentSession.send(draft)
@@ -128,23 +106,6 @@ export function AgentComposer({ focusToken = 0 }: { focusToken?: number }) {
           void submit()
         }}
       >
-        {!draft.trim() && !runActive && !sending ? (
-          <div data-testid="agent-suggested-prompts" className="flex flex-wrap gap-2">
-            {(inThread ? THREAD_SUGGESTED_PROMPTS : SUGGESTED_PROMPTS)[teachingMode].map((chip) => (
-              <button
-                key={chip.label}
-                type="button"
-                onClick={() => {
-                  setDraft(chip.prompt)
-                  agentSession.setDraft(chip.prompt)
-                }}
-                className="rounded-full border border-[var(--border)] bg-[var(--surface-soft)] px-3 py-1 text-xs text-[var(--secondary)] transition-colors hover:border-[var(--primary)] hover:bg-[var(--surface-container-low)] hover:text-[var(--ink)] focus-visible:outline-2 focus-visible:outline-[var(--ring)]"
-              >
-                {chip.label}
-              </button>
-            ))}
-          </div>
-        ) : null}
         <label className="sr-only" htmlFor="agent-input">给教练的消息</label>
         <textarea
           id="agent-input"
@@ -199,12 +160,14 @@ export function AgentComposer({ focusToken = 0 }: { focusToken?: number }) {
         </div>
         {runActive ? (
           <p role="status" data-testid="agent-run-active-notice" className="text-xs leading-5 text-[var(--secondary)]">
-            教练还在回复上一条：等它完成，或先点“停止”再发送。
+            {snapshot?.state === 'awaiting_confirmation'
+              ? '这条回复在等你确认内容改动：确认或拒绝后，才能发送下一条。'
+              : '教练还在回复上一条：等它完成，或先点“停止”再发送。'}
           </p>
         ) : null}
         {context.stale ? (
           <p role="status" data-testid="agent-send-blocked" className="text-xs leading-5 text-[var(--secondary)]">
-            学习上下文已更新，先确认上面的发送预览再发送。
+            学习上下文已更新：先在上方确认，再发送。
           </p>
         ) : null}
       </form>

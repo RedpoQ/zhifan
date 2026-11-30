@@ -14,8 +14,10 @@ import {
   emptyProviderForm,
   formValuesFromProvider,
   parseModelIds,
+  settleDefaultModel,
   toProviderRequest,
   validateProviderForm,
+  type DefaultModelAdjustment,
   type ProviderFormErrors,
   type ProviderFormValues,
 } from './provider-form'
@@ -71,7 +73,9 @@ export function ProviderDetailForm({
   const [errors, setErrors] = useState<ProviderFormErrors>({})
   const [submitError, setSubmitError] = useState<string | null>(null)
   const [saving, setSaving] = useState(false)
-  const [savedNotice, setSavedNotice] = useState(false)
+  const [savedNotice, setSavedNotice] = useState<{ adjusted: DefaultModelAdjustment | null } | null>(
+    null,
+  )
   const [showKey, setShowKey] = useState(false)
   const [probe, setProbe] = useState<ProbeState | null>(null)
   const [confirmingDelete, setConfirmingDelete] = useState(false)
@@ -81,7 +85,7 @@ export function ProviderDetailForm({
 
   function update<K extends keyof ProviderFormValues>(key: K, value: ProviderFormValues[K]) {
     setValues((current) => ({ ...current, [key]: value }))
-    setSavedNotice(false)
+    setSavedNotice(null)
     const field = key as keyof ProviderFormErrors
     if (errors[field]) setErrors((current) => ({ ...current, [field]: undefined }))
   }
@@ -89,18 +93,22 @@ export function ProviderDetailForm({
   async function save(event: React.FormEvent<HTMLFormElement>) {
     event.preventDefault()
     if (saving) return
-    const found = validateProviderForm(values)
+    // 默认模型被文本框删掉时先改选清单里的第一个再校验：保存真的要发出去，
+    // 而不是拦在本地什么也不做（#212）。
+    const settled = settleDefaultModel(values)
+    if (settled.adjustment) setValues(settled.values)
+    const found = validateProviderForm(settled.values)
     setErrors(found)
     if (Object.keys(found).length > 0) return
 
     setSaving(true)
     setSubmitError(null)
-    const request = toProviderRequest(values, provider?.models ?? [])
+    const request = toProviderRequest(settled.values, provider?.models ?? [])
     try {
       const saved = provider
         ? await updateAgentProvider(provider.providerId, request)
         : await createAgentProvider(request)
-      setSavedNotice(true)
+      setSavedNotice({ adjusted: settled.adjustment })
       onSaved(saved)
     } catch (reason) {
       setSubmitError(reason instanceof Error ? reason.message : '保存失败，请稍后重试')
@@ -137,18 +145,11 @@ export function ProviderDetailForm({
     }
   }
 
-  const modelIds = parseModelIds(values.modelsText)
-  // 三态，必须与 `toProviderRequest` 的落库规则对齐：
-  // - `currentModelId` 仍在启用集合里 → 就是它；
-  // - 空 `currentModelId` + 非空列表 → 后端会拿第一个当默认，界面照样显示第一个；
-  // - `currentModelId` 指向已被删掉的 id → **不显示它**：它既不是默认，也不会被保存，
-  //   显示它会让用户以为删掉的模型还在生效，而保存其实会被校验拦下（#212）。
-  const currentModelInList = modelIds.includes(values.currentModelId)
-  const activeModel = currentModelInList
-    ? values.currentModelId
-    : values.currentModelId === ''
-      ? (modelIds[0] ?? '')
-      : ''
+  // 读数 = 保存后真正会落库的默认模型。三态（仍是它／空／已从清单删掉）的判定
+  // 只有 `settleDefaultModel` 一份，界面不显示一个既不是默认也不会被保存的 id（#212）。
+  const { values: settledValues } = settleDefaultModel(values)
+  const modelIds = parseModelIds(settledValues.modelsText)
+  const activeModel = settledValues.currentModelId
   const isLocal = values.authMode === 'local_no_key'
 
   /** 「启用」只加模型；从零模型启用第一个时才顺手把它设成默认。 */
@@ -340,7 +341,6 @@ export function ProviderDetailForm({
         defaultModelId={activeModel}
         recommendedModels={recommendedModels}
         error={errors.models}
-        defaultError={errors.currentModelId}
         onSetDefault={(id) => update('currentModelId', id)}
         onAdd={enableModel}
         onRemove={removeModel}
@@ -437,8 +437,7 @@ export function ProviderDetailForm({
                 value={values.modelsText}
                 onChange={(event) => update('modelsText', event.target.value)}
                 className={CONTROL}
-                aria-invalid={errors.models || errors.currentModelId ? true : undefined}
-                aria-describedby={errors.currentModelId ? `${fieldId}-default-model-error` : undefined}
+                aria-invalid={errors.models ? true : undefined}
               />
             </div>
           </div>
@@ -454,10 +453,17 @@ export function ProviderDetailForm({
       {savedNotice ? (
         <p
           role="status"
+          aria-live="polite"
+          data-testid="saved-notice"
           className="flex items-center gap-2 rounded-card bg-[var(--success-bg)] px-4 py-3 text-sm text-[var(--success-text)]"
         >
           <Icon icon={CheckCircle2} className="shrink-0" />
-          <span>配置已保存。</span>
+          <span>
+            配置已保存。
+            {savedNotice.adjusted
+              ? `默认模型已从 ${savedNotice.adjusted.from} 改为 ${savedNotice.adjusted.to}：原默认模型已不在模型清单里。`
+              : null}
+          </span>
         </p>
       ) : null}
 

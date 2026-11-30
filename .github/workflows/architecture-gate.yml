@@ -53,6 +53,19 @@ jobs:
         with:
           fetch-depth: 0
 
+      - name: Reject PRs missing commits from their base branch
+        if: github.event_name == 'pull_request'
+        env:
+          PR_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          PR_BASE_REF: ${{ github.base_ref }}
+        shell: bash
+        run: bash scripts/pr-preflight.sh --head "$PR_HEAD_SHA" --base "$PR_BASE_REF"
+      - name: Reject migration number collisions with origin/main
+        if: github.event_name == 'pull_request'
+        env:
+          PR_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: python3 scripts/check_migration_numbers.py --head "$PR_HEAD_SHA"
+
       - name: Select validation from the change surface
         id: select
         env:

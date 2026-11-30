@@ -174,6 +174,38 @@ describe('paneContentStore：讲解/练习内容相位唯一事实源', () => {
     expect(paneContentStore.read(THREAD_ID).practice.submissions).toEqual({})
   })
 
+  it('提示暴露按题包身份单调保留，成功换组才清掉', () => {
+    paneContentStore.resolvePracticeRead(THREAD_ID, pack('pack-1'), {})
+    paneContentStore.markPracticeHintExposed(THREAD_ID)
+    expect(paneContentStore.read(THREAD_ID).practice.hintExposedPackKey).toBe('id:pack-1')
+
+    paneContentStore.resolvePracticeRead(THREAD_ID, pack('pack-1'), {})
+    expect(paneContentStore.read(THREAD_ID).practice.hintExposedPackKey).toBe('id:pack-1')
+
+    paneContentStore.failPractice(THREAD_ID, new Error('network'), 'regenerate')
+    expect(paneContentStore.read(THREAD_ID).practice.hintExposedPackKey).toBe('id:pack-1')
+
+    paneContentStore.resolvePracticeGeneration(THREAD_ID, pack('pack-1'))
+    expect(paneContentStore.read(THREAD_ID).practice.hintExposedPackKey).toBe('id:pack-1')
+
+    paneContentStore.resolvePracticeGeneration(THREAD_ID, pack('pack-2'))
+    expect(paneContentStore.read(THREAD_ID).practice.hintExposedPackKey).toBeNull()
+  })
+
+  it('历史题包没有 packId 时不预设提示暴露，同题身份重读仍保留', () => {
+    const legacy = pack()
+    delete legacy.packId
+    legacy.hint = '历史提示'
+    paneContentStore.resolvePracticeRead(THREAD_ID, legacy, {})
+    expect(paneContentStore.read(THREAD_ID).practice.hintExposedPackKey).toBeNull()
+
+    paneContentStore.markPracticeHintExposed(THREAD_ID)
+    const key = paneContentStore.read(THREAD_ID).practice.hintExposedPackKey
+    expect(key).toContain('items:item-1|hint:历史提示')
+    paneContentStore.resolvePracticeRead(THREAD_ID, legacy, {})
+    expect(paneContentStore.read(THREAD_ID).practice.hintExposedPackKey).toBe(key)
+  })
+
   it('出题失败保留已有题包，作答失败不影响内容相位', () => {
     paneContentStore.resolvePracticeRead(THREAD_ID, pack('pack-1'), {})
     paneContentStore.failPractice(THREAD_ID, new StudyThreadApiError('模型出题失败', 'MODEL_GENERATION_FAILED', 503), 'generate')

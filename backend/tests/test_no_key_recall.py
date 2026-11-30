@@ -3,6 +3,7 @@ import hashlib
 import json
 import sqlite3
 from concurrent.futures import ThreadPoolExecutor
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
 import pytest
@@ -11,7 +12,7 @@ from app.services import model_access
 from fastapi.testclient import TestClient
 
 from app.main import app
-from app.services import answer_service, question_service, document_processor, recall_service
+from app.services import answer_service, question_service, document_processor, fsrs_card_service, recall_service
 from app.services.recall_service import create_recall, submit_recall
 from app.services.review_validation_service import (
     ReviewValidationAssociationError,
@@ -100,6 +101,62 @@ def test_full_no_key_grounded_loop(suffix, tmp_path):
     from app.services.evidence_interpretation_service import read_evidence_ledger
     ledger = read_evidence_ledger(db_path=database.get_default_database_path())
     assert ledger and all(event['contribution'] == 'excluded' for event in ledger)
+
+
+def test_due_recall_consumes_one_queue_slot_without_release(tmp_path):
+    client, doc, unit, task, _ = setup(tmp_path)
+    db_path = database.get_default_database_path()
+    past = datetime.now(UTC) - timedelta(days=10)
+    card_id = 'due-recall'
+    fsrs_card_service.create_card(unit.id, db_path=db_path, card_id=card_id, now=past)
+    fsrs_card_service.record_rating(card_id, 1, db_path=db_path, now=past)
+    queue = '/api/review/today'
+    due_at = client.get(queue).json()['items'][0]['due_at']
+    start_url = f'{queue}/{card_id}/recall'
+    submit_url = f"/api/recall/questions/{task['questionId']}/answer"
+    context = {'cardId': card_id, 'expectedReviewDueAt': due_at}
+    before_card = rows('fsrs_cards')
+    start = client.post(start_url, json={'expectedReviewDueAt': due_at})
+    assert start.status_code == 200, start.text
+    assert start.json() == task
+    assert 'referenceReading' not in start.json()
+    assert rows('fsrs_cards') == before_card and not rows('answer_attempts')
+    assert client.post(start_url, json={'expectedReviewDueAt': past.isoformat()}).status_code == 409
+
+    skipped = client.post(submit_url, json={'action': 'skip', 'dueReview': context, 'idempotencyKey': 'skip'})
+    assert skipped.status_code == 200, skipped.text
+    assert rows('fsrs_cards') == before_card
+    assert client.get(queue).json()['remaining_today'] == 1
+
+    release_url = f'/api/learning-units/{unit.id}/release'
+    before_release = client.get(release_url).json()
+    request = {'answer': '尝试独立回忆原文', 'dueReview': context, 'idempotencyKey': 'due-recall'}
+    response = client.post(submit_url, json=request)
+    assert response.status_code == 200, response.text
+    saved = response.json()
+    assert saved['dueRecall'] and saved['systemEvaluation']['result'] == 'unknown'
+    assert saved['systemEvaluation']['scorerRan'] is False
+    assert saved['referenceReading']['contentRevisionId'] == unit.content_revision_id
+    assert client.get(queue).json()['remaining_today'] == 0
+    assert client.get(release_url).json() == before_release
+    assert rows('fsrs_cards')[0]['due_at'] != due_at
+    assert [history['rating'] for history in rows('fsrs_review_history')] == [1, 2]
+    assert len(rows('release_review_attempts')) == 1
+    attempt_count = len(rows('answer_attempts'))
+    assert client.post(submit_url, json=request).json() == saved
+    assert client.post(submit_url, json={**request, 'idempotencyKey': 'new'}).status_code == 409
+    assert client.post(submit_url, json={**request, 'dueReview': None}).status_code == 409
+    assert len(rows('answer_attempts')) == attempt_count
+
+    history = f"/api/documents/{doc}/history/{saved['attemptId']}"
+    checked = client.post(history + '/self-check', json={
+        'selfAssessment': 'MATCHES_REFERENCE', 'idempotencyKey': 'self-check',
+    }).json()
+    assert checked['selfAssessment'] == 'MATCHES_REFERENCE'
+    assert client.get(history).json() == checked
+    assert client.get(release_url).json() == before_release
+    assert [history['rating'] for history in rows('fsrs_review_history')] == [1, 2]
+    assert not rows('weakness_items')
 
 
 @pytest.mark.parametrize('answer', ['字典查找失败时不会抛出 KeyError。', '找不到映射的键会引发异常。', '字典查找失败时会抛出 KeyError。'])

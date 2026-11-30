@@ -46,7 +46,10 @@ import {
   usePaneContent,
   type PaneContentPhase,
 } from '@/lib/study-thread/pane-content-state'
-import { threadWorkbenchBridge } from '@/lib/study-thread/thread-workbench-bridge'
+import {
+  threadWorkbenchBridge,
+  type CentralPracticeRequest,
+} from '@/lib/study-thread/thread-workbench-bridge'
 import { recordReviewPrompt } from '@/lib/clients/review'
 import { openCoachWith } from '@/lib/study-thread/coach-quote'
 import {
@@ -58,6 +61,7 @@ import {
   noteQuizPrompt,
   removePitfallEntry,
 } from '@/lib/study-thread/pitfall-notes'
+import { notifyUnitReleaseChanged } from '@/lib/study-thread/release-badge'
 import type { PitfallAnchor } from '@/lib/study-thread/selection'
 import {
   centralTabForView,
@@ -131,6 +135,7 @@ function StudyThreadWorkspace({ threadId }: { threadId: string }) {
   const topNavSlot = useTopNavSlot()
 
   const [challengeSnapshot, setChallengeSnapshot] = useState<ChallengeSnapshot | null>(null)
+  const [practiceRequest, setPracticeRequest] = useState<CentralPracticeRequest | null>(null)
 
   // Bound artifact draft state (owned by studyThreadDraftStore across unmounts/reloads)
   const [recoveringNote, setRecoveringNote] = useState(false)
@@ -344,6 +349,11 @@ function StudyThreadWorkspace({ threadId }: { threadId: string }) {
     return threadWorkbenchBridge.subscribe(() => {
       const next = viewForCentralTab(threadWorkbenchBridge.getTabForThread(threadId))
       if (next) workbenchViewStore.setView(threadId, next)
+      const request = threadWorkbenchBridge.getSnapshot().practiceRequest
+      if (request?.threadId === threadId) {
+        setPracticeRequest(request)
+        threadWorkbenchBridge.clearPracticeRequest(request.id)
+      }
     })
   }, [threadId])
 
@@ -867,10 +877,27 @@ function StudyThreadWorkspace({ threadId }: { threadId: string }) {
                 threadId={thread.id}
                 checkpoints={bundle.checkpoints}
                 onAppendToNote={appendToNote}
-                onSubmitted={() => {
+                onSubmitted={({ item, result }) => {
+                  if (learningUnitId) notifyUnitReleaseChanged(learningUnitId)
                   void loadBundle()
+                  if (!result.wrongOrHint) return
+                  const quote = `${item.prompt}\n${result.noteTakeaway || result.correctExplanation}`.trim()
+                  pitfallCandidateStore.propose(thread.id, { origin: 'wrong_answer', quote })
+                  setPitfallNotice(
+                    '这条错题或提示依赖已加入坑点候选（待确认）：到「3. 坑点笔记」确认、微调或忽略。',
+                  )
                 }}
+                onOpenExplainer={() => selectView('model')}
               />
+              {pitfallNotice && (
+                <p
+                  role="status"
+                  data-testid="practice-pitfall-candidate-notice"
+                  className="border-l-2 border-[var(--primary)] bg-[var(--surface)] px-3 py-2 text-xs text-[var(--secondary)]"
+                >
+                  {pitfallNotice}
+                </p>
+              )}
               <ThreadChallengeSection
                 thread={thread}
                 activeChallenge={activeChallenge}
@@ -881,6 +908,10 @@ function StudyThreadWorkspace({ threadId }: { threadId: string }) {
                 snapshot={challengeSnapshot}
                 setSnapshot={setChallengeSnapshot}
                 onOpenExplainer={() => selectView('model')}
+                practiceRequest={practiceRequest}
+                onPracticeRequestHandled={(requestId) => {
+                  setPracticeRequest((current) => current?.id === requestId ? null : current)
+                }}
               />
             </>
           )}

@@ -1,4 +1,4 @@
-import { fireEvent, render, screen, waitFor, within } from '@testing-library/react'
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { MemoryRouter, Route, Routes } from 'react-router-dom'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
@@ -26,6 +26,7 @@ import {
   generatePracticePack,
   getPracticePack,
   getStudyThreadBundle,
+  listThreadPracticeQuestions,
   startThreadChallenge,
   StudyThreadApiError,
   submitPracticePackItem,
@@ -49,6 +50,7 @@ vi.mock('@/lib/clients/study-threads', async (importOriginal) => {
   return {
     ...actual,
     getStudyThreadBundle: vi.fn(),
+    listThreadPracticeQuestions: vi.fn(),
     updateStudyThread: vi.fn(),
     getPracticePack: vi.fn(),
     generatePracticePack: vi.fn(),
@@ -118,6 +120,7 @@ vi.mock('@/lib/api', async (importOriginal) => {
 })
 
 const getBundleMock = vi.mocked(getStudyThreadBundle)
+const listPracticeQuestionsMock = vi.mocked(listThreadPracticeQuestions)
 const updateNoteMock = vi.mocked(updateNote)
 const getCapabilityMock = vi.mocked(getAgentCapability)
 const getLearningContextMock = vi.mocked(getLearningContext)
@@ -299,6 +302,66 @@ describe('StudyThreadPage (V4 multi-pane workbench)', () => {
 
   afterEach(() => {
     vi.unstubAllGlobals()
+  })
+
+  it('opens a coach-requested stored question in the central practice pane by id only', async () => {
+    const initial = fixtureBundle()
+    const source = { documentId: 'doc-subnet', learningUnitId: 'unit-subnet' }
+    initial.thread.sourceRef = source
+    initial.sourceState = { status: 'ready', source, detail: null }
+    const challenge: StudyThreadChallenge = {
+      id: 'challenge-coach',
+      threadId: initial.thread.id,
+      reviewSessionId: 'review-session-coach',
+      promptId: 'prompt-coach',
+      promptBody: '两台主机的网络地址分别是？',
+      interaction: 'multiple_choice',
+      origin: 'user',
+      mode: 'manual',
+      state: 'active',
+      targetSource: source,
+      practiceQuestionId: 'question-24',
+      practiceChoice: {
+        interactionMode: 'multiple_choice',
+        options: [{ key: 'A', text: '192.168.1.0' }],
+      },
+      createdAt: '2026-11-18T04:00:00+00:00',
+      updatedAt: '2026-11-18T04:00:00+00:00',
+    }
+    const updated: StudyThreadBundle = {
+      ...initial,
+      thread: { ...initial.thread, revision: initial.thread.revision + 1, reviewSessionId: challenge.reviewSessionId },
+      activeChallenge: challenge,
+    }
+    getBundleMock.mockResolvedValue(initial)
+    startThreadChallengeMock.mockImplementation(async () => {
+      getBundleMock.mockResolvedValue(updated)
+      return {
+        status: 'applied',
+        challenge,
+        thread: updated.thread,
+      }
+    })
+
+    renderThread()
+    await screen.findByRole('heading', { name: '周五实验报告汇报' })
+    await waitFor(() => expect(threadWorkbenchBridge.getSnapshot().threadId).toBe(initial.thread.id))
+
+    act(() => threadWorkbenchBridge.requestPractice(initial.thread.id, 'question-24'))
+
+    await waitFor(() => expect(startThreadChallengeMock).toHaveBeenCalledTimes(1))
+    expect(startThreadChallengeMock).toHaveBeenCalledWith(
+      initial.thread.id,
+      expect.objectContaining({
+        mode: 'manual',
+        practiceQuestionId: 'question-24',
+        expectedThreadRevision: initial.thread.revision,
+      }),
+    )
+    expect(startThreadChallengeMock.mock.calls[0][1].promptBody).toBeUndefined()
+    expect(listPracticeQuestionsMock).not.toHaveBeenCalled()
+    expect(await screen.findByText('两台主机的网络地址分别是？')).toBeVisible()
+    expect(viewTab(/巩固测验/)).toHaveAttribute('aria-selected', 'true')
   })
 
   it('keeps source-free challenge controls and saved learning records available after reload', async () => {
@@ -728,6 +791,8 @@ describe('StudyThreadPage (V4 multi-pane workbench)', () => {
 
     fireEvent.click(within(practicePane).getByRole('button', { name: '错误' }))
     await within(practicePane).findByText('回答正确')
+    expect(pitfallCandidateStore.list(fixtureBundle().thread.id)).toEqual([])
+    expect(within(practicePane).queryByTestId('practice-back-to-model')).not.toBeInTheDocument()
 
     fireEvent.click(within(practicePane).getByRole('button', { name: '记入笔记' }))
     await openView('坑点笔记')
@@ -750,6 +815,8 @@ describe('StudyThreadPage (V4 multi-pane workbench)', () => {
     expect(await within(reloadedPane).findByText('回答正确')).toBeInTheDocument()
     expect(within(reloadedPane).getByRole('button', { name: '正确' })).toBeDisabled()
     expect(within(reloadedPane).getByRole('button', { name: '错误' })).toBeDisabled()
+    // 历史判定只回显，不重新产生候选。
+    expect(pitfallCandidateStore.list(fixtureBundle().thread.id)).toEqual([])
 
     generatePracticePackMock.mockResolvedValue({
       threadId: fixtureBundle().thread.id,
@@ -761,6 +828,86 @@ describe('StudyThreadPage (V4 multi-pane workbench)', () => {
     await waitFor(() => expect(generatePracticePackMock).toHaveBeenCalled())
     expect(await within(reloadedPane).findByText('回答正确')).toBeInTheDocument()
     expect(within(reloadedPane).getByRole('button', { name: '正确' })).toBeDisabled()
+  })
+
+  it('wrong answer proposes one confirmed-only pitfall and can return to the same pack after modeling', async () => {
+    const bundle = fixtureBundle()
+    getBundleMock.mockResolvedValue(bundle)
+    const practicePack = {
+      packId: 'pack-wrong-1',
+      hint: '注意因果方向',
+      items: [
+        {
+          itemId: 'item-wrong-1',
+          questionId: 'q-wrong-1',
+          kind: 'true_false' as const,
+          prompt: '相关性可以直接推导因果性。',
+          options: [
+            { key: 'true', label: '正确' },
+            { key: 'false', label: '错误' },
+          ],
+          noteTakeaway: '相关性不等于因果性。',
+        },
+      ],
+    }
+    const wrongResult: SubmitPracticePackItemResult = {
+      status: 'applied',
+      itemId: 'item-wrong-1',
+      questionId: 'q-wrong-1',
+      unitId: 'unit-1',
+      cardId: 'card-wrong-1',
+      result: 'wrong',
+      selectedKey: 'true',
+      selectedLabel: '正确',
+      correctKey: 'false',
+      correctLabel: '错误',
+      correctExplanation: '观察相关性无法直接推出因果关系。',
+      hintUsed: false,
+      noteTakeaway: '相关性不等于因果性。',
+      wrongOrHint: true,
+      review: { cardId: 'card-wrong-1', scheduled: true },
+    }
+    getPracticePackMock.mockResolvedValue({
+      threadId: bundle.thread.id,
+      unitId: 'unit-1',
+      status: 'ready',
+      pack: practicePack,
+      submissions: {},
+    })
+    submitPracticePackItemMock.mockResolvedValue(wrongResult)
+
+    renderThread()
+    await screen.findByRole('heading', { name: '周五实验报告汇报' })
+    await openView('巩固测验')
+    const practicePane = await screen.findByRole('region', { name: '巩固测验' })
+    await within(practicePane).findByText('相关性可以直接推导因果性。')
+    fireEvent.click(within(practicePane).getByRole('button', { name: '正确' }))
+
+    await within(practicePane).findByText('参考答案：错误')
+    expect(within(practicePane).getByTestId('practice-review-receipt')).toHaveTextContent(
+      '已按服务端回执排入下次复查。',
+    )
+    const candidates = pitfallCandidateStore.list(bundle.thread.id)
+    expect(candidates).toHaveLength(1)
+    expect(candidates[0]).toMatchObject({
+      origin: 'wrong_answer',
+      quote: '相关性可以直接推导因果性。\n相关性不等于因果性。',
+    })
+    expect(screen.getByTestId('practice-pitfall-candidate-notice')).toHaveTextContent('待确认')
+
+    fireEvent.click(within(practicePane).getByTestId('practice-back-to-model'))
+    expect(viewTab(/建模理解/)).toHaveAttribute('aria-selected', 'true')
+    await openView('巩固测验')
+    const returnedPane = await screen.findByRole('region', { name: '巩固测验' })
+    expect(await within(returnedPane).findByText('参考答案：错误')).toBeInTheDocument()
+
+    await openView('坑点笔记')
+    const candidate = screen.getByTestId(`pitfall-candidate-${candidates[0].id}`)
+    expect(candidate).toHaveTextContent('错题提炼 · 待确认')
+    fireEvent.click(within(candidate).getByRole('button', { name: '采纳' }))
+    const draftBody = await openNoteEditor()
+    expect(draftBody.value).toContain('相关性不等于因果性。')
+    expect(pitfallCandidateStore.list(bundle.thread.id)).toEqual([])
   })
 
   it('degrades honestly when bound artifact note is deleted or thread returns 404', async () => {

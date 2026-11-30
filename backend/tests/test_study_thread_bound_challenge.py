@@ -36,6 +36,9 @@ from fastapi.testclient import TestClient
 from app.api import study_threads as study_threads_api
 from app.services import answer_service, model_access, review_session_service
 from app.services import study_thread_service
+from app.services.agent.fake_runtime import FakeRuntime
+from app.services.agent.policy_snapshot import THREAD_PRACTICE_TOOL
+from app.services.agent.tools.spec import ToolNotAllowed
 from app.services.study_thread_service import StudyThreadError
 from app.storage import (
     database,
@@ -45,6 +48,7 @@ from app.storage import (
     insert_learning_unit,
 )
 from app.storage.repositories import insert_question
+from tests.agent_support import default_profile, make_services
 
 #: A ``/24`` question with a closed option set. The stem deliberately carries no
 #: choice wording ("下列"/"选择") so the shared text contract also exists - the
@@ -212,6 +216,160 @@ def _start(db_path: Path, thread: dict, *, key: str = "bound-challenge") -> dict
         mode="manual",
         practice_question_id=QUESTION_ID,
     )["challenge"]
+
+
+def test_scoped_dsh_tool_suggests_one_stored_question_without_writing(
+    db_path: Path,
+) -> None:
+    thread = _thread(db_path)
+    runtime = FakeRuntime(mode="hang")
+    services, _store, _clock = make_services(
+        runtime=runtime, db_path=db_path, profile=default_profile(),
+    )
+    record = services.runs.create_run(
+        conversation_id="conv-practice-tool",
+        user_input="考我",
+        runtime_kind="dsh",
+        config=default_profile().snapshot(),
+        selected_tools=(THREAD_PRACTICE_TOOL,),
+        authorized_thread_id=thread["id"],
+        authorized_thread_revision=thread["revision"],
+    )
+    services.runs.start_run(record.id, adapter=runtime)
+    policy = services.runs.tool_policy_for(record.id)
+    assert policy is not None
+
+    result = services.dispatcher.execute_read(
+        run_id=record.id,
+        tool_name=THREAD_PRACTICE_TOOL,
+        arguments={},
+        policy=policy,
+    )
+
+    assert result.payload == {
+        "status": "suggested",
+        "threadId": thread["id"],
+        "learningUnitId": UNIT_ID,
+        "questionId": QUESTION_ID,
+        "stem": SUBNET_24_STEM,
+        "interactionMode": "multiple_choice",
+    }
+    assert _count(db_path, "SELECT COUNT(*) FROM study_thread_challenges;") == 0
+    assert _count(db_path, "SELECT COUNT(*) FROM answer_attempts;") == 0
+    with pytest.raises(ToolNotAllowed):
+        services.dispatcher.execute_read(
+            run_id=record.id,
+            tool_name=THREAD_PRACTICE_TOOL,
+            arguments={"threadId": "another-thread", "questionId": "another-question"},
+            policy=policy,
+        )
+    study_thread_service.update_thread(
+        thread["id"], db_path=db_path, idempotency_key="stale-tool-thread",
+        expected_thread_revision=thread["revision"], title="Changed after preview",
+    )
+    stale = services.dispatcher.execute_read(
+        run_id=record.id, tool_name=THREAD_PRACTICE_TOOL, arguments={}, policy=policy,
+    )
+    assert stale.payload["status"] == "unavailable"
+    assert stale.payload["reason"] == "stale_thread"
+    services.runs.cancel(record.id)
+
+
+def test_scoped_dsh_tool_reports_a_source_free_thread_as_unavailable(
+    db_path: Path,
+) -> None:
+    thread = _thread(db_path, key="source-free-tool", with_source=False)
+    runtime = FakeRuntime(mode="hang")
+    services, _store, _clock = make_services(
+        runtime=runtime, db_path=db_path, profile=default_profile(),
+    )
+    record = services.runs.create_run(
+        conversation_id="conv-source-free-tool",
+        user_input="考我",
+        runtime_kind="dsh",
+        config=default_profile().snapshot(),
+        selected_tools=(THREAD_PRACTICE_TOOL,),
+        authorized_thread_id=thread["id"],
+        authorized_thread_revision=thread["revision"],
+    )
+    services.runs.start_run(record.id, adapter=runtime)
+    policy = services.runs.tool_policy_for(record.id)
+    assert policy is not None
+
+    result = services.dispatcher.execute_read(
+        run_id=record.id, tool_name=THREAD_PRACTICE_TOOL, arguments={}, policy=policy,
+    )
+
+    assert result.payload["status"] == "unavailable"
+    assert result.payload["reason"] == "thread_has_no_source_unit"
+    assert _count(db_path, "SELECT COUNT(*) FROM study_thread_challenges;") == 0
+    services.runs.cancel(record.id)
+
+
+def test_scoped_dsh_tool_reports_no_judgeable_question_as_unavailable(
+    db_path: Path,
+) -> None:
+    thread = _thread(db_path, key="no-question-tool")
+    with database.get_connection(db_path) as conn:
+        conn.execute("DELETE FROM questions WHERE id = ?;", (QUESTION_ID,))
+        conn.commit()
+    runtime = FakeRuntime(mode="hang")
+    services, _store, _clock = make_services(
+        runtime=runtime, db_path=db_path, profile=default_profile(),
+    )
+    record = services.runs.create_run(
+        conversation_id="conv-no-question-tool",
+        user_input="出 1 题",
+        runtime_kind="dsh",
+        config=default_profile().snapshot(),
+        selected_tools=(THREAD_PRACTICE_TOOL,),
+        authorized_thread_id=thread["id"],
+        authorized_thread_revision=thread["revision"],
+    )
+    services.runs.start_run(record.id, adapter=runtime)
+    policy = services.runs.tool_policy_for(record.id)
+    assert policy is not None
+
+    result = services.dispatcher.execute_read(
+        run_id=record.id, tool_name=THREAD_PRACTICE_TOOL, arguments={}, policy=policy,
+    )
+
+    assert result.payload["status"] == "unavailable"
+    assert result.payload["reason"] == "no_judgeable_practice_question"
+    assert _count(db_path, "SELECT COUNT(*) FROM study_thread_challenges;") == 0
+    services.runs.cancel(record.id)
+
+
+def test_bound_choice_wrong_attempt_updates_existing_release_fsrs_once(
+    db_path: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    _no_model(monkeypatch)
+    thread = _thread(db_path, key="release-thread")
+    challenge = _start(db_path, thread, key="release-challenge")
+
+    submitted = study_thread_service.submit_challenge(
+        thread["id"], challenge["promptId"], db_path=db_path,
+        idempotency_key="release-answer", selected_option_keys=["B"],
+    )["submission"]
+    replayed = study_thread_service.submit_challenge(
+        thread["id"], challenge["promptId"], db_path=db_path,
+        idempotency_key="release-answer", selected_option_keys=["B"],
+    )["submission"]
+
+    assert submitted["formalJudgement"]["result"] == "wrong"
+    assert replayed["formalJudgement"]["attemptId"] == submitted["formalJudgement"]["attemptId"]
+    assert _count(db_path, "SELECT COUNT(*) FROM answer_attempts;") == 1
+    with database.get_connection(db_path) as conn:
+        card = conn.execute(
+            "SELECT review_count, due_at FROM fsrs_cards WHERE id = ?;",
+            (f"release:{UNIT_ID}",),
+        ).fetchone()
+        rating = conn.execute(
+            "SELECT rating FROM fsrs_review_history WHERE card_id = ?;",
+            (f"release:{UNIT_ID}",),
+        ).fetchone()
+    assert card is not None and card["review_count"] == 1 and card["due_at"]
+    assert rating is not None and rating["rating"] == 1
 
 
 def test_bound_choice_correct_is_app_judged_and_survives_a_refresh(
@@ -713,11 +871,18 @@ def test_the_api_ignores_client_computed_judgement_fields(
     assert listed.status_code == 200, listed.text
     body = listed.json()
     assert body["learningUnitId"] == UNIT_ID
+    assert body["threadRevision"] > thread["revision"]
     [candidate] = body["questions"]
     assert candidate["questionId"] == QUESTION_ID
     assert candidate["judgeable"] is True
     assert "correctKeys" not in json.dumps(body, ensure_ascii=False)
     assert _secret_marker() not in json.dumps(body, ensure_ascii=False)
+    with database.get_connection(db_path) as conn:
+        card = conn.execute(
+            "SELECT review_count FROM fsrs_cards WHERE id = ?;",
+            (f"release:{UNIT_ID}",),
+        ).fetchone()
+    assert card is not None and card["review_count"] == 1
 
 
 def test_the_saved_snapshot_carries_the_frozen_options_and_recorded_keys(

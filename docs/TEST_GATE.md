@@ -106,11 +106,22 @@ bash scripts/verify.sh full
 
 1. Documentation whitespace, links, cited paths, section references, and the
    verification map's cited paths and driver coverage.
-2. Full backend pytest suite with the 25 slowest tests reported.
+2. Full backend pytest suite under pytest-xdist: `-n BACKEND_JOBS --dist
+   loadfile`, default `BACKEND_JOBS=4` (CI injects 4 per job), `BACKEND_JOBS=1`
+   restores the serial command, with the 25 slowest tests reported.
 3. Frontend lint and build.
 4. Full frontend unit suite, excluding `*.integration.test.tsx`.
 5. Frontend subprocess integration suite with real uvicorn and PDF worker.
 6. Rust tests and `npm run tauri build -- --no-bundle`.
+
+On a local rerun, `bash scripts/verify.sh --reuse-local full` keeps the full
+plan and reuses matching docs, full backend, and full frontend passes from the
+same clean worktree. `verify.sh` records each stage’s exit code and worktree
+and toolchain fingerprint alongside its log. A different tree, an unreadable
+receipt, or a later matching failure causes the check to run again. The new log
+links each reused stage to its original log. Targeted modes, Tauri, and CI run
+their selected checks. Use a fresh run after a local environment change that
+the toolchain fingerprint cannot observe.
 
 The component modes are available when only one Tier 2 component is needed:
 
@@ -130,8 +141,9 @@ Windows desktop acceptance.
 `.github/workflows/architecture-gate.yml` has a planning job and conditional
 backend, docs, frontend, and Tauri jobs.
 
-- Pull requests use `verify.sh changed --base <base-sha> --dry-run` and run only
-  the selected jobs.
+- Pull requests check the head commit for [migration number collisions](ARCHITECTURE_CONTRACT.md#61-迁移编号)
+  with `origin/main`, then use `verify.sh changed --base <base-sha> --dry-run`
+  to select jobs.
 - Pushes to `main` and `v*` tags use the complete Tier 2 plan.
 - CI creates `backend/.venv`, runs `npm ci`, and installs Linux Tauri build
   dependencies before calling `verify.sh`.
@@ -147,9 +159,11 @@ remain a GitHub repository setting.
   `backend/.python-version`. Linux commands go through
   `scripts/backend-python.sh`. The wrapper runs from the active worktree and
   refuses an `app` import from another checkout.
-- **Shared dependencies:** worktrees may symlink the main checkout's
-  `backend/.venv` and `frontend/node_modules`. Do not install, upgrade, or remove
-  packages in those shared directories during validation.
+- **Dependencies:** `scripts/worktree-new.sh` installs a separate
+  `backend/.venv` and `frontend/node_modules` in each new worktree. The installer
+  reads the shared uv and npm caches and writes to private temporary cache
+  copies. Legacy worktrees still using dependency symlinks can run existing
+  checks. Detach those symlinks before installing local dependencies.
 - **Backend data:** the autouse pytest fixture redirects the default data root to
   a unique directory under the active worktree's `.logs/`. Subprocesses inherit
   `ZHIFAN_IPC_DATA_DIR`. The real `data/` fingerprint must remain unchanged.

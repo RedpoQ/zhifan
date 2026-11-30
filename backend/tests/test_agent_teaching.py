@@ -4,22 +4,31 @@ import itertools
 import json
 
 import pytest
+from fastapi import FastAPI
+from fastapi.testclient import TestClient
 
+from app.api import agent as agent_api
+from app.services.agent import wiring
 from app.services.agent.fake_runtime import FakeRuntime, text
+from app.services.agent.prompt import build_system_prompt, render_dsh_persona_patch
 from app.services.agent.runtime_adapter import (
     FinishReason, RuntimeConfigSnapshot, RuntimeOutcome, RuntimeStartRequest,
 )
 from app.services.agent.teaching import (
     BUILTIN_SKILLS, COMPATIBLE_SKILLS, DEFAULT_PERSONA_NAME, TeachingMode, TeachingSkill,
-    compile_prompt, make_plan,
+    compile_prompt, effective_teaching_mode, make_plan,
 )
+from tests.agent_support import default_profile, make_services
 
 
 FIXED_SAMPLES = (
     # mode, skill, objective, learner request, context, required static prompt markers
     (TeachingMode.DIRECT_ANSWER, TeachingSkill.GUIDED_EXPLANATION,
      "Explain why binary search needs sorted input", "Answer directly with a short reason",
-     {"learner_state": "no prior evidence"}, ("Answer the learner's question directly", "claim, a reason")),
+     {"learner_state": "no prior evidence"}, (
+         "Answer the learner's question directly", "claim, a reason",
+         "Put the formal answer in the main assistant response",
+     )),
     (TeachingMode.DIRECT_ANSWER, TeachingSkill.LEARNING_REFLECTION,
      "Interpret the learner's uncertainty about fractions", "Explain what my uncertainty might mean",
      {"self_report": "I guessed"}, ("Do not withhold the answer", "subjective report")),
@@ -168,3 +177,121 @@ def test_fixed_sample_handoff_uses_runtime_request_and_fake_runtime() -> None:
     assert "do not reveal the answer" in request.conversation[0]["content"]
     assert events[0].payload["text"].startswith("固定脚本")
     assert outcomes[0].finish_reason is FinishReason.COMPLETED
+
+
+@pytest.fixture(autouse=True)
+def _reset_agent_wiring():
+    wiring.reset()
+    yield
+    wiring.reset()
+
+
+class NativeDshFake(FakeRuntime):
+    kind = "dsh"
+
+    @property
+    def supports_native_skills(self):
+        return True
+
+    def start(self, request, callbacks):
+        self.persona_patch = render_dsh_persona_patch(
+            build_system_prompt(request, include_artifacts=False)
+        )
+        return super().start(request, callbacks)
+
+
+@pytest.mark.parametrize("learner_request", [
+    "我不要你直接告诉我答案，换个例子考我。",
+    "刚才我是蒙的，先别直接告诉我答案，换个例子考我。",
+    "他说：“直接告诉我答案”，但我想换个例子考我。",
+    "先别直接告诉我答案，再解释一下，最后出题考我。",
+])
+def test_native_api_keeps_retrieval_available_for_soft_intent_hints(
+    tmp_path, learner_request: str,
+) -> None:
+    runtime = NativeDshFake()
+    services, _store, _clock = make_services(
+        runtime=runtime, db_path=tmp_path / "agent.sqlite3",
+        profile=default_profile(),
+    )
+    wiring.configure(services)
+    app = FastAPI()
+    app.include_router(agent_api.router, prefix="/api")
+
+    response = TestClient(app).post(
+        "/api/agent/runs",
+        json={"input": learner_request, "runtimeKind": "dsh"},
+    )
+
+    assert response.status_code == 202
+    sent = runtime.start_requests[0]
+    route = sent.context["teaching"]["route"]
+    assert route["semanticSelection"] == "agent_in_run"
+    assert route["selected"] is None
+    assert set(route["candidates"]) == {skill.value for skill in BUILTIN_SKILLS}
+    assert "soft_hint:learner_requested_direct_answer" in route["basis"]
+    assert "retrieval-practice(v1)" in runtime.persona_patch
+    assert "Ask for unaided recall" not in runtime.persona_patch
+
+
+@pytest.mark.parametrize("requested_mode,learner_request,expected_mode,expected_candidates", [
+    (
+        TeachingMode.INDEPENDENT_PRACTICE, "别直接告诉我答案，给个提示",
+        TeachingMode.INDEPENDENT_PRACTICE, {"retrieval-practice"},
+    ),
+    (
+        TeachingMode.INDEPENDENT_PRACTICE, "他说：“直接告诉我答案”，但我想继续练。",
+        TeachingMode.INDEPENDENT_PRACTICE, {"retrieval-practice"},
+    ),
+    (
+        TeachingMode.INDEPENDENT_PRACTICE, "我不想练了，退出独立练习，然后给我完整的答案。",
+        TeachingMode.DIRECT_ANSWER, {"guided-explanation", "learning-reflection"},
+    ),
+    (
+        TeachingMode.DIRECT_ANSWER, "直接告诉我答案",
+        TeachingMode.DIRECT_ANSWER, {"guided-explanation", "learning-reflection"},
+    ),
+])
+def test_native_api_preserves_explicit_mode_and_exit_boundaries(
+    tmp_path, requested_mode: TeachingMode, learner_request: str,
+    expected_mode: TeachingMode, expected_candidates: set[str],
+) -> None:
+    runtime = NativeDshFake()
+    services, _store, _clock = make_services(
+        runtime=runtime, db_path=tmp_path / "agent.sqlite3",
+        profile=default_profile(),
+    )
+    wiring.configure(services)
+    app = FastAPI()
+    app.include_router(agent_api.router, prefix="/api")
+
+    response = TestClient(app).post(
+        "/api/agent/runs",
+        json={
+            "input": learner_request, "runtimeKind": "dsh",
+            "teachingMode": requested_mode.value,
+        },
+    )
+
+    assert response.status_code == 202
+    sent = runtime.start_requests[0]
+    teaching = sent.context["teaching"]
+    assert teaching["mode"] == expected_mode.value
+    assert set(teaching["route"]["candidates"]) == expected_candidates
+    assert teaching["route"]["selected"] is None
+    if expected_mode is TeachingMode.DIRECT_ANSWER:
+        assert "Put the formal answer in the main assistant response" in runtime.persona_patch
+
+
+def test_independent_practice_requires_a_current_exit_and_full_answer_request() -> None:
+    independent = TeachingMode.INDEPENDENT_PRACTICE
+    assert effective_teaching_mode(independent, "给我完整的答案。") == TeachingMode.DIRECT_ANSWER
+    assert effective_teaching_mode(
+        independent, "我不想练了，退出独立练习，然后给我完整的答案。"
+    ) == TeachingMode.DIRECT_ANSWER
+    assert effective_teaching_mode(
+        independent, "他说：“给我完整的答案”，但我想继续练。"
+    ) == independent
+    assert effective_teaching_mode(
+        independent, "我不想练了，但先给我一个提示。"
+    ) == independent

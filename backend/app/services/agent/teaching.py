@@ -87,7 +87,7 @@ def make_plan(
 
 _DIRECT_ANSWER_REQUEST = re.compile(
     r"(?:^|[，。！？,!?；;\n])\s*(?:(?:我想|我要|请|现在|还是|那就|可以)\s*){0,2}"
-    r"(?:(?:退出|停止|结束)(?:独立)?练习(?:并且?|然后)\s*)?"
+    r"(?:(?:退出|停止|结束)(?:独立)?练习(?:[，,]\s*)?(?:(?:并且?|然后)[，,]?\s*)?)?"
     r"(?:(?:直接)?(?:告诉我|给我|给出|说出|给)(?:完整)?(?:的)?(?:答案|解答|解法)|"
     r"give me the (?:full )?answer|show me the (?:full )?solution)",
     re.IGNORECASE,
@@ -106,7 +106,8 @@ MODE_INSTRUCTIONS: Mapping[TeachingMode, str] = MappingProxyType({
         "Answer the learner's question directly at the start, then explain the reasoning. "
         "Do not withhold the answer or force a question, quiz, or learner attempt. "
         "If this ends independent practice, do not treat subsequent performance on the "
-        "same question as independent mastery."
+        "same question as independent mastery. "
+        "Put the formal answer in the main assistant response, not only in a tool call or artifact."
     ),
     TeachingMode.GUIDED: (
         "Advance one manageable step at a time, invite the learner's response, and adapt the "

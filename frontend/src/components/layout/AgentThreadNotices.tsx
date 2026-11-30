@@ -3,9 +3,13 @@ import { useLocation, useNavigate } from 'react-router-dom'
 import { useAgentThreadScope } from '@/components/layout/use-agent-thread-scope'
 import { Button } from '@/components/ui/button'
 import { agentSession } from '@/lib/agent/session-store'
+import type { AgentEvent } from '@/lib/clients/agent'
 import { WORKSPACE_PATH } from '@/lib/routes'
 import { challengeFacts } from '@/lib/study-thread/challenge-snapshot'
-import { threadWorkbenchBridge } from '@/lib/study-thread/thread-workbench-bridge'
+import {
+  threadWorkbenchBridge,
+  type PracticeSuggestionRef,
+} from '@/lib/study-thread/thread-workbench-bridge'
 import { openContent } from '@/lib/workspace/open-content'
 
 /**
@@ -15,18 +19,94 @@ import { openContent } from '@/lib/workspace/open-content'
  * 不直接改中央视图，也就不会抢走用户正在编辑的焦点。
  */
 
+const PRACTICE_SUGGESTION_TOOLS = new Set([
+  'study_thread.suggest_practice',
+  'mcp__zhifan__study_thread_suggest_practice',
+])
+
+type PracticeSuggestionIdentity = {
+  threadId: string
+  questionId: string
+}
+
+type PracticeSuggestion = PracticeSuggestionRef & PracticeSuggestionIdentity
+
+function parsePracticeSuggestion(result: unknown): PracticeSuggestionIdentity | null {
+  let envelope: unknown = result
+  if (typeof result === 'string') {
+    try {
+      envelope = JSON.parse(result)
+    } catch {
+      return null
+    }
+  }
+  if (
+    typeof envelope !== 'object' || envelope === null ||
+    !('tool' in envelope) || typeof envelope.tool !== 'string' ||
+    !PRACTICE_SUGGESTION_TOOLS.has(envelope.tool) ||
+    !('payload' in envelope) || typeof envelope.payload !== 'object' || envelope.payload === null
+  ) return null
+  const payload = envelope.payload
+  if (
+    !('status' in payload) || payload.status !== 'suggested' ||
+    !('threadId' in payload) || typeof payload.threadId !== 'string' || !payload.threadId.trim() ||
+    !('questionId' in payload) || typeof payload.questionId !== 'string' || !payload.questionId.trim()
+  ) return null
+  return { threadId: payload.threadId, questionId: payload.questionId }
+}
+
+function latestPracticeSuggestion(
+  events: readonly AgentEvent[],
+  threadId: string,
+  consumed: PracticeSuggestionRef | null,
+): PracticeSuggestion | null {
+  for (const event of [...events].reverse()) {
+    if (
+      event.type !== 'tool_result' ||
+      typeof event.payload.tool !== 'string' || !PRACTICE_SUGGESTION_TOOLS.has(event.payload.tool) ||
+      event.payload.ok === false ||
+      (consumed?.runId === event.runId && consumed.seq === event.seq)
+    ) continue
+    const suggestion = parsePracticeSuggestion(event.payload.result)
+    if (suggestion?.threadId === threadId) {
+      return { ...suggestion, runId: event.runId, seq: event.seq }
+    }
+  }
+  return null
+}
+
 /** 线程内的检验题/图解提醒。不是线程对话时整体不渲染。 */
 export function AgentThreadNotices() {
   const { snapshot, bridge, inThread, threadId, activeThreadMatches } = useAgentThreadScope()
   const { pendingArtifactIds } = snapshot
-  const challengeFactsView =
-    activeThreadMatches && bridge.challengeSnapshot
-      ? challengeFacts(bridge.challengeSnapshot)
-      : null
   if (!inThread || !activeThreadMatches || !threadId) return null
+  const practiceSuggestion = latestPracticeSuggestion(
+    snapshot.run?.events ?? [], threadId, bridge.consumedPracticeSuggestion,
+  )
+  const challengeFactsView = bridge.challengeSnapshot ? challengeFacts(bridge.challengeSnapshot) : null
   return (
     <div className="space-y-2">
-      {challengeFactsView ? (
+      {!bridge.challengePromptBody && practiceSuggestion ? (
+        <div
+          role="status"
+          data-testid="agent-thread-practice-suggestion"
+          className="flex items-center justify-between gap-2 rounded-card border border-[var(--brand-border)] bg-[var(--brand-blue-soft)] p-3 text-xs"
+        >
+          <span className="text-[var(--ink)]">有一道本单元正式练习可作答</span>
+          <Button
+            type="button"
+            variant="secondary"
+            className="h-7 min-h-0 shrink-0 px-2 text-xs"
+            onClick={() => threadWorkbenchBridge.requestPractice(
+              threadId,
+              practiceSuggestion.questionId,
+              { runId: practiceSuggestion.runId, seq: practiceSuggestion.seq },
+            )}
+          >
+            去中央作答
+          </Button>
+        </div>
+      ) : challengeFactsView ? (
         <div
           data-testid="agent-thread-feedback-bridge"
           className="space-y-2 rounded-card border border-[var(--border)] bg-[var(--panel-bg)] p-3 text-xs"

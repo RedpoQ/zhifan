@@ -18,6 +18,7 @@
 # full is the complete Tier 2 gate: docs, backend, frontend unit + subprocess
 # integration + lint/build, and Rust/Tauri tests + no-bundle desktop build.
 # Missing local toolchains report BLOCKED; this script never installs anything.
+# Prefix a local command with --reuse-local to reuse compatible stage receipts.
 
 set -uo pipefail
 
@@ -27,7 +28,9 @@ ARCH_GATES=(
   tests/test_architecture_gate_sqlite.py
   tests/test_architecture_gate_review_sql.py
   tests/test_architecture_gate_frontend.py
+  tests/test_architecture_gate_child_env.py
 )
+BACKEND_SMOKES=(tests/test_agent_dsh_loader.py)
 
 usage() {
   echo "USAGE: $*" >&2
@@ -41,6 +44,7 @@ usage() {
   scripts/verify.sh cross --backend-test <path> --frontend-test <path> [--dry-run]
   scripts/verify.sh tauri [--dry-run]
   scripts/verify.sh full [--dry-run]
+  scripts/verify.sh --reuse-local <mode> [mode options]
 EOF
   exit 2
 }
@@ -49,6 +53,13 @@ blocked() {
   echo "BLOCKED: $*" >&2
   exit 1
 }
+
+REUSE_LOCAL=0
+if [ "${1:-}" = --reuse-local ]; then
+  [ -z "${CI:-}" ] || usage "--reuse-local is available only outside CI"
+  REUSE_LOCAL=1
+  shift
+fi
 
 [ $# -ge 1 ] || usage "missing mode"
 MODE="$1"
@@ -177,8 +188,8 @@ validate_test_paths() {
 
 ensure_arch_gates() {
   local gate
-  for gate in "${ARCH_GATES[@]}"; do
-    [ -f "$ROOT/backend/$gate" ] || blocked "architecture gate missing: backend/$gate"
+  for gate in "${ARCH_GATES[@]}" "${BACKEND_SMOKES[@]}"; do
+    [ -f "$ROOT/backend/$gate" ] || blocked "required backend check missing: backend/$gate"
   done
 }
 
@@ -203,6 +214,10 @@ CHANGED_COUNT=0
 CHANGED_PATHS=""
 FALLBACK=false
 REASON=""
+
+# Backend full-suite parallelism (pytest-xdist). 4 by default because CI runs
+# three jobs on one host; BACKEND_JOBS=1 is the serial fallback.
+BACKEND_JOBS="${BACKEND_JOBS:-4}"
 
 set_explicit_plan() {
   RUN_DOCS=0
@@ -298,6 +313,7 @@ render_plan() {
   printf 'backend_scope=%s\n' "$BACKEND_SCOPE"
   printf 'backend_tests=%s\n' "$backend_csv"
   printf 'backend_architecture_gates=%s\n' "$([ "$RUN_BACKEND" -eq 1 ] && echo once || echo none)"
+  printf 'backend_jobs=%s\n' "$BACKEND_JOBS"
   printf 'run_frontend=%s\n' "$([ "$RUN_FRONTEND" -eq 1 ] && echo true || echo false)"
   printf 'frontend_scope=%s\n' "$FRONTEND_SCOPE"
   printf 'frontend_tests=%s\n' "$frontend_csv"
@@ -311,6 +327,11 @@ if [ "$MODE" = changed ]; then
 else
   set_explicit_plan
 fi
+
+case "$BACKEND_JOBS" in
+  ''|*[!0-9]*) usage "BACKEND_JOBS must be a positive integer, got '$BACKEND_JOBS'" ;;
+esac
+[ "$BACKEND_JOBS" -ge 1 ] || usage "BACKEND_JOBS must be >= 1, got '$BACKEND_JOBS'"
 
 if [ "$DRY_RUN" -eq 1 ]; then
   render_plan
@@ -330,13 +351,37 @@ mkdir -p "$LOG_DIR" || blocked "cannot create $LOG_DIR"
 LOG="$(mktemp "$LOG_DIR/$MODE-$(date +%Y%m%d-%H%M%S)-XXXXXX.log")" \
   || blocked "cannot create a log file in $LOG_DIR"
 
+EVIDENCE_TOOL="$ROOT/scripts/verification-evidence.py"
+REUSED_SIGNATURE=""
+
+verification_signature() {
+  [ -z "${CI:-}" ] && [ -f "$EVIDENCE_TOOL" ] || return 0
+  python3 "$EVIDENCE_TOOL" fingerprint "$ROOT" "$BACKEND_JOBS" 2>/dev/null || true
+}
+
 step() {
   local label="$1"
   shift
+  local stage="$1" signature="" previous=""
+  case "$stage" in
+    docs_checks|backend_full|frontend_full) signature="$(verification_signature)" ;;
+  esac
+  if [ "$REUSE_LOCAL" -eq 1 ] && [ -n "$signature" ]; then
+    previous="$(python3 "$EVIDENCE_TOOL" last-pass "$LOG_DIR" "$signature" "$stage")"
+    if [ -n "$previous" ]; then
+      REUSED_SIGNATURE="$signature"
+      printf '== %s\n   -> reused PASS: %s\n' "$label" "$previous" | tee -a "$LOG"
+      return 0
+    fi
+  fi
+
   printf '== %s\n   $ %s\n' "$label" "$*" | tee -a "$LOG"
   "$@" 2>&1 | tee -a "$LOG"
   local status=${PIPESTATUS[0]}
   printf '   -> exit %s\n' "$status" | tee -a "$LOG"
+  if [ -n "$signature" ] && [ "$(verification_signature)" = "$signature" ]; then
+    printf '%s %s\n' "$signature" "$status" > "$LOG.$stage.stamp" || true
+  fi
   if [ "$status" -ne 0 ]; then
     echo "FAIL: $label (exit $status); log: $LOG" >&2
     exit "$status"
@@ -351,7 +396,7 @@ docs_checks() {
 }
 
 backend_targeted() {
-  local -a selected=("${ARCH_GATES[@]}")
+  local -a selected=("${ARCH_GATES[@]}" "${BACKEND_SMOKES[@]}")
   local test_path
   for test_path in "${BACKEND_TESTS[@]}"; do
     append_unique selected "$test_path"
@@ -360,7 +405,12 @@ backend_targeted() {
 }
 
 backend_full() {
-  bash "$ROOT/scripts/backend-python.sh" -m pytest --durations=25
+  local -a parallel=()
+  # loadfile keeps one test file on one worker, so module-scoped state and
+  # per-file ordering stay coherent. BACKEND_JOBS=1 runs the command unchanged.
+  [ "$BACKEND_JOBS" -le 1 ] || parallel=(-n "$BACKEND_JOBS" --dist loadfile)
+  bash "$ROOT/scripts/backend-python.sh" -m pytest --durations=25 \
+    ${parallel[@]+"${parallel[@]}"}
 }
 
 frontend_targeted() {
@@ -386,6 +436,9 @@ tauri_checks() {
 }
 
 echo "mode=$MODE root=$ROOT log=$LOG" | tee -a "$LOG"
+if git -C "$ROOT" rev-parse --verify HEAD^{tree} >/dev/null 2>&1; then
+  printf 'head_tree=%s\n' "$(git -C "$ROOT" rev-parse HEAD^{tree})" | tee -a "$LOG"
+fi
 render_plan | tee -a "$LOG"
 
 [ "$RUN_DOCS" -eq 0 ] || step "docs whitespace + links" docs_checks
@@ -404,5 +457,9 @@ if [ "$RUN_FRONTEND" -eq 1 ]; then
   esac
 fi
 [ "$RUN_TAURI" -eq 0 ] || step "Rust/Tauri tests + no-bundle build" tauri_checks
+
+if [ -n "$REUSED_SIGNATURE" ] && [ "$(verification_signature)" != "$REUSED_SIGNATURE" ]; then
+  blocked "worktree or toolchain changed after reusing evidence; verify the current candidate again (log: $LOG)"
+fi
 
 echo "PASS: mode=$MODE log=$LOG"

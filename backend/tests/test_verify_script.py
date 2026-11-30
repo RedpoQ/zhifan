@@ -13,12 +13,15 @@ from pathlib import Path
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 VERIFY = REPO_ROOT / "scripts" / "verify.sh"
+EVIDENCE_TOOL = REPO_ROOT / "scripts" / "verification-evidence.py"
 ARCH_GATES = [
     "tests/test_architecture_gate_imports.py",
     "tests/test_architecture_gate_sqlite.py",
     "tests/test_architecture_gate_review_sql.py",
     "tests/test_architecture_gate_frontend.py",
+    "tests/test_architecture_gate_child_env.py",
 ]
+DSH_LOADER_SMOKE = "tests/test_agent_dsh_loader.py"
 
 
 def _fake_root(tmp_path: Path, *, backend_exit: int = 0) -> Path:
@@ -27,7 +30,7 @@ def _fake_root(tmp_path: Path, *, backend_exit: int = 0) -> Path:
     scripts.mkdir(parents=True)
     shutil.copy2(VERIFY, scripts / "verify.sh")
 
-    for name in [*ARCH_GATES, "tests/test_health.py"]:
+    for name in [*ARCH_GATES, DSH_LOADER_SMOKE, "tests/test_health.py"]:
         path = root / "backend" / name
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_text("def test_placeholder():\n    pass\n", encoding="utf-8")
@@ -45,11 +48,23 @@ def _fake_root(tmp_path: Path, *, backend_exit: int = 0) -> Path:
     return root
 
 
-def _run(root: Path, *args: str, backend_exit: int = 0) -> tuple[subprocess.CompletedProcess[str], list[str]]:
+def _run(
+    root: Path,
+    *args: str,
+    backend_exit: int = 0,
+    backend_jobs: str | None = None,
+) -> tuple[subprocess.CompletedProcess[str], list[str]]:
     log = root / ".logs" / "calls.txt"
     env = os.environ.copy()
+    for key in tuple(env):
+        if key in {"CI", "PYTHONPATH", "PYTEST_ADDOPTS", "NODE_OPTIONS"} or key.startswith(("ZHIFAN_", "VITE_", "TAURI_")):
+            env.pop(key)
     env["VERIFY_CALL_LOG"] = str(log)
     env["VERIFY_BACKEND_EXIT"] = str(backend_exit)
+    # Hermetic: the caller's BACKEND_JOBS must not decide these assertions.
+    env.pop("BACKEND_JOBS", None)
+    if backend_jobs is not None:
+        env["BACKEND_JOBS"] = backend_jobs
     result = subprocess.run(
         ["bash", str(root / "scripts" / "verify.sh"), *args],
         cwd=root,
@@ -70,6 +85,8 @@ def test_explicit_gate_target_is_not_executed_twice(tmp_path: Path) -> None:
         "--test",
         "tests/test_architecture_gate_imports.py",
         "--test",
+        DSH_LOADER_SMOKE,
+        "--test",
         "tests/test_health.py",
     )
 
@@ -78,6 +95,7 @@ def test_explicit_gate_target_is_not_executed_twice(tmp_path: Path) -> None:
         "-m",
         "pytest",
         *ARCH_GATES,
+        DSH_LOADER_SMOKE,
         "tests/test_health.py",
     ]
     assert calls.count("tests/test_architecture_gate_imports.py") == 1
@@ -133,3 +151,95 @@ def test_backend_python_wrapper_imports_active_worktree(tmp_path: Path) -> None:
     assert result.returncode == 0, result.stderr
     imported = Path(result.stdout.strip().splitlines()[-1]).resolve()
     assert imported.is_relative_to((REPO_ROOT / "backend").resolve())
+
+
+def test_backend_full_defaults_to_four_loadfile_workers(tmp_path: Path) -> None:
+    root = _fake_root(tmp_path)
+
+    result, calls = _run(root, "backend", "--full")
+
+    assert result.returncode == 0, result.stderr
+    assert calls == ["-m", "pytest", "--durations=25", "-n", "4", "--dist", "loadfile"]
+
+
+def test_backend_jobs_sets_the_worker_count(tmp_path: Path) -> None:
+    root = _fake_root(tmp_path)
+
+    result, calls = _run(root, "backend", "--full", backend_jobs="8")
+
+    assert result.returncode == 0, result.stderr
+    assert calls == ["-m", "pytest", "--durations=25", "-n", "8", "--dist", "loadfile"]
+
+
+def test_backend_jobs_one_restores_the_serial_command(tmp_path: Path) -> None:
+    root = _fake_root(tmp_path)
+
+    result, calls = _run(root, "backend", "--full", backend_jobs="1")
+
+    assert result.returncode == 0, result.stderr
+    assert calls == ["-m", "pytest", "--durations=25"]
+
+
+def test_a_non_numeric_backend_jobs_is_a_usage_error(tmp_path: Path) -> None:
+    root = _fake_root(tmp_path)
+
+    result, calls = _run(root, "backend", "--full", backend_jobs="auto")
+
+    assert result.returncode == 2
+    assert calls == []
+    assert "BACKEND_JOBS must be a positive integer" in result.stderr
+
+
+def _tracked_root(tmp_path: Path) -> Path:
+    root = _fake_root(tmp_path)
+    shutil.copy2(EVIDENCE_TOOL, root / "scripts" / EVIDENCE_TOOL.name)
+    (root / ".gitignore").write_text(".logs/\n", encoding="utf-8")
+    subprocess.run(["git", "init", "-q", root], check=True)
+    subprocess.run(["git", "-C", root, "add", "."], check=True)
+    subprocess.run(
+        ["git", "-C", root, "-c", "user.name=Test", "-c", "user.email=test@example.test",
+         "-c", "commit.gpgsign=false", "commit", "-qm", "fixture"],
+        check=True,
+    )
+    return root
+
+
+def test_local_reuse_skips_only_the_same_clean_full_stage(tmp_path: Path) -> None:
+    root = _tracked_root(tmp_path)
+    first, calls = _run(root, "backend", "--full")
+    assert first.returncode == 0
+    exact, repeated = _run(root, "--reuse-local", "backend", "--full")
+    assert exact.returncode == 0
+    assert repeated == calls
+    assert "reused PASS:" in exact.stdout
+
+    different_workers, changed_calls = _run(root, "--reuse-local", "backend", "--full", backend_jobs="1")
+    assert different_workers.returncode == 0
+    assert changed_calls == [*calls, "-m", "pytest", "--durations=25"]
+    assert "reused PASS:" not in different_workers.stdout
+
+    dirty_path = root / "backend" / "tests" / "test_health.py"
+    dirty_path.write_text("def test_changed():\n    assert True\n", encoding="utf-8")
+    dirty, new_calls = _run(root, "--reuse-local", "backend", "--full")
+    assert dirty.returncode == 0
+    assert new_calls == [*changed_calls, *calls]
+    assert "reused PASS:" not in dirty.stdout
+
+
+def test_local_reuse_requires_real_stage_receipts_and_honors_a_newer_failure(tmp_path: Path) -> None:
+    root = _tracked_root(tmp_path)
+    log_dir = root / ".logs" / "verify"
+    log_dir.mkdir()
+    (log_dir / "legacy.log").write_text("== backend full suite\n   -> exit 0\n", encoding="utf-8")
+    first, calls = _run(root, "--reuse-local", "backend", "--full")
+    assert first.returncode == 0
+    assert calls
+    assert "reused PASS:" not in first.stdout
+
+    failed, fail_calls = _run(root, "backend", "--full", backend_exit=7)
+    assert failed.returncode == 7
+    assert fail_calls == calls * 2
+    retried, retry_calls = _run(root, "--reuse-local", "backend", "--full")
+    assert retried.returncode == 0
+    assert retry_calls == calls * 3
+    assert "reused PASS:" not in retried.stdout

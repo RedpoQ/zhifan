@@ -664,6 +664,7 @@ def _try_generate_questions_with_llm(
     evidence_scope: _LearningUnitEvidenceScope,
     llm_client: LLMClient | None,
     max_questions: int,
+    generation_instruction: str | None,
 ) -> QuestionGenerationResult:
     context_chunks = _build_llm_context_chunks(
         evidence_scope=evidence_scope,
@@ -681,6 +682,7 @@ def _try_generate_questions_with_llm(
         source_refs=source_refs,
         llm_client=client,
         max_questions=max_questions,
+        generation_instruction=generation_instruction,
     )
     if result.status != "generated":
         return QuestionGenerationResult([], _llm_failure_strategy(result.status), result.status)
@@ -716,6 +718,7 @@ def generate_questions_for_learning_unit_result(
     db_path: Path | str,
     max_questions: int = DEFAULT_MAX_QUESTIONS,
     llm_client: LLMClient | None = None,
+    generation_instruction: str | None = None,
 ) -> QuestionGenerationResult:
     resolved_db_path = Path(db_path)
 
@@ -760,14 +763,10 @@ def generate_questions_for_learning_unit_result(
             evidence_scope=evidence_scope,
             llm_client=llm_client,
             max_questions=max_questions,
+            generation_instruction=generation_instruction,
         )
-        # An empty result means "the model produced no admissible question"
-        # (every candidate rejected the evidence/contract checks, or the call
-        # itself produced nothing); the caller decides how to report it. There is
-        # deliberately no local question generator to fall back to: a themed
-        # approximation would let the learner "answer correctly" without having
-        # recalled anything from the material, and it would hide that no model was
-        # configured at all.
+        # Empty means no admissible model candidate. Never invent a local fallback:
+        # it would fake recall evidence and hide unavailable or rejected grounding.
         return tagged(llm_generated)
     finally:
         conn.close()
