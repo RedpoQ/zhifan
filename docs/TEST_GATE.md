@@ -146,8 +146,9 @@ backend, docs, frontend, and Tauri jobs.
   with `origin/main`, then use `verify.sh changed --base <base-sha> --dry-run`
   to select jobs.
 - Pushes to `main` and `v*` tags use the complete Tier 2 plan.
-- CI creates `backend/.venv`, runs `npm ci`, and installs Linux Tauri build
-  dependencies before calling `verify.sh`.
+- CI creates `backend/.venv` and runs `npm ci` for the selected jobs. The Tauri
+  job checks the Linux build dependencies provisioned on the local runner before
+  calling `verify.sh`.
 - CI does not run the four architecture gate files separately from a full backend
   run. They are collected once by pytest.
 

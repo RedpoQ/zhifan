@@ -1,9 +1,9 @@
 # CI self-hosted runners
 
-Status: **ACTIVE.** One repository-scoped runner (`vps-03-01`) is deployed and
-online, and the `backend` job is routed to it through a repository variable. The
-numbers below are measured on the host, not estimated. `frontend` and `tauri`
-stay on GitHub-hosted runners for the reasons in [Routing](#routing).
+Status: **ACTIVE.** All jobs in `architecture-gate` target the repository's
+local WSL runner pool. GitHub Actions schedules jobs and records their results.
+The `zhifan-ci-fast` label identifies the local pool. The VPS setup and
+measurements below document the earlier deployment.
 
 Host addresses and access live outside this repository, in the private ops
 runbook. This page records the design, the measured behaviour and the recovery
@@ -17,11 +17,13 @@ runs — `backend` 525, `frontend` 203, `tauri` 104, `docs` 45, `plan` 17. The l
 three days alone (25th–27th) were 666 of those minutes, so the burn rate is
 climbing as parallel work increases.
 
-Self-hosted runners are not billed. Moving `backend`, `docs` and `plan` off the
-hosted pool removes 587 of those 894 minutes (66%) while keeping the checks
-identical.
+This was the starting point for shifting CI off the hosted pool. The earlier
+backend, docs, and plan routing accounted for 587 of those 894 minutes (66%).
 
 ## Hosts
+
+The local WSL pool has four repository-scoped runners. Each has a separate
+installation and work directory. The older VPS runner uses different labels.
 
 | Role | Size (measured) | Services | Runner |
 | --- | --- | --- | --- |
@@ -66,21 +68,21 @@ Provisioning applied to `vps-03` and not obvious from the installer alone:
 
 ## Routing
 
-Each job reads a JSON label array from a repository variable and falls back to
-GitHub-hosted when the variable is unset:
+Each role variable accepts a JSON array of runner labels. All roles default to
+`["self-hosted","zhifan-ci-fast"]` when their variable is unset.
 
-| Variable | Jobs | Current value |
-| --- | --- | --- |
-| `ZHIFAN_CI_RUNNER_LIGHT` | `plan`, `docs` | unset (hosted) |
-| `ZHIFAN_CI_RUNNER_BACKEND` | `backend` | `["self-hosted","zhifan-ci-standard"]` |
-| `ZHIFAN_CI_RUNNER_FRONTEND` | `frontend` | unset (hosted) |
+| Variable | Jobs |
+| --- | --- |
+| `ZHIFAN_CI_RUNNER_LIGHT` | `plan`, `docs` |
+| `ZHIFAN_CI_RUNNER_BACKEND` | `backend` |
+| `ZHIFAN_CI_RUNNER_FRONTEND` | `frontend` |
+| `ZHIFAN_CI_RUNNER_TAURI` | `tauri` |
 
-`tauri` never reads a variable: the job runs `apt-get install` for the WebKit
-toolchain, and a runner user without sudo cannot. It stays hosted.
-
-To take a host out of rotation, delete or clear the variable and re-run the
-failed jobs. GitHub does **not** move a queued self-hosted job onto a hosted
-runner by itself, so this switch is the whole recovery plan for a dead host.
+Before adding a runner to `zhifan-ci-fast`, provision Cargo, Rust, `pkg-config`,
+`patchelf`, and the Linux development packages `libwebkit2gtk-4.1-dev`,
+`libayatana-appindicator3-dev`, and `librsvg2-dev` on the host. The Tauri job
+checks these prerequisites and runs `bash scripts/verify.sh tauri`. Host
+provisioning stays outside the workflow.
 
 ## Measured behaviour on `vps-03`
 
@@ -109,9 +111,8 @@ Two conclusions that shaped the routing:
    single-threaded and I/O bound, so 2 vCPU with a slow disk lands at roughly
    **1.7× the hosted wall time**.
 
-`frontend` is not routed to the runner yet. `ReadingPage.integration.test.tsx`
-passes on GitHub-hosted at this commit but fails three cases on `vps-03`, twice,
-deterministically:
+In the VPS trial, `ReadingPage.integration.test.tsx` passed on GitHub-hosted
+at this commit and failed three cases on `vps-03` in two runs:
 
 ```
 navigates from the real learning map to body and back to the real workbench
@@ -125,23 +126,16 @@ opens real persisted question evidence from the workbench and returns to the sam
 The suite starts a real backend (`scripts/backend-python.sh tests/reading_server.py`)
 and nine of twelve cases pass, so the server is reachable; the failing three are
 the ones that need a seeded learning unit rendered through `AnalysisPage`. No
-runner-related cause is proven yet. Until it is, `frontend` stays hosted: a gate
-that fails on the runner but passes on the hosted machine is a broken gate, not a
-slower one.
+runner-related cause was established in that trial. The observation applies to
+`vps-03`, while the current frontend job uses the local WSL pool.
 
 ## One runner, one job
 
-A single runner executes one job at a time. `backend`, `frontend`, `docs` and
-`tauri` are parallel *on GitHub*; with one runner they serialise behind whichever
-job lands first. That is why only the heaviest billable job was moved: it removes
-most of the cost without turning the other three into a queue.
+A single runner executes one job at a time. The pool runs independent jobs
+concurrently. Keep each runner's install tree and work directory separate.
+The workflow caps parallelism per backend and frontend job to share the host.
 
-Adding a second runner on the same host needs a second install tree and a
-separate work directory; the measured peak memory of `backend` plus `frontend`
-together (1.1 GiB) would fit in 1613 MiB only with no margin, so it is not
-recommended without measurement.
-
-## Install
+## VPS install
 
 On the host, as root, with the scripts from a checkout of this repository:
 
@@ -164,7 +158,7 @@ name instead of adding a second runner), installs the systemd unit, checks that
 Re-running is a no-op when the runner is already registered and the unit is
 active. `--force` re-registers; `--no-cleanup-timer` skips the timer.
 
-## Operate
+## VPS operation
 
 Unit name: `actions.runner.RedPoQ-zhifan-learning.vps-03-01.service`.
 
@@ -177,7 +171,7 @@ Unit name: `actions.runner.RedPoQ-zhifan-learning.vps-03-01.service`.
 | Unregister | `gh api -X POST repos/RedPoQ/zhifan-learning/actions/runners/remove-token --jq .token \| bash scripts/ci/uninstall-runner.sh --repo RedPoQ/zhifan-learning` |
 | Full removal | same, plus `--purge` |
 
-## Workspace, cache and credential hygiene
+## VPS workspace, cache and credential hygiene
 
 `scripts/ci/cleanup-workspaces.sh` runs daily from
 `gh-runner-workspace-cleanup.timer` and is the only thing that deletes runner
@@ -203,9 +197,10 @@ correctness.
 ## Security boundaries
 
 - Repository-scoped registration only. Never organisation or enterprise scope.
-- One runner per host.
-- No inbound port is opened for the runner; it dials out over 443.
-- The runner user has no sudo, no `docker`, no `adm`.
+- Give each runner its own work directory, including when runners share a host.
+- No inbound port is opened for the runner. It connects outbound over 443.
+- The VPS installer uses a dedicated runner user without sudo, `docker`, or `adm`.
+  Run Tauri dependency provisioning as a host operation.
 - The self-hosted labels are only reachable from workflows in this repository.
   While the repository is private, that means repository collaborators. **If the
   repository ever becomes public, every self-hosted job must first be gated on
@@ -220,17 +215,11 @@ correctness.
 
 1. A dead host leaves queued jobs waiting; `timeout-minutes` on each job bounds a
    job that started, not one that is queued.
-2. Recovery: clear the routing variable for the affected job, re-run the failed
-   jobs. No file edit, no review round trip.
-3. A stale host is stopped with `systemctl stop`; the cleanup timer and
+2. Recovery: restore an online local runner with the selected labels, or point
+   the affected role variable at another prepared local pool. Re-run the failed
+   jobs. Clearing the variable selects the default local WSL pool.
+3. For a stale VPS runner, use `systemctl stop`. The cleanup timer and
    `uninstall-runner.sh` make it disposable.
 4. Disk pressure is the realistic failure mode (19–40 GB, shared IOPS). The
-   installer refuses to start under 5 GiB free, and `docs/CI_SELF_HOSTED_RUNNERS.md`
-   keeps the measured disk cost of a full toolchain plus two dependency trees
-   around 1.5 GiB per checkout.
-
-## Open items
-
-- Root cause of the three `ReadingPage.integration.test.tsx` failures on this
-  host, before `frontend` can move.
-- Whether a second runner on `vps-03` is worth it once parallel usage grows.
+   installer refuses to start under 5 GiB free. Allow space for each checkout,
+   the tool cache, and the Rust build artifacts.
